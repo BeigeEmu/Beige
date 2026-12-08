@@ -52,6 +52,13 @@ public:
     /* Refresh the title of a monitor window from the monitor and its settings. */
     void updateWindowTitle();
 
+    /* Show a monitor window fullscreen on a host screen, or put it back as it was. */
+    void enterHostFullscreen(QScreen *screen);
+    void leaveHostFullscreen();
+    bool isHostFullscreen() const { return m_hostFullscreen; }
+    /* The geometry to remember for the window: its windowed one while fullscreen. */
+    QRect windowedGeometry() const { return m_hostFullscreen ? m_windowedGeometry : geometry(); }
+
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -169,6 +176,9 @@ private:
     int guestToolsHeld  = 0; /* buttons pressed while Guest Tools had the pointer */
     monitor_t *m_monitor = nullptr;
     int m_monitor_index = 0;
+    bool  m_hostFullscreen    = false;
+    bool  m_windowedMaximized = false;
+    QRect m_windowedGeometry;
 
     std::vector<std::tuple<uint8_t *, std::atomic_flag *>> imagebufs;
 

@@ -285,6 +285,14 @@ MainWindow::MainWindow(QWidget *parent)
     ui->menubar->setNativeMenuBar(false);
 #endif
     ui->stackedWidget->monitor()->ui_data = ui->stackedWidget;
+    connect(qApp, &QGuiApplication::screenAdded, this, [this] {
+        if (video_fullscreen)
+            updateSecondaryFullscreen();
+    });
+    connect(qApp, &QGuiApplication::screenRemoved, this, [this] {
+        if (video_fullscreen)
+            QTimer::singleShot(0, this, &MainWindow::updateSecondaryFullscreen);
+    });
     mainMonitorActions = new QActionGroup(this);
     connect(mainMonitorActions, &QActionGroup::triggered, this, [this](QAction *action) {
         setMainWindowMonitor(action->data().toInt());
@@ -659,6 +667,8 @@ MainWindow::MainWindow(QWidget *parent)
         if (!monitor || video_monitor_id(monitor) != id)
             return;
 
+        if (renderer->isHostFullscreen())
+            return;
         if (!QApplication::platformName().contains("eglfs") && vid_resize != 1) {
             if (!dpi_scale) {
                 const qreal dpr = util::screenOfWidget(renderer)->devicePixelRatio();
@@ -1187,12 +1197,12 @@ MainWindow::closeEvent(QCloseEvent *event)
         for (int i = 1; i < static_cast<int>(renderers.size()); i++) {
             if (renderers[i]) {
                 auto &settings = *config_get_monitor_settings(i);
-                settings.mon_window_w = renderers[i]->geometry().width();
-                settings.mon_window_h = renderers[i]->geometry().height();
+                settings.mon_window_w = renderers[i]->windowedGeometry().width();
+                settings.mon_window_h = renderers[i]->windowedGeometry().height();
                 if (QApplication::platformName().contains("wayland"))
                     continue;
-                settings.mon_window_x = renderers[i]->geometry().x();
-                settings.mon_window_y = renderers[i]->geometry().y();
+                settings.mon_window_x = renderers[i]->windowedGeometry().x();
+                settings.mon_window_y = renderers[i]->windowedGeometry().y();
             }
         }
     }
@@ -1505,6 +1515,9 @@ MainWindow::setMainWindowMonitor(int id, int closingId)
                 window->show();
         }
     }
+    /* The windows now show other monitors, so other host screens. */
+    if (video_fullscreen)
+        updateSecondaryFullscreen();
 }
 
 void
@@ -1563,6 +1576,8 @@ MainWindow::initRendererMonitorSlot(monitor_t *monitor)
         }
     }
     updateMainMonitorMenu();
+    if (video_fullscreen)
+        QTimer::singleShot(0, this, &MainWindow::updateSecondaryFullscreen);
 }
 
 void
@@ -1582,10 +1597,10 @@ MainWindow::destroyRendererMonitorSlot(int monitor_index)
     if (monitor_index < static_cast<int>(renderers.size()) && renderers[monitor_index]) {
         auto &settings = *config_get_monitor_settings(monitor_index);
         if (window_remember) {
-            settings.mon_window_w = renderers[monitor_index]->geometry().width();
-            settings.mon_window_h = renderers[monitor_index]->geometry().height();
-            settings.mon_window_x = renderers[monitor_index]->geometry().x();
-            settings.mon_window_y = renderers[monitor_index]->geometry().y();
+            settings.mon_window_w = renderers[monitor_index]->windowedGeometry().width();
+            settings.mon_window_h = renderers[monitor_index]->windowedGeometry().height();
+            settings.mon_window_x = renderers[monitor_index]->windowedGeometry().x();
+            settings.mon_window_y = renderers[monitor_index]->windowedGeometry().y();
         }
         config_save();
         {
@@ -1984,6 +1999,7 @@ MainWindow::on_actionFullscreen_triggered()
         if (vid_resize != 1) {
             emit resizeContents(vid_resize == 2 ? fixed_size_x : ui->stackedWidget->monitor()->mon_scrnsz_x, vid_resize == 2 ? fixed_size_y : ui->stackedWidget->monitor()->mon_scrnsz_y);
         }
+        updateSecondaryFullscreen();
     } else {
         if ((mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse())
             emit setMouseCapture(true);
@@ -1997,6 +2013,8 @@ MainWindow::on_actionFullscreen_triggered()
         ui->toolBar->hide();
         ui->stackedWidget->setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
         showFullScreen();
+        /* After the main window, whose screen the monitor windows must leave free. */
+        QTimer::singleShot(0, this, &MainWindow::updateSecondaryFullscreen);
     }
     fs_on_signal  = false;
     fs_off_signal = false;
@@ -2733,10 +2751,10 @@ MainWindow::on_actionRemember_size_and_position_triggered()
         for (int i = 1; i < static_cast<int>(renderers.size()); i++) {
             if (window_remember && renderers[i]) {
                 auto &settings = *config_get_monitor_settings(i);
-                settings.mon_window_w = renderers[i]->geometry().width();
-                settings.mon_window_h = renderers[i]->geometry().height();
-                settings.mon_window_x = renderers[i]->geometry().x();
-                settings.mon_window_y = renderers[i]->geometry().y();
+                settings.mon_window_w = renderers[i]->windowedGeometry().width();
+                settings.mon_window_h = renderers[i]->windowedGeometry().height();
+                settings.mon_window_x = renderers[i]->windowedGeometry().x();
+                settings.mon_window_y = renderers[i]->windowedGeometry().y();
             }
         }
     }
@@ -3268,6 +3286,53 @@ MainWindow::on_actionEISA_devices_triggered()
         dlg->exec();
 }
 
+QScreen *
+MainWindow::hostScreenForMonitor(int id) const
+{
+    const auto screens = QGuiApplication::screens();
+#ifdef Q_OS_WINDOWS
+    /* Windows numbers its displays in their device names, "\\.\DISPLAYn",
+       which need not follow the order Qt lists them in. */
+    for (auto *screen : screens) {
+        const QString name   = screen->name();
+        const int     at     = name.lastIndexOf(QStringLiteral("DISPLAY"), -1, Qt::CaseInsensitive);
+        bool          number = false;
+        if (at >= 0 && name.mid(at + 7).toInt(&number) == id + 1 && number)
+            return screen;
+    }
+#endif
+    return (id >= 0 && id < screens.size()) ? screens[id] : nullptr;
+}
+
+void
+MainWindow::updateSecondaryFullscreen()
+{
+    const bool fullscreen = video_fullscreen && isFullScreen();
+    auto      *mainScreen = util::screenOfWidget(this);
+
+    for (int slot = 1; slot < static_cast<int>(renderers.size()); slot++) {
+        auto *window = renderers[slot].get();
+        if (!window)
+            continue;
+
+        /* Monitor n goes to host screen n, unless that is the main window's
+           screen or the host has fewer screens: then it stays a window. */
+        QScreen *screen = nullptr;
+        if (fullscreen && show_second_monitors && window->monitor() && !window->isHidden())
+            screen = hostScreenForMonitor(video_monitor_id(window->monitor()));
+        if (screen == mainScreen)
+            screen = nullptr;
+
+        if (screen) {
+            window->enterHostFullscreen(screen);
+        } else if (window->isHostFullscreen()) {
+            window->leaveHostFullscreen();
+            if (auto *monitor = window->monitor(); monitor && vid_resize == 0)
+                emit resizeContentsMonitor(monitor->mon_scrnsz_x, monitor->mon_scrnsz_y, video_monitor_id(monitor));
+        }
+    }
+}
+
 void
 MainWindow::refreshMonitorNames()
 {
@@ -3370,13 +3435,15 @@ MainWindow::on_actionShow_non_primary_monitors_triggered()
             secondaryRenderer->hide();
             if (window_remember && renderers[monitor_index]) {
                 auto &settings = *config_get_monitor_settings(monitor_index);
-                settings.mon_window_w = renderers[monitor_index]->geometry().width();
-                settings.mon_window_h = renderers[monitor_index]->geometry().height();
-                settings.mon_window_x = renderers[monitor_index]->geometry().x();
-                settings.mon_window_y = renderers[monitor_index]->geometry().y();
+                settings.mon_window_w = renderers[monitor_index]->windowedGeometry().width();
+                settings.mon_window_h = renderers[monitor_index]->windowedGeometry().height();
+                settings.mon_window_x = renderers[monitor_index]->windowedGeometry().x();
+                settings.mon_window_y = renderers[monitor_index]->windowedGeometry().y();
             }
         }
     }
+    if (video_fullscreen)
+        updateSecondaryFullscreen();
     config_save();
 }
 
