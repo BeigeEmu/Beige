@@ -30,6 +30,36 @@
  *          00 = part ID and version (Table 2-2). SRESET and CHECK_STAT
  *          (BAh bits 7/6) clear themselves; no TV is ever detected.
  *
+ *          Philips SAA7110A, SAA7111, SAA7111A and SAA7113 video decoders
+ *          (data sheets: SAA7110/SAA7110A product specification 1995 Oct
+ *          18; SAA7111A preliminary specification 1996 Nov 07; SAA7113
+ *          preliminary specification 1998 Mar 04 -- no SAA7111 sheet was
+ *          at hand, it is taken as the SAA7111A's register set):
+ *          - SAA7110A, slave 9Ch/9Dh: write-only registers 00h-34h by
+ *            subaddress; a read returns one byte, the version (01h) or,
+ *            with SSTB (0Dh bit 1), the status byte STTC HLCK FIDT GLIM
+ *            - WIPA ALTD CODE. 0Dh resets to 7Dh.
+ *          - SAA7111/7111A, slave 48h/49h: 00h-1Fh by subaddress, auto-
+ *            increment, readable back; 00h the chip version (7111 0xh,
+ *            7111A 1xh), 1Ah-1Ch the line-21 slicer (nothing sliced),
+ *            1Fh the status STTC HLCK FIDT GLIMT GLIMB WIPA SLTCA CODE.
+ *          - SAA7113, slave 4Ah/4Bh: 00h-62h; 00h answers the "1f7113..."
+ *            ID nibble written to it, as the SAA7114 does; 1Fh is INTL
+ *            HLVLN FIDT GLIMT GLIMB WIPA COPRO RDCAP, or the SAA7111A's
+ *            layout with OLDSB (13h bit 4); 60h-62h the slicer.
+ *          Status: horizontally locked when the port's source has a
+ *          signal (snow and an empty input have none); vertically too when
+ *          AUFD (08h bit 7) detects the field rate or FSEL (bit 6) forces
+ *          the source's; the colour standard is detected (CODE) when CSTD
+ *          (0Eh 6:4) is 000 (PAL B/G or NTSC M, by field rate), which is
+ *          what Beige's sources are. STTC follows VTRC (08h bit 3). The
+ *          MODE bits (02h 2:0, 3:0 on the 7113) pick the analog input; a
+ *          card may switch its port's source on them. The picture leaves
+ *          on the output port when locked and OEYC (11h bit 3) is set; the
+ *          SAA7110A has no such enable. The colour, gain and scaling
+ *          controls are stored, not applied: the card's port takes the
+ *          source's 720-pixel ITU-R 601 lines.
+ *
  *          Copyright 2026 Beige contributors.
  */
 #include <stdarg.h>
@@ -40,6 +70,7 @@
 #define HAVE_STDARG_H
 #include <wchar.h>
 #include <beige/beige.h>
+#include <beige/device.h>
 #include <beige/i2c.h>
 #include <beige/plat_unused.h>
 #include <beige/vid_vinput.h>
@@ -349,5 +380,377 @@ bt868_close(void *priv)
     bt868_t *dev = (bt868_t *) priv;
 
     i2c_removehandler(dev->i2c, dev->addr, 1, bt868_start, bt868_read, bt868_write, bt868_stop, dev);
+    free(dev);
+}
+
+/* ---- SAA7110A / SAA7111 / SAA7111A / SAA7113 ---- */
+
+typedef struct saa711x_t {
+    void   *i2c;
+    uint8_t addr;
+    int     type;
+    uint8_t regs[256];
+    uint8_t sub;
+    uint8_t sub_pending; /* next write byte is the subaddress */
+    uint8_t id_index;    /* SAA7113: the last value written to 00h */
+    int     input;       /* the MODE bits last reported */
+
+    vinput_t *src;
+    void (*input_cb)(void *p, int input);
+    void  *input_priv;
+} saa711x_t;
+
+/* SAA7113 00h low nibble by the value written there: "1f7113d0e1...". */
+static const uint8_t saa7113_id_nibbles[16] = {
+    0x1, 0xf, 0x7, 0x1, 0x1, 0x3, 0xd, 0x0, 0xe, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0
+};
+
+static int
+saa711x_mode(const saa711x_t *dev)
+{
+    if (dev->type == SAA711X_7110A)
+        return 0; /* the SAA7110A selects its inputs through 20h/21h's multiplexers */
+    return dev->regs[0x02] & ((dev->type == SAA711X_7113) ? 0x0f : 0x07);
+}
+
+/* Horizontally locked: a source with a signal on the selected input. */
+static int
+saa711x_hlock(const saa711x_t *dev)
+{
+    return dev->src && vinput_has_signal(dev->src);
+}
+
+/* The field rate the decoder runs at: detected (AUFD) or forced (FSEL). */
+static int
+saa711x_60hz(const saa711x_t *dev)
+{
+    if ((dev->type == SAA711X_7110A) || (dev->regs[0x08] & 0x80))
+        return dev->src ? !vinput_is_pal(dev->src) : 0;
+    return !!(dev->regs[0x08] & 0x40);
+}
+
+/* Both loops locked: horizontally, and at the source's field rate. */
+static int
+saa711x_locked(const saa711x_t *dev)
+{
+    return saa711x_hlock(dev) && (saa711x_60hz(dev) == !vinput_is_pal(dev->src));
+}
+
+/* CODE: the colour standard chosen is the one received. */
+static int
+saa711x_code(const saa711x_t *dev)
+{
+    if (!saa711x_locked(dev))
+        return 0;
+    if (dev->type == SAA711X_7110A)
+        return 1;
+    return ((dev->regs[0x0e] >> 4) & 7) == 0;
+}
+
+static uint8_t
+saa711x_status(const saa711x_t *dev)
+{
+    const int hl   = saa711x_hlock(dev);
+    const int lk   = saa711x_locked(dev);
+    const int fidt = saa711x_60hz(dev) ? 0x20 : 0x00;
+    const int code = saa711x_code(dev);
+
+    switch (dev->type) {
+        case SAA711X_7110A: /* STTC HLCK FIDT GLIM - WIPA ALTD CODE */
+            return (hl ? 0x00 : 0x40) | fidt | ((code && vinput_is_pal(dev->src)) ? 0x02 : 0x00) | (code ? 0x01 : 0x00);
+        case SAA711X_7113:
+            if (!(dev->regs[0x13] & 0x10)) /* INTL HLVLN FIDT GLIMT GLIMB WIPA COPRO RDCAP */
+                return (lk ? 0x81 : 0x40) | fidt;
+            /* OLDSB: INTL HLCK FIDT GLIMT GLIMB WIPA SLTCA CODE */
+            return (lk ? 0x80 : 0x00) | (hl ? 0x00 : 0x40) | fidt | (code ? 0x01 : 0x00);
+        default: /* SAA7111/7111A: STTC HLCK FIDT GLIMT GLIMB WIPA SLTCA CODE */
+            return ((dev->regs[0x08] & 0x08) ? 0x80 : 0x00) | (hl ? 0x00 : 0x40) | fidt | (code ? 0x01 : 0x00);
+    }
+}
+
+static uint8_t
+saa711x_reg_read(saa711x_t *dev, uint8_t reg)
+{
+    switch (reg) {
+        case 0x00:
+            if (dev->type == SAA711X_7113)
+                return 0x10 | saa7113_id_nibbles[dev->id_index & 0x0f];
+            return (dev->type == SAA711X_7111A) ? 0x10 : 0x00; /* ID07-04; 03-00 reserved */
+        case 0x1a: /* line-21 slicer: nothing acquired */
+        case 0x1b:
+        case 0x1c:
+            return (dev->type == SAA711X_7113) ? dev->regs[reg] : 0x00;
+        case 0x1f:
+            return saa711x_status(dev);
+        case 0x60: /* SAA7113 slicer status: nothing sliced */
+        case 0x61:
+        case 0x62:
+            return (dev->type == SAA711X_7113) ? 0x00 : dev->regs[reg];
+        default:
+            return dev->regs[reg];
+    }
+}
+
+static void
+saa711x_input_changed(saa711x_t *dev)
+{
+    const int mode = saa711x_mode(dev);
+
+    if (mode != dev->input) {
+        dev->input = mode;
+        tv_i2c_log("SAA711x: input mode %d\n", mode);
+        if (dev->input_cb)
+            dev->input_cb(dev->input_priv, mode);
+    }
+}
+
+static uint8_t
+saa711x_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+
+    if (!read)
+        dev->sub_pending = 1;
+    return 1;
+}
+
+static uint8_t
+saa711x_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+    uint8_t    ret;
+
+    if (dev->type == SAA711X_7110A) {
+        /* one byte, chosen by SSTB (0Dh bit 1): the version or the status */
+        ret = (dev->regs[0x0d] & 0x02) ? saa711x_status(dev) : 0x01;
+        tv_i2c_log("SAA7110A: read = %02X\n", ret);
+        return ret;
+    }
+    ret = saa711x_reg_read(dev, dev->sub);
+    tv_i2c_log("SAA711x: read(%02X) = %02X\n", dev->sub, ret);
+    dev->sub++;
+    return ret;
+}
+
+static uint8_t
+saa711x_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+
+    if (dev->sub_pending) {
+        dev->sub         = data;
+        dev->sub_pending = 0;
+        return 1;
+    }
+
+    tv_i2c_log("SAA711x: write(%02X, %02X)\n", dev->sub, data);
+    if ((dev->type == SAA711X_7113) && (dev->sub == 0x00))
+        dev->id_index = data;
+    else if ((dev->sub != 0x1f) && !((dev->type == SAA711X_7113) && (dev->sub >= 0x60) && (dev->sub <= 0x62)))
+        dev->regs[dev->sub] = data;
+    if (dev->sub == 0x02)
+        saa711x_input_changed(dev);
+    dev->sub++;
+    return 1;
+}
+
+static void
+saa711x_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+
+    dev->sub_pending = 0;
+}
+
+void
+saa711x_reset(void *priv)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+
+    if (!dev)
+        return;
+    memset(dev->regs, 0, sizeof(dev->regs));
+    if (dev->type == SAA711X_7110A)
+        dev->regs[0x0d] = 0x7d; /* reset values: 0Dh 7Dh, 0Eh and 31h 00h */
+    else
+        dev->regs[0x08] = 0x80; /* undefined at power-on: AUFD on, the field rate detected */
+    dev->sub         = 0;
+    dev->sub_pending = 0;
+    dev->id_index    = 0;
+    dev->input       = 0;
+}
+
+void *
+saa711x_init(void *i2c, int type)
+{
+    saa711x_t *dev;
+
+    if ((type <= SAA711X_NONE) || (type > SAA711X_7113))
+        return NULL;
+
+    dev       = (saa711x_t *) calloc(1, sizeof(saa711x_t));
+    dev->i2c  = i2c;
+    dev->type = type;
+    switch (type) {
+        case SAA711X_7110A:
+            dev->addr = SAA7110_I2C_ADDR;
+            break;
+        case SAA711X_7113:
+            dev->addr = SAA7113_I2C_ADDR;
+            break;
+        default:
+            dev->addr = SAA7111_I2C_ADDR;
+            break;
+    }
+    saa711x_reset(dev);
+    i2c_sethandler(dev->i2c, dev->addr, 1, saa711x_start, saa711x_read, saa711x_write, saa711x_stop, dev);
+
+    return dev;
+}
+
+void *
+saa711x_init_config(void *i2c)
+{
+    return saa711x_init(i2c, device_get_config_int("vin_decoder"));
+}
+
+void
+saa711x_close(void *priv)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+
+    if (!dev)
+        return;
+    i2c_removehandler(dev->i2c, dev->addr, 1, saa711x_start, saa711x_read, saa711x_write, saa711x_stop, dev);
+    free(dev);
+}
+
+void
+saa711x_set_source(void *priv, vinput_t *src)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+
+    if (dev)
+        dev->src = src;
+}
+
+void
+saa711x_set_input_handler(void *priv, void (*cb)(void *p, int input), void *p)
+{
+    saa711x_t *dev = (saa711x_t *) priv;
+
+    if (!dev)
+        return;
+    dev->input_cb   = cb;
+    dev->input_priv = p;
+}
+
+int
+saa711x_input(void *priv)
+{
+    const saa711x_t *dev = (saa711x_t *) priv;
+
+    return dev ? saa711x_mode(dev) : 0;
+}
+
+int
+saa711x_output_ready(void *priv)
+{
+    const saa711x_t *dev = (saa711x_t *) priv;
+
+    if (!dev)
+        return 1;
+    if (!saa711x_locked(dev))
+        return 0;
+    if (dev->type == SAA711X_7110A)
+        return 1;
+    return !!(dev->regs[0x11] & 0x08); /* OEYC */
+}
+
+int
+saa711x_input_svideo(void *priv)
+{
+    const saa711x_t *dev = (saa711x_t *) priv;
+    const int        m   = dev ? saa711x_mode(dev) : 0;
+
+    /* Y/C modes: 4-7 on the SAA7111/7111A, 6-9 on the SAA7113 */
+    if (!dev || (dev->type == SAA711X_7110A))
+        return 0;
+    return (dev->type == SAA711X_7113) ? (m >= 6) : (m >= 4);
+}
+
+/* ---- Philips TDA8425 stereo audio processor (a stub) ----
+
+   Slave 82h, write-only: a subaddress, then data with auto-increment --
+   00h/01h volume left/right, 02h bass, 03h treble, 08h switch functions
+   (mute, effects, source). A read address is not acknowledged. Stored; the
+   board's sound is not produced. */
+
+typedef struct tda8425_t {
+    void   *i2c;
+    uint8_t regs[16];
+    uint8_t sub;
+    uint8_t sub_pending;
+} tda8425_t;
+
+static uint8_t
+tda8425_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    tda8425_t *dev = (tda8425_t *) priv;
+
+    if (read)
+        return 0;
+    dev->sub_pending = 1;
+    return 1;
+}
+
+static uint8_t
+tda8425_read(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *priv))
+{
+    return 0xff;
+}
+
+static uint8_t
+tda8425_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    tda8425_t *dev = (tda8425_t *) priv;
+
+    if (dev->sub_pending) {
+        dev->sub         = data;
+        dev->sub_pending = 0;
+        return 1;
+    }
+    tv_i2c_log("TDA8425: write(%02X, %02X)\n", dev->sub, data);
+    dev->regs[dev->sub & 0x0f] = data;
+    dev->sub++;
+    return 1;
+}
+
+static void
+tda8425_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    tda8425_t *dev = (tda8425_t *) priv;
+
+    dev->sub_pending = 0;
+}
+
+void *
+tda8425_init(void *i2c)
+{
+    tda8425_t *dev = (tda8425_t *) calloc(1, sizeof(tda8425_t));
+
+    dev->i2c = i2c;
+    i2c_sethandler(dev->i2c, TDA8425_I2C_ADDR, 1, tda8425_start, tda8425_read, tda8425_write, tda8425_stop, dev);
+    return dev;
+}
+
+void
+tda8425_close(void *priv)
+{
+    tda8425_t *dev = (tda8425_t *) priv;
+
+    if (!dev)
+        return;
+    i2c_removehandler(dev->i2c, TDA8425_I2C_ADDR, 1, tda8425_start, tda8425_read, tda8425_write, tda8425_stop, dev);
     free(dev);
 }

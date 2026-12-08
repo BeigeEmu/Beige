@@ -30,4 +30,66 @@ extern void saa7114_output_line(void *priv, int line, int w, int h, uint8_t *dst
 extern void *bt868_init(void *i2c, uint8_t addr, uint8_t id);
 extern void  bt868_close(void *priv);
 
+/* Philips SAA7110A/7111/7111A/7113 video decoders: the digitizers that fed
+   the video ports of graphics cards (S3 LPB, Cirrus V-Port, ...). */
+#define SAA711X_NONE    0
+#define SAA711X_7110A   1 /* OCF1: 9Ch/9Dh (RTCO low) */
+#define SAA711X_7111    2 /* VIP: 48h/49h (IICSA low) */
+#define SAA711X_7111A   3 /* EVIP: 48h/49h (IICSA low) */
+#define SAA711X_7113    4 /* V9: 4Ah/4Bh (RTS0 not strapped) */
+
+#define SAA7110_I2C_ADDR 0x4e
+#define SAA7111_I2C_ADDR 0x24
+#define SAA7113_I2C_ADDR 0x25
+
+/* The option a card with a video port adds to choose its decoder: none
+   (the default unless the real board had one: video arrives on the port
+   with no chip to program), or one of the SAA711x on the card's I2C bus. */
+#define SAA711X_DECODER_CONFIG(def)                                                       \
+    {                                                                                     \
+        .name           = "vin_decoder",                                                  \
+        .description    = "Video input decoder (I2C)",                                    \
+        .type           = CONFIG_SELECTION,                                               \
+        .default_string = NULL,                                                           \
+        .default_int    = (def),                                                          \
+        .file_filter    = NULL,                                                           \
+        .spinner        = { 0 },                                                          \
+        .selection      = {                                                               \
+            { .description = "None",                .value = SAA711X_NONE  },             \
+            { .description = "Philips SAA7110A",    .value = SAA711X_7110A },             \
+            { .description = "Philips SAA7111",     .value = SAA711X_7111  },             \
+            { .description = "Philips SAA7111A",    .value = SAA711X_7111A },             \
+            { .description = "Philips SAA7113",     .value = SAA711X_7113  },             \
+            { .description = ""                                            }              \
+        },                                                                                \
+        .bios           = { { 0 } }                                                       \
+    }
+
+/* A decoder of that type at its default address; NULL for SAA711X_NONE. */
+extern void *saa711x_init(void *i2c, int type);
+/* The decoder the current device's "vin_decoder" option chooses (from a
+   device's init), NULL for none. */
+extern void *saa711x_init_config(void *i2c);
+extern void  saa711x_close(void *priv);
+extern void  saa711x_reset(void *priv);
+#ifdef EMU_VID_VINPUT_H
+/* The port the decoder digitizes; NULL: nothing connected (no signal). */
+extern void saa711x_set_source(void *priv, vinput_t *src);
+#endif
+/* Called with the analog input the MODE bits select (0-9) when a driver
+   changes it, so a TV card can switch the port between its sockets. */
+extern void saa711x_set_input_handler(void *priv, void (*cb)(void *p, int input), void *p);
+extern int  saa711x_input(void *priv);
+/* Whether the decoder now sends a picture on its output port: locked to a
+   signal and (SAA7111/7113) the YUV outputs enabled by OEYC. A card's
+   capture takes fields only while this is 1. */
+extern int saa711x_output_ready(void *priv);
+/* The MODE bits select a Y/C (S-Video) input. */
+extern int saa711x_input_svideo(void *priv);
+
+/* Philips TDA8425 stereo audio processor: a register stub (write-only). */
+#define TDA8425_I2C_ADDR 0x41 /* 82h */
+extern void *tda8425_init(void *i2c);
+extern void  tda8425_close(void *priv);
+
 #endif /*EMU_VID_TV_I2C_H*/
