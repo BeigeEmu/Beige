@@ -30,6 +30,7 @@ enum {
     CAPTURE_CARD_PCTV_PRO_21, /* Pinnacle PCTV Pro, board 2.1 (878A) */
     CAPTURE_CARD_PLAYTV_PRO,  /* Prolink PixelView PlayTV Pro, PV-BT878P+ 9B-9D (878A) */
     CAPTURE_CARD_WINTV_CELEBRITY, /* Hauppauge WinTV-Celebrity (ISA, VxP500) */
+    CAPTURE_CARD_FLYVIDEO3000,    /* LifeView FlyVideo 3000 (SAA7134) */
     CAPTURE_CARD_COUNT
 };
 
@@ -52,6 +53,7 @@ extern const device_t pctv_pro_device;
 extern const device_t pctv_pro_21_device;
 extern const device_t playtv_pro_device;
 extern const device_t wintv_celebrity_device;
+extern const device_t flyvideo3000_device;
 #endif
 
 #ifdef __cplusplus

@@ -2190,6 +2190,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
     SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
     are taken.
+  - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `F:\Claude\Beige\Reports\FlyVideo 3000 and WinTV-Prism
+    2026-12-08.md`): Philips SAA7134 (`vid_saa7134.c`, `flyvideo3000`, PCI 1131:7134, subsystem 5168:0138 from
+    its EEPROM), the register map from Linux's saa7134 driver (the data sheet has none). Scaler tasks A/B with
+    the RGB/YUV/planar formats into page-tabled DMA, the I2C master, GPIO, tuner (FI1216MK2/FM1216/FI1236),
+    the audio decoder's carrier/A2 detection, ANALOG_IO_SELECT out to the sound card (`tv_audio_out`) and
+    audio DMA channel 6. Inferred from LifeView's driver and app (34API's CVampI2c): AUDIO_MUTE_CTRL bit 6 is
+    the analog out's mute (Linux calls it bit 2); an RMW write of the attribute alone with START (the data
+    byte unchanged) succeeds without a device; STOP after a read clocks in the last byte; task condition
+    0Dh is the second field, 0Eh the first. Verified in Win98 SE with LifeView FlyVideo 20.36P: tuning,
+    picture following the channel, snow on empty channels, capture to AVI. Its Standard Scan lists every
+    channel (open: what it tests is unknown). `BEIGE_SAA7134_LOG=1/2/3`.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
