@@ -2202,6 +2202,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     0Dh is the second field, 0Eh the first. Verified in Win98 SE with LifeView FlyVideo 20.36P: tuning,
     picture following the channel, snow on empty channels, capture to AVI. Its Standard Scan lists every
     channel (open: what it tests is unknown). `BEIGE_SAA7134_LOG=1/2/3`.
+  - ATI All-in-Wonder (2026-12-08, branch `aiw`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 2026-12-08.md`):
+    `vid_ati_aiw.c`, two new cards, `mach64_rage2_aiw` (3D Rage II+DVD, PCI) and `mach64_ragepro_aiw` (Rage Pro
+    PCI with a multimedia table patched into the Rage Pro BIOS, `ati_aiw_patch_bios()`); the other Mach64s are
+    untouched. Bt829 (Pro: Bt829B) at 8Ah and the tuner at C6h on the DDC bus (FI1236 NTSC on the Rage II card,
+    Temic 4002 FH5 PAL on the Pro), the Rage II's ImpacTV on the MPP, the capture unit (CAPTURE_CONFIG,
+    CAP_TRIGGER pending/in progress/done, continuous double buffer, the one-shot host capture that ATI's
+    ATICAP.DRV asks for by writing ONESHOT_BUF_OFFSET, ONESHOT_CAP_INT), `tv_channels`/`tv_plan`, the tuner's
+    sound to a line-in. The Rage II board's PCF8574 latch at 7Ch (deduced from ATI's Video Player 5.2 modules,
+    not from a board): bit 6 TV audio (else video-in), bit 4 mute; it reads back tuner type 1. Verified on the
+    Rage II card in Windows 98 SE with ATI's w82420 driver + ATI-TV 5.2 (`Driver ISOs\ATI All-in-Wonder Rage
+    II and Pro Win9x drivers + ATI-TV 5.2 (Beige test CD).iso`): TV, auto scan, channels, composite and
+    S-video, TV sound, mute, and recording to AVI (VCR2 + sound). The Pro with Rage Pro 4.12.2632: its WDM
+    devices install, but ATI Bt829Pro WDM Video Capture stops with Code 10 before any I2C traffic: open.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
