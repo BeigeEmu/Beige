@@ -90,8 +90,9 @@ set -x
     --enable-bsf="$(join "${BSFS[@]}")"
 set +x
 
-make -j "$JOBS"
-make install
+# on the make line too: some shells do not hand an exported TMP/TEMP to make
+make -j "$JOBS" TMP="$TMP" TEMP="$TEMP"
+make install TMP="$TMP" TEMP="$TEMP"
 
 echo "Installed to $PREFIX"
 ls -l "$PREFIX/lib"/*.a

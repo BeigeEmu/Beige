@@ -44,9 +44,10 @@
  *
  *          The 878A's function 1 is its audio DMA: the A/D path packets
  *          (ALP_LEN bytes per line, AFP_LEN lines per field) arrive at the
- *          rate DA_SDR/DA_ES2 give and carry silence -- there is no audio
- *          input; the digital audio input has nothing connected and
- *          delivers nothing.
+ *          rate DA_SDR/DA_ES2 give, carrying on a TV board what its
+ *          audio-out carries (mono, A_GAIN/A_G2X applied; every A_SEL input
+ *          is taken to carry it) and silence on the bare chip; the digital
+ *          audio input has nothing connected and delivers nothing.
  *
  *          The TV boards' audio-out jack (option "tv_audio_out"): the MSP's
  *          loudspeaker output -- tuner sound or its SCART input, the board's
@@ -54,9 +55,11 @@
  *          with its volume and matrix; on the miro PCTV (no MSP) a 4052 on
  *          GPIO 3:0 (2 tuner, mono; 0 audio-in; 10 mute); on the PCTV Pro
  *          Pinnacle's switch on GPIO 1:0 (1 the MSP, 2 the tuner's mono
- *          sound, 0 audio-in) with GPIO 3 a mute. It is a sound
- *          source cabled to the sound card's CD input (the card's CD volume
- *          and filter applied), straight to the host, or not connected.
+ *          sound, 0 audio-in) with GPIO 3 a mute; on the WinTV-PCI GPIO 2
+ *          (its 4052's inhibit) mutes. It is a sound
+ *          source cabled to the sound card's line input (default: the boards
+ *          shipped with a cable to it; the card's line volume and filter) or
+ *          CD input, straight to the host, or not connected.
  *
  *          Not emulated: the digital video input (SPI, DVSIF, timing
  *          generator), the PLL (always locked), luma/chroma filters and
@@ -144,6 +147,7 @@
 #define DMA_ACAP_EN     (1u << 4) /* 878A function 1 */
 
 #define BT_QUEUE      4096 /* tokens: a field of lines and its markers, with room */
+#define BT_TAP_LEN    32768 /* the audio-out tap: about 0.7 s at 48 kHz */
 #define BT_RISC_STEPS 65536
 
 #define BT_EEPROM_ADDR 0x50 /* A0h */
@@ -244,11 +248,18 @@ typedef struct bt848_t {
     int16_t       a_last[2];
     int16_t      *a_buf;
     int           a_buf_len;
+
+    /* what the audio-out carries, mono, for the 878A's audio A/D */
+    int16_t  tap[BT_TAP_LEN];
+    uint64_t tap_w;    /* samples written */
+    int      tap_rate; /* their rate: the sound output's */
+    double   adc_pos;  /* the A/D's read position, in tap samples */
 } bt848_t;
 
 #define BT_AOUT_NONE 0 /* the audio-out jack has no cable */
 #define BT_AOUT_CD   1 /* cabled to the sound card's CD input */
 #define BT_AOUT_HOST 2 /* straight to the host's speakers */
+#define BT_AOUT_LINE 3 /* cabled to the sound card's line input */
 
 #ifdef ENABLE_BT848_LOG
 int bt848_do_log = ENABLE_BT848_LOG;
@@ -1502,6 +1513,11 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
             *gain = 1.0;
         }
     }
+    /* WinTV-PCI: a 4052 on GPIO 2:0 (bttv's Hauppauge gpiomux 0-3); WinTV2000
+       drives 0 while playing and sets bit 2, the inhibit (bttv's mute, 4),
+       while it switches. The MSP decides the rest. */
+    if (b && (b == &bt_boards[BT_BOARD_WINTV_PCI]) && ((dev->gpio_oe & 0x07) == 0x07) && (g & 0x04))
+        return NULL;
     if (msp && (from < 0)) {
         int sel;
 
@@ -1535,6 +1551,17 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
 }
 
 static void
+bt_tap_put(bt848_t *dev, double v)
+{
+    if (v > 32767.0)
+        v = 32767.0;
+    else if (v < -32768.0)
+        v = -32768.0;
+    dev->tap[dev->tap_w % BT_TAP_LEN] = (int16_t) v;
+    dev->tap_w++;
+}
+
+static void
 bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     bt848_t      *dev  = (bt848_t *) priv;
@@ -1545,10 +1572,13 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     vinput_src_t *src;
     int           n;
     int           cd;
+    int           stereo;
+    int           bilingual;
     int64_t       now;
 
-    if (!dev->board || (dev->aout == BT_AOUT_NONE))
+    if (!dev->board)
         return;
+    dev->tap_rate = rate;
 
     src = bt_aout_route(dev, &gain, &matrix);
     if (bt_tv_log_on()) {
@@ -1568,8 +1598,11 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         vinput_src_activate(dev->asrc, 0);
         dev->asrc = src;
     }
-    if (!src)
+    if (!src) {
+        for (int i = 0; i < len; i++)
+            bt_tap_put(dev, 0.0);
         return;
+    }
 
     /* the sound follows the picture's clock; resynchronised when they part */
     now = (int64_t) (vinput_time_us(dev->vin) * 48 / 1000);
@@ -1588,7 +1621,8 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         dev->a_pos += n;
     }
 
-    cd = (dev->aout == BT_AOUT_CD);
+    cd = dev->aout;
+    vinput_src_audio_info(src, &stereo, &bilingual);
     for (int i = 0; i < len; i++) {
         const double pos = dev->a_frac + (double) i * step;
         int          k   = (int) pos;
@@ -1604,8 +1638,12 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             k1 = n;
         l = dev->a_buf[k * 2] * (1.0 - f) + dev->a_buf[k1 * 2] * f;
         r = dev->a_buf[k * 2 + 1] * (1.0 - f) + dev->a_buf[k1 * 2 + 1] * f;
+        /* a bilingual source has language 1 on L and 2 on R: sound A and B;
+           a stereo one's sound A is the mono mix, B its right channel */
         switch (matrix) {
-            case MSP_MATRIX_A: /* no bilingual sources: sound A is the mono mix */
+            case MSP_MATRIX_A:
+                out[0] = out[1] = bilingual ? l : (l + r) * 0.5;
+                break;
             case MSP_MATRIX_MONO:
                 out[0] = out[1] = (l + r) * 0.5;
                 break;
@@ -1617,10 +1655,16 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                 out[1] = r;
                 break;
         }
+        out[0] *= gain;
+        out[1] *= gain;
+        bt_tap_put(dev, (out[0] + out[1]) * 0.5);
+        if (dev->aout == BT_AOUT_NONE)
+            continue;
         for (int c = 0; c < 2; c++) {
-            out[c] *= gain;
-            if (cd)
+            if (cd == BT_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
+            else if (cd == BT_AOUT_LINE)
+                sound_line_in_filter_apply(c, &out[c]);
             if (out[c] > 32767.0)
                 out[c] = 32767.0;
             else if (out[c] < -32768.0)
@@ -1654,6 +1698,58 @@ bt_audio_rate(const bt848_t *dev)
     return rate * ((ctl & (1u << 14)) ? 1.0 : 2.0); /* DA_SBR: 8-bit */
 }
 
+/* The A/D path's samples: what the board's audio-out carries (mono, from the
+   tap), through A_GAIN (0.5 + n/6, 1.0 at 3) and A_G2X (+6 dB). The inputs
+   A_SEL picks (tuner, FM, line, SMXC) are all taken to carry that sound: how
+   the boards wire the 878A's audio pins is not known. A_PWRDN gives silence.
+   16-bit samples, or rounded 8-bit ones with DA_SBR; DA_LMT keeps 8000h/80h
+   out. The A/D reads 50 ms behind the tap, resynchronised when it drifts. */
+static void
+bt_adc_fill(bt848_t *dev, uint8_t *buf, int len, double rate)
+{
+    const uint32_t ctl  = dev->audio.dma_ctl;
+    const int      b8   = !!(ctl & (1u << 14));
+    const double   sps  = rate / (b8 ? 1.0 : 2.0);
+    const double   g    = (0.5 + (double) ((ctl >> 28) & 0x0f) / 6.0) * ((ctl & (1u << 27)) ? 2.0 : 1.0);
+    const double   step = (dev->tap_rate > 0) ? ((double) dev->tap_rate / sps) : 0.0;
+    const double   w    = (double) dev->tap_w;
+    const int      n    = b8 ? len : (len / 2);
+
+    memset(buf, 0, len);
+    if ((step <= 0.0) || (ctl & (1u << 26)))
+        return;
+    if ((dev->adc_pos > w) || (dev->adc_pos + (BT_TAP_LEN / 2) < w)) {
+        dev->adc_pos = w - dev->tap_rate * 0.05;
+        if (dev->adc_pos < 0.0)
+            dev->adc_pos = 0.0;
+    }
+    for (int i = 0; i < n; i++) {
+        const uint64_t k = (uint64_t) dev->adc_pos;
+        double         v = 0.0;
+        int            s;
+
+        if (k < dev->tap_w) {
+            v = dev->tap[k % BT_TAP_LEN] * g;
+            dev->adc_pos += step;
+        }
+        s = (v > 32767.0) ? 32767 : ((v < -32768.0) ? -32768 : (int) v);
+        if (b8) {
+            int b = (s + 128) >> 8;
+
+            if (b > 127)
+                b = 127;
+            if ((ctl & (1u << 12)) && (b == -128))
+                b = -127;
+            buf[i] = (uint8_t) b;
+        } else {
+            if ((ctl & (1u << 12)) && (s == -32768))
+                s = -32767;
+            buf[i * 2]     = s & 0xff;
+            buf[i * 2 + 1] = (s >> 8) & 0xff;
+        }
+    }
+}
+
 static void
 bt_audio_timer(void *priv)
 {
@@ -1671,12 +1767,16 @@ bt_audio_timer(void *priv)
     if (rate <= 0.0)
         return;
 
-    /* a field: FM1, AFP_LEN lines of ALP_LEN bytes, VRO; silence */
+    /* a field: FM1, AFP_LEN lines of ALP_LEN bytes, VRO */
     dev->audio_bytes += rate / 1000.0;
     while ((dev->audio_bytes >= alp) && (r->qcount < (BT_QUEUE - 4))) {
+        uint8_t *buf;
+
         if (!dev->audio_pkt)
             bt_q_mark(r, ST_FM1);
-        bt_q_line(r, alp, 0, 0);
+        buf = bt_q_line(r, alp, 0, 0);
+        if (buf)
+            bt_adc_fill(dev, buf, alp, rate);
         dev->audio_bytes -= alp;
         if (++dev->audio_pkt >= afp) {
             bt_q_mark(r, ST_VRO);
@@ -2179,8 +2279,8 @@ bt_init(const device_t *info)
         dev->snow  = vinput_src_open("snow:", pal);
         dev->chans = tv_chanlist_load(device_get_config_string("tv_channels"), dev->plan, pal);
         dev->aout  = device_get_config_int("tv_audio_out");
-        if (dev->aout != BT_AOUT_NONE)
-            dev->snd = sound_source_add_stream(I_NORMAL, bt_aout_get_buffer, dev);
+        /* also with no cable: the 878A's audio A/D hears the board's sound */
+        dev->snd = sound_source_add_stream(I_NORMAL, bt_aout_get_buffer, dev);
     } else
         dev->vin = vinput_init();
 
@@ -2341,10 +2441,11 @@ static const device_config_t bt_tv_config[] = {
         .description    = "Audio out cable",
         .type           = CONFIG_SELECTION,
         .default_string = NULL,
-        .default_int    = BT_AOUT_CD,
+        .default_int    = BT_AOUT_LINE,
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = {
+            { .description = "To the sound card's line input", .value = BT_AOUT_LINE },
             { .description = "To the sound card's CD input", .value = BT_AOUT_CD   },
             { .description = "Straight to the host",         .value = BT_AOUT_HOST },
             { .description = "Not connected",                .value = BT_AOUT_NONE },

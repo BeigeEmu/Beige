@@ -191,6 +191,10 @@ extern void sound_set_cd_audio_filter(void (*filter)(int     channel,
                                                      double *buffer, void *priv),
                                       void *priv);
 extern int  sound_cd_audio_filter_apply(int channel, double *sample); /* Beige */
+extern int  sound_line_in_filter_apply(int channel, double *sample); /* Beige */
+extern void sound_set_line_in_filter(void (*filter)(int     channel,
+                                                    double *buffer, void *priv),
+                                     void *priv); /* Beige */
 extern void sound_set_pc_speaker_filter(void (*filter)(int     channel,
                                                        double *buffer, void *priv),
                                         void *priv);

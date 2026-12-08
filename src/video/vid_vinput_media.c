@@ -139,6 +139,7 @@ struct vinput_media_t {
     int           n_items;
     int64_t       total_us;
     int           stereo;
+    int           bilingual; /* two sound tracks: language 1 on L, 2 on R */
 
     thread_t *thr;
     mutex_t  *mtx;
@@ -283,6 +284,18 @@ media_is_still(const AVFormatContext *fc, int vs)
     return 0;
 }
 
+/* A file's second sound track (another audio stream than the best one,
+   cover art aside), or -1: with one, the channel is bilingual. */
+static int
+media_second_audio(AVFormatContext *fc, int as)
+{
+    for (unsigned i = 0; i < fc->nb_streams; i++) {
+        if (((int) i != as) && (fc->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO))
+            return (int) i;
+    }
+    return -1;
+}
+
 /* Probe a file for the playlist: its length, whether it is a picture. */
 static int
 media_probe_item(vinput_media_t *m, media_item_t *it)
@@ -310,6 +323,8 @@ media_probe_item(vinput_media_t *m, media_item_t *it)
         it->dur_us = 0;
     if ((as >= 0) && (fc->streams[as]->codecpar->ch_layout.nb_channels >= 2))
         m->stereo = 1;
+    if ((as >= 0) && (media_second_audio(fc, as) >= 0))
+        m->bilingual = 1;
     avformat_close_input(&fc);
     return it->dur_us > 0;
 }
@@ -373,8 +388,15 @@ typedef struct {
     int                vs;
     int                as;
     struct SwsContext *sws;
-    int                sws_w, sws_h, sws_fmt;
+    int                sws_w, sws_h, sws_fmt, sws_fields;
     SwrContext        *swr;
+    /* a bilingual file's second track: decoded to mono into b2, which the
+       first track's samples take their right channel from */
+    int                as2;
+    AVCodecContext    *ac2;
+    SwrContext        *swr2;
+    int16_t           *b2;
+    int                b2_n;
     AVFrame           *frame;
     AVPacket          *pkt;
     int64_t            base_us; /* broadcast time of the item's time 0 */
@@ -413,6 +435,9 @@ media_dec_close(media_dec_t *d)
     swr_free(&d->swr);
     avcodec_free_context(&d->vc);
     avcodec_free_context(&d->ac);
+    swr_free(&d->swr2);
+    avcodec_free_context(&d->ac2);
+    free(d->b2);
     av_frame_free(&d->frame);
     av_packet_free(&d->pkt);
     if (d->fc)
@@ -437,12 +462,21 @@ media_dec_open(vinput_media_t *m, media_dec_t *d, const char *url)
         d->vs = -1;
     if (!d->ac)
         d->as = -1;
+    d->as2 = (d->as >= 0) ? media_second_audio(d->fc, d->as) : -1;
+    if (d->as2 >= 0) {
+        d->ac2 = media_open_codec(d->fc, d->as2);
+        d->b2  = d->ac2 ? calloc(MEDIA_ARATE * 2, sizeof(int16_t)) : NULL;
+        if (!d->ac2 || !d->b2)
+            d->as2 = -1;
+        else
+            m->bilingual = 1;
+    }
     if ((d->vs < 0) && (d->as < 0)) {
         media_dec_close(d);
         return 0;
     }
     for (unsigned i = 0; i < d->fc->nb_streams; i++)
-        d->fc->streams[i]->discard = ((int) i == d->vs || (int) i == d->as) ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+        d->fc->streams[i]->discard = ((int) i == d->vs || (int) i == d->as || (int) i == d->as2) ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
     if ((d->as >= 0) && (d->ac->ch_layout.nb_channels >= 2))
         m->stereo = 1;
     d->start      = (d->fc->start_time != AV_NOPTS_VALUE) ? d->fc->start_time : 0;
@@ -475,6 +509,7 @@ media_scale(vinput_media_t *m, media_dec_t *d, const AVFrame *f, uint8_t *dst)
     int              x0, y0;
     uint8_t         *data[4];
     int              stride[4] = { MEDIA_WIDTH * 2, 0, 0, 0 };
+    int              fields;
 
     if (sar.num > 0 && sar.den > 0)
         dar *= (double) sar.num / (double) sar.den;
@@ -487,25 +522,46 @@ media_scale(vinput_media_t *m, media_dec_t *d, const AVFrame *f, uint8_t *dst)
     if (h < 2)
         h = 2;
     x0 = ((MEDIA_WIDTH - w) / 2) & ~1;
-    y0 = (m->lines - h) / 2;
+    y0 = ((m->lines - h) / 2) & ~1; /* even: the fields keep their parity */
 
-    if (!d->sws || (d->sws_w != f->width) || (d->sws_h != f->height) || (d->sws_fmt != f->format)) {
+    /* An interlaced picture scaled to another height has each field scaled
+       on its own into the lines of the same parity: scaling the frame whole
+       would blend the two fields' moments. */
+    fields = (f->flags & AV_FRAME_FLAG_INTERLACED) && (f->height != h) && !(f->height & 1) && !(h & 1);
+    if (!d->sws || (d->sws_w != f->width) || (d->sws_h != f->height) || (d->sws_fmt != f->format) || (d->sws_fields != fields)) {
         const int full = (f->color_range == AVCOL_RANGE_JPEG) || (f->format == AV_PIX_FMT_YUVJ420P) || (f->format == AV_PIX_FMT_YUVJ422P) || (f->format == AV_PIX_FMT_YUVJ444P);
         const int cs   = (f->colorspace == AVCOL_SPC_BT709) ? SWS_CS_ITU709 : SWS_CS_ITU601;
 
         sws_freeContext(d->sws);
-        d->sws = sws_getContext(f->width, f->height, f->format, w, h, AV_PIX_FMT_YUYV422, SWS_BICUBIC, NULL, NULL, NULL);
+        d->sws = sws_getContext(f->width, fields ? (f->height / 2) : f->height, f->format, w, fields ? (h / 2) : h, AV_PIX_FMT_YUYV422, SWS_BICUBIC, NULL, NULL, NULL);
         if (!d->sws)
             return;
         sws_setColorspaceDetails(d->sws, sws_getCoefficients(cs), full, sws_getCoefficients(SWS_CS_ITU601), 0, 0, 1 << 16, 1 << 16);
         d->sws_w   = f->width;
         d->sws_h   = f->height;
         d->sws_fmt = f->format;
+        d->sws_fields = fields;
     }
     media_black(dst, m->lines);
     data[0] = dst + ((size_t) y0 * MEDIA_WIDTH + x0) * 2;
     data[1] = data[2] = data[3] = NULL;
-    sws_scale(d->sws, (const uint8_t *const *) f->data, f->linesize, 0, f->height, data, stride);
+    if (fields) {
+        for (int p = 0; p < 2; p++) {
+            const uint8_t *src[4];
+            int            sstride[4];
+            uint8_t       *dst2[4] = { data[0] + (size_t) p * MEDIA_WIDTH * 2, NULL, NULL, NULL };
+            int            dstride[4] = { MEDIA_WIDTH * 4, 0, 0, 0 };
+
+            /* every other line of each plane (subsampled chroma lines
+               alternate between the fields as the luma lines do) */
+            for (int k = 0; k < 4; k++) {
+                src[k]     = f->data[k] ? (f->data[k] + (size_t) p * f->linesize[k]) : NULL;
+                sstride[k] = f->linesize[k] * 2;
+            }
+            sws_scale(d->sws, src, sstride, 0, f->height / 2, dst2, dstride);
+        }
+    } else
+        sws_scale(d->sws, (const uint8_t *const *) f->data, f->linesize, 0, f->height, data, stride);
 }
 
 /* Wait until the picture queue has room (or the source must reposition):
@@ -568,8 +624,9 @@ media_push_audio(vinput_media_t *m, media_dec_t *d, const AVFrame *f, int64_t t)
 
     if (!d->swr) {
         AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+        AVChannelLayout mono   = AV_CHANNEL_LAYOUT_MONO;
 
-        if (swr_alloc_set_opts2(&d->swr, &stereo, AV_SAMPLE_FMT_S16, MEDIA_ARATE, &f->ch_layout, f->format, f->sample_rate, 0, NULL) < 0)
+        if (swr_alloc_set_opts2(&d->swr, (d->as2 >= 0) ? &mono : &stereo, AV_SAMPLE_FMT_S16, MEDIA_ARATE, &f->ch_layout, f->format, f->sample_rate, 0, NULL) < 0)
             return;
         if (swr_init(d->swr) < 0) {
             swr_free(&d->swr);
@@ -579,6 +636,19 @@ media_push_audio(vinput_media_t *m, media_dec_t *d, const AVFrame *f, int64_t t)
     n = swr_convert(d->swr, &out, MEDIA_ARATE / 5, (const uint8_t **) f->extended_data, f->nb_samples);
     if (n <= 0)
         return;
+    if (d->as2 >= 0) {
+        /* bilingual: track 1 on L, track 2 (from b2) on R */
+        int k = (n < d->b2_n) ? n : d->b2_n;
+
+        for (int i = n - 1; i >= 0; i--) {
+            tmp[i * 2]     = tmp[i];
+            tmp[i * 2 + 1] = 0;
+        }
+        for (int i = 0; i < k; i++)
+            tmp[i * 2 + 1] = d->b2[i];
+        memmove(d->b2, d->b2 + k, (size_t) (d->b2_n - k) * sizeof(int16_t));
+        d->b2_n -= k;
+    }
 
     thread_wait_mutex(m->mtx);
     if (!m->live && (t != AV_NOPTS_VALUE)) {
@@ -615,6 +685,47 @@ media_push_audio(vinput_media_t *m, media_dec_t *d, const AVFrame *f, int64_t t)
     }
     m->a_end_us += (int64_t) n * 1000000 / MEDIA_ARATE;
     thread_release_mutex(m->mtx);
+}
+
+/* A bilingual file's second track: mono at 48 kHz into b2 (2 s; the oldest
+   goes when the first track falls behind). */
+static void
+media_push_audio2(media_dec_t *d, AVPacket *pkt, int64_t from_us)
+{
+    int16_t  tmp[MEDIA_ARATE / 5];
+    uint8_t *out = (uint8_t *) tmp;
+
+    avcodec_send_packet(d->ac2, pkt);
+    while (avcodec_receive_frame(d->ac2, d->frame) >= 0) {
+        const int64_t rel = media_frame_us(d, d->as2, d->frame);
+        int           n;
+
+        if ((rel != AV_NOPTS_VALUE) && (d->base_us + rel < from_us - 50000)) {
+            av_frame_unref(d->frame);
+            continue; /* before the point sought, as the first track */
+        }
+        if (!d->swr2) {
+            AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO;
+
+            if ((swr_alloc_set_opts2(&d->swr2, &mono, AV_SAMPLE_FMT_S16, MEDIA_ARATE, &d->frame->ch_layout, d->frame->format, d->frame->sample_rate, 0, NULL) < 0) || (swr_init(d->swr2) < 0)) {
+                swr_free(&d->swr2);
+                av_frame_unref(d->frame);
+                continue;
+            }
+        }
+        n = swr_convert(d->swr2, &out, MEDIA_ARATE / 5, (const uint8_t **) d->frame->extended_data, d->frame->nb_samples);
+        av_frame_unref(d->frame);
+        if (n <= 0)
+            continue;
+        if (d->b2_n + n > MEDIA_ARATE * 2) {
+            const int drop = d->b2_n + n - MEDIA_ARATE * 2;
+
+            memmove(d->b2, d->b2 + drop, (size_t) (d->b2_n - drop) * sizeof(int16_t));
+            d->b2_n -= drop;
+        }
+        memcpy(d->b2 + d->b2_n, tmp, (size_t) n * sizeof(int16_t));
+        d->b2_n += n;
+    }
 }
 
 /* Live sources are played at the host's pace: wait for a frame's time. */
@@ -660,6 +771,10 @@ media_decode(vinput_media_t *m, media_dec_t *d, int64_t from_us, int64_t limit_u
                 avcodec_send_packet(d->vc, NULL);
             if (d->ac)
                 avcodec_send_packet(d->ac, NULL);
+        } else if ((d->as2 >= 0) && (d->pkt->stream_index == d->as2)) {
+            media_push_audio2(d, d->pkt, m->live ? INT64_MIN + 50000 : from_us);
+            av_packet_unref(d->pkt);
+            continue;
         } else if ((d->pkt->stream_index != d->vs) && (d->pkt->stream_index != d->as)) {
             av_packet_unref(d->pkt);
             continue;
@@ -1012,7 +1127,7 @@ void
 vinput_media_audio_info(const vinput_media_t *m, int *stereo, int *bilingual)
 {
     *stereo    = m ? m->stereo : 0;
-    *bilingual = 0;
+    *bilingual = m ? m->bilingual : 0;
 }
 
 int

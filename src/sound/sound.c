@@ -133,6 +133,9 @@ static volatile int hddaudioon = 0;
 
 static void (*filter_cd_audio)(int channel, double *buffer, void *priv) = NULL;
 static void *filter_cd_audio_p                                          = NULL;
+/* Beige: the sound card's line input, for devices cabled to it (TV cards) */
+static void (*filter_line_in)(int channel, double *buffer, void *priv) = NULL;
+static void *filter_line_in_p                                          = NULL;
 
 void (*filter_pc_speaker)(int channel, double *buffer, void *priv) = NULL;
 void *filter_pc_speaker_p                                          = NULL;
@@ -855,6 +858,26 @@ sound_cd_audio_filter_apply(int channel, double *sample)
     return 1;
 }
 
+/* Beige: puts a sample through the sound card's line input (its line volume
+   and output stage), for devices cabled to it; 0 if the card has none. */
+int
+sound_line_in_filter_apply(int channel, double *sample)
+{
+    if (filter_line_in == NULL)
+        return 0;
+    filter_line_in(channel, sample, filter_line_in_p);
+    return 1;
+}
+
+void
+sound_set_line_in_filter(void (*filter)(int channel, double *buffer, void *priv), void *priv)
+{
+    if ((filter_line_in == NULL) || (filter == NULL)) {
+        filter_line_in   = filter;
+        filter_line_in_p = priv;
+    }
+}
+
 void
 sound_set_cd_audio_filter(void (*filter)(int channel, double *buffer, void *priv), void *priv)
 {
@@ -1044,6 +1067,8 @@ sound_reset(void)
 
     filter_cd_audio   = NULL;
     filter_cd_audio_p = NULL;
+    filter_line_in    = NULL;
+    filter_line_in_p  = NULL;
 
     filter_pc_speaker   = NULL;
     filter_pc_speaker_p = NULL;
@@ -1298,6 +1323,8 @@ sound_close(void)
 
     filter_cd_audio   = NULL;
     filter_cd_audio_p = NULL;
+    filter_line_in    = NULL;
+    filter_line_in_p  = NULL;
 
     filter_pc_speaker   = NULL;
     filter_pc_speaker_p = NULL;
