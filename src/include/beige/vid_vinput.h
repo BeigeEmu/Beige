@@ -87,4 +87,37 @@ extern int vinput_field(const vinput_t *vin);
 /* A line of the current field, YUYV (Y0 U Y1 V): width * 2 bytes. */
 extern const uint8_t *vinput_line(const vinput_t *vin, int line);
 
+/* --- Sources (TV cards) -------------------------------------------------- */
+
+typedef struct vinput_src_t   vinput_src_t;
+typedef struct vinput_media_t vinput_media_t;
+
+/* A port with no source of its own (black until one is set). */
+extern vinput_t *vinput_init_port(int pal);
+/* "bars:", "testcard:", "blue:", "black:", "snow:", a .yuv/.raw file, or
+   a file, folder, stream or device for FFmpeg. Never NULL: what cannot be
+   opened is a blue screen. */
+extern vinput_src_t *vinput_src_open(const char *url, int pal);
+extern void          vinput_src_close(vinput_src_t *src);
+extern int           vinput_src_has_signal(const vinput_src_t *src);
+extern void          vinput_src_activate(vinput_src_t *src, int on);
+extern void          vinput_src_audio_info(const vinput_src_t *src, int *stereo, int *bilingual);
+extern int           vinput_src_audio(vinput_src_t *src, int16_t *buf, int frames, uint64_t t_us);
+/* What the port sends (the caller keeps ownership); NULL for black. */
+extern void          vinput_set_source(vinput_t *vin, vinput_src_t *src);
+extern vinput_src_t *vinput_get_source(const vinput_t *vin);
+extern int           vinput_has_signal(const vinput_t *vin);
+extern uint64_t      vinput_time_us(const vinput_t *vin);
+extern void          vinput_rgb_to_yuv(int r, int g, int b, uint8_t *y, uint8_t *u, uint8_t *v);
+
+/* FFmpeg media (vid_vinput_media.c; without FFmpeg, open returns NULL). */
+extern int             vinput_media_available(void);
+extern vinput_media_t *vinput_media_open(const char *url, int pal);
+extern void            vinput_media_close(vinput_media_t *m);
+extern int             vinput_media_has_signal(const vinput_media_t *m);
+extern void            vinput_media_activate(vinput_media_t *m, int on);
+extern void            vinput_media_frame(vinput_media_t *m, uint8_t *buf, int width, int lines, uint64_t t_us);
+extern void            vinput_media_audio_info(const vinput_media_t *m, int *stereo, int *bilingual);
+extern int             vinput_media_audio(vinput_media_t *m, int16_t *buf, int frames, uint64_t t_us);
+
 #endif /*EMU_VID_VINPUT_H*/

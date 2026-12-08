@@ -31,6 +31,10 @@ static const struct {
     [CAPTURE_CARD_BT848A] = { &bt848a_device },
     [CAPTURE_CARD_BT849A] = { &bt849a_device },
     [CAPTURE_CARD_CX878A] = { &cx878a_device },
+    [CAPTURE_CARD_WINTV_PCI]   = { &wintv_pci_device   },
+    [CAPTURE_CARD_MIRO_PCTV]   = { &miro_pctv_device   },
+    [CAPTURE_CARD_PCTV_PRO]    = { &pctv_pro_device    },
+    [CAPTURE_CARD_PCTV_PRO_21] = { &pctv_pro_21_device },
     { NULL }
     // clang-format on
 };
