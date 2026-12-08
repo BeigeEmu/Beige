@@ -91,10 +91,10 @@ extern int  saa711x_input(void *priv);
 extern int saa711x_output_ready(void *priv);
 /* The MODE bits select a Y/C (S-Video) input. */
 extern int saa711x_input_svideo(void *priv);
-/* A decoder that scales its output (the VPX 3220A's window): the line
-   width in pixels it sends (0: the source's own), lines in and out, blank
-   lines before the picture. */
-extern int saa711x_scale(void *priv, int *lines_in, int *lines_out, int *lead);
+/* A decoder that windows and scales its output (the VPX 3220A): 1 and its
+   window (vid_vpx3225.h's vpx_window_t), 0 for the source's own lines. */
+struct vpx_window_t;
+extern int saa711x_window(void *priv, struct vpx_window_t *w);
 
 /* Philips TDA8425 stereo audio processor: a register stub (write-only). */
 #define TDA8425_I2C_ADDR 0x41 /* 82h */
@@ -103,6 +103,9 @@ extern void *tda8425_init(void *i2c);
 #define PX0002_I2C_ADDR 0x47
 extern void *px0002_init(void *i2c, uint8_t board_id);
 extern void  px0002_close(void *priv);
+/* Philips PCF8574 I/O expander (no registers: one port byte). */
+extern void *pcf8574_init(void *i2c, uint8_t addr);
+extern void  pcf8574_close(void *priv);
 extern void  tda8425_close(void *priv);
 
 #endif /*EMU_VID_TV_I2C_H*/

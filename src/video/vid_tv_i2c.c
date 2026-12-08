@@ -695,11 +695,11 @@ saa711x_output_ready(void *priv)
 }
 
 int
-saa711x_scale(void *priv, int *lines_in, int *lines_out, int *lead)
+saa711x_window(void *priv, struct vpx_window_t *w)
 {
     const saa711x_t *dev = (saa711x_t *) priv;
 
-    return (dev && dev->vpx) ? vpx3220_scale(dev->vpx, lines_in, lines_out, lead) : 0;
+    return (dev && dev->vpx) ? vpx3220_window(dev->vpx, w) : 0;
 }
 
 int
@@ -870,5 +870,67 @@ px0002_close(void *priv)
     if (!dev)
         return;
     i2c_removehandler(dev->i2c, PX0002_I2C_ADDR, 1, px0002_start, px0002_read, px0002_write, px0002_stop, dev);
+    free(dev);
+}
+
+/* ---- Philips PCF8574 8-bit I/O expander ----
+
+   No registers: a write sets the eight quasi-bidirectional port pins, a
+   read returns them (pins written high are inputs pulled high; nothing is
+   wired to them here, so a read gives the last value written, FFh after
+   power-on). The TVTap boards keep one at 4Eh (8-bit address) for their
+   audio switching (Cirrus's PH8574.DRV), and TVTDRV.DRV takes an ACK there
+   for part of the board. */
+typedef struct pcf8574_t {
+    void   *i2c;
+    uint8_t addr;
+    uint8_t port;
+} pcf8574_t;
+
+static uint8_t
+pcf8574_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), UNUSED(void *priv))
+{
+    return 1;
+}
+
+static uint8_t
+pcf8574_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    const pcf8574_t *dev = (pcf8574_t *) priv;
+
+    tv_i2c_log("PCF8574: read = %02X\n", dev->port);
+    return dev->port;
+}
+
+static uint8_t
+pcf8574_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    pcf8574_t *dev = (pcf8574_t *) priv;
+
+    tv_i2c_log("PCF8574: write %02X\n", data);
+    dev->port = data;
+    return 1;
+}
+
+void *
+pcf8574_init(void *i2c, uint8_t addr)
+{
+    pcf8574_t *dev = (pcf8574_t *) calloc(1, sizeof(pcf8574_t));
+
+    dev->i2c  = i2c;
+    dev->addr = addr;
+    dev->port = 0xff;
+    i2c_sethandler(dev->i2c, dev->addr, 1, pcf8574_start, pcf8574_read, pcf8574_write, NULL, dev);
+    return dev;
+}
+
+void
+pcf8574_close(void *priv)
+{
+    pcf8574_t *dev = (pcf8574_t *) priv;
+
+    if (!dev)
+        return;
+    i2c_removehandler(dev->i2c, dev->addr, 1, pcf8574_start, pcf8574_read, pcf8574_write, NULL, dev);
     free(dev);
 }

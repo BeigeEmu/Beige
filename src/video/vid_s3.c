@@ -43,6 +43,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_vpx3225.h>
 #include <beige/vid_tv.h>
 #ifdef ENABLE_S3_LOG
 #include "cpu.h"
@@ -2769,23 +2770,26 @@ s3_lpb_timer(void *priv)
     int       lines   = vinput_field_lines(lpb->vin);
     int       linelen = srcw * 2;
     int       written = 0;
-    int       lin     = 0;
-    int       lout    = 0;
-    int       lead    = 0;
-    int       spix    = saa711x_scale(lpb->decoder, &lin, &lout, &lead);
-    int       slines  = lines;
-    uint8_t   sline[2048];
+    vpx_window_t win;
+    int          spix   = 0; /* pixels a window line carries; 0: the source's lines */
+    int          slines = lines;
+    uint8_t      sline[2048];
 
-    /* A decoder that scales (the VPX 3220A's window) sends the window's
-       lines out at its own width: blank where the window is above or below
-       the picture, fewer lines than in when it scales down. */
-    spix &= ~1;
-    if ((spix > 0) && (spix < srcw) && (spix * 2 <= (int) sizeof(sline)) && (lin > 0) && (lout > 0)) {
+    /* A decoder with a window (the VPX 3220A) sends the window's lines out:
+       each active line scaled to NPixel, HLength pixels of it from HBegin,
+       blank where the window is above or below the picture, lines dropped
+       when fewer go out than come in, and nothing in a field its field flag
+       leaves out. */
+    if (saa711x_window(lpb->decoder, &win) && (win.lin > 0) && (win.lout > 0) && (win.npix >= 2) &&
+        (win.hlen >= 2) && ((win.hlen * 2) <= (int) sizeof(sline))) {
+        const int odd = (vinput_field(lpb->vin) == 0);
+
+        spix    = win.hlen & ~1;
         linelen = spix * 2;
-        lines   = lout; /* the window's lines out */
-    } else
-        spix = 0;
-
+        lines   = (win.lout < win.lin) ? win.lout : win.lin;
+        if ((win.fields == 3) || ((win.fields == 2) && !odd) || ((win.fields == 1) && odd))
+            lines = 0;
+    }
     s3_lpb_load_base(s3);
 
     if (!(lpb->r.mode & S3_LPB_SKIP_FRAMES) || !(lpb->r.frames++ & 1)) {
@@ -2798,8 +2802,8 @@ s3_lpb_timer(void *priv)
             if (spix) {
                 /* the window line this output line comes from (lines in to
                    lines out, never more), less the lines above the picture */
-                const int w  = (lout < lin) ? ((l * lin) / lout) : l;
-                const int fl = w - lead;
+                const int w  = (win.lout < win.lin) ? ((l * win.lin) / win.lout) : l;
+                const int fl = w - win.lead;
 
                 if ((fl < 0) || (fl >= slines)) {
                     for (int p = 0; p < spix * 2; p += 2) {
@@ -2807,13 +2811,19 @@ s3_lpb_timer(void *priv)
                         sline[p + 1] = 128;
                     }
                 } else {
-                    /* nearest pixel pairs, so Y U Y V stays whole */
+                    /* the active line scaled to NPixel; nearest pixel pairs,
+                       so Y U Y V stays whole */
                     const uint8_t *in = vinput_line(lpb->vin, fl);
 
                     for (int p = 0; p < spix; p += 2) {
-                        const int sp = ((p * srcw) / spix) & ~1;
+                        const int sp = (((win.hbeg + p) * srcw) / win.npix) & ~1;
 
-                        memcpy(&sline[p * 2], &in[sp * 2], 4);
+                        if (sp + 1 < srcw)
+                            memcpy(&sline[p * 2], &in[sp * 2], 4);
+                        else {
+                            sline[p * 2] = sline[p * 2 + 2] = 16;
+                            sline[p * 2 + 1] = sline[p * 2 + 3] = 128;
+                        }
                     }
                 }
                 src = sline;

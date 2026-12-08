@@ -126,6 +126,7 @@ struct vpx3225_t {
     uint16_t fp_rd, fp_wr;
     uint16_t fp_data; /* the FP word being read */
     uint16_t win[2][W_REGS]; /* the latched windows */
+    uint16_t win3220[6];     /* VPX 3220A: window 1 (088h-08Dh) as latched by 0F0h bit 5 */
 
     vinput_t *src;
     int       field; /* 0 odd, 1 even */
@@ -222,7 +223,14 @@ vpx3225_fp_read(vpx3225_t *dev, uint16_t addr)
         case FP3220_STATUS:
             if (dev->chip != VPX_3220A)
                 return dev->fp[addr];
-            return vpx3225_signal(dev) ? (vpx3225_pal(dev) ? 0x000 : 0x008) : 0x020;
+            /* data sheet: 4:2 the standard found (000 PAL B/G, 001 NTSC M),
+               5 no video, 9:6 the recognition score, 10 625 lines */
+            return vpx3225_signal(dev) ? (vpx3225_pal(dev) ? 0x7c0 : 0x3c4) : 0x020;
+        case 0x0f1:
+            if (dev->chip != VPX_3220A)
+                return dev->fp[addr];
+            /* Info Word: 5:3 the active standard, 6 625 lines */
+            return vpx3225_pal(dev) ? 0x040 : 0x008;
         default:
             return dev->fp[addr];
     }
@@ -234,6 +242,12 @@ vpx3225_fp_write(vpx3225_t *dev, uint16_t addr, uint16_t value)
     addr &= FP_SIZE - 1;
     value &= 0x0fff;
     vpx3225_log("VPX3225: FP[%03X] = %03X\n", addr, value);
+    if ((dev->chip == VPX_3220A) && (addr == 0x0f0)) {
+        if (value & 0x020)
+            memcpy(dev->win3220, &dev->fp[0x088], sizeof(dev->win3220));
+        dev->fp[addr] = value & ~0x072; /* the latch bits clear themselves */
+        return;
+    }
     switch (addr) {
         case FP_SDT:
         case FP_INSEL:
@@ -280,8 +294,8 @@ vpx3225_reg_read(vpx3225_t *dev, uint8_t reg)
         case I2C_JEDEC2:
             return (uint8_t) dev->field; /* ifield */
         default:
-            if (reg == dev->r_fpsta)
-                return 0x00; /* never busy */
+            if (reg == dev->r_fpsta) /* never busy; the 3220A's 7:3 read 1 */
+                return (dev->chip == VPX_3220A) ? 0xf8 : 0x00;
             return dev->regs[reg];
     }
 }
@@ -541,28 +555,32 @@ vpx3225_set_source(vpx3225_t *dev, vinput_t *src)
         dev->src = src;
 }
 
-/* The VPX 3220A's window 1 (FP 088h-08Dh: vertical begin, lines in, lines
-   out, horizontal begin, horizontal length, number of pixels; Linux's
-   vpx3220.c names them so) as a scaling: the pixels a line is scaled to
-   (HLEN, 9:0) and the lines in and out (9:0), both counted from the
-   window's first line. Diamond's STLTHCAP.DRV asks
-   for HLEN = width + 4 and NPIX = width + 10 (164/170 for 160, 324/332 for
-   320), lines in 240 and out 130/248 for 120/240: HLEN is taken as the
-   scaled width. 0 when not a VPX 3220A or never programmed. */
+/* The VPX 3220A's window 1 (data sheet, July 1996, 3.3 and the FP register
+   table: 088h vertical begin 8:0 -- a field line, 7 the first allowed --,
+   089h lines in 8:0 with the field flag 11:10 (00 both fields, 10 odd only,
+   01 even only, 11 disabled), 08Ah lines out 8:0 (no more than in: lines
+   are dropped, nearest neighbour), 08Bh horizontal begin, 08Ch horizontal
+   length, 08Dh the number of active pixels a line is scaled to). The
+   window is cut from the scaled line: HLength pixels from HBegin. Values
+   take effect when 0F0h bit 5 latches them. 0 when not a VPX 3220A or never
+   latched. */
 int
-vpx3220_scale(const vpx3225_t *dev, int *lines_in, int *lines_out, int *lead)
+vpx3220_window(const vpx3225_t *dev, vpx_window_t *w)
 {
-    if (!dev || (dev->chip != VPX_3220A) || !(dev->fp[0x08c] & 0x3ff))
+    const uint16_t *r = dev ? dev->win3220 : NULL; /* 088h-08Dh as latched */
+
+    if (!dev || (dev->chip != VPX_3220A) || !(r[5] & 0x7ff) || !(r[4] & 0x7ff))
         return 0;
-    /* window lines above the first active one (088h 8:0 the window's first
-       line; negative: it begins inside the picture) */
-    if (lead)
-        *lead = vpx3225_first_active(dev) - (dev->fp[0x088] & 0x1ff);
-    if (lines_in)
-        *lines_in = dev->fp[0x089] & 0x3ff;
-    if (lines_out)
-        *lines_out = dev->fp[0x08a] & 0x3ff;
-    return dev->fp[0x08c] & 0x3ff;
+    w->npix   = r[5] & 0x7ff;
+    w->hbeg   = r[3] & 0x7ff;
+    w->hlen   = r[4] & 0x7ff;
+    w->lin    = r[1] & 0x1ff;
+    w->lout   = r[2] & 0x1ff;
+    w->fields = (r[1] >> 10) & 3;
+    /* window lines above the first active one (negative: it begins inside
+       the picture) */
+    w->lead = vpx3225_first_active(dev) - (r[0] & 0x1ff);
+    return 1;
 }
 
 int

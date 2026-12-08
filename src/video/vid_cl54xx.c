@@ -41,6 +41,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_tv.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
@@ -296,6 +297,8 @@ typedef struct gd54xx_t {
     int        vport_alt;  /* alternate-field capture: skip the next one */
     void      *decoder;    /* an SAA711x on the DDC/I2C bus (option vin_decoder), NULL for none */
     void      *tvboard;    /* a TVTap board's CL-PX0002 controller, with a VPX decoder */
+    void      *tvport;     /* its PCF8574 at 4Eh */
+    tvtuner_t *tuner;      /* its tuner at C2h */
 
     uint8_t pci_regs[256];
     uint8_t int_line;
@@ -5900,6 +5903,14 @@ gd54xx_init(const device_t *info)
                 const char *id = getenv("BEIGE_PX0002_ID");
 
                 gd54xx->tvboard = px0002_init(i2c_gpio_get_bus(gd54xx->i2c), id ? (uint8_t) strtoul(id, NULL, 0) : 0x00);
+                /* TVTDRV.DRV counts the board in only with these too: a
+                   PCF8574 at 4Eh (audio switching) and a tuner its
+                   PXTUNER.DLL finds at C0h-C6h (a Philips FI12xx at C2h,
+                   by the input standard). The tuner does not change the
+                   picture: the video input is the source option's. */
+                gd54xx->tvport = pcf8574_init(i2c_gpio_get_bus(gd54xx->i2c), 0x27);
+                gd54xx->tuner  = tvtuner_init(i2c_gpio_get_bus(gd54xx->i2c), 0x61,
+                                              (gd54xx->vin && vinput_is_pal(gd54xx->vin)) ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
             }
         }
     }
@@ -6018,6 +6029,8 @@ gd54xx_close(void *priv)
     }
     saa711x_close(gd54xx->decoder);
     px0002_close(gd54xx->tvboard);
+    pcf8574_close(gd54xx->tvport);
+    tvtuner_close(gd54xx->tuner);
 
     svga_close(&gd54xx->svga);
 

@@ -149,7 +149,12 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
                 case 1:       /* read transfer (unless we're in an address transfer) */
                     if (!sda) /* master ACKs? */
                         dev->byte = i2c_read(dev->i2c, dev->slave_addr);
+                    else
+                        dev->slave_read = 3; /* Beige: NACKed: the slave lets go of SDA until the next start or stop */
                     i2c_gpio_log(2, "I2C GPIO %s: Read %02X %sACK\n", dev->bus_name, dev->byte, sda ? "N" : "");
+                    break;
+
+                case 3: /* released after a NACK */
                     break;
 
                 default:
