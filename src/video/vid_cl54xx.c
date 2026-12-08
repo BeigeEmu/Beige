@@ -367,6 +367,8 @@ static void
 gd54xx_command_list_blit(gd54xx_t *gd54xx, svga_t *svga);
 static void
 gd54xx_start_blit(uint32_t cpu_dat, uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
+static int gd54xx_blt_logging(void);
+
 static void
 gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
 
@@ -2957,7 +2959,13 @@ gd54xx_readb_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return svga_read_linear(addr, svga);
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    /* Beige: the memory-mapped registers take the top 256 bytes of the
+       populated memory (TRM 9.4.3.2), and of each place it repeats in the
+       4 MB aperture: memory under 4 MB wraps. Cirrus's own Win9x driver
+       (the ComboTV's CIRMM.DRV 1.41) puts them at aperture + 3FFF00h on a
+       5446 whatever its memory size, and with 2 MB polled GR31 at an
+       address that read memory, for ever. */
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR))
             return gd543x_mmio_read(addr & 0x000000ff, gd54xx);
@@ -3005,7 +3013,7 @@ gd54xx_readw_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return svga_readw_linear(addr, svga);
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             temp = gd543x_mmio_readw(addr & 0x000000ff, gd54xx);
             return temp;
@@ -3053,7 +3061,7 @@ gd54xx_readl_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return svga_readl_linear(addr, svga);
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             temp = gd543x_mmio_readl(addr & 0x000000ff, gd54xx);
             return temp;
@@ -3188,7 +3196,7 @@ gd54xx_writeb_linear(uint32_t addr, uint8_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             gd543x_mmio_write(addr & 0x000000ff, val, gd54xx);
@@ -3240,7 +3248,7 @@ gd54xx_writew_linear(uint32_t addr, uint16_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             gd543x_mmio_writew(addr & 0x000000ff, val, gd54xx);
@@ -3311,7 +3319,7 @@ gd54xx_writel_linear(uint32_t addr, uint32_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr >= (svga->vram_max - 256)) && (addr < svga->vram_max)) {
+    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
         if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
             (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
             gd543x_mmio_writel(addr & 0x000000ff, val, gd54xx);
@@ -3805,6 +3813,8 @@ gd543x_mmio_write(uint32_t addr, uint8_t val, void *priv)
 
             case 0x40:
                 old                = gd54xx->blt.status;
+                if (gd54xx_blt_logging())
+                    pclog("CL BLT: GR31 = %02X (was %02X)\n", val, old);
                 /* The progress bit is read-only. */
                 gd54xx->blt.status = val & ~CIRRUS_BLT_PROGRESS;
                 gd543x_recalc_mapping(gd54xx);
@@ -5076,9 +5086,26 @@ gd54xx_mem_sys_dest(uint32_t count, gd54xx_t *gd54xx, svga_t *svga)
     }
 }
 
+/* Beige: BEIGE_CL_BLT_LOG=1 logs GR31 writes and each BitBLT started. */
+static int gd54xx_blt_do_log = -1;
+
+static int
+gd54xx_blt_logging(void)
+{
+    if (gd54xx_blt_do_log < 0) {
+        const char *e     = getenv("BEIGE_CL_BLT_LOG");
+        gd54xx_blt_do_log = (e && (*e == '1'));
+    }
+    return gd54xx_blt_do_log;
+}
+
 static void
 gd54xx_start_blit(uint32_t cpu_dat, uint32_t count, gd54xx_t *gd54xx, svga_t *svga)
 {
+    if ((count == 0xffffffff) && gd54xx_blt_logging())
+        pclog("CL BLT: start mode %02X ext %02X rop %02X %dx%d dst %06X/%d src %06X/%d status %02X\n",
+              gd54xx->blt.mode, gd54xx->blt.modeext, gd54xx->blt.rop, gd54xx->blt.width + 1, gd54xx->blt.height + 1,
+              gd54xx->blt.dst_addr, gd54xx->blt.dst_pitch, gd54xx->blt.src_addr, gd54xx->blt.src_pitch, gd54xx->blt.status);
     if ((gd54xx->blt.mode & CIRRUS_BLTMODE_BACKWARDS) &&
         !(gd54xx->blt.mode & (CIRRUS_BLTMODE_PATTERNCOPY | CIRRUS_BLTMODE_COLOREXPAND)) &&
         !(gd54xx->blt.mode & CIRRUS_BLTMODE_TRANSPARENTCOMP))
