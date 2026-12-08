@@ -181,10 +181,12 @@ vpx3225_defaults(vpx3225_t *dev)
         memcpy(dev->win[w], &dev->fp[w ? FP_WIN2 : FP_WIN1], sizeof(dev->win[w]));
 }
 
+/* Locked: a source with sync (snow -- a TV card's tuner off any station --
+   or no source at all is none). */
 static int
 vpx3225_signal(const vpx3225_t *dev)
 {
-    return dev->src != NULL;
+    return (dev->src != NULL) && vinput_has_signal(dev->src);
 }
 
 static int
@@ -587,6 +589,16 @@ vpx3220_window(const vpx3225_t *dev, vpx_window_t *w)
        the picture) */
     w->lead = vpx3225_first_active(dev) - (r[0] & 0x1ff);
     return 1;
+}
+
+/* FP 021h insel bits 1:0 (the luma input: 0 VIN3, 1 VIN2, 2 VIN1) and FP
+   020h sdt bit 6 (S-VHS: chroma on CIN or VIN1). */
+int
+vpx3225_input(const vpx3225_t *dev, int *svhs)
+{
+    if (svhs)
+        *svhs = dev ? !!(dev->fp[FP_SDT] & 0x040) : 0;
+    return dev ? (dev->fp[FP_INSEL] & 3) : 0;
 }
 
 int

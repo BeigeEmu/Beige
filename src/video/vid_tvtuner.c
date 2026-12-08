@@ -105,8 +105,12 @@ tvtuner_step_hz(const tvtuner_t *t)
 int
 tvtuner_band(const tvtuner_t *t)
 {
-    /* the radio band: an FM module at 50 kHz steps */
+    /* the radio band: an FM module at 50 kHz steps; the FM1236 also with
+       port P2 set on the low band (3dfx's VPXTuner.dll tunes FM with CB CEh,
+       PB ACh: 62.5 kHz steps, P7/P5 the low band, P3 and P2) */
     if (tuner_info[t->type].has_fm && t->programmed && !(t->control & 0x02))
+        return TV_BAND_FM;
+    if ((t->type == TUNER_PHILIPS_FM1236) && t->programmed && ((t->ports & 0xb4) == 0xa4))
         return TV_BAND_FM;
     return TV_BAND_TV;
 }

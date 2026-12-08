@@ -72,6 +72,7 @@ add_library(vid OBJECT
     vid_tvtuner.c
     vid_msp34xx.c
     vid_tvchan.c
+    vid_tvmod.c
     vid_vinput_media.c
 
     # CARDS start here

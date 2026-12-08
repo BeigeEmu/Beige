@@ -1686,7 +1686,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   flags give CPUID leaf 2's L2 descriptor (`cpu_l2_descriptor()`); widen it before adding a flag.
   ATA 48-bit LBA only on disks over 2^28 sectors behind a bus-master controller. svga's
   `dac_render_post(svga, memaddr)` runs after `render` per line (TVP3026 colour key, Bt48x
-  signature analysis). Voodoo3 3500 TV: SAA7114/Bt869 on its I2C (`vid_tv_i2c.c`).
+  signature analysis). Voodoo3 3500 TV: a VPX 3225D, tuner and MSP 3405D on its I2C (2026-12-08, below), the
+  Bt869 encoder (`vid_tv_i2c.c`).
   Round 2 (same day), each costing nothing unless armed/used: memory traps (`mem_trap.c`: an armed
   trap proxies the unbacked 4 KB granules it covers, re-added by `mem_mapping_recalc()` only while
   `mem_traps_armed`; PIIX4/4E device 11-13 ranges, VIA VGA activity A0000-BFFFF); 450GX auxiliary
@@ -2235,6 +2236,22 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     3400C gets the tuned channel's sound and the TIMO audio-out plays it by the MSP's volume, source and matrix
     (`tv_audio_out`: line in by default, CD in, host, none; "miroMEDIA TV: audio-out" log lines on change).
     `Reports\TV inputs on video cards 2026-12-08.md`, Follow-ups 3 to 5.
+    Voodoo3 3500 TV (2026-12-08, branch `v3tv`; `Reports\Voodoo3 3500 TV - VPX, tuner, MSP 2026-12-08.md`): as the
+    real board, a Micronas VPX 3225D at 86h (FP 021h insel: 0 VIN3 tuner, 1 VIN2 composite, 2 VIN1 S-Video with
+    FP 020h bit 6), a Philips tuner at C0h -- FM1236 (NTSC M, with FM radio when the bandswitch byte has
+    `(ports & B4h) == A4h`) on the NTSC/SE/Compaq BIOSes, FI1216 MK2 (PAL B/G) on the PAL/SI ones -- and an MSP
+    3405D at 80h (revision 0204h/0523h); the VPX's lock follows `vinput_has_signal()`, the VMI capture takes the
+    VPX's picture. Options `tv_channels`, `tv_plan` (the board's own or another), `tv_tuner`, `tv_audio_out`; the
+    old SAA7114 configs keep working. The tuner, MSP, channel file and audio-out live in `vid_tvmod.c`
+    (`tv_module_*`, `vid_tv.h`), shared with the miroMEDIA TV (`s3_lpb_t.tv`). Verified in Win98 SE with 3dfx's
+    reference driver (`v3tv-w98`, harness `Work-Rigs\v3tv\harness\v3tvtest.c` calling VCAPDEV.DLL/VPXTUNER.DLL):
+    channel switching (stations lock, empty channels do not, sound follows), a cable scan finds exactly the
+    channel file's stations, FM 94.0/101.1 tune with sound and strength 4 (0 off-station). 3dfx's VPX DLLs:
+    VPXVPEHW.DLL loads only at its preferred base 10000000h (relocated, Windows 98 fails its load with error 0),
+    so it must be loaded before VCAPDEV.DLL or OpenVCapDevice returns -1; VCAPDEV's SetChannel resets the MSP
+    (control 8000h), so a program sets the audio up again after each channel. Open: Video for Windows capture
+    (vpxcap.drv) stops at "Could not Create VideoPort: INVALIDPARAMS" from DirectDraw's video port; the WDM
+    `*3DFX_I2C`/`3DFXV3TV` files and the VisualReality TV application are not on the driver disk.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
