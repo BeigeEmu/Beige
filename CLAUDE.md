@@ -956,6 +956,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   index 1Bh/1Dh (CTRLbase+3/+4), not the codec: on CS4235/39 those two indices are I27/I29 (`ctrl_master`, branch
   `crystal-master`). CS4235/36B record path: the mic goes into the ADC through `cs423x_mic_gain()` (X2/X3 gain,
   +20 dB MBST, CS4235 11111 = mute), LMIM/RMIM per channel and the LIS/RIS summer (X4/X5 bits 6:5).
+  ESS AudioDrive 4-bit mixer inputs (branch `es1869-level`): `ess_4bit_gain()`, the data sheets' dual slope (0 =
+  mute, +3 dB a step to 8, +1.5 dB a step to 15; dB at 15 per input: Audio 1 +1.5, Audio 2 / 32h 0, FM and mic
+  +10.5, CD/AuxB/line +3), not 2 dB steps; ES1788+ master resets to 36h (-6.75 dB). The ES1788+ master is computed
+  (`ess_6bit_gain()`): the old table was filled after the mixer reset, so those cards were silent until the first
+  mixer write. At equal dB the ES1869 and the SB16 give the same level; Beige's SB16 resets its mixer to 0 dB.
 - Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
   (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
   the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
