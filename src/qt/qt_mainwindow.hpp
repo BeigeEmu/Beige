@@ -184,6 +184,7 @@ private slots:
 
 private slots:
     void on_actionShow_non_primary_monitors_triggered();
+    void on_actionMonitor_settings_triggered();
 
     void on_actionOpen_screenshots_folder_triggered();
 
@@ -216,6 +217,7 @@ private:
     void updateMainMonitorMenu();
     void setMainWindowMonitor(int id, int closingId = -1);
     void updateSecondaryInput(RendererStack *renderer);
+    void refreshMonitorNames();
     void repaintPausedMonitor(RendererStack *renderer);
     void processKeyboardInput(bool down, uint32_t keycode);
 #ifdef Q_OS_MACOS
