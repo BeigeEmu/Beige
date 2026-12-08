@@ -1309,6 +1309,7 @@ bt_tv_update(bt848_t *dev)
     const bt_board_t *b   = dev->board;
     const int         mux = (R8(0x004) >> 5) & 0x03;
     tv_chan_t        *ch  = NULL;
+    tv_chan_t        *tch = NULL; /* what the tuner receives, whatever MUXSEL picks */
     vinput_src_t     *src;
     int               off = 0;
     int               fm  = 0;
@@ -1317,20 +1318,25 @@ bt_tv_update(bt848_t *dev)
     if (!b || !dev->vin)
         return;
 
-    if (mux == b->mux_tuner) {
-        if (dev->tuner) {
-            const int band = tvtuner_band(dev->tuner);
+    /* The tuner's IF goes to the MSP (and its AFC to the tuner) whichever
+       input the decoder shows: the tuner's sound stays with a composite
+       picture, as on the board */
+    if (dev->tuner) {
+        const int band = tvtuner_band(dev->tuner);
 
-            fm = (band == TV_BAND_FM);
-            ch = tv_chanlist_find(dev->chans, band, tvtuner_freq(dev->tuner), &off);
-            tvtuner_set_afc(dev->tuner, off, ch != NULL);
-        }
-    } else if (mux == b->mux_composite)
+        fm  = (band == TV_BAND_FM);
+        tch = tv_chanlist_find(dev->chans, band, tvtuner_freq(dev->tuner), &off);
+        tvtuner_set_afc(dev->tuner, off, tch != NULL);
+    }
+
+    if (mux == b->mux_tuner)
+        ch = tch;
+    else if (mux == b->mux_composite)
         ch = tv_chanlist_input(dev->chans, TV_INPUT_COMPOSITE);
     else if (mux == b->mux_svideo)
         ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO);
 
-    if (ch && fm)
+    if (ch && fm && (mux == b->mux_tuner))
         src = dev->snow; /* a radio station has no picture */
     else if (ch)
         src = tv_chan_source(dev->chans, ch);
@@ -1355,8 +1361,8 @@ bt_tv_update(bt848_t *dev)
         int bilingual = 0;
         int std;
 
-        if (ch && ch->src)
-            vinput_src_audio_info(ch->src, &stereo, &bilingual);
+        if (tch && tch->src)
+            vinput_src_audio_info(tch->src, &stereo, &bilingual);
         switch (dev->plan) {
             case TV_PLAN_PAL_I:
                 std = 0x000a;
@@ -1374,7 +1380,7 @@ bt_tv_update(bt848_t *dev)
         }
         if (fm)
             std = 0x0040;
-        msp34xx_set_signal(dev->msp, (ch != NULL) && (mux == b->mux_tuner), stereo, bilingual, std);
+        msp34xx_set_signal(dev->msp, tch != NULL, stereo, bilingual, std);
     }
 }
 
