@@ -30,6 +30,20 @@ enum {
     CAPTURE_CARD_PCTV_PRO_21, /* Pinnacle PCTV Pro, board 2.1 (878A) */
     CAPTURE_CARD_PLAYTV_PRO,  /* Prolink PixelView PlayTV Pro, PV-BT878P+ 9B-9D (878A) */
     CAPTURE_CARD_WINTV_CELEBRITY, /* Hauppauge WinTV-Celebrity (ISA, VxP500) */
+    /* Beige: more Bt848 family boards (vid_bt848.c's bt_boards[]) */
+    CAPTURE_CARD_ATI_TVWONDER,
+    CAPTURE_CARD_ATI_TVWONDER_VE,
+    CAPTURE_CARD_AVERTV98,
+    CAPTURE_CARD_AVERTV_STEREO,
+    CAPTURE_CARD_AVERTV_STUDIO,
+    CAPTURE_CARD_WINCAST_TV,
+    CAPTURE_CARD_FLYVIDEO_EZ,
+    CAPTURE_CARD_FLYVIDEO98,
+    CAPTURE_CARD_VHX,
+    CAPTURE_CARD_PV_BT878P_4C,
+    CAPTURE_CARD_PV_BT878P_4E,
+    CAPTURE_CARD_PV_BT878P_2E,
+    CAPTURE_CARD_PV_BT848P,
     CAPTURE_CARD_COUNT
 };
 
@@ -52,6 +66,19 @@ extern const device_t pctv_pro_device;
 extern const device_t pctv_pro_21_device;
 extern const device_t playtv_pro_device;
 extern const device_t wintv_celebrity_device;
+extern const device_t ati_tvwonder_device;
+extern const device_t ati_tvwonder_ve_device;
+extern const device_t avertv98_device;
+extern const device_t avertv_stereo_device;
+extern const device_t avertv_studio_device;
+extern const device_t wincast_tv_device;
+extern const device_t flyvideo_ez_device;
+extern const device_t flyvideo98_device;
+extern const device_t vhx_device;
+extern const device_t pv_bt878p_4c_device;
+extern const device_t pv_bt878p_4e_device;
+extern const device_t pv_bt878p_2e_device;
+extern const device_t pv_bt848p_device;
 #endif
 
 #ifdef __cplusplus
