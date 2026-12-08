@@ -945,6 +945,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `MACH64_3D_VERIFY=1` shades each batch on the GPU, draws it again serially on the CPU from the same memory,
   compares byte for byte ("Rage Pro 3D verify (GPU)" lines) and keeps the CPU's. Report:
   `F:\Claude\Beige\Reports\Vulkan ports\mach64.md`.
+- Mixer volume steps (2026-12-08, branch `wss-volume`; `F:\Claude\Beige\Reports\WSS codec volume steps 2026-12-08.md`):
+  upstream's dB-to-gain tables were power (dB / 10), so every step was doubled; the WSS codecs (AD1848 family,
+  CS423x, OPTi/YMF7xx/AZT front ends, the GUS's CS4231), ESS master 60h/62h (0.75 dB a unit, 63 = 0 dB) and record
+  level, PAS16 bass/treble (boosts had cut) and the TEA6330T now use amplitude (dB / 20). Added: CS4235 master
+  I27/I29 and DAC2 I18/I19 with FM mute and X19, CS4236B master X14/X15, loopback I13 on every WSS codec, mic to
+  output X2/X3 (+20 dB boost). The CS423x's FM renders on whichever side owns the synth (it read the SB side's
+  music clock, reset to 0 while WSS owned FM: silent). Mono input I26 is not emulated (it would gate the PC
+  speaker). Open: the Crystal Win98 driver's virtual "Master Out" slider writes no register.
 - Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
   (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
   the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
@@ -2130,7 +2138,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     or nothing; the 878A's audio A/D carries the same sound (mono, A_GAIN). PCTV Pro FM: GPIO 8 selects
     tuned/stereo, GPIO 7 reads it (IO_Radio_IsTuned/IsStereo). Verified: WinTV2000 (WinTV-PCI), PCTV Vision
     (all three Pinnacle/miro boards), PCTV Radio (board 4.0 at 96.40 MHz; its autoscan still reports no
-    station -- open). `BEIGE_TV_LOG=1..4`, `BEIGE_I2C_TRACE=<bus>`.
+    station -- open). The tuner's IF reaches the MSP whatever IFORM's MUXSEL shows (`bt_tv_update()` follows
+    the tuner always), and a file channel whose picture is no longer shown drops its pictures and runs on its
+    sound's clock (`vinput_media_picture_off()`), so the tuner's sound stays with a composite picture. PCTV
+    Vision never changes MUXSEL (its Video input setting is saved, IFORM stays 53h). `BEIGE_TV_LOG=1..4`,
+    `BEIGE_I2C_TRACE=<bus>`.
   - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500
