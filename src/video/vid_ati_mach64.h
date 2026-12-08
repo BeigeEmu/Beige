@@ -633,6 +633,7 @@ void    *ati_aiw_init(mach64_t *mach64, int pro);
 void     ati_aiw_close(void *aiw);
 void     ati_aiw_reset(void *aiw);
 void     ati_aiw_cap_written(void *aiw, uint32_t off);
+void     ati_aiw_int_written(void *aiw, uint32_t enables);
 uint8_t  ati_aiw_cap_readb(void *aiw, uint32_t off, uint8_t val);
 int      ati_aiw_overlay_buf(void *aiw);
 void     ati_aiw_patch_bios(mach64_t *mach64);

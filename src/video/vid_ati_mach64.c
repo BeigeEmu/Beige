@@ -2437,6 +2437,8 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                     mach64->crtc_int_cntl &= ~(v & (en << 1)); /* the acknowledges */
                     if (mach64->ragepro)
                         mach64->crtc_int_cntl &= ~(v & 0x80000000); /* CRTC_VBLANK_BIT2_INT */
+                    if (mach64->aiw)
+                        ati_aiw_int_written(mach64->aiw, mach64->crtc_int_cntl & en);
                     mach64_update_irqs(mach64);
                     break;
                 }

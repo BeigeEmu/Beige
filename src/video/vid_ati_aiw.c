@@ -65,14 +65,14 @@
 #define CAPREG(a, r)    ((a)->mach64->gtb_capture[((r) - 0x40) >> 2])
 
 /* CAPTURE_CONFIG */
-#define CFG_INPUT_MODE   (1u << 0)  /* one-shot */
+#define CFG_INPUT_MODE   (1u << 0)  /* one-shot (else continuous) */
 #define CFG_START_FIELD  (1u << 1)
 #define CFG_BUF_MODE     (1u << 2)  /* double buffered */
 #define CFG_START_BUF    (1u << 3)
 #define CFG_BUF_TYPE(c)  (((c) >> 4) & 3) /* 0 field, 1 alternating, 2 frame */
 #define CFG_FIELD_FLIP   (1u << 6)
 #define CFG_MIRROR       (1u << 12)
-#define CFG_ONESHOT_MODE (1u << 14)
+#define CFG_ONESHOT_MODE (1u << 14) /* ONESHOT_MODE_FRAME: a frame, else a field */
 #define CFG_HORZ_DOWN(c) (((c) >> 16) & 3)
 #define CFG_VERT_DOWN(c) (((c) >> 18) & 3)
 #define CFG_OVL_BUF_MODE (1u << 28)
@@ -83,16 +83,23 @@
 #define TRIG_OVL_CUR_BUF (1u << 5)
 #define TRIG_OVL_BUF_ST  (1u << 6)
 #define TRIG_CAP_BUF_ST  (1u << 7)
+#define TRIG_TRIGGER     3u /* write 1: capture the next field/frame; reads 1 pending, 2 in progress, 0 done */
 
 /* CRTC_INT_CNTL status bits */
 #define INT_CAPBUF0      (1u << 17)
 #define INT_CAPBUF1      (1u << 19)
 #define INT_ONESHOT      (1u << 23)
 
-/* The decoder's inputs on the board: MUXSEL's choice. Guesses until a
-   driver's input switching says otherwise. */
+#define AIW_LATCH_ADDR    0x3e /* 7Ch */
+#define AIW_LATCH_MUTE    0x10 /* the board's audio off */
+#define AIW_LATCH_TVAUDIO 0x40 /* the tuner's audio, else the video input's */
+
+/* The decoder's inputs on the board, as ATI's Video Player 5.2 selects them
+   on the Rage II card: MUXSEL 10 (MUX0) the tuner, 01 (MUX2) composite, 11
+   (MUX1) S-video (with the chroma ADC on). Every input but the tuner is the
+   channel list's video input socket, composite or S-video by the decoder's
+   own setting. */
 #define AIW_MUX_TUNER     0
-#define AIW_MUX_COMPOSITE 1
 
 #define AIW_AOUT_LINE 0
 #define AIW_AOUT_CD   1
@@ -132,6 +139,15 @@ typedef struct ati_aiw_t {
     int16_t      *a_buf;
     int           a_buf_len;
     int16_t       a_last[2];
+
+    /* the Rage II card's board latch (a PCF8574A at 70h) */
+    uint8_t latch;
+    uint8_t latch_in;
+
+    int trigger;   /* CAP_TRIGGER's state: 0 done, 1 pending, 2 in progress */
+    int os_req;   /* one-shot host capture: 0 none, 1 asked, 2 a frame's second field next */
+    int os_count;
+    uint32_t int_en; /* CRTC_INT_CNTL's enables, for the log */
 
     uint32_t logged[0x14];
 } ati_aiw_t;
@@ -198,6 +214,19 @@ aiw_aout_source(ati_aiw_t *aiw)
 
     if (!aiw->chans)
         return NULL;
+    if (!aiw->pro) {
+        /* the Rage II card switches and mutes its audio by the board latch */
+        if (aiw->latch & AIW_LATCH_MUTE)
+            return NULL;
+        if (aiw->latch & AIW_LATCH_TVAUDIO) {
+            tv_chan_t *ch = aiw->tuner ? tv_chanlist_find(aiw->chans, TV_BAND_TV, tvtuner_freq(aiw->tuner), &off) : NULL;
+
+            return ch ? tv_chan_source(aiw->chans, ch) : NULL;
+        }
+        if (bt829_mux(aiw->dec) == AIW_MUX_TUNER)
+            return NULL;
+        return aiw->tuned ? aiw->tuned->src : NULL;
+    }
     if (bt829_mux(aiw->dec) == AIW_MUX_TUNER) {
         tv_chan_t *ch = aiw->tuner ? tv_chanlist_find(aiw->chans, TV_BAND_TV, tvtuner_freq(aiw->tuner), &off) : NULL;
 
@@ -297,11 +326,14 @@ aiw_store_field(ati_aiw_t *aiw, uint32_t base, int frame_line, int interleave)
     if (!bt829_field(aiw->dec, aiw->vin, aiw->odd, uyvy, aiw->field, FIELD_W * 2, FIELD_W, FIELD_H, &w, &h))
         return;
 
-    /* The lines and the bytes of each the unit takes. */
+    /* The lines and the bytes of each the unit takes.  The unit counts lines
+       from vertical sync; ATI's drivers put the window's first line on the
+       decoder's first active one (19..258 for 240 NTSC lines), so the window
+       is taken from the decoder's first line on. */
     if (y1 < y0)
         y1 = y0;
-    if (y0 >= h)
-        y0 = 0;
+    y1 -= y0;
+    y0 = 0;
     if (y1 >= h)
         y1 = h - 1;
     if (!xn)
@@ -348,12 +380,43 @@ aiw_capture(ati_aiw_t *aiw)
     if (!(trig & TRIG_CAPTURE_EN))
         return;
 
-    if (cfg & CFG_ONESHOT_MODE) {
-        /* one field to ONESHOT_BUF_OFFSET, then done */
-        aiw_store_field(aiw, CAPREG(aiw, CAP_ONESHOT_OFFSET), 0, 0);
-        CAPREG(aiw, CAP_TRIG_CNTL) &= ~TRIG_CAPTURE_EN;
-        mach64_aiw_irq(mach64, INT_ONESHOT);
-        return;
+    if ((cfg & CFG_INPUT_MODE) && (aiw->trigger == 1))
+        aiw->os_req = 1; /* one-shot input mode: CAP_TRIGGER asks for it too */
+
+    if (aiw->os_req) {
+        /* the one-shot host capture: the next field (or, with
+           ONESHOT_MODE_FRAME, the next frame from START_FIELD's field on)
+           to ONESHOT_BUF_OFFSET, then ONESHOT_CAP_INT. ATI's capture driver
+           asks for one by writing ONESHOT_BUF_OFFSET while the continuous
+           capture runs (CAPTURE_CONFIG 40h), with only that interrupt on. */
+        const uint32_t ob    = CAPREG(aiw, CAP_ONESHOT_OFFSET) & 0x7fffff;
+        const int      frame = !!(cfg & CFG_ONESHOT_MODE);
+        int            done  = 1;
+
+        if ((aiw->os_req == 1) && frame && !first)
+            done = 0;
+        else if (frame) {
+            aiw_store_field(aiw, ob, aiw->os_req - 1, 1);
+            done = (aiw->os_req++ == 2);
+        } else
+            aiw_store_field(aiw, ob, 0, 0);
+        if (done) {
+            aiw->os_req = 0;
+            if (cfg & CFG_INPUT_MODE) {
+                aiw->trigger = 0;
+                CAPREG(aiw, CAP_TRIG_CNTL) &= ~TRIG_TRIGGER;
+            }
+            mach64_aiw_irq(mach64, INT_ONESHOT);
+            if (aiw->os_count++ < 4)
+                aiw_log("%s: one-shot %s into %06X\n", aiw_name(aiw), frame ? "frame" : "field", ob);
+        }
+    }
+    if (cfg & CFG_INPUT_MODE)
+        return; /* no continuous capture */
+
+    if (aiw->trigger == 1) {
+        aiw->trigger = 2;
+        CAPREG(aiw, CAP_TRIG_CNTL) = (trig & ~TRIG_TRIGGER) | 2;
     }
 
     switch (type) {
@@ -381,6 +444,8 @@ aiw_capture(ati_aiw_t *aiw)
     if ((type != 2) || !first) {
         /* the buffer is complete */
         aiw->last_buf = buf;
+        CAPREG(aiw, CAP_TRIG_CNTL) &= ~TRIG_TRIGGER; /* a triggered capture is complete */
+        aiw->trigger = 0;
         if (buf)
             CAPREG(aiw, CAP_TRIG_CNTL) |= TRIG_CAP_BUF_ST;
         else
@@ -419,9 +484,32 @@ ati_aiw_cap_written(void *priv, uint32_t off)
 
     if ((i < 0) || (i >= 0x14))
         return;
+    if (((i << 2) + 0x40) == CAP_TRIG_CNTL) {
+        /* CAP_TRIGGER: 1 starts a capture, else no action; it reads its
+           state (Rage 128 CAP0_TRIGGER_R/_W: the GT-B's player waits on it) */
+        uint32_t *t = &aiw->mach64->gtb_capture[i];
+
+        if (!(off & 3) && ((*t & TRIG_TRIGGER) == 1))
+            aiw->trigger = 1;
+        *t = (*t & ~TRIG_TRIGGER) | aiw->trigger;
+    }
+    if (((i << 2) + 0x40) == CAP_ONESHOT_OFFSET && ((off & 3) == 3))
+        aiw->os_req = 1; /* a one-shot host capture asked for */
     if (aiw->mach64->gtb_capture[i] != aiw->logged[i]) {
         aiw->logged[i] = aiw->mach64->gtb_capture[i];
         aiw_log("%s: capture [%02X] = %08X\n", aiw_name(aiw), (i << 2) + 0x40, aiw->logged[i]);
+    }
+}
+
+/* CRTC_INT_CNTL was written: log its enables when they change. */
+void
+ati_aiw_int_written(void *priv, uint32_t enables)
+{
+    ati_aiw_t *aiw = (ati_aiw_t *) priv;
+
+    if (enables != aiw->int_en) {
+        aiw->int_en = enables;
+        aiw_log("%s: CRTC_INT_CNTL enables %08X\n", aiw_name(aiw), enables);
     }
 }
 
@@ -485,7 +573,55 @@ ati_aiw_reset(void *priv)
         tvtuner_reset(aiw->tuner);
     aiw->frame_buf = 0;
     aiw->last_buf  = 0;
+    aiw->trigger   = 0;
+    aiw->os_req    = 0;
+    aiw->latch     = 0xff; /* a PCF8574 comes up with every pin high */
     memset(aiw->logged, 0, sizeof(aiw->logged));
+}
+
+/* --- The board latch ----------------------------------------------------- *
+ *
+ * ATI's modular capture drivers (TUNER.DLL, SWITCHER.DLL, TRIGGER.DLL,
+ * DECBT819.DLL and PH8524.DLL of the Video Player 5.2) tell their boards
+ * apart by an 8-bit I2C port (PCF8574/8574A) at 70h, 40h, 78h, 76h, 72h, 42h
+ * or 7Ch: they read it, write it back with the low bits set (a PCF8574's
+ * inputs) and read it again. The address is the board: 70h/40h/78h have the
+ * Bt819 at 88h and the tuner at C0h (the ATI-TV add-ons on the AMC
+ * connector), 72h/42h/7Ch/76h the decoder at 8Ah and the tuner at C6h; with
+ * 70h/72h PH8524.DLL looks for a TDA8425 (bit 4), with 76h (and no port at
+ * all) the tuner type comes from the BIOS's multimedia table through the
+ * display driver's escape 7306h, accepted only for product types 2-4 (the
+ * All-in-Wonder Pro and Plus). The low nibble is the tuner type. 7Ch is the
+ * one left for the All-in-Wonder: decoder at 8Ah, tuner at C6h, no TDA8425,
+ * the audio switched by SWITCHER.DLL through the port, and DECBT819.DLL
+ * swapping its inputs 1 and 2. The player writes bit 6 set for the tuner's
+ * audio, clear for the video input's, and bit 4 set to mute (E1h TV, B1h
+ * muted, A1h video in). All of this is read from those
+ * modules: the part and its address on the real card are not known. */
+static uint8_t
+aiw_latch_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), UNUSED(void *priv))
+{
+    return 1;
+}
+
+static uint8_t
+aiw_latch_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    const ati_aiw_t *aiw = (const ati_aiw_t *) priv;
+
+    /* quasi-bidirectional: a pin written 1 reads its input */
+    return aiw->latch & aiw->latch_in;
+}
+
+static uint8_t
+aiw_latch_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    ati_aiw_t *aiw = (ati_aiw_t *) priv;
+
+    if (data != aiw->latch)
+        aiw_log("%s: board latch = %02X\n", aiw_name(aiw), data);
+    aiw->latch = data;
+    return 1;
 }
 
 void *
@@ -509,9 +645,16 @@ ati_aiw_init(mach64_t *mach64, int pro)
 
     /* The Rage II card: the FI1236 (NTSC M) and a Bt829 at 8Ah; the Pro: the
        Temic 4006 FN5 (a PAL B/G-D/K-I module, the 4002 FH5's IF) and a
-       Bt829B. The addresses are what ATI's drivers look for. */
+       Bt829B. The addresses are what ATI's drivers look for: the decoder at
+       8Ah, the tuner at C6h (TUNER.DLL's for the 7Ch board and for a board
+       known from its BIOS table). */
     aiw->dec   = bt829_init(bus, 0x45, pro ? BT829_BT829B : BT829_BT829);
-    aiw->tuner = tvtuner_init(bus, 0x61, pro ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
+    aiw->tuner = tvtuner_init(bus, 0x63, pro ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
+    if (!pro) {
+        aiw->latch    = 0xff;
+        aiw->latch_in = 0xe0 | 0x01; /* bits 7:5 pulled up, bit 4 low, the FI1236 (type 1) */
+        i2c_sethandler(bus, AIW_LATCH_ADDR, 1, aiw_latch_start, aiw_latch_read, aiw_latch_write, NULL, aiw);
+    }
 
     aiw->aout = device_get_config_int("tv_audio_out");
     if (aiw->aout != AIW_AOUT_NONE)
@@ -535,6 +678,8 @@ ati_aiw_close(void *priv)
     vinput_close(aiw->vin);
     vinput_src_close(aiw->snow);
     tv_chanlist_close(aiw->chans);
+    if (!aiw->pro)
+        i2c_removehandler(i2c_gpio_get_bus(aiw->mach64->i2c), AIW_LATCH_ADDR, 1, aiw_latch_start, aiw_latch_read, aiw_latch_write, NULL, aiw);
     tvtuner_close(aiw->tuner);
     bt829_close(aiw->dec);
     free(aiw->a_buf);
