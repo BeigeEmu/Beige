@@ -2132,7 +2132,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `vid_msp34xx.c` (MSP telegrams; a complete write telegram followed by more bytes without STOP/START starts
     over at a device address -- Pinnacle's driver sends its reset, release and first DSP write so), `vid_tvchan.c`
     (channel plans PAL B/G, I, D/K, NTSC air/cable; extended M3U `beige-channel`/`beige-freq`/`beige-band`/
-    `beige-input`), `vid_vinput.c` sources (sources count their users) and `vid_vinput_media.c` (FFmpeg:
+    `beige-input`; FM stations only in 87.5-108.0 MHz: one outside is placed in the band, unplaced ones go from 87.5 MHz in 0.4 MHz steps), `vid_vinput.c` sources (sources count their users) and `vid_vinput_media.c` (FFmpeg:
     files and folders broadcast by emulated time, streams and `dshow:`/`v4l2:` devices live, letterbox to 4:3,
     interlaced pictures scaled field by field, two audio tracks = bilingual; a sound-only source -- a radio
     station -- runs on the sound's clock). FFmpeg is a minimal static build in `F:\Claude\Beige\Deps\ffmpeg-min`
