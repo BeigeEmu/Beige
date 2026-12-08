@@ -2272,8 +2272,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (PAL plans: FI1216 MK2) at C2h and an MSP 3440G at 80h (new `MSP_3440G` in `vid_msp34xx.c`, a G-family part,
     product 2844h inferred); the ZR36060 on the CODEC bus (miscctl bit 2 RESET#, 3 SLEEP#; device ID 33h, revision
     01h, a 1 KB register file). Not modelled: the TV-out encoder, VBI capture, compressed data. No Matrox
-    capture software is on disk: verified by `Work-Rigsrgrg-test.py` (automation memw/memr and the I2C bus
-    bit-banged through the DAC, on a Win98 SE rig, `Work-Rigsrgrg-w98g100`). `BEIGE_MGA_VIN_LOG=1`,
+    capture software is on disk: verified by `Work-Rigs\rrg\rrg-test.py` (automation memw/memr and the I2C bus
+    bit-banged through the DAC, on a Win98 SE rig, `Work-Rigs\rrg\rrg-w98g100`). `BEIGE_MGA_VIN_LOG=1`,
     `BEIGE_TV_LOG=1` log it. The Productiva G100 is a normal build option now (`option(G100 ... ON)`, was DEV_BRANCH).
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
