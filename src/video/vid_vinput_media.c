@@ -156,6 +156,7 @@ struct vinput_media_t {
     int         have_shown;
     int64_t     want_us;
     int         want_valid;
+    int         pic_reader; /* the picture is asked for (else sound only: a radio station) */
 
     int16_t *aring;
     int      a_rd;
@@ -585,7 +586,9 @@ media_wait_room(vinput_media_t *m, int64_t t)
         thread_release_mutex(m->mtx);
         if (moved)
             return 2;
-        if (!full || m->live)
+        /* with nobody reading pictures (a radio station's sound) the
+           oldest is dropped instead of waiting */
+        if (!full || m->live || !m->pic_reader)
             return 0;
         thread_wait_event(m->wake, 20);
         thread_reset_event(m->wake);
@@ -818,7 +821,8 @@ media_decode(vinput_media_t *m, media_dec_t *d, int64_t from_us, int64_t limit_u
                         av_packet_unref(d->pkt);
                         return w;
                     }
-                    media_push_pic(m, d, d->frame, t);
+                    if (m->pic_reader)
+                        media_push_pic(m, d, d->frame, t);
                     m->failed = 0;
                 }
                 av_frame_unref(d->frame);
@@ -828,8 +832,9 @@ media_decode(vinput_media_t *m, media_dec_t *d, int64_t from_us, int64_t limit_u
             return 0;
         av_packet_unref(d->pkt);
 
-        /* sound only: keep within a second of the wanted time */
-        if (!d->vc && !m->live) {
+        /* sound only (no picture stream, or nobody reading pictures):
+           keep within a second of the wanted time */
+        if ((!d->vc || !m->pic_reader) && !m->live) {
             for (;;) {
                 int ahead;
                 int moved;
@@ -838,7 +843,8 @@ media_decode(vinput_media_t *m, media_dec_t *d, int64_t from_us, int64_t limit_u
                     return 1;
                 thread_wait_mutex(m->mtx);
                 ahead = m->want_valid && (m->a_end_us > m->want_us + 1000000);
-                moved = m->want_valid && ((m->a_end_us + 2000000 < m->want_us) || (m->a_end_us > m->want_us + 5000000));
+                /* only once there is sound: before the first, a_end_us means nothing */
+                moved = m->want_valid && m->a_count && ((m->a_end_us + 2000000 < m->want_us) || (m->a_end_us > m->want_us + 5000000));
                 thread_release_mutex(m->mtx);
                 if (moved)
                     return 2;
@@ -1045,6 +1051,7 @@ vinput_media_activate(vinput_media_t *m, int on)
         media_flush(m);
         thread_wait_mutex(m->mtx);
         m->want_valid = 0;
+        m->pic_reader = 0;
         m->have_shown = 0;
         media_black(m->shown, m->lines);
         thread_release_mutex(m->mtx);
@@ -1098,6 +1105,7 @@ vinput_media_frame(vinput_media_t *m, uint8_t *buf, int width, int lines, uint64
     }
 
     thread_wait_mutex(m->mtx);
+    m->pic_reader = 1;
     if (!m->live) {
         m->want_us    = (int64_t) t_us;
         m->want_valid = 1;
@@ -1136,6 +1144,15 @@ vinput_media_audio(vinput_media_t *m, int16_t *buf, int frames, uint64_t t_us)
     int i = 0;
 
     thread_wait_mutex(m->mtx);
+    if (!m->live && !m->pic_reader) {
+        /* sound only: the sound says what time it is */
+        const int first = !m->want_valid;
+
+        m->want_us    = (int64_t) t_us;
+        m->want_valid = 1;
+        if (first)
+            thread_set_event(m->wake);
+    }
     if (!m->live && m->a_count) {
         /* line the ring up with the time asked for */
         const int64_t rd_us = m->a_end_us - (int64_t) m->a_count * 1000000 / MEDIA_ARATE;

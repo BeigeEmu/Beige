@@ -1209,7 +1209,36 @@ bt_tv_log_on(void)
 static uint32_t
 bt_gpio_pins(const bt848_t *dev)
 {
-    return dev->board ? dev->board->gpio_in : 0;
+    uint32_t pins;
+
+    if (!dev->board)
+        return 0;
+    pins = dev->board->gpio_in;
+    if ((dev->board == &bt_boards[BT_BOARD_PCTV_PRO4]) || (dev->board == &bt_boards[BT_BOARD_PCTV_PRO2])) {
+        /* The FM detector (io_PCTV.dll's IO_Radio_IsTuned/IsStereo): GPIO 8
+           selects tuned (1) or stereo (0), GPIO 7 reads it, low = yes. Only
+           in the radio band, on a station of the channel list. */
+        int yes = 0;
+
+        if (dev->tuner && dev->chans && (tvtuner_band(dev->tuner) == TV_BAND_FM)) {
+            int        off;
+            tv_chan_t *ch = tv_chanlist_find(dev->chans, TV_BAND_FM, tvtuner_freq(dev->tuner), &off);
+
+            if (ch && (off >= -50) && (off <= 50)) {
+                if (dev->gpio_out & 0x100)
+                    yes = 1;
+                else {
+                    int stereo    = 0;
+                    int bilingual = 0;
+
+                    vinput_src_audio_info(tv_chan_source(dev->chans, ch), &stereo, &bilingual);
+                    yes = stereo;
+                }
+            }
+        }
+        pins = (pins & ~0x80u) | (yes ? 0 : 0x80);
+    }
+    return pins;
 }
 
 /* Hauppauge's tagged EEPROM (the layout Linux's tveeprom.c reads): a
@@ -1492,6 +1521,7 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
     tv_chan_t        *ch   = NULL;
     const uint32_t    g    = (dev->gpio_out & dev->gpio_oe) | (bt_gpio_pins(dev) & ~dev->gpio_oe);
     int               msp  = (dev->msp != NULL);
+    int               radio = 0; /* the PCTV Pro's own FM path */
 
     *gain   = 0.0;
     *matrix = MSP_MATRIX_STEREO;
@@ -1502,7 +1532,17 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
            (inferred, no schematic) */
         if ((g & 0x08) || ((g & 0x03) == 3))
             return NULL;
-        if ((g & 0x03) == 2) {
+        if (((g & 0x03) == 1) && (((g >> 16) & 0x03) == 1)) {
+            /* io_PCTV.dll's source table: 10001h radio, 20001h TV (the
+               MSP). The radio's sound comes from the board's own FM IF and
+               TDA7040T stereo decoder, not the MSP (PCTV Radio never
+               programs the MSP) */
+            msp     = 0;
+            radio   = 1;
+            from    = 0;
+            *gain   = 1.0;
+            *matrix = MSP_MATRIX_STEREO;
+        } else if ((g & 0x03) == 2) {
             msp     = 0;
             from    = 0;
             *gain   = 1.0;
@@ -1540,7 +1580,7 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
         if (!dev->tuner)
             return NULL;
         ch = tv_chanlist_find(dev->chans, tvtuner_band(dev->tuner), tvtuner_freq(dev->tuner), &off);
-        if (!msp)
+        if (!msp && !radio)
             *matrix = MSP_MATRIX_MONO; /* the tuner's own sound output is mono */
     } else {
         ch = tv_chanlist_input(dev->chans, TV_INPUT_COMPOSITE);
