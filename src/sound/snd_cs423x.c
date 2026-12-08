@@ -837,8 +837,8 @@ cs423x_get_music_buffer(int32_t *buffer, uint16_t len, void *priv)
         uint8_t bpd_mask = (dev->type >= CRYSTAL_CS4235) ? 0xb1 : 0xb5;
         if (!(dev->regs[2] & bpd_mask) && !(dev->indirect_regs[9] & 0x06)) {
             for (uint16_t c = 0; c < len * 2; c += 2) {
-                buffer[c] += (opl_buf[c] * dev->ad1848.fm_vol_l) >> 16;
-                buffer[c + 1] += (opl_buf[c + 1] * dev->ad1848.fm_vol_r) >> 16;
+                buffer[c] += (int32_t) (((int64_t) opl_buf[c] * dev->ad1848.fm_vol_l) >> 16); /* Beige: 64-bit, the gain reaches +12 dB */
+                buffer[c + 1] += (int32_t) (((int64_t) opl_buf[c + 1] * dev->ad1848.fm_vol_r) >> 16); /* Beige: 64-bit, the gain reaches +12 dB */
             }
         }
 
@@ -1280,9 +1280,9 @@ cs423x_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        cs423x_input_gain_vols_4bits[c] = (int) (attenuation);
+        cs423x_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     /* CS423x SBPro codec has a nondefeatable lowpass filter */

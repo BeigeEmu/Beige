@@ -3924,9 +3924,9 @@ gus_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        iw_input_gain_vols_4bits[c] = (int) (attenuation);
+        iw_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     return gus;
@@ -4159,7 +4159,7 @@ gus_pnp_init(const device_t *info)
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         iw_vols_5bits_master_gain[c] = (attenuation * 65536);
     }
@@ -4175,9 +4175,9 @@ gus_pnp_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        iw_input_gain_vols_4bits[c] = (int) (attenuation);
+        iw_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     gus->voices = 14;

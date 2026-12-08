@@ -108,6 +108,16 @@ ad1848_updatevolmask(ad1848_t *ad1848)
     ad1848_log("AD1848: updatevolmask(%02X)\n", ad1848->wave_vol_mask);
 }
 
+/* Beige: a DAC sample through the DAC attenuation (I6/I7). The CS4236B's 7-bit
+   master digital volume reaches +12 dB, so the result is clamped, not wrapped. */
+static __inline int16_t
+ad1848_dac_vol(int32_t sample, int index)
+{
+    const int64_t v = ((int64_t) sample * ad1848_vols_7bits[index]) >> 16;
+
+    return (int16_t) ((v > 32767) ? 32767 : ((v < -32768) ? -32768 : v));
+}
+
 double low_fir_ad1848_coef[SB16_NCoef];
 
 static __inline double
@@ -1294,12 +1304,12 @@ ad1848_pio_poll(void *priv)
         if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
-            ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_l = ad1848_dac_vol(ad1848->out_l, ad1848->regs[6] & ad1848->wave_vol_mask);
 
         if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
-            ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_r = ad1848_dac_vol(ad1848->out_r, ad1848->regs[7] & ad1848->wave_vol_mask);
 
         /* PIO playback counts samples and interrupts like DMA playback does. */
         if (fifo_get_count(ad1848->play_fifo) != fifo_before) {
@@ -1410,12 +1420,12 @@ ad1848_poll(void *priv)
         if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
-            ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_l = ad1848_dac_vol(ad1848->out_l, ad1848->regs[6] & ad1848->wave_vol_mask);
 
         if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
-            ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_r = ad1848_dac_vol(ad1848->out_r, ad1848->regs[7] & ad1848->wave_vol_mask);
 
         if (ad1848->count < 0) {
             ad1848->count     = ad1848->regs[15] | (ad1848->regs[14] << 8);
@@ -1653,7 +1663,7 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
                 attenuation -= 48.0;
         }
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1848_vols_7bits[c] = (int) (attenuation * 65536);
     }
@@ -1671,7 +1681,7 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1848_vols_5bits_aux_gain[c] = (attenuation * 65536);
     }

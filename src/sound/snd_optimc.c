@@ -1440,7 +1440,7 @@ optimc_init(const device_t *info)
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         opti930_vols_5bits[c] = (attenuation * 65536);
     }
@@ -1456,9 +1456,9 @@ optimc_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        optimc_input_gain_vols_4bits[c] = (int) (attenuation);
+        optimc_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     /* OPTi 929 SBPro codec has a nondefeatable lowpass filter */

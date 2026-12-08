@@ -321,9 +321,9 @@ wss_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        wss_input_gain_vols_4bits[c] = (int) (attenuation);
+        wss_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     return wss;
@@ -431,9 +431,9 @@ ncr_audio_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        wss_input_gain_vols_4bits[c] = (int) (attenuation);
+        wss_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     return wss;
