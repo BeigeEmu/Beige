@@ -93,6 +93,25 @@ SettingsSound::SettingsSound(QWidget *parent)
         ui->comboBoxFM->setCurrentIndex(selectedRow);
     }
 
+    {
+        // C/MS
+        auto *modelCMS      = ui->comboBoxCMS->model();
+        auto  removeRowsCMS = modelCMS->rowCount();
+        auto  selectedRow   = 0;
+
+        int rowCMS = Models::AddEntry(modelCMS, tr("SAASound (more accurate)"), 0);
+        if (!cms_legacy)
+            selectedRow = rowCMS - removeRowsCMS;
+        rowCMS = Models::AddEntry(modelCMS, tr("Legacy"), 1);
+        if (cms_legacy)
+            selectedRow = rowCMS - removeRowsCMS;
+
+        modelCMS->removeRows(0, removeRowsCMS);
+        ui->comboBoxCMS->setEnabled(modelCMS->rowCount() > 0);
+        ui->comboBoxCMS->setCurrentIndex(-1);
+        ui->comboBoxCMS->setCurrentIndex(selectedRow);
+    }
+
     populateAudioDevices(sound_backend_current);
 
     {
@@ -233,6 +252,7 @@ SettingsSound::changed()
     else
         has_changed |= mpu401Changed();
     has_changed  |= (sound_sample_rate           != ui->comboBoxSampleRate->currentData().toInt());
+    has_changed  |= (cms_legacy                 != ui->comboBoxCMS->currentData().toInt());
 
     soft_changed |= (sound_input_enabled         != (ui->checkBoxSoundInput->isChecked() ? 1 : 0));
     soft_changed |= (QString(sound_input_dev_name) != ui->comboBoxAudioInputDevice->currentData().toString());
@@ -306,7 +326,8 @@ SettingsSound::save(int soft)
         sound_card_current[i] = cbox->currentData().toInt();
     }
 
-    fm_driver = ui->comboBoxFM->currentData().toInt();
+    fm_driver  = ui->comboBoxFM->currentData().toInt();
+    cms_legacy = ui->comboBoxCMS->currentData().toInt();
 
     mpu401_standalone_enable = ui->checkBoxMPU401->isChecked() ? 1 : 0;
 

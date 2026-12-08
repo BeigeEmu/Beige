@@ -197,6 +197,17 @@
            <widget class="QComboBox" name="comboBoxSampleRate">
             <property name="maxVisibleItems">
              <number>10</number>
+          <item row="5" column="0">
+           <widget class="QLabel" name="labelCMS">
+            <property name="text">
+             <string>C/MS synth driver:</string>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="1" colspan="2">
+           <widget class="QComboBox" name="comboBoxCMS">
+            <property name="maxVisibleItems">
+             <number>30</number>
             </property>
             <property name="sizePolicy">
              <sizepolicy hsizetype="MinimumExpanding" vsizetype="Fixed">
@@ -408,6 +419,7 @@
   <tabstop>pushButtonConfigureSoundCard4</tabstop>
   <tabstop>comboBoxFM</tabstop>
   <tabstop>comboBoxSampleRate</tabstop>
+  <tabstop>comboBoxCMS</tabstop>
   <tabstop>checkBoxSoundInput</tabstop>
   <tabstop>comboBoxAudioInputDevice</tabstop>
   <tabstop>comboBoxAudioInputRate</tabstop>
