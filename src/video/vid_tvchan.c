@@ -350,7 +350,7 @@ tv_freq_taken(const tv_chanlist_t *cl, int band, int freq)
 {
     for (int i = 0; i < cl->count; i++) {
         if ((cl->ch[i].input == TV_INPUT_TUNER) && (cl->ch[i].band == band) && cl->ch[i].freq &&
-            (abs(cl->ch[i].freq - freq) < TV_AFC_WINDOW_KHZ))
+            (abs(cl->ch[i].freq - freq) < ((band == TV_BAND_FM) ? TV_FM_WINDOW_KHZ : TV_AFC_WINDOW_KHZ)))
             return 1;
     }
     return 0;
