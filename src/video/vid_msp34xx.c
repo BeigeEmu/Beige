@@ -74,23 +74,21 @@ struct msp34xx_t {
     int std;
 };
 
-#ifdef ENABLE_MSP34XX_LOG
-int msp34xx_do_log = ENABLE_MSP34XX_LOG;
-
+/* BEIGE_TV_LOG=1 in the environment logs the TV board's parts. */
 static void
 msp34xx_log(const char *fmt, ...)
 {
-    va_list ap;
+    static int on = -1;
+    va_list    ap;
 
-    if (msp34xx_do_log) {
+    if (on < 0)
+        on = getenv("BEIGE_TV_LOG") != NULL;
+    if (on) {
         va_start(ap, fmt);
         pclog_ex(fmt, ap);
         va_end(ap);
     }
 }
-#else
-#    define msp34xx_log(fmt, ...)
-#endif
 
 static int
 msp_is_g(const msp34xx_t *m)

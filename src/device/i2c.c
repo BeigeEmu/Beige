@@ -198,6 +198,23 @@ i2c_handler(int set, void *bus_handle, uint8_t base, int size,
         i2c_removehandler(bus_handle, base, size, start, read, write, stop, priv);
 }
 
+/* Beige: BEIGE_I2C_TRACE=<part of a bus name> ("*" for every bus) logs that
+   bus's traffic with pclog, whatever ENABLE_I2C_LOG says. */
+static int
+i2c_traced(const i2c_bus_t *bus)
+{
+    static const char *trace = NULL;
+    static int         read_env = 0;
+
+    if (!read_env) {
+        trace    = getenv("BEIGE_I2C_TRACE");
+        read_env = 1;
+    }
+    if (!trace || !trace[0] || !bus->name)
+        return 0;
+    return !strcmp(trace, "*") || strstr(bus->name, trace);
+}
+
 uint8_t
 i2c_start(void *bus_handle, uint8_t addr, uint8_t read)
 {
@@ -219,6 +236,8 @@ i2c_start(void *bus_handle, uint8_t addr, uint8_t read)
     }
 
     i2c_log("I2C %s: start(%02X) = %d\n", bus->name, addr, ret);
+    if (i2c_traced(bus))
+        pclog("I2C %s: start %02Xh %s -> %s\n", bus->name, (addr << 1) | (read ? 1 : 0), read ? "R" : "W", ret ? "ACK" : "NAK");
 
     return ret;
 }
@@ -245,6 +264,8 @@ i2c_read(void *bus_handle, uint8_t addr)
     }
 
     i2c_log("I2C %s: read(%02X) = %02X\n", bus->name, addr, ret);
+    if (i2c_traced(bus))
+        pclog("I2C %s:   read %02X\n", bus->name, ret);
 
     return ret;
 }
@@ -270,6 +291,8 @@ i2c_write(void *bus_handle, uint8_t addr, uint8_t data)
     }
 
     i2c_log("I2C %s: write(%02X, %02X) = %d\n", bus->name, addr, data, ret);
+    if (i2c_traced(bus))
+        pclog("I2C %s:   write %02X%s\n", bus->name, data, ret ? "" : " NAK");
 
     return ret;
 }

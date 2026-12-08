@@ -74,23 +74,21 @@ struct tvtuner_t {
     int     locked;
 };
 
-#ifdef ENABLE_TVTUNER_LOG
-int tvtuner_do_log = ENABLE_TVTUNER_LOG;
-
+/* BEIGE_TV_LOG=1 in the environment logs the TV board's parts. */
 static void
 tvtuner_log(const char *fmt, ...)
 {
-    va_list ap;
+    static int on = -1;
+    va_list    ap;
 
-    if (tvtuner_do_log) {
+    if (on < 0)
+        on = getenv("BEIGE_TV_LOG") != NULL;
+    if (on) {
         va_start(ap, fmt);
         pclog_ex(fmt, ap);
         va_end(ap);
     }
 }
-#else
-#    define tvtuner_log(fmt, ...)
-#endif
 
 /* The step, in 1/1000 kHz. */
 static int

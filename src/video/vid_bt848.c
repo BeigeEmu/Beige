@@ -1112,6 +1112,17 @@ static const bt_board_t bt_boards[] = {
 #define BT_BOARD_PCTV_PRO4 3
 #define BT_BOARD_PCTV_PRO2 4
 
+/* BEIGE_TV_LOG=1: register writes and the board's events in the log */
+static int
+bt_tv_log_on(void)
+{
+    static int on = -1;
+
+    if (on < 0)
+        on = getenv("BEIGE_TV_LOG") != NULL;
+    return on;
+}
+
 static uint32_t
 bt_gpio_pins(const bt848_t *dev)
 {
@@ -1127,11 +1138,15 @@ bt_hcw_eeprom(uint8_t *ee, const bt_board_t *b)
     int i = 0;
 
     memset(ee, 0, 256);
-    /* 84h, 14 bytes */
+    /* 84h, 15 bytes: tag 00h as HCWPNP.DLL 4.8 reads it (version 1):
+       [1] version, [2] features (bit 3 S-Video), [3], [4], [5] video formats,
+       [6] tuner, [7], [8-9] model, [10-12] revision, [13], [14] radio */
     ee[i++] = 0x84;
-    ee[i++] = 14;
+    ee[i++] = 15;
     ee[i++] = 0;
     ee[i + 0]  = 0x00;
+    ee[i + 1]  = 0x01; /* every tag's version byte: Hauppauge's HCWPNP.DLL wants 1 */
+    ee[i + 2]  = 0x08;
     ee[i + 5]  = b->hcw_fmt;
     ee[i + 6]  = b->hcw_tuner;
     ee[i + 8]  = b->hcw_model & 0xff;
@@ -1139,23 +1154,36 @@ bt_hcw_eeprom(uint8_t *ee, const bt_board_t *b)
     ee[i + 10] = b->hcw_rev & 0xff;
     ee[i + 11] = (b->hcw_rev >> 8) & 0xff;
     ee[i + 12] = (b->hcw_rev >> 16) & 0xff;
-    ee[i + 13] = tvtuner_has_fm(b->tuner);
-    i += 14;
-    /* 84h, 9 bytes: the serial number */
+    ee[i + 14] = tvtuner_has_fm(b->tuner);
+    i += 15;
+    /* 84h, 10 bytes: the serial number (tag, version, two 32-bit words;
+       Linux reads [6-8]) */
     ee[i++] = 0x84;
-    ee[i++] = 9;
+    ee[i++] = 10;
     ee[i++] = 0;
     ee[i + 0] = 0x01;
+    ee[i + 1] = 0x01;
     ee[i + 6] = 0x38; /* 1234488 */
     ee[i + 7] = 0xd6;
     ee[i + 8] = 0x12;
-    i += 9;
-    /* 73h: 3 bytes, the audio chip */
-    ee[i++] = 0x73;
+    i += 10;
+    /* 77h: 7 bytes, the audio chip (tag, version, chip, flags and three
+       bytes HCWPNP reads for some boards) */
+    ee[i++] = 0x77;
     ee[i + 0] = 0x02;
+    ee[i + 1] = 0x01;
     ee[i + 2] = b->hcw_audio;
-    i += 3;
-    ee[i] = 0x79; /* end of data */
+    i += 7;
+    /* end of data (bit 3), one byte: the checksum, making the sum of the
+       bytes up to it zero */
+    ee[i++] = 0x79;
+    {
+        uint8_t sum = 0;
+
+        for (int j = 0; j < i; j++)
+            sum += ee[j];
+        ee[i] = (uint8_t) -sum;
+    }
 }
 
 /* The source the decoder now sees, the tuner's AFC and the MSP's detection,
@@ -1196,7 +1224,7 @@ bt_tv_update(bt848_t *dev)
 
     if (ch != dev->tuned) {
         if (ch)
-            bt848_log("TV board: %s (%s)\n", ch->name, ch->url);
+            pclog("TV board: %s (%s)\n", ch->name, ch->url);
         dev->tuned = ch;
     }
     vinput_set_source(dev->vin, src);
@@ -1485,6 +1513,11 @@ static void
 bt_video_write(bt848_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 {
     addr &= 0xffc;
+
+    if (bt_tv_log_on() && (addr != 0x110) && ((addr < 0x200) || (addr >= 0x300)))
+        pclog("Bt848: write %03X = %08X & %08X\n", addr, val, mask);
+    else if (bt_tv_log_on() && (addr >= 0x200) && (addr < 0x300))
+        pclog("Bt848: GPIO data = %06X & %06X (OE %06X)\n", val & 0xffffff, mask & 0xffffff, dev->gpio_oe);
 
     if (addr < 0x100) {
         if (!(mask & 0xff))
