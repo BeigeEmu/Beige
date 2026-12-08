@@ -117,6 +117,7 @@ extern void            vinput_media_close(vinput_media_t *m);
 extern int             vinput_media_has_signal(const vinput_media_t *m);
 extern void            vinput_media_activate(vinput_media_t *m, int on);
 extern void            vinput_media_frame(vinput_media_t *m, uint8_t *buf, int width, int lines, uint64_t t_us);
+extern void            vinput_media_picture_off(vinput_media_t *m);
 extern void            vinput_media_audio_info(const vinput_media_t *m, int *stereo, int *bilingual);
 extern int             vinput_media_audio(vinput_media_t *m, int16_t *buf, int frames, uint64_t t_us);
 

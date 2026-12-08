@@ -75,6 +75,12 @@ vinput_media_frame(vinput_media_t *m, uint8_t *buf, int width, int lines, uint64
 }
 
 void
+vinput_media_picture_off(vinput_media_t *m)
+{
+    (void) m;
+}
+
+void
 vinput_media_audio_info(const vinput_media_t *m, int *stereo, int *bilingual)
 {
     (void) m;
@@ -1129,6 +1135,21 @@ vinput_media_frame(vinput_media_t *m, uint8_t *buf, int width, int lines, uint64
     thread_release_mutex(m->mtx);
     if (took || !m->live)
         thread_set_event(m->wake);
+}
+
+/* The port no longer shows this source's picture (the decoder switched
+   inputs) but its sound may still be used, as a tuner's while a composite
+   picture shows: from now on the sound keeps the time and pictures are
+   dropped, as for a radio station, until the picture is asked for again */
+void
+vinput_media_picture_off(vinput_media_t *m)
+{
+    if (!m)
+        return;
+    thread_wait_mutex(m->mtx);
+    m->pic_reader = 0;
+    thread_release_mutex(m->mtx);
+    thread_set_event(m->wake);
 }
 
 void

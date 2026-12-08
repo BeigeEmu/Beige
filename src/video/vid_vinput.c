@@ -528,6 +528,8 @@ vinput_set_source(vinput_t *vin, vinput_src_t *src)
 {
     if (vin->cur == src)
         return;
+    if (vin->cur && vin->cur->media)
+        vinput_media_picture_off(vin->cur->media);
     if (vin->cur && (vin->cur != vin->own))
         vinput_src_activate(vin->cur, 0);
     vin->cur = src;
