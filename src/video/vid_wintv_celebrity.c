@@ -566,8 +566,9 @@ cel_composite(celeb_t *dev, int n)
 }
 
 /* Bt812 register 0: PCVID32 (10007006h) writes the source (0-3) into both
-   bits 6:5 and 4:3, and its bit 2 into register 4 bit 6 (Y/C). VID0 is
-   Ext-1 (composite 1), VID1 Ext-2 (composite 2), VID2 the tuner. */
+   bits 6:5 and 4:3. VID0 is Ext-1 (composite 1), VID1 Ext-2 (composite 2),
+   VID2 the tuner. S-Video is VID0 with register 5 bit 7 (Y/C) set
+   (10006FCCh, the decoder table's S-Video entry; WinTV 4.32's "S Video"). */
 static void
 cel_tv_update(celeb_t *dev)
 {
@@ -576,7 +577,7 @@ cel_tv_update(celeb_t *dev)
     int           off = 0;
     vinput_src_t *src;
 
-    if (dev->bt[4] & 0x40)
+    if (dev->bt[5] & 0x80)
         ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO);
     else if (mux == 2) {
         ch = tv_chanlist_find(dev->chans, TV_BAND_TV, tvtuner_freq(dev->tuner), &off);
@@ -680,17 +681,17 @@ cel_keyed(const celeb_t *dev, uint32_t c)
 /* Where the window is in the VGA picture. PCVID32 programs B0h-BDh as
    skew + position. The skews are read from the CRTC: x = htotal - hsync
    end (1000AEE5h: CR00/CR04/CR05), y = vtotal - vsync end (1000AF9Dh:
-   CR06/CR07/CR10/CR11), x then times its INI ratio HRM/HRD (defaults 1/1,
-   2/15 above 1024 wide: 10006A17h). The x position is scaled by its
+   CR06/CR07/CR10/CR11), x then times HRM/HRD as they stand when it is
+   computed (1/1, above 1024 wide 2/15: 10006A17h). The x position is scaled by its
    HighResMode (10005C8Ah, by the desktop's area unless the INI says
    otherwise: 1:1 to 640x480, 4/5 from 450000 pixels, 1/2 from 700000,
    1/3 from 800000). So in the VGA picture: x = (B0h - skew) x pixels a
    step, y = B8h - skew. Seen in Windows 98 on the Riva 128 at 640x480,
    800x600, 1024x768 and 1152x864, matching WinTV's magenta to the pixel
    (1152x864 two pixels left: PCVID32 rounds x/3 down). The SmartLock PLL
-   word (Divider x HRM / HRD clocks a line) is decoded and logged but not
-   used: the DLL sends it with one ratio or the other (1152x864: 506 = 1/3
-   then 202 = 2/15), so it does not settle the step. A CRTC PCVID32
+   word (Divider x HRM / HRD clocks a line) does not give the step: the DLL
+   sends it with either ratio (1024x768: 672 = 1/2 at 16 bpp, 1344 = 1/1 at
+   8 bpp, the step 2 both times). A CRTC PCVID32
    misreads, or a mode change while it is loaded, shows as on hardware:
    the magenta border WinTV's Configure > Display "Window X/Y" trims. */
 typedef struct cel_geom_t {
@@ -733,8 +734,10 @@ cel_geom(const celeb_t *dev, int w, int h, cel_geom_t *g)
         g->xs = dev->xscale;
     else
         g->xs = (area >= 800000) ? 3.0 : ((area >= 700000) ? 2.0 : ((area >= 450000) ? 1.25 : 1.0));
-    /* the skew is in steps of HRM/HRD pixels: 1/1 up to 1024 wide, 2/15
-       beyond (PCVID32's defaults, 10006A17h) */
+    /* the skew is in steps of HRM/HRD pixels, PCVID32's defaults when it
+       computes it (10006A17h): 1/1 up to 1024 wide, 2/15 beyond -- the INI
+       ratios WinTV saves later (4/5, 1/3) do not reach it (seen on second
+       starts at 800x600 and 1280x1024) */
     if (w > 1024)
         g->bp_x = (g->bp_x * 2) / 15;
     (void) htot_px;
@@ -762,6 +765,7 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
     int           il;
     int           ux0, uy0, uw, uh;
     int           capw, caph;
+    int           chroma;
     uint32_t      dkey = 0;
 
     if (undo) {
@@ -849,6 +853,12 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
        pixels for 441 with 50h = 2; after a full-width freeze 443 with
        50h = 1; 800x600: 346-352 for 441 with 50h = 1), so 50h's
        replication is taken as implied by that. */
+    /* 96h bit 6 (AV_EnableChromaKey): the VxP's own chroma key, video
+       pixels inside the AV_SetChromaRange window D8h-DDh (red low/high,
+       green, blue: the order of WinTV 4.32's hidden "Configure Chroma Key"
+       form) let the VGA through. Inferred; WinTV never turns it on for
+       this board. */
+    chroma = !!(dev->vxp[0x96] & 0x40);
     cel_capture_size(dev, &capw, &caph);
     if ((capw <= 0) || (capw > uw * 4))
         capw = uw;
@@ -871,7 +881,17 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
             vy = p[0];
             vu = p[1];
             vv = p[2];
-            cel_yuv_rgb(vy, vu, vv, &line[c]);
+            if (chroma) {
+                uint32_t rgb;
+
+                cel_yuv_rgb(vy, vu, vv, &rgb);
+                if ((((rgb >> 16) & 0xff) >= dev->vxp[0xd8]) && (((rgb >> 16) & 0xff) <= dev->vxp[0xd9])
+                    && (((rgb >> 8) & 0xff) >= dev->vxp[0xda]) && (((rgb >> 8) & 0xff) <= dev->vxp[0xdb])
+                    && ((rgb & 0xff) >= dev->vxp[0xdc]) && ((rgb & 0xff) <= dev->vxp[0xdd]))
+                    continue;
+                line[c] = rgb;
+            } else
+                cel_yuv_rgb(vy, vu, vv, &line[c]);
             n++;
         }
     }
@@ -889,8 +909,8 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
 
 /* TEA6300: 0/1 volume left/right (14h-3Fh, 2 dB steps), 4 fader (30h-3Fh),
    5 the switch: input select one-hot in bits 2:0, bit 7 mute. WinTV 4.32
-   selects input C (04h) for the tuner, A (01h) for Ext-1; B is taken as
-   Ext-2. */
+   selects input C (04h) for the tuner, A (01h) for Ext-1 and S-Video, B
+   (02h) for Ext-2 (seen). */
 static vinput_src_t *
 cel_aout_route(celeb_t *dev, double *gain)
 {
@@ -911,6 +931,8 @@ cel_aout_route(celeb_t *dev, double *gain)
 
     if (sw & 0x04)
         ch = tv_chanlist_find(dev->chans, TV_BAND_TV, tvtuner_freq(dev->tuner), &off);
+    else if ((sw & 0x01) && (dev->bt[5] & 0x80) && tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO))
+        ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO); /* the S-Video source's sound on the line input */
     else
         ch = cel_composite(dev, (sw & 0x02) ? 1 : 0);
     return ch ? tv_chan_source(dev->chans, ch) : NULL;
