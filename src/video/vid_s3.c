@@ -2409,17 +2409,16 @@ s3_serialport_ddc_read(s3_t *s3, uint8_t reg)
    the output FIFO is always empty; the serial port's start-detect interrupt
    (MMFF08 bit 3) never fires (Beige's I2C has no second master).
 
-   The miroMEDIA TV board (BIOS miromediatv_pci) is made a TV card on it: a
-   decoder on the serial port (the option's, else an ITT VPX 3220A), a
-   Philips FI1216 MK2 (PAL plans) or FI1236 (NTSC) tuner at C2h, a TDA8425
-   audio processor stub, and the channel list of vid_tvchan.c (options
-   tv_channels/tv_plan). The board's real parts are not known: miro's driver
-   for it (TIMOMDI.DLL) is not on disk; see the TV inputs report. The VPX:
-   miro's RFMK2V.DLL for the board reaches its decoder only through TIMO
-   calls for a VPX (MDI_VPXI2CSetReg, MDI_VPXFPSetReg -- FP RAM is the VPX
-   32xx's) or a Philips DMSD (SAA7191 class, DMSD_SetReg), none for an
-   SAA7110; and Diamond's DTV 1100 of the same year puts a VPX 3220A on the
-   same LPB. */
+   The miroMEDIA TV board (BIOS miromediatv_pci) is made a TV card on it: the
+   miroMEDIA VIEW (Trio64V+, Scenic/MX2) with miro's TIMO module plugged on
+   (PCB YPCB-TIMOX-2.0, photos of a real one in Info\Specs\Video\Video
+   Capture\Boards): a decoder on the serial port (the option's, else an ITT
+   VPX 3220A: the module's ITT decoder at 20.25 MHz, and miro's RFMK2V.DLL
+   (its "TIMOMDI") reaches it through MDI_VPXI2CSetReg/MDI_VPXFPSetReg), a
+   Temic 4002 FH5 tuner at C2h (Philips FI1236 on the NTSC plans), an ITT
+   MSP 3400C at 80h (vid_msp34xx.c), and the channel list of vid_tvchan.c
+   (options tv_channels/tv_plan). Its ITT TPU 3040 teletext processor is not
+   modelled. */
 typedef struct s3_lpb_t {
     struct {
         uint32_t mode;        /* FF00 */
@@ -2450,7 +2449,7 @@ typedef struct s3_lpb_t {
 
     /* the miroMEDIA TV's TV parts (NULL on other boards) */
     tvtuner_t     *tuner;
-    void          *audio;
+    msp34xx_t     *msp;
     tv_chanlist_t *chans;
     vinput_src_t  *snow;
     tv_chan_t     *tuned;
@@ -2875,8 +2874,11 @@ s3_lpb_init(s3_t *s3)
         lpb->vin   = vinput_init_port(pal);
         lpb->snow  = vinput_src_open("snow:", pal);
         lpb->chans = tv_chanlist_load(device_get_config_string("tv_channels"), p, pal);
-        lpb->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
-        lpb->audio = tda8425_init(bus);
+        /* the TIMO module (YPCB-TIMOX-2.0, photos in Info\Specs\Video\Video
+           Capture\Boards): a Temic 4002 FH5 tuner, ITT MSP 3400C sound,
+           ITT TPU 3040 teletext (not modelled) and the decoder */
+        lpb->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
+        lpb->msp   = msp34xx_init(bus, 0x40, MSP_3400C);
         if (dec == SAA711X_NONE)
             dec = SAA711X_VPX3220A;
     } else
@@ -2904,7 +2906,7 @@ s3_lpb_close(s3_t *s3)
     }
     saa711x_close(lpb->decoder);
     tvtuner_close(lpb->tuner);
-    tda8425_close(lpb->audio);
+    msp34xx_close(lpb->msp);
     tv_chanlist_close(lpb->chans);
     vinput_src_close(lpb->snow);
     free(lpb);
