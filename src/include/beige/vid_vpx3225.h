@@ -33,6 +33,9 @@ extern void       vpx3225_set_source(vpx3225_t *dev, vinput_t *src);
 #endif
 /* A source is attached and has a signal. */
 extern int vpx3225_has_signal(const vpx3225_t *dev);
+/* The input the driver selected: FP 021h's luma selector (0 VIN3, 1 VIN2,
+   2 VIN1), *svhs FP 020h's S-VHS mode. */
+extern int vpx3225_input(const vpx3225_t *dev, int *svhs);
 /* VPX 3220A: its window 1 (0: none): the active line scaled to npix
    pixels, hlen of them sent from hbeg; lines in and out from the window's
    first line, lead of them above the picture; fields: 0 both, 2 odd only,

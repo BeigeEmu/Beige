@@ -41,6 +41,8 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_vpx3225.h>
+#include <beige/vid_tv.h>
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
@@ -163,8 +165,9 @@ typedef struct banshee_t {
 
     bool chroma_key_enabled;
 
-    /* Beige: video-in / TV-out registers. VMI capture runs on the 3500 TV with a
-       video input source (its SAA7114 feeds the port); no TV-out timing. */
+    /* Beige: video-in / TV-out registers (the
+       video registers). VMI capture runs on the 3500 TV, its
+       VPX 3225D feeding the port; no TV-out timing. */
     uint32_t vidInFormat;
     uint32_t vidTvOutBlankHCount, vidTvOutBlankVCount;
     uint32_t vidInXDecimDeltas, vidInDecimInitErrs, vidInYDecimDeltas;
@@ -172,7 +175,12 @@ typedef struct banshee_t {
     uint32_t vidInAddr[3], vidInStride;
 
     void *i2c, *i2c_ddc, *ddc;
-    void *saa7114, *bt868; /* Beige: the 3500 TV's decoder and encoder */
+    void *bt868; /* Beige: the 3500 TV's Bt869 TV encoder */
+    /* Beige: the 3500 TV's VPX 3225D decoder (86h) and its TV part: tuner
+       (C0h), MSP 3405D (80h), channel list and audio-out (vid_tvmod.c) */
+    vpx3225_t    *vpx;
+    tv_module_t  *tv;
+    vinput_src_t *vin_test; /* the vin_source option's picture, on the composite socket */
 
     /* Beige: VMI capture of the video input */
     vinput_t  *vin;
@@ -243,8 +251,8 @@ enum {
 
 /* Beige: vidInStatus (Banshee 0x74 bits 2:0, Voodoo3 0x94 bits 18:16): the
    buffer VMI last finished (3 = none ready yet) and that frame's field (1 = even).
-   Only the 3500 TV has a VMI device (its SAA7114); without a video input
-   source it never delivers a frame, so the status says none ready, odd field. */
+   Only the 3500 TV has a VMI device (its VPX 3225D); until it sends a field
+   the status says none ready, odd field. */
 #define VIDIN_STATUS_NONE_READY 3
 
 static inline int
@@ -3171,12 +3179,13 @@ banshee_set_overlay_addr(void *priv, UNUSED(uint32_t addr))
 }
 
 /* Beige: VMI capture. The
-   3500 TV's SAA7114 sends each field through its scaler; VMI decimates it by
+   3500 TV's VPX 3225D sends each field through its window; VMI decimates it by
    the Bresenham terms, stores it in the buffer being filled (linear or tiled,
    lines doubled up when weaving two fields), then reports the buffer and its
    field in vidInStatus, moves on to the next buffer, raises the VMI interrupt
    and, with vidProcCfg bit 9, makes it the overlay. YUV 4:1:1 input is not
-   captured (its byte layout on the port is not documented). */
+   captured (its byte layout on the port is not documented). The VPX's
+   bytes are stored as they come; bits 3:1 say which of them are luma. */
 static uint32_t
 banshee_vidin_addr(const banshee_t *banshee, uint32_t base, int x, int row)
 {
@@ -3194,7 +3203,7 @@ banshee_vidin_capture(banshee_t *banshee)
     svga_t        *svga  = &banshee->svga;
     const uint32_t fmt   = (banshee->vidInFormat >> VIDIN_FORMAT_SHIFT) & 7;
     const int      weave = !!(banshee->vidInFormat & VIDIN_DEINTERLACE);
-    const int      field = vinput_field(banshee->vin);
+    const int      field = vpx3225_field(banshee->vpx);
     int            nbuf  = ((banshee->vidInFormat >> VIDIN_BUFFERS_SHIFT) & 3) + 1;
     int            w, h, row = 0;
     int32_t        yerr;
@@ -3207,8 +3216,8 @@ banshee_vidin_capture(banshee_t *banshee)
     if (weave && field && !banshee->vin_weave_odd)
         return; /* weaving starts with an odd field */
 
-    saa7114_output_size(banshee->saa7114, &w, &h);
-    if (!w || !h)
+    h = vpx3225_field_lines(banshee->vpx);
+    if (!h)
         return;
 
     base = banshee->vidInAddr[banshee->vin_buf] & 0xffffff;
@@ -3226,7 +3235,7 @@ banshee_vidin_capture(banshee_t *banshee)
             yerr -= (banshee->vidInYDecimDeltas >> 16) & 0xfff;
         }
 
-        saa7114_output_line(banshee->saa7114, l, w, h, banshee->vin_line);
+        w = vpx3225_line(banshee->vpx, l, banshee->vin_line) / 2;
 
         const int dst_row = weave ? ((row << 1) + field) : row;
         const int y_first = (fmt == 5) ? 0 : 1; /* YUYV: Y at 0 and 2; UYVY: at 1 and 3 */
@@ -3281,7 +3290,21 @@ banshee_vidin_timer(void *priv)
     banshee_t *banshee = (banshee_t *) priv;
 
     timer_on_auto(&banshee->vin_timer, vinput_field_period(banshee->vin));
-    vinput_next_field(banshee->vin);
+    if (banshee->tv) {
+        /* the VPX's input selector (FP 021h; 3dfx's ITT.INI "For V3TV"):
+           VIN3 the tuner, VIN2 the composite socket, VIN1 with CIN the
+           S-Video socket */
+        int       svhs;
+        const int insel = vpx3225_input(banshee->vpx, &svhs);
+        int       input = TV_INPUT_TUNER;
+
+        if (insel == 1)
+            input = TV_INPUT_COMPOSITE;
+        else if (insel == 2)
+            input = svhs ? TV_INPUT_SVIDEO : TV_INPUT_COMPOSITE;
+        tv_module_update(banshee->tv, input);
+    }
+    vpx3225_next_field(banshee->vpx);
     if (banshee->vidInFormat & VIDIN_VMI_ENABLE)
         banshee_vidin_capture(banshee);
 }
@@ -3668,6 +3691,49 @@ banshee_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
     }
 }
 
+/* Beige: the 3500 TV's video input and TV parts. The board's standard comes
+   from its BIOS: the PAL and SI BIOSes are the PAL boards (FI1216 MK2), the
+   others NTSC (FM1236 with FM radio). Options: tv_plan (the board's own:
+   NTSC cable / PAL B/G), tv_tuner (the board's own or another), tv_channels,
+   tv_audio_out; vin_source/vin_file, when set, put their picture on the
+   composite socket instead of the channel list's entry. */
+static void
+banshee_tv_init(banshee_t *banshee, int type)
+{
+    void       *bus   = i2c_gpio_get_bus(banshee->i2c);
+    const char *bios  = (type == TYPE_V3_3500_SI) ? "voodoo3_3500_si_agp" : device_get_config_bios("bios");
+    const int   board_pal = bios && (!strcmp(bios, "voodoo3_3500_agp_pal") || !strcmp(bios, "voodoo3_3500_si_agp"));
+    const int   plan_opt  = device_get_config_int("tv_plan");
+    const int   tuner_opt = device_get_config_int("tv_tuner");
+    const int   source    = device_get_config_int("vin_source");
+    const int   plan      = (plan_opt > 0) ? (plan_opt - 1) : (board_pal ? TV_PLAN_PAL_BG : TV_PLAN_NTSC_CABLE);
+    const int   pal       = (plan != TV_PLAN_NTSC_AIR) && (plan != TV_PLAN_NTSC_CABLE);
+    int         tuner     = board_pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FM1236;
+
+    if ((tuner_opt > 0) && (tuner_opt <= TUNER_COUNT))
+        tuner = tuner_opt - 1;
+
+    banshee->bt868 = bt868_init(bus, BT868_I2C_ADDR, BT868_ID_BT869);
+    banshee->vin   = vinput_init_port(pal);
+    banshee->vpx   = vpx3225_init(bus, VPX3225_I2C_ADDR, banshee->vin);
+    banshee->tv    = tv_module_init("Voodoo3 3500 TV", banshee->vin, plan, device_get_config_string("tv_channels"),
+                                    device_get_config_int("tv_audio_out"));
+    tv_module_add_tuner(banshee->tv, bus, 0x60, tuner);
+    tv_module_add_msp(banshee->tv, bus, 0x40, MSP_3405D);
+
+    if (source == VINPUT_BARS)
+        banshee->vin_test = vinput_src_open("bars:", pal);
+    else if (source == VINPUT_FILE) {
+        const char *fn = device_get_config_string("vin_file");
+
+        banshee->vin_test = vinput_src_open((fn && fn[0]) ? fn : "bars:", pal);
+    }
+    tv_module_set_socket(banshee->tv, TV_INPUT_COMPOSITE, banshee->vin_test);
+
+    timer_add(&banshee->vin_timer, banshee_vidin_timer, banshee, 0);
+    timer_on_auto(&banshee->vin_timer, vinput_field_period(banshee->vin));
+}
+
 static void *
 banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
                     const int type, const int voodoo_type, const int agp, const int clamp)
@@ -3784,20 +3850,16 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     banshee->i2c_ddc = i2c_gpio_init("ddc_voodoo_banshee");
     banshee->ddc     = ddc_init(i2c_gpio_get_bus(banshee->i2c_ddc));
 
-    /* Beige: the 3500 TV's SAA7114 video decoder and Bt869 TV encoder on the
-       I2C port (vidSerialParallelPort), so its drivers find them */
-    if ((type == TYPE_V3_3500) || (type == TYPE_V3_3500_COMPAQ) || (type == TYPE_V3_3500_SI)) {
-        banshee->saa7114 = saa7114_init(i2c_gpio_get_bus(banshee->i2c), SAA7114_I2C_ADDR);
-        banshee->bt868   = bt868_init(i2c_gpio_get_bus(banshee->i2c), BT868_I2C_ADDR, BT868_ID_BT869);
-
-        /* the video input the decoder digitizes; none by default */
-        banshee->vin = vinput_init();
-        if (banshee->vin) {
-            saa7114_set_source(banshee->saa7114, banshee->vin);
-            timer_add(&banshee->vin_timer, banshee_vidin_timer, banshee, 0);
-            timer_on_auto(&banshee->vin_timer, vinput_field_period(banshee->vin));
-        }
-    }
+    /* Beige: the 3500 TV's parts on the I2C port (vidSerialParallelPort),
+       where 3dfx's drivers look for them (driver9x ITT.INI: VPXAdr=43,
+       VPXType=7230, [VPXTuner] I2c=0x60, [vpxcap.drv] I2CAdr=0x40; the
+       Win2000 3dfxV3TV.inf I2cAddress 0x43): the Bt869 TV encoder, a Micronas
+       VPX 3225D video decoder at 86h, a Philips tuner at C0h (FM1236 on the
+       NTSC boards, with the FM radio; FI1216 MK2 on the PAL ones) and an
+       MSP 3405D at 80h, the board's sound decoder (its data sheet is the
+       one in the board's parts list). */
+    if ((type == TYPE_V3_3500) || (type == TYPE_V3_3500_COMPAQ) || (type == TYPE_V3_3500_SI))
+        banshee_tv_init(banshee, type);
     banshee->vin_done = VIDIN_STATUS_NONE_READY;
 
     banshee->svga.conv_16to32 = banshee_conv_16to32;
@@ -4017,10 +4079,11 @@ banshee_close(void *priv)
     ddc_close(banshee->ddc);
     if (banshee->vin) {
         timer_disable(&banshee->vin_timer);
+        tv_module_close(banshee->tv);
+        vpx3225_close(banshee->vpx);
+        vinput_src_close(banshee->vin_test);
         vinput_close(banshee->vin);
     }
-    if (banshee->saa7114)
-        saa7114_close(banshee->saa7114);
     if (banshee->bt868)
         bt868_close(banshee->bt868);
     i2c_gpio_close(banshee->i2c_ddc);
@@ -4674,7 +4737,74 @@ static const device_config_t voodoo_3_3500_agp_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
-    VINPUT_CONFIG, /* Beige: the decoder's video input */
+    /* Beige: the 3500 TV's TV part (vid_tvmod.c) */
+    {
+        .name           = "tv_channels",
+        .description    = "TV: channel list (M3U)",
+        .type           = CONFIG_FNAME,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = "Channel lists (*.m3u *.m3u8)|*.m3u,*.m3u8",
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_plan",
+        .description    = "TV: channel plan",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "The board's own (NTSC cable, PAL B/G)",   .value = 0 },
+            { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
+            { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
+            { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
+            { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
+            { .description = ""                                                        }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_tuner",
+        .description    = "TV: tuner",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "The board's own (FM1236 NTSC, FI1216 MK2 PAL)", .value = 0 },
+            { .description = "Philips FM1236 (NTSC M, FM radio)",            .value = TUNER_PHILIPS_FM1236 + 1 },
+            { .description = "Philips FI1236 (NTSC M)",                      .value = TUNER_PHILIPS_FI1236 + 1 },
+            { .description = "Philips FI1216 MK2 (PAL B/G)",                 .value = TUNER_PHILIPS_FI1216MK2 + 1 },
+            { .description = "Philips FI1216 (PAL B/G)",                     .value = TUNER_PHILIPS_FI1216 + 1 },
+            { .description = "Philips FM1216 (PAL B/G, FM radio)",           .value = TUNER_PHILIPS_FM1216 + 1 },
+            { .description = ""                                                                }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_audio_out",
+        .description    = "TV: audio-out cable",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = TV_AOUT_LINE,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "To the sound card's line input", .value = TV_AOUT_LINE },
+            { .description = "To the sound card's CD input",   .value = TV_AOUT_CD   },
+            { .description = "Straight to the host",           .value = TV_AOUT_HOST },
+            { .description = "None",                           .value = TV_AOUT_NONE },
+            { .description = ""                                                     }
+        },
+        .bios           = { { 0 } }
+    },
+    VINPUT_CONFIG, /* Beige: a test picture on the composite socket */
     { .name = "", .description = "", .type = CONFIG_END }
 };
 // clang-format on

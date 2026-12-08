@@ -96,6 +96,7 @@ extern const char *tvtuner_name(int type);
 enum {
     MSP_3400C = 0,
     MSP_3451G,
+    MSP_3405D, /* Voodoo3 3500 TV: FM stereo, autodetect, no NICAM */
     MSP_COUNT
 };
 
@@ -117,6 +118,37 @@ extern void msp34xx_set_signal(msp34xx_t *m, int carrier, int stereo, int biling
 #define MSP_MATRIX_MONO   3 /* (L+R)/2 */
 /* The output the card's audio-out carries: gain (0 muted), source, matrix. */
 extern double msp34xx_output(const msp34xx_t *m, int *src, int *matrix);
+
+/* --- A TV module on a card's I2C bus (vid_tvmod.c) ------------------------ */
+
+/* The tuner, MSP, channel list and audio-out of a video card's TV part (the
+   miroMEDIA TV's TIMO module, the Voodoo3 3500 TV): what reaches the card's
+   video input from the tuner or a socket, the tuner's AFC, what the MSP
+   detects, and the MSP's output on the board's audio-out cable. */
+
+/* Where the audio-out cable goes (option "tv_audio_out"). */
+#define TV_AOUT_NONE 0 /* no cable */
+#define TV_AOUT_LINE 1 /* the sound card's line input */
+#define TV_AOUT_CD   2 /* the sound card's CD input */
+#define TV_AOUT_HOST 3 /* straight to the host */
+
+struct vinput_t;
+typedef struct tv_module_t tv_module_t;
+
+/* `vin` (the card's port, vinput_init_port()) stays the caller's. `name`
+   prefixes the log lines. The tuner and MSP are added with their calls. */
+extern tv_module_t *tv_module_init(const char *name, struct vinput_t *vin, int plan, const char *chan_file, int aout);
+extern void         tv_module_add_tuner(tv_module_t *m, void *i2c, uint8_t addr, int type);
+extern void         tv_module_add_msp(tv_module_t *m, void *i2c, uint8_t addr, int type);
+/* What a socket (TV_INPUT_COMPOSITE/SVIDEO) carries instead of the channel
+   list's entry (the card's vin_source test source); NULL for the list's. */
+extern void       tv_module_set_socket(tv_module_t *m, int input, struct vinput_src_t *src);
+/* Once a field: the input the decoder selects (TV_INPUT_*, -1 for none). */
+extern void       tv_module_update(tv_module_t *m, int input);
+extern void       tv_module_reset(tv_module_t *m);
+extern void       tv_module_close(tv_module_t *m);
+extern tvtuner_t *tv_module_tuner(const tv_module_t *m);
+extern int        tv_module_plan(const tv_module_t *m);
 
 #ifdef __cplusplus
 }
