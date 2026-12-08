@@ -252,10 +252,33 @@ video_setblit(void (*blit)(int, int, int, int, monitor_t *))
     blit_func = blit;
 }
 
+/* Beige: the VGA-loop overlay (video_set_overlay). */
+static video_overlay_func_t video_overlay_func;
+static void                *video_overlay_priv;
+static int                  video_overlay_x, video_overlay_y, video_overlay_w, video_overlay_h;
+static volatile int         video_overlay_pending;
+
+void
+video_set_overlay(video_overlay_func_t func, void *priv)
+{
+    if (video_primary_monitor && video_primary_monitor->mon_blit_data_ptr)
+        video_wait_for_blit_monitor(video_primary_monitor);
+    video_overlay_pending = 0;
+    video_overlay_func    = func;
+    video_overlay_priv    = priv;
+}
+
 void
 video_blit_complete_monitor(monitor_t *monitor)
 {
     blit_data_t *blit_data_ptr   = monitor->mon_blit_data_ptr;
+
+    if (video_overlay_pending && (monitor == video_primary_monitor)) {
+        video_overlay_pending = 0;
+        if (video_overlay_func)
+            video_overlay_func(monitor->target_buffer, video_overlay_x, video_overlay_y, video_overlay_w, video_overlay_h, 1,
+                               video_overlay_priv);
+    }
     blit_data_ptr->buffer_in_use = 0;
 
     thread_set_event(blit_data_ptr->buffer_not_in_use);
@@ -453,6 +476,15 @@ video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *monitor)
 
     MTR_BEGIN("video", "video_blit_memtoscreen");
     video_wait_for_blit_monitor(monitor);
+
+    if (video_overlay_func && (monitor == video_primary_monitor) && monitor->target_buffer) {
+        video_overlay_x = x;
+        video_overlay_y = y;
+        video_overlay_w = w;
+        video_overlay_h = h;
+        video_overlay_func(monitor->target_buffer, x, y, w, h, 0, video_overlay_priv);
+        video_overlay_pending = 1;
+    }
 
     automation_frame(x, y, w, h, monitor);
 

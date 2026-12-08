@@ -714,7 +714,7 @@ SettingsOtherPeripherals::save(int soft)
     isartc_type            = ui->comboBoxRTC->currentData().toInt();
     io_board_type          = hasIsaOrSidecarBus(machineId) ? ui->comboBoxIOBoard->currentData().toInt() : IO_BOARD_NONE;
     modem_card_type        = hasIsaOrSidecarBus(machineId) ? ui->comboBoxModemCard->currentData().toInt() : MODEM_CARD_NONE;
-    capture_card_type      = machine_has_bus(machineId, MACHINE_BUS_PCI) ? captureBox->currentData().toInt() : CAPTURE_CARD_NONE;
+    capture_card_type      = (machine_has_bus(machineId, MACHINE_BUS_PCI) || machine_has_bus(machineId, MACHINE_BUS_ISA16)) ? captureBox->currentData().toInt() : CAPTURE_CARD_NONE;
     for (int c = 0; c < USBN_CARDS; c++)
         usbn_card_set(c, usbCard(c));
     postcard_enabled       = ui->checkBoxPOSTCard->isChecked() ? 1 : 0;
@@ -829,13 +829,14 @@ SettingsOtherPeripherals::updateUSBHint()
 void
 SettingsOtherPeripherals::updateCaptureRow()
 {
-    const bool pci  = machine_has_bus(machineId, MACHINE_BUS_PCI) > 0;
+    /* Beige: the WinTV-Celebrity is an ISA card */
+    const bool pci  = (machine_has_bus(machineId, MACHINE_BUS_PCI) > 0) || (machine_has_bus(machineId, MACHINE_BUS_ISA16) > 0);
     const int  card = captureBox->currentData().toInt();
 
     captureBox->setEnabled(pci);
     captureConfigure->setEnabled(pci && (card != CAPTURE_CARD_NONE) && capture_card_has_config(card));
     if (!pci)
-        captureHint->setText(QString("<small>&#9432; %1</small>").arg(tr("A video capture card is a PCI card, and this machine has no PCI slot.").toHtmlEscaped()));
+        captureHint->setText(QString("<small>&#9432; %1</small>").arg(tr("A video capture card is a PCI or 16-bit ISA card, and this machine has neither slot.").toHtmlEscaped()));
     else
         captureHint->setText(QString("<small>&#9432; %1</small>").arg(tr("A Brooktree Bt848/849 or Conexant Fusion 878A TV capture chip, as on the Hauppauge WinTV and ATI TV Wonder boards, without a tuner. Configure picks what its video input sees: colour bars or a raw YUYV file.").toHtmlEscaped()));
 }

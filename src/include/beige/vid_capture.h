@@ -28,6 +28,7 @@ enum {
     CAPTURE_CARD_MIRO_PCTV,   /* miro PCTV (Bt848) */
     CAPTURE_CARD_PCTV_PRO,    /* Pinnacle PCTV Pro, board 4.0 (878A) */
     CAPTURE_CARD_PCTV_PRO_21, /* Pinnacle PCTV Pro, board 2.1 (878A) */
+    CAPTURE_CARD_WINTV_CELEBRITY, /* Hauppauge WinTV-Celebrity (ISA, VxP500) */
     CAPTURE_CARD_COUNT
 };
 
@@ -48,6 +49,7 @@ extern const device_t wintv_pci_device;
 extern const device_t miro_pctv_device;
 extern const device_t pctv_pro_device;
 extern const device_t pctv_pro_21_device;
+extern const device_t wintv_celebrity_device;
 #endif
 
 #ifdef __cplusplus

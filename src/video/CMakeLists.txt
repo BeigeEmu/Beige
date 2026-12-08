@@ -68,6 +68,7 @@ add_library(vid OBJECT
     # Video capture cards (Bt848/848A/849A, Fusion 878A)
     vid_capture.c
     vid_bt848.c
+    vid_wintv_celebrity.c
     vid_tvtuner.c
     vid_msp34xx.c
     vid_tvchan.c
