@@ -24,6 +24,10 @@ enum {
     CAPTURE_CARD_BT848A, /* Brooktree Bt848A */
     CAPTURE_CARD_BT849A, /* Brooktree Bt849A */
     CAPTURE_CARD_CX878A, /* Conexant Fusion 878A */
+    CAPTURE_CARD_WINTV_PCI,   /* Hauppauge WinTV-PCI 60124 (Bt848) */
+    CAPTURE_CARD_MIRO_PCTV,   /* miro PCTV (Bt848) */
+    CAPTURE_CARD_PCTV_PRO,    /* Pinnacle PCTV Pro, board 4.0 (878A) */
+    CAPTURE_CARD_PCTV_PRO_21, /* Pinnacle PCTV Pro, board 2.1 (878A) */
     CAPTURE_CARD_COUNT
 };
 
@@ -40,6 +44,10 @@ extern const device_t bt848_device;
 extern const device_t bt848a_device;
 extern const device_t bt849a_device;
 extern const device_t cx878a_device;
+extern const device_t wintv_pci_device;
+extern const device_t miro_pctv_device;
+extern const device_t pctv_pro_device;
+extern const device_t pctv_pro_21_device;
 #endif
 
 #ifdef __cplusplus

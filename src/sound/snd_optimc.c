@@ -176,6 +176,18 @@ opti930_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = c;
 }
 
+/* Beige: the OPTi 930's line input: LINE (I18/I19), then the master (I22/I23),
+   as the CD input. */
+static void
+opti930_filter_line_in(int channel, double *buffer, void *priv)
+{
+    optimc_t *optimc = (optimc_t *) priv;
+
+    opti930_update_mastervol(optimc);
+    ad1848_filter_line_in(channel, buffer, &optimc->ad1848);
+    *buffer = (*buffer / 3.0) * (channel ? optimc->master_r : optimc->master_l);
+}
+
 static void
 opti930_filter_opl(void *priv, double *out_l, double *out_r)
 {
@@ -660,13 +672,16 @@ opti930_reg_write(uint16_t addr, uint8_t val, void *priv)
                     mpu401_setirq(optimc->mpu, optimc->cur_mpu401_irq);
                     optimc->cur_mode = optimc->cur_wss_enabled = !!(val & 0x02);
                     sound_set_cd_audio_filter(NULL, NULL);
+                    sound_set_line_in_filter(NULL, NULL);
                     if (optimc->cur_wss_enabled) { /* WSS */
                         sound_set_cd_audio_filter(opti930_filter_cd_audio, optimc);
+                        sound_set_line_in_filter(opti930_filter_line_in, optimc);
                         optimc->sb->opl_mixer = optimc;
                         optimc->sb->opl_mix   = opti930_filter_opl;
                     }
                     else { /* SBPro */
                         sound_set_cd_audio_filter(sbpro_filter_cd_audio, optimc->sb);
+                        sound_set_line_in_filter(sbpro_filter_line_in, optimc->sb);
                         optimc->sb->opl_mixer = NULL;
                         optimc->sb->opl_mix   = NULL;
                     }
@@ -786,10 +801,15 @@ optimc_reg_write(uint16_t addr, uint8_t val, void *priv)
                     optimc->cur_mode = optimc->cur_wss_enabled = !!(val & 0x80);
 
                     sound_set_cd_audio_filter(NULL, NULL);
-                    if (optimc->cur_wss_enabled) /* WSS */
+                    sound_set_line_in_filter(NULL, NULL);
+                    if (optimc->cur_wss_enabled) { /* WSS */
                         sound_set_cd_audio_filter(ad1848_filter_cd_audio, &optimc->ad1848);
-                    else /* SBPro */
+                        if (optimc->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+                            sound_set_line_in_filter(ad1848_filter_line_in, &optimc->ad1848);
+                    } else { /* SBPro */
                         sound_set_cd_audio_filter(sbpro_filter_cd_audio, optimc->sb);
+                        sound_set_line_in_filter(sbpro_filter_line_in, optimc->sb);
+                    }
 
                     io_removehandler(optimc->cur_wss_addr, 0x0004, optimc_wss_read, NULL, NULL, optimc_wss_write, NULL, NULL, optimc);
                     io_removehandler(optimc->cur_wss_addr + 0x0004, 0x0004, ad1848_read, NULL, NULL, ad1848_write, NULL, NULL, &optimc->ad1848);
@@ -1360,8 +1380,13 @@ optimc_init(const device_t *info)
         optimc->sb->opl.set_clock(optimc->sb->opl.priv, opl_clock);
     if (optimc->type == OPTI_930)
         ad1848_set_cd_audio_channel(&optimc->ad1848, AD1848_AUX1);
+    /* Beige: with CD on the codec's LINE input (and FM on AUX2), the line jack is on AUX1. */
+    if (optimc->ad1848.cd_vol_reg == AD1848_LINE_IN)
+        ad1848_set_line_in_channel(&optimc->ad1848, AD1848_AUX1);
     sound_set_cd_audio_filter(NULL, NULL); /* Seems to be necessary for the filter below to apply */
+    sound_set_line_in_filter(NULL, NULL);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, optimc->sb); /* CD audio filter for the default context */
+    sound_set_line_in_filter(sbpro_filter_line_in, optimc->sb);
 
     optimc->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(optimc->mpu, optimc->cur_mpu401_addr, optimc->cur_mpu401_irq, M_UART, device_get_config_int("receive_input401"));

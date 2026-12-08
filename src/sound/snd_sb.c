@@ -540,6 +540,22 @@ sbpro_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = c;
 }
 
+/* Beige: the CT1345's line input (Line volume, register 2Eh), as the CD input. */
+void
+sbpro_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const sb_t              *sb     = (sb_t *) priv;
+    const sb_ct1345_mixer_t *mixer  = &sb->mixer_sbpro;
+    const double             line   = channel ? mixer->line_r : mixer->line_l;
+    const double             master = channel ? mixer->master_r : mixer->master_l;
+    double                   c      = ((*buffer * line) / 3.0) * master;
+
+    if (IS_MV1216(&sb->dsp))
+        c *= sb->mvd_1216_output_gain;
+
+    *buffer = c;
+}
+
 void
 sb_get_buffer_sb16_awe32(int32_t *buffer, uint16_t len, void *priv)
 {
@@ -1398,12 +1414,13 @@ sb_get_wavetable_buffer_sb16_awe32(int32_t *buffer, const uint16_t len, void *pr
     emu8k_reset_buffer(&sb->emu8k);
 }
 
-void
-sb16_awe32_filter_cd_audio(int channel, double *buffer, void *priv)
+/* Beige: the CT1745's CD and line inputs share the output stage: the input's
+   volume (its output-switch bit in 3Ch already in it), master, bass/treble
+   and output gain. */
+static void
+sb16_awe32_filter_analog_in(int channel, double *buffer, const sb_t *sb, const double cd)
 {
-    const sb_t              *sb          = (sb_t *) priv;
     const sb_ct1745_mixer_t *mixer       = &sb->mixer_sb16;
-    const double             cd          = channel ? mixer->cd_r : mixer->cd_l /* / 3.0 */;
     const double             master      = channel ? mixer->master_r : mixer->master_l;
     const int32_t            bass        = channel ? mixer->bass_r : mixer->bass_l;
     const int32_t            treble      = channel ? mixer->treble_r : mixer->treble_l;
@@ -1432,6 +1449,24 @@ sb16_awe32_filter_cd_audio(int channel, double *buffer, void *priv)
     }
 
     *buffer = c * output_gain;
+}
+
+void
+sb16_awe32_filter_cd_audio(int channel, double *buffer, void *priv)
+{
+    const sb_t *sb = (sb_t *) priv;
+
+    sb16_awe32_filter_analog_in(channel, buffer, sb, channel ? sb->mixer_sb16.cd_r : sb->mixer_sb16.cd_l);
+}
+
+/* Beige: the CT1745's line input: Line volume 38h/39h, 3Ch bits 4/3 (Line L/R
+   to the output mixer), then master, bass/treble and output gain. */
+void
+sb16_awe32_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const sb_t *sb = (sb_t *) priv;
+
+    sb16_awe32_filter_analog_in(channel, buffer, sb, channel ? sb->mixer_sb16.line_r : sb->mixer_sb16.line_l);
 }
 
 void
@@ -1661,6 +1696,18 @@ ess_filter_cd_audio(int channel, double *buffer, void *priv)
 
     /* TODO: recording from the mixer. */
     *buffer = c;
+}
+
+/* Beige: the ES688/ES1688/ES18xx line input (Line volume, mixer register 3Eh). */
+void
+ess_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const sb_t        *ess    = (sb_t *) priv;
+    const ess_mixer_t *mixer  = &ess->mixer_ess;
+    const double       line   = channel ? mixer->line_r : mixer->line_l;
+    const double       master = channel ? mixer->master_r : mixer->master_l;
+
+    *buffer = ((*buffer * line) / 3.0) * master;
 }
 
 void
@@ -5602,6 +5649,7 @@ sb_pro_v1_init(UNUSED(const device_t *info))
     if (sb->opl_enabled)
         sb_add_music_source(sb, sb_get_music_buffer_sbpro);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, sb);
+    sound_set_line_in_filter(sbpro_filter_line_in, sb);
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &sb->dsp);
@@ -5664,6 +5712,7 @@ sb_pro_v2_init(UNUSED(const device_t *info))
     if (sb->opl_enabled)
         sb_add_music_source(sb, sb_get_music_buffer_sbpro);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, sb);
+    sound_set_line_in_filter(sbpro_filter_line_in, sb);
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &sb->dsp);
@@ -5699,6 +5748,7 @@ sb_pro_mcv_init(UNUSED(const device_t *info))
     sound_in_start_input();
     sb_add_music_source(sb, sb_get_music_buffer_sbpro);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, sb);
+    sound_set_line_in_filter(sbpro_filter_line_in, sb);
 
     /* I/O handlers activated in sb_pro_mcv_write */
     mca_add(sb_pro_mcv_read, sb_pro_mcv_write, sb_mcv_feedb, NULL, sb);
@@ -5793,6 +5843,7 @@ sb_16_init(UNUSED(const device_t *info))
     if (sb->opl_enabled)
         sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
     if (device_get_config_int("control_midi"))
@@ -5844,6 +5895,7 @@ sb_16_reply_mca_init(UNUSED(const device_t *info))
     sound_in_start_input();
     sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
     if (device_get_config_int("control_midi"))
@@ -5904,6 +5956,7 @@ sb_16_pnp_init(UNUSED(const device_t *info))
     sound_in_start_input();
     sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
     if (device_get_config_int("control_midi"))
@@ -6012,6 +6065,7 @@ sb_vibra16_pnp_init(UNUSED(const device_t *info))
     sound_in_start_input();
     sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
     if (device_get_config_int("control_midi"))
@@ -6227,6 +6281,7 @@ sb_awe32_init(UNUSED(const device_t *info))
         sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sb_add_wt_source(sb, sb_get_wavetable_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
     if (device_get_config_int("control_midi"))
@@ -6326,6 +6381,7 @@ sb_awe32_pnp_init(const device_t *info)
     sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sb_add_wt_source(sb, sb_get_wavetable_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, sb);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(sb16_awe32_filter_pc_speaker, sb);
     if (device_get_config_int("control_midi"))
@@ -6504,6 +6560,7 @@ ess_x488_init(UNUSED(const device_t *info))
         sb_add_snd_source(ess, sb_get_buffer_ess);
         sb_add_music_source(ess, sb_get_music_buffer_ess);
         sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
+        sound_set_line_in_filter(ess_filter_line_in, ess);
     } else {
         sb_add_snd_source(ess, sb_get_buffer_ess488);
         sb_add_music_source(ess, sb_get_music_buffer_ess488);
@@ -6621,6 +6678,7 @@ ess_x688_init(UNUSED(const device_t *info))
     sound_in_add_handler(ess_put_buffer, ess);
     sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
+    sound_set_line_in_filter(ess_filter_line_in, ess);
     if (info->local && device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
     if (device_get_config_int("control_midi"))
@@ -6718,6 +6776,7 @@ ess_x688_pnp_init(UNUSED(const device_t *info))
     sound_in_add_handler(ess_put_buffer, ess);
     sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
+    sound_set_line_in_filter(ess_filter_line_in, ess);
     if ((info->local & 1) && device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
     if (device_get_config_int("control_midi"))
@@ -6831,6 +6890,7 @@ ess_x688_mca_init(UNUSED(const device_t *info))
     sound_in_add_handler(ess_put_buffer, ess);
     sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
+    sound_set_line_in_filter(ess_filter_line_in, ess);
     if (info->local && device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
     if (device_get_config_int("control_midi"))
@@ -6936,6 +6996,7 @@ ess_1x88_onboard_init(const device_t *info)
     sound_in_add_handler(ess_put_buffer, ess);
     sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
+    sound_set_line_in_filter(ess_filter_line_in, ess);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
 
@@ -7069,6 +7130,7 @@ ess_186x_init(const device_t *info)
     sound_in_add_handler(ess_put_buffer, ess);
     sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
+    sound_set_line_in_filter(ess_filter_line_in, ess);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(ess_filter_pc_speaker, ess);
     if (device_get_config_int("control_midi"))
@@ -7320,6 +7382,7 @@ ess_solo1_legacy_init(void)
     sound_in_add_handler(ess_put_buffer, ess);
     sound_in_start_input();
     sound_set_cd_audio_filter(ess_filter_cd_audio, ess);
+    sound_set_line_in_filter(ess_filter_line_in, ess);
 
     ess->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(ess->mpu, 0, -1, M_UART, 0);
@@ -10569,6 +10632,7 @@ sb_emu8008_legacy_init(UNUSED(const device_t *info))
     sound_in_start_input();
     sb_add_music_source(sb, sb_get_music_buffer_sb16_awe32);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, sb);
 
     /* There is no high DMA channel; 16-bit transfers use the 8-bit one. */
     sb_dsp_setdma16(&sb->dsp, ISAPNP_DMA_DISABLED);

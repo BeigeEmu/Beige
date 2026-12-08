@@ -127,6 +127,9 @@ typedef struct ac97_ich_t {
     int cd_vol_l;
     int cd_vol_r;
     int cd_filter;
+    int line_vol_l; /* Beige: Line In volume (10h) */
+    int line_vol_r;
+    int line_filter;
 
     /* The host's input frames (at in_rate), waiting for the record
        channels' ADC ticks (snd_ac97_via.c's scheme). */
@@ -615,6 +618,16 @@ ac97_ich_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = ((*buffer) * volume) / 65536.0;
 }
 
+/* Beige: the line input, as the CD input: the codec's Line In volume (10h). */
+static void
+ac97_ich_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const ac97_ich_t *dev    = (ac97_ich_t *) priv;
+    const double      volume = channel ? dev->line_vol_r : dev->line_vol_l;
+
+    *buffer = ((*buffer) * volume) / 65536.0;
+}
+
 /* Volumes and rates from the codec's registers. */
 static void
 ac97_ich_update_codec(ac97_ich_t *dev)
@@ -623,6 +636,7 @@ ac97_ich_update_codec(ac97_ich_t *dev)
         ac97_codec_getattn(dev->codec[0], 0x02, &dev->master_vol_l, &dev->master_vol_r);
         ac97_codec_getattn(dev->codec[0], 0x18, &dev->ch[ICH_PO].vol_l, &dev->ch[ICH_PO].vol_r);
         ac97_codec_getattn(dev->codec[0], 0x12, &dev->cd_vol_l, &dev->cd_vol_r);
+        ac97_codec_getattn(dev->codec[0], 0x10, &dev->line_vol_l, &dev->line_vol_r);
     }
 
     ac97_ich_speed_changed(dev);
@@ -670,6 +684,11 @@ ac97_ich_codec_writew(ac97_ich_t *dev, uint16_t addr, uint16_t val)
     if ((codec == dev->codec[0]) && ((addr & 0x7e) == 0x12) && !dev->cd_filter) {
         sound_set_cd_audio_filter(ac97_ich_filter_cd_audio, dev);
         dev->cd_filter = 1;
+    }
+    /* Beige: the line input likewise, from the first Line In volume write. */
+    if ((codec == dev->codec[0]) && ((addr & 0x7e) == 0x10) && !dev->line_filter) {
+        sound_set_line_in_filter(ac97_ich_filter_line_in, dev);
+        dev->line_filter = 1;
     }
 }
 

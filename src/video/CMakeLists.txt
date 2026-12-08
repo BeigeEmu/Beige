@@ -68,6 +68,10 @@ add_library(vid OBJECT
     # Video capture cards (Bt848/848A/849A, Fusion 878A)
     vid_capture.c
     vid_bt848.c
+    vid_tvtuner.c
+    vid_msp34xx.c
+    vid_tvchan.c
+    vid_vinput_media.c
 
     # CARDS start here
 
@@ -530,3 +534,41 @@ endif()
 # The Rendition Verite V1000: the board (vid_verite.c) and the chip's RISC and pixel
 # engine (verite/verite_core.c, a C translation of rust-dos's Rust core).
 target_sources(vid PRIVATE vid_verite.c verite/verite_core.c)
+
+# Beige: TV/capture channel sources decoded by FFmpeg (vid_vinput_media.c). With
+# FFMPEG_ROOT its pkg-config files are looked at first; Windows static builds want the
+# minimal build of tools/build-ffmpeg-min.sh, not MSYS2's FFmpeg and its many libraries.
+if(VINPUT_FFMPEG)
+    find_package(PkgConfig REQUIRED)
+    if(FFMPEG_ROOT)
+        if(WIN32)
+            set(ENV{PKG_CONFIG_PATH} "${FFMPEG_ROOT}/lib/pkgconfig;$ENV{PKG_CONFIG_PATH}")
+        else()
+            set(ENV{PKG_CONFIG_PATH} "${FFMPEG_ROOT}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+        endif()
+    endif()
+    pkg_check_modules(FFMPEG IMPORTED_TARGET libavdevice libavformat libavcodec libswscale libswresample libavutil)
+    if(FFMPEG_FOUND)
+        message(STATUS "Video input: FFmpeg ${FFMPEG_libavformat_VERSION} (${FFMPEG_libavformat_PREFIX})")
+        target_compile_definitions(vid PRIVATE VINPUT_FFMPEG)
+        target_include_directories(vid PRIVATE ${FFMPEG_INCLUDE_DIRS})
+        if(WIN32 AND STATIC_BUILD)
+            # By full path: MSYS2's own FFmpeg sits in a library folder searched first.
+            set(_ffmpeg_libs "")
+            foreach(_l avdevice avformat avcodec swscale swresample avutil)
+                list(APPEND _ffmpeg_libs "${FFMPEG_libavformat_LIBDIR}/lib${_l}.a")
+            endforeach()
+            set(_ffmpeg_sys "")
+            foreach(_f ${FFMPEG_STATIC_LDFLAGS})
+                if(NOT _f MATCHES "^-L" AND NOT _f MATCHES "^-l(avdevice|avformat|avcodec|swscale|swresample|avutil)$")
+                    list(APPEND _ffmpeg_sys "${_f}")
+                endif()
+            endforeach()
+            target_link_libraries(Beige -static ${_ffmpeg_libs} ${_ffmpeg_sys})
+        else()
+            target_link_libraries(Beige PkgConfig::FFMPEG)
+        endif()
+    else()
+        message(WARNING "Video input: FFmpeg not found; TV channels get the built-in sources only")
+    endif()
+endif()

@@ -1843,6 +1843,7 @@ cmi8x38_init(const device_t *info)
     dev->src_snd = sound_source_add_stream(I_NORMAL, cmi8x38_get_buffer, dev);
     dev->clock   = sound_source_get_pos_ptr(dev->src_snd);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, dev->sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, dev->sb); /* Beige: Line 38h/39h */
 
     /* Initialize game port. */
     dev->gameport = gameport_add(&gameport_pnp_device);

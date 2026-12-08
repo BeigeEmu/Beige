@@ -59,6 +59,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_tv_i2c.h>
 #include <beige/debug_cmd.h>
 
 #define ROM_CYBERPRO2000 "roms/video/igs/cyberpro2000_expertcolor_v201.vbi"
@@ -106,6 +107,7 @@ typedef struct cyberpro_t {
 
     void *i2c;
     void *ddc;
+    void *i2c_vid; /* Beige: latch 2's I2C bus (B6h), the video decoder's */
 
     uint8_t ramdac_ctrl;
     uint8_t cur_pal[2][3];
@@ -134,6 +136,7 @@ typedef struct cyberpro_t {
 
     /* capture */
     vinput_t  *vin;
+    void      *decoder; /* Beige: an SAA711x on the DDC/I2C pins (option vin_decoder) */
     pc_timer_t vin_timer;
     int        cap_frozen;
     int        cap_odd;
@@ -768,7 +771,8 @@ cyberpro_vin_timer(void *priv)
     if (!(cp->ext[0xe8] & 0x0c))
         cp->cap_frozen = 0;
 
-    if ((cp->ext[0xe8] & 0x01) && !cp->cap_frozen) {
+    /* with a decoder, only what it sends: locked and its outputs on */
+    if ((cp->ext[0xe8] & 0x01) && !cp->cap_frozen && saa711x_output_ready(cp->decoder)) {
         cyberpro_capture_field(cp);
         if ((cp->ext[0xea] & 0x40) && ((cp->ext[0x89] & 0x02) || ((cp->ext[0x89] & 0x01) && cp->cap_odd))) {
             cp->vid_irq = 1;
@@ -2074,8 +2078,10 @@ cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
                colour CRT. */
             return cp->ext[0xbe] | 0x60;
         case 0xb6: {
-            /* jumper latch 2: I2C lines read high (nothing on the bus) */
-            return (cp->ext[0xb6] & 0x5f) | 0xa0;
+            /* latch 2: the video I2C bus (cyber2000fb's EXT_LATCH2: 4/6 SCL/SDA
+               written, 0 pulls low; 5/7 the lines), where a decoder sits */
+            return (cp->ext[0xb6] & 0x5f) | (i2c_gpio_get_scl(cp->i2c_vid) ? 0x20 : 0x00) |
+                   (i2c_gpio_get_sda(cp->i2c_vid) ? 0x80 : 0x00);
         }
         default:
             break;
@@ -2119,6 +2125,8 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
     }
 
     cp->ext[idx] = val;
+    if (idx == 0xb6) /* Beige: the video I2C bus */
+        i2c_gpio_set(cp->i2c_vid, !!(val & 0x10), !!(val & 0x40));
 
     switch (idx) {
         case 0x10:
@@ -2640,6 +2648,7 @@ cyberpro_init(const device_t *info)
 
     cp->i2c = i2c_gpio_init("ddc_cyberpro");
     cp->ddc = ddc_init(i2c_gpio_get_bus(cp->i2c));
+    cp->i2c_vid = i2c_gpio_init("i2c_cyberpro_video");
 
     cyberpro_reset_regs(cp);
     cyberpro_update_cursor(cp);
@@ -2660,6 +2669,8 @@ cyberpro_init(const device_t *info)
         timer_add(&cp->vin_timer, cyberpro_vin_timer, cp, 0);
         timer_on_auto(&cp->vin_timer, vinput_field_period(cp->vin));
     }
+    cp->decoder = saa711x_init_config(i2c_gpio_get_bus(cp->i2c_vid));
+    saa711x_set_source(cp->decoder, cp->vin);
 
     return cp;
 }
@@ -2681,9 +2692,11 @@ cyberpro_close(void *priv)
     }
     if (cp->vin)
         vinput_close(cp->vin);
+    saa711x_close(cp->decoder);
     svga_close(&cp->svga);
     ddc_close(cp->ddc);
     i2c_gpio_close(cp->i2c);
+    i2c_gpio_close(cp->i2c_vid);
     free(cp);
 }
 
@@ -2722,6 +2735,7 @@ static const device_config_t cyberpro_config[] = {
         .bios           = { { 0 } }
     },
     VINPUT_CONFIG,
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
     { .name = "", .description = "", .type = CONFIG_END }
 };
 // clang-format on

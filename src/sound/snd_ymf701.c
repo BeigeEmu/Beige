@@ -384,10 +384,15 @@ ymf701_reg_write(uint16_t addr, uint8_t val, void *priv)
                         ymf701->cur_mode = ymf701->cur_wss_enabled = !!(val & 0x20);
 
                         sound_set_cd_audio_filter(NULL, NULL);
-                        if (ymf701->cur_wss_enabled) /* WSS */
+                        sound_set_line_in_filter(NULL, NULL);
+                        if (ymf701->cur_wss_enabled) { /* WSS */
                             sound_set_cd_audio_filter(ad1848_filter_cd_audio, &ymf701->ad1848);
-                        else /* SBPro */
+                            if (ymf701->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+                                sound_set_line_in_filter(ad1848_filter_line_in, &ymf701->ad1848);
+                        } else { /* SBPro */
                             sound_set_cd_audio_filter(sbpro_filter_cd_audio, ymf701->sb);
+                            sound_set_line_in_filter(sbpro_filter_line_in, ymf701->sb);
+                        }
 
                         io_removehandler(ymf701->cur_wss_addr, 0x0004, ymf701_wss_read, NULL, NULL, ymf701_wss_write, NULL, NULL, ymf701);
                         io_removehandler(ymf701->cur_wss_addr + 0x0004, 0x0004, ad1848_read, NULL, NULL, ad1848_write, NULL, NULL, &ymf701->ad1848);
@@ -636,6 +641,8 @@ ymf701_init(const device_t *info)
         ymf701->sb->opl.set_clock(ymf701->sb->opl.priv, sound_source_get_pos_ptr(ymf701->sb->src_music));
     ad1848_set_cd_audio_channel(&ymf701->ad1848, AD1848_AUX1);
     sound_set_cd_audio_filter(ad1848_filter_cd_audio, &ymf701->ad1848);
+    if (ymf701->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+        sound_set_line_in_filter(ad1848_filter_line_in, &ymf701->ad1848);
 
     ymf701->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(ymf701->mpu, ymf701->cur_mpu401_addr, ymf701->cur_mpu401_irq, M_UART, device_get_config_int("receive_input401"));

@@ -3280,6 +3280,44 @@ gus_filter_cd_audio(int channel, double *buffer, void *priv)
         *buffer *= 0.0;
 }
 
+/* Beige: the line input. The mix control register (2X0h) passes it with bit 0
+   clear (line in enabled) and bit 1 clear (line out enabled); then the 3.7's
+   ICS2101 Line In attenuator and master, as the CD input, or the MAX's CS4231
+   LINE input (I18/I19); the CD goes to its AUX2, the GF1 to AUX1. */
+static void
+gus_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const gus_t *gus = (gus_t *) priv;
+
+    if (gus->latch_enable & 0x03) {
+        *buffer = 0.0;
+        return;
+    }
+    if (gus->type == GUS_CLASSIC_37) {
+        if (gus->ics2101.channels[GUS_ICS2101_LINE_IN].ctrl[channel] && gus->ics2101.channels[GUS_ICS2101_MASTER].ctrl[channel])
+            *buffer *= gus->ics2101.channels[GUS_ICS2101_LINE_IN].level[channel] * gus->ics2101.channels[GUS_ICS2101_MASTER].level[channel];
+        else
+            *buffer = 0.0;
+    } else if (gus->type == GUS_MAX)
+        ad1848_filter_line_in(channel, buffer, (void *) &gus->ad1848);
+}
+
+/* Beige: the InterWave's line input: the mix control's line in and line out
+   enables, the codec's LINE (I18/I19) and the master (I25/I27), as the CD input. */
+static void
+gus_pnp_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const gus_t *gus    = (gus_t *) priv;
+    double       master = channel ? iw_vols_5bits_master_gain[gus->ad1848.regs[27] & 0x1f] : iw_vols_5bits_master_gain[gus->ad1848.regs[25] & 0x1f];
+
+    if (gus->latch_enable & 0x03) {
+        *buffer = 0.0;
+        return;
+    }
+    ad1848_filter_line_in(channel, buffer, (void *) &gus->ad1848);
+    *buffer = (*buffer * (master / 131072.0)) / 2.0;
+}
+
 void
 gus_pnp_filter_cd_audio(int channel, double *buffer, void *priv)
 {
@@ -3824,6 +3862,10 @@ gus_init(UNUSED(const device_t *info))
     }
     if (gus->type <= GUS_CLASSIC_37 && !device_get_config_int("daughter"))
         sound_set_cd_audio_filter(gus_filter_cd_audio, gus);
+    /* Beige: the line input goes through the board's mix control (and the MAX's codec),
+       also with the recording daughter card. */
+    if ((gus->type <= GUS_CLASSIC_37) || (gus->type == GUS_MAX))
+        sound_set_line_in_filter(gus_filter_line_in, gus);
 
     if (gus->type == GUS_MAX) {
         ad1848_init(&gus->ad1848, AD1848_TYPE_CS4231);
@@ -3935,6 +3977,7 @@ gus_extreme_init(UNUSED(const device_t *info))
     if (gus->ess->opl.set_clock != NULL)
         gus->ess->opl.set_clock(gus->ess->opl.priv, sound_source_get_pos_ptr(gus->ess->src_music));
     sound_set_cd_audio_filter(ess_filter_cd_audio, gus->ess);
+    sound_set_line_in_filter(ess_filter_line_in, gus->ess);
 
     /* Filter is always enabled on ES1688 */
     gus->ess->mixer_ess.input_filter = 1;
@@ -4158,6 +4201,8 @@ gus_pnp_init(const device_t *info)
     ad1848_set_cd_audio_channel(&gus->ad1848, AD1848_AUX2);
     sound_set_cd_audio_filter(NULL, NULL); /* Seems to be necessary for the filter below to apply */
     sound_set_cd_audio_filter(gus_pnp_filter_cd_audio, gus);
+    sound_set_line_in_filter(NULL, NULL);
+    sound_set_line_in_filter(gus_pnp_filter_line_in, gus);
     ad1848_setirq(&gus->ad1848, 0);
     ad1848_setdma(&gus->ad1848, 0);
 

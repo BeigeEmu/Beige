@@ -1397,16 +1397,20 @@ azt2316a_enable_wss(uint8_t enable, void *priv)
     azt2316a_t *azt2316a = (azt2316a_t *) priv;
 
     sound_set_cd_audio_filter(NULL, NULL);
+    sound_set_line_in_filter(NULL, NULL);
 
     if (enable) {
         azt2316a->cur_mode = 1;
         sound_set_cd_audio_filter(ad1848_filter_cd_audio, &azt2316a->ad1848);
+        if (azt2316a->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+            sound_set_line_in_filter(ad1848_filter_line_in, &azt2316a->ad1848);
         azt2316a->sb->opl_mixer = azt2316a;
         azt2316a->sb->opl_mix   = azt1605_filter_opl;
     }
     else {
         azt2316a->cur_mode = 0;
         sound_set_cd_audio_filter(sbpro_filter_cd_audio, azt2316a->sb);
+        sound_set_line_in_filter(sbpro_filter_line_in, azt2316a->sb);
         azt2316a->sb->opl_mixer = NULL;
         azt2316a->sb->opl_mix   = NULL;
     }
@@ -1418,16 +1422,20 @@ aztpr16_wss_mode(uint8_t mode, void *priv)
     azt2316a_t *azt2316a = (azt2316a_t *) priv;
 
     sound_set_cd_audio_filter(NULL, NULL);
+    sound_set_line_in_filter(NULL, NULL);
 
     if (mode) {
         azt2316a->cur_mode = 1;
         sound_set_cd_audio_filter(ad1848_filter_cd_audio, &azt2316a->ad1848);
+        if (azt2316a->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+            sound_set_line_in_filter(ad1848_filter_line_in, &azt2316a->ad1848);
         azt2316a->sb->opl_mixer = azt2316a;
         azt2316a->sb->opl_mix   = azt1605_filter_opl;
     }
     else {
         azt2316a->cur_mode = 0;
         sound_set_cd_audio_filter(sbpro_filter_cd_audio, azt2316a->sb);
+        sound_set_line_in_filter(sbpro_filter_line_in, azt2316a->sb);
         azt2316a->sb->opl_mixer = NULL;
         azt2316a->sb->opl_mix   = NULL;
     }
@@ -2044,6 +2052,10 @@ azt_init(const device_t *info)
     else
         ad1848_set_cd_audio_channel(&azt2316a->ad1848, AD1848_AUX1);
 
+    /* Beige: with CD on the codec's LINE input (and FM on AUX2), the line jack is on AUX1. */
+    if (azt2316a->ad1848.cd_vol_reg == AD1848_LINE_IN)
+        ad1848_set_line_in_channel(&azt2316a->ad1848, AD1848_AUX1);
+
     ad1848_setirq(&azt2316a->ad1848, azt2316a->cur_wss_irq);
     ad1848_setdma(&azt2316a->ad1848, azt2316a->cur_wss_dma);
 
@@ -2110,10 +2122,15 @@ azt_init(const device_t *info)
     }
 
     sound_set_cd_audio_filter(NULL, NULL);
-    if (azt2316a->type == SB_SUBTYPE_CLONE_AZT1605_0X0C)
+    sound_set_line_in_filter(NULL, NULL);
+    if (azt2316a->type == SB_SUBTYPE_CLONE_AZT1605_0X0C) {
         sound_set_cd_audio_filter(ad1848_filter_cd_audio, &azt2316a->ad1848);
-    else
+        if (azt2316a->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+            sound_set_line_in_filter(ad1848_filter_line_in, &azt2316a->ad1848);
+    } else {
         sound_set_cd_audio_filter(sbpro_filter_cd_audio, azt2316a->sb);
+        sound_set_line_in_filter(sbpro_filter_line_in, azt2316a->sb);
+    }
 
     if (azt2316a->cur_mpu401_enabled) {
         azt2316a->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));

@@ -1187,6 +1187,7 @@ pipc_sb_handlers(pipc_t *dev, uint8_t modem)
 
         /* Set up CD audio filter. This might not actually work if VIAUDIO writes to CD volume through AC97. */
         sound_set_cd_audio_filter(sbpro_filter_cd_audio, dev->sb);
+        sound_set_line_in_filter(sbpro_filter_line_in, dev->sb); /* Beige */
     }
 
     if (dev->ac97_regs[0][0x42] & 0x02) {

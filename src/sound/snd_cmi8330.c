@@ -495,6 +495,7 @@ cmi8330_init(UNUSED(const device_t *info))
     sound_in_add_handler(cmi8330_put_buffer_sb, dev);
     sound_in_start_input();
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, dev->sb);
+    sound_set_line_in_filter(sb16_awe32_filter_line_in, dev->sb); /* Beige: Line 38h/39h */
 
     dev->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(dev->mpu, 0, -1, M_UART, device_get_config_int("receive_input401"));

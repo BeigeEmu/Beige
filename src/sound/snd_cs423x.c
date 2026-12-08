@@ -610,10 +610,15 @@ cs423x_ctxswitch_write(uint16_t addr, UNUSED(uint8_t val), void *priv)
         /* Update CD audio filter.
            FIXME: not thread-safe: filter function TOCTTOU in sound_cd_thread! */
         sound_set_cd_audio_filter(NULL, NULL);
-        if (ctx) /* WSS */
+        sound_set_line_in_filter(NULL, NULL);
+        if (ctx) { /* WSS */
             sound_set_cd_audio_filter(ad1848_filter_cd_audio, &dev->ad1848);
-        else /* SBPro */
+            if (dev->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+                sound_set_line_in_filter(ad1848_filter_line_in, &dev->ad1848);
+        } else { /* SBPro */
             sound_set_cd_audio_filter(sbpro_filter_cd_audio, dev->sb);
+            sound_set_line_in_filter(sbpro_filter_line_in, dev->sb);
+        }
 
         /* Fire a context switch interrupt if enabled. */
         if ((dev->regs[0] & 0x20) && (dev->ad1848.irq > 0)) {
@@ -1243,6 +1248,7 @@ cs423x_init(const device_t *info)
     /* Initialize SBPro codec. The WSS codec is initialized later by cs423x_reset */
     dev->sb = device_add_inst(&sb_pro_compat_device, 1);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, dev->sb); /* CD audio filter for the default context */
+    sound_set_line_in_filter(sbpro_filter_line_in, dev->sb);
     /* Init the SBPro OPL3 since sb_pro_compat_init does not */
     dev->sb->src_music = sound_source_add_stream(I_MUSIC, sb_get_music_buffer_sbpro, dev->sb);
     if (dev->sb->opl.set_clock != NULL)

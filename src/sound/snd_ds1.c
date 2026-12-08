@@ -191,6 +191,7 @@ typedef struct ds1_t {
     int           master_l, master_r;
     int           pcm_l, pcm_r;
     int           cd_l, cd_r;
+    int           line_l, line_r; /* Beige: the codec's Line In (10h) */
 
     /* PCI Audio engine. */
     pc_timer_t frame_timer;
@@ -574,12 +575,14 @@ ds1_update_volumes(ds1_t *dev)
 {
     if (dev->codec == NULL) {
         dev->master_l = dev->master_r = dev->pcm_l = dev->pcm_r = dev->cd_l = dev->cd_r = 0;
+        dev->line_l = dev->line_r = 0;
         return;
     }
 
     ac97_codec_getattn(dev->codec, 0x02, &dev->master_l, &dev->master_r);
     ac97_codec_getattn(dev->codec, 0x18, &dev->pcm_l, &dev->pcm_r);
     ac97_codec_getattn(dev->codec, 0x12, &dev->cd_l, &dev->cd_r);
+    ac97_codec_getattn(dev->codec, 0x10, &dev->line_l, &dev->line_r);
 }
 
 /* Beige: the codec's volumes changed by themselves (AD198x jacks). */
@@ -1210,6 +1213,17 @@ ds1_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = ((*buffer * cd) / 32768.0) * master / 32768.0;
 }
 
+/* Beige: the line input: the codec's Line In (10h) and master, as the CD input. */
+static void
+ds1_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const ds1_t *dev    = (ds1_t *) priv;
+    const int    line   = channel ? dev->line_r : dev->line_l;
+    const int    master = channel ? dev->master_r : dev->master_l;
+
+    *buffer = ((*buffer * line) / 32768.0) * master / 32768.0;
+}
+
 /* --- PCI configuration --------------------------------------------------- */
 
 static void
@@ -1517,6 +1531,8 @@ ds1_init(const device_t *info)
         dev->sb->opl.set_clock(dev->sb->opl.priv, sound_source_get_pos_ptr(dev->sb->src_music));
     sound_set_cd_audio_filter(NULL, NULL);
     sound_set_cd_audio_filter(ds1_filter_cd_audio, dev);
+    sound_set_line_in_filter(NULL, NULL);
+    sound_set_line_in_filter(ds1_filter_line_in, dev);
 
     timer_add(&dev->frame_timer, ds1_frame, dev, 0);
     timer_add(&dev->hw_timer, ds1_hw_timer, dev, 0);
