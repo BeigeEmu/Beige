@@ -789,3 +789,86 @@ tda8425_close(void *priv)
     i2c_removehandler(dev->i2c, TDA8425_I2C_ADDR, 1, tda8425_start, tda8425_read, tda8425_write, tda8425_stop, dev);
     free(dev);
 }
+
+/* ---- Cirrus Logic CL-PX0002 TV board controller (a stub) ----
+
+   The TVTap boards' (Prolink PixelView ComboTV) controller on the video I2C
+   bus at 8Eh, known only from Cirrus's PX0002.DLL: a subaddress byte, then
+   data (writes) or a repeated start and data (reads). Register 3 is the
+   board ID PX2GetBoardType decodes (bits 7:6 = 00: type 0Eh; 7:6,3:2 =
+   11/10,11: 4; 01,11: 8; 11,01: 0Ch). Other registers (interrupt, audio
+   source, mute, clock phase, the 4072's reset) are stored and read back. */
+typedef struct px0002_t {
+    void   *i2c;
+    uint8_t regs[256];
+    uint8_t sub;
+    uint8_t sub_pending;
+} px0002_t;
+
+static uint8_t
+px0002_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    if (!read)
+        dev->sub_pending = 1;
+    return 1;
+}
+
+static uint8_t
+px0002_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+    uint8_t   ret = dev->regs[dev->sub];
+
+    tv_i2c_log("CL-PX0002: read(%02X) = %02X\n", dev->sub, ret);
+    dev->sub++;
+    return ret;
+}
+
+static uint8_t
+px0002_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    if (dev->sub_pending) {
+        dev->sub         = data;
+        dev->sub_pending = 0;
+        return 1;
+    }
+    tv_i2c_log("CL-PX0002: write(%02X, %02X)\n", dev->sub, data);
+    if (dev->sub != 3) /* the board ID is read-only */
+        dev->regs[dev->sub] = data;
+    dev->sub++;
+    return 1;
+}
+
+static void
+px0002_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    dev->sub_pending = 0;
+}
+
+void *
+px0002_init(void *i2c, uint8_t board_id)
+{
+    px0002_t *dev = (px0002_t *) calloc(1, sizeof(px0002_t));
+
+    dev->i2c      = i2c;
+    dev->regs[3]  = board_id;
+    i2c_sethandler(dev->i2c, PX0002_I2C_ADDR, 1, px0002_start, px0002_read, px0002_write, px0002_stop, dev);
+    return dev;
+}
+
+void
+px0002_close(void *priv)
+{
+    px0002_t *dev = (px0002_t *) priv;
+
+    if (!dev)
+        return;
+    i2c_removehandler(dev->i2c, PX0002_I2C_ADDR, 1, px0002_start, px0002_read, px0002_write, px0002_stop, dev);
+    free(dev);
+}

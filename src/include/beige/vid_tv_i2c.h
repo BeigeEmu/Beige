@@ -98,6 +98,10 @@ extern int saa711x_scale(void *priv, int *lines_in, int *lines_out);
 /* Philips TDA8425 stereo audio processor: a register stub (write-only). */
 #define TDA8425_I2C_ADDR 0x41 /* 82h */
 extern void *tda8425_init(void *i2c);
+/* Cirrus CL-PX0002 TV board controller (TVTap boards): 8Eh. */
+#define PX0002_I2C_ADDR 0x47
+extern void *px0002_init(void *i2c, uint8_t board_id);
+extern void  px0002_close(void *priv);
 extern void  tda8425_close(void *priv);
 
 #endif /*EMU_VID_TV_I2C_H*/

@@ -295,6 +295,7 @@ typedef struct gd54xx_t {
     int        vport_disp2; /* auto-switch: video buffer 2 is displayed */
     int        vport_alt;  /* alternate-field capture: skip the next one */
     void      *decoder;    /* an SAA711x on the DDC/I2C bus (option vin_decoder), NULL for none */
+    void      *tvboard;    /* a TVTap board's CL-PX0002 controller, with a VPX decoder */
 
     uint8_t pci_regs[256];
     uint8_t int_line;
@@ -1125,6 +1126,8 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                             gd54xx->unlocked = 1;
                         break;
                     case 0x08:
+                        if (gd54xx_blt_logging() > 1)
+                            pclog("CL: SR08 = %02X\n", val);
                         if (gd54xx->i2c)
                             i2c_gpio_set(gd54xx->i2c, !!(val & 0x01), !!(val & 0x02));
                         break;
@@ -5094,7 +5097,7 @@ gd54xx_blt_logging(void)
 {
     if (gd54xx_blt_do_log < 0) {
         const char *e     = getenv("BEIGE_CL_BLT_LOG");
-        gd54xx_blt_do_log = (e && (*e == '1'));
+        gd54xx_blt_do_log = e ? atoi(e) : 0;
     }
     return gd54xx_blt_do_log;
 }
@@ -5887,8 +5890,17 @@ gd54xx_init(const device_t *info)
             timer_on_auto(&gd54xx->vin_timer, vinput_field_period(gd54xx->vin));
         }
         if (gd54xx->i2c) {
+            const int dec = device_get_config_int("vin_decoder");
+
             gd54xx->decoder = saa711x_init_config(i2c_gpio_get_bus(gd54xx->i2c));
             saa711x_set_source(gd54xx->decoder, gd54xx->vin);
+            /* A VPX decoder makes it a Cirrus TVTap board (the Prolink
+               PixelView ComboTV): its CL-PX0002 controller at 8Eh too. */
+            if ((dec == SAA711X_VPX3220A) || (dec == SAA711X_VPX3225D)) {
+                const char *id = getenv("BEIGE_PX0002_ID");
+
+                gd54xx->tvboard = px0002_init(i2c_gpio_get_bus(gd54xx->i2c), id ? (uint8_t) strtoul(id, NULL, 0) : 0x00);
+            }
         }
     }
 
@@ -6005,6 +6017,7 @@ gd54xx_close(void *priv)
         vinput_close(gd54xx->vin);
     }
     saa711x_close(gd54xx->decoder);
+    px0002_close(gd54xx->tvboard);
 
     svga_close(&gd54xx->svga);
 
