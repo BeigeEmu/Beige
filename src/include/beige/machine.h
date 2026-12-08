@@ -1369,6 +1369,9 @@ extern const device_t  an430tx_device;
 #endif
 extern int             machine_at_an430tx_init(const machine_t *);
 extern int             machine_at_ym430tx_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  thunderbolt_device;
+#endif
 extern int             machine_at_thunderbolt_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  ms5156_device;
@@ -1564,6 +1567,9 @@ extern const device_t  optiplexe1_device;
 #endif
 extern int             machine_at_optiplexe1_init(const machine_t *);
 extern int             machine_at_brio83xx_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  p6i440e2_device;
+#endif
 extern int             machine_at_p6i440e2_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  como_device;
