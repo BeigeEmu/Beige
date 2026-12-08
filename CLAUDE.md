@@ -2131,17 +2131,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     tuned/stereo, GPIO 7 reads it (IO_Radio_IsTuned/IsStereo). Verified: WinTV2000 (WinTV-PCI), PCTV Vision
     (all three Pinnacle/miro boards), PCTV Radio (board 4.0 at 96.40 MHz; its autoscan still reports no
     station -- open). `BEIGE_TV_LOG=1..4`, `BEIGE_I2C_TRACE=<bus>`.
-  - Hauppauge WinTV-Celebrity (2026-12-08, branch `wintv-celebrity`; `F:\Claude\Beige\Reports\WinTV-Celebrity
+  - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500
     window controller and VRAM frame buffer (no data book exists: registers recovered from PCVID32.DLL), Bt812
     decoder, tuner, TEA6300/6320 audio; the capture row works on 16-bit ISA machines too. Its picture keys into
     the VGA picture through `video_set_overlay()` (`video.c`: drawn into the frame before the blit, the VGA
-    pixels put back after, so cards that redraw only changed lines still key) on the colour WinTV paints -- the
-    real board keys with comparators whose DAC thresholds are not worked out. Window alignment measured at
-    1024x768 only. Verified in Windows 98 SE with Hauppauge's cel32 4.32 and WinTV: detection, tuning, overlay,
-    freeze, BMP save, mute. Not exercised: Ext-2, S-Video, the NT and Win3.1 drivers. `vid_tvtuner.c`: dividers
-    sent after CB/PB (Hauppauge's DLL tuning down) are taken.
+    pixels put back after, so cards that redraw only changed lines still key) with the board's analogue
+    comparators: per channel a lower and an upper TDA8444 threshold (DAC 0/1 green upper/lower, 2/4 red, 3/5
+    blue -- WINTV432.EXE's limit dialogs; latch 0 bits 3/2/4 switch the lower ones off) against the frame's
+    R/G/B. The window: skews from the emulated CRTC as PCVID32 reads them (htotal - hsync end, x times 2/15
+    above 1024 wide; vtotal - vsync end), x step by the desktop's area (1, 1.25, 2, 3); aligned at 640x480 to
+    1280x1024 and 8-32 bpp (1280x1024 on the Riva 128 needs WinTV's Window Y = 38, as on hardware). The
+    SmartLock PLL word on latch 1 is decoded and only logged. Ext-2 (VID1, TEA input B) is the channel list's
+    second composite entry (`tv_chanlist_input_nth()`), S-Video Bt812 reg 5 bit 7; 96h bit 6 + D8h-DDh the
+    VxP's chroma key (inferred). Verified in Windows 98 SE and NT 4.0 (ntdrv251's WINTVIO.SYS + cel32's
+    WinTV 4.32; its VB control's trial check needs a guest year before ~1998, `time_fixed_year = 1997`):
+    detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
+    SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
+    are taken.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
