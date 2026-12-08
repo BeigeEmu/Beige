@@ -689,6 +689,8 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
                                 break;
                         }
                         ad1848->xregs[ad1848->xindex] = val;
+                        if (ad1848->xindex == 4) /* Beige: IFM picks the 6- or 7-bit I6/I7 */
+                            ad1848_updatevolmask(ad1848);
 
                         if (updatefreq)
                             ad1848_updatefreq(ad1848);
