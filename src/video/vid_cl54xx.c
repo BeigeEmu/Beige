@@ -648,6 +648,13 @@ gd54xx_update_irqs(gd54xx_t *gd54xx)
     if (!gd54xx->pci)
         return;
 
+    /* Beige: the 5480 also raises INTA# from CR62 (TRM 9.16.2, Table 9-58):
+       its V-Port VREF status (bit 0), with GR17[2] the enable */
+    if (gd54xx->vin && (gd54xx->svga.crtc[0x27] == CIRRUS_ID_CLGD5480) && (gd54xx->svga.gdcreg[0x17] & 0x04) &&
+        (gd54xx->svga.crtc[0x62] & 0x01)) {
+        pci_set_irq(gd54xx->pci_slot, PCI_INTA, &gd54xx->irq_state);
+        return;
+    }
     /* Beige: CR3F[5] makes the V-Port's VREF the interrupt request (TRM 9.13.2) */
     if (gd54xx->vin && (gd54xx->svga.crtc[0x3f] & 0x20)) {
         if (gd54xx->vport_irq && (gd54xx->svga.crtc[0x3f] & 0x02) && gd54xx_interrupt_enabled(gd54xx))
@@ -828,10 +835,13 @@ gd54xx_vport_capture(gd54xx_t *gd54xx, int buf2)
     const int      rgb555  = (gd54xx->overlay.mode == 4);
     const int      hred    = accupak ? 0 : (svga->crtc[0x52] & 7);
     const int      vred    = accupak ? 0 : (svga->crtc[0x53] & 7);
-    const int      hdelay  = svga->crtc[0x54] & 0x1f;
-    const int      vdelay  = svga->crtc[0x56] & 0x1f;
+    const int      is5480  = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480);
+    /* the 5480's wider clipping fields (TRM 6-40..6-44): CR54 | CR5F[1:0],
+       CR56 | CR58[7], CR57 | CR58[5] | CR58[4] as bit 9 */
+    const int      hdelay  = is5480 ? (svga->crtc[0x54] | ((svga->crtc[0x5f] & 3) << 8)) : (svga->crtc[0x54] & 0x1f);
+    const int      vdelay  = is5480 ? (svga->crtc[0x56] | ((svga->crtc[0x58] & 0x80) << 1)) : (svga->crtc[0x56] & 0x1f);
     const int      lum     = (svga->crtc[0x5c] >> 5) & 3;
-    const int      maxh    = svga->crtc[0x57] | ((svga->crtc[0x58] & 0x20) << 3);
+    const int      maxh    = svga->crtc[0x57] | ((svga->crtc[0x58] & 0x20) << 3) | (is5480 ? ((svga->crtc[0x58] & 0x10) << 5) : 0);
     const int      inter   = !!(svga->crtc[0x50] & 0x40);
     const uint32_t offset  = (svga->crtc[0x5c] & 0x80) ? 1024 : (((svga->crtc[0x3c] & 0x20) << 3) | svga->crtc[0x3d]) << 3;
     const uint32_t step    = inter ? (offset << 1) : offset;
@@ -938,6 +948,8 @@ gd54xx_vport_timer(void *priv)
 
     if (svga->crtc[0x3f] & 0x02) {
         gd54xx->vport_irq = 1;
+        if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+            svga->crtc[0x62] |= 0x01; /* CR62[0]: VPORT VREF IRQ status */
         gd54xx_update_irqs(gd54xx);
     }
 
@@ -1573,6 +1585,13 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
             if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
                 val = (svga->crtc[7] & ~0x10) | (val & 0x10);
             old                       = svga->crtc[svga->crtcreg];
+            /* Beige: the 5480's CR62 Interrupt Source and Status (TRM 6-53):
+               4:0 write 1 to clear, 7:5 read-only */
+            if ((svga->crtcreg == 0x62) && (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)) {
+                svga->crtc[0x62] = old & ~(val & 0x1f);
+                gd54xx_update_irqs(gd54xx);
+                return;
+            }
             svga->crtc[svga->crtcreg] = val;
 
             if (svga->crtcreg == 0x11) {
@@ -1974,7 +1993,7 @@ gd54xx_in(uint16_t addr, void *priv)
                             break;
 
                         case 0x17: /* Beige: GR17[4], the V-Port interrupt (5446 TRM 8.26; the 5480's
-                                      GR17 has the same name, so the same bit is taken; its CR62 is not known) */
+                                      5480 TRM 8-34 gives it the same bit; its CR62 is the 5480's second status) */
                             if (gd54xx->vin)
                                 ret = (svga->gdcreg[0x17] & ~0x10) | (gd54xx->vport_irq ? 0x10 : 0x00);
                             break;
