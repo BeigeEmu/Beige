@@ -2771,17 +2771,18 @@ s3_lpb_timer(void *priv)
     int       written = 0;
     int       lin     = 0;
     int       lout    = 0;
-    int       spix    = saa711x_scale(lpb->decoder, &lin, &lout);
-    const int slines  = lines;
+    int       lead    = 0;
+    int       spix    = saa711x_scale(lpb->decoder, &lin, &lout, &lead);
+    int       slines  = lines;
     uint8_t   sline[2048];
 
-    /* A decoder that scales (the VPX 3220A's window) sends lines of its own
-       width, and fewer of them when its window drops lines. */
+    /* A decoder that scales (the VPX 3220A's window) sends the window's
+       lines out at its own width: blank where the window is above or below
+       the picture, fewer lines than in when it scales down. */
     spix &= ~1;
-    if ((spix > 0) && (spix < srcw) && (spix * 2 <= (int) sizeof(sline))) {
+    if ((spix > 0) && (spix < srcw) && (spix * 2 <= (int) sizeof(sline)) && (lin > 0) && (lout > 0)) {
         linelen = spix * 2;
-        if ((lin > 0) && (lout > 0) && (lout < lin))
-            lines = (lines * lout) / lin;
+        lines   = lout; /* the window's lines out */
     } else
         spix = 0;
 
@@ -2795,13 +2796,25 @@ s3_lpb_timer(void *priv)
                 continue; /* the line mask counts from VSYNC */
 
             if (spix) {
-                /* nearest pixel pairs, so Y U Y V stays whole */
-                const uint8_t *in = vinput_line(lpb->vin, (l * slines) / lines);
+                /* the window line this output line comes from (lines in to
+                   lines out, never more), less the lines above the picture */
+                const int w  = (lout < lin) ? ((l * lin) / lout) : l;
+                const int fl = w - lead;
 
-                for (int p = 0; p < spix; p += 2) {
-                    const int sp = ((p * srcw) / spix) & ~1;
+                if ((fl < 0) || (fl >= slines)) {
+                    for (int p = 0; p < spix * 2; p += 2) {
+                        sline[p]     = 16; /* black: Y 16, U/V 128 */
+                        sline[p + 1] = 128;
+                    }
+                } else {
+                    /* nearest pixel pairs, so Y U Y V stays whole */
+                    const uint8_t *in = vinput_line(lpb->vin, fl);
 
-                    memcpy(&sline[p * 2], &in[sp * 2], 4);
+                    for (int p = 0; p < spix; p += 2) {
+                        const int sp = ((p * srcw) / spix) & ~1;
+
+                        memcpy(&sline[p * 2], &in[sp * 2], 4);
+                    }
                 }
                 src = sline;
             } else

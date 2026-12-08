@@ -695,11 +695,11 @@ saa711x_output_ready(void *priv)
 }
 
 int
-saa711x_scale(void *priv, int *lines_in, int *lines_out)
+saa711x_scale(void *priv, int *lines_in, int *lines_out, int *lead)
 {
     const saa711x_t *dev = (saa711x_t *) priv;
 
-    return (dev && dev->vpx) ? vpx3220_scale(dev->vpx, lines_in, lines_out) : 0;
+    return (dev && dev->vpx) ? vpx3220_scale(dev->vpx, lines_in, lines_out, lead) : 0;
 }
 
 int

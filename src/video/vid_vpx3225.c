@@ -544,15 +544,20 @@ vpx3225_set_source(vpx3225_t *dev, vinput_t *src)
 /* The VPX 3220A's window 1 (FP 088h-08Dh: vertical begin, lines in, lines
    out, horizontal begin, horizontal length, number of pixels; Linux's
    vpx3220.c names them so) as a scaling: the pixels a line is scaled to
-   (HLEN, 9:0) and the lines in and out (9:0). Diamond's STLTHCAP.DRV asks
+   (HLEN, 9:0) and the lines in and out (9:0), both counted from the
+   window's first line. Diamond's STLTHCAP.DRV asks
    for HLEN = width + 4 and NPIX = width + 10 (164/170 for 160, 324/332 for
    320), lines in 240 and out 130/248 for 120/240: HLEN is taken as the
    scaled width. 0 when not a VPX 3220A or never programmed. */
 int
-vpx3220_scale(const vpx3225_t *dev, int *lines_in, int *lines_out)
+vpx3220_scale(const vpx3225_t *dev, int *lines_in, int *lines_out, int *lead)
 {
     if (!dev || (dev->chip != VPX_3220A) || !(dev->fp[0x08c] & 0x3ff))
         return 0;
+    /* window lines above the first active one (088h 8:0 the window's first
+       line; negative: it begins inside the picture) */
+    if (lead)
+        *lead = vpx3225_first_active(dev) - (dev->fp[0x088] & 0x1ff);
     if (lines_in)
         *lines_in = dev->fp[0x089] & 0x3ff;
     if (lines_out)

@@ -33,9 +33,10 @@ extern void       vpx3225_set_source(vpx3225_t *dev, vinput_t *src);
 #endif
 /* A source is attached and has a signal. */
 extern int vpx3225_has_signal(const vpx3225_t *dev);
-/* VPX 3220A: the scaled line width its window asks for (0: none), and the
-   window's lines in and out. */
-extern int vpx3220_scale(const vpx3225_t *dev, int *lines_in, int *lines_out);
+/* VPX 3220A: the scaled line width its window asks for (0: none), the
+   window's lines in and out, and the blank lines it sends before the first
+   active one (its window begins above the picture). */
+extern int vpx3220_scale(const vpx3225_t *dev, int *lines_in, int *lines_out, int *lead);
 extern void vpx3225_close(vpx3225_t *dev);
 
 /* Moves the decoder (and its source) on to the next field. */
