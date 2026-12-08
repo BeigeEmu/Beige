@@ -163,6 +163,8 @@ typedef struct es137x_t {
     int pcm_rear_vol_r;
     int cd_vol_l;
     int cd_vol_r;
+    int line_vol_l; /* Beige: the AC'97 codec's Line In volume (10h) */
+    int line_vol_r;
 
     uint8_t pci_slot;
 
@@ -404,6 +406,7 @@ es137x_codec_volumes(void *priv)
     ac97_codec_getattn(dev->codec, 0x18, &dev->pcm_vol_l, &dev->pcm_vol_r);
     ac97_codec_getattn(dev->codec, 0x38, &dev->pcm_rear_vol_l, &dev->pcm_rear_vol_r);
     ac97_codec_getattn(dev->codec, 0x12, &dev->cd_vol_l, &dev->cd_vol_r);
+    ac97_codec_getattn(dev->codec, 0x10, &dev->line_vol_l, &dev->line_vol_r);
 }
 
 static void
@@ -2961,6 +2964,40 @@ es1371_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = c;
 }
 
+/* Beige: the ES1370's line input: the AK4531's Line volume (08h/09h, 2 dB
+   steps, mute bit 7), its output mixer switch (10h bits 4/3: Line L/R) and
+   the master (00h/01h), as the CD input. */
+static void
+es1370_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const es137x_t *dev       = (es137x_t *) priv;
+    const uint8_t   reg       = dev->akm_codec.registers[0x08 + channel];
+    double          mastervol;
+    double          linevol;
+
+    if (!(dev->akm_codec.registers[0x10] & (channel ? 0x08 : 0x10))) {
+        *buffer = 0.0;
+        return;
+    }
+
+    mastervol = ((dev->akm_codec.registers[channel] & 0x80) ? 0 : akm4531_att_2dbstep_5bits[(dev->akm_codec.registers[channel] & 0x1f) ^ 0x1f]) / 32767.0;
+    linevol   = ((reg & 0x80) ? 0 : akm4531_gain_2dbstep_5bits[reg & 0x1f]) / 32767.0;
+
+    *buffer = *buffer * mastervol * linevol;
+}
+
+/* Beige: the ES1371's line input: the AC'97 codec's Line In (10h), then the
+   master, as the CD input. */
+static void
+es1371_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const es137x_t *dev    = (es137x_t *) priv;
+    int             line   = channel ? dev->line_vol_r : dev->line_vol_l;
+    int             master = channel ? dev->master_vol_r : dev->master_vol_l;
+
+    *buffer = ((((*buffer) * line) / 65536.0) * master) / 65536.0;
+}
+
 static inline double
 sinc(double x)
 {
@@ -3052,6 +3089,7 @@ es1370_init(const device_t *info)
     dev->dac_clock[0] = sound_source_get_pos_ptr(dev->src_dac[0]);
     dev->dac_clock[1] = sound_source_get_pos_ptr(dev->src_dac[1]);
     sound_set_cd_audio_filter(es1370_filter_cd_audio, dev);
+    sound_set_line_in_filter(es1370_filter_line_in, dev);
 
     dev->gameport = gameport_add(&gameport_pnp_device);
 
@@ -3110,6 +3148,7 @@ es1371_init(const device_t *info)
     dev->dac_clock[0] = sound_source_get_pos_ptr(dev->src_dac[0]);
     dev->dac_clock[1] = sound_source_get_pos_ptr(dev->src_dac[1]);
     sound_set_cd_audio_filter(es1371_filter_cd_audio, dev);
+    sound_set_line_in_filter(es1371_filter_line_in, dev);
 
     dev->gameport = gameport_add(&gameport_pnp_device);
 

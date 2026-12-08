@@ -93,6 +93,8 @@ typedef struct _ac97_via_ {
     int master_vol_r;
     int cd_vol_l;
     int cd_vol_r;
+    int line_vol_l; /* Beige: Line In volume (10h) */
+    int line_vol_r;
 
     /* Beige: the audio record channel (SGD write channel, 10h-1Fh). The
        host's input frames (at in_rate) wait in in_ring until the codec's
@@ -129,6 +131,7 @@ static void ac97_via_record_input(ac97_via_t *dev, int on);
 static void ac97_via_update_codec(ac97_via_t *dev);
 static void ac97_via_speed_changed(void *priv);
 static void ac97_via_filter_cd_audio(int channel, double *buffer, void *priv);
+static void ac97_via_filter_line_in(int channel, double *buffer, void *priv);
 
 void
 ac97_via_set_slot(void *priv, int slot, int irq_pin)
@@ -231,6 +234,7 @@ ac97_via_update_codec(ac97_via_t *dev)
         ac97_codec_getattn(dev->audio_codec, 0x18, &dev->sgd[0].vol_l, &dev->sgd[0].vol_r);
         ac97_codec_getattn(dev->audio_codec, 0x18, &dev->sgd[2].vol_l, &dev->sgd[2].vol_r); /* VIAFMTSR sets Master, CD and PCM volumes to 0 dB */
         ac97_codec_getattn(dev->audio_codec, 0x12, &dev->cd_vol_l, &dev->cd_vol_r);
+        ac97_codec_getattn(dev->audio_codec, 0x10, &dev->line_vol_l, &dev->line_vol_r);
         ac97_codec_getattn(dev->audio_codec, 0x0c, &dev->sgd[4].vol_l, &dev->sgd[4].vol_r);
     }
 
@@ -483,6 +487,9 @@ ac97_via_sgd_write(uint16_t addr, uint8_t val, void *priv)
                            this works as the CD channel is muted by default per AC97 spec. */
                         if (!i && (val == 0x12))
                             sound_set_cd_audio_filter(ac97_via_filter_cd_audio, dev);
+                        /* Beige: the line input likewise, from its first volume write. */
+                        if (!i && (val == 0x10))
+                            sound_set_line_in_filter(ac97_via_filter_line_in, dev);
                     }
                 }
                 break;
@@ -1173,6 +1180,16 @@ ac97_via_filter_cd_audio(int channel, double *buffer, void *priv)
 
     c       = ((*buffer) * volume) / 65536.0;
     *buffer = c;
+}
+
+/* Beige: the line input, as the CD input: the codec's Line In volume (10h). */
+static void
+ac97_via_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const ac97_via_t *dev    = (ac97_via_t *) priv;
+    const double      volume = channel ? dev->line_vol_r : dev->line_vol_l;
+
+    *buffer = ((*buffer) * volume) / 65536.0;
 }
 
 static void
