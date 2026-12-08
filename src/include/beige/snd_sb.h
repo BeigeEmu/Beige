@@ -302,6 +302,8 @@ extern void sb_put_buffer_sbpro(int16_t *buffer, int len, void *priv);
 extern void sb_get_music_buffer_sbpro(int32_t *buffer, uint16_t len, void *priv);
 extern void sbpro_filter_cd_audio(int channel, double *buffer, void *priv);
 extern void sb16_awe32_filter_cd_audio(int channel, double *buffer, void *priv);
+extern void sbpro_filter_line_in(int channel, double *buffer, void *priv);      /* Beige */
+extern void sb16_awe32_filter_line_in(int channel, double *buffer, void *priv); /* Beige */
 /* Beige: for the C-Media CMI8330 */
 extern void sb_get_buffer_sb16_awe32(int32_t *buffer, uint16_t len, void *priv);
 extern void sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv);
@@ -316,6 +318,7 @@ extern void ess_mixer_write(uint16_t addr, uint8_t val, void *priv);
 extern void sb_get_buffer_ess(int32_t *buffer, uint16_t len, void *priv);
 extern void sb_get_music_buffer_ess(int32_t *buffer, uint16_t len, void *priv);
 extern void ess_filter_cd_audio(int channel, double *buffer, void *priv);
+extern void ess_filter_line_in(int channel, double *buffer, void *priv); /* Beige */
 extern void ess_filter_pc_speaker(int channel, double *buffer, void *priv);
 extern void ess_filter_midi(int channel, double *buffer, void *priv);
 extern void ess_put_buffer(int16_t *buffer, int len, void *priv);
