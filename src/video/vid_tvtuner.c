@@ -121,6 +121,15 @@ tvtuner_freq(const tvtuner_t *t)
     return (int) (osc - tuner_info[t->type].if_khz);
 }
 
+/* The status byte's ADC (bits 2:0) reads the IF's AFC: 2 on the carrier
+   (within +-40 kHz), 3 when the tuner sits 40-125 kHz below it, 4 further
+   below, 1 when 40-125 kHz above, 0 further above -- and 0 with no carrier
+   in the lock window. That is the sense TelSignal's software for the
+   FM1216 boards (PlayTV Pro) is written for: GRAPPLER.DLL's TV scan climbs
+   to a station by stepping the divider down on 0/1 and up on 3, gives up
+   on 4 and accepts 2; PIXELFM's seek tables want 3-3-2 / 3-2-1 going up
+   and 1-2-3 going down. Pinnacle's and Hauppauge's scans only look for 2
+   (or the decoder's lock) on the channel's own frequency. */
 void
 tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
 {
@@ -128,15 +137,15 @@ tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
     if (!locked)
         t->afc = 0;
     else if (off_khz < -125)
-        t->afc = 0;
+        t->afc = 4;
     else if (off_khz < -40)
-        t->afc = 1;
+        t->afc = 3;
     else if (off_khz <= 40)
         t->afc = 2;
     else if (off_khz <= 125)
-        t->afc = 3;
+        t->afc = 1;
     else
-        t->afc = 4;
+        t->afc = 0;
 }
 
 int

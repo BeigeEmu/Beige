@@ -2158,8 +2158,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     remote's decoder on GPIO 15:8 idles at 3Fh: GRAPPLER.DLL takes 0 as key 0 every 50 ms (the TV application
     cycles its sources). Verified with Prolink's PlayTV Pro 9.01a (driver 4.1.8.8, `Driver ISOs\PixelView PlayTV
     Pro Bt878 Win9x drivers (InstallShield) + VidCap.iso`, 878VXD) in Windows 98 SE: tuner, channel switching,
-    composite, sound and FM radio; its seeks and autoscan find no station (they want the AFC pattern the other
-    way round -- open).
+    composite, sound, FM radio and the TV autoscan (finds the list's E2 and 21). PIXELFM's FM seek never stops:
+    it tests bit 6 of GetTVParam(16h), and GRAPPLER returns only the ADC (0-4, or -1) -- a package bug, not
+    the emulation. The tuner's ADC sense (`tvtuner_set_afc()`, 2026-12-08, branch `tv-afc`): 2 on the carrier
+    (+-40 kHz), 3 / 4 with the tuner 40-125 / >125 kHz below it, 1 / 0 above it, 0 with no carrier -- as
+    GRAPPLER's scan hill-climbs and PIXELFM's seek tables expect; the Pinnacle and Hauppauge scans only want
+    2 on the channel's frequency (PCTV Radio's autoscan still stops on 96.40 and then lists nothing -- open).
   - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500
