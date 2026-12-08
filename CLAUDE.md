@@ -2109,6 +2109,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
     `ENABLE_BT848_LOG`.
+  - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
+    2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
+    `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
+    source (lock, field rate, CODE), MODE input callback, OEYC; with one, a card's port takes fields only while
+    `saa711x_output_ready()`. On the I2C bus of the ViRGE family, Trio3D/2X, Savage3D/4 (serial port 1, CRA0 =
+    MMFF20, now a real bus), CL-GD5446/5480, GD5462/5464/5465 and CyberPro (latch 2, ext B6h: cyber2000fb's
+    video I2C, a real bus now; the DDC pins stay separate). Ports added: Trio3D/2X and Savage4
+    LPB, GD5480 V-Port (no V-Port interrupt), GD5462/5465 V-Port, and the Trio64V+/V2 LPB in `vid_s3.c`
+    (`s3_lpb_*`, ported from the ViRGE's). The miroMEDIA TV BIOS makes the Trio64V+ a TV card: SAA7110A (or the
+    option's decoder), FI1216 MK2/FI1236 tuner at C2h, a TDA8425 stub and `tv_channels`/`tv_plan`; its real parts
+    are unverified (miro's TIMOMDI.DLL is not on disk).
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
