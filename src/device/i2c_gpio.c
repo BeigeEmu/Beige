@@ -36,23 +36,29 @@ typedef struct i2c_gpio_t {
     uint8_t byte;
 } i2c_gpio_t;
 
-#ifdef ENABLE_I2C_GPIO_LOG
-int i2c_gpio_do_log = ENABLE_I2C_GPIO_LOG;
+/* Beige: BEIGE_I2C_GPIO_LOG=<level> at run time (2 starts, stops, bytes and
+   (N)ACKs; 3 every pin write and read; 4 every bit) */
+static int i2c_gpio_do_log = -1;
 
 static void
 i2c_gpio_log(int level, const char *fmt, ...)
 {
     va_list ap;
 
+    if (i2c_gpio_do_log < 0) {
+        const char *e = getenv("BEIGE_I2C_GPIO_LOG");
+#ifdef ENABLE_I2C_GPIO_LOG
+        i2c_gpio_do_log = e ? atoi(e) : ENABLE_I2C_GPIO_LOG;
+#else
+        i2c_gpio_do_log = e ? atoi(e) : 0;
+#endif
+    }
     if (i2c_gpio_do_log >= level) {
         va_start(ap, fmt);
         pclog_ex(fmt, ap);
         va_end(ap);
     }
 }
-#else
-#    define i2c_gpio_log(fmt, ...)
-#endif
 
 void *
 i2c_gpio_init(char *bus_name)
@@ -107,14 +113,15 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
     } else if (!dev->prev_scl && scl && dev->started) {
         if (dev->pos++ < 8) {
             if (dev->slave_read == 1) {
-                dev->slave_sda = !!(dev->byte & 0x80);
-                dev->byte <<= 1;
+                /* Beige: the bit went out at the falling edge before (below);
+                   it stays on SDA while SCL is high */
+                dev->slave_sda = !!(dev->byte & (0x80 >> (dev->pos - 1)));
             } else {
                 dev->byte <<= 1;
                 dev->byte |= sda;
             }
 
-            i2c_gpio_log(2, "I2C GPIO %s: Bit %d = %d\n", dev->bus_name, 8 - dev->pos, (dev->slave_read == 1) ? dev->slave_sda : sda);
+            i2c_gpio_log(4, "I2C GPIO %s: Bit %d = %d\n", dev->bus_name, 8 - dev->pos, (dev->slave_read == 1) ? dev->slave_sda : sda);
         }
 
         if (dev->pos == 8) {
@@ -134,6 +141,8 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
                         dev->byte = i2c_read(dev->i2c, dev->slave_addr);
 
                     dev->slave_read |= 0x80; /* slave_read was overwritten; stop the master ACK read logic from running at the 9th bit if we're reading */
+                    if (dev->slave_sda)
+                        dev->slave_read |= 0x40; /* Beige: nobody answered: nothing drives SDA until the next start or stop */
                     break;
 
                 case 0: /* write transfer */
@@ -158,11 +167,21 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
                     break;
 
                 default:
-                    dev->slave_read &= 1; /* if we're in an address transfer, clear it */
+                    if (dev->slave_read & 0x40)
+                        dev->slave_read = 3;
+                    else
+                        dev->slave_read &= 1; /* if we're in an address transfer, clear it */
             }
             dev->pos = 0; /* start over */
         }
-    } else if (dev->prev_scl && !scl && (dev->pos != 8)) { /* keep (N)ACK computed at the 8th bit when transitioning to the 9th bit */
+    } else if (dev->prev_scl && !scl && (dev->slave_read == 1) && (dev->pos < 8)) {
+        /* Beige: a slave transmitter changes SDA while SCL is low: the next data
+           bit goes out at the falling edge, so a master that samples SDA before
+           raising SCL (Cirrus's PXI2C.DLL on the 5446's SR08 pins) reads it too */
+        dev->slave_sda = !!(dev->byte & (0x80 >> dev->pos));
+    } else if (dev->prev_scl && !scl && ((dev->pos != 8) || (dev->slave_read == 1))) {
+        /* keep the (N)ACK computed at the 8th bit when transitioning to the 9th bit;
+           after a data byte it sent, the slave lets go of SDA for the master's (N)ACK */
         dev->slave_sda = 1;
     }
 

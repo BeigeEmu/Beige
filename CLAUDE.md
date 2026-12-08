@@ -2209,9 +2209,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     A VPX on the 5446/5480 adds the TVTap board: a CL-PX0002 controller stub at 8Eh (register 3 the board ID, 00h
     = type 0Eh, which TVTDRV.DRV accepts; `BEIGE_PX0002_ID`), a PCF8574 at 4Eh and an FI1216 MK2/FI1236 tuner at
     C2h. `i2c_gpio.c`: a slave NACKed by the master lets go of SDA (the bus stayed busy after Windows' EDID read).
-    The ComboTV's TVTap 2.04 now reaches the board and the VPX but still ends with ERROR #0049 (TVTDRV error 31h:
-    no decoder driver answered message 82Eh; PX322X.DRV's open path untraced). `Reports\TV inputs on video
-    cards 2026-12-08.md`, Follow-up 3.
+    The ComboTV's TVTap 2.04 detects the board and shows the picture in its window (2026-12-08, branch
+    `vport-drivers2`): the `i2c_gpio.c` slave drives each bit at SCL's falling edge (PXI2C.DLL samples SDA with
+    SCL low; `BEIGE_I2C_GPIO_LOG` 2-4); the 3220A's FP F2h lattv (bit 4) clears itself (PX322X.DRV polls it);
+    the 5446's V-Port capture applies the VPX window (`saa711x_window()`, as the S3 LPB); the overlay zoom resets
+    to 256, CR37/CR39 update the window's lines, 15 bpp counts 2 bytes. miro's Win95 driver (rig
+    `Work-Rigs\vport-drivers\vpd-miro-w95`, Win95 OSR2) installs and its MDI finds EEPROM, VPX, tuner and MSP; MIROTELE
+    still refuses ("lower resolution or fewer colours" = MIROMCI's MCI_OPEN failing in an MDI call, not yet
+    found), and the miro display driver at 8 bpp leaves Windows in text mode at boot. `Reports\TV inputs on video
+    cards 2026-12-08.md`, Follow-ups 3 and 4.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
