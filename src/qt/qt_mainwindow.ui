@@ -239,7 +239,6 @@
     </widget>
     <addaction name="menuMain_monitor"/>
     <addaction name="actionShow_non_primary_monitors"/>
-    <addaction name="actionMonitor_settings"/>
     <addaction name="separator"/>
     <addaction name="actionResizable_window"/>
     <addaction name="actionRemember_size_and_position"/>
@@ -928,11 +927,6 @@
   <action name="actionEISA_devices">
    <property name="text">
     <string>&amp;EISA devices…</string>
-   </property>
-  </action>
-  <action name="actionMonitor_settings">
-   <property name="text">
-    <string>Monitor na&amp;mes...</string>
    </property>
   </action>
   <action name="actionShow_non_primary_monitors">
