@@ -2149,10 +2149,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `saa711x_output_ready()`. On the I2C bus of the ViRGE family, Trio3D/2X, Savage3D/4 (serial port 1, CRA0 =
     MMFF20, now a real bus), CL-GD5446/5480, GD5462/5464/5465 and CyberPro (latch 2, ext B6h: cyber2000fb's
     video I2C, a real bus now; the DDC pins stay separate). Ports added: Trio3D/2X and Savage4
-    LPB, GD5480 V-Port (no V-Port interrupt), GD5462/5465 V-Port, and the Trio64V+/V2 LPB in `vid_s3.c`
-    (`s3_lpb_*`, ported from the ViRGE's). The miroMEDIA TV BIOS makes the Trio64V+ a TV card: SAA7110A (or the
-    option's decoder), FI1216 MK2/FI1236 tuner at C2h, a TDA8425 stub and `tv_channels`/`tv_plan`; its real parts
-    are unverified (miro's TIMOMDI.DLL is not on disk).
+    LPB, GD5480 V-Port, GD5465 V-Port (5464 layout assumed, no PRESENT#), and the Trio64V+/V2 LPB in `vid_s3.c`
+    (`s3_lpb_*`, ported from the ViRGE's). The GD5462 has no video input (its V-Port is HRM 6.9's 10Ch, not
+    modelled). The miroMEDIA TV BIOS makes the Trio64V+ a TV card: a VPX 3220A (or the option's decoder),
+    FI1216 MK2/FI1236 tuner at C2h, a TDA8425 stub and `tv_channels`/`tv_plan`; its real parts are unverified
+    (miro's TIMOMDI.DLL is not on disk; its RFMK2V.DLL speaks only VPX or DMSD).
+    2026-12-08, branch `vport-drivers`: the option also offers the SAA7110A at 9Eh (S3 RFMK2V boards), ITT VPX
+    3220A and Micronas VPX 3225D at 86h (`vid_vpx3225.c`'s chips through the `saa711x_*` calls; the 3220A's FP
+    interface at 26h-29h, part 4680h, window 1 at FP 088h-08Dh scaling the Trio64V+ LPB's lines,
+    `saa711x_scale()`). Diamond's DTV 1100 setup is real-driver verified: Stealth64 Video 2001 (`stealth64v_2001_pci`,
+    `vin_decoder` 6) in WfW 3.11 with Diamond's 2.19 driver, VfW 1.1e and the DTV disk's STLTHCAP.DRV/STLTHK2V.DLL
+    (`Driver ISOs\Diamond Stealth64 Video 2001 + DTV 1100 Win3x capture set ...iso`): VidCap overlay and 16-bit
+    frame capture of the colour bars (rig `Work-Rigs\vport-drivers\vpd-s64v-w31`). The Trio64V+ LPB's line mask
+    keeps "1 discards" (the driver writes MMFF30 = 0 for a full capture). `BEIGE_S3_LPB_LOG=1`,
+    `BEIGE_TV_I2C_LOG=1`, `BEIGE_VPX3225_LOG=1` log the port, the SAA711x and the VPX.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
