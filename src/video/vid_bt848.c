@@ -246,6 +246,7 @@ bt848_log(const char *fmt, ...)
 #define R8(a) dev->r8[((a) >> 2) & 0x3f]
 
 static void bt_risc_run(bt_risc_t *r);
+static int  bt_tv_log_on(void);
 
 static int
 bt_is878(const bt848_t *dev)
@@ -432,6 +433,32 @@ bt_risc_run(bt_risc_t *r)
             ins[i] = mem_readl_phys(r->pc + (i << 2));
         bt848_log("Bt848: RISC %i %08X: %08X %08X %08X (q %i, line %i)\n", r->func, r->pc, ins[0], (n > 1) ? ins[1] : 0,
                   (n > 2) ? ins[2] : 0, r->qcount, r->line_open);
+        if (bt_tv_log_on() >= 4) {
+            /* BEIGE_TV_LOG=4: 600 instructions once the program first writes into PCI space */
+            static int trace_left = -1;
+
+            static uint32_t trace_pc = 0xffffffff;
+
+            if (trace_pc == 0xffffffff) {
+                const char *e = getenv("BEIGE_TV_TRACE_PC"); /* start at this PC instead */
+
+                trace_pc = e ? strtoul(e, NULL, 16) : 0;
+            }
+            static int seen_pci = 0;
+
+            if ((op == OP_WRITE) && (ins[1] >= 0x10000000))
+                seen_pci = 1;
+            if ((trace_left < 0) && seen_pci && (!trace_pc || (r->pc == trace_pc)))
+                trace_left = 1500;
+            if (trace_left > 0) {
+                const bt_tok_t *h = bt_q_head(r);
+
+                trace_left--;
+                pclog("Bt848: RISC %i %08X: %08X %08X %08X (q %i, head %s %X)\n", r->func, r->pc, ins[0],
+                      (n > 1) ? ins[1] : 0, (n > 2) ? ins[2] : 0, r->qcount,
+                      h ? (h->line ? "line" : "code") : "-", h ? (h->line ? h->len[0] : h->code) : 0);
+            }
+        }
 
         switch (op) {
             case OP_JUMP:
@@ -524,6 +551,14 @@ bt_risc_run(bt_risc_t *r)
                     continue;
                 }
 
+                if (bt_tv_log_on() >= 3) {
+                    /* BEIGE_TV_LOG=3: the first 2000 data instructions' targets */
+                    static int logged = 0;
+
+                    if (((op != OP_WRITE) || (ins[1] >= 0x10000000)) && (logged++ < 2000))
+                        pclog("Bt848: RISC %i op %X %08X %08X%s%s line %u/%u\n", r->func, op, ins[0], ins[1],
+                              sol ? " SOL" : "", eol ? " EOL" : "", t ? t->pos[0] : 0, t ? t->len[0] : 0);
+                }
                 switch (op) {
                     case OP_WRITE:
                         shrt |= bt_risc_xfer(t, 0, c1, ins[1], 1);
@@ -976,7 +1011,10 @@ bt_capture_field(bt848_t *dev, int odd)
     /* VBI line capture: raw samples of the lines before the picture */
     if (vbi) {
         const int pkt   = R8(0x0e0) | ((R8(0x0e4) & 0x01) << 8);
-        const int lines = g.vdelay >> 1;
+        /* the lines from the one after VRESET up to the first VDELAY counts:
+           VDELAY 22h gives 18 (Pinnacle's VBI programs write 18; with 17 the
+           picture program met the next field) */
+        const int lines = (g.vdelay + 2) >> 1;
 
         bt_q_mark(r, ST_FM1);
         for (int l = 0; (l < lines) && pkt; l++) {
@@ -1096,16 +1134,20 @@ static const bt_board_t bt_boards[] = {
        MSP 3400C, the tagged EEPROM at A0h */
     [1] = { BT_BT848, EE_HAUPPAUGE, 0, 0, TUNER_PHILIPS_FI1216, 0x61, MSP_3400C, TV_PLAN_PAL_BG,
             0x000000, 2, 3, 1, 60124, HCW_REV('A', '2', 'V', ' '), 3, 0x04, 4, 0x02 },
-    /* miro PCTV: Bt848, Temic 4002 FH5, no MSP; the tuner's ID on GPIO 15:10
-       (id + 1), bit 5 set: no radio */
+    /* miro PCTV: Bt848, Temic 4002 FH5, no MSP; the tuner code on GPIO 15:10
+       (1: Temic PAL, 4002 FH5), GPIO 5 high: no radio */
     [2] = { BT_BT848, EE_BLANK, 0, 0, TUNER_TEMIC_4002FH5, 0x61, -1, TV_PLAN_PAL_BG,
             (1u << 10) | 0x20, 2, 3, 1, 0, 0, 0, 0, 0 },
-    /* Pinnacle PCTV Pro, board 4.0: Fusion 878A, Philips FM1216, MSP 3451G */
-    [3] = { BT_878A, EE_SUBSYS, 0x11bd, 0x0012, TUNER_PHILIPS_FM1216, 0x61, MSP_3451G, TV_PLAN_PAL_BG,
-            0x000000, 2, 3, 1, 0, 0, 0, 0, 0 },
-    /* Pinnacle PCTV Pro, board 2.1: Fusion 878A, Pinnacle's TSA5523M tuner, MSP 3451G */
+    /* Pinnacle PCTV Pro, board 4.0: Fusion 878A, Philips FM1216/I (the photographed
+       board's, PAL I and FM), MSP 3451G. miro/Pinnacle tuner code on GPIO 15:10
+       (pctvReadTunerCode: (GPIO >> 10) & 3Fh): 16, Linux's miro_tunermap PAL I
+       with FM; GPIO 5 low: a radio */
+    [3] = { BT_878A, EE_SUBSYS, 0x11bd, 0x0012, TUNER_PHILIPS_FM1216, 0x61, MSP_3451G, TV_PLAN_PAL_I,
+            16u << 10, 2, 3, 1, 0, 0, 0, 0, 0 },
+    /* Pinnacle PCTV Pro, board 2.1: Fusion 878A, Pinnacle's TSA5523M tuner (PAL
+       B/G here: code 6, Philips PAL), MSP 3451G, FM radio */
     [4] = { BT_878A, EE_SUBSYS, 0x11bd, 0x0012, TUNER_PINNACLE_TSA5523, 0x61, MSP_3451G, TV_PLAN_PAL_BG,
-            0x000000, 2, 3, 1, 0, 0, 0, 0, 0 },
+            6u << 10, 2, 3, 1, 0, 0, 0, 0, 0 },
 };
 
 #define BT_BOARD_WINTV_PCI 1
@@ -1119,8 +1161,11 @@ bt_tv_log_on(void)
 {
     static int on = -1;
 
-    if (on < 0)
-        on = getenv("BEIGE_TV_LOG") != NULL;
+    if (on < 0) {
+        const char *e = getenv("BEIGE_TV_LOG");
+
+        on = e ? atoi(e) : 0;
+    }
     return on;
 }
 
@@ -1520,6 +1565,8 @@ bt_video_write(bt848_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 
     if (bt_tv_log_on() && (addr != 0x110) && ((addr < 0x200) || (addr >= 0x300)))
         pclog("Bt848: write %03X = %08X & %08X\n", addr, val, mask);
+    else if ((bt_tv_log_on() >= 2) && (addr == 0x110) && !bt_i2c_hw_mode(dev, val))
+        pclog("Bt848: I2C %08X (SCL %i SDA %i)\n", val, !!(val & 2), !!(val & 1)); /* BEIGE_TV_LOG=2 */
     else if (bt_tv_log_on() && (addr == 0x110) && !bt_i2c_hw_mode(dev, val))
         ; /* the bit-banged I2C: BEIGE_I2C_TRACE shows it */
     else if (bt_tv_log_on() && (addr == 0x110))
@@ -2107,7 +2154,7 @@ static const device_config_t bt_tv_config[] = {
 
 BT_TV_DEVICE(wintv_pci_device, "Hauppauge WinTV-PCI (60124, PAL B/G)", "wintv_pci", BT_BT848, BT_BOARD_WINTV_PCI);
 BT_TV_DEVICE(miro_pctv_device, "miro PCTV (Bt848, PAL B/G)", "miro_pctv", BT_BT848, BT_BOARD_MIRO_PCTV);
-BT_TV_DEVICE(pctv_pro_device, "Pinnacle PCTV Pro (board 4.0, FM1216)", "pctv_pro", BT_878A, BT_BOARD_PCTV_PRO4);
+BT_TV_DEVICE(pctv_pro_device, "Pinnacle PCTV Pro (board 4.0, FM1216/I)", "pctv_pro", BT_878A, BT_BOARD_PCTV_PRO4);
 BT_TV_DEVICE(pctv_pro_21_device, "Pinnacle PCTV Pro (board 2.1, TSA5523)", "pctv_pro_21", BT_878A, BT_BOARD_PCTV_PRO2);
 
 #define BT_DEVICE(dev_name, full_name, int_name, loc)     \
