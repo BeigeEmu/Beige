@@ -52,6 +52,8 @@
 
 #define TV_AFC_WINDOW_KHZ 1000 /* within this of a carrier, the set locks */
 #define TV_FM_WINDOW_KHZ  100
+#define TV_FM_MIN_KHZ     87500  /* the FM broadcast band, 87.5-108.0 MHz */
+#define TV_FM_MAX_KHZ     108000
 #define TV_MAX_CHANNELS   512
 #define TV_MAX_INCLUDE    4
 
@@ -321,8 +323,15 @@ tv_read_list(tv_chanlist_t *cl, const char *fn, int depth)
                 ch->input = TV_INPUT_COMPOSITE;
             else if (!strcasecmp(pend.input, "svideo") || !strcasecmp(pend.input, "s-video"))
                 ch->input = TV_INPUT_SVIDEO;
-            if (pend.freq[0])
+            if (pend.freq[0]) {
                 ch->freq = (int) (atof(pend.freq) * 1000.0 + 0.5);
+                if ((ch->band == TV_BAND_FM) && ((ch->freq < TV_FM_MIN_KHZ) || (ch->freq > TV_FM_MAX_KHZ))) {
+                    pclog("TV card: %.2f MHz is outside the FM band (87.5-108.0 MHz), placed in it instead (%s)
+",
+                          ch->freq / 1000.0, ch->name);
+                    ch->freq = 0;
+                }
+            }
             else if (pend.channel[0]) {
                 ch->freq = tv_plan_freq(cl->plan, pend.channel);
                 snprintf(ch->label, sizeof(ch->label), "%s", pend.channel);
@@ -349,12 +358,12 @@ tv_freq_taken(const tv_chanlist_t *cl, int band, int freq)
 }
 
 /* Entries without a place take the plan's free channels in order (TV) or
-   the FM band from 88 MHz in 0.4 MHz steps (radio). */
+   the FM band (87.5-108.0 MHz) from 87.5 MHz in 0.4 MHz steps (radio). */
 static void
 tv_place(tv_chanlist_t *cl)
 {
     int n  = 0;
-    int fm = 88000;
+    int fm = TV_FM_MIN_KHZ;
 
     for (int i = 0; i < cl->count; i++) {
         tv_chan_t *ch = &cl->ch[i];
@@ -362,8 +371,13 @@ tv_place(tv_chanlist_t *cl)
         if ((ch->input != TV_INPUT_TUNER) || ch->freq)
             continue;
         if (ch->band == TV_BAND_FM) {
-            while (tv_freq_taken(cl, TV_BAND_FM, fm) && (fm < 108000))
+            while ((fm <= TV_FM_MAX_KHZ) && tv_freq_taken(cl, TV_BAND_FM, fm))
                 fm += 400;
+            if (fm > TV_FM_MAX_KHZ) {
+                pclog("TV card: the FM band is full, %s has no frequency
+", ch->name);
+                continue;
+            }
             ch->freq = fm;
             fm += 400;
             continue;
