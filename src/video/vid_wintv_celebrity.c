@@ -43,6 +43,7 @@
 #include <beige/mem.h>
 #include <beige/plat_unused.h>
 #include <beige/video.h>
+#include <beige/vid_svga.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_capture.h>
 #include <beige/vid_tv.h>
@@ -83,6 +84,12 @@ typedef struct celeb_t {
 
     uint8_t latch[2];
 
+    /* the SmartLock PLL, a 56-bit word shifted in on latch 1 (bit 1 data,
+       bit 0 clock, bit 2 on the last bit) */
+    uint64_t pll_shift;
+    int      pll_n; /* VxP clocks per VGA line; 0 until programmed */
+    int      pll_bits;
+
     /* the VxP500's I2C pins and what hangs on them */
     void      *i2c_gpio;
     tvtuner_t *tuner;
@@ -92,6 +99,7 @@ typedef struct celeb_t {
     uint8_t    dac[8]; /* TDA8444 at 48h: the colour key's thresholds */
     int        dac_pos;
     uint8_t    dac_sub;
+    uint8_t    key_pass[3][256]; /* per channel and 8-bit level: inside the window */
 
     /* the host's frame buffer window */
     mem_mapping_t aper;
@@ -123,9 +131,9 @@ typedef struct celeb_t {
     uint32_t *saved;
     int       saved_len;
     int       saved_x, saved_y, saved_w, saved_h, saved_on;
-    int       skew_x, skew_y; /* screen = VxP window coordinate - skew */
-    int       xscale;         /* VGA pixels per VxP clock; 0: by the mode */
-    int       key_on;         /* key the window (else the whole window is video) */
+    int       adj_x, adj_y; /* user trim of the window, VGA pixels/lines */
+    int       xscale;       /* VGA pixels per VxP clock; 0: from the PLL */
+    int       key_on;       /* key the window (else the whole window is video) */
 
     /* audio out */
     int           aout;
@@ -137,6 +145,8 @@ typedef struct celeb_t {
     int16_t      *a_buf;
     int           a_buf_len;
 } celeb_t;
+
+static void cel_key_update(celeb_t *dev);
 
 static int
 cel_log_on(void)
@@ -536,6 +546,7 @@ cel_dac_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
     else {
         dev->dac[dev->dac_sub & 7] = data & 0x3f;
         cel_log("WinTV-Celebrity: TDA8444 DAC %i = %02X\n", dev->dac_sub & 7, data & 0x3f);
+        cel_key_update(dev);
         if (!(dev->dac_sub & 0xf0))
             dev->dac_sub = (dev->dac_sub & 0xf8) | ((dev->dac_sub + 1) & 7);
     }
@@ -544,24 +555,35 @@ cel_dac_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
 
 /* --- Video source -------------------------------------------------------- */
 
-/* Bt812 register 0 bits 7:5: VID0-3. WinTV 4.32 selects VID0 for Ext-1
-   (composite 1), VID2 for the tuner; VID1 is taken as composite 2 (not
-   seen); register 4 bit 6 Y/C (S-Video). */
+/* The channel list's n-th composite input (0 Ext-1, 1 Ext-2); a list with
+   one composite entry feeds it to both sockets. */
+static tv_chan_t *
+cel_composite(celeb_t *dev, int n)
+{
+    tv_chan_t *ch = tv_chanlist_input_nth(dev->chans, TV_INPUT_COMPOSITE, n);
+
+    return ch ? ch : tv_chanlist_input(dev->chans, TV_INPUT_COMPOSITE);
+}
+
+/* Bt812 register 0: PCVID32 (10007006h) writes the source (0-3) into both
+   bits 6:5 and 4:3. VID0 is Ext-1 (composite 1), VID1 Ext-2 (composite 2),
+   VID2 the tuner. S-Video is VID0 with register 5 bit 7 (Y/C) set
+   (10006FCCh, the decoder table's S-Video entry; WinTV 4.32's "S Video"). */
 static void
 cel_tv_update(celeb_t *dev)
 {
-    const int  mux = (dev->bt[0] >> 5) & 7;
-    tv_chan_t *ch  = NULL;
-    int        off = 0;
+    const int     mux = (dev->bt[0] >> 5) & 3;
+    tv_chan_t    *ch  = NULL;
+    int           off = 0;
     vinput_src_t *src;
 
-    if (dev->bt[4] & 0x40)
+    if (dev->bt[5] & 0x80)
         ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO);
     else if (mux == 2) {
         ch = tv_chanlist_find(dev->chans, TV_BAND_TV, tvtuner_freq(dev->tuner), &off);
         tvtuner_set_afc(dev->tuner, off, ch != NULL);
     } else
-        ch = tv_chanlist_input(dev->chans, TV_INPUT_COMPOSITE);
+        ch = cel_composite(dev, mux & 1);
 
     if (ch)
         src = tv_chan_source(dev->chans, ch);
@@ -612,52 +634,139 @@ cel_yuv_rgb(int y, int u, int v, uint32_t *out)
     *out = (r << 16) | (g << 8) | b;
 }
 
-/* Windows' static colours (the system palette's first and last ten): what
-   VxP 9Ch, the key colour's index, means in a mode without a palette. */
-static const uint32_t cel_static_pal[20] = {
-    0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0, 0xc0dcc0, 0xa6caf0,
-    0xfffbf0, 0xa0a0a4, 0x808080, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff
-};
+/* The analogue colour key. Each of the VGA's red, green and blue goes to a
+   pair of comparators whose thresholds are TDA8444 DACs (6 bits, 0-3Fh over
+   the VGA's 0-0.7 V): a pixel keys -- shows video -- where every channel is
+   above its lower and at or below its upper threshold. WinTV 4.32's colour
+   key limits dialogs (WINTV432.EXE: frmWinTVGreenport, a second copy with
+   the PLL settings) put hsbLimit(n), which DEBUG_SetColorKeyLimit(n, v)
+   sends to DAC n, in a grid of Red/Green/Blue rows and Lower/Upper columns:
 
-/* The key. On this board analogue comparators on the VGA's red, green and
-   blue decide it, against six thresholds from the TDA8444 (6 bits each).
-   WinTV 4.32 with a magenta key loads them 0Fh 3Fh 3Fh 3Fh 0Fh 0Fh, and
-   which DAC is which threshold, and of which sense, could not be worked
-   out (no schematic; the DLL only copies the INI's ColorKeyLimits). So the
-   emulation keys on the colour of key index 9Ch (FDh here) in Windows'
-   static palette, within a few steps, the colour the application paints. */
-static int
+       DAC 0 green upper     DAC 1 green lower   (latch 0 bit 3: no lower)
+       DAC 2 red upper       DAC 4 red lower     (latch 0 bit 2)
+       DAC 3 blue upper      DAC 5 blue lower    (latch 0 bit 4)
+
+   The lower limits go from -1 (FFh: off, the latch bit set instead,
+   PCVID32 10006625h) to 63, the upper ones 0 to 63. PCVID32's default for
+   the magenta key (10018418h, DefaultColorKeyLimits) is 0F FF 3F 3F 0F 0F:
+   red and blue above 0Fh, green at or below 0Fh, no lower green limit.
+   PCV_DisableColorKey loads 3Fh everywhere with the three lower limits off,
+   so the whole window shows video. The level is taken at the middle of a
+   DAC step: inside means lower + 1/2 < level <= upper + 1/2. */
+static void
+cel_key_update(celeb_t *dev)
+{
+    static const int hi[3]  = { 2, 0, 3 }; /* R, G, B */
+    static const int lo[3]  = { 4, 1, 5 };
+    static const int off[3] = { 0x04, 0x08, 0x10 };
+
+    for (int c = 0; c < 3; c++) {
+        for (int v = 0; v < 256; v++) {
+            const double l  = v * 63.0 / 255.0;
+            int          in = (l <= dev->dac[hi[c]] + 0.5);
+
+            if (!(dev->latch[0] & off[c]) && (l <= dev->dac[lo[c]] + 0.5))
+                in = 0;
+            dev->key_pass[c][v] = in;
+        }
+    }
+}
+
+static inline int
 cel_keyed(const celeb_t *dev, uint32_t c)
 {
-    const int      ch[3] = { (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff };
-    const int      k     = dev->vxp[0x9c];
-    const uint32_t key   = (k < 10) ? cel_static_pal[k] : ((k >= 246) ? cel_static_pal[k - 236] : 0xff00ff);
+    return dev->key_pass[0][(c >> 16) & 0xff] && dev->key_pass[1][(c >> 8) & 0xff] && dev->key_pass[2][c & 0xff];
+}
 
-    for (int i = 0; i < 3; i++) {
-        if (abs(ch[i] - (int) ((key >> (16 - i * 8)) & 0xff)) > 12)
-            return 0;
+/* Where the window is in the VGA picture. PCVID32 programs B0h-BDh as
+   skew + position. The skews are read from the CRTC: x = htotal - hsync
+   end (1000AEE5h: CR00/CR04/CR05), y = vtotal - vsync end (1000AF9Dh:
+   CR06/CR07/CR10/CR11), x then times HRM/HRD as they stand when it is
+   computed (1/1, above 1024 wide 2/15: 10006A17h). The x position is scaled by its
+   HighResMode (10005C8Ah, by the desktop's area unless the INI says
+   otherwise: 1:1 to 640x480, 4/5 from 450000 pixels, 1/2 from 700000,
+   1/3 from 800000). So in the VGA picture: x = (B0h - skew) x pixels a
+   step, y = B8h - skew. Seen in Windows 98 on the Riva 128 at 640x480,
+   800x600, 1024x768 and 1152x864, matching WinTV's magenta to the pixel
+   (1152x864 two pixels left: PCVID32 rounds x/3 down). The SmartLock PLL
+   word (Divider x HRM / HRD clocks a line) does not give the step: the DLL
+   sends it with either ratio (1024x768: 672 = 1/2 at 16 bpp, 1344 = 1/1 at
+   8 bpp, the step 2 both times). A CRTC PCVID32
+   misreads, or a mode change while it is loaded, shows as on hardware:
+   the magenta border WinTV's Configure > Display "Window X/Y" trims. */
+typedef struct cel_geom_t {
+    double xs; /* VGA pixels per window step */
+    int    bp_x, bp_y;
+} cel_geom_t;
+
+static void
+cel_geom(const celeb_t *dev, int w, int h, cel_geom_t *g)
+{
+    const svga_t *svga = svga_get_pri();
+    const int     area    = w * h;
+    double        ppc     = 8.0;
+    int           htot_px = 0;
+
+    /* PCVID32's fallbacks when the CRTC makes no sense: 128 and 32 */
+    g->bp_x = 128;
+    g->bp_y = 32;
+    if (svga) {
+        const int hdc  = svga->crtc[1] + 1;
+        const int htot = svga->htotal;
+        int       hs   = svga->crtc[4];
+        int       he   = (hs & ~0x1f) | (svga->crtc[5] & 0x1f);
+        int       vs   = svga->vsyncstart - 1;
+        int       ve   = (vs & ~0x0f) | (svga->crtc[0x11] & 0x0f);
+
+        if (he < hs)
+            he += 0x20;
+        if (ve < vs)
+            ve += 0x10;
+        if (hdc > 0)
+            ppc = (double) w / hdc;
+        htot_px = (int) (htot * ppc + 0.5);
+        if ((htot > he) && (he >= hdc))
+            g->bp_x = (int) ((htot - (he + 1)) * ppc + 0.5);
+        if ((svga->vtotal > ve) && (ve >= h))
+            g->bp_y = svga->vtotal - ve;
     }
-    return 1;
+    if (dev->xscale)
+        g->xs = dev->xscale;
+    else
+        g->xs = (area >= 800000) ? 3.0 : ((area >= 700000) ? 2.0 : ((area >= 450000) ? 1.25 : 1.0));
+    /* the skew is in steps of HRM/HRD pixels, PCVID32's defaults when it
+       computes it (10006A17h): 1/1 up to 1024 wide, 2/15 beyond -- the INI
+       ratios WinTV saves later (4/5, 1/3) do not reach it (seen on second
+       starts at 800x600 and 1280x1024) */
+    if (w > 1024)
+        g->bp_x = (g->bp_x * 2) / 15;
+    (void) htot_px;
 }
 
 /* Composite the window, VxP B0h-BDh: x start/end, y start/end in the VxP's
-   VGA timing (the DLL's skew added: x and y counted from the syncs, x in
-   VxP clocks). WinTV 4.32 at 1024x768 programs x in clocks of two VGA
-   pixels; the skew it adds was measured: 144 clocks, 28 lines. 92h: 18h
-   display off, 04h on, bit 0 the VxP's own (digital) key compare. The
-   picture comes from VRAM at A0h-A2h, each pixel repeated 50h times across
-   (the capture is scaled to fit the window by 54h/55h, 5Ch/5Dh). */
+   own timing, counted from the end of the VGA's syncs (cel_geom). 92h: 18h
+   display off, 04h on, bit 0 the VxP's own (digital) key compare against
+   the VGA's pixel index 9Ch (boards with a digital loop; this one keys
+   analogue). The picture comes from VRAM at A0h-A2h, each pixel repeated
+   50h times across (the capture is scaled to fit the window by 54h/55h,
+   5Ch/5Dh). */
 static void
 cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
 {
-    celeb_t *dev = (celeb_t *) priv;
-    int      wx0, wx1, wy0, wy1;
-    int      xs;
-    int      fbw;
-    uint32_t base;
-    int      n = 0;
-    int      key;
-    int      zoom;
+    celeb_t      *dev  = (celeb_t *) priv;
+    const svga_t *svga = svga_get_pri();
+    cel_geom_t    g;
+    int           wx0, wx1, wy0, wy1;
+    int           fbw;
+    uint32_t      base;
+    int           n = 0;
+    int           key;
+    int           digital;
+    int           il;
+    int           ux0, uy0, uw, uh;
+    int           capw, caph;
+    int           chroma;
+    uint32_t      dkey = 0;
 
     if (undo) {
         if (dev->saved_on) {
@@ -670,31 +779,45 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
     }
     dev->saved_on = 0;
 
-    if (cel_log_on() >= 3) {
-        static double lt0;
-
-        if (cel_now_us() - lt0 > 2000000.0) {
-            lt0 = cel_now_us();
-            cel_log("WinTV-Celebrity: blit %i,%i %ix%i, 92h %02X\n", x, y, w, h, dev->vxp[0x92]);
-        }
-    }
     if (!(dev->vxp[0x92] & 0x04) || (dev->vxp[0x92] & 0x10))
         return;
 
-    xs  = dev->xscale ? dev->xscale : ((w >= 1024) ? 2 : 1);
+    /* the active picture inside the blitted area (it includes the borders
+       when overscan is shown) */
+    if (svga && enable_overscan) {
+        const int ox = svga->left_overscan;
+        const int oy = svga->vertical_linedbl ? (svga->y_add << 1) : svga->y_add;
+
+        x += ox;
+        y += oy;
+        w = svga->monitor ? svga->monitor->mon_xsize : (w - 2 * ox);
+        h = svga->monitor ? svga->monitor->mon_ysize : (h - 2 * oy);
+    }
+    cel_geom(dev, w, h, &g);
+    wx0 = (int) (((cel_reg16(dev, 0xb0) & 0x3ff) - g.bp_x) * g.xs + 0.5) + dev->adj_x;
+    wx1 = (int) (((cel_reg16(dev, 0xb4) & 0x3ff) - g.bp_x + 1) * g.xs + 0.5) - 1 + dev->adj_x;
+    /* 94h bit 0 (PCV_EnableInterlace, also setting B8h bit 0): the VGA is
+       interlaced, the VxP counts lines of a field, each two frame lines */
+    il  = (dev->vxp[0x94] & 0x01) ? 2 : 1;
+    wy0 = ((cel_reg16(dev, 0xb8) & 0x3fe) - g.bp_y) * il + dev->adj_y;
+    wy1 = ((cel_reg16(dev, 0xbc) & 0x3ff) - g.bp_y + 1) * il - 1 + dev->adj_y;
     if (cel_log_on() >= 3) {
         static double lt;
 
         if (cel_now_us() - lt > 1000000.0) {
             lt = cel_now_us();
-            cel_log("WinTV-Celebrity: frame %i,%i %ix%i, window %03X-%03X %03X-%03X\n", x, y, w, h, cel_reg16(dev, 0xb0),
-                    cel_reg16(dev, 0xb4), cel_reg16(dev, 0xb8), cel_reg16(dev, 0xbc));
+            cel_log("WinTV-Celebrity: frame %i,%i %ix%i, window %03X-%03X %03X-%03X, %.3f px/clock (PLL %i), origin %i,%i -> "
+                    "screen %i-%i, %i-%i\n",
+                    x, y, w, h, cel_reg16(dev, 0xb0), cel_reg16(dev, 0xb4), cel_reg16(dev, 0xb8), cel_reg16(dev, 0xbc), g.xs,
+                    dev->pll_n, g.bp_x, g.bp_y, wx0, wx1, wy0, wy1);
         }
     }
-    wx0 = ((cel_reg16(dev, 0xb0) & 0x3ff) - dev->skew_x) * xs;
-    wx1 = ((cel_reg16(dev, 0xb4) & 0x3ff) - dev->skew_x + 1) * xs - 1;
-    wy0 = (cel_reg16(dev, 0xb8) & 0x3fe) - dev->skew_y;
-    wy1 = (cel_reg16(dev, 0xbc) & 0x3ff) - dev->skew_y;
+    /* the window before clipping: the picture (the capture, which the
+       scaler made the window's size) is laid out over all of it */
+    ux0 = wx0;
+    uy0 = wy0;
+    uw  = wx1 - wx0 + 1;
+    uh  = wy1 - wy0 + 1;
     if (wx0 < 0)
         wx0 = 0;
     if (wy0 < 0)
@@ -703,15 +826,6 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
         wx1 = w - 1;
     if (wy1 >= h)
         wy1 = h - 1;
-    if (cel_log_on() >= 3) {
-        static double lt1;
-
-        if (cel_now_us() - lt1 > 1000000.0) {
-            lt1 = cel_now_us();
-            cel_log("WinTV-Celebrity: window on screen %i-%i, %i-%i (bitmap %ix%i), centre %08X, 9Ch %02X\n", wx0, wx1, wy0, wy1,
-                    buf->w, buf->h, buf->line[y + (wy0 + wy1) / 2][x + (wx0 + wx1) / 2], dev->vxp[0x9c]);
-        }
-    }
     if ((wx1 < wx0) || (wy1 < wy0))
         return;
     if ((x + wx1 >= buf->w) || (y + wy1 >= 2048))
@@ -729,23 +843,55 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
         memcpy(&dev->saved[r * dev->saved_w], &buf->line[dev->saved_y + r][dev->saved_x], dev->saved_w * sizeof(uint32_t));
     dev->saved_on = 1;
 
-    key  = dev->key_on;
-    /* 50h: each VRAM pixel shown this many times across (2 while live, the
-       capture being half the window's width; 1 for a full-width freeze) */
-    zoom = (dev->vxp[0x50] & 3) ? (dev->vxp[0x50] & 3) : 1;
+    key     = dev->key_on;
+    digital = (dev->vxp[0x92] & 0x01) && svga;
+    if (digital)
+        dkey = svga->pallook[dev->vxp[0x9c]] & 0xffffff;
+    /* The picture across the window: the frame buffer from A0h-A2h, the
+       captured rectangle (54h/55h, 5Ch/5Dh) spread over the window. The
+       DLL sizes the capture to the window in every mode (1024x768: 221
+       pixels for 441 with 50h = 2; after a full-width freeze 443 with
+       50h = 1; 800x600: 346-352 for 441 with 50h = 1), so 50h's
+       replication is taken as implied by that. */
+    /* 96h bit 6 (AV_EnableChromaKey): the VxP's own chroma key, video
+       pixels inside the AV_SetChromaRange window D8h-DDh (red low/high,
+       green, blue: the order of WinTV 4.32's hidden "Configure Chroma Key"
+       form) let the VGA through. Inferred; WinTV never turns it on for
+       this board. */
+    chroma = !!(dev->vxp[0x96] & 0x40);
+    cel_capture_size(dev, &capw, &caph);
+    if ((capw <= 0) || (capw > uw * 4))
+        capw = uw;
+    if ((caph <= 0) || (caph > uh * 4))
+        caph = uh;
     fbw  = cel_fbw(dev);
     base = cel_reg24(dev, 0xa0) * cel_ppu[cel_fmt(dev)];
     for (int r = 0; r < dev->saved_h; r++) {
         uint32_t *line = &buf->line[dev->saved_y + r][dev->saved_x];
-        uint32_t  row  = base + (uint32_t) r * fbw;
+        const int v    = ((wy0 - uy0 + r) * caph) / uh;
+        uint32_t  row  = base + (uint32_t) v * fbw;
 
         for (int c = 0; c < dev->saved_w; c++) {
             const uint8_t *p;
+            int            vy, vu, vv;
 
-            if (key && !cel_keyed(dev, line[c]))
+            if (key && (digital ? ((line[c] & 0xffffff) != dkey) : !cel_keyed(dev, line[c])))
                 continue;
-            p = cel_px(dev, row + c / zoom);
-            cel_yuv_rgb(p[0], p[1], p[2], &line[c]);
+            p  = cel_px(dev, row + ((wx0 - ux0 + c) * capw) / uw);
+            vy = p[0];
+            vu = p[1];
+            vv = p[2];
+            if (chroma) {
+                uint32_t rgb;
+
+                cel_yuv_rgb(vy, vu, vv, &rgb);
+                if ((((rgb >> 16) & 0xff) >= dev->vxp[0xd8]) && (((rgb >> 16) & 0xff) <= dev->vxp[0xd9])
+                    && (((rgb >> 8) & 0xff) >= dev->vxp[0xda]) && (((rgb >> 8) & 0xff) <= dev->vxp[0xdb])
+                    && ((rgb & 0xff) >= dev->vxp[0xdc]) && ((rgb & 0xff) <= dev->vxp[0xdd]))
+                    continue;
+                line[c] = rgb;
+            } else
+                cel_yuv_rgb(vy, vu, vv, &line[c]);
             n++;
         }
     }
@@ -763,8 +909,8 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
 
 /* TEA6300: 0/1 volume left/right (14h-3Fh, 2 dB steps), 4 fader (30h-3Fh),
    5 the switch: input select one-hot in bits 2:0, bit 7 mute. WinTV 4.32
-   selects input C (04h) for the tuner, A (01h) for Ext-1; B is taken as
-   Ext-2. */
+   selects input C (04h) for the tuner, A (01h) for Ext-1 and S-Video, B
+   (02h) for Ext-2 (seen). */
 static vinput_src_t *
 cel_aout_route(celeb_t *dev, double *gain)
 {
@@ -785,8 +931,10 @@ cel_aout_route(celeb_t *dev, double *gain)
 
     if (sw & 0x04)
         ch = tv_chanlist_find(dev->chans, TV_BAND_TV, tvtuner_freq(dev->tuner), &off);
+    else if ((sw & 0x01) && (dev->bt[5] & 0x80) && tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO))
+        ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO); /* the S-Video source's sound on the line input */
     else
-        ch = tv_chanlist_input(dev->chans, TV_INPUT_COMPOSITE);
+        ch = cel_composite(dev, (sw & 0x02) ? 1 : 0);
     return ch ? tv_chan_source(dev->chans, ch) : NULL;
 }
 
@@ -851,6 +999,35 @@ cel_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     dev->a_frac    = dev->a_frac + (double) len * step - (double) n;
     dev->a_last[0] = dev->a_buf[n * 2];
     dev->a_last[1] = dev->a_buf[n * 2 + 1];
+}
+
+/* --- SmartLock PLL -------------------------------------------------------- */
+
+/* PCVID32 (10006480h, 10006535h) clocks 56 bits into the PLL through latch
+   1 (bit 3 set, bit 1 data, a rising bit 0 the clock, bit 2 with the last bit), LSB
+   first from byte 0: byte 2 and bit 3 of byte 3 are N - 1, bit 2 of byte 1
+   a prescaler (2, or 3 with latch 1 bit 6), the rest the gains (VCOGain,
+   PhDetGain, PLLN1, PLLP2). The VxP then makes N x prescaler clocks a VGA
+   line: PCVID32 asks for Divider x HRM / HRD (100067BEh). */
+static void
+cel_pll_clock(celeb_t *dev, uint8_t val)
+{
+    /* bit 3 selects the PLL (PCVID32 10006480h's argument); the DLL clocks
+       other bits through the same lines with it clear (another device) */
+    if (!(val & 0x08))
+        return;
+    dev->pll_shift = (dev->pll_shift >> 1) | ((uint64_t) ((val >> 1) & 1) << 55);
+    dev->pll_bits++;
+    if (val & 0x04) {
+        const uint64_t w   = dev->pll_shift;
+        const int      n   = (int) (((w >> 16) & 0xff) | (((w >> 24) & 0x08) << 5)) + 1;
+        const int      pre = ((w >> 8) & 0x04) ? ((val & 0x40) ? 3 : 2) : 1;
+
+        if ((dev->pll_n != n * pre) || (dev->pll_bits != 56))
+            cel_log("WinTV-Celebrity: PLL %i clocks a line (word %014llX, %i bits)\n", n * pre, (unsigned long long) w, dev->pll_bits);
+        dev->pll_n    = n * pre;
+        dev->pll_bits = 0;
+    }
 }
 
 /* --- Registers ----------------------------------------------------------- */
@@ -985,11 +1162,19 @@ cel_out(uint16_t port, uint8_t val, void *priv)
             dev->bt_addr = val;
             break;
         case 4:
-        case 5:
-            if (dev->latch[port - dev->base + 2] != val)
-                cel_log("WinTV-Celebrity: latch %i = %02X\n", port - dev->base + 2, val);
-            dev->latch[port - dev->base + 2] = val;
+        case 5: {
+            const int     l   = port - dev->base + 2;
+            const uint8_t old = dev->latch[l];
+
+            if ((old != val) && ((l == 0) || (cel_log_on() >= 4)))
+                cel_log("WinTV-Celebrity: latch %i = %02X\n", l, val);
+            dev->latch[l] = val;
+            if (l == 0)
+                cel_key_update(dev);
+            else if ((val & 0x01) && !(old & 0x01))
+                cel_pll_clock(dev, val);
             break;
+        }
         case 6:
             dev->idx = val;
             break;
@@ -1012,11 +1197,14 @@ cel_reset(void *priv)
     memset(dev->bt, 0, sizeof(dev->bt));
     memset(dev->tea, 0, sizeof(dev->tea));
     memset(dev->dac, 0x3f, sizeof(dev->dac));
+    dev->pll_shift = 0;
+    dev->pll_n     = 0;
     dev->tea[5]   = 0x80;
     dev->latch[0] = dev->latch[1] = 0;
     dev->idx      = 0;
     dev->xf_mode  = 0;
     cel_aper_update(dev);
+    cel_key_update(dev);
     tvtuner_reset(dev->tuner);
 }
 
@@ -1030,10 +1218,10 @@ cel_init(UNUSED(const device_t *info))
     dev->base = device_get_config_hex16("base");
     dev->plan = (plan > 0) ? (plan - 1) : TV_PLAN_NTSC_CABLE;
     dev->pal  = (dev->plan != TV_PLAN_NTSC_AIR) && (dev->plan != TV_PLAN_NTSC_CABLE);
-    dev->skew_x = device_get_config_int("skew_x");
-    dev->skew_y = device_get_config_int("skew_y");
+    dev->adj_x  = device_get_config_int("align_x");
+    dev->adj_y  = device_get_config_int("align_y");
     dev->xscale = device_get_config_int("xscale");
-    dev->key_on    = device_get_config_int("key_on");
+    dev->key_on = device_get_config_int("key_on");
 
     dev->vram  = calloc(CEL_VRAM_PIX, 3);
     dev->frame = calloc(720 * 576, 2);
@@ -1168,22 +1356,22 @@ static const device_config_t cel_config[] = {
         .bios           = { { 0 } }
     },
     {
-        .name           = "skew_x",
-        .description    = "Window alignment, horizontal (VxP clocks)",
+        .name           = "align_x",
+        .description    = "Window alignment trim, horizontal (pixels)",
         .type           = CONFIG_SPINNER,
         .default_string = NULL,
-        .default_int    = 144,
+        .default_int    = 0,
         .file_filter    = NULL,
         .spinner        = { .min = -256, .max = 256, .step = 1 },
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     {
-        .name           = "skew_y",
-        .description    = "Window alignment, vertical (lines)",
+        .name           = "align_y",
+        .description    = "Window alignment trim, vertical (lines)",
         .type           = CONFIG_SPINNER,
         .default_string = NULL,
-        .default_int    = 28,
+        .default_int    = 0,
         .file_filter    = NULL,
         .spinner        = { .min = -256, .max = 256, .step = 1 },
         .selection      = { { 0 } },
@@ -1198,16 +1386,17 @@ static const device_config_t cel_config[] = {
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = {
-            { .description = "By the mode (2 from 1024 wide)", .value = 0 },
-            { .description = "1",                             .value = 1 },
-            { .description = "2",                             .value = 2 },
-            { .description = ""                                          }
+            { .description = "From the SmartLock PLL", .value = 0 },
+            { .description = "1",                      .value = 1 },
+            { .description = "2",                      .value = 2 },
+            { .description = "3",                      .value = 3 },
+            { .description = ""                                   }
         },
         .bios           = { { 0 } }
     },
     {
         .name           = "key_on",
-        .description    = "Colour key (video only where the VGA shows the key colour)",
+        .description    = "Colour key (video only where the VGA picture is within the key limits)",
         .type           = CONFIG_BINARY,
         .default_string = NULL,
         .default_int    = 1,
