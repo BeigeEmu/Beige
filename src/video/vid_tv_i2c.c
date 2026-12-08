@@ -77,23 +77,29 @@
 #include <beige/vid_tv_i2c.h>
 #include <beige/vid_vpx3225.h>
 
+/* BEIGE_TV_I2C_LOG=1 (or ENABLE_TV_I2C_LOG at build time) logs the chips'
+   I2C accesses. */
 #ifdef ENABLE_TV_I2C_LOG
 int tv_i2c_do_log = ENABLE_TV_I2C_LOG;
+#else
+int tv_i2c_do_log = -1;
+#endif
 
 static void
 tv_i2c_log(const char *fmt, ...)
 {
     va_list ap;
 
+    if (tv_i2c_do_log < 0) {
+        const char *e = getenv("BEIGE_TV_I2C_LOG");
+        tv_i2c_do_log = (e && (*e == '1'));
+    }
     if (tv_i2c_do_log) {
         va_start(ap, fmt);
         pclog_ex(fmt, ap);
         va_end(ap);
     }
 }
-#else
-#    define tv_i2c_log(fmt, ...)
-#endif
 
 /* ---- SAA7114 ---- */
 

@@ -3388,7 +3388,10 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
     int         x_read = 4;
     int         x_write = 4;
     uint32_t   *p;
-    uint8_t    *src = &svga->vram[svga->overlay_latch.addr];
+    uint8_t    *src;
+    uint32_t    addr = svga->overlay_latch.addr & s3->vram_mask;
+    uint32_t    need;
+    static uint8_t wrap[2048 * 4 + 64];
 
     p = &((uint32_t *)svga->monitor->target_buffer->line[displine])[offset + svga->x_add];
 
@@ -3396,6 +3399,19 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
         x_size = (s3->streams.pri_w - s3->streams.sec_x) + 1;
     else
         x_size = s3->streams.sec_w + 1;
+    if (x_size > 2048)
+        x_size = 2048;
+
+    /* Beige: a secondary stream reaching past the end of video memory (a
+       guest's stride and height can take it there) wraps, as the address
+       counter does, instead of reading past the buffer. */
+    need = (uint32_t) (x_size + 8) * 4;
+    if ((addr + need) > (s3->vram_mask + 1)) {
+        for (uint32_t i = 0; i < need; i++)
+            wrap[i] = svga->vram[(addr + i) & s3->vram_mask];
+        src = wrap;
+    } else
+        src = &svga->vram[addr];
 
     OVERLAY_SAMPLE();
 
