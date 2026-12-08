@@ -44,10 +44,12 @@
 
 /* Version words: 1Eh = hardware letter << 8 | family/revision, 1Fh = product
    << 8 | ROM. MSP 3400C-B4 (rev C = 3; no ROM offset before the 34x0D) and
-   MSP 3451G-A2 (rev G = 7; ROM code + 40h, as the 34x5G data sheet has it). */
-static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107 };
-static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342 };
-static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G" };
+   MSP 3451G-A2 (rev G = 7; ROM code + 40h, as the 34x5G data sheet has it),
+   MSP 3440G-A4 (the Rainbow Runner G's marking; product 40 = 28h, inferred
+   from the 3451G's scheme). */
+static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107, 0x0107 };
+static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342, 0x2844 };
+static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G", "MSP 3440G" };
 
 struct msp34xx_t {
     void   *i2c;
@@ -93,7 +95,7 @@ msp34xx_log(const char *fmt, ...)
 static int
 msp_is_g(const msp34xx_t *m)
 {
-    return m->type == MSP_3451G;
+    return (m->type == MSP_3451G) || (m->type == MSP_3440G);
 }
 
 static void

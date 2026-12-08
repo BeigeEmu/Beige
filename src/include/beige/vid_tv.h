@@ -96,6 +96,7 @@ extern const char *tvtuner_name(int type);
 enum {
     MSP_3400C = 0,
     MSP_3451G,
+    MSP_3440G, /* Beige: the Rainbow Runner G's (34x0G family) */
     MSP_COUNT
 };
 
