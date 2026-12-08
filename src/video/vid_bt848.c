@@ -56,7 +56,9 @@
  *          GPIO 3:0 (2 tuner, mono; 0 audio-in; 10 mute); on the PCTV Pro
  *          Pinnacle's switch on GPIO 1:0 (1 the MSP, 2 the tuner's mono
  *          sound, 0 audio-in) with GPIO 3 a mute; on the WinTV-PCI GPIO 2
- *          (its 4052's inhibit) mutes. It is a sound
+ *          (its 4052's inhibit) mutes; on the PixelView PlayTV Pro a
+ *          HEF4052 on GPIO 1:0 (0 the tuner's FM, 1 its TV sound, 2 the
+ *          stereo decoder, 3 audio-in) inhibited by GPIO 3. It is a sound
  *          source cabled to the sound card's line input (default: the boards
  *          shipped with a cable to it; the card's line volume and filter) or
  *          CD input, straight to the host, or not connected.
@@ -1185,12 +1187,23 @@ static const bt_board_t bt_boards[] = {
        addresses tuner code 6 at C0h */
     [4] = { BT_878A, EE_SUBSYS, 0x11bd, 0x0012, TUNER_PINNACLE_TSA5523, 0x60, MSP_3451G, TV_PLAN_PAL_BG,
             6u << 10, 2, 3, 1, 0, 0, 0, 0, 0 },
+    /* Prolink PixelView PlayTV Pro, PV-BT878P+ rev. 9B-9D (Prolink's
+       driver 4.1.8.8, module PV878P+9X): Fusion 878A, Philips FM1216 at C2h
+       (AVTTUNER.INI), no MSP; a HEF4052 on GPIO 1:0 with its inhibit on
+       GPIO 3 (TSCTVFM.INI: GPOE 3Fh, FM data 0, FM mute 8; bttv's
+       PV_BT878P_9B: 1 TV, 0 radio, 3 audio-in, 9 mute); the remote's
+       decoder on GPIO 15:8, idle at 3Fh (GRAPPLER.DLL polls it: 3Fh or bit
+       15 set is no key; read as 0 it sees key 0 every 50 ms and the TV
+       application cycles its sources). bttv knows the board by 1554:4011 */
+    [5] = { BT_878A, EE_SUBSYS, 0x1554, 0x4011, TUNER_PHILIPS_FM1216, 0x61, -1, TV_PLAN_PAL_BG,
+            0x3f00, 2, 3, 1, 0, 0, 0, 0, 0 },
 };
 
 #define BT_BOARD_WINTV_PCI 1
 #define BT_BOARD_MIRO_PCTV 2
 #define BT_BOARD_PCTV_PRO4 3
 #define BT_BOARD_PCTV_PRO2 4
+#define BT_BOARD_PLAYTV_PRO 5
 
 /* BEIGE_TV_LOG=1: register writes and the board's events in the log */
 static int
@@ -1564,7 +1577,20 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
        while it switches. The MSP decides the rest. */
     if (b && (b == &bt_boards[BT_BOARD_WINTV_PCI]) && ((dev->gpio_oe & 0x07) == 0x07) && (g & 0x04))
         return NULL;
-    if (msp && (from < 0)) {
+    if (b && (b == &bt_boards[BT_BOARD_PLAYTV_PRO])) {
+        /* The PlayTV Pro's HEF4052 (GPIO 1:0, inhibit GPIO 3): 0 the
+           tuner's FM output (Prolink's FM GpioControlData), 1 the tuner's
+           TV sound, 2 the stereo decoder (TDA9874A, fitted on the NICAM
+           boards only: taken as the tuner's sound in stereo), 3 the
+           audio-in. Undriven (GPOE clear) the switch is left inhibited */
+        if (((dev->gpio_oe & 0x0f) != 0x0f) || (g & 0x08))
+            return NULL;
+        from  = ((g & 0x03) == 3) ? 1 : 0;
+        *gain = 1.0;
+        if ((g & 0x03) == 1)
+            *matrix = MSP_MATRIX_MONO;
+        radio = ((g & 0x03) != 1); /* the stereo paths keep their stereo */
+    } else if (msp && (from < 0)) {
         int sel;
 
         *gain = msp34xx_output(dev->msp, &sel, matrix);
@@ -2522,6 +2548,7 @@ BT_TV_DEVICE(wintv_pci_device, "Hauppauge WinTV-PCI (60124, PAL B/G)", "wintv_pc
 BT_TV_DEVICE(miro_pctv_device, "miro PCTV (Bt848, PAL B/G)", "miro_pctv", BT_BT848, BT_BOARD_MIRO_PCTV);
 BT_TV_DEVICE(pctv_pro_device, "Pinnacle PCTV Pro (board 4.0, FM1216/I)", "pctv_pro", BT_878A, BT_BOARD_PCTV_PRO4);
 BT_TV_DEVICE(pctv_pro_21_device, "Pinnacle PCTV Pro (board 2.1, TSA5523)", "pctv_pro_21", BT_878A, BT_BOARD_PCTV_PRO2);
+BT_TV_DEVICE(playtv_pro_device, "Prolink PixelView PlayTV Pro (PV-BT878P+ rev. 9B-9D, FM1216)", "playtv_pro", BT_878A, BT_BOARD_PLAYTV_PRO);
 
 #define BT_DEVICE(dev_name, full_name, int_name, loc)     \
     const device_t dev_name = {                          \
