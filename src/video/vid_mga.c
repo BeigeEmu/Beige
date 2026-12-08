@@ -3996,7 +3996,7 @@ mystique_readb_linear(uint32_t addr, void *priv)
 {
     const svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&svga->timing)->read_b;
 
     if (!svga->fast) {
         if (svga->chain2_read) {
@@ -4019,7 +4019,7 @@ mystique_readw_linear(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_read_w;
+    cycles -= video_timing_get(&svga->timing)->read_w;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -4035,7 +4035,7 @@ mystique_readl_linear(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_read_l;
+    cycles -= video_timing_get(&svga->timing)->read_l;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -4051,7 +4051,7 @@ mystique_writeb_linear(uint32_t addr, uint8_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&svga->timing)->write_b;
 
     if (!svga->fast) {
         if (svga->chain2_write) {
@@ -4075,7 +4075,7 @@ mystique_writew_linear(uint32_t addr, uint16_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_write_w;
+    cycles -= video_timing_get(&svga->timing)->write_w;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -4092,7 +4092,7 @@ mystique_writel_linear(uint32_t addr, uint32_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_write_l;
+    cycles -= video_timing_get(&svga->timing)->write_l;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -9568,7 +9568,7 @@ mga_athena_init(const device_t *info)
     mystique->vram_mask_l = mystique->vram_mask >> 2;
     mystique->athena.mapsel = mystique->athena.isa ? device_get_config_int("mapsel") : 2;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, mystique->athena.isa ? &timing_matrox_athena_vlb : &timing_matrox_millennium, video_monitor_pending);
+    video_inform_card(&mystique->svga.timing, mystique->athena.isa ? &timing_matrox_athena_vlb : &timing_matrox_millennium, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     svga_init(info, &mystique->svga, mystique, mystique->vram_size << 20,
               mga_athena_recalctimings,
               mga_athena_in, mga_athena_out,
@@ -10202,10 +10202,10 @@ mystique_init(const device_t *info)
     mystique->vram_mask_w = mystique->vram_mask >> 1;
     mystique->vram_mask_l = mystique->vram_mask >> 2;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_matrox_mystique, video_monitor_pending);
+    video_inform_card(&mystique->svga.timing, &timing_matrox_mystique, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     if (mystique->type == MGA_2064W || mystique->type == MGA_2164W) {
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, (mystique->type == MGA_2164W) ? (mystique->is_agp ? &timing_matrox_mystique_agp : &timing_matrox_mystique) : &timing_matrox_millennium, video_monitor_pending);
+        video_inform_card(&mystique->svga.timing, (mystique->type == MGA_2164W) ? (mystique->is_agp ? &timing_matrox_mystique_agp : &timing_matrox_mystique) : &timing_matrox_millennium, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
         svga_init(info, &mystique->svga, mystique, mystique->vram_size << 20,
                   mystique_recalctimings,
                   mystique_in, mystique_out,
@@ -10221,7 +10221,7 @@ mystique_init(const device_t *info)
 
         tvp3026_gpio(mystique_tvp3026_gpio_read, mystique_tvp3026_gpio_write, mystique, mystique->svga.ramdac);
     } else {
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, ((mystique->type == MGA_G200) && mystique->is_agp) ? &timing_matrox_mystique_agp : &timing_matrox_mystique, video_monitor_pending);
+        video_inform_card(&mystique->svga.timing, ((mystique->type == MGA_G200) && mystique->is_agp) ? &timing_matrox_mystique_agp : &timing_matrox_mystique, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
         svga_init(info, &mystique->svga, mystique, mystique->vram_size << 20,
                   mystique_recalctimings,
                   mystique_in, mystique_out,

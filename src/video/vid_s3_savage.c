@@ -7684,7 +7684,7 @@ s3_savage_init(const device_t *info)
             pclog("Savage GPU: no Vulkan, 3D stays on the CPU\n");
     }
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, dev->is_agp ? &timing_savage_agp : &timing_savage_pci, video_monitor_pending);
+    video_inform_card(&dev->svga.timing, dev->is_agp ? &timing_savage_agp : &timing_savage_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mem_mapping_add(&dev->linear_mapping, 0, 0,
                     s3_savage_linear_read, s3_savage_linear_readw, s3_savage_linear_readl,

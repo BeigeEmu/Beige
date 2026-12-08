@@ -2710,7 +2710,7 @@ pm_init(const device_t *info)
         rom_init(&pm->bios_rom, BIOS_PM6410_PCPARTNER, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&pm->bios_rom.mapping);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_pm_pci, video_monitor_pending);
+    video_inform_card(&pm->svga.timing, &timing_pm_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, svga, pm, pm->vram_size,
               pm_recalctimings,

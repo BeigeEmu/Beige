@@ -2102,7 +2102,7 @@ pc98_init(const device_t *info)
     }
 
     d->monitor = video_monitor_pending;
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &pc98_timings, d->monitor);
+    video_inform_card(NULL, &pc98_timings, VIDEO_FLAG_TYPE_SPECIAL, d->monitor);
     d->need_resize = 1;
     pc98_active    = d; /* this device now owns the display; see pc98_scan_tick */
     video_set_override_handler(d, pc98_set_override);

@@ -3512,7 +3512,7 @@ chips_69000_init(const device_t *info)
         mem_mapping_disable(&chips->bios_rom.mapping);
     }
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, chips->vlb ? &timing_chips_vlb : &timing_chips, video_monitor_pending);
+    video_inform_card(&chips->svga.timing, chips->vlb ? &timing_chips_vlb : &timing_chips, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, &chips->svga, chips, vram_size,
               chips_69000_recalctimings,

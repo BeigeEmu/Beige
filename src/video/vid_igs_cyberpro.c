@@ -2613,7 +2613,7 @@ cyberpro_init(const device_t *info)
         cp->bios_rom.rom[0x7fff] -= (cp->device_id & 0xff);
     }
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_cyberpro, video_monitor_pending);
+    video_inform_card(&cp->svga.timing, &timing_cyberpro, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, svga, cp, cp->vram_size,
               cyberpro_recalctimings,

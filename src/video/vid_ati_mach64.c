@@ -792,7 +792,7 @@ mach64_vga_write(uint32_t addr, uint8_t val, void *priv)
         svga_write(addr, val, priv);
         return;
     }
-    cycles -= svga->monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&svga->timing)->write_b;
     addr = svga_decode_addr(svga, addr, 1);
     if (addr == 0xffffffff)
         return;
@@ -3411,7 +3411,7 @@ mach64_read_linear(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&svga->timing)->read_b;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -3426,7 +3426,7 @@ mach64_readw_linear(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_read_w;
+    cycles -= video_timing_get(&svga->timing)->read_w;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -3441,7 +3441,7 @@ mach64_readl_linear(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_read_l;
+    cycles -= video_timing_get(&svga->timing)->read_l;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -3455,7 +3455,7 @@ static void
 mach64_write_linear(uint32_t addr, uint8_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
-    cycles -= svga->monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&svga->timing)->write_b;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -3471,7 +3471,7 @@ mach64_writew_linear(uint32_t addr, uint16_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    cycles -= svga->monitor->mon_video_timing_write_w;
+    cycles -= video_timing_get(&svga->timing)->write_w;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
@@ -3488,7 +3488,7 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
     svga_t   *svga   = (svga_t *) priv;
     mach64_t *mach64 = (mach64_t *) svga->priv;
 
-    cycles -= svga->monitor->mon_video_timing_write_l;
+    cycles -= video_timing_get(&svga->timing)->write_l;
 
     if (((mach64->scaler_yuv_aper >> 4) & 0xc) && !!(addr & 0x800000) == !(mach64->scaler_yuv_aper & 0x20)) {
         uint32_t offset_from_base = addr & 0x7FFFFF;
@@ -3541,7 +3541,7 @@ mach64_reg_readb(uint32_t addr, void *priv)
 {
     const mach64_t *mach64 = (mach64_t *) priv;
 
-    cycles -= mach64->svga.monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&mach64->svga.timing)->read_b;
     return mach64_ext_readb(addr, priv);
 }
 
@@ -3550,7 +3550,7 @@ mach64_reg_readw(uint32_t addr, void *priv)
 {
     const mach64_t *mach64 = (mach64_t *) priv;
 
-    cycles -= mach64->svga.monitor->mon_video_timing_read_w;
+    cycles -= video_timing_get(&mach64->svga.timing)->read_w;
     return mach64_ext_readw(addr, priv);
 }
 
@@ -3559,7 +3559,7 @@ mach64_reg_readl(uint32_t addr, void *priv)
 {
     const mach64_t *mach64 = (mach64_t *) priv;
 
-    cycles -= mach64->svga.monitor->mon_video_timing_read_l;
+    cycles -= video_timing_get(&mach64->svga.timing)->read_l;
     return mach64_ext_readl(addr, priv);
 }
 
@@ -4123,11 +4123,11 @@ mach64gx_init(const device_t *info)
         mach64->isa_irq = device_get_config_int("irq");
 
     if (info->flags & DEVICE_ISA16)
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, mach64->isa_8bit ? &timing_mach64_isa8 : &timing_mach64_isa, video_monitor_pending);
+        video_inform_card(&mach64->svga.timing, mach64->isa_8bit ? &timing_mach64_isa8 : &timing_mach64_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     else if (info->flags & DEVICE_PCI)
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_mach64_pci, video_monitor_pending);
+        video_inform_card(&mach64->svga.timing, &timing_mach64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     else
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_mach64_vlb, video_monitor_pending);
+        video_inform_card(&mach64->svga.timing, &timing_mach64_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mach64->pci            = !!(info->flags & DEVICE_PCI);
     mach64->vlb            = !!(info->flags & DEVICE_VLB);
@@ -4188,7 +4188,7 @@ mach64ct_init(const device_t *info)
     svga->hwcursor.cur_ysize = 64;
     svga->hwcursor.cur_xsize = 64;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_mach64_pci, video_monitor_pending);
+    video_inform_card(&mach64->svga.timing, &timing_mach64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mach64->pci                  = 1;
     mach64->vlb                  = 0;
@@ -4222,7 +4222,7 @@ mach64vt_init(const device_t *info)
     svga->hwcursor.cur_ysize = 64;
     svga->hwcursor.cur_xsize = 64;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_mach64_pci, video_monitor_pending);
+    video_inform_card(&mach64->svga.timing, &timing_mach64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mach64->pci                  = 1;
     mach64->vlb                  = 0;
@@ -4257,7 +4257,7 @@ mach64vt2_init(const device_t *info)
     svga->hwcursor.cur_ysize = 64;
     svga->hwcursor.cur_xsize = 64;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_mach64_pci, video_monitor_pending);
+    video_inform_card(&mach64->svga.timing, &timing_mach64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mach64->pci                  = 1;
     mach64->vlb                  = 0;
@@ -4299,7 +4299,7 @@ mach64gtb_init(const device_t *info)
     svga->hwcursor.cur_ysize = 64;
     svga->hwcursor.cur_xsize = 64;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, (info->flags & DEVICE_AGP) ? &timing_mach64_agp : &timing_mach64_pci, video_monitor_pending);
+    video_inform_card(&mach64->svga.timing, (info->flags & DEVICE_AGP) ? &timing_mach64_agp : &timing_mach64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mach64->pci                           = 1;
     mach64->vlb                           = 0;
@@ -4509,7 +4509,7 @@ mach64vt3_onboard_init(const device_t *info)
     svga->hwcursor.cur_ysize = 64;
     svga->hwcursor.cur_xsize = 64;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_mach64_pci, video_monitor_pending);
+    video_inform_card(&mach64->svga.timing, &timing_mach64_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mach64->pci                  = 1;
     mach64->vlb                  = 0;

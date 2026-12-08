@@ -934,7 +934,7 @@ sis6306_standard_chain4_fast_write(sis6306_t *dev, uint32_t addr,
 
     /* Preserve generic chain-4 guest timing whether the host uses a
      * contiguous copy or individual plane writes. */
-    cycles -= svga->monitor->mon_video_timing_write_b * (int) bytes;
+    cycles -= video_timing_get(&svga->timing)->write_b * (int) bytes;
 
     if ((bytes == 4) &&
         sis6306_standard_chain4_contiguous_span(svga, addr, 4, &va)) {
@@ -8514,15 +8514,14 @@ sis6306_init(const device_t *info)
 
 
     if (dev->sis5597)
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_sis5597, video_monitor_pending);
+        video_inform_card(&dev->svga.timing, &timing_sis5597, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     else if (dev->chip == SIS_CHIP_6326) {
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL,
-                     dev->agp ? &timing_sis6326_agp : &timing_sis6326_pci, video_monitor_pending);
+        video_inform_card(&dev->svga.timing, dev->agp ? &timing_sis6326_agp : &timing_sis6326_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
         if (!dev->onboard)
             rom_init(&dev->bios_rom, SIS6326_BIOS_PATH, 0xc0000, 0x8000, 0x7fff,
                      0, MEM_MAPPING_EXTERNAL);
     } else
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_sis6306, video_monitor_pending);
+        video_inform_card(&dev->svga.timing, &timing_sis6306, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
 
     svga_init(info, &dev->svga, dev, dev->vram_size,

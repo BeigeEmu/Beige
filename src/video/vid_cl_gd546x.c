@@ -1236,7 +1236,7 @@ laguna_vga_write(uint32_t addr, uint8_t val, void *priv)
         /* Extended display: the window goes straight to the frame buffer. */
         uint32_t a = laguna_packed_addr(svga, addr) & dev->vram_mask;
 
-        cycles -= svga->monitor->mon_video_timing_write_b;
+        cycles -= video_timing_get(&svga->timing)->write_b;
         svga->vram[a] = val;
         svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
     } else if (laguna_packed(svga))
@@ -1280,7 +1280,7 @@ laguna_vga_read(uint32_t addr, void *priv)
     const laguna_t *dev = (const laguna_t *) svga->priv;
 
     if (dev->vs_control & VSC_EXT_DISP) {
-        cycles -= svga->monitor->mon_video_timing_read_b;
+        cycles -= video_timing_get(&svga->timing)->read_b;
         return svga->vram[laguna_packed_addr(svga, addr) & dev->vram_mask];
     }
     if (laguna_packed(svga))
@@ -1367,7 +1367,7 @@ laguna_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
     laguna_swap_ap(ap, &off, 1);
     if (laguna_lfb_out(dev, off, 1))
         return;
-    cycles -= dev->svga.monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&dev->svga.timing)->write_b;
     dev->svga.vram[off] = val;
     laguna_mark(dev, off);
 }
@@ -1388,7 +1388,7 @@ laguna_lfb_writew(uint32_t addr, uint16_t val, void *priv)
         laguna_lfb_writeb(addr + 1, val >> 8, priv);
         return;
     }
-    cycles -= dev->svga.monitor->mon_video_timing_write_w;
+    cycles -= video_timing_get(&dev->svga.timing)->write_w;
     *(uint16_t *) &dev->svga.vram[off] = val;
     laguna_mark(dev, off);
 }
@@ -1405,7 +1405,7 @@ laguna_lfb_writel(uint32_t addr, uint32_t val, void *priv)
     val = laguna_swap32(ap, val);
     if (laguna_lfb_out(dev, off, 4))
         return;
-    cycles -= dev->svga.monitor->mon_video_timing_write_l;
+    cycles -= video_timing_get(&dev->svga.timing)->write_l;
     *(uint32_t *) &dev->svga.vram[off] = val;
     laguna_mark(dev, off);
 }
@@ -1420,7 +1420,7 @@ laguna_lfb_readb(uint32_t addr, void *priv)
 
     off &= 0x7fffff;
     laguna_swap_ap(ap, &off, 1);
-    cycles -= dev->svga.monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&dev->svga.timing)->read_b;
     if (laguna_lfb_out(dev, off, 1))
         return 0xff;
     return dev->svga.vram[off];
@@ -1436,7 +1436,7 @@ laguna_lfb_readw(uint32_t addr, void *priv)
 
     off &= 0x7fffff;
     laguna_swap_ap(ap, &off, 2);
-    cycles -= dev->svga.monitor->mon_video_timing_read_w;
+    cycles -= video_timing_get(&dev->svga.timing)->read_w;
     if (laguna_lfb_out(dev, off, 2))
         return 0xffff;
     return laguna_swap16(ap, *(uint16_t *) &dev->svga.vram[off]);
@@ -1451,7 +1451,7 @@ laguna_lfb_readl(uint32_t addr, void *priv)
     uint32_t  ap  = off >> 23;
 
     off &= 0x7fffff;
-    cycles -= dev->svga.monitor->mon_video_timing_read_l;
+    cycles -= video_timing_get(&dev->svga.timing)->read_l;
     if (laguna_lfb_out(dev, off, 4))
         return 0xffffffff;
     return laguna_swap32(ap, *(uint32_t *) &dev->svga.vram[off]);
@@ -6878,7 +6878,7 @@ laguna_init(const device_t *info)
     mem_mapping_set_handler(&dev->svga.mapping, laguna_vga_read, laguna_vga_readw, laguna_vga_readl,
                             laguna_vga_write, laguna_vga_writew, laguna_vga_writel);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, dev->agp ? &timing_laguna_agp : &timing_laguna_pci, video_monitor_pending);
+    video_inform_card(&dev->svga.timing, dev->agp ? &timing_laguna_agp : &timing_laguna_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     mem_mapping_add(&dev->lfb_mapping, 0, 0,
                     laguna_lfb_readb, laguna_lfb_readw, laguna_lfb_readl,

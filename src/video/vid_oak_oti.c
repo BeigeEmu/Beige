@@ -1274,7 +1274,7 @@ oti087_write_common(oti_t *oti, uint32_t addr, uint8_t val, int linear)
         return;
     }
 
-    cycles -= svga->monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&svga->timing)->write_b;
 
     if (!linear) {
         addr = svga_decode_addr(svga, addr, 1);
@@ -1296,7 +1296,7 @@ oti087_read_common(oti_t *oti, uint32_t addr, int linear)
     if (!(oti->regs[0x22] & 0x10) || !oti087_packed(oti))
         return linear ? svga_read_linear(addr, svga) : svga_read(addr, svga);
 
-    cycles -= svga->monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&svga->timing)->read_b;
 
     if (!linear) {
         addr = svga_decode_addr(svga, addr, 0);
@@ -1447,7 +1447,7 @@ oti087_init(oti_t *oti, const device_t *info)
     if (oti->chip_id == OTI_087_VIPER)
         viper_bios_unscramble(&oti->bios_rom);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa, video_monitor_pending);
+    video_inform_card(&oti->svga.timing, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     /* The full 2 MB the chip addresses; vram_max is what is fitted. */
     svga_init(info, svga, oti, 0x200000,
@@ -1593,9 +1593,9 @@ oti_init(const device_t *info)
            josephillips: Required to show all BIOS
            information on Acer 100T only
         */
-        video_inform_monitor(0x1, &timing_oti, video_monitor_pending);
+        video_inform_card(&oti->svga.timing, &timing_oti, 0x1, video_monitor_pending);
     } else
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_oti, video_monitor_pending);
+        video_inform_card(&oti->svga.timing, &timing_oti, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, &oti->svga, oti, oti->vram_size << 10,
               oti_recalctimings, oti_in, oti_out, NULL, NULL);

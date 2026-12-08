@@ -3086,7 +3086,7 @@ i81x_init(const device_t *info)
             break;
     }
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_i81x, video_monitor_pending);
+    video_inform_card(&dev->svga.timing, &timing_i81x, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     /* The VGA buffer: the stolen block, 1 MB at most. */
     svga_init(info, &dev->svga, dev, 1 << 20,

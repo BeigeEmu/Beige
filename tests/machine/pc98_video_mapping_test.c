@@ -277,12 +277,16 @@ void
 flushmmucache(void)
 {
 }
-void
-video_inform_monitor(int type, const video_timings_t *p, monitor_t *n)
+uint32_t video_timing_generation = 1;
+void video_timing_update(video_timing_t *timing) { timing->generation = video_timing_generation; }
+void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int type, monitor_t *monitor)
 {
+    if (timing) {
+        timing->desc       = desc;
+        timing->generation = video_timing_generation;
+    }
     (void) type;
-    (void) p;
-    (void) n;
+    (void) monitor;
 }
 void
 video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *n)

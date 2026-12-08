@@ -194,7 +194,9 @@ void     svga_vert_int_crtc_write(svga_t *s) { (void) s; }
 void     timer_add(pc_timer_t *t, void (*c)(void *), void *p, int s) { (void) t; (void) c; (void) p; (void) s; }
 void     timer_disable(pc_timer_t *t) { (void) t; }
 void     timer_on_auto(pc_timer_t *t, double p) { (void) t; (void) p; }
-void     video_inform_monitor(int t, const video_timings_t *p, monitor_t *m) { (void) t; (void) p; (void) m; }
+void     video_inform_card(video_timing_t *v, const video_timings_t *p, int t, monitor_t *m) { (void) v; (void) p; (void) t; (void) m; }
+uint32_t video_timing_generation;
+void     video_timing_update(video_timing_t *v) { v->generation = video_timing_generation; }
 vinput_t      *vinput_init(void) { return NULL; }
 void           vinput_close(vinput_t *v) { (void) v; }
 int            vinput_width(const vinput_t *v) { (void) v; return 720; }
