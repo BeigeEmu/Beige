@@ -134,6 +134,9 @@ option(MINITRACE    "Enable Chrome tracing using the modified minitrace library"
 option(GDBSTUB      "Enable GDB stub server for debugging"                       OFF)
 option(AUTOMATION   "Enable the automation control socket"                       OFF)
 option(DEV_BRANCH   "Development branch"                                         OFF)
+# Beige: TV/capture channel sources from media files, streams and capture devices
+option(VINPUT_FFMPEG "TV channel sources through FFmpeg (files, IPTV, capture devices)" ON)
+set(FFMPEG_ROOT "" CACHE PATH "FFmpeg install prefix to use first (a minimal static build: tools/build-ffmpeg-min.sh)")
 option(DISCORD      "Discord Rich Presence support"                              ON)
 option(ENABLE_PC98_LOG "Enable PC-98 diagnostics in logging builds"                OFF)
 option(LIBASAN      "Enable compilation with the addresss sanitizer"             OFF)
