@@ -18,6 +18,13 @@
  *          contrast and the chroma order applied; the analogue front end,
  *          filters, slicer and VBI windows are registers only.
  *
+ *          The older VPX 3220A (Diamond DTV 1100, on the Stealth64 Video
+ *          2001's LPB) is the same I2C/FP design with other addresses: no
+ *          data sheet is on disk, so they are Linux's vpx3220.c -- part
+ *          number 4680h, the FP interface at 26h (FPRD), 27h (FPWR), 28h
+ *          (FPDAT) and 29h (FPSTA, bit 2 busy), and the status word in
+ *          FP 0F3h (bit 5 no signal, 4:3 the standard).
+ *
  *          Copyright 2026 Beige contributors.
  */
 #include <stdarg.h>
@@ -84,6 +91,13 @@ vpx3225_log(const char *fmt, ...)
 
 #define FP_SIZE     0x200
 
+/* VPX 3220A (see the header). */
+#define I2C3220_FPRD  0x26
+#define I2C3220_FPWR  0x27
+#define I2C3220_FPDAT 0x28
+#define I2C3220_FPSTA 0x29
+#define FP3220_STATUS 0x0f3
+
 /* A window's load table, in FP-RAM order. */
 enum {
     W_VBEG = 0,
@@ -101,6 +115,8 @@ enum {
 struct vpx3225_t {
     void    *i2c;
     uint8_t  addr;
+    int      chip; /* VPX_3225D, VPX_3220A */
+    uint8_t  r_fprd, r_fpwr, r_fpdat, r_fpsta;
     uint8_t  regs[256];
     uint8_t  sub;
     uint8_t  sub_pending; /* the next written byte is the subaddress */
@@ -203,6 +219,10 @@ vpx3225_fp_read(vpx3225_t *dev, uint16_t addr)
             return 0;
         case FP_INFO:
             return dev->fp[FP_CONTROL] & 0x004;
+        case FP3220_STATUS:
+            if (dev->chip != VPX_3220A)
+                return dev->fp[addr];
+            return vpx3225_signal(dev) ? (vpx3225_pal(dev) ? 0x000 : 0x008) : 0x020;
         default:
             return dev->fp[addr];
     }
@@ -254,14 +274,14 @@ vpx3225_reg_read(vpx3225_t *dev, uint8_t reg)
         case I2C_JEDEC:
             return 0xec; /* Intermetall */
         case I2C_PARTLO:
-            return 0x30; /* 7230h: VPX 3225D */
+            return (dev->chip == VPX_3220A) ? 0x80 : 0x30; /* 4680h: VPX 3220A, 7230h: VPX 3225D */
         case I2C_PARTHI:
-            return 0x72;
+            return (dev->chip == VPX_3220A) ? 0x46 : 0x72;
         case I2C_JEDEC2:
             return (uint8_t) dev->field; /* ifield */
-        case I2C_FPSTA:
-            return 0x00; /* never busy */
         default:
+            if (reg == dev->r_fpsta)
+                return 0x00; /* never busy */
             return dev->regs[reg];
     }
 }
@@ -274,7 +294,7 @@ vpx3225_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
     dev->byte = 0;
     if (!read)
         dev->sub_pending = 1;
-    else if (dev->sub == I2C_FPDAT)
+    else if (dev->sub == dev->r_fpdat)
         dev->fp_data = vpx3225_fp_read(dev, dev->fp_rd);
     return 1;
 }
@@ -285,7 +305,7 @@ vpx3225_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
     vpx3225_t *dev = (vpx3225_t *) priv;
     uint8_t    ret;
 
-    if (dev->sub == I2C_FPDAT) {
+    if (dev->sub == dev->r_fpdat) {
         /* High byte first; the address moves on after the low one. */
         if (!dev->byte)
             ret = dev->fp_data >> 8;
@@ -315,7 +335,7 @@ vpx3225_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
         dev->byte        = 0;
         return 1;
     }
-    if ((dev->sub >= I2C_FPRD) && (dev->sub <= I2C_FPDAT)) {
+    if ((dev->sub == dev->r_fprd) || (dev->sub == dev->r_fpwr) || (dev->sub == dev->r_fpdat)) {
         /* 16-bit registers, high byte first. */
         if (!dev->byte) {
             dev->word = (uint16_t) (data << 8);
@@ -324,17 +344,13 @@ vpx3225_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
         }
         dev->word |= data;
         dev->byte = 0;
-        switch (dev->sub) {
-            case I2C_FPRD:
-                dev->fp_rd = dev->word & (FP_SIZE - 1);
-                break;
-            case I2C_FPWR:
-                dev->fp_wr = dev->word & (FP_SIZE - 1);
-                break;
-            default:
-                vpx3225_fp_write(dev, dev->fp_wr, dev->word);
-                dev->fp_wr = (dev->fp_wr + 1) & (FP_SIZE - 1);
-                break;
+        if (dev->sub == dev->r_fprd)
+            dev->fp_rd = dev->word & (FP_SIZE - 1);
+        else if (dev->sub == dev->r_fpwr)
+            dev->fp_wr = dev->word & (FP_SIZE - 1);
+        else {
+            vpx3225_fp_write(dev, dev->fp_wr, dev->word);
+            dev->fp_wr = (dev->fp_wr + 1) & (FP_SIZE - 1);
         }
         return 1;
     }
@@ -518,18 +534,68 @@ vpx3225_next_field(vpx3225_t *dev)
     vpx3225_layout(dev);
 }
 
+void
+vpx3225_set_source(vpx3225_t *dev, vinput_t *src)
+{
+    if (dev)
+        dev->src = src;
+}
+
+/* The VPX 3220A's window 1 (FP 088h-08Dh: vertical begin, lines in, lines
+   out, horizontal begin, horizontal length, number of pixels; Linux's
+   vpx3220.c names them so) as a scaling: the pixels a line is scaled to
+   (HLEN, 9:0) and the lines in and out (9:0). Diamond's STLTHCAP.DRV asks
+   for HLEN = width + 4 and NPIX = width + 10 (164/170 for 160, 324/332 for
+   320), lines in 240 and out 130/248 for 120/240: HLEN is taken as the
+   scaled width. 0 when not a VPX 3220A or never programmed. */
+int
+vpx3220_scale(const vpx3225_t *dev, int *lines_in, int *lines_out)
+{
+    if (!dev || (dev->chip != VPX_3220A) || !(dev->fp[0x08c] & 0x3ff))
+        return 0;
+    if (lines_in)
+        *lines_in = dev->fp[0x089] & 0x3ff;
+    if (lines_out)
+        *lines_out = dev->fp[0x08a] & 0x3ff;
+    return dev->fp[0x08c] & 0x3ff;
+}
+
+int
+vpx3225_has_signal(const vpx3225_t *dev)
+{
+    return dev && dev->src && vinput_has_signal(dev->src);
+}
+
 vpx3225_t *
 vpx3225_init(void *i2c, uint8_t addr, vinput_t *src)
+{
+    return vpx32xx_init(i2c, addr, src, VPX_3225D);
+}
+
+vpx3225_t *
+vpx32xx_init(void *i2c, uint8_t addr, vinput_t *src, int chip)
 {
     vpx3225_t *dev = (vpx3225_t *) calloc(1, sizeof(vpx3225_t));
 
     dev->i2c  = i2c;
     dev->addr = addr;
     dev->src  = src;
+    dev->chip = chip;
+    if (chip == VPX_3220A) {
+        dev->r_fprd  = I2C3220_FPRD;
+        dev->r_fpwr  = I2C3220_FPWR;
+        dev->r_fpdat = I2C3220_FPDAT;
+        dev->r_fpsta = I2C3220_FPSTA;
+    } else {
+        dev->r_fprd  = I2C_FPRD;
+        dev->r_fpwr  = I2C_FPWR;
+        dev->r_fpdat = I2C_FPDAT;
+        dev->r_fpsta = I2C_FPSTA;
+    }
     vpx3225_defaults(dev);
     vpx3225_layout(dev);
     i2c_sethandler(dev->i2c, dev->addr, 1, vpx3225_start, vpx3225_read, vpx3225_write, vpx3225_stop, dev);
-    pclog("VPX3225: at I2C %02Xh, %s\n", addr << 1, src ? (vinput_is_pal(src) ? "PAL source" : "NTSC source") : "no signal");
+    pclog("VPX%s: at I2C %02Xh, %s\n", (chip == VPX_3220A) ? "3220A" : "3225D", addr << 1, src ? (vinput_is_pal(src) ? "PAL source" : "NTSC source") : "no signal");
 
     return dev;
 }

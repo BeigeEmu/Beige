@@ -75,6 +75,7 @@
 #include <beige/plat_unused.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_vpx3225.h>
 
 #ifdef ENABLE_TV_I2C_LOG
 int tv_i2c_do_log = ENABLE_TV_I2C_LOG;
@@ -398,6 +399,8 @@ typedef struct saa711x_t {
     vinput_t *src;
     void (*input_cb)(void *p, int input);
     void  *input_priv;
+
+    vpx3225_t *vpx; /* SAA711X_VPX*: the VPX model does the work */
 } saa711x_t;
 
 /* SAA7113 00h low nibble by the value written there: "1f7113d0e1...". */
@@ -567,7 +570,7 @@ saa711x_reset(void *priv)
 {
     saa711x_t *dev = (saa711x_t *) priv;
 
-    if (!dev)
+    if (!dev || dev->vpx)
         return;
     memset(dev->regs, 0, sizeof(dev->regs));
     if (dev->type == SAA711X_7110A)
@@ -585,15 +588,25 @@ saa711x_init(void *i2c, int type)
 {
     saa711x_t *dev;
 
-    if ((type <= SAA711X_NONE) || (type > SAA711X_7113))
+    if ((type <= SAA711X_NONE) || (type > SAA711X_VPX3225D))
         return NULL;
 
     dev       = (saa711x_t *) calloc(1, sizeof(saa711x_t));
     dev->i2c  = i2c;
+    if ((type == SAA711X_VPX3220A) || (type == SAA711X_VPX3225D)) {
+        dev->type = type;
+        dev->vpx  = vpx32xx_init(i2c, VPX3225_I2C_ADDR, NULL, (type == SAA711X_VPX3220A) ? VPX_3220A : VPX_3225D);
+        return dev;
+    }
+    if (type == SAA711X_7110A_9E) {
+        type      = SAA711X_7110A;
+        dev->addr = SAA7110_I2C_ADDR + 1;
+    }
     dev->type = type;
     switch (type) {
         case SAA711X_7110A:
-            dev->addr = SAA7110_I2C_ADDR;
+            if (!dev->addr)
+                dev->addr = SAA7110_I2C_ADDR;
             break;
         case SAA711X_7113:
             dev->addr = SAA7113_I2C_ADDR;
@@ -621,7 +634,10 @@ saa711x_close(void *priv)
 
     if (!dev)
         return;
-    i2c_removehandler(dev->i2c, dev->addr, 1, saa711x_start, saa711x_read, saa711x_write, saa711x_stop, dev);
+    if (dev->vpx)
+        vpx3225_close(dev->vpx);
+    else
+        i2c_removehandler(dev->i2c, dev->addr, 1, saa711x_start, saa711x_read, saa711x_write, saa711x_stop, dev);
     free(dev);
 }
 
@@ -630,8 +646,11 @@ saa711x_set_source(void *priv, vinput_t *src)
 {
     saa711x_t *dev = (saa711x_t *) priv;
 
-    if (dev)
-        dev->src = src;
+    if (!dev)
+        return;
+    dev->src = src;
+    if (dev->vpx)
+        vpx3225_set_source(dev->vpx, src);
 }
 
 void
@@ -650,7 +669,7 @@ saa711x_input(void *priv)
 {
     const saa711x_t *dev = (saa711x_t *) priv;
 
-    return dev ? saa711x_mode(dev) : 0;
+    return (dev && !dev->vpx) ? saa711x_mode(dev) : 0;
 }
 
 int
@@ -660,11 +679,21 @@ saa711x_output_ready(void *priv)
 
     if (!dev)
         return 1;
+    if (dev->vpx)
+        return vpx3225_has_signal(dev->vpx);
     if (!saa711x_locked(dev))
         return 0;
     if (dev->type == SAA711X_7110A)
         return 1;
     return !!(dev->regs[0x11] & 0x08); /* OEYC */
+}
+
+int
+saa711x_scale(void *priv, int *lines_in, int *lines_out)
+{
+    const saa711x_t *dev = (saa711x_t *) priv;
+
+    return (dev && dev->vpx) ? vpx3220_scale(dev->vpx, lines_in, lines_out) : 0;
 }
 
 int
@@ -674,7 +703,7 @@ saa711x_input_svideo(void *priv)
     const int        m   = dev ? saa711x_mode(dev) : 0;
 
     /* Y/C modes: 4-7 on the SAA7111/7111A, 6-9 on the SAA7113 */
-    if (!dev || (dev->type == SAA711X_7110A))
+    if (!dev || dev->vpx || (dev->type == SAA711X_7110A))
         return 0;
     return (dev->type == SAA711X_7113) ? (m >= 6) : (m >= 4);
 }

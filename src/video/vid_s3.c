@@ -2391,9 +2391,11 @@ s3_serialport_ddc_read(s3_t *s3, uint8_t reg)
    8 In (MMFF00 3:1 = 010, Y0 U Y1 V a byte per LCLK) or Video 16 (001, PCI
    only, a pixel per LCLK), a field per VSYNC. Each field: the vertical
    offset (MMFF28 24:16) and horizontal offset (11:0, in LCLKs) clip, the line
-   mask (MMFF30) and byte mask (MMFF2C) decimate -- a 1 discards, as on the
-   ViRGE (the Trio64V+ book, like the ViRGE book, gives the line mask the
-   other sense, which its power-on default of 0 contradicts) --, the window
+   mask (MMFF30) and byte mask (MMFF2C) decimate -- a 1 discards in both, as on
+   the ViRGE. The book gives the line mask the other sense, which its power-on
+   default of 0 contradicts, and so does Diamond's STLTHCAP.DRV: for a full
+   320x240 capture it writes MMFF2C = MMFF30 = 0, for its 160x120 preview
+   3C3C3C3Ch / 55555555h, and FFFFFFFFh to MMFF30 to stop --, the window
    (MMFF24) bounds it, and the data go to the LPB input buffer (MMFF0C/MMFF10
    by MM81CC bit 4) at the line stride (MMFF34; contiguous when 0), byte-
    swapped in pairs unless CBS (MMFF00 bit 6). Skip Frames (bit 5) writes
@@ -2589,10 +2591,26 @@ s3_lpb_frame_end(s3_t *s3)
     s3_lpb_load_base(s3);
 }
 
+/* BEIGE_S3_LPB_LOG=1 logs the LPB's register writes and each captured field. */
+static int s3_lpb_do_log = -1;
+
+static int
+s3_lpb_logging(void)
+{
+    if (s3_lpb_do_log < 0) {
+        const char *e = getenv("BEIGE_S3_LPB_LOG");
+        s3_lpb_do_log = (e && (*e == '1'));
+    }
+    return s3_lpb_do_log;
+}
+
 static void
 s3_lpb_write(s3_t *s3, uint32_t addr, uint32_t val, uint32_t mask)
 {
     s3_lpb_t *lpb = s3->lpb;
+
+    if (s3_lpb_logging() && ((addr < 0xff40) || (addr > 0xff5c)))
+        pclog("S3 LPB: MM%04X = %08X (mask %08X)\n", addr, val, mask);
 
     switch (addr) {
         case 0xff00:
@@ -2742,18 +2760,47 @@ s3_lpb_timer(void *priv)
     const int height  = ((lpb->r.window >> 16) & 0x1ff) + 1;
     const int hoff    = (lpb->r.offsets & 0xfff) * unit;
     const int voff    = (lpb->r.offsets >> 16) & 0x1ff;
-    const int lines   = vinput_field_lines(lpb->vin);
-    const int linelen = vinput_width(lpb->vin) * 2;
+    const int srcw    = vinput_width(lpb->vin);
+    int       lines   = vinput_field_lines(lpb->vin);
+    int       linelen = srcw * 2;
     int       written = 0;
+    int       lin     = 0;
+    int       lout    = 0;
+    int       spix    = saa711x_scale(lpb->decoder, &lin, &lout);
+    const int slines  = lines;
+    uint8_t   sline[2048];
+
+    /* A decoder that scales (the VPX 3220A's window) sends lines of its own
+       width, and fewer of them when its window drops lines. */
+    spix &= ~1;
+    if ((spix > 0) && (spix < srcw) && (spix * 2 <= (int) sizeof(sline))) {
+        linelen = spix * 2;
+        if ((lin > 0) && (lout > 0) && (lout < lin))
+            lines = (lines * lout) / lin;
+    } else
+        spix = 0;
 
     s3_lpb_load_base(s3);
 
     if (!(lpb->r.mode & S3_LPB_SKIP_FRAMES) || !(lpb->r.frames++ & 1)) {
         for (int l = voff; (l < lines) && (written < height); l++) {
-            const uint8_t *src = vinput_line(lpb->vin, l);
+            const uint8_t *src;
 
             if ((lpb->r.vmask >> (l & 31)) & 1)
                 continue; /* the line mask counts from VSYNC */
+
+            if (spix) {
+                /* nearest pixel pairs, so Y U Y V stays whole */
+                const uint8_t *in = vinput_line(lpb->vin, (l * slines) / lines);
+
+                for (int p = 0; p < spix; p += 2) {
+                    const int sp = ((p * srcw) / spix) & ~1;
+
+                    memcpy(&sline[p * 2], &in[sp * 2], 4);
+                }
+                src = sline;
+            } else
+                src = vinput_line(lpb->vin, l);
 
             for (int b = 0; (b < width) && ((hoff + b) < linelen); b++) {
                 if (!((lpb->r.hmask >> ((b / unit) & 31)) & 1))
@@ -2764,6 +2811,10 @@ s3_lpb_timer(void *priv)
         }
         if (written)
             lpb->r.intr |= S3_LPB_INT_LINE;
+        static int nlog;
+        if (s3_lpb_logging() && !(nlog++ & 63))
+            pclog("S3 LPB: field, %d lines of %d bytes at %06X (mode %08X, MM81CC %08X)\n", written, width,
+                  lpb->r.fb[(s3->streams.buffer_ctrl >> 4) & 1], lpb->r.mode, s3->streams.buffer_ctrl);
     }
 
     s3_lpb_frame_end(s3);
@@ -7293,6 +7344,8 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
         if ((addr & (addr_mask - 3)) < 0x8000) {
             s3_queue(s3, addr & addr_mask, val, FIFO_WRITE_DWORD);
         } else {
+            if (s3_lpb_logging() && ((addr & (addr_mask - 3)) >= 0x8180) && ((addr & (addr_mask - 3)) < 0x8200))
+                pclog("S3 streams: MM%04X = %08X\n", addr & (addr_mask - 3), val);
             switch (addr & (addr_mask - 3)) {
                 case 0x8180:
                     s3->streams.pri_ctrl = val;

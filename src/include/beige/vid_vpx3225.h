@@ -18,6 +18,9 @@
 #define VPX3225_I2C_ADDR     0x43 /* 86h/87h: pin OE low at reset */
 #define VPX3225_I2C_ADDR_ALT 0x47 /* 8Eh/8Fh: pin OE high at reset */
 
+#define VPX_3225D 0
+#define VPX_3220A 1 /* older part: other FP subaddresses, part 4680h */
+
 #define VPX3225_MAX_LINE 1728 /* bytes: 864 pixels, 4:2:2 */
 
 typedef struct vpx3225_t vpx3225_t;
@@ -25,7 +28,14 @@ typedef struct vpx3225_t vpx3225_t;
 #ifdef EMU_VID_VINPUT_H
 /* `src` (may be NULL: no signal) stays the caller's. */
 extern vpx3225_t *vpx3225_init(void *i2c, uint8_t addr, vinput_t *src);
+extern vpx3225_t *vpx32xx_init(void *i2c, uint8_t addr, vinput_t *src, int chip);
+extern void       vpx3225_set_source(vpx3225_t *dev, vinput_t *src);
 #endif
+/* A source is attached and has a signal. */
+extern int vpx3225_has_signal(const vpx3225_t *dev);
+/* VPX 3220A: the scaled line width its window asks for (0: none), and the
+   window's lines in and out. */
+extern int vpx3220_scale(const vpx3225_t *dev, int *lines_in, int *lines_out);
 extern void vpx3225_close(vpx3225_t *dev);
 
 /* Moves the decoder (and its source) on to the next field. */

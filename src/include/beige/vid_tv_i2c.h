@@ -37,6 +37,11 @@ extern void  bt868_close(void *priv);
 #define SAA711X_7111    2 /* VIP: 48h/49h (IICSA low) */
 #define SAA711X_7111A   3 /* EVIP: 48h/49h (IICSA low) */
 #define SAA711X_7113    4 /* V9: 4Ah/4Bh (RTS0 not strapped) */
+#define SAA711X_7110A_9E 5 /* OCF1 at 9Eh/9Fh (RTCO high): S3's RFMK2V boards */
+/* Not Philips, but on the same option: the ITT/Micronas VPX decoders
+   (vid_vpx3225.c) at 86h/87h. */
+#define SAA711X_VPX3220A 6 /* Diamond DTV 1100 on the Stealth64 Video 2001 */
+#define SAA711X_VPX3225D 7 /* Prolink PixelView ComboTV boards (Cirrus V-Port) */
 
 #define SAA7110_I2C_ADDR 0x4e
 #define SAA7111_I2C_ADDR 0x24
@@ -59,7 +64,7 @@ extern void  bt868_close(void *priv);
             { .description = "Philips SAA7110A",    .value = SAA711X_7110A },             \
             { .description = "Philips SAA7111",     .value = SAA711X_7111  },             \
             { .description = "Philips SAA7111A",    .value = SAA711X_7111A },             \
-            { .description = "Philips SAA7113",     .value = SAA711X_7113  },             \
+            { .description = "Philips SAA7113",     .value = SAA711X_7113  },                         { .description = "Philips SAA7110A (9Eh)", .value = SAA711X_7110A_9E },                   { .description = "ITT VPX 3220A",       .value = SAA711X_VPX3220A },                      { .description = "Micronas VPX 3225D",  .value = SAA711X_VPX3225D },          \
             { .description = ""                                            }              \
         },                                                                                \
         .bios           = { { 0 } }                                                       \
@@ -86,6 +91,9 @@ extern int  saa711x_input(void *priv);
 extern int saa711x_output_ready(void *priv);
 /* The MODE bits select a Y/C (S-Video) input. */
 extern int saa711x_input_svideo(void *priv);
+/* A decoder that scales its output (the VPX 3220A's window): the line
+   width in pixels it sends (0: the source's own), lines in and out. */
+extern int saa711x_scale(void *priv, int *lines_in, int *lines_out);
 
 /* Philips TDA8425 stereo audio processor: a register stub (write-only). */
 #define TDA8425_I2C_ADDR 0x41 /* 82h */
