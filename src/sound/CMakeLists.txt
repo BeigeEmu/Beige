@@ -250,6 +250,9 @@ target_link_libraries(Beige esfmu)
 add_subdirectory(ymfm)
 target_link_libraries(Beige ymfm)
 
+add_subdirectory(saasound)
+target_link_libraries(86Box saasound)
+
 target_sources(snd PRIVATE midi_opl4.c midi_opl4_yrw801.c)
 
 if(SOUNDCANVAS)
