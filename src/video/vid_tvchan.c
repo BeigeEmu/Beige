@@ -479,6 +479,18 @@ tv_chanlist_input(tv_chanlist_t *cl, int input)
     return NULL;
 }
 
+tv_chan_t *
+tv_chanlist_input_nth(tv_chanlist_t *cl, int input, int n)
+{
+    if (!cl)
+        return NULL;
+    for (int i = 0; i < cl->count; i++) {
+        if ((cl->ch[i].input == input) && !n--)
+            return &cl->ch[i];
+    }
+    return NULL;
+}
+
 vinput_src_t *
 tv_chan_source(tv_chanlist_t *cl, tv_chan_t *ch)
 {

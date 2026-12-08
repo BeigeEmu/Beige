@@ -60,6 +60,9 @@ extern void           tv_chanlist_close(tv_chanlist_t *cl);
 extern tv_chan_t *tv_chanlist_find(tv_chanlist_t *cl, int band, int freq_khz, int *off_khz);
 /* The entry that feeds an input socket, NULL for none. */
 extern tv_chan_t *tv_chanlist_input(tv_chanlist_t *cl, int input);
+/* The n-th (from 0) entry for that kind of socket, for cards with two of a
+   kind; NULL for none. */
+extern tv_chan_t *tv_chanlist_input_nth(tv_chanlist_t *cl, int input, int n);
 /* The source of an entry, opened on first use. */
 extern struct vinput_src_t *tv_chan_source(tv_chanlist_t *cl, tv_chan_t *ch);
 extern int                  tv_plan_freq(int plan, const char *label); /* kHz, 0 if no such channel */
