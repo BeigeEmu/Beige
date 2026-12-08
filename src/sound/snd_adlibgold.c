@@ -1426,6 +1426,8 @@ adgold_init(UNUSED(const device_t *info))
     sound_in_add_handler(mma_rec_put_buffer, &adgold->rec); /* Beige */
 
     sound_set_cd_audio_filter(adgold_filter_cd_audio, adgold);
+    /* Beige: the line input is the same Aux input (Aux volume 0Dh/0Eh, then the master). */
+    sound_set_line_in_filter(adgold_filter_cd_audio, adgold);
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, adgold_input_msg, adgold_input_sysex, adgold_input_remain, adgold);

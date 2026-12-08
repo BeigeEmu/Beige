@@ -187,6 +187,21 @@ ad1816_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = c;
 }
 
+/* Beige: the line input: Line Gain/Attenuation (indirect register 18: mute
+   bits 15/7, 5-bit gain), then the master, as the CD input. */
+static void
+ad1816_filter_line_in(int channel, double *buffer, void *priv)
+{
+    ad1816_t      *ad1816 = (ad1816_t *) priv;
+    const uint16_t reg    = channel ? (ad1816->iregs[18] & 0xff) : (ad1816->iregs[18] >> 8);
+    double         line_vol;
+
+    ad1816_update_mastervol(ad1816);
+
+    line_vol = (reg & 0x80) ? 0.0 : ad1816_vols_5bits_aux_gain[reg & 0x1f];
+    *buffer  = ((*buffer * line_vol) * (channel ? ad1816->master_r : ad1816->master_l)) / 65536.0;
+}
+
 static void
 ad1816_filter_opl(void *priv, double *out_l, double *out_r)
 {
@@ -976,6 +991,8 @@ ad1816_reg_write(uint16_t addr, uint8_t val, void *priv)
                         ad1816->codec_enable = 1;
                         sound_set_cd_audio_filter(NULL, NULL); /* Seems to be necessary for the filter below to apply */
                         sound_set_cd_audio_filter(ad1816_filter_cd_audio, ad1816);
+                        sound_set_line_in_filter(NULL, NULL);
+                        sound_set_line_in_filter(ad1816_filter_line_in, ad1816);
                         ad1816->sb->opl_mixer = ad1816;
                         ad1816->sb->opl_mix   = ad1816_filter_opl;
                     }
@@ -983,6 +1000,8 @@ ad1816_reg_write(uint16_t addr, uint8_t val, void *priv)
                         ad1816->codec_enable = 0;
                         sound_set_cd_audio_filter(NULL, NULL); /* Seems to be necessary for the filter below to apply */
                         sound_set_cd_audio_filter(sbpro_filter_cd_audio, ad1816->sb); /* Use SBPro to filter when codec is disabled */
+                        sound_set_line_in_filter(NULL, NULL);
+                        sound_set_line_in_filter(sbpro_filter_line_in, ad1816->sb);
                         ad1816->sb->opl_mixer = NULL;
                         ad1816->sb->opl_mix   = NULL;
                     }
@@ -1313,6 +1332,8 @@ ad1816_init(UNUSED(const device_t *info))
 
     sound_set_cd_audio_filter(NULL, NULL); /* Seems to be necessary for the filter below to apply */
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, ad1816->sb); /* Default SBPro mode CD audio filter */
+    sound_set_line_in_filter(NULL, NULL);
+    sound_set_line_in_filter(sbpro_filter_line_in, ad1816->sb);
 
     ad1816->mpu = (mpu_t *) calloc(1, sizeof(mpu_t));
     mpu401_init(ad1816->mpu, ad1816->cur_mpu_addr, ad1816->cur_mpu_irq, M_UART, device_get_config_int("receive_input401"));

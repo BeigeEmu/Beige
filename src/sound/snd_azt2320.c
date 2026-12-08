@@ -110,16 +110,20 @@ azt2320_enable_wss(uint8_t enable, void *priv)
     azt2320_t *azt2320 = (azt2320_t *) priv;
 
     sound_set_cd_audio_filter(NULL, NULL);
+    sound_set_line_in_filter(NULL, NULL);
 
     if (enable) {
         azt2320->cur_mode = 1;
         sound_set_cd_audio_filter(ad1848_filter_cd_audio, &azt2320->ad1848);
+        if (azt2320->ad1848.line_vol_reg >= 0) /* Beige: else no line input on the mixer */
+            sound_set_line_in_filter(ad1848_filter_line_in, &azt2320->ad1848);
         azt2320->sb->opl_mixer = azt2320;
         azt2320->sb->opl_mix   = azt2320_filter_opl;
     }
     else {
         azt2320->cur_mode = 0;
         sound_set_cd_audio_filter(sbpro_filter_cd_audio, azt2320->sb);
+        sound_set_line_in_filter(sbpro_filter_line_in, azt2320->sb);
         azt2320->sb->opl_mixer = NULL;
         azt2320->sb->opl_mix   = NULL;
     }
@@ -439,6 +443,7 @@ azt2320_init(UNUSED(const device_t *info))
     /* Init WSS */
     ad1848_init(&azt2320->ad1848, AD1848_TYPE_CS4231);
     ad1848_set_cd_audio_channel(&azt2320->ad1848, AD1848_LINE_IN);
+    ad1848_set_line_in_channel(&azt2320->ad1848, AD1848_AUX1); /* Beige: CD is on LINE, FM on AUX2 */
     ad1848_setirq(&azt2320->ad1848, azt2320->cur_wss_irq);
     ad1848_setdma(&azt2320->ad1848, azt2320->cur_wss_dma);
     io_sethandler(azt2320->cur_wss_addr, 0x0004, ad1848_read, NULL, NULL, ad1848_write, NULL, NULL, &azt2320->ad1848);
@@ -482,7 +487,9 @@ azt2320_init(UNUSED(const device_t *info))
     }
 
     sound_set_cd_audio_filter(NULL, NULL);
+    sound_set_line_in_filter(NULL, NULL);
     sound_set_cd_audio_filter(sbpro_filter_cd_audio, azt2320->sb);
+    sound_set_line_in_filter(sbpro_filter_line_in, azt2320->sb);
 
 
     if (azt2320->cur_mpu401_enabled) {

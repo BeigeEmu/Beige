@@ -68,6 +68,7 @@ typedef struct ad1848_t {
     int16_t out_l;
     int16_t out_r;
     int8_t  cd_vol_reg;
+    int8_t  line_vol_reg; /* Beige: the mixer input the line jack is on, -1 if none */
     double  cd_vol_l;
     double  cd_vol_r;
     int     fm_vol_l;
@@ -145,6 +146,8 @@ extern void ad1848_update(ad1848_t *ad1848);
 extern void ad1848_speed_changed(ad1848_t *ad1848);
 extern void ad1848_set_cd_audio_channel(void *priv, int channel);
 extern void ad1848_filter_cd_audio(int channel, double *buffer, void *priv);
+extern void ad1848_set_line_in_channel(void *priv, int channel);         /* Beige */
+extern void ad1848_filter_line_in(int channel, double *buffer, void *priv); /* Beige */
 extern void ad1848_filter_channel(void* priv, int channel, double* out_l, double* out_r);
 extern void ad1848_update_cd_vol(ad1848_t *ad1848);
 

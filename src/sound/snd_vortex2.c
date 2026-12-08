@@ -98,6 +98,7 @@ typedef struct vortex2_t {
     int   log_routes;
 #endif
     int   cd_filter;
+    int   line_filter; /* Beige: the line-in filter is installed */
     /* CD audio on its way into the codec's ADC: 44.1 kHz frames written by
        Beige's CD-audio thread, read by the emulation thread. */
 #define CD_RING 16384
@@ -673,6 +674,23 @@ vortex2_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer *= channel ? ((double) cr * mr / (32768.0 * 32768.0)) : ((double) cl * ml / (32768.0 * 32768.0));
 }
 
+/* Beige: the line input's analog path: the codec's Line In (10h) and master
+   (02h), as the CD input. */
+static void
+vortex2_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const vortex2_t *dev = (const vortex2_t *) priv;
+    int              ll = 0, lr = 0, ml = 0, mr = 0;
+
+    if (!dev->codec) {
+        *buffer = 0.0;
+        return;
+    }
+    ac97_codec_getattn(dev->codec, 0x10, &ll, &lr);
+    ac97_codec_getattn(dev->codec, 0x02, &ml, &mr);
+    *buffer *= channel ? ((double) lr * mr / (32768.0 * 32768.0)) : ((double) ll * ml / (32768.0 * 32768.0));
+}
+
 /* The host's input, as sound.c hands it over. Kept within a quarter
    second of the ADC. */
 static void
@@ -781,6 +799,11 @@ host_codec_write(void *priv, uint8_t reg, uint16_t val)
         if (reg == 0x12 && !dev->cd_filter) {
             sound_set_cd_audio_filter(vortex2_filter_cd_audio, dev);
             dev->cd_filter = 1;
+        }
+        /* Beige: the line input likewise, once the driver sets its volume. */
+        if (reg == 0x10 && !dev->line_filter) {
+            sound_set_line_in_filter(vortex2_filter_line_in, dev);
+            dev->line_filter = 1;
         }
     }
 }

@@ -122,6 +122,8 @@ typedef struct smwave_t {
     double  gain_pcm_r;
     double  gain_cd_l;
     double  gain_cd_r;
+    double  gain_line_l; /* Beige */
+    double  gain_line_r;
     double  gain_master_l;
     double  gain_master_r;
 
@@ -164,6 +166,8 @@ smwave_mixer_recalc(smwave_t *smw)
     smw->gain_opl_r    = sc18076_chan_gain(smw->sc_regs[0x06], 0x40);
     smw->gain_cd_l     = sc18076_chan_gain(smw->sc_regs[0x07], 0x20);
     smw->gain_cd_r     = sc18076_chan_gain(smw->sc_regs[0x08], 0x40);
+    smw->gain_line_l   = sc18076_chan_gain(smw->sc_regs[0x03], 0x20);
+    smw->gain_line_r   = sc18076_chan_gain(smw->sc_regs[0x04], 0x40);
     smw->gain_pcm_l    = sc18076_chan_gain(smw->sc_regs[0x09], 0x20);
     smw->gain_pcm_r    = sc18076_chan_gain(smw->sc_regs[0x0a], 0x40);
     smw->gain_master_l = sc18076_master_gain(smw->sc_regs[0x0b]);
@@ -282,6 +286,18 @@ smwave_filter_cd_audio(int channel, double *buffer, void *priv)
     const double    master = channel ? smw->gain_master_r : smw->gain_master_l;
 
     *buffer = *buffer * cd * master;
+}
+
+/* Beige: the line input: the SC18076's Line In (03h/04h: 2 dB steps, routing
+   bits 5/6), then the master, as the CD input. */
+static void
+smwave_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const smwave_t *smw    = (const smwave_t *) priv;
+    const double    line   = channel ? smw->gain_line_r : smw->gain_line_l;
+    const double    master = channel ? smw->gain_master_r : smw->gain_master_l;
+
+    *buffer = *buffer * line * master;
 }
 
 /* ------------------------------------------------------------------ */
@@ -733,6 +749,7 @@ smwave_init(UNUSED(const device_t *info))
         sb->opl.set_clock(sb->opl.priv, sound_source_get_pos_ptr(sb->src_wt));
 
     sound_set_cd_audio_filter(smwave_filter_cd_audio, smw);
+    sound_set_line_in_filter(smwave_filter_line_in, smw);
 
     /* Intel 8031 MIDI microprocessor */
     const mcs51m_callbacks_t mcu_cb = {

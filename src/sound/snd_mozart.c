@@ -331,6 +331,19 @@ mozart_filter_cd_audio(int channel, double *buffer, void *priv)
         ad1848_filter_cd_audio(channel, buffer, &dev->ad1848);
 }
 
+/* Beige: the line input: the CS4231's LINE (I18/I19); an AD1848 has the line
+   jack on its ADC only. */
+static void
+mozart_filter_line_in(int channel, double *buffer, void *priv)
+{
+    mozart_t *dev = (mozart_t *) priv;
+
+    if (dev->regs[MC1] & MC1_POWER_DOWN)
+        *buffer = 0.0;
+    else
+        ad1848_filter_line_in(channel, buffer, &dev->ad1848);
+}
+
 static uint8_t
 mozart_wss_read(UNUSED(uint16_t addr), void *priv)
 {
@@ -557,6 +570,9 @@ mozart_init(UNUSED(const device_t *info))
 
     sound_set_cd_audio_filter(NULL, NULL); /* A filter is only set if none is in place. */
     sound_set_cd_audio_filter(mozart_filter_cd_audio, dev);
+    sound_set_line_in_filter(NULL, NULL);
+    if (dev->ad1848.line_vol_reg >= 0)
+        sound_set_line_in_filter(mozart_filter_line_in, dev);
 
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, sb_dsp_input_msg, sb_dsp_input_sysex, sb_dsp_input_remain, &sb->dsp);
