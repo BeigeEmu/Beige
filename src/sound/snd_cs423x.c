@@ -146,6 +146,7 @@ typedef struct cs423x_t {
     uint8_t  ad1848_type;
     uint8_t  regs[8];
     uint8_t  indirect_regs[16];
+    uint8_t  ctrl_master; /* Beige: CS4235+ CTRLbase+3 holds 1Bh or 1Dh, the master volume (I27/I29) */
     uint8_t  eeprom_data[2048];
     uint8_t  ram_data[65536];
     uint8_t  ram_dl : 2;
@@ -210,7 +211,9 @@ cs423x_read(uint16_t addr, void *priv)
             break;
 
         case 4: /* Control Indirect Data Register (CS4236B+) / Control Data Register (CS4236) */
-            if (dev->type >= CRYSTAL_CS4236B)
+            if (dev->ctrl_master) /* Beige: CS4235+ master output volume, I27 or I29 */
+                ret = dev->ad1848.regs[(dev->regs[3] == 0x0b) ? 27 : 29];
+            else if (dev->type >= CRYSTAL_CS4236B)
                 ret = dev->indirect_regs[dev->regs[3]];
             break;
 
@@ -286,6 +289,12 @@ cs423x_write(uint16_t addr, uint8_t val, void *priv)
         case 3: /* Control Indirect Access Register (CS4236B+) */
             if (dev->type < CRYSTAL_CS4236) /* must be writable on CS4236 for the aforementioned VS440FX BIOS check */
                 return;
+            /* Beige: the data sheets give CA3-CA0 only (C0-C9), but Crystal's own
+               Windows 9x driver (CWDAUDIX.VXD, 1998-04 and 1998-12) reads and writes the
+               CS4235's master output volume through 1Bh and 1Dh here: its "Master Out"
+               slider sets them, and it reads them back to follow the hardware volume
+               buttons. They hold the same values as I27/I29 (Table 9). */
+            dev->ctrl_master = (dev->type >= CRYSTAL_CS4235) && ((val == 0x1b) || (val == 0x1d));
             val &= 0x0f;
             break;
 
@@ -295,6 +304,10 @@ cs423x_write(uint16_t addr, uint8_t val, void *priv)
             } else if (dev->type == CRYSTAL_CS4236) {
                 val &= 0x40;
                 break;
+            } else if (dev->ctrl_master) {
+                /* Beige: CS4235+ master output volume (see CTRLbase+3 above) */
+                dev->ad1848.regs[(dev->regs[3] == 0x0b) ? 27 : 29] = val;
+                return;
             }
             switch (dev->regs[3] & 0x0f) {
                 case 0: /* WSS Master Control */
@@ -686,6 +699,27 @@ cs423x_record_aa_step(ad1848_t *ad1848, int ch, double x)
     return y;
 }
 
+/* Beige: the microphone gain stage, CS4236B and later (mode 3), shared by the
+   input mixer (ADC) and the output mixer: gain bits 4:0, 1.5 dB steps from
+   +22.5 dB (01111 = 0 dB), and the 20 dB boost in bit 5. CS4236B: per channel
+   in X2/X3 (Table 13). CS4235: one gain and boost, in X2; 11111 mutes, except
+   with the boost set, where it stays at 11110 (Table 9, X2). The CS4235 data
+   sheet's full-scale MIC input (2.8 Vpp, 0.28 Vpp with MBST) puts the boost on
+   the ADC path as well. */
+static double
+cs423x_mic_gain(const cs423x_t *dev, int ch)
+{
+    const uint8_t gain = (dev->type >= CRYSTAL_CS4235) ? dev->ad1848.xregs[2] : dev->ad1848.xregs[2 + ch];
+    int           g    = gain & 0x1f;
+
+    if ((dev->type >= CRYSTAL_CS4235) && (g == 0x1f)) {
+        if (!(gain & 0x20))
+            return 0.0;
+        g = 0x1e;
+    }
+    return pow(10.0, (22.5 - (1.5 * g) + ((gain & 0x20) ? 20.0 : 0.0)) / 20.0);
+}
+
 static void
 cs423x_put_buffer(int16_t *buffer, int len, void *priv)
 {
@@ -708,8 +742,8 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     int c;
     int gain_l;
     int gain_r;
-    int sel_l_mic, sel_l_linel;
-    int sel_r_mic, sel_r_liner;
+    double sel_l_mic, sel_l_linel;
+    double sel_r_mic, sel_r_liner;
     int interp;
     int filt;
 
@@ -747,11 +781,19 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     gain_r = cs423x->ad1848.regs[1] & 0x0f;
 
     if (cs423x->type >= CRYSTAL_CS4236B) {
-        sel_l_mic   = (((cs423x->ad1848.xregs[2] & 0x80) == 0x80) ? 0 : 1);
-        sel_l_linel = (((cs423x->ad1848.regs[2] & 0x40) == 0x40) ? 0 : 1);
+        /* Beige: the mic through its gain stage (X2/X3, cs423x_mic_gain) and its
+           own input-mixer mute (LMIM X2 bit 7, RMIM X3 bit 7); then the input
+           mixer summer attenuator, LIS1:0 in X4 and RIS1:0 in X5 bits 6:5
+           (0, -6, -12, -18 dB; CS4235 X4/X5, CS4236B Table 8). */
+        static const double summer[4] = { 1.0, 0.501187234, 0.251188643, 0.125892541 };
+        const double        sum_l     = summer[(cs423x->ad1848.xregs[4] >> 5) & 3];
+        const double        sum_r     = summer[(cs423x->ad1848.xregs[5] >> 5) & 3];
 
-        sel_r_mic   = (((cs423x->ad1848.xregs[2] & 0x80) == 0x80) ? 0 : 1);
-        sel_r_liner = (((cs423x->ad1848.regs[3] & 0x40) == 0x40) ? 0 : 1);
+        sel_l_mic   = ((cs423x->ad1848.xregs[2] & 0x80) ? 0.0 : cs423x_mic_gain(cs423x, 0)) * sum_l;
+        sel_l_linel = ((cs423x->ad1848.regs[2] & 0x40) ? 0.0 : 1.0) * sum_l;
+
+        sel_r_mic   = ((cs423x->ad1848.xregs[3] & 0x80) ? 0.0 : cs423x_mic_gain(cs423x, 1)) * sum_r;
+        sel_r_liner = ((cs423x->ad1848.regs[3] & 0x40) ? 0.0 : 1.0) * sum_r;
     } else {
         sel_l_mic   = (((cs423x->ad1848.regs[0] & 0xc0) == 0x80) ? 1 : 0);
         sel_l_linel = (((cs423x->ad1848.regs[0] & 0xc0) == 0x40) ? 1 : 0);
@@ -767,8 +809,8 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
         /* mic is the mono sum of line-in. truncating division for dc symmetry */
         const int32_t mic = (cap_l + cap_r) / 2;
 
-        int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel);
-        int32_t mix_r = (mic * sel_r_mic) + (cap_r * sel_r_liner);
+        int32_t mix_l = (int32_t) lrint((mic * sel_l_mic) + (cap_l * sel_l_linel));
+        int32_t mix_r = (int32_t) lrint((mic * sel_r_mic) + (cap_r * sel_r_liner));
         int32_t in_l;
         int32_t in_r;
 
@@ -840,13 +882,10 @@ cs423x_mic_monitor(cs423x_t *dev, int32_t *buffer, uint16_t len)
         return;
 
     for (int ch = 0; ch < 2; ch++) {
-        const uint8_t reg  = dev->ad1848.xregs[2 + ch];
-        const uint8_t gain = (dev->type >= CRYSTAL_CS4235) ? dev->ad1848.xregs[2] : reg;
-
-        if ((reg & 0x40) || ((dev->type >= CRYSTAL_CS4235) && ((gain & 0x1f) == 0x1f)))
+        if (dev->ad1848.xregs[2 + ch] & 0x40)
             g[ch] = 0.0;
         else
-            g[ch] = pow(10.0, (22.5 - (1.5 * (gain & 0x1f)) + ((gain & 0x20) ? 20.0 : 0.0)) / 20.0) * ad1848_output_gain(&dev->ad1848, ch) / 2.0;
+            g[ch] = cs423x_mic_gain(dev, ch) * ad1848_output_gain(&dev->ad1848, ch) / 2.0;
     }
 
     /* Keep the reader a little behind the writer. */
@@ -1174,6 +1213,7 @@ cs423x_reset(void *priv)
     memset(dev->regs, 0, sizeof(dev->regs));
     dev->regs[1] = 0x80;
     memset(dev->indirect_regs, 0, sizeof(dev->indirect_regs));
+    dev->ctrl_master = 0;
     dev->indirect_regs[1] = dev->type;
     if (dev->type == CRYSTAL_CS4238B)
         dev->indirect_regs[2] = 0x20;
