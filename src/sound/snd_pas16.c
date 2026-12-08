@@ -3502,12 +3502,12 @@ pasplus_get_music_buffer(int32_t *buffer, uint16_t len, void *priv)
     pas16->opl.reset_buffer(pas16->opl.priv);
 }
 
-void
-pasplus_filter_cd_audio(int channel, double *buffer, void *priv)
+/* Beige: the PAS Plus/CDPC's CD and line inputs share the output stage (the
+   LMC835 input volume, master, LMC1982 bass/treble). */
+static void
+pasplus_filter_analog_in(int channel, double *buffer, const pas16_t *pas16, const double cd)
 {
-    const pas16_t *    pas16  = (const pas16_t *) priv;
     const nsc_mixer_t *mixer  = &pas16->nsc_mixer;
-    const double       cd     = channel ? mixer->cd_r : mixer->cd_l;
     const double       master = channel ? mixer->master_r : mixer->master_l;
     const int32_t      bass   = mixer->bass;
     const int32_t      treble = mixer->treble;
@@ -3535,6 +3535,23 @@ pasplus_filter_cd_audio(int channel, double *buffer, void *priv)
     }
 
     *buffer = c;
+}
+
+void
+pasplus_filter_cd_audio(int channel, double *buffer, void *priv)
+{
+    const pas16_t *pas16 = (const pas16_t *) priv;
+
+    pasplus_filter_analog_in(channel, buffer, pas16, channel ? pas16->nsc_mixer.cd_r : pas16->nsc_mixer.cd_l);
+}
+
+/* Beige: the line input: the LMC835's Line volume, as the CD input. */
+static void
+pasplus_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const pas16_t *pas16 = (const pas16_t *) priv;
+
+    pasplus_filter_analog_in(channel, buffer, pas16, channel ? pas16->nsc_mixer.line_r : pas16->nsc_mixer.line_l);
 }
 
 void
@@ -3780,12 +3797,12 @@ pas16_get_music_buffer(int32_t *buffer, uint16_t len, void *priv)
     pas16->opl.reset_buffer(pas16->opl.priv);
 }
 
-void
-pas16_filter_cd_audio(int channel, double *buffer, void *priv)
+/* Beige: the PAS 16's CD and line inputs share the output stage (the MV508
+   input volume, master, bass/treble). */
+static void
+pas16_filter_analog_in(int channel, double *buffer, const pas16_t *pas16, const double cd)
 {
-    const pas16_t *      pas16  = (const pas16_t *) priv;
     const mv508_mixer_t *mixer  = &pas16->mv508_mixer;
-    const double         cd     = channel ? mixer->cd_r : mixer->cd_l;
     const double         master = channel ? mixer->master_r : mixer->master_l;
     const int32_t        bass   = mixer->bass;
     const int32_t        treble = mixer->treble;
@@ -3813,6 +3830,23 @@ pas16_filter_cd_audio(int channel, double *buffer, void *priv)
     }
 
     *buffer = c;
+}
+
+void
+pas16_filter_cd_audio(int channel, double *buffer, void *priv)
+{
+    const pas16_t *pas16 = (const pas16_t *) priv;
+
+    pas16_filter_analog_in(channel, buffer, pas16, channel ? pas16->mv508_mixer.cd_r : pas16->mv508_mixer.cd_l);
+}
+
+/* Beige: the line input: the MV508's Line volume, as the CD input. */
+static void
+pas16_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const pas16_t *pas16 = (const pas16_t *) priv;
+
+    pas16_filter_analog_in(channel, buffer, pas16, channel ? pas16->mv508_mixer.line_r : pas16->mv508_mixer.line_l);
 }
 
 void
@@ -3947,6 +3981,7 @@ pas_init(UNUSED(const device_t *info))
     sound_in_start_input();
     pas16_add_music_source(pas16, pas_get_music_buffer);
     sound_set_cd_audio_filter(pasplus_filter_cd_audio, pas16);
+    sound_set_line_in_filter(pasplus_filter_line_in, pas16);
     if (device_get_config_int("control_pc_speaker"))
         sound_set_pc_speaker_filter(pasplus_filter_pc_speaker, pas16);
 
@@ -4064,6 +4099,7 @@ pas16_init(const device_t *info)
         sound_in_start_input();
         pas16_add_music_source(pas16, pas16_get_music_buffer);
         sound_set_cd_audio_filter(pas16_filter_cd_audio, pas16);
+        sound_set_line_in_filter(pas16_filter_line_in, pas16);
         if (device_get_config_int("control_pc_speaker"))
             sound_set_pc_speaker_filter(pas16_filter_pc_speaker, pas16);
     } else {
@@ -4077,6 +4113,7 @@ pas16_init(const device_t *info)
         sound_in_start_input();
         pas16_add_music_source(pas16, pasplus_get_music_buffer);
         sound_set_cd_audio_filter(pasplus_filter_cd_audio, pas16);
+        sound_set_line_in_filter(pasplus_filter_line_in, pas16);
         if (device_get_config_int("control_pc_speaker"))
             sound_set_pc_speaker_filter(pasplus_filter_pc_speaker, pas16);
     }

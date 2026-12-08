@@ -186,6 +186,18 @@ sensation_filter_cd_audio(int channel, double *buffer, void *priv)
     *buffer = c;
 }
 
+/* Beige: the line input: the VIS mixer's set 1 channels 2/3 (mic/line/phone,
+   one volume each side, unmute bits 2/3), as the CD input. */
+static void
+sensation_filter_line_in(int channel, double *buffer, void *priv)
+{
+    const sensation_t *dev = (const sensation_t *) priv;
+    const int          ch  = channel ? 3 : 2;
+    const double       vol = (dev->visdac_imute[1] & (1 << ch)) ? 0 : visdac_vols_6bits[dev->visdac_iregs1[4 + ch] & 0x3f];
+
+    *buffer = ((*buffer * vol / 4.0)) / 65536.0;
+}
+
 void
 sensation_visdac_update(sensation_t *dev)
 {
@@ -1472,6 +1484,8 @@ sensation_init(const device_t *info)
     /* Set up audio filters */
     sound_set_cd_audio_filter(NULL, NULL);
     sound_set_cd_audio_filter(sensation_filter_cd_audio, dev);
+    sound_set_line_in_filter(NULL, NULL);
+    sound_set_line_in_filter(sensation_filter_line_in, dev);
 
     return dev;
 }
