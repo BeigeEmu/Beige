@@ -1192,9 +1192,11 @@ static const bt_board_t bt_boards[] = {
        (AVTTUNER.INI), no MSP; a HEF4052 on GPIO 1:0 with its inhibit on
        GPIO 3 (TSCTVFM.INI: GPOE 3Fh, FM data 0, FM mute 8; bttv's
        PV_BT878P_9B: 1 TV, 0 radio, 3 audio-in, 9 mute); the remote's
-       decoder on GPIO 15:8. bttv knows the board by 1554:4011 */
+       decoder on GPIO 15:8, idle at 3Fh (GRAPPLER.DLL polls it: 3Fh or bit
+       15 set is no key; read as 0 it sees key 0 every 50 ms and the TV
+       application cycles its sources). bttv knows the board by 1554:4011 */
     [5] = { BT_878A, EE_SUBSYS, 0x1554, 0x4011, TUNER_PHILIPS_FM1216, 0x61, -1, TV_PLAN_PAL_BG,
-            0x000000, 2, 3, 1, 0, 0, 0, 0, 0 },
+            0x3f00, 2, 3, 1, 0, 0, 0, 0, 0 },
 };
 
 #define BT_BOARD_WINTV_PCI 1

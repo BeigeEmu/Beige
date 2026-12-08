@@ -2151,6 +2151,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     sound's clock (`vinput_media_picture_off()`), so the tuner's sound stays with a composite picture. PCTV
     Vision never changes MUXSEL (its Video input setting is saved, IFORM stays 53h). `BEIGE_TV_LOG=1..4`,
     `BEIGE_I2C_TRACE=<bus>`.
+    Prolink PixelView PlayTV Pro (2026-12-08, branch `tv-playtv`; `F:\Claude\Beige\Reports\TV capture - PixelView
+    PlayTV 2026-12-08.md`): PV-BT878P+ rev. 9B-9D, 878A, subsystem 1554:4011 (bttv's PV_BT878P_9B), FM1216 at
+    C2h, no MSP; a HEF4052 on GPIO 1:0 (0 the tuner's FM, 1 TV sound mono, 2 the stereo decoder, 3 audio-in),
+    GPIO 3 its inhibit (mute), undriven = inhibited -- Prolink's TSCTVFM.INI (GPOE 3Fh, FM data 0, mute 8). The
+    remote's decoder on GPIO 15:8 idles at 3Fh: GRAPPLER.DLL takes 0 as key 0 every 50 ms (the TV application
+    cycles its sources). Verified with Prolink's PlayTV Pro 9.01a (driver 4.1.8.8, `Driver ISOs\PixelView PlayTV
+    Pro Bt878 Win9x drivers (InstallShield) + VidCap.iso`, 878VXD) in Windows 98 SE: tuner, channel switching,
+    composite, sound and FM radio; its seeks and autoscan find no station (they want the AFC pattern the other
+    way round -- open).
   - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500
