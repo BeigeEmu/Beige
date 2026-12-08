@@ -2415,10 +2415,11 @@ s3_serialport_ddc_read(s3_t *s3, uint8_t reg)
    Capture\Boards): a decoder on the serial port (the option's, else an ITT
    VPX 3220A: the module's ITT decoder at 20.25 MHz, and miro's RFMK2V.DLL
    (its "TIMOMDI") reaches it through MDI_VPXI2CSetReg/MDI_VPXFPSetReg), a
-   Temic 4002 FH5 tuner at C2h (Philips FI1236 on the NTSC plans), an ITT
-   MSP 3400C at 80h (vid_msp34xx.c), and the channel list of vid_tvchan.c
-   (options tv_channels/tv_plan). Its ITT TPU 3040 teletext processor is not
-   modelled. */
+   Temic 4002 FH5 tuner at C4h (Philips FI1236 on the NTSC plans), an ITT
+   MSP 3400C at 80h (vid_msp34xx.c), the configuration EEPROM at A0h, and
+   the channel list of vid_tvchan.c (options tv_channels/tv_plan). The
+   addresses are the ones miro's RFMK2V.DLL looks for. Its ITT TPU 3040
+   teletext processor (22h for the MDI) is not modelled. */
 typedef struct s3_lpb_t {
     struct {
         uint32_t mode;        /* FF00 */
@@ -2450,6 +2451,8 @@ typedef struct s3_lpb_t {
     /* the miroMEDIA TV's TV parts (NULL on other boards) */
     tvtuner_t     *tuner;
     msp34xx_t     *msp;
+    void          *timo_eeprom; /* the TIMO module's configuration EEPROM at A0h */
+    uint8_t        timo_cfg[256];
     tv_chanlist_t *chans;
     vinput_src_t  *snow;
     tv_chan_t     *tuned;
@@ -2877,7 +2880,14 @@ s3_lpb_init(s3_t *s3)
         /* the TIMO module (YPCB-TIMOX-2.0, photos in Info\Specs\Video\Video
            Capture\Boards): a Temic 4002 FH5 tuner, ITT MSP 3400C sound,
            ITT TPU 3040 teletext (not modelled) and the decoder */
-        lpb->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
+        /* miro's MDI (RFMK2V.DLL, MDI_AutodetectTimoDevices) needs an
+           answer at A0h, the module's EEPROM, or it reports no TIMO at all
+           (-3), and MDI_ReadCheckTimoConfig wants it to start "miro"; the
+           rest of its layout is unknown (left 00h). The tuner is looked
+           for at C4h, C0h and C6h only, never C2h: C4h, the first. */
+        memcpy(lpb->timo_cfg, "miro", 4);
+        lpb->timo_eeprom = i2c_eeprom_init(bus, 0x50, lpb->timo_cfg, sizeof(lpb->timo_cfg), 0);
+        lpb->tuner = tvtuner_init(bus, 0x62, pal ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
         lpb->msp   = msp34xx_init(bus, 0x40, MSP_3400C);
         if (dec == SAA711X_NONE)
             dec = SAA711X_VPX3220A;
@@ -2907,6 +2917,8 @@ s3_lpb_close(s3_t *s3)
     saa711x_close(lpb->decoder);
     tvtuner_close(lpb->tuner);
     msp34xx_close(lpb->msp);
+    if (lpb->timo_eeprom)
+        i2c_eeprom_close(lpb->timo_eeprom);
     tv_chanlist_close(lpb->chans);
     vinput_src_close(lpb->snow);
     free(lpb);
