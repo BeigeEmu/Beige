@@ -69,6 +69,7 @@ add_library(vid OBJECT
     vid_capture.c
     vid_bt848.c
     vid_wintv_celebrity.c
+    vid_saa7134.c
     vid_tvtuner.c
     vid_msp34xx.c
     vid_tvchan.c
