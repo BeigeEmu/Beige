@@ -2409,11 +2409,16 @@ s3_serialport_ddc_read(s3_t *s3, uint8_t reg)
    (MMFF08 bit 3) never fires (Beige's I2C has no second master).
 
    The miroMEDIA TV board (BIOS miromediatv_pci) is made a TV card on it: a
-   decoder on the serial port (the option's, else the book's SAA7110A), a
+   decoder on the serial port (the option's, else an ITT VPX 3220A), a
    Philips FI1216 MK2 (PAL plans) or FI1236 (NTSC) tuner at C2h, a TDA8425
    audio processor stub, and the channel list of vid_tvchan.c (options
    tv_channels/tv_plan). The board's real parts are not known: miro's driver
-   for it (TIMOMDI.DLL) is not on disk; see the TV inputs report. */
+   for it (TIMOMDI.DLL) is not on disk; see the TV inputs report. The VPX:
+   miro's RFMK2V.DLL for the board reaches its decoder only through TIMO
+   calls for a VPX (MDI_VPXI2CSetReg, MDI_VPXFPSetReg -- FP RAM is the VPX
+   32xx's) or a Philips DMSD (SAA7191 class, DMSD_SetReg), none for an
+   SAA7110; and Diamond's DTV 1100 of the same year puts a VPX 3220A on the
+   same LPB. */
 typedef struct s3_lpb_t {
     struct {
         uint32_t mode;        /* FF00 */
@@ -2850,7 +2855,7 @@ s3_lpb_init(s3_t *s3)
         lpb->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
         lpb->audio = tda8425_init(bus);
         if (dec == SAA711X_NONE)
-            dec = SAA711X_7110A;
+            dec = SAA711X_VPX3220A;
     } else
         lpb->vin = vinput_init();
     lpb->decoder = saa711x_init(bus, dec);

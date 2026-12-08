@@ -930,7 +930,7 @@ gd54xx_vport_timer(void *priv)
     gd54xx->vref_end  = tsc + (uint64_t) (TIMER_USEC * 190.0); /* about three lines */
     gd54xx->vport_odd = (vinput_field(gd54xx->vin) == 0) ^ !!(svga->crtc[0x58] & 0x40);
 
-    if ((svga->crtc[0x3f] & 0x02) && (svga->crtc[0x27] == CIRRUS_ID_CLGD5446)) {
+    if (svga->crtc[0x3f] & 0x02) {
         gd54xx->vport_irq = 1;
         gd54xx_update_irqs(gd54xx);
     }
@@ -1965,8 +1965,9 @@ gd54xx_in(uint16_t addr, void *priv)
                             ret = gd543x_mmio_read(0xb8007, gd54xx);
                             break;
 
-                        case 0x17: /* Beige: GR17[4], the V-Port interrupt (5446; the 5480's GR17 is a line readback) */
-                            if (gd54xx->vin && (svga->crtc[0x27] == CIRRUS_ID_CLGD5446))
+                        case 0x17: /* Beige: GR17[4], the V-Port interrupt (5446 TRM 8.26; the 5480's
+                                      GR17 has the same name, so the same bit is taken; its CR62 is not known) */
+                            if (gd54xx->vin)
                                 ret = (svga->gdcreg[0x17] & ~0x10) | (gd54xx->vport_irq ? 0x10 : 0x00);
                             break;
 

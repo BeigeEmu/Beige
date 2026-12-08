@@ -3427,7 +3427,10 @@ laguna_low_read8(laguna_t *dev, int reg)
             return dev->mmio[reg];
         case 0x110:
             /* V-Port Mode: bit 5 reads PRESENT#, low with a decoder (the
-               video input) on the V-Port */
+               video input) on the V-Port; the 5465 has no PRESENT# pin (its
+               data book's pin list) */
+            if (dev->chip == LAGUNA_5465)
+                return dev->mmio[0x110];
             return (dev->mmio[0x110] & ~0x20) | ((dev->vin || dev->decoder) ? 0x00 : 0x20);
         case 0x111:
             return (dev->mmio[0x111] & ~0x0c) | dev->vp_status;
@@ -6802,16 +6805,20 @@ laguna_init(const device_t *info)
         dev->extpallook[i] = 0xff000000;
 
     /* The V-Port takes Beige's video input (none by default): the 5464's
-       (HRM ch. 6), and the 5462's and 5465's, whose V-Port the 546X bulletin
-       and the 5465 book (VPORT_DATA_SRC, V-PORT_PRESENT_N straps) give with
-       the 5464's registers assumed. The decoder a capture driver programs
-       sits on the I2C/DDC pins. */
-    dev->vin = vinput_init();
+       (HRM ch. 6), and the 5465's, which its data book (v2.0, 3.3.4) gives as
+       8 bits on the VMI pins with no register chapter: the 5464's registers
+       are assumed. Not the 5462's: its V-Port Control register is 10Ch (HRM
+       6.9), the 5464's 110h-118h are "CL-GD5464 Only", and it is not
+       modelled. The decoder a capture driver programs sits on the I2C/DDC
+       pins. */
+    if (dev->chip != LAGUNA_5462)
+        dev->vin = vinput_init();
     if (dev->vin) {
         timer_add(&dev->vin_timer, laguna_vport_field, dev, 0);
         timer_on_auto(&dev->vin_timer, vinput_field_period(dev->vin));
     }
-    dev->decoder = saa711x_init_config(i2c_gpio_get_bus(dev->i2c));
+    if (dev->chip != LAGUNA_5462)
+        dev->decoder = saa711x_init_config(i2c_gpio_get_bus(dev->i2c));
     saa711x_set_source(dev->decoder, dev->vin);
 
     laguna_debug_dev = dev;
@@ -6912,8 +6919,8 @@ static const device_config_t gd5462_config[] = {
         }
     },
     LAGUNA_MEMORY_CONFIG(4),
-    VINPUT_CONFIG, /* Beige: the V-Port's video input */
-    SAA711X_DECODER_CONFIG(SAA711X_NONE),
+    /* Beige: no video input: the 5462's V-Port is its own register (HRM 6.9,
+       10Ch), not the 5464's (110h-118h, "CL-GD5464 Only"), and is not modelled */
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
