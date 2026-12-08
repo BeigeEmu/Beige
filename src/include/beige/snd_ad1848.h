@@ -124,6 +124,7 @@ typedef struct ad1848_t {
     double  record_aa_z1_mic[2];
     double  record_aa_z2_mic[2];
     int16_t record_buffer[0x10000];
+    double  loopback_rd; /* Beige: loopback (I13) read position in record_buffer, in frames */
     int16_t buffer[SOUNDBUFLEN * 2];
     int     pos;
 
@@ -143,6 +144,8 @@ extern uint8_t ad1848_read(uint16_t addr, void *priv);
 extern void    ad1848_write(uint16_t addr, uint8_t val, void *priv);
 
 extern void ad1848_update(ad1848_t *ad1848);
+extern double ad1848_output_gain(const ad1848_t *ad1848, int channel);   /* Beige */
+extern double ad1848_digital_master(const ad1848_t *ad1848, int channel); /* Beige */
 extern void ad1848_speed_changed(ad1848_t *ad1848);
 extern void ad1848_set_cd_audio_channel(void *priv, int channel);
 extern void ad1848_filter_cd_audio(int channel, double *buffer, void *priv);

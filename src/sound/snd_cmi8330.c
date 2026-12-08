@@ -523,7 +523,7 @@ cmi8330_init(UNUSED(const device_t *info))
             gain += 6.0;
         if (c & 0x08)
             gain += 12.0;
-        cmi8330_input_gain_vols_4bits[c] = (int) pow(10, gain / 10);
+        cmi8330_input_gain_vols_4bits[c] = pow(10.0, gain / 20.0); /* Beige: amplitude, not truncated to an int */
     }
 
     return dev;

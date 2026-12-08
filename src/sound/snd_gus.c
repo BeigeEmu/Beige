@@ -3207,19 +3207,21 @@ gus_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             else
                 temp_r *= (iw_vols_5bits_master_gain[gus->ad1848.regs[27] & 0x1f]) / 16384.0; /* R master vol */
             if (gus->cur_tea6330_addr) {
+                /* Beige: a boost adds the band times (gain - 1); a cut keeps the other
+                   band whole and the cut band times the gain (as the PAS 16's LMC1982). */
                 if (gus->bval >= 8) {
-                    temp_l += (low_iir(0, 0, temp_l)) * (gus->tea6330t_bass[gus->bval]);
-                    temp_r += (low_iir(0, 1, temp_r)) * (gus->tea6330t_bass[gus->bval]);
+                    temp_l += (low_iir(0, 0, temp_l)) * (gus->tea6330t_bass[gus->bval] - 1.0);
+                    temp_r += (low_iir(0, 1, temp_r)) * (gus->tea6330t_bass[gus->bval] - 1.0);
                 } else if (gus->bval <= 6) {
-                    temp_l = (temp_l *gus->tea6330t_bass[gus->bval] + low_cut_iir(0, 0, temp_l)) * (1.0 + gus->tea6330t_bass[gus->bval]);
-                    temp_r = (temp_r *gus->tea6330t_bass[gus->bval] + low_cut_iir(0, 1, temp_r)) * (1.0 + gus->tea6330t_bass[gus->bval]);
+                    temp_l = temp_l * gus->tea6330t_bass[gus->bval] + low_cut_iir(0, 0, temp_l) * (1.0 - gus->tea6330t_bass[gus->bval]);
+                    temp_r = temp_r * gus->tea6330t_bass[gus->bval] + low_cut_iir(0, 1, temp_r) * (1.0 - gus->tea6330t_bass[gus->bval]);
                 }
                 if (gus->tval >= 8) {
-                    temp_l += (high_iir(0, 0, temp_l)) * (gus->tea6330t_treble[gus->tval]);
-                    temp_r += (high_iir(0, 1, temp_r)) * (gus->tea6330t_treble[gus->tval]);
+                    temp_l += (high_iir(0, 0, temp_l)) * (gus->tea6330t_treble[gus->tval] - 1.0);
+                    temp_r += (high_iir(0, 1, temp_r)) * (gus->tea6330t_treble[gus->tval] - 1.0);
                 } else if (gus->tval <= 6) {
-                    temp_l = (temp_l *gus->tea6330t_treble[gus->tval] + high_cut_iir(0, 0, temp_l)) * (1.0 + gus->tea6330t_treble[gus->tval]);
-                    temp_r = (temp_r *gus->tea6330t_treble[gus->tval] + high_cut_iir(0, 1, temp_r)) * (1.0 + gus->tea6330t_treble[gus->tval]);
+                    temp_l = temp_l * gus->tea6330t_treble[gus->tval] + high_cut_iir(0, 0, temp_l) * (1.0 - gus->tea6330t_treble[gus->tval]);
+                    temp_r = temp_r * gus->tea6330t_treble[gus->tval] + high_cut_iir(0, 1, temp_r) * (1.0 - gus->tea6330t_treble[gus->tval]);
                 }
                 temp_l *= 2;
                 temp_r *= 2;
@@ -3924,9 +3926,9 @@ gus_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        iw_input_gain_vols_4bits[c] = (int) (attenuation);
+        iw_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     return gus;
@@ -4159,7 +4161,7 @@ gus_pnp_init(const device_t *info)
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         iw_vols_5bits_master_gain[c] = (attenuation * 65536);
     }
@@ -4175,9 +4177,9 @@ gus_pnp_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        iw_input_gain_vols_4bits[c] = (int) (attenuation);
+        iw_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     gus->voices = 14;
@@ -4286,9 +4288,10 @@ gus_pnp_init(const device_t *info)
 
     for (c = 0; c < 16; c++) {
         double attenuation = 0;
-        attenuation = pow(10, bass[c] / 10);
+        /* Beige: gains in amplitude (dB / 20); "bass[c] / 10" was also an integer division. */
+        attenuation = pow(10.0, bass[c] / 20.0);
         gus->tea6330t_bass[c] = (attenuation);
-        attenuation = pow(10, treble[c] / 10);
+        attenuation = pow(10.0, treble[c] / 20.0);
         gus->tea6330t_treble[c] = (attenuation);
     }
 

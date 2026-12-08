@@ -2182,7 +2182,7 @@ azt_init(const device_t *info)
             if (c & 0x10)
                 attenuation -= 24.0;
 
-            attenuation = pow(10, attenuation / 10);
+            attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
             aztpr16_vols_5bits[c] = (attenuation * 65536);
         }
@@ -2242,7 +2242,7 @@ azt_init(const device_t *info)
             if (c & 0x10)
                 attenuation -= 24.0;
 
-            attenuation = pow(10, attenuation / 10);
+            attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
             aztpr16_vols_5bits[c] = (attenuation * 65536);
         }
@@ -2274,9 +2274,9 @@ azt_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        azt2316a_input_gain_vols_4bits[c] = (int) (attenuation);
+        azt2316a_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     /* AZT2316A/2316R lack a lowpass filter */

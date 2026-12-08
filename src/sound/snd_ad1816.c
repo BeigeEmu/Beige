@@ -165,12 +165,12 @@ ad1816_update_mastervol(void *priv)
     if (ad1816->iregs[14] & 0x8000)
         ad1816->master_l = 0;
     else
-        ad1816->master_l = ad1816_vols_5bits[((ad1816->iregs[14] >> 8) & 0x1f) >> 1] / 65536.0;
+        ad1816->master_l = ad1816_vols_5bits[(ad1816->iregs[14] >> 8) & 0x1f] / 65536.0;
 
     if (ad1816->iregs[14] & 0x0080)
         ad1816->master_r = 0;
     else
-        ad1816->master_r = ad1816_vols_5bits[((ad1816->iregs[14]) & 0x1f) >> 1] / 65536.0;
+        ad1816->master_r = ad1816_vols_5bits[ad1816->iregs[14] & 0x1f] / 65536.0;
 }
 
 void
@@ -208,8 +208,8 @@ ad1816_filter_opl(void *priv, double *out_l, double *out_r)
     ad1816_t *ad1816 = (ad1816_t *) priv;
 
     ad1816_update_mastervol(ad1816);
-    *out_l *= ad1816->fm_vol_l;
-    *out_r *= ad1816->fm_vol_r;
+    *out_l *= ad1816->fm_vol_l / 65536.0;
+    *out_r *= ad1816->fm_vol_r / 65536.0;
     *out_l *= ad1816->master_l;
     *out_r *= ad1816->master_r;
 
@@ -612,12 +612,12 @@ ad1816_poll(void *priv)
         if (ad1816->iregs[4] & 0x8000)
             ad1816->out_l = 0;
         else
-            ad1816->out_l = (int16_t) ((ad1816->out_l * ad1816_vols_6bits[((ad1816->iregs[4] >> 8) & 0x3f) >> 1]) >> 16);
+            ad1816->out_l = (int16_t) ((ad1816->out_l * ad1816_vols_6bits[(ad1816->iregs[4] >> 8) & 0x3f]) >> 16);
 
         if (ad1816->iregs[4] & 0x0080)
             ad1816->out_r = 0;
         else
-            ad1816->out_r = (int16_t) ((ad1816->out_r * ad1816_vols_6bits[(ad1816->iregs[4] & 0x3f) >> 1]) >> 16);
+            ad1816->out_r = (int16_t) ((ad1816->out_r * ad1816_vols_6bits[ad1816->iregs[4] & 0x3f]) >> 16);
 
         if (ad1816->count < 0) {
             ad1816->count     = ad1816->iregs[8];
@@ -807,7 +807,7 @@ ad1816_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 
     ad1816_update_mastervol(ad1816);
     ad1816_update(ad1816);
-    for (uint16_t c = 0; c < len * 2; c++) {
+    for (uint16_t c = 0; c < len * 2; c += 2) { /* Beige: c += 2 (c++ added every sample twice and wrote past the end) */
         double out_l = 0.0;
         double out_r = 0.0;
 
@@ -908,24 +908,17 @@ ad1816_reg_write(uint16_t addr, uint8_t val, void *priv)
                     break;
                 case 5: /* FM Attenuation */
                     ad1816->iregs[5] = ((val << 8) | ad1816->regs[2]);
-                    /* FM has distortion problems at the highest volume setting and the Win95 driver only uses the upper
-                       16 values, currently needs a small hack to use lower volumes if the FM mixer is set too high */
+                    /* Beige: 0 dB to -94.5 dB in 1.5 dB steps (AD1816A data sheet); the gain
+                       is scaled to 65536 = 0 dB and ad1816_filter_opl() divides it out. The
+                       old "+ 0x10 below 10h" hack made up for that missing division. */
                     if (ad1816->iregs[5] & 0x8000)
                         ad1816->fm_vol_l = 0;
-                    else {
-                        if (((ad1816->iregs[5] >> 8) & 0x3F) <= 0x0F)
-                            ad1816->fm_vol_l = ad1816_vols_6bits[((ad1816->iregs[5] >> 8) & 0x3f) + 0x10];
-                        else
-                            ad1816->fm_vol_l = ad1816_vols_6bits[((ad1816->iregs[5] >> 8) & 0x3f)];
-                    }
+                    else
+                        ad1816->fm_vol_l = ad1816_vols_6bits[(ad1816->iregs[5] >> 8) & 0x3f];
                     if (ad1816->iregs[5] & 0x0080)
                         ad1816->fm_vol_r = 0;
-                    else {
-                        if ((ad1816->iregs[5] & 0x3F) <= 0x0F)
-                            ad1816->fm_vol_r = ad1816_vols_6bits[(ad1816->iregs[5] & 0x3f) + 0x10];
-                        else
-                            ad1816->fm_vol_r = ad1816_vols_6bits[(ad1816->iregs[5] & 0x3f)];
-                    }
+                    else
+                        ad1816->fm_vol_r = ad1816_vols_6bits[ad1816->iregs[5] & 0x3f];
                     break;
                 case 6: /* I2S(1) Attenuation */
                     ad1816->iregs[6] = ((val << 8) | ad1816->regs[2]);
@@ -1378,7 +1371,7 @@ ad1816_init(UNUSED(const device_t *info))
         if (c & 0x20)
             attenuation -= 48.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1816_vols_6bits[c] = (int) (attenuation * 65536);
     }
@@ -1396,7 +1389,7 @@ ad1816_init(UNUSED(const device_t *info))
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1816_vols_5bits[c] = (attenuation * 65536);
     }
@@ -1414,7 +1407,7 @@ ad1816_init(UNUSED(const device_t *info))
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1816_vols_5bits_aux_gain[c] = (attenuation * 65536);
     }
@@ -1430,9 +1423,9 @@ ad1816_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ad1816_input_gain_vols_4bits[c] = (int) (attenuation);
+        ad1816_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int */
     }
 
     return ad1816;

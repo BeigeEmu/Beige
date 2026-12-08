@@ -3078,8 +3078,8 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
         mixer->line_r   = sb_att_2dbstep_4bits[mixer->regs[0x3e] & 0x0F] / 32767.0;
         mixer->speaker  = sb_att_3dbstep_3bits[mixer->regs[0x3c] & 0x07] / 32767.0;
         if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1788) {
-            mixer->master_l = mixer->regs[0x60] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x60] & 0x3F] / 32767.0);
-            mixer->master_r = mixer->regs[0x62] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x62] & 0x3F] / 32767.0);
+            mixer->master_l = mixer->regs[0x60] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x60] & 0x3F] / 65536.0);
+            mixer->master_r = mixer->regs[0x62] & 0x40 ? 0 : (ess_att_6bits[mixer->regs[0x62] & 0x3F] / 65536.0);
         }
         if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1888) {
             if (ess->dsp.sb_subtype != SB_SUBTYPE_ESS_ES1868) {
@@ -5305,9 +5305,9 @@ ess_calc_input_gains(void)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 }
 
@@ -6589,9 +6589,9 @@ ess_x488_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 
     return ess;
@@ -6723,9 +6723,9 @@ ess_x688_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 
     return ess;
@@ -6859,9 +6859,9 @@ ess_x688_pnp_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 
     return ess;
@@ -6938,9 +6938,9 @@ ess_x688_mca_init(UNUSED(const device_t *info))
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 
     return ess;
@@ -7081,7 +7081,7 @@ ess_1x88_onboard_init(const device_t *info)
         if (c & 0x20)
             attenuation += 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ess_att_6bits[c] = (attenuation * 65536);
     }
@@ -7097,9 +7097,9 @@ ess_1x88_onboard_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 
     return ess;
@@ -7232,7 +7232,7 @@ ess_186x_init(const device_t *info)
         if (c & 0x20)
             attenuation += 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ess_att_6bits[c] = (attenuation * 65536);
     }
@@ -7248,9 +7248,9 @@ ess_186x_init(const device_t *info)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 
     return ess;
@@ -7404,9 +7404,9 @@ ess_solo1_legacy_init(void)
         if (c & 0x08)
             attenuation += 12.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
-        ess_input_gain_vols_4bits[c] = (int) (attenuation);
+        ess_input_gain_vols_4bits[c] = attenuation; /* Beige: not truncated to an int (0 below 0 dB) */
     }
 
     sb_dsp_setaddr(&ess->dsp, 0);

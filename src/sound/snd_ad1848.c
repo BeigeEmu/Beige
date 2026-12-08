@@ -108,6 +108,49 @@ ad1848_updatevolmask(ad1848_t *ad1848)
     ad1848_log("AD1848: updatevolmask(%02X)\n", ad1848->wave_vol_mask);
 }
 
+/* Beige: a DAC sample through the DAC attenuation (I6/I7). The CS4236B's 7-bit
+   master digital volume reaches +12 dB, so the result is clamped, not wrapped. */
+static __inline int16_t
+ad1848_dac_vol(int32_t sample, int index)
+{
+    const int64_t v = ((int64_t) sample * ad1848_vols_7bits[index]) >> 16;
+
+    return (int16_t) ((v > 32767) ? 32767 : ((v < -32768) ? -32768 : v));
+}
+
+/* Beige: the CS4235's master output volume (I27/I29), 2 dB steps from +6 dB
+   (00011 = 0 dB) to -56 dB, after the output mixer select attenuation (LOS1:0:
+   00 -16 dB, 01 0 dB, 10 -8 dB, 11 -24 dB), mute bit 7 (CS4235 data sheet,
+   Table 9). Indexed by the register's low 7 bits. */
+static double cs4235_master_vols[128];
+
+/* Beige: the gain after the output mixer, on everything the codec mixes: the
+   CS4235's master output volume; 1.0 on the other codecs. */
+double
+ad1848_output_gain(const ad1848_t *ad1848, int channel)
+{
+    if (ad1848->type == AD1848_TYPE_CS4235) {
+        const uint8_t reg = ad1848->regs[channel ? 29 : 27];
+
+        return (reg & 0x80) ? 0.0 : cs4235_master_vols[reg & 0x7f];
+    }
+    return 1.0;
+}
+
+/* Beige: the CS4236B/37B/38B master digital audio volume (X14/X15, Table 12:
+   +12 to -94.5 dB, mute bit 7), on the digital mixer's output (wave, FM and
+   wavetable) while IFM or WTEN is set; 1.0 otherwise. */
+double
+ad1848_digital_master(const ad1848_t *ad1848, int channel)
+{
+    if ((ad1848->type == AD1848_TYPE_CS4236B) && ((ad1848->xregs[4] & 0x10) || ad1848->wten)) {
+        const uint8_t reg = ad1848->xregs[channel ? 15 : 14];
+
+        return (reg & 0x80) ? 0.0 : (ad1848_vols_7bits[reg & 0x7f] / 65536.0);
+    }
+    return 1.0;
+}
+
 double low_fir_ad1848_coef[SB16_NCoef];
 
 static __inline double
@@ -679,6 +722,8 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
                                 break;
                         }
                         ad1848->xregs[ad1848->xindex] = val;
+                        if (ad1848->xindex == 4) /* Beige: IFM picks the 6- or 7-bit I6/I7 */
+                            ad1848_updatevolmask(ad1848);
 
                         if (updatefreq)
                             ad1848_updatefreq(ad1848);
@@ -714,6 +759,8 @@ readonly_x:
                         updatefreq = 1;
                         break;
                     }
+                    if (ad1848->type == AD1848_TYPE_CS4235) /* Beige: CS4235 left master output volume */
+                        break;
                     if ((ad1848->type != AD1848_TYPE_CS4232) && (ad1848->type != AD1848_TYPE_CS4236) && (ad1848->type != AD1848_TYPE_INTERWAVE))
                         goto readonly_i;
                     break;
@@ -726,6 +773,8 @@ readonly_x:
                         val &= 0xe1;
                         break;
                     }
+                    if (ad1848->type == AD1848_TYPE_CS4235) /* Beige: CS4235 right master output volume */
+                        break;
                     if ((ad1848->type != AD1848_TYPE_CS4232) && (ad1848->type != AD1848_TYPE_CS4236) && (ad1848->type != AD1848_TYPE_INTERWAVE))
                         goto readonly_i;
                     break;
@@ -803,11 +852,50 @@ ad1848_speed_changed(ad1848_t *ad1848)
 void
 ad1848_update(ad1848_t *ad1848)
 {
-    const int clk = SOUND_CLOCK(ad1848->clock, sound_pos_global);
+    const int    clk = SOUND_CLOCK(ad1848->clock, sound_pos_global);
+    const double gl  = ad1848_digital_master(ad1848, 0) * ad1848_output_gain(ad1848, 0);
+    const double gr  = ad1848_digital_master(ad1848, 1) * ad1848_output_gain(ad1848, 1);
+    /* Beige: loopback (I13): the ADC's data mixed into the DAC's, LBA5-0 in bits
+       7:2 at -1.5 dB a step, LBE in bit 0 (AD1848K, CS4231A, CS4236B). It joins
+       the DAC's input, so the DAC attenuation and mute (I6/I7) apply to it too.
+       The ADC sample is the newest one the card's record path made. */
+    const double lb  = (ad1848->regs[13] & 0x01) ? (ad1848_vols_7bits[(ad1848->regs[13] >> 2) & 0x3f] / 65536.0) : 0.0;
+    const double lbl = (((ad1848->regs[6] & 0x80) && !ad1848->cmi8330) ? 0.0 : (ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask] / 65536.0)) * lb;
+    const double lbr = (((ad1848->regs[7] & 0x80) && !ad1848->cmi8330) ? 0.0 : (ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask] / 65536.0)) * lb;
+
+    if ((gl == 1.0) && (gr == 1.0) && (lb == 0.0)) {
+        for (; ad1848->pos < clk; ad1848->pos++) {
+            ad1848->buffer[ad1848->pos * 2]     = ad1848->out_l;
+            ad1848->buffer[ad1848->pos * 2 + 1] = ad1848->out_r;
+        }
+        return;
+    }
+
+    /* The ADC side runs at the capture rate; read it at the output's, a block behind. */
+    const double out_rate = (ad1848->enable && (ad1848->freq > 0)) ? (double) ad1848->freq : (double) SOUND_FREQ;
+    const double step     = (ad1848->record_rate_mic > 0) ? ((double) ad1848->record_rate_mic / out_rate) : 1.0;
+    const double wr       = (double) ((ad1848->record_pos_write_mic & 0xffff) >> 1);
+    double       behind   = wr - ad1848->loopback_rd;
+
+    if (behind < 0.0)
+        behind += 32768.0;
+    if ((behind > 8192.0) || (behind < 1.0)) {
+        ad1848->loopback_rd = wr - 2048.0;
+        if (ad1848->loopback_rd < 0.0)
+            ad1848->loopback_rd += 32768.0;
+    }
 
     for (; ad1848->pos < clk; ad1848->pos++) {
-        ad1848->buffer[ad1848->pos * 2]     = ad1848->out_l;
-        ad1848->buffer[ad1848->pos * 2 + 1] = ad1848->out_r;
+        const int at = ((int) ad1848->loopback_rd & 0x7fff) << 1;
+        double    l  = (ad1848->out_l + (ad1848->record_buffer[at] * lbl)) * gl;
+        double    r  = (ad1848->out_r + (ad1848->record_buffer[at + 1] * lbr)) * gr;
+
+        ad1848->loopback_rd += step;
+        if (ad1848->loopback_rd >= 32768.0)
+            ad1848->loopback_rd -= 32768.0;
+
+        ad1848->buffer[ad1848->pos * 2]     = (int16_t) ((l > 32767.0) ? 32767.0 : ((l < -32768.0) ? -32768.0 : l));
+        ad1848->buffer[ad1848->pos * 2 + 1] = (int16_t) ((r > 32767.0) ? 32767.0 : ((r < -32768.0) ? -32768.0 : r));
     }
 }
 
@@ -1294,12 +1382,12 @@ ad1848_pio_poll(void *priv)
         if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
-            ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_l = ad1848_dac_vol(ad1848->out_l, ad1848->regs[6] & ad1848->wave_vol_mask);
 
         if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
-            ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_r = ad1848_dac_vol(ad1848->out_r, ad1848->regs[7] & ad1848->wave_vol_mask);
 
         /* PIO playback counts samples and interrupts like DMA playback does. */
         if (fifo_get_count(ad1848->play_fifo) != fifo_before) {
@@ -1410,12 +1498,12 @@ ad1848_poll(void *priv)
         if ((ad1848->regs[6] & 0x80) && !ad1848->cmi8330)
             ad1848->out_l = 0;
         else
-            ad1848->out_l = (int16_t) ((ad1848->out_l * ad1848_vols_7bits[ad1848->regs[6] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_l = ad1848_dac_vol(ad1848->out_l, ad1848->regs[6] & ad1848->wave_vol_mask);
 
         if ((ad1848->regs[7] & 0x80) && !ad1848->cmi8330)
             ad1848->out_r = 0;
         else
-            ad1848->out_r = (int16_t) ((ad1848->out_r * ad1848_vols_7bits[ad1848->regs[7] & ad1848->wave_vol_mask]) >> 16);
+            ad1848->out_r = ad1848_dac_vol(ad1848->out_r, ad1848->regs[7] & ad1848->wave_vol_mask);
 
         if (ad1848->count < 0) {
             ad1848->count     = ad1848->regs[15] | (ad1848->regs[14] << 8);
@@ -1478,7 +1566,7 @@ ad1848_filter_cd_audio(int channel, double *buffer, void *priv)
     double          c;
     double          volume = channel ? ad1848->cd_vol_r : ad1848->cd_vol_l;
 
-    c       = ((*buffer) * volume) / 65536.0;
+    c       = (((*buffer) * volume) / 65536.0) * ad1848_output_gain(ad1848, channel);
     *buffer = c;
 }
 
@@ -1516,7 +1604,7 @@ ad1848_filter_line_in(int channel, double *buffer, void *priv)
     if (reg & 0x80)
         *buffer = 0.0;
     else
-        *buffer = ((*buffer) * ad1848_vols_5bits_aux_gain[reg & 0x1f]) / 65536.0;
+        *buffer = (((*buffer) * ad1848_vols_5bits_aux_gain[reg & 0x1f]) / 65536.0) * ad1848_output_gain(ad1848, channel);
 }
 
 void
@@ -1605,10 +1693,19 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
         ad1848->regs[27] = ad1848->regs[29] = 0;
         ad1848->regs[30] = ad1848->regs[31] = 0;
 
+        if (type == AD1848_TYPE_CS4235) {
+            /* Beige: CS4235 data sheet defaults: DAC2 (I18/I19) 00000111, master
+               output (I27/I29) 00100011 = 0 dB, mic (X2/X3) 01011111 = muted, FM
+               scaling (X19, from the EEPROM) 010 = 0 dB. */
+            ad1848->regs[18] = ad1848->regs[19] = 0x07;
+            ad1848->regs[27] = ad1848->regs[29] = 0x23;
+            ad1848->xregs[19] = 0x20;
+        }
+
         if (type >= AD1848_TYPE_CS4236B) {
             if (type < AD1848_TYPE_CS4235)
                 ad1848->xregs[0] = ad1848->xregs[1] = 0xe8;
-            ad1848->xregs[2] = ad1848->xregs[3] = 0xcf;
+            ad1848->xregs[2] = ad1848->xregs[3] = (type >= AD1848_TYPE_CS4235) ? 0x5f : 0xcf;
             ad1848->xregs[4]                    = 0x84;
             ad1848->xregs[5]                    = 0;
             ad1848->xregs[6] = ad1848->xregs[7] = 0x80;
@@ -1653,7 +1750,7 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
                 attenuation -= 48.0;
         }
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1848_vols_7bits[c] = (int) (attenuation * 65536);
     }
@@ -1671,9 +1768,15 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
         if (c & 0x10)
             attenuation -= 24.0;
 
-        attenuation = pow(10, attenuation / 10);
+        attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1848_vols_5bits_aux_gain[c] = (attenuation * 65536);
+    }
+
+    for (c = 0; c < 128; c++) {
+        static const double los_db[4] = { -16.0, 0.0, -8.0, -24.0 };
+
+        cs4235_master_vols[c] = pow(10.0, (6.0 - (2.0 * (c & 0x1f)) + los_db[(c >> 5) & 3]) / 20.0);
     }
 
     ad1848->type = type;
