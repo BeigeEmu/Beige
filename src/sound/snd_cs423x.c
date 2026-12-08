@@ -152,6 +152,13 @@ typedef struct cs423x_t {
     uint8_t  opl_wss : 1;
     char    *nvr_path;
 
+    /* Beige: the host input as the microphone, for the output mixer's mic
+       input (X2/X3): a mono ring at the input's rate, read at the output's. */
+    int16_t  mic_ring[8192];
+    uint64_t mic_wr;
+    double   mic_rd;
+    int      mic_rate;
+
     uint8_t                 pnp_enable : 1;
     uint8_t                 key_pos : 5;
     uint8_t                 slam_enable : 1;
@@ -629,8 +636,16 @@ cs423x_ctxswitch_write(uint16_t addr, UNUSED(uint8_t val), void *priv)
 
     /* Update OPL ownership and state regardless of context switch,
        to trap writes to other registers which may disable the OPL. */
+    uint8_t old_opl_wss  = dev->opl_wss;
     dev->sb->opl_enabled = !ctx && enable_opl;
     dev->opl_wss         = ctx && enable_opl;
+
+    /* Beige: the OPL renders up to its clock, the position of the music source that
+       reads it. When the WSS side reads it, that has to be our own source: on the
+       SB side's clock (reset to 0 by its own block, which returns early while the
+       OPL is ours) it rendered nothing, and FM in the WSS context was silent. */
+    if ((old_opl_wss != dev->opl_wss) && (dev->sb->opl.set_clock != NULL) && (dev->src_music != NULL))
+        dev->sb->opl.set_clock(dev->sb->opl.priv, sound_source_get_pos_ptr(dev->opl_wss ? dev->src_music : dev->sb->src_music));
 }
 
 #define CS423X_RECORD_CLAMP(x) (((x) < -32768) ? -32768 : (((x) > 32767) ? 32767 : (x)))
@@ -680,6 +695,11 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     const int cap_rate = sound_backend_input_get_rate();
     const int denom    = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
     int rate = 0;
+
+    /* Beige: keep the microphone (the mono sum, as below) for the output mixer. */
+    cs423x->mic_rate = denom;
+    for (int m = 0; m < len * 2; m += 2)
+        cs423x->mic_ring[(cs423x->mic_wr++) & 8191] = (int16_t) ((buffer[m] + buffer[m + 1]) / 2);
     if (cs423x->ad1848.regs[9] & 0x02)
         rate = cs423x->ad1848.freq;
     else
@@ -803,6 +823,52 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     }
 }
 
+/* Beige: the microphone into the output mixer, CS4236B and later (X2/X3).
+   CS4236B: per channel, input mute bit 7, output mute bit 6, +20 dB boost bit 5,
+   gain bits 4:0 from +22.5 dB (01111 = 0 dB) in 1.5 dB steps. CS4235: one gain
+   and boost in X2 (11111 = muted), output mutes in X2/X3 bit 6. Then the master
+   output volume. The microphone is the host input's mono sum, as when recording. */
+static void
+cs423x_mic_monitor(cs423x_t *dev, int32_t *buffer, uint16_t len)
+{
+    double   g[2];
+    double   rate = (double) sound_source_get_rate(dev->src_snd);
+    double   step;
+    uint64_t avail;
+
+    if (dev->type < CRYSTAL_CS4236B)
+        return;
+
+    for (int ch = 0; ch < 2; ch++) {
+        const uint8_t reg  = dev->ad1848.xregs[2 + ch];
+        const uint8_t gain = (dev->type >= CRYSTAL_CS4235) ? dev->ad1848.xregs[2] : reg;
+
+        if ((reg & 0x40) || ((dev->type >= CRYSTAL_CS4235) && ((gain & 0x1f) == 0x1f)))
+            g[ch] = 0.0;
+        else
+            g[ch] = pow(10.0, (22.5 - (1.5 * (gain & 0x1f)) + ((gain & 0x20) ? 20.0 : 0.0)) / 20.0) * ad1848_output_gain(&dev->ad1848, ch) / 2.0;
+    }
+
+    /* Keep the reader a little behind the writer. */
+    avail = dev->mic_wr - (uint64_t) dev->mic_rd;
+    if ((avail > 4096) || (dev->mic_rd > (double) dev->mic_wr))
+        dev->mic_rd = (double) ((dev->mic_wr > 1024) ? (dev->mic_wr - 1024) : 0);
+    if ((g[0] == 0.0) && (g[1] == 0.0)) {
+        dev->mic_rd = (double) ((dev->mic_wr > 1024) ? (dev->mic_wr - 1024) : 0);
+        return;
+    }
+
+    step = ((rate > 0.0) && (dev->mic_rate > 0)) ? ((double) dev->mic_rate / rate) : 1.0;
+    for (uint16_t c = 0; c < len * 2; c += 2) {
+        const double m = (dev->mic_rd < (double) dev->mic_wr) ? dev->mic_ring[((uint64_t) dev->mic_rd) & 8191] : 0.0;
+
+        buffer[c] += (int32_t) (m * g[0]);
+        buffer[c + 1] += (int32_t) (m * g[1]);
+        if (dev->mic_rd < (double) dev->mic_wr)
+            dev->mic_rd += step;
+    }
+}
+
 static void
 cs423x_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
@@ -821,6 +887,8 @@ cs423x_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         }
     }
 
+    cs423x_mic_monitor(dev, buffer, len);
+
     dev->ad1848.pos = 0;
 }
 
@@ -836,9 +904,30 @@ cs423x_get_music_buffer(int32_t *buffer, uint16_t len, void *priv)
         /* Don't output anything if the analog section, DAC (DAC2 instead on CS4235+) or FM synth is powered down. */
         uint8_t bpd_mask = (dev->type >= CRYSTAL_CS4235) ? 0xb1 : 0xb5;
         if (!(dev->regs[2] & bpd_mask) && !(dev->indirect_regs[9] & 0x06)) {
+            double g[2];
+
+            for (int ch = 0; ch < 2; ch++) {
+                if (dev->type >= CRYSTAL_CS4235) {
+                    /* Beige: CS4235 FM goes through DAC2 (I18/I19: gain bits 4:0, +12 to
+                       -33 dB, 11111 = muted, output mute bit 7), the FM mute (X6/X7 bit 7)
+                       and the FM volume scaling (X19 bits 6:4). */
+                    static const double fms_db[8] = { 0.0, 0.0, 0.0, 6.0, -12.0, -6.0, 12.0, 18.0 };
+                    const uint8_t       dac2      = dev->ad1848.regs[18 + ch];
+
+                    if ((dac2 & 0x80) || ((dac2 & 0x1f) == 0x1f) || (dev->ad1848.xregs[6 + ch] & 0x80))
+                        g[ch] = 0.0;
+                    else
+                        g[ch] = pow(10.0, (12.0 - (1.5 * (dac2 & 0x1f)) + fms_db[(dev->ad1848.xregs[19] >> 4) & 7]) / 20.0);
+                } else
+                    g[ch] = (ch ? dev->ad1848.fm_vol_r : dev->ad1848.fm_vol_l) / 65536.0;
+
+                /* Beige: then the master digital volume (CS4236B+) and master output (CS4235). */
+                g[ch] *= ad1848_digital_master(&dev->ad1848, ch) * ad1848_output_gain(&dev->ad1848, ch);
+            }
+
             for (uint16_t c = 0; c < len * 2; c += 2) {
-                buffer[c] += (int32_t) (((int64_t) opl_buf[c] * dev->ad1848.fm_vol_l) >> 16); /* Beige: 64-bit, the gain reaches +12 dB */
-                buffer[c + 1] += (int32_t) (((int64_t) opl_buf[c + 1] * dev->ad1848.fm_vol_r) >> 16); /* Beige: 64-bit, the gain reaches +12 dB */
+                buffer[c] += (int32_t) (opl_buf[c] * g[0]);
+                buffer[c + 1] += (int32_t) (opl_buf[c + 1] * g[1]);
             }
         }
 
@@ -1076,6 +1165,11 @@ cs423x_reset(void *priv)
         cs423x_nvram(dev, 1);
     }
 
+    /* Beige: back in the SB context, so the OPL renders on the SB side's clock. */
+    if (dev->opl_wss && dev->sb && (dev->sb->opl.set_clock != NULL) && (dev->sb->src_music != NULL))
+        dev->sb->opl.set_clock(dev->sb->opl.priv, sound_source_get_pos_ptr(dev->sb->src_music));
+    dev->opl_wss = 0;
+
     /* Reset registers. */
     memset(dev->regs, 0, sizeof(dev->regs));
     dev->regs[1] = 0x80;
@@ -1096,6 +1190,12 @@ cs423x_reset(void *priv)
 
     /* Reset SLAM. */
     cs423x_slam_enable(dev, 1);
+
+    /* Beige: after a reset the SB context owns the OPL when FM is enabled (always on
+       the CS4232/4236, by IFM on the CS4236B and later), as cs423x_ctxswitch_write()
+       decides at the first access; until then FM was silent. */
+    if (dev->sb)
+        dev->sb->opl_enabled = (dev->type <= CRYSTAL_CS4236) || ((dev->ad1848.xregs[4] & 0x10) && !(dev->indirect_regs[2] & 0x85));
 }
 
 static void *
