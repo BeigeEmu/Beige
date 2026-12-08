@@ -41,6 +41,7 @@
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/vid_vpx3225.h>
 #include <beige/vid_tv.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
@@ -845,20 +846,66 @@ gd54xx_vport_capture(gd54xx_t *gd54xx, int buf2)
     const int      inter   = !!(svga->crtc[0x50] & 0x40);
     const uint32_t offset  = (svga->crtc[0x5c] & 0x80) ? 1024 : (((svga->crtc[0x3c] & 0x20) << 3) | svga->crtc[0x3d]) << 3;
     const uint32_t step    = inter ? (offset << 1) : offset;
-    const int      width   = vinput_width(gd54xx->vin);
-    const int      lines   = vinput_field_lines(gd54xx->vin);
+    const int      srcw    = vinput_width(gd54xx->vin);
+    const int      slines  = vinput_field_lines(gd54xx->vin);
+    int            width   = srcw;
+    int            lines   = slines;
     uint32_t       line    = gd54xx_vport_buf(svga, buf2) & ~7;
     int            stored  = 0;
     int            kept    = 0;
+    vpx_window_t   win;
+    int            spix    = 0; /* Beige: pixels a VPX window line carries; 0: the source's lines */
+    uint8_t        sline[2048];
 
     if ((fmt >= 4) && (fmt <= 6))
         return; /* reserved */
     if (inter && gd54xx->vport_odd)
         line += offset;
 
+    /* Beige: a decoder with a window (the TVTap's VPX 3220A) sends the
+       window's lines: scaled to NPixel, HLength pixels from HBegin, as the
+       S3 LPB takes them (s3_lpb_field()). */
+    if (saa711x_window(gd54xx->decoder, &win) && (win.lin > 0) && (win.lout > 0) && (win.npix >= 2) &&
+        (win.hlen >= 2) && ((win.hlen * 2) <= (int) sizeof(sline))) {
+        const int odd = (vinput_field(gd54xx->vin) == 0);
+
+        spix  = win.hlen & ~1;
+        width = spix;
+        lines = (win.lout < win.lin) ? win.lout : win.lin;
+        if ((win.fields == 3) || ((win.fields == 2) && !odd) || ((win.fields == 1) && odd))
+            return;
+    }
+
     for (int l = 0; l < lines; l++) {
-        const uint8_t *src = vinput_line(gd54xx->vin, l); /* Y0 U Y1 V */
+        const uint8_t *src; /* Y0 U Y1 V */
         int            y_line;
+
+        if (spix) {
+            const int w  = (win.lout < win.lin) ? ((l * win.lin) / win.lout) : l;
+            const int fl = w - win.lead;
+
+            if ((fl < 0) || (fl >= slines)) {
+                for (int p = 0; p < spix * 2; p += 2) {
+                    sline[p]     = 16; /* black: Y 16, U/V 128 */
+                    sline[p + 1] = 128;
+                }
+            } else {
+                const uint8_t *in = vinput_line(gd54xx->vin, fl);
+
+                for (int p = 0; p < spix; p += 2) {
+                    const int sp = (((win.hbeg + p) * srcw) / win.npix) & ~1;
+
+                    if (sp + 1 < srcw)
+                        memcpy(&sline[p * 2], &in[sp * 2], 4);
+                    else {
+                        sline[p * 2] = sline[p * 2 + 2] = 16;
+                        sline[p * 2 + 1] = sline[p * 2 + 3] = 128;
+                    }
+                }
+            }
+            src = sline;
+        } else
+            src = vinput_line(gd54xx->vin, l);
 
         /* CR5C[6:5]: 01 a Y line at CR56, 11 Y lines up to CR56, else CR56 clips the top */
         if (lum == 1) {
@@ -993,7 +1040,9 @@ static void
 gd54xx_update_overlay(gd54xx_t *gd54xx)
 {
     svga_t *svga = &gd54xx->svga;
-    int     bpp  = svga->bpp;
+    /* Beige: sizes count whole bytes: a 15 bpp pixel takes 16 bits (with 15
+       a 320-pixel window came out 341 wide) */
+    int     bpp  = ((svga->bpp + 7) / 8) * 8;
 
     svga->overlay.cur_ysize     = gd54xx->overlay.wve - gd54xx->overlay.wvs + 1;
     gd54xx->overlay.region1size = 32 * gd54xx->overlay.r1sz / bpp +
@@ -1650,6 +1699,7 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                         gd54xx->overlay.wvs &= ~0xff;
                         gd54xx->overlay.wvs |= val;
                         svga->overlay.y = gd54xx->overlay.wvs;
+                        gd54xx_update_overlay(gd54xx); /* Beige: the height follows the start too */
                         break;
                     case 0x38:
                         gd54xx->overlay.wve &= ~0xff;
@@ -1661,6 +1711,7 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                         gd54xx->overlay.wvs |= (val << 8) & 0x300;
                         gd54xx->overlay.wve &= 0xff;
                         gd54xx->overlay.wve |= (val << 6) & 0x300;
+                        svga->overlay.y = gd54xx->overlay.wvs; /* Beige: its high bits too */
                         gd54xx_update_overlay(gd54xx);
                         break;
                     case 0x3a:
@@ -5935,6 +5986,11 @@ gd54xx_init(const device_t *info)
     }
 
     gd54xx->overlay.colorkeycompare = 0xff;
+    /* Beige: CR31/CR32 reset to 0, which is no zoom (256); their handlers
+       run only on a change, so a driver writing 0 kept a zoom of 0: the
+       video window repeated its first pixel and line (TVTap's 1:1 window) */
+    gd54xx->overlay.hzoom = 256;
+    gd54xx->overlay.vzoom = 256;
 
     svga->local = gd54xx;
 

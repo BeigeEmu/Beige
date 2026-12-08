@@ -248,6 +248,12 @@ vpx3225_fp_write(vpx3225_t *dev, uint16_t addr, uint16_t value)
         dev->fp[addr] = value & ~0x072; /* the latch bits clear themselves */
         return;
     }
+    if ((dev->chip == VPX_3220A) && (addr == 0x0f2)) {
+        /* TVstndWr: bit 4 (lattv) latches the standard and is "reset
+           automatically" (data sheet); Cirrus's PX322X.DRV polls for it */
+        dev->fp[addr] = value & ~0x010;
+        return;
+    }
     switch (addr) {
         case FP_SDT:
         case FP_INSEL:
