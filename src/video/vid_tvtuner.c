@@ -22,7 +22,9 @@
  *          Read: the status byte -- POR (set from power-on until a read
  *          ends), FL (locked, once programmed), the I/O ports I2-I0 (0) and
  *          the AFC ADC A2-A0: 2 on frequency, 1/3 a little low/high, 0/4
- *          far off, as the IF's AFC voltage reads.
+ *          far off, as the IF's AFC voltage reads. In the FM band with port
+ *          P0 clear (ports byte A4h rather than A5h) the ADC reads the field
+ *          strength instead (86Box PR 9482/9548, from 3dfx's VPXTuner.dll).
  *
  *          Copyright 2026 Beige contributors.
  */
@@ -71,6 +73,7 @@ struct tvtuner_t {
     int     pos;  /* byte of the current write: 0 first, 1 DB2, 2 CB, 3 PB */
     int     rw;
     int     afc;  /* the ADC code */
+    int     strength; /* the ADC in the FM band with P0 clear: field strength, 0-4 */
     int     locked;
 };
 
@@ -134,6 +137,14 @@ void
 tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
 {
     t->locked = locked;
+    /* Field strength (FM band, P0 clear), the levels 86Box gives its FM
+       receiver: 4 within 50 kHz of the station, 3 within 100 kHz (the FM lock
+       window), else 0. 3dfx's VPXTuner.dll and AVerMedia's averapi.dll read
+       it with ports A4h; PCTV Radio keeps P0 set (A5h) and reads the AFC. */
+    if (!locked)
+        t->strength = 0;
+    else
+        t->strength = (abs(off_khz) <= 50) ? 4 : 3;
     if (!locked)
         t->afc = 0;
     else if (off_khz < -125)
@@ -180,7 +191,10 @@ tvtuner_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
         ret |= 0x80;
     if (t->programmed)
         ret |= 0x40; /* FL: the loop locks */
-    ret |= t->afc & 0x07;
+    if ((tvtuner_band(t) == TV_BAND_FM) && !(t->ports & 0x01))
+        ret |= t->strength & 0x07; /* FM, P0 clear: the field strength */
+    else
+        ret |= t->afc & 0x07;
     return ret;
 }
 
