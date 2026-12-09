@@ -327,7 +327,10 @@ spitfire_tv_update(spitfire_t *spf)
 
     if (!spf->tv)
         return;
-    if (input == 0)
+    /* OAKCAP.DRV's sources on the SAA7110A: the tuner with 20h = B8h (mode 2),
+       AV with D9h (mode 0), S-Video with 06h bit 7. The SAA7111's (Warp 5)
+       inputs are a guess: mode 0 the tuner. */
+    if (input == ((spf->chip == SPITFIRE_64317) ? 0 : 2))
         tv_module_update(spf->tv, TV_INPUT_TUNER);
     else
         tv_module_update(spf->tv, saa711x_input_svideo(spf->decoder) ? TV_INPUT_SVIDEO : TV_INPUT_COMPOSITE);

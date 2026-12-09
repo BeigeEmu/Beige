@@ -417,8 +417,22 @@ static const uint8_t saa7113_id_nibbles[16] = {
 static int
 saa711x_mode(const saa711x_t *dev)
 {
-    if (dev->type == SAA711X_7110A)
-        return 0; /* the SAA7110A selects its inputs through 20h/21h's multiplexers */
+    if (dev->type == SAA711X_7110A) {
+        /* The SAA7110A selects its inputs through the multiplexers of 20h-22h and
+           06h bit 7 (Y/C). Reported as the modes of the usual register sets
+           (Linux's saa7110 driver has the same): 20h D9h/D8h mode 0, BAh/B8h
+           mode 2, 7Ch/78h mode 4, and 6 for any Y/C set. */
+        if (dev->regs[0x06] & 0x80)
+            return 6;
+        switch (dev->regs[0x20] >> 6) {
+            case 3:
+                return 0;
+            case 1:
+                return 4;
+            default:
+                return 2;
+        }
+    }
     return dev->regs[0x02] & ((dev->type == SAA711X_7113) ? 0x0f : 0x07);
 }
 
@@ -709,8 +723,10 @@ saa711x_input_svideo(void *priv)
     const int        m   = dev ? saa711x_mode(dev) : 0;
 
     /* Y/C modes: 4-7 on the SAA7111/7111A, 6-9 on the SAA7113 */
-    if (!dev || dev->vpx || (dev->type == SAA711X_7110A))
+    if (!dev || dev->vpx)
         return 0;
+    if (dev->type == SAA711X_7110A)
+        return (m >= 6);
     return (dev->type == SAA711X_7113) ? (m >= 6) : (m >= 4);
 }
 
