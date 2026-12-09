@@ -100,13 +100,33 @@ strap sets CONFIG_XSTRAP bit 12 (a VIP device fitted).
   it hung at boot). `BEIGE_R128_I2C_TRACE=1` logs every write to the
   three registers; `BEIGE_AIW_LOG=1` every Theater and board access.
 
+- Capture port 0, as ATI's driver uses it: CAP0_V_WINDOW counts the
+  field's lines as the stream numbers them (the picture starts at line 23
+  of a 625-line field, 21 of a 525-line one); the port stores the VIP
+  stream's bytes as they come, Cb Y Cr Y, which is the overlay's UYVY
+  format (CAP0_CONFIG bit 29 swaps each pair); the lines a field come from
+  the Theater's V_SCALE_RATIO (V_SCALER_CONTROL 11:0, 2048 = 1:1), not
+  from SCALER_OUT_WINDOW's height, which the driver leaves larger than a
+  field (496 for PAL). The video-port pin shows through the overlay with
+  the driver flipping in software on the buffer interrupts; the capture
+  pin makes the driver copy each frame out of the frame buffer with a
+  descriptor list on BM_VIDCAP_BUF0 (trigger 1) and wait for
+  BUSMASTER_EOL_INT, so the immediate triggers run on the capture
+  channels too (`vid_ati_rage128_bm.c`).
+
 State (2026-12-09, Windows 98 SE, driver 4.12.6269, Multimedia Center
 7.1): the display driver, DirectDraw, Direct3D and AGP texturing run;
-the four WDM devices (AV Crossbar, Rage Theater Video Capture, TV
-Tuner, TV Audio) install and start; the MSP is reset and programmed. The
-Multimedia Center's TV player stops with "failed to initialize the
-video" before it touches the card; that is open. Channel search,
-picture, sound and capture are not yet shown in a guest.
+the four WDM devices install and start. Multimedia Center's TV player
+runs: its wizard finds the tuner, the channel search finds the list's
+four channels, the picture and the sound (MSP to the sound card's line
+input) follow the channel. A DirectShow graph shows the composite and
+S-Video inputs and captures frames to an AVI file. The guest needs one
+thing ATI's INFs do not do: `KSCAPTUR.Registration` of
+`C:\WINDOWS\INF\KSCAPTUR.INF` (it registers the tuner, crossbar and TV
+audio proxies, `kstvtune.ax` and `ksxbar.ax`); without it the TV player
+says "failed to initialize the video". `tools/dsprobe` shows that state
+(BindToObject 80040154). Not tried: Multimedia Center's own recording,
+teletext and closed captions, NTSC.
 
 ## Implementation
 
