@@ -582,6 +582,18 @@ ac97_codec_record_mic(ac97_codec_t *dev, const int *in)
     return ac97_codec_record_clamp(ac97_codec_record_micval(dev, in));
 }
 
+/* Beige: BEIGE_AC97_LOG=1 in the environment logs the guest's codec register
+   reads and writes (to beige.log), for drivers' mixer problems. */
+static int
+ac97_codec_trace(void)
+{
+    static int trace = -1;
+
+    if (trace < 0)
+        trace = (getenv("BEIGE_AC97_LOG") != NULL) && (atoi(getenv("BEIGE_AC97_LOG")) > 0);
+    return trace;
+}
+
 uint16_t
 ac97_codec_readw(ac97_codec_t *dev, uint8_t reg)
 {
@@ -608,6 +620,8 @@ ac97_codec_readw(ac97_codec_t *dev, uint8_t reg)
     }
 
     ac97_codec_log("AC97 Codec %d: readw(%02X) = %04X\n", dev->codec_id, reg, ret);
+    if (ac97_codec_trace())
+        pclog("AC97 Codec %d: readw(%02X) = %04X\n", dev->codec_id, reg, ret);
 
     return ret;
 }
@@ -616,6 +630,8 @@ void
 ac97_codec_writew(ac97_codec_t *dev, uint8_t reg, uint16_t val)
 {
     ac97_codec_log("AC97 Codec %d: writew(%02X, %04X)\n", dev->codec_id, reg, val);
+    if (ac97_codec_trace())
+        pclog("AC97 Codec %d: writew(%02X, %04X)\n", dev->codec_id, reg, val);
 
     reg &= 0x7e;
     uint16_t       i    = 0;
