@@ -85,6 +85,7 @@
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv.h>
 #include <beige/vid_mga_rrg.h>
+#include <beige/vid_zr36060.h>
 #include <beige/sound.h>
 #include <beige/plat_unused.h>
 
@@ -376,87 +377,6 @@ ks0127_out_lines(const ks0127_t *ks, int lines)
     return (lines < 1) ? 1 : lines;
 }
 
-/* --- Zoran ZR36060 ------------------------------------------------------- */
-
-typedef struct zr36060_t {
-    uint8_t  ram[1024];
-    uint16_t haddr;
-    int      reset; /* RESET# low */
-    int      sleep; /* SLEEP# low */
-} zr36060_t;
-
-static void
-zr36060_reset(zr36060_t *z)
-{
-    memset(z->ram, 0, sizeof(z->ram));
-    z->ram[0x002] = 0x01; /* code master */
-    z->ram[0x003] = 0x80; /* COMP */
-    z->haddr      = 0;
-}
-
-static uint8_t
-zr36060_read(zr36060_t *z, int a)
-{
-    uint8_t ret = 0xff;
-
-    if (z->reset)
-        return 0xff;
-    switch (a & 3) {
-        case 0: /* code FIFO: nothing compressed */
-            ret = 0x00;
-            break;
-        case 1:
-        case 2:
-            ret = 0xff; /* write-only */
-            break;
-        case 3:
-            switch (z->haddr) {
-                case 0x001: /* CFSR: not Busy, code FIFO empty (CBUSY set when empty) */
-                    ret = 0x04;
-                    break;
-                case 0x008: /* ISR: nothing pending */
-                    ret = 0x00;
-                    break;
-                case 0x022: /* DeviceID */
-                    ret = 0x33;
-                    break;
-                case 0x023: /* Revision */
-                    ret = 0x01;
-                    break;
-                default:
-                    ret = z->ram[z->haddr & 0x3ff];
-                    break;
-            }
-            break;
-    }
-    rrg_log("ZR36060: read %i (%03X) = %02X\n", a & 3, z->haddr, ret);
-    return ret;
-}
-
-static void
-zr36060_write(zr36060_t *z, int a, uint8_t val)
-{
-    if (z->reset)
-        return;
-    switch (a & 3) {
-        case 0:
-            break; /* code FIFO: no decompression */
-        case 1:
-            z->haddr = (z->haddr & 0x0ff) | ((val & 3) << 8);
-            break;
-        case 2:
-            z->haddr = (z->haddr & 0x300) | val;
-            break;
-        case 3:
-            rrg_log("ZR36060: %03X = %02X\n", z->haddr, val);
-            if ((z->haddr != 0x022) && (z->haddr != 0x023))
-                z->ram[z->haddr & 0x3ff] = val;
-            if (z->haddr == 0x000)
-                z->ram[0x000] = val & 0x01; /* Load is done at once; SyncRst stays */
-            break;
-    }
-}
-
 /* --- The port and the board ---------------------------------------------- */
 
 #define VR_VINCTL0      0x00
@@ -488,6 +408,8 @@ zr36060_write(zr36060_t *z, int a, uint8_t val)
 
 #define CC_CODECEN     (1 << 0)
 #define CC_CMDEXECTRIG (1 << 2)
+#define CC_DATAIN      (1 << 3)
+#define CC_STOPCODEC   (1 << 5)
 #define CC_TRANSEN     (1 << 6)
 
 struct mga_vin_t {
@@ -501,13 +423,17 @@ struct mga_vin_t {
     int      cap_win;     /* the window capturing the field now arriving, -1 none */
     int      cmd_pause;   /* a paused command list: the qword to go on from, -1 none */
     int      cmd_rd;      /* read data area qword pointer */
+    int      xfer_field;  /* compressed data of a field is being transferred */
+    int      xfer_stopped; /* stopcodec: the field is over, no more until re-enabled */
+    uint32_t xfer_acc;    /* decompression: the last bytes sent, for the FFD9 watch */
+    uint32_t xfer_fields;
 
     /* the Rainbow Runner G */
     int            board;
     void          *i2c;    /* i2c_gpio on MISC<1:0> */
     ks0127_t       ks;
     maven_t        mav;
-    zr36060_t      zr;
+    zr36060_t     *zr;
     tvtuner_t     *tuner;
     msp34xx_t     *msp;
     tv_chanlist_t *chans;
@@ -589,17 +515,20 @@ codec_cmd_base(const mga_vin_t *v)
 static uint8_t
 codec_dev_read(mga_vin_t *v, int a)
 {
-    /* I33 mode puts out address bits 10:8; the ZR36060 decodes two */
-    if (v->board == MGA_RRG_RRG)
-        return zr36060_read(&v->zr, a);
+    /* I33 mode puts out address bits 10:8. On the Rainbow Runner G the
+       ZR36060 answers with bit 2 set and sees the low two inverted:
+       Matrox's RRMJPEG.VXD sends every address as (~a & 7) -- 4 the data,
+       5 and 6 the host address, 7 the code FIFO. */
+    if ((v->board == MGA_RRG_RRG) && (a & 4))
+        return zr36060_read(v->zr, ~a & 3);
     return 0xff;
 }
 
 static void
 codec_dev_write(mga_vin_t *v, int a, uint8_t val)
 {
-    if (v->board == MGA_RRG_RRG)
-        zr36060_write(&v->zr, a, val);
+    if ((v->board == MGA_RRG_RRG) && (a & 4))
+        zr36060_write(v->zr, ~a & 3, val);
 }
 
 /* Runs the command list from qword 'q' to a stop or a pause. */
@@ -632,7 +561,10 @@ codec_run(mga_vin_t *v, int q)
             int       b = 0;
 
             for (int i = 0; i < count; i++) {
-                vin_vram_wb(v, rd + v->cmd_rd * 8 + b, codec_dev_read(v, a));
+                const uint8_t rv = codec_dev_read(v, a);
+
+                vin_log("MGA CODEC: read addr %X = %02X -> read area +%03X\n", a, rv, v->cmd_rd * 8 + b);
+                vin_vram_wb(v, rd + v->cmd_rd * 8 + b, rv);
                 if (++b == 8) {
                     b = 0;
                     v->cmd_rd = (v->cmd_rd + 1) & 63;
@@ -646,6 +578,7 @@ codec_run(mga_vin_t *v, int q)
                 const uint32_t wa = base + (q + (i >> 2)) * 8 + (i & 3) * 2;
                 const uint16_t w  = vin_vram_rb(v, wa) | (vin_vram_rb(v, wa + 1) << 8);
 
+                vin_log("MGA CODEC: write word %04X\n", w);
                 codec_dev_write(v, (w >> 8) & 0x0f, w & 0xff);
             }
             q += (count + 3) >> 2;
@@ -666,6 +599,105 @@ codec_run(mga_vin_t *v, int q)
     v->cmd_pause = -1;
 }
 
+/* Compressed data, CODEC to frame buffer (codecdatain 1): the code FIFO's
+   bytes go into the circular compressed data area at CODECHARDPTR, a dword
+   at a time; passing CODECHOSTPTR sets blvlpen. The byte that empties the
+   FIFO is the field's last (the CODEC's EOI/LCODE pin): CODECLCODE takes
+   the pointer after it, a paused command list goes on, and with stopcodec
+   the transfers end there. All of a field moves at once, when it is ready
+   or when the transfers are enabled: nothing here takes bus time. */
+static void
+codec_xfer_in(mga_vin_t *v)
+{
+    const uint32_t ctl   = v->r[VR_CODECCTL >> 2];
+    const uint32_t start = v->r[VR_CODECADDR >> 2] & 0x00fffc00;
+    const uint32_t mask  = (codec_bufsize(v) >> 2) - 1;
+    const int      fa    = (ctl >> 8) & 7;
+    uint32_t       ptr   = v->r[VR_CODECHARDPTR >> 2] & mask;
+    const uint32_t host  = v->r[VR_CODECHOSTPTR >> 2] & mask;
+    int            n     = 0;
+    int            lvl   = 0;
+
+    if ((v->board != MGA_RRG_RRG) || !(ctl & CC_CODECEN) || !(ctl & CC_TRANSEN) || !(ctl & CC_DATAIN) || v->xfer_stopped)
+        return;
+    if (!zr36060_code_avail(v->zr))
+        return;
+    while (zr36060_code_avail(v->zr) > 0) {
+        uint8_t b[4] = { 0xff, 0xff, 0xff, 0xff };
+
+        for (int i = 0; (i < 4) && (zr36060_code_avail(v->zr) > 0); i++)
+            b[i] = codec_dev_read(v, fa);
+        vin_vram_touch(v, start + ptr * 4, 4, 1);
+        for (int i = 0; i < 4; i++)
+            vin_vram_wb(v, start + ptr * 4 + i, b[i]);
+        ptr = (ptr + 1) & mask;
+        n += 4;
+        if (ptr == host)
+            lvl = 1;
+    }
+    v->r[VR_CODECHARDPTR >> 2] = ptr;
+    v->r[VR_CODECLCODE >> 2]   = ptr;
+    v->xfer_fields++;
+    if ((v->xfer_fields <= 4) || !(v->xfer_fields & 63))
+        vin_log("MGA CODEC: field %u in, %i bytes, CODECHARDPTR %04X, CODECHOSTPTR %04X%s\n", v->xfer_fields, n, ptr, host,
+                lvl ? ", level" : "");
+    if (lvl)
+        v->vstatus |= VS_BLVLPEN;
+    if (ctl & CC_STOPCODEC)
+        v->xfer_stopped = 1;
+    /* the end of field: the command list goes on */
+    if (v->cmd_pause >= 0)
+        codec_run(v, v->cmd_pause);
+    vin_irq(v);
+}
+
+/* Compressed data, frame buffer to CODEC (codecdatain 0): the dwords from
+   CODECHARDPTR up to CODECHOSTPTR go to the CODEC's FIFO address, passing
+   CODECHOSTPTR sets blvlpen (and nothing is sent beyond it: the chip would
+   go on, and software is told to clear codectransen first). With stopcodec
+   the interface watches for FFD9h, stops there and sets dcmpeoipen. */
+static void
+codec_xfer_out(mga_vin_t *v)
+{
+    const uint32_t ctl   = v->r[VR_CODECCTL >> 2];
+    const uint32_t start = v->r[VR_CODECADDR >> 2] & 0x00fffc00;
+    const uint32_t mask  = (codec_bufsize(v) >> 2) - 1;
+    const int      fa    = (ctl >> 8) & 7;
+    uint32_t       ptr   = v->r[VR_CODECHARDPTR >> 2] & mask;
+    const uint32_t host  = v->r[VR_CODECHOSTPTR >> 2] & mask;
+    int            n     = 0;
+    int            eoi   = 0;
+
+    if ((v->board != MGA_RRG_RRG) || !(ctl & CC_CODECEN) || !(ctl & CC_TRANSEN) || (ctl & CC_DATAIN) || v->xfer_stopped)
+        return;
+    if (ptr == host)
+        return;
+    vin_vram_touch(v, start, codec_bufsize(v), 0);
+    while ((ptr != host) && !eoi) {
+        for (int i = 0; i < 4; i++) {
+            const uint8_t b = vin_vram_rb(v, start + ptr * 4 + i);
+
+            codec_dev_write(v, fa, b);
+            v->xfer_acc = (v->xfer_acc << 8) | b;
+            if ((ctl & CC_STOPCODEC) && ((v->xfer_acc & 0xffff) == 0xffd9))
+                eoi = 1;
+        }
+        ptr = (ptr + 1) & mask;
+        n += 4;
+    }
+    v->r[VR_CODECHARDPTR >> 2] = ptr;
+    if (ptr == host)
+        v->vstatus |= VS_BLVLPEN;
+    if (eoi) {
+        v->xfer_stopped = 1;
+        v->vstatus |= VS_DCMPEOIPEN;
+        v->xfer_fields++;
+    }
+    if ((v->xfer_fields <= 4) || !(v->xfer_fields & 63) || !eoi)
+        vin_log("MGA CODEC: %i bytes out, CODECHARDPTR %04X, CODECHOSTPTR %04X%s\n", n, ptr, host, eoi ? ", end of image" : "");
+    vin_irq(v);
+}
+
 static void
 codec_ctl_write(mga_vin_t *v, int byte)
 {
@@ -677,24 +709,35 @@ codec_ctl_write(mga_vin_t *v, int byte)
             v->r[VR_CODECHARDPTR >> 2] = 0;
             v->vstatus &= ~(VS_CMDCMPLPEN | VS_BLVLPEN | VS_DCMPEOIPEN);
             v->vien &= ~0x0e;
-            v->cmd_pause = -1;
+            v->cmd_pause    = -1;
+            v->xfer_stopped = 0;
+            v->xfer_acc     = 0;
             vin_irq(v);
             return;
         }
+        /* a write of the control byte re-arms transfers that stopcodec ended */
+        v->xfer_stopped = 0;
         if (ctl & CC_CMDEXECTRIG) {
             vin_log("MGA CODEC: execute, CODECADDR %08X (commands at %06X)\n", v->r[VR_CODECADDR >> 2], codec_cmd_base(v));
             v->cmd_rd = 0;
             codec_run(v, 0);
         }
+        if (ctl & CC_TRANSEN) {
+            if (ctl & CC_DATAIN)
+                codec_xfer_in(v);
+            else
+                codec_xfer_out(v);
+        }
     } else if ((byte == 3) && (ctl & CC_CODECEN)) {
         v->miscctl = ctl >> 24;
         if (v->board == MGA_RRG_RRG) {
-            const int rst = !(v->miscctl & 0x04);
-
-            if (rst && !v->zr.reset)
-                zr36060_reset(&v->zr);
-            v->zr.reset = rst;
-            v->zr.sleep = !(v->miscctl & 0x08);
+            /* the flip-flop's outputs, as Matrox's RRMJPEG.VXD drives them: bit 2
+               RESET# (07h -> 03h -> 07h pulses it), bit 3 SLEEP through an
+               inverter (07h -> 0Fh -> 07h: the pulse the chip needs after
+               power-up, registers written with it clear), bit 4 START
+               (17h while recording) */
+            zr36060_set_pins(v->zr, !!(v->miscctl & 0x04), !(v->miscctl & 0x08));
+            zr36060_set_start(v->zr, !!(v->miscctl & 0x10));
         }
         vin_log("MGA CODEC: miscctl = %02X\n", v->miscctl);
     }
@@ -880,6 +923,34 @@ rrg_tv_update(mga_vin_t *v)
     }
 }
 
+/* A line of the decoder's output (scaled as the KS0127 scales it), for the
+   ZR36060's video port. */
+static const uint8_t *
+rrg_zr_line(void *priv, int line)
+{
+    mga_vin_t     *v    = (mga_vin_t *) priv;
+    const int      srcw = vinput_width(v->vin);
+    const int      srcl = vinput_field_lines(v->vin);
+    const int      w    = ks0127_out_width(&v->ks);
+    const int      l    = ks0127_out_lines(&v->ks, srcl);
+    const uint8_t *in   = vinput_line(v->vin, (line * srcl) / l);
+    static uint8_t buf[1024 * 2];
+
+    if (!in)
+        return NULL;
+    if (w == srcw)
+        return in;
+    for (int p = 0; (p < w) && (p < 1022); p += 2) {
+        const int sp = ((p * srcw) / w) & ~1;
+
+        buf[p * 2]     = in[sp * 2];
+        buf[p * 2 + 1] = in[sp * 2 + 1];
+        buf[p * 2 + 2] = in[sp * 2 + 2];
+        buf[p * 2 + 3] = in[sp * 2 + 3];
+    }
+    return buf;
+}
+
 /* A video-in vsync: the field that was arriving has ended. */
 static void
 vin_timer(void *priv)
@@ -910,9 +981,13 @@ vin_timer(void *priv)
         vin_irq(v);
     }
 
-    /* the CODEC's end of field resumes a paused command list */
-    if ((v->cmd_pause >= 0) && (v->r[VR_CODECCTL >> 2] & CC_CODECEN))
-        codec_run(v, v->cmd_pause);
+    if (v->board == MGA_RRG_RRG) {
+        /* the field that ended went through the ZR36060 too */
+        if ((v->r[VR_VINCTL >> 2] & 1) && ks0127_powered(&v->ks))
+            zr36060_field_in(v->zr, rrg_zr_line, v, ks0127_out_width(&v->ks),
+                             ks0127_out_lines(&v->ks, vinput_field_lines(v->vin)), vinput_field(v->vin) != 0);
+        codec_xfer_in(v);
+    }
 
     vinput_next_field(v->vin);
     rrg_tv_update(v);
@@ -989,8 +1064,8 @@ mga_vin_write(mga_vin_t *v, uint32_t addr, uint8_t val)
             break;
     }
     v->r[ri] = (v->r[ri] & ~(0xffu << sh)) | ((uint32_t) val << sh);
-    if (vin_log_on() && (sh == 0))
-        vin_log("MGA VIN: write 3E%02X byte 0 = %02X\n", addr & ~3, val);
+    if (vin_log_on() && ((sh == 0) || (addr >= 0x40)))
+        vin_log("MGA VIN: write 3E%02X byte %i = %02X\n", addr & ~3, sh / 8, val);
 
     switch (addr & ~3) {
         case VR_VINCTL0:
@@ -1010,6 +1085,10 @@ mga_vin_write(mga_vin_t *v, uint32_t addr, uint8_t val)
             break;
         case VR_CODECCTL:
             codec_ctl_write(v, sh / 8);
+            break;
+        case VR_CODECHOSTPTR:
+            if (sh == 8)
+                codec_xfer_out(v);
             break;
         default:
             break;
@@ -1187,8 +1266,9 @@ mga_vin_reset(mga_vin_t *v)
     if (v->board == MGA_RRG_RRG) {
         ks0127_reset(&v->ks);
         maven_reset(&v->mav);
-        zr36060_reset(&v->zr);
-        v->zr.reset = 1; /* the flip-flop powers up cleared: RESET# low */
+        zr36060_set_pins(v->zr, 1, 1);
+        zr36060_set_pins(v->zr, 0, 1); /* the flip-flop powers up cleared: RESET# low */
+        zr36060_set_start(v->zr, 0);
         if (v->tuner)
             tvtuner_reset(v->tuner);
         if (v->msp)
@@ -1221,6 +1301,7 @@ mga_vin_init(const mga_vin_host_t *host)
         i2c_sethandler(bus, 0x1b, 1, maven_i2c_start, maven_i2c_read, maven_i2c_write, maven_i2c_stop, &v->mav);
         v->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
         v->msp   = msp34xx_init(bus, 0x40, MSP_3440G);
+        v->zr    = zr36060_init();
         v->aout  = device_get_config_int("tv_audio_out");
         if (v->aout != MGA_RRG_AOUT_NONE)
             v->snd = sound_source_add_stream(I_NORMAL, rrg_aout_get_buffer, v);
@@ -1251,6 +1332,7 @@ mga_vin_close(mga_vin_t *v)
         i2c_removehandler(bus, 0x1b, 1, maven_i2c_start, maven_i2c_read, maven_i2c_write, maven_i2c_stop, &v->mav);
         tvtuner_close(v->tuner);
         msp34xx_close(v->msp);
+        zr36060_close(v->zr);
         vinput_set_source(v->vin, NULL);
         vinput_close(v->vin);
         tv_chanlist_close(v->chans);
