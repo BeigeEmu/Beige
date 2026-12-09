@@ -1031,10 +1031,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   x2), the host tone stays off Line-In and records as Mic exactly as on master, playback level identical.
   AC'97 cards share `ac97_codec_record_frame()`: 1Ah select, Mic = mono host with the 0Eh 20 dB boost,
   stereo/mono mix = Line, CD and Mic at their volumes plus PCM, gain 1Ch, PR0 silent. The rings carry
-  `AC97_IN_*` (host, line, CD). ES1370: AK4531 12h/13h switches and 18h (Linux's names; untested).
+  `AC97_IN_*` (host, line, CD). ES1370: AK4531 12h/13h switches (bit 4/3 line L/R, 2/1 CD, 0 mic) and 18h, each
+  input at its own volume (Line 08h/09h, CD 06h/07h, Mic 0Eh + 19h's +30 dB): verified with Ensoniq's Win9x
+  driver (1998 AudioPCI CD, EAPCI.VXD; Win98 SE has none for the ES1370), whose "Auxiliary" is the line jack.
+  `BEIGE_AC97_LOG=1` logs its AK4531 writes too.
   ES1869/ES1887 1Ch follows its register table (05h = record mixer 68h/6Eh/6Ah, which Win98's driver
   uses; 07h/03h = the playback mix). The CS423x line jack is on AUX1 (Crystal's "Line In"). OPTi,
-  Aztech and YMF7xx use the WSS LSS path. Guest results: ES1371, ES1869 and CS4236B PASS; SB16 CD recording 660 Hz at the
+  Aztech and YMF7xx use the WSS LSS path. Guest results: ES1370, ES1371, ES1869 and CS4236B PASS; SB16 CD recording 660 Hz at the
   expected -20 dBFS. `BEIGE_AC97_LOG=1` logs every guest AC'97 codec register read and write (beige.log). The
   Recording master slider that VIA's 1999 WDM driver (VIAUDIO.SYS 4.10.01.3103) leaves greyed is the driver's:
   its topology has only a mute after the record mux (per-source volumes are 1Ch); it never reads 1Ch or 00h.
