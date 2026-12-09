@@ -289,7 +289,7 @@ spitfire_out(uint16_t addr, uint8_t val, void *priv)
     svga_t     *svga = &spf->svga;
     uint8_t     old;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && (addr != 0x3de) && (addr != 0x3df) && !(svga->miscout & 1))
         addr ^= 0x60;
 
     switch (addr) {
@@ -340,7 +340,7 @@ spitfire_in(uint16_t addr, void *priv)
     spitfire_t *spf  = (spitfire_t *) priv;
     svga_t     *svga = &spf->svga;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && (addr != 0x3de) && (addr != 0x3df) && !(svga->miscout & 1))
         addr ^= 0x60;
 
     switch (addr) {
@@ -598,8 +598,8 @@ spitfire_pci_read(int func, int addr, UNUSED(int len), void *priv)
         case 0x30:
             ret = spf->pci_regs[0x30] & 0x01;
             break;
-        case 0x31:
-            ret = 0x00;
+        case 0x31: /* 32K: address bits 15 and up */
+            ret = spf->pci_regs[0x31] & 0x80;
             break;
         case 0x32:
         case 0x33:
@@ -625,6 +625,16 @@ spitfire_pci_read(int func, int addr, UNUSED(int len), void *priv)
 }
 
 static void
+spitfire_update_rom(spitfire_t *spf)
+{
+    if ((spf->pci_regs[0x30] & 0x01) && (spf->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
+        const uint32_t a = (spf->pci_regs[0x33] << 24) | (spf->pci_regs[0x32] << 16) | ((spf->pci_regs[0x31] & 0x80) << 8);
+        mem_mapping_set_addr(&spf->bios_rom.mapping, a, 0x8000);
+    } else
+        mem_mapping_disable(&spf->bios_rom.mapping);
+}
+
+static void
 spitfire_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
     spitfire_t *spf = (spitfire_t *) priv;
@@ -636,6 +646,7 @@ spitfire_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0x04:
             spf->pci_regs[0x04] = val & 0xa7;
             spitfire_update_mappings(spf);
+            spitfire_update_rom(spf);
             break;
         case 0x05:
             spf->pci_regs[0x05] = val & 0x02;
@@ -655,16 +666,11 @@ spitfire_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             spitfire_update_mappings(spf);
             break;
         case 0x30:
+        case 0x31:
         case 0x32:
         case 0x33:
-            spf->pci_regs[addr] = val;
-            if (addr == 0x32)
-                spf->pci_regs[0x32] &= 0x80;
-            if ((spf->pci_regs[0x30] & 0x01) && (spf->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
-                uint32_t a = (spf->pci_regs[0x33] << 24) | (spf->pci_regs[0x32] << 16);
-                mem_mapping_set_addr(&spf->bios_rom.mapping, a, 0x8000);
-            } else
-                mem_mapping_disable(&spf->bios_rom.mapping);
+            spf->pci_regs[addr] = (addr == 0x30) ? (val & 0x01) : val;
+            spitfire_update_rom(spf);
             break;
         case 0x3c:
             spf->pci_regs[0x3c] = val;
@@ -761,7 +767,7 @@ spitfire_init(const device_t *info)
     spitfire_cop_init(spf);
     spitfire_video_init(spf);
 
-    pci_add_card(PCI_ADD_VIDEO, spitfire_pci_read, spitfire_pci_write, spf, &spf->slot);
+    pci_add_card(PCI_ADD_NORMAL, spitfire_pci_read, spitfire_pci_write, spf, &spf->slot);
 
     return spf;
 }
