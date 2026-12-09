@@ -2200,8 +2200,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     the analog out's mute (Linux calls it bit 2); an RMW write of the attribute alone with START (the data
     byte unchanged) succeeds without a device; STOP after a read clocks in the last byte; task condition
     0Dh is the second field, 0Eh the first. Verified in Win98 SE with LifeView FlyVideo 20.36P: tuning,
-    picture following the channel, snow on empty channels, capture to AVI. Its Standard Scan lists every
-    channel (open: what it tests is unknown). `BEIGE_SAA7134_LOG=1/2/3`.
+    picture following the channel, snow on empty channels, capture (MPEG-1). Standard Scan (2026-12-09, branch
+    `fly2`): the app tunes with VIDEOCONTROL mode 1200h, which leaves CAP7134.SYS's station test (mode
+    1000h:1100h) on 216A5h: FL set and the ADC not 4 is a station. So no station reads ADC 4 on this board
+    (`tvtuner_set_afc_idle()`; the TDA9887 holds its VCO at the AFC window's border with no IF; other boards
+    keep 0), and the tuner's AFC follows a retune at the next I2C START to it, not the next field: the scan
+    finds E2/E5/E21/E25/E39 only. LINE2 (the tuner's mono out) and the decoder share one audio reader on one
+    source (two readers split its sound and LINE2 was silent); a dual broadcast's mono is language 1. TV sound
+    reaches the SB16 line-in in Mono (LINE2) and A2 Stereo (decoder) alike. `BEIGE_SAA7134_LOG=1/2/3`.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
