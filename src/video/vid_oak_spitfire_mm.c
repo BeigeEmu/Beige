@@ -461,6 +461,9 @@ cop_start(spitfire_t *spf)
         case 0xa:
         case 0xb:
         case 0xc:
+        case 0xd: /* not in the 64107's book; Oak's 64111 driver uses it as a
+                     plain PxBlt from the source map (its software cursor's
+                     save and restore) */
             cop_pxblt(spf, func);
             break;
         default:
