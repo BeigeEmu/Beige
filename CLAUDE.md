@@ -3450,6 +3450,17 @@ v1aud-dos`, F8 ->
   (`virge`), and before them Matrox (`mga`), Voodoo (`voodoo`) and Imagine 128 (`n9`). A new GPU port starts from a
   copy of its own, never by linking `nv_gpu_vk.c`, so a change to one card's plumbing needs no tests of another's.
 
+- Oak Spitfire, Real Vision RV111 (OTI-64111) and Warp 5 (OTI-64317) (2026-12-08/09, branch `oak`,
+  `vid_oak_spitfire*.c`, `oti64111_rv111` / `oti64317_warp5`, add-in PCI, 104E:0111/0317; BIOSes
+  `roms/video/oti/Real Vision RV111 (OTI64111) 111.18.bin`, `Oak OTI-64111 Spitfire 1996-11-05.vbi`,
+  `Oak Warp 5 (OTI64317) 1997-11-24.bin`). The 64107 book's registers (3DE/3DF extended, MMIO co-processor
+  10h-7Fh, cursor/window 80h-A3h); the 64111's extended I/O block (BAR2, XR index/data at E4h/E5h, clocks
+  XR08-0D, I2C at 90h) from its BIOS. Colour compare 06h = compare off and co-processor function D = PxBlt, and the
+  cursor layout (per 32-pixel half an XOR then an AND dword, 16 bytes a line), all from OAKVGA.DRV 2.403.
+  WfW 3.11 runs Oak's driver at 640x480x8 (rig `Work-Rigs\oak\oak-rv111-w31`). The multimedia port / video window
+  and the TV parts (SAA7110A or SAA7111, FI1216(MK2) at C4h, TDA8425) follow the 64107 book and are not yet tried
+  with OAKCAP.DRV. `BEIGE_SPITFIRE_LOG=1..4`. Report: `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
+
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
 The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
