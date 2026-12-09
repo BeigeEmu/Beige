@@ -87,7 +87,7 @@ tv_module_std(const tv_module_t *m, int fm)
         case TV_PLAN_NTSC_CABLE:
             /* BTSC on the 3400C/3451G; the 34x5D has no BTSC decoder and
                finds M Dual-FM (its table 6-13), mono here */
-            return (m->msp_type == MSP_3405D) ? 0x0002 : 0x0020;
+            return (m->msp_type == MSP_3405D) ? 0x0002 : 0x0020; /* BTSC on the 3440G too */
         default:
             return 0x0003;
     }

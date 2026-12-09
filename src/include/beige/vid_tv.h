@@ -99,7 +99,7 @@ extern const char *tvtuner_name(int type);
 enum {
     MSP_3400C = 0,
     MSP_3451G,
-    MSP_3405D, /* Voodoo3 3500 TV: FM stereo, autodetect, no NICAM */
+    MSP_3405D, /* FM stereo, autodetect, no NICAM, no BTSC */
     MSP_3440G, /* Beige: the Rainbow Runner G's (34x0G family) */
     MSP_COUNT
 };

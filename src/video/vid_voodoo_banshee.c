@@ -177,7 +177,7 @@ typedef struct banshee_t {
     void *i2c, *i2c_ddc, *ddc;
     void *bt868; /* Beige: the 3500 TV's Bt869 TV encoder */
     /* Beige: the 3500 TV's VPX 3225D decoder (86h) and its TV part: tuner
-       (C0h), MSP 3405D (80h), channel list and audio-out (vid_tvmod.c) */
+       (C0h), MSP 3440G (80h), channel list and audio-out (vid_tvmod.c) */
     vpx3225_t    *vpx;
     tv_module_t  *tv;
     vinput_src_t *vin_test; /* the vin_source option's picture, on the composite socket */
@@ -3744,7 +3744,10 @@ banshee_tv_init(banshee_t *banshee, int type)
     banshee->tv    = tv_module_init("Voodoo3 3500 TV", banshee->vin, plan, device_get_config_string("tv_channels"),
                                     device_get_config_int("tv_audio_out"));
     tv_module_add_tuner(banshee->tv, bus, 0x60, tuner);
-    tv_module_add_msp(banshee->tv, bus, 0x40, MSP_3405D);
+    /* Beige: the US board's MSP decodes BTSC: 3dfxV3TV.sys selects standard
+       20h (BTSC stereo), VisualReality offers SAP, and the driver knows the
+       34x0G family by product code (28h/32h); the 3405D has no BTSC */
+    tv_module_add_msp(banshee->tv, bus, 0x40, MSP_3440G);
 
     if (source == VINPUT_BARS)
         banshee->vin_test = vinput_src_open("bars:", pal);
@@ -3881,8 +3884,8 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
        Win2000 3dfxV3TV.inf I2cAddress 0x43): the Bt869 TV encoder, a Micronas
        VPX 3225D video decoder at 86h, a Philips tuner at C0h (FM1236 on the
        NTSC boards, with the FM radio; FI1216 MK2 on the PAL ones) and an
-       MSP 3405D at 80h, the board's sound decoder (its data sheet is the
-       one in the board's parts list). */
+       MSP 3440G at 80h, the board's sound decoder (BTSC; 3dfx's 3500 TV
+       documents carry the 3405D's data sheet, but the driver selects BTSC). */
     if ((type == TYPE_V3_3500) || (type == TYPE_V3_3500_COMPAQ) || (type == TYPE_V3_3500_SI))
         banshee_tv_init(banshee, type);
     banshee->vin_done = VIDIN_STATUS_NONE_READY;
