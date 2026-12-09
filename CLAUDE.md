@@ -2298,6 +2298,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`vid_ati_rage128_bm.c`). `tools/dsprobe` (Open Watcom) is a DirectShow probe for Win98 guests: filters, pins,
     mediums, connections, crossbar route, preview or AVI capture, log in C:\DSPROBE.LOG. The Rage 128 register
     harness now links on Windows (`CC=gcc tests/video/rage128/reg-harness/build.sh`; 7337 pass).
+    Branch `aiw128c`: MMC's Digital VCR (MPEG with the TV's sound through the emulated line input), stills and its
+    input button work, PAL and NTSC; an NTSC plan patches the BIOS multimedia table's tuner (ROM table +38h, byte 0
+    4:0) to type 1, FI1236, or MMC offers only PAL countries. VBI_EN stores blank VBI lines and raises VBI0/VBI1
+    (no source carries VBI data). Open: TV-on-Demand (black, its file stays empty).
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
