@@ -32,7 +32,7 @@ endif()
 
 if(NOT CPPTHREADS AND WIN32)
     find_package(Threads REQUIRED)
-    target_link_libraries(86Box Threads::Threads)
+    target_link_libraries(Beige Threads::Threads)
 endif()
 
 if(SDL2)
@@ -41,21 +41,21 @@ if(SDL2)
     add_compile_definitions(USE_SDL2_LIB)
     include_directories(${SDL2_INCLUDE_DIRS})
     if(STATIC_BUILD AND TARGET SDL2::SDL2-static)
-        target_link_libraries(86Box SDL2::SDL2-static)
+        target_link_libraries(Beige SDL2::SDL2-static)
     elseif(TARGET SDL2::SDL2)
-        target_link_libraries(86Box SDL2::SDL2)
+        target_link_libraries(Beige SDL2::SDL2)
     else()
-        target_link_libraries(86Box ${SDL2_LIBRARIES})
+        target_link_libraries(Beige ${SDL2_LIBRARIES})
     endif()
 else()
     find_package(SDL3 REQUIRED)
-    target_link_libraries(86Box SDL3::Headers)
+    target_link_libraries(Beige SDL3::Headers)
     if(STATIC_BUILD AND TARGET SDL3::SDL3-static)
-        target_link_libraries(86Box SDL3::SDL3-static)
+        target_link_libraries(Beige SDL3::SDL3-static)
     elseif(TARGET SDL3::SDL3)
-        target_link_libraries(86Box SDL3::SDL3)
+        target_link_libraries(Beige SDL3::SDL3)
     else()
-        target_link_libraries(86Box ${SDL3_LIBRARIES})
+        target_link_libraries(Beige ${SDL3_LIBRARIES})
     endif()
 endif()
 
@@ -86,7 +86,7 @@ if(USE_SDL_SHADER)
 
     target_sources(ui PRIVATE sdl_shader.c)
 
-    target_link_libraries(86Box ${GLESV2_LIBRARY})
+    target_link_libraries(Beige ${GLESV2_LIBRARY})
     target_include_directories(ui PRIVATE ${GLESV2_INCLUDE_DIR})
 endif()
 
@@ -124,7 +124,7 @@ if(NOT SDL2)
     target_link_libraries(ui SDL3::Headers)
     target_link_libraries(osd_backend SDL3::Headers)
 endif()
-target_link_libraries(86Box osd_backend)
+target_link_libraries(Beige osd_backend)
 
 target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
 
@@ -137,7 +137,7 @@ endif()
 
 if(WIN32)
     enable_language(RC)
-    target_sources(86Box PUBLIC ../qt/86Box-qt.rc)
+    target_sources(Beige PUBLIC ../qt/86Box-qt.rc)
 
     # CMake 3.22 messed this up for clang/clang++
     # See https://gitlab.kitware.com/cmake/cmake/-/issues/22611
@@ -146,7 +146,7 @@ if(WIN32)
         # we include ours in 86Box.rc. We therefore need to pass the manifest
         # directly as as a source file, so the linker can use that instead.
         set_property(SOURCE ../qt/86Box-qt.rc DIRECTORY .. PROPERTY COMPILE_DEFINITIONS NO_INCLUDE_MANIFEST)
-        target_sources(86Box PRIVATE ../qt/86Box.manifest)
+        target_sources(Beige PRIVATE ../qt/86Box.manifest)
     endif()
 
     if (MINGW)
