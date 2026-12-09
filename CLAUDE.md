@@ -2171,6 +2171,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (+-40 kHz), 3 / 4 with the tuner 40-125 / >125 kHz below it, 1 / 0 above it, 0 with no carrier -- as
     GRAPPLER's scan hill-climbs and PIXELFM's seek tables expect; the Pinnacle and Hauppauge scans only want
     2 on the channel's frequency (PCTV Radio's autoscan: 60 s per station, see above).
+    More Bt848/878 boards (2026-12-08/09, branch `bt8xx`; `F:\Claude\Beige\Reports\TV capture - Bt8xx boards
+    2026-12-08.md`, the board list with sources): `bt_boards[]` [6]-[18], each a capture card choice -- ATI TV
+    Wonder (1002:0001, NTSC) and VE (1002:0003, PAL B/G), AVerMedia AVerTV98 (Bt848), AVerTV Stereo /
+    TVCapture 98 (1461:0002), AVerTV Studio / TVPhone 98 (1461:0001, FM), Hauppauge WinCast/TV (Bt848, tagged
+    EEPROM), LifeView FlyVideo EZ/II (Bt848) and 98FM (1852:1852), AIMS Lab Video Highway Xtreme (Bt848,
+    TEA5757 radio), PixelView PV-BT878P+ rev. 4C/8E, 4E, 2E/2F and PlayTV Pro PV-BT848P+. A board's audio is
+    generic: `amask`/`amux[tuner, radio, audio-in, internal]`/`amute` on GPIO with `aflags` (BTA_MUTE, DRIVEN:
+    undriven pins read as inhibited, TDA9850 a BTSC decoder at B4h, TEA5757 a 3-wire radio on GPIO, FM_ST,
+    INTERN), `stmask`/`st_stereo`/`st_lang2` a stereo/SAP mode on GPIO, `ee41`/`ee42` AVerMedia's EEPROM tuner
+    bytes. Older boards [1]-[5] keep their own paths; configs are unchanged. Verified: the AVerTV98 with
+    AVerMedia's AVerTV98 CD (VfW driver AVerTV98.INF, AVerTV98 app) in Windows 98 SE -- autoscan finds E2 and
+    E21, channel keys switch 2 <-> 21 with the picture following, TV sound through the SB16 Line-In (-49.7
+    dBFS). ATI TV Wonder: ATI's WDM stack (BT848.SYS + ATIVTUTW/ATIVXSTW) installs and captures, but ATI's
+    MMC TV program exits at start and the launch pad offers Video In only: the stack takes the board's
+    tuner and audio from an ATI record in the EEPROM (0Eh points at it: length, [0] tuner type -- 1 NTSC M,
+    3 PAL B/G, 4 PAL I --, [1] bit 4 / 3:0 audio, [2] forced to 7), worked out from the drivers' disassembly;
+    the record Beige writes is read but the TV program still exits (open; no dump of a real card).
+    `BEIGE_BT_EE="<offset>=<hex bytes>"` overrides EEPROM bytes of the ATI boards for such tests. The others
+    follow bttv's tables (and the vendors' INFs) without a guest run.
   - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500

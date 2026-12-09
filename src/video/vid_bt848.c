@@ -38,9 +38,10 @@
  *          The I2C master works in both its software (SCL/SDA) and
  *          hardware modes (the 878A's NOSTART/NOSTOP too); on the bus is
  *          a blank 256-byte 24C02 at A0h, as the boards' ID EEPROM, which
- *          the 878A reads its subsystem IDs from at reset. No tuner, no
- *          audio decoder. GPIO: the 24-bit port with its output enables;
- *          nothing is connected, inputs read 0.
+ *          the 878A reads its subsystem IDs from at reset (a TV board fills
+ *          it as its maker did). The bare chip has no tuner and no audio
+ *          decoder, and nothing on its 24-bit GPIO port (inputs read 0);
+ *          the TV boards wire them as below.
  *
  *          The 878A's function 1 is its audio DMA: the A/D path packets
  *          (ALP_LEN bytes per line, AFP_LEN lines per field) arrive at the
@@ -58,7 +59,11 @@
  *          sound, 0 audio-in) with GPIO 3 a mute; on the WinTV-PCI GPIO 2
  *          (its 4052's inhibit) mutes; on the PixelView PlayTV Pro a
  *          HEF4052 on GPIO 1:0 (0 the tuner's FM, 1 its TV sound, 2 the
- *          stereo decoder, 3 audio-in) inhibited by GPIO 3. It is a sound
+ *          stereo decoder, 3 audio-in) inhibited by GPIO 3; on the boards
+ *          from [6] on (ATI, AVerMedia, WinCast, FlyVideo, VHX, PixelView)
+ *          a generic GPIO switch from the board table (amask/amux/amute,
+ *          aflags: a TDA9850 at B4h, a TEA5757 radio, stereo/SAP pins).
+ *          It is a sound
  *          source cabled to the sound card's line input (default: the boards
  *          shipped with a cable to it; the card's line volume and filter) or
  *          CD input, straight to the host, or not connected.
