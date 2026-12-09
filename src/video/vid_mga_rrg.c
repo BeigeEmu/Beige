@@ -39,9 +39,11 @@
  *          (Linux's ks0127.c: D8h on the add-on, DAh on the Marvel's
  *          board); this model puts that bus on the DAC's MISC<1:0> pins
  *          (XGENIODATA bit 4 data, bit 5 clock), the pins Linux's matroxfb
- *          uses for the G200's TV encoder bus -- an inference, no Matrox
- *          driver being on disk to check it. The tuner is at C2h (a Philips
- *          MK2 can's address with AS open) and the MSP at 80h, inferred too.
+ *          uses for the G200's TV encoder bus. Matrox's own drivers (display
+ *          5.55, Video Tools 1.54) confirm it: they drive that bus, find the
+ *          KS0127 at D8h, the MSP at 80h, the tuner at C2h, and the board's
+ *          MGA-TVO (Maven) TV-out encoder at 36h, which MGAU.VXD needs to see
+ *          before it calls the board a Rainbow Runner.
  *          The CODEC flip-flop (CODECCTL miscctl): bit 2 the ZR36060's
  *          RESET#, bit 3 its SLEEP# (Marvel/Linux's board notes, the only
  *          two it confirms). The ZR36060 answers its host interface (ADDR
@@ -54,9 +56,9 @@
  *          Capture\Samsung): registers 00h-3Fh, gamma tables beyond;
  *          STAT from the source (CHIPID 1 = KS0127, NOVID, FFRDET 60 Hz,
  *          PALDET, CDET/HLOCK/CLOCK on a signal), CMDE's low nibble 0 (a
- *          KS0127, not a 0127B), INSEL picking the socket (0 = AY0 the
- *          tuner; other composite choices the composite socket, 8-Fh the
- *          S-Video socket -- the board's wiring is inferred), HSCL/VSCL
+ *          KS0127, not a 0127B), INSEL picking the socket (1 = AY1 the
+ *          tuner, 2 = AY2 the composite socket, 8 the S-Video socket, as
+ *          Matrox's RRCTRL.VXD sets them), HSCL/VSCL
  *          scaling the lines it sends, POWDN stopping them.
  *
  *          BEIGE_TV_LOG=1 logs the board's parts, BEIGE_MGA_VIN_LOG=1 the
@@ -248,13 +250,93 @@ ks0127_i2c_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
     ks->pos = 0;
 }
 
-/* The socket INSEL picks: TV_INPUT_TUNER (AY0), _COMPOSITE or _SVIDEO. */
+/* --- MGA-TVO (Maven) ------------------------------------------------------ */
+
+/* The RR-G's TV-out encoder, at 1Bh on the same bus. Matrox's display driver
+   (MGAU.VXD 5.55: its board probe at 36h then 34h) reads its version register
+   B2h and, finding it, reports the board as a Rainbow Runner to RRAPI.DLL
+   (ExtEscape 8009h bit 3); without it the Video Tools find no board at all.
+   Its register reads are reversed, as Linux's matroxfb_maven has them: START,
+   address with the read bit, the master then sends the register (the Maven
+   ACKs it), reads the value and NACKs. Writes are plain: register, data...
+   Only the register file is kept: nothing is encoded. */
+#define MAVEN_VERSION 0x13 /* MGA-TVO-B; MGAU's tables know 11h, 13h and 14h */
+
+typedef struct maven_t {
+    uint8_t regs[256];
+    uint8_t index;
+    uint8_t pos;     /* bytes of a write transfer */
+    uint8_t want_ix; /* a read transfer still waiting for its register */
+} maven_t;
+
+static void
+maven_reset(maven_t *m)
+{
+    memset(m->regs, 0, sizeof(m->regs));
+    m->regs[0xb2] = MAVEN_VERSION;
+    m->index = m->pos = m->want_ix = 0;
+}
+
+static uint8_t
+maven_i2c_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+
+    m->pos     = 0;
+    m->want_ix = read;
+    return 1;
+}
+
+static uint8_t
+maven_i2c_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+    uint8_t  ret;
+
+    if (m->want_ix)
+        return 0xff; /* SDA left to the master's register byte */
+    ret = (m->index == 0xb2) ? MAVEN_VERSION : m->regs[m->index];
+    rrg_log("Maven: read %02X = %02X\n", m->index, ret);
+    m->index++;
+    return ret;
+}
+
+static uint8_t
+maven_i2c_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+
+    if (m->want_ix) { /* the register of a reversed read */
+        m->want_ix = 0;
+        m->index   = data;
+        return 1;
+    }
+    if (m->pos++ == 0) {
+        m->index = data;
+        return 1;
+    }
+    rrg_log("Maven: %02X = %02X\n", m->index, data);
+    m->regs[m->index++] = data;
+    return 1;
+}
+
+static void
+maven_i2c_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+
+    m->pos = m->want_ix = 0;
+}
+
+/* The socket INSEL picks, as Matrox's RRCTRL.VXD sets it: 1 the tuner (AY1),
+   2 the composite socket (AY2), 8 the S-Video socket; other composite codes
+   are taken as the composite socket, 9-Fh as S-Video. */
 static int
 ks0127_input(const ks0127_t *ks)
 {
     const int insel = ks->regs[KS_CMDB] & 0x0f;
 
-    if (insel == 0)
+    if (insel == 1)
         return TV_INPUT_TUNER;
     if (insel >= 8)
         return TV_INPUT_SVIDEO;
@@ -424,6 +506,7 @@ struct mga_vin_t {
     int            board;
     void          *i2c;    /* i2c_gpio on MISC<1:0> */
     ks0127_t       ks;
+    maven_t        mav;
     zr36060_t      zr;
     tvtuner_t     *tuner;
     msp34xx_t     *msp;
@@ -706,6 +789,34 @@ vin_capture(mga_vin_t *v, int w)
     }
 }
 
+/* Raw VBI (vbicap 01b, Task B): the decoder's VBI lines as samples, written
+   at VBIADDR. Matrox's RRVBI.VXD takes 16 lines of 1440 bytes a field and
+   looks there for Macrovision's pseudo-sync pulses (runs of samples at sync
+   tip level, 21 or less) on a KS0127 without MAC_DET; finding three it
+   reports the source copy protected and PC-VCR refuses to record. No source
+   here carries VBI data (closed captions, teletext): the lines are blanking
+   level. */
+#define VIN_RAW_VBI_LINES 16
+#define VIN_RAW_VBI_BYTES 1440
+#define VIN_RAW_VBI_BLANK 0x40 /* an inference: sync tip near 0, as the threshold implies */
+
+static void
+vin_raw_vbi(mga_vin_t *v, int w)
+{
+    const uint32_t base = v->r[(VR_VBIADDR0 >> 2) + w] & 0xfffff8;
+    const uint32_t len  = VIN_RAW_VBI_LINES * VIN_RAW_VBI_BYTES;
+
+    vin_vram_touch(v, base, len, 1);
+    for (uint32_t i = 0; i < len; i++)
+        vin_vram_wb(v, base + i, VIN_RAW_VBI_BLANK);
+    {
+        static int nlog;
+
+        if (!(nlog++ & 63))
+            vin_log("MGA VIN: window %i, raw VBI at %06X\n", w, base);
+    }
+}
+
 /* What the tuner and sockets now deliver: the source on the decoder's
    socket, and what the MSP hears. */
 static void
@@ -784,8 +895,16 @@ vin_timer(void *priv)
         if (even)
             v->vstatus |= VS_VINFIELDDETD;
         if (v->cap_win >= 0) {
-            vin_capture(v, v->cap_win);
-            v->vstatus |= VS_VINCAPD;
+            const uint32_t ctl = v->r[(VR_VINCTL0 >> 2) + v->cap_win];
+
+            if (((ctl >> 1) & 3) == 1) {
+                vin_raw_vbi(v, v->cap_win);
+                v->vstatus |= VS_RAWVBICAPD;
+            }
+            if (ctl & 1) {
+                vin_capture(v, v->cap_win);
+                v->vstatus |= VS_VINCAPD;
+            }
         }
         v->vstatus |= VS_VINVSYNCPEN;
         vin_irq(v);
@@ -803,7 +922,7 @@ vin_timer(void *priv)
     if (v->r[VR_VINCTL >> 2] & 1) {
         const int w = v->r[VR_VINNEXTWIN >> 2] & 1;
 
-        if (v->armed[w] && (v->r[(VR_VINCTL0 >> 2) + w] & 1)) {
+        if (v->armed[w] && (v->r[(VR_VINCTL0 >> 2) + w] & 7)) {
             v->cap_win  = w;
             v->armed[w] = 0;
         }
@@ -877,7 +996,7 @@ mga_vin_write(mga_vin_t *v, uint32_t addr, uint8_t val)
         case VR_VINCTL0:
         case VR_VINCTL1:
             if (sh == 0)
-                v->armed[ri] = val & 1;
+                v->armed[ri] = !!(val & 7); /* vincap or vbicap */
             break;
         case VR_VINNEXTWIN:
             if (sh == 0)
@@ -1067,6 +1186,7 @@ mga_vin_reset(mga_vin_t *v)
     v->cap_win  = -1;
     if (v->board == MGA_RRG_RRG) {
         ks0127_reset(&v->ks);
+        maven_reset(&v->mav);
         zr36060_reset(&v->zr);
         v->zr.reset = 1; /* the flip-flop powers up cleared: RESET# low */
         if (v->tuner)
@@ -1098,6 +1218,7 @@ mga_vin_init(const mga_vin_host_t *host)
         v->snow  = vinput_src_open("snow:", pal);
         v->chans = tv_chanlist_load(device_get_config_string("tv_channels"), p, pal);
         i2c_sethandler(bus, 0x6c, 1, ks0127_i2c_start, ks0127_i2c_read, ks0127_i2c_write, ks0127_i2c_stop, &v->ks);
+        i2c_sethandler(bus, 0x1b, 1, maven_i2c_start, maven_i2c_read, maven_i2c_write, maven_i2c_stop, &v->mav);
         v->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
         v->msp   = msp34xx_init(bus, 0x40, MSP_3440G);
         v->aout  = device_get_config_int("tv_audio_out");
@@ -1127,6 +1248,7 @@ mga_vin_close(mga_vin_t *v)
         vinput_src_activate(v->asrc, 0);
         free(v->a_buf);
         i2c_removehandler(bus, 0x6c, 1, ks0127_i2c_start, ks0127_i2c_read, ks0127_i2c_write, ks0127_i2c_stop, &v->ks);
+        i2c_removehandler(bus, 0x1b, 1, maven_i2c_start, maven_i2c_read, maven_i2c_write, maven_i2c_stop, &v->mav);
         tvtuner_close(v->tuner);
         msp34xx_close(v->msp);
         vinput_set_source(v->vin, NULL);
