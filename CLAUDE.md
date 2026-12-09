@@ -2185,6 +2185,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
     SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
     are taken.
+  - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
+    `doc/hardware/ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
+    `rage128_t` (`board_read/write`, `board_xstrap` = CONFIG_XSTRAP bit 12, `board_irq`, `cap_flip_buf`,
+    `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
+    `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
+    SOFT_RST keeps an addressed slave (ATI sends MSP telegrams a byte per transfer), NACK also sets HALT on this
+    board. `BEIGE_AIW_LOG=1`, `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269: display/DD/D3D and the four WDM
+    devices work; MMC 7.1 TV player fails "to initialize the video" before touching the card (open).
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's

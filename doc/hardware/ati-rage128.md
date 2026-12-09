@@ -1,6 +1,6 @@
 # ATI Rage 128 graphics cards
 
-Three devices are available in the Display settings. The Rage Fury MAXX
+Four devices are available in the Display settings. The Rage Fury MAXX
 is listed only in builds configured with `DEV_BRANCH` or `RAGE128_MAXX`
 on:
 
@@ -9,6 +9,7 @@ on:
 | ATI Xpert 128 PCI | `ati_xpert128_pci` | PCI | Rage 128 GL, PCI id 1002:5245 | 16 MB or 32 MB |
 | ATI Rage Fury Pro AGP | `ati_rage128_pro` | AGP | Rage 128 Pro, PCI id 1002:5046 | 16 MB or 32 MB |
 | ATI Rage Fury MAXX AGP | `ati_rage128_maxx` | AGP | two Rage 128 Pro chips, each 1002:5046 | 16 MB or 32 MB per chip |
+| ATI All-in-Wonder 128 Pro | `ati_aiw128pro` | AGP | Rage 128 Pro, PCI id 1002:5046, with a Rage Theater, tuner and MSP 3410D | 16 MB or 32 MB |
 
 The three boards share one option table: memory size (default 32 MB),
 render threads (1, 2, 3 or 4, default 2; a saved value above 4 is migrated
@@ -28,6 +29,7 @@ Place the files under `video/ati_rage128/` in an Beige ROM directory:
 | --- | --- | --- | --- | --- |
 | ATI Xpert 128 PCI | `Rage128gl_xpert128pci_zerostate.VBI` | 36864 bytes | `81a6e7807a3b7c03bbdd6b65ddcb5764bf00838e06026dd7f9384c451f994207` | 1002:0008 |
 | ATI Rage Fury Pro AGP | `Rage128progl_zerostate.VBI` | 49152 bytes | `30728a143bc6fd8069eed50993463c4f0fa7d8289a241700541c054fa321e407` | 1002:0018 |
+| ATI All-in-Wonder 128 Pro | `AIW128Pro_zerostate.VBI` | 49152 bytes | `aeba5a1d2f46cee541c79cb40824e1772a6ad9315181a36198cddd8e7adf90d9` | 1002:0028 |
 | ATI Rage Fury MAXX AGP | `FuryMAXX_zerostate.VBI` | 34816 bytes | `bacc8f370075256421a771f85543b954b529e974ed2ec4ba1470988da2f3957a` | 1002:2000 |
 
 The 86Box/roms repository records where each image came from. The AGP
@@ -62,6 +64,49 @@ system VGA and has the one BIOS image behind its expansion ROM BAR; chip
 B is strapped as an extended-mode-only controller with no ROM, so the
 board model supplies its subsystem id, 1002:2001, the id ATI's Windows
 98 INF binds as the secondary device.
+
+## All-in-Wonder 128 Pro
+
+`vid_ati_rage128_aiw.c` is the board: a Rage 128 Pro (the Rage Fury
+Pro's chip model, unchanged) with the board's multimedia parts attached
+through hooks the chip offers only to it (`board_read`/`board_write`,
+`board_xstrap`, `board_irq`, `cap_flip_buf` in `rage128_t`). Its BIOS
+image, `AIW128Pro_zerostate.VBI`, is the ROM set's AIW 128 Pro dump
+(BIOS 001.001.003.003.001.026, part 113-65621-100) with the words the
+BIOS writes at POST (0x140-0x145) zeroed and the checksum corrected. Its
+multimedia table names tuner type 0Dh, a Temic PAL tuner; the board
+strap sets CONFIG_XSTRAP bit 12 (a VIP device fitted).
+
+- Rage Theater: there is no datasheet. The register map comes from
+  `theatre_reg.h` (GATOS / xf86-video-ati, read only) and from watching
+  ATI's video BIOS and Windows 98 driver. The BIOS reaches it over VIPH
+  (VIPH_REG_ADDR 0x80, bit 0x2000 = read, VIPH_REG_DATA 0x84, VIPH_CONTROL
+  0xC40, VIPH_TIMEOUT_STAT 0xC50) and reads the id 4D541002; ATI's VxD
+  uses the MPP port (MPP_GP_CONFIG 0x1C8, MPP_ADDR 0x78, MPP_DATA 0x7C).
+  The registers are a file that keeps what is written, with the id,
+  revision and the status bits drivers poll; VIP_HOST_RD_WT_CNTL (0x188)
+  acknowledges reads (bit 13) and writes (bit 15) to a 512-word host
+  window, which the BIOS waits for. Capture port 0 feeds the chip's
+  capture/overlay path from `vid_vinput.c`.
+- Tuner (I2C C6h) and MSP 3410D (I2C 80h) sit on the chip's multimedia
+  I2C master and reuse `vid_tvtuner.c`, `vid_tvchan.c` and
+  `vid_msp34xx.c`; the options add the channel list (M3U), the channel
+  plan and the TV sound output.
+- The I2C master has two corrections for ATI's driver: I2C_SOFT_RST resets
+  the controller but leaves an addressed slave addressed (the driver
+  sends an MSP telegram one byte per transfer, soft-resetting before each
+  and ending with I2C_ABORT), and on this board an unacknowledged byte
+  also sets I2C_HALT, which the driver's wait loop polls (with NACK alone
+  it hung at boot). `BEIGE_R128_I2C_TRACE=1` logs every write to the
+  three registers; `BEIGE_AIW_LOG=1` every Theater and board access.
+
+State (2026-12-09, Windows 98 SE, driver 4.12.6269, Multimedia Center
+7.1): the display driver, DirectDraw, Direct3D and AGP texturing run;
+the four WDM devices (AV Crossbar, Rage Theater Video Capture, TV
+Tuner, TV Audio) install and start; the MSP is reset and programmed. The
+Multimedia Center's TV player stops with "failed to initialize the
+video" before it touches the card; that is open. Channel search,
+picture, sound and capture are not yet shown in a guest.
 
 ## Implementation
 
