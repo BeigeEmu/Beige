@@ -39,6 +39,7 @@
 #include <beige/vid_colorplus.h>
 #include <beige/vid_xga_device.h>
 #include <beige/vid_ps55da2.h>
+#include <beige/vid_pc98_wab.h>
 
 typedef struct video_card_t {
     const device_t *device;
@@ -708,6 +709,9 @@ video_post_reset(void)
 
     if (da2_standalone_enabled)
         da2_device_add();
+
+    if (pc98_wab_enabled && machine_has_bus(machine, MACHINE_BUS_CBUS))
+        device_add(&pc98_wab_device);
 }
 
 void
