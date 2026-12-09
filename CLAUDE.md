@@ -3453,13 +3453,24 @@ v1aud-dos`, F8 ->
 - Oak Spitfire, Real Vision RV111 (OTI-64111) and Warp 5 (OTI-64317) (2026-12-08/09, branch `oak`,
   `vid_oak_spitfire*.c`, `oti64111_rv111` / `oti64317_warp5`, add-in PCI, 104E:0111/0317; BIOSes
   `roms/video/oti/Real Vision RV111 (OTI64111) 111.18.bin`, `Oak OTI-64111 Spitfire 1996-11-05.vbi`,
-  `Oak Warp 5 (OTI64317) 1997-11-24.bin`). The 64107 book's registers (3DE/3DF extended, MMIO co-processor
-  10h-7Fh, cursor/window 80h-A3h); the 64111's extended I/O block (BAR2, XR index/data at E4h/E5h, clocks
-  XR08-0D, I2C at 90h) from its BIOS. Colour compare 06h = compare off and co-processor function D = PxBlt, and the
-  cursor layout (per 32-pixel half an XOR then an AND dword, 16 bytes a line), all from OAKVGA.DRV 2.403.
-  WfW 3.11 runs Oak's driver at 640x480x8 (rig `Work-Rigs\oak\oak-rv111-w31`). The multimedia port / video window
-  and the TV parts (SAA7110A or SAA7111, FI1216(MK2) at C4h, TDA8425) follow the 64107 book and are not yet tried
-  with OAKCAP.DRV. `BEIGE_SPITFIRE_LOG=1..4`. Report: `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
+  `Oak Warp 5 (OTI64317) 1997-11-24.bin`). The 64107 book covers the VGA core, 3DE/3DF and the MMIO co-processor
+  (10h-7Fh); everything else of the 64111 is read out of Oak's Windows 3.1 drivers (OAKVGA.DRV 2.403, OAKCAP.DRV,
+  TVAPP1/TVTUNER2/OAKDET16) -- there is no 64111 register book: pixel mode in 3DF 38h bits 3:0 (2 = 8 bpp, 5 hi-colour,
+  7 24 bpp, 8 32 bpp), DAC format extended I/O XR30 (11h 5:5:5, 22h 5:6:5), cursor layout (per 32-pixel half an XOR
+  then an AND dword), colour compare 06h = off, co-processor function D = PxBlt; capture port MM 9Ch-A3h (address in
+  dwords, pitch x16, packed size, A3h bit 0 on and 2:1/4:3 decimation; lines counted from the vertical sync, 19/22
+  blank ones first); two video windows MM B0h/C0h (start in quadwords, 1/512 up-scale steps, bit 23 on) with colour
+  keys D0h/D4h and format D3h (90h UYVY, 98h YUY2); indexed 16-bit registers at extended I/O C8h-CFh (181h/182h/184h
+  used), video interrupt port A0h (unused by the driver so far). Straps 3DF 0Dh = FDh (a guess: bit 1 clear so TVAPP1
+  looks for a tuner). SAA7110A at 9Ch (tuner 20h = B8h, AV D9h, S-Video 06h bit 7: `saa711x_mode()`), FI1216 at C4h
+  that also answers C2h, tuner ADC 4 with no station (`tvtuner_set_idle_afc()`, Oak's scan). The application's audio
+  chip is a TEA6320 at 80h (not emulated; the board photo shows a TDA8425, which nothing addresses). Verified in WfW
+  3.11 (rig `Work-Rigs\oak\oak-rv111-w31`, US keyboard; `SYSTEM.INI [drivers] DCI=display`, not the image's RFMDCI):
+  640x480 to 1024x768 at 8 bpp, 640x480 at 15/16/24/32 bpp, 800x600x16; TV Viewer picture, channel entry, AutoScan,
+  full screen, at 8 and 16 bpp; MediaCapture overlay and single-frame grab. The Warp 5 only POSTs and boots DOS
+  (the 64111's registers under its ID; OAKVGA.DRV 2.403 refuses it; `Drivers\Video\Oak\Eon (GM6431)` has a Win9x/NT
+  driver naming 0317, untried). No Win9x rig yet. `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`. Report:
+  `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
