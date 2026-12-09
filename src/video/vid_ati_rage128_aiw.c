@@ -184,6 +184,7 @@ typedef struct aiw_t {
     msp34xx_t *msp;
     int        aout;
     void      *snd;
+    void      *ain; /* Beige: the signal for the sound card's ADC */
     vinput_src_t *asrc;
     uint64_t   a_pos;
     double     a_frac;
@@ -960,8 +961,11 @@ aiw_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                 out[1] = r;
                 break;
         }
+        out[0] *= gain;
+        out[1] *= gain;
+        if ((aiw->aout == AIW_AOUT_CD) || (aiw->aout == AIW_AOUT_LINE))
+            sound_ain_write(aiw->ain, (aiw->aout == AIW_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
-            out[c] *= gain;
             if (aiw->aout == AIW_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
             else if (aiw->aout == AIW_AOUT_LINE)
@@ -973,6 +977,7 @@ aiw_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(aiw->ain);
     aiw->a_frac    = aiw->a_frac + (double) len * step - (double) n;
     aiw->a_last[0] = aiw->a_buf[n * 2];
     aiw->a_last[1] = aiw->a_buf[n * 2 + 1];
@@ -1034,8 +1039,10 @@ aiw_init(const device_t *info)
     aiw->tuner = tvtuner_init(aiw->dev->mm_i2c, AIW_TUNER_ADDR, aiw->pal ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
     aiw->msp   = msp34xx_init(aiw->dev->mm_i2c, AIW_MSP_ADDR, MSP_3410D);
     aiw->aout  = device_get_config_int("tv_audio_out");
-    if (aiw->aout != AIW_AOUT_NONE)
+    if (aiw->aout != AIW_AOUT_NONE) {
         aiw->snd = sound_source_add_stream(I_NORMAL, aiw_aout_get_buffer, aiw);
+        aiw->ain = sound_ain_add(aiw, sound_source_get_rate(aiw->snd));
+    }
 
     timer_add(&aiw->timer, aiw_timer, aiw, 0);
     timer_on_auto(&aiw->timer, vinput_field_period(aiw->vin));
@@ -1055,6 +1062,7 @@ aiw_close(void *priv)
     vinput_close(aiw->vin);
     if (aiw->snd)
         sound_source_remove(aiw->snd);
+    sound_ain_remove(aiw->ain, aiw);
     vinput_src_activate(aiw->asrc, 0);
     free(aiw->a_buf);
     /* the parts come off the chip's bus before it goes */

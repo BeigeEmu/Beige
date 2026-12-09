@@ -740,7 +740,7 @@ smwave_init(UNUSED(const device_t *info))
     sb->src_snd          = sound_source_add_stream(I_NORMAL, smwave_get_pcm_buffer, smw);
     sb->dsp.clock        = sound_source_get_pos_ptr(sb->src_snd);
     sb->dsp.sbleftrighti = 0;
-    sound_in_add_handler(sb_put_buffer_sbpro, sb);
+    sound_in_add_handler_ex(sb_put_buffer_sbpro, sb, SOUND_IN_OWN_INPUTS);
     sound_in_start_input();
 
     sb->src_wt = sound_source_add_stream(I_WT, smwave_get_opl4_buffer, smw);

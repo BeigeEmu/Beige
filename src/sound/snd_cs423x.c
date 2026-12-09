@@ -802,6 +802,32 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
         sel_r_liner = (((cs423x->ad1848.regs[1] & 0xc0) == 0x40) ? 1 : 0);
     }
 
+    /* Beige: the emulated line/CD inputs (a TV card, the CD-ROM drives) on the
+       ADC inputs their cables reach: LSS 00 the LINE pins, 01 AUX1 (where the
+       host's input also goes, as before); in MODE 3 the input mixer's LINE
+       (I18/I19 bit 6, LLIM/RLIM) and AUX1 (I2/I3 bit 6) paths. */
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    double         ain_l[2] = { 0.0, 0.0 };
+    double         ain_r[2] = { 0.0, 0.0 };
+
+    if (cs423x->type >= CRYSTAL_CS4236B) {
+        static const double summer[4] = { 1.0, 0.501187234, 0.251188643, 0.125892541 };
+
+        ain_l[0] = ((cs423x->ad1848.regs[18] & 0x40) ? 0.0 : 1.0) * summer[(cs423x->ad1848.xregs[4] >> 5) & 3];
+        ain_r[0] = ((cs423x->ad1848.regs[19] & 0x40) ? 0.0 : 1.0) * summer[(cs423x->ad1848.xregs[5] >> 5) & 3];
+        ain_l[1] = sel_l_linel;
+        ain_r[1] = sel_r_liner;
+    } else {
+        const int lss_l = (cs423x->ad1848.regs[0] >> 6) & 3;
+        const int lss_r = (cs423x->ad1848.regs[1] >> 6) & 3;
+
+        if (lss_l < 2)
+            ain_l[lss_l] = 1.0;
+        if (lss_r < 2)
+            ain_r[lss_r] = 1.0;
+    }
+
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
         const int32_t cap_r = (int32_t) buffer[c + 1];
@@ -809,8 +835,18 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
         /* mic is the mono sum of line-in. truncating division for dc symmetry */
         const int32_t mic = (cap_l + cap_r) / 2;
 
-        int32_t mix_l = (int32_t) lrint((mic * sel_l_mic) + (cap_l * sel_l_linel));
-        int32_t mix_r = (int32_t) lrint((mic * sel_r_mic) + (cap_r * sel_r_liner));
+        double ev_l = 0.0;
+        double ev_r = 0.0;
+
+        for (int in = 0; in < 2; in++) {
+            if (ain_l[in] != 0.0)
+                ev_l += ain_l[in] * ad1848_record_ain(&cs423x->ad1848, in, eline, ecd, c);
+            if (ain_r[in] != 0.0)
+                ev_r += ain_r[in] * ad1848_record_ain(&cs423x->ad1848, in, eline, ecd, c + 1);
+        }
+
+        int32_t mix_l = (int32_t) lrint((mic * sel_l_mic) + (cap_l * sel_l_linel) + ev_l);
+        int32_t mix_r = (int32_t) lrint((mic * sel_r_mic) + (cap_r * sel_r_liner) + ev_r);
         int32_t in_l;
         int32_t in_r;
 
@@ -1400,7 +1436,7 @@ cs423x_init(const device_t *info)
     sound_source_set_label(dev->src_snd, "WSS");
     dev->ad1848.clock = sound_source_get_pos_ptr(dev->src_snd);
     dev->src_music    = sound_source_add_stream(I_MUSIC, cs423x_get_music_buffer, dev);
-    sound_in_add_handler(cs423x_put_buffer, dev);
+    sound_in_add_handler_ex(cs423x_put_buffer, dev, SOUND_IN_OWN_INPUTS);
     sound_in_start_input();
 
     /* Add Control/RAM backdoor handlers for CS4235. */

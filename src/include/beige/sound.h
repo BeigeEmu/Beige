@@ -177,6 +177,29 @@ extern void sound_in_add_handler(void (*put_buffer)(int16_t *buffer,
                                                      int len, void *priv),
                                  void *priv);
 
+/* Beige: emulated analog inputs. Devices cabled to the sound card's line or
+   CD input (TV cards, the CD-ROM drives) hand their signal, before the card's
+   mixer, to sound_ain_write(), and the sound cards' ADCs record it from
+   sound_in_get_ain(), mixed as their record source switches say. */
+enum {
+    SOUND_AIN_LINE = 0,
+    SOUND_AIN_CD,
+    SOUND_AIN_MAX
+};
+/* A handler that mixes the emulated inputs itself: it gets the host's input
+   alone, and takes line and CD from sound_in_get_ain(). Other handlers get
+   the host's input with the emulated line input added to it. */
+#define SOUND_IN_OWN_INPUTS 1
+extern void           sound_in_add_handler_ex(void (*put_buffer)(int16_t *buffer, int len, void *priv),
+                                              void *priv, int flags);
+extern void          *sound_ain_add(void *owner, int rate);
+extern void           sound_ain_remove(void *ain, void *owner);
+extern void           sound_ain_write(void *ain, int input, double l, double r);
+extern void           sound_ain_commit(void *ain);
+/* During a put_buffer call: the emulated input's block (len stereo frames, at
+   the same rate as the host's input), or NULL when nothing drives it. */
+extern const int16_t *sound_in_get_ain(int input);
+
 struct pc_timer_t;
 extern uint64_t sound_poll_offset_delay(struct pc_timer_t *timer, uint64_t latch);
 

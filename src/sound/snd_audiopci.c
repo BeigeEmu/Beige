@@ -2775,6 +2775,10 @@ es137x_put_buffer(int16_t *buffer, int len, void *priv)
 
     dev->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
 
+    /* Beige: the ES1371's AC'97 codec picks what its ADC records */
+    if (dev->codec != NULL)
+        ac97_codec_record_select(dev->codec, buffer, len);
+
     for (int c = 0; c < len; c++) {
         const uint32_t i = dev->in_wr % ES137x_IN_RING;
 
@@ -3140,7 +3144,7 @@ es1371_init(const device_t *info)
     if (device_get_config_int("receive_input"))
         midi_in_handler(1, es137x_input_msg, es137x_input_sysex, es137x_input_remain, dev);
 
-    sound_in_add_handler(es137x_put_buffer, dev);
+    sound_in_add_handler_ex(es137x_put_buffer, dev, SOUND_IN_OWN_INPUTS);
     dev->src_dac[0]   = sound_source_add_stream(I_NORMAL, es137x_get_buffer_dac1, dev);
     dev->src_dac[1]   = sound_source_add_stream(I_NORMAL, es137x_get_buffer_dac2, dev);
     sound_source_set_label(dev->src_dac[0], "DAC1");

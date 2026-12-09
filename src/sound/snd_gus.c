@@ -4039,7 +4039,7 @@ gus_extreme_init(UNUSED(const device_t *info))
 
     gus->src_snd = sound_source_add_stream(I_NORMAL, gus_extreme_get_buffer, gus);
     gus->clock   = sound_source_get_pos_ptr(gus->src_snd);
-    sound_in_add_handler(ess_put_buffer, gus->ess);
+    sound_in_add_handler_ex(ess_put_buffer, gus->ess, SOUND_IN_OWN_INPUTS);
     sound_in_start_input();
 
     gus->gameport = gameport_add(&gameport_pnp_1io_device);

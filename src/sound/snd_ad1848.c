@@ -1607,6 +1607,26 @@ ad1848_filter_line_in(int channel, double *buffer, void *priv)
         *buffer = (((*buffer) * ad1848_vols_5bits_aux_gain[reg & 0x1f]) / 65536.0) * ad1848_output_gain(ad1848, channel);
 }
 
+/* Beige: what the emulated line/CD inputs (sound_in_get_ain()) put on an ADC
+   input -- 0 the LINE pins (LSS 00, and I18/I19's input-mixer path), 1 AUX1
+   (LSS 01) -- for sample c of their blocks (c even left, odd right). A card
+   cables its line jack and CD to the inputs ad1848_set_line_in_channel() and
+   ad1848_set_cd_audio_channel() name; AUX2 and the mono input have no ADC
+   path but the post-mix one. */
+double
+ad1848_record_ain(const ad1848_t *ad1848, int input, const int16_t *eline, const int16_t *ecd, int c)
+{
+    const int line_on = (ad1848->line_vol_reg == AD1848_AUX1) ? 1 : (((ad1848->line_vol_reg < 0) || (ad1848->line_vol_reg == AD1848_LINE_IN)) ? 0 : -1);
+    const int cd_on   = (ad1848->cd_vol_reg == AD1848_AUX1) ? 1 : ((ad1848->cd_vol_reg == AD1848_LINE_IN) ? 0 : -1);
+    double    v       = 0.0;
+
+    if (eline && (line_on == input))
+        v += eline[c];
+    if (ecd && (cd_on == input))
+        v += ecd[c];
+    return v;
+}
+
 void
 ad1848_filter_channel(void *priv, int channel, double *out_l, double *out_r)
 {

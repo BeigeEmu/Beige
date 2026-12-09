@@ -1010,6 +1010,25 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   converts itself, exact); WDM 5.12 sets it only on a codec with VRA (not the VA-503A's WM9701A) and
   then records 8/11.025/22.05/44.1/48 kHz exact; other rates (and all but 44.1/48 on the WM9701A) go
   through kmixer from 48 kHz and come out at the nearest 300 Hz -- guest-side, not the emulator.
+- Emulated line/CD inputs recorded (2026-12-09, branch `linein`): what the TV cards send to the line or CD
+  input (`vid_tvmod.c`, FlyVideo 3000 `vid_saa7134.c`, All-in-Wonders, Bt848 boards, MGA RRG) and the CD-ROM
+  drives' audio reach the sound cards' ADCs, not only their playback. Each producer gets a slot
+  (`sound_ain_add(owner, rate)`, `sound_ain_write(ain, SOUND_AIN_LINE/CD, l, r)` per frame before the card's
+  playback filter, `sound_ain_commit()` per block, `sound_ain_remove()` in close; slot 0 is the CD thread's,
+  pre-filter): a lock-free float ring per slot, pulled and resampled by `sound_in_poll` to the input rate, so
+  the ADC sees one block of emulated time per poll (host input through a FIFO to fit) and a stopped or muted
+  producer reads as silence; a slot with no writes for 200 ms stops driving. The host's input stays the
+  microphone, and the line input too while no emulated device drives it. Cards that mix their own inputs
+  register with `sound_in_add_handler_ex(..., SOUND_IN_OWN_INPUTS)` and read `sound_in_get_ain()`: SB16/AWE
+  (3Dh/3Eh switches incl. CD, emulated sources through Line 38h/39h and CD 36h/37h, then input gain), SB Pro
+  (0Ch: mic/CD/line), ESS (1Ch: mic/CD/line/record mix), WSS/AD1848 and CS423x (LSS, the board's line/CD
+  pins via `ad1848_record_ain()`, CS423x MODE 3 input mixer I18/I19), AC'97 (ES1371, VIA, ICH:
+  `ac97_codec_record_select()` on 1Ah while an emulated input is live). Other cards get host + emulated line
+  summed. Muting the host (`sound_muted`) does not touch it. Verified (Win98 SE, SB16 PnP, Voodoo3 3500 TV,
+  Sound Recorder WAVs read back): Line-In records the TV's 440 Hz at -20 dBFS (source -24, Line -2 dB, gain
+  x2), the host tone stays off Line-In and records as Mic exactly as on master, playback level identical.
+  Upstream's own line-in PRs (86Box 9386/9401/9403/9387/9395/9409) are on the skip list; ideas only.
+  Report: `Reports/Recording emulated line-in 2026-12-09.md`.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM

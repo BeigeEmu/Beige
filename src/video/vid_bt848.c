@@ -249,6 +249,7 @@ typedef struct bt848_t {
     /* the board's audio-out (bt_aout_*) */
     int           aout;     /* BT_AOUT_* */
     void         *snd;      /* its sound source */
+    void         *ain;      /* Beige: the signal for the sound card's ADC */
     vinput_src_t *asrc;     /* what it plays, activated */
     uint64_t      a_pos;    /* 48 kHz frames: the time asked of asrc */
     double        a_frac;   /* resampling phase */
@@ -2091,6 +2092,8 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         bt_tap_put(dev, (out[0] + out[1]) * 0.5);
         if (dev->aout == BT_AOUT_NONE)
             continue;
+        if ((cd == BT_AOUT_CD) || (cd == BT_AOUT_LINE))
+            sound_ain_write(dev->ain, (cd == BT_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
             if (cd == BT_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
@@ -2103,6 +2106,7 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(dev->ain);
     dev->a_frac = dev->a_frac + (double) len * step - (double) n;
     dev->a_last[0] = dev->a_buf[n * 2];
     dev->a_last[1] = dev->a_buf[n * 2 + 1];
@@ -2718,6 +2722,7 @@ bt_init(const device_t *info)
         dev->aout  = device_get_config_int("tv_audio_out");
         /* also with no cable: the 878A's audio A/D hears the board's sound */
         dev->snd = sound_source_add_stream(I_NORMAL, bt_aout_get_buffer, dev);
+        dev->ain = sound_ain_add(dev, sound_source_get_rate(dev->snd));
     } else
         dev->vin = vinput_init();
 
@@ -2828,6 +2833,7 @@ bt_close(void *priv)
     bt_q_flush(&dev->audio);
     if (dev->snd)
         sound_source_remove(dev->snd);
+    sound_ain_remove(dev->ain, dev);
     vinput_src_activate(dev->asrc, 0);
     free(dev->a_buf);
     if (dev->vin && dev->board)

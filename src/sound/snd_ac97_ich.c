@@ -578,6 +578,8 @@ ac97_ich_put_buffer(int16_t *buffer, int len, void *priv)
 
     dev->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
 
+    ac97_codec_record_select(dev->codec[0], buffer, len); /* Beige */
+
     for (int c = 0; c < len; c++) {
         const uint32_t i = dev->in_wr % ICH_IN_RING;
 
@@ -1244,7 +1246,7 @@ ac97_ich_init(UNUSED(const device_t *info))
 
     dev->src_snd = sound_source_add_stream(I_NORMAL, ac97_ich_get_buffer, dev);
     dev->clock   = sound_source_get_pos_ptr(dev->src_snd);
-    sound_in_add_handler(ac97_ich_put_buffer, dev);
+    sound_in_add_handler_ex(ac97_ich_put_buffer, dev, SOUND_IN_OWN_INPUTS);
 
     ac97_ich_reset(dev);
 
