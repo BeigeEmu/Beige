@@ -24,6 +24,7 @@
  *
  *          Copyright 2026 Beige contributors.
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -72,7 +73,24 @@ struct tv_module_t {
     double        lg;
     int           lm;
     vinput_src_t *ls;
+    /* Beige: BEIGE_TV_LOG=2, the audio-out's level and which source channel it
+       follows (to tell the languages of a bilingual source apart) */
+    double lv_out[2], lv_src[2], lv_dot[2];
+    int    lv_n;
 };
+
+static int
+tv_module_level_log(void)
+{
+    static int lvl = -1;
+
+    if (lvl < 0) {
+        const char *e = getenv("BEIGE_TV_LOG");
+
+        lvl = e ? atoi(e) : 0;
+    }
+    return lvl >= 2;
+}
 
 static int
 tv_module_std(const tv_module_t *m, int fm)
@@ -266,6 +284,31 @@ tv_module_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         }
         out[0] *= gain;
         out[1] *= gain;
+        if (tv_module_level_log()) {
+            m->lv_out[0] += out[0] * out[0];
+            m->lv_out[1] += out[1] * out[1];
+            m->lv_src[0] += l * l;
+            m->lv_src[1] += r * r;
+            m->lv_dot[0] += out[0] * l;
+            m->lv_dot[1] += out[0] * r;
+            if (++m->lv_n >= 2 * rate) {
+                /* correlation of the left output with the source's L and R:
+                   1.0 means it carries that channel (language 1 / 2) */
+                const double eo = m->lv_out[0] > 0.0 ? m->lv_out[0] : 1.0;
+                const double cl = m->lv_src[0] > 0.0 ? m->lv_dot[0] / sqrt(eo * m->lv_src[0]) : 0.0;
+                const double cr = m->lv_src[1] > 0.0 ? m->lv_dot[1] / sqrt(eo * m->lv_src[1]) : 0.0;
+
+                pclog("%s: audio-out level L %.1f R %.1f dBFS (source L %.1f R %.1f), out L ~ source L %.2f, ~ source R %.2f\n",
+                      m->name, 10.0 * log10(m->lv_out[0] / m->lv_n / 1073741824.0 + 1e-12),
+                      10.0 * log10(m->lv_out[1] / m->lv_n / 1073741824.0 + 1e-12),
+                      10.0 * log10(m->lv_src[0] / m->lv_n / 1073741824.0 + 1e-12),
+                      10.0 * log10(m->lv_src[1] / m->lv_n / 1073741824.0 + 1e-12), cl, cr);
+                memset(m->lv_out, 0, sizeof(m->lv_out));
+                memset(m->lv_src, 0, sizeof(m->lv_src));
+                memset(m->lv_dot, 0, sizeof(m->lv_dot));
+                m->lv_n = 0;
+            }
+        }
         if ((m->aout == TV_AOUT_CD) || (m->aout == TV_AOUT_LINE))
             sound_ain_write(m->ain, (m->aout == TV_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
