@@ -488,10 +488,13 @@ spitfire_cop_init(spitfire_t *spf)
 
 /* ---- Hardware cursor ------------------------------------------------------- */
 
-/* 64x64 at 2 bits a pixel, 16 bytes a line (the layout is not in the
-   64107's book: taken as the XGA's, 00 colour 0, 01 colour 1, 10 the screen,
-   11 the screen inverted; 94h bit 2 the bit order). Oak's Windows 3.1 driver
-   draws its own cursor unless told otherwise. */
+/* 64x64, 16 bytes a line: each 32-pixel half is an XOR dword then an AND
+   dword, Windows' own masks as they are (bit 7 of a byte first). Worked out
+   from Oak's Windows 3.1 driver (OAKVGA.DRV 2.403), which copies a cursor's
+   AND mask to line offset 0Ch and its XOR mask to 08h of lines 32-63 and sets
+   the presets 84h/86h to 32: the 64107 book does not give the layout.
+   AND 1 XOR 0 is the screen, 0/0 colour 0 (8Ch), 0/1 colour 1 (90h), 1/1 the
+   screen inverted. */
 void
 spitfire_cursor_update(spitfire_t *spf)
 {
@@ -523,9 +526,11 @@ spitfire_hwcursor_draw(svga_t *svga, int displine)
         return;
     p = &((uint32_t *) svga->monitor->target_buffer->line[displine])[svga->x_add];
     for (int px = svga->hwcursor_latch.xoff; px < 64; px++) {
-        const uint8_t b  = svga->vram[(addr + (px >> 2)) & svga->vram_mask];
-        const int     sh = moto ? (6 - ((px & 3) << 1)) : ((px & 3) << 1);
-        const int     c  = (b >> sh) & 3;
+        const uint32_t h  = addr + ((px >> 5) << 3) + ((px & 31) >> 3);
+        const int      sh = moto ? (7 - (px & 7)) : (px & 7); /* Motorola: bit 7 first */
+        const int      xr = (svga->vram[h & svga->vram_mask] >> sh) & 1;
+        const int      an = (svga->vram[(h + 4) & svga->vram_mask] >> sh) & 1;
+        const int      c  = an ? (xr ? 3 : 2) : xr;
         const int     x  = svga->hwcursor_latch.x + px - svga->hwcursor_latch.xoff;
 
         if ((x < 0) || (x >= svga->hdisp))
