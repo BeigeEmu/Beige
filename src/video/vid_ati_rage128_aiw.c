@@ -123,6 +123,10 @@
 #define CAP0_BUF_PITCH    0x0930
 #define CAP0_V_WINDOW     0x0934
 #define CAP0_H_WINDOW     0x0938
+#define CAP0_VBI_ODD      0x093c
+#define CAP0_VBI_EVEN     0x0940
+#define CAP0_VBI_V_WINDOW 0x0944
+#define CAP0_VBI_H_WINDOW 0x0948
 #define CAP0_TRIG_CNTL    0x0950
 #define CAP0_CONFIG       0x0958
 #define CAP0_ONESHOT_BUF  0x096c
@@ -131,6 +135,10 @@
 
 #define CAP0_INT_MASK 0x000001ffu /* CAP0_BUF0..ANC1 */
 #define CAP_INT_ONESHOT (1u << 6)
+#define CAP_INT_VBI0    (1u << 4) /* the odd field's VBI buffer */
+#define CAP_INT_VBI1    (1u << 5) /* the even field's */
+#define CAP0_VBI_EN     (1u << 13)
+#define VBI_BLACK       0x10      /* a raw VBI sample at black level */
 
 #define AIW_AOUT_NONE 0
 #define AIW_AOUT_LINE 1
@@ -166,6 +174,7 @@ typedef struct aiw_t {
     int      pre_idx;     /* the buffer last completed: 0 BUF0, 1 BUF0_EVEN, 2 BUF1, 3 BUF1_EVEN */
     int      cur_idx;
     int      pre_field;
+    int      vbi_pre;     /* the VBI buffer last filled: 0 odd, 1 even */
     uint8_t  line[4096];
     uint8_t  sline[2048];
 
@@ -526,6 +535,33 @@ rt_out_line(aiw_t *aiw, int l, int out_w, int out_l)
     return aiw->sline;
 }
 
+/* The VBI window of a field: with
+   CAP0_VBI_EN, lines VBI_V_START..VBI_V_END of the stream (ATI's driver: 0-24)
+   go to VBI_ODD_OFFSET or VBI_EVEN_OFFSET by field, VBI_H_WIDTH raw 8-bit
+   samples each (the driver: 2000), packed at that width, and the field raises
+   CAP0_VBI0 or CAP0_VBI1. Beige's sources carry no VBI data (no teletext,
+   captions or WSS), so every line is blank: samples at black level. */
+static void
+cap_vbi(aiw_t *aiw, int field)
+{
+    const uint32_t vw    = aiw->cap[CAP_REG(CAP0_VBI_V_WINDOW)];
+    const uint32_t hw    = aiw->cap[CAP_REG(CAP0_VBI_H_WINDOW)];
+    const int      first = vw & 0xfff;
+    const int      last  = (vw >> 16) & 0xfff;
+    uint32_t       width = (hw >> 16) & 0xffc;
+    uint32_t       base  = aiw->cap[CAP_REG(field ? CAP0_VBI_EVEN : CAP0_VBI_ODD)];
+
+    if (width > sizeof(aiw->line))
+        width = sizeof(aiw->line);
+    if (width && (last >= first)) {
+        memset(aiw->line, VBI_BLACK, width);
+        for (int l = first; l <= last; l++, base += width)
+            cap_vram_store(aiw, base, aiw->line, width);
+    }
+    aiw->vbi_pre = field;
+    aiw->cap_status |= field ? CAP_INT_VBI1 : CAP_INT_VBI0;
+}
+
 static void
 cap_field(aiw_t *aiw)
 {
@@ -566,6 +602,8 @@ cap_field(aiw_t *aiw)
             return;
         oneshot = 1;
     }
+    if (cont && (cfg & CAP0_VBI_EN))
+        cap_vbi(aiw, field);
 
     if ((out_w < 2) || (out_w > srcw))
         out_w = srcw;
@@ -678,7 +716,8 @@ cap_read(aiw_t *aiw, uint32_t off, uint32_t *val)
             break;
         case CAP0_BUF_STATUS:
             *val = (uint32_t) (aiw->pre_idx & 3) | ((uint32_t) (aiw->cur_idx & 3) << 2)
-                   | ((uint32_t) aiw->pre_field << 4) | ((uint32_t) (vinput_field(aiw->vin) & 1) << 6);
+                   | ((uint32_t) aiw->pre_field << 4) | ((uint32_t) (vinput_field(aiw->vin) & 1) << 6)
+                   | ((uint32_t) aiw->vbi_pre << 8) | ((uint32_t) (vinput_field(aiw->vin) & 1) << 9);
             break;
         default:
             *val = aiw->cap[CAP_REG(off)];
@@ -999,6 +1038,8 @@ aiw_timer(void *priv)
    Device
    ------------------------------------------------------------------------ */
 
+static void aiw_patch_bios_tuner(aiw_t *aiw);
+
 static void *
 aiw_init(const device_t *info)
 {
@@ -1024,6 +1065,7 @@ aiw_init(const device_t *info)
     aiw->dev->board_write  = aiw_reg_write;
     aiw->dev->board_xstrap = RAGE128_XSTRAP_VIP_DEVICE;
     aiw->dev->i2c_nack_halt = 1;
+    aiw_patch_bios_tuner(aiw);
 
     rt_reset(aiw);
     cap_reset(aiw);
@@ -1110,6 +1152,38 @@ static void
 aiw_force_redraw(void *priv)
 {
     rage128_chip_force_redraw(((aiw_t *) priv)->dev);
+}
+
+/* The BIOS's multimedia table (ROM table word +38h; GATOS reads it the same
+   way on the Radeon) names the tuner in byte 0, bits 4:0 -- 0Dh, Temic
+   FN5AL, on the dumped (European) board -- and ATI's Multimedia Center
+   offers only the countries that tuner can receive. For an NTSC plan the
+   table names a Philips FI1236 (type 1, NTSC M/N: GATOS's ATI tuner
+   list) instead, the NTSC board's tuner, and the image's checksum is kept. */
+static void
+aiw_patch_bios_tuner(aiw_t *aiw)
+{
+    uint8_t *rom = aiw->dev->bios_rom.rom;
+    uint32_t len;
+    uint32_t rt;
+    uint32_t mm;
+    uint8_t  old;
+
+    if (aiw->pal || !aiw->dev->has_bios_rom || !rom || (aiw->dev->bios_rom.sz < 0x8000) || (rom[0] != 0x55) || (rom[1] != 0xaa))
+        return;
+    len = rom[2] * 512u;
+    if ((len < 0x8000) || (len > (uint32_t) aiw->dev->bios_rom.sz))
+        return;
+    rt = rom[0x48] | (rom[0x49] << 8);
+    if ((rt + 0x3a) > len)
+        return;
+    mm = rom[rt + 0x38] | (rom[rt + 0x39] << 8);
+    if (!mm || (mm >= len))
+        return;
+    old     = rom[mm];
+    rom[mm] = (old & ~0x1f) | 0x01;
+    rom[len - 1] += old - rom[mm];
+    pclog("All-in-Wonder 128 Pro: BIOS multimedia table at %04Xh: tuner %02Xh -> %02Xh (NTSC)\n", mm, old & 0x1f, rom[mm] & 0x1f);
 }
 
 /* clang-format off */
