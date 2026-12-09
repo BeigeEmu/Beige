@@ -320,7 +320,11 @@ aiw_store_field(ati_aiw_t *aiw, uint32_t base, int frame_line, int interleave)
     int            x0     = xw & 0xfff;
     int            xn     = (xw >> 16) & 0xfff;
 
-    if (!pitch)
+    /* No CAPTURE_BUF_PITCH: the GT-B's player shows the capture with the
+       scaler's pitch; the Rage Pro's ATIVBTXX.SYS leaves both 0 and the
+       scaler shows one field of the frame buffer (twice the line pitch):
+       its lines are CAPTURE_X_WIDTH apart. */
+    if (!pitch && !aiw->pro)
         pitch = (mach64->scaler_buf_pitch & 0xfff) * 2;
 
     if (!bt829_field(aiw->dec, aiw->vin, aiw->odd, uyvy, aiw->field, FIELD_W * 2, FIELD_W, FIELD_H, &w, &h))
@@ -374,14 +378,25 @@ aiw_capture(ati_aiw_t *aiw)
     const uint32_t cfg    = CAPREG(aiw, CAP_CONFIG);
     const int      type   = CFG_BUF_TYPE(cfg);
     const int      first  = aiw->odd != !!(cfg & CFG_START_FIELD); /* the frame's first field */
+    /* CAPTURE_CONFIG bit 0: one-shot input mode on the GT-B (ATICAP.DRV runs
+       continuously with 40h), but the continuous mode on the Rage Pro, as on
+       its successor the Rage 128 (CAP0_CONFIG_CONTINUOS): the All-in-Wonder
+       Pro's ATIVBTXX.SYS sets 65h (+ OVL_BUF_MODE), enables only the
+       CAPBUF0/1 interrupts and never triggers. */
+    const int      oneshot = aiw->pro ? !(cfg & CFG_INPUT_MODE) : !!(cfg & CFG_INPUT_MODE);
     int            buf;
     uint32_t       base;
 
     if (!(trig & TRIG_CAPTURE_EN))
         return;
 
-    if ((cfg & CFG_INPUT_MODE) && (aiw->trigger == 1))
-        aiw->os_req = 1; /* one-shot input mode: CAP_TRIGGER asks for it too */
+    /* One-shot input mode: CAP_TRIGGER asks for a field or frame. It goes
+       to ONESHOT_BUF_OFFSET when the driver set one; the All-in-Wonder
+       Pro's WDM capture driver (ATIVBTXX.SYS) sets none, only
+       CAPTURE_BUF0/1, and its triggered frames go there (with 0 they
+       landed on the visible screen). */
+    if (oneshot && (aiw->trigger == 1) && (!aiw->pro || (CAPREG(aiw, CAP_ONESHOT_OFFSET) & 0x7fffff)))
+        aiw->os_req = 1;
 
     if (aiw->os_req) {
         /* the one-shot host capture: the next field (or, with
@@ -402,7 +417,7 @@ aiw_capture(ati_aiw_t *aiw)
             aiw_store_field(aiw, ob, 0, 0);
         if (done) {
             aiw->os_req = 0;
-            if (cfg & CFG_INPUT_MODE) {
+            if (oneshot) {
                 aiw->trigger = 0;
                 CAPREG(aiw, CAP_TRIG_CNTL) &= ~TRIG_TRIGGER;
             }
@@ -411,8 +426,10 @@ aiw_capture(ati_aiw_t *aiw)
                 aiw_log("%s: one-shot %s into %06X\n", aiw_name(aiw), frame ? "frame" : "field", ob);
         }
     }
-    if (cfg & CFG_INPUT_MODE)
+    if (oneshot && (!aiw->pro || !aiw->trigger || (CAPREG(aiw, CAP_ONESHOT_OFFSET) & 0x7fffff)))
         return; /* no continuous capture */
+    if (oneshot && (aiw->trigger == 1) && (type == 2) && !first)
+        return; /* a triggered frame starts with its first field */
 
     if (aiw->trigger == 1) {
         aiw->trigger = 2;
@@ -493,8 +510,8 @@ ati_aiw_cap_written(void *priv, uint32_t off)
             aiw->trigger = 1;
         *t = (*t & ~TRIG_TRIGGER) | aiw->trigger;
     }
-    if (((i << 2) + 0x40) == CAP_ONESHOT_OFFSET && ((off & 3) == 3))
-        aiw->os_req = 1; /* a one-shot host capture asked for */
+    if (((i << 2) + 0x40) == CAP_ONESHOT_OFFSET && ((off & 3) == 3) && (!aiw->pro || (aiw->mach64->gtb_capture[i] & 0x7fffff)))
+        aiw->os_req = 1; /* a one-shot host capture asked for (ATIVBTXX.SYS clears the offset to 0: not a request) */
     if (aiw->mach64->gtb_capture[i] != aiw->logged[i]) {
         aiw->logged[i] = aiw->mach64->gtb_capture[i];
         aiw_log("%s: capture [%02X] = %08X\n", aiw_name(aiw), (i << 2) + 0x40, aiw->logged[i]);
@@ -726,6 +743,17 @@ ati_aiw_patch_bios(mach64_t *mach64)
     memcpy(rom + at + 8, table, sizeof(table));
     rom[rt + 0x46] = (at + 8) & 0xff;
     rom[rt + 0x47] = (at + 8) >> 8;
+
+    /* The "$ATI" hardware table (ROM table +48h): its byte 6 is the I2C
+       type, 0 on the plain card (GP_IO lines). ATI2VXAE.VXD (Rage Pro
+       4.12.2632) gives its WDM I2C interface (the capture, tuner and
+       crossbar drivers') transfers only for type 2, the Rage Pro's own I2C
+       engine (I2C_CNTL_0/1 with SEL clear, the bus the decoder and tuner
+       are on here); for type 0 every transfer fails and ATIVBTXX.SYS's
+       start stops with Code 10. */
+    at = rom[rt + 0x48] | (rom[rt + 0x49] << 8);
+    if ((at + 8 <= len) && !memcmp(rom + at, "$ATI", 4) && (rom[at + 5] >= 7))
+        rom[at + 6] = 0x02;
 
     pcir = rom[0x18] | (rom[0x19] << 8);
     if ((pcir + 8 <= len) && !memcmp(rom + pcir, "PCIR", 4)) {

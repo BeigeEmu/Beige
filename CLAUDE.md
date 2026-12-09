@@ -2250,8 +2250,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     not from a board): bit 6 TV audio (else video-in), bit 4 mute; it reads back tuner type 1. Verified on the
     Rage II card in Windows 98 SE with ATI's w82420 driver + ATI-TV 5.2 (`Driver ISOs\ATI All-in-Wonder Rage
     II and Pro Win9x drivers + ATI-TV 5.2 (Beige test CD).iso`): TV, auto scan, channels, composite and
-    S-video, TV sound, mute, and recording to AVI (VCR2 + sound). The Pro with Rage Pro 4.12.2632: its WDM
-    devices install, but ATI Bt829Pro WDM Video Capture stops with Code 10 before any I2C traffic: open.
+    S-video, TV sound, mute, and recording to AVI (VCR2 + sound). The Pro (2026-12-09, branch `aiw2`) with Rage
+    Pro 4.12.2632's WDM drivers: ATI2VXAE.VXD takes its I2C type from byte 6 of the BIOS's "$ATI" table (ROM
+    table +48h): only 2 (type 7, the Rage Pro's I2C_CNTL_0/1 engine) transfers, so the patch sets it (any other
+    value: Code 10 with no I2C traffic). The Pro's CAPTURE_CONFIG bit 0 is the continuous mode (65h + OVL_BUF_MODE,
+    CAPBUF0/1 interrupts, never a trigger), not the GT-B's one-shot; with no CAPTURE_BUF_PITCH its lines are
+    CAPTURE_X_WIDTH apart. Verified with DirectShow (`Work-Rigs\aiw\tools\aiwtv.cpp`; Win98 needs KSCAPTUR.INF's
+    KS proxy registration imported): tuner, auto scan (PAL B/G, country 351), preview on the overlay, composite,
+    S-video, TV sound at the SB16 line-in, recording (frames, 0 dropped). Open: a 320x240 recording holds the
+    top half of the picture (the driver reads 240 lines at X_WIDTH from a frame the unit interleaves), and the
+    SB16 records only the host's input, so the TV sound is not in the AVI. ATI-TV 5.2 refuses the 4.12 driver.
   - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
     `doc/hardware/ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
     `rage128_t` (`board_read/write`, `board_xstrap` = CONFIG_XSTRAP bit 12, `board_irq`, `cap_flip_buf`,
