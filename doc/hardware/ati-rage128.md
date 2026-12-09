@@ -98,7 +98,9 @@ strap sets CONFIG_XSTRAP bit 12 (a VIP device fitted).
   and ending with I2C_ABORT), and on this board an unacknowledged byte
   also sets I2C_HALT, which the driver's wait loop polls (with NACK alone
   it hung at boot). `BEIGE_R128_I2C_TRACE=1` logs every write to the
-  three registers; `BEIGE_AIW_LOG=1` every Theater and board access.
+  three registers; `BEIGE_AIW_LOG=1` every Theater and board access (`=2`
+  also the CAP0_BUF_STATUS and CAP_INT_STATUS reads of the interrupt
+  handler).
 
 - Capture port 0, as ATI's driver uses it: CAP0_V_WINDOW counts the
   field's lines as the stream numbers them (the picture starts at line 23
