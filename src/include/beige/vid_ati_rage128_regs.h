@@ -343,6 +343,7 @@
 #define RAGE128_XSTRAP_IDSEL       0x00000004 /* [2] pin SAD6: AGP IDSEL on AD17, not AD16 */
 #define RAGE128_XSTRAP_BUSTYPE     0x00000030 /* [5:4] pins SAD[5:4]; with BUS_CLK_SEL selects
                                                  the bus mode */
+#define RAGE128_XSTRAP_VIP_DEVICE  0x00001000 /* [12] Beige: a VIP device (Rage Theater) on the board */
 #define RAGE128_XSTRAP_ADDIN_CARD  0x00002000 /* [13] pin ROMCS#: add-in card, BIOS cycles
                                                  occur */
 #define RAGE128_CONFIG_BONDS   0x00e8 /* read-only bond options */

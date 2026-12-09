@@ -293,6 +293,7 @@ video_cards[] = {
 #ifdef USE_RAGE128_MAXX
     { .device = &ati_rage128_maxx_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
 #endif /* USE_RAGE128_MAXX */
+    { .device = &ati_aiw128pro_device,                          .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &millennium_ii_agp_device,                      .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &nv3_device_agp,                                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &nv3t_device_agp,                               .flags = VIDEO_FLAG_TYPE_NONE      },

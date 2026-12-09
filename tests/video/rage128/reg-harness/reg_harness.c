@@ -18943,9 +18943,10 @@ vectors_i2c909(rage128_t *dev)
        without I2C_STOP (GO write 0x32321140), so the slave stays
        addressed; the receive that follows starts again with no stop in
        between, and its own I2C_STOP is the only stop the slave sees.
-       The receive is set up without I2C_SOFT_RST, which would release
-       the bus, so its address byte and the byte received follow the
-       transmit's two entries in the buffer */
+       The receive is set up without I2C_SOFT_RST, which would reset
+       the buffer pointers (it leaves the bus as it is), so its address
+       byte and the byte received follow the transmit's two entries in
+       the buffer */
     memset(&i2c909_slave, 0, sizeof(i2c909_slave));
     i2c_sethandler(dev->mm_i2c, 0x38, 1, i2c909_slave_start, i2c909_slave_read,
                    i2c909_slave_write, i2c909_slave_stop, NULL);

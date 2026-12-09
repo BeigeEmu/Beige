@@ -8,7 +8,8 @@
  *
  *          Micronas MSP 34xx multistandard sound processor on a TV card's
  *          I2C bus (80h): the MSP 3400C of the Hauppauge WinTV-PCI and the
- *          MSP 3451G of the Pinnacle PCTV Pro, from the MSP 3405D and
+ *          MSP 3451G of the Pinnacle PCTV Pro and the MSP 3410D of the
+ *          ATI All-in-Wonder 128 Pro, from the MSP 3405D, MSP 3410D and
  *          MSP 34x5G data sheets (the 3400C is their common ancestor and
  *          speaks the same protocol, without the 34x5G's automatic modes).
  *
@@ -48,10 +49,12 @@
    MSP 3405D-B3 (34x5D data sheet 7.5.4-7.5.7: hardware B3 = 02h, major
    revision 04h, product 05h, ROM 23h with its 20h offset). MSP 3440G-A4 (the
    Rainbow Runner G's marking; product 40 = 28h, inferred from the 3451G's
-   scheme). */
-static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107, 0x0204, 0x0107 };
-static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342, 0x0523, 0x2844 };
-static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G", "MSP 3405D", "MSP 3440G" };
+   scheme). MSP 3410D-B4: hardware version B (2), major revision 04h (the
+   fourth generation), product 0Ah, ROM version 24h (the B4 imprint + 20h:
+   MSP 3410D data sheet, 7.6.4-7.6.7). */
+static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107, 0x0204, 0x0107, 0x0204 };
+static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342, 0x0523, 0x2844, 0x0a24 };
+static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G", "MSP 3405D", "MSP 3440G", "MSP 3410D" };
 
 struct msp34xx_t {
     void   *i2c;
@@ -95,11 +98,12 @@ msp34xx_log(const char *fmt, ...)
 }
 
 /* The chips with the short-programming register (20h) and its autodetect
-   result (7Eh): the 34x5D and 34x5G. */
+   result (7Eh): the 34x5D and 34x5G, the 34x0G, and the 34x0D from version
+   B3 on (MSP 3410D data sheet, appendix A). */
 static int
 msp_is_g(const msp34xx_t *m)
 {
-    return (m->type == MSP_3451G) || (m->type == MSP_3405D) || (m->type == MSP_3440G);
+    return (m->type == MSP_3451G) || (m->type == MSP_3405D) || (m->type == MSP_3440G) || (m->type == MSP_3410D);
 }
 
 static void
