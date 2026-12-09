@@ -23,12 +23,13 @@
  *          way polls that bit to learn the copy is done.
  *
  *          The channels are four VIP queues, three capture buffers and a
- *          GUI queue; the guide notes that the buffers need not be used
- *          for capture or VIP transfers. Two triggers start a transfer at
- *          once: 0, system memory to the frame buffer, and 1, the frame
- *          buffer to system memory. Both run here on the four VIP
- *          channels. The other triggers wait for a VIP or MPP device, and
- *          the capture and GUI channels feed blocks the device does not
+ *          GUI queue; the buffers can also serve other transfers than
+ *          capture and VIP ones. Two triggers start a transfer at once:
+ *          0, system memory to the frame buffer, and 1, the frame buffer
+ *          to system memory. Both run here on the four VIP channels and
+ *          the three capture channels (channels 4 to 6 in the log). The
+ *          other triggers wait for a VIP or MPP device or a capture
+ *          event, and the GUI channel feeds a block the device does not
  *          have, so those writes are kept and start nothing.
  *
  *          A list runs to its end inside the register write that starts
@@ -236,7 +237,7 @@ bm_run_list(rage128_t *dev, int ch, uint32_t buf)
 
     if (!rage128_pm4_bus_master_ok(dev)) {
         if (!(dev->bm_logged & BM_LOG_BLOCKED))
-            rage128_log("RAGE128 BM: VIP%d start with bus mastering off, nothing moved\n", ch);
+            rage128_log("RAGE128 BM: ch%d start with bus mastering off, nothing moved\n", ch);
         dev->bm_logged |= BM_LOG_BLOCKED;
         return;
     }
@@ -253,7 +254,7 @@ bm_run_list(rage128_t *dev, int ch, uint32_t buf)
         count = d[2] & RAGE128_BM_BYTE_COUNT_MASK;
         if (d[2] & RAGE128_BM_TRANSFER_DEST) {
             if (!(dev->bm_logged & BM_LOG_REGS))
-                rage128_log("RAGE128 BM: VIP%d register transfer entry skipped\n", ch);
+                rage128_log("RAGE128 BM: ch%d register transfer entry skipped\n", ch);
             dev->bm_logged |= BM_LOG_REGS;
         } else if (bytes + count > RAGE128_BM_MAX_BYTES) {
             break;
@@ -273,12 +274,12 @@ bm_run_list(rage128_t *dev, int ch, uint32_t buf)
     dev->bm_kicks++;
     if (!end) {
         if (!(dev->bm_logged & BM_LOG_CAP))
-            rage128_log("RAGE128 BM: VIP%d table 0x%08x: no end of list within %u entries, "
+            rage128_log("RAGE128 BM: ch%d table 0x%08x: no end of list within %u entries, "
                         "%llu bytes\n",
                         ch, table, n, (unsigned long long) bytes);
         dev->bm_logged |= BM_LOG_CAP;
     } else if (!(dev->bm_logged & BM_LOG_FIRST)) {
-        rage128_log("RAGE128 BM: VIP%d %s: table 0x%08x, %u entries, %llu bytes\n", ch,
+        rage128_log("RAGE128 BM: ch%d %s: table 0x%08x, %u entries, %llu bytes\n", ch,
                     to_fb ? "sys->fb" : "fb->sys", table, n, (unsigned long long) bytes);
         dev->bm_logged |= BM_LOG_FIRST;
     }
@@ -401,7 +402,23 @@ rage128_bm_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
         return 1;
     }
     if (off >= RAGE128_BM_VIDCAP_BUF0 && off <= RAGE128_BM_VIDCAP_ACTIVE) {
-        bm_merge(&dev->bm_vidcap[(off - RAGE128_BM_VIDCAP_BUF0) >> 2], val, mask);
+        const uint32_t v = bm_merge(&dev->bm_vidcap[(off - RAGE128_BM_VIDCAP_BUF0) >> 2], val, mask);
+
+        /* Beige: ATI's Windows 98 capture driver (ativrvxx.sys through
+           DirectDraw's kernel transfer, All-in-Wonder 128 Pro) moves each
+           captured field out of the frame buffer with a descriptor list on
+           BM_VIDCAP_BUF0 and the trigger for an immediate frame buffer to
+           system transfer, from its capture interrupt, and completes the
+           sample on BUSMASTER_EOL_INT (seen: BM_VIDCAP_BUF0 = table | 1,
+           entries of one page with FORCE_TO_PCI). The immediate triggers
+           therefore run on the three capture channels as on the VIP ones,
+           for a CPU write; a ring packet's write is still only kept. */
+        if ((off != RAGE128_BM_VIDCAP_ACTIVE) && (mask & 0xffu)
+            && ((v & RAGE128_BM_TRIGGER_MASK) <= RAGE128_BM_TRIG_FB_TO_SYS)
+            && !rage128_on_cce_thread && !rage128_in_indirect && !dev->bm_running) {
+            rage128_bm_sync(dev);
+            bm_run_list(dev, 4 + (int) ((off - RAGE128_BM_VIDCAP_BUF0) >> 2), v);
+        }
         return 1;
     }
     if (off == RAGE128_BM_GUI) {

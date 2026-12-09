@@ -537,6 +537,7 @@ cap_field(aiw_t *aiw)
     const int      hdown   = 1 << ((cfg >> 19) & 3);
     const int      vdown   = 1 << ((cfg >> 21) & 3);
     const int      mirror  = (cfg >> 9) & 1;
+    const int      yfirst  = (cfg >> 29) & 1;
     const uint32_t outwin  = aiw->rt[RT_SCALER_OUT_WINDOW >> 2];
     const int      srcw    = vinput_width(aiw->vin);
     const int      srcl    = vinput_field_lines(aiw->vin);
@@ -606,22 +607,23 @@ cap_field(aiw_t *aiw)
 
         /* The port stores the stream's bytes as they come: Cb Y Cr Y
            (ITU-R 656), which is the overlay's "YVYU422" (UYVY) format, the
-           one ATI's driver sets for its video-port surface. */
+           one ATI's driver sets for its video-port surface. CAP0_CONFIG
+           bit 29 (VIDEO_IN_VYUY422) swaps each pair: Y first. */
         for (int b = 0; b + 3 < width; b += 4) {
             const int s = hstart + b * hdown;
 
             if (src && ((s + 3) < out_w * 2)) {
                 const uint8_t *q = &src[s & ~3];
 
-                aiw->line[b]     = q[1];
-                aiw->line[b + 1] = q[0];
-                aiw->line[b + 2] = q[3];
-                aiw->line[b + 3] = q[2];
+                aiw->line[b ^ yfirst]       = q[1];
+                aiw->line[(b + 1) ^ yfirst] = q[0];
+                aiw->line[(b + 2) ^ yfirst] = q[3];
+                aiw->line[(b + 3) ^ yfirst] = q[2];
             } else {
-                aiw->line[b]     = 128;
-                aiw->line[b + 1] = 16;
-                aiw->line[b + 2] = 128;
-                aiw->line[b + 3] = 16;
+                aiw->line[b ^ yfirst]       = 128;
+                aiw->line[(b + 1) ^ yfirst] = 16;
+                aiw->line[(b + 2) ^ yfirst] = 128;
+                aiw->line[(b + 3) ^ yfirst] = 16;
             }
             n = b + 4;
         }
