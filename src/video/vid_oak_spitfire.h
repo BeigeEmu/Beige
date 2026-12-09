@@ -50,6 +50,10 @@ typedef struct spitfire_t {
     uint8_t  xio[256];
     uint8_t  xio_raw[256];
     uint16_t xio_base;
+    /* the 64111's indexed 16-bit video registers (extended I/O C8h-CFh) */
+    uint16_t vx[1024];
+    uint16_t vx_widx;
+    uint16_t vx_ridx;
 
     uint8_t mm[256];
 
@@ -91,6 +95,9 @@ extern void    spitfire_video_vblank(spitfire_t *spf);
 extern void    spitfire_video_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val);
 extern uint8_t spitfire_video_mm_read(spitfire_t *spf, uint8_t addr);
 extern void    spitfire_cursor_update(spitfire_t *spf);
+extern void    spitfire_vx_write(spitfire_t *spf, uint16_t idx, uint16_t val);
+extern uint16_t spitfire_vx_read(spitfire_t *spf, uint16_t idx);
+extern void    spitfire_video_xio_a0_write(spitfire_t *spf, uint8_t val);
 
 /* The TV part's options (RV111 and Warp 5): channel list and the rest. */
 #define SPITFIRE_TV_CONFIG                                                                 \

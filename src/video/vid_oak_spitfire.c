@@ -424,11 +424,37 @@ spitfire_xio_write(uint16_t addr, uint8_t val, void *priv)
                 svga_recalctimings(&spf->svga);
             if (spf->xio_idx == 0x30) {
                 /* the built-in DAC's pixel format, as Oak's Windows driver sets
-                   it: 00h palette, 11h 5:5:5, 22h 5:6:5, 33h 8:8:8 (24 and 32 bpp) */
-                spf->hicolor = ((val & 0x0f) == 1) ? 15 : 16;
+                   it: 00h palette, 11h 5:5:5, 22h 5:6:5, 33h 8:8:8 (24 and 32 bpp); with a
+                   video window on at 8 bpp it writes 03h, so the high digit is
+                   taken as the graphics' format */
+                spf->hicolor = ((val >> 4) == 1) ? 15 : 16;
                 svga_recalctimings(&spf->svga);
             }
             spitfire_xr_write(spf, spf->xio_idx, val);
+            break;
+        case 0xa0:
+            spitfire_log(3, "Spitfire: XIO a0 <- %02x\n", val);
+            spitfire_video_xio_a0_write(spf, val);
+            break;
+        /* Indexed 16-bit registers, as OAKCAP.DRV reaches them: write index
+           CAh/CBh then data C8h/C9h; read index CEh/CFh then data CCh/CDh. */
+        case 0xca:
+            spf->vx_widx = (spf->vx_widx & 0xff00) | val;
+            break;
+        case 0xcb:
+            spf->vx_widx = (spf->vx_widx & 0x00ff) | (val << 8);
+            break;
+        case 0xce:
+            spf->vx_ridx = (spf->vx_ridx & 0xff00) | val;
+            break;
+        case 0xcf:
+            spf->vx_ridx = (spf->vx_ridx & 0x00ff) | (val << 8);
+            break;
+        case 0xc8:
+            spf->xio_raw[off] = val;
+            break;
+        case 0xc9:
+            spitfire_vx_write(spf, spf->vx_widx, spf->xio_raw[0xc8] | (val << 8));
             break;
         default:
             spitfire_log(1, "Spitfire: XIO %02x <- %02x\n", off, val);
@@ -454,6 +480,21 @@ spitfire_xio_read(uint16_t addr, void *priv)
         case 0x90:
             ret = (spf->xio_raw[0x90] & 0xfc) | (i2c_gpio_get_scl(spf->i2c) ? 1 : 0) |
                   (i2c_gpio_get_sda(spf->i2c) ? 2 : 0);
+            break;
+        case 0xa0:
+            ret = spf->xio_raw[0xa0];
+            break;
+        case 0xca:
+        case 0xcb:
+            ret = spf->vx_widx >> ((off & 1) * 8);
+            break;
+        case 0xce:
+        case 0xcf:
+            ret = spf->vx_ridx >> ((off & 1) * 8);
+            break;
+        case 0xcc:
+        case 0xcd:
+            ret = spitfire_vx_read(spf, spf->vx_ridx) >> ((off & 1) * 8);
             break;
         default:
             ret = spf->xio_raw[off];

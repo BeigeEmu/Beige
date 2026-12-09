@@ -10,15 +10,33 @@
  *          takes the board's SAA7110A/SAA7111 into the frame buffer and the
  *          hardware window that shows it -- and the TV parts on the I2C bus.
  *
- *          The registers are the OTI-64107 specification's 7.4.6 (memory
- *          mapped 80h-A3h, shared with the hardware cursor): window position
- *          80h/82h, size 84h (dwords)/86h (lines), control 96h (enable,
- *          input scaling, YUV/RGB, mask map), control 2 97h (signal
- *          polarities, bit 7 interlaced input), mask map 98h-9Bh, buffer
- *          9Ch-9Eh with its line offset 9Fh, input width A0h (16-bit
- *          transfers - 1) and height A2h (lines - 1). The 64111's own
- *          additions are not documented: what the drivers do beyond these is
- *          logged (BEIGE_SPITFIRE_LOG=3).
+ *          The 64111 has no register book: what is here was read out of
+ *          Oak's Windows 3.1 drivers (OAKVGA.DRV 2.403, whose escape
+ *          services OAKCAP.DRV and the DCI provider call) and checked
+ *          against what they write. Memory mapped, all of it:
+ *
+ *          Capture port 0 (port 1 at A8h-AFh has nothing on it here):
+ *            9Ch-9Eh  buffer address, in dwords
+ *            9Fh      line pitch, in units of 16 bytes
+ *            A0h-A2h  width - 1 (bits 11:0) and height - 1 (23:12)
+ *            A3h      bit 0 capture on, 2:1 horizontal and 4:3 vertical
+ *                     decimation (1, 2, 4, 8)
+ *          Video windows 0 (B0h-BFh) and 1 (C0h-CFh), shown over the
+ *          graphics where those have the colour key:
+ *            +0, +2   left, top
+ *            +4       width - 1;  +6  (height - 1) XOR 7FFh
+ *            +8..+A   start address, in quadwords;  +B  pitch, 16 bytes
+ *            +C..+E   bits 8:0 the horizontal and 20:12 the vertical
+ *                     source step in 1/512 (0 = 1:1; windows only scale
+ *                     up), bit 23 window on
+ *            +F       quadwords fetched per line
+ *          D0h-D2h / D4h-D6h the windows' colour keys, D3h the pixel format
+ *          (90h UYVY, 98h YUY2, B0h YV12, 20h 5:6:5).
+ *          The 64107 book's window (80h-87h, 96h bit 0) is not what these
+ *          drivers use on the 64111; 80h-94h are the hardware cursor's.
+ *
+ *          Extended I/O: A0h the video interrupt, C8h-CFh indexed 16-bit
+ *          registers (see below). BEIGE_SPITFIRE_LOG=3 logs every write.
  *
  *          Copyright 2026 Beige contributors.
  */
@@ -46,42 +64,68 @@
 #define MM16(o) ((uint16_t) (spf->mm[(o)] | (spf->mm[(o) + 1] << 8)))
 #define MM24(o) ((uint32_t) (spf->mm[(o)] | (spf->mm[(o) + 1] << 8) | (spf->mm[(o) + 2] << 16)))
 
-/* The window's line pitch: 9Fh is in words by the 64107's book, too short for
-   a 320-pixel line at 16 bpp (640 bytes); taken as quadwords then (a guess,
-   to be settled by what the drivers program). */
-static int
-win_pitch(spitfire_t *spf)
-{
-    const int words = spf->mm[0x9f];
-    const int line  = (MM16(0x84) + 1) * 4;
+typedef struct spitfire_win_t {
+    int      ena;
+    int      x, y, w, h;
+    uint32_t addr;
+    int      pitch;
+    int      fetch; /* source pixels a line */
+    int      hstep, vstep;
+    uint32_t key;
+} spitfire_win_t;
 
-    if (!words)
-        return line;
-    if (words * 2 >= line)
-        return words * 2;
-    return words * 8;
+static void
+spitfire_win_get(spitfire_t *spf, int n, spitfire_win_t *win)
+{
+    const int      b    = 0xb0 + (n << 4);
+    const uint32_t ctl  = MM24(b + 0x0c);
+    const int      warp = (spf->chip == SPITFIRE_64317);
+
+    win->ena   = !!(ctl & 0x800000);
+    win->x     = (int16_t) MM16(b);
+    win->y     = (int16_t) MM16(b + 2);
+    win->w     = (MM16(b + 4) & 0xfff) + 1;
+    win->h     = ((MM16(b + 6) ^ 0x7ff) & 0x7ff) + 1;
+    win->addr  = MM24(b + 8) << 3;
+    /* OAKVGA.DRV doubles the pitch and takes one off the fetch count on chips
+       after the 64112 */
+    win->pitch = spf->mm[b + 0x0b] * (warp ? 8 : 16);
+    win->fetch = (spf->mm[b + 0x0f] + (warp ? 1 : 0)) * 4;
+    win->hstep = ctl & 0x1ff;
+    win->vstep = (ctl >> 12) & 0x1ff;
+    if (!win->hstep)
+        win->hstep = 512;
+    if (!win->vstep)
+        win->vstep = 512;
+    win->key = MM24(0xd0 + (n << 2));
 }
 
 static void
 spitfire_video_update(spitfire_t *spf)
 {
     svga_t *svga = &spf->svga;
+    int     top  = 0x7fff;
+    int     bot  = -0x8000;
 
-    if (spf->mm[0x96] & 0x01) {
+    for (int n = 0; n < 2; n++) {
+        spitfire_win_t win;
+
+        spitfire_win_get(spf, n, &win);
+        if (!win.ena)
+            continue;
+        if (win.y < top)
+            top = win.y;
+        if (win.y + win.h > bot)
+            bot = win.y + win.h;
+    }
+    if (bot > top) {
         svga->overlay.ena       = 1;
-        svga->overlay.x         = (int16_t) MM16(0x80);
-        svga->overlay.y         = (int16_t) MM16(0x82);
-        svga->overlay.cur_xsize = MM16(0x84) * 2; /* YUV 4:2:2: two pixels a dword */
-        svga->overlay.cur_ysize = MM16(0x86);
-        svga->overlay.xoff      = 0;
+        svga->overlay.x         = 0;
+        svga->overlay.y         = (top < 0) ? 0 : top;
         svga->overlay.yoff      = 0;
-        if (svga->overlay.y < 0) {
-            svga->overlay.yoff = -svga->overlay.y;
-            svga->overlay.y    = 0;
-        }
-        svga->overlay.addr  = MM24(0x9c);
-        spf->win_pitch      = win_pitch(spf);
-        svga->overlay.pitch = spf->win_pitch;
+        svga->overlay.xoff      = 0;
+        svga->overlay.cur_ysize = bot - svga->overlay.y;
+        svga->overlay.cur_xsize = 0;
     } else
         svga->overlay.ena = 0;
 }
@@ -89,16 +133,26 @@ spitfire_video_update(spitfire_t *spf)
 void
 spitfire_video_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val)
 {
+    const uint8_t old = spf->mm[addr];
+
     spf->vid_regs[addr] = val;
     spf->mm[addr]       = val;
-    if ((addr <= 0x87) || (addr == 0x96) || ((addr >= 0x9c) && (addr <= 0x9f)))
+    if ((addr >= 0xb0) && (addr <= 0xcf)) {
         spitfire_video_update(spf);
-    if ((addr == 0x96) && !spf->cap_logged && (val & 1)) {
-        spf->cap_logged = 1;
-        spitfire_log(1, "Spitfire: video window on: %d,%d %dx%d at %06x pitch %d, input %dx%d, 96h %02x 97h %02x\n",
-                     (int16_t) MM16(0x80), (int16_t) MM16(0x82), MM16(0x84) * 2, MM16(0x86), MM24(0x9c),
-                     spf->win_pitch, (MM16(0xa0) & 0x7ff) + 1, (MM16(0xa2) & 0x7ff) + 1, spf->mm[0x96], spf->mm[0x97]);
+        if (((addr & 0x0f) == 0x0e) && (val & 0x80) && !(old & 0x80)) {
+            spitfire_win_t win;
+
+            spitfire_win_get(spf, (addr >> 4) == 0x0c, &win);
+            spitfire_log(1, "Spitfire: video window %d on: %d,%d %dx%d from %06x pitch %d, %d pixels a line, steps %d/%d, "
+                            "key %06x format %02x\n",
+                         (addr >> 4) == 0x0c, win.x, win.y, win.w, win.h, win.addr, win.pitch, win.fetch, win.hstep,
+                         win.vstep, win.key, spf->mm[0xd3]);
+        }
     }
+    if ((addr == 0xa3) && (val & 1) && !(old & 1))
+        spitfire_log(1, "Spitfire: capture on: %dx%d at %06x pitch %d, A3h %02x, format %02x\n",
+                     (MM24(0xa0) & 0xfff) + 1, ((MM24(0xa0) >> 12) & 0xfff) + 1, MM24(0x9c) << 2, spf->mm[0x9f] * 16,
+                     val, spf->mm[0xd3]);
 }
 
 uint8_t
@@ -118,6 +172,51 @@ spitfire_video_mm_read(spitfire_t *spf, uint8_t addr)
     return spf->mm[addr];
 }
 
+/* The 64111's indexed video registers. Only what OAKCAP.DRV reads is known:
+   181h and 182h (10 bits) are counts of the decoder's line and field, from
+   which it takes the capture size as ((181h - 184h low) / 2) & ~7 by
+   182h - 184h high; 184h it also uses as a scratch register to see that the
+   registers are there. The rest is a store. */
+void
+spitfire_vx_write(spitfire_t *spf, uint16_t idx, uint16_t val)
+{
+    spitfire_log(3, "Spitfire: VX%03x <- %04x\n", idx, val);
+    spf->vx[idx & 0x3ff] = val;
+}
+
+uint16_t
+spitfire_vx_read(spitfire_t *spf, uint16_t idx)
+{
+    uint16_t ret = spf->vx[idx & 0x3ff];
+
+    switch (idx) {
+        case 0x181:
+            ret = (uint16_t) (vinput_width(spf->vin) + (spf->vx[0x184] & 0xff));
+            break;
+        case 0x182:
+            ret = (uint16_t) (vinput_field_lines(spf->vin) + (spf->vx[0x184] >> 8));
+            break;
+        default:
+            break;
+    }
+    spitfire_log(3, "Spitfire: VX%03x -> %04x\n", idx, ret);
+    return ret;
+}
+
+/* Extended I/O A0h, the video port's interrupt: OAKCAP.DRV turns it on with
+   |= 38h, off with &= D8h and answers it with 18h. Taken as bit 5 the enable
+   and bits 4:3 the events, cleared by writing 1 (a guess). */
+void
+spitfire_video_xio_a0_write(spitfire_t *spf, uint8_t val)
+{
+    uint8_t st = spf->xio_raw[0xa0] & 0x18;
+
+    st &= ~(val & 0x18);
+    spf->xio_raw[0xa0] = (val & ~0x18) | st;
+    if (!(spf->xio_raw[0xa0] & 0x20) || !st)
+        spitfire_set_irq(spf, 0);
+}
+
 static inline uint32_t
 yuv_rgb(int y, int u, int v)
 {
@@ -134,47 +233,82 @@ yuv_rgb(int y, int u, int v)
     return (r << 16) | (g << 8) | b;
 }
 
+/* The graphics pixel the key is compared with, as the screen shows it. */
+static uint32_t
+spitfire_key_colour(svga_t *svga, uint32_t key)
+{
+    switch (svga->bpp) {
+        case 15:
+            return video_15to32[key & 0x7fff];
+        case 16:
+            return video_16to32[key & 0xffff];
+        case 24:
+        case 32:
+            return key & 0xffffff;
+        default:
+            return svga->pallook[key & 0xff];
+    }
+}
+
 void
 spitfire_overlay_draw(svga_t *svga, int displine)
 {
     spitfire_t    *spf  = (spitfire_t *) svga->priv;
-    const int      row  = svga->overlay_latch.yoff + (displine - svga->y_add - svga->overlay_latch.y);
     const uint32_t mask = svga->vram_mask;
-    uint32_t       addr = svga->overlay_latch.addr + (uint32_t) row * svga->overlay_latch.pitch;
-    int            x    = svga->overlay_latch.x;
-    int            w    = svga->overlay_latch.cur_xsize;
+    const int      line = displine - svga->y_add;
+    const uint8_t  fmt  = spf->mm[0xd3];
     uint32_t      *p;
 
-    if ((row < 0) || (displine < 0) || !svga->monitor->target_buffer)
+    if ((displine < 0) || !svga->monitor->target_buffer)
         return;
-    if (x < 0) {
-        addr += (uint32_t) (-x) * 2;
-        w += x;
-        x = 0;
-    }
-    if (x + w > svga->hdisp)
-        w = svga->hdisp - x;
-    if (w <= 0)
-        return;
-    p = &((uint32_t *) svga->monitor->target_buffer->line[displine])[x + svga->x_add];
+    p = &((uint32_t *) svga->monitor->target_buffer->line[displine])[svga->x_add];
 
-    if (spf->mm[0x96] & 0x40) {
-        /* RGB input: 5:6:5 */
-        for (int i = 0; i < w; i++, addr += 2) {
-            const uint16_t c = svga->vram[addr & mask] | (svga->vram[(addr + 1) & mask] << 8);
-            p[i]             = video_16to32[c];
+    for (int n = 0; n < 2; n++) {
+        spitfire_win_t win;
+        uint32_t       addr;
+        uint32_t       keyc;
+        int            row;
+
+        spitfire_win_get(spf, n, &win);
+        row = line - win.y;
+        if (!win.ena || (row < 0) || (row >= win.h))
+            continue;
+        addr = win.addr + (uint32_t) ((row * win.vstep) >> 9) * win.pitch;
+        keyc = spitfire_key_colour(svga, win.key) & 0xffffff;
+
+        for (int i = 0; i < win.w; i++) {
+            const int x  = win.x + i;
+            int       sx = (i * win.hstep) >> 9;
+            uint32_t  a;
+
+            if ((x < 0) || (x >= svga->hdisp))
+                continue;
+            if ((p[x] & 0xffffff) != keyc)
+                continue;
+            if (sx >= win.fetch)
+                sx = win.fetch - 1;
+            if (sx < 0)
+                continue;
+            switch (fmt & 0xf8) {
+                case 0x20: /* 5:6:5 */
+                    a    = addr + sx * 2;
+                    p[x] = video_16to32[svga->vram[a & mask] | (svga->vram[(a + 1) & mask] << 8)];
+                    break;
+                case 0x98: /* YUY2: Y0 U Y1 V */
+                    a    = addr + (sx >> 1) * 4;
+                    p[x] = yuv_rgb(svga->vram[(a + ((sx & 1) << 1)) & mask], svga->vram[(a + 1) & mask],
+                                   svga->vram[(a + 3) & mask]);
+                    break;
+                case 0xb0: /* YV12: the planes' places are not known, luma only */
+                    p[x] = yuv_rgb(svga->vram[(addr + sx) & mask], 128, 128);
+                    break;
+                default: /* 90h, UYVY: U Y0 V Y1 */
+                    a    = addr + (sx >> 1) * 4;
+                    p[x] = yuv_rgb(svga->vram[(a + 1 + ((sx & 1) << 1)) & mask], svga->vram[a & mask],
+                                   svga->vram[(a + 2) & mask]);
+                    break;
+            }
         }
-        return;
-    }
-    for (int i = 0; i < w; i += 2, addr += 4) {
-        const int y0 = svga->vram[addr & mask];
-        const int u  = svga->vram[(addr + 1) & mask];
-        const int y1 = svga->vram[(addr + 2) & mask];
-        const int v  = svga->vram[(addr + 3) & mask];
-
-        p[i] = yuv_rgb(y0, u, v);
-        if (i + 1 < w)
-            p[i + 1] = yuv_rgb(y1, u, v);
     }
 }
 
@@ -205,7 +339,7 @@ spitfire_cap_timer(void *priv)
     spitfire_t    *spf  = (spitfire_t *) priv;
     svga_t        *svga = &spf->svga;
     const uint32_t mask = svga->vram_mask;
-    int            hsc, vsc, odd_sel, width, height, lines, srcw, pitch, il, written = 0;
+    int            hsc, vsc, width, height, lines, srcw, pitch, il, x0, y0, yuy2, written = 0;
     uint32_t       base;
 
     timer_on_auto(&spf->cap_timer, vinput_field_period(spf->vin));
@@ -213,65 +347,74 @@ spitfire_cap_timer(void *priv)
     vinput_next_field(spf->vin);
     spf->cap_field = vinput_field(spf->vin);
 
-    if (!(spf->mm[0xa0] | spf->mm[0xa1]) || !(spf->mm[0xa2] | spf->mm[0xa3]))
-        return; /* no input window programmed */
+    /* a field has ended */
+    spf->xio_raw[0xa0] |= 0x18;
+    if (spf->xio_raw[0xa0] & 0x20)
+        spitfire_set_irq(spf, 1);
+
+    if (!(spf->mm[0xa3] & 0x01))
+        return; /* capture off */
     if (!saa711x_output_ready(spf->decoder))
         return;
 
-    hsc     = 1 << ((spf->mm[0x96] >> 1) & 3);
-    vsc     = 1 << ((spf->mm[0x96] >> 3) & 3);
-    odd_sel = (spf->mm[0x96] >> 5) & 1;
-    width   = ((MM16(0xa0) & 0x7ff) + 1) * 2; /* bytes */
-    height  = (MM16(0xa2) & 0x7ff) + 1;
-    lines   = vinput_field_lines(spf->vin);
-    srcw    = vinput_width(spf->vin);
-    pitch   = win_pitch(spf);
-    il      = !!(spf->mm[0x97] & 0x80);
-    base    = MM24(0x9c);
+    hsc    = 1 << ((spf->mm[0xa3] >> 1) & 3);
+    vsc    = 1 << ((spf->mm[0xa3] >> 3) & 3);
+    width  = (MM24(0xa0) & 0xfff) + 1; /* pixels */
+    height = ((MM24(0xa0) >> 12) & 0xfff) + 1;
+    lines  = vinput_field_lines(spf->vin);
+    srcw   = vinput_width(spf->vin);
+    pitch  = spf->mm[0x9f] * 16;
+    base   = MM24(0x9c) << 2;
+    x0     = spf->vx[0x184] & 0xff;
+    y0     = spf->vx[0x184] >> 8;
+    /* more lines asked for than a field has: both fields, woven */
+    il     = (height > (lines - y0) / vsc);
+    yuy2   = ((spf->mm[0xd3] & 0xf8) == 0x98);
+    if (!pitch)
+        pitch = width * 2;
 
-    for (int l = 0; l < lines; l++) {
-        const uint8_t *src;
+    for (int l = y0; l < lines; l += vsc) {
+        const uint8_t *src = vinput_line(spf->vin, l);
+        int            out = (l - y0) / vsc;
         uint32_t       dst;
-        int            out;
 
-        if (vsc > 1) {
-            if ((l % vsc) != (odd_sel % vsc))
-                continue;
-            out = l / vsc;
-        } else
-            out = l;
         if (il)
-            out = out * 2 + (spf->cap_field ? 0 : 1);
+            out = out * 2 + (spf->cap_field ? 1 : 0);
         if (out >= height)
             break;
-        src = vinput_line(spf->vin, l);
         dst = base + (uint32_t) out * pitch;
-        for (int b = 0; b < width; b += 4) {
-            const int      px = b >> 1;                /* first pixel of the pair */
-            const int      sp = (px * hsc) & ~1;       /* source pixel pair */
-            const uint32_t a  = dst + b;
+        for (int px = 0; px < width; px += 2) {
+            const int      sp = x0 + px * hsc;  /* source pixel */
+            const int      pr = (sp & ~1) * 2;  /* its pair: Y0 U Y1 V */
+            const uint32_t a  = dst + px * 2;
+            uint8_t        ya, yb, u, v;
 
-            if (sp + 1 >= srcw)
+            if (sp + hsc >= srcw)
                 break;
-            if (spf->mm[0x96] & 0x80) {
-                /* multimedia mask map: a bit a pixel, its lines 9Bh quadwords apart */
-                const uint32_t ma = MM24(0x98) + (uint32_t) out * spf->mm[0x9b] * 8 + (px >> 3);
-
-                if (!((svga->vram[ma & mask] >> (px & 7)) & 1))
-                    continue;
+            ya = src[sp * 2];
+            yb = src[(sp + hsc) * 2];
+            u  = src[pr + 1];
+            v  = src[pr + 3];
+            if (yuy2) {
+                svga->vram[a & mask]       = ya;
+                svga->vram[(a + 1) & mask] = u;
+                svga->vram[(a + 2) & mask] = yb;
+                svga->vram[(a + 3) & mask] = v;
+            } else {
+                svga->vram[a & mask]       = u;
+                svga->vram[(a + 1) & mask] = ya;
+                svga->vram[(a + 2) & mask] = v;
+                svga->vram[(a + 3) & mask] = yb;
             }
-            svga->vram[a & mask]                = src[sp * 2];
-            svga->vram[(a + 1) & mask]          = src[sp * 2 + 1];
-            svga->vram[(a + 2) & mask]          = src[sp * 2 + 2];
-            svga->vram[(a + 3) & mask]          = src[sp * 2 + 3];
-            svga->changedvram[(a & mask) >> 12] = svga->monitor->mon_changeframecount;
         }
         written++;
     }
+    /* the windows show it: redraw */
+    svga->fullchange = 2;
     spf->cap_frames++;
     if (!(spf->cap_frames & 63))
-        spitfire_log(2, "Spitfire: field %u, %d lines of %d bytes at %06x pitch %d (96h %02x 97h %02x)\n",
-                     spf->cap_frames, written, width, base, pitch, spf->mm[0x96], spf->mm[0x97]);
+        spitfire_log(2, "Spitfire: field %u, %d lines of %d pixels at %06x pitch %d (A3h %02x D3h %02x)\n",
+                     spf->cap_frames, written, width, base, pitch, spf->mm[0xa3], spf->mm[0xd3]);
 }
 
 void
