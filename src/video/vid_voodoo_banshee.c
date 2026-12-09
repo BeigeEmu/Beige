@@ -177,7 +177,7 @@ typedef struct banshee_t {
     void *i2c, *i2c_ddc, *ddc;
     void *bt868; /* Beige: the 3500 TV's Bt869 TV encoder */
     /* Beige: the 3500 TV's VPX 3225D decoder (86h) and its TV part: tuner
-       (C0h), MSP 3405D (80h), channel list and audio-out (vid_tvmod.c) */
+       (C0h), MSP 3440G (80h), channel list and audio-out (vid_tvmod.c) */
     vpx3225_t    *vpx;
     tv_module_t  *tv;
     vinput_src_t *vin_test; /* the vin_source option's picture, on the composite socket */
@@ -190,6 +190,7 @@ typedef struct banshee_t {
     int        vin_buf;        /* buffer being filled */
     int        vin_weave_odd;  /* weave: the odd field of this frame is in */
     int        vmi_irq;        /* intrCtrl bit 23 */
+    uint32_t   vsync_irq;      /* intrCtrl bits 9:8, vertical sync interrupts generated */
     uint8_t    vin_line[1024 * 2];
 } banshee_t;
 
@@ -339,6 +340,9 @@ enum {
 
 #define INTRCTRL_VMI_ENABLE    (1 << 21)
 #define INTRCTRL_VMI_GENERATED (1 << 23)
+#define INTRCTRL_VSYNC_ENABLE  (3 << 2) /* rising, falling edge */
+#define INTRCTRL_VSYNC_GEN     (3 << 8)
+#define INTRCTRL_PCI_INTA_OFF  (1u << 31) /* the pin, active low */
 
 #define OVERLAY_FMT_565                     (1)
 #define OVERLAY_FMT_YUYV422                 (5)
@@ -409,11 +413,17 @@ banshee_vga_vsync_enabled(banshee_t *banshee)
     return 0;
 }
 
+static int
+banshee_irq_pending(banshee_t *banshee)
+{
+    return (banshee->vblank_irq > 0 && banshee_vga_vsync_enabled(banshee)) ||
+           (banshee->vmi_irq && (banshee->intrCtrl & INTRCTRL_VMI_ENABLE)) || banshee->vsync_irq;
+}
+
 static void
 banshee_update_irqs(banshee_t *banshee)
 {
-    if ((banshee->vblank_irq > 0 && banshee_vga_vsync_enabled(banshee)) ||
-        (banshee->vmi_irq && (banshee->intrCtrl & INTRCTRL_VMI_ENABLE))) {
+    if (banshee_irq_pending(banshee)) {
         pci_set_irq(banshee->pci_slot, PCI_INTA, &banshee->irq_state);
     } else {
         pci_clear_irq(banshee->pci_slot, PCI_INTA, &banshee->irq_state);
@@ -428,17 +438,32 @@ banshee_write_intrctrl(banshee_t *banshee, uint32_t val)
     banshee->intrCtrl = val & 0x0030003f;
     if (!(val & INTRCTRL_VMI_GENERATED))
         banshee->vmi_irq = 0;
+    banshee->vsync_irq &= val & INTRCTRL_VSYNC_GEN;
     banshee_update_irqs(banshee);
+}
+
+/* Beige: intrCtrl as read: the enables, the interrupts generated and bit 31,
+   the PCI INTA pin (0 while it is asserted) */
+static uint32_t
+banshee_read_intrctrl(banshee_t *banshee)
+{
+    uint32_t ret = (banshee->intrCtrl & 0x0030003f) | banshee->vsync_irq | (banshee->vmi_irq ? INTRCTRL_VMI_GENERATED : 0);
+
+    if (!banshee_irq_pending(banshee))
+        ret |= INTRCTRL_PCI_INTA_OFF;
+    return ret;
 }
 
 static void
 banshee_vblank_start(svga_t *svga)
 {
     banshee_t *banshee = (banshee_t *) svga->priv;
-    if (banshee->vblank_irq >= 0) {
+    if (banshee->vblank_irq >= 0)
         banshee->vblank_irq = 1;
-        banshee_update_irqs(banshee);
-    }
+    /* Beige: intrCtrl's vertical sync interrupts, both
+       edges taken at the start of vertical blanking */
+    banshee->vsync_irq |= ((banshee->intrCtrl & INTRCTRL_VSYNC_ENABLE) >> 2) << 8;
+    banshee_update_irqs(banshee);
 }
 
 static void
@@ -1602,7 +1627,7 @@ banshee_reg_readl(uint32_t addr, void *priv)
                     break;
 
                 case SST_intrCtrl:
-                    ret = (banshee->intrCtrl & 0x0030003f) | (banshee->vmi_irq ? INTRCTRL_VMI_GENERATED : 0);
+                    ret = banshee_read_intrctrl(banshee);
                     break;
 
                 case 0x08:
@@ -1656,7 +1681,7 @@ banshee_reg_readl(uint32_t addr, void *priv)
                     break;
 
                 case SST_intrCtrl:
-                    ret = (banshee->intrCtrl & 0x0030003f) | (banshee->vmi_irq ? INTRCTRL_VMI_GENERATED : 0);
+                    ret = banshee_read_intrctrl(banshee);
                     break;
 
                 case SST_fbzColorPath:
@@ -3719,10 +3744,13 @@ banshee_tv_init(banshee_t *banshee, int type)
     banshee->tv    = tv_module_init("Voodoo3 3500 TV", banshee->vin, plan, device_get_config_string("tv_channels"),
                                     device_get_config_int("tv_audio_out"));
     tv_module_add_tuner(banshee->tv, bus, 0x60, tuner);
-    /* The PAL boards' sound decoder is the NICAM one, the MSP 3415D: 3dfx's
+    /* Beige: the US board's MSP decodes BTSC: 3dfxV3TV.sys selects standard
+       20h (BTSC stereo), VisualReality offers SAP, and the driver knows the
+       34x0G family by product code (28h/32h); the 3405D has no BTSC. The PAL
+       boards' sound decoder is the NICAM one, the MSP 3415D: 3dfx's
        MSPAPI.DLL does its PAL sound set-up (standard autodetect, NICAM or
        dual FM) only when the product code reads 0Fh. */
-    tv_module_add_msp(banshee->tv, bus, 0x40, board_pal ? MSP_3415D : MSP_3405D);
+    tv_module_add_msp(banshee->tv, bus, 0x40, board_pal ? MSP_3415D : MSP_3440G);
 
     if (source == VINPUT_BARS)
         banshee->vin_test = vinput_src_open("bars:", pal);
@@ -3859,8 +3887,8 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
        Win2000 3dfxV3TV.inf I2cAddress 0x43): the Bt869 TV encoder, a Micronas
        VPX 3225D video decoder at 86h, a Philips tuner at C0h (FM1236 on the
        NTSC boards, with the FM radio; FI1216 MK2 on the PAL ones) and an
-       MSP 3405D at 80h (an MSP 3415D on the PAL boards), the board's sound
-       decoder (its data sheet is the one in the board's parts list). */
+       MSP 3440G at 80h (an MSP 3415D on the PAL boards), the board's sound
+       decoder (BTSC, which the driver selects). */
     if ((type == TYPE_V3_3500) || (type == TYPE_V3_3500_COMPAQ) || (type == TYPE_V3_3500_SI))
         banshee_tv_init(banshee, type);
     banshee->vin_done = VIDIN_STATUS_NONE_READY;

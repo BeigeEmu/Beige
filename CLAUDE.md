@@ -1686,7 +1686,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   flags give CPUID leaf 2's L2 descriptor (`cpu_l2_descriptor()`); widen it before adding a flag.
   ATA 48-bit LBA only on disks over 2^28 sectors behind a bus-master controller. svga's
   `dac_render_post(svga, memaddr)` runs after `render` per line (TVP3026 colour key, Bt48x
-  signature analysis). Voodoo3 3500 TV: a VPX 3225D, tuner and MSP 3405D on its I2C (2026-12-08, below), the
+  signature analysis). Voodoo3 3500 TV: a VPX 3225D, tuner and MSP 3440G (3415D on the PAL boards) on its I2C (2026-12-08, below), the
   Bt869 encoder (`vid_tv_i2c.c`).
   Round 2 (same day), each costing nothing unless armed/used: memory traps (`mem_trap.c`: an armed
   trap proxies the unbacked 4 KB granules it covers, re-added by `mem_mapping_recalc()` only while
@@ -2309,7 +2309,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     real board, a Micronas VPX 3225D at 86h (FP 021h insel: 0 VIN3 tuner, 1 VIN2 composite, 2 VIN1 S-Video with
     FP 020h bit 6), a Philips tuner at C0h -- FM1236 (NTSC M, with FM radio when the bandswitch byte has
     `(ports & B4h) == A4h`) on the NTSC/SE/Compaq BIOSes, FI1216 MK2 (PAL B/G) on the PAL/SI ones -- and an MSP
-    3405D at 80h (revision 0204h/0523h); the VPX's lock follows `vinput_has_signal()`, the VMI capture takes the
+    3440G at 80h (2026-12-09, was 3405D: 3dfxV3TV.sys selects standard 20h, BTSC, which the 3405D lacks, and tests
+    product 0Fh for NICAM and 28h/32h with CountryCode 51h for Korea); 3dfx TV (VisualReality, `Drivers\Video\3dfx\Voodoo3 3500 TV\Win9x`) needs
+    intrCtrl's vsync interrupts (bits 3:2/9:8, bit 31 the INTA pin): the miniVDD flips the VPE overlay from them; its
+    country must match the channel table (a Portuguese guest got American Samoa's: set United States, reboot); the
+    tuner's AFC follows a retune at once (`tvtuner_set_retune_hook()`), or its scan ticked the channel after each station; the VPX's lock follows `vinput_has_signal()`, the VMI capture takes the
     VPX's picture. Options `tv_channels`, `tv_plan` (the board's own or another), `tv_tuner`, `tv_audio_out`; the
     old SAA7114 configs keep working. The tuner, MSP, channel file and audio-out live in `vid_tvmod.c`
     (`tv_module_*`, `vid_tv.h`), shared with the miroMEDIA TV (`s3_lpb_t.tv`). Verified in Win98 SE with 3dfx's

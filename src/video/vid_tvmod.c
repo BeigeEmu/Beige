@@ -87,7 +87,7 @@ tv_module_std(const tv_module_t *m, int fm)
         case TV_PLAN_NTSC_CABLE:
             /* BTSC on the 3400C/3451G; the 34x5D has no BTSC decoder and
                finds M Dual-FM (its table 6-13), mono here */
-            return ((m->msp_type == MSP_3405D) || (m->msp_type == MSP_3415D)) ? 0x0002 : 0x0020;
+            return ((m->msp_type == MSP_3405D) || (m->msp_type == MSP_3415D)) ? 0x0002 : 0x0020; /* BTSC on the 3440G too */
         default:
             return 0x0003;
     }
@@ -303,10 +303,28 @@ tv_module_init(const char *name, vinput_t *vin, int plan, const char *chan_file,
     return m;
 }
 
+/* Beige: the tuner's AFC and lock for its new frequency, as soon as the guest
+   retunes. tv_module_update() does it once a field, and a driver that reads
+   the status right after a retune (3dfx's WDM scan) saw the previous
+   frequency's lock and took an empty channel next to a station for one. */
+static void
+tv_module_retuned(void *priv)
+{
+    tv_module_t *m   = (tv_module_t *) priv;
+    int          off = 0;
+    tv_chan_t   *tch;
+
+    if (!m->chans)
+        return;
+    tch = tv_chanlist_find(m->chans, tvtuner_band(m->tuner), tvtuner_freq(m->tuner), &off);
+    tvtuner_set_afc(m->tuner, off, tch != NULL);
+}
+
 void
 tv_module_add_tuner(tv_module_t *m, void *i2c, uint8_t addr, int type)
 {
     m->tuner = tvtuner_init(i2c, addr, type);
+    tvtuner_set_retune_hook(m->tuner, tv_module_retuned, m);
     pclog("%s: %s at I2C %02Xh\n", m->name, tvtuner_name(type), addr << 1);
 }
 
