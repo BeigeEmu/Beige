@@ -2368,8 +2368,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (vidSerialParallelPort bits 17:0; 2026-12-09, branch `v3tv4`, idea from upstream PR 9317) must answer: 3dfxv3.vxd
     identifies it (reg 1 bits 7:5 = 100b, reg 3 the revision -> PLDRevisionID), without it DirectDraw offers no
     video port capture and every VCR recording was 0 bytes; its capture IRQ hands buffers over only while PLD reg 0
-    bit 5 (stream valid) is set. Video for Windows capture (vpxcap.drv) failed with "Could not Create VideoPort:
-    INVALIDPARAMS" before the PLD (likely the same cause, not yet re-tested); the WDM
+    bit 5 (stream valid) is set. Video for Windows capture (vpxcap.drv, "3dfx 3500TV VPX Video Capture(VFW)
+    1.68.0.0") failed with "Could not Create VideoPort: INVALIDPARAMS" before the PLD and works with it (PAL rig,
+    2026-12-09, branch `v3tv5`); recordings' MP2 track carries the TV sound since master's line-in recording (a
+    440 Hz source records at -14 dBFS RMS). The overlay left cropped after a VCR recording is 3dfx's software:
+    at Stop nobody rewrites overlay A4h/A8h from the recording's 320-pixel set-up; closing and reopening 3dfx TV
+    restores it. The card resets intrCtrl, its generated interrupts and vidInFormat at PCI reset
+    (`banshee_reset()`); `BEIGE_TV_LOG=2` logs the audio-out level and which source channel it carries. The
+    WDM
     `*3DFX_I2C`/`3DFXV3TV` files and the VisualReality TV application are not on the driver disk.
     PAL boards (2026-12-09, branch `v3pal`; the report's "PAL board" section; rig `Work-Rigs\v3pal\v3pal-w98`,
     harness `Work-Rigs\v3pal\harness\v3paltest.c`): the PAL and SI BIOSes get an MSP 3415D (product 0Fh, NICAM:
