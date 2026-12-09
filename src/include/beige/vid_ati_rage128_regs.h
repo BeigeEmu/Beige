@@ -119,6 +119,11 @@
    or writes that location. */
 #define RAGE128_MM_INDEX_MM_APER 0x80000000
 #define RAGE128_MM_INDEX_MM_ADDR 0x07fffffc
+/* In register mode MM_ADDR wraps at the size of one register aperture,
+   0x2000 bytes, whose last register group ends at 1FFFh. A Rage 128 GL
+   card wraps the indexed address there, the same wrap a direct access
+   through the register aperture takes. */
+#define RAGE128_MM_INDEX_REG_MASK 0x00001ffc
 
 /* Clock control index/data pair, the way into the PLL register file.
    PLL_WR_EN must be set for a CLOCK_CNTL_DATA write to reach the PLL
@@ -790,7 +795,7 @@
 #define RAGE128_PLL_XCLK_CNTL         0x0d
 #define RAGE128_PLL_MPLL_CNTL         0x0e /* reset 0x0000cc03 */
 #define RAGE128_PLL_MCLK_CNTL         0x0f
-#define RAGE128_PLL_AGP_PLL_CNTL      0x10 /* reset 0x7a770000 */
+#define RAGE128_PLL_AGP_PLL_CNTL      0x10 /* reset 0x7a770000 (Pro), 0x0c770000 (GL) */
 #define RAGE128_PLL_FCP_CNTL          0x12 /* reset 0x00000404 */
 #define RAGE128_PLL_TEST_CNTL         0x13 /* reset 0x00000200 (PLL_MASK_READ_B = 1) */
 
