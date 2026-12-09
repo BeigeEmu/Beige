@@ -517,6 +517,15 @@ saa_i2c_attr(saa7134_t *dev, uint8_t val, int rmw)
                 i2c_stop(dev->i2c, dev->i2c_addr); /* a repeated START */
             dev->i2c_addr = d >> 1;
             dev->i2c_rd   = d & 1;
+            if (dev->tuner && (dev->i2c_addr == 0x61)) {
+                /* The tuner's AFC follows its last programming at once (its
+                   PLL locks in a few ms), not at the next field: LifeView's
+                   scan reads the status straight after each retune. */
+                int        off;
+                tv_chan_t *tch = saa_tuner_chan(dev, &off);
+
+                tvtuner_set_afc(dev->tuner, off, tch != NULL);
+            }
             if (i2c_start(dev->i2c, dev->i2c_addr, dev->i2c_rd)) {
                 dev->i2c_open = 1;
                 st            = I2C_DONE_WR;
@@ -1188,9 +1197,19 @@ saa_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     s_sif         = saa_sif_source(dev, &matrix);
     s_ln2         = saa_line2_source(dev, &mono2);
     saa_areader_render(dev, &dev->r_sif, s_sif, sif, len, rate);
-    saa_areader_render(dev, &dev->r_line2, s_ln2, ln2, len, rate);
     if (s_sif)
         vinput_src_audio_info(s_sif, &st, &bi);
+    if (s_ln2 && (s_ln2 == s_sif)) {
+        /* The tuner's own mono output and the decoder hear one broadcast: one
+           reader takes it (two would share the source's sound between them,
+           and LINE2 got none). The mono carrier is language 1 of a dual one. */
+        saa_areader_render(dev, &dev->r_line2, NULL, ln2, len, rate);
+        for (int i = 0; i < len; i++) {
+            ln2[i * 2]     = sif[i * 2];
+            ln2[i * 2 + 1] = bi ? sif[i * 2] : sif[i * 2 + 1];
+        }
+    } else
+        saa_areader_render(dev, &dev->r_line2, s_ln2, ln2, len, rate);
 
     if (saa_log_on()) {
         static int lo = -1, lm = -1, lmat = -1;
@@ -1630,6 +1649,13 @@ saa_init(const device_t *info)
     dev->i2c    = i2c_addbus("saa7134_i2c");
     dev->eeprom = i2c_eeprom_init(dev->i2c, 0x50, dev->eeprom_data, sizeof(dev->eeprom_data), 0);
     dev->tuner  = tvtuner_init(dev->i2c, 0x61, dev->tuner_type);
+    /* No station reads ADC 4 on the FlyVideo 3000: LifeView's TV scan tunes
+       with VIDEOCONTROL mode 1200h, which leaves CAP7134.SYS's station test
+       (mode 1000h:1100h) on 216A5h, and that takes every code but 4 for a
+       station (inferred from the driver: with 0 every empty channel was
+       added). Its radio test (217C6h, after mode 800h) wants the FM field
+       strength's 3 or 4 instead. */
+    tvtuner_set_afc_idle(dev->tuner, 4);
 
     dev->snd = sound_source_add_stream(I_NORMAL, saa_aout_get_buffer, dev);
 

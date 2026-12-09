@@ -75,6 +75,7 @@ struct tvtuner_t {
     int     afc;  /* the ADC code */
     int     strength; /* the ADC in the FM band with P0 clear: field strength, 0-4 */
     int     locked;
+    int     afc_idle; /* the ADC code with no station (0) */
 };
 
 /* BEIGE_TV_LOG=1 in the environment logs the TV board's parts. */
@@ -128,10 +129,21 @@ tvtuner_freq(const tvtuner_t *t)
     return (int) (osc - tuner_info[t->type].if_khz);
 }
 
+/* The AFC code with no station is the board's: with no IF the TDA9887's
+   acquisition help holds its VCO at the AFC window's border (data sheet,
+   table 7 note 1: AFCWIN = 1), so the AFC current sits at one end of its
+   range, and which ADC code that reads depends on how the board wires the
+   AFC pin to the PLL's ADC. */
+void
+tvtuner_set_afc_idle(tvtuner_t *t, int code)
+{
+    t->afc_idle = code;
+}
+
 /* The status byte's ADC (bits 2:0) reads the IF's AFC: 2 on the carrier
    (within +-40 kHz), 3 when the tuner sits 40-125 kHz below it, 4 further
-   below, 1 when 40-125 kHz above, 0 further above -- and 0 with no carrier
-   in the lock window. That is the sense TelSignal's software for the
+   below, 1 when 40-125 kHz above, 0 further above -- and with no carrier
+   in the lock window the board's idle code (0 unless set, above). That is the sense TelSignal's software for the
    FM1216 boards (PlayTV Pro) is written for: GRAPPLER.DLL's TV scan climbs
    to a station by stepping the divider down on 0/1 and up on 3, gives up
    on 4 and accepts 2; PIXELFM's seek tables want 3-3-2 / 3-2-1 going up
@@ -150,7 +162,7 @@ tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
     else
         t->strength = (abs(off_khz) <= 50) ? 4 : 3;
     if (!locked)
-        t->afc = 0;
+        t->afc = t->afc_idle;
     else if (off_khz < -125)
         t->afc = 4;
     else if (off_khz < -40)
