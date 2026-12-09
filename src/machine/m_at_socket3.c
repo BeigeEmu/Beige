@@ -47,6 +47,7 @@
 #include <beige/machine.h>
 #include <beige/plat_unused.h>
 #include <beige/sound.h>
+#include <beige/scsi.h>
 
 /* ACC 2168 */
 int
@@ -352,6 +353,9 @@ machine_at_acerv10_init(const machine_t *model)
 
     if (fdc_current[0] == FDC_INTERNAL)
         device_add(&fdc_at_device);
+
+    if ((scsi_card_current[0] == SCSI_CARD_INTERNAL) && machine_get_scsi_device(machine))
+        device_add(machine_get_scsi_device(machine));
 
     return ret;
 }
