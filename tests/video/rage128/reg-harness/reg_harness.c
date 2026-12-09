@@ -48,6 +48,10 @@
 /* the CPU-side read handlers charge bus cycles into cpu_state; no core
    here, so the counter is a sink */
 cpu_state_t cpu_state;
+/* cpu.h's cpu_cur is &cpu_states[0] since the per-processor state (MTTCG):
+   the handlers' cycle charges go there. Without it the harness does not
+   link where the linker keeps the reference (MinGW's .refptr). */
+cpu_state_t cpu_states[1];
 
 #include <beige/vid_svga_render.h>
 #include "gpu_probe.h"
