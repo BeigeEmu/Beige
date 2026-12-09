@@ -521,16 +521,22 @@ mach64_ragepro_bm_copy(mach64_t *mach64, int to_host)
 }
 
 /*
- * A system transfer (8.10.3), started by a write of BM_SYSTEM_TABLE: the
- * table's address in 31:4, SYSTEM_TRIGGER in 2:0. Trigger 0 copies system
- * memory to the frame buffer, as the guide's example has it; 1 is taken as
- * the other way.
+ * A system transfer, started by a write of BM_SYSTEM_TABLE: the
+ * table's address in 31:4, SYSTEM_TRIGGER in 2:0. Trigger 0 is
+ * system memory to the frame buffer at once, 1 the frame buffer to system
+ * memory at once, 2/3 the frame buffer to system memory when capture buffer
+ * 0/1 is complete, 4 when the host one-shot capture is, 5 system memory to
+ * the MPP data port (taken as to the frame buffer). Triggers 2-4 wait in
+ * system_pending for mach64_ragepro_capture_event(). (The All-in-Wonder
+ * Pro's ATI2VXAE.VXD copies its WDM driver's fields with trigger 1, after
+ * the capture interrupt.)
  */
 static void
 mach64_ragepro_system_master(mach64_t *mach64, uint32_t table)
 {
     uint32_t addr    = table & ~0x0f;
-    int      to_host = table & 1;
+    int      trigger = table & 7;
+    int      to_host = (trigger >= 1) && (trigger <= 4);
 
     mach64_wait_fifo_idle(mach64);
     mach64->rp.running = 1;
@@ -584,6 +590,20 @@ static int
 mach64_ragepro_bm_enabled(const mach64_t *mach64)
 {
     return !(mach64->bus_cntl & BUS_MASTER_DIS) && (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_L_BM);
+}
+
+/* The capture unit finished buffer 0 (trigger 2), buffer 1 (3) or the
+   one-shot (4): a system transfer waiting for that runs now. */
+void
+mach64_ragepro_capture_event(mach64_t *mach64, int trigger)
+{
+    const uint32_t table = mach64->rp.system_pending;
+
+    if (!table || ((int) (table & 7) != trigger))
+        return;
+    mach64->rp.system_pending = 0;
+    if (mach64_ragepro_bm_enabled(mach64))
+        mach64_ragepro_system_master(mach64, table);
 }
 
 /*
@@ -649,7 +669,9 @@ mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int byt
             break;
         case RP1_BM_SYSTEM_TABLE:
             mach64->rp.system_table = v;
-            if (mach64_ragepro_bm_enabled(mach64))
+            if (((v & 7) >= 2) && ((v & 7) <= 4))
+                mach64->rp.system_pending = v; /* runs at its capture event */
+            else if (mach64_ragepro_bm_enabled(mach64))
                 mach64_ragepro_system_master(mach64, v);
             break;
         default:
