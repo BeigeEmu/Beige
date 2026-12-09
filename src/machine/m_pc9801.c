@@ -126,7 +126,7 @@ static const device_config_t pc9801vx_config[] = {
         .name        = "continuous_vrtc",
         .description = "Raise IRQ 2 on every vertical retrace",
         .type        = CONFIG_BINARY,
-        .default_int = 1
+        .default_int = 0
     },
     {
         .name        = "skip_timer_checks",
@@ -312,7 +312,7 @@ static const device_config_t pc9801da_config[] = {
         .name        = "continuous_vrtc",
         .description = "Raise IRQ 2 on every vertical retrace",
         .type        = CONFIG_BINARY,
-        .default_int = 1
+        .default_int = 0
     },
     {
         .name        = "skip_timer_checks",
