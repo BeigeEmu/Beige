@@ -779,7 +779,9 @@ static void
 vin_capture(mga_vin_t *v, int w)
 {
     const uint32_t ctl    = v->r[(VR_VINCTL0 >> 2) + w];
-    const int      bypass = !!(ctl & 0x8000);
+    /* the G200 has no colour space converter in the port: always 4:2:2 as it
+       arrives (its VINCTLn has no vinbypass bit) */
+    const int      bypass = v->host.g200 || !!(ctl & 0x8000);
     int            pitch  = ((ctl >> 3) & 0x1ff) * 4;
     const uint32_t base   = v->r[(VR_VINADDR0 >> 2) + w] & 0xfffff8;
     int            srcw   = vinput_width(v->vin);
