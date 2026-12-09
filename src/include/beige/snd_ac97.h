@@ -160,6 +160,7 @@ extern void            ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *
 extern uint32_t        ac97_codec_getrate(void *priv, uint8_t reg);
 extern void            ac97_codec_setgpi(void *priv, uint16_t gpi);
 extern void            ac97_codec_setgpo(void *priv, uint16_t gpo);
+extern void            ac97_codec_record_select(ac97_codec_t *dev, int16_t *buffer, int len); /* Beige */
 extern const device_t *ac97_codec_get(uint32_t id);
 
 extern void    ac97_via_set_slot(void *priv, int slot, int irq_pin);

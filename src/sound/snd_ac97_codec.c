@@ -24,6 +24,7 @@
 #include <beige/io.h>
 #include <beige/timer.h>
 #include <beige/snd_ac97.h>
+#include <beige/sound.h>
 #include <beige/plat_fallthrough.h>
 
 static const struct {
@@ -472,6 +473,63 @@ ac97_codec_jack_fmute(const ac97_codec_t *dev)
         return 0;
     const uint8_t idx = ((dev->regs[0x72 >> 1] >> 8) & 0x1c) | (dev->jacks & 0x03);
     return (ac97_codecs[dev->model].misc_flags & AC97_AD_6CH) ? ad1980_jack_fmute[idx] : ad1981_jack_fmute[idx];
+}
+
+/* Beige: during a sound_in put_buffer call, makes the block the codec's ADC
+   takes from its Record Select (1Ah: bits 10:8 left, 2:0 right): 0 mic (the
+   host's input), 1 CD and 4 line (what is cabled there: a TV card, the CD-ROM
+   drives; line is the host's input while nothing emulated drives it), 5/6
+   the stereo/mono mix (line + CD + the host's input), 2 video, 3 aux and
+   7 phone nothing. While no emulated input is driven the host's input is
+   taken whatever the selection, as before. */
+void
+ac97_codec_record_select(ac97_codec_t *dev, int16_t *buffer, int len)
+{
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    uint16_t       sel;
+
+    if ((dev == NULL) || ((eline == NULL) && (ecd == NULL)))
+        return;
+    sel = dev->regs[0x1a >> 1];
+    for (int f = 0; f < len; f++) {
+        int in[2][4]; /* [channel][0 host, 1 line, 2 CD] */
+        int v[2];
+
+        for (int ch = 0; ch < 2; ch++) {
+            const int c = f * 2 + ch;
+
+            in[ch][0] = buffer[c];
+            in[ch][1] = eline ? eline[c] : buffer[c];
+            in[ch][2] = ecd ? ecd[c] : 0;
+            /* the mix: line, CD, and the host's input where it is not the line */
+            in[ch][3] = in[ch][1] + in[ch][2] + (eline ? in[ch][0] : 0);
+        }
+        for (int ch = 0; ch < 2; ch++) {
+            switch ((ch ? sel : (sel >> 8)) & 7) {
+                case 0:
+                    v[ch] = in[ch][0];
+                    break;
+                case 1:
+                    v[ch] = in[ch][2];
+                    break;
+                case 4:
+                    v[ch] = in[ch][1];
+                    break;
+                case 5:
+                    v[ch] = in[ch][3];
+                    break;
+                case 6:
+                    v[ch] = (in[0][3] + in[1][3]) / 2;
+                    break;
+                default:
+                    v[ch] = 0;
+                    break;
+            }
+        }
+        for (int ch = 0; ch < 2; ch++)
+            buffer[f * 2 + ch] = (int16_t) ((v[ch] > 32767) ? 32767 : ((v[ch] < -32768) ? -32768 : v[ch]));
+    }
 }
 
 uint16_t

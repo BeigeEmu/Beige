@@ -62,6 +62,7 @@ struct tv_module_t {
     /* the audio-out */
     int           aout; /* TV_AOUT_* */
     void         *snd;
+    void         *ain; /* Beige: the signal for the sound card's ADC */
     vinput_src_t *asrc; /* what it plays, activated */
     uint64_t      a_pos; /* 48 kHz frames: the time asked of asrc */
     double        a_frac;
@@ -263,8 +264,11 @@ tv_module_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                 out[1] = r;
                 break;
         }
+        out[0] *= gain;
+        out[1] *= gain;
+        if ((m->aout == TV_AOUT_CD) || (m->aout == TV_AOUT_LINE))
+            sound_ain_write(m->ain, (m->aout == TV_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
-            out[c] *= gain;
             if (m->aout == TV_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
             else if (m->aout == TV_AOUT_LINE)
@@ -276,6 +280,7 @@ tv_module_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(m->ain);
     m->a_frac    = m->a_frac + (double) len * step - (double) n;
     m->a_last[0] = m->a_buf[n * 2];
     m->a_last[1] = m->a_buf[n * 2 + 1];
@@ -298,8 +303,10 @@ tv_module_init(const char *name, vinput_t *vin, int plan, const char *chan_file,
     m->aout      = aout;
     m->lg        = -1.0;
     m->lm        = -1;
-    if (aout != TV_AOUT_NONE)
+    if (aout != TV_AOUT_NONE) {
         m->snd = sound_source_add_stream(I_NORMAL, tv_module_aout_get_buffer, m);
+        m->ain = sound_ain_add(m, sound_source_get_rate(m->snd));
+    }
     return m;
 }
 
@@ -374,6 +381,7 @@ tv_module_close(tv_module_t *m)
         return;
     if (m->snd)
         sound_source_remove(m->snd);
+    sound_ain_remove(m->ain, m);
     vinput_src_activate(m->asrc, 0);
     if (m->vin)
         vinput_set_source(m->vin, NULL);

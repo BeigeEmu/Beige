@@ -241,6 +241,7 @@ typedef struct saa7134_t {
     /* audio */
     int           aout;
     void         *snd;
+    void         *ain; /* Beige: the signal for the sound card's ADC */
     saa_areader_t r_sif;   /* the decoder's sound: the tuned channel */
     saa_areader_t r_line2; /* LINE2: the board's switch */
     saa_tap_t     t_sif;
@@ -1239,9 +1240,11 @@ saa_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         saa_tap_put(&dev->t_sif, l, r);
         saa_tap_put(&dev->t_line2, a, b);
 
-        if (mute || (dev->aout == SAA_AOUT_NONE))
+        if (dev->aout == SAA_AOUT_NONE)
             continue;
-        if (ocs == 2) {
+        if (mute) {
+            out[0] = out[1] = 0.0;
+        } else if (ocs == 2) {
             out[0] = l;
             out[1] = r;
         } else if ((ocs & 3) == 1) {
@@ -1250,6 +1253,11 @@ saa_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             if (ocs & 4)
                 out[1] = a; /* LINE2_LEFT */
         } else
+            out[0] = out[1] = 0.0;
+        /* Beige: the cable carries silence too, keeping the ADC's time */
+        if ((dev->aout == SAA_AOUT_CD) || (dev->aout == SAA_AOUT_LINE))
+            sound_ain_write(dev->ain, (dev->aout == SAA_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
+        if (mute || ((ocs != 2) && ((ocs & 3) != 1)))
             continue;
         for (int c = 0; c < 2; c++) {
             if (dev->aout == SAA_AOUT_CD)
@@ -1263,6 +1271,7 @@ saa_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(dev->ain);
     free(sif);
     free(ln2);
 }
@@ -1658,6 +1667,7 @@ saa_init(const device_t *info)
     tvtuner_set_afc_idle(dev->tuner, 4);
 
     dev->snd = sound_source_add_stream(I_NORMAL, saa_aout_get_buffer, dev);
+    dev->ain = sound_ain_add(dev, sound_source_get_rate(dev->snd));
 
     mem_mapping_add(&dev->mmio, 0, 0, saa_mmio_readb, saa_mmio_readw, saa_mmio_readl, saa_mmio_writeb,
                     saa_mmio_writew, saa_mmio_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
@@ -1681,6 +1691,7 @@ saa_close(void *priv)
 
     if (dev->snd)
         sound_source_remove(dev->snd);
+    sound_ain_remove(dev->ain, dev);
     vinput_src_activate(dev->r_sif.src, 0);
     vinput_src_activate(dev->r_line2.src, 0);
     free(dev->r_sif.buf);

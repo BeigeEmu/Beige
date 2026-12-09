@@ -133,6 +133,7 @@ typedef struct ati_aiw_t {
     /* the TV sound out of the card's audio cable */
     int           aout;
     void         *snd;
+    void         *ain; /* Beige: the signal for the sound card's ADC */
     vinput_src_t *asrc;
     uint64_t      a_pos;
     double        a_frac;
@@ -282,6 +283,8 @@ aiw_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             k1 = n;
         out[0] = aiw->a_buf[k * 2] * (1.0 - f) + aiw->a_buf[k1 * 2] * f;
         out[1] = aiw->a_buf[k * 2 + 1] * (1.0 - f) + aiw->a_buf[k1 * 2 + 1] * f;
+        if ((aiw->aout == AIW_AOUT_CD) || (aiw->aout == AIW_AOUT_LINE))
+            sound_ain_write(aiw->ain, (aiw->aout == AIW_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
             if (aiw->aout == AIW_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
@@ -294,6 +297,7 @@ aiw_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(aiw->ain);
     aiw->a_frac    = aiw->a_frac + (double) len * step - (double) n;
     aiw->a_last[0] = aiw->a_buf[n * 2];
     aiw->a_last[1] = aiw->a_buf[n * 2 + 1];
@@ -674,8 +678,10 @@ ati_aiw_init(mach64_t *mach64, int pro)
     }
 
     aiw->aout = device_get_config_int("tv_audio_out");
-    if (aiw->aout != AIW_AOUT_NONE)
+    if (aiw->aout != AIW_AOUT_NONE) {
         aiw->snd = sound_source_add_stream(I_NORMAL, aiw_aout_get_buffer, aiw);
+        aiw->ain = sound_ain_add(aiw, sound_source_get_rate(aiw->snd));
+    }
 
     timer_add(&aiw->timer, aiw_timer, aiw, 0);
     timer_on_auto(&aiw->timer, vinput_field_period(aiw->vin));
@@ -691,6 +697,7 @@ ati_aiw_close(void *priv)
         return;
     timer_disable(&aiw->timer);
     vinput_src_activate(aiw->asrc, 0);
+    sound_ain_remove(aiw->ain, aiw);
     vinput_set_source(aiw->vin, NULL);
     vinput_close(aiw->vin);
     vinput_src_close(aiw->snow);
