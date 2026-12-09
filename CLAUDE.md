@@ -2231,10 +2231,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
     SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
     are taken.
-  - Hauppauge WinTV-Prism (2026-12-09, branches `prism`, `prism2`, `prism3`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
+  - Hauppauge WinTV-Prism (2026-12-09, branches `prism`, `prism2`, `prism3`, `prism4`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
     in `vid_wintv_celebrity.c` (`wintv_prism`, `dev->prism`), ISA, AuraVision VxP202 with a 16-bit index at
     base+0/1 and data at base+2 (index 7FFFh the word port for host reads), SAA7151B decoder (0Ch bits 6:5
-    the source mux, 0Eh bit 2 Y/C), SAA5246 teletext stub, tuner, 32 KB memory window banked by a word write
+    the source mux, 0Eh bit 2 Y/C), SAA5246A teletext (I2C 22h, `prism_ttx_*`: R0-R11 from a subaddress with
+    the data sheet's auto-increment, the page memory through R9/R10/R11, R11B status while R0 bit 0 is set;
+    our sources carry no VBI data, so no page ever arrives: R11B data quality 0, row 25 column 8's PBLF stays
+    set; driven by Hauppauge's WINTEXT.DLL, whose teletext program and VT Plus are not on the 3.83 media),
+    tuner, 32 KB memory window banked by a word write
     (bank << 8) | 16h. Register meanings are inferred from Win/TV 3.83's PCVIDEO.DLL (disassembly in
     `Work-Rigs\prism\re`): chip ID 0/1 = 2, the 28h/27h clock counter, 61h's event bits (9Fh set each field,
     a write clears), 97h bit 5 live, 38h bit 3 clear = Stop (freeze), C7h = 08h (WinTV's Standard X = 4),
@@ -2250,7 +2254,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     81h-83h, so `cel_capture` fills VRAM from 0 at the overlay window's size (the read is that plus a line),
     gated by 97h bit 5 / 38h bit 3, not 39h (CCh there), and without C8h-CAh (unwritten on the Prism). PAL:
     WinTV Setup with Western Europe in `Work-Rigs\prism\prism-wfw-pal` (board `tv_plan` 1) tunes, scans
-    (Europa-5/16/22/37) and shows the channels; nothing PAL-specific needed fixing.
+    (Europa-5/16/22/37) and shows the channels; nothing PAL-specific needed fixing. A copy while frozen is a
+    new frame, as the DLL wants it: its capture (9:0000h) unfreezes (7:019Ch, 38h bit 3), reads, then
+    freezes again. The old "Fenster X 5532" was C7h reading 0 (C7h - 4 = FFFCh = 65532, clipped).
   - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `F:\Claude\Beige\Reports\FlyVideo 3000 and WinTV-Prism
     2026-12-08.md`): Philips SAA7134 (`vid_saa7134.c`, `flyvideo3000`, PCI 1131:7134, subsystem 5168:0138 from
     its EEPROM), the register map from Linux's saa7134 driver (the data sheet has none). Scaler tasks A/B with
