@@ -419,7 +419,22 @@ bt_risc_feed(bt_risc_t *r)
 static void
 bt_risc_status(bt_risc_t *r, uint32_t ins)
 {
-    r->riscs = (r->riscs & ~((ins >> 20) & 0x0f)) | ((ins >> 16) & 0x0f);
+    const uint8_t rst = (ins >> 20) & 0x0f;
+    const uint8_t set = (ins >> 16) & 0x0f;
+
+    /* Beige: a bit both reset and set counts instead: RISCS goes up by one.
+       Brooktree's own WDM driver (BT848.SYS, BtPisces::AssignIntNumbers and
+       GetPassed) numbers its interrupting programs this way -- the first one
+       resets all four bits (reset Fh, set 0), every later one has reset Fh and
+       set Fh -- and takes RISCS minus the last value it saw, modulo the number
+       of programs, as the programs that have run since. With "set wins" RISCS
+       went 0, Fh, 0... and the driver saw no program finish: it never queued a
+       buffer (AVerTV Stereo, AMCap: a black window). [I: the data sheets only
+       say "Reset/Set RISC_STATUS"] */
+    if (rst & set)
+        r->riscs = ((r->riscs & ~(rst & ~set)) + 1) & 0x0f;
+    else
+        r->riscs = (r->riscs & ~rst) | set;
     if (ins & (1u << 24))
         r->int_stat |= INT_RISCI;
 }
@@ -503,7 +518,7 @@ bt_risc_run(bt_risc_t *r)
 
             if ((op == OP_WRITE) && (ins[1] >= 0x10000000))
                 seen_pci = 1;
-            if ((trace_left < 0) && seen_pci && (!trace_pc || (r->pc == trace_pc)))
+            if ((trace_left < 0) && (trace_pc ? (r->pc == trace_pc) : seen_pci))
                 trace_left = 1500;
             if (trace_left > 0) {
                 const bt_tok_t *h = bt_q_head(r);
