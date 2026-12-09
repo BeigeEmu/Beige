@@ -2348,7 +2348,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     CODECCTL/ADDR/HOSTPTR/HARDPTR/LCODE; cmdexectrig runs the command qwords (count 7:0, pause 8, stop 9 ->
     cmdcmplpen, addr 13:10, read 15; write words address << 8 | data), placed -- an inference,
     confirmed on the G200 (below) -- at codecstart + the buffer size (128/256 KB), the read area 512 bytes on; a pause
-    resumes at the next field end. No MJPEG data. The add-on is the G100's and the add-in G200 AGP card's option
+    resumes at the next field end. MJPEG data: see 2026-12-09 below. The add-on is the G100's and the add-in G200 AGP card's option
     `rrg` ("Video add-on": None / Matrox Rainbow Runner G-series; not on the on-board G200), with `tv_channels`,
     `tv_plan` (0 = the board's own, NTSC cable on an FI1236 MK2) and `tv_audio_out` (line in default, CD, host,
     none), the miroMEDIA TV's scheme. Its parts on one I2C bus on the DAC's MISC pins (XGENIOCTRL/XGENIODATA bit 4
@@ -2357,7 +2357,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     composite socket / 8-Fh S-Video as RRCTRL.VXD sets them, HSCL and VSCL scale what the port gets, POWDN stops the fields), an FI1236 MK2
     (PAL plans: FI1216 MK2) at C2h and an MSP 3440G at 80h (new `MSP_3440G` in `vid_msp34xx.c`, a G-family part,
     product 2844h inferred); the ZR36060 on the CODEC bus (miscctl bit 2 RESET#, 3 SLEEP#; device ID 33h, revision
-    01h, a 1 KB register file). Not modelled: TV-out, sliced VBI, compressed data. 2026-12-09 (branch `rrg2`),
+    01h, a 1 KB register file then; a real codec since `rrg3`, below). Not modelled: TV-out, sliced VBI. 2026-12-09 (branch `rrg2`),
     with Matrox's own software (display 5.55, Video Tools 1.54 / PC-VCR Remote, `Drivers\Capture\Matrox\Rainbow
     Runner G`): MGAU.VXD calls the board a Rainbow Runner (ExtEscape 8009h bit 3, without which RRAPI.DLL finds no
     board) only once it finds the MGA-TVO (Maven) at 36h, so the RR-G has one: a register file at 1Bh, version B2h
@@ -2371,6 +2371,30 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `Work-Rigs\rrg\rrg-test.py` (automation memw/memr and the I2C bus bit-banged through the DAC) on
     `Work-Rigs\rrg\rrg-w98g100`. `BEIGE_MGA_VIN_LOG=1`,
     `BEIGE_TV_LOG=1` log it. The Productiva G100 is a normal build option now (`option(G100 ... ON)`, was DEV_BRANCH).
+    2026-12-09 (branch `rrg3`): MJPEG. The ZR36060 is a chip model of its own (`vid_zr36060.c`, `vid_zr36060.h`,
+    data sheet 544-00019-0): host interface, 1 KB memory (segments as in a stream: SOF 060h, SOS 07Ah, DRI 0C0h, DQT
+    0CCh, DHT 1D4h, APP 380h, COM 3C0h), Load, baseline JPEG compression of each field while START is asserted (SOI,
+    the Markers Enable segments in the order APP/COM/DRI/DQT/DHT, SOF0, SOS, scan, EOI, FFh padding to 4 bytes; DQT
+    x Scale Factor, the host's Huffman tables; ACV, ACV_TRUN 0, SF moved towards TCV_NET unless FSF -- that formula a
+    guess, Matrox's driver uses FSF and sets SF itself; MBCV/AF truncation not applied; ISR END/EOAV/ProCnt, WAIT-ISR)
+    and decompression (code bytes up to EOI decoded to a 4:2:2 field, scaled up by the Scaling register).
+    `BEIGE_ZR36060_LOG=1` (fields, loads), `=2` (registers). On the board, from RRMJPEG.VXD's traffic: the ZR36060
+    sees the CODEC address inverted (the driver sends ~a & 7: 4 data, 5/6 host address low/high, 7 the code FIFO =
+    codecfifoaddr 7; same on G100 and G200), miscctl bit 2 RESET#, bit 3 SLEEP active high (pulsed after reset, as
+    the chip needs), bit 4 START. CODEC interface data transfers (`codec_xfer_in/out`): codectransen with
+    codecdatain moves a field's code into the circular area a dword at a time (CODECHARDPTR, blvlpen passing
+    CODECHOSTPTR, CODECLCODE at the field's end, stopcodec, a paused command list resuming there); without
+    codecdatain the dwords up to CODECHOSTPTR go to the FIFO (stopcodec: FFD9h watch, dcmpeoipen). A field moves at
+    once, no bus time. The command area is at codecstart + 2^(17 + codecbufsize) (the inference above
+    holds). Playback: RRCTRL.VXD sets the KS0127 to digital input (CMDD 04h INPSL 1, the EXV port)
+    and the decoder then scales and sends on the ZR36060's field (`vin_capture`); INPSL 0 is live video. The G200's
+    port has no vinbypass and no RGB conversion: always 4:2:2 (`host.g200`). Verified with PC-VCR Remote 1.54 on the
+    G100 rig: recording (301 frames in 10 s, 352x240, one field a frame, none dropped; a frame decoded on the host
+    with libjpeg is right), playback of that file through the chip (tuner on another channel), back to live TV, the
+    snapshot button (688x470 BMP). G200 AGP (`Work-Rigs\rrg\rrg-w98g200`, display 5.55): the board is detected, TV
+    tunes and recording gives 230 frames, but the live picture's colours are wrong (blue) and the 5.55 driver's own
+    desktop has black fills on the emulated G200 -- both open. Not done: sliced VBI/closed captions, TV-out, Video
+    Tools 1.55, FRAME pin, PAL boards in a guest.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
