@@ -1035,7 +1035,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   ES1869/ES1887 1Ch follows its register table (05h = record mixer 68h/6Eh/6Ah, which Win98's driver
   uses; 07h/03h = the playback mix). The CS423x line jack is on AUX1 (Crystal's "Line In"). OPTi,
   Aztech and YMF7xx use the WSS LSS path. Guest results: ES1371, ES1869 and CS4236B PASS; SB16 CD recording 660 Hz at the
-  expected -20 dBFS.
+  expected -20 dBFS. `BEIGE_AC97_LOG=1` logs every guest AC'97 codec register read and write (beige.log). The
+  Recording master slider that VIA's 1999 WDM driver (VIAUDIO.SYS 4.10.01.3103) leaves greyed is the driver's:
+  its topology has only a mute after the record mux (per-source volumes are 1Ch); it never reads 1Ch or 00h.
   Upstream's own line-in PRs (86Box 9386/9401/9403/9387/9395/9409) are on the skip list; ideas only.
   Report: `Reports/Recording emulated line-in 2026-12-09.md`.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
