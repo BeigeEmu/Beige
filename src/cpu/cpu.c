@@ -707,7 +707,7 @@ cpu_is_eligible(const cpu_family_t *cpu_family, int cpu, int machine)
        The DA keeps the 486 upgrade gate but takes its 386-class list from
        the machine table, so 386SX/SLC never appears. */
     const int allow_override = !(machine_s->bus_flags & MACHINE_PC98);
-    if (machine_s->init == machine_pc9801vx_init) {
+    if ((machine_s->init == machine_pc9801vx_init) || (machine_s->init == machine_pc9801h98s_init)) {
         const device_t *cfg_device = machine_get_device(machine);
         const int       upgraded   = cfg_device && config_get_int(cfg_device->name, "skip_timer_checks", 0);
         if (cpu_s->cpu_type <= CPU_286) {
