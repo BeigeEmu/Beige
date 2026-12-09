@@ -600,11 +600,17 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
 
         auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxSerial%1").arg(i + 1));
         auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureCom%1").arg(i + 1));
+        /* On a PC-98, COM1 is the native 8251 at 30h/32h and COM2/COM3 are the
+         * two channels of a PC-9861K expansion board, fitted while either is
+         * enabled.  COM4 has no USART behind it, so its switch is greyed out. */
+        const bool available = !machine_has_bus(machineId, MACHINE_PC98) || (i < 3);
+        if (checkBox != NULL)
+            checkBox->setEnabled(available);
         if (cbox[i] != NULL) {
-            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked() && !machine_has_bus(machineId, MACHINE_PC98));
+            cbox[i]->setEnabled(available && (checkBox != NULL) && checkBox->isChecked() && (models[i]->rowCount() > 1));
             if (buttonCfg != NULL) {
                 int comDevice = cbox[i]->currentData().toInt();
-                buttonCfg->setEnabled(device_has_config(char_get_device(comDevice)) && ((checkBox != NULL) && checkBox->isChecked()));
+                buttonCfg->setEnabled(available && device_has_config(char_get_device(comDevice)) && ((checkBox != NULL) && checkBox->isChecked()));
             }
         }
     }
