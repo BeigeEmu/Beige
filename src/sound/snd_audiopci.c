@@ -1418,6 +1418,16 @@ es137x_outb(uint16_t port, uint8_t val, void *priv)
     }
 }
 
+/* Beige: BEIGE_AC97_LOG=1 also logs the ES1370's AK4531 codec writes. */
+static int
+es1370_codec_trace(void)
+{
+    static int trace = -1;
+    if (trace < 0)
+        trace = (getenv("BEIGE_AC97_LOG") != NULL) && (atoi(getenv("BEIGE_AC97_LOG")) > 0);
+    return trace;
+}
+
 static void
 es137x_outw(uint16_t port, uint16_t val, void *priv)
 {
@@ -1456,6 +1466,8 @@ es137x_outw(uint16_t port, uint16_t val, void *priv)
                 break;
 
             dev->akm_codec.registers[(val >> 8) & 0xFF] = val & 0xFF;
+            if (es1370_codec_trace())
+                pclog("AK4531: write(%02X, %02X)\n", (val >> 8) & 0xff, val & 0xff);
             if ((val >> 8) == 0x16 && !(val & 1))
                 akm4531_reset(dev);
             break;
@@ -1555,6 +1567,8 @@ es137x_outl(uint16_t port, uint32_t val, void *priv)
         case 0x10:
             if (dev->type == AUDIOPCI_ES1370) {
                 dev->akm_codec.registers[(val >> 8) & 0xFF] = val & 0xFF;
+                if (es1370_codec_trace())
+                    pclog("AK4531: write(%02X, %02X)\n", (val >> 8) & 0xff, val & 0xff);
                 if ((val >> 8) == 0x16 && !(val & 1))
                     akm4531_reset(dev);
                 break;
@@ -2657,33 +2671,49 @@ es137x_adc_input_frame(es137x_t *dev, double rate, int *in)
         dev->in_frac = 0.0;
 }
 
+/* Beige: an AK4531 input volume register (2 dB steps from +12 dB, bit 7
+   mute) as an amplitude. */
+static double
+es1370_input_gain(const es137x_t *dev, int reg)
+{
+    const uint8_t v = dev->akm_codec.registers[reg];
+
+    return (v & 0x80) ? 0.0 : (akm4531_gain_2dbstep_5bits[v & 0x1f] / 32767.0);
+}
+
 /* Beige: the ES1370's ADC input, from the AK4531's input mixer switches
    (12h left, 13h right: bit 4 line L, 3 line R, 2 CD L, 1 CD R, 0 mic, the
    layout of output switch 10h) or, with AD input select (18h bit 0), the mic
-   alone. Linux's ak4531_codec.c names these registers; the AK4531 data sheet
-   was not at hand, so the input volumes and the mic's +30 dB (19h) are not
-   applied and the host's input (the mic, and line while nothing emulated
-   drives it) keeps its level. FM/voice/aux capture routes have nothing. */
+   alone. Linux's ak4531_codec.c names these registers (the AK4531 data sheet
+   was not at hand); Ensoniq's Win9x driver (EAPCI.VXD) writes them so: Line
+   10h/08h, CD 04h/02h, Mic 01h/01h at the start of a recording. Each input
+   goes in at its own volume -- the one register set feeds both mixers: the
+   driver's recording mixer moves the same 06h-0Eh -- so Line 08h/09h, CD
+   06h/07h and the mono Mic 0Eh with its +30 dB boost (19h bit 0). The host's
+   input is the mic (and the line while nothing emulated drives it). FM,
+   voice and aux capture routes have nothing. */
 static void
 es1370_record_frame(es137x_t *dev, const int *in, int *l, int *r)
 {
-    const uint8_t *k   = dev->akm_codec.registers;
-    const int      mic = (in[AC97_IN_HOST] + in[AC97_IN_HOST + 1]) / 2;
-    int            v[2];
+    const uint8_t *k     = dev->akm_codec.registers;
+    const double   micg  = es1370_input_gain(dev, 0x0e) * ((k[0x19] & 0x01) ? 31.6227766 : 1.0);
+    const double   mic   = ((in[AC97_IN_HOST] + in[AC97_IN_HOST + 1]) / 2) * micg;
+    const double   line[2] = { in[AC97_IN_LINE] * es1370_input_gain(dev, 0x08), in[AC97_IN_LINE + 1] * es1370_input_gain(dev, 0x09) };
+    const double   cd[2]   = { in[AC97_IN_CD] * es1370_input_gain(dev, 0x06), in[AC97_IN_CD + 1] * es1370_input_gain(dev, 0x07) };
+    double         v[2];
 
-    if (k[0x18] & 0x01) {
-        *l = *r = mic;
-        return;
-    }
     for (int ch = 0; ch < 2; ch++) {
         const uint8_t sw = k[0x12 + ch];
 
-        v[ch] = ((sw & 0x10) ? in[AC97_IN_LINE] : 0) + ((sw & 0x08) ? in[AC97_IN_LINE + 1] : 0) +
-                ((sw & 0x04) ? in[AC97_IN_CD] : 0) + ((sw & 0x02) ? in[AC97_IN_CD + 1] : 0) + ((sw & 0x01) ? mic : 0);
-        v[ch] = (v[ch] < -32768) ? -32768 : ((v[ch] > 32767) ? 32767 : v[ch]);
+        if (k[0x18] & 0x01)
+            v[ch] = mic;
+        else
+            v[ch] = ((sw & 0x10) ? line[0] : 0) + ((sw & 0x08) ? line[1] : 0) + ((sw & 0x04) ? cd[0] : 0) +
+                    ((sw & 0x02) ? cd[1] : 0) + ((sw & 0x01) ? mic : 0);
+        v[ch] = (v[ch] < -32768.0) ? -32768.0 : ((v[ch] > 32767.0) ? 32767.0 : v[ch]);
     }
-    *l = v[0];
-    *r = v[1];
+    *l = (int) v[0];
+    *r = (int) v[1];
 }
 
 /* Beige: record bytes reach memory a longword at a time, as the CCB writes
