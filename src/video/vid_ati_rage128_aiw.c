@@ -82,6 +82,7 @@
 #define RT_STANDARD_SELECT   0x0408
 #define RT_HS_PULSE_WIDTH    0x049c
 #define RT_VS_LINE_COUNT     0x0554
+#define RT_V_SCALER_CONTROL  0x0604 /* V_SCALE_RATIO 11:0, 2048 = 1:1 (theatre.c: Yin * 2048 / Yout) */
 #define RT_SCALER_OUT_WINDOW 0x061c
 #define RT_REGS              0x0900 /* the register space modelled */
 
@@ -502,8 +503,7 @@ cap_vram_store(aiw_t *aiw, uint32_t a, const uint8_t *src, uint32_t len)
 }
 
 /* The Theater's output line l of this field: the decoded active line scaled
-   to SCALER_OUT_WINDOW's width (H_OUT_WIND_WIDTH 9:0, V_OUT_WIND_WIDTH 24:16;
-   0: the source's own), YUYV. */
+   to out_w x out_l (see cap_field), in the source's YUYV. */
 static const uint8_t *
 rt_out_line(aiw_t *aiw, int l, int out_w, int out_l)
 {
@@ -540,14 +540,17 @@ cap_field(aiw_t *aiw)
     const uint32_t outwin  = aiw->rt[RT_SCALER_OUT_WINDOW >> 2];
     const int      srcw    = vinput_width(aiw->vin);
     const int      srcl    = vinput_field_lines(aiw->vin);
+    const int      vratio  = aiw->rt[RT_V_SCALER_CONTROL >> 2] & 0xfff;
     int            out_w   = outwin & 0x3ff;
-    int            out_l   = (outwin >> 16) & 0x1ff;
+    int            out_l;
     uint32_t       pitch   = aiw->cap[CAP_REG(CAP0_BUF_PITCH)] & 0xffc;
     uint32_t       hwin    = aiw->cap[CAP_REG(CAP0_H_WINDOW)];
     uint32_t       vwin    = aiw->cap[CAP_REG(CAP0_V_WINDOW)];
     int            width   = (hwin >> 16) & 0xffc;      /* bytes */
     int            hstart  = hwin & 0xfff;               /* bytes */
-    int            lines   = (int) ((vwin >> 16) & 0xfff) - (int) (vwin & 0xfff) + 1;
+    int            vstart  = vwin & 0xfff;
+    int            lines   = (int) ((vwin >> 16) & 0xfff) - vstart + 1;
+    int            vskip;
     int            oneshot = 0;
     int            idx;
     uint32_t       base;
@@ -565,8 +568,23 @@ cap_field(aiw_t *aiw)
     if ((out_w < 2) || (out_w > srcw))
         out_w = srcw;
     out_w &= ~1;
-    if ((out_l < 1) || (out_l > 1024))
+    /* The lines a field: the active lines through the vertical scaler
+       (V_SCALE_RATIO, 2048 = 1:1; it only scales down). SCALER_OUT_WINDOW's
+       V_OUT_WIND_WIDTH (25:16) is a window on the output, not its size:
+       ATI's WDM driver leaves it at 496 for a 288-line PAL field with the
+       ratio 80Eh. */
+    out_l = (vratio > 2048) ? (srcl * 2048) / vratio : srcl;
+    if (((outwin >> 16) & 0x3ff) && (out_l > (int) ((outwin >> 16) & 0x3ff)))
+        out_l = (outwin >> 16) & 0x3ff;
+    if (out_l < 1)
         out_l = srcl;
+    /* CAP0_V_WINDOW counts the field's lines as the stream numbers them:
+       the picture starts at line 23 (625 lines) or 21 (525); what the
+       window takes before that is blanking, and a later start loses the
+       picture's first lines. */
+    vskip = vstart - (aiw->pal ? 23 : 21);
+    if ((vstart == 0) || (vskip > out_l) || (vskip < -64))
+        vskip = 0;
     if ((width <= 0) || (width > (int) sizeof(aiw->line)))
         width = out_w * 2;
     if (hstart >= out_w * 2)
@@ -582,19 +600,28 @@ cap_field(aiw_t *aiw)
     aiw->cur_idx = idx;
 
     for (int l = 0; l < lines; l++) {
-        const uint8_t *src = ((l * vdown) < out_l) ? rt_out_line(aiw, l * vdown, out_w, out_l) : NULL;
+        const int      ol  = l * vdown + vskip;
+        const uint8_t *src = ((ol >= 0) && (ol < out_l)) ? rt_out_line(aiw, ol, out_w, out_l) : NULL;
         int            n   = 0;
 
+        /* The port stores the stream's bytes as they come: Cb Y Cr Y
+           (ITU-R 656), which is the overlay's "YVYU422" (UYVY) format, the
+           one ATI's driver sets for its video-port surface. */
         for (int b = 0; b + 3 < width; b += 4) {
             const int s = hstart + b * hdown;
 
-            if (src && ((s + 3) < out_w * 2))
-                memcpy(&aiw->line[b], &src[s & ~3], 4);
-            else {
-                aiw->line[b]     = 16;
-                aiw->line[b + 1] = 128;
-                aiw->line[b + 2] = 16;
-                aiw->line[b + 3] = 128;
+            if (src && ((s + 3) < out_w * 2)) {
+                const uint8_t *q = &src[s & ~3];
+
+                aiw->line[b]     = q[1];
+                aiw->line[b + 1] = q[0];
+                aiw->line[b + 2] = q[3];
+                aiw->line[b + 3] = q[2];
+            } else {
+                aiw->line[b]     = 128;
+                aiw->line[b + 1] = 16;
+                aiw->line[b + 2] = 128;
+                aiw->line[b + 3] = 16;
             }
             n = b + 4;
         }
