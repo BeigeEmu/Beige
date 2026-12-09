@@ -12,6 +12,7 @@
  *
  *          Copyright 2021-2025 RichardG.
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -475,61 +476,110 @@ ac97_codec_jack_fmute(const ac97_codec_t *dev)
     return (ac97_codecs[dev->model].misc_flags & AC97_AD_6CH) ? ad1980_jack_fmute[idx] : ad1981_jack_fmute[idx];
 }
 
-/* Beige: during a sound_in put_buffer call, makes the block the codec's ADC
-   takes from its Record Select (1Ah: bits 10:8 left, 2:0 right): 0 mic (the
-   host's input), 1 CD and 4 line (what is cabled there: a TV card, the CD-ROM
-   drives; line is the host's input while nothing emulated drives it), 5/6
-   the stereo/mono mix (line + CD + the host's input), 2 video, 3 aux and
-   7 phone nothing. While no emulated input is driven the host's input is
-   taken whatever the selection, as before. */
+/* Beige: frame f of a poll's block as the ADC inputs (see AC97_IN_*), from
+   the host's input handed to put_buffer and the emulated line/CD. */
 void
-ac97_codec_record_select(ac97_codec_t *dev, int16_t *buffer, int len)
+ac97_codec_record_input(int16_t *dst, const int16_t *host, int f)
 {
     const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
     const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
-    uint16_t       sel;
 
-    if ((dev == NULL) || ((eline == NULL) && (ecd == NULL)))
-        return;
-    sel = dev->regs[0x1a >> 1];
-    for (int f = 0; f < len; f++) {
-        int in[2][4]; /* [channel][0 host, 1 line, 2 CD] */
-        int v[2];
+    for (int ch = 0; ch < 2; ch++) {
+        const int c = f * 2 + ch;
 
-        for (int ch = 0; ch < 2; ch++) {
-            const int c = f * 2 + ch;
-
-            in[ch][0] = buffer[c];
-            in[ch][1] = eline ? eline[c] : buffer[c];
-            in[ch][2] = ecd ? ecd[c] : 0;
-            /* the mix: line, CD, and the host's input where it is not the line */
-            in[ch][3] = in[ch][1] + in[ch][2] + (eline ? in[ch][0] : 0);
-        }
-        for (int ch = 0; ch < 2; ch++) {
-            switch ((ch ? sel : (sel >> 8)) & 7) {
-                case 0:
-                    v[ch] = in[ch][0];
-                    break;
-                case 1:
-                    v[ch] = in[ch][2];
-                    break;
-                case 4:
-                    v[ch] = in[ch][1];
-                    break;
-                case 5:
-                    v[ch] = in[ch][3];
-                    break;
-                case 6:
-                    v[ch] = (in[0][3] + in[1][3]) / 2;
-                    break;
-                default:
-                    v[ch] = 0;
-                    break;
-            }
-        }
-        for (int ch = 0; ch < 2; ch++)
-            buffer[f * 2 + ch] = (int16_t) ((v[ch] > 32767) ? 32767 : ((v[ch] < -32768) ? -32768 : v[ch]));
+        dst[AC97_IN_HOST + ch] = host[c];
+        dst[AC97_IN_LINE + ch] = eline ? eline[c] : host[c];
+        dst[AC97_IN_CD + ch]   = ecd ? ecd[c] : 0;
     }
+}
+
+static double
+ac97_codec_record_vol(ac97_codec_t *dev, uint8_t reg, int right)
+{
+    int l;
+    int r;
+
+    ac97_codec_getattn(dev, reg, &l, &r);
+    return (double) (right ? r : l) / 32767.0;
+}
+
+/* Beige: the microphone: the host's input mixed to mono, with the 20 dB
+   boost of 0Eh bit 6. */
+static double
+ac97_codec_record_micval(ac97_codec_t *dev, const int *in)
+{
+    const double mic = (double) ((in[AC97_IN_HOST] + in[AC97_IN_HOST + 1]) / 2);
+
+    return (dev->regs[0x0e >> 1] & 0x0040) ? (mic * 10.0) : mic;
+}
+
+/* Beige: the codec's stereo mix on one side: Line In, CD and Mic at their
+   volumes, and the PCM out the controller passes (already at the PCM volume). */
+static double
+ac97_codec_record_mix(ac97_codec_t *dev, int right, const int *in, const int *pcm)
+{
+    double v = in[AC97_IN_LINE + right] * ac97_codec_record_vol(dev, 0x10, right);
+
+    v += in[AC97_IN_CD + right] * ac97_codec_record_vol(dev, 0x12, right);
+    v += ac97_codec_record_micval(dev, in) * ac97_codec_record_vol(dev, 0x0e, 1);
+    if (pcm)
+        v += pcm[right];
+    return v;
+}
+
+/* Beige: what the record select (1Ah) puts on one ADC side. Video, aux and
+   phone have nothing cabled to them. */
+static double
+ac97_codec_record_source(ac97_codec_t *dev, int sel, int right, const int *in, const int *pcm)
+{
+    switch (sel & 7) {
+        case 0: /* Mic */
+            return ac97_codec_record_micval(dev, in);
+        case 1: /* CD */
+            return in[AC97_IN_CD + right];
+        case 4: /* Line In */
+            return in[AC97_IN_LINE + right];
+        case 5: /* Stereo Mix */
+            return ac97_codec_record_mix(dev, right, in, pcm);
+        case 6: /* Mono Mix */
+            return (ac97_codec_record_mix(dev, 0, in, pcm) + ac97_codec_record_mix(dev, 1, in, pcm)) / 2.0;
+        default:
+            return 0.0;
+    }
+}
+
+static int
+ac97_codec_record_clamp(double v)
+{
+    return (v > 32767.0) ? 32767 : ((v < -32768.0) ? -32768 : (int) v);
+}
+
+/* Beige: one ADC frame as the codec makes it (86Box PR 9386's model): record
+   select 1Ah, record gain 1Ch (mute, 0 to +22.5 dB in 1.5 dB steps), ADC
+   powerdown (26h PR0) silent. pcm: the PCM out at its volume, or NULL. */
+void
+ac97_codec_record_frame(ac97_codec_t *dev, const int *in, const int *pcm, int *l, int *r)
+{
+    uint16_t sel;
+    uint16_t gain;
+
+    if ((dev == NULL) || (dev->regs[0x26 >> 1] & 0x0100) || (dev->regs[0x1c >> 1] & 0x8000)) {
+        *l = *r = 0;
+        return;
+    }
+    sel  = dev->regs[0x1a >> 1];
+    gain = dev->regs[0x1c >> 1];
+    *l   = ac97_codec_record_clamp(ac97_codec_record_source(dev, sel >> 8, 0, in, pcm) * pow(10.0, (((gain >> 8) & 0x0f) * 1.5) / 20.0));
+    *r   = ac97_codec_record_clamp(ac97_codec_record_source(dev, sel, 1, in, pcm) * pow(10.0, ((gain & 0x0f) * 1.5) / 20.0));
+}
+
+/* Beige: the mic ADC (slot 6), whatever the record select says. */
+int
+ac97_codec_record_mic(ac97_codec_t *dev, const int *in)
+{
+    if ((dev == NULL) || (dev->regs[0x26 >> 1] & 0x0100))
+        return 0;
+    return ac97_codec_record_clamp(ac97_codec_record_micval(dev, in));
 }
 
 uint16_t

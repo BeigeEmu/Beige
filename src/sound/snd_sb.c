@@ -851,6 +851,15 @@ ess_put_buffer(int16_t *buffer, int len, void *priv)
     const int16_t *eline  = sound_in_get_ain(SOUND_AIN_LINE);
     const int16_t *ecd    = sound_in_get_ain(SOUND_AIN_CD);
     const int      sel_cd = ((mixer->input_selector & INPUT_CD_L) != 0) || ((mixer->input_selector & INPUT_MIXER_L) != 0);
+    /* Through the record mixer (1Ch = 07h) the ES1869/ES1887 take line and CD
+       at their record volumes (6Eh, 6Ah; the playback inputs' curve, low at
+       hardware reset). The host's input keeps its level, as before. */
+    const int      recmix = ((mixer->input_selector & INPUT_MIXER_L) != 0) &&
+                            ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) || (ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1887));
+    const double   lrv_l  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6e] >> 4) : 1.0;
+    const double   lrv_r  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6e]) : 1.0;
+    const double   crv_l  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6a] >> 4) : 1.0;
+    const double   crv_r  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6a]) : 1.0;
 
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
@@ -859,10 +868,10 @@ ess_put_buffer(int16_t *buffer, int len, void *priv)
         /* mic is the mono sum of line-in. truncating division for dc symmetry */
         const int32_t mic = (cap_l + cap_r) / 2;
 
-        const int32_t line_l = eline ? eline[c] : cap_l;
-        const int32_t line_r = eline ? eline[c + 1] : cap_r;
-        const int32_t cd_l   = ecd ? ecd[c] : 0;
-        const int32_t cd_r   = ecd ? ecd[c + 1] : 0;
+        const int32_t line_l = eline ? (int32_t) (eline[c] * lrv_l) : cap_l;
+        const int32_t line_r = eline ? (int32_t) (eline[c + 1] * lrv_r) : cap_r;
+        const int32_t cd_l   = ecd ? (int32_t) (ecd[c] * crv_l) : 0;
+        const int32_t cd_r   = ecd ? (int32_t) (ecd[c + 1] * crv_r) : 0;
 
         int32_t mix_l = (mic * sel_mic) + (line_l * sel_line) + (cd_l * sel_cd);
         int32_t mix_r = (mic * sel_mic) + (line_r * sel_line) + (cd_r * sel_cd);
