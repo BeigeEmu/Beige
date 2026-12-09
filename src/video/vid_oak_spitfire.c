@@ -322,7 +322,7 @@ spitfire_out(uint16_t addr, uint8_t val, void *priv)
                         svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) +
                                               ((svga->crtc[8] & 0x60) >> 5);
                     } else {
-                        svga->fullchange = changeframecount;
+                        svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
                     }
                 }
@@ -714,7 +714,7 @@ spitfire_init(const device_t *info)
     rom_init(&spf->bios_rom, fn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&spf->bios_rom.mapping);
 
-    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_spitfire);
+    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_spitfire, video_monitor_pending);
 
     svga_init(info, &spf->svga, spf, spf->vram_size, spitfire_recalctimings, spitfire_in, spitfire_out,
               spitfire_hwcursor_draw, spitfire_overlay_draw);
@@ -790,7 +790,7 @@ spitfire_force_redraw(void *priv)
 {
     spitfire_t *spf = (spitfire_t *) priv;
 
-    spf->svga.fullchange = changeframecount;
+    spf->svga.fullchange = spf->svga.monitor->mon_changeframecount;
 }
 
 static int
