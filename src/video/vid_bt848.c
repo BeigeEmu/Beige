@@ -1264,20 +1264,24 @@ static const bt_board_t bt_boards[] = {
             .msp = -1, .plan = TV_PLAN_PAL_BG, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
             .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN,
             .ee41 = 0x0a, .ee42 = 0x11 },
-    /* AVerMedia AVerTV Stereo / TVCapture 98: 878A, 1461:0002 [C: AVerMedia's
-       Bt878.inf 5.3.7.0 and 7.0.3.3; bttv AVERMEDIA98]; FI1216 at C2h [C:
+    /* AVerMedia AVerTV Stereo / TVCapture 98: 878A, 1461:0004 [C: AVerMedia's
+       Bt878.inf 5.3.7.0 and 7.0.3.3 list 0001-0004; bttv: 0002 and 0004 the
+       TVCapture 98. The AVerTV 4.x setups (Stereo and Studio alike) read EEPROM
+       byte FDh, the subsystem ID's low byte, through AVER.DLL and stop with
+       "You choose the wrong application!" unless it is 3 or 4 (3: the FM
+       board), so the boards those setups are for are 0003/0004]; FI1216 at C2h [C:
        TunerI2CAddress C2h]; GPIO 3:2 as the AVerTV98, GPIO 1:0 the stereo
        decoder's mode (bttv avermedia_tv_stereo_audio: 2 stereo, 1 SAP, 0 mono) */
-    [9] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0002,
+    [9] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0004,
             .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
             .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
             .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN,
             .stmask = 0x03, .st_stereo = 0x02, .st_lang2 = 0x01, .ee41 = 0x0a, .ee42 = 0x11 },
-    /* AVerMedia AVerTV Studio / TVPhone 98: 878A, 1461:0001 [C: INFs; bttv
-       AVPHONE98, has_radio]; FM1216 at C2h; GPIO 3:2 11 TV, 01 radio, 10
+    /* AVerMedia AVerTV Studio / TVPhone 98: 878A, 1461:0003 [C: INFs, the
+       4.x setup (3: radio); bttv: 0001 and 0003 the TVPhone 98, has_radio]; FM1216 at C2h; GPIO 3:2 11 TV, 01 radio, 10
        audio-in (gpiomux 13/4/11); GPIO 1:0 stereo 1, SAP 2
        (avermedia_tvphone_audio) */
-    [10] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0001,
+    [10] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0003,
              .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
              .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
              .amask = 0x0c, .amux = { 0x0c, 0x04, 0x08, 0x08 }, .aflags = BTA_FM_ST,
@@ -2721,7 +2725,16 @@ bt_init(const device_t *info)
            the byte before it is its length, then [0] tuner type & 1Fh (1
            NTSC M, 3 PAL B/G, 4 PAL I: the driver's standards table),
            [1] bit 4 "board described here", 3:0 Fh no audio processor,
-           [2] forced to 7 by the drivers (Bt8xx board) */
+           [2] forced to 7 by the drivers (Bt8xx board).
+           ATIVXSTW: with 3:0 Fh the crossbar drops its last video pin
+           (S-Video) and the audio goes through the GPIO switch; 7/8 mean an
+           MSP at 80h; any other value keeps S-Video but no GPIO audio
+           switch. Fh is the VE as bttv knows it; for the TV Wonder no dump
+           says which, and Fh keeps its sound switch. ATI's CIM
+           (atiicdxx.dll, MMC setup and the TV control panel's check) reads
+           the same record and names the tuner from [0] (1 = Philips FI1236
+           MK1 NTSC); with no record it sees no tuner and MMC installs
+           "Video In" in place of "TV" */
         dev->eeprom_data[0x0e] = 0x10;
         dev->eeprom_data[0x0f] = 0x0c;
         dev->eeprom_data[0x10] = (dev->board->plan == TV_PLAN_PAL_BG) ? 0x03 : 0x01;
