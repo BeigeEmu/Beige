@@ -38,6 +38,20 @@ static const struct {
     [CAPTURE_CARD_PLAYTV_PRO]  = { &playtv_pro_device  },
     [CAPTURE_CARD_WINTV_CELEBRITY] = { &wintv_celebrity_device },
     [CAPTURE_CARD_FLYVIDEO3000]    = { &flyvideo3000_device },
+    /* Beige: more Bt848 family boards (branch bt8xx) */
+    [CAPTURE_CARD_ATI_TVWONDER] = { &ati_tvwonder_device },
+    [CAPTURE_CARD_ATI_TVWONDER_VE] = { &ati_tvwonder_ve_device },
+    [CAPTURE_CARD_AVERTV98] = { &avertv98_device },
+    [CAPTURE_CARD_AVERTV_STEREO] = { &avertv_stereo_device },
+    [CAPTURE_CARD_AVERTV_STUDIO] = { &avertv_studio_device },
+    [CAPTURE_CARD_WINCAST_TV] = { &wincast_tv_device },
+    [CAPTURE_CARD_FLYVIDEO_EZ] = { &flyvideo_ez_device },
+    [CAPTURE_CARD_FLYVIDEO98] = { &flyvideo98_device },
+    [CAPTURE_CARD_VHX] = { &vhx_device },
+    [CAPTURE_CARD_PV_BT878P_4C] = { &pv_bt878p_4c_device },
+    [CAPTURE_CARD_PV_BT878P_4E] = { &pv_bt878p_4e_device },
+    [CAPTURE_CARD_PV_BT878P_2E] = { &pv_bt878p_2e_device },
+    [CAPTURE_CARD_PV_BT848P] = { &pv_bt848p_device },
     { NULL }
     // clang-format on
 };

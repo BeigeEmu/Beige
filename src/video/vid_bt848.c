@@ -38,9 +38,10 @@
  *          The I2C master works in both its software (SCL/SDA) and
  *          hardware modes (the 878A's NOSTART/NOSTOP too); on the bus is
  *          a blank 256-byte 24C02 at A0h, as the boards' ID EEPROM, which
- *          the 878A reads its subsystem IDs from at reset. No tuner, no
- *          audio decoder. GPIO: the 24-bit port with its output enables;
- *          nothing is connected, inputs read 0.
+ *          the 878A reads its subsystem IDs from at reset (a TV board fills
+ *          it as its maker did). The bare chip has no tuner and no audio
+ *          decoder, and nothing on its 24-bit GPIO port (inputs read 0);
+ *          the TV boards wire them as below.
  *
  *          The 878A's function 1 is its audio DMA: the A/D path packets
  *          (ALP_LEN bytes per line, AFP_LEN lines per field) arrive at the
@@ -58,7 +59,11 @@
  *          sound, 0 audio-in) with GPIO 3 a mute; on the WinTV-PCI GPIO 2
  *          (its 4052's inhibit) mutes; on the PixelView PlayTV Pro a
  *          HEF4052 on GPIO 1:0 (0 the tuner's FM, 1 its TV sound, 2 the
- *          stereo decoder, 3 audio-in) inhibited by GPIO 3. It is a sound
+ *          stereo decoder, 3 audio-in) inhibited by GPIO 3; on the boards
+ *          from [6] on (ATI, AVerMedia, WinCast, FlyVideo, VHX, PixelView)
+ *          a generic GPIO switch from the board table (amask/amux/amute,
+ *          aflags: a TDA9850 at B4h, a TEA5757 radio, stereo/SAP pins).
+ *          It is a sound
  *          source cabled to the sound card's line input (default: the boards
  *          shipped with a cable to it; the card's line volume and filter) or
  *          CD input, straight to the host, or not connected.
@@ -256,6 +261,17 @@ typedef struct bt848_t {
     uint64_t tap_w;    /* samples written */
     int      tap_rate; /* their rate: the sound output's */
     double   adc_pos;  /* the A/D's read position, in tap samples */
+
+    /* Beige: the board's TDA9850 (BTA_TDA9850) */
+    uint8_t tda_regs[16];
+    uint8_t tda_sub;
+    int     tda_sub_pending;
+    int     tda_on;
+    /* the board's TEA5757 (BTA_TEA5757): the 25-bit shift register */
+    uint32_t tea_shift;
+    uint32_t tea_reg;  /* the last word written: bits 14:0 the PLL */
+    uint32_t tea_out;  /* what a read shifts out */
+    uint32_t tea_pins; /* GPIO as last seen */
 } bt848_t;
 
 #define BT_AOUT_NONE 0 /* the audio-out jack has no cable */
@@ -285,6 +301,7 @@ bt848_log(const char *fmt, ...)
 
 static void bt_risc_run(bt_risc_t *r);
 static int  bt_tv_log_on(void);
+static int  bt_tea_tuned(const struct bt848_t *dev);
 
 static int
 bt_is878(const bt848_t *dev)
@@ -1160,7 +1177,26 @@ typedef struct bt_board_t {
     uint8_t  hcw_fmt;
     uint8_t  hcw_audio;
     uint8_t  hcw_vfmt;
+    /* Beige: the boards without code of their own (bt_aout_route()'s generic
+       switch): bttv's gpiomask / gpiomux[tuner, radio, external, internal] /
+       gpiomute, the GPIO stereo mode bits, the audio chips */
+    uint32_t amask;
+    uint32_t amux[4];
+    uint32_t amute;
+    uint32_t aflags;    /* BTA_* */
+    uint32_t stmask;    /* GPIO stereo mode bits (AVerMedia): */
+    uint32_t st_stereo; /* the value for stereo */
+    uint32_t st_lang2;  /* the value for the second language (SAP) */
+    uint8_t  ee41;      /* AVerMedia EEPROM bytes 41h/42h: tuner make, format */
+    uint8_t  ee42;
 } bt_board_t;
+
+#define BTA_MUTE    0x01 /* amute is a value of its own */
+#define BTA_DRIVEN  0x02 /* undriven (GPOE clear in amask) is muted */
+#define BTA_TDA9850 0x04 /* a TDA9850 BTSC decoder at B4h */
+#define BTA_TEA5757 0x08 /* a TEA5757 FM receiver on GPIO 3-6 (bttv's VHX pins) */
+#define BTA_FM_ST   0x10 /* the radio path is stereo */
+#define BTA_INTERN  0x20 /* amux[3] is a path of its own (silent) */
 
 /* Hauppauge's revision string: four 6-bit characters, each less 32 */
 #define HCW_REV(a, b, c, d) \
@@ -1197,6 +1233,110 @@ static const bt_board_t bt_boards[] = {
        application cycles its sources). bttv knows the board by 1554:4011 */
     [5] = { BT_878A, EE_SUBSYS, 0x1554, 0x4011, TUNER_PHILIPS_FM1216, 0x61, -1, TV_PLAN_PAL_BG,
             0x3f00, 2, 3, 1, 0, 0, 0, 0, 0 },
+
+    /* Beige: the boards below run on the generic GPIO audio switch. MUXSEL 2
+       tuner, 3 composite, 1 S-Video unless said. [C] = from a driver on disk,
+       [I] = inferred, (bttv) = Linux bttv-cards.c's table. */
+
+    /* ATI TV Wonder (NTSC): Fusion 878A, subsystem 1002:0001 [C: ATI's
+       BT848.INF -> BT848.Philips, ATIVTUTW.INF: Philips at C0h, TunerType 1
+       NTSC]. Audio: GPIO 0 low the tuner, high the audio-in (bttv: gpiomask
+       F03Fh, BFFEh / BFFFh); the stereo decoder a TDA9850 [I: ATI's crossbar
+       ATIVXSTW.SYS knows TDA9850 and ITT34XX; no photo] */
+    [6] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1002, .subdevice = 0x0001,
+            .tuner = TUNER_PHILIPS_FI1236, .tuner_addr = 0x60, .msp = -1, .plan = TV_PLAN_NTSC_CABLE,
+            .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+            .amask = 0x01, .amux = { 0, 0, 1, 1 }, .aflags = BTA_TDA9850 },
+    /* ATI TV Wonder VE (PAL B/G): 878A, 1002:0003 [C: BT848.PhilipsPalBG,
+       Philips PAL B/G at C0h]; mono, no stereo decoder (bttv: no MSP, GPIO 0
+       0 tuner / 1 audio-in, no S-Video) */
+    [7] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1002, .subdevice = 0x0003,
+            .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x60, .msp = -1, .plan = TV_PLAN_PAL_BG,
+            .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 0xff,
+            .amask = 0x01, .amux = { 0, 0, 1, 1 } },
+    /* AVerMedia AVerTV98 (Bt848, "AVerMedia TV98 Capture Device", the
+       AVerTV98 CD's VfW driver: no subsystem ID [C]); Philips PAL B/G at C2h
+       [I: AVerMedia's later INFs give C2h]. Audio as bttv's TVCapture 98:
+       GPIO 3:2 11 TV, 10 audio-in, 01 internal; the tuner's sound mono.
+       AVerMedia's EEPROM bytes 41h/42h (bttv avermedia_eeprom: make Philips,
+       format PAL B/G, remote) */
+    [8] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x61,
+            .msp = -1, .plan = TV_PLAN_PAL_BG, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+            .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN,
+            .ee41 = 0x0a, .ee42 = 0x11 },
+    /* AVerMedia AVerTV Stereo / TVCapture 98: 878A, 1461:0002 [C: AVerMedia's
+       Bt878.inf 5.3.7.0 and 7.0.3.3; bttv AVERMEDIA98]; FI1216 at C2h [C:
+       TunerI2CAddress C2h]; GPIO 3:2 as the AVerTV98, GPIO 1:0 the stereo
+       decoder's mode (bttv avermedia_tv_stereo_audio: 2 stereo, 1 SAP, 0 mono) */
+    [9] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0002,
+            .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
+            .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+            .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN,
+            .stmask = 0x03, .st_stereo = 0x02, .st_lang2 = 0x01, .ee41 = 0x0a, .ee42 = 0x11 },
+    /* AVerMedia AVerTV Studio / TVPhone 98: 878A, 1461:0001 [C: INFs; bttv
+       AVPHONE98, has_radio]; FM1216 at C2h; GPIO 3:2 11 TV, 01 radio, 10
+       audio-in (gpiomux 13/4/11); GPIO 1:0 stereo 1, SAP 2
+       (avermedia_tvphone_audio) */
+    [10] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0001,
+             .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
+             .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+             .amask = 0x0c, .amux = { 0x0c, 0x04, 0x08, 0x08 }, .aflags = BTA_FM_ST,
+             .stmask = 0x03, .st_stereo = 0x01, .st_lang2 = 0x02, .ee41 = 0x12, .ee42 = 0x11 },
+    /* Hauppauge WinCast/TV: Bt848, Hauppauge's tagged EEPROM (HCWPNP), NTSC
+       FI1236, no audio decoder: a 4052 on GPIO 1:0 (0 tuner, 1 radio, 2
+       audio-in, 3 internal), GPIO 2 its inhibit (bttv HAUPPAUGE) */
+    [11] = { .chip = BT_BT848, .eeprom = EE_HAUPPAUGE, .tuner = TUNER_PHILIPS_FI1236, .tuner_addr = 0x61,
+             .msp = -1, .plan = TV_PLAN_NTSC_CABLE, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+             .hcw_model = 44354, .hcw_rev = HCW_REV('B', '1', ' ', ' '), .hcw_tuner = 5, .hcw_fmt = 0x08,
+             .hcw_audio = 0, .hcw_vfmt = 0x01,
+             .amask = 0x07, .amux = { 0, 1, 2, 3 }, .amute = 4, .aflags = BTA_MUTE | BTA_INTERN | BTA_DRIVEN },
+    /* LifeView FlyVideo EZ / FlyVideo II (LR25/LR26): Bt848, no ID [C:
+       FLYVIDEO.INF], PAL B/G tuner at C2h [I]; GPIO 11:10 (bttv FLYVIDEO:
+       0 tuner, 2 audio-in, 1 internal, 3 mute) */
+    [12] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x61,
+             .msp = -1, .plan = TV_PLAN_PAL_BG, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+             .amask = 0xc00, .amux = { 0, 0, 0x800, 0x400 }, .amute = 0xc00, .aflags = BTA_MUTE | BTA_INTERN },
+    /* LifeView FlyVideo 98FM (LR50): 878A, 1852:1852 (bttv TYPHOON_TVIEW),
+       FM1216 at C2h and a TDA9821 [C: photo]; GPIO 12:11 (bttv: 0 tuner,
+       01 radio, 10 audio-in, 11 mute) */
+    [13] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1852, .subdevice = 0x1852,
+             .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
+             .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+             .amask = 0x1800, .amux = { 0, 0x800, 0x1000, 0x1000 }, .amute = 0x1800, .aflags = BTA_MUTE },
+    /* AIMS Lab Video Highway Xtreme: Bt848, NTSC tuner at C2h, TDA9850, TEA5757
+       radio, CD4052 [C: photo]; GPIO 2:0 (bttv VHX: 0 tuner, 2 radio, 1
+       audio-in, 3 internal, 4 mute); the TEA5757 on GPIO 3 clock, 4 data, 5
+       write enable, 6 MO/ST (bttv) */
+    [14] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1236, .tuner_addr = 0x61,
+             .msp = -1, .plan = TV_PLAN_NTSC_CABLE, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+             .amask = 0x07, .amux = { 0, 2, 1, 3 }, .amute = 4,
+             .aflags = BTA_MUTE | BTA_INTERN | BTA_TDA9850 | BTA_TEA5757 | BTA_FM_ST },
+    /* Prolink PixelView PV-BT878P+ rev. 4C/8E: 878A, no ID, LG PAL I FM [I:
+       FM1216 here]; GPIO 3:0 (bttv PV_BT878P_PLUS: 0 tuner/radio, 11
+       audio-in, 7 internal, 13 mute); remote idle on GPIO 15:8 */
+    [15] = { .chip = BT_878A, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61,
+             .msp = -1, .plan = TV_PLAN_PAL_I, .gpio_in = 0x3f00, .mux_tuner = 2, .mux_composite = 3,
+             .mux_svideo = 1, .amask = 0x0f, .amux = { 0, 0, 11, 7 }, .amute = 13, .aflags = BTA_MUTE | BTA_INTERN },
+    /* Prolink PixelView PV-BT878P+ rev. 4E / PlayTV PAK: 878A, no ID, Philips
+       PAL I; GPIO 23:16 (bttv PXELVWPLTVPAK: 20000h tuner, 80000h audio-in,
+       A8000h mute); S-Video on MUXSEL 1 */
+    [16] = { .chip = BT_878A, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x61,
+             .msp = -1, .plan = TV_PLAN_PAL_I, .gpio_in = 0x3f00, .mux_tuner = 2, .mux_composite = 3,
+             .mux_svideo = 1, .amask = 0xaa0000, .amux = { 0x20000, 0x20000, 0x80000, 0x80000 }, .amute = 0xa8000,
+             .aflags = BTA_MUTE },
+    /* Prolink PixelView PV-BT878P+ rev. 2E/2F: 878A, no ID, LG PAL FM [I:
+       FM1216]; GPIO 16:9 (bttv PV_BT878P_2E: 400h tuner, 10400h radio,
+       4400h audio-in, 12400h mute; Prolink's TSCTVFM.INI: GPOE 1FE00h) */
+    [17] = { .chip = BT_878A, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61,
+             .msp = -1, .plan = TV_PLAN_PAL_BG, .gpio_in = 0x3f00, .mux_tuner = 2, .mux_composite = 3,
+             .mux_svideo = 1, .amask = 0x1fe00, .amux = { 0x400, 0x10400, 0x4400, 0x80000 }, .amute = 0x12400,
+             .aflags = BTA_MUTE },
+    /* Prolink PixelView PlayTV Pro PV-BT848P+: Bt848, no ID, Philips PAL
+       B/G with FM [I]; GPIO 7:0 (bttv PXELVWPLTVPRO: 21h tuner, 20h radio,
+       24h audio-in, 2Ch internal, 29h mute) */
+    [18] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61,
+             .msp = -1, .plan = TV_PLAN_PAL_BG, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
+             .amask = 0xff, .amux = { 0x21, 0x20, 0x24, 0x2c }, .amute = 0x29, .aflags = BTA_MUTE | BTA_INTERN },
 };
 
 #define BT_BOARD_WINTV_PCI 1
@@ -1204,6 +1344,19 @@ static const bt_board_t bt_boards[] = {
 #define BT_BOARD_PCTV_PRO4 3
 #define BT_BOARD_PCTV_PRO2 4
 #define BT_BOARD_PLAYTV_PRO 5
+#define BT_BOARD_TVWONDER    6
+#define BT_BOARD_TVWONDER_VE 7
+#define BT_BOARD_AVERTV98    8
+#define BT_BOARD_AVER_STEREO 9
+#define BT_BOARD_AVER_STUDIO 10
+#define BT_BOARD_WINCAST     11
+#define BT_BOARD_FLYVIDEO_EZ 12
+#define BT_BOARD_FLYVIDEO_98 13
+#define BT_BOARD_VHX         14
+#define BT_BOARD_PV_4C       15
+#define BT_BOARD_PV_4E       16
+#define BT_BOARD_PV_2E       17
+#define BT_BOARD_PV_848      18
 
 /* BEIGE_TV_LOG=1: register writes and the board's events in the log */
 static int
@@ -1251,7 +1404,135 @@ bt_gpio_pins(const bt848_t *dev)
         }
         pins = (pins & ~0x80u) | (yes ? 0 : 0x80);
     }
+    if (dev->board->aflags & BTA_TEA5757) {
+        /* Beige: the TEA5757's DATA (GPIO 4) while it is read (write enable,
+           GPIO 5, low), MO/ST (GPIO 6) low on a stereo station */
+        pins &= ~0x50u;
+        if (!(dev->tea_pins & 0x20) && (dev->tea_out & (1u << 24)))
+            pins |= 0x10;
+        if (!bt_tea_tuned(dev))
+            pins |= 0x40;
+    }
     return pins;
+}
+
+/* Beige: the TEA5757 self-tuned radio (BTA_TEA5757, Philips' data sheet): a
+   25-bit register written MSB first on CLK's rising edges while WREN is high,
+   taken when WREN falls; with WREN low each rising edge shifts the register
+   out on DATA. Bits 14:0 are the PLL word, the oscillator 10.7 MHz above the
+   station in 12.5 kHz steps. The search (bit 24) is not run: the word is
+   kept as written. */
+static int
+bt_tea_freq(const bt848_t *dev)
+{
+    const int pll = (int) (dev->tea_reg & 0x7fff);
+
+    return pll ? ((pll * 125) / 10 - 10700) : 0; /* kHz */
+}
+
+static int
+bt_tea_tuned(const bt848_t *dev)
+{
+    int off;
+
+    if (!dev->chans || !bt_tea_freq(dev))
+        return 0;
+    return tv_chanlist_find(dev->chans, TV_BAND_FM, bt_tea_freq(dev), &off) && (off >= -50) && (off <= 50);
+}
+
+static void
+bt_tea_gpio(bt848_t *dev, uint32_t g)
+{
+    const uint32_t old = dev->tea_pins;
+
+    dev->tea_pins = g;
+    if ((g & 0x08) && !(old & 0x08)) { /* CLK rises */
+        if (g & 0x20)
+            dev->tea_shift = ((dev->tea_shift << 1) | ((g >> 4) & 1)) & 0x1ffffff;
+        else
+            dev->tea_out = (dev->tea_out << 1) & 0x1ffffff;
+    }
+    if (!(g & 0x20) && (old & 0x20)) { /* WREN falls: the word is taken */
+        dev->tea_reg = dev->tea_shift;
+        dev->tea_out = dev->tea_reg;
+        if (bt_tv_log_on())
+            pclog("TV board: TEA5757 %07X, %i kHz\n", dev->tea_reg, bt_tea_freq(dev));
+    } else if ((g & 0x20) && !(old & 0x20))
+        dev->tea_shift = 0;
+}
+
+/* Beige: a Philips TDA9850 BTSC stereo/SAP decoder (B4h, as ATI's
+   ATIVXSTW.SYS and Linux tvaudio address it): a subaddress, then
+   registers 04h-0Bh auto-incrementing; a read gives the status: bit 5 stereo
+   pilot, bit 6 SAP pilot [I: Linux tvaudio's TDA985x layout]. Register 06h
+   bits 7:6 the mode (00 mono, 01 stereo, 11 SAP), bit 3 mute. */
+#define BT_TDA9850_ADDR 0x5a
+
+static uint8_t
+bt_tda_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    bt848_t *dev = (bt848_t *) priv;
+
+    if (!read)
+        dev->tda_sub_pending = 1;
+    return 1;
+}
+
+static uint8_t
+bt_tda_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    bt848_t   *dev = (bt848_t *) priv;
+    uint8_t    ret = 0;
+    tv_chan_t *ch;
+    int        off;
+
+    if (dev->tuner && dev->chans && (tvtuner_band(dev->tuner) == TV_BAND_TV)) {
+        ch = tv_chanlist_find(dev->chans, TV_BAND_TV, tvtuner_freq(dev->tuner), &off);
+        if (ch) {
+            int stereo    = 0;
+            int bilingual = 0;
+
+            vinput_src_audio_info(tv_chan_source(dev->chans, ch), &stereo, &bilingual);
+            if (stereo)
+                ret |= 0x20;
+            if (bilingual)
+                ret |= 0x60;
+        }
+    }
+    return ret;
+}
+
+static uint8_t
+bt_tda_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    bt848_t *dev = (bt848_t *) priv;
+
+    if (dev->tda_sub_pending) {
+        dev->tda_sub         = data;
+        dev->tda_sub_pending = 0;
+        return 1;
+    }
+    if (bt_tv_log_on() && (dev->tda_regs[dev->tda_sub & 0x0f] != data))
+        pclog("TV board: TDA9850 %02X = %02X\n", dev->tda_sub & 0x0f, data);
+    dev->tda_regs[dev->tda_sub & 0x0f] = data;
+    dev->tda_sub++;
+    return 1;
+}
+
+static void
+bt_tda_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    bt848_t *dev = (bt848_t *) priv;
+
+    dev->tda_sub_pending = 0;
+}
+
+/* Beige: what the board's GPIO now drives into its parts */
+static void
+bt_board_gpio(bt848_t *dev)
+{
+    if (dev->board && (dev->board->aflags & BTA_TEA5757))
+        bt_tea_gpio(dev, (dev->gpio_out & dev->gpio_oe) | (dev->board->gpio_in & ~dev->gpio_oe));
 }
 
 /* Hauppauge's tagged EEPROM (the layout Linux's tveeprom.c reads): a
@@ -1541,6 +1822,7 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
     const uint32_t    g    = (dev->gpio_out & dev->gpio_oe) | (bt_gpio_pins(dev) & ~dev->gpio_oe);
     int               msp  = (dev->msp != NULL);
     int               radio = 0; /* the PCTV Pro's own FM path */
+    int               tea   = 0; /* Beige: the board's TEA5757 radio */
 
     *gain   = 0.0;
     *matrix = MSP_MATRIX_STEREO;
@@ -1590,6 +1872,57 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
         if ((g & 0x03) == 1)
             *matrix = MSP_MATRIX_MONO;
         radio = ((g & 0x03) != 1); /* the stereo paths keep their stereo */
+    } else if (b && b->amask) {
+        /* Beige: the generic switch (bttv's gpiomux): the value under amask
+           picks the tuner, the radio, the audio-in or the internal input
+           (silent); the mute value, or the switch undriven, gives nothing */
+        const uint32_t v = g & b->amask;
+
+        if ((b->aflags & BTA_DRIVEN) && ((dev->gpio_oe & b->amask) != b->amask))
+            return NULL;
+        if ((b->aflags & BTA_MUTE) && (v == b->amute))
+            return NULL;
+        *gain = 1.0;
+        if (v == b->amux[0]) {
+            from = 0;
+        } else if (v == b->amux[1]) {
+            from = 0;
+            if (b->aflags & BTA_TEA5757)
+                tea = 1;
+        } else if (v == b->amux[2])
+            from = 1;
+        else
+            return NULL; /* the internal input, or no input */
+        if (from == 0) {
+            const int fmband = tea || (dev->tuner && (tvtuner_band(dev->tuner) == TV_BAND_FM));
+
+            *matrix = MSP_MATRIX_MONO;
+            if (fmband) {
+                if (b->aflags & BTA_FM_ST)
+                    *matrix = MSP_MATRIX_STEREO;
+            } else if (b->stmask) {
+                const uint32_t s = g & b->stmask;
+
+                *matrix = (s == b->st_stereo) ? MSP_MATRIX_STEREO : ((s == b->st_lang2) ? MSP_MATRIX_B : MSP_MATRIX_A);
+            } else if (b->aflags & BTA_TDA9850) {
+                const uint8_t c6 = dev->tda_regs[6];
+
+                if (c6 & 0x08)
+                    return NULL;
+                switch (c6 & 0xc0) {
+                    case 0x40:
+                        *matrix = MSP_MATRIX_STEREO;
+                        break;
+                    case 0xc0:
+                        *matrix = MSP_MATRIX_B;
+                        break;
+                    default:
+                        *matrix = MSP_MATRIX_A;
+                        break;
+                }
+            }
+            radio = 1; /* the matrix is set */
+        }
     } else if (msp && (from < 0)) {
         int sel;
 
@@ -1609,9 +1942,12 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
     if (from == 0) {
         int off;
 
-        if (!dev->tuner)
+        if (tea)
+            ch = bt_tea_tuned(dev) ? tv_chanlist_find(dev->chans, TV_BAND_FM, bt_tea_freq(dev), &off) : NULL;
+        else if (!dev->tuner)
             return NULL;
-        ch = tv_chanlist_find(dev->chans, tvtuner_band(dev->tuner), tvtuner_freq(dev->tuner), &off);
+        else
+            ch = tv_chanlist_find(dev->chans, tvtuner_band(dev->tuner), tvtuner_freq(dev->tuner), &off);
         if (!msp && !radio)
             *matrix = MSP_MATRIX_MONO; /* the tuner's own sound output is mono */
     } else {
@@ -1986,13 +2322,16 @@ bt_video_write(bt848_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
             break;
         case 0x118:
             dev->gpio_oe = ((dev->gpio_oe & ~mask) | (val & mask)) & 0x00ffffff;
+            bt_board_gpio(dev);
             break;
         case 0x11c:
             dev->gpio_inp = ((dev->gpio_inp & ~mask) | (val & mask)) & 0x00ffffff;
             break;
         default:
-            if ((addr >= 0x200) && (addr < 0x300))
+            if ((addr >= 0x200) && (addr < 0x300)) {
                 dev->gpio_out = ((dev->gpio_out & ~mask) | (val & mask)) & 0x00ffffff;
+                bt_board_gpio(dev);
+            }
             break;
     }
     bt_update_irq(dev);
@@ -2300,6 +2639,9 @@ bt_reset(void *priv)
         msp34xx_reset(dev->msp);
     dev->tuned  = NULL;
     dev->signal = 0;
+    memset(dev->tda_regs, 0, sizeof(dev->tda_regs));
+    dev->tda_sub_pending = 0;
+    dev->tea_shift = dev->tea_reg = dev->tea_out = dev->tea_pins = 0;
 
     bt_pci_init(dev);
     mem_mapping_disable(&dev->mmio[0]);
@@ -2373,6 +2715,39 @@ bt_init(const device_t *info)
         dev->eeprom_data[0xfe] = dev->board->subvendor >> 8;
         dev->eeprom_data[0xff] = dev->board->subvendor & 0xff;
     }
+    if (dev->board && (dev->board->eeprom == EE_SUBSYS) && (dev->board->subvendor == 0x1002)) {
+        /* Beige: ATI's board record, as ATIVTUTW.SYS/ATIVXSTW.SYS read it
+           (disassembled; no dump of a real card): 0Eh points at the record,
+           the byte before it is its length, then [0] tuner type & 1Fh (1
+           NTSC M, 3 PAL B/G, 4 PAL I: the driver's standards table),
+           [1] bit 4 "board described here", 3:0 Fh no audio processor,
+           [2] forced to 7 by the drivers (Bt8xx board) */
+        dev->eeprom_data[0x0e] = 0x10;
+        dev->eeprom_data[0x0f] = 0x0c;
+        dev->eeprom_data[0x10] = (dev->board->plan == TV_PLAN_PAL_BG) ? 0x03 : 0x01;
+        dev->eeprom_data[0x11] = 0x1f;
+        dev->eeprom_data[0x12] = 0x07;
+        const char *ee = getenv("BEIGE_BT_EE"); /* testing: "off=hh hh ...", hex */
+        if (ee) {
+            char *e;
+            unsigned off = strtoul(ee, &e, 16);
+            if (*e == '=')
+                e++;
+            while (*e && (off < sizeof(dev->eeprom_data))) {
+                char *n;
+                unsigned v = strtoul(e, &n, 16);
+                if (n == e)
+                    break;
+                dev->eeprom_data[off++] = v;
+                e = n;
+            }
+        }
+    }
+    if (dev->board && (dev->board->ee41 || dev->board->ee42)) {
+        /* Beige: AVerMedia's tuner bytes */
+        dev->eeprom_data[0x41] = dev->board->ee41;
+        dev->eeprom_data[0x42] = dev->board->ee42;
+    }
     dev->eeprom = i2c_eeprom_init(i2c_gpio_get_bus(dev->i2c_gpio), BT_EEPROM_ADDR, dev->eeprom_data,
                                   sizeof(dev->eeprom_data), 1);
 
@@ -2383,6 +2758,10 @@ bt_init(const device_t *info)
             dev->tuner = tvtuner_init(bus, dev->board->tuner_addr, dev->board->tuner);
         if (dev->board->msp >= 0)
             dev->msp = msp34xx_init(bus, 0x40, dev->board->msp);
+        if (dev->board->aflags & BTA_TDA9850) {
+            i2c_sethandler(bus, BT_TDA9850_ADDR, 1, bt_tda_start, bt_tda_read, bt_tda_write, bt_tda_stop, dev);
+            dev->tda_on = 1;
+        }
     }
 
     mem_mapping_add(&dev->mmio[0], 0, 0, bt_mmio0_readb, bt_mmio0_readw, bt_mmio0_readl,
@@ -2418,6 +2797,9 @@ bt_close(void *priv)
     free(dev->a_buf);
     if (dev->vin && dev->board)
         vinput_set_source(dev->vin, NULL);
+    if (dev->tda_on)
+        i2c_removehandler(i2c_gpio_get_bus(dev->i2c_gpio), BT_TDA9850_ADDR, 1, bt_tda_start, bt_tda_read, bt_tda_write,
+                          bt_tda_stop, dev);
     tvtuner_close(dev->tuner);
     msp34xx_close(dev->msp);
     tv_chanlist_close(dev->chans);
@@ -2549,6 +2931,19 @@ BT_TV_DEVICE(miro_pctv_device, "miro PCTV (Bt848, PAL B/G)", "miro_pctv", BT_BT8
 BT_TV_DEVICE(pctv_pro_device, "Pinnacle PCTV Pro (board 4.0, FM1216/I)", "pctv_pro", BT_878A, BT_BOARD_PCTV_PRO4);
 BT_TV_DEVICE(pctv_pro_21_device, "Pinnacle PCTV Pro (board 2.1, TSA5523)", "pctv_pro_21", BT_878A, BT_BOARD_PCTV_PRO2);
 BT_TV_DEVICE(playtv_pro_device, "Prolink PixelView PlayTV Pro (PV-BT878P+ rev. 9B-9D, FM1216)", "playtv_pro", BT_878A, BT_BOARD_PLAYTV_PRO);
+BT_TV_DEVICE(ati_tvwonder_device, "ATI TV Wonder (878A, NTSC)", "ati_tvwonder", BT_878A, BT_BOARD_TVWONDER);
+BT_TV_DEVICE(ati_tvwonder_ve_device, "ATI TV Wonder VE (878A, PAL B/G)", "ati_tvwonder_ve", BT_878A, BT_BOARD_TVWONDER_VE);
+BT_TV_DEVICE(avertv98_device, "AVerMedia AVerTV98 (Bt848, PAL B/G)", "avertv98", BT_BT848, BT_BOARD_AVERTV98);
+BT_TV_DEVICE(avertv_stereo_device, "AVerMedia AVerTV Stereo / TVCapture 98 (878A, PAL B/G)", "avertv_stereo", BT_878A, BT_BOARD_AVER_STEREO);
+BT_TV_DEVICE(avertv_studio_device, "AVerMedia AVerTV Studio / TVPhone 98 (878A, FM1216)", "avertv_studio", BT_878A, BT_BOARD_AVER_STUDIO);
+BT_TV_DEVICE(wincast_tv_device, "Hauppauge WinCast/TV (Bt848, NTSC)", "wincast_tv", BT_BT848, BT_BOARD_WINCAST);
+BT_TV_DEVICE(flyvideo_ez_device, "LifeView FlyVideo EZ / II (Bt848, PAL B/G)", "flyvideo_ez", BT_BT848, BT_BOARD_FLYVIDEO_EZ);
+BT_TV_DEVICE(flyvideo98_device, "LifeView FlyVideo 98FM (LR50, 878A, FM1216)", "flyvideo98", BT_878A, BT_BOARD_FLYVIDEO_98);
+BT_TV_DEVICE(vhx_device, "AIMS Lab Video Highway Xtreme (Bt848, NTSC, TEA5757 FM)", "vhx", BT_BT848, BT_BOARD_VHX);
+BT_TV_DEVICE(pv_bt878p_4c_device, "Prolink PixelView PV-BT878P+ rev. 4C/8E (878A, PAL I, FM)", "pv_bt878p_4c", BT_878A, BT_BOARD_PV_4C);
+BT_TV_DEVICE(pv_bt878p_4e_device, "Prolink PixelView PV-BT878P+ rev. 4E / PlayTV PAK (878A, PAL I)", "pv_bt878p_4e", BT_878A, BT_BOARD_PV_4E);
+BT_TV_DEVICE(pv_bt878p_2e_device, "Prolink PixelView PV-BT878P+ rev. 2E/2F (878A, FM)", "pv_bt878p_2e", BT_878A, BT_BOARD_PV_2E);
+BT_TV_DEVICE(pv_bt848p_device, "Prolink PixelView PlayTV Pro PV-BT848P+ (Bt848, FM)", "pv_bt848p", BT_BT848, BT_BOARD_PV_848);
 
 #define BT_DEVICE(dev_name, full_name, int_name, loc)     \
     const device_t dev_name = {                          \
