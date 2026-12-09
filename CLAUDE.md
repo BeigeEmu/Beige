@@ -879,7 +879,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   GUI_CNTL, BM_*, planar scaler offsets), GUI master (BM_GUI_TABLE[_CMD] circular buffer,
   kicked by DST_WIDTH/DST_HEIGHT_WIDTH with SRC_CNTL or DP_SET_GUI_ENGINE 27:24 BM enable + op 3;
   BM_ADDR packets, BM_HOSTDATA, run at once on the CPU thread, BUSMASTER_EOL_INT), system bus
-  master on BM_SYSTEM_TABLE writes (trigger bit 0 taken as frame to system). Command FIFO 192/128/64
+  master on BM_SYSTEM_TABLE writes (SYSTEM_TRIGGER: 0/5 to the frame buffer, 1 from it at
+  once, 2/3/4 from it when capture buffer 0/1 or the one-shot completes, `mach64_ragepro_capture_event()`
+  from vid_ati_aiw.c; 2026-12-09). Command FIFO 192/128/64
   by GUI_CNTL (`mach64_fifo_depth()`; ATI's HAL waits for 128 free in GUI_STAT), FIFO_STAT in
   sixteenths. DP_SET_GUI_ENGINE pitch 0 = USR_DST_PITCH (2F0h) on the Rage Pro. Verified in Win98 SE
   (copy of the "Windows 98 SE 2" disk on the AX59Pro, both cards): inbox "ATI 3D Rage Pro (atir3)"
@@ -2280,7 +2282,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     CAPTURE_X_WIDTH apart. Verified with DirectShow (`Work-Rigs\aiw\tools\aiwtv.cpp`; Win98 needs KSCAPTUR.INF's
     KS proxy registration imported): tuner, auto scan (PAL B/G, country 351), preview on the overlay, composite,
     S-video, TV sound at the SB16 line-in, recording (frames, 0 dropped). Open: a 320x240 recording holds the
-    top half of the picture (the driver reads 240 lines at X_WIDTH from a frame the unit interleaves), and the
+    top half of the picture (the driver reads 240 lines at X_WIDTH from a frame the unit interleaves; 2026-12-09,
+    branch `tvfix`: ATI2VXAE copies them with BM trigger 1 while its overlay reads the same buffers as woven
+    frames, so storing whole fields was tried and dropped -- it squashes the preview; see the report), and the
     SB16 records only the host's input, so the TV sound is not in the AVI. ATI-TV 5.2 refuses the 4.12 driver.
   - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
     `doc/hardware/ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in

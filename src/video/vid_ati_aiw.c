@@ -426,6 +426,7 @@ aiw_capture(ati_aiw_t *aiw)
                 CAPREG(aiw, CAP_TRIG_CNTL) &= ~TRIG_TRIGGER;
             }
             mach64_aiw_irq(mach64, INT_ONESHOT);
+            mach64_ragepro_capture_event(mach64, 4);
             if (aiw->os_count++ < 4)
                 aiw_log("%s: one-shot %s into %06X\n", aiw_name(aiw), frame ? "frame" : "field", ob);
         }
@@ -478,6 +479,7 @@ aiw_capture(ati_aiw_t *aiw)
                 CAPREG(aiw, CAP_TRIG_CNTL) &= ~(TRIG_OVL_CUR_BUF | TRIG_OVL_BUF_ST);
         }
         mach64_aiw_irq(mach64, buf ? INT_CAPBUF1 : INT_CAPBUF0);
+        mach64_ragepro_capture_event(mach64, buf ? 3 : 2);
         if (aiw->cap_count++ < 8)
             aiw_log("%s: captured %s field into buffer %d at %06X\n", aiw_name(aiw), aiw->odd ? "odd" : "even", buf, base);
     }
