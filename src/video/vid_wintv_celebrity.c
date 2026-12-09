@@ -25,6 +25,15 @@
  *            base+0  VxP500 index
  *            base+1  VxP500 data
  *
+ *          Hauppauge WinTV-Prism (same driver family, Win/TV 3.8x for
+ *          Windows 3.x): an AuraVision VxP202 with a 16-bit index at base+0/1
+ *          and data at base+2 (index 7FFFh: a word port for host transfers),
+ *          a Philips SAA7151B digital decoder and an SAA5246 teletext chip
+ *          (a stub) on its I2C pins, the tuner, and a 32 KB memory window.
+ *          Its register meanings are inferred from PCVIDEO.DLL (see
+ *          Reports\WinTV-Prism 2026-12-08.md); the overlay keys the window
+ *          set in B0h-BDh onto the colour key.
+ *
  *          Copyright 2026 Beige contributors.
  */
 #include <math.h>
@@ -73,6 +82,22 @@ static const uint16_t cel_fb_h[5][4]   = { { 512, 512, 1024, 512 },
 typedef struct celeb_t {
     uint16_t base;
     int      pal;
+    int      prism; /* WinTV-Prism: VxP202, SAA7151B */
+
+    /* WinTV-Prism: the VxP202's 16-bit index (base+0/1; bits 15:8 also the
+       memory window's VRAM bank), its memory window, the SAA7151B, the
+       SAA5246 and the clock counter (27h/28h) */
+    uint16_t      pidx;
+    mem_mapping_t win;
+    uint32_t      win_addr;
+    uint8_t       saa[32];
+    int           saa_pos;
+    uint8_t       saa_sub;
+    int           clk_done;
+    uint16_t      clk_count;
+    int           key_index; /* digital key: the VGA pixel index (-1: by 9Ch) */
+    uint8_t       st61;      /* WinTV-Prism: 61h's event bits, set at each field */
+    uint8_t      *pframe;    /* WinTV-Prism: the picture the overlay shows */
 
     /* VxP500 */
     uint8_t idx;
@@ -588,10 +613,46 @@ cel_tv_update(celeb_t *dev)
     if (ch)
         src = tv_chan_source(dev->chans, ch);
     else
-        src = (mux == 2) ? dev->snow : NULL;
+        src = (mux >= 2) ? dev->snow : NULL;
     if (ch != dev->tuned) {
         if (ch)
             pclog("WinTV-Celebrity: %s (%s)\n", ch->name, ch->url);
+        dev->tuned = ch;
+    }
+    vinput_set_source(dev->vin, src);
+    dev->signal = vinput_has_signal(dev->vin);
+}
+
+/* WinTV-Prism: the source is switched by the SAA7151B's general purpose
+   outputs GPSW2/GPSW1, set by subaddress 0Ch bits 6:5 (GPSI2/GPSI1, FSAU
+   bit 7 clear): PCVIDEO.DLL 3.83 leaves 40h there for the tuner (its
+   default VideoSource 2), so the two bits are taken as the source number
+   (0 Ext-1, 1 Ext-2, 2 the tuner). Subaddress 0Eh bit 2 (CHRS, chrominance
+   from the separate input) is the Y/C path: S-Video. Inferred from the
+   DLL's writes; the board's schematic is not at hand. */
+static void
+prism_tv_update(celeb_t *dev)
+{
+    const int     mux = (dev->saa[0x0c] >> 5) & 3;
+    tv_chan_t    *ch  = NULL;
+    int           off = 0;
+    vinput_src_t *src;
+
+    if ((dev->saa[0x0e] & 0x04) && (mux < 2))
+        ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO);
+    else if (mux >= 2) {
+        ch = tv_chanlist_find(dev->chans, TV_BAND_TV, tvtuner_freq(dev->tuner), &off);
+        tvtuner_set_afc(dev->tuner, off, ch != NULL);
+    } else
+        ch = cel_composite(dev, mux & 1);
+
+    if (ch)
+        src = tv_chan_source(dev->chans, ch);
+    else
+        src = (mux >= 2) ? dev->snow : NULL;
+    if (ch != dev->tuned) {
+        if (ch)
+            pclog("WinTV-Prism: %s (%s)\n", ch->name, ch->url);
         dev->tuned = ch;
     }
     vinput_set_source(dev->vin, src);
@@ -607,7 +668,10 @@ cel_field_timer(void *priv)
 
     timer_on_auto(&dev->field_timer, vinput_field_period(dev->vin));
 
-    cel_tv_update(dev);
+    if (dev->prism)
+        prism_tv_update(dev);
+    else
+        cel_tv_update(dev);
     vinput_next_field(dev->vin);
     dev->field = vinput_field(dev->vin);
     for (int l = 0; l < lines; l++) {
@@ -616,6 +680,15 @@ cel_field_timer(void *priv)
 
         if (s && (fl < 576))
             memcpy(&dev->frame[fl * 720 * 2], s, 720 * 2);
+    }
+    if (dev->prism) {
+        /* 61h: the DLL clears it and waits for bit 7 (freeze, 7:014Eh), 3
+           (unfreeze, 7:019Ch), 4, 2 or 0: taken as events of the next field */
+        dev->st61 |= 0x9f;
+        /* 97h bit 5 runs the acquisition (set while WinTV shows live video,
+           7:00E4h / 7:0128h): without it the overlay keeps its picture */
+        if (dev->vxp[0x97] & 0x20)
+            memcpy(dev->pframe, dev->frame, 720 * 576 * 2);
     }
     if (dev->field)
         cel_capture(dev);
@@ -750,6 +823,92 @@ cel_geom(const celeb_t *dev, int w, int h, cel_geom_t *g)
    analogue). The picture comes from VRAM at A0h-A2h, each pixel repeated
    50h times across (the capture is scaled to fit the window by 54h/55h,
    5Ch/5Dh). */
+
+/* WinTV-Prism's window (PCVIDEO.DLL 65:0000h): x start in B0h + B5h bits
+   7:5 (bits 10:8), x end in B4h + B5h bits 2:0, y start in B8h + BDh bits
+   7:6, y end in BCh + BDh bits 1:0. y is the VGA line; x is the screen x
+   plus the DLL's window offset, divided by its step (DS:B0F4h). Seen in
+   WfW 3.11 at 1024x768x8 on the Riva 128: 4 pixels a step and WinTV's
+   magenta at step x 4 + 17 (the DLL's default offset taken as -17). Other
+   modes are not checked. The key: video where the VGA's pixel is the key
+   colour -- magenta, or the palette entry of the "key_index" option. The
+   picture is the decoder's frame scaled to the window (held while 97h bit
+   5, the acquisition, is off). */
+static void
+prism_overlay(celeb_t *dev, bitmap_t *buf, int x, int y, int w, int h)
+{
+    const svga_t *svga = svga_get_pri();
+    const int     xs   = dev->vxp[0xb0] | (((dev->vxp[0xb5] >> 5) & 7) << 8);
+    const int     xe   = dev->vxp[0xb4] | ((dev->vxp[0xb5] & 7) << 8);
+    const int     ys   = dev->vxp[0xb8] | (((dev->vxp[0xbd] >> 6) & 3) << 8);
+    const int     ye   = dev->vxp[0xbc] | ((dev->vxp[0xbd] & 3) << 8);
+    const int     ux0  = xs * 4 + 17 + dev->adj_x;
+    const int     ux1  = xe * 4 + 3 + 17 + dev->adj_x;
+    const int     uy0  = ys + dev->adj_y;
+    const int     uy1  = ye + dev->adj_y;
+    const int     uw   = ux1 - ux0 + 1;
+    const int     uh   = uy1 - uy0 + 1;
+    const int     fh   = vinput_field_lines(dev->vin) * 2;
+    uint32_t      key  = 0xff00ff;
+    int           wx0 = ux0, wx1 = ux1, wy0 = uy0, wy1 = uy1;
+
+    if ((uw <= 0) || (uh <= 0))
+        return;
+    if (svga && (dev->key_index >= 0))
+        key = svga->pallook[dev->key_index & 0xff] & 0xffffff;
+    if (svga && enable_overscan) {
+        x += svga->left_overscan;
+        y += svga->vertical_linedbl ? (svga->y_add << 1) : svga->y_add;
+        w = svga->monitor ? svga->monitor->mon_xsize : w;
+        h = svga->monitor ? svga->monitor->mon_ysize : h;
+    }
+    if (wx0 < 0)
+        wx0 = 0;
+    if (wy0 < 0)
+        wy0 = 0;
+    if (wx1 >= w)
+        wx1 = w - 1;
+    if (wy1 >= h)
+        wy1 = h - 1;
+    if ((wx1 < wx0) || (wy1 < wy0) || (x + wx1 >= buf->w) || (y + wy1 >= 2048))
+        return;
+    if (cel_log_on() >= 3) {
+        static double lt;
+
+        if (cel_now_us() - lt > 1000000.0) {
+            lt = cel_now_us();
+            cel_log("WinTV-Prism: window %i-%i, %i-%i (frame %ix%i)\n", ux0, ux1, uy0, uy1, w, h);
+        }
+    }
+
+    dev->saved_x = x + wx0;
+    dev->saved_y = y + wy0;
+    dev->saved_w = wx1 - wx0 + 1;
+    dev->saved_h = wy1 - wy0 + 1;
+    if (dev->saved_w * dev->saved_h > dev->saved_len) {
+        dev->saved_len = dev->saved_w * dev->saved_h;
+        dev->saved     = realloc(dev->saved, dev->saved_len * sizeof(uint32_t));
+    }
+    for (int r = 0; r < dev->saved_h; r++)
+        memcpy(&dev->saved[r * dev->saved_w], &buf->line[dev->saved_y + r][dev->saved_x], dev->saved_w * sizeof(uint32_t));
+    dev->saved_on = 1;
+
+    for (int r = 0; r < dev->saved_h; r++) {
+        uint32_t      *line = &buf->line[dev->saved_y + r][dev->saved_x];
+        const int      sy   = ((wy0 - uy0 + r) * fh) / uh;
+        const uint8_t *src  = &dev->pframe[sy * 720 * 2];
+
+        for (int c = 0; c < dev->saved_w; c++) {
+            const int sx = ((wx0 - ux0 + c) * 720) / uw;
+            const int p  = sx & ~1;
+
+            if ((line[c] & 0xffffff) != key)
+                continue;
+            cel_yuv_rgb(src[sx * 2], src[p * 2 + 1], src[p * 2 + 3], &line[c]);
+        }
+    }
+}
+
 static void
 cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
 {
@@ -781,6 +940,10 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
 
     if (!(dev->vxp[0x92] & 0x04) || (dev->vxp[0x92] & 0x10))
         return;
+    if (dev->prism) {
+        prism_overlay(dev, buf, x, y, w, h);
+        return;
+    }
 
     /* the active picture inside the blitted area (it includes the borders
        when overscan is shown) */
@@ -846,7 +1009,7 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
     key     = dev->key_on;
     digital = (dev->vxp[0x92] & 0x01) && svga;
     if (digital)
-        dkey = svga->pallook[dev->vxp[0x9c]] & 0xffffff;
+        dkey = svga->pallook[(dev->prism && (dev->key_index >= 0)) ? dev->key_index : dev->vxp[0x9c]] & 0xffffff;
     /* The picture across the window: the frame buffer from A0h-A2h, the
        captured rectangle (54h/55h, 5Ch/5Dh) spread over the window. The
        DLL sizes the capture to the window in every mode (1024x768: 221
@@ -1050,6 +1213,26 @@ cel_vxp_read(celeb_t *dev, uint8_t r)
                       crystal tell the DLL a PAL crystal is fitted: steady */
             v = (dev->field ? 0x01 : 0x00) | (dev->xf_mode ? 0x10 : 0x00);
             break;
+        case 0x61: /* WinTV-Prism: event status */
+            if (dev->prism)
+                v = (v & 0x60) | dev->st61;
+            break;
+        case 0x00: /* WinTV-Prism: chip ID; PCVIDEO.DLL 49:0000 wants 2 */
+            if (dev->prism)
+                v = 0x02;
+            break;
+        case 0x01: /* WinTV-Prism: revision; the DLL takes 1 or 2 (2 guessed) */
+            if (dev->prism)
+                v = 0x02;
+            break;
+        case 0x27: /* WinTV-Prism: the clock counter, bits 7:0 */
+            if (dev->prism)
+                v = dev->clk_count & 0xff;
+            break;
+        case 0x28: /* bit 7 done, bits 2:0 the count's bits 10:8 */
+            if (dev->prism)
+                v = (v & 0x78) | (dev->clk_done ? 0x80 : 0x00) | ((dev->clk_count >> 8) & 7);
+            break;
         case 0xd3: { /* the VGA input: 0 horizontal sync, 1 vertical retrace (60 Hz) */
             const double fr = fmod(t, 16683.0);
             const double ln = fmod(t, 31.78);
@@ -1063,6 +1246,31 @@ cel_vxp_read(celeb_t *dev, uint8_t r)
     return v;
 }
 
+/* WinTV-Prism: the frame a host read returns. How the VxP202's acquisition
+   registers place it in VRAM is not known, so the rectangle being read is
+   filled with the picture on show, scaled to it. */
+static void
+prism_grab(celeb_t *dev)
+{
+    const int srch = dev->pal ? 576 : 480;
+
+    if ((dev->xf_w <= 0) || (dev->xf_h <= 0))
+        return;
+    for (int y = 0; y < dev->xf_h; y++) {
+        const uint8_t *src = &dev->pframe[((y * srch) / dev->xf_h) * 720 * 2];
+
+        for (int x = 0; x < dev->xf_w; x++) {
+            const int      sx = (x * 720) / dev->xf_w;
+            const uint8_t *p  = &src[(sx & ~1) * 2];
+            uint8_t       *d  = cel_px(dev, dev->xf_base + (uint32_t) y * dev->xf_pitch + x);
+
+            d[0] = src[sx * 2];
+            d[1] = p[1];
+            d[2] = p[3];
+        }
+    }
+}
+
 static void
 cel_vxp_write(celeb_t *dev, uint8_t r, uint8_t val)
 {
@@ -1070,13 +1278,49 @@ cel_vxp_write(celeb_t *dev, uint8_t r, uint8_t val)
 
     dev->vxp[r] = val;
     if ((cel_log_on() >= 4) || ((cel_log_on() >= 1) && (old != val) && (r != 0x34)))
-        cel_log("WinTV-Celebrity: VxP %02X = %02X\n", r, val);
+        cel_log("%s: VxP %02X = %02X\n", dev->prism ? "WinTV-Prism" : "WinTV-Celebrity", r, val);
 
     switch (r) {
+        case 0x61: /* WinTV-Prism: a 0 bit clears that event */
+            if (dev->prism)
+                dev->st61 &= val;
+            break;
         case 0x14:
         case 0x15:
         case 0x16:
-            cel_aper_update(dev);
+            if (!dev->prism)
+                cel_aper_update(dev);
+            break;
+        case 0x28:
+            /* WinTV-Prism (PCVIDEO 7:06D0h): 20h + source starts the
+               counter, the source alone runs it; bit 7 then reads set and
+               27h + bits 2:0 hold the memory clocks (MEM_FREQ, 66.67 MHz)
+               in 256 periods of the source: bit 6 set the decoder's pixel
+               clock (LLC2, 13.5 MHz: the DLL wants 13-14 MHz), clear the
+               VGA's dot clock. */
+            if (dev->prism) {
+                if (val & 0x20)
+                    dev->clk_done = 0;
+                else {
+                    double f = 13500000.0;
+
+                    if (!(val & 0x40)) {
+                        const svga_t *svga = svga_get_pri();
+
+                        f = 25175000.0;
+                        if (svga && (svga->clock > 0.0))
+                            f = cpuclock * 4294967296.0 / svga->clock;
+                        if ((f < 9000000.0) || (f > 200000000.0))
+                            f = 25175000.0;
+                    }
+                    dev->clk_count = (uint16_t) (256.0 * 66666667.0 / f);
+                    if (dev->clk_count > 0x7ff)
+                        dev->clk_count = 0x7ff;
+                    dev->clk_done = 1;
+                    cel_log("WinTV-Prism: clock counter %s %.3f MHz = %i\n", (val & 0x40) ? "decoder" : "VGA", f / 1e6,
+                            dev->clk_count);
+                }
+            }
             break;
         case 0x34:
             i2c_gpio_set(dev->i2c_gpio, !!(val & 0x02), !!(val & 0x08));
@@ -1091,6 +1335,18 @@ cel_vxp_write(celeb_t *dev, uint8_t r, uint8_t val)
                 dev->xf_mode = 0;
             break;
         case 0x80:
+            /* WinTV-Prism (guessed from PCVIDEO.DLL): 07h arms the host
+               port, 05h starts a read of the rectangle 81h-87h (then waits
+               for 61h bit 4 and reads the 7FFFh word port with REP INSW) */
+            if (dev->prism) {
+                if ((val & 0x03) == 0x01) {
+                    cel_xf_setup(dev, 1);
+                    prism_grab(dev);
+                }
+                else if (dev->xf_mode == 1)
+                    dev->xf_mode = 0;
+                break;
+            }
             if ((val & 0xc0) == 0xc0)
                 cel_xf_setup(dev, 1);
             else if (!val && (dev->xf_mode == 1))
@@ -1186,6 +1442,269 @@ cel_out(uint16_t port, uint8_t val, void *priv)
     }
 }
 
+/* --- WinTV-Prism: VxP202 ports, memory window, SAA7151B ---------------- */
+
+/* The VxP202 (PCVIDEO.DLL 3.83, WTV_HardwarePresent 7:03D8h): base+0/1 a
+   16-bit index that reads back (55AAh/AA55h), base+2 the data of register
+   (index & FFh) (register 6 a scratch register in the test). Index 7FFFh
+   makes base+2 a word port streaming the frame buffer (seg 15/17: four
+   12-bit words a group). A word write of (bank << 8) | 16h before each
+   frame-buffer access (AV_ReadVideoMemory 23:007Ch) gives the 32 KB memory
+   window's VRAM bank in 16 KB units: taken as the index's bits 15:8. */
+
+/* the 12-bit word a pixel slot reads as: Y in bits 7:0, two bits each of
+   the U and V of its group of four in bits 11:8 (the VxP500's formats 0-2) */
+static uint16_t
+prism_enc(celeb_t *dev, uint32_t slot)
+{
+    const int      g  = slot & 3;
+    const int      fl = cel_uv_signed(dev) ? 0x80 : 0x00;
+    const uint8_t *p  = cel_px(dev, slot);
+    int            u  = 0;
+    int            v  = 0;
+
+    for (int i = 0; i < 4; i++) {
+        const uint8_t *q = cel_px(dev, slot - g + i);
+
+        u += q[1];
+        v += q[2];
+    }
+    u = (u / 4) ^ fl;
+    v = (v / 4) ^ fl;
+    return p[0] | ((((u >> (6 - 2 * g)) & 3) << 10) | (((v >> (6 - 2 * g)) & 3) << 8));
+}
+
+static uint32_t
+prism_win_slot(const celeb_t *dev, uint32_t addr)
+{
+    return ((uint32_t) (dev->pidx >> 8) << 13) + ((addr & 0x7fff) >> 1);
+}
+
+static uint16_t
+prism_win_readw(uint32_t addr, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+
+    return prism_enc(dev, prism_win_slot(dev, addr));
+}
+
+static uint8_t
+prism_win_readb(uint32_t addr, void *priv)
+{
+    const uint16_t w = prism_win_readw(addr & ~1, priv);
+
+    return (addr & 1) ? (w >> 8) : (w & 0xff);
+}
+
+static uint32_t
+prism_win_readl(uint32_t addr, void *priv)
+{
+    return prism_win_readw(addr, priv) | (prism_win_readw(addr + 2, priv) << 16);
+}
+
+static void
+prism_win_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    celeb_t       *dev  = (celeb_t *) priv;
+    const uint32_t slot = prism_win_slot(dev, addr);
+    uint8_t       *p    = cel_px(dev, slot);
+    const int      g    = slot & 3;
+    const int      fl   = cel_uv_signed(dev) ? 0x80 : 0x00;
+    int            u    = p[1] ^ fl;
+    int            v    = p[2] ^ fl;
+
+    /* replace this pixel's two bits of its group's U and V */
+    p[0] = val & 0xff;
+    u    = (u & ~(3 << (6 - 2 * g))) | (((val >> 10) & 3) << (6 - 2 * g));
+    v    = (v & ~(3 << (6 - 2 * g))) | (((val >> 8) & 3) << (6 - 2 * g));
+    for (int i = 0; i < 4; i++) {
+        uint8_t *q = cel_px(dev, slot - g + i);
+
+        q[1] = u ^ fl;
+        q[2] = v ^ fl;
+    }
+}
+
+static void
+prism_win_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    const uint16_t w = prism_win_readw(addr & ~1, priv);
+
+    prism_win_writew(addr & ~1, (addr & 1) ? ((w & 0xff) | (val << 8)) : ((w & 0xff00) | val), priv);
+}
+
+static void
+prism_win_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    prism_win_writew(addr, val & 0xffff, priv);
+    prism_win_writew(addr + 2, val >> 16, priv);
+}
+
+/* the word port (index 7FFFh): the host transfer set up by 80h, else
+   nothing */
+static uint16_t
+prism_port_readw(celeb_t *dev)
+{
+    if (dev->xf_mode == 1)
+        return cel_xf_read(dev);
+    return 0xffff;
+}
+
+static uint8_t
+prism_in(uint16_t port, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+    uint8_t  ret = 0xff;
+
+    switch (port - dev->base) {
+        case 0:
+            ret = dev->pidx & 0xff;
+            break;
+        case 1:
+            ret = dev->pidx >> 8;
+            break;
+        case 2:
+            if ((dev->pidx & 0xff) == 0xff) {
+                dev->xf_word = prism_port_readw(dev);
+                ret          = dev->xf_word & 0xff;
+            } else
+                ret = cel_vxp_read(dev, dev->pidx & 0xff);
+            break;
+        case 3:
+            if ((dev->pidx & 0xff) == 0xff)
+                ret = dev->xf_word >> 8;
+            break;
+        default:
+            break;
+    }
+    if (cel_log_on() >= 4)
+        cel_log("WinTV-Prism: in  %03X [%04X] = %02X\n", port, dev->pidx, ret);
+    return ret;
+}
+
+static uint16_t
+prism_inw(uint16_t port, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+
+    if (port == dev->base)
+        return dev->pidx;
+    if ((port == dev->base + 2) && ((dev->pidx & 0xff) == 0xff))
+        return prism_port_readw(dev);
+    return prism_in(port, priv) | (prism_in(port + 1, priv) << 8);
+}
+
+static void
+prism_out(uint16_t port, uint8_t val, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+
+    if (cel_log_on() >= 4)
+        cel_log("WinTV-Prism: out %03X [%04X] = %02X\n", port, dev->pidx, val);
+    switch (port - dev->base) {
+        case 0:
+            dev->pidx = (dev->pidx & 0xff00) | val;
+            break;
+        case 1:
+            dev->pidx = (dev->pidx & 0x00ff) | (val << 8);
+            break;
+        case 2:
+            if ((dev->pidx & 0xff) == 0xff) {
+                if (dev->xf_mode == 2)
+                    dev->xf_half = val;
+            } else
+                cel_vxp_write(dev, dev->pidx & 0xff, val);
+            break;
+        case 3:
+            if (((dev->pidx & 0xff) == 0xff) && (dev->xf_mode == 2))
+                cel_xf_write(dev, dev->xf_half | (val << 8));
+            break;
+        default:
+            break;
+    }
+}
+
+static void
+prism_outw(uint16_t port, uint16_t val, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+
+    if (port == dev->base) {
+        if (cel_log_on() >= 4)
+            cel_log("WinTV-Prism: index %04X\n", val);
+        dev->pidx = val;
+        return;
+    }
+    if ((port == dev->base + 2) && ((dev->pidx & 0xff) == 0xff)) {
+        if (dev->xf_mode == 2)
+            cel_xf_write(dev, val);
+        return;
+    }
+    prism_out(port, val & 0xff, priv);
+    prism_out(port + 1, val >> 8, priv);
+}
+
+/* port 600h: PCVIDEO writes FFh/00h there around indexes of 8000h and up
+   (seg 73:0486h), for another board; only logged */
+static void
+prism_600_out(UNUSED(uint16_t port), uint8_t val, UNUSED(void *priv))
+{
+    cel_log("WinTV-Prism: port 600h = %02X\n", val);
+}
+
+/* SAA7151B (DMSD2) at 8Ah: subaddresses 00h-12h written with
+   auto-increment; reading gives the status byte (Table 5): bit 6 HLCK (1 =
+   unlocked), bit 5 FIDT (1 = 60 Hz), bits 2:0 CDET (0 PAL B/G, 5 NTSC-M,
+   7 black and white). */
+static uint8_t
+prism_saa_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), void *priv)
+{
+    ((celeb_t *) priv)->saa_pos = 0;
+    return 1;
+}
+
+static uint8_t
+prism_saa_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+    uint8_t  st  = dev->pal ? 0x00 : 0x25;
+
+    if (!dev->signal)
+        st = 0x47 | (dev->pal ? 0x00 : 0x20);
+    if (cel_log_on() >= 2)
+        cel_log("WinTV-Prism: SAA7151B status %02X\n", st);
+    return st;
+}
+
+static uint8_t
+prism_saa_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+
+    if (dev->saa_pos++ == 0)
+        dev->saa_sub = data;
+    else {
+        if (dev->saa[dev->saa_sub & 0x1f] != data)
+            cel_log("WinTV-Prism: SAA7151B %02X = %02X\n", dev->saa_sub & 0x1f, data);
+        dev->saa[dev->saa_sub & 0x1f] = data;
+        dev->saa_sub++;
+    }
+    return 1;
+}
+
+/* SAA5246 teletext at 22h: answers, holds nothing (no teletext) */
+static uint8_t
+prism_ttx_read(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *priv))
+{
+    return 0x00;
+}
+
+static uint8_t
+prism_ttx_write(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t data), UNUSED(void *priv))
+{
+    return 1;
+}
+
 /* --- Device -------------------------------------------------------------- */
 
 static void
@@ -1203,19 +1722,28 @@ cel_reset(void *priv)
     dev->latch[0] = dev->latch[1] = 0;
     dev->idx      = 0;
     dev->xf_mode  = 0;
+    if (dev->prism) {
+        /* the analogue key's lower limits off: without the digital key
+           (92h bit 0) the whole window shows video */
+        dev->latch[0] = 0x1c;
+        dev->pidx     = 0;
+        dev->clk_done = 0;
+        memset(dev->saa, 0, sizeof(dev->saa));
+    }
     cel_aper_update(dev);
     cel_key_update(dev);
     tvtuner_reset(dev->tuner);
 }
 
 static void *
-cel_init(UNUSED(const device_t *info))
+cel_init(const device_t *info)
 {
     celeb_t  *dev  = calloc(1, sizeof(celeb_t));
     const int plan = device_get_config_int("tv_plan");
     void     *bus;
 
-    dev->base = device_get_config_hex16("base");
+    dev->prism = info->local;
+    dev->base  = device_get_config_hex16("base");
     dev->plan = (plan > 0) ? (plan - 1) : TV_PLAN_NTSC_CABLE;
     dev->pal  = (dev->plan != TV_PLAN_NTSC_AIR) && (dev->plan != TV_PLAN_NTSC_CABLE);
     dev->adj_x  = device_get_config_int("align_x");
@@ -1225,6 +1753,7 @@ cel_init(UNUSED(const device_t *info))
 
     dev->vram  = calloc(CEL_VRAM_PIX, 3);
     dev->frame = calloc(720 * 576, 2);
+    dev->pframe = calloc(720 * 576, 2);
     for (int i = 0; i < CEL_VRAM_PIX; i++) {
         dev->vram[i * 3]     = 16;
         dev->vram[i * 3 + 1] = 128;
@@ -1234,24 +1763,37 @@ cel_init(UNUSED(const device_t *info))
         dev->frame[i * 2]     = 16;
         dev->frame[i * 2 + 1] = 128;
     }
+    memcpy(dev->pframe, dev->frame, 720 * 576 * 2);
 
-    dev->vin   = vinput_init_port(dev->pal);
+    dev->vin  = vinput_init_port(dev->pal);
     dev->snow  = vinput_src_open("snow:", dev->pal);
     dev->chans = tv_chanlist_load(device_get_config_string("tv_channels"), dev->plan, dev->pal);
     dev->aout  = device_get_config_int("tv_audio_out");
     if (dev->aout != CEL_AOUT_NONE)
         dev->snd = sound_source_add_stream(I_NORMAL, cel_aout_get_buffer, dev);
 
-    dev->i2c_gpio = i2c_gpio_init("wintv_celebrity_i2c");
+    dev->i2c_gpio = i2c_gpio_init(dev->prism ? "wintv_prism_i2c" : "wintv_celebrity_i2c");
     bus           = i2c_gpio_get_bus(dev->i2c_gpio);
     dev->tuner    = tvtuner_init(bus, 0x61, dev->pal ? TUNER_PHILIPS_FI1216 : TUNER_PHILIPS_FI1236);
     i2c_sethandler(bus, 0x40, 1, cel_tea_start, cel_tea_read, cel_tea_write, cel_tea_stop, dev);
-    i2c_sethandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
+    if (dev->prism) {
+        i2c_sethandler(bus, 0x45, 1, prism_saa_start, prism_saa_read, prism_saa_write, cel_tea_stop, dev);
+        i2c_sethandler(bus, 0x11, 1, prism_saa_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
+    } else
+        i2c_sethandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
 
-    io_sethandler(dev->base - 6, 8, cel_in, NULL, NULL, cel_out, NULL, NULL, dev);
     mem_mapping_add(&dev->aper, 0, 0, cel_aper_readb, cel_aper_readw, cel_aper_readl, cel_aper_writeb, cel_aper_writew,
                     cel_aper_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
     mem_mapping_disable(&dev->aper);
+    if (dev->prism) {
+        io_sethandler(dev->base, 4, prism_in, prism_inw, NULL, prism_out, prism_outw, NULL, dev);
+        io_sethandler(0x600, 1, NULL, NULL, NULL, prism_600_out, NULL, NULL, dev);
+        dev->win_addr = (uint32_t) device_get_config_hex20("mem") & 0xff800;
+        mem_mapping_add(&dev->win, dev->win_addr, 0x8000, prism_win_readb, prism_win_readw, prism_win_readl,
+                        prism_win_writeb, prism_win_writew, prism_win_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
+        dev->key_index = device_get_config_int("key_index");
+    } else
+        io_sethandler(dev->base - 6, 8, cel_in, NULL, NULL, cel_out, NULL, NULL, dev);
 
     timer_add(&dev->field_timer, cel_field_timer, dev, 0);
     cel_reset(dev);
@@ -1274,7 +1816,11 @@ cel_close(void *priv)
     free(dev->a_buf);
     vinput_set_source(dev->vin, NULL);
     i2c_removehandler(bus, 0x40, 1, cel_tea_start, cel_tea_read, cel_tea_write, cel_tea_stop, dev);
-    i2c_removehandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
+    if (dev->prism) {
+        i2c_removehandler(bus, 0x45, 1, prism_saa_start, prism_saa_read, prism_saa_write, cel_tea_stop, dev);
+        i2c_removehandler(bus, 0x11, 1, prism_saa_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
+    } else
+        i2c_removehandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
     tvtuner_close(dev->tuner);
     tv_chanlist_close(dev->chans);
     vinput_src_close(dev->snow);
@@ -1282,6 +1828,7 @@ cel_close(void *priv)
     vinput_close(dev->vin);
     free(dev->saved);
     free(dev->frame);
+    free(dev->pframe);
     free(dev->vram);
     free(dev);
 }
@@ -1421,4 +1968,169 @@ const device_t wintv_celebrity_device = {
     .speed_changed = NULL,
     .force_redraw  = NULL,
     .config        = cel_config
+};
+
+static const device_config_t prism_config[] = {
+    // clang-format off
+    {
+        .name           = "base",
+        .description    = "Address",
+        .type           = CONFIG_HEX16,
+        .default_string = NULL,
+        .default_int    = 0x500,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "500h", .value = 0x500 },
+            { .description = "510h", .value = 0x510 },
+            { .description = "520h", .value = 0x520 },
+            { .description = "530h", .value = 0x530 },
+            { .description = "300h", .value = 0x300 },
+            { .description = "310h", .value = 0x310 },
+            { .description = "320h", .value = 0x320 },
+            { .description = "330h", .value = 0x330 },
+            { .description = ""                     }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "mem",
+        .description    = "Memory window",
+        .type           = CONFIG_HEX20,
+        .default_string = NULL,
+        .default_int    = 0xc8000,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "C800h", .value = 0xc8000 },
+            { .description = "D000h", .value = 0xd0000 },
+            { .description = "D800h", .value = 0xd8000 },
+            { .description = "E000h", .value = 0xe0000 },
+            { .description = ""                        }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_channels",
+        .description    = "Channel list (M3U)",
+        .type           = CONFIG_FNAME,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = "Channel lists (*.m3u *.m3u8)|*.m3u,*.m3u8",
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_plan",
+        .description    = "Channel plan",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = TV_PLAN_PAL_BG + 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "The tuner's own (NTSC cable)",            .value = 0 },
+            { .description = "PAL B/G (Western Europe: E2-E69, S1-S41)", .value = TV_PLAN_PAL_BG + 1 },
+            { .description = "PAL I (UK, Ireland: 21-69)",              .value = TV_PLAN_PAL_I + 1 },
+            { .description = "PAL D/K (Eastern Europe: R1-R12, 21-69)", .value = TV_PLAN_PAL_DK + 1 },
+            { .description = "NTSC broadcast (2-69)",                   .value = TV_PLAN_NTSC_AIR + 1 },
+            { .description = "NTSC cable (1-125)",                      .value = TV_PLAN_NTSC_CABLE + 1 },
+            { .description = ""                                                        }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "tv_audio_out",
+        .description    = "Audio out cable",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = CEL_AOUT_CD,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "To the sound card's CD input", .value = CEL_AOUT_CD   },
+            { .description = "Straight to the host",         .value = CEL_AOUT_HOST },
+            { .description = "Not connected",                .value = CEL_AOUT_NONE },
+            { .description = ""                                                     }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "align_x",
+        .description    = "Window alignment trim, horizontal (pixels)",
+        .type           = CONFIG_SPINNER,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { .min = -256, .max = 256, .step = 1 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "align_y",
+        .description    = "Window alignment trim, vertical (lines)",
+        .type           = CONFIG_SPINNER,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { .min = -256, .max = 256, .step = 1 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "xscale",
+        .description    = "VGA pixels per VxP clock",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "From the SmartLock PLL", .value = 0 },
+            { .description = "1",                      .value = 1 },
+            { .description = "2",                      .value = 2 },
+            { .description = "3",                      .value = 3 },
+            { .description = ""                                   }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "key_on",
+        .description    = "Colour key (video only where the VGA picture is within the key limits)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "key_index",
+        .description    = "Digital key: VGA palette index (-1: the VxP's 9Ch)",
+        .type           = CONFIG_SPINNER,
+        .default_string = NULL,
+        .default_int    = -1,
+        .file_filter    = NULL,
+        .spinner        = { .min = -1, .max = 255, .step = 1 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t wintv_prism_device = {
+    .name          = "Hauppauge WinTV-Prism (ISA, VxP202)",
+    .internal_name = "wintv_prism",
+    .flags         = DEVICE_ISA16,
+    .local         = 1,
+    .init          = cel_init,
+    .close         = cel_close,
+    .reset         = cel_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = prism_config
 };

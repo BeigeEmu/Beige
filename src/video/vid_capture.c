@@ -52,6 +52,7 @@ static const struct {
     [CAPTURE_CARD_PV_BT878P_4E] = { &pv_bt878p_4e_device },
     [CAPTURE_CARD_PV_BT878P_2E] = { &pv_bt878p_2e_device },
     [CAPTURE_CARD_PV_BT848P] = { &pv_bt848p_device },
+    [CAPTURE_CARD_WINTV_PRISM]     = { &wintv_prism_device },
     { NULL }
     // clang-format on
 };

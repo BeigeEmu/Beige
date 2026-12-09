@@ -2210,6 +2210,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
     SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
     are taken.
+  - Hauppauge WinTV-Prism (2026-12-09, branch `prism`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
+    in `vid_wintv_celebrity.c` (`wintv_prism`, `dev->prism`), ISA, AuraVision VxP202 with a 16-bit index at
+    base+0/1 and data at base+2 (index 7FFFh the word port for host reads), SAA7151B decoder (0Ch bits 6:5
+    the source mux, 0Eh bit 2 Y/C), SAA5246 teletext stub, tuner, 32 KB memory window banked by a word write
+    (bank << 8) | 16h. Register meanings are inferred from Win/TV 3.83's PCVIDEO.DLL (disassembly in
+    `Work-Rigs\prism\re`): chip ID 0/1 = 2, the 28h/27h clock counter, 61h's event bits (9Fh set each field,
+    a write clears), 97h bit 5 live, B0h-BDh the overlay window (x = reg * 4 + 17 at 1024x768x8 with WinTV's
+    Konfiguration > Anzeige "Standard"). Verified in WfW 3.11 (`Work-Rigs\prism\prism-wfw`, the driver ISO in
+    `Driver ISOs`): detection, init, channel scan, tuning, the keyed overlay with the channel's picture, and
+    Datei > Kopieren (80h = 05h starts a host read of 81h-87h, format 3 = 4:2:2 words with the full chroma
+    byte, offset binary; the rectangle is filled from the picture on show, since how the VxP202's 38h-5Dh
+    place a capture in VRAM is unknown).
   - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `F:\Claude\Beige\Reports\FlyVideo 3000 and WinTV-Prism
     2026-12-08.md`): Philips SAA7134 (`vid_saa7134.c`, `flyvideo3000`, PCI 1131:7134, subsystem 5168:0138 from
     its EEPROM), the register map from Linux's saa7134 driver (the data sheet has none). Scaler tasks A/B with

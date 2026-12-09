@@ -45,6 +45,7 @@ enum {
     CAPTURE_CARD_PV_BT878P_4E,
     CAPTURE_CARD_PV_BT878P_2E,
     CAPTURE_CARD_PV_BT848P,
+    CAPTURE_CARD_WINTV_PRISM,     /* Hauppauge WinTV-Prism (ISA, VxP202) */
     CAPTURE_CARD_COUNT
 };
 
@@ -67,6 +68,7 @@ extern const device_t pctv_pro_device;
 extern const device_t pctv_pro_21_device;
 extern const device_t playtv_pro_device;
 extern const device_t wintv_celebrity_device;
+extern const device_t wintv_prism_device;
 extern const device_t flyvideo3000_device;
 extern const device_t ati_tvwonder_device;
 extern const device_t ati_tvwonder_ve_device;
