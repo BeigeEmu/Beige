@@ -190,6 +190,7 @@ typedef struct banshee_t {
     int        vin_buf;        /* buffer being filled */
     int        vin_weave_odd;  /* weave: the odd field of this frame is in */
     int        vmi_irq;        /* intrCtrl bit 23 */
+    int        overlay_even;   /* leftOverlayBuf bit 31 of the buffer shown: an even field (Bob) */
     uint32_t   vsync_irq;      /* intrCtrl bits 9:8, vertical sync interrupts generated */
     uint8_t    vin_line[1024 * 2];
 } banshee_t;
@@ -402,6 +403,33 @@ banshee_log(const char *fmt, ...)
 #else
 #    define banshee_log(fmt, ...)
 #endif
+
+/* Beige: BEIGE_V3VIN_LOG=1 logs the video-in (VMI) and overlay register writes
+   that change a value, and the first fields VMI stores; 2 also every overlay
+   address the vertical sync interrupt flips to. */
+static int banshee_vin_do_log = -1;
+
+static int
+banshee_vin_log_level(void)
+{
+    if (banshee_vin_do_log < 0) {
+        const char *e      = getenv("BEIGE_V3VIN_LOG");
+        banshee_vin_do_log = e ? atoi(e) : 0;
+    }
+    return banshee_vin_do_log;
+}
+
+static void
+banshee_vin_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    if (banshee_vin_log_level()) {
+        va_start(ap, fmt);
+        pclog_ex(fmt, ap);
+        va_end(ap);
+    }
+}
 
 static uint32_t banshee_status(banshee_t *banshee);
 
@@ -925,6 +953,38 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
 #if 0
     banshee_log("banshee_ext_outl: addr=%04x val=%08x %04x(%08x):%08x\n", addr, val, CS,cs,cpu_state.pc);
 #endif
+
+    if (banshee_vin_log_level()) {
+        static uint32_t last[64];
+        static uint8_t  seen[64];
+        const int       r = (addr & 0xff) >> 2;
+
+        switch (addr & 0xff) {
+            case Video_vidProcCfg:
+            case Video_vidInFormat:
+            case Video_vidInXDecimDeltas:
+            case Video_vidInDecimInitErrs:
+            case Video_vidInYDecimDeltas:
+            case Video_vidInAddr0:
+            case Video_vidInAddr1:
+            case Video_vidInAddr2:
+            case Video_vidInStride:
+            case Video_vidOverlayStartCoords:
+            case Video_vidOverlayEndScreenCoords:
+            case Video_vidOverlayDudx:
+            case Video_vidOverlayDudxOffsetSrcWidth:
+            case Video_vidOverlayDvdy:
+            case Video_vidOverlayDvdyOffset:
+            case Video_vidDesktopOverlayStride:
+                if (!seen[r] || (last[r] != val))
+                    banshee_vin_log("V3 vin: [%02X] = %08X\n", addr & 0xff, val);
+                seen[r] = 1;
+                last[r] = val;
+                break;
+            default:
+                break;
+        }
+    }
 
     switch (addr & 0xff) {
         case Init_pciInit0:
@@ -3198,8 +3258,12 @@ banshee_set_overlay_addr(void *priv, UNUSED(uint32_t addr))
     if ((banshee->vidProcCfg & VIDPROCCFG_VIDIN_AS_OVERLAY) && (banshee->vin_done != VIDIN_STATUS_NONE_READY))
         return;
 
+    if (banshee_vin_log_level() >= 2)
+        banshee_vin_log("V3 vin: overlay flip %08X (VMI done %i, even %i)\n", banshee->voodoo->leftOverlayBuf,
+                        banshee->vin_done, banshee->vin_done_even);
     banshee->svga.overlay.addr       = banshee->voodoo->leftOverlayBuf & 0xfffffff;
     banshee->svga.overlay_latch.addr = banshee->voodoo->leftOverlayBuf & 0xfffffff;
+    banshee->overlay_even            = !!(banshee->voodoo->leftOverlayBuf & 0x80000000);
     memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
 }
 
@@ -3228,9 +3292,15 @@ banshee_vidin_capture(banshee_t *banshee)
     svga_t        *svga  = &banshee->svga;
     const uint32_t fmt   = (banshee->vidInFormat >> VIDIN_FORMAT_SHIFT) & 7;
     const int      weave = !!(banshee->vidInFormat & VIDIN_DEINTERLACE);
-    const int      field = vpx3225_field(banshee->vpx);
+    const int      field = vpx3225_field(banshee->vpx); /* 0: the frame's top line */
+    /* The field's parity as VMI reports it: odd is field 1 (lines 1-263 /
+       1-312, the VPX's VBI window defaults). In 625-line video that is the
+       top field; in 525-line video, digitised as 480 lines, field 2 (even)
+       holds the top line (bottom field first). 3dfx's Bob relies on it: the
+       even field gets +0.5 line and is the one at the frame's top. */
+    const int      even  = vinput_is_pal(banshee->vin) ? field : !field;
     int            nbuf  = ((banshee->vidInFormat >> VIDIN_BUFFERS_SHIFT) & 3) + 1;
-    int            w, h, row = 0;
+    int            w = 0, h, row = 0;
     int32_t        yerr;
     uint32_t       base;
 
@@ -3244,6 +3314,18 @@ banshee_vidin_capture(banshee_t *banshee)
     h = vpx3225_field_lines(banshee->vpx);
     if (!h)
         return;
+
+    /* Double buffering without weave: the frame's top field goes to buffer
+       0, the other to buffer 1. 3dfx's VPE code (3dfx32v3.dll and its
+       miniVDD) interleaves a frame that way: vidInAddr1 = vidInAddr0 + one
+       line (1440 bytes), vidInStride two lines (2880), each field's
+       interrupt moves the buffer just finished on to the next frame, and the
+       overlay shows buffer 0 + 2880 with leftOverlayBuf bit 31 (even: Bob's
+       +0.5 line) and buffer 1 + 2880 without -- right only with the even
+       (top, NTSC) field in buffer 0. Alternating by arrival put either field
+       in either buffer. Inferred from the driver. */
+    if (!weave && (nbuf == 2))
+        banshee->vin_buf = field;
 
     base = banshee->vidInAddr[banshee->vin_buf] & 0xffffff;
     yerr = (int32_t) (banshee->vidInDecimInitErrs << 3) >> 19; /* 28:16, signed */
@@ -3289,6 +3371,19 @@ banshee_vidin_capture(banshee_t *banshee)
         row++;
     }
 
+    if (banshee_vin_log_level()) {
+        static int      logged;
+        static uint32_t last_key;
+        const uint32_t  key = (uint32_t) (row | (w << 12) | (weave << 24)) ^ banshee->vidInFormat;
+
+        if ((logged < 24) || (key != last_key)) {
+            banshee_vin_log("V3 vin: field %i -> buffer %i at %06X: %i of %i lines, %i pixels in, stride %i, fmt %08X\n",
+                            field, banshee->vin_buf, base, row, h, w, banshee->vidInStride, banshee->vidInFormat);
+            logged++;
+            last_key = key;
+        }
+    }
+
     if (weave && !field) {
         banshee->vin_weave_odd = 1;
         return;
@@ -3296,7 +3391,7 @@ banshee_vidin_capture(banshee_t *banshee)
     banshee->vin_weave_odd = 0;
 
     banshee->vin_done      = banshee->vin_buf;
-    banshee->vin_done_even = field;
+    banshee->vin_done_even = even;
     banshee->vin_buf       = (banshee->vin_buf + 1) % nbuf;
 
     if (banshee->vidProcCfg & VIDPROCCFG_VIDIN_AS_OVERLAY) {
@@ -3330,7 +3425,9 @@ banshee_vidin_timer(void *priv)
         tv_module_update(banshee->tv, input);
     }
     vpx3225_next_field(banshee->vpx);
-    if (banshee->vidInFormat & VIDIN_VMI_ENABLE)
+    /* with the VPX's port tri-stated (3dfx FM turns it off) no field
+       arrives, and VMI leaves its buffers alone */
+    if ((banshee->vidInFormat & VIDIN_VMI_ENABLE) && vpx3225_port_active(banshee->vpx))
         banshee_vidin_capture(banshee);
 }
 
@@ -3358,12 +3455,21 @@ banshee_vsync_callback(svga_t *svga)
 
     /* Beige: with vertical scaling the scaler starts at the initial dvdy offset
        (vidOverlayDvdyOffset, 0.19; src_y is 0.20). Bob deinterlacing (vidProcCfg
-       bit 31) adds 0.5 to it while the even field is shown -- the field VMI last delivered, and with no VMI device the
-       video-in status stays on odd, so Bob adds nothing here */
+       bit 31) adds 0.5 to it while the even field is shown (vidProcCfg).
+       Which field is shown: with vidProcCfg bit 9 the one VMI
+       last delivered; else, on the Voodoo3, bit 31 of the leftOverlayBuf the
+       buffer came from (3dfx's miniVDD sets it for the
+       even field's flips). With no VMI device the video-in status stays on
+       odd, so the Banshee's Bob adds nothing */
     voodoo->overlay.src_y = 0;
     if (banshee->vidProcCfg & VIDPROCCFG_V_SCALE_ENABLE) {
         voodoo->overlay.src_y = (voodoo->overlay.vidOverlayDvdyOffset & 0x7ffff) << 1;
-        if ((banshee->vidProcCfg & VIDPROCCFG_BOB_DEINTERLACE) && banshee_vidin_field_even(banshee))
+        int even = banshee_vidin_field_even(banshee);
+
+        if (!(banshee->vidProcCfg & VIDPROCCFG_VIDIN_AS_OVERLAY) && (banshee->type != TYPE_BANSHEE))
+            even = banshee->overlay_even;
+
+        if ((banshee->vidProcCfg & VIDPROCCFG_BOB_DEINTERLACE) && even)
             voodoo->overlay.src_y += 1 << 19;
     }
     banshee->desktop_addr = banshee->vidDesktopStartAddr;

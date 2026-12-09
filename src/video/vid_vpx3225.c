@@ -68,6 +68,7 @@ vpx3225_log(const char *fmt, ...)
 #define I2C_FPRD    0x36
 #define I2C_FPWR    0x37
 #define I2C_FPDAT   0x38
+#define I2C_LLC     0xaa /* bits 1:0 low power: outputs tri-stated */
 
 /* FP-RAM registers (tables 6-4, 6-5). */
 #define FP_GP_CTRL  0x012
@@ -530,6 +531,20 @@ vpx3225_line(vpx3225_t *dev, int line, uint8_t *dst)
         }
     }
     return hlen * 2;
+}
+
+/* The video port drives the picture unless the VPX is in a low power mode
+   (I2C AAh bits 1:0 not 00: "outputs tri-stated", 2.17). 3dfx's FM radio
+   (VPXVPEHW/VCAPDEV) steps AAh to 43h and leaves it there; its TV and
+   recording paths end at 40h. OENA (F2h) is not taken into account: 3dfx's
+   recording path clears it (09h -> 00h) and still records, so on the 3500 TV
+   it is not what gates the VMI port. */
+int
+vpx3225_port_active(const vpx3225_t *dev)
+{
+    if (dev->chip == VPX_3220A)
+        return 1;
+    return !(dev->regs[I2C_LLC] & 0x03);
 }
 
 int
