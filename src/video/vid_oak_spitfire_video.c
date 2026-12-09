@@ -506,6 +506,9 @@ spitfire_video_init(spitfire_t *spf)
                             (spf->chip == SPITFIRE_64317) ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1216);
     else
         tv_module_add_tuner(spf->tv, bus, 0x63, TUNER_PHILIPS_FI1236);
+    /* TVTUNER2.DLL's scan: a channel is there unless the tuner's ADC reads 4
+       or more (FI1216: bit 2 set; FI1236: less than 4 is a station) */
+    tvtuner_set_idle_afc(tv_module_tuner(spf->tv), 4);
     i2c_sethandler(bus, 0x61, 1, spitfire_tuner_c2_start, spitfire_tuner_c2_read, spitfire_tuner_c2_write,
                    spitfire_tuner_c2_stop, spf);
     spf->decoder = saa711x_init(bus, (spf->chip == SPITFIRE_64317) ? SAA711X_7111 : SAA711X_7110A);

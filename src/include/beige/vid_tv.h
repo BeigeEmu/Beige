@@ -88,6 +88,7 @@ extern void       tvtuner_reset(tvtuner_t *t);
 extern int        tvtuner_band(const tvtuner_t *t);     /* TV_BAND_TV or TV_BAND_FM */
 extern int        tvtuner_freq(const tvtuner_t *t);     /* kHz; 0 before it is programmed */
 extern void       tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked);
+extern void       tvtuner_set_idle_afc(tvtuner_t *t, int code); /* the ADC code with no station */
 extern int        tvtuner_has_fm(int type);
 extern const char *tvtuner_name(int type);
 

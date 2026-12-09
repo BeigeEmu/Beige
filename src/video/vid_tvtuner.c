@@ -73,6 +73,7 @@ struct tvtuner_t {
     int     pos;  /* byte of the current write: 0 first, 1 DB2, 2 CB, 3 PB */
     int     rw;
     int     afc;  /* the ADC code */
+    int     afc_idle; /* the ADC code with no station (0 unless a card says otherwise) */
     int     strength; /* the ADC in the FM band with P0 clear: field strength, 0-4 */
     int     locked;
 };
@@ -150,7 +151,7 @@ tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
     else
         t->strength = (abs(off_khz) <= 50) ? 4 : 3;
     if (!locked)
-        t->afc = 0;
+        t->afc = t->afc_idle;
     else if (off_khz < -125)
         t->afc = 4;
     else if (off_khz < -40)
@@ -161,6 +162,19 @@ tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
         t->afc = 1;
     else
         t->afc = 0;
+}
+
+/* The ADC code read with no station there. Oak's TV application takes a
+   channel as found unless the code is 4 or more (bit 2 set), so its cards
+   read 4; every other card's software is served by 0. */
+void
+tvtuner_set_idle_afc(tvtuner_t *t, int code)
+{
+    if (t) {
+        t->afc_idle = code & 7;
+        if (!t->locked)
+            t->afc = t->afc_idle;
+    }
 }
 
 int
@@ -270,7 +284,7 @@ tvtuner_reset(tvtuner_t *t)
     t->programmed = 0;
     t->por        = 1;
     t->pos        = 0;
-    t->afc        = 0;
+    t->afc        = t->afc_idle;
     t->locked     = 0;
 }
 
