@@ -97,6 +97,8 @@ typedef struct celeb_t {
     uint16_t      clk_count;
     int           key_index; /* digital key: the VGA pixel index (-1: by 9Ch) */
     uint8_t       st61;      /* WinTV-Prism: 61h's event bits, set at each field */
+    uint8_t       ext[16];   /* WinTV-Prism: external registers (index 01xxh) */
+    int           pot;       /* WinTV-Prism: the volume pot's wiper, 0-31 */
     uint8_t      *pframe;    /* WinTV-Prism: the picture the overlay shows */
 
     /* VxP500 */
@@ -360,6 +362,11 @@ cel_xf_setup(celeb_t *dev, int mode)
     if (mode == 1) {
         dev->xf_base = cel_reg24(dev, 0x81) * ppu;
         dev->xf_w    = ((dev->vxp[0x84] | (dev->vxp[0x85] << 8)) + 1) * ppu;
+        /* WinTV-Prism: 84h counts groups of three 12-bit words, four
+           pixels (PCVIDEO.DLL 9:0147h: width * 3 / 4 - 1; 15:03ADh packs
+           four words into six bytes) */
+        if (dev->prism)
+            dev->xf_w = ((dev->vxp[0x84] | (dev->vxp[0x85] << 8)) + 1) * 4 / 3;
         dev->xf_h    = (dev->vxp[0x86] | (dev->vxp[0x87] << 8)) + 1;
     } else {
         int aw, ah;
@@ -686,8 +693,9 @@ cel_field_timer(void *priv)
            (unfreeze, 7:019Ch), 4, 2 or 0: taken as events of the next field */
         dev->st61 |= 0x9f;
         /* 97h bit 5 runs the acquisition (set while WinTV shows live video,
-           7:00E4h / 7:0128h): without it the overlay keeps its picture */
-        if (dev->vxp[0x97] & 0x20)
+           7:00E4h / 7:0128h): without it the overlay keeps its picture.
+           38h bit 3 too: 0Ah while live, 02h after WinTV's Stop (freeze) */
+        if ((dev->vxp[0x97] & 0x20) && (dev->vxp[0x38] & 0x08))
             memcpy(dev->pframe, dev->frame, 720 * 576 * 2);
     }
     if (dev->field)
@@ -824,16 +832,43 @@ cel_geom(const celeb_t *dev, int w, int h, cel_geom_t *g)
    50h times across (the capture is scaled to fit the window by 54h/55h,
    5Ch/5Dh). */
 
+/* WinTV-Prism: screen pixels per window step, the DLL's divisor DS:B0F4h
+   (PCVIDEO.DLL 87:0B70h-0DC5h). It picks it from the VGA dot clock it
+   measures and writes it into 95h bits 5:3 (seg77): bit 5 clear, 1 step,
+   or 2 with 98h bit 7 set (87:0BD2h); bit 5 set, bits 4:3 = 3 (1800h) 4,
+   2 (1000h) 3, 1 (0800h) 2 -- the values for DS:B0F8h = 1, which the
+   Riva 128 modes gave (1024x768x16M 38h: 4; 640x480x16M 00h with 98h A0h:
+   2; 800x600x16M 38h: 4). The DLL also multiplies the step by 2 or 3 for
+   another mode type (87:0D9Fh) and scales x before dividing (28:08A5h);
+   at 800x600x256 that came out 1.25 register units a pixel, not modelled. */
+static int
+prism_step(const celeb_t *dev)
+{
+    const uint8_t v95 = dev->vxp[0x95];
+
+    if (!(v95 & 0x20))
+        return (dev->vxp[0x98] & 0x80) ? 2 : 1;
+    switch ((v95 >> 3) & 3) {
+        case 3:
+            return 4;
+        case 2:
+            return 3;
+        default:
+            return 2;
+    }
+}
+
 /* WinTV-Prism's window (PCVIDEO.DLL 65:0000h): x start in B0h + B5h bits
    7:5 (bits 10:8), x end in B4h + B5h bits 2:0, y start in B8h + BDh bits
-   7:6, y end in BCh + BDh bits 1:0. y is the VGA line; x is the screen x
-   plus the DLL's window offset, divided by its step (DS:B0F4h). Seen in
-   WfW 3.11 at 1024x768x8 on the Riva 128: 4 pixels a step and WinTV's
-   magenta at step x 4 + 17 (the DLL's default offset taken as -17). Other
-   modes are not checked. The key: video where the VGA's pixel is the key
-   colour -- magenta, or the palette entry of the "key_index" option. The
-   picture is the decoder's frame scaled to the window (held while 97h bit
-   5, the acquisition, is off). */
+   7:6, y end in BCh + BDh bits 1:0. y is the VGA line; x is (screen x +
+   the DLL's offset) / the step (prism_step()). WinTV's offset is its
+   Standard X, C7h - 4 = 4 steps (7:04FEh), less one pixel: on the Riva 128
+   in WfW 3.11 its magenta starts at (reg - 4) x step + 1 at 640x480,
+   800x600 and 1024x768 in 16M colours, also after a WinTV restart. The
+   key: video where the VGA's pixel is the key colour -- magenta, or the
+   palette entry of the "key_index" option. The picture is the decoder's
+   frame scaled to the window (held while 97h bit 5, the acquisition, or
+   38h bit 3 is off: WinTV's Stop). */
 static void
 prism_overlay(celeb_t *dev, bitmap_t *buf, int x, int y, int w, int h)
 {
@@ -842,8 +877,9 @@ prism_overlay(celeb_t *dev, bitmap_t *buf, int x, int y, int w, int h)
     const int     xe   = dev->vxp[0xb4] | ((dev->vxp[0xb5] & 7) << 8);
     const int     ys   = dev->vxp[0xb8] | (((dev->vxp[0xbd] >> 6) & 3) << 8);
     const int     ye   = dev->vxp[0xbc] | ((dev->vxp[0xbd] & 3) << 8);
-    const int     ux0  = xs * 4 + 17 + dev->adj_x;
-    const int     ux1  = xe * 4 + 3 + 17 + dev->adj_x;
+    const int     step = prism_step(dev);
+    const int     ux0  = (xs - 4) * step + 1 + dev->adj_x;
+    const int     ux1  = (xe - 3) * step + dev->adj_x;
     const int     uy0  = ys + dev->adj_y;
     const int     uy1  = ye + dev->adj_y;
     const int     uw   = ux1 - ux0 + 1;
@@ -1074,6 +1110,47 @@ cel_overlay(bitmap_t *buf, int x, int y, int w, int h, int undo, void *priv)
    5 the switch: input select one-hot in bits 2:0, bit 7 mute. WinTV 4.32
    selects input C (04h) for the tuner, A (01h) for Ext-1 and S-Video, B
    (02h) for Ext-2 (seen). */
+/* WinTV-Prism: external register 0 (index 0100h; PCVIDEO.DLL 4:007Ah,
+   4:0109h): bit 7 audio on, bit 4 the tuner's sound, bit 3 the external
+   input's, neither = mute (the mute and source switches); bit 6 clocks the
+   volume pot one step up (bit 5 set) or down, 32 steps (the DLL's 0-100
+   volume times 31/100). */
+static vinput_src_t *
+prism_aout_route(celeb_t *dev, double *gain)
+{
+    const int  r   = dev->ext[0];
+    const int  mux = (dev->saa[0x0c] >> 5) & 3;
+    tv_chan_t *ch;
+    int        off;
+
+    if (!(r & 0x80) || !(r & 0x18) || (dev->pot <= 0))
+        return NULL;
+    *gain = (dev->pot / 31.0) * (dev->pot / 31.0);
+    if (r & 0x10)
+        ch = tv_chanlist_find(dev->chans, TV_BAND_TV, tvtuner_freq(dev->tuner), &off);
+    else if ((dev->saa[0x0e] & 0x04) && (mux < 2) && tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO))
+        ch = tv_chanlist_input(dev->chans, TV_INPUT_SVIDEO);
+    else
+        ch = cel_composite(dev, mux & 1);
+    return ch ? tv_chan_source(dev->chans, ch) : NULL;
+}
+
+static void
+prism_ext_write(celeb_t *dev, int r, uint8_t val)
+{
+    r &= 15;
+    if ((r == 0) && (val & 0x40) && !(dev->ext[0] & 0x40)) {
+        dev->pot += (val & 0x20) ? 1 : -1;
+        if (dev->pot < 0)
+            dev->pot = 0;
+        else if (dev->pot > 31)
+            dev->pot = 31;
+    }
+    if ((r != 0) || ((val ^ dev->ext[0]) & 0x98))
+        cel_log("WinTV-Prism: external %i = %02X (volume %i)\n", r, val, dev->pot);
+    dev->ext[r] = val;
+}
+
 static vinput_src_t *
 cel_aout_route(celeb_t *dev, double *gain)
 {
@@ -1083,6 +1160,8 @@ cel_aout_route(celeb_t *dev, double *gain)
     int        off;
 
     *gain = 0.0;
+    if (dev->prism)
+        return prism_aout_route(dev, gain);
     if ((sw & 0x80) || !(sw & 0x07))
         return NULL;
     steps = (dev->tea[0] & 0x3f) - 0x14 + (dev->tea[4] & 0x0f);
@@ -1224,6 +1303,17 @@ cel_vxp_read(celeb_t *dev, uint8_t r)
         case 0x01: /* WinTV-Prism: revision; the DLL takes 1 or 2 (2 guessed) */
             if (dev->prism)
                 v = 0x02;
+            break;
+        case 0xc6:
+        case 0xc7: /* WinTV-Prism: read for WinTV's "Standard" window Y and X + 4
+                      (PCVIDEO.DLL 7:04FEh, 7:0526h). C7h = 8 makes the
+                      Standard X 4, the value WinTV keeps in its INI; with
+                      0 it was -4, which the INI does not keep */
+            if (dev->prism) {
+                if (r == 0xc7)
+                    v = 0x08;
+                cel_log("WinTV-Prism: read %02X = %02X\n", r, v);
+            }
             break;
         case 0x27: /* WinTV-Prism: the clock counter, bits 7:0 */
             if (dev->prism)
@@ -1546,6 +1636,9 @@ static uint16_t
 prism_port_readw(celeb_t *dev)
 {
     if (dev->xf_mode == 1)
+        /* formats 0-2: 12-bit words (Y, two bits each of the group of four's
+           U and V, 15:03ADh); format 3, the one WinTV copies with: Y | U << 8
+           on even pixels, Y | V << 8 on odd (17:029Ah, 15:0410h) */
         return cel_xf_read(dev);
     return 0xffff;
 }
@@ -1567,7 +1660,9 @@ prism_in(uint16_t port, void *priv)
             if ((dev->pidx & 0xff) == 0xff) {
                 dev->xf_word = prism_port_readw(dev);
                 ret          = dev->xf_word & 0xff;
-            } else
+            } else if ((dev->pidx & 0xff00) == 0x0100)
+                ret = dev->ext[dev->pidx & 15];
+            else
                 ret = cel_vxp_read(dev, dev->pidx & 0xff);
             break;
         case 3:
@@ -1612,7 +1707,9 @@ prism_out(uint16_t port, uint8_t val, void *priv)
             if ((dev->pidx & 0xff) == 0xff) {
                 if (dev->xf_mode == 2)
                     dev->xf_half = val;
-            } else
+            } else if ((dev->pidx & 0xff00) == 0x0100)
+                prism_ext_write(dev, dev->pidx & 0xff, val);
+            else
                 cel_vxp_write(dev, dev->pidx & 0xff, val);
             break;
         case 3:

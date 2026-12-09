@@ -2216,11 +2216,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     the source mux, 0Eh bit 2 Y/C), SAA5246 teletext stub, tuner, 32 KB memory window banked by a word write
     (bank << 8) | 16h. Register meanings are inferred from Win/TV 3.83's PCVIDEO.DLL (disassembly in
     `Work-Rigs\prism\re`): chip ID 0/1 = 2, the 28h/27h clock counter, 61h's event bits (9Fh set each field,
-    a write clears), 97h bit 5 live, B0h-BDh the overlay window (x = reg * 4 + 17 at 1024x768x8 with WinTV's
-    Konfiguration > Anzeige "Standard"). Verified in WfW 3.11 (`Work-Rigs\prism\prism-wfw`, the driver ISO in
+    a write clears), 97h bit 5 live, 38h bit 3 clear = Stop (freeze), C7h = 08h (WinTV's Standard X = 4),
+    B0h-BDh the overlay window (screen x = (xs - 4) * step + 1, end (xe - 3) * step, the step from 95h bits
+    5:3 and 98h bit 7 in `prism_step`: 4 at 800x600/1024x768x16M, 2 at 640x480x16M; 8 bpp modes use an
+    unmodelled 1.25 prescale and show no overlay), external register 0 (index 0100h) the audio switch and
+    volume pot (bit 7 on, 4 tuner, 3 external, 6 pot pulse, 5 up). Verified in WfW 3.11 (`Work-Rigs\prism\prism-wfw`, the driver ISO in
     `Driver ISOs`): detection, init, channel scan, tuning, the keyed overlay with the channel's picture, and
-    Datei > Kopieren (80h = 05h starts a host read of 81h-87h, format 3 = 4:2:2 words with the full chroma
-    byte, offset binary; the rectangle is filled from the picture on show, since how the VxP202's 38h-5Dh
+    Datei > Kopieren, BMP save and freeze (80h = 05h starts a host read of 81h-87h, format 3 = 4:2:2 words Y | U
+    << 8 / Y | V << 8, offset binary; formats 0-2 12-bit; the rectangle is filled from the picture on show, since how the VxP202's 38h-5Dh
     place a capture in VRAM is unknown).
   - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `F:\Claude\Beige\Reports\FlyVideo 3000 and WinTV-Prism
     2026-12-08.md`): Philips SAA7134 (`vid_saa7134.c`, `flyvideo3000`, PCI 1131:7134, subsystem 5168:0138 from
