@@ -38,6 +38,7 @@ static const struct {
     [CAPTURE_CARD_PLAYTV_PRO]  = { &playtv_pro_device  },
     [CAPTURE_CARD_WINTV_CELEBRITY] = { &wintv_celebrity_device },
     [CAPTURE_CARD_FLYVIDEO3000]    = { &flyvideo3000_device },
+    [CAPTURE_CARD_WINTV_PRISM]     = { &wintv_prism_device },
     { NULL }
     // clang-format on
 };
