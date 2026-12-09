@@ -835,7 +835,10 @@ spitfire_init(const device_t *info)
     spf->regs[0x07] = 0x30;
     spf->regs[0x08] = 0x84;
     spf->regs[0x09] = 0x00;
-    spf->regs[0x0d] = 0xff;
+    /* The board straps, which Oak's software reads as a board ID (OAKDET16.DLL):
+       TVAPP1 looks for a tuner only with bit 1 clear and wants bit 3 or 4 set.
+       The RV111's own value is not known. */
+    spf->regs[0x0d] = 0xfd;
     spf->regs[0x10] = 0xf5;
     spf->regs[0x15] = 0x40;
     spf->regs[0x19] = 0x01;

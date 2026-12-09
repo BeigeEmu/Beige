@@ -59,6 +59,8 @@
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv.h>
 #include <beige/vid_tv_i2c.h>
+#include <beige/debug_cmd.h>
+#include <beige/plat_unused.h>
 #include "vid_oak_spitfire.h"
 
 #define MM16(o) ((uint16_t) (spf->mm[(o)] | (spf->mm[(o) + 1] << 8)))
@@ -339,7 +341,7 @@ spitfire_cap_timer(void *priv)
     spitfire_t    *spf  = (spitfire_t *) priv;
     svga_t        *svga = &spf->svga;
     const uint32_t mask = svga->vram_mask;
-    int            hsc, vsc, width, height, lines, srcw, pitch, il, x0, y0, yuy2, written = 0;
+    int            hsc, vsc, width, height, lines, srcw, pitch, il, x0, y0, yuy2, vbi, written = 0;
     uint32_t       base;
 
     timer_on_auto(&spf->cap_timer, vinput_field_period(spf->vin));
@@ -368,15 +370,23 @@ spitfire_cap_timer(void *priv)
     x0     = spf->vx[0x184] & 0xff;
     y0     = spf->vx[0x184] >> 8;
     /* more lines asked for than a field has: both fields, woven */
-    il     = (height > (lines - y0) / vsc);
+    il     = (height > lines + 22 + 16);
     yuy2   = ((spf->mm[0xd3] & 0xf8) == 0x98);
     if (!pitch)
         pitch = width * 2;
 
-    for (int l = y0; l < lines; l += vsc) {
+    /* The port counts lines from the vertical sync: Oak's driver shows the
+       picture from line 19 on (NTSC) or, with every other line dropped, 11
+       (PAL), so the lines before the active field are blank ones. */
+    vbi = vinput_is_pal(spf->vin) ? 22 : 19;
+    for (int l = 0; l < lines; l++) {
         const uint8_t *src = vinput_line(spf->vin, l);
-        int            out = (l - y0) / vsc;
+        const int      n   = l + vbi - y0;
+        int            out = n / vsc;
         uint32_t       dst;
+
+        if ((n < 0) || (n % vsc))
+            continue;
 
         if (il)
             out = out * 2 + (spf->cap_field ? 1 : 0);
@@ -417,9 +427,70 @@ spitfire_cap_timer(void *priv)
                      spf->cap_frames, written, width, base, pitch, spf->mm[0xa3], spf->mm[0xd3]);
 }
 
+/* Philips' tuner PLLs also answer the address C2h whatever their address pin
+   says ("always valid" in the TSA552x sheets), and Oak's TV application
+   looks for a tuner there first, then tells the type by C6h (FI1236) or C4h
+   (FI1216). What is sent to C2h goes nowhere here. */
+static uint8_t
+spitfire_tuner_c2_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), UNUSED(void *priv))
+{
+    return 1;
+}
+
+static uint8_t
+spitfire_tuner_c2_read(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *priv))
+{
+    return 0xff;
+}
+
+static uint8_t
+spitfire_tuner_c2_write(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t data), UNUSED(void *priv))
+{
+    return 1;
+}
+
+static void
+spitfire_tuner_c2_stop(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *priv))
+{
+}
+
+/* debug_cmd "dev": the video registers, decoded. */
+static spitfire_t *spitfire_dbg;
+
+static void
+spitfire_debug_hook(UNUSED(const char *args))
+{
+    spitfire_t *spf = spitfire_dbg;
+
+    if (!spf)
+        return;
+    for (int r = 0x80; r < 0x100; r += 16)
+        pclog("Spitfire: MM%02x: %02x %02x %02x %02x %02x %02x %02x %02x  %02x %02x %02x %02x %02x %02x %02x %02x\n", r,
+              spf->mm[r], spf->mm[r + 1], spf->mm[r + 2], spf->mm[r + 3], spf->mm[r + 4], spf->mm[r + 5], spf->mm[r + 6],
+              spf->mm[r + 7], spf->mm[r + 8], spf->mm[r + 9], spf->mm[r + 10], spf->mm[r + 11], spf->mm[r + 12],
+              spf->mm[r + 13], spf->mm[r + 14], spf->mm[r + 15]);
+    for (int n = 0; n < 2; n++) {
+        spitfire_win_t win;
+
+        spitfire_win_get(spf, n, &win);
+        pclog("Spitfire: window %d %s: %d,%d %dx%d from %06x pitch %d, %d pixels a line, steps %d/%d, key %06x\n", n,
+              win.ena ? "on" : "off", win.x, win.y, win.w, win.h, win.addr, win.pitch, win.fetch, win.hstep, win.vstep,
+              win.key);
+    }
+    pclog("Spitfire: capture %s: %dx%d at %06x pitch %d, A3h %02x, format %02x, %u fields; XIO A0h %02x, VX184 %04x, "
+          "XR30 %02x, decoder input %d%s\n",
+          (spf->mm[0xa3] & 1) ? "on" : "off", (MM24(0xa0) & 0xfff) + 1, ((MM24(0xa0) >> 12) & 0xfff) + 1,
+          MM24(0x9c) << 2, spf->mm[0x9f] * 16, spf->mm[0xa3], spf->mm[0xd3], spf->cap_frames, spf->xio_raw[0xa0],
+          spf->vx[0x184], spf->xio[0x30], saa711x_input(spf->decoder),
+          saa711x_output_ready(spf->decoder) ? "" : ", output off");
+}
+
 void
 spitfire_video_init(spitfire_t *spf)
 {
+    spitfire_dbg = spf;
+    debug_cmd_set_device_hook(spitfire_debug_hook);
+
     void     *bus  = i2c_gpio_get_bus(spf->i2c);
     const int plan = device_get_config_int("tv_plan");
     const int p    = (plan > 0) ? (plan - 1) : TV_PLAN_PAL_BG;
@@ -435,6 +506,8 @@ spitfire_video_init(spitfire_t *spf)
                             (spf->chip == SPITFIRE_64317) ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1216);
     else
         tv_module_add_tuner(spf->tv, bus, 0x63, TUNER_PHILIPS_FI1236);
+    i2c_sethandler(bus, 0x61, 1, spitfire_tuner_c2_start, spitfire_tuner_c2_read, spitfire_tuner_c2_write,
+                   spitfire_tuner_c2_stop, spf);
     spf->decoder = saa711x_init(bus, (spf->chip == SPITFIRE_64317) ? SAA711X_7111 : SAA711X_7110A);
     saa711x_set_source(spf->decoder, spf->vin);
     spf->tda8425 = tda8425_init(bus);
@@ -446,6 +519,10 @@ spitfire_video_init(spitfire_t *spf)
 void
 spitfire_video_close(spitfire_t *spf)
 {
+    if (spitfire_dbg == spf) {
+        debug_cmd_set_device_hook(NULL);
+        spitfire_dbg = NULL;
+    }
     timer_disable(&spf->cap_timer);
     if (spf->tv)
         tv_module_close(spf->tv);
@@ -453,6 +530,8 @@ spitfire_video_close(spitfire_t *spf)
         vinput_set_source(spf->vin, NULL);
         vinput_close(spf->vin);
     }
+    i2c_removehandler(i2c_gpio_get_bus(spf->i2c), 0x61, 1, spitfire_tuner_c2_start, spitfire_tuner_c2_read,
+                      spitfire_tuner_c2_write, spitfire_tuner_c2_stop, spf);
     saa711x_close(spf->decoder);
     if (spf->tda8425)
         tda8425_close(spf->tda8425);
