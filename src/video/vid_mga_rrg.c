@@ -135,6 +135,7 @@ rrg_log(const char *fmt, ...)
 #define KS_STAT   0x00
 #define KS_CMDA   0x01
 #define KS_CMDB   0x02
+#define KS_CDEM   0x0d /* bit 7 OUTHIZ */
 #define KS_HAVB   0x05
 #define KS_HAVE   0x06
 #define KS_HXTRA  0x0c
@@ -781,11 +782,21 @@ vin_capture(mga_vin_t *v, int w)
     const int      bypass = !!(ctl & 0x8000);
     int            pitch  = ((ctl >> 3) & 0x1ff) * 4;
     const uint32_t base   = v->r[(VR_VINADDR0 >> 2) + w] & 0xfffff8;
-    const int      srcw   = vinput_width(v->vin);
-    const int      srcl   = vinput_field_lines(v->vin);
+    int            srcw   = vinput_width(v->vin);
+    int            srcl   = vinput_field_lines(v->vin);
     int            width  = ks0127_out_width(&v->ks);
-    const int      lines  = ks0127_out_lines(&v->ks, srcl);
+    int            lines  = ks0127_out_lines(&v->ks, srcl);
+    const uint8_t *zf     = NULL;
 
+    /* With the decoder's outputs off (CDEM OUTHIZ, as RRMJPEG.VXD sets it
+       to play a file) the bus carries what the ZR36060 decompresses. */
+    if ((v->board == MGA_RRG_RRG) && (v->ks.regs[KS_CDEM] & 0x80)) {
+        zf = zr36060_field_out(v->zr, &srcw, &srcl);
+        if (!zf)
+            return;
+        width = srcw;
+        lines = srcl;
+    }
     if (!pitch)
         pitch = 2048;
     if (width > pitch)
@@ -794,7 +805,7 @@ vin_capture(mga_vin_t *v, int w)
 
     for (int l = 0; l < lines; l++) {
         /* without sync the decoder free-runs: what the tuner hears (snow) still comes out */
-        const uint8_t *in = vinput_line(v->vin, (l * srcl) / lines);
+        const uint8_t *in = zf ? (zf + (size_t) l * srcw * 2) : vinput_line(v->vin, (l * srcl) / lines);
         const uint32_t la = base + (uint32_t) (l * pitch * 2);
 
         for (int p = 0; p < width; p += 2) {

@@ -1082,28 +1082,36 @@ zr_decode(zr36060_t *z)
             mcus++;
         }
 
-    /* to a field of 4:2:2 */
+    /* to a field of 4:2:2 on the video bus, scaled up as the Scaling
+       register says (3.4.3, 3.4.4: pixels and lines repeated) */
     {
-        uint8_t *o = (uint8_t *) realloc(z->out, (size_t) w * h * 2 + 4);
+        const int hs = ((z->ram[ZR_SR] & 3) == 3) ? 1 : (1 << (z->ram[ZR_SR] & 3));
+        const int vs = (z->ram[ZR_SR] & 4) ? 2 : 1;
+        const int ow = (w * hs) & ~1;
+        const int oh = h * vs;
+        uint8_t  *o  = (uint8_t *) realloc(z->out, (size_t) ow * oh * 2 + 4);
 
         if (o) {
             z->out = o;
-            for (int y = 0; y < h; y++) {
-                const uint8_t *py = plane[0] + (size_t) ((y * comp[0].v) / vmax) * pw;
-                const uint8_t *pu = plane[1] + (size_t) ((y * comp[1].v) / vmax) * pw;
-                const uint8_t *pv = plane[2] + (size_t) ((y * comp[2].v) / vmax) * pw;
+            for (int y = 0; y < oh; y++) {
+                const int      sy = y / vs;
+                const uint8_t *py = plane[0] + (size_t) ((sy * comp[0].v) / vmax) * pw;
+                const uint8_t *pu = plane[1] + (size_t) ((sy * comp[1].v) / vmax) * pw;
+                const uint8_t *pv = plane[2] + (size_t) ((sy * comp[2].v) / vmax) * pw;
+                uint8_t       *ol = o + (size_t) y * ow * 2;
 
-                for (int x = 0; x < w; x += 2) {
-                    o[(y * w + x) * 2]     = py[(x * comp[0].h) / hmax];
-                    o[(y * w + x) * 2 + 1] = pu[(x * comp[1].h) / hmax];
-                    if (x + 1 < w) {
-                        o[(y * w + x) * 2 + 2] = py[((x + 1) * comp[0].h) / hmax];
-                        o[(y * w + x) * 2 + 3] = pv[(x * comp[2].h) / hmax];
-                    }
+                for (int x = 0; x < ow; x += 2) {
+                    const int sx = x / hs;
+                    const int s1 = (x + 1) / hs;
+
+                    ol[x * 2]     = py[(sx * comp[0].h) / hmax];
+                    ol[x * 2 + 1] = pu[(sx * comp[1].h) / hmax];
+                    ol[x * 2 + 2] = py[(s1 * comp[0].h) / hmax];
+                    ol[x * 2 + 3] = pv[(sx * comp[2].h) / hmax];
                 }
             }
-            z->out_w   = w;
-            z->out_h   = h;
+            z->out_w   = ow;
+            z->out_h   = oh;
             z->out_new = 1;
         }
     }
@@ -1166,7 +1174,7 @@ zr36060_decompressing(const zr36060_t *z)
 const uint8_t *
 zr36060_field_out(zr36060_t *z, int *width, int *lines)
 {
-    if (!z->out_new || !z->out)
+    if (!z->out || !z->out_w)
         return NULL;
     z->out_new = 0;
     *width     = z->out_w;

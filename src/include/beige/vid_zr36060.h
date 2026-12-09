@@ -41,9 +41,10 @@ extern int zr36060_code_avail(const zr36060_t *z);
 extern int zr36060_compressing(const zr36060_t *z);
 
 /* Decompression: 1 while the chip takes code bytes (written at address 0).
-   A decoded field is fetched with zr36060_field_out(): YUYV lines of
-   *width pixels, *lines of them, valid until the next call; NULL when no
-   new field was decoded since the last call. */
+   zr36060_field_out() gives the field last decoded, as the video bus
+   carries it (scaled up by the Scaling register): YUYV lines of *width
+   pixels, *lines of them, valid until the next code byte goes in; NULL
+   before the first. */
 extern int            zr36060_decompressing(const zr36060_t *z);
 extern const uint8_t *zr36060_field_out(zr36060_t *z, int *width, int *lines);
 
