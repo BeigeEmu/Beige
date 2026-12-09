@@ -3469,7 +3469,7 @@ v1aud-dos`, F8 ->
   640x480 to 1024x768 at 8 bpp, 640x480 at 15/16/24/32 bpp, 800x600x16; TV Viewer picture, channel entry, AutoScan,
   full screen, at 8 and 16 bpp; MediaCapture overlay and single-frame grab. The Warp 5 only POSTs and boots DOS
   (the 64111's registers under its ID; OAKVGA.DRV 2.403 refuses it; `Drivers\Video\Oak\Eon (GM6431)` has a Win9x/NT
-  driver naming 0317, untried). No Win9x rig yet. `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`. Report:
+  driver naming 0317, untried). Windows 98 SE (rig `Work-Rigs\oak\oak-rv111-w98`) runs Oak's Win95 driver (OAK.INF) at 1024x768x16; nothing more was tried there. `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`. Report:
   `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
 
 ## Layout and the staged rig
