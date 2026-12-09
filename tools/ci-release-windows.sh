@@ -21,10 +21,16 @@ UCRT=/c/msys64/ucrt64
 # The MSYS2 compilers and tools first; git stays the host's (Git for Windows).
 export PATH="$UCRT/bin:$PATH" MSYSTEM_PREFIX=C:/msys64/ucrt64
 
+# The TV channel sources' FFmpeg: the minimal static build of
+# tools/build-ffmpeg-min.sh (without it a fresh configure takes MSYS2's FFmpeg
+# and its many libraries). FFMPEG_ROOT overrides the place.
+FFMPEG_ROOT=${FFMPEG_ROOT:-F:/Claude/Beige/Deps/ffmpeg-min}
+[ -f "$FFMPEG_ROOT/lib/pkgconfig/libavcodec.pc" ] || { echo "no minimal FFmpeg at $FFMPEG_ROOT (tools/build-ffmpeg-min.sh)" >&2; exit 1; }
+
 echo "$LAST" > .build-number
 rm -rf build-release
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON \
-    -DDYNAREC=ON -DLATEST_VERSIONS=OFF
+    -DDYNAREC=ON -DLATEST_VERSIONS=OFF -DFFMPEG_ROOT="$FFMPEG_ROOT"
 cmake --build build-release -j "$JOBS"
 
 d=Beige-Windows-64-$SLUG

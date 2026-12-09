@@ -1696,7 +1696,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2026-11-11: nothing builds on a push, pull request or schedule; upstream's cmake/codeql workflows
   were deleted), builds Windows x64 on the owner's PC -- a self-hosted runner, labels `self-hosted,
   Windows, X64, beige-builder`, in `F:\Claude\Beige\Runner` (`start-runner.bat` starts it; the job
-  waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`), and,
+  waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`, the minimal FFmpeg of
+  `F:\Claude\Beige\Deps\ffmpeg-min` or `FFMPEG_ROOT`: it stops without one), and,
   only with `macos=true`, macOS arm64 on WarpBuild (`warp-macos-15-arm64-6x`, billed; Homebrew, one
   .app ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), all with build number B+1; the
   runner uploads them to a draft release; since 0.3.4 the Haiku packages go with it -- `NEXT_RELEASE=1
