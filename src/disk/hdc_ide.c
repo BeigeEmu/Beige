@@ -4699,7 +4699,7 @@ mcide_close(void *priv)
 }
 
 const device_t ide_isa_device = {
-    .name          = "ISA PC/AT IDE Controller",
+    .name          = "ISA PC/AT IDE controller",
     .internal_name = "ide_isa",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -4715,7 +4715,7 @@ const device_t ide_isa_device = {
 };
 
 const device_t ide_isa_sec_device = {
-    .name          = "ISA PC/AT IDE Controller (Secondary)",
+    .name          = "ISA PC/AT IDE controller (secondary)",
     .internal_name = "ide_isa_sec",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -4731,7 +4731,7 @@ const device_t ide_isa_sec_device = {
 };
 
 const device_t ide_isa_2ch_device = {
-    .name          = "ISA PC/AT IDE Controller (Dual-Channel)",
+    .name          = "ISA PC/AT IDE controller (dual-channel)",
     .internal_name = "ide_isa_2ch",
     .flags         = DEVICE_ISA16,
     .local         = 1,
@@ -4747,7 +4747,7 @@ const device_t ide_isa_2ch_device = {
 };
 
 const device_t ide_vlb_device = {
-    .name          = "VLB IDE Controller",
+    .name          = "VLB IDE controller",
     .internal_name = "ide_vlb",
     .flags         = DEVICE_VLB,
     .local         = 2,
@@ -4763,7 +4763,7 @@ const device_t ide_vlb_device = {
 };
 
 const device_t ide_vlb_sec_device = {
-    .name          = "VLB IDE Controller (Secondary)",
+    .name          = "VLB IDE controller (secondary)",
     .internal_name = "ide_vlb_sec",
     .flags         = DEVICE_VLB,
     .local         = 2,
@@ -4779,7 +4779,7 @@ const device_t ide_vlb_sec_device = {
 };
 
 const device_t ide_vlb_2ch_device = {
-    .name          = "VLB IDE Controller (Dual-Channel)",
+    .name          = "VLB IDE controller (dual-channel)",
     .internal_name = "ide_vlb_2ch",
     .flags         = DEVICE_VLB,
     .local         = 3,
@@ -4795,7 +4795,7 @@ const device_t ide_vlb_2ch_device = {
 };
 
 const device_t ide_pci_device = {
-    .name          = "PCI IDE Controller",
+    .name          = "PCI IDE controller",
     .internal_name = "ide_pci",
     .flags         = DEVICE_PCI,
     .local         = 4,
@@ -4811,7 +4811,7 @@ const device_t ide_pci_device = {
 };
 
 const device_t ide_pci_sec_device = {
-    .name          = "PCI IDE Controller (Secondary)",
+    .name          = "PCI IDE controller (secondary)",
     .internal_name = "ide_pci_sec",
     .flags         = DEVICE_PCI,
     .local         = 4,
@@ -4827,7 +4827,7 @@ const device_t ide_pci_sec_device = {
 };
 
 const device_t ide_pci_2ch_device = {
-    .name          = "PCI IDE Controller (Dual-Channel)",
+    .name          = "PCI IDE controller (dual-channel)",
     .internal_name = "ide_pci_2ch",
     .flags         = DEVICE_PCI,
     .local         = 5,
@@ -4843,7 +4843,7 @@ const device_t ide_pci_2ch_device = {
 };
 
 const device_t mcide_device = {
-    .name          = "MCA McIDE Controller",
+    .name          = "MCA McIDE controller",
     .internal_name = "ide_mcide",
     .flags         = DEVICE_MCA,
     .local         = 1,
@@ -4915,7 +4915,7 @@ static const device_config_t ide_qua_config[] = {
 // clang-format on
 
 const device_t ide_ter_device = {
-    .name          = "Tertiary IDE Controller",
+    .name          = "Tertiary IDE controller",
     .internal_name = "ide_ter",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -4931,7 +4931,7 @@ const device_t ide_ter_device = {
 };
 
 const device_t ide_ter_pnp_device = {
-    .name          = "Tertiary IDE Controller (Plug and Play only)",
+    .name          = "Tertiary IDE controller (Plug and Play only)",
     .internal_name = "ide_ter_pnp",
     .flags         = DEVICE_ISA16,
     .local         = 1,
@@ -4947,7 +4947,7 @@ const device_t ide_ter_pnp_device = {
 };
 
 const device_t ide_qua_device = {
-    .name          = "Quaternary IDE Controller",
+    .name          = "Quaternary IDE controller",
     .internal_name = "ide_qua",
     .flags         = DEVICE_ISA16,
     .local         = 0,
@@ -4963,7 +4963,7 @@ const device_t ide_qua_device = {
 };
 
 const device_t ide_qua_pnp_device = {
-    .name          = "Quaternary IDE Controller (Plug and Play only)",
+    .name          = "Quaternary IDE controller (Plug and Play only)",
     .internal_name = "ide_qua_pnp",
     .flags         = DEVICE_ISA16,
     .local         = 1,
@@ -4979,7 +4979,7 @@ const device_t ide_qua_pnp_device = {
 };
 
 const device_t ide_pci_ter_qua_2ch_device = {
-    .name          = "PCI IDE Controller (Dual-Channel Tertiary/Quaternary)",
+    .name          = "PCI IDE controller (dual-channel tertiary/quaternary)",
     .internal_name = "ide_pci_ter_qua_2ch",
     .flags         = DEVICE_PCI,
     .local         = 0x0d,
