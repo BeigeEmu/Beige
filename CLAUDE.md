@@ -2240,8 +2240,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
     `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
     SOFT_RST keeps an addressed slave (ATI sends MSP telegrams a byte per transfer), NACK also sets HALT on this
-    board. `BEIGE_AIW_LOG=1`, `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269: display/DD/D3D and the four WDM
-    devices work; MMC 7.1 TV player fails "to initialize the video" before touching the card (open).
+    board. `BEIGE_AIW_LOG=1`, `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269 + MMC 7.1 (branch `aiw128b`): the TV
+    player works (tuner, channel search, picture and MSP sound follow the channel), composite/S-Video and AVI
+    capture work in a DirectShow graph. The guest must have `KSCAPTUR.Registration` run once (`rundll
+    setupx.dll,InstallHinfSection KSCAPTUR.Registration 132 c:\windows\inf\kscaptur.inf`): ATI's INFs leave it
+    out, and without the kstvtune/ksxbar proxies MMC says "failed to initialize the video" -- check this first on
+    any ATI WDM TV card. Capture stores UYVY, field lines come from the Theater's V_SCALE_RATIO, CAP0_V_WINDOW is
+    in stream line numbers; the capture pin needs frame-to-system bus-master lists on BM_VIDCAP_BUF0
+    (`vid_ati_rage128_bm.c`). `tools/dsprobe` (Open Watcom) is a DirectShow probe for Win98 guests: filters, pins,
+    mediums, connections, crossbar route, preview or AVI capture, log in C:\DSPROBE.LOG. The Rage 128 register
+    harness now links on Windows (`CC=gcc tests/video/rage128/reg-harness/build.sh`; 7337 pass).
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
