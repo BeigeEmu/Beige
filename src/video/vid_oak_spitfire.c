@@ -112,6 +112,7 @@ spitfire_recalctimings(svga_t *svga)
 {
     spitfire_t *spf = (spitfire_t *) svga->priv;
     uint8_t     pix = spf->regs[0x38];
+    int         bus8 = 0;
 
     svga->clock = (cpuclock * (double) (1ULL << 32)) / spitfire_vclk(spf);
 
@@ -137,29 +138,67 @@ spitfire_recalctimings(svga_t *svga)
     /* Packed pixel: the offset counts 8 bytes (quad words). */
     svga->rowoffset <<= 1;
 
-    switch ((pix >> 5) & 3) {
-        case 1:
-            svga->bpp    = spf->hicolor;
-            svga->render = (svga->bpp == 15) ? svga_render_15bpp_highres : svga_render_16bpp_highres;
-            break;
+    /* Pixel Interface register (38h) bits 3:0, the 64107 book's table: 2 the
+       8-bit pixel bus (8 bpp; 16 and 24 bpp by doubling or tripling the clock,
+       told apart by bits 6:5), 4 8 bpp on the 16-bit bus, 5 16 bpp, 6 and 8
+       32 bpp, 3, 7 and 9 24 bpp. Oak's 64111 drivers use 2 for 8 bpp and 5 for
+       hi-colour, with bits 6:5 clear. */
+    switch (pix & 0x0f) {
         case 2:
-            svga->bpp    = 24;
-            svga->render = svga_render_24bpp_highres;
+            bus8 = 1;
+            switch ((pix >> 5) & 3) {
+                case 1:
+                    svga->bpp = spf->hicolor;
+                    break;
+                case 2:
+                    svga->bpp = 24;
+                    break;
+                case 3:
+                    svga->bpp = 32;
+                    break;
+                default:
+                    svga->bpp = 8;
+                    break;
+            }
+            break;
+        case 5:
+            svga->bpp = spf->hicolor;
             break;
         case 3:
-            svga->bpp    = 32;
+        case 7:
+        case 9:
+            svga->bpp = 24;
+            break;
+        case 6:
+        case 8:
+            svga->bpp = 32;
+            break;
+        default:
+            svga->bpp = 8;
+            break;
+    }
+    switch (svga->bpp) {
+        case 15:
+            svga->render = svga_render_15bpp_highres;
+            break;
+        case 16:
+            svga->render = svga_render_16bpp_highres;
+            break;
+        case 24:
+            svga->render = svga_render_24bpp_highres;
+            break;
+        case 32:
             svga->render = svga_render_32bpp_highres;
             break;
         default:
-            svga->bpp    = 8;
             svga->render = svga_render_8bpp_highres;
             break;
     }
 
-    /* Hi-colour and true colour double or triple the horizontal timings inside the
-       chip (21h bits 0/1): the CRTC is then programmed in pixels. Without them the
-       CRTC counts bytes. */
-    if (svga->bpp > 8) {
+    /* On the 8-bit bus hi-colour and true colour double or triple the
+       horizontal timings inside the chip (21h bits 0/1): the CRTC is then
+       programmed in pixels. Without them the CRTC counts bytes. */
+    if (bus8 && (svga->bpp > 8)) {
         int bytes = (svga->bpp == 15) ? 2 : (svga->bpp / 8);
         int mul   = (spf->regs[0x21] & 0x02) ? 3 : ((spf->regs[0x21] & 0x01) ? 2 : 1);
 
@@ -174,9 +213,10 @@ spitfire_recalctimings(svga_t *svga)
         svga->dots_per_clock >>= 1;
     }
 
-    spitfire_log(2, "Spitfire: mode %dx%d %d bpp, ER21 %02x ER38 %02x rowoff %d clk %.3f MHz\n",
-                 svga->hdisp, svga->dispend, svga->bpp, spf->regs[0x21], pix, svga->rowoffset,
-                 spitfire_vclk(spf) / 1000000.0);
+    spitfire_log(2, "Spitfire: mode %dx%d %d bpp, ER21 %02x ER38 %02x XR30 %02x rowoff %d htotal %d SR1 %02x ER06 %02x ER30 %02x
+",
+                 svga->hdisp, svga->dispend, svga->bpp, spf->regs[0x21], pix, spf->xio[0x30], svga->rowoffset,
+                 svga->htotal, svga->seqregs[1], spf->regs[0x06], spf->regs[0x30]);
 }
 
 /* ---- Extended registers (3DE/3DF) ---------------------------------------- */
@@ -383,6 +423,12 @@ spitfire_xio_write(uint16_t addr, uint8_t val, void *priv)
             spf->xio[spf->xio_idx] = val;
             if ((spf->xio_idx >= 0x08) && (spf->xio_idx <= 0x0d))
                 svga_recalctimings(&spf->svga);
+            if (spf->xio_idx == 0x30) {
+                /* the built-in DAC's pixel format, as Oak's Windows driver sets
+                   it: 00h palette, 11h 5:5:5, 22h 5:6:5, 33h 8:8:8 (24 and 32 bpp) */
+                spf->hicolor = ((val & 0x0f) == 1) ? 15 : 16;
+                svga_recalctimings(&spf->svga);
+            }
             spitfire_xr_write(spf, spf->xio_idx, val);
             break;
         default:
