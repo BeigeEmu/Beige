@@ -125,8 +125,21 @@ thing ATI's INFs do not do: `KSCAPTUR.Registration` of
 `C:\WINDOWS\INF\KSCAPTUR.INF` (it registers the tuner, crossbar and TV
 audio proxies, `kstvtune.ax` and `ksxbar.ax`); without it the TV player
 says "failed to initialize the video". `tools/dsprobe` shows that state
-(BindToObject 80040154). Not tried: Multimedia Center's own recording,
-teletext and closed captions, NTSC.
+(BindToObject 80040154). Multimedia Center's own Digital VCR records
+MPEG-1 (PAL, 480x288, 25 fps) or MPEG-2 (NTSC, 480x240, 29.97 fps) with
+the TV's sound (MP2, at the source's level: the sound reaches the sound
+card's ADC through the emulated line input), its stills come out at
+720x576 or 720x480 with the right colours, and its input button cycles
+tuner, S-Video and composite. NTSC: with an NTSC plan the board's BIOS
+multimedia table names tuner type 1 (Philips FI1236, NTSC M/N; the
+dumped board's is 0Dh, Temic FN5AL PAL) so the wizard offers NTSC
+countries; the driver then writes STANDARD_SELECT 0. VBI: with
+CAP0_CONFIG bit 13 each field stores the CAP0_VBI_V/H_WINDOW lines at
+CAP0_VBI_ODD/EVEN_OFFSET and raises CAP_INT_STATUS bits 4/5; the
+sources carry no VBI data, so the lines are blank (10h): teletext and
+captions have nothing to show. Open: TV-on-Demand (frame-mode capture
+with VBI, INT_CNTL 3) runs field after field but its time-shift file
+stays empty and the picture black; no bus-master transfer is started.
 
 ## Implementation
 
