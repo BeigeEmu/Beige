@@ -110,35 +110,7 @@ set_source_files_properties(
 )
 
 
-# Sound backends: every backend that is available on the platform is built,
-# and the one to use is selected in the Preferences dialog.
-set(SND_BACKEND_FOUND OFF)
-
-if(AUDIO4)
-    target_sources(snd PRIVATE snd_backend_audio4.c)
-    target_compile_definitions(snd PRIVATE SND_BACKEND_AUDIO4)
-    set(SND_BACKEND_FOUND ON)
-endif()
-
-if(SNDIO)
-    target_sources(snd PRIVATE snd_backend_sndio.c)
-    target_compile_definitions(snd PRIVATE SND_BACKEND_SNDIO)
-    set(SND_BACKEND_FOUND ON)
-    find_package(PkgConfig REQUIRED)
-
-    pkg_check_modules(SNDIO IMPORTED_TARGET sndio)
-    if(SNDIO_FOUND)
-        target_link_libraries(Beige PkgConfig::SNDIO)
-    else()
-        find_path(SNDIO_INCLUDE_DIR NAMES "sndio.h")
-        find_library(SNDIO_LIBRARY sndio)
-
-        target_link_libraries(Beige ${SNDIO_LIBRARY})
-    endif()
-
-    include_directories(${SNDIO_INCLUDE_DIRS})
-endif()
-
+# Sound output and input go through OpenAL.
 if(VCPKG_TOOLCHAIN)
     find_package(OpenAL CONFIG REQUIRED)
 elseif(MINGW)
@@ -164,44 +136,9 @@ endif()
 include_directories(${OPENAL_INCLUDE_DIR})
 
 target_sources(snd PRIVATE snd_backend_openal.c)
-target_compile_definitions(snd PRIVATE SND_BACKEND_OPENAL)
-set(SND_BACKEND_FOUND ON)
 
 # Beige: the microphone of a voice modem's handset
 set_property(SOURCE snd_mic.c APPEND PROPERTY COMPILE_DEFINITIONS USE_OPENAL_MIC)
-
-if(WIN32)
-    option(FAUDIO "Use FAudio instead of XAudio2" OFF)
-else()
-    # FAudio, a reimplementation of XAudio2, is offered wherever it is installed.
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FAUDIO_PROBE QUIET FAudio)
-    option(FAUDIO "Use FAudio as the XAudio2 backend" ${FAUDIO_PROBE_FOUND})
-endif()
-
-if(WIN32 OR FAUDIO)
-    target_sources(snd PRIVATE snd_backend_xaudio2.c)
-    target_compile_definitions(snd PRIVATE SND_BACKEND_XAUDIO2)
-
-    if(NOT WIN32 OR FAUDIO)
-        find_package(PkgConfig REQUIRED)
-
-        # Use FAudio, a reimplementation of XAudio2
-        pkg_check_modules(FAUDIO IMPORTED_TARGET FAudio)
-        if(FAUDIO_FOUND)
-            target_link_libraries(Beige PkgConfig::FAUDIO)
-        else()
-            find_path(FAUDIO_INCLUDE_DIR NAMES "FAudio.h")
-            find_library(FAUDIO_LIBRARY FAudio)
-
-            target_link_libraries(Beige ${FAUDIO_LIBRARY})
-        endif()
-
-        include_directories(${FAUDIO_INCLUDE_DIRS})
-
-        set_property(SOURCE snd_backend_xaudio2.c PROPERTY COMPILE_DEFINITIONS USE_FAUDIO)
-    endif()
-endif()
 
 if(RTMIDI)
     if(VCPKG_TOOLCHAIN)
