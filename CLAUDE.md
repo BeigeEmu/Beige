@@ -1287,7 +1287,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   device is added; file `..._93c46.nvr`): the SCSI BIOS clocks six address bits, and with the 54TDP's 93C56
   read every word two bits out of place, took "boot adapter 3" from bits 9:8 of word 17 and waited for ever
   after its banner on a command to an adapter that is not there. Tiny Core boots from the SCSI CD with six
-  CPUs; the X3's Windows 2000 AS disk (rig `Work-Rigslr6x6lr-post`, SCSI 0:00) boots from SCSI.
+  CPUs; the X3's Windows 2000 AS disk (rig `Work-Rigs\alr6x6\alr-post`, SCSI 0:00) boots from SCSI.
   IDE boots no CD (A: then C:). The on-board IDE (U58, "SONATA" on the schematic) is a Winbond W83769F, read off
   a photo of the owner's board (2026-11-08), at the device the routing table gives it, with no link (legacy
   IRQ14/15); the BIOS has no code of its own for it (its "Fast DMA"/"PCI Bus Master DMA" items are Phoenix's
@@ -1295,7 +1295,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and finds no disk -- Linux has no W83769F driver and `ata_generic` does not take unknown IDs. All three BIOSes
   POST with six processors and the SCSI BIOS. Tiny Core with six `yes` loops: all six at 100%, 0% idle, in
   turns (20 emulated s in 57 s) and threaded at 80 or 160 us (13.7 s). Windows NT 4.0 Workstation (the
-  P65UP5's converted MPS disk on SCSI, rig `Work-Rigslr6x6lr-nt4`) boots the MPS HAL and runs its
+  P65UP5's converted MPS disk on SCSI, rig `Work-Rigs\alr6x6\alr-nt4`) boots the MPS HAL and runs its
   licensed two; ALR's own NT HALs (`mphal.zip`, `beta2hal.zip`) are 1994 builds for NT 3.1/3.5 and its NT4
   kit (`uptomp40`) installs the MPS HAL, so there is no ALR NT4 HAL to try.
   Its touch LCD front panel ("InforManager", 2026-11-08; `src/device/alr_panel.c`, `alr6x6_panel_device`, added by
