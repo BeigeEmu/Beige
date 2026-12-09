@@ -190,6 +190,7 @@ typedef struct banshee_t {
     int        vin_buf;        /* buffer being filled */
     int        vin_weave_odd;  /* weave: the odd field of this frame is in */
     int        vmi_irq;        /* intrCtrl bit 23 */
+    uint32_t   vsync_irq;      /* intrCtrl bits 9:8, vertical sync interrupts generated */
     uint8_t    vin_line[1024 * 2];
 } banshee_t;
 
@@ -339,6 +340,9 @@ enum {
 
 #define INTRCTRL_VMI_ENABLE    (1 << 21)
 #define INTRCTRL_VMI_GENERATED (1 << 23)
+#define INTRCTRL_VSYNC_ENABLE  (3 << 2) /* rising, falling edge */
+#define INTRCTRL_VSYNC_GEN     (3 << 8)
+#define INTRCTRL_PCI_INTA_OFF  (1u << 31) /* the pin, active low */
 
 #define OVERLAY_FMT_565                     (1)
 #define OVERLAY_FMT_YUYV422                 (5)
@@ -409,11 +413,17 @@ banshee_vga_vsync_enabled(banshee_t *banshee)
     return 0;
 }
 
+static int
+banshee_irq_pending(banshee_t *banshee)
+{
+    return (banshee->vblank_irq > 0 && banshee_vga_vsync_enabled(banshee)) ||
+           (banshee->vmi_irq && (banshee->intrCtrl & INTRCTRL_VMI_ENABLE)) || banshee->vsync_irq;
+}
+
 static void
 banshee_update_irqs(banshee_t *banshee)
 {
-    if ((banshee->vblank_irq > 0 && banshee_vga_vsync_enabled(banshee)) ||
-        (banshee->vmi_irq && (banshee->intrCtrl & INTRCTRL_VMI_ENABLE))) {
+    if (banshee_irq_pending(banshee)) {
         pci_set_irq(banshee->pci_slot, PCI_INTA, &banshee->irq_state);
     } else {
         pci_clear_irq(banshee->pci_slot, PCI_INTA, &banshee->irq_state);
@@ -428,17 +438,32 @@ banshee_write_intrctrl(banshee_t *banshee, uint32_t val)
     banshee->intrCtrl = val & 0x0030003f;
     if (!(val & INTRCTRL_VMI_GENERATED))
         banshee->vmi_irq = 0;
+    banshee->vsync_irq &= val & INTRCTRL_VSYNC_GEN;
     banshee_update_irqs(banshee);
+}
+
+/* Beige: intrCtrl as read: the enables, the interrupts generated and bit 31,
+   the PCI INTA pin (0 while it is asserted) */
+static uint32_t
+banshee_read_intrctrl(banshee_t *banshee)
+{
+    uint32_t ret = (banshee->intrCtrl & 0x0030003f) | banshee->vsync_irq | (banshee->vmi_irq ? INTRCTRL_VMI_GENERATED : 0);
+
+    if (!banshee_irq_pending(banshee))
+        ret |= INTRCTRL_PCI_INTA_OFF;
+    return ret;
 }
 
 static void
 banshee_vblank_start(svga_t *svga)
 {
     banshee_t *banshee = (banshee_t *) svga->priv;
-    if (banshee->vblank_irq >= 0) {
+    if (banshee->vblank_irq >= 0)
         banshee->vblank_irq = 1;
-        banshee_update_irqs(banshee);
-    }
+    /* Beige: intrCtrl's vertical sync interrupts, both
+       edges taken at the start of vertical blanking */
+    banshee->vsync_irq |= ((banshee->intrCtrl & INTRCTRL_VSYNC_ENABLE) >> 2) << 8;
+    banshee_update_irqs(banshee);
 }
 
 static void
@@ -1602,7 +1627,7 @@ banshee_reg_readl(uint32_t addr, void *priv)
                     break;
 
                 case SST_intrCtrl:
-                    ret = (banshee->intrCtrl & 0x0030003f) | (banshee->vmi_irq ? INTRCTRL_VMI_GENERATED : 0);
+                    ret = banshee_read_intrctrl(banshee);
                     break;
 
                 case 0x08:
@@ -1656,7 +1681,7 @@ banshee_reg_readl(uint32_t addr, void *priv)
                     break;
 
                 case SST_intrCtrl:
-                    ret = (banshee->intrCtrl & 0x0030003f) | (banshee->vmi_irq ? INTRCTRL_VMI_GENERATED : 0);
+                    ret = banshee_read_intrctrl(banshee);
                     break;
 
                 case SST_fbzColorPath:

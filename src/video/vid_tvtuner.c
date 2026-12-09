@@ -75,6 +75,10 @@ struct tvtuner_t {
     int     afc;  /* the ADC code */
     int     strength; /* the ADC in the FM band with P0 clear: field strength, 0-4 */
     int     locked;
+
+    uint16_t retuned_from; /* the divider when the current write began */
+    void   (*retune)(void *priv); /* the owner's, after a write that moved the divider */
+    void    *retune_priv;
 };
 
 /* BEIGE_TV_LOG=1 in the environment logs the TV board's parts. */
@@ -163,6 +167,13 @@ tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
         t->afc = 0;
 }
 
+void
+tvtuner_set_retune_hook(tvtuner_t *t, void (*fn)(void *priv), void *priv)
+{
+    t->retune      = fn;
+    t->retune_priv = priv;
+}
+
 int
 tvtuner_has_fm(int type)
 {
@@ -180,8 +191,9 @@ tvtuner_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
 {
     tvtuner_t *t = (tvtuner_t *) priv;
 
-    t->rw  = read;
-    t->pos = 0;
+    t->rw           = read;
+    t->pos          = 0;
+    t->retuned_from = t->divider;
     return 1;
 }
 
@@ -258,6 +270,8 @@ tvtuner_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
 
     if (t->rw)
         t->por = 0; /* the end of a read sequence clears POR */
+    else if (t->retune && (t->divider != t->retuned_from))
+        t->retune(t->retune_priv); /* the PLL and AFC follow at once, not a field later */
     t->pos = 0;
 }
 
