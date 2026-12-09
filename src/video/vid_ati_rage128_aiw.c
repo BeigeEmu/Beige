@@ -804,7 +804,8 @@ aiw_reg_read(void *priv, uint32_t off, uint32_t *val)
         *val = aiw->mpp_gp_strobe;
         ret  = 1;
     }
-    if (ret && aiw->log && (off < CAP_BASE || off >= CAP_END || (off != CAP0_BUF_STATUS && off != CAP_INT_STATUS)))
+    /* BEIGE_AIW_LOG=2 also logs the status reads an interrupt handler makes */
+    if (ret && aiw->log && ((aiw->log > 1) || off < CAP_BASE || off >= CAP_END || (off != CAP0_BUF_STATUS && off != CAP_INT_STATUS)))
         aiw_log(aiw, "AIW: read  %04X = %08X\n", off, *val);
     return ret;
 }
@@ -1055,7 +1056,7 @@ aiw_init(const device_t *info)
         .cap_tag      = NULL,
     };
 
-    aiw->log  = lg && lg[0] && strcmp(lg, "0");
+    aiw->log  = (lg && lg[0] && strcmp(lg, "0")) ? ((atoi(lg) > 1) ? 2 : 1) : 0;
     aiw->plan = p;
     aiw->pal  = (p != TV_PLAN_NTSC_AIR) && (p != TV_PLAN_NTSC_CABLE);
 

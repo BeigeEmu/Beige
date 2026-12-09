@@ -2317,7 +2317,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
     `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
     SOFT_RST keeps an addressed slave (ATI sends MSP telegrams a byte per transfer), NACK also sets HALT on this
-    board. `BEIGE_AIW_LOG=1`, `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269 + MMC 7.1 (branch `aiw128b`): the TV
+    board. `BEIGE_AIW_LOG=1` (`=2` also the interrupt handler's status reads), `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269 + MMC 7.1 (branch `aiw128b`): the TV
     player works (tuner, channel search, picture and MSP sound follow the channel), composite/S-Video and AVI
     capture work in a DirectShow graph. The guest must have `KSCAPTUR.Registration` run once (`rundll
     setupx.dll,InstallHinfSection KSCAPTUR.Registration 132 c:\windows\inf\kscaptur.inf`): ATI's INFs leave it
