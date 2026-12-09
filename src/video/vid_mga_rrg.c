@@ -39,9 +39,11 @@
  *          (Linux's ks0127.c: D8h on the add-on, DAh on the Marvel's
  *          board); this model puts that bus on the DAC's MISC<1:0> pins
  *          (XGENIODATA bit 4 data, bit 5 clock), the pins Linux's matroxfb
- *          uses for the G200's TV encoder bus -- an inference, no Matrox
- *          driver being on disk to check it. The tuner is at C2h (a Philips
- *          MK2 can's address with AS open) and the MSP at 80h, inferred too.
+ *          uses for the G200's TV encoder bus. Matrox's own drivers (display
+ *          5.55, Video Tools 1.54) confirm it: they drive that bus, find the
+ *          KS0127 at D8h, the MSP at 80h, the tuner at C2h, and the board's
+ *          MGA-TVO (Maven) TV-out encoder at 36h, which MGAU.VXD needs to see
+ *          before it calls the board a Rainbow Runner.
  *          The CODEC flip-flop (CODECCTL miscctl): bit 2 the ZR36060's
  *          RESET#, bit 3 its SLEEP# (Marvel/Linux's board notes, the only
  *          two it confirms). The ZR36060 answers its host interface (ADDR
@@ -54,9 +56,9 @@
  *          Capture\Samsung): registers 00h-3Fh, gamma tables beyond;
  *          STAT from the source (CHIPID 1 = KS0127, NOVID, FFRDET 60 Hz,
  *          PALDET, CDET/HLOCK/CLOCK on a signal), CMDE's low nibble 0 (a
- *          KS0127, not a 0127B), INSEL picking the socket (0 = AY0 the
- *          tuner; other composite choices the composite socket, 8-Fh the
- *          S-Video socket -- the board's wiring is inferred), HSCL/VSCL
+ *          KS0127, not a 0127B), INSEL picking the socket (1 = AY1 the
+ *          tuner, 2 = AY2 the composite socket, 8 the S-Video socket, as
+ *          Matrox's RRCTRL.VXD sets them), HSCL/VSCL
  *          scaling the lines it sends, POWDN stopping them.
  *
  *          BEIGE_TV_LOG=1 logs the board's parts, BEIGE_MGA_VIN_LOG=1 the
@@ -326,13 +328,15 @@ maven_i2c_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
     m->pos = m->want_ix = 0;
 }
 
-/* The socket INSEL picks: TV_INPUT_TUNER (AY0), _COMPOSITE or _SVIDEO. */
+/* The socket INSEL picks, as Matrox's RRCTRL.VXD sets it: 1 the tuner (AY1),
+   2 the composite socket (AY2), 8 the S-Video socket; other composite codes
+   are taken as the composite socket, 9-Fh as S-Video. */
 static int
 ks0127_input(const ks0127_t *ks)
 {
     const int insel = ks->regs[KS_CMDB] & 0x0f;
 
-    if (insel == 0)
+    if (insel == 1)
         return TV_INPUT_TUNER;
     if (insel >= 8)
         return TV_INPUT_SVIDEO;
@@ -785,6 +789,34 @@ vin_capture(mga_vin_t *v, int w)
     }
 }
 
+/* Raw VBI (vbicap 01b, Task B): the decoder's VBI lines as samples, written
+   at VBIADDR. Matrox's RRVBI.VXD takes 16 lines of 1440 bytes a field and
+   looks there for Macrovision's pseudo-sync pulses (runs of samples at sync
+   tip level, 21 or less) on a KS0127 without MAC_DET; finding three it
+   reports the source copy protected and PC-VCR refuses to record. No source
+   here carries VBI data (closed captions, teletext): the lines are blanking
+   level. */
+#define VIN_RAW_VBI_LINES 16
+#define VIN_RAW_VBI_BYTES 1440
+#define VIN_RAW_VBI_BLANK 0x40 /* an inference: sync tip near 0, as the threshold implies */
+
+static void
+vin_raw_vbi(mga_vin_t *v, int w)
+{
+    const uint32_t base = v->r[(VR_VBIADDR0 >> 2) + w] & 0xfffff8;
+    const uint32_t len  = VIN_RAW_VBI_LINES * VIN_RAW_VBI_BYTES;
+
+    vin_vram_touch(v, base, len, 1);
+    for (uint32_t i = 0; i < len; i++)
+        vin_vram_wb(v, base + i, VIN_RAW_VBI_BLANK);
+    {
+        static int nlog;
+
+        if (!(nlog++ & 63))
+            vin_log("MGA VIN: window %i, raw VBI at %06X\n", w, base);
+    }
+}
+
 /* What the tuner and sockets now deliver: the source on the decoder's
    socket, and what the MSP hears. */
 static void
@@ -863,8 +895,16 @@ vin_timer(void *priv)
         if (even)
             v->vstatus |= VS_VINFIELDDETD;
         if (v->cap_win >= 0) {
-            vin_capture(v, v->cap_win);
-            v->vstatus |= VS_VINCAPD;
+            const uint32_t ctl = v->r[(VR_VINCTL0 >> 2) + v->cap_win];
+
+            if (((ctl >> 1) & 3) == 1) {
+                vin_raw_vbi(v, v->cap_win);
+                v->vstatus |= VS_RAWVBICAPD;
+            }
+            if (ctl & 1) {
+                vin_capture(v, v->cap_win);
+                v->vstatus |= VS_VINCAPD;
+            }
         }
         v->vstatus |= VS_VINVSYNCPEN;
         vin_irq(v);
@@ -882,7 +922,7 @@ vin_timer(void *priv)
     if (v->r[VR_VINCTL >> 2] & 1) {
         const int w = v->r[VR_VINNEXTWIN >> 2] & 1;
 
-        if (v->armed[w] && (v->r[(VR_VINCTL0 >> 2) + w] & 1)) {
+        if (v->armed[w] && (v->r[(VR_VINCTL0 >> 2) + w] & 7)) {
             v->cap_win  = w;
             v->armed[w] = 0;
         }
@@ -956,7 +996,7 @@ mga_vin_write(mga_vin_t *v, uint32_t addr, uint8_t val)
         case VR_VINCTL0:
         case VR_VINCTL1:
             if (sh == 0)
-                v->armed[ri] = val & 1;
+                v->armed[ri] = !!(val & 7); /* vincap or vbicap */
             break;
         case VR_VINNEXTWIN:
             if (sh == 0)

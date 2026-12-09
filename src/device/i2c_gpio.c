@@ -113,6 +113,10 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
                 i2c_stop(dev->i2c, dev->slave_addr);
             dev->slave_addr = 0xff;
             dev->slave_sda  = 1;
+            dev->slave_read = 3; /* Beige: nobody drives SDA until the next start: clocks
+                                    after a stop (Matrox's RRIOMOD.VXD gives the KS0127
+                                    one) must not make a slave transmitter send again */
+            dev->rev        = 0;
         }
     } else if (!dev->prev_scl && scl && dev->started) {
         if (dev->pos++ < 8) {
