@@ -851,6 +851,20 @@ ess_put_buffer(int16_t *buffer, int len, void *priv)
     const int16_t *eline  = sound_in_get_ain(SOUND_AIN_LINE);
     const int16_t *ecd    = sound_in_get_ain(SOUND_AIN_CD);
     const int      sel_cd = ((mixer->input_selector & INPUT_CD_L) != 0) || ((mixer->input_selector & INPUT_MIXER_L) != 0);
+    /* Through the record mixer (1Ch = 05h) the ES1869/ES1887 take line and CD
+       at their record volumes (6Eh, 6Ah; the playback inputs' curve, low at
+       hardware reset), through the playback mix (07h, 03h) at their playback
+       volumes. The host's input keeps its level, as before. */
+    const int      newmix = ((mixer->input_selector & INPUT_MIXER_L) != 0) &&
+                            ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) || (ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1887));
+    const int      recmix = newmix && ((mixer->regs[0x1c] & 0x07) == 0x05);
+    const int      playmix = newmix && !recmix; /* the playback mix: line and CD at their playback volumes */
+    const double   lrv_l  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6e] >> 4) : (playmix ? mixer->line_l : 1.0);
+    const double   lrv_r  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6e]) : (playmix ? mixer->line_r : 1.0);
+    const double   crv_l  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6a] >> 4) : (playmix ? mixer->cd_l : 1.0);
+    const double   crv_r  = recmix ? ess_4bit_gain(ESS_4BIT_AUX, mixer->regs[0x6a]) : (playmix ? mixer->cd_r : 1.0);
+    const double   mrv_l  = recmix ? ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x68] >> 4) : (playmix ? mixer->mic_l : 0.0);
+    const double   mrv_r  = recmix ? ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x68]) : (playmix ? mixer->mic_r : 0.0);
 
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
@@ -859,13 +873,19 @@ ess_put_buffer(int16_t *buffer, int len, void *priv)
         /* mic is the mono sum of line-in. truncating division for dc symmetry */
         const int32_t mic = (cap_l + cap_r) / 2;
 
-        const int32_t line_l = eline ? eline[c] : cap_l;
-        const int32_t line_r = eline ? eline[c + 1] : cap_r;
-        const int32_t cd_l   = ecd ? ecd[c] : 0;
-        const int32_t cd_r   = ecd ? ecd[c + 1] : 0;
+        const int32_t line_l = eline ? (int32_t) (eline[c] * lrv_l) : (newmix ? (int32_t) (cap_l * lrv_l) : cap_l);
+        const int32_t line_r = eline ? (int32_t) (eline[c + 1] * lrv_r) : (newmix ? (int32_t) (cap_r * lrv_r) : cap_r);
+        const int32_t cd_l   = ecd ? (int32_t) (ecd[c] * crv_l) : 0;
+        const int32_t cd_r   = ecd ? (int32_t) (ecd[c + 1] * crv_r) : 0;
 
         int32_t mix_l = (mic * sel_mic) + (line_l * sel_line) + (cd_l * sel_cd);
         int32_t mix_r = (mic * sel_mic) + (line_r * sel_line) + (cd_r * sel_cd);
+
+        /* the ES1869/ES1887 mixers take the microphone too, at its volume */
+        if (newmix) {
+            mix_l += (int32_t) (mic * mrv_l);
+            mix_r += (int32_t) (mic * mrv_r);
+        }
         int32_t in_l;
         int32_t in_r;
 
@@ -2773,7 +2793,28 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x1C:
                     mixer->regs[mixer->index] = val & 0x2f;
-                    if ((mixer->regs[0x1C] & 0x07) == 0x07) {
+                    if ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) || (ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1887)) {
+                        /* Beige: the ES1869/ES1879 register table: 000/100 mic, 010 CD,
+                           110 line, 101 the record mixer, 111 the master volume inputs
+                           (the playback mix), 011 AOUT, 001 mic left / master right
+                           (taken as mic). Win98's driver records through 101. */
+                        switch (mixer->regs[0x1C] & 0x07) {
+                            case 0x02:
+                                mixer->input_selector = INPUT_CD_L | INPUT_CD_R;
+                                break;
+                            case 0x06:
+                                mixer->input_selector = INPUT_LINE_L | INPUT_LINE_R;
+                                break;
+                            case 0x03:
+                            case 0x05:
+                            case 0x07:
+                                mixer->input_selector = INPUT_MIXER_L | INPUT_MIXER_R;
+                                break;
+                            default:
+                                mixer->input_selector = INPUT_MIC;
+                                break;
+                        }
+                    } else if ((mixer->regs[0x1C] & 0x07) == 0x07) {
                         mixer->input_selector = INPUT_MIXER_L | INPUT_MIXER_R;
                     } else if ((mixer->regs[0x1C] & 0x07) == 0x06) {
                         mixer->input_selector = INPUT_LINE_L | INPUT_LINE_R;
@@ -3263,6 +3304,18 @@ ess_mixer_read(uint16_t addr, void *priv)
             case 0x3c: /* PC speaker volume: R/W per the data sheets */
             case 0x3e:
                 ret = mixer->regs[mixer->index];
+                break;
+
+            /* Beige: the ES1869/ES1887 record mixer volumes, R/W */
+            case 0x68:
+            case 0x69:
+            case 0x6a:
+            case 0x6b:
+            case 0x6c:
+            case 0x6e:
+            case 0x6f:
+                if ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) || (ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1887))
+                    ret = mixer->regs[mixer->index];
                 break;
 
             case 0x04:

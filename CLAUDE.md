@@ -1029,6 +1029,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   summed. Muting the host (`sound_muted`) does not touch it. Verified (Win98 SE, SB16 PnP, Voodoo3 3500 TV,
   Sound Recorder WAVs read back): Line-In records the TV's 440 Hz at -20 dBFS (source -24, Line -2 dB, gain
   x2), the host tone stays off Line-In and records as Mic exactly as on master, playback level identical.
+  AC'97 cards share `ac97_codec_record_frame()`: 1Ah select, Mic = mono host with the 0Eh 20 dB boost,
+  stereo/mono mix = Line, CD and Mic at their volumes plus PCM, gain 1Ch, PR0 silent. The rings carry
+  `AC97_IN_*` (host, line, CD). ES1370: AK4531 12h/13h switches and 18h (Linux's names; untested).
+  ES1869/ES1887 1Ch follows its register table (05h = record mixer 68h/6Eh/6Ah, which Win98's driver
+  uses; 07h/03h = the playback mix). The CS423x line jack is on AUX1 (Crystal's "Line In"). OPTi,
+  Aztech and YMF7xx use the WSS LSS path. Guest results: ES1371 and ES1869 PASS; SB16 CD recording 660 Hz at the
+  expected -20 dBFS.
   Upstream's own line-in PRs (86Box 9386/9401/9403/9387/9395/9409) are on the skip list; ideas only.
   Report: `Reports/Recording emulated line-in 2026-12-09.md`.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
