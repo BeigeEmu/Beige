@@ -727,6 +727,17 @@ ati_aiw_patch_bios(mach64_t *mach64)
     rom[rt + 0x46] = (at + 8) & 0xff;
     rom[rt + 0x47] = (at + 8) >> 8;
 
+    /* The "$ATI" hardware table (ROM table +48h): its byte 6 is the I2C
+       type, 0 on the plain card (GP_IO lines). ATI2VXAE.VXD (Rage Pro
+       4.12.2632) gives its WDM I2C interface (the capture, tuner and
+       crossbar drivers') transfers only for type 2, the Rage Pro's own I2C
+       engine (I2C_CNTL_0/1 with SEL clear, the bus the decoder and tuner
+       are on here); for type 0 every transfer fails and ATIVBTXX.SYS's
+       start stops with Code 10. */
+    at = rom[rt + 0x48] | (rom[rt + 0x49] << 8);
+    if ((at + 8 <= len) && !memcmp(rom + at, "$ATI", 4) && (rom[at + 5] >= 7))
+        rom[at + 6] = 0x02;
+
     pcir = rom[0x18] | (rom[0x19] << 8);
     if ((pcir + 8 <= len) && !memcmp(rom + pcir, "PCIR", 4)) {
         rom[pcir + 6] = mach64->pci_id & 0xff;
