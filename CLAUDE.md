@@ -2399,7 +2399,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     440 Hz source records at -14 dBFS RMS). The overlay left cropped after a VCR recording is 3dfx's software:
     at Stop nobody rewrites overlay A4h/A8h from the recording's 320-pixel set-up; closing and reopening 3dfx TV
     restores it. The card resets intrCtrl, its generated interrupts and vidInFormat at PCI reset
-    (`banshee_reset()`); `BEIGE_TV_LOG=2` logs the audio-out level and which source channel it carries. The
+    (`banshee_reset()`); `BEIGE_TV_LOG=2` logs the audio-out level and which source channel it carries. Heard
+    through it (Part 6): PAL NICAM two languages/stereo (0015h/0011h) with DFP 0008h 0100h/0110h/0120h/0130h giving
+    A, B, stereo and the mono mix; NTSC "Secondary Audio" (0310h) records the second language through line-in. The
     WDM
     `*3DFX_I2C`/`3DFXV3TV` files and the VisualReality TV application are not on the driver disk.
     PAL boards (2026-12-09, branch `v3pal`; the report's "PAL board" section; rig `Work-Rigs\v3pal\v3pal-w98`,
