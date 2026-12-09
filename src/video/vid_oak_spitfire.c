@@ -213,8 +213,7 @@ spitfire_recalctimings(svga_t *svga)
         svga->dots_per_clock >>= 1;
     }
 
-    spitfire_log(2, "Spitfire: mode %dx%d %d bpp, ER21 %02x ER38 %02x XR30 %02x rowoff %d htotal %d SR1 %02x ER06 %02x ER30 %02x
-",
+    spitfire_log(2, "Spitfire: mode %dx%d %d bpp, ER21 %02x ER38 %02x XR30 %02x rowoff %d htotal %d SR1 %02x ER06 %02x ER30 %02x\n",
                  svga->hdisp, svga->dispend, svga->bpp, spf->regs[0x21], pix, spf->xio[0x30], svga->rowoffset,
                  svga->htotal, svga->seqregs[1], spf->regs[0x06], spf->regs[0x30]);
 }
