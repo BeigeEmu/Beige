@@ -34,6 +34,8 @@ typedef struct i2c_gpio_t {
     uint8_t slave_read;
     uint8_t pos;
     uint8_t byte;
+    uint8_t mbyte; /* Beige: what the master drove during a read byte */
+    uint8_t rev;   /* Beige: the slave took that byte and ACKed it */
 } i2c_gpio_t;
 
 /* Beige: BEIGE_I2C_GPIO_LOG=<level> at run time (2 starts, stops, bytes and
@@ -102,6 +104,8 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
             dev->slave_addr = 0xff;
             dev->slave_read = 2; /* start with address transfer */
             dev->slave_sda  = 1;
+            dev->mbyte      = 0xff;
+            dev->rev        = 0;
         } else if (!dev->prev_sda && sda) {
             i2c_gpio_log(2, "I2C GPIO %s: Stop condition\n", dev->bus_name);
             dev->started = 0;
@@ -116,6 +120,7 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
                 /* Beige: the bit went out at the falling edge before (below);
                    it stays on SDA while SCL is high */
                 dev->slave_sda = !!(dev->byte & (0x80 >> (dev->pos - 1)));
+                dev->mbyte     = (dev->mbyte << 1) | sda;
             } else {
                 dev->byte <<= 1;
                 dev->byte |= sda;
@@ -149,14 +154,31 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
                     dev->slave_sda = !i2c_write(dev->i2c, dev->slave_addr, dev->byte);
                     i2c_gpio_log(2, "I2C GPIO %s: Write %02X %sACK\n", dev->bus_name, dev->byte, dev->slave_sda ? "N" : "");
                     break;
-                
+
+                case 1: /* read transfer */
+                    /* Beige: a master that drives SDA low during a read byte is
+                       sending the slave a byte the other way, as Matrox drivers
+                       do with the MGA-TVO (Maven): its address with the read bit,
+                       a register index, then the data read back. The slave ACKs
+                       it if it takes it; the next byte is then a read. */
+                    dev->rev = 0;
+                    if ((dev->byte == 0xff) && (dev->mbyte != 0xff)) { /* only while the slave left SDA alone */
+                        dev->rev = i2c_write(dev->i2c, dev->slave_addr, dev->mbyte);
+                        i2c_gpio_log(2, "I2C GPIO %s: Master byte %02X in a read %sACK\n", dev->bus_name, dev->mbyte, dev->rev ? "" : "N");
+                    }
+                    break;
+
                 default:
                     break;
             }
         } else if (dev->pos == 9) {
             switch (dev->slave_read) {
                 case 1:       /* read transfer (unless we're in an address transfer) */
-                    if (!sda) /* master ACKs? */
+                    if (dev->rev) { /* Beige: the slave ACKed a master byte: on with the read */
+                        dev->rev  = 0;
+                        dev->byte = i2c_read(dev->i2c, dev->slave_addr);
+                        i2c_gpio_log(2, "I2C GPIO %s: Read %02X next\n", dev->bus_name, dev->byte);
+                    } else if (!sda) /* master ACKs? */
                         dev->byte = i2c_read(dev->i2c, dev->slave_addr);
                     else
                         dev->slave_read = 3; /* Beige: NACKed: the slave lets go of SDA until the next start or stop */
@@ -172,13 +194,16 @@ i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda)
                     else
                         dev->slave_read &= 1; /* if we're in an address transfer, clear it */
             }
-            dev->pos = 0; /* start over */
+            dev->pos   = 0; /* start over */
+            dev->mbyte = 0xff;
         }
     } else if (dev->prev_scl && !scl && (dev->slave_read == 1) && (dev->pos < 8)) {
         /* Beige: a slave transmitter changes SDA while SCL is low: the next data
            bit goes out at the falling edge, so a master that samples SDA before
            raising SCL (Cirrus's PXI2C.DLL on the 5446's SR08 pins) reads it too */
         dev->slave_sda = !!(dev->byte & (0x80 >> dev->pos));
+    } else if (dev->prev_scl && !scl && (dev->pos == 8) && (dev->slave_read == 1) && dev->rev) {
+        dev->slave_sda = 0; /* Beige: the slave ACKs the master's byte */
     } else if (dev->prev_scl && !scl && ((dev->pos != 8) || (dev->slave_read == 1))) {
         /* keep the (N)ACK computed at the 8th bit when transitioning to the 9th bit;
            after a data byte it sent, the slave lets go of SDA for the master's (N)ACK */

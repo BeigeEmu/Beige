@@ -248,6 +248,84 @@ ks0127_i2c_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
     ks->pos = 0;
 }
 
+/* --- MGA-TVO (Maven) ------------------------------------------------------ */
+
+/* The RR-G's TV-out encoder, at 1Bh on the same bus. Matrox's display driver
+   (MGAU.VXD 5.55: its board probe at 36h then 34h) reads its version register
+   B2h and, finding it, reports the board as a Rainbow Runner to RRAPI.DLL
+   (ExtEscape 8009h bit 3); without it the Video Tools find no board at all.
+   Its register reads are reversed, as Linux's matroxfb_maven has them: START,
+   address with the read bit, the master then sends the register (the Maven
+   ACKs it), reads the value and NACKs. Writes are plain: register, data...
+   Only the register file is kept: nothing is encoded. */
+#define MAVEN_VERSION 0x13 /* MGA-TVO-B; MGAU's tables know 11h, 13h and 14h */
+
+typedef struct maven_t {
+    uint8_t regs[256];
+    uint8_t index;
+    uint8_t pos;     /* bytes of a write transfer */
+    uint8_t want_ix; /* a read transfer still waiting for its register */
+} maven_t;
+
+static void
+maven_reset(maven_t *m)
+{
+    memset(m->regs, 0, sizeof(m->regs));
+    m->regs[0xb2] = MAVEN_VERSION;
+    m->index = m->pos = m->want_ix = 0;
+}
+
+static uint8_t
+maven_i2c_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+
+    m->pos     = 0;
+    m->want_ix = read;
+    return 1;
+}
+
+static uint8_t
+maven_i2c_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+    uint8_t  ret;
+
+    if (m->want_ix)
+        return 0xff; /* SDA left to the master's register byte */
+    ret = (m->index == 0xb2) ? MAVEN_VERSION : m->regs[m->index];
+    rrg_log("Maven: read %02X = %02X\n", m->index, ret);
+    m->index++;
+    return ret;
+}
+
+static uint8_t
+maven_i2c_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+
+    if (m->want_ix) { /* the register of a reversed read */
+        m->want_ix = 0;
+        m->index   = data;
+        return 1;
+    }
+    if (m->pos++ == 0) {
+        m->index = data;
+        return 1;
+    }
+    rrg_log("Maven: %02X = %02X\n", m->index, data);
+    m->regs[m->index++] = data;
+    return 1;
+}
+
+static void
+maven_i2c_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    maven_t *m = (maven_t *) priv;
+
+    m->pos = m->want_ix = 0;
+}
+
 /* The socket INSEL picks: TV_INPUT_TUNER (AY0), _COMPOSITE or _SVIDEO. */
 static int
 ks0127_input(const ks0127_t *ks)
@@ -424,6 +502,7 @@ struct mga_vin_t {
     int            board;
     void          *i2c;    /* i2c_gpio on MISC<1:0> */
     ks0127_t       ks;
+    maven_t        mav;
     zr36060_t      zr;
     tvtuner_t     *tuner;
     msp34xx_t     *msp;
@@ -1067,6 +1146,7 @@ mga_vin_reset(mga_vin_t *v)
     v->cap_win  = -1;
     if (v->board == MGA_RRG_RRG) {
         ks0127_reset(&v->ks);
+        maven_reset(&v->mav);
         zr36060_reset(&v->zr);
         v->zr.reset = 1; /* the flip-flop powers up cleared: RESET# low */
         if (v->tuner)
@@ -1098,6 +1178,7 @@ mga_vin_init(const mga_vin_host_t *host)
         v->snow  = vinput_src_open("snow:", pal);
         v->chans = tv_chanlist_load(device_get_config_string("tv_channels"), p, pal);
         i2c_sethandler(bus, 0x6c, 1, ks0127_i2c_start, ks0127_i2c_read, ks0127_i2c_write, ks0127_i2c_stop, &v->ks);
+        i2c_sethandler(bus, 0x1b, 1, maven_i2c_start, maven_i2c_read, maven_i2c_write, maven_i2c_stop, &v->mav);
         v->tuner = tvtuner_init(bus, 0x61, pal ? TUNER_PHILIPS_FI1216MK2 : TUNER_PHILIPS_FI1236);
         v->msp   = msp34xx_init(bus, 0x40, MSP_3440G);
         v->aout  = device_get_config_int("tv_audio_out");
@@ -1127,6 +1208,7 @@ mga_vin_close(mga_vin_t *v)
         vinput_src_activate(v->asrc, 0);
         free(v->a_buf);
         i2c_removehandler(bus, 0x6c, 1, ks0127_i2c_start, ks0127_i2c_read, ks0127_i2c_write, ks0127_i2c_stop, &v->ks);
+        i2c_removehandler(bus, 0x1b, 1, maven_i2c_start, maven_i2c_read, maven_i2c_write, maven_i2c_stop, &v->mav);
         tvtuner_close(v->tuner);
         msp34xx_close(v->msp);
         vinput_set_source(v->vin, NULL);
