@@ -3719,7 +3719,10 @@ banshee_tv_init(banshee_t *banshee, int type)
     banshee->tv    = tv_module_init("Voodoo3 3500 TV", banshee->vin, plan, device_get_config_string("tv_channels"),
                                     device_get_config_int("tv_audio_out"));
     tv_module_add_tuner(banshee->tv, bus, 0x60, tuner);
-    tv_module_add_msp(banshee->tv, bus, 0x40, MSP_3405D);
+    /* The PAL boards' sound decoder is the NICAM one, the MSP 3415D: 3dfx's
+       MSPAPI.DLL does its PAL sound set-up (standard autodetect, NICAM or
+       dual FM) only when the product code reads 0Fh. */
+    tv_module_add_msp(banshee->tv, bus, 0x40, board_pal ? MSP_3415D : MSP_3405D);
 
     if (source == VINPUT_BARS)
         banshee->vin_test = vinput_src_open("bars:", pal);
@@ -3856,8 +3859,8 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
        Win2000 3dfxV3TV.inf I2cAddress 0x43): the Bt869 TV encoder, a Micronas
        VPX 3225D video decoder at 86h, a Philips tuner at C0h (FM1236 on the
        NTSC boards, with the FM radio; FI1216 MK2 on the PAL ones) and an
-       MSP 3405D at 80h, the board's sound decoder (its data sheet is the
-       one in the board's parts list). */
+       MSP 3405D at 80h (an MSP 3415D on the PAL boards), the board's sound
+       decoder (its data sheet is the one in the board's parts list). */
     if ((type == TYPE_V3_3500) || (type == TYPE_V3_3500_COMPAQ) || (type == TYPE_V3_3500_SI))
         banshee_tv_init(banshee, type);
     banshee->vin_done = VIDIN_STATUS_NONE_READY;
@@ -3915,6 +3918,14 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
             banshee->pci_regs[0x2d] = 0x12;
             banshee->pci_regs[0x2e] = 0x60;
             banshee->pci_regs[0x2f] = 0x00;
+            /* Beige: also the "PAL" image (35k05p.rom), which is the NTSC
+               image with the PAL board's part number (0794) in its VPD and
+               still has 0060h at 9FF8h/FFF8h; its POST checks this ID and
+               does not start the card with 0061h, the ID voodoo3.inf has
+               for part 0794. So to Windows and to 3dfx's TV software this
+               variant is a US board (V3TV_ID 60h: NTSC tuner set-up) unless
+               V3TV_ID is set by hand; the SI BIOS is the board that reports
+               0061h. */
             break;
 
         case TYPE_V3_3500_COMPAQ:

@@ -20,7 +20,9 @@
  *          What it detects comes from the board: whether the tuned channel
  *          has a sound carrier, stereo or two languages, and its standard.
  *          The readbacks the drivers look at follow: STANDARD RESULT (7Eh)
- *          and STATUS (200h) on the 34x5G, the stereo detection (18h), the
+ *          and STATUS (200h) on the 34x5G, the NICAM mode bits (23h) on the
+ *          MSP 3415D (the Voodoo3 3500 TV's PAL boards), the stereo
+ *          detection (18h), the
  *          quasi-peak (19h/1Ah) and DC level (1Bh) readouts the older
  *          chips' carrier scans read, and the version words (1Eh/1Fh).
  *          The sound itself is not processed here: the board reads the
@@ -51,10 +53,12 @@
    Rainbow Runner G's marking; product 40 = 28h, inferred from the 3451G's
    scheme). MSP 3410D-B4: hardware version B (2), major revision 04h (the
    fourth generation), product 0Ah, ROM version 24h (the B4 imprint + 20h:
-   MSP 3410D data sheet, 7.6.4-7.6.7). */
-static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107, 0x0204, 0x0107, 0x0204 };
-static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342, 0x0523, 0x2844, 0x0a24 };
-static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G", "MSP 3405D", "MSP 3440G", "MSP 3410D" };
+   MSP 3410D data sheet, 7.6.4-7.6.7). MSP 3415D-B3: the 3405D's words with
+   product 0Fh (34x5D data sheet, 7.5.6); 3dfx's MSPAPI.DLL runs its PAL
+   sound set-up (autodetect, NICAM) only for this product code. */
+static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107, 0x0204, 0x0107, 0x0204, 0x0204 };
+static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342, 0x0523, 0x2844, 0x0a24, 0x0f23 };
+static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G", "MSP 3405D", "MSP 3440G", "MSP 3410D", "MSP 3415D" };
 
 struct msp34xx_t {
     void   *i2c;
@@ -103,7 +107,31 @@ msp34xx_log(const char *fmt, ...)
 static int
 msp_is_g(const msp34xx_t *m)
 {
-    return (m->type == MSP_3451G) || (m->type == MSP_3405D) || (m->type == MSP_3440G) || (m->type == MSP_3410D);
+    return (m->type == MSP_3451G) || (m->type == MSP_3405D) || (m->type == MSP_3440G) || (m->type == MSP_3410D)
+           || (m->type == MSP_3415D);
+}
+
+/* NICAM, on the MSP 3415D alone: a station with stereo or two-language
+   sound sends it as NICAM beside its FM carrier (which keeps the mono mix or
+   the first language), as the B/G, I and D/K NICAM countries' do; a mono
+   station has the FM carrier only. */
+static int
+msp_nicam(const msp34xx_t *m)
+{
+    return (m->type == MSP_3415D) && m->carrier && (m->stereo || m->bilingual) && (m->std != 0x0002) && (m->std != 0x0040);
+}
+
+/* The standard the autodetection finds (34x5D table 6-13). */
+static uint16_t
+msp_detected_std(const msp34xx_t *m)
+{
+    if (msp_nicam(m)) {
+        if (m->std == 0x0003)
+            return 0x0008; /* B/G-FM-NICAM */
+        if ((m->std == 0x0004) || (m->std == 0x0005))
+            return 0x000b; /* D/K-NICAM */
+    }
+    return (uint16_t) m->std;
 }
 
 static void
@@ -126,7 +154,7 @@ msp_read_dem(const msp34xx_t *m, uint16_t reg)
                 if (!m->carrier)
                     return 0x0000;
                 if (sel == 0x0001)
-                    return (uint16_t) m->std;
+                    return msp_detected_std(m);
                 return sel;
             }
         case 0x0200: /* STATUS */
@@ -143,8 +171,19 @@ msp_read_dem(const msp34xx_t *m, uint16_t reg)
                     ret |= 0x0100;
                 return ret;
             }
-        case 0x0023: /* NICAM status (34x0D): nothing decoded */
-            return 0;
+        case 0x0023: /* C_AD_BITS: S (synchronised) and the mode C4-C1 */
+            {
+                const uint16_t sel = m->dem[0x020];
+
+                /* decoding only in a NICAM standard: set by hand, or by the
+                   autodetection that found one */
+                if (!msp_nicam(m) || !(((sel == 0x0001) && (msp_detected_std(m) >= 0x0008)) || ((sel >= 0x0008) && (sel <= 0x000b))))
+                    return 0;
+                /* 1000 stereo, 1010 two languages; FM1 carries the same */
+                return m->bilingual ? 0x0015 : 0x0011;
+            }
+        case 0x0057: /* ERROR_RATE */
+            return msp_nicam(m) ? 0x0000 : 0x07ff;
         default:
             /* the demodulator's write registers are not readable */
             return 0;
@@ -156,8 +195,8 @@ msp_read_dsp(const msp34xx_t *m, uint16_t reg)
 {
     switch (reg & 0xff) {
         case 0x18: /* stereo detection, high part: + stereo, - bilingual */
-            if (!m->carrier)
-                return 0x0000;
+            if (!m->carrier || msp_nicam(m))
+                return 0x0000; /* a NICAM station's FM carrier is mono */
             if (m->stereo)
                 return 0x4000;
             if (m->bilingual)
@@ -350,6 +389,9 @@ msp34xx_output(const msp34xx_t *m, int *src, int *matrix)
             mx = MSP_MATRIX_A;
             break;
     }
+    /* a NICAM station's FM carrier has the mono mix (the first language) alone */
+    if (msp_nicam(m) && ((sel >> 8) == 0))
+        mx = MSP_MATRIX_A;
     if (src)
         *src = s;
     if (matrix)

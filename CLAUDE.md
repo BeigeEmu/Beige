@@ -2321,6 +2321,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (control 8000h), so a program sets the audio up again after each channel. Open: Video for Windows capture
     (vpxcap.drv) stops at "Could not Create VideoPort: INVALIDPARAMS" from DirectDraw's video port; the WDM
     `*3DFX_I2C`/`3DFXV3TV` files and the VisualReality TV application are not on the driver disk.
+    PAL boards (2026-12-09, branch `v3pal`; the report's "PAL board" section; rig `Work-Rigs\v3pal\v3pal-w98`,
+    harness `Work-Rigs\v3pal\harness\v3paltest.c`): the PAL and SI BIOSes get an MSP 3415D (product 0Fh, NICAM:
+    `MSP_3415D` in `vid_msp34xx.c`), because 3dfx's MSPAPI.DLL runs its PAL sound set-up (STANDARD SELECT 1,
+    then NICAM by C_AD_BITS or FM mono; no A2 stereo) only for product 0Fh; a stereo or two-language station
+    is NICAM there (7Eh 0008h B/G, 000Ah I, 000Bh D/K; 23h 0011h/0015h), a mono one FM (0003h). 3dfx's software
+    tells the board by `HKLM\Software\3dfx Interactive\VisualReality`: `V3TV_ID` (subsystem dword, third byte
+    60h NTSC / 61h PAL / 62h SECAM; missing = 60h; written by the TV application's setup, not the driver's),
+    `VideoStandard` (10h PAL B; missing on 61h = PAL I, the UK table), `CountryCode`; channel tables in
+    `...\TV\Channel Info\<name>\Air|Cable\ChannelNNN` "Frequency" come before VPXTUNER.DLL's own (PAL: IF
+    38.875 MHz, bandswitch A2h/94h/34h). The SI BIOS (0061h, `NonUS.Driver.Install`) is the PAL board; the
+    "PAL" BIOS image is the NTSC one relabelled and must stay 0060h (its POST does not start the card with
+    0061h), so it is a US board to Windows and 3dfx unless V3TV_ID is set by hand. Verified in Win98 SE with
+    V3TV_ID 0061121Ah, VideoStandard 10h, CountryCode 351: air scan 2-69 finds exactly the list's E stations
+    (dividers 25 kHz under nominal), a registry cable table S1-S41 exactly its S stations, composite (FP 021h
+    025h) and S-Video (026h + FP 020h 040h) lock, sound per station NICAM two-language / NICAM stereo / FM mono /
+    none. Open: the same VPE INVALIDPARAMS; 3dfx's TV application not run; the NTSC board's MSP is probably a
+    34x0G (3dfx writes STANDARD SELECT 0020h/0021h/0030h/0040h, codes the 34x5D does not have).
   - Matrox Rainbow Runner G-series (2026-12-08, branch `rrg`; `F:\Claude\Beige\Reports\Matrox Rainbow Runner G
     2026-12-08.md`): the G100/G200's video-in port and CODEC interface (`vid_mga_rrg.c`, `vid_mga_rrg.h`; MGABASE1
     3E00h-3E5Fh, hooked first in `mystique_ctrl_read_b/write_b`):

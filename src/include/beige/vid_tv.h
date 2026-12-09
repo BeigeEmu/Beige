@@ -100,6 +100,7 @@ enum {
     MSP_3405D, /* Voodoo3 3500 TV: FM stereo, autodetect, no NICAM */
     MSP_3440G, /* Beige: the Rainbow Runner G's (34x0G family) */
     MSP_3410D, /* Beige: ATI All-in-Wonder 128 Pro */
+    MSP_3415D, /* Voodoo3 3500 TV, PAL boards: the 3405D with NICAM */
     MSP_COUNT
 };
 
