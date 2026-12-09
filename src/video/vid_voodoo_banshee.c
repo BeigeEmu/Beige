@@ -190,6 +190,10 @@ typedef struct banshee_t {
     int        vin_buf;        /* buffer being filled */
     int        vin_weave_odd;  /* weave: the odd field of this frame is in */
     int        vmi_irq;        /* intrCtrl bit 23 */
+    uint32_t   vin_cpu_reads;  /* log: CPU dword reads from the VMI buffers */
+    int        vin_log_fields; /* log: fields since the last read count */
+    int        vmi_pld;        /* the 3500 TV's PLD on the VMI host bus */
+    uint8_t    vmi_pld_regs[16];
     int        overlay_even;   /* leftOverlayBuf bit 31 of the buffer shown: an even field (Bob) */
     uint32_t   vsync_irq;      /* intrCtrl bits 9:8, vertical sync interrupts generated */
     uint8_t    vin_line[1024 * 2];
@@ -372,6 +376,19 @@ enum {
 #define PIX_FORMAT_RGB24                    2
 #define PIX_FORMAT_RGB32                    3
 
+/* Beige: the VMI host bus in vidSerialParallelPort bits 17:0, driven bit by
+   bit by 3dfxv3.vxd (its PLD read is at 433CC0h). */
+#define VIDSERIAL_VMI_EN                    (1 << 0)
+#define VIDSERIAL_VMI_CS_N                  (1 << 1)
+#define VIDSERIAL_VMI_DS_N                  (1 << 2)
+#define VIDSERIAL_VMI_RW_N                  (1 << 3)
+#define VIDSERIAL_VMI_DTACK_N               (1 << 4)
+#define VIDSERIAL_VMI_DATA_OE_N             (1 << 5)
+#define VIDSERIAL_VMI_DATA_SHIFT            6
+#define VIDSERIAL_VMI_DATA_MASK             (0xff << VIDSERIAL_VMI_DATA_SHIFT)
+#define VIDSERIAL_VMI_ADDR_SHIFT            14
+#define VIDSERIAL_VMI_ADDR_MASK             (0xf << VIDSERIAL_VMI_ADDR_SHIFT)
+
 #define VIDSERIAL_DDC_EN                    (1 << 18)
 #define VIDSERIAL_DDC_DCK_W                 (1 << 19)
 #define VIDSERIAL_DDC_DDA_W                 (1 << 20)
@@ -382,6 +399,72 @@ enum {
 #define VIDSERIAL_I2C_SDA_W                 (1 << 25)
 #define VIDSERIAL_I2C_SCK_R                 (1 << 26)
 #define VIDSERIAL_I2C_SDA_R                 (1 << 27)
+
+/* Beige: the 3500 TV's PLD on the VMI host bus (the idea from upstream 86Box
+   PR 9317, checked against the installed 3dfxv3.vxd). The VxD looks for it
+   at start (433EB0h: register 1 bits 7:5 = 100b, register 3 bits 7:2 a
+   revision of 1..3Eh) and keeps the revision as PLDRevisionID. Without it
+   the DirectDraw HAL offers no video port capture (kernel caps 20h, no VPORT
+   interrupts), so the VCR and VfW capture got no frames; and the capture
+   interrupt hands a buffer over only while register 0 bit 5 says a stream
+   comes in. Registers: 0 bits 3:0 mode (R/W), bit 4 last field odd, bit 5
+   stream valid; 1 bits 7:5 ID, 4:0 R/W; 2 field line count 7:0 (R/W); 3 bits
+   7:2 revision, 1:0 line count 9:8 (R/W). */
+#define V3TV_PLD_ID       0x80
+#define V3TV_PLD_REVISION 0x01
+
+static uint8_t
+banshee_vmi_pld_read(const banshee_t *banshee, int addr)
+{
+    const uint8_t *regs = banshee->vmi_pld_regs;
+
+    switch (addr) {
+        case 0:
+            {
+                const int stream = (banshee->vidInFormat & VIDIN_VMI_ENABLE) && vpx3225_port_active(banshee->vpx);
+
+                return (regs[0] & 0x0f) | (stream ? 0x20 : 0x00) | (banshee_vidin_field_even(banshee) ? 0x00 : 0x10);
+            }
+        case 1:
+            return V3TV_PLD_ID | (regs[1] & 0x1f);
+        case 3:
+            return (V3TV_PLD_REVISION << 2) | (regs[3] & 0x03);
+        default:
+            return regs[addr & 0xf];
+    }
+}
+
+/* a write cycle: CS_N, RW_N and DATA_OE_N low; the byte is latched as RW_N falls */
+static void
+banshee_vmi_host_write(banshee_t *banshee, uint32_t old, uint32_t val)
+{
+    static const uint8_t writable[4] = { 0x0f, 0x1f, 0xff, 0x03 };
+    int                  addr;
+
+    if (!banshee->vmi_pld || !(val & VIDSERIAL_VMI_EN))
+        return;
+    if (val & (VIDSERIAL_VMI_CS_N | VIDSERIAL_VMI_RW_N | VIDSERIAL_VMI_DATA_OE_N))
+        return;
+    if ((old & VIDSERIAL_VMI_EN) && !(old & (VIDSERIAL_VMI_CS_N | VIDSERIAL_VMI_RW_N)))
+        return;
+
+    addr = (val & VIDSERIAL_VMI_ADDR_MASK) >> VIDSERIAL_VMI_ADDR_SHIFT;
+    banshee->vmi_pld_regs[addr] = ((val & VIDSERIAL_VMI_DATA_MASK) >> VIDSERIAL_VMI_DATA_SHIFT) & ((addr < 4) ? writable[addr] : 0xff);
+}
+
+/* a read cycle: CS_N and DS_N low, RW_N high; the PLD drives the data and
+   acknowledges at once */
+static uint32_t
+banshee_vmi_host_read(const banshee_t *banshee, uint32_t ret)
+{
+    const uint32_t reg = banshee->vidSerialParallelPort;
+
+    if (!banshee->vmi_pld || !(reg & VIDSERIAL_VMI_EN) || (reg & (VIDSERIAL_VMI_CS_N | VIDSERIAL_VMI_DS_N)) || !(reg & VIDSERIAL_VMI_RW_N))
+        return ret;
+
+    ret &= ~(VIDSERIAL_VMI_DATA_MASK | VIDSERIAL_VMI_DTACK_N);
+    return ret | ((uint32_t) banshee_vmi_pld_read(banshee, (reg & VIDSERIAL_VMI_ADDR_MASK) >> VIDSERIAL_VMI_ADDR_SHIFT) << VIDSERIAL_VMI_DATA_SHIFT);
+}
 
 #define MISCINIT0_Y_ORIGIN_SWAP_SHIFT       (18)
 #define MISCINIT0_Y_ORIGIN_SWAP_MASK        (0xfff << MISCINIT0_Y_ORIGIN_SWAP_SHIFT)
@@ -1117,6 +1200,7 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
             break;
 
         case Video_vidSerialParallelPort:
+            banshee_vmi_host_write(banshee, banshee->vidSerialParallelPort, val);
             banshee->vidSerialParallelPort = val;
 #if 0
             banshee_log("vidSerialParallelPort: write %08x %08x %04x(%08x):%08x\n", val, val & (VIDSERIAL_DDC_DCK_W | VIDSERIAL_DDC_DDA_W), CS,cs,cpu_state.pc);
@@ -1435,6 +1519,7 @@ banshee_ext_inl(uint16_t addr, void *priv)
                 if (i2c_gpio_get_sda(banshee->i2c))
                     ret |= VIDSERIAL_I2C_SDA_R;
             }
+            ret = banshee_vmi_host_read(banshee, ret);
 #if 0
             banshee_log("vidSerialParallelPort: read %08x %08x  %04x(%08x):%08x\n", ret, ret & (VIDSERIAL_DDC_DCK_R | VIDSERIAL_DDC_DDA_R), CS,cs,cpu_state.pc);
 #endif
@@ -2302,6 +2387,19 @@ banshee_read_linear_l(uint32_t addr, void *priv)
     }
     if (addr >= svga->vram_max)
         return 0xff;
+
+    /* Beige: BEIGE_V3VIN_LOG counts CPU reads from the VMI buffers (3dfx's
+       miniVDD copies captured fields out of them for DirectDraw's capture) */
+    if (banshee->vin && (banshee->vidInFormat & VIDIN_VMI_ENABLE) && banshee_vin_log_level()) {
+        const uint32_t len = (banshee->vidInStride & 0x7fff) * 256;
+
+        for (int b = 0; b < 2; b++) {
+            if ((addr - (banshee->vidInAddr[b] & 0xffffff)) < len) {
+                banshee->vin_cpu_reads++;
+                break;
+            }
+        }
+    }
 
     cycles -= svga->monitor->mon_video_timing_read_l;
 
@@ -3402,6 +3500,13 @@ banshee_vidin_capture(banshee_t *banshee)
 
     banshee->vmi_irq = 1;
     banshee_update_irqs(banshee);
+
+    if (banshee_vin_log_level() && (++banshee->vin_log_fields >= 60)) {
+        if (banshee->vin_cpu_reads)
+            banshee_vin_log("V3 vin: %u CPU dword reads from the VMI buffers in 60 fields\n", banshee->vin_cpu_reads);
+        banshee->vin_cpu_reads  = 0;
+        banshee->vin_log_fields = 0;
+    }
 }
 
 static void
@@ -3847,6 +3952,7 @@ banshee_tv_init(banshee_t *banshee, int type)
     banshee->bt868 = bt868_init(bus, BT868_I2C_ADDR, BT868_ID_BT869);
     banshee->vin   = vinput_init_port(pal);
     banshee->vpx   = vpx3225_init(bus, VPX3225_I2C_ADDR, banshee->vin);
+    banshee->vmi_pld = 1; /* the 3500 TV board has the PLD on the VMI host bus */
     banshee->tv    = tv_module_init("Voodoo3 3500 TV", banshee->vin, plan, device_get_config_string("tv_channels"),
                                     device_get_config_int("tv_audio_out"));
     tv_module_add_tuner(banshee->tv, bus, 0x60, tuner);

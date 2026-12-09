@@ -2364,8 +2364,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     channel file's stations, FM 94.0/101.1 tune with sound and strength 4 (0 off-station). 3dfx's VPX DLLs:
     VPXVPEHW.DLL loads only at its preferred base 10000000h (relocated, Windows 98 fails its load with error 0),
     so it must be loaded before VCAPDEV.DLL or OpenVCapDevice returns -1; VCAPDEV's SetChannel resets the MSP
-    (control 8000h), so a program sets the audio up again after each channel. Open: Video for Windows capture
-    (vpxcap.drv) stops at "Could not Create VideoPort: INVALIDPARAMS" from DirectDraw's video port; the WDM
+    (control 8000h), so a program sets the audio up again after each channel. The board's PLD on the VMI host bus
+    (vidSerialParallelPort bits 17:0; 2026-12-09, branch `v3tv4`, idea from upstream PR 9317) must answer: 3dfxv3.vxd
+    identifies it (reg 1 bits 7:5 = 100b, reg 3 the revision -> PLDRevisionID), without it DirectDraw offers no
+    video port capture and every VCR recording was 0 bytes; its capture IRQ hands buffers over only while PLD reg 0
+    bit 5 (stream valid) is set. Video for Windows capture (vpxcap.drv) failed with "Could not Create VideoPort:
+    INVALIDPARAMS" before the PLD (likely the same cause, not yet re-tested); the WDM
     `*3DFX_I2C`/`3DFXV3TV` files and the VisualReality TV application are not on the driver disk.
     PAL boards (2026-12-09, branch `v3pal`; the report's "PAL board" section; rig `Work-Rigs\v3pal\v3pal-w98`,
     harness `Work-Rigs\v3pal\harness\v3paltest.c`): the PAL and SI BIOSes get an MSP 3415D (product 0Fh, NICAM:
