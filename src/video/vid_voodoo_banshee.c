@@ -546,6 +546,9 @@ banshee_update_irqs(banshee_t *banshee)
 static void
 banshee_write_intrctrl(banshee_t *banshee, uint32_t val)
 {
+    if ((val & 0x0030003f) != banshee->intrCtrl)
+        banshee_vin_log("V3 intrCtrl: %08X (was %08X, vsync gen %03X, vmi gen %i)\n", val, banshee->intrCtrl,
+                        banshee->vsync_irq, banshee->vmi_irq);
     banshee->intrCtrl = val & 0x0030003f;
     if (!(val & INTRCTRL_VMI_GENERATED))
         banshee->vmi_irq = 0;
@@ -4343,6 +4346,24 @@ banshee_close(void *priv)
     free(banshee);
 }
 
+/* Beige: PCI RST# (a warm restart): intrCtrl and the VMI port go back to
+   their reset state. Without this a restart from Windows with the vertical
+   sync interrupt generated kept INTA asserted into the next boot, with no
+   driver to clear it: an interrupt storm at the Windows 98 logo. */
+static void
+banshee_reset(void *priv)
+{
+    banshee_t *banshee = (banshee_t *) priv;
+
+    banshee->intrCtrl    = 0;
+    banshee->vsync_irq   = 0;
+    banshee->vmi_irq     = 0;
+    banshee->vidInFormat = 0;
+    if (banshee->vblank_irq > 0)
+        banshee->vblank_irq = 0;
+    banshee_update_irqs(banshee);
+}
+
 static void
 banshee_speed_changed(void *priv)
 {
@@ -5072,7 +5093,7 @@ const device_t voodoo_banshee_pci_device = {
     .local         = 0,
     .init          = banshee_bios_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = NULL,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5086,7 +5107,7 @@ const device_t voodoo_banshee_agp_device = {
     .local         = 0,
     .init          = banshee_bios_agp_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = NULL,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5100,7 +5121,7 @@ const device_t voodoo_3_1000_device = {
     .local         = 0,
     .init          = v3_1000_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = v3_1000_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5114,7 +5135,7 @@ const device_t voodoo_3_1000_agp_device = {
     .local         = 0,
     .init          = v3_1000_agp_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = v3_1000_agp_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5128,7 +5149,7 @@ const device_t voodoo_3_2000_device = {
     .local         = 0,
     .init          = v3_2000_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = v3_2000_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5142,7 +5163,7 @@ const device_t voodoo_3_2000_agp_device = {
     .local         = 0,
     .init          = v3_2000_agp_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = v3_2000_agp_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5156,7 +5177,7 @@ const device_t voodoo_3_2000_agp_onboard_8m_device = {
     .local         = 8,
     .init          = v3_2000_agp_onboard_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = NULL,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5170,7 +5191,7 @@ const device_t voodoo_3_3000_device = {
     .local         = 0,
     .init          = v3_3000_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = v3_3000_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5184,7 +5205,7 @@ const device_t voodoo_3_3000_agp_device = {
     .local         = 0,
     .init          = v3_3000_agp_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = v3_3000_agp_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5198,7 +5219,7 @@ const device_t voodoo_3_3500_agp_device = {
     .local         = 0,
     .init          = v3_3500_agp_bios_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = NULL,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5212,7 +5233,7 @@ const device_t velocity_100_agp_device = {
     .local         = 0,
     .init          = velocity_100_agp_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = velocity_100_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
@@ -5226,7 +5247,7 @@ const device_t velocity_200_agp_device = {
     .local         = 0,
     .init          = velocity_200_agp_init,
     .close         = banshee_close,
-    .reset         = NULL,
+    .reset         = banshee_reset,
     .available     = velocity_200_available,
     .speed_changed = banshee_speed_changed,
     .force_redraw  = banshee_force_redraw,
