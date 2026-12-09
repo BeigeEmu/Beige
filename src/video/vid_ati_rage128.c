@@ -841,8 +841,9 @@ rage128_gen_int_update(rage128_t *dev)
         return;
     }
     atomic_store(&dev->gen_int_stale, 0);
-    if (atomic_load(&dev->gen_int_cntl) & atomic_load(&dev->gen_int_status)
-        & RAGE128_GIC_SUPPORTED)
+    if ((atomic_load(&dev->gen_int_cntl) & atomic_load(&dev->gen_int_status)
+         & RAGE128_GIC_SUPPORTED)
+        || atomic_load(&dev->board_irq)) /* Beige: a board's capture unit */
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
     else
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
@@ -966,6 +967,14 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
             dev->ftl_reads[bin >> 2]++;
     }
 
+    /* Beige: a board's multimedia parts (the All-in-Wonder 128 Pro). */
+    if (dev->board_read && (off < RAGE128_BOARD_REG_END)) {
+        uint32_t bv;
+
+        if (dev->board_read(dev->board_priv, off, &bv))
+            return bv;
+    }
+
     switch (off) {
         case RAGE128_MM_INDEX:
             return dev->mm_index;
@@ -1008,7 +1017,8 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
             /* A read shows the current states: a pending engine-idle
                event is folded in first. */
             rage128_gen_int_fold_gui_idle(dev);
-            return atomic_load(&dev->gen_int_status);
+            /* Beige: CAP0_INT_ACTIVE (bit 8) from a board's capture unit. */
+            return atomic_load(&dev->gen_int_status) | (atomic_load(&dev->board_irq) ? (1u << 8) : 0);
         case RAGE128_BUS_CNTL:
             return dev->bus_cntl;
         case RAGE128_BUS_CNTL1:
@@ -1111,7 +1121,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                     straps |= RAGE128_XSTRAP_BUS_CLK_SEL;
                 if (dev->has_bios_rom)
                     straps |= RAGE128_XSTRAP_ADDIN_CARD;
-                return straps;
+                return straps | dev->board_xstrap;
             }
         case RAGE128_CONFIG_BONDS:
             /* Read-only bond options, every field defaulting to 0. */
@@ -1369,6 +1379,11 @@ rage128_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
        and mode sets do not start it. */
     if (dev->gpu_defer && (off >= 0x1000 || (off >= 0x0700 && off < 0x0800)))
         rage128_gpu_lazy_init(dev, off);
+
+    /* Beige: a board's multimedia parts (the All-in-Wonder 128 Pro). */
+    if (dev->board_write && (off < RAGE128_BOARD_REG_END)
+        && dev->board_write(dev->board_priv, off, val, mask))
+        return;
 
     switch (off) {
         case RAGE128_AGP_BASE:
@@ -2663,6 +2678,8 @@ rage128_t *
 rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
 {
     rage128_t  *dev  = calloc(1, sizeof(rage128_t));
+
+    dev->cap_flip_buf = -1;
     svga_t     *svga = &dev->svga;
     const char *log  = getenv("RAGE128_LOG");
 

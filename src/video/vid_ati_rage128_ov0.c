@@ -899,6 +899,15 @@ rage128_overlay_draw(svga_t *svga, int displine)
     int      buf_n = dev->ov0.flip_sel & RAGE128_OV0_SOFT_BUF_NUM;
     uint32_t buf0, buf1, buf2;
 
+    /* Beige: OV0_VID_PORT_SELECT (bits 9:8) 0 or 1 makes the overlay
+       follow a capture port: it shows the buffer the port completed last,
+       CAP0_BUF0 in OV0_VID_BUF0, CAP0_BUF0_EVEN in BUF1, CAP0_BUF1 in BUF2,
+       CAP0_BUF1_EVEN in BUF3 (the pairing as xf86-video-ati's
+       radeon_video.c programs it). Only a board with a capture unit sets
+       cap_flip_buf; 2 is software flips. */
+    if ((dev->cap_flip_buf >= 0) && (((OV0_ACT(dev, RAGE128_OV0_AUTO_FLIP_CNTL) >> 8) & 3) != 2))
+        buf_n = dev->cap_flip_buf;
+
     if (buf_n > 5)
         buf_n = 5;
     buf0 = dev->ov0.active[RAGE128_OV0_REG(RAGE128_OV0_VID_BUF0_BASE_ADRS) + buf_n];

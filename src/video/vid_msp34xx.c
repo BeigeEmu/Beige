@@ -8,7 +8,8 @@
  *
  *          Micronas MSP 34xx multistandard sound processor on a TV card's
  *          I2C bus (80h): the MSP 3400C of the Hauppauge WinTV-PCI and the
- *          MSP 3451G of the Pinnacle PCTV Pro, from the MSP 3405D and
+ *          MSP 3451G of the Pinnacle PCTV Pro and the MSP 3410D of the
+ *          ATI All-in-Wonder 128 Pro, from the MSP 3405D, MSP 3410D and
  *          MSP 34x5G data sheets (the 3400C is their common ancestor and
  *          speaks the same protocol, without the 34x5G's automatic modes).
  *
@@ -45,9 +46,12 @@
 /* Version words: 1Eh = hardware letter << 8 | family/revision, 1Fh = product
    << 8 | ROM. MSP 3400C-B4 (rev C = 3; no ROM offset before the 34x0D) and
    MSP 3451G-A2 (rev G = 7; ROM code + 40h, as the 34x5G data sheet has it). */
-static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107 };
-static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342 };
-static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G" };
+/* MSP 3410D-B4: hardware version B (2), major revision 04h (the fourth
+   generation), product 0Ah, ROM version 24h (the B4 imprint + 20h: MSP 3410D
+   data sheet, 7.6.4-7.6.7). */
+static const uint16_t msp_rev1[MSP_COUNT] = { 0x0203, 0x0107, 0x0204 };
+static const uint16_t msp_rev2[MSP_COUNT] = { 0x0004, 0x3342, 0x0a24 };
+static const char    *msp_names[MSP_COUNT] = { "MSP 3400C", "MSP 3451G", "MSP 3410D" };
 
 struct msp34xx_t {
     void   *i2c;
@@ -90,10 +94,12 @@ msp34xx_log(const char *fmt, ...)
     }
 }
 
+/* The automatic standard detection (STANDARD RESULT, 7Eh): the 34x5G's,
+   and the 34x0D's from version B3 on (MSP 3410D data sheet, appendix A). */
 static int
 msp_is_g(const msp34xx_t *m)
 {
-    return m->type == MSP_3451G;
+    return (m->type == MSP_3451G) || (m->type == MSP_3410D);
 }
 
 static void

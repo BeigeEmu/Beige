@@ -35,6 +35,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <beige/beige.h>
 #include <beige/device.h>
@@ -90,16 +91,16 @@ i2c_bus_stop(rage128_t *dev)
    first, which is how a client turns a register-address write into a
    read of that register. Without I2C_START the bytes continue the
    transaction the previous transfer left open. A byte
-   nobody acknowledges ends the transfer at once with I2C_NACK (Video
-   Capture: Hardware Assisted I2C, "Either the slave doesn't acknowledge,
-   timeout, or the I2C_ABORT field is asserted, will terminate the
-   transfer right away"), and the engine then releases the bus. Whether
-   I2C_DONE is also set then is not documented; the Radeon's identical
-   block treats "I2C_GO low with I2C_DONE clear" as a failed transfer
-   (linux radeon_i2c.c r100_hw_i2c_xfer), so it is left clear. No slave
-   holds the clock low, so I2C_HALT, the time-out, is never set. A
-   transfer with no byte to send has no acknowledge to miss and ends
-   with I2C_DONE; that case is not documented and is modeled. */
+   nobody acknowledges ends the transfer at once with I2C_NACK; a
+   time-out or I2C_ABORT ends it at once too, and the engine then
+   releases the bus. Whether I2C_DONE is also set then is not known; the
+   Radeon's identical block treats "I2C_GO low with I2C_DONE clear" as a
+   failed transfer (linux radeon_i2c.c r100_hw_i2c_xfer), so it is left
+   clear. No slave holds the clock low, so I2C_HALT, the time-out, is
+   never set, except with I2C_NACK on a board that sets i2c_nack_halt
+   (Beige: the All-in-Wonder 128 Pro, whose driver waits on DONE or
+   HALT). A transfer with no byte to send has no acknowledge to miss and
+   ends with I2C_DONE; that case is not known and is modeled. */
 static uint32_t
 i2c_transfer(rage128_t *dev)
 {
@@ -133,7 +134,12 @@ i2c_transfer(rage128_t *dev)
             i2c_bus_stop(dev);
             rage128_log("RAGE128 I2C: %s %02x, byte %u of %u not acknowledged\n",
                         rx ? "receive" : "transmit", first, i + 1, n_send);
-            return RAGE128_I2C_NACK;
+            /* Beige: on a board that asks for it (the All-in-Wonder 128
+               Pro), with I2C_HALT, the time-out, too. ATI's Windows 98
+               multimedia driver waits for I2C_DONE or I2C_HALT and
+               never looks at I2C_NACK in that loop; with I2C_NACK alone
+               it spun for ever probing an empty address. */
+            return RAGE128_I2C_NACK | (dev->i2c_nack_halt ? RAGE128_I2C_HALT : 0);
         }
     }
     if (rx)
@@ -152,14 +158,17 @@ i2c_transfer(rage128_t *dev)
    way that raises I2C_INT.
 
    - I2C_DONE, I2C_NACK and I2C_HALT clear on a written 1 and keep their
-     value on a written 0. The guide marks them read-only; clearing them
-     by writing 1 is the first step of the documented sequence (Video
-     Capture: Hardware Assisted I2C).
-   - I2C_SOFT_RST resets the controller (Multimedia Registers:
-     I2C_CNTL_0) at the write itself and is not kept. Every client loads
-     the buffer right after writing it, which works only if the reset
-     does not persist; it returns both buffer pointers to entry 0 and
-     releases the bus. Reading it as 0 is modeled.
+     value on a written 0. Clearing them by writing 1 is the first step
+     of a client's sequence.
+   - I2C_SOFT_RST resets the controller at the write itself and is not
+     kept. Every client loads the buffer right after writing it, which
+     works only if the reset does not persist; it returns both buffer
+     pointers to entry 0. It resets the controller, not the bus: a slave
+     a transfer left addressed stays addressed. ATI's All-in-Wonder 128
+     Pro driver sends an MSP telegram one byte per transfer, with
+     I2C_SOFT_RST before each byte and I2C_START only on the first, and
+     ends it with I2C_ABORT; a reset that let go of the slave lost every
+     byte after the address. Reading it as 0 is modeled.
    - I2C_DRIVE_EN through I2C_ABORT and I2C_PRESCALE are kept as written.
      The pads and the clock are not modeled, so I2C_DRIVE_EN,
      I2C_DRIVE_SEL and I2C_PRESCALE have no other effect.
@@ -186,7 +195,6 @@ i2c_write_cntl_0(rage128_t *dev, uint32_t val, uint32_t mask)
     if (w & RAGE128_I2C_SOFT_RST) {
         dev->i2c_wptr = 0;
         dev->i2c_rptr = 0;
-        i2c_bus_stop(dev);
     }
     dev->i2c_cntl_0 = (dev->i2c_cntl_0 & ~(mask & RAGE128_I2C_CNTL_0_LATCH))
         | (w & RAGE128_I2C_CNTL_0_LATCH);
@@ -251,7 +259,16 @@ rage128_i2c_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
 int
 rage128_i2c_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
 {
-    int irq = 0;
+    static int trace = -1;
+    int        irq   = 0;
+
+    /* BEIGE_R128_I2C_TRACE=1: every write to the three registers, for
+       working out what a driver sends (All-in-Wonder 128 Pro work). */
+    if (trace < 0)
+        trace = getenv("BEIGE_R128_I2C_TRACE") != NULL;
+    if (trace && (off >= RAGE128_I2C_CNTL_0) && (off <= RAGE128_I2C_DATA))
+        pclog("R128 I2C w %02X = %08X/%08X  (c0 %08X c1 %08X w%u r%u)\n", off, val, mask,
+              dev->i2c_cntl_0, dev->i2c_cntl_1, dev->i2c_wptr, dev->i2c_rptr);
 
     switch (off) {
         case RAGE128_I2C_CNTL_0:

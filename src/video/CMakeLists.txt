@@ -171,6 +171,7 @@ add_library(vid OBJECT
     vid_ati_rage128_census.c
     vid_ati_rage128_gpu.c
     vid_ati_rage128_maxx.c
+    vid_ati_rage128_aiw.c
 
     # Chips & Technologies
     vid_chips_45x.c
@@ -374,6 +375,7 @@ if(ENABLE_RAGE128_LOG)
         vid_ati_rage128_census.c
         vid_ati_rage128_gpu.c
         vid_ati_rage128_maxx.c
+        vid_ati_rage128_aiw.c
         APPEND PROPERTY COMPILE_DEFINITIONS ENABLE_RAGE128_LOG=1
     )
 endif()

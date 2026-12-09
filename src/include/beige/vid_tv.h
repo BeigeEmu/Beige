@@ -96,6 +96,7 @@ extern const char *tvtuner_name(int type);
 enum {
     MSP_3400C = 0,
     MSP_3451G,
+    MSP_3410D, /* Beige: ATI All-in-Wonder 128 Pro */
     MSP_COUNT
 };
 

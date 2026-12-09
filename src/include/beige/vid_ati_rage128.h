@@ -1066,6 +1066,23 @@ typedef struct rage128_t {
     void (*amcgpio_notify)(struct rage128_t *dev, void *priv);
     void *amcgpio_priv;
 
+    /* Beige: a board's own multimedia parts (vid_ati_rage128_aiw.c, the
+       All-in-Wonder 128 Pro). board_read/board_write see every CPU access
+       to a register below RAGE128_BOARD_REG_END before the chip does and
+       return 1 for one they claim (MPP and VIP host, video capture).
+       board_xstrap is ORed into CONFIG_XSTRAP (VIP_DEVICE), board_irq into
+       INTA (the capture unit's interrupt: CAP0_INT_ACTIVE, GEN_INT_STATUS
+       bit 8), and cap_flip_buf, when not -1, is the overlay buffer the
+       capture port last completed, which the overlay shows while
+       OV0_VID_PORT_SELECT names a capture port. NULL/0/-1 on other boards. */
+    int (*board_read)(void *priv, uint32_t off, uint32_t *val);
+    int (*board_write)(void *priv, uint32_t off, uint32_t val, uint32_t mask);
+    void       *board_priv;
+    uint32_t    board_xstrap;
+    atomic_uint board_irq;
+    int         cap_flip_buf;
+    int         i2c_nack_halt; /* an unacknowledged byte also sets I2C_HALT */
+
     /* Hardware-assisted I2C master (vid_ati_rage128_i2c.c). Every field
        is read and written under i2c_mtx: a ring packet can write these
        registers from the CCE thread while the CPU polls them. mm_i2c is
@@ -2401,6 +2418,7 @@ typedef struct rage128_chip_cfg_t {
                               chip, so it advertises no expansion ROM */
     const char *cap_tag;   /* suffix for this chip's RAGE128_CAPTURE file */
 } rage128_chip_cfg_t;
+#define RAGE128_BOARD_REG_END 0x0d00 /* board_read/board_write see offsets below this */
 extern rage128_t            *rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg);
 extern void                  rage128_chip_close(rage128_t *dev);
 extern void                  rage128_chip_reset(rage128_t *dev);
