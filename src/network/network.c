@@ -68,6 +68,7 @@
 #include <beige/net_wd8003.h>
 #include <beige/net_smc_epic100.h>
 #include <beige/net_dp83815.h>
+#include <beige/net_lance.h>
 
 #ifdef _WIN32
 #    define WIN32_LEAN_AND_MEAN
@@ -109,6 +110,7 @@ static const NETWORK_CARD net_cards[] = {
     { &pcnet_am79c960_device      },
     { &pcnet_am79c961_device      },
     { &pcnet_am79c961a_device     },
+    { &de202_device               },
     { &de220p_device              },
     { &ne2000_compat_device       },
     { &ne2100_novell_device       },
