@@ -1,0 +1,883 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          Oak Technology Spitfire family: the OTI-64111 (Real Vision RV111
+ *          TV board) and the OTI-64317 Warp 5.
+ *
+ *          The register model is the OTI-64107/64105 Preliminary
+ *          Specification (September 1994, Info\Specs\Video\Oak): the 3DE/3DF
+ *          extended registers, the PCI configuration space, the memory-mapped
+ *          hardware window/cursor (80h-A3h) and the XGA-like co-processor
+ *          (10h-7Fh). What the 64111 changed is not documented anywhere on
+ *          disk; it was recovered from the 64111 BIOS (Oak 111.18, 1996-08-31)
+ *          and Oak's Win 3.1 drivers (OAKVGA.DRV 2.403, OAKCAP.DRV):
+ *          - an extended I/O block (PCI BAR 2, 256 bytes) whose E4h/E5h pair
+ *            indexes the integrated clock synthesizers and RAMDAC set-up;
+ *          - the clock words: 14.31818 MHz * (N + 8) / (M + 2) / 2^P with N =
+ *            the low byte, M = bits 13:8, P = bits 15:14 (they give the BIOS's
+ *            25.175 and 28.322 MHz from its table exactly).
+ *          See Reports\Oak RV111 and Warp 5 2026-12-08.md.
+ *
+ *          Copyright 2026 Beige contributors.
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <math.h>
+#define HAVE_STDARG_H
+#include <beige/beige.h>
+#include <beige/io.h>
+#include <beige/timer.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
+#include <beige/device.h>
+#include <beige/pci.h>
+#include <beige/i2c.h>
+#include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_svga_render.h>
+#include <beige/plat_unused.h>
+#include <beige/vid_vinput.h>
+#include <beige/vid_tv.h>
+#include "vid_oak_spitfire.h"
+
+#define BIOS_RV111_PATH  "roms/video/oti/Real Vision RV111 (OTI64111) 111.18.bin"
+#define BIOS_64111_PATH  "roms/video/oti/Oak OTI-64111 Spitfire 1996-11-05.vbi"
+#define BIOS_WARP5_PATH  "roms/video/oti/Oak Warp 5 (OTI64317) 1997-11-24.bin"
+
+static int spf_do_log = -1;
+
+int
+spitfire_log_level(void)
+{
+    if (spf_do_log < 0) {
+        const char *e = getenv("BEIGE_SPITFIRE_LOG");
+        spf_do_log    = e ? atoi(e) : 0;
+    }
+    return spf_do_log;
+}
+
+void
+spitfire_log(int lvl, const char *fmt, ...)
+{
+    va_list ap;
+
+    if (spitfire_log_level() < lvl)
+        return;
+    va_start(ap, fmt);
+    pclog_ex(fmt, ap);
+    va_end(ap);
+}
+
+static video_timings_t timing_spitfire = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 4, .read_b = 10, .read_w = 10, .read_l = 20 };
+
+static void spitfire_update_mappings(spitfire_t *spf);
+
+/* ---- Clocks -------------------------------------------------------------- */
+
+static double
+spitfire_clock_word(uint16_t w)
+{
+    int n = w & 0xff;
+    int m = (w >> 8) & 0x3f;
+    int p = (w >> 14) & 3;
+
+    return 14318180.0 * (double) (n + 8) / (double) (m + 2) / (double) (1 << p);
+}
+
+static double
+spitfire_vclk(spitfire_t *spf)
+{
+    int sel = (spf->svga.miscout >> 2) & 3;
+    int idx = (sel == 0) ? 8 : ((sel == 1) ? 0x0a : 0x0c);
+
+    double f = spitfire_clock_word(spf->xio[idx] | (spf->xio[idx + 1] << 8));
+    if ((f < 5000000.0) || (f > 250000000.0))
+        f = (sel == 1) ? 28322000.0 : 25175000.0;
+    return f;
+}
+
+/* ---- Rendering ----------------------------------------------------------- */
+
+static void
+spitfire_recalctimings(svga_t *svga)
+{
+    spitfire_t *spf = (spitfire_t *) svga->priv;
+    uint8_t     pix = spf->regs[0x38];
+
+    svga->clock = (cpuclock * (double) (1ULL << 32)) / spitfire_vclk(spf);
+
+    if (spf->regs[0x30] & 0x01)
+        svga->vtotal += 0x400;
+    if (spf->regs[0x30] & 0x02)
+        svga->vblankstart += 0x400;
+    if (spf->regs[0x30] & 0x04)
+        svga->vsyncstart += 0x400;
+    if (spf->regs[0x30] & 0x02)
+        svga->dispend += 0x400;
+    if (spf->regs[0x30] & 0x08)
+        svga->rowoffset |= 0x100;
+    svga->interlace = !!(spf->regs[0x30] & 0x80);
+
+    svga->memaddr_latch |= (spf->regs[0x31] & 0x7f) << 16;
+
+    svga->fb_only = !!(spf->regs[0x21] & 0x04);
+
+    if (!(spf->regs[0x21] & 0x04) || !(svga->gdcreg[6] & 1) || ((pix & 0x0f) == 0))
+        return;
+
+    /* Packed pixel: the offset counts 8 bytes (quad words). */
+    svga->rowoffset <<= 1;
+
+    switch ((pix >> 5) & 3) {
+        case 1:
+            svga->bpp    = spf->hicolor;
+            svga->render = (svga->bpp == 15) ? svga_render_15bpp_highres : svga_render_16bpp_highres;
+            break;
+        case 2:
+            svga->bpp    = 24;
+            svga->render = svga_render_24bpp_highres;
+            break;
+        case 3:
+            svga->bpp    = 32;
+            svga->render = svga_render_32bpp_highres;
+            break;
+        default:
+            svga->bpp    = 8;
+            svga->render = svga_render_8bpp_highres;
+            break;
+    }
+
+    /* Hi-colour and true colour double or triple the horizontal timings inside the
+       chip (21h bits 0/1): the CRTC is then programmed in pixels. Without them the
+       CRTC counts bytes. */
+    if (svga->bpp > 8) {
+        int bytes = (svga->bpp == 15) ? 2 : (svga->bpp / 8);
+        int mul   = (spf->regs[0x21] & 0x02) ? 3 : ((spf->regs[0x21] & 0x01) ? 2 : 1);
+
+        if (bytes > mul) {
+            svga->hdisp /= (bytes / mul);
+            svga->dots_per_clock /= (bytes / mul);
+        }
+    }
+
+    if (svga->seqregs[1] & 0x08) {
+        svga->hdisp >>= 1;
+        svga->dots_per_clock >>= 1;
+    }
+
+    spitfire_log(2, "Spitfire: mode %dx%d %d bpp, ER21 %02x ER38 %02x rowoff %d clk %.3f MHz\n",
+                 svga->hdisp, svga->dispend, svga->bpp, spf->regs[0x21], pix, svga->rowoffset,
+                 spitfire_vclk(spf) / 1000000.0);
+}
+
+/* ---- Extended registers (3DE/3DF) ---------------------------------------- */
+
+static void
+spitfire_update_banks(spitfire_t *spf)
+{
+    svga_t *svga = &spf->svga;
+
+    if (spf->regs[0x21] & 0x04) {
+        svga->read_bank  = (spf->regs[0x23] & 0x7f) << 16;
+        svga->write_bank = (spf->regs[0x24] & 0x7f) << 16;
+    } else {
+        /* VGA modes: the segment counts 64K of CPU address, which is 256K of the
+           planes (the BIOS's memory sizing relies on it). */
+        svga->read_bank  = (spf->regs[0x23] & 0x7f) << 16;
+        svga->write_bank = (spf->regs[0x24] & 0x7f) << 16;
+    }
+}
+
+static void
+spitfire_ext_write(spitfire_t *spf, uint8_t idx, uint8_t val)
+{
+    svga_t *svga = &spf->svga;
+    uint8_t old  = spf->regs[idx];
+
+    spitfire_log(3, "Spitfire: ER%02x <- %02x\n", idx, val);
+
+    switch (idx) {
+        case 0x00: /* backward compatible ID / version: read only */
+        case 0x01:
+        case 0x07: /* hardware configuration 1-3: strapped */
+        case 0x08:
+        case 0x09:
+        case 0x0d: /* DIP switches */
+            return;
+        case 0x02: /* status: the BIOS writes the memory size */
+            spf->regs[idx] = val;
+            break;
+        case 0x0c: /* I2C */
+            spf->regs[idx] = val & 0x0f;
+            i2c_gpio_set(spf->i2c, val & 1, (val >> 1) & 1);
+            return;
+        case 0x11: /* compatible segment: images of 23/24 bits 3:0 */
+            spf->regs[0x11] = val;
+            spf->regs[0x23] = (spf->regs[0x23] & 0x70) | (val & 0x0f);
+            spf->regs[0x24] = (spf->regs[0x24] & 0x70) | (val >> 4);
+            spitfire_update_banks(spf);
+            return;
+        case 0x23:
+        case 0x24:
+            spf->regs[idx]  = val & 0x7f;
+            spf->regs[0x11] = (spf->regs[0x23] & 0x0f) | ((spf->regs[0x24] & 0x0f) << 4);
+            spitfire_update_banks(spf);
+            return;
+        case 0x25:
+            spf->regs[0x23] = spf->regs[0x24] = spf->regs[0x25] = val & 0x7f;
+            spf->regs[0x11] = (val & 0x0f) | ((val & 0x0f) << 4);
+            spitfire_update_banks(spf);
+            return;
+        case 0x14:
+        case 0x15:
+            spf->regs[idx] = val;
+            spitfire_update_mappings(spf);
+            return;
+        case 0x21:
+            spf->regs[idx] = val;
+            spitfire_update_banks(spf);
+            svga_recalctimings(svga);
+            return;
+        case 0x06:
+        case 0x30:
+        case 0x31:
+        case 0x33:
+        case 0x38:
+            spf->regs[idx] = val;
+            if (old != val)
+                svga_recalctimings(svga);
+            return;
+        default:
+            spf->regs[idx] = val;
+            break;
+    }
+}
+
+static uint8_t
+spitfire_ext_read(spitfire_t *spf, uint8_t idx)
+{
+    uint8_t ret = spf->regs[idx];
+
+    switch (idx) {
+        case 0x0c:
+            ret = (spf->regs[0x0c] & 0x0f) | (i2c_gpio_get_scl(spf->i2c) ? 0x10 : 0) |
+                  (i2c_gpio_get_sda(spf->i2c) ? 0x20 : 0);
+            break;
+        case 0x25:
+            ret = spf->regs[0x24];
+            break;
+        default:
+            break;
+    }
+    spitfire_log(4, "Spitfire: ER%02x -> %02x\n", idx, ret);
+    return ret;
+}
+
+static void
+spitfire_out(uint16_t addr, uint8_t val, void *priv)
+{
+    spitfire_t *spf  = (spitfire_t *) priv;
+    svga_t     *svga = &spf->svga;
+    uint8_t     old;
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3de:
+            spf->ext_idx = val;
+            return;
+        case 0x3df:
+            spitfire_ext_write(spf, spf->ext_idx, val);
+            return;
+        case 0x3c2:
+            svga_out(addr, val, svga);
+            svga_recalctimings(svga);
+            return;
+        case 0x3d4:
+            svga->crtcreg = val & 0x3f;
+            return;
+        case 0x3d5:
+            if (svga->crtcreg > 0x18)
+                return;
+            if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
+                return;
+            if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
+                val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            old                       = svga->crtc[svga->crtcreg];
+            svga->crtc[svga->crtcreg] = val;
+            if (old != val) {
+                if ((svga->crtcreg < 0x0e) || (svga->crtcreg > 0x10)) {
+                    if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
+                        svga->fullchange = 3;
+                        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) +
+                                              ((svga->crtc[8] & 0x60) >> 5);
+                    } else {
+                        svga->fullchange = changeframecount;
+                        svga_recalctimings(svga);
+                    }
+                }
+            }
+            return;
+        default:
+            break;
+    }
+    svga_out(addr, val, svga);
+}
+
+static uint8_t
+spitfire_in(uint16_t addr, void *priv)
+{
+    spitfire_t *spf  = (spitfire_t *) priv;
+    svga_t     *svga = &spf->svga;
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3de:
+            return spf->ext_idx;
+        case 0x3df:
+            return spitfire_ext_read(spf, spf->ext_idx);
+        case 0x3d4:
+            return svga->crtcreg;
+        case 0x3d5:
+            if (svga->crtcreg > 0x18)
+                return 0xff;
+            return svga->crtc[svga->crtcreg];
+        default:
+            break;
+    }
+    return svga_in(addr, svga);
+}
+
+/* ---- Extended I/O block (PCI BAR 2) -------------------------------------- */
+
+static void
+spitfire_xio_write(uint16_t addr, uint8_t val, void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+    uint8_t     off = addr & 0xff;
+
+    switch (off) {
+        case 0xe4:
+            spf->xio_idx = val;
+            break;
+        case 0x90:
+            /* I2C: bit 0 SCL, bit 1 SDA (OAKI2C.DLL's lines on chips whose 3DF
+               index 0 reads 6 and index 1 bits 7:4 read 0) */
+            spf->xio_raw[off] = val;
+            i2c_gpio_set(spf->i2c, val & 1, (val >> 1) & 1);
+            break;
+        case 0xe5:
+            spitfire_log(3, "Spitfire: XR%02x <- %02x\n", spf->xio_idx, val);
+            spf->xio[spf->xio_idx] = val;
+            if ((spf->xio_idx >= 0x08) && (spf->xio_idx <= 0x0d))
+                svga_recalctimings(&spf->svga);
+            spitfire_xr_write(spf, spf->xio_idx, val);
+            break;
+        default:
+            spitfire_log(1, "Spitfire: XIO %02x <- %02x\n", off, val);
+            spf->xio_raw[off] = val;
+            break;
+    }
+}
+
+static uint8_t
+spitfire_xio_read(uint16_t addr, void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+    uint8_t     off = addr & 0xff;
+    uint8_t     ret;
+
+    switch (off) {
+        case 0xe4:
+            ret = spf->xio_idx;
+            break;
+        case 0xe5:
+            ret = spitfire_xr_read(spf, spf->xio_idx);
+            break;
+        case 0x90:
+            ret = (spf->xio_raw[0x90] & 0xfc) | (i2c_gpio_get_scl(spf->i2c) ? 1 : 0) |
+                  (i2c_gpio_get_sda(spf->i2c) ? 2 : 0);
+            break;
+        default:
+            ret = spf->xio_raw[off];
+            spitfire_log(1, "Spitfire: XIO %02x -> %02x\n", off, ret);
+            break;
+    }
+    return ret;
+}
+
+/* ---- Memory-mapped registers (PCI BAR 0) ---------------------------------- */
+
+static uint8_t
+spitfire_mmio_readb(uint32_t addr, void *priv)
+{
+    return spitfire_mm_read((spitfire_t *) priv, addr & 0xff);
+}
+
+static uint16_t
+spitfire_mmio_readw(uint32_t addr, void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+    return spitfire_mm_read(spf, addr & 0xff) | (spitfire_mm_read(spf, (addr + 1) & 0xff) << 8);
+}
+
+static uint32_t
+spitfire_mmio_readl(uint32_t addr, void *priv)
+{
+    return spitfire_mmio_readw(addr, priv) | (spitfire_mmio_readw(addr + 2, priv) << 16);
+}
+
+static void
+spitfire_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    spitfire_mm_write((spitfire_t *) priv, addr & 0xff, val);
+}
+
+static void
+spitfire_mmio_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+    spitfire_mm_write(spf, addr & 0xff, val & 0xff);
+    spitfire_mm_write(spf, (addr + 1) & 0xff, val >> 8);
+}
+
+static void
+spitfire_mmio_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    spitfire_mmio_writew(addr, val & 0xffff, priv);
+    spitfire_mmio_writew(addr + 2, val >> 16, priv);
+}
+
+/* ---- PCI ------------------------------------------------------------------ */
+
+static void
+spitfire_update_mappings(spitfire_t *spf)
+{
+    svga_t  *svga = &spf->svga;
+    uint32_t base;
+
+    io_removehandler(0x03c0, 0x0020, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
+    if (spf->xio_base)
+        io_removehandler(spf->xio_base, 0x100, spitfire_xio_read, NULL, NULL, spitfire_xio_write, NULL, NULL, spf);
+    io_removehandler(0x03de, 0x0002, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
+
+    if (spf->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO) {
+        io_sethandler(0x03c0, 0x0020, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
+        io_sethandler(0x03de, 0x0002, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
+        spf->xio_base = (spf->pci_regs[0x19] << 8) | (spf->pci_regs[0x1a] << 16);
+        if (spf->xio_base && (spf->xio_base < 0x10000))
+            io_sethandler(spf->xio_base, 0x100, spitfire_xio_read, NULL, NULL, spitfire_xio_write, NULL, NULL, spf);
+        else
+            spf->xio_base = 0;
+    } else
+        spf->xio_base = 0;
+
+    mem_mapping_disable(&svga->mapping);
+    mem_mapping_disable(&spf->linear_mapping);
+    mem_mapping_disable(&spf->mmio_mapping);
+
+    if (!(spf->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM))
+        return;
+
+    switch (svga->gdcreg[6] & 0x0c) {
+        case 0x0:
+            mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
+            svga->banked_mask = 0xffff;
+            break;
+        case 0x4:
+            mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
+            svga->banked_mask = 0xffff;
+            break;
+        case 0x8:
+            mem_mapping_set_addr(&svga->mapping, 0xb0000, 0x08000);
+            svga->banked_mask = 0x7fff;
+            break;
+        default:
+            mem_mapping_set_addr(&svga->mapping, 0xb8000, 0x08000);
+            svga->banked_mask = 0x7fff;
+            break;
+    }
+
+    base = (spf->pci_regs[0x17] << 24) | ((spf->pci_regs[0x16] & 0x80) << 16);
+    if (base && (spf->regs[0x15] & 0x40))
+        mem_mapping_set_addr(&spf->linear_mapping, base, 0x800000);
+
+    base = (spf->pci_regs[0x13] << 24) | (spf->pci_regs[0x12] << 16) | (spf->pci_regs[0x11] << 8);
+    if (base && (spf->regs[0x15] & 0x80))
+        mem_mapping_set_addr(&spf->mmio_mapping, base, 0x100);
+}
+
+static uint8_t
+spitfire_pci_read(int func, int addr, UNUSED(int len), void *priv)
+{
+    const spitfire_t *spf = (spitfire_t *) priv;
+    uint8_t           ret = 0xff;
+
+    if (func)
+        return 0xff;
+
+    switch (addr) {
+        case 0x00:
+            ret = 0x4e;
+            break;
+        case 0x01:
+            ret = 0x10;
+            break;
+        case 0x02:
+            ret = spf->device_id & 0xff;
+            break;
+        case 0x03:
+            ret = spf->device_id >> 8;
+            break;
+        case 0x04:
+            ret = spf->pci_regs[0x04] & 0xa7;
+            break;
+        case 0x05:
+            ret = spf->pci_regs[0x05] & 0x02;
+            break;
+        case 0x06:
+            ret = 0x80;
+            break;
+        case 0x07:
+            ret = 0x02; /* medium DEVSEL */
+            break;
+        case 0x08:
+            ret = spf->revision;
+            break;
+        case 0x09:
+        case 0x0a:
+            ret = 0x00;
+            break;
+        case 0x0b:
+            ret = 0x03;
+            break;
+        case 0x10: /* BAR 0: memory-mapped registers, 256 bytes */
+            ret = 0x00;
+            break;
+        case 0x11:
+        case 0x12:
+        case 0x13:
+            ret = spf->pci_regs[addr];
+            break;
+        case 0x14: /* BAR 1: frame buffer, 8 MB */
+        case 0x15:
+            ret = 0x00;
+            break;
+        case 0x16:
+            ret = spf->pci_regs[0x16] & 0x80;
+            break;
+        case 0x17:
+            ret = spf->pci_regs[0x17];
+            break;
+        case 0x18: /* BAR 2: extended I/O, 256 bytes */
+            ret = 0x01;
+            break;
+        case 0x19:
+        case 0x1a:
+        case 0x1b:
+            ret = spf->pci_regs[addr];
+            break;
+        case 0x2c:
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            ret = spf->pci_regs[addr];
+            break;
+        case 0x30:
+            ret = spf->pci_regs[0x30] & 0x01;
+            break;
+        case 0x31:
+            ret = 0x00;
+            break;
+        case 0x32:
+        case 0x33:
+            ret = spf->pci_regs[addr];
+            break;
+        case 0x3c:
+            ret = spf->pci_regs[0x3c];
+            break;
+        case 0x3d:
+            ret = PCI_INTA;
+            break;
+        case 0x3e:
+            ret = 0xff;
+            break;
+        case 0x3f:
+            ret = 0x01;
+            break;
+        default:
+            ret = 0x00;
+            break;
+    }
+    return ret;
+}
+
+static void
+spitfire_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    if (func)
+        return;
+
+    switch (addr) {
+        case 0x04:
+            spf->pci_regs[0x04] = val & 0xa7;
+            spitfire_update_mappings(spf);
+            break;
+        case 0x05:
+            spf->pci_regs[0x05] = val & 0x02;
+            break;
+        case 0x07:
+            spf->pci_regs[0x07] &= ~(val & 0x38);
+            break;
+        case 0x11:
+        case 0x12:
+        case 0x13:
+        case 0x16:
+        case 0x17:
+        case 0x19:
+        case 0x1a:
+        case 0x1b:
+            spf->pci_regs[addr] = val;
+            spitfire_update_mappings(spf);
+            break;
+        case 0x30:
+        case 0x32:
+        case 0x33:
+            spf->pci_regs[addr] = val;
+            if (addr == 0x32)
+                spf->pci_regs[0x32] &= 0x80;
+            if ((spf->pci_regs[0x30] & 0x01) && (spf->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
+                uint32_t a = (spf->pci_regs[0x33] << 24) | (spf->pci_regs[0x32] << 16);
+                mem_mapping_set_addr(&spf->bios_rom.mapping, a, 0x8000);
+            } else
+                mem_mapping_disable(&spf->bios_rom.mapping);
+            break;
+        case 0x3c:
+            spf->pci_regs[0x3c] = val;
+            break;
+        default:
+            break;
+    }
+}
+
+void
+spitfire_set_irq(spitfire_t *spf, int on)
+{
+    if (on)
+        pci_set_irq(spf->slot, PCI_INTA, &spf->irq_state);
+    else
+        pci_clear_irq(spf->slot, PCI_INTA, &spf->irq_state);
+}
+
+/* ---- Device ---------------------------------------------------------------- */
+
+static void
+spitfire_vblank_start(svga_t *svga)
+{
+    spitfire_t *spf = (spitfire_t *) svga->priv;
+
+    spitfire_video_vblank(spf);
+}
+
+static void *
+spitfire_init(const device_t *info)
+{
+    spitfire_t *spf = calloc(1, sizeof(spitfire_t));
+    const char *fn;
+
+    spf->chip       = info->local;
+    spf->device_id  = (spf->chip == SPITFIRE_64317) ? 0x0317 : 0x0111;
+    spf->revision   = 0x00;
+    spf->vram_size  = device_get_config_int("memory") << 20;
+    spf->hicolor    = 16;
+
+    if (spf->chip == SPITFIRE_64317)
+        fn = BIOS_WARP5_PATH;
+    else if (device_get_config_int("bios") == 1)
+        fn = BIOS_64111_PATH;
+    else
+        fn = BIOS_RV111_PATH;
+    rom_init(&spf->bios_rom, fn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    mem_mapping_disable(&spf->bios_rom.mapping);
+
+    video_inform(VIDEO_FLAG_TYPE_SPECIAL, &timing_spitfire);
+
+    svga_init(info, &spf->svga, spf, spf->vram_size, spitfire_recalctimings, spitfire_in, spitfire_out,
+              spitfire_hwcursor_draw, spitfire_overlay_draw);
+    spf->svga.vblank_start  = spitfire_vblank_start;
+    spf->svga.decode_mask   = 0x7fffff;
+    spf->svga.packed_chain4 = 1;
+
+    mem_mapping_add(&spf->linear_mapping, 0, 0, svga_readb_linear, svga_readw_linear, svga_readl_linear,
+                    svga_writeb_linear, svga_writew_linear, svga_writel_linear, NULL, MEM_MAPPING_EXTERNAL,
+                    &spf->svga);
+    mem_mapping_add(&spf->mmio_mapping, 0, 0, spitfire_mmio_readb, spitfire_mmio_readw, spitfire_mmio_readl,
+                    spitfire_mmio_writeb, spitfire_mmio_writew, spitfire_mmio_writel, NULL, MEM_MAPPING_EXTERNAL,
+                    spf);
+    mem_mapping_disable(&spf->linear_mapping);
+    mem_mapping_disable(&spf->mmio_mapping);
+    mem_mapping_disable(&spf->svga.mapping);
+
+    /* Straps. 07h: PCI bus (bits 4:2 = 100b), 256Kx16 DRAM, an 8-bit ROM. 08h: ROM
+       decode on, 32K, a 33 MHz bus. */
+    /* 3DF index 0 reads 6 and index 1 bits 7:4 0 on the 64111: the BIOS and
+       OAKI2C.DLL tell it from the older Spitfires so (the I2C lines then sit at
+       extended I/O 90h). */
+    spf->regs[0x00] = 0x06;
+    spf->regs[0x01] = 0x00;
+    spf->regs[0x02] = 0x0a;
+    spf->regs[0x07] = 0x30;
+    spf->regs[0x08] = 0x84;
+    spf->regs[0x09] = 0x00;
+    spf->regs[0x0d] = 0xff;
+    spf->regs[0x10] = 0xf5;
+    spf->regs[0x15] = 0x40;
+    spf->regs[0x19] = 0x01;
+    spf->regs[0x20] = 0x81;
+    spf->regs[0x26] = 0x01;
+    spf->regs[0x27] = 0x10;
+    spf->regs[0x28] = 0x03;
+    spf->regs[0x29] = 0x04;
+
+    spf->pci_regs[0x04] = 0x00;
+    spf->pci_regs[0x33] = 0x00;
+
+    spf->i2c = i2c_gpio_init("i2c_spitfire");
+
+    spitfire_cop_init(spf);
+    spitfire_video_init(spf);
+
+    pci_add_card(PCI_ADD_VIDEO, spitfire_pci_read, spitfire_pci_write, spf, &spf->slot);
+
+    return spf;
+}
+
+static void
+spitfire_close(void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    spitfire_video_close(spf);
+    svga_close(&spf->svga);
+    i2c_gpio_close(spf->i2c);
+    free(spf);
+}
+
+static void
+spitfire_speed_changed(void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    svga_recalctimings(&spf->svga);
+}
+
+static void
+spitfire_force_redraw(void *priv)
+{
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    spf->svga.fullchange = changeframecount;
+}
+
+static int
+rv111_available(void)
+{
+    return rom_present(BIOS_RV111_PATH);
+}
+
+static int
+warp5_available(void)
+{
+    return rom_present(BIOS_WARP5_PATH);
+}
+
+#define SPITFIRE_MEM_CONFIG(def)                                                     \
+    {                                                                                \
+        .name           = "memory",                                                  \
+        .description    = "Memory size",                                             \
+        .type           = CONFIG_SELECTION,                                          \
+        .default_string = NULL,                                                      \
+        .default_int    = (def),                                                     \
+        .file_filter    = NULL,                                                      \
+        .spinner        = { 0 },                                                     \
+        .selection      = {                                                          \
+            { .description = "1 MB", .value = 1 },                                   \
+            { .description = "2 MB", .value = 2 },                                   \
+            { .description = "4 MB", .value = 4 },                                   \
+            { .description = ""                }                                     \
+        },                                                                           \
+        .bios           = { { 0 } }                                                  \
+    }
+
+static const device_config_t rv111_config[] = {
+    // clang-format off
+    SPITFIRE_MEM_CONFIG(2),
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Real Vision RV111 (111.18, 1996-08-31)", .value = 0 },
+            { .description = "Oak OTI-64111 (1996-11-05)",             .value = 1 },
+            { .description = ""                                                   }
+        },
+        .bios           = { { 0 } }
+    },
+    SPITFIRE_TV_CONFIG,
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+static const device_config_t warp5_config[] = {
+    // clang-format off
+    SPITFIRE_MEM_CONFIG(4),
+    SPITFIRE_TV_CONFIG,
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t oti64111_rv111_device = {
+    .name          = "Real Vision RV111 (Oak OTI-64111 Spitfire, TV)",
+    .internal_name = "oti64111_rv111",
+    .flags         = DEVICE_PCI,
+    .local         = SPITFIRE_64111,
+    .init          = spitfire_init,
+    .close         = spitfire_close,
+    .reset         = NULL,
+    .available     = rv111_available,
+    .speed_changed = spitfire_speed_changed,
+    .force_redraw  = spitfire_force_redraw,
+    .config        = rv111_config
+};
+
+const device_t oti64317_warp5_device = {
+    .name          = "Oak Warp 5 (OTI-64317, TV)",
+    .internal_name = "oti64317_warp5",
+    .flags         = DEVICE_PCI,
+    .local         = SPITFIRE_64317,
+    .init          = spitfire_init,
+    .close         = spitfire_close,
+    .reset         = NULL,
+    .available     = warp5_available,
+    .speed_changed = spitfire_speed_changed,
+    .force_redraw  = spitfire_force_redraw,
+    .config        = warp5_config
+};

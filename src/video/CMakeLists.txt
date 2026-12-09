@@ -202,6 +202,9 @@ add_library(vid OBJECT
     vid_ht216.c
     vid_ncr77c22.c
     vid_oak_oti.c
+    vid_oak_spitfire.c
+    vid_oak_spitfire_mm.c
+    vid_oak_spitfire_video.c
 
     # Paradise
     vid_paradise.c
