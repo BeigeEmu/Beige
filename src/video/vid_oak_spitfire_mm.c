@@ -242,17 +242,15 @@ cop_pixel(spitfire_t *spf, cop_op_t *op, int sx, int sy, int px, int py, int dx,
 
     dv = cop_read_pixel(spf, d, dx, dy);
 
+    /* The 64107 book's table is garbled (000 always inhibit, 011 dest = value,
+       110 dest <> value, "always false" and a default of 06h without their
+       rows). Oak's Windows driver leaves 06h in it for every ordinary
+       operation, so 06h is taken as the reset state, compare off. */
     switch (op->cc_cond) {
         case 0:
             return;
-        case 2:
         case 3:
             if (dv == op->cc)
-                return;
-            break;
-        case 6:
-        case 7:
-            if (dv != op->cc)
                 return;
             break;
         default:
@@ -480,7 +478,7 @@ spitfire_cop_init(spitfire_t *spf)
 {
     for (int i = 0; i < 4; i++)
         spf->maps[i].format = 3;
-    spf->mm[0x4a] = 4;
+    spf->mm[0x4a] = 6;
     spf->mm[0x50] = spf->mm[0x51] = spf->mm[0x52] = spf->mm[0x53] = 0xff;
     spf->mm[0x94] = 0x10;
 }
