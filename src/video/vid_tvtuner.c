@@ -141,7 +141,14 @@ tvtuner_freq(const tvtuner_t *t)
 void
 tvtuner_set_afc_idle(tvtuner_t *t, int code)
 {
-    t->afc_idle = code;
+    /* Oak's TV application takes a channel as found unless the code is 4
+       or more (bit 2 set), so its cards read 4, as does the FlyVideo 3000;
+       every other card's software is served by 0. */
+    if (t) {
+        t->afc_idle = code & 7;
+        if (!t->locked)
+            t->afc = t->afc_idle;
+    }
 }
 
 /* The status byte's ADC (bits 2:0) reads the IF's AFC: 2 on the carrier
@@ -296,7 +303,7 @@ tvtuner_reset(tvtuner_t *t)
     t->programmed = 0;
     t->por        = 1;
     t->pos        = 0;
-    t->afc        = 0;
+    t->afc        = t->afc_idle;
     t->locked     = 0;
 }
 

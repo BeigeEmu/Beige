@@ -590,6 +590,8 @@ extern const device_t oti077_pcs44c_device;
 extern const device_t oti077_device;
 extern const device_t oti087_isa_device; /* Beige */
 extern const device_t oti087_vlb_device; /* Beige */
+extern const device_t oti64111_rv111_device; /* Beige */
+extern const device_t oti64317_warp5_device; /* Beige */
 
 /* Paradise/WD (S)VGA */
 extern const device_t paradise_pvga1a_pc2086_device;
