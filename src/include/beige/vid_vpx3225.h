@@ -55,6 +55,9 @@ extern int vpx3225_field(const vpx3225_t *dev);
    asserted (8-bit port, double clock: two bytes a pixel); returns its
    length in bytes. */
 extern int vpx3225_field_lines(vpx3225_t *dev);
+/* The video port drives data (not in a low power mode); with it
+   tri-stated, a capture port sees no fields. */
+extern int vpx3225_port_active(const vpx3225_t *dev);
 extern int vpx3225_line(vpx3225_t *dev, int line, uint8_t *dst);
 /* The scan line of the field (from the end of VREF) an output line comes
    on: a capture port's line counter runs through the blank lines too. */
