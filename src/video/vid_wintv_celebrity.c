@@ -95,6 +95,11 @@ typedef struct celeb_t {
     uint8_t       saa_sub;
     int           clk_done;
     uint16_t      clk_count;
+    uint8_t       ttx_reg[12];        /* SAA5246A R0-R11 */
+    uint8_t       ttx_mem[8][32][40]; /* its page memory: chapter, row, column */
+    uint8_t       ttx_req[4][10];     /* page requests, per acquisition circuit */
+    int           ttx_pos;
+    uint8_t       ttx_sub;
     int           key_index; /* digital key: the VGA pixel index (-1: by 9Ch) */
     uint8_t       st61;      /* WinTV-Prism: 61h's event bits, set at each field */
     uint8_t       ext[16];   /* WinTV-Prism: external registers (index 01xxh) */
@@ -1823,16 +1828,117 @@ prism_saa_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *pri
     return 1;
 }
 
-/* SAA5246 teletext at 22h: answers, holds nothing (no teletext) */
-static uint8_t
-prism_ttx_read(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *priv))
+/* SAA5246A teletext decoder (IVT1.0) at 22h, its I2C side as the data sheet
+   (Jan. 1993) has it: R0-R10 written from a subaddress with
+   auto-increment (R3, R7 and R11 do not move on), R11 the cursor data --
+   the page memory at chapter R8, row R9, column R10, the column moving on
+   at each access -- and R11B the device status, read instead of R11 while
+   R0 bit 0 is set. A read has no subaddress. Hauppauge's WINTEXT.DLL
+   (WTXT_*) works through these alone: R11B's ROM version (bits 6:2),
+   page requests in R2/R3, row 25 column 8 bit 4 (PBLF, "page being looked
+   for": the DLL sets it with the request, the decoder clears it once the
+   page has come in) and reading rows 0-25 (rows 32 and up are the
+   chapter + 4: extension packets).
+   Our video sources carry no VBI lines, so no page ever arrives: R11B
+   says no teletext data (bit 1 clear), video present and locked (bit 0)
+   when the source has a signal, 525 lines (bit 7) on the NTSC plan, ROM 0
+   (SAA5246AP/E, West European), and PBLF stays set. */
+#define TTX_COLS 40
+
+static void
+prism_ttx_power(celeb_t *dev)
 {
-    return 0x00;
+    memset(dev->ttx_reg, 0, sizeof(dev->ttx_reg));
+    dev->ttx_reg[1] = dev->ttx_reg[5] = dev->ttx_reg[6] = 0x03;
+    memset(dev->ttx_mem, 0x20, sizeof(dev->ttx_mem));
+    dev->ttx_mem[0][0][7] = 0x07; /* alpha white, the page on hold */
+    dev->ttx_sub = 0;
+    dev->ttx_pos = 0;
+}
+
+static uint8_t *
+prism_ttx_cursor(celeb_t *dev)
+{
+    const int row = dev->ttx_reg[9] & 0x1f;
+    const int col = dev->ttx_reg[10] & 0x3f;
+
+    return &dev->ttx_mem[dev->ttx_reg[8] & 7][row][(col < TTX_COLS) ? col : (TTX_COLS - 1)];
+}
+
+static void
+prism_ttx_advance(celeb_t *dev)
+{
+    int col = (dev->ttx_reg[10] & 0x3f) + 1;
+
+    if (col >= TTX_COLS) {
+        col = 0;
+        dev->ttx_reg[9] = (dev->ttx_reg[9] & 0xe0) | ((dev->ttx_reg[9] + 1) & 0x1f);
+    }
+    dev->ttx_reg[10] = (dev->ttx_reg[10] & 0xc0) | col;
 }
 
 static uint8_t
-prism_ttx_write(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t data), UNUSED(void *priv))
+prism_ttx_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), void *priv)
 {
+    ((celeb_t *) priv)->ttx_pos = 0;
+    return 1;
+}
+
+static uint8_t
+prism_ttx_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+    uint8_t  v;
+
+    if (dev->ttx_reg[0] & 0x01) {
+        v = (dev->pal ? 0x00 : 0x80) | (dev->signal ? 0x01 : 0x00);
+        if (cel_log_on() >= 2)
+            cel_log("WinTV-Prism: SAA5246A status %02X\n", v);
+    } else {
+        v = *prism_ttx_cursor(dev);
+        prism_ttx_advance(dev);
+    }
+    return v;
+}
+
+static uint8_t
+prism_ttx_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+    uint8_t  r;
+
+    if (dev->ttx_pos++ == 0) {
+        dev->ttx_sub = data & 0x0f;
+        return 1;
+    }
+    r = dev->ttx_sub;
+    if (r > 11)
+        return 1;
+    if (r == 11) { /* cursor data: into the page memory */
+        *prism_ttx_cursor(dev) = data;
+        prism_ttx_advance(dev);
+        return 1;
+    }
+    if (r == 3) { /* page request data, column by column (SC2-SC0) */
+        const int circ = (dev->ttx_reg[2] >> 4) & 3;
+        const int col  = dev->ttx_reg[2] & 7;
+
+        if (col < 10)
+            dev->ttx_req[circ][col] = data & 0x1f;
+        dev->ttx_reg[2] = (dev->ttx_reg[2] & 0xf8) | ((col + 1) & 7);
+        if (cel_log_on() >= 2)
+            cel_log("WinTV-Prism: SAA5246A circuit %i request column %i = %02X\n", circ, col, data);
+        return 1;
+    }
+    if ((cel_log_on() >= 2) || ((cel_log_on() >= 1) && (dev->ttx_reg[r] != data)))
+        cel_log("WinTV-Prism: SAA5246A R%i = %02X\n", r, data);
+    dev->ttx_reg[r] = data;
+    if ((r == 8) && (data & 0x08)) { /* CLEAR MEM., self-resetting */
+        memset(dev->ttx_mem[data & 7], 0x20, 24 * sizeof(dev->ttx_mem[0][0]));
+        dev->ttx_reg[8] &= ~0x08;
+    }
+    if ((r != 7) && (r != 11))
+        dev->ttx_sub++;
     return 1;
 }
 
@@ -1860,6 +1966,7 @@ cel_reset(void *priv)
         dev->pidx     = 0;
         dev->clk_done = 0;
         memset(dev->saa, 0, sizeof(dev->saa));
+        prism_ttx_power(dev);
     }
     cel_aper_update(dev);
     cel_key_update(dev);
@@ -1909,7 +2016,7 @@ cel_init(const device_t *info)
     i2c_sethandler(bus, 0x40, 1, cel_tea_start, cel_tea_read, cel_tea_write, cel_tea_stop, dev);
     if (dev->prism) {
         i2c_sethandler(bus, 0x45, 1, prism_saa_start, prism_saa_read, prism_saa_write, cel_tea_stop, dev);
-        i2c_sethandler(bus, 0x11, 1, prism_saa_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
+        i2c_sethandler(bus, 0x11, 1, prism_ttx_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
     } else
         i2c_sethandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
 
@@ -1949,7 +2056,7 @@ cel_close(void *priv)
     i2c_removehandler(bus, 0x40, 1, cel_tea_start, cel_tea_read, cel_tea_write, cel_tea_stop, dev);
     if (dev->prism) {
         i2c_removehandler(bus, 0x45, 1, prism_saa_start, prism_saa_read, prism_saa_write, cel_tea_stop, dev);
-        i2c_removehandler(bus, 0x11, 1, prism_saa_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
+        i2c_removehandler(bus, 0x11, 1, prism_ttx_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
     } else
         i2c_removehandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
     tvtuner_close(dev->tuner);
