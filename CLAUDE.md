@@ -2262,7 +2262,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     S-video, TV sound at the SB16 line-in, recording (frames, 0 dropped). Open: a 320x240 recording holds the
     top half of the picture (the driver reads 240 lines at X_WIDTH from a frame the unit interleaves; 2026-12-09,
     branch `tvfix`: ATI2VXAE copies them with BM trigger 1 while its overlay reads the same buffers as woven
-    frames, so storing whole fields was tried and dropped -- it squashes the preview; see the report), and the
+    frames, so storing whole fields was tried and dropped -- it squashes the preview; see the report. Same day,
+    the drivers settle it: ATIVPEAE.DLL maps DDVP_INTERLEAVE to CAPTURE_CONFIG 20h (woven frame; skip-field
+    flags give type 0, neither gives 10h + bit 28), and ATI2VXAE's DxTransfer copies (dwEndLine - dwStartLine + 1)
+    x dwWidth x bpp/8 bytes from dwSurfaceOffset + dwStartLine x dwWidth x bpp/8, ignoring lPitch and
+    interleave; BM descriptors have no stride. So the half picture is ATI's driver with the Overlay Mixer's
+    interleaved video port, on a real card too: the emulation is left as it is), and the
     SB16 records only the host's input, so the TV sound is not in the AVI. ATI-TV 5.2 refuses the 4.12 driver.
   - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
     `doc/hardware/ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
