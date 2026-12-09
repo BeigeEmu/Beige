@@ -2231,7 +2231,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
     SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
     are taken.
-  - Hauppauge WinTV-Prism (2026-12-09, branch `prism`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
+  - Hauppauge WinTV-Prism (2026-12-09, branches `prism`, `prism2`, `prism3`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
     in `vid_wintv_celebrity.c` (`wintv_prism`, `dev->prism`), ISA, AuraVision VxP202 with a 16-bit index at
     base+0/1 and data at base+2 (index 7FFFh the word port for host reads), SAA7151B decoder (0Ch bits 6:5
     the source mux, 0Eh bit 2 Y/C), SAA5246 teletext stub, tuner, 32 KB memory window banked by a word write
@@ -2239,13 +2239,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `Work-Rigs\prism\re`): chip ID 0/1 = 2, the 28h/27h clock counter, 61h's event bits (9Fh set each field,
     a write clears), 97h bit 5 live, 38h bit 3 clear = Stop (freeze), C7h = 08h (WinTV's Standard X = 4),
     B0h-BDh the overlay window (screen x = (xs - 4) * step + 1, end (xe - 3) * step, the step from 95h bits
-    5:3 and 98h bit 7 in `prism_step`: 4 at 800x600/1024x768x16M, 2 at 640x480x16M; 8 bpp modes use an
-    unmodelled 1.25 prescale and show no overlay), external register 0 (index 0100h) the audio switch and
+    5:3 and 98h bit 7 in `prism_step`: bit 5 clear 1 or 2 by 98h bit 7, set bits 4:3 + 1; 4 at 800x600 and
+    1024x768, 2 at 640x480x16M, 1 at 640x480x256; D0h/D1h read the VGA line in steps (`prism_line_clocks`),
+    which the DLL needs in 16/256 colours or it scales x by 15/12; all six 8/24 bpp modes at 640-1024 line
+    up), external register 0 (index 0100h) the audio switch and
     volume pot (bit 7 on, 4 tuner, 3 external, 6 pot pulse, 5 up). Verified in WfW 3.11 (`Work-Rigs\prism\prism-wfw`, the driver ISO in
     `Driver ISOs`): detection, init, channel scan, tuning, the keyed overlay with the channel's picture, and
     Datei > Kopieren, BMP save and freeze (80h = 05h starts a host read of 81h-87h, format 3 = 4:2:2 words Y | U
-    << 8 / Y | V << 8, offset binary; formats 0-2 12-bit; the rectangle is filled from the picture on show, since how the VxP202's 38h-5Dh
-    place a capture in VRAM is unknown).
+    << 8 / Y | V << 8, offset binary; formats 0-2 12-bit). The capture is real: the DLL never writes 70h-72h or
+    81h-83h, so `cel_capture` fills VRAM from 0 at the overlay window's size (the read is that plus a line),
+    gated by 97h bit 5 / 38h bit 3, not 39h (CCh there), and without C8h-CAh (unwritten on the Prism). PAL:
+    WinTV Setup with Western Europe in `Work-Rigs\prism\prism-wfw-pal` (board `tv_plan` 1) tunes, scans
+    (Europa-5/16/22/37) and shows the channels; nothing PAL-specific needed fixing.
   - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `F:\Claude\Beige\Reports\FlyVideo 3000 and WinTV-Prism
     2026-12-08.md`): Philips SAA7134 (`vid_saa7134.c`, `flyvideo3000`, PCI 1131:7134, subsystem 5168:0138 from
     its EEPROM), the register map from Linux's saa7134 driver (the data sheet has none). Scaler tasks A/B with

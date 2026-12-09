@@ -256,11 +256,29 @@ cel_acq(const celeb_t *dev, int *w, int *h)
     *h = (y1 > y0) ? (y1 - y0 + 1) : (dev->pal ? 576 : 480);
 }
 
+static int prism_step(const celeb_t *dev);
+
 static void
 cel_capture_size(const celeb_t *dev, int *w, int *h)
 {
     int aw;
     int ah;
+
+    /* WinTV-Prism: the VxP202 scales the acquisition to the overlay window,
+       B0h-BDh (prism_overlay()), and shows it 1:1 -- WinTV reads back
+       exactly that rectangle plus a line (80h = 05h, 84h-87h: 320x241 for
+       its 320x240 window). 5Ch-5Fh are a filter table here (5Dh-5Fh written
+       in long loops), not the Celebrity's vertical scale. */
+    if (dev->prism) {
+        const int xs = dev->vxp[0xb0] | (((dev->vxp[0xb5] >> 5) & 7) << 8);
+        const int xe = dev->vxp[0xb4] | ((dev->vxp[0xb5] & 7) << 8);
+        const int ys = dev->vxp[0xb8] | (((dev->vxp[0xbd] >> 6) & 3) << 8);
+        const int ye = dev->vxp[0xbc] | ((dev->vxp[0xbd] & 3) << 8);
+
+        *w = (xe - xs + 1) * prism_step(dev);
+        *h = ye - ys + 2;
+        return;
+    }
 
     cel_acq(dev, &aw, &ah);
     *w = cel_scaled(aw, (dev->vxp[0x55] << 2) | (dev->vxp[0x54] >> 6));
@@ -309,7 +327,12 @@ cel_capture(celeb_t *dev)
     uint32_t  base;
     int       pitch;
 
-    if ((dev->vxp[0x39] & 0x08) || (dev->xf_mode == 2) || !dev->vin)
+    if ((!dev->prism && (dev->vxp[0x39] & 0x08)) || (dev->xf_mode == 2) || !dev->vin)
+        return;
+    /* WinTV-Prism: acquisition runs with 97h bit 5 and 38h bit 3 (see
+       cel_field(); its 39h ends up CCh, bit 3 is no freeze there);
+       stopped, VRAM keeps the frozen picture */
+    if (dev->prism && (!(dev->vxp[0x97] & 0x20) || !(dev->vxp[0x38] & 0x08)))
         return;
     cel_capture_size(dev, &w, &h);
     if ((w <= 0) || (h <= 0) || (w > 2048) || (h > 1024))
@@ -334,7 +357,10 @@ cel_capture(celeb_t *dev)
             int            v  = p[3];
             uint8_t       *d  = cel_px(dev, row + x);
 
-            cel_adjust(dev, &yy, &u, &v);
+            /* WinTV-Prism: C8h-CAh are not the Celebrity's picture
+               controls there (its overlay shows the picture as it comes) */
+            if (!dev->prism)
+                cel_adjust(dev, &yy, &u, &v);
             d[0] = yy;
             d[1] = u;
             d[2] = v;
@@ -835,12 +861,13 @@ cel_geom(const celeb_t *dev, int w, int h, cel_geom_t *g)
 /* WinTV-Prism: screen pixels per window step, the DLL's divisor DS:B0F4h
    (PCVIDEO.DLL 87:0B70h-0DC5h). It picks it from the VGA dot clock it
    measures and writes it into 95h bits 5:3 (seg77): bit 5 clear, 1 step,
-   or 2 with 98h bit 7 set (87:0BD2h); bit 5 set, bits 4:3 = 3 (1800h) 4,
-   2 (1000h) 3, 1 (0800h) 2 -- the values for DS:B0F8h = 1, which the
+   or 2 with 98h bit 7 set (87:0BD2h); bit 5 set, bits 4:3 plus 1 (its
+   measuring path 87:0999h-0A77h writes 20h/28h/30h/38h and counts 1-4 for
+   them; 87:0CA9h-0D2Dh 1800h 4, 1000h 3, 0800h 2) -- the values for DS:B0F8h = 1, which the
    Riva 128 modes gave (1024x768x16M 38h: 4; 640x480x16M 00h with 98h A0h:
    2; 800x600x16M 38h: 4). The DLL also multiplies the step by 2 or 3 for
-   another mode type (87:0D9Fh) and scales x before dividing (28:08A5h);
-   at 800x600x256 that came out 1.25 register units a pixel, not modelled. */
+   the VGA's "mode type" in 16/256 colours (87:0D9Fh, from D0h/D1h:
+   prism_line_clocks()). */
 static int
 prism_step(const celeb_t *dev)
 {
@@ -848,14 +875,31 @@ prism_step(const celeb_t *dev)
 
     if (!(v95 & 0x20))
         return (dev->vxp[0x98] & 0x80) ? 2 : 1;
-    switch ((v95 >> 3) & 3) {
-        case 3:
-            return 4;
-        case 2:
-            return 3;
-        default:
-            return 2;
-    }
+    return ((v95 >> 3) & 3) + 1;
+}
+
+/* WinTV-Prism: D0h/D1h (bits 10:0), the VGA's line in window steps -- its
+   horizontal total over prism_step(). PCVIDEO.DLL adds it to an x start
+   below 2 to wrap it (64:0222h), and in the 16- and 256-colour modes
+   (87:0662h, 87:06BCh) compares it, times the step, with the screen width:
+   under half the width it takes the VGA for one sending a pixel over three
+   steps (DS:B0F4h x 3), under the width over two (x 2), else one. That
+   B0F4h becomes WinTV's "HighResMode" (WTV_SetHighResMode's default, 6:030Ah)
+   and with it the overlay's x scale: read as 0, the 256-colour modes came
+   out x 3 (12 at 800x600), whose high bit the DLL sign-extends into a
+   15/12 scale, so the window was 1.25 register units a pixel and off the
+   magenta. */
+static int
+prism_line_clocks(const celeb_t *dev)
+{
+    const svga_t *svga = svga_get_pri();
+    int           n;
+
+    /* the line in dot clocks: its display timing over the dot clock's */
+    if (!svga || (svga->clock <= 0.0))
+        return 0;
+    n = (int) ((double) (svga->dispontime + svga->dispofftime) / svga->clock + 0.5) / prism_step(dev);
+    return (n > 0x7ff) ? 0x7ff : n;
 }
 
 /* WinTV-Prism's window (PCVIDEO.DLL 65:0000h): x start in B0h + B5h bits
@@ -1323,6 +1367,17 @@ cel_vxp_read(celeb_t *dev, uint8_t r)
             if (dev->prism)
                 v = (v & 0x78) | (dev->clk_done ? 0x80 : 0x00) | ((dev->clk_count >> 8) & 7);
             break;
+        case 0xd0:
+        case 0xd1: /* WinTV-Prism: VxP clocks a VGA line, bits 7:0 and 10:8 */
+            if (dev->prism) {
+                const int n = prism_line_clocks(dev);
+
+                v = (r == 0xd0) ? (n & 0xff) : ((v & 0xf8) | ((n >> 8) & 7));
+                if (cel_log_on() >= 3)
+                    cel_log("WinTV-Prism: line %i steps (step %i), read %02X = %02X\n", n,
+                            prism_step(dev), r, v);
+            }
+            break;
         case 0xd3: { /* the VGA input: 0 horizontal sync, 1 vertical retrace (60 Hz) */
             const double fr = fmod(t, 16683.0);
             const double ln = fmod(t, 31.78);
@@ -1334,31 +1389,6 @@ cel_vxp_read(celeb_t *dev, uint8_t r)
             break;
     }
     return v;
-}
-
-/* WinTV-Prism: the frame a host read returns. How the VxP202's acquisition
-   registers place it in VRAM is not known, so the rectangle being read is
-   filled with the picture on show, scaled to it. */
-static void
-prism_grab(celeb_t *dev)
-{
-    const int srch = dev->pal ? 576 : 480;
-
-    if ((dev->xf_w <= 0) || (dev->xf_h <= 0))
-        return;
-    for (int y = 0; y < dev->xf_h; y++) {
-        const uint8_t *src = &dev->pframe[((y * srch) / dev->xf_h) * 720 * 2];
-
-        for (int x = 0; x < dev->xf_w; x++) {
-            const int      sx = (x * 720) / dev->xf_w;
-            const uint8_t *p  = &src[(sx & ~1) * 2];
-            uint8_t       *d  = cel_px(dev, dev->xf_base + (uint32_t) y * dev->xf_pitch + x);
-
-            d[0] = src[sx * 2];
-            d[1] = p[1];
-            d[2] = p[3];
-        }
-    }
 }
 
 static void
@@ -1430,8 +1460,12 @@ cel_vxp_write(celeb_t *dev, uint8_t r, uint8_t val)
                for 61h bit 4 and reads the 7FFFh word port with REP INSW) */
             if (dev->prism) {
                 if ((val & 0x03) == 0x01) {
+                    int cw, ch;
+
                     cel_xf_setup(dev, 1);
-                    prism_grab(dev);
+                    cel_capture_size(dev, &cw, &ch);
+                    cel_log("WinTV-Prism: host read %ix%i at %06X, capture %ix%i at %06X, pitch %i\n", dev->xf_w,
+                            dev->xf_h, dev->xf_base, cw, ch, cel_reg24(dev, 0x70) * cel_ppu[cel_fmt(dev)], dev->xf_pitch);
                 }
                 else if (dev->xf_mode == 1)
                     dev->xf_mode = 0;
