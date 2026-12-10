@@ -410,6 +410,7 @@
 #define DWGCTRL_BLTMOD_BU24RGB        (0xf << 25)
 #define DWGCTRL_PATTERN               (1 << 29)
 #define DWGCTRL_TRANSC                (1 << 30)
+#define DWGCTRL_CLIPDIS               (UINT32_C(1) << 31) /* G200: clipping disabled */
 #define BOP(x)                        ((x) << 16)
 
 #define MACCESS_PWIDTH_MASK           (3 << 0)
@@ -668,6 +669,11 @@ typedef struct mystique_t {
            into the drawing registers while a primitive runs; see mystique_g200_org_apply(). */
         int      org_applied;
         int32_t  dst_off, src_off, z_off;
+        /* DWGCTL clipdis: the clipping registers as written, put back when the
+           primitive ends */
+        int      clip_saved;
+        uint16_t save_cxleft, save_cxright;
+        uint32_t save_ytop, save_ybot;
 
         /* The WARP setup engine is not emulated: its registers are kept and read back, its
            instruction memory too, and it is never busy. */
@@ -1962,6 +1968,22 @@ mystique_g200_org_apply(mystique_t *mystique)
     mystique->dwgreg.ar[0] += mystique->g200.src_off;
     mystique->dwgreg.ar[3] += mystique->g200.src_off;
     mystique->g200.org_applied = 1;
+
+    /* clipdis (DWGCTL bit 31): no clipping, whatever CXBNDRY,
+       YTOP and YBOT hold (Matrox's 5.55 driver leaves them as its last clipped
+       primitive set them and draws every solid fill with clipdis) */
+    mystique->g200.clip_saved = 0;
+    if (mystique->dwgreg.dwgctrl_running & DWGCTRL_CLIPDIS) {
+        mystique->g200.clip_saved   = 1;
+        mystique->g200.save_cxleft  = mystique->dwgreg.cxleft;
+        mystique->g200.save_cxright = mystique->dwgreg.cxright;
+        mystique->g200.save_ytop    = mystique->dwgreg.ytop;
+        mystique->g200.save_ybot    = mystique->dwgreg.ybot;
+        mystique->dwgreg.cxleft     = 0;
+        mystique->dwgreg.cxright    = 0xffff;
+        mystique->dwgreg.ytop       = 0;
+        mystique->dwgreg.ybot       = 0xffffffff;
+    }
 }
 
 static void
@@ -1970,6 +1992,13 @@ mystique_g200_org_undo(mystique_t *mystique)
     if (!mystique->g200.org_applied)
         return;
 
+    if (mystique->g200.clip_saved) {
+        mystique->dwgreg.cxleft   = mystique->g200.save_cxleft;
+        mystique->dwgreg.cxright  = mystique->g200.save_cxright;
+        mystique->dwgreg.ytop     = mystique->g200.save_ytop;
+        mystique->dwgreg.ybot     = mystique->g200.save_ybot;
+        mystique->g200.clip_saved = 0;
+    }
     mystique->dwgreg.ydst_lin -= mystique->g200.dst_off;
     mystique->dwgreg.ytop -= mystique->g200.dst_off;
     mystique->dwgreg.ybot -= mystique->g200.dst_off;
@@ -7641,9 +7670,20 @@ mystique_g200_sysmem_blit(mystique_t *mystique)
     int            count;
     uint8_t       *sbuf;
     uint8_t       *dbuf;
+    int            mono;
+    int            clipdis;
+    uint32_t       bltmod;
 
     if ((mystique->type != MGA_G200) || !(dstsys || srcsys))
         return 0;
+
+    /* A monochrome source (BMONOLEF/BMONOWF) is one bit a pixel, AR0/AR3/AR5
+       counted in bits from SRCORG, expanded to FCOL/BCOL (transc: BCOL
+       transparent). PC-VCR's remote draws its round buttons through a mask in
+       system memory this way. clipdis: no clipping. */
+    bltmod  = mystique->dwgreg.dwgctrl_running & DWGCTRL_BLTMOD_MASK;
+    mono    = (op == DWGCTRL_OPCODE_BITBLT) && ((bltmod == DWGCTRL_BLTMOD_BMONOLEF) || (bltmod == DWGCTRL_BLTMOD_BMONOWF));
+    clipdis = !!(mystique->dwgreg.dwgctrl_running & DWGCTRL_CLIPDIS);
 
     if ((op != DWGCTRL_OPCODE_BITBLT) && (op != DWGCTRL_OPCODE_FBITBLT)) {
         mystique_unsupported("G200 primitive %08x with a surface in system memory (DSTORG %08x, SRCORG %08x)\n",
@@ -7678,23 +7718,24 @@ mystique_g200_sysmem_blit(mystique_t *mystique)
         mystique->blitter_complete_refcount++;
         return 1;
     }
-    sbuf = malloc(count * bpp);
+    sbuf = malloc(count * bpp + 8);
     dbuf = malloc(count * bpp);
 
     for (int y = 0; y < mystique->dwgreg.length; y++) {
         uint32_t src_pix = mystique->dwgreg.ar[3];
         uint32_t dst_pix = mystique->dwgreg.ydst_lin + x_start;
-        int      ydst_in = (mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop) && (mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot);
+        int      ydst_in = clipdis || ((mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop) && (mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot));
         /* The line's first pixel, wherever it is in memory: scanning left, the rightmost. */
         uint32_t src_first = (x_dir < 0) ? (src_pix - (count - 1)) : src_pix;
         uint32_t dst_first = (x_dir < 0) ? (dst_pix - (count - 1)) : dst_pix;
-        uint32_t src_addr  = srcorg + src_first * bpp;
+        uint32_t src_addr  = mono ? (srcorg + (src_first >> 3)) : (srcorg + src_first * bpp);
         uint32_t dst_addr  = dstorg + dst_first * bpp;
+        int      src_len   = mono ? ((int) (((src_first & 7) + count + 7) >> 3)) : (count * bpp);
 
         if (srcsys)
-            dma_bm_read(src_addr, sbuf, count * bpp, 4);
+            dma_bm_read(src_addr, sbuf, src_len, 4);
         else {
-            for (int i = 0; i < count * bpp; i++)
+            for (int i = 0; i < src_len; i++)
                 sbuf[i] = svga->vram[(src_addr + i) & mystique->vram_mask];
         }
         if (dstsys)
@@ -7709,12 +7750,23 @@ mystique_g200_sysmem_blit(mystique_t *mystique)
             uint32_t src = 0;
             uint32_t dst = 0;
 
-            if (!ydst_in || (x < mystique->dwgreg.cxleft) || (x > mystique->dwgreg.cxright))
+            if (!ydst_in || (!clipdis && ((x < mystique->dwgreg.cxleft) || (x > mystique->dwgreg.cxright))))
                 continue;
 
-            memcpy(&src, &sbuf[i * bpp], bpp);
+            if (mono) {
+                const uint32_t b   = (src_first & 7) + i;
+                const int      bit = (bltmod == DWGCTRL_BLTMOD_BMONOWF) ? (7 - (b & 7)) : (b & 7);
+
+                if (sbuf[b >> 3] & (1 << bit))
+                    src = mystique->dwgreg.fcol & pmask;
+                else if (mystique->dwgreg.dwgctrl_running & DWGCTRL_TRANSC)
+                    continue;
+                else
+                    src = mystique->dwgreg.bcol & pmask;
+            } else
+                memcpy(&src, &sbuf[i * bpp], bpp);
             memcpy(&dst, &dbuf[i * bpp], bpp);
-            if ((mystique->dwgreg.dwgctrl_running & DWGCTRL_TRANSC) && ((src & bltcmsk) == bltckey))
+            if (!mono && (mystique->dwgreg.dwgctrl_running & DWGCTRL_TRANSC) && ((src & bltcmsk) == bltckey))
                 continue;
 
             dst = MGA_PLNWT(bitop(src, dst, mystique->dwgreg.dwgctrl_running) & pmask, dst);
