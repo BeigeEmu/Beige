@@ -914,6 +914,7 @@ vin_capture(mga_vin_t *v, int w)
 #define VIN_RAW_VBI_BLANK 0x40
 #define VIN_RAW_VBI_WHITE 0xc8
 #define VIN_SLC_VBI_BYTES 48
+#define VIN_G200_EVEN_SKIP 0x604
 
 static uint8_t
 vin_bitrev(uint8_t b)
@@ -943,7 +944,7 @@ vin_vbi_lines(const mga_vin_t *v, int field, int *lines)
 static void
 vin_raw_vbi(mga_vin_t *v, int w, int sliced)
 {
-    const uint32_t      base  = v->r[(VR_VBIADDR0 >> 2) + w] & 0xfffff8;
+    uint32_t            base  = v->r[(VR_VBIADDR0 >> 2) + w] & 0xfffff8;
     const int           field = (vinput_field(v->vin) != 0);
     const int           pal   = v->ks.pal;
     const int           raw   = !!(v->ks.regs[KS_VBICTL] & 0x80); /* VBCVBS */
@@ -970,6 +971,18 @@ vin_raw_vbi(mga_vin_t *v, int w, int sliced)
         n = VIN_RAW_VBI_LINES;
         for (int i = 0; i < n; i++)
             lines[i] = 0;
+    }
+    /* The G200's port stores an even 60 Hz field's raw VBI 604h bytes on (one
+       line and 100 samples): RRVBI.VXD reads that field (VSTATUS vinfielddetd
+       set) from VBIADDR + 604h on the G200 (chip code 5) and from VBIADDR on
+       the G100 and on later chips, odd fields from VBIADDR everywhere.
+       Inferred from the driver alone; what the port stores there is not known
+       (blanking here). */
+    if (v->host.g200 && field && !pal && !sliced) {
+        vin_vram_touch(v, base, VIN_G200_EVEN_SKIP, 1);
+        for (uint32_t j = 0; j < VIN_G200_EVEN_SKIP; j++)
+            vin_vram_wb(v, base + j, VIN_RAW_VBI_BLANK);
+        base += VIN_G200_EVEN_SKIP;
     }
     vin_vram_touch(v, base, (uint32_t) (n * bpl), 1);
     for (int i = 0; i < n; i++) {
