@@ -18,10 +18,14 @@
  *          an index, 101 about the service, 102 colours and attributes, 103
  *          mosaic graphics, 104 the character set, 105 a clock with two
  *          subpages, 200 a page of magazine 2; the header shows the channel
- *          name, the date and the host's time. A .t42 file (consecutive
+ *          name, the date and the host's time. Before the service moves
+ *          to the other magazine, a time filling header (page FF, subcode
+ *          3F7F) closes the magazine's last page. A .t42 file (consecutive
  *          42-byte packets, the format of zvbi, VLC and the teletext
- *          archivists' captures) is played instead, in a loop. 12 packets
- *          a field, on lines 7-18 of both fields.
+ *          archivists' captures) is played instead, in a loop. Up to 12
+ *          packets a field, on lines 7-18 of both fields; a built-in page's
+ *          header is the last packet of its field, its rows follow from the
+ *          next field.
  *
  *          Captions (525 lines): EIA-608 on line 21 of the first field,
  *          two bytes with odd parity a frame; caption channel 1 in roll-up
@@ -160,6 +164,7 @@ struct vbi_gen_t {
     /* teletext */
     int      page;  /* the built-in page now being sent */
     int      row;   /* its next row; 0 = the header */
+    int      filler; /* the magazine's closing header (page FF) was sent */
     uint8_t  rows[25][40];
     uint32_t t42_pos;
     /* captions */
@@ -545,55 +550,77 @@ ttx_mrag(uint8_t *p, int mag, int row)
     p[1] = vbi_ham84(row >> 1);
 }
 
-/* The next packet of the built-in service. */
+/* A page header: page 'page' of 'mag', subcode 'sub', C4 'erase'; the text shows
+   the page 'shown' (a time filling header shows the page it closes). */
 static void
+ttx_header(uint8_t *p, const vbi_svc_t *svc, int mag, int page, int sub, int erase, const ttx_page_t *shown,
+           const struct tm *tm)
+{
+    char hdr[48];
+    char name[16];
+    int  n = 0;
+
+    for (const char *c = svc->name; *c && (n < 9); c++)
+        name[n++] = vbi_plain((unsigned char) *c, 0);
+    name[n] = 0;
+    snprintf(hdr, sizeof(hdr), "%i%02X %-9.9s %s %02i %s%02i:%02i:%02i", shown->mag, shown->page, name,
+             day_names[tm->tm_wday], tm->tm_mday, mon_names[tm->tm_mon], tm->tm_hour, tm->tm_min, tm->tm_sec);
+
+    ttx_mrag(p, mag, 0);
+    p[2] = vbi_ham84(page & 0x0f);
+    p[3] = vbi_ham84(page >> 4);
+    p[4] = vbi_ham84(sub & 0x0f);                                 /* S1 */
+    p[5] = vbi_ham84(((sub >> 4) & 7) | (erase ? 0x08 : 0x00));  /* S2, C4 erase page */
+    p[6] = vbi_ham84((sub >> 8) & 0x0f);                          /* S3 */
+    p[7] = vbi_ham84((sub >> 12) & 3);                            /* S4, C5, C6 */
+    p[8] = vbi_ham84(0);                                          /* C7-C10 */
+    p[9] = vbi_ham84(0x01);                                       /* C11 serial; C12-C14 English */
+    for (int i = 0; i < 32; i++)
+        p[10 + i] = vbi_odd_parity((uint8_t) ((i < (int) strlen(hdr)) ? hdr[i] : ' '));
+}
+
+/* The next packet of the built-in service. A magazine's last page before the
+   service moves on to another magazine is closed by a time filling header (page
+   FF of that magazine, subcode 3F7F), as broadcasters do: decoders that end a
+   page only at the next header of its own magazine (Philips' WSTDEC, Teletext
+   1.3) otherwise never finish a magazine's only page, 200. */
+static int
 ttx_builtin_packet(vbi_gen_t *g, const vbi_svc_t *svc, uint8_t *p)
 {
     for (;;) {
-        const ttx_page_t *pg = &ttx_pages[g->page % TTX_PAGES];
+        const ttx_page_t *pg  = &ttx_pages[g->page % TTX_PAGES];
+        const time_t      now = time(NULL);
+        struct tm         tm  = *localtime(&now);
 
         if (g->row == 0) {
-            const time_t now = time(NULL);
-            struct tm    tm  = *localtime(&now);
-            const int    sub = (pg->subs > 1) ? (int) ((now / 8) % pg->subs) : 0;
-            const int    s   = sub + ((pg->subs > 1) ? 1 : 0); /* subcode: 0 single, 1.. rotating */
-            char         hdr[40];
-            char         name[16];
-            int          n = 0;
+            const int sub = (pg->subs > 1) ? (int) ((now / 8) % pg->subs) : 0;
+            const int s   = sub + ((pg->subs > 1) ? 1 : 0); /* subcode: 0 single, 1.. rotating */
 
             ttx_build(svc, g->page % TTX_PAGES, sub, &tm, g->rows);
-            for (const char *c = svc->name; *c && (n < 9); c++)
-                name[n++] = vbi_plain((unsigned char) *c, 0);
-            name[n] = 0;
-            snprintf(hdr, sizeof(hdr), "%i%02X %-9.9s %s %02i %s%02i:%02i:%02i", pg->mag, pg->page, name,
-                     day_names[tm.tm_wday], tm.tm_mday, mon_names[tm.tm_mon], tm.tm_hour, tm.tm_min, tm.tm_sec);
-
-            ttx_mrag(p, pg->mag, 0);
-            p[2] = vbi_ham84(pg->page & 0x0f);
-            p[3] = vbi_ham84(pg->page >> 4);
-            p[4] = vbi_ham84(s & 0x0f);              /* S1 */
-            p[5] = vbi_ham84(((s >> 4) & 7) | 0x08); /* S2, C4 erase page */
-            p[6] = vbi_ham84(0);                     /* S3 */
-            p[7] = vbi_ham84(0);                     /* S4, C5, C6 */
-            p[8] = vbi_ham84(0);                     /* C7-C10 */
-            p[9] = vbi_ham84(0x01);                  /* C11 serial; C12-C14 English */
-            for (int i = 0; i < 32; i++)
-                p[10 + i] = vbi_odd_parity((uint8_t) ((i < (int) strlen(hdr)) ? hdr[i] : ' '));
+            ttx_header(p, svc, pg->mag, pg->page, s, 1, pg, &tm);
             g->row = 1;
-            return;
+            return 1;
         }
         while ((g->row <= 23) && ttx_blank_row(g->rows[g->row]))
             g->row++;
         if (g->row > 23) {
-            g->page = (g->page + 1) % TTX_PAGES;
-            g->row  = 0;
+            const ttx_page_t *next = &ttx_pages[(g->page + 1) % TTX_PAGES];
+
+            if ((next->mag != pg->mag) && !g->filler) {
+                ttx_header(p, svc, pg->mag, 0xff, 0x3f7f, 0, pg, &tm);
+                g->filler = 1;
+                return 0;
+            }
+            g->filler = 0;
+            g->page   = (g->page + 1) % TTX_PAGES;
+            g->row    = 0;
             continue;
         }
         ttx_mrag(p, pg->mag, g->row);
         for (int i = 0; i < 40; i++)
             p[2 + i] = vbi_odd_parity(g->rows[g->row][i]);
         g->row++;
-        return;
+        return 0;
     }
 }
 
@@ -694,10 +721,20 @@ vbi_gen_field(vbi_gen_t *gen, const vbi_svc_t *svc, int pal, int field, vinput_v
             if (svc->ttx == 2) {
                 memcpy(p, svc->t42 + (size_t) (gen->t42_pos % svc->t42_count) * 42, 42);
                 gen->t42_pos = (gen->t42_pos + 1) % svc->t42_count;
-            } else
-                ttx_builtin_packet(gen, svc, p);
-            out->ttx_line[i] = (uint8_t) (VBI_TTX_FIRST + i);
-            out->ttx_n++;
+                out->ttx_line[i] = (uint8_t) (VBI_TTX_FIRST + i);
+                out->ttx_n++;
+            } else {
+                const int hdr = ttx_builtin_packet(gen, svc, p);
+
+                out->ttx_line[i] = (uint8_t) (VBI_TTX_FIRST + i);
+                out->ttx_n++;
+                /* A page header (erase page set) ends the field and its
+                   rows follow from the next field, so a decoder has a field
+                   to clear the page before they come (a precaution; the
+                   tests with Philips' Teletext 1.3 ran with it). */
+                if (hdr)
+                    break;
+            }
         }
     }
     if (!pal && svc->cc) {

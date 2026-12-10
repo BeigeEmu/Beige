@@ -44,6 +44,12 @@
      (always)   the VBI pin's and its peer's KSPROPSETID_Connection state, framing,
                 through IOCTL_KS_PROPERTY on their kernel handles, before and 1.5 s
                 after Run
+     wstfmt     with vbidump: then do to the VBI pin what Philips' Teletext 1.3
+                (WSTDEC + Nogatech's VbiCallback.dll) does: line start times
+                10000/11000/10000, disconnect, SetFormat, reconnect; logs each hr
+     vbiseq     with vbidump: log each VBI sample's field flags (AM_SAMPLE2_PROPERTIES
+                dwTypeSpecificFlags) and write the first 120 to C:\VBIS.BIN
+                ([length][flags][bytes] each)
      stay       keep running until its message box is closed
    A message box says when it is done. Read the log and the AVI from the rig's
    disk on the host. */
@@ -384,6 +390,8 @@ typedef struct {
     HRESULT (STDMETHODCALLTYPE *GetConnectedMediaType)(SG *, AM_MEDIA_TYPE *);
     HRESULT (STDMETHODCALLTYPE *SetBufferSamples)(SG *, BOOL);
     HRESULT (STDMETHODCALLTYPE *GetCurrentBuffer)(SG *, long *, long *);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentSample)(SG *, IMediaSample **);
+    HRESULT (STDMETHODCALLTYPE *SetCallback)(SG *, void *, long);
 } SGVT;
 struct SG { SGVT *lpVtbl; };
 static const GUID G_CLSID_SampleGrabber = {0xc1f400a0,0x3f08,0x11d3,{0x9f,0x0b,0x00,0x60,0x08,0x03,0x9e,0x37}};
@@ -496,6 +504,83 @@ static void vbi_setformat(FLT *cap, DWORD stdmask)
     IAMStreamConfig_Release(sc);
 }
 
+/* vbiseq: a Sample Grabber callback (ISampleGrabberCB::SampleCB) that logs each
+   VBI sample's AM_SAMPLE2_PROPERTIES (dwTypeSpecificFlags: KS_VIDEO_FLAG_FIELD1 1,
+   FIELD2 2) and writes the first 120 buffers whole to C:\VBIS.BIN */
+typedef struct SGCB SGCB;
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(SGCB *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(SGCB *);
+    ULONG (STDMETHODCALLTYPE *Release)(SGCB *);
+    HRESULT (STDMETHODCALLTYPE *SampleCB)(SGCB *, double, IMediaSample *);
+    HRESULT (STDMETHODCALLTYPE *BufferCB)(SGCB *, double, BYTE *, long);
+} SGCBVT;
+struct SGCB { SGCBVT *lpVtbl; };
+static const GUID G_IID_SGCB = {0x0579154a,0x2b53,0x4994,{0xb0,0xd0,0xe7,0x73,0x14,0x8e,0xff,0x85}};
+static int   seq_n;
+static FILE *seq_f;
+static HRESULT STDMETHODCALLTYPE sgcb_qi(SGCB *t, REFIID r, void **o)
+{
+    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &G_IID_SGCB)) { *o = t; return S_OK; }
+    *o = NULL; return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE sgcb_ref(SGCB *t) { (void) t; return 1; }
+static HRESULT STDMETHODCALLTYPE sgcb_sample(SGCB *t, double tm, IMediaSample *ms)
+{
+    IMediaSample2 *m2; AM_SAMPLE2_PROPERTIES pr; BYTE *b = NULL; long n;
+    (void) t;
+    if (seq_n >= 120) return S_OK;
+    memset(&pr, 0, sizeof(pr));
+    if (SUCCEEDED(IMediaSample_QueryInterface(ms, &IID_IMediaSample2, (void **) &m2))) {
+        IMediaSample2_GetProperties(m2, sizeof(pr), (BYTE *) &pr);
+        IMediaSample2_Release(m2);
+    }
+    IMediaSample_GetPointer(ms, &b); n = IMediaSample_GetActualDataLength(ms);
+    L("vbiseq %3d t=%ld ms len=%ld typeflags=%08lX sampleflags=%08lX", seq_n, (long) (tm * 1000.0), n, pr.dwTypeSpecificFlags, pr.dwSampleFlags);
+    if (!seq_f) seq_f = fopen("C:/VBIS.BIN", "wb");
+    if (seq_f && b) { fwrite(&n, 4, 1, seq_f); fwrite(&pr.dwTypeSpecificFlags, 4, 1, seq_f); fwrite(b, 1, n, seq_f); }
+    if (++seq_n == 120 && seq_f) { fclose(seq_f); seq_f = NULL; }
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE sgcb_buffer(SGCB *t, double tm, BYTE *b, long n) { (void) t; (void) tm; (void) b; (void) n; return S_OK; }
+static SGCBVT sgcb_vt = { sgcb_qi, sgcb_ref, sgcb_ref, sgcb_sample, sgcb_buffer };
+static SGCB   sgcb    = { &sgcb_vt };
+
+/* wstfmt: what Philips' Teletext 1.3 (WSTDEC.DLL through Nogatech's VbiCallback.dll)
+   does to the VBI pin once it is connected: GetFormat, line start times set to
+   min 10000 / max 11000 / actual 10000, disconnect both ends, SetFormat, ConnectDirect
+   again. Logs each step's result. */
+static void vbi_wstfmt(FLT *cap)
+{
+    IAMStreamConfig *sc; AM_MEDIA_TYPE *mt = NULL; IPin *peer = NULL; int i; HRESULT hr;
+    for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) break;
+    if (i == cap->np) { L("wstfmt: no VBI pin"); return; }
+    hr = IPin_ConnectedTo(cap->p[i].pin, &peer); L("wstfmt: VBI pin ConnectedTo hr=%08lX", hr);
+    hr = IPin_QueryInterface(cap->p[i].pin, &IID_IAMStreamConfig, (void **) &sc);
+    L("wstfmt: IAMStreamConfig hr=%08lX", hr);
+    if (FAILED(hr)) return;
+    hr = IAMStreamConfig_GetFormat(sc, &mt); L("wstfmt: GetFormat hr=%08lX", hr);
+    if (SUCCEEDED(hr) && mt && mt->pbFormat && mt->cbFormat >= 44) {
+        ULONG *v = (ULONG *) mt->pbFormat;
+        L("wstfmt: format lines %lu-%lu rate %lu start min %lu max %lu actual %lu end %lu std %08lX samples %lu stride %lu size %lu",
+          v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10]);
+        v[3] = 10000; v[4] = 11000; v[5] = 10000;
+        mt->lSampleSize = v[10];
+        if (peer) {
+            hr = IGraphBuilder_Disconnect(G, cap->p[i].pin); L("wstfmt: Disconnect VBI pin hr=%08lX", hr);
+            hr = IGraphBuilder_Disconnect(G, peer); L("wstfmt: Disconnect peer hr=%08lX", hr);
+        }
+        hr = IAMStreamConfig_SetFormat(sc, mt); L("wstfmt: SetFormat(start 10000) hr=%08lX", hr);
+        if (peer) { hr = IGraphBuilder_ConnectDirect(G, cap->p[i].pin, peer, NULL); L("wstfmt: ConnectDirect again hr=%08lX", hr); }
+        if (SUCCEEDED(IAMStreamConfig_GetFormat(sc, &mt)) && mt && mt->pbFormat) {
+            v = (ULONG *) mt->pbFormat;
+            L("wstfmt: format now start min %lu max %lu actual %lu end %lu", v[3], v[4], v[5], v[6]);
+        }
+    }
+    if (peer) IPin_Release(peer);
+    IAMStreamConfig_Release(sc);
+}
+
 /* vbidump: the VBI pin through a Sample Grabber into a Null Renderer */
 static void vbi_grab(ICaptureGraphBuilder2 *cb, FLT *cap, int pal)
 {
@@ -507,6 +592,8 @@ static void vbi_grab(ICaptureGraphBuilder2 *cb, FLT *cap, int pal)
     IGraphBuilder_AddFilter(G, g, L"VBI Grabber"); IGraphBuilder_AddFilter(G, n, L"VBI Null");
     IBaseFilter_QueryInterface(g, &G_IID_SG, (void **) &vbi_sg);
     vbi_sg->lpVtbl->SetBufferSamples(vbi_sg, TRUE);
+    if (strstr(GetCommandLineA(), "vbiseq"))
+        L("SetCallback(SampleCB) hr=%08lX", vbi_sg->lpVtbl->SetCallback(vbi_sg, &sgcb, 0));
     if (pal) {
         /* The grabber hangs off the Tee/Sink-to-Sink Converter that the VBI
            codecs' graph put on the VBI pin (ttx or cc first). Straight on the
@@ -672,6 +759,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
         else if (strstr(cmd, "capture")) render(cb, cap->f, &G_PINCAT_CAPTURE, "CAPTURE");
         else render(cb, cap->f, &G_PINCAT_PREVIEW, "PREVIEW");
         if (strstr(cmd, "vbidump") && !strstr(cmd, "pal")) vbi_grab(cb, cap, 0);
+        if (strstr(cmd, "wstfmt")) vbi_wstfmt(cap);
         if (strstr(cmd, "cc")) {
             hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_CC, NULL, (IUnknown *) cap->f, NULL, NULL);
             L("RenderStream CC: hr=%08lX", hr);

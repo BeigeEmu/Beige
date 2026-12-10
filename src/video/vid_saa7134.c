@@ -38,9 +38,14 @@
  *          planar U/V of task A on 4/5) writes it, line by line at PITCH,
  *          into BA1 (odd field) or BA2 (even field), through the page table
  *          when ME is set; BSWAP/WSWAP swap the bytes. Raw VBI (tasks' VBI
- *          regions, channels 2/3) is blank lines. A field done raises RA0's
- *          report for the buffer IRQ1 enables, and IRQ_STATUS byte 0 says
- *          which (bit 6 VBI, 5 task B, 4 the buffer, 3:0 a count).
+ *          regions, channels 2/3) is the field's VBI waveforms
+ *          (vid_vbi.c: teletext, captions), 27 MHz samples from the region's
+ *          V start. A field done raises RA0's report for the buffer IRQ1
+ *          enables, and IRQ_STATUS byte 0 says which (bit 6 VBI, 5 task B,
+ *          4 the buffer, 3:0 a count); the VBI regions raise one report a
+ *          field between them (inferred: LifeView's driver gives both tasks
+ *          the same VBI buffers, and two reports at once made it drop
+ *          fields and mix teletext rows).
  *
  *          Audio: the decoder demodulates the tuner's sound when the main
  *          carrier programmed into CARRIER1 is the channel plan's (4.5, 5.5,
@@ -316,6 +321,7 @@ static void
 saa_report_ra(saa7134_t *dev, int ra, int bits)
 {
     dev->ra_count[ra] = (dev->ra_count[ra] + 1) & 0x0f;
+    saa_log(1, "SAA7134: RA%i report %02X\n", ra, bits | dev->ra_count[ra]);
     dev->irq_status   = (dev->irq_status & ~(0xffu << (ra * 8))) | ((uint32_t) (bits | dev->ra_count[ra]) << (ra * 8));
     dev->irq_report |= 1u << ra;
     saa_update_irq(dev);
@@ -983,12 +989,15 @@ saa_field_end(saa7134_t *dev)
     }
 }
 
+/* Both tasks' VBI regions fill their buffers, but the field raises one VBI
+   report (the last enabled task's): see the file's top comment. */
 static void
 saa_field_vbi(saa7134_t *dev)
 {
     const uint8_t  re   = dev->regs[R_REGION_ENABLE];
     const uint32_t irq1 = RL(dev, R_IRQ1);
     const int      f    = dev->field;
+    int            rep  = -1;
 
     if (!(dev->pci[0x04] & 0x04))
         return;
@@ -997,8 +1006,10 @@ saa_field_vbi(saa7134_t *dev)
             continue;
         saa_task_vbi(dev, tb, f);
         if (irq1 & (1u << (4 | (tb << 1) | f)))
-            saa_report_ra(dev, 0, 0x40 | (f << 4) | (tb << 5));
+            rep = tb;
     }
+    if (rep >= 0)
+        saa_report_ra(dev, 0, 0x40 | (f << 4) | (rep << 5));
 }
 
 static double

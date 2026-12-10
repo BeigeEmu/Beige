@@ -2328,6 +2328,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     finds E2/E5/E21/E25/E39 only. LINE2 (the tuner's mono out) and the decoder share one audio reader on one
     source (two readers split its sound and LINE2 was silent); a dual broadcast's mono is language 1. TV sound
     reaches the SB16 line-in in Mono (LINE2) and A2 Stereo (decoder) alike. `BEIGE_SAA7134_LOG=1/2/3`.
+    Teletext verified (2026-12-10, branch `fly3`, the report's section of that date): Philips Teletext 1.3
+    (TELETEXT.EXE with WSTDEC.DLL; it needs Nogatech's VbiCallback.dll, a copy of the FlyVideo CD's VBICALL.DLL,
+    and starts decoding only on its green "start online decoding" button) shows the built-in pages 100-105 and 200
+    and a channel's .t42. Fixes: the VBI regions of both tasks raise one RA0 report a field between them (two at
+    once made LifeView's driver drop fields and mix rows of other pages); the built-in service closes a magazine's
+    last page with a time filling header (page FF, subcode 3F7F) -- WSTDEC ends a page only at the next header of
+    its magazine, so 200 never finished -- and a page header ends its field. The viewer caches pages across a
+    channel change: restart it after changing channel. NTSC captions on the SAA7134 are not verified: dsprobe's CC
+    graph runs (VBI pin, 12-line buffers of 17280 bytes, many dropped) but the CC Decoder outputs nothing; the
+    driver programs the VBI window V 4-16, 720 samples, 19 lines; which stream line is line 21 is unknown.
   - ATI All-in-Wonder (2026-12-08, branch `aiw`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 2026-12-08.md`):
     `vid_ati_aiw.c`, two new cards, `mach64_rage2_aiw` (3D Rage II+DVD, PCI) and `mach64_ragepro_aiw` (Rage Pro
     PCI with a multimedia table patched into the Rage Pro BIOS, `ati_aiw_patch_bios()`); the other Mach64s are
