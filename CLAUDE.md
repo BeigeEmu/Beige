@@ -1066,10 +1066,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   there, records through the SB16 DSP and leaves 3Dh/3Eh at 55h/2Bh) with gains I19h/I1Ah, via the
   `sb_t.record_mux` hook in the SB16 record path; MODE2 (I12 bit 6) is write-only, so a debugger that
   rewrites I12 must leave it set or the driver's later I16-I1Ah writes are lost. CS5530 bus master 1 now
-  captures the codec ADC (`ac97_codec_record_frame`; not guest-tested). ES1370 (traced from Ensoniq's
+  captures the codec ADC (`ac97_codec_record_frame`): Cyrix's Win9x XpressAUDIO driver (VSA's SB16 emulation, P5GX-M)
+  records Line/Mic/CD through it, VSA writing 1Ah per source and 1Ch from the Recording slider (2026-12-10). ES1370 (traced from Ensoniq's
   driver): Synthesizer 12h/13h 40h/20h = DAC1 via 04h/05h, Wave Record 14h/15h 04h = DAC2 via 02h/03h; Modem
   (14h/15h 01h, mono 0Ch) and TV Tuner (14h 10h/15h 08h, AuxA 0Ah/0Bh) have nothing cabled in Beige.
-  Guest-verified (Win98 SE, Voodoo3 3500 TV, PT): CMI8738, Solo-1, CMI8330 Line/Mic/CD each alone.
+  Guest-verified (Win98 SE, Voodoo3 3500 TV, PT): CMI8738, Solo-1, CMI8330 Line/Mic/CD each alone; 2026-12-10 (branch
+  `rectest`, `F:\Claude\Beige\Reports\Recording - card tests 2026-12-10.md`) also Vortex2, PAS16, Mozart, AD1816 (from DOS),
+  CS5530 and the ES1370's Synthesizer/Wave Record routes; the SoundScape needs its missing `ensoniq.2m`.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
