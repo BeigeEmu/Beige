@@ -53,6 +53,7 @@ extern "C" {
 #include <beige/network.h>
 #include <beige/scsi.h>
 #include <beige/dolphin_io.h>
+#include <beige/vid_pc98_wab.h>
 }
 
 #include "qt_filefield.hpp"
@@ -622,6 +623,30 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
             dialog.exec();
         });
         dc.ui->formLayout->addRow(tr("TouchMaster keys:"), keys);
+    }
+
+    /* The WAB B3's window address is only for the B3. */
+    if (device == &pc98_wab_device) {
+        auto *model = dc.findChild<QComboBox *>("model");
+        auto *window = dc.findChild<QComboBox *>("vram_addr");
+        auto *label = dc.ui->formLayout->labelForField(window);
+        const auto updateWindow = [&dc, model, window, label] {
+            const bool visible = model->currentData().toInt() == PC98_WAB_B3;
+            if (visible && dc.ui->formLayout->indexOf(window) < 0)
+                dc.ui->formLayout->addRow(label, window);
+            else if (!visible && dc.ui->formLayout->indexOf(window) >= 0) {
+                const auto row = dc.ui->formLayout->takeRow(window);
+                delete row.labelItem;
+                delete row.fieldItem;
+            }
+            window->setVisible(visible);
+            label->setVisible(visible);
+            dc.ui->formLayout->activate();
+            dc.ui->verticalLayout->activate();
+            dc.setFixedSize(dc.minimumSizeHint());
+        };
+        connect(model, QOverload<int>::of(&QComboBox::currentIndexChanged), &dc, updateWindow);
+        updateWindow();
     }
 
     dc.setFixedSize(dc.minimumSizeHint());
