@@ -691,6 +691,14 @@ net_slirp_init(const netcard_t *card, const uint8_t *mac_addr, UNUSED(void *priv
     struct in_addr  mask       = { .s_addr = htonl(0xffffff00) };    /* 255.255.255.0 */
     struct in_addr  bind       = { .s_addr = htonl(0x00000000) };    /* 0.0.0.0 */
 
+    /* The built-in TFTP server is only offered to Ethernet cards, and only
+       when a host folder has been configured. */
+    const netcard_conf_t *conf = &net_cards_conf[card->card_num];
+    const int   tftp_on    = nic_name && strcmp(nic_name, "modem")
+                          && strcmp(nic_name, "plip") && conf->slirp_tftp_path[0] != '\0';
+    const char *tftp_path  = tftp_on ? conf->slirp_tftp_path : NULL;
+    const char *bootfile   = (tftp_on && conf->slirp_bootfile[0] != '\0') ? conf->slirp_bootfile : NULL;
+
     const SlirpConfig slirp_config = {
 #if SLIRP_CHECK_VERSION(4, 9, 0)
         .version = 6,
@@ -708,8 +716,8 @@ net_slirp_init(const netcard_t *card, const uint8_t *mac_addr, UNUSED(void *priv
         .vhost6                = { .s6_addr = { 0xfe, 0xc0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02 } }, /* fec0::2 - unused */
         .vhostname             = "Beige",
         .tftp_server_name      = NULL,
-        .tftp_path             = NULL,
-        .bootfile              = NULL,
+        .tftp_path             = tftp_path,
+        .bootfile              = bootfile,
         .vdhcp_start           = dhcp,
         .vnameserver           = dns,
         .vnameserver6          = { .s6_addr = { 0xfe, 0xc0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03 } }, /* fec0::3 - unused */
