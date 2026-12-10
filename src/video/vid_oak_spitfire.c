@@ -328,6 +328,13 @@ spitfire_ext_read(spitfire_t *spf, uint8_t idx)
         case 0x25:
             ret = spf->regs[0x24];
             break;
+        case 0x17:
+            /* 64317: bit 1 the vertical retrace. OAKDD32.DLL's retrace wait for
+               chips above 112h polls it once 3DEh reads back its index 17h
+               (the 64111 has its scan line word at MM FEh instead). */
+            if (spf->chip == SPITFIRE_64317)
+                ret = (ret & ~0x02) | ((spf->svga.cgastat & 0x08) ? 0x02 : 0);
+            break;
         default:
             break;
     }
