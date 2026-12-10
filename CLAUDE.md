@@ -2418,6 +2418,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     starts the VBI stream; through a Sample Grabber (`viagrab`) the stream runs but the codec finds no lines
     (probably no KS_VBI_FRAME_INFO in a user-mode sample). Field order unknown (the driver points both VBI buffers
     at one address).
+    Third pass (branch `ttx4`): the kernel path is the guest's software. On 625 lines ATI's driver never starts VBI
+    for any kernel-mode consumer (the WST Codec, or MSTEE alone via dsprobe `teegrab`), although the pin is in RUN
+    with 8 x 34000-byte framing. It writes no VBI register and polls no status bit. The same driver and emulation
+    run kernel VBI on 525 lines (Tee -> CC Decoder) and 625-line VBI into user mode.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
