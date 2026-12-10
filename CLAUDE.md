@@ -2254,6 +2254,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     the record Beige writes is read but the TV program still exits (open; no dump of a real card).
     `BEIGE_BT_EE="<offset>=<hex bytes>"` overrides EEPROM bytes of the ATI boards for such tests. The others
     follow bttv's tables (and the vendors' INFs) without a guest run.
+    AIMS VHX (2026-12-10, branch `bt8xx6`, from TVX/RadioX 2.20's disassembly): straps on GPIO inputs
+    (`gpio_in` 3000h) -- 15:14 low or "hardware missing", 12 high a Philips tuner (TVX's A0h/90h/30h band
+    bytes and AFC; low a Samsung), 13 high a TEA5757 (RadioX puts the oscillator 10.7 MHz above the station;
+    low a TEA5759, below) -- so the TEA5757's PLL is (f + 10.7 MHz) / 12.5 kHz again; its bit 22 set
+    forces mono, MO/ST is "tuned" with the bus clock high and "stereo" with it low. The TDA9850 resets with
+    LMU/SMU set (muted) and no AIMS or Brooktree software addresses it, yet TVX's TV sound on GPIO 0 works:
+    the tuner path is the tuner's mono sound and the TDA9850's outputs are the 4052's input 3
+    (`BTA_TDA_INT`, inferred). The ATI TV Wonder's TDA9850 stays on its tuner path, used only once written.
   - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500

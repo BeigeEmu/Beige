@@ -268,6 +268,7 @@ typedef struct bt848_t {
     uint8_t tda_sub;
     int     tda_sub_pending;
     int     tda_on;
+    int     tda_written; /* a register written since reset */
     /* the board's TEA5757 (BTA_TEA5757): the 25-bit shift register */
     uint32_t tea_shift;
     uint32_t tea_reg;  /* the last word written: bits 14:0 the PLL */
@@ -303,6 +304,7 @@ bt848_log(const char *fmt, ...)
 static void bt_risc_run(bt_risc_t *r);
 static int  bt_tv_log_on(void);
 static int  bt_tea_tuned(const struct bt848_t *dev);
+static int  bt_tea_stereo(const struct bt848_t *dev);
 
 static int
 bt_is878(const bt848_t *dev)
@@ -1229,6 +1231,8 @@ typedef struct bt_board_t {
                             WDM AVerTV 4.x scan reads the status byte twice per channel
                             (BTTUNER.SYS: PLLOffset = ADC - 2) and keeps every channel
                             whose ADC is not 4 -- with 0 it kept all of them */
+#define BTA_TDA_INT 0x80 /* the TDA9850's outputs are amux[3]'s path (not the tuner path,
+                            which is the tuner's own mono sound) */
 
 /* Hauppauge's revision string: four 6-bit characters, each less 32 */
 #define HCW_REV(a, b, c, d) \
@@ -1340,14 +1344,23 @@ static const bt_board_t bt_boards[] = {
              .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
              .amask = 0x1800, .amux = { 0, 0x800, 0x1000, 0x1000 }, .amute = 0x1800, .aflags = BTA_MUTE },
     /* AIMS Lab Video Highway Xtreme: Bt848, NTSC tuner at C0h [C: AIMS' TVX
-       2.20 addresses only C0h], TDA9850, TEA5757
-       radio, CD4052 [C: photo]; GPIO 2:0 (bttv VHX: 0 tuner, 2 radio, 1
-       audio-in, 3 internal, 4 mute); the TEA5757 on GPIO 3 clock, 4 data, 5
-       write enable, 6 MO/ST (bttv) */
+       2.20 addresses only C0h], TDA9850T, TEA5757 radio, CD4052, GAL16V8
+       [C: photo]; GPIO 2:0 (bttv VHX, and TVX/RadioX 2.20 drive 0 tuner,
+       1 audio-in, 2 radio, 4 mute); the TEA5757 on GPIO 3 clock, 4 data, 5
+       write enable, 6 MO/ST (bttv). Straps [C: TVX/RadioX 2.20 read them
+       with their outputs off]: GPIO 15:14 read 0 or "hardware missing";
+       GPIO 12 the tuner, 1 Philips (TVX's band bytes A0h/90h/30h and its
+       AFC; 0 a Samsung, 01h/02h/08h, NTSC tables only); GPIO 13 the radio,
+       1 a TEA5757 (RadioX puts the oscillator 10.7 MHz above the station),
+       0 a TEA5759 (below). Neither AIMS' programs nor Brooktree's VfW driver
+       (the board's driver) ever address the TDA9850, which comes out of
+       reset with its outputs muted (LMU), yet TVX's TV sound on GPIO 0
+       works: so the tuner path is the tuner's own mono sound, and the
+       TDA9850's outputs are taken to be the 4052's fourth input, 3 [I] */
     [14] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1236, .tuner_addr = 0x60,
-             .msp = -1, .plan = TV_PLAN_NTSC_CABLE, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
-             .amask = 0x07, .amux = { 0, 2, 1, 3 }, .amute = 4,
-             .aflags = BTA_MUTE | BTA_INTERN | BTA_TDA9850 | BTA_TEA5757 | BTA_FM_ST },
+             .msp = -1, .plan = TV_PLAN_NTSC_CABLE, .gpio_in = 0x3000, .mux_tuner = 2, .mux_composite = 3,
+             .mux_svideo = 1, .amask = 0x07, .amux = { 0, 2, 1, 3 }, .amute = 4,
+             .aflags = BTA_MUTE | BTA_INTERN | BTA_TDA9850 | BTA_TDA_INT | BTA_TEA5757 | BTA_FM_ST },
     /* Prolink PixelView PV-BT878P+ rev. 4C/8E: 878A, no ID, LG PAL I FM [I:
        FM1216 here]; GPIO 3:0 (bttv PV_BT878P_PLUS: 0 tuner/radio, 11
        audio-in, 7 internal, 13 mute); remote idle on GPIO 15:8 */
@@ -1443,11 +1456,16 @@ bt_gpio_pins(const bt848_t *dev)
     }
     if (dev->board->aflags & BTA_TEA5757) {
         /* Beige: the TEA5757's DATA (GPIO 4) while it is read (write enable,
-           GPIO 5, low), MO/ST (GPIO 6) low on a stereo station */
+           GPIO 5, low); MO/ST (GPIO 6, the data sheet's Table 2): with the
+           bus clock (GPIO 3) high low = tuned, with it low low = stereo (a
+           tuned stereo station, not forced mono by bit 22) */
         pins &= ~0x50u;
         if (!(dev->tea_pins & 0x20) && (dev->tea_out & (1u << 24)))
             pins |= 0x10;
-        if (!bt_tea_tuned(dev))
+        if (dev->tea_pins & 0x08) {
+            if (!bt_tea_tuned(dev))
+                pins |= 0x40;
+        } else if (!bt_tea_stereo(dev))
             pins |= 0x40;
     }
     return pins;
@@ -1456,20 +1474,39 @@ bt_gpio_pins(const bt848_t *dev)
 /* Beige: the TEA5757 self-tuned radio (BTA_TEA5757, Philips' data sheet): a
    25-bit register written MSB first on CLK's rising edges while WREN is high,
    taken when WREN falls; with WREN low each rising edge shifts the register
-   out on DATA. Bits 14:0 are the PLL word in 12.5 kHz steps. The data sheet
-   puts a TEA5757's oscillator 10.7 MHz above the station (bttv's VHX code
-   adds 10.7 MHz too), but AIMS' own RadioX 2.20 writes it 10.7 MHz below
-   (TEA5759 style): 88.875 MHz is 186Eh, each fine step +1 [I: RadioX in
-   the bt-vhx rig]; the board is modelled after its own program. A word with
-   bit 24 set starts a search (bit 23 set: up) that ends at once: bit 24 is
-   cleared (DATA low, "search ready") and bits 14:0 hold the next station of
-   the channel list within 87.5-108 MHz, or 0 when there is none. */
+   out on DATA. Bits 14:0 are the PLL word in 12.5 kHz steps, the oscillator
+   10.7 MHz above the station (a TEA5757; the TEA5759 has it below). AIMS'
+   RadioX 2.20 reads the board's GPIO 13 strap for which chip is fitted
+   (set: (f + 10.7 MHz) / 12.5 kHz, clear: (f - 10.7 MHz) / 12.5 kHz), and
+   bttv's VHX code adds 10.7 MHz too. Bit 22 (M) set forces mono, clear
+   allows stereo (RadioX's Stereo/Mono button). A word with bit 24 set
+   starts a search (bit 23 set: up) that ends at once: bit 24 is cleared
+   (DATA low, "search ready") and bits 14:0 hold the next station of the
+   channel list within 87.5-108 MHz, or 0 when there is none. */
+#define BT_TEA_KHZ(pll) (((pll) * 125) / 10 - 10700)
+
 static int
 bt_tea_freq(const bt848_t *dev)
 {
     const int pll = (int) (dev->tea_reg & 0x7fff);
 
-    return pll ? ((pll * 125) / 10 + 10700) : 0; /* kHz */
+    return (pll && (BT_TEA_KHZ(pll) > 0)) ? BT_TEA_KHZ(pll) : 0; /* kHz */
+}
+
+static int
+bt_tea_stereo(const bt848_t *dev)
+{
+    int        off;
+    tv_chan_t *ch;
+    int        stereo    = 0;
+    int        bilingual = 0;
+
+    if ((dev->tea_reg & (1u << 22)) || !bt_tea_tuned(dev))
+        return 0;
+    ch = tv_chanlist_find(dev->chans, TV_BAND_FM, bt_tea_freq(dev), &off);
+    if (ch)
+        vinput_src_audio_info(tv_chan_source(dev->chans, ch), &stereo, &bilingual);
+    return stereo;
 }
 
 static int
@@ -1494,7 +1531,7 @@ bt_tea_search(bt848_t *dev)
         int off;
 
         pll += up ? 1 : -1;
-        khz = (pll * 125) / 10 + 10700;
+        khz = BT_TEA_KHZ(pll);
         if (up ? (khz < 87500) : (khz > 108000))
             continue; /* not in the band yet */
         if ((khz < 87500) || (khz > 108000))
@@ -1535,8 +1572,11 @@ bt_tea_gpio(bt848_t *dev, uint32_t g)
 /* Beige: a Philips TDA9850 BTSC stereo/SAP decoder (B4h, as ATI's
    ATIVXSTW.SYS and Linux tvaudio address it): a subaddress, then
    registers 04h-0Bh auto-incrementing; a read gives the status: bit 5 stereo
-   pilot, bit 6 SAP pilot [I: Linux tvaudio's TDA985x layout]. Register 06h
-   bits 7:6 the mode (00 mono, 01 stereo, 11 SAP), bit 3 mute. */
+   pilot, bit 6 SAP pilot (the data sheet's ALR1, Table 2). Register 06h
+   (CON3) bit 7 SAP, bit 6 STEREO (00 mono, 01 stereo, 10 mono left / SAP
+   right, 11 SAP; SAP chosen with no SAP received is muted), bit 4 SMU, bit 3
+   LMU (OUTL/OUTR muted). A power-on reset sets SMU and LMU (data sheet note
+   5), so its outputs stay silent until software programs it. */
 #define BT_TDA9850_ADDR 0x5a
 
 static uint8_t
@@ -1586,6 +1626,7 @@ bt_tda_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
     if (bt_tv_log_on() && (dev->tda_regs[dev->tda_sub & 0x0f] != data))
         pclog("TV board: TDA9850 %02X = %02X\n", dev->tda_sub & 0x0f, data);
     dev->tda_regs[dev->tda_sub & 0x0f] = data;
+    dev->tda_written = 1;
     dev->tda_sub++;
     return 1;
 }
@@ -1926,6 +1967,7 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
     int               msp  = (dev->msp != NULL);
     int               radio = 0; /* the PCTV Pro's own FM path */
     int               tea   = 0; /* Beige: the board's TEA5757 radio */
+    int               tda   = 0; /* Beige: through the board's TDA9850 */
 
     *gain   = 0.0;
     *matrix = MSP_MATRIX_STEREO;
@@ -1994,35 +2036,50 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
                 tea = 1;
         } else if (v == b->amux[2])
             from = 1;
-        else
+        else if ((b->aflags & BTA_TDA_INT) && (v == b->amux[3])) {
+            from = 0;
+            tda  = 1; /* the TDA9850's outputs */
+        } else
             return NULL; /* the internal input, or no input */
         if (from == 0) {
-            const int fmband = tea || (dev->tuner && (tvtuner_band(dev->tuner) == TV_BAND_FM));
+            const int fmband = tea || (!tda && dev->tuner && (tvtuner_band(dev->tuner) == TV_BAND_FM));
 
+            /* a board whose TDA9850 is on the tuner path (not BTA_TDA_INT):
+               taken out of the path until software programs it, as ATI's
+               programs never do and the board has TV sound [I] */
+            if ((b->aflags & BTA_TDA9850) && !(b->aflags & BTA_TDA_INT) && dev->tda_written && !fmband
+                && !b->stmask)
+                tda = 1;
             *matrix = MSP_MATRIX_MONO;
-            if (fmband) {
+            if (tea) {
+                /* the TEA5757's bit 22 set forces mono */
+                if ((b->aflags & BTA_FM_ST) && !(dev->tea_reg & (1u << 22)))
+                    *matrix = MSP_MATRIX_STEREO;
+            } else if (fmband) {
                 if (b->aflags & BTA_FM_ST)
                     *matrix = MSP_MATRIX_STEREO;
-            } else if (b->stmask) {
-                const uint32_t s = g & b->stmask;
-
-                *matrix = (s == b->st_stereo) ? MSP_MATRIX_STEREO : ((s == b->st_lang2) ? MSP_MATRIX_B : MSP_MATRIX_A);
-            } else if (b->aflags & BTA_TDA9850) {
+            } else if (tda) {
                 const uint8_t c6 = dev->tda_regs[6];
 
                 if (c6 & 0x08)
-                    return NULL;
+                    return NULL; /* LMU */
                 switch (c6 & 0xc0) {
                     case 0x40:
                         *matrix = MSP_MATRIX_STEREO;
                         break;
                     case 0xc0:
+                        if (!(bt_tda_read(NULL, 0, dev) & 0x40))
+                            return NULL; /* SAP with no SAP received: muted */
                         *matrix = MSP_MATRIX_B;
                         break;
-                    default:
+                    default: /* mono; 10 has SAP on OUTR only: taken as mono */
                         *matrix = MSP_MATRIX_A;
                         break;
                 }
+            } else if (b->stmask) {
+                const uint32_t s = g & b->stmask;
+
+                *matrix = (s == b->st_stereo) ? MSP_MATRIX_STEREO : ((s == b->st_lang2) ? MSP_MATRIX_B : MSP_MATRIX_A);
             }
             radio = 1; /* the matrix is set */
         }
@@ -2746,6 +2803,8 @@ bt_reset(void *priv)
     dev->tuned  = NULL;
     dev->signal = 0;
     memset(dev->tda_regs, 0, sizeof(dev->tda_regs));
+    dev->tda_regs[6]   = 0x18; /* CON3: a power-on reset sets SMU and LMU */
+    dev->tda_written   = 0;
     dev->tda_sub_pending = 0;
     dev->tea_shift = dev->tea_reg = dev->tea_out = dev->tea_pins = 0;
 
