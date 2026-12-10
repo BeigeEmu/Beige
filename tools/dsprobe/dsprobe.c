@@ -22,9 +22,13 @@
                 preview; logs the Line 21 decoder's service and, after the run, the
                 CC decoder's codec filtering properties (lines requested/found,
                 statistics: bytes output, line confidence)
-     ttx        also the VBI pin -> tee -> WST codec -> WST decoder -> a renderer
+     ttx        also the VBI pin -> WST Codec (loaded from KSCATEGORY_VBICODEC: the
+                builder does not find it) -> WST Decoder -> a renderer
      vbidump    the VBI pin -> Sample Grabber -> Null Renderer; one buffer saved
-                to C:\VBI.BIN after the run (lines as the codecs get them)
+                to C:\VBI.BIN after the run (lines as the codecs get them). With
+                pal, after ttx: the grabber goes on a free output of the graph's
+                Tee/Sink-to-Sink Converter, since connecting the grabber's output
+                makes it reconnect its input, which loses the 625-line type
      pal        put the decoder in PAL-B and connect the VBI pin with its 625-line
                 media type (vbidump, ttx)
      stay       keep running until its message box is closed
@@ -317,6 +321,12 @@ static HRESULT vbi_connect_pal(FLT *cap, IBaseFilter *dst)
         CoTaskMemFree(mt);
     }
     IEnumMediaTypes_Release(em); IPin_Release(in);
+    if (SUCCEEDED(hr)) {
+        IPin *to = NULL;
+        HRESULT hc = IPin_ConnectedTo(cap->p[i].pin, &to);
+        L("  VBI pin ConnectedTo: hr=%08lX", hc);
+        if (to) IPin_Release(to);
+    }
     return hr;
 }
 
@@ -332,8 +342,29 @@ static void vbi_grab(ICaptureGraphBuilder2 *cb, FLT *cap, int pal)
     IBaseFilter_QueryInterface(g, &G_IID_SG, (void **) &vbi_sg);
     vbi_sg->lpVtbl->SetBufferSamples(vbi_sg, TRUE);
     if (pal) {
-        hr = vbi_connect_pal(cap, g);
-        if (SUCCEEDED(hr)) hr = ICaptureGraphBuilder2_RenderStream(cb, NULL, NULL, (IUnknown *) g, NULL, n);
+        /* The grabber hangs off the Tee/Sink-to-Sink Converter that the VBI
+           codecs' graph put on the VBI pin (ttx or cc first). Straight on the
+           VBI pin it fails: connecting the grabber's output makes the graph
+           reconnect its input, and the driver refuses the VBI pin's
+           reconnection on PAL, leaving it unconnected. */
+        IBaseFilter *tee = NULL; IPin *o = NULL, *in = NULL;
+        hr = IGraphBuilder_FindFilterByName(G, L"Tee/Sink-to-Sink Converter", &tee);
+        L("Tee/Sink-to-Sink Converter in the graph: hr=%08lX", hr);
+        if (SUCCEEDED(hr)) {
+            o = first_pin(tee, PINDIR_OUTPUT); in = first_pin(g, PINDIR_INPUT);
+            hr = (o && in) ? IGraphBuilder_Connect(G, o, in) : E_FAIL;
+            L("Connect tee -> grabber: hr=%08lX", hr);
+            if (o) IPin_Release(o);
+            if (in) IPin_Release(in);
+            IBaseFilter_Release(tee);
+        }
+        if (SUCCEEDED(hr)) {
+            o = first_pin(g, PINDIR_OUTPUT); in = first_pin(n, PINDIR_INPUT);
+            hr = (o && in) ? IGraphBuilder_ConnectDirect(G, o, in, NULL) : E_FAIL;
+            L("ConnectDirect grabber -> null: hr=%08lX", hr);
+            if (o) IPin_Release(o);
+            if (in) IPin_Release(in);
+        }
     } else
         hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, g, n);
     L("RenderStream VBI -> grabber -> null: hr=%08lX", hr);
@@ -466,7 +497,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
         } else if (strstr(cmd, "vport")) render(cb, cap->f, &G_PINCAT_VPORT, "VIDEOPORT");
         else if (strstr(cmd, "capture")) render(cb, cap->f, &G_PINCAT_CAPTURE, "CAPTURE");
         else render(cb, cap->f, &G_PINCAT_PREVIEW, "PREVIEW");
-        if (strstr(cmd, "vbidump")) vbi_grab(cb, cap, strstr(cmd, "pal") != NULL);
+        if (strstr(cmd, "vbidump") && !strstr(cmd, "pal")) vbi_grab(cb, cap, 0);
         if (strstr(cmd, "cc")) {
             hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_CC, NULL, (IUnknown *) cap->f, NULL, NULL);
             L("RenderStream CC: hr=%08lX", hr);
@@ -476,7 +507,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
             }
         }
         if (strstr(cmd, "ttx")) {
-            IBaseFilter *wst = NULL;
+            IBaseFilter *wst = NULL, *codec = NULL; int nf0 = NF, k;
             hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_TTX, NULL, (IUnknown *) cap->f, NULL, NULL);
             L("RenderStream TELETEXT: hr=%08lX", hr);
             if (FAILED(hr)) {
@@ -484,14 +515,28 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
                 L("WST Decoder filter: hr=%08lX", hr);
                 if (SUCCEEDED(hr)) {
                     hr = IGraphBuilder_AddFilter(G, wst, L"WST Decoder"); L("  AddFilter hr=%08lX", hr);
-                    if (strstr(cmd, "pal")) hr = vbi_connect_pal(cap, wst);
-                    else hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, NULL, wst);
+                    /* through the Tee/Sink-to-Sink Converter and the WST Codec, which
+                       the builder does not find by itself: the VBI codecs are loaded
+                       (KSCATEGORY_VBICODEC) and the one named WST is put in between */
+                    load_cat(de, &G_KSCAT_VBICODEC, "vbicodec");
+                    for (k = nf0; k < NF; k++) if (strstr(F[k].name, "WST")) codec = F[k].f;
+                    if (codec) {
+                        hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, NULL, codec);
+                        L("RenderStream VBI -> WST Codec: hr=%08lX", hr);
+                        hr = ICaptureGraphBuilder2_RenderStream(cb, NULL, NULL, (IUnknown *) codec, NULL, wst);
+                        L("RenderStream WST Codec -> WST Decoder: hr=%08lX", hr);
+                    } else {
+                        L("no WST Codec among the VBI codecs");
+                        hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, NULL, wst);
+                    }
+                    if (FAILED(hr) && strstr(cmd, "pal")) hr = vbi_connect_pal(cap, wst);
                     L("RenderStream VBI -> WST Decoder: hr=%08lX", hr);
                     hr = ICaptureGraphBuilder2_RenderStream(cb, NULL, NULL, (IUnknown *) wst, NULL, NULL);
                     L("RenderStream WST Decoder -> renderer: hr=%08lX", hr);
                 }
             }
         }
+        if (strstr(cmd, "vbidump") && strstr(cmd, "pal")) vbi_grab(cb, cap, 1);
     }
     dump_graph();
     l21_on();
