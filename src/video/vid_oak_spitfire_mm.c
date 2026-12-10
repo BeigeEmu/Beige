@@ -196,6 +196,8 @@ typedef struct cop_op_t {
     int                 mask_x, mask_y;
     uint32_t            fg, bg, cc, pbm;
     int                 cc_cond;
+    int                 cc_src;  /* 4Ah bit 3: compare the source */
+    uint32_t            cc_mask;
     int                 fg_src, bg_src; /* 2: source map, else the colour */
 } cop_op_t;
 
@@ -245,10 +247,18 @@ cop_pixel(spitfire_t *spf, cop_op_t *op, int sx, int sy, int px, int py, int dx,
     /* The 64107 book's table is garbled (000 always inhibit, 011 dest = value,
        110 dest <> value, "always false" and a default of 06h without their
        rows). Oak's Windows driver leaves 06h in it for every ordinary
-       operation, so 06h is taken as the reset state, compare off. */
+       operation, so 06h is taken as the reset state, compare off.
+       010 is "equal", as on the XGA, and bit 3 compares the source pixel
+       instead of the destination: Oak's GM6431 OAKDD32.DLL does its
+       source colour-keyed blits (DDBLT_KEYSRC, DirectDraw sprites) with
+       4Ah = 0Ah and the key in 4Ch. */
     switch (op->cc_cond) {
         case 0:
             return;
+        case 2:
+            if ((((op->cc_src ? s : dv) ^ op->cc) & op->cc_mask) == 0)
+                return;
+            break;
         case 3:
             if (dv == op->cc)
                 return;
@@ -295,13 +305,13 @@ cop_setup(spitfire_t *spf, cop_op_t *op)
     op->cc     = MM32(0x4c);
     op->pbm    = MM32(0x50);
     op->cc_cond = spf->mm[0x4a] & 7;
+    op->cc_src  = !!(spf->mm[0x4a] & 8);
     op->fg_src = (p >> 28) & 3;
     op->bg_src = (p >> 30) & 3;
     {
         const int bpp = map_bpp(op->dst);
-        if (bpp < 32) {
-            op->cc &= (1u << bpp) - 1;
-        }
+        op->cc_mask = (bpp < 32) ? ((1u << bpp) - 1) : 0xffffffff;
+        op->cc &= op->cc_mask;
     }
 }
 

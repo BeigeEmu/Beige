@@ -56,6 +56,9 @@ typedef struct spitfire_t {
     uint16_t vx_ridx;
 
     uint8_t mm[256];
+    /* 64317: MMIO 100h-1FFh (the 3D engine's registers and the video
+       windows' YV12 chroma addresses at 1B8h/1C8h), a store */
+    uint8_t mm_hi[256];
 
     void *i2c;
 

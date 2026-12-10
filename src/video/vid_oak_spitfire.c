@@ -141,8 +141,11 @@ spitfire_recalctimings(svga_t *svga)
     if (!(spf->regs[0x21] & 0x04) || !(svga->gdcreg[6] & 1) || ((pix & 0x0f) == 0))
         return;
 
-    /* Packed pixel: the offset counts 8 bytes (quad words). */
+    /* Packed pixel: the offset and the display start count 8 bytes (quad
+       words). OAKDD32's Flip programs CR0C/0D and ER31h with the surface
+       offset >> 3, the same value it gives the video windows' start. */
     svga->rowoffset <<= 1;
+    svga->memaddr_latch <<= 1;
 
     /* Pixel Interface register (38h) bits 3:0, the 64107 book's table: 2 the
        8-bit pixel bus (8 bpp; 16 and 24 bpp by doubling or tripling the clock,
@@ -242,6 +245,14 @@ spitfire_update_banks(spitfire_t *spf)
     }
 }
 
+/* 64317 ER17h bit 0 (flip latch) goes off when the display start changes */
+static void
+spitfire_start_written(spitfire_t *spf)
+{
+    if (spf->chip == SPITFIRE_64317)
+        spf->regs[0x17] &= ~0x01;
+}
+
 static void
 spitfire_ext_write(spitfire_t *spf, uint8_t idx, uint8_t val)
 {
@@ -302,7 +313,9 @@ spitfire_ext_write(spitfire_t *spf, uint8_t idx, uint8_t val)
             return;
         case 0x06:
         case 0x30:
-        case 0x31:
+        case 0x31: /* 31h: display start bits 22:16 */
+            if (idx == 0x31)
+                spitfire_start_written(spf);
         case 0x33:
         case 0x38:
             spf->regs[idx] = val;
@@ -332,8 +345,16 @@ spitfire_ext_read(spitfire_t *spf, uint8_t idx)
             /* 64317: bit 1 the vertical retrace. OAKDD32.DLL's retrace wait for
                chips above 112h polls it once 3DEh reads back its index 17h
                (the 64111 has its scan line word at MM FEh instead). */
-            if (spf->chip == SPITFIRE_64317)
+            if (spf->chip == SPITFIRE_64317) {
                 ret = (ret & ~0x02) | ((spf->svga.cgastat & 0x08) ? 0x02 : 0);
+                /* bit 0: the display start address latched (set at the
+                   vertical retrace, cleared by writing the start address:
+                   spitfire_start_written()). OAKDD32's flip status for chips
+                   above 112h waits for it after a flip (DDERR_WASSTILLDRAWING
+                   until then). Taken as cleared by reading at first, the bit
+                   never reached the driver in DxDiag's full-screen test:
+                   something else reads ER17h meanwhile. */
+            }
             break;
         default:
             break;
@@ -375,12 +396,15 @@ spitfire_out(uint16_t addr, uint8_t val, void *priv)
                 val = (svga->crtc[7] & ~0x10) | (val & 0x10);
             old                       = svga->crtc[svga->crtcreg];
             svga->crtc[svga->crtcreg] = val;
+            if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d))
+                spitfire_start_written(spf);
             if (old != val) {
                 if ((svga->crtcreg < 0x0e) || (svga->crtcreg > 0x10)) {
                     if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
+                        /* the start address takes ER31h's bits and, packed,
+                           8-byte units: spitfire_recalctimings() */
                         svga->fullchange = 3;
-                        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) +
-                                              ((svga->crtc[8] & 0x60) >> 5);
+                        svga_recalctimings(svga);
                     } else {
                         svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
@@ -542,17 +566,28 @@ spitfire_xio_read(uint16_t addr, void *priv)
 
 /* ---- Memory-mapped registers (PCI BAR 0) ---------------------------------- */
 
+/* The 64111's BAR 0 is 256 bytes. The 64317's is taken as 4 KB: Oak's GM6431
+   OAKDD32.DLL writes the video windows' YV12 chroma addresses at 1B8h/1C8h
+   and its 3D engine's registers from 100h up. 100h-1FFh is a store. */
 static uint8_t
 spitfire_mmio_readb(uint32_t addr, void *priv)
 {
-    return spitfire_mm_read((spitfire_t *) priv, addr & 0xff);
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    addr &= (spf->chip == SPITFIRE_64317) ? 0xfff : 0xff;
+    if (addr >= 0x200)
+        return 0xff;
+    if (addr >= 0x100) {
+        spitfire_log(4, "Spitfire: MM%03x -> %02x\n", addr, spf->mm_hi[addr & 0xff]);
+        return spf->mm_hi[addr & 0xff];
+    }
+    return spitfire_mm_read(spf, addr);
 }
 
 static uint16_t
 spitfire_mmio_readw(uint32_t addr, void *priv)
 {
-    spitfire_t *spf = (spitfire_t *) priv;
-    return spitfire_mm_read(spf, addr & 0xff) | (spitfire_mm_read(spf, (addr + 1) & 0xff) << 8);
+    return spitfire_mmio_readb(addr, priv) | (spitfire_mmio_readb(addr + 1, priv) << 8);
 }
 
 static uint32_t
@@ -564,15 +599,24 @@ spitfire_mmio_readl(uint32_t addr, void *priv)
 static void
 spitfire_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
 {
-    spitfire_mm_write((spitfire_t *) priv, addr & 0xff, val);
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    addr &= (spf->chip == SPITFIRE_64317) ? 0xfff : 0xff;
+    if (addr >= 0x200)
+        return;
+    if (addr >= 0x100) {
+        spitfire_log(3, "Spitfire: MM%03x <- %02x\n", addr, val);
+        spf->mm_hi[addr & 0xff] = val;
+        return;
+    }
+    spitfire_mm_write(spf, addr, val);
 }
 
 static void
 spitfire_mmio_writew(uint32_t addr, uint16_t val, void *priv)
 {
-    spitfire_t *spf = (spitfire_t *) priv;
-    spitfire_mm_write(spf, addr & 0xff, val & 0xff);
-    spitfire_mm_write(spf, (addr + 1) & 0xff, val >> 8);
+    spitfire_mmio_writeb(addr, val & 0xff, priv);
+    spitfire_mmio_writeb(addr + 1, val >> 8, priv);
 }
 
 static void
@@ -636,9 +680,10 @@ spitfire_update_mappings(spitfire_t *spf)
     if (base && (spf->regs[0x15] & 0x40))
         mem_mapping_set_addr(&spf->linear_mapping, base, 0x800000);
 
-    base = (spf->pci_regs[0x13] << 24) | (spf->pci_regs[0x12] << 16) | (spf->pci_regs[0x11] << 8);
+    base = (spf->pci_regs[0x13] << 24) | (spf->pci_regs[0x12] << 16) |
+           ((spf->pci_regs[0x11] & ((spf->chip == SPITFIRE_64317) ? 0xf0 : 0xff)) << 8);
     if (base && (spf->regs[0x15] & 0x80))
-        mem_mapping_set_addr(&spf->mmio_mapping, base, 0x100);
+        mem_mapping_set_addr(&spf->mmio_mapping, base, (spf->chip == SPITFIRE_64317) ? 0x1000 : 0x100);
 }
 
 static uint8_t
@@ -685,10 +730,12 @@ spitfire_pci_read(int func, int addr, UNUSED(int len), void *priv)
         case 0x0b:
             ret = 0x03;
             break;
-        case 0x10: /* BAR 0: memory-mapped registers, 256 bytes */
+        case 0x10: /* BAR 0: memory-mapped registers, 256 bytes (64317: 4 KB) */
             ret = 0x00;
             break;
         case 0x11:
+            ret = spf->pci_regs[0x11] & ((spf->chip == SPITFIRE_64317) ? 0xf0 : 0xff);
+            break;
         case 0x12:
         case 0x13:
             ret = spf->pci_regs[addr];

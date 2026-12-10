@@ -93,6 +93,8 @@ spitfire_win_get(spitfire_t *spf, int n, spitfire_win_t *win)
        after the 64112 */
     win->pitch = spf->mm[b + 0x0b] * (warp ? 8 : 16);
     win->fetch = (spf->mm[b + 0x0f] + (warp ? 1 : 0)) * 4;
+    if ((spf->mm[0xd3] & 0xf8) == 0xb0)
+        win->fetch <<= 1; /* YV12: a quadword is 8 pixels of luma */
     win->hstep = ctl & 0x1ff;
     win->vstep = (ctl >> 12) & 0x1ff;
     if (!win->hstep)
@@ -300,17 +302,38 @@ spitfire_overlay_draw(svga_t *svga, int displine)
             if (sx < 0)
                 continue;
             switch (fmt & 0xf8) {
-                case 0x20: /* 5:6:5 */
+                case 0x20: /* 5:6:5; 5:5:5 on the 64317 (OAKDD32 gives its RGB
+                              overlay surfaces the 7C00h/3E0h/1Fh masks above chip
+                              112h, F800h/7E0h/1Fh up to it) */
                     a    = addr + sx * 2;
-                    p[x] = video_16to32[svga->vram[a & mask] | (svga->vram[(a + 1) & mask] << 8)];
+                    p[x] = (spf->chip == SPITFIRE_64317)
+                               ? video_15to32[(svga->vram[a & mask] | (svga->vram[(a + 1) & mask] << 8)) & 0x7fff]
+                               : video_16to32[svga->vram[a & mask] | (svga->vram[(a + 1) & mask] << 8)];
                     break;
                 case 0x98: /* YUY2: Y0 U Y1 V */
                     a    = addr + (sx >> 1) * 4;
                     p[x] = yuv_rgb(svga->vram[(a + ((sx & 1) << 1)) & mask], svga->vram[(a + 1) & mask],
                                    svga->vram[(a + 3) & mask]);
                     break;
-                case 0xb0: /* YV12: the planes' places are not known, luma only */
-                    p[x] = yuv_rgb(svga->vram[(addr + sx) & mask], 128, 128);
+                case 0xb0: /* YV12 */
+                    if (spf->chip == SPITFIRE_64317) {
+                        /* OAKDD32 (chips above 112h) puts the chroma planes'
+                           addresses in quadwords at 1B8h/1C8h: bits 31:16 the V
+                           plane's, 15:0 the U plane's, their bits 19:16 in
+                           1BCh/1CCh bits 7:4 (V) and 3:0 (U); the planes'
+                           pitch is half the luma's */
+                        const int      h  = 0xb8 + (n << 4);
+                        const uint32_t d0 = spf->mm_hi[h] | (spf->mm_hi[h + 1] << 8) | (spf->mm_hi[h + 2] << 16) |
+                                            ((uint32_t) spf->mm_hi[h + 3] << 24);
+                        const uint8_t  d1 = spf->mm_hi[h + 4];
+                        const uint32_t va = (((d0 >> 16) & 0xffff) | ((uint32_t) (d1 >> 4) << 16)) << 3;
+                        const uint32_t ua = ((d0 & 0xffff) | ((uint32_t) (d1 & 0x0f) << 16)) << 3;
+                        const uint32_t co = (uint32_t) (((row * win.vstep) >> 9) >> 1) * (win.pitch >> 1) + (sx >> 1);
+
+                        p[x] = yuv_rgb(svga->vram[(addr + sx) & mask], svga->vram[(ua + co) & mask],
+                                       svga->vram[(va + co) & mask]);
+                    } else /* the 64111's planes' places are not known: luma only */
+                        p[x] = yuv_rgb(svga->vram[(addr + sx) & mask], 128, 128);
                     break;
                 default: /* 90h, UYVY: U Y0 V Y1 */
                     a    = addr + (sx >> 1) * 4;
@@ -325,7 +348,9 @@ spitfire_overlay_draw(svga_t *svga, int displine)
 void
 spitfire_video_vblank(spitfire_t *spf)
 {
-    (void) spf;
+    /* 64317: ER17h bit 0, the flip latch (see spitfire_ext_read()) */
+    if (spf->chip == SPITFIRE_64317)
+        spf->regs[0x17] |= 0x01;
 }
 
 static void
