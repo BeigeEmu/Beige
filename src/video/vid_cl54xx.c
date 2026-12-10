@@ -49,6 +49,7 @@
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
+#include "vid_cl54xx_pc98.h"
 
 #define BIOS_GD5401_PATH                "roms/video/cirruslogic/avga1.rom"
 #define BIOS_GD5401_ONBOARD_PATH        "roms/machines/drsm35286/qpaw01-6658237d5e3c2611427518.bin"

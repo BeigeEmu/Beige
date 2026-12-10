@@ -46,6 +46,7 @@
 #include <beige/vid_pc98_wab.h>
 #include <beige/video.h>
 #include <beige/ui.h>
+#include "vid_cl54xx_pc98.h"
 #include "cpu.h"
 #include <limits.h>
 
