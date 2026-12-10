@@ -27,6 +27,8 @@
 #include <string>
 
 #include "haiku_frontend.hpp"
+#include <beige/media.h>
+extern "C" void plat_cdrom_ui_update(uint8_t id, uint8_t reload); /* haiku_mediamenu.cpp */
 #include "haiku_mainwindow.hpp"
 #include "haiku_monitorwindow.hpp"
 
@@ -96,7 +98,9 @@ ui_emu_status(int speed_percent)
 {
     char text[256];
 
-    runctl_speed_set(speed_percent);
+    /* Before runctl's first sample (runctl_speed() -1). */
+    if (speed_percent < 0)
+        speed_percent = 100;
 
     if ((mouse_type == MOUSE_TYPE_NONE) || (mouse_input_mode >= 1))
         snprintf(text, sizeof(text), "%i%%", speed_percent);
@@ -380,12 +384,45 @@ ui_sb_update_panes(void)
         main_window->PostMessage(MSG_SB_PANES);
 }
 
-/* Beige (upstream PR 9212): the drive state is the core's (indicator.c,
-   which has the ui_sb_update_icon*() calls); the status view polls it with
-   indicator_get(), so there is nothing to refresh here. */
+/* Run state changes (runctl.h) mark the title while paused and refresh the
+   pause and fast forward controls (MSG_EMU_STATUS -> UpdatePauseState());
+   a new speed sample goes to the status line. The drive state is the
+   core's (indicator.c, upstream PR 9212): the status view polls it with
+   indicator_get(), so indicators need nothing here. */
 void
-ui_notify(int)
+ui_notify(int what)
 {
+    static char user_title[512];
+    static int  was_paused = 0;
+
+    if (what == UI_NOTIFY_RUN_STATE) {
+        const int paused = (runctl_state() == RUN_PAUSED);
+        if (paused != was_paused) {
+            was_paused = paused;
+            if (paused) {
+                strlcpy(user_title, ui_window_title(nullptr), sizeof(user_title));
+                char title[600];
+                snprintf(title, sizeof(title), "%s - PAUSED", user_title);
+                ui_window_title(title);
+            } else if (user_title[0])
+                ui_window_title(user_title);
+            if (paused && mouse_capture)
+                plat_mouse_capture(0);
+        }
+        ui_emu_status(runctl_speed());
+    } else if (what == UI_NOTIFY_SPEED)
+        ui_emu_status(runctl_speed());
+    else if (what == UI_NOTIFY_MEDIA) {
+        /* The media menu refreshes a drive it changed itself; a CD-ROM the
+           guest changed (eject, tray) needs its menu and history updated. */
+        uint32_t cd = media_take_changed(MEDIA_CDROM);
+        for (int i = 0; cd; i++, cd >>= 1) {
+            if (cd & 1)
+                plat_cdrom_ui_update((uint8_t) i, 0);
+        }
+        for (int k = 0; k < MEDIA_KIND_MAX; k++)
+            (void) media_take_changed((media_kind_t) k);
+    }
 }
 
 } /* extern "C" */

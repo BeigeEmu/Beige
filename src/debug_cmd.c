@@ -88,6 +88,8 @@
 #include <beige/agpgart.h>
 #include <beige/pci.h>
 #include <beige/plat.h>
+#include <beige/runctl.h>
+#include <beige/media.h>
 #include "cpu.h"
 #include "cpu_profile.h"
 #ifdef USE_DYNAREC
@@ -804,7 +806,9 @@ debug_cmd_run(char *line)
             always_log("debug_cmd: cdrom: no drive \"%s\"\n", arg);
         else {
             always_log("debug_cmd: cdrom %ld \"%s\"\n", id, path);
-            plat_cdrom_mount_queued((uint8_t) id, path);
+            /* On the CPU thread (debug_cmd_poll()); an empty name ejects.
+               The media layer tells the UI (UI_NOTIFY_MEDIA). */
+            media_mount(MEDIA_CDROM, (int) id, path, 0, NULL);
         }
     } else if (!strcmp(line, "pccard")) {
         /* pccard a|b|c|d name: a card from pcmcia.c's list into the socket,
@@ -836,7 +840,7 @@ debug_cmd_run(char *line)
 
         if (!strncmp(arg, "resume", 6)) {
             if (dopause) {
-                plat_pause(0);
+                runctl_toggle_pause(); /* the user's Resume */
                 always_log("debug_cmd: acpi resume: unpaused\n");
             } else if (acpi_wake())
                 always_log("debug_cmd: acpi resume: waking\n");

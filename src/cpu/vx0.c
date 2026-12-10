@@ -1,10 +1,10 @@
 /*
- * Beige    A hypervisor and IBM PC system emulator that specializes in
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the Beige distribution.
+ *          This file is part of the 86Box distribution.
  *
  *          Vx0 CPU emulation, mostly ported from reenigne's XTCE, which
  *          is cycle-accurate.
@@ -42,6 +42,7 @@
 #include <beige/plat_unused.h>
 #include "x86_interrupt.h"
 #include "vx0_biu.h"
+#include "xtce_86box.h"
 
 #define do_cycle()           wait_vx0(1, 0)
 #define do_cycle_no_modrm()  if (!nx)       \
@@ -374,6 +375,38 @@ sync_from_i8080(void)
     cpu_state.flags |= 1 << 1;
     cpu_state.flags |= emulated_processor.cf << 0;
     set_if(emulated_processor.iff);
+}
+
+/* Whether the V20/V30 is in 8080 emulation mode, and if so its 8080
+   registers as they are now (the x86 ones are only synced on the way out):
+   r gets A, B, C, D, E, H, L. For debuggers; changes nothing. */
+int
+vx0_i8080_state(uint16_t *pc, uint16_t *sp, uint8_t *r, uint8_t *flags)
+{
+    if (xtce_active())
+        return xtce_i8080_state(pc, sp, r, flags);
+
+    if (!is_nec || (cpu_state.flags & MD_FLAG))
+        return 0;
+
+    if (pc)
+        *pc = emulated_processor.pc;
+    if (sp)
+        *sp = emulated_processor.sp;
+    if (r) {
+        r[0] = emulated_processor.a;
+        r[1] = emulated_processor.b;
+        r[2] = emulated_processor.c;
+        r[3] = emulated_processor.d;
+        r[4] = emulated_processor.e;
+        r[5] = emulated_processor.h;
+        r[6] = emulated_processor.l;
+    }
+    if (flags)
+        *flags = (emulated_processor.sf << 7) | (emulated_processor.zf << 6) | (emulated_processor.hf << 4) |
+                 (emulated_processor.pf << 2) | 0x02 | emulated_processor.cf;
+
+    return 1;
 }
 
 void
@@ -3638,6 +3671,15 @@ execute_instruction(void)
             break;
 
         case 0xcc: /* INT 3 */
+#ifdef USE_GDBSTUB
+            /* A debugger breakpoint: stop on it, and fetch from it again
+               once the original byte is back. */
+            if (gdbstub_int3()) {
+                flush_prefetch_808x();
+                jump = 1;
+                break;
+            }
+#endif
             do_cycles_i(4);
             int3();
             jump = 1;

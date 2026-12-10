@@ -36,7 +36,11 @@
 #include "qt_soundgain.hpp"
 #include "qt_models_common.hpp"
 #include "qt_preferences.hpp"
+#include "qt_models_common.hpp"
+#include "qt_pcidevicelist.hpp"
 #include "qt_mcadevicelist.hpp"
+#include "qt_eisadevicelist.hpp"
+#include <QPointer>
 
 #include "qt_rendererstack.hpp"
 extern bool librashader_available(); /* qt_vulkanshaderconfig.cpp */
@@ -54,6 +58,7 @@ extern "C" {
 #include <beige/keyboard.h>
 #include <beige/plat.h>
 #include <beige/ui.h>
+#include <beige/runctl.h>
 #include <beige/video.h>
 #include <beige/mouse.h>
 #include <beige/machine.h>
@@ -86,7 +91,7 @@ extern int  cpu_get_force_interpreter(void);
 extern void cpu_toggle_force_interpreter(void);
 
 extern bool cpu_thread_running;
-extern bool fast_forward;
+
 };
 
 #include <QGuiApplication>
@@ -225,6 +230,7 @@ haiku_set_keyboard_grab(BWindow *window, bool grab)
 extern void     qt_mouse_capture(int);
 extern "C" int startblit_timeout(int timeout_ms);
 extern "C" void qt_blit(int x, int y, int w, int h, monitor_t *monitor);
+extern void     qt_update_tablet_cursor();
 
 extern MainWindow *main_window;
 
@@ -249,23 +255,6 @@ processEventsOnlyWhenPausedOrModal()
 }
 #endif
 
-/* Beige: no runctl. The MIDI menu holds the emulation still the way the
-   Settings dialog does: plat_pause(1) returns once the emulation thread
-   has stopped, and the old pause state comes back after. UI thread only. */
-static int midi_sync_was_paused = 0;
-
-static void
-midi_sync_pause(void)
-{
-    midi_sync_was_paused = dopause;
-    plat_pause(1);
-}
-
-static void
-midi_sync_resume(void)
-{
-    plat_pause(midi_sync_was_paused);
-}
 
 
 MainWindow::MainWindow(QWidget *parent)
@@ -311,10 +300,10 @@ MainWindow::MainWindow(QWidget *parent)
         { ui->actionMIDI_all_notes_off, MIDI_CMD_ALL_NOTES_OFF }
     };
     for (const auto &[action, cmd] : midiCommands) {
-        connect(action, &QAction::triggered, this, [cmd] {
-            midi_sync_pause();
+        connect(action, &QAction::triggered, this, [cmd = cmd] {
+            runctl_sync_pause();
             midi_out_send_command(cmd);
-            midi_sync_resume();
+            runctl_sync_resume();
         });
     }
     connect(ui->actionMIDI_restart_device, &QAction::triggered, this, [this] {
@@ -478,7 +467,9 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(this, &MainWindow::hardResetCompleted, this, [this]() {
         refreshDisplayRatioActions();
+        ui->actionPCI_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI));
         ui->actionMCA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_MCA));
+        ui->actionEISA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_EISA));
         ui_update_force_interpreter();
         updateMouseStrings();
         num_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
@@ -506,9 +497,7 @@ MainWindow::MainWindow(QWidget *parent)
 
         ui->menuInput_device->menuAction()->setVisible(tablet_type);
 
-        if (mouse_input_mode >= 1 && QApplication::overrideCursor())
-            while (QApplication::overrideCursor())
-                QApplication::restoreOverrideCursor();
+        qt_update_tablet_cursor();
 #ifdef USE_WACOM
         ui->menuTablet_tool->menuAction()->setVisible(tablet_type && (strstr(tablet_get_internal_name(tablet_type), "wacom") != NULL));
 #else
@@ -596,20 +585,15 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(qApp, &QGuiApplication::applicationStateChanged, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationState::ApplicationActive) {
-            if (auto_paused) {
-                plat_pause(0);
-                auto_paused = 0;
-            }
+            runctl_resume(RUN_PAUSE_FOCUS);
         } else {
             if (mouse_capture)
                 emit setMouseCapture(false);
 
             keyboard_all_up();
 
-            if (do_auto_pause && !dopause) {
-                auto_paused = 1;
-                plat_pause(1);
-            }
+            if (do_auto_pause)
+                runctl_pause(RUN_PAUSE_FOCUS);
         }
     });
 
@@ -626,20 +610,32 @@ MainWindow::MainWindow(QWidget *parent)
     connect(resize_timer, &QTimer::timeout, this, [this] {
         /* Full screen came in the meantime; leaving it resizes the window
            to the guest's size of then */
-        if (!video_fullscreen)
-            applyResizeContents(resize_pending_w, resize_pending_h);
+        if (resize_pending) {
+            resize_pending = false;
+            if (!video_fullscreen) {
+                applyResizeContents(resize_pending_w, resize_pending_h);
+                resize_timer->start();
+            }
+        }
     });
     connect(this, &MainWindow::resizeContentsGuest, this, [this](int w, int h) {
-        resize_pending_w = w;
-        resize_pending_h = h;
-        if (!resize_timer->isActive())
+        if (!resize_timer->isActive()) {
+            resize_pending = false;
+            if (!video_fullscreen)
+                applyResizeContents(w, h);
             resize_timer->start();
+        } else {
+            resize_pending_w = w;
+            resize_pending_h = h;
+            resize_pending   = true;
+        }
     });
     /* The UI's own resizes (status bar, tool bar, full screen, scaling) take
        effect at once, as their callers expect */
     connect(this, &MainWindow::resizeContents, this, [this](int w, int h) {
         /* made from the guest's current size, which a waiting guest resize
            would only set again later */
+        resize_pending = false;
         resize_timer->stop();
         applyResizeContents(w, h);
     });
@@ -952,14 +948,13 @@ MainWindow::MainWindow(QWidget *parent)
     actGroup->setExclusive(true);
 
     connect(actGroup, &QActionGroup::triggered, this, [this](QAction *action) {
-        while (QApplication::overrideCursor())
-            QApplication::restoreOverrideCursor();
         if (action == ui->actionMouse)
             mouse_input_mode = 0;
         if (action == ui->actionTablet)
             mouse_input_mode = 1;
         if (action == ui->actionTablet_Crosshair)
             mouse_input_mode = 2;
+        qt_update_tablet_cursor();
     });
 
     auto orig_mouse_input_mode_initial = mouse_input_mode_initial;
@@ -1216,7 +1211,7 @@ MainWindow::closeEvent(QCloseEvent *event)
     }
 
     qt_nvr_save();
-    cpu_thread_run = 0;
+    runctl_request_stop();
     event->accept();
 }
 
@@ -1332,6 +1327,8 @@ MainWindow::updateMouseStrings()
         mouseStringCaptured = tr("Press %1 to release mouse").arg(seq);
 
     mouseStringUncaptured = tr("Click to capture mouse");
+    inputStringCaptured   = tr("Press %1 to release input").arg(seq);
+    inputStringUncaptured = tr("Click to capture input");
 }
 
 void
@@ -1704,7 +1701,7 @@ MainWindow::on_actionNon_maskable_interrupt_triggered()
 void
 MainWindow::on_actionPause_triggered()
 {
-    plat_pause(dopause ^ 1);
+    runctl_toggle_pause();
 }
 
 void
@@ -1735,8 +1732,7 @@ MainWindow::setVmmSupervised(bool supervised)
 void
 MainWindow::on_actionSettings_triggered()
 {
-    const int currentPause = dopause;
-    plat_pause(1);
+    runctl_sync_pause();
     Settings settings(this);
     settings.setModal(true);
     settings.setWindowModality(Qt::WindowModal);
@@ -1762,7 +1758,7 @@ MainWindow::on_actionSettings_triggered()
         case QDialog::Rejected:
             break;
     }
-    plat_pause(currentPause);
+    runctl_sync_resume();
 }
 
 void
@@ -1994,6 +1990,7 @@ MainWindow::on_actionFullscreen_triggered()
         if ((mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse())
             emit setMouseCapture(true);
         video_fullscreen = 1;
+        resize_pending   = false;
         resize_timer->stop();
         pclog("Full screen: %ix%i\n", QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
         setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
@@ -2178,24 +2175,20 @@ MainWindow::eventFilter(QObject *receiver, QEvent *event)
     }
 
     if (receiver == this) {
-        static auto curdopause = dopause;
         if (event->type() == QEvent::WindowBlocked) {
             if (qt_osd_is_visible())
                 qt_osd_toggle();
             window_blocked     = true;
             mouse_was_captured = (mouse_capture != 0);
-            if (do_auto_dialog_pause > 0) {
-                curdopause = dopause;
-                plat_pause(isNonPause ? dopause : (isShowMessage ? 2 : 1));
-            }
+            if ((do_auto_dialog_pause > 0) && !isNonPause)
+                runctl_pause(RUN_PAUSE_DIALOG);
             if (mouse_was_captured)
                 plat_mouse_capture(0);
             releaseKeyboard();
             main_window_blocked = 1;
         } else if (event->type() == QEvent::WindowUnblocked) {
             window_blocked = false;
-            if (do_auto_dialog_pause > 0)
-                plat_pause(curdopause);
+            runctl_resume(RUN_PAUSE_DIALOG);
             if (mouse_was_captured) {
                 plat_mouse_capture(1);
             }
@@ -2216,11 +2209,13 @@ MainWindow::refreshMediaMenu()
     status->setSoundMenu(ui->menuSound);
     status->setDynarecMenu(dynarecMenu);
     status->refresh(ui->statusbar);
+    ui->actionPCI_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI));
     ui->actionMCA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_MCA));
     if (ioBoard)
         ioBoard->refresh();
     if (usbManager)
         usbManager->refresh();
+    ui->actionEISA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_EISA));
     updatePowerOffAction();
     ui_update_force_interpreter();
 
@@ -2370,7 +2365,7 @@ MainWindow::keyReleaseEvent(QKeyEvent *event)
 {
     if (event->key() == Qt::Key_Pause) {
         if (keyboard_recv_ui(0x38) && keyboard_recv_ui(0x138)) {
-            plat_pause(dopause ^ 1);
+            runctl_toggle_pause();
         }
     }
 
@@ -2721,7 +2716,9 @@ MainWindow::on_actionUpdate_mouse_every_CPU_frame_triggered()
 void
 MainWindow::on_actionFast_forward_triggered()
 {
-    fast_forward ^= 1;
+    runctl_toggle_fast_forward();
+    /* The toggle may be locked: the check follows runctl, not the click. */
+    updateUiFastForwardState();
 }
 
 void
@@ -2953,7 +2950,7 @@ MainWindow::refreshMidiOutMenu()
     /* The emulation sends to an open System MIDI port from its own thread,
        through the RtMidi object that also lists the host's ports. */
     if (systemMidi)
-        midi_sync_pause();
+        runctl_sync_pause();
 
     for (const auto &midi : Models::Devices(midi_out_device_getdevice, midi_out_device_get_internal_name,
                                             midi_out_device_available, 0)) {
@@ -2987,7 +2984,7 @@ MainWindow::refreshMidiOutMenu()
     }
 
     if (systemMidi)
-        midi_sync_resume();
+        runctl_sync_resume();
 
     /* As in the settings, a configured device that can't be used, for
        example with its plugin missing, shows as None. */
@@ -3011,14 +3008,14 @@ MainWindow::switchMidiOut(int device, int port)
     if (port >= 0)
         changed |= (port != config_get_int(SYSTEM_MIDI_NAME, "midi", 0));
 
-    midi_sync_pause();
+    runctl_sync_pause();
     midi_output_device_current = device;
     if (port >= 0)
         config_set_int(SYSTEM_MIDI_NAME, "midi", port);
     midi_config_changed();
     if (changed)
         config_save();
-    midi_sync_resume();
+    runctl_sync_resume();
 
     if (changed)
         emitVmmSignal();
@@ -3033,6 +3030,10 @@ MainWindow::setSendKeyboardInput(bool enabled)
 void
 MainWindow::updateUiPauseState()
 {
+    run_status_t st;
+    runctl_status(&st);
+    /* Locked while a blocking reason (sync, fatal) is set. */
+    ui->actionPause->setEnabled(runctl_can_toggle_pause(&st));
     const auto pause_icon   = dopause ? QIcon(":/menuicons/qt/icons/run.ico") : QIcon(":/menuicons/qt/icons/pause.ico");
     const auto tooltip_text = dopause ? QString(tr("Resume execution")) : QString(tr("Pause execution"));
     const auto menu_text    = dopause ? QString(tr("Re&sume")) : QString(tr("&Pause"));
@@ -3042,11 +3043,17 @@ MainWindow::updateUiPauseState()
     emit vmmRunningStateChanged(static_cast<VMManagerProtocol::RunningState>(window_blocked ? (dopause ? VMManagerProtocol::RunningState::PausedWaiting : VMManagerProtocol::RunningState::RunningWaiting) : (VMManagerProtocol::RunningState) dopause));
 }
 
-/* The menu's check follows fast forward set from elsewhere (automation). */
+/* Fast forward can be set from the menu, the accelerator or automation;
+   the check, the lock and the muted sound icon follow runctl. */
 void
 MainWindow::updateUiFastForwardState()
 {
-    ui->actionFast_forward->setChecked(fast_forward);
+    run_status_t st;
+    runctl_status(&st);
+    ui->actionFast_forward->setEnabled(runctl_can_toggle_fast_forward(&st));
+    ui->actionFast_forward->setChecked(st.mode == RUN_MODE_FAST);
+    if (status)
+        status->updateSoundIcon();
 }
 
 void
@@ -3243,9 +3250,23 @@ MainWindow::on_actionRenderer_options_triggered()
 }
 
 void
+MainWindow::on_actionPCI_devices_triggered()
+{
+    if (const auto dlg = new PCIDeviceList(this))
+        dlg->exec();
+}
+
+void
 MainWindow::on_actionMCA_devices_triggered()
 {
     if (const auto dlg = new MCADeviceList(this))
+        dlg->exec();
+}
+
+void
+MainWindow::on_actionEISA_devices_triggered()
+{
+    if (const auto dlg = new EISADeviceList(this))
         dlg->exec();
 }
 
@@ -3363,13 +3384,9 @@ MainWindow::on_actionACPI_Shutdown_triggered()
     if (machine_power_button_type() < 0)
         return;
 
-    /* Beige: no runctl. Pressed with the CPU paused; a press that wakes a
-       machine paused while it sleeps (pause_on_sleep) unpauses it, and it
-       stays running. */
-    const int was_paused = dopause;
-    plat_pause(1); /* Wait for CPU acknowledgement before changing device state. */
-    machine_power_button_press();
-    plat_pause(was_paused && dopause);
+    /* On the CPU thread, between blocks; a press that wakes a machine paused
+       while it sleeps (pause_on_sleep) unpauses it. */
+    runctl_call_wait([](void *) { machine_power_button_press(); }, nullptr);
 }
 
 /* A hard power off is equivalent to exiting Beige. */

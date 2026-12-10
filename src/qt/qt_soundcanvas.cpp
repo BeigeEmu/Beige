@@ -52,6 +52,7 @@ extern "C" {
 #include <beige/beige.h>
 #include <beige/ini.h>
 #include <beige/config.h>
+#include <beige/runctl.h>
 #include <beige/device.h>
 #include <beige/midi.h>
 #include <beige/mem.h>
@@ -1135,13 +1136,12 @@ SoundCanvasPanelManager::menu()
 void
 SoundCanvasPanelManager::configure()
 {
-    const int wasPaused = dopause;
-    plat_pause(1);
+    runctl_sync_pause();
     if (SoundCanvasConfigDialog::configure(mainWindow)) {
         midi_config_changed();
         config_save();
     }
-    plat_pause(wasPaused);
+    runctl_sync_resume();
 }
 
 QString

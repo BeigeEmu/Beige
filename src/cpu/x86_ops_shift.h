@@ -1,6 +1,7 @@
 #    define OP_SHIFT_b(c, ea32)                                                                                                  \
         {                                                                                                                        \
             uint8_t temp_orig = temp;                                                                                            \
+            flags_rebuild();                                                                                                     \
             if (!c)                                                                                                              \
                 return 0;                                                                                                        \
             /* RCL/RCR read CF and set CF/OF in flags: they rebuild them all. ROL/ROR                                            \
@@ -102,6 +103,7 @@
 #    define OP_SHIFT_w(c, ea32)                                                                                                  \
         {                                                                                                                        \
             uint16_t temp_orig = temp;                                                                                           \
+            flags_rebuild();                                                                                                     \
             if (!c)                                                                                                              \
                 return 0;                                                                                                        \
             /* RCL/RCR read CF and set CF/OF in flags: they rebuild them all. ROL/ROR                                            \
@@ -203,6 +205,7 @@
 #    define OP_SHIFT_l(c, ea32)                                                                                                  \
         {                                                                                                                        \
             uint32_t temp_orig = temp;                                                                                           \
+            flags_rebuild();                                                                                                     \
             if (!c)                                                                                                              \
                 return 0;                                                                                                        \
             /* RCL/RCR read CF and set CF/OF in flags: they rebuild them all. ROL/ROR                                            \

@@ -28,6 +28,7 @@
 #include <beige/pci.h>
 #include <beige/pic.h>
 #include <beige/plat.h>
+#include <beige/runctl.h>
 #include <beige/timer.h>
 #include <beige/keyboard.h>
 #include <beige/nvr.h>
@@ -57,14 +58,20 @@ int        acpi_sleeping       = 0;
    GPE calls; a hold request from another thread. */
 static acpi_t    *acpi_active          = NULL;
 static atomic_int acpi_pwrbut_hold_req = 0;
-/* Beige: pause_on_sleep (upstream PR 9056, on plat_pause() instead of
-   runctl): the emulator pauses while the guest sleeps. ACPI_SLEEP_PAUSE_REQ
-   asks the CPU thread's loop for the pause (acpi_sleep_pause_requested()),
-   ACPI_SLEEP_PAUSED once it is paused (acpi_sleep_pause_ack()). Running
-   again after that is a wake event (acpi_sleep_run()). */
-#define ACPI_SLEEP_PAUSE_REQ 1
-#define ACPI_SLEEP_PAUSED    2
+/* pause_on_sleep (upstream PR 9056): the emulator pauses while the guest
+   sleeps (RUN_PAUSE_SLEEP, runctl.h), unless an RTC alarm is armed (Beige).
+   ACPI_SLEEP_PAUSED while that pause is ours: running again after it is a
+   wake event (acpi_sleep_run()). */
+#define ACPI_SLEEP_PAUSED 2
 static atomic_int acpi_sleep_pause = 0;
+
+/* Ends our pause_on_sleep pause, if any (a reset, a wake). */
+static void
+acpi_sleep_pause_clear(void)
+{
+    if (atomic_exchange(&acpi_sleep_pause, 0))
+        runctl_resume(RUN_PAUSE_SLEEP);
+}
 
 /* RTC_STS is set by the RTC's interrupt and stays set until software writes
    1 to it (ACPI 1.0 Table 4-9). The PIIX4 sets it only while RTC_EN is set
@@ -472,25 +479,15 @@ acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
     acpi_sleeping     = sus_typ;
     pclog("ACPI: sleeping (SLP_TYP %i)\n", dev->sleep_typ);
 
+    /* If the user wants it, pause the emulator while the machine sleeps; the
+       user resuming it is a wake event (acpi_sleep_run()). From the end of
+       this block of CPU time (runctl parks the CPU thread between blocks). */
     if (pause_on_sleep && !acpi_wake_armed(dev)) {
         pclog("ACPI: pausing the emulator while the machine sleeps\n");
-        atomic_store(&acpi_sleep_pause, ACPI_SLEEP_PAUSE_REQ);
+        atomic_store(&acpi_sleep_pause, ACPI_SLEEP_PAUSED);
+        runctl_pause(RUN_PAUSE_SLEEP);
     } else
-        atomic_store(&acpi_sleep_pause, 0);
-}
-
-int
-acpi_sleep_pause_requested(void)
-{
-    return (atomic_load(&acpi_sleep_pause) == ACPI_SLEEP_PAUSE_REQ) && (acpi_active != NULL) && acpi_active->sleeping;
-}
-
-void
-acpi_sleep_pause_ack(void)
-{
-    int req = ACPI_SLEEP_PAUSE_REQ;
-
-    atomic_compare_exchange_strong(&acpi_sleep_pause, &req, ACPI_SLEEP_PAUSED);
+        acpi_sleep_pause_clear();
 }
 
 /* A reserved SLP_TYP held back (VIA, acpi_reg_write_common_regs()): no SMI
@@ -3844,8 +3841,8 @@ acpi_set_event_hook(acpi_t *dev, int (*hook)(void *priv, int event), void *priv)
 static void
 acpi_sleep_unpause(void)
 {
-    if ((atomic_load(&acpi_sleep_pause) == ACPI_SLEEP_PAUSED) && dopause)
-        plat_pause(0);
+    if (atomic_load(&acpi_sleep_pause) == ACPI_SLEEP_PAUSED)
+        runctl_resume(RUN_PAUSE_SLEEP);
 }
 
 void
@@ -3993,7 +3990,7 @@ acpi_wake_now(acpi_t *dev)
     dev->sleeping     = 0;
     dev->wake_pending = 0;
     acpi_sleeping     = 0;
-    atomic_store(&acpi_sleep_pause, 0);
+    acpi_sleep_pause_clear();
 
     if (sus_typ & SUS_RESET_PCI) {
         const acpi_regs_t regs    = dev->regs;
@@ -4549,7 +4546,7 @@ acpi_reset(void *priv)
     /* Beige: a reset ends any sleeping state and power button hold. */
     if (dev->sleeping)
         acpi_sleeping = 0;
-    atomic_store(&acpi_sleep_pause, 0);
+    acpi_sleep_pause_clear();
     dev->sleeping     = 0;
     dev->wake_pending = 0;
     dev->pwrbtn_held  = 0;
@@ -4686,7 +4683,7 @@ acpi_close(void *priv)
     if (acpi_active == dev) {
         acpi_active   = NULL;
         acpi_sleeping = 0;
-        atomic_store(&acpi_sleep_pause, 0);
+        acpi_sleep_pause_clear();
         if (usbn_board_wake_hook == acpi_usb_wake)
             usbn_board_wake_hook = NULL;
     }

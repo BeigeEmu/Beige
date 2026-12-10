@@ -31,6 +31,9 @@ typedef struct _sound_backend_ {
     void        (*give_buffer)(void *priv, void *src, const void *buf, int size, int gain);
     void *      (*init_source)(void *priv, int sample_rate, int buffer_size);
     void        (*close_source)(void *priv, void *src);
+    /* Optional: a source at another rate that continues where old ends; old is
+       no longer fed, plays what it has queued and is then closed. */
+    void *      (*replace_source)(void *priv, void *old, int sample_rate, int buffer_size);
     const char *(*get_output_devices)(void);
     void       *(*init)(void);
     void        (*close)(void *priv);
@@ -69,6 +72,7 @@ extern void                  sound_backend_give_buffer(void *src, const void *bu
                                                        int size, int gain);
 extern void                  sound_backend_close_source(void *src);
 extern void *                sound_backend_init_source(int sample_rate, int buffer_size);
+extern void *                sound_backend_replace_source(void *old, int sample_rate, int buffer_size);
 extern void                  sound_backend_close(void);
 extern void                  sound_backend_init(void);
 
@@ -267,9 +271,6 @@ extern void        al_set_midi(int freq, int buf_size);
 extern void        sound_reopen_input(void);
 extern void        sound_reopen_output(void);
 
-#ifdef bool
-extern bool        fast_forward;
-#endif
 
 extern unsigned long long src_freqs[I_MAX];
 
@@ -463,6 +464,7 @@ extern const device_t speaker_device;
 extern const device_t speaker_pc98_device;
 
 /* PC-98 C-BUS sound boards. */
+extern const device_t sb_16_ct2720_device;
 extern const device_t pc98_26k_device;
 extern const device_t pc98_86_device;
 extern const device_t pc98_speakboard_device;

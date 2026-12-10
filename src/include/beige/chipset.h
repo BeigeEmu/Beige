@@ -173,8 +173,10 @@ typedef struct ioapic_legacy_irq_routing_t {
 
 #define IOAPIC_TOPOLOGY_UP_APIC_DEFAULT   0x00000200
 /* The MP table hook fires on the firmware's last POST code before booting:
-   FFh on Award, 00h on AMI (checkpoint 00, "passing control to INT 19h"). */
+   FFh on Award, 00h on AMI (checkpoint 00, "passing control to INT 19h"),
+   B0h on Acer (checkpoint B0, final POST code before INT 19h). */
 #define IOAPIC_POST_TRIGGER_AMI           0x00000400
+#define IOAPIC_POST_TRIGGER_ACER          0x00008000
 /* The I/O APIC inside the 82374 ESC rather than an 82093AA: sixteen pins,
    version 11h with MRE 0Fh, no SMI# input, and a window the ESC moves with
    its APICBASE register (ioapic_set_mmio_base). The 82379AB SIO.A's is the

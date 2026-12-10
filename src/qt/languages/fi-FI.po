@@ -1002,8 +1002,14 @@ msgstr "Muut laitteet"
 msgid "Click to capture mouse"
 msgstr "Kaappaa hiiri klikkaamalla"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "Paina %1 vapauttaaksesi hiiren"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "Paina %1 tai keskipainiketta vapauttaaksesi hiiren"
@@ -1202,8 +1208,8 @@ msgstr "Tallenna"
 msgid "About %1"
 msgstr "Tietoja %1:sta"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "Vanhojen tietokoneiden emulaattori\n\nTekijät: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne ja muut.\n\nSisältää Sarah Walkerin, leilein, JohnElliottin, greatpsychon ja muiden aiemmat keskeiset työpanokset.\n\nJulkaistu GNU General Public License 2. version tai myöhemmän alaisena. Tarkempia tietoja LICENSE-tiedostossa."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "Vanhojen tietokoneiden emulaattori\n\nTekijät: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne ja muut.\n\nKäytössä ovat Daniel Balsomin (gloriouscow) ja reenignen kehittämä 808x-prosessorin ydin sekä Daniel Balsomin (gloriouscow) kehittämä Vx0-prosessorin ydin.\n\nSisältää Sarah Walkerin, leilein, JohnElliottin, greatpsychon ja muiden aiemmat keskeiset työpanokset.\n\nJulkaistu GNU General Public License 2. version tai myöhemmän alaisena. Tarkempia tietoja LICENSE-tiedostossa."
 
 msgid "Hardware not available"
 msgstr "Laitteisto ei ole saatavilla"
@@ -1923,8 +1929,14 @@ msgstr "WinBoxia ei enää tueta"
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making Beige even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of Beige. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to beige.net for a list of other managers you can use."
 msgstr "WinBox-managerin kehitys lopetettiin vuonna 2022, koska ylläpitäjiä ei ollut riittävästi. Koska suuntaamme ponnistuksemme Beigein parantamiseen entisestään, olemme päättäneet olla enää tukematta WinBoxia managerina.\n\nWinBoxin kautta ei enää toimiteta päivityksiä, ja saatat kohdata virheellistä käyttäytymistä, jos jatkat sen käyttöä Beigein uudemmissa versioissa. Kaikki WinBoxin käyttäytymiseen liittyvät vikailmoitukset suljetaan virheellisinä.\n\nSiirry osoitteeseen beige.net saadaksesi luettelon muista hallintaohjelmista."
 
+msgid "About &Qt"
+msgstr "Tietoja &Qt:sta"
+
 msgid "Generate"
 msgstr "Luo"
+
+msgid "&Tablet tool"
+msgstr "Tablettityökalu"
 
 msgid "Joystick configuration"
 msgstr "Peliohjaimen määritys"
@@ -1938,20 +1950,41 @@ msgstr "%1 (X-akseli)"
 msgid "%1 (Y axis)"
 msgstr "%1 (Y-akseli)"
 
+msgid "PCI devices"
+msgstr "PCI-laitteet"
+
+msgid "&PCI devices…"
+msgstr "PCI-laitteet…"
+
+msgid "No PCI devices."
+msgstr "Ei PCI-laitteita."
+
+msgid "List of PCI devices:"
+msgstr "Luettelo PCI-laitteista:"
+
 msgid "MCA devices"
 msgstr "MCA-laitteet"
+
+msgid "&MCA devices…"
+msgstr "MCA-laitteet…"
+
+msgid "No MCA devices."
+msgstr "Ei MCA-laitteita."
 
 msgid "List of MCA devices:"
 msgstr "Luettelo MCA-laitteista:"
 
-msgid "&Tablet tool"
-msgstr "Tablettityökalu"
+msgid "EISA devices"
+msgstr "EISA-laitteet"
 
-msgid "About &Qt"
-msgstr "Tietoja &Qt:sta"
+msgid "&EISA devices…"
+msgstr "EISA-laitteet…"
 
-msgid "&MCA devices…"
-msgstr "MCA-laitteet…"
+msgid "No EISA devices."
+msgstr "Ei EISA-laitteita."
+
+msgid "List of EISA devices:"
+msgstr "Luettelo EISA-laitteista:"
 
 msgid "Show non-&primary monitors"
 msgstr "Näytä muut kuin ensisijaiset näytöt"
@@ -2054,9 +2087,6 @@ msgstr "Kopioin sen"
 
 msgid "Beige Monitor #%1"
 msgstr "Beige Monitor %1"
-
-msgid "No MCA devices."
-msgstr "Ei MCA-laitteita."
 
 msgid "MiB"
 msgstr "MiB"

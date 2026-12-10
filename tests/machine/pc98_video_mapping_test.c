@@ -15,6 +15,7 @@ static unsigned checks, failures;
         }                                                              \
     } while (0)
 uint64_t        tsc, TIMER_USEC = 1ULL << 32, timer_target;
+uint64_t        xt_cpu_multi = 1;
 int             is286, is386, cpu_16bitbus = 1;
 static unsigned vram_stall_clocks;
 void
@@ -93,6 +94,14 @@ void
 timer_disable(pc_timer_t *t)
 {
     t->flags &= ~TIMER_ENABLED;
+}
+void
+timer_on_auto(pc_timer_t *t, double period)
+{
+    if (period > 0.0)
+        timer_set_delay_u64(t, (uint64_t) (period * TIMER_USEC));
+    else
+        timer_disable(t);
 }
 void
 timer_add(pc_timer_t *t, void (*cb)(void *), void *p, int start)
@@ -430,11 +439,57 @@ test_raster_page_switch(void)
     g->disp        = 1;
     pc98_render_lines(d, 2, 3);
     CHECK(b->line[2][0] == makecol(0xff, 0, 0) && b->line[3][0] == 0);
+
+    g->disp = 0;
+    g->lr   = 2;
+    pc98_video_out8(v, 0x68, 0x02);
+    pc98_video_out8(v, 0x68, 0x09);
+    pc98_render_lines(d, 0, 2);
+    CHECK(b->line[0][0] == makecol(0xff, 0, 0) && b->line[1][0] == 0);
+
+    g->lr = 1;
+    pc98_render_lines(d, 0, 2);
+    CHECK(b->line[1][0] == makecol(0xff, 0, 0));
+
+    g->lr = 2;
+    pc98_video_out8(v, 0x68, 0x02);
+    pc98_video_out8(v, 0x68, 0x08);
+    pc98_render_lines(d, 0, 2);
+    CHECK(b->line[1][0] == makecol(0xff, 0, 0));
+
     pc98_active = saved;
     free(b->dat);
     free(b);
     free(d);
     test_monitor.target_buffer = NULL;
+}
+
+static void
+test_pic_special_fully_nested_mode(void)
+{
+    pic_t slave = { .icw1 = 0x11, .icw3 = 7, .icw4 = 0x01,
+                    .isr = 1u << 4, .irr = (1u << 3) | (1u << 5) };
+    pic_t master = { .icw1 = 0x11, .icw3 = 1u << 7, .icw4 = 0x01, .is_master = 1,
+                     .isr = 1u << 7, .irr = 1u << 7, .slaves = { [7] = &slave } };
+
+    /* A floppy interrupt outranks the FM interrupt on the slave. */
+    CHECK(find_best_interrupt(&slave) == 3);
+    CHECK(find_best_interrupt(&master) == -1);
+    master.icw4 = 0x11;
+    CHECK(find_best_interrupt(&master) == 7);
+
+    slave.irr = 1u << 5;
+    CHECK(find_best_interrupt(&slave) == -1);
+    master.irr = 1u << 1;
+    CHECK(find_best_interrupt(&master) == 1);
+
+    master.irr |= 1u << 7;
+    master.isr |= 1u << 1;
+    CHECK(find_best_interrupt(&master) == -1);
+    master.isr = 1u << 7;
+    master.irr = 1u << 7;
+    master.imr = 1u << 7;
+    CHECK(find_best_interrupt(&master) == -1);
 }
 
 static void
@@ -514,6 +569,53 @@ test_gdc_clock_domains(void)
     free(d);
     tsc        = saved_tsc;
     TIMER_USEC = saved_usec;
+}
+
+static void
+test_gdc_vertical_blank_status(void)
+{
+    pc98_86box_t *d     = calloc(1, sizeof(*d));
+    pc98_86box_t *saved = pc98_active;
+    pc98_active        = d;
+    pc98_video_init(&d->core);
+
+    /* Two back porch lines, four active lines, two front porch lines and
+     * two VSYNC lines. P6's VH bit selects vertical blank for the master. */
+    const uint8_t sync[] = { 0x20, 0x02, 0x40, 0x00, 0x00, 0x82, 0x04, 0x08 };
+    pc98_video_out8(&d->core, 0x62, 0x0e);
+    for (unsigned i = 0; i < sizeof(sync); i++)
+        pc98_video_out8(&d->core, 0x60, sync[i]);
+    upd7220_advance(&d->core.text_gdc, 64);
+
+    const uint8_t status_bits = UPD7220_SR_HBLANK | UPD7220_SR_VSYNC;
+    d->raster_line  = 1;
+    d->raster_phase = 4;
+    pc98_scan_tick(d); /* First active line. */
+    CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == 0);
+    pc98_scan_tick(d); /* Horizontal blank within the active picture. */
+    CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == 0);
+    CHECK((pc98_video_in8(&d->core, 0xa0) & status_bits) == UPD7220_SR_HBLANK);
+
+    d->raster_line  = 5;
+    d->raster_phase = 4;
+    pc98_scan_tick(d); /* Start of the vertical front porch. */
+    CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == UPD7220_SR_HBLANK);
+    CHECK((pc98_video_in8(&d->core, 0xa0) & status_bits) == 0);
+
+    d->raster_line  = 7;
+    d->raster_phase = 4;
+    pc98_scan_tick(d); /* Both vertical blank and sync are active. */
+    CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == status_bits);
+    CHECK((pc98_video_in8(&d->core, 0xa0) & status_bits) == UPD7220_SR_VSYNC);
+
+    d->raster_line  = 9;
+    d->raster_phase = 4;
+    pc98_scan_tick(d); /* Back porch keeps blanking after VSYNC falls. */
+    CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == UPD7220_SR_HBLANK);
+
+    pc98_video_destroy(&d->core);
+    pc98_active = saved;
+    free(d);
 }
 
 static void
@@ -727,7 +829,9 @@ main(void)
     continuous_vrtc_option = 0;
     test_text_partitions();
     test_raster_page_switch();
+    test_pic_special_fully_nested_mode();
     test_gdc_clock_domains();
+    test_gdc_vertical_blank_status();
     test_vram_stock_waits_and_upgrades();
     printf("PC-98 video mappings and rendering: %u checks, %u failures\n", checks, failures);
     return failures ? 1 : 0;

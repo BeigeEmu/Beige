@@ -1016,8 +1016,14 @@ msgstr "Інші пристрої"
 msgid "Click to capture mouse"
 msgstr "Клацніть мишею для захвату курсора"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "Натисніть %1, щоб звільнити курсор"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "Натисніть %1 або середню кнопку миші, щоб звільнити курсор"
@@ -1217,14 +1223,19 @@ msgstr "Зберегти"
 msgid "About %1"
 msgstr "Про %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
 msgstr ""
 "Емулятор старих комп'ютерів\n"
 "\n"
-"Автори: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, "
+"Автори: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, "
+"TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, "
 "coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin "
 "(elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen "
 "(waltje), Tiseno100, reenigne та ін.\n"
+"\n"
+"Використовується ядро процесора 808x, розроблене Даніелем Балсомом "
+"(gloriouscow) та reenigne, а також ядро процесора Vx0, розроблене "
+"Даніелем Балсомом (gloriouscow).\n"
 "\n"
 "З попередніми основними внесками Sarah Walker, leilei, JohnElliott, "
 "greatpsycho та ін.\n"
@@ -1953,8 +1964,14 @@ msgstr "WinBox більше не підтримується"
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making Beige even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of Beige. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to beige.net for a list of other managers you can use."
 msgstr "Розробку менеджера WinBox було припинено у 2022 році через брак супровідників. Оскільки ми спрямовуємо наші зусилля на те, щоб зробити Beige ще кращим, ми прийняли рішення більше не підтримувати WinBox як менеджер.\n\nБільше ніяких оновлень не буде надаватися через WinBox, і ви можете зіткнутися з некоректною поведінкою, якщо продовжите використовувати його з новими версіями Beige. Будь-які повідомлення про помилки, пов'язані з поведінкою WinBox, будуть закриті як недійсні.\n\nПерейдіть на beige.net для отримання списку інших менеджерів, які ви можете використовувати."
 
+msgid "About &Qt"
+msgstr "Про &Qt"
+
 msgid "Generate"
 msgstr "Згенерувати"
+
+msgid "&Tablet tool"
+msgstr "Інструмент для планшета"
 
 msgid "Joystick configuration"
 msgstr "Конфігурація джойстика"
@@ -1968,20 +1985,41 @@ msgstr "%1 (вісь X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (вісь Y)"
 
+msgid "PCI devices"
+msgstr "Пристрої PCI"
+
+msgid "&PCI devices…"
+msgstr "Пристрої &PCI…"
+
+msgid "No PCI devices."
+msgstr "Ніяких пристроїв PCI."
+
+msgid "List of PCI devices:"
+msgstr "Список пристроїв PCI:"
+
 msgid "MCA devices"
 msgstr "Пристрої MCA"
+
+msgid "&MCA devices…"
+msgstr "Пристрої &MCA…"
+
+msgid "No MCA devices."
+msgstr "Ніяких пристроїв MCA."
 
 msgid "List of MCA devices:"
 msgstr "Список пристроїв MCA:"
 
-msgid "&Tablet tool"
-msgstr "Інструмент для планшета"
+msgid "EISA devices"
+msgstr "Пристрої EISA"
 
-msgid "About &Qt"
-msgstr "Про &Qt"
+msgid "&EISA devices…"
+msgstr "Пристрої &EISA…"
 
-msgid "&MCA devices…"
-msgstr "Пристрої &MCA…"
+msgid "No EISA devices."
+msgstr "Ніяких пристроїв EISA."
+
+msgid "List of EISA devices:"
+msgstr "Список пристроїв EISA:"
 
 msgid "Show non-&primary monitors"
 msgstr "Показати неосновні монітори"
@@ -2084,9 +2122,6 @@ msgstr "Скопійована"
 
 msgid "Beige Monitor #%1"
 msgstr "Монітор Beige %1"
-
-msgid "No MCA devices."
-msgstr "Ніяких пристроїв MCA."
 
 msgid "MiB"
 msgstr "МіБ"

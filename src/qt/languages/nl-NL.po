@@ -1005,8 +1005,14 @@ msgstr "Andere apparaten"
 msgid "Click to capture mouse"
 msgstr "Klik om muis vast te leggen"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "Druk op %1 om de muis vrij te geven"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "Druk op %1 of middelste knop om de muis los te laten"
@@ -1205,8 +1211,8 @@ msgstr "Opslaan"
 msgid "About %1"
 msgstr "Over %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "Een emulator van oude computers\n\nAuteurs: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, en anderen.\n\nMet eerdere bijdragen van Sarah Walker, leilei, JohnElliott, greatpsycho en anderen.\n\nUitgebracht onder de GNU General Public License versie 2 of later. Zie LICENSE voor meer informatie."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "Een emulator van oude computers\n\nAuteurs: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, en anderen.\n\nGebruikmakend van de 808x-CPU-kern van Daniel Balsom (gloriouscow) en reenigne en de Vx0-CPU-kern van Daniel Balsom (gloriouscow).\n\nMet eerdere bijdragen van Sarah Walker, leilei, JohnElliott, greatpsycho en anderen.\n\nUitgebracht onder de GNU General Public License versie 2 of later. Zie LICENSE voor meer informatie."
 
 msgid "Hardware not available"
 msgstr "Hardware niet beschikbaar"
@@ -1921,8 +1927,14 @@ msgstr "WinBox wordt niet langer ondersteund"
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making Beige even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of Beige. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to beige.net for a list of other managers you can use."
 msgstr "De ontwikkeling van de WinBox manager is gestopt in 2022 door een gebrek aan beheerders. Omdat we onze inspanningen richten op het nog beter maken van Beige, hebben we de beslissing genomen om WinBox niet langer te ondersteunen als een manager.\n\nEr zullen geen verdere updates worden geleverd door WinBox. Je kunt onjuist gedrag tegenkomen als je het blijft gebruiken met nieuwere versies van Beige. Alle bugrapporten gerelateerd aan het gedrag van WinBox zullen worden gesloten als ongeldig.\n\nGa naar beige.net voor een lijst van andere managers die je kunt gebruiken."
 
+msgid "About &Qt"
+msgstr "Over &Qt"
+
 msgid "Generate"
 msgstr "Genereren"
+
+msgid "&Tablet tool"
+msgstr "&Tablet-hulpmiddel"
 
 msgid "Joystick configuration"
 msgstr "Joystick configuratie"
@@ -1936,20 +1948,41 @@ msgstr "%1 (X-as)"
 msgid "%1 (Y axis)"
 msgstr "%1 (Y-as)"
 
+msgid "PCI devices"
+msgstr "PCI-apparaten"
+
+msgid "&PCI devices…"
+msgstr "PCI-apparaten…"
+
+msgid "No PCI devices."
+msgstr "Geen PCI-apparaten."
+
+msgid "List of PCI devices:"
+msgstr "Lijst van PCI-apparaten:"
+
 msgid "MCA devices"
 msgstr "MCA-apparaten"
+
+msgid "&MCA devices…"
+msgstr "MCA-apparaten…"
+
+msgid "No MCA devices."
+msgstr "Geen MCA-apparaten."
 
 msgid "List of MCA devices:"
 msgstr "Lijst van MCA-apparaten:"
 
-msgid "&Tablet tool"
-msgstr "&Tablet-hulpmiddel"
+msgid "EISA devices"
+msgstr "EISA-apparaten"
 
-msgid "About &Qt"
-msgstr "Over &Qt"
+msgid "&EISA devices…"
+msgstr "EISA-apparaten…"
 
-msgid "&MCA devices…"
-msgstr "MCA-apparaten…"
+msgid "No EISA devices."
+msgstr "Geen EISA-apparaten."
+
+msgid "List of EISA devices:"
+msgstr "Lijst van EISA-apparaten:"
 
 msgid "Show non-&primary monitors"
 msgstr "Toon niet-primaire beeldschermen"
@@ -2052,9 +2085,6 @@ msgstr "Ik heb het gekopieerd"
 
 msgid "Beige Monitor #%1"
 msgstr "Beige Monitor #%1"
-
-msgid "No MCA devices."
-msgstr "Geen MCA-apparaten."
 
 msgid "MiB"
 msgstr "MiB"

@@ -37,6 +37,7 @@
 #include <beige/timer.h>
 #include <beige/snd_mpu401.h>
 #include <beige/sound.h>
+#include <beige/runctl.h>
 #include <beige/fdd_audio.h>
 #include <beige/hdd_audio.h>
 #include <beige/automation.h>
@@ -181,6 +182,7 @@ static const SOUND_CARD sound_cards[] = {
     { &device_none                  },
     { &device_internal              },
     /* NEC C-BUS, added by the PC-9801VX integration. */
+    { &sb_16_ct2720_device          },
     { &pc98_26k_device              },
     { &pc98_86_device               },
     { &pc98_speakboard_device       },
@@ -746,7 +748,7 @@ sound_give(const void *buf, const uint8_t src, const int size)
 {
     automation_audio(src, buf, size);
 
-    if ((src < I_MAX) && (sound_streams[src] != NULL) && !fast_forward) {
+    if ((src < I_MAX) && (sound_streams[src] != NULL) && (runctl_mode() != RUN_MODE_FAST)) {
         const int gain = sound_stream_gain[src];
 
         if (gain != 0) {

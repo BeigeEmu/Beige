@@ -7,6 +7,7 @@
 
 extern "C" {
 #include <beige/beige.h>
+#include <beige/media.h>
 }
 class QMenu;
 
@@ -17,8 +18,10 @@ public:
 
     void refresh(QMenu *parentMenu);
 
-    // because some beige C-only code needs to call rdisk and
-    // mo eject directly
+    /* Refreshes the menus, tooltips and image history of the drives that changed (media.h); on
+       UI_NOTIFY_MEDIA, on the UI thread. */
+    void mediaChanged();
+
     static std::shared_ptr<MediaMenu> ptr;
 
     void cassetteNewImage();
@@ -55,7 +58,6 @@ public:
     void rdiskSelectImage(int i, bool wp);
     void rdiskMount(int i, const QString &filename, bool wp);
     void rdiskEject(int i);
-    void rdiskReloadPrev(int i);
     void rdiskReload(int index, int slot);
     void rdiskUpdateMenu(int i);
 
@@ -63,7 +65,6 @@ public:
     void moSelectImage(int i, bool wp);
     void moMount(int i, const QString &filename, bool wp);
     void moEject(int i);
-    void moReloadPrev(int i);
     void moReload(int index, int slot);
     void moUpdateMenu(int i);
 
@@ -71,7 +72,6 @@ public:
     void tapeSelectImage(int i, bool wp);
     void tapeMount(int i, const QString &filename, bool wp);
     void tapeEject(int i);
-    void tapeReloadPrev(int i);
     void tapeReload(int index, int slot);
     void tapeUpdateMenu(int i);
 
@@ -79,7 +79,6 @@ public:
     void mdSelectImage(int i, bool wp);
     void mdMount(int i, const QString &filename, bool wp);
     void mdEject(int i);
-    void mdReloadPrev(int i);
     void mdReload(int index, int slot);
     void mdUpdateMenu(int i);
 
@@ -87,14 +86,17 @@ public:
     void nicDisconnect(int i);
     void nicUpdateMenu(int i);
 
-public slots:
-    void cdromUpdateUi(int i);
-
-signals:
-    void onCdromUpdateUi(int i);
 
 private:
     QWidget *parentWidget = nullptr;
+
+    void reportMount(media_result_t result, const media_status_t &status, const QString &capacity);
+    void snapshotPaths();
+    void recordHistory(media_kind_t kind, int id);
+    void updateMenu(media_kind_t kind, int id);
+
+    /* What each drive had when the history last looked; the previous image of the next change. */
+    QString lastPaths[MEDIA_KIND_MAX][32];
 
     QMenu             *cassetteMenu = nullptr;
     QMap<int, QMenu *> cartridgeMenus;

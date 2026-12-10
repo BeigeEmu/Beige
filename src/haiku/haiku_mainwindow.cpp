@@ -718,12 +718,12 @@ MainWindow::SwitchMidiOut(int device)
 {
     const bool changed = (device != midi_output_device_current);
 
-    runctl_pause_wait(RUN_PAUSE_SYNC);
+    runctl_sync_pause();
     midi_output_device_current = device;
     midi_config_changed();
     if (changed)
         config_save();
-    runctl_resume(RUN_PAUSE_SYNC);
+    runctl_sync_resume();
 }
 
 /* --------------------------------------------------------------- layout */
@@ -1100,7 +1100,7 @@ MainWindow::OpenSettings()
     if (mouse_capture)
         plat_mouse_capture(0);
 
-    runctl_pause_wait(RUN_PAUSE_SYNC);
+    runctl_sync_pause();
     settings_window = new SettingsWindow(this);
     settings_window->Show();
     UpdatePauseState();
@@ -1126,7 +1126,7 @@ MainWindow::SettingsClosed(bool apply)
         haiku_vmm_client_configuration_changed();
     }
 
-    runctl_resume(RUN_PAUSE_SYNC);
+    runctl_sync_resume();
     UpdatePauseState();
 }
 
@@ -1299,10 +1299,10 @@ MainWindow::MessageReceived(BMessage *message)
 {
     switch (message->what) {
         case MSG_PAUSE:
-            runctl_pause_user_toggle();
+            runctl_toggle_pause();
             break;
         case MSG_FAST_FORWARD:
-            runctl_fast_forward_toggle();
+            runctl_toggle_fast_forward();
             UpdatePauseState();
             break;
         case MSG_FORCE_INTERPRETER:

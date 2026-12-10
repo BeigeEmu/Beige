@@ -425,7 +425,12 @@ rage128_lfb_write_full(uint32_t addr, uint32_t val, void *priv, uint32_t len)
         *(uint16_t *) &svga->vram[addr] = (uint16_t) val;
     else
         *(uint32_t *) &svga->vram[addr] = val;
+    /* A store that crosses a 4 KB page changes both pages, and the
+       display redraws a line only where its pages are marked, so the
+       page of the last byte is marked too. */
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
+    svga->changedvram[((addr + len - 1u) & dev->vram_mask) >> 12]
+        = svga->monitor->mon_changeframecount;
     r128_vram_hnew(dev, addr, len);
     if (t0)
         rage128_lfbt_leave(dev, t0, t1, t2, rage128_now_ns());
@@ -508,13 +513,20 @@ rage128_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 }
 
 /* Byte-swapped views of the framebuffer aperture, selected by
-   CONFIG_CNTL.APER_0_ENDIAN: 1 is "16 bpp swapping", 2 is "32 bpp
-   swapping". The swap is modeled as a byte address permutation that holds
-   for every access width: aperture byte n is card byte n ^ 1 in 16 bpp
-   mode and n ^ 3 in 32 bpp mode. An access aligned within one 16- or
-   32-bit unit is one stored access plus a byte reverse; a misaligned one
-   is split into narrower pieces. These handlers are installed only while
-   a swap is selected, so the unswapped handlers carry no mode test. */
+   CONFIG_CNTL.APER_0_ENDIAN: 1 swaps for 16 bpp, 2 for 32 bpp. Driver use
+   implies the swap reverses the bytes of each 16- or 32-bit unit: the
+   X.Org driver selects the 16 or 32 bpp swap by depth on big-endian hosts
+   (xf86-video-r128 r128_crtc.c R128InitCrtcRegisters) and writes the
+   cursor's byte data through the aperture pre-swapped, a byte swap of
+   each 16-bit unit or a byte reverse of each 32-bit unit, so the aperture
+   swap cancels it (xf86-video-r128 r128_cursor.c
+   r128_crtc_load_cursor_image, r128_accel.c R128CopySwap). Here that is a
+   byte address permutation that holds for every access width: aperture
+   byte n is card byte n ^ 1 in 16 bpp mode and n ^ 3 in 32 bpp mode. An
+   access aligned within one 16- or 32-bit unit is one stored access plus
+   a byte reverse; a misaligned one is split into narrower pieces. These
+   handlers are installed only while a swap is selected, so the unswapped
+   handlers carry no mode test. */
 static uint8_t
 rage128_lfb_readb_sw16(uint32_t addr, void *priv)
 {
@@ -2206,10 +2218,11 @@ rage128_pci_read_reg(int addr, const rage128_t *dev)
             return dev->pci_regs[PCI_REG_COMMAND_H] & PCI_COMMAND_H_FAST_B2B;
         case PCI_REG_STATUS_L:
             /* CAP_LIST, PCI_66_EN and FAST_BACK_CAPABLE, all read-only
-               with default 1. The
-               guide does not describe PCI_66_EN; the device clears it on
-               the PCI board, modeled as a 33 MHz part, and keeps the
-               default on the AGP board. */
+               with default 1. On early samples of the chip PCI_66_EN
+               reads 1 even on a 33 MHz PCI board, a defect fixed later.
+               How the fixed chip sets the bit is not known, so clearing
+               it on the PCI board, a 33 MHz part, and keeping the
+               default on the AGP board is modeled. */
             if (dev->is_agp)
                 return PCI_STATUS_L_CAPAB | PCI_STATUS_L_66MHZ | PCI_STATUS_L_FAST_B2B;
             return PCI_STATUS_L_CAPAB | PCI_STATUS_L_FAST_B2B;

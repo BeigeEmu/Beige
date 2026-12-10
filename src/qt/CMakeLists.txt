@@ -285,9 +285,17 @@ add_library(ui STATIC
     qt_vulkanwindowrenderer.hpp
     qt_vulkanwindowrenderer.cpp
 
+    qt_pcidevicelist.hpp
+    qt_pcidevicelist.cpp
+    qt_pcidevicelist.ui
+
     qt_mcadevicelist.hpp
     qt_mcadevicelist.cpp
     qt_mcadevicelist.ui
+
+    qt_eisadevicelist.hpp
+    qt_eisadevicelist.cpp
+    qt_eisadevicelist.ui
 
     qt_mediahistorymanager.cpp
     qt_mediahistorymanager.hpp
@@ -407,7 +415,6 @@ endif()
 if(WIN32)
     enable_language(RC)
     target_sources(Beige PUBLIC Beige-qt.rc)
-    target_sources(plat PRIVATE win_dynld.c)
     # winmm: qt_main.cpp sets the timer resolution with timeBeginPeriod; RtMidi used to bring it in.
     target_link_libraries(Beige dwmapi SetupAPI winmm)
 
@@ -424,71 +431,6 @@ if(WIN32)
     if (MINGW)
         add_compile_definitions(NTDDI_VERSION=0x06010000)
     endif()
-
-    option(SDL_JOYSTICK "Use SDL3 joystick backend instead of raw input" OFF)
-endif()
-
-if(WIN32 AND NOT SDL_JOYSTICK)
-    target_sources(plat PRIVATE win_joystick_rawinput.c)
-    target_link_libraries(Beige hid)
-else()
-    if(SDL2)
-        find_package(SDL2 REQUIRED)
-        include_directories(${SDL2_INCLUDE_DIRS})
-        if(STATIC_BUILD AND TARGET SDL2::SDL2-static)
-            target_link_libraries(Beige SDL2::SDL2-static)
-        elseif(TARGET SDL2::SDL2)
-            target_link_libraries(Beige SDL2::SDL2)
-        else()
-            target_link_libraries(Beige ${SDL2_LIBRARIES})
-        endif()
-        add_compile_definitions(USE_SDL2_LIB=1)
-    else()
-        find_package(SDL3 REQUIRED)
-        include_directories(${SDL3_INCLUDE_DIRS})
-        if(STATIC_BUILD AND TARGET SDL3::SDL3-static)
-            target_link_libraries(Beige SDL3::SDL3-static)
-        elseif(TARGET SDL3::SDL3)
-            target_link_libraries(Beige SDL3::SDL3)
-        else()
-            target_link_libraries(Beige ${SDL3_LIBRARIES})
-        endif()
-    endif()
-    target_sources(plat PRIVATE sdl_joystick.c)
-endif()
-
-if(WIN32 AND NOT MINGW)
-    target_sources(plat PRIVATE win_opendir.c)
-endif()
-
-if(WIN32 AND NOT CPPTHREADS)
-    target_sources(plat PRIVATE win_thread.c)
-endif()
-
-if(WIN32)
-    target_sources(plat PRIVATE
-        win_netsocket.c
-    )
-else()
-    target_sources(plat PRIVATE
-        ../unix/unix_netsocket.c
-    )
-endif()
-
-if(WIN32)
-    target_sources(plat PRIVATE win_cdrom_ioctl.c)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(plat PRIVATE ../unix/linux_cdrom_ioctl.c)
-else()
-    target_sources(plat PRIVATE dummy_cdrom_ioctl.c)
-endif()
-
-if(WIN32)
-    target_sources(plat PRIVATE ../unix/dummy_floppy_ioctl.c)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    target_sources(plat PRIVATE ../unix/unix_floppy_ioctl.c)
-else()
-    target_sources(plat PRIVATE ../unix/dummy_floppy_ioctl.c)
 endif()
 
 if (APPLE)
