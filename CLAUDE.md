@@ -3780,6 +3780,16 @@ v1aud-dos`, F8 ->
   screen) and 1024x768x16 / 800x600x8 draw right. Its other text path, TextBlt from host data (map format 88h, bit
   7 = system memory, glyphs written to the LFB), is not emulated and was not seen used. The 64317 scan has no
   register pages, so no 3D engine: that would need Oak's register book or a trace of OAK3D.VXD/OAKDD32's D3D HAL.
+  DirectDraw on the Warp 5 (2026-12-10, branch `oak5`): ER17h bit 0 is the display start latch, set at the
+  vertical retrace and cleared by writing CR0C/0D or ER31h (OAKDD32's flip status for chips above 112h waits for it;
+  DxDiag's full-screen test hung on DDERR_WASSTILLDRAWING); in packed-pixel modes the display start counts 8 bytes
+  like the row offset (Flip writes the surface offset >> 3; a CR0C/0D write now recomputes it with ER31h's bits);
+  co-processor colour compare 4Ah condition 2 is "equal" and bit 3 compares the source (OAKDD32's source
+  colour-keyed blits, 4Ah = 0Ah, key in 4Ch). The 64317's BAR 0 is 4 KB: MMIO 100h-1FFh is stored (`mm_hi`; the YV12
+  chroma addresses at 1B8h/1BCh, 1C8h/1CCh: V/U low 16 bits, then bits 19:16 in 7:4/3:0); its RGB overlay (D3h =
+  20h) is 5:5:5, YV12 (B0h) reads its chroma planes (untested: nothing produced YV12). DxDiag's DirectDraw tests
+  1-3 pass, the DX8.1 SDK's WindowedMode, FullScreenMode and SpriteAnimate run, Media Player 6 plays through the
+  YUY2 overlay; OverlayAnimate's 5:6:5 RGB overlay is refused by OAKDD32 itself (5:5:5 only above 112h).
   `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`, `dev log N` (the log level while running). Report:
   `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
 
