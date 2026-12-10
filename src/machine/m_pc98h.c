@@ -13,6 +13,7 @@
 #include <beige/pc98_rom.h>
 #include <beige/vid_pc98.h>
 #include <beige/sound.h>
+#include <beige/chipset.h>
 
 /* PC-H98S (NESA) */
 static const device_config_t pc9801h98s_config[] = {
@@ -222,6 +223,7 @@ machine_pc9801h98s_init(const machine_t *model)
     if (!video)
         return 0;
     device_add_params(&pc9801h98s_motherboard_device, video);
+    device_add(&pc9801h98s_cache_device);
     if (model->ide_device)
         device_add(model->ide_device);
     if ((sound_card_current[0] == SOUND_INTERNAL) && (machine_get_snd_device(machine) != NULL))
