@@ -42,7 +42,7 @@
  *          (vid_vbi.c: teletext, captions), 27 MHz samples from the region's
  *          V start. A field done raises RA0's report for the buffer IRQ1
  *          enables, and IRQ_STATUS byte 0 says which (bit 6 VBI, 5 task B,
- *          4 the buffer, 3:0 a count); the VBI regions raise one report a
+ *          4 the buffer, 3:0 reports lost); the VBI regions raise one report a
  *          field between them (inferred: LifeView's driver gives both tasks
  *          the same VBI buffers, and two reports at once made it drop
  *          fields and mix teletext rows).
@@ -224,6 +224,7 @@ typedef struct saa7134_t {
     uint32_t irq_report;
     uint32_t irq_status;
     uint8_t  ra_count[4];
+    uint8_t  vbi_run[2]; /* a task's VBI region has reached a frame start */
     uint32_t av_status_last;
 
     /* video */
@@ -316,11 +317,20 @@ saa_update_irq(saa7134_t *dev)
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
 }
 
-/* A DMA report area's event: RA n, its status byte (VBI, task B, buffer). */
+/* A DMA report area's event: RA n, its status byte (VBI, task B, buffer)
+   and in bits 3:0 the reports of that area lost since the driver last
+   cleared it -- a new one while the last is still unacknowledged (inferred
+   from LifeView's CAP7134.SYS, which walks its ring of expected events that
+   many steps back and counts each event passed over as a dropped field or
+   frame for its stream; a running count there dropped about six VBI
+   samples for each one delivered). */
 static void
 saa_report_ra(saa7134_t *dev, int ra, int bits)
 {
-    dev->ra_count[ra] = (dev->ra_count[ra] + 1) & 0x0f;
+    if (dev->irq_report & (1u << ra))
+        dev->ra_count[ra] = (dev->ra_count[ra] < 0x0f) ? (dev->ra_count[ra] + 1) : 0x0f;
+    else
+        dev->ra_count[ra] = 0;
     saa_log(1, "SAA7134: RA%i report %02X\n", ra, bits | dev->ra_count[ra]);
     dev->irq_status   = (dev->irq_status & ~(0xffu << (ra * 8))) | ((uint32_t) (bits | dev->ra_count[ra]) << (ra * 8));
     dev->irq_report |= 1u << ra;
@@ -941,10 +951,17 @@ saa_task_vbi(saa7134_t *dev, int tb, int field)
     const int      t     = tb ? TASK_B : TASK_A;
     const int      ch    = tb ? 3 : 2;
     const int      w     = RW(dev, t + 0x0c) & 0xfff;
-    const int      h     = RW(dev, t + 0x0e) & 0xfff;
+    const int      vs    = RW(dev, t + 0x08) & 0x3ff;
+    const int      ve    = RW(dev, t + 0x0a) & 0x3ff;
     const uint32_t base  = RL(dev, field ? R_RS_BA2(ch) : R_RS_BA1(ch));
     const uint32_t pitch = RL(dev, R_RS_PITCH(ch));
+    int            h     = RW(dev, t + 0x0e) & 0xfff;
 
+    /* only the lines of the window V_START..V_STOP, however many V_LEN asks
+       for (inferred: LifeView's driver sizes its VBI buffers by the window,
+       lines 10-21 for NTSC, and V_LEN can be left larger from its init) */
+    if ((ve >= vs) && (h > ve - vs + 1))
+        h = ve - vs + 1;
     if (!(RL(dev, R_MAIN_CTRL) & (1u << ch)) || !w || !h || (w > 2048) || (h > 64))
         return;
     for (int j = 0; j < h; j++) {
@@ -953,7 +970,7 @@ saa_task_vbi(saa7134_t *dev, int tb, int field)
            field 1 (inferred, as on the All-in-Wonder: with the current field
            the WDM CC Decoder found line 21 and CC1 but output no bytes; with
            the previous one it outputs CC1 at line confidence 99) */
-        vinput_vbi_raw(dev->vin, !dev->pal, (RW(dev, t + 0x08) & 0x3ff) + j, dev->line, w, 27.0e6, 256.0 / 27.0, 0x10,
+        vinput_vbi_raw(dev->vin, !dev->pal, vs + j, dev->line, w, 27.0e6, 256.0 / 27.0, 0x10,
                        0xeb);
         saa_dma_write(dev, ch, base + j * pitch, dev->line, w);
     }
@@ -995,8 +1012,16 @@ saa_field_end(saa7134_t *dev)
     }
 }
 
-/* Both tasks' VBI regions fill their buffers, but the field raises one VBI
-   report (the last enabled task's): see the file's top comment. */
+/* The VBI regions of the tasks that take this field (the task conditions,
+   as for video) fill their buffers; the field raises one VBI report, the
+   last such task's: see the file's top comment. A region enabled (with its
+   DMA channel) mid-frame starts at the next frame, its first field 0
+   (inferred: LifeView's CAP7134.SYS starts with BA1 and BA2 both 0 and every
+   page-table entry on a scratch page, and programs a field's buffer -- BA2 8
+   through entries 0-4, BA1 200008h through 200h-204h -- only after that
+   field's first report; a field 0 after the first field-1 report went through
+   entries 0-4 from offset 0, over the 8-byte heap header in front of the
+   field-1 buffer, and Windows 98 hung in VMM when the graph was released). */
 static void
 saa_field_vbi(saa7134_t *dev)
 {
@@ -1005,10 +1030,18 @@ saa_field_vbi(saa7134_t *dev)
     const int      f    = dev->field;
     int            rep  = -1;
 
-    if (!(dev->pci[0x04] & 0x04))
+    if (!(dev->pci[0x04] & 0x04)) {
+        dev->vbi_run[0] = dev->vbi_run[1] = 0;
         return;
+    }
     for (int tb = 0; tb < 2; tb++) {
-        if (!(re & (tb ? 0x20 : 0x02)))
+        if (!(re & (tb ? 0x20 : 0x02)) || !(RL(dev, R_MAIN_CTRL) & (1u << (tb ? 3 : 2)))) {
+            dev->vbi_run[tb] = 0;
+            continue;
+        }
+        if (!f)
+            dev->vbi_run[tb] = 1;
+        if (!dev->vbi_run[tb] || !saa_task_takes(dev, tb ? TASK_B : TASK_A, f))
             continue;
         saa_task_vbi(dev, tb, f);
         if (irq1 & (1u << (4 | (tb << 1) | f)))
@@ -1629,6 +1662,7 @@ saa_reset(void *priv)
     dev->irq_report         = 0;
     dev->irq_status         = 0;
     memset(dev->ra_count, 0, sizeof(dev->ra_count));
+    memset(dev->vbi_run, 0, sizeof(dev->vbi_run));
     if (dev->i2c_open == 1)
         i2c_stop(dev->i2c, dev->i2c_addr);
     dev->i2c_open = 0;

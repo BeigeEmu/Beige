@@ -2349,9 +2349,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     VBI window becomes V 10-21 while a graph runs, so stream row 11 is line 21 (a VBI.BIN dump shows it there); on
     525 lines `saa_task_vbi()` fills the buffers with the previous field's lines (as the AIW needed): with the
     current field the WDM CC Decoder found line 21/CC1 but output nothing, now it outputs CC1 at confidence 99.
-    The Line 21 Decoder still draws no captions (open): the VBI pin reports ~5000 dropped against ~850 delivered
-    and the CC Decoder ~7400 missing input samples. Stopping an NTSC VBI graph hangs Windows 98 in VMM
-    (0028:C001549E, a list walk with interrupts off; also in fly3). Tuning: the WDM tuner never programs the
+    Captions draw since 2026-12-10 (branch `fly5`, the report's fly5 section): RA status bits 3:0 are the reports
+    lost since the driver last acknowledged (CAP7134.SYS books that many events back as drops; a running count
+    dropped ~6 VBI samples per one delivered), each task's VBI region takes only its task conditions' fields, and
+    a VBI region starts at the next frame's field 0 (the driver programs a field's BA only after that field's
+    first report, so a field 0 after a field-1 report wrote with BA1 = 0 through the field-1 buffer's page-table
+    entries over its heap header: Windows 98 then hung in VMM, 0028:C001549E, when the graph was released).
+    `dsprobe ntsc cc route=1`: 0 dropped, captions on the composite input, clean stops. PAL not rechecked. Tuning: the WDM tuner never programs the
     tuner (no I2C to C2h), so dsprobe tests use the composite input (`route=1`) with `beige-captions` on it; the
     decoder runs NTSC only with the driver's Decoder `Preferred Video Standard` = 1 in the registry.
   - ATI All-in-Wonder (2026-12-08, branch `aiw`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 2026-12-08.md`):
