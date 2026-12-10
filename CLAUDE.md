@@ -1203,7 +1203,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   cpu_count = 2` (Settings > Machine > Processors; recompiler on). Both run in turns on the emulation
   thread: each processor's state is a context swapped into the globals between 5 us turns
   (`exec386_dynarec_turn()` / `exec386_dynarec_ap_turns()`); the BSP's turn moves time, an AP's runs
-  in the same stretch with time frozen (`cpu_smp_ap_turn`: no TSC or timer movement). Each processor has
+  in the same stretch with time frozen (`cpu_smp_ap_turn`: no timer movement; only its own TSC moves, below). Each processor has
   its own TLB tables (MTTCG phase 2, `mem_tlb_t` in `mem.c`): `readlookup2`, `writelookup2` and
   `page_lookup` are macros onto pointers in `cpu_state` (so no local or member may be called that), the
   rings static to `mem.c` behind `mem_tlb`; an AP's tables are allocated when it first runs. A switch
@@ -1234,7 +1234,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `cpu_events` keeps two zero spare words in their place. The UI reaches Force interpretation through
   `cpu_get/toggle_force_interpreter()`. The x86-64 backend reaches `cpu_state` alone through RBP (`x86_state_disp()`, fatal for anything else) and the executable's other globals RIP-relative (`emit_global()` in `codegen_backend_x86-64_ops_helpers.h`): the code memory is allocated within 2 GB of the image (`codegen_mmap_near()`, logged as "Recompiled code memory at ..."); if that fails, or with `BEIGE_CODEGEN_FAR=1`, globals go through R9/R10 saved around the access (`emit_far()`). Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
   routine tests the running processor's IRR bit (`cpu_lapic_irr_link_mask`, set at each switch), and
-  an AP's turn puts back the TSC its linked blocks moved. An AP's turn also lifts `timer_target` out of
+  an AP's own TSC (`pc_tsc_own`) moves with its cycles in every mode (`update_tsc()`, the dispatch loop,
+  the links), a turn starting it from the machine's only if that is further on (2026-12-10: before, in turns
+  it moved only through the x86-64 link routine, so without links -- arm64, Force interpretation -- an AP's
+  RDTSC stood still for a whole turn, and with links it stepped back by the turn's overrun at each turn;
+  `Reports\ArcaOS SMP stall on Apple Silicon - arm64 review 2026-12-10.md`). Test switches:
+  `BEIGE_NO_LINK_SMP=1` turns links off with two processors on x86-64 as arm64 runs them, `BEIGE_NO_LINK=1`
+  with any number (one processor then runs arm64's two-processor path). An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC
   passed the next timer. Linux, both CPUs busy, 20 emulated s: 22.6 s wall before, 16.7 s with these two,
   about 14.5 s with the per-CPU TLBs; one CPU 6.3 s. Longer turns (20-100 us) gained little and switches take 4% of host time: the rest is two
