@@ -528,6 +528,17 @@ run_common(void)
     expect("ATS7?", at("ATS7?"), "020");
     expect("an unknown command is refused", at("ATJ9"), "ERROR");
 
+    /* Windows 9x's modem diagnostics follow each command with NULs: the modem
+       hunts for AT and drops what comes before it. */
+    {
+        const uint8_t nuls[9] = { 0 };
+
+        test_port.chardev.write((uint8_t *) nuls, sizeof(nuls), dev);
+        expect("NULs and noise before AT are dropped", at("xyATS7?"), "020");
+        drain(buf, sizeof(buf));
+        expect("...the A of \"AAT\" starts the line", at("AATS7?"), "020");
+    }
+
     /* X3 is set above, so no dial tone detection: blind dial, then S7. */
     send_str("ATDT0676077111\r");
     drain(buf, sizeof(buf));
@@ -712,6 +723,9 @@ run_carried(void)
     expect("ATI0 too", at("ATI0"), "56000");
     expect("no Rockwell voice on a data/fax model", at("AT#CLS=8"), "ERROR");
     expect("...nor V.253's", at("AT+FCLASS=8"), "ERROR");
+    expect("AT+FCLASS=? lists data alone", at("AT+FCLASS=?"), "0");
+    expect("AT+FCLASS=0 (INF init strings)", at("AT+FCLASS=0"), "OK");
+    expect("AT+FCLASS? reads it back", at("AT+FCLASS?"), "0");
 
     expect("MDMHAY2 Init 2", at("AT&FE0V1&C1&D2S95=47S0=0"), "OK");
     expect("MDMHAY2 ErrorControl_On", at("AT&Q5S36=7S48=7"), "OK");

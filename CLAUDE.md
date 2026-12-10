@@ -201,7 +201,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`char_modem_attach()`), COR/CCSR at 200h (index 0 memory-only, any other I/O; the UART decodes
   A2-A0), CIS (`pccard_cis_accura56k()`): FUNCID serial, COM1-COM4 on ten lines (indexes 1-4) or
   anywhere on three (5), matched to MDMHAY2.INF's `PCMCIA\Hayes-Accura_56K_PC_CARD-EBBB`; ATI
-  answers plausible, not dumped; not yet tried in a guest. Adaptec APA-1460 SlimSCSI (`scsi_apa1460.c`): the AIC-6360 of
+  answers plausible, not dumped. Verified in Win98 SE (2026-12-10, branch `s3d-hayes`; report `F:\Claude\Beige\Reports\Savage3D GPU lane and Hayes Accura 56K 2026-12-10.md`):
+  Windows installs it by itself (COM4, IRQ 3, 2E8h, NS 16550AN; no 8514 shadow on the Savage3D), More Info lists ATI1-ATI7,
+  Unimodem dials line 1 (TCP) from HyperTerminal: CONNECT, bytes both ways. Fixed for it: `serial_reset()` reset no detached
+  UART (and read `com_ports[0xff]`); the engine hunts for AT (Unimodem pads commands with NULs) and a model without voice
+  answers `+FCLASS` class 0. Open: HyperTerminal shows none of the received bytes (direct or dialled) though serial.vxd's ISR
+  reads them; Unimodem's own reads are fine. Adaptec APA-1460 SlimSCSI (`scsi_apa1460.c`): the AIC-6360 of
   `scsi_aic6360.c` (`aic6360_chip_init()`: the chip without ISA I/O or IRQ), COR at 2000h as its
   Technical Reference has it (SRESET/IOEN/PRIMARY, so CIS indexes 09h = 340h, 08h = 140h), PORTA/B
   read FFh; Windows 98's SCSI.INF ID `...-BE89` (SPARROW.MPD). Its SCSI bus is its socket's
@@ -792,7 +797,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   every batch both ways and logs differing bytes (VRAM keeps the CPU's) and a count every 4096 batches.
   Verified on the Savage4 (Manli AGP, Win98 SE, S3 4.11.01.8007): DxDiag's D3D7 test (32,096 batches), 3DMark 99 Max
   game tests and S3's Savage Island S3TC demo (4,784 batches, 4.39 M triangles, DXT1 textures) under verify mode: 0 bytes
-  differed; no triangle went to the CPU. The Savage3D's path (`savage3d_gpu_triangle()`) has not run in a guest.
+  differed; no triangle went to the CPU. The Savage3D's path (`savage3d_gpu_triangle()`), 2026-12-10 on the STB Nitro 3200 (Win98 SE, S3 4.11.01.4005,
+  `SAVAGE_3D_VERIFY`): DxDiag's D3D7/D3D8 tests and a full 3DMark 99 Max run (1783 3DMarks), 12,358 batches, 19.1 M
+  triangles, 0 bytes differed, none on the CPU.
   2026-12-06 (branch `savage4-creative`, report `F:\Claude\Beige\Reports\Creative Savage4 and flash chips 2026-12-06.md`):
   the Creative 3D Blaster Savage4 (`savage4_creative_agp`, BIOS 1.02.4 default, 1.01.3, 1.01.3 sideband off, extracted
   from Creative's DOS flashers with `F:\Claude\Beige\BIOS\_Tools\CreativeUnpack`; 32 MB default). Every Savage4 has an SST
