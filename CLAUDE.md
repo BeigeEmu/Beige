@@ -2604,8 +2604,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     PC-VCR's caption panel shows vid_vbi.c's captions on the G200 and (since `rrg5`) the G100. The G100's port stores
     the decoder's VBI lines from the second one on (`vin_raw_vbi()`, raw and sliced): RRVBI.VXD reads the first
     stored line as line 11 on the G100 (MGAU chip code 4) and line 10 on the G200 (code 5) for the same VBIL1-12
-    window -- inferred from the driver only, the rest is not known. TV-out: PowerDesk's TV output tab programs the Maven register file; nothing shows the picture.
-    Not done: Video Tools 1.55, FRAME pin, PAL boards in a guest.
+    window -- inferred from the driver only. The G200's port (`rrg6`) stores an even field's
+    raw VBI 604h bytes past VBIADDRn (blanking before it): RRVBI.VXD reads that field (VSTATUS vinfielddetd) from
+    VBIADDR + 604h on the G200 only (also inferred from the driver). TV-out: PowerDesk's TV output tab programs the
+    Maven register file; nothing shows the TV picture. In TV mode the driver programs CR01 = CR02 = 80h (129
+    characters), so the CRTC's picture is 1032 wide -- right by the CRTC's rules (the Maven, not emulated, would
+    crop it). `mystique_recalctimings()` takes hblkstr<8> from CRTCEXT1 bit 1 since `rrg6` (it shifted it away).
+    Video Tools 1.55 (with display 6.28, G200 only: 6.28 has no G100) runs: PC-VCR live, captions, MJPEG record
+    and playback (`rrg6`). PAL: a rig with `tv_plan` 1 and PC-VCR's country Germany tunes and shows PAL sources,
+    and raw VBI holds vid_vbi.c's teletext, but Matrox's teletext viewer ("Matrox Teletext Explorer", PC-VCR's
+    TTXPath) is in no package here, so nothing decodes it. Not done: FRAME pin.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in

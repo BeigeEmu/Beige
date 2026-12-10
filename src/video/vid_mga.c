@@ -1173,7 +1173,7 @@ mystique_recalctimings(svga_t *svga)
         svga->htotal += 0x100;
     svga->htotal += 5;
 
-    uint32_t hblankstart = (((mystique->crtcext_regs[1] & 0x02) >> 2) << 8) + svga->crtc[2];
+    uint32_t hblankstart = (((mystique->crtcext_regs[1] & 0x02) >> 1) << 8) + svga->crtc[2]; /* Beige: hblkstr<8> is CRTCEXT1 bit 1 */
     svga->hblankstart    = (int) hblankstart;
 
     if (mystique->crtcext_regs[2] & CRTCX_R2_VTOTAL10)
