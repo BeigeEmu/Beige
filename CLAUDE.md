@@ -206,7 +206,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Unimodem dials line 1 (TCP) from HyperTerminal: CONNECT, bytes both ways. Fixed for it: `serial_reset()` reset no detached
   UART (and read `com_ports[0xff]`); the engine hunts for AT (Unimodem pads commands with NULs) and a model without voice
   answers `+FCLASS` class 0. Open: HyperTerminal shows none of the received bytes (direct or dialled) though serial.vxd's ISR
-  reads them; Unimodem's own reads are fine. Adaptec APA-1460 SlimSCSI (`scsi_apa1460.c`): the AIC-6360 of
+  reads them -- not the card's: the same with `modem_hayes` on the board's own COM1 (on the AX59Pro the guest's 3F8h
+  COM1 is UART instance 1, `serial2_device`), and a Win32 test (synchronous ReadFile, overlapped WaitCommEvent
+  EV_RXCHAR, overlapped ReadFile) gets every byte there, so the serial path serves Win32 programs; Unimodem's own
+  reads are fine too. HyperTerminal blocks (not responding at disconnect) and its capture file stays empty. Adaptec APA-1460 SlimSCSI (`scsi_apa1460.c`): the AIC-6360 of
   `scsi_aic6360.c` (`aic6360_chip_init()`: the chip without ISA I/O or IRQ), COR at 2000h as its
   Technical Reference has it (SRESET/IOEN/PRIMARY, so CIS indexes 09h = 340h, 08h = 140h), PORTA/B
   read FFh; Windows 98's SCSI.INF ID `...-BE89` (SPARROW.MPD). Its SCSI bus is its socket's
