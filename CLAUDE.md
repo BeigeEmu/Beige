@@ -3751,10 +3751,19 @@ v1aud-dos`, F8 ->
   ER0Bh bit 5 (bit 1 in one mode) enables, each field sets ER0Ah bits 4:3, writing ER0Ah with bits 6:3 clear
   acknowledges; INTA is the OR of that, extended I/O A0h (the 64107's, chip 107h) and the co-processor
   (`spitfire_update_irq()`). Co-processor function C is Fast Pattern Copy (the 8-byte 8x8 pattern at map C's base):
-  Windows 98's Shut Down dimming. Open there: playing back a captured AVI in Media Player wedged the 16-bit side (MCI
-  "No Device"). The Warp 5 under Win98 SE (rig `oak-warp5-w98`) takes the GM6431 driver's OAK3D.INF ("Oak WARP 5 (PCI)
-  OTI64317", OAKVGA.DRV): the desktop, windows and fills draw through the co-processor (functions 8 and C), but every
-  text glyph is missing (menus show only underlines) -- its ExtTextOut path is untraced. The 64317 scan has no
+  Windows 98's Shut Down dimming. MM FEh/FFh read as a word is the scan line counter: bits 10:0 the CRTC's line,
+  bit 15 the vertical retrace -- OAKDD32.DLL's retrace wait for chips up to 112h polls only bit 15, and with a plain
+  register Media Player 6 (DirectShow, every AVI/MPEG, captures too) hung at "Opening..." after the first frame
+  (the old "No Device" wedge). Now open.avi, mcmi5.avi, keyboard.mpg and a capture play, and DxDiag's DirectDraw
+  tests all pass. For chips above 112h the same wait writes 17h to 3DEh and, if it reads back, polls ER17h bit 1
+  (the 64317's retrace bit, emulated; not yet exercised by a guest). The Warp 5 under Win98 SE (rig `oak-warp5-w98`)
+  takes the GM6431 driver's OAK3D.INF ("Oak WARP 5 (PCI) OTI64317", OAKVGA.DRV): the desktop, windows and fills draw
+  through the co-processor (functions 8 and C), and its text since 2026-12-10: on the 64317 MM 30h-3Fh is a short
+  command block -- 30h the pattern X/Y pointer (74h), 34h the dimensions (60h), 38h the destination (78h), 3Ch the
+  pixel operation (7Ch; its top byte starts it) -- through which the driver (chip ID above 217h) sends its glyph
+  cache's TextBlts (pattern map C at Y=1F0h); emulated as aliases. Menus, title bars, a DOS box (window and full
+  screen) and 1024x768x16 / 800x600x8 draw right. Its other text path, TextBlt from host data (map format 88h, bit
+  7 = system memory, glyphs written to the LFB), is not emulated and was not seen used. The 64317 scan has no
   register pages, so no 3D engine: that would need Oak's register book or a trace of OAK3D.VXD/OAKDD32's D3D HAL.
   `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`, `dev log N` (the log level while running). Report:
   `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
