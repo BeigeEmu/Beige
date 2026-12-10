@@ -1926,11 +1926,14 @@ sscape_init(UNUSED(const device_t *info))
             sscape_log("SSCAPE: short sample ROM\n");
         fclose(fp);
     } else {
-        /* Beige: the sample ROM is the OTTO's alone; the OBP's code comes
-           from the host driver and the AD1848 codec never reads the ROM, so
-           the card runs without it, its wavetable silent (zero samples). */
-        memset(dev->rom, 0x00, ROM_BYTES);
-        pclog("Ensoniq Soundscape: sample ROM %s not found; wavetable silent, wave audio and recording unaffected\n",
+        /* Beige: without the sample ROM the card is still made, its socket
+           reading FFh. The AD1848 never reads the ROM, so the codec at the
+           wave port records and plays (as a WSS codec, from DOS). Ensoniq's
+           drivers will not start, though: their loader (SCOPE.COD) reads the
+           ROM's ID byte (word 12h) to pick SNDSCAPE.CO<n>, and FFh gives
+           code 0Fh, which has no code file -- as on a card with no ROM. */
+        pclog("Ensoniq Soundscape: sample ROM %s not found; no wavetable, and Ensoniq's drivers will not start "
+              "(the codec still works)\n",
               SSCAPE_ROM_PATH);
     }
 
