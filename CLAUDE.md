@@ -2410,6 +2410,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     80070004 is gone and MMC's TV sets CAP0_VBI_EN with a 0-24 / 2000-sample window, but no dsprobe graph makes
     the driver capture VBI on PAL (CAP0_CONFIG without bit 13, 0 frames delivered), and the WST Codec does not
     connect to the VBI pin (80004005); a graph with it hung the guest. PAL teletext on the AIW is still open.
+    Second pass (2026-12-10, branch `ttx3`): MMC's ErrorLog shows it sets the VBI pin's format first
+    (`IAMStreamConfig::SetFormat` with the PAL_B caps: lines 7-23, 29.498 MHz, 2000 samples) -- dsprobe `pal` now does
+    too, and then the driver sets CAP0_VBI_EN and delivers 50 buffers a second. On 625 lines ATI's driver hands
+    stream lines 7-23 to the codecs as lines 7-23 (`VBI_LINE_OFS`: 0 on PAL, 2 on NTSC), so all of teletext lines
+    7-18 arrive. The WST Codec still decodes nothing: kernel-connected (with or without the Tee) the driver never
+    starts the VBI stream; through a Sample Grabber (`viagrab`) the stream runs but the codec finds no lines
+    (probably no KS_VBI_FRAME_INFO in a user-mode sample). Field order unknown (the driver points both VBI buffers
+    at one address).
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's

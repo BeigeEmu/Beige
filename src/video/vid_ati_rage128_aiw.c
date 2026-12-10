@@ -538,26 +538,29 @@ rt_out_line(aiw_t *aiw, int l, int out_w, int out_l)
     return aiw->sline;
 }
 
-/* The VBI window of a field: with
-   CAP0_VBI_EN, lines VBI_V_START..VBI_V_END of the stream (ATI's driver: 0-24)
-   go to VBI_ODD_OFFSET or VBI_EVEN_OFFSET by field, VBI_H_WIDTH raw 8-bit
-   samples each (the driver: 2000), packed at that width, and the field raises
-   CAP0_VBI0 or CAP0_VBI1. The samples are the line's waveform at the rate
-   ATI's WDM driver gives the VBI codecs in its KS_VBI_FRAME_INFO and
-   KS_VBIINFOHEADER (ATIVRVXX.SYS, 525 lines: 28.636363 MHz, lines 10-21,
-   1600 samples from 7.80 us after 0H; 625 lines: 29.498 MHz, lines 7-23,
-   2000 samples from 7.32 us): the source's teletext (625 lines) or line 21
-   captions (525) from vid_vbi.c, blanking at black level (10h) and white at
-   EBh. Stream line n is line n + 2 of the field: the driver captures stream
-   lines 0-20 and hands stream lines 8-19 to the codecs as lines 10-21 (seen
-   in the guest: a waveform put on stream line 11 reached the codecs as line
-   13). The driver also labels the buffer of our field 0 (CAP0_VBI_ODD) as
-   the second field, so each window gets the other field's data -- the field
-   before it, one field late: with this field's own, the CC Decoder read only
-   field 2's null pairs as field 1 and showed nothing. */
+/* The VBI window of a field: with CAP0_VBI_EN, lines VBI_V_START..VBI_V_END of
+   the stream (ATI's driver: 0-24) go to VBI_ODD_OFFSET or VBI_EVEN_OFFSET by
+   field, VBI_H_WIDTH raw 8-bit samples each (the driver: 2000), packed at that
+   width, and the field raises CAP0_VBI0 or CAP0_VBI1. The samples are the
+   line's waveform at the rate ATI's WDM driver gives the VBI codecs in its
+   KS_VBI_FRAME_INFO and KS_VBIINFOHEADER (ATIVRVXX.SYS, 525 lines: 28.636363
+   MHz, lines 10-21, 1600 samples from 7.80 us after 0H; 625 lines: 29.498 MHz,
+   lines 7-23, 2000 samples from 7.32 us): the source's teletext (625 lines) or
+   line 21 captions (525) from vid_vbi.c, blanking at black level (10h) and
+   white at EBh. On 525 lines stream line n is line n + 2 of the field: the
+   driver captures stream lines 0-20 and hands stream lines 8-19 to the codecs
+   as lines 10-21 (seen in the guest: a waveform put on stream line 11 reached
+   the codecs as line 13). On 625 lines it captures stream lines 0-24 and hands
+   stream lines 7-23 to the codecs as lines 7-23 (seen: the KS buffer's first
+   line is the window's line 7), so there stream line n is line n
+   (VBI_LINE_OFS). The driver also labels the buffer of our field 0
+   (CAP0_VBI_ODD) as the second field, so each window gets the other field's
+   data -- the field before it, one field late: with this field's own, the CC
+   Decoder read only field 2's null pairs as field 1 and showed nothing. */
 #define VBI_RATE(pal)  ((pal) ? 29498000.0 : 28636363.0)
 #define VBI_T0_US(pal) ((pal) ? 7.32 : 7.80)
 #define VBI_WHITE   0xeb
+#define VBI_LINE_OFS(pal) ((pal) ? 0 : 2) /* stream line -> field line */
 static void
 cap_vbi(aiw_t *aiw, int field)
 {
@@ -580,7 +583,7 @@ cap_vbi(aiw_t *aiw, int field)
             logged_hw = hw;
         }
         for (int l = first; l <= last; l++, base += width) {
-            vinput_vbi_raw(aiw->vin, 1, l + 2, aiw->line, (int) width, VBI_RATE(pal), VBI_T0_US(pal), VBI_BLACK, VBI_WHITE);
+            vinput_vbi_raw(aiw->vin, 1, l + VBI_LINE_OFS(pal), aiw->line, (int) width, VBI_RATE(pal), VBI_T0_US(pal), VBI_BLACK, VBI_WHITE);
             cap_vram_store(aiw, base, aiw->line, width);
         }
     }
