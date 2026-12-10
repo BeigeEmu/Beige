@@ -1925,6 +1925,13 @@ sscape_init(UNUSED(const device_t *info))
         if (fread(dev->rom, 1, ROM_BYTES, fp) != ROM_BYTES)
             sscape_log("SSCAPE: short sample ROM\n");
         fclose(fp);
+    } else {
+        /* Beige: the sample ROM is the OTTO's alone; the OBP's code comes
+           from the host driver and the AD1848 codec never reads the ROM, so
+           the card runs without it, its wavetable silent (zero samples). */
+        memset(dev->rom, 0x00, ROM_BYTES);
+        pclog("Ensoniq Soundscape: sample ROM %s not found; wavetable silent, wave audio and recording unaffected\n",
+              SSCAPE_ROM_PATH);
     }
 
     sscape_cur = dev;
@@ -1994,12 +2001,6 @@ sscape_speed_changed(void *priv)
     sscape_otto_rate(dev, dev->otto_rate);
 }
 
-static int
-sscape_available(void)
-{
-    return rom_present(SSCAPE_ROM_PATH);
-}
-
 static const device_config_t sscape_config[] = {
   // clang-format off
     {
@@ -2059,7 +2060,7 @@ const device_t sscape_device = {
     .init          = sscape_init,
     .close         = sscape_close,
     .reset         = NULL,
-    .available     = sscape_available,
+    .available     = NULL, /* Beige: runs without its sample ROM, wavetable silent */
     .speed_changed = sscape_speed_changed,
     .force_redraw  = NULL,
     .config        = sscape_config
