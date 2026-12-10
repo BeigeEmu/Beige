@@ -2535,7 +2535,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     composite socket / 8-Fh S-Video as RRCTRL.VXD sets them, HSCL and VSCL scale what the port gets, POWDN stops the fields), an FI1236 MK2
     (PAL plans: FI1216 MK2) at C2h and an MSP 3440G at 80h (new `MSP_3440G` in `vid_msp34xx.c`, a G-family part,
     product 2844h inferred); the ZR36060 on the CODEC bus (miscctl bit 2 RESET#, 3 SLEEP#; device ID 33h, revision
-    01h, a 1 KB register file then; a real codec since `rrg3`, below). Not modelled: TV-out, sliced VBI. 2026-12-09 (branch `rrg2`),
+    01h, a 1 KB register file then; a real codec since `rrg3`, below). VBI: see `rrg4` below. 2026-12-09 (branch `rrg2`),
     with Matrox's own software (display 5.55, Video Tools 1.54 / PC-VCR Remote, `Drivers\Capture\Matrox\Rainbow
     Runner G`): MGAU.VXD calls the board a Rainbow Runner (ExtEscape 8009h bit 3, without which RRAPI.DLL finds no
     board) only once it finds the MGA-TVO (Maven) at 36h, so the RR-G has one: a register file at 1Bh, version B2h
@@ -2571,8 +2571,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     with libjpeg is right), playback of that file through the chip (tuner on another channel), back to live TV, the
     snapshot button (688x470 BMP). G200 AGP (`Work-Rigs\rrg\rrg-w98g200`, display 5.55): the board is detected, TV
     tunes and recording gives 230 frames, but the live picture's colours are wrong (blue) and the 5.55 driver's own
-    desktop has black fills on the emulated G200 -- both open. Not done: sliced VBI/closed captions, TV-out, Video
-    Tools 1.55, FRAME pin, PAL boards in a guest.
+    desktop has black fills on the emulated G200 -- both fixed on 2026-12-10 (branch `rrg4`): the G200's TEXCTL tformat
+    is 4 bits, with TW422 (YCbCr 4:2:2, Y0 Cb Y1 Cr: the driver scales the captured fields onto the desktop as a 3D
+    texture, never with the BES) and TW32; DWGCTL clipdis (bit 31) turns clipping off (the driver's solid fills rely
+    on it); system-memory blits (DSTORG/SRCORG bit 0) take monochrome sources (bits, FCOL/BCOL, transc).
+    `BEIGE_MGA_TRACE=<n>` / `BEIGE_MGA_TRACE_REGS=<n>` log primitives / drawing register writes. KS0127 VBI
+    (`rrg4`): VBICTL 20h and VBIL1-15 (23h-26h; lines 10-24 at 60 Hz, 7-21 at 50 Hz, ODDOS) choose the lines, raw
+    capture writes each as 1440 samples at 27 MHz from the source's own VBI (`vinput_vbi_raw`, blank 64, white 200),
+    sliced capture 48 bytes a line (bit-reversed slicer bytes, inferred, unused by Matrox), CCDAT1/2 the last pair.
+    PC-VCR's caption panel shows vid_vbi.c's captions on the G200; on the G100 it stays empty with the same data in
+    memory (open). TV-out: PowerDesk's TV output tab programs the Maven register file; nothing shows the picture.
+    Not done: Video Tools 1.55, FRAME pin, PAL boards in a guest.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
