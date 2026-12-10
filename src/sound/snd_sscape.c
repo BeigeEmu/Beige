@@ -229,7 +229,7 @@ typedef struct sscape_t {
     int      capture_rate;
     int      capture_freq;
     int      capture_phase;
-    int16_t  capture_prev[2];
+    int16_t  capture_prev[6]; /* Beige: host L/R, emulated line L/R, emulated CD L/R */
 } sscape_t;
 
 static sscape_t *sscape_cur = NULL;
@@ -1784,20 +1784,34 @@ sscape_capture(int16_t *buffer, int len, void *priv)
         dev->capture_rate = rate;
         dev->capture_freq = freq;
         dev->capture_phase = 0;
-        memcpy(dev->capture_prev, buffer, sizeof(dev->capture_prev));
+        memset(dev->capture_prev, 0, sizeof(dev->capture_prev));
+        memcpy(dev->capture_prev, buffer, 2 * sizeof(int16_t));
     }
 
+    /* Beige: what is cabled to the line input (a TV card) and to AUX1 (the
+       CD-ROM drives) is recorded from there, as the input select (I0/I1
+       bits 7:6) picks it; the host's input is the microphone, and the line
+       input while nothing emulated drives it. */
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+
     for (int i = 0; i < len; i++) {
-        const int16_t *sample = &buffer[2 * i];
+        int16_t sample[6];
+
+        for (int ch = 0; ch < 2; ch++) {
+            sample[ch]     = buffer[2 * i + ch];
+            sample[2 + ch] = eline ? eline[2 * i + ch] : buffer[2 * i + ch];
+            sample[4 + ch] = ecd ? ecd[2 * i + ch] : 0;
+        }
 
         dev->capture_phase += freq;
         while (dev->capture_phase >= rate) {
             dev->capture_phase -= rate;
             const double fraction = 1.0 - (double) dev->capture_phase / freq;
             const int pos = codec->record_pos_write_mic;
-            double input[2];
+            double input[6];
 
-            for (int ch = 0; ch < 2; ch++)
+            for (int ch = 0; ch < 6; ch++)
                 input[ch] = dev->capture_prev[ch] + (sample[ch] - dev->capture_prev[ch]) * fraction;
 
             for (int ch = 0; ch < 2; ch++) {
@@ -1805,7 +1819,10 @@ sscape_capture(int16_t *buffer, int len, void *priv)
 
                 switch (codec->regs[ch] >> 6) {
                     case 0: /* Line in */
-                        value = input[ch];
+                        value = input[2 + ch];
+                        break;
+                    case 1: /* AUX1: the CD */
+                        value = input[4 + ch];
                         break;
                     case 2: /* Microphone */
                         value = (input[0] + input[1]) / 2.0;
@@ -1813,7 +1830,7 @@ sscape_capture(int16_t *buffer, int len, void *priv)
                     case 3: /* Codec DAC loopback */
                         value = ch ? codec->out_r : codec->out_l;
                         break;
-                    default: /* AUX1 has no capture source. */
+                    default:
                         break;
                 }
 
@@ -1944,7 +1961,7 @@ sscape_init(UNUSED(const device_t *info))
     dev->src_otto = sound_source_add_stream(I_NORMAL, sscape_get_buffer_otto, dev);
     sound_source_set_label(dev->src_otto, "Wavetable");
     sound_source_set_rate(dev->src_otto, (double) dev->otto_rate);
-    sound_in_add_handler(sscape_capture, dev);
+    sound_in_add_handler_ex(sscape_capture, dev, SOUND_IN_OWN_INPUTS); /* Beige */
 
     if (dev->midi_in)
         midi_in_handler(1, sscape_input_msg, sscape_input_sysex, sscape_input_remain, dev);

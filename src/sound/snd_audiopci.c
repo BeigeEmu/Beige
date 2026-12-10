@@ -2690,8 +2690,13 @@ es1370_input_gain(const es137x_t *dev, int reg)
    goes in at its own volume -- the one register set feeds both mixers: the
    driver's recording mixer moves the same 06h-0Eh -- so Line 08h/09h, CD
    06h/07h and the mono Mic 0Eh with its +30 dB boost (19h bit 0). The host's
-   input is the mic (and the line while nothing emulated drives it). FM,
-   voice and aux capture routes have nothing. */
+   input is the mic (and the line while nothing emulated drives it). The
+   driver's other record controls, from its writes (BEIGE_AC97_LOG):
+   Synthesizer 12h/13h 40h/20h, the FM inputs, recording DAC1 through the FM
+   volume 04h/05h; Wave Record 14h/15h 04h/04h, recording DAC2 (each side
+   its own) through the voice volume 02h/03h; Modem 14h/15h 01h/01h (the
+   mono input, volume 0Ch) and TV Tuner 14h/15h 10h/08h (AuxA, 0Ah/0Bh),
+   which have nothing cabled to them in Beige. */
 static void
 es1370_record_frame(es137x_t *dev, const int *in, int *l, int *r)
 {
@@ -2700,6 +2705,8 @@ es1370_record_frame(es137x_t *dev, const int *in, int *l, int *r)
     const double   mic   = ((in[AC97_IN_HOST] + in[AC97_IN_HOST + 1]) / 2) * micg;
     const double   line[2] = { in[AC97_IN_LINE] * es1370_input_gain(dev, 0x08), in[AC97_IN_LINE + 1] * es1370_input_gain(dev, 0x09) };
     const double   cd[2]   = { in[AC97_IN_CD] * es1370_input_gain(dev, 0x06), in[AC97_IN_CD + 1] * es1370_input_gain(dev, 0x07) };
+    const double   fm[2]   = { dev->dac[0].out_l * es1370_input_gain(dev, 0x04), dev->dac[0].out_r * es1370_input_gain(dev, 0x05) };
+    const double   wav[2]  = { dev->dac[1].out_l * es1370_input_gain(dev, 0x02), dev->dac[1].out_r * es1370_input_gain(dev, 0x03) };
     double         v[2];
 
     for (int ch = 0; ch < 2; ch++) {
@@ -2708,8 +2715,9 @@ es1370_record_frame(es137x_t *dev, const int *in, int *l, int *r)
         if (k[0x18] & 0x01)
             v[ch] = mic;
         else
-            v[ch] = ((sw & 0x10) ? line[0] : 0) + ((sw & 0x08) ? line[1] : 0) + ((sw & 0x04) ? cd[0] : 0) +
-                    ((sw & 0x02) ? cd[1] : 0) + ((sw & 0x01) ? mic : 0);
+            v[ch] = ((sw & 0x40) ? fm[0] : 0) + ((sw & 0x20) ? fm[1] : 0) +
+                    ((sw & 0x10) ? line[0] : 0) + ((sw & 0x08) ? line[1] : 0) + ((sw & 0x04) ? cd[0] : 0) +
+                    ((sw & 0x02) ? cd[1] : 0) + ((sw & 0x01) ? mic : 0) + ((k[0x14 + ch] & 0x04) ? wav[ch] : 0);
         v[ch] = (v[ch] < -32768.0) ? -32768.0 : ((v[ch] > 32767.0) ? 32767.0 : v[ch]);
     }
     *l = (int) v[0];

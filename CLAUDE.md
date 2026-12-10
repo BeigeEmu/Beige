@@ -1026,7 +1026,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (0Ch: mic/CD/line), ESS (1Ch: mic/CD/line/record mix), WSS/AD1848 and CS423x (LSS, the board's line/CD
   pins via `ad1848_record_ain()`, CS423x MODE 3 input mixer I18/I19), AC'97 (ES1371, VIA, ICH:
   `ac97_codec_record_select()` on 1Ah while an emulated input is live). Other cards get host + emulated line
-  summed. Muting the host (`sound_muted`) does not touch it. Verified (Win98 SE, SB16 PnP, Voodoo3 3500 TV,
+  summed (none of the sound cards since `linein2`, below). Muting the host (`sound_muted`) does not touch it. Verified (Win98 SE, SB16 PnP, Voodoo3 3500 TV,
   Sound Recorder WAVs read back): Line-In records the TV's 440 Hz at -20 dBFS (source -24, Line -2 dB, gain
   x2), the host tone stays off Line-In and records as Mic exactly as on master, playback level identical.
   AC'97 cards share `ac97_codec_record_frame()`: 1Ah select, Mic = mono host with the 0Eh 20 dB boost,
@@ -1042,7 +1042,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Recording master slider that VIA's 1999 WDM driver (VIAUDIO.SYS 4.10.01.3103) leaves greyed is the driver's:
   its topology has only a mute after the record mux (per-source volumes are 1Ch); it never reads 1Ch or 00h.
   Upstream's own line-in PRs (86Box 9386/9401/9403/9387/9395/9409) are on the skip list; ideas only.
-  Report: `Reports/Recording emulated line-in 2026-12-09.md`.
+  Follow-ups (2026-12-10, branch `linein2`): no card is summed any more. CMI8x38 (3Dh/3Eh, line/CD through
+  38h-39h/36h-37h, 6-value ring), Solo-1 (1Ch incl. AuxA = CD; record mixer 6Ah, master-volume inputs 38h),
+  AD1816 (I20 010 = CD), PAS16 (input mixer: MVA508 bank 1 32h/52h, 33h/53h bit 5; LMC835 bit 6), Mozart and
+  SoundScape (LSS 00 line, 01 AUX1 = CD), Vortex2 (Line In 4 = the emulated line) all own their inputs.
+  CMI8330: one record mux for both engines -- the enhanced I16 switches (C-Media's Win9x driver selects
+  there, records through the SB16 DSP and leaves 3Dh/3Eh at 55h/2Bh) with gains I19h/I1Ah, via the
+  `sb_t.record_mux` hook in the SB16 record path; MODE2 (I12 bit 6) is write-only, so a debugger that
+  rewrites I12 must leave it set or the driver's later I16-I1Ah writes are lost. CS5530 bus master 1 now
+  captures the codec ADC (`ac97_codec_record_frame`; not guest-tested). ES1370 (traced from Ensoniq's
+  driver): Synthesizer 12h/13h 40h/20h = DAC1 via 04h/05h, Wave Record 14h/15h 04h = DAC2 via 02h/03h; Modem
+  (14h/15h 01h, mono 0Ch) and TV Tuner (14h 10h/15h 08h, AuxA 0Ah/0Bh) have nothing cabled in Beige.
+  Guest-verified (Win98 SE, Voodoo3 3500 TV, PT): CMI8738, Solo-1, CMI8330 Line/Mic/CD each alone.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
