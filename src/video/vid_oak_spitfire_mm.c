@@ -617,6 +617,17 @@ spitfire_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val)
 
     spitfire_log(addr >= 0x80 ? 3 : 4, "Spitfire: MM%02x <- %02x\n", addr, val);
 
+    /* 64317: 30h-3Fh is a short command block, read out of Oak's Win9x driver
+       (OAKVGA.DRV of the GM6431 package, for chips above 217h): 30h the pattern
+       X/Y pointer (74h), 34h the operation dimensions (60h), 38h the destination
+       pointer (78h), 3Ch the pixel operation (7Ch), its top byte starting it.
+       Its glyph cache's TextBlts go only through it. */
+    if ((spf->chip == SPITFIRE_64317) && (addr >= 0x30) && (addr < 0x40)) {
+        static const uint8_t alias[4] = { 0x74, 0x60, 0x78, 0x7c };
+        spitfire_mm_write(spf, alias[(addr >> 2) & 3] + (addr & 3), val);
+        return;
+    }
+
     switch (addr) {
         case 0x10:
         case 0x13:

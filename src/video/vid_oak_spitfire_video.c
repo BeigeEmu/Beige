@@ -171,6 +171,15 @@ spitfire_video_mm_read(spitfire_t *spf, uint8_t addr)
             ret |= 0x01;
         return ret;
     }
+    if ((addr == 0xfe) || (addr == 0xff)) {
+        /* The scan line counter, read as a word: bits 10:0 the line the CRTC
+           is on (Oak's Win 3.1 OAKVGA.DRV compares it with a blit's rows),
+           bit 15 the vertical retrace (OAKDD32.DLL's retrace wait for chips up
+           to 112h polls only this; it never ends without it). */
+        const svga_t  *svga = &spf->svga;
+        const uint16_t w    = (svga->vc & 0x7ff) | ((svga->cgastat & 0x08) ? 0x8000 : 0);
+        return (addr == 0xfe) ? (w & 0xff) : (w >> 8);
+    }
     return spf->mm[addr];
 }
 
