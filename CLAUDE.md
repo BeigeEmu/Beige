@@ -2397,6 +2397,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     SAA5246A; on the AIW 128 Pro (Win98 SE) ATI MMC's TV shows the captions with its CC button and dsprobe's CC
     graph renders them. Not verified: teletext on the AIW (its driver refuses the 625-line VBI format to
     ConnectDirect, 80070004; MMC's teletext needs an external browser), Bt848/878 and SAA7134 (no guest program).
+    Follow-ups (2026-12-10, branch `ttx2`; the report's section of that date): custom files verified -- a .t42
+    made by `tools/ttxtest/mkt42.py` (pages 100 and 150, each followed by filler packets) read whole by the
+    Prism's `tools/ttxtest` TTXTEST (`TTXTEST page [ms]`: waits ms after FOUND before reading), and a
+    `beige-captions` file shown by MMC's TV on the AIW (NTSC). Bt878 (ATI TV Wonder, ATI's WDM BT848.SYS, rig
+    `Work-Rigs\ttx\ttx-tvw`): dsprobe `cc route=0` decodes the composite input's built-in captions on line 21
+    and the Line 21 decoder draws them; the tuner input stays snow because the WDM tuner is never programmed from
+    a dsprobe graph (put_Channel S_FALSE, no tuner I2C writes). AIW PAL: with MMC's wizard run for Portugal the
+    80070004 is gone and MMC's TV sets CAP0_VBI_EN with a 0-24 / 2000-sample window, but no dsprobe graph makes
+    the driver capture VBI on PAL (CAP0_CONFIG without bit 13, 0 frames delivered), and the WST Codec does not
+    connect to the VBI pin (80004005); a graph with it hung the guest. PAL teletext on the AIW is still open.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
