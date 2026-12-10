@@ -2537,20 +2537,31 @@ rage128_pm4_ring_mask(rage128_t *dev)
    space (the PM4_BUFFER_OFFSET ring base, the vertex array base of an
    indexed draw) into the bus address rage128_pm4_bus_read uses. With the
    AGP aperture in use the result is AGP_BASE plus bits 24:0, as for the
-   upper half of card space; bit 25
-   (R128_AGP_OFFSET in the Linux DRM) is what marks that half, and the
-   Linux DRM writes the ring base as ring_start | R128_AGP_OFFSET (linux
-   r128 DRM r128_cce.c r128_cce_init_ring_buffer). With the PCI GART in
-   use the value is a GART bus offset that rage128_pm4_bus_read looks up
-   in the on-chip table, so it passes through unchanged.
-   PM4_IW_INDOFF goes through the same function. The Windows 98
-   Direct3D driver has been observed writing it relative to the aperture
-   (AGP_BASE must be added), while the Linux DRM writes the absolute
-   buf->bus_address (linux r128 DRM r128_state.c
-   r128_cce_dispatch_indirect). One
-   resolver serves both: AGP_BASE is 32 MB aligned and those buffers lie
-   in the aperture's first 32 MB, so AGP_BASE + (absolute & 0x01ffffff)
-   equals the absolute address. */
+   upper half of card space; bit 25 (R128_AGP_OFFSET in the Linux DRM) is
+   what marks that half, and the Linux DRM writes the ring base as
+   ring_start | R128_AGP_OFFSET (linux r128 DRM r128_cce.c
+   r128_cce_init_ring_buffer). With the PCI GART in use the value is a
+   GART bus offset that rage128_pm4_bus_read looks up in the on-chip
+   table, so it passes through unchanged. PM4_IW_INDOFF goes through the
+   same function. The Windows 98 Direct3D driver has been observed
+   writing it relative to the aperture (AGP_BASE must be added), while
+   the Linux DRM writes the absolute buf->bus_address (linux r128 DRM
+   r128_state.c r128_cce_dispatch_indirect). One resolver serves both:
+   AGP_BASE is 32 MB aligned and those buffers lie in the aperture's
+   first 32 MB, so AGP_BASE + (absolute & 0x01ffffff) equals the absolute
+   address.
+
+   AGP_BASE need not be 32 MB aligned (bits 21:0 are hardwired 0, so 4 MB
+   steps), and the sum is a 25-bit one: bits 24:0 of AGP_BASE plus bits
+   24:0 of the offset wrap inside AGP_BASE's 32 MB block, whose bits 31:25
+   are kept. Beige: on the AX59Pro (MVP3, 64 MB aperture at E0000000h) the
+   Windows 98 driver sets AGP_BASE to E3C00000h, and the MPEG decoder of
+   the All-in-Wonder 128 Pro's TV-on-Demand playback submits indirect
+   buffers at PM4_IW_INDOFF FFC00000h-FFC3C000h -- AGP_BASE minus 4 MB and
+   up, its own mapping of those pages showing them at bus E3800000h on.
+   A plain add put them at E5800000h (in the frame buffer's BAR), every
+   buffer read as zeros, and no frame was ever drawn. With an aligned
+   AGP_BASE the wrap changes nothing. */
 /* Whether a CCE bus access goes through the on-chip PCI GART table.
    PCI_GART_PAGE bit 0 = 0 turns the table on. On an AGP board that alone
    is not enough: the chip masters through the chipset's AGP aperture
@@ -2571,11 +2582,19 @@ rage128_gart_walk(rage128_t *dev)
               & (RAGE128_BM_PM4_RD_FORCE_TO_PCI | RAGE128_BM_GLOBAL_FORCE_TO_PCI));
 }
 
+/* The bus address of bits 24:0 of an offset in the AGP image: the 25-bit
+   sum described above, inside AGP_BASE's 32 MB block. */
+static inline uint32_t
+rage128_agp_bus(const rage128_t *dev, uint32_t off)
+{
+    return (dev->agp_base & 0xfe000000u) | ((dev->agp_base + off) & 0x01ffffffu);
+}
+
 static inline uint32_t
 rage128_pm4_vm_addr(rage128_t *dev, uint32_t vm)
 {
     if (!rage128_gart_walk(dev)) /* AGP aperture (PCI GART disabled or not forced) */
-        return dev->agp_base + (vm & 0x01ffffffu);
+        return rage128_agp_bus(dev, vm);
     return vm; /* PCI GART bus offset: bus_read walks the on-chip table */
 }
 

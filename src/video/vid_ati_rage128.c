@@ -631,7 +631,7 @@ rage128_agp_image_read(rage128_t *dev, uint32_t off, uint8_t *dst, uint32_t len)
 {
     if (!rage128_pm4_bus_master_ok(dev) || !dev->agp_base)
         return 0;
-    dma_bm_read(dev->agp_base + (off & 0x01ffffffu), dst, len, (int) len);
+    dma_bm_read(rage128_agp_bus(dev, off), dst, len, (int) len);
     return 1;
 }
 
@@ -640,7 +640,7 @@ rage128_agp_image_write(rage128_t *dev, uint32_t off, const uint8_t *src, uint32
 {
     if (!rage128_pm4_bus_master_ok(dev) || !dev->agp_base)
         return 0;
-    dma_bm_write(dev->agp_base + (off & 0x01ffffffu), src, len, (int) len);
+    dma_bm_write(rage128_agp_bus(dev, off), src, len, (int) len);
     return 1;
 }
 
