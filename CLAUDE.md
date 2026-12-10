@@ -3823,6 +3823,17 @@ v1aud-dos`, F8 ->
   20h) is 5:5:5, YV12 (B0h) reads its chroma planes (untested: nothing produced YV12). DxDiag's DirectDraw tests
   1-3 pass, the DX8.1 SDK's WindowedMode, FullScreenMode and SpriteAnimate run, Media Player 6 plays through the
   YUY2 overlay; OverlayAnimate's 5:6:5 RGB overlay is refused by OAKDD32 itself (5:5:5 only above 112h).
+  Video window keying (2026-12-10, branch `oak6b`): control bit 22 (BEh bit 6) turns the colour key on
+  (DDOVER_KEYDEST/KEYDESTOVERRIDE; Windows 3.1's and 95's OAKVGA.DRV always set it); bit 10 (BDh bit 2) is a key
+  range instead (D0h-D2h: top four bits a channel, low key in 11:0, high in 23:12); bit 11 (BDh bit 3) a source
+  key (not emulated: shown unkeyed). With none set the window is shown over the graphics: OAKDD32 rewrites bits
+  22:16 on every UpdateOverlay, and MCI's Indeo playback on the 64111 shows an unkeyed overlay (before, Beige
+  always keyed and drew nothing there). YV12 on the 64317 checked with `tools/ddyv12` (a DirectDraw test that
+  shows a known YV12/YUY2/UYVY pattern): colours and chroma placement pixel-exact at 1:1 and 2x; OAKDD32 offers
+  YV12 only when its overlay width limit is above 400 (not at 1024x768x16, so Media Player picks YUY2 there).
+  Oak's 1997 Win95 OAKDD32 offers the 64111 only YUY2 and UYVY. The "fine streaks" in Media Player's video on the
+  Win98 RV111 rig are the guest's 1024x768 interlaced 43 Hz mode (ER30h bit 7; "Default Monitor"): each field is
+  drawn at its own time and the fields of two video frames interleave, as on a real interlaced screen.
   `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`, `dev log N` (the log level while running). Report:
   `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
 
