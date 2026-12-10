@@ -458,21 +458,29 @@ spitfire_tuner_c2_stop(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *pri
 }
 
 /* The board's audio-out through the TEA6320 at 80h, as Oak's OAK6320.DLL
-   drives it (OAKI2CAUDSETINPUTAUDIOSOURCE 0-3 = inputs A-D; Oak's TV
-   application never calls it and leaves the switch at 00h). Which input
-   carries what is the board's wiring, not known: taken as the mono input the
-   tuner's (mono) sound, A the audio-in socket (with the AV/S-Video inputs),
-   B-D nothing. */
+   drives it. Its Audio Control Panel offers LIVE VIDEO, TUNER, MPEG and
+   CD AUDIO (dialog IDs 413h-416h, handlers for OAKI2CAUDSETINPUTAUDIOSOURCE
+   0-3 = switch 07h-04h = inputs A-D, taken in that order). Its default
+   preset is 87h (input A, muted) and Oak's TV application only recalls it
+   and unmutes (07h), so input A carries the TV sound: taken as the sound of
+   the decoder's selected source (the tuner's, or the audio-in socket's with
+   AV / S-Video), B the tuner's, C (MPEG), D (CD) and the mono input
+   nothing on this board. */
 static double
 spitfire_tea6320_out(void *priv, int *src, int *matrix, double *right)
 {
     spitfire_t  *spf = (spitfire_t *) priv;
     int          in;
     const double g   = tea6320_output(spf->tea6320, &in, right);
+    const int    tun = saa711x_input(spf->decoder) == ((spf->chip == SPITFIRE_64317) ? 0 : 2);
 
-    *src = (in == 4) ? MSP_SRC_TUNER : ((in == 0) ? MSP_SRC_SCART : -1);
-    if (in == 4)
-        *matrix = MSP_MATRIX_MONO;
+    (void) matrix; /* stereo: the TEA6320 has no matrix of its own */
+    if (in == 0)
+        *src = tun ? MSP_SRC_TUNER : MSP_SRC_SCART;
+    else if (in == 1)
+        *src = MSP_SRC_TUNER;
+    else
+        *src = -1;
     return g;
 }
 

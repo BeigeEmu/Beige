@@ -819,8 +819,7 @@ tda8425_close(void *priv)
      05h bass, 06h treble (stored)
      07h switch: bit 7 general mute, bits 2:0 the input (7 A, 6 B, 5 C, 4 D;
          Philips' part has four stereo inputs and a mono one, taken as
-         0-3 -- OAK6320 starts with 00h and Oak's TV application never
-         selects an input, so that is the one the tuner's sound is on)
+         0-3; OAK6320 only writes 4-7, its default 87h = A muted)
    It powers up muted. Read: one status byte, 00h. */
 
 typedef struct tea6320_t {
