@@ -4734,3 +4734,6 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "OPN timer flag compatibility"
+msgstr ""
