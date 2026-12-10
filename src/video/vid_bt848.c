@@ -1631,6 +1631,41 @@ bt_hcw_eeprom(uint8_t *ee, const bt_board_t *b)
     }
 }
 
+/* Beige: the tuner's AFC and FM stereo detector for what it is tuned to;
+   also run as the tuner's retune hook, right after a write that moved its
+   divider, so a status read straight after the write sees the new
+   frequency (PIXELFM's FM seek reads it before the next field) */
+static tv_chan_t *
+bt_tuner_afc(bt848_t *dev, int *offp)
+{
+    const int  band   = tvtuner_band(dev->tuner);
+    int        off    = 0;
+    int        stereo = 0;
+    int        bilingual = 0;
+    tv_chan_t *tch    = tv_chanlist_find(dev->chans, band, tvtuner_freq(dev->tuner), &off);
+
+    tvtuner_set_afc(dev->tuner, off, tch != NULL);
+    /* the pilot is detected within 50 kHz of the station (the field
+       strength's top level): PIXELFM's seek takes a step with the bit and
+       ADC 3 or 1 as half a station, so a wider window would stop it 50 kHz
+       short */
+    if ((band == TV_BAND_FM) && tch && (off >= -50) && (off <= 50))
+        vinput_src_audio_info(tv_chan_source(dev->chans, tch), &stereo, &bilingual);
+    tvtuner_set_stereo(dev->tuner, stereo);
+    if (offp)
+        *offp = off;
+    return tch;
+}
+
+static void
+bt_tuner_retuned(void *priv)
+{
+    bt848_t *dev = (bt848_t *) priv;
+
+    if (dev->board && dev->chans)
+        bt_tuner_afc(dev, NULL);
+}
+
 /* The source the decoder now sees, the tuner's AFC and the MSP's detection,
    from what IFORM's MUXSEL picks and what the tuner is tuned to. */
 static void
@@ -1652,23 +1687,8 @@ bt_tv_update(bt848_t *dev)
        input the decoder shows: the tuner's sound stays with a composite
        picture, as on the board */
     if (dev->tuner) {
-        const int band = tvtuner_band(dev->tuner);
-
-        fm  = (band == TV_BAND_FM);
-        tch = tv_chanlist_find(dev->chans, band, tvtuner_freq(dev->tuner), &off);
-        tvtuner_set_afc(dev->tuner, off, tch != NULL);
-        {
-            int stereo    = 0;
-            int bilingual = 0;
-
-            /* the pilot is detected within 50 kHz of the station (the
-               field strength's top level): PIXELFM's seek takes a step
-               with the bit and ADC 3 or 1 as half a station, so a wider
-               window would stop it 50 kHz short */
-            if (fm && tch && (off >= -50) && (off <= 50))
-                vinput_src_audio_info(tv_chan_source(dev->chans, tch), &stereo, &bilingual);
-            tvtuner_set_stereo(dev->tuner, stereo);
-        }
+        fm  = (tvtuner_band(dev->tuner) == TV_BAND_FM);
+        tch = bt_tuner_afc(dev, &off);
     }
 
     if (mux == b->mux_tuner)
@@ -2819,6 +2839,7 @@ bt_init(const device_t *info)
             dev->tuner = tvtuner_init(bus, dev->board->tuner_addr, dev->board->tuner);
             if (dev->board->aflags & BTA_AFC4)
                 tvtuner_set_afc_idle(dev->tuner, 4);
+            tvtuner_set_retune_hook(dev->tuner, bt_tuner_retuned, dev);
         }
         if (dev->board->msp >= 0)
             dev->msp = msp34xx_init(bus, 0x40, dev->board->msp);
