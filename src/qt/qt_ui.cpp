@@ -66,6 +66,7 @@ extern "C" {
 #include <beige/thread.h>
 #include <beige/network.h>
 #include <beige/automation.h>
+#include <beige/runctl.h>
 
 #ifdef Q_OS_WINDOWS
 #    include <beige/win.h>
@@ -87,12 +88,15 @@ ui_emu_status(int speed_percent)
     extern int osd_percentage;
     osd_percentage = speed_percent;
     QString str = QString::number(speed_percent);
-    if ((mouse_type == MOUSE_TYPE_NONE) || (mouse_input_mode >= 1))
+    if (((mouse_type == MOUSE_TYPE_NONE) && !kbd_req_capture) || (mouse_input_mode >= 1))
         str += QStringLiteral("%");
     else if (mouse_capture == 1)
-        str += QStringLiteral("% - ") % main_window->mouseStringCaptured;
+        str += QStringLiteral("% - ") % ((mouse_type == MOUSE_TYPE_NONE) ? main_window->inputStringCaptured : main_window->mouseStringCaptured);
     else
-        str += QStringLiteral("% - ") % main_window->mouseStringUncaptured;
+        str += QStringLiteral("% - ") % ((mouse_type == MOUSE_TYPE_NONE) ? main_window->inputStringUncaptured : main_window->mouseStringUncaptured);
+    /* A sample taken just before a pause may arrive after it. */
+    if (runctl_state() == RUN_PAUSED)
+        str += QObject::tr(" - PAUSED");
 
     emit main_window->setTitle(str);
 }

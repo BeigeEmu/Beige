@@ -42,6 +42,7 @@
 #include <beige/thread.h>
 #include <beige/timer.h>
 #include <beige/network.h>
+#include <beige/plat_unused.h>
 
 /* i440LX */
 int
@@ -78,7 +79,6 @@ machine_at_s370slm_init(const machine_t *model)
     return ret;
 }
 
-/* i440BX */
 int
 machine_at_awo671r_init(const machine_t *model)
 {

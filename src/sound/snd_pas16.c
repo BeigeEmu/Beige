@@ -3229,12 +3229,47 @@ pas16_put_buffer(int16_t *buffer, int len, void *priv)
             sel_l_linel = sel_r_liner = 0;
     }
 
+    /* Beige: what is cabled to the line and CD inputs (a TV card, the CD-ROM
+       drives) reaches the ADC through the input mixer: on the MVA508 the
+       input bank's line (32h/52h) and CD (33h/53h) channels, routed by bit
+       5, at their own volumes; on the LMC835 the line (03h/0Ah) and CD
+       (04h/0Bh) channels routed by bit 6, at their volumes. The host's
+       input is the microphone, and the line input while nothing emulated
+       drives it, at the level it had. */
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    double         elv_l;
+    double         elv_r;
+    double         ecv_l;
+    double         ecv_r;
+
+    if (pas16->type) {
+        const uint8_t *in_bank = mv508_mixer->regs[1];
+
+        elv_l = (in_bank[0x32] & 0x20) ? (mva508_att_2dbstep_5bits[in_bank[0x32] & 0x1f] / 32767.0) : 0.0;
+        elv_r = (in_bank[0x52] & 0x20) ? (mva508_att_2dbstep_5bits[in_bank[0x52] & 0x1f] / 32767.0) : 0.0;
+        ecv_l = (in_bank[0x33] & 0x20) ? (mva508_att_2dbstep_5bits[in_bank[0x33] & 0x1f] / 32767.0) : 0.0;
+        ecv_r = (in_bank[0x53] & 0x20) ? (mva508_att_2dbstep_5bits[in_bank[0x53] & 0x1f] / 32767.0) : 0.0;
+    } else {
+        elv_l = (nsc_mixer->lmc835_regs[LMC835_REG_LINE_L] & 0x40) ? nsc_mixer->line_l : 0.0;
+        elv_r = (nsc_mixer->lmc835_regs[LMC835_REG_LINE_R] & 0x40) ? nsc_mixer->line_r : 0.0;
+        ecv_l = (nsc_mixer->lmc835_regs[LMC835_REG_CDROM_L] & 0x40) ? nsc_mixer->cd_l : 0.0;
+        ecv_r = (nsc_mixer->lmc835_regs[LMC835_REG_CDROM_R] & 0x40) ? nsc_mixer->cd_r : 0.0;
+    }
+    if (eline) {
+        sel_l_linel = 0;
+        sel_r_liner = 0;
+    }
+
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
         const int32_t cap_r = (int32_t) buffer[c + 1];
 
         /* mic is the mono sum of line-in. truncating division for dc symmetry */
         const int32_t mic = (cap_l + cap_r) / 2;
+
+        const double  em_l = (eline ? (eline[c] * elv_l) : 0.0) + (ecd ? (ecd[c] * ecv_l) : 0.0);
+        const double  em_r = (eline ? (eline[c + 1] * elv_r) : 0.0) + (ecd ? (ecd[c + 1] * ecv_r) : 0.0);
 
         int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel);
         int32_t mix_r = (mic * sel_r_mic) + (cap_r * sel_r_liner);
@@ -3243,12 +3278,15 @@ pas16_put_buffer(int16_t *buffer, int len, void *priv)
 
         /* run on every input frame*/
         if (filt) {
-            mix_l = (int32_t) lrint(pas16_record_aa_step(pas16, 0, (double) mix_l));
-            mix_r = (int32_t) lrint(pas16_record_aa_step(pas16, 1, (double) mix_r));
+            mix_l = (int32_t) lrint(pas16_record_aa_step(pas16, 0, (double) mix_l * gain_l + em_l));
+            mix_r = (int32_t) lrint(pas16_record_aa_step(pas16, 1, (double) mix_r * gain_r + em_r));
+        } else {
+            mix_l = (int32_t) lrint((double) mix_l * gain_l + em_l);
+            mix_r = (int32_t) lrint((double) mix_r * gain_r + em_r);
         }
 
-        in_l = PAS16_RECORD_CLAMP(mix_l * gain_l);
-        in_r = PAS16_RECORD_CLAMP(mix_r * gain_r);
+        in_l = PAS16_RECORD_CLAMP(mix_l);
+        in_r = PAS16_RECORD_CLAMP(mix_r);
 
         /* start new device change with first frame in interpolartor queue */
         if (!pas16->record_prev_valid_mic) {
@@ -3977,7 +4015,7 @@ pas_init(UNUSED(const device_t *info))
 
     pas16->src_snd = sound_source_add_stream(I_NORMAL, pas_get_buffer, pas16);
     pas16->clock   = sound_source_get_pos_ptr(pas16->src_snd);
-    sound_in_add_handler(pas16_put_buffer, pas16);
+    sound_in_add_handler_ex(pas16_put_buffer, pas16, SOUND_IN_OWN_INPUTS); /* Beige */
     sound_in_start_input();
     pas16_add_music_source(pas16, pas_get_music_buffer);
     sound_set_cd_audio_filter(pasplus_filter_cd_audio, pas16);
@@ -4095,7 +4133,7 @@ pas16_init(const device_t *info)
         pas16->src_sb    = sound_source_add_stream(I_NORMAL, pas16_get_sb_buffer, pas16);
     sound_source_set_label(pas16->src_sb, "Sound Blaster");
         pas16->dsp.clock = sound_source_get_pos_ptr(pas16->src_sb);
-        sound_in_add_handler(pas16_put_buffer, pas16);
+        sound_in_add_handler_ex(pas16_put_buffer, pas16, SOUND_IN_OWN_INPUTS); /* Beige */
         sound_in_start_input();
         pas16_add_music_source(pas16, pas16_get_music_buffer);
         sound_set_cd_audio_filter(pas16_filter_cd_audio, pas16);
@@ -4109,7 +4147,7 @@ pas16_init(const device_t *info)
         pas16->src_sb    = sound_source_add_stream(I_NORMAL, pasplus_get_sb_buffer, pas16);
     sound_source_set_label(pas16->src_sb, "Sound Blaster");
         pas16->dsp.clock = sound_source_get_pos_ptr(pas16->src_sb);
-        sound_in_add_handler(pas16_put_buffer, pas16);
+        sound_in_add_handler_ex(pas16_put_buffer, pas16, SOUND_IN_OWN_INPUTS); /* Beige */
         sound_in_start_input();
         pas16_add_music_source(pas16, pasplus_get_music_buffer);
         sound_set_cd_audio_filter(pasplus_filter_cd_audio, pas16);

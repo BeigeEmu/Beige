@@ -715,9 +715,13 @@ load_machine(void)
 
     cpu_override             = ini_section_get_int(cat, "cpu_override", 0);
     cpu_override_interpreter = ini_section_get_int(cat, "cpu_override_interpreter", 0);
+    cpu_legacy_808x          = ini_section_get_int(cat, "cpu_legacy_808x", 0);
     cpu_debug_regs_486       = !!ini_section_get_int(cat, "cpu_debug_regs_486", 0);
     cpu_pentium_f00f         = !!ini_section_get_int(cat, "cpu_pentium_f00f", 0);
-    weitek_3167              = !!ini_section_get_int(cat, "weitek_3167", 0);
+    weitek_fpu               = !!ini_section_get_int(cat, "weitek_fpu", 0);
+    /* Migration: the old 3167 key (Beige has no 4167). */
+    if (!weitek_fpu)
+        weitek_fpu           = !!ini_section_get_int(cat, "weitek_3167", 0);
     cpu_f                    = NULL;
     p                        = ini_section_get_string(cat, "cpu_family", NULL);
     if (p) {
@@ -1823,13 +1827,16 @@ load_storage_controllers(void)
     }
     ini_section_delete_var(cat, "hdc");
 
+    /* Apply the PC-98 card compatibility check after migrating legacy HDC keys. */
     for (int c = min; c < HDC_MAX; c++) {
         if (hdc_current[c] == -1) {
             if ((c == 0) && machine_has_flags(machine, MACHINE_HDC))
                 hdc_current[c] = 1;
             else
                 hdc_current[c] = 0;
-        }
+        } else if (hdc_current[c] > HDC_INTERNAL && IS_ARCH(machine, MACHINE_PC98) &&
+                   !device_is_valid(hdc_get_device(hdc_current[c]), machine))
+            hdc_current[c] = HDC_NONE;
     }
 
     p = ini_section_get_string(cat, "cdrom_interface", NULL);
@@ -3485,9 +3492,10 @@ config_load(void)
         pause_on_sleep        = 1;
 
         cpu_override_interpreter = 0;
+        cpu_legacy_808x          = 0;
         cpu_debug_regs_486       = 0;
         cpu_pentium_f00f         = 0;
-        weitek_3167              = 0;
+        weitek_fpu               = 0;
 
         fpu_type               = fpu_get_type(cpu_f, cpu, "none");
         gfxcard[0]             = video_get_video_from_internal_name("cga");
@@ -4096,6 +4104,11 @@ save_machine(void)
         ini_section_set_int(cat, "cpu_override_interpreter", cpu_override_interpreter);
     else
         ini_section_delete_var(cat, "cpu_override_interpreter");
+
+    if (cpu_legacy_808x)
+        ini_section_set_int(cat, "cpu_legacy_808x", cpu_legacy_808x);
+    else
+        ini_section_delete_var(cat, "cpu_legacy_808x");
     if (cpu_debug_regs_486)
         ini_section_set_int(cat, "cpu_debug_regs_486", cpu_debug_regs_486);
     else
@@ -4104,11 +4117,13 @@ save_machine(void)
         ini_section_set_int(cat, "cpu_pentium_f00f", cpu_pentium_f00f);
     else
         ini_section_delete_var(cat, "cpu_pentium_f00f");
-    if (weitek_3167)
-        ini_section_set_int(cat, "weitek_3167", weitek_3167);
+    if (weitek_fpu)
+        ini_section_set_int(cat, "weitek_fpu", weitek_fpu);
     else
-        ini_section_delete_var(cat, "weitek_3167");
+        ini_section_delete_var(cat, "weitek_fpu");
 
+    ini_section_delete_var(cat, "weitek_3167");
+    ini_section_delete_var(cat, "weitek_4167");
     /* Downgrade compatibility with the previous CPU model system. */
     ini_section_delete_var(cat, "cpu_manufacturer");
     ini_section_delete_var(cat, "cpu");

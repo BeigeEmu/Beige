@@ -56,6 +56,7 @@
 
 #include "qt_rendererstack.hpp"
 #include "qt_mainwindow.hpp"
+#include "qt_mediamenu.hpp"
 #include "qt_preferences.hpp"
 #include "qt_util.hpp"
 
@@ -71,7 +72,7 @@
 #    include <sys/ioctl.h>
 #    ifdef Q_OS_LINUX
 #        include <linux/fs.h>
-#        include "../unix/gamemode/gamemode_client.h"
+#        include <gamemode_client.h>
 #    endif
 #    ifdef Q_OS_MACOS
 #        include <sys/disk.h>
@@ -158,6 +159,7 @@ extern "C" {
 #include <beige/hdc_ide.h>
 #include <beige/hdd.h>
 #include <beige/ui.h>
+#include <beige/runctl.h>
 
 #include <beige/plat.h>
 
@@ -204,7 +206,7 @@ do_start(void)
 void
 do_stop(void)
 {
-    cpu_thread_run = 0;
+    runctl_request_stop();
 #if 0
     main_window->close();
 #endif
@@ -238,6 +240,12 @@ uint32_t
 plat_get_ticks(void)
 {
     return elapsed_timer.elapsed();
+}
+
+uint64_t
+plat_get_ns(void)
+{
+    return elapsed_timer.nsecsElapsed();
 }
 
 uint64_t
@@ -818,71 +826,60 @@ gamemode_session_bus_available(void)
    of changes collapses into one refresh (indicator.h). */
 static std::atomic_flag indicators_queued = ATOMIC_FLAG_INIT;
 
-void
-plat_pause(int p)
+/* Set while a run state update is queued for the GUI thread. */
+static std::atomic_flag run_state_queued = ATOMIC_FLAG_INIT;
+/* The same for media changes (media.h). */
+static std::atomic_flag media_queued = ATOMIC_FLAG_INIT;
+
+/* Host-side reactions to a run state change (runctl.h), on the GUI thread. */
+static void
+run_state_changed(void)
 {
-    if (!cpu_thread_running && p == 1) {
-        p = 2;
-    }
+    /* Clear first: a change after this point queues another update. */
+    run_state_queued.clear();
 
-    if ((!!p) == dopause) {
-        QTimer::singleShot(0, main_window, &MainWindow::updateUiPauseState);
+    static bool was_paused = false;
+    const bool  paused     = (runctl_state() == RUN_PAUSED);
 
-#ifdef Q_OS_WINDOWS
-        if (source_hwnd)
-            PostMessage((HWND) (uintptr_t) source_hwnd, WM_SENDSTATUS, (WPARAM) !!p, (LPARAM) (HWND) main_window->winId());
-#endif
-        return;
-    }
-
-    if ((p == 0) && (time_sync & TIME_SYNC_ENABLED))
-        nvr_time_sync();
+    if (paused != was_paused) {
+        was_paused = paused;
 
 #if defined(Q_OS_WINDOWS) || defined(Q_OS_MACOS)
-    if (p)
-        enter_pause();
-    else
-        exit_pause();
+        if (paused)
+            enter_pause();
+        else
+            exit_pause();
 #endif
 
 #ifdef Q_OS_LINUX
-    static const bool gamemode_available = gamemode_session_bus_available();
-    if (gamemode_available) {
-        if (p)
-            gamemode_request_end();
-        else
-            gamemode_request_start();
-    }
+        static const bool gamemode_available = gamemode_session_bus_available();
+        if (gamemode_available) {
+            if (paused)
+                gamemode_request_end();
+            else
+                gamemode_request_start();
+        }
 #endif
 
-    do_pause(p);
-    if (p) {
-        if (mouse_capture)
+        if (paused && mouse_capture)
             plat_mouse_capture(0);
+
+        QString title      = main_window->getTitle();
+        QString pausedText = QObject::tr(" - PAUSED");
+        if (title.contains(pausedText))
+            title = title.left(title.indexOf(pausedText));
+        emit main_window->setTitle(paused ? title.append(pausedText) : title);
     }
 
-    QString title      = main_window->getTitle();
-    QString pausedText = QObject::tr(" - PAUSED");
-    emit main_window->setTitle(p ? title.append(pausedText) : title.left(title.indexOf(pausedText)));
-
-    QTimer::singleShot(0, main_window, &MainWindow::updateUiPauseState);
+    main_window->updateUiPauseState();
+    main_window->updateUiFastForwardState();
 
 #ifdef Q_OS_WINDOWS
     if (source_hwnd)
-        PostMessage((HWND) (uintptr_t) source_hwnd, WM_SENDSTATUS, (WPARAM) !!p, (LPARAM) (HWND) main_window->winId());
+        PostMessage((HWND) (uintptr_t) source_hwnd, WM_SENDSTATUS, (WPARAM) paused, (LPARAM) (HWND) main_window->winId());
 #endif
 }
 
-extern "C" bool fast_forward; /* qt_main.cpp */
-
-void
-plat_fast_forward(int on)
-{
-    fast_forward = !!on;
-    QTimer::singleShot(0, main_window, &MainWindow::updateUiFastForwardState);
-}
-
-/* Beige: no runctl, so only the indicators' notification (upstream PR 9212). */
 void
 ui_notify(int what)
 {
@@ -890,6 +887,14 @@ ui_notify(int what)
         return;
 
     switch (what) {
+        case UI_NOTIFY_RUN_STATE:
+            if (run_state_queued.test_and_set())
+                break;
+            QMetaObject::invokeMethod(main_window, [] { run_state_changed(); }, Qt::QueuedConnection);
+            break;
+        case UI_NOTIFY_SPEED:
+            QMetaObject::invokeMethod(main_window, [] { ui_emu_status(runctl_speed()); }, Qt::QueuedConnection);
+            break;
         case UI_NOTIFY_INDICATORS:
             if (indicators_queued.test_and_set())
                 break;
@@ -898,6 +903,18 @@ ui_notify(int what)
                     /* Clear first: a change after this point queues another refresh. */
                     indicators_queued.clear();
                     main_window->updateStatusEmptyIcons();
+                },
+                Qt::QueuedConnection);
+            break;
+        case UI_NOTIFY_MEDIA:
+            if (media_queued.test_and_set())
+                break;
+            QMetaObject::invokeMethod(
+                main_window, [] {
+                    /* Clear first: a change after this point queues another refresh. */
+                    media_queued.clear();
+                    if (MediaMenu::ptr)
+                        MediaMenu::ptr->mediaChanged();
                 },
                 Qt::QueuedConnection);
             break;
@@ -920,7 +937,7 @@ plat_power_off(void)
        run before the main thread is terminated */
     x86_sub_cycles(99999999);
 
-    cpu_thread_run = 0;
+    runctl_request_stop();
     QTimer::singleShot(0, (const QWidget *) main_window, &QMainWindow::close);
 }
 
@@ -948,7 +965,6 @@ plat_ui_language(char *outbuf, int len)
     qstrncpy(outbuf, code.toUtf8().constData(), len);
 }
 
-#ifndef Q_OS_WINDOWS
 void *
 dynld_module(const char *name, dllimp_t *table)
 {
@@ -964,6 +980,7 @@ dynld_module(const char *name, dllimp_t *table)
         for (auto imp = table; imp->name != nullptr; imp++) {
             auto ptr = lib->resolve(imp->name);
             if (ptr == nullptr) {
+                lib->unload();
                 return nullptr;
             }
             auto imp_ptr = reinterpret_cast<void **>(imp->func);
@@ -979,9 +996,13 @@ dynld_module(const char *name, dllimp_t *table)
 void
 dynld_close(void *handle)
 {
-    delete reinterpret_cast<QLibrary *>(handle);
+    auto lib = reinterpret_cast<QLibrary *>(handle);
+    if (lib == nullptr)
+        return;
+
+    lib->unload();
+    delete lib;
 }
-#endif
 
 void
 startblit()

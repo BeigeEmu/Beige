@@ -191,7 +191,8 @@ extern const char   *fpu_get_internal_name(const cpu_family_t *cpu_family, int c
 extern const char   *fpu_get_name_from_index(const cpu_family_t *cpu_family, int cpu, int c);
 extern int           fpu_get_type_from_index(const cpu_family_t *cpu_family, int cpu, int c);
 
-extern int cpu_override_interpreter;
+extern int                cpu_override_interpreter;
+extern int                cpu_legacy_808x;
 
 /* Beige: what the Settings dialog asks of a CPU (cpu.h has the rest). */
 extern int cpu_pentium_f00f;

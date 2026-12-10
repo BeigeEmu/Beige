@@ -1002,8 +1002,14 @@ msgstr "Otros dispositivos"
 msgid "Click to capture mouse"
 msgstr "Haga click para capturar el ratón"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "Pulse %1 para liberar el ratón"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "Pulse %1 o el botón central para liberar el ratón"
@@ -1202,8 +1208,8 @@ msgstr "Guardar"
 msgid "About %1"
 msgstr "Acerca de %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "Un emulador de ordenadores antigüos\n\nAutores: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, y otros.\n\nCon contribuciones anteriores de Sarah Walker, leilei, JohnElliott, greatpsycho y otros.\n\nLiberado bajo la GNU General Public License versión 2 o posterior. Ver LICENSE para más información."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "Un emulador de ordenadores antigüos\n\nAutores: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, y otros.\n\nUtiliza el núcleo de CPU 808x de Daniel Balsom (gloriouscow) y reenigne, y el núcleo de CPU Vx0 de Daniel Balsom (gloriouscow).\n\nCon contribuciones anteriores de Sarah Walker, leilei, JohnElliott, greatpsycho y otros.\n\nLiberado bajo la GNU General Public License versión 2 o posterior. Ver LICENSE para más información."
 
 msgid "Hardware not available"
 msgstr "Equipo no disponible"
@@ -1920,8 +1926,14 @@ msgstr "WinBox ya no recibe soporte"
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making Beige even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of Beige. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to beige.net for a list of other managers you can use."
 msgstr "El desarrollo del gestor WinBox se detuvo en 2022 debido a la falta de mantenedores. Como dirigimos nuestros esfuerzos a hacer Beige aún mejor, hemos tomado la decisión de dejar de dar soporte a WinBox como gestor.\n\nNo se proporcionarán más actualizaciones a través de WinBox, y puede encontrar un comportamiento incorrecto si continúa usándolo con versiones más nuevas de Beige. Cualquier informe de error relacionado con el comportamiento de WinBox será cerrado como inválido.\n\nVaya a beige.net para una lista de otros gestores que puede utilizar."
 
+msgid "About &Qt"
+msgstr "Acerca de &Qt"
+
 msgid "Generate"
 msgstr "Generar"
+
+msgid "&Tablet tool"
+msgstr "Herramienta de tableta"
 
 msgid "Joystick configuration"
 msgstr "Configuración del mando"
@@ -1935,20 +1947,41 @@ msgstr "%1 (eje X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (eje Y)"
 
+msgid "PCI devices"
+msgstr "Dispositivos PCI"
+
+msgid "&PCI devices…"
+msgstr "Dispositivos PCI…"
+
+msgid "No PCI devices."
+msgstr "No hay dispositivos PCI."
+
+msgid "List of PCI devices:"
+msgstr "Lista de dispositivos PCI:"
+
 msgid "MCA devices"
 msgstr "Dispositivos MCA"
+
+msgid "&MCA devices…"
+msgstr "Dispositivos MCA…"
+
+msgid "No MCA devices."
+msgstr "No hay dispositivos MCA."
 
 msgid "List of MCA devices:"
 msgstr "Lista de dispositivos MCA:"
 
-msgid "&Tablet tool"
-msgstr "Herramienta de tableta"
+msgid "EISA devices"
+msgstr "Dispositivos EISA"
 
-msgid "About &Qt"
-msgstr "Acerca de &Qt"
+msgid "&EISA devices…"
+msgstr "Dispositivos EISA…"
 
-msgid "&MCA devices…"
-msgstr "Dispositivos MCA…"
+msgid "No EISA devices."
+msgstr "No hay dispositivos EISA."
+
+msgid "List of EISA devices:"
+msgstr "Lista de dispositivos EISA:"
 
 msgid "Show non-&primary monitors"
 msgstr "Mostrar monitores no prim&arios"
@@ -2051,9 +2084,6 @@ msgstr "La he copiado"
 
 msgid "Beige Monitor #%1"
 msgstr "Monitor de Beige %1"
-
-msgid "No MCA devices."
-msgstr "No hay dispositivos MCA."
 
 msgid "MiB"
 msgstr "MiB"

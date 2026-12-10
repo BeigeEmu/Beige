@@ -236,6 +236,42 @@ cmi8330_get_music_buffer(int32_t *buffer, uint16_t len, void *priv)
 
 #define CMI8330_RECORD_CLAMP(x) (((x) < -32768) ? -32768 : (((x) > 32767) ? 32767 : (x)))
 
+/* Beige: the chip's record mux, which feeds its one ADC whichever engine
+   records (C-Media's Win9x driver selects the sources here, records through
+   the SB16 DSP and leaves 3Dh/3Eh at their reset value). With any of the
+   enhanced record switches on (I16 bits 4-0: CD left/right, line
+   left/right, mic), the ADC hears what they select, line and CD at their
+   record gains (I19h, I1Ah: taken as 2 dB steps, 15 = 0 dB, as the master
+   volume; the datasheet gives no scale); otherwise the engine's own
+   selector stands (returns 0). The host's input is the microphone, and the
+   line input while nothing emulated drives it; what is cabled to the line
+   and CD inputs (a TV card, the CD-ROM drives) is recorded from there. The
+   mic gain (Vadmic) is stored only; the external wavetable and S/PDIF-in
+   routes have nothing behind them. */
+static int
+cmi8330_record_mux(void *priv, const int16_t *host, int c, int32_t *l, int32_t *r)
+{
+    const cmi8330_t *dev    = (const cmi8330_t *) priv;
+    const uint8_t   *x      = dev->ad1848.xregs;
+    const uint8_t    recmux = x[CMI_REG_RECMUX] & 0x1f;
+
+    if (!recmux)
+        return 0;
+
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    const double   mic   = (host[c] + host[c + 1]) / 2;
+    const double   ln_l  = (eline ? eline[c] : host[c]) * cmi8330_master_vols[x[0x19] >> 4];
+    const double   ln_r  = (eline ? eline[c + 1] : host[c + 1]) * cmi8330_master_vols[x[0x19] & 0x0f];
+    const double   cd_l  = (ecd ? ecd[c] : 0) * cmi8330_master_vols[x[0x1a] >> 4];
+    const double   cd_r  = (ecd ? ecd[c + 1] : 0) * cmi8330_master_vols[x[0x1a] & 0x0f];
+    const double   m     = (recmux & 0x01) ? mic : 0.0;
+
+    *l = (int32_t) lrint(m + ((recmux & 0x04) ? ln_l : 0.0) + ((recmux & 0x10) ? cd_l : 0.0));
+    *r = (int32_t) lrint(m + ((recmux & 0x02) ? ln_r : 0.0) + ((recmux & 0x08) ? cd_r : 0.0));
+    return 1;
+}
+
 /* The WSS codec's record path, as snd_wss.c's: the host input resampled to the
    codec's rate, with a low-pass filter when decimating. */
 static void
@@ -299,17 +335,22 @@ cmi8330_put_buffer(int16_t *buffer, int len, void *priv)
     const int filt   = ad1848->record_aa_active_mic;
     const int gain_l = ad1848->regs[0] & 0x0f;
     const int gain_r = ad1848->regs[1] & 0x0f;
-    const int sel_l_mic  = ((ad1848->regs[0] & 0xc0) == 0x80);
-    const int sel_l_line = ((ad1848->regs[0] & 0xc0) == 0x40);
-    const int sel_r_mic  = ((ad1848->regs[1] & 0xc0) == 0x80);
-    const int sel_r_line = ((ad1848->regs[1] & 0xc0) == 0x40);
+    /* Beige: the codec's own input select (I0/I1 bits 7:6: 00 line, 10
+       mic), unless the record mux (cmi8330_record_mux()) is in use. */
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int      sel_l_mic  = ((ad1848->regs[0] & 0xc0) == 0x80);
+    const int      sel_l_line = ((ad1848->regs[0] & 0xc0) == 0x40);
+    const int      sel_r_mic  = ((ad1848->regs[1] & 0xc0) == 0x80);
+    const int      sel_r_line = ((ad1848->regs[1] & 0xc0) == 0x40);
 
     for (int c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
         const int32_t cap_r = (int32_t) buffer[c + 1];
         const int32_t mic   = (cap_l + cap_r) / 2;
-        int32_t       mix_l = (mic * sel_l_mic) + (cap_l * sel_l_line);
-        int32_t       mix_r = (mic * sel_r_mic) + (cap_r * sel_r_line);
+        int32_t       mix_l = (mic * sel_l_mic) + ((eline ? eline[c] : cap_l) * sel_l_line);
+        int32_t       mix_r = (mic * sel_r_mic) + ((eline ? eline[c + 1] : cap_r) * sel_r_line);
+
+        (void) cmi8330_record_mux(dev, buffer, c, &mix_l, &mix_r);
 
         if (filt) {
             mix_l = (int32_t) lrint(cmi8330_record_aa_step(ad1848, 0, (double) mix_l));
@@ -491,8 +532,10 @@ cmi8330_init(UNUSED(const device_t *info))
     dev->sb->src_music = sound_source_add_stream(I_MUSIC, cmi8330_get_music_buffer, dev);
     if (dev->sb->opl.set_clock != NULL)
         dev->sb->opl.set_clock(dev->sb->opl.priv, sound_source_get_pos_ptr(dev->sb->src_music));
-    sound_in_add_handler(cmi8330_put_buffer, dev);
-    sound_in_add_handler(cmi8330_put_buffer_sb, dev);
+    sound_in_add_handler_ex(cmi8330_put_buffer, dev, SOUND_IN_OWN_INPUTS);
+    sound_in_add_handler_ex(cmi8330_put_buffer_sb, dev, SOUND_IN_OWN_INPUTS); /* Beige: 3Dh/3Eh, as the SB16's */
+    dev->sb->record_mux      = cmi8330_record_mux; /* Beige: or the chip's record mux */
+    dev->sb->record_mux_priv = dev;
     sound_in_start_input();
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, dev->sb);
     sound_set_line_in_filter(sb16_awe32_filter_line_in, dev->sb); /* Beige: Line 38h/39h */

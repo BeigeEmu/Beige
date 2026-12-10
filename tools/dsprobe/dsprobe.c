@@ -17,6 +17,33 @@
      vport      render the video-port pin; capture: the capture pin (default: preview)
      avi        capture pin -> AVI mux -> C:\DSPROBE.AVI, and a preview; logs the
                 frames delivered and dropped
+     cc         also RenderStream(PIN_CATEGORY_CC), or of the VBI pin when the filter
+                has no CC pin: tee -> WDM CC decoder -> Line 21 decoder, shown on the
+                preview; logs the Line 21 decoder's service and, after the run, the
+                CC decoder's codec filtering properties (lines requested/found,
+                statistics: bytes output, line confidence)
+     ttx        also the VBI pin -> WST Codec (loaded from KSCATEGORY_VBICODEC: the
+                builder does not find it) -> WST Decoder -> a renderer (moved to
+                0,0 in front); logs the WST Codec's pin statistics after the run
+     notee      with ttx: no TELETEXT render first, and the builder's Tee taken
+                off the VBI pin, which goes straight to the WST Codec
+     viagrab    with ttx (and notee): the VBI pin -> Sample Grabber -> WST Codec,
+                a user-mode hop (the kernel VBI pin -> WST Codec never starts
+                ATI's PAL VBI stream)
+     vbidump    the VBI pin -> Sample Grabber -> Null Renderer; one buffer saved
+                to C:\VBI.BIN after the run (lines as the codecs get them). With
+                pal, after ttx: the grabber goes on a free output of the graph's
+                Tee/Sink-to-Sink Converter, since connecting the grabber's output
+                makes it reconnect its input, which loses the 625-line type
+     pal        put the decoder in PAL-B and, as ATI MMC's TV does, set the VBI
+                pin's format to its 625-line caps (IAMStreamConfig::SetFormat)
+                before anything connects it: then the driver captures PAL VBI
+     teegrab    with pal vbidump: the VBI pin -> the KS Tee (MSTEE, KSCATEGORY_SPLITTER)
+                by hand -> Sample Grabber, a kernel-to-kernel hop with no codec
+     ntscfmt    SetFormat the VBI pin's 525-line caps first (as pal does the 625-line)
+     (always)   the VBI pin's and its peer's KSPROPSETID_Connection state, framing,
+                through IOCTL_KS_PROPERTY on their kernel handles, before and 1.5 s
+                after Run
      stay       keep running until its message box is closed
    A message box says when it is done. Read the log and the AVI from the rig's
    disk on the host. */
@@ -44,6 +71,13 @@ static const GUID G_PROPSET_PIN    = {0x9b00f101,0x1567,0x11d1,{0xb3,0xf1,0x00,0
 static const GUID G_PINCAT_CAPTURE = {0xfb6c4281,0x0353,0x11d1,{0x90,0x5f,0x00,0x00,0xc0,0xcc,0x16,0xba}};
 static const GUID G_PINCAT_PREVIEW = {0xfb6c4282,0x0353,0x11d1,{0x90,0x5f,0x00,0x00,0xc0,0xcc,0x16,0xba}};
 static const GUID G_PINCAT_VPORT   = {0xfb6c4285,0x0353,0x11d1,{0x90,0x5f,0x00,0x00,0xc0,0xcc,0x16,0xba}};
+static const GUID G_PINCAT_VBI     = {0xfb6c4284,0x0353,0x11d1,{0x90,0x5f,0x00,0x00,0xc0,0xcc,0x16,0xba}};
+static const GUID G_PINCAT_TTX     = {0xfb6c4288,0x0353,0x11d1,{0x90,0x5f,0x00,0x00,0xc0,0xcc,0x16,0xba}};
+static const GUID G_PINCAT_CC      = {0xfb6c4289,0x0353,0x11d1,{0x90,0x5f,0x00,0x00,0xc0,0xcc,0x16,0xba}};
+static const GUID G_FMT_VBI        = {0xf72a76e0,0xeb0a,0x11d0,{0xac,0xe4,0x00,0x00,0xc0,0xcc,0x16,0xba}};
+static const GUID G_CLSID_WSTDEC   = {0x70bc06e0,0x5666,0x11d3,{0xa1,0x84,0x00,0x10,0x5a,0xef,0x9f,0x33}};
+static const GUID G_KSCAT_SPLITTER = {0x0a4252a0,0x7e70,0x11d0,{0xa5,0xd6,0x28,0xdb,0x04,0xc1,0x00,0x00}};
+static const GUID G_KSCAT_VBICODEC = {0x07dad660,0x22f1,0x11d1,{0xa9,0xf4,0x00,0xc0,0x4f,0xbb,0xde,0x8f}};
 
 typedef struct { ULONG Size, Count; } KSMI;
 typedef struct { GUID Set; ULONG Id, Flags; } KSMED;
@@ -122,6 +156,10 @@ static void dump_pins(FLT *f)
                         VIDEOINFOHEADER *vi = (VIDEOINFOHEADER *) mt->pbFormat;
                         L("     mt major=%s sub=%s VIH %ldx%ld bpp=%d comp=%08lX", gs(&mt->majortype), gs(&mt->subtype), vi->bmiHeader.biWidth,
                           vi->bmiHeader.biHeight, vi->bmiHeader.biBitCount, vi->bmiHeader.biCompression);
+                    } else if (IsEqualGUID(&mt->formattype, &G_FMT_VBI) && mt->pbFormat && (mt->cbFormat >= 44)) {
+                        ULONG *v = (ULONG *) mt->pbFormat; /* KS_VBIINFOHEADER */
+                        L("     mt VBI sub=%s lines %lu-%lu rate %lu Hz start %lu (min %lu max %lu) end %lu std %08lX samples %lu stride %lu size %lu",
+                          gs(&mt->subtype), v[0], v[1], v[2], v[5], v[3], v[4], v[6], v[7], v[8], v[9], v[10]);
                     } else
                         L("     mt major=%s sub=%s fmt=%s", gs(&mt->majortype), gs(&mt->subtype), gs(&mt->formattype));
                 }
@@ -181,6 +219,336 @@ static void render(ICaptureGraphBuilder2 *cb, IBaseFilter *cap, const GUID *cat,
 {
     HRESULT hr = ICaptureGraphBuilder2_RenderStream(cb, cat, &MEDIATYPE_Video, (IUnknown *) cap, NULL, NULL);
     L("RenderStream %s video: hr=%08lX", nm, hr);
+}
+
+/* IAMLine21Decoder (il21dec.h), declared here: Open Watcom's headers lack it */
+typedef struct L21 L21;
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(L21 *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(L21 *);
+    ULONG (STDMETHODCALLTYPE *Release)(L21 *);
+    HRESULT (STDMETHODCALLTYPE *GetDecoderLevel)(L21 *, int *);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentService)(L21 *, int *);
+    HRESULT (STDMETHODCALLTYPE *SetCurrentService)(L21 *, int);
+    HRESULT (STDMETHODCALLTYPE *GetServiceState)(L21 *, int *);
+    HRESULT (STDMETHODCALLTYPE *SetServiceState)(L21 *, int);
+} L21VT;
+struct L21 { L21VT *lpVtbl; };
+static const GUID G_IID_L21 = {0x6e8d4a21,0x310c,0x11d0,{0xb7,0x9a,0x00,0xaa,0x00,0x37,0x67,0xa7}};
+
+/* turn the Line 21 Decoder's caption service on (CC1), logging what it was */
+static IBaseFilter *g_wst;
+
+/* IAMWstDecoder (iwstdec.h), called through its vtable: 3 GetDecoderLevel,
+   4 GetCurrentService, 5 GetServiceState, 6 SetServiceState (AM_WST_STATE_On 1) */
+static const GUID G_IID_WSTDEC = {0xc056de21,0x75c2,0x11d3,{0xa1,0x84,0x00,0x10,0x5a,0xef,0x9f,0x33}};
+typedef HRESULT (__stdcall *WSTGET)(void *, int *);
+typedef HRESULT (__stdcall *WSTSET)(void *, int);
+static void wst_on(void)
+{
+    void **w = NULL; void **vt; int lv = -1, sv = -1, st = -1; HRESULT hr;
+    if (!g_wst) return;
+    hr = IBaseFilter_QueryInterface(g_wst, &G_IID_WSTDEC, (void **) &w);
+    L("WST Decoder IAMWstDecoder: hr=%08lX", hr);
+    if (FAILED(hr) || !w) return;
+    vt = *(void ***) w;
+    ((WSTGET) vt[3])(w, &lv); ((WSTGET) vt[4])(w, &sv); ((WSTGET) vt[5])(w, &st);
+    L("  level %d service %d state %d", lv, sv, st);
+    hr = ((WSTSET) vt[6])(w, 1);
+    ((WSTGET) vt[4])(w, &sv); ((WSTGET) vt[5])(w, &st);
+    L("  SetServiceState(On) hr=%08lX -> service %d state %d", hr, sv, st);
+    ((IUnknown *) w)->lpVtbl->Release((IUnknown *) w);
+}
+
+static void l21_on(void)
+{
+    IEnumFilters *ef; IBaseFilter *bf; ULONG got; L21 *l;
+    if (FAILED(IGraphBuilder_EnumFilters(G, &ef))) return;
+    while (IEnumFilters_Next(ef, 1, &bf, &got) == S_OK) {
+        if (SUCCEEDED(IBaseFilter_QueryInterface(bf, &G_IID_L21, (void **) &l))) {
+            int lv = -1, sv = -1, st = -1; HRESULT h1, h2;
+            l->lpVtbl->GetDecoderLevel(l, &lv); l->lpVtbl->GetCurrentService(l, &sv); l->lpVtbl->GetServiceState(l, &st);
+            L("Line 21 Decoder: level %d service %d state %d", lv, sv, st);
+            h1 = l->lpVtbl->SetCurrentService(l, 1); h2 = l->lpVtbl->SetServiceState(l, 2);
+            l->lpVtbl->GetCurrentService(l, &sv); l->lpVtbl->GetServiceState(l, &st);
+            L("  SetCurrentService(CC1) hr=%08lX SetServiceState(On) hr=%08lX -> service %d state %d", h1, h2, sv, st);
+            l->lpVtbl->Release(l);
+        }
+        IBaseFilter_Release(bf);
+    }
+    IEnumFilters_Release(ef);
+}
+
+/* IKsPropertySet (ksproxy.h), declared here */
+typedef struct KPS KPS;
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(KPS *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(KPS *);
+    ULONG (STDMETHODCALLTYPE *Release)(KPS *);
+    HRESULT (STDMETHODCALLTYPE *Set)(KPS *, REFGUID, DWORD, LPVOID, DWORD, LPVOID, DWORD);
+    HRESULT (STDMETHODCALLTYPE *Get)(KPS *, REFGUID, DWORD, LPVOID, DWORD, LPVOID, DWORD, DWORD *);
+    HRESULT (STDMETHODCALLTYPE *QuerySupported)(KPS *, REFGUID, DWORD, DWORD *);
+} KPSVT;
+struct KPS { KPSVT *lpVtbl; };
+static const GUID G_IID_KPS = {0x31efac30,0x515c,0x11d0,{0xa9,0xaa,0x00,0xaa,0x00,0x61,0xbe,0x93}};
+static const GUID G_KSPROPSETID_VBICodecFiltering = {0xcafeb0ca,0x8715,0x11d0,{0xbd,0x6a,0x00,0x35,0xc0,0xed,0xba,0xbe}};
+
+/* the CC Decoder's (ccdecode.sys) codec filtering state: scan lines requested
+   (1) and discovered (2), substreams requested (3) and discovered (4), statistics (5) */
+/* KSPROPERTY_CONNECTION_ALLOCATORFRAMING (KSPROPSETID_Connection 3) of a pin
+   and of the pin it is connected to: the buffers a kernel-to-kernel
+   connection allocates (OptionsFlags, PoolType, Frames, FrameSize,
+   FileAlignment, Reserved) */
+static const GUID G_KSPROPSETID_Connection = {0x1d58c920,0xac9b,0x11cf,{0xa5,0xd6,0x28,0xdb,0x04,0xc1,0x00,0x00}};
+/* through the pin's kernel handle (IKsObject::KsGetObjectHandle, vtable 3)
+   and IOCTL_KS_PROPERTY: IKsPropertySet on a proxy pin does not pass this set on */
+static const GUID G_IID_KsObject = {0x423c13a2,0x2070,0x11d0,{0x9e,0xf7,0x00,0xaa,0x00,0xa2,0x16,0xa1}};
+typedef HANDLE (__stdcall *KSHANDLE)(void *);
+static void framing1(const char *name, IPin *pin)
+{
+    static const int ids[4] = { 0, 2, 3, 6 };
+    void **ko = NULL; HANDLE h; DWORD buf[64], got; int id, n; BOOL ok;
+    struct { GUID Set; ULONG Id; ULONG Flags; } prop;
+    if (FAILED(IPin_QueryInterface(pin, &G_IID_KsObject, (void **) &ko)) || !ko) { L("%s: no IKsObject (user-mode pin)", name); return; }
+    h = ((KSHANDLE) (*(void ***) ko)[3])(ko);
+    ((IUnknown *) ko)->lpVtbl->Release((IUnknown *) ko);
+    L("%s: kernel handle %08lX", name, (DWORD) h);
+    for (n = 0; n < 4; n++) { /* 0 state, 2 data format, 3 allocator framing, 6 framing ex */
+        id = ids[n];
+        memset(buf, 0, sizeof(buf)); got = 0;
+        prop.Set = G_KSPROPSETID_Connection; prop.Id = id; prop.Flags = 1; /* GET */
+        ok = DeviceIoControl(h, 0x002F0003, &prop, sizeof(prop), buf, sizeof(buf), &got, NULL);
+        L("%s connection property %d: %s (%lu) %lu bytes: %08lX %08lX %08lX %08lX %08lX %08lX", name, id, ok ? "ok" : "failed",
+          ok ? 0 : GetLastError(), got, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
+        if (id == 2 && ok && got >= 44 + 28) {
+            DWORD *v = buf + 11; /* KSDATAFORMAT (44 bytes), then the KS_VBIINFOHEADER */
+            L("    format: lines %lu-%lu rate %lu std %08lX samples %lu size %lu", v[0], v[1], v[2], v[7], v[8], v[10]);
+        }
+    }
+}
+static void framing(IPin *pin)
+{
+    IPin *to = NULL;
+    if (!pin) return;
+    framing1("VBI pin", pin);
+    if (SUCCEEDED(IPin_ConnectedTo(pin, &to)) && to) { framing1("VBI pin's peer", to); IPin_Release(to); }
+}
+
+static void kps_dump(const char *name, IUnknown *u)
+{
+    KPS *k; DWORD buf[64], got; int id, i; HRESULT hr; char line[600], *q;
+    if (FAILED(u->lpVtbl->QueryInterface(u, &G_IID_KPS, (void **) &k))) { L("%s: no IKsPropertySet", name); return; }
+    for (id = 1; id <= 5; id++) {
+        memset(buf, 0, sizeof(buf)); got = 0;
+        hr = k->lpVtbl->Get(k, &G_KSPROPSETID_VBICodecFiltering, id, NULL, 0, buf, sizeof(buf), &got);
+        q = line; q += sprintf(q, "%s property %d: hr=%08lX %lu bytes:", name, id, hr, got);
+        for (i = 0; i < (int) (got / 4) && i < 32; i++) if (id == 5 || buf[i]) q += sprintf(q, " [%d]%08lX", i, buf[i]);
+        L("%s", line);
+    }
+    k->lpVtbl->Release(k);
+}
+
+/* the VBI codec filtering properties of a codec: on the filter (the CC
+   Decoder) or on its pins (the WST Codec) */
+static void codec_stats1(const char *name, const WCHAR *wname)
+{
+    IBaseFilter *bf; IEnumPins *ep; IPin *pin; ULONG got; PIN_DIRECTION d; char pn[64]; int n = 0;
+    if (FAILED(IGraphBuilder_FindFilterByName(G, wname, &bf))) { L("no %s in the graph", name); return; }
+    kps_dump(name, (IUnknown *) bf);
+    if (SUCCEEDED(IBaseFilter_EnumPins(bf, &ep))) {
+        while (IEnumPins_Next(ep, 1, &pin, &got) == S_OK) {
+            IPin_QueryDirection(pin, &d);
+            sprintf(pn, "%s pin %d (%s)", name, n++, d == PINDIR_INPUT ? "in" : "out");
+            kps_dump(pn, (IUnknown *) pin);
+            IPin_Release(pin);
+        }
+        IEnumPins_Release(ep);
+    }
+    IBaseFilter_Release(bf);
+}
+
+static void codec_stats(void)
+{
+    codec_stats1("CC Decoder", L"CC Decoder");
+    codec_stats1("WST Codec", L"WST Codec");
+}
+
+/* ISampleGrabber (qedit.h, DirectX 8), declared here */
+typedef struct SG SG;
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(SG *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(SG *);
+    ULONG (STDMETHODCALLTYPE *Release)(SG *);
+    HRESULT (STDMETHODCALLTYPE *SetOneShot)(SG *, BOOL);
+    HRESULT (STDMETHODCALLTYPE *SetMediaType)(SG *, const AM_MEDIA_TYPE *);
+    HRESULT (STDMETHODCALLTYPE *GetConnectedMediaType)(SG *, AM_MEDIA_TYPE *);
+    HRESULT (STDMETHODCALLTYPE *SetBufferSamples)(SG *, BOOL);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentBuffer)(SG *, long *, long *);
+} SGVT;
+struct SG { SGVT *lpVtbl; };
+static const GUID G_CLSID_SampleGrabber = {0xc1f400a0,0x3f08,0x11d3,{0x9f,0x0b,0x00,0x60,0x08,0x03,0x9e,0x37}};
+static const GUID G_CLSID_NullRenderer  = {0xc1f400a4,0x3f08,0x11d3,{0x9f,0x0b,0x00,0x60,0x08,0x03,0x9e,0x37}};
+static const GUID G_IID_SG = {0x6b652fff,0x11fe,0x4fce,{0x92,0xad,0x02,0x66,0xb5,0xd7,0xc7,0x8f}};
+static SG *vbi_sg;
+
+static IPin *first_pin(IBaseFilter *f, PIN_DIRECTION want);
+
+/* the WST Decoder's renderer window: moved to the top left, in front, so a
+   screenshot shows the teletext page */
+static void wst_window(void)
+{
+    IPin *out, *to = NULL; PIN_INFO pi; IVideoWindow *vw; HRESULT hr;
+    IEnumPins *ep; PIN_DIRECTION d; ULONG got;
+    if (!g_wst || FAILED(IBaseFilter_EnumPins(g_wst, &ep))) return;
+    out = NULL;
+    while (!out && IEnumPins_Next(ep, 1, &out, &got) == S_OK) {
+        IPin_QueryDirection(out, &d);
+        if (d != PINDIR_OUTPUT) { IPin_Release(out); out = NULL; }
+    }
+    IEnumPins_Release(ep);
+    if (!out) { L("WST Decoder: no output pin"); return; }
+    hr = IPin_ConnectedTo(out, &to);
+    if (SUCCEEDED(hr) && to && SUCCEEDED(IPin_QueryPinInfo(to, &pi)) && pi.pFilter) {
+        hr = IBaseFilter_QueryInterface(pi.pFilter, &IID_IVideoWindow, (void **) &vw);
+        L("WST renderer IVideoWindow: hr=%08lX", hr);
+        if (SUCCEEDED(hr)) {
+            hr = IVideoWindow_SetWindowPosition(vw, 0, 0, 640, 480); L("  SetWindowPosition hr=%08lX", hr);
+            hr = IVideoWindow_SetWindowForeground(vw, -1); L("  SetWindowForeground hr=%08lX", hr);
+            IVideoWindow_Release(vw);
+        }
+        IBaseFilter_Release(pi.pFilter);
+    }
+    if (to) IPin_Release(to);
+    IPin_Release(out);
+}
+
+static IPin *first_pin(IBaseFilter *f, PIN_DIRECTION want)
+{
+    IEnumPins *ep; IPin *pin, *to; PIN_DIRECTION d; ULONG got;
+    if (FAILED(IBaseFilter_EnumPins(f, &ep))) return NULL;
+    while (IEnumPins_Next(ep, 1, &pin, &got) == S_OK) {
+        IPin_QueryDirection(pin, &d);
+        if (d == want && (to = NULL, FAILED(IPin_ConnectedTo(pin, &to)))) { IEnumPins_Release(ep); return pin; }
+        if (d == want && to) IPin_Release(to);
+        IPin_Release(pin);
+    }
+    IEnumPins_Release(ep);
+    return NULL;
+}
+
+/* "pal": connect the capture filter's VBI pin straight to dst with its
+   625-line media type (KS_VBIINFOHEADER StartLine 7); the builder would
+   offer the first, 525-line one, which the driver refuses on PAL */
+static HRESULT vbi_connect_pal(FLT *cap, IBaseFilter *dst)
+{
+    IEnumMediaTypes *em; AM_MEDIA_TYPE *mt; ULONG got; IPin *in; int i; HRESULT hr = E_FAIL;
+    for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) break;
+    if (i == cap->np || (in = first_pin(dst, PINDIR_INPUT)) == NULL) return E_FAIL;
+    if (FAILED(IPin_EnumMediaTypes(cap->p[i].pin, &em))) return E_FAIL;
+    while (IEnumMediaTypes_Next(em, 1, &mt, &got) == S_OK) {
+        int pal = mt->pbFormat && mt->cbFormat >= 8 && ((DWORD *) mt->pbFormat)[0] == 7;
+        if (pal && FAILED(hr)) { hr = IGraphBuilder_ConnectDirect(G, cap->p[i].pin, in, mt); L("ConnectDirect VBI (lines 7-) -> filter: hr=%08lX", hr); }
+        if (mt->pbFormat) CoTaskMemFree(mt->pbFormat);
+        CoTaskMemFree(mt);
+    }
+    IEnumMediaTypes_Release(em); IPin_Release(in);
+    if (SUCCEEDED(hr)) {
+        IPin *to = NULL;
+        HRESULT hc = IPin_ConnectedTo(cap->p[i].pin, &to);
+        L("  VBI pin ConnectedTo: hr=%08lX", hc);
+        if (to) IPin_Release(to);
+    }
+    return hr;
+}
+
+/* "pal": as ATI MMC's TV does (its ErrorLog: "SetVBIFormat: SetFormat: 10 on
+   VBI pin"), set the VBI pin's format through IAMStreamConfig before anything
+   connects it: the stream caps whose KS_VBIINFOHEADER VideoStandard has
+   PAL_B (10h). After that the pin offers that type alone, and the driver
+   captures VBI on 625 lines. */
+static void vbi_setformat(FLT *cap, DWORD stdmask)
+{
+    IAMStreamConfig *sc; AM_MEDIA_TYPE *mt; int i, n = 0, sz = 0, k; HRESULT hr; BYTE caps[256];
+    for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) break;
+    if (i == cap->np) { L("vbifmt: no VBI pin"); return; }
+    hr = IPin_QueryInterface(cap->p[i].pin, &IID_IAMStreamConfig, (void **) &sc);
+    L("vbifmt: VBI pin IAMStreamConfig hr=%08lX", hr);
+    if (FAILED(hr)) return;
+    hr = IAMStreamConfig_GetNumberOfCapabilities(sc, &n, &sz);
+    L("vbifmt: %d capabilities (%d bytes) hr=%08lX", n, sz, hr);
+    for (k = 0; k < n && sz <= (int) sizeof(caps); k++) {
+        mt = NULL;
+        hr = IAMStreamConfig_GetStreamCaps(sc, k, &mt, caps);
+        if (FAILED(hr) || !mt) { L("vbifmt: caps %d hr=%08lX", k, hr); continue; }
+        if (IsEqualGUID(&mt->formattype, &G_FMT_VBI) && mt->pbFormat && mt->cbFormat >= 44) {
+            ULONG *v = (ULONG *) mt->pbFormat;
+            L("vbifmt: caps %d lines %lu-%lu rate %lu std %08lX samples %lu size %lu", k, v[0], v[1], v[2], v[7], v[8], v[10]);
+            if (v[7] & stdmask) {
+                hr = IAMStreamConfig_SetFormat(sc, mt);
+                L("vbifmt: SetFormat(caps %d) hr=%08lX", k, hr);
+                k = n;
+            }
+        }
+        if (mt->pbFormat) CoTaskMemFree(mt->pbFormat);
+        if (mt->pUnk) IUnknown_Release(mt->pUnk);
+        CoTaskMemFree(mt);
+    }
+    IAMStreamConfig_Release(sc);
+}
+
+/* vbidump: the VBI pin through a Sample Grabber into a Null Renderer */
+static void vbi_grab(ICaptureGraphBuilder2 *cb, FLT *cap, int pal)
+{
+    IBaseFilter *g = NULL, *n = NULL; HRESULT hr;
+    hr = CoCreateInstance(&G_CLSID_SampleGrabber, NULL, CLSCTX_INPROC_SERVER, &IID_IBaseFilter, (void **) &g);
+    L("Sample Grabber: hr=%08lX", hr); if (FAILED(hr)) return;
+    hr = CoCreateInstance(&G_CLSID_NullRenderer, NULL, CLSCTX_INPROC_SERVER, &IID_IBaseFilter, (void **) &n);
+    L("Null Renderer: hr=%08lX", hr); if (FAILED(hr)) return;
+    IGraphBuilder_AddFilter(G, g, L"VBI Grabber"); IGraphBuilder_AddFilter(G, n, L"VBI Null");
+    IBaseFilter_QueryInterface(g, &G_IID_SG, (void **) &vbi_sg);
+    vbi_sg->lpVtbl->SetBufferSamples(vbi_sg, TRUE);
+    if (pal) {
+        /* The grabber hangs off the Tee/Sink-to-Sink Converter that the VBI
+           codecs' graph put on the VBI pin (ttx or cc first). Straight on the
+           VBI pin it fails: connecting the grabber's output makes the graph
+           reconnect its input, and the driver refuses the VBI pin's
+           reconnection on PAL, leaving it unconnected. */
+        IBaseFilter *tee = NULL; IPin *o = NULL, *in = NULL;
+        hr = IGraphBuilder_FindFilterByName(G, L"Tee/Sink-to-Sink Converter", &tee);
+        L("Tee/Sink-to-Sink Converter in the graph: hr=%08lX", hr);
+        if (SUCCEEDED(hr)) {
+            o = first_pin(tee, PINDIR_OUTPUT); in = first_pin(g, PINDIR_INPUT);
+            hr = (o && in) ? IGraphBuilder_Connect(G, o, in) : E_FAIL;
+            L("Connect tee -> grabber: hr=%08lX", hr);
+            if (o) IPin_Release(o);
+            if (in) IPin_Release(in);
+            IBaseFilter_Release(tee);
+        } else {
+            /* no codec graph: straight on the VBI pin, as without pal (the
+               pin's format was set by vbi_setformat) */
+            hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, g, n);
+            L("RenderStream VBI -> grabber -> null: hr=%08lX", hr);
+            return;
+        }
+        if (SUCCEEDED(hr)) {
+            o = first_pin(g, PINDIR_OUTPUT); in = first_pin(n, PINDIR_INPUT);
+            hr = (o && in) ? IGraphBuilder_ConnectDirect(G, o, in, NULL) : E_FAIL;
+            L("ConnectDirect grabber -> null: hr=%08lX", hr);
+            if (o) IPin_Release(o);
+            if (in) IPin_Release(in);
+        }
+    } else
+        hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, g, n);
+    L("RenderStream VBI -> grabber -> null: hr=%08lX", hr);
+}
+
+static void vbi_save(void)
+{
+    static char b[65536]; long sz = sizeof(b); HRESULT hr; FILE *f;
+    if (!vbi_sg) return;
+    hr = vbi_sg->lpVtbl->GetCurrentBuffer(vbi_sg, &sz, (long *) b);
+    L("GetCurrentBuffer hr=%08lX %ld bytes", hr, sz);
+    if (SUCCEEDED(hr) && (f = fopen("C:/VBI.BIN", "wb")) != NULL) { fwrite(b, 1, sz, f); fclose(f); }
 }
 
 static void dump_graph(void)
@@ -276,6 +644,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
         if (SUCCEEDED(IBaseFilter_QueryInterface(F[a].f, &IID_IAMAnalogVideoDecoder, (void **) &vd))) {
             long st = 0, av = 0, lines = 0, lock = -9;
             hr = IAMAnalogVideoDecoder_get_AvailableTVFormats(vd, &av); L("decoder '%s' formats hr=%08lX %08lX", F[a].name, hr, av);
+            if (strstr(cmd, "pal")) { hr = IAMAnalogVideoDecoder_put_TVFormat(vd, 0x10); L("decoder put_TVFormat(PAL_B) hr=%08lX", hr); }
             hr = IAMAnalogVideoDecoder_get_TVFormat(vd, &st); L("decoder TVFormat hr=%08lX %08lX", hr, st);
             hr = IAMAnalogVideoDecoder_get_NumberOfLines(vd, &lines); L("decoder lines hr=%08lX %ld", hr, lines);
             hr = IAMAnalogVideoDecoder_get_HorizontalLocked(vd, &lock); L("decoder HLocked hr=%08lX %ld", hr, lock);
@@ -284,6 +653,8 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
     }
     if (!cap) { L("no capture filter with capture/videoport pins"); goto done; }
     L("capture filter: '%s'", cap->name);
+    if (strstr(cmd, "pal")) vbi_setformat(cap, 0x10);
+    else if (strstr(cmd, "ntscfmt")) vbi_setformat(cap, 0x01); /* NTSC_M: the 525-line caps, set the same way */
     hr = CoCreateInstance(&CLSID_CaptureGraphBuilder2, NULL, CLSCTX_INPROC_SERVER, &IID_ICaptureGraphBuilder2, (void **) &cb);
     L("CaptureGraphBuilder2 %08lX", hr);
     if (SUCCEEDED(hr)) {
@@ -300,11 +671,153 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
         } else if (strstr(cmd, "vport")) render(cb, cap->f, &G_PINCAT_VPORT, "VIDEOPORT");
         else if (strstr(cmd, "capture")) render(cb, cap->f, &G_PINCAT_CAPTURE, "CAPTURE");
         else render(cb, cap->f, &G_PINCAT_PREVIEW, "PREVIEW");
+        if (strstr(cmd, "vbidump") && !strstr(cmd, "pal")) vbi_grab(cb, cap, 0);
+        if (strstr(cmd, "cc")) {
+            hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_CC, NULL, (IUnknown *) cap->f, NULL, NULL);
+            L("RenderStream CC: hr=%08lX", hr);
+            if (FAILED(hr)) {
+                hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, NULL, NULL);
+                L("RenderStream VBI (codecs, CC, line 21): hr=%08lX", hr);
+            }
+        }
+        if (strstr(cmd, "ttx")) {
+            IBaseFilter *wst = NULL, *codec = NULL; int nf0 = NF, k;
+            if (strstr(cmd, "notee")) hr = E_FAIL; /* straight VBI pin -> WST Codec */
+            else {
+                hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_TTX, NULL, (IUnknown *) cap->f, NULL, NULL);
+                L("RenderStream TELETEXT: hr=%08lX", hr);
+            }
+            if (FAILED(hr)) {
+                hr = CoCreateInstance(&G_CLSID_WSTDEC, NULL, CLSCTX_INPROC_SERVER, &IID_IBaseFilter, (void **) &wst);
+                L("WST Decoder filter: hr=%08lX", hr);
+                if (SUCCEEDED(hr)) {
+                    hr = IGraphBuilder_AddFilter(G, wst, L"WST Decoder"); L("  AddFilter hr=%08lX", hr);
+                    /* through the Tee/Sink-to-Sink Converter and the WST Codec, which
+                       the builder does not find by itself: the VBI codecs are loaded
+                       (KSCATEGORY_VBICODEC) and the one named WST is put in between */
+                    load_cat(de, &G_KSCAT_VBICODEC, "vbicodec");
+                    for (k = nf0; k < NF; k++) {
+                        if (strstr(F[k].name, "WST")) codec = F[k].f;
+                        else { hr = IGraphBuilder_RemoveFilter(G, F[k].f); L("  removed codec '%s': hr=%08lX", F[k].name, hr); }
+                    }
+                    if (codec && strstr(cmd, "viagrab")) {
+                        /* "viagrab": the VBI pin -> Sample Grabber (user mode, as the
+                           vbidump graph that does get PAL VBI) -> WST Codec */
+                        IBaseFilter *sg = NULL;
+                        hr = CoCreateInstance(&G_CLSID_SampleGrabber, NULL, CLSCTX_INPROC_SERVER, &IID_IBaseFilter, (void **) &sg);
+                        L("Sample Grabber: hr=%08lX", hr);
+                        if (SUCCEEDED(hr)) {
+                            IGraphBuilder_AddFilter(G, sg, L"VBI Grabber");
+                            IBaseFilter_QueryInterface(sg, &G_IID_SG, (void **) &vbi_sg);
+                            vbi_sg->lpVtbl->SetBufferSamples(vbi_sg, TRUE);
+                            hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, sg, codec);
+                            L("RenderStream VBI -> grabber -> WST Codec: hr=%08lX", hr);
+                        }
+                        hr = ICaptureGraphBuilder2_RenderStream(cb, NULL, NULL, (IUnknown *) codec, NULL, wst);
+                        L("RenderStream WST Codec -> WST Decoder: hr=%08lX", hr);
+                    } else if (codec) {
+                        hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, NULL, codec);
+                        L("RenderStream VBI -> WST Codec: hr=%08lX", hr);
+                        if (FAILED(hr)) {
+                            /* by hand: the VBI pin through the graph's intelligent connect */
+                            IPin *in = first_pin(codec, PINDIR_INPUT); int v;
+                            for (v = 0; v < cap->np; v++) if (cap->p[v].hascat && IsEqualGUID(&cap->p[v].cat, &G_PINCAT_VBI)) break;
+                            if (in && v < cap->np) {
+                                IBaseFilter *tee0 = NULL;
+                                /* "notee": the builder's Tee/Sink-to-Sink Converter off the
+                                   VBI pin, which then goes straight to the codec (through
+                                   the Tee the ATI driver never starts the PAL VBI stream) */
+                                if (strstr(cmd, "notee") && SUCCEEDED(IGraphBuilder_FindFilterByName(G, L"Tee/Sink-to-Sink Converter", &tee0))) {
+                                    L("  removed the Tee: hr=%08lX", IGraphBuilder_RemoveFilter(G, tee0));
+                                    IBaseFilter_Release(tee0);
+                                }
+                                hr = IGraphBuilder_ConnectDirect(G, cap->p[v].pin, in, NULL);
+                                L("ConnectDirect VBI pin -> WST Codec: hr=%08lX", hr);
+                                if (FAILED(hr)) { hr = IGraphBuilder_Connect(G, cap->p[v].pin, in); L("Connect VBI pin -> WST Codec: hr=%08lX", hr); }
+                            }
+                            if (in) IPin_Release(in);
+                        }
+                        if (FAILED(hr)) {
+                            /* the failed TELETEXT render left the VBI pin on a
+                               Tee/Sink-to-Sink Converter (as MMC's own graph has it):
+                               the WST Codec goes on the Tee's free output */
+                            IBaseFilter *tee = NULL, *ccd = NULL;
+                            if (SUCCEEDED(IGraphBuilder_FindFilterByName(G, L"Tee/Sink-to-Sink Converter", &tee))) {
+                                hr = ICaptureGraphBuilder2_RenderStream(cb, NULL, NULL, (IUnknown *) tee, NULL, codec);
+                                L("RenderStream Tee -> WST Codec: hr=%08lX", hr);
+                                {   /* what each side of the VBI path took */
+                                    IPin *ps[2]; int q; AM_MEDIA_TYPE cm; int v;
+                                    for (v = 0; v < cap->np; v++) if (cap->p[v].hascat && IsEqualGUID(&cap->p[v].cat, &G_PINCAT_VBI)) break;
+                                    ps[0] = v < cap->np ? cap->p[v].pin : NULL;
+                                    { IEnumPins *ep; IPin *pp; ULONG got; PIN_DIRECTION d; ps[1] = NULL;
+                                      if (SUCCEEDED(IBaseFilter_EnumPins(codec, &ep))) {
+                                          while (!ps[1] && IEnumPins_Next(ep, 1, &pp, &got) == S_OK) {
+                                              IPin_QueryDirection(pp, &d); if (d == PINDIR_INPUT) ps[1] = pp; else IPin_Release(pp);
+                                          }
+                                          IEnumPins_Release(ep);
+                                      } }
+                                    for (q = 0; q < 2; q++) {
+                                        if (!ps[q]) continue;
+                                        memset(&cm, 0, sizeof(cm));
+                                        hr = IPin_ConnectionMediaType(ps[q], &cm);
+                                        if (SUCCEEDED(hr) && cm.pbFormat && cm.cbFormat >= 44) {
+                                            ULONG *f = (ULONG *) cm.pbFormat;
+                                            L("  %s connection: lines %lu-%lu rate %lu std %08lX samples %lu size %lu", q ? "WST Codec input" : "VBI pin",
+                                              f[0], f[1], f[2], f[7], f[8], f[10]);
+                                        } else L("  %s connection: hr=%08lX", q ? "WST Codec input" : "VBI pin", hr);
+                                        if (cm.pbFormat) CoTaskMemFree(cm.pbFormat);
+                                        if (cm.pUnk) IUnknown_Release(cm.pUnk);
+                                    }
+                                    if (ps[1]) IPin_Release(ps[1]);
+                                }
+                                IBaseFilter_Release(tee);
+                            }
+                            if (SUCCEEDED(IGraphBuilder_FindFilterByName(G, L"CC Decoder", &ccd))) {
+                                L("  removed stray CC Decoder: hr=%08lX", IGraphBuilder_RemoveFilter(G, ccd));
+                                IBaseFilter_Release(ccd);
+                            }
+                        }
+                        hr = ICaptureGraphBuilder2_RenderStream(cb, NULL, NULL, (IUnknown *) codec, NULL, wst);
+                        L("RenderStream WST Codec -> WST Decoder: hr=%08lX", hr);
+                    } else {
+                        L("no WST Codec among the VBI codecs");
+                        hr = ICaptureGraphBuilder2_RenderStream(cb, &G_PINCAT_VBI, NULL, (IUnknown *) cap->f, NULL, wst);
+                    }
+                    if (FAILED(hr) && strstr(cmd, "pal")) hr = vbi_connect_pal(cap, wst);
+                    L("RenderStream VBI -> WST Decoder: hr=%08lX", hr);
+                    hr = ICaptureGraphBuilder2_RenderStream(cb, NULL, NULL, (IUnknown *) wst, NULL, NULL);
+                    L("RenderStream WST Decoder -> renderer: hr=%08lX", hr);
+                    g_wst = wst;
+                }
+            }
+        }
+        if (strstr(cmd, "teegrab")) {
+            /* "teegrab": the VBI pin -> the KS Tee (MSTEE, from KSCATEGORY_SPLITTER)
+               by hand, with no codec after it; vbidump then hangs the grabber on it */
+            int nf0 = NF, k, v; IPin *in;
+            load_cat(de, &G_KSCAT_SPLITTER, "splitter");
+            for (v = 0; v < cap->np; v++) if (cap->p[v].hascat && IsEqualGUID(&cap->p[v].cat, &G_PINCAT_VBI)) break;
+            for (k = nf0; k < NF; k++) {
+                L("  splitter '%s'", F[k].name);
+                if (v < cap->np && (in = first_pin(F[k].f, PINDIR_INPUT)) != NULL) {
+                    hr = IGraphBuilder_ConnectDirect(G, cap->p[v].pin, in, NULL);
+                    L("ConnectDirect VBI pin -> '%s': hr=%08lX", F[k].name, hr);
+                    IPin_Release(in);
+                    if (SUCCEEDED(hr)) break;
+                }
+            }
+        }
+        if (strstr(cmd, "vbidump") && strstr(cmd, "pal")) vbi_grab(cb, cap, 1);
     }
     dump_graph();
+    for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) framing(cap->p[i].pin);
+    l21_on();
+    wst_on();
     if (!norun && SUCCEEDED(IGraphBuilder_QueryInterface(G, &IID_IMediaControl, (void **) &mc))) {
         OAFilterState st = -1; DWORD t0; MSG msg;
         hr = IMediaControl_Run(mc); L("Run hr=%08lX", hr);
+        wst_window();
+        for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) { Sleep(1500); framing(cap->p[i].pin); }
         t0 = GetTickCount();
         while (GetTickCount() - t0 < (DWORD) secs * 1000) {
             while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
@@ -319,6 +832,8 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
                 IAMDroppedFrames_Release(df);
             }
         }
+        codec_stats();
+        vbi_save();
         hr = IMediaControl_GetState(mc, 1000, &st); L("GetState hr=%08lX state=%ld", hr, (long) st);
         if (!strstr(cmd, "stay")) { hr = IMediaControl_Stop(mc); L("Stop hr=%08lX", hr); }
         else { L("staying"); MessageBox(NULL, "dsprobe running; OK to stop", "dsprobe", MB_OK); IMediaControl_Stop(mc); }

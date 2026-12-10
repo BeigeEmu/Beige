@@ -11,10 +11,10 @@
 #ifndef EMU_WEITEK_H
 #define EMU_WEITEK_H
 
-/* The machine's "Weitek WTL 3167" option ([Machine] weitek_3167), off by
+/* The machine's "Weitek WTL 3167" option ([Machine] weitek_fpu), off by
    default. It takes effect only with a CPU for the 386DX socket, beside
    which the 121-pin socket sits (weitek_fitted()). */
-extern int weitek_3167;
+extern int weitek_fpu;
 
 #if defined(EMU_CPU_H) || defined(EMU_CPU_TABLE_H) /* cpu_family_t */
 extern int weitek_cpu_family_ok(const cpu_family_t *family);

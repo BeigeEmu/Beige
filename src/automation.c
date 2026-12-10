@@ -78,6 +78,7 @@ typedef int sock_t;
 #include <beige/path.h>
 #include <beige/pci.h>
 #include <beige/plat.h>
+#include <beige/runctl.h>
 #include <beige/thread.h>
 #include <beige/ui.h>
 #include <beige/video.h>
@@ -95,6 +96,8 @@ typedef int sock_t;
 #include <beige/rdisk.h>
 #include <beige/mo.h>
 #include <beige/postcard.h>
+#include <beige/usb.h>
+#include <beige/media.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
 #    include <beige/gdbstub.h>
@@ -202,8 +205,7 @@ static atomic_int req_pending;
 static strbuf_t   resp;
 
 /* CPU thread state. */
-static int      held;
-extern bool     fast_forward; /* the UI's (qt_main.cpp, sdl_main.c) */
+static int      is_held(void);
 static int      cmd;          /* long-running command in progress */
 static int      cmd_was_held; /* hold again once the command finishes */
 static uint64_t cmd_deadline; /* emulated ms at which step/wait ends */
@@ -884,7 +886,7 @@ cmd_info(void)
     sb_printf(&resp, ",\"hard_resets\":%u,\"soft_resets\":%u,\"last_reset_ms\":%llu,\"speed_percent\":%d,"
                      "\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"w\":%d,\"h\":%d}",
               hard_resets, soft_resets, (unsigned long long) last_reset_ms, speed_percent,
-              (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false",
+              (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false",
               dopause ? "true" : "false", frame_w, frame_h);
 }
 
@@ -1688,12 +1690,38 @@ automation_frame(int x, int y, int w, int h, monitor_t *monitor)
 
 /* ---- Request handling (CPU thread) ---- */
 
+/* The hold is RUN_PAUSE_HOLD, which runctl allows only under our claim
+   (upstream PR 9084): while automation holds the machine it has the user's
+   pause and fast forward controls too. */
+static int
+is_held(void)
+{
+    return !!(runctl_pause_reasons() & RUN_PAUSE_HOLD);
+}
+
+static void
+hold(void)
+{
+    runctl_claim(RUN_CLAIM_AUTOMATION);
+    runctl_set_hold(1, 0);
+}
+
+/* Stop holding and hand the controls back. */
+static void
+release(void)
+{
+    const uint32_t back = runctl_unclaim(RUN_CLAIM_AUTOMATION);
+
+    if (back)
+        pclog("Automation: released; paused again (reasons %03X)\n", back);
+}
+
 static void
 respond_ok_time(void)
 {
     resp.len = 0;
     sb_printf(&resp, "{\"ok\":true,\"ms\":%llu,\"frames\":%llu,\"held\":%s}",
-              (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false");
+              (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false");
 }
 
 /* As respond_ok_time(), listing why files were left out of a folder or an archive that was mounted anyway. */
@@ -1728,9 +1756,11 @@ static void
 begin_timed(int which, uint64_t ms)
 {
     cmd          = which;
-    cmd_was_held = held;
+    cmd_was_held = is_held();
     cmd_deadline = emu_ms + ms;
-    held         = 0;
+    /* A command started from held runs as fast as the host allows. */
+    if (cmd_was_held)
+        runctl_set_hold(0, 1);
 }
 
 static void
@@ -1738,11 +1768,13 @@ end_timed_stopped(int matched, const char *stopped)
 {
     int which = cmd;
 
-    cmd      = CMD_NONE;
-    held     = cmd_was_held;
-    resp.len = 0;
+    cmd = CMD_NONE;
+    if (cmd_was_held)
+        runctl_set_hold(1, 0);
+    cmd_was_held = 0;
+    resp.len     = 0;
     sb_printf(&resp, "{\"ok\":true,\"ms\":%llu,\"frames\":%llu,\"held\":%s",
-              (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false");
+              (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false");
     if (matched >= 0)
         sb_printf(&resp, ",\"matched\":%s", matched ? "true" : "false");
     if (stopped)
@@ -2115,8 +2147,8 @@ handle_request(char *line)
         sb_printf(&resp, "{\"ok\":true,\"protocol\":%d,\"version\":", AUTOMATION_PROTOCOL);
         sb_json_string(&resp, EMU_VERSION_FULL);
         sb_printf(&resp, ",\"ms\":%llu,\"frames\":%llu,\"held\":%s,\"paused\":%s,\"sleep\":%d,\"ff\":%s,\"w\":%d,\"h\":%d,\"bios_mode\":%d,\"quantum_ms\":%d}",
-                  (unsigned long long) emu_ms, (unsigned long long) frame_count, held ? "true" : "false",
-                  dopause ? "true" : "false", acpi_sleep_state(), fast_forward ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
+                  (unsigned long long) emu_ms, (unsigned long long) frame_count, is_held() ? "true" : "false",
+                  dopause ? "true" : "false", acpi_sleep_state(), (runctl_mode() == RUN_MODE_FAST) ? "true" : "false", frame_w, frame_h, mode, force_10ms ? 10 : 1);
     } else if (!strcmp(argv[0], "post") && (argc <= 2)) {
         /* post [since]: the POST card's codes and the first port's trail of
            codes since sequence 'since' (the newest 256 at most). */
@@ -2131,10 +2163,10 @@ handle_request(char *line)
             sb_printf(&resp, "%02X", trail[i]);
         sb_printf(&resp, "\",\"ms\":%llu}", (unsigned long long) emu_ms);
     } else if (!strcmp(argv[0], "hold")) {
-        held = 1;
+        hold();
         respond_ok_time();
     } else if (!strcmp(argv[0], "release")) {
-        held = 0;
+        release();
         respond_ok_time();
     } else if (!strcmp(argv[0], "ff") && (argc <= 2)) {
         /* ff [on|off]: fast forward, as the menu's; with no argument, what
@@ -2143,11 +2175,11 @@ handle_request(char *line)
             respond_error("ff takes on or off");
         } else {
             if (argc == 2)
-                plat_fast_forward(!strcmp(argv[1], "on"));
+                runctl_set_mode(!strcmp(argv[1], "on") ? RUN_MODE_FAST : RUN_MODE_REALTIME);
             resp.len = 0;
             sb_printf(&resp, "{\"ok\":true,\"ff\":%s,\"ms\":%llu,\"frames\":%llu,\"held\":%s}",
-                      fast_forward ? "true" : "false", (unsigned long long) emu_ms,
-                      (unsigned long long) frame_count, held ? "true" : "false");
+                      (runctl_mode() == RUN_MODE_FAST) ? "true" : "false", (unsigned long long) emu_ms,
+                      (unsigned long long) frame_count, is_held() ? "true" : "false");
         }
     } else if (!strcmp(argv[0], "step") && (argc == 2)) {
         uint64_t ms = strtoull(argv[1], NULL, 0);
@@ -2675,25 +2707,21 @@ handle_request(char *line)
         if ((id < 0) || (id >= FDD_NUM)) {
             respond_error("bad drive");
         } else if (!strcmp(argv[1], "eject")) {
-            fdd_close(&drives[id]);
-            ui_sb_update_icon_state(SB_FLOPPY | id, 1);
-            respond_ok_time();
-        } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
-            char *path = rest[3];
-            const int wp = !strncmp(path, "wp://", 5);
-            if (fat_image_is_source(path + wp * 5)) {
-                int left_out = 0;
-                if (fdd_mount_folder(&drives[id], path + wp * 5, wp, &left_out) == FAT_IMAGE_OK)
-                    respond_ok_left_out(left_out);
-                else
-                    respond_error("could not build a floppy from the folder or archive");
-            } else {
-                fdd_close(&drives[id]);
-                drives[id].read_only = 0;
-                fdd_load(&drives[id], path);
-                ui_sb_update_icon_state(SB_FLOPPY | id, drives[id].image_path[0] ? 0 : 1);
+            if (media_eject(MEDIA_FLOPPY, id) != MEDIA_OK)
+                respond_error("no drive");
+            else
                 respond_ok_time();
-            }
+        } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
+            media_status_t       st;
+            const media_result_t ret = media_mount(MEDIA_FLOPPY, id, rest[3], 0, &st);
+            if (ret == MEDIA_ERR_FOLDER)
+                respond_error("could not build a floppy from the folder or archive");
+            else if (ret == MEDIA_ERR_LOAD)
+                respond_error("cannot load the image; the log says why");
+            else if (ret != MEDIA_OK)
+                respond_error("no drive");
+            else
+                respond_ok_left_out(st.left_out);
         } else
             respond_error("usage: fdd load <drive> <path> | fdd eject <drive>");
     } else if (!strcmp(argv[0], "cd") && (argc >= 3)) {
@@ -2702,24 +2730,18 @@ handle_request(char *line)
         if ((id < 0) || (id >= CDROM_NUM)) {
             respond_error("bad drive");
         } else if (!strcmp(argv[1], "eject")) {
-            cdrom_eject(id);
-            respond_ok_time();
-        } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
-            int was_empty = cdrom_is_empty(id);
-            cdrom_exit(id);
-            memset(cdrom[id].image_path, 0, sizeof(cdrom[id].image_path));
-            cdrom_load(&cdrom[id], rest[3], 1);
-            /* Signal media change to the emulated machine. */
-            if (cdrom[id].insert) {
-                cdrom[id].insert(cdrom[id].priv);
-                if (was_empty)
-                    cdrom[id].insert(cdrom[id].priv);
-            }
-            ui_sb_update_icon_state(SB_CDROM | id, cdrom[id].image_path[0] ? 0 : 1);
-            if (cdrom[id].image_path[0])
-                respond_ok_time();
+            if (media_eject(MEDIA_CDROM, id) != MEDIA_OK)
+                respond_error("no drive");
             else
+                respond_ok_time();
+        } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
+            const media_result_t ret = media_mount(MEDIA_CDROM, id, rest[3], 0, NULL);
+            if (ret == MEDIA_OK)
+                respond_ok_time();
+            else if (ret == MEDIA_ERR_LOAD)
                 respond_error("cannot load the image; the log says why");
+            else
+                respond_error("no drive");
         } else
             respond_error("usage: cd load <drive> <path> | cd eject <drive>");
     } else if (!strcmp(argv[0], "rdisk") && (argc >= 3)) {
@@ -2729,31 +2751,15 @@ handle_request(char *line)
         if (!dev) {
             respond_error("bad drive");
         } else if (!strcmp(argv[1], "eject")) {
-            rdisk_disk_close(dev);
-            rdisk_drives[id].image_path[0] = 0;
-            ui_sb_update_icon_state(SB_RDISK | id, 1);
+            media_eject(MEDIA_RDISK, id);
             respond_ok_time();
         } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
-            char     *path      = rest[3];
-            int       wp        = !strncmp(path, "wp://", 5);
-            int       was_empty = rdisk_is_empty(id);
-            int       result    = FAT_IMAGE_OK;
-            int       left_out  = 0;
-            rdisk_disk_close(dev);
-            rdisk_drives[id].read_only = wp;
-            if (fat_image_is_source(path + wp * 5))
-                result = rdisk_mount_folder(dev, path, 1, &left_out);
-            else
-                rdisk_load(dev, path, 1);
-            /* Signal media change to the emulated machine. */
-            rdisk_insert(dev);
-            if (was_empty)
-                rdisk_insert(dev);
-            ui_sb_update_icon_state(SB_RDISK | id, rdisk_drives[id].fp == NULL);
-            if (result != FAT_IMAGE_OK)
+            media_status_t       st;
+            const media_result_t ret = media_mount(MEDIA_RDISK, id, rest[3], 0, &st);
+            if (ret == MEDIA_ERR_FOLDER)
                 respond_error("could not build a removable disk from the folder or archive");
-            else if (rdisk_drives[id].fp)
-                respond_ok_left_out(left_out);
+            else if (ret == MEDIA_OK)
+                respond_ok_left_out(st.left_out);
             else
                 respond_error("cannot load the image; the log says why");
         } else
@@ -2765,35 +2771,35 @@ handle_request(char *line)
         if (!dev) {
             respond_error("bad drive");
         } else if (!strcmp(argv[1], "eject")) {
-            mo_disk_close(dev);
-            mo_drives[id].image_path[0] = 0;
-            ui_sb_update_icon_state(SB_MO | id, 1);
+            media_eject(MEDIA_MO, id);
             respond_ok_time();
         } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
-            char *path      = rest[3];
-            int   wp        = !strncmp(path, "wp://", 5);
-            int   was_empty = mo_is_empty(id);
-            int   result    = FAT_IMAGE_OK;
-            int   left_out  = 0;
-            mo_disk_close(dev);
-            mo_drives[id].read_only = wp;
-            if (fat_image_is_source(path + wp * 5))
-                result = mo_mount_folder(dev, path, 1, &left_out);
-            else
-                mo_load(dev, path, 1);
-            /* Signal media change to the emulated machine. */
-            mo_insert(dev);
-            if (was_empty)
-                mo_insert(dev);
-            ui_sb_update_icon_state(SB_MO | id, mo_drives[id].fp == NULL);
-            if (result != FAT_IMAGE_OK)
+            media_status_t       st;
+            const media_result_t ret = media_mount(MEDIA_MO, id, rest[3], 0, &st);
+            if (ret == MEDIA_ERR_FOLDER)
                 respond_error("could not build an M.O. disk from the folder or archive");
-            else if (mo_drives[id].fp)
-                respond_ok_left_out(left_out);
+            else if (ret == MEDIA_OK)
+                respond_ok_left_out(st.left_out);
             else
                 respond_error("cannot load the image; the log says why");
         } else
             respond_error("usage: mo load <drive> <path> | mo eject <drive>");
+    } else if (!strcmp(argv[0], "cart") && (argc >= 3)) {
+        /* cart load <slot> <path> | cart eject <slot>: a PCjr/JX cartridge, as the
+           media menu's (the machine resets, as on a real one) */
+        int id = atoi(argv[2]);
+        if (!media_is_present(MEDIA_CARTRIDGE, id)) {
+            respond_error("bad slot (or no cartridge slots on this machine)");
+        } else if (!strcmp(argv[1], "eject")) {
+            media_eject(MEDIA_CARTRIDGE, id);
+            respond_ok_time();
+        } else if (!strcmp(argv[1], "load") && (argc >= 4)) {
+            if (media_mount(MEDIA_CARTRIDGE, id, rest[3], 0, NULL) == MEDIA_OK)
+                respond_ok_time();
+            else
+                respond_error("cannot load the cartridge; the log says why");
+        } else
+            respond_error("usage: cart load <slot> <path> | cart eject <slot>");
     } else if (!strcmp(argv[0], "reset") && (argc == 2) && !strcmp(argv[1], "hard")) {
         pc_reset_hard();
         respond_ok_time();
@@ -2847,7 +2853,7 @@ handle_request(char *line)
         const char *was = "running";
 
         if (dopause) {
-            plat_pause(0);
+            runctl_toggle_pause(); /* the user's Resume: every user-clearable reason, the sleep's too */
             was = "paused";
         } else if (acpi_wake())
             was = "sleeping";
@@ -2891,15 +2897,6 @@ automation_poll(void)
     handle_request(req_line);
 }
 
-int
-automation_run_state(void)
-{
-    if (!enabled)
-        return AUTOMATION_FREE;
-    if (cmd != CMD_NONE)
-        return cmd_was_held ? AUTOMATION_RUN : AUTOMATION_FREE;
-    return held ? AUTOMATION_HOLD : AUTOMATION_FREE;
-}
 
 void
 automation_quantum(void)
@@ -3331,18 +3328,19 @@ automation_init(void)
     req_done    = thread_create_event();
     frame_mutex = thread_create_mutex();
     aud_mutex   = thread_create_mutex();
-    held        = automation_start_held;
-    enabled     = 1;
+    if (automation_start_held)
+        hold();
+    enabled = 1;
 
     listen_thread = thread_create_named(automation_thread, NULL, "automation");
     if (use_tcp && automation_insecure)
         pclog("Automation: listening on tcp:%s:%s (insecure: no token)%s\n", tcp_host, tcp_port,
-              held ? " (held)" : "");
+              automation_start_held ? " (held)" : "");
     else if (use_tcp)
         pclog("Automation: listening on tcp:%s:%s (token %.8s..., in %s)%s\n", tcp_host, tcp_port, token,
-              automation_token_file, held ? " (held)" : "");
+              automation_token_file, automation_start_held ? " (held)" : "");
     else
-        pclog("Automation: listening on unix:%s%s\n", unix_path, held ? " (held)" : "");
+        pclog("Automation: listening on unix:%s%s\n", unix_path, automation_start_held ? " (held)" : "");
 }
 
 void

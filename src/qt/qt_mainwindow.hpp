@@ -49,6 +49,8 @@ public:
 
     QString mouseStringUncaptured;
     QString mouseStringCaptured;
+    QString inputStringUncaptured;
+    QString inputStringCaptured;
     void    updateMouseStrings();
 
     std::vector<std::unique_ptr<RendererStack>> renderers;
@@ -153,7 +155,9 @@ private slots:
     void refreshMediaMenu();
     void showMessage_(int flags, const QString &header, const QString &message, bool richText, std::atomic_bool *done = nullptr);
 
+    void on_actionPCI_devices_triggered();
     void on_actionMCA_devices_triggered();
+    void on_actionEISA_devices_triggered();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -231,6 +235,7 @@ private:
     QTimer              *resize_timer     = nullptr;
     int                  resize_pending_w = 0;
     int                  resize_pending_h = 0;
+    bool                 resize_pending   = false;
     void                 applyResizeContents(int w, int h);
 
     /* Full screen ON and OFF signals */

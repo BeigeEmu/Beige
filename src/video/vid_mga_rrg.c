@@ -449,6 +449,7 @@ struct mga_vin_t {
     /* the audio-out (the MSP's output), cabled to the sound card */
     int           aout;
     void         *snd;
+    void         *ain; /* Beige: the signal for the sound card's ADC */
     vinput_src_t *asrc;
     uint64_t      a_pos;
     double        a_frac;
@@ -1242,8 +1243,11 @@ rrg_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                 out[1] = r;
                 break;
         }
+        out[0] *= gain;
+        out[1] *= gain;
+        if ((v->aout == MGA_RRG_AOUT_CD) || (v->aout == MGA_RRG_AOUT_LINE))
+            sound_ain_write(v->ain, (v->aout == MGA_RRG_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
-            out[c] *= gain;
             if (v->aout == MGA_RRG_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
             else if (v->aout == MGA_RRG_AOUT_LINE)
@@ -1255,6 +1259,7 @@ rrg_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(v->ain);
     v->a_frac    = v->a_frac + (double) len * step - (double) n;
     v->a_last[0] = v->a_buf[n * 2];
     v->a_last[1] = v->a_buf[n * 2 + 1];
@@ -1316,8 +1321,10 @@ mga_vin_init(const mga_vin_host_t *host)
         v->msp   = msp34xx_init(bus, 0x40, MSP_3440G);
         v->zr    = zr36060_init();
         v->aout  = device_get_config_int("tv_audio_out");
-        if (v->aout != MGA_RRG_AOUT_NONE)
+        if (v->aout != MGA_RRG_AOUT_NONE) {
             v->snd = sound_source_add_stream(I_NORMAL, rrg_aout_get_buffer, v);
+            v->ain = sound_ain_add(v, sound_source_get_rate(v->snd));
+        }
         mga_vin_misc_set(v, 0, 0);
         timer_add(&v->timer, vin_timer, v, 0);
         timer_on_auto(&v->timer, vinput_field_period(v->vin));
@@ -1339,6 +1346,7 @@ mga_vin_close(mga_vin_t *v)
         timer_disable(&v->timer);
         if (v->snd)
             sound_source_remove(v->snd);
+        sound_ain_remove(v->ain, v);
         vinput_src_activate(v->asrc, 0);
         free(v->a_buf);
         i2c_removehandler(bus, 0x6c, 1, ks0127_i2c_start, ks0127_i2c_read, ks0127_i2c_write, ks0127_i2c_stop, &v->ks);

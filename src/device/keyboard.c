@@ -30,6 +30,8 @@
 #include <beige/plat.h>
 #include <beige/guest_tools.h>
 #include <beige/usb_next.h>
+#include <beige/thread.h>
+#include <beige/timer.h>
 
 #include "cpu.h"
 
@@ -94,6 +96,7 @@ kbc_at_log(const char* fmt, ...)
 void (*keyboard_send)(uint16_t val);
 static void (*keyboard_input_handler)(uint16_t scan, int down, void *priv);
 static void *keyboard_input_priv;
+static void kbd_ledblink_timer_tick(void *priv);
 
 static int recv_key[768] = { 0 }; /* keyboard input buffer */
 static int recv_key_ui[768] = { 0 }; /* keyboard input buffer */
@@ -111,6 +114,8 @@ static volatile uint8_t kbd_in_reset = 0;
 static uint8_t shift                 = 0;
 
 static int key5576mode = 0;
+static int lockledblinked = 0;
+static pc_timer_t kbd_ledblink_timer;
 
 typedef struct {
     const uint16_t sc;
@@ -169,6 +174,8 @@ keyboard_init(void)
     keyboard_scan = 1;
     scan_table    = NULL;
     keyboard_set_input_handler(NULL, NULL);
+
+    timer_add(&kbd_ledblink_timer, kbd_ledblink_timer_tick, NULL, 0);
 
     memset(keyboard_set3_flags, 0x00, sizeof(keyboard_set3_flags));
     keyboard_set3_all_repeat = 0;
@@ -256,6 +263,8 @@ key_process(uint16_t scan, int down)
         if (scan != 0x1d && scan != 0x2a && scan != 0x138) {
             if (!down) {
                 key5576mode = 0;
+                timer_disable(&kbd_ledblink_timer);
+                keyboard_update_states(0, 0, 0, 0);
                 kbc_at_log("5576-001 key emulation disabled.\n");
             }
             /* If the key is found in the table, the scancode has been sent.
@@ -292,9 +301,10 @@ key_process(uint16_t scan, int down)
     }
 
     /* Enter the 5576-001 emulation mode. */
-    if (keyboard_mode == 0x8a && down && ((keyboard_get_shift() & 0x43) == 0x43))
+    if (keyboard_mode == 0x8a && !key5576mode && down && ((keyboard_get_shift() & 0x43) == 0x43))
     {
         key5576mode = 1;
+        timer_set_delay_u64(&kbd_ledblink_timer, 500000ULL * TIMER_USEC);
         kbc_at_log("5576-001 key emulation enabled.\n");
     }
 }
@@ -386,15 +396,15 @@ keyboard_input(int down, uint16_t scan)
                     shift &= ~0x80;
                     break;
                 case 0x03a: /* Caps Lock */
-                    if (!(machine_has_bus(machine, MACHINE_AT) > 0))
+                    if (!(machine_has_bus(machine, MACHINE_AT) > 0) && keyboard_mode != 0x8a)
                         caps_lock ^= 1;
                     break;
                 case 0x045:
-                    if (!(machine_has_bus(machine, MACHINE_AT) > 0))
+                    if (!(machine_has_bus(machine, MACHINE_AT) > 0) && keyboard_mode != 0x8a)
                         num_lock ^= 1;
                     break;
                 case 0x046:
-                    if (!(machine_has_bus(machine, MACHINE_AT) > 0))
+                    if (!(machine_has_bus(machine, MACHINE_AT) > 0) && keyboard_mode != 0x8a)
                         scroll_lock ^= 1;
                     break;
 
@@ -539,6 +549,18 @@ keyboard_set_states(uint8_t cl, uint8_t nl, uint8_t sl)
     }
 
     keyboard_update_states(cl, nl, sl, kana_lock);
+}
+
+/* Blink all LEDs when the 5576-001 emulation is enabled. (PS/55 keyboard only) */
+static void
+kbd_ledblink_timer_tick(void *priv)
+{
+    timer_advance_u64(&kbd_ledblink_timer, 500000ULL * TIMER_USEC);
+    lockledblinked ^= 1;
+    if(lockledblinked == 1)
+        keyboard_update_states(1, 1, 1, 1);
+    else
+        keyboard_update_states(0, 0, 0, 0);
 }
 
 int

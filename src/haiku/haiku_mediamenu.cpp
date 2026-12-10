@@ -1415,9 +1415,9 @@ MediaMenu::Impl::FloppyExportTo86f(int i, const std::string &filename)
     std::vector<char> name(filename.begin(), filename.end());
     name.push_back('\0');
 
-    runctl_pause_wait(RUN_PAUSE_SYNC);
+    runctl_sync_pause();
     const int ok = d86f_export(&drives[i], name.data());
-    runctl_resume(RUN_PAUSE_SYNC);
+    runctl_sync_resume();
 
     if (ok == 0)
         show_alert("Unable to write file", "Make sure the file is being saved to a writable directory", B_STOP_ALERT);
@@ -1605,9 +1605,9 @@ MediaMenu::Impl::TapeMount(int i, const std::string &filename, bool wp)
             std::string name = filename;
             if (wp && !starts_with(filename, "wp://"))
                 name = "wp://" + filename;
-            tape_drive_mount(i, name.c_str(), wp);
+            tape_mount(i, name.c_str(), wp, nullptr);
         } else
-            tape_drive_eject(i);
+            tape_eject(i);
 
         AddToHistory(HAIKU_MEDIA_TAPE, i, tape_drives[i].prev_image_path, tape_drives[i].image_path);
 
@@ -1657,7 +1657,7 @@ MediaMenu::Impl::TapeEject(int i)
 
     if ((tape_drives[i].bus_type == TAPE_BUS_FDC) || (tape_drives[i].bus_type == TAPE_BUS_LPT)) {
         AddToHistory(HAIKU_MEDIA_TAPE, i, tape_drives[i].image_path, std::string());
-        tape_drive_eject(i);
+        tape_eject(i);
 
         ui_sb_update_icon_state(SB_TAPE | i, 1);
         ui_sb_update_icon_wp(SB_TAPE | i, 0);
@@ -1707,10 +1707,11 @@ MediaMenu::Impl::CdromUpdateUi(int i)
 static BMessenger        media_target;
 static std::atomic<bool> media_target_ok(false);
 
-/* The Qt version emits a queued signal to MediaMenu::cdromUpdateUi(); here
-   the main window gets a message and passes it to HandleMessage(). Before
-   the window exists, only the status bar is updated, as sdl_cdrom.c does. */
-void
+/* A CD-ROM drive changed (media.h; haiku_ui.cpp's ui_notify(UI_NOTIFY_MEDIA)
+   calls this for each, on any thread): the main window gets a message and
+   passes it to HandleMessage(). Before the window exists, only the status
+   bar is updated. */
+extern "C" void
 plat_cdrom_ui_update(uint8_t id, uint8_t)
 {
     if (media_target_ok.load()) {

@@ -10,7 +10,7 @@
  *          following qt_main.cpp:
  *            pc_init -> pc_init_roms -> (VM manager | settings only |
  *            pc_init_modules -> moved/copied check -> main window ->
- *            pc_reset_hard_init -> emulation thread (runctl_run_loop) ->
+ *            pc_reset_hard_init -> emulation thread (runctl_thread_run_loop) ->
  *            pc_onesec() every second -> on quit: stop, join, pc_close).
  *
  * Authors: Marcos Alves
@@ -80,7 +80,7 @@ static void
 emu_thread_fn()
 {
     plat_set_thread_name(nullptr, "main_thread");
-    runctl_run_loop(nullptr);
+    runctl_thread_run_loop(nullptr);
 
     /* The machine powered itself off, or a quit is under way. */
     be_app->PostMessage(B_QUIT_REQUESTED);

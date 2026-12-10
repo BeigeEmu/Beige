@@ -143,6 +143,7 @@ typedef struct spd_t {
 } spd_t;
 
 extern uint8_t spd_present;
+extern spd_t  *spd_modules[SPD_MAX_SLOTS];
 
 extern void spd_register(uint8_t ram_type, uint8_t slot_mask, uint16_t max_module_size);
 extern void spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t max_module_size);

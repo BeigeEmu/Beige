@@ -204,10 +204,9 @@ extern void    *plat_mmap(size_t size, uint8_t executable, uint8_t* large);
 extern void     plat_munmap(void *ptr, size_t size);
 extern uint64_t plat_timer_read(void);
 extern uint32_t plat_get_ticks(void);
+extern uint64_t plat_get_ns(void); /* monotonic host time; the pacing loop's clock */
 extern void     plat_delay_ms(uint32_t count);
-extern void     plat_pause(int p);
-/* Fast forward on or off from outside the UI (automation). */
-extern void     plat_fast_forward(int on);
+
 extern void     plat_mouse_capture(int on);
 extern int      plat_vidapi(const char *name);
 extern char    *plat_vidapi_name(int api);
@@ -240,29 +239,6 @@ extern void do_stop(void);
 /* Power off. */
 extern void plat_power_off(void);
 
-/* Platform-specific device support. */
-extern void cassette_mount(char *fn, uint8_t wp);
-extern void cassette_eject(void);
-extern void cartridge_mount(uint8_t id, char *fn, uint8_t wp);
-extern void cartridge_eject(uint8_t id);
-extern void floppy_mount(uint8_t id, char *fn, uint8_t wp);
-extern void floppy_eject(uint8_t id);
-extern void cdrom_mount(uint8_t id, char *fn);
-/* cdrom_mount() from any thread: the UI's own thread does it */
-extern void plat_cdrom_mount_queued(uint8_t id, const char *fn);
-extern void plat_cdrom_ui_update(uint8_t id, uint8_t reload);
-extern void rdisk_eject(uint8_t id);
-extern void rdisk_mount(uint8_t id, char *fn, uint8_t wp);
-extern void rdisk_reload(uint8_t id);
-extern void mo_eject(uint8_t id);
-extern void mo_mount(uint8_t id, char *fn, uint8_t wp);
-extern void mo_reload(uint8_t id);
-extern void tape_eject(uint8_t id);
-extern void tape_mount(uint8_t id, char *fn, uint8_t wp);
-extern void tape_reload(uint8_t id);
-extern void md_eject(uint8_t id);
-extern void md_mount(uint8_t id, char *fn, uint8_t wp);
-extern void md_reload(uint8_t id);
 extern int     plat_is_block_device(const char *path);
 extern int64_t plat_get_block_device_size(const char *path);
 

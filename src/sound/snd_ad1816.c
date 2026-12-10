@@ -734,6 +734,18 @@ ad1816_put_buffer(int16_t *buffer, int len, void *priv)
     sel_r_mic   = (((ad1816->iregs[20] & 0x70) == 0x50) ? 1 : 0);
     sel_r_liner = (((ad1816->iregs[20] & 0x70) == 0x00) ? 1 : 0);
 
+    /* Beige: the ADC source select (I20 LAS/RAS) before the input volumes:
+       000 line, 010 CD, 101 the mic (left) or the mono mix (right, taken as
+       the mic). The host's input is the microphone, and the line input
+       while nothing emulated drives it; what is cabled to the line and CD
+       inputs (a TV card, the CD-ROM drives) is recorded from there. The
+       output mix (001), synth (011), video (100) and phone (110) sources
+       have no emulated input behind them. */
+    const int16_t *eline    = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd      = sound_in_get_ain(SOUND_AIN_CD);
+    const int      sel_l_cd = (((ad1816->iregs[20] & 0x7000) == 0x2000) ? 1 : 0);
+    const int      sel_r_cd = (((ad1816->iregs[20] & 0x70) == 0x20) ? 1 : 0);
+
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
         const int32_t cap_r = (int32_t) buffer[c + 1];
@@ -741,8 +753,13 @@ ad1816_put_buffer(int16_t *buffer, int len, void *priv)
         /* mic is the mono sum of line-in. truncating division for dc symmetry */
         const int32_t mic = (cap_l + cap_r) / 2;
 
-        int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel);
-        int32_t mix_r = (mic * sel_r_mic) + (cap_r * sel_r_liner);
+        const int32_t line_l = eline ? eline[c] : cap_l;
+        const int32_t line_r = eline ? eline[c + 1] : cap_r;
+        const int32_t cd_l   = ecd ? ecd[c] : 0;
+        const int32_t cd_r   = ecd ? ecd[c + 1] : 0;
+
+        int32_t mix_l = (mic * sel_l_mic) + (line_l * sel_l_linel) + (cd_l * sel_l_cd);
+        int32_t mix_r = (mic * sel_r_mic) + (line_r * sel_r_liner) + (cd_r * sel_r_cd);
         int32_t in_l;
         int32_t in_r;
 
@@ -1317,7 +1334,7 @@ ad1816_init(UNUSED(const device_t *info))
     ad1816->sb->src_snd     = sound_source_add_stream(I_NORMAL, ad1816_get_sbpro_buffer, ad1816);
     sound_source_set_label(ad1816->sb->src_snd, "Sound Blaster");
     ad1816->sb->dsp.clock   = sound_source_get_pos_ptr(ad1816->sb->src_snd);
-    sound_in_add_handler(ad1816_put_buffer, ad1816);
+    sound_in_add_handler_ex(ad1816_put_buffer, ad1816, SOUND_IN_OWN_INPUTS); /* Beige */
     sound_in_start_input();
     ad1816->sb->src_music = sound_source_add_stream(I_MUSIC, sb_get_music_buffer_sbpro, ad1816->sb);
     if (ad1816->sb->opl.set_clock != NULL)

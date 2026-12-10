@@ -18,8 +18,9 @@ offered only on arm64 and x86-64 hosts) and the GPU raster backend (off by
 default, offered only on builds with the Vulkan headers). A Rage Fury Pro
 or Xpert 128 added as a second video card is strapped as "not the system
 VGA controller": it decodes no legacy VGA I/O or memory and the driver
-reaches it through its PCI apertures only. The MAXX's first chip always
-decodes VGA.
+reaches it through its PCI apertures only. The Rage Fury MAXX follows
+the same rule: as the first video card its first chip decodes VGA, as a
+second video card neither chip does.
 
 ## Supplied ROMs
 
@@ -98,7 +99,9 @@ strap sets CONFIG_XSTRAP bit 12 (a VIP device fitted).
   and ending with I2C_ABORT), and on this board an unacknowledged byte
   also sets I2C_HALT, which the driver's wait loop polls (with NACK alone
   it hung at boot). `BEIGE_R128_I2C_TRACE=1` logs every write to the
-  three registers; `BEIGE_AIW_LOG=1` every Theater and board access.
+  three registers; `BEIGE_AIW_LOG=1` every Theater and board access (`=2`
+  also the CAP0_BUF_STATUS and CAP_INT_STATUS reads of the interrupt
+  handler).
 
 - Capture port 0, as ATI's driver uses it: CAP0_V_WINDOW counts the
   field's lines as the stream numbers them (the picture starts at line 23
@@ -125,8 +128,36 @@ thing ATI's INFs do not do: `KSCAPTUR.Registration` of
 `C:\WINDOWS\INF\KSCAPTUR.INF` (it registers the tuner, crossbar and TV
 audio proxies, `kstvtune.ax` and `ksxbar.ax`); without it the TV player
 says "failed to initialize the video". `tools/dsprobe` shows that state
-(BindToObject 80040154). Not tried: Multimedia Center's own recording,
-teletext and closed captions, NTSC.
+(BindToObject 80040154). Multimedia Center's own Digital VCR records
+MPEG-1 (PAL, 480x288, 25 fps) or MPEG-2 (NTSC, 480x240, 29.97 fps) with
+the TV's sound (MP2, at the source's level: the sound reaches the sound
+card's ADC through the emulated line input), its stills come out at
+720x576 or 720x480 with the right colours, and its input button cycles
+tuner, S-Video and composite. NTSC: with an NTSC plan the board's BIOS
+multimedia table names tuner type 1 (Philips FI1236, NTSC M/N; the
+dumped board's is 0Dh, Temic FN5AL PAL) so the wizard offers NTSC
+countries; the driver then writes STANDARD_SELECT 0. VBI: with
+CAP0_CONFIG bit 13 each field stores the CAP0_VBI_V/H_WINDOW lines at
+CAP0_VBI_ODD/EVEN_OFFSET and raises CAP_INT_STATUS bits 4/5; the
+lines are the source's raw VBI waveform (`vinput_vbi_raw()`: EIA-608
+captions on NTSC, which MMC shows; stream line n is field line n + 2,
+each window the previous field's). TV-on-Demand plays the time-shifted
+picture: its MPEG decoder draws through indirect buffers in AGP memory
+(PM4_IW_INDOFF FFC00000h with AGP_BASE E3C00000h: the address is a
+25-bit sum within AGP_BASE's 32 MB block) and op-0x31 macroblocks whose
+blocks end with a 0xff run or a code-0 record, coefficients before the
+register list. Frame buffers (CAP0_BUF_TYPE 2): the frame's address is
+taken when the frame starts (writes during a frame are for the next), the
+odd field at its top line and the even field pitch / 2 lower. The top is
+BUF0 when BUF0_EVEN = BUF0 + pitch / 2 (the documented weave), else the
+address last written to BUF0 or BUF0_EVEN (BUF1/BUF1_EVEN for the second
+pair): ATI's WDM driver queues each TV-on-Demand frame one frame ahead by
+writing its top line to one register only, the one of the field whose
+interrupt it is handling. Open: the recorded TV-on-Demand frame is the top
+half of the picture. The driver programs a 320x480 weave (Rage Theater out
+window 01E00140h, 240 lines a field, frames 4B000h apart) and copies
+153600 bytes (320x240) of it per frame: the driver's own choice as far as
+the registers show.
 
 ## Implementation
 
@@ -231,11 +262,12 @@ blend. The Pro register guide describes only the color conversion
 register from this block; the field layouts come from the Multimedia
 Registers supplement and from what xf86-video-r128 writes for Xv, and
 the subpicture registers, which no public document lays out, are modeled
-from what ATI's Windows driver writes. The compositor is a model of the
-result, not of the chip's datapath: it takes the nearest source pixel
-and line, where the chip filters with two- and four-tap filters. The
-filter coefficients, the programmable color conversion matrix, the
-deinterlacing pattern and tiled source surfaces are not modeled.
+from what ATI's Windows driver writes. The compositor runs the chip's
+two- and four-tap filters with the hard-coded or programmed
+coefficients, or takes the nearest source sample where the nearest-pick
+bits ask for it, follows the deinterlace pattern, reads tiled source
+surfaces and makes one output per ECP clock; the programmable color
+conversion matrix is not modeled.
 
 `vid_ati_rage128_2d.c` is the 2D GUI engine, a C interpreter for the 2D
 datapath: solid and pattern paints, screen-to-screen and host-data
@@ -521,8 +553,7 @@ Known limits:
   fetch happens at the write-pointer write.
 - The CCE microcode RAM is not modeled; packets run as C code.
 - Setup driven by CPU writes of the 3D vertex registers is not modeled.
-- The overlay takes the nearest source sample; its filters, color matrix,
-  deinterlacing and tiled sources are not modeled.
+- The overlay's programmable color conversion matrix is not modeled.
 - The video input port is not emulated, and extended overscan in VGA
   modes and memory checkerboarding are not modeled.
 - The 16-bit pseudocolor texture type samples as opaque white.

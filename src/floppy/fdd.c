@@ -34,6 +34,8 @@
 #include <beige/plat.h>
 #include <beige/ui.h>
 #include <beige/fdd.h>
+#include <beige/runctl.h>
+#include <beige/media.h>
 
 #include <beige/fdd_86f.h>
 #include <beige/fdd_fdi.h>
@@ -48,6 +50,11 @@
 #include <beige/disksizes.h>
 #include <beige/fat_image.h>
 #include <beige/plat_floppy_ioctl.h>
+#include <beige/fdd_pfi.h>
+#include <beige/fdd_pri.h>
+#include <beige/fdd_psi.h>
+#include <beige/fdd_kryoflux.h>
+#include <beige/fdd_scp.h>
 
 /* Flags:
    Bit  0:  300 rpm supported;
@@ -161,6 +168,11 @@ static const struct
     { "IMG",  img_load,  img_close,  -1 },
     { "JSON", pcjs_load, pcjs_close, -1 },
     { "MFM",  mfm_load,  mfm_close,  -1 },
+    { "PFI",  pfi_load,  pfi_close,  -1 },
+    { "PRI",  pri_load,  pri_close,  -1 },
+    { "PSI",  psi_load,  psi_close,  -1 },
+    { "RAW",  kryoflux_load, kryoflux_close, -1 },
+    { "SCP",  scp_load,  scp_close,  -1 },
     { "TD0",  td0_load,  td0_close,  -1 },
     { "VFD",  img_load,  img_close,  -1 },
     { "XDF",  img_load,  img_close,  -1 },
@@ -702,6 +714,15 @@ fdd_get_flags(void *priv)
 }
 
 int
+fdd_type_is_525(int type)
+{
+    if (type <= 0 || type >= ((int) (sizeof(drive_types) / sizeof(drive_types[0])) - 1))
+        return 0;
+
+    return !!(drive_types[type].flags & FLAG_525);
+}
+
+int
 fdd_is_525(void *priv)
 {
     fdd_drive_t *drv = (fdd_drive_t *) priv;
@@ -1076,6 +1097,93 @@ fdd_close(void *priv)
     ui_sb_update_icon_wp(SB_FLOPPY | drv->id, 0);
     ui_sb_update_icon_state(SB_FLOPPY | drv->id, 1);
 }
+
+int
+fdd_mount(const uint8_t id, const char *path, int wp, int *left_out)
+{
+    fdd_drive_t *drv = &drives[id];
+    int          ret = FAT_IMAGE_OK;
+    char         bare[MAX_IMAGE_PATH_LEN];
+    char         fn[MAX_IMAGE_PATH_LEN + 8];
+
+    if (left_out)
+        *left_out = 0;
+
+    if ((path == NULL) || (path[0] == 0x00)) {
+        fdd_eject(id);
+        return FAT_IMAGE_OK;
+    }
+
+    if (strstr(path, "wp://") == path) {
+        path += 5;
+        wp = 1;
+    }
+
+    /* Copy the path first: it may be the drive's own image_path. */
+    snprintf(bare, sizeof(bare), "%s", path);
+    snprintf(fn, sizeof(fn), "%s%s", wp ? "wp://" : "", bare);
+
+    /* The CPU thread can poll any disk image while it is mounted. */
+    runctl_sync_pause();
+    if (fat_image_is_source(bare)) {
+        /* If the folder can't be built, the disk in the drive stays. */
+        ret = fdd_mount_folder(drv, bare, wp, left_out);
+    } else {
+        fdd_close(drv);
+        drv->read_only = !!wp;
+        fdd_load(drv, fn);
+    }
+    runctl_sync_resume();
+
+    media_changed(MEDIA_FLOPPY, id);
+
+    return ret;
+}
+
+void
+fdd_eject(const uint8_t id)
+{
+    runctl_sync_pause();
+    fdd_close(&drives[id]);
+    runctl_sync_resume();
+
+    media_changed(MEDIA_FLOPPY, id);
+}
+
+static int
+fdd_media_is_present(const uint8_t id)
+{
+    return drives[id].type != 0;
+}
+
+static int
+fdd_media_is_empty(const uint8_t id)
+{
+    return drives[id].image_path[0] == 0x00;
+}
+
+static int
+fdd_media_is_write_protected(const uint8_t id)
+{
+    return drives[id].writeprot;
+}
+
+static const char *
+fdd_media_get_path(const uint8_t id)
+{
+    return drives[id].image_path;
+}
+
+const media_ops_t fdd_media_ops = {
+    .count              = FDD_NUM,
+    .is_present         = fdd_media_is_present,
+    .is_empty           = fdd_media_is_empty,
+    .is_write_protected = fdd_media_is_write_protected,
+    .get_path           = fdd_media_get_path,
+    .mount              = fdd_mount,
+    .eject              = fdd_eject,
+    .reload             = NULL,
+};
 
 int
 fdd_hole(void *priv)

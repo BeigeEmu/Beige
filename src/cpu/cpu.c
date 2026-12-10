@@ -295,6 +295,7 @@ int cpu_cyrix_alignment;
 int cpu_cpurst_on_sr;
 int cpu_use_exec = 0;
 int cpu_override_interpreter;
+int cpu_legacy_808x;
 int CPUID;
 
 /* Board-supplied control of a stoppable CPU clock. Consulted only for the
@@ -342,6 +343,8 @@ int is_cx486slce;
 int is_gxm;
 gxm_t gxm;
 int hasfpu;
+
+int fpu_irq = 13;
 
 int timing_rr;
 int timing_mr;
@@ -896,6 +899,8 @@ cpu_set(void)
 {
     if (cpu_f == NULL)
         return;
+
+    fpu_irq = machine_has_bus(machine, MACHINE_BUS_CBUS) ? 8 : 13;
 
     cpu_inited = 1;
     cpu_lapic_reset_all();
@@ -2798,8 +2803,10 @@ cpu_set(void)
                 cpu_exec = exec386_2386;
     } else if (cpu_s->cpu_type >= CPU_286)
         cpu_exec = exec386_2386;
-    else if (is_nec)
+    else if (is_nec && cpu_legacy_808x)
         cpu_exec = execvx0;
+    else if (!is186 || is_nec)
+        cpu_exec = cpu_legacy_808x ? execx86 : execxtce;
     else
         cpu_exec = execx86;
     mmx_init();
@@ -6311,7 +6318,7 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
     if (addr == 0xf0) {
         /* Writes to F0 clear FPU error and deassert the interrupt. */
         if (is286) {
-            picintc(1 << 13);
+            picintc(1 << fpu_irq);
             /* The board's IGNNE# latch: set only while FERR# is up, which
                clears it as it goes down (x87_ferr_clear). Beige: one latch
                for the board, wired to every processor, and FERR# the OR of

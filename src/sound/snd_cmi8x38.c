@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include <beige/device.h>
@@ -55,6 +56,10 @@ enum {
 };
 
 #define CMI8X38_IN_RING 16384 /* Beige: host input frames held for the ADC */
+#define CMI8X38_IN_HOST 0     /* Beige: in_ring values: host L/R, line L/R, CD L/R */
+#define CMI8X38_IN_LINE 2
+#define CMI8X38_IN_CD   4
+#define CMI8X38_IN_CH   6
 
 typedef struct cmi8x38_dma_t {
     uint8_t           id;
@@ -132,11 +137,13 @@ typedef struct _cmi8x38_ {
     int cd_vol_l;
     int cd_vol_r;
 
-    /* Beige: the host's input frames (at in_rate) waiting for the ADC. */
-    int16_t  in_ring[CMI8X38_IN_RING * 2];
+    /* Beige: the ADC's inputs (at in_rate) waiting for it, CMI8X38_IN_CH
+       values a frame: the host's input, the emulated line and CD inputs. */
+    int16_t  in_ring[CMI8X38_IN_RING * CMI8X38_IN_CH];
     uint32_t in_wr;
     int      in_rate;
     int      in_started;
+    int      in_line; /* Beige: an emulated line input drives the last block */
 } cmi8x38_t;
 
 #ifdef ENABLE_CMI8X38_LOG
@@ -1260,14 +1267,14 @@ cmi8x38_codec_frames(cmi8x38_dma_t *dma, int n)
     }
 }
 
-/* Beige: one frame of the host's input at the channel's rate (linear
+/* Beige: one frame of the ADC's inputs at the channel's rate (linear
    interpolation; silence while none has come). */
 static void
-cmi8x38_record_input_frame(cmi8x38_dma_t *dma, int *l, int *r)
+cmi8x38_record_input_frame(cmi8x38_dma_t *dma, int *in)
 {
     const cmi8x38_t *dev   = dma->dev;
-    const uint32_t   i0    = dma->in_rd % CMI8X38_IN_RING;
-    const uint32_t   i1    = (dma->in_rd + 1) % CMI8X38_IN_RING;
+    const uint32_t   i0    = (dma->in_rd % CMI8X38_IN_RING) * CMI8X38_IN_CH;
+    const uint32_t   i1    = ((dma->in_rd + 1) % CMI8X38_IN_RING) * CMI8X38_IN_CH;
     const uint32_t   avail = dev->in_wr - dma->in_rd;
 
     /* The host's input comes in blocks (20 ms); 40 ms in hand keeps the ADC
@@ -1276,12 +1283,13 @@ cmi8x38_record_input_frame(cmi8x38_dma_t *dma, int *l, int *r)
         dma->in_primed = 1;
     if (!dma->in_primed || (avail < 2)) {
         dma->in_primed = 0;
-        *l = *r = 0;
+        for (int ch = 0; ch < CMI8X38_IN_CH; ch++)
+            in[ch] = 0;
         return;
     }
 
-    *l = (int) (dev->in_ring[i0 * 2] + (dev->in_ring[i1 * 2] - dev->in_ring[i0 * 2]) * dma->in_frac);
-    *r = (int) (dev->in_ring[i0 * 2 + 1] + (dev->in_ring[i1 * 2 + 1] - dev->in_ring[i0 * 2 + 1]) * dma->in_frac);
+    for (int ch = 0; ch < CMI8X38_IN_CH; ch++)
+        in[ch] = (int) (dev->in_ring[i0 + ch] + (dev->in_ring[i1 + ch] - dev->in_ring[i0 + ch]) * dma->in_frac);
 
     dma->in_frac += (double) dev->in_rate / dma->rate;
     while ((dma->in_frac >= 1.0) && ((dev->in_wr - dma->in_rd) > 1)) {
@@ -1292,38 +1300,63 @@ cmi8x38_record_input_frame(cmi8x38_dma_t *dma, int *l, int *r)
         dma->in_frac = 0.0;
 }
 
-/* Beige: what the ADC hears. The host's input is the line in (stereo) and
-   the microphone (its mono sum), as for the Sound Blaster core, selected by
-   the SB16 mixer's input controls (3Dh/3Eh, ADC left/right); the mic record
-   boost (extension index F0h bit 0) adds 20 dB. Digital wave recording
-   (24h bits 3/2) adds the other channel's playback, left/right. */
+/* Beige: an SB16 mixer volume (2 dB steps from 0 dB at 31, bits 7:3). */
+static double
+cmi8x38_sb_vol(uint8_t reg)
+{
+    return pow(10.0, ((double) (reg >> 3) - 31.0) * 0.1);
+}
+
+/* Beige: what the ADC hears, from the SB16 mixer's input switches 3Dh/3Eh
+   (ADC left/right: bit 0 mic, 2/1 CD left/right, 4/3 line left/right). The
+   host's input is the microphone (its mono sum; the extension index F0h bit
+   0 boosts it 20 dB), and the line input while nothing emulated drives it.
+   What is cabled to the line and CD inputs (a TV card, the CD-ROM drives)
+   reaches the switches through the Line (38h/39h) and CD (36h/37h)
+   volumes. Digital wave recording (24h bits 3/2) adds the other channel's
+   playback, left/right. The FM (bits 6/5) and Aux (25h bits 7/6) routes
+   have nothing emulated behind them. */
 static void
 cmi8x38_record_source(cmi8x38_dma_t *dma, int *l, int *r)
 {
     cmi8x38_t               *dev   = dma->dev;
     const sb_ct1745_mixer_t *mixer = &dev->sb->mixer_sb16;
     const cmi8x38_dma_t     *other = &dev->dma[!dma->id];
-    int                      in_l;
-    int                      in_r;
+    const uint8_t            sw[2] = { mixer->input_selector_left, mixer->input_selector_right };
+    int                      in[CMI8X38_IN_CH];
+    double                   line[2];
+    double                   cd[2];
+    double                   out[2];
     int                      mic;
 
-    cmi8x38_record_input_frame(dma, &in_l, &in_r);
+    cmi8x38_record_input_frame(dma, in);
 
-    mic = (in_l + in_r) / 2;
+    mic = (in[CMI8X38_IN_HOST] + in[CMI8X38_IN_HOST + 1]) / 2;
     if (mixer->regs[0xf0] & 0x01)
         mic *= 10;
 
-    /* One host signal is not on both jacks: a side with a line input
-       selected hears it there, else through the mic if that is selected
-       (Windows 2000's driver selects every source by default). */
-    if (mixer->input_selector_left & (INPUT_LINE_L | INPUT_LINE_R))
-        *l = ((mixer->input_selector_left & INPUT_LINE_L) ? in_l : 0) + ((mixer->input_selector_left & INPUT_LINE_R) ? in_r : 0);
-    else
-        *l = (mixer->input_selector_left & INPUT_MIC) ? mic : 0;
-    if (mixer->input_selector_right & (INPUT_LINE_L | INPUT_LINE_R))
-        *r = ((mixer->input_selector_right & INPUT_LINE_L) ? in_l : 0) + ((mixer->input_selector_right & INPUT_LINE_R) ? in_r : 0);
-    else
-        *r = (mixer->input_selector_right & INPUT_MIC) ? mic : 0;
+    if (dev->in_line) {
+        line[0] = in[CMI8X38_IN_LINE] * cmi8x38_sb_vol(mixer->regs[0x38]);
+        line[1] = in[CMI8X38_IN_LINE + 1] * cmi8x38_sb_vol(mixer->regs[0x39]);
+    } else {
+        line[0] = in[CMI8X38_IN_HOST];
+        line[1] = in[CMI8X38_IN_HOST + 1];
+    }
+    cd[0] = in[CMI8X38_IN_CD] * cmi8x38_sb_vol(mixer->regs[0x36]);
+    cd[1] = in[CMI8X38_IN_CD + 1] * cmi8x38_sb_vol(mixer->regs[0x37]);
+
+    for (int ch = 0; ch < 2; ch++) {
+        out[ch] = ((sw[ch] & INPUT_LINE_L) ? line[0] : 0.0) + ((sw[ch] & INPUT_LINE_R) ? line[1] : 0.0)
+                  + ((sw[ch] & INPUT_CD_L) ? cd[0] : 0.0) + ((sw[ch] & INPUT_CD_R) ? cd[1] : 0.0);
+        /* With the host's input on the line jack, it is not on the mic
+           too: a side with a line input selected hears it there, else
+           through the mic if that is selected (Windows 2000's driver
+           selects every source by default). */
+        if ((sw[ch] & INPUT_MIC) && (dev->in_line || !(sw[ch] & (INPUT_LINE_L | INPUT_LINE_R))))
+            out[ch] += mic;
+    }
+    *l = (int) out[0];
+    *r = (int) out[1];
 
     if (other->playback_enabled) {
         if (dev->io_regs[0x24] & 0x08)
@@ -1472,11 +1505,18 @@ cmi8x38_put_buffer(int16_t *buffer, int len, void *priv)
 
     dev->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
 
-    for (int c = 0; c < len; c++) {
-        const uint32_t i = dev->in_wr % CMI8X38_IN_RING;
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    dev->in_line         = (eline != NULL);
 
-        dev->in_ring[i * 2]     = buffer[c * 2];
-        dev->in_ring[i * 2 + 1] = buffer[c * 2 + 1];
+    for (int c = 0; c < len; c++) {
+        int16_t *f = &dev->in_ring[(dev->in_wr % CMI8X38_IN_RING) * CMI8X38_IN_CH];
+
+        for (int ch = 0; ch < 2; ch++) {
+            f[CMI8X38_IN_HOST + ch] = buffer[c * 2 + ch];
+            f[CMI8X38_IN_LINE + ch] = eline ? eline[c * 2 + ch] : 0;
+            f[CMI8X38_IN_CD + ch]   = ecd ? ecd[c * 2 + ch] : 0;
+        }
         dev->in_wr++;
     }
 
@@ -1839,7 +1879,7 @@ cmi8x38_init(const device_t *info)
     cmi8x38_speed_changed(dev);
 
     /* Initialize playback handler and CD audio filter. */
-    sound_in_add_handler(cmi8x38_put_buffer, dev); /* Beige: recording */
+    sound_in_add_handler_ex(cmi8x38_put_buffer, dev, SOUND_IN_OWN_INPUTS); /* Beige: recording */
     dev->src_snd = sound_source_add_stream(I_NORMAL, cmi8x38_get_buffer, dev);
     dev->clock   = sound_source_get_pos_ptr(dev->src_snd);
     sound_set_cd_audio_filter(sb16_awe32_filter_cd_audio, dev->sb);

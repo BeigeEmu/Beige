@@ -31,6 +31,9 @@ typedef struct _sound_backend_ {
     void        (*give_buffer)(void *priv, void *src, const void *buf, int size, int gain);
     void *      (*init_source)(void *priv, int sample_rate, int buffer_size);
     void        (*close_source)(void *priv, void *src);
+    /* Optional: a source at another rate that continues where old ends; old is
+       no longer fed, plays what it has queued and is then closed. */
+    void *      (*replace_source)(void *priv, void *old, int sample_rate, int buffer_size);
     const char *(*get_output_devices)(void);
     void       *(*init)(void);
     void        (*close)(void *priv);
@@ -69,6 +72,7 @@ extern void                  sound_backend_give_buffer(void *src, const void *bu
                                                        int size, int gain);
 extern void                  sound_backend_close_source(void *src);
 extern void *                sound_backend_init_source(int sample_rate, int buffer_size);
+extern void *                sound_backend_replace_source(void *old, int sample_rate, int buffer_size);
 extern void                  sound_backend_close(void);
 extern void                  sound_backend_init(void);
 
@@ -177,6 +181,29 @@ extern void sound_in_add_handler(void (*put_buffer)(int16_t *buffer,
                                                      int len, void *priv),
                                  void *priv);
 
+/* Beige: emulated analog inputs. Devices cabled to the sound card's line or
+   CD input (TV cards, the CD-ROM drives) hand their signal, before the card's
+   mixer, to sound_ain_write(), and the sound cards' ADCs record it from
+   sound_in_get_ain(), mixed as their record source switches say. */
+enum {
+    SOUND_AIN_LINE = 0,
+    SOUND_AIN_CD,
+    SOUND_AIN_MAX
+};
+/* A handler that mixes the emulated inputs itself: it gets the host's input
+   alone, and takes line and CD from sound_in_get_ain(). Other handlers get
+   the host's input with the emulated line input added to it. */
+#define SOUND_IN_OWN_INPUTS 1
+extern void           sound_in_add_handler_ex(void (*put_buffer)(int16_t *buffer, int len, void *priv),
+                                              void *priv, int flags);
+extern void          *sound_ain_add(void *owner, int rate);
+extern void           sound_ain_remove(void *ain, void *owner);
+extern void           sound_ain_write(void *ain, int input, double l, double r);
+extern void           sound_ain_commit(void *ain);
+/* During a put_buffer call: the emulated input's block (len stereo frames, at
+   the same rate as the host's input), or NULL when nothing drives it. */
+extern const int16_t *sound_in_get_ain(int input);
+
 struct pc_timer_t;
 extern uint64_t sound_poll_offset_delay(struct pc_timer_t *timer, uint64_t latch);
 
@@ -244,9 +271,6 @@ extern void        al_set_midi(int freq, int buf_size);
 extern void        sound_reopen_input(void);
 extern void        sound_reopen_output(void);
 
-#ifdef bool
-extern bool        fast_forward;
-#endif
 
 extern unsigned long long src_freqs[I_MAX];
 
@@ -440,6 +464,7 @@ extern const device_t speaker_device;
 extern const device_t speaker_pc98_device;
 
 /* PC-98 C-BUS sound boards. */
+extern const device_t sb_16_ct2720_device;
 extern const device_t pc98_26k_device;
 extern const device_t pc98_86_device;
 extern const device_t pc98_speakboard_device;

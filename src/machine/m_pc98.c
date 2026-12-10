@@ -39,12 +39,11 @@
 #include <beige/snd_speaker.h>
 #include <beige/video.h>
 #include <beige/vid_pc98.h>
-#include <beige/pc98_ppi8255.h>
-#include <beige/pc98_i8251.h>
 #include <beige/pc98_log.h>
 #include <beige/pc98_mouse.h>
 #include <beige/plat.h>
 #include <beige/plat_unused.h>
+#include <beige/ppi.h>
 
 #define PC98_PIT_CLOCK 1996800u
 #define PC98_FDC_IRQ   11 /* slave 8259 IR3 */
@@ -134,7 +133,12 @@ extern void softresetx86(void);
 /* Start with a small keyboard FIFO and grow it if the guest stops draining
  * the USART. Dropping a queued break byte would leave that guest key held. */
 #define PC98_KBD_FIFO_INITIAL 64u
-#define PC98_KBD_BYTE_US      (11.0 * 1000000.0 / 19200.0) /* start + 8 data + parity + stop */
+#define PC98_KBD_BAUD         19200u
+#define PC98_KBD_FRAME_BITS   11u /* start + 8 data + parity + stop */
+#define PC98_KBD_BYTE_US      (PC98_KBD_FRAME_BITS * 1000000.0 / PC98_KBD_BAUD)
+#define PC98_KBD_TICKS(ms)    (((ms) * PC98_KBD_BAUD + PC98_KBD_FRAME_BITS * 1000u - 1) / (PC98_KBD_FRAME_BITS * 1000u))
+#define PC98_KBD_FIRST_REPEAT PC98_KBD_TICKS(500u)
+#define PC98_KBD_REPEAT       PC98_KBD_TICKS(60u)
 
 /* NEC uPD4990A-compatible serial RTC as wired in PC-9801VM/VX-class
  * systems.  Port 20h supplies C0/C1/C2, STB, CLK and DATA IN; DATA OUT
@@ -264,14 +268,15 @@ pc98_configure_ram_map(void)
 }
 
 typedef struct pc98_mb_t {
-    pc98_ppi8255_t ppi_sys;
-    pc98_ppi8255_t ppi_prn;
-    pc98_ppi8255_t ppi_mouse;
+    i8255_t        ppi_sys;
+    i8255_t        ppi_prn;
+    i8255_t        ppi_mouse;
+    uint8_t        ppi_quiet; /* suppress pin callbacks during reset */
     pc98_mouse_t   mouse;
     pc_timer_t     mouse_timer;
     lpt_t         *printer;
-    pc98_i8251_t   usart_kbd;
-    pc98_i8251_t   usart_rs;
+    void          *usart_kbd; /* keyboard 8251, a device_t instance of the shared core */
+    void          *usart_rs; /* RS-232C 8251, a device_t instance of the shared core */
 
     pit_t        *pit;
     fdc_t        *fdc;
@@ -282,8 +287,6 @@ typedef struct pc98_mb_t {
     uint8_t       sdip_bank;
     uint8_t       display_frequency;
 
-    uint8_t dma_autoinc[4];
-    uint8_t dma_autoinc_latch;
     uint8_t dma_access_ctrl;
     uint8_t fdc_ctrl_1mb;
     uint8_t fdc_ctrl_640;
@@ -374,8 +377,20 @@ typedef struct pc98_mb_t {
     size_t   kbd_count;
     size_t   kbd_capacity;
     uint8_t  host_down[512];
+    uint8_t  host_code[512];
     uint8_t  kbd_code_users[128];
+    uint16_t kbd_repeat_scan;
+    uint16_t kbd_repeat_ticks;
+    uint8_t  host_keyboard_layout;
+    double   artic_ratio; /* ARTIC counts per CPU clock */
 } pc98_mb_t;
+
+/* Key mapping enum */
+enum {
+    PC98_HOST_KEYS_NATIVE,
+    PC98_HOST_KEYS_US,
+    PC98_HOST_KEYS_US_PLAMO
+};
 
 /* Translate the normalized Beige host scan index (Set-1 position for
  * ordinary keys) to a PC-98 keyboard scan value. */
@@ -502,35 +517,47 @@ pc98_translate_scan(uint16_t scan)
     }
 }
 
-/* Host keys arrive on the UI (or automation) thread, while the 8251 and IRQ1
- * belong to the emulation thread.  The FIFO is the only state the two share:
- * the host side only appends to it, under kbd_lock, and bytes move into the
- * 8251 only from the emulation thread (the port handlers and kbd_timer).
- * Pumping from both threads let two deliveries race for the last queued
- * byte, wrapping kbd_count and replaying stale codes until the BIOS key
- * buffer overflowed into continuous beeping with the keyboard locked out. */
-static void
-pc98_kbd_pump(pc98_mb_t *d)
+/* Optional host-side US ANSI symbol adaptation. The guest still receives
+ * PC-98 make/break codes, and must use its Japanese alphanumeric keymap.
+ * A nonnegative shift value overrides Shift for this make only. Plamo's
+ * built-in Linux keymap exchanges the standard PC-98 ` and ~ positions. */
+static uint8_t
+pc98_translate_us_scan(uint16_t scan, int shifted, int layout, int *shift)
 {
-    thread_wait_mutex(d->kbd_lock);
-    if (d->kbd_count && (d->usart_kbd.command & 0x04) && !(d->usart_kbd.status & PC98_I8251_ST_RXRDY)) {
-        pc98_i8251_receive(&d->usart_kbd, d->kbd_fifo[d->kbd_rp], 0, 0);
-        d->kbd_rp = (d->kbd_rp + 1) % d->kbd_capacity;
-        d->kbd_count--;
-        if (!d->kbd_count)
-            d->kbd_rp = 0;
+    static const struct {
+        uint16_t scan;
+        uint8_t  code[2];
+        uint8_t  shift[2];
+    } symbols[] = {
+        { 0x03, { 0x02, 0x1a }, { 0, 0 } }, /* 2 @ */
+        { 0x07, { 0x06, 0x0c }, { 0, 0 } }, /* 6 ^ */
+        { 0x08, { 0x07, 0x06 }, { 0, 1 } }, /* 7 & */
+        { 0x09, { 0x08, 0x27 }, { 0, 1 } }, /* 8 * */
+        { 0x0a, { 0x09, 0x08 }, { 0, 1 } }, /* 9 ( */
+        { 0x0b, { 0x0a, 0x09 }, { 0, 1 } }, /* 0 ) */
+        { 0x0c, { 0x0b, 0x33 }, { 0, 1 } }, /* - _ */
+        { 0x0d, { 0x0b, 0x26 }, { 1, 1 } }, /* = + */
+        { 0x1a, { 0x1b, 0x1b }, { 0, 1 } }, /* [ { */
+        { 0x1b, { 0x28, 0x28 }, { 0, 1 } }, /* ] } */
+        { 0x27, { 0x26, 0x27 }, { 0, 0 } }, /* ; : */
+        { 0x28, { 0x07, 0x02 }, { 1, 1 } }, /* ' " */
+        { 0x2b, { 0x0d, 0x0d }, { 0, 1 } }, /* backslash | */
+        { 0x39, { 0x34, 0x34 }, { 0, 0 } }  /* space */
+    };
+
+    if (scan == 0x29) {
+        *shift = 1;
+        if (layout == PC98_HOST_KEYS_US_PLAMO)
+            return shifted ? 0x0c : 0x1a;
+        return shifted ? 0x1a : 0x0c;
     }
-    thread_release_mutex(d->kbd_lock);
-}
-
-static void
-pc98_kbd_tick(void *priv)
-{
-    pc98_mb_t *d = (pc98_mb_t *) priv;
-
-    /* One 8251 character time at the keyboard's 19200 bps. */
-    timer_advance_u64(&d->kbd_timer, (uint64_t) (PC98_KBD_BYTE_US * TIMER_USEC));
-    pc98_kbd_pump(d);
+    for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++) {
+        if (symbols[i].scan == scan) {
+            *shift = symbols[i].shift[shifted];
+            return symbols[i].code[shifted];
+        }
+    }
+    return pc98_translate_scan(scan);
 }
 
 static void
@@ -538,7 +565,9 @@ pc98_kbd_clear(pc98_mb_t *d)
 {
     thread_wait_mutex(d->kbd_lock);
     d->kbd_rp = d->kbd_count = 0;
+    d->kbd_repeat_ticks = 0;
     memset(d->host_down, 0, sizeof(d->host_down));
+    memset(d->host_code, 0xff, sizeof(d->host_code));
     memset(d->kbd_code_users, 0, sizeof(d->kbd_code_users));
     thread_release_mutex(d->kbd_lock);
 }
@@ -574,42 +603,140 @@ pc98_kbd_queue(pc98_mb_t *d, uint8_t value)
     d->kbd_count++;
 }
 
+/* Called with kbd_lock held. Always restore the physical host Shift state
+ * before the next event, including when another ordinary key is held. */
+static void
+pc98_kbd_make(pc98_mb_t *d, uint8_t code, int shift)
+{
+    int change_shift = shift >= 0 && shift != !!d->kbd_code_users[0x70];
+
+    if (change_shift)
+        pc98_kbd_queue(d, shift ? 0x70 : 0xf0);
+    pc98_kbd_queue(d, code);
+    if (change_shift)
+        pc98_kbd_queue(d, shift ? 0xf0 : 0x70);
+}
+
+static int
+pc98_kbd_can_repeat(uint8_t code)
+{
+    return code < 0x70 && code != 0x60 && code != 0x61; /* STOP and COPY are actions. */
+}
+
+/* A host symbol may change its translated key when Shift changes. Retire the
+ * old mapping before making the new one, respecting aliases still held. */
+static void
+pc98_kbd_repeat(pc98_mb_t *d)
+{
+    uint16_t scan = d->kbd_repeat_scan;
+    uint8_t  code = d->host_code[scan];
+    uint8_t  next = code;
+    int      shift = -1;
+
+    if (d->host_keyboard_layout != PC98_HOST_KEYS_NATIVE)
+        next = pc98_translate_us_scan(scan, !!d->kbd_code_users[0x70],
+                                      d->host_keyboard_layout, &shift);
+    if (next != code) {
+        if (--d->kbd_code_users[code] == 0)
+            pc98_kbd_queue(d, (uint8_t) (code | 0x80));
+        d->host_code[scan] = next;
+        if (next != 0xff && d->kbd_code_users[next]++ == 0)
+            pc98_kbd_make(d, next, shift);
+        if (!pc98_kbd_can_repeat(next))
+            d->kbd_repeat_ticks = 0;
+        return;
+    }
+
+    /* NEC's keyboard sends a break and a make for each repeat. The VX BIOS
+     * toggles its held-key bit for every byte, so another make alone clears it. */
+    pc98_kbd_queue(d, (uint8_t) (code | 0x80));
+    pc98_kbd_make(d, code, shift);
+}
+
+static void
+pc98_kbd_tick(void *priv)
+{
+    int                can_receive;
+    pc98_mb_t         *d  = (pc98_mb_t *) priv;
+    serial_endpoint_t *ep = i8251_endpoint(d->usart_kbd);
+
+    /* Only the emulation thread advances the USART and raises IRQ1. The
+     * host side only changes key state and queues transitions under the lock. */
+    timer_advance_u64(&d->kbd_timer, (uint64_t) (PC98_KBD_BYTE_US * TIMER_USEC));
+    thread_wait_mutex(d->kbd_lock);
+    can_receive = serial_endpoint_can_receive(ep);
+    if (d->kbd_repeat_ticks && --d->kbd_repeat_ticks == 0) {
+        d->kbd_repeat_ticks = PC98_KBD_REPEAT;
+        /* Physical transitions take precedence if the guest falls behind. */
+        if (can_receive && !d->kbd_count)
+            pc98_kbd_repeat(d);
+    }
+    if (can_receive && d->kbd_count) {
+        serial_endpoint_receive(ep, d->kbd_fifo[d->kbd_rp]);
+        d->kbd_rp = (d->kbd_rp + 1) % d->kbd_capacity;
+        if (--d->kbd_count == 0)
+            d->kbd_rp = 0;
+    }
+    thread_release_mutex(d->kbd_lock);
+}
+
 static void
 pc98_keyboard_host(uint16_t scan, int down, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
     uint8_t    code;
+    int        shift = -1;
 
     if (scan >= 512)
         return;
     down = !!down;
-    code = pc98_translate_scan(scan);
-
     thread_wait_mutex(d->kbd_lock);
-    if (d->host_down[scan] != down) {
-        d->host_down[scan] = (uint8_t) down;
-
-        /* Left/right modifiers share one physical PC-98 key. Keep that guest
-         * key held until both corresponding host keys have been released. */
-        if (code == 0xff)
-            ;
-        else if (down) {
-            if (d->kbd_code_users[code]++ == 0)
-                pc98_kbd_queue(d, code);
-        } else if (d->kbd_code_users[code] && --d->kbd_code_users[code] == 0) {
+    /* Host auto-repeat is independent of the emulated keyboard clock. */
+    if (down == d->host_down[scan]) {
+        thread_release_mutex(d->kbd_lock);
+        return;
+    }
+    d->host_down[scan] = down;
+    code = d->host_code[scan];
+    if (!down) {
+        if (code != 0xff && --d->kbd_code_users[code] == 0)
             pc98_kbd_queue(d, (uint8_t) (code | 0x80));
+        d->host_code[scan] = 0xff;
+        if (d->kbd_repeat_scan == scan)
+            d->kbd_repeat_ticks = 0;
+    } else {
+        code = d->host_keyboard_layout == PC98_HOST_KEYS_NATIVE ? pc98_translate_scan(scan) :
+               pc98_translate_us_scan(scan, !!d->kbd_code_users[0x70], d->host_keyboard_layout, &shift);
+        d->host_code[scan] = code;
+        if (code != 0xff && d->kbd_code_users[code]++ == 0) {
+            pc98_kbd_make(d, code, shift);
+            if (pc98_kbd_can_repeat(code)) {
+                d->kbd_repeat_scan  = scan;
+                d->kbd_repeat_ticks = PC98_KBD_FIRST_REPEAT;
+            }
         }
     }
     thread_release_mutex(d->kbd_lock);
 }
 
 static void
-pc98_kbd_tx(void *opaque, uint8_t value)
+pc98_kbd_dev_write(struct serial_s *serial, void *priv, uint8_t data)
 {
-    pc98_mb_t *d = (pc98_mb_t *) opaque;
+    (void) serial;
+    pc98_mb_t *d = (pc98_mb_t *) priv;
     /* The standard pre-119 keyboard meaningfully requires reset only; later
      * 9xh command families are keyboard-model specific. */
-    if (value == 0xff)
+    if (data == 0xff)
+        pc98_kbd_clear(d);
+}
+
+/* A UART BREAK from the guest resets the keyboard. */
+static void
+pc98_kbd_control(void *priv, uint32_t flags)
+{
+    pc98_mb_t *d = (pc98_mb_t *) priv;
+
+    if (flags & CHAR_COM_BREAK)
         pc98_kbd_clear(d);
 }
 
@@ -627,11 +754,12 @@ static void
 pc98_rs_recalc_irq(pc98_mb_t *d)
 {
     uint8_t pending = 0;
-    if ((d->rs_irq_mask & 1) && (d->usart_rs.status & PC98_I8251_ST_RXRDY))
+    uint8_t status  = i8251_get_status(d->usart_rs);
+    if ((d->rs_irq_mask & 1) && (status & I8251_ST_RXRDY))
         pending = 1;
-    if ((d->rs_irq_mask & 2) && (d->usart_rs.status & PC98_I8251_ST_TXRDY))
+    if ((d->rs_irq_mask & 2) && (status & I8251_ST_TXRDY))
         pending = 1;
-    if ((d->rs_irq_mask & 4) && (d->usart_rs.status & PC98_I8251_ST_TXE))
+    if ((d->rs_irq_mask & 4) && (status & I8251_ST_TXEMPTY))
         pending = 1;
     d->rs_irq_pending = pending;
     if (pending)
@@ -645,6 +773,20 @@ pc98_rs_line(void *opaque, int level)
 {
     (void) level;
     pc98_rs_recalc_irq((pc98_mb_t *) opaque);
+}
+
+/* The RS-232C baud generator is PIT channel 2: its load count sets the
+ * TxC/RxC rate, which the 8251 divides further by its mode-word factor.
+ * The PIT load hook carries no priv, so the machine instance is parked here
+ * (cleared on close) - the same file-local context pattern as ppi_ctx_*. */
+static pc98_mb_t *pc98_baud_mb;
+
+static void
+pc98_rs_baud_load(uint8_t new_m, int new_count)
+{
+    (void) new_m;
+    if (pc98_baud_mb != NULL)
+        i8251_set_clock(pc98_baud_mb->usart_rs, (double) PC98_PIT_CLOCK / (double) new_count);
 }
 
 static uint8_t
@@ -924,9 +1066,21 @@ pc98_printer_control(pc98_mb_t *d)
         return;
     /* PC7 is the raw active-low PSTB pin; system PC6 forces it inactive.
      * The common host backend uses IBM's inverted STROBE control bit. */
-    int     inhibited = d->ppi_prn.dir_c_upper || (d->sys_port_c & PC98_SYS_C_PSTM);
-    uint8_t control   = (inhibited || (d->ppi_prn.latch[2] & 0x80u)) ? 0x0c : 0x0d;
+    int     inhibited = (d->ppi_prn.control & 0x08u) || (d->sys_port_c & PC98_SYS_C_PSTM);
+    uint8_t control   = (inhibited || (d->ppi_prn.output[2] & 0x80u)) ? 0x0c : 0x0d;
     lpt_write(2, control, d->printer);
+}
+
+static uint64_t
+pc98_mouse_period(const pc98_mb_t *d)
+{
+    return (uint64_t) ((1000000.0 / (120u >> d->mouse.divider)) * TIMER_USEC);
+}
+
+static void
+pc98_mouse_set_control(pc98_mb_t *d, uint8_t control)
+{
+    pc98_mouse_control(&d->mouse, control);
 }
 
 static void
@@ -934,27 +1088,22 @@ pc98_ppi_write_cb(void *opaque, unsigned port, uint8_t value)
 {
     pc98_ppi_ctx_t *c = (pc98_ppi_ctx_t *) opaque;
     pc98_mb_t      *d = c->mb;
-    (void) port;
+    if (d->ppi_quiet)
+        return;
     if (c->which == 1) {
-        if (port == 0 && !d->ppi_prn.dir_a && d->printer)
+        if (port == 0 && !(d->ppi_prn.control & 0x10u) && d->printer)
             lpt_write(0, value, d->printer);
         if (port == 2)
             pc98_printer_control(d);
     }
     if (c->which == 2 && port == 2) {
-        /* Ignore the latch while its pins are configured as inputs. The
-         * board's inhibit input remains pulled high after an 8255 reset. */
-        if (d->ppi_mouse.dir_c_upper)
-            d->mouse.control = 0x10;
-        else
-            pc98_mouse_control(&d->mouse, value);
-        /* Inhibiting the source stops future clock pulses. The edge-triggered
-         * 8259 retains a latched request until acknowledgement; withdrawing
-         * IRQ13 here would also erase a pending C-BUS card interrupt. */
+        /* An input nibble floats high, so INT# is inhibited after a reset. */
+        pc98_mouse_set_control(d, value);
     }
     if (c->which == 0 && port == 2) {
         /* Low three bits are the RS-232 interrupt mask on the common PC-98
          * system-PPI wiring. */
+        value          = d->ppi_sys.output[2];
         d->rs_irq_mask = value & 7;
         pc98_rs_recalc_irq(d);
 
@@ -966,12 +1115,42 @@ pc98_ppi_write_cb(void *opaque, unsigned port, uint8_t value)
     }
 }
 
+static uint8_t ppi_in_a(void *p) { return pc98_ppi_read_cb(p, 0); }
+static uint8_t ppi_in_b(void *p) { return pc98_ppi_read_cb(p, 1); }
+static uint8_t ppi_in_c(void *p) { return pc98_ppi_read_cb(p, 2); }
+static void    ppi_out_a(uint8_t v, void *p) { pc98_ppi_write_cb(p, 0, v); }
+static void    ppi_out_b(uint8_t v, void *p) { pc98_ppi_write_cb(p, 1, v); }
+static void    ppi_out_c(uint8_t v, void *p) { pc98_ppi_write_cb(p, 2, v); }
+
 static void
-pc98_ppi_intr_notify(void *opaque, unsigned group, int level)
+pc98_ppi_setup(i8255_t *ppi, pc98_ppi_ctx_t *ctx, uint8_t flags)
 {
-    (void) opaque;
-    (void) group;
-    (void) level;
+    i8255_set_priv(ppi, ctx);
+    i8255_set_flags(ppi, flags);
+    i8255_set_in(ppi, I8255_PORT_A, ppi_in_a);
+    i8255_set_in(ppi, I8255_PORT_B, ppi_in_b);
+    i8255_set_in(ppi, I8255_PORT_C, ppi_in_c);
+    i8255_set_out(ppi, I8255_PORT_A, ppi_out_a);
+    i8255_set_out(ppi, I8255_PORT_B, ppi_out_b);
+    i8255_set_out(ppi, I8255_PORT_C, ppi_out_c);
+}
+
+/* Apply an 8255 bit set/reset command to a board-level latch that is wired to
+ * port C pins but lives outside the chip (SHUT0/SHUT1 on PC-9801 286 machines).
+ * `mask` selects the pins latched externally. */
+static uint8_t
+pc98_bsr_latch(uint8_t latch, uint8_t bsr, uint8_t mask)
+{
+    uint8_t bit;
+
+    if (bsr & 0x80u) /* mode-set command, not a BSR command */
+        return latch;
+
+    bit = (uint8_t) (1u << ((bsr >> 1) & 7u));
+    if (!(bit & mask))
+        return latch;
+
+    return (uint8_t) ((bsr & 1u) ? (latch | bit) : (latch & (uint8_t) ~bit));
 }
 
 static uint8_t
@@ -992,7 +1171,7 @@ ppi_sys_in(uint16_t port, void *priv)
      * into the routine that asked for the reset.  Forcing these bits high
      * makes that path unreachable and turns every return-from-protected-mode
      * into a cold reboot.  pc98_ppi_read_cb() supplies the real pin state. */
-    return pc98_ppi8255_read(&d->ppi_sys, reg);
+    return i8255_read(&d->ppi_sys, reg);
 }
 static void
 pc98_speaker_update(pc98_mb_t *d)
@@ -1013,23 +1192,23 @@ ppi_sys_out(uint16_t port, uint8_t val, void *priv)
      * how the real wiring behaves.  The VX firmware never sends port C a
      * mode word at all - every write to 37h in the IPL is a BSR write. */
     if (reg == 3u)
-        d->sys_port_c = pc98_ppi8255_bsr_latch(d->sys_port_c, val, 0xffu);
+        d->sys_port_c = pc98_bsr_latch(d->sys_port_c, val, 0xffu);
     else if (reg == 2u)
         d->sys_port_c = (d->sys_port_c & ~PC98_SYS_C_BUZ) | (val & PC98_SYS_C_BUZ);
 
-    pc98_ppi8255_write(&d->ppi_sys, reg, val);
+    i8255_write(&d->ppi_sys, reg, val);
     pc98_printer_control(d);
     pc98_speaker_update(d);
 }
 static uint8_t
 ppi_prn_in(uint16_t port, void *priv)
 {
-    return pc98_ppi8255_read(&((pc98_mb_t *) priv)->ppi_prn, (port - 0x40u) >> 1);
+    return i8255_read(&((pc98_mb_t *) priv)->ppi_prn, (port - 0x40u) >> 1);
 }
 static void
 ppi_prn_out(uint16_t port, uint8_t val, void *priv)
 {
-    pc98_ppi8255_write(&((pc98_mb_t *) priv)->ppi_prn, (port - 0x40u) >> 1, val);
+    i8255_write(&((pc98_mb_t *) priv)->ppi_prn, (port - 0x40u) >> 1, val);
 }
 static int pc98_mouse_poll(void *priv);
 
@@ -1037,15 +1216,18 @@ static uint8_t
 ppi_mouse_in(uint16_t port, void *priv)
 {
     pc98_mouse_poll(priv);
-    return pc98_ppi8255_read(&((pc98_mb_t *) priv)->ppi_mouse, (port - 0x7fd9u) >> 1);
+    return i8255_read(&((pc98_mb_t *) priv)->ppi_mouse, (port - 0x7fd9u) >> 1);
 }
 static void
 ppi_mouse_out(uint16_t port, uint8_t val, void *priv)
 {
     /* Account for host motion up to the latch edge, including when a driver
      * polls without mouse interrupts or selects a slower interrupt divisor. */
+    pc98_mb_t *d   = (pc98_mb_t *) priv;
+    unsigned   reg = (port - 0x7fd9u) >> 1;
+
     pc98_mouse_poll(priv);
-    pc98_ppi8255_write(&((pc98_mb_t *) priv)->ppi_mouse, (port - 0x7fd9u) >> 1, val);
+    i8255_write(&d->ppi_mouse, reg, val);
 }
 
 static int
@@ -1066,14 +1248,12 @@ static void
 pc98_mouse_tick(void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
-    timer_advance_u64(&d->mouse_timer,
-                      (uint64_t) ((1000000.0 / (120u >> d->mouse.divider)) * TIMER_USEC));
     pc98_mouse_poll(d);
     /* INT6 belongs to slave IR5. It is a periodic hardware clock, including
      * when no motion occurs: some games also use it for animation timing. */
-    if (!(d->mouse.control & 0x10)) {
+    timer_advance_u64(&d->mouse_timer, pc98_mouse_period(d));
+    if (!(d->mouse.control & 0x10))
         picint(1u << 13);
-    }
 }
 
 static void
@@ -1082,39 +1262,33 @@ pc98_mouse_rate_out(uint16_t port, uint8_t value, void *priv)
     pc98_mb_t *d = (pc98_mb_t *) priv;
     (void) port;
     d->mouse.divider = value & 3u;
-    timer_set_delay_u64(&d->mouse_timer,
-                        (uint64_t) ((1000000.0 / (120u >> d->mouse.divider)) * TIMER_USEC));
+    timer_set_delay_u64(&d->mouse_timer, pc98_mouse_period(d));
 }
 
 static uint8_t
 usart_rs_in(uint16_t port, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
-    return pc98_i8251_read(&d->usart_rs, (port >> 1) & 1);
+    return i8251_read_ctl(d->usart_rs, (port >> 1) & 1);
 }
 static void
 usart_rs_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
-    pc98_i8251_write(&d->usart_rs, (port >> 1) & 1, val);
+    i8251_write_ctl(d->usart_rs, (port >> 1) & 1, val);
     pc98_rs_recalc_irq(d);
 }
 static uint8_t
 usart_kbd_in(uint16_t port, void *priv)
 {
-    pc98_mb_t *d   = (pc98_mb_t *) priv;
-    uint8_t    ret = pc98_i8251_read(&d->usart_kbd, (port >> 1) & 1);
-    if (!(port & 2))
-        pc98_kbd_pump(d);
-    return ret;
+    pc98_mb_t *d = (pc98_mb_t *) priv;
+    return i8251_read_ctl(d->usart_kbd, (port >> 1) & 1);
 }
 static void
 usart_kbd_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
-    pc98_i8251_write(&d->usart_kbd, (port >> 1) & 1, val);
-    if (port & 2)
-        pc98_kbd_pump(d);
+    i8251_write_ctl(d->usart_kbd, (port >> 1) & 1, val);
 }
 
 static unsigned
@@ -1139,11 +1313,12 @@ pit_out(uint16_t port, uint8_t val, void *priv)
 static void
 pc98_pit_irq(int new_out, int old_out, void *priv)
 {
-    (void) old_out;
     (void) priv;
-    if (new_out)
+    /* Reprogramming the PIT can report OUT high while it is already high.
+     * Only a rising edge should request another IRQ0. */
+    if (new_out && !old_out)
         picint(1u << 0);
-    else
+    else if (!new_out)
         picintc(1u << 0);
 }
 
@@ -1184,6 +1359,7 @@ pc98_pit_reset(pc98_mb_t *d)
     }
     pit_devs[0].set_out_func(d->pit, 0, pc98_pit_irq);
     pit_devs[0].set_out_func(d->pit, 1, pc98_pit_speaker);
+    pit_devs[0].set_load_func(d->pit, 2, pc98_rs_baud_load);
     pc98_pit_reclock(d);
     pc98_speaker_update(d);
 }
@@ -1222,11 +1398,8 @@ dma_page_out(uint16_t port, uint8_t val, void *priv)
         unsigned       ch        = (off + 1) & 3;
         const uint32_t page_addr = pc98_dma_effective_page(d, val);
 
-        /* Keep page/page_l as the byte the guest actually wrote (firmware can
-         * read it back), but apply the board mask before loading the combined
-         * 8237/page-latch address.  Otherwise the first byte after each page
-         * programming operation can escape to xxBxxxxx before the generic DMA
-         * core applies dma_mask while advancing AC. */
+        /* Preserve the full latch for changes to 0439h. Apply the board mask
+         * before loading the combined address so it covers the first byte. */
 #if PC98_LOG_ENABLED
         if (pc98_dma_logged < 200u)
             pclog("[PC98] DMA page write: channel %u <- %02X (effective=%02X, %s)\n",
@@ -1238,25 +1411,8 @@ dma_page_out(uint16_t port, uint8_t val, void *priv)
         dma[ch].ac                    = (dma[ch].ac & 0x0000ffffu) | page_addr;
     } else if (off == 4) {
         pc98_log("[PC98] DMA port 29h write: %02X (ch %u mode %u)\n", val, val & 3u, (val >> 2) & 3u);
-        d->dma_autoinc_latch    = val & 0x0fu;
-        d->dma_autoinc[val & 3] = (val >> 2) & 3;
         dma_set_pc98_autoinc((uint8_t) (val & 3u), (uint8_t) ((val >> 2) & 3u));
     }
-}
-
-static uint8_t
-dma_page_in(uint16_t port, void *priv)
-{
-    pc98_mb_t     *d   = (pc98_mb_t *) priv;
-    const unsigned off = (port - 0x21u) >> 1;
-
-    if (off < 4u) {
-        const unsigned ch = (off + 1u) & 3u;
-        return dma[ch].page_l;
-    }
-    if (off == 4u)
-        return d->dma_autoinc_latch;
-    return 0xffu;
 }
 
 /* 286-class PC-98 DMA access control, port 439h.  Bit 2 selects the
@@ -2415,23 +2571,35 @@ fdc_out(uint16_t port, uint8_t val, void *priv)
     }
 }
 
-/* ARTIC free-running timestamp device at 5Ch-5Fh.  The hardware exposes
- * overlapping 16-bit windows: offset 0 = cycle bits 15:0, offset 1 = 23:8.
- * Byte reads are supplied too because some diagnostics probe them directly. */
+/* ARTIC at 5Ch-5Fh: 24-bit counter at 307.2 kHz (PC-9800 Technical Data
+ * Book, Hardware 1993, p.89).  Word 5Ch = bits 15:0, 5Eh = bits 23:8;
+ * 5Fh reads bits 23:16 (UNDOCUMENTED 9801/9821, io_tstmp.txt). */
+#define PC98_ARTIC_HZ 307200.0
+
+static void
+pc98_artic_reclock(pc98_mb_t *d)
+{
+    d->artic_ratio = PC98_ARTIC_HZ / cpuclock;
+}
+
+static uint32_t
+pc98_artic_count(const pc98_mb_t *d)
+{
+    return (uint32_t) (tsc * d->artic_ratio) & 0x00ffffffu;
+}
+
 static uint8_t
 pc98_artic_inb(uint16_t port, void *priv)
 {
-    (void) priv;
-    const unsigned sh = (unsigned) (port - 0x5cu) * 8u;
-    return (uint8_t) (tsc >> sh);
+    static const uint8_t sh[4] = { 0u, 8u, 8u, 16u };
+    return (uint8_t) (pc98_artic_count((const pc98_mb_t *) priv) >> sh[(port - 0x5cu) & 3u]);
 }
 
 static uint16_t
 pc98_artic_inw(uint16_t port, void *priv)
 {
-    (void) priv;
     const unsigned off = (unsigned) ((port - 0x5cu) >> 1);
-    return (uint16_t) (tsc >> (off * 8u));
+    return (uint16_t) (pc98_artic_count((const pc98_mb_t *) priv) >> (off * 8u));
 }
 
 static void
@@ -2744,9 +2912,10 @@ pc98_install_io(pc98_mb_t *d)
 
     io_sethandler(0x20, 1, NULL, NULL, NULL, rtc_out, NULL, NULL, d);
     for (uint16_t p = 0x21; p <= 0x29; p += 2)
-        io_sethandler(p, 1, dma_page_in, NULL, NULL, dma_page_out, NULL, NULL, d);
+        io_sethandler(p, 1, NULL, NULL, NULL, dma_page_out, NULL, NULL, d);
     for (uint16_t p = 0x50; p <= 0x56; p += 2)
         io_sethandler(p, 1, NULL, NULL, NULL, nmi_ff_out, NULL, NULL, d);
+    pc98_artic_reclock(d);
     io_sethandler(0x5c, 4, pc98_artic_inb, pc98_artic_inw, NULL, NULL, NULL, NULL, d);
     io_sethandler(0x5f, 1, pc98_artic_inb, NULL, NULL, pc98_artic_wait, NULL, NULL, d);
     io_sethandler(0x64, 1, NULL, NULL, NULL, vrtc_clear_out, NULL, NULL, d);
@@ -2828,8 +2997,6 @@ pc98_mb_reset(void *priv)
     pc98_rtc_reset(&d->rtc);
     d->rs_irq_mask = d->rs_irq_pending = 0;
     pc98_kbd_clear(d);
-    memset(d->dma_autoinc, 0, sizeof(d->dma_autoinc));
-    d->dma_autoinc_latch = 0;
     for (uint8_t ch = 0; ch < 4; ch++)
         dma_set_pc98_autoinc(ch, 0);
     /* NEC's normal DMA mode masks A23-A20 (0439h MSK=1).  Legacy disk
@@ -2850,19 +3017,19 @@ pc98_mb_reset(void *priv)
         pc98_fdc_density(d, 0);
         fdc_write(2, 0x0cu, d->fdc);
     }
-    pc98_ppi8255_reset(&d->ppi_sys);
-    pc98_ppi8255_reset(&d->ppi_prn);
+    d->ppi_quiet = 1;
+    i8255_reset(&d->ppi_sys);
+    i8255_reset(&d->ppi_prn);
+    i8255_reset(&d->ppi_mouse);
+    d->ppi_quiet = 0;
     pc98_printer_control(d);
-    pc98_ppi8255_reset(&d->ppi_mouse);
+    d->ppi_mouse.output[0] = d->ppi_mouse.output[1] = 0;
+    d->ppi_mouse.output[2] = 0x10; /* INT# inhibited until the driver clears it */
     pc98_mouse_reset(&d->mouse);
     picintc(1u << 13);
-    timer_set_delay_u64(&d->mouse_timer, (uint64_t) ((1000000.0 / 120.0) * TIMER_USEC));
-    pc98_i8251_reset(&d->usart_kbd);
-    pc98_i8251_reset(&d->usart_rs);
-    pc98_i8251_set_cts(&d->usart_kbd, 1);
-    pc98_i8251_set_dsr(&d->usart_kbd, 1);
-    pc98_i8251_set_cts(&d->usart_rs, 1);
-    pc98_i8251_set_dsr(&d->usart_rs, 1);
+    timer_set_delay_u64(&d->mouse_timer, pc98_mouse_period(d));
+    /* Both USARTs are device_t instances and reset through the framework,
+     * coming up with CTS asserted. */
 }
 
 static void
@@ -2870,6 +3037,7 @@ pc98_mb_speed_changed(void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
     pc98_pit_reclock(d);
+    pc98_artic_reclock(d);
 }
 
 static void
@@ -2897,6 +3065,7 @@ pc98_mb_close(void *priv)
         mouse_set_poll(NULL, NULL);
     free(d->kbd_fifo);
     thread_close_mutex(d->kbd_lock);
+    pc98_baud_mb = NULL;
     free(d);
 }
 
@@ -2948,10 +3117,12 @@ pc98_mb_init(const device_t *info)
     d->video_dev = (void *) info->local;
     d->video     = pc9801_video_get_core(d->video_dev);
     d->model     = pc9801_video_get_model(d->video_dev);
+    d->host_keyboard_layout = machine_get_config_int("host_keyboard_layout");
     /* VX factory DIP defaults.  In particular SW2 bit 1 must be 1: a zero
      * selects Terminal Mode and the firmware intentionally avoids the normal
-     * local display path.  SW1 bit 0 selects the normal PC-98 24 kHz display. */
-    d->dsw1 = 0x01;
+     * local display path.  SW1 bit 0 selects the normal PC-98 24 kHz display.
+     * SW1-3 reads high for a CRT, rather than a plasma display. */
+    d->dsw1 = PC98_SW1_1 | PC98_SW1_3;
     d->dsw2 = 0xe3;
     if (d->model == PC98_MODEL_VX && machine_get_config_int("gdc_clock_fast"))
         d->dsw2 &= ~0x80u;
@@ -2974,12 +3145,32 @@ pc98_mb_init(const device_t *info)
     ppi_ctx_prn.which   = 1;
     ppi_ctx_mouse.mb    = d;
     ppi_ctx_mouse.which = 2;
-    pc98_ppi8255_init(&d->ppi_sys, &ppi_ctx_sys, pc98_ppi_read_cb, pc98_ppi_write_cb, pc98_ppi_intr_notify);
-    pc98_ppi8255_init(&d->ppi_prn, &ppi_ctx_prn, pc98_ppi_read_cb, pc98_ppi_write_cb, pc98_ppi_intr_notify);
-    pc98_ppi8255_init(&d->ppi_mouse, &ppi_ctx_mouse, pc98_ppi_read_cb, pc98_ppi_write_cb, pc98_ppi_intr_notify);
+    pc98_ppi_setup(&d->ppi_sys, &ppi_ctx_sys, 0);
+    pc98_ppi_setup(&d->ppi_prn, &ppi_ctx_prn, 0);
+    /* The mouse glue keeps INT# and the counter selects across a mode-set. */
+    pc98_ppi_setup(&d->ppi_mouse, &ppi_ctx_mouse, I8255_DONT_CLEAR_OUTPUT_LATCHES);
+    d->ppi_quiet = 1;
+    i8255_reset(&d->ppi_sys);
+    i8255_reset(&d->ppi_prn);
+    i8255_reset(&d->ppi_mouse);
+    d->ppi_quiet = 0;
+    d->ppi_mouse.output[2] = 0x10;
 
-    pc98_i8251_init(&d->usart_kbd, d, pc98_kbd_tx, pc98_kbd_rxrdy, NULL, NULL);
-    pc98_i8251_init(&d->usart_rs, d, NULL, pc98_rs_line, pc98_rs_line, pc98_rs_line);
+    /* The keyboard 8251 is board-owned (no COM port); the keyboard device on
+     * its endpoint digests the guest's commands. */
+    d->usart_kbd = device_add_params(&i8251_device, (void *) 0xff);
+    i8251_set_status_callbacks(d->usart_kbd, d, pc98_kbd_rxrdy, NULL, NULL);
+
+    const serial_device_t kbd_sd = {
+        .control_callback = pc98_kbd_control,
+        .dev_write        = pc98_kbd_dev_write,
+        .priv             = d
+    };
+    serial_endpoint_attach_device(i8251_endpoint(d->usart_kbd), &kbd_sd);
+    /* RS-232C runs the shared 8251 core on the COM1 slot: the port table hands
+     * the endpoint its chardev and PIT channel 2 sets the baud clock. */
+    d->usart_rs = device_add_params(&i8251_device, (void *) 0);
+    i8251_set_status_callbacks(d->usart_rs, d, pc98_rs_line, pc98_rs_line, pc98_rs_line);
 
     /* Genuine PC-98 interrupt/DMA decoders.  These functions are supplied by
      * the small core patches installed by apply_to_upd7220_code.py. */
@@ -2988,6 +3179,7 @@ pc98_mb_init(const device_t *info)
 
     d->pit           = (pit_t *) device_add(&i8253_ext_io_device);
     d->pit->dev_priv = d;
+    pc98_baud_mb     = d;
     pit_devs[0]      = pit_classic_intf;
     pit_devs[0].data = d->pit;
 
@@ -3004,6 +3196,15 @@ pc98_mb_init(const device_t *info)
 }
 
 static const device_config_t pc9801vx_config[] = {
+    { .name        = "host_keyboard_layout",
+      .description = "Host keyboard mapping",
+      .type        = CONFIG_SELECTION,
+      .default_int = PC98_HOST_KEYS_NATIVE,
+      .selection   = {
+          { .description = "PC-98 key positions", .value = PC98_HOST_KEYS_NATIVE },                 /* Preserve the original PC-98 key-position mapping. */
+          { .description = "US ANSI symbols (PC-98 keymap)", .value = PC98_HOST_KEYS_US },          /* Adapt US ANSI symbols for a PC-98 alphanumeric guest keymap. */
+          { .description = "US ANSI symbols (Plamo Linux)", .value = PC98_HOST_KEYS_US_PLAMO },     /* The tested Plamo installer exchanges the grave and tilde positions. */
+          { .description = "" } } },
     { .name        = "floppy_fixed_ports",
       .description = "Floppy port switching (SW3-1)",
       .type        = CONFIG_SELECTION,
@@ -3032,6 +3233,10 @@ static const device_config_t pc9801vx_config[] = {
       .description = "Skip BIOS timer checks (CPU upgrades)",
       .type        = CONFIG_BINARY,
       .default_int = 0 },
+    { .name        = "override_cpu_type",
+      .description = "Override CPU type in BDA (0480h)",
+      .type        = CONFIG_BINARY,
+      .default_int = 0 },
     { .name        = "",
       .type        = CONFIG_ADVANCED },
     { .name        = "gdc_clock_fast",
@@ -3050,6 +3255,26 @@ const device_t pc9801vx_device = {
     .name          = "NEC PC-9801VX",
     .internal_name = "pc9801vx",
     .config        = pc9801vx_config
+};
+
+/* Same with PC-9801VX's mapping function. These also apply to other PC-98 machines. */
+static const device_config_t pc9801bx4_config[] = {
+    { .name        = "host_keyboard_layout",
+      .description = "Host keyboard mapping",
+      .type        = CONFIG_SELECTION,
+      .default_int = PC98_HOST_KEYS_NATIVE,
+      .selection   = {
+          { .description = "PC-98 key positions", .value = PC98_HOST_KEYS_NATIVE },
+          { .description = "US ANSI symbols (PC-98 keymap)", .value = PC98_HOST_KEYS_US },
+          { .description = "US ANSI symbols (Plamo Linux)", .value = PC98_HOST_KEYS_US_PLAMO },
+          { .description = "" } } },
+    { .name = "", .type = CONFIG_END }
+};
+
+const device_t pc9801bx4_device = {
+    .name          = "NEC PC-9801BX4",
+    .internal_name = "pc9801bx4",
+    .config        = pc9801bx4_config
 };
 
 static const device_t pc9801vx_motherboard_device = {

@@ -26,6 +26,7 @@
 #include <beige/vid_pc98.h>
 #include <beige/video.h>
 #include <beige/ui.h>
+#include <beige/nvr.h>
 #include "cpu.h"
 #include <limits.h>
 
@@ -66,8 +67,10 @@ struct pc98_86box_t {
     uint64_t         vram_page_deadline;
     uint8_t          vram_write_read;
     uint8_t          in_vsync;
+    uint8_t          in_vblank;
     uint8_t          vrtc_armed;
     uint8_t          continuous_vrtc;
+    uint8_t          override_cpu_type;
     uint8_t          raster_phase;
     uint8_t          need_resize;
 #if PC98_LOG_ENABLED
@@ -417,6 +420,12 @@ ipl_bank_out(uint16_t port, uint8_t val, void *priv)
     (void) port;
     if (((val & 0xf0u) == 0x00u || (val & 0xf0u) == 0x10u) && ((val & 0xedu) == 0x00u)) {
         uint8_t bank = (val >> 1) & 1u;
+        /* The VX ITF reports a 286 even with a CPU upgrade. Update only the
+         * BDA CPU bits after ITF initialization, before the main BIOS boots. */
+        if (d->override_cpu_type && bank && !d->ipl_bank) {
+            uint8_t cpu_type = is386 ? 0x03u : 0x01u;
+            mem_writeb_phys(0x480u, (mem_readb_phys(0x480u) & ~0x03u) | cpu_type);
+        }
 #if PC98_LOG_ENABLED
         if (bank != d->ipl_bank)
             pclog("[PC98] IPL bank %u -> %u (43D=%02X)\n", d->ipl_bank, bank, val);
@@ -576,6 +585,7 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
     const unsigned   display_mode = g->mode & 0x22u;
     const int        mixed_mode   = (display_mode == 0x00u);
     const int        bitmap_mode  = (display_mode == 0x02u);
+    const int        hide_odd     = v->video_ff[4] && lr > 1u;
     const unsigned   active_lines = g->al ? ((unsigned) g->al << interlace) : 400u;
     unsigned         back_y       = 0;
 
@@ -629,6 +639,10 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
                  * VBP belongs to raster timing, not a row offset in this buffer. */
                 const unsigned dst_y = back_y + y * zoom + z;
                 if (dst_y < first || dst_y >= last || dst_y >= 400u || dst_y >= active_lines)
+                    continue;
+                /* The PC-98 200-line flip-flop blanks odd graphics rasters.
+                   The text layer is rendered independently. */
+                if (hide_odd && (dst_y & 1u))
                     continue;
 
                 for (unsigned w = 0; w < width_words; w++) {
@@ -998,11 +1012,18 @@ pc98_speed_changed(void *priv)
 }
 
 static void
+pc98_set_retrace(pc98_86box_t *d, int hblank)
+{
+    upd7220_set_retrace(&d->core.text_gdc, hblank, d->in_vsync, d->in_vblank);
+    upd7220_set_retrace(&d->core.graph_gdc, hblank, d->in_vsync, d->in_vblank);
+}
+
+static void
 pc98_begin_vsync(pc98_86box_t *d)
 {
-    d->in_vsync = 1;
-    upd7220_set_retrace(&d->core.text_gdc, 0, 1);
-    upd7220_set_retrace(&d->core.graph_gdc, 0, 1);
+    d->in_vsync  = 1;
+    d->in_vblank = 1;
+    pc98_set_retrace(d, 0);
     /* In one-shot mode, CRTV fires once after power-on and once per reset write at 64h. */
     if (d->vrtc_armed || d->continuous_vrtc) {
         d->vrtc_armed = 0;
@@ -1081,6 +1102,7 @@ static void
 pc98_arm_raster(pc98_86box_t *d, unsigned first_vsync_us)
 {
     d->in_vsync    = 0;
+    d->in_vblank   = 1;
     d->raster_line = 0;
     memset(d->gdc_clock_remainder, 0, sizeof(d->gdc_clock_remainder));
     for (unsigned i = 0; i < 2; i++)
@@ -1094,8 +1116,7 @@ pc98_arm_raster(pc98_86box_t *d, unsigned first_vsync_us)
     upd7220_enable_bus_timing(&d->core.graph_gdc, 1);
     upd7220_set_bus_position(&d->core.text_gdc, 0, 0);
     upd7220_set_bus_position(&d->core.graph_gdc, 0, 0);
-    upd7220_set_retrace(&d->core.text_gdc, 0, 0);
-    upd7220_set_retrace(&d->core.graph_gdc, 0, 0);
+    pc98_set_retrace(d, 0);
     timer_set_delay_u64(&d->scan_timer, TIMER_USEC * (uint64_t) first_vsync_us);
 }
 
@@ -1127,11 +1148,9 @@ pc98_scan_tick(void *priv)
     }
 
     if (d->raster_phase == 1) {
-        /* HBLANK is status bit 6 on both GDCs. Games use this short pulse to
-         * pace raster effects and line-at-a-time animation. */
+        /* Games use HBLANK to pace raster effects and line-at-a-time animation. */
         d->raster_phase = 2;
-        upd7220_set_retrace(&d->core.text_gdc, 1, d->in_vsync);
-        upd7220_set_retrace(&d->core.graph_gdc, 1, d->in_vsync);
+        pc98_set_retrace(d, 1);
         timer_advance_u64(&d->scan_timer, pc98_raster_phase_delay(d, 2));
         return;
     }
@@ -1146,8 +1165,6 @@ pc98_scan_tick(void *priv)
     /* End HBLANK and advance one scanline. Command/memory execution has its
      * own clock and no longer advances in coarse raster-sized batches. */
     d->raster_phase = 1;
-    upd7220_set_retrace(&d->core.text_gdc, 0, d->in_vsync);
-    upd7220_set_retrace(&d->core.graph_gdc, 0, d->in_vsync);
 
     uint16_t total_lines;
     uint16_t active_start;
@@ -1155,17 +1172,17 @@ pc98_scan_tick(void *priv)
     uint16_t vsync_start;
     pc98_raster_limits(d, &total_lines, &active_start, &active_end, &vsync_start);
 
-    if (++d->raster_line >= total_lines) {
+    d->raster_line++;
+    if (d->raster_line >= total_lines) {
         d->raster_line = 0;
         d->in_vsync    = 0;
-        upd7220_set_retrace(&d->core.text_gdc, 0, 0);
-        upd7220_set_retrace(&d->core.graph_gdc, 0, 0);
-    } else {
-        if (d->raster_line == active_end)
-            pc98_present_frame(d);
-        if (d->raster_line == vsync_start)
-            pc98_begin_vsync(d);
     }
+    d->in_vblank = d->raster_line < active_start || d->raster_line >= active_end;
+    pc98_set_retrace(d, 0);
+    if (d->raster_line == active_end)
+        pc98_present_frame(d);
+    if (d->raster_line == vsync_start)
+        pc98_begin_vsync(d);
 
     /* Sample display memory as the beam enters each active line. Writes to
      * an already scanned row must not redraw that row at frame end. */
@@ -1246,6 +1263,32 @@ pc98_bx4_available(void)
     return pc9801_video_firmware_available_for_model(PC98_MODEL_BX4);
 }
 
+#define PC98_MEMSW_FILE "pc98_memsw.nvr"
+
+static void
+pc98_memsw_load(pc98_86box_t *d)
+{
+    FILE   *fp = nvr_fopen(PC98_MEMSW_FILE, "rb");
+    uint8_t buf[sizeof(d->core.memsw)];
+
+    if (!fp)
+        return;
+    if (fread(buf, 1, sizeof(buf), fp) == sizeof(buf))
+        memcpy(d->core.memsw, buf, sizeof(buf));
+    fclose(fp);
+}
+
+static void
+pc98_memsw_save(pc98_86box_t *d)
+{
+    FILE *fp = nvr_fopen(PC98_MEMSW_FILE, "wb");
+
+    if (!fp)
+        return;
+    fwrite(d->core.memsw, 1, sizeof(d->core.memsw), fp);
+    fclose(fp);
+}
+
 static void *
 pc98_init(const device_t *info)
 {
@@ -1254,6 +1297,7 @@ pc98_init(const device_t *info)
         return NULL;
 
     pc98_video_init(&d->core);
+    pc98_memsw_load(d);
 
     if (!load_font_from_rom_path(&d->core)) {
         pc98_video_destroy(&d->core);
@@ -1263,6 +1307,7 @@ pc98_init(const device_t *info)
 
     d->model = (pc98_model_t) info->local;
     d->continuous_vrtc = (d->model == PC98_MODEL_VX) && machine_get_config_int("continuous_vrtc");
+    d->override_cpu_type = (d->model == PC98_MODEL_VX) && machine_get_config_int("override_cpu_type");
     d->ipl   = pc98_ipl_load_for_model(d->model);
     if (d->ipl && d->model == PC98_MODEL_BX4) {
         d->firmware_banks = pc98_bx4_banks_load();
@@ -1395,6 +1440,7 @@ pc98_close(void *priv)
 
     /* The frame timer lives inside this allocation and is linked into Beige's
      * timer list, so it has to be taken out before the memory goes away. */
+    pc98_memsw_save(d);
     timer_disable(&d->scan_timer);
     timer_disable(&d->gdc_timer);
     if (pc98_active == d)

@@ -1015,8 +1015,14 @@ msgstr "Jiná zařízení"
 msgid "Click to capture mouse"
 msgstr "Klepnutím zachytíte myš"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "Myš uvolníte stisknutím kláves %1"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "Myš uvolníte stisknutím kláves %1 nebo prostředním tlačítkem myši"
@@ -1230,14 +1236,19 @@ msgstr "Uložit"
 msgid "About %1"
 msgstr "O programu %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others."
+"\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
 msgstr ""
 "Emulátor starých počítačů\n"
 "\n"
-"Autoři: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, "
+"Autoři: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, "
+"TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, "
 "coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin "
 "(elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen "
 "(waltje), Tiseno100, reenigne a další.\n"
+"\n"
+"Používá jádro procesoru 808x od Daniela Balsoma (gloriouscow) a reenigne "
+"a jádro procesoru Vx0 od Daniela Balsoma (gloriouscow).\n"
 "\n"
 "Dřívější příspěvky do jádra programu: Sarah Walker, leilei, JohnElliott, "
 "greatpsycho a další.\n"
@@ -2013,8 +2024,14 @@ msgstr ""
 "\n"
 "Seznam dalších správců, které můžete používat, naleznete na webu beige.net."
 
+msgid "About &Qt"
+msgstr "O platformě &Qt"
+
 msgid "Generate"
 msgstr "Generovat"
+
+msgid "&Tablet tool"
+msgstr "Nástroj &tabletu"
 
 msgid "Joystick configuration"
 msgstr "Nastavení joysticku"
@@ -2028,20 +2045,41 @@ msgstr "%1 (osa X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (osa Y)"
 
+msgid "PCI devices"
+msgstr "Zařízení PCI"
+
+msgid "&PCI devices…"
+msgstr "Zařízení &PCI…"
+
+msgid "No PCI devices."
+msgstr "Žádná zařízení PCI."
+
+msgid "List of PCI devices:"
+msgstr "Seznam zařízení PCI:"
+
 msgid "MCA devices"
 msgstr "Zařízení MCA"
+
+msgid "&MCA devices…"
+msgstr "Zařízení &MCA…"
+
+msgid "No MCA devices."
+msgstr "Žádná zařízení MCA."
 
 msgid "List of MCA devices:"
 msgstr "Seznam zařízení MCA:"
 
-msgid "&Tablet tool"
-msgstr "Nástroj &tabletu"
+msgid "EISA devices"
+msgstr "Zařízení EISA"
 
-msgid "About &Qt"
-msgstr "O platformě &Qt"
+msgid "&EISA devices…"
+msgstr "Zařízení &EISA…"
 
-msgid "&MCA devices…"
-msgstr "Zařízení &MCA…"
+msgid "No EISA devices."
+msgstr "Žádná zařízení EISA."
+
+msgid "List of EISA devices:"
+msgstr "Seznam zařízení EISA:"
 
 msgid "Show non-&primary monitors"
 msgstr "Zobrazit neprimární moni&tory"
@@ -2149,9 +2187,6 @@ msgstr "Byl zkopírován"
 
 msgid "Beige Monitor #%1"
 msgstr "Beige obrazovka %1"
-
-msgid "No MCA devices."
-msgstr "Žádná zařízení MCA."
 
 msgid "MiB"
 msgstr "MiB"

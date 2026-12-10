@@ -482,6 +482,7 @@ typedef struct mach64_t {
         uint32_t dp_set_gui_engine; /* DP_SET_GUI_ENGINE as written, for its bus master bits */
         uint32_t gui_table;     /* BM_GUI_TABLE: the next descriptor, and the circular buffer size (1:0) */
         uint32_t system_table;  /* BM_SYSTEM_TABLE as written */
+        uint32_t system_pending; /* a BM_SYSTEM_TABLE waiting for its capture event (SYSTEM_TRIGGER 2-4), else 0 */
         uint32_t frame_buf_offset; /* the descriptor being run: BM_FRAME_BUF_OFFSET */
         uint32_t system_mem_addr;  /* BM_SYSTEM_MEM_ADDR */
         uint32_t command;          /* BM_COMMAND */
@@ -629,6 +630,7 @@ int      mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val,
 void     mach64_ragepro_bm_eol(mach64_t *mach64);   /* in vid_ati_mach64.c: BUSMASTER_EOL_INT */
 /* Beige: the All-in-Wonder boards (vid_ati_aiw.c) */
 void     mach64_aiw_irq(mach64_t *mach64, uint32_t status); /* in vid_ati_mach64.c: CRTC_INT_CNTL status bits */
+void     mach64_ragepro_capture_event(mach64_t *mach64, int trigger); /* a capture buffer (2, 3) or the one-shot (4) is complete */
 void    *ati_aiw_init(mach64_t *mach64, int pro);
 void     ati_aiw_close(void *aiw);
 void     ati_aiw_reset(void *aiw);

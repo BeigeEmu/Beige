@@ -36,9 +36,9 @@
  *          it (modeled): the chip moves a 64 KB bitmap over PCI in well
  *          under a millisecond, and a client learns of the end only
  *          through BUSMASTER_EOL_INT, so no client can see the
- *          difference. The BM_*_ACTIVE registers, BM_QUEUE_FREE_STATUS
- *          and the WAIT_UNTIL bus-master idle conditions therefore always
- *          show the engine idle.
+ *          difference. The BM_*_ACTIVE registers, BM_QUEUE_STATUS,
+ *          BM_QUEUE_FREE_STATUS and the WAIT_UNTIL bus-master idle
+ *          conditions therefore always show the engine idle.
  *
  * Authors: skiretic.
  *
@@ -322,13 +322,18 @@ rage128_bm_sync(rage128_t *dev)
    as written. BM_VIP0_ACTIVE to BM_VIP3_ACTIVE describe the entry a
    channel is working on and read 0, since no list is ever in progress.
    BM_FRAME_BUF_OFFSET, BM_SYSTEM_MEM_ADDR, BM_COMMAND and BM_STATUS are
-   documented as read-only fields without a description of what they
-   hold once a list has ended, and read 0 (modeled); so does
-   BM_QUEUE_STATUS. */
+   read-only; what they hold once a list has ended is not known, and
+   they read 0 (modeled). BM_QUEUE_STATUS reads its reset value, every
+   queue empty and no transfer active, since a list has always ended by
+   the time the register can be read. */
 int
 rage128_bm_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
 {
-    if (off >= RAGE128_BM_FRAME_BUF_OFFSET && off <= RAGE128_BM_QUEUE_STATUS) {
+    if (off == RAGE128_BM_QUEUE_STATUS) {
+        *val = RAGE128_BM_QUEUE_STATUS_IDLE;
+        return 1;
+    }
+    if (off >= RAGE128_BM_FRAME_BUF_OFFSET && off < RAGE128_BM_QUEUE_STATUS) {
         *val = 0;
         return 1;
     }
@@ -418,7 +423,9 @@ rage128_bm_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             && !rage128_on_cce_thread && !rage128_in_indirect && !dev->bm_running) {
             rage128_bm_sync(dev);
             bm_run_list(dev, 4 + (int) ((off - RAGE128_BM_VIDCAP_BUF0) >> 2), v);
-        }
+        } else if (off != RAGE128_BM_VIDCAP_ACTIVE)
+            rage128_log("RAGE128 BM: vidcap %03X = %08X kept (trigger %u%s)\n", off, v,
+                        v & RAGE128_BM_TRIGGER_MASK, dev->bm_running ? ", a list running" : "");
         return 1;
     }
     if (off == RAGE128_BM_GUI) {

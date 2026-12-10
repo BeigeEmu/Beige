@@ -116,13 +116,13 @@ extern "C" {
 #include <beige/guest_tools.h>
 #include <beige/automation.h>
 #include <beige/debug_cmd.h>
+#include <beige/runctl.h>
 extern int  qt_nvr_save(void);
 #ifndef Q_OS_MACOS
 extern void exit_pause(void);
 #endif
 
 bool cpu_thread_running = false;
-bool fast_forward = false;
 }
 
 #ifdef Q_OS_MACOS
@@ -468,8 +468,6 @@ static HHOOK llhook = NULL;
 void
 main_thread_fn()
 {
-    int frames;
-
     QThread::currentThread()->setPriority(QThread::HighestPriority);
 #ifdef Q_OS_MACOS
     /* QoS class, not just pthread priority: without it this thread is
@@ -478,117 +476,11 @@ main_thread_fn()
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
     plat_set_thread_name(nullptr, "main_thread");
-    framecountx = 0;
-    // title_update = 1;
-    qint64 old_ns = elapsed_timer.nsecsElapsed();
-    qint64 debt_ns;
-    int    turbo_ok_passes   = 0;
-    const qint64 quantum_ns  = force_10ms ? 10000000LL : 1000000LL;
-    /* Upstream PR 8829 (19737f5f4, upstream's runctl): the thread catches up on
-       up to 250 ms behind, not 50 ms, still one pc_run() per pass: code run for
-       the first time can cost far more than its emulated time for a while. The
-       Turbo IDE throttle keeps its 25 ms. */
-    const qint64 max_debt_ns = 250000000LL;
-    const qint64 turbo_debt_ns = 25000000LL;
-    frames                   = 0;
-    debt_ns                  = 0;
-    is_cpu_thread            = 1;
-    cpu_profile_start(); /* BEIGE_PROFILE (cpu_profile.c) */
-    while (!is_quit && cpu_thread_run) {
-        /* See if it is time to run a frame of code. */
-        const qint64 new_ns = elapsed_timer.nsecsElapsed();
-        debt_ns += (new_ns - old_ns);
-        old_ns = new_ns;
-        if (debt_ns > max_debt_ns)
-            debt_ns = max_debt_ns;
-#ifdef USE_GDBSTUB
-        if (gdbstub_next_asap && (debt_ns < quantum_ns))
-            debt_ns = quantum_ns;
-#endif
-        automation_poll();
-        const int automation = automation_run_state();
-        if (((debt_ns >= quantum_ns) || fast_forward || (automation == AUTOMATION_RUN)) && !dopause && (automation != AUTOMATION_HOLD)) {
-            /*
-             * Pace with one pc_run() per scheduler pass.
-             * We intentionally avoid burst catch-up (multi-frame loop) because it can
-             * overshoot after dips and amplify <100/>100 speed oscillation.
-             */
-#ifdef USE_INSTRUMENT
-            uint64_t start_time = elapsed_timer.nsecsElapsed();
-#endif
-            pc_run();
-            automation_quantum();
+    /* The pacing loop, pauses, automation's hold and steps, NVR saves, hard
+       resets while paused, the GDB stub and the debug command file: runctl.c. */
+    runctl_thread_run_loop(nullptr);
 
-            /* Beige: pause_on_sleep (acpi.c): the guest went to sleep. The
-               pause waits for this thread's acknowledgement, so it is made on
-               the UI thread. */
-            if (acpi_sleep_pause_requested())
-                QMetaObject::invokeMethod(main_window, []() {
-                    if (acpi_sleep_pause_requested() && !dopause)
-                        plat_pause(1);
-                }, Qt::QueuedConnection);
-
-#ifdef USE_INSTRUMENT
-            if (instru_enabled) {
-                uint64_t elapsed_us       = (elapsed_timer.nsecsElapsed() - start_time) / 1000;
-                uint64_t total_elapsed_ms = (uint64_t) ((double) tsc / cpu_s->rspeed * 1000);
-                printf("[instrument] %llu, %llu\n", total_elapsed_ms, elapsed_us);
-                if (instru_run_ms && total_elapsed_ms >= instru_run_ms)
-                    debt_ns = 0;
-            }
-#endif
-            /* Every 2 emulated seconds we save the machine status. */
-            if (++frames >= (force_10ms ? 200 : 2000) && nvr_dosave) {
-                qt_nvr_save();
-                nvr_dosave = 0;
-                frames     = 0;
-            }
-
-            if (automation == AUTOMATION_RUN)
-                debt_ns = 0; /* unpaced automation steps must not cause catch-up later */
-            else if (!fast_forward && debt_ns >= quantum_ns)
-                debt_ns -= quantum_ns;
-            else
-                debt_ns = 0;
-
-            /* Drop the Turbo IDE string-I/O shortcut while the host is behind, and bring it
-               back only after it has kept up for a while, so it cannot flap every frame. */
-            if (debt_ns >= turbo_debt_ns) {
-                io_turbo_throttle = 1;
-                turbo_ok_passes   = 0;
-            } else if (io_turbo_throttle && (debt_ns < quantum_ns)) {
-                if (++turbo_ok_passes >= 500)
-                    io_turbo_throttle = 0;
-            }
-        } else {
-            /* Just so we dont overload the host OS. */
-
-            /* Trigger a hard reset if one is pending. */
-            if (hard_reset_pending) {
-                hard_reset_pending = 0;
-                pc_reset_hard_close();
-                pc_reset_hard_init();
-            }
-
-            if (dopause) {
-                ack_pause();
-                acpi_sleep_pause_ack();
-            }
-
-            /* Keep answering a GDB client while the machine isn't running. */
-            gdbstub_poll();
-
-            /* Beige: and the debug command file while paused ("acpi resume"). */
-            if (dopause)
-                debug_cmd_poll();
-
-            plat_delay_ms(1);
-        }
-    }
-
-    cpu_profile_stop();
     cpu_thread_running = false;
-    is_quit            = 1;
     /* Beige: close the other monitors' windows first. With is_quit set, a
        monitor window refuses to close, and that would hold up the quit
        (upstream closes them later, in pc_close(), which runs only after the
@@ -959,24 +851,20 @@ main(int argc, char *argv[])
         pc_reset_hard_init();
         main_window->updateMouseStrings();
 
-        /* Set the PAUSE mode depending on the renderer, or --paused. */
+        /* The VNC renderer starts paused until a client connects. --paused and
+           --fast-forward were set in pc_init_modules() (runctl). */
 #ifdef USE_VNC
         if (vid_api == RENDERER_VNC)
-            plat_pause(1);
-        else
+            runctl_pause(RUN_PAUSE_REMOTE);
 #endif
-            plat_pause(start_paused ? 1 : 0);
-
-        /* Beige: no runctl; the pacing loop reads fast_forward. */
-        if (start_fast_forward)
-            plat_fast_forward(1);
 
         cpu_thread_running = true;
+        runctl_thread_starting();
         main_thread        = new std::thread(main_thread_fn);
     });
 
     const auto ret = app.exec();
-    cpu_thread_run = 0;
+    runctl_request_stop();
     main_thread->join();
     pc_close(nullptr);
     endblit();

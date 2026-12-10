@@ -1009,8 +1009,14 @@ msgstr "기타 저장장치"
 msgid "Click to capture mouse"
 msgstr "마우스를 캡처하려면 클릭"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "마우스를 해제하려면 %1을 누르세요"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "마우스를 해제하려면 %1 또는 가운데 버튼을 누르세요"
@@ -1219,14 +1225,18 @@ msgstr "저장"
 msgid "About %1"
 msgstr "%1에 대해"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
 msgstr ""
 "오래된 컴퓨터를 위한 에뮬레이터\n"
 "\n"
-"저자: Miran Grča(OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, "
+"저자: Miran Grča(OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, "
+"Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, "
 "Teemu Korhonen(Manaatti), Joakim L. Gilje, Adrien Moulin(elyosh), Daniel "
 "Balsom(gloriouscow), Cacodemon345, Fred N. van Kempen(waltje), Tiseno100, "
 "reenigne 외 여러 기여자.\n"
+"\n"
+"Daniel Balsom (gloriouscow)과 reenigne이 개발한 808x CPU 코어와 Daniel Balsom "
+"(gloriouscow)이 개발한 Vx0 CPU 코어를 사용했습니다.\n"
 "\n"
 "이전 핵심 기여: Sarah Walker, leilei, JohnElliott, greatpsycho 외 여러 "
 "기여자.\n"
@@ -1973,8 +1983,14 @@ msgstr ""
 "\n"
 "사용 가능한 다른 관리자 목록은 beige.net에서 확인하세요."
 
+msgid "About &Qt"
+msgstr "&Qt 소개"
+
 msgid "Generate"
 msgstr "생성"
+
+msgid "&Tablet tool"
+msgstr "태블릿 도구(&T)"
 
 msgid "Joystick configuration"
 msgstr "조이스틱 구성"
@@ -1988,20 +2004,41 @@ msgstr "1(X 축)"
 msgid "%1 (Y axis)"
 msgstr "1(Y 축)"
 
+msgid "PCI devices"
+msgstr "PCI 장치"
+
+msgid "&PCI devices…"
+msgstr "PCI 장치(&P)…"
+
+msgid "No PCI devices."
+msgstr "PCI 장치가 없습니다."
+
+msgid "List of PCI devices:"
+msgstr "PCI 장치 목록:"
+
 msgid "MCA devices"
 msgstr "MCA 장치"
+
+msgid "&MCA devices…"
+msgstr "MCA 장치(&M)…"
+
+msgid "No MCA devices."
+msgstr "MCA 장치가 없습니다."
 
 msgid "List of MCA devices:"
 msgstr "MCA 장치 목록:"
 
-msgid "&Tablet tool"
-msgstr "태블릿 도구(&T)"
+msgid "EISA devices"
+msgstr "EISA 장치"
 
-msgid "About &Qt"
-msgstr "&Qt 소개"
+msgid "&EISA devices…"
+msgstr "EISA 장치(&E)…"
 
-msgid "&MCA devices…"
-msgstr "&MCA 장치…"
+msgid "No EISA devices."
+msgstr "EISA 장치가 없습니다."
+
+msgid "List of EISA devices:"
+msgstr "EISA 장치 목록:"
 
 msgid "Show non-&primary monitors"
 msgstr "기본 모니터가 아닌 모니터 표시(&P)"
@@ -2111,9 +2148,6 @@ msgstr "복사했습니다"
 
 msgid "Beige Monitor #%1"
 msgstr "Beige 모니터 %1"
-
-msgid "No MCA devices."
-msgstr "MCA 장치가 없습니다."
 
 msgid "MiB"
 msgstr "MiB"

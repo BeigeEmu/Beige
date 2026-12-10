@@ -67,6 +67,7 @@ typedef struct spitfire_t {
     /* Video: the media bus capture and the video window. */
     void               *decoder;  /* the SAA711x */
     void               *tda8425;
+    void               *tea6320;
     struct vinput_t    *vin;
     struct tv_module_t *tv;
     int                 tv_on;
@@ -79,9 +80,10 @@ typedef struct spitfire_t {
 } spitfire_t;
 
 extern int  spitfire_log_level(void);
+extern void spitfire_set_log_level(int lvl);
 extern void spitfire_log(int lvl, const char *fmt, ...);
 
-extern void    spitfire_set_irq(spitfire_t *spf, int on);
+extern void    spitfire_update_irq(spitfire_t *spf);
 extern void    spitfire_xr_write(spitfire_t *spf, uint8_t idx, uint8_t val);
 extern uint8_t spitfire_xr_read(spitfire_t *spf, uint8_t idx);
 extern uint8_t spitfire_mm_read(spitfire_t *spf, uint8_t addr);

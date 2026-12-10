@@ -121,6 +121,7 @@
 #include <beige/vfio.h>
 #include <beige/debug_cmd.h>
 #include <beige/weitek.h>
+#include <beige/runctl.h>
 
 /* Stuff that used to be globally declared in plat.h but is now extern there
    and declared here instead. */
@@ -376,9 +377,7 @@ int  board_reset_pending = 0; /* Beige: RESET line (chipset, devices, CPU), see 
 extern int mmuflush;
 
 /* emulator % */
-int fps;
-int framecount;
-static uint32_t fps_sample_elapsed_ms = 1000;
+
 
 extern int output;
 int        atfullspeed;
@@ -396,7 +395,7 @@ int   scrnsz_x = SCREEN_RES_X; /* current screen size, X */
 int   scrnsz_y = SCREEN_RES_Y; /* current screen size, Y */
 #endif
 int config_changed; /* config has changed */
-int title_update;
+
 int framecountx        = 0;
 static pc_block_t pc_block; /* pc_run()'s carry from block to block */
 int hard_reset_pending = 0;
@@ -409,8 +408,6 @@ int efscrnsz_y = SCREEN_RES_Y;
 
 __thread int is_cpu_thread = 0;
 
-static ATOMIC_INT do_pause_ack = 0;
-static ATOMIC_INT pause_ack = 0;
 
 #define LOG_SIZE_BUFFER 8192            /* Log size buffer */
 
@@ -566,7 +563,7 @@ fatal(const char *fmt, ...)
     dumpregs(1);
 #endif
 
-    do_pause(2);
+    runctl_pause(RUN_PAUSE_FATAL);
 
     /* A connected automation client would wait forever on a machine that has
        stopped, behind a dialog it can't answer: send it the message and close
@@ -621,7 +618,7 @@ fatal_ex(const char *fmt, va_list ap)
     dumpregs(1);
 #endif
 
-    do_pause(2);
+    runctl_pause(RUN_PAUSE_FATAL);
 
     /* A connected automation client would wait forever on a machine that has
        stopped, behind a dialog it can't answer: send it the message and close
@@ -674,7 +671,7 @@ warning(const char *fmt, ...)
     fflush(stdlog);
     va_end(ap);
 
-    do_pause(2);
+    runctl_pause(RUN_PAUSE_MESSAGE);
 
     /* With an automation client, nobody may be there to dismiss the dialog,
        and while it's up the machine and the socket are stuck (headless, for
@@ -685,7 +682,7 @@ warning(const char *fmt, ...)
     fflush(stdlog);
     free(temp);
 
-    do_pause(0);
+    runctl_resume(RUN_PAUSE_MESSAGE);
 }
 
 void
@@ -715,7 +712,7 @@ warning_ex(const char *fmt, va_list ap)
     automation_log_text(temp, 1);
     fflush(stdlog);
 
-    do_pause(2);
+    runctl_pause(RUN_PAUSE_MESSAGE);
 
     /* With an automation client, nobody may be there to dismiss the dialog,
        and while it's up the machine and the socket are stuck (headless, for
@@ -726,7 +723,7 @@ warning_ex(const char *fmt, va_list ap)
     fflush(stdlog);
     free(temp);
 
-    do_pause(0);
+    runctl_resume(RUN_PAUSE_MESSAGE);
 }
 
 #ifdef ENABLE_PC_LOG
@@ -1548,6 +1545,13 @@ usage:
             pclog("# Asset path: %s\n", cur_asset_path->path);
         }
 
+        /* Set before the CPU thread exists, so they apply from the first quantum;
+           the frontends pick the state up from runctl when the thread starts. */
+        if (start_fast_forward)
+            runctl_set_mode(RUN_MODE_FAST);
+        if (start_paused)
+            runctl_pause(RUN_PAUSE_USER);
+
         /*
          * We are about to read the configuration file, which MAY
          * put data into global variables (the hard- and floppy
@@ -2268,22 +2272,7 @@ pc_close(UNUSED(thread_t *ptr))
     automation_close();
 }
 
-#ifdef __APPLE__
-static void
-_ui_emu_status(void *s)
-{
-    ui_emu_status(*((int *) s));
-}
-#endif
 
-void
-ack_pause(void)
-{
-    if (ATOMIC_LOAD(do_pause_ack)) {
-        ATOMIC_STORE(do_pause_ack, 0);
-        ATOMIC_STORE(pause_ack, 1);
-    }
-}
 
 void
 pc_run(void)
@@ -2316,7 +2305,7 @@ pc_run(void)
         acpi_sleep_run(pc_block_cycles(&pc_block, cpu_s->rspeed, force_10ms ? 100 : 1000));
     else
         cpu_exec(pc_block_cycles(&pc_block, cpu_s->rspeed, force_10ms ? 100 : 1000));
-    ack_pause();
+    runctl_thread_quantum_done(force_10ms ? 10000 : 1000);
 #ifdef USE_GDBSTUB /* avoid a KBC FIFO overflow when CPU emulation is stalled */
     if (gdbstub_step == GDBSTUB_EXEC) {
 #endif
@@ -2332,66 +2321,24 @@ pc_run(void)
     debug_cmd_poll();
 
     /* Done with this frame, update statistics. */
-    framecount++;
     if (++framecountx >= (force_10ms ? 100 : 1000)) {
         framecountx = 0;
         frames      = 0;
     }
-
-    if (title_update) {
-#ifdef __APPLE__
-        static
-#endif
-        int      speed_percent;
-        int      target_fps;
-        uint32_t elapsed_ms;
-        int64_t  numerator;
-
-        target_fps    = force_10ms ? 100 : 1000;
-        elapsed_ms    = fps_sample_elapsed_ms ? fps_sample_elapsed_ms : 1;
-
-#ifdef SCREENSHOT_MODE
-        if (force_10ms)
-            fps = ((fps + 2) / 5) * 5;
-        else
-            fps = ((fps + 20) / 50) * 50;
-#endif
-        /*
-         * Use real sample duration for title speed percent so delayed timer
-         * callbacks do not create false dip/rebound spikes in speed reporting.
-         */
-        numerator     = (int64_t) fps * 100000LL;
-        speed_percent = (int) ((numerator + ((int64_t) elapsed_ms * target_fps / 2)) /
-                               ((int64_t) elapsed_ms * target_fps));
-
-#ifdef __APPLE__
-        /* Needed due to modifying the UI on the non-main thread is a big no-no. */
-        dispatch_async_f(dispatch_get_main_queue(), &speed_percent, _ui_emu_status);
-#else
-        ui_emu_status(speed_percent);
-#endif
-        if (debug_cmd_speed_log)
-            debug_cmd_log_speed(speed_percent);
-        title_update = 0;
-    }
 }
 
-/* Handler for the 1-second timer to refresh the window title. */
+/* Handler for the 1-second timer: sample the emulation speed (runctl, which
+   tells the frontend with ui_notify(UI_NOTIFY_SPEED)). */
 void
 pc_onesec(void)
 {
-    static uint32_t last_sample_ms = 0;
-    uint32_t        now_ms         = plat_get_ticks();
+    static int last_logged = -1;
 
-    fps_sample_elapsed_ms = last_sample_ms ? (now_ms - last_sample_ms) : 1000;
-    if (!fps_sample_elapsed_ms)
-        fps_sample_elapsed_ms = 1;
-    last_sample_ms = now_ms;
+    runctl_speed_update();
 
-    fps        = framecount;
-    framecount = 0;
-
-    title_update = 1;
+    /* Beige: debug_cmd's speed log takes every new sample. */
+    if (debug_cmd_speed_log && (runctl_speed() >= 0) && (runctl_speed() != last_logged))
+        debug_cmd_log_speed(last_logged = runctl_speed());
 }
 
 void
@@ -2537,21 +2484,6 @@ set_screen_size_natural(void)
     video_monitor_for_each(resize_monitor, &natural);
 }
 
-
-void
-do_pause(int p)
-{
-    int old_p = dopause;
-
-    if ((p == 1) && !old_p)
-        do_pause_ack = p;
-    dopause = !!p;
-    if ((p == 1) && !old_p) {
-        while (!ATOMIC_LOAD(pause_ack))
-            ;
-    }
-    ATOMIC_STORE(pause_ack, 0);
-}
 
 // Helper to find an accelerator key and return it's index in acc_keys
 int FindAccelerator(const char *name) {

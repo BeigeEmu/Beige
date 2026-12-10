@@ -65,12 +65,11 @@ sf_fx_save_stor_common(uint32_t fetchdat, int bits, int decoded)
             return ret;
     }
 
-    if (cpu_state.eaaddr & 0xf) {
-        x386_dynarec_log("Effective address %08X not on 16-byte boundary\n", cpu_state.eaaddr);
-        x86gpf(NULL, 0);
-        return cpu_state.abrt;
-    }
-
+    /* The rest of group 15 (LDMXCSR, STMXCSR, LFENCE, MFENCE, SFENCE, CLFLUSH)
+       and the register forms are #UD on a CPU with FXSR and no SSE, before any
+       #NM or alignment check: with mod 3 there is no effective address at all,
+       so the alignment check below would raise #GP on a stale one (ArcaOS's
+       Panorama VBE2GRAD.DLL issues SFENCE and takes #UD on a Pentium II). */
     fxinst = (rmdat >> 3) & 7;
 
     if ((fxinst > 1) || (cpu_mod == 3)) {
@@ -79,6 +78,12 @@ sf_fx_save_stor_common(uint32_t fetchdat, int bits, int decoded)
     }
 
     FP_ENTER();
+
+    if (cpu_state.eaaddr & 0xf) {
+        x386_dynarec_log("Effective address %08X not on 16-byte boundary\n", cpu_state.eaaddr);
+        x86gpf(NULL, 0);
+        return cpu_state.abrt;
+    }
 
     if (fxinst == 1) {
         /* FXRSTOR */
@@ -329,11 +334,6 @@ fx_save_stor_common(uint32_t fetchdat, int bits, int decoded)
     if (CPUID < 0x650)
         return ILLEGAL(fetchdat);
 
-    /* Beige: on the Pentium III, after the group's other members (sse_0fae),
-       which take CR0.TS their own way */
-    if (!cpu_has_feature(CPU_FEATURE_SSE))
-        FP_ENTER();
-
     if (decoded) {
         /* Beige: from the recompiler (dynarec_fxsave_fxrstor), which put the
            operand's address in eaaddr and ea_seg and set the ModR/M */
@@ -350,19 +350,24 @@ fx_save_stor_common(uint32_t fetchdat, int bits, int decoded)
 
         if (ret >= 0)
             return ret;
-        FP_ENTER();
     }
 
-    if (cpu_state.eaaddr & 0xf) {
-        x386_dynarec_log("Effective address %08X not on 16-byte boundary\n", cpu_state.eaaddr);
-        x86gpf(NULL, 0);
-        return cpu_state.abrt;
-    }
-
+    /* Beige: the group's other members (sse_0fae) take CR0.TS their own way;
+       FXSAVE/FXRSTOR take it below, after the #UD test.
+       #UD for the rest of group 15 and the register forms first, as in
+       sf_fx_save_stor_common() */
     fxinst = (rmdat >> 3) & 7;
 
     if ((fxinst > 1) || (cpu_mod == 3)) {
         x86illegal();
+        return cpu_state.abrt;
+    }
+
+    FP_ENTER();
+
+    if (cpu_state.eaaddr & 0xf) {
+        x386_dynarec_log("Effective address %08X not on 16-byte boundary\n", cpu_state.eaaddr);
+        x86gpf(NULL, 0);
         return cpu_state.abrt;
     }
 

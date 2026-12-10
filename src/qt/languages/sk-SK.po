@@ -1002,8 +1002,14 @@ msgstr "Iné zariadenia"
 msgid "Click to capture mouse"
 msgstr "Kliknite pre zabráni myši"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "Stlačte %1 pre uvoľnenie myši"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "Stlačte %1 alebo prostredné tlačidlo na uvoľnenie myši"
@@ -1203,8 +1209,8 @@ msgstr "Uložiť"
 msgid "About %1"
 msgstr "O programe %1"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "Emulátor starých počítačov\n\nAutori: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nS predchádzajúcimi hlavnými príspevkami od Sarah Walker, leilei, JohnElliott, greatpsycho a ďalších.\n\nZverejnené pod licenciou GNU General Public License verzie 2 alebo novšej. Pozri súbor LICENSE pre viac informácií."
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "Emulátor starých počítačov\n\nAutori: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nPoužíva sa jadro procesora 808x od Daniela Balsoma (gloriouscow) a reenigne a jadro procesora Vx0 od Daniela Balsoma (gloriouscow).\n\nS predchádzajúcimi hlavnými príspevkami od Sarah Walker, leilei, JohnElliott, greatpsycho a ďalších.\n\nZverejnené pod licenciou GNU General Public License verzie 2 alebo novšej. Pozri súbor LICENSE pre viac informácií."
 
 msgid "Hardware not available"
 msgstr "Hardvér nie je dostupný"
@@ -1925,8 +1931,14 @@ msgstr "WinBox už nie je podporovaný"
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making Beige even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of Beige. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to beige.net for a list of other managers you can use."
 msgstr "Vývoj správcu WinBox sa zastavil v roku 2022 z dôvodu nedostatku správcov. Keďže naše úsilie smerujeme k ešte lepšiemu systému Beige, rozhodli sme sa, že správca WinBox už nebude podporovaný.\n\nProstredníctvom WinBoxu nebudú poskytované žiadne ďalšie aktualizácie a v prípade, že ho budete naďalej používať s novšími verziami programu Beige, môžete sa stretnúť s nesprávnym správaním. Všetky hlásenia o chybách týkajúce sa správania WinBoxu budú uzavreté ako neplatné.\n\nNa stránke beige.net nájdete zoznam iných správcov, ktoré môžete používať."
 
+msgid "About &Qt"
+msgstr "O &Qt"
+
 msgid "Generate"
 msgstr "Generovať"
+
+msgid "&Tablet tool"
+msgstr "Nástroj pre tablety"
 
 msgid "Joystick configuration"
 msgstr "Konfigurácia joysticku"
@@ -1940,20 +1952,41 @@ msgstr "%1 (os X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (os Y)"
 
+msgid "PCI devices"
+msgstr "Zariadenia PCI"
+
+msgid "&PCI devices…"
+msgstr "Zariadenia PCI…"
+
+msgid "No PCI devices."
+msgstr "Žiadne zariadenia PCI."
+
+msgid "List of PCI devices:"
+msgstr "Zoznam zariadení PCI:"
+
 msgid "MCA devices"
 msgstr "Zariadenia MCA"
+
+msgid "&MCA devices…"
+msgstr "Zariadenia MCA…"
+
+msgid "No MCA devices."
+msgstr "Žiadne zariadenia MCA."
 
 msgid "List of MCA devices:"
 msgstr "Zoznam zariadení MCA:"
 
-msgid "&Tablet tool"
-msgstr "Nástroj pre tablety"
+msgid "EISA devices"
+msgstr "Zariadenia EISA"
 
-msgid "About &Qt"
-msgstr "O &Qt"
+msgid "&EISA devices…"
+msgstr "Zariadenia EISA…"
 
-msgid "&MCA devices…"
-msgstr "Zariadenia MCA…"
+msgid "No EISA devices."
+msgstr "Žiadne zariadenia EISA."
+
+msgid "List of EISA devices:"
+msgstr "Zoznam zariadení EISA:"
 
 msgid "Show non-&primary monitors"
 msgstr "Zobrazenie iných ako primárnych monitorov"
@@ -2056,9 +2089,6 @@ msgstr "Skopíroval som ho"
 
 msgid "Beige Monitor #%1"
 msgstr "Beige Monitor %1"
-
-msgid "No MCA devices."
-msgstr "Žiadne zariadenia MCA."
 
 msgid "MiB"
 msgstr "MiB"

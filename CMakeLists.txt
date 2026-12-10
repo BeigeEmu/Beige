@@ -35,7 +35,7 @@ endif()
 list(APPEND VCPKG_MANIFEST_FEATURES "openal")
 
 project(Beige
-    VERSION 0.3.6
+    VERSION 0.3.7
     DESCRIPTION "Emulator of x86-based systems"
     HOMEPAGE_URL "https://beige.net"
     LANGUAGES C CXX)

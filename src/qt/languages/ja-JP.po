@@ -1003,8 +1003,14 @@ msgstr "他のデバイス"
 msgid "Click to capture mouse"
 msgstr "左クリックでマウスをキャプチャします"
 
+msgid "Click to capture input"
+msgstr ""
+
 msgid "Press %1 to release mouse"
 msgstr "%1キーでマウスを解放します"
+
+msgid "Press %1 to release input"
+msgstr ""
 
 msgid "Press %1 or middle button to release mouse"
 msgstr "%1キーまたは中クリックでマウスを解放します"
@@ -1202,8 +1208,8 @@ msgstr "保存"
 msgid "About %1"
 msgstr "%1のバージョン情報"
 
-msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "古いパソコンのエミュレーター\n\n著者: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, TC1995, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nSarah Walker, leilei, JohnElliott, greatpsycho, その他の方々による以前からの多大な貢献。\n\nGNU General Public License version 2以降でリリースされています。詳しくは LICENSE をご覧ください。"
+msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
+msgstr "古いパソコンのエミュレーター\n\n著者: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nDaniel Balsom (gloriouscow) および reenigne による 808x CPU コア、ならびに Daniel Balsom (gloriouscow) による Vx0 CPU コアを使用しています。\n\nSarah Walker, leilei, JohnElliott, greatpsycho, その他の方々による以前からの多大な貢献。\n\nGNU General Public License version 2以降でリリースされています。詳しくは LICENSE をご覧ください。"
 
 msgid "Hardware not available"
 msgstr "ハードウェアが利用できません"
@@ -1916,8 +1922,14 @@ msgstr "WinBoxはサポート終了"
 msgid "Development of the WinBox manager stopped in 2022 due to a lack of maintainers. As we direct our efforts towards making Beige even better, we have made the decision to no longer support WinBox as a manager.\n\nNo further updates will be provided through WinBox, and you may encounter incorrect behavior should you continue using it with newer versions of Beige. Any bug reports related to WinBox behavior will be closed as invalid.\n\nGo to beige.net for a list of other managers you can use."
 msgstr "WinBoxマネージャーの開発は、メンテナ不足のため2022年に停止しました。Beigeをより良いものにするため、WinBoxをマネージャーとしてサポートしないことを決定しました。\n\nWinBoxを使ったアップデートは今後提供されませんし、Beigeの新しいバージョンでWinBoxを使い続けると、正しくない動作に遭遇するかもしれません。WinBoxの動作に関連するバグレポートは無効としてクローズされます。\n\nbeige.netに他のマネージャのリストがあります。"
 
+msgid "About &Qt"
+msgstr "&Qtについて"
+
 msgid "Generate"
 msgstr "生成する"
+
+msgid "&Tablet tool"
+msgstr "タブレットツール(&T)"
 
 msgid "Joystick configuration"
 msgstr "ジョイスティックの構成"
@@ -1931,20 +1943,41 @@ msgstr "1（X軸）"
 msgid "%1 (Y axis)"
 msgstr "1（Y軸）"
 
+msgid "PCI devices"
+msgstr "PCIデバイス"
+
+msgid "&PCI devices…"
+msgstr "PCIデバイス(&P)…"
+
+msgid "No PCI devices."
+msgstr "PCIデバイスはありません。"
+
+msgid "List of PCI devices:"
+msgstr "PCIデバイスのリスト："
+
 msgid "MCA devices"
 msgstr "MCAデバイス"
+
+msgid "&MCA devices…"
+msgstr "MCAデバイス(&M)…"
+
+msgid "No MCA devices."
+msgstr "MCAデバイスはありません。"
 
 msgid "List of MCA devices:"
 msgstr "MCAデバイスのリスト："
 
-msgid "&Tablet tool"
-msgstr "タブレットツール(&T)"
+msgid "EISA devices"
+msgstr "EISAデバイス"
 
-msgid "About &Qt"
-msgstr "&Qtについて"
+msgid "&EISA devices…"
+msgstr "EISAデバイス(&E)…"
 
-msgid "&MCA devices…"
-msgstr "&MCAデバイス…"
+msgid "No EISA devices."
+msgstr "EISAデバイスはありません。"
+
+msgid "List of EISA devices:"
+msgstr "EISAデバイスのリスト："
 
 msgid "Show non-&primary monitors"
 msgstr "プライマリーモニター以外のモニターを表示する(&P)"
@@ -2047,9 +2080,6 @@ msgstr "コピーした"
 
 msgid "Beige Monitor #%1"
 msgstr "Beige モニター%1"
-
-msgid "No MCA devices."
-msgstr "MCAデバイスはありません。"
 
 msgid "MiB"
 msgstr "MiB"

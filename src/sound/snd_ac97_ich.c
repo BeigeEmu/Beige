@@ -133,7 +133,7 @@ typedef struct ac97_ich_t {
 
     /* The host's input frames (at in_rate), waiting for the record
        channels' ADC ticks (snd_ac97_via.c's scheme). */
-    int16_t  in_ring[ICH_IN_RING * 2];
+    int16_t  in_ring[ICH_IN_RING * AC97_IN_CH];
     uint32_t in_wr;
     uint32_t in_rd;
     double   in_frac;
@@ -416,10 +416,10 @@ ac97_ich_record_input(ac97_ich_t *dev)
     }
 }
 
-/* One frame of the host's input at the ADC's rate (linear interpolation;
-   silence until 40 ms are in hand). */
+/* One frame of the ADC's inputs (AC97_IN_*) at the ADC's rate (linear
+   interpolation; silence until 40 ms are in hand). */
 static void
-ac97_ich_record_host_frame(ac97_ich_t *dev, double rate, int *l, int *r)
+ac97_ich_record_in_frame(ac97_ich_t *dev, double rate, int *in)
 {
     const uint32_t i0    = dev->in_rd % ICH_IN_RING;
     const uint32_t i1    = (dev->in_rd + 1) % ICH_IN_RING;
@@ -430,13 +430,13 @@ ac97_ich_record_host_frame(ac97_ich_t *dev, double rate, int *l, int *r)
         dev->in_primed = 1;
     if (!dev->in_primed || (avail < 2)) {
         dev->in_primed = 0;
-        *l = *r = 0;
+        memset(in, 0, AC97_IN_CH * sizeof(int));
         return;
     }
 
     frac = dev->in_frac;
-    *l   = (int) (dev->in_ring[i0 * 2] + ((dev->in_ring[i1 * 2] - dev->in_ring[i0 * 2]) * frac));
-    *r   = (int) (dev->in_ring[i0 * 2 + 1] + ((dev->in_ring[i1 * 2 + 1] - dev->in_ring[i0 * 2 + 1]) * frac));
+    for (int ch = 0; ch < AC97_IN_CH; ch++)
+        in[ch] = (int) (dev->in_ring[i0 * AC97_IN_CH + ch] + ((dev->in_ring[i1 * AC97_IN_CH + ch] - dev->in_ring[i0 * AC97_IN_CH + ch]) * frac));
 
     dev->in_frac += (double) dev->in_rate / rate;
     while ((dev->in_frac >= 1.0) && ((dev->in_wr - dev->in_rd) > 1)) {
@@ -447,88 +447,26 @@ ac97_ich_record_host_frame(ac97_ich_t *dev, double rate, int *l, int *r)
         dev->in_frac = 0.0;
 }
 
-/* What the codec's record select (1Ah) puts on one ADC channel: the host's
-   input is the microphone (mono, the 20 dB boost of 0Eh bit 6) and Line In;
-   the mixes add the PCM out channel at its volume. */
-static int
-ac97_ich_record_source(ac97_ich_t *dev, int sel, int right, int host_l, int host_r)
-{
-    ac97_codec_t          *codec = dev->codec[0];
-    const ac97_ich_chan_t *po    = &dev->ch[ICH_PO];
-    const int              mic   = (host_l + host_r) / 2;
-    const int              host  = right ? host_r : host_l;
-    double                 val;
-    int                    vol_l;
-    int                    vol_r;
-
-    switch (sel) {
-        case 0: /* Mic */
-            return (codec->regs[0x0e >> 1] & 0x0040) ? (mic * 10) : mic;
-
-        case 4: /* Line In */
-            return host;
-
-        case 5: /* Stereo Mix */
-        case 6: /* Mono Mix */
-            ac97_codec_getattn(codec, 0x10, &vol_l, &vol_r);
-            val = ((double) (sel == 6 ? ((host_l + host_r) / 2) : host) * (right ? vol_r : vol_l)) / 32767.0;
-            ac97_codec_getattn(codec, 0x0e, &vol_l, &vol_r);
-            val += ((double) ((codec->regs[0x0e >> 1] & 0x0040) ? (mic * 10) : mic) * vol_r) / 32767.0;
-            if (sel == 6)
-                val += ((double) (po->out[0] + po->out[1]) * (po->vol_l + po->vol_r)) / (4.0 * 32767.0);
-            else if (right)
-                val += ((double) po->out[1] * po->vol_r) / 32767.0;
-            else
-                val += ((double) po->out[0] * po->vol_l) / 32767.0;
-            return (int) val;
-
-        default: /* CD, video, aux, phone */
-            return 0;
-    }
-}
-
-/* One ADC frame: record select and gain (1Ch), ADC powerdown (26h PR0).
-   The mic channel takes the microphone whatever the select says (the
-   AC '97 mic ADC, slot 6). */
+/* One ADC frame as the codec makes it; the mixes take the PCM out channel at
+   its volume. The mic channel takes the microphone whatever the select says
+   (the AC '97 mic ADC, slot 6). */
 static void
 ac97_ich_record_frame(ac97_ich_t *dev, int mic, double rate, int *l, int *r)
 {
-    ac97_codec_t *codec = dev->codec[0];
-    int           host_l;
-    int           host_r;
-    uint16_t      sel;
-    uint16_t      gain;
+    const ac97_ich_chan_t *po = &dev->ch[ICH_PO];
+    int                    in[AC97_IN_CH];
+    int                    pcm[2];
 
-    ac97_ich_record_host_frame(dev, rate, &host_l, &host_r);
-
-    if (!codec || (codec->regs[0x26 >> 1] & 0x0100)) {
-        *l = *r = 0;
-        return;
-    }
+    ac97_ich_record_in_frame(dev, rate, in);
 
     if (mic) {
-        *l = *r = ac97_ich_record_source(dev, 0, 0, host_l, host_r);
-        *l      = (*l < -32768) ? -32768 : ((*l > 32767) ? 32767 : *l);
-        *r      = *l;
+        *l = *r = ac97_codec_record_mic(dev->codec[0], in);
         return;
     }
 
-    if (codec->regs[0x1c >> 1] & 0x8000) {
-        *l = *r = 0;
-        return;
-    }
-
-    sel  = codec->regs[0x1a >> 1];
-    gain = codec->regs[0x1c >> 1];
-
-    *l = ac97_ich_record_source(dev, (sel >> 8) & 7, 0, host_l, host_r);
-    *r = ac97_ich_record_source(dev, sel & 7, 1, host_l, host_r);
-
-    *l = (int) (*l * pow(10.0, (((gain >> 8) & 0x0f) * 1.5) / 20.0));
-    *r = (int) (*r * pow(10.0, ((gain & 0x0f) * 1.5) / 20.0));
-
-    *l = (*l < -32768) ? -32768 : ((*l > 32767) ? 32767 : *l);
-    *r = (*r < -32768) ? -32768 : ((*r > 32767) ? 32767 : *r);
+    pcm[0] = (int) (((double) po->out[0] * po->vol_l) / 32767.0);
+    pcm[1] = (int) (((double) po->out[1] * po->vol_r) / 32767.0);
+    ac97_codec_record_frame(dev->codec[0], in, pcm, l, r);
 }
 
 /* PCM in (16-bit stereo) and mic in (16-bit mono), one frame per tick of
@@ -579,10 +517,7 @@ ac97_ich_put_buffer(int16_t *buffer, int len, void *priv)
     dev->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
 
     for (int c = 0; c < len; c++) {
-        const uint32_t i = dev->in_wr % ICH_IN_RING;
-
-        dev->in_ring[i * 2]     = buffer[c * 2];
-        dev->in_ring[i * 2 + 1] = buffer[c * 2 + 1];
+        ac97_codec_record_input(&dev->in_ring[(dev->in_wr % ICH_IN_RING) * AC97_IN_CH], buffer, c);
         dev->in_wr++;
     }
 
@@ -1244,7 +1179,7 @@ ac97_ich_init(UNUSED(const device_t *info))
 
     dev->src_snd = sound_source_add_stream(I_NORMAL, ac97_ich_get_buffer, dev);
     dev->clock   = sound_source_get_pos_ptr(dev->src_snd);
-    sound_in_add_handler(ac97_ich_put_buffer, dev);
+    sound_in_add_handler_ex(ac97_ich_put_buffer, dev, SOUND_IN_OWN_INPUTS);
 
     ac97_ich_reset(dev);
 

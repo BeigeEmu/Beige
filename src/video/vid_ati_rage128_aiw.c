@@ -123,6 +123,10 @@
 #define CAP0_BUF_PITCH    0x0930
 #define CAP0_V_WINDOW     0x0934
 #define CAP0_H_WINDOW     0x0938
+#define CAP0_VBI_ODD      0x093c
+#define CAP0_VBI_EVEN     0x0940
+#define CAP0_VBI_V_WINDOW 0x0944
+#define CAP0_VBI_H_WINDOW 0x0948
 #define CAP0_TRIG_CNTL    0x0950
 #define CAP0_CONFIG       0x0958
 #define CAP0_ONESHOT_BUF  0x096c
@@ -131,6 +135,10 @@
 
 #define CAP0_INT_MASK 0x000001ffu /* CAP0_BUF0..ANC1 */
 #define CAP_INT_ONESHOT (1u << 6)
+#define CAP_INT_VBI0    (1u << 4) /* the odd field's VBI buffer */
+#define CAP_INT_VBI1    (1u << 5) /* the even field's */
+#define CAP0_VBI_EN     (1u << 13)
+#define VBI_BLACK       0x10      /* a raw VBI sample at black level */
 
 #define AIW_AOUT_NONE 0
 #define AIW_AOUT_LINE 1
@@ -166,6 +174,10 @@ typedef struct aiw_t {
     int      pre_idx;     /* the buffer last completed: 0 BUF0, 1 BUF0_EVEN, 2 BUF1, 3 BUF1_EVEN */
     int      cur_idx;
     int      pre_field;
+    int      vbi_pre;     /* the VBI buffer last filled: 0 odd, 1 even */
+    uint32_t frame_base;  /* frame buffers: the frame's top line, latched at frame start */
+    int      frame_latched;
+    uint32_t frame_wr[2]; /* each pair: the address last written to BUFn or BUFn_EVEN */
     uint8_t  line[4096];
     uint8_t  sline[2048];
 
@@ -184,6 +196,7 @@ typedef struct aiw_t {
     msp34xx_t *msp;
     int        aout;
     void      *snd;
+    void      *ain; /* Beige: the signal for the sound card's ADC */
     vinput_src_t *asrc;
     uint64_t   a_pos;
     double     a_frac;
@@ -525,6 +538,78 @@ rt_out_line(aiw_t *aiw, int l, int out_w, int out_l)
     return aiw->sline;
 }
 
+/* The VBI window of a field: with CAP0_VBI_EN, lines VBI_V_START..VBI_V_END of
+   the stream (ATI's driver: 0-24) go to VBI_ODD_OFFSET or VBI_EVEN_OFFSET by
+   field, VBI_H_WIDTH raw 8-bit samples each (the driver: 2000), packed at that
+   width, and the field raises CAP0_VBI0 or CAP0_VBI1. The samples are the
+   line's waveform at the rate ATI's WDM driver gives the VBI codecs in its
+   KS_VBI_FRAME_INFO and KS_VBIINFOHEADER (ATIVRVXX.SYS, 525 lines: 28.636363
+   MHz, lines 10-21, 1600 samples from 7.80 us after 0H; 625 lines: 29.498 MHz,
+   lines 7-23, 2000 samples from 7.32 us): the source's teletext (625 lines) or
+   line 21 captions (525) from vid_vbi.c, blanking at black level (10h) and
+   white at EBh. On 525 lines stream line n is line n + 2 of the field: the
+   driver captures stream lines 0-20 and hands stream lines 8-19 to the codecs
+   as lines 10-21 (seen in the guest: a waveform put on stream line 11 reached
+   the codecs as line 13). On 625 lines it captures stream lines 0-24 and hands
+   stream lines 7-23 to the codecs as lines 7-23 (seen: the KS buffer's first
+   line is the window's line 7), so there stream line n is line n
+   (VBI_LINE_OFS). The driver also labels the buffer of our field 0
+   (CAP0_VBI_ODD) as the second field, so each window gets the other field's
+   data -- the field before it, one field late: with this field's own, the CC
+   Decoder read only field 2's null pairs as field 1 and showed nothing. */
+#define VBI_RATE(pal)  ((pal) ? 29498000.0 : 28636363.0)
+#define VBI_T0_US(pal) ((pal) ? 7.32 : 7.80)
+#define VBI_WHITE   0xeb
+#define VBI_LINE_OFS(pal) ((pal) ? 0 : 2) /* stream line -> field line */
+static void
+cap_vbi(aiw_t *aiw, int field)
+{
+    const uint32_t vw    = aiw->cap[CAP_REG(CAP0_VBI_V_WINDOW)];
+    const uint32_t hw    = aiw->cap[CAP_REG(CAP0_VBI_H_WINDOW)];
+    const int      first = vw & 0xfff;
+    const int      last  = (vw >> 16) & 0xfff;
+    uint32_t       width = (hw >> 16) & 0xffc;
+    uint32_t       base  = aiw->cap[CAP_REG(field ? CAP0_VBI_EVEN : CAP0_VBI_ODD)];
+    const int      pal   = vinput_is_pal(aiw->vin);
+
+    if (width > sizeof(aiw->line))
+        width = sizeof(aiw->line);
+    if (width && (last >= first)) {
+        static uint32_t logged_vw, logged_hw;
+
+        if ((vw != logged_vw) || (hw != logged_hw)) {
+            pclog("AIW 128 Pro: VBI window lines %i-%i, H %08X (%u samples)\n", first, last, hw, width);
+            logged_vw = vw;
+            logged_hw = hw;
+        }
+        for (int l = first; l <= last; l++, base += width) {
+            vinput_vbi_raw(aiw->vin, 1, l + VBI_LINE_OFS(pal), aiw->line, (int) width, VBI_RATE(pal), VBI_T0_US(pal), VBI_BLACK, VBI_WHITE);
+            cap_vram_store(aiw, base, aiw->line, width);
+        }
+    }
+    aiw->vbi_pre = field;
+    aiw->cap_status |= field ? CAP_INT_VBI1 : CAP_INT_VBI0;
+}
+
+/* Frame buffers (CAP0_BUF_TYPE 2): the chip takes a frame's address when the
+   frame starts, so a write while a frame is being captured is for the next
+   one. The frame's first (odd) field goes at its top line, the even field
+   pitch / 2 lower (pitch is two lines). ATI's own weave set-up puts BUF0 at
+   the top and BUF0_EVEN = BUF0 + width. ATI's WDM driver (TV-on-Demand),
+   after that set-up, queues each further frame by writing its top line to
+   one register only -- the one of the field whose interrupt it is handling,
+   BUF0 or BUF0_EVEN by its phase -- one frame ahead: so a pair that is not
+   BUF0 + pitch / 2 starts the frame at the address last written. */
+static void
+cap_frame_latch(aiw_t *aiw, uint32_t pitch)
+{
+    const uint32_t b0 = aiw->cap[CAP_REG(aiw->bufsel ? CAP0_BUF1_OFFSET : CAP0_BUF0_OFFSET)];
+    const uint32_t ev = aiw->cap[CAP_REG(aiw->bufsel ? CAP0_BUF1_EVEN : CAP0_BUF0_EVEN)];
+
+    aiw->frame_base    = (ev == b0 + pitch / 2) ? b0 : aiw->frame_wr[aiw->bufsel & 1];
+    aiw->frame_latched = 1;
+}
+
 static void
 cap_field(aiw_t *aiw)
 {
@@ -565,6 +650,8 @@ cap_field(aiw_t *aiw)
             return;
         oneshot = 1;
     }
+    if (cont && (cfg & CAP0_VBI_EN))
+        cap_vbi(aiw, field);
 
     if ((out_w < 2) || (out_w > srcw))
         out_w = srcw;
@@ -597,7 +684,14 @@ cap_field(aiw_t *aiw)
         idx = aiw->bufsel * 2;
     else
         idx = aiw->bufsel * 2 + (field ? 1 : 0);
-    base = oneshot ? aiw->cap[CAP_REG(CAP0_ONESHOT_BUF)] : aiw->cap[CAP_REG(idx_reg[idx])];
+    if (oneshot)
+        base = aiw->cap[CAP_REG(CAP0_ONESHOT_BUF)];
+    else if (buftype == 2) {
+        if (!aiw->frame_latched)
+            cap_frame_latch(aiw, pitch);
+        base = aiw->frame_base + (field ? pitch / 2 : 0);
+    } else
+        base = aiw->cap[CAP_REG(idx_reg[idx])];
     aiw->cur_idx = idx;
 
     for (int l = 0; l < lines; l++) {
@@ -642,7 +736,7 @@ cap_field(aiw_t *aiw)
     {
         static int nlog;
 
-        if (aiw->log && !(nlog++ & 63))
+        if (aiw->log && ((aiw->log > 2) || !(nlog++ & 63)))
             aiw_log(aiw, "AIW CAP0: field %d -> buf %d at %08X, %d lines of %d bytes, pitch %u (cfg %08X, out %dx%d)\n",
                     field, idx, base, lines, width, pitch, cfg, out_w, out_l);
     }
@@ -658,6 +752,9 @@ cap_field(aiw_t *aiw)
         /* the next pair after a field (field buffers) or a frame's even field */
         if ((buftype == 0) || field)
             aiw->bufsel = (aiw->bufsel + 1) % nbuf;
+        /* the next frame starts now, before the driver hears of this one */
+        if ((buftype == 2) && field)
+            cap_frame_latch(aiw, pitch);
     }
     cap_irq_update(aiw);
 }
@@ -677,7 +774,8 @@ cap_read(aiw_t *aiw, uint32_t off, uint32_t *val)
             break;
         case CAP0_BUF_STATUS:
             *val = (uint32_t) (aiw->pre_idx & 3) | ((uint32_t) (aiw->cur_idx & 3) << 2)
-                   | ((uint32_t) aiw->pre_field << 4) | ((uint32_t) (vinput_field(aiw->vin) & 1) << 6);
+                   | ((uint32_t) aiw->pre_field << 4) | ((uint32_t) (vinput_field(aiw->vin) & 1) << 6)
+                   | ((uint32_t) aiw->vbi_pre << 8) | ((uint32_t) (vinput_field(aiw->vin) & 1) << 9);
             break;
         default:
             *val = aiw->cap[CAP_REG(off)];
@@ -701,6 +799,8 @@ cap_write(aiw_t *aiw, uint32_t off, uint32_t val, uint32_t mask)
                 aiw->trig_pend = 1;
             if (mask & val & 0x10000)
                 aiw->vsync_cnt = 0;
+            if (mask & val & 0x10 & ~*r)
+                aiw->frame_latched = 0;
             *r = (*r & ~mask) | (val & mask & 0x10);
             if (!(*r & 0x10))
                 aiw->dev->cap_flip_buf = -1;
@@ -708,11 +808,20 @@ cap_write(aiw_t *aiw, uint32_t off, uint32_t val, uint32_t mask)
         case CAP0_CONFIG:
             if (mask & 8)
                 aiw->bufsel = (val >> 3) & 1;
+            if ((val ^ *r) & mask & 0x30)
+                aiw->frame_latched = 0;
             *r = (*r & ~mask) | (val & mask);
             return 1;
         case CAP_INT_CNTL:
             *r = (*r & ~mask) | (val & mask);
             cap_irq_update(aiw);
+            return 1;
+        case CAP0_BUF0_OFFSET:
+        case CAP0_BUF0_EVEN:
+        case CAP0_BUF1_OFFSET:
+        case CAP0_BUF1_EVEN:
+            *r = (*r & ~mask) | (val & mask);
+            aiw->frame_wr[(off == CAP0_BUF1_OFFSET) || (off == CAP0_BUF1_EVEN)] = *r;
             return 1;
         default:
             *r = (*r & ~mask) | (val & mask);
@@ -729,6 +838,7 @@ cap_reset(aiw_t *aiw)
     aiw->cap_status = 0;
     aiw->trig_pend  = 0;
     aiw->bufsel     = 0;
+    aiw->frame_latched = 0;
     aiw->pre_idx = aiw->cur_idx = 0;
     aiw->dev->cap_flip_buf = -1;
     atomic_store(&aiw->dev->board_irq, 0);
@@ -764,7 +874,8 @@ aiw_reg_read(void *priv, uint32_t off, uint32_t *val)
         *val = aiw->mpp_gp_strobe;
         ret  = 1;
     }
-    if (ret && aiw->log && (off < CAP_BASE || off >= CAP_END || (off != CAP0_BUF_STATUS && off != CAP_INT_STATUS)))
+    /* BEIGE_AIW_LOG=2 also logs the status reads an interrupt handler makes */
+    if (ret && aiw->log && ((aiw->log > 1) || off < CAP_BASE || off >= CAP_END || (off != CAP0_BUF_STATUS && off != CAP_INT_STATUS)))
         aiw_log(aiw, "AIW: read  %04X = %08X\n", off, *val);
     return ret;
 }
@@ -960,8 +1071,11 @@ aiw_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                 out[1] = r;
                 break;
         }
+        out[0] *= gain;
+        out[1] *= gain;
+        if ((aiw->aout == AIW_AOUT_CD) || (aiw->aout == AIW_AOUT_LINE))
+            sound_ain_write(aiw->ain, (aiw->aout == AIW_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
-            out[c] *= gain;
             if (aiw->aout == AIW_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
             else if (aiw->aout == AIW_AOUT_LINE)
@@ -973,6 +1087,7 @@ aiw_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(aiw->ain);
     aiw->a_frac    = aiw->a_frac + (double) len * step - (double) n;
     aiw->a_last[0] = aiw->a_buf[n * 2];
     aiw->a_last[1] = aiw->a_buf[n * 2 + 1];
@@ -994,6 +1109,8 @@ aiw_timer(void *priv)
    Device
    ------------------------------------------------------------------------ */
 
+static void aiw_patch_bios_tuner(aiw_t *aiw);
+
 static void *
 aiw_init(const device_t *info)
 {
@@ -1009,7 +1126,7 @@ aiw_init(const device_t *info)
         .cap_tag      = NULL,
     };
 
-    aiw->log  = lg && lg[0] && strcmp(lg, "0");
+    aiw->log  = (lg && lg[0] && strcmp(lg, "0")) ? ((atoi(lg) > 2) ? 3 : (atoi(lg) > 1) ? 2 : 1) : 0;
     aiw->plan = p;
     aiw->pal  = (p != TV_PLAN_NTSC_AIR) && (p != TV_PLAN_NTSC_CABLE);
 
@@ -1019,6 +1136,7 @@ aiw_init(const device_t *info)
     aiw->dev->board_write  = aiw_reg_write;
     aiw->dev->board_xstrap = RAGE128_XSTRAP_VIP_DEVICE;
     aiw->dev->i2c_nack_halt = 1;
+    aiw_patch_bios_tuner(aiw);
 
     rt_reset(aiw);
     cap_reset(aiw);
@@ -1034,8 +1152,10 @@ aiw_init(const device_t *info)
     aiw->tuner = tvtuner_init(aiw->dev->mm_i2c, AIW_TUNER_ADDR, aiw->pal ? TUNER_TEMIC_4002FH5 : TUNER_PHILIPS_FI1236);
     aiw->msp   = msp34xx_init(aiw->dev->mm_i2c, AIW_MSP_ADDR, MSP_3410D);
     aiw->aout  = device_get_config_int("tv_audio_out");
-    if (aiw->aout != AIW_AOUT_NONE)
+    if (aiw->aout != AIW_AOUT_NONE) {
         aiw->snd = sound_source_add_stream(I_NORMAL, aiw_aout_get_buffer, aiw);
+        aiw->ain = sound_ain_add(aiw, sound_source_get_rate(aiw->snd));
+    }
 
     timer_add(&aiw->timer, aiw_timer, aiw, 0);
     timer_on_auto(&aiw->timer, vinput_field_period(aiw->vin));
@@ -1055,6 +1175,7 @@ aiw_close(void *priv)
     vinput_close(aiw->vin);
     if (aiw->snd)
         sound_source_remove(aiw->snd);
+    sound_ain_remove(aiw->ain, aiw);
     vinput_src_activate(aiw->asrc, 0);
     free(aiw->a_buf);
     /* the parts come off the chip's bus before it goes */
@@ -1102,6 +1223,38 @@ static void
 aiw_force_redraw(void *priv)
 {
     rage128_chip_force_redraw(((aiw_t *) priv)->dev);
+}
+
+/* The BIOS's multimedia table (ROM table word +38h; GATOS reads it the same
+   way on the Radeon) names the tuner in byte 0, bits 4:0 -- 0Dh, Temic
+   FN5AL, on the dumped (European) board -- and ATI's Multimedia Center
+   offers only the countries that tuner can receive. For an NTSC plan the
+   table names a Philips FI1236 (type 1, NTSC M/N: GATOS's ATI tuner
+   list) instead, the NTSC board's tuner, and the image's checksum is kept. */
+static void
+aiw_patch_bios_tuner(aiw_t *aiw)
+{
+    uint8_t *rom = aiw->dev->bios_rom.rom;
+    uint32_t len;
+    uint32_t rt;
+    uint32_t mm;
+    uint8_t  old;
+
+    if (aiw->pal || !aiw->dev->has_bios_rom || !rom || (aiw->dev->bios_rom.sz < 0x8000) || (rom[0] != 0x55) || (rom[1] != 0xaa))
+        return;
+    len = rom[2] * 512u;
+    if ((len < 0x8000) || (len > (uint32_t) aiw->dev->bios_rom.sz))
+        return;
+    rt = rom[0x48] | (rom[0x49] << 8);
+    if ((rt + 0x3a) > len)
+        return;
+    mm = rom[rt + 0x38] | (rom[rt + 0x39] << 8);
+    if (!mm || (mm >= len))
+        return;
+    old     = rom[mm];
+    rom[mm] = (old & ~0x1f) | 0x01;
+    rom[len - 1] += old - rom[mm];
+    pclog("All-in-Wonder 128 Pro: BIOS multimedia table at %04Xh: tuner %02Xh -> %02Xh (NTSC)\n", mm, old & 0x1f, rom[mm] & 0x1f);
 }
 
 /* clang-format off */

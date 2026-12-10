@@ -324,10 +324,10 @@ cop_pxblt(spitfire_t *spf, int func)
     xd        = (op.pixop & 4) ? -1 : 1;
     yd        = (op.pixop & 2) ? -1 : 1;
 
-    spitfire_log(2, "Spitfire: COP %X op %08x %dx%d src %d,%d pat %d,%d dst %d,%d maps D%x/%06x S%x/%06x fmt %02x/%02x fg %x bg %x rop %02x cc %d\n",
+    spitfire_log(2, "Spitfire: COP %X op %08x %dx%d src %d,%d pat %d,%d dst %d,%d maps D%x/%06x S%x/%06x fmt %02x/%02x fg %x bg %x rop %02x cc %d, pattern map %06x %dx%d fmt %02x\n",
                  func, op.pixop, w + 1, h + 1, sx0, sy0, px0, py0, dx0, dy0, (op.pixop >> 16) & 3, op.dst->base,
                  (op.pixop >> 20) & 3, op.src->base, op.dst->format, op.src->format, op.fg, op.bg, spf->mm[0x48],
-                 op.cc_cond);
+                 op.cc_cond, op.pat->base, op.pat->width + 1, op.pat->height + 1, op.pat->format);
 
     for (int y = 0; y <= h; y++) {
         int fill = 0;
@@ -339,6 +339,22 @@ cop_pxblt(spitfire_t *spf, int func)
             const int py = py0 + y * yd;
             int       force = -1;
 
+            /* Fast Pattern Copy: an 8x8 mono pattern of 8 bytes, one a row,
+               at the pattern map's base, tiled from the operation's start.
+               Oak's Win9x driver points map C at an 8-byte brush in its
+               cache (rotated copies for the brush origin; the map's width and
+               height are the cache's, 16 x 4096) and leaves the pattern
+               pointers as its last TextBlt set them (0,264, 0,168: glyph
+               rows). Taken as a PxBlt, Windows 98's Shut Down dimming read
+               glyph rows of the cache and drew next to nothing. Only the
+               pointers' low three bits are used (a guess: always 0 seen). */
+            if (func == 0xc) {
+                const spitfire_cop_map_t *pm = op.pat;
+                const uint8_t             b  = spf->svga.vram[(pm->base + ((py0 + y * yd) & 7)) & spf->svga.vram_mask];
+                const int                 bx = (px0 + x * xd) & 7;
+
+                force = (pm->format & 8) ? ((b >> (7 - bx)) & 1) : ((b >> bx) & 1);
+            }
             if (func == 0xa) {
                 /* area fill: the pattern's set bits are the boundary; inside is
                    foreground, outside background (XGA's rule) */
@@ -472,8 +488,7 @@ cop_start(spitfire_t *spf)
     }
     /* operation complete: interrupt status (11h bit 4) */
     spf->mm[0x11] |= 0x10;
-    if (spf->mm[0x11] & 0x01)
-        spitfire_set_irq(spf, 1);
+    spitfire_update_irq(spf);
 }
 
 void
@@ -602,6 +617,17 @@ spitfire_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val)
 
     spitfire_log(addr >= 0x80 ? 3 : 4, "Spitfire: MM%02x <- %02x\n", addr, val);
 
+    /* 64317: 30h-3Fh is a short command block, read out of Oak's Win9x driver
+       (OAKVGA.DRV of the GM6431 package, for chips above 217h): 30h the pattern
+       X/Y pointer (74h), 34h the operation dimensions (60h), 38h the destination
+       pointer (78h), 3Ch the pixel operation (7Ch), its top byte starting it.
+       Its glyph cache's TextBlts go only through it. */
+    if ((spf->chip == SPITFIRE_64317) && (addr >= 0x30) && (addr < 0x40)) {
+        static const uint8_t alias[4] = { 0x74, 0x60, 0x78, 0x7c };
+        spitfire_mm_write(spf, alias[(addr >> 2) & 3] + (addr & 3), val);
+        return;
+    }
+
     switch (addr) {
         case 0x10:
         case 0x13:
@@ -610,8 +636,7 @@ spitfire_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val)
             if (!(val & 0x10))
                 spf->mm[0x11] &= ~0x10;
             spf->mm[0x11] = (spf->mm[0x11] & 0x10) | (val & 0xcf & ~0x20);
-            if (!(spf->mm[0x11] & 0x10))
-                spitfire_set_irq(spf, 0);
+            spitfire_update_irq(spf);
             return;
         case 0x14:
         case 0x15:

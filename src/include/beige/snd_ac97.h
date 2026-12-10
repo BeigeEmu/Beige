@@ -160,6 +160,16 @@ extern void            ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *
 extern uint32_t        ac97_codec_getrate(void *priv, uint8_t reg);
 extern void            ac97_codec_setgpi(void *priv, uint16_t gpi);
 extern void            ac97_codec_setgpo(void *priv, uint16_t gpo);
+/* Beige: what an AC'97 ADC can record, AC97_IN_CH values a frame: the host's
+   input (the microphone; Line In too while nothing emulated drives it), and
+   the emulated Line In and CD. */
+#define AC97_IN_HOST 0
+#define AC97_IN_LINE 2
+#define AC97_IN_CD   4
+#define AC97_IN_CH   6
+extern void ac97_codec_record_input(int16_t *dst, const int16_t *host, int f);
+extern void ac97_codec_record_frame(ac97_codec_t *dev, const int *in, const int *pcm, int *l, int *r);
+extern int  ac97_codec_record_mic(ac97_codec_t *dev, const int *in);
 extern const device_t *ac97_codec_get(uint32_t id);
 
 extern void    ac97_via_set_slot(void *priv, int slot, int irq_pin);

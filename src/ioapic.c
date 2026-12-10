@@ -936,7 +936,7 @@ ioapic_pic_intr(int active)
     ioapic_wire_intr_update(dev);
 }
 
-/* The input PIRQ pirq (0-3, A-D) is wired to on this board, with the APIC
+/* The input PIRQ pirq (0-7, A-H) is wired to on this board, with the APIC
    path on; 0xff where it is not wired here, or the path is off. */
 uint8_t
 ioapic_pirq_intin(uint8_t pirq)
@@ -1684,6 +1684,12 @@ ioapic_init(UNUSED(const device_t *info))
     if (cpu_smp_count > 1)
         dev->uniprocessor_apic = 1;
     dev->post_trigger = (local & IOAPIC_POST_TRIGGER_AMI) ? 0x00 : 0xff;
+    if (local & IOAPIC_POST_TRIGGER_AMI)
+        dev->post_trigger = 0x00;
+    else if (local & IOAPIC_POST_TRIGGER_ACER)
+        dev->post_trigger = 0xb0;
+    else
+        dev->post_trigger = 0xff;
     dev->is_esc       = !!(local & IOAPIC_VARIANT_ESC);
     dev->lapic_only   = !!(local & IOAPIC_VARIANT_NONE);
     dev->is_via       = !!(local & IOAPIC_VARIANT_VIA);

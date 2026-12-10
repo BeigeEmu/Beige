@@ -275,6 +275,11 @@ typedef struct sb_t {
     /* The ES188x/ES186x secondary DAC's own source clock and period. */
     const int *dac2_clock;
     double     dac2_rate_latch;
+    /* Beige: a chip whose own record mux feeds the SB16 DSP's ADC (the
+       CMI8330's enhanced I16): when it returns 1, its mix of the frame (host
+       buffer frame c, interleaved) replaces the 3Dh/3Eh one. */
+    int  (*record_mux)(void *priv, const int16_t *host, int c, int32_t *l, int32_t *r);
+    void *record_mux_priv;
 } sb_t;
 
 typedef struct goldfinch_t {

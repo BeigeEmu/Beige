@@ -285,11 +285,7 @@ extern int     acpi_wake(void);
 extern int     acpi_sleep_state(void);
 /* Runs the machine's timers for cycs CPU cycles without the CPU. */
 extern void    acpi_sleep_run(int32_t cycs);
-/* pause_on_sleep: the guest went to sleep and the emulator should pause
-   (asked by the CPU thread's loop, the pause made on the UI thread);
-   acpi_sleep_pause_ack() from the CPU thread once it is paused. */
-extern int     acpi_sleep_pause_requested(void);
-extern void    acpi_sleep_pause_ack(void);
+
 /* An event on a general-purpose input of the board's ACPI chip. */
 extern void    acpi_gpe_event(int source);
 /* "acpi ..." debug and automation commands; the answer goes to out. */

@@ -1,0 +1,121 @@
+#
+# Beige    A hypervisor and IBM PC system emulator that specializes in
+#          running old operating systems and software designed for IBM
+#          PC systems and compatibles from 1981 through fairly recent
+#          system designs based on the PCI bus.
+#
+#          This file is part of the Beige distribution.
+#
+#          CMake build script.
+#
+# Authors: Cacodemon345
+#          David Hrdlička, <hrdlickadavid@outlook.com>
+#          Jasmine Iwanek, <jriwanek@gmail.com>
+#
+#          Copyright 2021      Cacodemon345.
+#          Copyright 2021      David Hrdlička.
+#          Copyright 2021      Andreas J. Reichel.
+#          Copyright 2021-2024 Jasmine Iwanek.
+#
+
+add_library(plat OBJECT
+    sdl_main.c
+    sdl_plat.c
+)
+
+# Native dynamic loading; the Qt frontend uses QLibrary instead.
+if(WIN32)
+    target_sources(plat PRIVATE sdl_plat_win.c dynld_win.c)
+else()
+    target_sources(plat PRIVATE sdl_plat_unix.c dynld_posix.c)
+endif()
+
+if(NOT CPPTHREADS AND WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(Beige Threads::Threads)
+endif()
+
+if(SDL2)
+    message(FATAL_ERROR "The SDL frontend requires SDL3; SDL2 is no longer supported")
+endif()
+
+find_package(SDL3 REQUIRED)
+include_directories(${SDL3_INCLUDE_DIRS})
+target_link_libraries(Beige SDL3::Headers)
+if(STATIC_BUILD AND TARGET SDL3::SDL3-static)
+    target_link_libraries(Beige SDL3::SDL3-static)
+elseif(TARGET SDL3::SDL3)
+    target_link_libraries(Beige SDL3::SDL3)
+else()
+    target_link_libraries(Beige ${SDL3_LIBRARIES})
+endif()
+
+option(USE_SDL_SHADER "Build SDL GLES2 shader pipeline" OFF)
+
+add_library(ui OBJECT
+    sdl_render.c
+    sdl_monitor.c
+    sdl_ui.c
+)
+
+if(USE_SDL_SHADER)
+    target_compile_definitions(ui PRIVATE USE_SDL_SHADER_PIPELINE)
+
+    find_library(GLESV2_LIBRARY GLESv2)
+    find_path(GLESV2_INCLUDE_DIR GLES2/gl2.h)
+
+    if(NOT GLESV2_LIBRARY OR NOT GLESV2_INCLUDE_DIR)
+        message(FATAL_ERROR "USE_SDL_SHADER=ON requires GLESv2 and GLES2/gl2.h; use -DUSE_SDL_SHADER=OFF to build without the shader pipeline")
+    endif()
+
+    target_sources(ui PRIVATE sdl_shader.c)
+
+    target_link_libraries(Beige ${GLESV2_LIBRARY})
+    target_include_directories(ui PRIVATE ${GLESV2_INCLUDE_DIR})
+endif()
+
+target_sources(ui PRIVATE sdl_osd.cpp)
+
+# Build the SDL ImGui backend separately so AUTOMOC skips it.
+set(OSD_DIR ${CMAKE_SOURCE_DIR}/src/osd)
+add_library(osd_backend OBJECT
+    ${OSD_DIR}/imgui/imgui_impl_sdl3.cpp
+)
+
+if(USE_SDL_SHADER)
+    target_sources(osd_backend PRIVATE ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp)
+    target_compile_definitions(osd_backend PRIVATE IMGUI_IMPL_OPENGL_ES2)
+else()
+    target_sources(osd_backend PRIVATE ${OSD_DIR}/imgui/imgui_impl_sdlrenderer3.cpp)
+endif()
+
+target_include_directories(osd_backend PRIVATE ${OSD_DIR}/imgui)
+target_link_libraries(Beige osd_backend)
+
+target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
+
+target_compile_definitions(plat PUBLIC _FILE_OFFSET_BITS=64)
+target_link_libraries(plat ${CMAKE_DL_LIBS})
+
+if(APPLE)
+    target_sources(plat PRIVATE macOSXGlue.m)
+endif()
+
+if(WIN32)
+    enable_language(RC)
+    target_sources(Beige PUBLIC ../qt/Beige-qt.rc)
+
+    # CMake 3.22 messed this up for clang/clang++
+    # See https://gitlab.kitware.com/cmake/cmake/-/issues/22611
+    if(MSVC OR (NOT MINGW AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.22))
+        # MSVC linker adds its own manifest to the executable, which fails if
+        # we include ours in Beige.rc. We therefore need to pass the manifest
+        # directly as as a source file, so the linker can use that instead.
+        set_property(SOURCE ../qt/Beige-qt.rc DIRECTORY .. PROPERTY COMPILE_DEFINITIONS NO_INCLUDE_MANIFEST)
+        target_sources(Beige PRIVATE ../qt/Beige.manifest)
+    endif()
+
+    if (MINGW)
+        add_compile_definitions(NTDDI_VERSION=0x06010000)
+    endif()
+endif()
