@@ -1151,7 +1151,9 @@ serial_reset(void *priv)
 {
     serial_t *dev = (serial_t *) priv;
 
-    if (serial_has_device(dev) || com_ports[dev->inst].char_port.type) {
+    /* Beige: a detached UART (inst 0xff, a PC Card's) has no com_ports[] slot
+       and is always reset. */
+    if ((dev->inst >= SERIAL_MAX) || serial_has_device(dev) || com_ports[dev->inst].char_port.type) {
         timer_disable(&dev->transmit_timer);
         timer_disable(&dev->timeout_timer);
         timer_disable(&dev->receive_timer);

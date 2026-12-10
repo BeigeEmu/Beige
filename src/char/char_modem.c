@@ -2169,8 +2169,27 @@ modem_v253_command(modem_t *dev, const char *name, const char **p)
 {
     char buf[64];
 
-    if (!dev->model->voice)
-        return RES_ERROR;
+    /* Beige: a model without voice still knows +FCLASS, for class 0 (data)
+       alone -- no fax engine is emulated.  INFs send AT+FCLASS=0 in their
+       init strings and Windows' More Info asks AT+FCLASS=?; both got ERROR. */
+    if (!dev->model->voice) {
+        if (strcmp(name, "FCLASS") != 0)
+            return RES_ERROR;
+        if (**p == '?') {
+            (*p)++;
+            modem_out_line(dev, "0");
+            return RES_OK;
+        }
+        if (**p != '=')
+            return RES_ERROR;
+        (*p)++;
+        if (**p == '?') {
+            (*p)++;
+            modem_out_line(dev, "0");
+            return RES_OK;
+        }
+        return (modem_arg(p) == 0) ? RES_OK : RES_ERROR;
+    }
 
     if (!strcmp(name, "FCLASS")) {
         if (**p == '?') {
@@ -2850,6 +2869,20 @@ modem_command_byte(modem_t *dev, uint8_t val)
 
     if (dev->echo && (val != dev->s[4]))
         modem_out_byte(dev, val);
+
+    /* Beige: a modem hunts for the AT prefix and drops whatever comes before
+       it.  Windows 9x's modem diagnostics (More Info) send every command
+       followed by NULs, so the next line began with them and was refused. */
+    if ((dev->cmdlen == 0) && (toupper((unsigned char) val) != 'A'))
+        return;
+    if ((dev->cmdlen == 1) && (val != dev->s[3]) && (val != '/') &&
+        (toupper((unsigned char) val) != 'T')) {
+        if (toupper((unsigned char) val) == 'A')
+            dev->cmd[0] = (char) val; /* "AAT": the second A starts it */
+        else
+            dev->cmdlen = 0;
+        return;
+    }
 
     if (val == dev->s[3]) {
         dev->cmd[dev->cmdlen] = '\0';
