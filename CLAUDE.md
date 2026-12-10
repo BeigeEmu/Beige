@@ -3713,12 +3713,27 @@ v1aud-dos`, F8 ->
   used), video interrupt port A0h (unused by the driver so far). Straps 3DF 0Dh = FDh (a guess: bit 1 clear so TVAPP1
   looks for a tuner). SAA7110A at 9Ch (tuner 20h = B8h, AV D9h, S-Video 06h bit 7: `saa711x_mode()`), FI1216 at C4h
   that also answers C2h, tuner ADC 4 with no station (`tvtuner_set_idle_afc()`, Oak's scan). The application's audio
-  chip is a TEA6320 at 80h (not emulated; the board photo shows a TDA8425, which nothing addresses). Verified in WfW
+  chip is a TEA6320 at 80h (the board photo shows a TDA8425, which nothing addresses); since 2026-12-10 it is emulated as
+  the tv_module audio-out's processor (volume 00h, 0 dB = 43; switch 07h bit 7 mute; input A the selected video
+  source's sound, B the tuner's; Oak's default preset 87h, the TV application writes 07h to unmute), and the tuner's
+  sound reaches the sound card's Line-In (`sound_ain_write`), recordable. Verified in WfW
   3.11 (rig `Work-Rigs\oak\oak-rv111-w31`, US keyboard; `SYSTEM.INI [drivers] DCI=display`, not the image's RFMDCI):
   640x480 to 1024x768 at 8 bpp, 640x480 at 15/16/24/32 bpp, 800x600x16; TV Viewer picture, channel entry, AutoScan,
-  full screen, at 8 and 16 bpp; MediaCapture overlay and single-frame grab. The Warp 5 only POSTs and boots DOS
+  full screen, at 8 and 16 bpp; MediaCapture overlay and single-frame grab. Under Windows 3.1 the Warp 5 only POSTs and boots DOS
   (the 64111's registers under its ID; OAKVGA.DRV 2.403 refuses it; `Drivers\Video\Oak\Eon (GM6431)` has a Win9x/NT
-  driver naming 0317, untried). Windows 98 SE (rig `Work-Rigs\oak\oak-rv111-w98`) runs Oak's Win95 driver (OAK.INF) at 1024x768x16; nothing more was tried there. `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`. Report:
+  driver naming 0317: see below). Windows 98 SE (rig `Work-Rigs\oak\oak-rv111-w98`) runs Oak's Win95 driver (OAK.INF) at 1024x768x16 and, from W9X\WIN9X.NEW\CAPTURE.TV,
+  TVAPP32 (picture, channels, volume and mute through the TEA6320; Sound Recorder records the tuner on Line-In) and
+  the VfW capture driver OAKCAP.DRV 4.04 (its INF is Class=MEDIA, ID OAKCAP: Add New Hardware > Other devices > Have
+  Disk): streaming capture 70 frames in 10 s, none dropped. That driver (chip 111h) takes a field interrupt on ER0Ah/0Bh:
+  ER0Bh bit 5 (bit 1 in one mode) enables, each field sets ER0Ah bits 4:3, writing ER0Ah with bits 6:3 clear
+  acknowledges; INTA is the OR of that, extended I/O A0h (the 64107's, chip 107h) and the co-processor
+  (`spitfire_update_irq()`). Co-processor function C is Fast Pattern Copy (the 8-byte 8x8 pattern at map C's base):
+  Windows 98's Shut Down dimming. Open there: playing back a captured AVI in Media Player wedged the 16-bit side (MCI
+  "No Device"). The Warp 5 under Win98 SE (rig `oak-warp5-w98`) takes the GM6431 driver's OAK3D.INF ("Oak WARP 5 (PCI)
+  OTI64317", OAKVGA.DRV): the desktop, windows and fills draw through the co-processor (functions 8 and C), but every
+  text glyph is missing (menus show only underlines) -- its ExtTextOut path is untraced. The 64317 scan has no
+  register pages, so no 3D engine: that would need Oak's register book or a trace of OAK3D.VXD/OAKDD32's D3D HAL.
+  `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`, `dev log N` (the log level while running). Report:
   `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
 
 ## Layout and the staged rig
