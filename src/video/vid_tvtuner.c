@@ -56,6 +56,7 @@ static const tuner_info_t tuner_info[TUNER_COUNT] = {
     [TUNER_PHILIPS_FI1236]   = { "Philips FI1236 (NTSC M)",           45750, 0 },
     [TUNER_PHILIPS_FM1236]   = { "Philips FM1236 (NTSC M, FM)",       45750, 1 },
     [TUNER_PINNACLE_TSA5523] = { "Pinnacle TSA5523M tuner (PAL, FM)", 38900, 1 },
+    [TUNER_SAMSUNG_TCPN2121] = { "Samsung TCPN 2121P30A (NTSC M)",    45750, 0 },
 };
 
 #define FM_IF_KHZ 10700
@@ -197,6 +198,25 @@ tvtuner_set_stereo(tvtuner_t *t, int stereo)
 {
     if (t)
         t->stereo = !!stereo;
+}
+
+/* Forced mono in the radio band: ports byte bits 1:0 = 10 (P1 set, P0
+   clear). Prolink's PIXELFM 4.10 writes A5h with its Stereo/Mono button on
+   stereo and A6h on mono (the LG/Philips FM1216 of the PV-BT878P+ rev. 2E)
+   [I: which of the two bits the module's decoder takes is not known]. */
+int
+tvtuner_fm_mono(const tvtuner_t *t)
+{
+    return t && (tvtuner_band(t) == TV_BAND_FM) && ((t->ports & 0x03) == 0x02);
+}
+
+/* The FM12x6's radio output is stereo (its decoder drives I1); the
+   TSA5523M module and the TV-only modules have none. */
+int
+tvtuner_fm_stereo_out(const tvtuner_t *t)
+{
+    return t && (tvtuner_band(t) == TV_BAND_FM) && tuner_info[t->type].has_fm
+           && (t->type != TUNER_PINNACLE_TSA5523) && !tvtuner_fm_mono(t);
 }
 
 void

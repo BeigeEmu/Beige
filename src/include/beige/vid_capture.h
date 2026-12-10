@@ -46,6 +46,7 @@ enum {
     CAPTURE_CARD_PV_BT878P_2E,
     CAPTURE_CARD_PV_BT848P,
     CAPTURE_CARD_WINTV_PRISM,     /* Hauppauge WinTV-Prism (ISA, VxP202) */
+    CAPTURE_CARD_VHX_SAMSUNG,     /* the VHX with a Samsung tuner (GPIO 12 low) */
     CAPTURE_CARD_COUNT
 };
 
@@ -79,6 +80,7 @@ extern const device_t wincast_tv_device;
 extern const device_t flyvideo_ez_device;
 extern const device_t flyvideo98_device;
 extern const device_t vhx_device;
+extern const device_t vhx_samsung_device;
 extern const device_t pv_bt878p_4c_device;
 extern const device_t pv_bt878p_4e_device;
 extern const device_t pv_bt878p_2e_device;
