@@ -138,8 +138,9 @@ dumped board's is 0Dh, Temic FN5AL PAL) so the wizard offers NTSC
 countries; the driver then writes STANDARD_SELECT 0. VBI: with
 CAP0_CONFIG bit 13 each field stores the CAP0_VBI_V/H_WINDOW lines at
 CAP0_VBI_ODD/EVEN_OFFSET and raises CAP_INT_STATUS bits 4/5; the
-sources carry no VBI data, so the lines are blank (10h): teletext and
-captions have nothing to show. TV-on-Demand plays the time-shifted
+lines are the source's raw VBI waveform (`vinput_vbi_raw()`: EIA-608
+captions on NTSC, which MMC shows; stream line n is field line n + 2,
+each window the previous field's). TV-on-Demand plays the time-shifted
 picture: its MPEG decoder draws through indirect buffers in AGP memory
 (PM4_IW_INDOFF FFC00000h with AGP_BASE E3C00000h: the address is a
 25-bit sum within AGP_BASE's 32 MB block) and op-0x31 macroblocks whose
