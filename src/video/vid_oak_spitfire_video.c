@@ -73,8 +73,26 @@ typedef struct spitfire_win_t {
     int      pitch;
     int      fetch; /* source pixels a line */
     int      hstep, vstep;
+    int      keymode; /* SPITFIRE_KEY_* */
     uint32_t key;
 } spitfire_win_t;
+
+/* How a window is keyed, from its control bits (OAKDD32's UpdateOverlay, the
+   1997 Win95 one and GM6431's alike, and OAKVGA.DRV 2.403): bit 22 (BEh bit 6)
+   is set with DDOVER_KEYDESTOVERRIDE, the key in D0h-D2h: the window shows only
+   where the graphics pixel equals the key. Bit 10 (BDh bit 2) is set instead
+   when the key's low and high values differ: D0h-D2h then hold the top four
+   bits of each channel, the low key in bits 11:0 (R 11:8, G 7:4, B 3:0) and
+   the high in 23:12. Bit 11 (BDh bit 3) goes with DDOVER_KEYSRCOVERRIDE, a key
+   on the video's own pixels (not emulated: such a window is shown unkeyed).
+   With none of them the window is shown over whatever the graphics hold: MCI's
+   Indeo playback on the 64111 sets only bit 23. Every UpdateOverlay rewrites
+   bits 22:16 and clears them; Windows 3.1's OAKVGA.DRV always sets bit 22. */
+enum {
+    SPITFIRE_KEY_NONE = 0,
+    SPITFIRE_KEY_EQUAL,
+    SPITFIRE_KEY_RANGE
+};
 
 static void
 spitfire_win_get(spitfire_t *spf, int n, spitfire_win_t *win)
@@ -102,6 +120,30 @@ spitfire_win_get(spitfire_t *spf, int n, spitfire_win_t *win)
     if (!win->vstep)
         win->vstep = 512;
     win->key = MM24(0xd0 + (n << 2));
+    if (ctl & 0x800)
+        win->keymode = SPITFIRE_KEY_NONE;
+    else if (ctl & 0x400)
+        win->keymode = SPITFIRE_KEY_RANGE;
+    else if (ctl & 0x400000)
+        win->keymode = SPITFIRE_KEY_EQUAL;
+    else
+        win->keymode = SPITFIRE_KEY_NONE;
+}
+
+/* A key range: each channel's top four bits between the low and the high
+   key's (see above). */
+static int
+spitfire_key_range(uint32_t pix, uint32_t key)
+{
+    for (int c = 0; c < 3; c++) {
+        const int v  = (pix >> (20 - c * 8)) & 0x0f;
+        const int lo = (key >> (8 - c * 4)) & 0x0f;
+        const int hi = (key >> (20 - c * 4)) & 0x0f;
+
+        if ((v < lo) || (v > hi))
+            return 0;
+    }
+    return 1;
 }
 
 static void
@@ -295,7 +337,9 @@ spitfire_overlay_draw(svga_t *svga, int displine)
 
             if ((x < 0) || (x >= svga->hdisp))
                 continue;
-            if ((p[x] & 0xffffff) != keyc)
+            if ((win.keymode == SPITFIRE_KEY_EQUAL) && ((p[x] & 0xffffff) != keyc))
+                continue;
+            if ((win.keymode == SPITFIRE_KEY_RANGE) && !spitfire_key_range(p[x], win.key))
                 continue;
             if (sx >= win.fetch)
                 sx = win.fetch - 1;
