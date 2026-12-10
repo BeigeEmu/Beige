@@ -13,7 +13,7 @@
      norun      stop after building the graph
      secs=N     run for N seconds (default 8)
      chan=N     IAMTVTuner::put_Channel(N)
-     route=N    route input N of the one-output (video decoder) crossbar
+     route=N    route input N to the crossbar's output 0 (the video decoder)
      vport      render the video-port pin; capture: the capture pin (default: preview)
      avi        capture pin -> AVI mux -> C:\DSPROBE.AVI, and a preview; logs the
                 frames delivered and dropped
@@ -47,9 +47,9 @@
      wstfmt     with vbidump: then do to the VBI pin what Philips' Teletext 1.3
                 (WSTDEC + Nogatech's VbiCallback.dll) does: line start times
                 10000/11000/10000, disconnect, SetFormat, reconnect; logs each hr
-     vbiseq     with vbidump: log each VBI sample's field flags (AM_SAMPLE2_PROPERTIES
-                dwTypeSpecificFlags) and write the first 120 to C:\VBIS.BIN
-                ([length][flags][bytes] each)
+     ntsc       the decoder in NTSC-M (as pal does PAL-B) and SetFormat the VBI pin's
+                525-line caps (as ntscfmt)
+     usa        tuner country code 1 before chan=
      stay       keep running until its message box is closed
    A message box says when it is done. Read the log and the AVI from the rig's
    disk on the host. */
@@ -504,47 +504,6 @@ static void vbi_setformat(FLT *cap, DWORD stdmask)
     IAMStreamConfig_Release(sc);
 }
 
-/* vbiseq: a Sample Grabber callback (ISampleGrabberCB::SampleCB) that logs each
-   VBI sample's AM_SAMPLE2_PROPERTIES (dwTypeSpecificFlags: KS_VIDEO_FLAG_FIELD1 1,
-   FIELD2 2) and writes the first 120 buffers whole to C:\VBIS.BIN */
-typedef struct SGCB SGCB;
-typedef struct {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(SGCB *, REFIID, void **);
-    ULONG (STDMETHODCALLTYPE *AddRef)(SGCB *);
-    ULONG (STDMETHODCALLTYPE *Release)(SGCB *);
-    HRESULT (STDMETHODCALLTYPE *SampleCB)(SGCB *, double, IMediaSample *);
-    HRESULT (STDMETHODCALLTYPE *BufferCB)(SGCB *, double, BYTE *, long);
-} SGCBVT;
-struct SGCB { SGCBVT *lpVtbl; };
-static const GUID G_IID_SGCB = {0x0579154a,0x2b53,0x4994,{0xb0,0xd0,0xe7,0x73,0x14,0x8e,0xff,0x85}};
-static int   seq_n;
-static FILE *seq_f;
-static HRESULT STDMETHODCALLTYPE sgcb_qi(SGCB *t, REFIID r, void **o)
-{
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &G_IID_SGCB)) { *o = t; return S_OK; }
-    *o = NULL; return E_NOINTERFACE;
-}
-static ULONG STDMETHODCALLTYPE sgcb_ref(SGCB *t) { (void) t; return 1; }
-static HRESULT STDMETHODCALLTYPE sgcb_sample(SGCB *t, double tm, IMediaSample *ms)
-{
-    IMediaSample2 *m2; AM_SAMPLE2_PROPERTIES pr; BYTE *b = NULL; long n;
-    (void) t;
-    if (seq_n >= 120) return S_OK;
-    memset(&pr, 0, sizeof(pr));
-    if (SUCCEEDED(IMediaSample_QueryInterface(ms, &IID_IMediaSample2, (void **) &m2))) {
-        IMediaSample2_GetProperties(m2, sizeof(pr), (BYTE *) &pr);
-        IMediaSample2_Release(m2);
-    }
-    IMediaSample_GetPointer(ms, &b); n = IMediaSample_GetActualDataLength(ms);
-    L("vbiseq %3d t=%ld ms len=%ld typeflags=%08lX sampleflags=%08lX", seq_n, (long) (tm * 1000.0), n, pr.dwTypeSpecificFlags, pr.dwSampleFlags);
-    if (!seq_f) seq_f = fopen("C:/VBIS.BIN", "wb");
-    if (seq_f && b) { fwrite(&n, 4, 1, seq_f); fwrite(&pr.dwTypeSpecificFlags, 4, 1, seq_f); fwrite(b, 1, n, seq_f); }
-    if (++seq_n == 120 && seq_f) { fclose(seq_f); seq_f = NULL; }
-    return S_OK;
-}
-static HRESULT STDMETHODCALLTYPE sgcb_buffer(SGCB *t, double tm, BYTE *b, long n) { (void) t; (void) tm; (void) b; (void) n; return S_OK; }
-static SGCBVT sgcb_vt = { sgcb_qi, sgcb_ref, sgcb_ref, sgcb_sample, sgcb_buffer };
-static SGCB   sgcb    = { &sgcb_vt };
 
 /* wstfmt: what Philips' Teletext 1.3 (WSTDEC.DLL through Nogatech's VbiCallback.dll)
    does to the VBI pin once it is connected: GetFormat, line start times set to
@@ -592,8 +551,6 @@ static void vbi_grab(ICaptureGraphBuilder2 *cb, FLT *cap, int pal)
     IGraphBuilder_AddFilter(G, g, L"VBI Grabber"); IGraphBuilder_AddFilter(G, n, L"VBI Null");
     IBaseFilter_QueryInterface(g, &G_IID_SG, (void **) &vbi_sg);
     vbi_sg->lpVtbl->SetBufferSamples(vbi_sg, TRUE);
-    if (strstr(GetCommandLineA(), "vbiseq"))
-        L("SetCallback(SampleCB) hr=%08lX", vbi_sg->lpVtbl->SetCallback(vbi_sg, &sgcb, 0));
     if (pal) {
         /* The grabber hangs off the Tee/Sink-to-Sink Converter that the VBI
            codecs' graph put on the VBI pin (ttx or cc first). Straight on the
@@ -713,7 +670,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
             hr = IAMCrossbar_get_PinCounts(xb, &no, &ni); L("crossbar '%s' PinCounts hr=%08lX out=%ld in=%ld", F[a].name, hr, no, ni);
             for (k = 0; k < ni; k++) { hr = IAMCrossbar_get_CrossbarPinInfo(xb, TRUE, k, &r, &t); L("  in %ld: hr=%08lX related=%ld type=%ld", k, hr, r, t); }
             for (k = 0; k < no; k++) { long rt = -1; hr = IAMCrossbar_get_CrossbarPinInfo(xb, FALSE, k, &r, &t); IAMCrossbar_get_IsRoutedTo(xb, k, &rt); L("  out %ld: hr=%08lX related=%ld type=%ld routed-from=%ld", k, hr, r, t, rt); }
-            if (route >= 0 && no == 1 && route < ni) { hr = IAMCrossbar_Route(xb, 0, route); L("  Route out 0 <- in %d: hr=%08lX", route, hr); }
+            if (route >= 0 && no >= 1 && route < ni) { hr = IAMCrossbar_Route(xb, 0, route); L("  Route out 0 <- in %d: hr=%08lX", route, hr); }
             IAMCrossbar_Release(xb);
         }
         if (SUCCEEDED(IBaseFilter_QueryInterface(F[a].f, &IID_IAMTVTuner, (void **) &tv))) {
@@ -723,6 +680,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
             hr = IAMTVTuner_get_CountryCode(tv, &cc); L("tuner country hr=%08lX %ld", hr, cc);
             hr = IAMTVTuner_get_InputType(tv, 0, &it); L("tuner inputtype hr=%08lX %d (0=cable 1=antenna)", hr, (int) it);
             hr = IAMTVTuner_get_AvailableTVFormats(tv, &std); L("tuner formats hr=%08lX %08lX", hr, std);
+            if (strstr(GetCommandLineA(), "usa")) { hr = IAMTVTuner_put_CountryCode(tv, 1); L("tuner put_CountryCode(1) hr=%08lX", hr); }
             if (chan) { hr = IAMTVTuner_put_Channel(tv, chan, -1, -1); L("tuner put_Channel %d hr=%08lX", chan, hr); }
             hr = IAMTVTuner_get_VideoFrequency(tv, &fr); L("tuner video freq hr=%08lX %ld Hz", hr, fr);
             hr = IAMTVTuner_SignalPresent(tv, &sg); L("tuner SignalPresent hr=%08lX %ld", hr, sg);
@@ -732,6 +690,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
             long st = 0, av = 0, lines = 0, lock = -9;
             hr = IAMAnalogVideoDecoder_get_AvailableTVFormats(vd, &av); L("decoder '%s' formats hr=%08lX %08lX", F[a].name, hr, av);
             if (strstr(cmd, "pal")) { hr = IAMAnalogVideoDecoder_put_TVFormat(vd, 0x10); L("decoder put_TVFormat(PAL_B) hr=%08lX", hr); }
+            else if (strstr(cmd, "ntsc")) { hr = IAMAnalogVideoDecoder_put_TVFormat(vd, 0x01); L("decoder put_TVFormat(NTSC_M) hr=%08lX", hr); }
             hr = IAMAnalogVideoDecoder_get_TVFormat(vd, &st); L("decoder TVFormat hr=%08lX %08lX", hr, st);
             hr = IAMAnalogVideoDecoder_get_NumberOfLines(vd, &lines); L("decoder lines hr=%08lX %ld", hr, lines);
             hr = IAMAnalogVideoDecoder_get_HorizontalLocked(vd, &lock); L("decoder HLocked hr=%08lX %ld", hr, lock);
@@ -741,7 +700,7 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
     if (!cap) { L("no capture filter with capture/videoport pins"); goto done; }
     L("capture filter: '%s'", cap->name);
     if (strstr(cmd, "pal")) vbi_setformat(cap, 0x10);
-    else if (strstr(cmd, "ntscfmt")) vbi_setformat(cap, 0x01); /* NTSC_M: the 525-line caps, set the same way */
+    else if (strstr(cmd, "ntsc")) vbi_setformat(cap, 0x01); /* NTSC_M: the 525-line caps, set the same way */
     hr = CoCreateInstance(&CLSID_CaptureGraphBuilder2, NULL, CLSCTX_INPROC_SERVER, &IID_ICaptureGraphBuilder2, (void **) &cb);
     L("CaptureGraphBuilder2 %08lX", hr);
     if (SUCCEEDED(hr)) {
