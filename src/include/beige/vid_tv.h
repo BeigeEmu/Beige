@@ -91,6 +91,7 @@ extern int        tvtuner_band(const tvtuner_t *t);     /* TV_BAND_TV or TV_BAND
 extern int        tvtuner_freq(const tvtuner_t *t);     /* kHz; 0 before it is programmed */
 extern void       tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked);
 extern void       tvtuner_set_afc_idle(tvtuner_t *t, int code); /* ADC code with no station (0) */
+extern void       tvtuner_set_stereo(tvtuner_t *t, int stereo);  /* FM12x6: a stereo station (status bit 4) */
 /* fn(priv) runs when a write to the tuner has moved its divider, so the owner
    can set the AFC for the new frequency before the guest reads it */
 extern void       tvtuner_set_retune_hook(tvtuner_t *t, void (*fn)(void *priv), void *priv);
