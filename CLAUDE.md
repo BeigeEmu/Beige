@@ -1069,7 +1069,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Upstream's own line-in PRs (86Box 9386/9401/9403/9387/9395/9409) are on the skip list; ideas only.
   Follow-ups (2026-12-10, branch `linein2`): no card is summed any more. CMI8x38 (3Dh/3Eh, line/CD through
   38h-39h/36h-37h, 6-value ring), Solo-1 (1Ch incl. AuxA = CD; record mixer 6Ah, master-volume inputs 38h),
-  AD1816 (I20 010 = CD), PAS16 (input mixer: MVA508 bank 1 32h/52h, 33h/53h bit 5 -- a channel written to the output mixer leaves it, as
+  AD1816 (I20 010 = CD; since 2026-12-10, branch `ad1816w`, as its data sheet has it: 001 the output mix -- DAC after I4, FM
+  after I5 through a ring at the capture rate, line/CD/mic at their gains and mutes, before the master --, 101 right the mono
+  mix, 110 PHONE_IN silent, the mic with I19's M20 +20 dB into the ADC too), PAS16 (input mixer: MVA508 bank 1 32h/52h, 33h/53h bit 5 -- a channel written to the output mixer leaves it, as
   Media Vision's Win9x driver deselects; `BEIGE_PAS16_LOG=1` logs the MVA508 writes; LMC835 bit 6), Mozart and
   SoundScape (LSS 00 line, 01 AUX1 = CD), Vortex2 (Line In 4 = the emulated line) all own their inputs.
   CMI8330: one record mux for both engines -- the enhanced I16 switches (C-Media's Win9x driver selects
@@ -1081,7 +1083,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   driver): Synthesizer 12h/13h 40h/20h = DAC1 via 04h/05h, Wave Record 14h/15h 04h = DAC2 via 02h/03h; Modem
   (14h/15h 01h, mono 0Ch) and TV Tuner (14h 10h/15h 08h, AuxA 0Ah/0Bh) have nothing cabled in Beige.
   Guest-verified (Win98 SE, Voodoo3 3500 TV, PT): CMI8738, Solo-1, CMI8330 Line/Mic/CD each alone; 2026-12-10 (branch
-  `rectest`, `F:\Claude\Beige\Reports\Recording - card tests 2026-12-10.md`) also Vortex2, PAS16, Mozart, AD1816 (from DOS),
+  `rectest`, `F:\Claude\Beige\Reports\Recording - card tests 2026-12-10.md`) also Vortex2, PAS16, Mozart, AD1816 (from DOS; under Win98 SE with Analog Devices' own Win95 driver 15_16W95 since 2026-12-10: install, wave, OPL MIDI, mixer, every record source),
   CS5530 and the ES1370's Synthesizer/Wave Record routes; the SoundScape's codec from DOS (Line, AUX1 = CD, mic, gains, playback). The SoundScape loads without its 2 MB sample ROM `ensoniq.2m` (socket FFh, logged; branch `sscape`), but Ensoniq's drivers then cannot start: their loader SCOPE.COD picks SNDSCAPE.CO<n> by the ROM's ID byte (12h). With the S-2000 ROM (86Box/roms `sound/ensoniq/soundscape/ensoniq.2m`, MD5 bd34e5abe3e4dd028194b902e811b8fb, ID FDh = CO0) Ensoniq's Win95 driver 4.00.38b loads and passes wave playback, MIDI wavetable and Sound Recorder takes from each "Recording Input Source": "CD/Aux" = LSS 01, "Mic/Line" = LSS 10, "Mixed Input" = LSS 00 (the line input here).
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
