@@ -2260,8 +2260,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     base+0/1 and data at base+2 (index 7FFFh the word port for host reads), SAA7151B decoder (0Ch bits 6:5
     the source mux, 0Eh bit 2 Y/C), SAA5246A teletext (I2C 22h, `prism_ttx_*`: R0-R11 from a subaddress with
     the data sheet's auto-increment, the page memory through R9/R10/R11, R11B status while R0 bit 0 is set;
-    our sources carry no VBI data, so no page ever arrives: R11B data quality 0, row 25 column 8's PBLF stays
-    set; driven by Hauppauge's WINTEXT.DLL, whose teletext program and VT Plus are not on the 3.83 media),
+    acquisition from the channel's teletext packets (`prism_ttx_field()`, see VBI data below); driven by Hauppauge's WINTEXT.DLL, whose teletext program and VT Plus are not on the 3.83 media),
     tuner, 32 KB memory window banked by a word write
     (bank << 8) | 16h. Register meanings are inferred from Win/TV 3.83's PCVIDEO.DLL (disassembly in
     `Work-Rigs\prism\re`): chip ID 0/1 = 2, the 28h/27h clock counter, 61h's event bits (9Fh set each field,
@@ -2344,8 +2343,34 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     harness now links on Windows (`CC=gcc tests/video/rage128/reg-harness/build.sh`; 7337 pass).
     Branch `aiw128c`: MMC's Digital VCR (MPEG with the TV's sound through the emulated line input), stills and its
     input button work, PAL and NTSC; an NTSC plan patches the BIOS multimedia table's tuner (ROM table +38h, byte 0
-    4:0) to type 1, FI1236, or MMC offers only PAL countries. VBI_EN stores blank VBI lines and raises VBI0/VBI1
-    (no source carries VBI data). Open: TV-on-Demand (black, its file stays empty).
+    4:0) to type 1, FI1236, or MMC offers only PAL countries. VBI_EN stores the window's lines as raw samples
+    (`vinput_vbi_raw()`, see VBI data below) and raises VBI0/VBI1. Open: TV-on-Demand (black, its file stays empty).
+  - VBI data, teletext and captions (2026-12-09, branch `ttx`; `F:\Claude\Beige\Reports\Teletext and captions
+    2026-12-09.md`): `vid_vbi.c`/`vid_vbi.h`. Every source with a picture (`vinput_src_open()`: bars, test card,
+    raw, FFmpeg; not blue/black/snow) carries a `vbi_svc_t`: on 625-line ports built-in World System Teletext
+    (level 1, serial mode, pages 100-105 and 200, header with the channel name and host time; 12 packets a field
+    on lines 7-18), on 525-line ports EIA-608 captions (line 21 field 1, CC1 roll-up 2, built-in lines with the
+    channel and time). M3U keys `beige-teletext="x.t42"` (42-byte packets, looped) / `beige-captions="x.txt"`
+    (a line each), `"none"` for off; `tv_chan_source()` sets them with the channel's name
+    (`vinput_src_set_vbi()`). The port (`vinput_next_field()`) makes each field's data, only while the source has
+    a signal: `vinput_vbi()` gives the packets and caption pair, `vinput_vbi_raw(vin, prev, field line, out, n,
+    rate, t0 us, blank, white)` the line's waveform (of this field, or with `prev` the one before) (WST NRZ 6.9375 Mbit/s from 10.3 us, 66% of white; CC 7-cycle
+    503.5 kHz run-in, start bit 1 at 27.382 us, 50 IRE; raised-cosine edges). Users: the Prism's SAA5246A
+    (packets: request match with DO CARE/HOLD, C4 erase, row 0 header, row 25 Table 1 bytes with FOUND/PBLF
+    clear, rows until the magazine's next header, rolling header/time, R11B data quality), the AIW 128 Pro's
+    VBI window (ATIVRVXX.SYS's KS_VBIINFOHEADERs: 28.636363 MHz from 7.80 us on 525 lines, 29.498 MHz from 7.32 us on
+    625; 10h/EBh; stream line n is field line n + 2 -- the driver hands stream lines 8-19 to the codecs as 10-21 --
+    and each window gets the previous field's data, as the driver calls our field 0 the second),
+    Bt848/878 VBI line capture (8 x Fsc, 244 samples + VBI_HDELAY from 0H, first line 7/10 as bttv; 3Ch/C8h),
+    SAA7134 raw VBI tasks (27 MHz from 9.48 us, first line VBI_V_START). Not fed: the MGA RRG's raw VBI
+    (Macrovision check only), the TIMO's TPU 3040 (not modelled). `tools/dsprobe` options `cc` and `ttx`
+    render the VBI pin into the WDM CC decoder / WST codec and decoder and log the CC Decoder's
+    KS codec statistics (lines found, bytes out), `vbidump` saves one VBI buffer as the codecs get it (C:\VBI.BIN),
+    `pal` selects PAL-B, `route=N`/`chan=N` the input or channel; KS_VBIINFOHEADERs are logged. Verified
+    (2026-12-10): the Prism's TTXTEST (WfW 3.11, `Work-Rigs\prism\prism-ttx`) reads pages 100 and 105 from the
+    SAA5246A; on the AIW 128 Pro (Win98 SE) ATI MMC's TV shows the captions with its CC button and dsprobe's CC
+    graph renders them. Not verified: teletext on the AIW (its driver refuses the 625-line VBI format to
+    ConnectDirect, 80070004; MMC's teletext needs an external browser), Bt848/878 and SAA7134 (no guest program).
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
