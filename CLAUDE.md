@@ -3931,7 +3931,9 @@ behind a regression, by hand or automatically. Beside the repository:
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
 `libwebp` and `libusb` installed:
-`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON && cmake --build build-static`
+`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON -DFFMPEG_ROOT=F:/Claude/Beige/Deps/ffmpeg-min && cmake --build build-static`
+(`FFMPEG_ROOT` is required: without it CMake finds MSYS2's FFmpeg, whose static link line wants `ggml`, `whisper`
+and `dl`, which have no static libraries, and `Beige.exe` fails to link; checked 2026-12-10).
 (`AUTOMATION` for the rigs' `Beige-Debug.bat`; release.yml's builds leave it off).
 A dynamic `build/` (`-DSTATIC_BUILD=OFF`) links faster while iterating; run it with
 `C:\msys64\ucrt64\bin` on PATH, or Windows loads a mismatched Qt6Core.
