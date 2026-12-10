@@ -129,6 +129,8 @@ option(DYNAREC      "Dynamic recompiler"                                        
 option(RTMIDI       "RtMidi"                                                     ON)
 option(FLUIDSYNTH   "FluidSynth"                                                 ON)
 option(SOUNDCANVAS  "Roland Sound Canvas (88emu)"                                ON)
+# Beige: libaaruformat built in (src/cdrom/libaaruformat); off, it is loaded at run time as before
+option(AARU_STATIC  "Link libaaruformat (Aaru images) into the program"           ${WIN32})
 option(VNC          "VNC renderer"                                               OFF)
 option(MINITRACE    "Enable Chrome tracing using the modified minitrace library" OFF)
 option(GDBSTUB      "Enable GDB stub server for debugging"                       OFF)

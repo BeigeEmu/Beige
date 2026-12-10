@@ -43,7 +43,9 @@
 #include <beige/cdrom_image.h>
 #include <beige/plat_dynld.h>
 
-#if defined(_WIN32)
+/* Beige: with USE_AARU_STATIC libaaruformat is linked in (src/cdrom/libaaruformat), built with AARU_STATIC:
+   the default calling convention, as its decls.h has it for a static library. */
+#if defined(_WIN32) && !defined(USE_AARU_STATIC)
 #define AARU_CALL                       __stdcall
 #else
 #define AARU_CALL
@@ -147,11 +149,11 @@ typedef enum
 int     (* AARU_CALL f_aaruf_identify)(const char *filename);
 void*   (* AARU_CALL f_aaruf_open)(const char *filepath, bool resume_mode,
                                    const char *options);
-void*   (* AARU_CALL f_aaruf_close)(void *context);
+int     (* AARU_CALL f_aaruf_close)(void *context);
 int32_t (* AARU_CALL f_aaruf_get_tracks)(const void *context, uint8_t *buffer,
                                          size_t *length);
-int32_t (* AARU_CALL f_aaruf_set_tracks)(const void *context, TrackEntry *tracks,
-                                         int count);
+int32_t (* AARU_CALL f_aaruf_set_tracks)(void *context, TrackEntry *tracks,
+                                         const int count);
 int32_t (* AARU_CALL f_aaruf_read_sector)(void *context, uint64_t sector_address,
                                           bool negative, uint8_t *data,
                                           uint32_t *length, uint8_t *sector_status);
@@ -165,6 +167,38 @@ int32_t (* AARU_CALL f_aaruf_read_media_tag)(void *context, uint8_t *data,
                                              int32_t tag, uint32_t *length);
 int32_t (* AARU_CALL f_aaruf_get_image_info)(const void *context, ImageInfo *image_info);
 
+#ifdef USE_AARU_STATIC
+/* Beige: the library's own functions (libaaruformat/include/aaruformat/decls.h). */
+extern int     aaruf_identify(const char *filename);
+extern void   *aaruf_open(const char *filepath, bool resume_mode, const char *options);
+extern int     aaruf_close(void *context);
+extern int32_t aaruf_get_tracks(const void *context, uint8_t *buffer, size_t *length);
+extern int32_t aaruf_set_tracks(void *context, TrackEntry *tracks, const int count);
+extern int32_t aaruf_read_sector(void *context, uint64_t sector_address, bool negative, uint8_t *data,
+                                 uint32_t *length, uint8_t *sector_status);
+extern int32_t aaruf_read_sector_long(void *context, uint64_t sector_address, bool negative, uint8_t *data,
+                                      uint32_t *length, uint8_t *sector_status);
+extern int32_t aaruf_read_sector_tag(const void *context, uint64_t sector_address, bool negative,
+                                     uint8_t *buffer, uint32_t *length, int32_t tag);
+extern int32_t aaruf_read_media_tag(void *context, uint8_t *data, int32_t tag, uint32_t *length);
+extern int32_t aaruf_get_image_info(const void *context, ImageInfo *image_info);
+
+static bool
+ensure_libaaruformat(void)
+{
+    f_aaruf_identify         = aaruf_identify;
+    f_aaruf_open             = aaruf_open;
+    f_aaruf_close            = aaruf_close;
+    f_aaruf_get_tracks       = aaruf_get_tracks;
+    f_aaruf_set_tracks       = aaruf_set_tracks;
+    f_aaruf_read_sector      = aaruf_read_sector;
+    f_aaruf_read_sector_long = aaruf_read_sector_long;
+    f_aaruf_read_sector_tag  = aaruf_read_sector_tag;
+    f_aaruf_read_media_tag   = aaruf_read_media_tag;
+    f_aaruf_get_image_info   = aaruf_get_image_info;
+    return true;
+}
+#else
 static dllimp_t aaruf_imports[] = {
     { "aaruf_identify",         &f_aaruf_identify         },
     { "aaruf_open",             &f_aaruf_open             },
@@ -204,6 +238,7 @@ ensure_libaaruformat(void)
     }
     return true;
 }
+#endif /* USE_AARU_STATIC */
 
 typedef struct aaru_image_t {
     cdrom_t *   dev;

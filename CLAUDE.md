@@ -1097,6 +1097,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `Work-Rigs\asc88\asc88prep.py`) and is drive 80h alone; test it on an XT (GLaBIOS: rig `Work-Rigs\asc88\asc88-xt`).
   Its lost DOS utilities, rewritten: `tools/asc88-utils/` (ASC_MODE, SCSITEST + SCSI.HLP, SCSI_MAP; Open Watcom).
   Everything: `F:\Claude\Beige\Reports\ASC-88 SCSI host adapter.md`.
+- libaaruformat built in (2026-12-10, branch `aaru-static`): Aaru images (`.aaruf`, `.aaruformat`, `.aif`) no
+  longer need `libaaruformat.dll`. CMake option `AARU_STATIC` (on by default on Windows) builds the vendored
+  copy in `src/cdrom/libaaruformat/` (aaru-dps/libaaruformat f092a0a6, trimmed; `src/cdrom/VENDORED-libaaruformat.md`
+  says what was kept, Beige's changes and how to update) and links it as one relocatable object,
+  `aaruformat_beige.o`. In that object every global symbol but the `aaruf_*` functions is renamed `aaru_beige_*`
+  (`src/cdrom/aaru_hide_symbols.cmake`): the library bundles its own FLAC and LZMA SDK, and Beige links
+  libsndfile's FLAC and libchdr's LZMA SDK. Making them local is not enough: MinGW's `.refptr.*` stubs are COMDAT,
+  and a local copy still won the selection and left libsndfile's FLAC references unresolved. zstd is the
+  program's own (`AARU_SYSTEM_ZSTD`). `cdrom_aaru.c` calls the functions directly under `USE_AARU_STATIC`, and
+  otherwise loads the DLL as before. Before this, a CUE/BIN that Beige's own loader rejected fell through to the
+  Aaru reader and reported the missing DLL; now it reports "Unable to load CD-ROM image". Verified in MS-DOS
+  (MSCDEX, rig `Work-Rigs\aaru-static\aaru-dos`): the library's test images cdmode1/cdmode2, in both the current
+  and the v1 format, list and read; the AWE64 CUE/BIN still mounts.
 - Removed devices (2026-10-31): the Savage Quest HASP dongle (LPT), the Novell NetWare 2.x Key
   Card, the Beige Unit Tester and the ISABugger -- code, options and config keys (`load_other_peripherals()`
   drops `bugger_enabled`, `unittester_enabled`, `novell_keycard_enabled`).
