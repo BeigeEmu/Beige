@@ -83,9 +83,9 @@ static const char *const format_names[] = {
 };
 static const int DEFAULT_DISK_FORMAT = IMG_FMT_VHD_DYNAMIC;
 
-/* Table entries 0 .. 126 are the presets; then the two custom entries. */
-static const int TYPE_CUSTOM       = 127;
-static const int TYPE_CUSTOM_LARGE = 128;
+/* Table entries 0 .. HDD_TABLE_COUNT - 1 are the presets; then the two custom entries. */
+static const int TYPE_CUSTOM       = HDD_TABLE_COUNT;
+static const int TYPE_CUSTOM_LARGE = HDD_TABLE_COUNT + 1;
 
 /* --------------------------------------------------------- ModalDialog */
 
