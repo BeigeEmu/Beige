@@ -49,8 +49,8 @@
  *          two it confirms). The ZR36060 answers its host interface (ADDR
  *          1/2 the 10-bit address, 3 the data, 0 the code FIFO) from a
  *          1 KB register file: device ID 33h, revision 01h, Load never
- *          busy. No compressed data flows: MJPEG capture and playback are
- *          not modelled.
+ *          busy; vid_zr36060.c compresses and decompresses (MJPEG capture
+ *          and playback through the CODEC interface).
  *
  *          The KS0127 (data sheet "KS0127B", Info\Specs\Video\Video
  *          Capture\Samsung): registers 00h-3Fh, gamma tables beyond;
@@ -59,7 +59,11 @@
  *          KS0127, not a 0127B), INSEL picking the socket (1 = AY1 the
  *          tuner, 2 = AY2 the composite socket, 8 the S-Video socket, as
  *          Matrox's RRCTRL.VXD sets them), HSCL/VSCL
- *          scaling the lines it sends, POWDN stopping them.
+ *          scaling the lines it sends, POWDN stopping them; VBICTL/VBIL
+ *          (20h, 23h-26h) choose the VBI lines it sends -- the source's
+ *          own (vid_vbi.c: captions, teletext) as raw 27 MHz samples or
+ *          sliced bytes -- and CCDAT1/2 (21h/22h) hold the last caption
+ *          pair.
  *
  *          BEIGE_TV_LOG=1 logs the board's parts, BEIGE_MGA_VIN_LOG=1 the
  *          port and CODEC interface.
@@ -83,6 +87,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_vbi.h>
 #include <beige/vid_tv.h>
 #include <beige/vid_mga_rrg.h>
 #include <beige/vid_zr36060.h>
@@ -145,6 +150,10 @@ rrg_log(const char *fmt, ...)
 #define KS_VSCLH  0x1d
 #define KS_OFMTA  0x1e
 #define KS_CMDE   0x3d
+#define KS_VBICTL 0x20 /* VBCVBS, VYFMT[1:0], VBINSRT, ODDEN, EVENEN, ODDOS[1:0] */
+#define KS_CCDAT1 0x21
+#define KS_CCDAT2 0x22
+#define KS_VBIL30 0x23 /* VBIL0-VBIL15, two bits a line, 23h-26h */
 
 typedef struct ks0127_t {
     uint8_t regs[256];
@@ -152,6 +161,7 @@ typedef struct ks0127_t {
     int     pos;
     int     signal; /* the source the socket carries has sync */
     int     pal;
+    uint8_t ccdat[2]; /* the last closed caption pair sliced, as CCDAT1/2 read */
 } ks0127_t;
 
 static void
@@ -178,6 +188,44 @@ ks0127_reset(ks0127_t *ks)
     ks->regs[KS_CMDE]  = 0x00; /* CHIPREVID 0: KS0127 */
     ks->index          = 0;
     ks->pos            = 0;
+    ks->ccdat[0] = ks->ccdat[1] = 0;
+}
+
+/* The VBIL processing code of a line of the field (1-based, the field's own
+   numbering: line 273 of a 525-line frame is line 10 of the second field).
+   VBIL1-VBIL15 are lines 10-24 (60 Hz) or 7-21 (50 Hz) of the second field;
+   ODDOS moves the first field's by -1..+2 (1: none). VBIL0 is every other
+   line. */
+static int
+ks0127_vbil(const ks0127_t *ks, int field, int line)
+{
+    int first = ks->pal ? 7 : 10;
+    int n;
+
+    if (field == 0)
+        first += (ks->regs[KS_VBICTL] & 3) - 1;
+    n = line - first + 1;
+    if ((n < 1) || (n > 15))
+        n = 0;
+    return (ks->regs[KS_VBIL30 + (n >> 2)] >> ((n & 3) * 2)) & 3;
+}
+
+/* Whether the line is one of VBIL1-15's. */
+static int
+ks0127_vbil_in(const ks0127_t *ks, int field, int line)
+{
+    int first = ks->pal ? 7 : 10;
+
+    if (field == 0)
+        first += (ks->regs[KS_VBICTL] & 3) - 1;
+    return (line >= first) && (line < first + 15);
+}
+
+/* VBI processing on for the field (ODDEN for the first, EVENEN the second). */
+static int
+ks0127_vbi_on(const ks0127_t *ks, int field)
+{
+    return !!(ks->regs[KS_VBICTL] & (field ? 0x04 : 0x08));
 }
 
 static uint8_t
@@ -201,9 +249,9 @@ ks0127_reg_read(const ks0127_t *ks, uint8_t reg)
             }
         case KS_CMDE:
             return ks->regs[KS_CMDE] & 0xf0; /* CHIPREVID 0 */
-        case 0x21: /* CCDAT1/2: no closed captions */
-        case 0x22:
-            return 0x00;
+        case KS_CCDAT1:
+        case KS_CCDAT2:
+            return ks->ccdat[reg - KS_CCDAT1];
         default:
             return ks->regs[reg];
     }
@@ -846,32 +894,128 @@ vin_capture(mga_vin_t *v, int w)
     }
 }
 
-/* Raw VBI (vbicap 01b, Task B): the decoder's VBI lines as samples, written
-   at VBIADDR. Matrox's RRVBI.VXD takes 16 lines of 1440 bytes a field and
-   looks there for Macrovision's pseudo-sync pulses (runs of samples at sync
-   tip level, 21 or less) on a KS0127 without MAC_DET; finding three it
-   reports the source copy protected and PC-VCR refuses to record. No source
-   here carries VBI data (closed captions, teletext): the lines are blanking
-   level. */
+/* VBI capture (vbicap 01b raw, 11b sliced). The KS0127 sends VBI data on
+   the lines its VBIL codes select (VBIL1-15: lines 10-24 of a 60 Hz field,
+   7-21 of a 50 Hz one; ODDEN/EVENEN per field): with VBCVBS set the luma
+   ADC's samples (27 MHz, in place of the Cb Y Cr Y stream: 1440 a line,
+   codes 1-254), else the sliced bits on Y (VYFMT 3: a byte per CK2 clock,
+   the first bit on Y7). The port stores what it gets at VBIADDRn: raw, each
+   line padded to a qword (1440 bytes already is); sliced, the first 48 Y
+   samples of each line. Matrox's RRVBI.VXD programs VBCVBS 1, VYFMT 3,
+   VBINSRT 1 (VBICTL FDh), raw capture, and VBIL1-12 = 1 (lines 10-21) for
+   closed captions: it slices line 21 itself. Before that (and while
+   recording) it scans the raw lines for Macrovision's pseudo-syncs (three
+   runs of 7 samples averaging 21 or less on the buffer's fourth line), so
+   lines without data must be at blanking level. Levels (inferred from the
+   data sheet's "half way level of horizontal sync, typically ADC code 36"):
+   blanking 64, peak white 200. */
 #define VIN_RAW_VBI_LINES 16
 #define VIN_RAW_VBI_BYTES 1440
-#define VIN_RAW_VBI_BLANK 0x40 /* an inference: sync tip near 0, as the threshold implies */
+#define VIN_RAW_VBI_BLANK 0x40
+#define VIN_RAW_VBI_WHITE 0xc8
+#define VIN_SLC_VBI_BYTES 48
+
+static uint8_t
+vin_bitrev(uint8_t b)
+{
+    b = (uint8_t) (((b & 0xf0) >> 4) | ((b & 0x0f) << 4));
+    b = (uint8_t) (((b & 0xcc) >> 2) | ((b & 0x33) << 2));
+    return (uint8_t) (((b & 0xaa) >> 1) | ((b & 0x55) << 1));
+}
+
+/* The VBI lines the decoder sends for the field that just ended, in order;
+   returns how many. */
+static int
+vin_vbi_lines(const mga_vin_t *v, int field, int *lines)
+{
+    int n = 0;
+
+    if (!ks0127_vbi_on(&v->ks, field) || !(v->ks.regs[KS_VBICTL] & 0x90))
+        return 0;
+    /* the VBIL1-15 window only: VBIL0 (all other lines) would take the
+       whole field, active video included */
+    for (int l = 1; (l < 30) && (n < 15); l++)
+        if (ks0127_vbil_in(&v->ks, field, l) && ks0127_vbil(&v->ks, field, l))
+            lines[n++] = l;
+    return n;
+}
 
 static void
-vin_raw_vbi(mga_vin_t *v, int w)
+vin_raw_vbi(mga_vin_t *v, int w, int sliced)
 {
-    const uint32_t base = v->r[(VR_VBIADDR0 >> 2) + w] & 0xfffff8;
-    const uint32_t len  = VIN_RAW_VBI_LINES * VIN_RAW_VBI_BYTES;
+    const uint32_t      base  = v->r[(VR_VBIADDR0 >> 2) + w] & 0xfffff8;
+    const int           field = (vinput_field(v->vin) != 0);
+    const int           pal   = v->ks.pal;
+    const int           raw   = !!(v->ks.regs[KS_VBICTL] & 0x80); /* VBCVBS */
+    const vinput_vbi_t *d     = vinput_vbi(v->vin);
+    const int           bpl   = sliced ? VIN_SLC_VBI_BYTES : VIN_RAW_VBI_BYTES;
+    int                 lines[16];
+    int                 n     = vin_vbi_lines(v, field, lines);
+    static uint8_t      buf[VIN_RAW_VBI_BYTES];
 
-    vin_vram_touch(v, base, len, 1);
-    for (uint32_t i = 0; i < len; i++)
-        vin_vram_wb(v, base + i, VIN_RAW_VBI_BLANK);
+    if (!n) {
+        /* nothing selected: blank lines, so a Macrovision scan finds none */
+        if (sliced)
+            return;
+        n = VIN_RAW_VBI_LINES;
+        for (int i = 0; i < n; i++)
+            lines[i] = 0;
+    }
+    vin_vram_touch(v, base, (uint32_t) (n * bpl), 1);
+    for (int i = 0; i < n; i++) {
+        const uint32_t la = base + (uint32_t) (i * bpl);
+
+        if (!lines[i] || !v->ks.signal) {
+            memset(buf, sliced ? 0x10 : VIN_RAW_VBI_BLANK, bpl);
+        } else if (raw && !sliced) {
+            /* the active line from 0H + 122 (60 Hz) or 132 (50 Hz) samples at 13.5 MHz */
+            vinput_vbi_raw(v->vin, 0, lines[i], buf, bpl, 27.0e6, (pal ? 132.0 : 122.0) / 13.5, VIN_RAW_VBI_BLANK,
+                           VIN_RAW_VBI_WHITE);
+        } else {
+            /* sliced: the line's bytes as the slicer sends them (first bit on Y7),
+               10h (black) where it has none */
+            const int code = ks0127_vbil(&v->ks, field, lines[i]);
+            int       k    = 0;
+
+            memset(buf, 0x10, bpl);
+            if ((code == 1) && d->cc_line && (d->cc_line == lines[i])) {
+                buf[k++] = vin_bitrev(d->cc[0]);
+                buf[k++] = vin_bitrev(d->cc[1]);
+            } else if ((code == 2) && pal) {
+                for (int t = 0; t < d->ttx_n; t++) {
+                    if (d->ttx_line[t] != lines[i])
+                        continue;
+                    buf[k++] = vin_bitrev(0x27);
+                    for (int j = 0; (j < 42) && (k < bpl); j++)
+                        buf[k++] = vin_bitrev(d->ttx[t][j]);
+                    break;
+                }
+            }
+            (void) k;
+        }
+        for (int j = 0; j < bpl; j++)
+            vin_vram_wb(v, la + j, buf[j]);
+    }
     {
         static int nlog;
 
         if (!(nlog++ & 63))
-            vin_log("MGA VIN: window %i, raw VBI at %06X\n", w, base);
+            vin_log("MGA VIN: window %i, %s VBI at %06X, %i lines from %i\n", w, sliced ? "sliced" : "raw", base, n, lines[0]);
     }
+}
+
+/* The KS0127's CCDAT1/CCDAT2: the pair sliced from a line with VBIL code 1
+   in a field with VBI processing on (VBINSRT 1, VYFMT 3), b0 in bit 7. */
+static void
+ks0127_cc_update(mga_vin_t *v)
+{
+    const int           field = (vinput_field(v->vin) != 0);
+    const vinput_vbi_t *d     = vinput_vbi(v->vin);
+
+    if (!v->ks.signal || !d->cc_line || !ks0127_vbi_on(&v->ks, field) || (ks0127_vbil(&v->ks, field, d->cc_line) != 1))
+        return;
+    v->ks.ccdat[0] = vin_bitrev(d->cc[0]);
+    v->ks.ccdat[1] = vin_bitrev(d->cc[1]);
 }
 
 /* What the tuner and sockets now deliver: the source on the decoder's
@@ -983,8 +1127,11 @@ vin_timer(void *priv)
             const uint32_t ctl = v->r[(VR_VINCTL0 >> 2) + v->cap_win];
 
             if (((ctl >> 1) & 3) == 1) {
-                vin_raw_vbi(v, v->cap_win);
+                vin_raw_vbi(v, v->cap_win, 0);
                 v->vstatus |= VS_RAWVBICAPD;
+            } else if (((ctl >> 1) & 3) == 3) {
+                vin_raw_vbi(v, v->cap_win, 1);
+                v->vstatus |= VS_SLCVBICAPD;
             }
             if (ctl & 1) {
                 vin_capture(v, v->cap_win);
@@ -1003,6 +1150,8 @@ vin_timer(void *priv)
         codec_xfer_in(v);
     }
 
+    if (ks0127_powered(&v->ks))
+        ks0127_cc_update(v);
     vinput_next_field(v->vin);
     rrg_tv_update(v);
 

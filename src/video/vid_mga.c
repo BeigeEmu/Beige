@@ -458,6 +458,8 @@
 #define TEXCTL_TEXFORMAT_TW15         (2 << 0)
 #define TEXCTL_TEXFORMAT_TW16         (3 << 0)
 #define TEXCTL_TEXFORMAT_TW12         (4 << 0)
+#define TEXCTL_TEXFORMAT_TW32         (6 << 0)   /* G200: A:R:G:B 8:8:8:8 */
+#define TEXCTL_TEXFORMAT_TW422        (0xa << 0) /* G200: YCbCr 4:2:2, bytes Y0 Cb Y1 Cr (VYUY) */
 #define TEXCTL_PALSEL_MASK            (0xf << 4)
 #define TEXCTL_TPITCH_SHIFT           (16)
 #define TEXCTL_TPITCH_MASK            (7 << TEXCTL_TPITCH_SHIFT)
@@ -3470,6 +3472,21 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
     mystique_t *mystique   = (mystique_t *) priv;
     int         start_blit = 0;
 
+    /* Beige: BEIGE_MGA_TRACE_REGS=<n> logs the next n drawing register writes. */
+    {
+        static int trace = -1;
+
+        if (trace < 0) {
+            const char *e = getenv("BEIGE_MGA_TRACE_REGS");
+
+            trace = e ? atoi(e) : 0;
+        }
+        if (trace > 0) {
+            trace--;
+            pclog("MGA reg: %04X = %08X%s\n", addr & 0x3fff, val, mystique->busy ? " (busy)" : "");
+        }
+    }
+
     if (mystique_g200_warp_reg(mystique, addr)) {
         for (int i = 0; i < 4; i++)
             mystique_g200_accel_write_b(mystique, addr + i, (val >> (i << 3)) & 0xff);
@@ -6431,6 +6448,14 @@ blit_trap(mystique_t *mystique)
     mystique->blitter_complete_refcount++;
 }
 
+/* Beige: the texel format, TEXCTL texformat <2:0> before the G200, tformat <3:0> on it
+   (which adds TW32 and TW422). */
+static inline int
+mystique_texformat(const mystique_t *mystique)
+{
+    return (int) (mystique->dwgreg.texctl & ((mystique->type == MGA_G200) ? 0xf : TEXCTL_TEXFORMAT_MASK));
+}
+
 static uint16_t texture_texel_fetch(mystique_t *mystique, int *tex_r, int *tex_g, int *tex_b, int *tex_a, int *atransp, int s, int t, int tex_pitch)
 {
     const unsigned int w_mask    = (mystique->dwgreg.texwidth & TEXWIDTH_TWMASK_MASK) >> TEXWIDTH_TWMASK_SHIFT;
@@ -6460,7 +6485,7 @@ static uint16_t texture_texel_fetch(mystique_t *mystique, int *tex_r, int *tex_g
     } else
         t &= h_mask;
 
-    switch (mystique->dwgreg.texctl & TEXCTL_TEXFORMAT_MASK) {
+    switch (mystique_texformat(mystique)) {
         case TEXCTL_TEXFORMAT_TW4:
             src = svga->vram[(mystique->dwgreg.texorg + (((t * tex_pitch) + s) >> 1)) & mystique->vram_mask];
             if (s & 1)
@@ -6510,8 +6535,38 @@ static uint16_t texture_texel_fetch(mystique_t *mystique, int *tex_r, int *tex_g
             *tex_b   = (src & 0x1f) << 3;
             *atransp = 0;
             break;
+        case TEXCTL_TEXFORMAT_TW32:
+            {
+                const uint32_t argb = *(uint32_t *) (&svga->vram[(mystique->dwgreg.texorg + ((t * tex_pitch) + s) * 4) & mystique->vram_mask & ~3]);
+
+                *tex_r   = (argb >> 16) & 0xff;
+                *tex_g   = (argb >> 8) & 0xff;
+                *tex_b   = argb & 0xff;
+                *tex_a   = argb >> 24;
+                *atransp = ((argb >> 31) & mystique->dwgreg.ta_mask) == mystique->dwgreg.ta_key;
+                src      = (uint16_t) argb;
+            }
+            break;
+        case TEXCTL_TEXFORMAT_TW422:
+            {
+                /* two texels a dword, Y0 Cb Y1 Cr, the pair sharing its chroma: a
+                   video frame as a texture (the driver's video scaler) */
+                const uint32_t pair = mystique->dwgreg.texorg + ((t * tex_pitch) + (s & ~1)) * 2;
+                const int      y    = svga->vram[(pair + ((s & 1) << 1)) & mystique->vram_mask];
+                const int      cb   = svga->vram[(pair + 1) & mystique->vram_mask];
+                const int      cr   = svga->vram[(pair + 3) & mystique->vram_mask];
+                const uint32_t rgb  = mystique_g200_yuv_rgb(y, cb, cr);
+
+                *tex_r   = (rgb >> 16) & 0xff;
+                *tex_g   = (rgb >> 8) & 0xff;
+                *tex_b   = rgb & 0xff;
+                *tex_a   = 0xff;
+                *atransp = 0;
+                src      = (uint16_t) (((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 0x001f));
+            }
+            break;
         default:
-            mystique_unsupported("Unknown texture format %i\n", mystique->dwgreg.texctl & TEXCTL_TEXFORMAT_MASK);
+            mystique_unsupported("Unknown texture format %i\n", mystique_texformat(mystique));
             *atransp = 1;
             break;
     }
@@ -7975,7 +8030,7 @@ mga_gpu_trap(mystique_t *mystique, int tex)
     if (tex && (why < 0)) {
         const uint32_t texctl = mystique->dwgreg.texctl;
         const uint32_t mode   = texctl & (TEXCTL_TMODULATE | TEXCTL_STRANS | TEXCTL_ITRANS | TEXCTL_DECALCKEY);
-        const int      fmt    = texctl & TEXCTL_TEXFORMAT_MASK;
+        const int      fmt    = mystique_texformat(mystique);
         const uint32_t w_mask = (mystique->dwgreg.texwidth & TEXWIDTH_TWMASK_MASK) >> TEXWIDTH_TWMASK_SHIFT;
         const uint32_t h_mask = (mystique->dwgreg.texheight & TEXHEIGHT_THMASK_MASK) >> TEXHEIGHT_THMASK_SHIFT;
         int            pitch  = 1 << (3 + ((texctl & TEXCTL_TPITCH_MASK) >> TEXCTL_TPITCH_SHIFT));
@@ -8133,6 +8188,30 @@ mystique_start_blit(mystique_t *mystique)
     }
 
     mystique_g200_org_apply(mystique);
+
+    /* Beige: BEIGE_MGA_TRACE=<n> logs the next n primitives as they start. */
+    {
+        static int trace = -1;
+
+        if (trace < 0) {
+            const char *e = getenv("BEIGE_MGA_TRACE");
+
+            trace = e ? atoi(e) : 0;
+        }
+        if (trace > 0) {
+            trace--;
+            pclog("MGA prim: dwgctl %08X maccess %08X pitch %04X ydstorg %08X dstorg %08X srcorg %08X ydst %i ydstlin %08X "
+                  "len %i fx %i-%i cx %i-%i ytop %08X ybot %08X fcol %08X bcol %08X plnwt %08X ar0 %08X ar3 %08X ar5 %08X sgn %i%i%i "
+                  "pat %08X%08X shift %08X\n",
+                  mystique->dwgreg.dwgctrl_running, mystique->maccess_running, mystique->dwgreg.pitch, mystique->dwgreg.ydstorg,
+                  mystique->g200.dstorg, mystique->g200.srcorg, mystique->dwgreg.ydst, mystique->dwgreg.ydst_lin,
+                  mystique->dwgreg.length, mystique->dwgreg.fxleft, mystique->dwgreg.fxright, mystique->dwgreg.cxleft,
+                  mystique->dwgreg.cxright, mystique->dwgreg.ytop, mystique->dwgreg.ybot, mystique->dwgreg.fcol,
+                  mystique->dwgreg.bcol, mystique->dwgreg.plnwt, mystique->dwgreg.ar[0], mystique->dwgreg.ar[3],
+                  mystique->dwgreg.ar[5], mystique->dwgreg.sgn.scanleft, mystique->dwgreg.sgn.sdxl, mystique->dwgreg.sgn.sdy,
+                  mystique->dwgreg.src[1], mystique->dwgreg.src[0], mystique->dwgreg.funcnt);
+        }
+    }
 
     switch (mystique->dwgreg.dwgctrl_running & DWGCTRL_OPCODE_MASK) {
         case DWGCTRL_OPCODE_LINE_OPEN:
