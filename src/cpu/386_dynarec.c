@@ -573,17 +573,17 @@ update_tsc(void)
     uint64_t delta;
 
     /* Beige: time does not move in an AP's turn (cpu_smp.c) -- but for its
-       own TSC with the processors at the same time, which its cycles move
-       on (no timer runs there: they are the BSP's). */
+       own TSC, which its cycles move on (no timer runs there: they are the
+       BSP's), in turns as with the processors at the same time: without
+       block links (arm64, or BEIGE_NO_LINK_SMP) nothing else moves it, and
+       the AP read the same TSC for a whole turn. */
     if (cpu_smp_ap_turn) {
-        if (cpu_atomic_active) {
-            cycdiff = cpu_state._cycles_old - cycles;
-            delta   = cpu_tsc - cpu_state._tsc_old;
-            if (delta > 0)
-                cycdiff -= delta;
-            if (cycdiff > 0)
-                cpu_tsc += cycdiff;
-        }
+        cycdiff = cpu_state._cycles_old - cycles;
+        delta   = cpu_tsc - cpu_state._tsc_old;
+        if (delta > 0)
+            cycdiff -= delta;
+        if (cycdiff > 0)
+            cpu_tsc += cycdiff;
         return;
     }
 
@@ -1692,18 +1692,16 @@ exec386_dynarec_turn(const int dbg)
             }
 
             /* Beige: an AP's turn runs in the stretch of time the BSP's
-               turn just covered: time stays where it is (cpu_smp.c). With
-               the processors at the same time its own TSC goes on with its
-               cycles, as the BSP's does below, without the timers. */
+               turn just covered: time stays where it is (cpu_smp.c). Its
+               own TSC goes on with its cycles, as the BSP's does below,
+               without the timers (in turns too: update_tsc()). */
             if (UNLIKELY(cpu_smp_ap_turn)) {
-                if (cpu_atomic_active) {
-                    cycdiff = oldcyc - cycles;
-                    delta   = cpu_tsc - oldtsc;
-                    if (delta > 0)
-                        cycdiff -= delta;
-                    if (cycdiff > 0)
-                        cpu_tsc += cycdiff;
-                }
+                cycdiff = oldcyc - cycles;
+                delta   = cpu_tsc - oldtsc;
+                if (delta > 0)
+                    cycdiff -= delta;
+                if (cycdiff > 0)
+                    cpu_tsc += cycdiff;
                 continue;
             }
 
@@ -1801,12 +1799,15 @@ exec386_dynarec_ap_turn(int n, int32_t ran, const int dbg)
        missed at every exit once the TSC passed the next timer). The
        machine's tsc and timer_target are the BSP's alone. */
     {
-        /* With the processors at the same time its own TSC ran on with it
-           (update_tsc(), the loop, its links): it only goes forward, to the
-           machine's time if that is further on. */
+        /* Its own TSC ran on with it (update_tsc(), the loop, its links): it
+           only goes forward, to the machine's time if that is further on.
+           Never back: an AP's turn overruns by its last block, and put back
+           to the machine's time its RDTSC stepped backwards at each turn.
+           The overrun stays in its cycles, so the next turn is shorter by
+           as much and its TSC stays within a block of the machine's. */
         const uint64_t m = tsc + cpu_state.pc_tsc_offset;
 
-        if (!cpu_atomic_active || ((int64_t) (m - cpu_tsc) > 0))
+        if ((int64_t) (m - cpu_tsc) > 0)
             cpu_tsc = m;
     }
     cpu_timer_target  = cpu_tsc + (1ULL << 62);
