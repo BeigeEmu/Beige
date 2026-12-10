@@ -1644,6 +1644,18 @@ bt_tv_update(bt848_t *dev)
         fm  = (band == TV_BAND_FM);
         tch = tv_chanlist_find(dev->chans, band, tvtuner_freq(dev->tuner), &off);
         tvtuner_set_afc(dev->tuner, off, tch != NULL);
+        {
+            int stereo    = 0;
+            int bilingual = 0;
+
+            /* the pilot is detected within 50 kHz of the station (the
+               field strength's top level): PIXELFM's seek takes a step
+               with the bit and ADC 3 or 1 as half a station, so a wider
+               window would stop it 50 kHz short */
+            if (fm && tch && (off >= -50) && (off <= 50))
+                vinput_src_audio_info(tv_chan_source(dev->chans, tch), &stereo, &bilingual);
+            tvtuner_set_stereo(dev->tuner, stereo);
+        }
     }
 
     if (mux == b->mux_tuner)

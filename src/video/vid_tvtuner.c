@@ -20,7 +20,8 @@
  *          (50 kHz steps, as the drivers program it) by 10.7 MHz.
  *
  *          Read: the status byte -- POR (set from power-on until a read
- *          ends), FL (locked, once programmed), the I/O ports I2-I0 (0) and
+ *          ends), FL (locked, once programmed), the I/O ports I2-I0 (0; on
+ *          the FM12x6 in the radio band I1, bit 4, is the stereo detector) and
  *          the AFC ADC A2-A0: 2 on frequency, 1/3 a little low/high, 0/4
  *          far off, as the IF's AFC voltage reads. In the FM band with port
  *          P0 clear (ports byte A4h rather than A5h) the ADC reads the field
@@ -76,6 +77,7 @@ struct tvtuner_t {
     int     strength; /* the ADC in the FM band with P0 clear: field strength, 0-4 */
     int     locked;
     int     afc_idle; /* the ADC code with no station (0) */
+    int     stereo;   /* FM: a stereo pilot (status bit 4 on the FM12x6) */
 
     uint16_t retuned_from; /* the divider when the current write began */
     void   (*retune)(void *priv); /* the owner's, after a write that moved the divider */
@@ -186,6 +188,17 @@ tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked)
         t->afc = 0;
 }
 
+/* The Philips FM1216/FM1236 (MK2) wire their FM stereo detector to the
+   synthesiser's input port I1: status bit 4 set on a stereo station (Linux
+   tuner-simple's TUNER_STEREO). Prolink's PIXELFM 4.10 seek only takes a
+   station whose reading has it set (0x409d62: bit 4, then the ADC). */
+void
+tvtuner_set_stereo(tvtuner_t *t, int stereo)
+{
+    if (t)
+        t->stereo = !!stereo;
+}
+
 void
 tvtuner_set_retune_hook(tvtuner_t *t, void (*fn)(void *priv), void *priv)
 {
@@ -226,6 +239,8 @@ tvtuner_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
         ret |= 0x80;
     if (t->programmed)
         ret |= 0x40; /* FL: the loop locks */
+    if ((tvtuner_band(t) == TV_BAND_FM) && t->stereo && tuner_info[t->type].has_fm && (t->type != TUNER_PINNACLE_TSA5523))
+        ret |= 0x10; /* the FM12x6's stereo detector on input I1 */
     if ((tvtuner_band(t) == TV_BAND_FM) && !(t->ports & 0x01))
         ret |= t->strength & 0x07; /* FM, P0 clear: the field strength */
     else
@@ -305,6 +320,7 @@ tvtuner_reset(tvtuner_t *t)
     t->pos        = 0;
     t->afc        = t->afc_idle;
     t->locked     = 0;
+    t->stereo     = 0;
 }
 
 tvtuner_t *
