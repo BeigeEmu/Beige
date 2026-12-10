@@ -175,6 +175,9 @@ typedef struct aiw_t {
     int      cur_idx;
     int      pre_field;
     int      vbi_pre;     /* the VBI buffer last filled: 0 odd, 1 even */
+    uint32_t frame_base;  /* frame buffers: the frame's top line, latched at frame start */
+    int      frame_latched;
+    uint32_t frame_wr[2]; /* each pair: the address last written to BUFn or BUFn_EVEN */
     uint8_t  line[4096];
     uint8_t  sline[2048];
 
@@ -585,6 +588,25 @@ cap_vbi(aiw_t *aiw, int field)
     aiw->cap_status |= field ? CAP_INT_VBI1 : CAP_INT_VBI0;
 }
 
+/* Frame buffers (CAP0_BUF_TYPE 2): the chip takes a frame's address when the
+   frame starts, so a write while a frame is being captured is for the next
+   one. The frame's first (odd) field goes at its top line, the even field
+   pitch / 2 lower (pitch is two lines). ATI's own weave set-up puts BUF0 at
+   the top and BUF0_EVEN = BUF0 + width. ATI's WDM driver (TV-on-Demand),
+   after that set-up, queues each further frame by writing its top line to
+   one register only -- the one of the field whose interrupt it is handling,
+   BUF0 or BUF0_EVEN by its phase -- one frame ahead: so a pair that is not
+   BUF0 + pitch / 2 starts the frame at the address last written. */
+static void
+cap_frame_latch(aiw_t *aiw, uint32_t pitch)
+{
+    const uint32_t b0 = aiw->cap[CAP_REG(aiw->bufsel ? CAP0_BUF1_OFFSET : CAP0_BUF0_OFFSET)];
+    const uint32_t ev = aiw->cap[CAP_REG(aiw->bufsel ? CAP0_BUF1_EVEN : CAP0_BUF0_EVEN)];
+
+    aiw->frame_base    = (ev == b0 + pitch / 2) ? b0 : aiw->frame_wr[aiw->bufsel & 1];
+    aiw->frame_latched = 1;
+}
+
 static void
 cap_field(aiw_t *aiw)
 {
@@ -659,7 +681,14 @@ cap_field(aiw_t *aiw)
         idx = aiw->bufsel * 2;
     else
         idx = aiw->bufsel * 2 + (field ? 1 : 0);
-    base = oneshot ? aiw->cap[CAP_REG(CAP0_ONESHOT_BUF)] : aiw->cap[CAP_REG(idx_reg[idx])];
+    if (oneshot)
+        base = aiw->cap[CAP_REG(CAP0_ONESHOT_BUF)];
+    else if (buftype == 2) {
+        if (!aiw->frame_latched)
+            cap_frame_latch(aiw, pitch);
+        base = aiw->frame_base + (field ? pitch / 2 : 0);
+    } else
+        base = aiw->cap[CAP_REG(idx_reg[idx])];
     aiw->cur_idx = idx;
 
     for (int l = 0; l < lines; l++) {
@@ -704,7 +733,7 @@ cap_field(aiw_t *aiw)
     {
         static int nlog;
 
-        if (aiw->log && !(nlog++ & 63))
+        if (aiw->log && ((aiw->log > 2) || !(nlog++ & 63)))
             aiw_log(aiw, "AIW CAP0: field %d -> buf %d at %08X, %d lines of %d bytes, pitch %u (cfg %08X, out %dx%d)\n",
                     field, idx, base, lines, width, pitch, cfg, out_w, out_l);
     }
@@ -720,6 +749,9 @@ cap_field(aiw_t *aiw)
         /* the next pair after a field (field buffers) or a frame's even field */
         if ((buftype == 0) || field)
             aiw->bufsel = (aiw->bufsel + 1) % nbuf;
+        /* the next frame starts now, before the driver hears of this one */
+        if ((buftype == 2) && field)
+            cap_frame_latch(aiw, pitch);
     }
     cap_irq_update(aiw);
 }
@@ -764,6 +796,8 @@ cap_write(aiw_t *aiw, uint32_t off, uint32_t val, uint32_t mask)
                 aiw->trig_pend = 1;
             if (mask & val & 0x10000)
                 aiw->vsync_cnt = 0;
+            if (mask & val & 0x10 & ~*r)
+                aiw->frame_latched = 0;
             *r = (*r & ~mask) | (val & mask & 0x10);
             if (!(*r & 0x10))
                 aiw->dev->cap_flip_buf = -1;
@@ -771,11 +805,20 @@ cap_write(aiw_t *aiw, uint32_t off, uint32_t val, uint32_t mask)
         case CAP0_CONFIG:
             if (mask & 8)
                 aiw->bufsel = (val >> 3) & 1;
+            if ((val ^ *r) & mask & 0x30)
+                aiw->frame_latched = 0;
             *r = (*r & ~mask) | (val & mask);
             return 1;
         case CAP_INT_CNTL:
             *r = (*r & ~mask) | (val & mask);
             cap_irq_update(aiw);
+            return 1;
+        case CAP0_BUF0_OFFSET:
+        case CAP0_BUF0_EVEN:
+        case CAP0_BUF1_OFFSET:
+        case CAP0_BUF1_EVEN:
+            *r = (*r & ~mask) | (val & mask);
+            aiw->frame_wr[(off == CAP0_BUF1_OFFSET) || (off == CAP0_BUF1_EVEN)] = *r;
             return 1;
         default:
             *r = (*r & ~mask) | (val & mask);
@@ -792,6 +835,7 @@ cap_reset(aiw_t *aiw)
     aiw->cap_status = 0;
     aiw->trig_pend  = 0;
     aiw->bufsel     = 0;
+    aiw->frame_latched = 0;
     aiw->pre_idx = aiw->cur_idx = 0;
     aiw->dev->cap_flip_buf = -1;
     atomic_store(&aiw->dev->board_irq, 0);
@@ -1079,7 +1123,7 @@ aiw_init(const device_t *info)
         .cap_tag      = NULL,
     };
 
-    aiw->log  = (lg && lg[0] && strcmp(lg, "0")) ? ((atoi(lg) > 1) ? 2 : 1) : 0;
+    aiw->log  = (lg && lg[0] && strcmp(lg, "0")) ? ((atoi(lg) > 2) ? 3 : (atoi(lg) > 1) ? 2 : 1) : 0;
     aiw->plan = p;
     aiw->pal  = (p != TV_PLAN_NTSC_AIR) && (p != TV_PLAN_NTSC_CABLE);
 

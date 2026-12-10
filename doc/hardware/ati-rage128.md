@@ -145,9 +145,18 @@ picture: its MPEG decoder draws through indirect buffers in AGP memory
 (PM4_IW_INDOFF FFC00000h with AGP_BASE E3C00000h: the address is a
 25-bit sum within AGP_BASE's 32 MB block) and op-0x31 macroblocks whose
 blocks end with a 0xff run or a code-0 record, coefficients before the
-register list. Open: in frame mode some frames' even field lands at a
-stale CAP0_BUF0_EVEN_OFFSET, so every other recorded line is black, and
-the recorded frame holds the top half of the picture.
+register list. Frame buffers (CAP0_BUF_TYPE 2): the frame's address is
+taken when the frame starts (writes during a frame are for the next), the
+odd field at its top line and the even field pitch / 2 lower. The top is
+BUF0 when BUF0_EVEN = BUF0 + pitch / 2 (the documented weave), else the
+address last written to BUF0 or BUF0_EVEN (BUF1/BUF1_EVEN for the second
+pair): ATI's WDM driver queues each TV-on-Demand frame one frame ahead by
+writing its top line to one register only, the one of the field whose
+interrupt it is handling. Open: the recorded TV-on-Demand frame is the top
+half of the picture. The driver programs a 320x480 weave (Rage Theater out
+window 01E00140h, 240 lines a field, frames 4B000h apart) and copies
+153600 bytes (320x240) of it per frame: the driver's own choice as far as
+the registers show.
 
 ## Implementation
 

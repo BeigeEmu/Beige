@@ -2332,7 +2332,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
     `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
     SOFT_RST keeps an addressed slave (ATI sends MSP telegrams a byte per transfer), NACK also sets HALT on this
-    board. `BEIGE_AIW_LOG=1` (`=2` also the interrupt handler's status reads), `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269 + MMC 7.1 (branch `aiw128b`): the TV
+    board. `BEIGE_AIW_LOG=1` (`=2` also the interrupt handler's status reads, `=3` every captured field), `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269 + MMC 7.1 (branch `aiw128b`): the TV
     player works (tuner, channel search, picture and MSP sound follow the channel), composite/S-Video and AVI
     capture work in a DirectShow graph. The guest must have `KSCAPTUR.Registration` run once (`rundll
     setupx.dll,InstallHinfSection KSCAPTUR.Registration 132 c:\windows\inf\kscaptur.inf`): ATI's INFs leave it
@@ -2353,10 +2353,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     which read the frame buffer's BAR (zeros, so nothing was drawn). Its op-0x31 macroblocks end a block with a
     0xff run or a code-0 record (never both) and send the coefficients before the register list: the MPEG
     assist closes a block on either and keeps the six blocks until the launches come. The time-shift file was
-    never the problem (56 MB of valid MPEG-1 in the fourth pass's run). Open: every other line of the frames
-    TV-on-Demand records is black (16) -- the frame-mode capture's even field goes to a stale BUF0_EVEN_OFFSET
-    in some frames; how the chip places the even field in frame mode is not settled -- and the recorded frame is
-    the top half of the picture. ATIDVCR.DLL exits when it finds a debugger (IsDebuggerPresent, SoftICE's BCHK
+    never the problem (56 MB of valid MPEG-1 in the fourth pass's run). Branch `aiw128f`: frame-mode capture
+    (CAP0_BUF_TYPE 2) takes the frame's address at frame start (`cap_frame_latch()`, before the driver hears of
+    the frame just done), the odd field at the top, the even field pitch / 2 lower; the top is BUF0 for the
+    documented weave (BUF0_EVEN = BUF0 + pitch / 2), else the address last written to the pair: ATI's driver
+    re-arms each TV-on-Demand frame one frame ahead through one register, BUF0 or BUF0_EVEN by its interrupt
+    phase. The recorded lines are no longer black. Open: the recorded frame is the top half of the picture --
+    the driver programs a 320x480 weave and copies 153600 bytes (320x240) of it. ATIDVCR.DLL exits when it finds a debugger (IsDebuggerPresent, SoftICE's BCHK
     int 3, VTUNE.EXE), so SoftICE cannot be used with MMC's TV.
   - VBI data, teletext and captions (2026-12-09, branch `ttx`; `F:\Claude\Beige\Reports\Teletext and captions
     2026-12-09.md`): `vid_vbi.c`/`vid_vbi.h`. Every source with a picture (`vinput_src_open()`: bars, test card,
