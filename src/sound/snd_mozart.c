@@ -170,8 +170,12 @@ mozart_record_aa_step(ad1848_t *ad1848, int ch, double x)
     return y;
 }
 
-/* Both the codec and the DSP sample through the codec's ADC. Only the line and
-   microphone sources are available: AUX1 and post-mix record silence. */
+/* Both the codec and the DSP sample through the codec's ADC, its input select
+   (I0/I1 bits 7:6) picking the line (00), AUX1 (01, where the CD is cabled)
+   or the mic (10); post-mix (11) records silence. Beige: the host's input is
+   the microphone, and the line input while nothing emulated drives it; what
+   is cabled to the line and CD inputs (a TV card, the CD-ROM drives) is
+   recorded from there. */
 static void
 mozart_put_buffer(int16_t *buffer, int len, void *priv)
 {
@@ -215,12 +219,24 @@ mozart_put_buffer(int16_t *buffer, int len, void *priv)
     const int    mic_r  = (ad1848->regs[1] & 0xc0) == 0x80;
     const int    line_r = (ad1848->regs[1] & 0xc0) == 0x00;
 
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    const int      lss_l = (ad1848->regs[0] >> 6) & 3;
+    const int      lss_r = (ad1848->regs[1] >> 6) & 3;
+    const int      hln_l = line_l && !eline;
+    const int      hln_r = line_r && !eline;
+
     for (int c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
         const int32_t cap_r = (int32_t) buffer[c + 1];
         const int32_t mic   = (cap_l + cap_r) / 2;
-        int32_t       mix_l = (mic * mic_l) + (cap_l * line_l);
-        int32_t       mix_r = (mic * mic_r) + (cap_r * line_r);
+        int32_t       mix_l = (mic * mic_l) + (cap_l * hln_l);
+        int32_t       mix_r = (mic * mic_r) + (cap_r * hln_r);
+
+        if (lss_l < 2)
+            mix_l += (int32_t) lrint(ad1848_record_ain(ad1848, lss_l, eline, ecd, c));
+        if (lss_r < 2)
+            mix_r += (int32_t) lrint(ad1848_record_ain(ad1848, lss_r, eline, ecd, c + 1));
 
         if (filt) {
             mix_l = (int32_t) lrint(mozart_record_aa_step(ad1848, 0, (double) mix_l));
@@ -565,7 +581,7 @@ mozart_init(UNUSED(const device_t *info))
     dev->src_music    = sound_source_add_stream(I_MUSIC, mozart_get_music_buffer, dev);
     if (sb->opl.set_clock != NULL)
         sb->opl.set_clock(sb->opl.priv, sound_source_get_pos_ptr(dev->src_music));
-    sound_in_add_handler(mozart_put_buffer, dev);
+    sound_in_add_handler_ex(mozart_put_buffer, dev, SOUND_IN_OWN_INPUTS); /* Beige */
     sound_in_start_input();
 
     sound_set_cd_audio_filter(NULL, NULL); /* A filter is only set if none is in place. */
