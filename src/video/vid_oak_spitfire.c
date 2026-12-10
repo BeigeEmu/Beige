@@ -401,12 +401,25 @@ spitfire_in(uint16_t addr, void *priv)
 
 /* ---- Extended I/O block (PCI BAR 2) -------------------------------------- */
 
+static void spitfire_out(uint16_t addr, uint8_t val, void *priv);
+static uint8_t spitfire_in(uint16_t addr, void *priv);
+
+/* The 64317 (Warp 5) also decodes the VGA registers 3C0h-3DFh at extended I/O
+   40h-5Fh: Oak's GM6431 driver (OAKVGA.DRV 1998) reaches the sequencer at
+   44h, the CRTC at 54h and 3DE/3DF at 5Eh/5Fh there, and finds the chip by
+   writing 55h/AAh to 5Fh index F0h. */
+#define SPITFIRE_XIO_VGA(spf, off) (((spf)->chip == SPITFIRE_64317) && ((off) >= 0x40) && ((off) < 0x60))
+
 static void
 spitfire_xio_write(uint16_t addr, uint8_t val, void *priv)
 {
     spitfire_t *spf = (spitfire_t *) priv;
     uint8_t     off = addr & 0xff;
 
+    if (SPITFIRE_XIO_VGA(spf, off)) {
+        spitfire_out(0x3c0 + (off - 0x40), val, spf);
+        return;
+    }
     switch (off) {
         case 0xe4:
             spf->xio_idx = val;
@@ -470,6 +483,8 @@ spitfire_xio_read(uint16_t addr, void *priv)
     uint8_t     off = addr & 0xff;
     uint8_t     ret;
 
+    if (SPITFIRE_XIO_VGA(spf, off))
+        return spitfire_in(0x3c0 + (off - 0x40), spf);
     switch (off) {
         case 0xe4:
             ret = spf->xio_idx;
@@ -829,7 +844,9 @@ spitfire_init(const device_t *info)
     /* 3DF index 0 reads 6 and index 1 bits 7:4 0 on the 64111: the BIOS and
        OAKI2C.DLL tell it from the older Spitfires so (the I2C lines then sit at
        extended I/O 90h). */
-    spf->regs[0x00] = 0x06;
+    /* 3DF index 0: 6 the 64111, 9 the 64217, 0Ah the 64217's successor, 0Bh
+       the 64317 (GM6431 OAKVGA.DRV; index 1 bits 7:4 0 = OTI64317) */
+    spf->regs[0x00] = (spf->chip == SPITFIRE_64317) ? 0x0b : 0x06;
     spf->regs[0x01] = 0x00;
     spf->regs[0x02] = 0x0a;
     spf->regs[0x07] = 0x30;

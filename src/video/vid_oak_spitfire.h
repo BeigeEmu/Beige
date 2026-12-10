@@ -67,6 +67,7 @@ typedef struct spitfire_t {
     /* Video: the media bus capture and the video window. */
     void               *decoder;  /* the SAA711x */
     void               *tda8425;
+    void               *tea6320;
     struct vinput_t    *vin;
     struct tv_module_t *tv;
     int                 tv_on;

@@ -47,6 +47,9 @@ struct tv_module_t {
     tvtuner_t     *tuner;
     msp34xx_t     *msp;
     int            msp_type;
+    /* a card's own audio processor instead of an MSP (the RV111's TEA6320) */
+    tv_audio_proc_t aproc;
+    void           *aproc_priv;
     tv_chanlist_t *chans;
     vinput_src_t  *snow;
     vinput_src_t  *socket[3]; /* TV_INPUT_COMPOSITE/SVIDEO overrides */
@@ -69,6 +72,7 @@ struct tv_module_t {
     int           a_buf_len;
     int16_t       a_last[2];
     double        lg;
+    double        lgr;
     int           lm;
     vinput_src_t *ls;
 };
@@ -162,17 +166,25 @@ tv_module_update(tv_module_t *m, int input)
 
 /* The audio-out: the MSP's output -- the tuned channel's sound or the
    audio-in socket's (the composite or S-Video entry's), by the MSP's
-   source, matrix and volume. Without an MSP, the tuner's sound. */
+   source, matrix and volume; or the card's audio processor's source and
+   volume. With neither, the tuner's sound. */
 static vinput_src_t *
-tv_module_aout_route(tv_module_t *m, double *gain, int *matrix)
+tv_module_aout_route(tv_module_t *m, double *gain, double *gain_r, int *matrix)
 {
     tv_chan_t *ch  = NULL;
     int        sel = MSP_SRC_TUNER;
     int        off;
 
     *matrix = MSP_MATRIX_STEREO;
-    *gain   = m->msp ? msp34xx_output(m->msp, &sel, matrix) : 1.0;
-    if ((*gain <= 0.0) || !m->chans)
+    if (m->msp)
+        *gain = *gain_r = msp34xx_output(m->msp, &sel, matrix);
+    else if (m->aproc) {
+        *gain = m->aproc(m->aproc_priv, &sel, matrix, gain_r);
+        if (sel < 0)
+            *gain = *gain_r = 0.0;
+    } else
+        *gain = *gain_r = 1.0;
+    if (((*gain <= 0.0) && (*gain_r <= 0.0)) || !m->chans)
         return NULL;
     if (sel == MSP_SRC_SCART) {
         if (m->socket[TV_INPUT_COMPOSITE])
@@ -192,16 +204,19 @@ tv_module_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     const int     rate = (sound_sample_rate > 0) ? sound_sample_rate : 48000;
     const double  step = 48000.0 / (double) rate;
     double        gain;
+    double        gain_r;
     int           matrix;
     int           n;
     int           stereo;
     int           bilingual;
     int64_t       now;
-    vinput_src_t *src = tv_module_aout_route(m, &gain, &matrix);
+    vinput_src_t *src = tv_module_aout_route(m, &gain, &gain_r, &matrix);
 
-    if ((gain != m->lg) || (matrix != m->lm) || (src != m->ls))
-        pclog("%s: audio-out %s, gain %.3f, matrix %i\n", m->name, src ? "a source" : "nothing", gain, matrix);
-    m->lg = gain;
+    if ((gain != m->lg) || (gain_r != m->lgr) || (matrix != m->lm) || (src != m->ls))
+        pclog("%s: audio-out %s, gain %.3f/%.3f, matrix %i\n", m->name, src ? "a source" : "nothing", gain, gain_r,
+              matrix);
+    m->lg  = gain;
+    m->lgr = gain_r;
     m->lm = matrix;
     m->ls = src;
 
@@ -264,7 +279,7 @@ tv_module_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
                 break;
         }
         for (int c = 0; c < 2; c++) {
-            out[c] *= gain;
+            out[c] *= c ? gain_r : gain;
             if (m->aout == TV_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
             else if (m->aout == TV_AOUT_LINE)
@@ -333,6 +348,15 @@ tv_module_add_msp(tv_module_t *m, void *i2c, uint8_t addr, int type)
 {
     m->msp      = msp34xx_init(i2c, addr, type);
     m->msp_type = type;
+}
+
+void
+tv_module_set_audio_proc(tv_module_t *m, tv_audio_proc_t fn, void *priv)
+{
+    if (!m)
+        return;
+    m->aproc      = fn;
+    m->aproc_priv = priv;
 }
 
 void

@@ -457,6 +457,25 @@ spitfire_tuner_c2_stop(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *pri
 {
 }
 
+/* The board's audio-out through the TEA6320 at 80h, as Oak's OAK6320.DLL
+   drives it (OAKI2CAUDSETINPUTAUDIOSOURCE 0-3 = inputs A-D; Oak's TV
+   application never calls it and leaves the switch at 00h). Which input
+   carries what is the board's wiring, not known: taken as the mono input the
+   tuner's (mono) sound, A the audio-in socket (with the AV/S-Video inputs),
+   B-D nothing. */
+static double
+spitfire_tea6320_out(void *priv, int *src, int *matrix, double *right)
+{
+    spitfire_t  *spf = (spitfire_t *) priv;
+    int          in;
+    const double g   = tea6320_output(spf->tea6320, &in, right);
+
+    *src = (in == 4) ? MSP_SRC_TUNER : ((in == 0) ? MSP_SRC_SCART : -1);
+    if (in == 4)
+        *matrix = MSP_MATRIX_MONO;
+    return g;
+}
+
 /* debug_cmd "dev": the video registers, decoded. */
 static spitfire_t *spitfire_dbg;
 
@@ -517,6 +536,9 @@ spitfire_video_init(spitfire_t *spf)
     spf->decoder = saa711x_init(bus, (spf->chip == SPITFIRE_64317) ? SAA711X_7111 : SAA711X_7110A);
     saa711x_set_source(spf->decoder, spf->vin);
     spf->tda8425 = tda8425_init(bus);
+    /* the audio processor Oak's TV software looks for (OAK6320.DLL) */
+    spf->tea6320 = tea6320_init(bus);
+    tv_module_set_audio_proc(spf->tv, spitfire_tea6320_out, spf);
 
     timer_add(&spf->cap_timer, spitfire_cap_timer, spf, 0);
     timer_on_auto(&spf->cap_timer, vinput_field_period(spf->vin));
@@ -541,4 +563,6 @@ spitfire_video_close(spitfire_t *spf)
     saa711x_close(spf->decoder);
     if (spf->tda8425)
         tda8425_close(spf->tda8425);
+    if (spf->tea6320)
+        tea6320_close(spf->tea6320);
 }

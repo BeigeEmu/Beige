@@ -147,6 +147,12 @@ typedef struct tv_module_t tv_module_t;
 extern tv_module_t *tv_module_init(const char *name, struct vinput_t *vin, int plan, const char *chan_file, int aout);
 extern void         tv_module_add_tuner(tv_module_t *m, void *i2c, uint8_t addr, int type);
 extern void         tv_module_add_msp(tv_module_t *m, void *i2c, uint8_t addr, int type);
+/* A card without an MSP whose audio-out goes through an audio processor of
+   its own: the function gives the left gain (0 muted), the right in *right,
+   the source in *src (MSP_SRC_TUNER, MSP_SRC_SCART, -1 nothing) and the
+   matrix in *matrix (MSP_MATRIX_*, preset to stereo). */
+typedef double (*tv_audio_proc_t)(void *priv, int *src, int *matrix, double *right);
+extern void         tv_module_set_audio_proc(tv_module_t *m, tv_audio_proc_t fn, void *priv);
 /* What a socket (TV_INPUT_COMPOSITE/SVIDEO) carries instead of the channel
    list's entry (the card's vin_source test source); NULL for the list's. */
 extern void       tv_module_set_socket(tv_module_t *m, int input, struct vinput_src_t *src);
