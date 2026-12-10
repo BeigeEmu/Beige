@@ -107,6 +107,7 @@ add_library(dev OBJECT
     mouse_upc.c
     nec_mate_unk.c
     guest_tools.c
+    pc98_ppi8255.c
     pci_bridge.c
     phoenix_486_jumper.c
     postcard.c
