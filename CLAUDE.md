@@ -931,7 +931,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   after n fires only where the code bytes there are those (a Windows module's function whatever its selector;
   leave relocated bytes out of the match).
   `bp <addr> [n] spin` also parks the processor there (EB FE written over the instruction) for reading memory
-  and page tables at that point; `unspin` puts the bytes back.
+  and page tables at that point; `unspin` puts the bytes back. `bp <addr> [n] str` logs the string its first
+  stack argument points to (a bp on OutputDebugStringA logs a program's debug messages) and goes on.
   GPU lane (2026-12-04, branch `vk-mach64`): option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; or
   `MACH64_GPU=1`) on the Rage Pro family (AGP, PCI, XL, LT Pro, on-board). The setup engine's triangles are walked
   and timed on the CPU as before; their state and rows go into a batch that a Vulkan compute kernel
@@ -2334,7 +2335,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Branch `aiw128c`: MMC's Digital VCR (MPEG with the TV's sound through the emulated line input), stills and its
     input button work, PAL and NTSC; an NTSC plan patches the BIOS multimedia table's tuner (ROM table +38h, byte 0
     4:0) to type 1, FI1236, or MMC offers only PAL countries. VBI_EN stores blank VBI lines and raises VBI0/VBI1
-    (no source carries VBI data). Open: TV-on-Demand (black, its file stays empty).
+    (no source carries VBI data). Branch `aiw128e` (2026-12-10): TV-on-Demand plays. Its decoder (ATI's MPEG
+    playback in MMC) submits indirect buffers at PM4_IW_INDOFF FFC00000h+ with AGP_BASE E3C00000h (the AX59Pro's
+    MVP3 aperture is E0000000h, 64 MB): the chip's AGP address is a 25-bit sum inside AGP_BASE's 32 MB block
+    (`rage128_agp_bus()`, used by `rage128_pm4_vm_addr()` and the bit-25 surface paths), not AGP_BASE + offset,
+    which read the frame buffer's BAR (zeros, so nothing was drawn). Its op-0x31 macroblocks end a block with a
+    0xff run or a code-0 record (never both) and send the coefficients before the register list: the MPEG
+    assist closes a block on either and keeps the six blocks until the launches come. The time-shift file was
+    never the problem (56 MB of valid MPEG-1 in the fourth pass's run). Open: every other line of the frames
+    TV-on-Demand records is black (16) -- the frame-mode capture's even field goes to a stale BUF0_EVEN_OFFSET
+    in some frames; how the chip places the even field in frame mode is not settled -- and the recorded frame is
+    the top half of the picture. ATIDVCR.DLL exits when it finds a debugger (IsDebuggerPresent, SoftICE's BCHK
+    int 3, VTUNE.EXE), so SoftICE cannot be used with MMC's TV.
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
