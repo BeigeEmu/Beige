@@ -2345,9 +2345,15 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     once made LifeView's driver drop fields and mix rows of other pages); the built-in service closes a magazine's
     last page with a time filling header (page FF, subcode 3F7F) -- WSTDEC ends a page only at the next header of
     its magazine, so 200 never finished -- and a page header ends its field. The viewer caches pages across a
-    channel change: restart it after changing channel. NTSC captions on the SAA7134 are not verified: dsprobe's CC
-    graph runs (VBI pin, 12-line buffers of 17280 bytes, many dropped) but the CC Decoder outputs nothing; the
-    driver programs the VBI window V 4-16, 720 samples, 19 lines; which stream line is line 21 is unknown.
+    channel change: restart it after changing channel. NTSC captions (2026-12-10, branch `fly4`): the driver's
+    VBI window becomes V 10-21 while a graph runs, so stream row 11 is line 21 (a VBI.BIN dump shows it there); on
+    525 lines `saa_task_vbi()` fills the buffers with the previous field's lines (as the AIW needed): with the
+    current field the WDM CC Decoder found line 21/CC1 but output nothing, now it outputs CC1 at confidence 99.
+    The Line 21 Decoder still draws no captions (open): the VBI pin reports ~5000 dropped against ~850 delivered
+    and the CC Decoder ~7400 missing input samples. Stopping an NTSC VBI graph hangs Windows 98 in VMM
+    (0028:C001549E, a list walk with interrupts off; also in fly3). Tuning: the WDM tuner never programs the
+    tuner (no I2C to C2h), so dsprobe tests use the composite input (`route=1`) with `beige-captions` on it; the
+    decoder runs NTSC only with the driver's Decoder `Preferred Video Standard` = 1 in the registry.
   - ATI All-in-Wonder (2026-12-08, branch `aiw`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 2026-12-08.md`):
     `vid_ati_aiw.c`, two new cards, `mach64_rage2_aiw` (3D Rage II+DVD, PCI) and `mach64_ragepro_aiw` (Rage Pro
     PCI with a multimedia table patched into the Rage Pro BIOS, `ati_aiw_patch_bios()`); the other Mach64s are

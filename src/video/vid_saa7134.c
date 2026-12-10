@@ -948,7 +948,13 @@ saa_task_vbi(saa7134_t *dev, int tb, int field)
     if (!(RL(dev, R_MAIN_CTRL) & (1u << ch)) || !w || !h || (w > 2048) || (h > 64))
         return;
     for (int j = 0; j < h; j++) {
-        vinput_vbi_raw(dev->vin, 0, (RW(dev, t + 0x08) & 0x3ff) + j, dev->line, w, 27.0e6, 256.0 / 27.0, 0x10, 0xeb);
+        /* 525 lines: the previous field's lines, so the first field's
+           captions land in the buffer LifeView's driver hands the codecs as
+           field 1 (inferred, as on the All-in-Wonder: with the current field
+           the WDM CC Decoder found line 21 and CC1 but output no bytes; with
+           the previous one it outputs CC1 at line confidence 99) */
+        vinput_vbi_raw(dev->vin, !dev->pal, (RW(dev, t + 0x08) & 0x3ff) + j, dev->line, w, 27.0e6, 256.0 / 27.0, 0x10,
+                       0xeb);
         saa_dma_write(dev, ch, base + j * pitch, dev->line, w);
     }
 }
