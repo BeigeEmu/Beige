@@ -98,7 +98,9 @@ strap sets CONFIG_XSTRAP bit 12 (a VIP device fitted).
   and ending with I2C_ABORT), and on this board an unacknowledged byte
   also sets I2C_HALT, which the driver's wait loop polls (with NACK alone
   it hung at boot). `BEIGE_R128_I2C_TRACE=1` logs every write to the
-  three registers; `BEIGE_AIW_LOG=1` every Theater and board access.
+  three registers; `BEIGE_AIW_LOG=1` every Theater and board access (`=2`
+  also the CAP0_BUF_STATUS and CAP_INT_STATUS reads of the interrupt
+  handler).
 
 - Capture port 0, as ATI's driver uses it: CAP0_V_WINDOW counts the
   field's lines as the stream numbers them (the picture starts at line 23
@@ -125,8 +127,27 @@ thing ATI's INFs do not do: `KSCAPTUR.Registration` of
 `C:\WINDOWS\INF\KSCAPTUR.INF` (it registers the tuner, crossbar and TV
 audio proxies, `kstvtune.ax` and `ksxbar.ax`); without it the TV player
 says "failed to initialize the video". `tools/dsprobe` shows that state
-(BindToObject 80040154). Not tried: Multimedia Center's own recording,
-teletext and closed captions, NTSC.
+(BindToObject 80040154). Multimedia Center's own Digital VCR records
+MPEG-1 (PAL, 480x288, 25 fps) or MPEG-2 (NTSC, 480x240, 29.97 fps) with
+the TV's sound (MP2, at the source's level: the sound reaches the sound
+card's ADC through the emulated line input), its stills come out at
+720x576 or 720x480 with the right colours, and its input button cycles
+tuner, S-Video and composite. NTSC: with an NTSC plan the board's BIOS
+multimedia table names tuner type 1 (Philips FI1236, NTSC M/N; the
+dumped board's is 0Dh, Temic FN5AL PAL) so the wizard offers NTSC
+countries; the driver then writes STANDARD_SELECT 0. VBI: with
+CAP0_CONFIG bit 13 each field stores the CAP0_VBI_V/H_WINDOW lines at
+CAP0_VBI_ODD/EVEN_OFFSET and raises CAP_INT_STATUS bits 4/5; the
+lines are the source's raw VBI waveform (`vinput_vbi_raw()`: EIA-608
+captions on NTSC, which MMC shows; stream line n is field line n + 2,
+each window the previous field's). TV-on-Demand plays the time-shifted
+picture: its MPEG decoder draws through indirect buffers in AGP memory
+(PM4_IW_INDOFF FFC00000h with AGP_BASE E3C00000h: the address is a
+25-bit sum within AGP_BASE's 32 MB block) and op-0x31 macroblocks whose
+blocks end with a 0xff run or a code-0 record, coefficients before the
+register list. Open: in frame mode some frames' even field lands at a
+stale CAP0_BUF0_EVEN_OFFSET, so every other recorded line is black, and
+the recorded frame holds the top half of the picture.
 
 ## Implementation
 

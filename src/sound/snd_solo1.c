@@ -33,6 +33,10 @@
 #include <beige/plat_unused.h>
 
 #define SOLO1_IN_RING 16384 /* Beige: host input frames held for the Audio 1 ADC */
+#define SOLO1_IN_HOST 0     /* Beige: in_ring values: host L/R, line L/R, CD L/R */
+#define SOLO1_IN_LINE 2
+#define SOLO1_IN_CD   4
+#define SOLO1_IN_CH   6
 
 #ifdef ENABLE_SOLO1_LOG
 int solo1_do_log = ENABLE_SOLO1_LOG;
@@ -128,7 +132,8 @@ typedef struct solo1_t {
     uint8_t  a1_fifo_rd;
     uint16_t a1_fifo_count;
     pc_timer_t a1_timer;
-    int16_t  in_ring[SOLO1_IN_RING * 2];
+    int16_t  in_ring[SOLO1_IN_RING * SOLO1_IN_CH];
+    int      in_line; /* an emulated line input drives the last block */
     uint32_t in_wr;
     uint32_t in_rd;
     double   in_frac;
@@ -619,13 +624,13 @@ solo1_rec_vol(uint8_t v)
     return pow(10.0, (-1.5 * (double) (13 - v)) / 20.0);
 }
 
-/* Beige: one frame of the host's input at the ADC's rate (linear
+/* Beige: one frame of the ADC's inputs (SOLO1_IN_*) at its rate (linear
    interpolation; silence while none has come). */
 static void
-solo1_a1_input_frame(solo1_t *dev, double rate, double *l, double *r)
+solo1_a1_input_frame(solo1_t *dev, double rate, double *in)
 {
-    const uint32_t i0    = dev->in_rd % SOLO1_IN_RING;
-    const uint32_t i1    = (dev->in_rd + 1) % SOLO1_IN_RING;
+    const uint32_t i0    = (dev->in_rd % SOLO1_IN_RING) * SOLO1_IN_CH;
+    const uint32_t i1    = ((dev->in_rd + 1) % SOLO1_IN_RING) * SOLO1_IN_CH;
     const uint32_t avail = dev->in_wr - dev->in_rd;
 
     /* The host's input comes in 20 ms blocks; 40 ms in hand keeps the ADC
@@ -634,12 +639,13 @@ solo1_a1_input_frame(solo1_t *dev, double rate, double *l, double *r)
         dev->in_primed = 1;
     if (!dev->in_primed || (avail < 2)) {
         dev->in_primed = 0;
-        *l = *r = 0.0;
+        for (int ch = 0; ch < SOLO1_IN_CH; ch++)
+            in[ch] = 0.0;
         return;
     }
 
-    *l = dev->in_ring[i0 * 2] + (dev->in_ring[i1 * 2] - dev->in_ring[i0 * 2]) * dev->in_frac;
-    *r = dev->in_ring[i0 * 2 + 1] + (dev->in_ring[i1 * 2 + 1] - dev->in_ring[i0 * 2 + 1]) * dev->in_frac;
+    for (int ch = 0; ch < SOLO1_IN_CH; ch++)
+        in[ch] = dev->in_ring[i0 + ch] + (dev->in_ring[i1 + ch] - dev->in_ring[i0 + ch]) * dev->in_frac;
 
     dev->in_frac += (double) dev->in_rate / rate;
     while ((dev->in_frac >= 1.0) && ((dev->in_wr - dev->in_rd) > 1)) {
@@ -660,55 +666,74 @@ solo1_clamp16(double v)
     return (int) v;
 }
 
-/* Beige: one ADC sample frame. The host's input is the line input; the
-   microphone hears its mono mix. The record source is mixer 1Ch (bit 4
+/* Beige: one ADC sample frame. The record source is mixer 1Ch (bit 4
    mutes), its level B4h -- for the microphone 0 to +22.5 dB, for the other
    sources -6 to +16.5 dB, in 1.5 dB steps; the format is B7h's (bit 5
-   signed, bit 3 stereo, bit 2 16-bit), mono taking the left channel. */
+   signed, bit 3 stereo, bit 2 16-bit), mono taking the left channel. The
+   host's input is the microphone (its mono mix), and the line input while
+   nothing emulated drives it; what is cabled to the line and AuxA (CD)
+   inputs (a TV card, the CD-ROM drives) is recorded from there. */
 static void
 solo1_a1_sample(solo1_t *dev, double rate)
 {
     const uint8_t src = dev->mixer_regs[0x1c];
     const uint8_t fmt = dev->ess_regs[0xb7 - 0xa0];
     const uint8_t lvl = dev->ess_regs[0xb4 - 0xa0];
-    double        in_l;
-    double        in_r;
+    const uint8_t *mx = dev->mixer_regs;
+    double        in[SOLO1_IN_CH];
     double        l   = 0.0;
     double        r   = 0.0;
+    double        hm;
+    double        ln_l;
+    double        ln_r;
+    double        cd_l;
+    double        cd_r;
     int           mic = 0;
     int           sl;
     int           sr;
 
-    solo1_a1_input_frame(dev, rate, &in_l, &in_r);
+    solo1_a1_input_frame(dev, rate, in);
+
+    hm   = (in[SOLO1_IN_HOST] + in[SOLO1_IN_HOST + 1]) / 2.0;
+    ln_l = dev->in_line ? in[SOLO1_IN_LINE] : in[SOLO1_IN_HOST];
+    ln_r = dev->in_line ? in[SOLO1_IN_LINE + 1] : in[SOLO1_IN_HOST + 1];
+    cd_l = in[SOLO1_IN_CD];
+    cd_r = in[SOLO1_IN_CD + 1];
 
     if (!(src & 0x10)) {
         switch (src & 0x07) {
             case 0x00:
             case 0x04: /* Microphone */
-                l = r = (in_l + in_r) / 2.0;
+                l = r = hm;
                 mic   = 1;
                 break;
-            case 0x01: /* Left the microphone, right the master volume inputs' (L+R)/2 */
-                l   = (in_l + in_r) / 2.0;
-                r   = l * solo1_rec_vol(dev->mixer_regs[0x3e] >> 4);
+            case 0x01: /* Left the microphone, right the master volume inputs' (L+R)/2:
+                          line (3Eh) and CD (38h) at their playback volumes */
+                l   = hm;
+                r   = ((ln_l + ln_r) / 2.0) * solo1_rec_vol(mx[0x3e] >> 4) +
+                      ((cd_l + cd_r) / 2.0) * solo1_rec_vol(mx[0x38] >> 4);
                 mic = 1;
                 break;
-            case 0x03: /* AOUT_L/R */
-            case 0x07: /* Master volume inputs: the line through its playback volume */
-                l = in_l * solo1_rec_vol(dev->mixer_regs[0x3e] >> 4);
-                r = in_r * solo1_rec_vol(dev->mixer_regs[0x3e]);
+            case 0x02: /* AuxA: the CD input */
+                l = cd_l;
+                r = cd_r;
                 break;
-            case 0x05: /* Record mixer: the line (6Eh) and microphone (68h) record volumes */
-                l = in_l * solo1_rec_vol(dev->mixer_regs[0x6e] >> 4) +
-                    ((in_l + in_r) / 2.0) * solo1_rec_vol(dev->mixer_regs[0x68] >> 4);
-                r = in_r * solo1_rec_vol(dev->mixer_regs[0x6e]) +
-                    ((in_l + in_r) / 2.0) * solo1_rec_vol(dev->mixer_regs[0x68]);
+            case 0x03: /* AOUT_L/R */
+            case 0x07: /* Master volume inputs: line (3Eh) and CD (38h) at their playback volumes */
+                l = ln_l * solo1_rec_vol(mx[0x3e] >> 4) + cd_l * solo1_rec_vol(mx[0x38] >> 4);
+                r = ln_r * solo1_rec_vol(mx[0x3e]) + cd_r * solo1_rec_vol(mx[0x38]);
+                break;
+            case 0x05: /* Record mixer: the line (6Eh), CD (6Ah) and microphone (68h) record volumes */
+                l = ln_l * solo1_rec_vol(mx[0x6e] >> 4) + cd_l * solo1_rec_vol(mx[0x6a] >> 4) +
+                    hm * solo1_rec_vol(mx[0x68] >> 4);
+                r = ln_r * solo1_rec_vol(mx[0x6e]) + cd_r * solo1_rec_vol(mx[0x6a]) +
+                    hm * solo1_rec_vol(mx[0x68]);
                 break;
             case 0x06: /* Line */
-                l = in_l;
-                r = in_r;
+                l = ln_l;
+                r = ln_r;
                 break;
-            default: /* AuxA (CD): no host input behind it */
+            default:
                 break;
         }
     }
@@ -780,11 +805,18 @@ solo1_put_buffer(int16_t *buffer, int len, void *priv)
 
     dev->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
 
-    for (int c = 0; c < len; c++) {
-        const uint32_t i = dev->in_wr % SOLO1_IN_RING;
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    dev->in_line         = (eline != NULL);
 
-        dev->in_ring[i * 2]     = buffer[c * 2];
-        dev->in_ring[i * 2 + 1] = buffer[c * 2 + 1];
+    for (int c = 0; c < len; c++) {
+        int16_t *f = &dev->in_ring[(dev->in_wr % SOLO1_IN_RING) * SOLO1_IN_CH];
+
+        for (int ch = 0; ch < 2; ch++) {
+            f[SOLO1_IN_HOST + ch] = buffer[c * 2 + ch];
+            f[SOLO1_IN_LINE + ch] = eline ? eline[c * 2 + ch] : 0;
+            f[SOLO1_IN_CD + ch]   = ecd ? ecd[c * 2 + ch] : 0;
+        }
         dev->in_wr++;
     }
 
@@ -1620,7 +1652,7 @@ solo1_init(const device_t *info)
 
     dev->legacy = ess_solo1_legacy_init();
     dev->src_snd = sound_source_add_stream(I_NORMAL, solo1_get_buffer, dev);
-    sound_in_add_handler(solo1_put_buffer, dev); /* Beige: Audio 1 record */
+    sound_in_add_handler_ex(solo1_put_buffer, dev, SOUND_IN_OWN_INPUTS); /* Beige: Audio 1 record */
     timer_add(&dev->a1_timer, solo1_a1_timer, dev, 0);
 
     pci_add_card((info->local & 1) ? PCI_ADD_SOUND : PCI_ADD_NORMAL, solo1_pci_read, solo1_pci_write,

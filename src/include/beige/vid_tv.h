@@ -46,6 +46,8 @@ typedef struct tv_chan_t {
     int   input;  /* TV_INPUT_*: a tuner channel, or what a socket carries */
     int   freq;   /* the vision carrier (TV) or the station (FM), kHz; 0 for an input */
     char  label[16]; /* the plan's channel name, "E5" */
+    char  teletext[512]; /* beige-teletext: "" built-in, "none", a .t42 file */
+    char  captions[512]; /* beige-captions: "" built-in, "none", a text file */
     struct vinput_src_t *src; /* opened when first tuned, kept running */
 } tv_chan_t;
 

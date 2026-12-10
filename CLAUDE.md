@@ -879,7 +879,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   GUI_CNTL, BM_*, planar scaler offsets), GUI master (BM_GUI_TABLE[_CMD] circular buffer,
   kicked by DST_WIDTH/DST_HEIGHT_WIDTH with SRC_CNTL or DP_SET_GUI_ENGINE 27:24 BM enable + op 3;
   BM_ADDR packets, BM_HOSTDATA, run at once on the CPU thread, BUSMASTER_EOL_INT), system bus
-  master on BM_SYSTEM_TABLE writes (trigger bit 0 taken as frame to system). Command FIFO 192/128/64
+  master on BM_SYSTEM_TABLE writes (SYSTEM_TRIGGER: 0/5 to the frame buffer, 1 from it at
+  once, 2/3/4 from it when capture buffer 0/1 or the one-shot completes, `mach64_ragepro_capture_event()`
+  from vid_ati_aiw.c; 2026-12-09). Command FIFO 192/128/64
   by GUI_CNTL (`mach64_fifo_depth()`; ATI's HAL waits for 128 free in GUI_STAT), FIFO_STAT in
   sixteenths. DP_SET_GUI_ENGINE pitch 0 = USR_DST_PITCH (2F0h) on the Rage Pro. Verified in Win98 SE
   (copy of the "Windows 98 SE 2" disk on the AX59Pro, both cards): inbox "ATI 3D Rage Pro (atir3)"
@@ -929,7 +931,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   after n fires only where the code bytes there are those (a Windows module's function whatever its selector;
   leave relocated bytes out of the match).
   `bp <addr> [n] spin` also parks the processor there (EB FE written over the instruction) for reading memory
-  and page tables at that point; `unspin` puts the bytes back.
+  and page tables at that point; `unspin` puts the bytes back. `bp <addr> [n] str` logs the string its first
+  stack argument points to (a bp on OutputDebugStringA logs a program's debug messages) and goes on.
   GPU lane (2026-12-04, branch `vk-mach64`): option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; or
   `MACH64_GPU=1`) on the Rage Pro family (AGP, PCI, XL, LT Pro, on-board). The setup engine's triangles are walked
   and timed on the CPU as before; their state and rows go into a batch that a Vulkan compute kernel
@@ -1010,6 +1013,48 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   converts itself, exact); WDM 5.12 sets it only on a codec with VRA (not the VA-503A's WM9701A) and
   then records 8/11.025/22.05/44.1/48 kHz exact; other rates (and all but 44.1/48 on the WM9701A) go
   through kmixer from 48 kHz and come out at the nearest 300 Hz -- guest-side, not the emulator.
+- Emulated line/CD inputs recorded (2026-12-09, branch `linein`): what the TV cards send to the line or CD
+  input (`vid_tvmod.c`, FlyVideo 3000 `vid_saa7134.c`, All-in-Wonders, Bt848 boards, MGA RRG) and the CD-ROM
+  drives' audio reach the sound cards' ADCs, not only their playback. Each producer gets a slot
+  (`sound_ain_add(owner, rate)`, `sound_ain_write(ain, SOUND_AIN_LINE/CD, l, r)` per frame before the card's
+  playback filter, `sound_ain_commit()` per block, `sound_ain_remove()` in close; slot 0 is the CD thread's,
+  pre-filter): a lock-free float ring per slot, pulled and resampled by `sound_in_poll` to the input rate, so
+  the ADC sees one block of emulated time per poll (host input through a FIFO to fit) and a stopped or muted
+  producer reads as silence; a slot with no writes for 200 ms stops driving. The host's input stays the
+  microphone, and the line input too while no emulated device drives it. Cards that mix their own inputs
+  register with `sound_in_add_handler_ex(..., SOUND_IN_OWN_INPUTS)` and read `sound_in_get_ain()`: SB16/AWE
+  (3Dh/3Eh switches incl. CD, emulated sources through Line 38h/39h and CD 36h/37h, then input gain), SB Pro
+  (0Ch: mic/CD/line), ESS (1Ch: mic/CD/line/record mix), WSS/AD1848 and CS423x (LSS, the board's line/CD
+  pins via `ad1848_record_ain()`, CS423x MODE 3 input mixer I18/I19), AC'97 (ES1371, VIA, ICH:
+  `ac97_codec_record_select()` on 1Ah while an emulated input is live). Other cards get host + emulated line
+  summed (none of the sound cards since `linein2`, below). Muting the host (`sound_muted`) does not touch it. Verified (Win98 SE, SB16 PnP, Voodoo3 3500 TV,
+  Sound Recorder WAVs read back): Line-In records the TV's 440 Hz at -20 dBFS (source -24, Line -2 dB, gain
+  x2), the host tone stays off Line-In and records as Mic exactly as on master, playback level identical.
+  AC'97 cards share `ac97_codec_record_frame()`: 1Ah select, Mic = mono host with the 0Eh 20 dB boost,
+  stereo/mono mix = Line, CD and Mic at their volumes plus PCM, gain 1Ch, PR0 silent. The rings carry
+  `AC97_IN_*` (host, line, CD). ES1370: AK4531 12h/13h switches (bit 4/3 line L/R, 2/1 CD, 0 mic) and 18h, each
+  input at its own volume (Line 08h/09h, CD 06h/07h, Mic 0Eh + 19h's +30 dB): verified with Ensoniq's Win9x
+  driver (1998 AudioPCI CD, EAPCI.VXD; Win98 SE has none for the ES1370), whose "Auxiliary" is the line jack.
+  `BEIGE_AC97_LOG=1` logs its AK4531 writes too.
+  ES1869/ES1887 1Ch follows its register table (05h = record mixer 68h/6Eh/6Ah, which Win98's driver
+  uses; 07h/03h = the playback mix). The CS423x line jack is on AUX1 (Crystal's "Line In"). OPTi,
+  Aztech and YMF7xx use the WSS LSS path. Guest results: ES1370, ES1371, ES1869 and CS4236B PASS; SB16 CD recording 660 Hz at the
+  expected -20 dBFS. `BEIGE_AC97_LOG=1` logs every guest AC'97 codec register read and write (beige.log). The
+  Recording master slider that VIA's 1999 WDM driver (VIAUDIO.SYS 4.10.01.3103) leaves greyed is the driver's:
+  its topology has only a mute after the record mux (per-source volumes are 1Ch); it never reads 1Ch or 00h.
+  Upstream's own line-in PRs (86Box 9386/9401/9403/9387/9395/9409) are on the skip list; ideas only.
+  Follow-ups (2026-12-10, branch `linein2`): no card is summed any more. CMI8x38 (3Dh/3Eh, line/CD through
+  38h-39h/36h-37h, 6-value ring), Solo-1 (1Ch incl. AuxA = CD; record mixer 6Ah, master-volume inputs 38h),
+  AD1816 (I20 010 = CD), PAS16 (input mixer: MVA508 bank 1 32h/52h, 33h/53h bit 5; LMC835 bit 6), Mozart and
+  SoundScape (LSS 00 line, 01 AUX1 = CD), Vortex2 (Line In 4 = the emulated line) all own their inputs.
+  CMI8330: one record mux for both engines -- the enhanced I16 switches (C-Media's Win9x driver selects
+  there, records through the SB16 DSP and leaves 3Dh/3Eh at 55h/2Bh) with gains I19h/I1Ah, via the
+  `sb_t.record_mux` hook in the SB16 record path; MODE2 (I12 bit 6) is write-only, so a debugger that
+  rewrites I12 must leave it set or the driver's later I16-I1Ah writes are lost. CS5530 bus master 1 now
+  captures the codec ADC (`ac97_codec_record_frame`; not guest-tested). ES1370 (traced from Ensoniq's
+  driver): Synthesizer 12h/13h 40h/20h = DAC1 via 04h/05h, Wave Record 14h/15h 04h = DAC2 via 02h/03h; Modem
+  (14h/15h 01h, mono 0Ch) and TV Tuner (14h 10h/15h 08h, AuxA 0Ah/0Bh) have nothing cabled in Beige.
+  Guest-verified (Win98 SE, Voodoo3 3500 TV, PT): CMI8738, Solo-1, CMI8330 Line/Mic/CD each alone.
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
   resvg-py) draws it and writes every copy -- the Windows .ico files, macOS .icns, Linux PNGs and the VM
@@ -1663,7 +1708,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   2026-11-11: nothing builds on a push, pull request or schedule; upstream's cmake/codeql workflows
   were deleted), builds Windows x64 on the owner's PC -- a self-hosted runner, labels `self-hosted,
   Windows, X64, beige-builder`, in `F:\Claude\Beige\Runner` (`start-runner.bat` starts it; the job
-  waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`), and,
+  waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`, the minimal FFmpeg of
+  `F:\Claude\Beige\Deps\ffmpeg-min` or `FFMPEG_ROOT`: it stops without one), and,
   only with `macos=true`, macOS arm64 on WarpBuild (`warp-macos-15-arm64-6x`, billed; Homebrew, one
   .app ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), all with build number B+1; the
   runner uploads them to a draft release; since 0.3.4 the Haiku packages go with it -- `NEXT_RELEASE=1
@@ -2210,21 +2256,31 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
     SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
     are taken.
-  - Hauppauge WinTV-Prism (2026-12-09, branch `prism`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
+  - Hauppauge WinTV-Prism (2026-12-09, branches `prism`, `prism2`, `prism3`, `prism4`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
     in `vid_wintv_celebrity.c` (`wintv_prism`, `dev->prism`), ISA, AuraVision VxP202 with a 16-bit index at
     base+0/1 and data at base+2 (index 7FFFh the word port for host reads), SAA7151B decoder (0Ch bits 6:5
-    the source mux, 0Eh bit 2 Y/C), SAA5246 teletext stub, tuner, 32 KB memory window banked by a word write
+    the source mux, 0Eh bit 2 Y/C), SAA5246A teletext (I2C 22h, `prism_ttx_*`: R0-R11 from a subaddress with
+    the data sheet's auto-increment, the page memory through R9/R10/R11, R11B status while R0 bit 0 is set;
+    acquisition from the channel's teletext packets (`prism_ttx_field()`, see VBI data below); driven by Hauppauge's WINTEXT.DLL, whose teletext program and VT Plus are not on the 3.83 media),
+    tuner, 32 KB memory window banked by a word write
     (bank << 8) | 16h. Register meanings are inferred from Win/TV 3.83's PCVIDEO.DLL (disassembly in
     `Work-Rigs\prism\re`): chip ID 0/1 = 2, the 28h/27h clock counter, 61h's event bits (9Fh set each field,
     a write clears), 97h bit 5 live, 38h bit 3 clear = Stop (freeze), C7h = 08h (WinTV's Standard X = 4),
     B0h-BDh the overlay window (screen x = (xs - 4) * step + 1, end (xe - 3) * step, the step from 95h bits
-    5:3 and 98h bit 7 in `prism_step`: 4 at 800x600/1024x768x16M, 2 at 640x480x16M; 8 bpp modes use an
-    unmodelled 1.25 prescale and show no overlay), external register 0 (index 0100h) the audio switch and
+    5:3 and 98h bit 7 in `prism_step`: bit 5 clear 1 or 2 by 98h bit 7, set bits 4:3 + 1; 4 at 800x600 and
+    1024x768, 2 at 640x480x16M, 1 at 640x480x256; D0h/D1h read the VGA line in steps (`prism_line_clocks`),
+    which the DLL needs in 16/256 colours or it scales x by 15/12; all six 8/24 bpp modes at 640-1024 line
+    up), external register 0 (index 0100h) the audio switch and
     volume pot (bit 7 on, 4 tuner, 3 external, 6 pot pulse, 5 up). Verified in WfW 3.11 (`Work-Rigs\prism\prism-wfw`, the driver ISO in
     `Driver ISOs`): detection, init, channel scan, tuning, the keyed overlay with the channel's picture, and
     Datei > Kopieren, BMP save and freeze (80h = 05h starts a host read of 81h-87h, format 3 = 4:2:2 words Y | U
-    << 8 / Y | V << 8, offset binary; formats 0-2 12-bit; the rectangle is filled from the picture on show, since how the VxP202's 38h-5Dh
-    place a capture in VRAM is unknown).
+    << 8 / Y | V << 8, offset binary; formats 0-2 12-bit). The capture is real: the DLL never writes 70h-72h or
+    81h-83h, so `cel_capture` fills VRAM from 0 at the overlay window's size (the read is that plus a line),
+    gated by 97h bit 5 / 38h bit 3, not 39h (CCh there), and without C8h-CAh (unwritten on the Prism). PAL:
+    WinTV Setup with Western Europe in `Work-Rigs\prism\prism-wfw-pal` (board `tv_plan` 1) tunes, scans
+    (Europa-5/16/22/37) and shows the channels; nothing PAL-specific needed fixing. A copy while frozen is a
+    new frame, as the DLL wants it: its capture (9:0000h) unfreezes (7:019Ch, 38h bit 3), reads, then
+    freezes again. The old "Fenster X 5532" was C7h reading 0 (C7h - 4 = FFFCh = 65532, clipped).
   - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `F:\Claude\Beige\Reports\FlyVideo 3000 and WinTV-Prism
     2026-12-08.md`): Philips SAA7134 (`vid_saa7134.c`, `flyvideo3000`, PCI 1131:7134, subsystem 5168:0138 from
     its EEPROM), the register map from Linux's saa7134 driver (the data sheet has none). Scaler tasks A/B with
@@ -2261,7 +2317,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     CAPTURE_X_WIDTH apart. Verified with DirectShow (`Work-Rigs\aiw\tools\aiwtv.cpp`; Win98 needs KSCAPTUR.INF's
     KS proxy registration imported): tuner, auto scan (PAL B/G, country 351), preview on the overlay, composite,
     S-video, TV sound at the SB16 line-in, recording (frames, 0 dropped). Open: a 320x240 recording holds the
-    top half of the picture (the driver reads 240 lines at X_WIDTH from a frame the unit interleaves), and the
+    top half of the picture (the driver reads 240 lines at X_WIDTH from a frame the unit interleaves; 2026-12-09,
+    branch `tvfix`: ATI2VXAE copies them with BM trigger 1 while its overlay reads the same buffers as woven
+    frames, so storing whole fields was tried and dropped -- it squashes the preview; see the report. Same day,
+    the drivers settle it: ATIVPEAE.DLL maps DDVP_INTERLEAVE to CAPTURE_CONFIG 20h (woven frame; skip-field
+    flags give type 0, neither gives 10h + bit 28), and ATI2VXAE's DxTransfer copies (dwEndLine - dwStartLine + 1)
+    x dwWidth x bpp/8 bytes from dwSurfaceOffset + dwStartLine x dwWidth x bpp/8, ignoring lPitch and
+    interleave; BM descriptors have no stride. So the half picture is ATI's driver with the Overlay Mixer's
+    interleaved video port, on a real card too: the emulation is left as it is), and the
     SB16 records only the host's input, so the TV sound is not in the AVI. ATI-TV 5.2 refuses the 4.12 driver.
   - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
     `doc/hardware/ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
@@ -2269,7 +2332,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
     `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
     SOFT_RST keeps an addressed slave (ATI sends MSP telegrams a byte per transfer), NACK also sets HALT on this
-    board. `BEIGE_AIW_LOG=1`, `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269 + MMC 7.1 (branch `aiw128b`): the TV
+    board. `BEIGE_AIW_LOG=1` (`=2` also the interrupt handler's status reads), `BEIGE_R128_I2C_TRACE=1`. Win98 driver 4.12.6269 + MMC 7.1 (branch `aiw128b`): the TV
     player works (tuner, channel search, picture and MSP sound follow the channel), composite/S-Video and AVI
     capture work in a DirectShow graph. The guest must have `KSCAPTUR.Registration` run once (`rundll
     setupx.dll,InstallHinfSection KSCAPTUR.Registration 132 c:\windows\inf\kscaptur.inf`): ATI's INFs leave it
@@ -2279,6 +2342,48 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`vid_ati_rage128_bm.c`). `tools/dsprobe` (Open Watcom) is a DirectShow probe for Win98 guests: filters, pins,
     mediums, connections, crossbar route, preview or AVI capture, log in C:\DSPROBE.LOG. The Rage 128 register
     harness now links on Windows (`CC=gcc tests/video/rage128/reg-harness/build.sh`; 7337 pass).
+    Branch `aiw128c`: MMC's Digital VCR (MPEG with the TV's sound through the emulated line input), stills and its
+    input button work, PAL and NTSC; an NTSC plan patches the BIOS multimedia table's tuner (ROM table +38h, byte 0
+    4:0) to type 1, FI1236, or MMC offers only PAL countries. VBI_EN stores the window's lines as raw samples
+    (`vinput_vbi_raw()`, see VBI data below) and raises VBI0/VBI1.
+    Branch `aiw128e` (2026-12-10): TV-on-Demand plays. Its decoder (ATI's MPEG
+    playback in MMC) submits indirect buffers at PM4_IW_INDOFF FFC00000h+ with AGP_BASE E3C00000h (the AX59Pro's
+    MVP3 aperture is E0000000h, 64 MB): the chip's AGP address is a 25-bit sum inside AGP_BASE's 32 MB block
+    (`rage128_agp_bus()`, used by `rage128_pm4_vm_addr()` and the bit-25 surface paths), not AGP_BASE + offset,
+    which read the frame buffer's BAR (zeros, so nothing was drawn). Its op-0x31 macroblocks end a block with a
+    0xff run or a code-0 record (never both) and send the coefficients before the register list: the MPEG
+    assist closes a block on either and keeps the six blocks until the launches come. The time-shift file was
+    never the problem (56 MB of valid MPEG-1 in the fourth pass's run). Open: every other line of the frames
+    TV-on-Demand records is black (16) -- the frame-mode capture's even field goes to a stale BUF0_EVEN_OFFSET
+    in some frames; how the chip places the even field in frame mode is not settled -- and the recorded frame is
+    the top half of the picture. ATIDVCR.DLL exits when it finds a debugger (IsDebuggerPresent, SoftICE's BCHK
+    int 3, VTUNE.EXE), so SoftICE cannot be used with MMC's TV.
+  - VBI data, teletext and captions (2026-12-09, branch `ttx`; `F:\Claude\Beige\Reports\Teletext and captions
+    2026-12-09.md`): `vid_vbi.c`/`vid_vbi.h`. Every source with a picture (`vinput_src_open()`: bars, test card,
+    raw, FFmpeg; not blue/black/snow) carries a `vbi_svc_t`: on 625-line ports built-in World System Teletext
+    (level 1, serial mode, pages 100-105 and 200, header with the channel name and host time; 12 packets a field
+    on lines 7-18), on 525-line ports EIA-608 captions (line 21 field 1, CC1 roll-up 2, built-in lines with the
+    channel and time). M3U keys `beige-teletext="x.t42"` (42-byte packets, looped) / `beige-captions="x.txt"`
+    (a line each), `"none"` for off; `tv_chan_source()` sets them with the channel's name
+    (`vinput_src_set_vbi()`). The port (`vinput_next_field()`) makes each field's data, only while the source has
+    a signal: `vinput_vbi()` gives the packets and caption pair, `vinput_vbi_raw(vin, prev, field line, out, n,
+    rate, t0 us, blank, white)` the line's waveform (of this field, or with `prev` the one before) (WST NRZ 6.9375 Mbit/s from 10.3 us, 66% of white; CC 7-cycle
+    503.5 kHz run-in, start bit 1 at 27.382 us, 50 IRE; raised-cosine edges). Users: the Prism's SAA5246A
+    (packets: request match with DO CARE/HOLD, C4 erase, row 0 header, row 25 Table 1 bytes with FOUND/PBLF
+    clear, rows until the magazine's next header, rolling header/time, R11B data quality), the AIW 128 Pro's
+    VBI window (ATIVRVXX.SYS's KS_VBIINFOHEADERs: 28.636363 MHz from 7.80 us on 525 lines, 29.498 MHz from 7.32 us on
+    625; 10h/EBh; stream line n is field line n + 2 -- the driver hands stream lines 8-19 to the codecs as 10-21 --
+    and each window gets the previous field's data, as the driver calls our field 0 the second),
+    Bt848/878 VBI line capture (8 x Fsc, 244 samples + VBI_HDELAY from 0H, first line 7/10 as bttv; 3Ch/C8h),
+    SAA7134 raw VBI tasks (27 MHz from 9.48 us, first line VBI_V_START). Not fed: the MGA RRG's raw VBI
+    (Macrovision check only), the TIMO's TPU 3040 (not modelled). `tools/dsprobe` options `cc` and `ttx`
+    render the VBI pin into the WDM CC decoder / WST codec and decoder and log the CC Decoder's
+    KS codec statistics (lines found, bytes out), `vbidump` saves one VBI buffer as the codecs get it (C:\VBI.BIN),
+    `pal` selects PAL-B, `route=N`/`chan=N` the input or channel; KS_VBIINFOHEADERs are logged. Verified
+    (2026-12-10): the Prism's TTXTEST (WfW 3.11, `Work-Rigs\prism\prism-ttx`) reads pages 100 and 105 from the
+    SAA5246A; on the AIW 128 Pro (Win98 SE) ATI MMC's TV shows the captions with its CC button and dsprobe's CC
+    graph renders them. Not verified: teletext on the AIW (its driver refuses the 625-line VBI format to
+    ConnectDirect, 80070004; MMC's teletext needs an external browser), Bt848/878 and SAA7134 (no guest program).
   - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
@@ -2341,8 +2446,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     channel file's stations, FM 94.0/101.1 tune with sound and strength 4 (0 off-station). 3dfx's VPX DLLs:
     VPXVPEHW.DLL loads only at its preferred base 10000000h (relocated, Windows 98 fails its load with error 0),
     so it must be loaded before VCAPDEV.DLL or OpenVCapDevice returns -1; VCAPDEV's SetChannel resets the MSP
-    (control 8000h), so a program sets the audio up again after each channel. Open: Video for Windows capture
-    (vpxcap.drv) stops at "Could not Create VideoPort: INVALIDPARAMS" from DirectDraw's video port; the WDM
+    (control 8000h), so a program sets the audio up again after each channel. The board's PLD on the VMI host bus
+    (vidSerialParallelPort bits 17:0; 2026-12-09, branch `v3tv4`, idea from upstream PR 9317) must answer: 3dfxv3.vxd
+    identifies it (reg 1 bits 7:5 = 100b, reg 3 the revision -> PLDRevisionID), without it DirectDraw offers no
+    video port capture and every VCR recording was 0 bytes; its capture IRQ hands buffers over only while PLD reg 0
+    bit 5 (stream valid) is set. Video for Windows capture (vpxcap.drv, "3dfx 3500TV VPX Video Capture(VFW)
+    1.68.0.0") failed with "Could not Create VideoPort: INVALIDPARAMS" before the PLD and works with it (PAL rig,
+    2026-12-09, branch `v3tv5`); recordings' MP2 track carries the TV sound since master's line-in recording (a
+    440 Hz source records at -14 dBFS RMS). The overlay left cropped after a VCR recording is 3dfx's software:
+    at Stop nobody rewrites overlay A4h/A8h from the recording's 320-pixel set-up; closing and reopening 3dfx TV
+    restores it. The card resets intrCtrl, its generated interrupts and vidInFormat at PCI reset
+    (`banshee_reset()`); `BEIGE_TV_LOG=2` logs the audio-out level and which source channel it carries. Heard
+    through it (Part 6): PAL NICAM two languages/stereo (0015h/0011h) with DFP 0008h 0100h/0110h/0120h/0130h giving
+    A, B, stereo and the mono mix; NTSC "Secondary Audio" (0310h) records the second language through line-in. The
+    WDM
     `*3DFX_I2C`/`3DFXV3TV` files and the VisualReality TV application are not on the driver disk.
     PAL boards (2026-12-09, branch `v3pal`; the report's "PAL board" section; rig `Work-Rigs\v3pal\v3pal-w98`,
     harness `Work-Rigs\v3pal\harness\v3paltest.c`): the PAL and SI BIOSes get an MSP 3415D (product 0Fh, NICAM:

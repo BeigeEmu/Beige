@@ -57,6 +57,7 @@
 #include <beige/plat.h>
 #include <beige/plat_unused.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_vbi.h>
 
 #ifndef M_PI
 #    define M_PI 3.14159265358979323846
@@ -86,6 +87,7 @@ struct vinput_src_t {
 
     vinput_media_t *media;
     int             users; /* Beige: the picture and the sound may both use it */
+    vbi_svc_t      *vbi;   /* teletext / captions in its blanking interval */
 };
 
 struct vinput_t {
@@ -98,6 +100,11 @@ struct vinput_t {
 
     vinput_src_t *own; /* opened from the card's options */
     vinput_src_t *cur; /* what is sent */
+
+    vbi_gen_t       *vbi_gen; /* where the port is in its source's VBI services */
+    const vbi_svc_t *vbi_svc; /* the services it was in */
+    vinput_vbi_t     vbi;     /* the current field's */
+    vinput_vbi_t     vbi_prev; /* the field before it */
 };
 
 #ifdef ENABLE_VINPUT_LOG
@@ -347,7 +354,20 @@ vinput_src_open(const char *url, int pal)
             src->kind = VSRC_BLUE;
         }
     }
+    /* a picture carries the built-in VBI services until a channel list
+       says otherwise (vinput_src_set_vbi()) */
+    if ((src->kind != VSRC_BLUE) && (src->kind != VSRC_BLACK) && (src->kind != VSRC_SNOW))
+        src->vbi = vbi_svc_open(NULL, NULL, NULL);
     return src;
+}
+
+void
+vinput_src_set_vbi(vinput_src_t *src, const char *name, const char *teletext, const char *captions)
+{
+    if (!src || (src->kind == VSRC_BLUE) || (src->kind == VSRC_SNOW))
+        return;
+    vbi_svc_close(src->vbi);
+    src->vbi = vbi_svc_open(name, teletext, captions);
 }
 
 void
@@ -357,6 +377,7 @@ vinput_src_close(vinput_src_t *src)
         return;
     if (src->media)
         vinput_media_close(src->media);
+    vbi_svc_close(src->vbi);
     free(src->file);
     free(src);
 }
@@ -482,6 +503,7 @@ vinput_alloc(int pal)
     vin->pal   = !!pal;
     vin->lines = vin->pal ? 576 : 480;
     vin->buf   = calloc(VINPUT_WIDTH * 2, vin->lines);
+    vin->vbi_gen = vbi_gen_new();
     return vin;
 }
 
@@ -556,6 +578,7 @@ vinput_close(vinput_t *vin)
     if (!vin)
         return;
     vinput_src_close(vin->own);
+    vbi_gen_free(vin->vbi_gen);
     free(vin->buf);
     free(vin);
 }
@@ -594,6 +617,32 @@ vinput_next_field(vinput_t *vin)
         vin->frame++;
         vinput_render(vin);
     }
+
+    /* the field's blanking interval: the source's services, if it has a
+       picture now */
+    {
+        const vbi_svc_t *svc = (vin->cur && vinput_src_has_signal(vin->cur)) ? vin->cur->vbi : NULL;
+
+        if (svc != vin->vbi_svc) {
+            vbi_gen_reset(vin->vbi_gen);
+            vin->vbi_svc = svc;
+        }
+        vin->vbi_prev = vin->vbi;
+        vbi_gen_field(vin->vbi_gen, svc, vin->pal, vin->field, &vin->vbi);
+    }
+}
+
+const vinput_vbi_t *
+vinput_vbi(const vinput_t *vin)
+{
+    return &vin->vbi;
+}
+
+int
+vinput_vbi_raw(const vinput_t *vin, int prev, int line, uint8_t *out, int n, double rate_hz, double t0_us, int blank,
+               int white)
+{
+    return vbi_raw_line(prev ? &vin->vbi_prev : &vin->vbi, vin->pal, line, out, n, rate_hz, t0_us, blank, white);
 }
 
 int

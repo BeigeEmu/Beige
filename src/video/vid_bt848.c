@@ -249,6 +249,7 @@ typedef struct bt848_t {
     /* the board's audio-out (bt_aout_*) */
     int           aout;     /* BT_AOUT_* */
     void         *snd;      /* its sound source */
+    void         *ain;      /* Beige: the signal for the sound card's ADC */
     vinput_src_t *asrc;     /* what it plays, activated */
     uint64_t      a_pos;    /* 48 kHz frames: the time asked of asrc */
     double        a_frac;   /* resampling phase */
@@ -419,7 +420,22 @@ bt_risc_feed(bt_risc_t *r)
 static void
 bt_risc_status(bt_risc_t *r, uint32_t ins)
 {
-    r->riscs = (r->riscs & ~((ins >> 20) & 0x0f)) | ((ins >> 16) & 0x0f);
+    const uint8_t rst = (ins >> 20) & 0x0f;
+    const uint8_t set = (ins >> 16) & 0x0f;
+
+    /* Beige: a bit both reset and set counts instead: RISCS goes up by one.
+       Brooktree's own WDM driver (BT848.SYS, BtPisces::AssignIntNumbers and
+       GetPassed) numbers its interrupting programs this way -- the first one
+       resets all four bits (reset Fh, set 0), every later one has reset Fh and
+       set Fh -- and takes RISCS minus the last value it saw, modulo the number
+       of programs, as the programs that have run since. With "set wins" RISCS
+       went 0, Fh, 0... and the driver saw no program finish: it never queued a
+       buffer (AVerTV Stereo, AMCap: a black window). [I: the data sheets only
+       say "Reset/Set RISC_STATUS"] */
+    if (rst & set)
+        r->riscs = ((r->riscs & ~(rst & ~set)) + 1) & 0x0f;
+    else
+        r->riscs = (r->riscs & ~rst) | set;
     if (ins & (1u << 24))
         r->int_stat |= INT_RISCI;
 }
@@ -503,7 +519,7 @@ bt_risc_run(bt_risc_t *r)
 
             if ((op == OP_WRITE) && (ins[1] >= 0x10000000))
                 seen_pci = 1;
-            if ((trace_left < 0) && seen_pci && (!trace_pc || (r->pc == trace_pc)))
+            if ((trace_left < 0) && (trace_pc ? (r->pc == trace_pc) : seen_pci))
                 trace_left = 1500;
             if (trace_left > 0) {
                 const bt_tok_t *h = bt_q_head(r);
@@ -1071,12 +1087,24 @@ bt_capture_field(bt848_t *dev, int odd)
            picture program met the next field) */
         const int lines = (g.vdelay + 2) >> 1;
 
+        /* 8 x Fsc samples (data sheet: VBI data output interface) from
+           VBI_HDELAY CLKx1s after HRESET, the first at 244 samples from 0H
+           with VBI_HDELAY 0 (bttv's VBI offset); the first line is line 7
+           (625) or 10 (525) of the field, as bttv numbers them. The
+           source's teletext or captions (vid_vbi.c), blanking at 3Ch. */
+        const double rate = pal ? 35468950.0 : 28636363.0;
+        const double t0   = (244.0 + (double) ((R8(0x0e4) >> 2) * 2)) * 1.0e6 / rate;
+
         bt_q_mark(r, ST_FM1);
         for (int l = 0; (l < lines) && pkt; l++) {
             uint8_t *b = bt_q_line(r, pkt * 4, 0, 0);
 
-            if (b)
-                memset(b, 0x3c, pkt * 4);
+            if (b) {
+                if (dev->vin)
+                    vinput_vbi_raw(dev->vin, 0, (pal ? 7 : 10) + l, b, pkt * 4, rate, t0, 0x3c, 0xc8);
+                else
+                    memset(b, 0x3c, pkt * 4);
+            }
         }
     }
 
@@ -1197,6 +1225,10 @@ typedef struct bt_board_t {
 #define BTA_TEA5757 0x08 /* a TEA5757 FM receiver on GPIO 3-6 (bttv's VHX pins) */
 #define BTA_FM_ST   0x10 /* the radio path is stereo */
 #define BTA_INTERN  0x20 /* amux[3] is a path of its own (silent) */
+#define BTA_AFC4    0x40 /* the tuner's ADC reads 4 with no station (else 0): AVerMedia's
+                            WDM AVerTV 4.x scan reads the status byte twice per channel
+                            (BTTUNER.SYS: PLLOffset = ADC - 2) and keeps every channel
+                            whose ADC is not 4 -- with 0 it kept all of them */
 
 /* Hauppauge's revision string: four 6-bit characters, each less 32 */
 #define HCW_REV(a, b, c, d) \
@@ -1262,7 +1294,7 @@ static const bt_board_t bt_boards[] = {
        format PAL B/G, remote) */
     [8] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x61,
             .msp = -1, .plan = TV_PLAN_PAL_BG, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
-            .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN,
+            .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN | BTA_AFC4,
             .ee41 = 0x0a, .ee42 = 0x11 },
     /* AVerMedia AVerTV Stereo / TVCapture 98: 878A, 1461:0004 [C: AVerMedia's
        Bt878.inf 5.3.7.0 and 7.0.3.3 list 0001-0004; bttv: 0002 and 0004 the
@@ -1275,7 +1307,7 @@ static const bt_board_t bt_boards[] = {
     [9] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0004,
             .tuner = TUNER_PHILIPS_FI1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
             .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
-            .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN,
+            .amask = 0x0c, .amux = { 0x0c, 0x0c, 0x08, 0x04 }, .aflags = BTA_INTERN | BTA_AFC4,
             .stmask = 0x03, .st_stereo = 0x02, .st_lang2 = 0x01, .ee41 = 0x0a, .ee42 = 0x11 },
     /* AVerMedia AVerTV Studio / TVPhone 98: 878A, 1461:0003 [C: INFs, the
        4.x setup (3: radio); bttv: 0001 and 0003 the TVPhone 98, has_radio]; FM1216 at C2h; GPIO 3:2 11 TV, 01 radio, 10
@@ -1284,7 +1316,7 @@ static const bt_board_t bt_boards[] = {
     [10] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0003,
              .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
              .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
-             .amask = 0x0c, .amux = { 0x0c, 0x04, 0x08, 0x08 }, .aflags = BTA_FM_ST,
+             .amask = 0x0c, .amux = { 0x0c, 0x04, 0x08, 0x08 }, .aflags = BTA_FM_ST | BTA_AFC4,
              .stmask = 0x03, .st_stereo = 0x01, .st_lang2 = 0x02, .ee41 = 0x12, .ee42 = 0x11 },
     /* Hauppauge WinCast/TV: Bt848, Hauppauge's tagged EEPROM (HCWPNP), NTSC
        FI1236, no audio decoder: a 4052 on GPIO 1:0 (0 tuner, 1 radio, 2
@@ -2072,6 +2104,8 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
         bt_tap_put(dev, (out[0] + out[1]) * 0.5);
         if (dev->aout == BT_AOUT_NONE)
             continue;
+        if ((cd == BT_AOUT_CD) || (cd == BT_AOUT_LINE))
+            sound_ain_write(dev->ain, (cd == BT_AOUT_CD) ? SOUND_AIN_CD : SOUND_AIN_LINE, out[0], out[1]);
         for (int c = 0; c < 2; c++) {
             if (cd == BT_AOUT_CD)
                 sound_cd_audio_filter_apply(c, &out[c]);
@@ -2084,6 +2118,7 @@ bt_aout_get_buffer(int32_t *buffer, uint16_t len, void *priv)
             buffer[i * 2 + c] += (int32_t) out[c];
         }
     }
+    sound_ain_commit(dev->ain);
     dev->a_frac = dev->a_frac + (double) len * step - (double) n;
     dev->a_last[0] = dev->a_buf[n * 2];
     dev->a_last[1] = dev->a_buf[n * 2 + 1];
@@ -2699,6 +2734,7 @@ bt_init(const device_t *info)
         dev->aout  = device_get_config_int("tv_audio_out");
         /* also with no cable: the 878A's audio A/D hears the board's sound */
         dev->snd = sound_source_add_stream(I_NORMAL, bt_aout_get_buffer, dev);
+        dev->ain = sound_ain_add(dev, sound_source_get_rate(dev->snd));
     } else
         dev->vin = vinput_init();
 
@@ -2767,8 +2803,11 @@ bt_init(const device_t *info)
     if (dev->board) {
         void *bus = i2c_gpio_get_bus(dev->i2c_gpio);
 
-        if (dev->board->tuner >= 0)
+        if (dev->board->tuner >= 0) {
             dev->tuner = tvtuner_init(bus, dev->board->tuner_addr, dev->board->tuner);
+            if (dev->board->aflags & BTA_AFC4)
+                tvtuner_set_afc_idle(dev->tuner, 4);
+        }
         if (dev->board->msp >= 0)
             dev->msp = msp34xx_init(bus, 0x40, dev->board->msp);
         if (dev->board->aflags & BTA_TDA9850) {
@@ -2806,6 +2845,7 @@ bt_close(void *priv)
     bt_q_flush(&dev->audio);
     if (dev->snd)
         sound_source_remove(dev->snd);
+    sound_ain_remove(dev->ain, dev);
     vinput_src_activate(dev->asrc, 0);
     free(dev->a_buf);
     if (dev->vin && dev->board)

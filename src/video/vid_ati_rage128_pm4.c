@@ -560,8 +560,8 @@ rage128_pm4_bus_read_block(rage128_t *dev, uint32_t vm, uint8_t *dst, uint32_t l
        r128_cce.c r128_cce_init_ring_buffer), but ring and command reads
        do not come through here. */
     if ((vm & 0x02000000u) && dev->agp_base) {
-        rage128_pm4_agp_block_read(dev->agp_base + (vm & 0x01ffffffu), dst, len);
-        rage128_cap_bus_block(dev, dev->agp_base + (vm & 0x01ffffffu), dst, len);
+        rage128_pm4_agp_block_read(rage128_agp_bus(dev, vm), dst, len);
+        rage128_cap_bus_block(dev, rage128_agp_bus(dev, vm), dst, len);
         return 1;
     }
     rage128_cap_in_block = 1;
@@ -622,7 +622,7 @@ rage128_pm4_bus_write_block(rage128_t *dev, uint32_t vm, const uint8_t *src, uin
        depth surface read through the aperture has to be written back
        through it. Same AGP_BASE condition. */
     if ((vm & 0x02000000u) && dev->agp_base) {
-        uint32_t bus = dev->agp_base + (vm & 0x01ffffffu);
+        uint32_t bus = rage128_agp_bus(dev, vm);
 
         dma_bm_write(bus, src, len, 4);
         rage128_cap_bus_write(dev, bus, len);

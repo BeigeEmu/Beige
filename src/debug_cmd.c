@@ -28,7 +28,9 @@
  *                 bps sel:off [n]  as bp, where CS is sel (0: any protected-mode code above
  *                                  64 KB) and the offset off; "m=<hex>" after n fires only
  *                                  where the code bytes there are those (one module's
- *                                  function, whatever its selector)
+ *                                  function, whatever its selector); "str" after n also
+ *                                  logs the text at the first stack argument ([ESP+4], e.g.
+ *                                  OutputDebugStringA's), which keeps a bp quiet otherwise
  *                 wp addr          log each instruction that changes the dword at linear addr
  *                                  (its physical page as mapped now); "wp clear" drops it
  *                 wpp addr         as wp, for the RAM at a physical address (wherever the
@@ -264,6 +266,7 @@ static uint32_t debug_cmd_bp_left[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_phys[DEBUG_CMD_BPS]; /* 1: physical address, 2: selector:offset */
 static uint16_t debug_cmd_bp_sel[DEBUG_CMD_BPS];
 static uint8_t  debug_cmd_bp_spin[DEBUG_CMD_BPS]; /* park the processor there (jmp $) when hit */
+static uint8_t  debug_cmd_bp_str[DEBUG_CMD_BPS];  /* log the string at [ESP+4] instead of the registers */
 static uint8_t  debug_cmd_bp_match[DEBUG_CMD_BPS][16]; /* m=<hex>: the code bytes the address must hold */
 static uint8_t  debug_cmd_bp_match_len[DEBUG_CMD_BPS];
 static uint32_t debug_cmd_spin_phys = 0xffffffff;
@@ -340,6 +343,23 @@ debug_cmd_bp_check(uint32_t lin)
             }
         }
         uint32_t sp = ss + ESP;
+        if (debug_cmd_bp_str[i]) {
+            char     txt[256];
+            uint32_t sa = debug_cmd_lin_read32(sp + 4);
+            int      k;
+
+            for (k = 0; k < 255; k++) {
+                uint32_t w = debug_cmd_lin_read32(sa + k);
+                uint8_t  c = (uint8_t) w;
+
+                if (!c || (w == 0xdeadbeef))
+                    break;
+                txt[k] = ((c == 13) || (c == 10)) ? ' ' : (char) c;
+            }
+            txt[k] = 0;
+            always_log("debug_cmd: str %08x [%08x] (ret %08x) %s\n", lin, sa, debug_cmd_lin_read32(sp), txt);
+            continue;
+        }
         always_log("debug_cmd: bp %08x cs %04x eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x | "
                    "ds %08x es %08x fs %04x:%08x-%08x | stack %08x %08x %08x %08x %08x %08x %08x %08x\n",
                    lin, CS, EAX, EBX, ECX, EDX, ESI, EDI, EBP, ESP, ds, es, FS, fs_seg, cpu_state.seg_fs.limit,
@@ -421,6 +441,7 @@ debug_cmd_bp(char *arg, int phys)
     }
     n = strtoul(end, &end, 0);
     debug_cmd_bp_spin[debug_cmd_bp_count] = strstr(end, "spin") != NULL;
+    debug_cmd_bp_str[debug_cmd_bp_count]  = strstr(end, "str") != NULL;
     debug_cmd_bp_match_len[debug_cmd_bp_count] = 0;
     const char *m = strstr(end, "m=");
     if (m) {

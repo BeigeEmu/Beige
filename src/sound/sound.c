@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #define HAVE_STDARG_H
 
 #include <beige/beige.h>
@@ -49,7 +50,39 @@ typedef struct {
 typedef struct {
     void (*put_buffer)(int16_t *buffer, int len, void *priv);
     void *priv;
+    int   flags; /* Beige: SOUND_IN_OWN_INPUTS */
 } sound_in_handler_t;
+
+/* Beige: an emulated analog input's producer (a TV card's audio out, the
+   CD-ROM drives): a ring of its frames at its own rate, written by the
+   producer's thread, read by the input poll on the emulation thread. */
+#define SOUND_AIN_SLOTS 8
+#define SOUND_AIN_RING  16384 /* frames, a power of 2 */
+#define SOUND_AIN_IDLE  10    /* input polls (200 ms) with nothing new: nothing drives it */
+
+typedef struct {
+    atomic_int      used;
+    void           *owner;
+    int             rate;
+    atomic_int      input;
+    atomic_uint     w;       /* committed frames */
+    atomic_uint     r;       /* frames taken */
+    uint32_t        w_local; /* producer's next frame */
+    uint32_t        last_w;  /* consumer: w at the previous poll */
+    int             idle;
+    int             primed;
+    double          phase;
+    float           ring[SOUND_AIN_RING * 2];
+} sound_ain_t;
+
+static sound_ain_t  sound_ain_slots[SOUND_AIN_SLOTS]; /* slot 0: the CD-ROM drives */
+static int16_t      sound_ain_buf[SOUND_AIN_MAX][SOUNDBUFLEN * 2];
+static int          sound_ain_live[SOUND_AIN_MAX];
+static int16_t      sound_ain_host[SOUNDBUFLEN * 2];  /* the host's input, one poll's block */
+static int16_t      sound_ain_mixed[SOUNDBUFLEN * 2]; /* host + emulated line, for other handlers */
+static int16_t      sound_ain_fifo[4096 * 2];         /* the host's input while emulated inputs run */
+static int          sound_ain_fifo_n = 0;
+static int          sound_ain_in_poll = 0;
 
 int  sound_card_current[SOUND_CARD_MAX] = { 0, 0, 0, 0 };
 /* No longer advanced: the sources of the cards carry their own clocks.
@@ -381,6 +414,8 @@ sound_cd_thread(UNUSED(void *param))
     double   audio_vol_lr;
     double   audio_vol_rl;
     double   cd_buffer_temp[2] = { 0.0, 0.0 };
+    static double cd_ain[CD_BUFLEN * 2];
+    int      cd_ain_any;
 
     thread_set_event(sound_cd_start_event);
 
@@ -394,6 +429,7 @@ sound_cd_thread(UNUSED(void *param))
         sound_cd_clean_buffers();
 
         temp_buffer[0] = temp_buffer[1] = 0;
+        cd_ain_any = 0;
 
         for (uint8_t i = 0; i < CDROM_NUM; i++) {
             /* Just in case the thread is in a loop when it gets terminated. */
@@ -452,6 +488,15 @@ sound_cd_thread(UNUSED(void *param))
                             cd_buffer_temp[1] += ((double) cd_buffer[i][c + 1]) * audio_vol_rr;
                     }
 
+                    /* Beige: the drives' audio cable, for the card's ADC */
+                    if (!cd_ain_any) {
+                        cd_ain[c]     = cd_buffer_temp[0];
+                        cd_ain[c + 1] = cd_buffer_temp[1];
+                    } else {
+                        cd_ain[c] += cd_buffer_temp[0];
+                        cd_ain[c + 1] += cd_buffer_temp[1];
+                    }
+
                     /* Apply sound card CD volume and filters */
                     if (filter_cd_audio != NULL) {
                         filter_cd_audio(0, &(cd_buffer_temp[0]),
@@ -477,7 +522,14 @@ sound_cd_thread(UNUSED(void *param))
                     cd_out_buffer_int16[c]     = (int16_t) (cd_out_buffer_int16[c] + temp_buffer[0]);
                     cd_out_buffer_int16[c + 1] = (int16_t) (cd_out_buffer_int16[c + 1] + temp_buffer[1]);
                 }
+                cd_ain_any = 1;
             }
+        }
+
+        if (cd_ain_any) {
+            for (int c = 0; c < CD_BUFLEN * 2; c += 2)
+                sound_ain_write(&sound_ain_slots[0], SOUND_AIN_CD, cd_ain[c], cd_ain[c + 1]);
+            sound_ain_commit(&sound_ain_slots[0]);
         }
 
         givealbuffer_cd(cd_out_buffer_int16);
@@ -758,7 +810,202 @@ sound_in_add_handler(void (*put_buffer)(int16_t *buffer, int len, void *priv), v
 
     sound_in_handlers[sound_in_handlers_num].put_buffer = put_buffer;
     sound_in_handlers[sound_in_handlers_num].priv        = priv;
+    sound_in_handlers[sound_in_handlers_num].flags       = 0;
     sound_in_handlers_num++;
+}
+
+/* Beige: a handler that mixes the emulated line/CD inputs itself. */
+void
+sound_in_add_handler_ex(void (*put_buffer)(int16_t *buffer, int len, void *priv), void *priv, int flags)
+{
+    sound_in_add_handler(put_buffer, priv);
+    if ((sound_in_handlers_num > 0) && (sound_in_handlers[sound_in_handlers_num - 1].put_buffer == put_buffer)
+        && (sound_in_handlers[sound_in_handlers_num - 1].priv == priv))
+        sound_in_handlers[sound_in_handlers_num - 1].flags = flags;
+}
+
+static void
+sound_ain_slot_init(sound_ain_t *s, void *owner, int rate)
+{
+    s->owner   = owner;
+    s->rate    = (rate > 0) ? rate : SOUND_FREQ;
+    atomic_store(&s->input, SOUND_AIN_LINE);
+    atomic_store(&s->w, 0);
+    atomic_store(&s->r, 0);
+    s->w_local = 0;
+    s->last_w  = 0;
+    s->idle    = SOUND_AIN_IDLE;
+    s->primed  = 0;
+    s->phase   = 0.0;
+}
+
+/* Beige: a device cabled to the sound card's line or CD input starts
+   handing its signal to the cards' ADCs; rate is the rate it writes at. */
+void *
+sound_ain_add(void *owner, int rate)
+{
+    for (int i = 1; i < SOUND_AIN_SLOTS; i++) {
+        sound_ain_t *s = &sound_ain_slots[i];
+        int          expected = 0;
+
+        if (atomic_load(&s->used))
+            continue;
+        sound_ain_slot_init(s, owner, rate);
+        if (atomic_compare_exchange_strong(&s->used, &expected, 1))
+            return s;
+    }
+    sound_log("sound_ain_add: no free slot\n");
+    return NULL;
+}
+
+void
+sound_ain_remove(void *ain, void *owner)
+{
+    sound_ain_t *s = (sound_ain_t *) ain;
+
+    if ((s != NULL) && (s != &sound_ain_slots[0]) && (s->owner == owner))
+        atomic_store(&s->used, 0);
+}
+
+/* One frame of the device's signal as it leaves the device (its own volume
+   applied, the sound card's mixer not), to input SOUND_AIN_LINE or _CD.
+   Frames are taken by the readers only at sound_ain_commit(). */
+void
+sound_ain_write(void *ain, int input, double l, double r)
+{
+    sound_ain_t   *s = (sound_ain_t *) ain;
+    const uint32_t rd = (s != NULL) ? atomic_load_explicit(&s->r, memory_order_acquire) : 0;
+    uint32_t       i;
+
+    if ((s == NULL) || ((s->w_local - rd) >= SOUND_AIN_RING))
+        return;
+    if (atomic_load_explicit(&s->input, memory_order_relaxed) != input)
+        atomic_store_explicit(&s->input, input, memory_order_relaxed);
+    i                  = (s->w_local & (SOUND_AIN_RING - 1)) * 2;
+    s->ring[i]         = (float) l;
+    s->ring[i + 1]     = (float) r;
+    s->w_local++;
+}
+
+void
+sound_ain_commit(void *ain)
+{
+    sound_ain_t *s = (sound_ain_t *) ain;
+
+    if (s != NULL)
+        atomic_store_explicit(&s->w, s->w_local, memory_order_release);
+}
+
+/* Adds want frames of a producer, resampled to out_rate, to acc. Returns
+   whether the producer is driving its input (has written lately). */
+static int
+sound_ain_pull(sound_ain_t *s, int out_rate, int want, double *acc)
+{
+    const uint32_t w     = atomic_load_explicit(&s->w, memory_order_acquire);
+    uint32_t       rd    = atomic_load_explicit(&s->r, memory_order_relaxed);
+    const double   step  = (double) s->rate / (double) out_rate;
+    const uint32_t need  = (uint32_t) (s->phase + (double) want * step) + 1;
+    const uint32_t block = (uint32_t) (s->rate / 50);
+    uint32_t       avail = w - rd;
+    double         end;
+    uint32_t       adv;
+
+    if (w != s->last_w) {
+        s->last_w = w;
+        s->idle   = 0;
+    } else if (s->idle < SOUND_AIN_IDLE)
+        s->idle++;
+
+    if (s->idle >= SOUND_AIN_IDLE) {
+        /* gone quiet: drop what is left, start again primed when it returns */
+        s->primed = 0;
+        atomic_store_explicit(&s->r, w, memory_order_release);
+        return 0;
+    }
+
+    /* a block in hand against the producer's and the poll's phases */
+    if (!s->primed) {
+        if (avail < (need + block))
+            return 1;
+        s->primed = 1;
+        s->phase  = 0.0;
+    }
+    if (avail > (need + 4 * block)) {
+        rd    = w - (need + block);
+        avail = need + block;
+    } else if (avail < need) {
+        s->primed = 0;
+        return 1;
+    }
+
+    for (int i = 0; i < want; i++) {
+        const double   pos = s->phase + (double) i * step;
+        const uint32_t k   = (uint32_t) pos;
+        const double   f   = pos - (double) k;
+        const uint32_t i0  = ((rd + k) & (SOUND_AIN_RING - 1)) * 2;
+        const uint32_t i1  = ((rd + k + 1) & (SOUND_AIN_RING - 1)) * 2;
+
+        acc[i * 2] += s->ring[i0] * (1.0 - f) + s->ring[i1] * f;
+        acc[i * 2 + 1] += s->ring[i0 + 1] * (1.0 - f) + s->ring[i1 + 1] * f;
+    }
+    end      = s->phase + (double) want * step;
+    adv      = (uint32_t) end;
+    s->phase = end - (double) adv;
+    atomic_store_explicit(&s->r, rd + adv, memory_order_release);
+    return 1;
+}
+
+static int16_t
+sound_ain_clamp(double v)
+{
+    if (v > 32767.0)
+        return 32767;
+    if (v < -32768.0)
+        return -32768;
+    return (int16_t) lrint(v);
+}
+
+/* Fills sound_ain_buf[] with want frames of each emulated input at out_rate;
+   returns whether any is driven. */
+static int
+sound_ain_gather(int out_rate, int want)
+{
+    static double acc[SOUND_AIN_MAX][SOUNDBUFLEN * 2];
+    int           any = 0;
+
+    for (int in = 0; in < SOUND_AIN_MAX; in++) {
+        memset(acc[in], 0, (size_t) want * 2 * sizeof(double));
+        sound_ain_live[in] = 0;
+    }
+    for (int i = 0; i < SOUND_AIN_SLOTS; i++) {
+        sound_ain_t *s = &sound_ain_slots[i];
+        int          in;
+
+        if (!atomic_load(&s->used))
+            continue;
+        in = atomic_load_explicit(&s->input, memory_order_relaxed);
+        if ((in < 0) || (in >= SOUND_AIN_MAX))
+            in = SOUND_AIN_LINE;
+        if (sound_ain_pull(s, out_rate, want, acc[in])) {
+            sound_ain_live[in] = 1;
+            any                = 1;
+        }
+    }
+    for (int in = 0; in < SOUND_AIN_MAX; in++) {
+        if (sound_ain_live[in]) {
+            for (int c = 0; c < want * 2; c++)
+                sound_ain_buf[in][c] = sound_ain_clamp(acc[in][c]);
+        }
+    }
+    return any;
+}
+
+const int16_t *
+sound_in_get_ain(int input)
+{
+    if (!sound_ain_in_poll || (input < 0) || (input >= SOUND_AIN_MAX) || !sound_ain_live[input])
+        return NULL;
+    return sound_ain_buf[input];
 }
 
 void
@@ -1019,7 +1266,58 @@ sound_in_poll(UNUSED(void *priv))
                 in_len = want;
             }
 
-            if (in_len > 0) {
+            /* Beige: devices cabled to the card's line/CD inputs. While any
+               drives one, every poll hands the cards exactly one block of
+               emulated time; the host's input goes through a FIFO to fit. */
+            if (sound_ain_gather(fill_rate, (int) want)) {
+                const int16_t *line = sound_ain_live[SOUND_AIN_LINE] ? sound_ain_buf[SOUND_AIN_LINE] : NULL;
+                const int      cap  = (int) (sizeof(sound_ain_fifo) / sizeof(sound_ain_fifo[0]) / 2);
+                const int      n    = (int) want;
+                int            add  = (int) in_len;
+
+                if (add > cap)
+                    add = cap;
+                if ((sound_ain_fifo_n + add) > cap) {
+                    const int drop = sound_ain_fifo_n + add - cap;
+
+                    memmove(sound_ain_fifo, sound_ain_fifo + drop * 2, (size_t) (sound_ain_fifo_n - drop) * 2 * sizeof(int16_t));
+                    sound_ain_fifo_n -= drop;
+                }
+                memcpy(sound_ain_fifo + sound_ain_fifo_n * 2, sound_input_buffer, (size_t) add * 2 * sizeof(int16_t));
+                sound_ain_fifo_n += add;
+                /* keep at most two blocks in hand */
+                if (sound_ain_fifo_n > (3 * n)) {
+                    const int drop = sound_ain_fifo_n - 2 * n;
+
+                    memmove(sound_ain_fifo, sound_ain_fifo + drop * 2, (size_t) (sound_ain_fifo_n - drop) * 2 * sizeof(int16_t));
+                    sound_ain_fifo_n -= drop;
+                }
+                if (sound_ain_fifo_n >= n) {
+                    memcpy(sound_ain_host, sound_ain_fifo, (size_t) n * 2 * sizeof(int16_t));
+                    memmove(sound_ain_fifo, sound_ain_fifo + n * 2, (size_t) (sound_ain_fifo_n - n) * 2 * sizeof(int16_t));
+                    sound_ain_fifo_n -= n;
+                } else {
+                    memcpy(sound_ain_host, sound_ain_fifo, (size_t) sound_ain_fifo_n * 2 * sizeof(int16_t));
+                    memset(sound_ain_host + sound_ain_fifo_n * 2, 0, (size_t) (n - sound_ain_fifo_n) * 2 * sizeof(int16_t));
+                    sound_ain_fifo_n = 0;
+                }
+                for (int c = 0; c < n * 2; c++)
+                    sound_ain_mixed[c] = line ? sound_ain_clamp((double) sound_ain_host[c] + (double) line[c]) : sound_ain_host[c];
+
+                sound_ain_in_poll = 1;
+                for (uint8_t c = 0; c < sound_in_handlers_num; c++) {
+                    if (sound_in_handlers[c].put_buffer == NULL)
+                        continue;
+                    /* the buffers may be changed by a handler: give each its own copy */
+                    if (sound_in_handlers[c].flags & SOUND_IN_OWN_INPUTS) {
+                        memcpy(sound_input_buffer, sound_ain_host, (size_t) n * 2 * sizeof(int16_t));
+                    } else
+                        memcpy(sound_input_buffer, sound_ain_mixed, (size_t) n * 2 * sizeof(int16_t));
+                    sound_in_handlers[c].put_buffer(sound_input_buffer, n, sound_in_handlers[c].priv);
+                }
+                sound_ain_in_poll = 0;
+            } else if (in_len > 0) {
+                sound_ain_fifo_n = 0;
                 for (uint8_t c = 0; c < sound_in_handlers_num; c++)
                     if (sound_in_handlers[c].put_buffer != NULL)
                         sound_in_handlers[c].put_buffer(sound_input_buffer, (int) in_len, sound_in_handlers[c].priv);
@@ -1064,6 +1362,13 @@ sound_reset(void)
     sound_in_started_input = 0;
     memset(sound_in_handlers, 0x00, NUM_SOUND_IN_HANDLERS * sizeof(sound_in_handler_t));
     sound_backend_input_close();
+
+    for (int i = 0; i < SOUND_AIN_SLOTS; i++)
+        atomic_store(&sound_ain_slots[i].used, 0);
+    sound_ain_slot_init(&sound_ain_slots[0], NULL, CD_FREQ);
+    atomic_store(&sound_ain_slots[0].input, SOUND_AIN_CD);
+    atomic_store(&sound_ain_slots[0].used, 1);
+    sound_ain_fifo_n = 0;
 
     filter_cd_audio   = NULL;
     filter_cd_audio_p = NULL;

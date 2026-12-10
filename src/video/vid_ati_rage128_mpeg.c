@@ -712,7 +712,7 @@ mc_coefs(rage128_t *dev, uint32_t ctrl, uint32_t a, uint32_t b)
             continue;
         }
         dev->mc.pos += (int) run;
-        if (dev->mc.pos >= 64)
+        if (dev->mc.pos >= 64 || dev->mc.blk >= 6)
             continue;
         if (v < -2048)
             v = -2048;
@@ -946,19 +946,29 @@ mc_reset_mb(rage128_t *dev)
    move to the next block. For an intra macroblock the HAL's model adds 128
    to each sample after the IDCT and clamps to 0..255 (RE: atimcraa.dll
    @b01032c0). The sixth block completes the macroblock: its queued
-   launches run and a fresh macroblock starts. */
+   launches run and a fresh macroblock starts.
+
+   Beige: when no launch is queued yet the six blocks are kept for the
+   launches that follow. The TV-on-Demand playback decoder of the
+   All-in-Wonder 128 Pro sends a macroblock's coefficients first and its
+   register list (codes 7, 7, 3) after them; running the empty queue at the
+   sixth block and clearing the blocks left those launches a zero residual.
+   mc_flush runs them at the end of the packet. */
 static void
 mc_block_done(rage128_t *dev)
 {
-    int16_t *b = dev->mc.blk_data[dev->mc.blk];
+    int16_t *b;
 
+    if (dev->mc.blk >= 6)
+        return; /* a seventh end of block: nothing left to finish */
+    b = dev->mc.blk_data[dev->mc.blk];
     mc_idct(b);
     if (dev->mc.intra)
         for (int i = 0; i < 64; i++)
             b[i] = (int16_t) MC_CLAMP255(b[i] + 128);
     dev->mc.dirty = 0;
     dev->mc.pos   = 0;
-    if (++dev->mc.blk < 6)
+    if (++dev->mc.blk < 6 || !dev->mc.ncmd)
         return;
     mc_assemble(dev);
     rage128_mpeg_execute(dev);
@@ -1087,6 +1097,7 @@ rage128_mpeg_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t 
     uint32_t key_base;
     int      armed;
     int      scratch;
+    int      ff_closed = 0; /* the last record closed a block with a 0xff run */
 
     if (RAGE128_PM4_T3_OPCODE(hdr) != RAGE128_PM4_OP_MPEG_MB)
         return 0;
@@ -1118,9 +1129,15 @@ rage128_mpeg_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t 
             uint32_t need;
 
             if (code == 0) {
-                mc_block_done(dev);
+                /* An end-of-block record right after a block a 0xff run
+                   already closed belongs to that block: the block is
+                   closed once (see the code-1 record below). */
+                if (!ff_closed)
+                    mc_block_done(dev);
+                ff_closed = 0;
                 continue;
             }
+            ff_closed = 0;
             if (code == 2 || code == 4)
                 continue; /* reserved: walked past, no register written */
             if (code > 7)
@@ -1152,6 +1169,23 @@ rage128_mpeg_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t 
                    @4b246f80). */
                 if (scratch && term)
                     mc_block_done(dev);
+                /* Beige: on the inline lane a 0xff run closes the block
+                   as well. The All-in-Wonder 128 Pro's TV-on-Demand
+                   playback decoder ends each block either with a 0xff run
+                   or with an end-of-block record, never both: in 394
+                   captured intra macroblocks, counting either as the end
+                   gives exactly six blocks each, and no 0xff run is
+                   followed by a code-0 record. Waiting for code 0 there
+                   piled every block's coefficients into block 0 (whose
+                   position stayed at 64, so they were dropped) and left
+                   blocks 1-5 empty: only the top-left 8x8 of each
+                   macroblock was drawn and chroma was 0 (green). A code 0
+                   straight after the 0xff run is taken as the same end,
+                   so a stream that writes both decodes as before. */
+                else if (term) {
+                    mc_block_done(dev);
+                    ff_closed = 1;
+                }
                 continue;
             }
             if (code == 5)

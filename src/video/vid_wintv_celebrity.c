@@ -54,6 +54,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_vbi.h>
 #include <beige/vid_capture.h>
 #include <beige/vid_tv.h>
 #include <beige/sound.h>
@@ -95,6 +96,14 @@ typedef struct celeb_t {
     uint8_t       saa_sub;
     int           clk_done;
     uint16_t      clk_count;
+    uint8_t       ttx_reg[12];        /* SAA5246A R0-R11 */
+    uint8_t       ttx_mem[8][32][40]; /* its page memory: chapter, row, column */
+    uint8_t       ttx_req[8][8];      /* page requests, per chapter (R2 bank + circuit) */
+    uint8_t       ttx_reqd;           /* chapters with a request written */
+    uint8_t       ttx_cap[8];         /* the magazine + 1 a chapter is taking rows of */
+    uint8_t       ttx_dq;             /* this field carried teletext */
+    int           ttx_pos;
+    uint8_t       ttx_sub;
     int           key_index; /* digital key: the VGA pixel index (-1: by 9Ch) */
     uint8_t       st61;      /* WinTV-Prism: 61h's event bits, set at each field */
     uint8_t       ext[16];   /* WinTV-Prism: external registers (index 01xxh) */
@@ -256,11 +265,29 @@ cel_acq(const celeb_t *dev, int *w, int *h)
     *h = (y1 > y0) ? (y1 - y0 + 1) : (dev->pal ? 576 : 480);
 }
 
+static int prism_step(const celeb_t *dev);
+
 static void
 cel_capture_size(const celeb_t *dev, int *w, int *h)
 {
     int aw;
     int ah;
+
+    /* WinTV-Prism: the VxP202 scales the acquisition to the overlay window,
+       B0h-BDh (prism_overlay()), and shows it 1:1 -- WinTV reads back
+       exactly that rectangle plus a line (80h = 05h, 84h-87h: 320x241 for
+       its 320x240 window). 5Ch-5Fh are a filter table here (5Dh-5Fh written
+       in long loops), not the Celebrity's vertical scale. */
+    if (dev->prism) {
+        const int xs = dev->vxp[0xb0] | (((dev->vxp[0xb5] >> 5) & 7) << 8);
+        const int xe = dev->vxp[0xb4] | ((dev->vxp[0xb5] & 7) << 8);
+        const int ys = dev->vxp[0xb8] | (((dev->vxp[0xbd] >> 6) & 3) << 8);
+        const int ye = dev->vxp[0xbc] | ((dev->vxp[0xbd] & 3) << 8);
+
+        *w = (xe - xs + 1) * prism_step(dev);
+        *h = ye - ys + 2;
+        return;
+    }
 
     cel_acq(dev, &aw, &ah);
     *w = cel_scaled(aw, (dev->vxp[0x55] << 2) | (dev->vxp[0x54] >> 6));
@@ -309,7 +336,12 @@ cel_capture(celeb_t *dev)
     uint32_t  base;
     int       pitch;
 
-    if ((dev->vxp[0x39] & 0x08) || (dev->xf_mode == 2) || !dev->vin)
+    if ((!dev->prism && (dev->vxp[0x39] & 0x08)) || (dev->xf_mode == 2) || !dev->vin)
+        return;
+    /* WinTV-Prism: acquisition runs with 97h bit 5 and 38h bit 3 (see
+       cel_field(); its 39h ends up CCh, bit 3 is no freeze there);
+       stopped, VRAM keeps the frozen picture */
+    if (dev->prism && (!(dev->vxp[0x97] & 0x20) || !(dev->vxp[0x38] & 0x08)))
         return;
     cel_capture_size(dev, &w, &h);
     if ((w <= 0) || (h <= 0) || (w > 2048) || (h > 1024))
@@ -334,7 +366,10 @@ cel_capture(celeb_t *dev)
             int            v  = p[3];
             uint8_t       *d  = cel_px(dev, row + x);
 
-            cel_adjust(dev, &yy, &u, &v);
+            /* WinTV-Prism: C8h-CAh are not the Celebrity's picture
+               controls there (its overlay shows the picture as it comes) */
+            if (!dev->prism)
+                cel_adjust(dev, &yy, &u, &v);
             d[0] = yy;
             d[1] = u;
             d[2] = v;
@@ -666,6 +701,8 @@ prism_tv_update(celeb_t *dev)
     dev->signal = vinput_has_signal(dev->vin);
 }
 
+static void prism_ttx_field(celeb_t *dev);
+
 static void
 cel_field_timer(void *priv)
 {
@@ -689,6 +726,7 @@ cel_field_timer(void *priv)
             memcpy(&dev->frame[fl * 720 * 2], s, 720 * 2);
     }
     if (dev->prism) {
+        prism_ttx_field(dev);
         /* 61h: the DLL clears it and waits for bit 7 (freeze, 7:014Eh), 3
            (unfreeze, 7:019Ch), 4, 2 or 0: taken as events of the next field */
         dev->st61 |= 0x9f;
@@ -835,12 +873,13 @@ cel_geom(const celeb_t *dev, int w, int h, cel_geom_t *g)
 /* WinTV-Prism: screen pixels per window step, the DLL's divisor DS:B0F4h
    (PCVIDEO.DLL 87:0B70h-0DC5h). It picks it from the VGA dot clock it
    measures and writes it into 95h bits 5:3 (seg77): bit 5 clear, 1 step,
-   or 2 with 98h bit 7 set (87:0BD2h); bit 5 set, bits 4:3 = 3 (1800h) 4,
-   2 (1000h) 3, 1 (0800h) 2 -- the values for DS:B0F8h = 1, which the
+   or 2 with 98h bit 7 set (87:0BD2h); bit 5 set, bits 4:3 plus 1 (its
+   measuring path 87:0999h-0A77h writes 20h/28h/30h/38h and counts 1-4 for
+   them; 87:0CA9h-0D2Dh 1800h 4, 1000h 3, 0800h 2) -- the values for DS:B0F8h = 1, which the
    Riva 128 modes gave (1024x768x16M 38h: 4; 640x480x16M 00h with 98h A0h:
    2; 800x600x16M 38h: 4). The DLL also multiplies the step by 2 or 3 for
-   another mode type (87:0D9Fh) and scales x before dividing (28:08A5h);
-   at 800x600x256 that came out 1.25 register units a pixel, not modelled. */
+   the VGA's "mode type" in 16/256 colours (87:0D9Fh, from D0h/D1h:
+   prism_line_clocks()). */
 static int
 prism_step(const celeb_t *dev)
 {
@@ -848,14 +887,31 @@ prism_step(const celeb_t *dev)
 
     if (!(v95 & 0x20))
         return (dev->vxp[0x98] & 0x80) ? 2 : 1;
-    switch ((v95 >> 3) & 3) {
-        case 3:
-            return 4;
-        case 2:
-            return 3;
-        default:
-            return 2;
-    }
+    return ((v95 >> 3) & 3) + 1;
+}
+
+/* WinTV-Prism: D0h/D1h (bits 10:0), the VGA's line in window steps -- its
+   horizontal total over prism_step(). PCVIDEO.DLL adds it to an x start
+   below 2 to wrap it (64:0222h), and in the 16- and 256-colour modes
+   (87:0662h, 87:06BCh) compares it, times the step, with the screen width:
+   under half the width it takes the VGA for one sending a pixel over three
+   steps (DS:B0F4h x 3), under the width over two (x 2), else one. That
+   B0F4h becomes WinTV's "HighResMode" (WTV_SetHighResMode's default, 6:030Ah)
+   and with it the overlay's x scale: read as 0, the 256-colour modes came
+   out x 3 (12 at 800x600), whose high bit the DLL sign-extends into a
+   15/12 scale, so the window was 1.25 register units a pixel and off the
+   magenta. */
+static int
+prism_line_clocks(const celeb_t *dev)
+{
+    const svga_t *svga = svga_get_pri();
+    int           n;
+
+    /* the line in dot clocks: its display timing over the dot clock's */
+    if (!svga || (svga->clock <= 0.0))
+        return 0;
+    n = (int) ((double) (svga->dispontime + svga->dispofftime) / svga->clock + 0.5) / prism_step(dev);
+    return (n > 0x7ff) ? 0x7ff : n;
 }
 
 /* WinTV-Prism's window (PCVIDEO.DLL 65:0000h): x start in B0h + B5h bits
@@ -1323,6 +1379,17 @@ cel_vxp_read(celeb_t *dev, uint8_t r)
             if (dev->prism)
                 v = (v & 0x78) | (dev->clk_done ? 0x80 : 0x00) | ((dev->clk_count >> 8) & 7);
             break;
+        case 0xd0:
+        case 0xd1: /* WinTV-Prism: VxP clocks a VGA line, bits 7:0 and 10:8 */
+            if (dev->prism) {
+                const int n = prism_line_clocks(dev);
+
+                v = (r == 0xd0) ? (n & 0xff) : ((v & 0xf8) | ((n >> 8) & 7));
+                if (cel_log_on() >= 3)
+                    cel_log("WinTV-Prism: line %i steps (step %i), read %02X = %02X\n", n,
+                            prism_step(dev), r, v);
+            }
+            break;
         case 0xd3: { /* the VGA input: 0 horizontal sync, 1 vertical retrace (60 Hz) */
             const double fr = fmod(t, 16683.0);
             const double ln = fmod(t, 31.78);
@@ -1334,31 +1401,6 @@ cel_vxp_read(celeb_t *dev, uint8_t r)
             break;
     }
     return v;
-}
-
-/* WinTV-Prism: the frame a host read returns. How the VxP202's acquisition
-   registers place it in VRAM is not known, so the rectangle being read is
-   filled with the picture on show, scaled to it. */
-static void
-prism_grab(celeb_t *dev)
-{
-    const int srch = dev->pal ? 576 : 480;
-
-    if ((dev->xf_w <= 0) || (dev->xf_h <= 0))
-        return;
-    for (int y = 0; y < dev->xf_h; y++) {
-        const uint8_t *src = &dev->pframe[((y * srch) / dev->xf_h) * 720 * 2];
-
-        for (int x = 0; x < dev->xf_w; x++) {
-            const int      sx = (x * 720) / dev->xf_w;
-            const uint8_t *p  = &src[(sx & ~1) * 2];
-            uint8_t       *d  = cel_px(dev, dev->xf_base + (uint32_t) y * dev->xf_pitch + x);
-
-            d[0] = src[sx * 2];
-            d[1] = p[1];
-            d[2] = p[3];
-        }
-    }
 }
 
 static void
@@ -1430,8 +1472,12 @@ cel_vxp_write(celeb_t *dev, uint8_t r, uint8_t val)
                for 61h bit 4 and reads the 7FFFh word port with REP INSW) */
             if (dev->prism) {
                 if ((val & 0x03) == 0x01) {
+                    int cw, ch;
+
                     cel_xf_setup(dev, 1);
-                    prism_grab(dev);
+                    cel_capture_size(dev, &cw, &ch);
+                    cel_log("WinTV-Prism: host read %ix%i at %06X, capture %ix%i at %06X, pitch %i\n", dev->xf_w,
+                            dev->xf_h, dev->xf_base, cw, ch, cel_reg24(dev, 0x70) * cel_ppu[cel_fmt(dev)], dev->xf_pitch);
                 }
                 else if (dev->xf_mode == 1)
                     dev->xf_mode = 0;
@@ -1789,17 +1835,240 @@ prism_saa_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *pri
     return 1;
 }
 
-/* SAA5246 teletext at 22h: answers, holds nothing (no teletext) */
-static uint8_t
-prism_ttx_read(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *priv))
+/* SAA5246A teletext decoder (IVT1.0) at 22h, its I2C side as the data sheet
+   (Jan. 1993) has it: R0-R10 written from a subaddress with
+   auto-increment (R3, R7 and R11 do not move on), R11 the cursor data --
+   the page memory at chapter R8, row R9, column R10, the column moving on
+   at each access -- and R11B the device status, read instead of R11 while
+   R0 bit 0 is set. A read has no subaddress. Hauppauge's WINTEXT.DLL
+   (WTXT_*) works through these alone: R11B's ROM version (bits 6:2),
+   page requests in R2/R3, row 25 column 8 bit 4 (PBLF, "page being looked
+   for": the DLL sets it with the request, the decoder clears it once the
+   page has come in) and reading rows 0-25 (rows 32 and up are the
+   chapter + 4: extension packets).
+   Acquisition (prism_ttx_field()): each field's teletext packets
+   (vid_vbi.c, the channel's built-in pages or its .t42) are taken as the
+   chip's four circuits take them from the slicer -- a page header that
+   matches a chapter's request (magazine, page tens/units, subcode digits,
+   each with its DO CARE bit; HOLD set) starts that page: the chapter is
+   erased if C4 says so, row 0 gets the header (column 7 alpha white), row
+   25 columns 0-7 the page number, subcode and control bits as Table 1
+   lays them out, column 8 the magazine with FOUND (bit 4) clear and column
+   9 PBLF clear; rows 1-23 of that magazine then go into the chapter until
+   the next header of the magazine (of any magazine with C11, serial mode)
+   ends the page. While a chapter still looks for its page every header
+   rolls through row 0 (column 7 alpha green), and the time (columns
+   32-39) rolls always. 7-bit mode drops characters with a parity error.
+   R11B: video present and locked (bit 0) when the source has a signal,
+   teletext data (bit 1) when the field carried packets, 525 lines (bit 7)
+   on the NTSC plan, ROM 0 (SAA5246AP/E, West European). Our sources carry
+   teletext on 625-line channels only. */
+#define TTX_COLS 40
+
+static void
+prism_ttx_power(celeb_t *dev)
 {
-    return 0x00;
+    memset(dev->ttx_reg, 0, sizeof(dev->ttx_reg));
+    dev->ttx_reg[1] = dev->ttx_reg[5] = dev->ttx_reg[6] = 0x03;
+    memset(dev->ttx_mem, 0x20, sizeof(dev->ttx_mem));
+    dev->ttx_mem[0][0][7] = 0x07; /* alpha white, the page on hold */
+    dev->ttx_sub = 0;
+    dev->ttx_pos = 0;
+    memset(dev->ttx_req, 0, sizeof(dev->ttx_req));
+    memset(dev->ttx_cap, 0, sizeof(dev->ttx_cap));
+    dev->ttx_reqd = 0;
+    dev->ttx_dq   = 0;
+}
+
+static uint8_t *
+prism_ttx_cursor(celeb_t *dev)
+{
+    const int row = dev->ttx_reg[9] & 0x1f;
+    const int col = dev->ttx_reg[10] & 0x3f;
+
+    return &dev->ttx_mem[dev->ttx_reg[8] & 7][row][(col < TTX_COLS) ? col : (TTX_COLS - 1)];
+}
+
+static void
+prism_ttx_advance(celeb_t *dev)
+{
+    int col = (dev->ttx_reg[10] & 0x3f) + 1;
+
+    if (col >= TTX_COLS) {
+        col = 0;
+        dev->ttx_reg[9] = (dev->ttx_reg[9] & 0xe0) | ((dev->ttx_reg[9] + 1) & 0x1f);
+    }
+    dev->ttx_reg[10] = (dev->ttx_reg[10] & 0xc0) | col;
 }
 
 static uint8_t
-prism_ttx_write(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t data), UNUSED(void *priv))
+prism_ttx_start(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(uint8_t read), void *priv)
 {
+    ((celeb_t *) priv)->ttx_pos = 0;
     return 1;
+}
+
+static uint8_t
+prism_ttx_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+    uint8_t  v;
+
+    if (dev->ttx_reg[0] & 0x01) {
+        v = (dev->pal ? 0x00 : 0x80) | (dev->ttx_dq ? 0x02 : 0x00) | (dev->signal ? 0x01 : 0x00);
+        if (cel_log_on() >= 2)
+            cel_log("WinTV-Prism: SAA5246A status %02X\n", v);
+    } else {
+        v = *prism_ttx_cursor(dev);
+        prism_ttx_advance(dev);
+    }
+    return v;
+}
+
+static uint8_t
+prism_ttx_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    celeb_t *dev = (celeb_t *) priv;
+    uint8_t  r;
+
+    if (dev->ttx_pos++ == 0) {
+        dev->ttx_sub = data & 0x0f;
+        return 1;
+    }
+    r = dev->ttx_sub;
+    if (r > 11)
+        return 1;
+    if (r == 11) { /* cursor data: into the page memory */
+        *prism_ttx_cursor(dev) = data;
+        prism_ttx_advance(dev);
+        return 1;
+    }
+    if (r == 3) { /* page request data, column by column (SC2-SC0) */
+        const int circ = (dev->ttx_reg[2] >> 4) & 7;
+        const int col  = dev->ttx_reg[2] & 7;
+
+        if (col < 7) {
+            dev->ttx_req[circ][col] = data & 0x1f;
+            dev->ttx_reqd |= 1 << circ;
+            dev->ttx_cap[circ] = 0; /* a new request: look again */
+        }
+        dev->ttx_reg[2] = (dev->ttx_reg[2] & 0xf8) | ((col + 1) & 7);
+        if (cel_log_on() >= 2)
+            cel_log("WinTV-Prism: SAA5246A circuit %i request column %i = %02X\n", circ, col, data);
+        return 1;
+    }
+    if ((cel_log_on() >= 2) || ((cel_log_on() >= 1) && (dev->ttx_reg[r] != data)))
+        cel_log("WinTV-Prism: SAA5246A R%i = %02X\n", r, data);
+    dev->ttx_reg[r] = data;
+    if ((r == 8) && (data & 0x08)) { /* CLEAR MEM., self-resetting */
+        memset(dev->ttx_mem[data & 7], 0x20, 24 * sizeof(dev->ttx_mem[0][0]));
+        dev->ttx_reg[8] &= ~0x08;
+    }
+    if ((r != 7) && (r != 11))
+        dev->ttx_sub++;
+    return 1;
+}
+
+/* A received character into the page memory: 7 bits with odd parity
+   (a parity error leaves the old one), or 8 bits in 8-bit mode (R1 bit 6). */
+static void
+prism_ttx_char(celeb_t *dev, uint8_t *dst, uint8_t c)
+{
+    if (dev->ttx_reg[1] & 0x40)
+        *dst = c;
+    else if (vbi_odd_parity(c) == c)
+        *dst = c & 0x7f;
+}
+
+static void
+prism_ttx_packet(celeb_t *dev, const uint8_t *p)
+{
+    const int a0 = vbi_unham84(p[0]);
+    const int a1 = vbi_unham84(p[1]);
+    int       mag;
+    int       row;
+
+    if ((a0 < 0) || (a1 < 0))
+        return;
+    mag = a0 & 7;
+    row = (a0 >> 3) | (a1 << 1);
+
+    if (row == 0) {
+        int c[8];
+        int serial;
+        int pu;
+        int pt;
+
+        for (int i = 0; i < 8; i++) {
+            if ((c[i] = vbi_unham84(p[2 + i])) < 0)
+                return;
+        }
+        pu     = c[0];
+        pt     = c[1];
+        serial = c[7] & 1; /* C11 */
+        for (int ch = 0; ch < 8; ch++) {
+            if (dev->ttx_cap[ch] && (serial || ((dev->ttx_cap[ch] - 1) == mag)))
+                dev->ttx_cap[ch] = 0; /* the page is complete */
+        }
+        for (int ch = 0; ch < 8; ch++) {
+            const uint8_t *rq = dev->ttx_req[ch];
+            uint8_t      (*m)[40] = dev->ttx_mem[ch];
+            int            match;
+
+            if (!(dev->ttx_reqd & (1 << ch)))
+                continue;
+            match = (!(rq[0] & 0x10) || ((rq[0] & 7) == mag)) && (!(rq[1] & 0x10) || ((rq[1] & 0x0f) == pt)) &&
+                    (!(rq[2] & 0x10) || ((rq[2] & 0x0f) == pu)) &&
+                    (!(rq[3] & 0x10) || ((rq[3] & 0x03) == (c[5] & 0x03))) && /* hours tens: S4 */
+                    (!(rq[4] & 0x10) || ((rq[4] & 0x0f) == c[4])) &&          /* hours units: S3 */
+                    (!(rq[5] & 0x10) || ((rq[5] & 0x07) == (c[3] & 0x07))) && /* minutes tens: S2 */
+                    (!(rq[6] & 0x10) || ((rq[6] & 0x0f) == c[2]));            /* minutes units: S1 */
+            if (match && (rq[0] & 0x08)) {
+                if (c[3] & 0x08) /* C4: erase page */
+                    memset(&m[1][0], 0x20, 24 * 40);
+                for (int i = 0; i < 32; i++)
+                    prism_ttx_char(dev, &m[0][8 + i], p[10 + i]);
+                m[0][7] = 0x07;
+                for (int i = 0; i < 8; i++)
+                    m[25][i] = (uint8_t) c[i];
+                m[25][8] = (uint8_t) mag; /* FOUND (bit 4) low: found */
+                m[25][9] = 0x00;          /* PBLF clear */
+                if (!dev->ttx_cap[ch])
+                    cel_log("WinTV-Prism: SAA5246A chapter %i takes page %i%X%X\n", ch, mag ? mag : 8, pt, pu);
+                dev->ttx_cap[ch] = (uint8_t) (mag + 1);
+            } else if (!(dev->ttx_reg[0] & 0x08)) { /* DISABLE HDR ROLL clear */
+                if ((m[25][8] & 0x10) || (m[25][9] & 0x20)) { /* still looking: the rolling header */
+                    for (int i = 0; i < 24; i++)
+                        prism_ttx_char(dev, &m[0][8 + i], p[10 + i]);
+                    m[0][7] = 0x02;
+                }
+                for (int i = 24; i < 32; i++) /* the time rolls always */
+                    prism_ttx_char(dev, &m[0][8 + i], p[10 + i]);
+            }
+        }
+        return;
+    }
+    if (row > 23)
+        return; /* X/24 and the extension packets are not taken */
+    for (int ch = 0; ch < 8; ch++) {
+        if (dev->ttx_cap[ch] && ((dev->ttx_cap[ch] - 1) == mag)) {
+            for (int i = 0; i < 40; i++)
+                prism_ttx_char(dev, &dev->ttx_mem[ch][row][i], p[2 + i]);
+        }
+    }
+}
+
+/* The field's teletext packets, as the slicer hands them over. */
+static void
+prism_ttx_field(celeb_t *dev)
+{
+    const vinput_vbi_t *vbi = vinput_vbi(dev->vin);
+
+    dev->ttx_dq = dev->signal && (vbi->ttx_n > 0);
+    if (!dev->ttx_dq || (dev->ttx_reg[1] & 0x20)) /* ACQ off */
+        return;
+    for (int i = 0; i < vbi->ttx_n; i++)
+        prism_ttx_packet(dev, vbi->ttx[i]);
 }
 
 /* --- Device -------------------------------------------------------------- */
@@ -1826,6 +2095,7 @@ cel_reset(void *priv)
         dev->pidx     = 0;
         dev->clk_done = 0;
         memset(dev->saa, 0, sizeof(dev->saa));
+        prism_ttx_power(dev);
     }
     cel_aper_update(dev);
     cel_key_update(dev);
@@ -1875,7 +2145,7 @@ cel_init(const device_t *info)
     i2c_sethandler(bus, 0x40, 1, cel_tea_start, cel_tea_read, cel_tea_write, cel_tea_stop, dev);
     if (dev->prism) {
         i2c_sethandler(bus, 0x45, 1, prism_saa_start, prism_saa_read, prism_saa_write, cel_tea_stop, dev);
-        i2c_sethandler(bus, 0x11, 1, prism_saa_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
+        i2c_sethandler(bus, 0x11, 1, prism_ttx_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
     } else
         i2c_sethandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
 
@@ -1915,7 +2185,7 @@ cel_close(void *priv)
     i2c_removehandler(bus, 0x40, 1, cel_tea_start, cel_tea_read, cel_tea_write, cel_tea_stop, dev);
     if (dev->prism) {
         i2c_removehandler(bus, 0x45, 1, prism_saa_start, prism_saa_read, prism_saa_write, cel_tea_stop, dev);
-        i2c_removehandler(bus, 0x11, 1, prism_saa_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
+        i2c_removehandler(bus, 0x11, 1, prism_ttx_start, prism_ttx_read, prism_ttx_write, cel_tea_stop, dev);
     } else
         i2c_removehandler(bus, 0x24, 1, cel_dac_start, cel_tea_read, cel_dac_write, cel_tea_stop, dev);
     tvtuner_close(dev->tuner);

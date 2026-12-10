@@ -418,7 +418,9 @@ rage128_bm_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             && !rage128_on_cce_thread && !rage128_in_indirect && !dev->bm_running) {
             rage128_bm_sync(dev);
             bm_run_list(dev, 4 + (int) ((off - RAGE128_BM_VIDCAP_BUF0) >> 2), v);
-        }
+        } else if (off != RAGE128_BM_VIDCAP_ACTIVE)
+            rage128_log("RAGE128 BM: vidcap %03X = %08X kept (trigger %u%s)\n", off, v,
+                        v & RAGE128_BM_TRIGGER_MASK, dev->bm_running ? ", a list running" : "");
         return 1;
     }
     if (off == RAGE128_BM_GUI) {

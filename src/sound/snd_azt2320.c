@@ -228,6 +228,14 @@ azt2320_put_buffer(int16_t *buffer, int len, void *priv)
     sel_r_mic   = (((azt2320->ad1848.regs[1] & 0xc0) == 0x80) ? 1 : 0);
     sel_r_liner = (((azt2320->ad1848.regs[1] & 0xc0) == 0x40) ? 1 : 0);
 
+    /* Beige: the emulated line/CD inputs on the ADC input LSS selects: 00 the
+       LINE pins, 01 AUX1 (where the host's input also goes, as before), as the
+       board wires them (ad1848_record_ain). */
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd   = sound_in_get_ain(SOUND_AIN_CD);
+    const int      lss_l = (azt2320->ad1848.regs[0] >> 6) & 3;
+    const int      lss_r = (azt2320->ad1848.regs[1] >> 6) & 3;
+
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
         const int32_t cap_r = (int32_t) buffer[c + 1];
@@ -237,6 +245,11 @@ azt2320_put_buffer(int16_t *buffer, int len, void *priv)
 
         int32_t mix_l = (mic * sel_l_mic) + (cap_l * sel_l_linel);
         int32_t mix_r = (mic * sel_r_mic) + (cap_r * sel_r_liner);
+
+        if (lss_l < 2)
+            mix_l += (int32_t) lrint(ad1848_record_ain(&azt2320->ad1848, lss_l, eline, ecd, c));
+        if (lss_r < 2)
+            mix_r += (int32_t) lrint(ad1848_record_ain(&azt2320->ad1848, lss_r, eline, ecd, c + 1));
         int32_t in_l;
         int32_t in_r;
 
@@ -477,7 +490,7 @@ azt2320_init(UNUSED(const device_t *info))
     azt2320->sb->src_snd    = sound_source_add_stream(I_NORMAL, azt2320_get_sbpro_buffer, azt2320);
     sound_source_set_label(azt2320->sb->src_snd, "Sound Blaster");
     azt2320->sb->dsp.clock  = sound_source_get_pos_ptr(azt2320->sb->src_snd);
-    sound_in_add_handler(azt2320_put_buffer, azt2320);
+    sound_in_add_handler_ex(azt2320_put_buffer, azt2320, SOUND_IN_OWN_INPUTS);
     sound_in_start_input();
 
     if (azt2320->sb->opl_enabled) {

@@ -27,7 +27,11 @@
  *          gives the vision carrier (or FM station) in MHz; an entry with
  *          neither takes the plan's next free channel, so a plain IPTV list
  *          fills the band in order. beige-input="composite"/"svideo" makes
- *          the entry what that socket carries. #EXTBEIGE-INCLUDE reads
+ *          the entry what that socket carries. beige-teletext="pages.t42"
+ *          gives the channel recorded teletext (42-byte packets, looped)
+ *          and beige-captions="lines.txt" caption lines (525-line plans);
+ *          "none" turns either off; without them a channel carries the
+ *          built-in pages and captions (vid_vbi.c). #EXTBEIGE-INCLUDE reads
  *          another list (relative paths from the including file's folder).
  *          Relative paths in entries are from the list's folder.
  *
@@ -239,6 +243,8 @@ typedef struct tv_pending_t {
     char freq[16];
     char band[8];
     char input[16];
+    char teletext[512];
+    char captions[512];
     int  have;
 } tv_pending_t;
 
@@ -296,6 +302,8 @@ tv_read_list(tv_chanlist_t *cl, const char *fn, int depth)
             tv_attr(p, "beige-freq", pend.freq, sizeof(pend.freq));
             tv_attr(p, "beige-band", pend.band, sizeof(pend.band));
             tv_attr(p, "beige-input", pend.input, sizeof(pend.input));
+            tv_attr(p, "beige-teletext", pend.teletext, sizeof(pend.teletext));
+            tv_attr(p, "beige-captions", pend.captions, sizeof(pend.captions));
             continue;
         }
         if (!strncmp(p, "#EXTBEIGE-INCLUDE:", 18)) {
@@ -317,6 +325,10 @@ tv_read_list(tv_chanlist_t *cl, const char *fn, int depth)
             memset(ch, 0, sizeof(tv_chan_t));
             tv_resolve(base, p, ch->url, sizeof(ch->url));
             snprintf(ch->name, sizeof(ch->name), "%s", (pend.have && pend.name[0]) ? pend.name : p);
+            if (pend.teletext[0])
+                tv_resolve(strcmp(pend.teletext, "none") ? base : "", pend.teletext, ch->teletext, sizeof(ch->teletext));
+            if (pend.captions[0])
+                tv_resolve(strcmp(pend.captions, "none") ? base : "", pend.captions, ch->captions, sizeof(ch->captions));
             ch->band  = !strcasecmp(pend.band, "fm") ? TV_BAND_FM : TV_BAND_TV;
             ch->input = TV_INPUT_TUNER;
             if (!strcasecmp(pend.input, "composite"))
@@ -508,7 +520,11 @@ tv_chan_source(tv_chanlist_t *cl, tv_chan_t *ch)
 {
     if (!ch)
         return NULL;
-    if (!ch->src)
+    if (!ch->src) {
         ch->src = vinput_src_open(ch->url, cl->pal);
+        /* its blanking interval: the channel's teletext and captions */
+        if (ch->band == TV_BAND_TV)
+            vinput_src_set_vbi(ch->src, ch->name, ch->teletext, ch->captions);
+    }
     return ch->src;
 }

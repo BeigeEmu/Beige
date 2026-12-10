@@ -63,6 +63,7 @@ add_library(vid OBJECT
     # I2C TV decoder/encoder register stubs (Voodoo3 3500 TV)
     vid_tv_i2c.c
     vid_vinput.c
+    vid_vbi.c
     vid_vpx3225.c
 
     # Video capture cards (Bt848/848A/849A, Fusion 878A)
