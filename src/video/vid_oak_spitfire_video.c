@@ -215,8 +215,7 @@ spitfire_video_xio_a0_write(spitfire_t *spf, uint8_t val)
 
     st &= ~(val & 0x18);
     spf->xio_raw[0xa0] = (val & ~0x18) | st;
-    if (!(spf->xio_raw[0xa0] & 0x20) || !st)
-        spitfire_set_irq(spf, 0);
+    spitfire_update_irq(spf);
 }
 
 static inline uint32_t
@@ -352,10 +351,13 @@ spitfire_cap_timer(void *priv)
     vinput_next_field(spf->vin);
     spf->cap_field = vinput_field(spf->vin);
 
-    /* a field has ended */
+    /* a field has ended: the video port's interrupt status (extended I/O A0h bits 4:3;
+       on the 64111 also ER0Ah bits 4:3, which Oak's Win9x OAKCAP.DRV 4.04 enables with
+       ER0Bh bit 5 and acknowledges by writing ER0Ah with bits 6:3 cleared) */
     spf->xio_raw[0xa0] |= 0x18;
-    if (spf->xio_raw[0xa0] & 0x20)
-        spitfire_set_irq(spf, 1);
+    if (spf->chip == SPITFIRE_64111)
+        spf->regs[0x0a] |= 0x18;
+    spitfire_update_irq(spf);
 
     if (!(spf->mm[0xa3] & 0x01))
         return; /* capture off */
@@ -457,16 +459,49 @@ spitfire_tuner_c2_stop(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *pri
 {
 }
 
+/* The board's audio-out through the TEA6320 at 80h, as Oak's OAK6320.DLL
+   drives it. Its Audio Control Panel offers LIVE VIDEO, TUNER, MPEG and
+   CD AUDIO (dialog IDs 413h-416h, handlers for OAKI2CAUDSETINPUTAUDIOSOURCE
+   0-3 = switch 07h-04h = inputs A-D, taken in that order). Its default
+   preset is 87h (input A, muted) and Oak's TV application only recalls it
+   and unmutes (07h), so input A carries the TV sound: taken as the sound of
+   the decoder's selected source (the tuner's, or the audio-in socket's with
+   AV / S-Video), B the tuner's, C (MPEG), D (CD) and the mono input
+   nothing on this board. */
+static double
+spitfire_tea6320_out(void *priv, int *src, int *matrix, double *right)
+{
+    spitfire_t  *spf = (spitfire_t *) priv;
+    int          in;
+    const double g   = tea6320_output(spf->tea6320, &in, right);
+    const int    tun = saa711x_input(spf->decoder) == ((spf->chip == SPITFIRE_64317) ? 0 : 2);
+
+    (void) matrix; /* stereo: the TEA6320 has no matrix of its own */
+    if (in == 0)
+        *src = tun ? MSP_SRC_TUNER : MSP_SRC_SCART;
+    else if (in == 1)
+        *src = MSP_SRC_TUNER;
+    else
+        *src = -1;
+    return g;
+}
+
 /* debug_cmd "dev": the video registers, decoded. */
 static spitfire_t *spitfire_dbg;
 
 static void
-spitfire_debug_hook(UNUSED(const char *args))
+spitfire_debug_hook(const char *args)
 {
     spitfire_t *spf = spitfire_dbg;
 
     if (!spf)
         return;
+    /* "dev log N": BEIGE_SPITFIRE_LOG's level from now on */
+    if (args && !strncmp(args, "log ", 4)) {
+        spitfire_set_log_level(atoi(args + 4));
+        pclog("Spitfire: log level %d\n", spitfire_log_level());
+        return;
+    }
     for (int r = 0x80; r < 0x100; r += 16)
         pclog("Spitfire: MM%02x: %02x %02x %02x %02x %02x %02x %02x %02x  %02x %02x %02x %02x %02x %02x %02x %02x\n", r,
               spf->mm[r], spf->mm[r + 1], spf->mm[r + 2], spf->mm[r + 3], spf->mm[r + 4], spf->mm[r + 5], spf->mm[r + 6],
@@ -517,6 +552,9 @@ spitfire_video_init(spitfire_t *spf)
     spf->decoder = saa711x_init(bus, (spf->chip == SPITFIRE_64317) ? SAA711X_7111 : SAA711X_7110A);
     saa711x_set_source(spf->decoder, spf->vin);
     spf->tda8425 = tda8425_init(bus);
+    /* the audio processor Oak's TV software looks for (OAK6320.DLL) */
+    spf->tea6320 = tea6320_init(bus);
+    tv_module_set_audio_proc(spf->tv, spitfire_tea6320_out, spf);
 
     timer_add(&spf->cap_timer, spitfire_cap_timer, spf, 0);
     timer_on_auto(&spf->cap_timer, vinput_field_period(spf->vin));
@@ -541,4 +579,6 @@ spitfire_video_close(spitfire_t *spf)
     saa711x_close(spf->decoder);
     if (spf->tda8425)
         tda8425_close(spf->tda8425);
+    if (spf->tea6320)
+        tea6320_close(spf->tea6320);
 }

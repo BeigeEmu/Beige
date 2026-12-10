@@ -67,6 +67,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #define HAVE_STDARG_H
 #include <wchar.h>
 #include <beige/beige.h>
@@ -803,6 +804,124 @@ tda8425_close(void *priv)
     if (!dev)
         return;
     i2c_removehandler(dev->i2c, TDA8425_I2C_ADDR, 1, tda8425_start, tda8425_read, tda8425_write, tda8425_stop, dev);
+    free(dev);
+}
+
+/* ---- Philips TEA6320 sound fader control ----
+
+   Slave 80h: a subaddress, then data with auto-increment (wrapping after
+   07h). No data sheet on disk; the layout is Linux's tvaudio.c and what
+   Oak's OAK6320.DLL writes (it is the only user here):
+     00h volume, bits 5:0 -- 12 (-31 dB) to 63 (+20 dB) in 1 dB steps,
+         bit 6 zero-crossing (OAK6320 sets bit 7 too)
+     01h-04h faders front right/left, rear right/left: 3Fh 0 dB, taken as
+         1 dB a step down, under 30h (-15 dB) muted
+     05h bass, 06h treble (stored)
+     07h switch: bit 7 general mute, bits 2:0 the input (7 A, 6 B, 5 C, 4 D;
+         Philips' part has four stereo inputs and a mono one, taken as
+         0-3; OAK6320 only writes 4-7, its default 87h = A muted)
+   It powers up muted. Read: one status byte, 00h. */
+
+typedef struct tea6320_t {
+    void   *i2c;
+    uint8_t regs[8];
+    uint8_t sub;
+    uint8_t sub_pending;
+} tea6320_t;
+
+static uint8_t
+tea6320_start(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t read, void *priv)
+{
+    tea6320_t *dev = (tea6320_t *) priv;
+
+    dev->sub_pending = !read;
+    return 1;
+}
+
+static uint8_t
+tea6320_read(UNUSED(void *bus), UNUSED(uint8_t addr), UNUSED(void *priv))
+{
+    return 0x00;
+}
+
+static uint8_t
+tea6320_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *priv)
+{
+    tea6320_t *dev = (tea6320_t *) priv;
+
+    if (dev->sub_pending) {
+        dev->sub         = data & 0x07;
+        dev->sub_pending = 0;
+        return 1;
+    }
+    tv_i2c_log("TEA6320: write(%02X, %02X)\n", dev->sub, data);
+    if ((dev->sub == 0) || (dev->sub == 7))
+        pclog("TEA6320: %s %02X\n", dev->sub ? "switch" : "volume", data);
+    dev->regs[dev->sub] = data;
+    dev->sub            = (dev->sub + 1) & 0x07;
+    return 1;
+}
+
+static void
+tea6320_stop(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
+{
+    tea6320_t *dev = (tea6320_t *) priv;
+
+    dev->sub_pending = 0;
+}
+
+static double
+tea6320_fader(uint8_t v)
+{
+    v &= 0x3f;
+    if (v < 0x30)
+        return 0.0;
+    return pow(10.0, (double) ((int) v - 0x3f) / 20.0);
+}
+
+double
+tea6320_output(void *priv, int *input, double *right)
+{
+    const tea6320_t *dev = (const tea6320_t *) priv;
+    int              v;
+    double           g;
+
+    *input = -1;
+    *right = 0.0;
+    if (!dev || (dev->regs[7] & 0x80))
+        return 0.0;
+    /* 0 = A .. 3 = D, 4 the mono input */
+    *input = (dev->regs[7] & 0x04) ? (7 - (dev->regs[7] & 0x07)) : 4;
+    v      = dev->regs[0] & 0x3f;
+    if (v < 12)
+        v = 12;
+    g      = pow(10.0, (double) (v - 43) / 20.0);
+    /* the front faders; the rear outputs are not the board's audio-out */
+    *right = g * tea6320_fader(dev->regs[1]);
+    return g * tea6320_fader(dev->regs[2]);
+}
+
+void *
+tea6320_init(void *i2c)
+{
+    tea6320_t *dev = (tea6320_t *) calloc(1, sizeof(tea6320_t));
+
+    dev->i2c     = i2c;
+    dev->regs[0] = 43; /* 0 dB */
+    dev->regs[1] = dev->regs[2] = dev->regs[3] = dev->regs[4] = 0x3f;
+    dev->regs[7] = 0x80; /* muted */
+    i2c_sethandler(dev->i2c, TEA6320_I2C_ADDR, 1, tea6320_start, tea6320_read, tea6320_write, tea6320_stop, dev);
+    return dev;
+}
+
+void
+tea6320_close(void *priv)
+{
+    tea6320_t *dev = (tea6320_t *) priv;
+
+    if (!dev)
+        return;
+    i2c_removehandler(dev->i2c, TEA6320_I2C_ADDR, 1, tea6320_start, tea6320_read, tea6320_write, tea6320_stop, dev);
     free(dev);
 }
 

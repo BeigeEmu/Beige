@@ -107,5 +107,12 @@ extern void  px0002_close(void *priv);
 extern void *pcf8574_init(void *i2c, uint8_t addr);
 extern void  pcf8574_close(void *priv);
 extern void  tda8425_close(void *priv);
+/* Philips TEA6320 sound fader control: 80h. tea6320_output() gives the left
+   front gain (0 muted) and the right one in *right, and the selected input
+   in *input (0 = A .. 3 = D, 4 the mono input, -1 muted). */
+#define TEA6320_I2C_ADDR 0x40
+extern void  *tea6320_init(void *i2c);
+extern void   tea6320_close(void *priv);
+extern double tea6320_output(void *priv, int *input, double *right);
 
 #endif /*EMU_VID_TV_I2C_H*/
