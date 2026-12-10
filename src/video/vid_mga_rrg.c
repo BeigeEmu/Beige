@@ -468,7 +468,7 @@ struct mga_vin_t {
     uint32_t vstatus;
     uint32_t vien;
     uint8_t  miscctl;     /* the board's CODEC flip-flop */
-    int      armed[2];    /* a window programmed since its last capture */
+    int      armed[2];    /* a window triggered (VINNEXTWIN) since its last capture */
     int      cap_win;     /* the window capturing the field now arriving, -1 none */
     int      cmd_pause;   /* a paused command list: the qword to go on from, -1 none */
     int      cmd_rd;      /* read data area qword pointer */
@@ -1256,8 +1256,14 @@ mga_vin_write(mga_vin_t *v, uint32_t addr, uint8_t val)
     switch (addr & ~3) {
         case VR_VINCTL0:
         case VR_VINCTL1:
-            if (sh == 0)
-                v->armed[ri] = !!(val & 7); /* vincap or vbicap */
+            /* Programming a window does not start a capture: the grabber is
+               one-shot and a VINNEXTWIN write is its trigger
+               (program the window, then write VINNEXTWIN). Arming here
+               captured the field after Matrox's driver wrote VINCTL0 = 603h with
+               VINADDR0/VBIADDR0 still 0: a 720x240 field over the top of the
+               desktop when PC-VCR started. */
+            if ((sh == 0) && !(val & 7))
+                v->armed[ri] = 0;
             break;
         case VR_VINNEXTWIN:
             if (sh == 0)

@@ -2613,7 +2613,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Video Tools 1.55 (with display 6.28, G200 only: 6.28 has no G100) runs: PC-VCR live, captions, MJPEG record
     and playback (`rrg6`). PAL: a rig with `tv_plan` 1 and PC-VCR's country Germany tunes and shows PAL sources,
     and raw VBI holds vid_vbi.c's teletext, but Matrox's teletext viewer ("Matrox Teletext Explorer", PC-VCR's
-    TTXPath) is in no package here, so nothing decodes it. Not done: FRAME pin.
+    TTXPath) is in no package here, so nothing decodes it. The grabber is one-shot: only a VINNEXTWIN write
+    arms a window (`rrg7`; arming on VINCTLn writes put a field at frame buffer 0 when PC-VCR started on the
+    G200, the driver writing VINCTL0 before the addresses). Not done: FRAME pin.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).
   - AMD PCnet (`net_pcnet.c`, 2026-11-03, against the data sheets in `Info\Specs\Ethernet\AMD`): chip IDs in
