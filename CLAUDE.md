@@ -2355,7 +2355,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     a VBI region starts at the next frame's field 0 (the driver programs a field's BA only after that field's
     first report, so a field 0 after a field-1 report wrote with BA1 = 0 through the field-1 buffer's page-table
     entries over its heap header: Windows 98 then hung in VMM, 0028:C001549E, when the graph was released).
-    `dsprobe ntsc cc route=1`: 0 dropped, captions on the composite input, clean stops. PAL not rechecked. Tuning: the WDM tuner never programs the
+    `dsprobe ntsc cc route=1`: 0 dropped, captions on the composite input, clean stops. PAL rechecked after it (2026-12-10, fly6): Teletext 1.3 shows the built-in pages and a .t42, two viewer start/stops and a clean shutdown, `dsprobe pal vbidump route=1` 0 dropped. Tuning: the WDM tuner never programs the
     tuner (no I2C to C2h), so dsprobe tests use the composite input (`route=1`) with `beige-captions` on it; the
     decoder runs NTSC only with the driver's Decoder `Preferred Video Standard` = 1 in the registry.
   - ATI All-in-Wonder (2026-12-08, branch `aiw`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 2026-12-08.md`):
