@@ -2583,8 +2583,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`rrg4`): VBICTL 20h and VBIL1-15 (23h-26h; lines 10-24 at 60 Hz, 7-21 at 50 Hz, ODDOS) choose the lines, raw
     capture writes each as 1440 samples at 27 MHz from the source's own VBI (`vinput_vbi_raw`, blank 64, white 200),
     sliced capture 48 bytes a line (bit-reversed slicer bytes, inferred, unused by Matrox), CCDAT1/2 the last pair.
-    PC-VCR's caption panel shows vid_vbi.c's captions on the G200; on the G100 it stays empty with the same data in
-    memory (open). TV-out: PowerDesk's TV output tab programs the Maven register file; nothing shows the picture.
+    PC-VCR's caption panel shows vid_vbi.c's captions on the G200 and (since `rrg5`) the G100. The G100's port stores
+    the decoder's VBI lines from the second one on (`vin_raw_vbi()`, raw and sliced): RRVBI.VXD reads the first
+    stored line as line 11 on the G100 (MGAU chip code 4) and line 10 on the G200 (code 5) for the same VBIL1-12
+    window -- inferred from the driver only, the rest is not known. TV-out: PowerDesk's TV output tab programs the Maven register file; nothing shows the picture.
     Not done: Video Tools 1.55, FRAME pin, PAL boards in a guest.
   - Network: VIA Rhine VT86C100A/VT6102/VT6105/VT6105M (`net_via_rhine.c`; the datasheet swaps TX STP/EDP
     -- STP 20h, EDP 40h -- and VIA's drivers set OWN only on a frame's first descriptor).

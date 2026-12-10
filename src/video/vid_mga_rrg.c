@@ -953,6 +953,16 @@ vin_raw_vbi(mga_vin_t *v, int w, int sliced)
     int                 n     = vin_vbi_lines(v, field, lines);
     static uint8_t      buf[VIN_RAW_VBI_BYTES];
 
+    /* The G100's port stores the decoder's VBI lines from the second one on:
+       Matrox's RRVBI.VXD has the first stored line as line 11 of a 60 Hz
+       field on the G100 (MGAU chip code 4) and line 10 on the G200 (code 5),
+       for the same VBIL1-12 window (lines 10-21), so it finds line 21 one
+       row earlier on the G100. Inferred from the driver alone. */
+    if (!v->host.g200 && (n > 0)) {
+        for (int i = 1; i < n; i++)
+            lines[i - 1] = lines[i];
+        n--;
+    }
     if (!n) {
         /* nothing selected: blank lines, so a Macrovision scan finds none */
         if (sliced)
