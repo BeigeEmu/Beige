@@ -50,6 +50,17 @@
 
 #define AD1816_REC_SAFEFTY_MARGIN 4096
 #define AD1816_REC_MAX_MARGIN (AD1816_REC_SAFEFTY_MARGIN * 2)
+#define AD1816_FM_RING        8192 /* frames, a power of two */
+#define AD1816_RECORD_CLAMP(x) (((x) < -32768) ? -32768 : (((x) > 32767) ? 32767 : (x)))
+
+/* Beige: I20's ADC source selects (LAS bits 14:12, RAS bits 6:4; AD1816A data sheet). */
+#define AD1816_ADC_LINE  0
+#define AD1816_ADC_OUT   1 /* the post-mixed line output, L_OUT/R_OUT */
+#define AD1816_ADC_CD    2
+#define AD1816_ADC_SYNTH 3
+#define AD1816_ADC_VID   4
+#define AD1816_ADC_MIC   5 /* left: MIC; right: the mono mix, (L_OUT + R_OUT) / 2 */
+#define AD1816_ADC_PHONE 6 /* right only: PHONE_IN */
 
 #ifdef ENABLE_AD1816_LOG
 int ad1816_do_log = ENABLE_AD1816_LOG;
@@ -148,6 +159,14 @@ typedef struct ad1816_t {
     double  record_aa_z2_mic[2];
     int16_t record_buffer[0x10000];
 
+    /* Beige: the FM synth's output (after I5, before the master) for the ADC's
+       OUT source, read at the capture rate a block behind the music stream. */
+    int16_t  fm_ring[AD1816_FM_RING * 2];
+    uint32_t fm_wr;
+    double   fm_rd;
+    uint32_t fm_seen;
+    int      fm_idle;
+
     void                   *pnp_card;
     uint8_t                pnp_rom[512];
     isapnp_device_config_t *ad1816_pnp_config;
@@ -210,6 +229,16 @@ ad1816_filter_opl(void *priv, double *out_l, double *out_r)
     ad1816_update_mastervol(ad1816);
     *out_l *= ad1816->fm_vol_l / 65536.0;
     *out_r *= ad1816->fm_vol_r / 65536.0;
+
+    /* Beige: the synth's part of the mix the ADC's OUT source records. */
+    {
+        const uint32_t at = (ad1816->fm_wr & (AD1816_FM_RING - 1)) << 1;
+
+        ad1816->fm_ring[at]     = (int16_t) ((*out_l > 32767.0) ? 32767.0 : ((*out_l < -32768.0) ? -32768.0 : *out_l));
+        ad1816->fm_ring[at + 1] = (int16_t) ((*out_r > 32767.0) ? 32767.0 : ((*out_r < -32768.0) ? -32768.0 : *out_r));
+        ad1816->fm_wr++;
+    }
+
     *out_l *= ad1816->master_l;
     *out_r *= ad1816->master_r;
 
@@ -338,6 +367,67 @@ ad1816_record_resync(ad1816_t *ad1816)
     }
 }
 
+/* Beige: the digital part of L_OUT/R_OUT -- the DAC's voice output (after I4)
+   and the FM synth (after I5), before the master volume -- for a channel whose
+   ADC source is OUT, or the mono mix on the right. The analog inputs' part
+   (line, CD, mic at their mixer gains) was added by ad1816_put_buffer(); this
+   one joins at the capture rate, so it gets the ADC PGA gain here. */
+static void
+ad1816_record_digital(ad1816_t *ad1816, int32_t *sl, int32_t *sr)
+{
+    const int las = (ad1816->iregs[20] >> 12) & 7;
+    const int ras = (ad1816->iregs[20] >> 4) & 7;
+    double    dl;
+    double    dr;
+    double    fl  = 0.0;
+    double    fr  = 0.0;
+
+    if ((las != AD1816_ADC_OUT) && (ras != AD1816_ADC_OUT) && (ras != AD1816_ADC_MIC))
+        return;
+
+    /* The FM ring is written at the music rate a block at a time: read it a
+       block behind, at the capture rate. */
+    if (ad1816->fm_wr != ad1816->fm_seen) {
+        ad1816->fm_seen = ad1816->fm_wr;
+        ad1816->fm_idle = 0;
+    } else if (ad1816->fm_idle < 0x10000)
+        ad1816->fm_idle++;
+
+    /* Nothing written for 200 ms: the synth is off (I32 bit 15), not stale. */
+    if (ad1816->codec_enable && (ad1816->rec_freq > 0) && (ad1816->fm_idle < (ad1816->rec_freq / 5))) {
+        const double wr     = (double) (ad1816->fm_wr & (AD1816_FM_RING - 1));
+        double       behind = wr - ad1816->fm_rd;
+
+        if (behind < 0.0)
+            behind += AD1816_FM_RING;
+        if ((behind > (AD1816_FM_RING / 2)) || (behind < 1.0)) {
+            ad1816->fm_rd = wr - 2048.0;
+            if (ad1816->fm_rd < 0.0)
+                ad1816->fm_rd += AD1816_FM_RING;
+        }
+        const int at = ((int) ad1816->fm_rd & (AD1816_FM_RING - 1)) << 1;
+        fl           = ad1816->fm_ring[at];
+        fr           = ad1816->fm_ring[at + 1];
+        ad1816->fm_rd += (double) MUSIC_FREQ / (double) ad1816->rec_freq;
+        if (ad1816->fm_rd >= AD1816_FM_RING)
+            ad1816->fm_rd -= AD1816_FM_RING;
+    }
+
+    /* I44 bit 15 mutes the DAC (as in ad1816_get_buffer()). */
+    dl = ((ad1816->enable && !(ad1816->iregs[44] & 0x8000)) ? ad1816->out_l : 0.0) + fl;
+    dr = ((ad1816->enable && !(ad1816->iregs[44] & 0x8000)) ? ad1816->out_r : 0.0) + fr;
+
+    if (las == AD1816_ADC_OUT) {
+        const double v = *sl + dl * ad1816_input_gain_vols_4bits[(ad1816->iregs[20] >> 8) & 0x0f];
+        *sl            = AD1816_RECORD_CLAMP((int32_t) lrint(v));
+    }
+    if ((ras == AD1816_ADC_OUT) || (ras == AD1816_ADC_MIC)) {
+        const double d = (ras == AD1816_ADC_OUT) ? dr : ((dl + dr) / 2.0);
+        const double v = *sr + d * ad1816_input_gain_vols_4bits[ad1816->iregs[20] & 0x0f];
+        *sr            = AD1816_RECORD_CLAMP((int32_t) lrint(v));
+    }
+}
+
 static void
 ad1816_input_poll(void *priv)
 {
@@ -360,16 +450,21 @@ ad1816_input_poll(void *priv)
         if ((diff <= 0) || (diff > AD1816_REC_MAX_MARGIN))
             ad1816_record_resync(ad1816);
 
+        /* Beige: the frame this tick sends, with OUT's digital part where selected. */
+        int32_t sl = ad1816->record_buffer[ad1816->record_pos_read];
+        int32_t sr = ad1816->record_buffer[(ad1816->record_pos_read + 1) & 0xffff];
+        ad1816_record_digital(ad1816, &sl, &sr);
+
         switch (format) {
             case 0x00: /* Mono, 8-bit PCM */
                 if ((channel >= 4) && ad1816->rec_dma_ff) {
-                    ad1816->rec_dma_data |= (ad1816->record_buffer[ad1816->record_pos_read] & 0xff00);
+                    ad1816->rec_dma_data |= (sl & 0xff00);
                     ad1816->rec_dma_data ^= 0x8080;
                     dma_channel_write(channel, ad1816->rec_dma_data);
                 } else if ((channel >= 4) && !ad1816->rec_dma_ff)
-                    ad1816->rec_dma_data = ((ad1816->record_buffer[ad1816->record_pos_read] >> 8) & 0xff);
+                    ad1816->rec_dma_data = ((sl >> 8) & 0xff);
                 else if (channel <= 3)
-                    dma_channel_write(channel, (ad1816->record_buffer[ad1816->record_pos_read] >> 8) ^ 0x80);
+                    dma_channel_write(channel, (sl >> 8) ^ 0x80);
                 ad1816->rec_dma_ff = !ad1816->rec_dma_ff;
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -378,10 +473,10 @@ ad1816_input_poll(void *priv)
 
             case 0x10: /* Stereo, 8-bit PCM */
                 if (channel >= 4)
-                    dma_channel_write(channel, (((ad1816->record_buffer[ad1816->record_pos_read] >> 8) & 0xff) | (ad1816->record_buffer[ad1816->record_pos_read + 1] & 0xff00)) ^ 0x8080);
+                    dma_channel_write(channel, (((sl >> 8) & 0xff) | (sr & 0xff00)) ^ 0x8080);
                 else {
-                    dma_channel_write(channel, (ad1816->record_buffer[ad1816->record_pos_read] >> 8) ^ 0x80);
-                    dma_channel_write(channel, (ad1816->record_buffer[ad1816->record_pos_read + 1] >> 8) ^ 0x80);
+                    dma_channel_write(channel, (sl >> 8) ^ 0x80);
+                    dma_channel_write(channel, (sr >> 8) ^ 0x80);
                 }
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -390,12 +485,12 @@ ad1816_input_poll(void *priv)
 
             case 0x20: /* Mono, 8-bit Mu-Law */
                 if ((channel >= 4) && ad1816->rec_dma_ff) {
-                    ad1816->rec_dma_data |= (ad1816_encode_mulaw(ad1816->record_buffer[ad1816->record_pos_read]) << 8);
+                    ad1816->rec_dma_data |= (ad1816_encode_mulaw(sl) << 8);
                     dma_channel_write(channel, ad1816->rec_dma_data);
                 } else if ((channel >= 4) && !ad1816->rec_dma_ff)
-                    ad1816->rec_dma_data = ad1816_encode_mulaw(ad1816->record_buffer[ad1816->record_pos_read]);
+                    ad1816->rec_dma_data = ad1816_encode_mulaw(sl);
                 else if (channel <= 3)
-                    dma_channel_write(channel, ad1816_encode_mulaw(ad1816->record_buffer[ad1816->record_pos_read]));
+                    dma_channel_write(channel, ad1816_encode_mulaw(sl));
                 ad1816->rec_dma_ff = !ad1816->rec_dma_ff;
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -404,10 +499,10 @@ ad1816_input_poll(void *priv)
 
             case 0x30: /* Stereo, 8-bit Mu-Law */
                 if (channel >= 4)
-                    dma_channel_write(channel, ad1816_encode_mulaw(ad1816->record_buffer[ad1816->record_pos_read]) | (ad1816_encode_mulaw(ad1816->record_buffer[ad1816->record_pos_read + 1]) << 8));
+                    dma_channel_write(channel, ad1816_encode_mulaw(sl) | (ad1816_encode_mulaw(sr) << 8));
                 else {
-                    dma_channel_write(channel, ad1816_encode_mulaw(ad1816->record_buffer[ad1816->record_pos_read]));
-                    dma_channel_write(channel, ad1816_encode_mulaw(ad1816->record_buffer[ad1816->record_pos_read + 1]));
+                    dma_channel_write(channel, ad1816_encode_mulaw(sl));
+                    dma_channel_write(channel, ad1816_encode_mulaw(sr));
                 }
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -416,10 +511,10 @@ ad1816_input_poll(void *priv)
 
             case 0x40: /* Mono, 16-bit PCM little endian */
                 if (channel >= 4)
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read]);
+                    dma_channel_write(channel, sl);
                 else {
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] & 0xff);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] >> 8);
+                    dma_channel_write(channel, sl & 0xff);
+                    dma_channel_write(channel, sl >> 8);
                 }
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -428,13 +523,13 @@ ad1816_input_poll(void *priv)
 
             case 0x50: /* Stereo, 16-bit PCM little endian */
                 if (channel >= 4) {
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read]);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read + 1]);
+                    dma_channel_write(channel, sl);
+                    dma_channel_write(channel, sr);
                 } else {
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] & 0xff);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] >> 8);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read + 1] & 0xff);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read + 1] >> 8);
+                    dma_channel_write(channel, sl & 0xff);
+                    dma_channel_write(channel, sl >> 8);
+                    dma_channel_write(channel, sr & 0xff);
+                    dma_channel_write(channel, sr >> 8);
                 }
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -443,12 +538,12 @@ ad1816_input_poll(void *priv)
 
             case 0x60: /* Mono, 8-bit A-Law */
                 if ((channel >= 4) && ad1816->rec_dma_ff) {
-                    ad1816->rec_dma_data |= (ad1816_encode_alaw(ad1816->record_buffer[ad1816->record_pos_read]) << 8);
+                    ad1816->rec_dma_data |= (ad1816_encode_alaw(sl) << 8);
                     dma_channel_write(channel, ad1816->rec_dma_data);
                 } else if ((channel >= 4) && !ad1816->rec_dma_ff)
-                    ad1816->rec_dma_data = ad1816_encode_alaw(ad1816->record_buffer[ad1816->record_pos_read]);
+                    ad1816->rec_dma_data = ad1816_encode_alaw(sl);
                 else if (channel <= 3)
-                    dma_channel_write(channel, ad1816_encode_alaw(ad1816->record_buffer[ad1816->record_pos_read]));
+                    dma_channel_write(channel, ad1816_encode_alaw(sl));
                 ad1816->rec_dma_ff = !ad1816->rec_dma_ff;
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -457,10 +552,10 @@ ad1816_input_poll(void *priv)
 
             case 0x70: /* Stereo, 8-bit A-Law */
                 if (channel >= 4)
-                    dma_channel_write(channel, ad1816_encode_alaw(ad1816->record_buffer[ad1816->record_pos_read]) | (ad1816_encode_alaw(ad1816->record_buffer[ad1816->record_pos_read + 1]) << 8));
+                    dma_channel_write(channel, ad1816_encode_alaw(sl) | (ad1816_encode_alaw(sr) << 8));
                 else {
-                    dma_channel_write(channel, ad1816_encode_alaw(ad1816->record_buffer[ad1816->record_pos_read]));
-                    dma_channel_write(channel, ad1816_encode_alaw(ad1816->record_buffer[ad1816->record_pos_read + 1]));
+                    dma_channel_write(channel, ad1816_encode_alaw(sl));
+                    dma_channel_write(channel, ad1816_encode_alaw(sr));
                 }
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -471,10 +566,10 @@ ad1816_input_poll(void *priv)
 
             case 0xc0: /* Mono, 16-bit PCM big endian */
                 if (channel >= 4)
-                    dma_channel_write(channel, ((ad1816->record_buffer[ad1816->record_pos_read] & 0xff) << 8) | (ad1816->record_buffer[ad1816->record_pos_read] >> 8));
+                    dma_channel_write(channel, ((sl & 0xff) << 8) | (sl >> 8));
                 else {
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] >> 8);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] & 0xff);
+                    dma_channel_write(channel, sl >> 8);
+                    dma_channel_write(channel, sl & 0xff);
                 }
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -483,13 +578,13 @@ ad1816_input_poll(void *priv)
 
             case 0xd0: /* Stereo, 16-bit PCM big endian */
                 if (channel >= 4) {
-                    dma_channel_write(channel, ((ad1816->record_buffer[ad1816->record_pos_read] & 0xff) << 8) | (ad1816->record_buffer[ad1816->record_pos_read] >> 8));
-                    dma_channel_write(channel, ((ad1816->record_buffer[ad1816->record_pos_read + 1] & 0xff) << 8) | (ad1816->record_buffer[ad1816->record_pos_read + 1] >> 8));
+                    dma_channel_write(channel, ((sl & 0xff) << 8) | (sl >> 8));
+                    dma_channel_write(channel, ((sr & 0xff) << 8) | (sr >> 8));
                 } else {
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] >> 8);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read] & 0xff);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read + 1] >> 8);
-                    dma_channel_write(channel, ad1816->record_buffer[ad1816->record_pos_read + 1] & 0xff);
+                    dma_channel_write(channel, sl >> 8);
+                    dma_channel_write(channel, sl & 0xff);
+                    dma_channel_write(channel, sr >> 8);
+                    dma_channel_write(channel, sr & 0xff);
                 }
                 ad1816->record_pos_read += 2;
                 ad1816->record_pos_read &= 0xFFFF;
@@ -639,7 +734,6 @@ ad1816_poll(void *priv)
     }
 }
 
-#define AD1816_RECORD_CLAMP(x) (((x) < -32768) ? -32768 : (((x) > 32767) ? 32767 : (x)))
 
 /* filter when freq < capture rate */
 #define AD1816_RECORD_ANTIALIAS 1
@@ -690,8 +784,6 @@ ad1816_put_buffer(int16_t *buffer, int len, void *priv)
     int c;
     int gain_l;
     int gain_r;
-    int sel_l_mic, sel_l_linel;
-    int sel_r_mic, sel_r_liner;
     int interp;
     int filt;
 
@@ -728,23 +820,30 @@ ad1816_put_buffer(int16_t *buffer, int len, void *priv)
     gain_l = (ad1816->iregs[20] >> 8) & 0x000f;
     gain_r = ad1816->iregs[20] & 0x000f;
 
-    sel_l_mic   = (((ad1816->iregs[20] & 0x7000) == 0x5000) ? 1 : 0);
-    sel_l_linel = (((ad1816->iregs[20] & 0x7000) == 0x0000) ? 1 : 0);
-
-    sel_r_mic   = (((ad1816->iregs[20] & 0x70) == 0x50) ? 1 : 0);
-    sel_r_liner = (((ad1816->iregs[20] & 0x70) == 0x00) ? 1 : 0);
-
-    /* Beige: the ADC source select (I20 LAS/RAS) before the input volumes:
-       000 line, 010 CD, 101 the mic (left) or the mono mix (right, taken as
-       the mic). The host's input is the microphone, and the line input
-       while nothing emulated drives it; what is cabled to the line and CD
-       inputs (a TV card, the CD-ROM drives) is recorded from there. The
-       output mix (001), synth (011), video (100) and phone (110) sources
-       have no emulated input behind them. */
-    const int16_t *eline    = sound_in_get_ain(SOUND_AIN_LINE);
-    const int16_t *ecd      = sound_in_get_ain(SOUND_AIN_CD);
-    const int      sel_l_cd = (((ad1816->iregs[20] & 0x7000) == 0x2000) ? 1 : 0);
-    const int      sel_r_cd = (((ad1816->iregs[20] & 0x70) == 0x20) ? 1 : 0);
+    /* Beige: the ADC source select (I20 LAS/RAS) before the input gains
+       (AD1816A data sheet): 000 line, 001 the post-mixed output (L_OUT/R_OUT),
+       010 CD, 011 synth, 100 video, 101 the mic on the left and the mono mix
+       (L_OUT + R_OUT) / 2 on the right, 110 PHONE_IN on the right. The host's
+       input is the microphone, and the line input while nothing emulated
+       drives it; what is cabled to the line and CD inputs (a TV card, the
+       CD-ROM drives) is recorded from there. Nothing is cabled to the synth,
+       video and phone inputs. The mic takes I19's +20 dB (M20, bit 14) on the
+       way to the ADC too. The output mix's analog part is made here (line at
+       I18, CD at I15, mic at I19, with their mutes; the master volume comes
+       after the mix, so it is not in it); its digital part (DAC, FM) joins at
+       the capture rate in ad1816_record_digital(). */
+    const int16_t *eline     = sound_in_get_ain(SOUND_AIN_LINE);
+    const int16_t *ecd       = sound_in_get_ain(SOUND_AIN_CD);
+    const int      las       = (ad1816->iregs[20] >> 12) & 7;
+    const int      ras       = (ad1816->iregs[20] >> 4) & 7;
+    const double   mic_boost = (ad1816->iregs[19] & 0x4000) ? 10.0 : 1.0;
+    const int      need_out  = (las == AD1816_ADC_OUT) || (ras == AD1816_ADC_OUT) || (ras == AD1816_ADC_MIC);
+    const uint16_t r18       = ad1816->iregs[18];
+    const double   line_gl   = (r18 & 0x8000) ? 0.0 : ad1816_vols_5bits_aux_gain[(r18 >> 8) & 0x1f] / 65536.0;
+    const double   line_gr   = (r18 & 0x0080) ? 0.0 : ad1816_vols_5bits_aux_gain[r18 & 0x1f] / 65536.0;
+    const double   cd_gl     = ad1816->cd_vol_l / 65536.0;
+    const double   cd_gr     = ad1816->cd_vol_r / 65536.0;
+    const double   mic_g     = (ad1816->iregs[19] & 0x8000) ? 0.0 : (ad1816_vols_5bits_aux_gain[(ad1816->iregs[19] >> 8) & 0x1f] / 65536.0) * mic_boost;
 
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
@@ -758,8 +857,53 @@ ad1816_put_buffer(int16_t *buffer, int len, void *priv)
         const int32_t cd_l   = ecd ? ecd[c] : 0;
         const int32_t cd_r   = ecd ? ecd[c + 1] : 0;
 
-        int32_t mix_l = (mic * sel_l_mic) + (line_l * sel_l_linel) + (cd_l * sel_l_cd);
-        int32_t mix_r = (mic * sel_r_mic) + (line_r * sel_r_liner) + (cd_r * sel_r_cd);
+        int32_t outa_l = 0;
+        int32_t outa_r = 0;
+        int32_t mix_l;
+        int32_t mix_r;
+
+        if (need_out) {
+            const double ol = (line_l * line_gl) + (cd_l * cd_gl) + (mic * mic_g);
+            const double orr = (line_r * line_gr) + (cd_r * cd_gr) + (mic * mic_g);
+
+            outa_l = AD1816_RECORD_CLAMP((int32_t) lrint(ol));
+            outa_r = AD1816_RECORD_CLAMP((int32_t) lrint(orr));
+        }
+
+        switch (las) {
+            case AD1816_ADC_LINE:
+                mix_l = line_l;
+                break;
+            case AD1816_ADC_OUT:
+                mix_l = outa_l;
+                break;
+            case AD1816_ADC_CD:
+                mix_l = cd_l;
+                break;
+            case AD1816_ADC_MIC:
+                mix_l = AD1816_RECORD_CLAMP((int32_t) lrint(mic * mic_boost));
+                break;
+            default:
+                mix_l = 0;
+                break;
+        }
+        switch (ras) {
+            case AD1816_ADC_LINE:
+                mix_r = line_r;
+                break;
+            case AD1816_ADC_OUT:
+                mix_r = outa_r;
+                break;
+            case AD1816_ADC_CD:
+                mix_r = cd_r;
+                break;
+            case AD1816_ADC_MIC:
+                mix_r = (outa_l + outa_r) / 2;
+                break;
+            default:
+                mix_r = 0;
+                break;
+        }
         int32_t in_l;
         int32_t in_r;
 
