@@ -2262,6 +2262,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     LMU/SMU set (muted) and no AIMS or Brooktree software addresses it, yet TVX's TV sound on GPIO 0 works:
     the tuner path is the tuner's mono sound and the TDA9850's outputs are the 4052's input 3
     (`BTA_TDA_INT`, inferred). The ATI TV Wonder's TDA9850 stays on its tuner path, used only once written.
+    2026-12-10 (branch `bt8xx7`): `vhx_samsung` is the VHX with GPIO 12 low, a Samsung tuner (TVX 2.20's other table:
+    NTSC, IF 45.75, band bytes 01h/02h/08h split at 130/364 MHz, at C0h -- the TCPN 2121P30A's, `TUNER_SAMSUNG_TCPN2121`).
+    The FM12x6's radio output is stereo on every Bt848 board (`tvtuner_fm_stereo_out()`), mono when the program sets
+    ports bits 1:0 to 10 (PIXELFM 4.10's Mono writes A6h, Stereo A5h; `tvtuner_fm_mono()`, which bit counts is inferred).
+    Test source `Work-Rigs\bt8xx\media\stereo-lr.wav` (440 Hz left, 880 Hz right).
   - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500

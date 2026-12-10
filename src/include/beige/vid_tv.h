@@ -79,6 +79,7 @@ enum {
     TUNER_PHILIPS_FI1236,    /* NTSC M */
     TUNER_PHILIPS_FM1236,    /* NTSC M and FM radio */
     TUNER_PINNACLE_TSA5523,  /* Pinnacle's own can, TSA5523M PLL, PAL B/G and FM */
+    TUNER_SAMSUNG_TCPN2121,  /* NTSC M (Samsung TCPN 2121P30A: AIMS' VHX) */
     TUNER_COUNT
 };
 
@@ -96,6 +97,8 @@ extern void       tvtuner_set_stereo(tvtuner_t *t, int stereo);  /* FM12x6: a st
    can set the AFC for the new frequency before the guest reads it */
 extern void       tvtuner_set_retune_hook(tvtuner_t *t, void (*fn)(void *priv), void *priv);
 extern int        tvtuner_has_fm(int type);
+extern int        tvtuner_fm_mono(const tvtuner_t *t);       /* FM: ports bits 1:0 = 10, forced mono */
+extern int        tvtuner_fm_stereo_out(const tvtuner_t *t); /* FM12x6 in the radio band, not forced mono */
 extern const char *tvtuner_name(int type);
 
 /* --- The MSP 34xx sound decoder (vid_msp34xx.c) -------------------------- */

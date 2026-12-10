@@ -1387,6 +1387,16 @@ static const bt_board_t bt_boards[] = {
     [18] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61,
              .msp = -1, .plan = TV_PLAN_PAL_BG, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
              .amask = 0xff, .amux = { 0x21, 0x20, 0x24, 0x2c }, .amute = 0x29, .aflags = BTA_MUTE | BTA_INTERN },
+    /* AIMS Lab Video Highway Xtreme with a Samsung tuner: [14] with GPIO 12
+       low. TVX 2.20 then tunes with its Samsung table [C: tvx_e.exe
+       0x4091fc]: NTSC only, IF 45.75 MHz, 62.5 kHz steps (control 8Eh),
+       band bytes 01h below 130 MHz, 02h below 364 MHz, 08h above, at C0h --
+       the band limits and bytes of the Samsung TCPN 2121P30A (Linux
+       tuner-simple) [I: the module's name] */
+    [19] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_SAMSUNG_TCPN2121, .tuner_addr = 0x60,
+             .msp = -1, .plan = TV_PLAN_NTSC_CABLE, .gpio_in = 0x2000, .mux_tuner = 2, .mux_composite = 3,
+             .mux_svideo = 1, .amask = 0x07, .amux = { 0, 2, 1, 3 }, .amute = 4,
+             .aflags = BTA_MUTE | BTA_INTERN | BTA_TDA9850 | BTA_TDA_INT | BTA_TEA5757 | BTA_FM_ST },
 };
 
 #define BT_BOARD_WINTV_PCI 1
@@ -1407,6 +1417,7 @@ static const bt_board_t bt_boards[] = {
 #define BT_BOARD_PV_4E       16
 #define BT_BOARD_PV_2E       17
 #define BT_BOARD_PV_848      18
+#define BT_BOARD_VHX_SAMSUNG 19
 
 /* BEIGE_TV_LOG=1: register writes and the board's events in the log */
 static int
@@ -2056,7 +2067,10 @@ bt_aout_route(bt848_t *dev, double *gain, int *matrix)
                 if ((b->aflags & BTA_FM_ST) && !(dev->tea_reg & (1u << 22)))
                     *matrix = MSP_MATRIX_STEREO;
             } else if (fmband) {
-                if (b->aflags & BTA_FM_ST)
+                /* the FM12x6's radio output is stereo unless the program
+                   forces mono (ports bits 1:0 = 10); a board may also say
+                   so itself (BTA_FM_ST) */
+                if (!tvtuner_fm_mono(dev->tuner) && ((b->aflags & BTA_FM_ST) || tvtuner_fm_stereo_out(dev->tuner)))
                     *matrix = MSP_MATRIX_STEREO;
             } else if (tda) {
                 const uint8_t c6 = dev->tda_regs[6];
@@ -3120,6 +3134,7 @@ BT_TV_DEVICE(wincast_tv_device, "Hauppauge WinCast/TV (Bt848, NTSC)", "wincast_t
 BT_TV_DEVICE(flyvideo_ez_device, "LifeView FlyVideo EZ / II (Bt848, PAL B/G)", "flyvideo_ez", BT_BT848, BT_BOARD_FLYVIDEO_EZ);
 BT_TV_DEVICE(flyvideo98_device, "LifeView FlyVideo 98FM (LR50, 878A, FM1216)", "flyvideo98", BT_878A, BT_BOARD_FLYVIDEO_98);
 BT_TV_DEVICE(vhx_device, "AIMS Lab Video Highway Xtreme (Bt848, NTSC, TEA5757 FM)", "vhx", BT_BT848, BT_BOARD_VHX);
+BT_TV_DEVICE(vhx_samsung_device, "AIMS Lab Video Highway Xtreme (Bt848, NTSC, Samsung tuner, TEA5757 FM)", "vhx_samsung", BT_BT848, BT_BOARD_VHX_SAMSUNG);
 BT_TV_DEVICE(pv_bt878p_4c_device, "Prolink PixelView PV-BT878P+ rev. 4C/8E (878A, PAL I, FM)", "pv_bt878p_4c", BT_878A, BT_BOARD_PV_4C);
 BT_TV_DEVICE(pv_bt878p_4e_device, "Prolink PixelView PV-BT878P+ rev. 4E / PlayTV PAK (878A, PAL I)", "pv_bt878p_4e", BT_878A, BT_BOARD_PV_4E);
 BT_TV_DEVICE(pv_bt878p_2e_device, "Prolink PixelView PV-BT878P+ rev. 2E/2F (878A, FM)", "pv_bt878p_2e", BT_878A, BT_BOARD_PV_2E);
