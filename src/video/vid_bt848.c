@@ -1339,11 +1339,12 @@ static const bt_board_t bt_boards[] = {
              .tuner = TUNER_PHILIPS_FM1216, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_PAL_BG,
              .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
              .amask = 0x1800, .amux = { 0, 0x800, 0x1000, 0x1000 }, .amute = 0x1800, .aflags = BTA_MUTE },
-    /* AIMS Lab Video Highway Xtreme: Bt848, NTSC tuner at C2h, TDA9850, TEA5757
+    /* AIMS Lab Video Highway Xtreme: Bt848, NTSC tuner at C0h [C: AIMS' TVX
+       2.20 addresses only C0h], TDA9850, TEA5757
        radio, CD4052 [C: photo]; GPIO 2:0 (bttv VHX: 0 tuner, 2 radio, 1
        audio-in, 3 internal, 4 mute); the TEA5757 on GPIO 3 clock, 4 data, 5
        write enable, 6 MO/ST (bttv) */
-    [14] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1236, .tuner_addr = 0x61,
+    [14] = { .chip = BT_BT848, .eeprom = EE_BLANK, .tuner = TUNER_PHILIPS_FI1236, .tuner_addr = 0x60,
              .msp = -1, .plan = TV_PLAN_NTSC_CABLE, .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1,
              .amask = 0x07, .amux = { 0, 2, 1, 3 }, .amute = 4,
              .aflags = BTA_MUTE | BTA_INTERN | BTA_TDA9850 | BTA_TEA5757 | BTA_FM_ST },
@@ -1455,15 +1456,20 @@ bt_gpio_pins(const bt848_t *dev)
 /* Beige: the TEA5757 self-tuned radio (BTA_TEA5757, Philips' data sheet): a
    25-bit register written MSB first on CLK's rising edges while WREN is high,
    taken when WREN falls; with WREN low each rising edge shifts the register
-   out on DATA. Bits 14:0 are the PLL word, the oscillator 10.7 MHz above the
-   station in 12.5 kHz steps. The search (bit 24) is not run: the word is
-   kept as written. */
+   out on DATA. Bits 14:0 are the PLL word in 12.5 kHz steps. The data sheet
+   puts a TEA5757's oscillator 10.7 MHz above the station (bttv's VHX code
+   adds 10.7 MHz too), but AIMS' own RadioX 2.20 writes it 10.7 MHz below
+   (TEA5759 style): 88.875 MHz is 186Eh, each fine step +1 [I: RadioX in
+   the bt-vhx rig]; the board is modelled after its own program. A word with
+   bit 24 set starts a search (bit 23 set: up) that ends at once: bit 24 is
+   cleared (DATA low, "search ready") and bits 14:0 hold the next station of
+   the channel list within 87.5-108 MHz, or 0 when there is none. */
 static int
 bt_tea_freq(const bt848_t *dev)
 {
     const int pll = (int) (dev->tea_reg & 0x7fff);
 
-    return pll ? ((pll * 125) / 10 - 10700) : 0; /* kHz */
+    return pll ? ((pll * 125) / 10 + 10700) : 0; /* kHz */
 }
 
 static int
@@ -1474,6 +1480,31 @@ bt_tea_tuned(const bt848_t *dev)
     if (!dev->chans || !bt_tea_freq(dev))
         return 0;
     return tv_chanlist_find(dev->chans, TV_BAND_FM, bt_tea_freq(dev), &off) && (off >= -50) && (off <= 50);
+}
+
+static void
+bt_tea_search(bt848_t *dev)
+{
+    const int up  = !!(dev->tea_reg & (1u << 23));
+    int       pll = (int) (dev->tea_reg & 0x7fff);
+    int       found = 0;
+
+    for (int n = 0; dev->chans && (n < 2000); n++) {
+        int khz;
+        int off;
+
+        pll += up ? 1 : -1;
+        khz = (pll * 125) / 10 + 10700;
+        if (up ? (khz < 87500) : (khz > 108000))
+            continue; /* not in the band yet */
+        if ((khz < 87500) || (khz > 108000))
+            break;
+        if (tv_chanlist_find(dev->chans, TV_BAND_FM, khz, &off) && (off >= -6) && (off <= 6)) {
+            found = pll;
+            break;
+        }
+    }
+    dev->tea_reg = (dev->tea_reg & 0xff8000u & ~(1u << 24)) | (uint32_t) found;
 }
 
 static void
@@ -1489,12 +1520,16 @@ bt_tea_gpio(bt848_t *dev, uint32_t g)
             dev->tea_out = (dev->tea_out << 1) & 0x1ffffff;
     }
     if (!(g & 0x20) && (old & 0x20)) { /* WREN falls: the word is taken */
+        const uint32_t was = dev->tea_reg;
+
         dev->tea_reg = dev->tea_shift;
+        if (dev->tea_reg & (1u << 24))
+            bt_tea_search(dev);
         dev->tea_out = dev->tea_reg;
-        if (bt_tv_log_on())
+        if (bt_tv_log_on() && (dev->tea_reg != was))
             pclog("TV board: TEA5757 %07X, %i kHz\n", dev->tea_reg, bt_tea_freq(dev));
-    } else if ((g & 0x20) && !(old & 0x20))
-        dev->tea_shift = 0;
+    } else if ((g & 0x20) && !(old & 0x20)) /* one register: a WREN pulse without clocks keeps it [I: RadioX pulses it before reading] */
+        dev->tea_shift = dev->tea_reg;
 }
 
 /* Beige: a Philips TDA9850 BTSC stereo/SAP decoder (B4h, as ATI's
