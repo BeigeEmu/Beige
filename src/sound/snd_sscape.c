@@ -1925,6 +1925,16 @@ sscape_init(UNUSED(const device_t *info))
         if (fread(dev->rom, 1, ROM_BYTES, fp) != ROM_BYTES)
             sscape_log("SSCAPE: short sample ROM\n");
         fclose(fp);
+    } else {
+        /* Beige: without the sample ROM the card is still made, its socket
+           reading FFh. The AD1848 never reads the ROM, so the codec at the
+           wave port records and plays (as a WSS codec, from DOS). Ensoniq's
+           drivers will not start, though: their loader (SCOPE.COD) reads the
+           ROM's ID byte (word 12h) to pick SNDSCAPE.CO<n>, and FFh gives
+           code 0Fh, which has no code file -- as on a card with no ROM. */
+        pclog("Ensoniq Soundscape: sample ROM %s not found; no wavetable, and Ensoniq's drivers will not start "
+              "(the codec still works)\n",
+              SSCAPE_ROM_PATH);
     }
 
     sscape_cur = dev;
@@ -1994,12 +2004,6 @@ sscape_speed_changed(void *priv)
     sscape_otto_rate(dev, dev->otto_rate);
 }
 
-static int
-sscape_available(void)
-{
-    return rom_present(SSCAPE_ROM_PATH);
-}
-
 static const device_config_t sscape_config[] = {
   // clang-format off
     {
@@ -2059,7 +2063,7 @@ const device_t sscape_device = {
     .init          = sscape_init,
     .close         = sscape_close,
     .reset         = NULL,
-    .available     = sscape_available,
+    .available     = NULL, /* Beige: runs without its sample ROM, wavetable silent */
     .speed_changed = sscape_speed_changed,
     .force_redraw  = NULL,
     .config        = sscape_config
