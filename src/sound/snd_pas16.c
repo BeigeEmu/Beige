@@ -793,6 +793,18 @@ pas16_log(const char *fmt, ...)
 #    define pas16_log(fmt, ...)
 #endif
 
+/* Beige: BEIGE_PAS16_LOG=1 in the environment logs the guest's mixer
+   writes (MVA508) to beige.log, for drivers' recording problems. */
+static int
+pas16_mixer_trace(void)
+{
+    static int trace = -1;
+
+    if (trace < 0)
+        trace = (getenv("BEIGE_PAS16_LOG") != NULL) && (atoi(getenv("BEIGE_PAS16_LOG")) > 0);
+    return trace;
+}
+
 static uint8_t
 pas16_in(uint16_t port, void *priv);
 static void
@@ -2206,6 +2218,24 @@ pas16_out(uint16_t port, uint8_t val, void *priv)
                     mv508_mixer->regs[bank][mv508_mixer->index | MV508_LEFT] = val & mask;
                     mv508_mixer->regs[bank][mv508_mixer->index | MV508_RIGHT] = val & mask;
                 }
+                /* Beige: a mixer channel has one volume and one route (bit
+                   5: the input mixer, else the output mixer), as Linux's
+                   pas2_mixer.c writes it: a channel written to the output
+                   mixer has left the input mixer, so the record path (which
+                   tests bit 5 of the input bank) no longer takes it. Media
+                   Vision's Win9x driver deselects a recording source so; the
+                   input bank kept its bit 5, and a deselected microphone
+                   (the host's input) went on recording at full gain. */
+                if ((mv508_mixer->index & MV508_MIXER) && !bank) {
+                    if (mv508_mixer->index & MV508_CHANNEL)
+                        mv508_mixer->regs[1][mv508_mixer->index] &= ~MV508_INPUT_MIX;
+                    else {
+                        mv508_mixer->regs[1][mv508_mixer->index | MV508_LEFT] &= ~MV508_INPUT_MIX;
+                        mv508_mixer->regs[1][mv508_mixer->index | MV508_RIGHT] &= ~MV508_INPUT_MIX;
+                    }
+                }
+                if (pas16_mixer_trace())
+                    pclog("PAS16: MVA508 %02X = %02X\n", mv508_mixer->index, val);
 
                 mv508_mixer_recalc(mv508_mixer);
             }
@@ -3209,8 +3239,10 @@ pas16_put_buffer(int16_t *buffer, int len, void *priv)
     gain_r = 8;
 
     if (pas16->type) {
-        sel_l_mic   = (mv508_mixer->regs[1][0x54] & 0x20) ? 1 : 0;
-        sel_l_linel = (mv508_mixer->regs[1][0x52] & 0x20) ? 1 : 0;
+        /* Beige: the left channels' own registers (34h/32h); both read the
+           right ones (54h/52h). */
+        sel_l_mic   = (mv508_mixer->regs[1][0x34] & 0x20) ? 1 : 0;
+        sel_l_linel = (mv508_mixer->regs[1][0x32] & 0x20) ? 1 : 0;
 
         sel_r_mic   = (mv508_mixer->regs[1][0x54] & 0x20) ? 1 : 0;
         sel_r_liner = (mv508_mixer->regs[1][0x52] & 0x20) ? 1 : 0;

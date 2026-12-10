@@ -1059,7 +1059,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Upstream's own line-in PRs (86Box 9386/9401/9403/9387/9395/9409) are on the skip list; ideas only.
   Follow-ups (2026-12-10, branch `linein2`): no card is summed any more. CMI8x38 (3Dh/3Eh, line/CD through
   38h-39h/36h-37h, 6-value ring), Solo-1 (1Ch incl. AuxA = CD; record mixer 6Ah, master-volume inputs 38h),
-  AD1816 (I20 010 = CD), PAS16 (input mixer: MVA508 bank 1 32h/52h, 33h/53h bit 5; LMC835 bit 6), Mozart and
+  AD1816 (I20 010 = CD), PAS16 (input mixer: MVA508 bank 1 32h/52h, 33h/53h bit 5 -- a channel written to the output mixer leaves it, as
+  Media Vision's Win9x driver deselects; `BEIGE_PAS16_LOG=1` logs the MVA508 writes; LMC835 bit 6), Mozart and
   SoundScape (LSS 00 line, 01 AUX1 = CD), Vortex2 (Line In 4 = the emulated line) all own their inputs.
   CMI8330: one record mux for both engines -- the enhanced I16 switches (C-Media's Win9x driver selects
   there, records through the SB16 DSP and leaves 3Dh/3Eh at 55h/2Bh) with gains I19h/I1Ah, via the
