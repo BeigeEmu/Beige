@@ -215,8 +215,7 @@ spitfire_video_xio_a0_write(spitfire_t *spf, uint8_t val)
 
     st &= ~(val & 0x18);
     spf->xio_raw[0xa0] = (val & ~0x18) | st;
-    if (!(spf->xio_raw[0xa0] & 0x20) || !st)
-        spitfire_set_irq(spf, 0);
+    spitfire_update_irq(spf);
 }
 
 static inline uint32_t
@@ -352,10 +351,13 @@ spitfire_cap_timer(void *priv)
     vinput_next_field(spf->vin);
     spf->cap_field = vinput_field(spf->vin);
 
-    /* a field has ended */
+    /* a field has ended: the video port's interrupt status (extended I/O A0h bits 4:3;
+       on the 64111 also ER0Ah bits 4:3, which Oak's Win9x OAKCAP.DRV 4.04 enables with
+       ER0Bh bit 5 and acknowledges by writing ER0Ah with bits 6:3 cleared) */
     spf->xio_raw[0xa0] |= 0x18;
-    if (spf->xio_raw[0xa0] & 0x20)
-        spitfire_set_irq(spf, 1);
+    if (spf->chip == SPITFIRE_64111)
+        spf->regs[0x0a] |= 0x18;
+    spitfire_update_irq(spf);
 
     if (!(spf->mm[0xa3] & 0x01))
         return; /* capture off */
@@ -488,12 +490,18 @@ spitfire_tea6320_out(void *priv, int *src, int *matrix, double *right)
 static spitfire_t *spitfire_dbg;
 
 static void
-spitfire_debug_hook(UNUSED(const char *args))
+spitfire_debug_hook(const char *args)
 {
     spitfire_t *spf = spitfire_dbg;
 
     if (!spf)
         return;
+    /* "dev log N": BEIGE_SPITFIRE_LOG's level from now on */
+    if (args && !strncmp(args, "log ", 4)) {
+        spitfire_set_log_level(atoi(args + 4));
+        pclog("Spitfire: log level %d\n", spitfire_log_level());
+        return;
+    }
     for (int r = 0x80; r < 0x100; r += 16)
         pclog("Spitfire: MM%02x: %02x %02x %02x %02x %02x %02x %02x %02x  %02x %02x %02x %02x %02x %02x %02x %02x\n", r,
               spf->mm[r], spf->mm[r + 1], spf->mm[r + 2], spf->mm[r + 3], spf->mm[r + 4], spf->mm[r + 5], spf->mm[r + 6],

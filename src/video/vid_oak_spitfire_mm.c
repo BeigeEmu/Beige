@@ -488,8 +488,7 @@ cop_start(spitfire_t *spf)
     }
     /* operation complete: interrupt status (11h bit 4) */
     spf->mm[0x11] |= 0x10;
-    if (spf->mm[0x11] & 0x01)
-        spitfire_set_irq(spf, 1);
+    spitfire_update_irq(spf);
 }
 
 void
@@ -626,8 +625,7 @@ spitfire_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val)
             if (!(val & 0x10))
                 spf->mm[0x11] &= ~0x10;
             spf->mm[0x11] = (spf->mm[0x11] & 0x10) | (val & 0xcf & ~0x20);
-            if (!(spf->mm[0x11] & 0x10))
-                spitfire_set_irq(spf, 0);
+            spitfire_update_irq(spf);
             return;
         case 0x14:
         case 0x15:

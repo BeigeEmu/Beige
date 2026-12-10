@@ -66,6 +66,12 @@ spitfire_log_level(void)
 }
 
 void
+spitfire_set_log_level(int lvl)
+{
+    spf_do_log = lvl;
+}
+
+void
 spitfire_log(int lvl, const char *fmt, ...)
 {
     va_list ap;
@@ -255,6 +261,14 @@ spitfire_ext_write(spitfire_t *spf, uint8_t idx, uint8_t val)
         case 0x02: /* status: the BIOS writes the memory size */
             spf->regs[idx] = val;
             break;
+        case 0x0a: /* 64111 video interrupt status: bits 3, 4 and 6 cleared by writing 0 */
+            spf->regs[idx] = (val & ~0x58) | (old & val & 0x58);
+            spitfire_update_irq(spf);
+            return;
+        case 0x0b: /* 64111 video interrupt enables: bit 5 (bit 1 in one mode) */
+            spf->regs[idx] = val;
+            spitfire_update_irq(spf);
+            return;
         case 0x0c: /* I2C */
             spf->regs[idx] = val & 0x0f;
             i2c_gpio_set(spf->i2c, val & 1, (val >> 1) & 1);
@@ -781,10 +795,16 @@ spitfire_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
     }
 }
 
+/* INTA is the OR of the co-processor's (MM 11h bit 4 with bit 0), the video port's
+   on extended I/O A0h and the 64111's video interrupt on ER0Ah/0Bh. */
 void
-spitfire_set_irq(spitfire_t *spf, int on)
+spitfire_update_irq(spitfire_t *spf)
 {
-    if (on)
+    const int cop = (spf->mm[0x11] & 0x11) == 0x11;
+    const int xio = (spf->xio_raw[0xa0] & 0x20) && (spf->xio_raw[0xa0] & 0x18);
+    const int er  = (spf->chip == SPITFIRE_64111) && (spf->regs[0x0a] & 0x58) && (spf->regs[0x0b] & 0x22);
+
+    if (cop || xio || er)
         pci_set_irq(spf->slot, PCI_INTA, &spf->irq_state);
     else
         pci_clear_irq(spf->slot, PCI_INTA, &spf->irq_state);
