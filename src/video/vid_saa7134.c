@@ -925,7 +925,10 @@ saa_task_video(saa7134_t *dev, int tb, int field)
             pitch);
 }
 
-/* A task's raw VBI lines: blank (no VBI data on the sources). */
+/* A task's raw VBI lines: the source's teletext or captions (vid_vbi.c)
+   sampled at 27 MHz from 9.48 us after 0H (Linux's saa7134-vbi: 6.75 MHz x
+   4, offset 256 samples), the first line VBI_V_START (task + 08h) of the
+   field; blanking 10h. */
 static void
 saa_task_vbi(saa7134_t *dev, int tb, int field)
 {
@@ -938,9 +941,10 @@ saa_task_vbi(saa7134_t *dev, int tb, int field)
 
     if (!(RL(dev, R_MAIN_CTRL) & (1u << ch)) || !w || !h || (w > 2048) || (h > 64))
         return;
-    memset(dev->line, 0x10, w);
-    for (int j = 0; j < h; j++)
+    for (int j = 0; j < h; j++) {
+        vinput_vbi_raw(dev->vin, 0, (RW(dev, t + 0x08) & 0x3ff) + j, dev->line, w, 27.0e6, 256.0 / 27.0, 0x10, 0xeb);
         saa_dma_write(dev, ch, base + j * pitch, dev->line, w);
+    }
 }
 
 /* Which tasks take this field: TASK_CONDITIONS / FIELD_HANDLING (inferred

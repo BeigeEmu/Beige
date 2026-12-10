@@ -1268,6 +1268,9 @@ sb_put_buffer_sb16_awe32(int16_t *buffer, int len, void *priv)
         int32_t in_l;
         int32_t in_r;
 
+        if (sb->record_mux != NULL)
+            (void) sb->record_mux(sb->record_mux_priv, buffer, c, &mix_l, &mix_r);
+
         /* run on every input frame*/
         if (filt) {
             mix_l = (int32_t) lrint(sb_record_aa_step(&sb->dsp, 0, (double) mix_l));

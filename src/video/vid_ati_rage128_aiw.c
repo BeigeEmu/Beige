@@ -539,8 +539,22 @@ rt_out_line(aiw_t *aiw, int l, int out_w, int out_l)
    CAP0_VBI_EN, lines VBI_V_START..VBI_V_END of the stream (ATI's driver: 0-24)
    go to VBI_ODD_OFFSET or VBI_EVEN_OFFSET by field, VBI_H_WIDTH raw 8-bit
    samples each (the driver: 2000), packed at that width, and the field raises
-   CAP0_VBI0 or CAP0_VBI1. Beige's sources carry no VBI data (no teletext,
-   captions or WSS), so every line is blank: samples at black level. */
+   CAP0_VBI0 or CAP0_VBI1. The samples are the line's waveform at the rate
+   ATI's WDM driver gives the VBI codecs in its KS_VBI_FRAME_INFO and
+   KS_VBIINFOHEADER (ATIVRVXX.SYS, 525 lines: 28.636363 MHz, lines 10-21,
+   1600 samples from 7.80 us after 0H; 625 lines: 29.498 MHz, lines 7-23,
+   2000 samples from 7.32 us): the source's teletext (625 lines) or line 21
+   captions (525) from vid_vbi.c, blanking at black level (10h) and white at
+   EBh. Stream line n is line n + 2 of the field: the driver captures stream
+   lines 0-20 and hands stream lines 8-19 to the codecs as lines 10-21 (seen
+   in the guest: a waveform put on stream line 11 reached the codecs as line
+   13). The driver also labels the buffer of our field 0 (CAP0_VBI_ODD) as
+   the second field, so each window gets the other field's data -- the field
+   before it, one field late: with this field's own, the CC Decoder read only
+   field 2's null pairs as field 1 and showed nothing. */
+#define VBI_RATE(pal)  ((pal) ? 29498000.0 : 28636363.0)
+#define VBI_T0_US(pal) ((pal) ? 7.32 : 7.80)
+#define VBI_WHITE   0xeb
 static void
 cap_vbi(aiw_t *aiw, int field)
 {
@@ -550,13 +564,22 @@ cap_vbi(aiw_t *aiw, int field)
     const int      last  = (vw >> 16) & 0xfff;
     uint32_t       width = (hw >> 16) & 0xffc;
     uint32_t       base  = aiw->cap[CAP_REG(field ? CAP0_VBI_EVEN : CAP0_VBI_ODD)];
+    const int      pal   = vinput_is_pal(aiw->vin);
 
     if (width > sizeof(aiw->line))
         width = sizeof(aiw->line);
     if (width && (last >= first)) {
-        memset(aiw->line, VBI_BLACK, width);
-        for (int l = first; l <= last; l++, base += width)
+        static uint32_t logged_vw, logged_hw;
+
+        if ((vw != logged_vw) || (hw != logged_hw)) {
+            pclog("AIW 128 Pro: VBI window lines %i-%i, H %08X (%u samples)\n", first, last, hw, width);
+            logged_vw = vw;
+            logged_hw = hw;
+        }
+        for (int l = first; l <= last; l++, base += width) {
+            vinput_vbi_raw(aiw->vin, 1, l + 2, aiw->line, (int) width, VBI_RATE(pal), VBI_T0_US(pal), VBI_BLACK, VBI_WHITE);
             cap_vram_store(aiw, base, aiw->line, width);
+        }
     }
     aiw->vbi_pre = field;
     aiw->cap_status |= field ? CAP_INT_VBI1 : CAP_INT_VBI0;

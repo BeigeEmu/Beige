@@ -110,6 +110,20 @@ extern int           vinput_has_signal(const vinput_t *vin);
 extern uint64_t      vinput_time_us(const vinput_t *vin);
 extern void          vinput_rgb_to_yuv(int r, int g, int b, uint8_t *y, uint8_t *u, uint8_t *v);
 
+/* VBI data (vid_vbi.c, vid_vbi.h): a source with a picture carries the
+   built-in teletext pages (625 lines) and captions (525) until its channel
+   names others ("none" for nothing; a .t42 file; a captions text file). */
+struct vinput_vbi_t;
+extern void vinput_src_set_vbi(vinput_src_t *src, const char *name, const char *teletext, const char *captions);
+/* The current field's packets and caption pair (never NULL). */
+extern const struct vinput_vbi_t *vinput_vbi(const vinput_t *vin);
+/* A line of the current field (prev: of the field before it, the other
+   parity) as a VBI capture samples it: field line `line`, n samples at
+   rate_hz from t0_us after 0H, the card's blanking and white sample values.
+   1 if it carries data. */
+extern int vinput_vbi_raw(const vinput_t *vin, int prev, int line, uint8_t *out, int n, double rate_hz, double t0_us,
+                          int blank, int white);
+
 /* FFmpeg media (vid_vinput_media.c; without FFmpeg, open returns NULL). */
 extern int             vinput_media_available(void);
 extern vinput_media_t *vinput_media_open(const char *url, int pal);

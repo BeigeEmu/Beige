@@ -54,6 +54,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vinput.h>
+#include <beige/vid_vbi.h>
 #include <beige/vid_capture.h>
 #include <beige/vid_tv.h>
 #include <beige/sound.h>
@@ -97,7 +98,10 @@ typedef struct celeb_t {
     uint16_t      clk_count;
     uint8_t       ttx_reg[12];        /* SAA5246A R0-R11 */
     uint8_t       ttx_mem[8][32][40]; /* its page memory: chapter, row, column */
-    uint8_t       ttx_req[4][10];     /* page requests, per acquisition circuit */
+    uint8_t       ttx_req[8][8];      /* page requests, per chapter (R2 bank + circuit) */
+    uint8_t       ttx_reqd;           /* chapters with a request written */
+    uint8_t       ttx_cap[8];         /* the magazine + 1 a chapter is taking rows of */
+    uint8_t       ttx_dq;             /* this field carried teletext */
     int           ttx_pos;
     uint8_t       ttx_sub;
     int           key_index; /* digital key: the VGA pixel index (-1: by 9Ch) */
@@ -697,6 +701,8 @@ prism_tv_update(celeb_t *dev)
     dev->signal = vinput_has_signal(dev->vin);
 }
 
+static void prism_ttx_field(celeb_t *dev);
+
 static void
 cel_field_timer(void *priv)
 {
@@ -720,6 +726,7 @@ cel_field_timer(void *priv)
             memcpy(&dev->frame[fl * 720 * 2], s, 720 * 2);
     }
     if (dev->prism) {
+        prism_ttx_field(dev);
         /* 61h: the DLL clears it and waits for bit 7 (freeze, 7:014Eh), 3
            (unfreeze, 7:019Ch), 4, 2 or 0: taken as events of the next field */
         dev->st61 |= 0x9f;
@@ -1839,10 +1846,23 @@ prism_saa_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *pri
    for": the DLL sets it with the request, the decoder clears it once the
    page has come in) and reading rows 0-25 (rows 32 and up are the
    chapter + 4: extension packets).
-   Our video sources carry no VBI lines, so no page ever arrives: R11B
-   says no teletext data (bit 1 clear), video present and locked (bit 0)
-   when the source has a signal, 525 lines (bit 7) on the NTSC plan, ROM 0
-   (SAA5246AP/E, West European), and PBLF stays set. */
+   Acquisition (prism_ttx_field()): each field's teletext packets
+   (vid_vbi.c, the channel's built-in pages or its .t42) are taken as the
+   chip's four circuits take them from the slicer -- a page header that
+   matches a chapter's request (magazine, page tens/units, subcode digits,
+   each with its DO CARE bit; HOLD set) starts that page: the chapter is
+   erased if C4 says so, row 0 gets the header (column 7 alpha white), row
+   25 columns 0-7 the page number, subcode and control bits as Table 1
+   lays them out, column 8 the magazine with FOUND (bit 4) clear and column
+   9 PBLF clear; rows 1-23 of that magazine then go into the chapter until
+   the next header of the magazine (of any magazine with C11, serial mode)
+   ends the page. While a chapter still looks for its page every header
+   rolls through row 0 (column 7 alpha green), and the time (columns
+   32-39) rolls always. 7-bit mode drops characters with a parity error.
+   R11B: video present and locked (bit 0) when the source has a signal,
+   teletext data (bit 1) when the field carried packets, 525 lines (bit 7)
+   on the NTSC plan, ROM 0 (SAA5246AP/E, West European). Our sources carry
+   teletext on 625-line channels only. */
 #define TTX_COLS 40
 
 static void
@@ -1854,6 +1874,10 @@ prism_ttx_power(celeb_t *dev)
     dev->ttx_mem[0][0][7] = 0x07; /* alpha white, the page on hold */
     dev->ttx_sub = 0;
     dev->ttx_pos = 0;
+    memset(dev->ttx_req, 0, sizeof(dev->ttx_req));
+    memset(dev->ttx_cap, 0, sizeof(dev->ttx_cap));
+    dev->ttx_reqd = 0;
+    dev->ttx_dq   = 0;
 }
 
 static uint8_t *
@@ -1891,7 +1915,7 @@ prism_ttx_read(UNUSED(void *bus), UNUSED(uint8_t addr), void *priv)
     uint8_t  v;
 
     if (dev->ttx_reg[0] & 0x01) {
-        v = (dev->pal ? 0x00 : 0x80) | (dev->signal ? 0x01 : 0x00);
+        v = (dev->pal ? 0x00 : 0x80) | (dev->ttx_dq ? 0x02 : 0x00) | (dev->signal ? 0x01 : 0x00);
         if (cel_log_on() >= 2)
             cel_log("WinTV-Prism: SAA5246A status %02X\n", v);
     } else {
@@ -1920,11 +1944,14 @@ prism_ttx_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *pri
         return 1;
     }
     if (r == 3) { /* page request data, column by column (SC2-SC0) */
-        const int circ = (dev->ttx_reg[2] >> 4) & 3;
+        const int circ = (dev->ttx_reg[2] >> 4) & 7;
         const int col  = dev->ttx_reg[2] & 7;
 
-        if (col < 10)
+        if (col < 7) {
             dev->ttx_req[circ][col] = data & 0x1f;
+            dev->ttx_reqd |= 1 << circ;
+            dev->ttx_cap[circ] = 0; /* a new request: look again */
+        }
         dev->ttx_reg[2] = (dev->ttx_reg[2] & 0xf8) | ((col + 1) & 7);
         if (cel_log_on() >= 2)
             cel_log("WinTV-Prism: SAA5246A circuit %i request column %i = %02X\n", circ, col, data);
@@ -1940,6 +1967,108 @@ prism_ttx_write(UNUSED(void *bus), UNUSED(uint8_t addr), uint8_t data, void *pri
     if ((r != 7) && (r != 11))
         dev->ttx_sub++;
     return 1;
+}
+
+/* A received character into the page memory: 7 bits with odd parity
+   (a parity error leaves the old one), or 8 bits in 8-bit mode (R1 bit 6). */
+static void
+prism_ttx_char(celeb_t *dev, uint8_t *dst, uint8_t c)
+{
+    if (dev->ttx_reg[1] & 0x40)
+        *dst = c;
+    else if (vbi_odd_parity(c) == c)
+        *dst = c & 0x7f;
+}
+
+static void
+prism_ttx_packet(celeb_t *dev, const uint8_t *p)
+{
+    const int a0 = vbi_unham84(p[0]);
+    const int a1 = vbi_unham84(p[1]);
+    int       mag;
+    int       row;
+
+    if ((a0 < 0) || (a1 < 0))
+        return;
+    mag = a0 & 7;
+    row = (a0 >> 3) | (a1 << 1);
+
+    if (row == 0) {
+        int c[8];
+        int serial;
+        int pu;
+        int pt;
+
+        for (int i = 0; i < 8; i++) {
+            if ((c[i] = vbi_unham84(p[2 + i])) < 0)
+                return;
+        }
+        pu     = c[0];
+        pt     = c[1];
+        serial = c[7] & 1; /* C11 */
+        for (int ch = 0; ch < 8; ch++) {
+            if (dev->ttx_cap[ch] && (serial || ((dev->ttx_cap[ch] - 1) == mag)))
+                dev->ttx_cap[ch] = 0; /* the page is complete */
+        }
+        for (int ch = 0; ch < 8; ch++) {
+            const uint8_t *rq = dev->ttx_req[ch];
+            uint8_t      (*m)[40] = dev->ttx_mem[ch];
+            int            match;
+
+            if (!(dev->ttx_reqd & (1 << ch)))
+                continue;
+            match = (!(rq[0] & 0x10) || ((rq[0] & 7) == mag)) && (!(rq[1] & 0x10) || ((rq[1] & 0x0f) == pt)) &&
+                    (!(rq[2] & 0x10) || ((rq[2] & 0x0f) == pu)) &&
+                    (!(rq[3] & 0x10) || ((rq[3] & 0x03) == (c[5] & 0x03))) && /* hours tens: S4 */
+                    (!(rq[4] & 0x10) || ((rq[4] & 0x0f) == c[4])) &&          /* hours units: S3 */
+                    (!(rq[5] & 0x10) || ((rq[5] & 0x07) == (c[3] & 0x07))) && /* minutes tens: S2 */
+                    (!(rq[6] & 0x10) || ((rq[6] & 0x0f) == c[2]));            /* minutes units: S1 */
+            if (match && (rq[0] & 0x08)) {
+                if (c[3] & 0x08) /* C4: erase page */
+                    memset(&m[1][0], 0x20, 24 * 40);
+                for (int i = 0; i < 32; i++)
+                    prism_ttx_char(dev, &m[0][8 + i], p[10 + i]);
+                m[0][7] = 0x07;
+                for (int i = 0; i < 8; i++)
+                    m[25][i] = (uint8_t) c[i];
+                m[25][8] = (uint8_t) mag; /* FOUND (bit 4) low: found */
+                m[25][9] = 0x00;          /* PBLF clear */
+                if (!dev->ttx_cap[ch])
+                    cel_log("WinTV-Prism: SAA5246A chapter %i takes page %i%X%X\n", ch, mag ? mag : 8, pt, pu);
+                dev->ttx_cap[ch] = (uint8_t) (mag + 1);
+            } else if (!(dev->ttx_reg[0] & 0x08)) { /* DISABLE HDR ROLL clear */
+                if ((m[25][8] & 0x10) || (m[25][9] & 0x20)) { /* still looking: the rolling header */
+                    for (int i = 0; i < 24; i++)
+                        prism_ttx_char(dev, &m[0][8 + i], p[10 + i]);
+                    m[0][7] = 0x02;
+                }
+                for (int i = 24; i < 32; i++) /* the time rolls always */
+                    prism_ttx_char(dev, &m[0][8 + i], p[10 + i]);
+            }
+        }
+        return;
+    }
+    if (row > 23)
+        return; /* X/24 and the extension packets are not taken */
+    for (int ch = 0; ch < 8; ch++) {
+        if (dev->ttx_cap[ch] && ((dev->ttx_cap[ch] - 1) == mag)) {
+            for (int i = 0; i < 40; i++)
+                prism_ttx_char(dev, &dev->ttx_mem[ch][row][i], p[2 + i]);
+        }
+    }
+}
+
+/* The field's teletext packets, as the slicer hands them over. */
+static void
+prism_ttx_field(celeb_t *dev)
+{
+    const vinput_vbi_t *vbi = vinput_vbi(dev->vin);
+
+    dev->ttx_dq = dev->signal && (vbi->ttx_n > 0);
+    if (!dev->ttx_dq || (dev->ttx_reg[1] & 0x20)) /* ACQ off */
+        return;
+    for (int i = 0; i < vbi->ttx_n; i++)
+        prism_ttx_packet(dev, vbi->ttx[i]);
 }
 
 /* --- Device -------------------------------------------------------------- */

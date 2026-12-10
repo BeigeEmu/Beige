@@ -1087,12 +1087,24 @@ bt_capture_field(bt848_t *dev, int odd)
            picture program met the next field) */
         const int lines = (g.vdelay + 2) >> 1;
 
+        /* 8 x Fsc samples (data sheet: VBI data output interface) from
+           VBI_HDELAY CLKx1s after HRESET, the first at 244 samples from 0H
+           with VBI_HDELAY 0 (bttv's VBI offset); the first line is line 7
+           (625) or 10 (525) of the field, as bttv numbers them. The
+           source's teletext or captions (vid_vbi.c), blanking at 3Ch. */
+        const double rate = pal ? 35468950.0 : 28636363.0;
+        const double t0   = (244.0 + (double) ((R8(0x0e4) >> 2) * 2)) * 1.0e6 / rate;
+
         bt_q_mark(r, ST_FM1);
         for (int l = 0; (l < lines) && pkt; l++) {
             uint8_t *b = bt_q_line(r, pkt * 4, 0, 0);
 
-            if (b)
-                memset(b, 0x3c, pkt * 4);
+            if (b) {
+                if (dev->vin)
+                    vinput_vbi_raw(dev->vin, 0, (pal ? 7 : 10) + l, b, pkt * 4, rate, t0, 0x3c, 0xc8);
+                else
+                    memset(b, 0x3c, pkt * 4);
+            }
         }
     }
 

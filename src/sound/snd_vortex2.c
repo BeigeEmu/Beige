@@ -118,7 +118,7 @@ typedef struct vortex2_t {
        thread, read by the emulation thread. Opened only while a record
        channel runs with the record select on Mic or Line In. */
 #define IN_RING 32768
-    int16_t           in_ring[IN_RING * 2];
+    int16_t           in_ring[IN_RING * 4]; /* Beige: host L/R, line L/R a frame */
     volatile uint32_t in_wr, in_rd;
     double            in_frac;
     int               in_rate, in_primed, in_started, in_idle;
@@ -691,8 +691,9 @@ vortex2_filter_line_in(int channel, double *buffer, void *priv)
     *buffer *= channel ? ((double) lr * mr / (32768.0 * 32768.0)) : ((double) ll * ml / (32768.0 * 32768.0));
 }
 
-/* The host's input, as sound.c hands it over. Kept within a quarter
-   second of the ADC. */
+/* The host's input, as sound.c hands it over, with the emulated line input
+   (a TV card cabled to it; the host's input while nothing drives it). Kept
+   within a quarter second of the ADC. */
 static void
 vortex2_in_put_buffer(int16_t *buffer, int len, void *priv)
 {
@@ -703,11 +704,14 @@ vortex2_in_put_buffer(int16_t *buffer, int len, void *priv)
         return;
 
     dev->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
+    const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);
     for (int c = 0; c < len; c++) {
         const uint32_t i = dev->in_wr % IN_RING;
 
-        dev->in_ring[i * 2]     = buffer[c * 2];
-        dev->in_ring[i * 2 + 1] = buffer[c * 2 + 1];
+        dev->in_ring[i * 4]     = buffer[c * 2];
+        dev->in_ring[i * 4 + 1] = buffer[c * 2 + 1];
+        dev->in_ring[i * 4 + 2] = eline ? eline[c * 2] : buffer[c * 2];
+        dev->in_ring[i * 4 + 3] = eline ? eline[c * 2 + 1] : buffer[c * 2 + 1];
         dev->in_wr++;
     }
 
@@ -720,30 +724,31 @@ vortex2_in_put_buffer(int16_t *buffer, int len, void *priv)
     }
 }
 
-/* One frame of the host's input at 48 kHz (linear interpolation; silence
-   until 40 ms is in hand, as the host's input arrives in 20 ms blocks). */
+/* One frame of the host's input (in[0..1]) and the line input (in[2..3])
+   at 48 kHz (linear interpolation; silence until 40 ms is in hand, as the
+   host's input arrives in 20 ms blocks). */
 static void
-vortex2_in_frame(vortex2_t *dev, float *l, float *r)
+vortex2_in_frame(vortex2_t *dev, float *in)
 {
     const uint32_t avail = dev->in_wr - dev->in_rd;
 
     if (!dev->in_started) {
-        *l = *r = 0.0f;
+        in[0] = in[1] = in[2] = in[3] = 0.0f;
         return;
     }
     if (!dev->in_primed && dev->in_rate && avail >= (uint32_t) (dev->in_rate / 25))
         dev->in_primed = 1;
     if (!dev->in_primed || avail < 2) {
         dev->in_primed = 0;
-        *l = *r = 0.0f;
+        in[0] = in[1] = in[2] = in[3] = 0.0f;
         return;
     }
 
-    const uint32_t i0 = dev->in_rd % IN_RING, i1 = (dev->in_rd + 1) % IN_RING;
+    const uint32_t i0 = (dev->in_rd % IN_RING) * 4, i1 = ((dev->in_rd + 1) % IN_RING) * 4;
     const float    f  = (float) dev->in_frac;
 
-    *l = (dev->in_ring[i0 * 2] + (dev->in_ring[i1 * 2] - dev->in_ring[i0 * 2]) * f) / 32768.0f;
-    *r = (dev->in_ring[i0 * 2 + 1] + (dev->in_ring[i1 * 2 + 1] - dev->in_ring[i0 * 2 + 1]) * f) / 32768.0f;
+    for (int ch = 0; ch < 4; ch++)
+        in[ch] = (dev->in_ring[i0 + ch] + (dev->in_ring[i1 + ch] - dev->in_ring[i0 + ch]) * f) / 32768.0f;
 
     dev->in_frac += (double) dev->in_rate / 48000.0;
     while (dev->in_frac >= 1.0 && dev->in_wr - dev->in_rd > 1) {
@@ -812,7 +817,9 @@ host_codec_write(void *priv, uint8_t reg, uint16_t val)
    steps from 0 dB, bit 15 mutes), from what the record select (0x1a) picks
    on each channel: CD audio (source 1), resampled from 44.1 to 48 kHz; the
    host's audio input as the microphone (source 0: mono, with the 20 dB
-   boost of 0x0e bit 6) and as Line In (source 4). The other sources (video,
+   boost of 0x0e bit 6) and as Line In (source 4) while nothing emulated
+   drives the line input (Beige: a TV card cabled to it is recorded there
+   instead). The other sources (video,
    aux, the stereo and mono mixes, phone) record silence.
 
    The CD reaches the card as an analog signal, and the driver sets the
@@ -873,17 +880,17 @@ host_codec_adc(void *priv, float *l, float *r, int n)
         l[i] = (dev->cd_prev[0] + (dev->cd_cur[0] - dev->cd_prev[0]) * f) * gl;
         r[i] = (dev->cd_prev[1] + (dev->cd_cur[1] - dev->cd_prev[1]) * f) * gr;
         if (host_in) {
-            float hl, hr;
-            vortex2_in_frame(dev, &hl, &hr);
-            float mic = (hl + hr) * 0.5f * mb;
+            float in[4];
+            vortex2_in_frame(dev, in);
+            float mic = (in[0] + in[1]) * 0.5f * mb;
             if (sl == 0)
                 l[i] += mic * rgl;
             else if (sl == 4)
-                l[i] += hl * rgl;
+                l[i] += in[2] * rgl;
             if (sr == 0)
                 r[i] += mic * rgr;
             else if (sr == 4)
-                r[i] += hr * rgr;
+                r[i] += in[3] * rgr;
         }
     }
 #ifdef ENABLE_VORTEX2_LOG
@@ -1398,7 +1405,7 @@ vortex2_init(UNUSED(const device_t *info))
 #endif
     host.codec_adc   = host_codec_adc;
 
-    sound_in_add_handler(vortex2_in_put_buffer, dev);
+    sound_in_add_handler_ex(vortex2_in_put_buffer, dev, SOUND_IN_OWN_INPUTS); /* Beige */
 
     timer_add(&dev->irq_timer, vortex2_irq_timer, dev, 0);
 
