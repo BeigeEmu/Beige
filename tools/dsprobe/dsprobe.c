@@ -38,6 +38,12 @@
      pal        put the decoder in PAL-B and, as ATI MMC's TV does, set the VBI
                 pin's format to its 625-line caps (IAMStreamConfig::SetFormat)
                 before anything connects it: then the driver captures PAL VBI
+     teegrab    with pal vbidump: the VBI pin -> the KS Tee (MSTEE, KSCATEGORY_SPLITTER)
+                by hand -> Sample Grabber, a kernel-to-kernel hop with no codec
+     ntscfmt    SetFormat the VBI pin's 525-line caps first (as pal does the 625-line)
+     (always)   the VBI pin's and its peer's KSPROPSETID_Connection state, framing,
+                through IOCTL_KS_PROPERTY on their kernel handles, before and 1.5 s
+                after Run
      stay       keep running until its message box is closed
    A message box says when it is done. Read the log and the AVI from the rig's
    disk on the host. */
@@ -70,6 +76,7 @@ static const GUID G_PINCAT_TTX     = {0xfb6c4288,0x0353,0x11d1,{0x90,0x5f,0x00,0
 static const GUID G_PINCAT_CC      = {0xfb6c4289,0x0353,0x11d1,{0x90,0x5f,0x00,0x00,0xc0,0xcc,0x16,0xba}};
 static const GUID G_FMT_VBI        = {0xf72a76e0,0xeb0a,0x11d0,{0xac,0xe4,0x00,0x00,0xc0,0xcc,0x16,0xba}};
 static const GUID G_CLSID_WSTDEC   = {0x70bc06e0,0x5666,0x11d3,{0xa1,0x84,0x00,0x10,0x5a,0xef,0x9f,0x33}};
+static const GUID G_KSCAT_SPLITTER = {0x0a4252a0,0x7e70,0x11d0,{0xa5,0xd6,0x28,0xdb,0x04,0xc1,0x00,0x00}};
 static const GUID G_KSCAT_VBICODEC = {0x07dad660,0x22f1,0x11d1,{0xa9,0xf4,0x00,0xc0,0x4f,0xbb,0xde,0x8f}};
 
 typedef struct { ULONG Size, Count; } KSMI;
@@ -288,6 +295,45 @@ static const GUID G_KSPROPSETID_VBICodecFiltering = {0xcafeb0ca,0x8715,0x11d0,{0
 
 /* the CC Decoder's (ccdecode.sys) codec filtering state: scan lines requested
    (1) and discovered (2), substreams requested (3) and discovered (4), statistics (5) */
+/* KSPROPERTY_CONNECTION_ALLOCATORFRAMING (KSPROPSETID_Connection 3) of a pin
+   and of the pin it is connected to: the buffers a kernel-to-kernel
+   connection allocates (OptionsFlags, PoolType, Frames, FrameSize,
+   FileAlignment, Reserved) */
+static const GUID G_KSPROPSETID_Connection = {0x1d58c920,0xac9b,0x11cf,{0xa5,0xd6,0x28,0xdb,0x04,0xc1,0x00,0x00}};
+/* through the pin's kernel handle (IKsObject::KsGetObjectHandle, vtable 3)
+   and IOCTL_KS_PROPERTY: IKsPropertySet on a proxy pin does not pass this set on */
+static const GUID G_IID_KsObject = {0x423c13a2,0x2070,0x11d0,{0x9e,0xf7,0x00,0xaa,0x00,0xa2,0x16,0xa1}};
+typedef HANDLE (__stdcall *KSHANDLE)(void *);
+static void framing1(const char *name, IPin *pin)
+{
+    static const int ids[4] = { 0, 2, 3, 6 };
+    void **ko = NULL; HANDLE h; DWORD buf[64], got; int id, n; BOOL ok;
+    struct { GUID Set; ULONG Id; ULONG Flags; } prop;
+    if (FAILED(IPin_QueryInterface(pin, &G_IID_KsObject, (void **) &ko)) || !ko) { L("%s: no IKsObject (user-mode pin)", name); return; }
+    h = ((KSHANDLE) (*(void ***) ko)[3])(ko);
+    ((IUnknown *) ko)->lpVtbl->Release((IUnknown *) ko);
+    L("%s: kernel handle %08lX", name, (DWORD) h);
+    for (n = 0; n < 4; n++) { /* 0 state, 2 data format, 3 allocator framing, 6 framing ex */
+        id = ids[n];
+        memset(buf, 0, sizeof(buf)); got = 0;
+        prop.Set = G_KSPROPSETID_Connection; prop.Id = id; prop.Flags = 1; /* GET */
+        ok = DeviceIoControl(h, 0x002F0003, &prop, sizeof(prop), buf, sizeof(buf), &got, NULL);
+        L("%s connection property %d: %s (%lu) %lu bytes: %08lX %08lX %08lX %08lX %08lX %08lX", name, id, ok ? "ok" : "failed",
+          ok ? 0 : GetLastError(), got, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
+        if (id == 2 && ok && got >= 44 + 28) {
+            DWORD *v = buf + 11; /* KSDATAFORMAT (44 bytes), then the KS_VBIINFOHEADER */
+            L("    format: lines %lu-%lu rate %lu std %08lX samples %lu size %lu", v[0], v[1], v[2], v[7], v[8], v[10]);
+        }
+    }
+}
+static void framing(IPin *pin)
+{
+    IPin *to = NULL;
+    if (!pin) return;
+    framing1("VBI pin", pin);
+    if (SUCCEEDED(IPin_ConnectedTo(pin, &to)) && to) { framing1("VBI pin's peer", to); IPin_Release(to); }
+}
+
 static void kps_dump(const char *name, IUnknown *u)
 {
     KPS *k; DWORD buf[64], got; int id, i; HRESULT hr; char line[600], *q;
@@ -420,7 +466,7 @@ static HRESULT vbi_connect_pal(FLT *cap, IBaseFilter *dst)
    connects it: the stream caps whose KS_VBIINFOHEADER VideoStandard has
    PAL_B (10h). After that the pin offers that type alone, and the driver
    captures VBI on 625 lines. */
-static void vbi_setformat(FLT *cap)
+static void vbi_setformat(FLT *cap, DWORD stdmask)
 {
     IAMStreamConfig *sc; AM_MEDIA_TYPE *mt; int i, n = 0, sz = 0, k; HRESULT hr; BYTE caps[256];
     for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) break;
@@ -437,7 +483,7 @@ static void vbi_setformat(FLT *cap)
         if (IsEqualGUID(&mt->formattype, &G_FMT_VBI) && mt->pbFormat && mt->cbFormat >= 44) {
             ULONG *v = (ULONG *) mt->pbFormat;
             L("vbifmt: caps %d lines %lu-%lu rate %lu std %08lX samples %lu size %lu", k, v[0], v[1], v[2], v[7], v[8], v[10]);
-            if (v[7] & 0x10) {
+            if (v[7] & stdmask) {
                 hr = IAMStreamConfig_SetFormat(sc, mt);
                 L("vbifmt: SetFormat(caps %d) hr=%08lX", k, hr);
                 k = n;
@@ -607,7 +653,8 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
     }
     if (!cap) { L("no capture filter with capture/videoport pins"); goto done; }
     L("capture filter: '%s'", cap->name);
-    if (strstr(cmd, "pal")) vbi_setformat(cap);
+    if (strstr(cmd, "pal")) vbi_setformat(cap, 0x10);
+    else if (strstr(cmd, "ntscfmt")) vbi_setformat(cap, 0x01); /* NTSC_M: the 525-line caps, set the same way */
     hr = CoCreateInstance(&CLSID_CaptureGraphBuilder2, NULL, CLSCTX_INPROC_SERVER, &IID_ICaptureGraphBuilder2, (void **) &cb);
     L("CaptureGraphBuilder2 %08lX", hr);
     if (SUCCEEDED(hr)) {
@@ -744,15 +791,33 @@ int PASCAL WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
                 }
             }
         }
+        if (strstr(cmd, "teegrab")) {
+            /* "teegrab": the VBI pin -> the KS Tee (MSTEE, from KSCATEGORY_SPLITTER)
+               by hand, with no codec after it; vbidump then hangs the grabber on it */
+            int nf0 = NF, k, v; IPin *in;
+            load_cat(de, &G_KSCAT_SPLITTER, "splitter");
+            for (v = 0; v < cap->np; v++) if (cap->p[v].hascat && IsEqualGUID(&cap->p[v].cat, &G_PINCAT_VBI)) break;
+            for (k = nf0; k < NF; k++) {
+                L("  splitter '%s'", F[k].name);
+                if (v < cap->np && (in = first_pin(F[k].f, PINDIR_INPUT)) != NULL) {
+                    hr = IGraphBuilder_ConnectDirect(G, cap->p[v].pin, in, NULL);
+                    L("ConnectDirect VBI pin -> '%s': hr=%08lX", F[k].name, hr);
+                    IPin_Release(in);
+                    if (SUCCEEDED(hr)) break;
+                }
+            }
+        }
         if (strstr(cmd, "vbidump") && strstr(cmd, "pal")) vbi_grab(cb, cap, 1);
     }
     dump_graph();
+    for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) framing(cap->p[i].pin);
     l21_on();
     wst_on();
     if (!norun && SUCCEEDED(IGraphBuilder_QueryInterface(G, &IID_IMediaControl, (void **) &mc))) {
         OAFilterState st = -1; DWORD t0; MSG msg;
         hr = IMediaControl_Run(mc); L("Run hr=%08lX", hr);
         wst_window();
+        for (i = 0; i < cap->np; i++) if (cap->p[i].hascat && IsEqualGUID(&cap->p[i].cat, &G_PINCAT_VBI)) { Sleep(1500); framing(cap->p[i].pin); }
         t0 = GetTickCount();
         while (GetTickCount() - t0 < (DWORD) secs * 1000) {
             while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessage(&msg); }
