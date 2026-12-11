@@ -1415,8 +1415,13 @@ machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, c
         ich2_clock = device_add(clock ? clock : ics9xxx_get(ICS9250_08));
     device_add(flash);
     /* The 845 takes 64 Mbit and larger SDRAM only (12-13 row bits, 4 banks:
-       its BIOS stops at POST EEh on anything else): modules of 128 MB up. */
-    spd_register_ex(SPD_TYPE_SDRAM, 0x7, (mch == &i845_device) ? 128 : 0, 512);
+       its BIOS stops at POST EEh on anything else): modules of 128 MB up,
+       rows past 128 MB with 10 or 11 column bits (256/512 MB rows, 13 x 10
+       and 13 x 11), and 1 GB modules: 3 GB in its three DIMMs. */
+    if (mch == &i845_device)
+        spd_register_ex(SPD_TYPE_SDRAM, 0x7, 128, 1024, 13);
+    else
+        spd_register_ex(SPD_TYPE_SDRAM, 0x7, 0, 512, 0);
 }
 
 static void

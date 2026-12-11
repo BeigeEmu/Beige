@@ -174,11 +174,30 @@ spd_write_part_no(char *part_no, char *type, uint16_t size)
     return sprintf(part_no, EMU_NAME "-%s-%03d%c", type, size, size_unit);
 }
 
+/* Beige: an SDRAM row's address bits. The generic modules keep 9 column
+   bits and add row bits as the row grows (a 256 MB row is 14 x 9), which no
+   real part has; a controller that decodes no more than max_row_bits row
+   bits (0: no limit) gets the extra bits as columns instead, as real
+   modules have them (the Intel 845's table 14: 13 x 10 for 256 MB rows of
+   256 Mbit x8 or 512 Mbit x16, 13 x 11 for 512 MB rows of 512 Mbit x8). */
+static void
+spd_sdram_row_bits(uint16_t row_size, uint8_t max_row_bits, uint8_t *row_bits, uint8_t *col_bits)
+{
+    uint8_t bits = 6 + log2i(row_size);
+
+    *col_bits = 9;
+    if (max_row_bits && (bits > max_row_bits)) {
+        *col_bits += bits - max_row_bits;
+        bits = max_row_bits;
+    }
+    *row_bits = SPD_ROLLUP(bits);
+}
+
 /* Beige: a board whose memory controller takes no smaller modules gives
    its minimum (the Intel 845's 12-row SDRAM: 128 MB, two 64 MB rows); 0 is
-   the RAM type's own. */
+   the RAM type's own. max_row_bits: see spd_sdram_row_bits(). */
 void
-spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t max_module_size)
+spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t max_module_size, uint8_t max_row_bits)
 {
     uint8_t      slot;
     uint8_t      slot_count;
@@ -186,6 +205,8 @@ spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t
     uint16_t     min_module_size;
     uint16_t     rows[SPD_MAX_SLOTS];
     uint16_t     asym;
+    uint8_t      rbits;
+    uint8_t      cbits;
     spd_edo_t   *edo_data;
     spd_sdram_t *sdram_data;
 
@@ -284,11 +305,13 @@ spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t
                 sdram_data->bytes_used = 0x80;
                 sdram_data->spd_size   = 0x08;
                 sdram_data->mem_type   = ram_type;
-                sdram_data->row_bits   = SPD_ROLLUP(6 + log2i(spd_modules[slot]->row1)); /* first row */
-                sdram_data->col_bits   = 9;
-                if (spd_modules[slot]->row1 != spd_modules[slot]->row2) {                        /* the upper 4 bits of row_bits/col_bits should be 0 on a symmetric module */
-                    sdram_data->row_bits |= SPD_ROLLUP(6 + log2i(spd_modules[slot]->row2)) << 4; /* second row, if different from first */
-                    sdram_data->col_bits |= 9 << 4;                                              /* same as first row, but just in case */
+                spd_sdram_row_bits(spd_modules[slot]->row1, max_row_bits, &rbits, &cbits); /* first row */
+                sdram_data->row_bits = rbits;
+                sdram_data->col_bits = cbits;
+                if (spd_modules[slot]->row1 != spd_modules[slot]->row2) { /* the upper 4 bits of row_bits/col_bits should be 0 on a symmetric module */
+                    spd_sdram_row_bits(spd_modules[slot]->row2, max_row_bits, &rbits, &cbits); /* second row, if different from first */
+                    sdram_data->row_bits |= rbits << 4;
+                    sdram_data->col_bits |= cbits << 4;
                 }
                 sdram_data->rows           = 2;
                 sdram_data->data_width_lsb = 64;
@@ -623,5 +646,5 @@ static const device_t spd_device = {
 void
 spd_register(uint8_t ram_type, uint8_t slot_mask, uint16_t max_module_size)
 {
-    spd_register_ex(ram_type, slot_mask, 0, max_module_size);
+    spd_register_ex(ram_type, slot_mask, 0, max_module_size, 0);
 }
