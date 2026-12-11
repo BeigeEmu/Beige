@@ -61,6 +61,8 @@ void     device_reset_all(UNUSED(uint32_t f)) { }
 int      pause_on_sleep;
 int      dopause;
 void     plat_pause(UNUSED(int p)) { }
+void     runctl_pause(UNUSED(run_pause_t r)) { }
+void     runctl_resume(UNUSED(run_pause_t r)) { }
 void     machine_set_power_button(UNUSED(int t), UNUSED(void (*p)(void *)), UNUSED(void *v)) { }
 void     device_reset_all_but(UNUSED(uint32_t f), UNUSED(const device_t *skip)) { }
 const device_t nvr_at_device = { 0 };
