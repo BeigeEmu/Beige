@@ -2062,6 +2062,12 @@ codegen_backend_prologue(codeblock_t *block)
     host_arm64_SUBX_IMM(block, REG_CPUSTATE, REG_X0, 128);
 
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
+    /*A linked entry comes in after the SUB above: its X0 is the exit's slot
+      (2026-12-11: at 24 it ran the SUB, X29 pointed into codegen_link_slots
+      and the first load read a TLB table pointer of 0 -- a segfault at the
+      first linked block, macOS)*/
+    if (block_pos != BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET)
+        fatal("codegen_backend_prologue - link entry at %i\n", block_pos);
     link_site = 0;
 #    endif
 

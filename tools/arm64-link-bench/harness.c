@@ -212,3 +212,24 @@ h_result(void)
 
 void    *h_cpu_states = cpu_states;
 uint64_t h_state_size = sizeof(cpu_state_t);
+
+/* A block's prologue, as codegen_block_start_recompile() makes it, followed
+   by B . (h_pro_end): h_pro the block's start, h_pro_entry where a linked jump
+   comes in (CODEGEN_LINK_ENTRY_OFFSET). From the start X29 comes from X0; from
+   the link entry X29 must stay as it is -- X0 is then the exit's slot. */
+static codeblock_t h_pro_block;
+uint8_t           *h_pro;
+uint8_t           *h_pro_entry;
+uint8_t           *h_pro_end;
+
+void
+h_prologue(void)
+{
+    block_write_data = codeblock_allocator_get_ptr(NULL) + 0x8000;
+    h_pro            = block_write_data;
+    codegen_backend_prologue(&h_pro_block);
+    h_pro_entry                                         = h_pro + BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET;
+    h_pro_end                                           = &block_write_data[block_pos];
+    *(uint32_t *) &block_write_data[block_pos]          = 0x14000000; /* B . */
+    block_pos += 4;
+}

@@ -262,5 +262,35 @@ check('AP on its thread, own target due: miss', run(1, 90000, 90005, -1, st=1), 
 check('AP on its thread, its IRR bit set: miss', run(1, 90000, 1 << 62, 2, st=1), 'miss', slot0=0)
 check('AP on its thread, only the BSP\'s IRR bit: hit', run(1, 90000, 1 << 62, 1, st=1), 'hit', slot0=0)
 check('AP on its thread, codegen_mutating set: miss', run(1, 90000, 1 << 62, -1, st=1, mutating=1), 'miss', slot0=0)
+# A block's prologue: from its start X29 = X0 - 128; from the link entry X29
+# stays (X0 is the exit's slot there; 2026-12-11, the macOS segfault)
+call('h_prologue')
+pro, pro_entry, pro_end = q('h_pro'), q('h_pro_entry'), q('h_pro_end')
+
+
+def run_prologue(start, x0, x29):
+    def hook(uc, address, size, user):
+        if address == pro_end:
+            uc.emu_stop()
+    h = mu.hook_add(UC_HOOK_CODE, hook)
+    mu.reg_write(UC_ARM64_REG_X0, x0)
+    mu.reg_write(UC_ARM64_REG_X29, x29)
+    mu.reg_write(UC_ARM64_REG_SP, STACK - 0x100)
+    mu.emu_start(start, STOP, count=100)
+    mu.hook_del(h)
+    return mu.reg_read(UC_ARM64_REG_X29)
+
+
+def check_x29(label, got, want):
+    global fails
+    ok = got == want
+    if not ok:
+        fails += 1
+    print('%-58s %-4s %s' % (label, '', 'ok' if ok else 'FAIL X29 %x, want %x' % (got, want)))
+
+
+st1 = cpu_states + state_size
+check_x29('prologue from the start: X29 = X0 - 128', run_prologue(pro, st1 + 128, 0x1111), st1)
+check_x29('prologue from the link entry: X29 kept', run_prologue(pro_entry, 0xdead0000, st1), st1)
 print('FAILED %d' % fails if fails else 'all passed')
 sys.exit(1 if fails else 0)
