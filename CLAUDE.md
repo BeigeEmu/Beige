@@ -2737,7 +2737,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
   - Pentium 4 (2026-11-14, branch `pentium4-845`; `F:\Claude\Beige\Reports\Pentium 4 and Intel 845 2026-11-14.md`):
     `CPU_PENTIUM4`, the Willamette in the mPGA478 (`CPU_PKG_SOCKET478`, bit 31; D0 0F12h, 1.4-2.0 GHz, family
-    `pentium4_willamette`). CPUID: SSE2, CLFSH, DS, ACPI, SS, TM, brand index 8, leaf 2 665B5001h/007A7000h, the
+    `pentium4_willamette`; plus 0.6 and 0.8 GHz, 6x and 8x parts Intel never sold, added 2026-12-11 at the owner's
+    request: the P4B's BIOS 1013 POSTs both and Linux 6.6 runs on them). CPUID: SSE2, CLFSH, DS, ACPI, SS, TM, brand index 8, leaf 2 665B5001h/007A7000h, the
     brand string (`p4_brand_string()`). Its own MSRs in `p4_rdmsr()`/`p4_wrmsr()` (platform ID 2 = processor
     flag 04h, EBC_*_POWERON, EBC_FREQUENCY_ID ratio in 31:24, MCG_CAP 000A0304h and 180h-18Ah, thermal, MISC_ENABLE,
     LER/LBR, counters/CCCRs/ESCRs/PEBS stored), the rest the P6 code's; no top-bits filter. BIOS updates are

@@ -10305,6 +10305,45 @@ const cpu_family_t cpu_families[] = {
         .name          = "Pentium 4 (Willamette)",
         .internal_name = "pentium4_willamette",
         .cpus          = (const CPU[]) {
+            /* Beige: 0.6 and 0.8 are speeds Intel never sold (the slowest
+               Willamette was 1.3 GHz, the slowest mPGA478 one 1.4): a 6x and an
+               8x part on the 100 MHz bus, the owner's choice for slower P4
+               machines (2026-12-11). Cycle counts scaled from the 1.4's. The
+               P4B's BIOS 1013 POSTs both and Linux runs on them. */
+            {
+                .name               = "0.6",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 600000000,
+                .multi              = 6.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 54,
+                .mem_write_cycles   = 54,
+                .cache_read_cycles  = 18,
+                .cache_write_cycles = 18,
+                .atclk_div          = 72
+            },
+            {
+                .name               = "0.8",
+                .cpu_type           = CPU_PENTIUM4,
+                .fpus               = fpus_internal,
+                .rspeed             = 800000000,
+                .multi              = 8.0,
+                .voltage            = 1750,
+                .edx_reset          = 0xf12,
+                .cpuid_model        = 0xf12,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 72,
+                .mem_write_cycles   = 72,
+                .cache_read_cycles  = 24,
+                .cache_write_cycles = 24,
+                .atclk_div          = 96
+            },
             {
                 .name               = "1.4",
                 .cpu_type           = CPU_PENTIUM4,
