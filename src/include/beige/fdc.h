@@ -73,6 +73,7 @@
 #define FDC_FLAG_PNP            0x80000000 /* FDC is PnP */
 /* Beige: every bit of the low 32 is taken (82078, IGNORE_DENSEL_FORCE moved); flags are 64-bit. */
 #define FDC_FLAG_PC98           0x100000000ULL /* PC-98 selects drives in command bytes (upstream: 0x20000000) */
+#define FDC_FLAG_W83977         0x200000000ULL /* Winbond W83977 (upstream: 0x100000000, Beige's PC-98 bit) */
 
 typedef struct sector_id_fields_t {
     uint8_t c;
