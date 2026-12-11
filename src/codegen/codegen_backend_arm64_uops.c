@@ -1484,7 +1484,7 @@ codegen_LOAD_SEG(codeblock_t *block, uop_t *uop)
     if (!REG_IS_W(src_size))
         fatal("LOAD_SEG %02x %p\n", uop->src_reg_a_real, uop->p);
 
-    host_arm64_MOVX_IMM(block, REG_ARG1, (uint64_t) uop->p);
+    host_arm64_addr(block, REG_ARG1, uop->p);
     host_arm64_AND_IMM(block, REG_ARG0, src_reg, 0xffff);
     if ((uop->p == &cpu_state.seg_ds) || (uop->p == &cpu_state.seg_es) || (uop->p == &cpu_state.seg_fs) || (uop->p == &cpu_state.seg_gs))
         host_arm64_call(block, (void *) loadseg_pm_fast);
@@ -1832,7 +1832,7 @@ codegen_MOV_IMM(codeblock_t *block, uop_t *uop)
 static int
 codegen_MOV_PTR(codeblock_t *block, uop_t *uop)
 {
-    host_arm64_MOVX_IMM(block, uop->dest_reg_a_real, (uint64_t) uop->p);
+    host_arm64_addr(block, uop->dest_reg_a_real, uop->p);
 
     return 0;
 }
@@ -1981,9 +1981,9 @@ codegen_FP_CONTROL_SET(codeblock_t *block, uop_t *uop)
         host_arm64_UBFX(block, REG_TEMP, src_reg, 10, 2);
         host_arm64_ORR_REG(block, REG_TEMP, REG_WZR, REG_TEMP, 3);
         host_arm64_STR_IMM_W(block, REG_TEMP, REG_CPUSTATE, (uintptr_t) &cpu_state.new_fp_control - (uintptr_t) &cpu_state);
-        host_arm64_MOVX_IMM(block, REG_TEMP2, (uint64_t) (uintptr_t) &fpu_ferr);
+        host_arm64_addr(block, REG_TEMP2, &fpu_ferr);
         host_arm64_STR_IMM_W(block, REG_WZR, REG_TEMP2, 0);
-        host_arm64_MOVX_IMM(block, REG_TEMP2, (uint64_t) (uintptr_t) &fpu_ignne);
+        host_arm64_addr(block, REG_TEMP2, &fpu_ignne);
         host_arm64_STR_IMM_W(block, REG_WZR, REG_TEMP2, 0);
     } else
         fatal("FP_CONTROL_SET %02x\n", uop->src_reg_a_real);
@@ -1996,7 +1996,7 @@ codegen_MOV_REG_PTR(codeblock_t *block, uop_t *uop)
     int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
     int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real);
 
-    host_arm64_MOVX_IMM(block, REG_TEMP, (uint64_t) uop->p);
+    host_arm64_addr(block, REG_TEMP, uop->p);
     if (REG_IS_L(dest_size)) {
         host_arm64_LDR_IMM_W(block, dest_reg, REG_TEMP, 0);
     } else if (REG_IS_Q(dest_size) || REG_IS_D(dest_size)) {
@@ -2012,7 +2012,7 @@ codegen_MOVZX_REG_PTR_8(codeblock_t *block, uop_t *uop)
     int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
     int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real);
 
-    host_arm64_MOVX_IMM(block, REG_TEMP, (uint64_t) uop->p);
+    host_arm64_addr(block, REG_TEMP, uop->p);
     if (REG_IS_L(dest_size)) {
         host_arm64_LDRB_IMM_W(block, dest_reg, REG_TEMP, 0);
     } else if (REG_IS_W(dest_size)) {
@@ -2032,7 +2032,7 @@ codegen_MOVZX_REG_PTR_16(codeblock_t *block, uop_t *uop)
     int dest_reg  = HOST_REG_GET(uop->dest_reg_a_real);
     int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real);
 
-    host_arm64_MOVX_IMM(block, REG_TEMP, (uint64_t) uop->p);
+    host_arm64_addr(block, REG_TEMP, uop->p);
     if (REG_IS_L(dest_size)) {
         host_arm64_LDRH_IMM(block, dest_reg, REG_TEMP, 0);
     } else if (REG_IS_W(dest_size)) {

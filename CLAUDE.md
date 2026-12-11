@@ -1241,11 +1241,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   RDTSC stood still for a whole turn, and with links it stepped back by the turn's overrun at each turn;
   `Reports\ArcaOS SMP stall on Apple Silicon - arm64 review 2026-12-10.md`). Test switches:
   `BEIGE_NO_LINK_SMP=1` turns links off with two processors, `BEIGE_NO_LINK=1` with any number. arm64
-  (2026-12-11): its one link routine reads the running processor's TSC and timer target through `pc_tscp`/
+  (2026-12-11): its link routine reads the running processor's TSC and timer target through `pc_tscp`/
   `pc_timer_targetp` and tests its IRR bit (`cpu_lapic_irr_link_mask`), as x86-64's two-processor routine;
   before, it read `tsc`/`timer_target` and IRR bit 0 and so linking was off there with two processors (the
-  ArcaOS idle loop ran ~3-9x slower). No arm64 host here: `tools/arm64-link-bench/run.sh` builds the real
-  routine with clang for arm64 and runs it in unicorn for the BSP and an AP (14 cases; master's routine fails 7). An AP's turn also lifts `timer_target` out of
+  ArcaOS idle loop ran ~3-9x slower). Later the same day (branch `arm-mttcg`, the groundwork for threads on arm64):
+  compiled code reaches `cpu_state` only through X29, which the prologue takes from the block's first argument
+  (`host_arm64_addr()`: a field's address becomes X29 + offset, an absolute address into another processor's state
+  is fatal), the link routine is built twice as on x86-64 (one processor: `tsc`/`timer_target` by ADRP; several:
+  through the pointers, a miss while `codegen_mutating`, its set routine a miss while `cpu_atomic_active`;
+  `codegen_backend_link_select()`), and CPU_FX works there: block calls go through `cpu_fx_call_target()`, the
+  shared routines' calls through a table of targets in data memory that `codegen_backend_fx_update()` rewrites
+  (no code patching under macOS's JIT write protection). `cpu_smp_config()` still runs arm64's processors in turns:
+  memory ordering (barriers for the guest's x86 order) is not done. No arm64 host here: `tools/arm64-link-bench/run.sh`
+  builds the real routines with clang for arm64 and runs them in unicorn (24 cases: BSP, an AP in turns, an AP on
+  its own thread with X29 at `cpu_states[1]`, the one-processor routine, `codegen_mutating`). An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC
   passed the next timer. Linux, both CPUs busy, 20 emulated s: 22.6 s wall before, 16.7 s with these two,
   about 14.5 s with the per-CPU TLBs; one CPU 6.3 s. Longer turns (20-100 us) gained little and switches take 4% of host time: the rest is two

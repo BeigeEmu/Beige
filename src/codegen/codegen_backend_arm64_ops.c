@@ -6,6 +6,8 @@
 #    include <string.h>
 #    include <beige/beige.h>
 #    include "cpu.h"
+#    include "cpu_smp.h"
+#    include "cpu_fx.h"
 #    include <beige/mem.h>
 #    include <beige/plat_unused.h>
 
@@ -1587,6 +1589,31 @@ host_arm64_MOVX_IMM(codeblock_t *block, int reg, uint64_t imm_data)
         codegen_addlong(block, OPCODE_MOVK_X | MOV_WIDE_HW(3) | IMM16((imm_data >> 48) & 0xffff) | Rd(reg));
 }
 void
+host_arm64_SUBX_IMM(codeblock_t *block, int dst_reg, int src_n_reg, uint32_t imm_data)
+{
+    if (imm_data & ~0xfffu)
+        fatal("host_arm64_SUBX_IMM - %08x out of range\n", imm_data);
+    codegen_addlong(block, OPCODE_SUBX_IMM | Rd(dst_reg) | Rn(src_n_reg) | IMM12(imm_data) | DATPROC_IMM_SHIFT(0));
+}
+
+void
+host_arm64_addr_in(codeblock_t *block, int reg, const void *p, const void *state)
+{
+    const uintptr_t off = (uintptr_t) p - (uintptr_t) state;
+
+    if (off < sizeof(cpu_state_t)) {
+        if (off)
+            host_arm64_ADDX_IMM(block, reg, REG_CPUSTATE, off);
+        else
+            host_arm64_MOVX_REG(block, reg, REG_CPUSTATE, 0);
+        return;
+    }
+    if (((uintptr_t) p - (uintptr_t) cpu_states) < CPU_SMP_MAX * sizeof(cpu_state_t))
+        fatal("arm64 codegen: %p is another processor's cpu_state\n", p);
+    host_arm64_MOVX_IMM(block, reg, (uintptr_t) p);
+}
+
+void
 host_arm64_MOVX_REG(codeblock_t *block, int dst_reg, int src_m_reg, int shift)
 {
     if (dst_reg != src_m_reg)
@@ -2107,11 +2134,43 @@ host_arm64_ZIP2_V2S(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_re
 }
 
 
+/* Beige (MTTCG): the calls in the routines codegen_backend_init() builds
+   once, shared by every block, go through a table of targets in data memory:
+   at each hard reset (codegen_backend_fx_update(), cpu_fx.c) it points them
+   at the CPU core's CPU_FX copy or back, with no code rewritten (on macOS the
+   code memory is writable only around the recompiler). A block's own calls
+   are mapped as it is compiled. */
+#    define CODEGEN_FX_SITES 512
+static void *codegen_fx_orig[CODEGEN_FX_SITES];
+static void *codegen_fx_target[CODEGEN_FX_SITES];
+static int   codegen_fx_nsites;
+int          codegen_fx_recording;
+
+/* At each hard reset (codegen_reset(): no block is left, no processor runs
+   guest code): whether blocks call the CPU_FX copy, and the shared routines'
+   targets to match. */
+void
+codegen_backend_fx_update(void)
+{
+    const int want = cpu_fx_blocks_wanted();
+
+    if (want == cpu_fx_blocks)
+        return;
+    cpu_fx_blocks = want;
+    for (int i = 0; i < codegen_fx_nsites; i++)
+        codegen_fx_target[i] = cpu_fx_call_target(codegen_fx_orig[i]);
+    pclog("CPU_FX: compiled code calls the %s copy of the CPU core (%i shared calls)\n",
+          cpu_fx_blocks ? "fixed-address" : "per-thread", codegen_fx_nsites);
+}
+
 void
 host_arm64_call(codeblock_t *block, void *dst_addr)
 {
+    void    *orig = dst_addr;
     uint8_t *branch_src;
     int      is_local;
+
+    dst_addr = cpu_fx_call_target(dst_addr);
 
     /* Prefer direct BL for local in-range JIT targets; otherwise preserve
        existing absolute MOVX+BLR fallback for correctness. */
@@ -2121,6 +2180,16 @@ host_arm64_call(codeblock_t *block, void *dst_addr)
     if (is_local && codegen_allocator_can_branch_imm26(branch_src, dst_addr)) {
         intptr_t offset = (intptr_t) ((uint8_t *) dst_addr - branch_src);
         codegen_addlong(block, OPCODE_BL | OFFSET26(offset));
+        return;
+    }
+    if (codegen_fx_recording) {
+        if (codegen_fx_nsites >= CODEGEN_FX_SITES)
+            fatal("codegen: too many calls in the shared routines\n");
+        codegen_fx_orig[codegen_fx_nsites]   = orig;
+        codegen_fx_target[codegen_fx_nsites] = dst_addr;
+        host_arm64_MOVX_IMM(block, REG_X16, (uint64_t) (uintptr_t) &codegen_fx_target[codegen_fx_nsites++]);
+        host_arm64_LDR_IMM_X(block, REG_X16, REG_X16, 0);
+        host_arm64_BLR(block, REG_X16);
         return;
     }
 

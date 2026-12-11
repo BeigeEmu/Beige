@@ -178,21 +178,24 @@ def q(name):
 
 
 call('h_build')
-rout, hit, miss = q('h_rout'), q('h_hit'), q('h_miss')
-cpu_states = q('h_cpu_states')
+rout, rout_one, hit, miss = q('h_rout'), q('h_rout_one'), q('h_hit'), q('h_miss')
+cpu_states, state_size = q('h_cpu_states'), q('h_state_size')
 
 if '-d' in sys.argv:
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-    code = bytes(mu.mem_read(rout, 1000 - (rout - hit) - 8))
-    for i in md.disasm(code, rout):
-        print('%x: %s %s' % (i.address, i.mnemonic, i.op_str))
+    for name, r in (('one processor', rout_one), ('several', rout)):
+        print('--- link routine, %s' % name)
+        for i in md.disasm(bytes(mu.mem_read(r, 1000)), r):
+            print('%x: %s %s' % (i.address, i.mnemonic, i.op_str))
+            if i.mnemonic == 'br':
+                break
 
-OUT = '<QQQQIIIIIII'
+OUT = '<QQQQIIIIIIII'
 
 
-def run(ap, t, target, irr):
-    slot = call('h_setup', ap, t, target, irr)
+def run(ap, t, target, irr, one=False, st=0, mutating=0):
+    slot = call('h_setup', ap, t, target, irr, st, mutating)
     ended = []
 
     def hook(uc, address, size, user):
@@ -201,13 +204,13 @@ def run(ap, t, target, irr):
             uc.emu_stop()
     h = mu.hook_add(UC_HOOK_CODE, hook)
     mu.reg_write(UC_ARM64_REG_X0, slot)
-    mu.reg_write(UC_ARM64_REG_X29, cpu_states)
+    mu.reg_write(UC_ARM64_REG_X29, cpu_states + st * state_size)
     mu.reg_write(UC_ARM64_REG_SP, STACK - 0x100)
-    mu.emu_start(rout, STOP, count=2000)
+    mu.emu_start(rout_one if one else rout, STOP, count=2000)
     mu.hook_del(h)
     call('h_result')
     vals = struct.unpack(OUT, mu.mem_read(byname['h_out'], struct.calcsize(OUT)))
-    keys = 'tsc timer_target own_tsc tsc_old cycles_old oldcs oldcpl fetch halted used runs_left'.split()
+    keys = 'tsc timer_target own_tsc tsc_old cycles_old oldcs oldcpl fetch halted used runs_left slot0'.split()
     return (ended[0] if ended else 'none'), dict(zip(keys, vals))
 
 
@@ -244,5 +247,20 @@ check('AP, no IRR bit set: hit', run(1, 90000, 1 << 62, 0), 'hit')
 check('AP, own TSC = tsc: own moves, tsc stays', run(1, 5000, 1 << 62, 0), 'hit', own_tsc=5010, tsc=5000)
 check('AP, own TSC = tsc, its IRR bit set: miss', run(1, 5000, 1 << 62, 2), 'miss', tsc=5000)
 check('AP, own TSC = tsc, machine timer due: hit (not its timer)', run(1, 5000, 1 << 62, -1), 'hit', tsc=5000, timer_target=6000)
+# The one-processor routine: tsc and timer_target themselves
+check('one CPU, all checks pass: hit, stores', run(0, 5000, 6000, -1, one=True), 'hit', tsc=5010, tsc_old=5010,
+      cycles_old=990, oldcs=0x1000, oldcpl=0, fetch=0, halted=0, used=1, runs_left=4)
+check('one CPU, timer due within the block: miss', run(0, 5000, 5010, -1, one=True), 'miss', tsc=5000)
+check('one CPU, its IRR bit set: miss', run(0, 5000, 6000, 1, one=True), 'miss')
+check('one CPU, codegen_mutating ignored: hit', run(0, 5000, 6000, -1, one=True, mutating=1), 'hit')
+# Several processors: a holder of the code lock stops the chain
+check('BSP, codegen_mutating set: miss', run(0, 5000, 6000, -1, mutating=1), 'miss', tsc=5000)
+# An AP on a thread of its own: X29 = &cpu_states[1], cpu_states[0] untouched
+check('AP on its thread: hit, own state only', run(1, 90000, 1 << 62, -1, st=1), 'hit', own_tsc=90010, tsc=5000,
+      tsc_old=90010, cycles_old=990, oldcs=0x1000, fetch=0, halted=0, slot0=0)
+check('AP on its thread, own target due: miss', run(1, 90000, 90005, -1, st=1), 'miss', own_tsc=90000, slot0=0)
+check('AP on its thread, its IRR bit set: miss', run(1, 90000, 1 << 62, 2, st=1), 'miss', slot0=0)
+check('AP on its thread, only the BSP\'s IRR bit: hit', run(1, 90000, 1 << 62, 1, st=1), 'hit', slot0=0)
+check('AP on its thread, codegen_mutating set: miss', run(1, 90000, 1 << 62, -1, st=1, mutating=1), 'miss', slot0=0)
 print('FAILED %d' % fails if fails else 'all passed')
 sys.exit(1 if fails else 0)
