@@ -29027,7 +29027,7 @@ const machine_t machines[] = {
         .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB | MACHINE_APIC,
         .ram       = {
             .min  = 131072,
-            .max  = 1572864,
+            .max  = 3145728,
             .step = 131072
         },
         .nvrmask                  = 255,

@@ -2747,7 +2747,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`intel_i845.c`, 82845 MCH: PAM 90h-96h, SMRAM 9Dh/ESMRAMC 9Eh with high SMRAM at FEDA0000h, aperture
     APSIZE/ATTBASE, AGP bridge 8086:1A31) with the ICH2 on the ASUS P4B (`p4b`, BIOS 1013 Beta 004, W83627HF +
     AS99127F, ALC100 for its ALC201A; `machine_at_ich2_common_init()` serves it and the 815EP boards). The 845
-    takes 64 Mbit and larger SDRAM only (POST EEh otherwise): `spd_register_ex()` gives it 128 MB modules up.
+    takes 64 Mbit and larger SDRAM only (POST EEh otherwise): `spd_register_ex()` gives it 128 MB modules up, and
+    (2026-12-11, branch `p4b-ram`) real row geometries past 128 MB a row (`max_row_bits` 13: 256 MB rows 13 x 10, 512 MB
+    13 x 11, as its table 14) and 1 GB modules, so the P4B takes its manual's 3 GB. The generic SPD kept 9 column bits
+    and grew the rows (a 256 MB row 14 x 9, no real part), and the BIOS stopped at EEh from 1 GB (two 512 MB modules)
+    up; other boards keep the generic modules (`max_row_bits` 0). `Reports\P4B more than 768 MB 2026-12-11.md`.
     Found on the way, for every board: `atclk_div` and the CPU table's memory/cache cycle counts were `int8_t`
     (the P III 1133's 136 and the P4's wrapped: every ISA I/O or memory access gave cycles back and the TSC ran
     backwards, so Award's IRQ0 test, POST 18h, never saw its interrupt); the ICH2's FUNC_DIS SMB_FOR_BIOS (bit 8)
