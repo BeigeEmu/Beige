@@ -30,7 +30,7 @@ FFMPEG_ROOT=${FFMPEG_ROOT:-F:/Claude/Beige/Deps/ffmpeg-min}
 echo "$LAST" > .build-number
 rm -rf build-release
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON \
-    -DDYNAREC=ON -DLATEST_VERSIONS=OFF -DFFMPEG_ROOT="$FFMPEG_ROOT"
+    -DDYNAREC=ON -DLATEST_VERSIONS=OFF -DAUTOMATION=ON -DFFMPEG_ROOT="$FFMPEG_ROOT"
 cmake --build build-release -j "$JOBS"
 
 d=Beige-Windows-64-$SLUG

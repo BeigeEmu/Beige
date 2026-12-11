@@ -76,7 +76,7 @@ jobs:
       - name: Build
         run: |
           echo "${{ inputs.build }}" > .build-number
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DLATEST_VERSIONS=OFF \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DLATEST_VERSIONS=OFF -DAUTOMATION=ON \
             -DOpenAL_ROOT="$(brew --prefix openal-soft)" \
             -DLIBSERIALPORT_ROOT="$(brew --prefix libserialport)" \
             -DLibArchive_ROOT="$(brew --prefix libarchive)" \
