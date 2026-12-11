@@ -1707,6 +1707,35 @@ host_arm64_RET(codeblock_t *block, int reg)
     codegen_addlong(block, OPCODE_RET | Rn(reg));
 }
 
+/* Beige (mem_tso.h). Size in bits 31:30 of each. */
+#    define OPCODE_LDAPR   (0x38bfc000) /*LDAPRB; FEAT_LRCPC*/
+#    define OPCODE_LDAR    (0x08dffc00) /*LDARB*/
+#    define OPCODE_STLR    (0x089ffc00) /*STLRB*/
+#    define OPCODE_DMB_ISH (0xd5033bbf)
+#    define OPCODE_DMB_LD  (0xd50339bf) /*DMB ISHLD*/
+int codegen_arm64_rcpc;
+
+void
+host_arm64_LDACQ(codeblock_t *block, int size_log2, int dest_reg, int base_reg)
+{
+    codegen_addlong(block, (codegen_arm64_rcpc ? OPCODE_LDAPR : OPCODE_LDAR) | ((uint32_t) size_log2 << 30) | Rn(base_reg) | Rt(dest_reg));
+}
+void
+host_arm64_STLR(codeblock_t *block, int size_log2, int src_reg, int base_reg)
+{
+    codegen_addlong(block, OPCODE_STLR | ((uint32_t) size_log2 << 30) | Rn(base_reg) | Rt(src_reg));
+}
+void
+host_arm64_DMB_ISH(codeblock_t *block)
+{
+    codegen_addlong(block, OPCODE_DMB_ISH);
+}
+void
+host_arm64_DMB_ISHLD(codeblock_t *block)
+{
+    codegen_addlong(block, OPCODE_DMB_LD);
+}
+
 void
 host_arm64_ROR(codeblock_t *block, int dst_reg, int src_n_reg, int shift_reg)
 {

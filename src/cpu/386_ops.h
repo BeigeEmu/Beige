@@ -248,7 +248,7 @@ checkio_readw(uint32_t base, uint32_t off)
     }
     e = *(volatile uintptr_t *) &readlookup2[addr >> 12];
     if ((e != (uintptr_t) LOOKUP_INV) && !(addr & 1))
-        return *(uint16_t *) (e + addr);
+        return mem_tso_ld16(e + addr);
     if (do_mmut_needed())
         do_mmutranslate(addr, addr64a_2, 2, 0);
     return readmemwl_no_mmut(addr, addr64a_2);
@@ -267,7 +267,7 @@ checkio_readb(uint32_t base, uint32_t off)
     }
     e = *(volatile uintptr_t *) &readlookup2[addr >> 12];
     if (e != (uintptr_t) LOOKUP_INV)
-        return *(uint8_t *) (e + addr);
+        return mem_tso_ld8(e + addr);
     if (do_mmut_needed())
         do_mmutranslate(addr, addr64a_2, 1, 0);
     return readmembl_no_mmut(addr, addr64a_2[0]);

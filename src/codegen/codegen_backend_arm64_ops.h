@@ -232,6 +232,16 @@ void host_arm64_ORRX_REG(codeblock_t *block, int dst_reg, int src_n_reg, int src
 
 void host_arm64_RET(codeblock_t *block, int reg);
 
+/* Beige (mem_tso.h): x86's order for the guest's accesses while processors
+   run at the same time. A load-acquire (LDAPR where the host has FEAT_LRCPC,
+   codegen_arm64_rcpc, else LDAR) and a store-release of 1 << size_log2
+   bytes at [base_reg], and the barriers. */
+extern int codegen_arm64_rcpc;
+void       host_arm64_LDACQ(codeblock_t *block, int size_log2, int dest_reg, int base_reg);
+void       host_arm64_STLR(codeblock_t *block, int size_log2, int src_reg, int base_reg);
+void       host_arm64_DMB_ISH(codeblock_t *block);
+void       host_arm64_DMB_ISHLD(codeblock_t *block);
+
 void host_arm64_ROR(codeblock_t *block, int dst_reg, int src_n_reg, int shift_reg);
 
 void host_arm64_SADDLP_V2S_4H(codeblock_t *block, int dst_reg, int src_n_reg);

@@ -1259,10 +1259,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   through the pointers, a miss while `codegen_mutating`, its set routine a miss while `cpu_atomic_active`;
   `codegen_backend_link_select()`), and CPU_FX works there: block calls go through `cpu_fx_call_target()`, the
   shared routines' calls through a table of targets in data memory that `codegen_backend_fx_update()` rewrites
-  (no code patching under macOS's JIT write protection). `cpu_smp_config()` still runs arm64's processors in turns:
-  memory ordering (barriers for the guest's x86 order) is not done. No arm64 host here: `tools/arm64-link-bench/run.sh`
+  (no code patching under macOS's JIT write protection). Item 3, the guest's x86 memory order (branch `arm-tso`,
+  2026-12-11; `src/include/beige/mem_tso.h`): arm64 hosts now run processors on host threads too (`cpu_smp_config()`
+  clamps only hosts other than x86-64 and arm64). While `cpu_atomic_active` (processors at the same time) every
+  guest load is an acquire and every store a release, as FEX maps TSO: the backend builds its load/store and REP
+  routines twice at init (plain; ordered: LDAPR where the host has FEAT_LRCPC -- sysctl/getauxval/
+  IsProcessorFeaturePresent(45), `BEIGE_ARM64_LDAR=1` forces LDAR --, STLR, an unaligned ea load a plain load +
+  DMB ISHLD, REP copies between DMB ISH) and `codegen_backend_link_select()` picks the set at each `codegen_reset()`
+  (`cpu_atomic_active` changes only at a hard reset); the interpreter's fast paths (`386_common.h` macros, `eal_r/w`,
+  checkio) go through `mem_tso_ld/stN()`, mem.c's slow paths fence after a read / before a write, the physical
+  (DMA) entry points and LOCK'd instructions (`cpu_atomic_run()`) and MFENCE fence fully. On x86 hosts all of it
+  compiles to plain accesses. Not tested on an arm64 machine yet. No arm64 host here: `tools/arm64-link-bench/run.sh`
   builds the real routines with clang for arm64 and runs them in unicorn (24 cases: BSP, an AP in turns, an AP on
-  its own thread with X29 at `cpu_states[1]`, the one-processor routine, `codegen_mutating`). An AP's turn also lifts `timer_target` out of
+  its own thread with X29 at `cpu_states[1]`, the one-processor routine, `codegen_mutating`). `tools/arm64-link-bench/run-mem.sh` does the same for the load,
+  store and REP routines, plain and ordered, under LDAPR and LDAR (84 cases: values through the tables, tracked RAM
+  stores and their dirty bits, and the instructions each build uses). An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC
   passed the next timer. Linux, both CPUs busy, 20 emulated s: 22.6 s wall before, 16.7 s with these two,
   about 14.5 s with the per-CPU TLBs; one CPU 6.3 s. Longer turns (20-100 us) gained little and switches take 4% of host time: the rest is two

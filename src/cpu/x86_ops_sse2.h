@@ -1429,7 +1429,8 @@ SSE2_OP(PMOVMSKB_x)
 /* ---------------------------------------------------------------- 0F AE */
 
 /* LFENCE (0F AE /5) and MFENCE (/6), register forms: loads and stores are
-   in order already; CLFLUSH m8 (/7): no cache to flush, but the checks of a
+   in order already, but for a store and a later load, which MFENCE orders
+   (a host barrier on arm64 while processors run at once: mem_tso.h); CLFLUSH m8 (/7): no cache to flush, but the checks of a
    byte load -- segment limit (an execute-only segment allowed) and the page
    walk, which sets A and not D (SDM 2001 vol. 2, CLFLUSH). Called by
    sse_0fae; -1 for anything else. */
@@ -1441,6 +1442,8 @@ sse2_0fae(void)
 
     if (cpu_mod == 3) {
         if ((cpu_reg == 5) || (cpu_reg == 6)) {
+            if (cpu_reg == 6)
+                mem_tso_fence();
             CLOCK_CYCLES(1);
             return 0;
         }

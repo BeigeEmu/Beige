@@ -628,6 +628,10 @@ cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat)
     int     ret;
 
     memcpy(snap, &cpu_state, sizeof(snap));
+    /* A LOCK'd instruction is a full barrier on x86: on an arm64 host the
+       swap's own acquire and release do not keep a later load from passing
+       its store (mem_tso.h) */
+    mem_tso_fence();
     for (int tries = 0;; tries++) {
         int r;
 
@@ -635,6 +639,7 @@ cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat)
         ret = op(fetchdat);
         r   = mem_atomic_end();
         if (r == 0) {
+            mem_tso_fence();
             cpu_atomic_count[cpu_state.pc_index].runs++;
             return ret;
         }
@@ -653,6 +658,7 @@ cpu_atomic_run(int (*op)(uint32_t), uint32_t fetchdat)
 
             cpu_atomic_count[cpu_state.pc_index].plain++;
             ret = op(fetchdat);
+            mem_tso_fence();
             cpu_exclusive_end(excl);
             return ret;
         }
@@ -875,6 +881,8 @@ exec386_dynarec_int_marked(void)
             while (__atomic_load_n(&codegen_mutating, __ATOMIC_ACQUIRE)) {
 #    if defined(__x86_64__) || defined(__i386__)
                 __builtin_ia32_pause();
+#    elif defined(__aarch64__) || defined(_M_ARM64)
+                __asm__ volatile("yield");
 #    endif
             }
         }
@@ -950,6 +958,8 @@ exec386_dynarec_dyn(const int dbg)
                 while (__atomic_load_n(&codegen_mutating, __ATOMIC_ACQUIRE) && (++spins < 4000)) {
 #    if defined(__x86_64__) || defined(__i386__)
                     __builtin_ia32_pause();
+#    elif defined(__aarch64__) || defined(_M_ARM64)
+                    __asm__ volatile("yield");
 #    endif
                 }
                 continue;
@@ -1859,6 +1869,8 @@ smp_pause(void)
 {
 #    if defined(__x86_64__) || defined(__i386__)
     __builtin_ia32_pause();
+#    elif defined(__aarch64__) || defined(_M_ARM64)
+    __asm__ volatile("yield");
 #    endif
 }
 
