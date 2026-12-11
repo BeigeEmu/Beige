@@ -884,6 +884,19 @@ acpi_enter_cx(acpi_t *dev, int c3)
     if (!acpi_clock_control_enabled(dev))
         return;
 
+    /* The VIA chips with the SMI lock (SMIIG, GLBCTL bit 4, on by default)
+       hold SMI# low from the SMI until the handler writes INSMI ("SMI low to
+       gate for the next SMI", VT82C686B p. 94; VT82C596B p. 75 / PDF 81).
+       SMI# is a break event (P_LVL2: "Wake up from Stop Grant state is by
+       interrupt (INTR, SMI, and SCI)", VT82C686B p. 91), so a read in the
+       SMI handler finds one already there: STPCLK# is negated at once.
+       Award's 686B BIOSes save PM registers 00h-4Fh with byte reads in their
+       ACPI-enable (SMI_CMD A1h) handler, P_LVL2 and P_LVL3 included; with
+       the 8259 masked -- ArcaOS's ACPI.PSD enables ACPI so -- nothing else
+       came, and the ABIT VP6 stopped in SMM for good. */
+    if (((dev->vendor == VEN_VIA) || (dev->vendor == VEN_VIA_596B)) && dev->regs.smi_lock && dev->regs.smi_active)
+        return;
+
     /* The PIIX4 before the PIIX4E: a P_LVL2 read with THT_EN on throttles
        instead, until a break event (PIIX4 11.2.1, p. 204; specification
        update no. 14, p. 17). */

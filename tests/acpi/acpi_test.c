@@ -61,6 +61,8 @@ void     device_reset_all(UNUSED(uint32_t f)) { }
 int      pause_on_sleep;
 int      dopause;
 void     plat_pause(UNUSED(int p)) { }
+void     runctl_pause(UNUSED(run_pause_t r)) { }
+void     runctl_resume(UNUSED(run_pause_t r)) { }
 void     machine_set_power_button(UNUSED(int t), UNUSED(void (*p)(void *)), UNUSED(void *v)) { }
 void     device_reset_all_but(UNUSED(uint32_t f), UNUSED(const device_t *skip)) { }
 const device_t nvr_at_device = { 0 };
@@ -402,6 +404,30 @@ test_via_insmi_wake(void)
     done(dev);
 }
 
+/* With the SMI lock, SMI# stays low until INSMI is written: a P_LVL2/P_LVL3
+   read in the handler meets that break event and does not stop the clock
+   (the ABIT VP6's ACPI-enable handler reads them; ArcaOS hung there). */
+static void
+test_via_cx_in_smi(void)
+{
+    acpi_t *dev = make(&acpi_via_596b_device);
+
+    wr(dev, 0x2a, 0x40); /* SW_SMI_EN */
+    wr(dev, 0x2c, 0x11); /* SMI_EN, SMIIG */
+    wr(dev, 0x2f, 0xa1);
+    CHECK(smi_count == 1);
+    cpu_stpclk = 0;
+    (void) rd(dev, 0x14); /* P_LVL2 in the handler */
+    CHECK(!cpu_stpclk);
+    (void) rd(dev, 0x15); /* P_LVL3 */
+    CHECK(!cpu_stpclk);
+    wr(dev, 0x2d, 0x01); /* INSMI cleared: SMI# up again */
+    (void) rd(dev, 0x14);
+    CHECK(cpu_stpclk);
+    cpu_stpclk = 0;
+    done(dev);
+}
+
 /* GP2 and GP3 time out on Global Status bits 12 and 13. */
 static void
 test_via_gp23(void)
@@ -717,6 +743,7 @@ main(void)
     test_via_no_alias();
     test_via_reserved_slp_typ();
     test_via_insmi_wake();
+    test_via_cx_in_smi();
     test_sis5595_ri();
     test_sis5595_gp_timer();
     test_sis5595_smbus();
