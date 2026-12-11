@@ -757,7 +757,7 @@ HarddiskDialog::on_comboBoxType_currentIndexChanged(int index)
 void
 HarddiskDialog::on_comboBoxSpeed_currentIndexChanged(int index)
 {
-    if (index < 0) {
+    if (existingImageDialog || (index < 0)) {
         return;
     }
 
