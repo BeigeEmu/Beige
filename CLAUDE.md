@@ -1232,15 +1232,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   full (opcode handlers have locals `cycles_old`). The machine's settings `cpu_force_interpreter`/`cpu_override_dynarec` are not per
   processor: they live in the global `cpu_settings` (one 64-bit word the link routines test), and
   `cpu_events` keeps two zero spare words in their place. The UI reaches Force interpretation through
-  `cpu_get/toggle_force_interpreter()`. The x86-64 backend reaches `cpu_state` alone through RBP (`x86_state_disp()`, fatal for anything else) and the executable's other globals RIP-relative (`emit_global()` in `codegen_backend_x86-64_ops_helpers.h`): the code memory is allocated within 2 GB of the image (`codegen_mmap_near()`, logged as "Recompiled code memory at ..."); if that fails, or with `BEIGE_CODEGEN_FAR=1`, globals go through R9/R10 saved around the access (`emit_far()`). Block linking stays on with two processors on x86-64 hosts (elsewhere off): the link
+  `cpu_get/toggle_force_interpreter()`. The x86-64 backend reaches `cpu_state` alone through RBP (`x86_state_disp()`, fatal for anything else) and the executable's other globals RIP-relative (`emit_global()` in `codegen_backend_x86-64_ops_helpers.h`): the code memory is allocated within 2 GB of the image (`codegen_mmap_near()`, logged as "Recompiled code memory at ..."); if that fails, or with `BEIGE_CODEGEN_FAR=1`, globals go through R9/R10 saved around the access (`emit_far()`). Block linking stays on with two processors (on arm64 hosts
+  too since 2026-12-11; off there before): the link
   routine tests the running processor's IRR bit (`cpu_lapic_irr_link_mask`, set at each switch), and
   an AP's own TSC (`pc_tsc_own`) moves with its cycles in every mode (`update_tsc()`, the dispatch loop,
   the links), a turn starting it from the machine's only if that is further on (2026-12-10: before, in turns
   it moved only through the x86-64 link routine, so without links -- arm64, Force interpretation -- an AP's
   RDTSC stood still for a whole turn, and with links it stepped back by the turn's overrun at each turn;
   `Reports\ArcaOS SMP stall on Apple Silicon - arm64 review 2026-12-10.md`). Test switches:
-  `BEIGE_NO_LINK_SMP=1` turns links off with two processors on x86-64 as arm64 runs them, `BEIGE_NO_LINK=1`
-  with any number (one processor then runs arm64's two-processor path). An AP's turn also lifts `timer_target` out of
+  `BEIGE_NO_LINK_SMP=1` turns links off with two processors, `BEIGE_NO_LINK=1` with any number. arm64
+  (2026-12-11): its one link routine reads the running processor's TSC and timer target through `pc_tscp`/
+  `pc_timer_targetp` and tests its IRR bit (`cpu_lapic_irr_link_mask`), as x86-64's two-processor routine;
+  before, it read `tsc`/`timer_target` and IRR bit 0 and so linking was off there with two processors (the
+  ArcaOS idle loop ran ~3-9x slower). No arm64 host here: `tools/arm64-link-bench/run.sh` builds the real
+  routine with clang for arm64 and runs it in unicorn for the BSP and an AP (14 cases; master's routine fails 7). An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC
   passed the next timer. Linux, both CPUs busy, 20 emulated s: 22.6 s wall before, 16.7 s with these two,
   about 14.5 s with the per-CPU TLBs; one CPU 6.3 s. Longer turns (20-100 us) gained little and switches take 4% of host time: the rest is two
