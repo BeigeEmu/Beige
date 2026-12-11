@@ -1167,6 +1167,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   AS99127F (its POST stopped at "Hardware Monitor found an error"). The FDC's DSR software reset is self-clearing
   (82077AA 2.1.5): every write with bit 7 resets (Linux's floppy driver timed out after every S3 resume).
   `F:\Claude\Beige\Reports\Open items fixes 2026-11-14.md`.
+  2026-12-11 (branch `vp6-smm`): on the VIA chips a P_LVL2/P_LVL3 read while the SMI lock holds SMI# low (SMIIG
+  and INSMI set: inside the SMI handler) stops nothing (`acpi_enter_cx()`): SMI# is a break event, so STPCLK# is
+  negated at once. The ABIT VP6's Award BIOS (YT) saves PM 00h-4Fh with byte reads in its ACPI-enable handler
+  (SMI_CMD A1h), and ArcaOS's ACPI.PSD writes A1h with the 8259 masked: no break event ever came and the machine
+  stopped in SMM for good, with one processor or two (CPU 0 in C2 at A800:1110; CPU 1 at B000:801A-8031 polling
+  SMBus port 5004h for CPU 0's release byte AAh -- the BIOS's mailbox between the processors). ArcaOS 5.0's
+  installer now reaches its Welcome page on the VP6 with one and two processors. `tests/acpi` (test_via_cx_in_smi).
+  `Reports\ArcaOS SMP stall on Apple Silicon - arm64 review 2026-12-10.md`, last section.
   Guests (2026-11-12, rigs in `F:\Claude\Beige\Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
   mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- INTIN20 on the P2B-D/DS,
   P6DBE, P6DGU and Tiger 100, as their MADTs say (without it Windows 2000 Setup hung at "Installing Devices",
