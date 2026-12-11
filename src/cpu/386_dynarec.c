@@ -575,7 +575,7 @@ update_tsc(void)
     /* Beige: time does not move in an AP's turn (cpu_smp.c) -- but for its
        own TSC, which its cycles move on (no timer runs there: they are the
        BSP's), in turns as with the processors at the same time: without
-       block links (arm64, or BEIGE_NO_LINK_SMP) nothing else moves it, and
+       block links (Force interpretation, BEIGE_NO_LINK_SMP) nothing else moves it, and
        the AP read the same TSC for a whole turn. */
     if (cpu_smp_ap_turn) {
         cycdiff = cpu_state._cycles_old - cycles;
