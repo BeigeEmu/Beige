@@ -117,10 +117,13 @@ extern uint16_t codegen_link_site_set[BLOCK_SIZE * CODEGEN_LINK_SLOTS];
 #endif
 
 /*Byte offset of the link entry from &block->data[BLOCK_START]: the first
-  instruction after the prologue's register saves (on x86-64 also after RBP
-  is set from the caller's argument: a linked entry keeps the RBP it has).*/
+  instruction after the prologue's register saves and after the state
+  register is set from the caller's argument (X29 on arm64, RBP on x86-64): a
+  linked entry keeps the one it has, since the link routine's X0/RCX is the
+  exit's slot, not &cpu_state + 128. The prologues check it.*/
 #if defined(__aarch64__) || defined(_M_ARM64)
-#    define CODEGEN_LINK_ENTRY_OFFSET 24
+/*Six STPs and SUB X29, X0, #128*/
+#    define CODEGEN_LINK_ENTRY_OFFSET 28
 #elif defined(_WIN64)
 /*Eight pushes, MOV RBP, RCX, the frame and the XMM6/XMM7 saves*/
 #    define CODEGEN_LINK_ENTRY_OFFSET 31

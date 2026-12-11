@@ -1271,7 +1271,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (DMA) entry points and LOCK'd instructions (`cpu_atomic_run()`) and MFENCE fence fully. On x86 hosts all of it
   compiles to plain accesses. Not tested on an arm64 machine yet. No arm64 host here: `tools/arm64-link-bench/run.sh`
   builds the real routines with clang for arm64 and runs them in unicorn (24 cases: BSP, an AP in turns, an AP on
-  its own thread with X29 at `cpu_states[1]`, the one-processor routine, `codegen_mutating`). `tools/arm64-link-bench/run-mem.sh` does the same for the load,
+  its own thread with X29 at `cpu_states[1]`, the one-processor routine, `codegen_mutating`; and a real block prologue entered at its start and at `CODEGEN_LINK_ENTRY_OFFSET`). The link entry is past the prologue's `SUB X29, X0, #128` (28 on arm64; 2026-12-11, branch `arm-link-entry`): at 24 a linked entry ran it with X0 the exit's slot, X29 pointed into `codegen_link_slots` and the first guest load read a TLB table pointer of 0 -- the arm-tso Mac test build segfaulted at its first linked block. Both prologues now fail with `fatal()` if the offset is wrong. `tools/arm64-link-bench/run-mem.sh` does the same for the load,
   store and REP routines, plain and ordered, under LDAPR and LDAR (84 cases: values through the tables, tracked RAM
   stores and their dirty bits, and the instructions each build uses). An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC
