@@ -42,6 +42,7 @@
 #include <beige/rom.h>
 #include <beige/gdbstub.h>
 #include <beige/thread.h>
+#include <beige/mem_tso.h>
 #ifdef USE_DYNAREC
 #    include "codegen_public.h"
 #else
@@ -2176,8 +2177,8 @@ mem_atomic_access(uint32_t addr, int n, int write, uint64_t val)
     return r;
 }
 
-uint8_t
-readmembl(uint32_t addr)
+static uint8_t
+readmembl_o(uint32_t addr)
 {
     if (UNLIKELY(cpu_state.pc_atomic_rmw))
         return (uint8_t) mem_atomic_access(addr, 1, 0, 0);
@@ -2214,9 +2215,20 @@ readmembl(uint32_t addr)
     return 0xff;
 }
 
+/* Beige: nothing after the load goes before it (mem_tso.h) */
+uint8_t
+readmembl(uint32_t addr)
+{
+    const uint8_t v = readmembl_o(addr);
+
+    mem_tso_load_fence();
+    return v;
+}
+
 void
 writemembl(uint32_t addr, uint8_t val)
 {
+    mem_tso_store_fence(); /* Beige: nothing before the store goes after it (mem_tso.h) */
     if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
         mem_atomic_access(addr, 1, 1, val);
         return;
@@ -2319,8 +2331,8 @@ readmembl_no_mmut_body(uint32_t addr, uint32_t a64)
     return 0xff;
 }
 
-uint8_t
-readmembl_no_mmut(uint32_t addr, uint32_t a64)
+static uint8_t
+readmembl_no_mmut_o(uint32_t addr, uint32_t a64)
 {
     /* A held entry, as the table's hit before the call. */
     if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 0) && ((mem_held_hit = mem_held_r(addr)) != (uintptr_t) LOOKUP_INV))
@@ -2333,6 +2345,16 @@ readmembl_no_mmut(uint32_t addr, uint32_t a64)
     }
 
     return readmembl_no_mmut_body(addr, a64);
+}
+
+/* Beige: nothing after the load goes before it (mem_tso.h) */
+uint8_t
+readmembl_no_mmut(uint32_t addr, uint32_t a64)
+{
+    const uint8_t v = readmembl_no_mmut_o(addr, a64);
+
+    mem_tso_load_fence();
+    return v;
 }
 
 /* Write a byte to memory without MMU translation - result of previous MMU translation passed as value. */
@@ -2367,6 +2389,7 @@ writemembl_no_mmut_body(uint32_t addr, uint32_t a64, uint8_t val)
 void
 writemembl_no_mmut(uint32_t addr, uint32_t a64, uint8_t val)
 {
+    mem_tso_store_fence(); /* Beige: nothing before the store goes after it (mem_tso.h) */
     /* A held entry, as the table's hit before the call. */
     if (UNLIKELY(mem_held_num) && mem_held_before_call(addr, 0) && ((mem_held_hit = mem_held_w(addr)) != (uintptr_t) LOOKUP_INV)) {
         *(uint8_t *) (mem_held_hit + addr) = val;
@@ -2409,8 +2432,8 @@ mem_ac_fault(uint32_t addr, uint32_t mask)
     return 0;
 }
 
-uint16_t
-readmemwl(uint32_t addr)
+static uint16_t
+readmemwl_o(uint32_t addr)
 {
     if (UNLIKELY(cpu_state.pc_atomic_rmw))
         return (uint16_t) mem_atomic_access(addr, 2, 0, 0);
@@ -2484,9 +2507,20 @@ readmemwl(uint32_t addr)
     return 0xffff;
 }
 
+/* Beige: nothing after the load goes before it (mem_tso.h) */
+uint16_t
+readmemwl(uint32_t addr)
+{
+    const uint16_t v = readmemwl_o(addr);
+
+    mem_tso_load_fence();
+    return v;
+}
+
 void
 writememwl(uint32_t addr, uint16_t val)
 {
+    mem_tso_store_fence(); /* Beige: nothing before the store goes after it (mem_tso.h) */
     if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
         mem_atomic_access(addr, 2, 1, val);
         return;
@@ -2631,8 +2665,8 @@ readmemwl_no_mmut_body(uint32_t addr, uint32_t *a64)
     return 0xffff;
 }
 
-uint16_t
-readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
+static uint16_t
+readmemwl_no_mmut_o(uint32_t addr, uint32_t *a64)
 {
     if (mem_ac_fault(addr, 1))
         return 0xffff;
@@ -2645,6 +2679,16 @@ readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
         return 0xffff;
 
     return readmemwl_no_mmut_body(addr, a64);
+}
+
+/* Beige: nothing after the load goes before it (mem_tso.h) */
+uint16_t
+readmemwl_no_mmut(uint32_t addr, uint32_t *a64)
+{
+    const uint16_t v = readmemwl_no_mmut_o(addr, a64);
+
+    mem_tso_load_fence();
+    return v;
 }
 
 /* Write a word to memory without MMU translation - results of previous MMU translation passed as array. */
@@ -2709,6 +2753,7 @@ writememwl_no_mmut_body(uint32_t addr, uint32_t *a64, uint16_t val)
 void
 writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
 {
+    mem_tso_store_fence(); /* Beige: nothing before the store goes after it (mem_tso.h) */
     if (mem_ac_fault(addr, 1))
         return;
 
@@ -2724,8 +2769,8 @@ writememwl_no_mmut(uint32_t addr, uint32_t *a64, uint16_t val)
     writememwl_no_mmut_body(addr, a64, val);
 }
 
-uint32_t
-readmemll(uint32_t addr)
+static uint32_t
+readmemll_o(uint32_t addr)
 {
     if (UNLIKELY(cpu_state.pc_atomic_rmw))
         return (uint32_t) mem_atomic_access(addr, 4, 0, 0);
@@ -2814,9 +2859,20 @@ readmemll(uint32_t addr)
     return 0xffffffff;
 }
 
+/* Beige: nothing after the load goes before it (mem_tso.h) */
+uint32_t
+readmemll(uint32_t addr)
+{
+    const uint32_t v = readmemll_o(addr);
+
+    mem_tso_load_fence();
+    return v;
+}
+
 void
 writememll(uint32_t addr, uint32_t val)
 {
+    mem_tso_store_fence(); /* Beige: nothing before the store goes after it (mem_tso.h) */
     if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
         mem_atomic_access(addr, 4, 1, val);
         return;
@@ -2981,8 +3037,8 @@ readmemll_no_mmut_body(uint32_t addr, uint32_t *a64)
     return 0xffffffff;
 }
 
-uint32_t
-readmemll_no_mmut(uint32_t addr, uint32_t *a64)
+static uint32_t
+readmemll_no_mmut_o(uint32_t addr, uint32_t *a64)
 {
     if (mem_ac_fault(addr, 3))
         return 0xffffffff;
@@ -2995,6 +3051,16 @@ readmemll_no_mmut(uint32_t addr, uint32_t *a64)
         return 0xffffffff;
 
     return readmemll_no_mmut_body(addr, a64);
+}
+
+/* Beige: nothing after the load goes before it (mem_tso.h) */
+uint32_t
+readmemll_no_mmut(uint32_t addr, uint32_t *a64)
+{
+    const uint32_t v = readmemll_no_mmut_o(addr, a64);
+
+    mem_tso_load_fence();
+    return v;
 }
 
 /* Write a long to memory without MMU translation - results of previous MMU translation passed as array. */
@@ -3065,6 +3131,7 @@ writememll_no_mmut_body(uint32_t addr, uint32_t *a64, uint32_t val)
 void
 writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
 {
+    mem_tso_store_fence(); /* Beige: nothing before the store goes after it (mem_tso.h) */
     if (mem_ac_fault(addr, 3))
         return;
 
@@ -3080,8 +3147,8 @@ writememll_no_mmut(uint32_t addr, uint32_t *a64, uint32_t val)
     writememll_no_mmut_body(addr, a64, val);
 }
 
-uint64_t
-readmemql(uint32_t addr)
+static uint64_t
+readmemql_o(uint32_t addr)
 {
     if (UNLIKELY(cpu_state.pc_atomic_rmw))
         return mem_atomic_access(addr, 8, 0, 0);
@@ -3180,9 +3247,20 @@ readmemql(uint32_t addr)
     return 0xffffffffffffffffULL;
 }
 
+/* Beige: nothing after the load goes before it (mem_tso.h) */
+uint64_t
+readmemql(uint32_t addr)
+{
+    const uint64_t v = readmemql_o(addr);
+
+    mem_tso_load_fence();
+    return v;
+}
+
 void
 writememql(uint32_t addr, uint64_t val)
 {
+    mem_tso_store_fence(); /* Beige: nothing before the store goes after it (mem_tso.h) */
     if (UNLIKELY(cpu_state.pc_atomic_rmw)) {
         mem_atomic_access(addr, 8, 1, val);
         return;
@@ -3490,6 +3568,7 @@ mem_read_mapping_at(uint32_t addr)
 static __inline void
 mem_phys_read_start(void)
 {
+    mem_tso_fence(); /* Beige: a device's accesses in x86 order too (mem_tso.h) */
     if (mem_on_cpu_thread()) {
         mmu_walk_forget();
         mem_logical_addr = 0xffffffff;
@@ -3664,6 +3743,7 @@ mem_phys_written(uint32_t addr, uint32_t len)
 static __inline void
 mem_phys_write_start(void)
 {
+    mem_tso_fence(); /* Beige: a device's accesses in x86 order too (mem_tso.h) */
     if (mem_on_cpu_thread())
         mem_logical_addr = 0xffffffff;
 }

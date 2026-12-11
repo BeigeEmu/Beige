@@ -40,6 +40,11 @@
 #    if defined WIN32 || defined _WIN32 || defined _WIN32
 #        include <windows.h>
 #    endif
+#    if defined(__APPLE__)
+#        include <sys/sysctl.h>
+#    elif defined(__linux__)
+#        include <sys/auxv.h>
+#    endif
 #    include <string.h>
 
 /* Beige (MTTCG phase 4): cpu_state is the running processor's (*cpu_cur), with
@@ -52,6 +57,35 @@
    may reach the code. */
 #undef cpu_state
 #define cpu_state cpu_states[0]
+
+/* Beige (mem_tso.h): whether the host has LDAPR (FEAT_LRCPC: Apple's cores,
+   Cortex-A76 and later, Neoverse), the cheaper acquire; else LDAR, which
+   also keeps a later load behind an earlier store-release, more than x86
+   asks. BEIGE_ARM64_LDAR=1 takes LDAR anyway. */
+static int
+codegen_arm64_has_rcpc(void)
+{
+    int r = 0;
+
+    if (getenv("BEIGE_ARM64_LDAR"))
+        return 0;
+#    if defined(__APPLE__)
+    {
+        int    v   = 0;
+        size_t len = sizeof(v);
+
+        r = !sysctlbyname("hw.optional.arm.FEAT_LRCPC", &v, &len, NULL, 0) && v;
+    }
+#    elif defined(__linux__)
+#        ifndef HWCAP_LRCPC
+#            define HWCAP_LRCPC (1 << 15)
+#        endif
+    r = !!(getauxval(AT_HWCAP) & HWCAP_LRCPC);
+#    elif defined(_WIN32)
+    r = !!IsProcessorFeaturePresent(45); /* PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE */
+#    endif
+    return r;
+}
 
 void *codegen_mem_load_byte;
 void *codegen_mem_load_word;
@@ -76,6 +110,58 @@ void *codegen_gpf_rout;
 void *codegen_ss_rout;
 void *codegen_exit_rout;
 void *codegen_rep_rout[2][3][2];
+
+/* Beige (mem_tso.h): the load, store and REP routines in two builds -- plain,
+   and in x86's order for processors running at the same time on an arm64
+   host (cpu_atomic_active) -- the one in use copied into the pointers above
+   at each codegen_reset() (codegen_backend_link_select()). */
+typedef struct codegen_mem_routs_t {
+    void *load[8];
+    void *store[6];
+    void *rep[2][3][2];
+} codegen_mem_routs_t;
+static codegen_mem_routs_t codegen_mem_routs[2];
+static int                 codegen_mem_routs_built;
+
+static void
+codegen_mem_routs_save(codegen_mem_routs_t *r)
+{
+    r->load[0]  = codegen_mem_load_byte;
+    r->load[1]  = codegen_mem_load_word;
+    r->load[2]  = codegen_mem_load_long;
+    r->load[3]  = codegen_mem_load_word_ea;
+    r->load[4]  = codegen_mem_load_long_ea;
+    r->load[5]  = codegen_mem_load_quad;
+    r->load[6]  = codegen_mem_load_single;
+    r->load[7]  = codegen_mem_load_double;
+    r->store[0] = codegen_mem_store_byte;
+    r->store[1] = codegen_mem_store_word;
+    r->store[2] = codegen_mem_store_long;
+    r->store[3] = codegen_mem_store_quad;
+    r->store[4] = codegen_mem_store_single;
+    r->store[5] = codegen_mem_store_double;
+    memcpy(r->rep, codegen_rep_rout, sizeof(r->rep));
+}
+
+static void
+codegen_mem_routs_use(const codegen_mem_routs_t *r)
+{
+    codegen_mem_load_byte    = r->load[0];
+    codegen_mem_load_word    = r->load[1];
+    codegen_mem_load_long    = r->load[2];
+    codegen_mem_load_word_ea = r->load[3];
+    codegen_mem_load_long_ea = r->load[4];
+    codegen_mem_load_quad    = r->load[5];
+    codegen_mem_load_single  = r->load[6];
+    codegen_mem_load_double  = r->load[7];
+    codegen_mem_store_byte   = r->store[0];
+    codegen_mem_store_word   = r->store[1];
+    codegen_mem_store_long   = r->store[2];
+    codegen_mem_store_quad   = r->store[3];
+    codegen_mem_store_single = r->store[4];
+    codegen_mem_store_double = r->store[5];
+    memcpy(codegen_rep_rout, r->rep, sizeof(r->rep));
+}
 
 /*Entries to the exit routines that take 1..n cycles off cycles first, one
   per routine and count, so an exit that charges them keeps its single
@@ -148,8 +234,50 @@ tlb_table(codeblock_t *block, int reg, void *table_ptr)
   0xffc into its page, as the interpreter's geteaw()/geteal() do (eal_r up
   to 0xffc, then the memory macro's test); readmemwl and readmemll charge
   timing_misaligned only on the slow path.*/
+/*Beige (mem_tso.h): the size's log2, for LDAPR/LDAR/STLR*/
+static int
+mem_size_log2(int size)
+{
+    return (size == 1) ? 0 : ((size == 2) ? 1 : ((size == 4) ? 2 : 3));
+}
+
+/*The fast path's plain load: W1/X1 = the lookup entry, W0 = the address*/
 static void
-build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
+build_load_plain(codeblock_t *block, int size, int is_float)
+{
+    if (size == 1 && !is_float)
+        host_arm64_LDRB_REG(block, REG_W0, REG_W1, REG_W0);
+    else if (size == 2 && !is_float)
+        host_arm64_LDRH_REG(block, REG_W0, REG_W1, REG_W0);
+    else if (size == 4 && !is_float)
+        host_arm64_LDR_REG(block, REG_W0, REG_W1, REG_W0);
+    else if (size == 4 && is_float)
+        host_arm64_LDR_REG_F32(block, REG_V_TEMP, REG_W1, REG_W0);
+    else if (size == 8)
+        host_arm64_LDR_REG_F64(block, REG_V_TEMP, REG_W1, REG_W0);
+}
+
+/*Beige (mem_tso.h): the same as a load-acquire, which takes a base register
+  only and an aligned address*/
+static void
+build_load_acquire(codeblock_t *block, int size, int is_float)
+{
+    host_arm64_ADDX_REG_UXTW(block, REG_X1, REG_X1, REG_W0);
+    if (size == 8) {
+        host_arm64_LDACQ(block, 3, REG_X0, REG_X1);
+        host_arm64_FMOV_D_Q(block, REG_V_TEMP, REG_X0);
+    } else {
+        host_arm64_LDACQ(block, mem_size_log2(size), REG_W0, REG_X1);
+        if (is_float)
+            host_arm64_FMOV_S_W(block, REG_V_TEMP, REG_W0);
+    }
+}
+
+/*ordered (Beige, mem_tso.h): for processors running at the same time, the
+  load an acquire; an ea_rule load that is not aligned (the acquire would
+  fault) a plain load and DMB ISHLD*/
+static void
+build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule, int ordered)
 {
     uint32_t *branch_offset;
     uint32_t *misaligned_offset = NULL;
@@ -175,7 +303,7 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
       most 28 instructions with ea_rule and 21 for a byte: one chunk, so the
       short branches reach (Beige: no misaligned path, and the table is one
       LDR, tlb_table())*/
-    codegen_alloc(block, ea_rule ? 112 : 84);
+    codegen_alloc(block, (ea_rule ? 112 : 84) + (ordered ? 40 : 0));
     host_arm64_MOV_REG_LSR(block, REG_W1, REG_W0, 12);
     tlb_table(block, REG_X2, &readlookup2);
     host_arm64_LDRX_REG_LSL3(block, REG_X1, REG_X2, REG_X1);
@@ -192,16 +320,21 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
     }
     host_arm64_CMPX_IMM(block, REG_X1, -1);
     branch_offset = host_arm64_BEQ_(block);
-    if (size == 1 && !is_float)
-        host_arm64_LDRB_REG(block, REG_W0, REG_W1, REG_W0);
-    else if (size == 2 && !is_float)
-        host_arm64_LDRH_REG(block, REG_W0, REG_W1, REG_W0);
-    else if (size == 4 && !is_float)
-        host_arm64_LDR_REG(block, REG_W0, REG_W1, REG_W0);
-    else if (size == 4 && is_float)
-        host_arm64_LDR_REG_F32(block, REG_V_TEMP, REG_W1, REG_W0);
-    else if (size == 8)
-        host_arm64_LDR_REG_F64(block, REG_V_TEMP, REG_W1, REG_W0);
+    if (!ordered)
+        build_load_plain(block, size, is_float);
+    else if (ea_rule) {
+        uint32_t *unaligned;
+
+        host_arm64_TST_IMM(block, REG_W0, size - 1);
+        unaligned = host_arm64_BNE_(block);
+        build_load_acquire(block, size, is_float);
+        host_arm64_MOVZ_IMM(block, REG_W1, 0);
+        host_arm64_RET(block, REG_X30);
+        host_arm64_branch_set_offset(unaligned, &block_write_data[block_pos]);
+        build_load_plain(block, size, is_float);
+        host_arm64_DMB_ISHLD(block);
+    } else
+        build_load_acquire(block, size, is_float);
     host_arm64_MOVZ_IMM(block, REG_W1, 0);
     host_arm64_RET(block, REG_X30);
 
@@ -237,7 +370,7 @@ build_load_routine(codeblock_t *block, int size, int is_float, int ea_rule)
   through to_c[] to the C path.
   In - W0 = address, W1 = data. Returns the number of to_c[] branches.*/
 static int
-build_store_tracked(codeblock_t *block, int size, uint32_t **to_c)
+build_store_tracked(codeblock_t *block, int size, uint32_t **to_c, int ordered)
 {
     uint32_t *done[3];
     uint32_t *add_evict;
@@ -304,7 +437,11 @@ build_store_tracked(codeblock_t *block, int size, uint32_t **to_c)
         host_arm64_LDR_REG(block, REG_W7, REG_X5, REG_X6);
     host_arm64_CMP_REG(block, REG_W7, REG_W1);
     done[0] = host_arm64_BEQ_(block);
-    if (size == 1)
+    if (ordered) {
+        /*Beige (mem_tso.h): a store-release*/
+        host_arm64_ADDX_REG_UXTW(block, REG_X8, REG_X5, REG_W6);
+        host_arm64_STLR(block, mem_size_log2(size), REG_W1, REG_X8);
+    } else if (size == 1)
         host_arm64_STRB_REG(block, REG_W1, REG_X5, REG_X6);
     else if (size == 2)
         host_arm64_STRH_REG(block, REG_W1, REG_X5, REG_X6);
@@ -358,8 +495,9 @@ build_store_tracked(codeblock_t *block, int size, uint32_t **to_c)
 }
 #    endif
 
+/*ordered (Beige, mem_tso.h): the fast path's store a store-release*/
 static void
-build_store_routine(codeblock_t *block, int size, int is_float)
+build_store_routine(codeblock_t *block, int size, int is_float, int ordered)
 {
     uint32_t *branch_offset;
     uint32_t *misaligned_offset = NULL;
@@ -380,7 +518,7 @@ build_store_routine(codeblock_t *block, int size, int is_float)
       LDP X29, X30, [SP, #-16]
       RET
     */
-    codegen_alloc(block, 80);
+    codegen_alloc(block, ordered ? 96 : 80);
     host_arm64_MOV_REG_LSR(block, REG_W2, REG_W0, 12);
     tlb_table(block, REG_X3, &writelookup2);
     host_arm64_LDRX_REG_LSL3(block, REG_X2, REG_X3, REG_X2);
@@ -390,7 +528,14 @@ build_store_routine(codeblock_t *block, int size, int is_float)
     }
     host_arm64_CMPX_IMM(block, REG_X2, -1);
     branch_offset = host_arm64_BEQ_(block);
-    if (size == 1 && !is_float)
+    if (ordered) {
+        host_arm64_ADDX_REG_UXTW(block, REG_X2, REG_X2, REG_W0);
+        if (size == 4 && is_float)
+            host_arm64_FMOV_W_S(block, REG_W1, REG_V_TEMP);
+        else if (size == 8)
+            host_arm64_FMOV_Q_D(block, REG_X1, REG_V_TEMP);
+        host_arm64_STLR(block, mem_size_log2(size), REG_X1, REG_X2);
+    } else if (size == 1 && !is_float)
         host_arm64_STRB_REG(block, REG_X1, REG_X2, REG_X0);
     else if (size == 2 && !is_float)
         host_arm64_STRH_REG(block, REG_X1, REG_X2, REG_X0);
@@ -407,7 +552,7 @@ build_store_routine(codeblock_t *block, int size, int is_float)
 #    if !defined(USE_GDBSTUB)
     if (size <= 4 && !is_float) {
         uint32_t *to_c[6];
-        int       nr_to_c = build_store_tracked(block, size, to_c);
+        int       nr_to_c = build_store_tracked(block, size, to_c, ordered);
 
         for (int c = 0; c < nr_to_c; c++)
             host_arm64_branch_set_offset(to_c[c], &block_write_data[block_pos]);
@@ -436,37 +581,37 @@ build_store_routine(codeblock_t *block, int size, int is_float)
 }
 
 static void
-build_loadstore_routines(codeblock_t *block)
+build_loadstore_routines(codeblock_t *block, int ordered)
 {
     codegen_mem_load_byte = &block_write_data[block_pos];
-    build_load_routine(block, 1, 0, 0);
+    build_load_routine(block, 1, 0, 0, ordered);
     codegen_mem_load_word = &block_write_data[block_pos];
-    build_load_routine(block, 2, 0, 0);
+    build_load_routine(block, 2, 0, 0, ordered);
     codegen_mem_load_long = &block_write_data[block_pos];
-    build_load_routine(block, 4, 0, 0);
+    build_load_routine(block, 4, 0, 0, ordered);
     codegen_mem_load_quad = &block_write_data[block_pos];
-    build_load_routine(block, 8, 0, 0);
+    build_load_routine(block, 8, 0, 0, ordered);
     codegen_mem_load_single = &block_write_data[block_pos];
-    build_load_routine(block, 4, 1, 0);
+    build_load_routine(block, 4, 1, 0, ordered);
     codegen_mem_load_double = &block_write_data[block_pos];
-    build_load_routine(block, 8, 1, 0);
+    build_load_routine(block, 8, 1, 0, ordered);
     codegen_mem_load_word_ea = &block_write_data[block_pos];
-    build_load_routine(block, 2, 0, 1);
+    build_load_routine(block, 2, 0, 1, ordered);
     codegen_mem_load_long_ea = &block_write_data[block_pos];
-    build_load_routine(block, 4, 0, 1);
+    build_load_routine(block, 4, 0, 1, ordered);
 
     codegen_mem_store_byte = &block_write_data[block_pos];
-    build_store_routine(block, 1, 0);
+    build_store_routine(block, 1, 0, ordered);
     codegen_mem_store_word = &block_write_data[block_pos];
-    build_store_routine(block, 2, 0);
+    build_store_routine(block, 2, 0, ordered);
     codegen_mem_store_long = &block_write_data[block_pos];
-    build_store_routine(block, 4, 0);
+    build_store_routine(block, 4, 0, ordered);
     codegen_mem_store_quad = &block_write_data[block_pos];
-    build_store_routine(block, 8, 0);
+    build_store_routine(block, 8, 0, ordered);
     codegen_mem_store_single = &block_write_data[block_pos];
-    build_store_routine(block, 4, 1);
+    build_store_routine(block, 4, 1, ordered);
     codegen_mem_store_double = &block_write_data[block_pos];
-    build_store_routine(block, 8, 1);
+    build_store_routine(block, 8, 1, ordered);
 }
 
 static void
@@ -737,8 +882,11 @@ rep_step_offset(codeblock_t *block, int off_reg, int delta_reg, int a32)
   for it and the elements after it up to the next one a run can copy, the end
   of the count or the cycle limit, and leaves the registers and the cycle
   count in cpu_state.*/
+/*ordered (Beige, mem_tso.h): a run's copy between two DMB ISH. x86 lets a
+  fast string's own stores pass each other, but not the accesses around the
+  instruction*/
 static void
-build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*run_func)(x86seg *seg, int32_t cycles_end))
+build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*run_func)(x86seg *seg, int32_t cycles_end), int ordered)
 {
     int       size = 1 << shift;
     int       es_offset = rep_state_offset(&cpu_state.seg_es);
@@ -908,6 +1056,8 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*run
     /*Copy. Forward runs move 16 bytes at a time unless the destination
       starts less than 16 bytes after the source, where a later element
       reads what an earlier one wrote*/
+    if (ordered)
+        host_arm64_DMB_ISH(block);
     branch = host_arm64_TBNZ(block, REP_STEP, 31);
     if (!is_stos) {
         uint32_t *wide;
@@ -990,6 +1140,8 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*run
         host_arm64_branch_set_offset(back, target);
         host_arm64_branch_set_offset(copied, &block_write_data[block_pos]);
     }
+    if (ordered)
+        host_arm64_DMB_ISH(block);
     host_arm64_CMP_REG(block, REP_CYCLES, REP_END);
     to_break[0] = host_arm64_BLT_(block);
     host_arm64_B(block, loop);
@@ -1210,6 +1362,19 @@ codegen_backend_link_select(void)
 {
     if (codegen_link_rout_one && codegen_link_rout_smp)
         codegen_link_rout = (cpu_smp_count < 2) ? codegen_link_rout_one : codegen_link_rout_smp;
+    /* Beige (mem_tso.h): the load and store routines in x86's order while
+       processors run at the same time */
+    if (codegen_mem_routs_built) {
+        static int logged = -1;
+        const int  ordered = !!cpu_atomic_active;
+
+        codegen_mem_routs_use(&codegen_mem_routs[ordered]);
+        if (ordered != logged) {
+            logged = ordered;
+            if (ordered)
+                pclog("Recompiler: guest loads and stores in x86 order (%s, STLR)\n", codegen_arm64_rcpc ? "LDAPR" : "LDAR");
+        }
+    }
 }
 
 /*Entered by a branch from the end of a block, with X0 = the block's slot
@@ -1769,7 +1934,9 @@ codegen_backend_init(void)
     block->data           = codeblock_allocator_get_ptr(block->head_mem_block);
     block_write_data      = block->data;
     codegen_fx_recording  = 1; /* the shared routines' calls (codegen_backend_fx_update()) */
-    build_loadstore_routines(block);
+    /*Beige (mem_tso.h): the ordered build second, the plain one in use*/
+    codegen_arm64_rcpc = codegen_arm64_has_rcpc();
+    build_loadstore_routines(block, 0);
 
     codegen_fp_round = &block_write_data[block_pos];
     build_fp_round_routine(block, 0);
@@ -1812,10 +1979,23 @@ codegen_backend_init(void)
         for (int shift = 0; shift < 3; shift++) {
             for (int a32 = 0; a32 < 2; a32++) {
                 codegen_rep_rout[is_stos][shift][a32] = &block_write_data[block_pos];
-                build_rep_routine(block, is_stos, shift, a32, codegen_rep_run[is_stos][shift][a32]);
+                build_rep_routine(block, is_stos, shift, a32, codegen_rep_run[is_stos][shift][a32], 0);
             }
         }
     }
+    codegen_mem_routs_save(&codegen_mem_routs[0]);
+    build_loadstore_routines(block, 1);
+    for (int is_stos = 0; is_stos < 2; is_stos++) {
+        for (int shift = 0; shift < 3; shift++) {
+            for (int a32 = 0; a32 < 2; a32++) {
+                codegen_rep_rout[is_stos][shift][a32] = &block_write_data[block_pos];
+                build_rep_routine(block, is_stos, shift, a32, codegen_rep_run[is_stos][shift][a32], 1);
+            }
+        }
+    }
+    codegen_mem_routs_save(&codegen_mem_routs[1]);
+    codegen_mem_routs_use(&codegen_mem_routs[0]);
+    codegen_mem_routs_built = 1;
 
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /*Each set routine goes back to the link routine built just before it*/
