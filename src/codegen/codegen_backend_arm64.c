@@ -1069,8 +1069,8 @@ build_rep_routine(codeblock_t *block, int is_stos, int shift, int a32, int (*run
   of addresses after the routine's code: one instruction each, whatever the
   address, so the routine fits its allocator block either way.*/
 static const void *const link_globals[] = {
-    &cpu_events, &cpu_settings, &nmi, &nmi_enable, &nmi_mask, &pic, &cpu_cur_status, &tsc, &cpu_state._tsc_old, &cpu_state._cycles_old,
-    &timer_target, &get_phys_virt, &get_phys_phys, &oldcs, &oldcpl, &cpu_fetch_device, &rammask,
+    &cpu_events, &cpu_settings, &nmi, &nmi_enable, &nmi_mask, &pic, &cpu_cur_status, &cpu_state._tsc_old, &cpu_state._cycles_old,
+    &get_phys_virt, &get_phys_phys, &oldcs, &oldcpl, &cpu_fetch_device, &rammask,
     &ram, &ioapic_irq_path_active, &cpu_lapic_irr_live, cpu_lapic_extint_live
 };
 static int link_adrp;
@@ -1170,6 +1170,10 @@ _Static_assert(offsetof(cpu_state_t, _smi_line) == offsetof(cpu_state_t, abrt) +
                    && offsetof(cpu_state_t, _cycles) == offsetof(cpu_state_t, abrt) + 2
                    && !((offsetof(cpu_state_t, abrt) - 2) & 3),
                "abrt and smi_line are the top half of the word loaded with _cycles");
+_Static_assert(!(offsetof(cpu_state_t, pc_tscp) & 7) && (offsetof(cpu_state_t, pc_tscp) < 32768)
+                   && !(offsetof(cpu_state_t, pc_timer_targetp) & 7) && (offsetof(cpu_state_t, pc_timer_targetp) < 32768)
+                   && !(offsetof(cpu_state_t, _irr_link_mask) & 3) && (offsetof(cpu_state_t, _irr_link_mask) < 16384),
+               "the running processor's TSC and timer target pointers and IRR bit are loaded with LDR [cpu_state, #imm]");
 _Static_assert(offsetof(cpu_state_t, flags) == offsetof(cpu_state_t, CR0) + 4 && !(offsetof(cpu_state_t, CR0) & 7),
                "CR0 and flags are loaded as one 64-bit word");
 _Static_assert(offsetof(x86seg, seg) == offsetof(x86seg, access) + 2 && !(offsetof(cpu_state_t, seg_cs.access) & 3),
@@ -1187,7 +1191,16 @@ _Static_assert(BLOCK_SIZE <= 0x10000, "block numbers and codeblock_hash entries 
 
   Globals are addressed from the PC (link_addr), so no load is spent on an
   address. Loads are paired wherever the layout allows, since on a hit the
-  routine is limited by how many loads it issues rather than by its length.*/
+  routine is limited by how many loads it issues rather than by its length.
+
+  Beige (2026-12-11): one routine for any number of processors, as the
+  x86-64 backend's two-processor one (codegen_link_rout_smp). The processors
+  take turns in cpu_states[0] on this host, and the processor whose state is
+  there is the running one: the TSC and timer target are its own (*pc_tscp,
+  *pc_timer_targetp: tsc and timer_target for the BSP, its own TSC and a
+  target out of reach in an AP's turn), and the IRR bit tested is its own
+  (cpu_lapic_irr_link_mask; 1 with one processor). With one processor this
+  costs a load of each pointer in place of an ADRP.*/
 static void
 build_link_routine(codeblock_t *block)
 {
@@ -1315,11 +1328,13 @@ build_link_routine(codeblock_t *block)
     miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
 
     /*The TSC. If it moved, update_tsc() ran inside the block and the C loop
-      does the rest of that arithmetic. X3 = tsc's page, X11 = new tsc,
-      X4 = cpu_state._tsc_old's page, X5 = cpu_state._cycles_old's page (kept for the stores)*/
-    off_tsc        = link_addr(block, REG_X3, &tsc);
+      does the rest of that arithmetic. X3 = the running processor's TSC
+      (pc_tscp), X11 = new tsc, X4 = cpu_state._tsc_old's page, X5 =
+      cpu_state._cycles_old's page (kept for the stores)*/
+    off_tsc        = 0;
     off_tsc_old    = link_addr(block, REG_X4, &cpu_state._tsc_old);
     off_cycles_old = link_addr(block, REG_X5, &cpu_state._cycles_old);
+    host_arm64_LDR_IMM_X(block, REG_X3, REG_CPUSTATE, rep_state_offset(&cpu_state.pc_tscp));
     host_arm64_LDR_IMM_X(block, REG_X11, REG_X3, off_tsc);
     host_arm64_LDR_IMM_X(block, REG_X7, REG_X4, off_tsc_old);
     host_arm64_CMPX_REG(block, REG_X11, REG_X7);
@@ -1329,9 +1344,9 @@ build_link_routine(codeblock_t *block)
     host_arm64_CMP_IMM(block, REG_W7, 0);
     miss[nr_miss++] = host_arm64_BLE_SHORT_(block);
     host_arm64_ADDX_REG_UXTW(block, REG_X11, REG_X11, REG_W7);
-    /*No timer due at the new TSC*/
-    offset = link_addr(block, REG_X6, &timer_target);
-    host_arm64_LDR_IMM_X(block, REG_X7, REG_X6, offset);
+    /*No timer due at the new TSC (the running processor's target)*/
+    host_arm64_LDR_IMM_X(block, REG_X6, REG_CPUSTATE, rep_state_offset(&cpu_state.pc_timer_targetp));
+    host_arm64_LDR_IMM_X(block, REG_X7, REG_X6, 0);
     host_arm64_SUBX_REG(block, REG_X7, REG_X7, REG_X11);
     host_arm64_CMPX_IMM(block, REG_X7, 0);
     miss[nr_miss++] = host_arm64_BLE_SHORT_(block);
@@ -1439,14 +1454,19 @@ build_link_routine(codeblock_t *block)
     miss[nr_miss++] = host_arm64_CBNZ_SHORT_(block, REG_W3);
     host_arm64_B(block, nmi_done);
 
-    /*APIC path on: an ExtINT or an IRR vector at local APIC 0 is a miss*/
+    /*APIC path on: an ExtINT at local APIC 0 or an IRR vector at the running
+      processor's local APIC (cpu_lapic_irr_link_mask, 1 with one processor)
+      is a miss. An AP's ExtINT (LINT0 in virtual wire mode on an AP: no OS
+      does it) waits for the end of its turn*/
     host_arm64_short_branch_set_offset(apic_set, &block_write_data[block_pos]);
     offset = link_addr(block, REG_X3, cpu_lapic_extint_live);
     host_arm64_LDRB_IMM_W(block, REG_W5, REG_X3, offset);
     miss[nr_miss++] = host_arm64_CBNZ_SHORT_(block, REG_W5);
     offset = link_addr(block, REG_X3, &cpu_lapic_irr_live);
     host_arm64_LDR_IMM_W(block, REG_W5, REG_X3, offset);
-    miss[nr_miss++] = host_arm64_TBNZ_SHORT_(block, REG_W5, 0);
+    host_arm64_LDR_IMM_W(block, REG_W3, REG_CPUSTATE, rep_state_offset(&cpu_state._irr_link_mask));
+    host_arm64_AND_REG(block, REG_W5, REG_W5, REG_W3, 0);
+    miss[nr_miss++] = host_arm64_CBNZ_SHORT_(block, REG_W5);
     host_arm64_B(block, irq_done);
 
     /*get_phys() cache miss: it would store the full address in

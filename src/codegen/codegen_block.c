@@ -256,17 +256,11 @@ const int codegen_has_block_link = 1;
   compiled for: a block compiled without links returns garbage.*/
 int codegen_block_link = 1;
 
-#if defined(__x86_64__) || defined(_M_X64)
-#    define CODEGEN_LINK_SMP 1
-#else
-#    define CODEGEN_LINK_SMP 0
-#endif
-
-/*Beige: test switches for block links, read once. BEIGE_NO_LINK_SMP=1 turns
-  them off with two processors or more on x86-64 too, as on hosts without
-  CODEGEN_LINK_SMP (arm64), to test that configuration on an x86-64 host;
-  BEIGE_NO_LINK=1 turns them off with any number (one processor without links
-  runs the code path two processors take on arm64).*/
+/*Beige: test switches for block links, read once. Both backends link with
+  two processors or more (arm64 since 2026-12-11: its link routine tests the
+  running processor's own TSC, timer target and IRR bit, as x86-64's
+  two-processor one). BEIGE_NO_LINK_SMP=1 turns links off with two processors
+  or more, BEIGE_NO_LINK=1 with any number.*/
 static int
 codegen_link_env(const char *name)
 {
@@ -291,7 +285,7 @@ codegen_link_allowed(void)
     }
     if (no_link)
         return 0;
-    return (cpu_smp_count < 2) || (CODEGEN_LINK_SMP && !no_link_smp);
+    return (cpu_smp_count < 2) || !no_link_smp;
 }
 
 /*Last link_gen handed out. Values only grow between wraps, so a block never
@@ -823,8 +817,8 @@ codegen_init(void)
     if (getenv("BEIGE_DIV_JIT") != NULL)
         codegen_div_jit = (atoi(getenv("BEIGE_DIV_JIT")) != 0);
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-    /* Beige: with two processors only where the link routine tests the
-       running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
+    /* Beige: with two processors too: the link routine tests the running
+       processor's own IRR (cpu_lapic_irr_link_mask). An AP's
        turn starts its TSC from the machine's only if that is further on
        (exec386_dynarec_ap_turn()). */
     codegen_block_link = cpu_dyn_block_link && codegen_link_allowed();
@@ -909,8 +903,8 @@ codegen_reset(void)
     }
 #ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     codegen_link_reset();
-    /* Beige: with two processors only where the link routine tests the
-       running processor's own IRR (x86-64: cpu_lapic_irr_link_mask). An AP's
+    /* Beige: with two processors too: the link routine tests the running
+       processor's own IRR (cpu_lapic_irr_link_mask). An AP's
        turn starts its TSC from the machine's only if that is further on
        (exec386_dynarec_ap_turn()). */
     codegen_block_link = cpu_dyn_block_link && codegen_link_allowed();
