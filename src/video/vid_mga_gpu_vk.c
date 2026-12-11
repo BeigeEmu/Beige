@@ -217,16 +217,28 @@ gpu_load(mga_vk_t *vk)
 #if defined(_WIN32)
         "vulkan-1.dll",
 #elif defined(__APPLE__)
+        /* Beige: MoltenVK opened directly first -- the copy bundled in the app, then a
+           system or Homebrew one -- and the Vulkan loader after, as the Rage 128 lane
+           does: a loader finds MoltenVK only through a driver manifest. */
+        "@executable_path/../Frameworks/libMoltenVK.dylib",
+        "libMoltenVK.dylib",
+        "/opt/homebrew/lib/libMoltenVK.dylib",
+        "/usr/local/lib/libMoltenVK.dylib",
         "libvulkan.1.dylib",
         "/opt/homebrew/lib/libvulkan.1.dylib",
         "/usr/local/lib/libvulkan.1.dylib",
-        "libMoltenVK.dylib",
 #else
         "libvulkan.so.1",
         "libvulkan.so",
 #endif
     };
 
+#ifdef __APPLE__
+    /* Beige: MoltenVK reads this when it loads. Fast math must be off, or Metal may
+       reorder and fuse float math and the kernel stops matching the CPU renderer
+       bit for bit. A value already set is kept. */
+    setenv("MVK_CONFIG_FAST_MATH_ENABLED", "0", 0);
+#endif
     for (size_t i = 0; !vk->lib && (i < sizeof(cands) / sizeof(cands[0])); i++)
         vk->lib = gpu_dl_open(cands[i]);
     if (!vk->lib)
@@ -380,6 +392,8 @@ gpu_create(mga_vk_t *vk, const mga_vk_desc_t *d)
     VkExtensionProperties     *ext  = NULL;
     uint32_t                   next = 0;
     const char                *host_ext   = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+    const char                *dexts[2];
+    uint32_t                   ndext      = 0;
     int                        have_host  = 0;
     VkDeviceSize               host_align = 0;
     VkPhysicalDeviceFeatures   feat;
@@ -390,6 +404,28 @@ gpu_create(mga_vk_t *vk, const mga_vk_desc_t *d)
     app.pApplicationName = d->app_name;
     app.apiVersion       = VK_API_VERSION_1_1;
     ici.pApplicationInfo = &app;
+#ifdef __APPLE__
+    {
+        /* Beige: MoltenVK is a portability driver, which a Vulkan loader from 1.3.216
+           on lists only to an instance that asks for those. Asked only when the
+           extension is offered, as MoltenVK opened directly may not. */
+        static const char *const                   port_ext  = "VK_KHR_portability_enumeration";
+        PFN_vkEnumerateInstanceExtensionProperties enum_iext = (PFN_vkEnumerateInstanceExtensionProperties) vk->gipa(NULL, "vkEnumerateInstanceExtensionProperties");
+        VkExtensionProperties                     *iext;
+        uint32_t                                   niext = 0;
+
+        if (enum_iext && (enum_iext(NULL, &niext, NULL) == VK_SUCCESS) && niext && (iext = calloc(niext, sizeof(*iext)))) {
+            if (enum_iext(NULL, &niext, iext) == VK_SUCCESS)
+                for (uint32_t i = 0; i < niext; i++)
+                    if (!strcmp(iext[i].extensionName, port_ext)) {
+                        ici.flags                   = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+                        ici.enabledExtensionCount   = 1;
+                        ici.ppEnabledExtensionNames = &port_ext;
+                    }
+            free(iext);
+        }
+    }
+#endif
     if (create_instance(&ici, NULL, &vk->inst) != VK_SUCCESS) {
         mga_vk_log("%s: vkCreateInstance failed\n", vk->tag);
         return 0;
@@ -438,12 +474,17 @@ gpu_create(mga_vk_t *vk, const mga_vk_desc_t *d)
     if (vk->qfam == UINT32_MAX)
         return 0;
     /* host memory import, for VRAM rows without CPU copies */
-    if (d->vram && !getenv("MGA_VK_NO_IMPORT") && (vk->vkEnumerateDeviceExtensionProperties(vk->pd, NULL, &next, NULL) == VK_SUCCESS)
+    if ((vk->vkEnumerateDeviceExtensionProperties(vk->pd, NULL, &next, NULL) == VK_SUCCESS)
         && next && (ext = calloc(next, sizeof(*ext)))) {
         if (vk->vkEnumerateDeviceExtensionProperties(vk->pd, NULL, &next, ext) == VK_SUCCESS)
-            for (uint32_t i = 0; i < next; i++)
+            for (uint32_t i = 0; i < next; i++) {
                 if (!strcmp(ext[i].extensionName, host_ext))
-                    have_host = 1;
+                    have_host = d->vram && !getenv("MGA_VK_NO_IMPORT");
+                /* Beige: a portability driver (MoltenVK) lists this, and then it must
+                   be enabled */
+                if (!strcmp(ext[i].extensionName, "VK_KHR_portability_subset"))
+                    dexts[ndext++] = "VK_KHR_portability_subset";
+            }
         free(ext);
     }
     if (have_host) {
@@ -453,8 +494,7 @@ gpu_create(mga_vk_t *vk, const mga_vk_desc_t *d)
         p2.pNext = &hp;
         vk->vkGetPhysicalDeviceProperties2(vk->pd, &p2);
         host_align                  = hp.minImportedHostPointerAlignment;
-        dci.enabledExtensionCount   = 1;
-        dci.ppEnabledExtensionNames = &host_ext;
+        dexts[ndext++]              = host_ext;
     }
     /* a lane whose shader uses doubles (the Matrox's) needs shaderFloat64 */
     if (d->float64) {
@@ -467,6 +507,8 @@ gpu_create(mga_vk_t *vk, const mga_vk_desc_t *d)
         feat.shaderFloat64    = VK_TRUE;
         dci.pEnabledFeatures = &feat;
     }
+    dci.enabledExtensionCount   = ndext;
+    dci.ppEnabledExtensionNames = ndext ? dexts : NULL;
     qci.queueFamilyIndex     = vk->qfam;
     qci.queueCount           = 1;
     qci.pQueuePriorities     = &prio;

@@ -70,6 +70,7 @@ jobs:
         run: >-
           brew install ninja pkgconf qt sdl3 rtmidi openal-soft fluidsynth libslirp
           libserialport libsndfile vulkan-headers zstd libusb freetype libpng libarchive
+          molten-vk
       - uses: actions/checkout@v5
         with:
           submodules: recursive
@@ -85,11 +86,25 @@ jobs:
       - name: App bundle
         run: |
           cmake --install build
+          # MoltenVK (Apache-2.0) for the cards' "Draw 3D on the host GPU (Vulkan)" lanes,
+          # which open it with dlopen from Contents/Frameworks: nothing links it, so
+          # fixup_bundle does not copy it. It must need nothing from Homebrew.
+          MVK="$(brew --prefix molten-vk)"
+          mkdir -p dist/Beige.app/Contents/Frameworks
+          cp -L "$MVK/lib/libMoltenVK.dylib" dist/Beige.app/Contents/Frameworks/
+          chmod u+w dist/Beige.app/Contents/Frameworks/libMoltenVK.dylib
+          install_name_tool -id @rpath/libMoltenVK.dylib dist/Beige.app/Contents/Frameworks/libMoltenVK.dylib
+          otool -L dist/Beige.app/Contents/Frameworks/libMoltenVK.dylib
+          if otool -L dist/Beige.app/Contents/Frameworks/libMoltenVK.dylib | tail -n +2 | grep -E '/(opt/homebrew|usr/local)/'; then
+            echo "libMoltenVK.dylib depends on Homebrew libraries" >&2
+            exit 1
+          fi
           codesign --force --deep -s - -o runtime --entitlements src/mac/entitlements.plist dist/Beige.app
           codesign --verify --deep --strict dist/Beige.app
           mkdir package
           ditto dist/Beige.app package/Beige.app
           cp COPYING package/
+          cp "$(brew --prefix molten-vk)/LICENSE" package/MoltenVK-LICENSE.txt || true
           (cd package && ditto -c -k --sequesterRsrc . "../Beige-macOS-arm64-$SLUG.zip")
       - uses: actions/upload-artifact@v5
         with:
