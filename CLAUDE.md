@@ -2751,7 +2751,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (2026-12-11, branch `p4b-ram`) real row geometries past 128 MB a row (`max_row_bits` 13: 256 MB rows 13 x 10, 512 MB
     13 x 11, as its table 14) and 1 GB modules, so the P4B takes its manual's 3 GB. The generic SPD kept 9 column bits
     and grew the rows (a 256 MB row 14 x 9, no real part), and the BIOS stopped at EEh from 1 GB (two 512 MB modules)
-    up; other boards keep the generic modules (`max_row_bits` 0). `Reports\P4B more than 768 MB 2026-12-11.md`.
+    up. Since branch `spd-rows` (same day) every board's generated SDRAM is capped at 13 row bits (`max_row_bits` 0 =
+    `SPD_SDR_MAX_ROW_BITS`), so the 34 boards with 512 MB/1 GB modules get 13 x 10 / 13 x 11 rows too; all of them
+    POST as they did before (their BIOSes size by probing; the MS-6318/MS-6321 loop past 512 MB either way). `Reports\P4B more than 768 MB
+    2026-12-11.md`, `Reports\SDRAM row bits - all boards 2026-12-11.md`.
     Found on the way, for every board: `atclk_div` and the CPU table's memory/cache cycle counts were `int8_t`
     (the P III 1133's 136 and the P4's wrapped: every ISA I/O or memory access gave cycles back and the TSC ran
     backwards, so Award's IRQ0 test, POST 18h, never saw its interrupt); the ICH2's FUNC_DIS SMB_FOR_BIOS (bit 8)

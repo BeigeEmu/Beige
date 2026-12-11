@@ -27,6 +27,7 @@
 #include <beige/machine.h>
 #include <beige/plat_unused.h>
 
+#define SPD_SDR_MAX_ROW_BITS 13 /* Beige: see spd_sdram_row_bits() */
 #define SPD_ROLLUP(x) ((x) >= 16 ? ((x) -15) : (x))
 
 uint8_t spd_present = 0;
@@ -175,18 +176,22 @@ spd_write_part_no(char *part_no, char *type, uint16_t size)
 }
 
 /* Beige: an SDRAM row's address bits. The generic modules keep 9 column
-   bits and add row bits as the row grows (a 256 MB row is 14 x 9), which no
-   real part has; a controller that decodes no more than max_row_bits row
-   bits (0: no limit) gets the extra bits as columns instead, as real
-   modules have them (the Intel 845's table 14: 13 x 10 for 256 MB rows of
-   256 Mbit x8 or 512 Mbit x16, 13 x 11 for 512 MB rows of 512 Mbit x8). */
+   bits and add row bits as the row grows, but no SDR SDRAM part has more
+   than 13 row address bits (4 banks): rows of 256 MB and 512 MB came out
+   14 x 9 and 15 x 9, and the Intel 845's BIOS stopped at POST EEh on them
+   (most others size memory by probing and took them). Bits past
+   max_row_bits (0: 13, SDR's limit) become column bits instead, as real
+   modules have them: 13 x 10 for 256 MB rows (256 Mbit x8), 13 x 11 for
+   512 MB rows (512 Mbit x8). Rows up to 128 MB are as before. */
 static void
 spd_sdram_row_bits(uint16_t row_size, uint8_t max_row_bits, uint8_t *row_bits, uint8_t *col_bits)
 {
     uint8_t bits = 6 + log2i(row_size);
 
+    if (!max_row_bits)
+        max_row_bits = SPD_SDR_MAX_ROW_BITS;
     *col_bits = 9;
-    if (max_row_bits && (bits > max_row_bits)) {
+    if (bits > max_row_bits) {
         *col_bits += bits - max_row_bits;
         bits = max_row_bits;
     }
