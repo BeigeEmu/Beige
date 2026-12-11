@@ -205,6 +205,15 @@ void host_arm64_MOV_REG_ROR(codeblock_t *block, int dst_reg, int src_m_reg, int 
 
 void host_arm64_MOVX_IMM(codeblock_t *block, int reg, uint64_t imm_data);
 void host_arm64_MOVX_REG(codeblock_t *block, int dst_reg, int src_m_reg, int shift);
+void host_arm64_SUBX_IMM(codeblock_t *block, int dst_reg, int src_n_reg, uint32_t imm_data);
+
+/*Beige (MTTCG): X<reg> = p. A field of the running processor's cpu_state is
+  X29 (REG_CPUSTATE) + its offset, since each processor has its own and the
+  code is shared; any other address is loaded whole. state is &cpu_state as
+  the caller sees it (the compiling processor's); a pointer into another
+  processor's state is fatal.*/
+void host_arm64_addr_in(codeblock_t *block, int reg, const void *p, const void *state);
+#define host_arm64_addr(block, reg, p) host_arm64_addr_in((block), (reg), (p), &cpu_state)
 
 void host_arm64_MOVZ_IMM(codeblock_t *block, int reg, uint32_t imm_data);
 void host_arm64_MOVK_IMM(codeblock_t *block, int reg, uint32_t imm_data);

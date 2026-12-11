@@ -70,7 +70,8 @@ memcpy(void *d, const void *s, size_t n)
 }
 
 /* What the routine branches to: a hit (the slot's entry) or a miss */
-uint8_t           *h_rout;
+uint8_t           *h_rout;     /* the routine for several processors */
+uint8_t           *h_rout_one; /* for one */
 uint8_t           *h_hit;
 uint8_t           *h_miss;
 static codeblock_t h_dummy;
@@ -86,10 +87,13 @@ h_build(void)
     ((uint32_t *) block_write_data)[1] = 0x14000000;
     block_pos               = 8;
     codegen_link_miss_rout  = h_miss;
-    build_link_routine(&h_dummy);
-    h_rout = codegen_link_rout;
+    build_link_routine(&h_dummy, 1);
+    build_link_routine(&h_dummy, 0);
+    h_rout_one = codegen_link_rout_one;
+    h_rout     = codegen_link_rout_smp;
 }
 
+static int                 h_st;
 static codeblock_t         h_target;
 static codegen_link_slot_t h_slot;
 static uint8_t            *h_exec = (uint8_t *) 1;
@@ -99,8 +103,11 @@ static uint64_t            h_dirty;
 /* A slot and a state every check passes on: processor ap (0 the BSP), TSC
    t, its timer target, cycles 1000 run down to 990. irr: cpu_lapic_irr_live
    with the APIC path on and interrupts enabled (-1: interrupts off). */
+/* st: the cpu_states[] entry X29 points at -- 0 in turns, 1 for an AP on a
+   thread of its own (cpu_states[0] is then filled with A5h, and h_result()
+   says whether the routine touched it); mutating: codegen_mutating. */
 codegen_link_slot_t *
-h_setup(int ap, uint64_t t, uint64_t target, int irr)
+h_setup(int ap, uint64_t t, uint64_t target, int irr, int st, int mutating)
 {
     memset(&cpu_states[0], 0, sizeof(cpu_state_t));
     memset(&cpu_states[1], 0, sizeof(cpu_state_t));
@@ -162,21 +169,37 @@ h_setup(int ap, uint64_t t, uint64_t target, int irr)
     h_slot.block_nr  = 77;
     h_slot.page_mask  = 1;
     h_slot.dirty_mask = &h_dirty;
+    codegen_mutating  = mutating;
+    if (st) {
+        memcpy(&cpu_states[st], &cpu_states[0], sizeof(cpu_state_t));
+        memset(&cpu_states[0], 0xa5, sizeof(cpu_state_t));
+        *cpu_states[st].pc_tscp          = t;
+        *cpu_states[st].pc_timer_targetp = target;
+    }
+    h_st = st;
     return &h_slot;
 }
 
 /* After a run: what the routine stored */
 struct {
     uint64_t tsc, timer_target, own_tsc, tsc_old;
-    uint32_t cycles_old, o_cs, o_cpl, o_fetch, o_halted, o_used, o_runs_left;
+    uint32_t cycles_old, o_cs, o_cpl, o_fetch, o_halted, o_used, o_runs_left, o_slot0;
 } h_out;
 
 void
 h_result(void)
 {
+    h_out.own_tsc = cpu_states[1].pc_tsc_own;
+    h_out.o_slot0 = 0;
+    if (h_st) {
+        const uint8_t *p = (const uint8_t *) &cpu_states[0];
+
+        for (size_t i = 0; i < sizeof(cpu_state_t); i++)
+            h_out.o_slot0 |= (p[i] != 0xa5);
+        memcpy(&cpu_states[0], &cpu_states[h_st], sizeof(cpu_state_t));
+    }
     h_out.tsc          = tsc;
     h_out.timer_target = timer_target;
-    h_out.own_tsc      = cpu_states[1].pc_tsc_own;
     h_out.tsc_old      = cpu_state._tsc_old;
     h_out.cycles_old   = (uint32_t) cpu_state._cycles_old;
     h_out.o_cs        = (uint32_t) oldcs;
@@ -187,4 +210,5 @@ h_result(void)
     h_out.o_runs_left    = h_target.runs_left;
 }
 
-void *h_cpu_states = cpu_states;
+void    *h_cpu_states = cpu_states;
+uint64_t h_state_size = sizeof(cpu_state_t);
