@@ -156,9 +156,6 @@ option(BUILD_TESTING "Build the unit test suite"                                
 option(BEIGE_BUILD_BIOS_TESTER "BIOS identification and beigebios-scan"          ON)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)
 
-if(DEV_BRANCH)
-    add_compile_definitions(PC98_EXPERIMENTAL)
-endif()
 option(POWERVR_PCX_DEV "PowerVR PCX: developer/test settings in the device" OFF)
 option(ENABLE_VORTEX2_LOG "Enable Aureal Vortex 2 logging"                  OFF)
 
