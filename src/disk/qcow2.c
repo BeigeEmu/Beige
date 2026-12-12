@@ -46,7 +46,6 @@
 #    include <fcntl.h>
 #    include <unistd.h>
 #endif
-#define HAVE_STDARG_H
 #include <beige/beige.h>
 #include <beige/plat.h>
 #include "qcow2_internal.h"
