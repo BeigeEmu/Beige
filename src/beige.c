@@ -2333,10 +2333,9 @@ pc_run(void)
     }
 }
 
-/* Handler for the 1-second timer: sample the emulation speed (runctl, which
-   tells the frontend with ui_notify(UI_NOTIFY_SPEED)). */
+/* Handler for the speed timer (every RUNCTL_SPEED_TICK_MS): sample the emulation speed. */
 void
-pc_onesec(void)
+pc_speed_tick(void)
 {
     static int last_logged = -1;
 
