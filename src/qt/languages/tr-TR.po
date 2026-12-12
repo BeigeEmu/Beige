@@ -1416,6 +1416,9 @@ msgstr ""
 msgid "Monitor in sleep mode"
 msgstr "Monitör uyku modunda"
 
+msgid "No signal"
+msgstr ""
+
 msgid "GLSL shaders"
 msgstr "GLSL gölgelendiricileri"
 
