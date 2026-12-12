@@ -207,6 +207,7 @@ private:
     std::shared_mutex             monitorRoutingMutex;
 
     bool hasKanaLock();
+    bool hasLockLeds();
     void refreshMidiOutMenu();
     void switchMidiOut(int device, int port = -1);
     void updateShortcuts();
