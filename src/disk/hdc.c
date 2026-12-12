@@ -107,6 +107,7 @@ static const struct {
     { &ide_pci_device                       },
     { &ide_pci_2ch_device                   },
     { &pdc20269_device                      },
+    { &pdc20262_device                      },
     { &ide_w83769f_pci_device               }, /* PCI variant? TODO: to add implement W83759 IDE controller */
     /* NEC C-BUS */
     { &pc98_sasi_device                     },
