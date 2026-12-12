@@ -42,6 +42,8 @@
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/gdbstub.h>
+#include <beige/debugger.h>
+#include <beige/automation.h>
 #ifdef USE_DYNAREC
 #    include "codegen.h"
 #    include "codegen_backend.h"
@@ -1574,7 +1576,9 @@ exec386_dynarec_turn(const int dbg)
             cpu_state._cycles_old       = cycles;
             oldtsc           = cpu_tsc;
             cpu_state._tsc_old          = cpu_tsc;
-            if (cpu_force_interpreter || cpu_override_dynarec || cpu_flush_pending || (!CACHE_ON_DBG(dbg))) /*Interpret block*/
+            /* While a traced interrupt call waits for its return (automation
+               inttrace), interpret, so that the return is seen between blocks. */
+            if (cpu_force_interpreter || cpu_override_dynarec || cpu_flush_pending || automation_int_pending || (!CACHE_ON_DBG(dbg))) /*Interpret block*/
             {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
                 link_from = NULL;
@@ -1744,6 +1748,11 @@ exec386_dynarec_turn(const int dbg)
             }
             bql_unlock();
 #    endif
+            if (automation_int_pending) {
+                bql_lock(); /* Beige: processors may run on their own threads */
+                automation_int_check();
+                bql_unlock();
+            }
         }
 
     return 0;
@@ -2664,6 +2673,11 @@ block_ended:
             if (gdbstub_instruction())
                 return;
 #endif
+            if (automation_int_pending) {
+                bql_lock(); /* Beige: processors may run on their own threads */
+                automation_int_check();
+                bql_unlock();
+            }
         }
     }
 }
