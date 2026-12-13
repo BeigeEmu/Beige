@@ -340,6 +340,12 @@ typedef struct svga_t {
        the VGA CRTC's CR17 bit 7 (hardware reset) does not blank it. */
     int native_crtc;
 
+    /* Beige: the card sets and clears cgastat bit 3 (vertical sync, as port
+       3DAh shows it) itself, from its own sync timing (Number Nine I-128,
+       whose sync may wrap past the frame's end); svga_poll() leaves the bit
+       alone and still ends the frame at vsyncstart. */
+    int ext_vsync_status;
+
     void *ramdac;
     void *clock_gen;
 

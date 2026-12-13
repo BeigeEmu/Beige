@@ -1722,7 +1722,7 @@ svga_poll(void *priv)
             if (svga->interlace)
                 svga->displine++;
         }
-        if ((svga->cgastat & 8) && ((svga->displine & 15) == (svga->crtc[0x11] & 15)) && svga->vslines) {
+        if (!svga->ext_vsync_status && (svga->cgastat & 8) && ((svga->displine & 15) == (svga->crtc[0x11] & 15)) && svga->vslines) {
             svga->cgastat &= ~8;
             /* Latch the panning in the same event that ends retrace, so that anything the guest
                writes after seeing the retrace bit clear applies to the next frame. ATI keeps its
@@ -1889,7 +1889,8 @@ svga_poll(void *priv)
         }
         if (svga->vc == svga->vsyncstart) {
             svga->dispon = 0;
-            svga->cgastat |= 8;
+            if (!svga->ext_vsync_status)
+                svga->cgastat |= 8;
             x = svga->hdisp;
 
             if (svga->interlace && !svga->oddeven)
