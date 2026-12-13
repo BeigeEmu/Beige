@@ -1810,7 +1810,7 @@ svga_poll(void *priv)
             return;
 
         svga->vc++;
-        svga->vc &= 0x7ff;
+        svga->vc &= svga->vc_mask ? svga->vc_mask : 0x7ff;
 
         if (svga->line_callback)
             svga->line_callback(svga);

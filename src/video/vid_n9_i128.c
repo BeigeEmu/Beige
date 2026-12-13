@@ -1016,7 +1016,15 @@ n9_line_callback(svga_t *svga)
 {
     n9_t *n9 = (n9_t *) svga->priv;
 
-    if ((n9->bm_last & N9_BM_VBLANK) && !(svga->cgastat & 8))
+    /* HB_INT (GINTP bit 1): set at the horizontal blank before line INT_HCNT
+       (RBASE_G + 24h, bits 11:0). Number Nine's
+       NT4 4.102.26 miniport clears it and spins until it is set again. */
+    if (svga->vc == (int) (n9->gregs[G_INT_HCNT >> 2] & 0xfff)) {
+        n9->gintp |= 0x02;
+        n9_update_irq(n9);
+    }
+
+    if ((n9->type == N9_T2R4) && (n9->bm_last & N9_BM_VBLANK) && !(svga->cgastat & 8))
         n9_bm_update(n9, n9_bm_status(n9, 0, 0));
 }
 
@@ -3190,8 +3198,9 @@ n9_init(const device_t *info)
     svga->decode_mask       = n9->vram_mask;
     svga->vram_display_mask = n9->vram_mask;
     svga->vblank_start      = n9_vblank_start;
-    if (n9->type == N9_T2R4)
-        svga->line_callback = n9_line_callback;
+    svga->line_callback     = n9_line_callback;
+    /* CRT_VAC/VBL are 12 bits: 1280x2048 has a vertical total of 2114 lines. */
+    svga->vc_mask           = 0xfff;
     if (n9->type == N9_I128) {
         /* Series 1: a TI TVP3025 (XFree86's i128 driver: one bank of VRAM ->
            TVP3025, two banks -> IBM RGB528), its index and data registers at

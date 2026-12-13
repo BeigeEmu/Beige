@@ -255,6 +255,10 @@ typedef struct svga_t {
     /* Called on each new CRTC line, after vc advances. */
     void (*line_callback)(struct svga_t *svga);
 
+    /* Beige: the vertical counter's mask; 0 = 7FFh (11 bits). A chip whose
+       vertical total can pass 2047 lines sets it wider (Number Nine: FFFh). */
+    int vc_mask;
+
     /* Called for proprietary memory enables. */
     int (*ven_mem_enabled)(void *priv);
     void *ven_mem_enabled_priv;
