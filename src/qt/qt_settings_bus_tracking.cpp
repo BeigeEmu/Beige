@@ -29,6 +29,8 @@ extern "C" {
 #include "beige/scsi_tape.h"
 #include "beige/device.h"
 #include "beige/hdc_ide.h"
+#include "beige/86box.h"
+#include "beige/fdd.h"
 }
 
 #include "qt_settings_bus_tracking.hpp"
@@ -207,7 +209,7 @@ SettingsBusTracking::next_free_fdc_unit()
     uint64_t mask;
     uint8_t  ret = CHANNEL_NONE;
 
-    for (uint8_t i = 0; i < 4; i++) {
+    for (uint8_t i = 0; i < FDD_NUM; i++) {
         mask = 0xffULL << ((uint64_t) ((i << 3) & 0x3f));
 
         if (!(fdc_tracking & mask)) {
@@ -427,7 +429,7 @@ SettingsBusTracking::busChannelsInUse(const int bus)
             }
             break;
         case TAPE_BUS_FDC:
-            for (uint8_t i = 0; i < 4; i++) {
+            for (uint8_t i = 0; i < FDD_NUM; i++) {
                 mask = 0xffULL << ((uint64_t) ((i << 3) & 0x3f));
                 if (fdc_tracking & mask)
                     channelsInUse.append(i);
