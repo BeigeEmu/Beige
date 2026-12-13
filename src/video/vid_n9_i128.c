@@ -2742,7 +2742,13 @@ n9_i_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
 
     switch (off) {
         case 0x00:
-            n9->gintp &= ~(val & bmask & 3);
+            /* A write to the low byte clears VB_INT and HB_INT, whatever is
+               written: Number Nine's NT4 4.102.2x miniport and display driver
+               clear them with "and [GINTP], ~3" (writing 0s) and then wait for
+               a bit to come back, so writing 0 must clear; writing 1 clears
+               too (inferred). */
+            if (bmask & 0xff)
+                n9->gintp &= ~3;
             n9_update_irq(n9);
             break;
         case 0x04:
