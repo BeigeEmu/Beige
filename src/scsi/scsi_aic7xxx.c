@@ -974,6 +974,7 @@ typedef struct aic7xxx_t {
     uint16_t fifo_rd;
     uint16_t fifo_cnt;
     uint8_t  fifo_flush; /* a flush, asked for or automatic, has not finished */
+    uint16_t fifo_stale; /* head bytes left over from a CDB store when its command phase ended */
     uint8_t  host_wait;  /* sequencer instructions until the host side may move */
 
     uint8_t  qin[QUEUE_SIZE];
@@ -1160,6 +1161,7 @@ static void    aic_eisa_bios_remap(aic7xxx_t *dev);
 static void    aic_eisa_bios_overlay(aic7xxx_t *dev);
 static void    aic_pio_out(aic7xxx_t *dev);
 static void    aic_fifo_reset(aic7xxx_t *dev);
+static uint8_t aic_fifo_pop(aic7xxx_t *dev);
 #ifdef ENABLE_AIC7XXX_LOG
 static const char *aic_phase_name(uint8_t phase);
 #endif
@@ -2035,9 +2037,25 @@ aic_tgt_next(aic7xxx_t *dev)
        the rest are still in the FIFO when the target moves on. They are
        not data and must not head the data phase, where they shifted the
        first transfer by six bytes and left the tail behind a host count
-       that had already run out. */
-    if (dev->tgt_phase == P_COMMAND)
-        aic_fifo_reset(dev);
+       that had already run out.
+       Only those bytes go, though: what was in the FIFO when the target
+       took the last command byte (aic_tgt_take counts it). The firmware
+       may have used the FIFO again since -- the NT driver's fetches the
+       command's first scatter/gather element through it as soon as the
+       CDB is out -- and emptying it all took that element, or the half
+       of it not yet read, with it. The command was then parked with a
+       zero data count, or a data address missing its top byte, and on
+       reselection the firmware found no data to move (SEQINT 3 at 0DBh),
+       which the driver reports as a protocol error. A paging read from a
+       CD-ROM on an AHA-2944UW failed that way under NT 4.0, "in page I/O
+       error" (C0000006) in the program being run from the disc. */
+    if (dev->tgt_phase == P_COMMAND) {
+        if (dev->fifo_stale >= dev->fifo_cnt)
+            aic_fifo_reset(dev);
+        else
+            while (dev->fifo_stale)
+                (void) aic_fifo_pop(dev);
+    }
 
     if (c == NULL) {
         aic_bus_free(dev);
@@ -2247,6 +2265,11 @@ aic_tgt_take(aic7xxx_t *dev, uint8_t val)
                     static const uint8_t group_len[8] = { 6, 10, 10, 6, 16, 12, 10, 6 };
                     c->cdb_len                        = group_len[(val >> 5) & 7];
                 }
+                /* What is still queued behind the last command byte is
+                   the rest of the CDB store, not anything of the data
+                   phase: aic_tgt_next drops exactly that much. */
+                if (c->cdb_pos == c->cdb_len)
+                    dev->fifo_stale = dev->fifo_cnt;
             }
             break;
 
@@ -2609,6 +2632,7 @@ aic_fifo_reset(aic7xxx_t *dev)
 {
     dev->fifo_rd = dev->fifo_cnt = 0;
     dev->fifo_flush              = 0;
+    dev->fifo_stale              = 0;
 }
 
 static void
@@ -2630,6 +2654,8 @@ aic_fifo_pop(aic7xxx_t *dev)
     val          = dev->fifo[dev->fifo_rd];
     dev->fifo_rd = (dev->fifo_rd + 1) % dev->chip->fifo_size;
     dev->fifo_cnt--;
+    if (dev->fifo_stale)
+        dev->fifo_stale--;
     return val;
 }
 
