@@ -314,10 +314,10 @@ void
 resetx86(void)
 {
 }
-void
-ui_sb_update_icon_state(int, int)
-{
-}
+void ui_sb_update_icon_state(int, int) {}
+void runctl_sync_pause(void) {}
+void runctl_sync_resume(void) {}
+void media_changed(media_kind_t kind, int) { EXPECT_EQ(kind, MEDIA_CARTRIDGE); }
 
 void(pclog_ex)(const char *format, va_list args)
 {
