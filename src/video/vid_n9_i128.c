@@ -1723,16 +1723,31 @@ n9_hdf_swap(n9_t *n9, uint32_t val)
     return val;
 }
 
-/* One dword of host data for a write transfer. */
+/* Host data for a write transfer: a dword, or (Series 1 byte and word
+   writes) the low `bytes` bytes of one. */
 static void
-n9_xfer_write(n9_t *n9, uint32_t val)
+n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
 {
     int bpp = n9_de_bpp(n9);
 
     if (!n9->xfer.active || n9->xfer.read)
         return;
 
-    val = n9_hdf_swap(n9, val);
+    if (bytes == 4)
+        val = n9_hdf_swap(n9, val);
+    else {
+        /* A byte or a word: the bit order within each byte, and for a word
+           the byte order within it. */
+        uint32_t hdf = n9->dregs[DE_CMD_HDF >> 2];
+
+        if ((hdf & 2) && (bytes == 2))
+            val = ((val >> 8) & 0xff) | ((val << 8) & 0xff00);
+        if (hdf & 1) {
+            val = ((val >> 1) & 0x5555) | ((val << 1) & 0xaaaa);
+            val = ((val >> 2) & 0x3333) | ((val << 2) & 0xcccc);
+            val = ((val >> 4) & 0x0f0f) | ((val << 4) & 0xf0f0);
+        }
+    }
 
     if (n9->xfer.stipple) {
         uint32_t fore = n9->dregs[DE_FORE >> 2];
@@ -1741,7 +1756,7 @@ n9_xfer_write(n9_t *n9, uint32_t val)
         int      b    = n9->xfer.first ? n9->xfer.offset : 0;
 
         n9->xfer.first = 0;
-        for (; (b < 32) && n9->xfer.active; b++) {
+        for (; (b < (bytes << 3)) && n9->xfer.active; b++) {
             /* Bits go out least significant first (after CMD_HDF). */
             int bit = (val >> b) & 1;
 
@@ -1765,7 +1780,7 @@ n9_xfer_write(n9_t *n9, uint32_t val)
         int b = n9->xfer.first ? (n9->xfer.offset & 3) : 0;
 
         n9->xfer.first = 0;
-        for (; b < 4; b += bpp) {
+        for (; (bytes == 4) ? (b < 4) : ((b + bpp) <= bytes); b += bpp) {
             uint32_t px = (bpp == 1) ? ((val >> (b * 8)) & 0xff) : ((bpp == 2) ? ((val >> (b * 8)) & 0xffff) : val);
 
             n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, px, bpp);
@@ -1775,6 +1790,12 @@ n9_xfer_write(n9_t *n9, uint32_t val)
             }
         }
     }
+}
+
+static void
+n9_xfer_write(n9_t *n9, uint32_t val)
+{
+    n9_xfer_write_n(n9, val, 4);
 }
 
 static uint32_t
@@ -1901,7 +1922,17 @@ n9_de_read(n9_t *n9, uint32_t off)
     switch (off) {
         case DE_FLOW:
             /* PRV during a write transfer: the cache can take data. DEB
-               while a list waits for vertical blank. */
+               while a list waits for vertical blank.
+               Beige: the Series 1 reads PRV the other way round during a write
+               transfer, 0 = the cache can take data (inferred): Number Nine's
+               Windows 3.1 driver 2.15 (I128.DRV) feeds a transfer a byte or a
+               word at a time, waiting for FLOW bit 3 to clear before each, and
+               hung at its first glyph with PRV set. The later drivers write a
+               whole transfer with rep movs and never poll. A read transfer
+               reads not busy (DEB, MCB clear: the data is there): 2.15 waits
+               for FLOW bits 1:0 to clear before it starts one and reads it. */
+            if (n9->xfer.active && (n9->type == N9_I128))
+                return (n9->xfer.read ? 0x00 : 0x01) | (n9->dl_qn ? 0x01 : 0x00);
             return (n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00) | (n9->dl_qn ? 0x01 : 0x00);
         case DE_BUSY:
             return 0;
@@ -2248,6 +2279,8 @@ n9_xy_writel(uint32_t addr, uint32_t val, void *priv)
         n9_cache2d_write(n9, addr, val, 4);
         return;
     }
+    if (n9_do_log > 2)
+        n9_log("N9: XFER dword [%03X] = %08X (line %i px %i)\n", addr & 0xfff, val, n9->xfer.cy, n9->xfer.cx);
     n9_xfer_write(n9, val);
 }
 
@@ -2261,6 +2294,15 @@ n9_xy_writew(uint32_t addr, uint16_t val, void *priv)
 
     if (!n9->xfer.active) {
         n9_cache2d_write(n9, addr, val, 2);
+        return;
+    }
+    if (n9_do_log > 2)
+        n9_log("N9: XFER word [%03X] = %04X (line %i px %i)\n", addr & 0xfff, val, n9->xfer.cy, n9->xfer.cx);
+    /* Beige: the Series 1 takes a word write as two bytes of host data
+       (inferred): 2.15 feeds a 9 x 12 stipple as 12 word writes, one a line,
+       all to the window's first word. */
+    if (n9->type == N9_I128) {
+        n9_xfer_write_n(n9, val, 2);
         return;
     }
     if (!(addr & 2))
@@ -2277,6 +2319,16 @@ n9_xy_writeb(uint32_t addr, uint8_t val, void *priv)
 
     if (!n9->xfer.active) {
         n9_cache2d_write(n9, addr, val, 1);
+        return;
+    }
+    /* Beige: the Series 1 takes a byte write as one byte of host data
+       (inferred): Number Nine's Windows 3.1 driver 2.15 feeds its glyphs a
+       byte at a time (an 8 x 13 stipple is 13 byte writes, one a line), so
+       gathering dwords left the transfer short and the engine busy. */
+    if (n9->type == N9_I128) {
+        if (n9_do_log > 2)
+            n9_log("N9: XFER byte [%03X] = %02X (line %i px %i)\n", addr & 0xfff, val, n9->xfer.cy, n9->xfer.cx);
+        n9_xfer_write_n(n9, val, 1);
         return;
     }
     acc = (acc & ~(0xffu << ((addr & 3) << 3))) | ((uint32_t) val << ((addr & 3) << 3));
