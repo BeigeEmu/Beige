@@ -395,6 +395,12 @@ Settings::currentNetCard(int i) const
     return (network != nullptr) ? network->netCard(i) : net_cards_conf[i].device_num;
 }
 
+bool
+Settings::currentLptEnabled(int port) const
+{
+    return (ports != nullptr) ? ports->lptEnabled(port) : (lpt_ports[port].enabled > 0);
+}
+
 /* The PC Card in socket s, 0 with no PCMCIA controller. */
 int
 Settings::currentPcmciaCard(int s) const

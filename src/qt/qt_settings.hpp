@@ -44,6 +44,7 @@ public:
     void    showModemsPage(int com);   /* Ports' Configure on a modem: Modems, and its Configure */
     class SettingsPorts            *portsPage() const { return ports; }
     class SettingsOtherPeripherals *otherPage() const { return otherPeripherals; }
+    bool currentLptEnabled(int port) const;
 
     static Settings *settings;
 protected slots:
