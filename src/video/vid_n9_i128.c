@@ -857,6 +857,12 @@ n9_recalctimings(svga_t *svga)
 
     svga->monitor->mon_overscan_x = 16;
     svga->monitor->mon_overscan_y = 16;
+    /* No border where the frame and its overscan would pass the 2048 lines
+       or columns of the target buffer (1280x2048, 2048-wide modes). */
+    if (svga->dispend > (2048 - 16))
+        svga->monitor->mon_overscan_y = 0;
+    if (svga->hdisp > (2048 - 16))
+        svga->monitor->mon_overscan_x = 0;
 
     if (!(g[G_CRT_1CON >> 2] & 0x40) || (hac <= 0) || (vac <= 0) || (vbl <= 0) || (hbl <= 0)) {
         svga->render = svga_render_blank;

@@ -1733,7 +1733,9 @@ svga_poll(void *priv)
             }
         }
         svga->vslines++;
-        if (svga->displine > 2000)
+        /* Beige: the target buffer has 2048 lines; wrap only past them (it
+           wrapped past 2000, so a 2048-line frame lost its first 47 lines). */
+        if ((svga->displine + svga->y_add) >= 2048)
             svga->displine = 0;
     } else {
         timer_advance_u64(&svga->timer, svga->dispontime);
