@@ -3046,7 +3046,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   is only in GFXVFW.VXD (video capture), which no test has run. Any other parser instruction is logged with the 15
   instructions before it and the 8 after (the first 64). Windows 2000 (`Work-Rigs\i740\i740fu-w2k`, AX6BC): the
   inbox "Intel740 Compatible Graphics Adapter" (5.00.01.0604) runs 1024x768 at 8/16/24 bpp with DirectDraw but
-  reports no Direct3D; Intel's 5.1.00.1404 (`Drivers\Video\Intel\i740\Win2000`) passes DxDiag's DirectDraw and
+  reports no Direct3D -- the driver's doing, not the emulation's (2026-12-13, `Reports\Intel i740 - Win2000 Direct3D
+  2026-12-13.md`): its HAL is DirectX 6 level (no GUID_Miscellaneous2Callbacks/CreateSurfaceEx, no DRAWPRIMITIVES2(EX)
+  caps, no DDSCAPS_3DDEVICE), and Windows 2000's win32k.sys (SP4, A00B0D99h) wipes a driver's D3D global data,
+  callbacks and Callbacks3 when GetDriverInfo does not answer GUID_Miscellaneous2Callbacks; no register is read on
+  the way. Intel's 5.1.00.1404 (`Drivers\Video\Intel\i740\Win2000`) passes DxDiag's DirectDraw and
   Direct3D (HAL) tests. Neither offers 32 bpp: the chip has none (datasheet table 1-1: 8/16/24). `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd `dev` dumps the XRs, BLT, 3D and
   parser state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D instructions. Reports: `Reports\Intel i740
   - first stage 2026-11-23.md`, `... - second stage 2026-11-23.md`, `... - third stage 2026-11-27.md`,
@@ -3425,6 +3429,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   flush). 3DMark 99 Max on the 5465 (Win98 SE, 800x600x16) with the lane and the verifier: 305836 batches on the
   GPU, none differed, 3131 3DMarks (3129 on the CPU). The lane is synchronous (one batch in flight, the drawn lines
   read back each time): correct, not faster. Report: `F:\Claude\Beige\Reports\Vulkan ports\laguna3d.md`.
+  Remaining items (2026-12-13, branch `laguna-1213`): auto-BitBLT headers per the 5465 TRM's table 14-5 -- the
+  5462's is 56 bytes (14 dwords), LNCNTL first (bit 8 resize, bit 9 chain, 6:4 its one format), the 5464's layout
+  without the chroma words; X values are converted by the resize formats only in a resize header, else by CONTROL's
+  depth (both chips). TextureJet = TX_CTL2 (TRM 10.2.11): Tex_Fractional_Mask 26:24 (mask 3Fh >> n, 0 from 6: edge
+  regions use one texel, the middle interpolates), 27 smooth ((4f - 1) / 2), 28 step (fraction masked; no regions,
+  inferred), 31:29 Filtered_Mask_Threshold (interpolated mask OR 7Fh >> n must give FFh to write), `laguna_tj_frac()`
+  and the GPU shader alike; CLVMD3D.DLL 2.00 sets them per context from registry "Speed Control" 0-9 (0-3 smooth n 0,
+  4 default n 3, 5-9 n 7; HKLM\Software\CirrusLogic\Laguna\Performance; verified in Win98 SE DxDiag: TX_CTL2
+  03000000 / 08000000 / 07000000 at 4 / 0 / 9). TX_CTL0 bit 23 UV_Precision: D2*/ *_ORTHO_ADD are s.7.24 only with it (5465), else s.9.16
+  (always on the 5462/5464, HRM 9.1.27). V-Port DCLK mode 00b (feature connector) takes no field, no external
+  VSYNC/IRQ; the external overlay (B4h 01b/10b) has no source in Beige (graphics shown). Signature generator: no
+  polynomial in any Cirrus manual; the CRC-16 stays (inferred). Report: `F:\Claude\Beige\Reports\Cirrus Laguna -
+  remaining items 2026-12-13.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
   reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3
