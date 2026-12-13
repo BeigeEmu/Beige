@@ -150,6 +150,13 @@ TEST_F(McnTest, BackendWithoutCatalogCallbackIsNotValid)
 }
 
 extern "C" {
+/* cdrom.c's disc-power-management clock reads the emulated time. */
+uint64_t tsc;
+uint64_t TIMER_USEC = 1ULL << 32;
+/* cdrom_image.c's MDS loader is left out of IS_TEST builds; its DPM
+   (disc density) table stays empty here. */
+int  mds_dpm_get(const mds_dpm_t *, uint32_t, double *, double *) { return 0; }
+void mds_dpm_free(mds_dpm_t *) { }
 void *log_open(const char *) { return nullptr; }
 void log_close(void *) {}
 void log_fatal(void *, const char *, ...) { std::abort(); }

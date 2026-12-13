@@ -4,7 +4,7 @@
 #include "../../src/dma.c"
 
 int         machine, is_nec, is386, is286 = 1;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 double      cpu_busspeed;
 int
 machine_xt_ibm5550_init(const machine_t *model)

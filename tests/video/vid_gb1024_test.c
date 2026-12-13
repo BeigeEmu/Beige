@@ -70,6 +70,8 @@ was_freed(const void *p)
 
 static monitor_t test_monitor;
 monitor_t       *video_monitor_pending = &test_monitor;
+monitor_t       *video_primary_monitor = &test_monitor;
+int       disable_doubling;
 uint64_t  tsc;
 double    cpuclock = 33333333.0;
 uint64_t  TIMER_USEC;
@@ -78,7 +80,7 @@ int       machine;
 int       ibm8514_active;
 uint64_t  VGACONST1;
 uint64_t  VGACONST2;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint8_t   edatlookup[4][4];
 int       enable_overscan;
 int       suppress_overscan;
@@ -148,11 +150,10 @@ void video_lightpen_check_trigger_strobe(int x_offset, int y, int x_offset_from_
 {
     (void) x_offset; (void) y; (void) x_offset_from_hsync; (void) firstline; (void) pix_clock; (void) monitor;
 }
+/* vid_svga.c tells the Bt481's 24 bpp renderers apart; no Bt481 here. */
+void bt481_render_24bpp_lowres(svga_t *svga) { (void) svga; }
+void bt481_render_24bpp_highres(svga_t *svga) { (void) svga; }
 int machine_has_bus(int m, uintptr_t bus_flags) { (void) m; return !!(machines[0].bus_flags & bus_flags); }
-void mem_debug_add(uint8_t (*read_b)(uint32_t addr, void *priv), void (*write_b)(uint32_t addr, uint8_t val, void *priv), mem_debug_ptr_t debug_ptr)
-{
-    (void) read_b; (void) write_b; (void) debug_ptr;
-}
 
 /* The 8514/A and XGA are never attached here; svga calls the XGA test
    hooks on every legacy-window access, which do nothing without one. */

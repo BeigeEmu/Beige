@@ -15,16 +15,12 @@ extern "C" {
 #include "../../src/codegen/codegen_ir.h"
 #include "../../src/codegen/codegen_ops_shift.h"
 
-cpu_state_t cpu_state;
-uint16_t cpu_cur_status;
-int cpu_block_end;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here; cpu_cur_status,
+                            cpu_block_end, codegen_flat_*, pccache and pccache2 are in it */
 int codegen_flags_changed;
-int codegen_flat_ds, codegen_flat_es, codegen_flat_ss;
 x86seg *op_ea_seg;
 int op_ssegs;
 void *codegen_exit_rout, *codegen_gpf_rout, *codegen_ss_rout;
-uint32_t pccache;
-uint8_t *pccache2;
 uint8_t znptable8[256];
 uint8_t reg_last_version[IREG_COUNT];
 uint64_t dirty_ir_regs[2];
@@ -51,12 +47,19 @@ void codegen_flags_known_use(ir_data_t *, int) { }
 void codegen_fetch_walk(uint32_t) { }
 int codegen_fetch_walk_off;
 int codegen_page2_walked;
-int codegen_wide_ds, codegen_wide_ss;
 int codegen_v86_64k;
 int codegen_addr_bound(ir_data_t *, int, uint32_t *, int *) { return 0; }
 uint8_t codegen_fpu_tag_valid, codegen_fpu_tag_empty;
 uint8_t *getpccache(uint32_t) { std::abort(); }
 uint8_t readmembl(uint32_t) { std::abort(); }
+/* Beige: state and helpers the current shift translators reach. */
+int is486 = 1;
+int codegen_fp_rc, codegen_rcx_jit, codegen_flat_base_jit;
+uint64_t reg_touched[(IREG_COUNT + 63) / 64];
+void jit_flags_rebuild(void) { std::abort(); }
+/* Indexed by flags op (x86_flags.h, up to FLAGS_SHRD32); null: never called here. */
+extern void (*const jit_flags_rebuild_zpna_op[64])(void);
+void (*const jit_flags_rebuild_zpna_op[64])(void) = {};
 }
 
 class CodegenShiftCl : public ::testing::Test {

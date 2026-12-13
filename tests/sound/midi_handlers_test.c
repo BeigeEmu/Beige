@@ -13,6 +13,7 @@ static unsigned checks, failures;
 
 typedef struct {
     unsigned messages, sysex;
+    int in_sysex;
 } receiver_t;
 
 void
@@ -21,6 +22,14 @@ fatal(const char *fmt, ...)
     (void) fmt;
     abort();
 }
+const device_t opl4_midi_device = { 0 };
+uint64_t tsc, TIMER_USEC = 1ULL << 32;
+void (pclog)(const char *fmt, ...) { (void) fmt; }
+void timer_add(UNUSED(pc_timer_t *t), UNUSED(void (*cb)(void *)), UNUSED(void *priv), UNUSED(int start)) { abort(); }
+void timer_disable(pc_timer_t *t) { t->flags &= ~TIMER_ENABLED; }
+void timer_enable(pc_timer_t *t) { t->flags |= TIMER_ENABLED; }
+void timer_on_auto(UNUSED(pc_timer_t *t), UNUSED(double period)) { abort(); }
+void timer_stop(UNUSED(pc_timer_t *t)) { abort(); }
 const device_t device_none = { .name = "None", .internal_name = "none" };
 int
 device_available(const device_t *dev)
@@ -47,12 +56,12 @@ device_get_internal_name(const device_t *dev)
     abort();
 }
 void
-closeal(void)
+sound_output_close(void)
 {
     abort();
 }
 void
-inital(void)
+sound_output_init(void)
 {
     abort();
 }
@@ -73,12 +82,6 @@ room(void *priv)
     (void) priv;
     return 1024;
 }
-static int
-other_room(void *priv)
-{
-    (void) priv;
-    return 1024;
-}
 static void
 receive(void *priv, uint8_t *msg, uint32_t len)
 {
@@ -95,8 +98,10 @@ static int
 receive_sysex(void *priv, uint8_t *msg, uint32_t len, int abort)
 {
     receiver_t *r = priv;
-    CHECK(!abort && len == 2 && msg[0] == 0xf0 && msg[1] == 0xf7);
-    r->sysex++;
+    CHECK(!abort && len == 1 && msg && msg[0] == (r->in_sysex ? 0xf7 : 0xf0));
+    if (r->in_sysex)
+        r->sysex++;
+    r->in_sysex = !r->in_sysex;
     return 0;
 }
 static int
@@ -120,6 +125,10 @@ dispatch(void)
     uint8_t message[] = { 0x90, 60, 100 }, sysex[] = { 0xf0, 0xf7 };
     midi_in_msg(message, sizeof(message));
     midi_in_sysex(sysex, sizeof(sysex));
+    /* A short message takes one poll, SysEx takes one poll per byte. */
+    midi_in_poll(NULL);
+    for (size_t i = 0; i < sizeof(sysex); i++)
+        midi_in_poll(NULL);
 }
 static void
 check_chain(receiver_t **expected, unsigned count)
@@ -152,7 +161,8 @@ main(void)
     detach(&absent);
     midi_in_handler(0, other_receive, receive_sysex, room, &b);
     midi_in_handler(0, receive, other_sysex, room, &b);
-    midi_in_handler(0, receive, receive_sysex, other_room, &b);
+    /* Beige: the identity is msg, sysex and priv (midi.c, bb8265803); the room
+       callback is not part of it, unlike upstream's, so no other_room check. */
     check_chain((receiver_t *[]) { &a, &b, &c }, 3);
 
     detach(&b); /* Middle, while preserving both neighbors. */

@@ -2,7 +2,7 @@
  * boundaries. Execution and timer callbacks must advance one shared TSC. */
 #include "../../src/cpu/386.c"
 
-cpu_state_t     cpu_state;
+cpu_state_t     cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t        tsc;
 int             machine, is286, is386;
 CPU            *cpu_s;

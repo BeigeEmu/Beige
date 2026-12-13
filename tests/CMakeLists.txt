@@ -1,8 +1,18 @@
+# Weak stand-ins for the big lock, the processors' shared flags and the other
+# machine-wide hooks production sources reach (common/cpu_lock_shim.c).
+function(beige_test_cpu_shim target)
+    target_sources(${target} PRIVATE ${PROJECT_SOURCE_DIR}/tests/common/cpu_lock_shim.c)
+    target_include_directories(${target} PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+endfunction()
+
 add_subdirectory(acpi)
 add_subdirectory(cdrom)
 add_subdirectory(chipset)
 add_subdirectory(cpu)
-add_subdirectory(floppy)
 add_subdirectory(device)
 add_subdirectory(disk)
 add_subdirectory(video)
@@ -28,7 +38,6 @@ add_subdirectory(pcmcia)
 add_subdirectory(modem)
 add_subdirectory(network)
 add_subdirectory(soundcanvas)
-add_subdirectory(machine)
 add_subdirectory(utils)
 
 if(BUILD_TESTING)
@@ -125,4 +134,28 @@ if(BUILD_TESTING)
     target_link_libraries(pcjx_tests PRIVATE GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(pcjx_tests)
+
+    # The FDC Read ID and IMG track tests drive the same engine through a
+    # PC/XT and a PC/AT controller (floppy/floppy_engine.h has the renames).
+    foreach(floppy_test fdc_read_id img_track)
+        add_executable(${floppy_test}_tests
+            floppy/${floppy_test}_test.cpp
+            $<TARGET_OBJECTS:pcjx_floppy_engine>
+        )
+        target_include_directories(${floppy_test}_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_BINARY_DIR}/src/include
+        )
+        target_compile_options(${floppy_test}_tests PRIVATE
+            $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
+        )
+        target_link_options(${floppy_test}_tests PRIVATE
+            $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+            $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
+        )
+        set_property(TARGET ${floppy_test}_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+        target_link_libraries(${floppy_test}_tests PRIVATE GTest::gtest_main)
+        gtest_discover_tests(${floppy_test}_tests)
+    endforeach()
 endif()

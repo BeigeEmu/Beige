@@ -35,7 +35,7 @@ static unsigned checks, failures;
     } while (0)
 
 uint64_t    TIMER_USEC = 1ULL << 32, tsc, timer_target;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 int         isa_cycles = 1, is486, machine;
 int         mem_a20_key, mem_a20_alt, mem_a20_chipset;
 uint32_t    mem_size;

@@ -31,7 +31,7 @@
 
 static monitor_t monitor;
 monitor_t *video_monitor_pending = &monitor;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t    tsc;
 uint64_t    CGACONST;
 double      cpuclock;

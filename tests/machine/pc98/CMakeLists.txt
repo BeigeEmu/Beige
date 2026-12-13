@@ -74,6 +74,9 @@ add_executable(pc98_video_mapping_tests ../pc98_video_mapping_test.c
     ../../../src/mem/pc98_bios_patch.c
     ../../../src/video/vid_pc98_core.c ../../../src/video/vid_upd7220.c)
 target_include_directories(pc98_video_mapping_tests PRIVATE ../../../src/include)
+if(COMMAND beige_test_cpu_shim)
+    beige_test_cpu_shim(pc98_video_mapping_tests)
+endif()
 target_include_directories(pc98_video_mapping_tests PRIVATE ../../../src/cpu)
 set_property(TARGET pc98_video_mapping_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 target_compile_options(pc98_video_mapping_tests PRIVATE

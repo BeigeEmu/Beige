@@ -18,25 +18,14 @@
 
 /* Definitions for what mem.c uses from the CPU, platform and machine code.
    Those paths are not run here. */
-__thread int is_cpu_thread;
-cpu_state_t  cpu_state;
-cpu_events_t cpu_events;
-uint32_t     abrt_error;
-uint32_t     addr64;
-uint32_t     addr64a[8];
+cpu_state_t  cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint8_t      ccr1;
-int          cpl_override;
 int          cpl_override_wp_exempt;
 int          cpu_16bitbus;
 int          cpu_cyrix_alignment;
 uint32_t     cpu_features;
-int          cpu_mem_prefetch_cycles;
-int          cpu_prefetch_cycles;
 int          cpu_rom_prefetch_cycles;
 int          cpu_use_exec;
-uint32_t     cr2;
-uint32_t     cr3;
-uint32_t     cr4;
 int          is286;
 int          is386ex;
 int          is486;
@@ -45,12 +34,6 @@ int          is_cxsmm;
 int          is_pcjr;
 int          isibm486;
 uint32_t     mem_size;
-uintptr_t    mmut_hit_r;
-uintptr_t    mmut_hit_r2;
-uint32_t     mmut_hit_r2_page;
-uint32_t     mmut_hit_r_page;
-uintptr_t    mmut_hit_w;
-uint32_t     mmut_hit_w_page;
 uint32_t     old_rammask;
 int          read_type;
 int          timing_misaligned;
@@ -169,6 +152,9 @@ main(void)
     ram           = calloc(1, RAM_BYTES);
     ram_size      = RAM_BYTES;
     CHECK(ram != NULL);
+    /* The lookup tables are processor 0's (static in mem.c), pointed to from
+       cpu_state (readlookup2...) and emptied, as at a machine reset. */
+    resetreadlookup();
     memset(readlookup, 0xff, sizeof(readlookup));
     for (uint32_t i = 0; i < (sizeof(readlookup2) / sizeof(readlookup2[0])); i++)
         readlookup2[i] = (uintptr_t) LOOKUP_INV;

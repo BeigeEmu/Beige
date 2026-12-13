@@ -120,3 +120,43 @@ void tvp3026_hwcursor_draw(svga_t *svga, int displine) { abort(); }
 // clang-format on
 
 monitor_t *video_monitor_pending;
+
+/* vid_s3.c's video capture (the Trio64V2/DX's LPB and the TV boards) and
+   the timers that pace it: never reached by these tests, which call no
+   card init. Weak, as each test links only what its copy of vid_s3.c
+   still names after dead code goes. */
+/* The LPB video input, decoder and TV parts: the init/reset/close path is inert
+   (no vin_source, so no input, as by default); the rest is never reached. */
+#define S3_STUB_WEAK __attribute__((weak))
+// clang-format off
+S3_STUB_WEAK void timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int start_timer) { (void) timer; (void) callback; (void) priv; (void) start_timer; }
+S3_STUB_WEAK void timer_disable(pc_timer_t *timer) { (void) timer; }
+S3_STUB_WEAK void timer_on_auto(pc_timer_t *timer, double period) { (void) timer; (void) period; }
+S3_STUB_WEAK const char *device_get_config_string(const char *name) { (void) name; return ""; }
+S3_STUB_WEAK void *i2c_eeprom_init(void *i2c, uint8_t addr, uint8_t *data, uint32_t size, uint8_t writable) { abort(); }
+S3_STUB_WEAK void i2c_eeprom_close(void *dev_handle) { abort(); }
+S3_STUB_WEAK void *vinput_init(void) { return NULL; } /* no vin_source: no video input */
+S3_STUB_WEAK void *vinput_init_port(int pal) { abort(); }
+S3_STUB_WEAK void vinput_close(void *vin) { (void) vin; }
+S3_STUB_WEAK void vinput_set_source(void *vin, void *src) { abort(); }
+S3_STUB_WEAK double vinput_field_period(const void *vin) { abort(); }
+S3_STUB_WEAK void vinput_next_field(void *vin) { abort(); }
+S3_STUB_WEAK int vinput_width(const void *vin) { abort(); }
+S3_STUB_WEAK int vinput_field_lines(const void *vin) { abort(); }
+S3_STUB_WEAK const uint8_t *vinput_line(const void *vin, int line) { abort(); }
+S3_STUB_WEAK int vinput_field(const void *vin) { abort(); }
+S3_STUB_WEAK void *saa711x_init(void *i2c, int type) { (void) i2c; (void) type; return NULL; }
+S3_STUB_WEAK void saa711x_close(void *priv) { (void) priv; }
+S3_STUB_WEAK void saa711x_reset(void *priv) { (void) priv; }
+S3_STUB_WEAK int saa711x_input(void *priv) { abort(); }
+S3_STUB_WEAK int saa711x_input_svideo(void *priv) { abort(); }
+S3_STUB_WEAK int saa711x_output_ready(void *priv) { abort(); }
+S3_STUB_WEAK int saa711x_window(void *priv, void *w) { abort(); }
+S3_STUB_WEAK void saa711x_set_source(void *priv, void *src) { (void) priv; (void) src; }
+S3_STUB_WEAK void *tv_module_init(const char *name, void *vin, int plan, const char *chan_file, int aout) { abort(); }
+S3_STUB_WEAK void tv_module_close(void *m) { (void) m; }
+S3_STUB_WEAK void tv_module_reset(void *m) { (void) m; }
+S3_STUB_WEAK void tv_module_update(void *m, int input) { abort(); }
+S3_STUB_WEAK void tv_module_add_tuner(void *m, void *i2c, uint8_t addr, int type) { abort(); }
+S3_STUB_WEAK void tv_module_add_msp(void *m, void *i2c, uint8_t addr, int type) { abort(); }
+// clang-format on

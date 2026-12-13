@@ -7,6 +7,9 @@ add_executable(pc98_cpu_bus_tests ../pc98_bus_test.c
     ../../../src/timer.c ../../../src/cpu/pc98_wait.c)
 target_include_directories(pc98_cpu_bus_tests PRIVATE ../../../src/include ../../../src/cpu)
 target_compile_features(pc98_cpu_bus_tests PRIVATE c_std_11)
+if(COMMAND beige_test_cpu_shim)
+    beige_test_cpu_shim(pc98_cpu_bus_tests)
+endif()
 set_property(TARGET pc98_cpu_bus_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 target_compile_options(pc98_cpu_bus_tests PRIVATE
     $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>

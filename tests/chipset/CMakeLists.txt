@@ -9,5 +9,6 @@ if(BUILD_TESTING)
         ${PROJECT_SOURCE_DIR}/src/cpu
         ${PROJECT_BINARY_DIR}/src/include
     )
+    beige_test_cpu_shim(intel_386ex_dma_tests)
     add_test(NAME Intel386EX.DMA COMMAND intel_386ex_dma_tests)
 endif()

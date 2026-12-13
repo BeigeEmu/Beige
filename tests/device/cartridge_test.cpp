@@ -17,6 +17,8 @@ extern "C" {
 #include <beige/mem.h>
 #include <beige/plat.h>
 #include <beige/ui.h>
+#include <beige/media.h>
+#include <beige/runctl.h>
 }
 
 namespace {
@@ -280,6 +282,12 @@ TEST_F(CartridgeTest, HardResetReloadsBothSlotsAfterMappingsAreDiscarded)
 extern "C" {
 
 int machine = 0;
+
+// cartridge.c parks the CPU around a change and reports it to the media
+// layer: no CPU thread and no frontend here.
+void runctl_sync_pause(void) { }
+void runctl_sync_resume(void) { }
+void media_changed(media_kind_t, int) { }
 
 int
 machine_has_cartridge(int)

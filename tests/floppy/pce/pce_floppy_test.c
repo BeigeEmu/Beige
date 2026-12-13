@@ -1,4 +1,7 @@
 /* Comprehensive tests for PSI, PRI, PFI, and internal PFI->86F conversion. */
+/* This file defines pclog()/pclog_ex() itself: keep them functions in
+   RELEASE_BUILD too (beige.h). */
+#define PCLOG_IMPLEMENTATION
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,7 +111,7 @@ const device_t fdc_compaticard_i_device = { .name = "CCI" };
 const device_t fdc_compaticard_ii_device = { .name = "CCII" };
 const device_t fdc_monster_device = { .name = "Monster" };
 const device_t fdc_qd6500_device = { .name = "QD6500" };
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 int is486 = 0;
 int isa_cycles = 1;
 int dma_mode(int ch) { (void) ch; return 0; }

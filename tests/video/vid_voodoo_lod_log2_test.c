@@ -87,6 +87,17 @@ voodoo_use_texture(UNUSED(voodoo_t *voodoo), UNUSED(voodoo_params_t *params), UN
 {
 }
 
+/* The GPU lane (vid_voodoo_gpu.c): off here. */
+void
+voodoo_gpu_queue(UNUSED(voodoo_t *voodoo), UNUSED(const voodoo_params_t *params))
+{
+}
+
+void
+voodoo_gpu_flush(UNUSED(voodoo_t *voodoo))
+{
+}
+
 void
 fatal(const char *fmt, ...)
 {
