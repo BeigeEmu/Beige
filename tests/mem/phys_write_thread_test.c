@@ -19,7 +19,7 @@
 /* Definitions for what mem.c uses from the CPU, platform and machine code.
    Those paths are not run here. */
 __thread int is_cpu_thread;
-cpu_state_t  cpu_state;
+cpu_state_t  cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 cpu_events_t cpu_events;
 uint32_t     abrt_error;
 uint32_t     addr64;

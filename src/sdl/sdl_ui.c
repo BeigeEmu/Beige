@@ -13,6 +13,9 @@
 
 #include "sdl_osd.h"
 
+/* sdl_render.c: the window title (NULL reads it back) */
+extern char *ui_window_title(char *str);
+
 int
 ui_msgbox(int flags, char *message)
 {

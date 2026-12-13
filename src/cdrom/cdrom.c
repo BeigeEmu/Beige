@@ -25,10 +25,11 @@
 #include <wchar.h>
 #include <beige/beige.h>
 #include <beige/device.h>
+/* timer.h also in the unit tests: cdrom_dpm_now_us() reads tsc. */
+#include <beige/timer.h>
 #ifndef IS_TEST
 #include <beige/config.h>
 /* lpt.h declares lpt_t only if timer.h has been seen first. */
-#include <beige/timer.h>
 #include <beige/lpt.h>
 #endif
 #include <beige/hdd.h>

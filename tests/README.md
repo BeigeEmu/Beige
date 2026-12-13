@@ -309,26 +309,17 @@ does: command framing, the power-off command, the BIOS's flag check, the wake
 reason reported at power-on, variable writes, and the status bit's busy time
 and heartbeat.
 
-# CPU cache and TLB diagnostics
+# TLB diagnostics
 
-Build `cpu_tr_tests`, `cpu_cache_tests` and `vect486n_tests` with
-`BUILD_TESTING=ON`, then run:
+Build `cpu_tr_tests` with `BUILD_TESTING=ON`, then run:
 
 ```sh
-ctest --test-dir build --output-on-failure -R 'Cpu(Tlb|Cache)Test\.|Vectra486nBiosTest\.'
+ctest --test-dir build --output-on-failure -R 'CpuTlbTest\.'
 ```
 
 The six TLB tests exercise production TR6/TR7 accesses, including the HP
-Vectra 486N POST patterns. Thirteen cache tests exercise production CPU and
-memory dispatch: line fills, eviction, write-through, CR0.CD/NW, PCD and page
-walks, partial and cross-line/page accesses, DMA snoops, write protection,
-TR3-TR5 cache-as-RAM, and the VLSI cacheability register decoder. The three
-BIOS-patch tests check the guarded 486N cache-test bypass, its checksum and
-branch target, and rejection of unrecognized images.
-
-These do not prove that the Vectra boots. See the
-[experimental machine notes](../doc/hardware/hp-vectra-486n.md) for scope,
-performance limitations, and remaining hardware/firmware requirements.
+Vectra 486N POST patterns. (The CPU cache and Vectra 486N BIOS tests went
+with that machine and its cache emulation, removed upstream in 163087340.)
 
 # INI configuration parser
 

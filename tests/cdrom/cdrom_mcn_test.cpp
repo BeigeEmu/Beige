@@ -150,6 +150,9 @@ TEST_F(McnTest, BackendWithoutCatalogCallbackIsNotValid)
 }
 
 extern "C" {
+/* cdrom.c's disc-power-management clock reads the emulated time. */
+uint64_t tsc;
+uint64_t TIMER_USEC = 1ULL << 32;
 void *log_open(const char *) { return nullptr; }
 void log_close(void *) {}
 void log_fatal(void *, const char *, ...) { std::abort(); }

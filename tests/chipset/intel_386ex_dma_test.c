@@ -296,7 +296,7 @@ picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
 
 static CPU cpu_25mhz = { .rspeed = 25000000 };
 CPU       *cpu_s     = &cpu_25mhz;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 double      cpu_busspeed = 8000000.0;
 int         is286        = 1;
 int         is_nec       = 0;

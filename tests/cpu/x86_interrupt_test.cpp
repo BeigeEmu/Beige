@@ -3,6 +3,11 @@
 #include <gtest/gtest.h>
 
 extern "C" {
+#include <beige/beige.h> /* UNLIKELY */
+/* cpu.h's cpu_smp_current is the running processor's index in cpu_state;
+   these tests run the BSP (processor 0) alone. */
+static int test_cpu_smp_current = 0;
+#define cpu_smp_current test_cpu_smp_current
 #include "x86_interrupt.h"
 
 int i8018x_pcb_cascade;

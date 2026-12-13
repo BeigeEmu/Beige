@@ -10,11 +10,11 @@ extern "C" {
 #include "cpu.h"
 #include "x87_sf.h"
 #include "x87.h"
-cpu_state_t cpu_state; /* cr0 is its CR0 (cpu.h) */
-fpu_state_t fpu_state;
+/* cpu_state is (*cpu_cur): processor 0 here. cr0, fpu_state, cpu_events,
+   fpu_ignne and fpu_ferr are in it (cpu.h). */
+cpu_state_t cpu_states[1];
 int         is486 = 1;
-cpu_events_t cpu_events;
-int         fpu_ignne, fpu_ferr, fpu_ferr_timing, fpu_type, fpu_softfloat;
+int         fpu_ferr_timing, fpu_type, fpu_softfloat;
 }
 
 static uint64_t destination;
@@ -37,6 +37,7 @@ union x87_ts { float s; uint32_t i; };
 #define CONCURRENCY_CYCLES(x) ((void) 0)
 #define FP_TAG_DEFAULT        ((void) 0)
 #define FP_TAG_VALID          ((void) 0)
+#undef easeg
 #define easeg                 0
 using std::isnan;
 using std::signbit;
@@ -76,7 +77,10 @@ uint16_t readmemw(uint32_t, uint32_t);
 void     writememb(uint32_t, uint32_t, uint8_t);
 void     writememq(uint32_t, uint32_t, uint64_t);
 void     writememw(uint32_t, uint32_t, uint16_t);
-double   x87_ld80();
+double   x87_ld80(uint8_t *denormal, uint64_t *signif);
+void     x87_push_int64(int64_t);
+float    x87_to_single(double);
+#define X87_STACK_FAULTS 1
 void     x87_st80(double);
 #include "x87_ops_fist.h"
 #include "x87_ops_loadstore.h"

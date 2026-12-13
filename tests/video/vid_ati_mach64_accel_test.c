@@ -39,7 +39,7 @@
 /* As in vid_ati_mach64.c. */
 int mach64_width[8] = { WIDTH_1BIT, WIDTH_4BIT, 0, 1, 1, 2, 2, 0 };
 
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint64_t    tsc;
 double      cpuclock      = 1000000000.0;
 int         cpu_pci_speed = 33333333;

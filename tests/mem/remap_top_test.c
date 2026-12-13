@@ -2,7 +2,7 @@
 #include "../../src/mem/mem.c"
 
 uint32_t    mem_size;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 int         cpu_16bitbus, is286 = 1, is6117, cpu_use_exec;
 int         is_pcjr, is_cxsmm;
 int         cpu_dr_armed;

@@ -9,7 +9,7 @@ extern "C" {
 #include "x86seg_common.h"
 #include <beige/mem.h>
 
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 uint32_t cr2, cr3, cr4, abrt_error, cpu_features;
 int cpl_override, is486, isibm486;
 }

@@ -9,7 +9,12 @@
 /* These fixtures exercise the legacy PIC without ACPI or an I/O APIC. */
 int          acpi_sleeping;
 uint32_t     cpu_fast_off_flags;
+#ifdef cpu_events
+/* cpu.h seen: cpu_events is in cpu_state, (*cpu_cur), processor 0 here. */
+cpu_state_t cpu_states[1];
+#else
 cpu_events_t cpu_events;
+#endif
 
 void
 cpu_fast_off_advance(void)

@@ -15,16 +15,12 @@ extern "C" {
 #include "../../src/codegen/codegen_ir.h"
 #include "../../src/codegen/codegen_ops_shift.h"
 
-cpu_state_t cpu_state;
-uint16_t cpu_cur_status;
-int cpu_block_end;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here; cpu_cur_status,
+                            cpu_block_end, codegen_flat_*, pccache and pccache2 are in it */
 int codegen_flags_changed;
-int codegen_flat_ds, codegen_flat_es, codegen_flat_ss;
 x86seg *op_ea_seg;
 int op_ssegs;
 void *codegen_exit_rout, *codegen_gpf_rout, *codegen_ss_rout;
-uint32_t pccache;
-uint8_t *pccache2;
 uint8_t znptable8[256];
 uint8_t reg_last_version[IREG_COUNT];
 uint64_t dirty_ir_regs[2];

@@ -15,7 +15,9 @@
 // Use the production controller and drive; IMG, D86F, FIFO and CRC compile as C.
 // Only host services (timers, DMA, UI, audio and file access) are adapted below.
 extern "C" {
-#include "../../src/floppy/fdc.c"
+/* fdc.c is now the uPD765 core and the controller glue */
+#include "../../src/floppy/fdc_common_upd765.c"
+#include "../../src/floppy/fdc_common_ctrl.c"
 #define new new_track_size
 #include "../../src/floppy/fdd.c"
 #undef new
@@ -325,7 +327,7 @@ extern "C" {
 uint64_t    TIMER_USEC = 1ULL << 32;
 uint64_t    tsc;
 uint64_t    timer_target;
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 int         isa_cycles = 1;
 int         is486;
 int         machine;
