@@ -27,3 +27,18 @@ mach64_3d_gpu_touch(struct mach64_t *mach64, unsigned addr, unsigned len)
     (void) addr;
     (void) len;
 }
+
+/* The All-in-Wonder's MPP devices (vid_ati_aiw.c): no card on the port. */
+unsigned char
+ati_aiw_mpp_read(struct mach64_t *mach64)
+{
+    (void) mach64;
+    return 0xff;
+}
+
+void
+ati_aiw_mpp_write(struct mach64_t *mach64, unsigned char val)
+{
+    (void) mach64;
+    (void) val;
+}

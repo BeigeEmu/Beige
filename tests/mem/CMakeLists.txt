@@ -9,6 +9,7 @@ if(BUILD_TESTING)
 
     add_executable(remap_top_test remap_top_test.c)
     set_property(TARGET remap_top_test PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    beige_test_cpu_shim(remap_top_test)
     target_include_directories(remap_top_test PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
@@ -42,6 +43,7 @@ if(BUILD_TESTING)
         mmu_translation_test.cpp
         ../../src/mem/mem.c
     )
+    beige_test_cpu_shim(mmu_translation_tests)
     target_include_directories(mmu_translation_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
@@ -60,6 +62,7 @@ if(BUILD_TESTING)
 
     find_package(Threads REQUIRED)
     add_executable(phys_read_thread_test phys_read_thread_test.c)
+    beige_test_cpu_shim(phys_read_thread_test)
     target_include_directories(phys_read_thread_test PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
@@ -80,6 +83,7 @@ if(BUILD_TESTING)
     add_test(NAME phys_read_thread_test COMMAND phys_read_thread_test)
 
     add_executable(phys_write_thread_test phys_write_thread_test.c)
+    beige_test_cpu_shim(phys_write_thread_test)
     target_include_directories(phys_write_thread_test PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
@@ -96,4 +100,10 @@ if(BUILD_TESTING)
     )
     target_link_libraries(phys_write_thread_test PRIVATE Threads::Threads)
     add_test(NAME phys_write_thread_test COMMAND phys_write_thread_test)
+endif()
+if(BUILD_TESTING)
+    # mem.c calls much of the emulator the tests never reach: link-time
+    # optimisation drops it (MinGW's ld wants every referenced symbol).
+    set_target_properties(mmu_translation_tests phys_read_thread_test phys_write_thread_test
+        PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()

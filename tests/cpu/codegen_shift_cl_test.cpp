@@ -47,12 +47,19 @@ void codegen_flags_known_use(ir_data_t *, int) { }
 void codegen_fetch_walk(uint32_t) { }
 int codegen_fetch_walk_off;
 int codegen_page2_walked;
-int codegen_wide_ds, codegen_wide_ss;
 int codegen_v86_64k;
 int codegen_addr_bound(ir_data_t *, int, uint32_t *, int *) { return 0; }
 uint8_t codegen_fpu_tag_valid, codegen_fpu_tag_empty;
 uint8_t *getpccache(uint32_t) { std::abort(); }
 uint8_t readmembl(uint32_t) { std::abort(); }
+/* Beige: state and helpers the current shift translators reach. */
+int is486 = 1;
+int codegen_fp_rc, codegen_rcx_jit, codegen_flat_base_jit;
+uint64_t reg_touched[(IREG_COUNT + 63) / 64];
+void jit_flags_rebuild(void) { std::abort(); }
+/* Indexed by flags op (x86_flags.h, up to FLAGS_SHRD32); null: never called here. */
+extern void (*const jit_flags_rebuild_zpna_op[64])(void);
+void (*const jit_flags_rebuild_zpna_op[64])(void) = {};
 }
 
 class CodegenShiftCl : public ::testing::Test {

@@ -19,6 +19,7 @@ if(BUILD_TESTING)
         $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
         $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
     )
+    beige_test_cpu_shim(s3_display_tests)
     add_test(NAME S3.Display COMMAND s3_display_tests)
 
     add_executable(s3_accel_tests
@@ -43,6 +44,7 @@ if(BUILD_TESTING)
     if(NOT MSVC)
         target_link_libraries(s3_accel_tests PRIVATE m)
     endif()
+    beige_test_cpu_shim(s3_accel_tests)
     add_test(NAME S3.Accel COMMAND s3_accel_tests)
 
     add_executable(wd90c31_tests
@@ -390,6 +392,7 @@ if(BUILD_TESTING)
         ${PROJECT_SOURCE_DIR}/src/cpu
         ${PROJECT_BINARY_DIR}/src/include
     )
+    beige_test_cpu_shim(ogc_deb_tests)
     add_test(NAME OGC.DEB COMMAND ogc_deb_tests)
 
     # The Voodoo LOD test includes the renderer it tests.

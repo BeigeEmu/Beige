@@ -4,10 +4,6 @@ if(BUILD_TESTING)
     target_link_libraries(x87_f2xm1_tests PRIVATE softfloat3e)
     add_test(NAME x87_f2xm1_tests COMMAND x87_f2xm1_tests)
 
-    add_executable(cpu_tr_tests
-        cpu_tr_test.cpp
-        ../../src/cpu/cpu.c
-    )
     add_executable(cpu_interrupt_tests
         x86_interrupt_test.cpp
         ../../src/pic.c
@@ -25,9 +21,20 @@ if(BUILD_TESTING)
     endif()
     add_executable(x87_fistp_tests x87_fistp_test.cpp ../../src/cpu/x87_ferr.c)
     add_executable(x87_fistp_new_tags_tests x87_fistp_test.cpp ../../src/cpu/x87_ferr.c)
-    set(cpu_test_targets cpu_tr_tests cpu_interrupt_tests codegen_reuse_tests x87_fistp_tests x87_fistp_new_tags_tests)
+    set(cpu_test_targets cpu_interrupt_tests codegen_reuse_tests x87_fistp_tests x87_fistp_new_tags_tests)
     if(TARGET codegen_shift_cl_tests)
         list(APPEND cpu_test_targets codegen_shift_cl_tests)
+    endif()
+    beige_test_cpu_shim(cpu_interrupt_tests)
+    if(TARGET codegen_shift_cl_tests)
+        beige_test_cpu_shim(codegen_shift_cl_tests)
+    endif()
+    # The emulator sources these link (pic.c, the codegen ops) call much the
+    # tests never reach: link-time optimisation drops it (MinGW's ld still wants every
+    # symbol of a section --gc-sections would remove).
+    set_target_properties(cpu_interrupt_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
+    if(TARGET codegen_shift_cl_tests)
+        set_target_properties(codegen_shift_cl_tests PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
     endif()
     foreach(target ${cpu_test_targets})
         target_include_directories(${target} PRIVATE

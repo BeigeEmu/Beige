@@ -14,13 +14,13 @@
     } \
 } while (0)
 
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here; mem_logical_addr is in it */
 page_t *pages;
 uint32_t pages_sz;
 uint32_t mem_size;
 uint8_t *ram;
 uint8_t page_ff[4096];
 mem_mapping_t ram_low_mapping, ram_mid_mapping, ram_high_mapping;
-uint32_t mem_logical_addr;
 uint64_t *byte_dirty_mask, *byte_code_present_mask;
 
 void addreadlookup(uint32_t virt, uint32_t phys) { (void)virt; (void)phys; }

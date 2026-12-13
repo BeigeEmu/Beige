@@ -124,3 +124,10 @@ STUB_FUNC(vinput_line)
 STUB_FUNC(vinput_next_field)
 STUB_FUNC(vinput_width)
 STUB_DATA(xga_active)
+
+/* The ViRGE's video decoder (vid_saa711x.c), never reached by the 3D engine. */
+STUB_FUNC(saa711x_init_config)
+STUB_FUNC(saa711x_set_source)
+STUB_FUNC(saa711x_close)
+STUB_FUNC(saa711x_reset)
+STUB_FUNC(saa711x_output_ready)

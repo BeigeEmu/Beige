@@ -309,17 +309,11 @@ does: command framing, the power-off command, the BIOS's flag check, the wake
 reason reported at power-on, variable writes, and the status bit's busy time
 and heartbeat.
 
-# TLB diagnostics
+# CPU cache and TLB diagnostics
 
-Build `cpu_tr_tests` with `BUILD_TESTING=ON`, then run:
-
-```sh
-ctest --test-dir build --output-on-failure -R 'CpuTlbTest\.'
-```
-
-The six TLB tests exercise production TR6/TR7 accesses, including the HP
-Vectra 486N POST patterns. (The CPU cache and Vectra 486N BIOS tests went
-with that machine and its cache emulation, removed upstream in 163087340.)
+The TR3-TR7 cache and TLB tests, and the HP Vectra 486N BIOS tests, went
+with that machine and the cache and TR6/TR7 TLB emulation, removed upstream
+in 163087340.
 
 # INI configuration parser
 

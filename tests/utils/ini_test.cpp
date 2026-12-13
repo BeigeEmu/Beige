@@ -40,21 +40,6 @@ rom_fopen(const char *fn, char *mode)
     return fopen(fn, mode);
 }
 
-// ini_strip_quotes() trims both copies of the value; ini.c only has trim_w.
-char *
-trim(char *str)
-{
-    char *start = str;
-    while (*start == ' ' || *start == '\t')
-        start++;
-    size_t len = strlen(start);
-    while (len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t'))
-        len--;
-    memmove(str, start, len);
-    str[len] = '\0';
-    return str;
-}
-
 #ifndef _WIN32
 int
 stricmp(const char *s1, const char *s2)
