@@ -857,6 +857,12 @@ n9_recalctimings(svga_t *svga)
 
     svga->monitor->mon_overscan_x = 16;
     svga->monitor->mon_overscan_y = 16;
+    /* No border where the frame and its overscan would pass the 2048 lines
+       or columns of the target buffer (1280x2048, 2048-wide modes). */
+    if (svga->dispend > (2048 - 16))
+        svga->monitor->mon_overscan_y = 0;
+    if (svga->hdisp > (2048 - 16))
+        svga->monitor->mon_overscan_x = 0;
 
     if (!(g[G_CRT_1CON >> 2] & 0x40) || (hac <= 0) || (vac <= 0) || (vbl <= 0) || (hbl <= 0)) {
         svga->render = svga_render_blank;
@@ -1016,7 +1022,15 @@ n9_line_callback(svga_t *svga)
 {
     n9_t *n9 = (n9_t *) svga->priv;
 
-    if ((n9->bm_last & N9_BM_VBLANK) && !(svga->cgastat & 8))
+    /* HB_INT (GINTP bit 1): set at the horizontal blank before line INT_HCNT
+       (RBASE_G + 24h, bits 11:0). Number Nine's
+       NT4 4.102.26 miniport clears it and spins until it is set again. */
+    if (svga->vc == (int) (n9->gregs[G_INT_HCNT >> 2] & 0xfff)) {
+        n9->gintp |= 0x02;
+        n9_update_irq(n9);
+    }
+
+    if ((n9->type == N9_T2R4) && (n9->bm_last & N9_BM_VBLANK) && !(svga->cgastat & 8))
         n9_bm_update(n9, n9_bm_status(n9, 0, 0));
 }
 
@@ -1493,6 +1507,31 @@ n9_bitblt(n9_t *n9)
     if ((apat || (style & 0x0c)) && (n9_do_log > 1))
         n9_log("N9: BITBLT pattern %i style %02X src %i,%i dst %i,%i %ix%i\n", apat, style, sx, sy, dx, dy, w, h);
 
+    if (!(style & 0x0d) && !apat && (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3)) {
+        /* Beige: a colour copy from the 2D cache (SEN 3), loaded through the
+           XY window: XY0's x a byte offset into it, the rows packed one after
+           another, w * bpp bytes each, bits swapped per byte with CMD_HDF bit 0
+           (inferred: Number Nine's OS/2 2.15b driver loads each glyph's 13
+           bytes so and copies them to its glyph cache line with SEN 3; read
+           from the frame buffer instead, every glyph came out garbled). */
+        uint32_t rowb = (uint32_t) w * bpp;
+
+        for (int j = 0; j < h; j++)
+            for (int i = 0; i < w; i++) {
+                uint32_t src = 0;
+
+                for (int b = 0; b < bpp; b++) {
+                    uint8_t v = n9->cache2d[(sx + j * rowb + i * bpp + b) & 0xfff];
+
+                    if (n9->dregs[DE_CMD_HDF >> 2] & 1)
+                        v = n9_rev8[v];
+                    src |= (uint32_t) v << (b * 8);
+                }
+                n9_de_pixel(n9, dx + i * xs, dy + j * ys, src, bpp);
+            }
+        return;
+    }
+
     if (!(style & 0x0d) && !apat && ((uint64_t) w * h <= 0x1000000)) {
         /* A copy from the frame buffer: the whole source is read before
            anything is written. Number Nine's Win9x drivers move the tray
@@ -1544,7 +1583,10 @@ n9_bitblt(n9_t *n9)
                    depth, the stipple starting at byte x * bpp (inferred: I2.DRV
                    puts each glyph at a byte offset of its 16 bpp cache row and
                    gives XY0 that offset >> 1). */
-                int      pxs   = !size && (n9->type == N9_I128_2);
+                /* Beige: the Series 1 too (Number Nine's OS/2 2.15b driver
+                   loads each glyph at a 32-pixel slot of its 8 bpp cache line
+                   and gives XY0 that pixel x). */
+                int      pxs   = !size && ((n9->type == N9_I128_2) || (n9->type == N9_I128));
                 uint32_t bitn  = ((size || pxs) ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
                              (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
@@ -2728,7 +2770,13 @@ n9_i_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
 
     switch (off) {
         case 0x00:
-            n9->gintp &= ~(val & bmask & 3);
+            /* A write to the low byte clears VB_INT and HB_INT, whatever is
+               written: Number Nine's NT4 4.102.2x miniport and display driver
+               clear them with "and [GINTP], ~3" (writing 0s) and then wait for
+               a bit to come back, so writing 0 must clear; writing 1 clears
+               too (inferred). */
+            if (bmask & 0xff)
+                n9->gintp &= ~3;
             n9_update_irq(n9);
             break;
         case 0x04:
@@ -3190,8 +3238,9 @@ n9_init(const device_t *info)
     svga->decode_mask       = n9->vram_mask;
     svga->vram_display_mask = n9->vram_mask;
     svga->vblank_start      = n9_vblank_start;
-    if (n9->type == N9_T2R4)
-        svga->line_callback = n9_line_callback;
+    svga->line_callback     = n9_line_callback;
+    /* CRT_VAC/VBL are 12 bits: 1280x2048 has a vertical total of 2114 lines. */
+    svga->vc_mask           = 0xfff;
     if (n9->type == N9_I128) {
         /* Series 1: a TI TVP3025 (XFree86's i128 driver: one bank of VRAM ->
            TVP3025, two banks -> IBM RGB528), its index and data registers at
