@@ -322,16 +322,8 @@ WindowsRawInputFilter::nativeEventFilter(const QByteArray &eventType, void *mess
         if (msg != nullptr)
             switch (msg->message) {
                 case WM_INPUT:
-                    if ((window->isActiveWindow() || embeddedHasKeyboard((HWND) window->winId())) && (menus_open == 0))
+                    if ((window->isMainWindowOrRendererActive() || embeddedHasKeyboard((HWND) window->winId())) && (menus_open == 0))
                         handle_input((HRAWINPUT) msg->lParam);
-                    else {
-                        for (auto &w : window->renderers) {
-                            if (w && w->acceptsGuestInput() && w->isActiveWindow()) {
-                                handle_input((HRAWINPUT) msg->lParam);
-                                break;
-                            }
-                        }
-                    }
                     return true;
                 case WM_LBUTTONDOWN:
                 case WM_RBUTTONDOWN:

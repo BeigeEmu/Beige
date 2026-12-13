@@ -886,6 +886,28 @@ usbn_hid_create_keyboard(int layout)
     hid_t *h = hid_create(HID_KBD);
 
     h->layout     = layout;
+    /* The on-screen keyboard shows this keyboard's layout. */
+    switch (layout) {
+        case KBD_84_KEY:
+            keyboard_set_soft_layout(KBD_SOFT_AT_84);
+            break;
+        case KBD_102_KEY:
+            keyboard_set_soft_layout(KBD_SOFT_ISO_105);
+            break;
+        case KBD_JIS:
+            keyboard_set_soft_layout(KBD_SOFT_JIS_109);
+            break;
+        case KBD_KSC:
+            keyboard_set_soft_layout(KBD_SOFT_KSC_106);
+            break;
+        case KBD_ABNT2:
+            keyboard_set_soft_layout(KBD_SOFT_ABNT2_107);
+            break;
+        case KBD_101_KEY:
+        default:
+            keyboard_set_soft_layout(KBD_SOFT_ANSI_104);
+            break;
+    }
     h->report_len = sizeof(kbd_report_desc);
     memcpy(h->report_desc, kbd_report_desc, sizeof(kbd_report_desc));
     thread_wait_mutex(hid_lock);
