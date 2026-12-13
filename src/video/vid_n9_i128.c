@@ -831,6 +831,15 @@ n9_recalctimings(svga_t *svga)
     svga->dispend        = vac;
     svga->vblankstart    = vac;
     svga->vsyncstart     = vac + (g[G_CRT_VFP >> 2] & 0xfff);
+    /* A front porch past the blank: the line counter wraps at VAC + VBL
+       before the sync would start, so the chip sends no VSYNC (a monitor
+       would not lock), but it still blanks every frame. svga draws and
+       reloads the start address only at vsyncstart, so start it at the last
+       line instead: the picture keeps coming. Number Nine's "Optimized" Win9x
+       drivers 4.16P/4.17P (I2PERF.DRV) program 1280x1024 with VBL 2, VFP 6,
+       VS 4 (their WHQL I2.DRV has VBL 42). */
+    if (svga->vsyncstart >= svga->vtotal)
+        svga->vsyncstart = svga->vtotal - 1;
     /* CRT_1CON bit 3 INL: the vertical registers count field lines (CRT_VAC
        is "Vertical Field Active"); two fields make a frame of twice the
        lines. Shown as the whole frame, progressively (the woven fields look
@@ -936,6 +945,16 @@ n9_recalctimings(svga_t *svga)
 #define N9_BM_VBLANK 0x800
 #define N9_BM_ENGINE (N9_BM_DEB | N9_BM_MCB | N9_BM_PRV | N9_BM_RPB)
 
+/* Vertical blank, as DB_ADR bit 29 (VS, "Vertical Blank Status": 0 blanked)
+   and the bus master's status bit 11 report it:
+   from the end of the active lines to the end of the frame. Not the sync,
+   which a mode may not have at all (see n9_recalctimings). */
+static inline int
+n9_in_vblank(const svga_t *svga)
+{
+    return svga->vc >= svga->dispend;
+}
+
 static uint32_t
 n9_bm_status(n9_t *n9, uint32_t set, uint32_t clr)
 {
@@ -945,7 +964,7 @@ n9_bm_status(n9_t *n9, uint32_t set, uint32_t clr)
         st |= N9_BM_DLPB;
     st |= (n9->gintp & 2) << 8; /* HBINT 9 */
     st |= (n9->gintp & 1) << 10; /* VBINT 10 */
-    if (n9->svga.cgastat & 8)
+    if (n9_in_vblank(&n9->svga))
         st |= N9_BM_VBLANK;
     return (st | set) & ~clr;
 }
@@ -1016,7 +1035,7 @@ n9_line_callback(svga_t *svga)
 {
     n9_t *n9 = (n9_t *) svga->priv;
 
-    if ((n9->bm_last & N9_BM_VBLANK) && !(svga->cgastat & 8))
+    if ((n9->bm_last & N9_BM_VBLANK) && !n9_in_vblank(svga))
         n9_bm_update(n9, n9_bm_status(n9, 0, 0));
 }
 
@@ -2632,8 +2651,8 @@ n9_g_read(n9_t *n9, uint32_t off)
             ret &= 0x1ffffff;
             if (n9->db_adr_pending)
                 ret |= 0x80000000;
-            if (!(svga->cgastat & 8))
-                ret |= 0x20000000; /* VS: display active */
+            if (!n9_in_vblank(svga))
+                ret |= 0x20000000; /* VS: 1 display active, 0 vertical blank */
             break;
         case G_CRT_LCNT: {
             int vbl = n9->gregs[G_CRT_VBL >> 2] & 0xfff;
