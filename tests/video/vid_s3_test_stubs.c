@@ -130,6 +130,12 @@ uint8_t *svga_debug_ptr_common(uint32_t addr, uint8_t linear, int write, svga_t 
 float ch9204_getclock(int clock, void *priv) { abort(); }
 float ibm_rgb528_getclock(int clock, void *priv) { abort(); }
 void ibm_rgb528_hwcursor_draw(svga_t *svga, int displine) { abort(); }
+
+const device_t pc98_wsn_sound_device     = { 0 };
+const device_t pc98_wsn_pcm_sound_device = { 0 };
+void pc98_wsn_snd_set_ctrl(void *priv, uint8_t fm, uint8_t id, uint8_t pcm) { (void) priv; (void) fm; (void) id; (void) pcm; }
+int pc98_gfx_mode(void) { return 0; }
+void pc98_gfx_mode_listen(void (*changed)(void *priv), void *priv) { (void) changed; (void) priv; }
 void ibm_rgb528_ramdac_set_ref_clock(void *priv, svga_t *svga, float ref_clock) { abort(); }
 float sdac_getclock(int clock, void *priv) { abort(); }
 void sdac_set_ref_clock(void *priv, float ref_clock) { abort(); }
