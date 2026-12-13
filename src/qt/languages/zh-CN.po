@@ -4114,8 +4114,7 @@ msgid "Loading the machine list..."
 msgstr ""
 
 msgid "Advanced Search..."
-msgid "Authentication is required to prepare PCI devices for passthrough to Beige."
-msgstr "若要将 PCI 设备准备好以直通至 Beige，需要进行身份验证。"
+msgstr ""
 
 msgid "Disabled"
 msgstr "禁用"

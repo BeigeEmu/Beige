@@ -4124,7 +4124,7 @@ msgid "Loading the machine list..."
 msgstr ""
 
 msgid "Advanced Search..."
-"στο Beige."
+msgstr ""
 
 msgid "Disabled"
 msgstr "Απενεργοποιημένο"

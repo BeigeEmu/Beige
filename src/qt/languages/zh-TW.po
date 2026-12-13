@@ -4060,8 +4060,7 @@ msgid "Loading the machine list..."
 msgstr ""
 
 msgid "Advanced Search..."
-msgid "Authentication is required to prepare PCI devices for passthrough to Beige."
-msgstr "要求授權以設置 PCI 裝置透通予 Beige。"
+msgstr ""
 
 msgid "Disabled"
 msgstr ""

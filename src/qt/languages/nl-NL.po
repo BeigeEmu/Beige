@@ -4058,7 +4058,7 @@ msgid "Loading the machine list..."
 msgstr ""
 
 msgid "Advanced Search..."
-"Beige."
+msgstr ""
 
 msgid "Disabled"
 msgstr ""

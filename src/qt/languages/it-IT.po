@@ -4009,7 +4009,7 @@ msgid "Prepare PCI devices for VFIO passthrough"
 msgstr "Preparazione dei dispositivi PCI per il passaggio diretto tramite VFIO"
 
 msgid "Authentication is required to prepare PCI devices for passthrough to Beige."
-msgstr ""
+msgstr "È richiesta l'autenticazione per preparare i dispositivi PCI al passaggio diretto verso Beige."
 
 msgid "Built-in"
 msgstr ""
@@ -4159,8 +4159,7 @@ msgid "Loading the machine list..."
 msgstr ""
 
 msgid "Advanced Search..."
-msgid "Authentication is required to prepare PCI devices for passthrough to Beige."
-msgstr "È richiesta l'autenticazione per preparare i dispositivi PCI al passaggio diretto verso Beige."
+msgstr ""
 
 msgid "Disabled"
 msgstr "Disabilitato"
