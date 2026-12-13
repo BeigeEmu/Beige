@@ -92,6 +92,7 @@ typedef struct pc98_86_t {
     const int  *clock_pcm;
     rom_t      *bios;
     int         has_rom;
+    int         enabled;
 
     uint8_t *adpcm_rom;
 
@@ -130,6 +131,9 @@ typedef struct pc98_86_t {
     int        initialised;
     double     dac_period_us;
 } pc98_86_t;
+
+static pc98_86_t *pc98_86_internal;
+static int        pc98_86_internal_enabled = 1;
 
 /*
  * YM2608 PSG Port A bits 7:6 reflect PC-9801-86 SW3/SW4.
@@ -171,7 +175,7 @@ static const int pc98_86_dac_div[8] = { 36, 48, 72, 96, 144, 192, 288, 384 };
 static void
 pc98_86_update_irq(pc98_86_t *dev)
 {
-    const int level = (dev->fm_irq || (dev->pcm_line && (dev->pcm_ctrl & PC98_86_CTL_IRQE))) ? 1 : 0;
+    const int level = dev->enabled && (dev->fm_irq || (dev->pcm_line && (dev->pcm_ctrl & PC98_86_CTL_IRQE))) ? 1 : 0;
 
     if (level == dev->irq_state)
         return;
@@ -188,7 +192,7 @@ pc98_86_fm_irq(void *priv, int level)
 {
     pc98_86_t *dev = (pc98_86_t *) priv;
 
-    dev->fm_irq = level;
+    dev->fm_irq = dev->enabled ? level : 0;
     pc98_86_update_irq(dev);
 }
 
@@ -321,6 +325,8 @@ pc98_86_set_rate(pc98_86_t *dev, uint8_t ctrl)
 
     dev->dac_period_us = 1000000.0 / hz;
     timer_stop(&dev->dac_timer);
+    if (!dev->enabled)
+        return;
     timer_on_auto(&dev->dac_timer, dev->dac_period_us);
     sound_source_set_rate(dev->src_pcm, hz);
 }
@@ -358,7 +364,7 @@ pc98_86_joystick_alias_in(uint16_t port, void *priv)
     pc98_86_t     *dev   = (pc98_86_t *) priv;
     const uint32_t index = (uint32_t) ((port - 0x0188u) >> 1);
 
-    if (port & 1u)
+    if (!dev->enabled || (port & 1u))
         return 0xffu;
 
     if ((index == 1u) && (dev->joy_alias_addr == 0x0eu)) {
@@ -376,7 +382,7 @@ pc98_86_joystick_alias_out(uint16_t port, uint8_t val, void *priv)
     pc98_86_t     *dev   = (pc98_86_t *) priv;
     const uint32_t index = (uint32_t) ((port - 0x0188u) >> 1);
 
-    if (port & 1u)
+    if (!dev->enabled || (port & 1u))
         return;
 
     if (index == 0u) {
@@ -394,6 +400,8 @@ pc98_86_opna_in(uint16_t port, void *priv)
 {
     pc98_86_t     *dev   = (pc98_86_t *) priv;
     uint8_t        val   = 0xFF;
+    if (!dev->enabled)
+        return 0xffu;
     const uint32_t index = (uint32_t) ((port - dev->base) >> 1);
     if (port & 1u)
         return 0xffu;
@@ -421,6 +429,8 @@ pc98_86_opna_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_86_t     *dev   = (pc98_86_t *) priv;
     const uint32_t index = (uint32_t) ((port - dev->base) >> 1);
+    if (!dev->enabled)
+        return;
     if (port & 1u)
         return;
     if ((index >= 2u) && !(dev->id_mask & 1u))
@@ -440,6 +450,9 @@ static uint8_t
 pc98_86_pcm_in(uint16_t port, void *priv)
 {
     pc98_86_t *dev = (pc98_86_t *) priv;
+
+    if (!dev->enabled)
+        return 0xffu;
 
     switch (port) {
         case 0xa460u:
@@ -490,6 +503,9 @@ static void
 pc98_86_pcm_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_86_t *dev = (pc98_86_t *) priv;
+
+    if (!dev->enabled)
+        return;
 
     switch (port) {
         case 0xa460u:
@@ -580,6 +596,10 @@ pc98_86_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     pc98_86_t *dev = (pc98_86_t *) priv;
 
+    if (!dev->enabled) {
+        memset(buffer, 0, (size_t) len * 2u * sizeof(*buffer));
+        return;
+    }
     pc98_opn_generate(dev->opn, buffer, len);
 }
 
@@ -588,6 +608,11 @@ pc98_86_get_pcm_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     pc98_86_t *dev = (pc98_86_t *) priv;
 
+    if (!dev->enabled) {
+        memset(buffer, 0, (size_t) len * 2u * sizeof(*buffer));
+        dev->pcm_buffer_pos = 0;
+        return;
+    }
     pc98_86_pcm_update(dev, len);
 
     const uint32_t frames = (len < SOUNDBUFLEN) ? len : SOUNDBUFLEN;
@@ -658,14 +683,41 @@ pc98_86_reset(void *priv)
     pc98_86_set_rate(dev, 0u);
 }
 
+void
+pc98_86_set_internal_enabled(int enable)
+{
+    pc98_86_t *dev = pc98_86_internal;
+
+    enable = enable ? 1 : 0;
+    pc98_86_internal_enabled = enable;
+    if (!dev || (dev->enabled == enable))
+        return;
+
+    dev->enabled = enable;
+    if (enable) {
+        pc98_86_reset(dev);
+        return;
+    }
+
+    timer_stop(&dev->dac_timer);
+    dev->fm_irq = dev->pcm_irq = dev->pcm_line = dev->pcm_req = 0;
+    dev->head = dev->tail = dev->count = 0u;
+    dev->dac_l = dev->dac_r = 0;
+    memset(dev->pcm_buffer, 0, sizeof(dev->pcm_buffer));
+    dev->pcm_buffer_pos = 0;
+    pc98_86_update_irq(dev);
+}
+
 static void *
 pc98_86_init(const device_t *info)
 {
     const int  onboard = info->local == PC98_86_ONBOARD;
+    const int  enabled = onboard ? pc98_86_internal_enabled : 1;
     pc98_86_t *dev = (pc98_86_t *) calloc(1, sizeof(pc98_86_t));
 
     if (!dev)
         return NULL;
+    dev->enabled = enabled;
 
     /* A-Mate onboard sound uses 188h and INT5. */
     dev->base    = (!onboard && device_get_config_int("base")) ? 0x0288u : 0x0188u;
@@ -692,6 +744,8 @@ pc98_86_init(const device_t *info)
         pclog("[PC98] 86: unable to allocate optional ADPCM-B memory\n");
 
     pc98_86_load_adpcm_rom(dev);
+    if (onboard)
+        pc98_86_internal = dev;
 
     if (!onboard && device_get_config_int("rom")) {
         char bios_path[PC98_ROM_PATH_MAX];
@@ -749,6 +803,10 @@ pc98_86_close(void *priv)
 
     if (!dev)
         return;
+    if (pc98_86_internal == dev) {
+        pc98_86_internal         = NULL;
+        pc98_86_internal_enabled = 1;
+    }
 
     timer_disable(&dev->dac_timer);
 

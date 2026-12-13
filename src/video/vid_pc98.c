@@ -42,6 +42,7 @@
 #include <beige/vid_pc98.h>
 #include <beige/video.h>
 #include <beige/ui.h>
+#include <beige/sound.h>
 #include "vid_s3_pc98.h"
 #include <beige/vid_pc98_wab.h>
 #include <beige/video.h>
@@ -150,6 +151,7 @@ struct pc98_86box_t {
     uint8_t          raster_phase;
     uint8_t          need_resize;
     uint8_t          output_override;
+    uint8_t          memsw_dirty;
     void            *wab_gpu;
     mem_mapping_t    wab_map;
     uint8_t          wab_index;
@@ -269,8 +271,12 @@ tvram_write_lane(uint32_t addr, uint8_t val, pc98_86box_t *d)
 {
     uint32_t off = (addr - 0xa0000u) & 0x3fffu;
     if (off >= 0x3fe2u) {
-        if (!(off & 1u) && d->core.video_ff[6])
-            d->core.memsw[(off >> 1) & 0x0fu] = val;
+        if (!(off & 1u) && d->core.video_ff[6]) {
+            const unsigned index = (off >> 1) & 0x0fu;
+            if ((d->core.model == PC98_MODEL_AP2) && (d->core.memsw[index] != val))
+                d->memsw_dirty = 1;
+            d->core.memsw[index] = val;
+        }
         return;
     }
     if (off >= 0x2000u && (off & 1u))
@@ -2434,6 +2440,7 @@ pc9801_video_set_cg_backup(void *priv, int select)
 static void
 pc98_memsw_load(pc98_86box_t *d)
 {
+    d->memsw_dirty = 0;
     if (d->core.model == PC98_MODEL_AP2) {
         uint8_t memsw[sizeof(d->core.memsw)];
         FILE   *f = nvr_fopen(PC9821AP2_MEMSW_FILE, "rb");
@@ -2455,24 +2462,51 @@ pc98_memsw_load(pc98_86box_t *d)
     }
 }
 
-static void
+static int
 pc98_memsw_save(pc98_86box_t *d)
 {
     if (d->core.model == PC98_MODEL_AP2) {
         FILE *f = nvr_fopen(PC9821AP2_MEMSW_FILE, "wb");
 
-        if (f) {
-            (void) fwrite(d->core.memsw, 1, sizeof(d->core.memsw), f);
-            fclose(f);
-        }
+        if (!f)
+            return 0;
+        const int ok = fwrite(d->core.memsw, 1, sizeof(d->core.memsw), f) == sizeof(d->core.memsw);
+        fclose(f);
+        return ok;
     } else {
         FILE *fp = nvr_fopen(PC98_MEMSW_FILE, "wb");
 
         if (!fp)
-            return;
-        fwrite(d->core.memsw, 1, sizeof(d->core.memsw), fp);
+            return 0;
+        const int ok = fwrite(d->core.memsw, 1, sizeof(d->core.memsw), fp) == sizeof(d->core.memsw);
         fclose(fp);
+        return ok;
     }
+}
+
+/* MSW3 (A3FEAh) bit 3 is the Ap2 sound-function switch.  MSW4 (A3FEEh)
+ * bit 3 is the SoundBIOS ROM presence; it is stored with the other memory
+ * switches but the CC000h mapping is not modelled here. */
+static void
+pc98_ap2_apply_sound_switch(pc98_86box_t *d)
+{
+    if (!d || (d->core.model != PC98_MODEL_AP2))
+        return;
+
+    pc98_86_set_internal_enabled((d->core.memsw[5] & 0x08u) != 0);
+}
+
+void
+pc9801_video_memsw_commit(void *priv)
+{
+    pc98_86box_t *d = (pc98_86box_t *) priv;
+
+    if (!d || (d->core.model != PC98_MODEL_AP2) || !d->memsw_dirty)
+        return;
+
+    if (pc98_memsw_save(d))
+        d->memsw_dirty = 0;
+    pc98_ap2_apply_sound_switch(d);
 }
 
 static int
@@ -2489,8 +2523,6 @@ pc98_init(const device_t *info)
         return NULL;
 
     pc98_video_init(&d->core);
-    if (d->core.model != PC98_MODEL_AP2)
-        pc98_memsw_load(d);
 
     if (!load_font_from_rom_path(&d->core)) {
         pc98_video_destroy(&d->core);
@@ -2499,13 +2531,12 @@ pc98_init(const device_t *info)
     }
 
     d->core.model = (pc98_model_t) info->local;
+    pc98_memsw_load(d);
     /* The BX4 has the PEGC too: its ITF turns on 256-colour mode (6Ah <- 07h,
      * 21h), sets E0102h = 1 and tests 512 KiB of linear VRAM at F00000h
      * (F800:1416, EXTENDED GVRAM ERROR if absent), and its BIOS switches to
      * 256 colours itself (bank 6 offsets 6231h and 7D4Fh, BDA 054Dh bit 7). */
     d->core.has_pegc = (d->core.model == PC98_MODEL_AP2) || (d->core.model == PC98_MODEL_BX4);
-    if (d->core.model == PC98_MODEL_AP2)
-        pc98_memsw_load(d);
 
     d->continuous_vrtc = ((d->core.model == PC98_MODEL_VX) || (d->core.model == PC98_MODEL_DA)) && machine_get_config_int("continuous_vrtc");
     d->override_cpu_type = (d->core.model == PC98_MODEL_VX) && machine_get_config_int("override_cpu_type");
@@ -2712,6 +2743,8 @@ pc98_init(const device_t *info)
      * dereference in the first case and a wait that never completes in the
      * second.  need_resize makes the first scheduled frame establish the
      * geometry instead, which is a millisecond away. */
+    if (d->core.model == PC98_MODEL_AP2)
+        pc98_ap2_apply_sound_switch(d);
     return d;
 }
 
@@ -2720,6 +2753,7 @@ pc98_reset(void *priv)
 {
     pc98_86box_t *d = (pc98_86box_t *) priv;
 
+    pc9801_video_memsw_commit(d);
     d->ipl_bank        = 0;
     d->flash_bank      = 0xffu;
     if ((d->core.model == PC98_MODEL_BX4) && d->firmware_banks) {
@@ -2751,6 +2785,7 @@ pc98_reset(void *priv)
     d->vram_page_deadline = 0;
     d->vram_write_read    = 0;
     pc9801_video_vrtc_reset(d);
+    pc98_ap2_apply_sound_switch(d);
     pc98_arm_raster(d, 1000u);
     video_force_resize_set_monitor(1, d->monitor);
 
@@ -2774,8 +2809,10 @@ pc98_close(void *priv)
     }
     /* The frame timer lives inside this allocation and is linked into Beige's
      * timer list, so it has to be taken out before the memory goes away. */
-    if (d->core.model != PC98_MODEL_AP2)
-        pc98_memsw_save(d);
+    if (d->core.model == PC98_MODEL_AP2)
+        pc9801_video_memsw_commit(d);
+    else
+        (void) pc98_memsw_save(d);
     timer_disable(&d->scan_timer);
     timer_disable(&d->gdc_timer);
     if (pc98_active == d) {
@@ -2783,9 +2820,6 @@ pc98_close(void *priv)
         pc98_active = NULL;
         pc98_gfx_mode_set(0);
     }
-
-    if (d->core.model == PC98_MODEL_AP2)
-        pc98_memsw_save(d);
 
     pc98_backup_ram_save(d);
 
