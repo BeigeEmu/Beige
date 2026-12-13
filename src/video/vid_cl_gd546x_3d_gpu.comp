@@ -219,6 +219,24 @@ texel_at(int u, int v, out ivec3 rgb, out int mask, out int alpha)
     }
 }
 
+/* laguna_tj_frac(): TX_CTL2's filter regions (TextureJet) */
+int
+tj_frac(int f)
+{
+    int n = int((S.tx2 >> 24) & 7u);
+    int m = (n < 6) ? (0x3f >> n) : 0;
+
+    if ((S.tx2 & 0x10000000u) != 0u)
+        return f & ~m & 0xff;
+    if ((f & ~m & 0xff) == 0)
+        return 0;
+    if ((f | m) == 0xff)
+        return 256;
+    if ((S.tx2 & 0x08000000u) != 0u)
+        return clamp(2 * f - 128, 0, 256);
+    return f;
+}
+
 void
 texel(int u, int v, out ivec3 rgb, out int mbit, out int mask_all, out int mask_any, out int alpha)
 {
@@ -233,10 +251,10 @@ texel(int u, int v, out ivec3 rgb, out int mbit, out int mask_all, out int mask_
 
     if (S.filt == 2) {
         int   uu = u - 0x8000, vv = v - 0x8000;
-        int   fu = (uu >> 8) & 0xff, fv = (vv >> 8) & 0xff;
+        int   fu = tj_frac((uu >> 8) & 0xff), fv = tj_frac((vv >> 8) & 0xff);
         ivec3 c0, c1, c2, c3;
         int   m0, m1, m2, m3, a0, a1, a2, a3;
-        int   w0, w1, w2, w3;
+        int   w0, w1, w2, w3, mi;
 
         iu = uu >> 16;
         iv = vv >> 16;
@@ -260,9 +278,9 @@ texel(int u, int v, out ivec3 rgb, out int mbit, out int mask_all, out int mask_
             mask_all = 0;
         if ((w3 != 0) && (m3 != pol))
             mask_all = 0;
-        mask_any = 0;
-        if (((w0 != 0) && (m0 == pol)) || ((w1 != 0) && (m1 == pol)) || ((w2 != 0) && (m2 == pol)) || ((w3 != 0) && (m3 == pol)))
-            mask_any = 1;
+        mi = ((m0 == pol) ? 255 * w0 : 0) + ((m1 == pol) ? 255 * w1 : 0) + ((m2 == pol) ? 255 * w2 : 0) +
+             ((m3 == pol) ? 255 * w3 : 0);
+        mask_any = (((mi >> 16) | (0x7f >> int((S.tx2 >> 29) & 7u))) == 0xff) ? 1 : 0;
         return;
     }
 

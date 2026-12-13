@@ -203,6 +203,10 @@ double         vinput_field_period(const vinput_t *v) { (void) v; return 16683.0
 void           vinput_next_field(vinput_t *v) { (void) v; }
 int            vinput_field(const vinput_t *v) { (void) v; return 0; }
 const uint8_t *vinput_line(const vinput_t *v, int l) { (void) v; (void) l; return NULL; }
+void          *saa711x_init_config(void *i) { (void) i; return NULL; }
+void           saa711x_close(void *p) { (void) p; }
+void           saa711x_reset(void *p) { (void) p; }
+void           saa711x_set_source(void *p, vinput_t *v) { (void) p; (void) v; }
 
 /* ---- the two cards ---- */
 #define PHYS (4 << 20)
@@ -336,7 +340,7 @@ prim(uint8_t *r)
     S(0x110, rnd());
     S(0x114, base0);
     S(0x118, base1);
-    S(0x120, (rnd() % 5) | ((rnd() % 5) << 4) | ((rnd() & 15) << 8) | (rnd() & 0xf0050000));
+    S(0x120, (rnd() % 5) | ((rnd() % 5) << 4) | ((rnd() & 15) << 8) | (rnd() & 0xf0850000));
     S(0x124, ((rnd() & 0xff) << 5) | ((rnd() % 140) << 20));
     S(0x128, rnd());
     S(0x12c, rnd());
@@ -483,6 +487,137 @@ run(int verify, int nprims)
     return 0;
 }
 
+/* ---- the 2D side: auto-BitBLT headers (5465 TRM table 14-5) ---- */
+static void
+hdr_put(laguna_t *dev, uint32_t a, int hw, uint16_t v)
+{
+    dev->svga.vram[laguna_va(dev, a + hw * 2)]     = v;
+    dev->svga.vram[laguna_va(dev, a + hw * 2 + 1)] = v >> 8;
+}
+
+/* A solid fill header at byte X hx, line hy: first halfword ctl, fill
+   colour fg (FG and BGCOLOR), destination (dx, dy) and extent w x h in pixels, next header
+   at (nx, ny) bytes/lines. */
+static void
+hdr_fill(laguna_t *dev, uint32_t hx, uint32_t hy, uint16_t ctl, uint8_t fg, int dx, int dy, int w, int h, int nx, int ny)
+{
+    uint32_t a = laguna_lin(dev, hx, hy);
+
+    for (int i = 0; i < 34; i++)
+        hdr_put(dev, a, i, 0);
+    hdr_put(dev, a, 0x00, ctl);
+    hdr_put(dev, a, 0x02, 0x00cc);                   /* DRAWDEF: source copy */
+    hdr_put(dev, a, 0x03, (1 << 12) | (OPS_FILL << 4)); /* BLTDEF: fill to RDRAM */
+    hdr_put(dev, a, 0x04, fg | (fg << 8));
+    hdr_put(dev, a, 0x05, fg | (fg << 8));
+    hdr_put(dev, a, 0x06, fg | (fg << 8));           /* a fill draws BGCOLOR */
+    hdr_put(dev, a, 0x07, fg | (fg << 8));
+    hdr_put(dev, a, 0x08, dx);
+    hdr_put(dev, a, 0x09, dy);
+    hdr_put(dev, a, 0x14, w);
+    hdr_put(dev, a, 0x15, h);
+    hdr_put(dev, a, 0x1a, nx);
+    hdr_put(dev, a, 0x1b, ny);
+}
+
+static int
+fill_seen(laguna_t *dev, int x, int y, int bpp, uint8_t fg)
+{
+    return dev->svga.vram[laguna_lin(dev, x * bpp, y)] == fg;
+}
+
+static void
+expect(int cond, const char *what)
+{
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", what);
+        failures++;
+    }
+}
+
+static void
+test_autoblt(void)
+{
+    for (int chip = 0; chip < 2; chip++) {
+        for (int depth = 0; depth < 2; depth++) {
+            laguna_t *dev = card_new(0);
+            int       bpp = depth + 1;
+            char      what[128];
+
+            dev->chip         = chip ? LAGUNA_5464 : LAGUNA_5462;
+            dev->blt.control  = 0x0100 | (depth << 13); /* AUTO_BLT_EN, 8 or 16 bpp */
+            dev->blt.tile_ctrl = 20;
+            dev->blt.bitmask   = 0xffffffff;
+
+            /* a chain of two fills: the chain bit is LNCNTL bit 9 on the
+               5462, STRETCH_CNTL bit 7 on the 5464 */
+            hdr_fill(dev, 0, 100, chip ? 0x0080 : 0x0200, 0x55, 10, 10, 4, 2, 128, 100);
+            hdr_fill(dev, 128, 100, 0, 0x77, 20, 20, 3, 1, 0, 0);
+            laguna_2d_write16(dev, 0x408, 0);
+            laguna_2d_write16(dev, 0x40a, 0x8000 | 100); /* TRIGGER */
+            sprintf(what, "%s %d bpp: first header's fill", chip ? "5464" : "5462", 8 * bpp);
+            expect(fill_seen(dev, 10, 10, bpp, 0x55) && fill_seen(dev, 13, 11, bpp, 0x55) && !fill_seen(dev, 14, 10, bpp, 0x55), what);
+            sprintf(what, "%s %d bpp: chained header's fill", chip ? "5464" : "5462", 8 * bpp);
+            expect(fill_seen(dev, 20, 20, bpp, 0x77) && fill_seen(dev, 22, 20, bpp, 0x77) && !fill_seen(dev, 23, 20, bpp, 0x77), what);
+            expect(dev->ab_count == 2, "two headers ran");
+
+            /* the other chip's chain bit does not chain: on the 5462
+               halfword 0 bit 7 is LNCNTL's reserved bit; on the 5464 bit 9
+               is STRETCH_CNTL's */
+            memset(dev->svga.vram, 0, PHYS);
+            hdr_fill(dev, 0, 100, chip ? 0x0200 : 0x0080, 0x55, 10, 10, 4, 2, 128, 100);
+            hdr_fill(dev, 128, 100, 0, 0x77, 20, 20, 3, 1, 0, 0);
+            laguna_2d_write16(dev, 0x40a, 0x8000 | 100);
+            sprintf(what, "%s: the other layout's chain bit chained", chip ? "5464" : "5462");
+            expect(fill_seen(dev, 10, 10, bpp, 0x55) && !fill_seen(dev, 20, 20, bpp, 0x77), what);
+
+            /* without AUTO_BLT_EN nothing runs */
+            memset(dev->svga.vram, 0, PHYS);
+            dev->blt.control &= ~0x0100;
+            hdr_fill(dev, 0, 100, 0, 0x55, 10, 10, 4, 2, 0, 0);
+            laguna_2d_write16(dev, 0x40a, 0x8000 | 100);
+            expect(!fill_seen(dev, 10, 10, bpp, 0x55), "a header ran without AUTO_BLT_EN");
+            card_free(dev);
+        }
+    }
+}
+
+/* ---- the 5465's filter regions (TRM 10.2.11) ---- */
+static void
+test_tj(void)
+{
+    struct {
+        uint32_t tx2;
+        int      f, w;
+    } t[] = {
+        { 0u << 24, 0x3f, 0 },     /* mask 3Fh: the lower quarter is A */
+        { 0u << 24, 0x40, 0x40 },  /* the middle half interpolates */
+        { 0u << 24, 0xbf, 0xbf },
+        { 0u << 24, 0xc0, 256 },   /* the upper quarter is B */
+        { 3u << 24, 0x07, 0 },     /* mask 07h: 1/32 edges */
+        { 3u << 24, 0x08, 0x08 },
+        { 3u << 24, 0xf7, 0xf7 },
+        { 3u << 24, 0xf8, 256 },
+        { 7u << 24, 0x01, 1 },     /* true bilinear */
+        { 7u << 24, 0xfe, 0xfe },
+        { 0x08000000u, 0x40, 0 },  /* smooth: (4 frac - 1) / 2 */
+        { 0x08000000u, 0x80, 128 },
+        { 0x08000000u, 0xbf, 254 },
+        { 0x08000000u, 0xc0, 256 },
+        { 0x10000000u, 0x7f, 0x40 }, /* step: the fraction masked */
+        { 0x10000000u, 0xff, 0xc0 },
+    };
+
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        int w = laguna_tj_frac(t[i].tx2, t[i].f);
+
+        if (w != t[i].w) {
+            fprintf(stderr, "FAIL: tj_frac(%08x, %02x) = %d, want %d\n", t[i].tx2, t[i].f, w, t[i].w);
+            failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -493,9 +628,12 @@ main(int argc, char **argv)
     if (getenv("LAGUNA_TEST_STOP"))
         stop_at = atoi(getenv("LAGUNA_TEST_STOP"));
     mon.mon_changeframecount = 2;
+    test_autoblt();
+    test_tj();
+    printf("auto-BitBLT headers and filter regions: %s\n", failures ? "FAILED" : "passed");
     if (run(0, n) < 0) {
         printf("no Vulkan device: skipped\n");
-        return 0;
+        return failures ? 1 : 0;
     }
     if (stop_at < 0)
         run(1, n / 4);
