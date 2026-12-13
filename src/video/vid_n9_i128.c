@@ -211,6 +211,10 @@ typedef struct n9_t {
     void (*render_base)(struct svga_t *svga);
     int      hzoom;
     int      stereo;
+    /* The vertical sync as the guest sees it (cgastat bit 3): its first line
+       on the line counter, wrapped into the frame, and its length. */
+    int      vs_line;
+    int      vs_lines;
 
     uint32_t db_adr_pending; /* written, not yet taken at vblank */
 
@@ -770,6 +774,7 @@ n9_recalctimings(svga_t *svga)
         /* The VGA core drives the DAC. */
         svga->hoverride        = 0;
         svga->native_crtc      = 0;
+        svga->ext_vsync_status = 0;
         svga->fb_only          = 0;
         svga->force_old_addr   = 0;
         svga->adv_flags       &= ~FLAG_NO_SHIFT3;
@@ -806,6 +811,7 @@ n9_recalctimings(svga_t *svga)
 
     svga->hoverride      = 1;
     svga->native_crtc    = 1;
+    svga->ext_vsync_status = 1;
     svga->fb_only        = 1;
     svga->force_old_addr = 1;
     svga->adv_flags     |= FLAG_NO_SHIFT3;
@@ -831,13 +837,26 @@ n9_recalctimings(svga_t *svga)
     svga->dispend        = vac;
     svga->vblankstart    = vac;
     svga->vsyncstart     = vac + (g[G_CRT_VFP >> 2] & 0xfff);
-    /* A front porch past the blank: the line counter wraps at VAC + VBL
-       before the sync would start, so the chip sends no VSYNC (a monitor
-       would not lock), but it still blanks every frame. svga draws and
-       reloads the start address only at vsyncstart, so start it at the last
-       line instead: the picture keeps coming. Number Nine's "Optimized" Win9x
-       drivers 4.16P/4.17P (I2PERF.DRV) program 1280x1024 with VBL 2, VFP 6,
-       VS 4 (their WHQL I2.DRV has VBL 42). */
+    /* The vertical sync starts VFP lines into the blank and lasts CRT_VS
+       lines. A front porch past the blank (VAC + VFP >= VAC + VBL): the line
+       counter runs 0..VAC+VBL-1 and wraps, so the sync comes at line
+       VAC + VFP - (VAC + VBL) of the next frame and the monitor sees one
+       short first frame, then the usual period (inferred: a
+       comparator on a wrapping counter behaves so). Number
+       Nine's "Optimized" Win9x drivers 4.16P/4.17P (I2PERF.DRV) program
+       1280x1024 with VBL 2, VFP 6, VS 4 (their WHQL I2.DRV has VBL 42): the
+       sync at lines 4..7 of the active picture.
+       svga ends the frame at vsyncstart (blit, start address reload), so the
+       frame's end stays there, or at the last line when the sync wraps; the
+       sync the guest sees (cgastat bit 3, port 3DAh) is n9_line_callback's,
+       over vs_line..vs_line+vs_lines-1 (svga->ext_vsync_status). The blank
+       events (VB_INT, DB_ADR bit 29, the flip latch, the display list's and
+       the bus master's VBLANK) stay on the blank on
+       the Revolution IV. A sync width of 0 counts as one line (inferred). */
+    n9->vs_line  = (svga->vtotal > 0) ? (svga->vsyncstart % svga->vtotal) : 0;
+    n9->vs_lines = g[G_CRT_VS >> 2] & 0xfff;
+    if (n9->vs_lines < 1)
+        n9->vs_lines = 1;
     if (svga->vsyncstart >= svga->vtotal)
         svga->vsyncstart = svga->vtotal - 1;
     /* CRT_1CON bit 3 INL: the vertical registers count field lines (CRT_VAC
@@ -852,6 +871,8 @@ n9_recalctimings(svga_t *svga)
         svga->dispend    *= 2;
         svga->vblankstart = svga->dispend;
         svga->vsyncstart *= 2;
+        n9->vs_line      *= 2;
+        n9->vs_lines     *= 2;
     }
     if (n9->stereo)
         zoom = 0;
@@ -881,6 +902,8 @@ n9_recalctimings(svga_t *svga)
             svga->htotal     = 100;
             svga->dispend = svga->vblankstart = svga->vsyncstart = 480;
             svga->vtotal = 525;
+            n9->vs_line  = 480;
+            n9->vs_lines = 2;
             svga->clock  = (cpuclock * (double) (1ULL << 32)) / (25175000.0 / 8.0);
         }
         return;
@@ -1035,11 +1058,30 @@ n9_vblank_start(svga_t *svga)
     n9_dlp_vblank(n9);
 }
 
-/* The bus master's VBLANK falling edge. */
+/* Every line: the vertical sync status, HB_INT, the bus master's VBLANK
+   falling edge. */
 static void
 n9_line_callback(svga_t *svga)
 {
     n9_t *n9 = (n9_t *) svga->priv;
+
+    /* cgastat bit 3 over the sync's lines, wrapping at the frame's total
+       (see n9_recalctimings); svga_poll calls this after counting the line,
+       before it wraps vc at vtotal. */
+    if (svga->ext_vsync_status && (svga->vtotal > 0)) {
+        int vc = svga->vc;
+        int d;
+
+        if (vc >= svga->vtotal)
+            vc -= svga->vtotal;
+        d = vc - n9->vs_line;
+        if (d < 0)
+            d += svga->vtotal;
+        if (d < n9->vs_lines)
+            svga->cgastat |= 8;
+        else
+            svga->cgastat &= ~8;
+    }
 
     /* HB_INT (GINTP bit 1): set at the horizontal blank before line INT_HCNT
        (RBASE_G + 24h, bits 11:0). Number Nine's
