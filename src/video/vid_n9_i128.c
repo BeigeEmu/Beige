@@ -1432,7 +1432,7 @@ n9_recalc_mw(n9_t *n9, int idx)
 /* Drawing engine.                                                           */
 /* ------------------------------------------------------------------------ */
 static inline int
-n9_de_bpp(n9_t *n9)
+n9_de_bpp(const n9_t *n9)
 {
     switch ((n9->dregs[DE_BUF_CTRL >> 2] >> 24) & 3) {
         default:
