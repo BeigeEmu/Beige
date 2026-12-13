@@ -1859,6 +1859,23 @@ n9_xfer_write(n9_t *n9, uint32_t val)
     n9_xfer_write_n(n9, val, 4);
 }
 
+/* Bytes of the host word now being gathered that the current line still
+   takes (1-4): the rest of the word is padding (a line never
+   continues in the word that ends the one before). */
+static int
+n9_xfer_word_need(const n9_t *n9)
+{
+    int need;
+
+    if (n9->xfer.stipple) {
+        if (n9->xfer.pad8)
+            return 4;
+        need = ((n9->xfer.w - n9->xfer.cx) + (n9->xfer.first ? n9->xfer.offset : 0) + 7) >> 3;
+    } else
+        need = ((n9->xfer.w - n9->xfer.cx) * n9_de_bpp(n9)) + (n9->xfer.first ? (n9->xfer.offset & 3) : 0);
+    return (need > 4) ? 4 : ((need < 1) ? 1 : need);
+}
+
 static uint32_t
 n9_xfer_read(n9_t *n9)
 {
@@ -2352,6 +2369,7 @@ n9_xy_writew(uint32_t addr, uint16_t val, void *priv)
 
     /* Host data is taken a dword at a time; pair word writes. */
     static uint32_t lo;
+    static int      lo_took;
 
     if (!n9->xfer.active) {
         n9_cache2d_write(n9, addr, val, 2);
@@ -2366,8 +2384,19 @@ n9_xy_writew(uint32_t addr, uint16_t val, void *priv)
         n9_xfer_write_n(n9, val, 2);
         return;
     }
-    if (!(addr & 2))
-        lo = val;
+    /* Beige: a low word that ends the line's data is the whole host word
+       (one bus cycle, the rest padding); its high half, if the driver writes
+       it, is dropped. Number Nine's Win95 driver 3.09 ends a 23-pixel 16 bpp
+       transfer with one word write at 05Ch, and waited for ever on DEB. */
+    if (!(addr & 2)) {
+        lo      = val;
+        lo_took = 0;
+        if (n9_xfer_word_need(n9) <= 2) {
+            lo_took = 1;
+            n9_xfer_write(n9, lo);
+        }
+    } else if (lo_took)
+        lo_took = 0;
     else
         n9_xfer_write(n9, lo | ((uint32_t) val << 16));
 }
@@ -2377,6 +2406,7 @@ n9_xy_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     n9_t           *n9 = (n9_t *) priv;
     static uint32_t acc;
+    static int      took;
 
     if (!n9->xfer.active) {
         n9_cache2d_write(n9, addr, val, 1);
@@ -2392,9 +2422,19 @@ n9_xy_writeb(uint32_t addr, uint8_t val, void *priv)
         n9_xfer_write_n(n9, val, 1);
         return;
     }
+    /* As words: a byte that ends the line's data completes the host word;
+       the word's later bytes are then dropped. */
+    if (!(addr & 3))
+        took = 0;
+    else if (took)
+        return;
     acc = (acc & ~(0xffu << ((addr & 3) << 3))) | ((uint32_t) val << ((addr & 3) << 3));
     if ((addr & 3) == 3)
         n9_xfer_write(n9, acc);
+    else if ((int) (addr & 3) + 1 >= n9_xfer_word_need(n9)) {
+        took = 1;
+        n9_xfer_write(n9, acc);
+    }
 }
 
 /* ------------------------------------------------------------------------ */
