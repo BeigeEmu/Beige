@@ -3046,7 +3046,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   is only in GFXVFW.VXD (video capture), which no test has run. Any other parser instruction is logged with the 15
   instructions before it and the 8 after (the first 64). Windows 2000 (`Work-Rigs\i740\i740fu-w2k`, AX6BC): the
   inbox "Intel740 Compatible Graphics Adapter" (5.00.01.0604) runs 1024x768 at 8/16/24 bpp with DirectDraw but
-  reports no Direct3D; Intel's 5.1.00.1404 (`Drivers\Video\Intel\i740\Win2000`) passes DxDiag's DirectDraw and
+  reports no Direct3D -- the driver's doing, not the emulation's (2026-12-13, `Reports\Intel i740 - Win2000 Direct3D
+  2026-12-13.md`): its HAL is DirectX 6 level (no GUID_Miscellaneous2Callbacks/CreateSurfaceEx, no DRAWPRIMITIVES2(EX)
+  caps, no DDSCAPS_3DDEVICE), and Windows 2000's win32k.sys (SP4, A00B0D99h) wipes a driver's D3D global data,
+  callbacks and Callbacks3 when GetDriverInfo does not answer GUID_Miscellaneous2Callbacks; no register is read on
+  the way. Intel's 5.1.00.1404 (`Drivers\Video\Intel\i740\Win2000`) passes DxDiag's DirectDraw and
   Direct3D (HAL) tests. Neither offers 32 bpp: the chip has none (datasheet table 1-1: 8/16/24). `I740_TRACE=1` (2: every MMIO access and XR read) logs; debug_cmd `dev` dumps the XRs, BLT, 3D and
   parser state, `dev trace on|off`, `dev 3dlog n` logs the next n 3D instructions. Reports: `Reports\Intel i740
   - first stage 2026-11-23.md`, `... - second stage 2026-11-23.md`, `... - third stage 2026-11-27.md`,
