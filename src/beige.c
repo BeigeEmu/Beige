@@ -1088,6 +1088,8 @@ usage:
                 printf("\nUnable to read the BIOS image '%s' (1 byte to 1 MB).\n\n", argv[c + 1]);
                 goto usage;
             }
+            if (ovr == &sys_bios_override)
+                sys_bios_override_cli = 1;
             c++;
         } else if (!strcasecmp(argv[c], "--assetpath") || !strcasecmp(argv[c], "-A")) {
             if ((c + 1) == argc)

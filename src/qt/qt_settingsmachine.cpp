@@ -29,6 +29,13 @@
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QDate>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
 
 #include <algorithm>
 
@@ -41,6 +48,8 @@ extern "C" {
 #include <beige/config.h>
 #include <beige/device.h>
 #include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
 #include <beige/nvr.h>
 #include <beige/weitek.h>
 }
@@ -56,6 +65,7 @@ SettingsMachine::SettingsMachine(QWidget *parent)
     , ui(new Ui::SettingsMachine)
 {
     ui->setupUi(this);
+    setupCustomBios();
 
     sc                              = new SettingsCompleter(ui->comboBoxMachine, ui->comboBoxMachineType);
 
@@ -251,6 +261,7 @@ SettingsMachine::changed()
     has_changed |= (fpu_softfloat              != (ui->checkBoxFPUSoftfloat->isChecked() ? 1 : 0));
 
     has_changed |= (mem_size                   != selectedRamKiB());
+    has_changed |= (QString::fromUtf8(machine_custom_bios) != customBiosPath());
 
     if (ui->comboBoxWaitStates->isEnabled())
         temp = ui->comboBoxWaitStates->currentData().toInt();
@@ -336,6 +347,13 @@ SettingsMachine::save(int soft)
     fpu_softfloat            = ui->checkBoxFPUSoftfloat->isChecked() ? 1 : 0;
 
     mem_size = selectedRamKiB();
+
+    {
+        const QByteArray fn = customBiosPath().toUtf8();
+        memset(machine_custom_bios, 0, MAX_IMAGE_PATH_LEN);
+        if (fn.size() < MAX_IMAGE_PATH_LEN)
+            memcpy(machine_custom_bios, fn.constData(), fn.size());
+    }
 
     if (ui->comboBoxWaitStates->isEnabled())
         cpu_waitstates = ui->comboBoxWaitStates->currentData().toInt();
@@ -432,16 +450,8 @@ SettingsMachine::on_comboBoxMachine_currentIndexChanged(int index)
         const auto *device    = machine_get_device(machineId);
         ui->pushButtonConfigure->setEnabled((device != nullptr) && (device->config != nullptr));
 
-        QStringList biosVendors;
-        for (int i = 0; const char *vendor = machine_get_bios_vendor(machineId, i); ++i)
-            biosVendors << QString::fromUtf8(vendor);
-        if (biosVendors.isEmpty())
-            ui->labelBiosVendor->setText(tr("Unknown"));
-        else if (biosVendors.size() == 1)
-            ui->labelBiosVendor->setText(biosVendors.first());
-        else
-            ui->labelBiosVendor->setText(tr("%1 (default); %2 selectable in Configure")
-                                             .arg(biosVendors.first(), biosVendors.mid(1).join(", ")));
+        updateBiosLine(machineId);
+        updateCustomBiosNote();
         updateCpuChoices(machineId);
 
         const int pendingRam = ramUnitKiB ? ui->spinBoxRAM->value() * ramUnitKiB : mem_size;
@@ -797,4 +807,153 @@ SettingsMachine::on_radioButtonFixedYear_toggled(bool checked)
 {
     Q_UNUSED(checked);
     updateTimeControlsEnabled();
+}
+
+/* Beige: the custom BIOS file row of the Machine tab ([Machine] custom_bios):
+   a file that replaces the board's BIOS image at the next hard reset (the ROM
+   set is left alone; rom.c's BIOS override lays it into the BIOS window). */
+void
+SettingsMachine::setupCustomBios()
+{
+    auto *label  = new QLabel(tr("Custom BIOS:"), this);
+    auto *row    = new QWidget(this);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    lineEditCustomBios = new QLineEdit(row);
+    lineEditCustomBios->setPlaceholderText(tr("None (the board's own BIOS)"));
+    lineEditCustomBios->setToolTip(tr("A BIOS image file used instead of the board's own at the next hard reset. "
+                                      "The ROM set is not changed."));
+    lineEditCustomBios->setText(QString::fromUtf8(machine_custom_bios));
+    auto *browse = new QPushButton(tr("Browse..."), row);
+    auto *clear  = new QPushButton(tr("Clear"), row);
+    layout->addWidget(lineEditCustomBios, 1);
+    layout->addWidget(browse);
+    layout->addWidget(clear);
+
+    labelCustomBiosNote = new QLabel(this);
+    labelCustomBiosNote->setWordWrap(true);
+    labelCustomBiosNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    label->setBuddy(lineEditCustomBios);
+    ui->gridLayout->addWidget(label, 4, 0);
+    ui->gridLayout->addWidget(row, 4, 1, 1, 2);
+    ui->gridLayout->addWidget(labelCustomBiosNote, 5, 1, 1, 2);
+
+    connect(browse, &QPushButton::clicked, this, [this]() {
+        QString dir = QFileInfo(customBiosPath()).absolutePath();
+        if (customBiosPath().isEmpty())
+            dir = QString::fromUtf8(usr_path);
+        const QString fn = QFileDialog::getOpenFileName(this, tr("Choose a BIOS image"), dir,
+                                                        tr("BIOS images (*.bin *.rom *.bio *.awd *.ami *.bios *.img);;All files (*)"));
+        if (!fn.isEmpty())
+            lineEditCustomBios->setText(QDir::fromNativeSeparators(fn));
+    });
+    connect(clear, &QPushButton::clicked, lineEditCustomBios, &QLineEdit::clear);
+    connect(lineEditCustomBios, &QLineEdit::textChanged, this, [this]() {
+        updateBiosLine(currentMachineId());
+        updateCustomBiosNote();
+    });
+    updateCustomBiosNote();
+}
+
+QString
+SettingsMachine::customBiosPath() const
+{
+    return lineEditCustomBios ? lineEditCustomBios->text().trimmed() : QString();
+}
+
+QString
+SettingsMachine::boardBiosVendors(int machineId) const
+{
+    QStringList biosVendors;
+    for (int i = 0; const char *vendor = machine_get_bios_vendor(machineId, i); ++i)
+        biosVendors << QString::fromUtf8(vendor);
+    if (biosVendors.isEmpty())
+        return tr("Unknown");
+    if (biosVendors.size() == 1)
+        return biosVendors.first();
+    return tr("%1 (default); %2 selectable in Configure")
+        .arg(biosVendors.first(), biosVendors.mid(1).join(", "));
+}
+
+void
+SettingsMachine::updateBiosLine(int machineId)
+{
+    if (machineId < 0)
+        return;
+    const QString own = boardBiosVendors(machineId);
+    if (customBiosPath().isEmpty())
+        ui->labelBiosVendor->setText(own);
+    else
+        ui->labelBiosVendor->setText(tr("Custom file %1 (the board's own: %2)")
+                                         .arg(QFileInfo(customBiosPath()).fileName(), own));
+}
+
+/* Size check against the BIOS the board asks for: rom.c mirrors a smaller
+   image through the window and grows the window for a larger one. */
+void
+SettingsMachine::updateCustomBiosNote()
+{
+    if (labelCustomBiosNote == nullptr)
+        return;
+
+    const QString fn = customBiosPath();
+    if (fn.isEmpty()) {
+        labelCustomBiosNote->hide();
+        return;
+    }
+    labelCustomBiosNote->show();
+
+    QString path = fn;
+    if (QFileInfo(path).isRelative())
+        path = QDir(QString::fromUtf8(usr_path)).filePath(path);
+    const QFileInfo fi(path);
+    const QString   warn = QStringLiteral("<span style=\"color:#c00000\">%1</span>");
+
+    if (!fi.isFile() || !fi.isReadable()) {
+        labelCustomBiosNote->setText(warn.arg(tr("The file cannot be read: the board's own BIOS will be used.")));
+        return;
+    }
+    const qint64 size = fi.size();
+    if ((size <= 0) || (size > 0x00100000)) {
+        labelCustomBiosNote->setText(warn.arg(tr("The file must hold 1 byte to 1 MB: the board's own BIOS will be used.")));
+        return;
+    }
+
+    const int machineId = (ui->comboBoxMachine->count() > 0) ? currentMachineId() : -1;
+    uint32_t  board     = 0;
+    if (machineId >= 0) {
+        /* The size of a board with a BIOS choice follows Configure, so only
+           the probe of a board without one is kept. */
+        const auto *dev = machine_get_device(machineId);
+        bool        choice = false;
+        if ((dev != nullptr) && (dev->config != nullptr))
+            for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++)
+                choice |= (c->type == CONFIG_BIOS);
+        if (!choice && boardBiosSize.contains(machineId))
+            board = boardBiosSize.value(machineId);
+        else {
+            board = machine_get_bios_size(machineId);
+            if (!choice)
+                boardBiosSize.insert(machineId, board);
+        }
+    }
+
+    const auto kb = [](qint64 n) {
+        return (n % 1024) ? QString::number(n) + QStringLiteral(" bytes") : QString::number(n / 1024) + QStringLiteral(" KB");
+    };
+    QString text;
+    if (board == 0)
+        text = tr("%1. The board's BIOS size is not known.").arg(kb(size));
+    else if ((uint32_t) size == board)
+        text = tr("%1, the size of the board's BIOS.").arg(kb(size));
+    else if ((uint32_t) size < board)
+        text = warn.arg(tr("%1, smaller than the board's %2 BIOS: it is repeated to fill the BIOS area. "
+                           "This may not be a BIOS for this board.").arg(kb(size), kb(board)));
+    else
+        text = warn.arg(tr("%1, larger than the board's %2 BIOS: the BIOS area is enlarged to %3. "
+                           "This may not be a BIOS for this board.")
+                            .arg(kb(size), kb(board), kb(bios_override_window((uint32_t) size))));
+    labelCustomBiosNote->setText(text);
 }

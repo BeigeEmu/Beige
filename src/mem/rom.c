@@ -765,6 +765,18 @@ bios_add(void)
 bios_override_t sys_bios_override       = { NULL, 0 };
 bios_override_t vid_bios_override       = { NULL, 0 };
 int             vid_bios_override_armed = 0;
+int             sys_bios_override_cli   = 0;
+uint32_t        sys_bios_override_board_size = 0;
+uint32_t        bios_probe_size         = 0;
+
+/* A bios_only probe (machine_get_bios_size()) notes the size each
+   motherboard BIOS load asks for. */
+static void
+bios_probe_note(int sz)
+{
+    if (bios_only && (sz > 0) && ((uint32_t) sz > bios_probe_size))
+        bios_probe_size = (uint32_t) sz;
+}
 
 void
 bios_override_clear(bios_override_t *ovr)
@@ -813,6 +825,7 @@ bios_load_override(uint32_t addr, int sz, int invert)
     if (bios_only)
         return 1;
 
+    sys_bios_override_board_size = (uint32_t) sz;
     if ((addr + sz) > 0x00100000)
         sz = 0x00100000 - addr;
 
@@ -889,6 +902,8 @@ bios_load(const char *fn1, const char *fn2, uint32_t addr, int sz, int off, int 
     uint8_t *ptr = NULL;
     int      old_sz = sz;
 
+    if (!(flags & FLAG_AUX))
+        bios_probe_note(sz);
     if ((sys_bios_override.data != NULL) && !(flags & FLAG_AUX))
         return bios_load_override(addr, sz, 0);
 
@@ -941,6 +956,7 @@ bios_load_quad(const char *fn1, const char *fn2, const char *fn3, const char *fn
     uint8_t  ret = 0;
     uint8_t *ptr = NULL;
 
+    bios_probe_note(sz);
     if (sys_bios_override.data != NULL)
         return bios_load_override(addr, sz, 0);
 
@@ -1194,6 +1210,7 @@ bios_load_intel(const char *fn1, const char *fn2, const int sz, const int invert
     uint8_t  next_fn[256] = { 0 };
     char *   nfn          = NULL;
 
+    bios_probe_note(sz);
     if (sys_bios_override.data != NULL)
         return bios_load_override(0x00100000 - sz, sz, invert);
 

@@ -12,6 +12,8 @@ class SettingsMachine;
 }
 
 class SettingsCompleter;
+class QLineEdit;
+class QLabel;
 struct _device_;
 
 class SettingsMachine : public QWidget {
@@ -49,6 +51,12 @@ private slots:
 
 private:
     void updateProcessorThreads();
+    /* Beige: the custom BIOS file row (Machine tab). */
+    void    setupCustomBios();
+    void    updateBiosLine(int machineId);
+    void    updateCustomBiosNote();
+    QString customBiosPath() const;
+    QString boardBiosVendors(int machineId) const;
     void updateCpuChoices(int machineId);
     void updateCpuSpeeds(int preferredSpeed);
     uint32_t selectedRamKiB() const;
@@ -76,6 +84,9 @@ private:
     int                  processorsWanted = 0; /* 0: cpu_smp_requested */
 
     SettingsCompleter *  sc;
+    QLineEdit *          lineEditCustomBios = nullptr;
+    QLabel *             labelCustomBiosNote = nullptr;
+    QHash<int, uint32_t> boardBiosSize; /* machine_get_bios_size() per machine */
 };
 
 #endif // QT_SETTINGSMACHINE_HPP

@@ -39,6 +39,8 @@
 #include <beige/nvr.h>
 #include <beige/acpi.h>
 #include <beige/machine.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 #include <beige/isamem.h>
 #include <beige/isarom.h>
 #include <beige/pci.h>
@@ -47,6 +49,10 @@
 #include <beige/plat_unused.h>
 
 int bios_only = 0;
+
+/* Beige: per-machine custom BIOS file. */
+char machine_custom_bios[MAX_IMAGE_PATH_LEN] = { 0 };
+int  machine_custom_bios_failed              = 0;
 int machine;
 
 static int   power_button_type = -1;
@@ -188,6 +194,8 @@ machine_init_ex(int m)
     return ret;
 }
 
+static void machine_custom_bios_apply(void);
+
 void
 machine_init(void)
 {
@@ -205,7 +213,80 @@ machine_init(void)
         gdbstub_init();
     }
 
+    machine_custom_bios_apply();
+
     (void) machine_init_ex(machine);
+}
+
+/* Beige: the machine's custom BIOS file becomes the BIOS override (rom.c)
+   for this hard reset; --sys-bios wins over it. A file that cannot be read
+   leaves the board's own BIOS. */
+static void
+machine_custom_bios_apply(void)
+{
+    machine_custom_bios_failed = 0;
+    if (sys_bios_override_cli)
+        return;
+
+    bios_override_clear(&sys_bios_override);
+    sys_bios_override_board_size = 0;
+    if (machine_custom_bios[0] == '\0')
+        return;
+
+    if (bios_override_load_file(&sys_bios_override, machine_custom_bios))
+        pclog("Custom BIOS: \"%s\", %u bytes\n", machine_custom_bios, sys_bios_override.size);
+    else {
+        machine_custom_bios_failed = 1;
+        pclog("Custom BIOS: cannot read \"%s\" (1 byte to 1 MB): the board's own BIOS is used\n",
+              machine_custom_bios);
+    }
+}
+
+const char *
+machine_get_flash_nvr_name(void)
+{
+    static char name[512];
+    const char *base = machine_get_nvr_name_ex(machine);
+    uint32_t    h    = 2166136261u; /* FNV-1a */
+
+    if (sys_bios_override.data == NULL)
+        return base;
+
+    for (uint32_t i = 0; i < sys_bios_override.size; i++)
+        h = (h ^ sys_bios_override.data[i]) * 16777619u;
+    snprintf(name, sizeof(name), "%s_bios_%08x", base, h);
+
+    return name;
+}
+
+uint32_t
+machine_get_bios_size(int m)
+{
+    const device_t *dev = machine_get_device(m);
+    int             old_bios_only;
+
+    if ((m < 0) || (machines[m].init == NULL))
+        return 0;
+
+    /* A board with a BIOS choice: the chosen (or default) BIOS's size. */
+    if ((dev != NULL) && (dev->config != NULL)) {
+        for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++) {
+            if (c->type == CONFIG_BIOS) {
+                const char *sel = config_get_string((char *) dev->name, (char *) c->name, (char *) c->default_string);
+                return device_get_bios_file_size(dev, sel);
+            }
+        }
+    }
+
+    /* Otherwise the size its init asks bios_load*() for, probed as
+       machine_available() probes for the files. */
+    old_bios_only   = bios_only;
+    bios_probe_size = 0;
+    bios_only       = 1;
+    (void) machine_init_ex(m);
+    bios_only = old_bios_only;
+
+    return bios_probe_size;
 }
 
 int

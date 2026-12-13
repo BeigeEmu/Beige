@@ -106,6 +106,14 @@ typedef struct bios_override_t {
 extern bios_override_t sys_bios_override;
 extern bios_override_t vid_bios_override;
 extern int             vid_bios_override_armed;
+/* Set when --sys-bios gave the image: the machine's custom BIOS file
+   ([Machine] custom_bios) is then not used. */
+extern int             sys_bios_override_cli;
+/* The ROM size the board asked for the last time the override took its BIOS
+   (0 if it never did). */
+extern uint32_t        sys_bios_override_board_size;
+/* The largest motherboard BIOS size a bios_only probe asked for. */
+extern uint32_t        bios_probe_size;
 
 extern int  bios_override_load_file(bios_override_t *ovr, const char *fn);
 extern void bios_override_clear(bios_override_t *ovr);

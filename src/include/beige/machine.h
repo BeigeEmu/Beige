@@ -447,6 +447,18 @@ enum {
 /* Core functions. */
 extern int             machine_count(void);
 extern int             machine_available(int m);
+/* Beige: per-machine custom BIOS file ([Machine] custom_bios; empty = the
+   board's own).  Loaded at every hard reset unless --sys-bios was given. */
+extern char            machine_custom_bios[];
+extern int             machine_custom_bios_failed;
+/* The motherboard BIOS size machine m asks for (its selected BIOS for a board
+   with a BIOS choice), 0 if not known. */
+extern uint32_t        machine_get_bios_size(int m);
+/* The backing file name (without ".bin") of the boot BIOS flash chip: the
+   machine's NVR name, or with a BIOS override (custom BIOS file, --sys-bios)
+   that name plus the image's hash, so a flashed chip of one image never
+   replaces another and the board's own stays as it was. */
+extern const char     *machine_get_flash_nvr_name(void);
 extern int             hardware_list_write(const char *path); /* Beige: --list-hardware */
 extern const char *    machine_getname(int m);
 extern const char *    machine_get_internal_name(void);
