@@ -1507,6 +1507,31 @@ n9_bitblt(n9_t *n9)
     if ((apat || (style & 0x0c)) && (n9_do_log > 1))
         n9_log("N9: BITBLT pattern %i style %02X src %i,%i dst %i,%i %ix%i\n", apat, style, sx, sy, dx, dy, w, h);
 
+    if (!(style & 0x0d) && !apat && (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3)) {
+        /* Beige: a colour copy from the 2D cache (SEN 3), loaded through the
+           XY window: XY0's x a byte offset into it, the rows packed one after
+           another, w * bpp bytes each, bits swapped per byte with CMD_HDF bit 0
+           (inferred: Number Nine's OS/2 2.15b driver loads each glyph's 13
+           bytes so and copies them to its glyph cache line with SEN 3; read
+           from the frame buffer instead, every glyph came out garbled). */
+        uint32_t rowb = (uint32_t) w * bpp;
+
+        for (int j = 0; j < h; j++)
+            for (int i = 0; i < w; i++) {
+                uint32_t src = 0;
+
+                for (int b = 0; b < bpp; b++) {
+                    uint8_t v = n9->cache2d[(sx + j * rowb + i * bpp + b) & 0xfff];
+
+                    if (n9->dregs[DE_CMD_HDF >> 2] & 1)
+                        v = n9_rev8[v];
+                    src |= (uint32_t) v << (b * 8);
+                }
+                n9_de_pixel(n9, dx + i * xs, dy + j * ys, src, bpp);
+            }
+        return;
+    }
+
     if (!(style & 0x0d) && !apat && ((uint64_t) w * h <= 0x1000000)) {
         /* A copy from the frame buffer: the whole source is read before
            anything is written. Number Nine's Win9x drivers move the tray
@@ -1558,7 +1583,10 @@ n9_bitblt(n9_t *n9)
                    depth, the stipple starting at byte x * bpp (inferred: I2.DRV
                    puts each glyph at a byte offset of its 16 bpp cache row and
                    gives XY0 that offset >> 1). */
-                int      pxs   = !size && (n9->type == N9_I128_2);
+                /* Beige: the Series 1 too (Number Nine's OS/2 2.15b driver
+                   loads each glyph at a 32-pixel slot of its 8 bpp cache line
+                   and gives XY0 that pixel x). */
+                int      pxs   = !size && ((n9->type == N9_I128_2) || (n9->type == N9_I128));
                 uint32_t bitn  = ((size || pxs) ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
                              (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
