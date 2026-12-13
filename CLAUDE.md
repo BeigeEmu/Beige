@@ -3432,7 +3432,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   regions use one texel, the middle interpolates), 27 smooth ((4f - 1) / 2), 28 step (fraction masked; no regions,
   inferred), 31:29 Filtered_Mask_Threshold (interpolated mask OR 7Fh >> n must give FFh to write), `laguna_tj_frac()`
   and the GPU shader alike; CLVMD3D.DLL 2.00 sets them per context from registry "Speed Control" 0-9 (0-3 smooth n 0,
-  4 default n 3, 5-9 n 7). TX_CTL0 bit 23 UV_Precision: D2*/ *_ORTHO_ADD are s.7.24 only with it (5465), else s.9.16
+  4 default n 3, 5-9 n 7; HKLM\Software\CirrusLogic\Laguna\Performance; verified in Win98 SE DxDiag: TX_CTL2
+  03000000 / 08000000 / 07000000 at 4 / 0 / 9). TX_CTL0 bit 23 UV_Precision: D2*/ *_ORTHO_ADD are s.7.24 only with it (5465), else s.9.16
   (always on the 5462/5464, HRM 9.1.27). V-Port DCLK mode 00b (feature connector) takes no field, no external
   VSYNC/IRQ; the external overlay (B4h 01b/10b) has no source in Beige (graphics shown). Signature generator: no
   polynomial in any Cirrus manual; the CRC-16 stays (inferred). Report: `F:\Claude\Beige\Reports\Cirrus Laguna -
