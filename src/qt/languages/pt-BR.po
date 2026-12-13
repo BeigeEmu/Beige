@@ -4833,3 +4833,9 @@ msgstr ""
 
 msgid "OPN timer flag compatibility"
 msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""

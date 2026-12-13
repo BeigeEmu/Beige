@@ -4901,3 +4901,9 @@ msgstr ""
 
 msgid "38400 bps"
 msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""

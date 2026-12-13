@@ -4692,3 +4692,9 @@ msgstr ""
 
 msgid "A02 (European)"
 msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""

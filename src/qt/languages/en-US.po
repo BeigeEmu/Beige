@@ -325,3 +325,9 @@ msgstr ""
 
 msgid "NEC Window Accelerator Board B3 (PC-9801-96)"
 msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""
