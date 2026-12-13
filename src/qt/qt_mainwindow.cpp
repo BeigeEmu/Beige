@@ -475,6 +475,7 @@ MainWindow::MainWindow(QWidget *parent)
         ui->actionBus_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI | MACHINE_BUS_MCA | MACHINE_BUS_EISA));
         if (softKeyboard)
             softKeyboard->syncMachine();
+        ui->actionHard_reset_into_setup->setVisible(machine_pc98_has_setup_menu(machine));
         ui_update_force_interpreter();
         updateMouseStrings();
         num_label->setVisible(hasLockLeds());
@@ -1677,8 +1678,8 @@ MainWindow::on_actionRight_CTRL_is_left_ALT_triggered()
     rctrl_is_lalt ^= 1;
 }
 
-void
-MainWindow::on_actionHard_Reset_triggered()
+bool
+MainWindow::confirmHardReset()
 {
     if (confirm_reset) {
         QMessageBox questionbox(QMessageBox::Icon::Question, EMU_DISPLAY_NAME, tr("Are you sure you want to hard reset the emulated machine?"), QMessageBox::Yes | QMessageBox::No, this);
@@ -1692,13 +1693,29 @@ MainWindow::on_actionHard_Reset_triggered()
         questionbox.exec();
         if (questionbox.result() == QMessageBox::No) {
             confirm_reset = true;
-            return;
+            return false;
         }
         if (!confirm_reset)
             config_save_global_setting("Emulator", "confirm_reset");
     }
     config_changed = 2;
-    pc_reset_hard();
+    return true;
+}
+
+void
+MainWindow::on_actionHard_Reset_triggered()
+{
+    if (confirmHardReset())
+        pc_reset_hard();
+}
+
+/* PC-98 boards with software DIP switches enter their setup menu only when
+   HELP is held at power-on, which a host key cannot do through a hard reset. */
+void
+MainWindow::on_actionHard_reset_into_setup_triggered()
+{
+    if (confirmHardReset())
+        machine_pc98_hard_reset_setup();
 }
 
 void
@@ -2249,6 +2266,7 @@ MainWindow::refreshMediaMenu()
     /* The PC-98 has no underscore without the RO key, which most host
        keyboards lack. */
     ui->actionSend_underscore->setVisible(machine_has_bus(machine, MACHINE_PC98) > 0);
+    ui->actionHard_reset_into_setup->setVisible(machine_pc98_has_setup_menu(machine));
     updatePowerOffAction();
     ui_update_force_interpreter();
 
