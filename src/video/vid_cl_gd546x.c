@@ -2715,23 +2715,31 @@ laguna_hostdata_read(laguna_t *dev)
 /* ------------------------------------------------------------------------ */
 
 /* A 16-bit write to the 2D engine (reg 400h-7FFh, even). */
-/* Auto-BitBLTs (5462/5464; HRM 8.28 and appendix C2 4.4-4.5, SRM 4.6-4.7).
-   RESIZEA/B/C_opRDRAM (windows 1, 2, 3) point at a 68-byte header in RDRAM
-   (X in bytes, Y in lines) holding the registers of one BitBLT, laid out as
-   the SRM's autoblt_regs (the 5464's; the 5462's differs and is not
-   modelled): STRETCH_CNTL, SHRINKINC, DRAWDEF, BLTDEF, FG/BGCOLOR, OP0, MAJ_Y,
-   MIN_Y, OP1, ACCUM_Y, PATOFF, OP2, MAJ_X, MIN_X, BLTEXT, ACCUM_X, OP0_opSRAM,
-   SRCX, OP2_opSRAM, NEXT_HEAD, CHROMA_LOWER/UPPER, CHROMA_CNTL. STRETCH_CNTL
-   bit 6 makes it a resize BitBLT, bit 7 chains to NEXT_HEAD's header. Pointer
-   and extent X values are pixels of STRETCH_CNTL's formats (source format for
-   OP1, destination format for the rest), not of CONTROL's depth. Nothing runs
-   unless CONTROL bit 8 (AUTO_BLT_EN) is set. */
+/* Auto-BitBLTs (5462/5464; HRM 8.28 and appendix C2 4.4-4.5, SRM 4.6-4.7,
+   5465 TRM 14.8.4). RESIZEA/B/C_opRDRAM (windows 1, 2, 3) point at a header
+   in RDRAM (X in bytes, Y in lines) holding the registers of one BitBLT, laid
+   out as the 5465 TRM's table 14-5 gives them for each chip (the 5464's is
+   the SRM's autoblt_regs): halfwords 0 STRETCH_CNTL (5464) or LNCNTL (5462),
+   1 SHRINKINC, 2-3 DRAWDEF/BLTDEF, 4-7 FG/BGCOLOR, 8-9 OP0, A MAJ_Y, B MIN_Y,
+   C-D OP1, E ACCUM_Y, F PATOFF, 10-11 OP2, 12 MAJ_X, 13 MIN_X, 14-15
+   BLTEXT, 16 ACCUM_X, 17 OP0_opSRAM, 18 SRCX, 19 OP2_opSRAM, 1A-1B
+   NEXT_HEAD; the 5464 adds 1C-1F CHROMA_LOWER/UPPER and 20 CHROMA_CNTL (68
+   bytes, 17 dwords), the 5462 stops at NEXT_HEAD (56 bytes, 14 dwords).
+   The first halfword makes it a resize BitBLT (STRETCH_CNTL bit 6, LNCNTL
+   bit 8 AUTO) and chains to NEXT_HEAD's header (STRETCH_CNTL bit 7, LNCNTL
+   bit 9 CHAIN). X pointer/extent values are converted to bytes as they load
+   (TRM 14.8.4): by the resize formats in a resize header (STRETCH_CNTL's
+   source format for OP1, its destination format for the rest; LNCNTL's one
+   format on the 5462), else by CONTROL's pixel depth. Nothing runs unless
+   CONTROL bit 8 (AUTO_BLT_EN) is set. */
 static void
 laguna_autoblt_run(laguna_t *dev, int win, int yadd)
 {
     laguna_3d_sync(dev);
-    uint32_t hx = laguna_r16(dev, 0x408 + win * 4);
-    uint32_t hy = (laguna_r16(dev, 0x40a + win * 4) & 0x3fff) + yadd;
+    uint32_t hx    = laguna_r16(dev, 0x408 + win * 4);
+    uint32_t hy    = (laguna_r16(dev, 0x40a + win * 4) & 0x3fff) + yadd;
+    int      is62  = (dev->chip == LAGUNA_5462);
+    int      hsize = is62 ? 56 : 68;
 
     if (!(dev->blt.control & 0x0100))
         return;
@@ -2741,17 +2749,31 @@ laguna_autoblt_run(laguna_t *dev, int win, int yadd)
         uint8_t  h[68];
         uint32_t a = laguna_lin(dev, hx, hy);
         uint16_t sc;
-        int      sb, db;
+        int      sb, db, resize, chain;
 
-        for (int i = 0; i < 68; i++)
+        for (int i = 0; i < hsize; i++)
             h[i] = dev->svga.vram[laguna_va(dev, a + i)];
 #define LAGUNA_HW(o) ((uint16_t) (h[o] | (h[(o) + 1] << 8)))
         sc = LAGUNA_HW(0);
-        sb = laguna_sf_bytes(sc >> 12);
-        db = laguna_sf_bytes((sc >> 8) & 0x0f);
+        if (is62) {
+            resize = !!(sc & 0x0100);
+            chain  = !!(sc & 0x0200);
+            sb = db = resize ? laguna_sf_bytes(laguna_ln_format[(sc >> 4) & 7]) : laguna_bpp_bytes(dev);
+        } else {
+            resize = !!(sc & 0x0040);
+            chain  = !!(sc & 0x0080);
+            sb     = resize ? laguna_sf_bytes(sc >> 12) : laguna_bpp_bytes(dev);
+            db     = resize ? laguna_sf_bytes((sc >> 8) & 0x0f) : laguna_bpp_bytes(dev);
+        }
 
         laguna_blt_finish_host(dev);
-        laguna_s16(dev, 0x510, sc);
+        if (is62) {
+            laguna_s16(dev, 0x50e, sc);
+            dev->stretch_last = 0;
+        } else {
+            laguna_s16(dev, 0x510, sc);
+            dev->stretch_last = 1;
+        }
         laguna_s16(dev, 0x582, LAGUNA_HW(2));
         dev->blt.drawdef = LAGUNA_HW(4);
         dev->blt.bltdef  = LAGUNA_HW(6);
@@ -2775,16 +2797,18 @@ laguna_autoblt_run(laguna_t *dev, int win, int yadd)
         dev->blt.op_sram[0] = LAGUNA_HW(46) & 0x7f;
         laguna_s16(dev, 0x580, LAGUNA_HW(48));
         dev->blt.op_sram[2] = LAGUNA_HW(50) & 0x7f;
-        laguna_s16(dev, 0x5f0, LAGUNA_HW(56));
-        laguna_s16(dev, 0x5f2, LAGUNA_HW(58));
-        laguna_s16(dev, 0x5f4, LAGUNA_HW(60));
-        laguna_s16(dev, 0x5f6, LAGUNA_HW(62));
-        laguna_s16(dev, 0x512, LAGUNA_HW(64));
-        dev->stretch_last = 1;
+        if (!is62) {
+            laguna_s16(dev, 0x5f0, LAGUNA_HW(56));
+            laguna_s16(dev, 0x5f2, LAGUNA_HW(58));
+            laguna_s16(dev, 0x5f4, LAGUNA_HW(60));
+            laguna_s16(dev, 0x5f6, LAGUNA_HW(62));
+            laguna_s16(dev, 0x512, LAGUNA_HW(64));
+        }
         dev->ab_count++;
 
-        laguna_log("Laguna: auto-BitBLT window %d header %x,%d stretch %04x\n", win + 1, hx, hy, sc);
-        if (sc & 0x0040)
+        laguna_log("Laguna: auto-BitBLT window %d header %x,%d %s %04x\n", win + 1, hx, hy,
+                   is62 ? "lncntl" : "stretch", sc);
+        if (resize)
             laguna_resize_blt(dev, 1);
         else {
             int op1 = (dev->blt.bltdef >> 4) & 7, op2 = dev->blt.bltdef & 7;
@@ -2794,7 +2818,7 @@ laguna_autoblt_run(laguna_t *dev, int win, int yadd)
                 (((dev->blt.bltdef >> 12) & 7) != 2))
                 laguna_blt_start(dev, 1);
         }
-        if (!(sc & 0x0080))
+        if (!chain)
             break;
         hx = LAGUNA_HW(52);
         hy = LAGUNA_HW(54) & 0x3fff;
@@ -2865,11 +2889,19 @@ laguna_vport_field(void *priv)
     vinput_next_field(dev->vin);
     odd = (vinput_field(dev->vin) == 0) ^ !!(mode & 0x1000);
 
+    /* DCLK mode 00b is the feature connector (HRM 6.10, appendix C2 3.2):
+       the V-Port pins are the VGA feature connector's, the decoder's ENABLE
+       pin (143, ESYNC# there) is not driven, so its outputs stay off and
+       its VREF (EDCLK#) never reaches the chip: no external VSYNC, latch or
+       IRQ, nothing captured (inferred from the pin table). */
+    if (!dclk)
+        return;
+
     dev->vp_ext_irq   = 1;
     dev->vp_vsync_end = tsc + (uint64_t) (TIMER_USEC * 190.0);
     laguna_update_irq(dev);
 
-    if (!dclk || ((cm == 1) && !odd) || ((cm == 2) && odd))
+    if (((cm == 1) && !odd) || ((cm == 2) && odd))
         return;
     /* with a decoder, only what it sends: locked and its outputs on */
     if (!saa711x_output_ready(dev->decoder))
@@ -2947,8 +2979,12 @@ laguna_vport_field(void *priv)
    pixel as stored in packed modes (the index at 8 bpp: the HRM calls bit 22
    useless there) and the DAC index in VGA modes (found back from the
    palette). Inferred: the signature register is a CRC-16 (x^16 + x^12 + x^5
-   + 1) shifting in one bit a pixel from 0 -- the HRM gives no polynomial, so
-   values will not match a real card's. */
+   + 1) shifting in one bit a pixel from 0. No Cirrus manual gives its taps
+   or reset value (checked 2026-12-13: the GD546x HRM and 5465 TRM, the
+   GD542x/543x/5446/5480 TRMs -- the 5446's appendix B6 only calls it "a
+   feedback shift register" -- and the GD755x SRM), no driver or utility
+   found uses it, and no known-good signature was found to fit one against,
+   so values will not match a real card's. */
 static void
 laguna_sg_write(laguna_t *dev, uint8_t val)
 {
@@ -4410,13 +4446,51 @@ laguna_texel_at(laguna_t *dev, const laguna_3d_t *s, int u, int v, int *rgb, int
     }
 }
 
+/* The 5465's bilinear filter weight for one axis (TRM 10.2.11, TX_CTL2_3D
+   26:24 and 28:27): Tex_Fractional_Mask n picks the mask 3Fh >> n (00h from
+   6 up), and the 8-bit sub-texel fraction falls in the left/upper region
+   when its bits above the mask are all 0 (texel A or C alone), in the
+   right/lower one when they are all 1 (B or D alone), else in the middle,
+   where the texels are interpolated by the fraction. Mask 3Fh makes the
+   regions quarters; 7 is true bilinear filtering. En_Smooth_Bilinear remaps
+   the middle half as (4 frac - 1) / 2 so the regions join without a step
+   (meant for n = 0); En_Step_Bilinear masks the fraction with the mask
+   instead, a step function (no regions then: inferred). These are the
+   TextureJet levels: CLVMD3D.DLL (Cirrus 2.00) sets them from its "Speed
+   Control" level 0-9 (the 3D property page's TextureJet slider) at each
+   context: 0-3 smooth with n = 0, 4 (the default) regions with n = 3, 5-9
+   n = 7; system.ini [CL_WINACCEL] BilinearMode 3 selects the step mode.
+   Returns the weight of B (or C) in 256ths. */
+static inline int
+laguna_tj_frac(uint32_t tx2, int f)
+{
+    int n = (tx2 >> 24) & 7;
+    int m = (n < 6) ? (0x3f >> n) : 0;
+
+    if (tx2 & 0x10000000)
+        return f & ~m & 0xff;
+    if (!(f & ~m & 0xff))
+        return 0;
+    if ((f | m) == 0xff)
+        return 256;
+    if (tx2 & 0x08000000) {
+        f = 2 * f - 128;
+        return (f < 0) ? 0 : ((f > 256) ? 256 : f);
+    }
+    return f;
+}
+
 /* The texel colour at 16.16 coordinates, filtered as TX_CTL0_3D Fil_Tex_En
    says. On the 5464 the sub-texel position picks one texel, half of two or
    (in the middle) half of A and D (HRM 9.2.8's drawing); the 5465 does
-   bilinear filtering ("FilterJet", the data book) -- its exact weights are
-   not documented: full 8-bit weights here (inferred). *mask_any is set when
-   any texel used has its mask bit equal to the polarity, *mask_all when all
-   do (the filtered masking table). */
+   bilinear filtering ("FilterJet", the data book) around the texel centres
+   (inferred) in TX_CTL2's regions (laguna_tj_frac()), with full 8-bit
+   weights (inferred). *mask_any is set when the texel is written under the
+   mask: on the 5464 when any texel used has its mask bit equal to the
+   polarity; on the 5465 when the mask bits (FFh where equal, 0 where not),
+   interpolated like the colour and ORed with Filtered_Mask_Threshold's mask
+   (TX_CTL2 31:29: 7Fh >> n), give FFh (TRM 10.2.11). *mask_all is set when
+   every texel used has it. */
 static void
 laguna_texel(laguna_t *dev, const laguna_3d_t *s, int32_t u, int32_t v, int *rgb, int *mbit, int *mask_all,
              int *mask_any, int *alpha)
@@ -4433,9 +4507,9 @@ laguna_texel(laguna_t *dev, const laguna_3d_t *s, int32_t u, int32_t v, int *rgb
     if (s->filter == 2) {
         /* bilinear around the texel centres */
         int32_t uu = u - 0x8000, vv = v - 0x8000;
-        int     fu = (uu >> 8) & 0xff, fv = (vv >> 8) & 0xff;
+        int     fu = laguna_tj_frac(s->tx2, (uu >> 8) & 0xff), fv = laguna_tj_frac(s->tx2, (vv >> 8) & 0xff);
         int     c[4][3], m[4], al[4];
-        int     w[4];
+        int     w[4], mi = 0;
 
         iu = uu >> 16;
         iv = vv >> 16;
@@ -4449,19 +4523,18 @@ laguna_texel(laguna_t *dev, const laguna_3d_t *s, int32_t u, int32_t v, int *rgb
         w[3] = fu * fv;
         for (int k = 0; k < 3; k++)
             rgb[k] = (c[0][k] * w[0] + c[1][k] * w[1] + c[2][k] * w[2] + c[3][k] * w[3]) >> 16;
-        *alpha = (al[0] * w[0] + al[1] * w[1] + al[2] * w[2] + al[3] * w[3]) >> 16;
-        *mask_all = *mask_any = 1;
-        *mbit = m[0];
+        *alpha    = (al[0] * w[0] + al[1] * w[1] + al[2] * w[2] + al[3] * w[3]) >> 16;
+        *mask_all = 1;
+        *mbit     = m[0];
         for (int i = 0; i < 4; i++) {
             if (!w[i])
                 continue;
             if (m[i] != pol)
                 *mask_all = 0;
+            else
+                mi += 255 * w[i];
         }
-        *mask_any = 0;
-        for (int i = 0; i < 4; i++)
-            if (w[i] && (m[i] == pol))
-                *mask_any = 1;
+        *mask_any = (((mi >> 16) | (0x7f >> ((s->tx2 >> 29) & 7))) == 0xff);
         return;
     }
 
@@ -5326,6 +5399,22 @@ laguna_3d_draw(laguna_t *dev, uint32_t inst)
     int32_t       dvoa = laguna_r3d32(dev, 0x78), duoa = laguna_r3d32(dev, 0x7c);
     int           persp;
 
+    /* UV_Precision (5465 TX_CTL0_3D bit 23, TRM 10.2.8): with it the
+       second-order texture deltas (D2*, *_ORTHO_ADD) are s.7.24, without it
+       s.9.16, as they always are on the 5462/5464 (HRM 9.1.27-9.1.32, bit 23
+       reserved there). They are kept with 24 fraction bits here (the 5465
+       driver always sets the bit); s.9.16 ones are widened, saturating past
+       s.7.24's range (more than 128 texels a pixel squared). */
+    if (!((dev->chip == LAGUNA_5465) && (laguna_r3d32(dev, 0x120) & 0x800000))) {
+        int32_t *d2[6] = { &d2vm, &d2um, &d2vo, &d2uo, &dvoa, &duoa };
+
+        for (int i = 0; i < 6; i++) {
+            int64_t w = (int64_t) laguna_sx((uint32_t) *d2[i], 26) * 256;
+
+            *d2[i] = (w > INT32_MAX) ? INT32_MAX : ((w < INT32_MIN) ? INT32_MIN : (int32_t) w);
+        }
+    }
+
     if (laguna_log_level >= 3)
         laguna_log("Laguna: 3D draw %08x X %08x Y %08x DX %08x YC %08x W %08x/%08x DW %08x/%08x A %08x DA %08x/%08x ctl0 %08x tx0 %08x tx1 %08x tx2 %08x\n",
                    inst, xr, yr, laguna_r3d32(dev, 0x14), yc, laguna_r3d32(dev, 0x1c), w2, dw1, dw2,
@@ -6183,7 +6272,10 @@ laguna_vfmt_pixel(laguna_t *dev, uint32_t memaddr, int x, int gbytes)
    Y_START_2..Y_END_2 (end exclusive; a start past the end wraps around the
    screen edge) are shown in the video format, when the overlay control (B4h
    7:6) selects the internal overlay (00b/11b). The 01b/10b external overlay
-   (feature connector, colour key) has no source here. Windows 1 and 3 can
+   takes its pixels from the feature connector (appendix C2 3.2.3 and 4.2.1:
+   EVIDEO#/EDCLK# low and the pixel on P[7:0], in window 2, with 10b only
+   where the colour key B8h/BCh compares true); nothing in Beige drives the
+   connector, whose inputs have pull-ups, so the graphics pixel stays. Windows 1 and 3 can
    only use the video format with 9-bit RDRAMs (a pixel tag): not modelled,
    so they are always graphics. */
 static void
