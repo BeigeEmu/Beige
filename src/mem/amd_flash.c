@@ -770,7 +770,7 @@ am29f016d_init(const device_t *info)
     memset(image, 0xff, AM29F016D_SIZE);
     memcpy(&image[fbase], rom, biosmask + 1);
 
-    cfg.nvr_name  = machine_get_nvr_name_ex(machine);
+    cfg.nvr_name  = machine_get_flash_nvr_name();
     cfg.image     = image;
     cfg.image_len = AM29F016D_SIZE;
 

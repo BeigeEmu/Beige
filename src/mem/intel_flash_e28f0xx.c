@@ -695,7 +695,7 @@ e28f0xx_init(const device_t *info)
     e28f0xx_bios_t *dev = calloc(1, sizeof(e28f0xx_bios_t));
     flash_cfg_t     cfg = { 0 };
 
-    cfg.nvr_name  = machine_get_nvr_name_ex(machine);
+    cfg.nvr_name  = machine_get_flash_nvr_name();
     cfg.image     = rom;
     cfg.image_len = biosmask + 1;
     cfg.size      = biosmask + 1;

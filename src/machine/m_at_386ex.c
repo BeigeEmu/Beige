@@ -862,7 +862,7 @@ ts3x00_board_init(ts3x00_t *j, const ts3x00_model_t *ts, i386ex_t *ex)
     mem_mapping_disable(&bios_mapping);
     mem_mapping_disable(&bios_high_mapping);
 
-    cfg.nvr_name  = machine_get_nvr_name_ex(machine);
+    cfg.nvr_name  = machine_get_flash_nvr_name();
     cfg.image     = rom;
     cfg.image_len = biosmask + 1;
 

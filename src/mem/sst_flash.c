@@ -837,7 +837,7 @@ sst_init(const device_t *info)
 
     dev->force_128 = !!(info->local & SST_FORCE_128);
 
-    cfg.nvr_name  = machine_get_nvr_name_ex(machine);
+    cfg.nvr_name  = machine_get_flash_nvr_name();
     cfg.image     = rom;
     cfg.image_len = biosmask + 1;
 
