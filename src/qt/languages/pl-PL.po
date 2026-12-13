@@ -199,6 +199,12 @@ msgstr "Overscan"
 msgid "Change contrast for monochrome display"
 msgstr "Zmień kontrast dla ekranu monochromatycznego"
 
+msgid "Video input"
+msgstr "Wejście wideo"
+
+msgid "Test pattern"
+msgstr "Plansza testowa"
+
 msgid "&Media"
 msgstr "N&ośnik"
 
@@ -625,7 +631,7 @@ msgstr "Interfejs MKE/Panasonic"
 msgid "MKE/Panasonic interface (Creative)"
 msgstr "Interfejs MKE/Panasonic (Creative)"
 
-msgid "IDE Controller"
+msgid "IDE controller"
 msgstr "Kontroler IDE"
 
 msgid "IDE Controller (Dual-Channel)"
@@ -925,6 +931,9 @@ msgstr "Urządzenie &wejściowe"
 msgid "Sound"
 msgstr "Dźwięk"
 
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (resampling przez hosta)"
+
 msgid "Network"
 msgstr "Sieć"
 
@@ -1177,6 +1186,9 @@ msgstr "Witamy w Beigeie!"
 msgid "Internal device"
 msgstr "Urządzenie wewnętrzne"
 
+msgid "NEC PC-9872 mouse"
+msgstr "Mysz NEC PC-9872"
+
 msgid "&File"
 msgstr "&Plik"
 
@@ -1211,7 +1223,25 @@ msgid "About %1"
 msgstr "O %1"
 
 msgid "An emulator of old computers\n\nAuthors: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, and others.\n\nUsing the 808x CPU core by Daniel Balsom (gloriouscow) and reenigne and the Vx0 CPU core by Daniel Balsom (gloriouscow).\n\nWith previous core contributions from Sarah Walker, leilei, JohnElliott, greatpsycho, and others.\n\nReleased under the GNU General Public License version 2 or later. See LICENSE for more information."
-msgstr "Emulator starych komputerów\n\nAutorzy: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin (elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen (waltje), Tiseno100, reenigne, i inni.\n\nWykorzystano rdzeń procesora 808x autorstwa Daniela Balsoma (gloriouscow) i reenigne oraz rdzeń procesora Vx0 autorstwa Daniela Balsoma (gloriouscow).\n\nZ wcześniejszym wkładem od Sarah Walker, leilei, JohnElliott, greatpsycho i innych.\n\nPrzetłumaczony przez: Lili1228\n\nWydany na licencji GNU General Public License w wersji 2 lub nowszej. Zobacz LICENSE aby uzyskać więcej informacji."
+msgstr ""
+"Emulator starych komputerów\n"
+"\n"
+"Autorzy: Miran Grča (OBattler), RichardG867, Jasmine Iwanek, skiretic, "
+"TC1995, Dizzy, Clara, Hinoserm, win2kgamer, wnt50, lemondrops, Lili, "
+"coldbrewed, Teemu Korhonen (Manaatti), Joakim L. Gilje, Adrien Moulin "
+"(elyosh), Daniel Balsom (gloriouscow), Cacodemon345, Fred N. van Kempen "
+"(waltje), Tiseno100, reenigne, i inni.\n"
+"\n"
+"Wykorzystano rdzeń procesora 808x autorstwa Daniela Balsoma (gloriouscow) i "
+"reenigne oraz rdzeń procesora Vx0 autorstwa Daniela Balsoma (gloriouscow).\n"
+"\n"
+"Z wcześniejszym wkładem od Sarah Walker, leilei, JohnElliott, greatpsycho i "
+"innych.\n"
+"\n"
+"Przetłumaczony przez: Lili1228, ciapciong\n"
+"\n"
+"Wydany na licencji GNU General Public License w wersji 2 lub nowszej. Zobacz "
+"LICENSE aby uzyskać więcej informacji."
 
 msgid "Hardware not available"
 msgstr "Sprzęt niedostępny"
@@ -1229,7 +1259,7 @@ msgid "Advanced"
 msgstr ""
 
 msgid "Compatibility"
-msgstr ""
+msgstr "Zgodność"
 
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
@@ -1253,10 +1283,94 @@ msgid "640 KB (2DD)"
 msgstr ""
 
 msgid "Raise IRQ 2 on every vertical retrace"
-msgstr ""
+msgstr "Zgłaszaj IRQ 2 przy każdym odświeżaniu pionowym"
 
 msgid "Skip BIOS timer checks (CPU upgrades)"
 msgstr ""
+
+msgid "Override CPU type in BDA (0480h)"
+msgstr "Wymuś typ procesora w BDA (0480h)"
+
+msgid "NEC PC-9801-27 SASI interface"
+msgstr "Interfejs SASI NEC PC-9801-27"
+
+msgid "I/O base"
+msgstr "Baza I/O"
+
+msgid "FreeDOS(98) boot compatibility"
+msgstr "Zgodność uruchamiania FreeDOS(98)"
+
+msgid "Unit 0 drive type switches"
+msgstr "Przełączniki typu napędu jednostki 0"
+
+msgid "Automatic from image"
+msgstr "Automatycznie z obrazu"
+
+msgid "Disconnected"
+msgstr "Odłączono"
+
+msgid "Unit 1 drive type switches"
+msgstr "Przełączniki typu napędu jednostki 1"
+
+msgid "BIOS ROM address switches"
+msgstr "Przełączniki adresu ROM BIOS-u"
+
+msgid "Board ROM (8 KiB, two chips required)"
+msgstr "ROM płyty (8 KiB, wymagane dwa układy)"
+
+msgid "IRQ 13 (PC-98 mouse clock)"
+msgstr "IRQ 13 (zegar myszy PC-98)"
+
+msgid "Host SCSI ID"
+msgstr "ID SCSI hosta"
+
+msgid "DMA channel"
+msgstr "Kanał DMA"
+
+msgid "Channel 0"
+msgstr "Kanał 0"
+
+msgid "Channel 2"
+msgstr "Kanał 2"
+
+msgid "Channel 3"
+msgstr "Kanał 3"
+
+msgid "Port base (JP6A4)"
+msgstr "Port bazowy (JP6A4)"
+
+msgid "Interrupt level (JP6A1/JP6A3)"
+msgstr "Poziom przerwania (JP6A1/JP6A3)"
+
+msgid "Sound BIOS address (JP6A2)"
+msgstr "Adres BIOS-u dźwięku (JP6A2)"
+
+msgid "Port base (SW1)"
+msgstr "Port bazowy (SW1)"
+
+msgid "Interrupt level (SW3/SW4)"
+msgstr "Poziom przerwania (SW3/SW4)"
+
+msgid "Chibi-oto ADPCM memory (256 KiB)"
+msgstr "Pamięć ADPCM Chibi-oto (256 KiB)"
+
+msgid "Sound BIOS at CC000H (SW2)"
+msgstr "BIOS dźwięku na CC000H (SW2)"
+
+msgid "Port base"
+msgstr "Port bazowy"
+
+msgid "Interrupt level"
+msgstr "Poziom przerwania"
+
+msgid "Sound BIOS address"
+msgstr "Adres BIOS-u dźwięku"
+
+msgid "20 MB (8-head)"
+msgstr "20 MB (8-głowicowy)"
+
+msgid "20 MB (4-head)"
+msgstr "20 MB (4-głowicowy)"
 
 msgid "Graphics GDC clock (SW2-8)"
 msgstr ""
@@ -1304,7 +1418,7 @@ msgid "Resume execution"
 msgstr "Wznów wykonywanie"
 
 msgid "Pause execution"
-msgstr "Zatrzymaj wykonywanie"
+msgstr "Wstrzymaj wykonywanie"
 
 msgid "Ctrl+Alt+Del"
 msgstr "Ctrl+Alt+Del"
@@ -3002,7 +3116,7 @@ msgid "Loopback Plug"
 msgstr "Wtyczka loopback"
 
 msgid "Serial Passthrough"
-msgstr "Przekierowanie portu szeregowego"
+msgstr "Przekazywanie portu szeregowego"
 
 msgid "Host serial device"
 msgstr "Urządzenie szeregowe hosta"
@@ -3497,9 +3611,6 @@ msgstr "Ciemny"
 msgid "Style:"
 msgstr ""
 
-msgid "Windows 11"
-msgstr ""
-
 msgid "Windows Native"
 msgstr ""
 
@@ -3782,18 +3893,28 @@ msgstr ""
 
 msgid "VFIO %s: IOMMU group %d also contains %s, which the host needs. The group will not be bound to vfio-pci."
 msgstr ""
+"VFIO %s: Grupa IOMMU %d zawiera także %s, której wymaga host. Grupa nie "
+"zostanie przypisana do vfio-pci."
 
 msgid "VFIO: Could not prepare the devices for passthrough:\n%s"
 msgstr ""
+"VFIO: Nie udało się przygotować urządzeń do bezpośredniego przekazywania:\n"
+"%s"
 
 msgid "VFIO: Administrator rights could not be requested. To prepare the devices for passthrough, run this command, then hard reset:\n\n%s"
 msgstr ""
+"VFIO: Nie udało się uzyskać uprawnień administratora. W celu bezpośredniego "
+"przekazania urządzeń uruchom to polecenie, a następnie zrób twardy reset:\n"
+"\n"
+"%s"
 
 msgid "Prepare PCI devices for VFIO passthrough"
-msgstr ""
+msgstr "Przygotuj urządzenia PCI do bezpośredniego przekazywania VFIO"
 
 msgid "Authentication is required to prepare PCI devices for passthrough to Beige."
 msgstr ""
+"Aby przygotować urządzenia PCI do bezpośredniego przekazywania danych do "
+"Beige, konieczne jest uwierzytelnienie."
 
 msgid "Built-in"
 msgstr ""
@@ -3946,7 +4067,7 @@ msgid "Advanced Search..."
 msgstr ""
 
 msgid "Disabled"
-msgstr ""
+msgstr "Wyłączony"
 
 msgid "Unlimited capacity"
 msgstr ""
@@ -3975,6 +4096,14 @@ msgstr ""
 msgid "Track FPU instruction and data pointers"
 msgstr ""
 
+msgid "Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact XTCE ones. Faster and less accurate."
+msgstr ""
+"Emuluje 8088, 8086, V20 i V30 na starszych rdzeniach 86Box zamiast "
+"dokładnych cykl po cyklu rdzeni XTCE. Szybsze, ale mniej precyzyjne."
+
+msgid "Use the legacy 8088/8086/V20/V30 cores"
+msgstr "Użyj starszych rdzeni 8088/8086/V20/V30"
+
 msgid "How the emulated programmable interval timer (PIT) works.\nSome software reads its counters for precise timing.\n\nAuto: Chooses the recommended mode for the selected machine.\nAccurate: Advances the counters on every tick like the real chip, but is slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software."
 msgstr ""
 
@@ -3991,4 +4120,589 @@ msgid "Keeps the FPU's last instruction and operand pointers, as saved by FNSTEN
 msgstr ""
 
 msgid "Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later processors. Only needed by debuggers and software that relies on them."
+msgstr ""
+
+msgid "Invalid disk image header or unsupported sector size."
+msgstr "Błędny nagłówek obrazu dysku lub nieobsługiwany rozmiar sektora."
+
+msgid "&Use Host Floppy Drive"
+msgstr "&Użyj napędu dyskietek hosta"
+
+msgid "Tape type:"
+msgstr "Typ taśmy:"
+
+msgid "Audio backend:"
+msgstr "Silnik dźwięku:"
+
+msgid "Host bridge"
+msgstr "Mostek hosta"
+
+msgid "Second host bridge"
+msgstr "Drugi mostek hosta"
+
+msgid "AGP bridge"
+msgstr "Mostek AGP"
+
+msgid "ISA/LPC bridge"
+msgstr "Mostek ISA/LPC"
+
+msgid "Power management"
+msgstr "Zarządzanie zasilaniem"
+
+msgid "USB controller"
+msgstr "Kontroler USB"
+
+msgid "AGP card"
+msgstr "Karta AGP"
+
+msgid "Add-in card"
+msgstr "Karta dodatkowa"
+
+msgid "Video card"
+msgstr ""
+
+msgid "Hangul card"
+msgstr ""
+
+msgid "IDE card"
+msgstr "Karta IDE"
+
+msgid "SCSI card"
+msgstr "Karta SCSI"
+
+msgid "Sound card"
+msgstr "Karta dźwiękowa"
+
+msgid "Modem"
+msgstr "Modem"
+
+msgid "Network card"
+msgstr "Karta sieciowa"
+
+msgid "Serial card"
+msgstr "Karta portów szeregowych"
+
+msgid "USB card"
+msgstr "Karta USB"
+
+msgid "PCI bridge"
+msgstr "Mostek PCI"
+
+msgid "Unknown"
+msgstr "Nieznany"
+
+msgid "Port Forwarding…"
+msgstr "Przekierowanie portów…"
+
+msgid "SLiRP Port Forwarding (Adapter %1)"
+msgstr "Przekierowanie portów SLiRP (Adapter %1)"
+
+msgid "Protocol"
+msgstr "Protokół"
+
+msgid "External port"
+msgstr "Port zewnętrzny"
+
+msgid "Internal port"
+msgstr "Port wewnętrzny"
+
+msgid "Master"
+msgstr ""
+
+msgid "&Continue"
+msgstr "&Kontynuuj"
+
+msgid "Slang shaders"
+msgstr "Shadery Slang"
+
+msgid "Slang Error"
+msgstr "Błąd Slang"
+
+msgid "Disable APIC"
+msgstr ""
+
+msgid "Base memory"
+msgstr ""
+
+msgid "Clock 1"
+msgstr ""
+
+msgid "Clock 2"
+msgstr ""
+
+msgid "Chain address"
+msgstr ""
+
+msgid "Unit 0"
+msgstr ""
+
+msgid "Unit 1"
+msgstr ""
+
+msgid "Unit 2"
+msgstr ""
+
+msgid "Unit 3"
+msgstr ""
+
+msgid "Power-off delay (ms)"
+msgstr ""
+
+msgid "Raise system suspend NMI when enabled"
+msgstr ""
+
+msgid "Plug and Play"
+msgstr "Plug and Play"
+
+msgid "Secondary"
+msgstr ""
+
+msgid "Enable secondary controller"
+msgstr ""
+
+msgid "Secondary controller IRQ"
+msgstr ""
+
+msgid "Secondary controller DMA"
+msgstr ""
+
+msgid "Floppy controller enabled (jumper)"
+msgstr ""
+
+msgid "Zero wait state"
+msgstr ""
+
+msgid "Write to the file immediately"
+msgstr ""
+
+msgid "Raw SPP with handshaking"
+msgstr ""
+
+msgid "Command set (DS1-1,2)"
+msgstr ""
+
+msgid "Data format (DS1-3)"
+msgstr ""
+
+msgid "Command set default"
+msgstr ""
+
+msgid "Binary"
+msgstr ""
+
+msgid "Operation mode (DS1-4,5)"
+msgstr ""
+
+msgid "Point"
+msgstr ""
+
+msgid "Suppressed"
+msgstr ""
+
+msgid "Switch stream"
+msgstr ""
+
+msgid "Stream"
+msgstr ""
+
+msgid "Remote request"
+msgstr ""
+
+msgid "Origin type (DS1-6)"
+msgstr ""
+
+msgid "Absolute"
+msgstr ""
+
+msgid "Relative"
+msgstr ""
+
+msgid "Unit of measure (DS1-7)"
+msgstr ""
+
+msgid "Inches"
+msgstr ""
+
+msgid "Millimeters"
+msgstr ""
+
+msgid "Always transmit (DS1-8)"
+msgstr ""
+
+msgid "Baud rate (DS2-1..3)"
+msgstr ""
+
+msgid "Parity (DS2-4,5)"
+msgstr ""
+
+msgid "Odd"
+msgstr ""
+
+msgid "Even"
+msgstr ""
+
+msgid "Stop bits (DS2-6)"
+msgstr ""
+
+msgid "DSR monitor (DS2-7)"
+msgstr ""
+
+msgid "Data length (DS2-8)"
+msgstr ""
+
+msgid "7 bits"
+msgstr ""
+
+msgid "8 bits"
+msgstr ""
+
+msgid "Transfer rate (DS3-1..3)"
+msgstr ""
+
+msgid "Maximum"
+msgstr ""
+
+msgid "Origin location (DS3-4)"
+msgstr ""
+
+msgid "Upper left"
+msgstr ""
+
+msgid "Lower left"
+msgstr ""
+
+msgid "Data terminator (DS3-6,7)"
+msgstr ""
+
+msgid "Resolution (Bit Pad Two / MM)"
+msgstr ""
+
+msgid "Cursor output code (Bit Pad Two)"
+msgstr ""
+
+msgid "Output A"
+msgstr ""
+
+msgid "Output B"
+msgstr ""
+
+msgid "JP1: Manufacturing mode"
+msgstr ""
+
+msgid "JP2: Redirect console to COM2"
+msgstr ""
+
+msgid "JP3: Enable flash write"
+msgstr ""
+
+msgid "JP4: Reduced clock rate"
+msgstr ""
+
+msgid "JP5: User jumper"
+msgstr ""
+
+msgid "Initialize EISA configuration store"
+msgstr ""
+
+msgid "External cache"
+msgstr ""
+
+msgid "Boot logo"
+msgstr ""
+
+msgid "Logo 2"
+msgstr ""
+
+msgid "Logo 3"
+msgstr ""
+
+msgid "Memory card inserted"
+msgstr ""
+
+msgid "Backlit LCD"
+msgstr ""
+
+msgid "Improved-contrast LCD"
+msgstr ""
+
+msgid "IBM 5144 monochrome CRT"
+msgstr ""
+
+msgid "IBM 5145 color CRT"
+msgstr ""
+
+msgid "TV connector 8285989 (composite)"
+msgstr ""
+
+msgid "Composite model"
+msgstr ""
+
+msgid "Old CGA"
+msgstr "Stare CGA"
+
+msgid "New CGA"
+msgstr "Nowe CGA"
+
+msgid "Serial/parallel adapter"
+msgstr ""
+
+msgid "Clock option"
+msgstr ""
+
+msgid "Japanese (Font 16)"
+msgstr ""
+
+msgid "Japanese (Font 24)"
+msgstr ""
+
+msgid "Japanese (5250 Emulation)"
+msgstr ""
+
+msgid "Simplified Chinese (Font 24)"
+msgstr ""
+
+msgid "A (Font 16)"
+msgstr ""
+
+msgid "B (Font 24)"
+msgstr ""
+
+msgid "EISA slot"
+msgstr ""
+
+msgid "Slot 1"
+msgstr ""
+
+msgid "Slot 2"
+msgstr ""
+
+msgid "Slot 3"
+msgstr ""
+
+msgid "Slot 4"
+msgstr ""
+
+msgid "Boot ROM"
+msgstr ""
+
+msgid "Duplex (EEPROM)"
+msgstr ""
+
+msgid "Half duplex"
+msgstr ""
+
+msgid "Full duplex (10BASE-T)"
+msgstr ""
+
+msgid "Full duplex (10BASE-T and AUI)"
+msgstr ""
+
+msgid "Enable SCSI BIOS"
+msgstr "Włącz BIOS SCSI"
+
+msgid "Daughter card address"
+msgstr "Adres modułu rozszerzeń"
+
+msgid "Daughter card IRQ"
+msgstr "Przerwania modułu rozszerzeń"
+
+msgid "Daughter card DMA"
+msgstr "DMA modułu rozszerzeń"
+
+msgid "Enable IDE (secondary channel)"
+msgstr "Włącz IDE (kanał pomocniczy)"
+
+msgid "Enable MPU-401"
+msgstr "Włącz MPU-401"
+
+msgid "Chip revision"
+msgstr "Rewizja układu"
+
+msgid "Pass MIDI to external output"
+msgstr "Przekieruj MIDI na wyjście zewnętrzne"
+
+msgid "Enable SCSI"
+msgstr "Włącz SCSI"
+
+msgid "Wave port"
+msgstr ""
+
+msgid "Mix rear channels into the stereo output"
+msgstr ""
+
+msgid "Game port"
+msgstr "Port gier"
+
+msgid "Write diagnostic log"
+msgstr ""
+
+msgid "Write register trace (Warning: Very large!)"
+msgstr ""
+
+msgid "16-bit recording daughter card"
+msgstr ""
+
+msgid "IBM 5272 color"
+msgstr "Kolorowy IBM 5272"
+
+msgid "IBM 5151 monochrome"
+msgstr "Monochromatyczny IBM 5151"
+
+msgid "Monochrome display type"
+msgstr ""
+
+msgid "White"
+msgstr ""
+
+msgid "All Points Addressable board"
+msgstr ""
+
+msgid "Bus width"
+msgstr ""
+
+msgid "Assigned by the BIOS"
+msgstr ""
+
+msgid "Coprocessor bus I/O width (JU1)"
+msgstr ""
+
+msgid "8-bit (top pins closed - required for XT-class 8-bit slots)"
+msgstr ""
+
+msgid "GPU raster backend (uses 1 render thread)"
+msgstr ""
+
+msgid "Off (CPU renderer)"
+msgstr ""
+
+msgid "Memory option"
+msgstr ""
+
+msgid "None (GB1024)"
+msgstr ""
+
+msgid "Onboard LCD bus"
+msgstr ""
+
+msgid "Wiring"
+msgstr ""
+
+msgid "4-bit"
+msgstr ""
+
+msgid "Columns"
+msgstr ""
+
+msgid "Rows"
+msgstr ""
+
+msgid "Blue"
+msgstr ""
+
+msgid "Dot spacing"
+msgstr ""
+
+msgid "Panel"
+msgstr ""
+
+msgid "Dark background, bright text"
+msgstr ""
+
+msgid "Bright background, dark text"
+msgstr ""
+
+msgid "Power Graphic window"
+msgstr ""
+
+msgid "PCB revision"
+msgstr ""
+
+msgid "Product ID low bits strap"
+msgstr ""
+
+msgid "Diagnostic log"
+msgstr ""
+
+msgid "Summary"
+msgstr ""
+
+msgid "Registers"
+msgstr ""
+
+msgid "Everything (slow)"
+msgstr ""
+
+msgid "Video BIOS"
+msgstr ""
+
+msgid "Board"
+msgstr ""
+
+msgid "Chip"
+msgstr ""
+
+msgid "PCX2 REVISION register"
+msgstr ""
+
+msgid "PCI revision ID"
+msgstr ""
+
+msgid "Subsystem vendor ID"
+msgstr ""
+
+msgid "Subsystem ID"
+msgstr ""
+
+msgid "Interrupt acknowledge"
+msgstr ""
+
+msgid "Reading INTSTATUS clears it (measured)"
+msgstr ""
+
+msgid "Writing 1 to INTSTATUS"
+msgstr ""
+
+msgid "SOFTRESET clears it"
+msgstr ""
+
+msgid "Render time (microseconds)"
+msgstr ""
+
+msgid "Debug: draw a marker tile at the frame origin"
+msgstr ""
+
+msgid "Logging"
+msgstr ""
+
+msgid "Summary and speed every 100 frames"
+msgstr ""
+
+msgid "Every render and interrupt"
+msgstr ""
+
+msgid "Every register access"
+msgstr ""
+
+msgid "Dump N frames to powervr_dumps"
+msgstr ""
+
+msgid "Start dumping at frame"
+msgstr ""
+
+msgid "Graphics Card"
+msgstr ""
+
+msgid "Graphics Adapter"
+msgstr ""
+
+msgid "Color Graphics Option"
+msgstr ""
+
+msgid "16-bit (bottom pins closed - AT-class 16-bit slots only)"
+msgstr ""
+
+msgid "A00 (Japanese)"
+msgstr ""
+
+msgid "A02 (European)"
 msgstr ""
