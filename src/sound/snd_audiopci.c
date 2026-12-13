@@ -80,6 +80,7 @@ typedef struct es137x_t {
 
     uint32_t sr_cir;
     uint16_t sr_ram[128];
+    uint8_t  sr_state; /* SRC state shown in 18:16 while SRC_STATE_EXPOSE is set */
 
     uint8_t  uart_data;
     uint8_t  uart_ctrl;
@@ -218,6 +219,7 @@ static double akm4531_gain_2dbstep_5bits[0x20];
 #define SRC_RAM_WE                (1 << 24)
 #define SRC_RAM_BUSY              (1 << 23)
 #define SRC_STATE_EXPOSE          (1 << 16)
+#define SRC_STATE_MASK            (7 << 16)
 
 #define CODEC_READ                (1 << 23)
 #define CODEC_READY               (1 << 31)
@@ -618,6 +620,7 @@ es137x_reset(void *priv)
     /* Sample Rate Converter Interface Register, Address 10H
        Addressable as longword only */
     dev->sr_cir = 0x00000000;
+    dev->sr_state = 1;
 
     /* CODEC Write Register, Address 14H
        Addressable as longword only */
@@ -1214,7 +1217,21 @@ es137x_inl(uint16_t port, void *priv)
         /* Sample Rate Converter Interface Register, Address 10H
            Addressable as longword only */
         case 0x10:
-            ret = dev->sr_cir & ~0xffff;
+            /* Beige: bits 18:16 are "undefined" in the data sheets. Written
+               as 001b (SRC_STATE_EXPOSE) they show the SRC's state, which
+               moves on by itself: the codec write of Linux/FreeBSD (and
+               Creative's NT4 ES137140.SYS, 1998-09-18, with no timeout) waits
+               for state 000b, then for 001b ("a SAFE time"); an SRC RAM read
+               (Linux, Ensoniq's ES1371.VXD) waits for 001b. The real sequence
+               of states is not documented: here the state alternates 001b,
+               000b, 001b... on each read, starting at 001b after every write
+               (inferred; every driver seen gets the state it waits for at
+               once or on the next read). */
+            ret = dev->sr_cir & ~(0xffff | SRC_STATE_MASK);
+            if (dev->sr_cir & SRC_STATE_EXPOSE) {
+                ret |= (uint32_t) dev->sr_state << 16;
+                dev->sr_state ^= 1;
+            }
             ret |= dev->sr_ram[dev->sr_cir >> 25];
             break;
 
@@ -1574,9 +1591,11 @@ es137x_outl(uint16_t port, uint32_t val, void *priv)
                 break;
             }
             /* Beige: bit 23 (busy) is read-only and never set here; bit 16
-               exposes the state bits 18:16, which then read 001b: Ensoniq's
-               SRC read sequence waits for exactly that. */
-            dev->sr_cir = val & ~(SRC_RAM_BUSY | 0x00060000); /* keeps SRC_STATE_EXPOSE */
+               exposes the state bits 18:16 (see es137x_inl()), whose first
+               read after this write is 001b: Ensoniq's SRC read sequence
+               waits for exactly that. */
+            dev->sr_cir   = val & ~(SRC_RAM_BUSY | 0x00060000); /* keeps SRC_STATE_EXPOSE */
+            dev->sr_state = 1;
             if (dev->sr_cir & SRC_RAM_WE) {
                 dev->sr_ram[dev->sr_cir >> 25] = val & 0xffff;
                 switch (dev->sr_cir >> 25) {
