@@ -256,10 +256,26 @@ typedef struct n9_t {
     int      dl_vb;       /* the vertical blank it waited for has come */
     int      dl_newstart; /* DL_ADR written since the last end address */
     uint32_t dl_pending;  /* that start address */
+    /* The processor's drawing engine writes held behind a list that waits
+       for vertical blank (the hardware holds the access), run in order once
+       it goes on. */
+    struct {
+        uint32_t off;
+        uint32_t val;
+        uint32_t bmask;
+    } wq[2048];
+    int wq_n;
 
     int line_last_x;
     int line_last_y;
     int pat_ptr; /* line pattern position, in pattern bits * scale */
+
+    /* Series 2 shaded span command (op 08): the point the colour and Z
+       start values refer to, taken at the first command after one of them
+       was written. */
+    int s2_ref_x;
+    int s2_ref_y;
+    int s2_ref_new;
 
     void *i2c;
     void *ddc_dev;
@@ -402,6 +418,17 @@ n9_vga_shown(const n9_t *n9)
 static void n9_recalc_mw(n9_t *n9, int idx);
 static void n9_update_irq(n9_t *n9);
 static void n9_dlp_vblank(n9_t *n9);
+static void n9_dlp_flush(n9_t *n9);
+
+/* The processor reaches the frame buffer or the XY window: drawing writes
+   held behind a waiting display list go first (the hardware would hold this
+   access behind them). */
+static inline void
+n9_cpu_sync(n9_t *n9)
+{
+    if (n9->wq_n)
+        n9_dlp_flush(n9);
+}
 static uint32_t n9_w_read(n9_t *n9, uint32_t off);
 
 /* ------------------------------------------------------------------------ */
@@ -1244,6 +1271,7 @@ n9_mw_readb(uint32_t addr, void *priv)
     uint32_t hdf = n9_mw_hdf(mw);
     uint8_t  v;
 
+    n9_cpu_sync(mw->n9);
     if (hdf & 2)
         addr ^= 1;
     if (hdf & 4)
@@ -1259,6 +1287,7 @@ n9_mw_readw(uint32_t addr, void *priv)
     n9_mw_t *mw = (n9_mw_t *) priv;
     uint32_t a  = n9_mw_addr(mw, addr);
 
+    n9_cpu_sync(mw->n9);
     if (((a & 1) == 0) && !n9_mw_hdf(mw)) {
         n9_touch(mw->n9, a, 2, 0);
         return *(uint16_t *) &mw->n9->svga.vram[a];
@@ -1272,6 +1301,7 @@ n9_mw_readl(uint32_t addr, void *priv)
     n9_mw_t *mw = (n9_mw_t *) priv;
     uint32_t a  = n9_mw_addr(mw, addr);
 
+    n9_cpu_sync(mw->n9);
     if (((a & 3) == 0) && !n9_mw_hdf(mw)) {
         n9_touch(mw->n9, a, 4, 0);
         return *(uint32_t *) &mw->n9->svga.vram[a];
@@ -1359,6 +1389,7 @@ n9_mw_writeb(uint32_t addr, uint8_t val, void *priv)
     uint32_t mask = n9->wregs[((mw->idx ? 0x28 : 0x00) + 0x24) >> 2];
     uint8_t  m;
 
+    n9_cpu_sync(mw->n9);
     if (n9->wregs[(mw->idx ? 0x28 : 0x00) >> 2] & 0x100000) {
         /* Colour space conversion takes whole dwords: gather the bytes. */
         static uint32_t acc;
@@ -1398,6 +1429,7 @@ n9_mw_writel(uint32_t addr, uint32_t val, void *priv)
     uint32_t a  = n9_mw_addr(mw, addr);
     uint32_t mask = n9->wregs[((mw->idx ? 0x28 : 0x00) + 0x24) >> 2];
 
+    n9_cpu_sync(mw->n9);
     if (n9->wregs[(mw->idx ? 0x28 : 0x00) >> 2] & 0x100000) {
         n9_mw_csc_write(mw, addr & ~3, val);
         return;
@@ -1942,6 +1974,103 @@ n9_xfer_read(n9_t *n9)
     return n9_hdf_swap(n9, ret);
 }
 
+/* Series 2 op 08, the shaded span command Number Nine's NT4 OpenGL driver
+   (4.102.x) draws its triangles with at 16 bpp. No documentation: all of it
+   is read from the driver's register writes (BEIGE_N9_LOG=3) and inferred.
+     XY1 (08Ch)  x 31:16, y 15:0 of the first line; the write starts it
+     XY2 (090h)  the left edge's x on that line, 16.16
+     XY3 (094h)  the right edge's x, 16.16
+     098h, 09Ch  the left and right edges' x step per line, 16.16
+     0A0h        the number of lines
+     0B4h, 0BCh, 0C4h            Z start, d/dx, d/dy (16.16; Z the top 16 bits)
+     0CCh-0D4h, 0D8h-0E0h, 0E4h-0ECh  three colour channels, start, d/dx, d/dy
+   A trapezoid that continues the one before (the triangle's other half)
+   writes only the edge it changes: the edges carry on from where the last
+   command left them, and the start values keep the point they were given
+   for -- the first command's XY1 after a start value was written. The
+   channels are in the pixel format's own units (the green channel of
+   5:6:5 runs to 63): 0CCh red, 0D8h green, 0E4h blue (inferred: the order of
+   red and blue cannot be told from the driver's values). Z: 16 bits in the
+   source buffer (SORG, SPTCH; Number Nine puts it in the board's upper
+   4 MB), drawn where it is less than or equal to the stored value, which it
+   then replaces. Pixels at integer x from ceil(left) to before ceil(right). */
+static void
+n9_s2_span(n9_t *n9)
+{
+    uint32_t *d     = n9->dregs;
+    int       bpp   = n9_de_bpp(n9);
+    int       y     = (int16_t) (d[DE_XY1 >> 2] & 0xffff);
+    int64_t   xl    = (int32_t) d[DE_XY2 >> 2];
+    int64_t   xr    = (int32_t) d[DE_XY3 >> 2];
+    int64_t   dxl   = (int32_t) d[0x098 >> 2];
+    int64_t   dxr   = (int32_t) d[0x09c >> 2];
+    int       lines = d[0x0a0 >> 2] & 0xffff;
+    int       fmt15 = (n9->svga.bpp == 15);
+    int       zon   = (d[DE_SORG >> 2] != d[DE_DORG >> 2]);
+    uint32_t  zpitch = d[DE_SPTCH >> 2] & 0xffff;
+    static const int chan[3] = { 0x0cc, 0x0d8, 0x0e4 };
+
+    if (n9->s2_ref_new) {
+        n9->s2_ref_x   = (int16_t) (d[DE_XY1 >> 2] >> 16);
+        n9->s2_ref_y   = y;
+        n9->s2_ref_new = 0;
+    }
+    if (lines > 4096)
+        lines = 4096;
+
+    for (int l = 0; l < lines; l++, y++) {
+        int x0 = (int) ((xl + 0xffff) >> 16);
+        int x1 = (int) ((xr + 0xffff) >> 16);
+        int ry = y - n9->s2_ref_y;
+
+        for (int x = x0; x < x1; x++) {
+            int      rx = x - n9->s2_ref_x;
+            int      c[3];
+            uint32_t px;
+
+            if ((x < 0) || (y < 0) || n9_clipped(n9, x, y))
+                continue;
+            if (zon) {
+                int64_t  zv    = (int32_t) d[0x0b4 >> 2];
+                uint32_t zaddr = d[DE_SORG >> 2] + (uint32_t) y * zpitch + (uint32_t) x * 2;
+                uint32_t z;
+
+                zv += (int64_t) rx * (int32_t) d[0x0bc >> 2] + (int64_t) ry * (int32_t) d[0x0c4 >> 2];
+                z = (zv < 0) ? 0 : ((zv > 0xffffffffLL) ? 0xffff : (uint32_t) (zv >> 16));
+                if (z > n9_px_read(n9, zaddr, 2))
+                    continue;
+                n9_px_write(n9, zaddr, z, 2);
+            }
+            for (int k = 0; k < 3; k++) {
+                int64_t v = (int32_t) d[chan[k] >> 2];
+
+                v += (int64_t) rx * (int32_t) d[(chan[k] + 4) >> 2] + (int64_t) ry * (int32_t) d[(chan[k] + 8) >> 2];
+                c[k] = (v < 0) ? 0 : (int) (v >> 16);
+            }
+            switch (bpp) {
+                case 1:
+                    px = (c[0] > 255) ? 255 : c[0];
+                    break;
+                case 2:
+                    if (fmt15)
+                        px = (MIN(c[0], 31) << 10) | (MIN(c[1], 31) << 5) | MIN(c[2], 31);
+                    else
+                        px = (MIN(c[0], 31) << 11) | (MIN(c[1], 63) << 5) | MIN(c[2], 31);
+                    break;
+                default:
+                    px = (MIN(c[0], 255) << 16) | (MIN(c[1], 255) << 8) | MIN(c[2], 255);
+                    break;
+            }
+            n9_de_pixel(n9, x, y, px, bpp);
+        }
+        xl += dxl;
+        xr += dxr;
+    }
+    /* The next half of the triangle carries on from here. */
+    d[DE_XY2 >> 2] = (uint32_t) xl;
+    d[DE_XY3 >> 2] = (uint32_t) xr;
+}
+
 static void
 n9_de_execute_cmd(n9_t *n9)
 {
@@ -1950,8 +2079,8 @@ n9_de_execute_cmd(n9_t *n9)
     uint32_t xy1 = n9->dregs[DE_XY1 >> 2];
 
     if (n9_do_log > 1)
-        n9_log("N9: DE op %02X rop %X sty %X pat %X clp %X buf %08X sorg %X dorg %X sp %X dp %X fg %X bg %X msk %X xy0 %08X xy1 %08X xy2 %08X xy3 %X\n",
-               opc, n9->dregs[DE_CMD_ROP >> 2], n9->dregs[DE_CMD_STY >> 2], n9->dregs[DE_CMD_PAT >> 2], n9->dregs[DE_CMD_CLP >> 2],
+        n9_log("N9: (line %i) DE op %02X rop %X sty %X pat %X clp %X buf %08X sorg %X dorg %X sp %X dp %X fg %X bg %X msk %X xy0 %08X xy1 %08X xy2 %08X xy3 %X\n",
+               n9->svga.vc, opc, n9->dregs[DE_CMD_ROP >> 2], n9->dregs[DE_CMD_STY >> 2], n9->dregs[DE_CMD_PAT >> 2], n9->dregs[DE_CMD_CLP >> 2],
                n9->dregs[DE_BUF_CTRL >> 2], n9->dregs[DE_SORG >> 2], n9->dregs[DE_DORG >> 2], n9->dregs[DE_SPTCH >> 2],
                n9->dregs[DE_DPTCH >> 2], n9->dregs[DE_FORE >> 2], n9->dregs[DE_BACK >> 2], n9->dregs[DE_MASK >> 2],
                xy0, xy1, n9->dregs[DE_XY2 >> 2], n9->dregs[DE_XY3 >> 2]);
@@ -2004,7 +2133,10 @@ n9_de_execute_cmd(n9_t *n9)
             n9_xfer_start(n9, 1);
             return;
         case OP_LINE3D:
-            n9_3d_line(n9_3d(n9));
+            if (n9->type == N9_I128_2)
+                n9_s2_span(n9);
+            else
+                n9_3d_line(n9_3d(n9));
             break;
         case OP_TRIAN3D:
             n9_3d_trian(n9_3d(n9));
@@ -2244,6 +2376,33 @@ n9_dlp_run_list(n9_t *n9, uint32_t end)
     n9->dl_newstart = 0;
 }
 
+/* The held writes, in order, as long as no list waits again (a held write
+   may start a list that stops at its own WV: the rest stay held behind it);
+   all of them with force. */
+static void
+n9_wq_replay(n9_t *n9, int force)
+{
+    int i = 0;
+
+    while (i < n9->wq_n) {
+        if (n9->dl_qn && n9->dl_wait) {
+            if (!force)
+                break;
+            while (n9->dl_qn) {
+                n9->dl_wait = 0;
+                n9->dl_vb   = 1;
+                n9_dlp_resume(n9);
+            }
+        }
+        n9_de_write(n9, n9->wq[i].off, n9->wq[i].val, n9->wq[i].bmask);
+        i++;
+    }
+    if (i) {
+        memmove(n9->wq, n9->wq + i, (n9->wq_n - i) * sizeof(n9->wq[0]));
+        n9->wq_n -= i;
+    }
+}
+
 /* Vertical blank: a list waiting for it goes on. */
 static void
 n9_dlp_vblank(n9_t *n9)
@@ -2252,6 +2411,7 @@ n9_dlp_vblank(n9_t *n9)
         n9->dl_wait = 0;
         n9->dl_vb   = 1;
         n9_dlp_resume(n9);
+        n9_wq_replay(n9, 0);
         n9_bm_update(n9, n9_bm_status(n9, 0, 0));
     }
 }
@@ -2274,6 +2434,7 @@ n9_dlp_flush(n9_t *n9)
         n9->dl_vb   = 1;
         n9_dlp_resume(n9);
     }
+    n9_wq_replay(n9, 1);
 }
 
 static void
@@ -2287,6 +2448,10 @@ n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
 
     if (n9_do_log > 2)
         n9_log("N9: DE[%03X] = %08X\n", off, val);
+
+    /* Series 2 op 08: a new start value for Z or a colour channel. */
+    if ((n9->type == N9_I128_2) && ((off == 0xb4) || (off == 0xcc) || (off == 0xd8) || (off == 0xe4)))
+        n9->s2_ref_new = 1;
 
     switch (off) {
         case DE_INTP:
@@ -2363,6 +2528,7 @@ n9_xy_readb(uint32_t addr, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    n9_cpu_sync(n9);
     return n9_xfer_read(n9) >> ((addr & 3) << 3);
 }
 
@@ -2371,12 +2537,14 @@ n9_xy_readw(uint32_t addr, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    n9_cpu_sync(n9);
     return n9_xfer_read(n9) >> ((addr & 2) << 3);
 }
 
 static uint32_t
 n9_xy_readl(UNUSED(uint32_t addr), void *priv)
 {
+    n9_cpu_sync((n9_t *) priv);
     return n9_xfer_read((n9_t *) priv);
 }
 
@@ -2395,6 +2563,7 @@ n9_xy_writel(uint32_t addr, uint32_t val, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    n9_cpu_sync(n9);
     if (!n9->xfer.active) {
         n9_cache2d_write(n9, addr, val, 4);
         return;
@@ -2409,6 +2578,7 @@ n9_xy_writew(uint32_t addr, uint16_t val, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
+    n9_cpu_sync(n9);
     /* Host data is taken a dword at a time; pair word writes. */
     static uint32_t lo;
     static int      lo_took;
@@ -2450,6 +2620,7 @@ n9_xy_writeb(uint32_t addr, uint8_t val, void *priv)
     static uint32_t acc;
     static int      took;
 
+    n9_cpu_sync(n9);
     if (!n9->xfer.active) {
         n9_cache2d_write(n9, addr, val, 1);
         return;
@@ -2816,12 +2987,26 @@ n9_g_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
     n9->gregs[off >> 2] = val;
 
     if (n9_do_log > 1)
-        n9_log("N9: G[%02X] = %08X\n", off, val);
+        n9_log("N9: G[%02X] = %08X (line %i)\n", off, val, svga->vc);
 
     switch (off) {
         case G_DB_ADR:
             n9->gregs[off >> 2] = val & 0x1ffffff;
             n9->db_adr_pending  = 1;
+            /* Written in the vertical blank before this frame's start address
+               reload (svga_poll reloads at vsyncstart): it is the next
+               frame's. Held to the next blank's start, it showed a whole
+               frame late, and a HAL that flips in the blank then drew into
+               the buffer on screen (DDTEST at 16/32 bpp: a row of the
+               cleared background across its fills). */
+            if (!n9_vga_shown(n9) && (svga->vc >= svga->dispend) && (svga->vc < svga->vsyncstart)) {
+                uint32_t a = val & 0x1fffff0;
+
+                if (a != svga->memaddr_latch)
+                    svga->fullchange = svga->monitor->mon_changeframecount;
+                svga->memaddr_latch = a;
+                n9->db_adr_pending  = 0;
+            }
             break;
         case G_DB_ADR2:
             n9->gregs[off >> 2] = val & 0x1ffffff;
@@ -3010,7 +3195,25 @@ n9_blk_write_int(n9_t *n9, uint32_t addr, uint32_t val, uint32_t bmask)
             n9_w_write(n9, off, val, bmask);
             break;
         case 2:
-            if (n9->dl_qn && ((off & 0xfc) != DE_DL_ADR) && ((off & 0xfc) != DE_DL_CNTRL) && (off != DE_INTP) && (off != DE_INTM))
+            /* Held behind a list that waits for vertical blank (the list's
+               own DL_ADR/DL_CNTRL writes queue lists, as before, until a
+               drawing write is held: then everything after it waits too, in
+               order). Number Nine's NT4 4.102.x DirectDraw HAL flips through
+               a list with WV and writes the next frame's fills at once,
+               without polling DEB: run early, the list flipped mid-frame and
+               the fills went into the buffer still on screen (DDTEST: a row
+               of background torn across them). */
+            if (n9->dl_qn && n9->dl_wait && (off != DE_INTP) && (off != DE_INTM) &&
+                (n9->wq_n || (((off & 0xfc) != DE_DL_ADR) && ((off & 0xfc) != DE_DL_CNTRL)))) {
+                if (n9->wq_n < (int) (sizeof(n9->wq) / sizeof(n9->wq[0]))) {
+                    n9->wq[n9->wq_n].off   = off;
+                    n9->wq[n9->wq_n].val   = val;
+                    n9->wq[n9->wq_n].bmask = bmask;
+                    n9->wq_n++;
+                    break;
+                }
+                n9_dlp_flush(n9);
+            } else if (n9->dl_qn && ((off & 0xfc) != DE_DL_ADR) && ((off & 0xfc) != DE_DL_CNTRL) && (off != DE_INTP) && (off != DE_INTM))
                 n9_dlp_flush(n9);
             n9_de_write(n9, off, val, bmask);
             break;
