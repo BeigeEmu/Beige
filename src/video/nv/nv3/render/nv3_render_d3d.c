@@ -359,8 +359,39 @@ nv3_d3d_sample(const nv3_d3d_dstate_t *st, float u, float v, int level)
     return res;
 }
 
-/* Debug ("dev nv3 tex"): log each mip level of the texture -- offset, size, mean colour, first texels */
-int nv3_d3d_tex_dump;
+/* Debug ("dev nv3 tex [<offset>]"): log each mip level of the texture -- offset, size, mean colour,
+   first texels -- and its pages, and write its top level to nv3tex_<offset>.bmp in the working
+   directory: the next mipmapped texture, or with <offset> the next drawn from that texture offset */
+int      nv3_d3d_tex_dump;
+uint32_t nv3_d3d_tex_dump_off = 0xFFFFFFFF;
+
+static void
+nv3_d3d_dump_texture_bmp(const nv3_d3d_dstate_t *st, uint32_t size)
+{
+    char     name[64];
+    FILE    *f;
+    uint32_t row = size * 3, img = row * size;
+    uint8_t  hdr[54] = { 'B', 'M' };
+
+    snprintf(name, sizeof(name), "nv3tex_%08x.bmp", nv3->pgraph.prim.d3d.tex_offset);
+    if (!(f = fopen(name, "wb")))
+        return;
+    *(uint32_t *) &hdr[2]  = 54 + img;
+    hdr[10]                = 54;
+    hdr[14]                = 40;
+    *(int32_t *) &hdr[18]  = (int32_t) size;
+    *(int32_t *) &hdr[22]  = -(int32_t) size;
+    hdr[26]                = 1;
+    hdr[28]                = 24;
+    fwrite(hdr, 1, 54, f);
+    for (uint32_t t = 0; t < size; t++)
+        for (uint32_t s = 0; s < size; s++) {
+            uint32_t c = nv3_d3d_texel(st, 0, s, t);
+            uint8_t  px[3] = { c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF };
+            fwrite(px, 1, 3, f);
+        }
+    fclose(f);
+}
 
 static void
 nv3_d3d_dump_texture(const nv3_d3d_dstate_t *st)
@@ -370,6 +401,10 @@ nv3_d3d_dump_texture(const nv3_d3d_dstate_t *st)
 
     nv3_d3d_tex_logs(st->tex_format, &max_log, &min_log);
     always_log("nv3: d3d tex %08x format %08x levels %d..%d%c", nv3->pgraph.prim.d3d.tex_offset, st->tex_format, max_log, min_log, 10);
+    always_log("nv3:   vram %d l0 %08x size %08x pages %08x %08x %08x %08x %08x %08x %08x %08x%c", st->tex_vram, st->tex_l0, st->tex_size,
+               st->tex_pages[0], st->tex_pages[1], st->tex_pages[2], st->tex_pages[3], st->tex_pages[4], st->tex_pages[5],
+               st->tex_pages[6], st->tex_pages[7], 10);
+    nv3_d3d_dump_texture_bmp(st, 1u << max_log);
     for (int l = max_log; l >= min_log && l >= 0; l--) {
         uint32_t size = 1u << l;
         uint64_t sum[4] = { 0 };
@@ -1756,7 +1791,9 @@ nv3_d3d_triangle(nv3_grobj_t grobj, const nv3_d3d_vertex_t *a_in, const nv3_d3d_
         return;
 
     nv3_d3d_make_state(&st, grobj, true);
-    if (nv3_d3d_tex_dump && st.textured && ((st.tex_format >> 28) != ((st.tex_format >> 24) & 0xF))) {
+    if (nv3_d3d_tex_dump && st.textured
+        && ((nv3_d3d_tex_dump_off != 0xFFFFFFFF) ? (nv3->pgraph.prim.d3d.tex_offset == nv3_d3d_tex_dump_off)
+                                                 : ((st.tex_format >> 28) != ((st.tex_format >> 24) & 0xF)))) {
         nv3_d3d_tex_dump = 0;
         nv3_d3d_dump_texture(&st);
     }
