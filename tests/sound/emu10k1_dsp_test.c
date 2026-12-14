@@ -3,7 +3,8 @@
    (MACS1/MACW1 with X = Y = 0x80000000, LOG of 0 and -1 at exponent 31, INTERP's
    Y - A up to 2^32, the 36-bit accumulator, the borrow flag), the arithmetic of
    the multiply-accumulates, LOG/EXP at exponent 0 and their round trip, and the
-   tests (LIMIT, TSTNEG, SKIP). */
+   tests (LIMIT, TSTNEG, SKIP); and the decode of a microcode word's fields (his file
+   took the opcode's bit position from EMU_NAME, which made every instruction MACS here). */
 #include "../../src/sound/snd_emu10k1.c"
 
 static unsigned checks, failures;
@@ -143,9 +144,27 @@ test_tests(void)
     CHECK(st.skip == 0);
 }
 
+static void
+test_decode(void)
+{
+    /* Microcode: odd word = op << 20 | R << 10 | A, even word = X << 10 | Y. */
+    emu10k1_t *dev = calloc(1, sizeof(emu10k1_t));
+    for (int op = 0; op < 16; op++) {
+        int pc = op * 3;
+        int r = 0x100 + op, a = 0x120 + op, x = 0x140 + op, y = 0x160 + op;
+        dev->indirect_regs[0x400 + (pc << 1)]     = (x << 10) | y;
+        dev->indirect_regs[0x400 + (pc << 1) + 1] = (op << 20) | (r << 10) | a;
+        emu10k1_dsp_decode_insn(dev, pc);
+        CHECK(dev->dsp.code[pc].op == op);
+        CHECK(dev->dsp.code[pc].r == r);
+    }
+    free(dev);
+}
+
 int
 main(void)
 {
+    test_decode();
     test_mac();
     test_logexp();
     test_interp();

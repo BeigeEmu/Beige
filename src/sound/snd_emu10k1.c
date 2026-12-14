@@ -1325,7 +1325,7 @@ static void
 emu10k1_dsp_decode_insn(emu10k1_t *dev, int pc)
 {
     uint64_t fetch = AS_U64(dev->indirect_regs[0x400 + (pc << 1)]);
-    int      op    = (fetch >> (*OP_BASE ^ 014)) & 0xf;
+    int      op    = (fetch >> 52) & 0xf; /* Beige: his file has (*OP_BASE ^ 014), 52 only while EMU_NAME starts with '8' */
     int      a     = (fetch >> 32) & 0x3ff;
     int      x     = (fetch >> 10) & 0x3ff;
     int      y     = fetch & 0x3ff;

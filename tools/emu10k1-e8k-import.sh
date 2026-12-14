@@ -10,6 +10,10 @@
 #   - emu8k_* / EMU8K_* become emu10k1_e8k_* / EMU10K1_E8K_*, the header guard its own;
 #   - 86box/ includes become beige/ (86box.h beige.h), the engine's header the new one;
 #   - its file-scope globals without a prefix (PORT_NAMES, dw_value, old_pitch...) static;
+#   - the header's last line, `#define OP_BASE E##M##U##_##N##A##M##E`, dropped: snd_emu10k1.c
+#     took the DSP opcode's bit position from it, *EMU_NAME ^ 014 -- 52 only while EMU_NAME
+#     starts with '8' (86Box); with "Beige" every instruction decoded as MACS. Beige's
+#     snd_emu10k1.c says 52;
 #   - then tools/emu10k1-e8k.patch is applied: Beige's changes (see its header).
 # Then port snd_emu10k1.c's changes by hand (its emu8k_ calls are renamed the same way).
 set -e
@@ -27,7 +31,8 @@ rename() {
         -e 's#<86box/#<beige/#g' \
         -e 's/^(char \*PORT_NAMES\[\])/static \1/' \
         -e 's/^(uint32_t (dw_value|last_read|last_write|rep_count_r|rep_count_w) )/static \1/' \
-        -e 's/^(int32_t old_(pitch|cut|vol)\[)/static \1/'
+        -e 's/^(int32_t old_(pitch|cut|vol)\[)/static \1/' \
+        -e '/^#define OP_BASE /d'
 }
 
 {
