@@ -1186,10 +1186,10 @@ cdrom_drive_reset(cdrom_t *dev)
 
     dev->dpm_angle = -1.0;
 
-    if (cdrom_drive_types[dev->type].speed == -1)
+    if (cdrom_is_generic(dev->type))
         dev->real_speed  = dev->speed;
     else
-        dev->real_speed  = cdrom_drive_types[dev->type].speed;
+        dev->real_speed  = cdrom_get_speed(dev->type);
 }
 
 static void
@@ -1211,7 +1211,8 @@ cdrom_unload(cdrom_t *dev)
         dev->local = NULL;
     }
 
-    dev->ops = NULL;
+    dev->ops         = NULL;
+    dev->media_type  = CDROM_MEDIA_CD_ROM;
 }
 
 #ifdef ENABLE_CDROM_LOG
@@ -1371,16 +1372,47 @@ cdrom_is_early(const int type)
     return (cdrom_drive_types[type].scsi_std == 1);
 }
 
+/**
+ * @brief A drive type's read speed for a disc type.
+ *
+ * @param type  The drive type, an index in cdrom_drive_types[].
+ * @param media The disc type, CDROM_MEDIA_*.
+ * @return The speed, 0 if the drive does not read the disc, -1 if the user picks the speed.
+ */
+static int
+cdrom_get_media_read_speed(const int type, const int media)
+{
+    return cdrom_drive_types[type].media[media].read;
+}
+
+int
+cdrom_reads_media(const int type, const int media)
+{
+    return (cdrom_get_media_read_speed(type, media) != 0);
+}
+
 int
 cdrom_is_dvd(const int type)
 {
-    return (cdrom_drive_types[type].is_dvd == 1);
+    return cdrom_reads_media(type, CDROM_MEDIA_DVD_ROM);
+}
+
+int
+cdrom_is_hd_dvd(const int type)
+{
+    return cdrom_reads_media(type, CDROM_MEDIA_HDDVD_ROM);
+}
+
+int
+cdrom_is_bd(const int type)
+{
+    return cdrom_reads_media(type, CDROM_MEDIA_BD_ROM);
 }
 
 int
 cdrom_is_generic(const int type)
 {
-    return (cdrom_drive_types[type].speed == -1);
+    return (cdrom_get_media_read_speed(type, CDROM_MEDIA_CD_ROM) == -1);
 }
 
 int
@@ -1389,45 +1421,106 @@ cdrom_is_caddy(const int type)
     return cdrom_drive_types[type].caddy;
 }
 
+/** @return The CD read speed, -1 if the user picks it. */
 int
 cdrom_get_speed(const int type)
 {
-    return cdrom_drive_types[type].speed;
+    return cdrom_get_media_read_speed(type, CDROM_MEDIA_CD_ROM);
 }
 
+/** @return The DVD-ROM read speed, 0 if the drive reads no DVD, -1 if the user picks it. */
 int
 cdrom_get_dvd_speed(const int type)
 {
-    return cdrom_drive_types[type].dvd_speed;
+    return cdrom_get_media_read_speed(type, CDROM_MEDIA_DVD_ROM);
 }
 
+/**
+ * @return The Blu-ray read speed, else the HD DVD one; 0 if the drive reads neither,
+ *         -1 if the user picks it.
+ */
 int
 cdrom_get_hd_speed(const int type)
 {
-    return cdrom_drive_types[type].hd_speed;
+    const int bd = cdrom_get_media_read_speed(type, CDROM_MEDIA_BD_ROM);
+
+    return (bd != 0) ? bd : cdrom_get_media_read_speed(type, CDROM_MEDIA_HDDVD_ROM);
 }
+
+/**
+ * @brief The read speed of the disc in the drive.
+ *
+ * A disc the drive does not read, taken with the capacity restriction off,
+ * goes at the speed of the closest type the drive reads.
+ *
+ * @return The speed, 0 if the drive reads nothing close, -1 if the user picks it.
+ */
+static int
+cdrom_get_disc_read_speed(const cdrom_t *dev)
+{
+    int speed = cdrom_get_media_read_speed(dev->type, dev->media_type);
+
+    if (speed == 0) {
+        switch (dev->media_type) {
+            case CDROM_MEDIA_CD_R:
+            case CDROM_MEDIA_CD_RW:
+                speed = cdrom_get_media_read_speed(dev->type, CDROM_MEDIA_CD_ROM);
+                break;
+            case CDROM_MEDIA_DVD_RAM:
+                speed = cdrom_get_media_read_speed(dev->type, CDROM_MEDIA_DVD_ROM);
+                break;
+            case CDROM_MEDIA_HDDVD_ROM:
+                speed = cdrom_get_media_read_speed(dev->type, CDROM_MEDIA_BD_ROM);
+                break;
+            case CDROM_MEDIA_BD_ROM:
+                speed = cdrom_get_media_read_speed(dev->type, CDROM_MEDIA_HDDVD_ROM);
+                break;
+            default:
+                break;
+        }
+    }
+
+    return speed;
+}
+
 /* Returns the speed that should be used for transfer-rate calculations
    given the currently inserted media. */
 int
 cdrom_get_active_speed(const cdrom_t *dev)
 {
-    if ((dev->cd_status == CD_STATUS_DVD) &&
-        (cdrom_drive_types[dev->type].dvd_speed != 0)) {
-        if (cdrom_drive_types[dev->type].dvd_speed == -1)
-            return (dev->dvd_speed > 0) ? dev->dvd_speed : dev->speed;
-        return cdrom_drive_types[dev->type].dvd_speed;
-    }
-    if (((dev->cd_status == CD_STATUS_HDDVD) || (dev->cd_status == CD_STATUS_BLURAY)) &&
-        (cdrom_drive_types[dev->type].hd_speed != 0)) {
-        if (cdrom_drive_types[dev->type].hd_speed == -1)
-            return (dev->hd_speed > 0) ? dev->hd_speed : 1;
-        return cdrom_drive_types[dev->type].hd_speed;
-    }
-    if (cdrom_drive_types[dev->type].speed == -1)
-        return dev->speed;
-    return cdrom_drive_types[dev->type].speed;
-}
+    const int speed = cdrom_get_disc_read_speed(dev);
 
+    switch (dev->cd_status) {
+        case CD_STATUS_DVD:
+            if (speed == -1)
+                return (dev->dvd_speed > 0) ? dev->dvd_speed : dev->speed;
+            if (speed != 0)
+                return speed;
+            break;
+        case CD_STATUS_HDDVD:
+        case CD_STATUS_BLURAY:
+            if (speed == -1)
+                return (dev->hd_speed > 0) ? dev->hd_speed : 1;
+            if (speed != 0)
+                return speed;
+            break;
+        case CD_STATUS_DATA_ONLY:
+        case CD_STATUS_PAUSED:
+        case CD_STATUS_PLAYING:
+        case CD_STATUS_STOPPED:
+        case CD_STATUS_PLAYING_COMPLETED:
+        case CD_STATUS_HOLD:
+            /* A CD-R or CD-RW the drive reads slower than a pressed CD. */
+            if ((speed > 0) && (speed < cdrom_get_speed(dev->type)))
+                return MIN(dev->cur_speed, speed);
+            break;
+        default:
+            break;
+    }
+    if (cdrom_get_speed(dev->type) == -1)
+        return dev->speed;
+    return cdrom_get_speed(dev->type);
+}
 
 int
 cdrom_get_inquiry_len(const int type)
@@ -3528,20 +3621,48 @@ cdrom_set_empty(cdrom_t *dev)
 }
 
 
-/* Maximum sector count this drive type may accept when capacity is restricted. */
+/**
+ * @brief The most sectors a disc may have with the capacity restriction on: those
+ *        of the largest disc type the drive reads, Blu-ray on a drive that also
+ *        reads HD DVD.
+ */
 static uint32_t
 cdrom_drive_max_sectors(const cdrom_t *dev)
 {
-    const struct cdrom_drive_types_s *dt = &cdrom_drive_types[dev->type];
-    if (dt->hd_speed != 0) {
-        /* HD-capable: limit by preferred high-def format. */
-        if (dt->hd_type == 1)
-            return HDDVD_MAX_SECTORS;
+    if (cdrom_reads_media(dev->type, CDROM_MEDIA_BD_ROM))
         return BD_MAX_SECTORS;
-    }
-    if (dt->is_dvd)
+    if (cdrom_reads_media(dev->type, CDROM_MEDIA_HDDVD_ROM))
+        return HDDVD_MAX_SECTORS;
+    if (cdrom_reads_media(dev->type, CDROM_MEDIA_DVD_ROM) ||
+        cdrom_reads_media(dev->type, CDROM_MEDIA_DVD_RAM))
         return DVD_MAX_SECTORS;
     return CD_MAX_SECTORS;
+}
+
+/**
+ * @brief The type of the disc the drive has open.
+ *
+ * @param media What ops->is_dvd() returned for it.
+ * @return The CDROM_MEDIA_*.
+ */
+static int
+cdrom_detect_media_type(const cdrom_t *dev, const int media)
+{
+    switch (media) {
+        case 1:
+            return CDROM_MEDIA_DVD_ROM;
+        case 2:
+            return CDROM_MEDIA_HDDVD_ROM;
+        case 3:
+            return CDROM_MEDIA_BD_ROM;
+        default:
+            break;
+    }
+
+    if ((dev->ops != NULL) && (dev->ops->get_cd_media_type != NULL))
+        return dev->ops->get_cd_media_type(dev->local);
+
+    return CDROM_MEDIA_CD_ROM;
 }
 
 static uint32_t
@@ -3562,14 +3683,11 @@ cdrom_clamp_capacity(cdrom_t *dev, int media)
 
 /* Returns 1 if the media should be rejected under the current restriction policy. */
 static int
-cdrom_media_rejected(const cdrom_t *dev, int media, uint32_t capacity)
+cdrom_media_rejected(const cdrom_t *dev, int media_type, uint32_t capacity)
 {
     if (!dev->restricted_capacity)
         return 0;
-    /* Type incompatibility is always rejected. */
-    if (media == 1 && !cdrom_is_dvd(dev->type))
-        return 1;
-    if ((media == 2 || media == 3) && cdrom_drive_types[dev->type].hd_speed == 0)
+    if (!cdrom_reads_media(dev->type, media_type))
         return 1;
     /* Size exceeds what this drive type is allowed to accept. */
     if (capacity > cdrom_drive_max_sectors(dev))
@@ -3592,8 +3710,9 @@ cdrom_update_status(cdrom_t *dev)
     int media = dev->ops->is_dvd(dev->local);
     uint32_t capacity = dev->ops->get_last_block(dev->local);
     dev->cdrom_capacity = capacity;
+    dev->media_type     = cdrom_detect_media_type(dev, media);
 
-    int rejected = cdrom_media_rejected(dev, media, capacity);
+    int rejected = cdrom_media_rejected(dev, dev->media_type, capacity);
 
     if (media == 1) { /* DVD */
         dev->cd_status = rejected ? CD_STATUS_DVD_REJECTED : CD_STATUS_DVD;
@@ -3703,8 +3822,9 @@ cdrom_load(cdrom_t *dev, const char *fn, const int skip_insert)
             int media = dev->ops->is_dvd(dev->local);
             uint32_t capacity = dev->ops->get_last_block(dev->local);
             dev->cdrom_capacity = capacity;
+            dev->media_type     = cdrom_detect_media_type(dev, media);
 
-            int rejected = cdrom_media_rejected(dev, media, capacity);
+            int rejected = cdrom_media_rejected(dev, dev->media_type, capacity);
 
 #ifndef IS_TEST
             if (rejected)

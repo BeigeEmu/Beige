@@ -8,6 +8,7 @@ if(BUILD_TESTING)
         cdrom_image_toc_test.cpp
         cdrom_image_nrg_test.cpp
         ../../src/cdrom/cdrom.c
+        ../../src/cdrom/cdrom_table.c
         ../../src/cdrom/cdrom_image.c
         ../../src/utils/crc.c
         ../../src/utils/crc32.c
@@ -34,6 +35,30 @@ if(BUILD_TESTING)
     endif()
     include(GoogleTest)
     gtest_discover_tests(cdrom_mcn_tests)
+
+    add_executable(cdrom_media_tests
+        cdrom_media_test.cpp
+        ../../src/cdrom/cdrom.c
+        ../../src/cdrom/cdrom_table.c
+        ../../src/scsi/scsi_cdrom.c
+        ../../src/utils/crc.c
+        ../../src/utils/crc32.c
+    )
+    target_compile_definitions(cdrom_media_tests PRIVATE IS_TEST)
+    target_include_directories(cdrom_media_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu)
+    target_compile_definitions(cdrom_media_tests PRIVATE
+        $<$<PLATFORM_ID:Linux>:_LARGEFILE64_SOURCE>)
+    target_compile_options(cdrom_media_tests PRIVATE
+        $<$<C_COMPILER_ID:MSVC>:/Gy;/Gw>
+        $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>)
+    target_link_options(cdrom_media_tests PRIVATE
+        $<$<CXX_COMPILER_ID:MSVC>:/OPT:REF>
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>)
+    target_link_libraries(cdrom_media_tests PRIVATE GTest::gtest_main)
+    gtest_discover_tests(cdrom_media_tests)
 
     add_executable(sony_cdrom_tests cdrom_sony_test.cpp ../../src/cdrom/cdrom_sony.c)
     target_include_directories(sony_cdrom_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
@@ -84,6 +109,7 @@ if(BUILD_TESTING)
     add_executable(mke_cdrom_tests
         cdrom_mke_test.cpp
         ../../src/cdrom/cdrom_mke.c
+        ../../src/cdrom/cdrom_table.c
         ../../src/utils/fifo8.c
     )
     target_include_directories(mke_cdrom_tests PRIVATE

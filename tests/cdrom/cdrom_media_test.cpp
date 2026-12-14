@@ -1,0 +1,466 @@
+/*
+ * The drive table's per-disc-type speeds, and what follows from them: which
+ * discs a drive takes, the speeds it reads and writes them at, and the
+ * profiles GET CONFIGURATION reports. Discs come from a stand-in backend.
+ */
+#include <gtest/gtest.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <set>
+#include <string>
+#include <vector>
+extern "C" {
+#include <beige/beige.h>
+#include <beige/scsi.h>
+#include <beige/scsi_device.h>
+#include <beige/cdrom.h>
+#include <beige/scsi_cdrom.h>
+}
+
+namespace {
+int
+typeOf(const char *name)
+{
+    const int type = cdrom_get_from_internal_name(name);
+
+    EXPECT_STRNE(cdrom_get_internal_name(type), "") << name;
+    return type;
+}
+
+const cdrom_media_speed_t &
+speedOf(const int type, const int media)
+{
+    return cdrom_drive_types[type].media[media];
+}
+
+bool
+isGenericRow(const int type)
+{
+    return !std::strcmp(cdrom_drive_types[type].vendor, EMU_NAME);
+}
+
+/* Every row but the empty one at the end. */
+std::vector<int>
+allTypes()
+{
+    std::vector<int> types;
+
+    for (int t = 0; cdrom_drive_types[t].internal_name[0] != '\0'; t++)
+        types.push_back(t);
+    return types;
+}
+
+TEST(DriveTableTest, EveryDriveReadsPressedCds)
+{
+    for (const int t : allTypes())
+        EXPECT_NE(speedOf(t, CDROM_MEDIA_CD_ROM).read, 0) << cdrom_get_internal_name(t);
+}
+
+TEST(DriveTableTest, OnlyGenericDrivesLeaveSpeedsToTheUser)
+{
+    for (const int t : allTypes()) {
+        if (isGenericRow(t))
+            continue;
+        for (int m = 0; m < CDROM_MEDIA_COUNT; m++) {
+            EXPECT_GE(speedOf(t, m).read, 0) << cdrom_get_internal_name(t) << " medium " << m;
+        }
+    }
+}
+
+TEST(DriveTableTest, DriveFamiliesBuildOnEachOther)
+{
+    for (const int t : allTypes()) {
+        const char *name = cdrom_get_internal_name(t);
+        const bool  dvd  = speedOf(t, CDROM_MEDIA_DVD_ROM).read != 0;
+
+        EXPECT_TRUE(dvd || (speedOf(t, CDROM_MEDIA_DVD_RAM).read == 0)) << name;
+        EXPECT_TRUE(dvd || (speedOf(t, CDROM_MEDIA_HDDVD_ROM).read == 0)) << name;
+        EXPECT_TRUE(dvd || (speedOf(t, CDROM_MEDIA_BD_ROM).read == 0)) << name;
+    }
+}
+
+TEST(DriveTableTest, RecordableDiscsReadNoFasterThanPressedOnes)
+{
+    for (const int t : allTypes()) {
+        if (isGenericRow(t))
+            continue;
+        const char *name = cdrom_get_internal_name(t);
+
+        EXPECT_LE(speedOf(t, CDROM_MEDIA_CD_R).read, speedOf(t, CDROM_MEDIA_CD_ROM).read) << name;
+        EXPECT_LE(speedOf(t, CDROM_MEDIA_CD_RW).read, speedOf(t, CDROM_MEDIA_CD_ROM).read) << name;
+        EXPECT_LE(speedOf(t, CDROM_MEDIA_DVD_RAM).read, speedOf(t, CDROM_MEDIA_DVD_ROM).read) << name;
+    }
+}
+
+TEST(DriveTableTest, InternalNamesAreUnique)
+{
+    /* Two rows share this one; configurations name it, so it can not simply change. */
+    const std::set<std::string> known = { "liteon_812s" };
+    std::set<std::string>       seen;
+
+    for (const int t : allTypes()) {
+        const std::string name = cdrom_get_internal_name(t);
+
+        if (!seen.insert(name).second) {
+            EXPECT_TRUE(known.count(name)) << name << " is used twice";
+        }
+    }
+}
+
+TEST(DriveTableTest, GenericHdDrivesTakeTheirOwnFormats)
+{
+    EXPECT_TRUE(cdrom_is_hd_dvd(typeOf("86hddvd")));
+    EXPECT_FALSE(cdrom_is_bd(typeOf("86hddvd")));
+    EXPECT_FALSE(cdrom_is_hd_dvd(typeOf("86bd")));
+    EXPECT_TRUE(cdrom_is_bd(typeOf("86bd")));
+    EXPECT_TRUE(cdrom_is_hd_dvd(typeOf("86ultra")));
+    EXPECT_TRUE(cdrom_is_bd(typeOf("86ultra")));
+    EXPECT_FALSE(cdrom_is_hd_dvd(typeOf("86dvd")));
+    EXPECT_FALSE(cdrom_is_bd(typeOf("86dvd")));
+}
+
+TEST(DriveTableTest, SpeedGetters)
+{
+    EXPECT_EQ(cdrom_get_speed(typeOf("86cd")), -1);
+    EXPECT_TRUE(cdrom_is_generic(typeOf("86cd")));
+    EXPECT_FALSE(cdrom_is_generic(typeOf("asus_520")));
+    EXPECT_EQ(cdrom_get_speed(typeOf("asus_520")), 52);
+    EXPECT_EQ(cdrom_get_dvd_speed(typeOf("asus_520")), 0);
+    EXPECT_EQ(cdrom_get_dvd_speed(typeOf("hldtst_4160")), 16);
+    EXPECT_EQ(cdrom_get_hd_speed(typeOf("plextor_b900a")), 2);
+    EXPECT_EQ(cdrom_get_hd_speed(typeOf("nec_hr1100a")), 2);
+    EXPECT_EQ(cdrom_get_hd_speed(typeOf("86ultra")), -1);
+    EXPECT_EQ(cdrom_get_hd_speed(typeOf("hldtst_4160")), 0);
+}
+
+/* A disc in the stand-in backend. */
+struct Disc {
+    int      is_dvd;   /* What ops->is_dvd() returns: 0 CD, 1 DVD, 2 HD DVD, 3 Blu-ray. */
+    uint32_t sectors;
+    int      cd_type;  /* What ops->get_cd_media_type() returns, -1 for no such op. */
+};
+
+const Disc kCd     = { 0, 300000, -1 };
+const Disc kCdR    = { 0, 300000, CDROM_MEDIA_CD_R };
+const Disc kCdRw   = { 0, 300000, CDROM_MEDIA_CD_RW };
+const Disc kDvd    = { 1, 2000000, -1 };
+const Disc kHdDvd  = { 2, 10000000, -1 };
+const Disc kBd     = { 3, 12000000, -1 };
+const Disc kBigBd  = { 3, 20000000, -1 };
+const Disc kBigDvd = { 1, 9000000, -1 };
+
+const Disc *current_disc;
+
+int
+discIsDvd(const void *)
+{
+    return current_disc->is_dvd;
+}
+
+uint32_t
+discLastBlock(const void *)
+{
+    return current_disc->sectors;
+}
+
+int
+discCdType(const void *)
+{
+    return current_disc->cd_type;
+}
+
+int
+discNo(const void *)
+{
+    return 0;
+}
+
+int
+discYes(const void *)
+{
+    return 1;
+}
+
+void
+discClose(void *)
+{
+}
+
+class MediaTest : public ::testing::Test {
+protected:
+    cdrom_t      *drv = &cdrom[0];
+    scsi_cdrom_t *dev = nullptr;
+    cdrom_ops_t   ops{};
+
+    void SetUp() override
+    {
+        std::memset(scsi_devices, 0x00, sizeof(scsi_devices));
+    }
+
+    void TearDown() override
+    {
+        if (drv->priv != nullptr) {
+            scsi_cdrom_t *d = static_cast<scsi_cdrom_t *>(drv->priv);
+
+            free(d->buffer);
+            free(d);
+        }
+        std::memset(drv, 0x00, sizeof(cdrom_t));
+    }
+
+    void attach(const char *name, const int restricted = 1)
+    {
+        TearDown();
+        drv->type                = typeOf(name);
+        drv->bus_type            = CDROM_BUS_SCSI;
+        drv->speed               = 24;
+        drv->dvd_speed           = 6;
+        drv->hd_speed            = 2;
+        drv->restricted_capacity = restricted;
+        scsi_cdrom_drive_reset(0);
+
+        dev = static_cast<scsi_cdrom_t *>(drv->priv);
+        ASSERT_NE(dev, nullptr);
+
+        drv->real_speed = cdrom_is_generic(drv->type) ? drv->speed : cdrom_get_speed(drv->type);
+        drv->cur_speed  = drv->real_speed;
+    }
+
+    void insert(const Disc &disc)
+    {
+        current_disc           = &disc;
+        ops                    = {};
+        ops.is_dvd             = discIsDvd;
+        ops.get_last_block     = discLastBlock;
+        ops.has_audio          = discNo;
+        ops.has_data           = discYes;
+        ops.close              = discClose;
+        ops.get_cd_media_type  = (disc.cd_type >= 0) ? discCdType : nullptr;
+        drv->ops               = &ops;
+        drv->local             = &ops;
+        drv->cd_status         = CD_STATUS_EMPTY;
+        cdrom_update_status(drv);
+    }
+
+    bool rejected() const
+    {
+        return (drv->cd_status == CD_STATUS_DVD_REJECTED) || (drv->cd_status == CD_STATUS_HDDVD_REJECTED) ||
+               (drv->cd_status == CD_STATUS_BLURAY_REJECTED);
+    }
+
+    /*
+     * GET CONFIGURATION, all features, as a guest sends it; the second try is past UNIT ATTENTION.
+     */
+    std::vector<uint8_t> configuration()
+    {
+        const uint8_t cdb[12] = { 0x46, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0 };
+
+        for (int i = 0; i < 2; i++) {
+            scsi_devices[0][0].buffer_length = -1;
+            scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), cdb);
+            if ((dev->sense[2] & 0x0f) == 0)
+                break;
+        }
+        EXPECT_EQ(dev->sense[2] & 0x0f, 0);
+
+        const uint32_t len = (dev->buffer[0] << 24) | (dev->buffer[1] << 16) | (dev->buffer[2] << 8) | dev->buffer[3];
+        return { dev->buffer, dev->buffer + len + 4 };
+    }
+
+    std::vector<int> profiles()
+    {
+        const auto       b = configuration();
+        std::vector<int> list;
+
+        EXPECT_EQ((b[8] << 8) | b[9], 0);
+        for (int i = 12; i < (12 + b[11]); i += 4)
+            list.push_back((b[i] << 8) | b[i + 1]);
+        return list;
+    }
+
+    int currentProfile()
+    {
+        const auto b = configuration();
+
+        return (b[6] << 8) | b[7];
+    }
+
+    bool hasFeature(const int code)
+    {
+        const auto b = configuration();
+
+        for (size_t i = 8; (i + 4) <= b.size(); i += 4 + b[i + 3])
+            if (((b[i] << 8) | b[i + 1]) == code)
+                return true;
+        return false;
+    }
+};
+
+TEST_F(MediaTest, ProfilesFollowTheTable)
+{
+    const struct {
+        const char      *drive;
+        std::vector<int> profiles;
+    } cases[] = {
+        { "86cd", { 0x08 } },
+        { "86dvd", { 0x08, 0x10 } },
+        { "86hddvd", { 0x08, 0x10, 0x50 } },
+        { "86bd", { 0x08, 0x10, 0x40 } },
+        { "86ultra", { 0x08, 0x10, 0x50, 0x40 } },
+        { "hldtst_h10n", { 0x08, 0x10, 0x40 } },
+    };
+
+    for (const auto &c : cases) {
+        attach(c.drive);
+        EXPECT_EQ(profiles(), c.profiles) << c.drive;
+    }
+}
+
+TEST_F(MediaTest, HdReadFeaturesFollowTheTable)
+{
+    attach("86bd");
+    EXPECT_TRUE(hasFeature(0x40));
+    EXPECT_FALSE(hasFeature(0x50));
+    attach("86hddvd");
+    EXPECT_FALSE(hasFeature(0x40));
+    EXPECT_TRUE(hasFeature(0x50));
+    attach("86ultra");
+    EXPECT_TRUE(hasFeature(0x40));
+    EXPECT_TRUE(hasFeature(0x50));
+    attach("86dvd");
+    EXPECT_FALSE(hasFeature(0x40));
+    EXPECT_FALSE(hasFeature(0x50));
+}
+
+TEST_F(MediaTest, DiscTypeComesFromTheBackend)
+{
+    const struct {
+        const Disc *disc;
+        int         media;
+    } cases[] = {
+        { &kCd, CDROM_MEDIA_CD_ROM },   { &kCdR, CDROM_MEDIA_CD_R },       { &kCdRw, CDROM_MEDIA_CD_RW },
+        { &kDvd, CDROM_MEDIA_DVD_ROM }, { &kHdDvd, CDROM_MEDIA_HDDVD_ROM }, { &kBd, CDROM_MEDIA_BD_ROM },
+    };
+
+    attach("86ultra");
+    for (const auto &c : cases) {
+        insert(*c.disc);
+        EXPECT_EQ(drv->media_type, c.media);
+        EXPECT_FALSE(rejected());
+    }
+}
+
+TEST_F(MediaTest, DrivesRejectDiscTypesTheyDoNotRead)
+{
+    const struct {
+        const char *drive;
+        const Disc *disc;
+        bool        rejected;
+    } cases[] = {
+        { "86cd", &kDvd, true },           { "86dvd", &kDvd, false },
+        { "86dvd", &kHdDvd, true },        { "86hddvd", &kHdDvd, false },
+        { "86hddvd", &kBd, true },         { "86bd", &kBd, false },
+        { "86bd", &kHdDvd, true },         { "86ultra", &kHdDvd, false },
+        { "86ultra", &kBd, false },        { "86cd", &kCdRw, false },
+        { "chinon_431", &kCdRw, false },  { "86dvd", &kBigDvd, true },
+        { "86ultra", &kBigBd, false },     { "86hddvd", &kBigDvd, false },
+    };
+
+    for (const auto &c : cases) {
+        attach(c.drive);
+        insert(*c.disc);
+        EXPECT_EQ(rejected(), c.rejected) << c.drive << " disc " << c.disc->is_dvd;
+
+        attach(c.drive, 0);
+        insert(*c.disc);
+        EXPECT_FALSE(rejected()) << c.drive << " disc " << c.disc->is_dvd << " unrestricted";
+    }
+}
+
+TEST_F(MediaTest, CurrentProfileFallsBackToThePressedOne)
+{
+    const struct {
+        const char *drive;
+        const Disc *disc;
+        int         profile;
+    } cases[] = {
+        { "86cd", &kCdRw, 0x08 }, { "86cd", &kCdR, 0x08 }, { "86dvd", &kDvd, 0x10 },
+        { "86ultra", &kHdDvd, 0x50 }, { "86ultra", &kBd, 0x40 },
+    };
+
+    for (const auto &c : cases) {
+        attach(c.drive);
+        insert(*c.disc);
+        EXPECT_EQ(currentProfile(), c.profile) << c.drive << " disc " << c.disc->is_dvd;
+    }
+}
+
+TEST_F(MediaTest, ReadSpeedFollowsTheDisc)
+{
+    attach("pioneer_110d");
+    insert(kCd);
+    EXPECT_EQ(cdrom_get_active_speed(drv), 40);
+    insert(kCdR);
+    EXPECT_EQ(cdrom_get_active_speed(drv), 40);
+    insert(kCdRw);
+    EXPECT_EQ(cdrom_get_active_speed(drv), 32);
+    drv->cur_speed = 4;
+    EXPECT_EQ(cdrom_get_active_speed(drv), 4);
+
+    attach("hitachi_7500");
+    insert(kDvd);
+    EXPECT_EQ(cdrom_get_active_speed(drv), 12);
+
+    attach("86dvd");
+    insert(kDvd);
+    EXPECT_EQ(cdrom_get_active_speed(drv), 6);
+
+    attach("86ultra");
+    insert(kHdDvd);
+    EXPECT_EQ(cdrom_get_active_speed(drv), 2);
+
+    /* Taken anyway, an HD DVD goes at the drive's Blu-ray speed. */
+    attach("plextor_b900a", 0);
+    insert(kHdDvd);
+    EXPECT_EQ(cdrom_get_active_speed(drv), 2);
+}
+
+} // namespace
+
+/* What the CD-ROM and SCSI code needs from the rest of the emulator. */
+extern "C" {
+uint64_t      TIMER_USEC = 1;
+uint64_t      tsc        = 0;
+void         *ide_drives[64];
+scsi_device_t scsi_devices[SCSI_BUS_MAX][SCSI_ID_MAX];
+
+static char nvr_name[1024];
+
+char *
+nvr_path(char *str)
+{
+    /* Nowhere, so that no saved mode pages are read. */
+    std::snprintf(nvr_name, sizeof(nvr_name), "86box-no-such-dir/%s", str);
+    return nvr_name;
+}
+
+void ide_atapi_attach(void *) {}
+double ide_atapi_get_period(uint8_t) { return 1.0; }
+void *ide_get_drive(int) { return nullptr; }
+int ide_lpt_channel(int) { return 0; }
+void ide_padstr(char *, const char *, int) {}
+void ide_padstr8(uint8_t *, int, const char *) {}
+void ide_set_callback(void *, double) {}
+void *image_open(void *, const char *) { return nullptr; }
+void *wimage_open(void *, const char *, int) { return nullptr; }
+void log_close(void *) {}
+void log_fatal(void *, const char *, ...) { std::abort(); }
+void *log_open(const char *) { return nullptr; }
+FILE *plat_fopen(const char *path, const char *mode) { return std::fopen(path, mode); }
+FILE *plat_fopen64(const char *path, const char *mode) { return std::fopen(path, mode); }
+char *path_get_extension(char *s) { char *dot = std::strrchr(s, '.'); return (dot != nullptr) ? (dot + 1) : (s + std::strlen(s)); }
+void ui_sb_update_icon(int, int) {}
+void ui_sb_update_icon_write(int, int) {}
+}

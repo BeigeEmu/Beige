@@ -100,7 +100,6 @@ cdrom_name(int type)
 
     const int   cd   = cdrom_get_speed(type);
     const int   dvd  = cdrom_get_dvd_speed(type);
-    const int   hd   = cdrom_get_hd_speed(type);
     std::string parts;
     auto        part = [&parts](const std::string &p) {
         if (!parts.empty())
@@ -114,15 +113,17 @@ cdrom_name(int type)
         part(std::to_string(dvd) + "x DVD");
     else if (dvd == -1)
         part("DVD");
-    const char *hd_name = (cdrom_drive_types[type].hd_type == 1) ? "HD" : "BD";
-    if (hd > 0)
-        part(std::to_string(hd) + "x " + hd_name);
-    else if (hd == -1) {
-        if ((cdrom_drive_types[type].hd_type == 1) || !strcmp(cdrom_drive_types[type].internal_name, "86ultra"))
-            part("HD");
-        if (cdrom_drive_types[type].hd_type == 0)
-            part("BD");
-    }
+    /* Each high-definition format by its own speed, as Qt's. */
+    const int hddvd = cdrom_drive_types[type].media[CDROM_MEDIA_HDDVD_ROM].read;
+    const int bd    = cdrom_drive_types[type].media[CDROM_MEDIA_BD_ROM].read;
+    if (hddvd > 0)
+        part(std::to_string(hddvd) + "x HD");
+    else if (hddvd == -1)
+        part("HD");
+    if (bd > 0)
+        part(std::to_string(bd) + "x BD");
+    else if (bd == -1)
+        part("BD");
     if (!parts.empty())
         name += " (" + parts + ")";
     return name;
