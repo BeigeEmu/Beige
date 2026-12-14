@@ -1003,7 +1003,6 @@ typedef struct aic7xxx_t {
     uint16_t fifo_rd;
     uint16_t fifo_cnt;
     uint8_t  fifo_flush; /* a flush, asked for or automatic, has not finished */
-    uint16_t fifo_stale; /* head bytes left over from a CDB store when its command phase ended */
     uint8_t  host_wait;  /* sequencer instructions until the host side may move */
 
     uint8_t  qin[QUEUE_SIZE];
@@ -2132,31 +2131,6 @@ aic_tgt_next(aic7xxx_t *dev)
     aic_cmd_t *c = dev->cur;
     uint8_t    msg;
 
-    /* The command phase is over. Its CDB may have been fed from the
-       twelve byte SCB store, of which only SCB_CDB_LEN bytes are command:
-       the rest are still in the FIFO when the target moves on. They are
-       not data and must not head the data phase, where they shifted the
-       first transfer by six bytes and left the tail behind a host count
-       that had already run out.
-       Only those bytes go, though: what was in the FIFO when the target
-       took the last command byte (aic_tgt_take counts it). The firmware
-       may have used the FIFO again since -- the NT driver's fetches the
-       command's first scatter/gather element through it as soon as the
-       CDB is out -- and emptying it all took that element, or the half
-       of it not yet read, with it. The command was then parked with a
-       zero data count, or a data address missing its top byte, and on
-       reselection the firmware found no data to move (SEQINT 3 at 0DBh),
-       which the driver reports as a protocol error. A paging read from a
-       CD-ROM on an AHA-2944UW failed that way under NT 4.0, "in page I/O
-       error" (C0000006) in the program being run from the disc. */
-    if (dev->tgt_phase == P_COMMAND) {
-        if (dev->fifo_stale >= dev->fifo_cnt)
-            aic_fifo_reset(dev);
-        else
-            while (dev->fifo_stale)
-                (void) aic_fifo_pop(dev);
-    }
-
     if (c == NULL) {
         aic_bus_free(dev);
         return;
@@ -2365,11 +2339,11 @@ aic_tgt_take(aic7xxx_t *dev, uint8_t val)
                     static const uint8_t group_len[8] = { 6, 10, 10, 6, 16, 12, 10, 6 };
                     c->cdb_len                        = group_len[(val >> 5) & 7];
                 }
-                /* What is still queued behind the last command byte is
-                   the rest of the CDB store, not anything of the data
-                   phase: aic_tgt_next drops exactly that much. */
+                /* Discard padding from the SCB's 12-byte CDB store as soon
+                   as the target accepts the last command byte. By the next
+                   target tick the FIFO may hold a scatter/gather entry. */
                 if (c->cdb_pos == c->cdb_len)
-                    dev->fifo_stale = dev->fifo_cnt;
+                    aic_fifo_reset(dev);
             }
             break;
 
@@ -2732,7 +2706,6 @@ aic_fifo_reset(aic7xxx_t *dev)
 {
     dev->fifo_rd = dev->fifo_cnt = 0;
     dev->fifo_flush              = 0;
-    dev->fifo_stale              = 0;
 }
 
 static void
@@ -2754,8 +2727,6 @@ aic_fifo_pop(aic7xxx_t *dev)
     val          = dev->fifo[dev->fifo_rd];
     dev->fifo_rd = (dev->fifo_rd + 1) % dev->chip->fifo_size;
     dev->fifo_cnt--;
-    if (dev->fifo_stale)
-        dev->fifo_stale--;
     return val;
 }
 
@@ -5278,20 +5249,15 @@ aic_loop_wake(aic7xxx_t *dev)
     dev->seq_idle   = 0;
     dev->seq_credit = 0.0;
     dev->seq_last   = aic_now_us();
-    /* From inside its own tick (a REQ edge seen there kicks it), the tick
-       runs it and sets the next one: stopping the timer here would clear
-       timer_process()'s in_callback and cost both that reschedule and this
-       one their place on the old period. From anywhere else: soon, not a
-       period from now, stopped first so the start is a start. */
+    /* A running tick will schedule its own successor. */
     if (dev->seq_timer.in_callback)
         return;
-    /* Sooner than a host polling the chip every couple of microseconds
-       (the option ROM) can push it out again, or the tick never fires and
-       a disconnected target is never reselected. Leaving a tick running
-       where it was instead (7a43f760d) broke the AHA-274x under
-       NT 3.51 and OS/2 2.11. */
+    /* Keep an earlier tick. Rearming on every option ROM poll can
+       postpone reselection indefinitely. */
+    if (timer_is_enabled(&dev->seq_timer) && (timer_get_remaining_u64(&dev->seq_timer) <= 10 * TIMER_USEC))
+        return;
     timer_stop(&dev->seq_timer);
-    timer_on_auto(&dev->seq_timer, 1.0);
+    timer_on_auto(&dev->seq_timer, 10.0);
 }
 
 /* The sequencer's own register accesses, watched for a polling loop's
