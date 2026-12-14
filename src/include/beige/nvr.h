@@ -182,6 +182,7 @@ extern void nvr_read_addr_set(int set, nvr_t *nvr);
 extern uint8_t nvr_get_index(void *priv, uint8_t addr_id);
 extern void nvr_at_data_port(int set, nvr_t *nvr);
 extern void nvr_wp_set(int set, int h, nvr_t *nvr);
+extern void nvr_at_set_upper_alias(nvr_t *nvr, int upper_off);
 extern void nvr_via_wp_set(int set, int reg, nvr_t *nvr);
 extern void nvr_bank_set(int base, uint8_t bank, nvr_t *nvr);
 extern void nvr_lock_set(int base, int size, int lock, nvr_t *nvr);

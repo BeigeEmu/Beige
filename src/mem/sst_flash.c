@@ -88,6 +88,7 @@ typedef struct sst_bios_t {
 
     int      force_128;
     uint32_t xor;
+    int      top_swap; /* Beige: the ICH2's TOP_SWAP, A16 inverted in the top 128 KB */
 
     mem_mapping_t mapping[16];
     mem_mapping_t mapping_h[16];
@@ -716,6 +717,18 @@ sst_flash_destroy(sst_t *dev)
 /* The boot BIOS. */
 static sst_bios_t *sst = NULL;
 
+/* The chip address of a BIOS cycle: the board's inversions, then TOP_SWAP
+   (ICH2 datasheet 9.1.23: A16 inverted for cycles to the top 128 KB of the
+   BIOS, so the two top 64 KB blocks trade places). */
+static uint32_t
+sst_bios_addr(const sst_bios_t *dev, uint32_t addr)
+{
+    addr ^= dev->xor;
+    if (dev->top_swap && ((addr & dev->chip->mask) >= ((dev->chip->mask + 1) - 0x20000)))
+        addr ^= 0x10000;
+    return addr;
+}
+
 static uint8_t
 sst_bios_read(uint32_t addr, void *priv)
 {
@@ -724,7 +737,7 @@ sst_bios_read(uint32_t addr, void *priv)
     if (!flash_bios_read_selected(addr))
         return 0xff;
 
-    return sst_read(addr ^ dev->xor, dev->chip);
+    return sst_read(sst_bios_addr(dev, addr), dev->chip);
 }
 
 static uint16_t
@@ -735,7 +748,7 @@ sst_bios_readw(uint32_t addr, void *priv)
     if (!flash_bios_read_selected(addr))
         return 0xffff;
 
-    return sst_readw(addr ^ dev->xor, dev->chip);
+    return sst_readw(sst_bios_addr(dev, addr), dev->chip);
 }
 
 static uint32_t
@@ -746,7 +759,7 @@ sst_bios_readl(uint32_t addr, void *priv)
     if (!flash_bios_read_selected(addr))
         return 0xffffffff;
 
-    return sst_readl(addr ^ dev->xor, dev->chip);
+    return sst_readl(sst_bios_addr(dev, addr), dev->chip);
 }
 
 static void
@@ -757,7 +770,7 @@ sst_bios_write(uint32_t addr, uint8_t val, void *priv)
     if (!flash_bios_write_selected(addr))
         return;
 
-    sst_write(addr ^ dev->xor, val, dev->chip);
+    sst_write(sst_bios_addr(dev, addr), val, dev->chip);
 }
 
 static void
@@ -794,17 +807,27 @@ sst_set_xor_mask(uint32_t mask)
 
         for (uint8_t i = 0; i < 16; i++) {
             if (sst->enabled[i]) {
-                sst->exec[i] = sst->chip->array + ((sst->mapping[i].base ^ sst->xor) & sst->chip->mask);
+                sst->exec[i] = sst->chip->array + (sst_bios_addr(sst, sst->mapping[i].base) & sst->chip->mask);
                 flash_bios_mapping_update(&(sst->mapping[i]), sst->exec[i]);
             }
 
             if (sst->enabled_h[i]) {
-                sst->exec_h[i] = sst->chip->array + ((sst->mapping_h[i].base ^ sst->xor) & sst->chip->mask);
+                sst->exec_h[i] = sst->chip->array + (sst_bios_addr(sst, sst->mapping_h[i].base) & sst->chip->mask);
                 flash_bios_mapping_update(&(sst->mapping_h[i]), sst->exec_h[i]);
             }
         }
 
         flushmmucache();
+    }
+}
+
+/* Beige: the ICH2's TOP_SWAP (GEN_STS bit 13). */
+void
+sst_set_top_swap(int enable)
+{
+    if ((sst != NULL) && (sst->top_swap != !!enable)) {
+        sst->top_swap = !!enable;
+        sst_set_xor_mask(sst->xor);
     }
 }
 

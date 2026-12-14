@@ -170,6 +170,8 @@ extern void    uhci_onboard_close(uhci_t *dev);
 extern void    uhci_onboard_reset(uhci_t *dev);
 /* Its interrupt on the southbridge's own slot's INTx pin instead of PIRQD. */
 extern void    uhci_onboard_set_irq(uhci_t *dev, uint8_t *slotp, int pin);
+/* Its SVID/SID (2Ch-2Fh) read from src[0..3] (the ICH2: the IDE function's). */
+extern void    uhci_onboard_set_subsys(uhci_t *dev, const uint8_t *src);
 extern void    uhci_companion_close(uhci_t *dev);
 extern void    uhci_companion_reset(uhci_t *dev);
 extern void    uhci_route_port(uhci_t *dev, int port, usbn_device_t *d);   /* NULL: not ours now */

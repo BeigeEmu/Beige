@@ -208,6 +208,11 @@ typedef struct acpi_t {
     int         ich_no_reboot; /* ICH2: NO_REBOOT (D31:F0 D4h bit 1) */
     int         ich_thrm_dty_locked; /* ICH2: THRM_DTY written since reset */
     pc_timer_t  ich_tco_timer;
+    void      (*ich_tco_hook)(void *priv, int level); /* ICH2: the TCO interrupt (TCO_CNTL's IRQ), from intel_ich2.c */
+    void       *ich_tco_priv;
+    uint16_t    ich_bus_addr;  /* ICH2: BUS_ADDR_TRACK (4Ch), latched at a trap's SMI# */
+    uint8_t     ich_bus_cyc;   /* ICH2: BUS_CYC_TRACK (4Eh) */
+    int         ich_smbus_smi; /* ICH2: the SMBus controller's SMI# (SMBUS_SMI_STS, SMI_STS bit 16) */
     double      ich_swsmi_us;  /* ICH2: the software SMI timer's period (GEN_PMCON_3) */
     double      ich_per_us;    /* ICH2: the periodic SMI's period (GEN_PMCON_1) */
     pc_timer_t  ich_swsmi_timer;
@@ -335,7 +340,13 @@ extern void    acpi_sis5595_software_smi(void *priv);
    ctrl 0 = USB1 (SMI_STS bit 3), 1 = USB2 (bit 17). */
 extern void    acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level);
 /* ICH2: GEN_PMCON_1 PER_SMI_SEL and GEN_PMCON_3 SWSMI_RATE_SEL. */
-extern void    acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_rate_sel);
+extern void    acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_fast);
+extern void    acpi_ich_set_tco_hook(acpi_t *dev, void (*hook)(void *priv, int level), void *priv);
+extern void    acpi_ich_bios_write(acpi_t *dev);
+extern void    acpi_ich_smbus_smi(acpi_t *dev, int level);
+extern int     acpi_ich_trap_wanted(const acpi_t *dev, int which);
+extern void    acpi_ich_device_trap(acpi_t *dev, int which, uint16_t port, uint8_t write, uint8_t size);
+extern int     acpi_wake_resetting;
 extern void    acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout);
 extern void    acpi_ich_set_no_reboot(acpi_t *dev, int no_reboot);
 

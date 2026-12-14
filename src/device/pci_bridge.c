@@ -124,6 +124,99 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
     if ((dev->local == AGP_BRIDGE_ALI_M5247) && (addr >= 0x40))
         return;
 
+    /* Beige: the ICH2's hub interface to PCI bridge (82801BA datasheet 8.1):
+       only the registers below are writable, every other one is read-only
+       (reserved ones read 0). */
+    if (dev->local == PCI_BRIDGE_INTEL_ICH2) {
+        switch (addr) {
+            case 0x04:
+                /* 8.1.3 CMD: IOE, MSE, BME, Parity Error Response (bits 0-2, 6). */
+                val &= 0x47;
+                break;
+            case 0x05:
+                /* 8.1.3 CMD: SERR_EN (bit 8). */
+                val &= 0x01;
+                break;
+            case 0x07:
+                /* 8.1.4 PD_STS: bits 15-11 and 8 are R/WC. */
+                dev->regs[addr] &= ~(val & 0xf9);
+                return;
+            case 0x19:
+                /* 8.1.11 SBUS_NUM. */
+                pci_bridge_log("PCI Bridge %d: remapping from bus %02X to %02X\n", dev->bus_index, dev->regs[addr], val);
+                pci_remap_bus(dev->bus_index, val);
+                break;
+            case 0x1a:
+                /* 8.1.12 SUB_BUS_NUM. */
+                break;
+            case 0x1b:
+                /* 8.1.13 SMLT: bits 7-3. */
+                val &= 0xf8;
+                break;
+            case 0x1c:
+            case 0x1d:
+                /* 8.1.14/8.1.15 IOBASE/IOLIM: bits 3-0 hardwired to 0 (16-bit I/O only). */
+                val &= 0xf0;
+                break;
+            case 0x1f:
+                /* 8.1.16 SECSTS: bits 15-12 and 8 are R/WC (bit 11 is RO 0). */
+                dev->regs[addr] &= ~(val & 0xf1);
+                return;
+            case 0x20:
+            case 0x22:
+            case 0x24:
+            case 0x26:
+                /* 8.1.17-8.1.20 MEMBASE/MEMLIM/PREF_MEM_BASE/PREF_MEM_MLT: bits 3-0
+                   reserved, read-only 0 (no 64-bit prefetchable window). */
+                val &= 0xf0;
+                break;
+            case 0x21:
+            case 0x23:
+            case 0x25:
+            case 0x27:
+                break;
+            case 0x3e:
+                /* 8.1.24 BRIDGE_CNT: bits 0-3 and 5 (Master Abort Mode). */
+                val &= 0x2f;
+                break;
+            case 0x40:
+                /* 8.1.25 BRIDGE_CNT2: PCI_DAC_EN (bit 0). */
+                val &= 0x01;
+                break;
+            case 0x50:
+                /* 8.1.26 CNF: 32-Clock Retry Enable (bit 1), Discard Timer Mode (bit 2). */
+                val &= 0x06;
+                break;
+            case 0x51:
+                /* 8.1.26 CNF: Hole Enable (bit 8), HP_PCI_EN (bit 9). */
+                val &= 0x03;
+                break;
+            case 0x70:
+                /* 8.1.27 MTT: bits 7-3. */
+                val &= 0xf8;
+                break;
+            case 0x82:
+                /* 8.1.28 PCI_MAST_STS: R/WC. */
+                dev->regs[addr] &= ~val;
+                return;
+            case 0x90:
+                /* 8.1.29 ERR_CMD: SERR_DTT_EN (bit 1), SERR_RTA_EN (bit 2). */
+                val &= 0x06;
+                break;
+            case 0x92:
+                /* 8.1.30 ERR_STS: SERR_DTT (bit 1), SERR_RTA (bit 2), cleared by writing 1. */
+                dev->regs[addr] &= ~(val & 0x06);
+                return;
+            default:
+                /* 0Ch, 0Dh (PMLT), 18h (PBUS_NUM), 28h-33h, 38h-3Ch (INT_LINE),
+                   3Fh and the rest: read-only. */
+                return;
+        }
+
+        dev->regs[addr] = val;
+        return;
+    }
+
     switch (addr) {
         case 0x00:
         case 0x01:
@@ -532,10 +625,15 @@ pci_bridge_reset(void *priv)
         case PCI_BRIDGE_INTEL_ICH2:
             /* Beige: the 82801BA's D30:F0, as the ICH4 datasheet's (8.1,
                the same bridge): PCICMD 0001h, PCISTS 0080h, secondary
-               status 0280h; revision 05h (the ICH2's B1 stepping). */
+               status 0280h; revision 05h (the ICH2's B5 stepping, per the
+               specification update's revision ID table; B1 is 02h).
+               8.1: IOBASE F0h, IOLIM 00h, MEMBASE and PREF_MEM_BASE FFF0h,
+               the limits 0000h (set after the generic defaults below);
+               MTT 20h. */
             dev->regs[0x04] = 0x01;
             dev->regs[0x06] = 0x80;
             dev->regs[0x08] = 0x05;
+            dev->regs[0x70] = 0x20;
             break;
 
         case AGP_BRIDGE_VIA_597:
@@ -557,7 +655,7 @@ pci_bridge_reset(void *priv)
     dev->regs[0x0e] = 0x01; /* bridge header */
 
     /* IO BARs */
-    if (AGP_BRIDGE(dev->local))
+    if (AGP_BRIDGE(dev->local) || (dev->local == PCI_BRIDGE_INTEL_ICH2))
         dev->regs[0x1c] = 0xf0;
     else
         dev->regs[0x1c] = dev->regs[0x1d] = 0x01;
@@ -573,7 +671,7 @@ pci_bridge_reset(void *priv)
     }
 
     /* prefetchable memory limits */
-    if (AGP_BRIDGE(dev->local)) {
+    if (AGP_BRIDGE(dev->local) || (dev->local == PCI_BRIDGE_INTEL_ICH2)) {
         dev->regs[0x20] = dev->regs[0x24] = 0xf0;
         dev->regs[0x21] = dev->regs[0x25] = 0xff;
     } else {

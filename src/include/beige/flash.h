@@ -156,6 +156,7 @@ extern const device_t micron_flash_x00_t_device;
 
 extern void sst_set_xor(int enable);
 extern void sst_set_xor_mask(uint32_t mask);
+extern void sst_set_top_swap(int enable);
 
 extern const device_t sst_flash_29ee010_device;
 extern const device_t sst_flash_29ee020_device;

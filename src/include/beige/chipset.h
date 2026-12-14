@@ -195,6 +195,13 @@ typedef struct ioapic_legacy_irq_routing_t {
    p. 116). Its window is decoded while the southbridge's Internal APIC
    Enable says so (ioapic_set_window_enabled). */
 #define IOAPIC_VARIANT_VIA                0x00004000
+/* The I/O APIC inside the Intel ICH2 (82801BA datasheet 5.8, 9.5): twenty-four
+   inputs, all interrupts (INTIN23 is PIRQH: no SMI# input, and the spec update's
+   clarification 6 says it sends no SMI), the IRQ Pin Assertion register at
+   FEC00020h and the EOI register at FEC00040h (9.5.4, 9.5.5), BOOT_CONFIG at
+   index 03h (9.5.9), version 20h with PRQ set. Its window is decoded while
+   GEN_CNTL's APIC_EN (D31:F0 D1h bit 0) is set (ioapic_set_window_enabled). */
+#define IOAPIC_VARIANT_ICH2               0x00010000
 
 /* Append-only save ABI: loaders gate each later field by version. */
 #define IOAPIC_STATE_VERSION          13

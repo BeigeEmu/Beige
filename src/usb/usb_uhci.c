@@ -168,6 +168,7 @@ typedef struct uhci_t {
     uint8_t  int_pin;        /* onboard: the Interrupt Pin register (3Dh)    */
     int      companion;      /* function 0 of an EHCI card                   */
     int      onboard;        /* a southbridge's function: LEGSUP works       */
+    const uint8_t *subsys;   /* Beige: onboard, 2Ch-2Fh read from here (the ICH2's IDE function's) */
     uint8_t  irq_state;
     int      irq_level;      /* the USB interrupt, before LEGSUP routes it   */
 
@@ -1001,11 +1002,19 @@ uhci_pci_read(int func, int addr, UNUSED(int len), void *priv)
 
     if (func > 0)
         return 0xff;
+    /* Beige: the ICH2's SVID/SID read what the BIOS wrote into the IDE
+       function's (82801BA datasheet 11.1.10, 11.1.11). */
+    if (dev->subsys && ((addr & 0xfc) == 0x2c))
+        return dev->subsys[addr & 0x03];
     return dev->pci_conf[addr & 0xff];
 }
 
 /* A PIIX3 (8086:7020) has MSTAT at 6Ah; a PIIX4 (8086:7112) does not. */
 #define UHCI_IS_PIIX3(dev) (((dev)->pci_conf[0x02] | ((dev)->pci_conf[0x03] << 8)) == 0x7020)
+/* Beige: the ICH2's two (82801BA D31:F2 8086:2442, D31:F4 8086:2444). */
+#define UHCI_DID(dev)      ((dev)->pci_conf[0x02] | ((dev)->pci_conf[0x03] << 8))
+#define UHCI_IS_ICH2(dev)  ((dev)->onboard && (((dev)->pci_conf[0x00] | ((dev)->pci_conf[0x01] << 8)) == 0x8086) && \
+                            ((UHCI_DID(dev) == 0x2442) || (UHCI_DID(dev) == 0x2444)))
 
 void
 uhci_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
@@ -1029,6 +1038,9 @@ uhci_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             dev->pci_conf[addr] &= ~(val & 0xf9);
             break;
         case 0x0d:
+            /* Beige: the ICH2 has no MLT (11.1: not listed, reserved). */
+            if (UHCI_IS_ICH2(dev))
+                break;
             dev->pci_conf[addr] = dev->onboard ? (val & 0xf0) : val;
             break;
         case 0x20:
@@ -1054,8 +1066,13 @@ uhci_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             break;
         case 0xff:
             /* PIIX4: bit 4 the RTC index read-back, done by the southbridge. */
-            if (dev->onboard && !UHCI_IS_PIIX3(dev))
+            if (dev->onboard && !UHCI_IS_PIIX3(dev) && !UHCI_IS_ICH2(dev))
                 dev->pci_conf[addr] = val & 0x10;
+            break;
+        case 0xc4:
+            /* Beige: the ICH2's USB_RES, PORT0EN/PORT1EN (11.1.16). */
+            if (UHCI_IS_ICH2(dev))
+                dev->pci_conf[addr] = val & 0x03;
             break;
         case 0xc0 ... 0xc1:
             /* The legacy-support register: does its work onboard, kept on a card. */
@@ -1275,8 +1292,8 @@ uhci_onboard_init_conf(uhci_t *dev, const usbn_pci_id_t *id)
     c[0x3d] = dev->int_pin ? dev->int_pin : 0x04;   /* INTD: PIRQD */
     if (UHCI_IS_PIIX3(dev))
         c[0x6a] = 0x01;   /* MSTAT: 48 MHz USB clock */
-    else
-        c[0xff] = 0x10;
+    else if (!UHCI_IS_ICH2(dev))
+        c[0xff] = 0x10;   /* Beige: reserved (reads 0) on the ICH2 */
     c[0xc0] = 0x00;   /* LEGSUP: 2000h, the interrupt to PIRQD */
     c[0xc1] = 0x20;
 }
@@ -1298,6 +1315,15 @@ uhci_onboard_create(const usbn_pci_id_t *id, void (*legacy_smi)(void *priv, int 
     if (usbn_set_root(&uhci_root_ops, dev, 0))
         usbn_restore_ports();
     return dev;
+}
+
+/* Beige: the ICH2's SVID/SID (2Ch-2Fh) are read-only and read what the BIOS
+   wrote into the IDE function's (82801BA datasheet 11.1.10, 11.1.11): src
+   points at those 4 bytes, NULL reads the function's own. */
+void
+uhci_onboard_set_subsys(uhci_t *dev, const uint8_t *src)
+{
+    dev->subsys = src;
 }
 
 /* Beige: an onboard UHCI raising another of its southbridge's INTx pins,

@@ -2891,6 +2891,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Audio to Disabled). Award 6.00PG there reports a CMOS checksum error at every cold boot until setup is
     saved. Open: Win2000 (needs 8086:244B in CriticalDeviceDatabase), CUSL2-C sound (no ICH2 SoundMAX
     driver in the library), the J815EPDA's 800 MHz CPU shown as "533E MHz".
+    ICH2 completed against its datasheet (290687-002) and spec update (2026-12-14, branch `ich2-complete`; report
+    `F:\Claude\Beige\Reports\ICH2 completion 2026-12-14.md`): revision 05h (B5); write masks and reserved
+    offsets for every function (LPC, IDE, SMBus, both UHCIs, AC'97, the hub-to-PCI bridge); RTC 72h/76h always
+    decoded, 74h/76h the standard bank or upper bank by RTC_CONF U128E (`nvr_at_set_upper_alias()`; also right on the
+    PIIX4/ALi now); GPIO masks, defaults and resume-well bits kept across an S3 wake; BIOS_CNTL BLE gives TCO
+    BIOSWR_STS + SMI; GEN_STS TOP_SWAP inverts A16 of the top 128 KB of the SST flash (`sst_set_top_swap()`); GEN_CNTL
+    APIC_EN gates the I/O APIC window (both boards' BIOSes set it); the ICH2 I/O APIC (`IOAPIC_VARIANT_ICH2`) is
+    version 20h, 24 pins, no SMI pin (INTIN23 was the 82093AA's SMI pin, but only with SMI delivery: Windows' fixed
+    entry for USB2 always worked), BOOT_CONFIG and the 20h/40h assertion/EOI registers; TCO: TCO_INT through TCO_CNTL
+    to IRQ 9-11 / INTIN20-23 or SCI (TCOSCI_EN), NMI_NOW/NMI2SMI, SW_IRQ_GEN, DAT_OUT, the R/WC masks; SMBus: host
+    interrupt on INTB (it shows IRQ 11 in the 815EP POST listing), SMB_SMI_EN, byte-by-byte blocks with BYTE_DONE,
+    I2C read, KILL, HOSTC kept in the resume well; the software SMI timer at 64 ms or 1.5 ms (A1h bit 2); device
+    activity monitors: DEVACT_STS/DEVTRAP_EN through I/O traps (four IDE drives by the selected drive, LPT/COM/FDC
+    by the LPC decode, SB16/MSS, MIDI, AdLib, KBC), monitors 4-7 (C4h-CDh, base + 4-bit mask), DEVMON_STS and the
+    bus trackers 4Ch-4Eh. The CUSL2-C's Award BIOS turns PERIODIC_EN on and DEVACT_STS fills (102Fh in DOS). Not
+    modelled: GPE1 GPIs, the IRQ1/12 latches, COPR_ERR_EN, LPC decode ranges, the LAN function, S4/S5 wake. Tests:
+    `tests/acpi` (TCO causes, SWSMI rate, device traps).
     Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
     ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
     `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS), an 815E with its on-board graphics
