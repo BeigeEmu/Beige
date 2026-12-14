@@ -48,6 +48,9 @@ extern "C" {
 #include <beige/midi.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/fdc_ext.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
 }
 
 #include <QStackedWidget>
@@ -376,6 +379,12 @@ int
 Settings::currentHdc(int i) const
 {
     return (storageControllers != nullptr) ? storageControllers->hdcCard(i) : hdc_current[i];
+}
+
+int
+Settings::currentFdc() const
+{
+    return (storageControllers != nullptr) ? storageControllers->fdcCard() : fdc_current[0];
 }
 
 int
