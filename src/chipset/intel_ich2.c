@@ -81,6 +81,9 @@ typedef struct ich2_t {
     nvr_t         *nvr;
     port_92_t     *port_92;
     void          *ac97;
+    void          *ioapic;    /* Beige: the board's I/O APIC, for SCI_IRQ_SEL 100b-111b */
+    uint8_t        sci_pin;   /* the I/O APIC input SCI is steered to (20-23), 0 for none */
+    uint8_t        sci_level; /* SCI as the ACPI block raises it */
 } ich2_t;
 
 #ifdef ENABLE_ICH2_LOG
@@ -244,16 +247,60 @@ ich2_gpio_reset(ich2_t *dev)
     dev->gpio[0x0f] = 0x1f;
 }
 
+/* SCI on I/O APIC inputs 20-23: a level source of its own on that input,
+   shared with PIRQE-H, the polarity the OS programs for it. */
+static void
+ich2_sci_apic_update(ich2_t *dev)
+{
+    if (dev->ioapic == NULL)
+        return;
+    for (uint8_t pin = 20; pin <= 23; pin++)
+        ioapic_chip_irq(dev->ioapic, pin, dev->sci_level && (pin == dev->sci_pin));
+}
+
+static void
+ich2_acpi_sci(void *priv, int set)
+{
+    ich2_t *dev = (ich2_t *) priv;
+
+    dev->sci_level = !!set;
+    ich2_sci_apic_update(dev);
+}
+
+void
+ich2_set_ioapic(void *priv, void *ioapic)
+{
+    ich2_t *dev = (ich2_t *) priv;
+
+    if (dev == NULL)
+        return;
+    dev->ioapic = ioapic;
+    ich2_sci_apic_update(dev);
+}
+
 static void
 ich2_acpi_handlers(ich2_t *dev)
 {
     const uint8_t *fregs = dev->regs[0];
-    static const int sci_irq[8] = { 9, 10, 11, 9, 9, 9, 9, 9 };
+    const uint8_t  sel   = fregs[0x44] & 0x07;
+    static const int sci_irq[4] = { 9, 10, 11, 9 };
 
     dev->acpi_base = (fregs[0x40] & 0x80) | (fregs[0x41] << 8);
     acpi_update_io_mapping(dev->acpi, dev->acpi_base, !!(fregs[0x44] & 0x10));
-    /* SCI_IRQ_SEL: IRQ 9, 10 or 11; 20 and 21 are I/O APIC inputs. */
-    acpi_set_irq_line(dev->acpi, sci_irq[fregs[0x44] & 0x07]);
+    /* SCI_IRQ_SEL (datasheet 290687-002, 9.1.11): 000-010 IRQ 9-11 (011
+       reserved), 100-111 IRQ 20-23, the I/O APIC's inputs only: no 8259
+       line then. The ASUS P4B's BIOS selects IRQ 22 (110b) and its MADT
+       says ISA IRQ 9 -> GSI 22, level low; with the SCI left on IRQ 9
+       Windows 2000's ACPI HAL never got it, never carried the PM timer's
+       top bit and its performance counter wrapped every 4.7 s. */
+    if (sel & 0x04) {
+        dev->sci_pin = 20 + (sel & 0x03);
+        acpi_set_irq_line(dev->acpi, 0);
+    } else {
+        dev->sci_pin = 0;
+        acpi_set_irq_line(dev->acpi, sci_irq[sel]);
+    }
+    ich2_sci_apic_update(dev);
 }
 
 /* BIOSWE (BIOS_CNTL bit 0) lets writes through to the firmware hub. */
@@ -764,6 +811,7 @@ ich2_init(UNUSED(const device_t *info))
     dev->acpi = device_add(&acpi_intel_ich2_device);
     acpi_set_slot(dev->acpi, dev->pci_slot);
     acpi_set_nvr(dev->acpi, dev->nvr);
+    acpi_set_sci_hook(dev->acpi, ich2_acpi_sci, dev);
 
     /* AC'97: the audio and modem controllers on INTB. */
     dev->ac97 = device_add(&ac97_ich_device);

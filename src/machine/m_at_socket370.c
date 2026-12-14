@@ -1257,6 +1257,7 @@ machine_at_m790mr_init(const machine_t *model)
 /* Beige: the clock synthesizer machine_at_ich2_common_init() fitted (the 815's
    CK815), for the board's own setup after it. */
 static void *ich2_clock;
+static void *ich2_sb; /* the ICH2 itself, for the boards that wire its SCI to their I/O APIC */
 
 /* Beige: the JEN jumper of the ASUS boards with an AS99127F, its 84h bit 0
    (set in jumper mode, read by the boot block). JumperFree, the BIOS opens
@@ -1403,7 +1404,7 @@ machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, c
         pci_register_slot(0x02, PCI_CARD_VIDEO, 1, 0, 0, 0);
 
     device_add(mch);
-    device_add(&ich2_device);
+    ich2_sb = device_add(&ich2_device);
     bus = pci_bridge_get_bus_index(device_add(&ich2_hub_bridge_device));
     for (int i = 0; i < nslots; i++)
         pci_register_bus_slot(bus, slots[i][0], PCI_CARD_NORMAL, slots[i][1], slots[i][2], slots[i][3], slots[i][4]);
@@ -1494,6 +1495,8 @@ machine_at_p4b_init(const machine_t *model)
         void *ioapic = device_add(&ioapic_ich2_device);
 
         ioapic_set_legacy_irq_routing(ioapic, &ich2_irq_routing);
+        /* Its BIOS steers SCI to IRQ 22 (ACPI_CNTL 16h), an input of this one. */
+        ich2_set_ioapic(ich2_sb, ioapic);
     }
 
     device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));

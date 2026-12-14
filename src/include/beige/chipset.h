@@ -140,6 +140,7 @@ extern const device_t slc90e66_device;
 
 /* Intel ICH2 */
 extern const device_t ich2_device;
+extern void           ich2_set_ioapic(void *priv, void *ioapic);
 extern const device_t ich2_hub_bridge_device; /* pci_bridge.c */
 
 /* APIC devices are board-wiring entry points; chip/LAPIC internals stay opaque. */
