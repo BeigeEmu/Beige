@@ -45,7 +45,9 @@ always_log(const char *fmt, ...)
 }
 
 STUB_DATA(cpu_states)
+#ifndef VIRGE_PLAIN_TEST
 STUB_DATA(cpuclock)
+#endif
 STUB_FUNC(ddc_close)
 STUB_FUNC(ddc_init)
 STUB_FUNC(debug_cmd_set_device_hook)
@@ -69,7 +71,9 @@ STUB_FUNC(mem_mapping_set_addr)
 STUB_FUNC(mem_mapping_set_handler)
 STUB_FUNC(mem_mapping_set_write_l_run)
 STUB_FUNC(pci_add_card)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(pci_irq)
+#endif
 STUB_FUNC(rom_init)
 STUB_FUNC(rom_present)
 STUB_FUNC(svga_close)
@@ -94,6 +98,7 @@ STUB_FUNC(svga_render_32bpp_highres)
 STUB_FUNC(svga_render_32bpp_lowres)
 STUB_FUNC(svga_render_8bpp_highres)
 STUB_FUNC(svga_render_8bpp_lowres)
+STUB_FUNC(svga_render_blank)
 STUB_FUNC(svga_set_ramdac_type)
 STUB_FUNC(svga_vert_int_active)
 STUB_FUNC(svga_vert_int_crtc_write)
@@ -103,15 +108,23 @@ STUB_FUNC(svga_writew_linear)
 STUB_FUNC(thread_create_event)
 STUB_FUNC(thread_create_named)
 STUB_FUNC(thread_destroy_event)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(thread_reset_event)
+#endif
 STUB_FUNC(thread_wait)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(thread_wait_event)
+#endif
 STUB_FUNC(timer_add)
 STUB_FUNC(timer_disable)
 STUB_FUNC(timer_on_auto)
 STUB_FUNC(tvp3026_conv_16to32)
+#ifndef VIRGE_PLAIN_TEST
 STUB_DATA(video_15to32)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_DATA(video_16to32)
+#endif
 STUB_FUNC(video_clamp_vram)
 STUB_FUNC(video_force_resize_set_monitor)
 STUB_FUNC(video_inform_card)
@@ -125,7 +138,9 @@ STUB_FUNC(vinput_init)
 STUB_FUNC(vinput_line)
 STUB_FUNC(vinput_next_field)
 STUB_FUNC(vinput_width)
+#ifndef VIRGE_PLAIN_TEST
 STUB_DATA(xga_active)
+#endif
 
 /* The ViRGE's video decoder (vid_saa711x.c), never reached by the 3D engine. */
 STUB_FUNC(saa711x_init_config)
