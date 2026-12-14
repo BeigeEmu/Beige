@@ -535,6 +535,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "鍵盤:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "鍵盤"
 
@@ -634,37 +643,37 @@ msgstr "MKE/Panasonic 介面 (創巨)"
 msgid "IDE controller"
 msgstr "IDE 控制器"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "IDE 控制器 (雙通道)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "PC/AT IDE 控制器"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "PC/AT IDE 控制器 (雙通道)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "PC/AT XTIDE (僅主通道)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "PS/2 AT XTIDE (1.1.5) (僅主通道)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (第三及第四)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (第三及第四)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (第三及第四)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "McIDE 控制器"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "第三 IDE 控制器"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "第四 IDE 控制器"
 
 msgid "Hard disk controllers"
@@ -1257,6 +1266,27 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
+msgid "Onboard: %1"
+msgstr "板載：%1"
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1379,6 +1409,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "監視器處於睡眠模式"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "GLSL 著色器"
@@ -2609,6 +2642,27 @@ msgstr "環繞聲模組"
 msgid "SB Address"
 msgstr "SB 位址"
 
+msgid "SB Address (SW1-3)"
+msgstr "SB 位址 (SW1-3)"
+
+msgid "SB IRQ (SW4-5)"
+msgstr "SB IRQ (SW4-5)"
+
+msgid "Initial DMA"
+msgstr "初始 DMA"
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr "啟用 OPN (SW6, JP4/JP5)"
+
+msgid "OPN Address (SW7)"
+msgstr "OPN 位址 (SW7)"
+
+msgid "OPN IRQ (SW8-9)"
+msgstr "OPN IRQ (SW8-9)"
+
+msgid "Enable ASP (JP2/JP3)"
+msgstr "啟用 ASP (JP2/JP3)"
+
 msgid "Adlib Address"
 msgstr "Adlib 位址"
 
@@ -3658,6 +3712,15 @@ msgstr "音訊輸出裝置:"
 msgid "System Default"
 msgstr "系統預設"
 
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "無法開啟影映或資料夾 \"%s\"。"
 
@@ -4699,4 +4762,70 @@ msgid "A00 (Japanese)"
 msgstr ""
 
 msgid "A02 (European)"
+msgstr ""
+
+msgid "Hardware Monitor"
+msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""
+
+msgid "%1x"
+msgstr ""
+
+msgid "&Properties…"
+msgstr ""
+
+msgid "CD-ROM drive properties"
+msgstr ""
+
+msgid "Floppy drive properties"
+msgstr ""
+
+msgid "Hard disk properties"
+msgstr ""
+
+msgid "MD DATA drive properties"
+msgstr ""
+
+msgid "Magneto-optical drive properties"
+msgstr ""
+
+msgid "Removable disk drive properties"
+msgstr ""
+
+msgid "Tape drive properties"
+msgstr ""
+
+msgid "FDC %1"
+msgstr ""
+
+msgid "Add a new CD-ROM drive"
+msgstr ""
+
+msgid "Add a new MD DATA drive"
+msgstr ""
+
+msgid "Add a new floppy drive"
+msgstr ""
+
+msgid "Add a new magneto-optical drive"
+msgstr ""
+
+msgid "Add a new removable disk drive"
+msgstr ""
+
+msgid "Add a new tape drive"
+msgstr ""
+
+msgid "No drives"
+msgstr ""
+
+msgid "No free channels"
+msgstr ""
+
+msgid "Parallel port"
 msgstr ""

@@ -36,6 +36,7 @@ int             mouse_live(void) { return fake_live; }
 const device_t *mouse_get_device(int m) { (void) m; return NULL; }
 int             mouse_get_buttons_ex(void) { return fake_b; }
 void            mouse_set_buttons(int b) { (void) b; }
+void            keyboard_set_soft_layout(int l) { (void) l; }
 void            device_context(const device_t *d) { (void) d; }
 void            device_context_restore(void) { }
 int             device_get_config_int(const char *n) { (void) n; return 0; }
@@ -156,7 +157,13 @@ test_keyboard_descriptors(void)
     CHECK((n == 18) && (buf[8] == 0xb0) && (buf[9] == 0x86) && (buf[10] == 1) && (buf[4] == 0) && (buf[17] == 1),
           "device descriptor: 86B0:0001, class in the interface, one configuration");
     n = ctrl_in(0x80, 0x06, 0x0200, 0, 255, buf);
-    CHECK((n == 34) && (buf[4] == 1), "configuration: 34 bytes, one interface (%d)", n);
+    CHECK((n == 59) && (buf[2] == 59) && (buf[4] == 2), "configuration: 59 bytes, two interfaces (%d)", n);
+    /* Interface 1 (upstream PR 9787): HID, no boot protocol, its HID descriptor before endpoint 82. */
+    CHECK((buf[34 + 1] == 0x04) && (buf[34 + 2] == 1) && (buf[34 + 5] == 3) && (buf[34 + 6] == 0) && (buf[34 + 7] == 0),
+          "interface 1: HID, no boot protocol");
+    CHECK((buf[43 + 1] == 0x21) && (buf[52 + 1] == 0x05) && (buf[52 + 2] == 0x82) && (buf[52 + 3] == 3),
+          "interface 1: HID descriptor, then interrupt IN endpoint 82");
+    const int xlen = buf[43 + 7] | (buf[43 + 8] << 8);
     CHECK((buf[9 + 5] == 3) && (buf[9 + 6] == 1) && (buf[9 + 7] == 1), "a HID boot keyboard");
     CHECK(buf[25 + 4] == 33, "ANSI: country code 33 (US)");
     CHECK((buf[18 + 2] == 0x81) && (buf[18 + 3] == 3), "interrupt IN endpoint 81");
@@ -170,14 +177,19 @@ test_keyboard_descriptors(void)
     n = ctrl_in(0x80, 0x06, 0x0302, 0x0409, 255, buf);
     CHECK((n == 2 + 2 * 18) && (buf[2] == 'B') && (buf[4] == 'e'), "product string (%d)", n);
     CHECK(ctrl_in(0x80, 0x06, 0x0f00, 0, 255, buf) < 0, "an unknown descriptor stalls");
-    CHECK(ctrl_in(0x81, 0x06, 0x2200, 1, 255, buf) < 0, "no interface 1");
+    n = ctrl_in(0x81, 0x06, 0x2200, 1, 255, buf);
+    CHECK((n == xlen) && (buf[1] == 0x0c) && (buf[n - 1] == 0xc0), "interface 1's report descriptor (%d of %d)", n, xlen);
+    n = ctrl_in(0x81, 0x06, 0x2100, 1, 9, buf);
+    CHECK((n == 9) && (buf[1] == 0x21) && ((buf[7] | (buf[8] << 8)) == xlen), "interface 1's HID descriptor");
+    CHECK(ctrl_in(0x81, 0x06, 0x2200, 2, 255, buf) < 0, "no interface 2");
 
     CHECK(intr(buf) == USBN_STALL, "endpoint 1 before SET_CONFIGURATION");
     CHECK(ctrl_out(0x00, 0x09, 2, 0, NULL, 0) < 0, "no configuration 2");
     CHECK(ctrl_out(0x00, 0x09, 1, 0, NULL, 0) == 0, "SET_CONFIGURATION 1");
     n = ctrl_in(0x80, 0x08, 0, 0, 1, buf);
     CHECK((n == 1) && (buf[0] == 1), "GET_CONFIGURATION");
-    CHECK(d->packet(d, USB_PID_IN, 2, buf, 8) == USBN_STALL, "no endpoint 2");
+    CHECK(d->packet(d, USB_PID_IN, 2, buf, 8) == USBN_NAK, "endpoint 2: nothing to report");
+    CHECK(d->packet(d, USB_PID_IN, 3, buf, 8) == USBN_STALL, "no endpoint 3");
     n = ctrl_in(0x80, 0x00, 0, 0, 2, buf);
     CHECK((n == 2) && !(buf[0] & 0x02), "GET_STATUS: remote wakeup off");
     CHECK(ctrl_out(0x00, 0x03, 1, 0, NULL, 0) == 0, "SET_FEATURE(DEVICE_REMOTE_WAKEUP)");
@@ -271,6 +283,58 @@ test_keyboard(void)
 }
 
 /* Each layout: its country code and the keys it has beyond the 101. */
+/* Interface 1: the Consumer and System Control keys (upstream PR 9787). */
+static void
+test_keyboard_ext(void)
+{
+    uint8_t buf[16];
+    int     n;
+
+    d = usbn_hid_create_keyboard(KBD_101_KEY);
+    enumerate();
+    intr(buf);
+    frames(1);
+    CHECK(usbn_hid_keyboard_active(), "ext: driven");
+    CHECK(ctrl_out(0x21, 0x0a, 0, 1, NULL, 0) == 0, "ext: SET_IDLE to interface 1 taken");
+    CHECK(ctrl_out(0x21, 0x0b, 0, 1, NULL, 0) < 0, "ext: no SET_PROTOCOL (not a boot device)");
+
+    usbn_hid_key(1, 0x130);  /* Volume Up (E0 30) */
+    memset(buf, 0xee, sizeof(buf));
+    n = d->packet(d, USB_PID_IN, 2, buf, 8);
+    CHECK((n == 7) && (buf[0] == 1) && (buf[1] == 0xe9) && (buf[2] == 0x00) && (buf[3] == 0) && (buf[5] == 0),
+          "Volume Up: report 1, usage 00E9 (n=%d %02X %02X %02X)", n, buf[0], buf[1], buf[2]);
+    CHECK(intr(buf) == USBN_NAK, "ext: nothing on endpoint 1");
+    usbn_hid_key(1, 0x130);  /* the host's typematic: no change */
+    CHECK(d->packet(d, USB_PID_IN, 2, buf, 8) == USBN_NAK, "ext: a repeat is no change");
+    usbn_hid_key(1, 0x122);  /* Play/Pause */
+    n = d->packet(d, USB_PID_IN, 2, buf, 8);
+    CHECK((n == 7) && (buf[1] == 0xe9) && (buf[3] == 0xcd), "two Consumer keys, in press order");
+    n = ctrl_in(0xa1, 0x01, 0x0101, 1, 7, buf);
+    CHECK((n == 7) && (buf[0] == 1) && (buf[1] == 0xe9) && (buf[3] == 0xcd), "ext: GET_REPORT, report 1 (%d)", n);
+    usbn_hid_key(0, 0x130);
+    usbn_hid_key(0, 0x122);
+    n = d->packet(d, USB_PID_IN, 2, buf, 8);
+    CHECK((n == 7) && (buf[1] == 0xcd) && (buf[3] == 0), "Volume Up released");
+    n = d->packet(d, USB_PID_IN, 2, buf, 8);
+    CHECK((n == 7) && (buf[1] == 0) && (buf[3] == 0), "all Consumer keys up");
+
+    usbn_hid_key(1, 0x15f);  /* Sleep (E0 5F) */
+    n = d->packet(d, USB_PID_IN, 2, buf, 8);
+    CHECK((n == 2) && (buf[0] == 2) && (buf[1] == 0x02), "Sleep: report 2, bit 1 (n=%d %02X %02X)", n, buf[0], buf[1]);
+    usbn_hid_key(0, 0x15f);
+    n = d->packet(d, USB_PID_IN, 2, buf, 8);
+    CHECK((n == 2) && (buf[1] == 0), "Sleep released");
+    CHECK(d->packet(d, USB_PID_IN, 2, buf, 8) == USBN_NAK, "ext: nothing left");
+
+    CHECK(ctrl_out(0x02, 0x03, 0, 0x82, NULL, 0) == 0, "SET_FEATURE(ENDPOINT_HALT) on 82");
+    CHECK(d->packet(d, USB_PID_IN, 2, buf, 8) == USBN_STALL, "endpoint 82 halted");
+    n = ctrl_in(0x82, 0x00, 0, 0x82, 2, buf);
+    CHECK((n == 2) && (buf[0] == 1), "GET_STATUS(82): halted");
+    CHECK(ctrl_out(0x02, 0x01, 0, 0x82, NULL, 0) == 0, "CLEAR_FEATURE(ENDPOINT_HALT) on 82");
+    CHECK(d->packet(d, USB_PID_IN, 2, buf, 8) == USBN_NAK, "endpoint 82 runs again");
+    d->destroy(d);
+}
+
 static void
 test_layouts(void)
 {
@@ -406,6 +470,7 @@ main(void)
 {
     test_keyboard_descriptors();
     test_keyboard();
+    test_keyboard_ext();
     test_layouts();
     test_mouse();
     test_mouse_buttons();

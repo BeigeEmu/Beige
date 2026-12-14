@@ -831,7 +831,8 @@ const device_t st506_wd1010_device = {
     .available     = NULL,
     .speed_changed = NULL,
     .force_redraw  = NULL,
-    .config        = NULL
+    .config        = NULL,
+    .short_name    = "WD1010"
 };
 
 const device_t st506_wd2010_device = {

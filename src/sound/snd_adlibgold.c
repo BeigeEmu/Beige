@@ -52,6 +52,7 @@ typedef struct adgold_t {
     int     midi_w;
     int     midi_used;
     int     uart_in;
+    midi_tx_t midi_tx;
     int     uart_out;
     int     sysex;
 
@@ -671,12 +672,16 @@ adgold_write(uint16_t addr, uint8_t val, void *priv)
                     } else
                         adgold->adgold_mma_status &= ~0x8c;
 
+                    if (!adgold->uart_out) {
+                        midi_tx_reset(&adgold->midi_tx);
+                        adgold->adgold_mma_status &= ~0x08;
+                    }
                     adgold_update_irq_status(adgold);
                     break;
 
                 case 0xe:
                     if (adgold->uart_out) {
-                        midi_raw_out_byte(val);
+                        midi_tx_write(&adgold->midi_tx, val);
 
                         adgold->adgold_mma_status &= ~0x08;
                         adgold_update_irq_status(adgold);
@@ -686,7 +691,8 @@ adgold_write(uint16_t addr, uint8_t val, void *priv)
                 default:
                     break;
             }
-            adgold->adgold_mma_regs[0][adgold->adgold_mma_addr] = val;
+            if (adgold->adgold_mma_addr < 0xe)
+                adgold->adgold_mma_regs[0][adgold->adgold_mma_addr] = val;
             if ((adgold->adgold_mma_addr == 0x9) || (adgold->adgold_mma_addr == 0xc))
                 adgold_mma_rec_update(adgold);
             break;
@@ -787,8 +793,10 @@ adgold_read(uint16_t addr, void *priv)
 
         case 3:
             if (adgold->adgold_38x_state) {
-                if (adgold->adgold_38x_addr >= 0x19)
+                if (adgold->adgold_38x_addr >= 0x19) {
                     temp = 0xff;
+                    break;
+                }
                 switch (adgold->adgold_38x_addr) {
                     case 0x00: /*Control/ID*/
                         if (adgold->surround_enabled)
@@ -812,8 +820,10 @@ adgold_read(uint16_t addr, void *priv)
             adgold_update_irq_status(adgold);
             break;
         case 5:
-            if (adgold->adgold_mma_addr >= 0xf)
+            if (adgold->adgold_mma_addr >= 0xf) {
                 temp = 0xff;
+                break;
+            }
             switch (adgold->adgold_mma_addr) {
                 case 6: /*Timer 2 low*/
                     adgold->adgold_mma.timer2_read = adgold->adgold_mma.timer2_count;
@@ -849,7 +859,7 @@ adgold_read(uint16_t addr, void *priv)
             }
             break;
         case 7:
-            if (adgold->adgold_mma_addr >= 0xf)
+            if (adgold->adgold_mma_addr >= 0xe)
                 temp = 0xff;
             else if (adgold->adgold_mma_addr == 0xb) /* Beige: PCM data (the record FIFO) */
                 temp = adgold_mma_fifo_read(adgold, 1);
@@ -944,7 +954,7 @@ adgold_timer_poll(void *priv)
 
     if (adgold->adgold_midi_ctrl & 0x3f) {
         if ((adgold->adgold_midi_ctrl & 0x3f) != 0x3f) {
-            if (adgold->uart_out)
+            if (adgold->uart_out && midi_tx_ready(&adgold->midi_tx))
                 adgold->adgold_mma_status |= 0x08;
             if (adgold->adgold_midi_ctrl & 0x10)
                 adgold->adgold_mma_status |= 0x80;
@@ -1412,6 +1422,7 @@ adgold_init(UNUSED(const device_t *info))
     if (adgold->gameport_enabled)
         gameport_remap(gameport_add(&gameport_201_device), 0x201);
 
+    midi_tx_init(&adgold->midi_tx, NULL, 1, NULL, NULL);
     timer_add(&adgold->adgold_mma_timer_count, adgold_timer_poll, adgold, 1);
 
     adgold->src_snd = sound_source_add_stream(I_NORMAL, adgold_get_buffer, adgold);

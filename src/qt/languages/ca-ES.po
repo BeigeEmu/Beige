@@ -534,6 +534,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "Teclat:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "Teclat"
 
@@ -633,37 +642,37 @@ msgstr "Interfície MKE/Panasonic (Creative)"
 msgid "IDE controller"
 msgstr "Controladora IDE"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "Controladora IDE (dos canals)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "Controladora IDE PC/AT"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "Controladora IDE PC/AT (dos canals)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "XTIDE PC/AT (només primàri)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "XTIDE AT PS/2 (1.1.5) (només primàri)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (tercari i quaternari)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (tercari i quaternari)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (tercari i quaternari)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "Controladora McIDE"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Controlador IDE terciari"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Controlador IDE quaternari"
 
 msgid "Hard disk controllers"
@@ -1238,6 +1247,24 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1360,6 +1387,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "Monitor en suspens"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "Shaders GLSL"
@@ -2039,41 +2069,17 @@ msgstr "%1 (eix X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (eix Y)"
 
-msgid "PCI devices"
-msgstr "Dispositius PCI"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "Dispositius PCI…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "Cap dispositiu PCI."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "Llista de dispositius PCI:"
-
-msgid "MCA devices"
-msgstr "Dispositius MCA"
-
-msgid "&MCA devices…"
-msgstr "Dispositius MCA…"
-
-msgid "No MCA devices."
-msgstr "Cap dispositiu MCA."
-
-msgid "List of MCA devices:"
-msgstr "Llista de dispositius MCA:"
-
-msgid "EISA devices"
-msgstr "Dispositius EISA"
-
-msgid "&EISA devices…"
-msgstr "Dispositius EISA…"
-
-msgid "No EISA devices."
-msgstr "Cap dispositiu EISA."
-
-msgid "List of EISA devices:"
-msgstr "Llista de dispositius EISA:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "Mostrar monitors no prim&aris"
@@ -3625,6 +3631,15 @@ msgstr "Dispositiu de sortida de so:"
 
 msgid "System Default"
 msgstr "Per defecte del sistema"
+
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "No ha estat possible obrir la imatge o la carpeta \"%s\"."

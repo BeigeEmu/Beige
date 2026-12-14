@@ -279,7 +279,7 @@ tex_read(state_t S, uint sv, uint tv, uint qv, out int r, out int g, out int b, 
         s_d = s_d * rq;
         t_d = t_d * rq;
         sf  = abs(s_d - trunc(s_d));
-        tf  = sf; /* persp_correct() takes both from s_d */
+        tf  = abs(t_d - trunc(t_d)); /* persp_correct() (upstream 9677 fixed t_frac) */
         s   = d2i(s_d);
         t   = d2i(t_d);
     }

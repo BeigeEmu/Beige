@@ -534,6 +534,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "Toetsenbord:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "Toetsenbord"
 
@@ -633,37 +642,37 @@ msgstr "MKE/Panasonic-interface (Creative)"
 msgid "IDE controller"
 msgstr "IDE-controller"
 
-msgid "IDE Controller (Dual-Channel)"
-msgstr "IDE-controller (Twee-kanaals)"
+msgid "IDE controller (dual-channel)"
+msgstr "IDE-controller (twee-kanaals)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "PC/AT IDE-controller"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
-msgstr "PC/AT IDE-controller (Twee-kanaals)"
+msgid "PC/AT IDE controller (dual-channel)"
+msgstr "PC/AT IDE-controller (twee-kanaals)"
 
-msgid "PC/AT XTIDE (Primary Only)"
-msgstr "PC/AT XTIDE (Alleen Primaire)"
+msgid "PC/AT XTIDE (primary only)"
+msgstr "PC/AT XTIDE (alleen primaire)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
-msgstr "PS/2 AT XTIDE (1.1.5) (Alleen Primaire)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
+msgstr "PS/2 AT XTIDE (1.1.5) (alleen primaire)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0646 (Tertiare and Quaternaire)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
+msgstr "CMD PCI-0646 (tertiare and quaternaire)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0648 (Tertiare and Quaternaire)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
+msgstr "CMD PCI-0648 (tertiare and quaternaire)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0649 (Tertiare and Quaternaire)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
+msgstr "CMD PCI-0649 (tertiare and quaternaire)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "McIDE-controller"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Tertiaire IDE-controller"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Quaternaire IDE-controller"
 
 msgid "Hard disk controllers"
@@ -1241,6 +1250,24 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1363,6 +1390,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "Monitor in slaapstand"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "GLSL Shaders"
@@ -3628,6 +3658,15 @@ msgstr "Audio uitvoerapparaat:"
 msgid "System Default"
 msgstr "Systeemstandaard"
 
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Het bestand of de map „%s“ kan niet worden geopend."
 
@@ -4697,4 +4736,70 @@ msgid "A00 (Japanese)"
 msgstr ""
 
 msgid "A02 (European)"
+msgstr ""
+
+msgid "OPN timer flag compatibility"
+msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""
+
+msgid "%1x"
+msgstr ""
+
+msgid "&Properties…"
+msgstr ""
+
+msgid "CD-ROM drive properties"
+msgstr ""
+
+msgid "Floppy drive properties"
+msgstr ""
+
+msgid "Hard disk properties"
+msgstr ""
+
+msgid "MD DATA drive properties"
+msgstr ""
+
+msgid "Magneto-optical drive properties"
+msgstr ""
+
+msgid "Removable disk drive properties"
+msgstr ""
+
+msgid "Tape drive properties"
+msgstr ""
+
+msgid "FDC %1"
+msgstr ""
+
+msgid "Add a new CD-ROM drive"
+msgstr ""
+
+msgid "Add a new MD DATA drive"
+msgstr ""
+
+msgid "Add a new floppy drive"
+msgstr ""
+
+msgid "Add a new magneto-optical drive"
+msgstr ""
+
+msgid "Add a new removable disk drive"
+msgstr ""
+
+msgid "Add a new tape drive"
+msgstr ""
+
+msgid "No drives"
+msgstr ""
+
+msgid "No free channels"
+msgstr ""
+
+msgid "Parallel port"
 msgstr ""

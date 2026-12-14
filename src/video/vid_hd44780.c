@@ -1124,7 +1124,10 @@ hd44780_init(const device_t *info)
 
     hd44780_recalc_size(dev);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_hd44780, dev->monitor);
+    video_inform_card(NULL, &timing_hd44780, VIDEO_FLAG_TYPE_SPECIAL, dev->monitor);
+    /* The panel is redrawn on a timer: its rate says nothing about the LCD. */
+    video_monitor_hide_refresh_rate(dev->monitor, 1);
+    video_monitor_set_name(dev->monitor, info->name);
     set_screen_size_monitor(dev->render_w, dev->render_h, dev->monitor);
 
     timer_add(&dev->timer, hd44780_poll, dev, 1);

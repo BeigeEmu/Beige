@@ -1914,6 +1914,7 @@ m24_kbd_init(m24_kbd_t *kbd)
     }
 
     keyboard_set_table((kbd->id == 0x01) ? scancode_olivetti_m24_deluxe : scancode_olivetti_m240);
+    keyboard_set_soft_layout(KBD_SOFT_OLIVETTI);
     keyboard_set_is_amstrad(0);
 }
 
@@ -2021,7 +2022,7 @@ m19_vid_init(m19_vid_t *vid)
 #endif
     vid->mode = OLIVETTI_OGC_MODE;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_CGA, &timing_m19_vid, vid->monitor);
+    video_inform_card(NULL, &timing_m19_vid, VIDEO_FLAG_TYPE_CGA, vid->monitor);
 
 #if 0
     display_type = device_get_config_int("display_type");

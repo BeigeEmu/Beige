@@ -531,6 +531,15 @@ msgstr ""
 msgid "Keyboard:"
 msgstr ""
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr ""
 
@@ -1306,6 +1315,24 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard FM sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1427,6 +1454,9 @@ msgid "5 MHz"
 msgstr ""
 
 msgid "Monitor in sleep mode"
+msgstr ""
+
+msgid "No signal"
 msgstr ""
 
 msgid "GLSL shaders"
@@ -2104,40 +2134,16 @@ msgstr ""
 msgid "%1 (Y axis)"
 msgstr ""
 
-msgid "PCI devices"
+msgid "No devices."
 msgstr ""
 
-msgid "&PCI devices…"
+msgid "Expansion bus devices"
 msgstr ""
 
-msgid "No PCI devices."
+msgid "&Expansion bus devices…"
 msgstr ""
 
-msgid "List of PCI devices:"
-msgstr ""
-
-msgid "MCA devices"
-msgstr ""
-
-msgid "&MCA devices…"
-msgstr ""
-
-msgid "No MCA devices."
-msgstr ""
-
-msgid "List of MCA devices:"
-msgstr ""
-
-msgid "EISA devices"
-msgstr ""
-
-msgid "&EISA devices…"
-msgstr ""
-
-msgid "No EISA devices."
-msgstr ""
-
-msgid "List of EISA devices:"
+msgid "Download file"
 msgstr ""
 
 msgid "Show non-&primary monitors"
@@ -2651,6 +2657,27 @@ msgid "Surround module"
 msgstr ""
 
 msgid "SB Address"
+msgstr ""
+
+msgid "SB Address (SW1-3)"
+msgstr ""
+
+msgid "SB IRQ (SW4-5)"
+msgstr ""
+
+msgid "Initial DMA"
+msgstr ""
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr ""
+
+msgid "OPN Address (SW7)"
+msgstr ""
+
+msgid "OPN IRQ (SW8-9)"
+msgstr ""
+
+msgid "Enable ASP (JP2/JP3)"
 msgstr ""
 
 msgid "Adlib Address"
@@ -3696,6 +3723,15 @@ msgid "Audio output device:"
 msgstr ""
 
 msgid "System Default"
+msgstr ""
+
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
 msgstr ""
 
 msgid "Unable to open image or folder \"%s\"."

@@ -27,6 +27,7 @@
 #include "codegen.h"
 #include <beige/plat_unused.h>
 #include <beige/plat_fallthrough.h>
+#include <beige/automation.h>
 
 #define CPU_BLOCK_END() cpu_block_end = 1
 

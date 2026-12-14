@@ -1,10 +1,10 @@
 #
-# Beige    A hypervisor and IBM PC system emulator that specializes in
+# 86Box    A hypervisor and IBM PC system emulator that specializes in
 #          running old operating systems and software designed for IBM
 #          PC systems and compatibles from 1981 through fairly recent
 #          system designs based on the PCI bus.
 #
-#          This file is part of the Beige distribution.
+#          This file is part of the 86Box distribution.
 #
 #          CMake build script.
 #
@@ -36,18 +36,27 @@ if(NOT CPPTHREADS AND WIN32)
 endif()
 
 if(SDL2)
-    message(FATAL_ERROR "The SDL frontend requires SDL3; SDL2 is no longer supported")
-endif()
-
-find_package(SDL3 REQUIRED)
-include_directories(${SDL3_INCLUDE_DIRS})
-target_link_libraries(Beige SDL3::Headers)
-if(STATIC_BUILD AND TARGET SDL3::SDL3-static)
-    target_link_libraries(Beige SDL3::SDL3-static)
-elseif(TARGET SDL3::SDL3)
-    target_link_libraries(Beige SDL3::SDL3)
+    find_package(SDL2 REQUIRED)
+    # Selects SDL2 in sdl_compat.h; directory-scoped, so only this frontend's targets get it
+    add_compile_definitions(USE_SDL2_LIB)
+    include_directories(${SDL2_INCLUDE_DIRS})
+    if(STATIC_BUILD AND TARGET SDL2::SDL2-static)
+        target_link_libraries(Beige SDL2::SDL2-static)
+    elseif(TARGET SDL2::SDL2)
+        target_link_libraries(Beige SDL2::SDL2)
+    else()
+        target_link_libraries(Beige ${SDL2_LIBRARIES})
+    endif()
 else()
-    target_link_libraries(Beige ${SDL3_LIBRARIES})
+    find_package(SDL3 REQUIRED)
+    target_link_libraries(Beige SDL3::Headers)
+    if(STATIC_BUILD AND TARGET SDL3::SDL3-static)
+        target_link_libraries(Beige SDL3::SDL3-static)
+    elseif(TARGET SDL3::SDL3)
+        target_link_libraries(Beige SDL3::SDL3)
+    else()
+        target_link_libraries(Beige ${SDL3_LIBRARIES})
+    endif()
 endif()
 
 option(USE_SDL_SHADER "Build SDL GLES2 shader pipeline" OFF)
@@ -55,8 +64,32 @@ option(USE_SDL_SHADER "Build SDL GLES2 shader pipeline" OFF)
 add_library(ui OBJECT
     sdl_render.c
     sdl_monitor.c
-    sdl_ui.c
+    sdl_ui_glue.c
 )
+
+# The ImGui UI layer (status bar, later menus and message boxes). Not to be
+# confused with USE_SDL_UI, which marks any build of the SDL frontend.
+if(SDL_UI)
+    add_compile_definitions(USE_SDL_IMGUI_UI)
+    target_sources(ui PRIVATE sdl_ui.cpp sdl_ui_sbar.cpp sdl_icons.cpp sdl_sbar.c)
+
+    # The status bar's icons, shared with the Qt frontend.
+    set(SDL_UI_ICONS
+        active write_active write_protected record run pause
+        cartridge cassette floppy_525 floppy_35
+        cdrom cdr cdrw dvdrom hd_dvdrom bdrom
+        rdisk zip jaz syquest mo tape hard_disk network
+        num_lock_on num_lock_off caps_lock_on caps_lock_off
+        scroll_lock_on scroll_lock_off kana_lock_on kana_lock_off
+    )
+    list(TRANSFORM SDL_UI_ICONS REPLACE "(.+)" "${PROJECT_SOURCE_DIR}/src/qt/icons/\\1.ico")
+
+    include(EmbedFile)
+    add_library(sdl_icons OBJECT)
+    embed_files(sdl_icons HEADER sdl_icons_embedded.h PREFIX sdl_icon_ LIST SDL_ICONS_LIST FILES ${SDL_UI_ICONS})
+    target_link_libraries(ui sdl_icons)
+    target_link_libraries(Beige sdl_icons)
+endif()
 
 if(USE_SDL_SHADER)
     target_compile_definitions(ui PRIVATE USE_SDL_SHADER_PIPELINE)
@@ -74,22 +107,40 @@ if(USE_SDL_SHADER)
     target_include_directories(ui PRIVATE ${GLESV2_INCLUDE_DIR})
 endif()
 
-target_sources(ui PRIVATE sdl_osd.cpp)
+target_sources(ui PRIVATE sdl_imgui.cpp sdl_osd.cpp)
 
 # Build the SDL ImGui backend separately so AUTOMOC skips it.
 set(OSD_DIR ${CMAKE_SOURCE_DIR}/src/osd)
-add_library(osd_backend OBJECT
-    ${OSD_DIR}/imgui/imgui_impl_sdl3.cpp
-)
+if(SDL2)
+    add_library(osd_backend OBJECT
+        ${OSD_DIR}/imgui/imgui_impl_sdl2.cpp
+    )
+else()
+    add_library(osd_backend OBJECT
+        ${OSD_DIR}/imgui/imgui_impl_sdl3.cpp
+    )
+endif()
 
 if(USE_SDL_SHADER)
     target_sources(osd_backend PRIVATE ${OSD_DIR}/imgui/imgui_impl_opengl3.cpp)
     target_compile_definitions(osd_backend PRIVATE IMGUI_IMPL_OPENGL_ES2)
 else()
-    target_sources(osd_backend PRIVATE ${OSD_DIR}/imgui/imgui_impl_sdlrenderer3.cpp)
+    if(SDL2)
+        target_sources(osd_backend PRIVATE ${OSD_DIR}/imgui/imgui_impl_sdlrenderer2.cpp)
+    else()
+        target_sources(osd_backend PRIVATE ${OSD_DIR}/imgui/imgui_impl_sdlrenderer3.cpp)
+    endif()
 endif()
 
 target_include_directories(osd_backend PRIVATE ${OSD_DIR}/imgui)
+if(USE_SDL_SHADER)
+    target_include_directories(osd_backend PRIVATE ${GLESV2_INCLUDE_DIR})
+endif()
+if(NOT SDL2)
+    target_link_libraries(plat SDL3::Headers)
+    target_link_libraries(ui SDL3::Headers)
+    target_link_libraries(osd_backend SDL3::Headers)
+endif()
 target_link_libraries(Beige osd_backend)
 
 target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
@@ -109,7 +160,7 @@ if(WIN32)
     # See https://gitlab.kitware.com/cmake/cmake/-/issues/22611
     if(MSVC OR (NOT MINGW AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.22))
         # MSVC linker adds its own manifest to the executable, which fails if
-        # we include ours in Beige.rc. We therefore need to pass the manifest
+        # we include ours in 86Box.rc. We therefore need to pass the manifest
         # directly as as a source file, so the linker can use that instead.
         set_property(SOURCE ../qt/Beige-qt.rc DIRECTORY .. PROPERTY COMPILE_DEFINITIONS NO_INCLUDE_MANIFEST)
         target_sources(Beige PRIVATE ../qt/Beige.manifest)

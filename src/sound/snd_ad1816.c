@@ -176,6 +176,11 @@ typedef struct ad1816_t {
 
 static double ad1816_input_gain_vols_4bits[16];
 
+/* Master Volume Attenuation (indirect register 14) holds a 5-bit field per
+   channel whose LSB is -1.5 dB, so all 32 codes are distinct levels from
+   0 dB down to -46.5 dB (AD1816A SoundPort Controller data sheet, p. 34,
+   and the master volume step size in the specifications, p. 4). The full
+   field indexes the gain table. */
 static void
 ad1816_update_mastervol(void *priv)
 {
@@ -704,6 +709,9 @@ ad1816_poll(void *priv)
             default:
                 break;
         }
+        /* Voice Attenuation (indirect register 4): the full 6-bit field
+           indexes the 1.5 dB-per-code table (AD1816A SoundPort Controller
+           data sheet, p. 32). */
         if (ad1816->iregs[4] & 0x8000)
             ad1816->out_l = 0;
         else
@@ -1517,72 +1525,46 @@ ad1816_init(UNUSED(const device_t *info))
     timer_add(&ad1816->ad1816_irq_timer, ad1816_irq_poll, ad1816, 0);
 
     /* Calculate attenuation values for both the 6-bit and 5-bit volume controls */
+    /* Voice and FM attenuation: code c attenuates by 1.5 dB per step, so
+       the linear amplitude factor is 10^(-1.5 * c / 20); code 63 is
+       -94.5 dB (AD1816A SoundPort Controller data sheet, p. 32). */
     for (c = 0; c < 64; c++) {
-        attenuation = 0.0;
-        if (c & 0x01)
-            attenuation -= 1.5;
-        if (c & 0x02)
-            attenuation -= 3.0;
-        if (c & 0x04)
-            attenuation -= 6.0;
-        if (c & 0x08)
-            attenuation -= 12.0;
-        if (c & 0x10)
-            attenuation -= 24.0;
-        if (c & 0x20)
-            attenuation -= 48.0;
+        attenuation = -1.5 * c;
 
         attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1816_vols_6bits[c] = (int) (attenuation * 65536);
     }
 
+    /* Master volume: code c attenuates the output by 1.5 dB per step, so
+       the linear amplitude factor is 10^(-1.5 * c / 20); code 31 is
+       -46.5 dB (AD1816A SoundPort Controller data sheet, p. 34). */
     for (c = 0; c < 32; c++) {
-        attenuation = 0.0;
-        if (c & 0x01)
-            attenuation -= 1.5;
-        if (c & 0x02)
-            attenuation -= 3.0;
-        if (c & 0x04)
-            attenuation -= 6.0;
-        if (c & 0x08)
-            attenuation -= 12.0;
-        if (c & 0x10)
-            attenuation -= 24.0;
+        attenuation = -1.5 * c;
 
         attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1816_vols_5bits[c] = (attenuation * 65536);
     }
 
+    /* CD and Line gain/attenuation: code 0 is +12 dB and each step is
+       -1.5 dB, so code 8 is 0 dB and code 31 is -34.5 dB; the factor is
+       the amplitude 10^(dB / 20) (AD1816A SoundPort Controller data sheet,
+       p. 34). */
     for (c = 0; c < 32; c++) {
-        attenuation = 12.0;
-        if (c & 0x01)
-            attenuation -= 1.5;
-        if (c & 0x02)
-            attenuation -= 3.0;
-        if (c & 0x04)
-            attenuation -= 6.0;
-        if (c & 0x08)
-            attenuation -= 12.0;
-        if (c & 0x10)
-            attenuation -= 24.0;
+        attenuation = 12.0 - 1.5 * c;
 
         attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 
         ad1816_vols_5bits_aux_gain[c] = (attenuation * 65536);
     }
 
+    /* ADC PGA gain: each step is +1.5 dB from 0 dB at code 0 to +22.5 dB
+       at code 15 (AD1816A SoundPort Controller data sheet, p. 35). The
+       factor is the amplitude 10^(dB / 20) and stays a fraction: rounded to
+       an integer, codes 0 to 3 would all give a factor of 1. */
     for (c = 0; c < 16; c++) {
-        attenuation = 0.0;
-        if (c & 0x01)
-            attenuation += 1.5;
-        if (c & 0x02)
-            attenuation += 3.0;
-        if (c & 0x04)
-            attenuation += 6.0;
-        if (c & 0x08)
-            attenuation += 12.0;
+        attenuation = 1.5 * c;
 
         attenuation = pow(10.0, attenuation / 20.0); /* Beige: amplitude (dB / 20), not power */
 

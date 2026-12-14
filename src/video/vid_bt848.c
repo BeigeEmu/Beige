@@ -1397,6 +1397,17 @@ static const bt_board_t bt_boards[] = {
              .msp = -1, .plan = TV_PLAN_NTSC_CABLE, .gpio_in = 0x2000, .mux_tuner = 2, .mux_composite = 3,
              .mux_svideo = 1, .amask = 0x07, .amux = { 0, 2, 1, 3 }, .amute = 4,
              .aflags = BTA_MUTE | BTA_INTERN | BTA_TDA9850 | BTA_TDA_INT | BTA_TEA5757 | BTA_FM_ST },
+    /* AVerMedia AVerTV GO (upstream PR 9548): 878A, 1461:0007 with FM, an FM1236 MK2 at C2h,
+       or 1461:0008 without, an FI1236 MK2. The tuner is in the EEPROM, not strapped: 41h the
+       brand (bits 2:0, 0 Philips), version (bits 4:3, 1 the FM model) and family (bits 6:5, 2
+       MK2), 42h bits 7:4 the system (0 NTSC); averapi.dll reads 48h as the FM1236 MK2 and
+       tunes its radio in FM mode. Nothing on the GPIO port (no audio multiplexer modelled). */
+    [20] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0007,
+             .tuner = TUNER_PHILIPS_FM1236, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_NTSC_CABLE,
+             .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1, .ee41 = 0x48, .ee42 = 0x00 },
+    [21] = { .chip = BT_878A, .eeprom = EE_SUBSYS, .subvendor = 0x1461, .subdevice = 0x0008,
+             .tuner = TUNER_PHILIPS_FI1236, .tuner_addr = 0x61, .msp = -1, .plan = TV_PLAN_NTSC_CABLE,
+             .mux_tuner = 2, .mux_composite = 3, .mux_svideo = 1, .ee41 = 0x40, .ee42 = 0x00 },
 };
 
 #define BT_BOARD_WINTV_PCI 1
@@ -1418,6 +1429,8 @@ static const bt_board_t bt_boards[] = {
 #define BT_BOARD_PV_2E       17
 #define BT_BOARD_PV_848      18
 #define BT_BOARD_VHX_SAMSUNG 19
+#define BT_BOARD_AVERTV_GO_FM 20
+#define BT_BOARD_AVERTV_GO   21
 
 /* BEIGE_TV_LOG=1: register writes and the board's events in the log */
 static int
@@ -3139,6 +3152,8 @@ BT_TV_DEVICE(pv_bt878p_4c_device, "Prolink PixelView PV-BT878P+ rev. 4C/8E (878A
 BT_TV_DEVICE(pv_bt878p_4e_device, "Prolink PixelView PV-BT878P+ rev. 4E / PlayTV PAK (878A, PAL I)", "pv_bt878p_4e", BT_878A, BT_BOARD_PV_4E);
 BT_TV_DEVICE(pv_bt878p_2e_device, "Prolink PixelView PV-BT878P+ rev. 2E/2F (878A, FM)", "pv_bt878p_2e", BT_878A, BT_BOARD_PV_2E);
 BT_TV_DEVICE(pv_bt848p_device, "Prolink PixelView PlayTV Pro PV-BT848P+ (Bt848, FM)", "pv_bt848p", BT_BT848, BT_BOARD_PV_848);
+BT_TV_DEVICE(avertv_go_fm_device, "AVerMedia AVerTV GO with FM (878A, NTSC, FM1236 MK2)", "avertv_go_fm", BT_878A, BT_BOARD_AVERTV_GO_FM);
+BT_TV_DEVICE(avertv_go_device, "AVerMedia AVerTV GO (878A, NTSC, FI1236 MK2)", "avertv_go", BT_878A, BT_BOARD_AVERTV_GO);
 
 #define BT_DEVICE(dev_name, full_name, int_name, loc)     \
     const device_t dev_name = {                          \

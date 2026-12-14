@@ -107,6 +107,8 @@ RendererStack::RendererStack(QWidget *parent, monitor_t *monitor)
 {
     m_monitor = monitor ? monitor : video_primary_monitor;
     m_monitor_index = video_monitor_id(m_monitor);
+    if (m_monitor_index != 0)
+        m_settings = video_monitor_settings(m_monitor);
 
     boxLayout = new QBoxLayout(QBoxLayout::TopToBottom, this);
     boxLayout->setContentsMargins(0, 0, 0, 0);
@@ -133,11 +135,7 @@ RendererStack::RendererStack(QWidget *parent, monitor_t *monitor)
         QTimer *frameRateTimer = new QTimer(this);
         frameRateTimer->setSingleShot(false);
         frameRateTimer->setInterval(1000);
-        connect(frameRateTimer, &QTimer::timeout, this, [this] {
-            if (!m_monitor)
-                return;
-            this->setWindowTitle(QObject::tr("Beige Monitor #%1").arg(video_monitor_id(m_monitor) + 1) + QString(" - ") + (m_monitor->mon_dpms ? tr("Monitor in sleep mode") : tr("%1 Hz").arg(QString::number(m_monitor->mon_actualrenderedframes.load()) + (m_monitor->mon_interlace ? "i" : ""))));
-        });
+        connect(frameRateTimer, &QTimer::timeout, this, &RendererStack::updateWindowTitle);
         frameRateTimer->start(1000);
     }
 #if defined __unix__ && !defined __HAIKU__
@@ -226,8 +224,104 @@ RendererStack::bindMonitor(monitor_t *monitor)
 {
     stopRenderer();
     m_monitor = monitor;
-    if (monitor && m_monitor_index != 0)
-        setWindowTitle(tr("Beige Monitor #%1").arg(video_monitor_id(monitor) + 1));
+    updateWindowTitle();
+}
+
+QString
+RendererStack::monitorName(const monitor_t *monitor)
+{
+    const QString number = tr("Monitor #%1").arg(video_monitor_id(monitor) + 1);
+    const QString name   = QString::fromUtf8(monitor->name).trimmed();
+
+    return name.isEmpty() ? number : tr("%1 (%2)").arg(number, name);
+}
+
+QString
+RendererStack::monitorStatus(const monitor_t *monitor)
+{
+    if (monitor->mon_dpms)
+        return tr("Monitor in sleep mode");
+    if (monitor->mon_hide_refresh_rate)
+        return {};
+
+    auto hz = monitor->mon_actualrenderedframes.load();
+    if (hz == 0)
+        return tr("No signal");
+#ifdef SCREENSHOT_MODE
+    hz = ((hz + 2) / 5) * 5;
+#endif
+    return tr("%1 Hz").arg(QString::number(hz) + (monitor->mon_interlace ? "i" : ""));
+}
+
+void
+RendererStack::enterHostFullscreen(QScreen *screen)
+{
+    if (!screen || m_monitor_index == 0)
+        return;
+
+    if (!m_hostFullscreen) {
+        m_windowedGeometry  = geometry();
+        m_windowedMaximized = isMaximized();
+    }
+    m_hostFullscreen = true;
+
+    /* A window of fixed size cannot fill the screen. */
+    setMinimumSize(0, 0);
+    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+
+    /* Leave fullscreen on the old screen first, or some platforms keep it there. */
+    if (isFullScreen() && util::screenOfWidget(this) != screen)
+        showNormal();
+    createWinId();
+    if (auto *window = windowHandle())
+        window->setScreen(screen);
+    setGeometry(screen->geometry());
+    showFullScreen();
+    onResize(width(), height());
+}
+
+void
+RendererStack::leaveHostFullscreen()
+{
+    if (!m_hostFullscreen)
+        return;
+
+    m_hostFullscreen = false;
+    /* A hidden window changes state without being shown. */
+    const bool hidden = isHidden();
+    if (hidden)
+        setWindowState(windowState() & ~Qt::WindowFullScreen);
+    else
+        showNormal();
+    /* A window sized to the picture gets its size back from the main window. */
+    if (vid_resize == 2)
+        setFixedSize(fixed_size_x, fixed_size_y);
+    if (vid_resize == 1 && m_windowedGeometry.isValid())
+        setGeometry(m_windowedGeometry);
+    else if (m_windowedGeometry.isValid())
+        move(m_windowedGeometry.topLeft());
+    if (m_windowedMaximized) {
+        if (hidden)
+            setWindowState(windowState() | Qt::WindowMaximized);
+        else
+            showMaximized();
+    }
+    onResize(width(), height());
+}
+
+void
+RendererStack::updateWindowTitle()
+{
+    if (!m_monitor || m_monitor_index == 0)
+        return;
+
+    QString       title  = QStringLiteral("Beige ") + monitorName(m_monitor);
+    const QString status = monitorStatus(m_monitor);
+
+    if (!status.isEmpty())
+        title += QStringLiteral(" - ") + status;
+    if (title != windowTitle())
+        setWindowTitle(title);
 }
 
 bool
@@ -815,8 +909,9 @@ RendererStack::closeEvent(QCloseEvent *event)
 void
 RendererStack::changeEvent(QEvent *event)
 {
-    if (m_monitor_index != 0 && isVisible()) {
-        config_get_monitor_settings(m_monitor_index)->mon_window_maximized = isMaximized();
+    /* Fullscreen is not a window state to remember. */
+    if (m_monitor_index != 0 && isVisible() && !m_hostFullscreen && !isFullScreen()) {
+        m_settings->mon_window_maximized = isMaximized();
         config_save();
     }
     /* See MainWindow::changeEvent(). */

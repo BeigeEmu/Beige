@@ -31,7 +31,12 @@ extern "C" {
 #include <beige/vid_8514a_device.h>
 #include <beige/vid_xga_device.h>
 #include <beige/vid_ps55da2.h>
+#include <beige/vid_pc98_wab.h>
 #include <beige/vid_ddc.h>
+#include <beige/ini.h>
+#include <beige/config.h>
+#include <beige/vid_pc98_wab.h>
+#include <beige/vid_capture.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -111,6 +116,7 @@ SettingsDisplay::SettingsDisplay(QWidget *parent)
     ui->checkBox8514->setChecked(ibm8514_standalone_enabled);
     ui->checkBoxXga->setChecked(xga_standalone_enabled);
     ui->checkBoxDa2->setChecked(da2_standalone_enabled);
+    ui->checkBoxWab->setChecked(pc98_wab_enabled);
 
     onCurrentMachineChanged(machine);
 }
@@ -137,6 +143,7 @@ SettingsDisplay::changed()
     has_changed  |= (ibm8514_standalone_enabled != (ui->checkBox8514->isChecked() ? 1 : 0));
     has_changed  |= (xga_standalone_enabled     != (ui->checkBoxXga->isChecked() ? 1 : 0));
     has_changed  |= (da2_standalone_enabled     != (ui->checkBoxDa2->isChecked() ? 1 : 0));
+    has_changed  |= (pc98_wab_enabled           != (ui->checkBoxWab->isChecked() ? 1 : 0));
     has_changed  |= (monitor_edid               != (ui->radioButtonCustom->isChecked() ? 1 : 0));
 
     has_changed  |= strcmp(monitor_edid_path, ui->lineEditCustomEDID->fileName().toUtf8().data());
@@ -148,6 +155,8 @@ SettingsDisplay::changed()
     has_changed  |= ibm8514_cfg_changed;
     has_changed  |= xga_cfg_changed;
     has_changed  |= ps55da2_cfg_changed;
+    has_changed  |= wab_cfg_changed;
+    has_changed  |= wab_cfg_changed;
 
     soft_changed |= (video_grayscale                != ui->comboBoxScreenType->currentData().toInt());
     soft_changed |= (video_graytype                 != ui->comboBoxConversionType->currentData().toInt());
@@ -186,6 +195,7 @@ SettingsDisplay::save(int soft)
     ibm8514_standalone_enabled = ui->checkBox8514->isChecked() ? 1 : 0;
     xga_standalone_enabled     = ui->checkBoxXga->isChecked() ? 1 : 0;
     da2_standalone_enabled     = ui->checkBoxDa2->isChecked() ? 1 : 0;
+    pc98_wab_enabled           = ui->checkBoxWab->isChecked() ? 1 : 0;
     monitor_edid               = ui->radioButtonCustom->isChecked() ? 1 : 0;
 
     strncpy(monitor_edid_path, ui->lineEditCustomEDID->fileName().toUtf8().data(), sizeof(monitor_edid_path) - 1);
@@ -307,6 +317,18 @@ SettingsDisplay::on_pushButtonConfigureXga_clicked()
 }
 
 void
+SettingsDisplay::on_checkBoxWab_stateChanged(int state)
+{
+    ui->pushButtonConfigureWab->setEnabled(ui->checkBoxWab->isEnabled() && state == Qt::Checked);
+}
+
+void
+SettingsDisplay::on_pushButtonConfigureWab_clicked()
+{
+    wab_cfg_changed |= DeviceConfig::ConfigureDevice(&pc98_wab_device);
+}
+
+void
 SettingsDisplay::on_pushButtonConfigureDa2_clicked()
 {
     ps55da2_cfg_changed |= DeviceConfig::ConfigureDevice(&ps55da2_device);
@@ -321,6 +343,12 @@ SettingsDisplay::updateAccelerators()
     if (!machineHasPci)
         ui->checkBoxPowerVR->setChecked(false);
     ui->pushButtonConfigurePowerVR->setEnabled(machineHasPci && ui->checkBoxPowerVR->isChecked());
+
+    bool machineHasCbus = machine_has_bus(machineId, MACHINE_BUS_CBUS) > 0;
+    ui->checkBoxWab->setEnabled(machineHasCbus);
+    if (!machineHasCbus)
+        ui->checkBoxWab->setChecked(false);
+    ui->pushButtonConfigureWab->setEnabled(machineHasCbus && ui->checkBoxWab->isChecked());
 
     bool machineHasIsa16 = machine_has_bus(machineId, MACHINE_BUS_ISA16) > 0;
     bool machineHasMca   = machine_has_bus(machineId, MACHINE_BUS_MCA) > 0;
@@ -369,6 +397,22 @@ SettingsDisplay::updateAccelerators()
 
     ui->pushButtonConfigureVoodoo->setEnabled(machineHasPci && ui->checkBoxVoodoo->isChecked());
 
+    const struct {
+        QCheckBox *checkBox;
+        QPushButton *configureButton;
+    } accelerators[] = {
+        { ui->checkBoxVoodoo,  ui->pushButtonConfigureVoodoo  },
+        { ui->checkBox8514,    ui->pushButtonConfigure8514    },
+        { ui->checkBoxXga,     ui->pushButtonConfigureXga     },
+        { ui->checkBoxDa2,     ui->pushButtonConfigureDa2     },
+        { ui->checkBoxWab,     ui->pushButtonConfigureWab     },
+        { ui->checkBoxPowerVR, ui->pushButtonConfigurePowerVR }
+    };
+    for (const auto &accelerator : accelerators) {
+        const bool available = accelerator.checkBox->isEnabled();
+        accelerator.checkBox->setVisible(available);
+        accelerator.configureButton->setVisible(available);
+    }
 }
 
 bool

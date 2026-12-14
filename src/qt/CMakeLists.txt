@@ -252,6 +252,9 @@ add_library(ui STATIC
     qt_singlekeyseqedit.cpp
     qt_singlekeyseqedit.hpp
 
+    qt_elidingcombobox.cpp
+    qt_elidingcombobox.hpp
+
     qt_filefield.cpp
     qt_filefield.hpp
     qt_filefield.ui
@@ -259,9 +262,15 @@ add_library(ui STATIC
     qt_newfloppydialog.hpp
     qt_newfloppydialog.ui
     qt_harddiskdialog.cpp
+    qt_qcow2dialogs.cpp
+    qt_qcow2dialogs.hpp
     qt_harddiskdialog.hpp
     qt_harddiskdialog.ui
 
+    qt_drive_list.cpp
+    qt_drivetreeview.cpp
+    qt_drivetreeview.hpp
+    qt_drive_list.hpp
     qt_harddrive_common.cpp
     qt_harddrive_common.hpp
     qt_models_common.cpp
@@ -274,6 +283,9 @@ add_library(ui STATIC
     qt_soundgain.cpp
     qt_soundgain.ui
 
+    qt_softkeyboard.hpp
+    qt_softkeyboard_layouts.cpp
+    qt_softkeyboard.cpp
     qt_styleoverride.cpp
     qt_styleoverride.hpp
     qt_util.hpp
@@ -285,17 +297,9 @@ add_library(ui STATIC
     qt_vulkanwindowrenderer.hpp
     qt_vulkanwindowrenderer.cpp
 
-    qt_pcidevicelist.hpp
-    qt_pcidevicelist.cpp
-    qt_pcidevicelist.ui
-
-    qt_mcadevicelist.hpp
-    qt_mcadevicelist.cpp
-    qt_mcadevicelist.ui
-
-    qt_eisadevicelist.hpp
-    qt_eisadevicelist.cpp
-    qt_eisadevicelist.ui
+    qt_busdevicelist.hpp
+    qt_busdevicelist.cpp
+    qt_busdevicelist.ui
 
     qt_mediahistorymanager.cpp
     qt_mediahistorymanager.hpp

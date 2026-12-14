@@ -1208,37 +1208,37 @@ void nv3_prom_write(uint32_t address, uint32_t value)
    PBUS RMA and the partial writes call the handlers themselves. */
 static uint8_t nv3_bus_read8(uint32_t addr, void* priv)
 {
-    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&nv3->nvbase.svga.timing)->read_b;
     return nv3_mmio_read8(addr, priv);
 }
 
 static uint16_t nv3_bus_read16(uint32_t addr, void* priv)
 {
-    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_read_w;
+    cycles -= video_timing_get(&nv3->nvbase.svga.timing)->read_w;
     return nv3_mmio_read16(addr, priv);
 }
 
 static uint32_t nv3_bus_read32(uint32_t addr, void* priv)
 {
-    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_read_l;
+    cycles -= video_timing_get(&nv3->nvbase.svga.timing)->read_l;
     return nv3_mmio_read32(addr, priv);
 }
 
 static void nv3_bus_write8(uint32_t addr, uint8_t val, void* priv)
 {
-    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&nv3->nvbase.svga.timing)->write_b;
     nv3_mmio_write8(addr, val, priv);
 }
 
 static void nv3_bus_write16(uint32_t addr, uint16_t val, void* priv)
 {
-    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_write_w;
+    cycles -= video_timing_get(&nv3->nvbase.svga.timing)->write_w;
     nv3_mmio_write16(addr, val, priv);
 }
 
 static void nv3_bus_write32(uint32_t addr, uint32_t val, void* priv)
 {
-    cycles -= nv3->nvbase.svga.monitor->mon_video_timing_write_l;
+    cycles -= video_timing_get(&nv3->nvbase.svga.timing)->write_l;
     nv3_mmio_write32(addr, val, priv);
 }
 
@@ -1856,7 +1856,7 @@ void* nv3_init(UNUSED(const device_t *info))
     svga_init(device_id, &nv3->nvbase.svga, nv3, nv3->nvbase.vram_amount, 
         nv3_recalc_timings, nv3_svga_read, nv3_svga_write, nv3_draw_cursor, nv3_pvideo_draw);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, timing_id, video_monitor_pending);
+    video_inform_card(&nv3->nvbase.svga.timing, timing_id, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     
     // set vram
     nv_log("VRAM=%d bytes\n", nv3->nvbase.svga.vram_max);

@@ -88,6 +88,11 @@ static int16_t  irq_vector_override[8] = {
    register, so those bits are held set here. */
 static uint16_t pic_pinned_irqs = 0x0000;
 
+/* Vector bases (ICW2) the controllers come up with, vectored in 8086 mode
+   (ICW4 bit 0), before the guest writes an ICW1; a zero pair is the plain
+   uninitialised state. */
+static uint8_t pic_power_on_icw2[2] = { 0x00, 0x00 };
+
 static void (*update_pending)(void);
 
 /* The level sources on each IRQ line as the I/O APIC's input sees it: a
@@ -485,6 +490,19 @@ pic_reset(void)
     /* A line a device has taken over stays out of delivery across a reset. */
     pic.imr  = (uint8_t) pic_pinned_irqs;
     pic2.imr = (uint8_t) (pic_pinned_irqs >> 8);
+    pic.icw2  = pic_power_on_icw2[0];
+    pic2.icw2 = pic_power_on_icw2[1];
+    if (pic_power_on_icw2[0] | pic_power_on_icw2[1]) {
+        pic.icw4  = 0x01u;
+        pic2.icw4 = 0x01u;
+    }
+}
+
+void
+pic_set_power_on_icw2(uint8_t master, uint8_t slave)
+{
+    pic_power_on_icw2[0] = master & 0xf8u;
+    pic_power_on_icw2[1] = slave & 0xf8u;
 }
 
 void
@@ -625,10 +643,9 @@ pic_non_specific_find(pic_t *dev)
 static void
 pic_action(pic_t *dev, uint8_t irq, uint8_t eoi, uint8_t rotate)
 {
-    uint8_t b = (1 << irq);
-
     if (irq != 0xff) {
         if (eoi) {
+            const uint8_t b = (1 << irq);
             dev->isr &= ~b;
 #ifdef USE_VFIO
             /* Nothing samples an edge-triggered input's level, so let VFIO
@@ -828,7 +845,14 @@ pic_write(uint16_t addr, uint8_t val, void *priv)
                 break;
             case STATE_NONE:
                 dev->imr = (uint8_t) (val | (uint8_t) ((dev == &pic2) ? (pic_pinned_irqs >> 8) : pic_pinned_irqs));
-                if ((dev->flags & PIC_IBM5140) || (is286 && !force_xt_imr_timing) || dev->zenith)
+                /* PC-98 boards pair the two 8259s on the motherboard and have
+                 * none of the XT's slow INTR propagation, so their IMR takes
+                 * effect immediately even with an 8086-class CPU installed.
+                 * Deferring it leaves int_pending stale and delivers an IRQ
+                 * that the mask already covers (seen with a V30 in a PC-9801VX,
+                 * where the ITF unmasks, re-masks, and then takes a CRTV IRQ). */
+                if ((dev->flags & PIC_IBM5140) || (is286 && !force_xt_imr_timing) || dev->zenith ||
+                    machine_has_bus(machine, MACHINE_BUS_CBUS))
                     pic_notify();
                 else if (force_xt_imr_timing)
                     /* Deliberately small but non-zero, unlike the stock formula below (which

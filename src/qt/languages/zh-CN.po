@@ -535,6 +535,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "键盘:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "键盘"
 
@@ -1324,6 +1333,30 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr "主机键盘映射"
+
+msgid "PC-98 key positions"
+msgstr "PC-98 键位"
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr "US ANSI 符号 (PC-98 键位图)"
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr "US ANSI 符号 (Plamo Linux)"
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr "启动时初始化内存开关 (SW3)"
+
+msgid "Onboard FM sound (SW7)"
+msgstr "板载 FM 音源 (SW7)"
+
+msgid "Onboard 26K sound (SW7)"
+msgstr "板载 26K 声卡 (SW7)"
+
+msgid "Onboard: %1"
+msgstr "板载：%1"
+
 msgid "Floppy port switching (SW3-1)"
 msgstr "软驱端口切换 (SW3-1)"
 
@@ -1446,6 +1479,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "显示器处在睡眠状态"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "GLSL 着色器"
@@ -2668,6 +2704,27 @@ msgstr "环绕声模块"
 msgid "SB Address"
 msgstr "Sound Blaster 地址"
 
+msgid "SB Address (SW1-3)"
+msgstr "SB 地址 (SW1-3)"
+
+msgid "SB IRQ (SW4-5)"
+msgstr "SB IRQ (SW4-5)"
+
+msgid "Initial DMA"
+msgstr "初始 DMA"
+
+msgid "Enable OPN (SW6, JP4/JP5)"
+msgstr "启用 OPN (SW6, JP4/JP5)"
+
+msgid "OPN Address (SW7)"
+msgstr "OPN 地址 (SW7)"
+
+msgid "OPN IRQ (SW8-9)"
+msgstr "OPN IRQ (SW8-9)"
+
+msgid "Enable ASP (JP2/JP3)"
+msgstr "启用 ASP (JP2/JP3)"
+
 msgid "Adlib Address"
 msgstr "Adlib 地址"
 
@@ -3711,6 +3768,15 @@ msgstr "音频输出设备："
 msgid "System Default"
 msgstr "系统默认"
 
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
+
 msgid "Unable to open image or folder \"%s\"."
 msgstr "无法打开镜像或文件夹“%s”。"
 
@@ -4753,4 +4819,148 @@ msgid "A00 (Japanese)"
 msgstr ""
 
 msgid "A02 (European)"
+msgstr ""
+
+msgid "RS-MIDI Sound Module"
+msgstr ""
+
+msgid "Computer interface"
+msgstr ""
+
+msgid "Any bit rate"
+msgstr ""
+
+msgid "PC-1 (31250 bps, NEC PC-9800)"
+msgstr ""
+
+msgid "PC-2 (38400 bps, IBM PC/AT)"
+msgstr ""
+
+msgid "PC-9861K serial board"
+msgstr ""
+
+msgid "Channel 2 (COM2) interrupt"
+msgstr ""
+
+msgid "Channel 2 (COM2) bit rate"
+msgstr ""
+
+msgid "Channel 3 (COM3) interrupt"
+msgstr ""
+
+msgid "Channel 3 (COM3) bit rate"
+msgstr ""
+
+msgid "INT0 (IRQ 3)"
+msgstr ""
+
+msgid "INT1 (IRQ 5)"
+msgstr ""
+
+msgid "INT2 (IRQ 6)"
+msgstr ""
+
+msgid "INT3 (IRQ 9)"
+msgstr ""
+
+msgid "INT41 (IRQ 10)"
+msgstr ""
+
+msgid "INT5 (IRQ 12)"
+msgstr ""
+
+msgid "INT6 (IRQ 13)"
+msgstr ""
+
+msgid "75 bps"
+msgstr ""
+
+msgid "150 bps"
+msgstr ""
+
+msgid "300 bps"
+msgstr ""
+
+msgid "600 bps"
+msgstr ""
+
+msgid "1200 bps"
+msgstr ""
+
+msgid "2400 bps"
+msgstr ""
+
+msgid "4800 bps"
+msgstr ""
+
+msgid "9600 bps"
+msgstr ""
+
+msgid "19200 bps"
+msgstr ""
+
+msgid "38400 bps"
+msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
+msgstr ""
+
+msgid "%1x"
+msgstr ""
+
+msgid "&Properties…"
+msgstr ""
+
+msgid "CD-ROM drive properties"
+msgstr ""
+
+msgid "Floppy drive properties"
+msgstr ""
+
+msgid "Hard disk properties"
+msgstr ""
+
+msgid "MD DATA drive properties"
+msgstr ""
+
+msgid "Magneto-optical drive properties"
+msgstr ""
+
+msgid "Removable disk drive properties"
+msgstr ""
+
+msgid "Tape drive properties"
+msgstr ""
+
+msgid "FDC %1"
+msgstr ""
+
+msgid "Add a new CD-ROM drive"
+msgstr ""
+
+msgid "Add a new MD DATA drive"
+msgstr ""
+
+msgid "Add a new floppy drive"
+msgstr ""
+
+msgid "Add a new magneto-optical drive"
+msgstr ""
+
+msgid "Add a new removable disk drive"
+msgstr ""
+
+msgid "Add a new tape drive"
+msgstr ""
+
+msgid "No drives"
+msgstr ""
+
+msgid "No free channels"
+msgstr ""
+
+msgid "Parallel port"
 msgstr ""

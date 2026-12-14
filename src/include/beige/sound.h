@@ -49,24 +49,21 @@ typedef struct _sound_backend_ {
 
     /* Probes which of the candidate rates a device supports; returns count. */
     int         (*get_device_supported_rates)(const char *device_name, int *rates_out, int max);
+
+    /* The resamplers the backend offers, as a list of NUL-terminated names
+       ended by an empty one, from lowest to highest quality; NULL if it can
+       not choose. Sets *default_index to the one it uses unless told
+       otherwise, -1 if unknown. */
+    const char *(*get_resamplers)(int *default_index);
 } sound_backend_t;
 
-extern const sound_backend_t sound_backend_audio4;
 extern const sound_backend_t sound_backend_openal;
-extern const sound_backend_t sound_backend_xaudio2;
-extern const sound_backend_t sound_backend_sndio;
 
-extern int                   sound_backend_current;
-
-extern int                   sound_backend_get_count(void);
-extern const char *          sound_backend_get_name(int backend);
-extern const char *          sound_backend_get_internal_name(int backend);
-extern int                   sound_backend_get_from_internal_name(const char *s);
-extern int                   sound_backend_get_default(void);
-extern const char *          sound_backend_get_output_devices_of(int backend);
-extern const char *          sound_backend_get_input_devices_of(int backend);
-extern int                   sound_backend_get_supported_rates_of(int backend, const char *device_name,
-                                                                  int *rates_out, int max_rates);
+extern const char *          sound_backend_get_output_devices(void);
+extern const char *          sound_backend_get_input_devices(void);
+extern int                   sound_backend_get_supported_rates(const char *device_name,
+                                                               int *rates_out, int max_rates);
+extern const char *          sound_backend_get_resamplers(int *default_index);
 
 extern void                  sound_backend_give_buffer(void *src, const void *buf,
                                                        int size, int gain);
@@ -85,7 +82,8 @@ extern int                   sound_backend_input_get_rate(void);
 extern void                  sound_backend_input_get_data(int16_t *buf, size_t *len);
 
 /* Sources owned by sound cards: each has its own clock and timer. get_buffer
-   is called once per block, when the clock reaches the block's length. */
+   is called at the end of every block period (1/50 s, the same instants for
+   all sources), for the samples the clock has counted in it. */
 extern void *          sound_source_add(int sample_rate, int frames,
                                         void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv),
                                         void *priv);
@@ -96,9 +94,13 @@ extern const int *     sound_source_get_pos_ptr(void *src);
 extern double          sound_source_get_phase(void *src);
 extern void            sound_source_set_rate(void *src, double rate);
 extern void            sound_source_set_rate_by_clock(const int *clock, double rate);
+extern void            sound_source_tick(void *src);
+extern void            sound_source_tick_by_clock(const int *clock);
+extern void            sound_source_speed_changed(void);
 extern int             sound_source_get_rate(void *src);
 extern int             sound_source_class_pending(uint8_t stream);
 extern uint64_t        sound_source_offset_delay(pc_timer_t *timer, uint64_t latch);
+extern uint64_t        sound_source_phase_delay(void *src, pc_timer_t *timer, uint64_t latch);
 
 /* The position of a card-owned source's clock, or fallback (a shared clock)
    for a card that has none. */
@@ -122,7 +124,9 @@ extern void            sound_source_close_all(void);
 extern void            sound_source_reopen_all(void);
 
 extern int  sound_gain;
+extern int  cms_legacy; /* (C) use the legacy C/MS (SAA1099) core instead of SAASound */
 extern char sound_output_device[512]; /* selected audio output device name, empty = system default */
+extern char sound_resampler[128];     /* selected backend resampler name, empty = backend default */
 
 enum {
     I_NORMAL = 0,
@@ -145,6 +149,11 @@ enum {
 
 #define SOUND_FREQ   FREQ_48000
 #define SOUNDBUFLEN  (SOUND_FREQ / 50)
+
+/* Frames a block may have beyond its rate's share of the block period, for
+   a card that produces its samples on its own clock (sound_source_tick_by_clock()),
+   which may be a little off its rate. Such a card's buffers need that room. */
+#define SOUND_BLOCK_SLACK 4
 #define SOUND_MIN_RATE 4000
 
 #define MUSIC_FREQ   FREQ_49716
@@ -465,8 +474,16 @@ extern const device_t speaker_pc98_device;
 
 /* PC-98 C-BUS sound boards. */
 extern const device_t sb_16_ct2720_device;
+extern const device_t pc98_14_device;
 extern const device_t pc98_26k_device;
+extern const device_t pc98_26k_internal_device;
+extern void pc98_26k_set_internal_irq(int level);
+extern void pc98_26k_set_internal_bios(int enable);
 extern const device_t pc98_86_device;
+extern const device_t pc98_86_internal_device;
+extern void pc98_86_set_internal_enabled(int enable);
+extern const device_t pc98_pcm_internal_device; /* PC-9801BX4/PC-9821Xe10 built-in CS4231 */
+extern int            pc98_pcm_internal_claims_port(uint16_t port);
 extern const device_t pc98_speakboard_device;
 extern const device_t pc98_sparkboard_device;
 

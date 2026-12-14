@@ -464,6 +464,14 @@ SettingsPorts::usbChoiceChanged(int slot, const QString &what)
 }
 
 
+bool
+SettingsPorts::lptEnabled(int port) const
+{
+    const auto *checkBox = findChild<QCheckBox *>(QString("checkBoxParallel%1").arg(port + 1));
+
+    return checkBox ? checkBox->isChecked() : (lpt_ports[port].enabled > 0);
+}
+
 /* The character devices, for the parallel and serial port lists alike. */
 static const QVector<Models::Device> &
 charDevices()
@@ -600,11 +608,18 @@ SettingsPorts::onCurrentMachineChanged(int machineId)
 
         auto *checkBox  = findChild<QCheckBox *>(QString("checkBoxSerial%1").arg(i + 1));
         auto *buttonCfg = findChild<QPushButton *>(QString("pushButtonConfigureCom%1").arg(i + 1));
+        /* On a PC-98, COM1 is the native 8251 at 30h/32h and COM2/COM3 are the
+         * two channels of a PC-9861K expansion board, fitted while either is
+         * enabled.  COM4 is the PC-9821Xe10's 2nd CCU; other boards have no
+         * USART behind it, so its switch is greyed out there. */
+        const bool available = !machine_has_bus(machineId, MACHINE_PC98) || machine_pc98_com_available(machineId, i);
+        if (checkBox != NULL)
+            checkBox->setEnabled(available);
         if (cbox[i] != NULL) {
-            cbox[i]->setEnabled((checkBox != NULL) && checkBox->isChecked() && !machine_has_bus(machineId, MACHINE_PC98));
+            cbox[i]->setEnabled(available && (checkBox != NULL) && checkBox->isChecked() && (models[i]->rowCount() > 1));
             if (buttonCfg != NULL) {
                 int comDevice = cbox[i]->currentData().toInt();
-                buttonCfg->setEnabled(device_has_config(char_get_device(comDevice)) && ((checkBox != NULL) && checkBox->isChecked()));
+                buttonCfg->setEnabled(available && device_has_config(char_get_device(comDevice)) && ((checkBox != NULL) && checkBox->isChecked()));
             }
         }
     }

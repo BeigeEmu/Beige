@@ -95,6 +95,73 @@ static video_timings_t timing_oti = { .type = VIDEO_ISA, .write_b = 6, .write_w 
 static video_timings_t timing_oti087_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
 static video_timings_t timing_oti087_vlb = { .type = VIDEO_BUS, .write_b = 2, .write_w = 2, .write_l = 4, .read_b = 8, .read_w = 8, .read_l = 16 };
 
+/* Chip version in bits 5-7 of 3DEh: 0 = OTI-037C, 2 = OTI-067, 5 = OTI-077. */
+static uint8_t
+oti_chip_version(const oti_t *oti)
+{
+    switch (oti->chip_id) {
+        case OTI_067:
+        case OTI_067_AMA932J:
+        case OTI_067_M300:
+            return 2;
+
+        case OTI_077:
+        case OTI_077_ACER100T:
+        case OTI_077_PCS44C:
+        case OTI_077_PB400:
+            return 5;
+
+        default:
+            return 0;
+    }
+}
+
+/*
+   The extended index register of the OTI-037C, 067 and 077 is only 5 bits
+   wide, and of its 32 indices, 00h-08h and 17h-1Fh only exist from the
+   OTI-083/087 on, which also widen the index to 8 bits: on these chips,
+   index 23h (the 087's Extended Read Segment) is index 03h, and it must not
+   hold a value, or software that tests it (SciTech Display Doctor, VGADOC's
+   WHATVGA) takes the chip for an OTI-087. The exceptions are index 00h on
+   the OTI-037C, which its BIOS checks for 08h during POST, and the scratch
+   registers 09h and 0Ah on the OTI-067 and 077, which Oak's own VESA BIOS
+   extensions for them save and restore.
+ */
+static int
+oti_ext_reg_present(const oti_t *oti, uint8_t idx)
+{
+    if (idx == 0x00)
+        return !oti->chip_id;
+
+    if ((idx == 0x09) || (idx == 0x0a))
+        return !!oti->chip_id;
+
+    return (idx >= 0x0b) && (idx <= 0x16);
+}
+
+/*
+   The display start address, with its bits 16 and 17 from the extended
+   overflow registers. In the packed 256-colour modes (index 0Dh bits 2-3 set,
+   bit 4 clear), the CRT controller counts in units twice as large, so the start
+   address is doubled along with the offset: UniVBE's display pages there are
+   4000h apart for 128 kB.
+ */
+static void
+oti_set_start_address(svga_t *svga, const oti_t *oti)
+{
+    svga->memaddr_latch = ((svga->crtc[0x0c] << 8) | svga->crtc[0x0d]) + ((svga->crtc[0x08] & 0x60) >> 5);
+
+    if (oti->chip_id > 0) {
+        if (oti->regs[0x14] & 0x08)
+            svga->memaddr_latch |= 0x10000;
+        if (oti->regs[0x16] & 0x08)
+            svga->memaddr_latch |= 0x20000;
+    }
+
+    if ((oti->regs[0x0d] & 0x0c) && !(oti->regs[0x0d] & 0x10))
+        svga->memaddr_latch <<= 1;
+}
+
 static void
 oti_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -160,8 +227,7 @@ oti_out(uint16_t addr, uint8_t val, void *priv)
                 if ((idx < 0x0e) || (idx > 0x10)) {
                     if (idx == 0x0c || idx == 0x0d) {
                         svga->fullchange = 3;
-                        svga->memaddr_latch   = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) +
-                                                ((svga->crtc[8] & 0x60) >> 5);
+                        oti_set_start_address(svga, oti);
                     } else {
                         svga->fullchange = svga->monitor->mon_changeframecount;
                         svga_recalctimings(svga);
@@ -181,6 +247,8 @@ oti_out(uint16_t addr, uint8_t val, void *priv)
             idx = oti->index;
             if (!oti->chip_id)
                 idx &= 0x1f;
+            if (!oti_ext_reg_present(oti, idx))
+                return;
             oti->regs[idx] = val;
             switch (idx) {
                 case 0xD:
@@ -230,6 +298,8 @@ oti_out(uint16_t addr, uint8_t val, void *priv)
                     break;
 
                 case 0x0e:
+                case 0x14:
+                case 0x16:
                     svga_recalctimings(svga);
                     break;
 
@@ -356,18 +426,16 @@ oti_in(uint16_t addr, void *priv)
             break;
 
         case 0x3de:
-            temp = oti->index;
-            if (oti->chip_id > 5)
-                temp |= (5 << 5);
-            else if (oti->chip_id)
-                temp |= (oti->chip_id << 5);
+            temp = (oti->index & 0x1f) | (oti_chip_version(oti) << 5);
             break;
 
         case 0x3df:
             idx = oti->index;
             if (!oti->chip_id)
                 idx &= 0x1f;
-            if (idx == 0x10)
+            if (!oti_ext_reg_present(oti, idx))
+                temp = 0xff;
+            else if (idx == 0x10)
                 temp = oti->dipswitch_val;
             else
                 temp = oti->regs[idx];
@@ -453,12 +521,9 @@ oti_recalctimings(svga_t *svga)
 
     svga->clock = (cpuclock * (double) (1ULL << 32)) / oti068_getclock(clk_sel);
 
-    if (oti->chip_id > 0) {
-        if (oti->regs[0x14] & 0x08)
-            svga->memaddr_latch |= 0x10000;
-        if (oti->regs[0x16] & 0x08)
-            svga->memaddr_latch |= 0x20000;
+    oti_set_start_address(svga, oti);
 
+    if (oti->chip_id > 0) {
         if (oti->regs[0x14] & 0x01)
             svga->vtotal += 0x400;
         if (oti->regs[0x14] & 0x02)
@@ -490,6 +555,14 @@ oti_recalctimings(svga_t *svga)
         svga->render = svga_render_15bpp_highres;
         svga->hdisp >>= 1;
         svga->dots_per_clock /= 2;
+    } else if ((svga->render == svga_render_8bpp_highres) && (svga->seqregs[1] & 0x08)) {
+        /*
+           The half dot clock also applies to the packed 256-colour modes,
+           which then show each byte as two pixels: UniVBE's 320 pixel wide
+           256-colour modes on the OTI-077 are its 640 pixel wide ones with
+           it set.
+         */
+        svga->render = svga_render_8bpp_lowres;
     }
 }
 
@@ -1274,7 +1347,7 @@ oti087_write_common(oti_t *oti, uint32_t addr, uint8_t val, int linear)
         return;
     }
 
-    cycles -= svga->monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&svga->timing)->write_b;
 
     if (!linear) {
         addr = svga_decode_addr(svga, addr, 1);
@@ -1296,7 +1369,7 @@ oti087_read_common(oti_t *oti, uint32_t addr, int linear)
     if (!(oti->regs[0x22] & 0x10) || !oti087_packed(oti))
         return linear ? svga_read_linear(addr, svga) : svga_read(addr, svga);
 
-    cycles -= svga->monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&svga->timing)->read_b;
 
     if (!linear) {
         addr = svga_decode_addr(svga, addr, 0);
@@ -1447,7 +1520,7 @@ oti087_init(oti_t *oti, const device_t *info)
     if (oti->chip_id == OTI_087_VIPER)
         viper_bios_unscramble(&oti->bios_rom);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa, video_monitor_pending);
+    video_inform_card(&oti->svga.timing, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     /* The full 2 MB the chip addresses; vram_max is what is fitted. */
     svga_init(info, svga, oti, 0x200000,
@@ -1593,9 +1666,9 @@ oti_init(const device_t *info)
            josephillips: Required to show all BIOS
            information on Acer 100T only
         */
-        video_inform_monitor(0x1, &timing_oti, video_monitor_pending);
+        video_inform_card(&oti->svga.timing, &timing_oti, 0x1, video_monitor_pending);
     } else
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_oti, video_monitor_pending);
+        video_inform_card(&oti->svga.timing, &timing_oti, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, &oti->svga, oti, oti->vram_size << 10,
               oti_recalctimings, oti_in, oti_out, NULL, NULL);

@@ -12,6 +12,7 @@ libslirp
 fluidsynth
 qt5-static
 qt5-translations
+libiconv
 vulkan-headers
 libsndfile
 libserialport

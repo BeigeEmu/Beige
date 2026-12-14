@@ -3587,7 +3587,7 @@ n9_init(const device_t *info)
     rom_init(&n9->bios_rom, bios_fn, 0xc0000, n9->rom_size, n9->rom_size - 1, 0, MEM_MAPPING_EXTERNAL);
     mem_mapping_disable(&n9->bios_rom.mapping);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, n9->agp ? &timing_n9_agp : &timing_n9_pci, video_monitor_pending);
+    video_inform_card(&n9->svga.timing, n9->agp ? &timing_n9_agp : &timing_n9_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, &n9->svga, n9, n9->vram_size, n9_recalctimings, n9_vga_in, n9_vga_out, NULL, NULL);
     svga                    = &n9->svga;
@@ -3799,7 +3799,7 @@ n9_init(const device_t *info)
         n9->cl     = gd5424_companion_add(512);
         n9->clsvga = gd54xx_companion_svga(n9->cl);
         io_sethandler(0x03b0, 0x0030, n9_s1_vga_in, NULL, NULL, n9_s1_vga_out, NULL, NULL, n9);
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_n9_pci, video_monitor_pending);
+        video_inform_card(&n9->svga.timing, &timing_n9_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
         svga->override = 1;
     } else if (n9->extvga) {
         /* Series 2 EXTVGA: the same CL-GD5424 path (512 KB inferred, as the Series 1's), the
@@ -3807,7 +3807,7 @@ n9_init(const device_t *info)
         n9->cl     = gd5424_companion_add(512);
         n9->clsvga = gd54xx_companion_svga(n9->cl);
         io_sethandler(0x03b0, 0x0030, n9_s2x_vga_in, NULL, NULL, n9_s2x_vga_out, NULL, NULL, n9);
-        video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_n9_pci, video_monitor_pending);
+        video_inform_card(&n9->svga.timing, &timing_n9_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
         svga->override = 1;
     }
 

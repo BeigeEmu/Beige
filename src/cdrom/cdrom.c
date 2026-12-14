@@ -1733,6 +1733,16 @@ cdrom_seek_time(const cdrom_t *dev)
            ((cdrom_get_long_seek(dev) * ((double) diff)) / sd);
 }
 
+/* Seek time in us to reach the given LBA from the current head position. Call
+   before cdrom_seek(), which moves the head position. */
+double
+cdrom_seek_time_to(cdrom_t *dev, const uint32_t lba)
+{
+    dev->seek_diff = (lba > dev->seek_pos) ? (lba - dev->seek_pos) : (dev->seek_pos - lba);
+
+    return cdrom_seek_time(dev);
+}
+
 void
 cdrom_stop(cdrom_t *dev)
 {
@@ -2448,17 +2458,25 @@ cdrom_get_audio_status_sony(cdrom_t *dev, uint8_t *b, const int msf)
     return ret;
 }
 
+/* NEC's DDh differs in two ways:
+ * - It returns the Q channel's own CONTROL/ADR byte (CONTROL high, ADR low).
+ *   NEC CD-ROM drivers test bit 0 (ADR = 1) before they take the play times,
+ *   and ignore them otherwise.
+ * - After a play completes, it reports the position the play stopped at, the
+ *   exclusive end address, not the last sector played. Policenauts waits for
+ *   the position to step back that way (the next track's relative 00:00:00)
+ *   to tell that its logo jingle has ended. */
 void
-cdrom_get_current_subcodeq(cdrom_t *dev, uint8_t *b)
+cdrom_get_current_subcodeq(cdrom_t *dev, uint8_t *b, const int nec)
 {
     const subchannel_t *subc = &dev->cached_subc;
 
-    if (dev->cached_sector == -1)
+    if ((dev->cached_sector == -1) || (nec && (dev->cd_status == CD_STATUS_PLAYING_COMPLETED)))
         cdrom_get_subchannel(dev, dev->seek_pos, 0);
     else
         cdrom_get_subchannel(dev, dev->cached_sector, 0);
 
-    b[0] = (subc->attr >> 4) | ((subc->attr & 0xf) << 4);
+    b[0] = nec ? subc->attr : ((subc->attr >> 4) | ((subc->attr & 0xf) << 4));
     b[1] = subc->track;
     b[2] = subc->index;
     b[3] = subc->rel_m;
@@ -2474,11 +2492,11 @@ cdrom_get_current_subcodeq(cdrom_t *dev, uint8_t *b)
 }
 
 uint8_t
-cdrom_get_current_subcodeq_playstatus(cdrom_t *dev, uint8_t *b)
+cdrom_get_current_subcodeq_playstatus(cdrom_t *dev, uint8_t *b, const int nec)
 {
     uint8_t ret;
 
-    cdrom_get_current_subcodeq(dev, b);
+    cdrom_get_current_subcodeq(dev, b, nec);
 
     switch (dev->cd_status) {
         default:                     case CD_STATUS_EMPTY:

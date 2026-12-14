@@ -34,16 +34,41 @@ extern "C" {
 #define PC98_ROM_PATH_MAX 512
 
 typedef enum pc98_model_t {
-    PC98_MODEL_VX  = 0,
-    PC98_MODEL_BX4 = 1
+    PC98_MODEL_VX   = 0,
+    PC98_MODEL_BX4  = 1,
+    PC98_MODEL_DA   = 2,
+    PC98_MODEL_AP2  = 3,
+    PC98_MODEL_H98S = 4
 } pc98_model_t;
+
+/* The 486 boards (PC-9821Ap2 and PC-9801BX4) share the newer system-board I/O. */
+#define PC98_MODEL_IS_486(m) (((m) == PC98_MODEL_AP2) || ((m) == PC98_MODEL_BX4))
+
+/* PC98_MODEL_BX4 is the board family of the PC-9801BX4 firmware, which NEC
+ * also used on the PC-9821Xe10; both load the same ROM set.  The machine's
+ * init selects the variant before the board is built. */
+typedef enum pc98_board_variant_t {
+    PC98_VARIANT_BX4  = 0,
+    PC98_VARIANT_XE10 = 1
+} pc98_board_variant_t;
+
+extern pc98_board_variant_t pc98_board_variant;
 
 #define PC98_BX4_BANK_SIZE  0x8000u
 #define PC98_BX4_BANKS_SIZE (8u * PC98_BX4_BANK_SIZE)
 int      pc98_ipl_available_for_model(pc98_model_t model);
 uint8_t *pc98_ipl_load_for_model(pc98_model_t model);
+/* The DA merged dump's C-Bus view (00000-0FFFF); NULL for split/HRC sets. */
+const uint8_t *pc98_da_cbus_rom(void);
 /* Exact, complete getitf98 dump; never falls back to VX firmware. */
 uint8_t *pc98_bx4_banks_load(void);
+/* All eight banks of the BX4/Xe10 set are present at their exact size. */
+int      pc98_bx4_banks_available(void);
+
+/* PC-H98S: hcz7k_01.bin and hcz8k_01.bin, 128 KiB each, presented as four
+ * 64 KiB banks that port 43Dh selects between.  Returned IPL is heap owned. */
+int      pc98_h98s_rom_available(void);
+uint8_t *pc98_h98s_ipl_load(void);
 
 /* Load VX firmware. Returned IPL is heap owned.
  * Availability and loading use the same exact sizes; partial sets fail closed. */
@@ -52,6 +77,9 @@ int      pc98_rom_has_size(const char *path, size_t bytes);
 int      pc98_ipl_available(void);
 uint8_t *pc98_ipl_load(void);
 uint32_t pc98_ipl_window_offset(uint32_t addr);
+uint8_t *pc9821ap2_ipl_load(void);
+/* Logical banks 0-7 of the Ap2's 512 KiB phd0104.rom, as for the BX4. */
+uint8_t *pc9821ap2_banks_load(void);
 
 /*
  * candidates is a NULL-terminated list of relative paths, most preferred

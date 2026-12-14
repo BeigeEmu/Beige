@@ -35,11 +35,10 @@
 #include "qt_specifydimensions.h"
 #include "qt_soundgain.hpp"
 #include "qt_models_common.hpp"
+#include "qt_softkeyboard.hpp"
 #include "qt_preferences.hpp"
 #include "qt_models_common.hpp"
-#include "qt_pcidevicelist.hpp"
-#include "qt_mcadevicelist.hpp"
-#include "qt_eisadevicelist.hpp"
+#include "qt_busdevicelist.hpp"
 #include <QPointer>
 
 #include "qt_rendererstack.hpp"
@@ -280,11 +279,21 @@ MainWindow::MainWindow(QWidget *parent)
     ui->menubar->setNativeMenuBar(false);
 #endif
     ui->stackedWidget->monitor()->ui_data = ui->stackedWidget;
+    connect(qApp, &QGuiApplication::screenAdded, this, [this] {
+        if (video_fullscreen)
+            updateSecondaryFullscreen();
+    });
+    connect(qApp, &QGuiApplication::screenRemoved, this, [this] {
+        if (video_fullscreen)
+            QTimer::singleShot(0, this, &MainWindow::updateSecondaryFullscreen);
+    });
     mainMonitorActions = new QActionGroup(this);
     connect(mainMonitorActions, &QActionGroup::triggered, this, [this](QAction *action) {
         setMainWindowMonitor(action->data().toInt());
     });
     updateMainMonitorMenu();
+    /* Devices name their monitors after the windows exist, so label on opening. */
+    connect(ui->menuMain_monitor, &QMenu::aboutToShow, this, &MainWindow::updateMainMonitorMenu);
     status->setSoundMenu(ui->menuSound);
     midiOutGroup = new QActionGroup(this);
     midiOutGroup->setExclusive(true);
@@ -292,6 +301,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->menuSound, &QMenu::aboutToShow, this, [this] {
         ui->menuMIDI_command->setEnabled(midi_out_device_is_open());
     });
+    connect(ui->actionSoftware_keyboard, &QAction::triggered, this, &MainWindow::showSoftKeyboard);
+    if (config_get_int("Software Keyboard", "visible", 0))
+        QTimer::singleShot(0, this, [this] { showSoftKeyboard(true); });
     const std::pair<QAction *, int> midiCommands[] = {
         { ui->actionMIDI_reset_GM,      MIDI_CMD_GM_ON         },
         { ui->actionMIDI_reset_GS,      MIDI_CMD_GS_RESET      },
@@ -350,17 +362,10 @@ MainWindow::MainWindow(QWidget *parent)
         if (!monitor)
             return;
 
-        if (monitor->mon_dpms) {
-            hertz_label->setText(tr("Monitor in sleep mode"));
-            hertz_label->setToolTip(tr("Monitor in sleep mode"));
-        } else {
-            auto hz = monitor->mon_actualrenderedframes.load();
-#ifdef SCREENSHOT_MODE
-            hz = ((hz + 2) / 5) * 5;
-#endif
-            hertz_label->setText(tr("%1 Hz").arg(QString::number(hz) + (monitor->mon_interlace ? "i" : "")));
-            hertz_label->setToolTip(tr("Refresh rate"));
-        }
+        const QString status = RendererStack::monitorStatus(monitor);
+        hertz_label->setText(status);
+        hertz_label->setToolTip(monitor->mon_dpms ? status : tr("Refresh rate"));
+        hertz_label->setVisible(!status.isEmpty());
     });
     statusBar()->addPermanentWidget(hertz_label);
     frameRateTimer->start(1000);
@@ -467,14 +472,15 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(this, &MainWindow::hardResetCompleted, this, [this]() {
         refreshDisplayRatioActions();
-        ui->actionPCI_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI));
-        ui->actionMCA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_MCA));
-        ui->actionEISA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_EISA));
+        ui->actionBus_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI | MACHINE_BUS_MCA | MACHINE_BUS_EISA));
+        if (softKeyboard)
+            softKeyboard->syncMachine();
+        ui->actionHard_reset_into_setup->setVisible(machine_pc98_has_setup_menu(machine));
         ui_update_force_interpreter();
         updateMouseStrings();
-        num_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
+        num_label->setVisible(hasLockLeds());
         scroll_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
-        caps_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
+        caps_label->setVisible(hasLockLeds());
         kana_label->setVisible(hasKanaLock());
 
         ui->actionMouse->setEnabled(true);
@@ -661,6 +667,8 @@ MainWindow::MainWindow(QWidget *parent)
         if (!monitor || video_monitor_id(monitor) != id)
             return;
 
+        if (renderer->isHostFullscreen())
+            return;
         if (!QApplication::platformName().contains("eglfs") && vid_resize != 1) {
             if (!dpi_scale) {
                 const qreal dpr = util::screenOfWidget(renderer)->devicePixelRatio();
@@ -1188,13 +1196,13 @@ MainWindow::closeEvent(QCloseEvent *event)
         }
         for (int i = 1; i < static_cast<int>(renderers.size()); i++) {
             if (renderers[i]) {
-                auto &settings = *config_get_monitor_settings(i);
-                settings.mon_window_w = renderers[i]->geometry().width();
-                settings.mon_window_h = renderers[i]->geometry().height();
+                auto &settings = *renderers[i]->windowSettings();
+                settings.mon_window_w = renderers[i]->windowedGeometry().width();
+                settings.mon_window_h = renderers[i]->windowedGeometry().height();
                 if (QApplication::platformName().contains("wayland"))
                     continue;
-                settings.mon_window_x = renderers[i]->geometry().x();
-                settings.mon_window_y = renderers[i]->geometry().y();
+                settings.mon_window_x = renderers[i]->windowedGeometry().x();
+                settings.mon_window_y = renderers[i]->windowedGeometry().y();
             }
         }
     }
@@ -1208,6 +1216,13 @@ MainWindow::closeEvent(QCloseEvent *event)
             renderers[i]->show();
             renderers[i]->switchRenderer(RendererStack::Renderer::Software);
         }
+    }
+
+    if (softKeyboard) {
+        disconnect(softKeyboard, nullptr, this, nullptr);
+        softKeyboard->saveSettings();
+        softKeyboard->releaseAllKeys();
+        config_save();
     }
 
     qt_nvr_save();
@@ -1412,7 +1427,8 @@ MainWindow::updateMainMonitorMenu()
     for (int id = 0; id < static_cast<int>(renderers.size()); id++) {
         if (id != 0 && !renderers[id])
             continue;
-        auto *action = menu->addAction(tr("Monitor #%1").arg(id + 1));
+        const auto *named  = video_monitor_by_id(id);
+        auto       *action = menu->addAction(named ? RendererStack::monitorName(named) : tr("Monitor #%1").arg(id + 1));
         action->setData(id);
         action->setCheckable(true);
         mainMonitorActions->addAction(action);
@@ -1507,6 +1523,9 @@ MainWindow::setMainWindowMonitor(int id, int closingId)
                 window->show();
         }
     }
+    /* The windows now show other monitors, so other host screens. */
+    if (video_fullscreen)
+        updateSecondaryFullscreen();
 }
 
 void
@@ -1517,8 +1536,8 @@ MainWindow::initRendererMonitorSlot(monitor_t *monitor)
         renderers.resize(monitor_index + 1);
 
     auto &secondaryRenderer = renderers[monitor_index];
-    auto &settings = *config_get_monitor_settings(monitor_index);
     secondaryRenderer = std::make_unique<RendererStack>(nullptr, monitor);
+    auto &settings = *secondaryRenderer->windowSettings();
     monitor->ui_data = secondaryRenderer.get();
     if (secondaryRenderer) {
         auto *renderer = secondaryRenderer.get();
@@ -1531,7 +1550,7 @@ MainWindow::initRendererMonitorSlot(monitor_t *monitor)
         secondaryRenderer->setWindowFlags(Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
         /* Without a maximize button, Windows maximizes the window over the taskbar. */
         secondaryRenderer->setWindowFlag(Qt::WindowMaximizeButtonHint, vid_resize == 1);
-        secondaryRenderer->setWindowTitle(QObject::tr("Beige Monitor #%1").arg(monitor_index + 1));
+        secondaryRenderer->updateWindowTitle();
         secondaryRenderer->setContextMenuPolicy(Qt::PreventContextMenu);
 
         updateSecondaryInput(secondaryRenderer.get());
@@ -1544,7 +1563,8 @@ MainWindow::initRendererMonitorSlot(monitor_t *monitor)
 #endif
         if (show_second_monitors) {
             secondaryRenderer->show();
-            if (window_remember) {
+            /* A display seen for the first time under its name has no size yet. */
+            if (window_remember && (settings.mon_window_w > 0) && (settings.mon_window_h > 0)) {
                 secondaryRenderer->setGeometry(settings.mon_window_x < 120 ? 120 : settings.mon_window_x,
                                                settings.mon_window_y < 120 ? 120 : settings.mon_window_y,
                                                settings.mon_window_w > 2048 ? 2048 : settings.mon_window_w,
@@ -1565,6 +1585,8 @@ MainWindow::initRendererMonitorSlot(monitor_t *monitor)
         }
     }
     updateMainMonitorMenu();
+    if (video_fullscreen)
+        QTimer::singleShot(0, this, &MainWindow::updateSecondaryFullscreen);
 }
 
 void
@@ -1582,12 +1604,12 @@ MainWindow::destroyRendererMonitorSlot(int monitor_index)
         setMainWindowMonitor(0, monitor_index);
 
     if (monitor_index < static_cast<int>(renderers.size()) && renderers[monitor_index]) {
-        auto &settings = *config_get_monitor_settings(monitor_index);
+        auto &settings = *renderers[monitor_index]->windowSettings();
         if (window_remember) {
-            settings.mon_window_w = renderers[monitor_index]->geometry().width();
-            settings.mon_window_h = renderers[monitor_index]->geometry().height();
-            settings.mon_window_x = renderers[monitor_index]->geometry().x();
-            settings.mon_window_y = renderers[monitor_index]->geometry().y();
+            settings.mon_window_w = renderers[monitor_index]->windowedGeometry().width();
+            settings.mon_window_h = renderers[monitor_index]->windowedGeometry().height();
+            settings.mon_window_x = renderers[monitor_index]->windowedGeometry().x();
+            settings.mon_window_y = renderers[monitor_index]->windowedGeometry().y();
         }
         config_save();
         {
@@ -1656,8 +1678,8 @@ MainWindow::on_actionRight_CTRL_is_left_ALT_triggered()
     rctrl_is_lalt ^= 1;
 }
 
-void
-MainWindow::on_actionHard_Reset_triggered()
+bool
+MainWindow::confirmHardReset()
 {
     if (confirm_reset) {
         QMessageBox questionbox(QMessageBox::Icon::Question, EMU_DISPLAY_NAME, tr("Are you sure you want to hard reset the emulated machine?"), QMessageBox::Yes | QMessageBox::No, this);
@@ -1671,13 +1693,29 @@ MainWindow::on_actionHard_Reset_triggered()
         questionbox.exec();
         if (questionbox.result() == QMessageBox::No) {
             confirm_reset = true;
-            return;
+            return false;
         }
         if (!confirm_reset)
             config_save_global_setting("Emulator", "confirm_reset");
     }
     config_changed = 2;
-    pc_reset_hard();
+    return true;
+}
+
+void
+MainWindow::on_actionHard_Reset_triggered()
+{
+    if (confirmHardReset())
+        pc_reset_hard();
+}
+
+/* PC-98 boards with software DIP switches enter their setup menu only when
+   HELP is held at power-on, which a host key cannot do through a hard reset. */
+void
+MainWindow::on_actionHard_reset_into_setup_triggered()
+{
+    if (confirmHardReset())
+        machine_pc98_hard_reset_setup();
 }
 
 void
@@ -1690,6 +1728,12 @@ void
 MainWindow::on_actionCtrl_Alt_Esc_triggered()
 {
     pc_send_cae();
+}
+
+void
+MainWindow::on_actionSend_underscore_triggered()
+{
+    pc_send_underscore();
 }
 
 void
@@ -1986,6 +2030,7 @@ MainWindow::on_actionFullscreen_triggered()
         if (vid_resize != 1) {
             emit resizeContents(vid_resize == 2 ? fixed_size_x : ui->stackedWidget->monitor()->mon_scrnsz_x, vid_resize == 2 ? fixed_size_y : ui->stackedWidget->monitor()->mon_scrnsz_y);
         }
+        updateSecondaryFullscreen();
     } else {
         if ((mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse())
             emit setMouseCapture(true);
@@ -1999,6 +2044,8 @@ MainWindow::on_actionFullscreen_triggered()
         ui->toolBar->hide();
         ui->stackedWidget->setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
         showFullScreen();
+        /* After the main window, whose screen the monitor windows must leave free. */
+        QTimer::singleShot(0, this, &MainWindow::updateSecondaryFullscreen);
     }
     fs_on_signal  = false;
     fs_off_signal = false;
@@ -2209,22 +2256,26 @@ MainWindow::refreshMediaMenu()
     status->setSoundMenu(ui->menuSound);
     status->setDynarecMenu(dynarecMenu);
     status->refresh(ui->statusbar);
-    ui->actionPCI_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI));
-    ui->actionMCA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_MCA));
+    ui->actionBus_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI | MACHINE_BUS_MCA | MACHINE_BUS_EISA));
     if (ioBoard)
         ioBoard->refresh();
     if (usbManager)
         usbManager->refresh();
-    ui->actionEISA_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_EISA));
+    if (softKeyboard)
+        softKeyboard->syncMachine();
+    /* The PC-98 has no underscore without the RO key, which most host
+       keyboards lack. */
+    ui->actionSend_underscore->setVisible(machine_has_bus(machine, MACHINE_PC98) > 0);
+    ui->actionHard_reset_into_setup->setVisible(machine_pc98_has_setup_menu(machine));
     updatePowerOffAction();
     ui_update_force_interpreter();
 
     num_label->setToolTip(QShortcut::tr("Num Lock"));
-    num_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
+    num_label->setVisible(hasLockLeds());
     scroll_label->setToolTip(QShortcut::tr("Scroll Lock"));
     scroll_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
     caps_label->setToolTip(QShortcut::tr("Caps Lock"));
-    caps_label->setVisible(machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD));
+    caps_label->setVisible(hasLockLeds());
     kana_label->setToolTip(QShortcut::tr("Kana Lock"));
     kana_label->setVisible(hasKanaLock());
 
@@ -2238,13 +2289,23 @@ MainWindow::refreshMediaMenu()
     refreshDisplayRatioActions();
 }
 
-/* Only the AX keyboard has a Kana Lock key. A machine that ships one has the
-   indicator whatever the bus, any other machine has it while an AX keyboard
-   is selected on a keyboard port. */
+/* Num Lock and Caps Lock: any keyboard port, and the PC-98 keyboards whose
+   LEDs the host drives (Num Lock there is a guest-set LED, not a key). */
+bool
+MainWindow::hasLockLeds()
+{
+    return machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD) ||
+           machine_pc98_has_kbd_leds(machine);
+}
+
+/* Only the AX keyboard and the PC-98 keyboard have a Kana Lock key. A machine
+   that ships one has the indicator whatever the bus (on PC-98, the boards
+   whose keyboard LEDs the host drives), any other machine has it while an AX
+   keyboard is selected on a keyboard port. */
 bool
 MainWindow::hasKanaLock()
 {
-    if (machine_get_kbd_device(machine) == &keyboard_ax_device)
+    if ((machine_get_kbd_device(machine) == &keyboard_ax_device) || machine_pc98_has_kbd_leds(machine))
         return true;
 
     return machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD) && (keyboard_type == KEYBOARD_TYPE_AX);
@@ -2347,6 +2408,23 @@ MainWindow::keyPressEvent(QKeyEvent *event)
     }
 
     event->accept();
+}
+
+bool
+MainWindow::isMainWindowOrRendererActive() const
+{
+    if (QMainWindow::isActiveWindow())
+        return true;
+
+    if (softKeyboard && softKeyboard->isActiveWindow())
+        return true;
+
+    for (const auto &renderer : renderers) {
+        if (renderer && renderer->acceptsGuestInput() && renderer->isActiveWindow())
+            return true;
+    }
+
+    return false;
 }
 
 void
@@ -2734,11 +2812,11 @@ MainWindow::on_actionRemember_size_and_position_triggered()
         }
         for (int i = 1; i < static_cast<int>(renderers.size()); i++) {
             if (window_remember && renderers[i]) {
-                auto &settings = *config_get_monitor_settings(i);
-                settings.mon_window_w = renderers[i]->geometry().width();
-                settings.mon_window_h = renderers[i]->geometry().height();
-                settings.mon_window_x = renderers[i]->geometry().x();
-                settings.mon_window_y = renderers[i]->geometry().y();
+                auto &settings = *renderers[i]->windowSettings();
+                settings.mon_window_w = renderers[i]->windowedGeometry().width();
+                settings.mon_window_h = renderers[i]->windowedGeometry().height();
+                settings.mon_window_x = renderers[i]->windowedGeometry().x();
+                settings.mon_window_y = renderers[i]->windowedGeometry().y();
             }
         }
     }
@@ -2914,6 +2992,24 @@ MainWindow::on_actionSound_gain_triggered()
 {
     SoundGain gain(this);
     gain.exec();
+}
+
+void
+MainWindow::showSoftKeyboard(bool show)
+{
+    if (!softKeyboard) {
+        if (!show)
+            return;
+        softKeyboard = new SoftKeyboardWindow(this);
+        connect(softKeyboard, &SoftKeyboardWindow::visibilityChanged, this, [this](bool visible) {
+            ui->actionSoftware_keyboard->setChecked(visible);
+            softKeyboard->saveSettings();
+            config_save();
+        });
+    }
+    softKeyboard->setVisible(show);
+    if (show)
+        softKeyboard->raise();
 }
 
 /* The list is built each time the menu opens, as the settings may have
@@ -3250,24 +3346,57 @@ MainWindow::on_actionRenderer_options_triggered()
 }
 
 void
-MainWindow::on_actionPCI_devices_triggered()
+MainWindow::on_actionBus_devices_triggered()
 {
-    if (const auto dlg = new PCIDeviceList(this))
-        dlg->exec();
+    BusDeviceList dialog(this);
+    dialog.exec();
+}
+
+QScreen *
+MainWindow::hostScreenForMonitor(int id) const
+{
+    const auto screens = QGuiApplication::screens();
+#ifdef Q_OS_WINDOWS
+    /* Windows numbers its displays in their device names, "\\.\DISPLAYn",
+       which need not follow the order Qt lists them in. */
+    for (auto *screen : screens) {
+        const QString name   = screen->name();
+        const int     at     = name.lastIndexOf(QStringLiteral("DISPLAY"), -1, Qt::CaseInsensitive);
+        bool          number = false;
+        if (at >= 0 && name.mid(at + 7).toInt(&number) == id + 1 && number)
+            return screen;
+    }
+#endif
+    return (id >= 0 && id < screens.size()) ? screens[id] : nullptr;
 }
 
 void
-MainWindow::on_actionMCA_devices_triggered()
+MainWindow::updateSecondaryFullscreen()
 {
-    if (const auto dlg = new MCADeviceList(this))
-        dlg->exec();
-}
+    const bool fullscreen = video_fullscreen && isFullScreen();
+    auto      *mainScreen = util::screenOfWidget(this);
 
-void
-MainWindow::on_actionEISA_devices_triggered()
-{
-    if (const auto dlg = new EISADeviceList(this))
-        dlg->exec();
+    for (int slot = 1; slot < static_cast<int>(renderers.size()); slot++) {
+        auto *window = renderers[slot].get();
+        if (!window)
+            continue;
+
+        /* Monitor n goes to host screen n, unless that is the main window's
+           screen or the host has fewer screens: then it stays a window. */
+        QScreen *screen = nullptr;
+        if (fullscreen && show_second_monitors && window->monitor() && !window->isHidden())
+            screen = hostScreenForMonitor(video_monitor_id(window->monitor()));
+        if (screen == mainScreen)
+            screen = nullptr;
+
+        if (screen) {
+            window->enterHostFullscreen(screen);
+        } else if (window->isHostFullscreen()) {
+            window->leaveHostFullscreen();
+            if (auto *monitor = window->monitor(); monitor && vid_resize == 0)
+                emit resizeContentsMonitor(monitor->mon_scrnsz_x, monitor->mon_scrnsz_y, video_monitor_id(monitor));
+        }
+    }
 }
 
 void
@@ -3281,8 +3410,8 @@ MainWindow::on_actionShow_non_primary_monitors_triggered()
             if (!renderers[monitor_index])
                 continue;
             secondaryRenderer->show();
-            if (window_remember) {
-                const auto &settings = *config_get_monitor_settings(monitor_index);
+            const auto &settings = *secondaryRenderer->windowSettings();
+            if (window_remember && (settings.mon_window_w > 0) && (settings.mon_window_h > 0)) {
                 secondaryRenderer->setGeometry(settings.mon_window_x < 120 ? 120 : settings.mon_window_x,
                                                settings.mon_window_y < 120 ? 120 : settings.mon_window_y,
                                                settings.mon_window_w > 2048 ? 2048 : settings.mon_window_w,
@@ -3298,14 +3427,16 @@ MainWindow::on_actionShow_non_primary_monitors_triggered()
                 continue;
             secondaryRenderer->hide();
             if (window_remember && renderers[monitor_index]) {
-                auto &settings = *config_get_monitor_settings(monitor_index);
-                settings.mon_window_w = renderers[monitor_index]->geometry().width();
-                settings.mon_window_h = renderers[monitor_index]->geometry().height();
-                settings.mon_window_x = renderers[monitor_index]->geometry().x();
-                settings.mon_window_y = renderers[monitor_index]->geometry().y();
+                auto &settings = *secondaryRenderer->windowSettings();
+                settings.mon_window_w = renderers[monitor_index]->windowedGeometry().width();
+                settings.mon_window_h = renderers[monitor_index]->windowedGeometry().height();
+                settings.mon_window_x = renderers[monitor_index]->windowedGeometry().x();
+                settings.mon_window_y = renderers[monitor_index]->windowedGeometry().y();
             }
         }
     }
+    if (video_fullscreen)
+        updateSecondaryFullscreen();
     config_save();
 }
 

@@ -83,6 +83,7 @@ typedef struct es137x_t {
     uint8_t  sr_state; /* SRC state shown in 18:16 while SRC_STATE_EXPOSE is set */
 
     uint8_t  uart_data;
+    midi_tx_t midi_tx;
     uint8_t  uart_ctrl;
     uint8_t  uart_status;
     uint8_t  uart_res;
@@ -345,6 +346,12 @@ es137x_set_tx_irq(es137x_t *dev, int set)
         dev->uart_status |= UART_STATUS_TXRDY;
 
     es137x_update_tx_irq(dev);
+}
+
+static void
+es137x_tx_complete(void *priv)
+{
+    es137x_set_tx_irq(priv, 1);
 }
 
 static void
@@ -697,7 +704,8 @@ es137x_reset(void *priv)
         dev->uart_fifo[i] = 0xffff0000;
 
     /* Reset the UART TX. */
-    es137x_set_tx_irq(dev, 0);
+    midi_tx_reset(&dev->midi_tx);
+    es137x_set_tx_irq(dev, 1);
 
     /* Reset the UART (RX) FIFO. */
     es137x_reset_fifo(dev);
@@ -821,6 +829,23 @@ es137x_read_frame_reg(es137x_t *dev, int frame, int page)
     return ret;
 }
 
+/* The current count is the number of longwords transferred from the buffer
+   (Frame Register 2), so a DAC fetches from its frame address plus the count.
+   A driver that writes the frame registers while the channel runs moves the
+   playback with them: Microsoft's Windows Me driver pauses DAC2 between
+   sounds and starts the next one by setting the count back to 0. What was
+   fetched from the old place is dropped. */
+static void
+es137x_dac_follow_frame(es137x_t *dev, int dac_nr)
+{
+    const uint32_t addr = dev->dac[dac_nr].addr_latch + ((uint32_t) dev->dac[dac_nr].count << 2);
+
+    if (addr != dev->dac[dac_nr].addr) {
+        dev->dac[dac_nr].addr           = addr;
+        dev->dac[dac_nr].buffer_pos_end = dev->dac[dac_nr].buffer_pos;
+    }
+}
+
 static void
 es137x_write_frame_reg(es137x_t *dev, int frame, int page, uint32_t val)
 {
@@ -831,6 +856,7 @@ es137x_write_frame_reg(es137x_t *dev, int frame, int page, uint32_t val)
                    Addressable as longword only */
                 case 0xc:
                     dev->dac[0].addr_latch = val;
+                    es137x_dac_follow_frame(dev, 0);
                     break;
                 /* ADC Frame Register 1, Address 30H, Memory Page 1101b
                    Addressable as longword only */
@@ -857,6 +883,7 @@ es137x_write_frame_reg(es137x_t *dev, int frame, int page, uint32_t val)
                 case 0xc:
                     dev->dac[0].size  = val & 0xffff;
                     dev->dac[0].count = val >> 16;
+                    es137x_dac_follow_frame(dev, 0);
                     break;
                 /* ADC Frame Register 2, Address 34H, Memory Page 1101b
                    Addressable as longword only */
@@ -883,6 +910,7 @@ es137x_write_frame_reg(es137x_t *dev, int frame, int page, uint32_t val)
                    Addressable as longword only */
                 case 0xc:
                     dev->dac[1].addr_latch = val;
+                    es137x_dac_follow_frame(dev, 1);
                     break;
                 /* UART FIFO Register, Address 30H, 34H, 38H, 3CH, Memory Page 1110b, 1111b
                    Addressable as longword only */
@@ -904,6 +932,7 @@ es137x_write_frame_reg(es137x_t *dev, int frame, int page, uint32_t val)
                 case 0xc:
                     dev->dac[1].size  = val & 0xffff;
                     dev->dac[1].count = val >> 16;
+                    es137x_dac_follow_frame(dev, 1);
                     break;
                 /* UART FIFO Register, Address 30H, 34H, 38H, 3CH, Memory Page 1110b, 1111b
                    Addressable as longword only */
@@ -1338,8 +1367,8 @@ es137x_outb(uint16_t port, uint8_t val, void *priv)
         case 0x08:
             audiopci_log("MIDI data = %02x\n", val);
             /* TX does not use FIFO. */
-            midi_raw_out_byte(val);
-            es137x_set_tx_irq(dev, 1);
+            midi_tx_write(&dev->midi_tx, val);
+            es137x_set_tx_irq(dev, 0);
             break;
 
         /* UART Control Register, Address 09H
@@ -1350,13 +1379,12 @@ es137x_outb(uint16_t port, uint8_t val, void *priv)
 
             if ((val & 0x03) == 0x03) {
                 /* Reset TX */
+                midi_tx_reset(&dev->midi_tx);
                 es137x_set_tx_irq(dev, 1);
 
                 /* Software reset */
                 es137x_reset_fifo(dev);
             } else {
-                es137x_set_tx_irq(dev, 1);
-
                 es137x_update_tx_irq(dev);
                 es137x_update_rx_irq(dev);
             }
@@ -3200,6 +3228,7 @@ es1370_init(const device_t *info)
     dev->master_vol_l = 1 << 15;
     dev->master_vol_r = 1 << 15;
 
+    midi_tx_init(&dev->midi_tx, NULL, 1, es137x_tx_complete, dev);
     es137x_reset(dev);
 
     es137x_speed_changed(dev);
@@ -3262,6 +3291,7 @@ es1371_init(const device_t *info)
         device_add(ac97_codec_get(codec));
     }
 
+    midi_tx_init(&dev->midi_tx, NULL, 1, es137x_tx_complete, dev);
     es137x_reset(dev);
 
     return dev;

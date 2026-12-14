@@ -66,6 +66,7 @@ static int dither[4][4] = {
 #define ROM_MIROCRYSTAL_3D            "roms/video/s3virge/miro Crystal 3D 1.02.bin"
 #define ROM_DIAMOND_STEALTH3D_3000    "roms/video/s3virge/diamondstealth3000.vbi"
 #define ROM_STB_VELOCITY_3D           "roms/video/s3virge/stb_velocity3d_110.BIN"
+#define ROM_ELSA_WINNER_2000AVI_3D    "roms/video/s3virge/ELSA Winner 2000AVI-3D (S3 ViRGE-VX PCI).bin"
 #define ROM_VIRGE_DX                  "roms/video/s3virge/86c375_1.bin"
 #define ROM_DIAMOND_STEALTH3D_2000PRO "roms/video/s3virge/virgedxdiamond.vbi"
 #define ROM_VIRGE_GX                  "roms/video/s3virge/86c375_4.bin"
@@ -110,6 +111,7 @@ enum {
     S3_MIROCRYSTAL_3D,
     S3_DIAMOND_STEALTH3D_3000,
     S3_STB_VELOCITY_3D,
+    S3_ELSA_WINNER_2000AVI_3D,
     S3_VIRGE_DX,
     S3_DIAMOND_STEALTH3D_2000PRO,
     S3_VIRGE_GX,
@@ -1852,6 +1854,78 @@ s3_virge_wait_fifo_idle(virge_t *virge)
     }
 }
 
+/*
+ * The S3d FIFO has 16 slots, fewer than the registers of a triangle, so on
+ * the chip a program is never more than about a triangle ahead of the
+ * engine when it next touches video memory. Beige queues up to 256
+ * triangles, so let the CPU's own frame buffer accesses wait for them.
+ */
+static void
+s3_virge_cpu_vram_sync(virge_t *virge)
+{
+    if (FIFO_EMPTY && !virge->virge_busy && !s3d_engine_busy(virge))
+        return;
+
+    s3_virge_wait_fifo_idle(virge);
+    /* The FIFO thread resets and waits on this event; only wait on it here. */
+    while (virge->virge_busy || s3d_engine_busy(virge))
+        thread_wait_event(virge->not_full_event, 1);
+}
+
+static uint8_t
+s3_virge_read_linear(uint32_t addr, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    return svga_read_linear(addr, priv);
+}
+
+static uint16_t
+s3_virge_readw_linear(uint32_t addr, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    return svga_readw_linear(addr, priv);
+}
+
+static uint32_t
+s3_virge_readl_linear(uint32_t addr, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    return svga_readl_linear(addr, priv);
+}
+
+static void
+s3_virge_write_linear(uint32_t addr, uint8_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    svga_write_linear(addr, val, priv);
+}
+
+static void
+s3_virge_writew_linear(uint32_t addr, uint16_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    svga_writew_linear(addr, val, priv);
+}
+
+static void
+s3_virge_writel_linear(uint32_t addr, uint32_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    svga_writel_linear(addr, val, priv);
+}
+
 static uint8_t
 s3_virge_mmio_read(uint32_t addr, void *priv)
 {
@@ -1859,7 +1933,7 @@ s3_virge_mmio_read(uint32_t addr, void *priv)
     uint8_t  ret;
 
     /* Add wait states for MMIO reads to prevent excessive polling */
-    cycles -= virge->svga.monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&virge->svga.timing)->read_b;
 
     switch (addr & 0xffff) {
         case 0x8504:
@@ -1913,7 +1987,7 @@ s3_virge_mmio_read_w(uint32_t addr, void *priv)
     uint16_t ret;
 
     /* Add wait states for MMIO reads to prevent excessive polling */
-    cycles -= virge->svga.monitor->mon_video_timing_read_w;
+    cycles -= video_timing_get(&virge->svga.timing)->read_w;
 
     switch (addr & 0xfffe) {
         case 0x8504:
@@ -1949,7 +2023,7 @@ s3_virge_mmio_read_l(uint32_t addr, void *priv)
     uint32_t ret   = 0xffffffff;
 
     /* Add wait states for MMIO reads to prevent excessive polling */
-    cycles -= virge->svga.monitor->mon_video_timing_read_l;
+    cycles -= video_timing_get(&virge->svga.timing)->read_l;
 
     switch (addr & 0xfffc) {
         case 0x8180:
@@ -7304,6 +7378,9 @@ s3_virge_overlay_draw(svga_t *svga, int displine)
     } else
         x_size = virge->streams.sec_w + 1;
 
+    /* Each line starts the horizontal DDA from its initial value. */
+    svga->overlay_latch.h_acc = virge->streams.dda_horiz_accumulator;
+
     OVERLAY_SAMPLE();
 
     for (x = 0; x < x_size; x++) {
@@ -7754,6 +7831,9 @@ s3_virge_init(const device_t *info)
                 virge->override = 1;
                 bios_fn = ROM_STB_VELOCITY_3D;
                 break;
+            case S3_ELSA_WINNER_2000AVI_3D:
+                bios_fn = ROM_ELSA_WINNER_2000AVI_3D;
+                break;
             case S3_VIRGE_DX:
                 bios_fn = ROM_VIRGE_DX;
                 break;
@@ -7806,12 +7886,12 @@ s3_virge_init(const device_t *info)
     }
 
     mem_mapping_add(&virge->linear_mapping, 0, 0,
-                    svga_read_linear,
-                    svga_readw_linear,
-                    svga_readl_linear,
-                    svga_write_linear,
-                    svga_writew_linear,
-                    svga_writel_linear,
+                    s3_virge_read_linear,
+                    s3_virge_readw_linear,
+                    s3_virge_readl_linear,
+                    s3_virge_write_linear,
+                    s3_virge_writew_linear,
+                    s3_virge_writel_linear,
                     NULL,
                     MEM_MAPPING_EXTERNAL,
                     &virge->svga);
@@ -7863,17 +7943,18 @@ s3_virge_init(const device_t *info)
             virge->virge_id_low     = 0x31;
             virge->svga.crtc[0x59]  = 0x70;
             virge->chip             = S3_VIRGE;
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_diamond_stealth3d_2000_pci, video_monitor_pending);
+            video_inform_card(&virge->svga.timing, &timing_diamond_stealth3d_2000_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_DIAMOND_STEALTH3D_3000:
         case S3_STB_VELOCITY_3D:
+        case S3_ELSA_WINNER_2000AVI_3D:
             virge->fifo_slots_num   = 8;
             virge->svga.decode_mask = (8 << 20) - 1;
             virge->virge_id_high    = 0x88;
             virge->virge_id_low     = 0x3d;
             virge->svga.crtc[0x59]  = 0x70;
             virge->chip             = S3_VIRGEVX;
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_diamond_stealth3d_3000_pci, video_monitor_pending);
+            video_inform_card(&virge->svga.timing, &timing_diamond_stealth3d_3000_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case S3_VIRGE_GX2:
         case S3_DIAMOND_STEALTH3D_4000:
@@ -7884,7 +7965,7 @@ s3_virge_init(const device_t *info)
             virge->svga.crtc[0x6c]   = 1;
             virge->svga.crtc[0x59]   = 0x70;
             virge->chip              = S3_VIRGEGX2;
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, virge->is_agp ? &timing_virge_agp : &timing_virge_dx_pci, video_monitor_pending);
+            video_inform_card(&virge->svga.timing, virge->is_agp ? &timing_virge_agp : &timing_virge_dx_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
 
         case S3_STB_SYMMETRY_3D:
@@ -7901,7 +7982,7 @@ s3_virge_init(const device_t *info)
             virge->svga.crtc[0x59]   = 0x70;
             virge->svga.vblank_start = s3_virge_vblank_start;
             virge->chip              = S3_VIRGEMX;
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, virge->is_agp ? &timing_virge_agp : &timing_virge_dx_pci, video_monitor_pending);
+            video_inform_card(&virge->svga.timing, virge->is_agp ? &timing_virge_agp : &timing_virge_dx_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
 
         case S3_TRIO_3D2X:
@@ -7913,7 +7994,7 @@ s3_virge_init(const device_t *info)
             virge->svga.crtc[0x6c]   = 1;
             virge->svga.crtc[0x59]   = 0x70;
             virge->chip              = S3_TRIO3D2X;
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, virge->is_agp ? &timing_virge_agp : &timing_virge_dx_pci, video_monitor_pending);
+            video_inform_card(&virge->svga.timing, virge->is_agp ? &timing_virge_agp : &timing_virge_dx_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
 
         case S3_VIRGE_GX:
@@ -7928,7 +8009,7 @@ s3_virge_init(const device_t *info)
             virge->svga.crtc[0x6c]   = 1;
             virge->svga.crtc[0x59]   = 0x70;
             virge->chip              = S3_VIRGEDX;
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_virge_dx_pci, video_monitor_pending);
+            video_inform_card(&virge->svga.timing, &timing_virge_dx_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
     }
 
@@ -8362,6 +8443,16 @@ static const device_config_t s3_virge_vx_pci_config[] = {
                 .size          = 32768,
                 .flags         = BIOS_LIMIT_MAX_MEMORY | (4 << 8),
                 .files         = { ROM_DIAMOND_STEALTH3D_3000, "" }
+            },
+            {
+                .name          = "ELSA Winner 2000AVI/3D",
+                .internal_name = "elsawin2kavi3d_pci",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = S3_ELSA_WINNER_2000AVI_3D | (988 << 16),
+                .size          = 32768,
+                .flags         = BIOS_LIMIT_MAX_MEMORY | (4 << 8),
+                .files         = { ROM_ELSA_WINNER_2000AVI_3D, "" }
             },
             {
                 .name          = "STB Velocity 3D",

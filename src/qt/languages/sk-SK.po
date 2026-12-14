@@ -534,6 +534,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "Klávesnica:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "Klávesnica"
 
@@ -633,37 +642,37 @@ msgstr "Rozhranie MKE/Panasonic (Creative)"
 msgid "IDE controller"
 msgstr "Radič IDE"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "Radič IDE (dvojkanálový)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "Radič IDE pre PC/AT"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "Radič IDE pre PC/AT (dvojkanálový)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "XTIDE pre PC/AT (len primárny kanál)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "AT XTIDE pre PS/2 (1.1.5) (len primárny kanál)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (terciárny a kvartérny kanál)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (terciárny a kvartérny kanál)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (terciárny a kvartérny kanál)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "Radič McIDE"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Tretí radič IDE"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Štvrtý radič IDE"
 
 msgid "Hard disk controllers"
@@ -1239,6 +1248,24 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1361,6 +1388,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "Monitor je v režime spánku"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "Shadery GLSL"
@@ -2045,41 +2075,17 @@ msgstr "%1 (os X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (os Y)"
 
-msgid "PCI devices"
-msgstr "Zariadenia PCI"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "Zariadenia PCI…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "Žiadne zariadenia PCI."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "Zoznam zariadení PCI:"
-
-msgid "MCA devices"
-msgstr "Zariadenia MCA"
-
-msgid "&MCA devices…"
-msgstr "Zariadenia MCA…"
-
-msgid "No MCA devices."
-msgstr "Žiadne zariadenia MCA."
-
-msgid "List of MCA devices:"
-msgstr "Zoznam zariadení MCA:"
-
-msgid "EISA devices"
-msgstr "Zariadenia EISA"
-
-msgid "&EISA devices…"
-msgstr "Zariadenia EISA…"
-
-msgid "No EISA devices."
-msgstr "Žiadne zariadenia EISA."
-
-msgid "List of EISA devices:"
-msgstr "Zoznam zariadení EISA:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "Zobrazenie iných ako primárnych monitorov"
@@ -3632,6 +3638,15 @@ msgstr "Výstupné zvukové zariadenie:"
 
 msgid "System Default"
 msgstr "Predvolené nastavenie systému"
+
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Nepodarilo sa otvoriť obraz alebo priečinok \"%s\"."

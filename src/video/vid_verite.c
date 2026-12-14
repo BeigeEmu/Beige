@@ -966,7 +966,7 @@ verite_init(const device_t *info)
         free(risc_rom);
     }
     v->ramdac = device_add(&bt485_ramdac_device);
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &verite_timing, video_monitor_pending);
+    video_inform_card(&v->vga.svga.timing, &verite_timing, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     svga_init(info, &v->vga.svga, v, v->vram_size, verite_recalctimings,
               verite_vga_in, verite_vga_out, NULL, NULL);
     if (v->chip != VERITE_V1000) {

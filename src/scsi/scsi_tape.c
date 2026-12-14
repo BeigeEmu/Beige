@@ -321,8 +321,11 @@ tape_load(const tape_t *dev, const char *fn, const int skip_insert)
             ((tape_t *) dev)->eot        = 0;
             ((tape_t *) dev)->num_blocks = 0;
 
-            if (dev->drv->image_path != (fn - offs))
-                snprintf(dev->drv->image_path, sizeof(dev->drv->image_path), "%s", fn - offs);
+            if (dev->drv->image_path != (fn - offs)) {
+                const size_t len = MIN(strlen(fn - offs), sizeof(dev->drv->image_path) - 1);
+                memmove(dev->drv->image_path, fn - offs, len);
+                dev->drv->image_path[len] = '\0';
+            }
         }
     }
 
@@ -585,7 +588,8 @@ tape_update_request_length(tape_t *dev, int len, const int block_len)
         case 0xa8:
         case 0xaa:
             /* Round it to the nearest 2048 bytes. */
-            dev->max_transfer_len = (dev->max_transfer_len / dev->block_size) * dev->block_size;
+            if (dev->block_size > 0)
+                dev->max_transfer_len = (dev->max_transfer_len / dev->block_size) * dev->block_size;
 
             /* Make sure total length is not bigger than sum of the lengths of
                all the requested blocks. */

@@ -48,6 +48,9 @@ extern "C" {
 #include <beige/midi.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/fdc_ext.h>
+#include <beige/mem.h>
+#include <beige/usb.h>
 }
 
 #include <QStackedWidget>
@@ -242,6 +245,8 @@ Settings::ensurePage(int index)
 
                 connect(machine, &SettingsMachine::currentMachineChanged, floppyCdrom,
                         &SettingsFloppyCDROM::onCurrentMachineChanged);
+                connect(floppyCdrom, &SettingsFloppyCDROM::floppyChannelChanged, otherRemovable,
+                        &SettingsOtherRemovable::reloadBusChannels_Tape);
                 connect(floppyCdrom, &SettingsFloppyCDROM::cdromChannelChanged, harddisks,
                         &SettingsHarddisks::reloadBusChannels);
                 connect(floppyCdrom, &SettingsFloppyCDROM::cdromChannelChanged, otherRemovable,
@@ -377,6 +382,12 @@ Settings::currentHdc(int i) const
 }
 
 int
+Settings::currentFdc() const
+{
+    return (storageControllers != nullptr) ? storageControllers->fdcCard() : fdc_current[0];
+}
+
+int
 Settings::currentSoundCard(int i) const
 {
     return (sound != nullptr) ? sound->soundCard(i) : sound_card_current[i];
@@ -393,6 +404,12 @@ int
 Settings::currentNetCard(int i) const
 {
     return (network != nullptr) ? network->netCard(i) : net_cards_conf[i].device_num;
+}
+
+bool
+Settings::currentLptEnabled(int port) const
+{
+    return (ports != nullptr) ? ports->lptEnabled(port) : (lpt_ports[port].enabled > 0);
 }
 
 /* The PC Card in socket s, 0 with no PCMCIA controller. */

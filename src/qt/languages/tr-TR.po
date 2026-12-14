@@ -537,6 +537,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "Klavye:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "Klavye"
 
@@ -634,39 +643,39 @@ msgid "MKE/Panasonic interface (Creative)"
 msgstr "MKE/Panasonic arayüzü (Creative)"
 
 msgid "IDE controller"
-msgstr "IDE Denetleyicisi"
+msgstr "IDE denetleyicisi"
 
-msgid "IDE Controller (Dual-Channel)"
-msgstr "IDE Denetleyicisi (Çift Kanallı)"
+msgid "IDE controller (dual-channel)"
+msgstr "IDE denetleyicisi (çift kanallı)"
 
-msgid "PC/AT IDE Controller"
-msgstr "PC/AT IDE Denetleyicisi"
+msgid "PC/AT IDE controller"
+msgstr "PC/AT IDE denetleyicisi"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
-msgstr "PC/AT IDE Denetleyicisi (Çift Kanallı)"
+msgid "PC/AT IDE controller (dual-channel)"
+msgstr "PC/AT IDE denetleyicisi (çift kanallı)"
 
-msgid "PC/AT XTIDE (Primary Only)"
-msgstr "PC/AT XTIDE (Sadece Birincil)"
+msgid "PC/AT XTIDE (primary only)"
+msgstr "PC/AT XTIDE (sadece birincil)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
-msgstr "PS/2 AT XTIDE (1.1.5) (Sadece Birincil)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
+msgstr "PS/2 AT XTIDE (1.1.5) (sadece birincil)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0646 (Üçüncül ve Dördüncül)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
+msgstr "CMD PCI-0646 (üçüncül ve dördüncül)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0648 (Üçüncül ve Dördüncül)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
+msgstr "CMD PCI-0648 (üçüncül ve dördüncül)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
-msgstr "CMD PCI-0649 (Üçüncül ve Dördüncül)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
+msgstr "CMD PCI-0649 (üçüncül ve dördüncül)"
 
-msgid "McIDE Controller"
-msgstr "McIDE Denetleyici"
+msgid "McIDE controller"
+msgstr "McIDE denetleyici"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Üçüncül IDE denetleyicisi"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Dördüncül IDE denetleyicisi"
 
 msgid "Hard disk controllers"
@@ -1266,6 +1275,24 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1388,6 +1415,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "Monitör uyku modunda"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "GLSL gölgelendiricileri"
@@ -2099,41 +2129,17 @@ msgstr "1 (X ekseni)"
 msgid "%1 (Y axis)"
 msgstr "1 (Y ekseni)"
 
-msgid "PCI devices"
-msgstr "PCI aygıtları"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "&PCI aygıtları…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "Herhangi bir PCI aygıtı yok."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "PCI aygıtlarının listesi:"
-
-msgid "MCA devices"
-msgstr "MCA aygıtları"
-
-msgid "&MCA devices…"
-msgstr "&MCA aygıtları…"
-
-msgid "No MCA devices."
-msgstr "Herhangi bir MCA aygıtı yok."
-
-msgid "List of MCA devices:"
-msgstr "MCA aygıtlarının listesi:"
-
-msgid "EISA devices"
-msgstr "EISA aygıtları"
-
-msgid "&EISA devices…"
-msgstr "&EISA aygıtları…"
-
-msgid "No EISA devices."
-msgstr "Herhangi bir EISA aygıtı yok."
-
-msgid "List of EISA devices:"
-msgstr "EISA aygıtlarının listesi:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "Birincil olmayan monitörleri göster"
@@ -3702,6 +3708,15 @@ msgstr "Ses çıkış aygıtı:"
 
 msgid "System Default"
 msgstr "Sistem Varsayılanı"
+
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "\"%s\" görüntü ya da klasörü açılamıyor."

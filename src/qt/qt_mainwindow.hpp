@@ -29,6 +29,7 @@ class MainWindow;
 }
 
 class MachineStatus;
+class SoftKeyboardWindow;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -43,6 +44,7 @@ public:
     QSize        getRenderWidgetSize();
     void         setSendKeyboardInput(bool enabled);
     void         reloadAllRenderers();
+    bool         isMainWindowOrRendererActive() const;
     QShortcut   *windowedShortcut;
     QKeySequence FindAcceleratorSeq(const char *name);
     bool         keyMatchesAccelerator(const QKeyEvent *ke, const char *name);
@@ -105,8 +107,10 @@ private slots:
     void on_actionToggle_OSD_triggered();
     void on_actionCtrl_Alt_Del_triggered();
     void on_actionCtrl_Alt_Esc_triggered();
+    void on_actionSend_underscore_triggered();
     void on_actionNon_maskable_interrupt_triggered();
     void on_actionHard_Reset_triggered();
+    void on_actionHard_reset_into_setup_triggered();
     void on_actionRight_CTRL_is_left_ALT_triggered();
     void on_actionKeyboard_requires_capture_triggered();
     void on_actionResizable_window_triggered(bool checked);
@@ -155,9 +159,7 @@ private slots:
     void refreshMediaMenu();
     void showMessage_(int flags, const QString &header, const QString &message, bool richText, std::atomic_bool *done = nullptr);
 
-    void on_actionPCI_devices_triggered();
-    void on_actionMCA_devices_triggered();
-    void on_actionEISA_devices_triggered();
+    void on_actionBus_devices_triggered();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -205,10 +207,14 @@ private:
     QActionGroup                  *mainMonitorActions = nullptr;
     // Blit workers read monitor-to-window bindings while the GUI can swap them.
     std::shared_mutex             monitorRoutingMutex;
+    SoftKeyboardWindow            *softKeyboard = nullptr;
 
     bool hasKanaLock();
+    bool confirmHardReset();
+    bool hasLockLeds();
     void refreshMidiOutMenu();
     void switchMidiOut(int device, int port = -1);
+    void showSoftKeyboard(bool show);
     void updateShortcuts();
     void updatePowerOffAction();
     void refreshDisplayRatioActions();
@@ -216,6 +222,9 @@ private:
     void updateMainMonitorMenu();
     void setMainWindowMonitor(int id, int closingId = -1);
     void updateSecondaryInput(RendererStack *renderer);
+    /* Fullscreen puts each monitor window on the host screen of its number. */
+    QScreen *hostScreenForMonitor(int id) const;
+    void     updateSecondaryFullscreen();
     void repaintPausedMonitor(RendererStack *renderer);
     void processKeyboardInput(bool down, uint32_t keycode);
 #ifdef Q_OS_MACOS

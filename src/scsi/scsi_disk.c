@@ -73,6 +73,7 @@ const uint8_t scsi_disk_command_flags[0x100] = {
     [0x41]          = IMPLEMENTED | CHECK_READY,
     [0x55]          = IMPLEMENTED,
     [0x5a]          = IMPLEMENTED,
+    [0x91]          = IMPLEMENTED | CHECK_READY,
     [0xa8]          = IMPLEMENTED | CHECK_READY,
     [0xaa]          = IMPLEMENTED | CHECK_READY,
     [0xae]          = IMPLEMENTED | CHECK_READY,
@@ -286,11 +287,13 @@ scsi_disk_mode_sense_read(const scsi_disk_t *dev, const uint8_t pgctl,
                     case 0:
                     case 1:
                         return scsi_disk_mode_sense_pages_default.pages[page][pos];
-                    /* Actual sectors + the 1 "alternate sector" we report. */
+                    /* Actual sectors + the 1 "alternate sector" we report.
+                       PC-98 partitions are cylinder-aligned to the real
+                       geometry, so report it unmodified there. */
                     case 10:
-                        return ((dev->drv->spt + 1) >> 8) & 0xff;
+                        return ((dev->drv->spt + !IS_ARCH(machine, MACHINE_PC98)) >> 8) & 0xff;
                     case 11:
-                        return (dev->drv->spt + 1) & 0xff;
+                        return (dev->drv->spt + !IS_ARCH(machine, MACHINE_PC98)) & 0xff;
                 }
 
             default:
@@ -794,7 +797,16 @@ scsi_disk_blocks(scsi_disk_t *dev, int32_t *len, const int out)
         } else {
             *len    = dev->requested_blocks << 9;
 
-            for (int i = 0; i < dev->requested_blocks; i++) {
+            /* Transfer the whole request in one image call. If that fails,
+               redo it one sector at a time below, so the error is reported
+               for the exact failing sector, as before. */
+            const int batch = out ?
+                hdd_image_write(dev->id, dev->sector_pos, dev->requested_blocks, dev->temp_buffer) :
+                hdd_image_read(dev->id, dev->sector_pos, dev->requested_blocks, dev->temp_buffer);
+
+            if (batch >= 0)
+                dev->sector_pos += dev->requested_blocks;
+            else for (int i = 0; i < dev->requested_blocks; i++) {
                 if (out) {
                     if (hdd_image_write(dev->id, dev->sector_pos, 1, dev->temp_buffer +
                                         (i << 9)) < 0) {
@@ -1033,12 +1045,39 @@ scsi_disk_command(scsi_common_t *sc, const uint8_t *cdb)
         case GPCMD_SCSI_RESERVE:
         case GPCMD_SCSI_RELEASE:
         case GPCMD_TEST_UNIT_READY:
-        case GPCMD_FORMAT_UNIT:
         /* A hard disk here is spinning from the moment it exists, so
            START STOP UNIT has nothing to do but succeed. Firmware that
            sends it -- the Adaptec 1.x BIOSes do, before the boot -- and
            was told ILLEGAL REQUEST gave up on the drive. */
         case GPCMD_START_STOP_UNIT:
+            scsi_disk_set_phase(dev, SCSI_PHASE_STATUS);
+            scsi_disk_command_complete(dev);
+            break;
+
+        /* SYNCHRONIZE CACHE (16): the whole image reaches stable storage,
+           whatever range the command names. A failed host flush is logged
+           but never fails the command. (10) is below, with Beige's range
+           checks. */
+        case GPCMD_SYNCHRONIZE_CACHE_16:
+            if (hdd_image_flush(dev->id) < 0)
+                scsi_disk_log(dev->log, "Host flush of hard disk %i failed, ignored\n", dev->id);
+            scsi_disk_set_phase(dev, SCSI_PHASE_STATUS);
+            scsi_disk_command_complete(dev);
+            break;
+
+        case GPCMD_FORMAT_UNIT:
+            if ((dev->drv->bus_type == HDD_BUS_SCSI) && (cdb[1] & 0x10)) {
+                /* FmtData=1: receive the 4-byte defect list header (and optional defect list). */
+                len = (*BufLen > 4) ? *BufLen : 4;
+                scsi_disk_buf_alloc(dev, len);
+                scsi_disk_set_buf_len(dev, BufLen, &len);
+                if (len > 0) {
+                    scsi_disk_set_phase(dev, SCSI_PHASE_DATA_OUT);
+                    dev->total_length = len;
+                    scsi_disk_data_command_finish(dev, len, len, len, 1);
+                    break;
+                }
+            }
             scsi_disk_set_phase(dev, SCSI_PHASE_STATUS);
             scsi_disk_command_complete(dev);
             break;
@@ -1521,6 +1560,9 @@ atapi_out:
                      (dev->sector_len && (((uint64_t) dev->sector_pos + dev->sector_len - 1) > last_sector)))
                 scsi_disk_lba_out_of_range(dev);
             else {
+                /* Upstream PR 9708: the image reaches stable storage. */
+                if (hdd_image_flush(dev->id) < 0)
+                    scsi_disk_log(dev->log, "Host flush of hard disk %i failed, ignored\n", dev->id);
                 scsi_disk_set_phase(dev, SCSI_PHASE_STATUS);
                 scsi_disk_command_complete(dev);
             }
@@ -1657,6 +1699,11 @@ scsi_disk_phase_data_out(scsi_common_t *sc)
             ret = 0;
         break;
 
+        case GPCMD_FORMAT_UNIT:
+            scsi_disk_log(dev->log, "FORMAT UNIT: defect list header %02X %02X %02X %02X\n",
+                          dev->temp_buffer[0], dev->temp_buffer[1],
+                          dev->temp_buffer[2], dev->temp_buffer[3]);
+            break;
         case GPCMD_VERIFY_6:
         case GPCMD_VERIFY_10:
         case GPCMD_VERIFY_12:

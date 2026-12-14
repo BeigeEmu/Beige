@@ -1541,7 +1541,7 @@ nv1_init(const device_t *info)
         return NULL;
     }
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &nv1_timing, video_monitor_pending);
+    video_inform_card(&nv1->svga.timing, &nv1_timing, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
     /* The NV1's game port: the chip decodes I/O 201h (and forwards PRMIO
        201h and PDAC GAME_PORT to it); a joystick is set in the usual place. */
     gameport_add(&gameport_201_device);

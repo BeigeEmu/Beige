@@ -88,6 +88,7 @@ static SCSI_CARD scsi_cards[] = {
     { &buslogic_545c_device,     },
     { &maynard_wd33c93_device,   },
     { &sb16_scsi_device,         },
+    { &zipzoom_scsi_device,      },
     /* EISA */
     { &aha1740_device,           },
     { &aha1740a_device,          },
@@ -120,6 +121,7 @@ static SCSI_CARD scsi_cards[] = {
     { &ncr53c825a_pci_device,    },
     { &ncr53c860_pci_device,     },
     { &ncr53c875_pci_device,     },
+    { &ncr53c895_pci_device,     },
     { &isp1020a_device,          },
     { &qla1040b_device,          },
     { &qla1080_device,           },

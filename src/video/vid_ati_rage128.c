@@ -255,7 +255,7 @@ rage128_lfb_readb(uint32_t addr, void *priv)
         rage128_gpu_cpu_access(dev, addr, 1, 0);
     if (t0)
         t2 = rage128_now_ns();
-    cycles -= dev->svga.monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&dev->svga.timing)->read_b;
     v = dev->svga.vram[addr];
     if (t0)
         rage128_lfbt_leave(dev, t0, t1, t2, rage128_now_ns());
@@ -263,15 +263,16 @@ rage128_lfb_readb(uint32_t addr, void *priv)
 }
 
 /* Bus cost of a len-byte aperture read; with a constant len it compiles
-   to one field load. */
+   to a field load after the speed check. */
 static inline __attribute__((always_inline)) int
 rage128_lfb_read_timing(const rage128_t *dev, uint32_t len)
 {
-    const monitor_t *mon = dev->svga.monitor;
+    /* The card's timing refreshes in place after a CPU speed change. */
+    const video_timing_t *t = video_timing_get(&dev->svga.timing);
 
-    return (len == 4) ? mon->mon_video_timing_read_l
-        : (len == 2)  ? mon->mon_video_timing_read_w
-                      : mon->mon_video_timing_read_b;
+    return (len == 4) ? t->read_l
+        : (len == 2)  ? t->read_w
+                      : t->read_b;
 }
 
 /* Bus cost of a len-byte aperture write, the write-side twin of the
@@ -279,11 +280,12 @@ rage128_lfb_read_timing(const rage128_t *dev, uint32_t len)
 static inline __attribute__((always_inline)) int
 rage128_lfb_write_timing(const rage128_t *dev, uint32_t len)
 {
-    const monitor_t *mon = dev->svga.monitor;
+    /* The card's timing refreshes in place after a CPU speed change. */
+    const video_timing_t *t = video_timing_get(&dev->svga.timing);
 
-    return (len == 4) ? mon->mon_video_timing_write_l
-        : (len == 2)  ? mon->mon_video_timing_write_w
-                      : mon->mon_video_timing_write_b;
+    return (len == 4) ? t->write_l
+        : (len == 2)  ? t->write_w
+                      : t->write_b;
 }
 
 /* Word and dword aperture access, one body per direction. The
@@ -374,7 +376,7 @@ rage128_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
         rage128_gpu_cpu_access(dev, addr, 1, 1);
     if (t0)
         t2 = rage128_now_ns();
-    cycles -= svga->monitor->mon_video_timing_write_b;
+    cycles -= video_timing_get(&svga->timing)->write_b;
     svga->vram[addr]              = val;
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     r128_vram_hnew(dev, addr, 1);
@@ -970,7 +972,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
         uint32_t bin = off;
 
         if (off == RAGE128_MM_DATA && !(dev->mm_index & RAGE128_MM_INDEX_MM_APER))
-            bin = dev->mm_index & 0x3ffc;
+            bin = dev->mm_index & RAGE128_MM_INDEX_REG_MASK;
         if (bin == RAGE128_PM4_BUFFER_DL_RPTR || bin == RAGE128_PM4_BUFFER_DL_WPTR
             || bin == RAGE128_GUI_STAT)
             dev->tel_polls++;
@@ -1010,11 +1012,12 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                     rage128_gpu_cpu_barrier(dev, a, 4, 0);
                 return *(uint32_t *) &dev->svga.vram[a];
             }
-            /* Otherwise MM_DATA reads the register at MM_ADDR; MM_DATA
-               pointing at itself reads 0. */
-            if ((dev->mm_index & 0x3ffc) == RAGE128_MM_DATA)
+            /* Otherwise MM_DATA reads the register at MM_ADDR, which
+               wraps at the 8 KB register aperture; MM_DATA pointing at
+               itself reads 0. */
+            if ((dev->mm_index & RAGE128_MM_INDEX_REG_MASK) == RAGE128_MM_DATA)
                 return 0x00000000;
-            return rage128_reg_read32(dev, dev->mm_index);
+            return rage128_reg_read32(dev, dev->mm_index & RAGE128_MM_INDEX_REG_MASK);
         case RAGE128_BIOS_0_SCRATCH:
         case RAGE128_BIOS_1_SCRATCH:
         case RAGE128_BIOS_2_SCRATCH:
@@ -1454,9 +1457,9 @@ rage128_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             }
             /* Register mode is not recorded here: the indexed write
                records itself, and a replay of both would apply it twice. */
-            if ((dev->mm_index & 0x3ffc) == RAGE128_MM_DATA)
+            if ((dev->mm_index & RAGE128_MM_INDEX_REG_MASK) == RAGE128_MM_DATA)
                 return;
-            rage128_reg_write(dev, dev->mm_index, val, mask);
+            rage128_reg_write(dev, dev->mm_index & RAGE128_MM_INDEX_REG_MASK, val, mask);
             return;
         case RAGE128_BIOS_0_SCRATCH:
         case RAGE128_BIOS_1_SCRATCH:
@@ -1860,10 +1863,10 @@ rage128_reg_poke(rage128_t *dev, uint32_t off, uint32_t val)
    pointer update or an engine drain. The I/O BAR is not timed: drivers
    are observed to stop using it after initialization. */
 
-/* BAR2 is 16 KB and holds two identical 8 KB register apertures, so bit 13 of the BAR offset
-   selects a copy, not a register. The fold is done here rather than in
-   rage128_reg_read32 and rage128_reg_write because those also take
-   MM_INDEX addresses, which are register offsets, not BAR offsets. */
+/* BAR2 is 16 KB and holds two identical 8 KB register apertures, so bit
+   13 of the BAR offset selects a copy, not a register. The fold is done
+   here, on the BAR offset; an indexed register address through MM_INDEX
+   takes the same 8 KB wrap where MM_DATA is decoded. */
 #define RAGE128_REG_OFF(dev, addr) (((addr) - (dev)->mmio_base) & RAGE128_REG_APER_MASK)
 
 static uint8_t
@@ -1876,7 +1879,7 @@ rage128_mmio_readb(uint32_t addr, void *priv)
 
     if (dev->mmio_prof)
         dev->mmr_win_ns += rage128_now_ns() - t0;
-    cycles -= dev->svga.monitor->mon_video_timing_read_b;
+    cycles -= video_timing_get(&dev->svga.timing)->read_b;
     return r;
 }
 
@@ -1890,7 +1893,7 @@ rage128_mmio_readw(uint32_t addr, void *priv)
 
     if (dev->mmio_prof)
         dev->mmr_win_ns += rage128_now_ns() - t0;
-    cycles -= dev->svga.monitor->mon_video_timing_read_w;
+    cycles -= video_timing_get(&dev->svga.timing)->read_w;
     return r;
 }
 
@@ -1903,7 +1906,7 @@ rage128_mmio_readl(uint32_t addr, void *priv)
 
     if (dev->mmio_prof)
         dev->mmr_win_ns += rage128_now_ns() - t0;
-    cycles -= dev->svga.monitor->mon_video_timing_read_l;
+    cycles -= video_timing_get(&dev->svga.timing)->read_l;
     return r;
 }
 
@@ -2189,10 +2192,19 @@ rage128_update_mappings(rage128_t *dev)
 static uint8_t rage128_pci_read_reg(int addr, const rage128_t *dev);
 
 static uint8_t
-rage128_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
+rage128_pci_read(int func, int addr, UNUSED(int len), void *priv)
 {
     const rage128_t *dev = (rage128_t *) priv;
-    uint8_t          val = rage128_pci_read_reg(addr, dev);
+    uint8_t          val;
+
+    /* The chip is a single-function device: HEADER reads with
+       DEVICE_TYPE [7] clear. A configuration read of functions 1-7
+       finds no function, so it ends in a master abort and reads all
+       ones. */
+    if (func)
+        return 0xff;
+
+    val = rage128_pci_read_reg(addr, dev);
 
     return val;
 }
@@ -2371,9 +2383,14 @@ rage128_pci_read_reg(int addr, const rage128_t *dev)
 }
 
 static void
-rage128_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
+rage128_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
+
+    /* Functions 1-7 do not exist on this single-function device, so a
+       write to them reaches no register. */
+    if (func)
+        return;
 
     switch (addr) {
         case PCI_REG_COMMAND:
@@ -2733,7 +2750,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     }
     dev->vram_mask = dev->vram_size - 1;
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, dev->is_agp ? &timing_rage128_agp : &timing_rage128, video_monitor_pending);
+    video_inform_card(&svga->timing, dev->is_agp ? &timing_rage128_agp : &timing_rage128, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, svga, dev, dev->vram_size,
               rage128_recalctimings,

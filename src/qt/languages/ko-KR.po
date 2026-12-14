@@ -534,6 +534,15 @@ msgstr "부두:"
 msgid "Keyboard:"
 msgstr "키보드:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "키보드"
 
@@ -1271,6 +1280,24 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1393,6 +1420,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "모니터 절전 모드"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "GLSL 쉐이더"
@@ -2097,41 +2127,17 @@ msgstr "1(X 축)"
 msgid "%1 (Y axis)"
 msgstr "1(Y 축)"
 
-msgid "PCI devices"
-msgstr "PCI 장치"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "PCI 장치(&P)…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "PCI 장치가 없습니다."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "PCI 장치 목록:"
-
-msgid "MCA devices"
-msgstr "MCA 장치"
-
-msgid "&MCA devices…"
-msgstr "MCA 장치(&M)…"
-
-msgid "No MCA devices."
-msgstr "MCA 장치가 없습니다."
-
-msgid "List of MCA devices:"
-msgstr "MCA 장치 목록:"
-
-msgid "EISA devices"
-msgstr "EISA 장치"
-
-msgid "&EISA devices…"
-msgstr "EISA 장치(&E)…"
-
-msgid "No EISA devices."
-msgstr "EISA 장치가 없습니다."
-
-msgid "List of EISA devices:"
-msgstr "EISA 장치 목록:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "기본 모니터가 아닌 모니터 표시(&P)"
@@ -3699,6 +3705,15 @@ msgstr "오디오 출력 장치:"
 
 msgid "System Default"
 msgstr "시스템 기본값"
+
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "이미지 또는 폴더 “%s”를 열 수 없습니다."

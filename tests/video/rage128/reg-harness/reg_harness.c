@@ -173,6 +173,47 @@ pci_rd32(int addr)
     return v;
 }
 
+/* A Rage 128 is a single-function device: HEADER reads with DEVICE_TYPE
+   [7] clear, so a configuration cycle to functions 1-7 finds no
+   function and the bus returns all ones. Each function is read whole,
+   and a write to it must not land in function 0. The card's own priv is
+   passed, so both MAXX chips are checked through their own function. */
+static void
+vectors_pci_func_absent(rage128_t *dev, const char *board)
+{
+    char    label[128];
+    uint8_t lat0 = harness_pci_read(0, 0x0d, 1, dev);
+    uint8_t irq0 = harness_pci_read(0, 0x3c, 1, dev);
+
+    snprintf(label, sizeof(label), "pci-func %s: function 0 HEADER single-function", board);
+    check32(label, harness_pci_read(0, 0x0e, 1, dev), 0x00);
+    for (int f = 1; f < 8; f++) {
+        uint32_t id     = 0;
+        int      not_ff = 0;
+
+        for (int i = 0; i < 4; i++)
+            id |= (uint32_t) harness_pci_read(f, i, 1, dev) << (8 * i);
+        for (int i = 0; i < 0x100; i++)
+            if (harness_pci_read(f, i, 1, dev) != 0xff)
+                not_ff++;
+        snprintf(label, sizeof(label), "pci-func %s: function %d vendor/device reads FFFFFFFF", board, f);
+        check32(label, id, 0xffffffffu);
+        snprintf(label, sizeof(label), "pci-func %s: function %d HEADER reads FF", board, f);
+        check32(label, harness_pci_read(f, 0x0e, 1, dev), 0xff);
+        snprintf(label, sizeof(label), "pci-func %s: function %d bytes not FF", board, f);
+        check32(label, (uint32_t) not_ff, 0);
+
+        harness_pci_write(f, 0x0d, 1, (uint8_t) (lat0 ^ 0x5a), dev);
+        harness_pci_write(f, 0x3c, 1, (uint8_t) (irq0 ^ 0x0b), dev);
+        snprintf(label, sizeof(label), "pci-func %s: function %d writes miss function 0", board, f);
+        check32(label,
+                (uint32_t) harness_pci_read(0, 0x0d, 1, dev) << 8 | harness_pci_read(0, 0x3c, 1, dev),
+                (uint32_t) lat0 << 8 | irq0);
+        harness_pci_write(0, 0x0d, 1, lat0, dev);
+        harness_pci_write(0, 0x3c, 1, irq0, dev);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Reset-state and access-semantics vectors (32 MB AGP device).        */
 /* ------------------------------------------------------------------ */
@@ -288,6 +329,18 @@ vectors_reset_state(rage128_t *dev)
     check32("MM_DATA reads indexed register", rd(dev, RAGE128_MM_DATA), 0x11223344);
     wr(dev, RAGE128_MM_INDEX, RAGE128_MM_DATA);
     check32("MM_DATA self-reference reads 0", rd(dev, RAGE128_MM_DATA), 0);
+    /* The indexed register address wraps at the 8 KB register aperture,
+       as a direct BAR2 access does: 0x2010 and 0x4010 reach 0x0010, and
+       0x2004 is MM_DATA itself. */
+    wr(dev, RAGE128_BIOS_0_SCRATCH, 0x11223344);
+    wr(dev, RAGE128_MM_INDEX, 0x2000 | RAGE128_BIOS_0_SCRATCH);
+    check32("MM_INDEX 0x2010 reads BIOS_0_SCRATCH", rd(dev, RAGE128_MM_DATA), 0x11223344);
+    wr(dev, RAGE128_MM_DATA, 0xa5a5a5a5);
+    check32("MM_INDEX 0x2010 writes BIOS_0_SCRATCH", rd(dev, RAGE128_BIOS_0_SCRATCH), 0xa5a5a5a5);
+    wr(dev, RAGE128_MM_INDEX, 0x4000 | RAGE128_BIOS_0_SCRATCH);
+    check32("MM_INDEX 0x4010 reads BIOS_0_SCRATCH", rd(dev, RAGE128_MM_DATA), 0xa5a5a5a5);
+    wr(dev, RAGE128_MM_INDEX, 0x2000 | RAGE128_MM_DATA);
+    check32("MM_INDEX 0x2004 is a self-reference, reads 0", rd(dev, RAGE128_MM_DATA), 0);
     wr(dev, RAGE128_MM_INDEX, RAGE128_MM_INDEX_MM_APER | 0x00300400);
     wr(dev, RAGE128_MM_DATA, 0xa5a5c3c3);
     check32("MM_APER=1 write lands in VRAM",
@@ -369,6 +422,7 @@ vectors_pci_config(rage128_t *dev, int is_agp)
     check32("pci: cold decode dead (mem)",
             (uint32_t) dev->lfb_mapping.enable | dev->mmio_mapping.enable, 0);
     check32("pci: cold decode dead (io)", dev->io_mapped, 0);
+    vectors_pci_func_absent(dev, is_agp ? "AGP" : "XPERT 128 PCI");
 
     check32("pci: vendor id", pci_rd8(0x00) | (pci_rd8(0x01) << 8), 0x1002);
     check32("pci: device id", pci_rd8(0x02) | (pci_rd8(0x03) << 8),
@@ -2163,6 +2217,39 @@ vectors_ppll_ref_src(rage128_t *dev)
     pll_wr(dev, RAGE128_PLL_X_MPLL_REF_FB_DIV, xm_save);
     pll_wr(dev, RAGE128_PLL_VCLK_ECP_CNTL, 0);
     wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+}
+
+/* ------------------------------------------------------------------ */
+/* PPLL_CNTL, XPLL_CNTL and MPLL_CNTL: reserved bits 5:3 read back 0   */
+/* after ones are written (measured on a Rage 128 GL); the reset value */
+/* 0x0000cc03 is unchanged and the other bits keep what is written.    */
+/* ------------------------------------------------------------------ */
+static void
+vectors_pll_cntl_reserved(rage128_t *dev)
+{
+    static const struct {
+        int         idx;
+        const char *name;
+    } regs[] = {
+        { RAGE128_PLL_PPLL_CNTL, "PPLL_CNTL" },
+        { RAGE128_PLL_XPLL_CNTL, "XPLL_CNTL" },
+        { RAGE128_PLL_MPLL_CNTL, "MPLL_CNTL" },
+    };
+    char label[96];
+
+    for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        uint32_t save = pll_rd(dev, regs[i].idx);
+
+        snprintf(label, sizeof(label), "pll: %s reset 0x0000cc03", regs[i].name);
+        check32(label, save, 0x0000cc03);
+        pll_wr(dev, regs[i].idx, 0xffffffff);
+        snprintf(label, sizeof(label), "pll: %s ones write keeps bits 5:3 clear", regs[i].name);
+        check32(label, pll_rd(dev, regs[i].idx), 0xffffffc7);
+        pll_wr(dev, regs[i].idx, save);
+        snprintf(label, sizeof(label), "pll: %s restores 0x0000cc03", regs[i].name);
+        check32(label, pll_rd(dev, regs[i].idx), 0x0000cc03);
+    }
+    wr(dev, RAGE128_CLOCK_CNTL_INDEX, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -5189,6 +5276,9 @@ vectors_rptr_noupdate(rage128_t *dev)
     pci_wr8(0x04, 0x03);
 }
 
+static void reset_settle_arm(void);
+static int  reset_settled(rage128_t *dev);
+
 /* ------------------------------------------------------------------ */
 /* The queued-MMIO-write header. A type-0 header's BASE_INDEX is 11     */
 /* bits and the parser decodes it with that width, so                   */
@@ -5269,13 +5359,14 @@ vectors_enqueue_base_index(rage128_t *dev)
             atomic_load(&dev->cce_fifo_wr), wr0 + 4);
     check32("pm4: nothing popped while parked", atomic_load(&dev->cce_fifo_rd), rd0);
 
-    /* The reset pulse drops the probe entries and releases the executor. */
+    /* An empty FIFO can still have a wake pending. Wait for the executor's
+       first idle pass after the reset releases it. */
+    reset_settle_arm();
     wr(dev, RAGE128_GEN_RESET_CNTL, RAGE128_GEN_SOFT_RESET_GUI);
     wr(dev, RAGE128_GEN_RESET_CNTL, 0);
     check_true("pm4: pulse drops the probe entries",
                atomic_load(&dev->cce_fifo_rd) == atomic_load(&dev->cce_fifo_wr));
-    rr_quiesce(dev);
-    check_true("pm4: executor idle after the pulse", !rage128_pm4_active(dev));
+    check_true("pm4: executor idle after the pulse", reset_settled(dev) && !rage128_pm4_busy(dev));
 }
 
 /* ------------------------------------------------------------------ */
@@ -15398,6 +15489,9 @@ run_agp_32mb(void)
 
     harness_cfg_memory_mb = 32;
     dev = rage128_init(&ati_rage128_pro_device);
+    /* AGP_PLL_CNTL resets per chip: 0x7a770000 on the Pro. */
+    check32("agp: AGP_PLL_CNTL reset 0x7a770000 (Pro)",
+            pll_rd(dev, RAGE128_PLL_AGP_PLL_CNTL), 0x7a770000);
     vectors_reset_state(dev);
     vectors_pci_config(dev, 1);
     vectors_subsys_straps(dev);
@@ -15408,6 +15502,7 @@ run_agp_32mb(void)
     vectors_zfx_helpers();
     vectors_dac_mask(dev);
     vectors_dpms(dev);
+    vectors_pll_cntl_reserved(dev);
     vectors_ppll_atomic(dev);
     vectors_ppll_ref_src(dev);
     vectors_vga_ppll_clock(dev);
@@ -15540,8 +15635,8 @@ static void bt_agp_only(rage128_t *dev, const char *board, uint32_t ap, int wb, 
 static void
 vectors_bar0_bus_time(rage128_t *dev, const char *board, int is_agp, double scale)
 {
-    monitor_t             *mon = dev->svga.monitor;
-    const video_timings_t *t   = mon->mon_vid_timings;
+    video_timing_t        *tm  = &dev->svga.timing;
+    const video_timings_t *t   = tm->desc;
     uint32_t               ap  = dev->lfb_base + 0x00300000u;
     int                    wb, ww, wl, rb, rw, rl, before;
     char                   name[160];
@@ -15550,12 +15645,12 @@ vectors_bar0_bus_time(rage128_t *dev, const char *board, int is_agp, double scal
     check_true(name, t == (is_agp ? &timing_rage128_agp : &timing_rage128));
     if (!t)
         return;
-    mon->mon_video_timing_write_b = wb = (int) (scale * t->write_b);
-    mon->mon_video_timing_write_w = ww = (int) (scale * t->write_w);
-    mon->mon_video_timing_write_l = wl = (int) (scale * t->write_l);
-    mon->mon_video_timing_read_b  = rb = (int) (scale * t->read_b);
-    mon->mon_video_timing_read_w  = rw = (int) (scale * t->read_w);
-    mon->mon_video_timing_read_l  = rl = (int) (scale * t->read_l);
+    tm->write_b = wb = (int) (scale * t->write_b);
+    tm->write_w = ww = (int) (scale * t->write_w);
+    tm->write_l = wl = (int) (scale * t->write_l);
+    tm->read_b  = rb = (int) (scale * t->read_b);
+    tm->read_w  = rw = (int) (scale * t->read_w);
+    tm->read_l  = rl = (int) (scale * t->read_l);
     wr(dev, 0x0b0c, 0); /* SURFACE0_INFO: no window */
 
     snprintf(name, sizeof(name), "bus time: %s byte write charges write_b", board);
@@ -15582,10 +15677,10 @@ vectors_bar0_bus_time(rage128_t *dev, const char *board, int is_agp, double scal
     if (is_agp) {
         bt_agp_only(dev, board, ap, wb, ww, wl, rl);
     }
-    mon->mon_video_timing_write_b = mon->mon_video_timing_write_w = 0;
-    mon->mon_video_timing_write_l = 0;
-    mon->mon_video_timing_read_b = mon->mon_video_timing_read_w = 0;
-    mon->mon_video_timing_read_l = 0;
+    tm->write_b = tm->write_w = 0;
+    tm->write_l = 0;
+    tm->read_b = tm->read_w = 0;
+    tm->read_l = 0;
 }
 
 /* The AGP board's extra legs: split, swapped views, AGP image half. */
@@ -15630,10 +15725,14 @@ run_pci_xpert128(void)
 
     harness_cfg_memory_mb = 32;
     dev = rage128_init(&ati_xpert128_pci_device);
+    /* AGP_PLL_CNTL resets per chip: 0x0c770000 on the GL. */
+    check32("pci: XPERT 128 AGP_PLL_CNTL reset 0x0c770000 (GL)",
+            pll_rd(dev, RAGE128_PLL_AGP_PLL_CNTL), 0x0c770000);
     vectors_gart_force_pci(dev);
     vectors_test_clock_pciclk(dev, "PCI", (double) cpu_pci_speed);
     vectors_vclk_pciclk(dev, "PCI board", (double) cpu_pci_speed);
     vectors_bar0_bus_time(dev, "PCI board", 0, 16.0);
+    vectors_pll_cntl_reserved(dev);
     close_dev(dev);
 }
 
@@ -18643,6 +18742,8 @@ run_maxx(void)
     harness_cfg_memory_mb = 32;
     maxx = maxx_init(&ati_rage128_maxx_device);
     vectors_maxx(maxx);
+    vectors_pci_func_absent(maxx->chip[MAXX_A], "MAXX chip A");
+    vectors_pci_func_absent(maxx->chip[MAXX_B], "MAXX chip B");
     maxx_close(maxx);
 }
 
@@ -27260,6 +27361,420 @@ vectors_mono_stamp_leave_alone(rage128_t *dev)
 #undef MONO_STAMP_D32
 }
 
+/* a 0x94 data block of the color pair alone (no character blocks,
+   which is allowed) with DP_SRC_SOURCE 4, as the Windows 2000 display
+   driver sends it before its 0x19 glyph rows: the packet latches both
+   colors and the following 0x19 row expands set bits with the new
+   foreground, clear bits leave the destination alone (mono
+   leave-alone). DP_SRC_FRGD_CLR starts stale so a dropped latch shows. */
+static void
+vectors_hostdata_colors_only(rage128_t *dev)
+{
+    /* dst pitch/offset + dst clip from the packet, no brush, 8888 dst,
+       mono leave-alone src, ROP CC, host data byte-aligned */
+    const uint32_t g = 0x00000002u | 0x00000008u | (15u << 4) | (6u << 8)
+                     | (1u << 12) | (0xccu << 16) | (4u << 24);
+    uint32_t setup[6], row[3];
+    int      ok_set = 1, ok_clr = 1;
+#define HDCO_D32(x, y) (*(uint32_t *) &dev->svga.vram[0x00300000 + ((y) * 64 + (x)) * 4])
+
+    flush_sync(dev);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_DP_SRC_FRGD_CLR, 0x00ffffff); /* stale, must not land */
+    wr(dev, RAGE128_DP_SRC_BKGD_CLR, 0x00445566); /* stale */
+    for (int i = 0; i < 64 * 16; i++)
+        *(uint32_t *) &dev->svga.vram[0x00300000 + i * 4] = 0x0badf00du;
+
+    setup[0] = g;
+    setup[1] = 0x01018000u; /* dst pitch 8 units, offset 0x300000 */
+    setup[2] = 0x00000000u; /* scissor top-left */
+    setup[3] = 0x1fff1fffu; /* scissor bottom-right */
+    setup[4] = 0x00dcd5c7u; /* src frgd */
+    setup[5] = 0x00000000u; /* src bkgd */
+    rage128_2d_packet3(dev, 0x94u << 8, setup, 6);
+    check32("2d hostdata colors only: DP_SRC_FRGD_CLR latched", dev->dp_src_frgd_clr, 0x00dcd5c7u);
+    check32("2d hostdata colors only: DP_SRC_BKGD_CLR latched", dev->dp_src_bkgd_clr, 0x00000000u);
+
+    row[0] = (2u << 16) | 2u; /* y_x */
+    row[1] = (2u << 16) | 8u; /* h_w */
+    row[2] = 0x000081ffu;     /* row 0 0xff, row 1 0x81 (MSB first) */
+    rage128_2d_packet3(dev, 0x19u << 8, row, 3);
+    flush_sync(dev);
+
+    for (int x = 2; x < 10; x++) {
+        ok_set = ok_set && HDCO_D32(x, 2) == 0x00dcd5c7u;
+        if (x == 2 || x == 9)
+            ok_set = ok_set && HDCO_D32(x, 3) == 0x00dcd5c7u;
+        else
+            ok_clr = ok_clr && HDCO_D32(x, 3) == 0x0badf00du;
+    }
+    check_true("2d hostdata colors only: 0x19 set bits take the packet's foreground", ok_set);
+    check_true("2d hostdata colors only: control: clear bits leave the destination alone", ok_clr);
+    check32("2d hostdata colors only: nothing lands outside the row", HDCO_D32(10, 2), 0x0badf00du);
+#undef HDCO_D32
+}
+
+/* 1047: a 0x19 mono glyph whose width is not a multiple of 8 reads its
+   rows by the DP_SRC_SOURCE the 0x94 setup latched. The glyph is 5 x 3,
+   rows 11111 / 10001 / 11111. Source 4 (byte-aligned) sends each row in
+   its own byte, MSB first: 0xf8 0x88 0xf8. Source 3 (linear) sends the
+   15 bits as one stream: 0xfc 0x7e. Both draw the same glyph; set bits
+   take the latched foreground, clear bits leave the destination alone. */
+static int
+hostrow1047_run(rage128_t *dev, uint32_t src, uint32_t data)
+{
+    /* the setup of vectors_hostdata_colors_only with the source field
+       taken from src */
+    const uint32_t g = 0x00000002u | 0x00000008u | (15u << 4) | (6u << 8)
+                     | (1u << 12) | (0xccu << 16) | (src << 24);
+    uint32_t setup[6], row[3];
+    int      ok = 1;
+
+    flush_sync(dev);
+    for (int i = 0; i < 64 * 16; i++)
+        *(uint32_t *) &dev->svga.vram[0x00300000 + i * 4] = 0x0badf00du;
+    setup[0] = g;
+    setup[1] = 0x01018000u; /* dst pitch 8 units, offset 0x300000 */
+    setup[2] = 0x00000000u;
+    setup[3] = 0x1fff1fffu;
+    setup[4] = 0x00123456u; /* src frgd */
+    setup[5] = 0x00000000u; /* src bkgd */
+    rage128_2d_packet3(dev, 0x94u << 8, setup, 6);
+    row[0] = (4u << 16) | 3u; /* y 4, x 3 */
+    row[1] = (3u << 16) | 5u; /* h 3, w 5 */
+    row[2] = data;
+    rage128_2d_packet3(dev, 0x19u << 8, row, 3);
+    flush_sync(dev);
+    for (int y = 3; y < 8; y++)
+        for (int x = 2; x < 9; x++) {
+            int set = (y >= 4 && y < 7 && x >= 3 && x < 8)
+                   && (y != 5 || x == 3 || x == 7);
+
+            ok = ok && *(uint32_t *) &dev->svga.vram[0x00300000 + (y * 64 + x) * 4]
+                == (set ? 0x00123456u : 0x0badf00du);
+        }
+    return ok;
+}
+
+static void
+vectors_hostrow_1047(rage128_t *dev)
+{
+    flush_sync(dev);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    check_true("2d 1047: 0x19 after a source-4 setup, 5 x 3 glyph, byte-aligned rows",
+               hostrow1047_run(dev, 4, 0x00f888f8u));
+    check_true("2d 1047: 0x19 after a source-3 setup, 5 x 3 glyph, packed rows",
+               hostrow1047_run(dev, 3, 0x00007efcu));
+}
+
+/* 1055: a 0x19 row draws with the brush the 0x94 setup before it
+   latched. DP_ROP3 is the Windows 3.1 ROP3 code, so the host data is
+   the source and the brush the pattern; ROP 0xC0 (P and S) needs both.
+   The setup is the colors-only 0x94 of vectors_hostdata_colors_only
+   (DP_SRC_SOURCE 4) with a brush block in front of the color pair: type
+   0 or 1, an 8x8 mono pattern whose even rows are set and odd rows
+   clear (dwords 0x00ff00ff), foreground 0xf0, background 0x0f (type 0
+   only); or type 13, solid 0x33. Then one 0x19 row, 8 x 4 at (3, 2), 8
+   bpp, 64-px pitch at 0x300000, 0x99 prefill. Color rows (mono 0) are
+   all 0xff, so each pixel is the pattern itself; mono rows (mono 1) are
+   the byte-aligned rows 0xa5 0x5a 0xff 0x00 expanded to 0xff (set) and
+   0x3c (clear). Returns the number of wrong pixels over the 64 x 16
+   window. */
+static int
+hostrow1055_run(rage128_t *dev, uint32_t bt, int mono)
+{
+    const uint32_t base = 0x00300000u;
+    const int      x0 = 3, y0 = 2, w = 8, h = 4;
+    /* dst pitch-offset + scissor pair in the packet, brush type in
+       [7:4], 8 bpp, mono 0 or color 3 source, ROP C0, source 4 */
+    const uint32_t g = 0x04c0020au | (bt << 4) | (mono ? 0u : 0x3000u);
+    const uint8_t  mrow[4] = { 0xa5, 0x5a, 0xff, 0x00 };
+    uint32_t       pkt[16], row[2 + 8], n = 0;
+    int            bad = 0;
+
+    flush_sync(dev);
+    memset(&dev->svga.vram[base], 0x99, 64u * 16u);
+    /* the brush registers hold other values before the setup */
+    wr(dev, RAGE128_DP_BRUSH_BKGD_CLR, 0x77);
+    wr(dev, RAGE128_DP_BRUSH_FRGD_CLR, 0x55);
+    wr(dev, RAGE128_BRUSH_DATA0, 0);
+    wr(dev, RAGE128_BRUSH_DATA0 + 4u, 0);
+    pkt[n++] = g;
+    pkt[n++] = 0x01018000u; /* dst pitch 8 units, offset 0x300000 */
+    pkt[n++] = 0x00000000u; /* scissor top left */
+    pkt[n++] = 0x1fff1fffu; /* scissor bottom right */
+    if (bt == 13)
+        pkt[n++] = 0x00000033u; /* solid brush */
+    else {
+        if (bt == 0)
+            pkt[n++] = 0x0000000fu; /* brush bkgd */
+        pkt[n++] = 0x000000f0u;     /* brush frgd */
+        pkt[n++] = 0x00ff00ffu;     /* pattern rows 0-3 */
+        pkt[n++] = 0x00ff00ffu;     /* pattern rows 4-7 */
+    }
+    pkt[n++] = 0x000000ffu; /* src frgd */
+    pkt[n++] = 0x0000003cu; /* src bkgd */
+    rage128_2d_packet3(dev, 0x94u << 8, pkt, n);
+    row[0] = ((uint32_t) y0 << 16) | (uint32_t) x0;
+    row[1] = ((uint32_t) h << 16) | (uint32_t) w;
+    if (mono)
+        row[2] = 0x00ff5aa5u;
+    else
+        for (int i = 0; i < 8; i++)
+            row[2 + i] = 0xffffffffu;
+    rage128_2d_packet3(dev, 0x19u << 8, row, mono ? 3u : 10u);
+    flush_sync(dev);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 64; x++) {
+            int     c = x - x0, r = y - y0;
+            uint8_t want = 0x99;
+
+            if (c >= 0 && c < w && r >= 0 && r < h) {
+                uint8_t s = mono
+                    ? (((mrow[r] >> (7 - c)) & 1) ? 0xff : 0x3c)
+                    : 0xff;
+
+                if (bt == 13)
+                    want = s & 0x33;
+                else if (!(y & 1))
+                    want = s & 0xf0;
+                else if (bt == 0)
+                    want = s & 0x0f;
+            }
+            if (dev->svga.vram[base + (uint32_t) y * 64u + (uint32_t) x] != want)
+                bad++;
+        }
+    return bad;
+}
+
+static void
+vectors_hostrow_1055(rage128_t *dev)
+{
+    flush_sync(dev);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_BRUSH_Y_X, 0);
+    check32("2d 1055: 0x19 color row takes the 0x94 setup's type-0 brush as P (ROP C0), wrong pixels",
+            (uint32_t) hostrow1055_run(dev, 0, 0), 0);
+    check32("2d 1055: 0x19 mono row takes the 0x94 setup's type-0 brush as P (ROP C0), wrong pixels",
+            (uint32_t) hostrow1055_run(dev, 0, 1), 0);
+    check32("2d 1055: 0x19 color row, type-1 brush: clear pattern cells keep the destination, wrong pixels",
+            (uint32_t) hostrow1055_run(dev, 1, 0), 0);
+    check32("2d 1055: 0x19 color row, type-13 solid brush (control), wrong pixels",
+            (uint32_t) hostrow1055_run(dev, 13, 0), 0);
+}
+
+/* 1056: a 0x94 mono block reads its rows by the DP_SRC_SOURCE of its
+   own GMC: 3 packs w bits per row with no padding, 4 starts each row on
+   a byte. The source-3 rows are large-font characters, sent one per
+   packet: a 4 x 8 'b' (32 bits, 1 dword), a 4 x 5 'O' (20 bits, 1
+   dword) and a 6 x 9 'y' (54 bits, 2 dwords). Each row lists the
+   expected bitmap MSB first. srcdt 0 paints clear bits with the
+   background, srcdt 1 leaves them alone. On a mismatch the drawn grid
+   is printed. */
+static int
+hostdata1056_run(rage128_t *dev, const char *what, uint32_t src, uint32_t srcdt,
+                 int w, int h, const uint32_t *data, uint32_t nd, const char *const *rows)
+{
+    const uint32_t g = 0x00000002u | 0x00000008u | (15u << 4) | (6u << 8)
+                     | (srcdt << 12) | (0xccu << 16) | (src << 24);
+    const uint32_t fg = 0x00123456u, bg = 0x00654321u, pre = 0x0badf00du;
+    uint32_t pl[16];
+    uint32_t n  = 0;
+    int      ok = 1;
+#define HD1056_D32(x, y) (*(uint32_t *) &dev->svga.vram[0x00300000 + ((y) * 64 + (x)) * 4])
+
+    flush_sync(dev);
+    for (int i = 0; i < 64 * 16; i++)
+        *(uint32_t *) &dev->svga.vram[0x00300000 + i * 4] = pre;
+    pl[n++] = g;
+    pl[n++] = 0x01018000u; /* dst pitch 8 units, offset 0x300000 */
+    pl[n++] = 0x00000000u; /* scissor top-left */
+    pl[n++] = 0x1fff1fffu; /* scissor bottom-right */
+    pl[n++] = fg;
+    pl[n++] = bg;
+    pl[n++] = (2u << 16) | 3u; /* y 2, x 3 */
+    pl[n++] = ((uint32_t) h << 16) | (uint32_t) w;
+    pl[n++] = nd;
+    for (uint32_t i = 0; i < nd; i++)
+        pl[n++] = data[i];
+    rage128_2d_packet3(dev, 0x94u << 8, pl, n);
+    flush_sync(dev);
+    for (int y = 1; y < h + 3; y++)
+        for (int x = 2; x < w + 4; x++) {
+            int      in   = y >= 2 && y < 2 + h && x >= 3 && x < 3 + w;
+            int      set  = in && rows[y - 2][x - 3] == '1';
+            uint32_t want = set ? fg : (in && srcdt == 0) ? bg : pre;
+
+            ok = ok && HD1056_D32(x, y) == want;
+        }
+    if (!ok) {
+        fprintf(stderr, "  %s: drawn (1 fg, 0 bg, . untouched, ? other)\n", what);
+        for (int y = 1; y < h + 3; y++) {
+            fprintf(stderr, "    ");
+            for (int x = 2; x < w + 4; x++) {
+                uint32_t v = HD1056_D32(x, y);
+
+                fputc(v == fg ? '1' : v == bg ? '0' : v == pre ? '.' : '?', stderr);
+            }
+            fputc('\n', stderr);
+        }
+    }
+#undef HD1056_D32
+    return ok;
+}
+
+static void
+vectors_hostdata_1056(rage128_t *dev)
+{
+    static const uint32_t    sdk_b[1]   = { 0x9e998e88u };
+    static const uint32_t    sdk_o[1]   = { 0x00609969u };
+    static const uint32_t    sdk_y[2]   = { 0x38ca1645u, 0x00c01843u };
+    static const uint32_t    byte_o[2]  = { 0x90909060u, 0x00000060u };
+    static const char *const rows_b[8]  = { "1000", "1000", "1000", "1110",
+                                            "1001", "1001", "1001", "1110" };
+    static const char *const rows_o[5]  = { "0110", "1001", "1001", "1001", "0110" };
+    static const char *const rows_y[9]  = { "010001", "010001", "011011",
+                                            "001010", "001110", "000100",
+                                            "001100", "011000", "110000" };
+    const char *what;
+
+    flush_sync(dev);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+
+    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 8 'b', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 8, sdk_b, 1, rows_b));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 5 'O', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 5, sdk_o, 1, rows_o));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 6 x 9 'y', packed rows in 2 dwords";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 6, 9, sdk_y, 2, rows_y));
+    what = "2d 1056: control: 0x94 srcdt 0 source 4, 4 x 5 'O', byte rows";
+    check_true(what, hostdata1056_run(dev, what, 4, 0, 4, 5, byte_o, 2, rows_o));
+    what = "2d 1056: control: 0x94 srcdt 1 source 3, 4 x 5 'O', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 1, 4, 5, sdk_o, 1, rows_o));
+    what = "2d 1056: control: 0x94 srcdt 1 source 4, 4 x 5 'O', byte rows";
+    check_true(what, hostdata1056_run(dev, what, 4, 1, 4, 5, byte_o, 2, rows_o));
+}
+
+/* A 0x94 mono stamp carries one data block per character after the
+   color pair, each block its own position, size, dword count and rows.
+   The first row sends three large-font characters in one packet: 'b' 4
+   x 8, 'O' 4 x 5 and 'y' 6 x 9 under source 3. The second row sends two
+   byte-row 'O' blocks under source 4, the layout the Windows 98 display
+   driver's stamps use. Every pixel of a 24 x 16 window is checked:
+   inside a block a set bit is the foreground and a clear bit the
+   background (srcdt 0), outside every block the prefill stays. On a
+   mismatch the drawn grid is printed. */
+typedef struct {
+    int                x, y, w, h;
+    uint32_t           nd;
+    const uint32_t    *data;
+    const char *const *rows;
+} hd_multi_char_t;
+
+static int
+hostdata_multi_run(rage128_t *dev, const char *what, uint32_t src,
+                   const hd_multi_char_t *ch, int nch)
+{
+    const uint32_t g = 0x00000002u | 0x00000008u | (15u << 4) | (6u << 8)
+                     | (0xccu << 16) | (src << 24);
+    const uint32_t fg = 0x00123456u, bg = 0x00654321u, pre = 0x0badf00du;
+    uint32_t pl[32];
+    uint32_t n  = 0;
+    int      ok = 1;
+#define HDM_D32(x, y) (*(uint32_t *) &dev->svga.vram[0x00300000 + ((y) * 64 + (x)) * 4])
+
+    flush_sync(dev);
+    for (int i = 0; i < 64 * 16; i++)
+        *(uint32_t *) &dev->svga.vram[0x00300000 + i * 4] = pre;
+    pl[n++] = g;
+    pl[n++] = 0x01018000u; /* dst pitch 8 units, offset 0x300000 */
+    pl[n++] = 0x00000000u; /* scissor top-left */
+    pl[n++] = 0x1fff1fffu; /* scissor bottom-right */
+    pl[n++] = fg;
+    pl[n++] = bg;
+    for (int c = 0; c < nch; c++) {
+        pl[n++] = ((uint32_t) ch[c].y << 16) | (uint32_t) ch[c].x;
+        pl[n++] = ((uint32_t) ch[c].h << 16) | (uint32_t) ch[c].w;
+        pl[n++] = ch[c].nd;
+        for (uint32_t i = 0; i < ch[c].nd; i++)
+            pl[n++] = ch[c].data[i];
+    }
+    rage128_2d_packet3(dev, 0x94u << 8, pl, n);
+    flush_sync(dev);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 24; x++) {
+            uint32_t want = pre;
+
+            for (int c = 0; c < nch; c++)
+                if (x >= ch[c].x && x < ch[c].x + ch[c].w
+                    && y >= ch[c].y && y < ch[c].y + ch[c].h)
+                    want = ch[c].rows[y - ch[c].y][x - ch[c].x] == '1' ? fg : bg;
+            ok = ok && HDM_D32(x, y) == want;
+        }
+    if (!ok) {
+        fprintf(stderr, "  %s: drawn (1 fg, 0 bg, . untouched, ? other)\n", what);
+        for (int y = 0; y < 16; y++) {
+            fprintf(stderr, "    ");
+            for (int x = 0; x < 24; x++) {
+                uint32_t v = HDM_D32(x, y);
+
+                fputc(v == fg ? '1' : v == bg ? '0' : v == pre ? '.' : '?', stderr);
+            }
+            fputc('\n', stderr);
+        }
+    }
+#undef HDM_D32
+    return ok;
+}
+
+static void
+vectors_hostdata_multi_char(rage128_t *dev)
+{
+    static const uint32_t    sdk_b[1]  = { 0x9e998e88u };
+    static const uint32_t    sdk_o[1]  = { 0x00609969u };
+    static const uint32_t    sdk_y[2]  = { 0x38ca1645u, 0x00c01843u };
+    static const uint32_t    byte_o[2] = { 0x90909060u, 0x00000060u };
+    static const char *const rows_b[8] = { "1000", "1000", "1000", "1110",
+                                           "1001", "1001", "1001", "1110" };
+    static const char *const rows_o[5] = { "0110", "1001", "1001", "1001", "0110" };
+    static const char *const rows_y[9] = { "010001", "010001", "011011",
+                                           "001010", "001110", "000100",
+                                           "001100", "011000", "110000" };
+    const hd_multi_char_t    sdk_text[3] = {
+        { 3, 2, 4, 8, 1, sdk_b, rows_b },
+        { 9, 5, 4, 5, 1, sdk_o, rows_o },
+        { 14, 5, 6, 9, 2, sdk_y, rows_y },
+    };
+    const hd_multi_char_t byte_text[2] = {
+        { 3, 2, 4, 5, 2, byte_o, rows_o },
+        { 10, 6, 4, 5, 2, byte_o, rows_o },
+    };
+    const char *what;
+
+    flush_sync(dev);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+
+    what = "2d: 0x94 srcdt 0 source 3, large-font 'b' 'O' 'y' in one packet, three blocks";
+    check_true(what, hostdata_multi_run(dev, what, 3, sdk_text, 3));
+    what = "2d: 0x94 srcdt 0 source 4, two byte-row 'O' blocks in one packet";
+    check_true(what, hostdata_multi_run(dev, what, 4, byte_text, 2));
+}
+
 /* a 0x94 color stamp feeds the ROP's P from the brush pattern.
    ROP C0 (P and S) with source 0x00ffffff and pattern rows 0xaa: even
    columns take the brush foreground, odd columns the background
@@ -28324,6 +28839,341 @@ vectors_hostdata_904(rage128_t *dev)
        0x00000003u | (13u << 4) | (6u << 8) | (0xf0u << 16)
            | (1u << 28) | (1u << 29) | (1u << 30));
     check_log("2d 904: the 2D oracle saw no queued host-data mismatch",
+              "VERIFY MISMATCH", 0);
+}
+
+/* 1039: a PAINT_MULTI (0x9a) rect whose DP_GUI_MASTER_CNTL source is
+   host data draws the dwords that follow it through HOST_DATA0 and
+   HOST_DATA_LAST, not the brush. The GMC is the Windows 98 All-In-Wonder
+   128 display driver's 0x74cc32f8: 8 bpp destination, color source,
+   DP_SRC_SOURCE 4, no brush, ROP 0xCC, the destination scissor pair in
+   the packet. The pixels come as the driver sends them, in type-0
+   packets of 42 dwords to HOST_DATA0 and the last dword alone to
+   HOST_DATA_LAST. The large legs carry more dwords than the device
+   buffers at once, so the op paints in row groups as its data arrives;
+   61 is an odd width, whose rows end on a dword only every 4 rows.
+   Packets go in through PIO mode 15. 64-px pitch at 0x300000, 0x99
+   prefill; pixel (c, r) of the rect is (c * 7 + r * 13 + 1) & 0xff.
+   how selects the start and the source:
+   0 = 0x9a PAINT_MULTI, color source 4 (the driver's form);
+   1 = 0x91 PAINT, its corner pair (top-left, bottom-right excluded);
+   2 = register writes, DST_X_Y then DST_WIDTH_HEIGHT, the data through
+       MMIO HOST_DATA0-7 and HOST_DATA_LAST, the usual register order;
+   3 = 0x9a PAINT_MULTI, mono source 3 (GMC 0x73cc02f8: one bit stream,
+       w bits per row, MSB first, frgd 0x5a / bkgd 0x3c); the stream
+       dwords are hostdata904_dw and pixel (c, r) is stream bit
+       r * w + c. A width of 63 ends a row on a dword only every 32
+       rows. */
+static int
+hostpaint1039_run(rage128_t *dev, int how, int x0, int y0, int w, int h)
+{
+    const uint32_t base   = 0x00300000u;
+    const int      mono   = (how == 3);
+    const int      vrows  = (y0 + h + 3 > 320) ? y0 + h + 3 : 320;
+    uint32_t       npix   = (uint32_t) w * (uint32_t) h; /* bytes for color, bits for mono */
+    uint32_t       ndw    = mono ? (npix + 31u) / 32u : (npix + 3u) / 4u;
+    uint32_t      *dw     = (uint32_t *) calloc(ndw, 4);
+    uint32_t       pkt[48];
+    uint32_t       i;
+    int            ok = 1;
+
+    if (!dw)
+        return 0;
+    if (mono) {
+        for (i = 0; i < ndw; i++)
+            dw[i] = hostdata904_dw((int) i);
+    } else {
+        for (uint32_t b = 0; b < npix; b++) {
+            int c = (int) (b % (uint32_t) w), r = (int) (b / (uint32_t) w);
+
+            ((uint8_t *) dw)[b] = (uint8_t) (c * 7 + r * 13 + 1);
+        }
+    }
+    memset(&dev->svga.vram[base], 0x99, 64u * (uint32_t) vrows);
+    if (how == 2) {
+        wr(dev, RAGE128_SC_TOP_LEFT, 0);
+        wr(dev, RAGE128_SC_BOTTOM_RIGHT, 0x1fff1fff);
+        wr(dev, RAGE128_DP_GUI_MASTER_CNTL, 0x74cc32f8u);
+        wr(dev, RAGE128_DP_CNTL, 0x00000003);
+        wr(dev, RAGE128_DST_X_Y, ((uint32_t) x0 << 16) | (uint32_t) y0);
+        wr(dev, RAGE128_DST_WIDTH_HEIGHT, ((uint32_t) w << 16) | (uint32_t) h);
+        for (i = 0; i + 1 < ndw; i++)
+            wr(dev, RAGE128_HOST_DATA0 + 4u * (i & 7), dw[i]);
+        wr(dev, RAGE128_HOST_DATA_LAST, dw[ndw - 1]);
+    } else {
+        if (mono) {
+            wr(dev, RAGE128_DP_SRC_FRGD_CLR, 0x5a);
+            wr(dev, RAGE128_DP_SRC_BKGD_CLR, 0x3c);
+        }
+        pkt[0] = (how == 1) ? 0xc0049100u : 0xc0049a00u; /* PAINT / PAINT_MULTI, 5 dwords */
+        pkt[1] = mono ? 0x73cc02f8u : 0x74cc32f8u;
+        pkt[2] = 0x00000000u; /* scissor top left */
+        pkt[3] = 0x1fff1fffu; /* scissor bottom right */
+        if (how == 1) {
+            pkt[4] = ((uint32_t) y0 << 16) | (uint32_t) x0;             /* top-left y << 16 | x */
+            pkt[5] = ((uint32_t) (y0 + h) << 16) | (uint32_t) (x0 + w); /* bottom-right, excluded */
+        } else {
+            pkt[4] = ((uint32_t) x0 << 16) | (uint32_t) y0; /* x << 16 | y */
+            pkt[5] = ((uint32_t) w << 16) | (uint32_t) h;   /* w << 16 | h */
+        }
+        pio_submit(dev, pkt, 6);
+        for (i = 0; i + 1 < ndw;) {
+            uint32_t n = ndw - 1 - i;
+
+            if (n > 42)
+                n = 42;
+            pkt[0] = ((n - 1) << 16) | 0x8000u | (RAGE128_HOST_DATA0 >> 2);
+            memcpy(&pkt[1], &dw[i], n * 4);
+            pio_submit(dev, pkt, n + 1);
+            i += n;
+        }
+        pkt[0] = 0x8000u | (RAGE128_HOST_DATA_LAST >> 2);
+        pkt[1] = dw[ndw - 1];
+        pio_submit(dev, pkt, 2);
+        rr_quiesce(dev);
+    }
+    flush_sync(dev);
+    for (int y = 0; y < vrows; y++)
+        for (int x = 0; x < 64; x++) {
+            int     c = x - x0, r = y - y0;
+            uint8_t want = 0x99;
+
+            if (c >= 0 && c < w && r >= 0 && r < h) {
+                if (mono)
+                    want = hostdata904_bit(dw, (uint32_t) r * (uint32_t) w + (uint32_t) c, 0) ? 0x5a : 0x3c;
+                else
+                    want = (uint8_t) (c * 7 + r * 13 + 1);
+            }
+            ok = ok && dev->svga.vram[base + (uint32_t) y * 64u + (uint32_t) x] == want;
+        }
+    free(dw);
+    return ok;
+}
+
+/* An empty rect starts no host-data op, as an empty DST_WIDTH_HEIGHT
+   write starts none: a 0-wide 0x9a rect, a 0x91 corner pair whose
+   bottom-right lies left of its top-left (negative width), and a 0-high
+   0x9a rect each leave no op waiting. A HOST_DATA_LAST write then
+   closes any op the packet left open, so the next leg starts clean. */
+static int
+hostpaint1039_empty(rage128_t *dev, uint32_t op, uint32_t pos, uint32_t size)
+{
+    uint32_t pkt[6];
+    int      idle;
+
+    pkt[0] = 0xc0040000u | (op << 8);
+    pkt[1] = 0x74cc32f8u;
+    pkt[2] = 0x00000000u;
+    pkt[3] = 0x1fff1fffu;
+    pkt[4] = pos;
+    pkt[5] = size;
+    pio_submit(dev, pkt, 6);
+    rr_quiesce(dev);
+    flush_sync(dev);
+    idle = !dev->hostdata_active;
+    wr(dev, RAGE128_HOST_DATA_LAST, 0);
+    flush_sync(dev);
+    return idle;
+}
+
+static void
+vectors_hostdata_paint_1039(rage128_t *dev)
+{
+    flush_sync(dev);
+    harness_log_tail_reset();
+    pio_spun_out = 0;
+    rr_reset(dev);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DEFAULT_OFFSET, 0x00300000);
+    wr(dev, RAGE128_DEFAULT_PITCH, 8);
+    wr(dev, RAGE128_DP_BRUSH_FRGD_CLR, 0);
+    wr(dev, RAGE128_PM4_BUFFER_CNTL, 0xf0000000);
+    wr(dev, RAGE128_PM4_MICRO_CNTL, 0x40000000);
+
+    check_true("2d 1039: PAINT_MULTI with a host-data source, 8 x 3, draws the data",
+               hostpaint1039_run(dev, 0, 5, 2, 8, 3));
+    check_true("2d 1039: PAINT_MULTI host data 60 x 300, more dwords than one buffer",
+               hostpaint1039_run(dev, 0, 2, 7, 60, 300));
+    check_true("2d 1039: PAINT_MULTI host data 61 x 300, odd width, rows drained in 4s",
+               hostpaint1039_run(dev, 0, 3, 1, 61, 300));
+    check_true("2d 1039: PAINT corner form, host data 61 x 300, rows drained in 4s",
+               hostpaint1039_run(dev, 1, 3, 1, 61, 300));
+    check_true("2d 1039: PAINT_MULTI mono source 3, 63 x 2200, rows drained in 32s",
+               hostpaint1039_run(dev, 3, 1, 2, 63, 2200));
+    check_true("2d 1039: PAINT_MULTI 0 wide starts no host-data op",
+               hostpaint1039_empty(dev, 0x9a, (4u << 16) | 4u, (0u << 16) | 5u));
+    check_true("2d 1039: PAINT corner pair with negative width starts no host-data op",
+               hostpaint1039_empty(dev, 0x91, (4u << 16) | 9u, (8u << 16) | 3u));
+    check_true("2d 1039: PAINT_MULTI 0 high starts no host-data op",
+               hostpaint1039_empty(dev, 0x9a, (4u << 16) | 4u, (5u << 16) | 0u));
+    check32("2d 1039: PIO submit never spun out", (uint32_t) pio_spun_out, 0);
+    check_true("2d 1039: register-started host data 61 x 300 through HOST_DATA0-7",
+               hostpaint1039_run(dev, 2, 3, 1, 61, 300));
+
+    rr_reset(dev);
+    check_log("2d 1039: the 2D oracle saw no queued host-data mismatch",
+              "VERIFY MISMATCH", 0);
+}
+
+/* 1052: a host-data op keeps the brush it started with. DP_ROP3 is the
+   Windows 3.1 ROP3 code, so the host data is its source and the brush
+   its pattern; ROP 0xC0 (P and S) needs both, and pixel (c, r) of the
+   rect is its source value ANDed with the pattern at its screen
+   position. how 0 = 0x9a PAINT_MULTI, color source 4, the brush in the
+   packet; how 1 = register writes, the brush in DP_BRUSH_BKGD_CLR,
+   DP_BRUSH_FRGD_CLR and BRUSH_DATA0-1, the data through HOST_DATA0-7
+   and HOST_DATA_LAST; how 2 = 0x9a PAINT_MULTI, mono source 3 (set bits
+   0x5a, clear bits 0x3c, the bit stream of hostdata904_dw). These use
+   brush type 0, an 8x8 mono pattern whose even rows are set and odd
+   rows clear (dwords 0x00ff00ff), foreground 0xf0, background 0x0f. how
+   3 = 0x9a PAINT_MULTI, color source 4, brush type 10: the 8x8 color
+   tile of 64 destination pixels, pixel i = (i * 37 + 11) & 0xff. how 4
+   = the same with brush type 8, the 32x32 mono pattern, a dword per
+   row, row k set when k % 3 is 0 (foreground 0xf0, background 0x0f),
+   and BRUSH_Y_X y = 10, so screen rows 2-5 read pattern rows 12-15,
+   which lie past the first 8 bytes of the pattern. 8 bpp, 64-px pitch
+   at 0x300000, 0x99 prefill; color pixel (c, r) is (c * 7 + r * 13 + 1)
+   & 0xff. The rect is 8 x 4 at (3, 2). */
+static int
+hostbrush1052_run(rage128_t *dev, int how)
+{
+    const uint32_t base = 0x00300000u;
+    const int      x0 = 3, y0 = 2, w = 8, h = 4;
+    const int      mono = (how == 2);
+    const uint32_t bt   = (how == 3) ? 10u : (how == 4) ? 8u : 0u;
+    /* 8 bpp, ROP C0, scissor pair in the packet; color source 4 or
+       mono source 3 with frgd and bkgd; brush type in [7:4] */
+    const uint32_t g = (mono ? 0x73c00208u : 0x74c03208u) | (bt << 4);
+    const uint32_t yx = (how == 4) ? (10u << 8) : 0u;
+    uint32_t       dw[8], pkt[48], ndw, n = 0;
+    int            ok = 1;
+
+    ndw = mono ? 1u : 8u;
+    for (uint32_t i = 0; i < ndw; i++)
+        dw[i] = hostdata904_dw((int) i);
+    if (!mono)
+        for (int b = 0; b < w * h; b++)
+            ((uint8_t *) dw)[b] = (uint8_t) ((b % w) * 7 + (b / w) * 13 + 1);
+    memset(&dev->svga.vram[base], 0x99, 64u * 16u);
+    wr(dev, RAGE128_BRUSH_Y_X, yx);
+    if (mono) {
+        wr(dev, RAGE128_DP_SRC_FRGD_CLR, 0x5a);
+        wr(dev, RAGE128_DP_SRC_BKGD_CLR, 0x3c);
+    }
+    if (how == 1) {
+        wr(dev, RAGE128_SC_TOP_LEFT, 0);
+        wr(dev, RAGE128_SC_BOTTOM_RIGHT, 0x1fff1fff);
+        wr(dev, RAGE128_DP_GUI_MASTER_CNTL, g);
+        wr(dev, RAGE128_DP_BRUSH_BKGD_CLR, 0x0f);
+        wr(dev, RAGE128_DP_BRUSH_FRGD_CLR, 0xf0);
+        wr(dev, RAGE128_BRUSH_DATA0, 0x00ff00ffu);
+        wr(dev, RAGE128_BRUSH_DATA0 + 4u, 0x00ff00ffu);
+        wr(dev, RAGE128_DP_CNTL, 0x00000003);
+        wr(dev, RAGE128_DST_X_Y, ((uint32_t) x0 << 16) | (uint32_t) y0);
+        wr(dev, RAGE128_DST_WIDTH_HEIGHT, ((uint32_t) w << 16) | (uint32_t) h);
+        for (uint32_t i = 0; i + 1 < ndw; i++)
+            wr(dev, RAGE128_HOST_DATA0 + 4u * (i & 7), dw[i]);
+        wr(dev, RAGE128_HOST_DATA_LAST, dw[ndw - 1]);
+    } else {
+        /* the brush registers hold other values, so a pattern taken
+           from them instead of the packet shows; a solid brush in
+           place of the type-10 tile is 0xff, which leaves S as it is */
+        wr(dev, RAGE128_DP_BRUSH_BKGD_CLR, 0x77);
+        wr(dev, RAGE128_DP_BRUSH_FRGD_CLR, 0xff);
+        wr(dev, RAGE128_BRUSH_DATA0, 0);
+        wr(dev, RAGE128_BRUSH_DATA0 + 4u, 0);
+        pkt[++n] = g;
+        pkt[++n] = 0x00000000u; /* scissor top left */
+        pkt[++n] = 0x1fff1fffu; /* scissor bottom right */
+        if (bt == 10) {
+            for (uint32_t i = 0; i < 16; i++) /* 64 pixels, 4 per dword */
+                pkt[++n] = (((i * 4 + 0) * 37 + 11) & 0xffu)
+                    | (((i * 4 + 1) * 37 + 11) & 0xffu) << 8
+                    | (((i * 4 + 2) * 37 + 11) & 0xffu) << 16
+                    | (((i * 4 + 3) * 37 + 11) & 0xffu) << 24;
+        } else {
+            pkt[++n] = 0x0000000fu; /* brush bkgd */
+            pkt[++n] = 0x000000f0u; /* brush frgd */
+            if (bt == 8) {
+                for (uint32_t k = 0; k < 32; k++)
+                    pkt[++n] = (k % 3 == 0) ? 0xffffffffu : 0u;
+            } else {
+                pkt[++n] = 0x00ff00ffu; /* pattern rows 0-3 */
+                pkt[++n] = 0x00ff00ffu; /* pattern rows 4-7 */
+            }
+        }
+        pkt[++n] = ((uint32_t) x0 << 16) | (uint32_t) y0;
+        pkt[++n] = ((uint32_t) w << 16) | (uint32_t) h;
+        pkt[0]   = 0xc0009a00u | ((n - 1) << 16); /* PAINT_MULTI */
+        pio_submit(dev, pkt, n + 1);
+        pkt[0] = ((ndw - 2) << 16) | 0x8000u | (RAGE128_HOST_DATA0 >> 2);
+        memcpy(&pkt[1], dw, (ndw - 1) * 4);
+        if (ndw > 1)
+            pio_submit(dev, pkt, ndw);
+        pkt[0] = 0x8000u | (RAGE128_HOST_DATA_LAST >> 2);
+        pkt[1] = dw[ndw - 1];
+        pio_submit(dev, pkt, 2);
+        rr_quiesce(dev);
+    }
+    flush_sync(dev);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 64; x++) {
+            int     c = x - x0, r = y - y0;
+            uint8_t want = 0x99;
+
+            if (c >= 0 && c < w && r >= 0 && r < h) {
+                uint8_t s = mono
+                    ? (hostdata904_bit(dw, (uint32_t) (r * w + c), 0) ? 0x5a : 0x3c)
+                    : (uint8_t) (c * 7 + r * 13 + 1);
+                uint8_t pat;
+
+                if (bt == 10)
+                    pat = (uint8_t) (((y & 7) * 8 + (x & 7)) * 37 + 11);
+                else if (bt == 8)
+                    pat = (((y + 10) & 31) % 3 == 0) ? 0xf0 : 0x0f;
+                else
+                    pat = (y & 1) ? 0x0f : 0xf0;
+                want = s & pat;
+            }
+            ok = ok && dev->svga.vram[base + (uint32_t) y * 64u + (uint32_t) x] == want;
+        }
+    wr(dev, RAGE128_BRUSH_Y_X, 0);
+    return ok;
+}
+
+static void
+vectors_hostbrush_1052(rage128_t *dev)
+{
+    flush_sync(dev);
+    harness_log_tail_reset();
+    pio_spun_out = 0;
+    rr_reset(dev);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DEFAULT_OFFSET, 0x00300000);
+    wr(dev, RAGE128_DEFAULT_PITCH, 8);
+    wr(dev, RAGE128_PM4_BUFFER_CNTL, 0xf0000000);
+    wr(dev, RAGE128_PM4_MICRO_CNTL, 0x40000000);
+
+    check_true("2d 1052: PAINT_MULTI color host data takes the packet's 8x8 brush as P (ROP C0)",
+               hostbrush1052_run(dev, 0));
+    check_true("2d 1052: register-started color host data takes the brush registers as P (ROP C0)",
+               hostbrush1052_run(dev, 1));
+    check_true("2d 1052: PAINT_MULTI mono host data takes the packet's 8x8 brush as P (ROP C0)",
+               hostbrush1052_run(dev, 2));
+    check_true("2d 1052: PAINT_MULTI color host data takes the packet's type-10 color tile as P",
+               hostbrush1052_run(dev, 3));
+    check_true("2d 1052: PAINT_MULTI color host data takes the packet's 32x32 brush as P, BRUSH_Y_X y 10",
+               hostbrush1052_run(dev, 4));
+    check32("2d 1052: PIO submit never spun out", (uint32_t) pio_spun_out, 0);
+
+    rr_reset(dev);
+    check_log("2d 1052: the 2D oracle saw no queued host-data mismatch",
               "VERIFY MISMATCH", 0);
 }
 
@@ -31687,6 +32537,8 @@ run_gpu2d_verify(void)
     vectors_brush_1008(dev);
     vectors_brush_903(dev);
     vectors_hostdata_904(dev);
+    vectors_hostdata_paint_1039(dev);
+    vectors_hostbrush_1052(dev);
     vectors_line_brush_905(dev);
     vectors_brush10_24bpp(dev);
     vectors_rmw_24bpp_src_stride(dev);
@@ -32557,6 +33409,11 @@ run_lanegap(void)
     vectors_scale_src_start_half_px(dev);
     vectors_ply_nextscan_height_dashes(dev);
     vectors_mono_stamp_leave_alone(dev);
+    vectors_hostdata_colors_only(dev);
+    vectors_hostrow_1047(dev);
+    vectors_hostrow_1055(dev);
+    vectors_hostdata_1056(dev);
+    vectors_hostdata_multi_char(dev);
     vectors_color_stamp_pattern(dev);
     vectors_scissor_signed(dev);
     vectors_negative_x_window(dev);

@@ -364,7 +364,7 @@ ncr77c22_mem_write(uint32_t addr, uint8_t val, void *priv)
         if (pa < 0)
             return;
         if ((ncr->sr[0x26] & 0x01) && !svga->chain4) {
-            cycles -= svga->monitor->mon_video_timing_write_b;
+            cycles -= video_timing_get(&svga->timing)->write_b;
             ncr_expand_write(ncr, pa, val);
             return;
         }
@@ -661,7 +661,7 @@ ncr77c22_init(const device_t *info)
 
     rom_init(&ncr->bios_rom, BIOS_AQUARIUS_VGA22_PATH, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_ncr77c22_isa, video_monitor_pending);
+    video_inform_card(&ncr->svga.timing, &timing_ncr77c22_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, svga, ncr, ncr->vram_size,
               ncr77c22_recalctimings, ncr77c22_in, ncr77c22_out, ncr77c22_hwcursor_draw, NULL);

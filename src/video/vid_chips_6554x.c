@@ -1656,13 +1656,13 @@ chips_6554x_init(const device_t *info)
 
     switch (chips->bus) {
         case CHIPS_BUS_PCI:
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_pci, video_monitor_pending);
+            video_inform_card(&chips->svga.timing, &timing_chips_6554x_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         case CHIPS_BUS_VLB:
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_vlb, video_monitor_pending);
+            video_inform_card(&chips->svga.timing, &timing_chips_6554x_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
         default:
-            video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_chips_6554x_isa, video_monitor_pending);
+            video_inform_card(&chips->svga.timing, &timing_chips_6554x_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             break;
     }
 

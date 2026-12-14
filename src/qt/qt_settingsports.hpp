@@ -39,6 +39,12 @@ public:
     void comConfigured(int i);
     int     usbHub() const;
     void    refreshUsb();
+    /**
+     * @brief Whether a parallel port is enabled in the dialog, saved or not.
+     *
+     * @param port Port number, 0 for LPT1.
+     */
+    bool lptEnabled(int port) const;
 
 public slots:
     void onCurrentMachineChanged(int machineId);

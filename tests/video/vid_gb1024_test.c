@@ -138,7 +138,17 @@ void timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int 
         timer_enable(timer);
 }
 
-void video_inform_monitor(int type, const video_timings_t *ptr, monitor_t *monitor) { (void) type; (void) ptr; (void) monitor; }
+uint32_t video_timing_generation = 1;
+void video_timing_update(video_timing_t *timing) { timing->generation = video_timing_generation; }
+void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int type, monitor_t *monitor)
+{
+    if (timing) {
+        timing->desc       = desc;
+        timing->generation = video_timing_generation;
+    }
+    (void) type;
+    (void) monitor;
+}
 void video_wait_for_buffer_monitor(monitor_t *monitor) { (void) monitor; }
 void video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *monitor) { (void) x; (void) y; (void) w; (void) h; (void) monitor; blits++; }
 uint8_t video_force_resize_get_monitor(monitor_t *monitor) { (void) monitor; return 0; }
@@ -159,6 +169,8 @@ int machine_has_bus(int m, uintptr_t bus_flags) { (void) m; return !!(machines[0
    hooks on every legacy-window access, which do nothing without one. */
 void ibm8514_set_poll(svga_t *svga) { (void) svga; abort(); }
 void ibm8514_recalctimings(svga_t *svga) { (void) svga; abort(); }
+void ibm8514_output_recalctimings(svga_t *svga) { (void) svga; abort(); }
+void ibm8514_redraw(svga_t *svga) { (void) svga; abort(); }
 void xga_write_test(uint32_t addr, uint8_t val, void *priv) { (void) addr; (void) val; (void) priv; }
 uint8_t xga_read_test(uint32_t addr, void *priv) { (void) addr; (void) priv; return 0xff; }
 void xga_set_poll(svga_t *svga) { (void) svga; abort(); }
@@ -1552,14 +1564,14 @@ row18_dac_width(void)
 static void
 bus_time_row(uint32_t addr, int word, int write)
 {
-    monitor_t *mon = gb->vga.svga.monitor;
-    int        want;
-    int        before;
+    video_timing_t *tm = &gb->vga.svga.timing;
+    int             want;
+    int             before;
 
-    mon->mon_video_timing_read_b  = 11;
-    mon->mon_video_timing_read_w  = 13;
-    mon->mon_video_timing_write_b = 17;
-    mon->mon_video_timing_write_w = 19;
+    tm->read_b  = 11;
+    tm->read_w  = 13;
+    tm->write_b = 17;
+    tm->write_w = 19;
     want = write ? (word ? 19 : 17) : (word ? 13 : 11);
 
     CHECK(bus_find(addr) == ((addr >= 0xc0000) ? &gb->slow_mapping : &gb->fast_mapping), "%05X is the host port", addr);

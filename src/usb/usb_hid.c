@@ -57,6 +57,21 @@ static const device_config_t keyboard_usb_config[] = {
         .bios           = { { 0 } }
     },
     {
+        .name           = "hid_version",
+        .description    = "HID version",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0x0110,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1.10", .value = 0x0110 },
+            { .description = "1.0",  .value = 0x0100 },
+            { .description = ""                      }
+        },
+        .bios           = { { 0 } }
+    },
+    {
         .name = "", .description = "", .type = CONFIG_END
     }
   // clang-format on
@@ -79,6 +94,21 @@ static const device_config_t mouse_usb_config[] = {
             { .description = "Five + Wheel",    .value = 5 },
             { .description = "Five + 2 Wheels", .value = 6 },
             { .description = ""                              }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "hid_version",
+        .description    = "HID version",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0x0110,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1.10", .value = 0x0110 },
+            { .description = "1.0",  .value = 0x0100 },
+            { .description = ""                      }
         },
         .bios           = { { 0 } }
     },
@@ -164,6 +194,105 @@ static const uint8_t kbd_report_desc[] = {
     0xc0              /* End Collection */
 };
 
+/* The keyboard's interface 1 (upstream PR 9787): the keys that have no
+   Keyboard/Keypad page usage. A Consumer Control collection (HID Usage
+   Tables 1.12 s15.1) with an array of three 16-bit Consumer usages, report
+   ID 1, and a System Control collection (s4.5) with System Power Down,
+   Sleep and Wake Up as bits, report ID 2. Usage and Logical Minimum 1 make
+   0 an empty array slot (HID 1.11 s6.2.2.5). */
+#define EXT_REP_CONSUMER  1
+#define EXT_REP_SYSTEM    2
+#define EXT_CONSUMER_KEYS 3
+#define EXT_CONSUMER_LEN  (1 + (EXT_CONSUMER_KEYS * 2))
+#define EXT_SYSTEM_LEN    2
+#define EXT_QUEUE         32
+#define EXT_HELD          64
+
+static const uint8_t kbd_ext_report_desc[] = {
+    0x05, 0x0c,       /* Usage Page (Consumer) */
+    0x09, 0x01,       /* Usage (Consumer Control) */
+    0xa1, 0x01,       /* Collection (Application) */
+    0x85, 0x01,       /*   Report ID (EXT_REP_CONSUMER) */
+    0x95, 0x03,       /*   Report Count (EXT_CONSUMER_KEYS) */
+    0x75, 0x10,       /*   Report Size (16) */
+    0x15, 0x01,       /*   Logical Minimum (1) */
+    0x26, 0x8c, 0x02, /*   Logical Maximum (28Ch) */
+    0x19, 0x01,       /*   Usage Minimum (1) */
+    0x2a, 0x8c, 0x02, /*   Usage Maximum (28Ch, AC Send) */
+    0x81, 0x00,       /*   Input (Data, Array) */
+    0xc0,             /* End Collection */
+    0x05, 0x01,       /* Usage Page (Generic Desktop) */
+    0x09, 0x80,       /* Usage (System Control) */
+    0xa1, 0x01,       /* Collection (Application) */
+    0x85, 0x02,       /*   Report ID (EXT_REP_SYSTEM) */
+    0x95, 0x03,       /*   Report Count (3) */
+    0x75, 0x01,       /*   Report Size (1) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x25, 0x01,       /*   Logical Maximum (1) */
+    0x19, 0x81,       /*   Usage Minimum (System Power Down) */
+    0x29, 0x83,       /*   Usage Maximum (System Wake Up) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) */
+    0x95, 0x05,       /*   Report Count (5) */
+    0x81, 0x01,       /*   Input (Constant): padding */
+    0xc0              /* End Collection */
+};
+
+/* Beige's key numbers to interface 1's usages, Usage Page << 16 | Usage ID:
+   Consumer (0Ch) and System Control (Generic Desktop, 01h), from
+   Microsoft's USB HID to PS/2 Scan Code Translation Table where it has
+   the key (upstream's table). 0 = none. */
+static const uint32_t key_ext_usage[0x200] = {
+    [0x105] = 0x0c01bc, /* AL Instant Messaging */
+    [0x107] = 0x0c0279, /* AC Redo/Repeat */
+    [0x108] = 0x0c021a, /* AC Undo */
+    [0x10a] = 0x0c021d, /* AC Paste */
+    [0x110] = 0x0c00b6, /* Scan Previous Track */
+    [0x112] = 0x0c021f, /* AC Find */
+    [0x113] = 0x0c0184, /* AL Word Processor */
+    [0x114] = 0x0c0186, /* AL Spreadsheet */
+    [0x115] = 0x0c018e, /* AL Calendar/Schedule */
+    [0x116] = 0x0c019c, /* AL Logoff */
+    [0x117] = 0x0c021c, /* AC Cut */
+    [0x118] = 0x0c021b, /* AC Copy */
+    [0x119] = 0x0c00b5, /* Scan Next Track */
+    [0x120] = 0x0c00e2, /* Mute */
+    [0x121] = 0x0c0192, /* AL Calculator */
+    [0x122] = 0x0c00cd, /* Play/Pause */
+    [0x123] = 0x0c01ab, /* AL Spell Check */
+    [0x124] = 0x0c00b7, /* Stop */
+    [0x126] = 0x0c0040, /* Menu */
+    [0x12e] = 0x0c00ea, /* Volume Decrement */
+    [0x12f] = 0x0c00b8, /* Eject */
+    [0x130] = 0x0c00e9, /* Volume Increment */
+    [0x132] = 0x0c0223, /* AC Home */
+    [0x13b] = 0x0c0095, /* Help */
+    [0x13c] = 0x0c01b7, /* AL Audio Browser */
+    [0x13e] = 0x0c0201, /* AC New */
+    [0x13f] = 0x0c0202, /* AC Open */
+    [0x140] = 0x0c0203, /* AC Close */
+    [0x141] = 0x0c0289, /* AC Reply */
+    [0x142] = 0x0c028b, /* AC Forward Msg */
+    [0x143] = 0x0c028c, /* AC Send */
+    [0x144] = 0x0c01a0, /* AL Command Line Processor/Run */
+    [0x155] = 0x0c01a7, /* AL Documents */
+    [0x157] = 0x0c0207, /* AC Save */
+    [0x158] = 0x0c0208, /* AC Print */
+    [0x15f] = 0x010082, /* System Sleep */
+    [0x163] = 0x010083, /* System Wake Up */
+    [0x164] = 0x0c01b6, /* AL Image Browser */
+    [0x165] = 0x0c0221, /* AC Search */
+    [0x166] = 0x0c022a, /* AC Bookmarks */
+    [0x167] = 0x0c0227, /* AC Refresh */
+    [0x168] = 0x0c0226, /* AC Stop */
+    [0x169] = 0x0c0225, /* AC Forward */
+    [0x16a] = 0x0c0224, /* AC Back */
+    [0x16b] = 0x0c0194, /* AL Local Machine Browser */
+    [0x16c] = 0x0c018a, /* AL Email Reader */
+    [0x16d] = 0x0c0183, /* AL Consumer Control Configuration */
+    [0x178] = 0x0c00b2, /* Record */
+    [0x17a] = 0x0c019e  /* AL Terminal Lock/Screensaver */
+};
+
 /* Beige's key numbers (scan code set 1, 0x1xx for the E0 keys, 0x100 for
    Pause) to HID keyboard usages; 0 = no key on a USB keyboard. */
 static const uint8_t key_usage[0x200] = {
@@ -192,6 +321,9 @@ static const uint8_t key_usage[0x200] = {
     [0x0f1] = 0x91, /* Hanja (LANG2) */
     [0x0f2] = 0x90, /* Hangul (LANG1) */
     [0x100] = 0x48, /* Pause */
+    /* Upstream PR 9787: F13-F15 as the host sends F16-F18 (after F13-F15 became
+       SysRq, Scroll Lock and Pause), Logitech's Task Select, keypad ( and +/-. */
+    [0x05d] = 0x68, [0x05e] = 0x69, [0x05f] = 0x6a, [0x101] = 0x77, [0x14c] = 0xb6, [0x14e] = 0xd7,
     [0x11c] = 0x58, [0x11d] = 0xe4, [0x135] = 0x54, [0x137] = 0x46, [0x138] = 0xe6,
     [0x145] = 0x48, [0x146] = 0x48, [0x147] = 0x4a, [0x148] = 0x52, [0x149] = 0x4b,
     [0x14b] = 0x50, [0x14d] = 0x4f, [0x14f] = 0x4d, [0x150] = 0x51, [0x151] = 0x4e,
@@ -204,6 +336,7 @@ typedef struct hid_t {
     int           kind;       /* HID_KBD or HID_MOUSE */
     int           layout;     /* the keyboard's: KBD_101_KEY ... KBD_ABNT2 */
     int           buttons;    /* the mouse's: 2, 3, 4 (wheel), 5 (five + wheel), 6 (five + two wheels) */
+    int           bcd_hid;    /* the HID descriptor's version: 0110h, or 0100h for HID 1.0 hosts */
     uint8_t       report_desc[96];
     int           report_len;
 
@@ -231,6 +364,17 @@ typedef struct hid_t {
 
     /* The mouse buttons last reported. */
     int mouse_b;
+
+    /* The keyboard's interface 1 (Consumer / System Control keys), under
+       hid_lock: the keys held in press order, the newest report of each ID
+       and the reports not yet sent (report ID first). */
+    int      ext_halted;
+    uint16_t ext_held[EXT_HELD];
+    int      n_ext;
+    uint8_t  ext_last[2][8];
+    uint8_t  ext_queue[EXT_QUEUE][8];
+    int      ext_head;
+    int      ext_len;
 } hid_t;
 
 /* The keyboard plugged in now, for the UI thread's keys. */
@@ -343,24 +487,40 @@ make_device_desc(hid_t *h, uint8_t *d)
    keyboard's or mouse's interface for its endpoint and drops the device
    otherwise.  Windows and Linux find the HID descriptor either way. */
 #define HID_DESC_OFFSET 25
+/* The keyboard's interface 1 keeps HID 1.11's order (its HID descriptor
+   before the endpoint): Windows 98 SE would otherwise send its class
+   requests to endpoint 0, which means interface 0 here. */
+#define HID_EXT_DESC_OFFSET (34 + 9)
+#define HID_CFG_MAX         (34 + 9 + 9 + 7)
 
 static int
 make_config_desc(hid_t *h, uint8_t *d)
 {
+    const int     kbd      = (h->kind == HID_KBD);
+    const uint8_t total    = kbd ? HID_CFG_MAX : 34;
     const uint8_t desc[34] = {
-        9, 0x02, 34, 0, 1, 1, 0,             /* 34 bytes, one interface, configuration 1 */
+        9, 0x02, total, 0, kbd ? 2 : 1, 1, 0, /* one interface (the keyboard two), configuration 1 */
         0xa0, 50,                            /* bus-powered, remote wakeup, 100 mA */
         9, 0x04, 0, 0, 1,                    /* interface 0, alternate 0, one endpoint */
         0x03, 0x01, (h->kind == HID_KBD) ? 1 : 2,   /* HID, boot interface, keyboard / mouse */
         0,
         7, 0x05, 0x81, 0x03, 8, 0, 10,       /* interrupt IN endpoint 1, 8 bytes, 10 ms */
-        9, 0x21, 0x10, 0x01,                 /* HID 1.10 */
+        9, 0x21, h->bcd_hid & 0xff, h->bcd_hid >> 8,   /* HID 1.10, or 1.0 (option) */
         (h->kind == HID_KBD) ? layout_country(h->layout) : 0,
         1, 0x22, h->report_len & 0xff, h->report_len >> 8   /* one descriptor: the report one */
     };
+    const uint8_t ext[9 + 9 + 7] = {
+        9, 0x04, 1, 0, 1, 0x03, 0x00, 0x00, 0,          /* interface 1: HID, no boot protocol */
+        9, 0x21, h->bcd_hid & 0xff, h->bcd_hid >> 8, 0,
+        1, 0x22, sizeof(kbd_ext_report_desc) & 0xff, sizeof(kbd_ext_report_desc) >> 8,
+        7, 0x05, 0x82, 0x03, 8, 0, 10                   /* interrupt IN endpoint 2, 8 bytes, 10 ms */
+    };
 
     memcpy(d, desc, sizeof(desc));
-    return sizeof(desc);
+    if (!kbd)
+        return sizeof(desc);
+    memcpy(d + sizeof(desc), ext, sizeof(ext));
+    return HID_CFG_MAX;
 }
 
 static int
@@ -455,6 +615,123 @@ kbd_set_leds(uint8_t leds)
     keyboard_update_states(!!(leds & 0x02), !!(leds & 0x01), !!(leds & 0x04), !!(leds & 0x10));
 }
 
+/* An interface 1 report: the report ID, then the first three Consumer keys
+   held (in press order) or the System Control bits. Returns its length.
+   Under hid_lock. */
+static int
+kbd_ext_state(const hid_t *h, uint8_t id, uint8_t *rep)
+{
+    int n = 0;
+
+    memset(rep, 0x00, 8);
+    rep[0] = id;
+    for (int i = 0; i < h->n_ext; i++) {
+        const uint32_t usage = key_ext_usage[h->ext_held[i]];
+
+        if ((id == EXT_REP_CONSUMER) && ((usage >> 16) == 0x0c) && (n < EXT_CONSUMER_KEYS)) {
+            rep[1 + (n * 2)] = usage & 0xff;
+            rep[2 + (n * 2)] = (usage >> 8) & 0xff;
+            n++;
+        } else if ((id == EXT_REP_SYSTEM) && ((usage >> 16) == 0x01))
+            rep[1] |= 1 << ((usage & 0xffff) - 0x81);
+    }
+
+    return (id == EXT_REP_CONSUMER) ? EXT_CONSUMER_LEN : EXT_SYSTEM_LEN;
+}
+
+/* Queues each interface 1 report that changed. A full queue overwrites its
+   newest report with the same ID; with none there, it drops its oldest
+   report, of the other ID, which a newer one follows. Under hid_lock. */
+static void
+kbd_ext_changed(hid_t *h)
+{
+    uint8_t  rep[8];
+    uint8_t *q = NULL;
+    int      i;
+
+    for (uint8_t id = EXT_REP_CONSUMER; id <= EXT_REP_SYSTEM; id++) {
+        kbd_ext_state(h, id, rep);
+        if (!memcmp(rep, h->ext_last[id - 1], 8))
+            continue;
+        memcpy(h->ext_last[id - 1], rep, 8);
+
+        if (h->ext_len == EXT_QUEUE) {
+            for (i = h->ext_len - 1; i >= 0; i--) {
+                q = h->ext_queue[(h->ext_head + i) % EXT_QUEUE];
+                if (q[0] == id)
+                    break;
+            }
+            if (i >= 0) {
+                memcpy(q, rep, 8);
+                continue;
+            }
+            h->ext_head = (h->ext_head + 1) % EXT_QUEUE;
+            h->ext_len--;
+        }
+        memcpy(h->ext_queue[(h->ext_head + h->ext_len) % EXT_QUEUE], rep, 8);
+        h->ext_len++;
+    }
+}
+
+/* A host key with an interface 1 usage. A press of a key already held (the
+   host's typematic) changes nothing. Under hid_lock. */
+static void
+kbd_ext_press(hid_t *h, uint16_t scan, int down)
+{
+    for (int i = 0; i < h->n_ext; i++) {
+        if (h->ext_held[i] == scan) {
+            if (down)
+                return;
+            memmove(&h->ext_held[i], &h->ext_held[i + 1], (h->n_ext - i - 1) * sizeof(h->ext_held[0]));
+            h->n_ext--;
+            kbd_ext_changed(h);
+            return;
+        }
+    }
+    if (down && (h->n_ext < EXT_HELD)) {
+        h->ext_held[h->n_ext++] = scan;
+        kbd_ext_changed(h);
+    }
+}
+
+/* Under hid_lock. */
+static void
+kbd_ext_clear(hid_t *h)
+{
+    h->n_ext    = 0;
+    h->ext_head = 0;
+    h->ext_len  = 0;
+    memset(h->ext_last, 0, sizeof(h->ext_last));
+    h->ext_last[0][0] = EXT_REP_CONSUMER;
+    h->ext_last[1][0] = EXT_REP_SYSTEM;
+}
+
+/* Endpoint 2: the next interface 1 report, only on a change (no idle rate:
+   it is no boot device). */
+static int
+kbd_ext_poll(hid_t *h, uint8_t *buf, int len)
+{
+    uint8_t r[8];
+    int     n;
+
+    thread_wait_mutex(hid_lock);
+    if (!h->ext_len) {
+        thread_release_mutex(hid_lock);
+        return USBN_NAK;
+    }
+    memcpy(r, h->ext_queue[h->ext_head], 8);
+    h->ext_head = (h->ext_head + 1) % EXT_QUEUE;
+    h->ext_len--;
+    thread_release_mutex(hid_lock);
+
+    n = (r[0] == EXT_REP_CONSUMER) ? EXT_CONSUMER_LEN : EXT_SYSTEM_LEN;
+    usbn_trace("%s: report %02X %02X %02X %02X %02X %02X %02X", h->dev.name, r[0], r[1], r[2], r[3], r[4], r[5], r[6]);
+    if (len > n)
+        len = n;
+    memcpy(buf, r, len);
+    return len;
+}
+
 static int
 kbd_poll(hid_t *h, uint8_t *buf, int len)
 {
@@ -541,12 +818,69 @@ mouse_poll(hid_t *h, uint8_t *buf, int len)
 static void
 hid_defaults(hid_t *h)
 {
-    h->protocol = 1;
+    /* HID 1.0 hosts (upstream PR 9506: the AN430TX BIOS) never send SET_PROTOCOL and
+       expect the boot protocol. */
+    h->protocol = (h->bcd_hid == 0x0100) ? 0 : 1;
     h->idle     = (h->kind == HID_KBD) ? 125 : 0;   /* 500 ms for a keyboard, as the HID spec has it */
     h->idle_ms  = 0;
-    h->halted   = 0;
-    h->mouse_b  = 0;
+    h->halted     = 0;
+    h->ext_halted = 0;
+    h->mouse_b    = 0;
     memset(h->last, 0, sizeof(h->last));
+}
+
+/* Whether a request is a class or standard one addressed to the keyboard's
+   interface 1. */
+static int
+request_is_ext(const hid_t *h)
+{
+    return (h->kind == HID_KBD) && ((h->setup[0] & 0x1f) == 0x01) && (h->setup[4] == 1) && !h->setup[5];
+}
+
+/* Interface 1's IN requests. It is no boot device and has no idle rate:
+   GET_REPORT is the only class request it must support (HID 1.11 Appendix
+   G), and it reports only changes. */
+static int
+request_in_ext(hid_t *h)
+{
+    const uint8_t  bm   = h->setup[0];
+    const uint8_t  req  = h->setup[1];
+    const uint16_t wval = h->setup[2] | (h->setup[3] << 8);
+    uint8_t       *d    = h->ctl_buf;
+    int            n;
+
+    switch (REQ(bm, req)) {
+        case REQ(0x81, 0x00):   /* GET_STATUS (interface) */
+            d[0] = d[1] = 0;
+            return 2;
+        case REQ(0x81, 0x06):   /* GET_DESCRIPTOR (interface): HID, report */
+            if ((wval >> 8) == 0x21) {
+                uint8_t cfg[HID_CFG_MAX];
+                make_config_desc(h, cfg);
+                memcpy(d, cfg + HID_EXT_DESC_OFFSET, 9);
+                return 9;
+            }
+            if ((wval >> 8) == 0x22) {
+                memcpy(d, kbd_ext_report_desc, sizeof(kbd_ext_report_desc));
+                return sizeof(kbd_ext_report_desc);
+            }
+            return -1;
+        case REQ(0x81, 0x0a):   /* GET_INTERFACE */
+            d[0] = 0;
+            return 1;
+        case REQ(0xa1, 0x01):   /* GET_REPORT (Input) of either report ID */
+            if (((wval >> 8) != 0x01) || ((wval & 0xff) < EXT_REP_CONSUMER) || ((wval & 0xff) > EXT_REP_SYSTEM))
+                return -1;
+            thread_wait_mutex(hid_lock);
+            n = kbd_ext_state(h, wval & 0xff, d);
+            thread_release_mutex(hid_lock);
+            return n;
+        case REQ(0xa1, 0x02):   /* GET_IDLE: reports only on a change */
+            d[0] = 0;
+            return 1;
+        default:
+            return -1;
+    }
 }
 
 /* An IN request's answer into ctl_buf: its length, or -1 to stall. */
@@ -559,6 +893,9 @@ request_in(hid_t *h)
     const uint16_t widx = h->setup[4] | (h->setup[5] << 8);
     uint8_t       *d    = h->ctl_buf;
 
+    if (request_is_ext(h))
+        return request_in_ext(h);
+
     switch (REQ(bm, req)) {
         case REQ(0x80, 0x00):   /* GET_STATUS (device): bit 1 remote wakeup */
             d[0] = h->remote_wakeup ? 0x02 : 0x00;
@@ -568,6 +905,11 @@ request_in(hid_t *h)
             d[0] = d[1] = 0;
             return 2;
         case REQ(0x82, 0x00):   /* GET_STATUS (endpoint) */
+            if ((h->kind == HID_KBD) && ((widx & 0xff) == 0x82)) {
+                d[0] = h->ext_halted;
+                d[1] = 0;
+                return 2;
+            }
             d[0] = ((widx & 0xff) == 0x81) && h->halted;
             d[1] = 0;
             return (((widx & 0xff) == 0x81) || !(widx & 0x7f)) ? 2 : -1;
@@ -586,7 +928,7 @@ request_in(hid_t *h)
             if ((widx & 0xff) != 0)
                 return -1;
             if ((wval >> 8) == 0x21) {
-                uint8_t cfg[34];
+                uint8_t cfg[HID_CFG_MAX];
                 make_config_desc(h, cfg);
                 memcpy(d, cfg + HID_DESC_OFFSET, 9);
                 return 9;
@@ -638,6 +980,19 @@ request_out(hid_t *h, const uint8_t *data, int len)
     const uint16_t wval = h->setup[2] | (h->setup[3] << 8);
     const uint16_t widx = h->setup[4] | (h->setup[5] << 8);
 
+    if (request_is_ext(h)) {
+        switch (REQ(bm, req)) {
+            case REQ(0x01, 0x01):   /* (interface): nothing to set */
+            case REQ(0x01, 0x03):
+            case REQ(0x21, 0x0a):   /* SET_IDLE: taken; it reports only changes */
+                return 0;
+            case REQ(0x01, 0x0b):   /* SET_INTERFACE */
+                return (wval == 0) ? 0 : -1;
+            default:                /* SET_REPORT (no outputs), SET_PROTOCOL (no boot device) */
+                return -1;
+        }
+    }
+
     switch (REQ(bm, req)) {
         case REQ(0x00, 0x05):   /* SET_ADDRESS */
             h->dev.addr = wval & 0x7f;
@@ -659,6 +1014,10 @@ request_out(hid_t *h, const uint8_t *data, int len)
             return 0;
         case REQ(0x02, 0x01):   /* CLEAR_FEATURE (endpoint): ENDPOINT_HALT */
         case REQ(0x02, 0x03):   /* SET_FEATURE (endpoint) */
+            if ((h->kind == HID_KBD) && ((widx & 0xff) == 0x82)) {
+                h->ext_halted = (req == 0x03);
+                return 0;
+            }
             if ((widx & 0xff) == 0x81)
                 h->halted = (req == 0x03);
             return (((widx & 0xff) == 0x81) || !(widx & 0x7f)) ? 0 : -1;
@@ -699,13 +1058,16 @@ hid_control(hid_t *h, uint8_t pid, uint8_t *buf, int len)
            finding the HID descriptor after the endpoint's (which AMI's code
            needs), sends SET_IDLE to endpoint 0 and asks the endpoint for the
            report descriptor.  Such devices answer whatever the recipient. */
-        if (((buf[0] & 0x7f) == 0x22) && ((buf[4] & 0x7f) <= 1) && !buf[5]) {
+        /* The keyboard's endpoint 2 is interface 1's (upstream PR 9787). */
+        const int ep    = buf[4] & 0x7f;
+        const int iface = ((h->kind == HID_KBD) && (ep == 2)) ? 1 : 0;
+        if (((buf[0] & 0x7f) == 0x22) && ((ep <= 1) || iface) && !buf[5]) {
             h->setup[0] = (buf[0] & 0x80) | 0x21;
-            h->setup[4] = 0;
+            h->setup[4] = iface;
         } else if ((buf[0] == 0x82) && (buf[1] == 0x06) && ((buf[3] == 0x21) || (buf[3] == 0x22)) &&
-                   ((buf[4] & 0x7f) <= 1) && !buf[5]) {
+                   ((ep <= 1) || iface) && !buf[5]) {
             h->setup[0] = 0x81;
-            h->setup[4] = 0;
+            h->setup[4] = iface;
         }
         usbn_trace("%s: SETUP %02X %02X wValue %04X wIndex %04X wLength %d", h->dev.name, buf[0], buf[1],
                    buf[2] | (buf[3] << 8), buf[4] | (buf[5] << 8), buf[6] | (buf[7] << 8));
@@ -772,6 +1134,11 @@ hid_packet(usbn_device_t *d, uint8_t pid, uint8_t ep, uint8_t *buf, int len)
 
     if (ep == 0)
         return hid_control(h, pid, buf, len);
+    if ((h->kind == HID_KBD) && (ep == 2)) {
+        if ((pid != USB_PID_IN) || !h->config || h->ext_halted)
+            return USBN_STALL;
+        return kbd_ext_poll(h, buf, len);
+    }
     if ((pid != USB_PID_IN) || !h->config || (ep != 1) || h->halted)
         return USBN_STALL;
     h->since_poll = 0;
@@ -792,6 +1159,7 @@ hid_update_active(hid_t *h)
         thread_wait_mutex(hid_lock);
         key_queue_clear();
         kbd_release_all(h);
+        kbd_ext_clear(h);
         memset(h->last, 0, 8);
         kbd_active = on;
         thread_release_mutex(hid_lock);
@@ -876,7 +1244,9 @@ hid_create(int kind)
     h->dev.reset   = hid_reset;
     h->dev.frame   = hid_frame;
     h->dev.destroy = hid_destroy;
+    h->bcd_hid     = 0x0110;
     hid_defaults(h);
+    kbd_ext_clear(h);   /* the first interface 1 report then is a real change */
     return h;
 }
 
@@ -886,6 +1256,28 @@ usbn_hid_create_keyboard(int layout)
     hid_t *h = hid_create(HID_KBD);
 
     h->layout     = layout;
+    /* The on-screen keyboard shows this keyboard's layout. */
+    switch (layout) {
+        case KBD_84_KEY:
+            keyboard_set_soft_layout(KBD_SOFT_AT_84);
+            break;
+        case KBD_102_KEY:
+            keyboard_set_soft_layout(KBD_SOFT_ISO_105);
+            break;
+        case KBD_JIS:
+            keyboard_set_soft_layout(KBD_SOFT_JIS_109);
+            break;
+        case KBD_KSC:
+            keyboard_set_soft_layout(KBD_SOFT_KSC_106);
+            break;
+        case KBD_ABNT2:
+            keyboard_set_soft_layout(KBD_SOFT_ABNT2_107);
+            break;
+        case KBD_101_KEY:
+        default:
+            keyboard_set_soft_layout(KBD_SOFT_ANSI_104);
+            break;
+    }
     h->report_len = sizeof(kbd_report_desc);
     memcpy(h->report_desc, kbd_report_desc, sizeof(kbd_report_desc));
     thread_wait_mutex(hid_lock);
@@ -918,6 +1310,17 @@ hid_plug(usbn_device_t *d, const char *what)
     d->destroy(d);
 }
 
+/* The HID version the option asks for (0 from an older config: 1.10). */
+static usbn_device_t *
+hid_set_version(usbn_device_t *d, int bcd)
+{
+    hid_t *h = (hid_t *) d->priv;
+
+    h->bcd_hid = (bcd == 0x0100) ? 0x0100 : 0x0110;
+    hid_defaults(h);
+    return d;
+}
+
 static int
 config_int(const device_t *dev, const char *name)
 {
@@ -938,10 +1341,11 @@ usbn_hid_attach(void)
     if (!usbn_present())
         return;
     if (keyboard_type == KEYBOARD_TYPE_USB)
-        hid_plug(usbn_hid_create_keyboard(config_int(&keyboard_usb_device, "keys")), "keyboard");
+        hid_plug(hid_set_version(usbn_hid_create_keyboard(config_int(&keyboard_usb_device, "keys")),
+                                 config_int(&keyboard_usb_device, "hid_version")), "keyboard");
     if (mouse_get_device(mouse_type) == &mouse_usb_device) {
         const int buttons = config_int(&mouse_usb_device, "buttons");
-        hid_plug(usbn_hid_create_mouse(buttons), "mouse");
+        hid_plug(hid_set_version(usbn_hid_create_mouse(buttons), config_int(&mouse_usb_device, "hid_version")), "mouse");
         mouse_set_buttons(buttons);   /* the host's mouse is captured for it, as for a PS/2 one */
     }
 }
@@ -963,12 +1367,15 @@ usbn_hid_mouse_active(void)
 void
 usbn_hid_key(int down, uint16_t scan)
 {
-    const uint8_t usage = key_usage[scan & 0x1ff];
+    const uint8_t  usage = key_usage[scan & 0x1ff];
+    const uint32_t ext   = key_ext_usage[scan & 0x1ff];
 
-    if (!usage || (hid_lock == NULL))
+    if ((!usage && !ext) || (hid_lock == NULL))
         return;
     thread_wait_mutex(hid_lock);
-    if (kbd && kbd_active && key_on_layout(usage, kbd->layout)) {
+    if (kbd && kbd_active && ext)
+        kbd_ext_press(kbd, scan & 0x1ff, down);   /* interface 1 (upstream PR 9787) */
+    else if (kbd && kbd_active && usage && key_on_layout(usage, kbd->layout)) {
         const int next = (key_head + 1) % KEY_QUEUE;
         if (next != key_tail) {
             key_queue[key_head] = usage | (down ? 0x100 : 0);

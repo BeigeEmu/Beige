@@ -41,7 +41,7 @@ private slots:
 
 private:
     void updateSoundInputEnabled();
-    void populateAudioDevices(int backend);
+    void populateAudioDevices();
 
 private slots:
 

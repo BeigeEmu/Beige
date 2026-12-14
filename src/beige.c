@@ -207,6 +207,7 @@ int      powervr_enabled                        = 0;              /* (C) video o
 int      ibm8514_standalone_enabled             = 0;              /* (C) video option */
 int      xga_standalone_enabled                 = 0;              /* (C) video option */
 int      da2_standalone_enabled                 = 0;              /* (C) video option */
+int      pc98_wab_enabled                       = 0;              /* (C) video option */
 uint32_t mem_size                               = 0;              /* (C) memory size (Installed on
                                                                          system board)*/
 uint32_t isa_mem_size                           = 0;              /* (C) memory size (ISA Memory Cards) */
@@ -1899,6 +1900,41 @@ pc_send_cae(void)
     pc_send_ca(1);
 }
 
+/* Type an underscore on a PC-98: Shift with the RO key, as NP2kai's "Send
+   underscore" does, for host keyboards that have no JIS Ro key. Host scan
+   73h is the JIS Ro key, which the PC-98 keyboard translator maps to RO (33h)
+   under every host layout setting. A Shift the user already holds is left
+   alone. */
+void
+pc_send_underscore(void)
+{
+    const int shift_held = keyboard_recv(0x2a) || keyboard_recv(0x36);
+
+    if (!machine_has_bus(machine, MACHINE_PC98))
+        return;
+
+    keyboard_toggle_override();
+
+    if (!shift_held) {
+        keyboard_input(1, 0x2a); /* Left Shift pressed */
+        if (keyboard_get_in_reset())
+            goto cleanup;
+    }
+    keyboard_input(1, 0x73); /* Ro pressed */
+    if (keyboard_get_in_reset())
+        goto cleanup;
+    keyboard_input(0, 0x73); /* Ro released */
+    if (keyboard_get_in_reset())
+        goto cleanup;
+    if (!shift_held)
+        keyboard_input(0, 0x2a); /* Left Shift released */
+
+cleanup:
+    if (keyboard_get_in_reset())
+        keyboard_all_up();
+    keyboard_toggle_override();
+}
+
 /*
    Currently available API:
 
@@ -2308,6 +2344,9 @@ pc_run(void)
     else
         cpu_exec(pc_block_cycles(&pc_block, cpu_s->rspeed, force_10ms ? 100 : 1000));
     runctl_thread_quantum_done(force_10ms ? 10000 : 1000);
+    /* Start or stop the emulated keyboard's repeat for keys the UI thread
+       pressed or released during the block. */
+    keyboard_repeat_poll();
 #ifdef USE_GDBSTUB /* avoid a KBC FIFO overflow when CPU emulation is stalled */
     if (gdbstub_step == GDBSTUB_EXEC) {
 #endif
@@ -2329,10 +2368,9 @@ pc_run(void)
     }
 }
 
-/* Handler for the 1-second timer: sample the emulation speed (runctl, which
-   tells the frontend with ui_notify(UI_NOTIFY_SPEED)). */
+/* Handler for the speed timer (every RUNCTL_SPEED_TICK_MS): sample the emulation speed. */
 void
-pc_onesec(void)
+pc_speed_tick(void)
 {
     static int last_logged = -1;
 

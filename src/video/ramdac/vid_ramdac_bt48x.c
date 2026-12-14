@@ -481,6 +481,15 @@ bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
     return temp;
 }
 
+/* Whether the x2 clock multiplier is on (upstream PR 9670); Beige: not on the 20C504. */
+int
+bt48x_clock_doubled(const void *priv)
+{
+    const bt48x_ramdac_t *ramdac = priv;
+
+    return (ramdac->type >= BT485) && (ramdac->cmd_r3 & 0x08);
+}
+
 void
 bt48x_recalctimings(void *priv, svga_t *svga)
 {

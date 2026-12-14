@@ -111,6 +111,21 @@ typedef struct video_timings_t {
     void                  *wait_states_priv;
 } video_timings_t;
 
+/* Bus access costs of a video card, in CPU cycles. Each card that charges
+   them keeps its own copy: they belong to the card and its bus, not to the
+   monitors it drives. Read them through video_timing_get(), which follows
+   CPU and bus speed changes. */
+typedef struct video_timing_t {
+    const video_timings_t *desc;
+    uint32_t               generation;
+    int                    read_b;
+    int                    read_w;
+    int                    read_l;
+    int                    write_b;
+    int                    write_w;
+    int                    write_l;
+} video_timing_t;
+
 // All bitmaps (including buffer32 and target_buffer) follow the 0xXXRRGGBB format, DWORD-wise.
 typedef struct bitmap_t {
     int       w;
@@ -132,7 +147,11 @@ typedef struct dbcs_font_t {
 struct blit_data_struct;
 
 typedef struct monitor_t {
+    /* What the display is called, set by the device driving it; empty for none. */
     char                     name[512];
+    /* What the display's window settings are kept under, set by the device
+       driving it; empty to keep them under the display's number. */
+    char                     settings_name[64];
     unsigned                 flags;
     void                    *ui_data;
     int                      mon_xsize;
@@ -151,12 +170,6 @@ typedef struct monitor_t {
     double                   mon_picture_y;
     int                      mon_bpp;
     bitmap_t                *target_buffer;
-    int                      mon_video_timing_read_b;
-    int                      mon_video_timing_read_w;
-    int                      mon_video_timing_read_l;
-    int                      mon_video_timing_write_b;
-    int                      mon_video_timing_write_w;
-    int                      mon_video_timing_write_l;
     int                      mon_overscan_x;
     int                      mon_overscan_y;
     int                      mon_force_resize;
@@ -172,11 +185,12 @@ typedef struct monitor_t {
     int                     *mon_cga_palette;
     int                      mon_pal_lookup_static;  /* Whether it should not be freed by the API. */
     int                      mon_cga_palette_static; /* Whether it should not be freed by the API. */
-    const video_timings_t   *mon_vid_timings;
     int                      mon_vid_type;
     atomic_bool              mon_interlace;
     atomic_bool              mon_composite;
     atomic_bool              mon_dpms;
+    /* Set by the device when a refresh rate means nothing for its display. */
+    atomic_bool              mon_hide_refresh_rate;
     struct blit_data_struct *mon_blit_data_ptr;
 } monitor_t;
 
@@ -203,6 +217,11 @@ extern monitor_t *video_monitor_by_id(int id);
 extern void video_monitor_for_each(void (*callback)(monitor_t *monitor, void *priv), void *priv);
 extern monitor_settings_t monitor_primary_settings;
 extern monitor_settings_t *config_get_monitor_settings(int id);
+/* Settings kept under a name instead of a display number. */
+extern monitor_settings_t *config_get_monitor_settings_by_name(const char *name);
+/* The settings of the display: under its settings name if it has one,
+   otherwise under its number. */
+extern monitor_settings_t *video_monitor_settings(const monitor_t *monitor);
 extern int                show_second_monitors;
 extern int                video_fullscreen_scale_maximized;
 
@@ -288,8 +307,27 @@ extern int         video_card_can_select(int m, const int *cards, int slot, int 
  * pin-level CPU cores can model READY without hardcoding a card. */
 extern unsigned    video_get_wait_states(uint32_t address, int write,
                                          unsigned size, uint64_t cpu_cycle);
-extern void        video_inform_monitor(int type, const video_timings_t *ptr, monitor_t *monitor);
+/* Tell the video core what a card is. type is the kind of display the card
+   presents on monitor; desc is the card's bus timing. timing, if the card
+   charges its accesses, receives the card's own cycle costs. A card driving
+   the primary monitor also provides the bus wait-state model for the CPU. */
+extern void        video_inform_card(video_timing_t *timing, const video_timings_t *desc,
+                                     int type, monitor_t *monitor);
 extern int         video_get_type_monitor(monitor_t *monitor);
+extern const video_timings_t *video_get_primary_timings(void);
+extern void        video_timing_set(video_timing_t *timing, const video_timings_t *desc);
+extern void        video_timing_update(video_timing_t *timing);
+extern uint32_t    video_timing_generation;
+
+/* The costs are a cache of the card's descriptor: refreshing them does not
+   change the card, so a card seen through a const pointer can read them. */
+static inline const video_timing_t *
+video_timing_get(const video_timing_t *timing)
+{
+    if (timing->generation != video_timing_generation)
+        video_timing_update((video_timing_t *) timing);
+    return timing;
+}
 
 extern void video_setblit(void (*blit)(int, int, int, int, monitor_t *));
 extern void video_blend_monitor(int x, int y, monitor_t *monitor);
@@ -320,8 +358,19 @@ extern void      updatewindowsize(int x, int y);
 /* Devices own the instances they create and close them after their last blit.
    Pass 0 for a display with no guest input or screenshot participation. */
 extern monitor_t *video_monitor_create(unsigned flags);
+/* The same, keeping the display's window settings under settings_name, so
+   they follow the display whatever number it gets. The UI reads them as the
+   display is created, so the name cannot change later. It must not start
+   with '#' nor hold ']'. */
+extern monitor_t *video_monitor_create_named(unsigned flags, const char *settings_name);
 extern void       video_monitor_close(monitor_t *monitor);
 extern void       video_monitor_close_secondary(void);
+/* For a display without a meaningful refresh rate, such as a character LCD:
+   the UI then leaves the rate out. Reset when the monitor changes hands. */
+extern void       video_monitor_hide_refresh_rate(monitor_t *monitor, int hide);
+/* Name the display. The core names a card's monitor after the card before
+   the card starts, so a device only needs this to name it otherwise. */
+extern void       video_monitor_set_name(monitor_t *monitor, const char *name);
 extern void    video_init(void);
 extern void    video_close(void);
 extern void    video_reset_close(void);
@@ -361,6 +410,7 @@ extern void ibm8514_device_add(void);
 extern const device_t mach8_vga_isa_device;
 extern const device_t mach32_isa_device;
 extern const device_t mach32_vlb_device;
+extern const device_t mach32_eisa_device;
 extern const device_t mach32_mca_device;
 extern const device_t mach32_pci_device;
 extern const device_t mach32_onboard_pci_device;
@@ -442,6 +492,8 @@ extern const device_t chips_69030_onboard_device;
 extern const device_t chips_82c450_device;
 extern const device_t chips_82c451_device;
 extern const device_t chips_82c452_device;
+extern const device_t chips_82c451_pc5086_device;
+extern const device_t chips_82c452_pc5286_device;
 
 /* Cirrus Logic GD54xx */
 extern const device_t gd5401_isa_device;

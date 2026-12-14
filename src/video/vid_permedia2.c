@@ -6931,7 +6931,7 @@ p2_init(const device_t *info)
         p2_patch_bios_id(p2);
     mem_mapping_disable(&p2->bios_rom.mapping);
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, p2->is_agp ? &timing_p2_agp : &timing_p2_pci, video_monitor_pending);
+    video_inform_card(&p2->svga.timing, p2->is_agp ? &timing_p2_agp : &timing_p2_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, svga, p2, p2->vram_size,
               p2_recalctimings,

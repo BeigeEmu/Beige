@@ -58,8 +58,9 @@
 #define I8018X_DMA1_BASE        0xD0u /* channel 1 descriptor, 0xD0-0xDE */
 #define I8018X_DMA1_END         0xDEu
 
-/* Descriptor word indices from a channel base (270788-001 Figure 66): source
-   pointer, destination pointer, transfer count, control word. */
+/* Descriptor word indices from a channel base (270788-001 Figure 66):
+   source pointer, destination pointer, transfer count, control word. Unlike the
+   register offsets above these index regs[], so compare them against off / 2. */
 #define I8018X_DMA_SRC_LO(i)    ((I8018X_DMA0_BASE + ((i) * 0x10u)) / 2)
 #define I8018X_DMA_SRC_HI(i)    ((I8018X_DMA0_BASE + ((i) * 0x10u) + 2u) / 2)
 #define I8018X_DMA_DST_LO(i)    ((I8018X_DMA0_BASE + ((i) * 0x10u) + 4u) / 2)
@@ -521,7 +522,7 @@ i8018x_pcb_icu_peek(struct i8018x_pcb_t *pcb)
    to clear, and answer its index (-1 when there is none). The cascade
    acknowledge is the caller's: a read of the poll register runs none. */
 static int
-i8018x_pcb_icu_take(struct i8018x_pcb_t *pcb)
+i8018x_pcb_icu_take_src(struct i8018x_pcb_t *pcb)
 {
     int i = i8018x_pcb_icu_peek(pcb);
 
@@ -555,7 +556,7 @@ i8018x_pcb_icu_acknowledge(struct i8018x_pcb_t *pcb)
     if (pcb == NULL)
         return 0;
 
-    int i = i8018x_pcb_icu_take(pcb);
+    int i = i8018x_pcb_icu_take_src(pcb);
 
     if (i < 0)
         return 0;
@@ -579,19 +580,30 @@ i8018x_pcb_icu_pending(void)
 }
 
 /* Take the pending source in as the interrupt the core is about to vector and
-   answer its type, which is the vector number the controller's internal vectoring
-   hands over (270788-001 section 9.5.4.1); 0 when none was pending. */
+   answer its type (270788-001 section 9.5.4.1). Returns 0 when the controller
+   has nothing left to hand over, so the core never vectors on type 0, which
+   Table 19 does not contain. */
 int
-i8018x_pcb_icu_int_type(void)
+i8018x_pcb_icu_take(int *type)
 {
-    return (i8018x_pcb_current != NULL) ? i8018x_pcb_icu_acknowledge(i8018x_pcb_current) : 0;
+    int t;
+
+    if (i8018x_pcb_current == NULL)
+        return 0;
+
+    t = i8018x_pcb_icu_acknowledge(i8018x_pcb_current);
+
+    if (t == 0)
+        return 0;
+
+    *type = t;
+
+    return 1;
 }
 
 /* Drive one of the external interrupt inputs from the board. In level-triggered
    mode the input asks for service while it is high; in edge-triggered mode it
-   has to go low and high again first, but the request still follows the level
-   rather than a latch, so it drops as soon as the input goes inactive
-   (270788-001 sections 9.5.2.2 and 9.5.3.2). */
+   asks from the rising edge on (270788-001 sections 9.5.2.2 and 9.5.3.2). */
 void
 i8018x_pcb_icu_int(struct i8018x_pcb_t *pcb, int line, int level)
 {
@@ -607,14 +619,10 @@ i8018x_pcb_icu_int(struct i8018x_pcb_t *pcb, int line, int level)
     else
         pcb->icu_ext &= (uint16_t) ~bit;
 
-    /* An edge arms the input; going low disarms it again, so the next
-       LOW-to-HIGH transition can ask for service a second time. */
-    if (edge) {
-        if (rising)
-            pcb->icu_latch |= bit;
-        else if (!level)
-            pcb->icu_latch &= (uint16_t) ~bit;
-    }
+    /* The edge stays latched until the acknowledge, so a pulse that ends
+       before the vectoring starts is still serviced. */
+    if (edge && rising)
+        pcb->icu_latch |= bit;
 }
 
 /* Attach the external controller that answers an INT0/INT1 cascade ack. */
@@ -847,7 +855,7 @@ i8018x_pcb_read_word(struct i8018x_pcb_t *dev, uint16_t off)
         return (i < 0) ? 0x0000u : (uint16_t) (I8018X_ICU_POLL_INTREQ | i8018x_icu_type[i]);
     }
     if (off == I8018X_ICU_POLL) {
-        int i = i8018x_pcb_icu_take(dev);
+        int i = i8018x_pcb_icu_take_src(dev);
 
         return (i < 0) ? 0x0000u : (uint16_t) (I8018X_ICU_POLL_INTREQ | i8018x_icu_type[i]);
     }
@@ -905,6 +913,11 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
         if (!(val & I8018X_TMR_CON_INH))
             val = (uint16_t) ((val & ~I8018X_TMR_CON_EN) | (dev->regs[off / 2] & I8018X_TMR_CON_EN));
 
+        /* MC belongs to the counter: hardware sets it, and a control write
+           must carry the old bit through (270788-001 section 6.1). */
+        val = (uint16_t) ((val & ~I8018X_TMR_CON_MC) |
+                          (dev->regs[off / 2] & I8018X_TMR_CON_MC));
+
         val &= (uint16_t) ~(I8018X_TMR_CON_INH | I8018X_TMR_CON_RIU);
         break;
     }
@@ -913,22 +926,24 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
 
     dev->regs[off / 2] = val;
 
-    /* Only the write that starts a timer restarts its cycle, and a new maximum
-       count takes effect on the fly; neither of them clears the count
-       (270788-001 section 6.1). The request latch itself is only
-       touched through the interrupt controller registers. */
+    /* A count or maximum-count write restarts the cycle from the new value.
+       A control write restarts it only when it is the one that enables the
+       timer: a write that leaves a running timer running must not reload it,
+       or a caller that re-arms every pass while polling MC never sees a period
+       complete. The request latch itself is only touched through the interrupt
+       controller registers. */
     for (int i = 0; i < 3; i++) {
-        if (off == I8018X_TMR_COUNT(i)) {
+        int restart = 0;
+
+        if ((off == I8018X_TMR_COUNT(i)) || (off == I8018X_TMR_MAXA(i)) ||
+            (off == I8018X_TMR_MAXB(i)))
+            restart = 1;
+        else if ((off == I8018X_TMR_CON(i)) &&
+                 !(old_val & I8018X_TMR_CON_EN) && (val & I8018X_TMR_CON_EN))
+            restart = 1;
+
+        if (restart)
             i8018x_pcb_tmr_restart(dev, i);
-        } else if ((off == I8018X_TMR_CON(i)) &&
-                   !(old_val & I8018X_TMR_CON_EN) && (val & I8018X_TMR_CON_EN)) {
-            i8018x_pcb_tmr_restart(dev, i);
-        } else if ((off == I8018X_TMR_MAXA(i)) || (off == I8018X_TMR_MAXB(i))) {
-            /* Rebase the completed cycles so the new maximum does not latch a
-               terminal count by itself. */
-            if (dev->regs[I8018X_TMR_CON(i) / 2] & I8018X_TMR_CON_EN)
-                dev->tmr_done[i] = i8018x_pcb_tmr_events(dev, i) / i8018x_pcb_tmr_max(dev, i);
-        }
     }
 
     /* Writing the status register sets or clears the individual timer request
@@ -1325,12 +1340,25 @@ static int
 i8018x_pcb_dma_write(int channel, uint16_t val, void *priv)
 {
     struct i8018x_pcb_t *dev  = (struct i8018x_pcb_t *) priv;
-    int           slot = i8018x_pcb_dma_slot(dev, channel);
+    int                  slot = i8018x_pcb_dma_slot(dev, channel);
+    uint16_t             ctrl;
+    uint32_t             src;
 
     if ((slot < 0) || !i8018x_pcb_dma_armed(dev, slot))
         return DMA_NODATA;
 
-    if (dev->regs[I8018X_DMA_CTRL(slot)] & I8018X_DMA_WORD)
+    ctrl = dev->regs[I8018X_DMA_CTRL(slot)];
+
+    /* The fetch cycle reads whatever the source pointer addresses (270788-001
+       section 8.4). With the source on the I/O bus the peripheral has already
+       read its register and handed the byte over, so reading the port again
+       here would drain a second byte out of it. */
+    if (ctrl & I8018X_DMA_SRC_MIO) {
+        src = i8018x_pcb_dma_ptr(dev, slot, 0);
+        val = (ctrl & I8018X_DMA_WORD) ? mem_readw_phys(src) : mem_readb_phys(src);
+    }
+
+    if (ctrl & I8018X_DMA_WORD)
         mem_writew_phys(i8018x_pcb_dma_ptr(dev, slot, 1), val);
     else
         mem_writeb_phys(i8018x_pcb_dma_ptr(dev, slot, 1), (uint8_t) val);
@@ -1502,7 +1530,7 @@ i8018x_pcb_init(const device_t *info)
     i8018x_pcb_reset(dev);
 
     /* The core asks the controller through i8018x_pcb_icu_pending() and
-       i8018x_pcb_icu_int_type(), which have no argument to carry it. */
+       i8018x_pcb_icu_take(), which have no argument to carry it. */
     i8018x_pcb_current = dev;
     i8018x_pcb_cascade = 0;
 

@@ -307,7 +307,7 @@ ati18800_init(const device_t *info)
 {
     ati18800_t *ati18800 = calloc(1, sizeof(ati18800_t));
 
-    video_inform_monitor(VIDEO_FLAG_TYPE_SPECIAL, &timing_ati18800, video_monitor_pending);
+    video_inform_card(&ati18800->svga.timing, &timing_ati18800, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     ati18800->type = info->local;
 
@@ -433,7 +433,8 @@ const device_t ati18800_vga88_device = {
     .available     = ati18800_vga88_available,
     .speed_changed = ati18800_speed_changed,
     .force_redraw  = ati18800_force_redraw,
-    .config        = NULL
+    .config        = NULL,
+    .alias         = "ATI VGA88"
 };
 
 const device_t ati18800_device = {

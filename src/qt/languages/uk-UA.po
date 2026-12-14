@@ -539,6 +539,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "Клавіатура:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "Клавіатура"
 
@@ -638,37 +647,37 @@ msgstr "Інтерфейс MKE/Panasonic (Creative)"
 msgid "IDE controller"
 msgstr "Контролер IDE"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "Контролер IDE (двоканальний)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "Контролер IDE PC/AT"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "Контролер IDE PC/AT (двоканальний)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "PC/AT XTIDE (лише первинний канал)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "PS/2 AT XTIDE (1.1.5) (лише первинний канал)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (третинний і четвертинний)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (третинний і четвертинний)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (третинний і четвертинний)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "Контролер McIDE"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Третинний контролер IDE"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Четвертинний контролер IDE"
 
 msgid "Hard disk controllers"
@@ -1273,6 +1282,24 @@ msgstr "Додатково"
 msgid "Compatibility"
 msgstr "Сумісність"
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr "Перемикання порту дисковода гнучких дисків (SW3-1)"
 
@@ -1395,6 +1422,9 @@ msgstr "5 МГц"
 
 msgid "Monitor in sleep mode"
 msgstr "Монітор у сплячому режимі"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "Шейдери GLSL"
@@ -2081,41 +2111,17 @@ msgstr "%1 (вісь X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (вісь Y)"
 
-msgid "PCI devices"
-msgstr "Пристрої PCI"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "Пристрої &PCI…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "Ніяких пристроїв PCI."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "Список пристроїв PCI:"
-
-msgid "MCA devices"
-msgstr "Пристрої MCA"
-
-msgid "&MCA devices…"
-msgstr "Пристрої &MCA…"
-
-msgid "No MCA devices."
-msgstr "Ніяких пристроїв MCA."
-
-msgid "List of MCA devices:"
-msgstr "Список пристроїв MCA:"
-
-msgid "EISA devices"
-msgstr "Пристрої EISA"
-
-msgid "&EISA devices…"
-msgstr "Пристрої &EISA…"
-
-msgid "No EISA devices."
-msgstr "Ніяких пристроїв EISA."
-
-msgid "List of EISA devices:"
-msgstr "Список пристроїв EISA:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "Показати неосновні монітори"
@@ -3667,6 +3673,15 @@ msgstr "Пристрій виведення звуку:"
 
 msgid "System Default"
 msgstr "Системний за замовчуванням"
+
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Неможливо відкрити файл або папку «%s»."

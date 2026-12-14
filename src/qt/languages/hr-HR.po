@@ -536,6 +536,15 @@ msgstr "Voodoo:"
 msgid "Keyboard:"
 msgstr "Tipkovinca:"
 
+msgid "Key repeat:"
+msgstr ""
+
+msgid "Whether held keys repeat as the emulated keyboard repeats them, on emulated time, or as the host's key repeat sends them."
+msgstr ""
+
+msgid "Emulated keyboard"
+msgstr ""
+
 msgid "Keyboard"
 msgstr "Tipkovnica"
 
@@ -635,37 +644,37 @@ msgstr "Sučelje MKE/Panasonic (Creative)"
 msgid "IDE controller"
 msgstr "Kontroler IDE"
 
-msgid "IDE Controller (Dual-Channel)"
+msgid "IDE controller (dual-channel)"
 msgstr "Kontroler IDE (dvokanalni)"
 
-msgid "PC/AT IDE Controller"
+msgid "PC/AT IDE controller"
 msgstr "Kontroler IDE PC/AT"
 
-msgid "PC/AT IDE Controller (Dual-Channel)"
+msgid "PC/AT IDE controller (dual-channel)"
 msgstr "Kontroler IDE PC/AT (dvokanalni)"
 
-msgid "PC/AT XTIDE (Primary Only)"
+msgid "PC/AT XTIDE (primary only)"
 msgstr "XTIDE PC/AT (samo primarni)"
 
-msgid "PS/2 AT XTIDE (1.1.5) (Primary Only)"
+msgid "PS/2 AT XTIDE (1.1.5) (primary only)"
 msgstr "XTIDE AT PS/2 (1.1.5) (samo primarni)"
 
-msgid "CMD PCI-0646 (Tertiary and Quaternary)"
+msgid "CMD PCI-0646 (tertiary and quaternary)"
 msgstr "CMD PCI-0646 (tercijarni i kvartarni)"
 
-msgid "CMD PCI-0648 (Tertiary and Quaternary)"
+msgid "CMD PCI-0648 (tertiary and quaternary)"
 msgstr "CMD PCI-0648 (tercijarni i kvartarni)"
 
-msgid "CMD PCI-0649 (Tertiary and Quaternary)"
+msgid "CMD PCI-0649 (tertiary and quaternary)"
 msgstr "CMD PCI-0649 (tercijarni i kvartarni)"
 
-msgid "McIDE Controller"
+msgid "McIDE controller"
 msgstr "Kontroler McIDE"
 
-msgid "Tertiary IDE Controller"
+msgid "Tertiary IDE controller"
 msgstr "Tercijarni IDE kontroler"
 
-msgid "Quaternary IDE Controller"
+msgid "Quaternary IDE controller"
 msgstr "Kvaternarni IDE kontroler"
 
 msgid "Hard disk controllers"
@@ -1241,6 +1250,24 @@ msgstr ""
 msgid "Compatibility"
 msgstr ""
 
+msgid "Host keyboard mapping"
+msgstr ""
+
+msgid "PC-98 key positions"
+msgstr ""
+
+msgid "US ANSI symbols (PC-98 keymap)"
+msgstr ""
+
+msgid "US ANSI symbols (Plamo Linux)"
+msgstr ""
+
+msgid "Initialize memory switch on boot (SW3)"
+msgstr ""
+
+msgid "Onboard 26K sound (SW7)"
+msgstr ""
+
 msgid "Floppy port switching (SW3-1)"
 msgstr ""
 
@@ -1363,6 +1390,9 @@ msgstr ""
 
 msgid "Monitor in sleep mode"
 msgstr "Ekran u stanju mirovanja"
+
+msgid "No signal"
+msgstr ""
 
 msgid "GLSL shaders"
 msgstr "GLSL shaderi"
@@ -2048,41 +2078,17 @@ msgstr "%1 (os X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (os Y)"
 
-msgid "PCI devices"
-msgstr "Uređaji PCI"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "Uređaji PCI…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "Nema uređaja PCI."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "Spisak uređaja PCI:"
-
-msgid "MCA devices"
-msgstr "Uređaji MCA"
-
-msgid "&MCA devices…"
-msgstr "Uređaji MCA…"
-
-msgid "No MCA devices."
-msgstr "Nema uređaja MCA."
-
-msgid "List of MCA devices:"
-msgstr "Spisak uređaja MCA:"
-
-msgid "EISA devices"
-msgstr "Uređaji EISA"
-
-msgid "&EISA devices…"
-msgstr "Uređaji EISA…"
-
-msgid "No EISA devices."
-msgstr "Nema uređaja EISA."
-
-msgid "List of EISA devices:"
-msgstr "Spisak uređaja EISA:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "Prikaži neprimarne monitore"
@@ -3635,6 +3641,15 @@ msgstr "Uređaj za izlaz zvuka:"
 
 msgid "System Default"
 msgstr "Zadana postavka operativnog sustava"
+
+msgid "Resampler:"
+msgstr ""
+
+msgid "fastest, lowest quality"
+msgstr ""
+
+msgid "slowest, best quality"
+msgstr ""
 
 msgid "Unable to open image or folder \"%s\"."
 msgstr "Nije bilo moguće otvoriti sliku ili mapu \"%s\"."

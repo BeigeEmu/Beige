@@ -639,6 +639,7 @@ extern void            cdrom_deinterleave_subch(uint8_t *d, const uint8_t *s);
 extern int             cdrom_has_dpm(const cdrom_t *dev);
 extern double          cdrom_dpm_period(cdrom_t *dev, const int num);
 extern double          cdrom_seek_time(const cdrom_t *dev);
+extern double          cdrom_seek_time_to(cdrom_t *dev, const uint32_t lba);
 extern void            cdrom_stop(cdrom_t *dev);
 extern void            cdrom_seek(cdrom_t *dev, const uint32_t pos, const uint8_t vendor_type);
 extern int             cdrom_has_data(cdrom_t *dev);
@@ -660,8 +661,8 @@ extern void            cdrom_get_current_subchannel(cdrom_t *dev, uint8_t *b, co
 extern void            cdrom_get_current_subchannel_sony(cdrom_t *dev, uint8_t *b, const int msf);
 extern uint8_t         cdrom_get_audio_status_pioneer(cdrom_t *dev, uint8_t *b);
 extern uint8_t         cdrom_get_audio_status_sony(cdrom_t *dev, uint8_t *b, const int msf);
-extern void            cdrom_get_current_subcodeq(cdrom_t *dev, uint8_t *b);
-extern uint8_t         cdrom_get_current_subcodeq_playstatus(cdrom_t *dev, uint8_t *b);
+extern void            cdrom_get_current_subcodeq(cdrom_t *dev, uint8_t *b, int nec);
+extern uint8_t         cdrom_get_current_subcodeq_playstatus(cdrom_t *dev, uint8_t *b, int nec);
 extern int             cdrom_read_toc(const cdrom_t *dev, uint8_t *b, const int type,
                                       const uint8_t start_track, const int msf, const int max_len);
 extern int             cdrom_read_toc_sony(const cdrom_t *dev, uint8_t *b, const uint8_t start_track,
