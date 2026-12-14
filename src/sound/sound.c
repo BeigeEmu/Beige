@@ -303,6 +303,7 @@ static const SOUND_CARD sound_cards[] = {
     { &sb_awe64d_device             },
     { &es1373_device                },
     { &ct5880_device                },
+    { &sb_live_device               }, /* Beige: richardg867's EMU10K1 */
     { &ymf724f_device               }, /* Beige */
     { &ymf740c_device               }, /* Beige */
     { &ymf744b_device               }, /* Beige */

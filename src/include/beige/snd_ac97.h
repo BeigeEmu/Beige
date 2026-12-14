@@ -125,6 +125,7 @@
 #define AC97_CODEC_ICE1232  AC97_VENDOR_ID('I', 'C', 'E', 0x11)
 #define AC97_CODEC_STAC9708 AC97_VENDOR_ID(0x83, 0x84, 0x76, 0x08)
 #define AC97_CODEC_STAC9721 AC97_VENDOR_ID(0x83, 0x84, 0x76, 0x09)
+#define AC97_CODEC_STAC9758 AC97_VENDOR_ID(0x83, 0x84, 0x76, 0x58)
 #define AC97_CODEC_TR28023  AC97_VENDOR_ID('T', 'R', 'A', 0x03)
 #define AC97_CODEC_W83971D  AC97_VENDOR_ID('W', 'E', 'C', 0x01)
 #define AC97_CODEC_WM9701A  AC97_VENDOR_ID('W', 'M', 'L', 0x00)
@@ -158,6 +159,7 @@ extern void            ac97_codec_writew(ac97_codec_t *dev, uint8_t reg, uint16_
 extern void            ac97_codec_reset(void *priv);
 extern void            ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *r);
 extern uint32_t        ac97_codec_getrate(void *priv, uint8_t reg);
+extern void            ac97_codec_getslots(void *priv, uint8_t reg, int *l, int *r);
 extern void            ac97_codec_setgpi(void *priv, uint16_t gpi);
 extern void            ac97_codec_setgpo(void *priv, uint16_t gpo);
 /* Beige: what an AC'97 ADC can record, AC97_IN_CH values a frame: the host's
@@ -214,6 +216,7 @@ extern const device_t cs4297a_device;
 extern const device_t ice1232_device;
 extern const device_t stac9708_device;
 extern const device_t stac9721_device;
+extern const device_t stac9758_device;
 extern const device_t tr28023_device;
 #    define vt1611a_device ice1232_device
 extern const device_t w83971d_device;

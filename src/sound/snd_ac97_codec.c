@@ -27,6 +27,11 @@
 #include <beige/snd_ac97.h>
 #include <beige/sound.h>
 #include <beige/plat_fallthrough.h>
+#include <beige/plat_unused.h>
+
+static int ac97_stac9708_slot_pair(const ac97_codec_t *dev, uint8_t reg);
+static int ac97_stac9721_slot_pair(const ac97_codec_t *dev, uint8_t reg);
+static int ac97_stac9758_slot_pair(const ac97_codec_t *dev, uint8_t reg);
 
 static const struct {
     const device_t *device;
@@ -44,6 +49,8 @@ static const struct {
     uint16_t gpo_mask; /* modem GPIO output-capable bits */
 
     const ac97_vendor_reg_t *vendor_regs;
+
+    int (*slot_pair)(const ac97_codec_t *dev, uint8_t reg); /* DAC slot pair by volume register, see ac97_codec_getslots */
 } ac97_codecs[] = {
   // clang-format off
     {
@@ -188,7 +195,8 @@ static const struct {
         /* 0x72 reads 0x8000 on a real SQ2500's STAC9708. The Aureal driver checks it: with
            bit 15 clear it applies its "LA4 rear inversion" workaround (writes 0x0007 here and
            negates the Vortex EQ, so front and rear leave the chip in opposite polarity). */
-        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x6c, 0x0000, 0x0003}, {0, 0x6e, 0x0000, 0x000f}, {0, 0x72, 0x8000, 0x0007}, {0, 0x74, 0x0000, 0x0003}, {0}}
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x6c, 0x0000, 0x0003}, {0, 0x6e, 0x0000, 0x000f}, {0, 0x72, 0x8000, 0x0007}, {0, 0x74, 0x0000, 0x0003}, {0}},
+        .slot_pair   = ac97_stac9708_slot_pair
     },
     {
         .device      = &stac9721_device,
@@ -196,7 +204,41 @@ static const struct {
         .reset_flags = (26 << AC97_3D_SHIFT) | AC97_DAC_18B | AC97_ADC_18B,
         .extid_flags = AC97_AMAP,
         .pcsr_mask   = 0xff,
-        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x6c, 0x0000, 0x0000}, {0, 0x6e, 0x0000, 0x0003}, {0, 0x70, 0x0000, 0xffff}, {0, 0x72, 0x0000, 0x0006}, {0, 0x74, 0x0000, 0x0003}, {0, 0x76, 0x0000, 0xffff}, {0, 0x78, 0x0000, 0x3802}, {0}}
+        .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x6c, 0x0000, 0x0000}, {0, 0x6e, 0x0000, 0x0003}, {0, 0x70, 0x0000, 0xffff}, {0, 0x72, 0x0000, 0x0006}, {0, 0x74, 0x0000, 0x0003}, {0, 0x76, 0x0000, 0xffff}, {0, 0x78, 0x0000, 0x3802}, {0}},
+        .slot_pair   = ac97_stac9721_slot_pair
+    },
+    {
+        .device      = &stac9758_device,
+        .misc_flags  = AC97_AUDIO | AC97_MASTER_6B | AC97_AUXOUT | AC97_AUXOUT_6B | AC97_MONOOUT | AC97_MONOOUT_6B | AC97_PCBEEP | AC97_PCBEEP_GEN | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK | AC97_DSA | AC97_LFE_6B | AC97_CENTER_6B | AC97_SURR_6B,
+        .reset_flags = (26 << AC97_3D_SHIFT) | AC97_HPOUT | AC97_DAC_20B | AC97_ADC_20B,
+        .extid_flags = AC97_VRA | AC97_DRA | AC97_SPDIF | AC97_CDAC | AC97_SDAC | AC97_LDAC | AC97_AMAP | AC97_REV_2_3,
+        .pcsr_mask   = 0xff,
+        .eascr_mask  = 0x07,
+        /* Defaults from the datasheet. 0x04 is the DAC-A (front) volume and 0x14 the DAC-B
+           (surround) to mixer volume; despite a passing mention in the datasheet, 0x74 is
+           the EAPD access register, not the STAC9708/9721 multi-channel slot mapping. */
+        .vendor_regs = (const ac97_vendor_reg_t[]) {
+            {0, 0x64, 0xd794, 0xfffe}, /* Universal Jacks output select */
+            {0, 0x66, 0x0201, 0x0707}, /* Universal Jacks input select */
+            {0, 0x68, 0x2001, 0xffff}, /* I/O misc */
+            {0, 0x6a, 0x0000, 0x000e}, /* digital audio control */
+            {0, 0x6c, 0x0000, 0x0000}, /* revision code */
+            {0, 0x6e, 0x1000, 0xffff}, /* analog special */
+            {0, 0x72, 0x0000, 0xf7ff}, /* various functions */
+            {0, 0x74, 0x0800, 0x8803}, /* EAPD access */
+            {0, 0x76, 0x0000, 0x0003}, /* analog misc */
+            {0, 0x78, 0x0000, 0xf003}, /* ADAT and HPF bypass */
+            {1, 0x60, 0x1800, 0x0000}, /* codec class/revision */
+            {1, 0x62, 0xffff, 0xffff}, /* PCI subsystem vendor ID */
+            {1, 0x64, 0xffff, 0xffff}, /* PCI subsystem ID */
+            {1, 0x66, 0x0000, 0x001f}, /* function select */
+            {1, 0x68, 0x0010, 0xfff1}, /* function information */
+            {1, 0x6a, 0x0000, 0x0000}, /* sense details */
+            {1, 0x6c, 0x3760, 0xfff0}, /* DAC slot mapping */
+            {1, 0x6e, 0x3000, 0xf001}, /* ADC slot mapping */
+            {0}
+        },
+        .slot_pair   = ac97_stac9758_slot_pair
     },
     {
         .device      = &tr28023_device,
@@ -1157,7 +1199,7 @@ ac97_codec_reset_ex(ac97_codec_t *dev, uint8_t flags)
     if (ac97_codecs[dev->model].vendor_regs) {
         for (int i = 0; ac97_codecs[dev->model].vendor_regs[i].index; i++) {
             if (ac97_codecs[dev->model].vendor_regs[i].page > 0)
-                dev->vendor_reg_pages[(ac97_codecs[dev->model].vendor_regs[i].page << 3) | (ac97_codecs[dev->model].vendor_regs[i].index >> 1)] = ac97_codecs[dev->model].vendor_regs[i].value;
+                dev->vendor_reg_pages[(ac97_codecs[dev->model].vendor_regs[i].page << 3) | ((ac97_codecs[dev->model].vendor_regs[i].index & 0x0e) >> 1)] = ac97_codecs[dev->model].vendor_regs[i].value;
             else
                 dev->regs[ac97_codecs[dev->model].vendor_regs[i].index >> 1] = ac97_codecs[dev->model].vendor_regs[i].value;
         }
@@ -1299,6 +1341,91 @@ ac97_codec_getattn(void *priv, uint8_t reg, int *l, int *r)
     ac97_codec_log("AC97 Codec %d: getattn(%02X) = %d %d\n", dev->codec_id, reg, *l, *r);
 }
 
+/* AC-Link output slot pairs, as returned by the slot_pair callbacks. */
+static const uint8_t ac97_slot_pairs[4][2] = { { 3, 4 }, { 7, 8 }, { 6, 9 }, { 10, 11 } };
+
+/* Index of a DAC pair by its volume register: front (PCM Out), surround, center/LFE. */
+static int
+ac97_dac_index(uint8_t reg)
+{
+    return (reg == 0x38) ? 1 : ((reg == 0x36) ? 2 : 0);
+}
+
+/* AC'97 2.3 DAC slot assignment by DSA[1:0]. */
+static int
+ac97_dsa_slot_pair(const ac97_codec_t *dev, uint8_t reg)
+{
+    static const uint8_t pairs[4][3] = { { 0, 1, 2 }, { 1, 2, 3 }, { 2, 3, 0 }, { 3, 0, 1 } };
+
+    return pairs[(dev->regs[0x28 >> 1] >> 4) & 0x0003][ac97_dac_index(reg)];
+}
+
+/* STAC9708 multi-channel programming register (0x74), MC[1:0]. */
+static int
+ac97_stac9708_slot_pair(const ac97_codec_t *dev, uint8_t reg)
+{
+    static const uint8_t pairs[4][2] = { { 0, 1 }, { 1, 2 }, { 2, 1 }, { 2, 3 } }; /* front, surround */
+
+    return pairs[dev->regs[0x74 >> 1] & 0x0003][ac97_dac_index(reg)];
+}
+
+/* STAC9721: the same register, with one DAC pair; as the primary codec. */
+static int
+ac97_stac9721_slot_pair(const ac97_codec_t *dev, UNUSED(uint8_t reg))
+{
+    return dev->regs[0x74 >> 1] & 0x0003;
+}
+
+/* STAC9758 DAC slot mapping (page 01h 0x6C), once marked valid (MV) in page 01h 0x6E:
+   the first slot of each pair, front in bits 15:12 down to center/LFE in 7:4. */
+static int
+ac97_stac9758_slot_pair(const ac97_codec_t *dev, uint8_t reg)
+{
+    if (!(dev->vendor_reg_pages[(1 << 3) | ((0x6e & 0x0e) >> 1)] & 0x0001))
+        return ac97_dsa_slot_pair(dev, reg);
+
+    switch ((dev->vendor_reg_pages[(1 << 3) | ((0x6c & 0x0e) >> 1)] >> (12 - (4 * ac97_dac_index(reg)))) & 0x000f) {
+        case 3:
+            return 0;
+        case 7:
+            return 1;
+        case 6:
+            return 2;
+        case 10:
+            return 3;
+        default:
+            return -1;
+    }
+}
+
+/* Get the AC-Link output slots feeding the DAC pair with the given volume register:
+   0x18 (PCM Out) for front, 0x38 for surround, or 0x36 for center/LFE, with left as
+   LFE and right as center there, as getattn has them. Both are 0 for a DAC pair the
+   codec doesn't have. */
+void
+ac97_codec_getslots(void *priv, uint8_t reg, int *l, int *r)
+{
+    const ac97_codec_t *dev = (ac97_codec_t *) priv;
+    int                 pair;
+
+    *l = *r = 0;
+    if (((reg == 0x38) && !(ac97_codecs[dev->model].extid_flags & AC97_SDAC)) ||
+        ((reg == 0x36) && !(ac97_codecs[dev->model].extid_flags & (AC97_CDAC | AC97_LDAC))))
+        return;
+
+    pair = ac97_codecs[dev->model].slot_pair ? ac97_codecs[dev->model].slot_pair(dev, reg) : ac97_dsa_slot_pair(dev, reg);
+    if (pair < 0)
+        return;
+
+    if (reg == 0x36) {
+        *l = ac97_slot_pairs[pair][1];
+        *r = ac97_slot_pairs[pair][0];
+    } else {
+        *l = ac97_slot_pairs[pair][0];
+        *r = ac97_slot_pairs[pair][1];
+    }
+}
+
 uint32_t
 ac97_codec_getrate(void *priv, uint8_t reg)
 {
@@ -1390,7 +1517,7 @@ ac97_codec_init(const device_t *info)
         /* Allocate pages 1+. */
         if (dev->vendor_reg_page_max > 0) {
             ac97_codec_log("AC97 Codec %d: Allocating %d vendor-specific register pages\n", dev->codec_id, dev->vendor_reg_page_max);
-            int i                 = 16 * dev->vendor_reg_page_max;
+            int i                 = 16 * (dev->vendor_reg_page_max + 1); /* indexed from page 0 */
 
             dev->vendor_reg_pages = (uint16_t *) calloc(1, i);
         }
@@ -1671,6 +1798,20 @@ const device_t stac9721_device = {
     .internal_name = "stac9721",
     .flags         = DEVICE_AC97,
     .local         = AC97_CODEC_STAC9721,
+    .init          = ac97_codec_init,
+    .close         = ac97_codec_close,
+    .reset         = ac97_codec_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t stac9758_device = {
+    .name          = "SigmaTel STAC9758",
+    .internal_name = "stac9758",
+    .flags         = DEVICE_AC97,
+    .local         = AC97_CODEC_STAC9758,
     .init          = ac97_codec_init,
     .close         = ac97_codec_close,
     .reset         = ac97_codec_reset,
