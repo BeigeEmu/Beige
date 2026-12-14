@@ -1,143 +1,59 @@
-Beige
-=====
+# Beige
 
-A low-level emulator of IBM PCs and compatibles, from the 1981 PC to the early 2000s.
+Beige is a low-level emulator of IBM PCs and compatibles, from the 1981 PC to the early 2000s.
+It is a hard fork of [86Box](https://github.com/86Box/86Box): it no longer follows upstream, and takes only the upstream changes it chooses.
+Most of Beige's own code was written with AI (Anthropic's Claude), checked against data sheets and tested in real guest operating systems.
+What it adds: multiprocessor machines, ACPI, more graphics cards, TV tuners, modems, USB, PC Cards and more, listed below.
 
 <table>
   <tr>
-    <td><img src="Docs/screenshots/geforce256-quake3.jpg" alt="Quake III Arena on the emulated GeForce 256"></td>
-    <td><img src="Docs/screenshots/geforce256-3dmark2000.jpg" alt="3DMark 2000 on the emulated GeForce 256"></td>
+    <td><img src="Docs/screenshots/alr6x6-windows2000.png" alt="Windows 2000 Task Manager with six CPU graphs on the ALR Revolution 6X6"></td>
+    <td><img src="Docs/screenshots/acpi-smp-windows2000.png" alt="Windows 2000 Device Manager showing ACPI Multiprocessor PC, and Task Manager with two CPUs"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Quake III Arena on the NVIDIA GeForce 256</sub></td>
-    <td align="center"><sub>3DMark 2000 on the GeForce 256, with hardware transform and lighting</sub></td>
+    <td align="center"><sub>Six Pentium Pros on the ALR Revolution 6X6 under Windows 2000</sub></td>
+    <td align="center"><sub>Windows 2000's ACPI multiprocessor HAL on the ASUS CUV4X-D with two Pentium IIIs</sub></td>
+  </tr>
+  <tr>
+    <td><img src="Docs/screenshots/rv111-tv-win31.png" alt="The Real Vision RV111's TV Viewer in Windows 3.1"></td>
+    <td><img src="Docs/screenshots/nv1-nascar.png" alt="NASCAR Racing on the NVIDIA NV1"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Watching TV in Windows 3.1 on the Real Vision RV111 (Oak Spitfire)</sub></td>
+    <td align="center"><sub>NASCAR Racing on the Diamond Edge 3D (NVIDIA NV1), quadratic patches and all</sub></td>
   </tr>
   <tr>
     <td><img src="Docs/screenshots/verite-v2200-turok.jpg" alt="Turok on the Rendition Verite V2200"></td>
-    <td><img src="Docs/screenshots/intel810-3dmark99.jpg" alt="3DMark 99 on Intel 815 integrated graphics"></td>
+    <td><img src="Docs/screenshots/geforce256-quake3.jpg" alt="Quake III Arena on the GeForce 256"></td>
   </tr>
   <tr>
     <td align="center"><sub>Turok on the Rendition Verite V2200</sub></td>
-    <td align="center"><sub>3DMark 99 on the Intel 815's integrated graphics</sub></td>
+    <td align="center"><sub>Quake III Arena on the NVIDIA GeForce 256, with hardware transform and lighting</sub></td>
   </tr>
 </table>
 
-Windows x64 builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases). They are static: one `Beige.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms), which also has the NVIDIA BIOSes (`roms/video/nvidia/nv3` and `nv4`).
+What Beige has that 86Box doesn't
+---------------------------------
 
-What follows is what Beige adds. **[NEXT-ADDITIONS.md](Docs/Markdown/NEXT-ADDITIONS.md)** lists each addition with its status (working, partly working, experimental) and its known bugs.
+| | |
+|---|---|
+| **Buses and system** | ACPI: power button, S1/S3 sleep, C2/C3 states and throttling, general-purpose events<br>ACPI multiprocessor tables (MADT) built for boards whose BIOS has none<br>Up to six processors, each on a host core of its own if you like<br>PC Card (PCMCIA) controllers: Cirrus CL-PD6722, Intel 82365SL, Intel 82092AA (PCI), cards swapped while the machine runs<br>USB: UHCI, OHCI and EHCI, USB 1.1 and 2.0 hubs, USB keyboard and mouse, host device passthrough |
+| **Motherboards** | ALR Revolution 6X6 (six Pentium Pros, with its touch LCD front panel)<br>Acer AcerAltos 19000Pro4 (four Pentium Pros)<br>Dual-processor: ASUS P/I-P65UP5, P/I-P54NP4D, P2B-D, P2B-DS, CUV4X-D; ABIT BP6, VP6; AIR 54TDP, P6KDI; Gigabyte GA-6BXD; Supermicro P6DBE, P6DGU, S2DGE; Tyan Tiger 100; MSI MS-6321; Micronics Dual Fortress; Siemens-Nixdorf D823; Intergraph TD-3<br>Intel 815EP/ICH2: ASUS CUSL2-C, Jetway J-815EPDA, 6A815EPQ<br>Intel 815E: Biostar M6TSL<br>Intel 845 (Socket 478): ASUS P4B<br>SiS 5598: ASUS SP97-XV<br>Tandy 1000 EX<br>ASUS JumperFree: the BIOS Setup's bus clock applied, the POST display in the status bar |
+| **CPUs** | Intel Pentium 4 (Willamette) with SSE2<br>Intel Pentium III (Katmai, Coppermine) and Coppermine Celeron with SSE<br>VIA C3 (Samuel 2, Ezra, Ezra-T)<br>Weitek WTL 3167 coprocessor<br>SSE and SSE2 compiled by the recompiler |
+| **Graphics cards** | NVIDIA NV1 (Diamond Edge 3D), RIVA 128 / 128 ZX, RIVA TNT, TNT2, TNT2 Ultra, TNT2 M64, Vanta, GeForce 256, GeForce DDR<br>Rendition Verite V1000, V2100, V2200, Creative 3D Blaster PCI<br>3dfx Voodoo Rush, Voodoo3 3500 TV<br>S3 Savage3D, Savage4 (Manli, Creative, Diamond Stealth III S540), ViRGE/MX, ViRGE/MX+<br>ATI Rage XL, Rage LT Pro, All-in-Wonder, All-in-Wonder Pro, All-in-Wonder 128 Pro<br>Matrox MGA-G200, Ultima (VLB, PCI, Plus), Rainbow Runner G<br>Number Nine Imagine 128 Series 1 and 2, Revolution 3D, Revolution IV<br>Cirrus Logic Laguna CL-GD5462, GD5464, GD5465<br>Intel 740, 810, 815<br>3Dlabs Permedia 2 (STB, ELSA)<br>IGS CyberPro 2000<br>Alliance ProMotion 6410, 6422, AT3D<br>SiS 6326, SiS 5597/5598 integrated VGA<br>Chips & Technologies 65545, 65548, 65550, 65554, 69030<br>Oak OTI-087, Real Vision RV111 (Spitfire), Oak Warp 5<br>Weitek Power 9000 (Diamond Viper VLB)<br>Aquarius VGA-22 (NCR 77C22E)<br>3D drawn on the host's GPU through Vulkan for many of them |
+| **TV tuners and capture** | Brooktree Bt848/849/878 boards: Hauppauge WinTV-PCI, WinCast/TV, miro PCTV, Pinnacle PCTV Pro, PixelView PlayTV Pro, ATI TV Wonder, AVerMedia AVerTV98 / Stereo / Studio, LifeView FlyVideo EZ and 98FM<br>LifeView FlyVideo 3000 (SAA7134)<br>Hauppauge WinTV-Celebrity and WinTV-Prism (ISA)<br>miroMEDIA TV<br>Tuners, stereo/NICAM sound, FM radio, teletext and captions; channels from files, streams or the host's capture devices |
+| **Sound** | Roland Sound Canvas, SC-55 to SC-8850 and the MT-32s, with their front panels (88emu)<br>Sound Blaster Live! (EMU10K1)<br>AWE32/AWE64 EMU8000 corrected against a real card (AWE32Emu)<br>C-Media CMI8330<br>Yamaha DS-1 (YMF724F, 740C, 744B, 754)<br>Intel ICH AC'97<br>Recording on every card whose real hardware could record, from the host or from the emulated TV and CD |
+| **Network, modems and phones** | AMD PCnet-PCI, PCnet-FAST, FAST+, FAST III, PCnet-SCSI, PCnet-ISA II<br>VIA Rhine (VT86C100A, VT6102, VT6105, VT6105M)<br>Modems on COM ports (Diamond SupraExpress 56e PRO, ELSA MicroLink 56k, Hayes 56k) and an internal Diamond SupraExpress 56i Sp<br>Voice modems with a phone on the host's speakers and microphone<br>A phone number for every VM: they can call each other<br>[Beige ISP](https://github.com/BeigeEmu/Beige-ISP): dial up to the Internet over PPP |
+| **PC Cards and storage** | 3Com 3C589D, 3C562D LAN + modem, TRENDnet TE100-PC16, Hayes Accura 56K, Adaptec APA-1460 SlimSCSI<br>Advanced Storage Concepts ASC-88 SCSI<br>Aaru images without a DLL |
+| **Input and arcade** | Elo TouchSystems SmartSet touchscreen<br>funworld Photo Play and Merit Megatouch XL/MAXX I/O boards |
+| **Everything else** | Beige Guest Tools for Windows 3.x to 2000: mouse without capture, shared clipboard, files dragged both ways<br>Every setting in the machine's own `beige.cfg`, a custom BIOS per machine, many settings changed without a reset<br>A TCP automation interface and a debug command file to drive a running machine from scripts<br>BeigeBIOS, which identifies BIOS images and boots them<br>Haiku builds |
 
-Graphics cards
---------------
+Each addition, with its status and known bugs, is listed in **[NEXT-ADDITIONS.md](Docs/Markdown/NEXT-ADDITIONS.md)**.
 
-### NVIDIA
-* **RIVA 128 and RIVA 128 ZX** (NV3), PCI and AGP: 2D acceleration, DirectDraw and Direct3D with NVIDIA's own drivers; the video overlay; NVIDIA's extended modes up to 1600x1200.
-* **RIVA TNT, TNT2, TNT2 Ultra, TNT2 M64 and Vanta** (NV4/NV5), PCI and AGP, with 21 boards' own BIOSes (ELSA, Diamond, Creative, STB, ASUS, Leadtek, Inno3D, Gainward, Sparkle):
-  * 2D acceleration up to 1600x1200 in 32-bit colour;
-  * Direct3D (DirectX 5 and 6, multitexturing) and the OpenGL ICD: 3DMark 99 and 2000, Unreal Tournament and Quake III Arena run;
-  * the 3D is drawn on worker threads, or on the host's GPU through Vulkan, with the same pixels either way.
-* **GeForce 256 and GeForce DDR** (NV10), AGP, with the Leadtek, ABIT and ELSA boards' BIOSes: NVIDIA's Windows 98 driver runs the desktop up to 2048x1536 in 32-bit colour, the video overlay, and Direct3D with hardware transform and lighting and the register combiners (DxDiag's Direct3D 7, 8 and 9 tests pass; 3DMark 99 runs). Its 3D runs on render threads or on the host's GPU through Vulkan.
+Getting Beige
+-------------
 
-### Rendition
-* **Verite V1000** (PCI): Windows 98's own driver, with DirectDraw and Direct3D (Turok, VQuake, Tomb Raider).
-* **Verite V2100** (Diamond Stealth II S220) and **V2200** (QDI Vision-1, PCI or AGP): Direct3D and the driver's OpenGL (Turok, Tomb Raider II, Forsaken, Incoming, GLQuake), and an optional VPX 3225D video decoder on the V2200, as on the Hercules Thriller 3D.
-
-### Others
-* **IGS CyberPro 2000** (PCI): VBE modes up to 1280x1024, the 2D engine and hardware cursor with IGS's drivers for Windows 3.1, 95, NT 3.51 and NT 4.0, and Linux's `cyber2000fb`.
-
-  <img src="Docs/screenshots/cyberpro-wfw311.png" alt="Windows for Workgroups 3.11 with IGS's accelerated driver" width="480">
-
-* **S3 Savage3D** (STB Nitro 3200) and **Savage4** (Manli), AGP: 2D, command DMA and the 3D engine.
-* **S3 ViRGE/MX** (STB Symmetry 3D, generic AGP) and **ViRGE/MX+**.
-* **3Dlabs Permedia 2** (STB GLyder MAX-2+, ELSA WINNER 2000/Office, GLoria Synergy).
-* **3dfx Voodoo Rush** (SST-96 on the Alliance AT25).
-* **Alliance ProMotion 6410, 6422 and AT3D**, with the AT3D's 3D engine.
-* **Matrox MGA-G200** (AGP) and the **Matrox Ultima** VLB, PCI and Ultima Plus.
-* **Intel 810/815** integrated graphics, with 2D, DirectDraw and the 3D engine.
-* **ATI Rage XL** (PCI) and **Rage LT Pro** (AGP).
-* **SiS 6326** (PCI, AGP) and the **SiS 5597/5598** integrated VGA.
-* **Chips & Technologies 65545, 65548, 65550, 65554** (STB Monocle) and **69030**.
-* **Weitek Power 9000** (Diamond Viper VLB) and **Oak OTI-087**.
-* The **SpeedStar 24X** BIOS for the WD90C31A.
-
-Processors
-----------
-* **Pentium 4** (Willamette, Socket 478) with SSE2; **Pentium III** (Katmai, Coppermine) and Coppermine **Celeron** with SSE; **VIA C3** (Samuel 2, Ezra, Ezra-T); the **Weitek WTL 3167** coprocessor for 386DX machines.
-* The recompiler compiles all of SSE and SSE2 on x86-64 hosts.
-* **Multiprocessor machines:** two processors on the dual-socket boards (ASUS P/I-P65UP5 and P/I-P54NP4D, AIR 54TDP and P6KDI, Micronics Dual Fortress, Supermicro S2DGE, Siemens-Nixdorf D823, Intergraph TD-3), four on the **Acer AcerAltos 19000Pro4** and six on the **ALR Revolution 6X6**, with its touch LCD front panel running ALR's own firmware. Linux runs on every processor of all of them; Windows NT 4.0 and 2000 and BeOS on several.
-* Each emulated processor can run on a **host core of its own**.
-
-<table>
-  <tr>
-    <td><img src="Docs/screenshots/smp-windows2000.png" alt="Windows 2000 Task Manager with two processors busy" width="560"></td>
-    <td><img src="Docs/screenshots/alr6x6-front-panel.png" alt="The ALR 6X6 front panel showing six processors" width="200"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Windows 2000 keeping two Pentium Pros busy on the ASUS P/I-P65UP5</sub></td>
-    <td align="center"><sub>The ALR 6X6's front panel with its six processors</sub></td>
-  </tr>
-</table>
-
-Machines and chipsets
----------------------
-* **Intel 815EP / ICH2** (ASUS CUSL2-C, Jetway J-815EPDA, 6A815EPQ), **Intel 815E** (Biostar M6TSL) and **Intel 845** (ASUS P4B).
-* **SiS 5597/5598** (ASUS SP97-XV) and the **Tandy 1000 EX**.
-* **ASUS JumperFree**: the bus clock chosen in the BIOS Setup is applied, and the boards' POST display shows in the status bar.
-* **ACPI** power button, sleep states (S1, S3) and processor C2/C3 states and throttling.
-* Fixes across chipsets, processors, sound, video, I/O and network chips, checked against their data sheets.
-
-Sound
------
-* **Roland Sound Canvas** MIDI output: the boards of [88emu](https://github.com/dsp56300/gearmulator) (SC-55 to SC-8850, the MT-32s, CM-32L/CM-32P/CM-64), running their own firmware, with each synthesizer's front panel in a window of its own. Its Configure window lists the ROM images each board needs and which are found.
-
-  <img src="Docs/screenshots/sound-canvas-sc8850.png" alt="The SC-8850's front panel in its own window" width="720">
-* **Sound Blaster AWE32/AWE64:** the EMU8000 from the AWE32Emu project, corrected against recordings of a real card (filter, envelopes, interpolation, reverb, chorus, equaliser, output level).
-* Audio input on every card whose real hardware could record.
-* **C-Media CMI8330** (ISA PnP), **Yamaha DS-1** YMF724F/740C/744B/754 (PCI) and the **Intel ICH AC'97** controller.
-
-Network, dial-up and telephone lines
-------------------------------------
-* **AMD PCnet** family per the data sheets, with the PCnet-PCI, PCnet-FAST, FAST+, FAST III, PCnet-SCSI and PCnet-ISA II added; **VIA Rhine** PCI Ethernet (VT86C100A, VT6102, VT6105, VT6105M).
-* **Modems on COM ports** (Diamond SupraExpress 56e PRO, ELSA MicroLink 56k, Standard Hayes 56k) and an **internal modem** (Diamond SupraExpress 56i Sp). A status bar icon changes the line while the machine runs: not connected, a TCP host, or Beige ISP's telephone network.
-* **[Beige ISP](https://github.com/BeigeEmu/Beige-ISP)**, a virtual ISP that runs as a program of its own: dial any number for PPP and NAT to the host's Internet, with real authentication, encryption and compression, port forwarding, and a status page in the browser.
-* **Telephone numbers:** every VM's modem gets a number, and VMs can call each other (ringing, caller ID, BUSY and NO ANSWER).
-* **Voice calls:** Rockwell's voice commands (Windows 9x's Unimodem/V, vgetty) and V.253, with playback, recording, DTMF and full duplex. Every modem has a phone beside it (the host's microphone and speakers), and Beige ISP's page has one too.
-
-PC Cards, USB and capture
--------------------------
-* **PC Card controllers:** Cirrus CL-PD6722, Intel 82365SL and the PCI Intel 82092AA, with cards inserted and removed from the status bar while the machine runs: 3Com 3C589D, TRENDnet TE100-PC16, 3Com 3C562D LAN + modem, Hayes Accura 56K, Adaptec APA-1460 SlimSCSI.
-* **USB:** UHCI, OHCI and EHCI controllers, the chipsets' on-board USB (with legacy keyboard support), USB 1.1 and 2.0 hubs, a USB keyboard and mouse, and host device passthrough (libusb, or UsbDk on Windows) including isochronous transfers. USB ports are assigned in Settings > Ports > USB.
-* **Video capture:** Brooktree Bt848/848A/849A and Conexant Fusion 878A, fed by the video input.
-
-<table>
-  <tr>
-    <td><img src="Docs/screenshots/settings-modems.png" alt="Settings: Modems"></td>
-    <td><img src="Docs/screenshots/settings-usb.png" alt="Settings: Ports, USB"></td>
-    <td><img src="Docs/screenshots/settings-pc-cards.png" alt="Settings: Other peripherals, PCMCIA"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Modems on COM ports and the internal modem</sub></td>
-    <td align="center"><sub>USB ports, with a USB 2.0 hub on a VIA card</sub></td>
-    <td align="center"><sub>Two PC Card sockets: a 3Com LAN + modem card and an Adaptec SCSI card</sub></td>
-  </tr>
-</table>
-
-Guest integration
------------------
-* **Beige Guest Tools**, installed from a built-in CD or floppy (Tools > Install Beige Guest Tools), for Windows 3.x, 95, 98, NT 4.0 and 2000: mouse integration without capture, a shared clipboard, and files copied or dragged between host and guests both ways.
-
-Input and arcade
-----------------
-* Elo TouchSystems SmartSet serial touchscreen.
-* Arcade I/O boards: funworld Photo Play and Merit Megatouch XL/MAXX.
-
-Other
------
-* Every setting lives in the machine's own `beige.cfg`; there is no global configuration. The VM Manager is optional and off by default.
-* A new icon set, and the release (or the commit, for a development build) in the title bar.
-* Haiku builds, with a Qt and a native user interface.
-* Many settings take effect without a machine reset (PC Cards, COM/LPT devices, MIDI).
-* A debug command file (`BEIGE_DEBUG_CMD`) and a TCP automation interface to drive a running machine from scripts: keys, mouse, screenshots, breakpoints, memory and device state.
-* A sampling profiler (`BEIGE_PROFILE`).
+Windows x64 builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases). They are static: one `Beige.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms).
 
 Licensing
 ---------
@@ -151,11 +67,8 @@ Beige can also optionally make use of [FluidSynth](https://www.fluidsynth.org/),
 Credits
 -------
 
-* The COM port modems, the Elo touchscreen and the funworld I/O board come from PeepeeBox.
-* The PC Card controller and the Megatouch board come from MegaPPBox.
+* Beige builds on [86Box](https://github.com/86Box/86Box) and the work of its contributors.
+* The COM port modems, the Elo touchscreen and the funworld I/O board come from PeepeeBox; the PC Card controller and the Megatouch board from MegaPPBox.
 * The Roland Sound Canvas emulation and its front-panel artwork are 88emu's, by The Usual Suspects ([gearmulator](https://github.com/dsp56300/gearmulator)), building on nukeykt's [Nuked-SC55](https://github.com/nukeykt/Nuked-SC55) and [munt](https://github.com/munt/munt).
+* The EMU8000 is the AWE32Emu project's; the Sound Blaster Live! is richardg867's emulation.
 * The Rockwell ADPCM coder is a port of Peter Jaeckel's fixed-point version in [mgetty/vgetty](https://github.com/Distrotech/mgetty) (GPL).
-
----
-
-<sub>Beige is a hard fork of [86Box](https://github.com/86Box/86Box).</sub>
