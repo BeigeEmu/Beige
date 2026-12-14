@@ -47,6 +47,12 @@
 #define CT6240_ROM    "roms/video/creative_ct6240/ct6240-cgl-rev3.rom"
 #define CT6240_FLASH  0x20000
 #define CT6240_LOADER 0x10000
+/* Beige: where Creative's Win9x driver (3DBPCI.DRV 1998-07) looks for the board's
+   signature: it has the RISC load the bytes at FFF11000h one by one through the
+   debug port and compares the first 8 with "htaKlaka" (its data at 039Eh), or
+   Windows reports the adapter type incorrect. Upstream's image leaves that area
+   erased (the original flash is not dumped); the bytes are put there when it is. */
+#define CT6240_SIGNATURE 0x11000
 #define BAR_SIZE   0x1000000
 #define MMIO_SIZE  0x40000
 #define TICK_US    50
@@ -960,6 +966,14 @@ ct6240_load_image(void)
     if (!ok) {
         free(image);
         return NULL;
+    }
+    {
+        static const uint8_t sig[8] = { 'h', 't', 'a', 'K', 'l', 'a', 'k', 'a' };
+        int erased = 1;
+        for (unsigned i = 0; i < sizeof(sig); i++)
+            erased &= image[CT6240_SIGNATURE + i] == 0xff;
+        if (erased)
+            memcpy(image + CT6240_SIGNATURE, sig, sizeof(sig));
     }
     return image;
 }

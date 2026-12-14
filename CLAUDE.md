@@ -163,8 +163,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The USB keyboard (`src/usb/usb_hid.c`, 9787 by hand) is a composite device: interface 1, Consumer Control (report ID 1) and
   System Control (report ID 2) on endpoint 82h, its HID descriptor before the endpoint; interface 0 is unchanged for AMI's
   BIOS code. Windows 98 SE installs it from its own USB.INF/HIDDEV.INF and reads both. The keyboard and mouse have a "HID
-  version" option (9506). Not taken: upstream's Rendition v2x00 core and video input, its Savage4 fixes (9505), the CT6240
-  (9693), the ViRGE rewrite (9762), DVD-RAM (9782). The SDL frontend files follow upstream and are not built.
+  version" option (9506). Not taken: upstream's Rendition v2x00 core and video input, its Savage4 fixes (9505) (the CT6240,
+  9693, was ported later the same day onto Beige's Verite: see its entry), the ViRGE rewrite (9762), DVD-RAM (9782). The SDL frontend files follow upstream and are not built.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
@@ -3184,6 +3184,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   NT4: not verified -- on the NT4 Workstation source image (P6BAP, AHA-2944UW) every CD/floppy access
   from the Have Disk dialog hangs, so no Rendition NT4 driver was installed (`Driver ISOs\Rendition Verite
   NT4 drivers (...).iso` holds S220 1381.0101, Thriller 3D 0.65.5127 and the 3D Blaster PCI's).
+- Creative 3D Blaster PCI, CT6240 (2026-12-14, branch `verite-ct6240`, upstream PR 9693 on Beige's own Verite;
+  `creative_ct6240`, 4 MB V1000, PCI 1163:0001 revision 3; report `F:\Claude\Beige\Reports\Creative 3D Blaster PCI CT6240
+  port 2026-12-14.md`). ROM `video/creative_ct6240/ct6240-cgl-rev3.rom`, upstream's 128 KB paired image (SHA-256
+  a382436e...), rebuilt byte for byte by `tools/rendition/creative_cgl/creative_cgl.py --option-rom` from Creative's
+  1.10.03P3 rev >= 3 option ROM (`BIOS\VGA\Rendition\Verite V1000 (Creative 3D Blaster PCI)`): the x86 BIOS in its
+  first 32 KB, upstream's reconstructed CGL 1.70 loader at 10000h, a reset idle loop at 1FFF0h. The whole image is the
+  RISC's ROM (`verite_core_set_flash()`, in place of the synthesized loader stub: FFF00000h, mirrored over the ROM
+  area). VGA 3DEh/3DFh read back BAR0 31:24 and BAR1 15:8 (Creative's BIOS). Creative's Win9x driver (3DBPCI.DRV,
+  3dpw95r5) reads 8 bytes at FFF11000h through the debug port and wants "htaKlaka" there (else "adapter type
+  incorrect"); the image has them erased, so `ct6240_load_image()` puts them in (inferred from the driver). Not taken
+  from 9693: its DMA-busy sampling order and pixel-SPR bounds check (Beige's core differs). Verified: POST, Fatal
+  Racing's CGL (VRITE170.CGL) in MS-DOS, Creative's driver in Win98 SE at 640x480 and 800x600 in 256 colours (rig
+  `Work-Rigs\ct6240\ct6240-w98se`); open: its High Color (16 bpp) does not apply (Windows falls back to 256 colours).
 - IGS CyberPro 2000 (2026-11-22, `src/video/vid_igs_cyberpro.c`, `cyberpro2000_pci`, PCI 10EA:2000, 1/2/4 MB,
   default 2): ExpertColor BIOS 2.01 (`roms/video/igs/cyberpro2000_expertcolor_v201.vbi`). No CyberPro 2000
   datasheet exists; the registers come from the CyberPro2010 programmer's guide (the 2010 has a 2000 mode),
