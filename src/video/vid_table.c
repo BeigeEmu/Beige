@@ -57,6 +57,8 @@ static video_timings_t timing_default = { .type = VIDEO_ISA, .write_b = 8, .writ
 static int was_reset = 0;
 
 extern const device_t verite_v1000_device;
+/* Beige: Creative's V1000 board, upstream PR 9693 on Beige's Verite (2026-12-14). */
+extern const device_t creative_ct6240_device;
 extern const device_t verite_v2100_device;
 extern const device_t verite_v2200_device;
 extern const device_t verite_v2200_agp_device;
@@ -192,6 +194,7 @@ video_cards[] = {
     { .device = &et4000w32p_vlb_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
     /* PCI */
     { .device = &verite_v1000_device,                            .flags = VIDEO_FLAG_TYPE_SPECIAL   },
+    { .device = &creative_ct6240_device,                         .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &verite_v2100_device,                            .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &verite_v2200_device,                            .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &verite_v2200_agp_device,                        .flags = VIDEO_FLAG_TYPE_SPECIAL   },

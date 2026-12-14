@@ -40,6 +40,13 @@
 #define V2200_HERC_4_ROM    "roms/video/verite/Hercules Thriller 3D (V2200) 1.41 (from thb141_4.exe).rom"
 #define V2200_161_ROM       "roms/video/verite/Rendition V2200 Phoenix 01_07_99 AxlePCI.vbi"
 #define ROM_SIZE   0x8000 /* the x86 image, and the V1000's ROM */
+/* Beige: Creative's 3D Blaster PCI (CT6240; upstream PR 9693): its 128 KB flash,
+   Creative's x86 BIOS 1.10.03P3 in the first 32 KB, the CGL loader the V1000
+   reads at FFF10000h, the reset loop at 1FFF0h. Built from Creative's BIOS with
+   upstream's tools/rendition/creative_cgl (CT6240 entry in CLAUDE.md). */
+#define CT6240_ROM    "roms/video/creative_ct6240/ct6240-cgl-rev3.rom"
+#define CT6240_FLASH  0x20000
+#define CT6240_LOADER 0x10000
 #define BAR_SIZE   0x1000000
 #define MMIO_SIZE  0x40000
 #define TICK_US    50
@@ -67,7 +74,8 @@ enum {
 enum {
     VERITE_V1000,
     VERITE_V2100,
-    VERITE_V2200
+    VERITE_V2200,
+    VERITE_CT6240 /* Beige: a V1000 (`chip`) on Creative's board (`creative`) */
 };
 
 typedef struct {
@@ -77,6 +85,7 @@ typedef struct {
     mem_mapping_t banked;
     mem_mapping_t mmio;
     int           chip;
+    int           creative; /* Beige: the CT6240 */
     uint32_t      vram_size, rom_size, mmio_base, subsystem, pci_66mhz;
     pc_timer_t    timer;
     verite_core  *core;
@@ -576,9 +585,9 @@ verite_vga_in(uint16_t port, void *priv)
     /* Beige: the V2x00's extended VGA registers: the
        native memory base's bits 31:24 and I/O base's bits 15:8, how its BIOS
        finds the chip's own registers. */
-    if (v->chip != VERITE_V1000 && port == 0x3de)
+    if ((v->chip != VERITE_V1000 || v->creative) && port == 0x3de)
         return v->bar_hi;
-    if (v->chip != VERITE_V1000 && port == 0x3df)
+    if ((v->chip != VERITE_V1000 || v->creative) && port == 0x3df)
         return v->io_hi;
     return vga_in(port, &v->vga);
 }
@@ -767,7 +776,9 @@ verite_pci_read(int func, int addr, int len, void *priv)
         case 0x07:
             return 2;
         case 0x08:
-            return 2;
+            /* Beige: the CT6240 is revision 3, for which Creative's BIOS
+               1.10.03P3 is made (upstream PR 9693). */
+            return v->creative ? 3 : 2;
         case 0x0b:
             return 3;
         case 0x13:
@@ -921,15 +932,66 @@ verite_rom_file_size(const char *fn)
     return n;
 }
 
+/* Beige: the CT6240's flash image (upstream PR 9693's checks): 128 KB, an x86
+   BIOS of 32 KB for Verite 1163:0001 whose checksum is 0, and a loader at
+   10000h. NULL if it is missing or not that. */
+static uint8_t *
+ct6240_load_image(void)
+{
+    static const uint8_t pcir[] = { 'P', 'C', 'I', 'R', 0x63, 0x11, 0x01, 0x00 };
+    FILE                *fp     = rom_fopen(CT6240_ROM, "rb");
+    uint8_t             *image;
+    unsigned             sum = 0, at;
+    int                  ok;
+
+    if (!fp)
+        return NULL;
+    image = malloc(CT6240_FLASH);
+    ok    = image && (fread(image, 1, CT6240_FLASH, fp) == CT6240_FLASH) && (fgetc(fp) == EOF);
+    fclose(fp);
+    if (ok) {
+        at = image[0x18] | ((unsigned) image[0x19] << 8);
+        for (unsigned i = 0; i < ROM_SIZE; i++)
+            sum += image[i];
+        ok = (image[0] == 0x55) && (image[1] == 0xaa) && (image[2] == ROM_SIZE / 512) &&
+             (at <= ROM_SIZE - sizeof(pcir)) && !memcmp(image + at, pcir, sizeof(pcir)) && !(sum & 0xff) &&
+             ((image[CT6240_LOADER] & image[CT6240_LOADER + 1] & image[CT6240_LOADER + 2] & image[CT6240_LOADER + 3]) != 0xff);
+    }
+    if (!ok) {
+        free(image);
+        return NULL;
+    }
+    return image;
+}
+
+static int
+ct6240_available(void)
+{
+    uint8_t *image = ct6240_load_image();
+    free(image);
+    return image != NULL;
+}
+
 static void *
 verite_init(const device_t *info)
 {
     verite_t   *v = calloc(1, sizeof(*v));
     const char *fn;
     long        file_size;
+    uint8_t    *flash = NULL;
     v->chip = (int) info->local;
-    /* Beige: the BIOS is a choice on every board (device_config "bios"). */
-    fn = device_get_bios_file(info, device_get_config_bios("bios"), 0);
+    if (v->chip == VERITE_CT6240) {
+        v->chip     = VERITE_V1000;
+        v->creative = 1;
+        flash       = ct6240_load_image();
+        if (!flash) {
+            free(v);
+            return NULL;
+        }
+    }
+    /* Beige: the BIOS is a choice on every board (device_config "bios") but the
+       CT6240, whose BIOS is the first 32 KB of its flash image. */
+    fn = v->creative ? CT6240_ROM : device_get_bios_file(info, device_get_config_bios("bios"), 0);
     if (!fn)
         fn = (v->chip == VERITE_V2100) ? V2100_ROM : ((v->chip == VERITE_V2200) ? V2200_ROM : VERITE_ROM);
     file_size   = verite_rom_file_size(fn);
@@ -942,11 +1004,16 @@ verite_init(const device_t *info)
     }
     v->vram_size = (v->chip == VERITE_V1000) ? 0x400000 : ((uint32_t) device_get_config_int("memory") << 20);
     if (rom_init(&v->bios, fn, 0xc0000, v->rom_size, v->rom_size - 1, 0, MEM_MAPPING_EXTERNAL)) {
+        free(flash);
         free(v);
         return NULL;
     }
 
     v->core = verite_core_new();
+    if (flash) {
+        verite_core_set_flash(v->core, flash, CT6240_FLASH);
+        free(flash);
+    }
     if (v->chip != VERITE_V1000) {
         uint8_t *risc_rom = malloc(v->rom_size);
         int      blank    = 1;
@@ -1313,4 +1380,19 @@ const device_t verite_v2200_agp_device = {
     .speed_changed = verite_speed_changed,
     .force_redraw  = verite_redraw,
     .config        = verite_v2x00_config
+};
+
+/* Beige: Creative's 3D Blaster PCI (CT6240), a 4 MB V1000 board (upstream PR 9693). */
+const device_t creative_ct6240_device = {
+    .name          = "Creative 3D Blaster PCI (CT6240)",
+    .internal_name = "creative_ct6240",
+    .flags         = DEVICE_PCI,
+    .local         = VERITE_CT6240,
+    .init          = verite_init,
+    .close         = verite_close,
+    .reset         = verite_reset,
+    .available     = ct6240_available,
+    .speed_changed = verite_speed_changed,
+    .force_redraw  = verite_redraw,
+    .config        = NULL
 };

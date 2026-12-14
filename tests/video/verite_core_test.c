@@ -820,6 +820,54 @@ the_v2x00_risc_runs_at_sclk(void)
     verite_core_free(c);
 }
 
+/* Beige: the CT6240's flash (upstream PR 9693): 128 KB at FFF00000h, mirrored
+   over the ROM's area in place of the synthesized ROM; the RISC fetches and
+   loads its big-endian words, the reset vector reaching its 1FFF0h. */
+static void
+the_ct6240_flash_is_the_risc_rom(void)
+{
+    uint8_t  *flash = malloc(ROM_SIZE);
+    const uint32_t code[] = { a_imm16(0x76, 128, 0x1234), HALT };
+    machine_t mc;
+
+    memset(flash, 0xFF, ROM_SIZE);
+    flash[0] = 0x55;
+    flash[1] = 0xAA;
+    for (int k = 0; k < 2; k++)
+        for (int b = 0; b < 4; b++)
+            flash[0x10000 + 4 * k + b] = (uint8_t) (code[k] >> (24 - 8 * b));
+    flash[0x1FFF0] = 0x68;
+    machine(&mc, NULL, 0, 0);
+    /* Not 128 KB: the synthesized ROM stays. */
+    verite_core_set_flash(mc.core, flash, ROM_SIZE / 2);
+    CHECK_EQ(rom_word(mc.core, 0xFFF10000u), loader_stub[0]);
+    verite_core_set_flash(mc.core, flash, ROM_SIZE);
+    CHECK_EQ(rom_word(mc.core, 0xFFF00000u) >> 16, 0x55AA);
+    CHECK_EQ(rom_word(mc.core, 0xFFF10000u), code[0]);
+    CHECK_EQ(load32(mc.core, 0xFFF10004u, &mc.m, &mc.board), HALT);
+    CHECK_EQ(rom_word(mc.core, 0xFFFFFFF0u) >> 24, 0x68);
+    CHECK_EQ(mc.core->pc, RESET_PC);
+    /* Code there runs. */
+    mc.core->regs[IO_DEBUG] = 0;
+    mc.core->pc             = 0xFFF10000u;
+    mc.core->npc            = risc_next(0xFFF10000u);
+    run(&mc);
+    CHECK(mc.core->halted);
+    CHECK_EQ(mc.core->reg[128], 0x1234);
+    machine_free(&mc);
+    /* A V2x00 keeps its BIOS as its ROM. */
+    {
+        verite_core *c = verite_core_new();
+        uint8_t      bios[64];
+        memset(bios, 0x11, sizeof(bios));
+        verite_core_set_v2x00(c, bios, sizeof(bios));
+        verite_core_set_flash(c, flash, ROM_SIZE);
+        CHECK_EQ(c->rom_len, 64);
+        verite_core_free(c);
+    }
+    free(flash);
+}
+
 int
 main(void)
 {
@@ -840,6 +888,7 @@ main(void)
     textures_are_sampled_through_the_masks();
     the_clamp_fields_follow_the_microcode();
     the_rom_loader_stores_sections_and_starts_the_microcode();
+    the_ct6240_flash_is_the_risc_rom();
     the_palette_loader_writes_the_ramdac();
     risc_units();
     pixel_units();
