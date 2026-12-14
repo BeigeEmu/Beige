@@ -55,6 +55,7 @@
 #    include "codegen.h"
 #endif /* USE_DYNAREC */
 #include "x87_timings.h"
+#include "cpu_tr_tlb.h"
 
 enum {
     CPUID_FPU       = (1 << 0),  /* On-chip Floating Point Unit */
@@ -932,6 +933,17 @@ cpu_set(void)
     israpidcad  = (cpu_s->cpu_type == CPU_RAPIDCAD);
     isibm486    = (cpu_s->cpu_type == CPU_IBM386SLC) || (cpu_s->cpu_type == CPU_IBM486SLC) || (cpu_s->cpu_type == CPU_IBM486BL);
     is486       = (cpu_s->cpu_type >= CPU_RAPIDCAD);
+
+    /* Beige: the TR6/TR7 TLB test registers. The 386 layout on the 386 class
+       (IBM's 386-derived parts inferred), the 486 layout from the RapidCAD (a
+       486 core) to the Cx5x86 -- Cyrix's Cx486SLC data sheet has it on the
+       SLC/DLC; the STPC and 5x86 inferred. The Pentium class has no TR6/TR7. */
+    if ((cpu_s->cpu_type >= CPU_386SX) && (cpu_s->cpu_type < CPU_RAPIDCAD))
+        tr_tlb_kind = TR_TLB_386;
+    else if ((cpu_s->cpu_type >= CPU_RAPIDCAD) && (cpu_s->cpu_type <= CPU_Cx5x86))
+        tr_tlb_kind = TR_TLB_486;
+    else
+        tr_tlb_kind = TR_TLB_NONE;
     is_am486    = (cpu_s->cpu_type == CPU_ENH_Am486DX);
     is_am486dxl = (cpu_s->cpu_type == CPU_Am486DXL);
 
@@ -6633,6 +6645,7 @@ cpu_tr_reset(void)
     memset(tr_cache_read_buf, 0x00, sizeof(tr_cache_read_buf));
     memset(tr_cache_mesi, 0x00, sizeof(tr_cache_mesi));
     tr_cache_ext = 0;
+    tr_tlb_reset();
 }
 
 /* The 16 kB caches: the IntelDX4 and the Am5x86 (AMD BIOS Development Guide,
@@ -6691,6 +6704,10 @@ cpu_tr_write(int reg, uint32_t val)
         default:
             break;
 
+        case 6:
+            /* Beige: a TR6 write runs a TLB test command. */
+            tr_tlb_command(&_tr[6], &_tr[7]);
+            break;
 
         case 3:
             /* Writes go to the cache fill buffer, ENT selects the doubleword. */

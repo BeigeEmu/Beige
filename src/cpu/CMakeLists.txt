@@ -17,6 +17,7 @@
 
 add_library(cpu OBJECT
     cpu.c
+    cpu_tr_tlb.c
     cpu_lapic.c
     cpu_smp.c
     cpu_lock.c

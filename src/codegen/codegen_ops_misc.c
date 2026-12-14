@@ -19,6 +19,7 @@
 #include "codegen_ops_helpers.h"
 #include "codegen_ops_jit_wrappers.h"
 #include "codegen_ops_misc.h"
+#include "cpu_tr_tlb.h"
 
 extern int x87_legacy_pending(void);
 
@@ -1609,6 +1610,13 @@ rop0F01_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op
           the tables*/
         uop_CALL_FUNC(ir, flushmmucache_pc);
         uop_CALL_FUNC(ir, flushmmucache_nopc);
+        /*Beige: the TR6/TR7 TLB's entry for the page goes too (its linear
+          address; the kind changes only with the CPU, at a hard reset)*/
+        if (tr_tlb_kind != TR_TLB_NONE) {
+            uop_ADD(ir, IREG_temp0, ireg_seg_base(target_seg), IREG_eaaddr);
+            uop_LOAD_FUNC_ARG_REG(ir, 0, IREG_temp0);
+            uop_CALL_FUNC(ir, tr_tlb_invlpg);
+        }
         CPU_BLOCK_END();
         return op_pc + 1;
     }

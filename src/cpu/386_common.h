@@ -23,6 +23,7 @@
 #include <inttypes.h>
 #include <beige/guest_tools.h>
 #include <beige/mem_tso.h> /* Beige: x86 order on arm64 hosts */
+#include "cpu_tr_tlb.h"         /* Beige: TR6/TR7 (CR3 loads, INVLPG) */
 
 #ifdef OPS_286_386
 #    define readmemb_n(s, a, b)     readmembl_no_mmut_2386((s) + (a), b)

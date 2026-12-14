@@ -414,6 +414,7 @@ dynarec_mov_cr3(uint32_t rm)
     if ((cr4 & CR4_PAE) && (cr0 & 0x80000000) && pae_check_load(val))
         return 1;
     cr3 = val;
+    tr_tlb_flush(); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
     flushmmucache();
 
     return 0;

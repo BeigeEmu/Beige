@@ -585,6 +585,8 @@ op0F01_common(UNUSED(uint32_t fetchdat), int is32, int is286, UNUSED(int ea32))
                    elsewhere. */
                 flushmmucache_pc();
                 flushmmucache_nopc();
+                /* Beige: and the TR6/TR7 TLB's entry for the page. */
+                tr_tlb_invlpg(easeg + cpu_state.eaaddr);
                 CLOCK_CYCLES(12);
                 PREFETCH_RUN(12, 2, rmdat, 0, 0, 0, 0, ea32);
                 break;
