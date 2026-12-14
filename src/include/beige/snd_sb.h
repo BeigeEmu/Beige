@@ -280,6 +280,11 @@ typedef struct sb_t {
        buffer frame c, interleaved) replaces the 3Dh/3Eh one. */
     int  (*record_mux)(void *priv, const int16_t *host, int c, int32_t *l, int32_t *r);
     void *record_mux_priv;
+
+    /* SB Pro interface of a Crystal CS4232 or later: it plays through the
+       codec's DAC and its filter, there is no SB Pro output filter. */
+    uint8_t crystal_dac;
+    double  crystal_dac_z[2][2];
 } sb_t;
 
 typedef struct goldfinch_t {
