@@ -163,7 +163,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The USB keyboard (`src/usb/usb_hid.c`, 9787 by hand) is a composite device: interface 1, Consumer Control (report ID 1) and
   System Control (report ID 2) on endpoint 82h, its HID descriptor before the endpoint; interface 0 is unchanged for AMI's
   BIOS code. Windows 98 SE installs it from its own USB.INF/HIDDEV.INF and reads both. The keyboard and mouse have a "HID
-  version" option (9506). Not taken: upstream's Rendition v2x00 core and video input, its Savage4 fixes (9505), the CT6240
+  version" option (9506). Not taken: upstream's Rendition v2x00 core and video input, its Savage4 fixes (9505: ported by hand later the same day, below), the CT6240
   (9693), the ViRGE rewrite (9762), DVD-RAM (9782). The SDL frontend files follow upstream and are not built.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
@@ -850,6 +850,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   reads memory as before. The GPU lane uploads the latched copy as a host buffer (`savage_gpu_use_t.sys_src`, keyed
   by `s4_pal_gen`). `SAVAGE_3D_VERIFY` on the Creative card with 3DMark 99 Max: 20,480 batches, 0 differed -- but
   nothing there draws paletted textures (no load logged; "Savage4: first texture palette load" marks the first).
+  2026-12-14 (branch `savage4-streams-9505`, upstream PR 9505 by hand, report `F:\Claude\Beige\Reports\Savage4 9505 port 2026-12-14.md`): status word 2 counts on the Savage4 too; the secondary stream registers reach the display through a shadow (`ss_work[]`, `SWREG()`) at VSYNC, held by CR66 bit 5 until CR51 bit 7 (ERL); the Savage4's MM81C0/81C4 the same (`pri_fb[]`, CR66 bit 4, MM81C0 bit 26 at once, a BCI flip loads them); MM8180 PSIDF gives the primary format with the streams processor on (after a driver wrote it), PSFC 1/2 the 2x stretch (`savage_render_pri_2x`); Savage4 overlay formats 0 = UYVY and 4 = 4:2:0 planar, KRGB key bit, LOI, HDM, tiled secondary, alpha compose mode 4; BCI C0h-C9h per chip (the Savage3D's C2h-C6h were mapped wrongly). Win98 SE, S3 8007: YUY2/UYVY overlays, colour key, WMP 6.4 MPEG overlay moved and clipped at the screen edge.
   2026-12-07 (branch `savage4-render-modes`, report `F:\Claude\Beige\Reports\Savage4 render modes 2026-12-07.md`): the
   Savage4s' "3D rendering" option (`gpu_raster`, now a selection; 1 still the GPU lane, so older configs keep their
   meaning; the Savage3D keeps the on/off GPU option): One host core (0, default), Multiple host cores (2), Host GPU
