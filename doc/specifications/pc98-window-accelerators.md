@@ -23,7 +23,7 @@ Undocumented 9801/9821 Vol. 2 (`io_wab.txt`) describes the NEC interface: an
 index at FA2h (FAAh for the built-in chips) and data at FA3h (FABh).
 Register 0 is the board ID, register 1 the VRAM window, 3 the output relay
 (bit 1) and memory-mapped I/O enable (bit 0, S3 boards) and 4 the DIP
-switches. On the PC-9801-96 and the built-in GD54xx, 86Box decodes the
+switches. On the PC-9801-96 and the built-in GD54xx, Beige decodes the
 window codes as 80h F20000h, A0h F00000h, C0h F60000h and E0h F40000h;
 `io_wab.txt` and NP2kai list C0h and E0h the other way round.
 
@@ -74,7 +74,7 @@ Not taken from NP2kai: its picture-size workarounds and a first-BitBLT
 workaround for Windows 3.1 on MELCO boards.
 
 Not emulated: NP2kai's PCI GD5446 and the built-in accelerators of models
-86Box does not have, since no PC-98 machine here has PCI slots or those
+Beige does not have, since no PC-98 machine here has PCI slots or those
 chips. NP2kai's I-O DATA GA-1280A is not built in any NP2kai configuration.
 
 ## Tests

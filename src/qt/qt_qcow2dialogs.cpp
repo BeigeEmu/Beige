@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          QCOW2 hard disk tools: persistent dirty bitmaps (add, remove,
  *          enable, disable, clear, merge) and merging a disk into its
@@ -13,7 +13,7 @@
  *          The operations work on the image the machine has open, with
  *          the CPU thread parked so that no guest request runs meanwhile.
  *
- * Authors: 86Box contributors
+ * Authors: Beige contributors
  *
  *          Copyright 2026 86Box contributors.
  */
@@ -254,7 +254,7 @@ Qcow2BitmapDialog::report(int result)
     QString why = QString::fromUtf8(qcow2_strerror(result));
     if (result == QCOW2_ERR_UNSUPPORTED)
         why = tr("This is not possible here: version 2 images have no bitmaps, bitmaps left inconsistent by another program can only "
-                 "be removed, and while the image has bitmaps that 86Box does not understand, bitmaps can only be removed.");
+                 "be removed, and while the image has bitmaps that Beige does not understand, bitmaps can only be removed.");
     else if (result == QCOW2_ERR_EXISTS)
         why = tr("A bitmap of that name already exists.");
     QMessageBox::critical(this, tr("Bitmap operation failed"), why);

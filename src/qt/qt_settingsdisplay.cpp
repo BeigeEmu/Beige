@@ -37,8 +37,6 @@ extern "C" {
 #include <beige/config.h>
 #include <beige/vid_pc98_wab.h>
 #include <beige/vid_capture.h>
-#include <beige/vid_video_input.h>
-#include <beige/tv_station.h>
 }
 
 #include "qt_deviceconfig.hpp"
@@ -119,7 +117,6 @@ SettingsDisplay::SettingsDisplay(QWidget *parent)
     ui->checkBoxXga->setChecked(xga_standalone_enabled);
     ui->checkBoxDa2->setChecked(da2_standalone_enabled);
     ui->checkBoxWab->setChecked(pc98_wab_enabled);
-    ui->checkBoxWab->setChecked(pc98_wab_enabled);
 
     onCurrentMachineChanged(machine);
 }
@@ -146,7 +143,6 @@ SettingsDisplay::changed()
     has_changed  |= (ibm8514_standalone_enabled != (ui->checkBox8514->isChecked() ? 1 : 0));
     has_changed  |= (xga_standalone_enabled     != (ui->checkBoxXga->isChecked() ? 1 : 0));
     has_changed  |= (da2_standalone_enabled     != (ui->checkBoxDa2->isChecked() ? 1 : 0));
-    has_changed  |= (pc98_wab_enabled           != (ui->checkBoxWab->isChecked() ? 1 : 0));
     has_changed  |= (pc98_wab_enabled           != (ui->checkBoxWab->isChecked() ? 1 : 0));
     has_changed  |= (monitor_edid               != (ui->radioButtonCustom->isChecked() ? 1 : 0));
 
@@ -199,7 +195,6 @@ SettingsDisplay::save(int soft)
     ibm8514_standalone_enabled = ui->checkBox8514->isChecked() ? 1 : 0;
     xga_standalone_enabled     = ui->checkBoxXga->isChecked() ? 1 : 0;
     da2_standalone_enabled     = ui->checkBoxDa2->isChecked() ? 1 : 0;
-    pc98_wab_enabled           = ui->checkBoxWab->isChecked() ? 1 : 0;
     pc98_wab_enabled           = ui->checkBoxWab->isChecked() ? 1 : 0;
     monitor_edid               = ui->radioButtonCustom->isChecked() ? 1 : 0;
 
@@ -334,18 +329,6 @@ SettingsDisplay::on_pushButtonConfigureWab_clicked()
 }
 
 void
-SettingsDisplay::on_checkBoxWab_stateChanged(int state)
-{
-    ui->pushButtonConfigureWab->setEnabled(ui->checkBoxWab->isEnabled() && state == Qt::Checked);
-}
-
-void
-SettingsDisplay::on_pushButtonConfigureWab_clicked()
-{
-    wab_cfg_changed |= DeviceConfig::ConfigureDevice(&pc98_wab_device);
-}
-
-void
 SettingsDisplay::on_pushButtonConfigureDa2_clicked()
 {
     ps55da2_cfg_changed |= DeviceConfig::ConfigureDevice(&ps55da2_device);
@@ -360,12 +343,6 @@ SettingsDisplay::updateAccelerators()
     if (!machineHasPci)
         ui->checkBoxPowerVR->setChecked(false);
     ui->pushButtonConfigurePowerVR->setEnabled(machineHasPci && ui->checkBoxPowerVR->isChecked());
-
-    bool machineHasCbus = machine_has_bus(machineId, MACHINE_BUS_CBUS) > 0;
-    ui->checkBoxWab->setEnabled(machineHasCbus);
-    if (!machineHasCbus)
-        ui->checkBoxWab->setChecked(false);
-    ui->pushButtonConfigureWab->setEnabled(machineHasCbus && ui->checkBoxWab->isChecked());
 
     bool machineHasCbus = machine_has_bus(machineId, MACHINE_BUS_CBUS) > 0;
     ui->checkBoxWab->setEnabled(machineHasCbus);

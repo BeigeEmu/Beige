@@ -145,7 +145,7 @@ public:
            they are asked for once, here. Item values index the name lists;
            "" is the system default. */
         out_devices.push_back("");
-        add_device_list(out_devices, sound_backend_get_output_devices_of(sound_backend_current));
+        add_device_list(out_devices, sound_backend_get_output_devices());
         int selected = 0;
         for (size_t i = 0; i < out_devices.size(); i++) {
             output->Add((i == 0) ? "System Default" : out_devices[i].c_str(), (int32) i);
@@ -157,7 +157,7 @@ public:
         FillSampleRates();
 
         in_devices.push_back("");
-        add_device_list(in_devices, sound_backend_get_input_devices_of(sound_backend_current));
+        add_device_list(in_devices, sound_backend_get_input_devices());
         selected = -1;
         for (size_t i = 0; i < in_devices.size(); i++) {
             input->Add((i == 0) ? "System Default" : in_devices[i].c_str(), (int32) i);
@@ -379,7 +379,7 @@ private:
     void FillSampleRates()
     {
         int       rates[16] = { 0 };
-        const int count     = sound_backend_get_supported_rates_of(sound_backend_current, OutputDevice().c_str(), rates, 16);
+        const int count     = sound_backend_get_supported_rates(OutputDevice().c_str(), rates, 16);
 
         int target = sample_rate->Value(0);
         if (target == 0)

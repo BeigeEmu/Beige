@@ -126,6 +126,10 @@ static pc_timer_t kbd_ledblink_timer;
 
 int keyboard_repeat_mode = KEYBOARD_REPEAT_EMULATED;
 
+/* Host keys arrive on the GUI thread (and automation), the typematic is
+   published to the CPU thread under this lock (upstream PR 9497). */
+static mutex_t *keyboard_input_lock;
+
 /* Typematic for keyboards fed through keyboard_send. The thread that
    presses keys (UI, automation) only publishes the key to repeat, under
    keyboard_input_lock; the CPU thread starts and stops the timer in
@@ -278,6 +282,11 @@ keyboard_toggle_override(void)
 void
 keyboard_init(void)
 {
+    /* Created only once: a hard reset runs this function again while the
+       GUI thread may hold the lock. */
+    if (keyboard_input_lock == NULL)
+        keyboard_input_lock = thread_create_mutex();
+
     num_lock     = 0;
     caps_lock    = 0;
     scroll_lock  = 0;

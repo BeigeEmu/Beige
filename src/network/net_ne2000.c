@@ -419,6 +419,8 @@ lgy98_config_load(nic_t *dev)
         dev->base_irq = irq;
         nic_interrupt(dev, pending);
     }
+}
+
 /* Beige: the RTL8019AS's power down (CONFIG3 bit 1): the network interface
    and transceiver off, so nothing is sent or received; mode 2 (HLTCLK 'H')
    also stops the clock, leaving only HLTCLK (and the command register, to

@@ -1,5 +1,5 @@
 /*
- * 86Box experimental NEC PC-9821Ap2 machine definitions.
+ * Beige experimental NEC PC-9821Ap2 machine definitions.
  *
  * This file carries the machine configuration table, the public device
  * descriptor and the machine entry point. The shared PC-9801 motherboard

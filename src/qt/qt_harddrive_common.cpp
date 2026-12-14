@@ -244,22 +244,19 @@ Harddrives::populateBusChannels(QAbstractItemModel *model, int bus, SettingsBusT
     int            owned         = 0;
     const bool  is_ide  = (bus == HDD_BUS_IDE) || (bus == HDD_BUS_ATAPI);
     const bool  is_scsi = (bus == HDD_BUS_SCSI);
+    const bool  is_hdc  = (bus == HDD_BUS_MFM) || (bus == HDD_BUS_XTA) || (bus == HDD_BUS_ESDI);
     switch (bus) {
-        case HDD_BUS_MFM:
-            busRows = 2;
-            busesToCheck.append(HDD_BUS_MFM);
-            break;
         case HDD_BUS_SASI:
             busRows = 2;
             busesToCheck.append(HDD_BUS_SASI);
             break;
+        case HDD_BUS_MFM:
         case HDD_BUS_XTA:
-            busRows = 2;
-            busesToCheck.append(HDD_BUS_XTA);
-            break;
         case HDD_BUS_ESDI:
+            /* The one controller of the bus, to name on its channels (upstream PR 8946). */
+            owned   = hdcPlan(owners, bus);
             busRows = 2;
-            busesToCheck.append(HDD_BUS_ESDI);
+            busesToCheck.append(bus);
             break;
         case HDD_BUS_IDE:
             owned   = idePlan(owners, conflicts, &conflictCount);

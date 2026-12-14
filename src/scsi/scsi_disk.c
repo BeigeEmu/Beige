@@ -1054,10 +1054,10 @@ scsi_disk_command(scsi_common_t *sc, const uint8_t *cdb)
             scsi_disk_command_complete(dev);
             break;
 
-        /* SYNCHRONIZE CACHE (10) and (16): the whole image reaches stable
-           storage, whatever range the command names. A failed host flush
-           is logged but never fails the command. */
-        case GPCMD_SYNCHRONIZE_CACHE:
+        /* SYNCHRONIZE CACHE (16): the whole image reaches stable storage,
+           whatever range the command names. A failed host flush is logged
+           but never fails the command. (10) is below, with Beige's range
+           checks. */
         case GPCMD_SYNCHRONIZE_CACHE_16:
             if (hdd_image_flush(dev->id) < 0)
                 scsi_disk_log(dev->log, "Host flush of hard disk %i failed, ignored\n", dev->id);
@@ -1560,6 +1560,9 @@ atapi_out:
                      (dev->sector_len && (((uint64_t) dev->sector_pos + dev->sector_len - 1) > last_sector)))
                 scsi_disk_lba_out_of_range(dev);
             else {
+                /* Upstream PR 9708: the image reaches stable storage. */
+                if (hdd_image_flush(dev->id) < 0)
+                    scsi_disk_log(dev->log, "Host flush of hard disk %i failed, ignored\n", dev->id);
                 scsi_disk_set_phase(dev, SCSI_PHASE_STATUS);
                 scsi_disk_command_complete(dev);
             }

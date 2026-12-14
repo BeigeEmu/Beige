@@ -765,8 +765,8 @@ SettingsHarddisks::onTableRowChanged(const QModelIndex &currentRow)
     else
         populateAudioProfiles();
 
-    model = ui->comboBoxAudio->model();
-    match = model->match(model->index(0, 0), Qt::UserRole, audio);
+    auto *audioModel = ui->comboBoxAudio->model();
+    auto  match      = audioModel->match(audioModel->index(0, 0), Qt::UserRole, audio);
     if (!match.isEmpty())
         ui->comboBoxAudio->setCurrentIndex(match.first().row());
 

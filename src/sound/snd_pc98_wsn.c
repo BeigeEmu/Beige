@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Sound part of the MELCO WSN-A2F/A4F C-bus window accelerator:
  *          a YMF288 at 188h, 86-compatible FM, and a CS4231 at 0F40h laid
@@ -267,6 +267,8 @@ pc98_wsn_get_pcm_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
     pc98_wsn_snd_t *dev = (pc98_wsn_snd_t *) priv;
 
+    /* Beige: the source runs at the codec's rate (upstream's ad1848_set_source). */
+    sound_source_set_rate(dev->src_pcm, (dev->ad1848.enable && dev->ad1848.freq > 0) ? (double) dev->ad1848.freq : 0.0);
     ad1848_update(&dev->ad1848);
     for (int c = 0; c < len * 2; c += 2) {
         buffer[c] += (int32_t) low_fir_ad1848(0, (double) dev->ad1848.buffer[c]);
@@ -323,7 +325,6 @@ pc98_wsn_snd_init(const device_t *info)
     dev->src_pcm = sound_source_add_stream(I_NORMAL, pc98_wsn_get_pcm_buffer, dev);
     sound_source_set_label(dev->src_pcm, "WSN PCM");
     dev->ad1848.clock = sound_source_get_pos_ptr(dev->src_pcm);
-    ad1848_set_source(&dev->ad1848, dev->src_pcm);
 
     io_sethandler(0xa460, 1, pc98_wsn_id_in, NULL, NULL, pc98_wsn_id_out, NULL, NULL, dev);
     io_sethandler(PC98_WSN_PCM_BASE, 10, pc98_wsn_pcm_in, NULL, NULL, pc98_wsn_pcm_out, NULL, NULL, dev);

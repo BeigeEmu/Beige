@@ -1,8 +1,8 @@
 # QCOW2 hard disk images
 
-86Box reads and writes QCOW2 images, QEMU's native disk format, as hard
+Beige reads and writes QCOW2 images, QEMU's native disk format, as hard
 disk images. This document describes what the backend does and how the
-emulator uses it, where 86Box deliberately differs from QEMU, and what is
+emulator uses it, where Beige deliberately differs from QEMU, and what is
 still left out.
 
 The backend lives in `src/disk/`:
@@ -46,11 +46,11 @@ specifies them.
   differencing image asks for its parent (QCOW2, VHD or raw) and takes its
   size from it.
 - **Existing disks.** Settings → Hard disks → Existing… accepts `.qcow2`
-  and `.qcow` files made by 86Box or `qemu-img`. If the image's parent is
+  and `.qcow` files made by Beige or `qemu-img`. If the image's parent is
   not where the image says, the dialog offers to locate it and rewrites the
   parent's name in the image.
 - **Encrypted images** (AES or LUKS) are not supported; `qemu-img convert`
-  makes an unencrypted copy that 86Box can use.
+  makes an unencrypted copy that Beige can use.
 - **External data files** in the image's own directory are used silently;
   one anywhere else is used only after the user agrees, and the answer is
   remembered for that disk.
@@ -70,7 +70,7 @@ specifies them.
     parent and empties it (see [Commit](#commit)).
 - **Configuration.** `hdd_NN_fn` names the image as before. New keys:
   `hdd_NN_safe_writes` (0 or 1) and `hdd_NN_qcow2_data_file` (a data file
-  the user allowed). For an image with a backing file, 86Box records the
+  the user allowed). For an image with a backing file, Beige records the
   resolved backing file in `hdd_NN_vhd_parent`, as for differencing VHDs,
   so that a deleted image is recreated empty on top of the same parent.
 
@@ -82,9 +82,9 @@ An image is QCOW2 when its name ends in `.qcow2` or `.qcow` **and** it
 starts with the QCOW2 signature (`QFI\xfb`). The signature alone never
 decides. A guest can write anything into the first sector of a raw image,
 including a QCOW2 header that names a host file such as `~/.ssh/id_rsa` as
-backing file; if 86Box then opened that raw image as QCOW2, the guest
+backing file; if Beige then opened that raw image as QCOW2, the guest
 would read the host file at the next start (this was CVE-2008-2004 in
-QEMU). A QCOW2 file named `.img` is therefore a raw image to 86Box.
+QEMU). A QCOW2 file named `.img` is therefore a raw image to Beige.
 
 Version 1 images (QEMU's old "qcow" format) share the signature and are
 refused; `qemu-img convert -O qcow2` turns one into a QCOW2 image.
@@ -235,11 +235,11 @@ read, and rewritten uncompressed when the guest writes to them.
   Version 2 images with snapshots are not resized (as in QEMU).
 - Persistent bitmaps follow the image, as in QEMU 5.0 and later: new
   granules are clear and granules past a smaller end are dropped. Images
-  with bitmaps that 86Box does not understand are not resized.
+  with bitmaps that Beige does not understand are not resized.
 
 ### Internal snapshots
 
-86Box does not take, revert to or delete internal snapshots (see
+Beige does not take, revert to or delete internal snapshots (see
 `disk-image-snapshots-and-compaction.md`), but it keeps those that
 `qemu-img snapshot` made:
 
@@ -425,7 +425,7 @@ room.
 
 Checked against `qemu-img` and `qemu-io` 8.2.2.
 
-| Behaviour | QEMU | 86Box | Why |
+| Behaviour | QEMU | Beige | Why |
 |---|---|---|---|
 | Recognition | By signature | By extension and signature | A guest-written header must not name host files (CVE-2008-2004) |
 | Relative data file names | Resolved against the current working directory | Resolved against the image's directory | Predictable; the same as backing files |
@@ -438,7 +438,7 @@ Checked against `qemu-img` and `qemu-io` 8.2.2.
 
 | Limit | Value |
 |---|---|
-| Virtual size of images 86Box creates or grows | 127 GB (`HDD_MAX_IMAGE_BYTES`); larger images open |
+| Virtual size of images Beige creates or grows | 127 GB (`HDD_MAX_IMAGE_BYTES`); larger images open |
 | Cluster size | 512 bytes to 2 MiB; with subclusters at least 16 KiB |
 | Reference count width | 1 to 64 bits |
 | Backing chain | 16 images |
@@ -455,9 +455,9 @@ layer with real files: model-based random I/O, every feature above,
 images with snapshots made by `qemu-img`, and bitmap changes and repairs
 with every write failing in turn. When `qemu-img` (and,
 for some tests, `qemu-io`) is installed at configure time, images written
-by 86Box must pass `qemu-img check` with neither corruptions nor leaks and
+by Beige must pass `qemu-img check` with neither corruptions nor leaks and
 read back identically through `qemu-img convert`, and images written by
-QEMU must read back identically through 86Box. Without QEMU's tools those
+QEMU must read back identically through Beige. Without QEMU's tools those
 checks are skipped. See `tests/disk/README.md`.
 
 ## Not implemented
@@ -469,9 +469,9 @@ checks are skipped. See `tests/disk/README.md`.
   and 5) only for QCOW2 disks without a backing file or with version 3.
 - **Encryption.** Images with `crypt_method` 1 (legacy AES) or 2 (LUKS)
   are refused; `qemu-img convert` without encryption options makes a copy
-  86Box can use.
+  Beige can use.
 - **Creating images with external data files.** Use `qemu-img create`;
-  86Box opens them.
+  Beige opens them.
 - **Other backing formats.** VMDK, VHDX and other parents, and `json:` or
   protocol backing names, are refused; `qemu-img convert` the parent to
   QCOW2, VHD or raw.

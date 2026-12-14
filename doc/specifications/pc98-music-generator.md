@@ -9,7 +9,7 @@ card when using software written for it.
 ## Firmware
 
 Place dumps of the NEC VFZ02 and VFZ01 ROMs in `roms/sound/pc9801_14/` in an
-86Box ROM root. The checksums below were verified against the files used to
+Beige ROM root. The checksums below were verified against the files used to
 test the board. A pre-interleaved 16 KiB `music14.rom` also works.
 
 | File | Bus lane | Size | CRC32 | SHA-1 |
@@ -35,7 +35,7 @@ The default 16 KiB ROM window ends at `CFFFFh`. The loader accepts an exact-size
 | VFZ01 and VFZ02 | Parallel ROMs on the 16-bit C-BUS data lanes |
 | Output | 3.5 mm stereo line output and an onboard mono speaker. Four footage trims, two center-channel trims, and a speaker volume control |
 
-The C-BUS device uses 86Box's PPI, 8253 and PIC implementations. The TMS3631
+The C-BUS device uses Beige's PPI, 8253 and PIC implementations. The TMS3631
 model follows the pitch dividers, write protocol, and footage assignments
 documented in the June 1983 issue of *Transistor Gijutsu*, pp. 261–273. The
 RI104 renderer averages the four footage signals over each audio sample.

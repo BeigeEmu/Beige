@@ -522,7 +522,7 @@ i8018x_pcb_icu_peek(struct i8018x_pcb_t *pcb)
    to clear, and answer its index (-1 when there is none). The cascade
    acknowledge is the caller's: a read of the poll register runs none. */
 static int
-i8018x_pcb_icu_take(struct i8018x_pcb_t *pcb)
+i8018x_pcb_icu_take_src(struct i8018x_pcb_t *pcb)
 {
     int i = i8018x_pcb_icu_peek(pcb);
 
@@ -556,7 +556,7 @@ i8018x_pcb_icu_acknowledge(struct i8018x_pcb_t *pcb)
     if (pcb == NULL)
         return 0;
 
-    int i = i8018x_pcb_icu_take(pcb);
+    int i = i8018x_pcb_icu_take_src(pcb);
 
     if (i < 0)
         return 0;
@@ -855,7 +855,7 @@ i8018x_pcb_read_word(struct i8018x_pcb_t *dev, uint16_t off)
         return (i < 0) ? 0x0000u : (uint16_t) (I8018X_ICU_POLL_INTREQ | i8018x_icu_type[i]);
     }
     if (off == I8018X_ICU_POLL) {
-        int i = i8018x_pcb_icu_take(dev);
+        int i = i8018x_pcb_icu_take_src(dev);
 
         return (i < 0) ? 0x0000u : (uint16_t) (I8018X_ICU_POLL_INTREQ | i8018x_icu_type[i]);
     }

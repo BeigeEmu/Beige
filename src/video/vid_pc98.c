@@ -140,6 +140,7 @@ typedef struct pc98_plane_map_t {
 struct pc98_86box_t {
     pc98_video_t     core;
     monitor_t       *monitor;
+    video_timing_t   timing; /* Beige: the card's own bus costs */
     uint32_t       (*linear_graphics)[PC98_MAX_WIDTH];
     /* Even entries mark cached graphics. Odd entries mark rows to interpolate. */
     uint8_t          linear_rows[PC98_MAX_LINES];
@@ -1223,7 +1224,7 @@ agdc_out(uint16_t port, uint8_t val, void *priv)
  * identity mapping, and 053Dh bit 1 shows the RAM at E8000h-FFFFFh in place of
  * the BIOS ROM whenever 043Dh selects the normal BIOS.  The other 053Dh bits
  * (2, 4, 6) are stored but not modelled.  The RAM is kept apart from the
- * 384 KiB hole backing that 86Box remaps to the top of memory.
+ * 384 KiB hole backing that Beige remaps to the top of memory.
  */
 #define PC98_SHADOW_BASE       0x000c0000u
 #define PC98_SHADOW_SIZE       0x00040000u
@@ -2467,7 +2468,7 @@ pc98_vram_begin(pc98_86box_t *d, unsigned index, int write)
      * transfer, as other ISA video does: free VRAM lets fast CPUs finish
      * screen work within a frame, which games timed for 8-16 MHz miss. */
     if (d->core.model != PC98_MODEL_VX || !cpu_pc98_vx_bus_active() || !TIMER_USEC) {
-        cycles -= write ? video_timing_write_b : video_timing_read_b;
+        cycles -= write ? video_timing_get(&d->timing)->write_b : video_timing_get(&d->timing)->read_b;
         return;
     }
     if (index) {
@@ -3621,7 +3622,7 @@ pc98_init(const device_t *info)
     }
 
     d->monitor = video_monitor_pending;
-    video_inform_card(NULL, &pc98_timings, VIDEO_FLAG_TYPE_SPECIAL, d->monitor);
+    video_inform_card(&d->timing, &pc98_timings, VIDEO_FLAG_TYPE_SPECIAL, d->monitor);
     d->need_resize = 1;
     pc98_active    = d; /* this device now owns the display; see pc98_scan_tick */
     pc98_gfx_mode_sync(d);

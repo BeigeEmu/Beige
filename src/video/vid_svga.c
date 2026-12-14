@@ -93,7 +93,7 @@ svga_text_mode(uint32_t *base)
     static const uint32_t map_base[4] = { 0xa0000, 0xa0000, 0xb0000, 0xb8000 };
     const svga_t         *svga        = svga_pri;
 
-    if ((svga == NULL) || (svga->monitor_index != 0))
+    if ((svga == NULL) || (svga->monitor != video_primary_monitor))
         return -1;
     if ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1))
         return 0;

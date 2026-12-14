@@ -782,8 +782,8 @@ pc98_86_set_internal_enabled(int enable)
     }
 
     timer_stop(&dev->dac_timer);
-    dev->fm_irq = dev->pcm_irq = dev->pcm_line = dev->pcm_req = 0;
-    dev->head = dev->tail = dev->count = 0u;
+    dev->fm_irq = dev->pcm_irq = dev->pcm_line = 0;
+    dev->head = dev->count = 0u;
     dev->dac_l = dev->dac_r = 0;
     memset(dev->pcm_buffer, 0, sizeof(dev->pcm_buffer));
     dev->pcm_buffer_pos = 0;

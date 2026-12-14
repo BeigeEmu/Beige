@@ -262,7 +262,7 @@ unsigned long CSAASoundInternal::GetCurrentSampleRate(void)
 	}
 }
 
-/* 86Box: always compiled in; the callers below reference nBoost unconditionally. */
+/* Beige: always compiled in; the callers below reference nBoost unconditionally. */
 #define DO_BOOST
 
 void scale_for_output(unsigned int left_input, unsigned int right_input,

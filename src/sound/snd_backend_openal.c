@@ -497,7 +497,7 @@ openal_init(void)
     dev->Device = alcOpenDevice(dev_name);
 
     /* The configured device may no longer exist, or be one of a sound
-       backend that 86Box no longer has: then the system default. */
+       backend that Beige no longer has: then the system default. */
     if ((dev->Device == NULL) && (dev_name != NULL)) {
         dev->Device = alcOpenDevice(NULL);
         is_default  = 1;
@@ -587,7 +587,7 @@ openal_init_input(UNUSED(void *priv), const int sample_rate)
     }
 
     /* The configured device may no longer exist, or be one of a sound
-       backend that 86Box no longer has: then the system default. */
+       backend that Beige no longer has: then the system default. */
     if ((in->device == NULL) && (cap_name != NULL)) {
         in->rate   = sample_rate;
         in->device = openal_capture_try(NULL, in->rate, &in->channels);

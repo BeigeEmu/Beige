@@ -6063,9 +6063,7 @@ keyboard_at_init(const device_t *info)
     dev->type = (info->local & ~FLAG_PS55_KBD) | device_get_config_int("keys");
     dev->ps55 = !!(info->local & FLAG_PS55_KBD);
 
-    if (dev->lk250) {
-        keyboard_set_soft_layout(KBD_SOFT_LK250);
-    } else if (dev->ps55) {
+    if (dev->ps55) { /* Beige: no LK250 */
         keyboard_set_soft_layout(KBD_SOFT_PS55);
     } else if (dev->type & FLAG_AX) {
         keyboard_set_soft_layout(KBD_SOFT_AX);

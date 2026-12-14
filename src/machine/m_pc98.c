@@ -3774,7 +3774,7 @@ pc98_sdip_filename(pc98_model_t model)
 /* DA 861Eh bit5=0 removes the 128KB at 80000h-9FFFFh: the real machine
  * reads/writes it as absent (DAMAP LOW 0/32), while bit5=1 maps it as the
  * top 128KB of the 640KB base (32/32).  Reads return open-bus FFh and writes
- * are discarded, which is how the 86Box memory core exposes an absent range. */
+ * are discarded, which is how the Beige memory core exposes an absent range. */
 static uint8_t
 pc98_da_ram_hole_read_b(uint32_t addr, void *priv)
 {
@@ -3823,7 +3823,7 @@ pc98_da_ram_hole_write_l(uint32_t addr, uint32_t val, void *priv)
     (void) priv;
 }
 
-/* PC-H98S RAM at E0000h-EFFFFh.  86Box models the PC-98 A0000h-FFFFFh aperture
+/* PC-H98S RAM at E0000h-EFFFFh.  Beige models the PC-98 A0000h-FFFFFh aperture
  * as a hole, but the H98S ITF runs its RAM patterns over three 64 KiB blocks
  * there, A0000h, C0000h and E0000h (hcz8k[0B139]), and reports MEMORY ERROR at
  * E0000h when nothing holds the data.  The other two blocks are backed by the
@@ -3916,7 +3916,7 @@ pc98_sdip_translate(pc98_mb_t *d)
          * bytes and stores 881Eh/8B1Eh as two more.  It has no bank latch.
          * dsw1 bit 0 is the physical display-type switch and reads as the
          * DA high-resolution default; 841Eh bit 0 is parity, not SW1-1.
-         * 861Eh bit 0/1 have the opposite polarity to 86Box's dsw3 FDD
+         * 861Eh bit 0/1 have the opposite polarity to Beige's dsw3 FDD
          * mode bits.  861Eh bit 5 is the internal-RAM-space switch; it
          * drives dsw3 bit 5 inverted so 7FDBh bit 6 reads 0 for 640KB
          * (real DADIP 02h) and 1 for 512KB.  Bit 7 is parity, not SW3-8. */
@@ -4394,7 +4394,7 @@ pc98_bx4_cfg_out(uint16_t port, uint8_t val, void *priv)
  * The real bank sizes depend on the fitted SIMMs, which the machine
  * configuration does not describe, so the installed RAM is laid out as the
  * largest power-of-two bank up to 16 MiB at the bottom, then further
- * power-of-two banks up to 16 MiB, largest first, each in 86Box's RAM array
+ * power-of-two banks up to 16 MiB, largest first, each in Beige's RAM array
  * right after the previous one.  While the rows map those banks back to back
  * (the normal state after POST) the ordinary flat RAM mapping stays in
  * place; otherwise a decoding mapping replaces it from 1 MiB to 256 MiB.
@@ -4849,7 +4849,7 @@ pc98_h98s_sasi_capacity(void *priv, unsigned unit)
     return (d->h98s && (unit == 0u)) ? d->sasi_blocks : 0u;
 }
 
-/* The H98S wires its built-in SASI completion to slave IR1 (86Box's flattened
+/* The H98S wires its built-in SASI completion to slave IR1 (Beige's flattened
  * IRQ9), whose vector is INT 11h; the ITF handler at hcz8k[0x1BF15] sets
  * [055Fh] bit 0 from the status phase. */
 /* The ITF reaches its first FDD/SASI completion before the PIC ICW setup at
@@ -5170,7 +5170,7 @@ pc98_cpu_reset_out(uint16_t port, uint8_t val, void *priv)
     flushmmucache();
 }
 
-/* Whether bank 0 or 1 of the onboard IDE interface (IDE board 0 or 1: 86Box
+/* Whether bank 0 or 1 of the onboard IDE interface (IDE board 0 or 1: Beige
  * channels 0-1 or 2-3, a bank's master and slave) has a device. */
 static int
 pc98_onboard_ide_present(unsigned bank)
@@ -5409,6 +5409,7 @@ pc98_install_io(pc98_mb_t *d)
      * a second handler would AND its 00h into every read. */
     if (d->model == PC98_MODEL_AP2) {
         io_sethandler(0x0534, 1, pc98_i486_cpu_mode_in, NULL, NULL, NULL, NULL, NULL, d);
+    }
     if (d->model == PC98_MODEL_DA) {
         /* Three software-DIP bytes plus the stored 881Eh/8B1Eh; the DA
          * has no bank latch (bauxite wiki, Undoc2 io_sdip.txt). */

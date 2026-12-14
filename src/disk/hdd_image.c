@@ -297,7 +297,7 @@ qcow2_allow_data_file(void *opaque, const char *image, const char *data_file)
 
     snprintf(message, sizeof(message),
              "The QCOW2 image\n%s\nkeeps its data in a file outside its own directory:\n%s\n\n"
-             "86Box will write to that file. Only allow this if you trust the image.\n\nAllow it?",
+             "Beige will write to that file. Only allow this if you trust the image.\n\nAllow it?",
              image, data_file);
     if (ui_msgbox_header(MBX_WARNING | MBX_QUESTION_YN, "QCOW2 data file", message) != 1)
         return 0;

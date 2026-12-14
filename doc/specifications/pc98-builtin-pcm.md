@@ -45,7 +45,7 @@ clear the three blocks do not answer: reads give FFh and writes are ignored.
 | +6 | CS4231 status |
 | +7 | CS4231 PIO data |
 
-Offsets +4..+7 are 86Box's CS4231 (`snd_ad1848.c`, `AD1848_TYPE_CS4231`),
+Offsets +4..+7 are Beige's CS4231 (`snd_ad1848.c`, `AD1848_TYPE_CS4231`),
 with its mode 2 registers, timer, capture and playback. The configuration
 register picks the interrupt and the DMA channel:
 
@@ -104,7 +104,7 @@ The [MiSTer PC-9821 core](https://github.com/doublej472/MiSTer_PC9821)
 captured the machine with the setting "used" (`docs/bios-setup.md`, "The
 built-in sound"; `docs/probes/XE10CFG-XE10-CFGSND.TXT`):
 
-| | Real Xe10 | 86Box after POST, factory settings |
+| | Real Xe10 | Beige after POST, factory settings |
 |---|---|---|
 | 0F40h-0F48h | 20 FF FF 04 13 08 CC 7F A2 | 20 FF FF 04 13 08 CC FF A2 |
 | A460h | 73h | 73h |
@@ -130,7 +130,7 @@ board's own.
   that bit has no modelled effect, and nothing in the firmware reads it back.
   Index 69h reads 30h while the built-in sound is fitted and 38h otherwise.
 * The CS4231's PIO capture register reads FFh where the machine read 7Fh.
-* The codec's audio paths are 86Box's generic CS4231. No PC-98 driver has
+* The codec's audio paths are Beige's generic CS4231. No PC-98 driver has
   been run against it yet; playback and capture through the Windows 95 or
   DOS drivers are unverified.
 

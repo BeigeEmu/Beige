@@ -1614,7 +1614,7 @@ machine_at_m919_init(const machine_t *model)
    is not modelled beyond that), and NO onboard Super I/O / FDC / COM / LPT -
    onboard is IDE only (UM8886BF). The UM8663BF added below therefore stands
    in for the add-in ISA I/O card such a board needs for FDC/COM/LPT/game
-   (86Box has no ISA multi-I/O card; without it floppies/COM/LPT could not
+   (Beige has no ISA multi-I/O card; without it floppies/COM/LPT could not
    work at all). PCI slot IRQ rotations below follow the BIOS $IRT records
    verbatim: dev12 (1,2,3,4), dev13 (2,3,4,1), dev14 (3,4,1,2), dev15 (4,1,2,3)
    ($IRT header is 04 03: four records follow, but AMI's INT1A B10E handler

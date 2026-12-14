@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * 86Box    Intel 8255A core for the PC-9801-14.
+ * Beige    Intel 8255A core for the PC-9801-14.
  */
 #include <string.h>
 #include <beige/pc98_ppi8255.h>

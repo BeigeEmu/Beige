@@ -1,5 +1,5 @@
 /*
- * 86Box experimental NEC PC-9801 series machine definitions.
+ * Beige experimental NEC PC-9801 series machine definitions.
  *
  * This file carries the per-machine configuration tables, the public device
  * descriptors and the machine entry points. The shared motherboard

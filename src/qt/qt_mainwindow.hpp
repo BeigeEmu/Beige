@@ -208,7 +208,6 @@ private:
     // Blit workers read monitor-to-window bindings while the GUI can swap them.
     std::shared_mutex             monitorRoutingMutex;
     SoftKeyboardWindow            *softKeyboard = nullptr;
-    class PcCardMenu              *pcCardMenu   = nullptr;
 
     bool hasKanaLock();
     bool confirmHardReset();

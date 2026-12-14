@@ -2994,14 +2994,24 @@ MainWindow::on_actionSound_gain_triggered()
     gain.exec();
 }
 
+void
 MainWindow::showSoftKeyboard(bool show)
+{
     if (!softKeyboard) {
+        if (!show)
+            return;
         softKeyboard = new SoftKeyboardWindow(this);
         connect(softKeyboard, &SoftKeyboardWindow::visibilityChanged, this, [this](bool visible) {
             ui->actionSoftware_keyboard->setChecked(visible);
             softKeyboard->saveSettings();
+            config_save();
+        });
+    }
     softKeyboard->setVisible(show);
+    if (show)
         softKeyboard->raise();
+}
+
 /* The list is built each time the menu opens, as the settings may have
    changed the device. Models::Devices() keeps the table until the settings
    dialog closes, so the devices that have to look for files (ROMs, CLAP

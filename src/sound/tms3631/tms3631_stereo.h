@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * 86Box    Texas Instruments TMS3631 tone generator.
+ * Beige    Texas Instruments TMS3631 tone generator.
  */
 /* Stereo box-filtered output for hosts that mix individual TMS3631 channels. */
 #ifndef TMS3631_STEREO_H

@@ -119,7 +119,7 @@ SettingsSound::SettingsSound(QWidget *parent)
            offered by the output device chosen in Preferences. */
         QByteArray devName   = QString(sound_output_device).toUtf8();
         int        rates[16] = { 0 };
-        const int  count     = sound_backend_get_supported_rates_of(sound_backend_current, devName.constData(), rates, 16);
+        const int  count     = sound_backend_get_supported_rates(devName.constData(), rates, 16);
         auto      *modelSR   = ui->comboBoxSampleRate->model();
         auto       removeSR  = modelSR->rowCount();
         int        selected  = 0;

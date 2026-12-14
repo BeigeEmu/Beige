@@ -1,5 +1,5 @@
 /*
- * 86Box experimental NEC PC-H98 series machine definitions.
+ * Beige experimental NEC PC-H98 series machine definitions.
  *
  * This file carries the PC-H98S configuration table, the public device
  * descriptor and the machine entry point. The shared PC-9801 motherboard

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * 86Box    NEC PC-9801-14 Music Generator Board (G9VFZ).
+ * Beige    NEC PC-9801-14 Music Generator Board (G9VFZ).
  *
  *          The 8255 drives the RI104 and its two envelope DACs. The
  *          independent 8253 supplies the music BIOS with interrupts on

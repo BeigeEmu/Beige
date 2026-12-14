@@ -147,7 +147,7 @@ pc98_rom_has_size(const char *path, size_t bytes)
  *   merged 10000-27FFF  bank 0, window E8000-FFFFF
  *   merged 28000-3FFFF  bank 1, window E8000-FFFFF
  *
- * 86Box keeps the VX 0x30000 IPL layout, so copy both 96 KiB banks:
+ * Beige keeps the VX 0x30000 IPL layout, so copy both 96 KiB banks:
  *
  *   merged 10000-27FFF -> ipl 00000-17FFF
  *   merged 28000-3FFFF -> ipl 18000-2FFFF

@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * 86Box    Texas Instruments TMS3631 tone generator.
+ * Beige    Texas Instruments TMS3631 tone generator.
  */
 #ifndef TMS3631_H
 #define TMS3631_H

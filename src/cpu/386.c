@@ -30,7 +30,6 @@
 #include <beige/plat_unused.h>
 #include <beige/gdbstub.h>
 #include <beige/debug_cmd.h>
-#include <beige/debugger.h>
 #include <beige/automation.h>
 #ifndef OPS_286_386
 #    define OPS_286_386

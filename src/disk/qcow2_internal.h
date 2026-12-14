@@ -1,17 +1,17 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Internals shared by the parts of the QCOW2 backend:
  *          qcow2.c (host I/O, reference counts, mapping, guest I/O),
  *          qcow2_open.c (opening, creating) and qcow2_meta.c (the snapshot
  *          table, checks and repair, chain operations) and qcow2_bitmap.c.
  *
- * Authors: 86Box contributors
+ * Authors: Beige contributors
  *
  *          Copyright 2026 86Box contributors.
  */

@@ -1,14 +1,14 @@
 /*
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * 86Box    Intel 8255A interface for the PC-9801-14.
+ * Beige    Intel 8255A interface for the PC-9801-14.
  */
 /*
  * Intel 8255A PPI core used by the experimental PC-98 motherboard.
  *
- * Clean implementation for 86Box.  The callback-oriented shape follows the
+ * Clean implementation for Beige.  The callback-oriented shape follows the
  * author's earlier neetburst/c8255 experiments, but this file is a fresh
- * implementation suitable for 86Box's GPL-2.0-or-later tree.
+ * implementation suitable for Beige's GPL-2.0-or-later tree.
  */
 #ifndef EMU_86BOX_PC98_PPI8255_H
 #define EMU_86BOX_PC98_PPI8255_H

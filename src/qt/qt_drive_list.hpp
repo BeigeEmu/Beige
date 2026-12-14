@@ -1,7 +1,7 @@
 /*
- * 86Box    Qt drive lists and per-drive properties.
+ * Beige    Qt drive lists and per-drive properties.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *          SPDX-License-Identifier: GPL-2.0-or-later
  */
 #pragma once

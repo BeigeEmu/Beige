@@ -1,17 +1,17 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Definitions for the QCOW2 disk image backend.
  *
  *          See doc/specifications/qcow2-disk-images.md for what is
  *          supported and how.
  *
- * Authors: 86Box contributors
+ * Authors: Beige contributors
  *
  *          Copyright 2026 86Box contributors.
  */
@@ -170,7 +170,7 @@ extern int qcow2_grow(qcow2_t *q, uint64_t new_size);
 extern int qcow2_shrink(qcow2_t *q, uint64_t new_size);
 
 /* Persistent dirty bitmaps, as 'qemu-img bitmap' manages them. An enabled
-   bitmap records every write while the image is open in 86Box. */
+   bitmap records every write while the image is open in Beige. */
 typedef struct qcow2_bitmap_info_t {
     char     name[1024];
     uint64_t granularity; /* Guest bytes per bit. */

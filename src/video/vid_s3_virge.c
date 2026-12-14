@@ -1857,7 +1857,7 @@ s3_virge_wait_fifo_idle(virge_t *virge)
 /*
  * The S3d FIFO has 16 slots, fewer than the registers of a triangle, so on
  * the chip a program is never more than about a triangle ahead of the
- * engine when it next touches video memory. 86Box queues up to 256
+ * engine when it next touches video memory. Beige queues up to 256
  * triangles, so let the CPU's own frame buffer accesses wait for them.
  */
 static void

@@ -42,7 +42,6 @@
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 #include <beige/gdbstub.h>
-#include <beige/debugger.h>
 #include <beige/automation.h>
 #ifdef USE_DYNAREC
 #    include "codegen.h"

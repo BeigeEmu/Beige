@@ -30,6 +30,7 @@
 #include <QLineEdit>
 #include <QLabel>
 #include <QDir>
+#include <QScreen>
 #include <QSettings>
 #include <QSet>
 #include <QStandardItemModel>

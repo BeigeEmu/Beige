@@ -29,7 +29,7 @@ extern "C" {
 #include "beige/scsi_tape.h"
 #include "beige/device.h"
 #include "beige/hdc_ide.h"
-#include "beige/86box.h"
+#include <beige/beige.h>
 #include "beige/fdd.h"
 }
 

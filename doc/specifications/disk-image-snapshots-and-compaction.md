@@ -1,14 +1,14 @@
 # Disk image snapshots and compaction
 
 **Status: specification, not implemented.** This document specifies three
-hard disk image operations that 86Box does not have yet:
+hard disk image operations that Beige does not have yet:
 
 - [Internal snapshots of QCOW2 images](#qcow2-internal-snapshots): take,
   revert to and delete;
 - [Compaction of QCOW2 images](#qcow2-compaction);
 - [Compaction of VHD images](#vhd-compaction), dynamic and differencing.
 
-What 86Box already does with QCOW2 images, including keeping the
+What Beige already does with QCOW2 images, including keeping the
 snapshots that `qemu-img` made, is in `qcow2-disk-images.md`; this
 document builds on it and uses its terms. The format references are
 QEMU's
@@ -115,7 +115,7 @@ the snapshot holds every write the guest made.
 `qcow2_snapshot_revert()`:
 
 1. Determines the new size: the snapshot's `disk_size`. If it differs from
-   the current size while the image has bitmaps 86Box does not understand,
+   the current size while the image has bitmaps Beige does not understand,
    the revert is refused (`QCOW2_ERR_UNSUPPORTED`): those bitmaps cannot be
    resized.
 2. Loads the snapshot's L1 table and adds one reference to everything it
@@ -185,7 +185,7 @@ confirmation) and *Close*. For a read-only image the table is shown and
 the buttons are disabled. Errors are shown with the backend's message;
 for `QCOW2_ERR_UNSUPPORTED` the dialog explains that images with an
 external data file cannot have snapshots, and that a snapshot of another
-disk size cannot be reverted to while the image has bitmaps that 86Box
+disk size cannot be reverted to while the image has bitmaps that Beige
 does not understand.
 
 The hard disk tooltip already shows the number of snapshots.
@@ -279,7 +279,7 @@ button and finally the file size before and after in MiB, prefixed with
 - **Fixed** VHDs are refused: their size is fixed by the format. (Making
   their zeroed ranges sparse on the host file system is a separate
   feature, not specified here.)
-- The image is read and written through MiniVHD, which 86Box carries in
+- The image is read and written through MiniVHD, which Beige carries in
   `src/disk/minivhd/`; compaction is added there as
   `mvhd_compact(MVHDMeta *vhdm, const MVHDCompactOptions *, MVHDCompactResult *, int *err)`,
   with the same progress and stop semantics as for QCOW2, and called from
@@ -399,4 +399,4 @@ files, as the existing QCOW2 tests do:
 With `qemu-img` installed, every image must afterwards pass `qemu-img
 check` (QCOW2) and read back identically through `qemu-img convert`
 before and after the operation; `qemu-img snapshot -l` and `-a` must see
-the snapshots 86Box took.
+the snapshots Beige took.

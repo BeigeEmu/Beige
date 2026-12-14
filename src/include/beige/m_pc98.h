@@ -1,5 +1,5 @@
 /*
- * 86Box experimental NEC PC-9801 series main framework.
+ * Beige experimental NEC PC-9801 series main framework.
  *
  * VERY IMPORTANT FOR CONTRIBUTERS:
  * This is deliberately a PC-98 motherboard, not an AT with ports moved around.

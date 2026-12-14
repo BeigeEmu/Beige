@@ -43,6 +43,7 @@
 #ifndef EMU_NETWORK_H
 #define EMU_NETWORK_H
 #include <stdint.h>
+#include <beige/thread.h>
 
 /* Network provider types. */
 #define NET_TYPE_NONE     0 /* use the null network driver */
