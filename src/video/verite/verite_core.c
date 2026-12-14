@@ -4018,6 +4018,21 @@ verite_core_set_v2x00(verite_core *core, const uint8_t *rom, size_t len)
     core_reset(core, true);
 }
 
+/* Beige: Creative's CT6240 has a 128 KB flash the V1000 reads at FFF00000h
+   (upstream PR 9693): its first 32 KB the x86 BIOS, the CGL loader at 10000h
+   (FFF10000h, which Creative's CGL modules copy to local memory and start), the
+   reset loop at 1FFF0h. It takes the place of rom_image(): the ROM's area is
+   decoded from FF000000h, so FFF00000h is its offset 0 and the reset vector
+   FFFFFFF0h its 1FFF0h. Stored big-endian, as rom_word() reads it. */
+void
+verite_core_set_flash(verite_core *core, const uint8_t *flash, size_t len)
+{
+    if (!core || !flash || (len != ROM_SIZE) || core->v2x00)
+        return;
+    memcpy(core->rom, flash, ROM_SIZE);
+    core_reset(core, true);
+}
+
 void
 verite_core_trace(verite_core *core, uint64_t count)
 {

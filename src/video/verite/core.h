@@ -14,6 +14,11 @@ verite_core *verite_core_new(void);
 /* A V2100 or V2200: the RISC's ROM is `rom` (the board's BIOS as the host
    sees it, `len` bytes), and the triangle and fill engines are there. */
 void         verite_core_set_v2x00(verite_core *core, const uint8_t *rom, size_t len);
+/* Beige: a V1000 board with a flash part the RISC reads (Creative's 3D Blaster
+   PCI, CT6240): `len` bytes (128 KB) at FFF00000h, mirrored over the ROM's
+   area, in place of the synthesized ROM. Its words are big-endian, as the
+   RISC fetches them. */
+void         verite_core_set_flash(verite_core *core, const uint8_t *flash, size_t len);
 void         verite_core_free(verite_core *core);
 /* Trace the RISC's next `count` instructions into the log (debug_cmd dev trace). */
 void         verite_core_trace(verite_core *core, uint64_t count);
