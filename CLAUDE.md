@@ -154,6 +154,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   9429): every drive has `<drv>_mount/eject/reload()`, frontends call `media_mount/eject/reload()`, drivers report changes
   with `media_changed()` (indicators, config save, `UI_NOTIFY_MEDIA`); upstream's CD burning and USB flash parts are not
   here. Tests: `tests/utils/runctl_pacing_test.c`, `media_test.c`.
+  2026-12-14: from upstream after 86Box@b0d8a70c6 up to a835369e2 (`Reports\Upstream sync 2026-12-14.md`), the owner picked
+  229 PRs, 31 direct commits, the merge d5ceeb06f (PC-9821Ap2), the open PRs 9653/9793/9817/8829/8917 and fork work (WNT50's
+  PC-H98S `nesa` and `mindset`, Cacodemon345's A20/CRTV/VRAM commits, gmcn42's S3 blits). 9615: the sound backend selector is
+  gone, OpenAL only (`sound_backend_get_output_devices()`, `_get_input_devices()`, `_get_supported_rates()`). 9542 moved C/MS
+  to SAASound; its legacy core keeps Beige's SAA1099 envelopes (9564 by hand). 9493: the EMU8000 renders on the sound worker
+  (`snd_worker.c`) from a copy of Beige's AWE32Emu chip, never while `EMU8K_TRACE`/`AWE32_WAV`/`EMU8K_STATE_DUMP` is set.
+  The USB keyboard (`src/usb/usb_hid.c`, 9787 by hand) is a composite device: interface 1, Consumer Control (report ID 1) and
+  System Control (report ID 2) on endpoint 82h, its HID descriptor before the endpoint; interface 0 is unchanged for AMI's
+  BIOS code. Windows 98 SE installs it from its own USB.INF/HIDDEV.INF and reads both. The keyboard and mouse have a "HID
+  version" option (9506). Not taken: upstream's Rendition v2x00 core and video input, its Savage4 fixes (9505), the CT6240
+  (9693), the ViRGE rewrite (9762), DVD-RAM (9782). The SDL frontend files follow upstream and are not built.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
