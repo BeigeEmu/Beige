@@ -47,6 +47,8 @@ enum {
     CAPTURE_CARD_PV_BT848P,
     CAPTURE_CARD_WINTV_PRISM,     /* Hauppauge WinTV-Prism (ISA, VxP202) */
     CAPTURE_CARD_VHX_SAMSUNG,     /* the VHX with a Samsung tuner (GPIO 12 low) */
+    CAPTURE_CARD_AVERTV_GO_FM,    /* AVerMedia AVerTV GO with FM (878A, 1461:0007) */
+    CAPTURE_CARD_AVERTV_GO,       /* AVerMedia AVerTV GO (878A, 1461:0008) */
     CAPTURE_CARD_COUNT
 };
 
@@ -76,6 +78,8 @@ extern const device_t ati_tvwonder_ve_device;
 extern const device_t avertv98_device;
 extern const device_t avertv_stereo_device;
 extern const device_t avertv_studio_device;
+extern const device_t avertv_go_fm_device;
+extern const device_t avertv_go_device;
 extern const device_t wincast_tv_device;
 extern const device_t flyvideo_ez_device;
 extern const device_t flyvideo98_device;

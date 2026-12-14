@@ -90,7 +90,11 @@ machine_acpi_reset(acpi_t *dev)
     } else if (is_board(machine_at_acerm21a_init)) {
         /* Bits 0 (A18) and 2 (A17) must be set at reset to select Bank 3 (0x60000-0x7FFFF). */
         dev->regs.gporeg[3] |= 0x05;
-    } else if (is_board(machine_at_bx6_init))
+    } else if (is_board(machine_at_optiplexe1_init))
+        /* Dell OptiPlex E1: bit 4 must be cleared to disable FVS mode when the
+           on-board ATI Rage IIC is used (upstream PR 9742). */
+        dev->regs.gpireg[2] = 0xcd;
+    else if (is_board(machine_at_bx6_init))
         /* Bit 3 must be cleared to enable the CPU Soft Menu on the ABIT AB-BX6
            BIOS revision EG. */
         dev->regs.gpireg[2] = 0xd5;

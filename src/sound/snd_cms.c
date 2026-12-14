@@ -51,6 +51,107 @@ cms_log(const char *fmt, ...)
 #    define cms_log(fmt, ...)
 #endif
 
+/* Envelope generators (Philips SAA1099 datasheet, 1986-11: Table 3 and Fig. 5).
+   Register 18h/19h: bit 0 inverts the right side, bits 3-1 the waveform, bit 4 3-bit resolution
+   (the envelope runs twice as fast, in steps of two), bit 5 the clock (0: each half period of
+   frequency generator 1/4, 1: each write to the address register), bit 7 enable. Enable and
+   resolution act at once; the other (buffered) bits wait for the end of the running period,
+   or act at once when the envelope is off or a single one has ended. Generator 0 shapes
+   channel 2 and generator 1 channel 5 (Fig. 1), whose amplitude then loses its LSB. */
+static int
+cms_env_period(const uint8_t ctrl)
+{
+    const uint8_t mode = (ctrl >> 1) & 7;
+
+    return ((mode == 4) || (mode == 5)) ? 32 : 16;
+}
+
+static void
+cms_env_start(cms_t *cms, const int chip, const int gen, const uint8_t val)
+{
+    cms->env_ctrl[chip][gen]   = val;
+    cms->env_loaded[chip][gen] = 0;
+    cms->env_step[chip][gen]   = 0;
+    cms->env_done[chip][gen]   = 0;
+}
+
+static void
+cms_env_clock(cms_t *cms, const int chip, const int gen)
+{
+    const uint8_t reg = cms->regs[chip][0x18 + gen];
+
+    if (!(reg & 0x80) || cms->env_done[chip][gen])
+        return;
+
+    cms->env_step[chip][gen] += (reg & 0x10) ? 2 : 1;
+    if (cms->env_step[chip][gen] >= cms_env_period(cms->env_ctrl[chip][gen])) {
+        /* End of the period: positions (3)/(4) in Fig. 5. */
+        if (cms->env_loaded[chip][gen])
+            cms_env_start(cms, chip, gen, cms->env_pending[chip][gen]);
+        else {
+            cms->env_step[chip][gen] = 0;
+            /* Zero amplitude and the single envelopes stop here (the odd modes repeat). */
+            if (!(cms->env_ctrl[chip][gen] & 0x02))
+                cms->env_done[chip][gen] = 1;
+        }
+    }
+}
+
+static void
+cms_env_write(cms_t *cms, const int chip, const int gen, const uint8_t val)
+{
+    const uint8_t old = cms->regs[chip][0x18 + gen];
+
+    cms->regs[chip][0x18 + gen] = val;
+
+    if (!(val & 0x80) || !(old & 0x80) || cms->env_done[chip][gen])
+        cms_env_start(cms, chip, gen, val);
+    else {
+        cms->env_pending[chip][gen] = val;
+        cms->env_loaded[chip][gen]  = 1;
+    }
+}
+
+/* Envelope level 0-15 for the left (right = 0) or right side. */
+static int
+cms_env_level(const cms_t *cms, const int chip, const int gen, const int right)
+{
+    const uint8_t ctrl = cms->env_ctrl[chip][gen];
+    const int     step = cms->env_step[chip][gen];
+    int           level;
+
+    if (cms->env_done[chip][gen])
+        level = 0;
+    else switch ((ctrl >> 1) & 7) {
+        default:
+        case 0: /* Zero amplitude */
+            level = 0;
+            break;
+        case 1: /* Maximum amplitude */
+            level = 15;
+            break;
+        case 2: /* Single decay */
+        case 3: /* Repetitive decay */
+            level = 15 - step;
+            break;
+        case 4: /* Single triangular */
+        case 5: /* Repetitive triangular */
+            level = (step < 16) ? step : (31 - step);
+            break;
+        case 6: /* Single attack */
+        case 7: /* Repetitive attack */
+            level = step;
+            break;
+    }
+
+    if (right && (ctrl & 0x01))
+        level = 15 - level;
+    if (cms->regs[chip][0x18 + gen] & 0x10)
+        level &= 0x0e;
+
+    return level;
+}
+
 static void
 cms_update_legacy(cms_t *cms)
 {
@@ -82,21 +183,36 @@ cms_update_legacy(cms_t *cms)
         for (uint8_t c = 0; c < 2; c++) {
             if (cms->regs[c][0x1C] & 1) {
                 for (uint8_t d = 0; d < 6; d++) {
-                    if (cms->regs[c][0x14] & (1 << d)) {
-                        if (cms->stat[c][d])
-                            out_l += (cms->vol[c][d][0] * 90);
-                        if (cms->stat[c][d])
-                            out_r += (cms->vol[c][d][1] * 90);
-                        cms->count[c][d] += cms->freq[c][d];
-                        if (cms->count[c][d] >= 24000) {
-                            cms->count[c][d] -= 24000;
-                            cms->stat[c][d] ^= 1;
-                        }
-                    } else if (cms->regs[c][0x15] & (1 << d)) {
-                        if (cms->noise[c][d / 3] & 1)
-                            out_l += (cms->vol[c][d][0] * 90);
-                        if (cms->noise[c][d / 3] & 1)
-                            out_r += (cms->vol[c][d][1] * 90);
+                    /* Beige: channels 2 and 5 under envelope control (SAA1099 datasheet). */
+                    const int env = ((d == 2) || (d == 5)) && (cms->regs[c][0x18 + (d / 3)] & 0x80);
+                    int       vol_l = cms->vol[c][d][0] * 90;
+                    int       vol_r = cms->vol[c][d][1] * 90;
+                    int       on;
+
+                    if (env) {
+                        vol_l = ((cms->vol[c][d][0] & 0x0e) * 90 * cms_env_level(cms, c, d / 3, 0)) / 16;
+                        vol_r = ((cms->vol[c][d][1] & 0x0e) * 90 * cms_env_level(cms, c, d / 3, 1)) / 16;
+                    }
+
+                    if (cms->regs[c][0x14] & (1 << d))
+                        on = cms->stat[c][d];
+                    else if (cms->regs[c][0x15] & (1 << d))
+                        on = cms->noise[c][d / 3] & 1;
+                    else
+                        on = env; /* With tone and noise off, the envelope itself is heard. */
+
+                    if (on) {
+                        out_l += vol_l;
+                        out_r += vol_r;
+                    }
+
+                    /* The generators run whether enabled or not: 1 and 4 may clock an envelope. */
+                    cms->count[c][d] += cms->freq[c][d];
+                    if (cms->count[c][d] >= 24000) {
+                        cms->count[c][d] -= 24000;
+                        cms->stat[c][d] ^= 1;
+                        if (((d == 1) || (d == 4)) && !(cms->env_ctrl[c][d / 3] & 0x20))
+                            cms_env_clock(cms, c, d / 3);
                     }
                 }
                 for (uint8_t d = 0; d < 2; d++) {
@@ -186,7 +302,8 @@ static void
 cms_write_legacy(cms_t *cms, const uint8_t chip, const uint8_t val)
 {
     uint8_t       voice;
-    const uint8_t reg = cms->ports[chip] & 31;
+    const uint8_t reg     = cms->ports[chip] & 31;
+    const uint8_t old_val = cms->regs[chip][reg];
 
     cms->regs[chip][reg] = val;
     switch (reg) {
@@ -211,6 +328,10 @@ cms_write_legacy(cms_t *cms, const uint8_t chip, const uint8_t val)
             cms->noisetype[chip][0] = val & 3;
             cms->noisetype[chip][1] = (val >> 4) & 3;
             break;
+        case 0x18 ... 0x19: /*Envelope*/
+            cms->regs[chip][reg] = old_val;
+            cms_env_write(cms, chip, reg & 1, val);
+            break;
 
         default:
             break;
@@ -229,6 +350,15 @@ cms_write(uint16_t port, uint8_t val, void *priv)
         case 0x01: /* SAA #1 Register Select Port */
         case 0x03: /* SAA #2 Register Select Port */
             cms->ports[chip] = val & 31;
+            /* Beige: with the legacy core an address write clocks the envelopes set to
+               the external clock (SAA1099 datasheet). */
+            if (cms->saa[chip] == NULL) {
+                cms_update(cms);
+                for (uint8_t gen = 0; gen < 2; gen++) {
+                    if (cms->env_ctrl[chip][gen] & 0x20)
+                        cms_env_clock(cms, chip, gen);
+                }
+            }
             break;
 
         case 0x00: /* SAA #1 Data Port */
