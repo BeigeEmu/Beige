@@ -53,7 +53,71 @@ Each addition, with its status and known bugs, is listed in **[NEXT-ADDITIONS.md
 Getting Beige
 -------------
 
-Windows x64 builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases). They are static: one `Beige.exe`, no DLLs. The ROMs are not included: use [Xeon3D/roms](https://github.com/Xeon3D/roms).
+Builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases): Windows x64, with Linux and macOS builds to follow. The Windows build is static: one `Beige.exe`, no DLLs.
+
+The ROMs are not included: get [Xeon3D/roms](https://github.com/Xeon3D/roms) and put it in a folder named `roms` next to the program.
+
+Building Beige
+--------------
+
+Beige builds with CMake and Ninja, a C/C++ compiler with C++20, and Qt 6. A few parts are optional and simply left out when their library is missing:
+- **FFmpeg:** TV channels from video files, streams and capture devices.
+- **Vulkan:** drawing 3D on the host's GPU.
+- **libusb:** passing host USB devices through to the guest.
+
+### Windows
+
+Install [MSYS2](https://www.msys2.org/), open its **UCRT64** shell and install the tools and libraries:
+
+```sh
+pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,qt6-static,qt6-tools,sdl3,rtmidi,openal,fluidsynth,libslirp,libserialport,libsndfile,libarchive,libpng,libtiff,libwebp,freetype,zlib,zstd,libusb,vulkan-headers,vulkan-loader,shaderc}
+```
+
+Then, in that shell, build a static `Beige.exe`:
+
+```sh
+git clone https://github.com/BeigeEmu/Beige.git
+cd Beige
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTATIC_BUILD=ON -DVINPUT_FFMPEG=OFF
+cmake --build build
+```
+
+The program is `build/src/Beige.exe`. To build it with FFmpeg, build a minimal static FFmpeg with `tools/build-ffmpeg-min.sh` and configure with `-DFFMPEG_ROOT=<its folder>` instead of `-DVINPUT_FFMPEG=OFF`. MSYS2's own FFmpeg package can't be linked statically.
+
+### macOS
+
+With [Homebrew](https://brew.sh/):
+
+```sh
+brew install cmake ninja pkgconf qt sdl3 rtmidi openal-soft fluidsynth libslirp libserialport libsndfile libarchive freetype libpng zstd libusb vulkan-headers molten-vk
+git clone https://github.com/BeigeEmu/Beige.git
+cd Beige
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DOpenAL_ROOT="$(brew --prefix openal-soft)" \
+  -DLIBSERIALPORT_ROOT="$(brew --prefix libserialport)" \
+  -DLibArchive_ROOT="$(brew --prefix libarchive)"
+cmake --build build
+```
+
+This makes `build/src/Beige.app`.
+
+### Linux
+
+On Debian or Ubuntu:
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config git \
+  qt6-base-dev qt6-base-private-dev qt6-tools-dev libqt6opengl6-dev libxkbcommon-x11-dev \
+  libsdl3-dev librtmidi-dev libopenal-dev libfluidsynth-dev libslirp-dev libserialport-dev \
+  libsndfile1-dev libarchive-dev libfreetype-dev libpng-dev libzstd-dev libevdev-dev \
+  libusb-1.0-0-dev libvulkan-dev glslc
+git clone https://github.com/BeigeEmu/Beige.git
+cd Beige
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+The program is `build/src/Beige`. On a distribution without SDL3, install `libsdl2-dev` instead and add `-DSDL2=ON`. For TV channels from files and streams, also install `libavdevice-dev`, `libavformat-dev`, `libavcodec-dev`, `libswscale-dev` and `libswresample-dev`.
 
 Licensing
 ---------
