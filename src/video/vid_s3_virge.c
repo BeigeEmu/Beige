@@ -5998,12 +5998,10 @@ enum {
     S3D_GPU_NATTR
 };
 
-#    define S3D_GPU_F_TWE     0x001
-#    define S3D_GPU_F_MIP     0x002
-#    define S3D_GPU_F_FILTER  0x004
-#    define S3D_GPU_F_PERSP   0x008
+#    define S3D_GPU_F_NOWRAP  0x001 /* the texture shows once (TWE off, the ViRGE's own mode) */
+#    define S3D_GPU_F_BLEND4  0x002 /* Alpha4/Blend4: COLOR0 to COLOR1 */
+#    define S3D_GPU_F_FOG     0x004 /* FE on a textured triangle */
 #    define S3D_GPU_F_ABC_SRC 0x010
-#    define S3D_GPU_F_FE      0x020
 #    define S3D_GPU_F_ABC_EN  0x040
 #    define S3D_GPU_F_USE_Z   0x080
 #    define S3D_GPU_F_ZUP     0x100
@@ -6014,28 +6012,36 @@ enum {
     S3D_GPU_M_GOURAUD,
     S3D_GPU_M_REFLECT,
     S3D_GPU_M_MODULATE,
-    S3D_GPU_M_DECAL
+    S3D_GPU_M_DECAL, /* lit decal: the texture over the lit colour by its alpha */
+    S3D_GPU_M_UNLIT
 };
 
+/* The kernel's sampler, as s3_virge_triangle() picks tex_sample: filter is
+   CMD_SET bits 14-12 after the DX's V2TPP and the bilinear option (7 is 6),
+   pshift 0 (flat), 12 (ViRGE) or 8 (own mode). */
 typedef struct {
     uint32_t dest_base, dest_str, z_base, z_str;
-    int32_t  mode, tfmt, flags, bpp, zfunc, max_d, pshift, pad0;
-    uint32_t tbu, tbv, bdr, fog;
+    int32_t  mode, tfmt, flags, bpp, zfunc, max_d, pshift, filter;
+    int32_t  zbmode, log_d, l0, pad0;
+    uint32_t tbu, tbv, bdr, fog, color0, color1, pad1, pad2;
     uint32_t lvl[10];
+    uint32_t stride[10];
     uint32_t s[S3D_GPU_NATTR];
     int32_t  dx[S3D_GPU_NATTR];
     int32_t  dy[S3D_GPU_NATTR];
 } s3d_gpu_tri_t;
 
+/* Pixels [lo, hi) of row y, line n of triangle tri, counted from the
+   unclipped first pixel x0, which lies dx 1/32 pixels from the edge. */
 typedef struct {
-    int32_t lo, hi, tri, n, x0, dxs, y, pad;
+    int32_t lo, hi, tri, n, x0, dx, y, pad;
 } s3d_gpu_span_t;
 
 typedef struct {
     uint32_t first, count;
 } s3d_gpu_row_t;
 
-_Static_assert(sizeof(s3d_gpu_tri_t) == 53 * 4, "s3d_gpu_tri_t layout");
+_Static_assert(sizeof(s3d_gpu_tri_t) == 71 * 4, "s3d_gpu_tri_t layout");
 _Static_assert(sizeof(s3d_gpu_span_t) == 8 * 4, "s3d_gpu_span_t layout");
 
 /* Why a triangle went to the CPU */
@@ -6048,7 +6054,7 @@ enum {
 };
 
 static const char *const s3d_gpu_fb_name[S3D_GPU_FB_COUNT] = {
-    "no telling where it draws (no clipping rectangle and a line off the 4096 x 4096 space, a texture past VRAM, 32 bpp, or more than 10 mip levels)",
+    "no telling where it draws (a 3D line, no clipping rectangle and a line off the 4096 x 4096 space, a texture past VRAM, 32 bpp, or more than 10 mip levels)",
     "its rows would share bytes (stride under a line, Z on top of the destination, past VRAM) or it reads a texture from its own buffers",
     "a line outside 0-4095",
     "vkQueueSubmit failed"
@@ -6468,8 +6474,7 @@ s3d_gpu_spans(s3d_gpu_t *g, const s3d_t *t, int ti)
             }
 
             if ((x != xe) && (((x_dir > 0) && (x < xe)) || ((x_dir < 0) && (x > xe)))) {
-                int             dxs = (x_dir > 0) ? ((31 - (((int32_t) (x1 - 1)) >> 15)) & 0x1f) + 1 :
-                                                    ((((int32_t) (x1 - 1)) >> 15) & 0x1f);
+                const int       dx  = (x_dir > 0) ? ((x << 5) - (((int32_t) x1) >> 15)) : ((((int32_t) x1) >> 15) - (x << 5));
                 const int       x0  = x;
                 s3d_gpu_span_t *sp;
 
@@ -6497,7 +6502,7 @@ s3d_gpu_spans(s3d_gpu_t *g, const s3d_t *t, int ti)
                 sp->tri = ti;
                 sp->n   = n;
                 sp->x0  = x0;
-                sp->dxs = dxs;
+                sp->dx  = dx;
                 sp->y   = y;
                 sp->pad = 0;
                 if ((sp->lo < 0) || (sp->hi > 4096) || (y < 0) || (y >= S3D_GPU_ROWS)) {
@@ -6526,13 +6531,13 @@ s3d_gpu_pack(virge_t *virge, const s3d_t *t, s3d_gpu_tri_t *o)
     const uint32_t cmd     = t->cmd_set;
     const int      command = (cmd >> 27) & 0xf;
     const int      fmt     = (cmd >> 5) & 7;
-    const int      bpp     = (cmd >> 2) & 7;
-    const int      sample  = ((cmd >> 12) & 7) | ((cmd & (1 << 29)) ? 8 : 0);
+    int            filter  = (cmd >> 12) & 7;
     uint32_t       tex_base;
 
     memset(o, 0, sizeof(*o));
     switch (command) {
         case 0:
+        case 8: /* a 3D line: its footprint sends it to the CPU */
             o->mode = S3D_GPU_M_GOURAUD;
             break;
         case 1:
@@ -6553,7 +6558,7 @@ s3d_gpu_pack(virge_t *virge, const s3d_t *t, s3d_gpu_tri_t *o)
             break;
         case 2:
         case 6:
-            o->mode = S3D_GPU_M_DECAL;
+            o->mode = S3D_GPU_M_UNLIT;
             break;
         default:
             return 0;
@@ -6563,34 +6568,18 @@ s3d_gpu_pack(virge_t *virge, const s3d_t *t, s3d_gpu_tri_t *o)
     o->dest_str  = t->dest_str;
     o->z_base    = t->z_base;
     o->z_str     = t->z_str;
-    switch (fmt) {
-        case 0:
-        case 1:
-        case 2:
-            o->tfmt = fmt;
-            break;
-        case 6:
-            o->tfmt = (bpp == 0) ? 3 : 2;
-            break;
-        default:
-            o->tfmt = 2;
-            break;
-    }
-    if (cmd & CMD_SET_TWE)
-        o->flags |= S3D_GPU_F_TWE;
-    if (!(sample & 4))
-        o->flags |= S3D_GPU_F_MIP;
-    if ((sample & 2) && virge->bilinear_enabled)
-        o->flags |= S3D_GPU_F_FILTER;
-    if (sample & 8)
-        o->flags |= S3D_GPU_F_PERSP;
+    o->tfmt      = fmt;
+    if (!(cmd & CMD_SET_TWE) && !t->extended)
+        o->flags |= S3D_GPU_F_NOWRAP;
+    if ((fmt >= 3) && (fmt <= 5))
+        o->flags |= S3D_GPU_F_BLEND4;
+    if ((cmd & CMD_SET_FE) && ((cmd >> 27) & 7))
+        o->flags |= S3D_GPU_F_FOG;
     if (cmd & CMD_SET_ABC_SRC)
         o->flags |= S3D_GPU_F_ABC_SRC;
-    if (cmd & CMD_SET_FE)
-        o->flags |= S3D_GPU_F_FE;
     if (cmd & CMD_SET_ABC_ENABLE)
         o->flags |= S3D_GPU_F_ABC_EN;
-    if (!(cmd & CMD_SET_ZB_MODE))
+    if ((cmd & CMD_SET_ZB_MODE) != CMD_SET_ZB_NONE)
         o->flags |= S3D_GPU_F_USE_Z;
     if (cmd & CMD_SET_ZUP)
         o->flags |= S3D_GPU_F_ZUP;
@@ -6598,18 +6587,35 @@ s3d_gpu_pack(virge_t *virge, const s3d_t *t, s3d_gpu_tri_t *o)
         o->flags |= S3D_GPU_F_DITHER;
     if (t->tlr)
         o->flags |= S3D_GPU_F_XPOS;
-    o->bpp    = bpp;
+    o->bpp    = (cmd >> 2) & 7;
     o->zfunc  = (cmd >> 20) & 7;
+    o->zbmode = (cmd >> 24) & 3;
     o->max_d  = (cmd >> 8) & 15;
-    o->pshift = ((virge->chip == S3_VIRGEDX) || (virge->chip >= S3_VIRGEGX2)) ? 8 : 12;
+    o->log_d  = t->log_d;
+    o->l0     = (int32_t) t->l0;
+
+    /* as s3_virge_triangle() picks the sampler */
+    if ((filter == 5) && (virge->chip >= S3_VIRGEDX))
+        filter = 6;
+    if (!virge->bilinear_enabled)
+        filter &= ~2;
+    o->filter = (filter == 7) ? 6 : filter;
+    if (!(cmd & (1 << 29)))
+        o->pshift = 0;
+    else
+        o->pshift = t->extended ? 8 : 12;
+
     o->tbu    = t->tbu << 11;
     o->tbv    = t->tbv << 11;
     o->bdr    = t->tex_bdr_clr;
     o->fog    = (t->fog_r << 16) | (t->fog_g << 8) | t->fog_b;
+    o->color0 = t->color0;
+    o->color1 = t->color1;
 
     tex_base = t->tex_base;
     for (int c = 9; c >= 0; c--) {
-        o->lvl[c] = tex_base;
+        o->lvl[c]    = tex_base;
+        o->stride[c] = (cmd & (1 << 14)) ? t->tex_str : ((tex_size[fmt] << c) >> 1);
         if (c <= o->max_d)
             tex_base += ((1 << (c * 2)) * tex_size[fmt]) / 2;
     }
