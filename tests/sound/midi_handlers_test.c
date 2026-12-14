@@ -157,12 +157,11 @@ main(void)
     CHECK(a.messages == 1 && b.messages == 1 && c.messages == 1);
     CHECK(a.sysex == 1 && b.sysex == 1 && c.sysex == 1);
 
-    /* Missing or mismatched identities must return without deleting nodes. */
+    /* A missing identity must return without deleting nodes. Beige: the
+       identity is the instance (priv) alone, so other functions for an
+       absent instance remove nothing either. */
     detach(&absent);
-    midi_in_handler(0, other_receive, receive_sysex, room, &b);
-    midi_in_handler(0, receive, other_sysex, room, &b);
-    /* Beige: the identity is msg, sysex and priv (midi.c, bb8265803); the room
-       callback is not part of it, unlike upstream's, so no other_room check. */
+    midi_in_handler(0, other_receive, other_sysex, NULL, &absent);
     check_chain((receiver_t *[]) { &a, &b, &c }, 3);
 
     detach(&b); /* Middle, while preserving both neighbors. */
@@ -196,6 +195,14 @@ main(void)
     check_chain(NULL, 0);
     dispatch();
     CHECK(b.messages == 2 && c.messages == 2);
+
+    /* Beige: removal finds the instance whatever functions are named. */
+    attach(&a);
+    attach(&b);
+    midi_in_handler(0, other_receive, other_sysex, NULL, &a);
+    check_chain((receiver_t *[]) { &b }, 1);
+    midi_in_handler(0, NULL, NULL, NULL, &b);
+    check_chain(NULL, 0);
     printf("MIDI handlers: %u checks, %u failures\n", checks, failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

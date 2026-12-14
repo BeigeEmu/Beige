@@ -494,11 +494,14 @@ midi_in_handler(int set,
         }
     } else {
         /* Remove a MIDI IN handler: closed without a hard reset (the
-           standalone MPU-401, from Settings). */
+           standalone MPU-401, from Settings). Beige: a handler is the card
+           instance listening to MIDI in, so it is found by its priv alone,
+           whatever functions the caller names (upstream also compares msg,
+           sysex and remain): taking the card away disconnects all of it. */
         for (temp = mih_first; temp != NULL; temp = next) {
             next = temp->next;
 
-            if ((temp->msg == msg) && (temp->sysex == sysex) && (temp->priv == priv)) {
+            if (temp->priv == priv) {
                 if (temp->prev != NULL)
                     temp->prev->next = temp->next;
                 else
