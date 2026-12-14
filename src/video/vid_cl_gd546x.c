@@ -922,7 +922,12 @@ laguna_recalctimings(svga_t *svga)
                 if (pitch)
                     svga->rowoffset = pitch >> 3;
             }
-        } else if (svga->seqregs[0x07] & 0x01) {
+        } else if ((svga->seqregs[0x07] & 0x01) || (svga->gdcreg[5] & 0x40)) {
+            /* Also the VGA's own 256-colour modes: the generic code chose
+               their renderer from svga->bpp, which still held the last
+               extended depth (Windows 95's shutdown screen, 320x400 set by
+               LOGO.SYS after Cirrus's 1.30 driver ran True Color, was drawn
+               as 24 bpp: three narrow copies in coloured dots). */
             svga->bpp  = 8;
             svga->map8 = svga->pallook;
             if (svga->lowres)
@@ -930,8 +935,10 @@ laguna_recalctimings(svga_t *svga)
             else
                 svga->render = svga_render_8bpp_highres;
             svga_set_ramdac_type(svga, RAMDAC_6BIT);
-        } else
+        } else {
+            svga->bpp = 8;
             svga_set_ramdac_type(svga, RAMDAC_6BIT);
+        }
     }
 }
 
