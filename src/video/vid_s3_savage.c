@@ -269,6 +269,20 @@ typedef struct savage_t {
     int      disp_dblx;  /* tiled scan-out: each pixel drawn twice */
     uint32_t disp_row0;  /* tiled scan-out: the CRTC row address at line 0 */
 
+    /* Beige (86Box PR 9505): the streams processor's working
+       registers. A write lands in streams[] (what reads give back) and
+       reaches the display at the next VSYNC -- or, with CR66 bit 4 (primary,
+       PLC) / bit 5 (secondary, SLC) set, at the first VSYNC after CR51 bit 7
+       (ERL) was written. Savage4 primary: MM81C0/81C4 (bit 26 VS of MM81C0
+       loads them at once). Secondary: ss_work[] holds MM8190-8308. */
+    uint32_t pri_fb[2];
+    int      pri_dirty;
+    int      ps_ctrl_set; /* MM8180 written since reset */
+    int      pri2x_tiled; /* the 2x primary renderer reads tiles */
+    uint32_t ss_work[0x80];
+    int      ss_dirty;
+    int      erl_pri, erl_sec;
+
     /* Secondary stream (overlay), latched each frame. */
     void (*primary_render)(struct svga_t *svga);
     struct {
@@ -276,8 +290,13 @@ typedef struct savage_t {
         int      src_w, lines; /* source pixels a line, source lines */
         uint32_t base, stride;
         uint32_t hstep, vstep; /* source step per screen pixel/line, 1.15 */
-        uint32_t vinit;
+        uint32_t vinit;                /* Savage4: signed */
+        uint32_t hinit;                /* Savage4: MM8198 30:16 */
         int      fmt, hfilter, vfilter;
+        uint32_t blend;              /* MM81A0 as this frame uses it */
+        uint32_t cb, cr, cbcr_stride; /* Savage4 4:2:0 planar chroma */
+        int      loi;                /* luma-only vertical interpolation */
+        int      tiled, tile_bpp, tile_w; /* Savage4: MM81D8 bit 31 */
     } ov;
 
     /* MM8504: interrupt status 7:0 (bit 0 vertical sync), enables 14:8;
@@ -758,7 +777,7 @@ static uint32_t
 savage_primary_start(savage_t *dev)
 {
     if (dev->chip == SAVAGE_4)
-        return dev->streams[((dev->streams[0x10] & 0x02000000) ? 0x11 : 0x10)] & 0x1fffff8;
+        return dev->pri_fb[(dev->pri_fb[0] & 0x02000000) ? 1 : 0] & 0x1fffff8;
 
     return dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
 }
@@ -894,6 +913,74 @@ savage_render_tiled_32bpp(svga_t *svga)
     savage_render_tiled(svga, 4);
 }
 
+/* Beige (86Box PR 9505): the Savage4's MM8180 30:28 (PSFC) 1 and 2 stretch
+   the primary stream 2x both ways, each source line shown twice; 2 also
+   interpolates each new pixel from its neighbours. The display is set up
+   for the doubled size, so this draws half its width and height of the
+   source, linear or tiled. */
+static uint32_t
+savage_pri_2x_pixel(svga_t *svga, savage_t *dev, uint32_t base, int x, int y)
+{
+    int      bpp = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
+    uint32_t a;
+
+    if (dev->pri2x_tiled && ((bpp == 2) || (bpp == 4)))
+        a = savage_tiled_addr(base, dev->disp_tiles, (uint32_t) x * bpp, y, bpp);
+    else
+        a = base + (uint32_t) y * (svga->rowoffset << 3) + (uint32_t) x * bpp;
+    a &= svga->vram_mask;
+
+    switch (svga->bpp) {
+        case 8:
+            return svga->pallook[svga->vram[a]] & 0xffffff;
+        case 15:
+        case 16:
+            return svga->conv_16to32(svga, *(uint16_t *) &svga->vram[a & ~1], svga->bpp) & 0xffffff;
+        case 24:
+            return lookup_lut(svga->vram[a] | (svga->vram[(a + 1) & svga->vram_mask] << 8) |
+                              (svga->vram[(a + 2) & svga->vram_mask] << 16)) & 0xffffff;
+        default:
+            return lookup_lut(*(uint32_t *) &svga->vram[a & ~3] & 0xffffff) & 0xffffff;
+    }
+}
+
+static void
+savage_render_pri_2x(svga_t *svga)
+{
+    savage_t *dev    = (savage_t *) svga->priv;
+    int       interp = ((dev->streams[0] /* MM8180 */ >> 28) & 7) == 2;
+    int       src_w  = svga->hdisp >> 1;
+    uint32_t  base;
+    uint32_t *p;
+
+    if (svga->displine == 0)
+        dev->disp_base = savage_primary_start(dev);
+    base = savage_primary_mmio(dev) ? dev->disp_base : ((uint32_t) svga->memaddr_latch << 2);
+
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+
+    for (int x = 0; x < src_w; x++) {
+        uint32_t c0 = savage_pri_2x_pixel(svga, dev, base, x, svga->displine >> 1);
+
+        p[x << 1] = c0;
+        if (interp && ((x + 1) < src_w)) {
+            uint32_t c1 = savage_pri_2x_pixel(svga, dev, base, x + 1, svga->displine >> 1);
+
+            p[(x << 1) + 1] = ((((c0 >> 16) & 0xff) + ((c1 >> 16) & 0xff)) >> 1) << 16 |
+                              ((((c0 >> 8) & 0xff) + ((c1 >> 8) & 0xff)) >> 1) << 8 |
+                              (((c0 & 0xff) + (c1 & 0xff)) >> 1);
+        } else
+            p[(x << 1) + 1] = c0;
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 /* Streams processor: the secondary stream (overlay)                        */
 /* ------------------------------------------------------------------------ */
@@ -939,12 +1026,13 @@ savage_lpb_sel_bits(uint32_t ctrl)
     }
 }
 
+static const uint32_t savage_ss_addr_regs[3] = { SS_ADDR0, SS_ADDR1, SS_ADDR2 };
+
 /* MM81CC: the secondary stream's buffer, 0-2 (MM81D0, 81D4, 8308). With the
    LPB, it is the buffer the LPB writes into or the one before it. */
-static uint32_t
-savage_ss_buffer_addr(savage_t *dev)
+static int
+savage_ss_buffer_index(savage_t *dev)
 {
-    static const uint32_t addr[3] = { SS_ADDR0, SS_ADDR1, SS_ADDR2 };
     uint32_t              ctrl    = SREG(dev, SS_DBL_BUF);
     int                   lpb     = dev->lpb ? dev->lpb->sel : 0;
     int                   n;
@@ -971,7 +1059,63 @@ savage_ss_buffer_addr(savage_t *dev)
         }
     }
 
-    return SREG(dev, addr[n]);
+    return n;
+}
+
+
+/* Beige (86Box PR 9505): the secondary stream registers that go through a
+   shadow and reach the display at VSYNC (CR66 bit 5, MM8190-8308; the same
+   for the Savage3D's). The rest (keys, colour
+   adjustment, window position and size, MM81CC) act at once. */
+static const uint16_t savage_ss_shadowed[] = {
+    0x8190, 0x8198, 0x81a0, 0x81d0, 0x81d4, 0x81d8, 0x81e0, 0x81e4, 0x81e8,
+    0x8208, 0x820c, 0x8218, 0x8304, 0x8308
+};
+
+#define SWREG(dev, a) ((dev)->ss_work[((a) - 0x8180) >> 2])
+
+static int
+savage_ss_is_shadowed(uint32_t addr)
+{
+    for (unsigned i = 0; i < (sizeof(savage_ss_shadowed) / sizeof(savage_ss_shadowed[0])); i++) {
+        if (savage_ss_shadowed[i] == addr)
+            return 1;
+    }
+    return 0;
+}
+
+/* VSYNC: the working registers take what was written, unless CR66 holds
+   them for CR51 bit 7 (ERL). MM81A0's compose mode always moves on. */
+static void
+savage_streams_vsync(savage_t *dev)
+{
+    svga_t *svga = &dev->svga;
+
+    if (dev->ss_dirty && (!(svga->crtc[0x66] & 0x20) || dev->erl_sec)) {
+        for (unsigned i = 0; i < (sizeof(savage_ss_shadowed) / sizeof(savage_ss_shadowed[0])); i++)
+            SWREG(dev, savage_ss_shadowed[i]) = SREG(dev, savage_ss_shadowed[i]);
+        dev->ss_dirty = 0;
+    } else
+        SWREG(dev, SS_BLEND) = (SWREG(dev, SS_BLEND) & ~0x07000000) | (SREG(dev, SS_BLEND) & 0x07000000);
+
+    if ((dev->chip == SAVAGE_4) && dev->pri_dirty && (!(svga->crtc[0x66] & 0x10) || dev->erl_pri)) {
+        dev->pri_fb[0]  = SREG(dev, 0x81c0);
+        dev->pri_fb[1]  = SREG(dev, 0x81c4);
+        dev->pri_dirty  = 0;
+        svga->fullchange = svga->monitor->mon_changeframecount;
+        svga_recalctimings(svga);
+    }
+
+    /* ERL is a strobe for the one VSYNC after it. */
+    dev->erl_pri = 0;
+    dev->erl_sec = 0;
+}
+
+/* MM81CC: the secondary stream's buffer, from the working registers. */
+static uint32_t
+savage_ss_work_addr(savage_t *dev)
+{
+    return SWREG(dev, savage_ss_addr_regs[savage_ss_buffer_index(dev)]);
 }
 
 /* Take the overlay registers for the frame about to be shown. */
@@ -980,7 +1124,7 @@ savage_overlay_latch(savage_t *dev)
 {
     uint32_t xy   = SREG(dev, SS_XY);
     uint32_t wh   = SREG(dev, SS_WH);
-    uint32_t ctrl = SREG(dev, SS_CONTROL);
+    uint32_t ctrl = SWREG(dev, SS_CONTROL);
 
     dev->ov.x       = (int) ((xy >> 16) & 0x7ff) - 1;
     dev->ov.y       = (int) (xy & 0x7ff) - 1;
@@ -989,13 +1133,59 @@ savage_overlay_latch(savage_t *dev)
     dev->ov.src_w   = ctrl & 0xfff;
     dev->ov.fmt     = (ctrl >> 24) & 7;
     dev->ov.hfilter = !!((ctrl >> 28) & 7) || (SREG(dev, SS_FIFO) & 1);
-    dev->ov.lines   = SREG(dev, SS_LINES) & 0xfff;
-    dev->ov.vfilter = !!(SREG(dev, SS_LINES) & 0x8000);
-    dev->ov.hstep   = SREG(dev, SS_HSCALE) & 0x1ffff;
-    dev->ov.vstep   = SREG(dev, SS_VSCALE) & 0x1ffff;
-    dev->ov.vinit   = SREG(dev, SS_VINIT) & 0x7fff;
-    dev->ov.stride  = SREG(dev, SS_STRIDE) & 0x1fff;
-    dev->ov.base    = savage_ss_buffer_addr(dev) & dev->svga.vram_mask & ~7;
+    dev->ov.lines   = SWREG(dev, SS_LINES) & 0xfff;
+    dev->ov.vfilter = !!(SWREG(dev, SS_LINES) & 0x8000);
+    dev->ov.hstep   = SWREG(dev, SS_HSCALE) & 0x1ffff;
+    dev->ov.hinit   = 0;
+    dev->ov.vstep   = SWREG(dev, SS_VSCALE) & 0x1ffff;
+    dev->ov.vinit   = SWREG(dev, SS_VINIT) & 0x7fff;
+    dev->ov.stride  = SWREG(dev, SS_STRIDE) & 0x1fff;
+    dev->ov.base    = savage_ss_work_addr(dev) & dev->svga.vram_mask & ~7;
+    dev->ov.blend   = SWREG(dev, SS_BLEND);
+    dev->ov.loi     = 0;
+    dev->ov.tiled   = 0;
+
+    if (dev->chip == SAVAGE_4) {
+        /* 86Box PR 9505: MM8190 bit 31 luma-only interpolation,
+           18:16 horizontal downscaling 2^n (n = 2-6) on top of MM8198's
+           D.15 ratio (15:0) and initial value (30:16); MM81E0 a 5.15
+           ratio; MM81E4 15:0 a signed S.15 initial value; MM81D8 bit 31
+           tiled (bit 15 32 bpp, 29:24 the width in tiles); MM81F8 counts
+           from the primary window's start (MM81F0). */
+        uint32_t hs  = SWREG(dev, SS_HSCALE);
+        int      hdm = (ctrl >> 16) & 7;
+        uint32_t st  = SWREG(dev, SS_STRIDE);
+        uint32_t ps  = SREG(dev, 0x81f0);
+
+        dev->ov.loi   = !!(ctrl & 0x80000000);
+        dev->ov.hstep = hs & 0xffff;
+        dev->ov.hinit = (hs >> 16) & 0x7fff;
+        if ((hdm >= 2) && (hdm <= 6)) {
+            dev->ov.hstep = dev->ov.hstep ? (dev->ov.hstep << hdm) : (0x8000u << hdm);
+            dev->ov.hinit <<= hdm;
+        }
+        dev->ov.vstep = SWREG(dev, SS_VSCALE) & 0xfffff;
+        dev->ov.vinit = (uint32_t) (int32_t) (int16_t) (SWREG(dev, SS_VINIT) & 0xffff);
+        dev->ov.lines = SWREG(dev, SS_LINES) & 0x7ff;
+        if (st & 0x80000000) {
+            dev->ov.tiled    = 1;
+            dev->ov.tile_bpp = (st & 0x8000) ? 4 : 2;
+            dev->ov.tile_w   = (st >> 24) & 0x3f;
+            if (!dev->ov.tile_w)
+                dev->ov.tile_w = ((st & 0x1fff) + 0x7f) >> 7;
+            if (!dev->ov.tile_w)
+                dev->ov.tile_w = 1;
+        }
+        dev->ov.cb          = SWREG(dev, 0x8208) & dev->svga.vram_mask & ~7;
+        dev->ov.cr          = SWREG(dev, 0x820c) & dev->svga.vram_mask & ~7;
+        dev->ov.cbcr_stride = SWREG(dev, 0x8218) & 0x1fff;
+        if (!dev->ov.cbcr_stride)
+            dev->ov.cbcr_stride = dev->ov.stride >> 1;
+        if (((dev->svga.crtc[0x67] & 0x0c) == 0x0c) && ps) {
+            dev->ov.x = (int) ((xy >> 16) & 0x7ff) - (int) ((ps >> 16) & 0x7ff);
+            dev->ov.y = (int) (xy & 0x7ff) - (int) (ps & 0x7ff);
+        }
+    }
 
     if (!dev->ov.src_w)
         dev->ov.src_w = dev->ov.w;
@@ -1019,63 +1209,141 @@ savage_ov_byte(savage_t *dev, uint32_t addr)
     return dev->svga.vram[addr & dev->svga.vram_mask];
 }
 
-/* Pixel x of the source line at addr as RGB888. *key gets what a source key
-   compares: Y/U/V for the YUV formats (after the colour adjustment), else
-   R/G/B. Formats: 0 YVYU, 1 YUY2 (CCIR 601 levels), 2 YUY2 (full range),
-   3 RGB 1555, 4 Y211, 5 RGB 565, 6 RGB 888, 7 XRGB 8888. */
-static uint32_t
-savage_overlay_pixel(savage_t *dev, uint32_t addr, int x, uint32_t *key)
-{
-    uint32_t adj = SREG(dev, SS_COLOR_ADJ);
-    uint32_t c;
-    int      y, u, v, r, g, b;
+/* One source pixel's components before conversion: Y/U/V or R/G/B, and the
+   KRGB-16 key bit. */
+typedef struct savage_ovpx_t {
+    int c[3];
+    int yuv;
+    int kbit;
+} savage_ovpx_t;
 
+/* Byte xb of source line sl: linear, or (Savage4, MM81D8 bit 31) in the
+   2 KB tiles the primary stream uses. */
+static inline uint8_t
+savage_ov_rd(savage_t *dev, int sl, uint32_t xb)
+{
+    if (dev->ov.tiled)
+        return savage_ov_byte(dev, savage_tiled_addr(dev->ov.base, dev->ov.tile_w, xb, sl, dev->ov.tile_bpp));
+    return savage_ov_byte(dev, dev->ov.base + (uint32_t) sl * dev->ov.stride + xb);
+}
+
+/* Pixel x of source line sl. Formats, Savage3D: 0 YVYU,
+   1 YUY2 (CCIR 601 levels), 2 YUY2 (full range), 3 RGB 1555, 4 Y211, 5 RGB
+   565, 6 RGB 888, 7 XRGB 8888. The Savage4 (86Box PR 9505): 0 is
+   CbYCrY (UYVY) and 4 YCbCr 4:2:0 planar, Y here and Cb/Cr at MM8208/820C
+   with the stride MM8218. */
+static void
+savage_ov_fetch(savage_t *dev, int sl, int x, savage_ovpx_t *px)
+{
+    uint32_t c;
+    int      s4 = (dev->chip == SAVAGE_4);
+
+    px->yuv  = 0;
+    px->kbit = 1;
     switch (dev->ov.fmt) {
         case 3:
-            c = savage_ov_byte(dev, addr + x * 2) | (savage_ov_byte(dev, addr + x * 2 + 1) << 8);
-            r = (c >> 10) & 0x1f;
-            g = (c >> 5) & 0x1f;
-            b = c & 0x1f;
-            c = (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
-            *key = c;
-            return c;
+            c        = savage_ov_rd(dev, sl, x * 2) | (savage_ov_rd(dev, sl, x * 2 + 1) << 8);
+            px->c[0] = (c >> 10) & 0x1f;
+            px->c[1] = (c >> 5) & 0x1f;
+            px->c[2] = c & 0x1f;
+            px->c[0] = (px->c[0] << 3) | (px->c[0] >> 2);
+            px->c[1] = (px->c[1] << 3) | (px->c[1] >> 2);
+            px->c[2] = (px->c[2] << 3) | (px->c[2] >> 2);
+            px->kbit = (c >> 15) & 1;
+            return;
         case 5:
-            c = savage_ov_byte(dev, addr + x * 2) | (savage_ov_byte(dev, addr + x * 2 + 1) << 8);
-            r = (c >> 11) & 0x1f;
-            g = (c >> 5) & 0x3f;
-            b = c & 0x1f;
-            c = (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
-            *key = c;
-            return c;
+            c        = savage_ov_rd(dev, sl, x * 2) | (savage_ov_rd(dev, sl, x * 2 + 1) << 8);
+            px->c[0] = (c >> 11) & 0x1f;
+            px->c[1] = (c >> 5) & 0x3f;
+            px->c[2] = c & 0x1f;
+            px->c[0] = (px->c[0] << 3) | (px->c[0] >> 2);
+            px->c[1] = (px->c[1] << 2) | (px->c[1] >> 4);
+            px->c[2] = (px->c[2] << 3) | (px->c[2] >> 2);
+            return;
         case 6:
-            c = savage_ov_byte(dev, addr + x * 3) | (savage_ov_byte(dev, addr + x * 3 + 1) << 8) |
-                (savage_ov_byte(dev, addr + x * 3 + 2) << 16);
-            *key = c;
-            return c;
+            px->c[2] = savage_ov_rd(dev, sl, x * 3);
+            px->c[1] = savage_ov_rd(dev, sl, x * 3 + 1);
+            px->c[0] = savage_ov_rd(dev, sl, x * 3 + 2);
+            return;
         case 7:
-            c = (savage_ov_byte(dev, addr + x * 4) | (savage_ov_byte(dev, addr + x * 4 + 1) << 8) |
-                 (savage_ov_byte(dev, addr + x * 4 + 2) << 16));
-            *key = c;
-            return c;
-        case 4: /* Y211: Y0 U Y2 V for four pixels */
-            addr += (x >> 2) << 2;
-            y = savage_ov_byte(dev, addr + ((x & 2) ? 2 : 0));
-            u = savage_ov_byte(dev, addr + 1);
-            v = savage_ov_byte(dev, addr + 3);
-            break;
-        case 0: /* Y0 V Y1 U */
-            addr += (x >> 1) << 2;
-            y = savage_ov_byte(dev, addr + ((x & 1) << 1));
-            v = savage_ov_byte(dev, addr + 1);
-            u = savage_ov_byte(dev, addr + 3);
-            break;
+            px->c[2] = savage_ov_rd(dev, sl, x * 4);
+            px->c[1] = savage_ov_rd(dev, sl, x * 4 + 1);
+            px->c[0] = savage_ov_rd(dev, sl, x * 4 + 2);
+            return;
+        case 4:
+            px->yuv = 1;
+            if (s4) { /* 4:2:0 planar */
+                uint32_t co = (uint32_t) (sl >> 1) * dev->ov.cbcr_stride + (uint32_t) (x >> 1);
+
+                px->c[0] = savage_ov_rd(dev, sl, x);
+                px->c[1] = savage_ov_byte(dev, dev->ov.cb + co);
+                px->c[2] = savage_ov_byte(dev, dev->ov.cr + co);
+            } else { /* Y211: Y0 U Y2 V for four pixels */
+                uint32_t xb = (x >> 2) << 2;
+
+                px->c[0] = savage_ov_rd(dev, sl, xb + ((x & 2) ? 2 : 0));
+                px->c[1] = savage_ov_rd(dev, sl, xb + 1);
+                px->c[2] = savage_ov_rd(dev, sl, xb + 3);
+            }
+            return;
+        case 0:
+            px->yuv = 1;
+            if (s4) { /* U Y0 V Y1 */
+                uint32_t xb = (x >> 1) << 2;
+
+                px->c[0] = savage_ov_rd(dev, sl, xb + ((x & 1) ? 3 : 1));
+                px->c[1] = savage_ov_rd(dev, sl, xb);
+                px->c[2] = savage_ov_rd(dev, sl, xb + 2);
+            } else { /* Y0 V Y1 U */
+                uint32_t xb = (x >> 1) << 2;
+
+                px->c[0] = savage_ov_rd(dev, sl, xb + ((x & 1) << 1));
+                px->c[2] = savage_ov_rd(dev, sl, xb + 1);
+                px->c[1] = savage_ov_rd(dev, sl, xb + 3);
+            }
+            return;
         default: /* Y0 U Y1 V */
-            addr += (x >> 1) << 2;
-            y = savage_ov_byte(dev, addr + ((x & 1) << 1));
-            u = savage_ov_byte(dev, addr + 1);
-            v = savage_ov_byte(dev, addr + 3);
-            break;
+            {
+                uint32_t xb = (x >> 1) << 2;
+
+                px->yuv  = 1;
+                px->c[0] = savage_ov_rd(dev, sl, xb + ((x & 1) << 1));
+                px->c[1] = savage_ov_rd(dev, sl, xb + 1);
+                px->c[2] = savage_ov_rd(dev, sl, xb + 3);
+            }
+            return;
     }
+}
+
+/* Interpolate two source pixels' components, f/256 of the way to b; with
+   luma-only interpolation (MM8190 bit 31) U and V stay a's. */
+static inline void
+savage_ov_lerp(savage_ovpx_t *a, const savage_ovpx_t *b, int f, int loi)
+{
+    for (int i = 0; i < 3; i++) {
+        if (loi && a->yuv && i)
+            break;
+        a->c[i] = (a->c[i] * (256 - f) + b->c[i] * f) >> 8;
+    }
+}
+
+/* A source pixel as RGB888. *key gets what a source key compares: Y/U/V
+   for the YUV formats (after the colour adjustment), else R/G/B. */
+static uint32_t
+savage_ov_convert(savage_t *dev, const savage_ovpx_t *px, uint32_t *key)
+{
+    uint32_t adj = SREG(dev, SS_COLOR_ADJ);
+    int      y, u, v, r, g, b;
+
+    if (!px->yuv) {
+        uint32_t c = (px->c[0] << 16) | (px->c[1] << 8) | px->c[2];
+
+        *key = c;
+        return c;
+    }
+    y = px->c[0];
+    u = px->c[1];
+    v = px->c[2];
 
     /* Colour adjustment (MM819C): Y' = Y * contrast + brightness; U/V
        rotated and scaled by the hue/saturation factors (8 = unity). */
@@ -1146,43 +1414,84 @@ savage_key_match(uint32_t c, uint32_t lo, uint32_t hi, int whole)
     return 1;
 }
 
+static void savage_render_streams(svga_t *svga);
+
+/* The primary stream's own bits at screen pixel x of the line being drawn
+   (for keys on the index or the KRGB key bit, and 4-bit alpha). */
+static uint32_t
+savage_primary_raw(savage_t *dev, int x)
+{
+    svga_t  *svga = &dev->svga;
+    int      bpp  = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
+    uint32_t a;
+
+    if ((svga->render == savage_render_streams) &&
+        ((dev->primary_render == savage_render_tiled_16bpp) || (dev->primary_render == savage_render_tiled_32bpp))) {
+        uint32_t pitch = svga->rowoffset << 3;
+        int      y     = pitch ? (int) (((svga->memaddr_backup - dev->disp_row0) & svga->vram_display_mask) / pitch) : 0;
+
+        a = savage_tiled_addr(dev->disp_base, dev->disp_tiles ? dev->disp_tiles : 1, (uint32_t) x * bpp, y, bpp);
+    } else
+        a = svga->memaddr_backup + (uint32_t) x * bpp;
+    a &= svga->vram_mask;
+
+    switch (bpp) {
+        case 1:
+            return svga->vram[a];
+        case 2:
+            return svga->vram[a] | (svga->vram[(a + 1) & svga->vram_mask] << 8);
+        case 3:
+            return svga->vram[a] | (svga->vram[(a + 1) & svga->vram_mask] << 8) |
+                   (svga->vram[(a + 2) & svga->vram_mask] << 16);
+        default:
+            return *(uint32_t *) &svga->vram[a & ~3];
+    }
+}
+
 /* Compose the secondary stream into the screen line just drawn. Blend
    control 26:24: 0 secondary on primary, 1 primary on secondary, 2 dissolve
    (Kp/8 primary, the rest secondary), 3 fade (Kp/8 primary + Ks/8
-   secondary), 5 secondary where the primary matches the key, 6 secondary
-   except where it matches the key. */
+   secondary), 4 alpha blending (the Savage4's 4-bit alpha primary format;
+   else a dissolve), 5 secondary where the primary matches the key, 6
+   secondary except where it matches the key, 7 reserved (no overlay). The
+   Savage4's Kp/Ks are 3 bits (12:10, 4:2). Its MM8184 bit 28 (KC) 0 keys on
+   a KRGB-16 stream's key bit, bit 29 (CKI) on an 8 bpp primary's index. */
 static void
 savage_overlay_line(savage_t *dev)
 {
     svga_t  *svga  = &dev->svga;
     int      row   = svga->displine - dev->ov.y;
-    uint32_t blend = SREG(dev, SS_BLEND);
+    uint32_t blend = dev->ov.blend;
+    int      s4    = (dev->chip == SAVAGE_4);
     int      mode  = (blend >> 24) & 7;
-    int      kp    = MIN((blend >> 10) & 0xf, 8);
-    int      ks    = MIN((blend >> 2) & 0xf, 8);
+    int      kmask = s4 ? 7 : 0xf;
+    int      kp    = MIN((blend >> 10) & kmask, 8);
+    int      ks    = MIN((blend >> 2) & kmask, 8);
     uint32_t lo    = SREG(dev, SS_CKEY_LOW);
     uint32_t hi    = SREG(dev, SS_CKEY_HI);
+    int      kc    = !s4 || (lo & 0x10000000);
+    int      cki   = s4 && (lo & 0x20000000) && (svga->bpp == 8);
+    int      pri4a = s4 && ((SREG(dev, 0x8180) & 0x07000000) == 0x01000000) && (svga->bpp == 32);
     uint32_t pmask = 0xffffff;
-    uint64_t fy;
-    uint32_t a0, a1;
+    int64_t  fy;
     int      sl, vf, x0, x1;
     uint32_t *p;
 
-    if ((row < 0) || (row >= dev->ov.h) || (mode == 1) || (dev->ov.x >= svga->hdisp))
+    if ((row < 0) || (row >= dev->ov.h) || (mode == 1) || (mode == 7) || (dev->ov.x >= svga->hdisp))
         return;
     if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
         (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
         return;
 
-    fy = dev->ov.vinit + (uint64_t) row * dev->ov.vstep;
+    fy = (s4 ? (int64_t) (int32_t) dev->ov.vinit : (int64_t) dev->ov.vinit) + (int64_t) row * dev->ov.vstep;
+    if (fy < 0)
+        fy = 0;
     sl = (int) (fy >> 15);
     vf = dev->ov.vfilter ? (int) ((fy >> 7) & 0xff) : 0;
     if (sl >= (dev->ov.lines - 1)) {
         sl = dev->ov.lines - 1;
         vf = 0;
     }
-    a0 = dev->ov.base + sl * dev->ov.stride;
-    a1 = a0 + dev->ov.stride;
 
     /* The key compares the primary pixel's own bits, not the screen's
        expansion of them: the driver gives 565 magenta as F800F8. */
@@ -1198,32 +1507,51 @@ savage_overlay_line(savage_t *dev)
     p  = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
 
     for (int x = x0; x < x1; x++) {
-        uint32_t fx = (uint32_t) (x - dev->ov.x) * dev->ov.hstep;
-        int      sx = (int) (fx >> 15);
-        int      hf = dev->ov.hfilter ? (int) ((fx >> 7) & 0xff) : 0;
-        uint32_t key, dummy, s, pc = p[x] & 0xffffff;
+        uint32_t      fx = dev->ov.hinit + (uint32_t) (x - dev->ov.x) * dev->ov.hstep;
+        int           sx = (int) (fx >> 15);
+        int           hf = dev->ov.hfilter ? (int) ((fx >> 7) & 0xff) : 0;
+        uint32_t      key = 0, dummy, s, pc = p[x] & 0xffffff;
+        savage_ovpx_t px, kpx, q;
 
         if (sx >= (dev->ov.src_w - 1)) {
             sx = dev->ov.src_w - 1;
             hf = 0;
         }
 
-        s = savage_overlay_pixel(dev, a0, sx, &key);
-        if (hf)
-            s = savage_lerp_rgb(s, savage_overlay_pixel(dev, a0, sx + 1, &dummy), hf);
-        if (vf) {
-            uint32_t s1 = savage_overlay_pixel(dev, a1, sx, &dummy);
-
-            if (hf)
-                s1 = savage_lerp_rgb(s1, savage_overlay_pixel(dev, a1, sx + 1, &dummy), hf);
-            s = savage_lerp_rgb(s, s1, vf);
+        savage_ov_fetch(dev, sl, sx, &px);
+        kpx = px;
+        if (hf) {
+            savage_ov_fetch(dev, sl, sx + 1, &q);
+            savage_ov_lerp(&px, &q, hf, 0);
         }
+        if (vf) {
+            savage_ovpx_t q1;
+
+            savage_ov_fetch(dev, sl + 1, sx, &q1);
+            if (hf) {
+                savage_ov_fetch(dev, sl + 1, sx + 1, &q);
+                savage_ov_lerp(&q1, &q, hf, 0);
+            }
+            savage_ov_lerp(&px, &q1, vf, dev->ov.loi);
+        }
+        s = savage_ov_convert(dev, &px, &dummy);
 
         switch (mode) {
+            case 4:
+                if (pri4a) {
+                    int      a   = (int) ((savage_primary_raw(dev, x) >> 28) & 0xf);
+                    uint32_t out = 0;
+
+                    for (int sh = 0; sh < 24; sh += 8)
+                        out |= (uint32_t) ((((pc >> sh) & 0xff) * a + ((s >> sh) & 0xff) * (15 - a) + 7) / 15) << sh;
+                    s = out;
+                    break;
+                }
+                /* fall through */
             case 2:
             case 3:
                 {
-                    int      ws  = (mode == 2) ? (8 - kp) : ks;
+                    int      ws  = (mode == 3) ? ks : (8 - kp);
                     uint32_t out = 0;
 
                     for (int sh = 0; sh < 24; sh += 8)
@@ -1232,11 +1560,25 @@ savage_overlay_line(savage_t *dev)
                 }
                 break;
             case 5:
-                if (!savage_key_match(pc & pmask, lo, hi, 0))
-                    continue;
+                if (!kc && (svga->bpp == 15)) {
+                    if (savage_primary_raw(dev, x) & 0x8000)
+                        continue;
+                } else if (cki) {
+                    if ((savage_primary_raw(dev, x) & 0xff) != (lo & 0xff))
+                        continue;
+                } else if (!savage_key_match(pc & pmask, lo, s4 ? lo : hi, 0))
+                    continue; /* the Savage4's colour key is MM8184 alone */
                 break;
             case 6:
-                if (savage_key_match(key, lo, hi, (dev->ov.fmt != 3) && (dev->ov.fmt < 5)))
+                if (!kc && (dev->ov.fmt == 3)) {
+                    if (!kpx.kbit)
+                        continue;
+                    break;
+                }
+                /* A YUV source keys on the range MM8184..MM8194; on the
+                   Savage4 an RGB one on the colour MM8184. */
+                savage_ov_convert(dev, &kpx, &key);
+                if (savage_key_match(key, lo, (s4 && !kpx.yuv) ? lo : hi, kpx.yuv))
                     continue;
                 break;
             default:
@@ -1317,6 +1659,7 @@ s3_savage_vblank_start(svga_t *svga)
     /* the frame's triangles land before the next frame is shown */
     savage_gpu_sync(dev);
     dev->vretrace_count++;
+    savage_streams_vsync(dev);
     dev->subsys_stat |= SUBSYS_VSY;
     s3_savage_update_irq(dev);
 
@@ -1341,7 +1684,6 @@ s3_savage_vblank_start(svga_t *svga)
 /* Savage3D Local Peripheral Bus                                            */
 /* ------------------------------------------------------------------------ */
 
-static uint32_t savage_ss_buffer_addr(savage_t *dev);
 
 static uint32_t
 savage_lpb_buffer(const savage_lpb_t *lpb)
@@ -1881,6 +2223,15 @@ s3_savage_recalctimings(svga_t *svga)
 
         svga->lowres = 0;
 
+        /* Beige (86Box PR 9505): with the Savage4's streams processor on
+           (CR67 3:2 = 01 or 11) the primary stream's format is MM8180 26:24
+           (PSIDF), not CR67 7:4, once a driver has set it. */
+        if ((dev->chip == SAVAGE_4) && (svga->crtc[0x67] & 0x04) && dev->ps_ctrl_set) {
+            static const int psidf_bpp[8] = { 8, 32, 8, 15, 8, 16, 24, 32 };
+
+            svga->bpp = psidf_bpp[(SREG(dev, 0x8180) >> 24) & 7];
+        }
+
         if (savage_primary_mmio(dev)) {
             uint32_t stride = savage_primary_stride(dev);
             uint32_t start  = savage_primary_start(dev);
@@ -1937,6 +2288,14 @@ s3_savage_recalctimings(svga_t *svga)
                 svga->hdisp = pri_w;
             if ((pri_h > 0) && (pri_h < svga->dispend))
                 svga->dispend = pri_h;
+        }
+
+        /* Beige (86Box PR 9505): MM8180 30:28 (PSFC) 1/2, the primary stream
+           stretched 2x. */
+        if ((dev->chip == SAVAGE_4) && ((svga->crtc[0x67] & 0x0c) == 0x0c) &&
+            ((((SREG(dev, 0x8180) >> 28) & 7) == 1) || (((SREG(dev, 0x8180) >> 28) & 7) == 2))) {
+            dev->pri2x_tiled = tiled;
+            svga->render     = savage_render_pri_2x;
         }
 
         /* The double-scanned low resolution modes, tiled, are drawn twice as
@@ -2335,6 +2694,13 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     s3_savage_update_bank(dev);
                     break;
                 case 0x51:
+                    /* Bit 7 (ERL): the streams registers CR66 holds load at
+                       the next VSYNC; it reads back 0 (86Box PR 9505). */
+                    if (val & 0x80) {
+                        dev->erl_pri = 1;
+                        dev->erl_sec = 1;
+                        svga->crtc[0x51] &= 0x7f;
+                    }
                     dev->bank   = (dev->bank & 0x4f) | ((val & 0x0c) << 2);
                     dev->ma_ext = (dev->ma_ext & ~0x0c) | ((val & 3) << 2);
                     s3_savage_update_bank(dev);
@@ -2728,13 +3094,12 @@ savage_status1(const savage_t *dev)
     return dev->event_tag;
 }
 
-/* Status word 2: the scan line 10:0, the vertical retrace count 18:11 (the
-   Savage4's, still reads 0: untried with its drivers). */
+/* Status word 2: the scan line 10:0, the vertical retrace count 18:11, on
+   both chips (86Box PR 9505: S3's Windows 2000 Savage4 driver hung
+   in ring 0 on a word that never moved while an overlay window moved). */
 static uint32_t
 savage_status2(const savage_t *dev)
 {
-    if (dev->chip != SAVAGE_3D)
-        return 0;
     return (dev->svga.vc & 0x7ff) | ((uint32_t) dev->vretrace_count << 11);
 }
 
@@ -2882,6 +3247,19 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
 
     if ((addr >= 0x8180) && (addr < 0x8380)) {
         dev->streams[(addr - 0x8180) >> 2] = val;
+        /* Beige (86Box PR 9505): what goes through a shadow to VSYNC. */
+        if (savage_ss_is_shadowed(addr))
+            dev->ss_dirty = 1;
+        if (addr == 0x8180)
+            dev->ps_ctrl_set = 1;
+        if ((dev->chip == SAVAGE_4) && ((addr == 0x81c0) || (addr == 0x81c4))) {
+            dev->pri_dirty = 1;
+            if (SREG(dev, 0x81c0) & 0x04000000) { /* VS: VSYNC off, at once */
+                dev->pri_fb[0] = SREG(dev, 0x81c0);
+                dev->pri_fb[1] = SREG(dev, 0x81c4);
+                dev->pri_dirty = 0;
+            }
+        }
         if (addr == SS_DBL_BUF)
             savage_lpb_select(dev, val);
         if ((dev->chip == SAVAGE_3D) && ((addr == 0x81c0) || (addr == 0x81c4) || (addr == SS_DBL_BUF)))
@@ -3971,9 +4349,21 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
 {
     uint32_t addr;
 
-    if ((index >= 0xa0) && (index <= 0xc6))
+    /* The streams registers: A0h-BFh are MM8180-81FC on both chips. Then the
+       Savage4 (86Box PR 9505) has C0h-C6h MM8200-8218 and C7h-C9h
+       MM8300-8308; the Savage3D C0h/C1h MM8200/8204, C2h/C3h
+       MM8210/8214 and C4h-C6h MM8300-8308. */
+    if ((index >= 0xa0) && (index <= 0xbf))
         addr = 0x8180 + ((index - 0xa0) << 2);
-    else {
+    else if ((dev->chip == SAVAGE_4) && (index >= 0xc0) && (index <= 0xc6))
+        addr = 0x8200 + ((index - 0xc0) << 2);
+    else if ((dev->chip == SAVAGE_4) && (index >= 0xc7) && (index <= 0xc9))
+        addr = 0x8300 + ((index - 0xc7) << 2);
+    else if ((dev->chip == SAVAGE_3D) && (index >= 0xc0) && (index <= 0xc6)) {
+        static const uint16_t s3d_c0[7] = { 0x8200, 0x8204, 0x8210, 0x8214, 0x8300, 0x8304, 0x8308 };
+
+        addr = s3d_c0[index - 0xc0];
+    } else {
         switch (index) {
             /* Beige: background and foreground colours, for commands that send
                none of their own (SciTech SNAP loads them here before its
@@ -7038,8 +7428,18 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                flip is taken at the next frame; this BCI runs them at once,
                so the Direct3D driver's clear of the old front buffer would
                show on the screen being scanned. Take the flip now. */
-            if (dev->chip == SAVAGE_4)
+            if (dev->chip == SAVAGE_4) {
+                /* The flip loads the working MM81C0/81C4 (CR66 bit 4's
+                   "or PageFlip command"), PBS included. */
+                dev->pri_fb[0] = SREG(dev, 0x81c0);
+                dev->pri_fb[1] = SREG(dev, 0x81c4);
+                dev->pri_dirty = 0;
                 dev->disp_base = savage_primary_start(dev);
+                if (savage_primary_mmio(dev) && ((dev->svga.memaddr_latch << 2) != dev->disp_base)) {
+                    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+                    svga_recalctimings(&dev->svga);
+                }
+            }
             break;
 
         case 0x18: /* wait */
@@ -7383,6 +7783,13 @@ s3_savage_reset_regs(savage_t *dev)
     svga_t *svga = &dev->svga;
 
     memset(dev->streams, 0, sizeof(dev->streams));
+    memset(dev->ss_work, 0, sizeof(dev->ss_work));
+    memset(dev->pri_fb, 0, sizeof(dev->pri_fb));
+    dev->pri_dirty   = 0;
+    dev->ss_dirty    = 0;
+    dev->erl_pri     = 0;
+    dev->erl_sec     = 0;
+    dev->ps_ctrl_set = 0;
     memset(dev->tiled_surf, 0, sizeof(dev->tiled_surf));
     memset(&dev->bci, 0, sizeof(dev->bci));
     memset(&dev->gbd, 0, sizeof(dev->gbd));
