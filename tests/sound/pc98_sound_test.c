@@ -540,6 +540,9 @@ test_86_pcm_clock(void)
     outb(0xa46a, 0x60);
     outb(0xa46c, 0x7f);
     outb(0xa468, 0x87);
+    /* The first read after an A46Ch write shows the flags from before it
+     * (XAUTO2-XE10-PCMOVF.TXT): still empty. */
+    CHECK(inb(0xa466) == 0x40);
     CHECK(inb(0xa466) == 0x00);
     advance(121);
     CHECK(inb(0xa466) == 0x01);
@@ -564,26 +567,40 @@ test_86_pcm_irq(void)
 
     outb(0xa46a, 0x60); /* 8-bit mono */
     outb(0xa468, 0x27); /* IRQ enable, slowest rate */
-    outb(0xa46a, 0x00); /* threshold: 128 bytes */
-    for (int i = 0; i < 4; i++)
+    outb(0xa46a, 0x00); /* threshold: 128 bytes, the event at 127 */
+
+    /* Writes while stopped raise nothing, even across the threshold. */
+    for (int i = 0; i < 129; i++)
         outb(0xa46c, 0x80);
+    CHECK(irq_lines == 0);
+    CHECK(!(inb(0xa468) & 0x10));
+
+    /* Playing drains a byte a frame (~242 us): 129 -> 128 -> 127 lands on
+     * threshold - 1, the interrupt. */
     outb(0xa468, 0xa7);
+    advance(300);
+    CHECK(irq_lines == 0);
     advance(300);
     CHECK(irq_lines == (1u << 12));
     CHECK(inb(0xa468) & 0x10);
 
-    /* Acknowledged with the FIFO still low and nothing written: no new
-     * request, however long the DAC runs. */
+    /* Acknowledged: draining on below the threshold is no new event,
+     * however long the DAC runs. */
     outb(0xa468, 0xa7);
     CHECK(irq_lines == 0);
     advance(5000);
     CHECK(irq_lines == 0);
     CHECK(!(inb(0xa468) & 0x10));
 
-    /* A refill arms the next one. */
-    outb(0xa46c, 0x80);
-    advance(300);
-    CHECK(irq_lines == (1u << 12));
+    /* A refill landing on threshold - 1 while playing is one. */
+    {
+        int n = 0;
+        while (!irq_lines && (n < 64)) {
+            outb(0xa46c, 0x80);
+            n++;
+        }
+        CHECK(irq_lines == (1u << 12));
+    }
 
     /* OS/2 Warp's handler acknowledges by turning the interrupt off and on
      * with bit 4 high. The flag still reads set, but the line must stay
@@ -595,9 +612,14 @@ test_86_pcm_irq(void)
     CHECK(inb(0xa468) & 0x10);
     advance(5000);
     CHECK(irq_lines == 0);
-    outb(0xa46c, 0x80);
-    advance(300);
-    CHECK(irq_lines == (1u << 12));
+    {
+        int n = 0;
+        while (!irq_lines && (n < 64)) {
+            outb(0xa46c, 0x80);
+            n++;
+        }
+        CHECK(irq_lines == (1u << 12));
+    }
 
     pc98_86_device.close(dev);
     CHECK(active_count == 0);
