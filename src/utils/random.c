@@ -100,6 +100,26 @@ random_generate(void)
     return (r & 0xff);
 }
 
+/* Beige: 32 random bits (richardg867's EMU10K1 work takes random_generate()
+   to 32 bits; here it stays 8-bit for its callers and this is the wide one). */
+uint32_t
+random_generate32(void)
+{
+    uint32_t r;
+
+    if (seeded) {
+        /* splitmix64 */
+        uint64_t z = (seed_state += 0x9E3779B97F4A7C15ULL);
+        z          = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z          = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        return (uint32_t) ((z ^ (z >> 31)) >> 32);
+    }
+
+    r = RDTSC() ^ ROTATE_LEFT(preconst, rand() % 32);
+    random_twist(&preconst);
+    return r;
+}
+
 void
 random_init(void)
 {

@@ -1,0 +1,51 @@
+/* Beige: stubs for the EMU10K1 and AC'97 tests (see emu10k1/CMakeLists.txt): what
+   the codec table's devices reach and link-time optimisation cannot drop. None
+   is called by the tests. */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct pc_timer_t pc_timer_t;
+
+uint64_t TIMER_USEC = 1;
+uint64_t tsc        = 0;
+
+void
+timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int start_timer)
+{
+    (void) timer;
+    (void) callback;
+    (void) priv;
+    (void) start_timer;
+}
+
+void
+timer_enable(pc_timer_t *timer)
+{
+    (void) timer;
+}
+
+void
+timer_disable(pc_timer_t *timer)
+{
+    (void) timer;
+}
+
+int
+device_get_config_int(const char *name)
+{
+    (void) name;
+    return 0;
+}
+
+void
+fatal(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    exit(2);
+}
