@@ -781,7 +781,16 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     gain_l = cs423x->ad1848.regs[0] & 0x0f;
     gain_r = cs423x->ad1848.regs[1] & 0x0f;
 
-    if (cs423x->type >= CRYSTAL_CS4236B) {
+    if (!(cs423x->regs[7] & 0x80)) {
+        /* SBPro context: the chip shadows the SBPro mixer's input select (0Ch) into the codec */
+        const sb_ct1345_mixer_t *mixer = &cs423x->sb->mixer_sbpro;
+
+        sel_l_mic   = (mixer->input_selector == INPUT_MIC) ? 1 : 0;
+        sel_l_linel = (mixer->input_selector & INPUT_LINE_L) ? 1 : 0;
+
+        sel_r_mic   = sel_l_mic;
+        sel_r_liner = (mixer->input_selector & INPUT_LINE_R) ? 1 : 0;
+    } else if (cs423x->type >= CRYSTAL_CS4236B) {
         /* Beige: the mic through its gain stage (X2/X3, cs423x_mic_gain) and its
            own input-mixer mute (LMIM X2 bit 7, RMIM X3 bit 7); then the input
            mixer summer attenuator, LIS1:0 in X4 and RIS1:0 in X5 bits 6:5
@@ -812,7 +821,15 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
     double         ain_l[2] = { 0.0, 0.0 };
     double         ain_r[2] = { 0.0, 0.0 };
 
-    if (cs423x->type >= CRYSTAL_CS4236B) {
+    if (!(cs423x->regs[7] & 0x80)) {
+        /* The SBPro context's input select: its line input is the LINE pins, its CD input AUX1. */
+        const uint8_t sel = cs423x->sb->mixer_sbpro.input_selector;
+
+        ain_l[0] = (sel & INPUT_LINE_L) ? 1.0 : 0.0;
+        ain_r[0] = (sel & INPUT_LINE_R) ? 1.0 : 0.0;
+        ain_l[1] = (sel & INPUT_CD_L) ? 1.0 : 0.0;
+        ain_r[1] = (sel & INPUT_CD_R) ? 1.0 : 0.0;
+    } else if (cs423x->type >= CRYSTAL_CS4236B) {
         static const double summer[4] = { 1.0, 0.501187234, 0.251188643, 0.125892541 };
 
         ain_l[0] = ((cs423x->ad1848.regs[18] & 0x40) ? 0.0 : 1.0) * summer[(cs423x->ad1848.xregs[4] >> 5) & 3];
@@ -1442,6 +1459,9 @@ cs423x_init(const device_t *info)
     sound_source_set_label(dev->src_snd, "WSS");
     dev->ad1848.clock = sound_source_get_pos_ptr(dev->src_snd);
     dev->src_music    = sound_source_add_stream(I_MUSIC, cs423x_get_music_buffer, dev);
+    /* The codec's ADC records for both contexts: cs423x_put_buffer fills the
+       SBPro record buffer too, so the SBPro device must not fill it as well. */
+    sound_in_remove_handler(sb_put_buffer_sbpro, dev->sb);
     sound_in_add_handler_ex(cs423x_put_buffer, dev, SOUND_IN_OWN_INPUTS);
     sound_in_start_input();
 

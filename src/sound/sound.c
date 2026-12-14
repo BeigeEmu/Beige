@@ -820,6 +820,20 @@ sound_in_add_handler(void (*put_buffer)(int16_t *buffer, int len, void *priv), v
     sound_in_handlers_num++;
 }
 
+/* Take a handler off again, for a device that records for another one's too. */
+void
+sound_in_remove_handler(void (*put_buffer)(int16_t *buffer, int len, void *priv), void *priv)
+{
+    for (int i = 0; i < sound_in_handlers_num; i++) {
+        if ((sound_in_handlers[i].put_buffer == put_buffer) && (sound_in_handlers[i].priv == priv)) {
+            sound_in_handlers_num--;
+            for (int j = i; j < sound_in_handlers_num; j++)
+                sound_in_handlers[j] = sound_in_handlers[j + 1];
+            return;
+        }
+    }
+}
+
 /* Beige: a handler that mixes the emulated line/CD inputs itself. */
 void
 sound_in_add_handler_ex(void (*put_buffer)(int16_t *buffer, int len, void *priv), void *priv, int flags)

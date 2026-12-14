@@ -203,6 +203,7 @@ enum {
    alone, and takes line and CD from sound_in_get_ain(). Other handlers get
    the host's input with the emulated line input added to it. */
 #define SOUND_IN_OWN_INPUTS 1
+extern void           sound_in_remove_handler(void (*put_buffer)(int16_t *buffer, int len, void *priv), void *priv);
 extern void           sound_in_add_handler_ex(void (*put_buffer)(int16_t *buffer, int len, void *priv),
                                               void *priv, int flags);
 extern void          *sound_ain_add(void *owner, int rate);
