@@ -163,8 +163,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The USB keyboard (`src/usb/usb_hid.c`, 9787 by hand) is a composite device: interface 1, Consumer Control (report ID 1) and
   System Control (report ID 2) on endpoint 82h, its HID descriptor before the endpoint; interface 0 is unchanged for AMI's
   BIOS code. Windows 98 SE installs it from its own USB.INF/HIDDEV.INF and reads both. The keyboard and mouse have a "HID
-  version" option (9506). Not taken: upstream's Rendition v2x00 core and video input, its Savage4 fixes (9505) (the CT6240,
-  9693, was ported later the same day onto Beige's Verite: see its entry), the ViRGE rewrite (9762), DVD-RAM (9782). The SDL frontend files follow upstream and are not built.
+  version" option (9506). Not taken: upstream's Rendition v2x00 core and video input, its Savage4 fixes (9505), DVD-RAM
+  (9782). The SDL frontend files follow upstream and are not built. Ported later the same day: the CT6240 (9693) onto Beige's
+  Verite (see its entry), and the ViRGE rewrite (9762: CPU renderer, then the GPU lane's kernel to match; see the ViRGE GPU
+  lane below).
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
@@ -716,16 +718,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   writes in between survive) -- when a triangle does not fit the batch, before a 2D BitBLT, when the guest polls the
   engine's busy bits (8504h/8505h; the FIFO thread is woken to flush), after 1 ms idle, and at reset/close. Kernel
   `vid_s3_virge_gpu.comp` (SPIR-V via `scripts/regen-virge-gpu-spv.sh` into `src/include/beige/virge_3d_gpu_spv.h`):
-  the closed form of `tri()`'s int32 interpolants (line base + (dX x dxs) >> 5 + k dX, mod 2^32), every dest_pixel
-  mode, texel format, sampler (mip, bilinear, perspective with the ViRGE's 12 or the DX/GX2's 8-bit scale), fog,
-  blending, Z function and dither as C has them -- including C's integer quirks: perspective's
-  `((1ULL << 27) << 19) / (int64_t) w` divides unsigned (a negative W gives 0), blending's r in int and g/b in
-  unsigned. A triangle with no clipping rectangle and a line off 0-4095, a texture past VRAM, 32 bpp, aliasing rows
+  the closed form of `tri()`'s int32 interpolants (each span carries dx, its first pixel's distance from the edge in
+  1/32 pixels), every dest_pixel mode, `tex_decode()`/`tex_fetch()` (flat textures' line stride, Alpha4/Blend4 between
+  COLOR0 and COLOR1), the nearest/bilinear/vertical filters with 7-bit steps and the mip blend, perspective with the
+  ViRGE's 12 or the DX's own-mode 8-bit scale (W as the double quotient's integer part), the DX's mip level from log2 D,
+  fog and blending by `S3D_BLEND`, `s3d_z_test()` with MUX buffering, and dither as C has them (since upstream PR 9762,
+  the rewrite after a real ViRGE/VX, 2026-12-14). A 3D line, a triangle with no clipping rectangle and a line off
+  0-4095, a texture past VRAM, 32 bpp, aliasing rows
   or a texture inside its own buffers is drawn on the CPU (`s3d_gpu_fallback()`, reason logged once, totals at close).
   `VIRGE_3D_VERIFY=1` shades every batch again serially on the CPU over the same VRAM, keeps the CPU's result and
   logs differing bytes. Test `tests/video/vid_s3_virge_gpu_test.c` (S3.VirgeGpu: random triangles over every command,
   format, sampler, blend, fog, Z, clip, dither, filter and both perspective scales; `VT_*` pins a feature; exits 77
-  without Vulkan): 25841 triangles in 9428 batches, 0 differ. Verified on `Work-Rigs\vk-virge\vk-virge-w98` (Win98
+  without Vulkan; also MUX passes, flat strides, the DX's own mode, 3D lines): 25541 triangles, 23124 in 9245 batches on
+  the GPU, 0 differ. After 9762 (`Work-Rigs\virge-9762\virge9762-w98`, same guest): Game 1 with `VIRGE_3D_VERIFY`, 81501
+  triangles in 1713 batches, 0 differ, none on the CPU; upstream's S3.Virge (41 drawings of the real ViRGE/VX) passes.
+  Before 9762: Verified on `Work-Rigs\vk-virge\vk-virge-w98` (Win98
   SE's inbox ViRGE/DX driver, 3DMark 99 MAX at 800x600x16): Game 1 with `VIRGE_3D_VERIFY`, 105441 triangles in 2397
   batches, 0 differ, none on the CPU. The benchmark hangs at Game 2's "Processing textures" with the CPU renderer too:
   the guest loops at B00D4004h (`while (u < 0) u += 128.0`) on a NaN u, from the inbox driver's triangle setup

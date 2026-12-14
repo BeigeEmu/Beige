@@ -8,13 +8,14 @@
  *
  *          S3 ViRGE 3D engine -- GPU lane span shader.
  *
- *          The kernel side of the GPU lane in vid_s3_virge.c: tri() and
- *          its texel, sampler and pixel functions there, ported operation
- *          for operation in 32-bit integers, so the bytes it writes are
- *          the CPU's. The ViRGE's arithmetic is all integer; the two
- *          64-bit steps of the perspective samplers (2^46 / W, and U * W
- *          shifted) are done here with imulExtended and a long division,
- *          keeping the low 32 bits the CPU's casts keep.
+ *          The kernel side of the GPU lane in vid_s3_virge.c: tri(),
+ *          s3d_z_test(), s3d_draw_pixel() and the texel, sampler and
+ *          pixel functions there, ported operation for operation in
+ *          32-bit integers, so the bytes it writes are the CPU's. The
+ *          ViRGE's arithmetic is all integer; the 64-bit steps (2^46 / W,
+ *          U * W shifted, the first pixel's Z, the DX's log2 D) are done
+ *          here with imulExtended, a long division and a split of the
+ *          value, keeping the bits the CPU's casts keep.
  *
  *          Memory is a mirror of the card's VRAM. The CPU walks each
  *          triangle's lines as tri() does and records a span per line
@@ -50,12 +51,10 @@ layout(local_size_x = 64) in;
 #define A_D 7
 #define A_W 8
 
-#define F_TWE     0x001
-#define F_MIP     0x002
-#define F_FILTER  0x004
-#define F_PERSP   0x008
+#define F_NOWRAP  0x001
+#define F_BLEND4  0x002
+#define F_FOG     0x004
 #define F_ABC_SRC 0x010
-#define F_FE      0x020
 #define F_ABC_EN  0x040
 #define F_USE_Z   0x080
 #define F_ZUP     0x100
@@ -66,21 +65,28 @@ layout(local_size_x = 64) in;
 #define M_REFLECT  1
 #define M_MODULATE 2
 #define M_DECAL    3
+#define M_UNLIT    4
+
+#define ZB_NORMAL   0
+#define ZB_MUX_Z    1
+#define ZB_MUX_DRAW 2
 
 struct tri_t {
     uint dest_base, dest_str, z_base, z_str;
-    int  mode, tfmt, flags, bpp, zfunc, max_d, pshift, pad0;
-    uint tbu, tbv, bdr, fog;
+    int  mode, tfmt, flags, bpp, zfunc, max_d, pshift, tfilter;
+    int  zbmode, log_d, l0, pad0;
+    uint tbu, tbv, bdr, fog, color0, color1, pad1, pad2;
     uint lvl[10];
+    uint stride[10];
     uint s[9];
     int  dx[9];
     int  dy[9];
 };
 
 /* s3d_gpu_span_t: pixels [lo, hi) of row y, of line n of triangle tri,
-   counted from x0 with the sub-pixel step dxs */
+   counted from x0, which lies dx 1/32 pixels from the edge */
 struct span_t {
-    int lo, hi, tri, n, x0, dxs, y, pad;
+    int lo, hi, tri, n, x0, dx, y, pad;
 };
 
 layout(std430, binding = 0) buffer Mem { uint mem[]; };
@@ -154,13 +160,6 @@ wr16(uint a, uint v)
 
 /* ---- C's integer helpers ---- */
 
-/* x / 255 as C's signed division (truncation toward zero) */
-int
-sdiv255(int x)
-{
-    return (x < 0) ? -int(uint(-x) / 255u) : int(uint(x) / 255u);
-}
-
 int
 clampc(int x) /* CLAMP(): if (x & ~0xff) x = (x < 0) ? 0 : 0xff */
 {
@@ -169,17 +168,19 @@ clampc(int x) /* CLAMP(): if (x & ~0xff) x = (x < 0) ? 0 : 0xff */
     return x;
 }
 
-/* (int32_t) (((1ULL << 27) << 19) / (int64_t) w), w != 0. The dividend is
-   unsigned, so C divides unsigned: a negative w is 2^64 - |w|, more than
-   2^46, and the quotient 0. Otherwise the low 32 bits of 2^46 / w. */
+/* S3D_BLEND(x, y, a): ((x * a) + (y * (256 - a))) >> 8, in int */
 int
-persp_w(int w)
+blend(int x, int y, int a)
 {
-    uint d = uint(w);
+    return ((x * a) + (y * (256 - a))) >> 8;
+}
+
+/* The low 32 bits of 2^46 / d, d > 0 */
+uint
+div46(uint d)
+{
     uint r, q = 0u;
 
-    if (w < 0)
-        return 0;
     r = (1u << 14) % d;
     for (int i = 0; i < 32; i++) {
         uint carry = r >> 31;
@@ -191,7 +192,18 @@ persp_w(int w)
             q |= 1u;
         }
     }
-    return int(q);
+    return q;
+}
+
+/* (int32_t) (int64_t) (70368744177664.0 / (double) w), w != 0: the double
+   quotient truncates to the exact one's integer part (tex_sample()), and the
+   casts keep its low 32 bits, sign included. */
+int
+persp_w(int w)
+{
+    uint q = div46((w < 0) ? uint(-w) : uint(w));
+
+    return (w < 0) ? -int(q) : int(q);
 }
 
 /* (int32_t) (((int64_t) a * (int64_t) b) >> s), 0 < s < 32 */
@@ -204,81 +216,253 @@ mulshr(int a, int b, int s)
     return int((uint(lo) >> uint(s)) | (uint(hi) << uint(32 - s)));
 }
 
-/* ---- texels: tex_ARGB8888() and the others ---- */
 uint g_ti;
 #define T tris[g_ti]
 
-ivec4
-texel(int level, int u, int v)
+/*
+ * tex_log_d(): (L0 << 22) - k log2 D, clamped to 0..INT32_MAX, with log2 D
+ * = ((e - 19) << 27) + mantissa and D's top bit e. The C does it in int64;
+ * here the value is hi * 2^27 + lo (0 <= lo < 2^27) until the end.
+ */
+int
+tex_log_d(int d)
 {
-    int  shift  = 18 + (9 - level);
-    int  offset = ((u & 0x7fc0000) >> shift) + (((v & 0x7fc0000) >> shift) << level);
-    bool bdr    = ((T.flags & F_TWE) == 0) && (((u | v) & int(0xf8000000u)) == int(0xf8000000u));
-    uint base   = T.lvl[level];
-    uint val;
+    int e, hi, lo, dh, dl;
 
+    if (d <= 0)
+        return 0x7fffffff;
+    e  = findMSB(d);
+    hi = e - 19;
+    lo = ((e <= 27) ? (d << (27 - e)) : (d >> (e - 27))) - (1 << 27);
+
+    if (T.log_d == 2) {
+        hi *= 2;
+        lo *= 2;
+    } else if (T.log_d == 3) {
+        /* log2_d += log2_d >> 1 (floor) */
+        int h2 = (hi >> 1);
+        int l2 = ((hi & 1) << 26) + (lo >> 1);
+
+        hi += h2;
+        lo += l2;
+    }
+    hi += lo >> 27;
+    lo &= (1 << 27) - 1;
+
+    /* (l0 << 22) - log2_d in units of 2^22 */
+    dh = T.l0 - (hi << 5) - (lo >> 22);
+    dl = -(lo & ((1 << 22) - 1));
+    if (dl < 0) {
+        dl += 1 << 22;
+        dh--;
+    }
+    if (dh < 0)
+        return 0;
+    if (dh >= 512)
+        return 0x7fffffff;
+    return (dh << 22) | dl;
+}
+
+/* ---- texels: tex_decode(), tex_load(), tex_fetch() ---- */
+ivec4
+tex_decode(uint val)
+{
     switch (T.tfmt) {
         case 0: /* ARGB8888 */
-            val = bdr ? T.bdr : rd32(base + uint(offset) * 4u);
-            return ivec4((val >> 16) & 0xffu, (val >> 8) & 0xffu, val & 0xffu, (val >> 24) & 0xffu);
+            return ivec4((val >> 16) & 0xffu, (val >> 8) & 0xffu, val & 0xffu, val >> 24);
         case 1: /* ARGB4444 */
-            val = bdr ? (T.bdr & 0xffffu) : rd16(base + uint(offset) * 2u);
-            return ivec4(((val & 0x0f00u) >> 4) | ((val & 0x0f00u) >> 8), (val & 0x00f0u) | ((val & 0x00f0u) >> 4),
-                         ((val & 0x000fu) << 4) | (val & 0x000fu), ((val & 0xf000u) >> 8) | ((val & 0xf000u) >> 12));
-        case 3: /* palettized into an 8 bpp destination: the index */
-            val = bdr ? (T.bdr & 0xffu) : rd8(base + uint(offset));
-            return ivec4(int(val), int(val), int(val), 0xff);
-        default: /* ARGB1555 */
-            val = bdr ? (T.bdr & 0xffffu) : rd16(base + uint(offset) * 2u);
+            return ivec4(((val >> 8) & 0xfu) * 0x11u, ((val >> 4) & 0xfu) * 0x11u, (val & 0xfu) * 0x11u,
+                         ((val >> 12) & 0xfu) * 0x11u);
+        case 2: /* ARGB1555 */
             return ivec4(((val & 0x7c00u) >> 7) | ((val & 0x7000u) >> 12), ((val & 0x03e0u) >> 2) | ((val & 0x0380u) >> 7),
                          ((val & 0x001fu) << 3) | ((val & 0x001cu) >> 2), ((val & 0x8000u) != 0u) ? 0xff : 0);
+        case 3: /* Alpha4/Blend4 */
+            return ivec4((val & 0xfu) * 0x11u, 0, 0, ((val >> 4) & 0xfu) * 0x11u);
+        case 4: /* Blend4, low nibble */
+            return ivec4((val & 0xfu) * 0x11u, 0, 0, 0xff);
+        case 5: /* Blend4, high nibble */
+            return ivec4(((val >> 4) & 0xfu) * 0x11u, 0, 0, 0xff);
+        case 6: /* palettised: the index */
+            return ivec4(0, 0, val & 0xffu, 0xff);
+        default: /* YU/YV */
+            return ivec4(0, (val >> 8) & 0xffu, val & 0xffu, 0xff);
     }
 }
 
-/* tex_sample_*(): every sampler, by the triangle's flags */
+ivec4
+tex_load(uint addr)
+{
+    if (T.tfmt == 0)
+        return tex_decode(rd32(addr));
+    if ((T.tfmt >= 3) && (T.tfmt <= 6))
+        return tex_decode(rd8(addr));
+    return tex_decode(rd16(addr));
+}
+
+/* tex_fetch()'s texel at u, v with its neighbours along U (o1), V (o2) and
+   both (o3) when count is 4 */
+ivec4 o1, o2, o3;
+
+ivec4
+tex_fetch(int level, int u, int v, bool four)
+{
+    int   bytes = (T.tfmt == 0) ? 4 : (((T.tfmt >= 3) && (T.tfmt <= 6)) ? 1 : 2);
+    int   shift = 18 + (9 - level);
+    int   u1    = u + (1 << shift);
+    int   v1    = v + (1 << shift);
+    uint  x0    = uint(((u & 0x7fc0000) >> shift) * bytes);
+    uint  x1    = uint(((u1 & 0x7fc0000) >> shift) * bytes);
+    uint  row0  = T.lvl[level] + uint((v & 0x7fc0000) >> shift) * T.stride[level];
+    uint  row1  = T.lvl[level] + uint((v1 & 0x7fc0000) >> shift) * T.stride[level];
+    ivec4 o0    = tex_load(row0 + x0);
+
+    if (four) {
+        o1 = tex_load(row0 + x1);
+        o2 = tex_load(row1 + x0);
+        o3 = tex_load(row1 + x1);
+    }
+
+    if ((T.flags & F_NOWRAP) != 0) {
+        ivec4 border = tex_decode(T.bdr);
+        bool  in_u0  = ((uint(u - int(T.tbu)) >> 27) == 8u);
+        bool  in_u1  = ((uint(u1 - int(T.tbu)) >> 27) == 8u);
+        bool  in_v0  = ((uint(v - int(T.tbv)) >> 27) == 8u);
+        bool  in_v1  = ((uint(v1 - int(T.tbv)) >> 27) == 8u);
+
+        if (!in_u0 || !in_v0)
+            o0 = border;
+        if (four) {
+            if (!in_u1 || !in_v0)
+                o1 = border;
+            if (!in_u0 || !in_v1)
+                o2 = border;
+            if (!in_u1 || !in_v1)
+                o3 = border;
+        }
+    }
+    return o0;
+}
+
+/* tex_lerp(): 7 bits of position, each channel 8 bits */
+ivec4
+tex_lerp(ivec4 a, ivec4 b, int pos)
+{
+    return ((a * (128 - pos)) + (b * pos)) >> 7;
+}
+
+ivec4
+tex_nearest(int level, int u, int v)
+{
+    int hoff = 1 << (17 + (9 - level));
+
+    return tex_fetch(level, u + hoff, v + hoff, false);
+}
+
+ivec4
+tex_bilinear(int level, int u, int v)
+{
+    int   shift = 18 + (9 - level);
+    int   du    = (u >> (shift - 7)) & 0x7f;
+    int   dv    = (v >> (shift - 7)) & 0x7f;
+    ivec4 t0    = tex_fetch(level, u, v, true);
+
+    return tex_lerp(tex_lerp(t0, o1, du), tex_lerp(o2, o3, du), dv);
+}
+
+ivec4
+tex_vertical(int level, int u, int v)
+{
+    int   hoff = 1 << (17 + (9 - level));
+    ivec4 a    = tex_nearest(level, u, v - hoff);
+    ivec4 b    = tex_nearest(level, u, v + hoff);
+
+    return tex_lerp(a, b, (v >> (18 + (9 - level) - 7)) & 0x7f);
+}
+
+/* tex_sample(): the texel's colour (blend4 applied) and alpha */
 ivec4
 tex_sample(int u, int v, int d, int w)
 {
-    int level, tu, tv;
+    int   fmode = T.tfilter;
+    ivec4 texel;
 
-    if ((T.flags & F_MIP) != 0) {
-        level = (d < 0) ? T.max_d : T.max_d - ((d >> 27) & 0xf);
-        if (level < 0)
-            level = 0;
-    } else
-        level = T.max_d;
+    if (T.pshift != 0) {
+        int iw = (w != 0) ? persp_w(w) : 0;
 
-    if ((T.flags & F_PERSP) != 0) {
-        int iw = 0;
+        u = mulshr(u, iw, T.pshift + T.max_d);
+        v = mulshr(v, iw, T.pshift + T.max_d);
+    }
+    u += int(T.tbu);
+    v += int(T.tbv);
 
-        if (w != 0)
-            iw = persp_w(w);
-        tu = mulshr(u, iw, T.pshift + T.max_d) + int(T.tbu);
-        tv = mulshr(v, iw, T.pshift + T.max_d) + int(T.tbv);
+    if ((fmode & 4) != 0) {
+        if (fmode == 4)
+            texel = tex_nearest(T.max_d, u, v);
+        else if (fmode == 5)
+            texel = tex_vertical(T.max_d, u, v);
+        else
+            texel = tex_bilinear(T.max_d, u, v);
     } else {
-        tu = u + int(T.tbu);
-        tv = v + int(T.tbv);
+        int dd     = (T.log_d != 0) ? tex_log_d(d) : ((d < 0) ? 0 : d);
+        int lower  = ((fmode & 1) != 0) ? (dd >> 27) : int((uint(dd) + (1u << 26)) >> 27);
+        int weight = ((fmode & 1) != 0) ? ((dd >> 20) & 0x7f) : 0;
+        int level  = max(T.max_d - lower, 0);
+        int next   = max(level - 1, 0);
+
+        texel = ((fmode & 2) != 0) ? tex_bilinear(level, u, v) : tex_nearest(level, u, v);
+        if (weight != 0) {
+            ivec4 t2 = ((fmode & 2) != 0) ? tex_bilinear(next, u, v) : tex_nearest(next, u, v);
+
+            texel = tex_lerp(texel, t2, weight);
+        }
     }
 
-    if ((T.flags & F_FILTER) == 0)
-        return texel(level, tu, tv);
+    if ((T.flags & F_BLEND4) != 0) {
+        int t = texel.r;
 
-    {
-        int   shift = 18 + (9 - level);
-        int   off   = 1 << shift;
-        ivec4 t0    = texel(level, tu, tv);
-        ivec4 t1    = texel(level, tu + off, tv);
-        ivec4 t2    = texel(level, tu, tv + off);
-        ivec4 t3    = texel(level, tu + off, tv + off);
-        int   du    = (tu >> (shift - 8)) & 0xff;
-        int   dv    = (tv >> (shift - 8)) & 0xff;
-        int   d0    = (256 - du) * (256 - dv);
-        int   d1    = du * (256 - dv);
-        int   d2    = (256 - du) * dv;
-        int   d3    = du * dv;
-
-        return (t0 * d0 + t1 * d1 + t2 * d2 + t3 * d3) >> 16;
+        return ivec4(blend(int((T.color1 >> 16) & 0xffu), int((T.color0 >> 16) & 0xffu), t),
+                     blend(int((T.color1 >> 8) & 0xffu), int((T.color0 >> 8) & 0xffu), t),
+                     blend(int(T.color1 & 0xffu), int(T.color0 & 0xffu), t), texel.a);
     }
+    return texel;
+}
+
+/* Z_CLIP(): the test of zfunc; zzb takes zs where it passes */
+bool
+z_clip(inout uint zzb, uint zs)
+{
+    switch (T.zfunc) {
+        case 0:
+            return false;
+        case 1:
+            if (zs <= zzb)
+                return false;
+            break;
+        case 2:
+            if (zs != zzb)
+                return false;
+            break;
+        case 3:
+            if (zs < zzb)
+                return false;
+            break;
+        case 4:
+            if (zs >= zzb)
+                return false;
+            break;
+        case 5:
+            if (zs == zzb)
+                return false;
+            break;
+        case 6:
+            if (zs > zzb)
+                return false;
+            break;
+        default:
+            break;
+    }
+    zzb = zs & 0xffffu;
+    return true;
 }
 
 void
@@ -294,10 +478,8 @@ main()
     for (uint i = rw.x; i < rw.x + rw.y; i++) {
         span_t sp = spans[i];
         int    k, val[9];
-        uint   z, dest_addr, z_addr;
+        uint   z, zb, dest_addr, z_addr;
         int    flags, bpp;
-        bool   update;
-        uint   src_z;
         ivec4  c;
 
         if ((px < sp.lo) || (px >= sp.hi))
@@ -308,71 +490,36 @@ main()
         k     = ((flags & F_XPOS) != 0) ? (px - sp.x0) : (sp.x0 - px);
 
         /* the line's bases, its first pixel, then k pixels on */
-        for (int a = 0; a < 9; a++) {
-            int base = int(T.s[a]) + sp.n * T.dy[a];
-
-            if (a == A_Z)
-                base = (base != 0) ? (base << 1) : 0;
-            val[a] = base + ((T.dx[a] * sp.dxs) >> 5) + k * T.dx[a];
-        }
-        z = uint(val[A_Z]);
+        for (int a = 0; a < 9; a++)
+            val[a] = int(T.s[a]) + sp.n * T.dy[a] + ((T.dx[a] * sp.dx) >> 5) + k * T.dx[a];
+        zb = T.s[A_Z] + uint(sp.n * T.dy[A_Z]);
+        z  = ((zb != 0u) ? (zb << 1) : 0u) + uint(mulshr(T.dx[A_Z], sp.dx, 4)) + uint(k) * (uint(T.dx[A_Z]) << 1);
 
         dest_addr = T.dest_base + uint(sp.y) * T.dest_str + uint(px) * uint(bpp + 1);
         z_addr    = T.z_base + uint(sp.y) * T.z_str + uint(px) * 2u;
 
-        update = true;
-        src_z  = 0u;
+        /* s3d_z_test() */
         if ((flags & F_USE_Z) != 0) {
-            uint zs = z >> 16;
+            uint src_z  = rd16(z_addr);
+            bool update = true;
 
-            src_z = rd16(z_addr);
-            switch (T.zfunc) {
-                case 0:
-                    update = false;
-                    break;
-                case 1:
-                    if (zs <= src_z)
-                        update = false;
-                    else
-                        src_z = zs & 0xffffu;
-                    break;
-                case 2:
-                    if (zs != src_z)
-                        update = false;
-                    else
-                        src_z = zs & 0xffffu;
-                    break;
-                case 3:
-                    if (zs < src_z)
-                        update = false;
-                    else
-                        src_z = zs & 0xffffu;
-                    break;
-                case 4:
-                    if (zs >= src_z)
-                        update = false;
-                    else
-                        src_z = zs & 0xffffu;
-                    break;
-                case 5:
-                    if (zs == src_z)
-                        update = false;
-                    else
-                        src_z = zs & 0xffffu;
-                    break;
-                case 6:
-                    if (zs > src_z)
-                        update = false;
-                    else
-                        src_z = zs & 0xffffu;
-                    break;
-                default:
-                    src_z = zs & 0xffffu;
-                    break;
-            }
+            if (T.zbmode == ZB_NORMAL) {
+                update = z_clip(src_z, z >> 16);
+                if (update && ((flags & F_ZUP) != 0))
+                    wr16(z_addr, src_z);
+            } else if (T.zbmode == ZB_MUX_Z) {
+                if ((src_z & 0x8000u) != 0u) {
+                    src_z &= 0x7fffu;
+                    update = z_clip(src_z, z >> 17);
+                }
+                if (update && ((flags & F_ZUP) != 0))
+                    wr16(z_addr, (z >> 17) | 0x8000u);
+                update = false;
+            } else
+                update = (src_z == ((z >> 17) | 0x8000u));
+            if (!update)
+                continue;
         }
-        if (!update)
-            continue;
 
         /* dest_pixel_*() */
         switch (T.mode) {
@@ -385,7 +532,7 @@ main()
                 c.g += val[A_G] >> 7;
                 c.b += val[A_B] >> 7;
                 if ((flags & F_ABC_SRC) != 0)
-                    c.a += val[A_A] >> 7;
+                    c.a = val[A_A] >> 7;
                 c = ivec4(clampc(c.r), clampc(c.g), clampc(c.b), clampc(c.a));
                 break;
             case M_MODULATE:
@@ -403,42 +550,55 @@ main()
                         c.a = ma;
                 }
                 break;
-            default: /* decal, unlit */
+            case M_DECAL:
+                {
+                    int lr = clampc(val[A_R] >> 7);
+                    int lg = clampc(val[A_G] >> 7);
+                    int lb = clampc(val[A_B] >> 7);
+
+                    c   = tex_sample(val[A_U], val[A_V], val[A_D], val[A_W]);
+                    c.r = blend(c.r, lr, c.a);
+                    c.g = blend(c.g, lg, c.a);
+                    c.b = blend(c.b, lb, c.a);
+                    if ((flags & F_ABC_SRC) != 0)
+                        c.a = val[A_A] >> 7;
+                }
+                break;
+            default: /* unlit */
                 c = tex_sample(val[A_U], val[A_V], val[A_D], val[A_W]);
                 if ((flags & F_ABC_SRC) != 0)
                     c.a = val[A_A] >> 7;
                 break;
         }
 
-        if ((flags & F_FE) != 0) {
-            int a = val[A_A] >> 7;
+        /* s3d_draw_pixel() */
+        if ((flags & F_FOG) != 0) {
+            int a = clampc(val[A_A] >> 7);
 
-            c.r = sdiv255((c.r * a) + int((T.fog >> 16) & 0xffu) * (255 - a));
-            c.g = sdiv255((c.g * a) + int((T.fog >> 8) & 0xffu) * (255 - a));
-            c.b = sdiv255((c.b * a) + int(T.fog & 0xffu) * (255 - a));
+            c.r = blend(c.r, int((T.fog >> 16) & 0xffu), a);
+            c.g = blend(c.g, int((T.fog >> 8) & 0xffu), a);
+            c.b = blend(c.b, int(T.fog & 0xffu), a);
         }
 
         if (((flags & F_ABC_EN) != 0) && (bpp != 0)) {
-            int  src_r = 0;
-            uint src_g = 0u, src_b = 0u;
+            int src_r = 0, src_g = 0, src_b = 0;
 
             if (bpp == 1) {
                 uint col = rd16(dest_addr);
 
-                src_b = ((col & 0x001fu) << 3) | ((col & 0x001fu) >> 2);
-                src_g = ((col & 0x03e0u) >> 2) | ((col & 0x03e0u) >> 7);
+                src_b = int(((col & 0x001fu) << 3) | ((col & 0x001fu) >> 2));
+                src_g = int(((col & 0x03e0u) >> 2) | ((col & 0x03e0u) >> 7));
                 src_r = int(((col & 0x7c00u) >> 7) | ((col & 0x7c00u) >> 12));
             } else if (bpp == 2) {
                 uint col = rd32(dest_addr) & 0xffffffu;
 
-                src_b = col & 0xffu;
-                src_g = (col & 0xff00u) >> 8;
+                src_b = int(col & 0xffu);
+                src_g = int((col & 0xff00u) >> 8);
                 src_r = int((col & 0xff0000u) >> 16);
             }
-            /* as C has it: r in int, g and b in unsigned arithmetic */
-            c.r = sdiv255((c.r * c.a) + (src_r * (255 - c.a)));
-            c.g = int((uint(c.g * c.a) + (src_g * uint(255 - c.a))) / 255u);
-            c.b = int((uint(c.b * c.a) + (src_b * uint(255 - c.a))) / 255u);
+            c.r = blend(c.r, src_r, c.a);
+            c.g = blend(c.g, src_g, c.a);
+            c.b = blend(c.b, src_b, c.a);
         }
 
         if (bpp == 0)
@@ -463,8 +623,5 @@ main()
             wr8(dest_addr + 1u, col >> 8);
             wr8(dest_addr + 2u, col >> 16);
         }
-
-        if (((flags & F_USE_Z) != 0) && ((flags & F_ZUP) != 0))
-            wr16(z_addr, src_z);
     }
 }

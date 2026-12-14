@@ -67,9 +67,9 @@ static void
 random_triangle(virge_t *v, int bpp)
 {
     s3d_t         *t        = &v->s3d_tri;
-    static const int commands[] = { 0, 1, 2, 5, 6 };
+    static const int commands[] = { 0, 1, 2, 5, 6, 0, 1, 2, 5, 6, 0, 1, 2, 5, 6, 8 }; /* 8: a 3D line, drawn on the CPU */
     static const int formats[]  = { 0, 1, 2, 2, 1, 6, 3, 4, 5, 7 };
-    const int      command  = commands[rnd() % 5];
+    const int      command  = commands[rnd() % 16];
     const int      max_d    = rnd_range(0, 7);
     uint32_t       cmd      = 0;
     int            x_top, w, h01, h12;
@@ -89,8 +89,20 @@ random_triangle(virge_t *v, int bpp)
     cmd |= (rnd() & 7) << 20;
     if (rnd() & 1)
         cmd |= CMD_SET_ZUP;
-    if (!(rnd() & 3))
-        cmd |= CMD_SET_ZB_MODE;
+    switch (rnd() & 7) { /* mostly Z on, sometimes off, sometimes one of the MUX passes */
+        case 0:
+        case 1:
+            cmd |= CMD_SET_ZB_NONE;
+            break;
+        case 2:
+            cmd |= CMD_SET_ZB_MUX_Z;
+            break;
+        case 3:
+            cmd |= CMD_SET_ZB_MUX_DRAW;
+            break;
+        default:
+            break;
+    }
     if (rnd() & 1)
         cmd |= CMD_SET_TWE;
     if (rnd() & 1)
@@ -108,10 +120,10 @@ random_triangle(virge_t *v, int bpp)
         cmd &= ~CMD_SET_FE;
     if (knob("VT_ABC") == 0)
         cmd &= ~CMD_SET_ABC_ENABLE;
-    if (knob("VT_Z") == 0)
-        cmd |= CMD_SET_ZB_MODE;
-    if (knob("VT_Z") == 1)
-        cmd &= ~CMD_SET_ZB_MODE;
+    if (knob("VT_Z") >= 0) /* 0 off, 1 on, 2 MUX Z pass, 3 MUX draw pass */
+        cmd = (cmd & ~CMD_SET_ZB_MODE) | (uint32_t) ((knob("VT_Z") == 0) ? CMD_SET_ZB_NONE :
+                                                     (knob("VT_Z") == 1) ? 0 :
+                                                     (knob("VT_Z") == 2) ? CMD_SET_ZB_MUX_Z : CMD_SET_ZB_MUX_DRAW);
     if (knob("VT_PERSP") >= 0)
         cmd = (cmd & ~(1u << 29)) | ((uint32_t) knob("VT_PERSP") << 29);
     if (knob("VT_HC") >= 0)
@@ -130,6 +142,16 @@ random_triangle(virge_t *v, int bpp)
     t->z_base    = 0x200000;
     t->z_str     = 1280;
     t->tex_base  = (0x300000 + (rnd() & 0x3fff8)) & ~7u;
+    t->tex_str   = rnd() & 0x7ff; /* a flat texture's line */
+    t->extended  = (v->chip >= S3_VIRGEDX) && (rnd() & 1);
+    t->log_d     = t->extended ? (int) (rnd() & 3) : 0;
+    t->l0        = rnd() & 0x3ff;
+    t->color0    = rnd() & 0xffffff;
+    t->color1    = rnd() & 0xffffff;
+    if (knob("VT_EXT") >= 0) {
+        t->extended = knob("VT_EXT") > 0;
+        t->log_d    = t->extended ? (int) (rnd() & 3) : 0;
+    }
     t->tex_bdr_clr = rnd() & 0xffffff;
     t->tbu         = rnd() & 0xfffff;
     t->tbv         = rnd() & 0xfffff;
