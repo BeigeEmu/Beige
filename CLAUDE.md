@@ -2815,7 +2815,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (SMBus 69h) and its device at SMBus 2Bh (the BIOS does without both). Linux (Tiny Core 15) boots to X and
     reports sse2/ss/tm/pebs/bts. Windows 2000 installs and runs on the ACPI APIC HAL: the P4B has the ICH2's I/O
     APIC (`ioapic_ich2_device`, eight PIRQs on INTIN16-23, `IOAPIC_PIRQ_ROUTE_ICH2`; `IOAPIC_PIRQS` is 8) and the
-    processor's local APIC (`MACHINE_APIC`), which its MADT lists. Its CK-408 clock is an ICS950227
+    processor's local APIC (`MACHINE_APIC`), which its MADT lists. Its BIOS steers SCI to IRQ 22 (ACPI_CNTL 44h =
+    16h; MADT: ISA IRQ 9 -> GSI 22, level low): SCI_IRQ_SEL 100b-111b drive INTIN20-23 (`ich2_set_ioapic()`, a level
+    source of its own, no 8259 line; 2026-12-14). Before, SCI went to IRQ 9, Windows 2000's ACPI HAL never got it,
+    never carried the PM timer's bit 23 and its performance counter wrapped every 4.7 s (S3's Savage4 driver then
+    refused overlay flips for seconds; the power button did nothing). Its CK-408 clock is an ICS950227
     (`clock_ics950227.c`, SMBus 69h, index block reads/writes of bytes 0-23; frequencies recorded, not
     applied). Its ratio switches are the FWH's GPI[3:0] (`sst_flash_set_fwh_gpi()`, GPI_REG at FFBC0100h, all
     four low): in jumper mode (AS99127F 84h bit 0 set) the boot block takes FREQ_STRAP from them and, when it
