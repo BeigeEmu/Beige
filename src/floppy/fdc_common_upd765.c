@@ -1072,7 +1072,14 @@ static int
 fdc_pcjx_drive_enabled(fdc_t *fdc)
 {
     const int drive = real_drive(fdc, fdc->drive);
-    fdd_drive_t *drv = (fdd_drive_t *) fdc->fdd[drive];
+    fdd_drive_t *drv;
+
+    /* Beige: the JX adapter wires drive paths for units 0-2 only (the limit
+       the floppy refactor, 1d12375ec, dropped): unit 3 is never ready. */
+    if ((fdc->drive >= 3) || (drive >= 3))
+        return 0;
+
+    drv = (fdd_drive_t *) fdc->fdd[drive];
 
     return fdd_get_flags(drv) && (fdc->dor & (1 << fdc->drive)) && drv->motoron;
 }
@@ -1084,7 +1091,8 @@ fdc_pcjx_dor(fdc_t *fdc, uint8_t val)
     for (int unit = 0; unit < 4; unit++) {
         const int drive = real_drive(fdc, unit);
         fdd_drive_t *drv = (fdd_drive_t *) fdc->fdd[drive];
-        fdd_set_motor_enable(drv, fdd_get_flags(drv) && !!(val & (1 << unit)));
+        /* Beige: no drive path for unit 3 (see fdc_pcjx_drive_enabled()). */
+        fdd_set_motor_enable(drv, (unit < 3) && fdd_get_flags(drv) && !!(val & (1 << unit)));
     }
 
     if (!(val & 0x80)) {
@@ -1301,7 +1309,11 @@ fdc_write(uint16_t addr, uint8_t val, void *priv)
                    this is used to unhang the controller if it has stalled during
                    the index pulse watch when there is no disk in the drive.
                  */
-                if (fdc->find_index) {
+                /* Beige: but not a data byte the controller asked for (MSR
+                   B0h: RQM, non-DMA, to the FDC). A non-DMA WRITE DATA shows
+                   RQM at once, and the JX BIOS sends its first byte then; the
+                   byte is held until the sector comes round. */
+                if (fdc->find_index && ((fdc->stat & 0xf0) != 0xb0)) {
                     fdc_log("Write to command register during index find, command %02X\n",
                             fdc->command);
                     fdc_noidam(fdc);

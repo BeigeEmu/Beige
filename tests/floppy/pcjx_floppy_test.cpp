@@ -396,12 +396,6 @@ TEST_F(PcjxFloppy, UnitThreeHasNoDrivePath)
 {
     // The JX adapter wires drive paths for units 0-2 only: a drive configured
     // as unit 3 never spins, and a command to it ends at once as not ready.
-    // fdc_pcjx_dor() and fdc_pcjx_drive_enabled() lost their "unit < 3"
-    // limit in the floppy refactor (1d12375ec, "The floppy refactor for
-    // instantiation"), so today unit 3 seeks like the others. That is a
-    // change of emulator behaviour, not of the API, and these tests do not
-    // change src/; skipped until the limit is restored (or confirmed gone).
-    GTEST_SKIP() << "unit 3 is addressable since 1d12375ec dropped the JX adapter's three-unit limit";
     fdd_set_type(&drives[3], fdd_get_from_internal_name(const_cast<char *>("35_2dd")));
     fdc_write(0xf2, 0x9f, controller);
     EXPECT_EQ(drives[3].motoron, 0u);
@@ -513,13 +507,8 @@ TEST_F(PcjxFloppy, NonDmaWriteByteAtFirstRqmIsAccepted)
 {
     // The JX BIOS feeds WRITE DATA by polling the MSR and writing each byte
     // as RQM comes up. After the command phase the MSR reads B0h (RQM, NDM,
-    // write direction) at once, but the controller is still searching for
-    // the index (fdc->find_index, from 6c2e58e07, upstream 5d0c3efc8's FDC
-    // part), and fdc_write() aborts any data-register write in that state
-    // with no ID address mark. So the first byte the guest is invited to send
-    // kills the write (ST0 40h, ST1 01h). That is emulator behaviour in src/,
-    // which these tests leave alone; skipped until RQM and the abort agree.
-    GTEST_SKIP() << "the first data byte at RQM aborts the write (find_index, 6c2e58e07)";
+    // write direction) at once, while the controller still searches for the
+    // index; that first byte must be held, not abort the write.
     mount(0);
     seek(0, 2);
     command(0x45, { 0, 1, 0, 1, 2, 1, 0x2a, 0xff });
