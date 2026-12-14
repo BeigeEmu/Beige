@@ -399,7 +399,7 @@ TEST_F(HddImageIo, FixedVhdRoundTrip)
 
 TEST_F(HddImageIo, DynamicVhdRoundTripSmallBlocks)
 {
-    // 128-sector blocks would be the smallest real case; use the 86Box small
+    // 128-sector blocks would be the smallest real case; use the Beige small
     // block size, and the write runs still cross block boundaries.
     round_trip(directory / "io_dyn.vhd", HDD_VHD_BLOCK_SMALL);
 }

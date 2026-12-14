@@ -32,6 +32,9 @@ void  mtouch_close(void *priv);
 
 namespace {
 
+serial_t port;
+void (*dev_write)(serial_t *, void *, uint8_t);
+void *dev_priv;
 int (*poll_fn)(void *);
 void *poll_priv;
 std::vector<uint8_t> out;
@@ -138,7 +141,6 @@ namespace {
 
 class MicroTouch : public ::testing::Test {
 protected:
-    serial_endpoint_t port{};
     void *dev   = nullptr;
     int  slot   = 0;
     int  reset_left = -1;
@@ -154,7 +156,6 @@ protected:
     void TearDown() override
     {
         close();
-        com_ports[0] = {};
         std::filesystem::remove_all(nvr_dir);
     }
 
@@ -209,15 +210,15 @@ protected:
     std::string cmd(const char *c, int slots = 20)
     {
         out.clear();
-        port.be->write_byte(port.be->priv, 0x01);
+        dev_write(&port, dev_priv, 0x01);
         for (const char *p = c; *p; p++)
-            port.be->write_byte(port.be->priv, static_cast<uint8_t>(*p));
-        port.be->write_byte(port.be->priv, 0x0d);
+            dev_write(&port, dev_priv, static_cast<uint8_t>(*p));
+        dev_write(&port, dev_priv, 0x0d);
         step(slots);
         return got();
     }
 
-    void xon() { port.be->write_byte(port.be->priv, 0x11); }
+    void xon() { dev_write(&port, dev_priv, 0x11); }
 
     void touch(double x, double y, int ms)
     {

@@ -616,6 +616,9 @@ void timer_add(pc_timer_t *timer, void (*callback)(void *), void *priv, int on)
     timer->priv = priv;
     if (on) timer_enable(timer);
 }
+int keyboard_repeat_mode;
+void keyboard_repeat_host_start(uint32_t *) {}
+int keyboard_repeat_host_due(uint32_t *, uint32_t) { return 0; }
 void keyboard_set_input_handler(void (*handler)(uint16_t, int, void *), void *priv)
 { input_handler = handler; input_priv = priv; }
 void mem_mapping_recalc(uint64_t, uint64_t, uint32_t) {}

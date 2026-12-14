@@ -1,4 +1,4 @@
-/* Link stubs for pc98_wab_cirrus_test.c: the parts of 86Box vid_cl54xx.c
+/* Link stubs for pc98_wab_cirrus_test.c: the parts of Beige vid_cl54xx.c
  * references outside the scope of the video tests. Included after the device
  * code, so its types are known. */
 int         machine;
@@ -7,7 +7,7 @@ int         machine_at_acera1g_init(const machine_t *m) { (void) m; return 0; }
 int         machine_at_advantage40xxd_init(const machine_t *m) { (void) m; return 0; }
 int         machine_at_dells333sl_init(const machine_t *m) { (void) m; return 0; }
 int         machine_at_sb486pv_init(const machine_t *m) { (void) m; return 0; }
-cpu_state_t cpu_state;
+cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */
 double      cpuclock;
 int         disable_doubling;
 int         xga_active;
@@ -59,11 +59,6 @@ void        i2c_gpio_set(void *d, uint8_t c, uint8_t a) { (void) d, (void) c, (v
 void        i2c_removehandler(void *b, uint8_t base, int sz, uint8_t (*st)(void *, uint8_t, uint8_t, void *), uint8_t (*rd)(void *, uint8_t, void *), uint8_t (*wr)(void *, uint8_t, uint8_t, void *), void (*sp)(void *, uint8_t, void *), void *p) { (void) b, (void) base, (void) sz, (void) st, (void) rd, (void) wr, (void) sp, (void) p; }
 void       *ddc_init(void *i2c) { return i2c; }
 void        ddc_close(void *p) { (void) p; }
-void        philips_tuner_close(philips_tuner_t *t) { (void) t; }
-void        philips_tuner_reset(philips_tuner_t *t) { (void) t; }
-void        video_input_consumer_detach(video_input_consumer_t *c) { (void) c; }
-void        vpx3225d_i2c_detach(void *b, uint8_t a, vpx3225d_t *v) { (void) b, (void) a, (void) v; }
-void        vpx3225d_reset_model(vpx3225d_t *v, vpx_model_t m) { (void) v, (void) m; }
 void        svga_render_15bpp_highres(svga_t *s) { (void) s; }
 void        svga_render_15bpp_lowres(svga_t *s) { (void) s; }
 void        svga_render_15bpp_mix_highres(svga_t *s) { (void) s; }
@@ -79,21 +74,21 @@ void        svga_render_8bpp_lowres(svga_t *s) { (void) s; }
 void        svga_render_text_40(svga_t *s) { (void) s; }
 void        svga_render_text_80(svga_t *s) { (void) s; }
 
-/* Unoptimised builds keep the video capture paths too. */
-int              video_input_standard;
+/* Unoptimised builds keep these paths too (Beige: no upstream video input). */
 void             timer_add(pc_timer_t *t, void (*cb)(void *), void *p, int s) { (void) t, (void) cb, (void) p, (void) s; }
 void             timer_on_auto(pc_timer_t *t, double p) { (void) t, (void) p; }
 uint8_t         *svga_debug_ptr_common(uint32_t a, uint8_t l, int w, svga_t *s) { (void) a, (void) l, (void) w, (void) s; return NULL; }
 void             i2c_sethandler(void *b, uint8_t base, int sz, uint8_t (*st)(void *, uint8_t, uint8_t, void *), uint8_t (*rd)(void *, uint8_t, void *), uint8_t (*wr)(void *, uint8_t, uint8_t, void *), void (*sp)(void *, uint8_t, void *), void *p) { (void) b, (void) base, (void) sz, (void) st, (void) rd, (void) wr, (void) sp, (void) p; }
-philips_tuner_t *philips_tuner_init(void *b, uint8_t a, philips_tuner_model_t m, struct video_input_consumer_t *s, bool fm) { (void) b, (void) a, (void) m, (void) s, (void) fm; return NULL; }
-bool             philips_tuner_select(const philips_tuner_t *t, bool rf) { (void) t, (void) rf; return false; }
-video_input_consumer_t *video_input_consumer_attach(video_input_notify_cb_t cb, void *p) { (void) cb, (void) p; return NULL; }
-bool             video_input_consumer_has_signal(video_input_consumer_t *c) { (void) c; return false; }
-bool             video_input_consumer_acquire_frame(video_input_consumer_t *c, bool odd, video_input_frame_t *o) { (void) c, (void) odd, (void) o; return false; }
-bool             vpx3225d_50hz(const vpx3225d_t *v) { (void) v; return false; }
-bool             vpx3225d_output(const vpx3225d_t *v) { (void) v; return false; }
-bool             vpx3225d_scanning(const vpx3225d_t *v) { (void) v; return false; }
-unsigned         vpx3225d_luma_input(const vpx3225d_t *v) { (void) v; return 0; }
-void             vpx3225d_field(vpx3225d_t *v, bool s, video_input_standard_t st, bool odd) { (void) v, (void) s, (void) st, (void) odd; }
-void             vpx3225d_i2c_attach(void *b, uint8_t a, vpx3225d_t *v) { (void) b, (void) a, (void) v; }
-unsigned         vpx3225d_build_field(vpx3225d_t *v, bool odd, const uint8_t *f, unsigned w, unsigned h, unsigned s, bool pal, uint8_t *sp, vpx3225d_field_line_t *l, unsigned m) { (void) v, (void) odd, (void) f, (void) w, (void) h, (void) s, (void) pal, (void) sp, (void) l, (void) m; return 0; }
+
+/* Beige's own capture chips, which its GD54xx boards carry (vid_cl54xx.c). */
+uint64_t         tsc;
+vinput_t        *vinput_init(void) { return NULL; }
+void             vinput_close(vinput_t *v) { (void) v; }
+double           vinput_field_period(const vinput_t *v) { (void) v; return 16683.0; }
+void            *saa711x_init_config(void *i2c) { (void) i2c; return NULL; }
+void             saa711x_close(void *p) { (void) p; }
+void             saa711x_reset(void *p) { (void) p; }
+void             saa711x_set_source(void *p, vinput_t *v) { (void) p, (void) v; }
+void             px0002_close(void *p) { (void) p; }
+void             pcf8574_close(void *p) { (void) p; }
+void             tvtuner_close(tvtuner_t *t) { (void) t; }

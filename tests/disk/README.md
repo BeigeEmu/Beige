@@ -117,7 +117,7 @@ temporary image files.
 - creation options: version 2, metadata preallocation, reference count
   widths, subclusters and cluster sizes up to 2 MiB.
 
-When `qemu-img` is found at configure time, every image written by 86Box
+When `qemu-img` is found at configure time, every image written by Beige
 must also pass `qemu-img check` without errors or leaks and read back
 identically through `qemu-img convert`, and QEMU-made images (compressed,
 every refcount width, snapshots, version 2, backing chains, subclusters,

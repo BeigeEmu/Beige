@@ -24,8 +24,8 @@ cpu_bus_stall(int clocks)
     tsc += clocks;
     vram_stall_clocks += clocks;
 }
-static monitor_t      test_monitor;
-monitor_t            *video_monitor_pending = &test_monitor;
+static monitor_t     test_monitor;
+monitor_t           *video_monitor_pending = &test_monitor;
 int                   frames;
 static int            vx_roms, bx4_roms, ap2_roms, font_roms = 1;
 static unsigned       vrtc_raises;
@@ -117,14 +117,6 @@ ui_msgbox_header(int flags, char *header, char *message)
     if (flags == MBX_ERROR)
         timer_patch_errors++;
     return 0;
-}
-/* vid_pc98.c keeps the memory switches in the nvr folder: none saved here. */
-FILE *
-nvr_fopen(char *str, char *mode)
-{
-    (void) str;
-    (void) mode;
-    return NULL;
 }
 FILE *
 rom_fopen(const char *path, char *mode)
@@ -240,38 +232,96 @@ void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int 
     (void) monitor;
 }
 void
-video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *n)
+video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *monitor)
 {
     (void) x;
     (void) y;
     (void) w;
     (void) h;
-    (void) n;
+    (void) monitor;
 }
 void
-video_wait_for_buffer_monitor(monitor_t *n)
+video_wait_for_buffer_monitor(monitor_t *monitor)
 {
-    (void) n;
+    (void) monitor;
 }
 void
-video_force_resize_set_monitor(uint8_t v, monitor_t *n)
+video_force_resize_set_monitor(uint8_t v, monitor_t *monitor)
 {
     (void) v;
-    (void) n;
+    (void) monitor;
 }
 uint8_t
-video_force_resize_get_monitor(monitor_t *n)
+video_force_resize_get_monitor(monitor_t *monitor)
 {
-    (void) n;
+    (void) monitor;
     return 0;
 }
 static unsigned resize_count;
 void
-set_screen_size_monitor(int x, int y, monitor_t *n)
+set_screen_size_monitor(int x, int y, monitor_t *monitor)
 {
     (void) x;
     (void) y;
-    (void) n;
+    (void) monitor;
+    resize_count++;
+}
+
+static pc98_86box_t *
+open_video(const device_t *dev)
+{
+    video_bus_reset();
+    vx_roms  = dev == &pc9801_video_device;
+    bx4_roms = dev == &pc9801bx4_video_device;
+    ap2_roms = dev == &pc9821ap2_video_device;
+    pc98_86box_t *d = dev->init(dev);
+    CHECK(d != NULL);
+    return d;
+}
+
+/* Raster and clock tests need the core without ROMs or bus registration. */
+static pc98_86box_t *
+new_video_core(void)
+{
+    pc98_86box_t *d = calloc(1, sizeof(*d));
+    if (!d)
+        abort();
+    d->monitor = &test_monitor;
+    pc98_video_init(&d->core);
+    return d;
+}
+
+static void
+free_video_core(pc98_86box_t *d)
+{
+    pc98_video_destroy(&d->core);
+    free(d);
+}
+
+static bitmap_t *
+attach_screen(pc98_86box_t *d)
+{
+    bitmap_t *b = calloc(1, sizeof(*b));
+    if (!b)
+        abort();
+    b->w   = PC98_MAX_WIDTH;
+    b->h   = 400;
+    b->dat = calloc(b->w * b->h, sizeof(*b->dat));
+    if (!b->dat)
+        abort();
+    for (int y = 0; y < b->h; y++)
+        b->line[y] = b->dat + y * b->w;
+    d->monitor->target_buffer = b;
+    return b;
+}
+
+static void
+detach_screen(void)
+{
+    bitmap_t *b = test_monitor.target_buffer;
+    test_monitor.target_buffer = NULL;
+    free(b->dat);
+    free(b);
 }
 
 static void
@@ -371,18 +421,14 @@ text_partition(upd7220_t *g, unsigned part, unsigned sad, unsigned lines)
 static void
 test_text_partitions(void)
 {
-    pc98_86box_t *d = calloc(1, sizeof(*d));
-    d->monitor = &test_monitor; /* the init takes video_monitor_pending */
-    bitmap_t     *b = calloc(1, sizeof(*b));
-    b->w            = 640;
-    b->h            = 400;
-    b->dat          = calloc(640 * 400, sizeof(*b->dat));
-    for (unsigned y = 0; y < 400; y++)
-        b->line[y] = b->dat + y * 640;
-    test_monitor.target_buffer = b;
-    pc98_video_t *v           = &d->core;
-    v->font_rom               = calloc(1, PC98_FONT_ADDRESS_SIZE);
-    v->video_ff[3]            = 1;
+    pc98_86box_t *d = new_video_core();
+    bitmap_t     *b = attach_screen(d);
+    pc98_video_t *v = &d->core;
+    v->font_rom     = calloc(1, PC98_FONT_ADDRESS_SIZE);
+    if (!v->font_rom)
+        abort();
+    v->owns_font = 1;
+    pc98_video_out8(v, 0x68, 0x07);
     for (unsigned i = 0; i < 0x1000; i++)
         v->tvram[i | 0x1000] = 0xe1;
     for (unsigned code = 1; code <= 8; code++)
@@ -461,18 +507,11 @@ test_text_partitions(void)
 static void
 test_raster_page_switch(void)
 {
-    pc98_86box_t *d = calloc(1, sizeof(*d));
-    d->monitor = &test_monitor; /* the init takes video_monitor_pending */
-    bitmap_t     *b = calloc(1, sizeof(*b));
-    b->w            = 640;
-    b->h            = 400;
-    b->dat          = calloc(640 * 400, sizeof(*b->dat));
-    for (unsigned y = 0; y < 400; y++)
-        b->line[y] = b->dat + y * 640;
-    test_monitor.target_buffer = b;
-    pc98_video_t *v           = &d->core;
-    upd7220_t    *g           = &v->graph_gdc;
-    v->video_ff[7]            = 1;
+    pc98_86box_t *d = new_video_core();
+    bitmap_t     *b = attach_screen(d);
+    pc98_video_t *v = &d->core;
+    upd7220_t    *g = &v->graph_gdc;
+    pc98_video_out8(v, 0x68, 0x0f);
     pc98_video_out8(v, 0xaa, 0x10); /* Pen 1: blue. */
     pc98_video_out8(v, 0xac, 0x20); /* Pen 2: red. */
     g->mode          = 2;
@@ -582,8 +621,7 @@ setup_clock_test(pc98_86box_t *d)
 static void
 test_gdc_clock_domains(void)
 {
-    pc98_86box_t *d         = calloc(1, sizeof(*d));
-    d->monitor = &test_monitor; /* the init takes video_monitor_pending */
+    pc98_86box_t *d         = new_video_core();
     uint64_t      saved_tsc = tsc, saved_usec = TIMER_USEC;
     TIMER_USEC = 1ULL << 32;
     tsc        = 0;
@@ -611,8 +649,7 @@ test_gdc_clock_domains(void)
 
     /* One second must yield identical clock counts and residual phase,
      * whether the guest polls thousands of times or makes one access. */
-    pc98_86box_t *other = calloc(1, sizeof(*other));
-    other->monitor = &test_monitor; /* the init takes video_monitor_pending */
+    pc98_86box_t *other = new_video_core();
     pc98_video_reset(&d->core);
     TIMER_USEC = 8ULL << 32;
     tsc        = 0;
@@ -651,8 +688,7 @@ test_gdc_clock_domains(void)
 static void
 test_gdc_vertical_blank_status(void)
 {
-    pc98_86box_t *d     = calloc(1, sizeof(*d));
-    d->monitor = &test_monitor; /* the init takes video_monitor_pending */
+    pc98_86box_t *d     = new_video_core();
     pc98_86box_t *saved = pc98_active;
     pc98_active         = d;
 

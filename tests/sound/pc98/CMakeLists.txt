@@ -3,8 +3,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(pc98_sound_tests VERSION 0.0.0 LANGUAGES C CXX)
     enable_testing()
     set(EMU_BUILD_NUM 0)
-    configure_file(../../../src/include/86box/version.h.in
-        ${CMAKE_CURRENT_BINARY_DIR}/include/86box/version.h)
+    configure_file(../../../src/include/beige/version.h.in
+        ${CMAKE_CURRENT_BINARY_DIR}/include/beige/version.h)
 endif()
 add_executable(pc98_sound_tests
     ../pc98_sound_test.c

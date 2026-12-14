@@ -43,6 +43,12 @@ machine_pc9801vx_init(const machine_t *m)
     return 0;
 }
 int
+machine_pc9801h98s_init(const machine_t *m)
+{
+    (void) m;
+    return 0;
+}
+int
 machine_pc9801bx4_init(const machine_t *m)
 {
     (void) m;

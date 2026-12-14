@@ -32,4 +32,7 @@ target_link_options(pc98_wab_cirrus_tests PRIVATE
 if(NOT MSVC)
     target_link_libraries(pc98_wab_cirrus_tests PRIVATE m)
 endif()
+if(COMMAND beige_test_cpu_shim)
+    beige_test_cpu_shim(pc98_wab_cirrus_tests)
+endif()
 add_test(NAME pc98_wab_cirrus COMMAND pc98_wab_cirrus_tests)

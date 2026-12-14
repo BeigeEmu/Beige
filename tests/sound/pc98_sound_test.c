@@ -161,7 +161,7 @@ rom_init_data(rom_t *rom, const uint8_t *data, uint32_t addr, int sz, int mask, 
     (void) data;
     return rom_init(rom, NULL, addr, sz, mask, 0, flags);
 }
-/* The built-in PCM's CS4231 is 86Box's ad1848 core; record only what the
+/* The built-in PCM's CS4231 is Beige's ad1848 core; record only what the
  * board's port decoder hands it. */
 double     low_fir_ad1848_coef[SB16_NCoef];
 static int codec_irq = -1, codec_dma = -1;

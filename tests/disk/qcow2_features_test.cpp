@@ -392,7 +392,7 @@ TEST_F(Qcow2Features, ExternalDataFiles)
         qcow2_close(q);
 
         // QEMU resolves a relative data file name against its working
-        // directory, 86Box against the image's directory.
+        // directory, Beige against the image's directory.
         const std::string name = raw ? "df-raw.qcow2" : "df.qcow2";
         EXPECT_EQ(run_here("check -q " + name), 0);
         std::filesystem::remove(path("df-out.raw"));
@@ -1037,7 +1037,7 @@ TEST_F(Qcow2Features, QemuBitmapsManagedHereAndBack)
     EXPECT_NE(output("info " + file).find("auto"), std::string::npos);
     EXPECT_EQ(set_bits(read_bitmaps(read_file(file))["off"].second), (std::vector<uint64_t> { 5 }));
 
-    // QEMU changes them; 86Box goes on from there.
+    // QEMU changes them; Beige goes on from there.
     ASSERT_EQ(run("bitmap --add " + file + " qemu"), 0);
     ASSERT_EQ(run("bitmap --clear " + file + " off"), 0);
     q = open_rw(file);
@@ -1178,7 +1178,7 @@ TEST_F(Qcow2Features, StaleBitmapsAreNeverFreed)
 
 TEST_F(Qcow2Features, VhdParents)
 {
-    // A VHD made by MiniVHD, as 86Box makes them.
+    // A VHD made by MiniVHD, as Beige makes them.
     const auto vhd  = path("parent.vhd");
     MVHDGeom   geom = { 306, 4, 17 };
     int        err  = 0;

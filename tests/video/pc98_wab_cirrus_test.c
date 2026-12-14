@@ -27,7 +27,6 @@
 #include "../pc98_video_bus.h"
 
 void mem_mapping_set_base_ignore(mem_mapping_t *m, uint32_t b) { (void) m, (void) b; }
-void mem_debug_add(uint8_t (*rb)(uint32_t, void *), void (*wb)(uint32_t, uint8_t, void *), mem_debug_ptr_t dp) { (void) rb, (void) wb, (void) dp; }
 
 /* ---- SVGA memory path: linear accesses land in VRAM ---- */
 uint8_t

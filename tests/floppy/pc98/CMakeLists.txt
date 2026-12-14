@@ -3,8 +3,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(pc98_floppy_tests C)
     enable_testing()
     set(EMU_BUILD_NUM 0)
-    configure_file(../../../src/include/86box/version.h.in
-        ${CMAKE_CURRENT_BINARY_DIR}/include/86box/version.h)
+    configure_file(../../../src/include/beige/version.h.in
+        ${CMAKE_CURRENT_BINARY_DIR}/include/beige/version.h)
 endif()
 set(pc98_floppy_sources
     ../../../src/floppy/fdd_img.c
