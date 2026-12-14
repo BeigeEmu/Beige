@@ -931,7 +931,9 @@ ac97_ich_mbm_read(uint16_t addr, void *priv)
             ret = ac97_ich_chan_read(&dev->ch[ICH_MI + (reg >> 4)], reg & 0x0f);
             break;
         case 0x3c ... 0x3f:
-            ret = (dev->mglob_cnt >> ((reg & 3) << 3)) & 0xff;
+            /* Beige: Cold Reset# (bit 1) is the AC_RST# pin, shared with the
+               audio function's GLOB_CNT (14.2.8: it reflects the pin). */
+            ret = (((dev->mglob_cnt & ~0x00000002) | (dev->glob_cnt & 0x00000002)) >> ((reg & 3) << 3)) & 0xff;
             break;
         case 0x40 ... 0x43:
             ret = (ac97_ich_glob_sta(dev) >> ((reg & 3) << 3)) & 0xff;
@@ -958,9 +960,19 @@ ac97_ich_mbm_write(uint16_t addr, uint8_t val, void *priv)
         case 0x00 ... 0x1b:
             ac97_ich_chan_write(&dev->ch[ICH_MI + (reg >> 4)], reg & 0x0f, val);
             break;
-        case 0x3c ... 0x3f:
-            dev->mglob_cnt = ((dev->mglob_cnt & ~(0xff << shift)) | (val << shift)) & 0x0000003b;
+        case 0x3c ... 0x3f: {
+            /* Beige: GIE, LSO and the resume interrupt enables are the
+               modem function's own; Cold Reset# drives the one AC_RST# pin
+               of the link both functions share (14.2.8, 5.18.5), so a cold
+               reset from here resets the codecs as the audio function's
+               does; warm reset is self-clearing (immediate here). */
+            const uint32_t cur = (dev->mglob_cnt & ~0x00000002) | (dev->glob_cnt & 0x00000002);
+            const uint32_t nv  = (cur & ~(0xff << shift)) | (val << shift);
+
+            dev->mglob_cnt = nv & 0x00000039;
+            ac97_ich_glob_cnt_write(dev, (dev->glob_cnt & ~0x00000002) | (nv & 0x00000002));
             break;
+        }
         case 0x40 ... 0x43:
             dev->glob_sta &= ~((val << shift) & 0x00008c01);
             dev->glob_sta = (dev->glob_sta & ~(0x00030000 & (0xff << shift))) | ((val << shift) & 0x00030000);
@@ -1021,6 +1033,10 @@ ac97_ich_pci_read(void *priv, int func, int addr)
 {
     const ac97_ich_t *dev = (ac97_ich_t *) priv;
 
+    /* Beige: FFh is reserved and reads 0 (13.1, 14.1: 3Eh-FFh); it only
+       holds the subsystem IDs' write-once flag here. */
+    if ((addr & 0xff) == 0xff)
+        return 0x00;
     return dev->pci_regs[func & 1][addr & 0xff];
 }
 
@@ -1039,7 +1055,9 @@ ac97_ich_pci_write(void *priv, int func, int addr, uint8_t val)
             ac97_ich_remap(dev);
             break;
         case 0x07:
-            fregs[0x07] &= ~(val & 0x30);
+            /* Beige: only MAS (bit 13) is R/WC (13.1.4, 14.1.4); STA is
+               hardwired to 0. */
+            fregs[0x07] &= ~(val & 0x20);
             break;
         case 0x10:
             fregs[0x10] = 0x01;

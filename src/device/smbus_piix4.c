@@ -46,6 +46,38 @@ smbus_piix4_log(const char *fmt, ...)
 #    define smbus_piix4_log(fmt, ...)
 #endif
 
+/* Beige: the ICH's interrupt or SMI# (ICH2 datasheet 5.17.3, 12.1.14, 12.2.1,
+   12.2.2): with INTREN set, INTR, DEV_ERR, BUS_ERR, FAILED and BYTE_DONE_STS
+   assert it until software clears them; HOSTC SMB_SMI_EN sends it to SMI#
+   instead of PIRQB#. SMBALERT_STS asserts it only with SMB_SMI_EN ("needs to
+   be set for SMBALERT# to be enabled"); nothing sets that bit here. */
+static void
+smbus_piix4_update_irq(smbus_piix4_t *dev)
+{
+    int level;
+    int irq;
+    int smi;
+
+    if (dev->local != SMBUS_ICH)
+        return;
+
+    level = ((dev->ctl & 0x01) && (dev->stat & 0x9e)) ||
+            ((dev->hostc & 0x02) && (dev->stat & 0x20));
+    smi   = level && (dev->hostc & 0x02);
+    irq   = level && !smi;
+
+    if (irq != dev->irq_level) {
+        dev->irq_level = irq;
+        if (dev->irq_hook)
+            dev->irq_hook(dev->irq_priv, irq);
+    }
+    if (smi != dev->smi_level) {
+        dev->smi_level = smi;
+        if (dev->smi_hook)
+            dev->smi_hook(dev->smi_priv, smi);
+    }
+}
+
 static uint8_t
 smbus_piix4_read(uint16_t addr, void *priv)
 {
@@ -86,7 +118,7 @@ smbus_piix4_read(uint16_t addr, void *priv)
             break;
 
         case 0x07:
-            if ((dev->local == SMBUS_ICH) && !(dev->aux_ctl & 0x02)) {
+            if (dev->local == SMBUS_ICH) {
                 ret = dev->block_db;
                 break;
             }
@@ -95,14 +127,24 @@ smbus_piix4_read(uint16_t addr, void *priv)
                 dev->index = 0;
             break;
 
-        case 0x0c:
+        /* Beige: the ICH2's slave interface registers (ICH2 datasheet 12.2.8-
+           12.2.11). SLV_DATA (0Ah-0Bh) reads 0: no external master writes it.
+           0Ch-0Dh are reserved (no AUX_STS/AUX_CTL before the ICH4). Bits 1:0
+           of the pin control registers read the pins, idle high, but for the
+           clock pin while bit 2 drives it low. */
+        case 0x09:
             if (dev->local == SMBUS_ICH)
-                ret = dev->aux_sts;
+                ret = dev->rcv_slva;
             break;
 
-        case 0x0d:
+        case 0x0e:
             if (dev->local == SMBUS_ICH)
-                ret = dev->aux_ctl;
+                ret = dev->smlink_pin | 0x02 | (dev->smlink_pin >> 2);
+            break;
+
+        case 0x0f:
+            if (dev->local == SMBUS_ICH)
+                ret = dev->smbus_pin | 0x02 | (dev->smbus_pin >> 2);
             break;
 
         default:
@@ -139,22 +181,31 @@ smbus_piix4_write(uint16_t addr, uint8_t val, void *priv)
             if (dev->local == SMBUS_ICH) {
                 if (val & 0x40)
                     dev->inuse = 0x00;
-                /* A byte-by-byte block transfer moves its next byte once
-                   software clears BYTE_DONE_STS (having put the byte in
-                   BLOCK_DB, or taken it from there). */
+                /* A byte-by-byte transfer moves its next byte once software
+                   clears BYTE_DONE_STS (having put the byte in BLOCK_DB, or
+                   taken it from there). BYTE_DONE_STS is set for the last
+                   byte too; clearing it then ends the command with INTR, so
+                   n bytes take n + 1 interrupts (ICH2 datasheet 5.17.1.1,
+                   12.2.1). An I2C Read goes on until LAST_BYTE was set
+                   before a byte came in (12.2.2). */
                 if ((val & 0x80) && (dev->stat & 0x80) && dev->block_active) {
                     dev->stat &= ~0x80;
-                    if (dev->block_active == 2)
-                        dev->block_db = i2c_read(i2c_smbus, dev->block_addr);
-                    else
-                        i2c_write(i2c_smbus, dev->block_addr, dev->block_db);
-                    timer_bytes++;
-                    if (--dev->block_left == 0) {
+                    if ((dev->block_active == 3) ? dev->block_final : !dev->block_left) {
                         i2c_stop(i2c_smbus, dev->block_addr);
                         dev->block_active = 0;
-                        dev->next_stat    = 0x82;
-                    } else
+                        dev->next_stat    = 0x02;
+                    } else {
+                        if (dev->block_active == 1)
+                            i2c_write(i2c_smbus, dev->block_addr, dev->block_db);
+                        else
+                            dev->block_db = i2c_read(i2c_smbus, dev->block_addr);
+                        timer_bytes++;
+                        if (dev->block_active == 3)
+                            dev->block_final = dev->last_byte;
+                        else
+                            dev->block_left--;
                         dev->next_stat = 0x81;
+                    }
                 }
                 dev->stat &= ~(val & 0xa0); /* BYTE_DONE_STS, SMBALERT_STS */
             }
@@ -162,13 +213,29 @@ smbus_piix4_write(uint16_t addr, uint8_t val, void *priv)
 
         case 0x02:
             dev->ctl = val & ((dev->local == SMBUS_VIA) ? 0x3f : 0x1f);
-            if (val & 0x02) {    /* cancel an in-progress command if KILL is set */
-                if (prev_stat) { /* cancel only if a command is in progress */
+            if (dev->local == SMBUS_ICH) {
+                dev->last_byte = val & 0x20; /* LAST_BYTE, write-only */
+                /* Beige: on the ICH a command is in progress while its
+                   response is pending or a byte-by-byte transfer is open;
+                   KILL ends either (ICH2 datasheet 12.2.2). */
+                if ((val & 0x02) && (timer_is_enabled(&dev->response_timer) || dev->block_active)) {
+                    timer_disable(&dev->response_timer);
+                    cpu_override_dynarec &= ~CPU_OVERRIDE_BOARD;
+                    if (dev->block_active) {
+                        i2c_stop(i2c_smbus, dev->block_addr);
+                        dev->block_active = 0;
+                    }
+                    dev->stat = (dev->stat & 0x20) | 0x10; /* raise FAILED */
+                    prev_stat = 0x00;
+                }
+            } else if (val & 0x02) { /* cancel an in-progress command if KILL is set */
+                if (prev_stat) {     /* cancel only if a command is in progress */
                     timer_disable(&dev->response_timer);
                     dev->stat = 0x10; /* raise FAILED */
                 }
             }
-            if (val & 0x40) {  /* dispatch command if START is set */
+            /* Beige: the ICH runs nothing while KILL is set (12.2.2). */
+            if ((val & 0x40) && !((dev->local == SMBUS_ICH) && (val & 0x02))) { /* dispatch command if START is set */
                 timer_bytes++; /* address */
 
                 smbus_addr = dev->addr >> 1;
@@ -234,7 +301,9 @@ smbus_piix4_write(uint16_t addr, uint8_t val, void *priv)
                         if (dev->local == SMBUS_PIIX4) /* VIA and ICH only */
                             goto unknown_protocol;
 
-                        if (!read) { /* command write (only when writing) */
+                        /* command write (only when writing; the ICH with
+                           I2C_EN skips it, ICH2 datasheet 5.17.1.2) */
+                        if (!read && !((dev->local == SMBUS_ICH) && (dev->hostc & 0x04))) {
                             i2c_write(i2c_smbus, smbus_addr, dev->cmd);
                             timer_bytes++;
                         }
@@ -255,29 +324,33 @@ smbus_piix4_write(uint16_t addr, uint8_t val, void *priv)
                         break;
 
                     case 0x5:          /* block R/W */
-                        /* Beige: the ICH without E32B (AUX_CTL bit 1) moves a
-                           block a byte at a time through BLOCK_DB, each byte
-                           ending with BYTE_DONE_STS (ICH4 datasheet 5.20.1.1).
-                           The first goes now; the transfer stays open. */
-                        if ((dev->local == SMBUS_ICH) && !(dev->aux_ctl & 0x02)) {
+                        /* Beige: the ICH2 has no 32-byte buffer: a block
+                           moves a byte at a time through BLOCK_DB, each byte
+                           ending with BYTE_DONE_STS (ICH2 datasheet
+                           5.17.1.1, 12.2.7). The first goes now; the
+                           transfer stays open until the last byte's
+                           BYTE_DONE_STS is cleared. With I2C_EN a block
+                           write sends no byte count (5.17.1.2). */
+                        if (dev->local == SMBUS_ICH) {
                             i2c_write(i2c_smbus, smbus_addr, dev->cmd);
+                            timer_bytes++;
                             if (read) {
                                 dev->data0    = i2c_read(i2c_smbus, smbus_addr);
                                 dev->block_db = i2c_read(i2c_smbus, smbus_addr);
+                                timer_bytes += 2;
                             } else {
-                                i2c_write(i2c_smbus, smbus_addr, dev->data0);
+                                if (!(dev->hostc & 0x04)) {
+                                    i2c_write(i2c_smbus, smbus_addr, dev->data0);
+                                    timer_bytes++;
+                                }
                                 i2c_write(i2c_smbus, smbus_addr, dev->block_db);
+                                timer_bytes++;
                             }
-                            timer_bytes += 3;
-                            dev->block_addr = smbus_addr;
-                            dev->block_left = dev->data0 ? (dev->data0 - 1) : 0;
-                            if (dev->block_left) {
-                                dev->block_active = read ? 2 : 1;
-                                dev->next_stat    = 0x81;
-                                goto block_open;
-                            }
-                            dev->next_stat = 0x82;
-                            break;
+                            dev->block_addr   = smbus_addr;
+                            dev->block_left   = dev->data0 ? (dev->data0 - 1) : 0;
+                            dev->block_active = read ? 2 : 1;
+                            dev->next_stat    = 0x81;
+                            goto block_open;
                         }
                         timer_bytes++; /* count the SMBus length byte now */
                         fallthrough;
@@ -306,6 +379,24 @@ smbus_piix4_write(uint16_t addr, uint8_t val, void *priv)
                         break;
 
                     case 0x6:                        /* I2C with 10-bit address */
+                        /* Beige: on the ICH2 110b is I2C Read (5.17.1.1,
+                           Table 5-82; 12.2.2): command, DATA0 and DATA1
+                           written, a repeated start for reading, then data
+                           a byte at a time through BLOCK_DB with
+                           BYTE_DONE_STS until software sets LAST_BYTE. */
+                        if (dev->local == SMBUS_ICH) {
+                            i2c_write(i2c_smbus, smbus_addr, dev->cmd);
+                            i2c_write(i2c_smbus, smbus_addr, dev->data0);
+                            i2c_write(i2c_smbus, smbus_addr, dev->data1);
+                            i2c_start(i2c_smbus, smbus_addr, 1);
+                            dev->block_db = i2c_read(i2c_smbus, smbus_addr);
+                            timer_bytes += 5;
+                            dev->block_addr   = smbus_addr;
+                            dev->block_final  = dev->last_byte;
+                            dev->block_active = 3;
+                            dev->next_stat    = 0x81;
+                            goto block_open;
+                        }
                         if (dev->local != SMBUS_VIA) /* VIA only */
                             goto unknown_protocol;
 
@@ -376,7 +467,7 @@ block_open:
             break;
 
         case 0x07:
-            if ((dev->local == SMBUS_ICH) && !(dev->aux_ctl & 0x02)) {
+            if (dev->local == SMBUS_ICH) {
                 dev->block_db = val;
                 break;
             }
@@ -385,14 +476,19 @@ block_open:
                 dev->index = 0;
             break;
 
-        case 0x0c:
+        case 0x09: /* Beige: ICH RCV_SLVA, bit 7 reserved (12.2.8) */
             if (dev->local == SMBUS_ICH)
-                dev->aux_sts &= ~(val & 0x03);
+                dev->rcv_slva = val & 0x7f;
             break;
 
-        case 0x0d:
+        case 0x0e: /* Beige: ICH SMLINK_PIN_CTL, bit 2 R/W (12.2.10) */
             if (dev->local == SMBUS_ICH)
-                dev->aux_ctl = val & 0x03;
+                dev->smlink_pin = val & 0x04;
+            break;
+
+        case 0x0f: /* Beige: ICH SMBUS_PIN_CTL, bit 2 R/W (12.2.11) */
+            if (dev->local == SMBUS_ICH)
+                dev->smbus_pin = val & 0x04;
             break;
 
         default:
@@ -404,16 +500,16 @@ block_open:
        BYTE_DONE_STS while the controller is still busy). */
     if ((dev->local == SMBUS_ICH) && !dev->next_stat && prev_stat && timer_is_enabled(&dev->response_timer)) {
         dev->next_stat = prev_stat;
-        return;
-    }
-
-    if (dev->next_stat) { /* schedule dispatch of any pending status register update */
-        dev->stat = 0x01; /* raise HOST_BUSY while waiting */
+    } else if (dev->next_stat) { /* schedule dispatch of any pending status register update */
+        /* raise HOST_BUSY while waiting (the ICH keeps SMBALERT_STS) */
+        dev->stat = ((dev->local == SMBUS_ICH) ? (dev->stat & 0x20) : 0x00) | 0x01;
         timer_disable(&dev->response_timer);
         /* delay = ((half clock for start + half clock for stop) + (bytes * (8 bits + ack))) * bit period in usecs */
         timer_set_delay_u64(&dev->response_timer, (1 + (timer_bytes * 9)) * dev->bit_period * TIMER_USEC);
         cpu_override_dynarec |= CPU_OVERRIDE_BOARD;
     }
+
+    smbus_piix4_update_irq(dev);
 }
 
 static void
@@ -422,9 +518,42 @@ smbus_piix4_response(void *priv)
     smbus_piix4_t *dev = (smbus_piix4_t *) priv;
 
     /* Dispatch the status register update. */
-    dev->stat = dev->next_stat;
+    if (dev->local == SMBUS_ICH)
+        dev->stat = dev->next_stat | (dev->stat & 0x20); /* Beige: SMBALERT_STS stays */
+    else
+        dev->stat = dev->next_stat;
 
     cpu_override_dynarec &= ~CPU_OVERRIDE_BOARD;
+
+    smbus_piix4_update_irq(dev);
+}
+
+/* Beige: ICH only; see smbus.h. */
+void
+smbus_piix4_set_irq_hook(smbus_piix4_t *dev, void (*hook)(void *priv, int level), void *priv)
+{
+    dev->irq_hook  = hook;
+    dev->irq_priv  = priv;
+    dev->irq_level = 0;
+    smbus_piix4_update_irq(dev);
+}
+
+void
+smbus_piix4_set_smi_hook(smbus_piix4_t *dev, void (*hook)(void *priv, int level), void *priv)
+{
+    dev->smi_hook  = hook;
+    dev->smi_priv  = priv;
+    dev->smi_level = 0;
+    smbus_piix4_update_irq(dev);
+}
+
+/* Beige: HOSTC (D31:F3 40h) bits 2:1, I2C_EN and SMB_SMI_EN (12.1.14); HST_EN
+   (bit 0) stays with the chipset, which decodes the I/O space by it. */
+void
+smbus_piix4_set_hostc(smbus_piix4_t *dev, uint8_t hostc)
+{
+    dev->hostc = hostc & 0x06;
+    smbus_piix4_update_irq(dev);
 }
 
 void
@@ -463,7 +592,51 @@ smbus_piix4_init(const device_t *info)
 
     smbus_piix4_setclock(dev, 16384); /* default to 16.384 KHz */
 
+    /* Beige: the ICH2's resume-well registers (12.2.8-12.2.11), set by
+       RSMRST# only: smbus_piix4_reset() leaves them. */
+    if (dev->local == SMBUS_ICH) {
+        dev->rcv_slva   = 0x44;
+        dev->smlink_pin = 0x04;
+        dev->smbus_pin  = 0x04;
+    }
+
     return dev;
+}
+
+/* Beige: the ICH's PCI reset: the host interface goes back to its defaults --
+   INUSE_STS reads 0 again (12.2.1), a transfer under way is dropped, HOSTC is
+   00h -- but the resume-well registers (RCV_SLVA, SLV_DATA, the pin controls)
+   keep their values. */
+static void
+smbus_piix4_reset(void *priv)
+{
+    smbus_piix4_t *dev = (smbus_piix4_t *) priv;
+
+    if (timer_is_enabled(&dev->response_timer)) {
+        timer_disable(&dev->response_timer);
+        cpu_override_dynarec &= ~CPU_OVERRIDE_BOARD;
+    }
+    if (dev->block_active && i2c_smbus)
+        i2c_stop(i2c_smbus, dev->block_addr);
+
+    dev->stat         = 0x00;
+    dev->next_stat    = 0x00;
+    dev->inuse        = 0x00;
+    dev->ctl          = 0x00;
+    dev->cmd          = 0x00;
+    dev->addr         = 0x00;
+    dev->data0        = 0x00;
+    dev->data1        = 0x00;
+    dev->index        = 0x00;
+    dev->block_db     = 0x00;
+    dev->block_active = 0x00;
+    dev->block_left   = 0x00;
+    dev->block_final  = 0x00;
+    dev->block_addr   = 0x00;
+    dev->last_byte    = 0x00;
+    dev->hostc        = 0x00;
+
+    smbus_piix4_update_irq(dev);
 }
 
 static void
@@ -493,9 +666,12 @@ const device_t piix4_smbus_device = {
 };
 
 /* Beige: the ICH2's SMBus host controller (82801BA D31:F3), the PIIX4's
-   with INUSE_STS, the 3-bit protocol field (process call included) and
-   AUX_STS/AUX_CTL stored. Block transfers complete at once, as with
-   E32B set: byte-by-byte buffering (BYTE_DONE_STS) is not emulated. */
+   with INUSE_STS, the 3-bit protocol field (process call and I2C Read
+   included), HOSTC's I2C_EN, the interrupt/SMI# hooks and the slave
+   interface's registers stored. No 32-byte buffer (and no AUX_STS/AUX_CTL,
+   which came with the ICH4): every block moves a byte at a time through
+   BLOCK_DB with BYTE_DONE_STS handshaking. The slave interface itself and
+   SMLINK are not emulated. */
 const device_t ich_smbus_device = {
     .name          = "Intel ICH2 SMBus Host Controller",
     .internal_name = "ich_smbus",
@@ -503,7 +679,7 @@ const device_t ich_smbus_device = {
     .local         = SMBUS_ICH,
     .init          = smbus_piix4_init,
     .close         = smbus_piix4_close,
-    .reset         = NULL,
+    .reset         = smbus_piix4_reset,
     .available     = NULL,
     .speed_changed = NULL,
     .force_redraw  = NULL,

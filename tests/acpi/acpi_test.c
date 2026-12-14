@@ -86,6 +86,9 @@ void     pci_irq(UNUSED(uint8_t s), UNUSED(uint8_t i), UNUSED(int l), UNUSED(int
 void     plat_power_off(void) { power_offs++; }
 void     resetx86(void) { resets++; }
 void     smi_raise(void) { smi_count++; }
+int      nmi_mask;
+static int nmi_count;
+void     nmi_raise(void) { nmi_count++; }
 void     update_tsc(void) { }
 void     pclog(UNUSED(const char *fmt), ...) { }
 void     io_sethandler(UNUSED(uint16_t b), UNUSED(uint16_t s), UNUSED(uint8_t (*a)(uint16_t, void *)),
@@ -674,6 +677,97 @@ test_ich2_tco_timer(void)
     done(dev);
 }
 
+/* TCO_STS counts only the TCO SMI causes: TCO_INT_STS (a TCO_DAT_OUT
+   write) and SECOND_TO_STS do not, BIOSWR_STS does; the TCO interrupt goes
+   to the hook, or to SCI with TCOSCI_EN. */
+static int tco_level;
+static void tco_hook(UNUSED(void *priv), int level) { tco_level = level; }
+
+static void
+test_ich2_tco_causes(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    acpi_ich_set_tco_hook(dev, tco_hook, NULL);
+    wr(dev, 0x63, 0x55);  /* TCO_DAT_OUT */
+    CHECK(rd(dev, 0x64) & 0x04);
+    CHECK(!(rd(dev, 0x35) & 0x20));
+    CHECK(tco_level == 1);
+    wr(dev, 0x64, 0x04);
+    CHECK(tco_level == 0);
+    wr(dev, 0x2a, 0x40);  /* TCOSCI_EN */
+    wr(dev, 0x63, 0x01);
+    CHECK(tco_level == 0);
+    CHECK(rd(dev, 0x28) & 0x40); /* TCOSCI_STS */
+    dev->regs.tco[0x06] |= 0x02; /* SECOND_TO_STS, kept across a reset */
+    CHECK(!(rd(dev, 0x35) & 0x20));
+    acpi_ich_bios_write(dev);
+    CHECK(rd(dev, 0x65) & 0x01);
+    CHECK(rd(dev, 0x35) & 0x20);
+    wr(dev, 0x65, 0x01);
+    CHECK(!(rd(dev, 0x35) & 0x20));
+    wr(dev, 0x64, 0x01);  /* NMI2SMI_STS is read-only */
+    wr(dev, 0x69, 0x02);  /* NMI_NOW, NMIs disabled at 70h: no NMI */
+    CHECK(nmi_count == 0);
+    CHECK(rd(dev, 0x69) & 0x02);
+    wr(dev, 0x69, 0x02);  /* write 1 clears */
+    CHECK(!(rd(dev, 0x69) & 0x02));
+    nmi_mask = 1;
+    wr(dev, 0x69, 0x02);
+    CHECK(nmi_count == 1);
+    wr(dev, 0x69, 0x02);
+    nmi_mask = 0;
+    CHECK(rd(dev, 0x70) == 0x03); /* SW_IRQ_GEN */
+    done(dev);
+}
+
+/* The device activity monitors: DEVACT_STS records an access, DEVTRAP_EN
+   makes it an SMI# with DEVMON_STS and the bus trackers latched. */
+static void
+test_ich2_device_traps(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    wr(dev, 0x30, 0x01);  /* GBL_SMI_EN */
+    CHECK(!acpi_ich_trap_wanted(dev, 12));
+    acpi_ich_device_trap(dev, 12, 0x64, 1, 1);
+    CHECK(rd(dev, 0x45) & 0x10);  /* KBC_ACT_STS */
+    CHECK(smi_count == 0);
+    wr(dev, 0x45, 0x10);
+    CHECK(!(rd(dev, 0x45) & 0x10));
+    wr(dev, 0x49, 0x10);  /* KBC_TRP_EN */
+    CHECK(acpi_ich_trap_wanted(dev, 12));
+    acpi_ich_device_trap(dev, 12, 0x64, 1, 1);
+    CHECK(smi_count == 1);
+    CHECK(rd(dev, 0x35) & 0x10);  /* DEVMON_STS */
+    CHECK(rd(dev, 0x4c) == 0x64);
+    CHECK(rd(dev, 0x4e) == 0xe3); /* BE# 1110b, I/O write */
+    wr(dev, 0x45, 0x10);
+    CHECK(!(rd(dev, 0x35) & 0x10));
+    /* Monitor 5: its status only while its trap is enabled. */
+    acpi_ich_device_trap(dev, 16 + 5, 0x1234, 0, 2);
+    CHECK(!(rd(dev, 0x41) & 0x20));
+    wr(dev, 0x41, 0x02);
+    acpi_ich_device_trap(dev, 16 + 5, 0x1234, 0, 2);
+    CHECK((rd(dev, 0x41) & 0x22) == 0x22);
+    wr(dev, 0x41, 0x22);
+    CHECK((rd(dev, 0x41) & 0x22) == 0x02);
+    done(dev);
+}
+
+/* The software SMI timer: 64 ms by default, 1.5 ms with SWSMI_RATE_SEL. */
+static void
+test_ich2_swsmi_rate(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    acpi_ich_set_rates(dev, 0, 0);
+    CHECK(dev->ich_swsmi_us == 64000.0);
+    acpi_ich_set_rates(dev, 0, 1);
+    CHECK(dev->ich_swsmi_us == 1500.0);
+    done(dev);
+}
+
 /* THRM_DTY (PROC_CNT bits 7-5) takes only its first write after reset. */
 static void
 test_ich2_thrm_dty(void)
@@ -752,6 +846,9 @@ main(void)
     test_ich2_tco_sts();
     test_ich2_usb_legacy();
     test_ich2_tco_timer();
+    test_ich2_tco_causes();
+    test_ich2_swsmi_rate();
+    test_ich2_device_traps();
     test_ich2_thrm_dty();
     test_via_686b_std();
     test_ich2_tco_tmr();

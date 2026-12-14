@@ -54,6 +54,8 @@ typedef struct ioapic_t {
     uint8_t  is_esc;
     uint8_t  lapic_only; /* no I/O APIC: the local APIC's path alone */
     uint8_t  is_via;     /* the VT82C686A/B's own (IOAPIC_VARIANT_VIA) */
+    uint8_t  is_ich2;    /* the ICH2's own (IOAPIC_VARIANT_ICH2) */
+    uint8_t  boot_config; /* BOOT_CONFIG (index 03h): DT, bit 0 (the ICH2's) */
     uint8_t  window_off; /* the chipset decodes no window (ioapic_set_window_enabled) */
     uint8_t  intr_masked; /* the ESC's INTRC: the 8259's INTR held inactive */
     uint32_t version_reg;
@@ -1254,6 +1256,8 @@ ioapic_window_read(ioapic_t *dev)
        sheet 1.8, p. 116). */
     if (index == 0x02)
         return dev->is_via ? 0 : (((uint32_t) dev->ioapic_arb_id) << 24);
+    if ((index == 0x03) && dev->is_ich2)
+        return dev->boot_config;
     if ((index >= 0x10) && (index < (0x10 + (dev->pins * 2)))) {
         uint8_t  redir_index = index - 0x10;
         uint32_t val = dev->ioapic_redir[redir_index];
@@ -1275,6 +1279,13 @@ ioapic_window_write(ioapic_t *dev, uint32_t val)
         dev->ioapic_id = (val >> 24) & 0x0f;
         dev->ioapic_arb_id = dev->ioapic_id;
         ioapic_retry_pending_transaction(dev);
+        return;
+    }
+
+    /* BOOT_CONFIG's DT (delivery on the front-side bus): kept; delivery is
+       the same here either way. */
+    if ((index == 0x03) && dev->is_ich2) {
+        dev->boot_config = val & 0x01;
         return;
     }
 
@@ -1362,13 +1373,13 @@ ioapic_mmio_writel(uint32_t addr, uint32_t val, void *priv)
         dev->ioapic_index = val & 0xff;
     else if (reg == 0x10)
         ioapic_window_write(dev, val);
-    else if (dev->is_via && (reg == 0x20)) {
+    else if ((dev->is_via || dev->is_ich2) && (reg == 0x20)) {
         /* "APIC IRQ Pin Assertion ... IRQ # for this interrupt. Valid
            values are 0-23 only" (VT82C686B data sheet 1.8, p. 116): an
            interrupt on that pin, sent as its entry says. */
         if ((val & 0x1f) < dev->pins)
             ioapic_deliver_pin(dev, val & 0x1f, 1);
-    } else if (dev->is_via && (reg == 0x40)) {
+    } else if ((dev->is_via || dev->is_ich2) && (reg == 0x40)) {
         /* "When a write is issued to this register, the APIC will check this
            field and compare it with the vector field for each entry ...
            When a match is found, the Remote_IRR bit for that I/O
@@ -1474,6 +1485,7 @@ ioapic_reset(ioapic_t *dev)
     dev->ioapic_id      = IOAPIC_ID_RESET;
     dev->ioapic_index   = 0;
     dev->ioapic_arb_id  = 0;
+    dev->boot_config    = 0;
     dev->ioapic_pin_lines = 0;
     dev->wire_legacy = dev->wire_pci = dev->wire_intr = dev->wire_chip = 0;
     dev->pic_intr = dev->pin0_smi = 0;
@@ -1693,6 +1705,7 @@ ioapic_init(UNUSED(const device_t *info))
     dev->is_esc       = !!(local & IOAPIC_VARIANT_ESC);
     dev->lapic_only   = !!(local & IOAPIC_VARIANT_NONE);
     dev->is_via       = !!(local & IOAPIC_VARIANT_VIA);
+    dev->is_ich2      = !!(local & IOAPIC_VARIANT_ICH2);
     if (dev->lapic_only) {
         dev->pins        = 0;
         dev->smi_pin     = 0xff;
@@ -1703,6 +1716,15 @@ ioapic_init(UNUSED(const device_t *info))
         dev->smi_pin     = 0xff;
         dev->version_reg = 0x000f0011;
         dev->mmio_size   = 0x400;
+    } else if (dev->is_ich2) {
+        /* Twenty-four interrupt inputs (INTIN23 is PIRQH), MRE 17h and PRQ
+           (bit 15). The datasheet's default, 00170002h, contradicts its own
+           PRQ bit; ICH-family I/O APICs report version 20h, which is also what
+           tells Linux the EOI register is there. */
+        dev->pins        = IOAPIC_REDIR_ENTRIES;
+        dev->smi_pin     = 0xff;
+        dev->version_reg = 0x00178020;
+        dev->mmio_size   = IOAPIC_MMIO_SIZE;
     } else if (dev->is_via) {
         /* Twenty-four inputs, IRQ0-IRQ23 all of them interrupts, and
            version 00170011h (VT82C686B data sheet 1.8, p. 116). */
@@ -1873,12 +1895,14 @@ const device_t ioapic_validated_up_device = {
    (IOAPIC_PIRQ_ROUTE_ICH2), with the processor's local APIC on from reset
    as on any Pentium 4 board. The P4B's BIOS describes it in its MADT (ID 2,
    IRQ0 on GSI 2) and Windows 2000 then takes the ACPI APIC HAL. GEN_CNTL's
-   APIC_EN (D0h bit 8) is not modelled: the window is always there. */
+   APIC_EN (GEN_CNTL bit 8, D1h bit 0) decodes the window
+   (ioapic_set_window_enabled, from intel_ich2.c); INTIN23 is PIRQH, an
+   interrupt like the others (IOAPIC_VARIANT_ICH2). */
 const device_t ioapic_ich2_device = {
     .name          = "Intel ICH2 I/O APIC",
     .internal_name = "ioapic_ich2",
     .flags         = 0,
-    .local         = IOAPIC_TOPOLOGY_UP_APIC_DEFAULT,
+    .local         = IOAPIC_VARIANT_ICH2 | IOAPIC_TOPOLOGY_UP_APIC_DEFAULT,
     .init          = ioapic_init,
     .close         = ioapic_close,
     .reset         = ioapic_device_reset,

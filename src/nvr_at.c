@@ -305,6 +305,7 @@ typedef struct local_t {
     uint8_t smi_status;
 
     uint8_t  wp[2];
+    uint8_t  upper_off; /* Beige: the ICH2's 72h/76h alias 70h/74h while U128E is clear */
     uint8_t  bank[8];
     uint8_t *lock;
 
@@ -781,16 +782,26 @@ nvr_write(uint16_t addr, uint8_t val, void *priv)
     } else {
         local->addr[addr_id] = (val & (nvr->size - 1));
         /* Some chipsets use a 256 byte NVRAM but ports 70h and 71h always access only 128 bytes. */
-        if (addr_id == 0x0) {
+        /* Beige: on the PIIX4, ICH2 and M1543 74h/75h alias 70h/71h and
+           76h/77h alias 72h/73h (ICH2 datasheet Table 9-6): 74h reaches the
+           standard bank only, 76h the extended one. With the ICH2's U128E
+           clear (nvr_at_set_upper_alias()) 72h/76h are the standard bank's
+           too. */
+        int std = (addr_id == 0x0) ||
+                  ((local->flags & FLAG_PIIX4) && ((addr_id == 0x2) || (((addr_id == 0x1) || (addr_id == 0x3)) && local->upper_off)));
+
+        if (std) {
             local->addr[addr_id] &= 0x7f;
             /* Needed for OPTi 82C601/82C602 and NSC PC87306. */
-            if (local->flags & FLAG_MULTI_BANK)
+            if ((addr_id == 0x0) && (local->flags & FLAG_MULTI_BANK))
                 local->addr[addr_id] |= (0x80 * local->bank[addr_id]);
-        } else if ((addr_id == 0x1) && (local->flags & FLAG_PIIX4))
+        } else if (((addr_id == 0x1) || (addr_id == 0x3)) && (local->flags & FLAG_PIIX4))
             local->addr[addr_id] = (local->addr[addr_id] & 0x7f) | 0x80;
         if (local->bank[addr_id] > 0)
             local->addr[addr_id] = (local->addr[addr_id] & 0x7f) | (0x80 * local->bank[addr_id]);
-        if (!(local->flags & FLAG_NO_NMI))
+        /* NMI_EN is bit 7 of the standard bank's index only (the PIIX4's
+           and ICH2's extended index has no such bit). */
+        if (!(local->flags & FLAG_NO_NMI) && (std || !(local->flags & FLAG_PIIX4)))
             nmi_mask = (~val & 0x80);
     }
 }
@@ -1191,6 +1202,16 @@ nvr_read_addr_set(int set, nvr_t *nvr)
     local_t *local = (local_t *) nvr->data;
 
     local->read_addr = set;
+}
+
+/* Beige: the ICH2's RTC_CONF U128E clear: 72h/73h and 76h/77h reach the
+   standard bank, as 70h/71h (Table 9-6). */
+void
+nvr_at_set_upper_alias(nvr_t *nvr, int upper_off)
+{
+    local_t *local = (local_t *) nvr->data;
+
+    local->upper_off = !!upper_off;
 }
 
 void

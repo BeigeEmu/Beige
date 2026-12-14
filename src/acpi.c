@@ -47,12 +47,16 @@
 #include <beige/hdc_ide_sff8038i.h>
 #include <beige/sis_55xx.h>
 #include <beige/usb_next.h>
+#include <beige/nmi.h>
 
 int        acpi_rtc_status     = 0;
 const acpi_board_hooks_t *acpi_board_hooks = NULL;
 atomic_int acpi_pwrbut_pressed = 0;
 int        acpi_enabled        = 0;
 int        acpi_sleeping       = 0;
+/* Beige: set while acpi_wake_now() resets the devices on the way out of a
+   sleep state, so a southbridge can keep its resume and RTC well registers. */
+int        acpi_wake_resetting = 0;
 
 /* Beige: the machine's ACPI device, for the global power button, sleep and
    GPE calls; a hold request from another thread. */
@@ -470,6 +474,14 @@ acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
     if (sus_typ & SUS_NVR) {
         /* Suspend to RAM. */
         nvr_reg_write(0x000f, 0xff, dev->nvr);
+        /* The ICH2's TCO timer and SMI timers are in the core well, which
+           is off from S3 on: they must not count (two TCO time-outs would
+           reboot the machine out of S3). The wake's reset starts them. */
+        if (dev->vendor == VEN_INTEL_ICH2) {
+            timer_disable(&dev->ich_tco_timer);
+            timer_disable(&dev->ich_swsmi_timer);
+            timer_disable(&dev->ich_per_timer);
+        }
     }
 
     dev->sleeping     = 1;
@@ -1210,9 +1222,20 @@ acpi_ich_smi_sts(const acpi_t *dev)
         sts |= 0x00000200;
     if (dev->regs.gpsts1 & dev->regs.gpen1 & acpi_ich_gpi_route(dev, 1))
         sts |= 0x00000400;
-    if (dev->regs.devsts & dev->regs.devctl)
+    /* DEVMON_STS: a device trap (DEVACT_STS with DEVTRAP_EN) or a monitor 4-7
+       trap (MON_SMI 15:12). */
+    if ((dev->regs.devsts & dev->regs.devctl & 0x3c2f) || (dev->regs.mon_smi & 0xf000))
         sts |= 0x00001000;
-    if (dev->regs.tco[0x04] | dev->regs.tco[0x05] | dev->regs.tco[0x06] | dev->regs.tco[0x07])
+    /* SMBUS_SMI_STS: the SMBus controller's SMI# (HOSTC SMB_SMI_EN), held
+       until its own status is cleared (9.8.3.14). */
+    if (dev->ich_smbus_smi)
+        sts |= 0x00010000;
+    /* TCO_STS: the TCO SMI causes only -- NMI2SMI, SW_TCO_SMI, TIMEOUT,
+       NEWCENTURY, BIOSWR and HUBSMI in TCO1_STS, and INTRD_DET with INTRD_SEL
+       10b (Table 5-39). TCO_INT_STS, HUBSCI/HUBNMI/HUBSERR, SECOND_TO_STS
+       and BOOT_STS are not SMI causes (SECOND_TO_STS survives a reset). */
+    if (((dev->regs.tco[0x04] | (dev->regs.tco[0x05] << 8)) & 0x058b) ||
+        ((dev->regs.tco[0x06] & 0x01) && (((dev->regs.tco[0x0a] >> 1) & 3) == 2)))
         sts |= 0x00002000;
 
     return sts;
@@ -1226,7 +1249,7 @@ acpi_ich_smi_pending(const acpi_t *dev)
     const uint32_t sts = acpi_ich_smi_sts(dev);
     const uint32_t en  = dev->regs.glbctl;
 
-    return (sts & en & 0x0000687c) | (sts & 0x00001700);
+    return (sts & en & 0x0000687c) | (sts & 0x00011700);
 }
 
 /* SMI# is asserted while GBL_SMI_EN is set and a cause is pending, once EOS
@@ -1329,17 +1352,105 @@ acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout)
     acpi_ich_smi_update(dev);
 }
 
+/* PER_SMI_SEL (GEN_PMCON_1 1:0) and SWSMI_RATE_SEL (GEN_PMCON_1 bit 10,
+   A1h bit 2): 64 ms by default, 1.5 ms when set (9.8.1.1). */
 void
-acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_rate_sel)
+acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_fast)
 {
-    static const double per[4]   = { 60.0, 32.0, 16.0, 8.0 };
-    static const double swsmi[4] = { 1500.0, 16000.0, 32000.0, 64000.0 };
+    static const double per[4] = { 60.0, 32.0, 16.0, 8.0 };
 
     if (dev == NULL)
         return;
 
     dev->ich_per_us   = per[per_smi_sel & 3] * 1000000.0;
-    dev->ich_swsmi_us = swsmi[swsmi_rate_sel & 3];
+    dev->ich_swsmi_us = swsmi_fast ? 1500.0 : 64000.0;
+}
+
+/* The TCO interrupt: TCO_INT_STS (TCO1_STS bit 2, set by a TCO_DAT_OUT
+   write) raises SCI with TCOSCI_STS while TCOSCI_EN (GPE0_EN bit 6) is set,
+   else the IRQ TCO_CNTL selects (9.1.13), through intel_ich2.c's hook. */
+static void
+acpi_ich_tco_int_update(acpi_t *dev)
+{
+    const int level  = !!(dev->regs.tco[0x04] & 0x04);
+    const int to_sci = !!(dev->regs.gpen & 0x0040);
+
+    if (level && to_sci) {
+        dev->regs.gpsts |= 0x0040;
+        acpi_update_irq(dev);
+    }
+    if (dev->ich_tco_hook)
+        dev->ich_tco_hook(dev->ich_tco_priv, level && !to_sci);
+}
+
+void
+acpi_ich_set_tco_hook(acpi_t *dev, void (*hook)(void *priv, int level), void *priv)
+{
+    if (dev == NULL)
+        return;
+    dev->ich_tco_hook = hook;
+    dev->ich_tco_priv = priv;
+}
+
+/* The device activity monitors (9.8.3.15-18): which = a DEVACT_STS bit
+   (0-13) or 16 + a monitor 4-7. A trap is worth having while it can trap
+   (DEVTRAP_EN, MON_SMI's enable) or while the periodic SMI runs, whose
+   handler reads DEVACT_STS for legacy idle detection. */
+int
+acpi_ich_trap_wanted(const acpi_t *dev, int which)
+{
+    if (dev == NULL)
+        return 0;
+    if (which >= 16)
+        return !!(dev->regs.mon_smi & (0x0100 << (which - 16 - 4)));
+    return !!(dev->regs.devctl & (1 << which)) || !!(dev->regs.glbctl & 0x00004000);
+}
+
+void
+acpi_ich_device_trap(acpi_t *dev, int which, uint16_t port, uint8_t write, uint8_t size)
+{
+    int smi;
+
+    if (dev == NULL)
+        return;
+    if (which >= 16) {
+        smi = !!(dev->regs.mon_smi & (0x0100 << (which - 16 - 4)));
+        if (smi)
+            dev->regs.mon_smi |= 0x1000 << (which - 16 - 4);
+    } else {
+        dev->regs.devsts |= 1 << which;
+        smi = !!(dev->regs.devctl & (1 << which));
+    }
+    if (smi) {
+        /* The bus trackers latch the cycle that caused the SMI#: AD[15:0],
+           then C/BE#[3:0] (active low) over the I/O read (2) or write (3)
+           command. */
+        const uint8_t be = (size >= 4) ? 0x0f : (((size == 2) ? 3 : 1) << (port & 3));
+
+        dev->ich_bus_addr = port;
+        dev->ich_bus_cyc  = ((~be & 0x0f) << 4) | (write ? 0x03 : 0x02);
+        acpi_ich_smi_update(dev);
+    }
+}
+
+void
+acpi_ich_smbus_smi(acpi_t *dev, int level)
+{
+    if (dev == NULL)
+        return;
+    dev->ich_smbus_smi = !!level;
+    acpi_ich_smi_update(dev);
+}
+
+/* BIOSWE set while BLE is (BIOS_CNTL, 9.1.12): BIOSWR_STS (TCO1_STS bit 8)
+   and an SMI#, for the handler to decide whether the write may go on. */
+void
+acpi_ich_bios_write(acpi_t *dev)
+{
+    if (dev == NULL)
+        return;
+    dev->regs.tco[0x05] |= 0x01;
+    acpi_ich_smi_update(dev);
 }
 
 /* SWSMI_TMR_STS when the software SMI timer runs out, once per start. */
@@ -1442,6 +1553,14 @@ acpi_reg_read_ich2(int size, uint16_t addr, void *priv)
         case 0x4a:
         case 0x4b:
             ret = (dev->regs.devctl >> shift32) & 0xff;
+            break;
+        case 0x4c:
+        case 0x4d:
+            /* BUS_ADDR_TRACK (9.8.3.18). */
+            ret = (dev->ich_bus_addr >> ((addr & 1) << 3)) & 0xff;
+            break;
+        case 0x4e:
+            ret = dev->ich_bus_cyc; /* BUS_CYC_TRACK */
             break;
         case 0x60 ... 0x7f:
             /* TCO registers (9.9); TCO_RLD reads the timer's count. */
@@ -2337,6 +2456,7 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             /* GPE0_EN: bit 2 is THRM#_POL, bit 7 reserved: SMB_WAK_STS has
                no enable (ICH2 9.8.3.10, p. 332). */
             dev->regs.gpen = ((dev->regs.gpen & ~(0xff << shift16)) | (val << shift16)) & 0x097d;
+            acpi_ich_tco_int_update(dev);
             acpi_update_irq(dev);
             acpi_ich_smi_update(dev);
             break;
@@ -2380,6 +2500,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                     timer_on_auto(&dev->ich_per_timer, dev->ich_per_us);
                 else
                     timer_disable(&dev->ich_per_timer);
+                /* The activity monitors run while the periodic SMI does. */
+                if (dev->trap_update)
+                    dev->trap_update(dev->trap_priv);
             }
             acpi_ich_smi_update(dev);
             break;
@@ -2399,26 +2522,34 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x43:
             /* MON_SMI: DEV[7:4]_TRAP_STS (15:12) are write-1-to-clear,
                DEV[7:4]_TRAP_EN (11:8) read/write (ICH2 9.8.3.15, p. 337). */
-            if (addr == 0x41)
+            /* 7:0 and 42h-43h are reserved. */
+            if (addr == 0x41) {
                 dev->regs.mon_smi = (dev->regs.mon_smi & ~0xff00) |
                                     ((dev->regs.mon_smi & 0xf000) & ~((val << 8) & 0xf000)) | ((val << 8) & 0x0f00);
-            else
-                dev->regs.mon_smi = (dev->regs.mon_smi & ~(0xff << shift32)) | (val << shift32);
+                if (dev->trap_update)
+                    dev->trap_update(dev->trap_priv);
+                acpi_ich_smi_update(dev);
+            }
             break;
         case 0x44:
         case 0x45:
-        case 0x46:
-        case 0x47:
-            dev->regs.devsts &= ~(val << shift32);
+            /* DEVACT_STS: write-1-to-clear; 4 and 15:14 reserved. */
+            dev->regs.devsts &= ~((val << shift32) & 0x3fef);
+            acpi_ich_smi_update(dev);
             break;
         case 0x48:
         case 0x49:
-        case 0x4a:
-        case 0x4b:
-            dev->regs.devctl = (dev->regs.devctl & ~(0xff << shift32)) | (val << shift32);
+            /* DEVTRAP_EN: ADLIB, KBC, MIDI, AUDIO, LEG_IO, the four IDE
+               drives (9.8.3.17). */
+            dev->regs.devctl = (dev->regs.devctl & ~(0xff << shift32)) | ((val << shift32) & 0x3c2f);
             if (dev->trap_update)
                 dev->trap_update(dev->trap_priv);
+            acpi_ich_smi_update(dev);
             break;
+        case 0x46:
+        case 0x47:
+        case 0x4a ... 0x4f:
+            break; /* reserved; 4Ch-4Eh are the read-only bus trackers */
         case 0x60 ... 0x7f:
             /* TCO (9.9): TCO1_STS and TCO2_STS write-1-to-clear, TCO_TMR
                6 bits; the timer (acpi_ich_tco_tick()). */
@@ -2427,17 +2558,70 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                     /* TCO_RLD: reload the timer. */
                     dev->ich_tco_count = dev->regs.tco[0x01] & 0x3f;
                     break;
-                case 0x09:
-                    /* TCO1_CNT high byte: TCO_TMR_HLT (bit 3). */
-                    dev->regs.tco[0x09] = val;
+                case 0x09: {
+                    /* TCO1_CNT high byte (9.9.8): TCO_TMR_HLT (bit 3),
+                       NMI2SMI_EN (bit 2), NMI_NOW (bit 1, R/WC: a 1 sets it
+                       and raises an NMI -- or, with NMI2SMI_EN, NMIs enabled
+                       at port 70h and GBL_SMI_EN, an SMI# with NMI2SMI_STS --
+                       and a 1 while set clears it), SENDNOW (bit 0: no
+                       SMLINK here, so the message is sent at once). */
+                    const uint8_t was = dev->regs.tco[0x09];
+
+                    dev->regs.tco[0x09] = (val & 0x0c) | (was & 0x02);
+                    if (val & 0x02) {
+                        if (was & 0x02) {
+                            dev->regs.tco[0x09] &= ~0x02;
+                            dev->regs.tco[0x04] &= ~0x01;
+                        } else {
+                            dev->regs.tco[0x09] |= 0x02;
+                            if ((val & 0x04) && nmi_mask && (dev->regs.glbctl & ICH_SMI_GBL_SMI_EN)) {
+                                dev->regs.tco[0x04] |= 0x01;
+                                acpi_ich_smi_update(dev);
+                            } else if (nmi_mask)
+                                nmi_raise();
+                        }
+                    }
                     acpi_ich_tco_start(dev);
                     break;
+                }
+                case 0x08:
+                    break; /* reserved */
+                case 0x03:
+                    /* TCO_DAT_OUT: TCO_INT_STS and the TCO interrupt. */
+                    dev->regs.tco[0x03] = val;
+                    dev->regs.tco[0x04] |= 0x04;
+                    acpi_ich_tco_int_update(dev);
+                    break;
                 case 0x04:
-                case 0x05:
-                case 0x06:
-                case 0x07:
-                    dev->regs.tco[addr & 0x1f] &= ~val;
+                    /* TCO1_STS 7:0: NMI2SMI_STS is read-only, 6:4 reserved. */
+                    dev->regs.tco[0x04] &= ~(val & 0x8e);
+                    acpi_ich_tco_int_update(dev);
                     acpi_ich_smi_update(dev);
+                    break;
+                case 0x05:
+                    /* TCO1_STS 15:8: BIOSWR, HUBSCI, HUBSMI, HUBNMI, HUBSERR. */
+                    dev->regs.tco[0x05] &= ~(val & 0x1f);
+                    acpi_ich_smi_update(dev);
+                    break;
+                case 0x06:
+                    /* TCO2_STS: INTRD_DET, SECOND_TO_STS, BOOT_STS. */
+                    dev->regs.tco[0x06] &= ~(val & 0x07);
+                    acpi_ich_smi_update(dev);
+                    break;
+                case 0x07:
+                    break; /* reserved */
+                case 0x0a:
+                    /* TCO2_CNT: INTRD_SEL (2:1). */
+                    dev->regs.tco[0x0a] = val & 0x06;
+                    acpi_ich_smi_update(dev);
+                    break;
+                case 0x0b:
+                case 0x0f:
+                case 0x11 ... 0x1f:
+                    break; /* reserved */
+                case 0x10:
+                    /* SW_IRQ_GEN: IRQ12_CAUSE, IRQ1_CAUSE. */
+                    dev->regs.tco[0x10] = val & 0x03;
                     break;
                 case 0x01:
                     /* TCO_TMR: values 0 and 1 are ignored (specification
@@ -4014,6 +4198,7 @@ acpi_wake_now(acpi_t *dev)
         dma_set_at(1);
 
         /* The AGP slot shares the bus RST# signal. */
+        acpi_wake_resetting = sus_typ;
         device_reset_all(DEVICE_PCI | DEVICE_AGP);
         /* Suspend to RAM (SUS_NVR) removes main power: the ISA/LPC devices
            (the Super I/O's floppy controller, serial and parallel ports,
@@ -4021,8 +4206,15 @@ acpi_wake_now(acpi_t *dev)
            and keeps its state (an RTC alarm wake still shows its AF). */
         if (sus_typ & SUS_NVR)
             device_reset_all_but(DEVICE_ISA | DEVICE_ISA16, &nvr_at_device);
+        acpi_wake_resetting = 0;
         dev->regs       = regs;
         acpi_rtc_status = rtc_sts;
+        /* The ICH2's TCO timer comes back counting from its reset value
+           (core well), whatever the registers say it was doing. */
+        if (dev->vendor == VEN_INTEL_ICH2) {
+            dev->ich_tco_count = dev->regs.tco[0x01] & 0x3f;
+            acpi_ich_tco_start(dev);
+        }
     }
 
     /* The VIA's INSMI (Global Control bit 8, 0 at reset; VT82C686B p. 95):
@@ -4603,12 +4795,16 @@ acpi_reset(void *priv)
            well: a reset keeps it, for the BIOS to see. */
         dev->regs.tco[0x01] = 0x04;
         dev->regs.tco[0x06] |= ich_second_to;
+        dev->regs.tco[0x10] = 0x03; /* SW_IRQ_GEN (9.9.12) */
+        if (dev->ich_tco_hook)
+            dev->ich_tco_hook(dev->ich_tco_priv, 0);
         dev->ich_tco_count  = 4;
         timer_disable(&dev->ich_tco_timer);
         acpi_ich_tco_start(dev);
         dev->ich_smi_free   = 1;
         dev->ich_thrm_dty_locked = 0;
         dev->ich_usb_legacy = 0;
+        dev->ich_smbus_smi  = 0;
         timer_disable(&dev->ich_swsmi_timer);
         timer_disable(&dev->ich_per_timer);
     }

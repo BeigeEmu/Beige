@@ -38,12 +38,22 @@ typedef struct smbus_piix4_t {
     uint8_t    stat;
     uint8_t    next_stat;
     uint8_t    inuse;   /* ICH: INUSE_STS, the software semaphore */
-    uint8_t    aux_sts; /* ICH: AUX_STS (0Ch) */
-    uint8_t    aux_ctl; /* ICH: AUX_CTL (0Dh) */
-    uint8_t    block_db;     /* ICH: BLOCK_DB in byte-by-byte mode (E32B clear) */
-    uint8_t    block_active; /* ICH: a byte-by-byte block transfer is open: 1 write, 2 read */
-    uint8_t    block_left;   /* ICH: its bytes still to move */
+    uint8_t    block_db;     /* ICH: BLOCK_DB (07h), every block byte goes through it */
+    uint8_t    block_active; /* ICH: a byte-by-byte transfer is open: 1 block write, 2 block read, 3 I2C Read */
+    uint8_t    block_left;   /* ICH: block write/read bytes still to move after the one in BLOCK_DB */
+    uint8_t    block_final;  /* ICH: I2C Read: the byte in BLOCK_DB was the last (LAST_BYTE was set) */
     uint8_t    block_addr;   /* ICH: its device */
+    uint8_t    last_byte;    /* ICH: HST_CNT LAST_BYTE (bit 5, write-only) */
+    uint8_t    hostc;        /* ICH: D31:F3 HOSTC (40h), from smbus_piix4_set_hostc() */
+    uint8_t    rcv_slva;     /* ICH: RCV_SLVA (09h), resume well */
+    uint8_t    smlink_pin;   /* ICH: SMLINK_PIN_CTL (0Eh) bit 2, resume well */
+    uint8_t    smbus_pin;    /* ICH: SMBUS_PIN_CTL (0Fh) bit 2, resume well */
+    int        irq_level;    /* ICH: the level last given to irq_hook */
+    int        smi_level;    /* ICH: the level last given to smi_hook */
+    void     (*irq_hook)(void *priv, int level);
+    void      *irq_priv;
+    void     (*smi_hook)(void *priv, int level);
+    void      *smi_priv;
     uint8_t    ctl;
     uint8_t    cmd;
     uint8_t    addr;
@@ -95,6 +105,13 @@ typedef struct smbus_sis5595_t {
 
 extern void    smbus_piix4_remap(smbus_piix4_t *dev, uint16_t new_io_base, uint8_t enable);
 extern void    smbus_piix4_setclock(smbus_piix4_t *dev, int clock);
+/* Beige: ICH only. The controller's interrupt (PIRQB# on the ICH2) and SMI#,
+   each a level: 1 while a status bit that causes it is set with INTREN (and
+   routed there by HOSTC SMB_SMI_EN), 0 once software clears it. HOSTC (D31:F3
+   40h) is the chipset's; it hands each write over. */
+extern void    smbus_piix4_set_irq_hook(smbus_piix4_t *dev, void (*hook)(void *priv, int level), void *priv);
+extern void    smbus_piix4_set_smi_hook(smbus_piix4_t *dev, void (*hook)(void *priv, int level), void *priv);
+extern void    smbus_piix4_set_hostc(smbus_piix4_t *dev, uint8_t hostc);
 
 extern void    smbus_ali7101_remap(smbus_ali7101_t *dev, uint16_t new_io_base, uint8_t enable);
 
