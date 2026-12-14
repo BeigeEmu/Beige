@@ -3498,9 +3498,11 @@ s3_trio64v_colorkey(s3_t* s3, uint32_t x, uint32_t y)
 }
 
 /* Beige: the video window's line y of the picture over the display line whose first pixel
-   is at line (for either core). */
+   is at line (for either core). Only the line's pixels left to right - 1 are written: the
+   window registers can change while the overlay is on, and a window that starts left of the
+   primary one or ends past the picture must not reach outside it. */
 static void
-s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y)
+s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right)
 {
     s3_t       *s3     = (s3_t *) svga->priv;
     /* MM81F0 and MM81F8 are both "pixel + 1": the window starts sec_x - pri_x from the
@@ -3512,13 +3514,10 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y)
     int         x_size;
     int         x_read = 4;
     int         x_write = 4;
-    uint32_t   *p;
     uint8_t    *src;
     uint32_t    addr = svga->overlay_latch.addr & s3->vram_mask;
     uint32_t    need;
     static uint8_t wrap[2048 * 4 + 64];
-
-    p = &line[offset];
 
     if ((offset + s3->streams.sec_w) > s3->streams.pri_w)
         x_size = (s3->streams.pri_w - s3->streams.sec_x) + 1;
@@ -3541,10 +3540,10 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y)
     OVERLAY_SAMPLE();
 
     for (int x = 0; x < x_size; x++) {
-        if (s3_trio64v_colorkey(s3, offset + x, y))
-            *p++ = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
-        else
-            p++;
+        const int pos = offset + x;
+
+        if ((pos >= left) && (pos < right) && s3_trio64v_colorkey(s3, pos, y))
+            line[pos] = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
 
         svga->overlay_latch.h_acc += s3->streams.k1_horiz_scale;
         if (svga->overlay_latch.h_acc >= 0) {
@@ -3567,12 +3566,23 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y)
 static void
 s3_trio64v_overlay_draw(svga_t *svga, int displine)
 {
-    s3_t *s3 = (s3_t *) svga->priv;
+    s3_t           *s3     = (s3_t *) svga->priv;
+    const bitmap_t *target = svga->monitor->target_buffer;
+    const int       x_add  = svga->x_add;
+    int             left   = 0;
+    int             right  = 0;
+    uint32_t       *line   = NULL;
+
+    if ((target != NULL) && (displine >= 0) && (displine < target->h)) {
+        line  = (uint32_t *) target->line[displine] + x_add;
+        left  = (x_add < 0) ? -x_add : 0;
+        right = MIN(svga->hdisp + svga->scrollcache, target->w - x_add);
+    }
 
     s3->ck_base = svga->memaddr_latch << 2;
     s3->ck_15   = (svga->render == svga_render_15bpp_highres);
     s3->ck_bpp  = (svga->render == svga_render_32bpp_highres) ? 4 : ((svga->render == svga_render_24bpp_highres) ? 3 : (((svga->render == svga_render_16bpp_highres) || s3->ck_15) ? 2 : 1));
-    s3_trio64v_overlay_line(svga, (uint32_t *) svga->monitor->target_buffer->line[displine] + svga->x_add, displine - svga->y_add);
+    s3_trio64v_overlay_line(svga, line, displine - svga->y_add, left, right);
 }
 
 static void
@@ -6477,7 +6487,7 @@ s3_core_video(s3_t *s3, int line)
 
         buf[x] = o ? *o : 0;
     }
-    s3_trio64v_overlay_line(svga, buf, line);
+    s3_trio64v_overlay_line(svga, buf, line, 0, n);
     for (int x = 0; x < n; x++) {
         uint32_t *o = s3_core_dot(svga, x);
 
