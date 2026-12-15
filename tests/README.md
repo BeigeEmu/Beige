@@ -37,6 +37,16 @@ strides and truncated DMA limits. Run with `ctest --test-dir build -R NV4.Sync2D
 
 ## Summary of current tests
 
+# Creative GamePad protocol
+
+Build `joystick_cobra_tests` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build -R '^joystick_cobra$' --output-on-failure`.
+It checks button-to-wire mappings, mixed Cobra/GamePad-I frames, chain topology,
+and gameport isolation.
+In the Cobra input configuration, each controller slot has a GamePad model
+selector. Slots 3 and 4 chain behind slots 1 and 2 respectively; a GamePad-I
+cannot host a chained controller.
+
 # QCOW2 disk images
 
 Build `hdd_image_tests` with `BUILD_TESTING=ON`, then run
