@@ -545,6 +545,9 @@ i81x_lm_readb(uint32_t addr, void *priv)
 {
     const i81x_t *dev = (i81x_t *) priv;
 
+    /* No cache fitted: nothing drives the local memory data lines. */
+    if (dev->lm == NULL)
+        return 0xff;
     return dev->lm[i81x_lm_addr(dev, addr)];
 }
 
@@ -565,7 +568,8 @@ i81x_lm_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     i81x_t *dev = (i81x_t *) priv;
 
-    dev->lm[i81x_lm_addr(dev, addr)] = val;
+    if (dev->lm != NULL)
+        dev->lm[i81x_lm_addr(dev, addr)] = val;
 }
 
 static void
@@ -584,12 +588,16 @@ i81x_lm_writel(uint32_t addr, uint32_t val, void *priv)
 
 static void i81x_update_mappings(i81x_t *dev);
 
-/* Whether the window is open: the cache fitted and populated (DRT bit 0). */
+/* Whether the window is open: DRT bit 0 set and GR10 mapping local memory.
+   It opens whether or not a cache is fitted: the BIOS sets DP, then writes
+   and reads the cache through it (290676 3.7), and on a board without one
+   (the 82810E's is optional, 290676 1.5) that test must fail rather than
+   reach the VGA buffer behind the window. */
 static void
 i81x_lm_window_update(i81x_t *dev)
 {
     const uint8_t gr10 = dev->svga.gdcreg[0x10];
-    const int     on   = (dev->lm != NULL) && (dev->drt & 0x01) && ((gr10 & 0x19) == 0x11) && (gr10 & 0x06);
+    const int     on   = (dev->drt & 0x01) && ((gr10 & 0x19) == 0x11) && (gr10 & 0x06);
 
     if (on != dev->lm_window) {
         dev->lm_window = on;
@@ -2760,7 +2768,8 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
         case 0x03000:
             /* Local memory (the display cache) control (290656 3.6): DRT
                bit 0 says it is populated. Without a cache (all but the
-               82810-DC100) the BIOS's write-and-read test fails. */
+               82810-DC100) the BIOS's write-and-read test through the
+               GR10 window reads FFh and fails, and it clears DP. */
             if (mask & 0x000000ff) {
                 dev->drt = val & 0x01;
                 i81x_lm_window_update(dev);
@@ -3225,11 +3234,10 @@ i81x_init(const device_t *info)
     mem_mapping_disable(&dev->mmio_mapping);
     mem_mapping_disable(&dev->svga.mapping);
 
-    if (dev->chip == I81X_810DC) {
+    if (dev->chip == I81X_810DC)
         dev->lm = (uint8_t *) calloc(1, I81X_LM_SIZE);
-        mem_mapping_add(&dev->lm_mapping, 0, 0, i81x_lm_readb, i81x_lm_readw, i81x_lm_readl,
-                        i81x_lm_writeb, i81x_lm_writew, i81x_lm_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
-    }
+    mem_mapping_add(&dev->lm_mapping, 0, 0, i81x_lm_readb, i81x_lm_readw, i81x_lm_readl,
+                    i81x_lm_writeb, i81x_lm_writew, i81x_lm_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
     mem_mapping_disable(&dev->lm_mapping);
 
     dev->i2c = i2c_gpio_init("ddc_i81x");

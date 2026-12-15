@@ -2622,3 +2622,147 @@ machine_at_ms6321_init(const machine_t *model)
 
     return ret;
 }
+
+/* Beige: the Intel 810 family + ICH boards (intel_i815.c's 810 GMCHs,
+   intel_ich2.c's ich_device). The GMCH is device 0 and its graphics device 1
+   (INTA# on PIRQA, as the BIOSes' $PIR has it); the ICH's LPC bridge and
+   functions device 31, its hub interface to PCI bridge device 30, the PCI
+   slots behind it (bus 1). No AGP. The BIOS is in a 4 Mbit firmware hub. */
+static void
+machine_at_i810_common_init(const machine_t *model, const device_t *mch, const device_t *ich,
+                            const uint8_t (*slots)[5], int nslots)
+{
+    const device_t *bridge = (ich == &ich0_device) ? &ich0_hub_bridge_device : &ich_hub_bridge_device;
+    uint8_t         bus;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x01, PCI_CARD_VIDEO,       1, 0, 0, 0);
+    pci_register_slot(0x1E, PCI_CARD_BRIDGE,      0, 0, 0, 0);
+    pci_register_slot(0x1F, PCI_CARD_SOUTHBRIDGE, 1, 2, 3, 4);
+
+    device_add(mch);
+    device_add(ich);
+    bus = pci_bridge_get_bus_index(device_add(bridge));
+    for (int i = 0; i < nslots; i++)
+        pci_register_bus_slot(bus, slots[i][0], PCI_CARD_NORMAL, slots[i][1], slots[i][2], slots[i][3], slots[i][4]);
+
+    device_add(&sst_flash_49lf004_device);
+    /* Two DIMMs of PC100 SDRAM, 16 and 64 Mbit parts: 256 MB a DIMM, 512 MB
+       in all (290656 4.3.2). */
+    spd_register_ex(SPD_TYPE_SDRAM, 0x3, 0, 256, 0);
+
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
+
+    /* The W83627HF, its hardware monitor at its logical device Bh's base. */
+    device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
+
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        device_add(machine_get_snd_device(machine));
+}
+
+int
+machine_at_ms6178_init(const machine_t *model)
+{
+    /* The PCI slots on bus 1, as the BIOS's own $PIR table has them (read
+       back from F0000h after POST; Award leaves the bus number 0): slot 1 at
+       device 1Eh on PIRQ A-D, slot 2 at device 10h on PIRQ B, C, D, A. */
+    static const uint8_t slots[2][5] = {
+        { 0x1e, 1, 2, 3, 4 }, { 0x10, 2, 3, 4, 1 }
+    };
+    int ret;
+
+    ret = bios_load_linear("roms/machines/ms6178/W6178IMS.210",
+                           0x00080000, 524288, 0);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_i810_common_init(model, &i810dc_device, &ich_device, slots, 2);
+
+    return ret;
+}
+
+static const device_config_t threeiwme_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "3iwm12i",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v6.00PG - V1.2 (02/18/2000)",
+                .internal_name = "3iwm12i",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 524288,
+                .files         = { "roms/machines/3iwme/3iwm12i.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - V1.1 (12/02/1999)",
+                .internal_name = "3iwm11e",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 524288,
+                .files         = { "roms/machines/3iwme/3iwm11e.bin", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t threeiwme_device = {
+    .name          = "Gainward 3IWM-E",
+    .internal_name = "3iwme",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = threeiwme_config
+};
+
+int
+machine_at_3iwme_init(const machine_t *model)
+{
+    /* Three PCI slots on bus 1 (microATX), as the BIOS's own $PIR table has
+       them (read back from FDEF0h after POST): slots 3-5 at devices 09h,
+       0Bh and 0Dh on PIRQ A-D, B, C, D, A and C, D, A, B. Its entries for
+       devices 1Eh and 10h with bus 0 match no device here; the MS-6178's
+       BIOS has the same two and no others. */
+    static const uint8_t slots[3][5] = {
+        { 0x09, 1, 2, 3, 4 }, { 0x0b, 2, 3, 4, 1 }, { 0x0d, 3, 4, 1, 2 }
+    };
+    int         ret = 0;
+    const char *fn;
+
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x00080000, 524288, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_i810_common_init(model, &i810e_device, &ich_device, slots, 3);
+
+    return ret;
+}

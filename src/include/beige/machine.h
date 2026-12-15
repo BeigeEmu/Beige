@@ -1828,6 +1828,11 @@ extern int             machine_at_6a815epq_init(const machine_t *);
 extern const device_t  m6tsl_device;
 #endif
 extern int             machine_at_m6tsl_init(const machine_t *);
+extern int             machine_at_ms6178_init(const machine_t *);
+extern int             machine_at_3iwme_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  threeiwme_device;
+#endif
 #ifdef EMU_DEVICE_H
 extern const device_t  cairo5_device;
 #endif

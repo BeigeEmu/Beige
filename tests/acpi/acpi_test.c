@@ -56,7 +56,8 @@ device_add(const device_t *d)
     }
     return NULL;
 }
-void     device_reset_all(UNUSED(uint32_t f)) { }
+/* The PCI reset of a wake from S3 resets the ACPI block itself too. */
+void     device_reset_all(uint32_t f) { if ((f & DEVICE_PCI) && acpi_active) acpi_reset(acpi_active); }
 /* pause_on_sleep (upstream PR 9056) and the machine's power button (PR 9080). */
 int      pause_on_sleep;
 int      dopause;
@@ -975,6 +976,36 @@ test_ich2_tco_tmr(void)
     done(dev);
 }
 
+/* S3 powers the core well off: SMI_EN, SMI_STS and PM1_CNT's SCI_EN come
+   back at their defaults after the wake (290687 9.8.3), while WAK_STS (in
+   the resume well) is set. The 3IWM-E's Award BIOS traps SLP_EN with
+   SLP_SMI_EN; its kept SMI_EN/SLP_SMI_STS raised an SMI# in the resume path
+   before the BIOS had any SMI handler. */
+static void
+test_ich2_s3_core_well(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    wr(dev, 0x30, 0x11); /* GBL_SMI_EN, SLP_SMI_EN */
+    wr(dev, 0x04, 0x01); /* SCI_EN */
+    wr(dev, 0x05, 0x34); /* SLP_EN, SLP_TYP 101b (S3): trapped */
+    CHECK(smi_count == 1);
+    CHECK(acpi_sleep_state() == 0);
+    CHECK(rd(dev, 0x34) & 0x10); /* SLP_SMI_STS */
+    wr(dev, 0x30, 0x01); /* the handler: SLP_SMI_EN off, then sleeps */
+    wr(dev, 0x05, 0x34);
+    CHECK(acpi_sleep_state() != 0);
+    CHECK(acpi_wake());
+    acpi_sleep_run(1000);
+    CHECK(acpi_sleep_state() == 0);
+    CHECK(rd(dev, 0x30) == 0x00);
+    CHECK(rd(dev, 0x34) == 0x00);
+    CHECK(!(rd(dev, 0x04) & 0x01)); /* SCI_EN */
+    CHECK(rd(dev, 0x01) & 0x80);    /* WAK_STS */
+    CHECK(smi_count == 1);
+    done(dev);
+}
+
 int
 main(void)
 {
@@ -1011,6 +1042,7 @@ main(void)
     test_ich2_thrm_dty();
     test_via_686b_std();
     test_ich2_tco_tmr();
+    test_ich2_s3_core_well();
 
     printf("acpi: %d checks, %d failed\n", checks, failures);
     return failures != 0;

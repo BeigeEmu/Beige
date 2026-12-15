@@ -4351,8 +4351,28 @@ acpi_wake_now(acpi_t *dev)
         if (sus_typ & SUS_NVR)
             device_reset_all_but(DEVICE_ISA | DEVICE_ISA16, &nvr_at_device);
         acpi_wake_resetting = 0;
+        const acpi_regs_t rst = dev->regs;
         dev->regs       = regs;
         acpi_rtc_status = rtc_sts;
+        /* Beige: the ICH/ICH2's SMI_EN, SMI_STS, MON_SMI, DEVACT_STS,
+           DEVTRAP_EN, PROC_CNT and bits 7:0 of PM1_STS/PM1_EN/PM1_CNT are in
+           the core well (290655 8.8.3, 290687 9.8.3: "Power Well: Core"),
+           which S3 powers off: they come back at their defaults. Kept, the
+           SLP_SMI_EN/SLP_SMI_STS of an Award BIOS's sleep trap (3IWM-E)
+           raised an SMI# early in the resume path, before the BIOS had put
+           its SMBASE relocation code at 38000h, and the machine ran zeros in
+           SMM for good. */
+        if ((dev->vendor == VEN_INTEL_ICH2) && (sus_typ & SUS_NVR)) {
+            dev->regs.glbctl  = rst.glbctl;
+            dev->regs.glbsts  = rst.glbsts;
+            dev->regs.mon_smi = rst.mon_smi;
+            dev->regs.devsts  = rst.devsts;
+            dev->regs.devctl  = rst.devctl;
+            dev->regs.pcntrl  = rst.pcntrl;
+            dev->regs.pmsts   = (dev->regs.pmsts & 0xff00) | (rst.pmsts & 0x00ff);
+            dev->regs.pmen    = (dev->regs.pmen & 0xff00) | (rst.pmen & 0x00ff);
+            dev->regs.pmcntrl = (dev->regs.pmcntrl & 0xff00) | (rst.pmcntrl & 0x00ff);
+        }
         /* The ICH2's TCO timer comes back counting from its reset value
            (core well), whatever the registers say it was doing. */
         if (dev->vendor == VEN_INTEL_ICH2) {

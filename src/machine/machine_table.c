@@ -28405,6 +28405,113 @@ const machine_t machines[] = {
         .aliases                  = { "Soltek SL-63A", "Magic-Pro MP-6ZX", "" }
     },
 
+    /* Intel 810 */
+    /* Beige: the 82810-DC100 (with its 4 MB display cache) and the 82801AA
+       (ICH), a Winbond W83627HF Super I/O with its hardware monitor and an
+       AD1881 codec (The Retro Web). MSI also made it with the 82810 and the
+       82810E; its one BIOS (Award 6.00PG, 2.1, 05/23/2001-i810-6A69MM49C-00)
+       takes all three. */
+    {
+        .name              = "[Intel 810] MSI MS-6178",
+        .internal_name     = "ms6178",
+        .type              = MACHINE_TYPE_SOCKET370,
+        .chipset           = MACHINE_CHIPSET_INTEL_I810,
+        .init              = machine_at_ms6178_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET370,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 66666667,
+            .max_bus     = 100000000,
+            .min_voltage = 1050,
+            .max_voltage = 2100,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_VIDEO | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 32768,
+            .max  = 524288,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = &i810dc_gfx_device,
+        .snd_device               = &ad1881_device,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
+
+    /* Intel 810E */
+    /* Beige: the 82810E and the 82801AA (ICH), a Winbond W83627HF Super I/O
+       with its hardware monitor and an AD1881 codec (The Retro Web). Award
+       6.00PG BIOS V1.2 (02/18/2000-i810-W83627-6A69MCSBC-00) or V1.1, the
+       i810 video BIOS inside it. */
+    {
+        .name              = "[Intel 810E] Gainward 3IWM-E",
+        .internal_name     = "3iwme",
+        .type              = MACHINE_TYPE_SOCKET370,
+        .chipset           = MACHINE_CHIPSET_INTEL_I810E,
+        .init              = machine_at_3iwme_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET370,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 66666667,
+            .max_bus     = 133333333,
+            .min_voltage = 1050,
+            .max_voltage = 2100,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_VIDEO | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB,
+        .ram       = {
+            .min  = 32768,
+            .max  = 524288,
+            .step = 32768
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &threeiwme_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = &i810e_gfx_device,
+        .snd_device               = &ad1881_device,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
+
     /* Intel 815EP */
     /* Has the Intel 82815EP and 82801BA (ICH2), a Winbond W83627HF Super I/O and an
        ASUS AS99127F hardware monitor; on-board AC'97 audio (AD1885 SoundMAX). */
