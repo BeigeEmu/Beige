@@ -12,7 +12,10 @@
  *
  *               [PCMCIA]
  *               controller = 1
- *               controller_type = i82092aa_4  none: pcic_pd6722
+ *               controller_type = i82092aa_4  none: pcic_pd6722; internal:
+ *                                             the machine's own, the default
+ *                                             (no controller line) on a
+ *                                             machine that has one
  *               socket_a = te100pc16          card internal names, socket_a
  *                                             to socket_d
  *               socket_a_net_type = slirp     none, slirp or pcap
@@ -114,6 +117,8 @@ static const struct {
     { "Intel 82092AA (PCI, 4 sockets)",                  "i82092aa_4",  &i82092aa_4_device, 4, 1 },
     { "Intel 82365SL (ISA, 2 sockets)",                  "i82365sl",    &pcic_i82365sl_device, 2, 0 },
     { "Cirrus Logic CL-PD6729 (PCI, 2 sockets)",         "pcic_pd6729", &pcic_pd6729_device, 2, 1 },
+    /* The machine adds it itself, in its init, where it also gets the PCI slot the board gives it. */
+    { "Internal device",                                 "internal",    &device_internal,   2, 0 },
     { NULL,                                              NULL,          NULL,               0, 0 }
     // clang-format on
 };
@@ -206,6 +211,8 @@ pcmcia_reset(void)
     if (controllers[pcmcia_enabled].dev == NULL)
         pcmcia_controller_add();
     else if (!pcmcia_controller_present()) {
+        if (pcmcia_enabled == PCMCIA_CONTROLLER_INTERNAL)
+            return;   /* the machine has none */
         if (controllers[pcmcia_enabled].pci && !machine_has_bus(machine, MACHINE_BUS_PCI))
             return;
         device_add(controllers[pcmcia_enabled].dev);

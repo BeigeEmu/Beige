@@ -3439,10 +3439,18 @@ load_other_peripherals(void)
     {
         ini_section_t pc = ini_find_section(config, "PCMCIA");
         /* controller = 1 is fitted; which one, controller_type (none:
-           the CL-PD6722, as before there was a choice). */
-        pcmcia_enabled   = PCMCIA_CONTROLLER_NONE;
-        if (ini_section_get_int(pc, "controller", 0))
+           the CL-PD6722, as before there was a choice). A machine with a
+           controller of its own has that one unless the setting says
+           otherwise; "internal" on a machine without one is none. */
+        const int has_int = machine_get_pcmcia_device(machine) != NULL;
+        const int fitted  = ini_section_get_int(pc, "controller", -1);
+        pcmcia_enabled    = PCMCIA_CONTROLLER_NONE;
+        if (fitted > 0)
             pcmcia_enabled = pcmcia_controller_get_from_internal_name(ini_section_get_string(pc, "controller_type", "pcic_pd6722"));
+        else if ((fitted < 0) && has_int)
+            pcmcia_enabled = PCMCIA_CONTROLLER_INTERNAL;
+        if ((pcmcia_enabled == PCMCIA_CONTROLLER_INTERNAL) && !has_int)
+            pcmcia_enabled = PCMCIA_CONTROLLER_NONE;
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
             char key[32];
             sprintf(key, "socket_%c", 'a' + s);
@@ -5333,6 +5341,8 @@ save_other_peripherals(void)
         ini_section_t pc = ini_find_or_create_section(config, "PCMCIA");
         if (pcmcia_enabled)
             ini_section_set_int(pc, "controller", 1);
+        else if (machine_get_pcmcia_device(machine) != NULL)
+            ini_section_set_int(pc, "controller", 0); /* not the default here */
         else
             ini_section_delete_var(pc, "controller");
         if (pcmcia_enabled > PCMCIA_CONTROLLER_PD6722)

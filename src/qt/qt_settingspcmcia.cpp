@@ -61,7 +61,9 @@ SettingsPcmcia::SettingsPcmcia(QWidget *parent)
     enable       = new QComboBox;
     configure    = new QPushButton(tr("Configure"));
     for (int c = 0; c < pcmcia_controller_count(); c++)
-        enable->addItem((c == PCMCIA_CONTROLLER_NONE) ? tr("None") : tr(pcmcia_controller_get_name(c)), c);
+        if (c != PCMCIA_CONTROLLER_INTERNAL)   /* updateInternalItem() */
+            enable->addItem((c == PCMCIA_CONTROLLER_NONE) ? tr("None") : tr(pcmcia_controller_get_name(c)), c);
+    updateInternalItem(::machine);
     enable->setCurrentIndex(qMax(0, enable->findData(pcmcia_enabled)));
     enable->setToolTip(tr("An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on "
                           "PC Card adapter cards:\n"
@@ -157,7 +159,7 @@ SettingsPcmcia::SettingsPcmcia(QWidget *parent)
         updateState();
     });
     connect(configure, &QPushButton::clicked, this, [this]() {
-        ctlCfgChanged |= DeviceConfig::ConfigureDevice(pcmcia_controller_get_device(controller()));
+        ctlCfgChanged |= DeviceConfig::ConfigureDevice(controllerDevice());
     });
     onCurrentMachineChanged(::machine);
 }
@@ -165,8 +167,49 @@ SettingsPcmcia::SettingsPcmcia(QWidget *parent)
 void
 SettingsPcmcia::onCurrentMachineChanged(int machineId)
 {
+    /* Another machine with a controller of its own: that one, as internal
+       video is chosen for a machine that has it. The first call (the dialog
+       opening) keeps the setting as it is. */
+    const bool changedMachine = (this->machineId >= 0) && (this->machineId != machineId);
+
     this->machineId = machineId;
+    updateInternalItem(machineId);
+    if (changedMachine && machine_get_pcmcia_device(machineId))
+        enable->setCurrentIndex(enable->findData(PCMCIA_CONTROLLER_INTERNAL));
     updateState();
+}
+
+/* "Internal device (the controller's name)" right after None, as for
+   internal video, and only on a machine with its own controller. */
+void
+SettingsPcmcia::updateInternalItem(int m)
+{
+    const device_t *dev = (m >= 0) ? machine_get_pcmcia_device(m) : nullptr;
+    int             row = enable->findData(PCMCIA_CONTROLLER_INTERNAL);
+
+    if (dev == nullptr) {
+        if (row >= 0) {
+            if (enable->currentIndex() == row)
+                enable->setCurrentIndex(enable->findData(PCMCIA_CONTROLLER_NONE));
+            enable->removeItem(row);
+        }
+        return;
+    }
+
+    const QString name = tr("Internal device") + QStringLiteral(" (%1)").arg(DeviceConfig::DeviceName(dev, dev->internal_name, 0));
+    if (row >= 0)
+        enable->setItemText(row, name);
+    else
+        enable->insertItem(1, name, PCMCIA_CONTROLLER_INTERNAL);
+}
+
+/* The device the chosen controller is: for the internal one, the machine's. */
+const device_t *
+SettingsPcmcia::controllerDevice() const
+{
+    const int type = controller();
+
+    return (type == PCMCIA_CONTROLLER_INTERNAL) ? machine_get_pcmcia_device(machineId) : pcmcia_controller_get_device(type);
 }
 
 /* Whether this machine has a slot for that controller. */
@@ -175,6 +218,8 @@ SettingsPcmcia::fits(int type) const
 {
     if (type == PCMCIA_CONTROLLER_NONE)
         return true;
+    if (type == PCMCIA_CONTROLLER_INTERNAL)
+        return machine_get_pcmcia_device(machineId) != nullptr;
     return pcmcia_controller_is_pci(type) ? hasPciBus(machineId) : hasIsaBus(machineId);
 }
 
@@ -201,9 +246,10 @@ SettingsPcmcia::updateState()
     /* Only the controllers this machine has a slot for can be chosen. */
     for (int c = 1; model && (c < enable->count()); c++)
         model->item(c)->setEnabled(fits(enable->itemData(c).toInt()));
-    enable->setEnabled(isa || pci);
-    configure->setEnabled(pcmcia_controller_has_config(controller()));
-    if (!isa && !pci) {
+    const bool own = machine_get_pcmcia_device(machineId) != nullptr;
+    enable->setEnabled(isa || pci || own);
+    configure->setEnabled(controllerDevice() && device_has_config(controllerDevice()));
+    if (!isa && !pci && !own) {
         why = tr("The PC Card controllers are ISA and PCI cards, and this machine has neither slot.");
         fix = tr("Choose a machine with ISA or PCI slots on the Machine page to fit one.");
     } else if (!fits(type)) {
