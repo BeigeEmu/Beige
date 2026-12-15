@@ -40,6 +40,7 @@
 #include <beige/fdd_86f.h>
 #include <beige/fdd_fdi.h>
 #include <beige/fdd_d88.h>
+#include <beige/fdd_nfd.h>
 #include <beige/fdd_imd.h>
 #include <beige/fdd_img.h>
 #include <beige/fdd_pcjs.h>
@@ -168,6 +169,7 @@ static const struct
     { "IMG",  img_load,  img_close,  -1 },
     { "JSON", pcjs_load, pcjs_close, -1 },
     { "MFM",  mfm_load,  mfm_close,  -1 },
+    { "NFD",  nfd_load,  nfd_close,  -1 },
     { "PFI",  pfi_load,  pfi_close,  -1 },
     { "PRI",  pri_load,  pri_close,  -1 },
     { "PSI",  psi_load,  psi_close,  -1 },
