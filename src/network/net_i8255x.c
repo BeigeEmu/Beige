@@ -37,6 +37,9 @@
 #include <beige/network.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
+#include <beige/nvr.h>
+#include <beige/apm.h>
+#include <beige/acpi.h>
 
 #define BIT(x) (1 << (x))
 
@@ -285,8 +288,14 @@ static void
 eepro100_pmdr_set(eepro100_t *s, uint8_t bits)
 {
     s->pmdr |= bits;
-    if (bits & 0x01)
+    if (bits & 0x01) {
         s->pci_conf[0xe1] |= 0x80;
+        /* The ICH2's LAN controller wakes through the ICH2's PME logic:
+           PME Status with PME_En (PMCSR bit 8) sets GPE0 PME_STS (ICH2
+           Table 5-42, "LAN: Will use PME#"). */
+        if ((s->info != NULL) && (s->info->device_id == 0x2449) && (s->pci_conf[0xe1] & 0x01))
+            acpi_gpe_event(ACPI_GPE_GPI);
+    }
 }
 
 static void
@@ -397,6 +406,23 @@ static const e100_device_info_t eepro100_devices[] = {
         .revision = 0x0f,
         .subsystem_vendor_id = 0x8086,
         .subsystem_id = 0x0001,
+        .stats_size = 80,
+        .has_extended_tcb_support = true,
+        .power_management = true,
+    },{
+        /* Beige: the ICH2's integrated LAN controller (B1:D8:F0 behind its
+           hub bridge, with an 82562ET/EM PHY): an 82559-compatible MAC,
+           8086:2449 (ICH2 datasheet 290687-002, Table 7-1), revision 03h
+           on the B2-B5 steppings (specification update 298242, Table 1);
+           its subsystem IDs 0000h with EEPROM word Ah bits 15:14 = 11b
+           (Table 7-2). */
+        .name = "ich2_lan",
+        .desc = "Intel 82801BA (ICH2) LAN Controller",
+        .device = i82559C,
+        .device_id = 0x2449,
+        .revision = 0x03,
+        .subsystem_vendor_id = 0x0000,
+        .subsystem_id = 0x0000,
         .stats_size = 80,
         .has_extended_tcb_support = true,
         .power_management = true,
@@ -2672,6 +2698,20 @@ const device_t i82559c_onboard_device = {
     .internal_name = "i82559c_onboard",
     .flags         = DEVICE_PCI,
     .local         = 0x0005 | 0x0100,
+    .init          = nic_init,
+    .close         = nic_close,
+    .reset         = eepro100_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = i8255x_onboard_config
+};
+
+const device_t ich2_lan_onboard_device = {
+    .name          = "Intel 82801BA ICH2 LAN (On-Board)",
+    .internal_name = "ich2_lan_onboard",
+    .flags         = DEVICE_PCI,
+    .local         = 0x0009 | 0x0100,
     .init          = nic_init,
     .close         = nic_close,
     .reset         = eepro100_reset,

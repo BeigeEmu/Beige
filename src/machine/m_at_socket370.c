@@ -1386,6 +1386,10 @@ const device_t p3v4x_device = {
     .config        = asus_jen_config
 };
 
+/* The ICH2 hub bridge's secondary bus (the board's PCI slots and the
+   integrated LAN controller, device 08h). */
+static uint8_t ich2_hub_bus;
+
 static void
 machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, const uint8_t (*slots)[5], int nslots,
                                   const device_t *flash, const device_t *clock)
@@ -1406,6 +1410,7 @@ machine_at_ich2_common_init_flash(const machine_t *model, const device_t *mch, c
     device_add(mch);
     ich2_sb = device_add(&ich2_device);
     bus = pci_bridge_get_bus_index(device_add(&ich2_hub_bridge_device));
+    ich2_hub_bus = bus;
     for (int i = 0; i < nslots; i++)
         pci_register_bus_slot(bus, slots[i][0], PCI_CARD_NORMAL, slots[i][1], slots[i][2], slots[i][3], slots[i][4]);
 
@@ -1688,7 +1693,7 @@ machine_at_m6tsl_init(const machine_t *model)
 {
     /* $PIR (as the BIOS completes it): bus 2 devices 07h, 00h, 0Ah, 05h,
        04h and 03h (slots 3-8) on PIRQA-D; device 08h (slot 2), on PIRQE-H,
-       is the ICH2's LAN controller, not emulated. */
+       is the ICH2's LAN controller (with the board's 82562 PHY). */
     static const uint8_t slots[6][5] = {
         { 0x07, 1, 2, 3, 4 }, { 0x00, 2, 3, 4, 1 }, { 0x0a, 4, 1, 2, 3 },
         { 0x05, 3, 4, 1, 2 }, { 0x04, 2, 3, 4, 1 }, { 0x03, 1, 2, 3, 4 }
@@ -1715,6 +1720,11 @@ machine_at_m6tsl_init(const machine_t *model)
     /* The 815E's internal graphics (the BIOS holds its video BIOS). */
     if (gfxcard[0] == VID_INTERNAL)
         device_add(machine_get_vid_device(machine));
+
+    /* The ICH2's LAN controller: B2:D8, INTA# on PIRQE. */
+    pci_register_bus_slot(ich2_hub_bus, 0x08, PCI_CARD_NETWORK, 5, 6, 7, 8);
+    if ((net_cards_conf[0].device_num == NET_INTERNAL) && machine_get_net_device(machine))
+        device_add(machine_get_net_device(machine));
 
     sio = device_add(&pc87366_device);
 

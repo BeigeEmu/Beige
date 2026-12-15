@@ -346,6 +346,10 @@ gxm_t gxm;
 int hasfpu;
 
 int fpu_irq = 13;
+/* Beige: the south bridge ignores FERR#: no IRQ 13 and no IGNNE# from port
+   F0h (the ICH2's GEN_CNTL COPR_ERR_EN clear, 9.1.22). Set only by such a
+   chipset; machine init clears it. */
+int fpu_ferr_irq_off = 0;
 
 int timing_rr;
 int timing_mr;
@@ -6382,7 +6386,7 @@ cpu_write(uint16_t addr, uint8_t val, UNUSED(void *priv))
                goes on once the BSP's IRQ 13 handler writes here, or it
                waited for ever (an AP's error raised IRQ 13 at the BSP's
                8259, and only the writer's own latch was set). */
-            for (int n = 0; n < cpu_smp_count; n++) {
+            for (int n = 0; (n < cpu_smp_count) && !fpu_ferr_irq_off; n++) {
                 if (cpu_states[n]._fpu_ferr)
                     cpu_states[n]._fpu_ignne = 1;
             }

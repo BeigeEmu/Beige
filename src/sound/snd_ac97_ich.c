@@ -50,6 +50,9 @@
 #include <beige/sound.h>
 #include <beige/timer.h>
 #include <beige/plat_unused.h>
+#include <beige/nvr.h>
+#include <beige/apm.h>
+#include <beige/acpi.h>
 #include "cpu.h"
 
 #define ICH_IN_RING 16384 /* host input frames held for the record channels */
@@ -1137,15 +1140,22 @@ static void
 ac97_ich_reset(void *priv)
 {
     ac97_ich_t *dev = (ac97_ich_t *) priv;
+    /* A wake from S3 resets the core well only: GLOB_STA's AD3/MD3 power-down
+       semaphores (bits 16-17) and GLOB_CNT's Cold Reset# (bit 1) are in the
+       resume well and keep their values (13.2.8-9). */
+    const int      wake     = !!acpi_wake_resetting;
+    const uint32_t keep_sta = wake ? (dev->glob_sta & 0x00030000) : 0;
+    const uint32_t keep_cnt = wake ? (dev->glob_cnt & 0x00000002) : 0;
+    const uint32_t keep_mcn = wake ? (dev->mglob_cnt & 0x00000002) : 0;
 
     ac97_ich_pci_reset(dev);
     for (int i = 0; i < ICH_CHANS; i++) {
         dev->ch[i].cr = 0;
         ac97_ich_chan_reset(&dev->ch[i]);
     }
-    dev->glob_cnt  = 0;
-    dev->mglob_cnt = 0;
-    dev->glob_sta  = 0;
+    dev->glob_cnt  = keep_cnt;
+    dev->mglob_cnt = keep_mcn;
+    dev->glob_sta  = keep_sta;
     dev->cas       = 0;
     dev->disabled[0] = dev->disabled[1] = 0;
     ac97_ich_remap(dev);

@@ -277,6 +277,8 @@ extern void        pci_set_mirq_level(int mirq, uint8_t irq);
                   and < PCI_DIRQ_BASE, and direct IRQ line if >= PCI_DIRQ_BASE (RichardG's
                   hack that may no longer be needed). */
 extern void        pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state);
+extern void      (*pci_pirq_activity_hook)(void *priv, int pirq);
+extern void       *pci_pirq_activity_priv;
 
 extern uint8_t     pci_get_int(uint8_t slot, uint8_t pci_int);
 extern uint8_t     pci_get_irq_line(uint8_t slot, uint8_t pci_int);

@@ -133,5 +133,12 @@ extern void  io_set_claim(uint16_t port, int (*claim)(uint16_t port, uint8_t wri
    value that read returns instead of the floating FFh (an OHCI's emulated
    60h/64h, OHCI Appendix B). */
 extern void  io_claim_read_value(uint8_t val);
+/* Beige: a bridge leaves these ports to no one (reads FFh, writes are
+   lost) -- after any claim on the port, which still sees the cycle first.
+   The hook, one per machine, sees each floated byte cycle and returns 0 to
+   let it reach the devices after all. io_init() clears both. */
+extern void  io_set_floated(uint16_t base, uint16_t size, int on);
+extern int   io_is_floated(uint16_t port);
+extern void  io_set_float_hook(int (*hook)(uint16_t port, uint8_t write, uint8_t val, void *priv), void *priv);
 
 #endif /*EMU_IO_H*/

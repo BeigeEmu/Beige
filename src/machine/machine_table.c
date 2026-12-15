@@ -28587,7 +28587,7 @@ const machine_t machines[] = {
             .max_multi   = MACHINE_MULTIPLIER_FIXED
         },
         .bus_flags = MACHINE_PS2_NOI97 | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_VIDEO | MACHINE_ACPI | MACHINE_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_VIDEO | MACHINE_ACPI | MACHINE_USB | MACHINE_NIC,
         .ram       = {
             .min  = 32768,
             .max  = 524288,
@@ -28610,7 +28610,7 @@ const machine_t machines[] = {
         .fdc_device               = NULL,
         .vid_device               = &i815_gfx_device,
         .snd_device               = NULL,
-        .net_device               = NULL,
+        .net_device               = &ich2_lan_onboard_device,
         .aliases                  = { "" }
     },
 

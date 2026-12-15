@@ -47,6 +47,9 @@ extern "C" {
 #define SUS_RESET_CPU   (1 << 3)
 #define SUS_RESET_CACHE (1 << 4)
 #define SUS_RESET_PCI   (1 << 5)
+/* Beige: soft off (S4/S5) kept as a sleeping state, waiting for a wake
+   event, instead of ending the emulator (the ICH2, acpi_ich_soft_off()) */
+#define SUS_SOFT_OFF    (1 << 6)
 
 /* General-purpose event sources, as acpi_gpe_event() takes them. Each chip
    maps them onto its own status bits; one it lacks is ignored. */
@@ -204,6 +207,9 @@ typedef struct acpi_t {
     int         ich_smi_free;  /* PIIX4, ICH2: no SMI# asserted since reset (the first needs no EOS) */
     int         ich_usb_legacy; /* ICH2: the UHCIs' legacy SMI levels, bit 0 USB1, bit 1 USB2 */
     uint32_t    ich_gpi_rout;  /* ICH2: GPI_ROUT (D31:F0 B8h-BBh) */
+    uint16_t    ich_gpi_active; /* ICH2: the GPIs at their active level now (GPE1_STS can't be cleared) */
+    void      (*ich_gpi_pin)(void *priv, int n, int level); /* ICH2: drives a GPI pin (automation "acpi gpi") */
+    void       *ich_gpi_pin_priv;
     int         ich_tco_count; /* ICH2: the TCO timer's count (TCO_RLD) */
     int         ich_no_reboot; /* ICH2: NO_REBOOT (D31:F0 D4h bit 1) */
     int         ich_thrm_dty_locked; /* ICH2: THRM_DTY written since reset */
@@ -349,6 +355,12 @@ extern void    acpi_ich_device_trap(acpi_t *dev, int which, uint16_t port, uint8
 extern int     acpi_wake_resetting;
 extern void    acpi_ich_set_gpi_rout(acpi_t *dev, uint32_t gpi_rout);
 extern void    acpi_ich_set_no_reboot(acpi_t *dev, int no_reboot);
+/* ICH2: the GPIs that are inputs at their active level (GPE1 bit n =
+   GPI[n]); a status bit is set while its input is active. */
+extern void    acpi_ich_set_gpi(acpi_t *dev, uint16_t active);
+/* ICH2: a PIRQ line (0 = PIRQA) asserted: DEVACT_STS bits 9:6. */
+extern void    acpi_ich_pirq_activity(acpi_t *dev, int pirq);
+extern void    acpi_ich_set_gpi_pin_hook(acpi_t *dev, void (*hook)(void *priv, int n, int level), void *priv);
 
 #ifdef __cplusplus
 }
