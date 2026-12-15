@@ -1233,6 +1233,8 @@ acpi_ich_smi_sts(const acpi_t *dev)
        trap (MON_SMI 15:12). */
     if ((dev->regs.devsts & dev->regs.devctl & 0x3c2f) || (dev->regs.mon_smi & 0xf000))
         sts |= 0x00001000;
+    /* Beige: the ICH/ICH0's DEVMON_STS is its two I/O monitors' status
+       (IOMON_STS_EN 13:12, 290655 8.8.3.15); DEVTRAP_EN is not there. */
     /* SMBUS_SMI_STS: the SMBus controller's SMI# (HOSTC SMB_SMI_EN), held
        until its own status is cleared (9.8.3.14). */
     if (dev->ich_smbus_smi)
@@ -1256,7 +1258,19 @@ acpi_ich_smi_pending(const acpi_t *dev)
     const uint32_t sts = acpi_ich_smi_sts(dev);
     const uint32_t en  = dev->regs.glbctl;
 
+    /* Beige: the ICH/ICH0 have no MCSMI (bit 11; 290655 8.8.3.13). Their
+       SMBus SMI# shows in no SMI_STS bit (16 is the ICH2's SMBUS_SMI_STS):
+       the handler finds it in HST_STA, so it is still a cause here. */
+    if (dev->ich_type != ACPI_ICH_82801BA)
+        return (sts & en & 0x0000607c) | (sts & 0x00011700);
     return (sts & en & 0x0000687c) | (sts & 0x00011700);
+}
+
+void
+acpi_ich_set_type(acpi_t *dev, int type)
+{
+    if (dev != NULL)
+        dev->ich_type = type;
 }
 
 /* SMI# is asserted while GBL_SMI_EN is set and a cause is pending, once EOS
@@ -1408,8 +1422,10 @@ acpi_ich_trap_wanted(const acpi_t *dev, int which)
 {
     if (dev == NULL)
         return 0;
+    /* Beige: the ICH2's monitors 4-7 (MON_SMI 11:8), the ICH/ICH0's I/O
+       monitors 1-2 (IOMON_STS_EN 9:8), which = 16 + monitor. */
     if (which >= 16)
-        return !!(dev->regs.mon_smi & (0x0100 << (which - 16 - 4)));
+        return !!(dev->regs.mon_smi & (0x0100 << (which - 16 - ((dev->ich_type == ACPI_ICH_82801BA) ? 4 : 1))));
     return !!(dev->regs.devctl & (1 << which)) || !!(dev->regs.glbctl & 0x00004000);
 }
 
@@ -1484,9 +1500,11 @@ acpi_ich_device_trap(acpi_t *dev, int which, uint16_t port, uint8_t write, uint8
     if (dev == NULL)
         return;
     if (which >= 16) {
-        smi = !!(dev->regs.mon_smi & (0x0100 << (which - 16 - 4)));
+        const int m = which - 16 - ((dev->ich_type == ACPI_ICH_82801BA) ? 4 : 1);
+
+        smi = !!(dev->regs.mon_smi & (0x0100 << m));
         if (smi)
-            dev->regs.mon_smi |= 0x1000 << (which - 16 - 4);
+            dev->regs.mon_smi |= 0x1000 << m;
     } else {
         dev->regs.devsts |= 1 << which;
         smi = !!(dev->regs.devctl & (1 << which));
@@ -1600,7 +1618,8 @@ acpi_reg_read_ich2(int size, uint16_t addr, void *priv)
         case 0x35:
         case 0x36:
         case 0x37:
-            ret = (acpi_ich_smi_sts(dev) >> shift32) & 0xff;
+            /* Beige: 16-bit on the ICH/ICH0 (290655 8.8.3.14). */
+            ret = ((acpi_ich_smi_sts(dev) & ((dev->ich_type == ACPI_ICH_82801BA) ? 0xffffffff : 0x0000ffff)) >> shift32) & 0xff;
             break;
         case 0x38 ... 0x3f:
             /* Reserved, 00h: the ICH4's ALT_GP_SMI is not on the ICH2
@@ -1622,7 +1641,9 @@ acpi_reg_read_ich2(int size, uint16_t addr, void *priv)
         case 0x49:
         case 0x4a:
         case 0x4b:
-            ret = (dev->regs.devctl >> shift32) & 0xff;
+            /* Beige: DEVTRAP_EN is the ICH2's alone. */
+            if (dev->ich_type == ACPI_ICH_82801BA)
+                ret = (dev->regs.devctl >> shift32) & 0xff;
             break;
         case 0x4c:
         case 0x4d:
@@ -2510,7 +2531,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             {
                 const uint32_t old_dty = dev->regs.pcntrl & 0x000000e0;
 
-                dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) & 0x000001fe;
+                /* Beige: no FORCE_THTL on the ICH/ICH0 (290655 8.8.3.5). */
+                dev->regs.pcntrl = ((dev->regs.pcntrl & ~(0xff << shift32)) | (val << shift32)) &
+                                   ((dev->ich_type == ACPI_ICH_82801BA) ? 0x000001fe : 0x000000fe);
                 if (addr == 0x10) {
                     if (dev->ich_thrm_dty_locked)
                         dev->regs.pcntrl = (dev->regs.pcntrl & ~0x000000e0) | old_dty;
@@ -2523,14 +2546,19 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x29:
             /* GPE0_STS: THRM 0, USB1 3, USB2 4, AC97 5, TCOSCI 6, SMB_WAK 7,
                RI 8, PME 11. */
-            dev->regs.gpsts &= ~((val << shift16) & 0x09f9);
+            /* Beige: the ICH/ICH0: one USB (3), THRMOR_STS (1), no USB2
+               (290655 8.8.3.10). */
+            dev->regs.gpsts &= ~((val << shift16) & ((dev->ich_type == ACPI_ICH_82801BA) ? 0x09f9 : 0x09eb));
             acpi_update_irq(dev);
             break;
         case 0x2a:
         case 0x2b:
             /* GPE0_EN: bit 2 is THRM#_POL, bit 7 reserved: SMB_WAK_STS has
                no enable (ICH2 9.8.3.10, p. 332). */
-            dev->regs.gpen = ((dev->regs.gpen & ~(0xff << shift16)) | (val << shift16)) & 0x097d;
+            /* Beige: the ICH/ICH0 have SMB_WAK_EN (7) and no USB2_EN
+               (290655 8.8.3.11). */
+            dev->regs.gpen = ((dev->regs.gpen & ~(0xff << shift16)) | (val << shift16)) &
+                             ((dev->ich_type == ACPI_ICH_82801BA) ? 0x097d : 0x09ed);
             acpi_ich_tco_int_update(dev);
             acpi_update_irq(dev);
             acpi_ich_smi_update(dev);
@@ -2539,7 +2567,8 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x2d:
             /* GPE1_STS/EN: bits 2 and 5 are not implemented (9.8.3.11-12,
                p. 333). */
-            dev->regs.gpsts1 &= ~((val << shift16) & 0xffdb);
+            /* Beige: the ICH/ICH0's GPI 0, 1, 5-9, 11-13 (290655 8.8.3.12). */
+            dev->regs.gpsts1 &= ~((val << shift16) & ((dev->ich_type == ACPI_ICH_82801BA) ? 0xffdb : 0x3be3));
             /* "The status bit cannot be cleared while the corresponding
                signal is still active" (9.8.3.11). */
             dev->regs.gpsts1 |= dev->ich_gpi_active;
@@ -2548,7 +2577,8 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x2e:
         case 0x2f:
-            dev->regs.gpen1 = ((dev->regs.gpen1 & ~(0xff << shift16)) | (val << shift16)) & 0xffdb;
+            dev->regs.gpen1 = ((dev->regs.gpen1 & ~(0xff << shift16)) | (val << shift16)) &
+                              ((dev->ich_type == ACPI_ICH_82801BA) ? 0xffdb : 0x3be3);
             acpi_update_irq(dev);
             acpi_ich_smi_update(dev);
             break;
@@ -2559,7 +2589,11 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             /* SMI_EN. */
             old              = dev->regs.glbctl;
             /* Bits 31:15, 12 and 10:8 are reserved (9.8.3.13, p. 334). */
-            dev->regs.glbctl = ((dev->regs.glbctl & ~(0xff << shift32)) | (val << shift32)) & 0x000068ff;
+            /* Beige: the ICH/ICH0's is 16-bit, without MCSMI_EN; its bit 14
+               is the 1-minute timer's enable (290655 8.8.3.13), which runs
+               as the ICH2's periodic SMI at PER_SMI_SEL's 60 s. */
+            dev->regs.glbctl = ((dev->regs.glbctl & ~(0xff << shift32)) | (val << shift32)) &
+                               ((dev->ich_type == ACPI_ICH_82801BA) ? 0x000068ff : 0x000060ff);
             /* BIOS_RLS: GBL_STS, an SCI with GBL_EN. */
             if (dev->regs.glbctl & ICH_SMI_BIOS_RLS) {
                 dev->regs.glbctl &= ~ICH_SMI_BIOS_RLS;
@@ -2591,7 +2625,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             /* SMI_STS: BIOS 2, SLP_SMI 4, APM 5, SWSMI_TMR 6, MCSMI 11,
                PERIODIC 14 and SMBUS_SMI 16 are write-1-to-clear; TCO 13 is
                the read-only OR of the TCO status (9.8.3.14, p. 336). */
-            dev->regs.glbsts &= ~((val << shift32) & 0x00014874);
+            /* Beige: the ICH/ICH0: 1MIN_STS (14), no MCSMI or SMBUS_SMI_STS
+               (290655 8.8.3.14). */
+            dev->regs.glbsts &= ~((val << shift32) & ((dev->ich_type == ACPI_ICH_82801BA) ? 0x00014874 : 0x00004074));
             acpi_ich_smi_update(dev);
             break;
         case 0x40:
@@ -2601,7 +2637,14 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             /* MON_SMI: DEV[7:4]_TRAP_STS (15:12) are write-1-to-clear,
                DEV[7:4]_TRAP_EN (11:8) read/write (ICH2 9.8.3.15, p. 337). */
             /* 7:0 and 42h-43h are reserved. */
-            if (addr == 0x41) {
+            /* Beige: the ICH/ICH0's IOMON_STS_EN: IOMON[2:1]_STS (13:12)
+               write-1-to-clear, IOMON[2:1]_EN (9:8) (290655 8.8.3.15). */
+            if ((addr == 0x41) && (dev->ich_type != ACPI_ICH_82801BA)) {
+                dev->regs.mon_smi = ((dev->regs.mon_smi & 0x3000) & ~((val << 8) & 0x3000)) | ((val << 8) & 0x0300);
+                if (dev->trap_update)
+                    dev->trap_update(dev->trap_priv);
+                acpi_ich_smi_update(dev);
+            } else if (addr == 0x41) {
                 dev->regs.mon_smi = (dev->regs.mon_smi & ~0xff00) |
                                     ((dev->regs.mon_smi & 0xf000) & ~((val << 8) & 0xf000)) | ((val << 8) & 0x0f00);
                 if (dev->trap_update)
@@ -2618,7 +2661,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
         case 0x48:
         case 0x49:
             /* DEVTRAP_EN: ADLIB, KBC, MIDI, AUDIO, LEG_IO, the four IDE
-               drives (9.8.3.17). */
+               drives (9.8.3.17). Beige: not on the ICH/ICH0. */
+            if (dev->ich_type != ACPI_ICH_82801BA)
+                break;
             dev->regs.devctl = (dev->regs.devctl & ~(0xff << shift32)) | ((val << shift32) & 0x3c2f);
             if (dev->trap_update)
                 dev->trap_update(dev->trap_priv);
@@ -2637,22 +2682,24 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                     dev->ich_tco_count = dev->regs.tco[0x01] & 0x3f;
                     break;
                 case 0x09: {
-                    /* TCO1_CNT high byte (9.9.8): TCO_TMR_HLT (bit 3),
-                       NMI2SMI_EN (bit 2), NMI_NOW (bit 1, R/WC: a 1 sets it
-                       and raises an NMI -- or, with NMI2SMI_EN, NMIs enabled
-                       at port 70h and GBL_SMI_EN, an SMI# with NMI2SMI_STS --
-                       and a 1 while set clears it), SENDNOW (bit 0: no
-                       SMLINK here, so the message is sent at once). */
+                    /* TCO1_CNT high byte (ICH2 9.9.8, ICH 290655 8.9.8):
+                       TCO_TMR_HLT (bit 11), SENDNOW (10: no SMLINK here, so
+                       the message is sent at once and the bit reads 0; the
+                       ICH0 has no Alert On LAN, reserved), NMI2SMI_EN (9),
+                       NMI_NOW (8, R/WC: a 1 sets it and raises an NMI --
+                       or, with NMI2SMI_EN, NMIs enabled at port 70h and
+                       GBL_SMI_EN, an SMI# with NMI2SMI_STS -- and a 1 while
+                       set clears it). Beige: these were one bit too high. */
                     const uint8_t was = dev->regs.tco[0x09];
 
-                    dev->regs.tco[0x09] = (val & 0x0c) | (was & 0x02);
-                    if (val & 0x02) {
-                        if (was & 0x02) {
-                            dev->regs.tco[0x09] &= ~0x02;
+                    dev->regs.tco[0x09] = (val & 0x0a) | (was & 0x01);
+                    if (val & 0x01) {
+                        if (was & 0x01) {
+                            dev->regs.tco[0x09] &= ~0x01;
                             dev->regs.tco[0x04] &= ~0x01;
                         } else {
-                            dev->regs.tco[0x09] |= 0x02;
-                            if ((val & 0x04) && nmi_mask && (dev->regs.glbctl & ICH_SMI_GBL_SMI_EN)) {
+                            dev->regs.tco[0x09] |= 0x01;
+                            if ((val & 0x02) && nmi_mask && (dev->regs.glbctl & ICH_SMI_GBL_SMI_EN)) {
                                 dev->regs.tco[0x04] |= 0x01;
                                 acpi_ich_smi_update(dev);
                             } else if (nmi_mask)
@@ -2698,8 +2745,16 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
                 case 0x11 ... 0x1f:
                     break; /* reserved */
                 case 0x10:
-                    /* SW_IRQ_GEN: IRQ12_CAUSE, IRQ1_CAUSE. */
-                    dev->regs.tco[0x10] = val & 0x03;
+                    /* SW_IRQ_GEN: IRQ12_CAUSE, IRQ1_CAUSE. Beige: the
+                       ICH2's alone (not in 290655 8.9). */
+                    if (dev->ich_type == ACPI_ICH_82801BA)
+                        dev->regs.tco[0x10] = val & 0x03;
+                    break;
+                case 0x0c ... 0x0e:
+                    /* TCO_MESSAGE1/2, TCO_WDSTATUS: Alert On LAN, not on
+                       the ICH0 (290655 8.9.10-11). */
+                    if (dev->ich_type != ACPI_ICH_82801AB)
+                        dev->regs.tco[addr & 0x1f] = val;
                     break;
                 case 0x01:
                     /* TCO_TMR: values 0 and 1 are ignored (specification
@@ -4899,7 +4954,8 @@ acpi_reset(void *priv)
            well: a reset keeps it, for the BIOS to see. */
         dev->regs.tco[0x01] = 0x04;
         dev->regs.tco[0x06] |= ich_second_to;
-        dev->regs.tco[0x10] = 0x03; /* SW_IRQ_GEN (9.9.12) */
+        /* SW_IRQ_GEN (9.9.12); Beige: the ICH2's alone. */
+        dev->regs.tco[0x10] = (dev->ich_type == ACPI_ICH_82801BA) ? 0x03 : 0x00;
         if (dev->ich_tco_hook)
             dev->ich_tco_hook(dev->ich_tco_priv, 0);
         dev->ich_tco_count  = 4;

@@ -55,6 +55,7 @@ typedef struct ioapic_t {
     uint8_t  lapic_only; /* no I/O APIC: the local APIC's path alone */
     uint8_t  is_via;     /* the VT82C686A/B's own (IOAPIC_VARIANT_VIA) */
     uint8_t  is_ich2;    /* the ICH2's own (IOAPIC_VARIANT_ICH2) */
+    uint8_t  is_ich;     /* Beige: the ICH/ICH0's own (IOAPIC_VARIANT_ICH) */
     uint8_t  boot_config; /* BOOT_CONFIG (index 03h): DT, bit 0 (the ICH2's) */
     uint8_t  window_off; /* the chipset decodes no window (ioapic_set_window_enabled) */
     uint8_t  intr_masked; /* the ESC's INTRC: the 8259's INTR held inactive */
@@ -1706,6 +1707,7 @@ ioapic_init(UNUSED(const device_t *info))
     dev->lapic_only   = !!(local & IOAPIC_VARIANT_NONE);
     dev->is_via       = !!(local & IOAPIC_VARIANT_VIA);
     dev->is_ich2      = !!(local & IOAPIC_VARIANT_ICH2);
+    dev->is_ich       = !!(local & IOAPIC_VARIANT_ICH);
     if (dev->lapic_only) {
         dev->pins        = 0;
         dev->smi_pin     = 0xff;
@@ -1724,6 +1726,13 @@ ioapic_init(UNUSED(const device_t *info))
         dev->pins        = IOAPIC_REDIR_ENTRIES;
         dev->smi_pin     = 0xff;
         dev->version_reg = 0x00178020;
+        dev->mmio_size   = IOAPIC_MMIO_SIZE;
+    } else if (dev->is_ich) {
+        /* Twenty-four inputs, version 00170011h (290655 8.5.5; its PRQ text
+           disagrees with that default, which is kept). */
+        dev->pins        = IOAPIC_REDIR_ENTRIES;
+        dev->smi_pin     = 0xff;
+        dev->version_reg = 0x00170011;
         dev->mmio_size   = IOAPIC_MMIO_SIZE;
     } else if (dev->is_via) {
         /* Twenty-four inputs, IRQ0-IRQ23 all of them interrupts, and
@@ -1903,6 +1912,22 @@ const device_t ioapic_ich2_device = {
     .internal_name = "ioapic_ich2",
     .flags         = 0,
     .local         = IOAPIC_VARIANT_ICH2 | IOAPIC_TOPOLOGY_UP_APIC_DEFAULT,
+    .init          = ioapic_init,
+    .close         = ioapic_close,
+    .reset         = ioapic_device_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+/* Beige: the ICH (82801AA) and ICH0 (82801AB)'s I/O APIC (IOAPIC_VARIANT_ICH):
+   PIRQA-D on INTIN16-19 (IOAPIC_PIRQ_ROUTE_82093AA; they have no PIRQE-H). */
+const device_t ioapic_ich_device = {
+    .name          = "Intel ICH I/O APIC",
+    .internal_name = "ioapic_ich",
+    .flags         = 0,
+    .local         = IOAPIC_VARIANT_ICH | IOAPIC_TOPOLOGY_UP_APIC_DEFAULT,
     .init          = ioapic_init,
     .close         = ioapic_close,
     .reset         = ioapic_device_reset,

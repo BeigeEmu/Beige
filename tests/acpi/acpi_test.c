@@ -791,15 +791,21 @@ test_ich2_tco_causes(void)
     wr(dev, 0x65, 0x01);
     CHECK(!(rd(dev, 0x35) & 0x20));
     wr(dev, 0x64, 0x01);  /* NMI2SMI_STS is read-only */
-    wr(dev, 0x69, 0x02);  /* NMI_NOW, NMIs disabled at 70h: no NMI */
+    /* TCO1_CNT 15:8: TCO_TMR_HLT 11, SENDNOW 10, NMI2SMI_EN 9, NMI_NOW 8
+       (ICH2 9.9.8). */
+    wr(dev, 0x69, 0x01);  /* NMI_NOW, NMIs disabled at 70h: no NMI */
     CHECK(nmi_count == 0);
-    CHECK(rd(dev, 0x69) & 0x02);
-    wr(dev, 0x69, 0x02);  /* write 1 clears */
-    CHECK(!(rd(dev, 0x69) & 0x02));
+    CHECK(rd(dev, 0x69) & 0x01);
+    wr(dev, 0x69, 0x01);  /* write 1 clears */
+    CHECK(!(rd(dev, 0x69) & 0x01));
+    wr(dev, 0x69, 0x02);  /* NMI2SMI_EN alone: stored, no NMI */
+    CHECK(rd(dev, 0x69) == 0x02);
+    CHECK(nmi_count == 0);
+    wr(dev, 0x69, 0x00);
     nmi_mask = 1;
-    wr(dev, 0x69, 0x02);
+    wr(dev, 0x69, 0x01);
     CHECK(nmi_count == 1);
-    wr(dev, 0x69, 0x02);
+    wr(dev, 0x69, 0x01);
     nmi_mask = 0;
     CHECK(rd(dev, 0x70) == 0x03); /* SW_IRQ_GEN */
     done(dev);
@@ -837,6 +843,71 @@ test_ich2_device_traps(void)
     wr(dev, 0x41, 0x22);
     CHECK((rd(dev, 0x41) & 0x22) == 0x02);
     done(dev);
+}
+
+/* Beige: the ICH (82801AA) and ICH0 (82801AB) variants of the block
+   (datasheet 290655-003, 8.8.3 and 8.9): 16-bit SMI_EN/SMI_STS, no MCSMI,
+   GPE0/GPE1 bits of their own, no FORCE_THTL, no DEVTRAP_EN, two I/O
+   monitors at 40h, no SW_IRQ_GEN; the ICH0 has no Alert On LAN. */
+static void
+test_ich_variants(void)
+{
+    for (int type = ACPI_ICH_82801AA; type <= ACPI_ICH_82801AB; type++) {
+        acpi_t *dev = make(&acpi_intel_ich2_device);
+
+        acpi_ich_set_type(dev, type);
+        acpi_reset(dev);
+        CHECK(rd(dev, 0x70) == 0x00); /* no SW_IRQ_GEN */
+        wr(dev, 0x70, 0x03);
+        CHECK(rd(dev, 0x70) == 0x00);
+        wr(dev, 0x30, 0xff);
+        wr(dev, 0x31, 0xff);
+        wr(dev, 0x32, 0xff);
+        CHECK(rd(dev, 0x31) == 0x60); /* 1MIN_EN, TCO_EN; no MCSMI_EN */
+        CHECK(rd(dev, 0x32) == 0x00);
+        wr(dev, 0x30, 0x00);
+        wr(dev, 0x31, 0x00);
+        /* An SMBus SMI#: a cause, but no SMBUS_SMI_STS. */
+        wr(dev, 0x30, 0x01);
+        acpi_ich_smbus_smi(dev, 1);
+        CHECK(smi_count == 1);
+        CHECK(rd(dev, 0x36) == 0x00);
+        acpi_ich_smbus_smi(dev, 0);
+        wr(dev, 0x30, 0x00);
+        /* GPE0_EN: SMB_WAK_EN (7), no USB2_EN (4). */
+        wr(dev, 0x2a, 0xff);
+        CHECK(rd(dev, 0x2a) == 0xed);
+        wr(dev, 0x2e, 0xff);
+        wr(dev, 0x2f, 0xff);
+        CHECK(rd(dev, 0x2e) == 0xe3 && rd(dev, 0x2f) == 0x3b);
+        /* PROC_CNT: no FORCE_THTL (8). */
+        wr(dev, 0x11, 0x01);
+        CHECK(rd(dev, 0x11) == 0x00);
+        /* No DEVTRAP_EN: an access is activity, never an SMI#. EOS lets
+           the next SMI# through. */
+        wr(dev, 0x30, 0x03);
+        wr(dev, 0x49, 0x10);
+        CHECK(rd(dev, 0x49) == 0x00);
+        smi_count = 0;
+        acpi_ich_device_trap(dev, 12, 0x64, 1, 1);
+        CHECK(smi_count == 0);
+        CHECK(rd(dev, 0x45) & 0x10);
+        /* I/O monitor 2 (IOMON2_EN 9): IOMON2_STS (13) and DEVMON_STS. */
+        CHECK(!acpi_ich_trap_wanted(dev, 16 + 2));
+        wr(dev, 0x41, 0x02);
+        CHECK(acpi_ich_trap_wanted(dev, 16 + 2));
+        acpi_ich_device_trap(dev, 16 + 2, 0x0300, 0, 1);
+        CHECK(smi_count == 1);
+        CHECK(rd(dev, 0x41) == 0x22);
+        CHECK(rd(dev, 0x35) & 0x10);
+        wr(dev, 0x41, 0x22); /* clear the status, keep the enable */
+        CHECK(rd(dev, 0x41) == 0x02);
+        CHECK(!(rd(dev, 0x35) & 0x10));
+        /* TCO_MESSAGE1: Alert On LAN, the ICH's but not the ICH0's. */
+        wr(dev, 0x6c, 0x5a);
+        CHECK(rd(dev, 0x6c) == ((type == ACPI_ICH_82801AA) ? 0x5a : 0x00));
+        done(dev);
+    }
 }
 
 /* The software SMI timer: 64 ms by default, 1.5 ms with SWSMI_RATE_SEL. */
@@ -936,6 +1007,7 @@ main(void)
     test_ich2_tco_causes();
     test_ich2_swsmi_rate();
     test_ich2_device_traps();
+    test_ich_variants();
     test_ich2_thrm_dty();
     test_via_686b_std();
     test_ich2_tco_tmr();

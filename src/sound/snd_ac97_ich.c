@@ -109,6 +109,9 @@ typedef struct ac97_ich_t {
     uint8_t   pci_regs[2][256]; /* the audio (0) and modem (1) functions */
     uint8_t  *slotp;
     int       irq_pin;
+    uint16_t  ids[2];  /* Beige: audio and modem device IDs */
+    uint8_t   rev;
+    int       six_ch;  /* the ICH2's 4/6-channel PCM out; not the ICH/ICH0's */
     uint8_t   irq_state;
     uint8_t   disabled[2];
 
@@ -228,7 +231,10 @@ ac97_ich_glob_sta(const ac97_ich_t *dev)
             ret |= 0x00000200;
     }
 
-    ret |= 0x00300000;
+    /* 6CH_CAP, 4CH_CAP: the ICH2's alone (290687 13.2.9; the ICH's GLOB_STA
+       defaults to 0, 290655 12.2.9). */
+    if (dev->six_ch)
+        ret |= 0x00300000;
 
     return ret;
 }
@@ -840,7 +846,8 @@ ac97_ich_glob_cnt_write(ac97_ich_t *dev, uint32_t val)
 
     /* GIE, cold reset#, warm reset (self-clearing), LSO, the resume interrupt
        enables, PCM 4/6. */
-    dev->glob_cnt = val & 0x0030003b;
+    /* PCM 4/6 enable (21:20): the ICH2's alone. */
+    dev->glob_cnt = val & (dev->six_ch ? 0x0030003b : 0x0000003b);
     dev->glob_cnt &= ~0x00000004;
 
     /* Cold reset: everything on the link, the codecs included, is reset. */
@@ -1101,6 +1108,22 @@ ac97_ich_set_slot(void *priv, uint8_t *slotp, int pin)
     dev->pci_regs[0][0x3d] = dev->pci_regs[1][0x3d] = pin;
 }
 
+static void ac97_ich_pci_reset(ac97_ich_t *dev);
+
+/* Beige: the ICH (2415h/2416h) and ICH0 (2425h/2426h): two-channel PCM out
+   only (290655 12-13). */
+void
+ac97_ich_set_variant(void *priv, uint16_t audio_id, uint16_t modem_id, uint8_t rev, int six_ch)
+{
+    ac97_ich_t *dev = (ac97_ich_t *) priv;
+
+    dev->ids[0] = audio_id;
+    dev->ids[1] = modem_id;
+    dev->rev    = rev;
+    dev->six_ch = six_ch;
+    ac97_ich_pci_reset(dev);
+}
+
 /* FUNC_DIS bits 5 and 6. */
 void
 ac97_ich_set_disabled(void *priv, int audio, int modem)
@@ -1115,19 +1138,17 @@ ac97_ich_set_disabled(void *priv, int audio, int modem)
 static void
 ac97_ich_pci_reset(ac97_ich_t *dev)
 {
-    static const uint16_t ids[2] = { 0x2445, 0x2446 };
-
     for (int i = 0; i < 2; i++) {
         uint8_t *fregs = dev->pci_regs[i];
 
         memset(fregs, 0x00, 256);
         fregs[0x00] = 0x86;
         fregs[0x01] = 0x80;
-        fregs[0x02] = ids[i] & 0xff;
-        fregs[0x03] = ids[i] >> 8;
+        fregs[0x02] = dev->ids[i] & 0xff;
+        fregs[0x03] = dev->ids[i] >> 8;
         fregs[0x06] = 0x80;
         fregs[0x07] = 0x02;
-        fregs[0x08] = 0x05;
+        fregs[0x08] = dev->rev;
         fregs[0x0a] = i ? 0x03 : 0x01; /* modem / audio */
         fregs[0x0b] = i ? 0x07 : 0x04; /* simple communications / multimedia */
         fregs[0x10] = 0x01;
@@ -1197,6 +1218,10 @@ ac97_ich_init(UNUSED(const device_t *info))
         dev->ch[i].id  = i;
     }
     dev->irq_pin = PCI_INTB;
+    dev->ids[0]  = 0x2445;
+    dev->ids[1]  = 0x2446;
+    dev->rev     = 0x05;
+    dev->six_ch  = 1;
 
     timer_add(&dev->ch[ICH_PI].timer, ac97_ich_poll_in, &dev->ch[ICH_PI], 0);
     timer_add(&dev->ch[ICH_PO].timer, ac97_ich_poll_out, &dev->ch[ICH_PO], 0);

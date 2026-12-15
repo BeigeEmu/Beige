@@ -45,6 +45,7 @@ typedef struct smbus_piix4_t {
     uint8_t    block_addr;   /* ICH: its device */
     uint8_t    last_byte;    /* ICH: HST_CNT LAST_BYTE (bit 5, write-only) */
     uint8_t    hostc;        /* ICH: D31:F3 HOSTC (40h), from smbus_piix4_set_hostc() */
+    uint8_t    no_slave;     /* Beige: the ICH/ICH0: no slave registers (08h-0Fh) */
     uint8_t    rcv_slva;     /* ICH: RCV_SLVA (09h), resume well */
     uint8_t    smlink_pin;   /* ICH: SMLINK_PIN_CTL (0Eh) bit 2, resume well */
     uint8_t    smbus_pin;    /* ICH: SMBUS_PIN_CTL (0Fh) bit 2, resume well */
@@ -112,6 +113,7 @@ extern void    smbus_piix4_setclock(smbus_piix4_t *dev, int clock);
 extern void    smbus_piix4_set_irq_hook(smbus_piix4_t *dev, void (*hook)(void *priv, int level), void *priv);
 extern void    smbus_piix4_set_smi_hook(smbus_piix4_t *dev, void (*hook)(void *priv, int level), void *priv);
 extern void    smbus_piix4_set_hostc(smbus_piix4_t *dev, uint8_t hostc);
+extern void    smbus_piix4_set_no_slave(smbus_piix4_t *dev, int no_slave);
 
 extern void    smbus_ali7101_remap(smbus_ali7101_t *dev, uint16_t new_io_base, uint8_t enable);
 

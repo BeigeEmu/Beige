@@ -42,6 +42,12 @@
 /* Beige: the ICH2's hub interface to PCI bridge (82801BA D30:F0): a plain
    PCI-to-PCI bridge, not an AGP one, despite its Intel vendor ID. */
 #define PCI_BRIDGE_INTEL_ICH2  0x8086244e
+/* Beige: the ICH's (82801AA) and ICH0's (82801AB), the same bridge less
+   BRIDGE_CNT2 (290655 7.1); the ICH0's has no parity. */
+#define PCI_BRIDGE_INTEL_ICH   0x80862418
+#define PCI_BRIDGE_INTEL_ICH0  0x80862428
+#define PCI_BRIDGE_INTEL_HUB(x) (((x) == PCI_BRIDGE_INTEL_ICH2) || ((x) == PCI_BRIDGE_INTEL_ICH) || \
+                                 ((x) == PCI_BRIDGE_INTEL_ICH0))
 #define AGP_BRIDGE_VIA_597     0x11068597
 #define AGP_BRIDGE_VIA_598     0x11068598
 #define AGP_BRIDGE_VIA_691     0x11068691
@@ -49,10 +55,10 @@
 #define AGP_BRIDGE_SIS_5XXX    0x10390001
 
 #define AGP_BRIDGE_ALI(x)      (((x) >> 16) == 0x10b9)
-#define AGP_BRIDGE_INTEL(x)    ((((x) >> 16) == 0x8086) && ((x) != PCI_BRIDGE_INTEL_ICH2))
+#define AGP_BRIDGE_INTEL(x)    ((((x) >> 16) == 0x8086) && !PCI_BRIDGE_INTEL_HUB(x))
 #define AGP_BRIDGE_VIA(x)      (((x) >> 16) == 0x1106)
 #define AGP_BRIDGE_SIS(x)      (((x) >> 16) == 0x1039)
-#define AGP_BRIDGE(x)          (((x) >= AGP_BRIDGE_SIS_5XXX) && ((x) != PCI_BRIDGE_INTEL_ICH2))
+#define AGP_BRIDGE(x)          (((x) >= AGP_BRIDGE_SIS_5XXX) && !PCI_BRIDGE_INTEL_HUB(x))
 
 typedef struct pci_bridge_t {
     uint32_t local;
@@ -127,19 +133,23 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
     /* Beige: the ICH2's hub interface to PCI bridge (82801BA datasheet 8.1):
        only the registers below are writable, every other one is read-only
        (reserved ones read 0). */
-    if (dev->local == PCI_BRIDGE_INTEL_ICH2) {
+    if (PCI_BRIDGE_INTEL_HUB(dev->local)) {
+        const int parity = (dev->local != PCI_BRIDGE_INTEL_ICH0);
+
         switch (addr) {
             case 0x04:
-                /* 8.1.3 CMD: IOE, MSE, BME, Parity Error Response (bits 0-2, 6). */
-                val &= 0x47;
+                /* 8.1.3 CMD: IOE, MSE, BME, Parity Error Response (bits 0-2, 6;
+                   Beige: no PER on the ICH0, 290655 7.1.3). */
+                val &= parity ? 0x47 : 0x07;
                 break;
             case 0x05:
                 /* 8.1.3 CMD: SERR_EN (bit 8). */
                 val &= 0x01;
                 break;
             case 0x07:
-                /* 8.1.4 PD_STS: bits 15-11 and 8 are R/WC. */
-                dev->regs[addr] &= ~(val & 0xf9);
+                /* 8.1.4 PD_STS: bits 15-11 and 8 are R/WC (Beige: the ICH0's
+                   DPE and DPD are read-only 0, 290655 7.1.4). */
+                dev->regs[addr] &= ~(val & (parity ? 0xf9 : 0x78));
                 return;
             case 0x19:
                 /* 8.1.11 SBUS_NUM. */
@@ -159,8 +169,9 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 val &= 0xf0;
                 break;
             case 0x1f:
-                /* 8.1.16 SECSTS: bits 15-12 and 8 are R/WC (bit 11 is RO 0). */
-                dev->regs[addr] &= ~(val & 0xf1);
+                /* 8.1.16 SECSTS: bits 15-12 and 8 are R/WC (bit 11 is RO 0;
+                   Beige: no DPE or DPD on the ICH0). */
+                dev->regs[addr] &= ~(val & (parity ? 0xf1 : 0x70));
                 return;
             case 0x20:
             case 0x22:
@@ -176,11 +187,15 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x27:
                 break;
             case 0x3e:
-                /* 8.1.24 BRIDGE_CNT: bits 0-3 and 5 (Master Abort Mode). */
-                val &= 0x2f;
+                /* 8.1.24 BRIDGE_CNT: bits 0-3 and 5 (Master Abort Mode;
+                   Beige: the ICH0 has no PERE, bit 0). */
+                val &= parity ? 0x2f : 0x2e;
                 break;
             case 0x40:
-                /* 8.1.25 BRIDGE_CNT2: PCI_DAC_EN (bit 0). */
+                /* 8.1.25 BRIDGE_CNT2: PCI_DAC_EN (bit 0). Beige: the ICH2's
+                   alone (reserved on the ICH, 290655 7.1). */
+                if (dev->local != PCI_BRIDGE_INTEL_ICH2)
+                    return;
                 val &= 0x01;
                 break;
             case 0x50:
@@ -636,6 +651,16 @@ pci_bridge_reset(void *priv)
             dev->regs[0x70] = 0x20;
             break;
 
+        case PCI_BRIDGE_INTEL_ICH:
+        case PCI_BRIDGE_INTEL_ICH0:
+            /* Beige: the 82801AA/AB's D30:F0 (290655 7.1): PCICMD 0001h,
+               PCISTS 0080h, MTT 00h; revision 02h, the B-1 stepping
+               (specification update 290677-014, documentation change 1). */
+            dev->regs[0x04] = 0x01;
+            dev->regs[0x06] = 0x80;
+            dev->regs[0x08] = 0x02;
+            break;
+
         case AGP_BRIDGE_VIA_597:
         case AGP_BRIDGE_VIA_598:
         case AGP_BRIDGE_VIA_691:
@@ -655,7 +680,7 @@ pci_bridge_reset(void *priv)
     dev->regs[0x0e] = 0x01; /* bridge header */
 
     /* IO BARs */
-    if (AGP_BRIDGE(dev->local) || (dev->local == PCI_BRIDGE_INTEL_ICH2))
+    if (AGP_BRIDGE(dev->local) || PCI_BRIDGE_INTEL_HUB(dev->local))
         dev->regs[0x1c] = 0xf0;
     else
         dev->regs[0x1c] = dev->regs[0x1d] = 0x01;
@@ -671,7 +696,7 @@ pci_bridge_reset(void *priv)
     }
 
     /* prefetchable memory limits */
-    if (AGP_BRIDGE(dev->local) || (dev->local == PCI_BRIDGE_INTEL_ICH2)) {
+    if (AGP_BRIDGE(dev->local) || PCI_BRIDGE_INTEL_HUB(dev->local)) {
         dev->regs[0x20] = dev->regs[0x24] = 0xf0;
         dev->regs[0x21] = dev->regs[0x25] = 0xff;
     } else {
@@ -710,7 +735,7 @@ pci_bridge_init(const device_t *info)
     } else if (info->local == PCI_BRIDGE_DEC_21152) {
         slot_count = 0; /* 4 bus masters, but slots are added by the Dell machines */
         add_type   = PCI_ADD_BRIDGE;
-    } else if (info->local == PCI_BRIDGE_INTEL_ICH2) {
+    } else if (PCI_BRIDGE_INTEL_HUB(info->local)) {
         slot_count = 0; /* the board adds its slots */
         add_type   = PCI_ADD_BRIDGE;
     } else {
@@ -951,6 +976,34 @@ const device_t sis_5xxx_agp_device = {
     .internal_name = "sis_5xxx_agp",
     .flags         = DEVICE_PCI,
     .local         = AGP_BRIDGE_SIS_5XXX,
+    .init          = pci_bridge_init,
+    .close         = NULL,
+    .reset         = pci_bridge_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t ich_hub_bridge_device = {
+    .name          = "Intel 82801AA Hub Interface to PCI Bridge",
+    .internal_name = "ich_hub_bridge",
+    .flags         = DEVICE_PCI,
+    .local         = PCI_BRIDGE_INTEL_ICH,
+    .init          = pci_bridge_init,
+    .close         = NULL,
+    .reset         = pci_bridge_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t ich0_hub_bridge_device = {
+    .name          = "Intel 82801AB Hub Interface to PCI Bridge",
+    .internal_name = "ich0_hub_bridge",
+    .flags         = DEVICE_PCI,
+    .local         = PCI_BRIDGE_INTEL_ICH0,
     .init          = pci_bridge_init,
     .close         = NULL,
     .reset         = pci_bridge_reset,

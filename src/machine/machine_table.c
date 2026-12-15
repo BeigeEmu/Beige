@@ -131,6 +131,8 @@ const machine_filter_t machine_chipsets[] = {
     { "Intel 440BX",                MACHINE_CHIPSET_INTEL_440BX         },
     { "Intel 440ZX",                MACHINE_CHIPSET_INTEL_440ZX         },
     { "Intel 440GX",                MACHINE_CHIPSET_INTEL_440GX         },
+    { "Intel 810",                  MACHINE_CHIPSET_INTEL_I810          },
+    { "Intel 810E",                 MACHINE_CHIPSET_INTEL_I810E         },
     { "Intel 815EP",                MACHINE_CHIPSET_INTEL_I815EP        },
     { "Intel 815E",                 MACHINE_CHIPSET_INTEL_I815E         },
     { "Intel 845",                  MACHINE_CHIPSET_INTEL_845           },

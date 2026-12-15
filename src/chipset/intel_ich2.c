@@ -30,6 +30,15 @@
  *          be told from an LPC device's), the serial IRQ stream's modes, and
  *          the wake-up packet filters of the LAN controller.
  *
+ *          Beige: the ICH (82801AA) and ICH0 (82801AB) are variants of the
+ *          same code (ich_variants[]), from their datasheet (290655-003) and
+ *          specification update (290677-014): one UHCI, PIRQA-D only, no
+ *          TOP_SWAP, second firmware hub range, XAPIC_EN, TRP_FWD_EN or ATA/100,
+ *          two I/O monitors instead of the device traps, GPIOs of their own;
+ *          the ICH0 also without ATA/66, parity, Alert On LAN or CPU_BIST_EN.
+ *          F:\Claude\Beige\Reports\ICH vs ICH2 register diff 2026-12-15.md
+ *          lists every difference.
+ *
  * Authors: Miran Grca, <mgrca8@gmail.com>
  *
  *          Copyright 2016-2020 Miran Grca.
@@ -72,6 +81,67 @@
 
 #define ICH2_REV 0x05 /* B5 stepping (spec update: B1 is 02h) */
 
+/* Beige: the parts (device_t local). */
+enum {
+    ICH_82801BA = 0, /* ICH2 */
+    ICH_82801AA,     /* ICH */
+    ICH_82801AB      /* ICH0 */
+};
+
+typedef struct ich_variant_t {
+    uint16_t ids[7];     /* D31:F0-F6; 0: no such function */
+    uint8_t  rev;
+    int      acpi_type;
+    uint8_t  ich2;       /* PIRQE-H, TOP_SWAP, FWH_SEL2/FWH_DEC_EN2, XAPIC_EN,
+                            TRP_FWD_EN and monitors 4-7, TMR, the second UHCI,
+                            ATA/100, SMBus/IDE subsystem IDs written by the BIOS */
+    uint8_t  parity;     /* D31:F0 PER, DPE, DPED */
+    uint8_t  gen_sts_hi; /* GEN_STS 13:12 writable: TOP_SWAP, CPU_BIST_EN */
+    uint8_t  ide54;      /* IDE_CONFIG 7:0, 15:8, 23:16 write masks */
+    uint8_t  ide55;
+    uint8_t  ide56;
+    uint8_t  gen_cntl_hi; /* GEN_CNTL 31:24: default, write mask */
+    uint8_t  gen_cntl_hi_mask;
+    uint32_t gpio_def[4];   /* GPIO_USE_SEL, GP_IO_SEL, GP_LVL, GPO_BLINK */
+    uint32_t gpio_wmask[4];
+    uint32_t gpi_inv_mask;
+    uint32_t gpio_core;     /* the core-well outputs a wake from S3 resets */
+} ich_variant_t;
+
+static const ich_variant_t ich_variants[3] = {
+    [ICH_82801BA] = {
+        .ids = { 0x2440, 0x244b, 0x2442, 0x2443, 0x2444, 0x2445, 0x2446 }, .rev = ICH2_REV,
+        .acpi_type = ACPI_ICH_82801BA, .ich2 = 1, .parity = 1, .gen_sts_hi = 0x30,
+        .ide54 = 0xff, .ide55 = 0xf4, .ide56 = 0x0f, .gen_cntl_hi = 0x00, .gen_cntl_hi_mask = 0x03,
+        /* 9.10: USE_SEL 1A003180h, IO_SEL 0000FFFFh, GP_LVL 1B3F0000h, GPO_BLINK
+           00040000h (GPIO18, the boot LED, blinks until the BIOS stops it). */
+        .gpio_def = { 0x1a003180, 0x0000ffff, 0x1b3f0000, 0x00040000 },
+        .gpio_wmask = { 0x0023083f, 0x1b000000, 0x1bff0000, 0x1bff0000 },
+        .gpi_inv_mask = 0x000039db, .gpio_core = 0x1b000000
+    },
+    /* 290655 7.1-13 (IDs), specification update doc change 1 (revision 02h
+       for every function: the B-1 stepping); GPIO 8.10, GEN_CNTL 8.1.21,
+       IDE_CONFIG 9.1.17. */
+    [ICH_82801AA] = {
+        .ids = { 0x2410, 0x2411, 0x2412, 0x2413, 0x0000, 0x2415, 0x2416 }, .rev = 0x02,
+        .acpi_type = ACPI_ICH_82801AA, .ich2 = 0, .parity = 1, .gen_sts_hi = 0x10,
+        .ide54 = 0xff, .ide55 = 0x04, .ide56 = 0x00, .gen_cntl_hi = 0x00, .gen_cntl_hi_mask = 0x03,
+        .gpio_def = { 0x00e03060, 0x0000ffff, 0x00200000, 0x00000000 },
+        .gpio_wmask = { 0x0f000b83, 0x18000000, 0x1fe30000, 0x1be30000 },
+        .gpi_inv_mask = 0x18003fe3, .gpio_core = 0x00e30000
+    },
+    /* The ICH0: no ATA/66 (IDE_CONFIG reads 0), parity, CPU_BIST_EN; GEN_CNTL
+       bit 25 reads 1 (its default 02000000h). */
+    [ICH_82801AB] = {
+        .ids = { 0x2420, 0x2421, 0x2422, 0x2423, 0x0000, 0x2425, 0x2426 }, .rev = 0x02,
+        .acpi_type = ACPI_ICH_82801AB, .ich2 = 0, .parity = 0, .gen_sts_hi = 0x00,
+        .ide54 = 0x00, .ide55 = 0x04, .ide56 = 0x00, .gen_cntl_hi = 0x02, .gen_cntl_hi_mask = 0x01,
+        .gpio_def = { 0x0ce030e0, 0x0000ffff, 0x00200000, 0x00000000 },
+        .gpio_wmask = { 0x03000b03, 0x18000000, 0x1fe30000, 0x1be30000 },
+        .gpi_inv_mask = 0x18003fe3, .gpio_core = 0x00e30000
+    }
+};
+
 /* The device activity monitors' I/O traps (9.8.3.15-17): the four IDE
    drives' command and control blocks, the legacy devices (LPT, COMA, COMB,
    FDC), audio (SB16 and MSS), MIDI, AdLib, the KBC and monitors 4-7. */
@@ -91,6 +161,8 @@ typedef struct ich2_trap_t {
 } ich2_trap_t;
 
 typedef struct ich2_t {
+    const ich_variant_t *v; /* Beige: the ICH, ICH0 or ICH2 */
+    int            type;
     uint8_t        pci_slot;
     uint8_t        regs[5][256]; /* functions 0-4; 5 and 6 are the AC'97 controller's */
     uint8_t        freq_strap;   /* GEN_STS 11:8 (D5h 3:0): RTC well, kept across resets */
@@ -218,12 +290,9 @@ ich2_nvr_handlers(ich2_t *dev)
    reserved (the second bank at 30h is the ICH4's). GPI[13:11, 8:6, 4:3,
    1:0] are fixed inputs, GPO[23:16] fixed outputs, GPIO[28:27, 25:24]
    either. An input reads the board's level. */
-static const uint32_t ich2_gpio_wmask[4] = {
-    0x0023083f, /* GPIO_USE_SEL: the multiplexed pins (9.10.2) */
-    0x1b000000, /* GP_IO_SEL: GPIO[28:27, 25:24] (9.10.3) */
-    0x1bff0000, /* GP_LVL: the outputs (9.10.4) */
-    0x1bff0000  /* GPO_BLINK (9.10.5) */
-};
+/* The write masks: ich_variants[].gpio_wmask -- GPIO_USE_SEL the
+   multiplexed pins (9.10.2), GP_IO_SEL GPIO[28:27, 25:24] (9.10.3), GP_LVL
+   the outputs (9.10.4), GPO_BLINK (9.10.5). */
 static uint8_t
 ich2_gpio_read(uint16_t port, void *priv)
 {
@@ -231,6 +300,10 @@ ich2_gpio_read(uint16_t port, void *priv)
     const uint8_t  reg = port & 0x3f;
     uint8_t        ret = dev->gpio[reg];
 
+    /* Beige: the ICH/ICH0's GP_LVL bits 15:0 read 0: its inputs are seen
+       only through GPE1_STS (290655 8.10.4). */
+    if (!dev->v->ich2 && ((reg == 0x0c) || (reg == 0x0d)))
+        return 0x00;
     if ((reg >= 0x0c) && (reg <= 0x0f)) {
         const uint8_t in = dev->gpio[0x04 + (reg & 3)];
 
@@ -253,9 +326,9 @@ ich2_gpio_dword(const ich2_t *dev, uint8_t reg)
 static void
 ich2_gpi_update(ich2_t *dev)
 {
-    const uint32_t gpi = (ich2_gpio_dword(dev, 0x00) | ~ich2_gpio_wmask[0]) & ich2_gpio_dword(dev, 0x04);
+    const uint32_t gpi = (ich2_gpio_dword(dev, 0x00) | ~dev->v->gpio_wmask[0]) & ich2_gpio_dword(dev, 0x04);
 
-    acpi_ich_set_gpi(dev->acpi, (uint16_t) ((dev->gpi_level ^ ich2_gpio_dword(dev, 0x2c)) & gpi & 0x39db));
+    acpi_ich_set_gpi(dev->acpi, (uint16_t) ((dev->gpi_level ^ ich2_gpio_dword(dev, 0x2c)) & gpi & (dev->v->ich2 ? 0x39db : 0x3be3)));
 }
 
 /* A GPI pin driven from outside (automation "acpi gpi <n> <level>"). */
@@ -280,14 +353,14 @@ ich2_gpio_write(uint16_t port, uint8_t val, void *priv)
         case 0x00 ... 0x07:
         case 0x0c ... 0x0f:
         case 0x18 ... 0x1b:
-            mask = ich2_gpio_wmask[(reg < 0x08) ? (reg >> 2) : ((reg < 0x18) ? 2 : 3)] >> ((reg & 3) << 3);
+            mask = dev->v->gpio_wmask[(reg < 0x08) ? (reg >> 2) : ((reg < 0x18) ? 2 : 3)] >> ((reg & 3) << 3);
             dev->gpio[reg] = (dev->gpio[reg] & ~mask) | (val & mask);
             if (reg < 0x08)
                 ich2_gpi_update(dev);
             break;
         case 0x2c ... 0x2f:
             /* GPI_INV: the inputs (9.10.6). */
-            dev->gpio[reg] = val & (0x000039db >> ((reg & 3) << 3));
+            dev->gpio[reg] = val & (dev->v->gpi_inv_mask >> ((reg & 3) << 3));
             ich2_gpi_update(dev);
             break;
         default:
@@ -307,27 +380,38 @@ ich2_gpio_handlers(ich2_t *dev)
         io_sethandler(dev->gpio_base, 0x40, ich2_gpio_read, NULL, NULL, ich2_gpio_write, NULL, NULL, dev);
 }
 
-/* The defaults (9.10): USE_SEL 1A003180h, IO_SEL 0000FFFFh, GP_LVL
-   1B3F0000h, GPO_BLINK 00040000h (GPIO18, the boot LED, blinks until the
-   BIOS stops it). Most of the block is in the resume well: a wake from S3
-   resets only the core-well GPIO[28:27, 25:24] levels and blink bits. */
+/* The defaults: ich_variants[].gpio_def. Most of the block is in the resume
+   well: a wake from S3 resets only the core-well output levels and blink
+   bits (the ICH2's GPIO[28:27, 25:24], the ICH's GPO[23:21, 17:16]). */
+static void
+ich2_gpio_put(ich2_t *dev, int reg, uint32_t val)
+{
+    for (int i = 0; i < 4; i++)
+        dev->gpio[reg + i] = (val >> (i << 3)) & 0xff;
+}
+
+static uint32_t
+ich2_gpio_get(const ich2_t *dev, int reg)
+{
+    return dev->gpio[reg] | (dev->gpio[reg + 1] << 8) | (dev->gpio[reg + 2] << 16) | ((uint32_t) dev->gpio[reg + 3] << 24);
+}
+
 static void
 ich2_gpio_reset(ich2_t *dev, int wake)
 {
-    static const uint8_t def[0x30] = {
-        [0x00] = 0x80, [0x01] = 0x31, [0x02] = 0x00, [0x03] = 0x1a,
-        [0x04] = 0xff, [0x05] = 0xff,
-        [0x0e] = 0x3f, [0x0f] = 0x1b,
-        [0x1a] = 0x04
-    };
+    const ich_variant_t *v    = dev->v;
+    const uint32_t       core = v->gpio_core;
 
     if (wake) {
-        dev->gpio[0x0f] = (dev->gpio[0x0f] & ~0x1b) | (def[0x0f] & 0x1b);
-        dev->gpio[0x1b] &= ~0x1b;
+        ich2_gpio_put(dev, 0x0c, (ich2_gpio_get(dev, 0x0c) & ~core) | (v->gpio_def[2] & core));
+        ich2_gpio_put(dev, 0x18, ich2_gpio_get(dev, 0x18) & ~core);
         return;
     }
     memset(dev->gpio, 0x00, sizeof(dev->gpio));
-    memcpy(dev->gpio, def, sizeof(def));
+    ich2_gpio_put(dev, 0x00, v->gpio_def[0]);
+    ich2_gpio_put(dev, 0x04, v->gpio_def[1]);
+    ich2_gpio_put(dev, 0x0c, v->gpio_def[2]);
+    ich2_gpio_put(dev, 0x18, v->gpio_def[3]);
 }
 
 /* SCI on I/O APIC inputs 20-23: a level source of its own on that input,
@@ -535,7 +619,10 @@ ich2_trap_update(void *priv)
     ich2_trap_set(dev, n++, 13, -1, 0x388, 4);
     ich2_trap_set(dev, n++, 12, -1, 0x060, 1);
     ich2_trap_set(dev, n++, 12, -1, 0x064, 1);
-    for (int m = 0; m < 4; m++) {
+    /* The ICH2's monitors 4-7 (C4h-CBh, masks CCh-CDh); Beige: the
+       ICH/ICH0's I/O monitors 1 and 2 (IO_MON_RNG1/2 at C4h/C6h, masks CCh;
+       290655 8.8.1.5-6), which = 16 + 1 + monitor. */
+    for (int m = 0; m < (dev->v->ich2 ? 4 : 2); m++) {
         const uint16_t base = fregs[0xc4 + (m << 1)] | (fregs[0xc5 + (m << 1)] << 8);
         const uint16_t mask = ((fregs[0xcc] | (fregs[0xcd] << 8)) >> (m << 2)) & 0x0f;
         uint16_t       size = 1;
@@ -543,7 +630,12 @@ ich2_trap_update(void *priv)
         while ((size - 1) < mask)
             size <<= 1;
         dev->traps[n].mask = mask;
-        ich2_trap_set(dev, n++, 16 + 4 + m, -1, base & ~(size - 1), size);
+        ich2_trap_set(dev, n++, 16 + (dev->v->ich2 ? 4 : 1) + m, -1, base & ~(size - 1), size);
+    }
+    while (n < ICH2_TRAPS) {
+        if (dev->traps[n].trap)
+            io_trap_remap(dev->traps[n].trap, 0, 0, 1);
+        n++;
     }
 
     ich2_lpc_decode(dev);
@@ -812,7 +904,8 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
     }
 
     if ((func == 2) || (func == 4)) {
-        uhci_pci_write(0, addr, 1, val, dev->uhci[func >> 2]);
+        if (dev->uhci[func >> 2])
+            uhci_pci_write(0, addr, 1, val, dev->uhci[func >> 2]);
         return;
     }
 
@@ -823,13 +916,14 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x04:
                 /* PCICMD: I/O, memory and bus master always on; PER (bit 6)
                    and SERR_EN (bit 8) R/W (9.1.3). */
-                fregs[0x04] = 0x0f | (val & 0x40);
+                fregs[0x04] = 0x0f | (val & (dev->v->parity ? 0x40 : 0x00));
                 break;
             case 0x05:
                 fregs[0x05] = val & 0x01;
                 break;
             case 0x07:
-                fregs[0x07] &= ~(val & 0xf9);
+                /* Beige: the ICH0 has no DPE or DPED (290655 8.1.4). */
+                fregs[0x07] &= ~(val & (dev->v->parity ? 0xf9 : 0x78));
                 break;
             case 0x40:
                 fregs[0x40] = (val & 0x80) | 0x01;
@@ -873,14 +967,18 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 fregs[0x5c] = val & 0x10;
                 ich2_gpio_handlers(dev);
                 break;
-            case 0x60:
-            case 0x61:
-            case 0x62:
-            case 0x63:
             case 0x68:
             case 0x69:
             case 0x6a:
             case 0x6b:
+                /* Beige: PIRQE-H are the ICH2's alone. */
+                if (!dev->v->ich2)
+                    break;
+                fallthrough;
+            case 0x60:
+            case 0x61:
+            case 0x62:
+            case 0x63:
                 /* PIRQ[A-D]_ROUT, PIRQ[E-H]_ROUT: IRQEN# (bit 7), IRQ 3-7,
                    9-12, 14, 15; 0-2, 8 and 13 are reserved (9.1.14):
                    nothing is routed there. */
@@ -908,18 +1006,22 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 fregs[0x91] = val & 0xfc; /* channel 4 (9:8) reserved */
                 break;
             case 0xa0:
-                fregs[0xa0] = val & 0x7f;
+                /* Beige: the ICH/ICH0 keep CPUSLP_EN (bit 5) alone: no
+                   periodic SMI rate (its 1-minute timer) or software SMI
+                   rate (64 ms) to choose (290655 8.8.1.1). */
+                fregs[0xa0] = val & (dev->v->ich2 ? 0x7f : 0x20);
                 acpi_ich_set_rates(dev->acpi, fregs[0xa0] & 0x03, !!(fregs[0xa1] & 0x04));
                 break;
             case 0xa1:
                 /* GEN_PMCON_1 15:8: SWSMI_RATE_SEL (bit 10) alone; PWRBTN_LVL
                    (bit 9) is read-only (9.8.1.1). */
-                fregs[0xa1] = val & 0x04;
+                fregs[0xa1] = val & (dev->v->ich2 ? 0x04 : 0x00);
                 acpi_ich_set_rates(dev->acpi, fregs[0xa0] & 0x03, !!(fregs[0xa1] & 0x04));
                 break;
             case 0xa2:
                 /* GEN_PMCON_2: PWROK_FLR, MIN_SLP_S4 status, R/WC. */
-                fregs[0xa2] &= ~(val & 0x03);
+                /* Beige: PWROK_FLR alone on the ICH/ICH0 (290655 8.8.1.2). */
+                fregs[0xa2] &= ~(val & (dev->v->ich2 ? 0x03 : 0x01));
                 break;
             case 0xa4:
                 /* GEN_PMCON_3: AFTERG3_EN R/W, PWR_FLR and RTC_PWR_STS R/WC
@@ -931,29 +1033,39 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0xba:
             case 0xbb:
                 /* GPI_ROUT: each GPI's GPE1 event to SMI# or SCI (9.8.1.4). */
-                fregs[addr] = val;
+                /* Beige: the ICH/ICH0's GPI 0, 1, 5-9, 11-13 (8.8.1.4). */
+                fregs[addr] = val & ((dev->v->ich2 ? 0xffffffff : 0x0fcffc0f) >> ((addr & 3) << 3));
                 acpi_ich_set_gpi_rout(dev->acpi, fregs[0xb8] | (fregs[0xb9] << 8) |
                                                  (fregs[0xba] << 16) | ((uint32_t) fregs[0xbb] << 24));
                 break;
             case 0xc0:
-                /* TRP_FWD_EN: monitors 7:4 (9.8.1.5, ich2_lpc_decode()). */
-                fregs[0xc0] = val & 0xf0;
+                /* TRP_FWD_EN: monitors 7:4 (9.8.1.5, ich2_lpc_decode()).
+                   Beige: the ICH2's alone. */
+                if (dev->v->ich2)
+                    fregs[0xc0] = val & 0xf0;
                 ich2_trap_update(dev);
                 break;
             case 0xc4 ... 0xcb:
-                /* MON[4:7]_TRP_RNG (9.8.1.6). */
-                fregs[addr] = val;
-                ich2_trap_update(dev);
+                /* MON[4:7]_TRP_RNG (9.8.1.6); Beige: the ICH/ICH0's
+                   IO_MON_RNG1/2 at C4h-C7h (290655 8.8.1.5). */
+                if (dev->v->ich2 || (addr <= 0xc7)) {
+                    fregs[addr] = val;
+                    ich2_trap_update(dev);
+                }
                 break;
             case 0xcc:
             case 0xcd:
-                /* MON_TRP_MSK (9.8.1.7). */
-                fregs[addr] = val;
-                ich2_trap_update(dev);
+                /* MON_TRP_MSK (9.8.1.7); Beige: IO_MON_MSK, CCh alone, on the
+                   ICH/ICH0 (290655 8.8.1.6). */
+                if (dev->v->ich2 || (addr == 0xcc)) {
+                    fregs[addr] = val;
+                    ich2_trap_update(dev);
+                }
                 break;
             case 0xd0:
                 /* GEN_CNTL 7:0: XAPIC_EN, ALTACC_EN, DCB_EN, DTE, POS_DEC_EN. */
-                fregs[0xd0] = val & 0xc7;
+                /* Beige: no XAPIC_EN (7) on the ICH/ICH0 (290655 8.1.21). */
+                fregs[0xd0] = val & (dev->v->ich2 ? 0xc7 : 0x47);
                 /* ALTACC_EN: the read-back of write-only registers. */
                 alt_access  = !!(val & 0x40);
                 /* POS_DEC_EN (ich2_lpc_decode()). */
@@ -968,7 +1080,9 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0xd2:
                 break; /* reserved */
             case 0xd3:
-                fregs[0xd3] = val & 0x03;
+                /* PCPCIB_SEL (25), HIDE_MISA (24); Beige: the ICH0's bit 25 is
+                   reserved and reads 1. */
+                fregs[0xd3] = dev->v->gen_cntl_hi | (val & dev->v->gen_cntl_hi_mask);
                 break;
             case 0xd4:
                 fregs[0xd4] = (fregs[0xd4] & 0xfc) | (val & 0x02);
@@ -981,9 +1095,12 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                    CPU_BIST_EN (12) are always writable and survive resets. */
                 if (!(fregs[0xd4] & 0x04))
                     dev->freq_strap = val & 0x0f;
-                dev->gen_sts_hi = val & 0x30;
+                /* Beige: the ICH has CPU_BIST_EN alone, the ICH0 neither
+                   (290655 8.1.22). */
+                dev->gen_sts_hi = val & dev->v->gen_sts_hi;
                 fregs[0xd5]     = dev->freq_strap | dev->gen_sts_hi;
-                sst_set_top_swap(!!(dev->gen_sts_hi & 0x20));
+                if (dev->v->ich2)
+                    sst_set_top_swap(!!(dev->gen_sts_hi & 0x20));
                 break;
             case 0xd8:
                 /* RTC_CONF: the locks are write-once. */
@@ -1024,8 +1141,12 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 ich2_lpc_decode(dev);
                 break;
             case 0xe8 ... 0xea:
-            case 0xee ... 0xef:
                 fregs[addr] = val;
+                break;
+            case 0xee ... 0xef:
+                /* FWH_SEL2: Beige: the ICH2's alone. */
+                if (dev->v->ich2)
+                    fregs[addr] = val;
                 break;
             case 0xeb:
                 fregs[0xeb] = val & 0x0f; /* FWH_SEL1 31:28 read 0 */
@@ -1039,17 +1160,20 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 ich2_lpc_decode(dev);
                 break;
             case 0xf0:
-                fregs[0xf0] = val & 0x0f;
+                /* FWH_DEC_EN2: Beige: the ICH2's alone. */
+                if (dev->v->ich2)
+                    fregs[0xf0] = val & 0x0f;
                 break;
             case 0xf2:
                 /* FUNC_DIS: IDE (1), USB1 (2), SMBus (3), USB2 (4), AC'97
                    audio (5) and modem (6). */
-                fregs[0xf2] = val & 0x7e;
+                /* Beige: bit 4 (USB2) is reserved on the ICH/ICH0. */
+                fregs[0xf2] = val & (dev->v->ich2 ? 0x7e : 0x6e);
                 ich2_ide_handlers(dev, 0x03);
                 ich2_ide_bm_handlers(dev);
                 if (fregs[0xf2] & 0x04)
                     uhci_pci_write(0, 0x04, 1, 0x00, dev->uhci[0]);
-                if (fregs[0xf2] & 0x10)
+                if ((fregs[0xf2] & 0x10) && dev->uhci[1])
                     uhci_pci_write(0, 0x04, 1, 0x00, dev->uhci[1]);
                 ich2_smbus_remap(dev);
                 if (dev->ac97)
@@ -1063,8 +1187,9 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0xfd:
             case 0xff:
                 /* TMR (spec update, specification changes 3 and 7): DURE
-                   (bit 9) and BMEO (bit 25), stored. */
-                fregs[addr] = val & 0x02;
+                   (bit 9) and BMEO (bit 25), stored. Beige: the ICH2's. */
+                if (dev->v->ich2)
+                    fregs[addr] = val & 0x02;
                 break;
             default:
                 break;
@@ -1077,14 +1202,20 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 ich2_ide_bm_handlers(dev);
                 break;
             case 0x07:
-                fregs[0x07] &= ~(val & 0x38);
+                /* RMA (13), STA (11); Beige: bit 12 is reserved (290687
+                   10.1.4, 290655 9.1.4), it was cleared too. */
+                fregs[0x07] &= ~(val & 0x28);
                 break;
             case 0x20:
                 fregs[0x20] = (val & 0xf0) | 0x01;
                 ich2_ide_bm_handlers(dev);
                 break;
             case 0x2c ... 0x2f:
-                /* Subsystem IDs, write-once (bit 0 of FFh remembers). */
+                /* Subsystem IDs, write-once (bit 0 of FFh remembers);
+                   Beige: read-only on the ICH/ICH0, 8086h and the IDE
+                   function's own ID (290655 9.1.10-11). */
+                if (!dev->v->ich2)
+                    break;
                 if (!(fregs[0xff] & 0x01))
                     fregs[addr] = val;
                 if (addr == 0x2f)
@@ -1116,15 +1247,18 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 break;
             case 0x54:
                 /* IDE_CONFIG: the 66/100 MHz clocks and 80-conductor cable
-                   reporting bits (the IDE PRM's 6.1.2). */
-                fregs[0x54] = val;
+                   reporting bits (the IDE PRM's 6.1.2). Beige: none on the
+                   ICH0 (ATA/33, 290655 9.1.17). */
+                fregs[0x54] = val & dev->v->ide54;
                 break;
             case 0x55:
-                fregs[0x55] = val & 0xf4;
+                /* Beige: WR_PingPong_EN alone on the ICH/ICH0: no ATA/100. */
+                fregs[0x55] = val & dev->v->ide55;
                 break;
             case 0x56:
-                /* PRIM/SEC_SIG_MODE (10.1.17): 00b on a desktop board. */
-                fregs[0x56] = val & 0x0f;
+                /* PRIM/SEC_SIG_MODE (10.1.17): 00b on a desktop board.
+                   Beige: not on the ICH/ICH0. */
+                fregs[0x56] = val & dev->v->ide56;
                 break;
             default:
                 break;
@@ -1136,7 +1270,9 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 ich2_smbus_remap(dev);
                 break;
             case 0x07:
-                fregs[0x07] &= ~(val & 0x0e);
+                /* STA (11) alone; Beige: DEVT (10:9) were cleared too
+                   (290687 12.1.4, 290655 11.1.4). */
+                fregs[0x07] &= ~(val & 0x08);
                 break;
             case 0x20:
                 fregs[0x20] = (val & 0xf0) | 0x01;
@@ -1172,11 +1308,13 @@ ich2_read(int func, int addr, UNUSED(int len), void *priv)
     if (func >= 5)
         ret = dev->ac97 ? ac97_ich_pci_read(dev->ac97, func - 5, addr) : 0xff;
     else if ((func == 2) || (func == 4))
-        ret = uhci_pci_read(0, addr, 1, dev->uhci[func >> 2]);
+        ret = dev->uhci[func >> 2] ? uhci_pci_read(0, addr, 1, dev->uhci[func >> 2]) : 0xff;
     else if (((func == 1) || (func == 3)) && (addr == 0xff))
         ret = 0x00; /* reserved; it holds the subsystem IDs' write-once flag */
     else if ((func == 3) && (addr >= 0x2c) && (addr <= 0x2f))
-        ret = dev->regs[1][addr]; /* SMBus SVID/SID: the IDE function's (12.1.8) */
+        /* SMBus SVID/SID: the IDE function's (12.1.8); Beige: on the
+           ICH/ICH0, 8086h and its own ID (290655 11.1.11-12). */
+        ret = dev->v->ich2 ? dev->regs[1][addr] : dev->regs[3][addr];
     else if ((func == 0) && (addr == 0xa1))
         ret = dev->regs[0][0xa1] | 0x02; /* PWRBTN_LVL: the button is up */
     else
@@ -1190,7 +1328,7 @@ ich2_read(int func, int addr, UNUSED(int len), void *priv)
 static void
 ich2_reset_regs(ich2_t *dev, int wake)
 {
-    static const uint16_t ids[5] = { 0x2440, 0x244b, 0x2442, 0x2443, 0x2444 };
+    const ich_variant_t  *v = dev->v;
     uint8_t              *fregs;
     uint8_t               keep[8];
 
@@ -1206,9 +1344,9 @@ ich2_reset_regs(ich2_t *dev, int wake)
         memset(dev->regs[i], 0x00, 256);
         dev->regs[i][0x00] = 0x86;
         dev->regs[i][0x01] = 0x80;
-        dev->regs[i][0x02] = ids[i] & 0xff;
-        dev->regs[i][0x03] = ids[i] >> 8;
-        dev->regs[i][0x08] = ICH2_REV;
+        dev->regs[i][0x02] = v->ids[i] & 0xff;
+        dev->regs[i][0x03] = v->ids[i] >> 8;
+        dev->regs[i][0x08] = v->rev;
     }
 
     /* Function 0: the LPC bridge (9.1). */
@@ -1223,7 +1361,9 @@ ich2_reset_regs(ich2_t *dev, int wake)
     fregs[0x58]  = 0x01;
     fregs[0x60]  = fregs[0x61] = fregs[0x62] = fregs[0x63] = 0x80;
     fregs[0x64]  = 0x10;
-    fregs[0x68]  = fregs[0x69] = fregs[0x6a] = fregs[0x6b] = 0x80;
+    if (v->ich2)
+        fregs[0x68] = fregs[0x69] = fregs[0x6a] = fregs[0x6b] = 0x80;
+    fregs[0xd3]  = v->gen_cntl_hi;
     fregs[0xd4]  = 0x00;
     /* FREQ_STRAP survives every reset but RTCRST# (5.13.8, Table 5-30): the
        P4B's boot block compares it with the processor's ratio and resets
@@ -1231,14 +1371,17 @@ ich2_reset_regs(ich2_t *dev, int wake)
     fregs[0xd5]  = dev->freq_strap | dev->gen_sts_hi;
     fregs[0xe0]  = 0x00;
     fregs[0xe1]  = 0x00;
-    fregs[0xe3]  = 0xff;
+    /* Beige: the ICH/ICH0's FWH_DEC_EN is 80h (290655 8.1.30). */
+    fregs[0xe3]  = v->ich2 ? 0xff : 0x80;
     fregs[0xe8]  = 0x33;
     fregs[0xe9]  = 0x22;
     fregs[0xea]  = 0x11;
     fregs[0xeb]  = 0x00;
-    fregs[0xee]  = 0x78;
-    fregs[0xef]  = 0x56;
-    fregs[0xf0]  = 0x0f;
+    if (v->ich2) {
+        fregs[0xee] = 0x78;
+        fregs[0xef] = 0x56;
+        fregs[0xf0] = 0x0f;
+    }
 
     /* Function 1: IDE, legacy mode only (programming interface 80h), with
        no interrupt line or pin (new with the ICH3, the IDE PRM's 4.1.1):
@@ -1251,6 +1394,13 @@ ich2_reset_regs(ich2_t *dev, int wake)
     fregs[0x0a]  = 0x01;
     fregs[0x0b]  = 0x01;
     fregs[0x20]  = 0x01;
+    if (!v->ich2) {
+        /* Beige: hardwired subsystem IDs on the ICH/ICH0. */
+        fregs[0x2c] = 0x86;
+        fregs[0x2d] = 0x80;
+        fregs[0x2e] = v->ids[1] & 0xff;
+        fregs[0x2f] = v->ids[1] >> 8;
+    }
 
     /* Function 3: SMBus. */
     fregs        = dev->regs[3];
@@ -1260,6 +1410,12 @@ ich2_reset_regs(ich2_t *dev, int wake)
     fregs[0x0b]  = 0x0c;
     fregs[0x20]  = 0x01;
     fregs[0x3d]  = 0x02;
+    if (!v->ich2) {
+        fregs[0x2c] = 0x86;
+        fregs[0x2d] = 0x80;
+        fregs[0x2e] = v->ids[3] & 0xff;
+        fregs[0x2f] = v->ids[3] >> 8;
+    }
 
     for (uint8_t i = 0; i < 4; i++) {
         pci_set_irq_routing(PCI_INTA + i, PCI_IRQ_DISABLED);
@@ -1291,7 +1447,8 @@ ich2_reset(void *priv)
     ich2_ide_bm_handlers(dev);
 
     uhci_onboard_reset(dev->uhci[0]);
-    uhci_onboard_reset(dev->uhci[1]);
+    if (dev->uhci[1])
+        uhci_onboard_reset(dev->uhci[1]);
 
     smbus_piix4_remap(dev->smbus, 0x0000, 0);
     smbus_piix4_set_hostc(dev->smbus, 0x00);
@@ -1310,7 +1467,8 @@ ich2_reset(void *priv)
     ich2_gen_cntl_hi(dev);
     ich2_serirq_update(dev);
     ich2_gpi_update(dev);
-    sst_set_top_swap(!!(dev->gen_sts_hi & 0x20));
+    if (dev->v->ich2)
+        sst_set_top_swap(!!(dev->gen_sts_hi & 0x20));
 
     if (dev->ac97)
         ac97_ich_set_disabled(dev->ac97, 0, 0);
@@ -1353,13 +1511,15 @@ ich2_close(void *priv)
 }
 
 static void *
-ich2_init(UNUSED(const device_t *info))
+ich2_init(const device_t *info)
 {
     ich2_t *dev = (ich2_t *) calloc(1, sizeof(ich2_t));
 
+    dev->type       = info->local;
+    dev->v          = &ich_variants[dev->type];
     dev->freq_strap = 0x0f; /* RTCRST# default: 1111b */
 
-    const usbn_pci_id_t usb1_id = { 0x8086, 0x2442, ICH2_REV, 0x0000, 0x0000 };
+    const usbn_pci_id_t usb1_id = { 0x8086, dev->v->ids[2], dev->v->rev, 0x0000, 0x0000 };
     const usbn_pci_id_t usb2_id = { 0x8086, 0x2444, ICH2_REV, 0x0000, 0x0000 };
 
     pci_add_card(PCI_ADD_SOUTHBRIDGE, ich2_read, ich2_write, dev, &dev->pci_slot);
@@ -1381,18 +1541,25 @@ ich2_init(UNUSED(const device_t *info))
        with its legacy keyboard/mouse support SMIs through SMI_STS. */
     dev->uhci[0] = uhci_onboard_create(&usb1_id, ich2_usb1_legacy_smi, dev);
     uhci_onboard_set_irq(dev->uhci[0], &dev->pci_slot, PCI_INTD);
-    dev->uhci[1] = uhci_onboard_create(&usb2_id, ich2_usb2_legacy_smi, dev);
-    uhci_onboard_set_irq(dev->uhci[1], &dev->pci_slot, PCI_INTC);
-    /* Their SVID/SID read the IDE function's (11.1.10). */
+    /* Beige: the ICH/ICH0 have one UHCI (290655 10). */
+    if (dev->v->ich2) {
+        dev->uhci[1] = uhci_onboard_create(&usb2_id, ich2_usb2_legacy_smi, dev);
+        uhci_onboard_set_irq(dev->uhci[1], &dev->pci_slot, PCI_INTC);
+    }
+    /* Their SVID/SID read the IDE function's (11.1.10; the ICH's: 8086h and
+       the IDE function's ID, 290655 10.1.9-10). */
     uhci_onboard_set_subsys(dev->uhci[0], &dev->regs[1][0x2c]);
-    uhci_onboard_set_subsys(dev->uhci[1], &dev->regs[1][0x2c]);
+    if (dev->uhci[1])
+        uhci_onboard_set_subsys(dev->uhci[1], &dev->regs[1][0x2c]);
 
     dev->nvr   = device_add_params(&nvr_at_device, (void *) (uintptr_t) NVR_PIIX4);
     dev->smbus = device_add(&ich_smbus_device);
     smbus_piix4_set_irq_hook(dev->smbus, ich2_smbus_irq, dev);
     smbus_piix4_set_smi_hook(dev->smbus, ich2_smbus_smi, dev);
+    smbus_piix4_set_no_slave(dev->smbus, !dev->v->ich2);
 
     dev->acpi = device_add(&acpi_intel_ich2_device);
+    acpi_ich_set_type(dev->acpi, dev->v->acpi_type);
     acpi_set_slot(dev->acpi, dev->pci_slot);
     acpi_set_nvr(dev->acpi, dev->nvr);
     acpi_set_sci_hook(dev->acpi, ich2_acpi_sci, dev);
@@ -1407,6 +1574,7 @@ ich2_init(UNUSED(const device_t *info))
     /* AC'97: the audio and modem controllers on INTB. */
     dev->ac97 = device_add(&ac97_ich_device);
     ac97_ich_set_slot(dev->ac97, &dev->pci_slot, PCI_INTB);
+    ac97_ich_set_variant(dev->ac97, dev->v->ids[5], dev->v->ids[6], dev->v->rev, dev->v->ich2);
 
     dev->gpi_level = 0xffffffff;
 
@@ -1427,7 +1595,36 @@ const device_t ich2_device = {
     .name          = "Intel 82801BA (ICH2)",
     .internal_name = "ich2",
     .flags         = DEVICE_PCI,
-    .local         = 0,
+    .local         = ICH_82801BA,
+    .init          = ich2_init,
+    .close         = ich2_close,
+    .reset         = ich2_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+/* Beige: the ICH (82801AA) and ICH0 (82801AB). */
+const device_t ich_device = {
+    .name          = "Intel 82801AA (ICH)",
+    .internal_name = "ich",
+    .flags         = DEVICE_PCI,
+    .local         = ICH_82801AA,
+    .init          = ich2_init,
+    .close         = ich2_close,
+    .reset         = ich2_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t ich0_device = {
+    .name          = "Intel 82801AB (ICH0)",
+    .internal_name = "ich0",
+    .flags         = DEVICE_PCI,
+    .local         = ICH_82801AB,
     .init          = ich2_init,
     .close         = ich2_close,
     .reset         = ich2_reset,

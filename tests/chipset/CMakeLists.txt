@@ -11,4 +11,24 @@ if(BUILD_TESTING)
     )
     beige_test_cpu_shim(intel_386ex_dma_tests)
     add_test(NAME Intel386EX.DMA COMMAND intel_386ex_dma_tests)
+
+    # Beige: the 82810/82810-DC100/82810E GMCH (intel_i815.c, included by
+    # the test) with fakes for the memory map, SMRAM, PCI and graphics.
+    add_executable(intel_i810_tests intel_i810_test.c)
+    target_include_directories(intel_i810_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Intel810.GMCH COMMAND intel_i810_tests)
+
+    # Beige: the ICH/ICH0 variants of intel_ich2.c (included by the test),
+    # what it calls outside stubbed.
+    add_executable(intel_ich_tests intel_ich_test.c intel_ich_test_stubs.c)
+    target_include_directories(intel_ich_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Intel810.ICH COMMAND intel_ich_tests)
 endif()

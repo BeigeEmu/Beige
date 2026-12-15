@@ -234,6 +234,7 @@ extern uint8_t ac97_ich_pci_read(void *priv, int func, int addr);
 extern void    ac97_ich_pci_write(void *priv, int func, int addr, uint8_t val);
 extern void    ac97_ich_set_slot(void *priv, uint8_t *slotp, int pin);
 extern void    ac97_ich_set_disabled(void *priv, int audio, int modem);
+extern void    ac97_ich_set_variant(void *priv, uint16_t audio_id, uint16_t modem_id, uint8_t rev, int six_ch);
 extern const device_t ac97_ich_device;
 #endif
 

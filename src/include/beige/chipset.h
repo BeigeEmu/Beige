@@ -109,6 +109,9 @@ extern const device_t i440gx_device;
 extern const device_t i440zx_device;
 extern const device_t i815ep_device;
 extern const device_t i815e_device;
+extern const device_t i810_device;
+extern const device_t i810dc_device;
+extern const device_t i810e_device;
 extern const device_t i845_device;
 extern const device_t i450kx_device;
 extern const device_t i450gx_device;
@@ -140,8 +143,12 @@ extern const device_t slc90e66_device;
 
 /* Intel ICH2 */
 extern const device_t ich2_device;
+extern const device_t ich_device;  /* Beige: 82801AA, intel_ich2.c */
+extern const device_t ich0_device; /* Beige: 82801AB */
 extern void           ich2_set_ioapic(void *priv, void *ioapic);
 extern const device_t ich2_hub_bridge_device; /* pci_bridge.c */
+extern const device_t ich_hub_bridge_device;  /* pci_bridge.c */
+extern const device_t ich0_hub_bridge_device; /* pci_bridge.c */
 
 /* APIC devices are board-wiring entry points; chip/LAPIC internals stay opaque. */
 extern const device_t ioapic_device;
@@ -149,6 +156,7 @@ extern int            ioapic_present(void);
 extern const device_t ioapic_ami_device;
 extern const device_t ioapic_esc_device;
 extern const device_t ioapic_ich2_device;
+extern const device_t ioapic_ich_device;
 extern void           ioapic_set_mmio_base(void *ioapic, uint32_t base);
 extern int            ioapic_apic_path_active(const void *ioapic);
 extern void           ioapic_set_intr_masked(void *ioapic, int masked);
@@ -202,6 +210,11 @@ typedef struct ioapic_legacy_irq_routing_t {
    index 03h (9.5.9), version 20h with PRQ set. Its window is decoded while
    GEN_CNTL's APIC_EN (D31:F0 D1h bit 0) is set (ioapic_set_window_enabled). */
 #define IOAPIC_VARIANT_ICH2               0x00010000
+/* Beige: the I/O APIC inside the ICH (82801AA) and ICH0 (82801AB) (290655
+   8.5): the ICH2's twenty-four inputs and window enable, but version
+   00170011h, no BOOT_CONFIG, and no IRQ Pin Assertion or EOI register
+   (specification update 290677-014, specification change 7, removes them). */
+#define IOAPIC_VARIANT_ICH                0x00020000
 
 /* Append-only save ABI: loaders gate each later field by version. */
 #define IOAPIC_STATE_VERSION          13
