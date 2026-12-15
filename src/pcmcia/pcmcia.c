@@ -3,8 +3,9 @@
  *
  *             The PCMCIA settings: which PC Card controller is fitted --
  *             none, the CL-PD6722 or a plain Intel 82365SL on ISA
- *             (pcic_pd6722.c) or the Intel 82092AA on PCI with two or four
- *             sockets (pcic_i82092aa.c) -- and the
+ *             (pcic_pd6722.c), or on PCI the Intel 82092AA with two or four
+ *             sockets (pcic_i82092aa.c) or the CL-PD6729 (pcic_pd6729.c) --
+ *             and the
  *             card in each of its sockets, with a network card's link.
  *
  *             In beige.cfg:
@@ -74,6 +75,7 @@ extern const device_t apa1460_device;
 extern const device_t i82092aa_device;
 extern const device_t i82092aa_4_device;
 extern const device_t pcic_i82365sl_device;
+extern const device_t pcic_pd6729_device;
 
 int  pcmcia_enabled;
 int  pcmcia_card_type[PCMCIA_SOCKETS];
@@ -111,6 +113,7 @@ static const struct {
     { "Intel 82092AA (PCI, 2 sockets)",                  "i82092aa",    &i82092aa_device,   2, 1 },
     { "Intel 82092AA (PCI, 4 sockets)",                  "i82092aa_4",  &i82092aa_4_device, 4, 1 },
     { "Intel 82365SL (ISA, 2 sockets)",                  "i82365sl",    &pcic_i82365sl_device, 2, 0 },
+    { "Cirrus Logic CL-PD6729 (PCI, 2 sockets)",         "pcic_pd6729", &pcic_pd6729_device, 2, 1 },
     { NULL,                                              NULL,          NULL,               0, 0 }
     // clang-format on
 };
@@ -245,6 +248,20 @@ int
 pcmcia_controller_sockets(int type)
 {
     return ((type >= 0) && (type < pcmcia_controller_count())) ? controllers[type].sockets : 0;
+}
+
+const device_t *
+pcmcia_controller_get_device(int type)
+{
+    return ((type >= 0) && (type < pcmcia_controller_count())) ? controllers[type].dev : NULL;
+}
+
+int
+pcmcia_controller_has_config(int type)
+{
+    const device_t *dev = pcmcia_controller_get_device(type);
+
+    return dev && (dev->config != NULL);
 }
 
 int

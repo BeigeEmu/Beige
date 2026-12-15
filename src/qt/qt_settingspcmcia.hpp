@@ -64,9 +64,11 @@ private:
     bool cardSettingsChanged(int s) const;
 
     int        machineId { 0 };
-    QComboBox *enable;
-    QLabel    *hint;
-    Socket     sock[PCMCIA_SOCKETS];
+    QComboBox   *enable;
+    QPushButton *configure;   /* the controller's own settings */
+    int          ctlCfgChanged = 0;
+    QLabel      *hint;
+    Socket       sock[PCMCIA_SOCKETS];
 };
 
 #endif // QT_SETTINGSPCMCIA_HPP

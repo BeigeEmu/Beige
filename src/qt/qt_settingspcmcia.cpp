@@ -55,20 +55,23 @@ SettingsPcmcia::SettingsPcmcia(QWidget *parent)
 {
     auto *layout = new QVBoxLayout(this);
 
-    /* Beige: the controller, a card of its own: the CL-PD6722 on ISA or the
-       Intel 82092AA on PCI. */
+    /* Beige: the controller, a card of its own: the CL-PD6722 on ISA, or the
+       Intel 82092AA or the CL-PD6729 on PCI. */
     auto *ctlRow = new QHBoxLayout;
     enable       = new QComboBox;
+    configure    = new QPushButton(tr("Configure"));
     for (int c = 0; c < pcmcia_controller_count(); c++)
         enable->addItem((c == PCMCIA_CONTROLLER_NONE) ? tr("None") : tr(pcmcia_controller_get_name(c)), c);
     enable->setCurrentIndex(qMax(0, enable->findData(pcmcia_enabled)));
     enable->setToolTip(tr("An Intel 82365SL-compatible PC Card (PCMCIA) controller, as found in laptops and on "
                           "PC Card adapter cards:\n"
                           "the Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\n"
-                          "the Intel 82092AA, a PCI card with two or four sockets.\n"
+                          "the Intel 82092AA, a PCI card with two or four sockets, or\n"
+                          "the Cirrus Logic CL-PD6729, a PCI card with two sockets.\n"
                           "DOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."));
     ctlRow->addWidget(new QLabel(tr("PC Card controller:")));
     ctlRow->addWidget(enable, 1);
+    ctlRow->addWidget(configure);
     layout->addLayout(ctlRow);
 
     hint = new QLabel;
@@ -149,7 +152,13 @@ SettingsPcmcia::SettingsPcmcia(QWidget *parent)
     }
     layout->addStretch();
 
-    connect(enable, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateState(); });
+    connect(enable, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        ctlCfgChanged = 0;
+        updateState();
+    });
+    connect(configure, &QPushButton::clicked, this, [this]() {
+        ctlCfgChanged |= DeviceConfig::ConfigureDevice(pcmcia_controller_get_device(controller()));
+    });
     onCurrentMachineChanged(::machine);
 }
 
@@ -193,6 +202,7 @@ SettingsPcmcia::updateState()
     for (int c = 1; model && (c < enable->count()); c++)
         model->item(c)->setEnabled(fits(enable->itemData(c).toInt()));
     enable->setEnabled(isa || pci);
+    configure->setEnabled(pcmcia_controller_has_config(controller()));
     if (!isa && !pci) {
         why = tr("The PC Card controllers are ISA and PCI cards, and this machine has neither slot.");
         fix = tr("Choose a machine with ISA or PCI slots on the Machine page to fit one.");
@@ -263,14 +273,14 @@ SettingsPcmcia::cardSettingsChanged(int s) const
 /* Beige: PC Cards are hot-pluggable, so with the controller fitted
    before and after, a card put in, taken out, swapped or reconfigured is a
    soft change: save() hands it to the sockets as the PC Card icon does.
-   Fitting, removing or changing the controller (an ISA or PCI card) takes
-   a hard reset. */
+   Fitting, removing, changing or reconfiguring the controller (an ISA or
+   PCI card) takes a hard reset. */
 int
 SettingsPcmcia::changed()
 {
     const int type = controller();
 
-    if (type != pcmcia_enabled)
+    if ((type != pcmcia_enabled) || ctlCfgChanged)
         return SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET;
     if (type == PCMCIA_CONTROLLER_NONE)
         return 0;
@@ -313,6 +323,7 @@ SettingsPcmcia::save(int soft)
     }
 
     pcmcia_enabled = controller();
+    ctlCfgChanged  = 0;
     for (int s = 0; s < PCMCIA_SOCKETS; s++) {
         if (soft && (type[s] != pcmcia_card_type[s]))
             pcmcia_request_card(s, type[s]);
