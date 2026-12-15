@@ -132,6 +132,7 @@ static SCSI_CARD scsi_cards[] = {
     { &dc390_pci_device,         },
     /* NEC PC-98 C-BUS */
     { &scsi_pc9801_55_device,    },
+    { &scsi_iodata_sc98_device,  },
     { NULL,                      },
     // clang-format on
 };
