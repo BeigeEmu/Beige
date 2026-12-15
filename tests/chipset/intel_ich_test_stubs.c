@@ -75,3 +75,16 @@ long long uhci_onboard_set_irq(void) { return 0; }
 long long uhci_onboard_set_subsys(void) { return 0; }
 long long uhci_pci_read(void) { return 0; }
 long long uhci_pci_write(void) { return 0; }
+
+/* What the ICH2's remaining items (ich2-rest) call outside the chip. */
+long long acpi_ich_pirq_activity(void) { return 0; }
+long long acpi_ich_set_gpi(void) { return 0; }
+long long acpi_ich_set_gpi_pin_hook(void) { return 0; }
+int fpu_ferr_irq_off;
+long long io_set_float_hook(void) { return 0; }
+long long io_set_floated(void) { return 0; }
+void *pci_pirq_activity_hook;
+void *pci_pirq_activity_priv;
+long long pic_kbd_latch(void) { return 0; }
+long long pic_mouse_latch(void) { return 0; }
+long long pic_set_serirq_block(void) { return 0; }

@@ -327,8 +327,13 @@ static void
 ich2_gpi_update(ich2_t *dev)
 {
     const uint32_t gpi = (ich2_gpio_dword(dev, 0x00) | ~dev->v->gpio_wmask[0]) & ich2_gpio_dword(dev, 0x04);
+    uint32_t       act = dev->gpi_level ^ ich2_gpio_dword(dev, 0x2c);
 
-    acpi_ich_set_gpi(dev->acpi, (uint16_t) ((dev->gpi_level ^ ich2_gpio_dword(dev, 0x2c)) & gpi & (dev->v->ich2 ? 0x39db : 0x3be3)));
+    /* Beige: the ICH/ICH0's GPI is active low, high with GP_INV set
+       (290655 8.8.3.9): its boards' pulled-up pins are inactive. */
+    if (!dev->v->ich2)
+        act = ~act;
+    acpi_ich_set_gpi(dev->acpi, (uint16_t) (act & gpi & (dev->v->ich2 ? 0x39db : 0x3be3)));
 }
 
 /* A GPI pin driven from outside (automation "acpi gpi <n> <level>"). */
