@@ -2922,9 +2922,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     is a power-on (`pc_reset_hard()`; the S3-style device reset left the CUSL2-C's BIOS on its warm path, hung at
     0000:0010); with none armed Beige exits as before (Windows' _PTS turns off GPEs it does not wake on). The LAN
     (8086:2449 rev 03h behind the hub bridge, 82559 MAC, PME to GPE0) is `ich2_lan_onboard_device`, on the M6TSL
-    (Network "internal"). Windows 2000 SP4's e100b.sys has no 2449 entry; forced through an edited net557.inf it
-    reports Code 10, while the same guest runs an add-in 82559C (1229) -- Intel's PRO/100 VE driver is untried (not
-    in the library). Windows 2000 on the 815EP boards: neither BIOS builds a MADT, so a disk with the ACPI APIC HAL
+    (Network "internal"). Subsystem IDs 0000h (blank EEPROM word Ah), PHY 82562ET (02A8h/0330h), EEPROM word 5 =
+    0201h. Works under Windows 2000 SP4 with Intel's PRO/100 driver 8.0.47.0 (`Driver ISOs\Intel PRO-100 (8255x,
+    82562) Win2000 driver 8.0.47.0.iso`): DHCP, ping, live disable/enable. SP4's own e100b.sys has no 2449 entry (forced
+    through an edited INF: Code 10). Windows 2000 on the 815EP boards: neither BIOS builds a MADT, so a disk with the ACPI APIC HAL
     halts in early boot as a real board would; with `/HAL=halacpi.dll` (ACPI PIC) the P4B's disk boots to the
     desktop on the M6TSL.
     Intel 810 (2026-12-15, branch `i810`; report `F:\Claude\Beige\Reports\i810 chipset 2026-12-15.md`; datasheets in
