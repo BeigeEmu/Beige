@@ -79,6 +79,10 @@ static void (*irq_callback)(uint16_t, int, void *);
 static void *irq_callback_priv;
 
 static uint16_t latched_irqs   = 0x0000;
+/* Beige: IRQ lines that reach the 8259s only through a serial IRQ stream
+   the south bridge is not decoding (the ICH2's SERIRQ_CNTL SIRQEN clear):
+   raising them does nothing (pic_set_serirq_block()). */
+static uint16_t serirq_block   = 0x0000;
 static int16_t  irq_vector_override[8] = {
     -1, -1, -1, -1, -1, -1, -1, -1
 };
@@ -943,6 +947,12 @@ pic_set_pci(void)
 }
 
 void
+pic_set_serirq_block(uint16_t mask)
+{
+    serirq_block = mask;
+}
+
+void
 pic_kbd_latch(int enable)
 {
     pic_log("PIC keyboard latch now %sabled\n", enable ? "en" : "dis");
@@ -981,6 +991,7 @@ pic_reset_hard(void)
     /* Explicitly reset the latches. */
     kbd_latch = mouse_latch = 0;
     latched_irqs = 0x0000;
+    serirq_block = 0x0000;
 
     /* The situation is as follows: There is a giant mess when it comes to these latches on real hardware,
        to the point that there's even boards with board-level latched that get used in place of the latches
@@ -1210,6 +1221,12 @@ picint_lines(uint16_t num, int level, int set, uint8_t *irq_state, int to_ioapic
      */
     if (update_pending == NULL)
         return;
+
+    if (set && (num & serirq_block)) {
+        num &= ~serirq_block;
+        if (!num)
+            return;
+    }
 
     /* In cascade mode, ignore all slave IRQ's and translate IRQ 2 to IRQ 9
        on AT+. In dual mode 0-7 belong to the first controller and 8-15 to

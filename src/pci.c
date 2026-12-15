@@ -424,6 +424,12 @@ pci_apic_direct_intin(uint8_t intin, uint8_t irq_line, int set, uint8_t *irq_sta
         (void) pci_apic_intin_irq(intin, 1, set, NULL);
 }
 
+/* Beige: told of every raise of a PIRQ line (0 = PIRQA), for a south
+   bridge's activity status (the ICH2's DEVACT_STS PIRQ bits). pci_init()
+   clears it. */
+void (*pci_pirq_activity_hook)(void *priv, int pirq) = NULL;
+void  *pci_pirq_activity_priv                        = NULL;
+
 /* PCI raise IRQ: the first parameter is slot if < PCI_MIRQ_BASE, MIRQ if >= PCI_MIRQ_BASE
                   and < PCI_DIRQ_BASE, and direct IRQ line if >= PCI_DIRQ_BASE (RichardG's
                   hack that may no longer be needed). */
@@ -485,6 +491,9 @@ pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state)
                             pirq_wired         = !ioapic_pirq_steered_isa();
                         }
 
+                        if (set && (pci_pirq_activity_hook != NULL))
+                            pci_pirq_activity_hook(pci_pirq_activity_priv, irq_routing);
+
                         irq_line = pci_irqs[irq_routing];
                         /* Ignore what was provided to us as a parameter and override it with whatever
                            the chipset is set to. */
@@ -528,6 +537,9 @@ pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state)
                     direct_intin_route = 1;
                     pirq_wired         = !ioapic_pirq_steered_isa();
                 }
+
+                if (set && (pci_pirq_activity_hook != NULL))
+                    pci_pirq_activity_hook(pci_pirq_activity_priv, slot);
 
                 irq_line    = pci_irqs[slot];
 
@@ -1641,6 +1653,8 @@ pci_slots_clear(void)
 void
 pci_init(int flags)
 {
+    pci_pirq_activity_hook = NULL;
+    pci_pirq_activity_priv = NULL;
     int c;
 
     pci_base = 0xc000;

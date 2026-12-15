@@ -83,6 +83,16 @@ typedef struct io_claim_t {
 static io_claim_t io_claims[IO_CLAIMS];
 static uint8_t    io_claimed[NPORTS / 8];
 
+/* Beige: ports a chipset bridge does not pass on (io_set_floated()): an
+   LPC bridge with positive decoding leaves a range it does not decode to
+   no one, and the ICH2 holds back a monitored cycle it does not forward.
+   A port with a claim or floated has its io_claimed bit set. The hook, if
+   any, sees each floated byte cycle first and may still let it through by
+   returning 0. */
+static uint8_t io_floated[NPORTS / 8];
+static int   (*io_float_hook)(uint16_t port, uint8_t write, uint8_t val, void *priv) = NULL;
+static void   *io_float_priv = NULL;
+
 /* Beige: what a claimed read returns, when its claim function gave one
    (io_claim_read_value()); -1 leaves the bus floating. */
 static int io_claim_value = -1;
@@ -149,6 +159,9 @@ io_init(void)
 
     memset(io_claims, 0x00, sizeof(io_claims));
     memset(io_claimed, 0x00, sizeof(io_claimed));
+    memset(io_floated, 0x00, sizeof(io_floated));
+    io_float_hook = NULL;
+    io_float_priv = NULL;
 
     io_fast_machine = -2;
 }
@@ -177,10 +190,48 @@ io_set_claim(uint16_t port, int (*claim)(uint16_t port, uint8_t write, uint8_t v
     io_claims[i].func = claim;
     io_claims[i].priv = priv;
 
-    if (claim != NULL)
+    if ((claim != NULL) || (io_floated[port >> 3] & (1 << (port & 7))))
         io_claimed[port >> 3] |= (1 << (port & 7));
     else
         io_claimed[port >> 3] &= ~(1 << (port & 7));
+}
+
+static int
+io_has_claim(uint16_t port)
+{
+    for (int i = 0; i < IO_CLAIMS; i++) {
+        if ((io_claims[i].func != NULL) && (io_claims[i].port == port))
+            return 1;
+    }
+    return 0;
+}
+
+void
+io_set_floated(uint16_t base, uint16_t size, int on)
+{
+    for (uint32_t port = base; (port < (uint32_t) base + size) && (port < NPORTS); port++) {
+        if (on) {
+            io_floated[port >> 3] |= (1 << (port & 7));
+            io_claimed[port >> 3] |= (1 << (port & 7));
+        } else {
+            io_floated[port >> 3] &= ~(1 << (port & 7));
+            if (!io_has_claim(port))
+                io_claimed[port >> 3] &= ~(1 << (port & 7));
+        }
+    }
+}
+
+int
+io_is_floated(uint16_t port)
+{
+    return !!(io_floated[port >> 3] & (1 << (port & 7)));
+}
+
+void
+io_set_float_hook(int (*hook)(uint16_t port, uint8_t write, uint8_t val, void *priv), void *priv)
+{
+    io_float_hook = hook;
+    io_float_priv = priv;
 }
 
 /* Returns 1 when the chipset keeps this byte cycle from the port's handlers. */
@@ -192,8 +243,18 @@ io_claim_byte(uint16_t port, uint8_t write, uint8_t val)
 
     io_claim_value = -1;
     for (int i = 0; i < IO_CLAIMS; i++) {
-        if ((io_claims[i].func != NULL) && (io_claims[i].port == port))
-            return io_claims[i].func(port, write, val, io_claims[i].priv);
+        if ((io_claims[i].func != NULL) && (io_claims[i].port == port)) {
+            if (io_claims[i].func(port, write, val, io_claims[i].priv))
+                return 1;
+            break;
+        }
+    }
+
+    if (io_floated[port >> 3] & (1 << (port & 7))) {
+        io_claim_value = -1;
+        if (io_float_hook != NULL)
+            return io_float_hook(port, write, val, io_float_priv);
+        return 1;
     }
 
     return 0;

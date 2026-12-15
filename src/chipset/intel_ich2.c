@@ -17,13 +17,18 @@
  *          and its specification update (298242-027). The I/O APIC is
  *          ioapic.c's (IOAPIC_VARIANT_ICH2, on the boards that describe it:
  *          the P4B), decoded while GEN_CNTL's APIC_EN is set; the TCO timer
- *          and the power management are acpi.c's. Not emulated: the LAN
- *          controller (device 8 behind the bridge; the P4B has none), the
- *          LPC decode ranges (every LPC device decodes as it would on ISA),
- *          the IRQ1/IRQ12 latches and COPR_ERR_EN (FERR# always gives
- *          IRQ13), GPI events (no board drives a GPI), the PIRQ activity
- *          bits of DEVACT_STS, and holding back a trapped cycle (the
- *          device activity traps let it through).
+ *          and the power management are acpi.c's. The LAN controller
+ *          (device 8 behind the bridge, an 82559-compatible MAC) is
+ *          net_i8255x.c's ich2_lan_onboard_device, on the boards that have
+ *          its PHY (the M6TSL). With POS_DEC_EN the Super I/O ranges LPC_EN
+ *          and GEN1/GEN2_DEC leave off float (io_set_floated()); monitors
+ *          4-7 without MONn_FWD_EN hold their cycles back; IRQ1LEN/IRQ12LEN
+ *          are pic.c's latches, COPR_ERR_EN gates FERR# (fpu_ferr_irq_off),
+ *          SIRQEN the serial IRQs (pic_set_serirq_block()); GPI levels set
+ *          GPE1_STS (automation "acpi gpi"). Not emulated: the sound, MIDI,
+ *          AdLib and game ranges of LPC_EN (a PCI card's legacy ports cannot
+ *          be told from an LPC device's), the serial IRQ stream's modes, and
+ *          the wake-up packet filters of the LAN controller.
  *
  * Authors: Miran Grca, <mgrca8@gmail.com>
  *
@@ -80,7 +85,9 @@ typedef struct ich2_trap_t {
     int8_t         which; /* a DEVACT_STS bit, or 16 + monitor */
     int8_t         drive; /* an IDE drive the access must select, or -1 */
     uint16_t       base;
+    uint16_t       size;
     uint16_t       mask;  /* a monitor's address bits that are not decoded */
+    uint8_t        on;    /* trapping now */
 } ich2_trap_t;
 
 typedef struct ich2_t {
@@ -107,6 +114,8 @@ typedef struct ich2_t {
     uint8_t        tco_irq_state;
     uint8_t        smbus_irq_state;
     ich2_trap_t    traps[ICH2_TRAPS];
+    uint16_t       held_base[4]; /* monitors 4-7: a range whose cycles are held back (not forwarded), */
+    uint16_t       held_size[4]; /* its size (0: none) */
 } ich2_t;
 
 #ifdef ENABLE_ICH2_LOG
@@ -231,6 +240,34 @@ ich2_gpio_read(uint16_t port, void *priv)
     return ret;
 }
 
+static uint32_t
+ich2_gpio_dword(const ich2_t *dev, uint8_t reg)
+{
+    return dev->gpio[reg] | (dev->gpio[reg + 1] << 8) | (dev->gpio[reg + 2] << 16) | ((uint32_t) dev->gpio[reg + 3] << 24);
+}
+
+/* GPE1_STS follows the GPIs (9.8.3.11): GPI[15:0] that are GPIOs (USE_SEL,
+   or a pin with no other function) and inputs (GP_IO_SEL), at their active
+   level: high, or low with GP_INV set (9.10.6; the ICH4's datasheet says
+   the same; the ICH2's GPE1_STS text has it the other way round). */
+static void
+ich2_gpi_update(ich2_t *dev)
+{
+    const uint32_t gpi = (ich2_gpio_dword(dev, 0x00) | ~ich2_gpio_wmask[0]) & ich2_gpio_dword(dev, 0x04);
+
+    acpi_ich_set_gpi(dev->acpi, (uint16_t) ((dev->gpi_level ^ ich2_gpio_dword(dev, 0x2c)) & gpi & 0x39db));
+}
+
+/* A GPI pin driven from outside (automation "acpi gpi <n> <level>"). */
+static void
+ich2_gpi_pin(void *priv, int n, int level)
+{
+    ich2_t *dev = (ich2_t *) priv;
+
+    dev->gpi_level = (dev->gpi_level & ~(1u << n)) | ((uint32_t) !!level << n);
+    ich2_gpi_update(dev);
+}
+
 static void
 ich2_gpio_write(uint16_t port, uint8_t val, void *priv)
 {
@@ -245,10 +282,13 @@ ich2_gpio_write(uint16_t port, uint8_t val, void *priv)
         case 0x18 ... 0x1b:
             mask = ich2_gpio_wmask[(reg < 0x08) ? (reg >> 2) : ((reg < 0x18) ? 2 : 3)] >> ((reg & 3) << 3);
             dev->gpio[reg] = (dev->gpio[reg] & ~mask) | (val & mask);
+            if (reg < 0x08)
+                ich2_gpi_update(dev);
             break;
         case 0x2c ... 0x2f:
             /* GPI_INV: the inputs (9.10.6). */
             dev->gpio[reg] = val & (0x000039db >> ((reg & 3) << 3));
+            ich2_gpi_update(dev);
             break;
         default:
             break;
@@ -317,6 +357,57 @@ ich2_apic_window(ich2_t *dev)
 {
     if (dev->ioapic != NULL)
         ioapic_set_window_enabled(dev->ioapic, !!(dev->regs[0][0xd1] & 0x01));
+}
+
+/* GEN_CNTL 15:8 (D1h, 9.1.22): IRQ1LEN and IRQ12LEN latch the keyboard
+   and mouse interrupts until a read of port 60h; COPR_ERR_EN lets FERR#
+   raise IRQ 13 (held until a write to port F0h, which also drives IGNNE#):
+   clear, "FERR# will not generate IRQ13 nor IGNNE#". All three are 0 at
+   reset. */
+static void
+ich2_gen_cntl_hi(const ich2_t *dev)
+{
+    const uint8_t v = dev->regs[0][0xd1];
+
+    pic_kbd_latch(!!(v & 0x10));
+    pic_mouse_latch(!!(v & 0x08));
+    fpu_ferr_irq_off = !(v & 0x20);
+}
+
+/* SERIRQ_CNTL SIRQEN (64h bit 7, 0 at reset, 9.1.15): serial IRQs (the
+   Super I/O's: the keyboard, mouse, serial and parallel ports, floppy) are
+   only taken while it is set. The ICH2's own sources -- the timer, RTC,
+   FERR#, IDE, the PIRQs it steers, SCI and the TCO interrupt -- are not on
+   the serial stream: an IRQ line one of those uses is never blocked. */
+static void
+ich2_serirq_update(const ich2_t *dev)
+{
+    static const uint8_t sci_irq[4] = { 9, 10, 11, 9 };
+    const uint8_t       *fregs      = dev->regs[0];
+    uint16_t             block      = 0x0000;
+
+    if (!(fregs[0x64] & 0x80)) {
+        static const uint8_t pirq[8] = { 0x60, 0x61, 0x62, 0x63, 0x68, 0x69, 0x6a, 0x6b };
+
+        block = 0x1efa; /* IRQ 1, 3-7, 9-12 */
+        for (int i = 0; i < 8; i++) {
+            if (!(fregs[pirq[i]] & 0x80))
+                block &= ~(1 << (fregs[pirq[i]] & 0x0f));
+        }
+        if (!(fregs[0x44] & 0x04))
+            block &= ~(1 << sci_irq[fregs[0x44] & 0x03]);
+        if ((fregs[0x54] & 0x08) && ((fregs[0x54] & 0x07) < 3))
+            block &= ~(1 << (9 + (fregs[0x54] & 0x07)));
+    }
+    pic_set_serirq_block(block);
+}
+
+static void
+ich2_pirq_activity(void *priv, int pirq)
+{
+    const ich2_t *dev = (ich2_t *) priv;
+
+    acpi_ich_pirq_activity(dev->acpi, pirq);
 }
 
 /* The TCO interrupt (TCO_CNTL 54h, 9.1.13): with TCO_INT_EN, IRQ 9-11 or,
@@ -404,8 +495,12 @@ ich2_trap_set(ich2_t *dev, int n, int which, int drive, uint16_t base, uint16_t 
     trap->which = which;
     trap->drive = drive;
     trap->base  = base;
-    io_trap_remap(trap->trap, size && acpi_ich_trap_wanted(dev->acpi, which), base, size ? size : 1);
+    trap->size  = size;
+    trap->on    = size && acpi_ich_trap_wanted(dev->acpi, which);
+    io_trap_remap(trap->trap, trap->on, base, size ? size : 1);
 }
+
+static void ich2_lpc_decode(ich2_t *dev);
 
 /* The ranges follow the LPC decode registers (COM_DEC, FDD/LPT_DEC,
    SND_DEC: 9.1.25-27) and the monitors' base and mask (9.8.1.6-7). */
@@ -450,6 +545,183 @@ ich2_trap_update(void *priv)
         dev->traps[n].mask = mask;
         ich2_trap_set(dev, n++, 16 + 4 + m, -1, base & ~(size - 1), size);
     }
+
+    ich2_lpc_decode(dev);
+}
+
+/* ------------------------------------------------------- LPC decoding --- */
+
+/* With POS_DEC_EN (GEN_CNTL bit 0) clear, the default, the ICH2 decodes
+   subtractively: a cycle no PCI device claims goes to LPC, whatever LPC_EN
+   says. With it set, only the ranges LPC_EN (E6h-E7h, 9.1.28), GEN1_DEC
+   (E4h: 128 bytes at bits 15:7, 9.1.27) and GEN2_DEC (ECh: 16 bytes at
+   15:4, 9.1.29) enable reach LPC, and the rest master-aborts: reads float,
+   writes are lost (9.1.22). Beige floats the Super I/O's ranges that are not
+   enabled -- the COM, LPT and FDC choices, the KBC, the microcontroller
+   (62h/66h) and the configuration ports 2Eh/4Eh. The sound, MIDI, AdLib and
+   game ranges are left alone: in Beige a PCI sound card's legacy ports are
+   I/O handlers just like an LPC device's, and floating them would silence
+   the card that a real one would positively decode. COM ranges 220h/228h/
+   238h (an SB16's) are left alone for the same reason.
+
+   A monitor (4-7) whose MONn_FWD_EN (TRP_FWD_EN, C0h) is set always
+   forwards its range to LPC, "independent of the POS_DEC_EN bit"; one whose
+   bit is clear, with its SMI# enabled in MON_SMI, holds back a cycle to an
+   LPC target: SMI# is raised, the cycle is not forwarded (9.8.1.5-6). A
+   held read floats. Ports the ICH2 claims for itself (below 100h but the
+   KBC, MC and configuration ports; IDE; its own PM and GPIO blocks) are
+   never held: "the cycle will complete to the intended target". */
+static const struct {
+    uint16_t base;
+    uint8_t  size;
+    uint8_t  sel;  /* 0: always this range; COM: 1 COMA, 2 COMB; 3 LPT; 4 FDC */
+    uint16_t en;   /* its LPC_EN bit */
+} ich2_lpc_ranges[] = {
+    { 0x3f8, 8, 1, 0x0001 }, { 0x2f8, 8, 1, 0x0001 }, { 0x2e8, 8, 1, 0x0001 }, { 0x338, 8, 1, 0x0001 }, { 0x3e8, 8, 1, 0x0001 },
+    { 0x378, 8, 3, 0x0004 }, { 0x778, 8, 3, 0x0004 }, { 0x278, 8, 3, 0x0004 }, { 0x678, 8, 3, 0x0004 },
+    { 0x3bc, 4, 3, 0x0004 }, { 0x7bc, 4, 3, 0x0004 },
+    { 0x3f0, 6, 4, 0x0008 }, { 0x3f7, 1, 4, 0x0008 }, { 0x370, 6, 4, 0x0008 }, { 0x377, 1, 4, 0x0008 },
+    { 0x060, 1, 0, 0x0400 }, { 0x064, 1, 0, 0x0400 },
+    { 0x062, 1, 0, 0x0800 }, { 0x066, 1, 0, 0x0800 },
+    { 0x02e, 2, 0, 0x1000 }, { 0x04e, 2, 0, 0x2000 }
+};
+
+/* Whether a range of ich2_lpc_ranges[] is the one its decode register
+   selects: COMA/COMB (COM_DEC, E0h), LPT and FDC (FDD/LPT_DEC, E1h). */
+static int
+ich2_lpc_selected(const ich2_t *dev, int i)
+{
+    static const uint16_t com[8] = { 0x3f8, 0x2f8, 0x220, 0x228, 0x238, 0x2e8, 0x338, 0x3e8 };
+    static const uint16_t lpt[4] = { 0x378, 0x278, 0x3bc, 0x000 };
+    const uint8_t        *fregs  = dev->regs[0];
+    const uint16_t        base   = ich2_lpc_ranges[i].base;
+
+    switch (ich2_lpc_ranges[i].sel) {
+        case 1: {
+            const int a = (com[fregs[0xe0] & 7] == base) && (fregs[0xe6] & 0x01);
+            const int b = (com[(fregs[0xe0] >> 4) & 7] == base) && (fregs[0xe6] & 0x02);
+
+            return a || b;
+        }
+        case 3:
+            /* LPT_DEC: the port and its ECP registers 400h above. */
+            return ((base & 0x3ff) == lpt[fregs[0xe1] & 3]) && (fregs[0xe6] & 0x04);
+        case 4:
+            return ((base & 0x3f0) == ((fregs[0xe1] & 0x10) ? 0x370 : 0x3f0)) && (fregs[0xe6] & 0x08);
+        default:
+            return !!((fregs[0xe6] | (fregs[0xe7] << 8)) & ich2_lpc_ranges[i].en);
+    }
+}
+
+static int
+ich2_lpc_in(uint16_t port, uint16_t base, uint16_t size)
+{
+    return size && (port >= base) && (port < (base + size));
+}
+
+/* Ports that are the ICH2's own, never forwarded to LPC (and so never held). */
+static int
+ich2_port_internal(const ich2_t *dev, uint16_t port)
+{
+    if (port < 0x100)
+        return !((port == 0x2e) || (port == 0x2f) || (port == 0x4e) || (port == 0x4f) ||
+                 (port == 0x60) || (port == 0x62) || (port == 0x64) || (port == 0x66));
+    if (((port & 0xfff8) == 0x170) || ((port & 0xfff8) == 0x1f0) || (port == 0x376) || (port == 0x3f6) ||
+        (port == 0x4d0) || (port == 0x4d1) || ((port & 0xfff8) == 0xcf8))
+        return 1;
+    if ((dev->regs[0][0x44] & 0x10) && ich2_lpc_in(port, dev->acpi_base, 0x80))
+        return 1;
+    if ((dev->regs[0][0x5c] & 0x10) && ich2_lpc_in(port, dev->gpio_base, 0x40))
+        return 1;
+    return 0;
+}
+
+static void
+ich2_lpc_decode(ich2_t *dev)
+{
+    const uint8_t *fregs = dev->regs[0];
+    const int      pos   = fregs[0xd0] & 0x01;
+    const uint16_t gen1  = (fregs[0xe4] | (fregs[0xe5] << 8));
+    const uint16_t gen2  = (fregs[0xec] | (fregs[0xed] << 8));
+
+    for (size_t i = 0; i < (sizeof(ich2_lpc_ranges) / sizeof(ich2_lpc_ranges[0])); i++)
+        io_set_floated(ich2_lpc_ranges[i].base, ich2_lpc_ranges[i].size, 0);
+    for (int m = 0; m < 4; m++) {
+        if (dev->held_size[m])
+            io_set_floated(dev->held_base[m], dev->held_size[m], 0);
+        dev->held_size[m] = 0;
+    }
+
+    if (pos) {
+        for (size_t i = 0; i < (sizeof(ich2_lpc_ranges) / sizeof(ich2_lpc_ranges[0])); i++) {
+            if (ich2_lpc_selected(dev, (int) i))
+                continue;
+            for (uint16_t p = ich2_lpc_ranges[i].base; p < (ich2_lpc_ranges[i].base + ich2_lpc_ranges[i].size); p++) {
+                int fwd = ((gen1 & 0x0001) && ich2_lpc_in(p, gen1 & 0xff80, 0x80)) ||
+                          ((gen2 & 0x0001) && ich2_lpc_in(p, gen2 & 0xfff0, 0x10));
+
+                for (int m = 0; (m < 4) && !fwd; m++) {
+                    const ich2_trap_t *t = &dev->traps[ICH2_TRAPS - 4 + m];
+
+                    fwd = (fregs[0xc0] & (0x10 << m)) && ich2_lpc_in(p, t->base, t->size) &&
+                          ((p & ~t->mask) == (t->base & ~t->mask));
+                }
+                if (!fwd)
+                    io_set_floated(p, 1, 1);
+            }
+        }
+    }
+
+    /* Monitors 4-7 holding their cycles back. */
+    for (int m = 0; m < 4; m++) {
+        const ich2_trap_t *t = &dev->traps[ICH2_TRAPS - 4 + m];
+
+        if (!t->on || (fregs[0xc0] & (0x10 << m)) || ich2_port_internal(dev, t->base))
+            continue;
+        dev->held_base[m] = t->base;
+        dev->held_size[m] = t->size;
+        io_set_floated(t->base, t->size, 1);
+    }
+}
+
+/* A floated byte cycle (io.c): a held monitor's raises its traps (the
+   device ones on the same port too) and stays held; any other floats. */
+static int
+ich2_float_hook(uint16_t port, uint8_t write, uint8_t val, void *priv)
+{
+    ich2_t *dev     = (ich2_t *) priv;
+    int     in_held = 0;
+    int     held    = 0;
+
+    for (int m = 0; m < 4; m++) {
+        const ich2_trap_t *t = &dev->traps[ICH2_TRAPS - 4 + m];
+
+        if (ich2_lpc_in(port, dev->held_base[m], dev->held_size[m])) {
+            in_held = 1;
+            if ((port & ~t->mask) == (t->base & ~t->mask))
+                held = 1;
+        }
+    }
+    /* A port of a held block that the monitor's mask does not match is not
+       the monitor's: it goes on, unless the LPC decoding floats it too. */
+    if (in_held && !held) {
+        int floated = 0;
+
+        if (dev->regs[0][0xd0] & 0x01) {
+            for (size_t i = 0; i < (sizeof(ich2_lpc_ranges) / sizeof(ich2_lpc_ranges[0])); i++) {
+                if (ich2_lpc_in(port, ich2_lpc_ranges[i].base, ich2_lpc_ranges[i].size) && !ich2_lpc_selected(dev, (int) i))
+                    floated = 1;
+            }
+        }
+        return floated;
+    }
+    if (held) {
+        for (int i = 0; i < ICH2_TRAPS; i++) {
+            if (dev->traps[i].on && ich2_lpc_in(port, dev->traps[i].base, dev->traps[i].size))
+                ich2_trap_io(1, port, write, val, &dev->traps[i]);
+        }
+    }
+    return 1;
 }
 
 void
@@ -570,6 +842,7 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             case 0x44:
                 fregs[0x44] = val & 0x17;
                 ich2_acpi_handlers(dev);
+                ich2_serirq_update(dev);
                 break;
             case 0x4e: {
                 /* BIOS_CNTL: BIOSWE, BLE (write once). BIOSWE going 0 to 1
@@ -586,6 +859,7 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 /* TCO_CNTL: TCO_INT_EN, TCO_INT_SEL; 7:4 reserved. */
                 fregs[0x54] = val & 0x0f;
                 ich2_tco_route(dev);
+                ich2_serirq_update(dev);
                 break;
             case 0x58:
                 fregs[0x58] = (val & 0xc0) | 0x01;
@@ -613,10 +887,12 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 fregs[addr] = val & 0x8f;
                 pci_set_irq_routing(PCI_INTA + (addr & 0x03) + ((addr & 0x08) ? 4 : 0),
                                     ((val & 0x80) || ((0x2107 >> (val & 0x0f)) & 1)) ? PCI_IRQ_DISABLED : (val & 0x0f));
+                ich2_serirq_update(dev);
                 break;
             case 0x64:
-                /* SERIRQ_CNTL: mode, SIRQSZ, SFPW (9.1.15). */
+                /* SERIRQ_CNTL: SIRQEN, mode, SIRQSZ, SFPW (9.1.15). */
                 fregs[0x64] = val;
+                ich2_serirq_update(dev);
                 break;
             case 0x88:
                 /* D31_ERR_CFG: SERR_DTT_EN, SERR_RTA_EN. */
@@ -660,9 +936,9 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                                                  (fregs[0xba] << 16) | ((uint32_t) fregs[0xbb] << 24));
                 break;
             case 0xc0:
-                /* TRP_FWD_EN: monitors 7:4 (9.8.1.5). Trapped cycles are
-                   always forwarded here. */
+                /* TRP_FWD_EN: monitors 7:4 (9.8.1.5, ich2_lpc_decode()). */
                 fregs[0xc0] = val & 0xf0;
+                ich2_trap_update(dev);
                 break;
             case 0xc4 ... 0xcb:
                 /* MON[4:7]_TRP_RNG (9.8.1.6). */
@@ -680,11 +956,14 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 fregs[0xd0] = val & 0xc7;
                 /* ALTACC_EN: the read-back of write-only registers. */
                 alt_access  = !!(val & 0x40);
+                /* POS_DEC_EN (ich2_lpc_decode()). */
+                ich2_trap_update(dev);
                 break;
             case 0xd1:
                 /* APIC_EN (bit 8), IRQ12LEN, IRQ1LEN, COPR_ERR_EN. */
                 fregs[0xd1] = val & 0x39;
                 ich2_apic_window(dev);
+                ich2_gen_cntl_hi(dev);
                 break;
             case 0xd2:
                 break; /* reserved */
@@ -729,16 +1008,20 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 break;
             case 0xe4:
                 fregs[0xe4] = val & 0x81;
+                ich2_lpc_decode(dev);
                 break;
             case 0xe5:
                 fregs[0xe5] = val;
+                ich2_lpc_decode(dev);
                 break;
             case 0xe6:
                 fregs[0xe6] = val;
+                ich2_lpc_decode(dev);
                 break;
             case 0xe7:
                 /* LPC_EN 15:8: CNF2, CNF1, MC, KBC, GAMEH, GAMEL. */
                 fregs[0xe7] = val & 0x3f;
+                ich2_lpc_decode(dev);
                 break;
             case 0xe8 ... 0xea:
             case 0xee ... 0xef:
@@ -749,9 +1032,11 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 break;
             case 0xec:
                 fregs[0xec] = val & 0xf1;
+                ich2_lpc_decode(dev);
                 break;
             case 0xed:
                 fregs[0xed] = val;
+                ich2_lpc_decode(dev);
                 break;
             case 0xf0:
                 fregs[0xf0] = val & 0x0f;
@@ -1022,6 +1307,9 @@ ich2_reset(void *priv)
     dev->tco_level = 0;
     ich2_tco_route(dev);
     ich2_trap_update(dev);
+    ich2_gen_cntl_hi(dev);
+    ich2_serirq_update(dev);
+    ich2_gpi_update(dev);
     sst_set_top_swap(!!(dev->gen_sts_hi & 0x20));
 
     if (dev->ac97)
@@ -1036,6 +1324,20 @@ ich2_close(void *priv)
     for (int i = 0; i < ICH2_TRAPS; i++)
         if (dev->traps[i].trap)
             io_trap_remove(dev->traps[i].trap);
+
+    io_set_float_hook(NULL, NULL);
+    for (int m = 0; m < 4; m++) {
+        if (dev->held_size[m])
+            io_set_floated(dev->held_base[m], dev->held_size[m], 0);
+    }
+    for (size_t i = 0; i < (sizeof(ich2_lpc_ranges) / sizeof(ich2_lpc_ranges[0])); i++)
+        io_set_floated(ich2_lpc_ranges[i].base, ich2_lpc_ranges[i].size, 0);
+    fpu_ferr_irq_off = 0;
+    pic_set_serirq_block(0x0000);
+    if (pci_pirq_activity_priv == dev) {
+        pci_pirq_activity_hook = NULL;
+        pci_pirq_activity_priv = NULL;
+    }
 
     if (flash_bios_write_gate_priv == dev) {
         flash_bios_write_gate      = NULL;
@@ -1096,6 +1398,11 @@ ich2_init(UNUSED(const device_t *info))
     acpi_set_sci_hook(dev->acpi, ich2_acpi_sci, dev);
     acpi_ich_set_tco_hook(dev->acpi, ich2_tco_int, dev);
     acpi_set_trap_update(dev->acpi, ich2_trap_update, dev);
+    acpi_ich_set_gpi_pin_hook(dev->acpi, ich2_gpi_pin, dev);
+
+    io_set_float_hook(ich2_float_hook, dev);
+    pci_pirq_activity_hook = ich2_pirq_activity;
+    pci_pirq_activity_priv = dev;
 
     /* AC'97: the audio and modem controllers on INTB. */
     dev->ac97 = device_add(&ac97_ich_device);

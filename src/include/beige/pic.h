@@ -85,6 +85,7 @@ extern void pic_set_power_on_icw2(uint8_t master, uint8_t slave);
 extern void pic_set_line_pinned(int irq, int pinned);
 extern void pic_kbd_latch(int enable);
 extern void pic_mouse_latch(int enable);
+extern void pic_set_serirq_block(uint16_t mask);
 extern void pic_handler(int set, uint16_t base, int size);
 extern uint8_t pic_any_pending(void);
 extern void pic_init(void);

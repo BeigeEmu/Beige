@@ -609,6 +609,88 @@ test_ali_egpi(void)
 
 /* ---------------------------------------------------------------- ICH2 */
 
+/* GPE1_STS follows the GPIs: set while one is active, a status write
+   cannot clear it until the input goes inactive (9.8.3.11); routed to SCI
+   by GPI_ROUT with its GPE1_EN bit. */
+static void
+test_ich2_gpi(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    acpi_set_sci_hook(dev, sci_hook, NULL);
+    wr(dev, 0x04, 0x01);              /* SCI_EN */
+    acpi_ich_set_gpi(dev, 0x0001);
+    CHECK(rd(dev, 0x2c) & 0x01);
+    CHECK(!sci_level_seen);
+    wr(dev, 0x2c, 0x01);              /* still active: stays set */
+    CHECK(rd(dev, 0x2c) & 0x01);
+    acpi_ich_set_gpi_rout(dev, 0x00000002); /* GPI[0] to SCI */
+    wr(dev, 0x2e, 0x01);              /* GPI0_EN */
+    CHECK(sci_level_seen);
+    acpi_ich_set_gpi(dev, 0x0000);    /* inactive: the bit stays until cleared */
+    CHECK(rd(dev, 0x2c) & 0x01);
+    wr(dev, 0x2c, 0x01);
+    CHECK(!(rd(dev, 0x2c) & 0x01));
+    CHECK(!sci_level_seen);
+    /* GPIO2 and GPIO5 are not implemented. */
+    acpi_ich_set_gpi(dev, 0x0024);
+    CHECK(!(rd(dev, 0x2c) & 0x24));
+    done(dev);
+}
+
+/* DEVACT_STS bits 9:6: PIRQ[A or E] .. PIRQ[D or H] activity, R/WC. */
+static void
+test_ich2_pirq_activity(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    acpi_ich_pirq_activity(dev, 5); /* PIRQF: PIRQBF_ACT_STS, bit 7 */
+    CHECK(rd(dev, 0x44) == 0x80);
+    acpi_ich_pirq_activity(dev, 3); /* PIRQD: bit 9 */
+    CHECK(rd(dev, 0x45) == 0x02);
+    wr(dev, 0x44, 0x80);
+    wr(dev, 0x45, 0x02);
+    CHECK((rd(dev, 0x44) == 0x00) && (rd(dev, 0x45) == 0x00));
+    CHECK(!smi_count);
+    done(dev);
+}
+
+/* S5 (SLP_TYP 111b): with no wake event armed the emulator ends; with a
+   resume-well one (a GPI[7:0] enable) the machine stays off until it comes,
+   then resets and sets WAK_STS. GPI[15:8] are core-well, S1 only. */
+static void
+test_ich2_soft_off(void)
+{
+    acpi_t *dev = make(&acpi_intel_ich2_device);
+
+    wr(dev, 0x05, 0x3c);
+    CHECK(power_offs == 1);
+    CHECK(!dev->sleeping);
+    done(dev);
+
+    dev = make(&acpi_intel_ich2_device);
+    wr(dev, 0x2f, 0x01);               /* GPI8_EN: core well, no S5 wake */
+    wr(dev, 0x05, 0x3c);
+    CHECK(power_offs == 1);
+    done(dev);
+
+    dev = make(&acpi_intel_ich2_device);
+    wr(dev, 0x2e, 0x02);               /* GPI1_EN */
+    wr(dev, 0x05, 0x3c);
+    CHECK(power_offs == 0);
+    CHECK(dev->sleeping && (dev->sleep_flags & SUS_SOFT_OFF));
+    acpi_sleep_run(1000);
+    CHECK(dev->sleeping);
+    acpi_ich_set_gpi(dev, 0x0002);
+    CHECK(dev->wake_pending);
+    acpi_sleep_run(1000);
+    CHECK(!dev->sleeping);
+    CHECK(resets == 1);
+    CHECK(rd(dev, 0x01) & 0x80);       /* WAK_STS */
+    CHECK(((rd(dev, 0x05) >> 2) & 7) == 7); /* the BIOS sees S5: it boots */
+    done(dev);
+}
+
 /* TCO_STS (SMI_STS bit 13) is the read-only OR of the TCO status. */
 static void
 test_ich2_tco_sts(void)
@@ -844,6 +926,9 @@ main(void)
     test_smc_timer();
     test_ali_egpi();
     test_ich2_tco_sts();
+    test_ich2_gpi();
+    test_ich2_pirq_activity();
+    test_ich2_soft_off();
     test_ich2_usb_legacy();
     test_ich2_tco_timer();
     test_ich2_tco_causes();

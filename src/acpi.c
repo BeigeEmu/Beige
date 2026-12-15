@@ -472,8 +472,9 @@ static void
 acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
 {
     if (sus_typ & SUS_NVR) {
-        /* Suspend to RAM. */
-        nvr_reg_write(0x000f, 0xff, dev->nvr);
+        /* Suspend to RAM. Soft off keeps no context: the BIOS boots. */
+        if (!(sus_typ & SUS_SOFT_OFF))
+            nvr_reg_write(0x000f, 0xff, dev->nvr);
         /* The ICH2's TCO timer and SMI timers are in the core well, which
            is off from S3 on: they must not count (two TCO time-outs would
            reboot the machine out of S3). The wake's reset starts them. */
@@ -489,7 +490,10 @@ acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
     dev->sleep_flags  = sus_typ;
     dev->wake_pending = 0;
     acpi_sleeping     = sus_typ;
-    pclog("ACPI: sleeping (SLP_TYP %i)\n", dev->sleep_typ);
+    if (sus_typ & SUS_SOFT_OFF)
+        pclog("ACPI: soft off (SLP_TYP %i), waiting for a wake event\n", dev->sleep_typ);
+    else
+        pclog("ACPI: sleeping (SLP_TYP %i)\n", dev->sleep_typ);
 
     /* If the user wants it, pause the emulator while the machine sleeps; the
        user resuming it is a wake event (acpi_sleep_run()). From the end of
@@ -774,8 +778,11 @@ acpi_wake_source(const acpi_t *dev)
             return !!(dev->regs.gpsts & dev->regs.gpen & 0x0d04) ||
                    !!(dev->regs.gpsts1 & dev->regs.gpen1 & (dev->ali_m1543c ? 0xff00 : 0x0c00));
         case VEN_INTEL_ICH2:
-            /* Every GPE0 bit but THRM_STS and TCOSCI_STS wakes, and the GPIs. */
-            return !!(dev->regs.gpsts & dev->regs.gpen & 0x09b8) || !!(dev->regs.gpsts1 & dev->regs.gpen1);
+            /* Every GPE0 bit but THRM_STS and TCOSCI_STS wakes, and the
+               GPIs; from S3-S5 only the resume-well GPIs, GPI[7:0]: GPI[15:8]
+               are in the core well, S1 only (Table 5-43). */
+            return !!(dev->regs.gpsts & dev->regs.gpen & 0x09b8) ||
+                   !!(dev->regs.gpsts1 & dev->regs.gpen1 & ((dev->sleep_flags & SUS_NVR) ? 0x00ff : 0xffff));
         case VEN_SIS_5582:
         case VEN_SIS_5595_1997:
         case VEN_SIS_5595:
@@ -1404,6 +1411,69 @@ acpi_ich_trap_wanted(const acpi_t *dev, int which)
     if (which >= 16)
         return !!(dev->regs.mon_smi & (0x0100 << (which - 16 - 4)));
     return !!(dev->regs.devctl & (1 << which)) || !!(dev->regs.glbctl & 0x00004000);
+}
+
+static void acpi_sleep_unpause(void);
+
+/* Beige: the GPIs at their active level (intel_ich2.c works it out from
+   the pins, GPIO_USE_SEL, GP_IO_SEL and GPI_INV). GPE1_STS is level
+   sensitive: set while the input is active, and a status write cannot
+   clear it until the input goes inactive (9.8.3.11). The status raises
+   SMI#, SCI or a wake as GPE1_EN and GPI_ROUT say. */
+void
+acpi_ich_set_gpi(acpi_t *dev, uint16_t active)
+{
+    if (dev == NULL)
+        return;
+    active &= 0xffdb;
+    if (active == dev->ich_gpi_active)
+        return;
+    dev->ich_gpi_active = active;
+    if (!(active & ~dev->regs.gpsts1))
+        return;
+    dev->regs.gpsts1 |= active;
+    acpi_update_irq(dev);
+    acpi_ich_smi_update(dev);
+    if (dev->sleeping && acpi_wake_source(dev)) {
+        dev->wake_pending = 1;
+        acpi_sleep_unpause();
+    }
+}
+
+/* Beige: DEVACT_STS PIRQ[A-D or E-H]_ACT_STS (bits 6-9), set as a PCI
+   interrupt line goes active (9.8.3.16); no SMI# of their own, they are
+   read with the periodic SMI for legacy power management. */
+void
+acpi_ich_set_gpi_pin_hook(acpi_t *dev, void (*hook)(void *priv, int n, int level), void *priv)
+{
+    if (dev == NULL)
+        return;
+    dev->ich_gpi_pin      = hook;
+    dev->ich_gpi_pin_priv = priv;
+}
+
+void
+acpi_ich_pirq_activity(acpi_t *dev, int pirq)
+{
+    if (dev == NULL)
+        return;
+    dev->regs.devsts |= 0x0040 << (pirq & 3);
+}
+
+/* Beige: SLP_EN with an S4/S5 type. The power goes off, but the resume well
+   stays powered and its wake events (Table 5-42: the power button always,
+   the RTC alarm, the resume-well GPIs, PME#, RI#, USB, AC'97, SMBus) turn
+   it back on; the BIOS then boots (PM1_CNT still says S5). With none of
+   them armed but the power button, the emulator ends, as it always did. */
+static int
+acpi_ich_soft_off(acpi_t *dev, int typ)
+{
+    const int armed = acpi_wake_armed(dev) || (dev->regs.gpen & 0x09b8) || (dev->regs.gpen1 & 0x00db);
+
+    if (!armed)
+        return 0;
+    acpi_enter_sleep(dev, typ, SUS_SUSPEND | SUS_SOFT_OFF | SUS_NVR | SUS_RESET_CPU | SUS_RESET_PCI);
+    return 1;
 }
 
 void
@@ -2131,7 +2201,12 @@ acpi_reg_write_common_regs(UNUSED(int size), uint16_t addr, uint8_t val, void *p
                 acpi_log("ACPI suspend type %d flags %02X\n", (val >> 2) & 7, sus_typ);
 
                 if (sus_typ & SUS_POWER_OFF) {
-                    /* Soft power off. */
+                    /* Soft power off: on the ICH2, with a wake event armed,
+                       the machine stays off until it comes. */
+                    if ((dev->vendor == VEN_INTEL_ICH2) && acpi_ich_soft_off(dev, (val >> 2) & 7)) {
+                        dev->regs.pmcntrl = ((dev->regs.pmcntrl & ~(0xff << shift16)) | (val << shift16)) & 0x3f07;
+                        return;
+                    }
                     pclog("ACPI: SLP_EN with SLP_TYP %d, soft off\n", (val >> 2) & 7);
                     plat_power_off();
                     return;
@@ -2465,6 +2540,9 @@ acpi_reg_write_ich2(int size, uint16_t addr, uint8_t val, void *priv)
             /* GPE1_STS/EN: bits 2 and 5 are not implemented (9.8.3.11-12,
                p. 333). */
             dev->regs.gpsts1 &= ~((val << shift16) & 0xffdb);
+            /* "The status bit cannot be cleared while the corresponding
+               signal is still active" (9.8.3.11). */
+            dev->regs.gpsts1 |= dev->ich_gpi_active;
             acpi_update_irq(dev);
             acpi_ich_smi_update(dev);
             break;
@@ -4597,8 +4675,23 @@ acpi_command(const char *args, char *out, int out_len)
             return 0;
         }
         acpi_gpe_event(src);
+    } else if (!strcmp(verb, "gpi")) {
+        /* ICH2: a GPI pin's level, "gpi <n> <0|1>" */
+        int n     = -1;
+        int level = -1;
+
+        if ((dev->ich_gpi_pin == NULL) || (sscanf(args, "%*s %i %i", &n, &level) != 2) ||
+            (n < 0) || (n > 31) || (level < 0) || (level > 1)) {
+            snprintf(out, out_len, (dev->ich_gpi_pin == NULL) ? "this chip has no GPI pins to drive" : "gpi takes <pin 0-31> <0|1>");
+            return 0;
+        }
+        dev->ich_gpi_pin(dev->ich_gpi_pin_priv, n, level);
+        if (dev->sleeping && acpi_wake_source(dev)) {
+            dev->wake_pending = 1;
+            acpi_sleep_unpause();
+        }
     } else if (strcmp(verb, "state") && verb[0]) {
-        snprintf(out, out_len, "acpi takes state, press, hold, wake, gpe <source> or tables");
+        snprintf(out, out_len, "acpi takes state, press, hold, wake, gpe <source>, gpi <pin> <level> or tables");
         return 0;
     }
 
