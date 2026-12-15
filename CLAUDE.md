@@ -2905,13 +2905,32 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     I2C read, KILL, HOSTC kept in the resume well; the software SMI timer at 64 ms or 1.5 ms (A1h bit 2); device
     activity monitors: DEVACT_STS/DEVTRAP_EN through I/O traps (four IDE drives by the selected drive, LPT/COM/FDC
     by the LPC decode, SB16/MSS, MIDI, AdLib, KBC), monitors 4-7 (C4h-CDh, base + 4-bit mask), DEVMON_STS and the
-    bus trackers 4Ch-4Eh. The CUSL2-C's Award BIOS turns PERIODIC_EN on and DEVACT_STS fills (102Fh in DOS). Not
-    modelled: GPE1 GPIs, the IRQ1/12 latches, COPR_ERR_EN, LPC decode ranges, the LAN function, S4/S5 wake. Tests:
-    `tests/acpi` (TCO causes, SWSMI rate, device traps).
+    bus trackers 4Ch-4Eh. The CUSL2-C's Award BIOS turns PERIODIC_EN on and DEVACT_STS fills (102Fh in DOS). Tests:
+    `tests/acpi` (TCO causes, SWSMI rate, device traps, GPIs, PIRQ activity, soft off).
+    The rest (2026-12-15, branch `ich2-rest`; report `F:\Claude\Beige\Reports\ICH2 remaining items 2026-12-15.md`):
+    GPIs set GPE1_STS (high-active, GPI_INV inverts; only pins in GPIO mode with IO_SEL input; a status bit stays set
+    while its input is active), routed by GPI_ROUT to SMI#/SCI; a board drives a pin with automation/debug_cmd
+    `acpi gpi <n> <0|1>`. DEVACT_STS PIRQ bits 9:6 from `pci_pirq_activity_hook`. GEN_CNTL D1h: IRQ1LEN/IRQ12LEN
+    are pic.c's keyboard/mouse latches, COPR_ERR_EN gates FERR#'s IRQ13 (`fpu_ferr_irq_off`; the F0h IGNNE latch
+    too). SIRQEN (64h bit 7) off blocks the serial IRQs (`pic_set_serirq_block()`: 1, 3-7, 9-12, but those an
+    enabled PIRQ, the SCI or the TCO interrupt uses). POS_DEC_EN (D0h bit 0): the Super I/O ranges that LPC_EN
+    (E6h/E7h) and GEN1/GEN2_DEC leave off float (`io_set_floated()` in io.c: reads FFh, writes dropped, a hook may
+    claim them); sound, MIDI, AdLib and game ranges are not gated (a PCI card's legacy ports look the same). The
+    CUSL2-C's BIOS sets POS_DEC_EN itself late in POST; DOS runs normally with it. Monitors 4-7 without MONn_FWD_EN
+    (C0h) hold their cycle back (float + SMI). AC'97 AD3/MD3 and Cold Reset# survive an S3 wake. S5: with a
+    resume-well wake armed (RTC alarm, GPE0 PME/USB/RI/..., GPE1 GPI[7:0]) the machine stays soft off and the wake
+    is a power-on (`pc_reset_hard()`; the S3-style device reset left the CUSL2-C's BIOS on its warm path, hung at
+    0000:0010); with none armed Beige exits as before (Windows' _PTS turns off GPEs it does not wake on). The LAN
+    (8086:2449 rev 03h behind the hub bridge, 82559 MAC, PME to GPE0) is `ich2_lan_onboard_device`, on the M6TSL
+    (Network "internal"). Windows 2000 SP4's e100b.sys has no 2449 entry; forced through an edited net557.inf it
+    reports Code 10, while the same guest runs an add-in 82559C (1229) -- Intel's PRO/100 VE driver is untried (not
+    in the library). Windows 2000 on the 815EP boards: neither BIOS builds a MADT, so a disk with the ACPI APIC HAL
+    halts in early boot as a real board would; with `/HAL=halacpi.dll` (ACPI PIC) the P4B's disk boots to the
+    desktop on the M6TSL.
     Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
     ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
     `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS), an 815E with its on-board graphics
-    (`i815_gfx_device`, below; Video "internal") or an AGP or PCI card; LAN and audio not emulated. BIOS choice `tsl0425f`
+    (`i815_gfx_device`, below; Video "internal") or an AGP or PCI card; the ICH2's LAN since 2026-12-15; audio not emulated. BIOS choice `tsl0425f`
     (default) / `tsl0425b` (the same 04/25/2001 build with a logo instead of the Energy Star), 512 KB on a
     4 Mbit firmware hub (`machine_at_i815_common_init_flash()`); bus 2 slots from its $PIR (devices 07h, 00h,
     0Ah, 05h, 04h, 03h; 08h is the LAN). Super I/O: the National PC87366 (`src/sio/sio_pc87366.c`, SID E9h,
