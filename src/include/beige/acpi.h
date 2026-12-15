@@ -204,6 +204,7 @@ typedef struct acpi_t {
     int         pmtmr_stopped; /* SMC: the PM timer is off (MSC_EN TMR_ON_OFF clear) */
     uint64_t    pmtmr_hold;    /* SMC: its count while off, */
     uint64_t    pmtmr_offset;  /* and how far it is behind the ACPI clock */
+    int         ich_type;      /* Beige: ACPI_ICH_82801BA (ICH2), _82801AA (ICH) or _82801AB (ICH0) */
     int         ich_smi_free;  /* PIIX4, ICH2: no SMI# asserted since reset (the first needs no EOS) */
     int         ich_usb_legacy; /* ICH2: the UHCIs' legacy SMI levels, bit 0 USB1, bit 1 USB2 */
     uint32_t    ich_gpi_rout;  /* ICH2: GPI_ROUT (D31:F0 B8h-BBh) */
@@ -347,6 +348,12 @@ extern void    acpi_sis5595_software_smi(void *priv);
 extern void    acpi_ich_usb_legacy(acpi_t *dev, int ctrl, int level);
 /* ICH2: GEN_PMCON_1 PER_SMI_SEL and GEN_PMCON_3 SWSMI_RATE_SEL. */
 extern void    acpi_ich_set_rates(acpi_t *dev, int per_smi_sel, int swsmi_fast);
+/* Beige: the ICH2 power management block's variant: the ICH (82801AA) and
+   ICH0 (82801AB) share it (intel_ich2.c). */
+#define ACPI_ICH_82801BA 0
+#define ACPI_ICH_82801AA 1
+#define ACPI_ICH_82801AB 2
+extern void    acpi_ich_set_type(acpi_t *dev, int type);
 extern void    acpi_ich_set_tco_hook(acpi_t *dev, void (*hook)(void *priv, int level), void *priv);
 extern void    acpi_ich_bios_write(acpi_t *dev);
 extern void    acpi_ich_smbus_smi(acpi_t *dev, int level);

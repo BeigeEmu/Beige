@@ -269,6 +269,8 @@ enum {
     MACHINE_CHIPSET_INTEL_440BX,
     MACHINE_CHIPSET_INTEL_440ZX,
     MACHINE_CHIPSET_INTEL_440GX,
+    MACHINE_CHIPSET_INTEL_I810,  /* Beige: the 82810, 82810-DC100 */
+    MACHINE_CHIPSET_INTEL_I810E, /* Beige */
     MACHINE_CHIPSET_INTEL_I815EP,
     MACHINE_CHIPSET_INTEL_I815E,
     MACHINE_CHIPSET_INTEL_845, /* Beige */
@@ -1826,6 +1828,11 @@ extern int             machine_at_6a815epq_init(const machine_t *);
 extern const device_t  m6tsl_device;
 #endif
 extern int             machine_at_m6tsl_init(const machine_t *);
+extern int             machine_at_ms6178_init(const machine_t *);
+extern int             machine_at_3iwme_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  threeiwme_device;
+#endif
 #ifdef EMU_DEVICE_H
 extern const device_t  cairo5_device;
 #endif

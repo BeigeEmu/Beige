@@ -128,22 +128,23 @@ smbus_piix4_read(uint16_t addr, void *priv)
             break;
 
         /* Beige: the ICH2's slave interface registers (ICH2 datasheet 12.2.8-
-           12.2.11). SLV_DATA (0Ah-0Bh) reads 0: no external master writes it.
+           12.2.11; the ICH/ICH0 have none, 08h-0Fh read 0: 290655 Table 11-2).
+           SLV_DATA (0Ah-0Bh) reads 0: no external master writes it.
            0Ch-0Dh are reserved (no AUX_STS/AUX_CTL before the ICH4). Bits 1:0
            of the pin control registers read the pins, idle high, but for the
            clock pin while bit 2 drives it low. */
         case 0x09:
-            if (dev->local == SMBUS_ICH)
+            if ((dev->local == SMBUS_ICH) && !dev->no_slave)
                 ret = dev->rcv_slva;
             break;
 
         case 0x0e:
-            if (dev->local == SMBUS_ICH)
+            if ((dev->local == SMBUS_ICH) && !dev->no_slave)
                 ret = dev->smlink_pin | 0x02 | (dev->smlink_pin >> 2);
             break;
 
         case 0x0f:
-            if (dev->local == SMBUS_ICH)
+            if ((dev->local == SMBUS_ICH) && !dev->no_slave)
                 ret = dev->smbus_pin | 0x02 | (dev->smbus_pin >> 2);
             break;
 
@@ -477,17 +478,17 @@ block_open:
             break;
 
         case 0x09: /* Beige: ICH RCV_SLVA, bit 7 reserved (12.2.8) */
-            if (dev->local == SMBUS_ICH)
+            if ((dev->local == SMBUS_ICH) && !dev->no_slave)
                 dev->rcv_slva = val & 0x7f;
             break;
 
         case 0x0e: /* Beige: ICH SMLINK_PIN_CTL, bit 2 R/W (12.2.10) */
-            if (dev->local == SMBUS_ICH)
+            if ((dev->local == SMBUS_ICH) && !dev->no_slave)
                 dev->smlink_pin = val & 0x04;
             break;
 
         case 0x0f: /* Beige: ICH SMBUS_PIN_CTL, bit 2 R/W (12.2.11) */
-            if (dev->local == SMBUS_ICH)
+            if ((dev->local == SMBUS_ICH) && !dev->no_slave)
                 dev->smbus_pin = val & 0x04;
             break;
 
@@ -699,3 +700,12 @@ const device_t via_smbus_device = {
     .force_redraw  = NULL,
     .config        = NULL
 };
+
+/* Beige: the ICH (82801AA) and ICH0 (82801AB) have no slave interface
+   registers (290655 Table 11-2). */
+void
+smbus_piix4_set_no_slave(smbus_piix4_t *dev, int no_slave)
+{
+    if (dev != NULL)
+        dev->no_slave = !!no_slave;
+}

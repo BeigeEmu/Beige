@@ -6,10 +6,20 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Implementation of the Intel 82815 family Graphics and Memory
- *          Controller Hub (GMCH): device 0 (host-hub interface bridge and
- *          DRAM controller) and, through pci_bridge.c, device 1 (the AGP
- *          bridge).
+ *          Implementation of the Intel 81x Graphics and Memory Controller
+ *          Hubs (GMCH), device 0 (host-hub interface bridge and DRAM
+ *          controller):
+ *
+ *          - the 82815 family, with, through pci_bridge.c, device 1 (the
+ *            AGP bridge);
+ *          - the 82810, 82810-DC100 and 82810E (Beige), whose device 1 is the
+ *            internal graphics (vid_intel_i81x.c). Their device 0 differs from
+ *            the 815's: no AGP, one PAM byte of 64 KB segments with the D8
+ *            and CD holes, its own DRP encoding; SMRAM, the fixed hole and
+ *            the stolen VGA block are the same. From the 82810/82810-DC100
+ *            GMCH datasheet (290656-002, June 1999) and the 82810E's
+ *            (290676-002, September 2000), chapters 3 and 4, and their
+ *            specification updates (290659-003, 290694-003).
  *
  *          From the 82815 GMCH datasheet (June 2000), chapter 3. The
  *          internal graphics device (device 2) is vid_intel_i81x.c: on the
@@ -48,8 +58,20 @@
 #include <beige/agpgart.h>
 #include <beige/vid_i81x.h>
 
+/* Beige: the parts (device_t local). */
+enum {
+    GMCH_I815EP = 0,
+    GMCH_I815E,
+    GMCH_I810,   /* 82810: 7120h */
+    GMCH_I810DC, /* 82810-DC100: 7122h, the 4 MB display cache */
+    GMCH_I810E   /* 82810E: 7124h */
+};
+
+#define GMCH_IS_810(dev) ((dev)->type >= GMCH_I810)
+
 typedef struct i815_t {
     uint8_t    pci_slot;
+    int        type;
     uint8_t    d_lck;
     uint8_t    regs[256];
     uint8_t    mem_state[256];
@@ -59,6 +81,7 @@ typedef struct i815_t {
     agpgart_t *agpgart;
     void      *agp_bridge;
     int        gfx; /* the 82815/815E: internal graphics (device 2) */
+    uint32_t   tom;         /* Beige: the 810's top of main memory, from DRP */
     uint32_t   stolen_base; /* the graphics block taken from the CPU's map */
     uint32_t   stolen_size;
 } i815_t;
@@ -80,6 +103,29 @@ i815_log(const char *fmt, ...)
 #else
 #    define i815_log(fmt, ...)
 #endif
+
+/* Beige: the top of main memory. The 815 decodes the memory as the machine
+   has it. The 810's DRAM Row Population register (52h, 290656 3.4.15,
+   Table 4) gives each DIMM's size; once the BIOS has written it, memory
+   above the rows it describes is not DRAM (4.1.1.2: "Main DRAM Address
+   Region (0010_0000h to Top of Main Memory)"), and TSEG and the graphics
+   block are taken from that top. */
+static const uint16_t i810_drp_mb[16] = {
+    0, 8, 0 /* not in Table 4 */, 16, 16, 24, 32, 32, 48, 64, 64, 96, 128, 128, 192, 256
+};
+
+static uint32_t
+i81x_drp_tom(const i815_t *dev)
+{
+    const uint32_t ram = mem_size << 10;
+    const uint8_t  drp = dev->regs[0x52];
+    uint32_t       tom;
+
+    if (!GMCH_IS_810(dev) || !drp)
+        return ram;
+    tom = ((uint32_t) i810_drp_mb[drp & 0x0f] + i810_drp_mb[drp >> 4]) << 20;
+    return (tom && (tom < ram)) ? tom : ram;
+}
 
 /* PAM: a 4-bit field per segment, bit 0 RE, bit 1 WE (3.4.20). */
 static void
@@ -148,7 +194,7 @@ i815_smram_phase1(i815_t *dev)
     const uint8_t reg  = dev->regs[0x70];
     const uint8_t lsmm = (reg >> 2) & 0x03;
     const uint8_t usmm = (reg >> 4) & 0x03;
-    uint32_t      tom  = (mem_size << 10);
+    uint32_t      tom  = i81x_drp_tom(dev);
     uint32_t      size;
 
     switch (lsmm) {
@@ -222,16 +268,21 @@ i815_hole(uint8_t old_val, uint8_t new_val)
 static void
 i815_gfx_update(i815_t *dev)
 {
-    const int     gfx_mode = dev->gfx && (dev->regs[0x51] & 0x01);
+    /* The 810 has no AGP: its graphics device is on whenever GMS is not 00
+       (290656 3.4.18: "01 = Reserved", but "when this field is non-zero,
+       the graphics device ... and all of its memory and I/O functions are
+       enabled" with 0, 512 KB or 1 MB of memory). */
+    const int     gfx_mode = GMCH_IS_810(dev) || (dev->gfx && (dev->regs[0x51] & 0x01));
     const uint8_t gms      = dev->regs[0x70] >> 6;
     const uint8_t usmm     = (dev->regs[0x70] >> 4) & 0x03;
-    uint32_t      tom      = mem_size << 10;
+    uint32_t      tom      = i81x_drp_tom(dev);
     uint32_t      size;
 
     if (!dev->gfx)
         return;
 
-    pci_bridge_set_hidden(dev->agp_bridge, gfx_mode);
+    if (dev->agp_bridge)
+        pci_bridge_set_hidden(dev->agp_bridge, gfx_mode);
 
     if (usmm >= 0x02)
         tom -= (usmm == 0x03) ? 0x00100000 : 0x00080000;
@@ -244,7 +295,12 @@ i815_gfx_update(i815_t *dev)
        it gone and leaves it out of the map it gives the OS. */
     if ((dev->stolen_size != size) || (dev->stolen_base != (tom - size))) {
         if (dev->stolen_size) {
-            mem_set_mem_state_both(dev->stolen_base, dev->stolen_size, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
+            /* Back to DRAM, or to the hub when the 810's DRP has moved the
+               top of memory below it. */
+            const int above = GMCH_IS_810(dev) && (dev->stolen_base >= dev->tom);
+
+            mem_set_mem_state_both(dev->stolen_base, dev->stolen_size,
+                                   above ? (MEM_READ_EXTANY | MEM_WRITE_EXTANY) : (MEM_READ_INTERNAL | MEM_WRITE_INTERNAL));
             mem_invalidate_range(dev->stolen_base, dev->stolen_base + dev->stolen_size - 1);
         }
         dev->stolen_base = tom - size;
@@ -259,6 +315,140 @@ i815_gfx_update(i815_t *dev)
     i81x_gmch_update(gfx_mode && (gms != 0x00), tom - size, size, dev->regs[0x72] & 0x01);
 }
 
+/* Beige: memory above the DRAM rows (i81x_drp_tom()) goes to the hub
+   interface. */
+static void
+i810_tom_update(i815_t *dev)
+{
+    const uint32_t ram = mem_size << 10;
+    const uint32_t tom = i81x_drp_tom(dev);
+
+    if (tom == dev->tom)
+        return;
+    if (dev->tom < ram)
+        mem_set_mem_state_both(dev->tom, ram - dev->tom, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
+    dev->tom = tom;
+    if (tom < ram)
+        mem_set_mem_state_both(tom, ram - tom, MEM_READ_EXTANY | MEM_WRITE_EXTANY);
+    mem_invalidate_range(0x00100000, ram - 1);
+    flushmmucache();
+}
+
+/* PAMR (51h, 290656 3.4.14): a 2-bit field per 64 KB segment C, D, E and F,
+   01 read-only, 10 write-only, 11 read/write (bit 0 reads, bit 1 writes
+   DRAM, as the 815's RE/WE). GMCHCFG (50h, 3.4.13) takes the D8 hole
+   (D8000h-DFFFFh, D8HEN, bit 1) or the CD hole (DC000h-DFFFFh, CDHEN, bit
+   0) to the ICH whatever PAM says. */
+static void
+i810_pam(i815_t *dev)
+{
+    const uint8_t pam = dev->regs[0x51];
+    const uint8_t cfg = dev->regs[0x50];
+
+    for (uint32_t addr = 0xc0000; addr < 0x100000; addr += 0x4000) {
+        int state = (pam >> (((addr - 0xc0000) >> 16) << 1)) & 0x03;
+
+        if ((addr >= 0xd8000) && (addr < 0xe0000) && (cfg & 0x02))
+            state = 0;
+        if ((addr >= 0xdc000) && (addr < 0xe0000) && (cfg & 0x01))
+            state = 0;
+        i815_map(dev, addr, 0x4000, state);
+    }
+    shadowbios = !!(pam & 0x40);
+}
+
+static void
+i810_write(i815_t *dev, int addr, uint8_t val)
+{
+    uint8_t *regs = dev->regs;
+
+    switch (addr) {
+        case 0x05:
+            /* PCICMD: SERR Enable (bit 8) alone (3.4.3). */
+            regs[0x05] = val & 0x01;
+            break;
+        case 0x07:
+            /* PCISTS: SSE, RMAS and RTAS write 1 to clear (3.4.4). */
+            regs[0x07] &= ~(val & 0x70);
+            break;
+        case 0x2c:
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            /* SVID/SID: write once (3.4.10-11). */
+            if (!(dev->d_lck & 0x80))
+                regs[addr] = val;
+            if (addr == 0x2f)
+                dev->d_lck |= 0x80;
+            break;
+        case 0x50:
+            /* GMCHCFG: CLT (6), DPCP (3), D8HEN (1), CDHEN (0); the 82810E's
+               LMFS (4) too (290676 3.4.13). Bit 5 is reserved and reads its
+               default, 1. */
+            regs[0x50] = (regs[0x50] & 0x20) | (val & ((dev->type == GMCH_I810E) ? 0x5b : 0x4b));
+            i810_pam(dev);
+            break;
+        case 0x51:
+            regs[0x51] = val;
+            i810_pam(dev);
+            break;
+        case 0x52:
+            /* DRP: read-only once D_LCK is set (3.4.15). */
+            if (!(regs[0x70] & 0x02)) {
+                regs[0x52] = val;
+                i815_smram_phase0(dev);
+                i815_smram_phase1(dev);
+                i810_tom_update(dev);
+                i815_gfx_update(dev);
+            }
+            break;
+        case 0x53:
+            /* DRAMT (3.4.16): stored. */
+            regs[0x53] = val;
+            break;
+        case 0x58:
+            /* FDHC: HEN (bit 7), the 15-16 MB hole (3.4.17). */
+            i815_hole(regs[0x58], val & 0x80);
+            regs[0x58] = val & 0x80;
+            break;
+        case 0x70:
+            /* SMRAM (3.4.18), as the 815's with internal graphics. */
+            i815_smram_phase0(dev);
+            if (regs[0x70] & 0x02) {
+                if (regs[0x70] & 0x08)
+                    regs[0x70] = (regs[0x70] & ~0x04) | (val & 0x04);
+            } else
+                regs[0x70] = (regs[0x70] & 0x01) | (val & 0xfe);
+            regs[0x70] &= ~(val & 0x01); /* E_SMERR: write 1 to clear */
+            i815_smram_phase1(dev);
+            i815_gfx_update(dev);
+            break;
+        case 0x72:
+            /* MISCC (3.4.19): the power throttle controls (7:4) and P_LCK
+               (3) read-only once P_LCK is set; bits 2:1 reserved; bit 0 the
+               32 MB graphics window. */
+            if (!(regs[0x72] & 0x08))
+                regs[0x72] = val & 0xf9;
+            else
+                regs[0x72] = (regs[0x72] & 0xf8) | (val & 0x01);
+            i815_gfx_update(dev);
+            break;
+        case 0x80:
+            /* MISCC2 (3.4.20): Palette Load Select (2), the instruction
+               parser's clock gating (1); the 82810E's text immediate blits
+               (6) and its reserved bit 7 too (290676 3.4.20). */
+            regs[0x80] = val & ((dev->type == GMCH_I810E) ? 0xc6 : 0x06);
+            break;
+        case 0x92:
+        case 0x93:
+            /* BUFF_SC (3.4.21): stored. */
+            regs[addr] = val;
+            break;
+        default:
+            break;
+    }
+}
+
 static void
 i815_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -269,6 +459,11 @@ i815_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         return;
 
     i815_log("i815: write %02X = %02X\n", addr, val);
+
+    if (GMCH_IS_810(dev)) {
+        i810_write(dev, addr, val);
+        return;
+    }
 
     switch (addr) {
         case 0x04:
@@ -428,6 +623,9 @@ i815_read(int func, int addr, UNUSED(int len), void *priv)
     if (func > 0)
         return 0xff;
 
+    if (GMCH_IS_810(dev))
+        return dev->regs[addr];
+
     /* In GFX mode the AGP registers of device 0 read 0 (APBASE, the AGP
        capability, AGPCTRL, APSIZE, ATTBASE), and CAPID ends the list. */
     if (dev->gfx && (dev->regs[0x51] & 0x01)) {
@@ -440,10 +638,42 @@ i815_read(int func, int addr, UNUSED(int len), void *priv)
     return dev->regs[addr];
 }
 
+/* The 810's power-on defaults (290656 Table 3; 290676 Table 3). */
+static void
+i810_reset(i815_t *dev)
+{
+    dev->regs[0x04] = 0x06;
+    dev->regs[0x05] = 0x00;
+    dev->regs[0x06] = 0x80;
+    dev->regs[0x07] = 0x00;
+    dev->regs[0x50] = 0x60;
+    dev->regs[0x51] = 0x00;
+    i810_pam(dev);
+    i815_hole(dev->regs[0x58], 0x00);
+    dev->regs[0x58] = 0x00;
+    i815_smram_phase0(dev);
+    dev->regs[0x70] = 0x00;
+    /* DRP is cleared after TSEG is gone: no SMRAM is mapped while TOM
+       moves. */
+    dev->regs[0x52] = 0x00;
+    i810_tom_update(dev);
+    i815_smram_phase1(dev);
+    dev->regs[0x53] = (dev->type == GMCH_I810E) ? 0x00 : 0x08;
+    dev->regs[0x72] = dev->regs[0x73] = 0x00;
+    dev->regs[0x80] = 0x00;
+    dev->regs[0x92] = dev->regs[0x93] = 0xff;
+    i815_gfx_update(dev);
+}
+
 static void
 i815_reset(void *priv)
 {
     i815_t *dev = (i815_t *) priv;
+
+    if (GMCH_IS_810(dev)) {
+        i810_reset(dev);
+        return;
+    }
 
     for (uint8_t i = 0x59; i <= 0x5f; i++)
         i815_pam(dev, i, 0x00);
@@ -487,11 +717,46 @@ i815_init(const device_t *info)
     i815_t  *dev  = (i815_t *) calloc(1, sizeof(i815_t));
     uint8_t *regs = dev->regs;
 
-    dev->gfx = !!info->local;
+    dev->type = info->local;
+    dev->gfx  = (dev->type != GMCH_I815EP);
+    dev->tom  = mem_size << 10;
 
     dev->smram_low  = smram_add();
     dev->smram_tseg = smram_add();
     dev->smram_hseg = smram_add();
+
+    if (GMCH_IS_810(dev)) {
+        static const uint16_t did[3] = { 0x7120, 0x7122, 0x7124 };
+
+        regs[0x00] = 0x86;
+        regs[0x01] = 0x80; /* Intel */
+        regs[0x02] = did[dev->type - GMCH_I810] & 0xff;
+        regs[0x03] = did[dev->type - GMCH_I810] >> 8;
+        /* The A3 stepping, the last of each (290659-003, 290694-003:
+           "Component Identification via Programming Interface"). */
+        regs[0x08] = 0x03;
+        regs[0x0b] = 0x06;
+
+        /* 66 or 100 MHz host bus (the G23 strap, 290656 2.10), 133 MHz on
+           the 82810E (290676); the memory runs at 100 MHz (4.3.1), PCI at
+           33 MHz behind the ICH. */
+        if (cpu_busspeed > 100000000)
+            cpu_set_pci_speed(cpu_busspeed / 4);
+        else if (cpu_busspeed > 66666667)
+            cpu_set_pci_speed(cpu_busspeed / 3);
+        else
+            cpu_set_pci_speed(cpu_busspeed / 2);
+
+        cpu_cache_ext_enabled = 1;
+        cpu_update_waitstates();
+
+        pci_add_card(PCI_ADD_NORTHBRIDGE, i815_read, i815_write, dev, &dev->pci_slot);
+
+        memset(dev->mem_state, 0xff, sizeof(dev->mem_state));
+        i810_reset(dev);
+
+        return dev;
+    }
 
     regs[0x00] = 0x86;
     regs[0x01] = 0x80; /* Intel */
@@ -556,7 +821,7 @@ const device_t i815ep_device = {
     .name          = "Intel 82815EP",
     .internal_name = "i815ep",
     .flags         = DEVICE_PCI,
-    .local         = 0,
+    .local         = GMCH_I815EP,
     .init          = i815_init,
     .close         = i815_close,
     .reset         = i815_reset,
@@ -570,7 +835,49 @@ const device_t i815e_device = {
     .name          = "Intel 82815 (815E)",
     .internal_name = "i815e",
     .flags         = DEVICE_PCI,
-    .local         = 1,
+    .local         = GMCH_I815E,
+    .init          = i815_init,
+    .close         = i815_close,
+    .reset         = i815_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t i810_device = {
+    .name          = "Intel 82810",
+    .internal_name = "i810",
+    .flags         = DEVICE_PCI,
+    .local         = GMCH_I810,
+    .init          = i815_init,
+    .close         = i815_close,
+    .reset         = i815_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t i810dc_device = {
+    .name          = "Intel 82810-DC100",
+    .internal_name = "i810dc",
+    .flags         = DEVICE_PCI,
+    .local         = GMCH_I810DC,
+    .init          = i815_init,
+    .close         = i815_close,
+    .reset         = i815_reset,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+const device_t i810e_device = {
+    .name          = "Intel 82810E",
+    .internal_name = "i810e",
+    .flags         = DEVICE_PCI,
+    .local         = GMCH_I810E,
     .init          = i815_init,
     .close         = i815_close,
     .reset         = i815_reset,

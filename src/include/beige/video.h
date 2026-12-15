@@ -485,6 +485,7 @@ extern const device_t chips_69000_device;
 extern const device_t intel_i740_agp_device;
 /* Intel 810/815 internal graphics */
 extern const device_t i810_gfx_device;
+extern const device_t i810dc_gfx_device;
 extern const device_t i810e_gfx_device;
 extern const device_t i815_gfx_device;
 extern const device_t chips_69000_onboard_device;

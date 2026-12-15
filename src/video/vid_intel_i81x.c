@@ -23,7 +23,11 @@
  *          64 MB graphics address space mapped page by page through the GTT
  *          (PRM 3.4.1, 4): the aperture (GMADR), the hi-res display and the
  *          engines read and write system memory through it. The 4 MB display
- *          cache (the DC100's and the 815's local memory) is not emulated:
+ *          cache of the 82810-DC100 (its local memory: 82810 GMCH datasheet
+ *          290656-002, 3.6-3.7) is there once DRT bit 0 says it is
+ *          populated: GTT entries of type 01 (PRM 4) and the "back door"
+ *          A0000h window (GR10 = 17h, GR11 the 64 KB page: PRM 9.3.11-12)
+ *          reach it. The 815's local memory (a GPA card) is not emulated:
  *          its detection (PRM 2.3.1.3) fails, as on a board without one.
  *
  *          Hi-res (PIXCONF GUI mode) display: each scan line is gathered
@@ -62,6 +66,7 @@
 #define I81X_GA_SIZE    0x04000000 /* the graphics address space: 64 MB */
 #define I81X_GTT_N      (I81X_GA_SIZE >> 12)
 #define I81X_MMIO_SIZE  0x00080000
+#define I81X_LM_SIZE    0x00400000 /* the display cache: 4 MB (290656 3.6.1) */
 
 enum {
     I81X_810 = 0,
@@ -88,6 +93,9 @@ typedef struct i81x_t {
 
     mem_mapping_t aperture_mapping;
     mem_mapping_t mmio_mapping;
+    mem_mapping_t lm_mapping; /* Beige: the A0000h window on the display cache */
+    uint8_t      *lm;         /* the 82810-DC100's 4 MB display cache, else NULL */
+    int           lm_window;
 
     uint32_t gtt[I81X_GTT_N];
     uint32_t pgtbl_ctl;
@@ -325,8 +333,16 @@ i81x_ga_span(i81x_t *dev, uint32_t ga, uint32_t *run)
 
     if (run)
         *run = r;
-    if (!(pte & 1) || (((pte >> 1) & 3) == 1) || (((pte >> 1) & 3) == 2))
+    if (!(pte & 1) || (((pte >> 1) & 3) == 2))
         return NULL;
+    if (((pte >> 1) & 3) == 1) {
+        /* T1T0 01: local memory, the display cache (PRM 4, the PTE), only
+           while it is populated (DRT bit 0); else the chip reports "access
+           to local memory when not present" (PRM 18, page table errors). */
+        if ((dev->lm == NULL) || !(dev->drt & 0x01))
+            return NULL;
+        return dev->lm + ((pte & (I81X_LM_SIZE - 0x1000)) | (t & 0xfff));
+    }
     p = i81x_phys_ptr(dev, pte & 0x3ffff000);
     return p ? (p + (t & 0xfff)) : NULL;
 }
@@ -514,6 +530,81 @@ i81x_ap_writel(uint32_t addr, uint32_t val, void *priv)
 
 /* ------------------------------------------------------------------- VGA */
 
+/* The display cache through A0000h-AFFFFh (PRM 9.3.11, Table 9 note 3: the
+   BIOS's "back door", GR10 = 17h): paging (GR10 bit 0) with packed or
+   linear mode (bit 2 or 1), the VGA buffer selected (bit 3 clear) and Page
+   to Local Memory (bit 4); GR11 bits 6:0 are address bits 22:16. */
+static uint32_t
+i81x_lm_addr(const i81x_t *dev, uint32_t addr)
+{
+    return (((dev->svga.gdcreg[0x11] & 0x7f) << 16) | (addr & 0xffff)) & (I81X_LM_SIZE - 1);
+}
+
+static uint8_t
+i81x_lm_readb(uint32_t addr, void *priv)
+{
+    const i81x_t *dev = (i81x_t *) priv;
+
+    /* No cache fitted: nothing drives the local memory data lines. */
+    if (dev->lm == NULL)
+        return 0xff;
+    return dev->lm[i81x_lm_addr(dev, addr)];
+}
+
+static uint16_t
+i81x_lm_readw(uint32_t addr, void *priv)
+{
+    return i81x_lm_readb(addr, priv) | (i81x_lm_readb(addr + 1, priv) << 8);
+}
+
+static uint32_t
+i81x_lm_readl(uint32_t addr, void *priv)
+{
+    return i81x_lm_readw(addr, priv) | (i81x_lm_readw(addr + 2, priv) << 16);
+}
+
+static void
+i81x_lm_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    i81x_t *dev = (i81x_t *) priv;
+
+    if (dev->lm != NULL)
+        dev->lm[i81x_lm_addr(dev, addr)] = val;
+}
+
+static void
+i81x_lm_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    i81x_lm_writeb(addr, val & 0xff, priv);
+    i81x_lm_writeb(addr + 1, val >> 8, priv);
+}
+
+static void
+i81x_lm_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    i81x_lm_writew(addr, val & 0xffff, priv);
+    i81x_lm_writew(addr + 2, val >> 16, priv);
+}
+
+static void i81x_update_mappings(i81x_t *dev);
+
+/* Whether the window is open: DRT bit 0 set and GR10 mapping local memory.
+   It opens whether or not a cache is fitted: the BIOS sets DP, then writes
+   and reads the cache through it (290676 3.7), and on a board without one
+   (the 82810E's is optional, 290676 1.5) that test must fail rather than
+   reach the VGA buffer behind the window. */
+static void
+i81x_lm_window_update(i81x_t *dev)
+{
+    const uint8_t gr10 = dev->svga.gdcreg[0x10];
+    const int     on   = (dev->drt & 0x01) && ((gr10 & 0x19) == 0x11) && (gr10 & 0x06);
+
+    if (on != dev->lm_window) {
+        dev->lm_window = on;
+        i81x_update_mappings(dev);
+    }
+}
+
 static void
 i81x_recalc_banking(i81x_t *dev)
 {
@@ -531,6 +622,8 @@ i81x_recalc_banking(i81x_t *dev)
         svga->read_bank = svga->write_bank = (svga->gdcreg[0x11] << 16) & svga->vram_mask;
     else
         svga->read_bank = svga->write_bank = 0;
+
+    i81x_lm_window_update(dev);
 }
 
 static void
@@ -2673,14 +2766,18 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
             I81X_SET(dev->mem_mode);
             break;
         case 0x03000:
-            /* Local memory (the display cache) control: stored; no display
-               cache is fitted, so the BIOS's write-and-read test fails. */
-            if (mask & 0x000000ff)
-                dev->drt = val;
+            /* Local memory (the display cache) control (290656 3.6): DRT
+               bit 0 says it is populated. Without a cache (all but the
+               82810-DC100) the BIOS's write-and-read test through the
+               GR10 window reads FFh and fails, and it clears DP. */
+            if (mask & 0x000000ff) {
+                dev->drt = val & 0x01;
+                i81x_lm_window_update(dev);
+            }
             if (mask & 0x0000ff00)
-                dev->dramcl = val >> 8;
+                dev->dramcl = (val >> 8) & 0x1f;
             if (mask & 0x00ff0000)
-                dev->dramch = val >> 16;
+                dev->dramch = (val >> 16) & 0x1f;
             break;
         case 0x05000:
             I81X_SET(dev->hvsync);
@@ -2887,8 +2984,16 @@ i81x_update_mappings(i81x_t *dev)
         io_sethandler(0x03b0, 0x000c, i81x_in, NULL, NULL, i81x_out, NULL, NULL, dev);
     }
 
+    if (on && (cmd & PCI_COMMAND_MEM) && dev->lm_window) {
+        /* The display cache's window takes A0000h-AFFFFh from the VGA. */
+        mem_mapping_disable(&svga->mapping);
+        mem_mapping_set_addr(&dev->lm_mapping, 0x000a0000, 0x00010000);
+    } else
+        mem_mapping_disable(&dev->lm_mapping);
+
     if (on && (cmd & PCI_COMMAND_MEM)) {
-        mem_mapping_enable(&svga->mapping);
+        if (!dev->lm_window)
+            mem_mapping_enable(&svga->mapping);
         if (gmadr)
             mem_mapping_set_addr(&dev->aperture_mapping, gmadr, dev->aperture_32m ? 0x02000000 : 0x04000000);
         else
@@ -3027,6 +3132,11 @@ i81x_reset(void *priv)
     dev->ip_paused = 0;
     timer_stop(&dev->ip_timer);
     dev->curcntr = dev->curcntr_act = 0;
+    /* DRT, DRAMCL and DRAMCH defaults (290656 3.6.1-3: 00h, 17h, 08h). */
+    dev->drt       = 0x00;
+    dev->dramcl    = 0x17;
+    dev->dramch    = 0x08;
+    dev->lm_window = 0;
     dev->gpioa   = 0x1010;
     dev->gpiob   = 0x1010;
 
@@ -3124,6 +3234,12 @@ i81x_init(const device_t *info)
     mem_mapping_disable(&dev->mmio_mapping);
     mem_mapping_disable(&dev->svga.mapping);
 
+    if (dev->chip == I81X_810DC)
+        dev->lm = (uint8_t *) calloc(1, I81X_LM_SIZE);
+    mem_mapping_add(&dev->lm_mapping, 0, 0, i81x_lm_readb, i81x_lm_readw, i81x_lm_readl,
+                    i81x_lm_writeb, i81x_lm_writew, i81x_lm_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_disable(&dev->lm_mapping);
+
     dev->i2c = i2c_gpio_init("ddc_i81x");
     dev->ddc = ddc_init(i2c_gpio_get_bus(dev->i2c));
 
@@ -3165,6 +3281,7 @@ i81x_close(void *priv)
     svga_close(&dev->svga);
     free(dev->shadow);
     free(dev->shadow_chg);
+    free(dev->lm);
     timer_stop(&dev->ip_timer);
     i81x_3d_close(dev->r3d);
     free(dev);
@@ -3250,6 +3367,20 @@ const device_t i810_gfx_device = {
     .internal_name = "i810_gfx",
     .flags         = DEVICE_PCI,
     .local         = I81X_810,
+    .init          = i81x_init,
+    .close         = i81x_close,
+    .reset         = i81x_reset,
+    .available     = NULL,
+    .speed_changed = i81x_speed_changed,
+    .force_redraw  = i81x_force_redraw,
+    .config        = i81x_config
+};
+
+const device_t i810dc_gfx_device = {
+    .name          = "Intel 82810-DC100 Graphics (Onboard)",
+    .internal_name = "i810dc_gfx",
+    .flags         = DEVICE_PCI,
+    .local         = I81X_810DC,
     .init          = i81x_init,
     .close         = i81x_close,
     .reset         = i81x_reset,
