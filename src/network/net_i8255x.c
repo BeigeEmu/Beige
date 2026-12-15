@@ -122,6 +122,7 @@ typedef struct {
     uint8_t stats_size;
     bool has_extended_tcb_support;
     bool power_management;
+    bool ich2;                  /* Beige: the ICH2's MAC with an 82562ET PHY */
 } e100_device_info_t;
 
 /* Offsets to the various registers.
@@ -426,6 +427,7 @@ static const e100_device_info_t eepro100_devices[] = {
         .stats_size = 80,
         .has_extended_tcb_support = true,
         .power_management = true,
+        .ich2 = true,
     }
 };
 
@@ -666,6 +668,17 @@ static const uint8_t eepro100_config_default[22] = {
     0x00, 0x40, 0xf2, 0x00, 0x3f, 0x05
 };
 
+/* The PHY's registers at power-on and hardware reset. */
+static void
+eepro100_phy_reset(eepro100_t *s)
+{
+    memcpy(&s->mdimem[0], &eepro100_mdi_default[0], sizeof(s->mdimem));
+    /* Beige: the ICH2's MAC has an 82562ET LAN Connect PHY (ID 02A8h/0330h),
+       not the 82555 of the 82558/82559 (02A8h/015xh). */
+    if (s->info->ich2)
+        s->mdimem[3] = 0x0330;
+}
+
 static void
 nic_eeprom_init(eepro100_t *s)
 {
@@ -677,6 +690,8 @@ nic_eeprom_init(eepro100_t *s)
     eeprom_contents[EEPROM_ID] = EEPROM_ID_VALID;
     if (s->device == i82557B || s->device == i82557C)
         eeprom_contents[5] = 0x0100;
+    else if (s->info->ich2)
+        eeprom_contents[5] = 0x0201; /* Beige: controller type 02h, the ICH2 (290687-002, Table 5-2); RJ-45 */
     eeprom_contents[EEPROM_PHY_ID] = 1;
     for (i = 0; i < EEPROM_SIZE - 1; i++) {
         sum += eeprom_contents[i];
@@ -2348,8 +2363,8 @@ nic_init_pci(eepro100_t *s)
     pci_conf[0x0b] = 0x02; /* class: network ethernet */
     pci_conf[0x0a] = 0x00; /* subclass */
     pci_conf[0x09] = 0x00; /* prog if */
-    pci_conf[0x2c] = 0x86; /* subsystem vendor */
-    pci_conf[0x2d] = 0x80;
+    pci_conf[0x2c] = (s->pci_subsystem_vendor_id) & 0xff; /* subsystem vendor */
+    pci_conf[0x2d] = (s->pci_subsystem_vendor_id) >> 8;
     pci_conf[0x2e] = (s->pci_subsystem_id) & 0xff;
     pci_conf[0x2f] = (s->pci_subsystem_id) >> 8;
     pci_conf[0x3d] = PCI_INTA;
@@ -2416,6 +2431,7 @@ nic_init(const device_t *info)
         mac_bytes[5] = (mac & 0xff);
     }
 
+    s->info = device_info;
     memcpy(s->bia, mac_bytes, 6);
     nic_eeprom_init(s);
 
@@ -2425,10 +2441,9 @@ nic_init(const device_t *info)
                     NULL, MEM_MAPPING_EXTERNAL, s);
     mem_mapping_disable(&s->bar_mem);
 
-    s->info = device_info;
     nic_init_pci(s);
     e100_pci_reset(s, device_info);
-    memcpy(&s->mdimem[0], &eepro100_mdi_default[0], sizeof(s->mdimem));
+    eepro100_phy_reset(s);
 
     s->nic = network_attach(s, s->bia, eepro100_do_receive, eepro100_set_link_status);
     s->link_state = s->nic->link_state; /* Beige: raw NET_LINK_* flags (PMDR). */
@@ -2470,7 +2485,7 @@ eepro100_reset(void *priv)
     nic_init_pci(s);
     e100_pci_reset(s, s->info);
 
-    memcpy(&s->mdimem[0], &eepro100_mdi_default[0], sizeof(s->mdimem));
+    eepro100_phy_reset(s);
     s->pmdr = 0;
     eepro100_update_phy_link_status(s);
 
