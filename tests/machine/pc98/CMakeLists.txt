@@ -3,6 +3,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(pc98_machine_tests C)
     enable_testing()
 endif()
+include(../../test_ipo.cmake)
 
 # Use the actual machine registrations, avoiding dependencies on every other
 # motherboard in the emulator. A changed or missing profile fails configuration.
@@ -84,16 +85,7 @@ target_compile_definitions(pc98_machine_tests PRIVATE
     "$<$<CONFIG:Release>:RELEASE_BUILD>"
     # cpu.c uses the Windows name; plat.h maps it only inside Beige.
     "$<$<NOT:$<PLATFORM_ID:Windows>>:stricmp=strcasecmp>")
-set_property(TARGET pc98_machine_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-target_compile_options(pc98_machine_tests PRIVATE
-    $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
-    # Windows LTO must optimize away CPU execution entry points for this host
-    # adapter. Keep Debug's logging policy and symbols while doing that.
-    $<$<AND:$<CONFIG:Debug>,$<C_COMPILER_ID:GNU,Clang,AppleClang>>:-O1>)
-target_link_options(pc98_machine_tests PRIVATE
-    $<$<AND:$<CONFIG:Debug>,$<C_COMPILER_ID:GNU,Clang,AppleClang>>:-O1>
-    $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
-    $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>)
+enable_test_ipo(pc98_machine_tests)
 add_test(NAME pc98_machine COMMAND pc98_machine_tests)
 
 add_executable(pc98_video_mapping_tests ../pc98_video_mapping_test.c
@@ -108,14 +100,7 @@ if(COMMAND beige_test_cpu_shim)
     beige_test_cpu_shim(pc98_video_mapping_tests)
 endif()
 target_include_directories(pc98_video_mapping_tests PRIVATE ../../../src/cpu "${CMAKE_CURRENT_BINARY_DIR}")
-set_property(TARGET pc98_video_mapping_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-target_compile_options(pc98_video_mapping_tests PRIVATE
-    $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>
-    $<$<AND:$<CONFIG:Debug>,$<C_COMPILER_ID:GNU,Clang,AppleClang>>:-O1>)
-target_link_options(pc98_video_mapping_tests PRIVATE
-    $<$<AND:$<CONFIG:Debug>,$<C_COMPILER_ID:GNU,Clang,AppleClang>>:-O1>
-    $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
-    $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>)
+enable_test_ipo(pc98_video_mapping_tests)
 target_compile_features(pc98_video_mapping_tests PRIVATE c_std_11)
 target_compile_definitions(pc98_video_mapping_tests PRIVATE "$<$<CONFIG:Release>:RELEASE_BUILD>")
 add_test(NAME pc98_video_mapping COMMAND pc98_video_mapping_tests)
