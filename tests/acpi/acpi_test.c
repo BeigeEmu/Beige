@@ -85,6 +85,8 @@ pci_write(uint16_t port, uint8_t val, UNUSED(void *priv))
 void     pci_irq(UNUSED(uint8_t s), UNUSED(uint8_t i), UNUSED(int l), UNUSED(int set), UNUSED(uint8_t *st)) { }
 void     plat_power_off(void) { power_offs++; }
 void     resetx86(void) { resets++; }
+static int hard_resets;
+void     pc_reset_hard(void) { hard_resets++; }
 void     smi_raise(void) { smi_count++; }
 int      nmi_mask;
 static int nmi_count;
@@ -683,11 +685,11 @@ test_ich2_soft_off(void)
     CHECK(dev->sleeping);
     acpi_ich_set_gpi(dev, 0x0002);
     CHECK(dev->wake_pending);
+    hard_resets = 0;
     acpi_sleep_run(1000);
     CHECK(!dev->sleeping);
-    CHECK(resets == 1);
-    CHECK(rd(dev, 0x01) & 0x80);       /* WAK_STS */
-    CHECK(((rd(dev, 0x05) >> 2) & 7) == 7); /* the BIOS sees S5: it boots */
+    CHECK(hard_resets == 1);           /* a power-on: the machine is made again */
+    CHECK(resets == 0);
     done(dev);
 }
 

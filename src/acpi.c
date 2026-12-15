@@ -4267,6 +4267,17 @@ acpi_wake_now(acpi_t *dev)
     acpi_sleeping     = 0;
     acpi_sleep_pause_clear();
 
+    /* Soft off (S5) left the machine without power but for the resume well:
+       waking is a power-on. A reset of the devices alone is not one -- the
+       CUSL2-C's BIOS took the warm path from what DOS left and ran into
+       0000:0010 -- so the whole machine is made again (the run loop's hard
+       reset), and the BIOS boots as from the power button. */
+    if (sus_typ & SUS_SOFT_OFF) {
+        pclog("ACPI: woke from soft off (SLP_TYP %i): power-on\n", dev->sleep_typ);
+        pc_reset_hard();
+        return;
+    }
+
     if (sus_typ & SUS_RESET_PCI) {
         const acpi_regs_t regs    = dev->regs;
         const int         rtc_sts = acpi_rtc_status;
