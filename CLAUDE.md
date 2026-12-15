@@ -2927,6 +2927,23 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     in the library). Windows 2000 on the 815EP boards: neither BIOS builds a MADT, so a disk with the ACPI APIC HAL
     halts in early boot as a real board would; with `/HAL=halacpi.dll` (ACPI PIC) the P4B's disk boots to the
     desktop on the M6TSL.
+    Intel 810 (2026-12-15, branch `i810`; report `F:\Claude\Beige\Reports\i810 chipset 2026-12-15.md`; datasheets in
+    `Info\Specs\Chipsets\Intel`: 290656/290659, 290676/290694, 290655/290677): the 82810, 82810-DC100 and 82810E GMCH
+    in `intel_i815.c` (`GMCH_IS_810`; RID 03h, device 0 only, PAMR in 16 KB steps with the D8/CD holes, GMS below
+    TSEG), the DC100's 4 MB display cache in `vid_intel_i81x.c` (`i810dc_gfx_device`: GTT type 01, the GR10 window,
+    DRT/DRAMCL/DRAMCH at MMADR+3000h; the window opens on DRT bit 0 for every chip and reads FFh without a cache --
+    else the 82810E's BIOS found a cache in VGA memory and Intel's Win2000 driver drew white icons), and the 82801AA
+    ICH / 82801AB ICH0 as variants of the ICH2 (`ich_device`/`ich0_device`, `ich_variant_t` in `intel_ich2.c`,
+    `acpi_ich_set_type()`): 16-bit SMI_EN/STS, one UHCI, PIRQA-D, two I/O monitors, no TOP_SWAP/FWH_SEL2/XAPIC_EN;
+    their GPIs are active low (GPE1_STS while low, or high with GP_INV; 290655 8.8.3.9), unlike the ICH2's code, or
+    the MS-6178's pulled-up pins read active and its BIOS slept in S1 during POST. Waking from S3 resets the
+    core-well registers (SMI_EN/STS, MON_SMI, DEVACT/DEVTRAP, PROC_CNT, PM1 bits 7:0) on every ICH, ICH2 too.
+    Boards: MSI MS-6178 (`ms6178`, 82810-DC100, Award 2.1) and Gainward 3IWM-E (`3iwme`, 82810E, Award V1.2/V1.1),
+    W83627HF, on-board AC'97; slots from their `$PIR`. Verified: Win98 SE with Intel i81x 4.13 (1024x768, DxDiag
+    D3D7/8/9 on the DC100), Win2000 SP4 with Intel 6.13 (ACPI HAL; power button to S5, Stand by enters S3). Open:
+    the S3 resume fails on both boards -- Award's replay writes PAMR 51h from inside the routine it runs and relies
+    on the P6 having prefetched the `ret` after the `out`; Beige needs a prefetch-line model in the CPU core.
+    Tests: Intel810.GMCH, Intel810.ICH, acpi's ICH variants and `test_ich2_s3_core_well`.
     Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
     ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
     `d8102182.dat` and a PXE ROM for the ICH2's LAN in its BIOS), an 815E with its on-board graphics
