@@ -45,6 +45,10 @@ enum {
 };
 
 typedef struct ad1848_t {
+    /* Optional board-level IRQ routing, for codecs sharing a line with
+       another sound engine. NULL retains the direct PIC connection. */
+    void (*irq_update)(void *priv, int level);
+    void *irq_priv;
     uint8_t type;
     uint8_t index;
     uint8_t xindex;
@@ -146,6 +150,10 @@ extern void    ad1848_write(uint16_t addr, uint8_t val, void *priv);
 extern void ad1848_update(ad1848_t *ad1848);
 extern double ad1848_output_gain(const ad1848_t *ad1848, int channel);   /* Beige */
 extern double ad1848_digital_master(const ad1848_t *ad1848, int channel); /* Beige */
+/* Feed interleaved host microphone and cabled Line In to the ADC ring. Beige: line from
+   sound_in_get_ain(SOUND_AIN_LINE), NULL when nothing drives it. */
+extern void ad1848_capture_split(ad1848_t *ad1848, const int16_t *host,
+                                 const int16_t *line, int frames, int input_rate);
 extern void ad1848_speed_changed(ad1848_t *ad1848);
 extern void ad1848_set_cd_audio_channel(void *priv, int channel);
 extern void ad1848_filter_cd_audio(int channel, double *buffer, void *priv);
