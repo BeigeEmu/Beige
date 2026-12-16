@@ -55,10 +55,12 @@ extern "C" {
 #include <beige/scsi.h>
 #include <beige/dolphin_io.h>
 #include <beige/vid_pc98_wab.h>
+#include <beige/sound.h>
 }
 
 #include "qt_filefield.hpp"
 #include "qt_elidingcombobox.hpp"
+#include "qt_deviceconfig_pc98_118.hpp"
 #include "qt_models_common.hpp"
 #include "qt_util.hpp"
 #include "qt_preferences.hpp"
@@ -622,6 +624,8 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
     const _device_config_ *config = device->config;
 
     dc.ProcessConfig(&device_context, config, false);
+    if (device == &pc98_118_device)
+        pc98_118_ui::configure(&dc, tr("PnP assigned"), tr("Not applicable (PnP off)"), tr("Not applicable (host group)"));
 
     /* The TouchMaster key generator belongs to the Dolphin board. */
     if (device == &dolphin_io_device) {
