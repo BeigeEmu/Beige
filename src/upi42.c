@@ -64,6 +64,9 @@ upi42_log(const char *fmt, ...)
 
 #define UPI42_REG(upi42, r, op) ((upi42->psw & 0x10) ? (upi42->ram[24 + ((r) &7)] op) : (upi42->ram[(r) &7] op))
 
+/* @R0/@R1 reach the RAM byte the pointer in the selected register bank holds. */
+#define UPI42_IND(upi42, r) (upi42->ram[((upi42->psw & 0x10) ? 0x18 : 0x00) + ((r) & 1)])
+
 /* P2 flag outputs driven by the UPI-42 buffer hardware when EN FLAGS is active. */
 #define UPI42_P2_OBF            0x10
 #define UPI42_P2_NIBF           0x20
@@ -164,8 +167,11 @@ upi42_apply_pending(upi42_t *upi42)
         if (upi42->flags)
             upi42_p2_drive(upi42, upi42->ports_out[2] & ~UPI42_P2_NIBF);
 
-        if (upi42->i)
-            upi42->i_raise = 1;
+        /* INT is a level input: a host write raises the request whether or not the
+           firmware currently has interrupts enabled. A request that arrives inside
+           a DIS I/EN I critical section is taken as soon as EN I runs, rather than
+           being dropped and leaving the input buffer full forever. */
+        upi42->i_raise = 1;
     }
 
     upi42->pend_cmd = 0;
@@ -206,14 +212,14 @@ upi42_op_MOV_Rr_A(upi42_t *upi42, uint32_t fetchdat)
 static int
 upi42_op_MOV_A_indRr(upi42_t *upi42, uint32_t fetchdat)
 {
-    upi42->a = upi42->ram[upi42->ram[fetchdat & 1] & upi42->rammask];
+    upi42->a = upi42->ram[UPI42_IND(upi42, fetchdat) & upi42->rammask];
     return 1;
 }
 
 static int
 upi42_op_MOV_indRr_A(upi42_t *upi42, uint32_t fetchdat)
 {
-    upi42->ram[upi42->ram[fetchdat & 1] & upi42->rammask] = upi42->a;
+    upi42->ram[UPI42_IND(upi42, fetchdat) & upi42->rammask] = upi42->a;
     return 1;
 }
 
@@ -228,7 +234,7 @@ upi42_op_MOV_Rr_imm(upi42_t *upi42, uint32_t fetchdat)
 static int
 upi42_op_MOV_indRr_imm(upi42_t *upi42, uint32_t fetchdat)
 {
-    upi42->ram[upi42->ram[fetchdat & 1] & upi42->rammask] = fetchdat >> 8;
+    upi42->ram[UPI42_IND(upi42, fetchdat) & upi42->rammask] = fetchdat >> 8;
     upi42->cycs--;
     return 2;
 }
@@ -305,7 +311,7 @@ static int
 upi42_op_XCH_A_indRr(upi42_t *upi42, uint32_t fetchdat)
 {
     uint8_t temp = upi42->a;
-    uint8_t addr = upi42->ram[fetchdat & 1] & upi42->rammask;
+    uint8_t addr = UPI42_IND(upi42, fetchdat) & upi42->rammask;
     upi42->a         = upi42->ram[addr];
     upi42->ram[addr] = temp;
     return 1;
@@ -315,7 +321,7 @@ static int
 upi42_op_XCHD_A_indRr(upi42_t *upi42, uint32_t fetchdat)
 {
     uint8_t temp = upi42->a;
-    uint8_t addr = upi42->ram[fetchdat & 1] & upi42->rammask;
+    uint8_t addr = UPI42_IND(upi42, fetchdat) & upi42->rammask;
     upi42->a         = (upi42->a & 0xf0) | (upi42->ram[addr] & 0x0f);
     upi42->ram[addr] = (upi42->ram[addr] & 0xf0) | (temp & 0x0f);
     return 1;
@@ -418,21 +424,21 @@ upi42_op_XRL_A_Rr(upi42_t *upi42, uint32_t fetchdat)
 static int
 upi42_op_ANL_A_indRr(upi42_t *upi42, uint32_t fetchdat)
 {
-    upi42->a &= upi42->ram[upi42->ram[fetchdat & 1] & upi42->rammask];
+    upi42->a &= upi42->ram[UPI42_IND(upi42, fetchdat) & upi42->rammask];
     return 1;
 }
 
 static int
 upi42_op_ORL_A_indRr(upi42_t *upi42, uint32_t fetchdat)
 {
-    upi42->a |= upi42->ram[upi42->ram[fetchdat & 1] & upi42->rammask];
+    upi42->a |= upi42->ram[UPI42_IND(upi42, fetchdat) & upi42->rammask];
     return 1;
 }
 
 static int
 upi42_op_XRL_A_indRr(upi42_t *upi42, uint32_t fetchdat)
 {
-    upi42->a ^= upi42->ram[upi42->ram[fetchdat & 1] & upi42->rammask];
+    upi42->a ^= upi42->ram[UPI42_IND(upi42, fetchdat) & upi42->rammask];
     return 1;
 }
 
@@ -555,7 +561,7 @@ upi42_op_INC_Rr(upi42_t *upi42, uint32_t fetchdat)
 static int
 upi42_op_INC_indRr(upi42_t *upi42, uint32_t fetchdat)
 {
-    upi42->ram[upi42->ram[fetchdat & 1] & upi42->rammask]++;
+    upi42->ram[UPI42_IND(upi42, fetchdat) & upi42->rammask]++;
     return 1;
 }
 
@@ -714,16 +720,14 @@ upi42_op_CPL_F1(upi42_t *upi42, UNUSED(uint32_t fetchdat))
 static int
 upi42_op_EN_I(upi42_t *upi42, UNUSED(uint32_t fetchdat))
 {
-    upi42->i              = 1;
-    upi42->skip_timer_inc = 1;
+    upi42->i = 1;
     return 1;
 }
 
 static int
 upi42_op_DIS_I(upi42_t *upi42, UNUSED(uint32_t fetchdat))
 {
-    upi42->i              = 0;
-    upi42->skip_timer_inc = 1;
+    upi42->i = 0;
     return 1;
 }
 
@@ -783,7 +787,7 @@ upi42_op_SEL_PMB1(upi42_t *upi42, UNUSED(uint32_t fetchdat))
 static int
 upi42_op_SEL_RB0(upi42_t *upi42, UNUSED(uint32_t fetchdat))
 {
-    upi42->psw &= ~0x10;
+    upi42->psw &= (uint8_t) ~0x10;
     return 1;
 }
 
@@ -971,11 +975,12 @@ upi42_step(upi42_t *upi42)
 
     upi42->cycs = 0;
 
-    /* Trigger interrupt if requested. */
-    if (!upi42->irq_mask && (upi42->i_raise || upi42->tcnti_raise)) {
+    /* Trigger interrupt if requested. The external request stays latched
+       while the firmware has interrupts disabled and is taken once EN I runs. */
+    if (!upi42->irq_mask && ((upi42->i_raise && upi42->i) || upi42->tcnti_raise)) {
         int vector;
 
-        if (upi42->i_raise) {
+        if (upi42->i_raise && upi42->i) {
             /* External interrupt. Higher priority than the timer interrupt. */
             upi42->i_raise = 0;
             vector         = 3;
@@ -986,9 +991,17 @@ upi42_step(upi42_t *upi42)
         }
         upi42->irq_mask = 1;
 
-        /* CALL_imm pushes pc + 2, so step back to push the interrupted pc. */
-        upi42->pc -= 2;
-        upi42_op_CALL_imm(upi42, (uint32_t) vector << 8);
+        /* Push the interrupted pc and its PSW nibble the way CALL does, then
+           take the vector. Computing the frame here instead of stepping the pc
+           back and calling CALL_imm keeps the high byte right when the pc sits
+           on a 256-byte boundary (the firmware's main loop lives at 100h). */
+        uint8_t  sp = (upi42->psw & 0x07) << 1;
+        uint16_t pc = upi42->pc;
+
+        upi42->ram[8 + sp++] = (uint8_t) pc;
+        upi42->ram[8 + sp++] = (uint8_t) ((upi42->psw & 0xf0) | ((pc >> 8) & 0x07));
+        upi42->psw           = (uint8_t) ((upi42->psw & 0xf8) | (sp >> 1));
+        upi42->pc            = (upi42->dbf << 11) | (uint32_t) (vector & 0x00ff);
 
         /* Account for the base cycle like the normal path does. */
         upi42->cycs--;
@@ -1162,6 +1175,12 @@ uint8_t
 upi42_get_ram(upi42_t *upi42, uint8_t addr)
 {
     return upi42->ram[addr & upi42->rammask];
+}
+
+void
+upi42_set_ram(upi42_t *upi42, uint8_t addr, uint8_t val)
+{
+    upi42->ram[addr & upi42->rammask] = val;
 }
 
 void

@@ -414,7 +414,7 @@ SettingsSound::onCurrentMachineChanged(const int machineId)
         cbox[i]->setCurrentIndex(selectedRows[i]);
     }
     if (m_fixed_snd)
-        ui->pushButtonConfigureSoundCard1->setEnabled(false);
+        ui->pushButtonConfigureSoundCard1->setEnabled(m_has_snd && device_has_config(machine_get_snd_device(machineId)));
 
     // Midi Out
     auto *model      = ui->comboBoxMidiOut->model();
@@ -513,9 +513,7 @@ SettingsSound::on_comboBoxSoundCard1_currentIndexChanged(int index)
 
     int sndCard = ui->comboBoxSoundCard1->currentData().toInt();
 
-    if (machine_has_flags_64(machineId, MACHINE_SOUND_FIXED))
-        ui->pushButtonConfigureSoundCard1->setEnabled(false);
-    else if (sndCard == SOUND_INTERNAL)
+    if (sndCard == SOUND_INTERNAL)
         ui->pushButtonConfigureSoundCard1->setEnabled(machine_has_flags(machineId, MACHINE_SOUND) && device_has_config(machine_get_snd_device(machineId)));
     else
         ui->pushButtonConfigureSoundCard1->setEnabled(sound_card_has_config(sndCard));
@@ -527,9 +525,6 @@ SettingsSound::on_comboBoxSoundCard1_currentIndexChanged(int index)
 void
 SettingsSound::on_pushButtonConfigureSoundCard1_clicked()
 {
-    if (machine_has_flags_64(machineId, MACHINE_SOUND_FIXED))
-        return;
-
     int   sndCard = ui->comboBoxSoundCard1->currentData().toInt();
     auto *device  = sound_card_getdevice(sndCard);
 

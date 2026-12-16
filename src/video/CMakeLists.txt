@@ -110,6 +110,7 @@ add_library(vid OBJECT
     vid_hercules_incolor.c
 
     # Other early CGA-era cards
+    vid_mindset.c
     vid_3270pc.c
     vid_genius.c
     vid_cyrix_gxm.c
