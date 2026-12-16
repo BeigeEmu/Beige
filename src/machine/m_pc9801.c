@@ -17,6 +17,7 @@
 #include <beige/sound.h>
 #include <beige/pci.h>
 #include <beige/pic.h>
+#include <beige/scsi.h>
 
 /* PC-9801VX */
 static const device_config_t pc9801vx_config[] = {
@@ -264,6 +265,9 @@ machine_pc9801da_init(const machine_t *model)
     void *motherboard = device_add_params(&pc9801da_motherboard_device, video);
     if (model->ide_device)
         device_add(model->ide_device);
+
+    if (scsi_card_current[0] == SCSI_CARD_INTERNAL)
+        device_add_inst(model->scsi_device, 1);
 
     /* Slot 1 is fixed onboard hardware. The front DIP SW7 is the
      * physical onboard-sound disconnect; System Setup only owns the
