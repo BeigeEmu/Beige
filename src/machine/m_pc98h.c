@@ -84,12 +84,6 @@ static const device_config_t pc9801h98s_config[] = {
         .type        = CONFIG_ADVANCED
     },
     {
-        .name        = "continuous_vrtc",
-        .description = "Raise IRQ 2 on every vertical retrace",
-        .type        = CONFIG_BINARY,
-        .default_int = 1
-    },
-    {
         .name        = "skip_timer_checks",
         .description = "Skip BIOS timer checks (CPU upgrades)",
         .type        = CONFIG_BINARY,

@@ -159,7 +159,6 @@ struct pc98_86box_t {
     uint8_t          in_vblank[2]; /* text, graphics GDC */
     pc98_layout_t    layout;       /* current frame; see pc98_update_layout */
     uint8_t          vrtc_armed;
-    uint8_t          continuous_vrtc;
     uint16_t         odd_line_level; /* 0..256 scale for hidden 200-line rasters */
     uint8_t          raster_phase;
     uint8_t          need_resize;
@@ -2530,12 +2529,15 @@ pc98_begin_vsync(pc98_86box_t *d)
     d->in_vblank[0] = d->in_vblank[1] = 1;
     pc98_set_retrace(d, 0);
     /* CRTV fires once after power-on and once per reset write at 64h, as on
-     * real hardware. Games such as Chitty Chitty Train run their frame logic
-     * inside the IRQ 2 handler with interrupts enabled and only write 64h
-     * when it finishes; raising IRQ 2 on every retrace re-enters the handler
-     * until the stack overruns. Continuous mode is an opt-in compatibility
-     * workaround only. */
-    if (d->vrtc_armed || d->continuous_vrtc) {
+     * real hardware.
+     *
+     * Note: Touhou 1 (TH01) freezes at the stage intro on the VX and DA because
+     * of this.  It reads glyphs with INT 18h AH=14h, and the BIOS then borrows
+     * IRQ 2 without writing 64h again, so the game's own handler never runs
+     * again to rearm it.  This is not an emulation bug, so do not raise IRQ 2
+     * on every retrace to work around it: use the PC-9801BX4 or the PC-9821Xe10
+     * for that game instead. */
+    if (d->vrtc_armed) {
         d->vrtc_armed = 0;
         picint(1u << 2);
     }
@@ -3377,7 +3379,6 @@ pc98_init(const device_t *info)
      * 256 colours itself (bank 6 offsets 6231h and 7D4Fh, BDA 054Dh bit 7). */
     d->core.has_pegc = (d->core.model == PC98_MODEL_AP2) || (d->core.model == PC98_MODEL_BX4);
 
-    d->continuous_vrtc = ((d->core.model == PC98_MODEL_VX) || (d->core.model == PC98_MODEL_DA)) && machine_get_config_int("continuous_vrtc");
     d->odd_line_level  = (uint16_t) ((machine_get_config_int("odd_line_brightness") * 256) / 100);
     d->ipl   = pc98_ipl_load_for_model(d->core.model);
     if (d->core.model == PC98_MODEL_H98S) {
