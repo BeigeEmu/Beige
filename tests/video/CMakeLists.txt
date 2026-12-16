@@ -137,6 +137,7 @@ if(BUILD_TESTING)
     add_test(NAME Mach64.Composite COMMAND mach64_3d_tests --composite)
     add_test(NAME Mach64.Bilinear COMMAND mach64_3d_tests --bilinear)
     add_test(NAME Mach64.Modulate COMMAND mach64_3d_tests --modulate)
+    add_test(NAME Mach64.Rage2 COMMAND mach64_3d_tests --rage2)
 
     add_executable(nv3_3d_state_tests nv3_3d_state_test.c)
     target_include_directories(nv3_3d_state_tests PRIVATE
