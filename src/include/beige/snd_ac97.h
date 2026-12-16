@@ -108,6 +108,7 @@
 #define AC97_CIDR (1 << 7) /* special case: not part of register 3C, but rather 56 bit 13 */
 
 /* Codec IDs. */
+#define AC97_CODEC_AD1819   AC97_VENDOR_ID('A', 'D', 'S', 0x03)
 #define AC97_CODEC_AD1881   AC97_VENDOR_ID('A', 'D', 'S', 0x40)
 #define AC97_CODEC_AD1881A  AC97_VENDOR_ID('A', 'D', 'S', 0x48) /* Beige: AD188x/AD198x from their data sheets */
 #define AC97_CODEC_AD1885   AC97_VENDOR_ID('A', 'D', 'S', 0x60)
@@ -198,6 +199,7 @@ extern void ac97_codec_set_jacks(ac97_codec_t *dev, uint8_t pins);
 extern int  ac97_codec_command(const char *args, char *out, int out_len);
 
 #ifdef EMU_DEVICE_H
+extern const device_t ad1819_device;
 extern const device_t ad1881_device;
 extern const device_t ad1881a_device;
 extern const device_t ad1885_device;

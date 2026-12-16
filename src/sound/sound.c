@@ -295,6 +295,8 @@ static const SOUND_CARD sound_cards[] = {
     { &ess_soundpiper_16_mca_device },
     { &ess_soundpiper_32_mca_device },
     /* PCI */
+    { &ymf_aw744pro2_device         },
+    { &ymf_aw744l2_device           },
     { &vortex2_device               },
     { &cmi8338_device               },
     { &cmi8738_device               },
@@ -309,6 +311,10 @@ static const SOUND_CARD sound_cards[] = {
     { &ymf740c_device               }, /* Beige */
     { &ymf744b_device               }, /* Beige */
     { &ymf754_device                }, /* Beige */
+    { &ymf_waveforce192xg_device    },
+    { &ymf724_device                },
+    { &ymf740_device                },
+    { &ymf744_device                },
     /* AC97 */
     { &ad1881_device                },
     { &ad1881a_device               }, /* Beige */
