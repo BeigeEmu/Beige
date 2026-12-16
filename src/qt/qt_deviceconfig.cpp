@@ -625,7 +625,7 @@ DeviceConfig::ConfigureDevice(const _device_ *device, int instance, Settings *se
 
     dc.ProcessConfig(&device_context, config, false);
     if (device == &pc98_118_device)
-        pc98_118_ui::configure(&dc, tr("PnP assigned"), tr("Not applicable (PnP off)"), tr("Not applicable (host group)"));
+        pc98_118_ui::configure(&dc, tr("PnP assigned"), tr("Not applicable (PnP off)"), tr("Not applicable (machine group)"));
 
     /* The TouchMaster key generator belongs to the Dolphin board. */
     if (device == &dolphin_io_device) {
