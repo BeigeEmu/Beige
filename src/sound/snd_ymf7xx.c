@@ -2589,9 +2589,9 @@ static const device_config_t ymf7xx_board_config[] = {
     }
 
 /* Beige: the YMF724F, YMF740C, YMF744B and YMF754 are snd_ds1.c's. */
-YMF7XX_DEVICE(ymf724_device, BOARD_YMF724, "Yamaha YMF724 (DS-XG)", "ymf724", ymf7xx_config);
-YMF7XX_DEVICE(ymf740_device, BOARD_YMF740, "Yamaha YMF740 (DS-XG)", "ymf740", ymf7xx_config);
-YMF7XX_DEVICE(ymf744_device, BOARD_YMF744, "Yamaha YMF744 (DS-XG)", "ymf744", ymf7xx_config);
+YMF7XX_DEVICE(ymf724_device, BOARD_YMF724, "Yamaha YMF724 (DS-1)", "ymf724", ymf7xx_config);
+YMF7XX_DEVICE(ymf740_device, BOARD_YMF740, "Yamaha YMF740 (DS-1L)", "ymf740", ymf7xx_config);
+YMF7XX_DEVICE(ymf744_device, BOARD_YMF744, "Yamaha YMF744 (DS-1S)", "ymf744", ymf7xx_config);
 YMF7XX_DEVICE(ymf_waveforce192xg_device, BOARD_WAVEFORCE_192XG, "Yamaha WaveForce 192 XG (YMF724)", "waveforce192xg", ymf7xx_board_config);
 YMF7XX_DEVICE(ymf_aw744l2_device, BOARD_AOPEN_AW744L_II, "AOpen AW744L II (YMF744)", "aw744l2", ymf7xx_board_config);
 YMF7XX_DEVICE(ymf_aw744pro2_device, BOARD_AOPEN_AW744_PRO_II, "AOpen AW744 Pro II (YMF744)", "aw744pro2", ymf7xx_board_config);
