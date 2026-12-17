@@ -1530,6 +1530,10 @@ usage:
     }
 
     if (start_vmm) {
+        /* Beige: the machines folder is made when it is missing, so a first
+           start finds an empty manager instead of a folder that isn't there. */
+        if ((vmm_path[0] != '\0') && !plat_dir_check(vmm_path))
+            plat_dir_create(vmm_path);
         pclog("# VM Manager enabled. Path: %s\n", vmm_path);
         strncpy(usr_path, vmm_path, sizeof(usr_path) - 1);
         usr_path[sizeof(usr_path) - 1] = '\0';
