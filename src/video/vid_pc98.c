@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Beige integration for the PC-9801 video core.
  *
  * This device maps the standard low-resolution PC-98 video apertures and I/O
@@ -1684,8 +1684,6 @@ done:
     return ok;
 }
 
-/* VRAM sits on a 16-bit bus: a byte or an aligned word is one transfer, and
- * pc98_vram_begin() charges the _b cost once per transfer. */
 /* Load the optional 24-dot kanji font and record which cells it covers, so
  * the renderer can fall back to FONT.ROM for the characters it lacks. */
 static void
@@ -1712,6 +1710,20 @@ load_font24(pc98_86box_t *d)
     }
 }
 
+uint8_t *
+pc9801_video_load_font_rom(void)
+{
+    pc98_video_t *v    = calloc(1, sizeof(*v));
+    uint8_t      *font = NULL;
+
+    if (v && load_font_from_rom_path(v))
+        font = v->font_rom;
+    free(v);
+    return font;
+}
+
+/* VRAM sits on a 16-bit bus: a byte or an aligned word is one transfer, and
+ * pc98_vram_begin() charges the _b cost once per transfer. */
 static const video_timings_t pc98_timings = {
     .type    = VIDEO_ISA,
     .write_b = 4,
