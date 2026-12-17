@@ -1,4 +1,4 @@
-#include "../../src/device/kbc_at.c"
+#include "../../src/device/kbc_at_ctrl.c"
 #include <beige/cpu_lock.h>
 
 uint64_t tsc;

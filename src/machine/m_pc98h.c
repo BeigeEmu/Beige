@@ -19,18 +19,6 @@
 static const device_config_t pc9801h98s_config[] = {
     // clang-format off
     {
-        .name        = "host_keyboard_layout",
-        .description = "Host keyboard mapping",
-        .type        = CONFIG_SELECTION,
-        .default_int = PC98_HOST_KEYS_NATIVE,
-        .selection   = {
-            { .description = "PC-98 key positions",            .value = PC98_HOST_KEYS_NATIVE   },
-            { .description = "US ANSI symbols (PC-98 keymap)", .value = PC98_HOST_KEYS_US_PC98  },
-            { .description = "US ANSI symbols (Plamo Linux)",  .value = PC98_HOST_KEYS_US_PLAMO },
-            { .description = ""                                                                 }
-        }
-    },
-    {
         .name        = "h98s_display",
         .description = "Monitor type (SW1-1)",
         .type        = CONFIG_SELECTION,
