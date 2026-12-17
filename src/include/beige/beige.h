@@ -46,6 +46,7 @@
 #define SCREENSHOT_PATH    "screenshots"
 #define VMM_PATH		   "Virtual Machines"
 #define VMM_PATH_WINDOWS   "Beige VMs"
+#define VMM_PATH_EXE       "VMs" /* Windows: beside the executable */
 
 /* Recently used images */
 #define MAX_PREV_IMAGES    10

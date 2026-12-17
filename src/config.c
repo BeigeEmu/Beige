@@ -3843,10 +3843,33 @@ save_global_emulator(void)
     else
         ini_section_delete_var(cat, "vmm_disabled");
 
-    if (vmm_path_cfg[0] != 0) {
-        /* Save path as relative to the EXE path in portable mode */
-        if (portable_mode && path_abs(vmm_path_cfg) && !strnicmp(vmm_path_cfg, exe_path, strlen(exe_path))) {
-            ini_section_set_string(cat, "vmm_path", &vmm_path_cfg[strlen(exe_path)]);
+    char vmm_default[1024];
+    char vmm_current[1024];
+    plat_get_vmm_dir(vmm_default, sizeof(vmm_default));
+    snprintf(vmm_current, sizeof(vmm_current), "%s", vmm_path_cfg);
+    path_normalize(vmm_default);
+    path_normalize(vmm_current);
+    path_slash(vmm_default);
+    if (vmm_current[0] != 0)
+        path_slash(vmm_current);
+
+    /* Beige: the default folder (VMs\ beside the executable on Windows) is not
+       written down, so it follows the executable when its folder moves. */
+    if ((vmm_path_cfg[0] != 0) && !strcasecmp(vmm_current, vmm_default)) {
+        ini_section_delete_var(cat, "vmm_path");
+    } else if (vmm_path_cfg[0] != 0) {
+        /* Save path as relative to the EXE path in portable mode.  Beige: both
+           with forward slashes first, or a Windows exe_path ("F:\\...") never
+           matched the path the manager keeps ("F:/...") and the default VMs/
+           was saved absolute. */
+        char exe_norm[2048];
+        char vmm_norm[1024];
+        snprintf(exe_norm, sizeof(exe_norm), "%s", exe_path);
+        snprintf(vmm_norm, sizeof(vmm_norm), "%s", vmm_path_cfg);
+        path_normalize(exe_norm);
+        path_normalize(vmm_norm);
+        if (portable_mode && path_abs(vmm_path_cfg) && (exe_norm[0] != 0) && !strnicmp(vmm_norm, exe_norm, strlen(exe_norm))) {
+            ini_section_set_string(cat, "vmm_path", &vmm_norm[strlen(exe_norm)]);
         } else {
             ini_section_set_string(cat, "vmm_path", vmm_path_cfg);
         }

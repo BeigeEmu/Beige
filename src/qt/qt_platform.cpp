@@ -1281,15 +1281,16 @@ plat_get_vmm_dir(char *outbuf, const size_t len)
 {
     QString path;
 
-    if (portable_mode) {
-        path = QDir(exe_path).filePath(VMM_PATH);
-    } else {
 #ifdef Q_OS_WINDOWS
-        path = QDir::home().filePath(VMM_PATH_WINDOWS);
+    /* Beige: on Windows the machines live in VMs\ beside the executable,
+       portable or not (owner, 2026-12-17). */
+    path = QDir(exe_path).filePath(VMM_PATH_EXE);
 #else
+    if (portable_mode)
+        path = QDir(exe_path).filePath(VMM_PATH);
+    else
         path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(VMM_PATH);
 #endif
-    }
 
     strncpy(outbuf, path.toUtf8().constData(), len);
     path_slash(outbuf);
