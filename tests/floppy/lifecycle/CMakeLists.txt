@@ -8,6 +8,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 add_executable(pc98_floppy_lifecycle_tests
     ../pc98_lifecycle_test.c
+    ../pc98_board_stubs.c
     ../../../src/floppy/fdd_img.c
     ../../../src/floppy/fdd_86f.c
     ../../../src/utils/fifo.c

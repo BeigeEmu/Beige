@@ -8,6 +8,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 include(../../test_ipo.cmake)
 add_executable(pc98_d88_tests ../pc98_d88_test.c
+    ../pc98_board_stubs.c
     ../../../src/floppy/fdd_d88.c
     ../../../src/floppy/fdd_img.c ../../../src/floppy/fdd_86f.c
     ../../../src/utils/fifo.c ../../../src/utils/crc.c

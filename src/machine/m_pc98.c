@@ -2064,6 +2064,9 @@ pc98_fdc_apply_ctrl(pc98_mb_t *d, uint8_t val,
     if (!in_reset) {
         /* Route is now established before the post-reset IRQ is scheduled. */
         fdc_write(2, dor | 0x04u, d->fdc);
+        /* The core has already reported these READY lines at reset release. */
+        d->ready_seen         = d->fdc->reset_sis_mask;
+        d->fdc->ready_dropped = 0;
         pc98_fdc_density(d, hd_1mb);
         pc98_fdc_apply_dma_gate(d);
     }
