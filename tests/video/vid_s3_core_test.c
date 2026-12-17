@@ -1842,6 +1842,20 @@ static const uint8_t yuv_in[][3] = {
     { 100, 128, 168 }, { 100, 168, 128 }, { 180, 100, 90 },
 };
 
+/* (primary x kp + secondary x ks) / 8 for each colour, held to 255. */
+static uint32_t
+compose(uint32_t p, uint32_t s, int kp, int ks)
+{
+    uint32_t out = 0;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        int c = (((int) ((p >> sh) & 0xff) * kp) + ((int) ((s >> sh) & 0xff) * ks)) / 8;
+
+        out |= (uint32_t) ((c > 255) ? 255 : c) << sh;
+    }
+    return out;
+}
+
 static int
 yuv_near(uint32_t got, int y, int u, int v, int studio)
 {
@@ -1992,6 +2006,78 @@ test_streams(void)
             CHECK(yuv_near(got, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], f == 1), "YUV window, format %d, Y %d U %d V %d: %06x",
                   f, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], got);
         }
+    }
+    /* The compose modes (MM81A0 26:24) and the key on the secondary stream, with an XRGB-32 window. */
+    {
+        const uint32_t pc = t16[0x8410] & 0xffffff; /* the primary: one colour under the window */
+        const uint32_t sc = 0x40c020;
+
+        for (int y = 8; y < 24; y++)
+            for (int x = 40; x < 104; x++) {
+                sv->vram[fb + y * 1024 + x * 2]     = 0x10;
+                sv->vram[fb + y * 1024 + x * 2 + 1] = 0x84;
+                *(uint32_t *) &sv->vram[ov + (y - 8) * 256 + (x - 40) * 4] = sc;
+            }
+        vgacore_invalidate(sv);
+        streams_w(0x8190, 7u << 24);
+        const struct {
+            uint32_t blend, key, hi, e;
+        } modes[] = {
+            { 0, 0, 0, sc },
+            { 1u << 24, 0, 0, pc },                                    /* primary on top */
+            { (2u << 24) | (3u << 10), 0, 0, compose(pc, sc, 3, 5) },  /* dissolve: Ks is 8 - Kp */
+            { 2u << 24, 0, 0, 0 },                                     /* Kp 0: weights 0 and 0 */
+            { (3u << 24) | (2u << 10) | (7u << 2), 0, 0, compose(pc, sc, 2, 7) },
+            { 4u << 24, 0, 0, pc },
+            { 6u << 24, (1u << 28) | (7u << 24) | sc, 0, pc },         /* the secondary is the key: primary */
+            { 6u << 24, (1u << 28) | (7u << 24) | (sc ^ 1), 0, sc },
+            { 6u << 24, (1u << 28) | (6u << 24) | (sc ^ 1), 0, pc },   /* seven bits compared */
+            { 7u << 24, 0, 0, pc }
+        };
+        for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+            streams_w(0x81a0, modes[i].blend);
+            streams_w(0x8184, modes[i].key);
+            run_frames(2);
+            CHECK(pixel(60, 12) == modes[i].e, "compose %08x key %08x: %06x not %06x", modes[i].blend, modes[i].key, pixel(60, 12), modes[i].e);
+        }
+        /* Chroma key: the stored Y, U and V within MM8184-MM8194, inclusive. */
+        for (int x = 0; x < 64; x += 2) {
+            uint8_t *p = &sv->vram[ov + 4 * 256 + x * 2];
+
+            p[0] = p[2] = 100;
+            p[1]        = 30;
+            p[3]        = 200;
+        }
+        vgacore_invalidate(sv);
+        streams_w(0x8190, 2u << 24);
+        streams_w(0x81a0, 6u << 24);
+        streams_w(0x8184, (1u << 28) | (100u << 16) | (20u << 8) | 190u);
+        streams_w(0x8194, (110u << 16) | (30u << 8) | 200u);
+        run_frames(2);
+        CHECK(pixel(60, 12) == pc, "chroma key in range: %06x not %06x", pixel(60, 12), pc);
+        streams_w(0x8194, (110u << 16) | (29u << 8) | 200u);
+        run_frames(2);
+        CHECK(pixel(60, 12) != pc, "chroma key out of range still shows the primary");
+        streams_w(0x8184, 0);
+        streams_w(0x8194, 0);
+        streams_w(0x81a0, 0);
+
+        /* 32 source pixels on 64: K1 = W0 - 1, K2 = W0 - W1, the DDA from 2(W0 - 1) - (W1 - 1). Replicated, then
+           bi-linear, whose second pixel of a run is half the next one. */
+        for (int x = 0; x < 64; x++)
+            *(uint32_t *) &sv->vram[ov + 4 * 256 + x * 4] = (uint32_t) (x * 8);
+        vgacore_invalidate(sv);
+        streams_w(0x8198, ((uint32_t) (-32 & 0x7ff) << 16) | 31u);
+        for (int sfc = 0; sfc <= 2; sfc += 2) {
+            streams_w(0x8190, (7u << 24) | ((uint32_t) sfc << 28) | 0xfffu);
+            run_frames(2);
+            for (int x = 0; x < 40; x++) {
+                const uint32_t e = (uint32_t) ((x / 2) * 8 + ((sfc && (x & 1)) ? 4 : 0));
+
+                CHECK(pixel(40 + x, 12) == e, "2x window, filter %d, pixel %d: %06x not %06x", sfc, x, pixel(40 + x, 12), e);
+            }
+        }
+        streams_w(0x8198, (16u << 16) | 16u);
     }
     /* A window starting left of the primary's first pixel (MM81F8 x below MM81F0's) is not shown. */
     streams_w(0x81f8, (0u << 16) | (8u + 1));

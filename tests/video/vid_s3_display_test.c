@@ -422,7 +422,7 @@ test_streams_overlay_bounds(void)
     } cases[] = {
         { 0,    2047, 2047, 2047, 2048, 2047, 0,          2047, 1  }, /* Only its first pixel is on the last line */
         { 2047, 1023, 0,    100,  1024, 0,    0,          0,    0  }, /* Left of the primary window, first line */
-        { 1,    1023, 1000, 100,  1024, 5,    0,          999,  24 }, /* Clipped by the primary window */
+        { 1,    1023, 1000, 100,  1024, 5,    0,          999,  25 }, /* Clipped by the primary window */
         { 1,    639,  1,    63,   640,  1,    0x80000000, 0,    64 }, /* Address far beyond video memory */
         { 1,    639,  1,    63,   640,  2,    0x000ffff0, 0,    64 }, /* A line that runs past the end of it */
     };

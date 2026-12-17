@@ -461,6 +461,12 @@ typedef struct s3_t {
         int sec_x, sec_y, sec_w, sec_h;
     } streams;
 
+    /* Secondary stream line being drawn: source pixels (RGB and stored YUV bytes) and the source pixel of each output
+       pixel. */
+    uint32_t ovl_pix[2056];
+    uint32_t ovl_key[2056];
+    int16_t  ovl_map[2056];
+
     fifo_entry_t fifo[FIFO_SIZE];
     ATOMIC_INT   fifo_read_idx, fifo_write_idx;
 
@@ -3272,6 +3278,9 @@ s3_hwcursor_draw(svga_t *svga, int displine)
         CLAMP(r[i]);                    \
     } while (0)
 
+/* The stored Y, U/Cb and V/Cr bytes of a pixel, laid out like the chroma key registers, for chroma keying. */
+#define YUV_RAW(i, y, u, v) kyuv[i] = ((uint32_t) (y) << 16) | ((uint32_t) (u) << 8) | (uint32_t) (v)
+
 /* YCbCr-16 (4:2:2, 16-240 input): Y0 Cb Y1 Cr, BT.601 studio range. x256: luma 1.164, Cr to red 1.596, Cb and Cr to
    green 0.392 and 0.813, Cb to blue 2.017. */
 #define DECODE_YCbCr()                                \
@@ -3281,6 +3290,8 @@ s3_hwcursor_draw(svga_t *svga, int displine)
             int cb = src[1] - 128;                    \
             int y1 = 298 * (src[2] - 16);             \
             int cr = src[3] - 128;                    \
+            YUV_RAW(x_write, src[0], src[1], src[3]); \
+            YUV_RAW(x_write + 1, src[2], src[1], src[3]); \
             src += 4;                                 \
                                                       \
             YUV_PIXEL(x_write, y0, 409 * cr,          \
@@ -3299,6 +3310,10 @@ s3_hwcursor_draw(svga_t *svga, int displine)
         int u  = (int8_t) src[1];                                       \
         int y2 = src[2] << 8;                                           \
         int v  = (int8_t) src[3];                                       \
+        YUV_RAW(x_write, src[0], src[1], src[3]);                       \
+        YUV_RAW(x_write + 1, src[0], src[1], src[3]);                   \
+        YUV_RAW(x_write + 2, src[2], src[1], src[3]);                   \
+        YUV_RAW(x_write + 3, src[2], src[1], src[3]);                   \
         src += 4;                                                       \
                                                                         \
         YUV_PIXEL(x_write, y0, 359 * v, 88 * u + 183 * v, 454 * u);     \
@@ -3318,6 +3333,8 @@ s3_hwcursor_draw(svga_t *svga, int displine)
             int u  = (int8_t) src[1];             \
             int y1 = src[2] << 8;                 \
             int v  = (int8_t) src[3];             \
+            YUV_RAW(x_write, src[0], src[1], src[3]); \
+            YUV_RAW(x_write + 1, src[2], src[1], src[3]); \
             src += 4;                             \
                                                   \
             YUV_PIXEL(x_write, y0, 359 * v,       \
@@ -3496,40 +3513,83 @@ s3_trio64v_colorkey(s3_t* s3, uint32_t x, uint32_t y)
 
     return !!(r == comp_r && g == comp_g && b == comp_b);
 }
-
-/* Beige: the video window's line y of the picture over the display line whose first pixel
-   is at line (for either core). Only the line's pixels left to right - 1 are written: the
-   window registers can change while the overlay is on, and a window that starts left of the
-   primary one or ends past the picture must not reach outside it. */
-static void
-s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right)
+/* Blend modes (MM81A0 26-24 = 010b, 011b): (Pp x Kp + Ps x Ks) / 8 per colour. */
+static uint32_t
+s3_trio64v_blend(uint32_t pri, uint32_t sec, int kp, int ks)
 {
-    s3_t       *s3     = (s3_t *) svga->priv;
-    /* MM81F0 and MM81F8 are both "pixel + 1": the window starts sec_x - pri_x from the
-       primary's first pixel (the old code's + 1 put it a pixel right). */
-    int         offset = s3->streams.sec_x - s3->streams.pri_x;
-    int         r[8];
-    int         g[8];
-    int         b[8];
-    int         x_size;
-    int         x_read = 4;
-    int         x_write = 4;
-    uint8_t    *src;
-    uint32_t    addr = svga->overlay_latch.addr & s3->vram_mask;
-    uint32_t    need;
+    uint32_t out = 0;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        int c = ((((pri >> sh) & 0xff) * kp) + (((sec >> sh) & 0xff) * ks)) >> 3;
+
+        out |= (uint32_t) MIN(c, 0xff) << sh;
+    }
+
+    return out;
+}
+
+/* Colour or chroma key on the secondary stream (MM81A0 26-24 = 110b): a YUV or YCbCr pixel matches when its stored
+   bytes lie within MM8184 and MM8194 (inclusive, the precision field is not used), an RGB pixel when it equals the
+   colour in MM8184 in the bits the precision field selects. */
+static bool
+s3_trio64v_sec_key(const s3_t *s3, uint32_t sec, uint32_t yuv)
+{
+    const uint32_t lo   = s3->streams.chroma_ctrl;
+    const uint32_t hi   = s3->streams.chroma_upper_bound;
+    const int      sdif = s3->streams.sdif;
+
+    if (!s3->color_key_enabled || !(lo & (1 << 28)))
+        return false;
+
+    if ((sdif == 1) || (sdif == 2) || (sdif == 4)) {
+        for (int sh = 0; sh < 24; sh += 8) {
+            const uint32_t c = (yuv >> sh) & 0xff;
+
+            if ((c < ((lo >> sh) & 0xff)) || (c > ((hi >> sh) & 0xff)))
+                return false;
+        }
+        return true;
+    }
+
+    const int      shift = ((lo >> 24) & 7) ^ 7;
+    const uint32_t mask  = ((0xffu >> shift) << shift) * 0x010101u;
+
+    return (sec & mask) == (lo & mask);
+}
+
+/* 001b (primary stream on top) shows the secondary stream only outside the primary stream window, which is not
+   displayed here (the picture is the primary stream window); 100b and 111b are reserved. */
+static bool
+s3_trio64v_secondary_shown(const s3_t *s3)
+{
+    const int compose = (s3->streams.blend_ctrl >> 24) & 7;
+
+    return (compose != 0b001) && (compose != 0b100) && (compose != 0b111);
+}
+
+/* Decodes the secondary stream pixels of one line: ovl_pix[i] (RGB) and ovl_key[i] (stored YUV bytes) for source pixel
+   i, and ovl_map[x], the source pixel of output pixel x from the horizontal DDA (Bresenham from the initial value
+   2(W0-1) - (W1-1): test, then add 2 K2 and go to the next source pixel, or add 2 K1). Includes the source pixel after
+   the last one shown. Returns the number of source pixels decoded. */
+static int
+s3_trio64v_overlay_fetch(s3_t *s3, uint32_t addr, int x_size)
+{
     static uint8_t wrap[2048 * 4 + 64];
+    const svga_t  *svga = &s3->svga;
+    const uint8_t *src;
+    const uint32_t need = (uint32_t) (MAX(x_size, 0) + 8) * 4;
+    int           r[8];
+    int           g[8];
+    int           b[8];
+    uint32_t      kyuv[8] = { 0 };
+    int           x_read  = 4;
+    int           x_write = 4;
+    int           acc     = s3->streams.dda_horiz_accumulator;
+    int           n       = 0;
 
-    if ((offset + s3->streams.sec_w) > s3->streams.pri_w)
-        x_size = (s3->streams.pri_w - s3->streams.sec_x) + 1;
-    else
-        x_size = s3->streams.sec_w + 1;
-    if (x_size > 2048)
-        x_size = 2048;
-
-    /* Beige: a secondary stream reaching past the end of video memory (a
-       guest's stride and height can take it there) wraps, as the address
-       counter does, instead of reading past the buffer. */
-    need = (uint32_t) (x_size + 8) * 4;
+    /* Beige: a secondary stream reaching past the end of video memory (a guest's stride and height can take it
+       there) wraps, as the address counter does, instead of reading past the buffer. */
+    addr &= s3->vram_mask;
     if ((addr + need) > (s3->vram_mask + 1)) {
         for (uint32_t i = 0; i < need; i++)
             wrap[i] = svga->vram[(addr + i) & s3->vram_mask];
@@ -3538,27 +3598,141 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right
         src = &svga->vram[addr];
 
     OVERLAY_SAMPLE();
+    s3->ovl_pix[0] = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
+    s3->ovl_key[0] = kyuv[x_read];
 
     for (int x = 0; x < x_size; x++) {
-        const int pos = offset + x;
-
-        if ((pos >= left) && (pos < right) && s3_trio64v_colorkey(s3, pos, y))
-            line[pos] = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
-
-        svga->overlay_latch.h_acc += s3->streams.k1_horiz_scale;
-        if (svga->overlay_latch.h_acc >= 0) {
+        s3->ovl_map[x] = n;
+        if (acc >= 0) {
             if ((x_read ^ (x_read + 1)) & ~3)
                 OVERLAY_SAMPLE();
 
             x_read = (x_read + 1) & 7;
+            n++;
+            s3->ovl_pix[n] = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
+            s3->ovl_key[n] = kyuv[x_read];
 
-            svga->overlay_latch.h_acc += (s3->streams.k2_horiz_scale - s3->streams.k1_horiz_scale);
+            acc += 2 * s3->streams.k2_horiz_scale;
+        } else
+            acc += 2 * s3->streams.k1_horiz_scale;
+    }
+
+    return n + 1;
+}
+
+/* Weight in eighths of the next source pixel for output position k of a run of n output pixels showing the same source
+   pixel: about 8k/n, at most 5, as measured on a Trio64V+ for runs of 1 to 4 (0, 4; 0, 3, 5; 0, 2, 4, 5). */
+static int
+s3_trio64v_run_weight(int k, int n)
+{
+    return k ? MIN((16 * k + n) / (2 * n), 5) : 0;
+}
+
+/* Weighted sum (weights in eighths, total 8) of the pixels around output pixel x. */
+static uint32_t
+s3_trio64v_filter(const s3_t *s3, int x, int x_size, const int *w, int taps)
+{
+    uint32_t out = 0;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        int c = 0;
+
+        for (int t = 0; t < taps; t++) {
+            const int xt = MIN(MAX(x + t - (taps / 2), 0), x_size - 1);
+
+            c += ((s3->ovl_pix[s3->ovl_map[xt]] >> sh) & 0xff) * w[t];
+        }
+
+        out |= (uint32_t) MIN(c >> 3, 0xff) << sh;
+    }
+
+    return out;
+}
+
+/* Beige: the video window's line y of the picture over the display line whose first pixel
+   is at line (for either core). Only the line's pixels left to right - 1 are written: the
+   window registers can change while the overlay is on, and a window that starts left of the
+   primary one or ends past the picture must not reach outside it. */
+static void
+s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right)
+{
+    s3_t     *s3 = (s3_t *) svga->priv;
+    /* Both start registers hold X + 1 (DB018 MM81F0/MM81F8), so their difference is the screen position. */
+    const int offset = s3->streams.sec_x - s3->streams.pri_x;
+    const int pri_w  = s3->streams.pri_w;
+    const int mode   = (s3->streams.blend_ctrl >> 24) & 7;
+    const int kp     = (s3->streams.blend_ctrl >> 10) & 7;
+    const int ks     = (s3->streams.blend_ctrl >> 2) & 7;
+    const int sfc    = (s3->streams.sec_ctrl >> 28) & 7; /* horizontal filter */
+    int       x_size;
+    int       ns;
+    int       run_start = 0;
+    int       run_len   = 0;
+
+    if ((offset + s3->streams.sec_w) > pri_w)
+        x_size = (pri_w - offset) + 1;
+    else
+        x_size = s3->streams.sec_w + 1;
+    x_size = MIN(x_size, 2048);
+
+    ns = s3_trio64v_overlay_fetch(s3, svga->overlay_latch.addr, x_size);
+
+    for (int x = 0; x < x_size; x++) {
+        static const int linear2[3] = { 2, 4, 2 };
+        static const int linear4[5] = { 1, 2, 2, 2, 1 };
+        const int        pos        = offset + x;
+        const int        i          = s3->ovl_map[x];
+        uint32_t         sec        = s3->ovl_pix[i];
+        int              wn;
+
+        switch (sfc) {
+            case 1: /* linear 0-2-4-2-0 over the replicated pixels */
+                sec = s3_trio64v_filter(s3, x, x_size, linear2, 3);
+                break;
+            case 2: /* bi-linear: weight of the next source pixel by the position in the run */
+                if ((x == 0) || (i != s3->ovl_map[x - 1])) {
+                    run_start = x;
+                    run_len   = 1;
+                    while (((x + run_len) < x_size) && (s3->ovl_map[x + run_len] == i))
+                        run_len++;
+                }
+                wn  = s3_trio64v_run_weight(x - run_start, run_len);
+                sec = s3_trio64v_blend(sec, s3->ovl_pix[MIN(i + 1, ns - 1)], 8 - wn, wn);
+                break;
+            case 3: /* linear 1-2-2-2-1 over the replicated pixels */
+                sec = s3_trio64v_filter(s3, x, x_size, linear4, 5);
+                break;
+            default:
+                break;
+        }
+
+        if ((pos >= left) && (pos < right)) {
+            switch (mode) {
+                case 0b010: /* Dissolve: the 3-bit weight 8 - Kp is 0 for Kp = 0 (black on a Trio64V+) */
+                    line[pos] = s3_trio64v_blend(line[pos], sec, kp, (8 - kp) & 7);
+                    break;
+                case 0b011: /* Fade */
+                    line[pos] = s3_trio64v_blend(line[pos], sec, kp, ks);
+                    break;
+                case 0b110: /* Key on the secondary stream: on a match the primary stream pixel stays */
+                    if (!s3_trio64v_sec_key(s3, sec, s3->ovl_key[i]))
+                        line[pos] = sec;
+                    break;
+                case 0b101: /* Colour key on the primary stream */
+                    if (s3_trio64v_colorkey(s3, pos, y))
+                        line[pos] = sec;
+                    break;
+                default: /* 000: opaque, the key is only compared in 101 and 110 (DB018 10.3.3) */
+                    line[pos] = sec;
+                    break;
+            }
         }
     }
 
-    svga->overlay_latch.v_acc += s3->streams.k1_vert_scale;
+    /* From the initial value -(H1-1): add 2 K1, then on >= 0 add 2 (K2 - K1) and go to the next source line. */
+    svga->overlay_latch.v_acc += 2 * s3->streams.k1_vert_scale;
     if (svga->overlay_latch.v_acc >= 0) {
-        svga->overlay_latch.v_acc += (s3->streams.k2_vert_scale - s3->streams.k1_vert_scale);
+        svga->overlay_latch.v_acc += 2 * (s3->streams.k2_vert_scale - s3->streams.k1_vert_scale);
         svga->overlay_latch.addr += s3->streams.sec_stride;
     }
 }
@@ -6060,10 +6234,8 @@ s3_trio64v_recalctimings(svga_t *svga)
         svga->overlay.v_acc = s3->streams.dda_vert_accumulator;
         svga->rowoffset     = (int32_t) (s3->streams.pri_stride >> 3);
 
-        if (svga->overlay.ena) {
-            svga->overlay.ena = (((s3->streams.blend_ctrl >> 24) & 7) == 0b000) ||
-                                (((s3->streams.blend_ctrl >> 24) & 7) == 0b101);
-        }
+        if (svga->overlay.ena)
+            svga->overlay.ena = s3_trio64v_secondary_shown(s3);
         switch ((s3->streams.pri_ctrl >> 24) & 0x7) {
             case 0: /*RGB-8 (CLUT)*/
                 svga->render = svga_render_8bpp_highres;
@@ -6465,8 +6637,7 @@ s3_core_overlay_setup(s3_t *s3)
     svga->overlay.addr      = s3_sec_addr(s3);
     svga->overlay.h_acc     = s3->streams.dda_horiz_accumulator;
     svga->overlay.v_acc     = s3->streams.dda_vert_accumulator;
-    svga->overlay.ena       = (svga->overlay.x >= 0) && ((((s3->streams.blend_ctrl >> 24) & 7) == 0b000) ||
-                                                         (((s3->streams.blend_ctrl >> 24) & 7) == 0b101));
+    svga->overlay.ena       = (svga->overlay.x >= 0) && s3_trio64v_secondary_shown(s3);
 }
 
 /* Its line over the display: drawn on a line of its own, then put on the dots. */
@@ -8371,7 +8542,7 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                 case 0x8190:
                     s3->streams.sec_ctrl = val;
                     s3->streams.dda_horiz_accumulator = (int32_t) (val & 0xfff);
-                    if (val & 0x1000)
+                    if (val & 0x800)
                         s3->streams.dda_horiz_accumulator |= ~0xfff;
 
                     s3->streams.sdif = (int32_t) ((val >> 24) & 7);
@@ -8382,11 +8553,11 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                 case 0x8198:
                     s3->streams.sec_filter = val;
                     s3->streams.k1_horiz_scale = (int32_t) (val & 0x7ff);
-                    if (val & 0x800)
+                    if (val & 0x400)
                         s3->streams.k1_horiz_scale |= ~0x7ff;
 
                     s3->streams.k2_horiz_scale = (int32_t) ((val >> 16) & 0x7ff);
-                    if ((val >> 16) & 0x800)
+                    if ((val >> 16) & 0x400)
                         s3->streams.k2_horiz_scale |= ~0x7ff;
 
                     svga_recalctimings(svga);
@@ -8441,17 +8612,17 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                     break;
                 case 0x81e0:
                     s3->streams.k1_vert_scale = (int32_t) (val & 0x7ff);
-                    if (val & 0x800)
+                    if (val & 0x400)
                         s3->streams.k1_vert_scale |= ~0x7ff;
                     break;
                 case 0x81e4:
                     s3->streams.k2_vert_scale = (int32_t) (val & 0x7ff);
-                    if (val & 0x800)
+                    if (val & 0x400)
                         s3->streams.k2_vert_scale |= ~0x7ff;
                     break;
                 case 0x81e8:
                     s3->streams.dda_vert_accumulator = (int32_t) (val & 0xfff);
-                    if (val & 0x1000)
+                    if (val & 0x800)
                         s3->streams.dda_vert_accumulator |= ~0xfff;
 
                     svga_recalctimings(svga);
