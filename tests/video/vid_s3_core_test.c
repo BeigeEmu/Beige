@@ -1910,6 +1910,26 @@ test_streams(void)
     skip_bpp = 0;
     picture(32, 4, fb, 1024, 256, 64, "primary stream XRGB-32");
 
+    /* Stretched by 2 (MM8180 30-28: 1 repeats the pixels, 2 interpolates them; measured on a Trio64V+): the first stored
+       line is shown once, the others twice. */
+    for (int psfc = 1; psfc <= 2; psfc++) {
+        int sbad = 0;
+
+        BOTH(streams_w(0x8180, (7u << 24) | ((uint32_t) psfc << 28)));
+        run_frames(2);
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 320; x++) {
+                const uint32_t at = fb + (uint32_t) ((y + 1) >> 1) * 1024 + (uint32_t) (x >> 1) * 4;
+                uint32_t       e  = *(uint32_t *) &sv->vram[at] & 0xffffff;
+
+                if ((psfc == 2) && (x & 1))
+                    e = compose(e, *(uint32_t *) &sv->vram[at + 4] & 0xffffff, 4, 4);
+                if ((pixel(x, y) != e) && !sbad++)
+                    CHECK(0, "primary stretch %d at %d,%d: %06x not %06x", psfc, x, y, pixel(x, y), e);
+            }
+        checks++;
+    }
+
     /* The secondary stream: XRGB-32 at 1:1, 64 x 16 at 40, 8, keyed on the primary's colour. */
     streams_w(0x8180, 5u << 24);
     streams_w(0x8190, 7u << 24);          /* XRGB-32, accumulator 0 */

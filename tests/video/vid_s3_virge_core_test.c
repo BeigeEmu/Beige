@@ -949,6 +949,20 @@ static const struct {
     { 7, 32, 0xdc },
 };
 
+/* (p x kp + q x kq) / 8 for each colour. */
+static uint32_t
+mix8(uint32_t p, uint32_t q, int kp, int kq)
+{
+    uint32_t out = 0;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        const uint32_t c = (((p >> sh) & 0xff) * kp + ((q >> sh) & 0xff) * kq) >> 3;
+
+        out |= ((c > 255) ? 255 : c) << sh;
+    }
+    return out;
+}
+
 /* The ViRGE, VX and DX: the primary stream is a frame buffer of its own (start, stride and format
    in MM81C0-MM81C8 and MM8180), in its window (MM81F0, MM81F4). */
 static void
@@ -985,7 +999,37 @@ test_streams(void)
     run_frames(2);
     picture(32, 0x80000, 640 * 4 + 128, 640, 480, "streams, buffer 1");
     BOTH(mm(0x81cc, 0));
+    /* Stretched by 2 (MM8180 30-28: 1 repeats the pixels, 2 interpolates them; measured on a ViRGE/VX): every stored line
+       twice, in a window of the size after the stretch. */
+    for (unsigned f = 0; f < sizeof(sfmts) / sizeof(sfmts[0]); f++) {
+        const int      bpp    = sfmts[f].bpp;
+        const int      b      = bytes_of(bpp);
+        const uint32_t stride = 320 * b + 64;
+
+        for (int psfc = 1; psfc <= 2; psfc++) {
+            int bad = 0;
+
+            BOTH(set_mode((((bpp == 15) || (bpp == 16)) && (v->chip != S3_VIRGEVX)) ? 2 : 1, 80, 0, 0x00, 0));
+            BOTH(streams_on(sfmts[f].pfmt | (psfc << 4), 0x1000, 0x80000, stride, 0, 0, 640, 480));
+            BOTH(crtc(0x67, sfmts[f].cr67 & 0x0c));
+            run_frames(2);
+            snprintf(what, sizeof(what), "stretch %d, %d bpp", psfc, bpp);
+            compare_old(what, 0.0);
+            for (int y = 0; y < 480; y++)
+                for (int x = 0; x < 640; x++) {
+                    const uint32_t at = 0x1000 + (uint32_t) (y >> 1) * stride + (uint32_t) ((x >> 1) * b);
+                    uint32_t       e  = want(bpp, at);
+
+                    if ((psfc == 2) && (x & 1))
+                        e = mix8(e, want(bpp, at + b), 4, 4);
+                    if ((pixel(x, y) != e) && !bad++)
+                        CHECK(0, "%s at %d,%d: %06x not %06x", what, x, y, pixel(x, y), e);
+                }
+            checks++;
+        }
+    }
     /* A primary stream moved off the screen: black. */
+    BOTH(mm(0x8180, 7u << 24));
     BOTH(mm(0x81f0, (2000u << 16) | 0));
     run_frames(2);
     {
@@ -1081,20 +1125,6 @@ video_src(uint32_t sfb, int w, int x, int y)
     return ((b << 3) | (b >> 2)) | (((g << 3) | (g >> 2)) << 8) | (((r << 3) | (r >> 2)) << 16);
 }
 
-/* (p x kp + q x kq) / 8 for each colour. */
-static uint32_t
-mix8(uint32_t p, uint32_t q, int kp, int kq)
-{
-    uint32_t out = 0;
-
-    for (int sh = 0; sh < 24; sh += 8) {
-        const uint32_t c = (((p >> sh) & 0xff) * kp + ((q >> sh) & 0xff) * kq) >> 3;
-
-        out |= ((c > 255) ? 255 : c) << sh;
-    }
-    return out;
-}
-
 /* The compose modes of MM81A0 bits 26-24 before the GX2, the key on the secondary stream and the vertical filter, with
    the RGB555 window test_video() left at (fx, fy). */
 static void
@@ -1162,6 +1192,61 @@ test_video_compose(int fx, int fy, int w, int h, uint32_t sfb)
     }
 }
 
+/* The GX2 and later: the window's blend, Kp x primary + Ks x secondary, over 8 (MM81A0 13-10 and 5-2), the
+   settings that hide it, and the alpha key (MM8184 30-29 = 01) on the secondary stream's K bit. */
+static void
+test_video_gx2(int fx, int fy, int w, int h, uint32_t sfb)
+{
+    static const struct {
+        int kp, ks;
+    } k[] = { { 0, 8 }, { 4, 4 }, { 2, 6 }, { 8, 8 }, { 5, 0 } };
+
+    BOTH(mm(0x8184, 0));
+    for (unsigned m = 0; m < sizeof(k) / sizeof(k[0]); m++) {
+        int bad = 0;
+
+        BOTH(mm(0x81a0, ((uint32_t) k[m].kp << 10) | ((uint32_t) k[m].ks << 2)));
+        run_frames(2);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const uint32_t p   = pal(sv->vram[(uint32_t) (fy + y) * 640 + (uint32_t) (fx + x)]);
+                const uint32_t e   = mix8(p, video_src(sfb, w, x, y), k[m].kp, k[m].ks);
+                const uint32_t got = pixel(fx + x, fy + y);
+
+                if ((got != e) && !bad++)
+                    CHECK(0, "GX2 blend %d/%d at %d,%d: %06x not %06x", k[m].kp, k[m].ks, x, y, got, e);
+            }
+        checks++;
+    }
+    /* Kp = 8 and Ks = 0 show the primary stream alone, as does 0 and 0. */
+    for (int m = 0; m < 2; m++) {
+        BOTH(mm(0x81a0, m ? 0 : (8u << 10)));
+        run_frames(2);
+        CHECK(!sv->overlay.ena, "GX2: the window is on with Kp %d, Ks 0", m ? 0 : 8);
+        CHECK(!twin->svga.overlay.ena, "GX2: the old code's window is on with Kp %d, Ks 0", m ? 0 : 8);
+    }
+    /* The secondary stream's K bit against MM8184 bit 0: equal shows it, else the primary stream. */
+    BOTH(mm(0x81a0, 8u << 2));
+    for (uint32_t key = 0; key < 2; key++) {
+        int bad = 0;
+
+        BOTH(mm(0x8184, (1u << 31) | (1u << 29) | (1u << 28) | key));
+        run_frames(2);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const uint32_t a   = sfb + (uint32_t) (y * w * 2 + x * 2);
+                const uint32_t kb  = sv->vram[a + 1] >> 7;
+                const uint32_t p   = pal(sv->vram[(uint32_t) (fy + y) * 640 + (uint32_t) (fx + x)]);
+                const uint32_t e   = (kb == key) ? video_src(sfb, w, x, y) : p;
+                const uint32_t got = pixel(fx + x, fy + y);
+
+                if ((got != e) && !bad++)
+                    CHECK(0, "GX2 alpha key %u at %d,%d: %06x not %06x", key, x, y, got, e);
+            }
+        checks++;
+    }
+}
+
 static void
 test_video(void)
 {
@@ -1180,7 +1265,7 @@ test_video(void)
         /* (the GX2 and the MX: CR67 bit 2 alone, the CRTC's address) */
         BOTH(set_mode(1, 80, 0, VIRGE_IS_GX2_CORE(v) ? 0x04 : 0x0c, 0));
         BOTH(streams_on(0, 0, 0, 0, 0, 0, 640, 480));
-        BOTH(mm(0x81a0, 0x2020)); /* both streams on */
+        BOTH(mm(0x81a0, 0x0020)); /* both streams on */
     } else {
         BOTH(set_mode(1, 80, 0, 0x0c, 0));
         BOTH(streams_on(0, 0, 0, 640, 0, 0, 640, 480));
@@ -1273,6 +1358,8 @@ test_video(void)
     checks++;
     if (!late)
         test_video_compose(fx, fy, w, h, sfb);
+    else
+        test_video_gx2(fx, fy, w, h, sfb);
     BOTH(mm(0x8184, 0));
     BOTH(mm(0x81fc, 0));
     BOTH(crtc(0x67, 0x00));
