@@ -36,3 +36,9 @@ if(COMMAND beige_test_cpu_shim)
     beige_test_cpu_shim(pc98_wab_cirrus_tests)
 endif()
 add_test(NAME pc98_wab_cirrus COMMAND pc98_wab_cirrus_tests)
+
+# The I-O DATA GA-1280A, with vid_ga1280a.c included into the test.
+add_executable(pc98_ga1280a_tests ../pc98_ga1280a_test.c)
+target_include_directories(pc98_ga1280a_tests PRIVATE ../../../src/include ../../../src/cpu)
+target_compile_features(pc98_ga1280a_tests PRIVATE c_std_11)
+add_test(NAME pc98_ga1280a COMMAND pc98_ga1280a_tests)
