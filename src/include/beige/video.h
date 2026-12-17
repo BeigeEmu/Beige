@@ -449,6 +449,7 @@ extern const device_t mach64ragelt_agp_device;      /* Beige */
 extern const device_t mach64ragepro_onboard_device; /* Beige */
 extern const device_t mach64rage2_onboard_device;   /* Beige */
 extern const device_t mach64rage2c_agp_onboard_device; /* Beige */
+extern const device_t mach64ragepro_v70ma_device;
 extern const device_t mach64ragepro_gd_onboard_device;
 extern const device_t mach64vt3_onboard_device;
 extern const device_t mach64vt_onboard_device;

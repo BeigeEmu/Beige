@@ -156,6 +156,7 @@ enum {
 #define MACH64_FLAG_RAGELT  (1 << 25) /* Beige: Rage LT Pro, the mobile Rage Pro: LCD registers, shadow and second CRTC, power management */
 #define MACH64_FLAG_GD      (1 << 27) /* The Rage Pro's AGP 1x-only BGA package, PCI ID GD (4744h); upstream's bit 23 is Beige's RAGE2 */
 #define MACH64_FLAG_AIW     (1 << 28) /* Beige: an All-in-Wonder board, its tuner, decoder and capture (vid_ati_aiw.c) */
+#define MACH64_FLAG_INTJMP  (1 << 29) /* the board has a jumper for the PCI interrupt (upstream's bit 27 is Beige's GD) */
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
 /* Beige: the Rage LT Pro card's PLL reference, a 29.498928 MHz crystal (as
@@ -206,7 +207,7 @@ typedef struct mach64_t {
     int     isa_irq_raised;
 
     uint8_t on_board;
-    uint8_t no_int; /* Beige: MACH64_FLAG_NO_INT */
+    uint8_t no_int; /* no interrupt pin: MACH64_FLAG_NO_INT, or the jumper of MACH64_FLAG_INTJMP */
     uint8_t rage2c;  /* Rage IIC: shared bus master, without Pro setup/AGP textures */
     uint8_t ragepro; /* Beige: 3D Rage Pro identity, setup engine and bus master */
     uint8_t gd;      /* Rage Pro GD: the AGP 1x-only BGA part (4744h) */

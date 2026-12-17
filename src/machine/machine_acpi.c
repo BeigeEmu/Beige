@@ -66,6 +66,11 @@ machine_acpi_reset(acpi_t *dev)
                        otherwise POST applies the AC power loss policy, which powers off on invalid CMOS */
     if (is_board(machine_at_bravomst6233_init))
         dev->regs.gpireg[1] = (sound_card_current[0] == SOUND_INTERNAL) ? 0x1d : 0xfd;
+    /* Acer V65MA:
+       - Bit 5: Must be cleared to avoid the password violated error.
+       - Bit 6: OEM mode(?) - Hides Acer logo and copyright string in POST when cleared. */
+    else if (is_board(machine_at_acerv65ma_init))
+        dev->regs.gpireg[1] = 0xdf;
 
     /* A-Trend ATC7020BXII:
        - Bit 3: 80-conductor cable on secondary IDE channel (active low)
@@ -170,7 +175,7 @@ machine_acpi_gpo_write(acpi_t *dev, uint16_t addr, uint32_t old, uint32_t val)
         case VEN_INTEL:
             if ((addr == 0x34) && is_board(machine_at_cubx_init))
                 hdc_onboard_enabled = (val & 0x01);
-            else if ((addr == 0x37) && is_board(machine_at_acerv66ma_init))
+            else if ((addr == 0x37) && (is_board(machine_at_acerv65ma_init) || is_board(machine_at_acerv66ma_init)))
                 sst_set_xor(!(val & 0x20));
             else if ((addr == 0x37) && is_board(machine_at_acerm21a_init))
                 sst_set_xor_mask(((!(val & 0x01)) << 18) | ((!(val & 0x04)) << 17));
