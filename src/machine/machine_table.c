@@ -26816,7 +26816,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB | MACHINE_ECC | MACHINE_SBLINK, /* Machine has optional internal audio: Yamaha DS-1L (Beige: emulated) with an Analog Devices AD1819A codec (the AD1881 stands in) */
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_ACPI | MACHINE_USB | MACHINE_ECC | MACHINE_SBLINK, /* Machine has optional internal audio: Yamaha DS-1L (Beige: emulated) with an Analog Devices AD1819A codec */
         .ram       = {
             .min  = 8192,
             .max  = 786432,

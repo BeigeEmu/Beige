@@ -14,6 +14,7 @@ extern "C" {
 #include <beige/scsi.h>
 #include <beige/scsi_device.h>
 #include <beige/scsi_aic6360.h>
+#include <beige/isapnp.h>
 }
 
 static uint8_t (*read_byte)(uint16_t, void *);
@@ -91,6 +92,12 @@ scsi_bus_get_speed(uint8_t bus)
 void dma_set_drq(int, int) {}
 int dma_channel_read(int) { std::abort(); }
 int dma_channel_write(int, uint16_t) { std::abort(); }
+
+/* The AVA-1505AE's Plug and Play card: not one of the adapters tested here. */
+void *isapnp_add_card(uint8_t *, uint16_t, void (*)(uint8_t, isapnp_device_config_t *, void *), void (*)(uint8_t, void *),
+                      uint8_t (*)(uint8_t, uint8_t, void *), void (*)(uint8_t, uint8_t, uint8_t, void *), void *) { std::abort(); }
+void isapnp_reset_card(void *) { std::abort(); }
+void isapnp_set_device_defaults(void *, uint8_t, const isapnp_device_config_t *) { std::abort(); }
 
 void
 scsi_bus_set_speed(uint8_t bus, double speed)
