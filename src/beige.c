@@ -2440,6 +2440,8 @@ pc_run(void)
         hardresetx86();
     }
 
+    cpu_turbo_button_process();
+
     /* Update the guest-CPU independent timer for devices with independent clock speed */
     rivatimer_update_all();
 

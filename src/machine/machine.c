@@ -140,6 +140,7 @@ machine_init_ex(int m)
            otherwise in its init (cpu_smp_set_apic_ids()). */
         cpu_smp_set_apic_ids(NULL, 0);
 
+        cpu_reset_clock();
         cpu_set();
         pc_speed_changed();
 
