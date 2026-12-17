@@ -23,6 +23,7 @@
 #ifdef _WIN32
 #    define _CRT_RAND_S /* rand_s(): the OS cryptographic RNG */
 #endif
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -101,6 +102,7 @@ typedef int sock_t;
 #include <beige/media.h>
 #include <beige/vid_pc98.h>
 #include <beige/vid_svga.h>
+#include <beige/pcmcia.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
 #    include <beige/gdbstub.h>
@@ -3385,6 +3387,24 @@ handle_request(char *line)
                 respond_error("cannot load the cartridge; the log says why");
         } else
             respond_error("usage: cart load <slot> <path> | cart eject <slot>");
+    } else if (!strcmp(argv[0], "pccard") && (argc >= 3)) {
+        /* pccard <a-d> eject | card <internal name>: the PC Card status bar menu */
+        const int s = argv[1][1] ? -1 : (tolower((unsigned char) argv[1][0]) - 'a');
+        if ((s < 0) || (s >= pcmcia_sockets()) || !pcmcia_slots_active())
+            respond_error("no such PC Card socket");
+        else if (!strcmp(argv[2], "eject") && (argc == 3)) {
+            pcmcia_request_card(s, 0);
+            respond_ok_time();
+        } else if (!strcmp(argv[2], "card") && (argc == 4)) {
+            const int type = pcmcia_card_get_from_internal_name(argv[3]);
+            if (type <= 0)
+                respond_error("unknown card");
+            else {
+                pcmcia_request_card(s, type);
+                respond_ok_time();
+            }
+        } else
+            respond_error("usage: pccard <a-d> eject | card <internal name>");
     } else if (!strcmp(argv[0], "reset") && (argc == 2) && !strcmp(argv[1], "hard")) {
         pc_reset_hard();
         respond_ok_time();
