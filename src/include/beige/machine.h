@@ -111,6 +111,7 @@
 #define MACHINE_AGP_INTERNAL      0x0000000000400000ULL /* sys has only internal AGP */
 #define MACHINE_CARTRIDGE         0x0000000200000000ULL /* sys has cartridge bays */
 #define MACHINE_ECC               0x0000040000000000ULL /* sys takes ECC memory, emulated by its chipset */
+#define MACHINE_SASI              0x0000100000000000ULL /* sys has int SASI */
 #define MACHINE_SBLINK            0x0000080000000000ULL /* sys has an SB-Link (PC/PCI DMA) header or its footprint */
 /* Feature flags for internal storage controllers. */
 #define MACHINE_MFM               0x0000000000800000ULL /* sys has int MFM/RLL */
@@ -149,7 +150,8 @@
 #define MACHINE_IDE_QUAD          (MACHINE_IDE_DUAL | MACHINE_IDE_DUALTQ) /* sys has int quad IDE/ATAPI - mark as dual + both ter and and qua IDE/ATAPI */
 #define MACHINE_HDC               (MACHINE_MFM | MACHINE_XTA | \
                                    MACHINE_ESDI | MACHINE_IDE_QUAD | \
-                                   MACHINE_SCSI | MACHINE_USB)
+                                   MACHINE_SCSI | MACHINE_USB | \
+                                   MACHINE_SASI)
 /* Special combined flags. */
 #define MACHINE_PIIX              (MACHINE_IDE_DUAL)
 #define MACHINE_PIIX3             (MACHINE_PIIX | MACHINE_USB)

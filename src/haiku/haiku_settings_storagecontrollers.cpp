@@ -216,7 +216,7 @@ public:
             if (!hdc_available(c) || !device_is_valid(dev, m))
                 continue;
             for (int i = 0; i < HDC_MAX; i++) {
-                if ((c == 1) && ((i > 0) || !machine_has_flags(m, MACHINE_HDC)))
+                if ((c == 1) && ((i > 0) || !machine_has_flags_64(m, MACHINE_HDC)))
                     continue;
                 hdc[i]->Add(name.c_str(), c);
             }
