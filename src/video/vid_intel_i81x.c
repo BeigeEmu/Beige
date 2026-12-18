@@ -1492,13 +1492,20 @@ i81x_vsync(svga_t *svga)
     i81x_run_rings(dev);
 }
 
+/* svga calls this for the line it has just drawn and passes that line's
+   place in the target buffer, overscan (y_add) included: the cursor's row
+   comes from the display line itself. Taking the passed value as the
+   display line counted y_add twice, so with an overscan border each cursor
+   row went into a line further down, which that line's own drawing then
+   painted over: with Intel's driver (hardware cursor) the pointer never
+   showed, though the mouse moved it. */
 static void
-i81x_hwcursor_draw(svga_t *svga, int displine)
+i81x_hwcursor_draw(svga_t *svga, UNUSED(int displine))
 {
     i81x_t        *dev  = (i81x_t *) svga->priv;
     const int      size = svga->hwcursor_latch.cur_xsize;
     const int      mode = dev->curcntr_act & 7;
-    const int      row  = displine - svga->hwcursor_latch.y;
+    const int      row  = svga->displine - svga->hwcursor_latch.y;
     /* 64x64: a row in 16 bytes, its two planes 8 bytes each. 32x32: two rows
        in 16 bytes, the two rows' plane 0 (4 bytes each), then their plane 1. */
     const uint32_t offs   = (size == 32) ? (((row >> 1) << 4) + ((row & 1) << 2)) : (row << 4);
@@ -1521,7 +1528,7 @@ i81x_hwcursor_draw(svga_t *svga, int displine)
             col[i] = ((col[i] & 0x3f3f3f) << 2) | ((col[i] >> 4) & 0x030303);
     }
 
-    p = &svga->monitor->target_buffer->line[displine + svga->y_add][svga->x_add];
+    p = &svga->monitor->target_buffer->line[(svga->displine + svga->y_add) & 2047][svga->x_add];
     for (x = 0; x < size; x++) {
         const int byte = x >> 3;
         const int bit  = 7 - (x & 7);
@@ -3162,6 +3169,24 @@ i81x_debug_hook(const char *arg)
         i81x_trace2d = (strstr(arg, "on") != NULL);
     else if (!strncmp(arg, "frame", 5))
         i81x_3d_trace_next(dev->r3d);
+    else if (!strncmp(arg, "cur", 3)) {
+        const uint8_t *src = i81x_phys_ptr(dev, dev->curbase_act & 0x1fffff00);
+
+        pclog("i81x: cursor CURCNTR %08X/%08X CURBASE %08X/%08X CURPOS %08X/%08X PIXCONF %08X ena %d\n",
+              dev->curcntr, dev->curcntr_act, dev->curbase, dev->curbase_act, dev->curpos, dev->curpos_act,
+              dev->pixconf, dev->svga.hwcursor.ena);
+        for (int i = 0; i < 8; i++)
+            pclog("i81x: ext_pal[%d] %02X %02X %02X\n", i, dev->ext_pal[i][0], dev->ext_pal[i][1], dev->ext_pal[i][2]);
+        if (src != NULL)
+            for (int r = 0; r < 4; r++)
+                pclog("i81x: cursor +%02X: %02X %02X %02X %02X %02X %02X %02X %02X  %02X %02X %02X %02X %02X %02X %02X %02X\n",
+                      r * 16, src[r * 16], src[r * 16 + 1], src[r * 16 + 2], src[r * 16 + 3], src[r * 16 + 4],
+                      src[r * 16 + 5], src[r * 16 + 6], src[r * 16 + 7], src[r * 16 + 8], src[r * 16 + 9],
+                      src[r * 16 + 10], src[r * 16 + 11], src[r * 16 + 12], src[r * 16 + 13], src[r * 16 + 14],
+                      src[r * 16 + 15]);
+        else
+            pclog("i81x: cursor memory not mapped\n");
+    }
     else if (!strncmp(arg, "ovl", 3)) {
         pclog("i81x: overlay addr %08X pending %d buf/field %d\n", dev->ovl_addr, dev->ovl_pending, dev->ovl_bf);
         for (int i = 0; i < 0x20; i += 4)

@@ -472,9 +472,12 @@ static void
 acpi_enter_sleep(acpi_t *dev, int typ, int sus_typ)
 {
     if (sus_typ & SUS_NVR) {
-        /* Suspend to RAM. Soft off keeps no context: the BIOS boots. */
-        if (!(sus_typ & SUS_SOFT_OFF))
-            nvr_reg_write(0x000f, 0xff, dev->nvr);
+        /* Suspend to RAM. Beige: nothing is written to the RTC's shutdown
+           byte (0Fh) any more. Upstream's FFh there dates from when S3 was a
+           reset with a shutdown code; the chipset writes no CMOS, and a BIOS
+           finds the resume in SLP_TYP, which the wake keeps. The Gainward
+           3IWM-E's Award BIOS (82801AA) never clears it, so a warm reset after
+           the wake took FFh for a shutdown code and hung in POST. */
         /* The ICH2's TCO timer and SMI timers are in the core well, which
            is off from S3 on: they must not count (two TCO time-outs would
            reboot the machine out of S3). The wake's reset starts them. */
