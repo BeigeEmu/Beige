@@ -31,6 +31,7 @@
 #include <QPushButton>
 #include <QStyleHints>
 #include <QTimer>
+#include <QResizeEvent>
 #include <QToolButton>
 
 #include "qt_vmmanager_theme.hpp"
@@ -371,6 +372,8 @@ VMManagerMainWindow::on_actionHide_tool_bar_triggered()
     int isHidden = config->getStringValue("hide_tool_bar").toInt();
     ui->toolBar->setVisible(!!isHidden);
     config->setStringValue("hide_tool_bar", (isHidden ? "0" : "1"));
+    delete config;
+    fitToolBar();
 }
 
 #ifdef UPDATE_CHECK
@@ -473,7 +476,7 @@ VMManagerMainWindow::buildToolBar()
     QLineEdit *search = vmm->searchField();
     search->setParent(nullptr);
     search->setFocusPolicy(Qt::StrongFocus);
-    search->setMinimumWidth(220);
+    search->setMinimumWidth(170);
     search->setMaximumWidth(340);
     search->setMinimumHeight(30);
     search->setPlaceholderText(tr("Search machines, CPUs, cards…"));
@@ -489,6 +492,7 @@ VMManagerMainWindow::buildToolBar()
         ui->actionPreferences->setIcon(QIcon(":/settings/qt/icons/settings.ico"));
 
     styleToolBar();
+    QTimer::singleShot(0, this, &VMManagerMainWindow::fitToolBar);
 #ifdef HAS_COLOR_SCHEME_HINT
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { styleToolBar(); }, Qt::QueuedConnection);
 #endif
@@ -536,4 +540,32 @@ VMManagerMainWindow::updateHostLoad()
     lastIdle  = i;
     lastTotal = total;
 #endif
+}
+
+void
+VMManagerMainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    fitToolBar();
+}
+
+/* Beige: the search field and Preferences must never go into the toolbar's
+   overflow menu. While the buttons' text fits it is shown beside their icons;
+   narrower than that, the buttons show their icons alone (their names stay
+   in the tooltips). */
+void
+VMManagerMainWindow::fitToolBar()
+{
+    if (fittingToolBar || !ui->toolBar->isVisible())
+        return;
+    fittingToolBar = true;
+
+    auto *tb = ui->toolBar;
+    /* What the toolbar asks for with text, measured with that style on */
+    if (tb->toolButtonStyle() != Qt::ToolButtonTextBesideIcon)
+        tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    if (tb->sizeHint().width() > width())
+        tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
+
+    fittingToolBar = false;
 }

@@ -56,6 +56,9 @@ private:
     void           buildToolBar();
     void           styleToolBar();
     void           updateHostLoad();
+    /* Text beside the icons while they fit, icons alone when not */
+    void           fitToolBar();
+    bool           fittingToolBar = false;
     quint64        lastIdle  = 0;
     quint64        lastTotal = 0;
     QIcon          runIcon;
@@ -84,6 +87,7 @@ private slots:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
 };
 
