@@ -65,8 +65,59 @@ vgacore_log(const char *fmt, ...)
 #define VIS_MAX_H 512  /* characters per line the visibility tables hold */
 #define VIS_MAX_V 4096 /* lines per frame */
 
+/* What the serializer needs that does not change within one draw_chars()
+   call: the registers it reads are only written after a catch-up, which ends
+   the call (ser_ctx_build() runs at the start of each). */
+typedef struct ser_ctx_t {
+    int      row;       /* row scan */
+    int      cshift;    /* address counter clocked every 2nd/4th character */
+    int      sload;     /* SR01 bit 2 shift load */
+    int      swap;      /* ... and the second character shows the odd planes */
+    int      mode;      /* 0 text, 1 256-colour shift, 2 interleaved, 3 planar */
+    int      col8;      /* AR10 bit 6: 8-bit colour */
+    int      dots9;
+    uint32_t pmask;     /* plane_mask() */
+    /* Text. */
+    uint32_t font_a;    /* character map offset for attribute bit 3 set */
+    uint32_t font_b;    /* ... and clear */
+    int      blink_en;
+    int      blink_off; /* blinking characters show the background now */
+    int      ul_row;    /* this row is the underline row */
+    int      cur_row;   /* the cursor shows on this row */
+    uint32_t cursor;    /* cursor address */
+    int      lg;        /* AR10 bit 2: line graphics ninth dot */
+} ser_ctx_t;
+
+/* What a scanline was drawn from, to skip drawing it again when nothing it
+   shows has changed (the old core's changed-memory test, made exact). */
+#define VC_BUCKETS 64 /* plane memory in 64 blocks */
+typedef struct line_rec_t {
+    uint64_t gen;      /* line_ctr when drawn, 0: never */
+    uint64_t reg_gen;  /* reg_gen then */
+    uint64_t mask;     /* the memory blocks it read */
+    uint32_t ma_line;
+    int      line_y;
+    uint8_t  row_scan;
+    uint8_t  pan;
+    uint8_t  flags;    /* line_active, cursor and attribute blink phases */
+    uint8_t  last_idx; /* attribute output of its last dot */
+} line_rec_t;
+
 /* Per-card tables that do not fit the header (sized at init). */
 typedef struct vgacore_priv_t {
+    line_rec_t lrec[VIS_MAX_V];
+    uint64_t   bucket_gen[VC_BUCKETS]; /* line_ctr at the last CPU write into each block */
+    uint64_t   line_ctr;  /* counts scanlines (from 1) */
+    uint64_t   reg_gen;   /* counts changes to anything but memory */
+    int        bucket_shift;
+    int        line_skip; /* the current line is the same as last time: not drawn */
+    int        no_skip;   /* BEIGE_VGA_NO_SKIP: draw every line */
+    uint64_t   line_reg_gen; /* reg_gen when the current line started */
+    ser_ctx_t sx;
+    uint8_t   ac_lut[16]; /* ac_lookup() of each 4-bit value */
+    uint8_t   acg_lut[16]; /* ... for graphics, after the attribute blink mask */
+    int       vs_lo;      /* vertical retrace, in counter units (CR17 bit 2) */
+    int       vs_hi;
     uint8_t hvis[VIS_MAX_H]; /* character h of a line is not blanked */
     uint8_t vvis[VIS_MAX_V]; /* line v of a frame is not blanked */
     int     vrow[VIS_MAX_V]; /* output row of line v, or -1 */
@@ -262,7 +313,12 @@ beam_hc(svga_t *svga)
     if ((now <= c->line_start_full) || !c->char_ticks)
         return 0;
     dt = now - c->line_start_full;
-    hc = (uint64_t) (dt / c->char_ticks);
+    /* Within a line dt fits 64 bits: a 64-bit divide, not the 128-bit
+       library call (status reads come here at every poll). */
+    if (!(uint64_t) (dt >> 64))
+        hc = (uint64_t) dt / c->char_ticks;
+    else
+        hc = (uint64_t) (dt / c->char_ticks);
     if (hc >= (uint64_t) c->htotal)
         hc = c->htotal; /* the line's end event is due */
     return (int) hc;
@@ -360,6 +416,11 @@ vgacore_recalctimings(svga_t *svga)
     int             old_oy = svga->monitor->mon_overscan_y;
     int             sel    = (svga->miscout >> 2) & 3;
 
+    p->reg_gen++;
+    p->bucket_shift = 0;
+    while (((plane_mask(svga) + 1) >> p->bucket_shift) > VC_BUCKETS)
+        p->bucket_shift++;
+
     /* Clocks: Misc Output bits 2-3. */
     if (c->clock_hz)
         hz = c->clock_hz(svga, sel);
@@ -427,6 +488,11 @@ vgacore_recalctimings(svga_t *svga)
         c->vtotal = VIS_MAX_V;
     if (c->vtotal < 1)
         c->vtotal = 1;
+
+    /* Vertical retrace as Input Status 1 bit 3 sees it: [vs_lo, vs_hi) of
+       the counter (vc / vmul), ending where its low 4 bits equal CR11's. */
+    p->vs_lo = c->vsync_start / vmul;
+    p->vs_hi = (p->vs_lo == c->vsync_end) ? (p->vs_lo + 0x10) : end_after(p->vs_lo, c->vsync_end, 0x0f, 0);
 
     /* The visible raster: what is not blanked. */
     blank_table(p->hvis, c->htotal, c->hblank_start, c->hblank_end, c->hblank_end_mask);
@@ -585,6 +651,12 @@ vgacore_set_poll(svga_t *svga)
    Rendering
    ------------------------------------------------------------------------- */
 
+static inline uint8_t
+line_flags(vgacore_t *c)
+{
+    return (c->line_active ? 1 : 0) | (c->cursor_blink_on ? 2 : 0) | (c->attr_blink_on ? 4 : 0);
+}
+
 static void
 vgacore_setup_line(svga_t *svga)
 {
@@ -604,6 +676,165 @@ vgacore_setup_line(svga_t *svga)
         c->line_pan = 0;
     else
         c->line_pan = svga->attrregs[0x13] & 0x0f;
+
+    /* Drawn the same last time, from memory no CPU write has touched since? */
+    p->line_skip    = 0;
+    p->line_reg_gen = p->reg_gen;
+    if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip) {
+        const line_rec_t *r = &p->lrec[c->vc];
+
+        if (r->gen && (r->reg_gen == p->reg_gen) && (r->ma_line == c->ma_line) && (r->line_y == c->line_y) &&
+            (r->row_scan == c->row_scan) && (r->pan == c->line_pan) && (r->flags == line_flags(c))) {
+            uint64_t m = r->mask;
+
+            p->line_skip = 1;
+            while (m) {
+                if (p->bucket_gen[__builtin_ctzll(m)] >= r->gen) {
+                    p->line_skip = 0;
+                    break;
+                }
+                m &= m - 1;
+            }
+        }
+    }
+}
+
+/* Something that changes the picture other than memory: no line is the
+   same as when it was last drawn. */
+void
+vgacore_invalidate(svga_t *svga)
+{
+    vgacore_t *c = CORE(svga);
+
+    if (c) {
+        vgacore_priv_t *p = core_priv(c);
+
+        p->reg_gen++;
+        /* The rest of the current line is drawn as it stands now (the line
+           is drawn at its end, but for what a catch-up drew already): it
+           can no longer be the old one. */
+        p->line_skip = 0;
+    }
+}
+
+/* Which memory blocks the current line reads (CRTC addresses of its
+   characters, one more for panning, and in text mode both character maps). */
+static uint64_t
+line_mask(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
+{
+    const ser_ctx_t *x  = &p->sx;
+    int              sh = p->bucket_shift;
+    uint64_t         m  = 0;
+    uint32_t         prev = 0xffffffff;
+
+    for (int k = 0; k <= c->hdispend; k++) {
+        uint32_t ma = c->ma_line + ((uint32_t) (x->sload ? (k & ~1) : k) >> x->cshift);
+        uint32_t a;
+
+        if (ma == prev)
+            continue;
+        prev = ma;
+        a = crtc_maddr(svga, c, ma, c->row_scan);
+        m |= 1ULL << ((a >> sh) & (VC_BUCKETS - 1));
+    }
+    if (x->mode == 0) {
+        for (uint32_t o = 0; o < 0x2000; o += (1u << sh)) {
+            m |= 1ULL << ((((x->font_a + o) & x->pmask) >> sh) & (VC_BUCKETS - 1));
+            m |= 1ULL << ((((x->font_b + o) & x->pmask) >> sh) & (VC_BUCKETS - 1));
+        }
+    }
+    return m;
+}
+
+/* Pixel bits of a plane byte spread one per byte, the leftmost pixel in the
+   low byte: four planes OR together into eight 4-bit pixel values. */
+static uint64_t ser_spread[256];
+
+static void
+ser_spread_init(void)
+{
+    if (ser_spread[0x80])
+        return;
+    for (int b = 0; b < 256; b++) {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; i++)
+            v |= (uint64_t) ((b >> (7 - i)) & 1) << (i << 3);
+        ser_spread[b] = v;
+    }
+}
+
+/* The serializer's view of the registers for this draw_chars() call. */
+static void
+ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
+{
+    ser_ctx_t     *x   = &p->sx;
+    const uint8_t *gr  = svga->gdcreg;
+    const uint8_t *ar  = svga->attrregs;
+    const uint8_t *cr  = svga->crtc;
+    int            ega = IS_EGA(c);
+    int            row = c->row_scan;
+    uint8_t        vmask;
+
+    x->row    = row;
+    x->cshift = ((cr[0x17] & 0x08) ? 1 : 0) + ((!ega && (cr[0x14] & 0x20)) ? 1 : 0);
+    /* SR01 bit 2, shift load: the serializers are loaded every other
+       character clock and planes 0/1 and 2/3 are chained, so the second
+       character shows the odd planes [E 19/102, V 43/436]: the 64 KB EGA's
+       odd/even graphics modes. What reaches pixel bits 1 and 3 on the
+       second character is not documented; planes 0 and 2 are taken. */
+    x->sload  = (svga->seqregs[1] & 0x04) && !(gr[0x05] & 0x40);
+    x->swap   = x->sload && (gr[0x06] & 0x01);
+    x->pmask  = plane_mask(svga);
+    x->col8   = !ega && (ar[0x10] & 0x40);
+    x->dots9  = (c->dots == 9);
+
+    for (int v = 0; v < 16; v++)
+        p->ac_lut[v] = ac_lookup(svga, c, v);
+
+    if (!(gr[0x06] & 0x01)) {
+        /* Alphanumeric. Character map: attribute bit 3 selects map A (SR03
+           bits 2-3, 5) or map B (bits 0-1, 4). */
+        int sa = ((svga->seqregs[3] >> 2) & 3) | (ega ? 0 : ((svga->seqregs[3] >> 3) & 4));
+        int sb = (svga->seqregs[3] & 3) | (ega ? 0 : ((svga->seqregs[3] >> 2) & 4));
+        int cur_s = cr[0x0a] & 0x1f;
+        int cur_e = cr[0x0b] & 0x1f;
+
+        if (!ega && !(svga->seqregs[4] & 0x02)) {
+            sa &= 3; /* without extended memory only 16K: map 0 */
+            sb &= 3;
+        }
+        x->mode      = 0;
+        x->font_a    = ((sa & 3) << 14) | ((sa >> 2) << 13);
+        x->font_b    = ((sb & 3) << 14) | ((sb >> 2) << 13);
+        x->blink_en  = ar[0x10] & 0x08;
+        x->blink_off = !c->attr_blink_on;
+        x->lg        = ar[0x10] & 0x04;
+        /* Underline: the row the underline location register names, for a
+           blue-on-black attribute (as the monochrome adapter's underline). */
+        x->ul_row    = (row == (cr[0x14] & 0x1f));
+        /* Cursor: the foreground colour over rows start..end. */
+        x->cursor    = (((uint32_t) cr[0x0e] << 8) | cr[0x0f]) + ((cr[0x0b] >> 5) & 3);
+        x->cur_row   = 0;
+        if (!(cr[0x0a] & 0x20) && c->cursor_blink_on) {
+            if (ega) {
+                /* EGA: rows start..end-1; an end below the start wraps. */
+                x->cur_row = (cur_s < cur_e) ? ((row >= cur_s) && (row < cur_e)) : ((row >= cur_s) || (row < cur_e));
+            } else
+                x->cur_row = (cur_s <= cur_e) && (row >= cur_s) && (row <= cur_e);
+        }
+        return;
+    }
+
+    /* Graphics: the shift register mode (GR05 bits 5-6). */
+    if (!ega && (gr[0x05] & 0x40))
+        x->mode = 1; /* 256-colour shift: four bits a pixel, planes in turn */
+    else if (gr[0x05] & 0x20)
+        x->mode = 2; /* interleaved (CGA 4-colour) */
+    else
+        x->mode = 3; /* planar */
+    vmask = ((ar[0x10] & 0x08) && !c->attr_blink_on) ? 7 : 15;
+    for (int v = 0; v < 16; v++)
+        p->acg_lut[v] = p->ac_lut[v & vmask];
 }
 
 /* The serializer and the attribute controller for display character k of
@@ -611,26 +842,17 @@ vgacore_setup_line(svga_t *svga)
 static void
 serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
 {
-    const uint8_t *gr     = svga->gdcreg;
-    const uint8_t *ar     = svga->attrregs;
-    int            ega    = IS_EGA(c);
-    int            row    = c->row_scan;
-    int            cshift = ((svga->crtc[0x17] & 0x08) ? 1 : 0) + ((!ega && (svga->crtc[0x14] & 0x20)) ? 1 : 0);
-    /* SR01 bit 2, shift load: the serializers are loaded every other
-       character clock and planes 0/1 and 2/3 are chained, so the second
-       character shows the odd planes [E 19/102, V 43/436]: the 64 KB EGA's
-       odd/even graphics modes. What reaches pixel bits 1 and 3 on the
-       second character is not documented; planes 0 and 2 are taken. */
-    int            sload  = (svga->seqregs[1] & 0x04) && !(svga->gdcreg[0x05] & 0x40);
-    uint32_t       ma     = c->ma_line + ((uint32_t) (sload ? (k & ~1) : k) >> cshift);
-    uint32_t       addr   = crtc_maddr(svga, c, ma, row);
-    uint32_t       pl     = vram_planes(svga, addr);
-    uint8_t        p0     = pl & 0xff;
-    uint8_t        p1     = (pl >> 8) & 0xff;
-    uint8_t        p2     = (pl >> 16) & 0xff;
-    uint8_t        p3     = pl >> 24;
+    vgacore_priv_t  *p    = core_priv(c);
+    const ser_ctx_t *x    = &p->sx;
+    uint32_t         ma   = c->ma_line + ((uint32_t) (x->sload ? (k & ~1) : k) >> x->cshift);
+    uint32_t         addr = crtc_maddr(svga, c, ma, x->row);
+    uint32_t         pl   = vram_planes(svga, addr);
+    uint8_t          p0   = pl & 0xff;
+    uint8_t          p1   = (pl >> 8) & 0xff;
+    uint8_t          p2   = (pl >> 16) & 0xff;
+    uint8_t          p3   = pl >> 24;
 
-    if (sload && (k & 1) && (svga->gdcreg[0x06] & 0x01)) {
+    if (x->swap && (k & 1)) {
         uint8_t t = p0;
         p0 = p1;
         p1 = t;
@@ -638,114 +860,70 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
         p2 = p3;
         p3 = t;
     }
-    int            blink_en = ar[0x10] & 0x08;
 
-    if (!(gr[0x06] & 0x01)) {
+    if (x->mode == 0) {
         /* Alphanumeric. */
-        uint8_t  ch  = p0;
-        uint8_t  at  = p1;
-        uint8_t  fg  = at & 0x0f;
-        uint8_t  bg  = at >> 4;
-        uint32_t fontoff;
-        uint8_t  font;
+        uint8_t  ch     = p0;
+        uint8_t  at     = p1;
+        uint8_t  fg     = at & 0x0f;
+        uint8_t  bg     = at >> 4;
+        uint32_t fontoff = (at & 0x08) ? x->font_a : x->font_b;
+        uint8_t  font   = svga->vram[(((fontoff | ((uint32_t) ch << 5) | (x->row & 0x1f)) & x->pmask) << 2) | 2];
         int      on_all = 0;
-        int      sel;
-        uint32_t cursor;
-        int      cur_s = svga->crtc[0x0a] & 0x1f;
-        int      cur_e = svga->crtc[0x0b] & 0x1f;
+        uint8_t  ofg;
+        uint8_t  obg;
 
-        /* Character map: attribute bit 3 selects map A (SR03 bits 2-3, 5)
-           or map B (bits 0-1, 4). */
-        if (at & 0x08)
-            sel = ((svga->seqregs[3] >> 2) & 3) | (ega ? 0 : ((svga->seqregs[3] >> 3) & 4));
-        else
-            sel = (svga->seqregs[3] & 3) | (ega ? 0 : ((svga->seqregs[3] >> 2) & 4));
-        if (!ega && !(svga->seqregs[4] & 0x02))
-            sel &= 3; /* without extended memory only 16K: map 0 */
-        fontoff = ((sel & 3) << 14) | ((sel >> 2) << 13);
-        font    = svga->vram[((((fontoff | ((uint32_t) ch << 5) | (row & 0x1f)) & plane_mask(svga))) << 2) | 2];
-
-        if (blink_en) {
+        if (x->blink_en) {
             bg &= 7;
-            if ((at & 0x80) && !c->attr_blink_on)
+            if ((at & 0x80) && x->blink_off)
                 fg = bg;
         }
-
-        /* Underline: the row the underline location register names, for a
-           blue-on-black attribute (as the monochrome adapter's underline). */
-        if ((row == (svga->crtc[0x14] & 0x1f)) && ((at & 0x77) == 0x01))
+        if (x->ul_row && ((at & 0x77) == 0x01))
+            on_all = 1;
+        if (x->cur_row && (ma == x->cursor))
             on_all = 1;
 
-        /* Cursor: the foreground colour over rows start..end. */
-        cursor = (((uint32_t) svga->crtc[0x0e] << 8) | svga->crtc[0x0f]) + ((svga->crtc[0x0b] >> 5) & 3);
-        if ((ma == cursor) && !(svga->crtc[0x0a] & 0x20) && c->cursor_blink_on) {
-            if (ega) {
-                /* EGA: rows start..end-1; an end below the start wraps. */
-                if ((cur_s < cur_e) ? ((row >= cur_s) && (row < cur_e)) : ((row >= cur_s) || (row < cur_e)))
-                    on_all = 1;
-            } else if ((cur_s <= cur_e) && (row >= cur_s) && (row <= cur_e))
-                on_all = 1;
-        }
-
-        {
-            uint8_t ofg = ac_lookup(svga, c, fg);
-            uint8_t obg = ac_lookup(svga, c, bg);
-
-            for (int i = 0; i < 8; i++)
-                out[i] = (on_all || (font & (0x80 >> i))) ? ofg : obg;
-            if (c->dots == 9) {
-                int ninth = on_all || ((ar[0x10] & 0x04) && ((ch & 0xe0) == 0xc0) && (font & 1));
-                out[8]    = ninth ? ofg : obg;
-            }
-        }
+        ofg = p->ac_lut[fg];
+        obg = p->ac_lut[bg];
+        if (on_all)
+            font = 0xff;
+        for (int i = 0; i < 8; i++)
+            out[i] = (font & (0x80 >> i)) ? ofg : obg;
+        if (x->dots9)
+            out[8] = (on_all || (x->lg && ((ch & 0xe0) == 0xc0) && (font & 1))) ? ofg : obg;
         return;
     }
 
-    /* Graphics: the shift register mode (GR05 bits 5-6). */
     {
-        uint8_t v[8];
+        const uint8_t *lut = p->acg_lut;
+        uint64_t       v;
 
-        if (!ega && (gr[0x05] & 0x40)) {
-            /* 256-colour shift: four bits a pixel, planes in turn. */
-            v[0] = p0 >> 4;
-            v[1] = p0 & 0xf;
-            v[2] = p1 >> 4;
-            v[3] = p1 & 0xf;
-            v[4] = p2 >> 4;
-            v[5] = p2 & 0xf;
-            v[6] = p3 >> 4;
-            v[7] = p3 & 0xf;
-        } else if (gr[0x05] & 0x20) {
-            /* Interleaved (CGA 4-colour): two bits a pixel from planes 0/1, and 2/3. */
+        if (x->mode == 3)
+            v = ser_spread[p0] | (ser_spread[p1] << 1) | (ser_spread[p2] << 2) | (ser_spread[p3] << 3);
+        else if (x->mode == 1)
+            v = (uint64_t) (p0 >> 4) | ((uint64_t) (p0 & 0xf) << 8) | ((uint64_t) (p1 >> 4) << 16) | ((uint64_t) (p1 & 0xf) << 24) |
+                ((uint64_t) (p2 >> 4) << 32) | ((uint64_t) (p2 & 0xf) << 40) | ((uint64_t) (p3 >> 4) << 48) | ((uint64_t) (p3 & 0xf) << 56);
+        else {
+            v = 0;
             for (int i = 0; i < 4; i++) {
                 int s = 6 - (i << 1);
-                v[i]     = ((p0 >> s) & 3) | (((p2 >> s) & 3) << 2);
-                v[i + 4] = ((p1 >> s) & 3) | (((p3 >> s) & 3) << 2);
-            }
-        } else {
-            for (int i = 0; i < 8; i++) {
-                int s = 7 - i;
-                v[i]  = ((p0 >> s) & 1) | (((p1 >> s) & 1) << 1) | (((p2 >> s) & 1) << 2) | (((p3 >> s) & 1) << 3);
+                v |= (uint64_t) (((p0 >> s) & 3) | (((p2 >> s) & 3) << 2)) << (i << 3);
+                v |= (uint64_t) (((p1 >> s) & 3) | (((p3 >> s) & 3) << 2)) << ((i + 4) << 3);
             }
         }
 
-        if (blink_en && !c->attr_blink_on) {
-            for (int i = 0; i < 8; i++)
-                v[i] &= 7;
-        }
-
-        if (!ega && (ar[0x10] & 0x40)) {
+        if (x->col8) {
             /* 8-bit colour: two 4-bit values a pixel, each pixel two dots. */
             for (int i = 0; i < 8; i += 2) {
-                uint8_t px = ((ac_lookup(svga, c, v[i]) & 0x0f) << 4) | (ac_lookup(svga, c, v[i + 1]) & 0x0f);
+                uint8_t px = ((lut[(v >> (i << 3)) & 0xf] & 0x0f) << 4) | (lut[(v >> ((i + 1) << 3)) & 0xf] & 0x0f);
                 out[i] = out[i + 1] = px;
             }
         } else {
             for (int i = 0; i < 8; i++)
-                out[i] = ac_lookup(svga, c, v[i]);
+                out[i] = lut[(v >> (i << 3)) & 0xf];
         }
-        if (c->dots == 9)
-            out[8] = ac_lookup(svga, c, 0);
+        if (x->dots9)
+            out[8] = p->ac_lut[0];
     }
 }
 
@@ -774,12 +952,19 @@ draw_chars(svga_t *svga, int h0, int h1)
     int             off = !(svga->crtc[0x17] & 0x80) || (svga->seqregs[1] & 0x20);
     int             pas = svga->attraddr & 0x20; /* palette address source: the display runs */
     int             pan;
+    int             col;
+    int             D   = c->dots;
     uint8_t         bidx = border_idx(svga, c);
+    /* out_rgb() without the per-dot test */
+    const uint32_t *pal = ega ? c->ega_pal : svga->pallook;
+    uint32_t        pm  = ega ? 0x3f : svga->dac_mask;
 
     if (c->line_y < 0)
         return;
     if (h1 > c->htotal)
         h1 = c->htotal;
+    if (h0 < h1)
+        ser_ctx_build(svga, c, p);
 
     /* Panning in dots: 9-dot text counts 8, 0-7 as 0, 1-8; 8-bit colour moves in pixels. */
     pan = c->line_pan;
@@ -790,14 +975,13 @@ draw_chars(svga_t *svga, int h0, int h1)
     if (!ega && (svga->attrregs[0x10] & 0x40))
         pan &= 6;
 
-    for (int h = h0; h < h1; h++) {
+    col = (h0 - c->vis_hstart + c->htotal) % c->htotal;
+    for (int h = h0; h < h1; h++, col = (col + 1 == c->htotal) ? 0 : (col + 1)) {
         uint32_t *o;
-        int       col;
         int       k = h - c->skew;
 
         if (!p->hvis[h])
             continue;
-        col = (h - c->vis_hstart + c->htotal) % c->htotal;
         if ((col * dpc + dpc) > VGACORE_LINE_MAX)
             continue;
         o = &c->line_buf[col * dpc];
@@ -810,7 +994,7 @@ draw_chars(svga_t *svga, int h0, int h1)
         }
         if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas) {
             /* Border (or the palette being loaded: IBM shows the overscan colour then). */
-            uint32_t col32 = out_rgb(svga, c, bidx);
+            uint32_t col32 = pal[bidx & pm];
             for (int i = 0; i < dpc; i++)
                 o[i] = col32;
             p->last_idx = bidx;
@@ -819,24 +1003,35 @@ draw_chars(svga_t *svga, int h0, int h1)
 
         {
             const uint8_t *a = ser_get(svga, c, k);
-            const uint8_t *b = NULL;
-            int            D = c->dots;
 
-            for (int j = 0; j < D; j++) {
-                int     s = j + pan;
-                uint8_t idx;
-
-                if (s < D)
-                    idx = a[s];
-                else {
-                    if (!b)
-                        b = ser_get(svga, c, k + 1);
-                    idx = b[s - D];
+            if (!pan) {
+                if (c->dot_div == 1) {
+                    for (int j = 0; j < D; j++)
+                        o[j] = pal[a[j] & pm];
+                } else {
+                    for (int j = 0; j < D; j++)
+                        o[j << 1] = o[(j << 1) + 1] = pal[a[j] & pm];
                 }
-                if (c->dot_div == 2) {
-                    o[j << 1] = o[(j << 1) + 1] = out_rgb(svga, c, idx);
-                } else
-                    o[j] = out_rgb(svga, c, idx);
+                p->last_idx = a[D - 1];
+            } else {
+                const uint8_t *b = NULL;
+                uint8_t        idx = 0;
+
+                for (int j = 0; j < D; j++) {
+                    int s = j + pan;
+
+                    if (s < D)
+                        idx = a[s];
+                    else {
+                        if (!b)
+                            b = ser_get(svga, c, k + 1);
+                        idx = b[s - D];
+                    }
+                    if (c->dot_div == 2)
+                        o[j << 1] = o[(j << 1) + 1] = pal[idx & pm];
+                    else
+                        o[j] = pal[idx & pm];
+                }
                 p->last_idx = idx;
             }
         }
@@ -853,8 +1048,10 @@ vgacore_catch_up(svga_t *svga)
     if (!c || !c->line_running || svga->override)
         return;
     hc = beam_hc(svga);
-    if (hc > c->drawn_chars)
+    if (hc > c->drawn_chars) {
+        core_priv(c)->line_skip = 0; /* something looks at it: draw it */
         draw_chars(svga, c->drawn_chars, hc);
+    }
 }
 
 static void
@@ -927,6 +1124,7 @@ blit_frame(svga_t *svga)
     y_start = enable_overscan ? 0 : c->act_y;
 
     if ((xs != m->mon_xsize) || (ys != m->mon_ysize) || video_force_resize_get_monitor(m)) {
+        p->reg_gen++; /* a new screen buffer size: draw every line again */
         m->mon_xsize = xs;
         m->mon_ysize = ys;
         if ((xs + ox > 2048) || (ys + oy > 2048)) {
@@ -992,12 +1190,35 @@ vgacore_poll(void *priv)
     vgacore_priv_t *p    = core_priv(c);
     int             last_row;
 
-    /* The end of line vc: finish it. */
+    /* The end of line vc: finish it, unless it is what it was last time. */
     if (!svga->override) {
-        if (c->drawn_chars < c->htotal)
-            draw_chars(svga, c->drawn_chars, c->htotal);
-        output_line(svga);
+        if (p->line_skip) {
+            /* The screen buffer still holds it; wait for it at the top as output_line() does. */
+            if ((c->line_y == 0) && svga->monitor && svga->monitor->target_buffer)
+                video_wait_for_buffer_monitor(svga->monitor);
+            p->last_idx     = p->lrec[c->vc].last_idx;
+            p->blit_pending = 1;
+        } else {
+            if (c->drawn_chars < c->htotal)
+                draw_chars(svga, c->drawn_chars, c->htotal);
+            output_line(svga);
+            if ((c->line_y >= 0) && (c->vc < VIS_MAX_V)) {
+                line_rec_t *r = &p->lrec[c->vc];
+
+                if (!r->gen || (r->reg_gen != p->line_reg_gen) || (r->ma_line != c->ma_line) || (r->row_scan != c->row_scan))
+                    r->mask = line_mask(svga, c, p);
+                r->gen      = p->line_ctr;
+                r->reg_gen  = p->line_reg_gen;
+                r->ma_line  = c->ma_line;
+                r->line_y   = c->line_y;
+                r->row_scan = c->row_scan;
+                r->pan      = c->line_pan;
+                r->flags    = line_flags(c);
+                r->last_idx = p->last_idx;
+            }
+        }
     }
+    p->line_ctr++;
     last_row = (c->line_y >= 0) && (c->line_y == (c->vis_lines - 1));
 
     /* The counters for the next line. */
@@ -1050,37 +1271,26 @@ vgacore_poll(void *priv)
     c->line_start_full = timer_get_now_u64();
     vgacore_setup_line(svga);
     timer_advance_u64(&svga->timer, (uint64_t) line_time(c));
-    (void) p;
 }
 
 /* ---------------------------------------------------------------------------
    Status
    ------------------------------------------------------------------------- */
 
-static int
-in_range_masked(int n, int start, int endval, int mask)
-{
-    /* n is in [start, end) where end is the first counter after start whose
-       low bits equal endval. */
-    int e = end_after(start, endval, mask, 0);
-
-    if (start == endval) /* never ends within the frame? count a full cycle */
-        e = start + mask + 1;
-    return (n >= start) && (n < e);
-}
-
 static uint8_t
 input_status_1(svga_t *svga)
 {
     vgacore_t      *c  = CORE(svga);
     vgacore_priv_t *p  = core_priv(c);
-    int             hc = beam_hc(svga);
+    int             hc_raw = beam_hc(svga);
+    int             hc = hc_raw;
     int             vc = c->vc;
     int             disp;
     uint8_t         ret = 0;
     int             vmul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
     int             mux;
     int             idx;
+    int             n;
 
     if (hc >= c->htotal) {
         hc = 0;
@@ -1088,12 +1298,17 @@ input_status_1(svga_t *svga)
         if (vc >= c->vtotal)
             vc = 0;
     }
-    vgacore_catch_up(svga);
+    /* vgacore_catch_up() with the beam position already known. */
+    if (c->line_running && !svga->override && (hc_raw > c->drawn_chars)) {
+        p->line_skip = 0; /* the diagnostic bits need its dots */
+        draw_chars(svga, c->drawn_chars, hc_raw);
+    }
 
     disp = (vc < c->vdispend) && (hc >= c->skew) && (hc < (c->hdispend + c->skew));
     if (!disp)
         ret |= 0x01;
-    if (in_range_masked(vc / vmul, c->vsync_start / vmul, c->vsync_end, 0x0f))
+    n = vc / vmul;
+    if ((n >= p->vs_lo) && (n < p->vs_hi))
         ret |= 0x08;
 
     /* Diagnostic bits 4-5: two of the colour outputs, chosen by AR12 bits 4-5. */
@@ -1269,6 +1484,7 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
 
     if (!port_decoded(svga, addr))
         return;
+    vgacore_invalidate(svga);
 
     switch (addr) {
         case 0x3b4:
@@ -1715,6 +1931,16 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     poff &= plane_mask(svga);
     if (!planes)
         return;
+    {
+        vgacore_priv_t *p = core_priv(c);
+        int             b = poff >> p->bucket_shift;
+
+        p->bucket_gen[b] = p->line_ctr;
+        /* Memory the current line shows: it is drawn at its end, so the
+           write shows in it. */
+        if (p->line_skip && ((p->lrec[c->vc].mask >> b) & 1))
+            p->line_skip = 0;
+    }
 
     for (int i = 0; i < 4; i++) {
         uint8_t l = svga->latch.b[i];
@@ -1892,9 +2118,12 @@ vgacore_init(svga_t *svga, uint32_t flags)
 
     c->flags               = flags;
     c->frame_priv_internal = p;
+    ser_spread_init();
     c->cursor_blink_on     = 1;
     c->attr_blink_on       = 1;
     p->ser_k[0] = p->ser_k[1] = -1;
+    p->line_ctr = 1;
+    p->no_skip  = getenv("BEIGE_VGA_NO_SKIP") != NULL;
 
     svga->vgacore = c;
 

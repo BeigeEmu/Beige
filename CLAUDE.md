@@ -4119,6 +4119,22 @@ v1aud-dos`, F8 ->
   `vgacore_t` (`clock_hz`, `timing_hook`, `card`) and `VGACORE_BLANK_CLIP` (ATI). Report:
   `F:\Claude\Beige\Reports\VGA core - EGA clones on the new core 2026-12-18.md` (also the clean speed run: new core
   9-16% slower).
+  2026-12-18, branch `vga-speed`: as fast as the old code (boot, text, modes 12h/13h within 2%; a screen redrawn every
+  frame 2% slower). The serializer decodes its registers once a `draw_chars()` call (`ser_ctx_t`), looks the attribute
+  palette up in 16-entry tables and gathers planar pixels by table; status reads divide in 64 bits. A line that shows
+  what it showed last frame is not drawn (`line_rec_t`, `vgacore_setup_line()`): same registers (`reg_gen`: every port
+  write through `vgacore_out()`, every `vgacore_recalctimings()`, a screen size change), address, row, panning, blink
+  phases, and no CPU write since into the 1/64ths of plane memory it reads (`bucket_gen`, set in `write_byte()`; text
+  lines include both character maps). A write into its memory, a port write or a catch-up during the line draws it after
+  all. A card that changes the picture any other way (its own registers: `ega_core_out()` does it; memory written
+  without `write_byte()`, as the tests do) calls `vgacore_invalidate()`. `BEIGE_VGA_NO_SKIP=1` draws every line. Tests:
+  Video.VgaCore's `test_line_skip` (random sessions with and without the skip leave the same screen). The ATI EGA Wonder
+  800+ has a "Monitor" option (`monitor`: EGA, MultiSync), set at every start into its EEPROM's monitor bits
+  (`ati_eeprom_ega800p_monitor()`: BIOS word 1 = the part's word 8, bits 15-12 = 8), as ATI's missing ESETUP would; only
+  a MultiSync gets modes 11h, 12h, 53h, 54h (800x600) and 6Ah. Its old "800 dots and wider: vertical values doubled"
+  rule is gone from the core: the BIOS's modes use CR17 bit 2 (54h: 800x600; 132-column 23h: 1056x350, the old code
+  700). Reports: `F:\Claude\Beige\Reports\VGA core - speed and ATI MultiSync 2026-12-18.md`,
+  `F:\Claude\Beige\Reports\ATI EGA Wonder 800+ - MultiSync and the EEPROM 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

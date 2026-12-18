@@ -178,6 +178,10 @@ extern void     vgacore_set_poll(svga_t *svga);
 /* Draw the current line up to the beam, before something that changes
    the picture. */
 extern void     vgacore_catch_up(svga_t *svga);
+/* Anything that changes the picture without a CPU write through the core or
+   a port write through vgacore_out() (a card's own registers, memory written
+   behind the core's back): every line is drawn again. */
+extern void     vgacore_invalidate(svga_t *svga);
 
 /* The beam: the character clock in the line and the line in the frame. */
 extern void     vgacore_beam(svga_t *svga, int *hc, int *vc);

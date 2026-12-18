@@ -52,5 +52,7 @@ void ati_eeprom_load_mach8(ati_eeprom_t *eeprom, char *fn, int mca);
 void ati_eeprom_load_mach8_vga(ati_eeprom_t *eeprom, char *fn);
 void ati_eeprom_write(ati_eeprom_t *eeprom, int ena, int clk, int dat);
 int  ati_eeprom_read(ati_eeprom_t *eeprom);
+/* EGA Wonder 800+: the monitor ATI's setup program records (0 EGA, 1 MultiSync). */
+void ati_eeprom_ega800p_monitor(ati_eeprom_t *eeprom, int multisync);
 
 #endif /*VIDEO_ATI_EEPROM_H*/

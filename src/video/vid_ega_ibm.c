@@ -293,21 +293,10 @@ ati_clock_hz(svga_t *svga, int sel)
     }
 }
 
-/* 800 dots and wider: the vertical values count in pairs of lines (the old
-   emulation's rule; how the card goes past 511 lines is not documented). */
-static void
-ati_timing_hook(svga_t *svga)
-{
-    vgacore_t *c = svga->vgacore;
-
-    if ((c->hdispend * c->dots * c->dot_div) >= 800) {
-        c->vtotal *= 2;
-        c->vdispend *= 2;
-        c->vsync_start *= 2;
-        c->vblank_start *= 2;
-        c->line_compare *= 2;
-    }
-}
+/* No vertical doubling of the card's own: its BIOS's 800x600 (mode 54h, also
+   53h and 6Ah, table C000:5A8C) sets CR17 bit 2, the EGA's count-by-two, with
+   300 lines displayed; the core does the rest. (The old emulation, without
+   CR17 bit 2, doubled everything 800 dots wide and wider instead.) */
 
 static int
 ati_out(ega_core_t *ega, uint16_t addr, uint8_t val)
@@ -423,6 +412,7 @@ ega_core_out(uint16_t addr, uint8_t val, void *priv)
 {
     ega_core_t *ega = (ega_core_t *) priv;
 
+    vgacore_invalidate(&ega->svga); /* the card's own registers may change the picture */
     if (ega->card == EGA_SUPEREGA) {
         /* The CRTC answers at 3x0-3x7: A1 and A2 are not decoded [p27]. */
         if ((((addr & 0x3f8) == 0x3b0) || ((addr & 0x3f8) == 0x3d0)))
@@ -578,9 +568,9 @@ ega_core_init(const device_t *info)
         ega->svga.crtc[0xf9] = 0xa0; /* alternate read select and horizontal double off at reset [p39] */
     } else if (ega->card == EGA_ATI800P) {
         c->clock_hz    = ati_clock_hz;
-        c->timing_hook = ati_timing_hook;
         io_sethandler(0x01ce, 0x0002, ega_core_in, NULL, NULL, ega_core_out, NULL, NULL, ega);
         ati_eeprom_load(&ega->eeprom, "egawonder800p.nvr", 0);
+        ati_eeprom_ega800p_monitor(&ega->eeprom, device_get_config_int("monitor"));
     }
 
     vgacore_recalctimings(&ega->svga);
