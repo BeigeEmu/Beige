@@ -270,8 +270,13 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     uint8_t  cr17 = svga->crtc[0x17];
     uint32_t a;
 
-    if (!IS_EGA(c) && (svga->crtc[0x14] & 0x40))
+    if (!IS_EGA(c) && (svga->crtc[0x14] & 0x40)) {
         a = (ma << 2) | ((ma >> 12) & 3);
+        /* An SVGA card's memory past 256 KB: the CPU side's chain 4 layout
+           (chain4_offset()). */
+        if (svga->vram_max > (256 << 10))
+            a = ((ma & 0x3fff) << 2) | (((ma >> 12) ^ (ma >> 14)) & 3) | (ma & ~0xffffu);
+    }
     else if (!(cr17 & 0x40))
         a = (ma << 1) | ((cr17 & 0x20) ? ((ma >> 15) & 1) : ((ma >> 13) & 1));
     else
@@ -1899,21 +1904,24 @@ vgacore_in(uint16_t addr, svga_t *svga)
    ------------------------------------------------------------------------- */
 
 /* The window offset of a CPU address, or -1 when the map select (GR06 bits
-   2-3) does not decode it or the RAM is off (Misc Output bit 1). */
+   2-3) does not decode it or the RAM is off (Misc Output bit 1, or the
+   card's own enable). An SVGA card's bank (svga->read_bank/write_bank, in
+   CPU address units) is added in the A0000h maps, as the old core does. */
 static int32_t
-cpu_offset(svga_t *svga, uint32_t addr)
+cpu_offset(svga_t *svga, uint32_t addr, int write)
 {
-    if (!(svga->miscout & 0x02))
+    if (!(svga->miscout & 0x02) &&
+        ((svga->ven_mem_enabled == NULL) || !svga->ven_mem_enabled(svga->ven_mem_enabled_priv)))
         return -1;
     switch (svga->gdcreg[0x06] & 0x0c) {
         case 0x00:
             if ((addr < 0xa0000) || (addr > 0xbffff))
                 return -1;
-            return (int32_t) (addr - 0xa0000);
+            return (int32_t) (addr - 0xa0000 + (write ? svga->write_bank : svga->read_bank));
         case 0x04:
             if ((addr < 0xa0000) || (addr > 0xaffff))
                 return -1;
-            return (int32_t) (addr - 0xa0000);
+            return (int32_t) (addr - 0xa0000 + (write ? svga->write_bank : svga->read_bank));
         case 0x08:
             if ((addr < 0xb0000) || (addr > 0xb7fff))
                 return -1;
@@ -1978,9 +1986,19 @@ oddeven_offset(svga_t *svga, uint32_t off)
    A / 4 only if the CPU side moves the same bits down (rules file 8.4: the
    manuals name no CPU-side rule; this one follows from the CRTC's). */
 static inline uint32_t
-chain4_offset(uint32_t off)
+chain4_offset(svga_t *svga, uint32_t off)
 {
-    return (off & 0xfffc) | ((off >> 14) & 3);
+    uint32_t p = (off & 0xfffc) | ((off >> 14) & 3);
+
+    /* More than IBM's 256 KB (an SVGA card's banks): every byte of the
+       chain 4 space needs a place of its own. A16-A17 go into the two low
+       offset bits the first 64 KB fills from A14-A15 (XORed, so the first
+       64 KB stays IBM's), A18 and up above the 64 KB; crtc_maddr() reads
+       the doubleword address counter the same way. IBM's 64 KB planes drop
+       A16 and up (plane_mask). */
+    if (svga->vram_max > (256 << 10))
+        p ^= ((off >> 16) & 3) | ((off >> 2) & ~0xffffu);
+    return p;
 }
 
 /* The plane offset of a CPU access outside chain 4: A0 is replaced when
@@ -2012,7 +2030,7 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     if (!ega && (svga->seqregs[4] & 0x08)) {
         /* Chain 4: A0-A1 select the plane. */
         planes &= 1 << (off & 3);
-        poff = chain4_offset(off);
+        poff = chain4_offset(svga, off);
     } else if (!(svga->seqregs[4] & 0x04)) {
         /* Odd/even: A0 selects planes 0/2 or 1/3. */
         planes &= (off & 1) ? 0x0a : 0x05;
@@ -2082,7 +2100,7 @@ read_byte(svga_t *svga, uint32_t off)
 
     if (!ega && (svga->seqregs[4] & 0x08)) {
         plane = off & 3;
-        poff  = chain4_offset(off);
+        poff  = chain4_offset(svga, off);
     } else if (svga->gdcreg[0x05] & 0x10) {
         /* Odd/even read: A0 picks the plane of the pair GR04 bit 1 names. */
         plane = (svga->gdcreg[0x04] & 2) | (off & 1);
@@ -2124,7 +2142,7 @@ vgacore_write(uint32_t addr, uint8_t val, void *priv)
     int32_t off;
 
     cycles -= video_timing_get(&svga->timing)->write_b;
-    off = cpu_offset(svga, addr);
+    off = cpu_offset(svga, addr, 1);
     if (off < 0)
         return;
     write_byte(svga, (uint32_t) off, val);
@@ -2137,10 +2155,10 @@ vgacore_writew(uint32_t addr, uint16_t val, void *priv)
     int32_t off;
 
     cycles -= video_timing_get(&svga->timing)->write_w;
-    off = cpu_offset(svga, addr);
+    off = cpu_offset(svga, addr, 1);
     if (off >= 0)
         write_byte(svga, (uint32_t) off, val & 0xff);
-    off = cpu_offset(svga, addr + 1);
+    off = cpu_offset(svga, addr + 1, 1);
     if (off >= 0)
         write_byte(svga, (uint32_t) off, val >> 8);
 }
@@ -2152,7 +2170,7 @@ vgacore_read(uint32_t addr, void *priv)
     int32_t off;
 
     cycles -= video_timing_get(&svga->timing)->read_b;
-    off = cpu_offset(svga, addr);
+    off = cpu_offset(svga, addr, 0);
     if (off < 0)
         return 0xff;
     return read_byte(svga, (uint32_t) off);
@@ -2166,9 +2184,9 @@ vgacore_readw(uint32_t addr, void *priv)
     uint16_t ret;
 
     cycles -= video_timing_get(&svga->timing)->read_w;
-    off = cpu_offset(svga, addr);
+    off = cpu_offset(svga, addr, 0);
     ret = (off >= 0) ? read_byte(svga, (uint32_t) off) : 0xff;
-    off = cpu_offset(svga, addr + 1);
+    off = cpu_offset(svga, addr + 1, 0);
     ret |= ((off >= 0) ? read_byte(svga, (uint32_t) off) : 0xff) << 8;
     return ret;
 }

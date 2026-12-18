@@ -134,9 +134,22 @@ typedef struct jega_t {
     uint8_t  *vram;
     void     *master;    /* Beige: the master EGA on the VGA core (NULL: the old core) */
     int       core_text; /* Beige: the text plane is on (core) */
+    int       vga_core;  /* Beige: the JVGA's VGA is on the VGA core */
     uint8_t   jfont_sbcs_19[SBCS19_FILESIZE]; /* 8 x 19 font */
     uint8_t   jfont_dbcs_16[DBCS16_FILESIZE]; /* 16 x 16 font. Use dbcs_read/write to access it. */
 } jega_t;
+
+/* Beige: the svga_t the VGA core draws for this card (the JEGA's master
+   EGA, or the JVGA's own VGA), or NULL on the old core. */
+static svga_t *
+jega_core_svga(jega_t *jega)
+{
+    if (jega->master)
+        return ega_core_svga(jega->master);
+    if (jega->vga_core)
+        return &jega->vga.svga;
+    return NULL;
+}
 
 static void jega_recalctimings(void *priv);
 
@@ -470,7 +483,13 @@ jega_core_line(svga_t *svga)
         curs[k]  = ((vgacore_char_ma(svga, k) & 0xffff) == cursor_ma);
     }
     memset(row, 0, sizeof(row));
-    jega_draw_row(jega, row, n, chrs, attrs, curs, c->row_scan, (c->frame & 0x10) != 0, crtcreset, c->ega_pal, 0x3f);
+    /* The EGA master's colours are its monitor's 64-colour table; the JVGA's
+       go through its DAC, as the old core's lookup did. */
+    if (c->flags & VGACORE_EGA)
+        jega_draw_row(jega, row, n, chrs, attrs, curs, c->row_scan, (c->frame & 0x10) != 0, crtcreset, c->ega_pal, 0x3f);
+    else
+        jega_draw_row(jega, row, n, chrs, attrs, curs, c->row_scan, (c->frame & 0x10) != 0, crtcreset,
+                      svga->pallook, svga->dac_mask);
 
     /* The EGA's pel panning moves the text plane as it moves the EGA's own
        picture (the old core drew the row at x_add - scrollcache). */
@@ -493,8 +512,8 @@ jega_core_line(svga_t *svga)
 static void
 jega_set_text(jega_t *jega, int on)
 {
-    if (jega->master) {
-        svga_t *svga = ega_core_svga(jega->master);
+    if (jega_core_svga(jega)) {
+        svga_t *svga = jega_core_svga(jega);
 
         jega->core_text                  = on;
         svga->vgacore->line_render       = on ? jega_core_line : NULL;
@@ -522,8 +541,8 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
             if (!jega->attrff) {
                 jega->attraddr = val & 31;
                 if ((val & 0x20) != jega->attr_palette_enable) {
-                    if (jega->master)
-                        vgacore_invalidate(ega_core_svga(jega->master));
+                    if (jega_core_svga(jega))
+                        vgacore_invalidate(jega_core_svga(jega));
                     else if (jega->is_vga)
                         jega->vga.svga.fullchange = 3;
                     else
@@ -546,8 +565,8 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
                         } else
                             jega->egapal[c] = jega->attrregs[c] & 0x3f;
                     }
-                    if (jega->master)
-                        vgacore_invalidate(ega_core_svga(jega->master));
+                    if (jega_core_svga(jega))
+                        vgacore_invalidate(jega_core_svga(jega));
                     else if (jega->is_vga)
                         jega->vga.svga.fullchange = jega->vga.svga.monitor->mon_changeframecount;
                     else
@@ -591,8 +610,8 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
                 if ((jega->regs_index >= 0x0e) && (jega->regs_index <= 0x0f) && !(jega->regs[RMOD1] & 0x0c))
                     return;
                 jega->regs[jega->regs_index] = val;
-                if (jega->master && jega->core_text)
-                    vgacore_invalidate(ega_core_svga(jega->master));
+                if (jega_core_svga(jega) && jega->core_text)
+                    vgacore_invalidate(jega_core_svga(jega));
                 jega_log("JEGA Out %04X(%02X) %02Xh(%d) %04X:%04X\n", addr, jega->regs_index, val, val, cs >> 4, cpu_state.pc);
                 switch (jega->regs_index) {
                     case RMOD1:
@@ -863,6 +882,12 @@ jega_common_init(const device_t *info, void *priv, int vga)
         jega->vga.svga.vga_enabled = 0;
         jega->vga.svga.priv_parent = jega;
         jega->pallook = jega->vga.svga.pallook;
+        if (!vgacore_legacy_forced()) {
+            /* Beige: the JVGA's VGA is an IBM VGA on the VGA core; the
+               JEGA text plane is drawn over its lines (jega_core_line). */
+            vgacore_init(&jega->vga.svga, 0);
+            jega->vga_core = 1;
+        }
         io_sethandler(0x03a0, 0x0040, jega_in, NULL, NULL, jega_out, NULL, NULL, jega);
     } else {
         for (uint16_t c = 0; c < 256; c++) {
@@ -974,8 +999,11 @@ jega_close(void *priv)
 
     if (jega->master)
         ega_core_close(jega->master);
-    else if (jega->is_vga)
+    else if (jega->is_vga) {
+        if (jega->vga_core)
+            vgacore_close(&jega->vga.svga);
         svga_close(&jega->vga.svga);
+    }
     else {
         if (jega->ega.eeprom)
             free(jega->ega.eeprom);

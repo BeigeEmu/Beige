@@ -4109,7 +4109,7 @@ v1aud-dos`, F8 ->
   `svga->vgacore`, and `svga_recalctimings()`/`svga_set_poll()` hand over to it. The beam position comes from time
   (one timer event a line), drawing catches up to the beam before every register/DAC change (`vgacore_catch_up()`),
   the whole raster with borders is drawn. Users: the IBM VGA (`vga_init`; the PS/2 P70's plasma machines too since
-  branch `vga-next`, below) and the IBM EGA (`ega_device` through `vid_ega_ibm.c`). Every other card is on the old
+  branch `vga-next`, below; the JVGA and TI CF62011 since `vga-next2`) and the IBM EGA (`ega_device` through `vid_ega_ibm.c`). Every other card is on the old
   code until it is moved. `BEIGE_VGA_LEGACY_CORE=1` puts both IBM cards back on the old code, for A/B tests. Tests:
   `tests/video/vga_core_test.c` (Video.VgaCore). Report:
   `F:\Claude\Beige\Reports\VGA core - IBM EGA and VGA on the new core 2026-12-18.md`.
@@ -4160,6 +4160,17 @@ v1aud-dos`, F8 ->
   E000:4FAB check blanks the screen, waits for them to toggle, else error 14901); the VGA's status MUX is 00 P2/P0,
   01 P5/P4, 10 P3/P1, 11 P7/P6 (the EGA keeps its own). Report:
   `F:\Claude\Beige\Reports\VGA core - PC1640, JEGA and P70 plasma 2026-12-18.md`.
+  2026-12-18, branch `vga-next2`: the OKI JVGA (`jvga`, the AX VGA card) and the TI CF62011 (the IBM PS/1 2121's
+  on-board SVGA, `ibm_ps1_2121`) run on the core. JVGA (`vid_jega.c`, `jega_t.vga_core`): its own VGA on the core, the
+  JEGA text plane through the same `jega_core_line()` (`jega_core_svga()` names the svga_t), coloured through its DAC.
+  TI (`vid_ti_cf62011.c`): the VGA ports go to `vgacore_out/in()`, the TI's own (100h-102h, 2100h-210Bh) stay its own.
+  First SVGA pieces in the core: `svga->read_bank/write_bank` added to the CPU offset in the A0000h maps, the card's
+  `ven_mem_enabled()` standing in for Misc Output bit 1, and with more than 256 KB a one-to-one chain 4 layout
+  (`chain4_offset()`: A16-A17 XORed into offset bits 0-1, A18 and up above 64 KB; the doubleword CRTC address the same,
+  `crtc_maddr()`), the first 64 KB staying IBM's; a 256 KB card is unchanged. Without it the PS/1's POST memory test (8
+  banks in chain 4) failed with 2401. Also tested: the PC1640's CGA and the 3DBh swap at run time, the JEGA on the AX
+  card. The PS/2 P70 boots DOS in mode 7 and its panel then stays black, on both cores and on master's build (not the
+  core; open). Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

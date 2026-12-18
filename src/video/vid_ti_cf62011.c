@@ -63,6 +63,7 @@
 #include <beige/device.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 
 typedef struct {
     svga_t svga;
@@ -91,6 +92,36 @@ vid_out(uint16_t addr, uint8_t val, void *priv)
     if (((addr & 0xfff0) == 0x03d0 || (addr & 0xfff0) == 0x03b0) &&
         !(svga->miscout & 1)) addr ^= 0x60;
 #endif
+
+    /* Beige: on the VGA core the VGA registers are the core's (its CRTC
+       write protection and index decode are IBM's); only the TI's own
+       ports are handled here. */
+    if (svga->vgacore) {
+        switch (addr) {
+            case 0x0102:
+                ti->enabled = (val & 0x01);
+                return;
+            case 0x2100:
+                ti->reg_2100 = val;
+                if ((val & 7) < 4)
+                    svga->read_bank = svga->write_bank = 0;
+                else
+                    svga->read_bank = svga->write_bank = (ti->banking & 0x7) * 0x10000;
+                return;
+            case 0x2108:
+                if ((ti->reg_2100 & 7) >= 4)
+                    svga->read_bank = svga->write_bank = (val & 0x7) * 0x10000;
+                ti->banking = val;
+                return;
+            case 0x210a:
+                ti->reg_210a = val;
+                return;
+            default:
+                if ((addr >= 0x03b0) && (addr <= 0x03df))
+                    vgacore_out(addr, val, svga);
+                return;
+        }
+    }
 
     switch (addr) {
         case 0x0102:
@@ -154,6 +185,27 @@ vid_in(uint16_t addr, void *priv)
     if (((addr & 0xfff0) == 0x03d0 || (addr & 0xfff0) == 0x03b0) &&
         !(svga->miscout & 1)) addr ^= 0x60;
 #endif
+
+    if (svga->vgacore) {
+        switch (addr) {
+            case 0x0100:
+                return 0xfe;
+            case 0x0101:
+                return 0xe8;
+            case 0x0102:
+                return ti->enabled;
+            case 0x2100:
+                return ti->reg_2100;
+            case 0x2108:
+                return ti->banking;
+            case 0x210a:
+                return ti->reg_210a;
+            default:
+                if ((addr >= 0x03b0) && (addr <= 0x03df))
+                    return vgacore_in(addr, svga);
+                return 0xff;
+        }
+    }
 
     switch (addr) {
         case 0x0100:
@@ -220,7 +272,10 @@ vid_force_redraw(void *priv)
 {
     tivga_t *ti = (tivga_t *) priv;
 
-    ti->svga.fullchange = ti->svga.monitor->mon_changeframecount;
+    if (ti->svga.vgacore)
+        vgacore_invalidate(&ti->svga);
+    else
+        ti->svga.fullchange = ti->svga.monitor->mon_changeframecount;
 }
 
 static void
@@ -228,6 +283,7 @@ vid_close(void *priv)
 {
     tivga_t *ti = (tivga_t *) priv;
 
+    vgacore_close(&ti->svga);
     svga_close(&ti->svga);
 
     free(ti);
@@ -262,6 +318,11 @@ vid_init(const device_t *info)
 
     ti->svga.ven_mem_enabled      = vid_mem_enabled;
     ti->svga.ven_mem_enabled_priv = ti;
+
+    /* Beige: the TI's VGA is an IBM VGA on the VGA core, with its 64 KB
+       banks (2100h/2108h) and memory enable (2100h bit 4) added there. */
+    if (!vgacore_legacy_forced())
+        vgacore_init(&ti->svga, 0);
 
     return ti;
 }
