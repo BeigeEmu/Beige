@@ -1022,7 +1022,13 @@ vgacore_poll(void *priv)
     svga->dispon   = c->vc < c->vdispend;
     svga->memaddr  = c->ma_row;
 
-    c->line_start_full += line_time(c);
+    /* The next line starts now, at this event's own time: not the last
+       start plus a line, which keeps any error for good. A first event that
+       came a line early (as after a reset) put the line start a line ahead
+       of the CPU's clock, every status read then saw character 0 and, with
+       display enable skew 1, never active display (the IBM EGA BIOS's
+       display test failed and it skipped sizing its memory). */
+    c->line_start_full = timer_get_now_u64();
     vgacore_setup_line(svga);
     timer_advance_u64(&svga->timer, (uint64_t) line_time(c));
     (void) p;
@@ -1262,8 +1268,9 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
 
         case 0x3c0:
         case 0x3c1:
-            if (addr == 0x3c1 && ega)
-                break;
+            /* EGA: the manual names 3C0 alone, but IBM's EGA BIOS writes the
+               data at 3C1 in its POST tests (C000:0D15, used at 0405-0416 and
+               in the memory test), so the card takes writes there as well. */
             if (!svga->attrff) {
                 vgacore_catch_up(svga);
                 svga->attraddr = val & 0x3f;
@@ -1684,6 +1691,8 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
         poff = cpu_plane_offset(svga, off);
     } else
         poff = cpu_plane_offset(svga, off);
+    if (ega && ((poff & 0xffff) > plane_mask(svga)))
+        return; /* past the fitted memory: nothing there (see read_byte) */
     poff &= plane_mask(svga);
     if (!planes)
         return;
@@ -1744,8 +1753,17 @@ read_byte(svga_t *svga, uint32_t off)
         plane = svga->gdcreg[0x04] & 3;
         poff  = cpu_plane_offset(svga, off);
     }
-    poff &= plane_mask(svga);
-    svga->latch.d[0] = vram_planes(svga, poff);
+    if (ega && ((poff & 0xffff) > plane_mask(svga))) {
+        /* EGA: a plane address (16 bits) past the fitted memory (64 KB:
+           16 KB a plane) is on the absent memory expansion card, not the
+           base memory again: writes go nowhere and reads float. IBM's BIOS
+           sizes the memory by this (C000:068F writes AA55h every 16 KB of a
+           plane and stops where it does not read back); with the memory
+           wrapping round it found every size to be 256 KB and then failed
+           its own RAM test. */
+        svga->latch.d[0] = 0xffffffff;
+    } else
+        svga->latch.d[0] = vram_planes(svga, poff & plane_mask(svga));
 
     if (svga->gdcreg[0x05] & 0x08) {
         /* Read mode 1: colour compare. */
@@ -1872,8 +1890,13 @@ vgacore_init(svga_t *svga, uint32_t flags)
     for (int i = 0; i < 256; i++)
         dac_update(svga, i);
 
-    timer_set_callback(&svga->timer, vgacore_poll);
-    timer_set_p(&svga->timer, svga);
+    /* svga_init() left its timer running with the old core's poll: stop it,
+       so that recalctimings starts the line sequencer (vgacore_set_poll():
+       line_running, the line start, the first line event). Taking the timer
+       over as it ran left line_running clear -- no catch-up drawing within
+       a line -- and the line start at 0 against a first event a line early. */
+    timer_disable(&svga->timer);
+    c->line_running = 0;
     vgacore_recalctimings(svga);
 }
 
