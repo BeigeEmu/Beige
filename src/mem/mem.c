@@ -903,6 +903,7 @@ flushmmucache(void)
 
     pccache  = (uint32_t) 0xffffffff;
     pccache2 = (uint8_t *) 0xffffffff;
+    mem_prefetch_hold_end();
 
 #ifdef USE_DYNAREC
     codegen_flush();
@@ -925,6 +926,7 @@ flushmmucache_pc(void)
 
     pccache  = (uint32_t) 0xffffffff;
     pccache2 = (uint8_t *) 0xffffffff;
+    mem_prefetch_hold_end();
 
 #ifdef USE_DYNAREC
     codegen_flush();
@@ -1119,6 +1121,121 @@ mem_a20_reset_line_arm(int open)
         cpu_override_dynarec &= ~CPU_OVERRIDE_RESET_LINE;
         pccache = (uint32_t) 0xffffffff;
     }
+}
+
+/* Beige: the processor's prefetched line, kept across a remap of the code it
+   runs. A P6 (and every x86 with a prefetch queue) has the bytes after the
+   instruction it executes already inside: when that instruction changes the
+   memory map under its own code -- an OUT to the chipset's PAM registers
+   switching the BIOS segment from ROM to shadow DRAM -- the rest of the
+   aligned 16-byte line it was fetched from still runs from the old bytes,
+   and the next line is fetched from the new mapping. Award's resume code
+   relies on both: its last PAM write (PCI 51h on the i810) is followed in
+   the same line by a RET that the shadow copy has 8 bytes further on, and
+   the code it returns to must come from the shadow copy.
+
+   Beige kept serving the whole 4 KB page from the old mapping (pccache
+   survives mem_mapping_recalc()), so the ROM's code ran on past the line.
+   Now an I/O write that recalculated the map (mem_map_exec_gen moved) while
+   the processor ran from a cached page arms the hold (io.c): the 16 bytes
+   of the line holding the next instruction are copied from the old page,
+   pccache is dropped, and getpccache() answers NULL for that line, so its
+   fetches come through the read path (readmem*l_fetch, readmemb_fetch,
+   386_common.h) and take the held bytes. The first fetch outside the line
+   ends the hold, as do a serializing flush (flushmmucache*). While it is
+   held the loop interprets (CPU_OVERRIDE_PREFETCH). Only the current line
+   is modelled: the P6 may have prefetched further, but no code seen needs
+   it. */
+int             mem_prefetch_hold = 0;
+uint32_t        mem_map_exec_gen  = 0;
+static uint32_t mem_prefetch_hold_line;
+static void    *mem_prefetch_hold_owner;
+static uint8_t  mem_prefetch_hold_bytes[16];
+
+/* BEIGE_PREFETCH_HOLD=0 turns the hold off, BEIGE_PREFETCH_LOG=1 logs each
+   one (for telling its effects apart). */
+static int mem_prefetch_hold_mode = -1;
+
+void
+mem_prefetch_hold_arm(uint32_t next, const uint8_t *old)
+{
+    uint32_t line = next & 0xfffffff0U;
+    int      i;
+
+    if (mem_prefetch_hold_mode < 0) {
+        const char *e = getenv("BEIGE_PREFETCH_HOLD");
+        const char *l = getenv("BEIGE_PREFETCH_LOG");
+
+        mem_prefetch_hold_mode = ((e && (e[0] == '0')) ? 0 : 1) | ((l && (l[0] == '1')) ? 2 : 0);
+    }
+    if (!(mem_prefetch_hold_mode & 1)) {
+        if (mem_prefetch_hold_mode & 2)
+            pclog("Prefetch hold: off, line %08X not held (%04X:%08X)\n", line, CS, cpu_state.pc);
+        return;
+    }
+    for (i = 0; i < 16; i++)
+        mem_prefetch_hold_bytes[i] = *((const uint8_t *) (((uintptr_t) &old[line + i] & 0x00000000ffffffffULL) |
+                                                          ((uintptr_t) &old[0] & 0xffffffff00000000ULL)));
+    mem_prefetch_hold_line  = line;
+    mem_prefetch_hold_owner = (void *) &cpu_state;
+    mem_prefetch_hold       = 1;
+    cpu_override_dynarec |= CPU_OVERRIDE_PREFETCH;
+    if (mem_prefetch_hold_mode & 2) {
+        char hex[16 * 3 + 1];
+
+        for (i = 0; i < 16; i++)
+            sprintf(hex + i * 3, " %02x", mem_prefetch_hold_bytes[i]);
+        pclog("Prefetch hold: line %08X at %04X:%08X, held%s\n", line, CS, cpu_state.pc, hex);
+    }
+    pccache  = (uint32_t) 0xffffffff;
+    pccache2 = (uint8_t *) 0xffffffff;
+}
+
+void
+mem_prefetch_hold_end(void)
+{
+    if (mem_prefetch_hold) {
+        mem_prefetch_hold = 0;
+        cpu_override_dynarec &= ~CPU_OVERRIDE_PREFETCH;
+    }
+}
+
+/* A fetch of the running processor outside its held line ends the hold. */
+void
+mem_prefetch_hold_leave(void)
+{
+    if (mem_prefetch_hold_owner == (void *) &cpu_state)
+        mem_prefetch_hold_end();
+}
+
+/* Whether linear address a is in the held line of the running processor. */
+int
+mem_prefetch_hold_in(uint32_t a)
+{
+    return mem_prefetch_hold && (mem_prefetch_hold_owner == (void *) &cpu_state) &&
+           ((a & 0xfffffff0U) == mem_prefetch_hold_line);
+}
+
+/* A code fetch of n (1, 2 or 4) bytes at linear a: the held bytes inside the
+   line, the read path past it. */
+uint32_t
+mem_prefetch_hold_read(uint32_t a, int n)
+{
+    uint32_t val = 0;
+    int      i;
+
+    for (i = 0; i < n; i++) {
+        uint32_t b = a + i;
+        uint8_t  v;
+
+        if (mem_prefetch_hold_in(b))
+            v = mem_prefetch_hold_bytes[b & 0x0f];
+        else
+            v = readmembl_nh(b);
+        val |= ((uint32_t) v) << (i << 3);
+    }
+
+    return val;
 }
 
 #endif /* CPU_FX */
@@ -1880,6 +1997,16 @@ getpccache(uint32_t a)
     uint32_t a2;
 
     a2 = a;
+
+    /* Beige: the line prefetched before its code was remapped
+       (mem_prefetch_hold_arm()) is read through the fetch path. */
+    if (mem_prefetch_hold) {
+        if (mem_prefetch_hold_in(a)) {
+            cpu_fetch_device = 1;
+            return NULL;
+        }
+        mem_prefetch_hold_leave();
+    }
 
     if (mem_a20_reset_line) {
         if (!(cr0 >> 31) && ((a & 0xfffffff0U) == 0xfffffff0U)) {
@@ -4789,6 +4916,9 @@ mem_mapping_recalc(uint64_t base, uint64_t size, uint32_t base_ignore)
     /* Beige: memory traps put their proxies back over what was rebuilt. */
     if (mem_traps_armed)
         mem_trap_recalc();
+
+    /* Beige: the map changed under the code too (mem_prefetch_hold_arm()). */
+    mem_map_exec_gen++;
 
     flushmmucache_nopc();
 

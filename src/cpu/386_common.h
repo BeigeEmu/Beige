@@ -262,6 +262,8 @@ readmemb_fetch(uint32_t s, uint32_t a)
 {
     uint8_t ret;
 
+    if (mem_prefetch_hold && mem_prefetch_hold_in(s + a))
+        return (uint8_t) mem_prefetch_hold_read(s + a, 1);
     if (!mem_a20_reset_line)
         return readmemb(s, a);
     mem_a20_reset_line_fetch = 1;
@@ -497,6 +499,8 @@ readmembl_fetch(uint32_t a)
 {
     uint8_t ret;
 
+    if (mem_prefetch_hold)
+        return (uint8_t) mem_prefetch_hold_read(a, 1);
     if (!mem_a20_reset_line)
         return readmembl_nh(a);
     mem_a20_reset_line_fetch = 1;
@@ -510,6 +514,8 @@ readmemwl_fetch(uint32_t a)
 {
     uint16_t ret;
 
+    if (mem_prefetch_hold)
+        return (uint16_t) mem_prefetch_hold_read(a, 2);
     if (!mem_a20_reset_line)
         return readmemwl_nh(a);
     mem_a20_reset_line_fetch = 1;
@@ -523,6 +529,8 @@ readmemll_fetch(uint32_t a)
 {
     uint32_t ret;
 
+    if (mem_prefetch_hold)
+        return (uint32_t) mem_prefetch_hold_read(a, 4);
     if (!mem_a20_reset_line)
         return readmemll_nh(a);
     mem_a20_reset_line_fetch = 1;
