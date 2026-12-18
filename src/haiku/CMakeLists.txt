@@ -96,7 +96,6 @@ add_library(ui OBJECT
     haiku_monitorwindow.cpp
     haiku_osd.cpp
     haiku_playlist.cpp
-    haiku_qcow2dialogs.cpp
     haiku_machinesearch.cpp
     haiku_machinestatus.cpp
     haiku_mediamenu.cpp

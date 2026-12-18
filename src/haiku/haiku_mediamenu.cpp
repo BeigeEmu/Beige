@@ -51,7 +51,6 @@
 #include "haiku_modalwindow.hpp"
 #include "haiku_newfloppydialog.hpp"
 #include "haiku_playlist.hpp"
-#include "haiku_qcow2dialogs.hpp"
 #include "haiku_settings_common.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
@@ -87,7 +86,6 @@ extern "C" {
 #include <beige/fat_image.h>
 #include <beige/hdd.h>
 #include <beige/media.h>
-#include <beige/qcow2.h>
 #include <beige/version.h>
 
 extern volatile int fdcinited;
@@ -113,8 +111,6 @@ enum : uint32 {
     MSG_MM_PL_OPEN       = 'mmpo', /* "type", "id" */
     MSG_MM_PL_STEP       = 'mmps', /* "type", "id", "by" */
     MSG_MM_PL_CLOSE      = 'mmpc', /* "type", "id" */
-    MSG_MM_QCOW2_BITMAPS = 'mmqb', /* "id" */
-    MSG_MM_QCOW2_MERGE   = 'mmqm', /* "id" */
 };
 
 /* File panel requests: the panel's B_REFS_RECEIVED / B_SAVE_REQUESTED
@@ -1839,21 +1835,6 @@ MediaMenu::Rebuild(BMenu *media_menu)
 
     add_item(media_menu, "Clear image history", new BMessage(MSG_MM_CLEAR_HISTORY));
 
-    /* One submenu per QCOW2 hard disk: its bitmaps, and merging it into its
-       parent image. */
-    for (int i = 0; i < HDD_NUM; i++) {
-        if (!hdd[i].bus_type || !hdd[i].fn[0] || !image_is_qcow2(hdd[i].fn, 0))
-            continue;
-        qcow2_t   *q        = hdd_image_get_qcow2(static_cast<uint8_t>(i));
-        const bool writable = (q != nullptr) && !hdd_image_is_read_only(static_cast<uint8_t>(i));
-        BMenu     *sub      = new BMenu(("Hard disk " + std::to_string(i + 1) + ": " + leaf_name(hdd[i].fn)).c_str());
-        add_item(sub, "Bitmaps" B_UTF8_ELLIPSIS, drive_message(MSG_MM_QCOW2_BITMAPS, -1, i), q != nullptr);
-        add_separator(sub);
-        add_item(sub, "Merge into parent image" B_UTF8_ELLIPSIS, drive_message(MSG_MM_QCOW2_MERGE, -1, i),
-                 writable && (qcow2_get_backing_path(q) != nullptr));
-        media_menu->AddItem(sub);
-    }
-
     set_targets(media_menu, BMessenger(impl->window));
 }
 
@@ -2052,14 +2033,6 @@ MediaMenu::HandleMessage(BMessage *message)
         case MSG_MM_PL_CLOSE:
             if (drive_present(type, id))
                 impl->PlaylistClose(type, id);
-            return true;
-
-        case MSG_MM_QCOW2_BITMAPS:
-            haiku_qcow2_bitmaps(impl->window, id);
-            return true;
-
-        case MSG_MM_QCOW2_MERGE:
-            haiku_qcow2_merge_into_parent(id);
             return true;
 
         default:

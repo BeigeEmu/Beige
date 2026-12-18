@@ -117,8 +117,6 @@ private:
     Choice       *speed;
     Choice       *format;
     Choice       *block_size;
-    BCheckBox    *qcow2_preallocate;
-    BCheckBox    *qcow2_version2;
     BStatusBar   *progress;
     BButton      *ok;
     BButton      *cancel;
