@@ -361,10 +361,14 @@ vgacore_recalctimings(svga_t *svga)
     int             sel    = (svga->miscout >> 2) & 3;
 
     /* Clocks: Misc Output bits 2-3. */
-    if (ega)
+    if (c->clock_hz)
+        hz = c->clock_hz(svga, sel);
+    else if (ega)
         hz = (sel == 1) ? 16257000.0 : (157500000.0 / 11.0);
     else
         hz = (sel == 1) ? 28322000.0 : 25175000.0;
+    if (hz < 1000000.0)
+        hz = 1000000.0;
 
     c->dot_clock = hz;
     c->dots      = (svga->seqregs[1] & 0x01) ? 8 : 9;
@@ -417,6 +421,8 @@ vgacore_recalctimings(svga_t *svga)
     c->vblank_end_mask = ega ? 0x1f : 0xff;
     c->line_compare    = lc * vmul;
     c->dscan           = !ega && (cr[0x09] & 0x80);
+    if (c->timing_hook)
+        c->timing_hook(svga);
     if (c->vtotal > VIS_MAX_V)
         c->vtotal = VIS_MAX_V;
     if (c->vtotal < 1)
@@ -424,6 +430,19 @@ vgacore_recalctimings(svga_t *svga)
 
     /* The visible raster: what is not blanked. */
     blank_table(p->hvis, c->htotal, c->hblank_start, c->hblank_end, c->hblank_end_mask);
+    if (c->flags & VGACORE_BLANK_CLIP) {
+        /* Cards whose BIOS tables start blanking at the end of the display
+           without the skew, or end it past the line total (the ATI EGA Wonder
+           800+): blanking stops at the line's end and spares the display. */
+        int blank = 0;
+        for (int h = 0; h < c->htotal; h++) {
+            if (h == c->hblank_start)
+                blank = 1;
+            else if (blank && ((h & c->hblank_end_mask) == (c->hblank_end & c->hblank_end_mask)))
+                blank = 0;
+            p->hvis[h] = !blank || ((h >= c->skew) && (h < c->hdispend + c->skew));
+        }
+    }
     blank_table(p->vvis, c->vtotal, c->vblank_start / vmul * vmul, c->vblank_end * vmul, c->vblank_end_mask * vmul + (vmul - 1));
 
     c->vis_hstart = 0;

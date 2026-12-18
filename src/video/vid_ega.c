@@ -1903,8 +1903,9 @@ static const device_config_t atiega800p_config[] = {
   // clang-format on
 };
 
-/* Beige: the IBM EGA runs on the VGA/EGA core (vid_ega_ibm.c) unless
-   BEIGE_VGA_LEGACY_CORE=1. Only one IBM EGA is fitted at a time. */
+/* Beige: the IBM EGA and the clones moved so far run on the VGA/EGA core
+   (vid_ega_ibm.c) unless BEIGE_VGA_LEGACY_CORE=1. Only one EGA is fitted
+   at a time. */
 extern void *ega_core_init(const device_t *info);
 extern void  ega_core_close(void *priv);
 extern void  ega_core_speed_changed(void *priv);
@@ -1956,11 +1957,11 @@ const device_t cpqega_device = {
     .internal_name = "compaq_ega",
     .flags         = DEVICE_ISA,
     .local         = EGA_COMPAQ,
-    .init          = ega_standalone_init,
-    .close         = ega_close,
+    .init          = ega_ibm_init,
+    .close         = ega_ibm_close,
     .reset         = NULL,
     .available     = cpqega_standalone_available,
-    .speed_changed = ega_speed_changed,
+    .speed_changed = ega_ibm_speed_changed,
     .force_redraw  = NULL,
     .config        = ega_config
 };
@@ -1970,11 +1971,11 @@ const device_t sega_device = {
     .internal_name = "superega",
     .flags         = DEVICE_ISA,
     .local         = EGA_SUPEREGA,
-    .init          = ega_standalone_init,
-    .close         = ega_close,
+    .init          = ega_ibm_init,
+    .close         = ega_ibm_close,
     .reset         = NULL,
     .available     = sega_standalone_available,
-    .speed_changed = ega_speed_changed,
+    .speed_changed = ega_ibm_speed_changed,
     .force_redraw  = NULL,
     .config        = ega_config
 };
@@ -1984,11 +1985,11 @@ const device_t atiega800p_device = {
     .internal_name = "egawonder800p",
     .flags         = DEVICE_ISA,
     .local         = EGA_ATI800P,
-    .init          = ega_standalone_init,
-    .close         = ega_close,
+    .init          = ega_ibm_init,
+    .close         = ega_ibm_close,
     .reset         = NULL,
     .available     = atiega800p_standalone_available,
-    .speed_changed = ega_speed_changed,
+    .speed_changed = ega_ibm_speed_changed,
     .force_redraw  = NULL,
     .config        = atiega800p_config
 };
@@ -1998,11 +1999,11 @@ const device_t iskra_ega_device = {
     .internal_name = "iskra_ega",
     .flags         = DEVICE_ISA,
     .local         = EGA_ISKRA,
-    .init          = ega_standalone_init,
-    .close         = ega_close,
+    .init          = ega_ibm_init,
+    .close         = ega_ibm_close,
     .reset         = NULL,
     .available     = iskra_ega_standalone_available,
-    .speed_changed = ega_speed_changed,
+    .speed_changed = ega_ibm_speed_changed,
     .force_redraw  = NULL,
     .config        = ega_config
 };
@@ -2012,11 +2013,11 @@ const device_t et2000_device = {
     .internal_name = "et2000",
     .flags         = DEVICE_ISA,
     .local         = EGA_TSENG,
-    .init          = ega_standalone_init,
-    .close         = ega_close,
+    .init          = ega_ibm_init,
+    .close         = ega_ibm_close,
     .reset         = NULL,
     .available     = et2000_standalone_available,
-    .speed_changed = ega_speed_changed,
+    .speed_changed = ega_ibm_speed_changed,
     .force_redraw  = NULL,
     .config        = ega_config
 };
