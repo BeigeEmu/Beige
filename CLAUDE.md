@@ -4139,6 +4139,11 @@ v1aud-dos`, F8 ->
   rule is gone from the core: the BIOS's modes use CR17 bit 2 (54h: 800x600; 132-column 23h: 1056x350, the old code
   700). Reports: `F:\Claude\Beige\Reports\VGA core - speed and ATI MultiSync 2026-12-18.md`,
   `F:\Claude\Beige\Reports\ATI EGA Wonder 800+ - MultiSync and the EEPROM 2026-12-18.md`.
+  53h and 6Ah verified too (same 800x600 as 54h), and the Monitor option through Settings. The ET2000's blank text on
+  the MS-DOS rig is not a bug: its 1986 BIOS passes text and CGA-mode character output (modes 0-7, INT 10h 09h/0Ah/0Eh)
+  to INT 42h, the motherboard's own CGA/MDA code at F000:F065, which the TC430HX's BIOS (like most 1990s BIOSes) has
+  reduced to an IRET; on an IBM PC AT it shows text. Test it in a PC/XT/AT-class machine. Report:
+  `F:\Claude\Beige\Reports\ET2000 blank text and ATI MultiSync checks 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
