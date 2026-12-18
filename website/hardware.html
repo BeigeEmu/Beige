@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emulated hardware: Beige</title>
+<meta name="description" content="Search the motherboards, processors, graphics, sound, network, TV and disk cards that Beige emulates.">
+<meta name="theme-color" content="#e9dfc6">
+<meta property="og:title" content="Emulated hardware: Beige">
+<meta property="og:description" content="Search the motherboards, processors, graphics, sound, network, TV and disk cards that Beige emulates.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;family=Zilla+Slab:wght@600;700&amp;display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="w top">
+<a class="brand" href="index.html"><img src="assets/icon.svg" alt="">Beige</a>
+<nav aria-label="Main"><a href="hardware.html" aria-current="page">Hardware</a><a href="screenshots.html">Screenshots</a><a href="https://github.com/BeigeEmu/Beige">GitHub</a><a href="https://github.com/BeigeEmu/Beige/releases/latest">Download</a></nav>
+</header>
+<main id="main">
+<section class="rack"><div class="w"><div class="lead"><h1>Emulated hardware</h1>
+<p>Everything you can fit in a Beige machine, read from the emulator's own tables. Pick a card, or search all seven at once.</p></div>
+<div class="tabs" id="tabs" role="tablist" aria-label="Kind of hardware"></div></div></section>
+<div class="tools"><div class="w"><input type="search" id="q" placeholder="Search, for example Voodoo or 440BX" aria-label="Search all hardware">
+<select id="f1" aria-label="Filter"></select><select id="f2" aria-label="Chipset"></select>
+<label class="chk"><input type="checkbox" id="smp">Two or more processors</label><p id="count" role="status"></p></div></div>
+<section class="w" id="panel" role="tabpanel"><div id="hw"></div><noscript><p class="none">The list needs JavaScript. The same cards are in the source code's tables on <a href="https://github.com/BeigeEmu/Beige">GitHub</a>.</p></noscript></section>
+<section class="more"><div class="w"><h2>Also in the box</h2><div class="spec">
+<div><h3>Modems</h3><p>Diamond SupraExpress 56e PRO and 56i Sp, ELSA MicroLink 56k, and a standard Hayes-compatible modem.</p></div>
+<div><h3>PC Cards</h3><p>3Com 3C589D and 3C562D, TRENDnet TE100-PC16, Hayes Accura 56K and Adaptec SlimSCSI, put in and taken out while the machine runs.</p></div>
+<div><h3>USB</h3><p>UHCI, OHCI and USB 2.0 controllers, hubs, a keyboard and a mouse, and real devices passed through from your PC.</p></div>
+<div><h3>MIDI</h3><p>Roland Sound Canvas modules from the SC-55 to the SC-8850, and the MT-32 family.</p></div>
+<div><h3>Arcade</h3><p>funworld Photo Play, Merit Megatouch XL and MAXX, and Midway TouchMaster II I/O boards.</p></div>
+<div><h3>Touchscreen</h3><p>The Elo TouchSystems SmartSet serial touchscreen.</p></div>
+</div></div></section>
+</main>
+<footer>
+<div class="w">
+<div><p>Beige builds on <a href="https://github.com/86Box/86Box">86Box</a> and the work of its contributors. It is a separate project: please report Beige's problems to Beige.</p>
+<p>Released under the GNU General Public License, version 2 or later. Builds with the Roland Sound Canvas (88emu) are under version 3.</p></div>
+<ul><li><a href="hardware.html">Emulated hardware</a></li><li><a href="screenshots.html">Screenshots</a></li><li><a href="https://github.com/BeigeEmu/Beige/releases/latest">Download</a></li></ul>
+<ul><li><a href="https://github.com/BeigeEmu/Beige">Source code</a></li><li><a href="https://github.com/Xeon3D/roms">ROM set</a></li><li><a href="https://github.com/BeigeEmu/Beige-ISP">Beige ISP</a></li></ul>
+</div>
+</footer>
+<script src="assets/hardware.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

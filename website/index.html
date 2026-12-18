@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beige: a low-level PC emulator</title>
+<meta name="description" content="Beige emulates IBM PCs and compatibles from 1981 to the early 2000s, down to the chips and the BIOS.">
+<meta name="theme-color" content="#e9dfc6">
+<meta property="og:title" content="Beige: a low-level PC emulator">
+<meta property="og:description" content="Beige emulates IBM PCs and compatibles from 1981 to the early 2000s, down to the chips and the BIOS.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;family=Zilla+Slab:wght@600;700&amp;display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="w top">
+<a class="brand" href="index.html"><img src="assets/icon.svg" alt="">Beige</a>
+<nav aria-label="Main"><a href="hardware.html">Hardware</a><a href="screenshots.html">Screenshots</a><a href="https://github.com/BeigeEmu/Beige">GitHub</a><a href="https://github.com/BeigeEmu/Beige/releases/latest">Download</a></nav>
+</header>
+<main id="main">
+<div class="w">
+<section class="hero">
+<div><h1>Every beige box you ever wanted.</h1>
+<p>Beige is a low-level PC emulator: IBM PCs and compatibles from 1981 to the early 2000s, down to the chips, the BIOS and the beep.</p>
+<div class="row"><a class="key dark" href="https://github.com/BeigeEmu/Beige/releases/latest">Download 0.3.8</a><a class="key" href="hardware.html">See the hardware</a></div></div>
+<figure class="mon" id="mon" style="margin:0"><div class="tube">
+<img class="on" data-mhz="233" src="assets/shots/quake3.webp" width="640" height="480" alt="Quake III Arena on a GeForce 256">
+<img data-mhz="200" src="assets/shots/nascar.webp" width="640" height="480" alt="NASCAR Racing on an NVIDIA NV1">
+<img data-mhz="200" src="assets/shots/win2000-six-cpus.webp" width="640" height="480" alt="Windows 2000 on six Pentium Pros">
+<img data-mhz="450" src="assets/shots/nvidia-crystal.webp" width="1280" height="1024" alt="NVIDIA&#x27;s Crystal demo on a GeForce 256">
+<img data-mhz="200" src="assets/shots/virtua-fighter.webp" width="640" height="400" alt="Virtua Fighter Remix on an NVIDIA NV1">
+</div><figcaption>Quake III Arena on a GeForce 256</figcaption>
+<div class="pwr"><span class="led"></span><button class="key" id="power" aria-label="Monitor power" aria-pressed="true"></button></div></figure>
+</section>
+<div class="pc"><div class="vent"></div>
+<nav class="bays" aria-label="Drive bays"><a class="bay" href="hardware.html">Hardware<i></i><small>5.25"</small></a><a class="bay" href="screenshots.html">Screenshots<i></i><small>CD-ROM</small></a><a class="bay" href="#get">Download<i></i><small>3.5"</small></a></nav>
+<div class="ctl"><div class="seg" id="seg" role="img" aria-label="Processor speed"></div><button class="key" id="turbo" aria-label="Turbo: next screenshot">Turbo</button></div></div>
+</div>
+<section class="inside"><div class="w"><h2>Take the lid off</h2>
+<p>Pull a card out of its slot to see everything of its kind, with search and filters.</p>
+<div class="slots">
+<a class="slot" href="hardware.html#machines" data-k="machines"><b data-count="machines">599</b>Motherboards<small>8088 to Pentium 4</small></a>
+<a class="slot" href="hardware.html#video" data-k="video"><b data-count="video">242</b>Graphics cards<small>MDA to GeForce 256</small></a>
+<a class="slot" href="hardware.html#sound" data-k="sound"><b data-count="sound">128</b>Sound cards<small>AdLib to Sound Blaster Live!</small></a>
+<a class="slot" href="hardware.html#network" data-k="network"><b data-count="network">64</b>Network cards<small>NE1000 to RTL8139</small></a>
+<a class="slot" href="hardware.html#storage" data-k="storage"><b data-count="storage">101</b>Disk controllers<small>MFM to SCSI</small></a>
+</div></div></section>
+<section class="band"><div class="w">
+<div class="feat"><div><h2>Six processors, if the board has the sockets</h2><p>Beige runs multiprocessor boards, up to the six Pentium Pros of the ALR Revolution 6X6. Give each processor a core of your own PC, or let them take turns on one.</p></div><figure class="frame"><img src="assets/shots/win2000-six-cpus.webp" width="640" height="480" alt="Windows 2000 Task Manager with six processor graphs" loading="lazy"><figcaption>Windows 2000 on the ALR Revolution 6X6</figcaption></figure></div>
+<div class="feat"><div><h2>3D cards, oddballs included</h2><p>From the NVIDIA NV1, which drew curves instead of triangles, to the GeForce 256. For many cards, your own graphics card can do the 3D drawing through Vulkan.</p></div><figure class="frame"><img src="assets/shots/panzer-dragoon.webp" width="1024" height="768" alt="Panzer Dragoon on the NVIDIA NV1" loading="lazy"><figcaption>Panzer Dragoon on the NVIDIA NV1</figcaption></figure></div>
+<div class="feat"><div><h2>Television in a window</h2><p>TV tuner cards run their original viewers, radio and closed captions included. The channels can come from video files, streams or a capture device.</p></div><figure class="frame"><img src="assets/shots/tv-win31.webp" width="800" height="600" alt="TV Viewer in Windows 3.1 on the Real Vision RV111" loading="lazy"><figcaption>TV Viewer in Windows 3.1 on the Real Vision RV111</figcaption></figure></div>
+<div class="spec">
+<div><h3>Roland Sound Canvas</h3><p>From the SC-55 to the SC-8850, with front panels you can press.</p></div>
+<div><h3>Modems that ring</h3><p>Machines have phone numbers and can call each other, or dial up to the Internet through Beige ISP.</p></div>
+<div><h3>USB 2.0 and PC Cards</h3><p>Plug in hubs, network cards and modems while the machine runs, or pass a real USB device through.</p></div>
+<div><h3>Guest Tools</h3><p>On Windows 3.x to 2000, the mouse moves freely in and out, and text and files can be copied both ways.</p></div>
+<div><h3>Arcade boards</h3><p>The I/O boards of funworld Photo Play, Merit Megatouch and Midway's TouchMaster II.</p></div>
+<div><h3>One machine, one file</h3><p>Each machine keeps all its settings in its own folder. Copy the folder and you have copied the PC.</p></div>
+</div></div></section>
+<section class="get" id="get"><div class="w">
+<div><h2>Build your first PC</h2><p>Beige is free and open source. Release 0.3.8 is out for Windows (x64) and for macOS on Apple Silicon. On Linux, build it from the source.</p>
+<div class="row" style="margin-top:28px"><a class="key dark" href="https://github.com/BeigeEmu/Beige/releases/latest">Download 0.3.8</a><a class="key" href="https://github.com/BeigeEmu/Beige#building-beige">Build from source</a></div></div>
+<ol><li><div><h3>Unpack the program</h3>On Windows it is a single <code>Beige.exe</code>, with nothing to install.</div></li>
+<li><div><h3>Add the ROMs</h3>They are not included. Get the <a href="https://github.com/Xeon3D/roms">ROM set</a> and put it in a folder named <code>roms</code> next to the program.</div></li>
+<li><div><h3>Choose a machine</h3>Pick a motherboard, a processor and cards in Settings, then install an operating system as you would on the real thing.</div></li></ol>
+</div></section>
+</main>
+<footer>
+<div class="w">
+<div><p>Beige builds on <a href="https://github.com/86Box/86Box">86Box</a> and the work of its contributors. It is a separate project: please report Beige's problems to Beige.</p>
+<p>Released under the GNU General Public License, version 2 or later. Builds with the Roland Sound Canvas (88emu) are under version 3.</p></div>
+<ul><li><a href="hardware.html">Emulated hardware</a></li><li><a href="screenshots.html">Screenshots</a></li><li><a href="https://github.com/BeigeEmu/Beige/releases/latest">Download</a></li></ul>
+<ul><li><a href="https://github.com/BeigeEmu/Beige">Source code</a></li><li><a href="https://github.com/Xeon3D/roms">ROM set</a></li><li><a href="https://github.com/BeigeEmu/Beige-ISP">Beige ISP</a></li></ul>
+</div>
+</footer>
+<script src="assets/hardware.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>
