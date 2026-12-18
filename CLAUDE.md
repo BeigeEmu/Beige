@@ -4175,6 +4175,15 @@ v1aud-dos`, F8 ->
   sees the ESDI disk, whose INT 13h geometry is 64 heads x 32 sectors
   (give the drive at most 16 heads in the config, e.g. 32, 16, 4000 for 1000 MB: more are cut to 16, with a log line).
   Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
+  2026-12-18 (branch `vga-next3`): the Realtek RTG3105/3106, the ET3000AX and the ATI 18800s (Wonder, VGA88, Edge-16) run on
+  the core. A card's `timing_hook` sets `c->ext` (reset to IBM's values before each call): `ma_mask`, `start_hi`,
+  `cursor_hi`, `start_shift`, `row_mul`, `hmul` (16 dots a character), `ilace` (fields drawn into alternate rows), `pix8`,
+  `pix4p`, `pix2`, `half_dots`, `chain4`, `spare_disp`, `expand`; it also runs when GR05 bits 5-6 or GR06 bit 0 change.
+  `VGACORE_PACKED_C4`: chain 4 packs (offset A >> 2) instead of IBM's doubleword places. Realtek's BIOSes draw 256-colour
+  text with a colour expansion in no document: GR0C bit 3, colours GR0D/GR0E, a nibble for four pixels. ATI's enhanced
+  modes have no BIOS pixel/text support on some boards (61h on the Edge, 65h/67h): wrong pixels there are the BIOS's; modes
+  54h and up need a monitor type in BBh bits 0-3 (ATI's setup program stores it in the EEPROM).
+  Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

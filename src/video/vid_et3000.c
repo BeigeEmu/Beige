@@ -29,6 +29,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 #define BIOS_ROM_PATH "roms/video/et3000/Tseng ET3000AX ISA VGA-VGA ULTRA.bin"
 
@@ -491,11 +492,258 @@ et3000_line_compare(svga_t* svga)
     return 1;
 }
 
+/* On the VGA core (vid_vga_core.c). Registers: VGADOC's TSENG.TXT, XFree86
+   3.3.6 et3_driver.c, and the BIOS's mode tables. */
+
+static double
+et3000_core_clock(svga_t *svga, int sel)
+{
+    /* 25.175 and 28.322 MHz are IBM's. The BIOS's tables give two more: its
+       800x600 (127 characters by 634 lines) is the 35.4 kHz, 56 Hz mode at
+       36 MHz, and its interlaced 1024x768 (79 characters of 16 dots, 409
+       lines a field) the 8514/A's 35.5 kHz, 87 Hz one at 44.9 MHz. Selects 4-7
+       (CR24 bit 1) are as the old core has them. */
+    static const double hz[8] = { 25175000.0, 28322000.0, 44900000.0, 36000000.0, 36000000.0, 65000000.0, 36000000.0, 36000000.0 };
+
+    return hz[sel | ((svga->crtc[0x24] << 1) & 4)];
+}
+
+static void
+et3000_core_timing(svga_t *svga)
+{
+    vgacore_t *c   = (vgacore_t *) svga->vgacore;
+    uint8_t    r25 = svga->crtc[0x25];
+    int        mul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+
+    c->ext.cursor_hi = (uint32_t) (svga->crtc[0x23] & 1) << 16;
+    c->ext.start_hi  = (uint32_t) (svga->crtc[0x23] & 2) << 15;
+
+    /* CR25: bit 10 of the vertical registers. */
+    if (r25 & 0x01)
+        c->vblank_start += 0x400 * mul;
+    if (r25 & 0x02)
+        c->vtotal += 0x400 * mul;
+    if (r25 & 0x04)
+        c->vdispend += 0x400 * mul;
+    if (r25 & 0x08)
+        c->vsync_start += 0x400 * mul;
+    if (r25 & 0x10)
+        c->line_compare += 0x400 * mul;
+
+    if (svga->attrregs[0x16] & 0x10) {
+        /* High resolution: twice the memory a character clock, so addresses
+           count in 8 bytes: 8 pixels of 256 colours, or 16 dots of 16 (the
+           1024x768 table starts blanking in the last character and line shown). */
+        c->ext.start_shift = 1;
+        c->ext.row_mul     = 4;
+        if (svga->gdcreg[0x05] & 0x40) {
+            c->ext.pix8   = 1;
+            c->ext.chain4 = 1; /* the BIOS leaves SR04 bit 3 clear here */
+        } else {
+            c->ext.hmul       = 2;
+            c->ext.spare_disp = 1;
+        }
+    }
+
+    if (r25 & 0x80)
+        c->ext.ilace = 1; /* CR13 is one scanline: a field moves on by two */
+}
+
+static void
+et3000_core_banks(et3000_t *dev)
+{
+    svga_t *svga = &dev->svga;
+    int     sh;
+
+    svga->write_bank = svga->read_bank = 0;
+    if ((svga->crtc[0x23] & 0x80) || (svga->gdcreg[0x06] & 0x08))
+        return;
+    switch (dev->banking >> 6) {
+        case 0: /* 128 KB segments */
+            sh = 17;
+            break;
+        case 1: /* 64 KB segments */
+            sh = 16;
+            break;
+        default:
+            return;
+    }
+    svga->write_bank = (uint32_t) (dev->banking & 7) << sh;
+    svga->read_bank  = (uint32_t) ((dev->banking >> 3) & 7) << sh;
+}
+
+/* Is the port the one of the pair the Misc Output register selects? */
+static int
+et3000_core_decoded(const svga_t *svga, uint16_t addr)
+{
+    return (addr >= 0x3d0) == (svga->miscout & 1);
+}
+
+static uint8_t
+et3000_core_in(uint16_t addr, void *priv)
+{
+    et3000_t *dev  = (et3000_t *) priv;
+    svga_t   *svga = &dev->svga;
+    uint8_t   idx  = svga->crtcreg & 0x3f;
+    uint8_t   ret;
+
+    switch (addr) {
+        case 0x3c5:
+            if (svga->seqaddr >= 6)
+                return dev->ext_enable ? svga->seqregs[svga->seqaddr] : 0xff;
+            break;
+        case 0x3cb: /* PEL address/data word */
+            return dev->pel_wd;
+        case 0x3cd: /* Segment select */
+            return dev->banking;
+        case 0x3cf:
+            if (svga->gdcaddr >= 0x0d)
+                return dev->ext_enable ? svga->gdcreg[svga->gdcaddr] : 0xff;
+            if (svga->gdcaddr > 8)
+                return svga->gdcreg[svga->gdcaddr];
+            break;
+        case 0x3b5:
+        case 0x3d5:
+            if (!et3000_core_decoded(svga, addr) || (idx < 0x18))
+                break;
+            if (((idx < 0x23) && !dev->ext_enable) || (idx > 0x25))
+                return 0xff;
+            return svga->crtc[idx];
+        case 0x3b8:
+        case 0x3d8:
+            return et3000_core_decoded(svga, addr) ? dev->reg_3d8 : 0xff;
+        case 0x3ba:
+        case 0x3da:
+            if (!et3000_core_decoded(svga, addr))
+                return 0xff;
+            ret = vgacore_in(addr, svga);
+            /* Feature Control bit 3: vertical sync ORed with the display enable. */
+            if ((((vgacore_t *) svga->vgacore)->feature_ctl & 0x08) && !(ret & 0x01))
+                ret |= 0x08;
+            return ret;
+        case 0x3bf:
+            return dev->reg_3bf;
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+static void
+et3000_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    et3000_t *dev  = (et3000_t *) priv;
+    svga_t   *svga = &dev->svga;
+    uint8_t   idx  = svga->crtcreg & 0x3f;
+    uint8_t   old;
+
+    switch (addr) {
+        case 0x3c0:
+            idx = svga->attraddr & 0x1f;
+            if (svga->attrff) {
+                if ((idx == 0x11) && (svga->attrregs[0x16] & 0x01))
+                    val = (val & 0xf0) | (svga->attrregs[0x11] & 0x0f);
+                old = svga->attrregs[idx];
+                vgacore_out(addr, val, svga);
+                if ((idx == 0x16) && (old != val))
+                    svga_recalctimings(svga);
+                return;
+            }
+            break;
+        case 0x3c1:
+            return;
+
+        case 0x3c5:
+            if (svga->seqaddr >= 6) {
+                if (dev->ext_enable)
+                    svga->seqregs[svga->seqaddr] = val;
+                return;
+            }
+            break;
+
+        case 0x3c9:
+            if ((svga->attrregs[0x16] & 0x02) || (svga->attrregs[0x17] & 0x80)) {
+                /* The DAC is locked: only its counters move. */
+                if (++svga->dac_pos > 2) {
+                    svga->dac_pos  = 0;
+                    svga->dac_addr = (svga->dac_addr + 1) & 0xff;
+                }
+                return;
+            }
+            break;
+
+        case 0x3cb: /* PEL address/data word */
+            dev->pel_wd = val;
+            return;
+        case 0x3cd: /* Segment select */
+            dev->banking = val;
+            et3000_core_banks(dev);
+            return;
+
+        case 0x3cf:
+            if (svga->gdcaddr > 8) {
+                if ((svga->gdcaddr < 0x0d) || dev->ext_enable)
+                    svga->gdcreg[svga->gdcaddr] = val;
+                return;
+            }
+            vgacore_out(addr, val, svga);
+            if (svga->gdcaddr == 6)
+                et3000_core_banks(dev);
+            return;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!et3000_core_decoded(svga, addr))
+                return;
+            if ((idx >= 0x18) && (idx < 0x23) && !dev->ext_enable)
+                return;
+            if (idx > 0x18) {
+                if ((idx > 0x25) || (svga->crtc[idx] == val))
+                    return;
+                vgacore_catch_up(svga);
+                svga->crtc[idx] = val;
+                if (idx == 0x23)
+                    et3000_core_banks(dev);
+                svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3b8:
+        case 0x3d8:
+            if (!et3000_core_decoded(svga, addr))
+                return;
+            dev->reg_3d8 = val;
+            if ((val == 0xa0) && (dev->tries == 1)) {
+                dev->ext_enable = 1;
+                dev->tries      = 0;
+            } else if (val == 0x29)
+                dev->tries = 1;
+            return;
+        case 0x3bf:
+            /* Decoded with the colour addresses too: the key has to open. */
+            dev->reg_3bf = val;
+            if ((val == 0x01) && (dev->tries == 1)) {
+                dev->ext_enable = 0;
+                dev->tries      = 0;
+            } else if (val == 0x03)
+                dev->tries = 1;
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+}
+
 static void *
 et3000_init(const device_t *info)
 {
     const char *fn;
     et3000_t   *dev;
+    int         core = !vgacore_legacy_forced();
 
     dev = (et3000_t *) calloc(1, sizeof(et3000_t));
     dev->name = info->name;
@@ -506,10 +754,10 @@ et3000_init(const device_t *info)
         case 0: /* ISA ET3000AX */
             video_inform_card(&dev->svga.timing, &timing_et3000_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, device_get_config_int("memory") << 10,
-                      et3000_recalctimings, et3000_in, et3000_out,
+                      core ? NULL : et3000_recalctimings, core ? et3000_core_in : et3000_in, core ? et3000_core_out : et3000_out,
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
-                          et3000_in, NULL, NULL, et3000_out, NULL, NULL, dev);
+                          core ? et3000_core_in : et3000_in, NULL, NULL, core ? et3000_core_out : et3000_out, NULL, NULL, dev);
             break;
 
         default:
@@ -527,6 +775,16 @@ et3000_init(const device_t *info)
 
     dev->svga.adv_flags    |= FLAG_EXT_AR;
 
+    if (core) {
+        vgacore_t *c;
+
+        vgacore_init(&dev->svga, VGACORE_PACKED_C4);
+        c              = (vgacore_t *) dev->svga.vgacore;
+        c->clock_hz    = et3000_core_clock;
+        c->timing_hook = et3000_core_timing;
+        svga_recalctimings(&dev->svga);
+    }
+
     return dev;
 }
 
@@ -535,6 +793,7 @@ et3000_close(void *priv)
 {
     et3000_t *dev = (et3000_t *) priv;
 
+    vgacore_close(&dev->svga);
     svga_close(&dev->svga);
 
     free(dev);
@@ -553,6 +812,7 @@ et3000_force_redraw(void *priv)
 {
     et3000_t *dev = (et3000_t *) priv;
 
+    vgacore_invalidate(&dev->svga);
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 

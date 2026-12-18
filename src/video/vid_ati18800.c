@@ -29,6 +29,7 @@
 #include <beige/vid_ati_eeprom.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 #define BIOS_ROM_PATH_WONDER         "roms/video/ati18800/VGA_Wonder_V3-1.02.bin"
 #define BIOS_ROM_PATH_VGA88          "roms/video/ati18800/vga88.bin"
@@ -302,10 +303,178 @@ ati18800_recalctimings(svga_t *svga)
     }
 }
 
+/* On the VGA core (vid_vga_core.c). Registers: VGADOC's ATI.TXT, XFree86
+   3.3.6 atiwonder.c, and the BIOSes' mode tables. The BIOS names its chip at
+   C000:0043h ('1' 18800, '2' 18800-1) and its clock chip at 0042h (bit 4 an
+   18810, else crystals): the Wonder is a 18800, the VGA88 a 18800-1, the
+   Edge 16 a 18800-1 with an 18810. */
+
+static double
+ati18800_core_clock(svga_t *svga, int sel)
+{
+    static const double crystals[8] = { 50175000.0, 56644000.0, 50175000.0, 44900000.0, 44900000.0, 50175000.0, 36000000.0, 36000000.0 };
+    static const double ati18810[16] = {
+        42954000.0, 48771000.0, 16657000.0, 36000000.0, 50350000.0, 56640000.0, 28322000.0, 44900000.0,
+        30240000.0, 32000000.0, 37500000.0, 39000000.0, 40000000.0, 56644000.0, 75000000.0, 65000000.0
+    };
+    const ati18800_t *ati18800 = (ati18800_t *) svga->priv;
+    double            hz;
+
+    if (ati18800->type == ATI18800_EDGE16) {
+        /* BEh bit 4 counts inverted: the IBM modes have it set (50.35 MHz
+           over 2) and the 132-column ones clear (40 MHz: 31.4 kHz). */
+        sel |= ((ati18800->regs[0xb9] & 0x02) << 1) | ((ati18800->regs[0xbe] & 0x10) ? 0 : 8);
+        hz = ati18810[sel];
+    } else {
+        if (ati18800->type == ATI18800_WONDER)
+            sel |= (ati18800->regs[0xb2] & 0x40) >> 4;
+        else
+            sel |= (ati18800->regs[0xbe] & 0x10) >> 2;
+        hz = crystals[sel];
+    }
+    return hz / (double) ((ati18800->regs[0xb8] >> 6) + 1);
+}
+
+static void
+ati18800_core_timing(svga_t *svga)
+{
+    const ati18800_t *ati18800 = (ati18800_t *) svga->priv;
+    vgacore_t        *c        = (vgacore_t *) svga->vgacore;
+    const uint8_t    *r        = ati18800->regs;
+    int               gfx      = svga->gdcreg[0x06] & 0x01;
+
+    c->ext.start_hi = (uint32_t) (r[0xb0] & 0xc0) << 10;
+    if (r[0xb0] & 0x01)
+        c->skew++;
+
+    if (gfx && (r[0xb6] & 0x10)) {
+        /* 16 dots a character clock, CR13 in units of 4 addresses; packed
+           pixels with the 256-colour memory, else planar. */
+        c->ext.hmul    = 2;
+        c->ext.row_mul = 4;
+        c->ext.pix4p   = !!(r[0xb0] & 0x26);
+    } else if (gfx && (r[0xb6] & 0x08)) {
+        c->ext.hmul = 2;
+        c->ext.pix2 = 1;
+    } else if (gfx && (r[0xb0] & 0x26)) {
+        /* 8 pixels of 256 colours a character clock: from 256 KB in units of
+           4 bytes (B0h = 26h: 640x400 has CR13 = 50h), from 512 KB of 8
+           (B0h = 30h: 28h). */
+        c->ext.pix8 = 1;
+        if (r[0xb0] & 0x10) {
+            c->ext.start_shift = 1;
+            c->ext.row_mul     = 4;
+        }
+    } else if (gfx && (ati18800->type != ATI18800_WONDER) && (r[0xb3] & 0x40)) {
+        /* 18800-1: 16 dots a character clock, planar, CR13 in units of 4 bytes. */
+        c->ext.hmul    = 2;
+        c->ext.row_mul = 4;
+    }
+
+    c->ext.ilace = !!((ati18800->type == ATI18800_WONDER) ? (r[0xb2] & 0x01) : (r[0xbe] & 0x02));
+
+    if (r[0xb1] & 0x40) {
+        /* The vertical timings are divided by 2: the interlaced modes' tables
+           count the whole picture. */
+        int len = (c->vsync_end - c->vsync_start) & 0x0f;
+
+        c->vtotal >>= 1;
+        c->vdispend >>= 1;
+        c->vsync_start >>= 1;
+        c->vsync_end = (c->vsync_start + (len >> 1)) & 0x0f;
+        c->vblank_start >>= 1;
+        c->vblank_end >>= 1;
+        c->vblank_end_mask >>= 1;
+        c->line_compare >>= 1;
+    }
+}
+
+static void
+ati18800_core_banks(ati18800_t *ati18800)
+{
+    svga_t *svga = &ati18800->svga;
+    uint8_t b2   = ati18800->regs[0xb2];
+
+    svga->write_bank = svga->read_bank = (uint32_t) ((b2 >> 1) & 7) << 16;
+    if ((ati18800->type != ATI18800_WONDER) && (ati18800->regs[0xbe] & 0x08))
+        svga->read_bank = (uint32_t) (b2 >> 5) << 16;
+}
+
+static void
+ati18800_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    ati18800_t *ati18800 = (ati18800_t *) priv;
+    svga_t     *svga     = &ati18800->svga;
+    uint8_t     old;
+
+    switch (addr) {
+        case 0x1ce:
+            ati18800->index = val;
+            return;
+        case 0x1cf:
+            old = ati18800->regs[ati18800->index];
+            if (ati18800->index == 0xb3)
+                ati_eeprom_write(&ati18800->eeprom, val & 8, val & 2, val & 1);
+            if (old == val)
+                return;
+            vgacore_catch_up(svga);
+            ati18800->regs[ati18800->index] = val;
+            if ((ati18800->index == 0xb2) || (ati18800->index == 0xbe))
+                ati18800_core_banks(ati18800);
+            switch (ati18800->index) {
+                case 0xb0:
+                case 0xb1:
+                case 0xb6:
+                case 0xb8:
+                case 0xb9:
+                case 0xbe:
+                    svga_recalctimings(svga);
+                    break;
+                case 0xb2: /* also the bank, which programs change all the time */
+                    if ((old ^ val) & 0x41)
+                        svga_recalctimings(svga);
+                    break;
+                case 0xb3:
+                    if ((old ^ val) & 0x40)
+                        svga_recalctimings(svga);
+                    break;
+                default:
+                    break;
+            }
+            return;
+
+        case 0x3b5:
+        case 0x3d5:
+            /* B4h bit 7: CR11's write protection does not count. */
+            if ((ati18800->regs[0xb4] & 0x80) && (svga->crtc[0x11] & 0x80) && (svga->crtcreg <= 7)) {
+                svga->crtc[0x11] &= ~0x80;
+                vgacore_out(addr, val, svga);
+                svga->crtc[0x11] |= 0x80;
+                return;
+            }
+            break;
+
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+}
+
+static uint8_t
+ati18800_core_in(uint16_t addr, void *priv)
+{
+    ati18800_t *ati18800 = (ati18800_t *) priv;
+
+    if ((addr & 0xfffe) == 0x01ce)
+        return ati18800_in(addr, priv);
+    return vgacore_in(addr, &ati18800->svga);
+}
+
 static void *
 ati18800_init(const device_t *info)
 {
     ati18800_t *ati18800 = calloc(1, sizeof(ati18800_t));
+    int         core     = !vgacore_legacy_forced();
 
     video_inform_card(&ati18800->svga.timing, &timing_ati18800, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
@@ -328,17 +497,27 @@ ati18800_init(const device_t *info)
     }
 
     svga_init(info, &ati18800->svga, ati18800, ati18800->memory << 10,
-              ati18800_recalctimings,
-              ati18800_in, ati18800_out,
+              core ? NULL : ati18800_recalctimings,
+              core ? ati18800_core_in : ati18800_in, core ? ati18800_core_out : ati18800_out,
               NULL,
               NULL);
 
-    io_sethandler(0x01ce, 0x0002, ati18800_in, NULL, NULL, ati18800_out, NULL, NULL, ati18800);
-    io_sethandler(0x03a0, 0x0040, ati18800_in, NULL, NULL, ati18800_out, NULL, NULL, ati18800);
+    io_sethandler(0x01ce, 0x0002, core ? ati18800_core_in : ati18800_in, NULL, NULL, core ? ati18800_core_out : ati18800_out, NULL, NULL, ati18800);
+    io_sethandler(0x03a0, 0x0040, core ? ati18800_core_in : ati18800_in, NULL, NULL, core ? ati18800_core_out : ati18800_out, NULL, NULL, ati18800);
 
     ati18800->svga.miscout = 0;
     ati18800->svga.bpp = 8;
     ati18800->svga.packed_chain4 = 1;
+
+    if (core) {
+        vgacore_t *c;
+
+        vgacore_init(&ati18800->svga, VGACORE_PACKED_C4);
+        c              = (vgacore_t *) ati18800->svga.vgacore;
+        c->clock_hz    = ati18800_core_clock;
+        c->timing_hook = ati18800_core_timing;
+        svga_recalctimings(&ati18800->svga);
+    }
 
     ati_eeprom_load(&ati18800->eeprom, "ati18800.nvr", 0);
 
@@ -368,6 +547,7 @@ ati18800_close(void *priv)
 {
     ati18800_t *ati18800 = (ati18800_t *) priv;
 
+    vgacore_close(&ati18800->svga);
     svga_close(&ati18800->svga);
 
     free(ati18800);
@@ -386,6 +566,7 @@ ati18800_force_redraw(void *priv)
 {
     ati18800_t *ati18800 = (ati18800_t *) priv;
 
+    vgacore_invalidate(&ati18800->svga);
     ati18800->svga.fullchange = ati18800->svga.monitor->mon_changeframecount;
 }
 
