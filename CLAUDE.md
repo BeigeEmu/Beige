@@ -4183,6 +4183,12 @@ v1aud-dos`, F8 ->
   text with a colour expansion in no document: GR0C bit 3, colours GR0D/GR0E, a nibble for four pixels. ATI's enhanced
   modes have no BIOS pixel/text support on some boards (61h on the Edge, 65h/67h): wrong pixels there are the BIOS's; modes
   54h and up need a monitor type in BBh bits 0-3 (ATI's setup program stores it in the EEPROM).
+  2026-12-18 (branch `vga-next4`): `ext.hicolor` (15/16: a high colour DAC takes two bytes of `ext.pix8` as a pixel, low
+  byte first) and the RTG3106's `ramdac` option (Sierra SC11487, new core only; default the 256-colour DAC). CR1E bit 3
+  turns it on (no document; inferred from the BIOS), the DAC's command register only picks 5-5-5 or 5-6-5: Realtek's
+  Windows 95 driver writes A0h there and nothing ever resets it, so taking the command alone gives wrong colours in text
+  and 256 colours. ATI monitor type (BBh): the V3 Wonder uses bits 0-3, the Edge-16 bits 0-4, so with bit 4 set the Edge
+  refuses every mode. ATI 65h: the even pixel is bits 0-3 (VGADOC; the old code has them swapped).
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig
