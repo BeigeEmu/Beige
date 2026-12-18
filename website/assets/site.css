@@ -149,6 +149,9 @@ dialog .key { padding: 10px 18px; }
 .more { background: var(--mid); padding: 84px 0; }
 .more h2 { margin-bottom: 40px; } .more .spec div { border-color: #8f7e58; } .more .spec p { color: #4d432f; }
 
+@media (max-width: 1200px) {
+  .tabs .slot { padding-inline: 10px; font-size: 14px; }
+}
 @media (max-width: 1000px) {
   .tabs { grid-template-columns: repeat(7, 138px); overflow-x: auto; }
   .slots { grid-template-columns: repeat(3, 1fr); } .slot { min-height: 270px; }
