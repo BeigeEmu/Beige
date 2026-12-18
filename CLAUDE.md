@@ -2966,9 +2966,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     from the old bytes, everything after it from the new map (pccache dropped), interpreted while held
     (`CPU_OVERRIDE_PREFETCH`). `BEIGE_PREFETCH_HOLD=0` turns it off, `BEIGE_PREFETCH_LOG=1` logs each hold. The
     MS-6178's BIOS (W6178IMS.210) has no `_S3_` (S0/S1/S4/S5; setup offers only S1 types), so it sleeps in S1.
-    Open: Windows' Restart after an S3 resume on the 3IWM-E hangs in POST (port 80h C0h; the BIOS ends in its disk
-    code with SS:SP in write-protected shadow, F000:F80D, looping); a Restart without a sleep, or after S1, is fine.
-    After either wake, Intel 6.13 at 256 colours shows a grey palette (the DAC is not restored).
+    Restart after an S3 resume works since 322fdd7398 (`acpi_enter_sleep()` no longer writes FFh to CMOS 0Fh).
+    Not a Beige bug: after either wake, Intel 6.13 at 256 colours shows greys. Its display driver copies its gamma
+    table (identity) to the miniport at any depth, and the miniport loads that into the DAC when the monitor powers
+    on, over the palette GDI has just set (right at 16/32 bpp, grey at 8 bpp; same report).
     Tests: Intel810.GMCH, Intel810.ICH, acpi's ICH variants and `test_ich2_s3_core_well`.
     Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
     ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
