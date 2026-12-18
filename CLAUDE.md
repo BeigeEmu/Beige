@@ -4078,6 +4078,16 @@ v1aud-dos`, F8 ->
   drawn at its own time and the fields of two video frames interleave, as on a real interlaced screen.
   `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`, `dev log N` (the log level while running). Report:
   `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
+- New VGA core (2026-12-18, branch `vga-core`): `src/video/vid_vga_core.c` / `vid_vga_core.h`, written from IBM's EGA
+  and VGA manuals (`F:\Claude\Beige\Reports\VGA core - IBM EGA and VGA rules 2026-12-18.md`: every rule with its page,
+  and the choices made where they are unclear). It works on `svga_t`; a card opts in with `vgacore_init()`, which sets
+  `svga->vgacore`, and `svga_recalctimings()`/`svga_set_poll()` hand over to it. The beam position comes from time
+  (one timer event a line), drawing catches up to the beam before every register/DAC change (`vgacore_catch_up()`),
+  the whole raster with borders is drawn. Users: the IBM VGA (`vga_init`; not the PS/2 plasma machines' PS/1 MCA VGA,
+  `ps1vga_mca_legacy_device`) and the IBM EGA (`ega_device` through `vid_ega_ibm.c`). Every other card is on the old
+  code until it is moved. `BEIGE_VGA_LEGACY_CORE=1` puts both IBM cards back on the old code, for A/B tests. Tests:
+  `tests/video/vga_core_test.c` (Video.VgaCore). Report:
+  `F:\Claude\Beige\Reports\VGA core - IBM EGA and VGA on the new core 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

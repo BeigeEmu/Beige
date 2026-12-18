@@ -1,0 +1,610 @@
+/*
+ * Beige: unit tests of the VGA/EGA core (src/video/vid_vga_core.c).
+ *
+ * The core is compiled into this test with stand-ins for the machine
+ * around it: the timer (the test moves time itself), the PIC, the memory
+ * map and the monitor. Each test programs the registers as IBM's BIOS
+ * does for a mode, drives the line sequencer by hand and checks the
+ * picture, the timing and the CPU's view of memory against the rules in
+ * Reports\VGA core - IBM EGA and VGA rules 2026-12-18.md.
+ */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../src/video/vid_vga_core.c"
+
+/* ---- stand-ins -------------------------------------------------------- */
+
+cpu_state_t cpu_states[1];
+uint64_t  tsc;
+int       timer_cb_active;
+uint128_t timer_cb_ts;
+uint64_t  TIMER_USEC = 1ULL << 32;
+double    cpuclock   = 33333333.0;
+int       disable_doubling;
+int       enable_overscan = 1;
+int       suppress_overscan;
+int       ibm8514_active;
+int       xga_active;
+static uint32_t six_to_8[64];
+uint32_t *video_6to8 = six_to_8;
+
+static int irq_raised;
+static int blits;
+
+void timer_enable(pc_timer_t *t) { t->flags |= TIMER_ENABLED; }
+void timer_disable(pc_timer_t *t) { t->flags &= ~TIMER_ENABLED; }
+
+void
+picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
+{
+    (void) num;
+    (void) level;
+    if (irq_state)
+        *irq_state = set;
+    irq_raised = set;
+}
+
+void mem_mapping_set_handler(mem_mapping_t *m, uint8_t (*rb)(uint32_t, void *), uint16_t (*rw)(uint32_t, void *),
+                             uint32_t (*rl)(uint32_t, void *), void (*wb)(uint32_t, uint8_t, void *),
+                             void (*ww)(uint32_t, uint16_t, void *), void (*wl)(uint32_t, uint32_t, void *))
+{
+    (void) m; (void) rb; (void) rw; (void) rl; (void) wb; (void) ww; (void) wl;
+}
+void mem_mapping_set_p(mem_mapping_t *m, void *p) { (void) m; (void) p; }
+void mem_mapping_set_addr(mem_mapping_t *m, uint32_t base, uint32_t size) { (void) m; (void) base; (void) size; }
+void mem_mapping_disable(mem_mapping_t *m) { (void) m; }
+
+void video_force_resize_set_monitor(uint8_t res, monitor_t *m) { (void) res; (void) m; }
+uint8_t video_force_resize_get_monitor(monitor_t *m) { (void) m; return 0; }
+void set_screen_size_monitor(int x, int y, monitor_t *m) { (void) x; (void) y; (void) m; }
+void video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *m) { (void) x; (void) y; (void) w; (void) h; (void) m; blits++; }
+void video_wait_for_buffer_monitor(monitor_t *m) { (void) m; }
+int  svga_coproc_recalctimings(svga_t *svga) { (void) svga; return 0; }
+void pclog_ex(const char *fmt, va_list ap) { (void) fmt; (void) ap; }
+
+/* ---- harness ---------------------------------------------------------- */
+
+static svga_t    sv;
+static monitor_t mon;
+static bitmap_t  bmp;
+static uint32_t *pix;
+uint32_t video_timing_generation;
+void video_timing_update(video_timing_t *t) { (void) t; }
+static int failures;
+static int checks;
+
+#define CHECK(cond, ...)                                    \
+    do {                                                    \
+        checks++;                                           \
+        if (!(cond)) {                                      \
+            failures++;                                     \
+            printf("FAIL %s:%d: ", __func__, __LINE__);     \
+            printf(__VA_ARGS__);                            \
+            printf("\n");                                   \
+        }                                                   \
+    } while (0)
+
+static void
+setup(uint32_t flags)
+{
+    if (sv.vgacore)
+        vgacore_close(&sv);
+    free(sv.vram);
+    memset(&sv, 0, sizeof(sv));
+    memset(&mon, 0, sizeof(mon));
+    if (!pix)
+        pix = calloc(2048 * 2048, 4);
+    memset(pix, 0, 2048 * 2048 * 4);
+    bmp.w = bmp.h = 2048;
+    bmp.dat = pix;
+    for (int y = 0; y < 2048; y++)
+        bmp.line[y] = &pix[y * 2048];
+    mon.target_buffer = &bmp;
+    sv.monitor        = &mon;
+    sv.vram_max       = 256 << 10;
+    sv.vram           = calloc(sv.vram_max + 4096, 1);
+    sv.timing.read_b = sv.timing.read_w = sv.timing.write_b = sv.timing.write_w = 1;
+    for (int i = 0; i < 64; i++)
+        six_to_8[i] = (i * 255) / 63;
+    tsc             = 0;
+    timer_cb_active = 0;
+    irq_raised      = 0;
+    vgacore_init(&sv, flags);
+}
+
+static void
+out(uint16_t port, uint8_t val)
+{
+    vgacore_out(port, val, &sv);
+}
+
+static uint8_t
+in(uint16_t port)
+{
+    return vgacore_in(port, &sv);
+}
+
+static const uint8_t mode3_crtc[25] = { 0x5f, 0x4f, 0x50, 0x82, 0x55, 0x81, 0xbf, 0x1f, 0x00, 0x4f, 0x0d, 0x0e, 0x00,
+                                         0x00, 0x00, 0x00, 0x9c, 0x8e, 0x8f, 0x28, 0x1f, 0x96, 0xb9, 0xa3, 0xff };
+static const uint8_t mode3_attr[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3a,
+                                         0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x0c, 0x00, 0x0f, 0x08, 0x00 };
+static const uint8_t mode3_gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0e, 0x00, 0xff };
+static const uint8_t mode3_seq[5]   = { 0x03, 0x00, 0x03, 0x00, 0x02 };
+
+/* Mode 12h (640x480x16). */
+static const uint8_t mode12_crtc[25] = { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0x0b, 0x3e, 0x00, 0x40, 0x00, 0x00, 0x00,
+                                          0x00, 0x00, 0x00, 0xea, 0x8c, 0xdf, 0x28, 0x00, 0xe7, 0x04, 0xe3, 0xff };
+static const uint8_t mode12_attr[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3a,
+                                          0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x01, 0x00, 0x0f, 0x00, 0x00 };
+static const uint8_t mode12_gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0f, 0xff };
+static const uint8_t mode12_seq[5]   = { 0x03, 0x01, 0x0f, 0x00, 0x06 };
+
+/* Mode 13h (320x200x256). */
+static const uint8_t mode13_crtc[25] = { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0xbf, 0x1f, 0x00, 0x41, 0x00, 0x00, 0x00,
+                                          0x00, 0x00, 0x00, 0x9c, 0x8e, 0x8f, 0x28, 0x40, 0x96, 0xb9, 0xa3, 0xff };
+static const uint8_t mode13_attr[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+                                          0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x41, 0x00, 0x0f, 0x00, 0x00 };
+static const uint8_t mode13_gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0f, 0xff };
+static const uint8_t mode13_seq[5]   = { 0x03, 0x01, 0x0f, 0x00, 0x0e };
+
+static void
+set_mode(uint8_t misc, const uint8_t *seq, const uint8_t *crtc, const uint8_t *attr, const uint8_t *gc)
+{
+    out(0x3c2, misc);
+    for (int i = 0; i < 5; i++) {
+        out(0x3c4, i);
+        out(0x3c5, seq[i]);
+    }
+    out(0x3d4, 0x11);
+    out(0x3d5, 0x00); /* unprotect */
+    for (int i = 0; i < 25; i++) {
+        out(0x3d4, i);
+        out(0x3d5, crtc[i]);
+    }
+    in(0x3da);
+    for (int i = 0; i < 21; i++) {
+        out(0x3c0, i);
+        out(0x3c0, attr[i]);
+    }
+    for (int i = 0; i < 9; i++) {
+        out(0x3ce, i);
+        out(0x3cf, gc[i]);
+    }
+    out(0x3c0, 0x20); /* palette address source: the display */
+}
+
+static void
+set_dac(int idx, int r, int g, int b)
+{
+    out(0x3c8, idx);
+    out(0x3c9, r);
+    out(0x3c9, g);
+    out(0x3c9, b);
+}
+
+/* Run the line sequencer for n line-end events. */
+static void
+run_lines(int n)
+{
+    vgacore_t *c = CORE(&sv);
+
+    for (int i = 0; i < n; i++) {
+        timer_cb_active = 1;
+        timer_cb_ts     = c->line_start_full + line_time(c);
+        vgacore_poll(&sv);
+        timer_cb_active = 0;
+        tsc             = (uint64_t) (c->line_start_full >> 32);
+    }
+}
+
+/* Run n whole frames from the start of the next one. A line samples the
+   panning at its start, so the line running when a mode is set still has
+   the old one: a frame is run first to settle. */
+static void
+run_frames(int n)
+{
+    vgacore_t *c = CORE(&sv);
+
+    run_lines(1);
+    for (int i = 0; (i < 10000) && (c->vc != 0); i++)
+        run_lines(1);
+    run_lines(c->vtotal * n);
+}
+
+static uint32_t
+px(int x, int y)
+{
+    return pix[y * 2048 + x];
+}
+
+/* ---- tests ------------------------------------------------------------ */
+
+static void
+test_mode3_geometry(void)
+{
+    vgacore_t *c;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+
+    CHECK(c->htotal == 100, "htotal %d", c->htotal);
+    CHECK(c->hdispend == 80, "hdispend %d", c->hdispend);
+    CHECK(c->dots == 9, "dots %d", c->dots);
+    CHECK(c->vtotal == 449, "vtotal %d", c->vtotal);
+    CHECK(c->vdispend == 400, "vdispend %d", c->vdispend);
+    CHECK(c->vis_hchars == 82, "visible chars %d", c->vis_hchars);
+    CHECK(c->vis_lines == 414, "visible lines %d", c->vis_lines);
+    CHECK(c->out_w == 82 * 9, "out_w %d", c->out_w);
+    CHECK(c->act_w == 720 && c->act_h == 400, "active %dx%d", c->act_w, c->act_h);
+    CHECK(c->act_x == 18, "act_x %d (two border characters on the left: blanking ends at 98)", c->act_x);
+    CHECK(c->act_y == 8, "act_y %d (8 border lines on top)", c->act_y);
+    /* 28.322 MHz / 9 / 100 = 31.47 kHz; 449 lines: 70.09 Hz. */
+    CHECK(c->dot_clock == 28322000.0, "clock %f", c->dot_clock);
+}
+
+static void
+test_mode3_text(void)
+{
+    vgacore_t *c;
+    uint32_t   fg;
+    uint32_t   bg;
+    int        x0;
+    int        y0;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    set_dac(0x01, 0, 0, 42);
+    set_dac(0x3e, 63, 63, 0);
+    set_dac(0x00, 0, 0, 0);
+
+    /* 'A', yellow on blue, at the top left; font row 0 = 80h, row 1 = FFh. */
+    vgacore_write(0xb8000, 0x41, &sv);
+    vgacore_write(0xb8001, 0x1e, &sv);
+    sv.vram[((0x41 * 32 + 0) << 2) | 2] = 0x80;
+    sv.vram[((0x41 * 32 + 1) << 2) | 2] = 0xff;
+
+    CHECK(sv.vram[0] == 0x41 && sv.vram[1] == 0x1e, "odd/even put char %02x attr %02x in planes 0/1", sv.vram[0], sv.vram[1]);
+    CHECK(vgacore_read(0xb8001, &sv) == 0x1e, "read back the attribute");
+
+    run_frames(1);
+    fg = makecol32(255, 255, 0);
+    bg = makecol32(0, 0, 170);
+    x0 = c->act_x;
+    y0 = c->act_y;
+    CHECK(px(x0, y0) == fg, "row 0 dot 0 %08x", px(x0, y0));
+    CHECK(px(x0 + 1, y0) == bg, "row 0 dot 1 %08x", px(x0 + 1, y0));
+    CHECK(px(x0 + 8, y0) == bg, "9th dot is background for 41h: %08x", px(x0 + 8, y0));
+    CHECK(px(x0 + 7, y0 + 1) == fg && px(x0 + 8, y0 + 1) == bg, "row 1 full, 9th dot background");
+    CHECK(px(x0 - 1, y0) == makecol32(0, 0, 0), "border left of the display: %08x", px(x0 - 1, y0));
+    CHECK(px(x0, y0 - 1) == makecol32(0, 0, 0), "border above");
+    CHECK(blits >= 1, "a frame was blitted");
+}
+
+static void
+test_ninth_dot(void)
+{
+    vgacore_t *c;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    set_dac(0x3e, 63, 63, 0);
+    vgacore_write(0xb8000, 0xc4, &sv);
+    vgacore_write(0xb8001, 0x0e, &sv);
+    sv.vram[((0xc4 * 32) << 2) | 2] = 0xff;
+    run_frames(1);
+    CHECK(px(c->act_x + 8, c->act_y) == makecol32(255, 255, 0), "C4h repeats the 8th dot with AR10 bit 2");
+}
+
+static void
+test_cursor(void)
+{
+    vgacore_t *c;
+    int        y;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    set_dac(0x07, 42, 42, 42);
+    for (int i = 0; i < 4; i++)
+        vgacore_write(0xb8001 + i * 2, 0x07, &sv);
+    /* Cursor at the second cell, rows 13-14 (CR0A 0D, CR0B 0E). */
+    out(0x3d4, 0x0f);
+    out(0x3d5, 0x01);
+    run_frames(1);
+    y = c->act_y + 13;
+    CHECK(px(c->act_x + 9, y) == makecol32(170, 170, 170), "cursor row 13 drawn in the foreground");
+    CHECK(px(c->act_x + 9, y - 1) == makecol32(0, 0, 0), "row 12 not cursor");
+    CHECK(px(c->act_x, y) == makecol32(0, 0, 0), "cell 0 has no cursor");
+}
+
+static void
+test_write_modes(void)
+{
+    setup(0);
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+
+    /* Write mode 0, set/reset on planes 0 and 2 with value 5, bit mask F0h. */
+    out(0x3ce, 0x00);
+    out(0x3cf, 0x05);
+    out(0x3ce, 0x01);
+    out(0x3cf, 0x05);
+    out(0x3ce, 0x08);
+    out(0x3cf, 0xf0);
+    vgacore_read(0xa0000, &sv); /* latch zeros */
+    vgacore_write(0xa0000, 0x3c, &sv);
+    CHECK(sv.vram[0] == 0xf0, "plane 0 = set/reset through the mask: %02x", sv.vram[0]);
+    CHECK(sv.vram[1] == 0x30, "plane 1 = data through the mask: %02x", sv.vram[1]);
+    CHECK(sv.vram[2] == 0xf0, "plane 2 %02x", sv.vram[2]);
+    CHECK(sv.vram[3] == 0x30, "plane 3 %02x", sv.vram[3]);
+
+    /* Read mode 1: colour compare 5 on all planes. */
+    out(0x3ce, 0x05);
+    out(0x3cf, 0x08);
+    out(0x3ce, 0x02);
+    out(0x3cf, 0x05);
+    out(0x3ce, 0x07);
+    out(0x3cf, 0x0f);
+    sv.vram[4] = 0xff;
+    sv.vram[5] = 0x00;
+    sv.vram[6] = 0x0f;
+    sv.vram[7] = 0x00;
+    CHECK(vgacore_read(0xa0001, &sv) == 0x0f, "colour compare: %02x", vgacore_read(0xa0001, &sv));
+
+    /* Write mode 1 copies the latches. */
+    out(0x3ce, 0x05);
+    out(0x3cf, 0x01);
+    vgacore_write(0xa0002, 0x00, &sv);
+    CHECK(sv.vram[8] == 0xff && sv.vram[10] == 0x0f, "write mode 1: latches copied");
+
+    /* Write mode 2: data bit n fills plane n, logic XOR with the latch. */
+    out(0x3ce, 0x05);
+    out(0x3cf, 0x02);
+    out(0x3ce, 0x08);
+    out(0x3cf, 0xff);
+    out(0x3ce, 0x03);
+    out(0x3cf, 0x18); /* XOR */
+    vgacore_read(0xa0001, &sv);
+    vgacore_write(0xa0001, 0x01, &sv);
+    CHECK(sv.vram[4] == 0x00 && sv.vram[5] == 0x00 && sv.vram[6] == 0x0f, "write mode 2 XOR: %02x %02x %02x",
+          sv.vram[4], sv.vram[5], sv.vram[6]);
+
+    /* Write mode 3: set/reset colour, mask = rotated data AND bit mask. */
+    out(0x3ce, 0x03);
+    out(0x3cf, 0x00);
+    out(0x3ce, 0x05);
+    out(0x3cf, 0x03);
+    out(0x3ce, 0x00);
+    out(0x3cf, 0x0a);
+    out(0x3ce, 0x08);
+    out(0x3cf, 0x3c);
+    vgacore_read(0xa0003, &sv);
+    vgacore_write(0xa0003, 0x0f, &sv);
+    CHECK(sv.vram[12] == 0x00 && sv.vram[13] == 0x0c && sv.vram[15] == 0x0c, "write mode 3: %02x %02x %02x %02x",
+          sv.vram[12], sv.vram[13], sv.vram[14], sv.vram[15]);
+}
+
+static void
+test_mode12_pixels(void)
+{
+    vgacore_t *c;
+
+    setup(0);
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    c = CORE(&sv);
+    CHECK(c->vtotal == 525 && c->vdispend == 480, "mode 12h total %d display %d", c->vtotal, c->vdispend);
+    CHECK(c->act_w == 640 && c->act_h == 480, "mode 12h active %dx%d", c->act_w, c->act_h);
+    set_dac(0x3f, 63, 63, 63);
+    set_dac(0x01, 0, 0, 42);
+    /* Pixel 0 colour 15 (all planes bit 7), pixel 1 colour 1. */
+    sv.vram[0] = 0xc0;
+    sv.vram[1] = 0x80;
+    sv.vram[2] = 0x80;
+    sv.vram[3] = 0x80;
+    run_frames(1);
+    CHECK(px(c->act_x, c->act_y) == makecol32(255, 255, 255), "pixel 0 white: %08x", px(c->act_x, c->act_y));
+    CHECK(px(c->act_x + 1, c->act_y) == makecol32(0, 0, 170), "pixel 1 blue: %08x", px(c->act_x + 1, c->act_y));
+}
+
+static void
+test_mode13(void)
+{
+    vgacore_t *c;
+
+    setup(0);
+    set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    c = CORE(&sv);
+    CHECK(c->dot_div == 1, "full dot clock, pixels two dots wide");
+    CHECK(c->act_w == 640 && c->act_h == 400, "mode 13h active %dx%d (pixels doubled)", c->act_w, c->act_h);
+    set_dac(0x5a, 10, 20, 30);
+    set_dac(0x07, 1, 2, 3);
+    vgacore_write(0xa0000, 0x5a, &sv);
+    vgacore_write(0xa0001, 0x07, &sv);
+    CHECK(sv.vram[0] == 0x5a && sv.vram[1] == 0x07, "chain 4 puts bytes 0/1 in planes 0/1");
+    vgacore_write(0xa0004, 0x11, &sv);
+    CHECK(sv.vram[4 << 2] == 0x11, "byte 4 at plane 0 offset 4");
+    /* Row 100 (byte 32000, past 16K): A15-A14 go to offset bits 1-0, where
+       the doubleword CRTC puts MA13-MA12. */
+    set_dac(0x22, 63, 0, 63);
+    vgacore_write(0xa0000 + 32000, 0x22, &sv);
+    CHECK(sv.vram[((32000 & 0xfffc) | ((32000 >> 14) & 3)) << 2] == 0x22, "chain 4 offset of byte 32000");
+    run_frames(1);
+    CHECK(px(c->act_x, c->act_y) == makecol32(six_to_8[10], six_to_8[20], six_to_8[30]), "pixel 0 = DAC 5Ah: %08x",
+          px(c->act_x, c->act_y));
+    CHECK(px(c->act_x + 1, c->act_y) == px(c->act_x, c->act_y), "pixel 0 is two dots wide");
+    CHECK(px(c->act_x + 2, c->act_y) == makecol32(six_to_8[1], six_to_8[2], six_to_8[3]), "pixel 1 = DAC 07h");
+    CHECK(px(c->act_x, c->act_y + 1) == px(c->act_x, c->act_y), "double scanned");
+    CHECK(px(c->act_x, c->act_y + 200) == makecol32(255, 0, 255), "byte 32000 shows at row 100: %08x", px(c->act_x, c->act_y + 200));
+}
+
+static void
+test_line_compare(void)
+{
+    vgacore_t *c;
+
+    setup(0);
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    c = CORE(&sv);
+    set_dac(0x3f, 63, 63, 63);
+    /* Start address 100 rows down; line compare at 199: line 200 shows address 0. */
+    out(0x3d4, 0x0c);
+    out(0x3d5, (4000 >> 8));
+    out(0x3d4, 0x0d);
+    out(0x3d5, 4000 & 0xff);
+    out(0x3d4, 0x18);
+    out(0x3d5, 199);
+    out(0x3d4, 0x07);
+    out(0x3d5, 0x2e); /* line compare bit 8 clear */
+    out(0x3d4, 0x09);
+    out(0x3d5, 0x00); /* and bit 9 */
+    for (int p = 0; p < 4; p++)
+        sv.vram[p] = 0x80; /* address 0, pixel 0 white */
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y + 200) == makecol32(255, 255, 255), "line after the compare starts at 0");
+    CHECK(px(c->act_x, c->act_y + 199) != makecol32(255, 255, 255), "the compare line itself does not");
+    CHECK(px(c->act_x, c->act_y) != makecol32(255, 255, 255), "the top starts at the start address");
+}
+
+static void
+test_status_and_irq(void)
+{
+    vgacore_t *c;
+    int        saw_retrace = 0;
+    int        saw_display = 0;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    /* Enable the interrupt: CR11 bit 5 = 0, bit 4 = 1. */
+    out(0x3d4, 0x11);
+    out(0x3d5, 0x1e);
+    run_frames(1);
+    for (int i = 0; i < c->vtotal; i++) {
+        uint8_t s;
+
+        tsc = (uint64_t) ((c->line_start_full + c->char_ticks * 10) >> 32);
+        s   = in(0x3da);
+        if (s & 0x08)
+            saw_retrace++;
+        if (!(s & 0x01))
+            saw_display++;
+        run_lines(1);
+    }
+    CHECK(saw_display == 400, "display enable on 400 lines at character 10: %d", saw_display);
+    CHECK(saw_retrace == 2, "vertical retrace for 2 lines (CR10 9Ch to CR11 0Eh): %d", saw_retrace);
+    CHECK(in(0x3c2) & 0x80, "retrace interrupt pending in Input Status 0");
+    CHECK(irq_raised, "IRQ 2 raised");
+    out(0x3d4, 0x11);
+    out(0x3d5, 0x0e); /* clear */
+    CHECK(!(in(0x3c2) & 0x80) && !irq_raised, "cleared by CR11 bit 4 = 0");
+}
+
+static void
+test_catch_up(void)
+{
+    vgacore_t *c;
+    int        y;
+
+    setup(0);
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    c = CORE(&sv);
+    set_dac(0x00, 0, 0, 0);
+    for (int i = 0; i < 80 * 480; i++)
+        sv.vram[i << 2] = 0xff; /* colour 1 everywhere */
+    run_frames(1);
+    /* Mid-line: change DAC 1 when the beam is at character 40 of line 100. */
+    while (c->vc != 100)
+        run_lines(1);
+    set_dac(0x01, 0, 0, 42);
+    tsc = (uint64_t) ((c->line_start_full + c->char_ticks * 40) >> 32);
+    set_dac(0x01, 63, 0, 0);
+    run_lines(1);
+    y = c->act_y + 100;
+    CHECK(px(c->act_x + 8 * 30, y) == makecol32(0, 0, 170), "left of the change: old colour %08x", px(c->act_x + 8 * 30, y));
+    CHECK(px(c->act_x + 8 * 50, y) == makecol32(255, 0, 0), "right of the change: new colour %08x", px(c->act_x + 8 * 50, y));
+}
+
+static void
+test_ega_mode10(void)
+{
+    vgacore_t *c;
+    /* IBM EGA BIOS mode 10h (ECD, 128K+). */
+    static const uint8_t crtc[25] = { 0x5b, 0x4f, 0x53, 0x37, 0x52, 0x00, 0x6c, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0x00, 0x5e, 0x2b, 0x5d, 0x28, 0x0f, 0x5f, 0x0a, 0xe3, 0xff };
+    static const uint8_t seq[5]   = { 0x03, 0x01, 0x0f, 0x00, 0x06 };
+    static const uint8_t gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0f, 0xff };
+    static const uint8_t attr[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3a,
+                                       0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x01, 0x00, 0x0f, 0x00, 0x00 };
+
+    setup(VGACORE_EGA);
+    c                  = CORE(&sv);
+    c->ega_monitor     = VGACORE_MON_ECD;
+    set_mode(0xa7, seq, crtc, attr, gc);
+    CHECK(c->dot_clock == 16257000.0, "EGA 350-line clock");
+    CHECK(c->htotal == 0x5b + 2, "EGA htotal %d", c->htotal);
+    CHECK(c->vdispend == 350, "EGA display lines %d", c->vdispend);
+    CHECK(c->act_w == 640 && c->act_h == 350, "EGA mode 10h active %dx%d", c->act_w, c->act_h);
+    sv.vram[0] = sv.vram[1] = sv.vram[2] = sv.vram[3] = 0x80;
+    run_frames(1);
+    CHECK(px(c->act_x, c->act_y) == makecol32(255, 255, 255), "colour 15 -> AR0F 3Fh white: %08x", px(c->act_x, c->act_y));
+    CHECK(in(0x3cf) == 0xff, "EGA registers are write-only");
+}
+
+/* Mode 10h as the IBM EGA BIOS sets it with 64 KB ([E 63/146] column 10):
+   odd/even graphics (SR04 00h, GR06 07h) with shift load (SR01 bit 2), so
+   bytes 2n and 2n+1 sit in planes 0/2 and 1/3 at offset 2n and show as 16
+   pixels, the even byte first. */
+static void
+test_ega_mode10_64k(void)
+{
+    vgacore_t *c;
+    static const uint8_t crtc[25] = { 0x5b, 0x4f, 0x53, 0x17, 0x50, 0xba, 0x6c, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0x00, 0x5e, 0x2b, 0x5d, 0x14, 0x0f, 0x5f, 0x0a, 0x8b, 0xff };
+    static const uint8_t seq[5]   = { 0x03, 0x05, 0x0f, 0x00, 0x00 };
+    static const uint8_t gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x07, 0x0f, 0xff };
+    static const uint8_t attr[21] = { 0x00, 0x01, 0x00, 0x00, 0x04, 0x07, 0x00, 0x00, 0x00, 0x01, 0x00,
+                                       0x00, 0x04, 0x07, 0x00, 0x00, 0x0b, 0x00, 0x05, 0x00, 0x00 };
+
+    setup(VGACORE_EGA);
+    c              = CORE(&sv);
+    c->ega_monitor = VGACORE_MON_ECD;
+    set_mode(0xa7, seq, crtc, attr, gc);
+    vgacore_write(0xa0000, 0x00, &sv);
+    vgacore_write(0xa0001, 0xff, &sv);
+    vgacore_write(0xa0002, 0xff, &sv);
+    vgacore_write(0xa0003, 0x00, &sv);
+    CHECK(sv.vram[(0 << 2) | 1] == 0xff && sv.vram[(0 << 2) | 3] == 0xff && sv.vram[(0 << 2) | 0] == 0x00,
+          "odd byte in planes 1/3 at offset 0");
+    CHECK(sv.vram[(2 << 2) | 0] == 0xff && sv.vram[(2 << 2) | 2] == 0xff, "byte 2 in planes 0/2 at offset 2");
+    run_frames(1);
+    CHECK(px(c->act_x + 3, c->act_y) == makecol32(0, 0, 0), "pixel 3 (byte 0) black: %08x", px(c->act_x + 3, c->act_y));
+    CHECK(px(c->act_x + 11, c->act_y) == makecol32(170, 170, 170), "pixel 11 (byte 1) colour 5: %08x", px(c->act_x + 11, c->act_y));
+    CHECK(px(c->act_x + 19, c->act_y) == makecol32(170, 170, 170), "pixel 19 (byte 2) colour 5: %08x", px(c->act_x + 19, c->act_y));
+    CHECK(px(c->act_x + 27, c->act_y) == makecol32(0, 0, 0), "pixel 27 (byte 3) black: %08x", px(c->act_x + 27, c->act_y));
+}
+
+int
+main(void)
+{
+    test_mode3_geometry();
+    test_mode3_text();
+    test_ninth_dot();
+    test_cursor();
+    test_write_modes();
+    test_mode12_pixels();
+    test_mode13();
+    test_line_compare();
+    test_status_and_irq();
+    test_catch_up();
+    test_ega_mode10();
+    test_ega_mode10_64k();
+
+    printf("%d checks, %d failed\n", checks, failures);
+    return failures ? 1 : 0;
+}

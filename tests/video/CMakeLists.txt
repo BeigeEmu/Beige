@@ -1,5 +1,18 @@
 if(BUILD_TESTING)
     add_subdirectory(pc98)
+
+    # Beige: the VGA/EGA core, compiled into the test with its own stand-ins.
+    add_executable(vga_core_tests vga_core_test.c)
+    target_include_directories(vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    beige_test_cpu_shim(vga_core_tests)
+    if(NOT MSVC)
+        target_link_libraries(vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Video.VgaCore COMMAND vga_core_tests)
     add_executable(s3_display_tests
         vid_s3_display_test.c
         vid_s3_test_stubs.c

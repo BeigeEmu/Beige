@@ -131,6 +131,8 @@ add_library(vid OBJECT
 
     # (Real IBM) VGA 
     vid_vga.c
+    vid_vga_core.c
+    vid_ega_ibm.c
     vid_mcga.c
 
     # Hercules Graphics Station GB1024 (TMS34010 + 82706 VGA)

@@ -390,6 +390,10 @@ typedef struct svga_t {
     void *     priv_parent;
 
     void *     local;
+
+    /* Beige: the VGA/EGA core (vid_vga_core.c) drives this card when set:
+       svga_recalctimings(), svga_set_poll() and the display go through it. */
+    struct vgacore_t *vgacore;
 } svga_t;
 
 extern void     ibm8514_set_poll(svga_t *svga);
@@ -481,6 +485,9 @@ uint32_t svga_mask_addr(uint32_t addr, svga_t *svga);
 uint32_t svga_mask_changedaddr(uint32_t addr, svga_t *svga);
 
 void svga_doblit(int wx, int wy, svga_t *svga);
+/* Beige: an 8514/A or XGA beside a VGA core card: their timings, and which
+   poll drives the monitor. Returns 1 when a coprocessor took the display. */
+int  svga_coproc_recalctimings(svga_t *svga);
 void svga_set_poll(svga_t *svga);
 void svga_poll(void *priv);
 

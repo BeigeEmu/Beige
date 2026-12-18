@@ -1,0 +1,182 @@
+/*
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the Beige distribution.
+ *
+ *          The VGA/EGA core: a register-exact model of IBM's EGA and VGA
+ *          (CRT controller, sequencer, graphics controller, attribute
+ *          controller and DAC), written from IBM's technical references.
+ *
+ *          It works on an svga_t, which stays the register file and the
+ *          outward interface other code reads (8514/A, XGA, Voodoo
+ *          passthrough, capture cards): a card opts in with
+ *          vgacore_init() after svga_init(), and svga_recalctimings(),
+ *          svga_set_poll() and the memory mapping then go through the core.
+ *
+ *          What it does differently from the old core (vid_svga.c):
+ *            - the beam position is computed from the time, so Input
+ *              Status 1, the vertical retrace interrupt and register
+ *              writes land where the CRTC really is;
+ *            - a scanline is drawn in pieces, up to the beam, before a
+ *              register or DAC write that changes the picture, so
+ *              mid-line palette and border changes show where they happen;
+ *            - the whole raster the monitor shows (the border between
+ *              blanking and display included) is drawn line by line;
+ *            - text attributes follow the references: underline, cursor in
+ *              the foreground colour, cursor and character blink at their
+ *              own rates, 9th dot, panning, line compare;
+ *            - one pixel pipeline (memory -> serializer -> attribute
+ *              controller -> DAC) for every mode, EGA differences by flags.
+ *
+ * Authors: Beige contributors.
+ *
+ *          Copyright 2026 Beige contributors.
+ */
+#ifndef VIDEO_VGA_CORE_H
+#define VIDEO_VGA_CORE_H
+
+/* vgacore_t.flags */
+#define VGACORE_EGA         0x0001 /* IBM EGA: no DAC, write-only registers, EGA CRTC fields */
+#define VGACORE_IRQ_LEVEL   0x0002 /* the retrace interrupt is level triggered (MCA) */
+#define VGACORE_NO_IRQ      0x0004 /* no interrupt line wired */
+
+/* EGA monitor kinds (vgacore_t.ega_monitor). */
+#define VGACORE_MON_ECD     0 /* Enhanced Color Display: 64 colours at 350 lines, CGA colours at 200 */
+#define VGACORE_MON_CD      1 /* Color Display (5153): IRGB */
+#define VGACORE_MON_MD      2 /* Monochrome Display (5151): video + intensity */
+
+#define VGACORE_LINE_MAX    5120 /* dots in one scanline's buffer */
+
+typedef struct vgacore_t {
+    uint32_t flags;
+    int      ega_monitor;   /* VGACORE_MON_*, EGA only */
+    int      mono_color;    /* mono EGA: the phosphor colour (DISPLAY_* style 0 white, 1 green, 2 amber) */
+
+    /* Timing, in timer units (32.32 TSC). */
+    uint64_t char_ticks;    /* one character clock */
+    uint128_t line_start_full; /* timestamp of the current line's character 0 */
+    int      line_running;  /* the line sequencer runs (line_start_full is valid) */
+
+    /* CRTC geometry in character clocks / scanlines, from the registers. */
+    int htotal;             /* characters per line */
+    int hdispend;           /* first character after the display */
+    int hblank_start;
+    int hblank_end;         /* compared on hblank_end_mask bits */
+    int hblank_end_mask;
+    int hsync_start;
+    int hsync_end;          /* compared on 5 bits */
+    int skew;               /* display enable skew, characters */
+    int vtotal;             /* lines per frame */
+    int vdispend;
+    int vblank_start;
+    int vblank_end;         /* compared on vblank_end_mask bits */
+    int vblank_end_mask;
+    int vsync_start;
+    int vsync_end;          /* compared on 4 bits */
+    int line_compare;
+    int dots;               /* dots per character: 8 or 9 */
+    int dot_div;            /* 1 or 2 (SR01 bit 3) */
+    double dot_clock;       /* Hz */
+
+    /* Visible raster (what the monitor shows), in characters/lines from the
+       start of the line/frame, and in output pixels. */
+    int vis_hstart;         /* first visible character (the end of horizontal blanking) */
+    int vis_hchars;         /* visible characters per line */
+    int vis_vstart;         /* first visible line (the end of vertical blanking) */
+    int vis_lines;
+    int out_w;              /* output pixels per visible line */
+    int out_h;
+    int act_x;              /* the active display within it */
+    int act_y;
+    int act_w;
+    int act_h;
+    int half_out;           /* output every other dot (disable_doubling with a halved dot clock) */
+
+    /* Vertical state. */
+    int vc;                 /* vertical counter: the line the beam is on */
+    int row_scan;           /* row scan counter (0 .. CR09 max scan line) */
+    int dscan;              /* double scan: lines shown twice (CR09 bit 7) */
+    int dscan_ff;           /* which of the two */
+    int vdisp_on;           /* vertical display enable */
+    int line_cmp_hit;       /* the line compare has reset the address this frame */
+    uint32_t ma_row;        /* start address of the current character row */
+    uint32_t ma_line;       /* address counter at the start of this scanline */
+    uint32_t start_latch;   /* start address, latched at the start of vertical retrace */
+    int      pan_latch;     /* pixel panning for this frame (latched with the start address) */
+    int      presetrow;     /* CR08 preset row scan */
+    int      frame;         /* frame counter: cursor and attribute blink */
+    int      retrace_irq;   /* the vertical retrace interrupt is pending (Input Status 0 bit 7) */
+    uint8_t  irq_state;
+
+    /* The scanline being drawn. */
+    int      line_y;        /* its row in the output (-1: not a visible line) */
+    int      drawn_chars;   /* characters of it already drawn */
+    int      line_active;   /* the line shows display (not only border) */
+    int      line_pan;      /* pixel panning used on this line */
+    uint32_t line_buf[VGACORE_LINE_MAX];
+    int      line_lo;       /* output rows drawn this frame */
+    int      line_hi;
+
+    /* Output. */
+    uint32_t pal_out[256];  /* attribute controller output (DAC index) -> RGB */
+    uint32_t ega_pal[64];   /* EGA: the 6 colour lines -> RGB, for the monitor in use */
+    int      pal_dirty;
+    uint32_t border_rgb;
+
+    /* Text blink: on/off states for this frame. */
+    int cursor_blink_on;
+    int attr_blink_on;
+
+    /* Light pen (EGA). */
+    uint16_t lightpen;
+    int      lightpen_latched;
+
+    /* Other registers and straps. */
+    int      ega_switches;  /* EGA configuration switches (SW1-SW4, 1 = open) */
+    uint8_t  feature_ctl;   /* Feature Control (3?A write) */
+    uint8_t  vga_enable_3c3; /* 3C3 bit 0 */
+    uint8_t  gpos[2];       /* EGA graphics 1 and 2 position registers */
+
+    void    *frame_priv_internal; /* the core's own tables (vid_vga_core.c) */
+
+    /* For tests: when set, the core calls this instead of blitting a frame. */
+    void (*frame_done)(struct svga_t *svga, void *priv);
+    void *frame_priv;
+} vgacore_t;
+
+/* Make svga a core card. Call after svga_init(); flags are VGACORE_*. */
+extern void     vgacore_init(svga_t *svga, uint32_t flags);
+extern void     vgacore_close(svga_t *svga);
+/* Reset the registers to their power-on state (all zero, display off). */
+extern void     vgacore_reset(svga_t *svga);
+
+/* Port I/O, for 3B0h-3DFh (the card's own handler calls these). */
+extern void     vgacore_out(uint16_t addr, uint8_t val, svga_t *svga);
+extern uint8_t  vgacore_in(uint16_t addr, svga_t *svga);
+
+/* Memory (the A0000h-BFFFFh window). */
+extern void     vgacore_write(uint32_t addr, uint8_t val, void *priv);
+extern void     vgacore_writew(uint32_t addr, uint16_t val, void *priv);
+extern uint8_t  vgacore_read(uint32_t addr, void *priv);
+extern uint16_t vgacore_readw(uint32_t addr, void *priv);
+
+/* Timing and display. svga_recalctimings() and svga_set_poll() call these
+   for a core card. */
+extern void     vgacore_recalctimings(svga_t *svga);
+extern void     vgacore_poll(void *priv);
+extern void     vgacore_set_poll(svga_t *svga);
+
+/* Draw the current line up to the beam, before something that changes
+   the picture. */
+extern void     vgacore_catch_up(svga_t *svga);
+
+/* The beam: the character clock in the line and the line in the frame. */
+extern void     vgacore_beam(svga_t *svga, int *hc, int *vc);
+
+/* Is the old core forced for core cards (BEIGE_VGA_LEGACY_CORE=1)? */
+extern int      vgacore_legacy_forced(void);
+
+#endif /*VIDEO_VGA_CORE_H*/
