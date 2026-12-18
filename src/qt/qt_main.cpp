@@ -18,6 +18,7 @@
  */
 #include <QApplication>
 #include <QSurfaceFormat>
+#include <QAction>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QThread>
@@ -818,6 +819,10 @@ main(int argc, char *argv[])
         QObject::connect(&manager_socket, &VMManagerClientSocket::resetVM, main_window, &MainWindow::hardReset);
         QObject::connect(&manager_socket, &VMManagerClientSocket::showsettings, main_window, &MainWindow::showSettings);
         QObject::connect(&manager_socket, &VMManagerClientSocket::ctrlaltdel, []() { pc_send_cad(); });
+        QObject::connect(&manager_socket, &VMManagerClientSocket::take_screenshot, main_window, [main_window]() {
+            if (auto *action = main_window->findChild<QAction *>("actionTake_screenshot"))
+                action->trigger();
+        });
         QObject::connect(&manager_socket, &VMManagerClientSocket::request_shutdown, main_window, &MainWindow::close);
         QObject::connect(&manager_socket, &VMManagerClientSocket::force_shutdown, []() {
             do_stop();

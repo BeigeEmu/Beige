@@ -46,6 +46,18 @@ private:
     void           saveSettings() const;
     QLabel        *statusLeft;
     QLabel        *statusRight;
+    /* Beige: the Workbench toolbar and status bar */
+    QLabel        *statusFolder;
+    QLabel        *statusHost;
+    QAction       *actionAddExisting;
+    QAction       *actionScreenshot;
+    QAction       *actionSearch;
+    class QPushButton *newMachineButton;
+    void           buildToolBar();
+    void           styleToolBar();
+    void           updateHostLoad();
+    quint64        lastIdle  = 0;
+    quint64        lastTotal = 0;
     QIcon          runIcon;
     QIcon          pauseIcon;
 

@@ -1439,6 +1439,17 @@ pci_get_slot_number(int index)
     return pci_cards[index].slot_number;
 }
 
+/* Beige: a registered slot's type (PCI_CARD_*), occupied or not, or -1 past
+   the last one; for the VM Manager's hardware report. */
+int
+pci_get_slot_type(int index)
+{
+    if ((index < 0) || (index >= last_pci_card))
+        return -1;
+
+    return pci_cards[index].type & PCI_ADD_VFIO_MASK;
+}
+
 const char *
 pci_get_slot_device_name(int index)
 {

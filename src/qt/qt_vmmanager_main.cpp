@@ -34,6 +34,10 @@
 #include "ui_qt_vmmanager_main.h"
 #include "qt_vmmanager_model.hpp"
 #include "qt_vmmanager_addmachine.hpp"
+#include "qt_vmmanager_theme.hpp"
+#include "qt_vmmanager_workbench.hpp"
+
+#include <QFileDialog>
 
 extern VMManagerMainWindow *vmm_main_window;
 
@@ -83,7 +87,37 @@ VMManagerMain::VMManagerMain(QWidget *parent)
     ui->setupUi(this);
 
     // Set up the main listView
-    ui->listView->setItemDelegate(new VMManagerListViewDelegate);
+    ui->listView->setItemDelegate(new VMManagerListViewDelegate(ui->listView));
+    /* Beige: the Workbench sidebar -- rows with hover, no frame, no focus box */
+    ui->listView->setFrameShape(QFrame::NoFrame);
+    ui->listView->setMouseTracking(true);
+    ui->listView->viewport()->setAttribute(Qt::WA_Hover);
+    ui->listView->setAttribute(Qt::WA_MacShowFocusRect, false);
+    ui->listView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    ui->listView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    ui->listView->setSpacing(0);
+    ui->listView->setStyleSheet("QListView { background: transparent; }");
+    ui->listView->viewport()->setAutoFillBackground(false);
+    ui->widget->setMinimumWidth(280);
+    {
+        auto *v = qobject_cast<QVBoxLayout *>(ui->widget->layout());
+        v->setContentsMargins(6, 12, 2, 6);
+        v->setSpacing(10);
+        /* The search field goes to the window's toolbar */
+        v->removeWidget(ui->searchBar);
+        chipBox = new QWidget(ui->widget);
+        auto *flow = new WbFlowLayout(chipBox, 6, 6);
+        flow->setContentsMargins(8, 0, 8, 0);
+        QSizePolicy sp(QSizePolicy::Preferred, QSizePolicy::Maximum);
+        sp.setHeightForWidth(true);
+        chipBox->setSizePolicy(sp);
+        v->insertWidget(0, chipBox, 0);
+        v->setStretchFactor(ui->listView, 1);
+    }
+    /* The uptimes in the rows */
+    auto *rowTimer = new QTimer(this);
+    connect(rowTimer, &QTimer::timeout, ui->listView->viewport(), QOverload<>::of(&QWidget::update));
+    rowTimer->start(30 * 1000);
     vm_model    = new VMManagerModel;
     proxy_model = new StringListProxyModel(this);
     proxy_model->setSourceModel(vm_model);
@@ -93,6 +127,10 @@ VMManagerMain::VMManagerMain(QWidget *parent)
 
     // Connect the model signal
     connect(vm_model, &VMManagerModel::systemDataChanged, this, &VMManagerMain::modelDataChange);
+    /* Beige: the chips and counts follow machines coming and going */
+    connect(vm_model, &QAbstractItemModel::rowsInserted, this, &VMManagerMain::modelDataChange, Qt::QueuedConnection);
+    connect(vm_model, &QAbstractItemModel::rowsRemoved, this, &VMManagerMain::modelDataChange, Qt::QueuedConnection);
+    connect(vm_model, &QAbstractItemModel::modelReset, this, &VMManagerMain::modelDataChange, Qt::QueuedConnection);
     connect(vm_model, &VMManagerModel::selectionRestored, this, [this](const QModelIndex &idx) {
         if (idx.isValid()) {
             const auto mapped = proxy_model->mapFromSource(idx);
@@ -151,6 +189,13 @@ VMManagerMain::VMManagerMain(QWidget *parent)
                 selected_sysconfig->cadButtonPressed();
             });
             cadAction.setEnabled(selected_sysconfig->process->state() == QProcess::Running);
+
+            QAction shotAction(tr("Take s&creenshot"));
+            contextMenu.addAction(&shotAction);
+            connect(&shotAction, &QAction::triggered, [this] {
+                selected_sysconfig->screenshotButtonPressed();
+            });
+            shotAction.setEnabled(selected_sysconfig->process->state() == QProcess::Running);
 
             contextMenu.addSeparator();
 
@@ -399,6 +444,10 @@ illegal_chars:
             contextMenu.addAction(&newMachineAction);
             connect(&newMachineAction, &QAction::triggered, this, &VMManagerMain::newMachineWizard);
 
+            QAction addExistingAction(tr("&Add existing…"));
+            contextMenu.addAction(&addExistingAction);
+            connect(&addExistingAction, &QAction::triggered, this, &VMManagerMain::addExistingMachine);
+
             contextMenu.exec(ui->listView->viewport()->mapToGlobal(pos));
         }
     });
@@ -427,7 +476,10 @@ illegal_chars:
 
     // Load and apply settings
     loadSettings();
-    ui->splitter->setSizes({ ui->detailsArea->width(), (ui->listView->minimumWidth() * 2) });
+    /* Beige: the sidebar keeps its width, the details take the rest */
+    ui->splitter->setStretchFactor(0, 0);
+    ui->splitter->setStretchFactor(1, 1);
+    ui->splitter->setSizes({ 320, 1000 });
 
     // Set up search bar
     connect(ui->searchBar, &QLineEdit::textChanged, this, &VMManagerMain::searchSystems);
@@ -472,6 +524,7 @@ VMManagerMain::reload()
     disconnect(old_selection_model, &QItemSelectionModel::currentChanged, this, &VMManagerMain::currentSelectionChanged);
     // Disconnect and delete the model and proxy model 
     disconnect(vm_model, &VMManagerModel::systemDataChanged, this, &VMManagerMain::modelDataChange);
+    disconnect(vm_model, nullptr, this, nullptr);
     disconnect(vm_model, &VMManagerModel::globalConfigurationChanged, this, nullptr);
     delete proxy_model;
     delete vm_model;
@@ -480,6 +533,10 @@ VMManagerMain::reload()
     selected_sysconfig = new VMManagerSystem();
     vm_details->reset();
     emit selectionOrStateChanged(nullptr);
+
+    /* The chips filter the old proxy: make them anew */
+    qDeleteAll(chips);
+    chips.clear();
 
     // Create the new model and proxy model
     vm_model = new VMManagerModel;
@@ -493,6 +550,10 @@ VMManagerMain::reload()
     proxy_model->setSortCaseSensitivity(Qt::CaseInsensitive);
     ui->listView->model()->sort(0, Qt::AscendingOrder);
     connect(vm_model, &VMManagerModel::systemDataChanged, this, &VMManagerMain::modelDataChange);
+    /* Beige: the chips and counts follow machines coming and going */
+    connect(vm_model, &QAbstractItemModel::rowsInserted, this, &VMManagerMain::modelDataChange, Qt::QueuedConnection);
+    connect(vm_model, &QAbstractItemModel::rowsRemoved, this, &VMManagerMain::modelDataChange, Qt::QueuedConnection);
+    connect(vm_model, &QAbstractItemModel::modelReset, this, &VMManagerMain::modelDataChange, Qt::QueuedConnection);
     connect(vm_model, &VMManagerModel::globalConfigurationChanged, this, &VMManagerMain::onGlobalConfigurationChanged);
 #ifdef DISCORD
     discord->setModel(vm_model);
@@ -511,8 +572,8 @@ VMManagerMain::reload()
     vm_model->loadFromCache(lastSelection);
     startBackgroundDiscovery();
 
-    // Notify the status bar
-    emit updateStatusRight(machineCountString());
+    // Notify the status bar (and rebuild the chips)
+    modelDataChange();
 }
 
 void
@@ -606,6 +667,125 @@ VMManagerMain::cadButtonPressed() const
         return;
 
     selected_sysconfig->cadButtonPressed();
+}
+
+void
+VMManagerMain::screenshotButtonPressed() const
+{
+    if (!currentSelectionIsValid())
+        return;
+
+    selected_sysconfig->screenshotButtonPressed();
+}
+
+QLineEdit *
+VMManagerMain::searchField() const
+{
+    return ui->searchBar;
+}
+
+/* Beige: one chip per processor family the machines have, with its count;
+   rebuilt when the families change, otherwise only counted again. */
+void
+VMManagerMain::rebuildChips()
+{
+    QMap<QString, int> families;
+    const int          total = vm_model->rowCount(QModelIndex());
+    for (int row = 0; row < total; row++)
+        families[vm_model->data(vm_model->index(row), VMManagerModel::Roles::CpuFamily).toString()]++;
+
+    QStringList wanted = { QString() };
+    wanted << families.keys();
+    QStringList have;
+    for (const auto *chip : chips)
+        have << chip->property("family").toString();
+
+    auto *proxy = static_cast<StringListProxyModel *>(proxy_model);
+    if (wanted != have) {
+        QString current = proxy->getCpuFamily();
+        if (!current.isEmpty() && !families.contains(current)) {
+            current.clear();
+            proxy->setCpuFamily(QString());
+        }
+        qDeleteAll(chips);
+        chips.clear();
+        for (const auto &family : wanted) {
+            auto *chip = new WbChip(family.isEmpty() ? tr("All") : family, family.isEmpty() ? total : families[family], chipBox);
+            chip->setProperty("family", family);
+            chip->setChecked(family == current);
+            chip->setToolTip(family.isEmpty() ? tr("Show every machine") : tr("Show only machines with this processor family"));
+            connect(chip, &QAbstractButton::clicked, this, [this, chip] {
+                const QString family = chip->property("family").toString();
+                for (auto *c : chips)
+                    c->setChecked(c == chip);
+                static_cast<StringListProxyModel *>(proxy_model)->setCpuFamily(family);
+                if (ui->listView->currentIndex().isValid())
+                    ui->listView->scrollTo(ui->listView->currentIndex());
+            });
+            chipBox->layout()->addWidget(chip);
+            chips << chip;
+        }
+        chipBox->updateGeometry();
+    } else {
+        for (auto *chip : chips) {
+            const QString family = chip->property("family").toString();
+            chip->setCount(family.isEmpty() ? total : families[family]);
+        }
+    }
+}
+
+void
+VMManagerMain::addExistingMachine()
+{
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("Add an existing machine: choose its folder"), QString(vmm_path));
+    if (dir.isEmpty())
+        return;
+    const QFileInfo cfg(QDir(dir).filePath(CONFIG_FILE));
+    if (!cfg.exists()) {
+        QMessageBox::warning(this, tr("Add existing"), tr("There is no %1 in %2: that folder is not a machine.").arg(CONFIG_FILE, QDir::toNativeSeparators(dir)));
+        return;
+    }
+    if (vm_model->getIndexForConfigFile(cfg).isValid()) {
+        QMessageBox::information(this, tr("Add existing"), tr("That machine is already in the list."));
+        return;
+    }
+
+    QString target = cfg.absoluteFilePath();
+    const QString machines = QDir(vmm_path).canonicalPath();
+    if (!cfg.canonicalFilePath().startsWith(machines + "/", Qt::CaseInsensitive)) {
+        /* Machines live in the machines folder: copy it there, so the whole
+           set stays together and moves with Beige */
+        QString name = QFileInfo(dir).fileName();
+        QString dest = QDir(machines).filePath(name);
+        for (int n = 2; QDir(dest).exists(); n++)
+            dest = QDir(machines).filePath(QString("%1 (%2)").arg(name).arg(n));
+        if (QMessageBox::question(this, tr("Add existing"),
+                                  tr("The machine will be copied into the machines folder:\n%1\n\nThe original stays where it is.").arg(QDir::toNativeSeparators(dest)))
+            != QMessageBox::Yes)
+            return;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const bool ok = copyPath(dir, dest, false);
+        QApplication::restoreOverrideCursor();
+        if (!ok) {
+            QDir(dest).removeRecursively();
+            QMessageBox::critical(this, tr("Add existing"), tr("The machine could not be copied."));
+            return;
+        }
+        target = QDir(dest).filePath(CONFIG_FILE);
+    }
+
+    auto *added = new VMManagerSystem(target);
+    if (!added->isValid()) {
+        delete added;
+        return;
+    }
+    vm_model->addConfigToModel(added);
+    const QModelIndex srcIndex = vm_model->getIndexForConfigFile(added->config_file);
+    if (srcIndex.isValid()) {
+        const QModelIndex mapped = proxy_model->mapFromSource(srcIndex);
+        ui->listView->setCurrentIndex(mapped);
+        ui->listView->scrollTo(mapped, QAbstractItemView::PositionAtCenter);
+    }
 }
 
 void
@@ -870,11 +1050,10 @@ QString
 VMManagerMain::machineCountString(QString states) const
 {
     const auto count = vm_model->rowCount(QModelIndex());
+    QString    text  = (count == 1) ? tr("1 machine") : tr("%1 machines").arg(count);
     if (!states.isEmpty())
-        states.append(", ");
-    states.append(tr("%1 total").arg(count));
-
-    return tr("VMs: %1").arg(states);
+        text.append(QString::fromUtf8("  ·  ")).append(states);
+    return text;
 }
 
 QList<int>
@@ -896,28 +1075,25 @@ VMManagerMain::modelDataChange()
     // Update the counts / totals accordingly
     auto        modelStats = vm_model->getProcessStats();
     QStringList stats;
-    for (auto it = modelStats.constBegin(); it != modelStats.constEnd(); ++it) {
-        const auto &key  = it.key();
-        QString     text = "";
-        switch (key) {
-            case VMManagerSystem::ProcessStatus::Running:
-                text = tr("%n running", "", modelStats[key]);
-                break;
-            case VMManagerSystem::ProcessStatus::Paused:
-                text = tr("%n paused", "", modelStats[key]);
-                break;
-            case VMManagerSystem::ProcessStatus::PausedWaiting:
-            case VMManagerSystem::ProcessStatus::RunningWaiting:
-                text = tr("%n waiting", "", modelStats[key]);
-                break;
-            default:
-                break;
-        }
-        if (!text.isEmpty())
-            stats.append(text);
-    }
-    auto states = stats.join(", ");
+    const auto  dot = [](const QColor &c, const QString &text) {
+        return QString("<span style=\"color:%1\">●</span> %2").arg(c.name(), text.toHtmlEscaped());
+    };
+    const int running = modelStats.value(VMManagerSystem::ProcessStatus::Running);
+    const int paused  = modelStats.value(VMManagerSystem::ProcessStatus::Paused);
+    const int waiting = modelStats.value(VMManagerSystem::ProcessStatus::PausedWaiting) + modelStats.value(VMManagerSystem::ProcessStatus::RunningWaiting);
+    if (running)
+        stats.append(dot(Workbench::running(), tr("%1 running").arg(running)));
+    if (paused)
+        stats.append(dot(Workbench::paused(), tr("%1 paused").arg(paused)));
+    if (waiting)
+        stats.append(dot(Workbench::paused(), tr("%1 waiting").arg(waiting)));
+    auto states = stats.join(QString::fromUtf8("  ·  "));
     emit updateStatusRight(machineCountString(states));
+    rebuildChips();
+
+    /* Beige: show a machine rather than an empty page */
+    if (!ui->listView->currentIndex().isValid() && (proxy_model->rowCount(QModelIndex()) > 0))
+        ui->listView->setCurrentIndex(proxy_model->index(0, 0));
 }
 
 void
@@ -967,7 +1143,7 @@ VMManagerMain::onLanguageUpdated()
     // Retranslate the activity
     discord->loadSettings();
 #endif
-    ui->searchBar->setPlaceholderText(tr("Search"));
+    ui->searchBar->setPlaceholderText(tr("Search machines, CPUs, cards…"));
     /* Hack to work around details widgets not being re-translatable
        without going through layers of abstraction */
     ui->detailsArea->layout()->removeWidget(vm_details);

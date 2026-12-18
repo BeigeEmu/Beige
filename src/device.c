@@ -729,6 +729,23 @@ device_get_name_from_priv(void *priv)
     return NULL;
 }
 
+/* Beige: the device in table entry c (0 to DEVICE_MAX - 1), NULL for an
+   empty entry or past the end; for the VM Manager's hardware report. */
+const device_t *
+device_get_entry(int c)
+{
+    if ((c < 0) || (c >= DEVICE_MAX))
+        return NULL;
+
+    return devices[c];
+}
+
+int
+device_get_max(void)
+{
+    return DEVICE_MAX;
+}
+
 void *
 device_get_priv(const device_t *dev)
 {

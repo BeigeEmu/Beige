@@ -39,7 +39,14 @@ public:
         UUID,
         Notes,
         SearchList,
-        Icon
+        Icon,
+        /* Beige: the Workbench sidebar */
+        CpuFamily,
+        CpuShort,
+        MemShort,
+        StartTime,
+        Active,
+        System,
     };
 
     [[nodiscard]] int      rowCount(const QModelIndex &parent) const override;
@@ -79,12 +86,41 @@ public:
     explicit StringListProxyModel(QObject *parent = nullptr)
         : QSortFilterProxyModel(parent)
     {
+        /* Beige: running and paused machines first, then by name; the status
+           changes the order, so sort again whenever the data changes */
+        setDynamicSortFilter(true);
     }
 
+    /* Beige: the sidebar's processor family filter; empty shows all */
+    void setCpuFamily(const QString &family)
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        beginFilterChange();
+        cpuFamily = family;
+        endFilterChange(Direction::Rows);
+#else
+        cpuFamily = family;
+        invalidateFilter();
+#endif
+    }
+    [[nodiscard]] QString getCpuFamily() const { return cpuFamily; }
+
 protected:
+    [[nodiscard]] bool lessThan(const QModelIndex &left, const QModelIndex &right) const override
+    {
+        const bool l = left.data(VMManagerModel::Roles::Active).toBool();
+        const bool r = right.data(VMManagerModel::Roles::Active).toBool();
+        if (l != r)
+            return l;
+        return QString::localeAwareCompare(left.data(Qt::DisplayRole).toString(), right.data(Qt::DisplayRole).toString()) < 0;
+    }
+
     [[nodiscard]] bool filterAcceptsRow(const int sourceRow, const QModelIndex &sourceParent) const override
     {
         const QModelIndex index = sourceModel()->index(sourceRow, filterKeyColumn(), sourceParent);
+
+        if (!cpuFamily.isEmpty() && (sourceModel()->data(index, VMManagerModel::Roles::CpuFamily).toString() != cpuFamily))
+            return false;
 
         QStringList stringList = sourceModel()->data(index, VMManagerModel::Roles::SearchList).toStringList();
 
@@ -95,6 +131,9 @@ protected:
         });
         return result;
     }
+
+private:
+    QString cpuFamily;
 };
 
 #endif // QT_VMMANAGER_MODEL_H

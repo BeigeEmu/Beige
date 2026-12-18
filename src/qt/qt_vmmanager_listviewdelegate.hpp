@@ -6,7 +6,8 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Header for Beige VM manager list view delegate module
+ *          Header for the VM manager list view delegate module: the
+ *          Workbench sidebar's rows and group headings.
  *
  * Authors: cold-brewed
  *
@@ -19,56 +20,26 @@
 #include <QStyledItemDelegate>
 #include "qt_vmmanager_system.hpp"
 
-class VMManagerListViewDelegateStyle {
-    VMManagerListViewDelegateStyle();
-
-    [[nodiscard]] inline QRect systemNameBox(const QStyleOptionViewItem &option,
-                                             const QModelIndex          &index) const;
-    [[nodiscard]] inline qreal statusFontPointSize(const QFont &f) const;
-    [[nodiscard]] inline QRect statusBox(const QStyleOptionViewItem &option, const QModelIndex &index) const;
-
-    QSize    iconSize;
-    QSize    smallIconSize;
-    QMargins margins;
-    int      spacingHorizontal;
-    int      spacingVertical;
-
-    friend class VMManagerListViewDelegate;
-};
-
 class VMManagerListViewDelegate final : public QStyledItemDelegate {
     Q_OBJECT
 
 public:
     explicit VMManagerListViewDelegate(QObject *parent = nullptr);
     ~VMManagerListViewDelegate() override;
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    [[nodiscard]] QMargins contentsMargins() const;
-    void                   setContentsMargins(int left, int top, int right, int bottom) const;
-
-    [[nodiscard]] int horizontalSpacing() const;
-    void              setHorizontalSpacing(int spacing) const;
-
-    [[nodiscard]] int verticalSpacing() const;
-    void              setVerticalSpacing(int spacing) const;
 
     void                paint(QPainter *painter, const QStyleOptionViewItem &option,
                               const QModelIndex &index) const override;
     [[nodiscard]] QSize sizeHint(const QStyleOptionViewItem &option,
                                  const QModelIndex          &index) const override;
 
-private:
-    [[nodiscard]] int contentShift(const QStyleOptionViewItem &option) const;
+    /* The row's own part, below its group heading if it has one */
+    [[nodiscard]] static QRect rowRect(const QStyleOptionViewItem &option, const QModelIndex &index);
 
-    VMManagerListViewDelegateStyle *m_ptr;
+private:
+    /* A group heading goes above the first row of each group */
+    [[nodiscard]] static bool startsGroup(const QModelIndex &index);
+    [[nodiscard]] static int  groupCount(const QModelIndex &index);
 
     QIcon default_icon;
-    QIcon stop_icon;
-    QIcon running_icon;
-    QIcon stopped_icon;
-    QIcon paused_icon;
-    QIcon unknown_icon;
-
 };
 #endif // QT_VMMANAGER_LISTVIEWDELEGATE_H

@@ -321,6 +321,7 @@ extern uint16_t    pci_apic_save_intin_routes(ioapic_pci_intin_route_state_t *ro
 extern void        pci_apic_load_intin_routes(const ioapic_pci_intin_route_state_t *routes, uint16_t count);
 
 /* Add a PCI card. */
+extern int         pci_get_slot_type(int index);   /* Beige */
 extern int         pci_get_normal_slots(void);   /* Beige */
 extern int         pci_get_normal_cards(void);
 extern void        pci_add_card(uint8_t add_type, uint8_t (*read)(int func, int addr, int len, void *priv),

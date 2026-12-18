@@ -42,6 +42,7 @@ public:
         ForceShutdown,
         GlobalConfigurationChanged,
         ManagerIdentity,
+        TakeScreenshot,   /* Beige */
         UnknownMessage,
     };
 

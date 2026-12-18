@@ -6,7 +6,9 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Header for Beige VM manager system details module
+ *          Header for the Beige VM manager details module: the Workbench's
+ *          right side -- the machine's header and its Overview, Hardware,
+ *          Notes and Log tabs.
  *
  * Authors: cold-brewed
  *
@@ -17,15 +19,19 @@
 
 #include <QWidget>
 #include "qt_vmmanager_system.hpp"
-// #include "qt_vmmanager_details_section.hpp"
 #include "qt_vmmanager_detailsection.hpp"
 
-QT_BEGIN_NAMESPACE
-// namespace Ui { class VMManagerDetails; class CollapseButton;}
-namespace Ui {
-class VMManagerDetails;
-}
-QT_END_NAMESPACE
+class QLabel;
+class QPushButton;
+class QToolButton;
+class QTabBar;
+class QStackedWidget;
+class QPlainTextEdit;
+class QGridLayout;
+class QVBoxLayout;
+class WbScreenshot;
+class WbPill;
+class WbCard;
 
 class VMManagerDetails : public QWidget {
     Q_OBJECT
@@ -47,61 +53,63 @@ public:
     void updateStyle();
 #endif
 
-    // CollapseButton *systemCollapseButton;
-
 #ifdef Q_OS_WINDOWS
 signals:
     void styleUpdated();
 #endif
 
 private:
-    Ui::VMManagerDetails *ui;
-    VMManagerSystem      *sysconfig;
+    VMManagerSystem *sysconfig;
 
-    VMManagerDetailSection *systemSection;
-    VMManagerDetailSection *videoSection;
-    VMManagerDetailSection *storageSection;
-    VMManagerDetailSection *audioSection;
-    VMManagerDetailSection *networkSection;
-    VMManagerDetailSection *inputSection;
-    VMManagerDetailSection *portsSection;
-    VMManagerDetailSection *otherSection;
+    /* Header */
+    QLabel      *iconLabel;
+    QLabel      *nameLabel;
+    WbPill      *statusPill;
+    QLabel      *subLabel;
+    QPushButton *primaryButton;
+    QPushButton *configureButton;
+    QToolButton *moreButton;
 
-    QFileInfoList screenshots;
-    int           screenshotIndex = 0;
-    QSize         screenshotLabelSize;
-    QSize         screenshotThumbnailSize;
+    /* Tabs */
+    QTabBar        *tabBar;
+    QStackedWidget *pages;
 
-    QToolButton *startPauseButton;
-    QToolButton *resetButton;
-    QToolButton *stopButton;
-    QToolButton *configureButton;
-    QToolButton *cadButton;
+    /* Overview */
+    WbScreenshot *screenshot;
+    QGridLayout  *tileGrid;
+    QGridLayout  *cardGrid;
 
-    QIcon pauseIcon;
-    QIcon runIcon;
+    /* Hardware */
+    QVBoxLayout *componentsList;
+    QVBoxLayout *slotsList;
+    QLabel      *slotsSummary;
+    QLabel      *slotsNote;
 
+    QPlainTextEdit *notesEdit;
+    QPlainTextEdit *logView;
+
+    QTimer *uptimeTimer;
+
+    void            buildHeader(QVBoxLayout *layout);
+    QWidget        *buildOverview();
+    QWidget        *buildHardware();
     void            updateConfig(VMManagerSystem *passed_sysconfig);
     void            updateScreenshots(VMManagerSystem *passed_sysconfig);
-    static QWidget *createHorizontalLine(int leftSpacing = 25, int rightSpacing = 25);
-    // QVBoxLayout *detailsLayout;
+    void            updateTiles();
+    void            updateCards();
+    void            updateHardware();
+    void            updateLog();
+    void            primaryClicked();
+    void            applyColors();
+    QString         value(VMManager::Display::Name name) const;
+
 private slots:
     void saveNotes() const;
-    void nextScreenshot();
-    void previousScreenshot();
     void onConfigUpdated(VMManagerSystem *passed_sysconfig);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
-
-#if 0
-    CollapseButton *systemCollapseButton;
-    QFrame         *systemFrame;
-    CollapseButton *displayCollapseButton;
-    QFrame         *displayFrame;
-    CollapseButton *storageCollapseButton;
-    QFrame         *storageFrame;
-#endif
+    void changeEvent(QEvent *event) override;
 };
 
 #endif // QT_VMMANAGER_DETAILS_H

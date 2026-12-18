@@ -56,6 +56,7 @@
 #include <beige/rom.h>
 #include <beige/dma.h>
 #include <beige/pci.h>
+#include <beige/hwreport.h>
 #include <beige/timer.h>
 #include <beige/cpu_lock.h>
 #include <beige/device.h>
@@ -2216,6 +2217,9 @@ pc_reset_hard_init(void)
        show for each. */
     ide_plan_check();
     scsi_plan_check();
+
+    /* Beige: the slots and devices, for the VM Manager's Hardware tab. */
+    hwreport_save();
 
     /* Make sure to disable any sound timers with no handlers. */
     sound_recalc_timers();

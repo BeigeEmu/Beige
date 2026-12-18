@@ -112,6 +112,31 @@ public:
     QString     icon;
     QStringList searchTerms;
 
+    /* Beige: the Workbench layout's data, from the configuration and the
+       machine table (setupWorkbenchVars()) */
+    struct HwCard {
+        QString  kind;    /* Video, Sound, Network, Storage, 3D */
+        QString  name;
+        uint32_t flags;   /* the device's DEVICE_* bus flags */
+        bool     onboard; /* the board's own ("Internal") */
+    };
+    QList<HwCard> hwCards;
+    QString       machineName;
+    QString       chipsetName;
+    QString       socketName;
+    QString       cpuFamilyGroup;
+    QString       cpuShort;
+    QString       memShort;
+    int           cpuCount  = 1;
+    int           machineId = -1; /* in machines[], -1 if unknown */
+    qint64        diskBytes = 0;
+    int           diskCount = 0;
+    QDateTime     startTime; /* invalid while stopped */
+    QStringList   eventLog;
+    void          logEvent(const QString &text);
+    [[nodiscard]] QString hwReportPath() const;
+    static QString cpuFamilyGroupFor(const QString &manufacturer, const QString &name);
+
     config_hash_t config_hash;
 
     [[nodiscard]] QString                                 getAll(const QString &category) const;
@@ -135,6 +160,7 @@ public slots:
     void shutdownRequestButtonPressed();
     void shutdownForceButtonPressed();
     void cadButtonPressed();
+    void screenshotButtonPressed();
     void reloadConfig();
     void sendGlobalConfigurationChanged();
 
@@ -167,11 +193,16 @@ signals:
     void configurationChanged(VMManagerSystem *sysconfig);
     void globalConfigurationChanged();
     void windowActivated();
+    void eventLogged();
 
 private:
     void loadSettings();
     void saveSettings();
     void generateSearchTerms();
+    void setupWorkbenchVars(int ci);
+    void addHwCard(const QString &kind, const struct _device_ *dev, const char *internal_name, const struct _device_ *internal_dev);
+    void logStatusChange();
+    ProcessStatus lastLoggedStatus = ProcessStatus::Unknown;
     void updateTimestamp();
 
     display_table_t display_table;
