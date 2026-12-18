@@ -43,6 +43,7 @@ public:
         GlobalConfigurationChanged,
         ManagerIdentity,
         TakeScreenshot,   /* Beige */
+        UpdatePreview,    /* Beige: write vmm-preview.png */
         UnknownMessage,
     };
 

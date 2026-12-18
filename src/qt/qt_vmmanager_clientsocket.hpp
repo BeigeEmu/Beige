@@ -39,6 +39,7 @@ signals:
     void force_shutdown();
     /* Beige: the manager's Screenshot button */
     void take_screenshot();
+    void update_preview();
     void dialogstatus(bool open);
     // Whether the built-in Beige VM manager supervises this machine changed
     void vmmSupervisedChanged(bool vmm_supervised);

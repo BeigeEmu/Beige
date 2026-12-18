@@ -107,6 +107,9 @@ VMManagerSystem::VMManagerSystem(const QString &sysconfig_file)
     process->setInputChannelMode(QProcess::ForwardedInputChannel);
     process->setProcessChannelMode(QProcess::ForwardedChannels);
     connect(process, &QProcess::stateChanged, this, &VMManagerSystem::processStatusChanged);
+    previewTimer = new QTimer(this);
+    previewTimer->setInterval(30000);
+    connect(previewTimer, &QTimer::timeout, this, &VMManagerSystem::requestPreview);
 
     // Server type for this instance (Standard should always be used instead of Legacy)
     socket_server_type = VMManagerServerSocket::ServerType::Standard;
@@ -576,6 +579,12 @@ VMManagerSystem::launchBeige(bool settings)
     qDebug() << Q_FUNC_INFO << " Full Command:" << process->program() << " " << process->arguments();
     process->start();
     updateTimestamp();
+    clearPreview();
+    if (!settings) {
+        /* First screen once the machine has had time to connect and draw */
+        QTimer::singleShot(4000, this, &VMManagerSystem::requestPreview);
+        previewTimer->start();
+    }
 
     disconnect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), nullptr, nullptr);
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -1362,6 +1371,8 @@ VMManagerSystem::processStatusChanged()
         process_status  = VMManagerSystem::ProcessStatus::Stopped;
         window_obscured = false;
         settingsOnly    = false;
+        previewTimer->stop();
+        clearPreview();
     }
     logStatusChange();
     emit itemDataChanged();
@@ -1408,6 +1419,9 @@ VMManagerSystem::getProcessStatus() const
 void
 VMManagerSystem::runningStatusChangeReceived(VMManagerProtocol::RunningState state)
 {
+    /* Resumed: show the screen again without waiting for the next refresh */
+    if ((state == VMManagerProtocol::RunningState::Running) && ((process_status == ProcessStatus::Paused) || (process_status == ProcessStatus::PausedWaiting)))
+        QTimer::singleShot(300, this, &VMManagerSystem::requestPreview);
     if (state == VMManagerProtocol::RunningState::Running) {
         process_status  = VMManagerSystem::ProcessStatus::Running;
         window_obscured = false;
@@ -1600,6 +1614,52 @@ VMManagerSystem::logStatusChange()
     if ((process_status == ProcessStatus::Stopped) && (lastLoggedStatus != ProcessStatus::Unknown))
         startTime = QDateTime();
     lastLoggedStatus = process_status;
+}
+
+QString
+VMManagerSystem::previewPath() const
+{
+    return QDir(config_dir).filePath("vmm-preview.png");
+}
+
+void
+VMManagerSystem::requestPreview()
+{
+    if ((process->state() != QProcess::Running) || settingsOnly)
+        return;
+    socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::UpdatePreview);
+    /* The machine saves it after its next frame */
+    QTimer::singleShot(1000, this, &VMManagerSystem::loadPreview);
+    QTimer::singleShot(3000, this, &VMManagerSystem::loadPreview);
+}
+
+void
+VMManagerSystem::loadPreview()
+{
+    if (process->state() != QProcess::Running)
+        return;
+    const QFileInfo info(previewPath());
+    if (!info.exists() || (info.lastModified() == previewFileTime))
+        return;
+    QImage image(info.filePath());
+    if (image.isNull())
+        return;
+    previewFileTime = info.lastModified();
+    preview         = image;
+    previewTime     = QDateTime::currentDateTime();
+    emit previewChanged();
+}
+
+void
+VMManagerSystem::clearPreview()
+{
+    QFile::remove(previewPath());
+    previewFileTime = QDateTime();
+    if (preview.isNull())
+        return;
+    preview     = QImage();
+    previewTime = QDateTime();
+    emit previewChanged();
 }
 
 void
