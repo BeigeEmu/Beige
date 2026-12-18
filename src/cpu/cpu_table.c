@@ -3910,7 +3910,7 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x4e0,
                 .cpuid_model        = 0x4e0,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_OVERCLOCK,
                 .mem_read_cycles    = 28,
                 .mem_write_cycles   = 28,
                 .cache_read_cycles  = 12,
@@ -4689,7 +4689,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 120000000,
                 .multi              = 2.0,
-                .voltage            = 2800,
+                .voltage            = 2665, /* assumed */
                 .edx_reset          = 0x543,
                 .cpuid_model        = 0x543,
                 .cyrix_id           = 0,
@@ -4706,7 +4706,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 133333333,
                 .multi              = 2.0,
-                .voltage            = 2800,
+                .voltage            = 2665,
                 .edx_reset          = 0x543,
                 .cpuid_model        = 0x543,
                 .cyrix_id           = 0,
@@ -4723,7 +4723,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 150000000,
                 .multi              = 2.5,
-                .voltage            = 2800,
+                .voltage            = 2665,
                 .edx_reset          = 0x544,
                 .cpuid_model        = 0x544,
                 .cyrix_id           = 0,
@@ -4740,7 +4740,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 166666666,
                 .multi              = 2.5,
-                .voltage            = 2800,
+                .voltage            = 1935,
                 .edx_reset          = 0x544,
                 .cpuid_model        = 0x544,
                 .cyrix_id           = 0,
@@ -4757,7 +4757,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 200000000,
                 .multi              = 3.0,
-                .voltage            = 2800,
+                .voltage            = 1935,
                 .edx_reset          = 0x581,
                 .cpuid_model        = 0x581,
                 .cyrix_id           = 0,
@@ -4774,7 +4774,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 233333333,
                 .multi              = 3.5,
-                .voltage            = 2800,
+                .voltage            = 1935,
                 .edx_reset          = 0x581,
                 .cpuid_model        = 0x581,
                 .cyrix_id           = 0,
@@ -4791,7 +4791,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 266666666,
                 .multi              = 4.0,
-                .voltage            = 2800,
+                .voltage            = 2150,
                 .edx_reset          = 0x582,
                 .cpuid_model        = 0x582,
                 .cyrix_id           = 0,
@@ -4808,7 +4808,7 @@ const cpu_family_t cpu_families[] = {
                 .fpus               = fpus_internal,
                 .rspeed             = 300000000,
                 .multi              = 4.5,
-                .voltage            = 2800,
+                .voltage            = 2150, /* assumed */
                 .edx_reset          = 0x582,
                 .cpuid_model        = 0x582,
                 .cyrix_id           = 0,
@@ -4818,6 +4818,23 @@ const cpu_family_t cpu_families[] = {
                 .cache_read_cycles  = 13,
                 .cache_write_cycles = 13,
                 .atclk_div          = 36
+            },
+            {
+                .name               = "400",
+                .cpu_type           = CPU_PENTIUMMMX,
+                .fpus               = fpus_internal,
+                .rspeed             = 400000000,
+                .multi              = 4.0,
+                .voltage            = 2200, /* based on overclock estimates */
+                .edx_reset          = 0x582,
+                .cpuid_model        = 0x582,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_OVERCLOCK,
+                .mem_read_cycles    = 36,
+                .mem_write_cycles   = 36,
+                .cache_read_cycles  = 12,
+                .cache_write_cycles = 12,
+                .atclk_div          = 48
             },
             { .name = "", 0 }
         }
@@ -4888,7 +4905,7 @@ const cpu_family_t cpu_families[] = {
         .name          = "Pentium OverDrive MMX",
         .internal_name = "pentium_p55c_od",
         .cpus          = (const CPU[]) {
-            {
+            { /* out of spec */
                 .name               = "75",
                 .cpu_type           = CPU_PENTIUMMMX,
                 .fpus               = fpus_internal,
@@ -4898,14 +4915,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x1542,
                 .cpuid_model        = 0x1542,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 7,
                 .mem_write_cycles   = 7,
                 .cache_read_cycles  = 4,
                 .cache_write_cycles = 4,
                 .atclk_div          = 9
             },
-            {
+            { /* out of spec */
                 .name               = "125",
                 .cpu_type           = CPU_PENTIUMMMX,
                 .fpus               = fpus_internal,
@@ -4915,7 +4932,7 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x1542,
                 .cpuid_model        = 0x1542,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_FIXED_MULTIPLIER | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 12,
                 .mem_write_cycles   = 12,
                 .cache_read_cycles  = 7,
@@ -4923,7 +4940,7 @@ const cpu_family_t cpu_families[] = {
                 .atclk_div          = 15
             },
             {
-                .name               = "150/60",
+                .name               = "150",
                 .cpu_type           = CPU_PENTIUMMMX,
                 .fpus               = fpus_internal,
                 .rspeed             = 150000000,
@@ -4999,7 +5016,7 @@ const cpu_family_t cpu_families[] = {
         .name          = "WinChip",
         .internal_name = "winchip",
         .cpus          = (const CPU[]) {
-            {
+            { /* out of spec */
                 .name               = "75",
                 .cpu_type           = CPU_WINCHIP,
                 .fpus               = fpus_internal,
@@ -5009,14 +5026,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x540,
                 .cpuid_model        = 0x540,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 8,
                 .mem_write_cycles   = 8,
                 .cache_read_cycles  = 4,
                 .cache_write_cycles = 4,
                 .atclk_div          = 9
             },
-            {
+            { /* out of spec */
                 .name               = "90",
                 .cpu_type           = CPU_WINCHIP,
                 .fpus               = fpus_internal,
@@ -5026,14 +5043,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x540,
                 .cpuid_model        = 0x540,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 9,
                 .mem_write_cycles   = 9,
                 .cache_read_cycles  = 4,
                 .cache_write_cycles = 4,
                 .atclk_div          = 21/2
             },
-            {
+            { /* out of spec */
                 .name               = "100",
                 .cpu_type           = CPU_WINCHIP,
                 .fpus               = fpus_internal,
@@ -5043,14 +5060,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x540,
                 .cpuid_model        = 0x540,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 9,
                 .mem_write_cycles   = 9,
                 .cache_read_cycles  = 4,
                 .cache_write_cycles = 4,
                 .atclk_div          = 12
             },
-            {
+            { /* out of spec */
                 .name               = "120",
                 .cpu_type           = CPU_WINCHIP,
                 .fpus               = fpus_internal,
@@ -5060,14 +5077,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x540,
                 .cpuid_model        = 0x540,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 12,
                 .mem_write_cycles   = 12,
                 .cache_read_cycles  = 6,
                 .cache_write_cycles = 6,
                 .atclk_div          = 14
             },
-            {
+            { /* out of spec */
                 .name               = "133",
                 .cpu_type           = CPU_WINCHIP,
                 .fpus               = fpus_internal,
@@ -5077,14 +5094,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x540,
                 .cpuid_model        = 0x540,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 12,
                 .mem_write_cycles   = 12,
                 .cache_read_cycles  = 6,
                 .cache_write_cycles = 6,
                 .atclk_div          = 16
             },
-            {
+            { /* out of spec */
                 .name               = "150",
                 .cpu_type           = CPU_WINCHIP,
                 .fpus               = fpus_internal,
@@ -5094,14 +5111,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x540,
                 .cpuid_model        = 0x540,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 15,
                 .mem_write_cycles   = 15,
                 .cache_read_cycles  = 7,
                 .cache_write_cycles = 7,
                 .atclk_div          = 35/2
             },
-            {
+            { /* out of spec */
                 .name               = "166",
                 .cpu_type           = CPU_WINCHIP,
                 .fpus               = fpus_internal,
@@ -5111,7 +5128,7 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x540,
                 .cpuid_model        = 0x540,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
                 .mem_read_cycles    = 15,
                 .mem_write_cycles   = 15,
                 .cache_read_cycles  = 7,
@@ -5195,6 +5212,142 @@ const cpu_family_t cpu_families[] = {
         .name          = "WinChip 2",
         .internal_name = "winchip2",
         .cpus          = (const CPU[]) {
+            { /* out of spec */
+                .name               = "75",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 75000000,
+                .multi              = 1.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 8,
+                .mem_write_cycles   = 8,
+                .cache_read_cycles  = 4,
+                .cache_write_cycles = 4,
+                .atclk_div          = 9
+            },
+            { /* out of spec */
+                .name               = "90",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 90000000,
+                .multi              = 1.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 9,
+                .mem_write_cycles   = 9,
+                .cache_read_cycles  = 4,
+                .cache_write_cycles = 4,
+                .atclk_div          = 21/2
+            },
+            { /* out of spec */
+                .name               = "100",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 100000000,
+                .multi              = 1.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 9,
+                .mem_write_cycles   = 9,
+                .cache_read_cycles  = 4,
+                .cache_write_cycles = 4,
+                .atclk_div          = 12
+            },
+            { /* out of spec */
+                .name               = "120",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 120000000,
+                .multi              = 2.0,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 14
+            },
+            { /* out of spec */
+                .name               = "133",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 133333333,
+                .multi              = 2.0,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 16
+            },
+            { /* out of spec */
+                .name               = "150",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 150000000,
+                .multi              = 2.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 35/2
+            },
+            { /* out of spec */
+                .name               = "166",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 166666666,
+                .multi              = 2.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 40
+            },
+            { /* out of spec */
+                .name               = "180",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 180000000,
+                .multi              = 3.0,
+                .voltage            = 3520,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 21
+            },
             {
                 .name               = "200",
                 .cpu_type           = CPU_WINCHIP2,
@@ -5272,6 +5425,142 @@ const cpu_family_t cpu_families[] = {
         .name          = "WinChip 2A",
         .internal_name = "winchip2a",
         .cpus          = (const CPU[]) {
+            { /* out of spec */
+                .name               = "75",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 75000000,
+                .multi              = 1.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 8,
+                .mem_write_cycles   = 8,
+                .cache_read_cycles  = 4,
+                .cache_write_cycles = 4,
+                .atclk_div          = 9
+            },
+            { /* out of spec */
+                .name               = "90",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 90000000,
+                .multi              = 1.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 9,
+                .mem_write_cycles   = 9,
+                .cache_read_cycles  = 4,
+                .cache_write_cycles = 4,
+                .atclk_div          = 21/2
+            },
+            { /* out of spec */
+                .name               = "100",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 100000000,
+                .multi              = 1.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 9,
+                .mem_write_cycles   = 9,
+                .cache_read_cycles  = 4,
+                .cache_write_cycles = 4,
+                .atclk_div          = 12
+            },
+            { /* out of spec */
+                .name               = "120",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 120000000,
+                .multi              = 2.0,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 14
+            },
+            { /* out of spec */
+                .name               = "133",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 133333333,
+                .multi              = 2.0,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 12,
+                .mem_write_cycles   = 12,
+                .cache_read_cycles  = 6,
+                .cache_write_cycles = 6,
+                .atclk_div          = 16
+            },
+            { /* out of spec */
+                .name               = "150",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 150000000,
+                .multi              = 2.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 35/2
+            },
+            { /* out of spec */
+                .name               = "166",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 166666666,
+                .multi              = 2.5,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 15,
+                .mem_write_cycles   = 15,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
+                .atclk_div          = 40
+            },
+            { /* out of spec */
+                .name               = "180",
+                .cpu_type           = CPU_WINCHIP2,
+                .fpus               = fpus_internal,
+                .rspeed             = 180000000,
+                .multi              = 3.0,
+                .voltage            = 3520,
+                .edx_reset          = 0x587,
+                .cpuid_model        = 0x587,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_UNDERCLOCK,
+                .mem_read_cycles    = 18,
+                .mem_write_cycles   = 18,
+                .cache_read_cycles  = 9,
+                .cache_write_cycles = 9,
+                .atclk_div          = 21
+            },
             {
                 .name               = "200",
                 .cpu_type           = CPU_WINCHIP2,
@@ -5935,7 +6224,7 @@ const cpu_family_t cpu_families[] = {
                 .cache_write_cycles = 7,
                 .atclk_div          = 20
             },
-            { /* out of spec */
+            { /* Despite its ridiculously slow clock speed, this CPU does actually exist as a rare part. */
                 .name               = "200",
                 .cpu_type           = CPU_K6_2,
                 .fpus               = fpus_internal,
@@ -5945,7 +6234,7 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x580,
                 .cpuid_model        = 0x580,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 18,
                 .mem_write_cycles   = 18,
                 .cache_read_cycles  = 9,
@@ -5967,6 +6256,28 @@ const cpu_family_t cpu_families[] = {
                 .mem_write_cycles   = 21,
                 .cache_read_cycles  = 10,
                 .cache_write_cycles = 10,
+                .atclk_div          = 28
+            },
+            { /* This is very likely an engineering sample that never made it to the market; although, since
+                 it can't be confirmed due to lack of info, it is probably the best not to assume. Aside from
+                 the CPU World site, the only reference I was able to find for this CPU is a poorly scanned
+                 copy of "AMD-K6 MMX Enhanced Processor: Motherboard Requirements" that is still hosted on
+                 the Advantech site for whatever reason, which unusually refers to it as "AMD-K6 3D/250".
+                 The same document also confirms that it uses 100 MHz FSB. */
+                .name               = "250",
+                .cpu_type           = CPU_K6_2,
+                .fpus               = fpus_internal,
+                .rspeed             = 250000000,
+                .multi              = 2.5,
+                .voltage            = 2200,
+                .edx_reset          = 0x580,
+                .cpuid_model        = 0x580,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 22,
+                .mem_write_cycles   = 22,
+                .cache_read_cycles  = 7,
+                .cache_write_cycles = 7,
                 .atclk_div          = 28
             },
             {
@@ -6191,23 +6502,6 @@ const cpu_family_t cpu_families[] = {
                 .atclk_div          = 66
             },
             {
-                .name               = "570",
-                .cpu_type           = CPU_K6_2C,
-                .fpus               = fpus_internal,
-                .rspeed             = 570000000,
-                .multi              = 6.0,
-                .voltage            = 2300,
-                .edx_reset          = 0x58c,
-                .cpuid_model        = 0x58c,
-                .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
-                .mem_read_cycles    = 52,
-                .mem_write_cycles   = 52,
-                .cache_read_cycles  = 18,
-                .cache_write_cycles = 18,
-                .atclk_div          = 68
-            },
-            {
                 .name               = "600",
                 .cpu_type           = CPU_K6_2C,
                 .fpus               = fpus_internal,
@@ -6368,7 +6662,7 @@ const cpu_family_t cpu_families[] = {
                 .cache_write_cycles = 11,
                 .atclk_div          = 40
             },
-            { /* out of spec */
+            {
                 .name               = "350",
                 .cpu_type           = CPU_K6_2P,
                 .fpus               = fpus_internal,
@@ -6378,7 +6672,7 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x5d4,
                 .cpuid_model        = 0x5d4,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 32,
                 .mem_write_cycles   = 32,
                 .cache_read_cycles  = 11,
@@ -6419,7 +6713,7 @@ const cpu_family_t cpu_families[] = {
                 .cache_write_cycles = 12,
                 .atclk_div          = 46
             },
-            { /* out of spec */
+            {
                 .name               = "400/66",
                 .cpu_type           = CPU_K6_2P,
                 .fpus               = fpus_internal,
@@ -6429,14 +6723,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x5d4,
                 .cpuid_model        = 0x5d4,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 36,
                 .mem_write_cycles   = 36,
                 .cache_read_cycles  = 12,
                 .cache_write_cycles = 12,
                 .atclk_div          = 48
             },
-            { /* out of spec */
+            {
                 .name               = "400/100",
                 .cpu_type           = CPU_K6_2P,
                 .fpus               = fpus_internal,
@@ -6446,7 +6740,7 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x5d4,
                 .cpuid_model        = 0x5d4,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 36,
                 .mem_write_cycles   = 36,
                 .cache_read_cycles  = 12,
@@ -6537,6 +6831,23 @@ const cpu_family_t cpu_families[] = {
                 .cache_read_cycles  = 17,
                 .cache_write_cycles = 17,
                 .atclk_div          = 66
+            },
+            {
+                .name               = "570",
+                .cpu_type           = CPU_K6_2P,
+                .fpus               = fpus_internal,
+                .rspeed             = 570000000,
+                .multi              = 6.0,
+                .voltage            = 2000,
+                .edx_reset          = 0x5d4,
+                .cpuid_model        = 0x5d4,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 52,
+                .mem_write_cycles   = 52,
+                .cache_read_cycles  = 18,
+                .cache_write_cycles = 18,
+                .atclk_div          = 68
             },
             { .name = "", 0 }
         }
@@ -6665,7 +6976,7 @@ const cpu_family_t cpu_families[] = {
                 .cache_write_cycles = 9,
                 .atclk_div          = 36
             },
-            { /* out of spec */
+            {
                 .name               = "333",
                 .cpu_type           = CPU_K6_3,
                 .fpus               = fpus_internal,
@@ -6675,14 +6986,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x591,
                 .cpuid_model        = 0x591,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 30,
                 .mem_write_cycles   = 30,
                 .cache_read_cycles  = 11,
                 .cache_write_cycles = 11,
                 .atclk_div          = 40
             },
-            { /* out of spec */
+            {
                 .name               = "350",
                 .cpu_type           = CPU_K6_3,
                 .fpus               = fpus_internal,
@@ -6692,14 +7003,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x591,
                 .cpuid_model        = 0x591,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 32,
                 .mem_write_cycles   = 32,
                 .cache_read_cycles  = 11,
                 .cache_write_cycles = 11,
                 .atclk_div          = 42
             },
-            { /* out of spec */
+            {
                 .name               = "366",
                 .cpu_type           = CPU_K6_3,
                 .fpus               = fpus_internal,
@@ -6709,14 +7020,14 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x591,
                 .cpuid_model        = 0x591,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 33,
                 .mem_write_cycles   = 33,
                 .cache_read_cycles  = 17,
                 .cache_write_cycles = 17,
                 .atclk_div          = 44
             },
-            { /* out of spec */
+            {
                 .name               = "380",
                 .cpu_type           = CPU_K6_3,
                 .fpus               = fpus_internal,
@@ -6726,7 +7037,7 @@ const cpu_family_t cpu_families[] = {
                 .edx_reset          = 0x591,
                 .cpuid_model        = 0x591,
                 .cyrix_id           = 0,
-                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC | CPU_UNDERCLOCK,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
                 .mem_read_cycles    = 34,
                 .mem_write_cycles   = 34,
                 .cache_read_cycles  = 12,
@@ -7030,6 +7341,23 @@ const cpu_family_t cpu_families[] = {
                 .cache_read_cycles  = 15,
                 .cache_write_cycles = 15,
                 .atclk_div          = 60
+            },
+            {
+                .name               = "550",
+                .cpu_type           = CPU_K6_3P,
+                .fpus               = fpus_internal,
+                .rspeed             = 550000000,
+                .multi              = 5.5,
+                .voltage            = 2000,
+                .edx_reset          = 0x5d0,
+                .cpuid_model        = 0x5d0,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_REQUIRES_DYNAREC,
+                .mem_read_cycles    = 49,
+                .mem_write_cycles   = 49,
+                .cache_read_cycles  = 16,
+                .cache_write_cycles = 16,
+                .atclk_div          = 66
             },
             { .name = "", 0 }
         }
@@ -10077,6 +10405,57 @@ const cpu_family_t cpu_families[] = {
                 .cache_read_cycles  = 18,
                 .cache_write_cycles = 18,
                 .atclk_div          = 88
+            },
+            {
+                .name               = "750",
+                .cpu_type           = CPU_CYRIX3S,
+                .fpus               = fpus_internal,
+                .rspeed             = 750000000,
+                .multi              = 7.5,
+                .voltage            = 2050,
+                .edx_reset          = 0x663,
+                .cpuid_model        = 0x663,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 68,
+                .mem_write_cycles   = 68,
+                .cache_read_cycles  = 22,
+                .cache_write_cycles = 22,
+                .atclk_div          = 90
+            },
+            {
+                .name               = "800/100",
+                .cpu_type           = CPU_CYRIX3S,
+                .fpus               = fpus_internal,
+                .rspeed             = 800000000,
+                .multi              = 8.0,
+                .voltage            = 2050,
+                .edx_reset          = 0x663,
+                .cpuid_model        = 0x663,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 73,
+                .mem_write_cycles   = 73,
+                .cache_read_cycles  = 23,
+                .cache_write_cycles = 23,
+                .atclk_div          = 96
+            },
+            {
+                .name               = "800/133",
+                .cpu_type           = CPU_CYRIX3S,
+                .fpus               = fpus_internal,
+                .rspeed             = 800000000,
+                .multi              = 6.0,
+                .voltage            = 2050,
+                .edx_reset          = 0x663,
+                .cpuid_model        = 0x663,
+                .cyrix_id           = 0,
+                .cpu_flags          = CPU_SUPPORTS_DYNAREC | CPU_FIXED_MULTIPLIER,
+                .mem_read_cycles    = 73,
+                .mem_write_cycles   = 73,
+                .cache_read_cycles  = 23,
+                .cache_write_cycles = 23,
+                .atclk_div          = 96
             },
             { .name = "", 0 }
         }
