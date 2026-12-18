@@ -63,6 +63,8 @@ private:
     VMManagerSystem *sysconfig;
 
     /* Header */
+    QWidget     *welcome; /* shown instead of the rest while there is no machine */
+    QWidget     *content;
     QLabel      *iconLabel;
     QLabel      *nameLabel;
     WbPill      *statusPill;

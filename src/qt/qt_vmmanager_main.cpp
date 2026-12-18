@@ -52,11 +52,18 @@ vmmClassicDesign()
 }
 
 static VMManagerDetailsPane *
-newDetailsPane(QWidget *parent = nullptr)
+newDetailsPane(VMManagerMain *vmm, QWidget *parent = nullptr)
 {
+    VMManagerDetailsPane *pane;
+
     if (vmmClassicDesign())
-        return new VMManagerClassicDetails(parent);
-    return new VMManagerDetails(parent);
+        pane = new VMManagerClassicDetails(parent);
+    else
+        pane = new VMManagerDetails(parent);
+    /* The welcome screen's links */
+    QObject::connect(pane, &VMManagerDetailsPane::newMachineRequested, vmm, &VMManagerMain::newMachineWizard);
+    QObject::connect(pane, &VMManagerDetailsPane::addExistingRequested, vmm, &VMManagerMain::addExistingMachine);
+    return pane;
 }
 
 // https://stackoverflow.com/a/36460740
@@ -478,7 +485,7 @@ illegal_chars:
     connect(vm_model, &VMManagerModel::globalConfigurationChanged, this, &VMManagerMain::onGlobalConfigurationChanged);
 
     // Initial default details view
-    vm_details = newDetailsPane(ui->detailsArea);
+    vm_details = newDetailsPane(this, ui->detailsArea);
     ui->detailsArea->layout()->addWidget(vm_details);
     const QItemSelectionModel *selection_model = ui->listView->selectionModel();
 
@@ -1182,7 +1189,7 @@ VMManagerMain::onLanguageUpdated()
        without going through layers of abstraction */
     ui->detailsArea->layout()->removeWidget(vm_details);
     delete vm_details;
-    vm_details = newDetailsPane();
+    vm_details = newDetailsPane(this);
     ui->detailsArea->layout()->addWidget(vm_details);
     if (vm_model->rowCount(QModelIndex()) > 0)
         vm_details->updateData(selected_sysconfig);

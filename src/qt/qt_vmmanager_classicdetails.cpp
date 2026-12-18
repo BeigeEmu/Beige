@@ -103,6 +103,10 @@ VMManagerClassicDetails::VMManagerClassicDetails(QWidget *parent)
     pauseIcon = QIcon(":/menuicons/qt/icons/pause.ico");
     runIcon   = QIcon(":/menuicons/qt/icons/run.ico");
 
+    ui->welcomeScreenImage->setPixmap(QIcon(":/settings/qt/icons/Beige-gray.ico").pixmap(QSize(128, 128)));
+    ui->welcomeScreenText->setText(welcomeText());
+    connect(ui->welcomeScreenText, &QLabel::linkActivated, this, &VMManagerClassicDetails::welcomeLink);
+
     // Experimenting
     startPauseButton = new QToolButton();
     startPauseButton->setIcon(runIcon);
@@ -134,6 +138,10 @@ VMManagerClassicDetails::VMManagerClassicDetails(QWidget *parent)
     ui->toolButtonHolder->layout()->addWidget(configureButton);
 
     ui->notesTextEdit->setEnabled(false);
+
+    ui->welcomeScreen->setVisible(true);
+    ui->systemLabel->setVisible(false);
+    ui->LeftRight->setVisible(false);
 
 #ifdef Q_OS_WINDOWS
     connect(this, &VMManagerClassicDetails::styleUpdated, systemSection, &VMManagerDetailSection::updateStyle);
@@ -191,6 +199,10 @@ VMManagerClassicDetails::reset()
     configureButton->setEnabled(false);
     cadButton->setEnabled(false);
 
+    ui->welcomeScreen->setVisible(true);
+    ui->systemLabel->setVisible(false);
+    ui->LeftRight->setVisible(false);
+
     ui->systemLabel->setText(tr("No Machines Found!"));
     ui->systemLabel->setStyleSheet("");
     ui->statusLabel->setText("");
@@ -238,6 +250,10 @@ VMManagerClassicDetails::updateData(VMManagerSystem *passed_sysconfig)
     }
     startPauseButton->setEnabled(true);
     configureButton->setEnabled(true);
+
+    ui->welcomeScreen->setVisible(false);
+    ui->systemLabel->setVisible(true);
+    ui->LeftRight->setVisible(true);
 
     updateConfig(passed_sysconfig);
     updateScreenshots(passed_sysconfig);
