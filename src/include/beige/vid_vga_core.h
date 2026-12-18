@@ -42,6 +42,7 @@
 #define VGACORE_EGA         0x0001 /* IBM EGA: no DAC, write-only registers, EGA CRTC fields */
 #define VGACORE_IRQ_LEVEL   0x0002 /* the retrace interrupt is level triggered (MCA) */
 #define VGACORE_NO_IRQ      0x0004 /* no interrupt line wired */
+#define VGACORE_BLANK_CLIP  0x0008 /* horizontal blanking ends at the line's end and never covers the active display */
 
 /* EGA monitor kinds (vgacore_t.ega_monitor). */
 #define VGACORE_MON_ECD     0 /* Enhanced Color Display: 64 colours at 350 lines, CGA colours at 200 */
@@ -141,6 +142,11 @@ typedef struct vgacore_t {
     uint8_t  gpos[2];       /* EGA graphics 1 and 2 position registers */
 
     void    *frame_priv_internal; /* the core's own tables (vid_vga_core.c) */
+
+    /* Card hooks; NULL keeps IBM's behaviour. */
+    double (*clock_hz)(struct svga_t *svga, int sel); /* dot clock for Misc Output bits 2-3 (sel) */
+    void   (*timing_hook)(struct svga_t *svga);       /* after the CRTC geometry is read, before the raster is laid out */
+    void    *card;                                    /* the card's own state, for its hooks */
 
     /* For tests: when set, the core calls this instead of blitting a frame. */
     void (*frame_done)(struct svga_t *svga, void *priv);

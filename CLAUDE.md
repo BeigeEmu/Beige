@@ -4114,6 +4114,11 @@ v1aud-dos`, F8 ->
   and the line start a line ahead of the clock), each line event takes its own time as the next line's start, the
   EGA takes attribute writes at 3C1 (its BIOS's POST uses them), and EGA plane addresses past the fitted memory
   drop writes and read FFh. Harness setup now starts the core as `svga_init()` leaves the timer.
+  2026-12-18, branch `ega-clones`: every EGA clone of `vid_ega.c` (Compaq, Iskra, ET2000, C&T SuperEGA, ATI EGA
+  Wonder 800+) runs on the core through `vid_ega_ibm.c` (`ega_core_t.card` = info->local), with card hooks in
+  `vgacore_t` (`clock_hz`, `timing_hook`, `card`) and `VGACORE_BLANK_CLIP` (ATI). Report:
+  `F:\Claude\Beige\Reports\VGA core - EGA clones on the new core 2026-12-18.md` (also the clean speed run: new core
+  9-16% slower).
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
