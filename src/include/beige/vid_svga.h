@@ -61,6 +61,7 @@ typedef struct svga_t {
     uint8_t chain4;
     uint8_t chain2_write;
     uint8_t chain2_read;
+    uint8_t ibm_vga;
     uint8_t ext_overscan;
     uint8_t bus_size;
     uint8_t lowres;

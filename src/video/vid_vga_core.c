@@ -1691,6 +1691,20 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
                     px = (px & 0x0f) | ((svga->attrregs[0x14] & 0x0f) << 4);
                 out[i] = out[i + 1] = px;
             }
+        } else if (svga->ibm_vga && (x->mode == 1)) {
+            /* The 256-colour shift without AR10 bit 6: on IBM's VGA every dot
+               still sends the DAC two 4-bit values, the one before and its own
+               (measured on a PS/2 Model 30 286). A line starts with 0. */
+            uint8_t prev = 0;
+
+            if (k > 0)
+                prev = lut[(disp_planes(svga, c, crtc_maddr(svga, c, char_ma(c, x, k - 1), x->row)) >> 24) & 0xf] & 0x0f;
+            for (int i = 0; i < 8; i++) {
+                uint8_t cur = lut[(v >> (i << 3)) & 0xf] & 0x0f;
+
+                out[i] = (prev << 4) | cur;
+                prev   = cur;
+            }
         } else {
             for (int i = 0; i < 8; i++)
                 out[i] = lut[(v >> (i << 3)) & 0xf];
@@ -3441,14 +3455,29 @@ chain4_offset(svga_t *svga, uint32_t off)
     return p;
 }
 
+/* IBM's own VGA with the 128 KB window selected. Measured on a PS/2 Model 30
+   286 (doc: upstream 86Box #10017): there each plane is reached whole without
+   extended memory too, and A16 takes A0's place only with it (SR04 bit 1) and
+   GR06 bit 1 both set; else the window's upper half is its lower half again. */
+static inline int
+ibm_128k(const svga_t *svga)
+{
+    return svga->ibm_vga && !(svga->gdcreg[0x06] & 0x0c);
+}
+
 /* The plane offset of a CPU access outside chain 4: A0 is replaced when
    GR06 bit 1 (chain odd maps to even) is set -- the EGA's A0 multiplexer
    takes that bit, not the sequencer's -- and without extended memory
-   (SR04 bit 1 clear) only the first 16 KB of each plane is reached. */
+   (SR04 bit 1 clear) only the first 16 KB of each plane is reached. odd_even:
+   A0 picks the planes. */
 static inline uint32_t
-cpu_plane_offset(svga_t *svga, uint32_t off)
+cpu_plane_offset(svga_t *svga, uint32_t off, int odd_even)
 {
-    uint32_t poff = (svga->gdcreg[0x06] & 0x02) ? oddeven_offset(svga, off) : off;
+    uint32_t poff;
+
+    if (ibm_128k(svga) && !(svga->seqregs[4] & svga->gdcreg[0x06] & 0x02))
+        return off & (odd_even ? 0xfffe : 0xffff);
+    poff = (svga->gdcreg[0x06] & 0x02) ? oddeven_offset(svga, off) : off;
 
     if (CORE(svga)->ext.mem_org == VGACORE_ORG_IBM)
         poff &= 0xffff;
@@ -3572,9 +3601,9 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     } else if (!(svga->seqregs[4] & 0x04)) {
         /* Odd/even: A0 selects planes 0/2 or 1/3. */
         planes &= (off & 1) ? 0x0a : 0x05;
-        poff = cpu_plane_offset(svga, off);
+        poff = cpu_plane_offset(svga, off, 1);
     } else
-        poff = cpu_plane_offset(svga, off);
+        poff = cpu_plane_offset(svga, off, 0);
     if (ega && ((poff & 0xffff) > plane_mask(svga)))
         return; /* past the fitted memory: nothing there (see read_byte) */
     full = poff;
@@ -3650,10 +3679,10 @@ read_byte(svga_t *svga, uint32_t off)
     } else if (svga->gdcreg[0x05] & 0x10) {
         /* Odd/even read: A0 picks the plane of the pair GR04 bit 1 names. */
         plane = (svga->gdcreg[0x04] & 2) | (off & 1);
-        poff  = cpu_plane_offset(svga, off);
+        poff  = cpu_plane_offset(svga, off, 1);
     } else {
         plane = svga->gdcreg[0x04] & 3;
-        poff  = cpu_plane_offset(svga, off);
+        poff  = cpu_plane_offset(svga, off, 0);
     }
     if (ega && ((poff & 0xffff) > plane_mask(svga))) {
         /* EGA: a plane address (16 bits) past the fitted memory (64 KB:
@@ -3773,7 +3802,7 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
 
     /* The address side. */
     t->raddr = PATH_SLOW;
-    if (ega || c->ext.mem_map) {
+    if (ega || c->ext.mem_map || (ibm_128k(svga) && !cpu_chain4(svga, c) && !(svga->seqregs[4] & 0x02))) {
         /* as write_byte() and read_byte() */
     } else if (cpu_chain4(svga, c))
         t->raddr = c->ext.mem_org ? PATH_C4O : (((c->flags & VGACORE_PACKED_C4) || c->ext.packed) ? PATH_C4P : (c->ext.c4_a16 ? PATH_C4O : (big_mem(svga) ? PATH_C4X : PATH_C4)));
@@ -3851,7 +3880,7 @@ path_poff(svga_t *svga, const vgacore_path_t *t, int kind, uint32_t off)
         case PATH_ODDEVEN:
             return ((off & ~1u) | ((t->page == 2) ? ((off >> 16) & 1) : t->page)) & t->pmask;
         default:
-            return cpu_plane_offset(svga, off) & t->pmask;
+            return cpu_plane_offset(svga, off, 0) & t->pmask; /* PATH_PLANAR_O: ext.mem_org, never IBM's own */
     }
 }
 
