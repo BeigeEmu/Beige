@@ -252,6 +252,7 @@ int      vmm_update_check                       = 1;              /* (G) check f
 int      vmm_regex_search                       = 0;              /* (G) search the manager with regular expressions */
 int      vmm_window_remember                    = 0;              /* (G) remember the manager's window size and position */
 int      vmm_delete_to_trash                    = 0;              /* (G) delete machines to the trash */
+int      vmm_classic_design                     = 0;              /* (G) the manager's classic design instead of the Workbench */
 
 int      other_ide_present = 0;                                   /* IDE controllers from non-IDE cards are
                                                                      present */

@@ -52,7 +52,7 @@ private:
     QAction       *actionAddExisting;
     QAction       *actionScreenshot;
     QAction       *actionSearch;
-    class QPushButton *newMachineButton;
+    class QPushButton *newMachineButton = nullptr;
     void           buildToolBar();
     void           styleToolBar();
     void           updateHostLoad();

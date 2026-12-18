@@ -111,7 +111,7 @@ private:
     Ui::VMManagerMain *ui;
 
     VMManagerModel   *vm_model;
-    VMManagerDetails *vm_details;
+    VMManagerDetailsPane *vm_details;
     VMManagerSystem  *selected_sysconfig;
     // VMManagerConfig       *config;
     QSortFilterProxyModel *proxy_model;

@@ -200,7 +200,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   a start, and at a resume) the manager sends `UpdatePreview`, the machine saves its primary monitor's next blit, at most
   640x480, as `vmm-preview.png` in its folder (`RendererStack::requestPreview()`, every renderer), and the manager reloads
   it when its time changes (`VMManagerSystem::preview`); off it shows nothing (the file is deleted at start and stop),
-  paused the last one dimmed under a pause sign, as VMware and VirtualBox show a suspended machine. The event log is kept in memory only.
+  paused the last one dimmed under a pause sign, as VMware and VirtualBox show a suspended machine. The event log is kept in memory only. The old look stays as the "classic" design: Preferences > VM Manager "Use the classic VM Manager design" (`[Manager] classic_design`, off by default; read once per run, `vmmClassicDesign()`, so it takes effect at the manager's next start) picks `VMManagerClassicDetails` and `VMManagerClassicListViewDelegate` (`qt_vmmanager_classicdetails.*`, `qt_vmmanager_classicdelegate.*`: the files as they were before the Workbench, renamed) and keeps the .ui toolbar and the sidebar's search field; both panes derive from `VMManagerDetailsPane`. The Workbench rows take their colours from the window's palette, not the list's (its stylesheet makes the background transparent, which reads as black: light mode drew black rows).
 - Arcade I/O boards (`src/device/io_board.c`, one per machine, Settings > Other
   peripherals): funworld Photo Play (PeepeeBox `funworld_io.c`) and Merit
   Megatouch XL/MAXX (MegaPPBox `merit_io.c`; the MAXX's PC Card slots are the

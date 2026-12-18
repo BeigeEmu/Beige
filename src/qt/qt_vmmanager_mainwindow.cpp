@@ -35,6 +35,7 @@
 #include <QToolButton>
 
 #include "qt_vmmanager_theme.hpp"
+#include "qt_vmmanager_detailspane.hpp"
 
 #ifdef Q_OS_WINDOWS
 #    define WIN32_LEAN_AND_MEAN
@@ -307,14 +308,16 @@ VMManagerMainWindow::updateLanguage()
     Preferences::reloadStrings();
     ui->retranslateUi(this);
     setWindowTitle(tr("%1 VM Manager").arg(EMU_DISPLAY_NAME));
-    ui->actionSettings->setText(tr("Configure"));
-    ui->actionSettings->setIconText(tr("Configure"));
-    ui->actionCtrl_Alt_Del->setIconText(tr("Ctrl+Alt+Del"));
-    ui->actionForce_Shutdown->setIconText(tr("Shut down"));
     actionAddExisting->setText(tr("&Add existing…"));
     actionScreenshot->setText(tr("Screenshot"));
-    newMachineButton->setText(tr("New machine"));
-    vmm->searchField()->setPlaceholderText(tr("Search machines, CPUs, cards…"));
+    if (newMachineButton) {
+        ui->actionSettings->setText(tr("Configure"));
+        ui->actionSettings->setIconText(tr("Configure"));
+        ui->actionCtrl_Alt_Del->setIconText(tr("Ctrl+Alt+Del"));
+        ui->actionForce_Shutdown->setIconText(tr("Shut down"));
+        newMachineButton->setText(tr("New machine"));
+        vmm->searchField()->setPlaceholderText(tr("Search machines, CPUs, cards…"));
+    }
     emit languageUpdated();
 }
 
@@ -450,6 +453,13 @@ VMManagerMainWindow::buildToolBar()
     });
     addAction(actionSearch);
 
+    /* The classic design keeps the toolbar of its .ui and the search field in the sidebar */
+    if (vmmClassicDesign()) {
+        newMachineButton = nullptr;
+        statusFolder->setStyleSheet(QString());
+        return;
+    }
+
     auto *tb = ui->toolBar;
     tb->clear();
     tb->setIconSize(QSize(18, 18));
@@ -502,6 +512,8 @@ VMManagerMainWindow::buildToolBar()
 void
 VMManagerMainWindow::styleToolBar()
 {
+    if (!newMachineButton)
+        return;
     const QPalette pal = QApplication::palette();
     const QColor   a   = Workbench::accent();
     newMachineButton->setStyleSheet(QString("QPushButton { background: %1; color: #15161A; border: none; border-radius: 7px;"
@@ -556,7 +568,7 @@ VMManagerMainWindow::resizeEvent(QResizeEvent *event)
 void
 VMManagerMainWindow::fitToolBar()
 {
-    if (fittingToolBar || !ui->toolBar->isVisible())
+    if (fittingToolBar || !newMachineButton || !ui->toolBar->isVisible())
         return;
     fittingToolBar = true;
 
