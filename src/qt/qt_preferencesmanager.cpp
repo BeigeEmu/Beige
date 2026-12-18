@@ -56,6 +56,7 @@ PreferencesManager::PreferencesManager(bool machinesRunning, QWidget *parent)
     ui->regexSearchCheckBox->setChecked(vmm_regex_search);
     ui->rememberSizePositionCheckBox->setChecked(vmm_window_remember);
     ui->deleteToTrashCheckBox->setChecked(vmm_delete_to_trash);
+    ui->classicDesignCheckBox->setChecked(vmm_classic_design);
 #ifdef DISCORD
     ui->discordCheckBox->setChecked(vmm_discord_presence != 0);
     ui->comboBoxDiscordPrivacy->setCurrentIndex(qMax(vmm_discord_presence - 1, 0));
@@ -85,6 +86,7 @@ PreferencesManager::save()
     vmm_window_remember = ui->rememberSizePositionCheckBox->isChecked() ? 1 : 0;
     vmm_regex_search    = ui->regexSearchCheckBox->isChecked() ? 1 : 0;
     vmm_delete_to_trash = ui->deleteToTrashCheckBox->isChecked() ? 1 : 0;
+    vmm_classic_design  = ui->classicDesignCheckBox->isChecked() ? 1 : 0;
 }
 
 // Bad copy pasta from machine add

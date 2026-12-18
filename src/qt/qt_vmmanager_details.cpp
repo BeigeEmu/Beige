@@ -176,7 +176,7 @@ paintPrimary(QPushButton *b, const QColor &color)
 }
 
 VMManagerDetails::VMManagerDetails(QWidget *parent)
-    : QWidget(parent)
+    : VMManagerDetailsPane(parent)
     , sysconfig(new VMManagerSystem())
 {
 #ifdef Q_OS_WINDOWS

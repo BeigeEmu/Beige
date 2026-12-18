@@ -293,6 +293,7 @@ extern int    vmm_update_check;             /* (G) check for updates when the ma
 extern int    vmm_regex_search;             /* (G) search the manager with regular expressions */
 extern int    vmm_window_remember;          /* (G) remember the manager's window size and position */
 extern int    vmm_delete_to_trash;          /* (G) delete machines to the trash */
+extern int    vmm_classic_design;           /* (G) the manager's classic design instead of the Workbench */
 extern int    gdbstub_port;                 /* (C) The GDB stub port. */
 
 extern char exe_path[2048];        /* path (dir) of executable */

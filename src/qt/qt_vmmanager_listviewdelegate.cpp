@@ -77,7 +77,10 @@ VMManagerListViewDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
 {
     QStyleOptionViewItem opt(option);
     initStyleOption(&opt, index);
-    const QPalette &pal = opt.palette;
+    /* The window's palette, not the list's: the list's stylesheet makes its
+       background transparent, which reads as black with no alpha, and every
+       colour mixed from it came out black (light mode: black rows, black text) */
+    const QPalette pal = opt.widget ? opt.widget->window()->palette() : QApplication::palette();
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);

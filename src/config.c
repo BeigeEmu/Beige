@@ -296,6 +296,7 @@ load_global_manager(void)
     vmm_regex_search    = ini_section_get_int(cat, "regex_search", 0);
     vmm_window_remember = ini_section_get_int(cat, "window_remember", 0);
     vmm_delete_to_trash = ini_section_get_int(cat, "delete_to_trash", 0);
+    vmm_classic_design  = ini_section_get_int(cat, "classic_design", 0);
 }
 
 static void
@@ -3966,6 +3967,11 @@ save_global_manager(void)
         ini_section_set_int(cat, "delete_to_trash", vmm_delete_to_trash);
     else
         ini_section_delete_var(cat, "delete_to_trash");
+
+    if (vmm_classic_design)
+        ini_section_set_int(cat, "classic_design", vmm_classic_design);
+    else
+        ini_section_delete_var(cat, "classic_design");
 
     ini_delete_section_if_empty(global, cat);
 }

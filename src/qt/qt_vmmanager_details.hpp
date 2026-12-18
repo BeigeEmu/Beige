@@ -19,6 +19,7 @@
 
 #include <QWidget>
 #include "qt_vmmanager_system.hpp"
+#include "qt_vmmanager_detailspane.hpp"
 #include "qt_vmmanager_detailsection.hpp"
 
 class QLabel;
@@ -33,7 +34,7 @@ class WbScreenshot;
 class WbPill;
 class WbCard;
 
-class VMManagerDetails : public QWidget {
+class VMManagerDetails : public VMManagerDetailsPane {
     Q_OBJECT
 
 public:
@@ -41,16 +42,16 @@ public:
 
     ~VMManagerDetails() override;
 
-    void reset();
+    void reset() override;
 
-    void updateData(VMManagerSystem *passed_sysconfig);
+    void updateData(VMManagerSystem *passed_sysconfig) override;
 
     void updateProcessStatus();
 
     void updateWindowStatus();
 
 #ifdef Q_OS_WINDOWS
-    void updateStyle();
+    void updateStyle() override;
 #endif
 
 #ifdef Q_OS_WINDOWS

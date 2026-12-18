@@ -36,10 +36,28 @@
 #include "qt_vmmanager_addmachine.hpp"
 #include "qt_vmmanager_theme.hpp"
 #include "qt_vmmanager_workbench.hpp"
+#include "qt_vmmanager_classicdetails.hpp"
+#include "qt_vmmanager_classicdelegate.hpp"
 
 #include <QFileDialog>
 
 extern VMManagerMainWindow *vmm_main_window;
+
+/* Beige: the design is read once, so a window never mixes the two */
+bool
+vmmClassicDesign()
+{
+    static const bool classic = !!vmm_classic_design;
+    return classic;
+}
+
+static VMManagerDetailsPane *
+newDetailsPane(QWidget *parent = nullptr)
+{
+    if (vmmClassicDesign())
+        return new VMManagerClassicDetails(parent);
+    return new VMManagerDetails(parent);
+}
 
 // https://stackoverflow.com/a/36460740
 bool
@@ -87,7 +105,11 @@ VMManagerMain::VMManagerMain(QWidget *parent)
     ui->setupUi(this);
 
     // Set up the main listView
-    ui->listView->setItemDelegate(new VMManagerListViewDelegate(ui->listView));
+    if (vmmClassicDesign())
+        ui->listView->setItemDelegate(new VMManagerClassicListViewDelegate);
+    else
+        ui->listView->setItemDelegate(new VMManagerListViewDelegate(ui->listView));
+    if (!vmmClassicDesign()) {
     /* Beige: the Workbench sidebar -- rows with hover, no frame, no focus box */
     ui->listView->setFrameShape(QFrame::NoFrame);
     ui->listView->setMouseTracking(true);
@@ -113,6 +135,7 @@ VMManagerMain::VMManagerMain(QWidget *parent)
         chipBox->setSizePolicy(sp);
         v->insertWidget(0, chipBox, 0);
         v->setStretchFactor(ui->listView, 1);
+    }
     }
     /* The uptimes in the rows */
     auto *rowTimer = new QTimer(this);
@@ -455,7 +478,7 @@ illegal_chars:
     connect(vm_model, &VMManagerModel::globalConfigurationChanged, this, &VMManagerMain::onGlobalConfigurationChanged);
 
     // Initial default details view
-    vm_details = new VMManagerDetails(ui->detailsArea);
+    vm_details = newDetailsPane(ui->detailsArea);
     ui->detailsArea->layout()->addWidget(vm_details);
     const QItemSelectionModel *selection_model = ui->listView->selectionModel();
 
@@ -476,10 +499,14 @@ illegal_chars:
 
     // Load and apply settings
     loadSettings();
-    /* Beige: the sidebar keeps its width, the details take the rest */
-    ui->splitter->setStretchFactor(0, 0);
-    ui->splitter->setStretchFactor(1, 1);
-    ui->splitter->setSizes({ 320, 1000 });
+    if (vmmClassicDesign()) {
+        ui->splitter->setSizes({ ui->detailsArea->width(), (ui->listView->minimumWidth() * 2) });
+    } else {
+        /* Beige: the sidebar keeps its width, the details take the rest */
+        ui->splitter->setStretchFactor(0, 0);
+        ui->splitter->setStretchFactor(1, 1);
+        ui->splitter->setSizes({ 320, 1000 });
+    }
 
     // Set up search bar
     connect(ui->searchBar, &QLineEdit::textChanged, this, &VMManagerMain::searchSystems);
@@ -689,6 +716,8 @@ VMManagerMain::searchField() const
 void
 VMManagerMain::rebuildChips()
 {
+    if (!chipBox)
+        return;
     QMap<QString, int> families;
     const int          total = vm_model->rowCount(QModelIndex());
     for (int row = 0; row < total; row++)
@@ -1143,12 +1172,12 @@ VMManagerMain::onLanguageUpdated()
     // Retranslate the activity
     discord->loadSettings();
 #endif
-    ui->searchBar->setPlaceholderText(tr("Search machines, CPUs, cards…"));
+    ui->searchBar->setPlaceholderText(vmmClassicDesign() ? tr("Search") : tr("Search machines, CPUs, cards…"));
     /* Hack to work around details widgets not being re-translatable
        without going through layers of abstraction */
     ui->detailsArea->layout()->removeWidget(vm_details);
     delete vm_details;
-    vm_details = new VMManagerDetails();
+    vm_details = newDetailsPane();
     ui->detailsArea->layout()->addWidget(vm_details);
     if (vm_model->rowCount(QModelIndex()) > 0)
         vm_details->updateData(selected_sysconfig);

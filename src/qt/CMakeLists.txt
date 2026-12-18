@@ -315,6 +315,12 @@ add_library(ui STATIC
     qt_vmmanager_protocol.hpp
     qt_vmmanager_details.hpp
     qt_vmmanager_details.cpp
+    qt_vmmanager_detailspane.hpp
+    qt_vmmanager_classicdetails.hpp
+    qt_vmmanager_classicdetails.cpp
+    qt_vmmanager_classicdetails.ui
+    qt_vmmanager_classicdelegate.hpp
+    qt_vmmanager_classicdelegate.cpp
     qt_vmmanager_theme.hpp
     qt_vmmanager_workbench.cpp
     qt_vmmanager_workbench.hpp

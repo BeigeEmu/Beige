@@ -105,6 +105,16 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="classicDesignCheckBox">
+     <property name="toolTip">
+      <string>The VM Manager's look before the Workbench design. Takes effect when the VM Manager is next started.</string>
+     </property>
+     <property name="text">
+      <string>Use the classic VM Manager design (takes effect at the next start)</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QGroupBox" name="groupBoxDiscord">
      <property name="title">
       <string>Discord</string>
