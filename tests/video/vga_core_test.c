@@ -76,6 +76,7 @@ uint32_t video_timing_generation;
 void video_timing_update(video_timing_t *t) { (void) t; }
 static int failures;
 static int checks;
+static uint32_t setup_vram = 256 << 10; /* the next setup()'s memory */
 
 #define CHECK(cond, ...)                                    \
     do {                                                    \
@@ -105,7 +106,7 @@ setup(uint32_t flags)
         bmp.line[y] = &pix[y * 2048];
     mon.target_buffer = &bmp;
     sv.monitor        = &mon;
-    sv.vram_max       = 256 << 10;
+    sv.vram_max       = setup_vram;
     sv.vram           = calloc(sv.vram_max + 4096, 1);
     sv.timing.read_b = sv.timing.read_w = sv.timing.write_b = sv.timing.write_w = 1;
     for (int i = 0; i < 64; i++)
@@ -956,6 +957,78 @@ test_card_hooks(void)
     c->line_render = NULL;
 }
 
+static int ven_on;
+static int
+ven_enabled(void *priv)
+{
+    (void) priv;
+    return ven_on;
+}
+
+/* SVGA banks: an offset in CPU address units added in the A0000h maps;
+   chain 4 keeps A16 and up where the doubleword address counter reads
+   them; the card's own memory enable stands in for Misc Output bit 1. */
+static void
+test_svga_banks(void)
+{
+    vgacore_t *c;
+
+    setup_vram = 512 << 10;
+    setup(0);
+    setup_vram = 256 << 10;
+    set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    c = CORE(&sv);
+    sv.write_bank = sv.read_bank = 0x10000;
+    vgacore_write(0xa0000, 0x55, &sv);
+    vgacore_write(0xa0005, 0x66, &sv);
+    CHECK(sv.vram[1 << 2] == 0x55, "chain 4, bank 1: byte 0 in plane 0 at offset 1 (A16 into bit 0): %02x", sv.vram[1 << 2]);
+    CHECK(sv.vram[(5 << 2) | 1] == 0x66, "chain 4, bank 1: byte 5 in plane 1 at offset 5");
+    CHECK(vgacore_read(0xa0000, &sv) == 0x55, "read back through the bank");
+    sv.read_bank = 0;
+    CHECK(vgacore_read(0xa0000, &sv) == 0x00, "bank 0 is other memory");
+    /* The CRTC reads it at address counter 4000h (doubleword mode). */
+    out(0x3d4, 0x0c);
+    out(0x3d5, 0x40);
+    out(0x3d4, 0x0d);
+    out(0x3d5, 0x00);
+    run_frames(2);
+    CHECK(c->vc == 0, "at line 0: %d", c->vc);
+    CHECK(vgacore_char_addr(&sv, 0) == 1, "start 4000h: plane offset %05x (ma %05x)", vgacore_char_addr(&sv, 0), c->ma_line);
+    /* Every bank of the 512 KB holds its own byte (a POST memory test). */
+    for (int b = 0; b < 8; b++) {
+        sv.write_bank = b << 16;
+        vgacore_write(0xa1234, 0x10 + b, &sv);
+        vgacore_write(0xaf001, 0x20 + b, &sv);
+    }
+    {
+        int bad = 0;
+
+        for (int b = 0; b < 8; b++) {
+            sv.read_bank = b << 16;
+            bad += (vgacore_read(0xa1234, &sv) != 0x10 + b) + (vgacore_read(0xaf001, &sv) != 0x20 + b);
+        }
+        CHECK(!bad, "8 banks of chain 4 keep their bytes: %d wrong", bad);
+    }
+
+    /* Planar (mode 12h): the bank moves the plane offset. */
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    sv.write_bank = sv.read_bank = 0x10000;
+    vgacore_write(0xa0010, 0xff, &sv);
+    CHECK(sv.vram[(0x10010 << 2) | 0] == 0xff && sv.vram[(0x10010 << 2) | 3] == 0xff, "planar, bank 1: plane offset 10010h");
+
+    /* RAM off in Misc Output, on through the card's enable. */
+    sv.write_bank = sv.read_bank = 0;
+    out(0x3c2, 0xe1);
+    vgacore_write(0xa0020, 0xff, &sv);
+    CHECK(sv.vram[0x20 << 2] == 0x00, "Misc Output bit 1 clear: no write");
+    sv.ven_mem_enabled      = ven_enabled;
+    sv.ven_mem_enabled_priv = NULL;
+    ven_on                  = 1;
+    vgacore_write(0xa0020, 0xff, &sv);
+    CHECK(sv.vram[0x20 << 2] == 0xff, "the card's memory enable decodes it");
+    sv.ven_mem_enabled = NULL;
+}
+
 int
 main(void)
 {
@@ -976,6 +1049,7 @@ main(void)
     test_ega_absent_memory();
     test_line_skip();
     test_card_hooks();
+    test_svga_banks();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
