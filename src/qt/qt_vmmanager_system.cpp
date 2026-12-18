@@ -427,6 +427,9 @@ VMManagerSystem::generateSearchTerms()
     searchTerms.append(config_name);
     QRegularExpression whitespaceRegex("\\s+");
     searchTerms.append(notes.split(whitespaceRegex));
+    searchTerms << cpuFamilyGroup << cpuShort << machineName << chipsetName;
+    for (const auto &card : hwCards)
+        searchTerms << card.name;
 }
 void
 VMManagerSystem::updateTimestamp()
@@ -568,6 +571,8 @@ VMManagerSystem::launchBeige(bool settings)
 #endif
     process->setProgram(program);
     process->setArguments(args);
+    startTime = QDateTime::currentDateTime();
+    logEvent(settings ? tr("Settings opened") : tr("Machine started"));
     qDebug() << Q_FUNC_INFO << " Full Command:" << process->program() << " " << process->arguments();
     process->start();
     updateTimestamp();
@@ -576,6 +581,7 @@ VMManagerSystem::launchBeige(bool settings)
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             [=](const int exitCode, const QProcess::ExitStatus exitStatus) {
                 if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
+                    logEvent(tr("The process ended with exit code %1").arg(exitCode));
                     qInfo().nospace().noquote() << "Abnormal program termination while launching system: exit code " << exitCode << ", exit status " << exitStatus;
                     QMessageBox::critical(this, tr("Virtual machine crash"),
                                           tr("The virtual machine \"%1\"'s process has unexpectedly terminated with exit code %2.").arg(displayName, QString("%1 (0x%2)").arg(QString::number(exitCode), QString::number(exitCode, 16))));
@@ -646,6 +652,7 @@ VMManagerSystem::setupVars()
     // }
     // qDebug() << "Generated UUID:" << uuid;
     // qDebug() << "Config file UUID:" << config_uuid;
+    hwCards.clear();
     auto machine_name    = QString();
     int  i               = 0;
     int  ram_granularity = 0;
@@ -709,6 +716,7 @@ VMManagerSystem::setupVars()
         video_internal_name = video_dev->internal_name;
 
     display_table[VMManager::Display::Name::Video] = DeviceConfig::DeviceName(video_dev, video_internal_name, 1);
+    addHwCard(tr("Video"), video_dev, video_internal_name, (ci != -1) ? machine_get_vid_device(ci) : nullptr);
 
     if ((ci != -1) && (QString(video_internal_name) == "internal")) {
         auto internal_device = machine_get_vid_device(ci);
@@ -726,6 +734,7 @@ VMManagerSystem::setupVars()
             device = video_card_getdevice(video_get_video_from_internal_name(name.data()));
         display_table[VMManager::Display::Name::Video].append(
             DeviceConfig::DeviceName(device, device->internal_name, 1).prepend(VMManagerDetailSection::sectionSeparator));
+        addHwCard(tr("Video"), device, device->internal_name, nullptr);
     }
 
     // Add-on video that's not Voodoo
@@ -772,6 +781,7 @@ VMManagerSystem::setupVars()
 
         if (voodoo_config["sli"].toInt() == 1)
             voodoo_name.append(" (SLI)");
+        hwCards.append({ tr("3D"), voodoo_name, (uint32_t) voodoo_device.flags, false });
     }
     display_table[VMManager::Display::Name::Voodoo] = voodoo_name;
 
@@ -956,6 +966,9 @@ VMManagerSystem::setupVars()
                 if (internal_device)
                     scsi_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
             }
+            if (!scsi_name.isEmpty() && (scsi_internal_name != "none")) {
+                addHwCard(tr("Storage"), scsi_device, scsi_card_get_internal_name(scsi_id), (ci != -1) ? machine_get_scsi_device(ci) : nullptr);
+            }
             if (!scsi_name.isEmpty()) {
                 scsiControllers.append(scsi_name);
             }
@@ -981,6 +994,7 @@ VMManagerSystem::setupVars()
                 auto fdc_name   = DeviceConfig::DeviceName(fdc_device, fdc_card_get_internal_name(fdc_id), 1);
                 if (!fdc_name.isEmpty())
                     storageControllers.append(fdc_name);
+                addHwCard(tr("Storage"), fdc_device, fdc_card_get_internal_name(fdc_id), nullptr);
             }
         }
         if (key.contains(hdc_match)) {
@@ -996,6 +1010,7 @@ VMManagerSystem::setupVars()
                 auto hdc_name   = DeviceConfig::DeviceName(hdc_device, hdc_get_internal_name(hdc_id), 1);
                 if (!hdc_name.isEmpty())
                     storageControllers.append(hdc_name);
+                addHwCard(tr("Storage"), hdc_device, hdc_get_internal_name(hdc_id), nullptr);
             }
         }
     }
@@ -1039,6 +1054,7 @@ VMManagerSystem::setupVars()
             }
             if (!audio_name.isEmpty())
                 sndCards.append(audio_name);
+            addHwCard(tr("Sound"), audio_device, sound_card_get_internal_name(audio_id), (ci != -1) ? machine_get_snd_device(ci) : nullptr);
         }
     }
     if (audio_config.contains("mpu401_standalone")) {
@@ -1079,6 +1095,7 @@ VMManagerSystem::setupVars()
                 if (internal_device)
                     nic_name.append(QString(" (%1)").arg(DeviceConfig::DeviceName(internal_device, internal_device->internal_name, 0)));
             }
+            addHwCard(tr("Network"), nic, network_card_get_internal_name(nic_id), (ci != -1) ? machine_get_net_device(ci) : nullptr);
             auto net_type_key      = QString("net_%1_net_type").arg(device_number);
             auto net_type          = network_config[net_type_key];
             if (!net_type.isEmpty()) {
@@ -1251,6 +1268,8 @@ VMManagerSystem::setupVars()
         }
     }
     display_table[VMManager::Display::Name::IsaRom] = IsaRomCards.join(VMManagerDetailSection::sectionSeparator);
+
+    setupWorkbenchVars(ci);
 }
 
 bool
@@ -1344,6 +1363,7 @@ VMManagerSystem::processStatusChanged()
         window_obscured = false;
         settingsOnly    = false;
     }
+    logStatusChange();
     emit itemDataChanged();
     emit clientProcessStatusChanged();
 }
@@ -1434,4 +1454,167 @@ VMManagerSystem::setIcon(const QString &newIcon)
     icon = newIcon;
     saveSettings();
     emit itemDataChanged();
+}
+
+/* Beige: the Workbench layout's data. */
+
+void
+VMManagerSystem::addHwCard(const QString &kind, const device_t *dev, const char *internal_name, const device_t *internal_dev)
+{
+    if ((internal_name == nullptr) || !strcmp(internal_name, "none"))
+        return;
+
+    if (!strcmp(internal_name, "internal")) {
+        if (internal_dev != nullptr)
+            hwCards.append({ kind, DeviceConfig::DeviceName(internal_dev, internal_dev->internal_name, 0), (uint32_t) internal_dev->flags, true });
+        return;
+    }
+
+    if (dev != nullptr)
+        hwCards.append({ kind, DeviceConfig::DeviceName(dev, internal_name, 0), (uint32_t) dev->flags, false });
+}
+
+/* A coarse processor family for the sidebar's filter: the generation a
+   machine belongs to, whoever made the chip. */
+QString
+VMManagerSystem::cpuFamilyGroupFor(const QString &manufacturer, const QString &name)
+{
+    const auto has = [&name](const char *s) { return name.contains(QLatin1String(s), Qt::CaseInsensitive); };
+
+    if (has("Pentium 4"))
+        return QStringLiteral("Pentium 4");
+    if (has("Pentium III") || has("Celeron (Coppermine)"))
+        return QStringLiteral("Pentium III");
+    if (has("C3") || has("Cyrix III"))
+        return QStringLiteral("VIA C3");
+    if (has("Pentium II") || has("Celeron"))
+        return QStringLiteral("Pentium II");
+    if (has("Pentium Pro"))
+        return QStringLiteral("Pentium Pro");
+    if (has("Pentium"))
+        return QStringLiteral("Pentium / MMX");
+    if (has("K5") || has("K6"))
+        return QStringLiteral("AMD K5 / K6");
+    if (has("6x86") || has("MII") || has("MediaGX"))
+        return QStringLiteral("Cyrix 6x86 / MII");
+    if (has("WinChip"))
+        return QStringLiteral("IDT WinChip");
+    if (has("mP6"))
+        return QStringLiteral("Rise mP6");
+    if (has("486") || has("5x86") || has("DX4") || has("STPC"))
+        return QStringLiteral("486 / 5x86");
+    if (has("386") || has("RapidCAD") || has("M6117"))
+        return QStringLiteral("386");
+    if (has("286"))
+        return QStringLiteral("286");
+    if (has("8086") || has("8088") || has("V20") || has("V30") || has("8018") || has("K1810"))
+        return QStringLiteral("8086 / 8088");
+
+    return QString("%1 %2").arg(manufacturer, name).trimmed();
+}
+
+void
+VMManagerSystem::setupWorkbenchVars(int ci)
+{
+    const auto machine_config = getCategory("Machine");
+
+    machineId   = ci;
+    machineName = (ci != -1) ? QString(machines[ci].name) : tr("Unknown machine");
+    /* "[i450GX] ALR Revolution 6X6": the chipset has its own line */
+    machineName.remove(QRegularExpression("^\\[[^\\]]*\\]\\s*"));
+    chipsetName.clear();
+    socketName.clear();
+    if (ci != -1) {
+        for (int i = 0; machine_chipsets[i].name != nullptr; i++) {
+            if ((uintptr_t) machine_chipsets[i].id == machines[ci].chipset) {
+                chipsetName = machine_chipsets[i].name;
+                break;
+            }
+        }
+        for (int i = 0;; i++) {
+            if ((uint32_t) machine_types[i].id == machines[ci].type) {
+                /* "[1996] Socket 7 (Dual Voltage)": the year is the filter's */
+                socketName = QString(machine_types[i].name).remove(QRegularExpression("^\\[\\d+\\]\\s*"));
+                break;
+            }
+            if (machine_types[i].id == MACHINE_TYPE_MISC)
+                break;
+        }
+    }
+
+    cpuCount = qMax(1, machine_config.value("cpu_count", "1").toInt());
+    cpuFamilyGroup = tr("Unknown");
+    cpuShort       = tr("Unknown CPU");
+    for (int i = 0; cpu_families[i].package != 0; i++) {
+        if (cpu_families[i].internal_name != machine_config["cpu_family"])
+            continue;
+        QString family = QString(cpu_families[i].name);
+        cpuFamilyGroup = cpuFamilyGroupFor(cpu_families[i].manufacturer, family);
+        /* "Pentium II (Deschutes)" -> "Pentium II" */
+        cpuShort = QString(family).remove(QRegularExpression("\\s*\\(.*\\)")).trimmed();
+        for (int j = 0; cpu_families[i].cpus[j].cpu_type != 0; j++) {
+            if (cpu_families[i].cpus[j].rspeed == machine_config["cpu_speed"].toUInt()) {
+                cpuShort += " " + QString(cpu_families[i].cpus[j].name).split("/").at(0).split(" (").at(0);
+                break;
+            }
+        }
+        break;
+    }
+    if (cpuCount > 1)
+        cpuShort.prepend(QString("%1\u00d7 ").arg(cpuCount));
+
+    memShort = display_table.value(VMManager::Display::Name::Memory);
+
+    /* hdd_NN_parameters = sectors, heads, cylinders, write precompensation, bus */
+    diskBytes = 0;
+    diskCount = 0;
+    const auto disk_config = getCategory("Hard disks");
+    for (auto it = disk_config.constBegin(); it != disk_config.constEnd(); ++it) {
+        if (!it.key().endsWith("_parameters"))
+            continue;
+        const auto p = it.value().split(',');
+        if (p.size() < 3)
+            continue;
+        diskBytes += (qint64) p[0].trimmed().toLongLong() * p[1].trimmed().toLongLong() * p[2].trimmed().toLongLong() * 512;
+        diskCount++;
+    }
+
+}
+
+void
+VMManagerSystem::logEvent(const QString &text)
+{
+    eventLog.append(QString("%1  %2").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"), text));
+    while (eventLog.size() > 500)
+        eventLog.removeFirst();
+    emit eventLogged();
+}
+
+void
+VMManagerSystem::logStatusChange()
+{
+    if (process_status == lastLoggedStatus)
+        return;
+    if (!((lastLoggedStatus == ProcessStatus::Unknown) && (process_status == ProcessStatus::Stopped)))
+        logEvent(tr("Status: %1").arg(processStatusToString(process_status)));
+    if ((process_status == ProcessStatus::Stopped) && (lastLoggedStatus != ProcessStatus::Unknown))
+        startTime = QDateTime();
+    lastLoggedStatus = process_status;
+}
+
+void
+VMManagerSystem::screenshotButtonPressed()
+{
+    if (process->state() != QProcess::Running)
+        return;
+    socket_server->serverSendMessage(VMManagerProtocol::ManagerMessage::TakeScreenshot);
+    logEvent(tr("Screenshot taken"));
+    /* The machine writes the file after its next frame */
+    QTimer::singleShot(1500, this, [this] { emit itemDataChanged(); });
+}
+
+QString
+VMManagerSystem::hwReportPath() const
+{
+    return QDir(config_dir).filePath("hwreport.txt");
 }

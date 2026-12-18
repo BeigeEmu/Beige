@@ -6,35 +6,70 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Beige VM manager list view delegate module
+ *          Beige VM manager list view delegate module: the Workbench
+ *          sidebar. Each row is the machine's icon in a badge, its name, its
+ *          processor and memory, and on the right its state: running or
+ *          paused with the time since it started, or when it last ran.
+ *          The rows come sorted active first (StringListProxyModel), and a
+ *          heading opens each of the two groups.
  *
  * Authors: cold-brewed
  *
  *          Copyright 2024 cold-brewed
  */
 #include <QApplication>
+#include <QPainterPath>
 
-#include "qt_util.hpp"
 #include "qt_vmmanager_listviewdelegate.hpp"
 #include "qt_vmmanager_model.hpp"
+#include "qt_vmmanager_theme.hpp"
 
-// Thanks to scopchanov https://github.com/scopchanov/SO-MessageLog
-// from https://stackoverflow.com/questions/53105343/is-it-possible-to-add-a-custom-widget-into-a-qlistview
+namespace {
+constexpr int kHeading = 30; /* group heading */
+constexpr int kRow     = 58;
+constexpr int kBadge   = 38;
+constexpr int kMarginX = 8;
+}
 
 VMManagerListViewDelegate::VMManagerListViewDelegate(QObject *parent)
     : QStyledItemDelegate(parent)
-    , m_ptr(new VMManagerListViewDelegateStyle)
 {
     default_icon = QIcon(":/settings/qt/icons/Beige-gray.ico");
-    stop_icon    = QApplication::style()->standardIcon(QStyle::SP_MediaStop);
-    running_icon = QIcon(":/menuicons/qt/icons/run.ico");
-    stopped_icon = QIcon(":/menuicons/qt/icons/acpi_shutdown.ico");
-    paused_icon  = QIcon(":/menuicons/qt/icons/pause.ico");
-    unknown_icon = QApplication::style()->standardIcon(QStyle::SP_MessageBoxQuestion);
 }
 
 VMManagerListViewDelegate::~VMManagerListViewDelegate()
     = default;
+
+bool
+VMManagerListViewDelegate::startsGroup(const QModelIndex &index)
+{
+    if (index.row() == 0)
+        return true;
+    const QModelIndex prev = index.model()->index(index.row() - 1, 0, index.parent());
+    return prev.data(VMManagerModel::Roles::Active).toBool() != index.data(VMManagerModel::Roles::Active).toBool();
+}
+
+int
+VMManagerListViewDelegate::groupCount(const QModelIndex &index)
+{
+    const bool active = index.data(VMManagerModel::Roles::Active).toBool();
+    int        count  = 0;
+    for (int r = index.row(); r < index.model()->rowCount(index.parent()); r++) {
+        if (index.model()->index(r, 0, index.parent()).data(VMManagerModel::Roles::Active).toBool() != active)
+            break;
+        count++;
+    }
+    return count;
+}
+
+QRect
+VMManagerListViewDelegate::rowRect(const QStyleOptionViewItem &option, const QModelIndex &index)
+{
+    QRect r = option.rect;
+    if (startsGroup(index))
+        r.setTop(r.top() + kHeading);
+    return r.adjusted(kMarginX, 1, -kMarginX, -1);
+}
 
 void
 VMManagerListViewDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -42,247 +77,122 @@ VMManagerListViewDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
 {
     QStyleOptionViewItem opt(option);
     initStyleOption(&opt, index);
-    const QPalette &palette(opt.palette);
-    // opt.rect = opt.rect.adjusted(0, 0, 0, 20);
-    const QRect &rect(opt.rect);
-    const QRect &contentRect(rect.adjusted(m_ptr->margins.left(),
-                                           m_ptr->margins.top(),
-                                           -m_ptr->margins.right(),
-                                           -m_ptr->margins.bottom()));
-
-    // The status icon represents the current state of the vm. Initially set to a default state.
-    auto process_variant = index.data(VMManagerModel::Roles::ProcessStatus);
-    auto process_status  = process_variant.value<VMManagerSystem::ProcessStatus>();
-    // The main icon, configurable. Falls back to default if it cannot be loaded.
-    auto customIcon = index.data(VMManagerModel::Roles::Icon).toString();
-    opt.icon        = default_icon;
-    if (!customIcon.isEmpty()) {
-        const auto customPixmap = QPixmap(customIcon);
-        if (!customPixmap.isNull())
-            opt.icon = customPixmap;
-    }
-
-    // Set the status icon based on the process status
-    QIcon status_icon;
-    switch (process_status) {
-        case VMManagerSystem::ProcessStatus::Running:
-        case VMManagerSystem::ProcessStatus::RunningWaiting:
-            status_icon = running_icon;
-            break;
-        case VMManagerSystem::ProcessStatus::Stopped:
-            status_icon = stopped_icon;
-            break;
-        case VMManagerSystem::ProcessStatus::PausedWaiting:
-        case VMManagerSystem::ProcessStatus::Paused:
-            status_icon = paused_icon;
-            break;
-        default:
-            status_icon = unknown_icon;
-    }
-
-    const bool hasIcon = !opt.icon.isNull();
-    QFont      f(opt.font);
-
-    f.setPointSizeF(m_ptr->statusFontPointSize(opt.font));
+    const QPalette &pal = opt.palette;
 
     painter->save();
-    painter->setClipping(true);
-    painter->setClipRect(rect);
-    painter->setFont(opt.font);
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setClipRect(opt.rect);
 
-    // Draw the background, then let the style draw the selection and hover states
-    // the same way as in other item views
-    const bool    selected = (opt.state & QStyle::State_Selected);
-    const QStyle *style    = opt.widget ? opt.widget->style() : QApplication::style();
-    // Pick the colors from the same group as the style does for the selection, so
-    // the text of an unfocused selection matches its inactive highlight
-    const QPalette::ColorGroup cg = !(opt.state & QStyle::State_Enabled) ? QPalette::Disabled
-                                  : (opt.state & QStyle::State_Active)   ? QPalette::Active
-                                                                         : QPalette::Inactive;
-    painter->fillRect(rect, palette.color(cg, QPalette::Base));
-    // Some styles (windows11) only draw the selection as a part of the whole item,
-    // so draw an item without its contents
-    QStyleOptionViewItem panelOpt(opt);
-    panelOpt.text.clear();
-    panelOpt.icon = QIcon();
-    panelOpt.features &= ~(QStyleOptionViewItem::HasDisplay | QStyleOptionViewItem::HasDecoration);
-    style->drawControl(QStyle::CE_ItemViewItem, &panelOpt, painter, opt.widget);
+    const bool active = index.data(VMManagerModel::Roles::Active).toBool();
 
-    const int shift = contentShift(opt);
-
-    // Styles that fill the selection with the highlight color draw its text in the
-    // highlighted text color, the others keep the regular text color
-    const bool highlightedText = selected && util::selectionUsesHighlightedText(style);
-
-    // Draw system icon
-    if (hasIcon) {
-        painter->drawPixmap(contentRect.left() + shift, contentRect.top(),
-                            opt.icon.pixmap(m_ptr->iconSize));
+    /* Group heading: "ACTIVE · 2" */
+    if (startsGroup(index)) {
+        QFont f(opt.font);
+        f.setPointSizeF(opt.font.pointSizeF() * 0.82);
+        f.setBold(true);
+        f.setLetterSpacing(QFont::PercentageSpacing, 108);
+        painter->setFont(f);
+        painter->setPen(Workbench::muted(pal));
+        const QRect h(opt.rect.left() + kMarginX + 8, opt.rect.top() + 6, opt.rect.width() - 2 * kMarginX - 16, kHeading - 8);
+        const QString title = active ? tr("Active") : tr("Powered off");
+        painter->drawText(h, Qt::AlignLeft | Qt::AlignVCenter,
+                          QString("%1  \u00b7  %2").arg(title.toUpper()).arg(groupCount(index)));
     }
 
-    // System name
-    QRect systemNameRect(m_ptr->systemNameBox(opt, index));
+    const QRect row      = rowRect(opt, index);
+    const bool  selected = opt.state & QStyle::State_Selected;
+    const bool  hovered  = opt.state & QStyle::State_MouseOver;
 
-    // Place it relative to the item, so it scrolls along with the icon
-    systemNameRect.moveTo(contentRect.left() + shift + m_ptr->iconSize.width()
-                              + m_ptr->spacingHorizontal,
-                          contentRect.top());
-    // If desired, font can be changed here
-    //    painter->setFont(f);
-    painter->setFont(opt.font);
-    painter->setPen(palette.color(cg, highlightedText ? QPalette::HighlightedText : QPalette::Text));
-    painter->drawText(systemNameRect, Qt::TextSingleLine, opt.text);
+    if (selected || hovered) {
+        QPainterPath path;
+        path.addRoundedRect(QRectF(row), 7, 7);
+        painter->fillPath(path, Workbench::mix(pal.color(QPalette::Text), pal.color(QPalette::Base), selected ? 0.10 : 0.05));
+        if (selected) {
+            QPainterPath bar;
+            bar.addRoundedRect(QRectF(row.left(), row.top() + 8, 3, row.height() - 16), 1.5, 1.5);
+            painter->fillPath(bar, Workbench::accent());
+        }
+    }
 
-    // Draw status icon
-    painter->drawPixmap(systemNameRect.left(), systemNameRect.bottom() + m_ptr->spacingVertical,
-                        status_icon.pixmap(m_ptr->smallIconSize));
+    /* Icon badge */
+    const QRect badge(row.left() + 10, row.top() + (row.height() - kBadge) / 2, kBadge, kBadge);
+    {
+        QPainterPath path;
+        path.addRoundedRect(QRectF(badge), 9, 9);
+        painter->fillPath(path, Workbench::mix(pal.color(QPalette::Text), pal.color(QPalette::Base), 0.08));
+        QIcon icon = default_icon;
+        if (const auto custom = index.data(VMManagerModel::Roles::Icon).toString(); !custom.isEmpty()) {
+            const QPixmap pm(custom);
+            if (!pm.isNull())
+                icon = QIcon(pm);
+        }
+        const int is = 26;
+        icon.paint(painter, QRect(badge.center().x() - is / 2 + 1, badge.center().y() - is / 2 + 1, is, is));
+    }
 
-    // This rectangle is around the status icon
-    // auto point = QPoint(systemNameRect.left(), systemNameRect.bottom()
-    //                         + m_ptr->spacingVertical);
-    // auto point2 = QPoint(point.x() + m_ptr->smallIconSize.width(), point.y() + m_ptr->smallIconSize.height());
-    // auto arect = QRect(point, point2);
-    // painter->drawRect(arect);
+    /* Right side: state */
+    QFont small(opt.font);
+    small.setPointSizeF(opt.font.pointSizeF() * 0.88);
+    const QFontMetrics sfm(small);
+    const auto         status = index.data(VMManagerModel::Roles::ProcessStatus).value<VMManagerSystem::ProcessStatus>();
+    QString            stateTop;
+    QString            stateBottom;
+    QColor             dot;
+    if (active) {
+        const bool isPaused = (status == VMManagerSystem::ProcessStatus::Paused) || (status == VMManagerSystem::ProcessStatus::PausedWaiting);
+        dot         = isPaused ? Workbench::paused() : Workbench::running();
+        stateTop    = isPaused ? tr("Paused") : tr("Running");
+        stateBottom = Workbench::uptime(index.data(VMManagerModel::Roles::StartTime).toDateTime());
+    } else
+        stateBottom = Workbench::lastRun(index.data(VMManagerModel::Roles::LastUsed).toDateTime());
 
-    // Draw status text
-    QRect statusRect(m_ptr->statusBox(opt, index));
-    int   extraaa = 2;
-    statusRect.moveTo(systemNameRect.left() + m_ptr->margins.left() + m_ptr->smallIconSize.width(),
-                      systemNameRect.bottom() + m_ptr->spacingVertical + extraaa + (m_ptr->smallIconSize.height() - systemNameRect.height()));
+    const int stateWidth = qMax(sfm.horizontalAdvance(stateTop) + 14, sfm.horizontalAdvance(stateBottom));
+    const int right      = row.right() - 12;
+    painter->setFont(small);
+    if (!stateTop.isEmpty()) {
+        const QRect top(right - stateWidth, row.top() + 11, stateWidth, sfm.height());
+        painter->setPen(dot);
+        painter->drawText(top, Qt::AlignRight | Qt::AlignVCenter, stateTop);
+        const int tw = sfm.horizontalAdvance(stateTop);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(dot);
+        painter->drawEllipse(QPointF(top.right() - tw - 8, top.center().y() + 1), 3.5, 3.5);
+        painter->setPen(Workbench::muted(pal));
+        painter->drawText(QRect(right - stateWidth, top.bottom() + 2, stateWidth, sfm.height()), Qt::AlignRight | Qt::AlignVCenter, stateBottom);
+    } else {
+        painter->setPen(Workbench::muted(pal));
+        painter->drawText(QRect(right - stateWidth, row.top(), stateWidth, row.height()), Qt::AlignRight | Qt::AlignVCenter, stateBottom);
+    }
 
-    //    painter->setFont(opt.font);
-    painter->setFont(f);
-    painter->setPen(palette.color(cg, highlightedText ? QPalette::HighlightedText : QPalette::WindowText));
-    painter->drawText(statusRect, Qt::TextSingleLine,
-                      index.data(VMManagerModel::Roles::ProcessStatusString).toString());
+    /* Name and the processor / memory line */
+    const int   textLeft = badge.right() + 12;
+    const int   textW    = qMax(0, right - stateWidth - 10 - textLeft);
+    QFont       name(opt.font);
+    name.setWeight(QFont::DemiBold);
+    const QFontMetrics nfm(name);
+    painter->setFont(name);
+    painter->setPen(pal.color(QPalette::Text));
+    painter->drawText(QRect(textLeft, row.top() + 10, textW, nfm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                      nfm.elidedText(opt.text, Qt::ElideRight, textW));
+
+    QStringList sub;
+    if (const auto cpu = index.data(VMManagerModel::Roles::CpuShort).toString(); !cpu.isEmpty())
+        sub << cpu;
+    if (const auto mem = index.data(VMManagerModel::Roles::MemShort).toString(); !mem.isEmpty())
+        sub << mem;
+    painter->setFont(small);
+    painter->setPen(Workbench::muted(pal));
+    painter->drawText(QRect(textLeft, row.top() + 12 + nfm.height(), textW, sfm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                      sfm.elidedText(sub.join(QString::fromUtf8(" \u00b7 ")), Qt::ElideRight, textW));
 
     painter->restore();
-}
-
-QMargins
-VMManagerListViewDelegate::contentsMargins() const
-{
-    return m_ptr->margins;
-}
-
-void
-VMManagerListViewDelegate::setContentsMargins(const int left, const int top, const int right, const int bottom) const
-{
-    m_ptr->margins = QMargins(left, top, right, bottom);
-}
-
-int
-VMManagerListViewDelegate::horizontalSpacing() const
-{
-    return m_ptr->spacingHorizontal;
-}
-
-void
-VMManagerListViewDelegate::setHorizontalSpacing(const int spacing) const
-{
-    m_ptr->spacingHorizontal = spacing;
-}
-
-int
-VMManagerListViewDelegate::verticalSpacing() const
-{
-    return m_ptr->spacingVertical;
-}
-
-void
-VMManagerListViewDelegate::setVerticalSpacing(const int spacing) const
-{
-    m_ptr->spacingVertical = spacing;
 }
 
 QSize
 VMManagerListViewDelegate::sizeHint(const QStyleOptionViewItem &option,
                                     const QModelIndex          &index) const
 {
-    QStyleOptionViewItem opt(option);
-    initStyleOption(&opt, index);
-
-    const int textHeight = m_ptr->systemNameBox(opt, index).height()
-        + m_ptr->spacingVertical + m_ptr->statusBox(opt, index).height();
-    const int iconHeight = m_ptr->iconSize.height();
-    const int h          = textHeight > iconHeight ? textHeight : iconHeight;
-
-    // The width of the contents, the list view stretches the items to its own width.
-    // Asking for the view's width here would keep the items as wide as the view was
-    // when they were laid out, so a narrower view would get a horizontal scroll bar.
-    // Note: the status line is the status icon followed by the status text
-    const int textWidth = qMax(m_ptr->systemNameBox(opt, index).width(),
-                               m_ptr->margins.left() + m_ptr->smallIconSize.width() + m_ptr->statusBox(opt, index).width());
-    const int w         = m_ptr->margins.left() + contentShift(opt) + m_ptr->iconSize.width()
-        + m_ptr->spacingHorizontal + textWidth + m_ptr->margins.right();
-
-    // for height, add margins on top and bottom *plus* either the text or icon height, whichever is greater
-    // Note: text height is the combined value of the system name and the status just below the name
-    return { w, m_ptr->margins.top() + h + m_ptr->margins.bottom() };
-}
-
-int
-VMManagerListViewDelegate::contentShift(const QStyleOptionViewItem &option) const
-{
-    // Styles can move the contents of list view items to make room for a selection
-    // indicator of their own (windows11), so move ours by the same amount. They don't
-    // know the view without the widget, so the difference is that shift.
-    const QStyle        *style = option.widget ? option.widget->style() : QApplication::style();
-    QStyleOptionViewItem decorationOpt(option);
-    decorationOpt.text.clear();
-    decorationOpt.icon = QIcon();
-    decorationOpt.features &= ~QStyleOptionViewItem::HasDisplay;
-    decorationOpt.features |= QStyleOptionViewItem::HasDecoration;
-    decorationOpt.decorationSize = m_ptr->iconSize;
-
-    return style->subElementRect(QStyle::SE_ItemViewItemDecoration, &decorationOpt, option.widget).left()
-        - style->subElementRect(QStyle::SE_ItemViewItemDecoration, &decorationOpt, nullptr).left();
-}
-
-VMManagerListViewDelegateStyle::VMManagerListViewDelegateStyle()
-    : iconSize(32, 32)
-    , smallIconSize(16, 16)
-    ,
-    margins(4, 10, 8, 10)
-    ,
-    // Spacing between icon and text
-    spacingHorizontal(8)
-    , spacingVertical(4)
-{
-    //
-}
-
-/* Returns the box text is drawn into from its left edge. The bounding rectangle
-   only covers the ink, which can start to the right of where the text is drawn
-   from, so cover both the ink and the advance from there on. */
-static QRect
-textBox(const QFontMetrics &fm, const QString &text)
-{
-    const QRect ink = fm.boundingRect(text);
-
-    return QRect(0, ink.top(), qMax(fm.horizontalAdvance(text), ink.right() + 1), ink.height()).adjusted(0, 0, 1, 1);
-}
-
-QRect
-VMManagerListViewDelegateStyle::statusBox(const QStyleOptionViewItem &option,
-                                          const QModelIndex          &index) const
-{
-    QFont f(option.font);
-
-    f.setPointSizeF(statusFontPointSize(option.font));
-
-    return textBox(QFontMetrics(f), index.data(VMManagerModel::Roles::ProcessStatusString).toString());
-}
-
-qreal
-VMManagerListViewDelegateStyle::statusFontPointSize(const QFont &f) const
-{
-    return 0.9 * f.pointSize();
-    //    return 1*f.pointSize();
-}
-
-QRect
-VMManagerListViewDelegateStyle::systemNameBox(const QStyleOptionViewItem &option, const QModelIndex &index) const
-{
-    return textBox(option.fontMetrics, option.text);
+    /* The list view stretches the rows to its own width */
+    const int h = qMax(kRow, QFontMetrics(option.font).height() * 3 + 8);
+    return { 200, h + (startsGroup(index) ? kHeading : 0) };
 }

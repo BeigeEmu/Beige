@@ -188,6 +188,10 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
             qDebug("ForceShutdown command received from manager");
             emit force_shutdown();
             break;
+        case VMManagerProtocol::ManagerMessage::TakeScreenshot:
+            qDebug("TakeScreenshot command received from manager");
+            emit take_screenshot();
+            break;
         case VMManagerProtocol::ManagerMessage::RequestStatus:
             qDebug("Status request command received from manager");
             break;

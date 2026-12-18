@@ -79,6 +79,18 @@ VMManagerModel::data(const QModelIndex &index, int role) const
             return machines.at(index.row())->getProcessStatusString();
         case ProcessStatus:
             return QVariant::fromValue(machines.at(index.row())->getProcessStatus());
+        case CpuFamily:
+            return machines.at(index.row())->cpuFamilyGroup;
+        case CpuShort:
+            return machines.at(index.row())->cpuShort;
+        case MemShort:
+            return machines.at(index.row())->memShort;
+        case StartTime:
+            return machines.at(index.row())->startTime;
+        case Active:
+            return machines.at(index.row())->getProcessStatus() != VMManagerSystem::ProcessStatus::Stopped;
+        case System:
+            return QVariant::fromValue((void *) machines.at(index.row()));
         default:
             return {};
     }

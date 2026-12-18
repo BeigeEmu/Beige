@@ -185,6 +185,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 - VM Manager is optional and off by default (Preferences > Emulator, "Disable the VM Manager";
   ours, not upstream's). Preferences pages: upstream's General, Emulator, Input, Key bindings, our
   Status bar, and upstream's VM Manager page under the manager.
+  Its default machines folder is `VMs\` beside the exe (created when the manager is on). Its window is the
+  "Workbench" design (2026-12-18, branch `vmm-workbench`): a sidebar of CPU-family chips (`StringListProxyModel::
+  setCpuFamily()`, families from `VMManagerSystem::cpuFamilyGroupFor()`) and rows grouped Active / Powered off
+  (`qt_vmmanager_listviewdelegate.cpp`), a details pane with Overview / Hardware / Notes / Log tabs
+  (`qt_vmmanager_details.cpp`, shared widgets in `qt_vmmanager_workbench.cpp`, palette-derived colours with the
+  beige accent in `qt_vmmanager_theme.hpp`), the search field in the toolbar (Ctrl+F), Add existing (copies a
+  machine folder into the machines folder), a status bar with the machines folder and host CPU load. The slot list
+  comes from the machine itself: a machine started by the manager writes `hwreport.txt` in its folder at each hard
+  reset (`src/hwreport.c`: `machine=`, `slot=bus:dev:type:number:occupied:name` from `pci_get_slot_*()`,
+  `device=flags:internal:name` for every device), read by `WbHwReport`; until it has run once (or after its board
+  changed) the list comes from the config alone. Protocol message `TakeScreenshot` presses the machine's
+  Take screenshot action. The event log is kept in memory only.
 - Arcade I/O boards (`src/device/io_board.c`, one per machine, Settings > Other
   peripherals): funworld Photo Play (PeepeeBox `funworld_io.c`) and Merit
   Megatouch XL/MAXX (MegaPPBox `merit_io.c`; the MAXX's PC Card slots are the

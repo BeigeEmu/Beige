@@ -24,6 +24,7 @@
 #endif
 
 #include <QPushButton>
+#include <QLineEdit>
 
 extern "C" {
 #include <beige/beige.h> // for vmm_path
@@ -72,6 +73,9 @@ public slots:
     void shutdownRequestButtonPressed() const;
     void shutdownForceButtonPressed() const;
     void cadButtonPressed() const;
+    void screenshotButtonPressed() const;
+    /* Beige: adds a machine folder from elsewhere (copied into the machines folder) */
+    void addExistingMachine();
     void searchSystems(const QString &text) const;
     void newMachineWizard();
     void updateGlobalSettings();
@@ -95,6 +99,11 @@ public slots:
     void startBackgroundDiscovery();
     int  getActiveMachineCount();
 
+    /* Beige: the search field, which the window puts in its toolbar */
+    [[nodiscard]] QLineEdit *searchField() const;
+    /* Beige: "7 machines · ● 2 running · ● 1 paused", as rich text */
+    [[nodiscard]] QString machineCountString(QString states = "") const;
+
     QList<int> getPaneSizes() const;
     void       setPaneSizes(const QList<int> &sizes);
 
@@ -111,6 +120,11 @@ private:
 #endif
     bool regexSearch = false;
 
+    /* Beige: the sidebar's processor family chips */
+    QWidget              *chipBox = nullptr;
+    QList<class WbChip *> chips;
+    void                  rebuildChips();
+
     // void updateSelection(const QItemSelection &selected,
     //                      const QItemSelection &deselected);
     void                  currentSelectionChanged(const QModelIndex &current,
@@ -118,7 +132,6 @@ private:
     void                  updateDisplayName(const QModelIndex &index);
     void                  loadSettings();
     [[nodiscard]] bool    currentSelectionIsValid() const;
-    [[nodiscard]] QString machineCountString(QString states = "") const;
 #ifdef UPDATE_CHECK
     void backgroundUpdateCheckStart() const;
 #endif

@@ -24,7 +24,21 @@
 
 #include <QCloseEvent>
 #include <QDesktopServices>
+#include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QStyleHints>
+#include <QTimer>
+#include <QToolButton>
+
+#include "qt_vmmanager_theme.hpp"
+
+#ifdef Q_OS_WINDOWS
+#    define WIN32_LEAN_AND_MEAN
+#    include <windows.h>
+#endif
 
 extern "C" {
 extern void config_load_global();
@@ -39,6 +53,8 @@ VMManagerMainWindow::
     , vmm(new VMManagerMain(this))
     , statusLeft(new QLabel)
     , statusRight(new QLabel)
+    , statusFolder(new QLabel)
+    , statusHost(new QLabel)
 {
     ui->setupUi(this);
 
@@ -82,11 +98,36 @@ VMManagerMainWindow::
     // Preferences
     connect(ui->actionPreferences, &QAction::triggered, this, &VMManagerMainWindow::preferencesTriggered);
 
-    // Status bar widgets
-    statusLeft->setAlignment(Qt::AlignLeft);
-    statusRight->setAlignment(Qt::AlignRight);
+    buildToolBar();
+
+    /* Status bar: the machine counts, update news, where the machines are,
+       and how busy the host is */
+    statusRight->setTextFormat(Qt::RichText);
+    statusRight->setContentsMargins(8, 0, 8, 0);
+    statusLeft->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    statusFolder->setContentsMargins(8, 0, 8, 0);
+    statusHost->setContentsMargins(8, 0, 8, 0);
+    ui->statusbar->addPermanentWidget(statusRight, 0);
     ui->statusbar->addPermanentWidget(statusLeft, 1);
-    ui->statusbar->addPermanentWidget(statusRight, 1);
+    ui->statusbar->addPermanentWidget(statusFolder, 0);
+    ui->statusbar->addPermanentWidget(statusHost, 0);
+    ui->statusbar->setSizeGripEnabled(false);
+    {
+        const QString exeDir = QDir(QString(exe_path)).absolutePath();
+        const QString rel    = QDir(exeDir).relativeFilePath(QString(vmm_path));
+        statusFolder->setText(rel.startsWith("..") || QDir::isAbsolutePath(rel)
+                                  ? QDir::toNativeSeparators(QString(vmm_path))
+                                  : tr("%1 beside %2").arg(QDir::toNativeSeparators("./" + rel), QFileInfo(QCoreApplication::applicationFilePath()).fileName()));
+        statusFolder->setToolTip(QDir::toNativeSeparators(QDir(QString(vmm_path)).absolutePath()));
+    }
+#ifdef Q_OS_WINDOWS
+    auto *hostTimer = new QTimer(this);
+    connect(hostTimer, &QTimer::timeout, this, &VMManagerMainWindow::updateHostLoad);
+    hostTimer->start(2000);
+    updateHostLoad();
+#else
+    statusHost->hide();
+#endif
     connect(vmm, &VMManagerMain::updateStatusLeft, this, &VMManagerMainWindow::setStatusLeft);
     connect(vmm, &VMManagerMain::updateStatusRight, this, &VMManagerMainWindow::setStatusRight);
 
@@ -161,6 +202,7 @@ VMManagerMainWindow::vmmStateChanged(const VMManagerSystem *sysconfig) const
     if (sysconfig == nullptr) {
         // This doubles both as a safety check and a way to disable
         // all machine-related buttons when no machines are present
+        actionScreenshot->setEnabled(false);
         ui->actionStartPause->setEnabled(false);
         ui->actionSettings->setEnabled(false);
         ui->actionHard_Reset->setEnabled(false);
@@ -200,6 +242,7 @@ VMManagerMainWindow::vmmStateChanged(const VMManagerSystem *sysconfig) const
     ui->actionHard_Reset->setEnabled(sysconfig->window_obscured ? false : running);
     ui->actionForce_Shutdown->setEnabled(sysconfig->window_obscured ? false : running);
     ui->actionCtrl_Alt_Del->setEnabled(sysconfig->window_obscured ? false : running);
+    actionScreenshot->setEnabled(sysconfig->window_obscured ? false : running);
 }
 void
 VMManagerMainWindow::preferencesTriggered()
@@ -263,6 +306,14 @@ VMManagerMainWindow::updateLanguage()
     Preferences::reloadStrings();
     ui->retranslateUi(this);
     setWindowTitle(tr("%1 VM Manager").arg(EMU_DISPLAY_NAME));
+    ui->actionSettings->setText(tr("Configure"));
+    ui->actionSettings->setIconText(tr("Configure"));
+    ui->actionCtrl_Alt_Del->setIconText(tr("Ctrl+Alt+Del"));
+    ui->actionForce_Shutdown->setIconText(tr("Shut down"));
+    actionAddExisting->setText(tr("&Add existing…"));
+    actionScreenshot->setText(tr("Screenshot"));
+    newMachineButton->setText(tr("New machine"));
+    vmm->searchField()->setPlaceholderText(tr("Search machines, CPUs, cards…"));
     emit languageUpdated();
 }
 
@@ -370,4 +421,119 @@ VMManagerMainWindow::startBackgroundDiscovery()
         vmm->loadFromCache(lastSelection);
         vmm->startBackgroundDiscovery();
     }
+}
+
+/* Beige: the Workbench toolbar -- New machine and Add existing, the
+   machine's actions, then the search field and the preferences. */
+void
+VMManagerMainWindow::buildToolBar()
+{
+    actionAddExisting = new QAction(QIcon(":/settings/qt/icons/browse.ico"), tr("&Add existing…"), this);
+    actionAddExisting->setToolTip(tr("Add a machine folder from elsewhere"));
+    connect(actionAddExisting, &QAction::triggered, vmm, &VMManagerMain::addExistingMachine);
+    ui->menuFile->insertAction(ui->actionExit, actionAddExisting);
+    ui->menuFile->insertSeparator(ui->actionExit);
+
+    actionScreenshot = new QAction(QIcon(":/menuicons/qt/icons/take_screenshot.ico"), tr("Screenshot"), this);
+    actionScreenshot->setToolTip(tr("Take a screenshot of the running machine"));
+    actionScreenshot->setEnabled(false);
+    connect(actionScreenshot, &QAction::triggered, vmm, &VMManagerMain::screenshotButtonPressed);
+
+    actionSearch = new QAction(this);
+    actionSearch->setShortcut(QKeySequence::Find);
+    connect(actionSearch, &QAction::triggered, this, [this] {
+        vmm->searchField()->setFocus(Qt::ShortcutFocusReason);
+        vmm->searchField()->selectAll();
+    });
+    addAction(actionSearch);
+
+    auto *tb = ui->toolBar;
+    tb->clear();
+    tb->setIconSize(QSize(18, 18));
+    tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    tb->setMinimumHeight(52);
+
+    newMachineButton = new QPushButton(QIcon(":/menuicons/qt/icons/new_vm.ico"), tr("New machine"));
+    newMachineButton->setCursor(Qt::PointingHandCursor);
+    connect(newMachineButton, &QPushButton::clicked, ui->actionNew_Machine, &QAction::trigger);
+    tb->addWidget(newMachineButton);
+    tb->addAction(actionAddExisting);
+    tb->addSeparator();
+    tb->addAction(ui->actionStartPause);
+    tb->addAction(ui->actionHard_Reset);
+    tb->addAction(ui->actionForce_Shutdown);
+    tb->addAction(ui->actionCtrl_Alt_Del);
+    tb->addAction(actionScreenshot);
+    tb->addAction(ui->actionSettings);
+
+    auto *spacer = new QWidget;
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    tb->addWidget(spacer);
+
+    QLineEdit *search = vmm->searchField();
+    search->setParent(nullptr);
+    search->setFocusPolicy(Qt::StrongFocus);
+    search->setMinimumWidth(220);
+    search->setMaximumWidth(340);
+    search->setMinimumHeight(30);
+    search->setPlaceholderText(tr("Search machines, CPUs, cards…"));
+    search->setToolTip(tr("Search (Ctrl+F)"));
+    tb->addWidget(search);
+    tb->addAction(ui->actionPreferences);
+
+    ui->actionSettings->setText(tr("Configure"));
+    ui->actionSettings->setIconText(tr("Configure"));
+    ui->actionCtrl_Alt_Del->setIconText(tr("Ctrl+Alt+Del"));
+    ui->actionForce_Shutdown->setIconText(tr("Shut down"));
+    if (ui->actionPreferences->icon().isNull())
+        ui->actionPreferences->setIcon(QIcon(":/settings/qt/icons/settings.ico"));
+
+    styleToolBar();
+#ifdef HAS_COLOR_SCHEME_HINT
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { styleToolBar(); }, Qt::QueuedConnection);
+#endif
+    connect(this, &VMManagerMainWindow::preferencesUpdated, this, [this] { styleToolBar(); });
+}
+
+void
+VMManagerMainWindow::styleToolBar()
+{
+    const QPalette pal = QApplication::palette();
+    const QColor   a   = Workbench::accent();
+    newMachineButton->setStyleSheet(QString("QPushButton { background: %1; color: #15161A; border: none; border-radius: 7px;"
+                                            " padding: 6px 14px; font-weight: 600; margin: 0 4px 0 6px; }"
+                                            "QPushButton:hover { background: %2; } QPushButton:pressed { background: %3; }")
+                                        .arg(a.name(), a.lighter(108).name(), a.darker(110).name()));
+    ui->toolBar->setStyleSheet(QString("QToolBar { spacing: 2px; padding: 6px 8px; border: none; border-bottom: 1px solid %1; }"
+                                       "QToolBar QToolButton { padding: 5px 8px; border-radius: 6px; border: none; }"
+                                       "QToolBar QToolButton:hover { background: %2; }"
+                                       "QToolBar QToolButton:disabled { color: %3; }"
+                                       "QToolBar QLineEdit { border: 1px solid %1; border-radius: 7px; padding: 4px 10px; background: %4; }"
+                                       "QToolBar QLineEdit:focus { border: 1px solid %5; }")
+                                   .arg(Workbench::border(pal).name(), Workbench::card(pal).name(), Workbench::muted(pal).name(),
+                                        pal.color(QPalette::Base).name(), a.name()));
+    statusFolder->setStyleSheet(QString("color: %1;").arg(Workbench::muted(pal).name()));
+    statusHost->setStyleSheet(QString("color: %1;").arg(Workbench::muted(pal).name()));
+}
+
+/* The host's processor load, from the time all its processors spent idle */
+void
+VMManagerMainWindow::updateHostLoad()
+{
+#ifdef Q_OS_WINDOWS
+    FILETIME idle;
+    FILETIME kernel;
+    FILETIME user;
+    if (!GetSystemTimes(&idle, &kernel, &user))
+        return;
+    const auto     q     = [](const FILETIME &f) { return (quint64(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+    const quint64  i     = q(idle);
+    const quint64  total = q(kernel) + q(user); /* kernel time includes idle */
+    if (lastTotal && (total > lastTotal)) {
+        const double load = 100.0 * (1.0 - double(i - lastIdle) / double(total - lastTotal));
+        statusHost->setText(tr("Host CPU %1%").arg(qBound(0, int(load + 0.5), 100)));
+    }
+    lastIdle  = i;
+    lastTotal = total;
+#endif
 }

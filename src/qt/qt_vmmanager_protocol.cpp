@@ -145,6 +145,9 @@ VMManagerProtocol::getManagerMessageType(const QJsonObject &json_document)
     if (message_type == "ManagerIdentity")
         return VMManagerProtocol::ManagerMessage::ManagerIdentity;
 
+    if (message_type == "TakeScreenshot")
+        return VMManagerProtocol::ManagerMessage::TakeScreenshot;
+
     return VMManagerProtocol::ManagerMessage::UnknownMessage;
 }
 
