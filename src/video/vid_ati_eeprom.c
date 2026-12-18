@@ -311,3 +311,17 @@ ati_eeprom_read(ati_eeprom_t *eeprom)
 {
     return eeprom->out;
 }
+
+/* Beige: the EGA Wonder 800+ BIOS (N1.00) reads its monitor from the EEPROM at
+   POST: when the switch sense says an EGA-class monitor, its word 1 bits 15-12
+   = 8 is a MultiSync (800x600 and the other extended modes), anything else an
+   EGA monitor, which makes INT 10h refuse modes 11h, 12h, 53h, 54h and 6Ah
+   (C000:0536, 2C81). It sends the word address low bit first, so its word 1 is
+   the part's word 8. ATI's setup program (ESETUP), which writes it on a real
+   card, is not to be had, so the card's "monitor" option sets those four bits
+   at every start; the rest of the part is kept. */
+void
+ati_eeprom_ega800p_monitor(ati_eeprom_t *eeprom, int multisync)
+{
+    eeprom->data[8] = (eeprom->data[8] & 0x0fff) | (multisync ? 0x8000 : 0xf000);
+}

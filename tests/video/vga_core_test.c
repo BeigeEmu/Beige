@@ -731,6 +731,145 @@ test_ega_absent_memory(void)
     CHECK(vgacore_read(0xa3fff, &sv) == 0x00, "offset 3FFFh is memory");
 }
 
+/* ---- unchanged-line skip ----------------------------------------------
+   A line that shows what it showed last frame is not drawn again. The same
+   random session (CPU writes, palette, start address, attribute and write
+   mode changes, status reads, at random points of random lines) run with
+   and without the skip must leave the same screen after every frame. */
+
+static uint64_t skip_rs;
+
+static uint32_t
+skip_rnd(void)
+{
+    skip_rs ^= skip_rs << 13;
+    skip_rs ^= skip_rs >> 7;
+    skip_rs ^= skip_rs << 17;
+    return (uint32_t) (skip_rs >> 11);
+}
+
+static void
+skip_event(void)
+{
+    vgacore_t *c    = CORE(&sv);
+    uint32_t   r    = skip_rnd() % 100;
+    uint32_t   base = ((sv.gdcreg[6] & 0x0c) == 0x0c) ? 0xb8000 : (((sv.gdcreg[6] & 0x0c) == 0x08) ? 0xb0000 : 0xa0000);
+
+    tsc = (uint64_t) ((c->line_start_full + (uint128_t) (skip_rnd() % (uint32_t) line_time(c))) >> 32);
+    if (r < 60) {
+        int      n = 1 + skip_rnd() % 40;
+        uint32_t a = base + (skip_rnd() & 0x7fff);
+        for (int i = 0; i < n; i++)
+            vgacore_write(a + i, skip_rnd(), &sv);
+    } else if (r < 70)
+        in(0x3da);
+    else if (r < 75)
+        set_dac(skip_rnd() & 0xff, skip_rnd() & 63, skip_rnd() & 63, skip_rnd() & 63);
+    else if (r < 80) {
+        out(0x3d4, 0x0c + (skip_rnd() & 3));
+        out(0x3d5, skip_rnd() & 0x0f);
+    } else if (r < 85) {
+        in(0x3da);
+        out(0x3c0, 0x20 | (skip_rnd() % 0x14));
+        out(0x3c0, skip_rnd() & 0x3f);
+    } else if (r < 88) {
+        in(0x3da);
+        out(0x3c0, 0x33);
+        out(0x3c0, skip_rnd() & 7);
+    } else if (r < 92) {
+        out(0x3ce, 5);
+        out(0x3cf, sv.gdcreg[5] ^ (skip_rnd() & 3));
+    } else if (r < 95) {
+        out(0x3c4, 2);
+        out(0x3c5, skip_rnd() & 15);
+    } else
+        vgacore_read(base + (skip_rnd() & 0x7fff), &sv);
+}
+
+static void
+skip_session(uint64_t seed, int no_skip, int mode, int ega, uint64_t *hashes, int frames, long *skipped)
+{
+    skip_rs = seed;
+    setup(ega ? VGACORE_EGA : 0);
+    core_priv(CORE(&sv))->no_skip = no_skip;
+    if (mode == 0)
+        set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    else if (mode == 1)
+        set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    else
+        set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    for (uint32_t i = 0; i < sv.vram_max; i++)
+        sv.vram[i] = skip_rnd();
+    vgacore_invalidate(&sv); /* memory written behind the core's back */
+    for (int i = 0; i < 256; i++)
+        set_dac(i, skip_rnd() & 63, skip_rnd() & 63, skip_rnd() & 63);
+    run_frames(1);
+    for (int f = 0; f < frames; f++) {
+        vgacore_t *c     = CORE(&sv);
+        int        quiet = (skip_rnd() % 3) == 0;
+        uint64_t   h     = 1469598103934665603ULL;
+
+        for (int l = 0; l < c->vtotal; l++) {
+            if (!quiet && ((skip_rnd() % 64) == 0))
+                skip_event();
+            *skipped += core_priv(c)->line_skip;
+            run_lines(1);
+        }
+        for (int i = 0; i < 2048 * 1024; i++)
+            h = (h ^ pix[i]) * 1099511628211ULL;
+        hashes[f] = h;
+    }
+}
+
+static void
+test_line_skip(void)
+{
+    uint64_t a[20];
+    uint64_t b[20];
+    long     skipped = 0;
+    long     dummy   = 0;
+
+    for (int t = 0; t < 10; t++) {
+        int mode = t % 3;
+        int ega  = (t % 5) == 1;
+        int same = 1;
+
+        if (ega && (mode == 2))
+            mode = 1;
+        skip_session(0x5eed0000ULL + t, 0, mode, ega, a, 20, &skipped);
+        skip_session(0x5eed0000ULL + t, 1, mode, ega, b, 20, &dummy);
+        for (int f = 0; f < 20; f++)
+            same &= (a[f] == b[f]);
+        CHECK(same, "session %d (mode %d, %s): the screen with the line skip is the screen without it", t, mode, ega ? "EGA" : "VGA");
+    }
+    CHECK(skipped > 0, "some lines were skipped (%ld)", skipped);
+
+    /* A still screen: after one frame every line is skipped. */
+    setup(0);
+    set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    run_frames(2);
+    {
+        vgacore_t *c = CORE(&sv);
+        int        n = 0;
+
+        for (int l = 0; l < c->vtotal; l++) {
+            n += core_priv(c)->line_skip;
+            run_lines(1);
+        }
+        CHECK(n == c->vis_lines, "still mode 13h: %d of %d visible lines skipped", n, c->vis_lines);
+        /* A write into line 100's memory: that line alone is drawn again (and its block's neighbours). */
+        vgacore_write(0xa0000 + 100 * 320 + 5, 0x42, &sv);
+        n = 0;
+        while (c->vc != 0)
+            run_lines(1);
+        for (int l = 0; l < c->vtotal; l++) {
+            n += core_priv(c)->line_skip;
+            run_lines(1);
+        }
+        CHECK((n < c->vis_lines) && (n > c->vis_lines - 16), "after one write: %d of %d lines skipped", n, c->vis_lines);
+    }
+}
+
 int
 main(void)
 {
@@ -749,6 +888,7 @@ main(void)
     test_ega_status_lines();
     test_ega_attr_3c1();
     test_ega_absent_memory();
+    test_line_skip();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

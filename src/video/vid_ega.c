@@ -1703,6 +1703,7 @@ ega_standalone_init(const device_t *info)
         io_sethandler(0x01ce, 0x0002, ega_in, NULL, NULL, ega_out, NULL, NULL, ega);
         ega->eeprom = calloc(1, sizeof(ati_eeprom_t));
         ati_eeprom_load((ati_eeprom_t *) ega->eeprom, "egawonder800p.nvr", 0);
+        ati_eeprom_ega800p_monitor((ati_eeprom_t *) ega->eeprom, device_get_config_int("monitor"));
     } else if (info->local == EGA_COMPAQ) {
         io_sethandler(0x0084, 0x0001, ega_in, NULL, NULL, ega_out, NULL, NULL, ega);
         io_sethandler(0x07c6, 0x0001, ega_in, NULL, NULL, ega_out, NULL, NULL, ega);
@@ -1896,6 +1897,23 @@ static const device_config_t atiega800p_config[] = {
             { .description = "128 KB", .value = 128 },
             { .description = "256 KB", .value = 256 },
             { .description = ""                     }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        /* Beige: what ATI's setup program stores in the card's EEPROM; only a
+           MultiSync gets the 800x600 and other extended modes. */
+        .name           = "monitor",
+        .description    = "Monitor",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "EGA (Enhanced Color Display)", .value = 0 },
+            { .description = "MultiSync",                    .value = 1 },
+            { .description = ""                                        }
         },
         .bios           = { { 0 } }
     },
