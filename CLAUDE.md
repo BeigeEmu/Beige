@@ -4109,6 +4109,11 @@ v1aud-dos`, F8 ->
   code until it is moved. `BEIGE_VGA_LEGACY_CORE=1` puts both IBM cards back on the old code, for A/B tests. Tests:
   `tests/video/vga_core_test.c` (Video.VgaCore). Report:
   `F:\Claude\Beige\Reports\VGA core - IBM EGA and VGA on the new core 2026-12-18.md`.
+  2026-12-18, later (branch `ega-64k`): the IBM EGA now finds its memory (64/128/256 KB). `vgacore_init()` stops the
+  svga timer so `vgacore_set_poll()` starts the sequencer (it never did: no catch-up within a line on real machines,
+  and the line start a line ahead of the clock), each line event takes its own time as the next line's start, the
+  EGA takes attribute writes at 3C1 (its BIOS's POST uses them), and EGA plane addresses past the fitted memory
+  drop writes and read FFh. Harness setup now starts the core as `svga_init()` leaves the timer.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

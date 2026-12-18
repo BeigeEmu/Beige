@@ -113,7 +113,10 @@ setup(uint32_t flags)
     tsc             = 0;
     timer_cb_active = 0;
     irq_raised      = 0;
+    /* As svga_init() leaves it: its timer running, with the old poll. */
+    timer_enable(&sv.timer);
     vgacore_init(&sv, flags);
+    CHECK(CORE(&sv)->line_running, "line sequencer started at init");
 }
 
 static void
@@ -589,6 +592,145 @@ test_ega_mode10_64k(void)
     CHECK(px(c->act_x + 27, c->act_y) == makecol32(0, 0, 0), "pixel 27 (byte 3) black: %08x", px(c->act_x + 27, c->act_y));
 }
 
+/* Poll Input Status 1 as a CPU does, about once a character clock, and
+   count the lines of active display between two vertical retraces (bit 0
+   rising, bit 3 the retrace), as the IBM EGA BIOS's display test does at
+   C000:0377-03D9. The line events come from a clock of their own, as the
+   machine's timer gives them, the first one at the current line's start:
+   an early event, as the timer gives after a reset. */
+static int diag_seen;
+
+static int
+count_status_lines(void)
+{
+    vgacore_t *c     = CORE(&sv);
+    int        phase = 0, lines = 0, prev = 1;
+    uint128_t  ev    = c->line_start_full;
+    uint64_t   step;
+
+    step = (c->char_ticks >> 32) ? (c->char_ticks >> 32) : 1;
+    tsc  = (uint64_t) (ev >> 32);
+    for (int i = 0; (i < 4000000) && (phase < 3); i++) {
+        uint8_t st;
+
+        while (((uint128_t) tsc << 32) >= ev) {
+            timer_cb_active = 1;
+            timer_cb_ts     = ev;
+            vgacore_poll(&sv);
+            timer_cb_active = 0;
+            ev += line_time(c);
+        }
+        st = in(0x3da);
+        diag_seen |= st & 0x30;
+        if ((phase == 0) && (st & 0x08))
+            phase = 1; /* in retrace */
+        else if ((phase == 1) && !(st & 0x08)) {
+            phase = 2; /* retrace over: count */
+            prev  = st & 1;
+        } else if (phase == 2) {
+            if (st & 0x08)
+                phase = 3;
+            else if ((st & 1) && !prev)
+                lines++;
+            prev = st & 1;
+        }
+        tsc += step;
+    }
+    return lines;
+}
+
+/* The IBM EGA BIOS's display test expects the mode's 350 lines; when it
+   fails, the BIOS skips its memory test and reports 64 KB however much is
+   fitted. */
+static void
+test_ega_status_lines(void)
+{
+    static const uint8_t crtc10[25] = { 0x5b, 0x4f, 0x53, 0x17, 0x50, 0xba, 0x6c, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                         0x00, 0x00, 0x00, 0x5e, 0x2b, 0x5d, 0x14, 0x0f, 0x5f, 0x0a, 0x8b, 0xff };
+    static const uint8_t seq10[5]   = { 0x03, 0x05, 0x0f, 0x00, 0x00 };
+    static const uint8_t gc10[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x07, 0x0f, 0xff };
+    static const uint8_t attr10[21] = { 0x00, 0x01, 0x00, 0x00, 0x04, 0x07, 0x00, 0x00, 0x00, 0x01, 0x00,
+                                         0x00, 0x04, 0x07, 0x00, 0x00, 0x0b, 0x00, 0x05, 0x00, 0x00 };
+    /* Mode 1 on the Enhanced Color Display (column 1* of the BIOS table):
+       40-column text, 350 lines, display enable skew 1. */
+    static const uint8_t crtc1[25] = { 0x2d, 0x27, 0x2b, 0x2d, 0x28, 0x6d, 0x6c, 0x1f, 0x00, 0x0d, 0x0b, 0x0c, 0x00,
+                                        0x00, 0x00, 0x00, 0x5e, 0x2b, 0x5d, 0x14, 0x0f, 0x5e, 0x0a, 0xa3, 0xff };
+    static const uint8_t seq1[5]   = { 0x03, 0x0b, 0x03, 0x00, 0x03 };
+    static const uint8_t gc1[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0e, 0x00, 0xff };
+    static const uint8_t attr1[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3a,
+                                        0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x08, 0x00, 0x0f, 0x00, 0x00 };
+    double  keep_clock = cpuclock;
+    int     lines;
+
+    setup(VGACORE_EGA);
+    CORE(&sv)->ega_monitor = VGACORE_MON_ECD;
+    set_mode(0xa7, seq10, crtc10, attr10, gc10);
+    lines = count_status_lines();
+    CHECK(lines == 350, "mode 10: lines between retraces %d", lines);
+
+    /* As the BIOS's POST runs it: mode 1, on an 8 MHz AT. */
+    cpuclock = 8000000.0;
+    setup(VGACORE_EGA);
+    CORE(&sv)->ega_monitor = VGACORE_MON_ECD;
+    set_mode(0xa7, seq1, crtc1, attr1, gc1);
+    /* A row of full blocks in colour 15, palette 15 = 3Fh: the BIOS's
+       next test (C000:03F6-0446) wants Input Status 1 bits 4-5 to follow
+       the colour outputs AR12 bits 4-5 select. */
+    for (int i = 0; i < 14; i++)
+        sv.vram[((0xdb * 32 + i) << 2) | 2] = 0xff;
+    for (int i = 0; i < 40; i++) {
+        vgacore_write(0xb8000 + i * 2, 0xdb, &sv);
+        vgacore_write(0xb8001 + i * 2, 0x0f, &sv);
+    }
+    in(0x3da);
+    out(0x3c0, 0x0f);
+    out(0x3c0, 0x3f);
+    out(0x3c0, 0x32);
+    out(0x3c0, 0x0f);
+    diag_seen = 0;
+    lines = count_status_lines();
+    CHECK(lines == 350, "mode 1: lines between retraces %d", lines);
+    CHECK(diag_seen == 0x30, "mode 1: Input Status 1 bits 4-5 seen %02x", diag_seen);
+    cpuclock = keep_clock;
+}
+
+/* IBM's EGA BIOS writes attribute data at 3C1 (index at 3C0, data at 3C1)
+   in its POST tests: the EGA takes it, and the flip-flop toggles. */
+static void
+test_ega_attr_3c1(void)
+{
+    setup(VGACORE_EGA);
+    in(0x3da);
+    out(0x3c0, 0x32); /* palette address source + index 12h */
+    vgacore_out(0x3c1, 0x2f, &sv);
+    CHECK(sv.attrregs[0x12] == 0x2f, "AR12 written through 3C1: %02x", sv.attrregs[0x12]);
+    CHECK(!sv.attrff, "flip-flop back on the address after the 3C1 write");
+}
+
+/* An EGA with 64 KB (16 KB a plane): offsets past it are the absent
+   expansion card's -- writes lost, reads float -- as IBM's BIOS sizing
+   (C000:068F) needs; within it the memory is unchanged. */
+static void
+test_ega_absent_memory(void)
+{
+    static const uint8_t crtc[25] = { 0x37, 0x27, 0x2d, 0x37, 0x31, 0x15, 0x04, 0x11, 0x00, 0x07, 0x06, 0x07, 0x00,
+                                       0x00, 0x00, 0x00, 0xe1, 0x24, 0xc7, 0x14, 0x08, 0xe0, 0xf0, 0xa3, 0xff };
+    static const uint8_t seq[5]   = { 0x03, 0x01, 0x01, 0x00, 0x06 }; /* plane 0, sequential, >64K bit as mode E */
+    static const uint8_t gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0f, 0xff };
+    static const uint8_t attr[21] = { 0 };
+
+    setup(VGACORE_EGA);
+    free(sv.vram);
+    sv.vram_max = 64 << 10;
+    sv.vram     = calloc(sv.vram_max + 4096, 1);
+    set_mode(0x23, seq, crtc, attr, gc);
+    vgacore_write(0xa0000, 0x5a, &sv);
+    vgacore_write(0xa4000, 0xaa, &sv);
+    CHECK(vgacore_read(0xa0000, &sv) == 0x5a, "offset 0 kept: %02x", vgacore_read(0xa0000, &sv));
+    CHECK(vgacore_read(0xa4000, &sv) == 0xff, "offset 4000h floats: %02x", vgacore_read(0xa4000, &sv));
+    CHECK(vgacore_read(0xa3fff, &sv) == 0x00, "offset 3FFFh is memory");
+}
+
 int
 main(void)
 {
@@ -604,6 +746,9 @@ main(void)
     test_catch_up();
     test_ega_mode10();
     test_ega_mode10_64k();
+    test_ega_status_lines();
+    test_ega_attr_3c1();
+    test_ega_absent_memory();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
