@@ -103,7 +103,7 @@ private:
 };
 
 /* A running machine's screen, refreshed by the manager every 30 s: nothing
-   while it is off, in grayscale while it is paused */
+   while it is off, dimmed with a pause sign while it is paused */
 class WbScreenshot : public QWidget {
     Q_OBJECT
 public:

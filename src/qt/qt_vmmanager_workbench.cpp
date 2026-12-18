@@ -298,8 +298,8 @@ WbScreenshot::setScreen(const QImage &image, Mode newMode, const QDateTime &when
 {
     if ((newMode == Mode::Off) || image.isNull())
         shot = QPixmap();
-    else if ((image.cacheKey() != source.cacheKey()) || (newMode != mode) || shot.isNull())
-        shot = QPixmap::fromImage((newMode == Mode::Paused) ? image.convertToFormat(QImage::Format_Grayscale8) : image);
+    else if ((image.cacheKey() != source.cacheKey()) || shot.isNull())
+        shot = QPixmap::fromImage(image);
     source = (newMode == Mode::Off) ? QImage() : image;
     mode   = newMode;
     taken  = when;
@@ -332,10 +332,25 @@ WbScreenshot::paintEvent(QPaintEvent *)
         const QSize scaled = shot.size().scaled(size(), Qt::KeepAspectRatio);
         const QRect target((width() - scaled.width()) / 2, (height() - scaled.height()) / 2, scaled.width(), scaled.height());
         p.drawPixmap(target, shot);
-    } else {
+    } else if (mode != Mode::Paused) {
         p.setPen(QColor(0x8B, 0x91, 0x9B));
         p.drawText(rect().adjusted(0, (mode == Mode::Off) ? -30 : 0, 0, (mode == Mode::Off) ? -30 : 0), Qt::AlignCenter,
                    (mode == Mode::Off) ? tr("Powered off") : tr("Waiting for the screen\u2026"));
+    }
+    if (mode == Mode::Paused) {
+        /* As VMware and VirtualBox show a suspended machine: the screen
+           dimmed, a pause sign over it */
+        p.fillRect(rect(), QColor(0, 0, 0, 150));
+        const qreal  d = qBound(48.0, qMin(width(), height()) * 0.22, 96.0);
+        const QRectF c(width() / 2.0 - d / 2, height() / 2.0 - d / 2, d, d);
+        p.setPen(QPen(QColor(255, 255, 255, 200), qMax(2.0, d / 28)));
+        p.setBrush(QColor(0, 0, 0, 90));
+        p.drawEllipse(c);
+        const qreal barW = d * 0.12, barH = d * 0.40, gap = d * 0.10;
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, 230));
+        p.drawRoundedRect(QRectF(c.center().x() - gap / 2 - barW, c.center().y() - barH / 2, barW, barH), barW / 3, barW / 3);
+        p.drawRoundedRect(QRectF(c.center().x() + gap / 2, c.center().y() - barH / 2, barW, barH), barW / 3, barW / 3);
     }
     p.restore();
 
