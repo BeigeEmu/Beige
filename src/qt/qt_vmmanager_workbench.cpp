@@ -294,12 +294,16 @@ WbScreenshot::WbScreenshot(QWidget *parent)
 }
 
 void
-WbScreenshot::setShot(const QString &file, bool isLive, const QDateTime &when)
+WbScreenshot::setScreen(const QImage &image, Mode newMode, const QDateTime &when)
 {
-    shot  = file.isEmpty() ? QPixmap() : QPixmap(file);
-    live  = isLive;
-    taken = when;
-    startButton->setVisible(!live);
+    if ((newMode == Mode::Off) || image.isNull())
+        shot = QPixmap();
+    else if ((image.cacheKey() != source.cacheKey()) || (newMode != mode) || shot.isNull())
+        shot = QPixmap::fromImage((newMode == Mode::Paused) ? image.convertToFormat(QImage::Format_Grayscale8) : image);
+    source = (newMode == Mode::Off) ? QImage() : image;
+    mode   = newMode;
+    taken  = when;
+    startButton->setVisible(mode == Mode::Off);
     update();
 }
 
@@ -330,16 +334,15 @@ WbScreenshot::paintEvent(QPaintEvent *)
         p.drawPixmap(target, shot);
     } else {
         p.setPen(QColor(0x8B, 0x91, 0x9B));
-        p.drawText(rect().adjusted(0, -30, 0, -30), Qt::AlignCenter, tr("No screenshot yet"));
+        p.drawText(rect().adjusted(0, (mode == Mode::Off) ? -30 : 0, 0, (mode == Mode::Off) ? -30 : 0), Qt::AlignCenter,
+                   (mode == Mode::Off) ? tr("Powered off") : tr("Waiting for the screen\u2026"));
     }
-    if (!live)
-        p.fillRect(rect(), QColor(0, 0, 0, shot.isNull() ? 0 : 140));
     p.restore();
 
     p.setPen(QPen(Workbench::border(palette()), 1));
     p.drawPath(clip);
 
-    /* Badge: live, or the last screen's date */
+    /* Badge: live with the screen's time, or paused */
     QFont f(font());
     f.setPointSizeF(f.pointSizeF() * 0.86);
     f.setWeight(QFont::DemiBold);
@@ -347,11 +350,13 @@ WbScreenshot::paintEvent(QPaintEvent *)
     const QFontMetrics fm(f);
     QString text;
     QColor  dot;
-    if (live) {
-        text = tr("Live");
+    if (mode == Mode::Live) {
+        text = taken.isValid() ? tr("Live \u00b7 %1").arg(QLocale().toString(taken.time(), QLocale::ShortFormat)) : tr("Live");
         dot  = Workbench::running();
-    } else if (!shot.isNull())
-        text = tr("Last screen \u00b7 %1").arg(QLocale().toString(taken, QLocale::ShortFormat));
+    } else if (mode == Mode::Paused) {
+        text = tr("Paused");
+        dot  = Workbench::paused();
+    }
     if (!text.isEmpty()) {
         const int    pad = dot.isValid() ? 22 : 10;
         const QRectF b(12, 12, fm.horizontalAdvance(text) + pad + 10, fm.height() + 8);

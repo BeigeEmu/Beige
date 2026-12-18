@@ -20,6 +20,9 @@
 #include <QProcess>
 #include <QLocalServer>
 #include <QWidget>
+#include <QImage>
+#include <QDateTime>
+#include <QTimer>
 #include "qt_vmmanager_serversocket.hpp"
 #include "qt_vmmanager_config.hpp"
 #include "qt_deviceconfig.hpp"
@@ -135,6 +138,12 @@ public:
     QStringList   eventLog;
     void          logEvent(const QString &text);
     [[nodiscard]] QString hwReportPath() const;
+    /* The running machine's screen, written by the machine on UpdatePreview
+       every 30 s (null while stopped or before the first one arrives) */
+    QImage        preview;
+    QDateTime     previewTime;
+    [[nodiscard]] QString previewPath() const;
+    void          requestPreview();
     static QString cpuFamilyGroupFor(const QString &manufacturer, const QString &name);
 
     config_hash_t config_hash;
@@ -194,6 +203,7 @@ signals:
     void globalConfigurationChanged();
     void windowActivated();
     void eventLogged();
+    void previewChanged();
 
 private:
     void loadSettings();
@@ -204,6 +214,10 @@ private:
     void logStatusChange();
     ProcessStatus lastLoggedStatus = ProcessStatus::Unknown;
     void updateTimestamp();
+    void loadPreview();
+    void clearPreview();
+    QTimer   *previewTimer = nullptr;
+    QDateTime previewFileTime;
 
     display_table_t display_table;
 

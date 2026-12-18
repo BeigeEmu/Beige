@@ -22,6 +22,7 @@
 #include <QFrame>
 #include <QLabel>
 #include <QLayout>
+#include <QImage>
 #include <QPixmap>
 #include <QPushButton>
 #include <QStyle>
@@ -101,13 +102,15 @@ private:
     int    fixedWidth = 0;
 };
 
-/* A machine's screen: its last screenshot, live or dimmed */
+/* A running machine's screen, refreshed by the manager every 30 s: nothing
+   while it is off, in grayscale while it is paused */
 class WbScreenshot : public QWidget {
     Q_OBJECT
 public:
+    enum class Mode { Off, Live, Paused };
     explicit WbScreenshot(QWidget *parent = nullptr);
-    /* An empty file shows a placeholder */
-    void setShot(const QString &file, bool live, const QDateTime &taken);
+    /* A null image while live shows that the first screen is on its way */
+    void setScreen(const QImage &image, Mode mode, const QDateTime &taken);
     [[nodiscard]] QSize sizeHint() const override { return { 540, 338 }; }
     [[nodiscard]] bool  hasHeightForWidth() const override { return true; }
     [[nodiscard]] int   heightForWidth(int w) const override { return w * 5 / 8; }
@@ -121,8 +124,9 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
+    QImage    source;
     QPixmap   shot;
-    bool      live = false;
+    Mode      mode = Mode::Off;
     QDateTime taken;
 };
 

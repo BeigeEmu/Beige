@@ -196,7 +196,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   reset (`src/hwreport.c`: `machine=`, `slot=bus:dev:type:number:occupied:name` from `pci_get_slot_*()`,
   `device=flags:internal:name` for every device), read by `WbHwReport`; until it has run once (or after its board
   changed) the list comes from the config alone. Protocol message `TakeScreenshot` presses the machine's
-  Take screenshot action. The event log is kept in memory only.
+  Take screenshot action. The Overview's screen (`WbScreenshot`) is the running machine's own: every 30 s (and 4 s after
+  a start, and at a resume) the manager sends `UpdatePreview`, the machine saves its primary monitor's next blit, at most
+  640x480, as `vmm-preview.png` in its folder (`RendererStack::requestPreview()`, every renderer), and the manager reloads
+  it when its time changes (`VMManagerSystem::preview`); off it shows nothing (the file is deleted at start and stop),
+  paused the last one in grayscale. The event log is kept in memory only.
 - Arcade I/O boards (`src/device/io_board.c`, one per machine, Settings > Other
   peripherals): funworld Photo Play (PeepeeBox `funworld_io.c`) and Merit
   Megatouch XL/MAXX (MegaPPBox `merit_io.c`; the MAXX's PC Card slots are the

@@ -22,6 +22,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QMimeData>
+#include <QSaveFile>
 #include <QUrl>
 #include "ui_qt_rendererstack.h"
 
@@ -84,6 +85,7 @@ extern "C" {
 #include <beige/path.h>
 #include <beige/plat.h>
 #include <beige/video.h>
+#include <beige/device.h>
 #include <beige/guest_tools.h>
 #include <beige/mouse.h>
 }
@@ -852,6 +854,38 @@ RendererStack::createRenderer(Renderer renderer)
     }
 }
 
+/* Beige: VM Manager preview, taken from the primary monitor's next blit */
+static std::atomic<bool> preview_pending { false };
+static QString           preview_path;
+static std::mutex        preview_mutex;
+
+void
+RendererStack::requestPreview(const QString &path)
+{
+    {
+        std::lock_guard<std::mutex> lock(preview_mutex);
+        preview_path = path;
+    }
+    preview_pending = true;
+    device_force_redraw();
+}
+
+static void
+preview_save(const QImage &frame)
+{
+    QString path;
+    {
+        std::lock_guard<std::mutex> lock(preview_mutex);
+        path = preview_path;
+    }
+    if (path.isEmpty())
+        return;
+    const QImage scaled = ((frame.width() > 640) || (frame.height() > 480)) ? frame.scaled(640, 480, Qt::KeepAspectRatio, Qt::SmoothTransformation) : frame;
+    QSaveFile    file(path);
+    if (file.open(QIODevice::WriteOnly) && scaled.save(&file, "PNG"))
+        file.commit();
+}
+
 // called from blitter thread
 void
 RendererStack::blit(int x, int y, int w, int h)
@@ -888,6 +922,12 @@ RendererStack::blit(int x, int y, int w, int h)
         const QImage copy = pixels.copy();
         QMetaObject::invokeMethod(this, [copy] { util::copyImageToClipboard(copy); }, Qt::QueuedConnection);
         --m_monitor->mon_screenshots_raw_clipboard;
+    }
+    if ((m_monitor == video_primary_monitor) && preview_pending.exchange(false)) {
+        const int    stride = rendererWindow->getBytesPerRow();
+        const QImage pixels(imagebits + y * stride + x * 4, w, h, stride, QImage::Format_RGB32);
+        const QImage copy = pixels.copy();
+        QMetaObject::invokeMethod(qApp, [copy] { preview_save(copy); }, Qt::QueuedConnection);
     }
     video_blit_complete_monitor(m_monitor);
     emit blitToRenderer(currentBuf, sx, sy, sw, sh);

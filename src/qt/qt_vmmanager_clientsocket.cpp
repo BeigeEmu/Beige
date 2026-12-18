@@ -192,6 +192,9 @@ VMManagerClientSocket::jsonReceived(const QJsonObject &json)
             qDebug("TakeScreenshot command received from manager");
             emit take_screenshot();
             break;
+        case VMManagerProtocol::ManagerMessage::UpdatePreview:
+            emit update_preview();
+            break;
         case VMManagerProtocol::ManagerMessage::RequestStatus:
             qDebug("Status request command received from manager");
             break;

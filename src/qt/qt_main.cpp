@@ -74,8 +74,9 @@ extern "C" {
 #include <beige/acpi.h>
 }
 
+#include "qt_rendererstack.hpp"
+#include <QDir>
 #ifdef Q_OS_WINDOWS
-#    include "qt_rendererstack.hpp"
 #    include "qt_winrawinputfilter.hpp"
 #    include "qt_winmanagerfilter.hpp"
 #    include <beige/win.h>
@@ -822,6 +823,9 @@ main(int argc, char *argv[])
         QObject::connect(&manager_socket, &VMManagerClientSocket::take_screenshot, main_window, [main_window]() {
             if (auto *action = main_window->findChild<QAction *>("actionTake_screenshot"))
                 action->trigger();
+        });
+        QObject::connect(&manager_socket, &VMManagerClientSocket::update_preview, main_window, []() {
+            RendererStack::requestPreview(QDir(QString::fromUtf8(usr_path)).filePath("vmm-preview.png"));
         });
         QObject::connect(&manager_socket, &VMManagerClientSocket::request_shutdown, main_window, &MainWindow::close);
         QObject::connect(&manager_socket, &VMManagerClientSocket::force_shutdown, []() {

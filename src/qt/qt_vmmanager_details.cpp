@@ -433,7 +433,7 @@ VMManagerDetails::reset()
     moreButton->setEnabled(false);
     paintPrimary(primaryButton, Workbench::running());
     tabBar->setEnabled(false);
-    screenshot->setShot(QString(), false, {});
+    screenshot->setScreen({}, WbScreenshot::Mode::Off, {});
     screenshot->startButton->hide();
     clearLayout(tileGrid);
     clearLayout(cardGrid);
@@ -459,6 +459,7 @@ VMManagerDetails::updateData(VMManagerSystem *passed_sysconfig)
     connect(sysconfig, &VMManagerSystem::clientProcessStatusChanged, this, &VMManagerDetails::updateProcessStatus);
     connect(sysconfig, &VMManagerSystem::configurationChanged, this, &VMManagerDetails::onConfigUpdated);
     connect(sysconfig, &VMManagerSystem::itemDataChanged, this, [this] { updateScreenshots(sysconfig); });
+    connect(sysconfig, &VMManagerSystem::previewChanged, this, [this] { updateScreenshots(sysconfig); });
     connect(sysconfig, &VMManagerSystem::eventLogged, this, &VMManagerDetails::updateLog);
 
     tabBar->setEnabled(true);
@@ -530,12 +531,21 @@ VMManagerDetails::updateConfig(VMManagerSystem *passed_sysconfig)
 void
 VMManagerDetails::updateScreenshots(VMManagerSystem *passed_sysconfig)
 {
-    const auto shots = passed_sysconfig->getScreenshots();
-    const bool live  = passed_sysconfig->getProcessStatus() != VMManagerSystem::ProcessStatus::Stopped;
-    if (shots.isEmpty())
-        screenshot->setShot(QString(), live, {});
-    else
-        screenshot->setShot(shots.last().filePath(), live, shots.last().lastModified());
+    WbScreenshot::Mode mode = WbScreenshot::Mode::Live;
+    switch (passed_sysconfig->getProcessStatus()) {
+        case VMManagerSystem::ProcessStatus::Stopped:
+            mode = WbScreenshot::Mode::Off;
+            break;
+        case VMManagerSystem::ProcessStatus::Paused:
+        case VMManagerSystem::ProcessStatus::PausedWaiting:
+            mode = WbScreenshot::Mode::Paused;
+            break;
+        default:
+            break;
+    }
+    if (passed_sysconfig->isSettingsOnly())
+        mode = WbScreenshot::Mode::Off;
+    screenshot->setScreen(passed_sysconfig->preview, mode, passed_sysconfig->previewTime);
     screenshot->startButton->setEnabled(!passed_sysconfig->window_obscured);
 }
 

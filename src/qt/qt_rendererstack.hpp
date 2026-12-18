@@ -49,6 +49,9 @@ public:
 
     /* "Monitor #n", followed by the name its device gave it. */
     static QString monitorName(const monitor_t *monitor);
+    /* Beige: the primary monitor's next frame is saved, scaled down, to path
+       (the VM Manager's preview of a running machine) */
+    static void requestPreview(const QString &path);
     /* The refresh rate or sleep state of a monitor, for its title or the status bar. */
     static QString monitorStatus(const monitor_t *monitor);
     /* Refresh the title of a monitor window from the monitor and its settings. */
