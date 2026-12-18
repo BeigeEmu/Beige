@@ -2966,9 +2966,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     from the old bytes, everything after it from the new map (pccache dropped), interpreted while held
     (`CPU_OVERRIDE_PREFETCH`). `BEIGE_PREFETCH_HOLD=0` turns it off, `BEIGE_PREFETCH_LOG=1` logs each hold. The
     MS-6178's BIOS (W6178IMS.210) has no `_S3_` (S0/S1/S4/S5; setup offers only S1 types), so it sleeps in S1.
-    Open: Windows' Restart after an S3 resume on the 3IWM-E hangs in POST (port 80h C0h; the BIOS ends in its disk
-    code with SS:SP in write-protected shadow, F000:F80D, looping); a Restart without a sleep, or after S1, is fine.
-    After either wake, Intel 6.13 at 256 colours shows a grey palette (the DAC is not restored).
+    Restart after an S3 resume works since 322fdd7398 (`acpi_enter_sleep()` no longer writes FFh to CMOS 0Fh).
+    Not a Beige bug: after either wake, Intel 6.13 at 256 colours shows greys. Its display driver copies its gamma
+    table (identity) to the miniport at any depth, and the miniport loads that into the DAC when the monitor powers
+    on, over the palette GDI has just set (right at 16/32 bpp, grey at 8 bpp; same report).
     Tests: Intel810.GMCH, Intel810.ICH, acpi's ICH variants and `test_ich2_s3_core_well`.
     Biostar M6TSL (`m6tsl`, 2026-11-14; identified from the ROM folder's name, the BIOS's TSL prefix and
     ManualsLib's "Biostar M6TSL 815E" -- the BIOS names no maker): an 815E board (Intel's 810/815 video BIOS
@@ -4171,7 +4172,9 @@ v1aud-dos`, F8 ->
   banks in chain 4) failed with 2401. Also tested: the PC1640's CGA and the 3DBh swap at run time, the JEGA on the AX
   card. The PS/2 P70 runs WfW 3.11 on its plasma (both cores the
   same); it needs its Reference Diskette run once (`BIOS\Motherboard\IBM\PS2 Model P70 386 (8573)`) before its BIOS
-  sees the ESDI disk, whose INT 13h geometry is 64 heads x 32 sectors and stops at 250 cylinders (not explained). Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
+  sees the ESDI disk, whose INT 13h geometry is 64 heads x 32 sectors
+  (give the drive at most 16 heads in the config, e.g. 32, 16, 4000 for 1000 MB: more are cut to 16 silently).
+  Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
