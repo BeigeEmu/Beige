@@ -8,6 +8,7 @@
 extern "C" {
 #include <beige/device.h>
 #include <beige/io.h>
+#include <beige/isapnp.h>
 #include <beige/mem.h>
 #include <beige/rom.h>
 #include <beige/timer.h>
