@@ -509,6 +509,48 @@ if(BUILD_TESTING)
     add_test(NAME ET4000W32.OldCore COMMAND et4000w32_tests legacy)
     set_tests_properties(ET4000W32 ET4000W32.OldCore PROPERTIES TIMEOUT 120)
 
+    # The shared SVGA core against reference copies of itself.
+    add_executable(svga_core_tests
+        vid_svga_core_test.c
+        vid_svga_core_stubs.c
+        svga_ref/vid_svga_render_ref.c
+        svga_ref/vid_svga_mem_ref.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(svga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(svga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Svga.Core.Render COMMAND svga_core_tests --render)
+    add_test(NAME Svga.Core.Memory COMMAND svga_core_tests --memory)
+    set_tests_properties(Svga.Core.Render Svga.Core.Memory PROPERTIES TIMEOUT 120)
+
+    # The renderers of the IBM RGB528, in the same way. Includes its source.
+    add_executable(rgb528_tests
+        vid_ramdac_ibm_rgb528_test.c
+        vid_svga_core_stubs.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(rgb528_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(rgb528_tests PRIVATE m)
+    endif()
+    add_test(NAME Svga.Rgb528 COMMAND rgb528_tests)
+    set_tests_properties(Svga.Rgb528 PROPERTIES TIMEOUT 120)
+
+
     # The same for the Chips & Technologies 65550, 65554, 69000 and 69030.
     add_executable(chips69000_tests
         vid_chips_69000_test.c
@@ -1097,4 +1139,30 @@ if(BUILD_TESTING)
     set_tests_properties(P9100.VgaCore P9100.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
     add_subdirectory(rage128)
+endif()
+
+# It needs no benchmark library, so a test build can make it too, on request.
+add_executable(svga_render_benchmark EXCLUDE_FROM_ALL
+    vid_svga_render_benchmark.c
+    vid_svga_core_stubs.c
+    svga_ref/vid_svga_render_ref.c
+    svga_ref/vid_svga_mem_ref.c
+    ../../src/video/vid_svga.c
+    ../../src/video/vid_svga_render.c
+    ../../src/video/vid_vga_core.c
+)
+target_include_directories(svga_render_benchmark PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    ${PROJECT_BINARY_DIR}/src/include
+)
+# Equal code must take equal time, wherever the linker puts it.
+target_compile_options(svga_render_benchmark PRIVATE
+    $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-falign-functions=64;-falign-loops=64>
+)
+if(NOT MSVC)
+    target_link_libraries(svga_render_benchmark PRIVATE m)
+endif()
+if(BUILD_BENCHMARKS)
+    set_target_properties(svga_render_benchmark PROPERTIES EXCLUDE_FROM_ALL OFF)
 endif()
