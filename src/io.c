@@ -25,6 +25,7 @@
 #define HAVE_STDARG_H
 #include <beige/beige.h>
 #include <beige/io.h>
+#include <beige/mem.h>
 #include <beige/cpu_lock.h>
 #include <beige/device.h>
 #include <beige/timer.h>
@@ -608,8 +609,51 @@ inb(uint16_t port)
     return inb_slow(port);
 }
 
+/* Beige: an I/O write that changed the memory map under the code running
+   (a chipset's PAM write moving the BIOS from ROM to shadow DRAM) leaves the
+   rest of the processor's prefetched line as it was: see
+   mem_prefetch_hold_arm() in mem.c. Only a write from a cached code page can
+   know the old bytes; the page pointer itself stays valid, as a remap moves
+   no memory. */
+typedef struct io_prefetch_t {
+    uint32_t gen;
+    uint32_t page;
+    uint8_t *ptr;
+} io_prefetch_t;
+
+static __inline void
+io_prefetch_begin(io_prefetch_t *s)
+{
+    s->gen  = mem_map_exec_gen;
+    s->page = pccache;
+    s->ptr  = pccache2;
+}
+
+static __inline void
+io_prefetch_end(const io_prefetch_t *s)
+{
+    if (__builtin_expect(s->gen != mem_map_exec_gen, 0) && (s->page < 0xfffffffeU)) {
+        const uint32_t next = cs + cpu_state.pc;
+
+        if ((next >> 12) == s->page)
+            mem_prefetch_hold_arm(next, s->ptr);
+    }
+}
+
+static void outb_body(uint16_t port, uint8_t val);
+
 void
 outb(uint16_t port, uint8_t val)
+{
+    io_prefetch_t pf;
+
+    io_prefetch_begin(&pf);
+    outb_body(port, val);
+    io_prefetch_end(&pf);
+}
+
+static void
+outb_body(uint16_t port, uint8_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     io_t   *p;
@@ -776,8 +820,20 @@ inw(uint16_t port)
     return ret;
 }
 
+static void outw_body(uint16_t port, uint16_t val);
+
 void
 outw(uint16_t port, uint16_t val)
+{
+    io_prefetch_t pf;
+
+    io_prefetch_begin(&pf);
+    outw_body(port, val);
+    io_prefetch_end(&pf);
+}
+
+static void
+outw_body(uint16_t port, uint16_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     io_t   *p;
@@ -988,8 +1044,20 @@ inl(uint16_t port)
     return ret;
 }
 
+static void outl_body(uint16_t port, uint32_t val);
+
 void
 outl(uint16_t port, uint32_t val)
+{
+    io_prefetch_t pf;
+
+    io_prefetch_begin(&pf);
+    outl_body(port, val);
+    io_prefetch_end(&pf);
+}
+
+static void
+outl_body(uint16_t port, uint32_t val)
 {
     BQL_SCOPE(); /* Beige: a processor's turn runs without it (cpu_lock.h) */
     io_t   *p;

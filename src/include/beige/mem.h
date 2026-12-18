@@ -566,6 +566,16 @@ extern int  mem_a20_reset_line;
 extern int  mem_a20_reset_line_fetch;
 extern void mem_a20_reset_line_arm(int open);
 
+/* Beige: the processor's prefetched line, kept across a remap of the code it
+   runs (mem.c, above mem_prefetch_hold_arm()). */
+extern int      mem_prefetch_hold;
+extern uint32_t mem_map_exec_gen;
+extern void     mem_prefetch_hold_arm(uint32_t next, const uint8_t *old);
+extern void     mem_prefetch_hold_end(void);
+extern void     mem_prefetch_hold_leave(void);
+extern int      mem_prefetch_hold_in(uint32_t a);
+extern uint32_t mem_prefetch_hold_read(uint32_t a, int n);
+
 extern void mem_init(void);
 extern void mem_close(void);
 extern void mem_zero(void);
