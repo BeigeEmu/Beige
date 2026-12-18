@@ -4075,6 +4075,60 @@ s3_ma_ext(const s3_t *s3)
     return s3->ma_ext69 ? s3->ma_ext69 : s3->ma_ext;
 }
 
+/* CR35/CR51/CR6A bank: 64 KB in chain 4, 16 KB (a plane's 64 KB) otherwise. On the new core chain 4 is also the
+   enhanced modes' own (ext.chain4: the 928 and 80x whatever SR04 says), as the old code's recalctimings sets
+   svga->chain4: Windows' VDD saves and restores video memory through these banks with SR04 bit 3 clear. */
+static void
+s3_set_banks(s3_t *s3)
+{
+    svga_t *svga = &s3->svga;
+    int     c4   = !!svga->chain4;
+
+    if (s3->core && svga->vgacore)
+        c4 |= ((const vgacore_t *) svga->vgacore)->ext.chain4;
+    svga->write_bank = svga->read_bank = c4 ? (s3->bank << 16) : (s3->bank << 14);
+}
+
+/* Work out the 64 KB page at A0000h from the plain CR35/CR51/CR6A registers and
+   apply it. CR35, CR51 and CR6A stay plain registers (svga->crtc[]); the page is
+   computed here, in one place. On the chips with CR6A (Vision864/868/964/968 and
+   the Trio family, everything >= S3_VISION964 in the enum) a non-zero CR6A field
+   holds CPU base address bits and takes priority over the CR35 bits 3-0 / CR51
+   bits 3-2 fields: bits 6-0 (0x7F) on Vision964/968, bits 5-0 (0x3F) on
+   Vision864/868 and the Trios. CR31 bit 0 = 0 disables the bank registers on
+   these chips, in enhanced mode (CR31 bit 3) as well as in normal VGA mode. */
+static void
+s3_update_bank(s3_t *s3)
+{
+    svga_t *svga = &s3->svga;
+    uint8_t bank = 0;
+
+    if (s3->chip >= S3_TRIO32) {
+        if (svga->crtc[0x31] & 0x01) {
+            if (svga->crtc[0x6a] & 0x3f)
+                bank = svga->crtc[0x6a] & 0x3f;
+            else
+                bank = (svga->crtc[0x35] & 0x0f) | ((svga->crtc[0x51] & 0x0c) << 2);
+        }
+    } else if (s3->chip >= S3_VISION964) {
+        const uint8_t cr6a_mask = ((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868)) ? 0x3f : 0x7f;
+
+        if (svga->crtc[0x31] & 0x01) {
+            if (svga->crtc[0x6a] & cr6a_mask)
+                bank = svga->crtc[0x6a] & cr6a_mask;
+            else
+                bank = (svga->crtc[0x35] & 0x0f) | ((svga->crtc[0x51] & 0x0c) << 2);
+        }
+    } else if ((s3->chip == S3_86C801) || (s3->chip == S3_86C805) || (s3->chip == S3_86C805I)) {
+        bank = (svga->crtc[0x35] & 0x0f) | ((svga->crtc[0x51] & 0x04) << 2);
+    } else {
+        bank = (svga->crtc[0x35] & 0x0f) | ((svga->crtc[0x51] & 0x0c) << 2);
+    }
+
+    s3->bank = bank;
+    s3_set_banks(s3);
+}
+
 /* SR15 bit 4 divides DCLK by 2 on the Trio32/64 and Trio64V+, which halves the
    pixel rate. In the clock-doubled 8-bit mode (SR18 bit 7 set), DCLK / 2 is VCLK
    and the undivided DCLK clocks the pixels out, so the pixel rate stays at DCLK. */
@@ -4192,20 +4246,6 @@ s3_vga_in(s3_t *s3, uint16_t addr)
     return vgacore_in(addr, svga);
 }
 
-/* CR35/CR51/CR6A bank: 64 KB in chain 4, 16 KB (a plane's 64 KB) otherwise. On the new core chain 4 is also the
-   enhanced modes' own (ext.chain4: the 928 and 80x whatever SR04 says), as the old code's recalctimings sets
-   svga->chain4: Windows' VDD saves and restores video memory through these banks with SR04 bit 3 clear. */
-static void
-s3_set_banks(s3_t *s3)
-{
-    svga_t *svga = &s3->svga;
-    int     c4   = !!svga->chain4;
-
-    if (s3->core && svga->vgacore)
-        c4 |= ((const vgacore_t *) svga->vgacore)->ext.chain4;
-    svga->write_bank = svga->read_bank = c4 ? (s3->bank << 16) : (s3->bank << 14);
-}
-
 static void
 s3_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -4279,7 +4319,7 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
             {
                 svga->chain2_write = !(val & 4);
                 svga->chain4 = (svga->chain4 & ~8) | (val & 8);
-                s3_set_banks(s3);
+                s3_update_bank(s3);
 
                 s3_log("Chain4=%02x.\n", svga->chain4);
                 svga_recalctimings(svga);
@@ -4414,6 +4454,9 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                 case 0x31:
                     s3->ma_ext             = (s3->ma_ext & 0x1c) | ((val & 0x30) >> 4);
                     svga->force_dword_mode = !!(val & 0x08);
+                    /* Bit 0 disables the bank registers, so the page must be
+                       worked out again on a write, not only in recalctimings. */
+                    s3_update_bank(s3);
                     /* Bit 3 selects the enhanced (64k at A0000) window instead of the
                        GR06-mapped one; leaving enhanced mode must bring the VGA window
                        back when linear addressing is off (e.g. Win98 full-screen DOS box). */
@@ -4460,29 +4503,23 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                     break;
 
                 case 0x35:
-                    s3->bank = (s3->bank & 0x70) | (val & 0xf);
-                    s3_set_banks(s3);
+                    s3_update_bank(s3);
 
                     s3_log("CRTC35 Chain4=%x, Bank=%02x.\n", svga->chain4, s3->bank);
                     break;
 
                 case 0x51:
-                    if ((s3->chip == S3_86C801) || (s3->chip == S3_86C805) ||
-                        (s3->chip == S3_86C805I)) {
-                        s3->bank   = (s3->bank & 0x6f) | ((val & 0x4) << 2);
+                    if ((s3->chip == S3_86C801) || (s3->chip == S3_86C805) || (s3->chip == S3_86C805I)) {
                         s3->ma_ext = (s3->ma_ext & ~0x4) | ((val & 1) << 2);
                     } else {
-                        s3->bank   = (s3->bank & 0x4f) | ((val & 0xc) << 2);
                         s3->ma_ext = (s3->ma_ext & ~0xc) | ((val & 3) << 2);
                     }
-                    s3_set_banks(s3);
+                    s3_update_bank(s3);
                     break;
 
                 case 0x6a:
-                    if (s3->chip >= S3_VISION964) {
-                        s3->bank = val;
-                        s3_set_banks(s3);
-                    }
+                    if (s3->chip >= S3_VISION964)
+                        s3_update_bank(s3);
                     break;
 
                 case 0x45:
@@ -4885,13 +4922,13 @@ s3_in(uint16_t addr, void *priv)
                 case 0x31:
                     return (svga->crtc[0x31] & 0xcf) | ((s3->ma_ext & 3) << 4);
                 case 0x35:
-                    return (svga->crtc[0x35] & 0xf0) | (s3->bank & 0xf);
+                    return svga->crtc[0x35];
                 case 0x45:
                     s3->hwc_col_stack_fg_pos = 0;
                     s3->hwc_col_stack_bg_pos = 0;
                     return svga->crtc[0x45];
                 case 0x51:
-                    return (svga->crtc[0x51] & 0xf0) | ((s3->bank >> 2) & 0xc) | ((s3->ma_ext >> 2) & 3);
+                    return svga->crtc[0x51];
                 case 0x5c: /* General Output Port Register */
                     temp = svga->crtc[0x5c] & 0xf0;
                     if (((svga->miscout >> 2) & 3) == 0x03)
@@ -4907,7 +4944,8 @@ s3_in(uint16_t addr, void *priv)
                 case 0x69:
                     return s3->ma_ext69;
                 case 0x6a:
-                    return s3->bank;
+                    /* Plain register readback on the chips that have CR6A. */
+                    return (s3->chip >= S3_VISION964) ? svga->crtc[0x6a] : s3->bank;
                 /* Phoenix S3 video BIOS'es seem to expect CRTC registers 6B and 6C
                    to be mirrors of 59 and 5A. */
                 case 0x6b:
