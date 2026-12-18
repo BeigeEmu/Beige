@@ -1903,16 +1903,50 @@ static const device_config_t atiega800p_config[] = {
   // clang-format on
 };
 
+/* Beige: the IBM EGA runs on the VGA/EGA core (vid_ega_ibm.c) unless
+   BEIGE_VGA_LEGACY_CORE=1. Only one IBM EGA is fitted at a time. */
+extern void *ega_core_init(const device_t *info);
+extern void  ega_core_close(void *priv);
+extern void  ega_core_speed_changed(void *priv);
+extern int   vgacore_legacy_forced(void);
+
+static int ega_ibm_core;
+
+static void *
+ega_ibm_init(const device_t *info)
+{
+    ega_ibm_core = !vgacore_legacy_forced();
+    return ega_ibm_core ? ega_core_init(info) : ega_standalone_init(info);
+}
+
+static void
+ega_ibm_close(void *priv)
+{
+    if (ega_ibm_core)
+        ega_core_close(priv);
+    else
+        ega_close(priv);
+}
+
+static void
+ega_ibm_speed_changed(void *priv)
+{
+    if (ega_ibm_core)
+        ega_core_speed_changed(priv);
+    else
+        ega_speed_changed(priv);
+}
+
 const device_t ega_device = {
     .name          = "IBM EGA",
     .internal_name = "ega",
     .flags         = DEVICE_ISA,
     .local         = EGA_IBM,
-    .init          = ega_standalone_init,
-    .close         = ega_close,
+    .init          = ega_ibm_init,
+    .close         = ega_ibm_close,
     .reset         = NULL,
     .available     = ega_standalone_available,
-    .speed_changed = ega_speed_changed,
+    .speed_changed = ega_ibm_speed_changed,
     .force_redraw  = NULL,
     .config        = ega_ibm_config
 };

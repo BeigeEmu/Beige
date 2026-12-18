@@ -31,6 +31,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vga.h>
+#include <beige/vid_vga_core.h>
 #include "cpu.h"
 
 video_timings_t        timing_vga = { .type = VIDEO_ISA, .write_b = 8, .write_w = 16, .write_l = 32, .read_b = 8, .read_w = 16, .read_l = 32 };
@@ -47,6 +48,12 @@ vga_out(uint16_t addr, uint8_t val, void *priv)
     vga_t  *vga  = (vga_t *) priv;
     svga_t *svga = &vga->svga;
     uint8_t old;
+
+    /* Beige: on the VGA core, the core decodes 3Bx/3Dx itself. */
+    if (svga->vgacore && (addr != 0x102)) {
+        vgacore_out(addr, val, svga);
+        return;
+    }
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -117,6 +124,9 @@ vga_in(uint16_t addr, void *priv)
     vga_t  *vga  = (vga_t *) priv;
     svga_t *svga = &vga->svga;
     uint8_t temp = 0xff;
+
+    if (svga->vgacore && (addr != 0x102))
+        return vgacore_in(addr, svga);
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -195,7 +205,7 @@ vga_enable(void *p, uint16_t port)
     xga_t   *xga = (xga_t *) svga->xga;
 
     io_sethandler(0x03c0, 0x0020, vga_in, NULL, NULL, vga_out, NULL, NULL, vga);
-    if (!(svga->miscout & 1))
+    if (svga->vgacore || !(svga->miscout & 1))
         io_sethandler(0x03a0, 0x0020, vga_in, NULL, NULL, vga_out, NULL, NULL, vga);
 
     mem_mapping_enable(&svga->mapping);
@@ -234,6 +244,12 @@ vga_init(const device_t *info, vga_t *vga, int enabled)
     vga->svga.miscout = 0;
 
     vga->svga.vga_enabled = enabled;
+
+    /* Beige: the IBM VGA runs on the VGA core (vid_vga_core.c), unless the
+       device asks for the old one (info->local & 1) or BEIGE_VGA_LEGACY_CORE=1. */
+    if (!(info->local & 1) && !vgacore_legacy_forced()) {
+        vgacore_init(&vga->svga, (info->flags & DEVICE_MCA) ? VGACORE_IRQ_LEVEL : 0);
+    }
 }
 
 static void *
@@ -289,6 +305,7 @@ vga_close(void *priv)
 {
     vga_t *vga = (vga_t *) priv;
 
+    vgacore_close(&vga->svga);
     svga_close(&vga->svga);
 
     free(vga);
@@ -329,6 +346,22 @@ const device_t ps1vga_device = {
     .internal_name = "ps1vga",
     .flags         = DEVICE_ISA,
     .local         = 0,
+    .init          = ps1vga_init,
+    .close         = vga_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = vga_speed_changed,
+    .force_redraw  = vga_force_redraw,
+    .config        = NULL
+};
+
+/* Beige: the PS/2 P70/P75's VGA keeps the old core: the plasma panel
+   (vid_ibm_plasma.c) wraps the old core's renderer. */
+const device_t ps1vga_mca_legacy_device = {
+    .name          = "IBM PS/1 VGA",
+    .internal_name = "ps1vga_mca_legacy",
+    .flags         = DEVICE_MCA,
+    .local         = 1,
     .init          = ps1vga_init,
     .close         = vga_close,
     .reset         = NULL,

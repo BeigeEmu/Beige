@@ -42,6 +42,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_xga_device.h>
 
 void svga_doblit(int wx, int wy, svga_t *svga);
@@ -104,6 +105,11 @@ svga_text_mode(uint32_t *base)
 void
 svga_set_poll(svga_t *svga)
 {
+    /* Beige: a VGA core card runs the core's own poll. */
+    if (svga->vgacore) {
+        vgacore_set_poll(svga);
+        return;
+    }
     svga_log("SVGA Timer activated, enabled?=%x.\n", timer_is_enabled(&svga->timer));
     timer_set_callback(&svga->timer, svga_poll);
     if (!timer_is_enabled(&svga->timer))
@@ -189,6 +195,67 @@ svga_set_override(svga_t *svga, int val)
         svga->monitor->mon_overscan_x = svga->monitor->mon_overscan_y = 16;
     /* Override turned off, fix overcan X and Y to 16. */
 #endif
+}
+
+/* Beige: the 8514/A and XGA beside a VGA core card (vid_vga_core.c): what
+   svga_recalctimings() does for them, without the VGA's own timings (the
+   core has its own). Returns 1 when a coprocessor drives the core's monitor
+   (its poll is set); 0 when the VGA does (the caller sets the VGA's poll). */
+static void
+svga_coproc_times(double h_total, double h_disp_time, double clock, uint64_t *on, uint64_t *off)
+{
+    double c   = clock * 8.0;
+    double don = h_disp_time * c;
+    double dof = (h_total - h_disp_time) * c;
+
+    *on  = (uint64_t) (int64_t) round(don);
+    *off = (uint64_t) (int64_t) round(dof);
+    if (*on < TIMER_USEC)
+        *on = TIMER_USEC;
+    if (*off < TIMER_USEC)
+        *off = TIMER_USEC;
+}
+
+int
+svga_coproc_recalctimings(svga_t *svga)
+{
+    ibm8514_t *dev  = (ibm8514_t *) svga->dev8514;
+    xga_t     *xga  = (xga_t *) svga->xga;
+    int        has8514 = ibm8514_active && (dev != NULL);
+    int        hasxga  = xga_active && (xga != NULL);
+
+    if (has8514 && (IBM_8514A || ATI_8514A_ULTRA))
+        ibm8514_recalctimings(svga);
+    if (hasxga)
+        xga_recalctimings(svga);
+
+    if (has8514 && dev->output) {
+        /* On its own monitor: the VGA keeps the core's. */
+        if (dev->on)
+            svga_coproc_times((double) (uint32_t) dev->h_total, (double) (uint32_t) dev->h_disp_time,
+                              svga->clock_8514, &dev->dispontime, &dev->dispofftime);
+        ibm8514_output_recalctimings(svga);
+        has8514 = 0;
+    }
+
+    if (svga->override)
+        return 0;
+
+    if (has8514 && dev->on) {
+        svga_coproc_times((double) (uint32_t) dev->h_total, (double) (uint32_t) dev->h_disp_time,
+                          svga->clock_8514, &dev->dispontime, &dev->dispofftime);
+        svga->monitor->mon_interlace = !!dev->interlace;
+        ibm8514_set_poll(svga);
+        return 1;
+    }
+    if (hasxga && xga->on) {
+        svga_coproc_times((double) (uint32_t) xga->h_total, (double) (uint32_t) xga->h_disp_time,
+                          svga->clock_xga, &xga->dispontime, &xga->dispofftime);
+        svga->monitor->mon_interlace = !!xga->interlace;
+        xga_set_poll(svga);
+        return 1;
+    }
+    return 0;
 }
 
 void
@@ -842,6 +909,12 @@ svga_recalctimings(svga_t *svga)
 #endif
     int              old_monitor_overscan_x = svga->monitor->mon_overscan_x;
     int              old_monitor_overscan_y = svga->monitor->mon_overscan_y;
+
+    /* Beige: a VGA core card has its own timings. */
+    if (svga->vgacore) {
+        vgacore_recalctimings(svga);
+        return;
+    }
 
     if (svga->adv_flags & FLAG_PRECISETIME) {
 #ifdef USE_DYNAREC
