@@ -1029,9 +1029,206 @@ test_svga_banks(void)
     sv.ven_mem_enabled = NULL;
 }
 
+/* ---- the SVGA extensions (vgacore_t.ext) ------------------------------ */
+
+static int ext_what;
+static void
+ext_hook(svga_t *svga)
+{
+    vgacore_t *c = CORE(svga);
+
+    switch (ext_what) {
+        case 1: /* 8 bytes a character, units of 8 bytes */
+            c->ext.pix8        = 1;
+            c->ext.start_shift = 1;
+            c->ext.start_hi    = 0x10000;
+            c->ext.row_mul     = 4;
+            break;
+        case 2: /* interlaced */
+            c->ext.ilace = 1;
+            break;
+        case 3: /* 16 dots a character clock, planar */
+            c->ext.hmul       = 2;
+            c->ext.row_mul    = 4;
+            c->ext.spare_disp = 1;
+            break;
+        case 4: /* packed 4-bit pixels */
+            c->ext.hmul  = 2;
+            c->ext.pix4p = 1;
+            break;
+        case 5: /* 4 colours */
+            c->ext.hmul = 2;
+            c->ext.pix2 = 1;
+            break;
+        case 6:
+            c->ext.half_dots = 1;
+            c->ext.chain4    = 1;
+            c->ext.ma_mask   = 0xff;
+            break;
+        case 7: /* chain 4 writes a nibble: four pixels of two colours */
+            c->ext.expand    = 1;
+            c->ext.expand_fg = 0x0e;
+            c->ext.expand_bg = 0x21;
+            break;
+        case 8:
+            c->ext.spare_disp = 1;
+            break;
+        default:
+            break;
+    }
+}
+
+static vgacore_t *
+ext_setup(int what, uint32_t flags, int mode13)
+{
+    vgacore_t *c;
+
+    setup_vram = 1024 << 10;
+    setup(flags);
+    setup_vram = 256 << 10;
+    c              = CORE(&sv);
+    ext_what       = what;
+    c->timing_hook = ext_hook;
+    if (mode13)
+        set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    else
+        set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    for (int i = 0; i < 256; i++)
+        set_dac(i, i & 0x3f, i >> 6, 0);
+    return c;
+}
+
+static uint32_t
+dac_px(int i)
+{
+    return makecol32(six_to_8[i & 0x3f], six_to_8[i >> 6], 0);
+}
+
+static void
+test_ext(void)
+{
+    vgacore_t *c;
+    int        ok;
+    uint64_t   ticks;
+
+    /* Packed chain 4: byte A at offset A / 4, shown there in doubleword mode. */
+    c = ext_setup(0, VGACORE_PACKED_C4, 1);
+    sv.write_bank = 0x10000;
+    vgacore_write(0xa0005, 0x66, &sv);
+    CHECK(sv.vram[0x10005] == 0x66, "packed chain 4 is linear: %02x", sv.vram[0x10005]);
+    out(0x3d4, 0x0c);
+    out(0x3d5, 0x40);
+    run_frames(2);
+    CHECK(px(c->act_x + 10, c->act_y) == dac_px(0x66), "packed chain 4 in mode 13h from counter 4000h");
+
+    /* Colour expansion: bit 3 is the left pixel, bits 7-4 do nothing. */
+    c = ext_setup(7, VGACORE_PACKED_C4, 1);
+    vgacore_write(0xa0008, 0xfa, &sv);
+    CHECK((sv.vram[8] == 0x0e) && (sv.vram[9] == 0x21) && (sv.vram[10] == 0x0e) && (sv.vram[11] == 0x21) && !sv.vram[7] && !sv.vram[12],
+          "expansion: %02x %02x %02x %02x", sv.vram[8], sv.vram[9], sv.vram[10], sv.vram[11]);
+
+    /* Blanking that starts inside the display: clips it, but not with spare_disp. */
+    for (int k = 0; k < 2; k++) {
+        c = ext_setup(k ? 8 : 0, 0, 0);
+        out(0x3d4, 0x11);
+        out(0x3d5, 0x0c);
+        out(0x3d4, 0x15);
+        out(0x3d5, 0xdd);
+        run_frames(2);
+        CHECK(core_priv(c)->vvis[479] == k && core_priv(c)->vvis[0] == 1, "vertical blanking in the display, spare_disp %d: %d", k, core_priv(c)->vvis[479]);
+    }
+
+    /* 256 colours at a dot a pixel. */
+    c = ext_setup(1, VGACORE_PACKED_C4, 0);
+    for (int i = 0; i < 1280; i++)
+        sv.vram[((0x10000 << 1) << 2) + i] = i * 7;
+    run_frames(2);
+    ok = 1;
+    for (int i = 0; i < 640; i++)
+        ok &= (px(c->act_x + i, c->act_y) == dac_px((i * 7) & 0xff)) && (px(c->act_x + i, c->act_y + 1) == dac_px(((i + 640) * 7) & 0xff));
+    CHECK(c->act_w == 640 && c->act_h == 480, "pix8: %dx%d", c->act_w, c->act_h);
+    CHECK(ok, "pix8: two lines of 640 bytes from the extended start address");
+    in(0x3da);
+    out(0x3c0, 0x33);
+    out(0x3c0, 0x04);
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == dac_px(14), "pix8: panning 4 is two pixels");
+    /* A CPU write into a line's second address must not be skipped. */
+    out(0x3c0, 0x33);
+    out(0x3c0, 0x00);
+    run_frames(2);
+    sv.write_bank = 0x20000;
+    out(0x3c4, 2);
+    out(0x3c5, 0x01);
+    vgacore_write(0xa0001, 0xa5, &sv);
+    run_frames(1);
+    CHECK(px(c->act_x + 4, c->act_y) == dac_px(0xa5), "pix8: a write to the second address shows");
+
+    /* Interlaced: 480 lines a field, 960 rows; a field draws every other one. */
+    c = ext_setup(2, 0, 0);
+    for (int y = 0; y < 960; y++)
+        sv.vram[(y * 80) << 2] = (y & 1) ? 0x80 : 0x40; /* dot 0 on odd rows, dot 1 on even ones */
+    run_frames(3);
+    ok = 1;
+    for (int y = 0; y < 960; y++)
+        ok &= (px(c->act_x, c->act_y + y) == ((y & 1) ? dac_px(1) : dac_px(0))) && (px(c->act_x + 1, c->act_y + y) == ((y & 1) ? dac_px(0) : dac_px(1)));
+    CHECK(c->act_h == 960 && mon.mon_interlace, "interlaced: %d rows", c->act_h);
+    CHECK(ok, "interlaced: both fields' rows in place");
+    {
+        int drawn = 0;
+
+        for (int l = 0; l < c->vtotal * 2; l++) {
+            drawn += (c->line_y >= 0) && !core_priv(c)->line_skip;
+            run_lines(1);
+        }
+        CHECK(drawn == 0, "interlaced: an unchanged picture is skipped in both fields (%d drawn)", drawn);
+    }
+
+    /* 16 dots a character clock. */
+    c = ext_setup(0, 0, 0);
+    ticks = c->char_ticks;
+    c = ext_setup(3, 0, 0);
+    for (int i = 0; i < 160; i++)
+        sv.vram[(160 + i) << 2] = 0x80;
+    run_frames(2);
+    ok = 1;
+    for (int i = 0; i < 160; i++)
+        ok &= px(c->act_x + i * 8, c->act_y + 1) == dac_px(1);
+    CHECK(c->act_w == 1280 && c->htotal == 200, "16 dots a character: %d wide, %d characters", c->act_w, c->htotal);
+    CHECK(c->char_ticks == ticks, "... at the same dot clock");
+    CHECK(ok, "16 dots a character: row 1 from 160 addresses on");
+
+    /* Packed 4-bit pixels: the low nibble is the even pixel. */
+    c = ext_setup(4, 0, 0);
+    sv.vram[0] = 0x21;
+    sv.vram[1] = 0x43;
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == dac_px(0x01) && px(c->act_x + 1, c->act_y) == dac_px(0x20) &&
+          px(c->act_x + 2, c->act_y) == dac_px(0x03) && px(c->act_x + 3, c->act_y) == dac_px(0x40), "packed 4-bit pixels");
+
+    /* 4 colours: even pixels in planes 2-3, odd ones in planes 0-1. */
+    c = ext_setup(5, 0, 0);
+    sv.vram[0] = 0x01; /* plane 0, column 7: pixel 15 */
+    sv.vram[3] = 0x80; /* plane 3, column 0: pixel 0 */
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == dac_px(2) && px(c->act_x + 1, c->act_y) == dac_px(0), "4 colours: pixel 0 from planes 2-3");
+    CHECK(px(c->act_x + 15, c->act_y) == dac_px(1) && px(c->act_x + 14, c->act_y) == dac_px(0), "4 colours: pixel 15 from planes 0-1");
+
+    /* Dots in pairs, forced chain 4, the counter's width. */
+    c = ext_setup(6, VGACORE_PACKED_C4, 1);
+    out(0x3c4, 4);
+    out(0x3c5, 0x06);
+    vgacore_write(0xa0005, 0x66, &sv);
+    run_frames(2);
+    CHECK(sv.vram[5] == 0x66, "chain 4 forced by the card");
+    CHECK(c->act_w == 320 && px(c->act_x + 5, c->act_y) == dac_px(0x66), "half_dots: %d wide", c->act_w);
+    CHECK(vgacore_char_addr(&sv, 0x105) == 5, "the address counter wraps at its width");
+}
+
 int
 main(void)
 {
+    test_ext();
     test_mode3_geometry();
     test_mode3_text();
     test_ninth_dot();

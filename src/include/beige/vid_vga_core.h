@@ -43,6 +43,7 @@
 #define VGACORE_IRQ_LEVEL   0x0002 /* the retrace interrupt is level triggered (MCA) */
 #define VGACORE_NO_IRQ      0x0004 /* no interrupt line wired */
 #define VGACORE_BLANK_CLIP  0x0008 /* horizontal blanking ends at the line's end and never covers the active display */
+#define VGACORE_PACKED_C4   0x0010 /* chain 4 (and doubleword mode) packs: CPU byte A is plane A & 3, offset A >> 2 */
 
 /* EGA monitor kinds (vgacore_t.ega_monitor). */
 #define VGACORE_MON_ECD     0 /* Enhanced Color Display: 64 colours at 350 lines, CGA colours at 200 */
@@ -141,6 +142,29 @@ typedef struct vgacore_t {
     uint8_t  feature_ctl;   /* Feature Control (3?A write) */
     uint8_t  vga_enable_3c3; /* 3C3 bit 0 */
     uint8_t  gpos[2];       /* EGA graphics 1 and 2 position registers */
+
+    /* An SVGA card's extensions. Set back to IBM's values at every
+       recalctimings, before timing_hook, which sets what the card's own
+       registers ask for (a card calls svga_recalctimings() when they change). */
+    struct {
+        uint32_t ma_mask;     /* the address counter's width (all ones: no limit but the memory) */
+        uint32_t start_hi;    /* start address bits past CR0C/0D, ORed in when it is latched */
+        uint32_t cursor_hi;   /* the same for the cursor address */
+        int      start_shift; /* the start address is in units of 1 << start_shift addresses */
+        int      row_mul;     /* CR13 units a character row (interlaced: a row of the whole picture) moves on by: 2 */
+        int      hmul;        /* 2: 16 dots a character clock, shown as two 8-dot characters */
+        int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */
+        int      spare_disp;  /* blanking never covers the display */
+        int      pix8;        /* 256 colours at a dot a pixel: 8 bytes (2 addresses) a character, straight to the DAC */
+        int      pix4p;       /* packed 4-bit pixels, even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC n0h */
+        int      pix2;        /* 4 colours at 16 dots an address: planes 3-2, then 1-0, make each two dots (with hmul 2) */
+        int      half_dots;   /* the dots come in pairs at a fast clock: show one of each */
+        int      chain4;      /* chain 4 whatever SR04 bit 3 says */
+        int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
+        uint8_t  expand_fg;
+        uint8_t  expand_bg;
+    } ext;
+    int field;                  /* interlaced: the field being drawn (1: the odd rows) */
 
     void    *frame_priv_internal; /* the core's own tables (vid_vga_core.c) */
 

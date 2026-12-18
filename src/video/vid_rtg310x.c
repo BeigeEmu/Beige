@@ -26,6 +26,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 #define RTG_3105_BIOS_ROM_PATH "roms/video/rtg/RTG3105I.VBI"
 #define RTG_3106_BIOS_ROM_PATH "roms/video/rtg/realtekrtg3106.BIN"
@@ -296,11 +297,186 @@ rtg_recalctimings(svga_t *svga)
     }
 }
 
+/* On the VGA core (vid_vga_core.c). Registers: Info\Specs\Video\Realtek
+   (vgadoc), XFree86 3.3.6 rt_driver.c, and the BIOSes' mode tables. */
+
+static double
+rtg_core_clock(svga_t *svga, int sel)
+{
+    /* The clocks XFree86 measured are these over GR0B bits 0-1 (1, 1.5, 2,
+       4): the IBM modes run at half of 50.35/56.644 MHz (GR0B = 2), and the
+       RTG3106's 640x480x256 at two clocks a pixel at the whole (GR0B = 0). */
+    static const double hz[8]  = { 50350000.0, 56644000.0, 44900000.0, 71600000.0, 73000000.0, 64000000.0, 84000000.0, 79000000.0 };
+    static const double div[4] = { 1.0, 1.5, 2.0, 4.0 };
+
+    return hz[sel | ((svga->gdcreg[0x0c] & 0x20) >> 3)] / div[svga->gdcreg[0x0b] & 0x03];
+}
+
+static void
+rtg_core_timing(svga_t *svga)
+{
+    const rtg_t *dev = (rtg_t *) svga->priv;
+    vgacore_t   *c   = (vgacore_t *) svga->vgacore;
+    uint8_t      r19 = svga->crtc[0x19];
+    int          gfx = svga->gdcreg[0x06] & 0x01;
+
+    /* CR19: bit 1 counts past 64K addresses, bits 4 and 6 are start address
+       bits 16 and 17. */
+    if (!(r19 & 0x02))
+        c->ext.ma_mask = 0xffff;
+    c->ext.start_hi = ((uint32_t) (r19 & 0x10) << 12) | ((uint32_t) (r19 & 0x40) << 11);
+
+    if (gfx && (svga->gdcreg[0x0c] & 0x10)) {
+        /* Twice the memory a character clock: 8 pixels of 256 colours, 16 of
+           16. The RTG3106 then counts in 8 bytes (its 800x600x256 has CR13 =
+           32h), the RTG3105 still in 4 (640x400x256: 50h). */
+        if (svga->gdcreg[0x05] & 0x40)
+            c->ext.pix8 = 1;
+        else
+            c->ext.hmul = 2;
+        if (dev->type == 2) {
+            c->ext.start_shift = 1;
+            c->ext.row_mul     = 4;
+        }
+    } else if (gfx && (svga->gdcreg[0x05] & 0x40) && (r19 & 0x02))
+        c->ext.half_dots = 1; /* 4 pixels a character clock, two clocks each */
+
+    /* Colour expansion: both BIOSes draw 256-colour text with GR0C bit 3 set
+       and the colours in GR0D and GR0E, a nibble (bit 3 the left pixel)
+       written at every fourth pixel's address. */
+    c->ext.expand    = (svga->gdcreg[0x0c] & 0x08) && (svga->seqregs[0x04] & 0x08);
+    c->ext.expand_fg = svga->gdcreg[0x0d];
+    c->ext.expand_bg = svga->gdcreg[0x0e];
+
+    if (r19 & 0x01) {
+        /* Interlaced: CR13 is two scanlines. */
+        c->ext.ilace = 1;
+        c->ext.row_mul >>= 1;
+    }
+}
+
+static uint8_t
+rtg_core_in(uint16_t addr, void *priv)
+{
+    rtg_t  *dev  = (rtg_t *) priv;
+    svga_t *svga = &dev->svga;
+    uint8_t idx  = svga->crtcreg & 0x3f;
+
+    switch (addr) {
+        case 0x3cf:
+            if (svga->gdcaddr == 0x0c)
+                return svga->gdcreg[0x0c] | 0x04;
+            if (svga->gdcaddr > 0x08)
+                return svga->gdcreg[svga->gdcaddr];
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if ((addr == 0x3d5) != (svga->miscout & 1))
+                break;
+            if (idx == 0x1a)
+                return dev->type << 6;
+            if (idx == 0x1e)
+                return (svga->crtc[0x1e] & ~0x03) | ((dev->vram_size == 1024) ? 0x02 : ((dev->vram_size == 512) ? 0x01 : 0x00));
+            if ((idx > 0x18) && (idx != 0x22) && (idx != 0x24) && (idx != 0x26))
+                return svga->crtc[idx];
+            break;
+
+        case 0x3b6:
+        case 0x3d6:
+            if ((addr == 0x3d6) == (svga->miscout & 1))
+                return dev->bank3d6;
+            break;
+        case 0x3b7:
+        case 0x3d7:
+            if ((addr == 0x3d7) == (svga->miscout & 1))
+                return dev->bank3d7;
+            break;
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+static void
+rtg_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    rtg_t  *dev  = (rtg_t *) priv;
+    svga_t *svga = &dev->svga;
+    uint8_t idx  = svga->crtcreg & 0x3f;
+
+    switch (addr) {
+        case 0x3cf:
+            if (svga->gdcaddr > 0x08) {
+                if (svga->gdcreg[svga->gdcaddr] == val)
+                    return;
+                vgacore_catch_up(svga);
+                svga->gdcreg[svga->gdcaddr] = val;
+                if (svga->gdcaddr == 0x0f)
+                    rtg_recalcbanking(dev);
+                else
+                    svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (((addr == 0x3d5) == (svga->miscout & 1)) && (idx > 0x18)) {
+                if (svga->crtc[idx] == val)
+                    return;
+                vgacore_catch_up(svga);
+                svga->crtc[idx] = val;
+                if (idx == 0x19)
+                    svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3b6:
+        case 0x3d6:
+            if ((addr == 0x3d6) == (svga->miscout & 1)) {
+                dev->bank3d6 = val;
+                rtg_recalcbanking(dev);
+            }
+            return;
+        case 0x3b7:
+        case 0x3d7:
+            if ((addr == 0x3d7) == (svga->miscout & 1)) {
+                dev->bank3d7 = val;
+                rtg_recalcbanking(dev);
+            }
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+}
+
+static void
+rtg_core_start(rtg_t *dev)
+{
+    vgacore_t *c;
+
+    /* Chain 4 packs: the BIOSes write 256-colour text with the planes'
+       write masks at a pixel's address / 4. */
+    vgacore_init(&dev->svga, VGACORE_PACKED_C4);
+    c              = (vgacore_t *) dev->svga.vgacore;
+    c->clock_hz    = rtg_core_clock;
+    c->timing_hook = rtg_core_timing;
+    svga_recalctimings(&dev->svga);
+}
+
 static void *
 rtg_init(const device_t *info)
 {
     const char *fn;
     rtg_t      *dev;
+    int         core = !vgacore_legacy_forced();
 
     dev = (rtg_t *) calloc(1, sizeof(rtg_t));
     dev->name = info->name;
@@ -313,20 +489,20 @@ rtg_init(const device_t *info)
             dev->vram_size = device_get_config_int("memory");
             video_inform_card(&dev->svga.timing, &timing_rtg_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, dev->vram_size << 10,
-                      rtg_recalctimings, rtg_in, rtg_out,
+                      core ? NULL : rtg_recalctimings, core ? rtg_core_in : rtg_in, core ? rtg_core_out : rtg_out,
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
-                          rtg_in, NULL, NULL, rtg_out, NULL, NULL, dev);
+                          core ? rtg_core_in : rtg_in, NULL, NULL, core ? rtg_core_out : rtg_out, NULL, NULL, dev);
             break;
         case 2: /* ISA RTG3106 */
             fn        = RTG_3106_BIOS_ROM_PATH;
             dev->vram_size = device_get_config_int("memory");
             video_inform_card(&dev->svga.timing, &timing_rtg_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, dev->vram_size << 10,
-                      rtg_recalctimings, rtg_in, rtg_out,
+                      core ? NULL : rtg_recalctimings, core ? rtg_core_in : rtg_in, core ? rtg_core_out : rtg_out,
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
-                          rtg_in, NULL, NULL, rtg_out, NULL, NULL, dev);
+                          core ? rtg_core_in : rtg_in, NULL, NULL, core ? rtg_core_out : rtg_out, NULL, NULL, dev);
             break;
 
         default:
@@ -335,8 +511,10 @@ rtg_init(const device_t *info)
 
     dev->svga.bpp     = 8;
     dev->svga.miscout = 0;
+    if (core)
+        rtg_core_start(dev);
 
-    dev->vram_mask = dev->vram_size - 1;
+    dev->vram_mask = (dev->vram_size << 10) - 1;
 
     rom_init(&dev->bios_rom, fn,
              0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
@@ -349,6 +527,7 @@ rtg_close(void *priv)
 {
     rtg_t *dev = (rtg_t *) priv;
 
+    vgacore_close(&dev->svga);
     svga_close(&dev->svga);
 
     free(dev);
@@ -367,6 +546,7 @@ rtg_force_redraw(void *priv)
 {
     rtg_t *dev = (rtg_t *) priv;
 
+    vgacore_invalidate(&dev->svga);
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
