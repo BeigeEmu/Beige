@@ -4172,7 +4172,9 @@ v1aud-dos`, F8 ->
   banks in chain 4) failed with 2401. Also tested: the PC1640's CGA and the 3DBh swap at run time, the JEGA on the AX
   card. The PS/2 P70 runs WfW 3.11 on its plasma (both cores the
   same); it needs its Reference Diskette run once (`BIOS\Motherboard\IBM\PS2 Model P70 386 (8573)`) before its BIOS
-  sees the ESDI disk, whose INT 13h geometry is 64 heads x 32 sectors and stops at 250 cylinders (not explained). Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
+  sees the ESDI disk, whose INT 13h geometry is 64 heads x 32 sectors
+  (give the drive at most 16 heads in the config, e.g. 32, 16, 4000 for 1000 MB: more are cut to 16 silently).
+  Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
