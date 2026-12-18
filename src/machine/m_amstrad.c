@@ -70,6 +70,10 @@
 #include <beige/video.h>
 #include <beige/vid_cga.h>
 #include <beige/vid_ega.h>
+#include <beige/vid_8514a.h>
+#include <beige/vid_xga.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_mda.h>
 #include <beige/machine.h>
 #include <beige/m_amstrad.h>
@@ -94,7 +98,9 @@ typedef struct amsvid_t {
     rom_t   bios_rom;    /* 1640 */
     cga_t   cga;         /* 1640/200 */
     mda_t   mda;         /* 1512/200/PPC512/640*/
-    ega_t   ega;         /* 1640 */
+    ega_t   ega;         /* 1640, old core */
+    svga_t  svga;        /* 1640, VGA core (Beige) */
+    int     core;        /* 1640: the EGA half runs on the VGA core */
     uint8_t emulation;   /* Which display are we emulating? */
     uint8_t dipswitches; /* DIP switches 1-3 */
     uint8_t crtc_index;  /* CRTC index readback
@@ -200,6 +206,8 @@ static video_timings_t timing_pc1512 = {
     .wait_states = pc1512_video_wait_states
 };
 static video_timings_t timing_pc1640 = { VIDEO_ISA, 8, 16, 32, 8, 16, 32 };
+
+extern int egaswitches; /* vid_ega.c */
 static video_timings_t timing_pc200  = { VIDEO_ISA, 8, 16, 32, 8, 16, 32 };
 
 enum {
@@ -823,6 +831,17 @@ static void
 recalc_timings_1640(amsvid_t *vid)
 {
     cga_recalctimings(&vid->cga);
+    if (vid->core) {
+        /* Beige: the core runs its own line timer; it is started only while
+           the EGA half drives the display. */
+        if (vid->cga_enabled)
+            vid->monitor->mon_overscan_x = vid->monitor->mon_overscan_y = 16;
+        else
+            vgacore_recalctimings(&vid->svga);
+        vid->dispontime  = vid->cga.dispontime;
+        vid->dispofftime = vid->cga.dispofftime;
+        return;
+    }
     ega_recalctimings(&vid->ega);
 
     if (vid->cga_enabled) {
@@ -847,6 +866,39 @@ vid_out_1640(uint16_t addr, uint8_t val, void *priv)
     switch (addr) {
         case 0x03db:
             vid->cga_enabled = val & 0x40;
+            if (vid->core) {
+                /* Beige: the EGA half is a VGA core card; CGA emulation
+                   stops its line timer and its memory window, and the
+                   core takes both back (its window from GR06). */
+                if (vid->cga_enabled) {
+                    timer_disable(&vid->svga.timer);
+                    timer_set_delay_u64(&vid->cga.timer, 0);
+                    mem_mapping_enable(&vid->cga.mapping);
+                    mem_mapping_disable(&vid->svga.mapping);
+                    vid->monitor->mon_overscan_x = vid->monitor->mon_overscan_y = 16;
+                } else {
+                    timer_disable(&vid->cga.timer);
+                    mem_mapping_disable(&vid->cga.mapping);
+                    mem_mapping_enable(&vid->svga.mapping);
+                    switch (vid->svga.gdcreg[6] & 0xc) {
+                        case 0x0:
+                            mem_mapping_set_addr(&vid->svga.mapping, 0xa0000, 0x20000);
+                            break;
+                        case 0x4:
+                            mem_mapping_set_addr(&vid->svga.mapping, 0xa0000, 0x10000);
+                            break;
+                        case 0x8:
+                            mem_mapping_set_addr(&vid->svga.mapping, 0xb0000, 0x08000);
+                            break;
+                        default:
+                            mem_mapping_set_addr(&vid->svga.mapping, 0xb8000, 0x08000);
+                            break;
+                    }
+                    vgacore_invalidate(&vid->svga);
+                    vgacore_recalctimings(&vid->svga);
+                }
+                return;
+            }
             if (vid->cga_enabled) {
                 timer_disable(&vid->ega.timer);
                 timer_set_delay_u64(&vid->cga.timer, 0);
@@ -889,6 +941,8 @@ vid_out_1640(uint16_t addr, uint8_t val, void *priv)
 
     if (vid->cga_enabled)
         cga_out(addr, val, &vid->cga);
+    else if (vid->core)
+        vgacore_out(addr, val, &vid->svga);
     else
         ega_out(addr, val, &vid->ega);
 }
@@ -900,6 +954,8 @@ vid_in_1640(uint16_t addr, void *priv)
 
     if (vid->cga_enabled)
         return (cga_in(addr, &vid->cga));
+    else if (vid->core)
+        return (vgacore_in(addr, &vid->svga));
     else
         return (ega_in(addr, &vid->ega));
 }
@@ -916,18 +972,44 @@ vid_init_1640(amstrad_t *ams)
     rom_init(&vid->bios_rom, "roms/machines/pc1640/40100",
              0xc0000, 0x8000, 0x7fff, 0, 0);
 
-    ega_init(&vid->ega, 9, 0);
-    vid->cga.vram    = vid->ega.vram;
+    /* Beige: the EGA half (an IBM-compatible EGA with an Enhanced Color
+       Display, switches 1001) runs on the VGA core, unless the old core is
+       forced (BEIGE_VGA_LEGACY_CORE=1). */
+    vid->core = !vgacore_legacy_forced();
+    if (vid->core) {
+        vgacore_t *c;
+
+        video_inform_card(&vid->svga.timing, &timing_pc1640, VIDEO_FLAG_TYPE_SPECIAL, vid->monitor);
+        svga_init(&vid_1640_device, &vid->svga, vid, 256 << 10, NULL, vid_in_1640, vid_out_1640, NULL, NULL);
+        vid->svga.bpp     = 8;
+        vid->svga.miscout = 0;
+        vgacore_init(&vid->svga, VGACORE_EGA);
+        c               = vid->svga.vgacore;
+        c->card         = vid;
+        c->ega_switches = 0x09;
+        c->ega_monitor  = VGACORE_MON_ECD;
+        egaswitches     = 0x09;
+        vid->cga.vram   = vid->svga.vram;
+    } else {
+        ega_init(&vid->ega, 9, 0);
+        vid->cga.vram = vid->ega.vram;
+    }
     vid->cga_enabled = 1;
     cga_init(&vid->cga);
-    timer_disable(&vid->ega.timer);
-
-    video_inform_card(&vid->ega.timing, &timing_pc1640, VIDEO_FLAG_TYPE_SPECIAL, vid->monitor);
+    if (vid->core) {
+        /* CGA emulation at power-on: the core is stopped and unmapped. */
+        timer_disable(&vid->svga.timer);
+        mem_mapping_disable(&vid->svga.mapping);
+    } else {
+        timer_disable(&vid->ega.timer);
+        video_inform_card(&vid->ega.timing, &timing_pc1640, VIDEO_FLAG_TYPE_SPECIAL, vid->monitor);
+    }
 
     mem_mapping_add(&vid->cga.mapping, 0xb8000, 0x08000,
                     cga_read, NULL, NULL, cga_write, NULL, NULL, NULL, 0, &vid->cga);
-    mem_mapping_add(&vid->ega.mapping, 0, 0,
-                    ega_read, NULL, NULL, ega_write, NULL, NULL, NULL, 0, &vid->ega);
+    if (!vid->core)
+        mem_mapping_add(&vid->ega.mapping, 0, 0,
+                        ega_read, NULL, NULL, ega_write, NULL, NULL, NULL, 0, &vid->ega);
     io_sethandler(0x03a0, 64,
                   vid_in_1640, NULL, NULL, vid_out_1640, NULL, NULL, vid);
 
@@ -950,7 +1032,11 @@ vid_close_1640(void *priv)
 {
     amsvid_t *vid = (amsvid_t *) priv;
 
-    free(vid->ega.vram);
+    if (vid->core) {
+        vgacore_close(&vid->svga);
+        svga_close(&vid->svga);
+    } else
+        free(vid->ega.vram);
 
     free(vid);
 }

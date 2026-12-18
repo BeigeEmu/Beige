@@ -37,6 +37,14 @@
 #include <beige/vid_ega.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vga.h>
+#include <beige/vid_vga_core.h>
+
+/* Beige: the master EGA on the VGA core (vid_ega_ibm.c). */
+extern void   *ega_core_create_master(const device_t *info, int card, int monitor_type);
+extern svga_t *ega_core_svga(void *priv);
+extern void    ega_core_out(uint16_t addr, uint8_t val, void *priv);
+extern uint8_t ega_core_in(uint16_t addr, void *priv);
+extern void    ega_core_close(void *priv);
 
 /* JEGA internal registers */
 #define RPESL 0x09 /* End Scan Line */
@@ -124,6 +132,8 @@ typedef struct jega_t {
     int       start_scan_upper;
     int       start_scan_count;
     uint8_t  *vram;
+    void     *master;    /* Beige: the master EGA on the VGA core (NULL: the old core) */
+    int       core_text; /* Beige: the text plane is on (core) */
     uint8_t   jfont_sbcs_19[SBCS19_FILESIZE]; /* 8 x 19 font */
     uint8_t   jfont_dbcs_16[DBCS16_FILESIZE]; /* 16 x 16 font. Use dbcs_read/write to access it. */
 } jega_t;
@@ -195,17 +205,169 @@ dbcs_write(uint16_t sjis, int index, uint8_t val, void *priv) {
     jega->jfont_dbcs_16[seq * 32 + index] = val;
 }
 
+#define JEGA_ROW_MAX 512 /* characters in one row */
+
+/* One scanline of JEGA text: n characters of 8 dots from chrs/attrs (curs:
+   the cursor is on that character) into p. Beige: shared by the old core's
+   render override and the VGA core's line hook. */
+static void
+jega_draw_row(jega_t *jega, uint32_t *p, int n, const uint8_t *chrs, const uint8_t *attrs, const uint8_t *curs,
+              int sc, bool blinked, bool crtcreset, const uint32_t *pal, uint8_t mask)
+{
+    const bool attrblink   = ((jega->regs[RMOD2] & 0x20) == 0); /* JEGA specific */
+    const int  charwidth   = 8;
+    bool       chr_wide    = false;
+    int        sc_wide     = sc - jega->start_scan_count;
+    const bool cursoron    = (blinked || jega->cursorblink_disable) &&
+                             (sc >= jega->regs[RCCSL]) && (sc <= jega->regs[RCCEL]);
+    uint32_t   attr_basic  = 0;
+    uint32_t   chr_first   = 0;
+    int        fg          = 0;
+    int        bg          = 0;
+
+    for (int i = 0; i < n; i++) {
+        int      drawcursor = (curs[i] && cursoron);
+        uint32_t chr;
+        uint32_t attr;
+
+        if (!crtcreset) {
+            chr  = chrs[i];
+            attr = attrs[i];
+        } else
+            chr = attr = 0;
+        if (chr_wide) {
+            uint8_t attr_ext = 0;
+            /* the code may be in DBCS */
+            if (jega->regs[RMOD2] & 0x40) {
+                /* Parse JEGA extended attribute */
+                /* Bold | 2x width | 2x height | U/L select | R/L select | - | - | - */
+                attr_ext = attr;
+                if ((attr_ext & 0x30) == 0x30)
+                    sc_wide = sc - jega->start_scan_lower; /* Set top padding of lower 2x character */
+                else if ((attr_ext & 0x30) == 0x20)
+                    sc_wide = sc - jega->start_scan_upper; /* Set top padding of upper 2x character */
+                else
+                    sc_wide = sc - jega->start_scan_count;
+            }
+            if (is_SJIS_2(chr) && sc_wide >= 0 && sc_wide < 16 && sc <= jega->regs[RPESL]) {
+                chr_first <<= 8;
+                chr |= chr_first;
+                /* Vertical wide font (Extended Attribute) */
+                if (attr_ext & 0x20) {
+                    if (attr_ext & 0x10)
+                        sc_wide = (sc_wide >> 1) + 8;
+                    else
+                        sc_wide = sc_wide >> 1;
+                }
+                /* Horizontal wide font (Extended Attribute) */
+                if (attr_ext & 0x40) {
+                    uint32_t dat = dbcs_read(chr, sc_wide, jega);
+                    if (!(attr_ext & 0x08)) { /* right half of character */
+                        dat = dbcs_read(chr, sc_wide + 16, jega);
+                    }
+                    for (int xx = 0; xx < charwidth; xx++) {
+                        p[xx * 2]     = (dat & (0x80 >> xx)) ? fg : bg;
+                        p[xx * 2 + 1] = (dat & (0x80 >> xx)) ? fg : bg;
+                    }
+                } else {
+                    uint32_t dat = dbcs_read(chr, sc_wide, jega);
+                    dat <<= 8;
+                    dat |= dbcs_read(chr, sc_wide + 16, jega);
+                    /* Bold (Extended Attribute) */
+                    if (attr_ext &= 0x80) {
+                        uint32_t dat2 = dat;
+                        dat2 >>= 1;
+                        dat |= dat2;
+                    }
+                    for (int xx = 0; xx < charwidth * 2; xx++)
+                        p[xx] = (dat & (0x8000 >> xx)) ? fg : bg;
+                }
+            } else {
+                /* invalid DBCS code or line space then put blank */
+                for (int xx = 0; xx < charwidth * 2; xx++)
+                    p[xx] = bg;
+            }
+            if (attr_basic & 0x20) { /* vertical line */
+                p[0] = fg;
+            }
+            if ((sc == jega->regs[RPULP]) && (attr_basic & 0x10)) { /* underline */
+                for (int xx = 0; xx < charwidth * 2; xx++)
+                    p[xx] = fg;
+            }
+            chr_wide = false;
+            p += (charwidth * 2);
+        } else {
+            /* SBCS or invalid second byte of DBCS */
+            if (jega->regs[RMOD2] & 0x80) {
+                /* Parse attribute as JEGA */
+                /* Blink | Reverse | V line | U line | (Bit 3-0 is the same as EGA) */
+                /* The background color is always black (transparent in AX-2) */
+                if (drawcursor || attr & 0x40) {
+                    bg = pal[jega->egapal[attr & 0x0f]];
+                    fg = 0;
+                } else {
+                    fg = pal[jega->egapal[attr & 0x0f]];
+                    bg = 0;
+                    if (attr & 0x80) {
+                        bg = 0;
+                        if (blinked)
+                            fg = bg;
+                    }
+                }
+                attr_basic = attr;
+            } else {
+                /* Parse attribute as EGA */
+                /* BInt/Blink | BR | BG | BB | Int/Group | R | G | B */
+                if (drawcursor) {
+                    bg = pal[jega->egapal[attr & 0x0f] & mask];
+                    fg = pal[jega->egapal[attr >> 4] & mask];
+                } else {
+                    fg = pal[jega->egapal[attr & 0x0f] & mask];
+                    bg = pal[jega->egapal[attr >> 4] & mask];
+                    if ((attr & 0x80) && attrblink) {
+                        bg = pal[jega->egapal[(attr >> 4) & 7] & mask];
+                        if (blinked)
+                            fg = bg;
+                    }
+                }
+                attr_basic = 0;
+            }
+
+            if (is_SJIS_1(chr)) {
+                /* the char code maybe in DBCS */
+                chr_first = chr;
+                chr_wide  = true;
+            } else {
+                /* the char code is in SBCS */
+                uint32_t charaddr = chr;
+                // if (jega->attr3_sbcsbank && (attr & 8))
+                //     charaddr |= 0x100;
+                // if (jega->sbcsbank_inv)
+                //     charaddr ^= 0x100;
+                charaddr *= 19;
+
+                uint32_t dat = jega->jfont_sbcs_19[charaddr + sc];
+                for (int xx = 0; xx < charwidth; xx++)
+                    p[xx] = (dat & (0x80 >> xx)) ? fg : bg;
+
+                if (attr_basic & 0x20) /* vertical line */
+                    p[0] = fg;
+
+                if ((sc == jega->regs[RPULP]) && (attr_basic & 0x10)) { /* underline */
+                    for (int xx = 0; xx < charwidth; xx++)
+                        p[xx] = fg;
+                }
+                p += charwidth;
+            }
+        }
+    }
+}
+
 /* Display Adapter Mode 3 Drawing */
 void
 jega_render_text(void *priv)
 {
     jega_t   *jega           = (jega_t *) priv;
-#ifdef USE_DOUBLE_WIDTH_AND_LINE_CHARS
-    uint8_t  *seqregs        = jega->is_vga ? jega->vga.svga.seqregs :
-                                              jega->ega.seqregs;
-    uint8_t  *attrregs       = jega->is_vga ? jega->vga.svga.attrregs :
-                                              jega->ega.attrregs;
-#endif
     uint8_t  *crtc           = jega->is_vga ? jega->vga.svga.crtc :
                                               jega->ega.crtc;
     uint8_t  *vram           = jega->is_vga ? jega->vga.svga.vram :
@@ -245,25 +407,13 @@ jega_render_text(void *priv)
     *lastline_draw = *displine;
 
     if (*fullchange) {
-#ifdef USE_DOUBLE_WIDTH_AND_LINE_CHARS
-        const bool doublewidth   = ((seqregs[1] & 8) != 0);
-        const bool attrlinechars = (attrregs[0x10] & 4);
-#endif
-        const bool attrblink     = ((jega->regs[RMOD2] & 0x20) == 0); /* JEGA specific */
-        const bool crtcreset     = ((crtc[0x17] & 0x80) == 0) || ((jega->regs[RMOD1] & 0x80) == 0);
-        const int  charwidth     = 8;
-        const bool blinked       = *blink & 0x10;
-        uint32_t  *p             = &monitor->target_buffer->line[*displine + *y_add][*x_add];
-        bool       chr_wide      = false;
-        int        sc_wide       = *sc - jega->start_scan_count;
-        const bool cursoron      = (blinked || jega->cursorblink_disable) &&
-                                   (*sc >= jega->regs[RCCSL]) && (*sc <= jega->regs[RCCEL]);
-        uint32_t   attr_basic    = 0;
-        uint32_t   chr_first;
-        int        fg            = 0;
-        int        bg            = 0;
+        const bool crtcreset = ((crtc[0x17] & 0x80) == 0) || ((jega->regs[RMOD1] & 0x80) == 0);
+        uint8_t    chrs[JEGA_ROW_MAX];
+        uint8_t    attrs[JEGA_ROW_MAX];
+        uint8_t    curs[JEGA_ROW_MAX];
+        int        n = 0;
 
-        for (int x = 0; x < (*hdisp + *scrollcache); x += charwidth) {
+        for (int x = 0; (x < (*hdisp + *scrollcache)) && (n < JEGA_ROW_MAX); x += 8, n++) {
             uint32_t addr = 0;
 
             if (jega->is_vga) {
@@ -273,144 +423,86 @@ jega_render_text(void *priv)
             } else
                 addr = jega->ega.remap_func(&jega->ega, *memaddr) & jega->ega.vrammask;
 
-            int drawcursor = ((*memaddr == jega->cursoraddr) && cursoron);
-
-            uint32_t chr;
-            uint32_t attr;
-            if (!crtcreset) {
-                chr  = vram[addr];
-                attr = vram[addr + 1];
-            } else
-                chr = attr = 0;
-            if (chr_wide) {
-                uint8_t attr_ext = 0;
-                /* the code may be in DBCS */
-                if (jega->regs[RMOD2] & 0x40) {
-                    /* Parse JEGA extended attribute */
-                    /* Bold | 2x width | 2x height | U/L select | R/L select | - | - | - */
-                    attr_ext = attr;
-                    if ((attr_ext & 0x30) == 0x30)
-                        sc_wide = *sc - jega->start_scan_lower; /* Set top padding of lower 2x character */
-                    else if ((attr_ext & 0x30) == 0x20)
-                        sc_wide = *sc - jega->start_scan_upper; /* Set top padding of upper 2x character */
-                    else
-                        sc_wide = *sc - jega->start_scan_count;
-                }
-                if (is_SJIS_2(chr) && sc_wide >= 0 && sc_wide < 16 && *sc <= jega->regs[RPESL]) {
-                    chr_first <<= 8;
-                    chr |= chr_first;
-                    /* Vertical wide font (Extended Attribute) */
-                    if (attr_ext & 0x20) {
-                        if (attr_ext & 0x10)
-                            sc_wide = (sc_wide >> 1) + 8;
-                        else
-                            sc_wide = sc_wide >> 1;
-                    }
-                    /* Horizontal wide font (Extended Attribute) */
-                    if (attr_ext & 0x40) {
-                        uint32_t dat = dbcs_read(chr, sc_wide, jega);
-                        if (!(attr_ext & 0x08)) { /* right half of character */
-                            dat = dbcs_read(chr, sc_wide + 16, jega);
-                        }
-                        for (int xx = 0; xx < charwidth; xx++) {
-                            p[xx * 2]     = (dat & (0x80 >> xx)) ? fg : bg;
-                            p[xx * 2 + 1] = (dat & (0x80 >> xx)) ? fg : bg;
-                        }
-                    } else {
-                        uint32_t dat = dbcs_read(chr, sc_wide, jega);
-                        dat <<= 8;
-                        dat |= dbcs_read(chr, sc_wide + 16, jega);
-                        /* Bold (Extended Attribute) */
-                        if (attr_ext &= 0x80) {
-                            uint32_t dat2 = dat;
-                            dat2 >>= 1;
-                            dat |= dat2;
-                        }
-                        for (int xx = 0; xx < charwidth * 2; xx++)
-                            p[xx] = (dat & (0x8000 >> xx)) ? fg : bg;
-                    }
-                } else {
-                    /* invalid DBCS code or line space then put blank */
-                    for (int xx = 0; xx < charwidth * 2; xx++)
-                        p[xx] = bg;
-                }
-                if (attr_basic & 0x20) { /* vertical line */
-                    p[0] = fg;
-                }
-                if ((*sc == jega->regs[RPULP]) && (attr_basic & 0x10)) { /* underline */
-                    for (int xx = 0; xx < charwidth * 2; xx++)
-                        p[xx] = fg;
-                }
-                chr_wide = false;
-                p += (charwidth * 2);
-            } else {
-                /* SBCS or invalid second byte of DBCS */
-                if (jega->regs[RMOD2] & 0x80) {
-                    /* Parse attribute as JEGA */
-                    /* Blink | Reverse | V line | U line | (Bit 3-0 is the same as EGA) */
-                    /* The background color is always black (transparent in AX-2) */
-                    if (drawcursor || attr & 0x40) {
-                        bg = jega->pallook[jega->egapal[attr & 0x0f]];
-                        fg = 0;
-                    } else {
-                        fg = jega->pallook[jega->egapal[attr & 0x0f]];
-                        bg = 0;
-                        if (attr & 0x80) {
-                            bg = 0;
-                            if (blinked)
-                                fg = bg;
-                        }
-                    }
-                    attr_basic = attr;
-                } else {
-                    /* Parse attribute as EGA */
-                    /* BInt/Blink | BR | BG | BB | Int/Group | R | G | B */
-                    if (drawcursor) {
-                        bg = jega->pallook[jega->egapal[attr & 0x0f] & mask];
-                        fg = jega->pallook[jega->egapal[attr >> 4] & mask];
-                    } else {
-                        fg = jega->pallook[jega->egapal[attr & 0x0f] & mask];
-                        bg = jega->pallook[jega->egapal[attr >> 4] & mask];
-                        if ((attr & 0x80) && attrblink) {
-                            bg = jega->pallook[jega->egapal[(attr >> 4) & 7] & mask];
-                            if (blinked)
-                                fg = bg;
-                        }
-                    }
-                    attr_basic = 0;
-                }
-
-                if (is_SJIS_1(chr)) {
-                    /* the char code maybe in DBCS */
-                    chr_first = chr;
-                    chr_wide  = true;
-                } else {
-                    /* the char code is in SBCS */
-                    uint32_t charaddr = chr;
-                    // if (jega->attr3_sbcsbank && (attr & 8))
-                    //     charaddr |= 0x100;
-                    // if (jega->sbcsbank_inv)
-                    //     charaddr ^= 0x100;
-                    charaddr *= 19;
-
-                    uint32_t dat = jega->jfont_sbcs_19[charaddr + *sc];
-                    for (int xx = 0; xx < charwidth; xx++)
-                        p[xx] = (dat & (0x80 >> xx)) ? fg : bg;
-
-                    if (attr_basic & 0x20) /* vertical line */
-                        p[0] = fg;
-
-                    if ((*sc == jega->regs[RPULP]) && (attr_basic & 0x10)) { /* underline */
-                        for (int xx = 0; xx < charwidth; xx++)
-                            p[xx] = fg;
-                    }
-                    p += charwidth;
-                }
-            }
+            curs[n]  = (*memaddr == jega->cursoraddr);
+            chrs[n]  = vram[addr];
+            attrs[n] = vram[addr + 1];
             *memaddr += 4;
         }
         *memaddr &= 0x3ffff;
+
+        jega_draw_row(jega, &monitor->target_buffer->line[*displine + *y_add][*x_add], n, chrs, attrs, curs,
+                      *sc, (*blink & 0x10) != 0, crtcreset, jega->pallook, mask);
     }
+}
+
+/* Beige: the same text on the VGA core, drawn over the display part of the
+   line the core made (its line_render hook). The master's own EGA colours
+   (the monitor's 64-colour table) stand for the old core's lookup. */
+static void
+jega_core_line(svga_t *svga)
+{
+    jega_t          *jega = (jega_t *) svga->priv_parent;
+    const vgacore_t *c    = svga->vgacore;
+    uint8_t          chrs[JEGA_ROW_MAX];
+    uint8_t          attrs[JEGA_ROW_MAX];
+    uint8_t          curs[JEGA_ROW_MAX];
+    uint32_t         row[JEGA_ROW_MAX * 8 + 16];
+    uint32_t         cursor_ma;
+    int              n    = c->hdispend;
+    int              dpc  = c->dots * c->dot_div;
+    int              pan;
+    bool             crtcreset;
+
+    if ((jega == NULL) || !jega->core_text || !c->line_active)
+        return;
+    if (n > JEGA_ROW_MAX)
+        n = JEGA_ROW_MAX;
+    if (n <= 0)
+        return;
+
+    crtcreset = ((svga->crtc[0x17] & 0x80) == 0) || ((jega->regs[RMOD1] & 0x80) == 0);
+    cursor_ma = ((uint32_t) jega->regs[RCCLH] << 8) | jega->regs[RCCLL];
+    for (int k = 0; k < n; k++) {
+        uint32_t a = vgacore_char_addr(svga, k) << 2;
+
+        chrs[k]  = svga->vram[a];
+        attrs[k] = svga->vram[a | 1];
+        curs[k]  = ((vgacore_char_ma(svga, k) & 0xffff) == cursor_ma);
+    }
+    memset(row, 0, sizeof(row));
+    jega_draw_row(jega, row, n, chrs, attrs, curs, c->row_scan, (c->frame & 0x10) != 0, crtcreset, c->ega_pal, 0x3f);
+
+    /* The EGA's pel panning moves the text plane as it moves the EGA's own
+       picture (the old core drew the row at x_add - scrollcache). */
+    pan = c->line_pan & 7;
+    for (int k = 0; k < n; k++) {
+        uint32_t *o = vgacore_char_cell(svga, k);
+
+        if (o == NULL)
+            continue;
+        if ((dpc == 8) && ((k * 8 + pan + 8) <= (int) (sizeof(row) / sizeof(row[0]))))
+            memcpy(o, &row[k * 8 + pan], 8 * sizeof(uint32_t));
+        else {
+            for (int i = 0; i < dpc; i++)
+                o[i] = row[k * 8 + pan + ((i * 8) / dpc)];
+        }
+    }
+}
+
+/* Beige: the JEGA's text plane takes over the display (RMOD1 bit 3 with bit 6 clear). */
+static void
+jega_set_text(jega_t *jega, int on)
+{
+    if (jega->master) {
+        svga_t *svga = ega_core_svga(jega->master);
+
+        jega->core_text                  = on;
+        svga->vgacore->line_render       = on ? jega_core_line : NULL;
+        vgacore_invalidate(svga);
+    } else if (jega->is_vga)
+        jega->vga.svga.render_override = on ? jega_render_text : NULL;
+    else
+        jega->ega.render_override = on ? jega_render_text : NULL;
 }
 
 static void
@@ -430,7 +522,9 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
             if (!jega->attrff) {
                 jega->attraddr = val & 31;
                 if ((val & 0x20) != jega->attr_palette_enable) {
-                    if (jega->is_vga)
+                    if (jega->master)
+                        vgacore_invalidate(ega_core_svga(jega->master));
+                    else if (jega->is_vga)
                         jega->vga.svga.fullchange = 3;
                     else
                         jega->ega.fullchange      = 3;
@@ -452,7 +546,9 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
                         } else
                             jega->egapal[c] = jega->attrregs[c] & 0x3f;
                     }
-                    if (jega->is_vga)
+                    if (jega->master)
+                        vgacore_invalidate(ega_core_svga(jega->master));
+                    else if (jega->is_vga)
                         jega->vga.svga.fullchange = jega->vga.svga.monitor->mon_changeframecount;
                     else
                         jega->ega.fullchange = jega->ega.monitor->mon_changeframecount;
@@ -495,6 +591,8 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
                 if ((jega->regs_index >= 0x0e) && (jega->regs_index <= 0x0f) && !(jega->regs[RMOD1] & 0x0c))
                     return;
                 jega->regs[jega->regs_index] = val;
+                if (jega->master && jega->core_text)
+                    vgacore_invalidate(ega_core_svga(jega->master));
                 jega_log("JEGA Out %04X(%02X) %02Xh(%d) %04X:%04X\n", addr, jega->regs_index, val, val, cs >> 4, cpu_state.pc);
                 switch (jega->regs_index) {
                     case RMOD1:
@@ -505,19 +603,8 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
                            Enhanced Mode DOS grabber relies on this for the grabbing
                            to behave correctly.
                          */
-                        if (val & 0x08) {
-                            if (jega->is_vga) {
-                                if (val & 0x40)
-                                    jega->vga.svga.render_override = NULL;
-                                else
-                                    jega->vga.svga.render_override = jega_render_text;
-                            } else {
-                                if (val & 0x40)
-                                    jega->ega.render_override = NULL;
-                                else
-                                    jega->ega.render_override = jega_render_text;
-                            }
-                        }
+                        if (val & 0x08)
+                            jega_set_text(jega, !(val & 0x40));
                         break;
                     case RDAGS:
                         switch (val & 0x03) {
@@ -590,7 +677,9 @@ jega_out(uint16_t addr, uint8_t val, void *priv)
 
     /* Accessing to Slave EGA is redirected to Master in AX-1. */
     if (jega->regs[RMOD1] & 0x0c) {
-        if (jega->is_vga)
+        if (jega->master)
+            ega_core_out(addr, val, jega->master);
+        else if (jega->is_vga)
             vga_out(addr, val, &jega->vga);
         else
             ega_out(addr, val, &jega->ega);
@@ -634,7 +723,9 @@ jega_in(uint16_t addr, void *priv)
                 jega_log("JEGA In %04X(%02X) %02X %04X:%04X\n", addr, jega->regs_index, ret, cs >> 4, cpu_state.pc);
             } else if (jega->regs[RMOD1] & 0x0c) {
                 /* Accessing to Slave EGA is redirected to Master in AX-1. */
-                if (jega->is_vga)
+                if (jega->master)
+                    ret = ega_core_in(addr, jega->master);
+                else if (jega->is_vga)
                     ret = vga_in(addr, &jega->vga);
                 else
                     ret = ega_in(addr, &jega->ega);
@@ -647,7 +738,9 @@ jega_in(uint16_t addr, void *priv)
         default:
             /* Accessing to Slave is redirected to Master in AX-1. */
             if (jega->regs[RMOD1] & 0x0c) {
-                if (jega->is_vga)
+                if (jega->master)
+                    ret = ega_core_in(addr, jega->master);
+                else if (jega->is_vga)
                     ret = vga_in(addr, &jega->vga);
                 else
                     ret = ega_in(addr, &jega->ega);
@@ -775,15 +868,27 @@ jega_common_init(const device_t *info, void *priv, int vga)
         for (uint16_t c = 0; c < 256; c++) {
             pallook64[c] = makecol32(((c >> 2) & 1) * 0xaa, ((c >> 1) & 1) * 0xaa, (c & 1) * 0xaa);
             pallook64[c] += makecol32(((c >> 5) & 1) * 0x55, ((c >> 4) & 1) * 0x55, ((c >> 3) & 1) * 0x55);
+            /* The 200-line table as ega_init() makes it (the core's if386 reads it). */
+            pallook16[c] = makecol32(((c >> 2) & 1) * 0xaa, ((c >> 1) & 1) * 0xaa, (c & 1) * 0xaa);
+            pallook16[c] += makecol32(((c >> 4) & 1) * 0x55, ((c >> 4) & 1) * 0x55, ((c >> 4) & 1) * 0x55);
+            if ((c & 0x17) == 6)
+                pallook16[c] = makecol32(0xaa, 0x55, 0);
         }
-        video_inform_card(&jega->ega.timing, &timing_ega, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
         jega->pallook = pallook64;
-        ega_init(&jega->ega, 9, 0);
-        ega_set_type(&jega->ega, EGA_SUPEREGA);
-        jega->ega.priv_parent = jega;
-        mem_mapping_add(&jega->ega.mapping, 0xa0000, 0x20000,
-                        ega_read, NULL, NULL, ega_write, NULL, NULL,
-                        NULL, MEM_MAPPING_EXTERNAL, &jega->ega);
+        if (!vgacore_legacy_forced()) {
+            /* Beige: the master is a SuperEGA on the VGA core, with an
+               Enhanced Color Display (switches 1001). */
+            jega->master = ega_core_create_master(info, EGA_SUPEREGA, 0x09);
+            ega_core_svga(jega->master)->priv_parent = jega;
+        } else {
+            video_inform_card(&jega->ega.timing, &timing_ega, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
+            ega_init(&jega->ega, 9, 0);
+            ega_set_type(&jega->ega, EGA_SUPEREGA);
+            jega->ega.priv_parent = jega;
+            mem_mapping_add(&jega->ega.mapping, 0xa0000, 0x20000,
+                            ega_read, NULL, NULL, ega_write, NULL, NULL,
+                            NULL, MEM_MAPPING_EXTERNAL, &jega->ega);
+        }
         /* I/O 3DD and 3DE are used by Oki if386 */
         io_sethandler(0x03a0, 0x003c, jega_in, NULL, NULL, jega_out, NULL, NULL, jega);
     }
@@ -867,7 +972,9 @@ jega_close(void *priv)
     pclog("jeclosed %04X:%04X DS %04X\n", cs >> 4, cpu_state.pc, DS);
 #endif
 
-    if (jega->is_vga)
+    if (jega->master)
+        ega_core_close(jega->master);
+    else if (jega->is_vga)
         svga_close(&jega->vga.svga);
     else {
         if (jega->ega.eeprom)
@@ -883,7 +990,9 @@ jega_recalctimings(void *priv)
 {
     jega_t *jega = (jega_t *) priv;
 
-    if (jega->is_vga)
+    if (jega->master)
+        vgacore_recalctimings(ega_core_svga(jega->master));
+    else if (jega->is_vga)
         svga_recalctimings(&jega->vga.svga);
     else
         ega_recalctimings(&jega->ega);
@@ -1033,6 +1142,15 @@ if386jega_init(const device_t *info)
     jega_load_font(JEGA_PATH_FONTDBCS, jega);
 
     jega_common_init(info, jega, 0);
+
+    /* Beige: the laptop's own colour tables (LCD or external monitor, set
+       through port 65h) in place of the master's monitor. */
+    if (jega->master) {
+        vgacore_t *c = ega_core_svga(jega->master)->vgacore;
+
+        c->ega_pal_src[0] = pallook16;
+        c->ega_pal_src[1] = pallook64;
+    }
 
     io_sethandler(0x0063, 1, if386_p6x_read, NULL, NULL, if386_p6x_write, NULL, NULL, jega);
     io_sethandler(0x0065, 1, if386_p6x_read, NULL, NULL, if386_p6x_write, NULL, NULL, jega);

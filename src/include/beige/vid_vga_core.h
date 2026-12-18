@@ -50,6 +50,7 @@
 #define VGACORE_MON_MD      2 /* Monochrome Display (5151): video + intensity */
 
 #define VGACORE_LINE_MAX    5120 /* dots in one scanline's buffer */
+#define VGACORE_IDX_BLACK   0x100 /* line_idx: the screen is off (SR01 bit 5, CR17 bit 7) */
 
 typedef struct vgacore_t {
     uint32_t flags;
@@ -148,6 +149,24 @@ typedef struct vgacore_t {
     void   (*timing_hook)(struct svga_t *svga);       /* after the CRTC geometry is read, before the raster is laid out */
     void    *card;                                    /* the card's own state, for its hooks */
 
+    /* A card that remaps the picture (the P70's plasma panel): with keep_idx
+       set, line_idx holds every dot's attribute controller output (DAC
+       index, or VGACORE_IDX_BLACK) beside line_buf; line_hook is called after
+       a line went out, with its first output row, its row count (doubled
+       lines) and its width in output pixels. A line the core skips as
+       unchanged is neither drawn nor passed to the hook: a card that changes
+       its mapping calls vgacore_invalidate(). */
+    int      keep_idx;
+    uint16_t line_idx[VGACORE_LINE_MAX];
+    void   (*line_hook)(struct svga_t *svga, int y, int rows, int w);
+    /* A card with its own text renderer (JEGA): called at the end of every
+       visible line, after the core drew it and before it goes out; it draws
+       over the display part through vgacore_char_cell(). The core then
+       never skips a line as unchanged. */
+    void   (*line_render)(struct svga_t *svga);
+    /* EGA: a card's own 64-colour monitor table for 200-line ([0]) and
+       350-line ([1]) modes, in place of the IBM monitor's. */
+    const uint32_t *ega_pal_src[2];
     /* For tests: when set, the core calls this instead of blitting a frame. */
     void (*frame_done)(struct svga_t *svga, void *priv);
     void *frame_priv;
@@ -186,6 +205,13 @@ extern void     vgacore_invalidate(svga_t *svga);
 /* The beam: the character clock in the line and the line in the frame. */
 extern void     vgacore_beam(svga_t *svga, int *hc, int *vc);
 
+/* For a line_render hook, on the line being drawn: the display memory
+   offset (plane address) and the CRTC address counter of display character
+   k, and its dots in the line buffer (dots * dot_div of them; NULL when it
+   is not shown). */
+extern uint32_t  vgacore_char_addr(svga_t *svga, int k);
+extern uint32_t  vgacore_char_ma(svga_t *svga, int k);
+extern uint32_t *vgacore_char_cell(svga_t *svga, int k);
 /* Is the old core forced for core cards (BEIGE_VGA_LEGACY_CORE=1)? */
 extern int      vgacore_legacy_forced(void);
 

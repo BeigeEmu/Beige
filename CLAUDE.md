@@ -4108,8 +4108,8 @@ v1aud-dos`, F8 ->
   and the choices made where they are unclear). It works on `svga_t`; a card opts in with `vgacore_init()`, which sets
   `svga->vgacore`, and `svga_recalctimings()`/`svga_set_poll()` hand over to it. The beam position comes from time
   (one timer event a line), drawing catches up to the beam before every register/DAC change (`vgacore_catch_up()`),
-  the whole raster with borders is drawn. Users: the IBM VGA (`vga_init`; not the PS/2 plasma machines' PS/1 MCA VGA,
-  `ps1vga_mca_legacy_device`) and the IBM EGA (`ega_device` through `vid_ega_ibm.c`). Every other card is on the old
+  the whole raster with borders is drawn. Users: the IBM VGA (`vga_init`; the PS/2 P70's plasma machines too since
+  branch `vga-next`, below) and the IBM EGA (`ega_device` through `vid_ega_ibm.c`). Every other card is on the old
   code until it is moved. `BEIGE_VGA_LEGACY_CORE=1` puts both IBM cards back on the old code, for A/B tests. Tests:
   `tests/video/vga_core_test.c` (Video.VgaCore). Report:
   `F:\Claude\Beige\Reports\VGA core - IBM EGA and VGA on the new core 2026-12-18.md`.
@@ -4144,6 +4144,22 @@ v1aud-dos`, F8 ->
   to INT 42h, the motherboard's own CGA/MDA code at F000:F065, which the TC430HX's BIOS (like most 1990s BIOSes) has
   reduced to an IRET; on an IBM PC AT it shows text. Test it in a PC/XT/AT-class machine. Report:
   `F:\Claude\Beige\Reports\ET2000 blank text and ATI MultiSync checks 2026-12-18.md`.
+  2026-12-18, branch `vga-next`: the Amstrad PC1640's built-in EGA, the JEGA (AX cards and the OKI if386's on-board
+  one) and the PS/2 P70 plasma VGA run on the core. PC1640 (`m_amstrad.c`): an `svga_t` in `amsvid_t` on the core with
+  `VGACORE_EGA` beside the CGA it powers up as; port 3DBh swaps them (timers and memory mappings), the CGA sharing the
+  EGA's memory. JEGA (`vid_jega.c`): its EGA is a master made by `ega_core_create_master()` (`vid_ega_ibm.c`, no ROM,
+  no ports of its own; the JEGA forwards them through `ega_core_out/in()`); its text plane is the core's `line_render`
+  hook (`jega_core_line()`, drawn into the core's character cells from `vgacore_char_addr/ma/cell()`, with the EGA's pel
+  panning; the shared row drawing is `jega_draw_row()`); the old core drew it a dot to the left, its first column cut.
+  P70 plasma (`vid_ibm_plasma.c`): `ps1vga_mca_legacy_device` is gone, both P70s use `ps1vga_mca_device`; the panel is
+  the core's `line_hook` (`ibm_plasma_core_line()`), remapping each output row from the attribute indices the core keeps
+  when `keep_idx` is set (`line_idx`, `VGACORE_IDX_BLACK` while blanked), half-toning included; the external monitor
+  gets the plain rows. Core fixes found on the way: switch sense with no monitor cable (`cable_connected` clear, as the
+  P70's panel) trips from a level of 10 on any gun, as the old code (the POST reads it to find the panel); Screen Off
+  (SR01 bit 5) blanks the picture but Input Status 1 bits 4-5 still follow the attribute output (the P70 POST's
+  E000:4FAB check blanks the screen, waits for them to toggle, else error 14901); the VGA's status MUX is 00 P2/P0,
+  01 P5/P4, 10 P3/P1, 11 P7/P6 (the EGA keeps its own). Report:
+  `F:\Claude\Beige\Reports\VGA core - PC1640, JEGA and P70 plasma 2026-12-18.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

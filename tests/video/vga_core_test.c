@@ -870,6 +870,92 @@ test_line_skip(void)
     }
 }
 
+/* ---- card hooks: the index line with its output hook (P70 plasma), the line
+   render hook (JEGA) -------------------------------------------------- */
+
+static int      hook_lines;
+static int      hook_first_idx;
+static uint32_t hook_marker = 0x00123456;
+
+static void
+hook_line(svga_t *svga, int y, int rows, int w)
+{
+    vgacore_t *c = CORE(svga);
+
+    (void) w;
+    hook_lines += rows;
+    if (y == c->act_y) {
+        hook_first_idx = c->line_idx[c->act_x];
+        pix[y * 2048 + c->act_x] = hook_marker; /* after the core's copy: it stays */
+    }
+}
+
+static void
+render_line(svga_t *svga)
+{
+    vgacore_t *c = CORE(svga);
+    uint32_t  *o;
+
+    if (!c->line_active)
+        return;
+    o = vgacore_char_cell(svga, 0);
+    if (o)
+        o[0] = hook_marker;
+    hook_lines++;
+}
+
+static void
+test_card_hooks(void)
+{
+    vgacore_t *c;
+    int        n;
+
+    setup(0);
+    set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    c = CORE(&sv);
+    c->keep_idx  = 1;
+    c->line_hook = hook_line;
+    vgacore_write(0xa0000, 0x42, &sv);
+    run_frames(1);
+    hook_lines = 0;
+    hook_first_idx = -1;
+    vgacore_invalidate(&sv);
+    run_lines(c->vtotal); /* one whole frame: run_frames() left the beam at line 0 */
+    CHECK(hook_lines == c->vis_lines, "line hook: %d rows for %d visible lines", hook_lines, c->vis_lines);
+    CHECK(hook_first_idx == 0x42, "line_idx holds the DAC index of the first pixel: %02x", hook_first_idx);
+    CHECK(px(c->act_x, c->act_y) == hook_marker, "the hook's row is what goes out: %08x", px(c->act_x, c->act_y));
+    CHECK(c->line_idx[0] == (sv.attrregs[0x11] & sv.dac_mask), "border dots carry the overscan index: %03x", c->line_idx[0]);
+    /* Screen off: the index says so. */
+    out(0x3c4, 1);
+    out(0x3c5, mode13_seq[1] | 0x20);
+    run_frames(1);
+    hook_first_idx = -1;
+    vgacore_invalidate(&sv);
+    run_frames(1);
+    CHECK(hook_first_idx == VGACORE_IDX_BLACK, "screen off: index %03x", hook_first_idx);
+    c->line_hook = NULL;
+    c->keep_idx  = 0;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    c->line_render = render_line;
+    run_frames(1);
+    hook_lines = 0;
+    n          = 0;
+    for (int l = 0; l < c->vtotal; l++) {
+        n += core_priv(c)->line_skip;
+        run_lines(1);
+    }
+    CHECK(n == 0, "no line skipped while a card renders: %d", n);
+    CHECK(hook_lines == c->act_h, "render hook on every active line: %d of %d", hook_lines, c->act_h);
+    CHECK(px(c->act_x, c->act_y) == hook_marker, "the render hook's dots go out: %08x", px(c->act_x, c->act_y));
+    CHECK(vgacore_char_addr(&sv, 1) == 2, "word mode: character 1 at plane offset %u", vgacore_char_addr(&sv, 1));
+    CHECK(vgacore_char_ma(&sv, 1) == c->ma_line + 1, "address counter of character 1");
+    CHECK(vgacore_char_cell(&sv, c->hdispend) == NULL, "no cell past the display");
+    c->line_render = NULL;
+}
+
 int
 main(void)
 {
@@ -889,6 +975,7 @@ main(void)
     test_ega_attr_3c1();
     test_ega_absent_memory();
     test_line_skip();
+    test_card_hooks();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

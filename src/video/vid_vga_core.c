@@ -205,6 +205,11 @@ ega_build_pal(svga_t *svga)
         }
         c->ega_pal[p] = makecol32(r, g, b);
     }
+    /* A card's own monitor (a laptop's panel) in place of IBM's. */
+    if (c->ega_pal_src[line200 ? 0 : 1]) {
+        for (int p = 0; p < 64; p++)
+            c->ega_pal[p] = c->ega_pal_src[line200 ? 0 : 1][p];
+    }
     c->pal_dirty = 1;
 }
 
@@ -322,6 +327,42 @@ beam_hc(svga_t *svga)
     if (hc >= (uint64_t) c->htotal)
         hc = c->htotal; /* the line's end event is due */
     return (int) hc;
+}
+
+uint32_t
+vgacore_char_addr(svga_t *svga, int k)
+{
+    vgacore_t      *c = CORE(svga);
+    const ser_ctx_t *x = &core_priv(c)->sx;
+    uint32_t        ma = c->ma_line + ((uint32_t) (x->sload ? (k & ~1) : k) >> x->cshift);
+
+    return crtc_maddr(svga, c, ma, c->row_scan);
+}
+
+uint32_t
+vgacore_char_ma(svga_t *svga, int k)
+{
+    vgacore_t       *c = CORE(svga);
+    const ser_ctx_t *x = &core_priv(c)->sx;
+
+    return c->ma_line + ((uint32_t) (x->sload ? (k & ~1) : k) >> x->cshift);
+}
+
+uint32_t *
+vgacore_char_cell(svga_t *svga, int k)
+{
+    vgacore_t      *c = CORE(svga);
+    vgacore_priv_t *p = core_priv(c);
+    int             h = k + c->skew;
+    int             dpc = c->dots * c->dot_div;
+    int             col;
+
+    if ((k < 0) || (k >= c->hdispend) || (h < 0) || (h >= c->htotal) || !p->hvis[h])
+        return NULL;
+    col = (h - c->vis_hstart + c->htotal) % c->htotal;
+    if ((col * dpc + dpc) > VGACORE_LINE_MAX)
+        return NULL;
+    return &c->line_buf[col * dpc];
 }
 
 void
@@ -680,7 +721,7 @@ vgacore_setup_line(svga_t *svga)
     /* Drawn the same last time, from memory no CPU write has touched since? */
     p->line_skip    = 0;
     p->line_reg_gen = p->reg_gen;
-    if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip) {
+    if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip && !c->line_render) {
         const line_rec_t *r = &p->lrec[c->vc];
 
         if (r->gen && (r->reg_gen == p->reg_gen) && (r->ma_line == c->ma_line) && (r->line_y == c->line_y) &&
@@ -958,6 +999,8 @@ draw_chars(svga_t *svga, int h0, int h1)
     /* out_rgb() without the per-dot test */
     const uint32_t *pal = ega ? c->ega_pal : svga->pallook;
     uint32_t        pm  = ega ? 0x3f : svga->dac_mask;
+    /* The attribute controller outputs too, for a card's line hook. */
+    uint16_t       *ib  = c->keep_idx ? c->line_idx : NULL;
 
     if (c->line_y < 0)
         return;
@@ -989,7 +1032,22 @@ draw_chars(svga_t *svga, int h0, int h1)
         if (off) {
             for (int i = 0; i < dpc; i++)
                 o[i] = 0;
-            p->last_idx = 0;
+            if (ib) {
+                for (int i = 0; i < dpc; i++)
+                    ib[col * dpc + i] = VGACORE_IDX_BLACK;
+            }
+            /* Screen Off (SR01 bit 5) blanks the picture, but the attribute
+               controller still runs and Input Status 1 bits 4-5 still follow
+               its output: the PS/2 P70's POST (E000:4FAB) blanks the screen,
+               then waits for those bits to toggle over a pattern in the first
+               line, and reports 14901 if they never do. A held CRTC (CR17
+               bit 7 clear) sends nothing through. */
+            if (!(svga->crtc[0x17] & 0x80))
+                p->last_idx = 0;
+            else if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas)
+                p->last_idx = bidx;
+            else
+                p->last_idx = ser_get(svga, c, k)[D - 1];
             continue;
         }
         if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas) {
@@ -997,6 +1055,10 @@ draw_chars(svga_t *svga, int h0, int h1)
             uint32_t col32 = pal[bidx & pm];
             for (int i = 0; i < dpc; i++)
                 o[i] = col32;
+            if (ib) {
+                for (int i = 0; i < dpc; i++)
+                    ib[col * dpc + i] = bidx & pm;
+            }
             p->last_idx = bidx;
             continue;
         }
@@ -1008,9 +1070,17 @@ draw_chars(svga_t *svga, int h0, int h1)
                 if (c->dot_div == 1) {
                     for (int j = 0; j < D; j++)
                         o[j] = pal[a[j] & pm];
+                    if (ib) {
+                        for (int j = 0; j < D; j++)
+                            ib[col * dpc + j] = a[j] & pm;
+                    }
                 } else {
                     for (int j = 0; j < D; j++)
                         o[j << 1] = o[(j << 1) + 1] = pal[a[j] & pm];
+                    if (ib) {
+                        for (int j = 0; j < D; j++)
+                            ib[col * dpc + (j << 1)] = ib[col * dpc + (j << 1) + 1] = a[j] & pm;
+                    }
                 }
                 p->last_idx = a[D - 1];
             } else {
@@ -1027,10 +1097,15 @@ draw_chars(svga_t *svga, int h0, int h1)
                             b = ser_get(svga, c, k + 1);
                         idx = b[s - D];
                     }
-                    if (c->dot_div == 2)
+                    if (c->dot_div == 2) {
                         o[j << 1] = o[(j << 1) + 1] = pal[idx & pm];
-                    else
+                        if (ib)
+                            ib[col * dpc + (j << 1)] = ib[col * dpc + (j << 1) + 1] = idx & pm;
+                    } else {
                         o[j] = pal[idx & pm];
+                        if (ib)
+                            ib[col * dpc + j] = idx & pm;
+                    }
                 }
                 p->last_idx = idx;
             }
@@ -1083,6 +1158,8 @@ output_line(svga_t *svga)
         } else
             memcpy(dst, c->line_buf, w * sizeof(uint32_t));
     }
+    if (c->line_hook)
+        c->line_hook(svga, y, p->vdouble + 1, w);
     p->blit_pending = 1;
 }
 
@@ -1201,6 +1278,8 @@ vgacore_poll(void *priv)
         } else {
             if (c->drawn_chars < c->htotal)
                 draw_chars(svga, c->drawn_chars, c->htotal);
+            if (c->line_render && (c->line_y >= 0))
+                c->line_render(svga);
             output_line(svga);
             if ((c->line_y >= 0) && (c->vc < VIS_MAX_V)) {
                 line_rec_t *r = &p->lrec[c->vc];
@@ -1314,7 +1393,13 @@ input_status_1(svga_t *svga)
     /* Diagnostic bits 4-5: two of the colour outputs, chosen by AR12 bits 4-5. */
     idx = p->last_idx;
     mux = (svga->attrregs[0x12] >> 4) & 3;
-    switch (mux) {
+    if (!IS_EGA(c)) {
+        /* VGA: 00 P2/P0, 01 P5/P4, 10 P3/P1, 11 P7/P6 (bit 5/bit 4). */
+        static const uint8_t lo[4] = { 0, 4, 1, 6 };
+        static const uint8_t hi[4] = { 2, 5, 3, 7 };
+
+        ret |= ((idx >> lo[mux]) & 1) << 4 | ((idx >> hi[mux]) & 1) << 5;
+    } else switch (mux) {
         case 0:
             ret |= ((idx >> 0) & 1) << 4 | ((idx >> 2) & 1) << 5; /* blue, red */
             break;
@@ -1352,8 +1437,16 @@ input_status_0(svga_t *svga)
                 ret = 0;
             else
                 ret = 0x10;
-        } else
-            ret = 0x10;
+        } else {
+            /* No monitor on this connector (the PS/55 Display Adapter's or
+               the P70 plasma panel's machines): the comparator still trips
+               from a level of 10 on any gun, as the old core has it (vid_svga.c);
+               the P70's POST reads that to find its panel. */
+            if ((svga->vgapal[0].r >= 10) || (svga->vgapal[0].g >= 10) || (svga->vgapal[0].b >= 10))
+                ret = 0;
+            else
+                ret = 0x10;
+        }
     }
     if (c->retrace_irq)
         ret |= 0x80;

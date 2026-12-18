@@ -407,7 +407,7 @@ ati_in(ega_core_t *ega, uint16_t addr, uint8_t *ret)
     }
 }
 
-static void
+void
 ega_core_out(uint16_t addr, uint8_t val, void *priv)
 {
     ega_core_t *ega = (ega_core_t *) priv;
@@ -438,7 +438,7 @@ ega_core_out(uint16_t addr, uint8_t val, void *priv)
     vgacore_out(addr, val, &ega->svga);
 }
 
-static uint8_t
+uint8_t
 ega_core_in(uint16_t addr, void *priv)
 {
     ega_core_t *ega = (ega_core_t *) priv;
@@ -469,15 +469,18 @@ ega_core_in(uint16_t addr, void *priv)
     return vgacore_in(addr, &ega->svga);
 }
 
-void *
-ega_core_init(const device_t *info)
+/* Make a card. A master of another card (JEGA's SuperEGA) has no ROM, no
+   port handler and no configuration of its own: its owner routes the ports
+   (ega_core_out/in) and gives the switches. */
+static ega_core_t *
+ega_core_make(const device_t *info, int card, int monitor_type, int mem, int master)
 {
     ega_core_t *ega = calloc(1, sizeof(ega_core_t));
     vgacore_t  *c;
-    int         monitor_type = device_get_config_int("monitor_type");
-    int         mem          = device_get_config_int("memory");
 
-    ega->card = info->local;
+    ega->card = card;
+    if (master)
+        goto no_rom;
     switch (ega->card) {
         case EGA_COMPAQ:
             rom_init(&ega->bios_rom, EGA_CPQ_ROM, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
@@ -511,6 +514,7 @@ ega_core_init(const device_t *info)
         }
     }
 
+no_rom:
     video_inform_card(&ega->svga.timing, &timing_ega_core, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     if ((mem < 64) || (mem > 256))
@@ -551,7 +555,8 @@ ega_core_init(const device_t *info)
     /* The adapter's own copy of the switches, for other code that reads it. */
     egaswitches = monitor_type & 0x0f;
 
-    io_sethandler(0x03a0, 0x0040, ega_core_in, NULL, NULL, ega_core_out, NULL, NULL, ega);
+    if (!master)
+        io_sethandler(0x03a0, 0x0040, ega_core_in, NULL, NULL, ega_core_out, NULL, NULL, ega);
 
     if (ega->card == EGA_COMPAQ) {
         ega->cpq_ctl = 0x21;
@@ -575,6 +580,25 @@ ega_core_init(const device_t *info)
 
     vgacore_recalctimings(&ega->svga);
     return ega;
+}
+
+void *
+ega_core_init(const device_t *info)
+{
+    return ega_core_make(info, info->local, device_get_config_int("monitor_type"),
+                         device_get_config_int("memory"), 0);
+}
+
+void *
+ega_core_create_master(const device_t *info, int card, int monitor_type)
+{
+    return ega_core_make(info, card, monitor_type, 256, 1);
+}
+
+svga_t *
+ega_core_svga(void *priv)
+{
+    return &((ega_core_t *) priv)->svga;
 }
 
 void
