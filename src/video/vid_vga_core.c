@@ -223,6 +223,15 @@ out_rgb(svga_t *svga, vgacore_t *c, uint8_t idx)
     return svga->pallook[idx & svga->dac_mask];
 }
 
+/* A high colour DAC's pixel (ext.hicolor): past the palette and the mask. */
+static inline uint32_t
+hicolor_rgb(const vgacore_t *c, uint8_t lo, uint8_t hi)
+{
+    uint16_t v = lo | (hi << 8);
+
+    return (c->ext.hicolor == 15) ? video_15to32[v] : video_16to32[v];
+}
+
 /* ---------------------------------------------------------------------------
    Attribute controller
    ------------------------------------------------------------------------- */
@@ -628,8 +637,9 @@ vgacore_recalctimings(svga_t *svga)
         c->drawn_chars = c->htotal;
 
     /* Output pixels per character; the display halved when it is pixel
-       doubled and the user turned doubling off. */
-    c->half_out = c->ext.half_dots || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && (svga->attrregs[0x10] & 0x40))));
+       doubled and the user turned doubling off, and when a high colour DAC
+       makes a pixel of two dots (but 320x200 stays doubled both ways). */
+    c->half_out = c->ext.half_dots || (c->ext.hicolor && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && (svga->attrregs[0x10] & 0x40))));
     dpc         = c->dots * c->dot_div;
     p->vdouble  = ega && !disable_doubling && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD);
 
@@ -1102,7 +1112,7 @@ draw_chars(svga_t *svga, int h0, int h1)
     else
         pan &= 7;
     if (c->ext.pix8)
-        pan = (pan & 6) >> 1; /* pixels, as in the 256-colour modes of two dots each */
+        pan = c->ext.hicolor ? (pan & 4) >> 1 : (pan & 6) >> 1; /* pixels, as in the 256-colour modes of two dots each */
     else if (p->sx.col8)
         pan &= 6;
 
@@ -1140,7 +1150,7 @@ draw_chars(svga_t *svga, int h0, int h1)
         }
         if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas) {
             /* Border (or the palette being loaded: IBM shows the overscan colour then). */
-            uint32_t col32 = pal[bidx & pm];
+            uint32_t col32 = c->ext.hicolor ? hicolor_rgb(c, bidx, bidx) : pal[bidx & pm];
             for (int i = 0; i < dpc; i++)
                 o[i] = col32;
             if (ib) {
@@ -1154,7 +1164,16 @@ draw_chars(svga_t *svga, int h0, int h1)
         {
             const uint8_t *a = ser_get(svga, c, k);
 
-            if (!pan) {
+            if (c->ext.hicolor && (c->dot_div == 1)) {
+                for (int j = 0; j < 8; j += 2) {
+                    const uint8_t *s = ((j + pan) < 8) ? &a[j + pan] : &ser_get(svga, c, k + 1)[j + pan - 8];
+
+                    o[j] = o[j + 1] = hicolor_rgb(c, s[0], s[1]);
+                    if (ib)
+                        ib[col * dpc + j] = ib[col * dpc + j + 1] = s[0];
+                }
+                p->last_idx = a[7];
+            } else if (!pan) {
                 if (c->dot_div == 1) {
                     for (int j = 0; j < D; j++)
                         o[j] = pal[a[j] & pm];

@@ -159,6 +159,7 @@ typedef struct vgacore_t {
         int      pix4p;       /* packed 4-bit pixels, even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC n0h */
         int      pix2;        /* 4 colours at 16 dots an address: planes 3-2, then 1-0, make each two dots (with hmul 2) */
         int      half_dots;   /* the dots come in pairs at a fast clock: show one of each */
+        int      hicolor;     /* 15 or 16: the DAC takes two 8-bit dots as a 5-5-5 or 5-6-5 pixel, low byte first (with pix8) */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         uint8_t  expand_fg;

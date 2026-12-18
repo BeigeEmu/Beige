@@ -31,6 +31,10 @@ int       ibm8514_active;
 int       xga_active;
 static uint32_t six_to_8[64];
 uint32_t *video_6to8 = six_to_8;
+static uint32_t hi_15[65536]; /* told apart by the top byte */
+static uint32_t hi_16[65536];
+uint32_t *video_15to32 = hi_15;
+uint32_t *video_16to32 = hi_16;
 
 static int irq_raised;
 static int blits;
@@ -1073,6 +1077,11 @@ ext_hook(svga_t *svga)
         case 8:
             c->ext.spare_disp = 1;
             break;
+        case 9: /* high colour DAC behind 8 bytes a character */
+        case 10:
+            c->ext.pix8    = 1;
+            c->ext.hicolor = (ext_what == 9) ? 16 : 15;
+            break;
         default:
             break;
     }
@@ -1163,6 +1172,41 @@ test_ext(void)
     vgacore_write(0xa0001, 0xa5, &sv);
     run_frames(1);
     CHECK(px(c->act_x + 4, c->act_y) == dac_px(0xa5), "pix8: a write to the second address shows");
+
+    /* High colour: two bytes a pixel, low byte first, past the palette and mask. */
+    for (int i = 0; i < 65536; i++) {
+        hi_15[i] = 0x15000000 | i;
+        hi_16[i] = 0x16000000 | i;
+    }
+    for (int k = 9; k <= 10; k++) {
+        uint32_t tag = (k == 9) ? 0x16000000 : 0x15000000;
+
+        c = ext_setup(k, VGACORE_PACKED_C4, 0);
+        for (int i = 0; i < 1280; i++)
+            sv.vram[i] = i * 7;
+        out(0x3c6, 0x0f);
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < 320; i++)
+            ok &= px(c->act_x + i, c->act_y) == (tag | ((i * 14) & 0xff) | (((i * 14 + 7) & 0xff) << 8));
+        CHECK(c->act_w == 320 && c->act_h == 480, "high colour %d: %dx%d", k, c->act_w, c->act_h);
+        CHECK(ok, "high colour %d: a line of pixels, first %08x", k, px(c->act_x, c->act_y));
+        in(0x3da);
+        out(0x3c0, 0x33);
+        out(0x3c0, 0x04);
+        run_frames(2);
+        CHECK(px(c->act_x, c->act_y) == (tag | 14 | (21 << 8)), "high colour %d: panning 4 is one pixel, %08x", k, px(c->act_x, c->act_y));
+        CHECK(px(c->act_x + 3, c->act_y) == (tag | 56 | (63 << 8)), "high colour %d: the panned pixel from the next character, %08x", k, px(c->act_x + 3, c->act_y));
+    }
+    /* Lines doubled: pixels stay doubled too (320x200). */
+    c = ext_setup(9, VGACORE_PACKED_C4, 0);
+    sv.vram[0] = 0x34;
+    sv.vram[1] = 0x12;
+    out(0x3d4, 0x09);
+    out(0x3d5, 0x41);
+    run_frames(2);
+    CHECK(c->act_w == 640 && px(c->act_x, c->act_y) == 0x16001234 && px(c->act_x + 1, c->act_y) == 0x16001234, "high colour, doubled lines: %d wide", c->act_w);
+    CHECK(px(c->act_x, c->act_y + 1) == 0x16001234, "high colour, doubled lines: row 1");
 
     /* Interlaced: 480 lines a field, 960 rows; a field draws every other one. */
     c = ext_setup(2, 0, 0);

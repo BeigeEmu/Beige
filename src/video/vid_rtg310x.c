@@ -44,6 +44,8 @@ typedef struct {
 
     uint32_t vram_size,
         vram_mask;
+
+    int hicolor; /* the RTG3106 with a high colour DAC (Sierra SC11487) */
 } rtg_t;
 
 static video_timings_t timing_rtg_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -348,6 +350,17 @@ rtg_core_timing(svga_t *svga)
     c->ext.expand_fg = svga->gdcreg[0x0d];
     c->ext.expand_bg = svga->gdcreg[0x0e];
 
+    if (dev->hicolor && (svga->crtc[0x1e] & 0x08)) {
+        /* CR1E bit 3 (in no document): the one bit that tells the BIOS's 64K
+           modes (38h-3Ch) from the 256-colour modes twice as wide, so it is
+           taken to turn high colour on. The BIOS and the Windows 3.1 64K
+           drivers (5-6-5) do nothing more; the Windows 95 driver also sets the
+           DAC's command register (A0h: 5-5-5), and neither it nor the BIOS
+           ever sets that back for text, 256 colours or the shutdown screen,
+           so the command register alone only picks the format. */
+        c->ext.hicolor = (svga->bpp > 8) ? svga->bpp : 16;
+    }
+
     if (r19 & 0x01) {
         /* Interlaced: CR13 is two scanlines. */
         c->ext.ilace = 1;
@@ -361,6 +374,9 @@ rtg_core_in(uint16_t addr, void *priv)
     rtg_t  *dev  = (rtg_t *) priv;
     svga_t *svga = &dev->svga;
     uint8_t idx  = svga->crtcreg & 0x3f;
+
+    if (dev->hicolor && (addr >= 0x3c6) && (addr <= 0x3c9))
+        return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
 
     switch (addr) {
         case 0x3cf:
@@ -407,6 +423,11 @@ rtg_core_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &dev->svga;
     uint8_t idx  = svga->crtcreg & 0x3f;
 
+    if (dev->hicolor && (addr >= 0x3c6) && (addr <= 0x3c9)) {
+        sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+        return;
+    }
+
     switch (addr) {
         case 0x3cf:
             if (svga->gdcaddr > 0x08) {
@@ -429,7 +450,7 @@ rtg_core_out(uint16_t addr, uint8_t val, void *priv)
                     return;
                 vgacore_catch_up(svga);
                 svga->crtc[idx] = val;
-                if (idx == 0x19)
+                if ((idx == 0x19) || (idx == 0x1e))
                     svga_recalctimings(svga);
                 return;
             }
@@ -503,6 +524,10 @@ rtg_init(const device_t *info)
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
                           core ? rtg_core_in : rtg_in, NULL, NULL, core ? rtg_core_out : rtg_out, NULL, NULL, dev);
+            /* Only the VGA core shows its pixels. */
+            dev->hicolor = core && device_get_config_int("ramdac");
+            if (dev->hicolor)
+                dev->svga.ramdac = device_add(&sc11487_nors2_ramdac_device);
             break;
 
         default:
@@ -598,6 +623,21 @@ static const device_config_t rtg3106_config[] = {
             { .description = "512 KB", .value =  512 },
             { .description = "1 MB",   .value = 1024 },
             { .description = ""                      }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "ramdac",
+        .description    = "RAMDAC",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Standard (256 colors)",               .value = 0 },
+            { .description = "Sierra SC11487 (64K colors)",         .value = 1 },
+            { .description = ""                                                }
         },
         .bios           = { { 0 } }
     },
