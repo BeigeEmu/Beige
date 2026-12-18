@@ -2633,7 +2633,7 @@ ps2_mca_board_model_p70_type1_init(void)
     if (hdc_current[0] == HDC_INTERNAL)
         device_add_params(&esdi_integrated_device, (void *) (uintptr_t) 3);
 
-    ps2.mb_vga = device_add(&ps1vga_mca_legacy_device);
+    ps2.mb_vga = device_add(&ps1vga_mca_device);
     device_add(&ibm_plasma_vga_device);
 }
 
@@ -2679,7 +2679,7 @@ ps2_mca_board_model_p70_type2_init(void)
     if (hdc_current[0] == HDC_INTERNAL)
         device_add_params(&esdi_integrated_device, (void *) (uintptr_t) 3);
 
-    ps2.mb_vga = device_add(&ps1vga_mca_legacy_device);
+    ps2.mb_vga = device_add(&ps1vga_mca_device);
     device_add(&ibm_plasma_vga_device);
 }
 

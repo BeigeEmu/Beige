@@ -14,7 +14,8 @@
  *          panel filter only borrows the machine's VGA core: the panel
  *          state lives here, and the core is reached through dev->svga
  *          and points back through svga->plasma so that the wrapped
- *          renderer can find it.
+ *          renderer can find it. On the VGA core (Beige) the panel is
+ *          made by the core's line hook from its line of DAC indices.
  *
  * Authors: WNT50
  *
@@ -38,6 +39,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 /* Pulse width; the rate it repeats at is the core's frame, not a period of this device. */
@@ -86,6 +88,17 @@ typedef struct ibm_plasma_t {
     pc_timer_t vsync_timer;
 
     uint8_t    pos_regs[8];
+
+    /* Beige: on the VGA core the panel is made from the core's line of DAC
+       indices (vgacore_t line_idx) by the line hook, with the mapping
+       committed at each retrace; the core itself keeps the plain lookup,
+       which is the connector's picture. */
+    int        core;
+    int        core_halftone;
+    int        core_asleep;
+    uint32_t   panel_pal[IBM_PLASMA_PALETTE_ENTRIES];
+    uint8_t    luma6[IBM_PLASMA_PALETTE_ENTRIES];
+    uint8_t    panel_data_next;
 } ibm_plasma_t;
 
 /* Arm the auto-dim up-counter, or stop it when the guest leaves the feature without a period or
@@ -612,6 +625,181 @@ ibm_plasma_external_flush(ibm_plasma_t *dev)
     video_wait_for_buffer_monitor(dev->external_monitor);
 }
 
+/* ---- Beige: the panel on the VGA core ------------------------------------------------------ */
+
+/* The panel's mapping, committed once per panel frame as on the old core: the distinctive mapping
+   for the 16 colour registers the standard modes use, or the half-tone levels for mode 13h
+   (8-bit colour with two scanlines a row). A change asks the core to draw every line again. */
+static void
+ibm_plasma_core_remap(ibm_plasma_t *dev)
+{
+    svga_t    *svga = dev->svga;
+    vgacore_t *c    = svga->vgacore;
+    uint32_t   newpal[IBM_PLASMA_PALETTE_ENTRIES];
+    uint8_t    newluma[IBM_PLASMA_PALETTE_ENTRIES];
+    const int  asleep   = ibm_plasma_panel_disabled(dev);
+    const int  halftone = (svga->attrregs[0x10] & 0x40) && ((svga->crtc[0x09] & 0x1f) == 1) && !c->half_out;
+    int        changed  = (asleep != dev->core_asleep) || (halftone != dev->core_halftone);
+
+    for (int i = 0; i < 16; i++) {
+        int rank = 0;
+
+        for (int j = 0; j < 16; j++) {
+            if ((ibm_plasma_luma(svga, j) < ibm_plasma_luma(svga, i)) ||
+                ((ibm_plasma_luma(svga, j) == ibm_plasma_luma(svga, i)) && (j < i)))
+                rank++;
+        }
+        newpal[i] = dev->levels[rank];
+    }
+    for (int i = 16; i < IBM_PLASMA_PALETTE_ENTRIES; i++)
+        newpal[i] = dev->levels[ibm_plasma_luma(svga, i) >> 4];
+    for (int i = 0; i < IBM_PLASMA_PALETTE_ENTRIES; i++)
+        newluma[i] = ibm_plasma_luma(svga, i) >> 2;
+
+    if (memcmp(newpal, dev->panel_pal, sizeof(newpal)) || memcmp(newluma, dev->luma6, sizeof(newluma)))
+        changed = 1;
+
+    memcpy(dev->panel_pal, newpal, sizeof(newpal));
+    memcpy(dev->luma6, newluma, sizeof(newluma));
+    dev->core_asleep   = asleep;
+    dev->core_halftone = halftone;
+
+    if (changed)
+        vgacore_invalidate(svga);
+
+    dev->panel_data = asleep ? 0 : dev->panel_data_next;
+}
+
+/* One line the core put out: the connector gets it as the core drew it, the panel the mapped
+   one in its place. Mode 13h: a 2x2 group of PELs carries a 6-bit luma, split into a base panel
+   level and a phase; the raised PELs sit on the diagonal and every other logical row mirrors
+   that arrangement. Both scanlines of a row show the same pixels, so each one is made alone. */
+static void
+ibm_plasma_core_line(svga_t *svga, int y, int rows, int w)
+{
+    ibm_plasma_t   *dev = (ibm_plasma_t *) svga->plasma;
+    vgacore_t      *c   = svga->vgacore;
+    bitmap_t       *buf = svga->monitor->target_buffer;
+    const uint16_t *ib  = c->line_idx;
+    uint32_t       *row;
+    const int       sh  = c->half_out;
+
+    if ((dev == NULL) || (buf == NULL))
+        return;
+    if (w > buf->w)
+        w = buf->w;
+
+    if (dev->external_display && dev->external_monitor && dev->external_monitor->target_buffer) {
+        bitmap_t *eb = dev->external_monitor->target_buffer;
+        int       ew = (w > eb->w) ? eb->w : w;
+
+        for (int r = 0; r < rows; r++)
+            memcpy(eb->line[(y + r) & 0x7ff], buf->line[(y + r) & 0x7ff], ew * sizeof(uint32_t));
+    }
+
+    row = buf->line[y & 0x7ff];
+    if (dev->core_asleep) {
+        memset(row, 0, w * sizeof(uint32_t));
+    } else if (dev->core_halftone) {
+        const int top      = !(c->row_scan & 1);
+        const int mirrored = ((y - (c->row_scan & 1)) >> 1) & 1;
+        int       x        = (c->act_x > 0) ? (c->act_x & 1) : 0;
+
+        if (x)
+            row[0] = 0;
+        for (; x < w; x += 2) {
+            uint16_t idx = ib[x << sh];
+            uint32_t lo;
+            uint32_t hi;
+            uint32_t p0;
+            uint32_t p1;
+            uint8_t  q;
+            uint8_t  k;
+
+            if (idx == VGACORE_IDX_BLACK) {
+                p0 = p1 = 0;
+            } else {
+                q  = dev->luma6[idx & 0xff] >> 2;
+                k  = dev->luma6[idx & 0xff] & 0x03;
+                lo = dev->levels[q];
+                hi = (q < (IBM_PLASMA_PANEL_LEVELS - 1)) ? dev->levels[q + 1] : lo;
+                if (!mirrored) {
+                    p0 = top ? ((k > 0) ? hi : lo) : lo;
+                    p1 = top ? ((k > 2) ? hi : lo) : ((k > 1) ? hi : lo);
+                } else {
+                    p0 = top ? lo : ((k > 0) ? hi : lo);
+                    p1 = top ? ((k > 1) ? hi : lo) : ((k > 2) ? hi : lo);
+                }
+            }
+            row[x] = p0;
+            if ((x + 1) < w)
+                row[x + 1] = p1;
+        }
+    } else {
+        for (int x = 0; x < w; x++) {
+            uint16_t idx = ib[x << sh];
+
+            row[x] = (idx == VGACORE_IDX_BLACK) ? 0 : dev->panel_pal[idx & 0xff];
+        }
+    }
+    for (int r = 1; r < rows; r++)
+        memcpy(buf->line[(y + r) & 0x7ff], row, w * sizeof(uint32_t));
+
+    /* PDC register 1's panel data: the level of the first PEL of the display window. */
+    if ((y == c->act_y) && (c->act_x >= 0) && (c->act_x < w)) {
+        uint32_t pel = row[c->act_x];
+
+        dev->panel_data_next = 0;
+        for (int i = 0; i < IBM_PLASMA_PANEL_LEVELS; i++) {
+            if (dev->levels[i] == pel) {
+                dev->panel_data_next = (uint8_t) i;
+                break;
+            }
+        }
+    }
+}
+
+/* The connector's frame, laid out as the core lays out its own (vid_vga_core.c blit_frame()). */
+static void
+ibm_plasma_core_external_flush(ibm_plasma_t *dev)
+{
+    const vgacore_t *c = dev->svga->vgacore;
+    monitor_t       *m = dev->external_monitor;
+    int              xs = c->act_w;
+    int              ys = c->act_h;
+    int              ox;
+    int              oy;
+
+    if ((m == NULL) || (m->target_buffer == NULL))
+        return;
+    if ((xs < 64) || (ys < 32)) {
+        xs = (c->out_w >= 64) ? c->out_w : 640;
+        ys = (c->out_h >= 32) ? c->out_h : 200;
+    }
+    ox = enable_overscan ? (c->out_w - xs) : 0;
+    oy = enable_overscan ? (c->out_h - ys) : 0;
+    if (ox < 0)
+        ox = 0;
+    if (oy < 0)
+        oy = 0;
+    if ((xs + ox > 2048) || (ys + oy > 2048))
+        ox = oy = 0;
+
+    if (((xs + ox) != dev->ext_w) || ((ys + oy) != dev->ext_h)) {
+        dev->ext_w   = xs + ox;
+        dev->ext_h   = ys + oy;
+        m->mon_xsize = xs;
+        m->mon_ysize = ys;
+        set_screen_size_monitor(xs + ox, ys + oy, m);
+        vgacore_invalidate(dev->svga);
+    }
+
+    video_blit_memtoscreen_monitor(enable_overscan ? 0 : ((c->act_x > 0) ? c->act_x : 0),
+                                   enable_overscan ? 0 : ((c->act_y > 0) ? c->act_y : 0),
+                                   xs + ox, ys + oy, m);
+    video_wait_for_buffer_monitor(m);
+}
+
 /* The panel's vertical synchronization is the video mode's own field, so the pulse is started by
    the core's frame retrace rather than by a period of this device - that is what POST's timing
    test measures. The picture (the distinctive mapping, or the half-tone pattern of mode 13h)
@@ -629,6 +817,13 @@ ibm_plasma_vsync_start(svga_t *svga)
     dev->display_lead = 0;
 
     timer_set_delay_u64(&dev->vsync_timer, ((uint64_t) IBM_PLASMA_VSYNC_SYNC_USEC) * TIMER_USEC);
+
+    if (dev->core) {
+        ibm_plasma_core_remap(dev);
+        if (dev->external_display)
+            ibm_plasma_core_external_flush(dev);
+        return;
+    }
 
     ibm_plasma_remap(dev);
 
@@ -723,8 +918,16 @@ ibm_plasma_init(UNUSED(const device_t *info))
 
         dev->svga    = svga;
         svga->plasma = dev;
+        dev->core    = (svga->vgacore != NULL);
 
         svga->vsync_callback = ibm_plasma_vsync_start;
+
+        if (dev->core) {
+            vgacore_t *c = svga->vgacore;
+
+            c->keep_idx  = 1;
+            c->line_hook = ibm_plasma_core_line;
+        }
 
         /* The panel is what this adapter drives, and it is not on the planar VGA's connector,
            so 3C2h switch sense has to report "no cable" - that is the state the reference
@@ -734,7 +937,11 @@ ibm_plasma_init(UNUSED(const device_t *info))
 
         /* The mapping is committed from the retrace hook above; this is the state before
            the first frame. */
-        ibm_plasma_remap(dev);
+        if (dev->core) {
+            dev->core_asleep = -1;
+            ibm_plasma_core_remap(dev);
+        } else
+            ibm_plasma_remap(dev);
     }
 
     return dev;
@@ -754,6 +961,14 @@ ibm_plasma_close(void *priv)
 
         if (dev->svga->dpms_render == ibm_plasma_render_dpms)
             dev->svga->dpms_render = NULL;
+
+        if (dev->core && dev->svga->vgacore) {
+            vgacore_t *c = dev->svga->vgacore;
+
+            if (c->line_hook == ibm_plasma_core_line)
+                c->line_hook = NULL;
+            c->keep_idx = 0;
+        }
 
         dev->svga->plasma = NULL;
     }
@@ -779,8 +994,12 @@ ibm_plasma_force_redraw(void *priv)
 {
     ibm_plasma_t *dev = (ibm_plasma_t *) priv;
 
-    if (dev->svga != NULL)
-        dev->svga->fullchange = dev->svga->monitor->mon_changeframecount;
+    if (dev->svga != NULL) {
+        if (dev->core && dev->svga->vgacore)
+            vgacore_invalidate(dev->svga);
+        else
+            dev->svga->fullchange = dev->svga->monitor->mon_changeframecount;
+    }
 }
 
 const device_t ibm_plasma_vga_device = {
