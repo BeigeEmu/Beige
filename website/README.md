@@ -6,6 +6,7 @@ Static pages, no build step: open `index.html`, or serve this folder (`python -m
   `python tools/website-hardware.py`. The home page's card counts follow it.
 - Release number: "0.3.8" is written in `index.html` (two buttons and one sentence). The links go to the latest release.
 - Screenshots are WebP files in `assets/shots/`, listed in `screenshots.html`.
-- Publishing: the "Website" workflow (`.github/workflows/website.yml`), started by hand:
-  `gh workflow run website.yml --ref master`. The repository's Pages source must be "GitHub Actions" (Settings > Pages),
-  and Pages must be available to it: on GitHub's free plan that means a public repository.
+- Publishing: `tools/publish-website.sh` shows what would change, `tools/publish-website.sh --push` publishes it to
+  <https://beigeemu.github.io/>. The site is served from a public repository of its own, BeigeEmu/BeigeEmu.github.io
+  (owner, 2026-12-18), because GitHub's free plan has no Pages for private ones. It holds only the files of this folder:
+  edit them here, never there. Commit first: only committed files are published.

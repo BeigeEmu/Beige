@@ -1,5 +1,5 @@
-# Beige release builds.  Like the other workflow (website.yml), it runs only when
-# started by hand.  Nothing builds on a push, a pull request or a schedule.
+# Beige release builds -- the only workflow, and it runs only when started by
+# hand.  Nothing builds on a push, a pull request or a schedule.
 #
 #   Windows x64: built on the owner's PC, a self-hosted runner (label
 #     beige-builder; tools/ci-release-windows.sh does the build).  The runner
