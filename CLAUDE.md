@@ -4173,7 +4173,7 @@ v1aud-dos`, F8 ->
   card. The PS/2 P70 runs WfW 3.11 on its plasma (both cores the
   same); it needs its Reference Diskette run once (`BIOS\Motherboard\IBM\PS2 Model P70 386 (8573)`) before its BIOS
   sees the ESDI disk, whose INT 13h geometry is 64 heads x 32 sectors
-  (give the drive at most 16 heads in the config, e.g. 32, 16, 4000 for 1000 MB: more are cut to 16 silently).
+  (give the drive at most 16 heads in the config, e.g. 32, 16, 4000 for 1000 MB: more are cut to 16, with a log line).
   Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
 
 ## Layout and the staged rig

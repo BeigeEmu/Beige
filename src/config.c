@@ -2126,6 +2126,13 @@ load_hard_disks(void)
                 break;
         }
 
+        /* Cutting the geometry changes the disk's size, so say it. */
+        if ((hdd[c].bus_type != HDD_BUS_DISABLED) &&
+            ((hdd[c].spt > max_spt) || (hdd[c].hpc > max_hpc) || (hdd[c].tracks > max_tracks)))
+            pclog("Hard disk %d: geometry %u sectors, %u heads, %u cylinders is over the %s limits; "
+                  "cut to %u, %u, %u: the disk is smaller than configured\n",
+                  c + 1, hdd[c].spt, hdd[c].hpc, hdd[c].tracks, hdd_bus_to_string(hdd[c].bus_type, 0),
+                  MIN(hdd[c].spt, max_spt), MIN(hdd[c].hpc, max_hpc), MIN(hdd[c].tracks, max_tracks));
         if (hdd[c].spt > max_spt)
             hdd[c].spt = max_spt;
         if (hdd[c].hpc > max_hpc)
