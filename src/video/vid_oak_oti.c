@@ -90,6 +90,7 @@ typedef struct {
     uint32_t      linear_base;
     uint32_t      linear_size;
     mem_mapping_t linear_mapping;
+    mem_mapping_t linear_mapping_vlb; /* the same, 64 MB up, on a local bus card */
 
     /* Beige: Diamond Viper VLB */
     void   *p9000;
@@ -832,8 +833,8 @@ oti_recalctimings(svga_t *svga)
 static const float oti087_clocks[16] = {
     25175000.0, 28322000.0, 65000000.0, 44900000.0,
     28322000.0, 36000000.0, 40000000.0, 36000000.0,
-    25175000.0, 28322000.0, 18000000.0, 65000000.0,
-    63000000.0, 12000000.0, 40000000.0, 50000000.0
+    25175000.0, 28322000.0, 78000000.0, 65000000.0,
+    63000000.0, 72000000.0, 40000000.0, 50000000.0
 };
 
 static void    oti087_out(uint16_t addr, uint8_t val, void *priv);
@@ -997,6 +998,14 @@ oti087_update_memsize(oti_t *oti)
         svga_recalctimings(svga);
 }
 
+/* The chip compares address bits 23-20 only: the bits above are the board's to decode
+   (the PAL of the databook's 386DX/486 local bus diagrams), and 3DEh index 5 bit 1 is for
+   an aperture "higher than 16 Mbytes". Which address a board's PAL takes is not documented;
+   Oak's own Windows drivers come set to 76 MB (4Ch, changed with their SET_DR.EXE, which
+   says an AT bus card takes 1 to 15 MB only), so a local bus card answers there too. */
+#define OTI087_VLB_LINEAR 0x04000000
+#define OTI087_LINEAR(o, a) (((a) & (OTI087_VLB_LINEAR - 1)) - (o)->linear_base)
+
 static void
 oti087_update_linear(oti_t *oti)
 {
@@ -1010,8 +1019,12 @@ oti087_update_linear(oti_t *oti)
         oti->linear_base = base;
         oti->linear_size = size;
         mem_mapping_set_addr(&oti->linear_mapping, base, size);
-    } else
+        if (oti->vlb && (oti->chip_id != OTI_087_VIPER) && (mem_size <= 65536))
+            mem_mapping_set_addr(&oti->linear_mapping_vlb, OTI087_VLB_LINEAR + base, size);
+    } else {
         mem_mapping_disable(&oti->linear_mapping);
+        mem_mapping_disable(&oti->linear_mapping_vlb);
+    }
 }
 
 static void
@@ -1876,7 +1889,7 @@ oti087_write_linear(uint32_t addr, uint8_t val, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    oti087_write_common(oti, addr - oti->linear_base, val, 1);
+    oti087_write_common(oti, OTI087_LINEAR(oti, addr), val, 1);
 }
 
 static void
@@ -1884,7 +1897,7 @@ oti087_writew_linear(uint32_t addr, uint16_t val, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    addr -= oti->linear_base;
+    addr = OTI087_LINEAR(oti, addr);
     if (!oti087_assist(oti)) {
         if (oti->core) {
             cycles -= video_timing_get(&oti->svga.timing)->write_w;
@@ -1903,7 +1916,7 @@ oti087_writel_linear(uint32_t addr, uint32_t val, void *priv)
     oti_t *oti = (oti_t *) priv;
 
     if (!oti087_assist(oti) && !oti->core) {
-        svga_writel_linear(addr - oti->linear_base, val, &oti->svga);
+        svga_writel_linear(OTI087_LINEAR(oti, addr), val, &oti->svga);
         return;
     }
     oti087_writew_linear(addr, val & 0xffff, priv);
@@ -1915,7 +1928,7 @@ oti087_read_linear(uint32_t addr, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    return oti087_read_common(oti, addr - oti->linear_base, 1);
+    return oti087_read_common(oti, OTI087_LINEAR(oti, addr), 1);
 }
 
 static uint16_t
@@ -1925,11 +1938,11 @@ oti087_readw_linear(uint32_t addr, void *priv)
 
     if (!(oti->regs[0x22] & 0x10) && oti->core) {
         cycles -= video_timing_get(&oti->svga.timing)->read_w;
-        addr -= oti->linear_base;
+        addr = OTI087_LINEAR(oti, addr);
         return vgacore_read_at(&oti->svga, addr) | (vgacore_read_at(&oti->svga, addr + 1) << 8);
     }
     if (!(oti->regs[0x22] & 0x10))
-        return svga_readw_linear(addr - oti->linear_base, &oti->svga);
+        return svga_readw_linear(OTI087_LINEAR(oti, addr), &oti->svga);
 
     return oti087_read_linear(addr, priv) | (oti087_read_linear(addr + 1, priv) << 8);
 }
@@ -1940,7 +1953,7 @@ oti087_readl_linear(uint32_t addr, void *priv)
     oti_t *oti = (oti_t *) priv;
 
     if (!(oti->regs[0x22] & 0x10) && !oti->core)
-        return svga_readl_linear(addr - oti->linear_base, &oti->svga);
+        return svga_readl_linear(OTI087_LINEAR(oti, addr), &oti->svga);
 
     return oti087_readw_linear(addr, priv) | (oti087_readw_linear(addr + 2, priv) << 16);
 }
@@ -1974,7 +1987,12 @@ oti087_init(oti_t *oti, const device_t *info)
                     oti087_read_linear, oti087_readw_linear, oti087_readl_linear,
                     oti087_write_linear, oti087_writew_linear, oti087_writel_linear,
                     NULL, MEM_MAPPING_EXTERNAL, oti);
+    mem_mapping_add(&oti->linear_mapping_vlb, 0, 0,
+                    oti087_read_linear, oti087_readw_linear, oti087_readl_linear,
+                    oti087_write_linear, oti087_writew_linear, oti087_writel_linear,
+                    NULL, MEM_MAPPING_EXTERNAL, oti);
     mem_mapping_disable(&oti->linear_mapping);
+    mem_mapping_disable(&oti->linear_mapping_vlb);
 
     if (oti->chip_id == OTI_087_VIPER) {
         svga->ramdac            = device_add(&bt485_ramdac_device);

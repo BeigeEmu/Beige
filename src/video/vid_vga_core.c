@@ -738,6 +738,17 @@ vgacore_recalctimings(svga_t *svga)
             p->hvis[h] = 1;
     }
     blank_table(p->vvis, c->vtotal, c->vblank_start / vmul * vmul, c->vblank_end * vmul, c->vblank_end_mask * vmul + (vmul - 1));
+    if (!ega && (c->vtotal > vmul)) {
+        /* The VGA's CR15 and CR16 hold the line "minus 1" (IBM's and Western
+           Digital's manuals; the EGA's do not), so blanking changes one line
+           after the match: mode 12h's 487 and 04h give 8 lines of border below
+           and 8 above. */
+        uint8_t last[2];
+
+        memcpy(last, p->vvis + c->vtotal - vmul, vmul);
+        memmove(p->vvis + vmul, p->vvis, c->vtotal - vmul);
+        memcpy(p->vvis, last, vmul);
+    }
     if (c->ext.spare_disp) {
         for (int v = 0; (v < c->vdispend) && (v < c->vtotal); v++)
             p->vvis[v] = 1;

@@ -251,7 +251,7 @@ test_mode3_geometry(void)
     CHECK(c->out_w == 82 * 9, "out_w %d", c->out_w);
     CHECK(c->act_w == 720 && c->act_h == 400, "active %dx%d", c->act_w, c->act_h);
     CHECK(c->act_x == 18, "act_x %d (two border characters on the left: blanking ends at 98)", c->act_x);
-    CHECK(c->act_y == 8, "act_y %d (8 border lines on top)", c->act_y);
+    CHECK(c->act_y == 7, "act_y %d (7 border lines on top, 7 below)", c->act_y);
     /* 28.322 MHz / 9 / 100 = 31.47 kHz; 449 lines: 70.09 Hz. */
     CHECK(c->dot_clock == 28322000.0, "clock %f", c->dot_clock);
 }
@@ -1285,6 +1285,7 @@ test_ext(void)
         out(0x3d5, 0xdd);
         run_frames(2);
         CHECK(core_priv(c)->vvis[479] == k && core_priv(c)->vvis[0] == 1, "vertical blanking in the display, spare_disp %d: %d", k, core_priv(c)->vvis[479]);
+        CHECK(core_priv(c)->vvis[477] == 1 && core_priv(c)->vvis[478] == k, "CR15 is the line minus 1, spare_disp %d: %d %d", k, core_priv(c)->vvis[477], core_priv(c)->vvis[478]);
     }
 
     /* 256 colours at a dot a pixel. */
