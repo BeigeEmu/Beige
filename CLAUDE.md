@@ -4266,6 +4266,12 @@ v1aud-dos`, F8 ->
   and CR14 say) is SR1F bit 4's mode, `ext.vdouble` shows a field's lines twice. Dot clock 14.318 MHz, 28.636 with SR1F bit 4
   (from the firmware's tables; the 16-colour modes ran at 120 Hz before), both paths. YUV goes through `line_render`.
   Report: `F:\Claude\Beige\Reports\VGA core - Tandy VIS 2026-12-19.md`.
+  2026-12-19 (branch `vga-qvision`): Compaq QVision 1024/I and /E, on the core. The Bt48x DACs serve cards on the core
+  (`vgacore_pal_out/in()`, `bt48x_cursor_line()`, `bt48x_interlaced()`); `ext.pix4p` 2 is a DAC's packed 4-bit port. GR40 bit 0 with
+  63CAh bits 0-2 picks the Bt484's pixel port, else the AVGA modes 29h/2Eh go through the VGA port; a synchronous reset clears GR42,
+  GR51 and 63CAh. Clock 3 is 50.35 MHz (from mode 6Ah). Core fixes: the line record's cursor range takes in the character panning
+  shows the start of, and blanked characters are blacked before a mid-line change of layout.
+  Report: `F:\Claude\Beige\Reports\VGA core - Compaq QVision 2026-12-19.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

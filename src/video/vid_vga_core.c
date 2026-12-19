@@ -719,6 +719,16 @@ vgacore_recalctimings(svga_t *svga)
 
     p->reg_gen++;
     p->line_skip    = 0; /* as vgacore_invalidate(): the rest of this line is drawn the new way */
+    if (c->drawn_chars && old_ht) {
+        /* Blanked characters are not drawn: black, should the new layout show
+           their place in the line, not what an earlier line had there. */
+        for (int h = 0; h < c->drawn_chars; h++) {
+            int at = ((h - old_hs + old_ht) % old_ht) * old_dpc;
+
+            if (!p->hvis[h] && (at + old_dpc <= VGACORE_LINE_MAX))
+                memset(&c->line_buf[at], 0, old_dpc * sizeof(uint32_t));
+        }
+    }
     p->bucket_shift = 0;
     while (((plane_mask(svga) + 1) >> p->bucket_shift) > VC_BUCKETS)
         p->bucket_shift++;
@@ -1205,7 +1215,7 @@ line_mask(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, line_rec_t *r)
             r->font |= 1ULL << (((x->font_b + o) & x->pmask) >> p->font_shift);
         }
         r->ma_lo = char_ma(c, x, 0);
-        r->ma_hi = char_ma(c, x, (c->hdispend > 0) ? (c->hdispend - 1) : 0);
+        r->ma_hi = char_ma(c, x, c->hdispend); /* one more: panning shows the start of it, its cursor too */
     }
 }
 
@@ -1342,8 +1352,8 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
         for (int i = 0; i < 4; i++) {
             uint8_t b = pl >> (i << 3);
 
-            out[i << 1]       = b & 0x0f;
-            out[(i << 1) + 1] = b & 0xf0;
+            out[i << 1]       = (c->ext.pix4p == 2) ? (b >> 4) : (b & 0x0f);
+            out[(i << 1) + 1] = (c->ext.pix4p == 2) ? (b & 0x0f) : (b & 0xf0);
         }
         out[8] = 0;
         return;
@@ -1514,7 +1524,8 @@ enum {
     FAST_HI,   /* high colour (ext.hicolor) over the bytes of either */
     FAST_PLANAR,
     FAST_TEXT,
-    FAST_WIDE  /* high colour at a dot a pixel (ext.pix8 3), panned or not */
+    FAST_WIDE, /* high colour at a dot a pixel (ext.pix8 3), panned or not */
+    FAST_NIB   /* packed 4-bit pixels, the first in bits 4-7 (ext.pix4p 2) */
 };
 
 static inline int
@@ -1524,6 +1535,8 @@ fast_kind(const svga_t *svga, const vgacore_t *c, const vgacore_priv_t *p, int p
 
     if (c->ext.pix8 == 3 && c->ext.hicolor)
         return (c->dots == 8) ? FAST_WIDE : FAST_NONE;
+    if ((c->ext.pix4p == 2) && !pan && !ib && (c->dots == 8) && (c->dot_div == 1) && x->mode && !x->sload)
+        return FAST_NIB;
     if (pan || ib || c->ext.pix4p)
         return FAST_NONE;
     if (c->ext.pix8 == 2)
@@ -1878,6 +1891,15 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
                     }
                 }
             }
+        } else if (kind == FAST_NIB) {
+            for (int i = 0; i < m; i++) {
+                uint32_t pl = src[i];
+
+                for (int j = 0; j < 4; j++, pl >>= 8, o += 2) {
+                    o[0] = pal[(pl >> 4) & 0x0f & pm];
+                    o[1] = pal[pl & 0x0f & pm];
+                }
+            }
         } else if ((kind == FAST_HI) || c->ext.hicolor) {
             for (int i = 0; i < m; i++, o += dpp << 1) {
                 uint64_t lo = tab[src[i] & 0xffff] * 0x0000000100000001ULL;
@@ -1916,7 +1938,7 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
     if (kind == FAST_PLANAR) /* the last pixel: bit 0 of each plane */
         last = p->acg_lut[(last & 1) | ((last >> 7) & 2) | ((last >> 14) & 4) | ((last >> 21) & 8)];
     else
-        last >>= 24;
+        last = (last >> 24) & ((kind == FAST_NIB) ? 0x0f : 0xff);
     p->last_idx = last;
 }
 
@@ -1980,7 +2002,9 @@ draw_chars(svga_t *svga, int h0, int h1)
             pan -= pan % hicolor_bytes(c); /* whole pixels */
         else if (!c->ext.pix8)
             pan <<= 1;
-    } else if (p->sx.mode)
+    } else if ((c->ext.pix4p == 2) && c->ext.pan_off)
+        pan = 0;
+    else if (p->sx.mode)
         pan += c->ext.pan_add;
     fast = fast_kind(svga, c, p, pan, ib);
     if (fast == FAST_PLANAR)

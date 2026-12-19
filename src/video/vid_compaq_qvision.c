@@ -18,15 +18,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <beige/beige.h>
+#include "cpu.h"
 #include <beige/device.h>
 #include <beige/eisa.h>
 #include <beige/io.h>
 #include <beige/mem.h>
+#include <beige/plat_unused.h>
 #include <beige/rom.h>
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 /* The ISA variant currently reuses the available 1024/E ROM dump. */
 #define QVISION_ROM_EVEN "roms/video/compaq/Compaq QVision 1024 U40.bin" /* Beige: the shared set's name */
@@ -48,6 +51,9 @@ typedef struct {
     uint8_t        board_control, setup, select, video_enable, option_select;
     uint8_t        pattern[8], pattern_count, slot;
     uint32_t       high_base;
+    uint32_t       marked; /* Beige: the 4 KB block (1 KB on the new core) the engine marked last, + 1 */
+    int            core;   /* Beige: runs on vid_vga_core.c */
+    int            cur_frame;
 } qvision_t;
 
 static const uint16_t qvision_ports[] = {
@@ -73,9 +79,23 @@ qvision_packed(qvision_t *s)
     return s->svga.gdcreg[0x40] & 1;
 }
 
+/* Beige: modes 29h and 2Eh are the older AVGA's: 63CAh's pixel size is 0 (no packed pixels),
+   and the picture goes through the VGA's 8-bit port. 2Eh is 640x480 with 256 colours, as
+   mode 13h has them (two dots a pixel, at 63 MHz). */
+static bool
+qvision_pixel_port(qvision_t *s)
+{
+    return qvision_packed(s) && (s->registers[0x63ca] & 7);
+}
+
 static void
 qvision_dirty(qvision_t *s, uint32_t start, uint32_t size)
 {
+    if (s->core) {
+        for (uint32_t p = start & ~1023; p < (start + size); p += 1024)
+            vgacore_mark(&s->svga, p & (s->svga.vram_max - 1));
+        return;
+    }
     for (uint32_t p = start >> 12; p <= ((start + size - 1) >> 12); p++)
         s->svga.changedvram[p & 255] = s->svga.monitor->mon_changeframecount;
 }
@@ -93,7 +113,7 @@ qvision_update_map(qvision_t *s)
 {
     uint32_t base = ((uint32_t) s->svga.gdcreg[0x48] << 20) | ((uint32_t) (s->svga.gdcreg[0x49] & 15) << 28);
     /* VGA output uses the RAMDAC's separate 8-bit input port. */
-    bt48x_set_port_select(s->svga.ramdac, qvision_packed(s), &s->svga);
+    bt48x_set_port_select(s->svga.ramdac, qvision_pixel_port(s), &s->svga);
     mem_mapping_disable(&s->highmap);
     s->high_base = base;
     if (s->board_control & 1)
@@ -120,17 +140,23 @@ qvision_render_4bpp(svga_t *svga)
     svga->packed_4bpp = packed_4bpp;
 }
 
+/* The extended clock bank goes with the packed memory, MISC.4 its third bit. */
+static float
+qvision_clock(svga_t *svga)
+{
+    unsigned clock = (svga->miscout >> 2) & 3;
+
+    if (qvision_packed(svga->priv))
+        clock |= 8 | ((svga->miscout >> 2) & 4);
+    return svga->getclock ? svga->getclock(clock, svga->clock_gen) : 0.0f;
+}
+
 static void
 qvision_recalctimings(svga_t *svga)
 {
     qvision_t *s         = svga->priv;
-    unsigned   clock     = (svga->miscout >> 2) & 3;
-    float      frequency;
+    float      frequency = qvision_clock(svga);
 
-    /* The packed pixel port uses the extended clock bank and MISC.4. */
-    if (qvision_packed(s))
-        clock |= 8 | ((svga->miscout >> 2) & 4);
-    frequency = svga->getclock ? svga->getclock(clock, svga->clock_gen) : 0.0;
     if (frequency > 0.0)
         svga->clock = (uint64_t) (cpuclock * (double) (1ULL << 32) / frequency);
 
@@ -141,6 +167,11 @@ qvision_recalctimings(svga_t *svga)
             svga->rowoffset = 0x100;
         svga->split  = 0x7fff;
         svga->lowres = 0;
+        if (!qvision_pixel_port(s)) { /* Beige: mode 2Eh, two dots a pixel */
+            svga->hdisp >>= 1;
+            svga->render = svga_render_8bpp_highres;
+            return;
+        }
         switch (svga->bpp) {
             case 4:
                 svga->render = qvision_render_4bpp;
@@ -203,6 +234,11 @@ qvision_pixel_write(qvision_t *s, uint32_t address, uint8_t value, bool packed4)
         s->svga.vram[offset] = (s->svga.vram[offset] & ~(15 << shift)) | ((value & 15) << shift);
     } else
         s->svga.vram[offset] = value;
+    /* Beige: only what was written is drawn again, not the whole screen. */
+    if (((offset >> 10) + 1) != s->marked) {
+        s->marked = (offset >> 10) + 1;
+        qvision_dirty(s, offset, 1);
+    }
 }
 
 static bool
@@ -222,7 +258,7 @@ qvision_legacy_blt(qvision_t *s, uint8_t command)
     if (!qvision_vga_enabled(s) || !qvision_packed(s) || svga->bpp != 8 ||
         (svga->gdcreg[0x10] & 0x48) != 8 ||
         (config & 0xe0) != 0x20 || (config & 15) || (command & 0xa0) ||
-        (s->registers[0x63ca] & 7) != 3)
+        ((s->registers[0x63ca] & 7) != 3 && (s->registers[0x63ca] & 7) != 0)) /* Beige: 0 in mode 2Eh */
         return false;
 
     /* AVGA uses an 8-bit dword width; address and pitch high bits share height. */
@@ -280,7 +316,6 @@ qvision_legacy_blt(qvision_t *s, uint8_t command)
         s->registers[0x23c1] = next >> 8;
         s->registers[0x23c5] = (s->registers[0x23c5] & 0x3f) | ((next >> 10) & 0xc0);
     }
-    qvision_dirty(s, 0, svga->vram_max);
     s->registers[0x33ce] &= ~1;
     return true;
 }
@@ -346,7 +381,6 @@ qvision_pattern_blt(qvision_t *s, uint8_t command)
             qvision_pixel_write(s, offset, (dest & ~mask) | (value & mask), packed4);
         }
     }
-    qvision_dirty(s, 0, vga->vram_max);
     s->registers[0x33ce] &= ~1;
     return true;
 }
@@ -402,7 +436,6 @@ qvision_screen_blt(qvision_t *s, uint8_t command)
             qvision_pixel_write(s, dst, (old & ~mask) | (color & mask), packed4);
         }
     }
-    qvision_dirty(s, 0, vga->vram_max);
     s->registers[0x33ce] &= ~1;
     return true;
 }
@@ -444,7 +477,6 @@ qvision_screen_mono_blt(qvision_t *s, uint8_t command)
             qvision_pixel_write(s, address, (old & ~mask) | (color & mask), false);
         }
     }
-    qvision_dirty(s, 0, vga->vram_max);
     s->registers[0x33ce] &= ~1;
     return true;
 }
@@ -516,7 +548,6 @@ qvision_host_pixel(qvision_t *s, uint8_t color, bool primary)
         color = qvision_rop(host->rop, color, dest);
     }
     qvision_pixel_write(s, offset, (dest & ~host->mask) | (color & host->mask), host->packed4);
-    qvision_dirty(s, host->packed4 ? offset >> 1 : offset, 1);
 }
 
 static void
@@ -526,6 +557,8 @@ qvision_host_write(qvision_t *s, uint32_t addr,
     qvision_host_t *host = &s->host;
 
     unsigned row_end = host->align + host->width;
+
+    s->marked = 0;
 
     for (unsigned i = 0; i < size; i++) {
         uint8_t data = value >> (i * 8);
@@ -643,14 +676,18 @@ qvision_in(uint16_t port, void *priv)
     if (port == ((svga->gdcreg[0x10] & 4) ? 0x53c8 : 0x33c8))
         return svga->gdcreg[3] & 7;
     if (port >= 0x3b0 && port <= 0x3df) {
+        const uint16_t orig = port; /* the core decodes the mono and colour ports itself */
+
         port = qvision_vga_port(s, port);
         if (port == 0x3cf)
             return svga->gdcreg[svga->gdcaddr];
+        if (s->core && ((port == 0x3d4) || (port == 0x3d5)))
+            return (port == 0x3d4) ? svga->crtcreg : svga->crtc[svga->crtcreg];
         if (port == 0x3d4)
             return svga->crtcreg;
         if (port == 0x3d5)
             return svga->crtc[svga->crtcreg];
-        return svga_in(port, svga);
+        return s->core ? vgacore_in(orig, svga) : svga_in(port, svga);
     }
     return s->registers[port];
 }
@@ -698,6 +735,8 @@ qvision_out(uint16_t port, uint8_t value, void *priv)
             return;
         if (index > 0x40 && !(svga->gdcreg[0x10] & 8))
             return;
+        if (s->core)
+            vgacore_catch_up(svga);
         svga->gdcreg[index] = value;
         if (index == 0x10 && (value & 0x40))
             qvision_host_stop(s);
@@ -715,15 +754,25 @@ qvision_out(uint16_t port, uint8_t value, void *priv)
         qvision_host_stop(s);
         svga->gdcreg[0x40] &= ~1;
         svga->gdcreg[0x48] = svga->gdcreg[0x49] = 0;
+        /* Beige: the BIOS writes these only for the modes from 32h on, and sets 2Eh after any
+           of them without touching them: the reset clears them, as it does GR40. */
+        svga->gdcreg[0x42] = svga->gdcreg[0x51] = 0;
+        s->registers[0x63ca] = 0;
         qvision_update_map(s);
     }
     if (port >= 0x3b0 && port <= 0x3df) {
+        const uint16_t orig = port; /* the core decodes the mono and colour ports itself */
+
         port = qvision_vga_port(s, port);
         if (port == 0x3d4) {
             svga->crtcreg = value & 0x3f;
             return;
         }
         if (port == 0x3d5) {
+            if (s->core && (svga->crtcreg <= 0x18)) {
+                vgacore_out((svga->miscout & 1) ? 0x3d5 : 0x3b5, value, svga);
+                return;
+            }
             if (svga->crtcreg < 7 && (svga->crtc[0x11] & 0x80))
                 return;
             if (svga->crtcreg == 7 && (svga->crtc[0x11] & 0x80))
@@ -732,7 +781,20 @@ qvision_out(uint16_t port, uint8_t value, void *priv)
             svga->fullchange          = svga->monitor->mon_changeframecount;
             svga_recalctimings(svga);
         }
+        if (s->core) {
+            if (port != 0x3d5)
+                vgacore_out(orig, value, svga);
+            return;
+        }
         svga_out(port, value, svga);
+        return;
+    }
+    if ((port == 0x63ca) && (!(value & 7) != !(s->registers[port] & 7))) {
+        if (s->core)
+            vgacore_catch_up(svga);
+        s->registers[port] = value & ~0xc0;
+        qvision_update_map(s);
+        svga_recalctimings(svga);
         return;
     }
     s->registers[port] = value;
@@ -753,6 +815,7 @@ qvision_out(uint16_t port, uint8_t value, void *priv)
             s->registers[port] = value;
         }
         if (value & 1) {
+            s->marked = 0;
             if (!qvision_legacy_blt(s, value) && !qvision_host_start(s, value) && !qvision_pattern_blt(s, value) && !qvision_screen_blt(s, value) && !qvision_screen_mono_blt(s, value))
                 pclog("QVision: unsupported BLT %02x ctl=%02x dp=%02x\n", value, s->registers[0x63ca], svga->gdcreg[0x5a]);
         }
@@ -782,84 +845,147 @@ qvision_outl(uint16_t p, uint32_t v, void *priv)
     qvision_outw(p + 2, v >> 16, priv);
 }
 
-static uint8_t
-qvision_mem_read(uint32_t a, void *priv)
+/* Beige: where in memory a window or high address is, for size bytes there in a row (false:
+   not so, or the VGA's own paths are to take it). */
+static bool
+qvision_linear(qvision_t *s, uint32_t a, unsigned size, uint32_t *offset)
 {
-    qvision_t *s = priv;
+    if ((s->high_base >= (1U << 20)) && (a >= s->high_base))
+        *offset = (a - s->high_base) & 0xfffff;
+    else if (qvision_packed(s)) {
+        unsigned split = s->svga.gdcreg[0x40] & 0x40;
+        unsigned mask  = split ? 0x7fff : 0xffff;
+
+        if (((a & mask) + size) > (mask + 1))
+            return false;
+        *offset = (((uint32_t) s->svga.gdcreg[(split && (a & 0x8000)) ? 0x46 : 0x45] << 12) + (a & mask)) & 0xfffff;
+    } else
+        return false;
+    return (*offset + size) <= 0x100000;
+}
+
+static uint8_t
+qvision_mem_read_byte(qvision_t *s, uint32_t a)
+{
+    uint32_t offset;
+    bool     high = (s->high_base >= (1U << 20)) && (a >= s->high_base);
+
+    if (!qvision_linear(s, a, 1, &offset))
+        return svga_read(a, &s->svga);
+    if (!high && (s->svga.bpp == 4)) {
+        uint8_t value = 0, plane = 1 << (s->svga.gdcreg[0x41] & 3);
+        for (unsigned bit = 0; bit < 8; bit++) {
+            if (qvision_pixel_read(s, offset * 8 + bit, true) & plane)
+                value |= 0x80 >> bit;
+        }
+        return value;
+    }
+    return s->svga.vram[offset];
+}
+
+static uint32_t
+qvision_mem_read_data(uint32_t a, unsigned size, qvision_t *s)
+{
+    uint32_t value = 0;
+    uint32_t offset;
+
     if (!qvision_vga_enabled(s))
-        return 0xff;
-    if (a >= s->high_base && s->high_base >= (1U << 20))
-        return s->svga.vram[(a - s->high_base) & 0xfffff];
-    if (qvision_packed(s)) {
-        unsigned bank   = s->svga.gdcreg[(a & 0x8000) && (s->svga.gdcreg[0x40] & 0x40) ? 0x46 : 0x45];
-        unsigned mask   = s->svga.gdcreg[0x40] & 0x40 ? 0x7fff : 0xffff;
-        uint32_t offset = (bank << 12) + (a & mask);
-        if (s->svga.bpp == 4) {
-            uint8_t value = 0, plane = 1 << (s->svga.gdcreg[0x41] & 3);
-            for (unsigned bit = 0; bit < 8; bit++) {
-                if (qvision_pixel_read(s, offset * 8 + bit, true) & plane)
-                    value |= 0x80 >> bit;
-            }
+        return (size == 4) ? 0xffffffff : ((1U << (size * 8)) - 1);
+    if (!qvision_packed(s) && ((s->high_base < (1U << 20)) || (a < s->high_base))) {
+        if (s->core)
+            return (size == 4) ? vgacore_readl(a, &s->svga) : ((size == 2) ? vgacore_readw(a, &s->svga) : vgacore_read(a, &s->svga));
+    } else {
+        cycles -= (size == 4) ? video_timing_get(&s->svga.timing)->read_l :
+                  ((size == 2) ? video_timing_get(&s->svga.timing)->read_w : video_timing_get(&s->svga.timing)->read_b);
+        if ((s->svga.bpp != 4) && qvision_linear(s, a, size, &offset)) {
+            memcpy(&value, &s->svga.vram[offset], size);
             return value;
         }
-        return s->svga.vram[offset & 0xfffff];
     }
-    return svga_read(a, &s->svga);
+    for (unsigned i = 0; i < size; i++)
+        value |= (uint32_t) qvision_mem_read_byte(s, a + i) << (8 * i);
+    return value;
+}
+static uint8_t
+qvision_mem_read(uint32_t a, void *p)
+{
+    return qvision_mem_read_data(a, 1, p);
 }
 static uint16_t
 qvision_mem_readw(uint32_t a, void *p)
 {
-    return qvision_mem_read(a, p) | ((uint16_t) qvision_mem_read(a + 1, p) << 8);
+    return qvision_mem_read_data(a, 2, p);
 }
 static uint32_t
 qvision_mem_readl(uint32_t a, void *p)
 {
-    return qvision_mem_readw(a, p) | ((uint32_t) qvision_mem_readw(a + 2, p) << 16);
+    return qvision_mem_read_data(a, 4, p);
 }
 static void
 qvision_mem_write_data(uint32_t a, uint32_t v, unsigned size, qvision_t *s)
 {
+    bool     high = (s->high_base >= (1U << 20)) && (a >= s->high_base);
+    uint32_t offset;
+
     if (!qvision_vga_enabled(s))
         return;
+    if (!s->host.active && !high && !qvision_packed(s)) {
+        if (!s->core) {
+            for (unsigned i = 0; i < size; i++)
+                svga_write(a + i, v >> (8 * i), &s->svga);
+        } else if (size == 4)
+            vgacore_writel(a, v, &s->svga);
+        else if (size == 2)
+            vgacore_writew(a, v, &s->svga);
+        else
+            vgacore_write(a, v, &s->svga);
+        return;
+    }
+    /* Beige: the bus's time, which only the VGA's own paths took. */
+    cycles -= (size == 4) ? video_timing_get(&s->svga.timing)->write_l :
+              ((size == 2) ? video_timing_get(&s->svga.timing)->write_w : video_timing_get(&s->svga.timing)->write_b);
     if (s->host.active) {
         qvision_host_write(s, a, v, size);
         return;
     }
+    if ((high || (s->svga.bpp != 4)) && qvision_linear(s, a, size, &offset)) {
+        memcpy(&s->svga.vram[offset], &v, size);
+        if ((offset >> 10) == ((offset + size - 1) >> 10))
+            qvision_dirty(s, offset, 1);
+        else {
+            qvision_dirty(s, offset, 1);
+            qvision_dirty(s, offset + size - 1, 1);
+        }
+        return;
+    }
     for (unsigned i = 0; i < size; i++) {
-        if (a >= s->high_base && s->high_base >= (1U << 20)) {
-            unsigned offset      = (a + i - s->high_base) & 0xfffff;
-            s->svga.vram[offset] = v >> (8 * i);
-            qvision_dirty(s, offset, 1);
-        } else if (qvision_packed(s)) {
-            unsigned bank   = s->svga.gdcreg[((a + i) & 0x8000) && (s->svga.gdcreg[0x40] & 0x40) ? 0x46 : 0x45];
-            unsigned mask   = s->svga.gdcreg[0x40] & 0x40 ? 0x7fff : 0xffff;
-            unsigned offset = ((bank << 12) + ((a + i) & mask)) & 0xfffff;
-            if (s->svga.bpp == 4) {
-                /* The CPU planar aperture preserves read/modify/write bit order. */
-                uint8_t data       = v >> (8 * i);
-                uint8_t datapath   = s->svga.gdcreg[0x5a];
-                uint8_t plane_mask = (datapath & 4) ? 15 : s->svga.gdcreg[8] & 15;
-                uint8_t control    = s->registers[0x63ca];
-                bool    expand     = control & 0x10;
-                for (unsigned bit = 0; bit < 8; bit++) {
-                    uint32_t pixel   = offset * 8 + bit;
-                    uint8_t  old     = qvision_pixel_read(s, pixel, true);
-                    bool     primary = !!(data & (0x80 >> bit)) ^ (expand && (control & 8));
-                    if (expand && (datapath & 0x10) && !primary)
-                        continue;
-                    uint8_t color = expand ? s->svga.gdcreg[primary ? 0x43 : 0x44] : primary ? 15 : 0;
-                    if ((!expand && (datapath & 0xc0)) || (datapath & 0xc0) == 0xc0 ||
-                        ((datapath & 0xc0) == 0x40 && primary) || ((datapath & 0xc0) == 0x80 && !primary))
-                        color = qvision_rop(s->registers[0x33c7], color, old);
-                    qvision_pixel_write(s, pixel, (old & ~plane_mask) | (color & plane_mask), true);
-                }
-                qvision_dirty(s, offset * 4, 4);
-                continue;
+        if (!qvision_linear(s, a + i, 1, &offset))
+            continue;
+        if (!high && (s->svga.bpp == 4)) {
+            /* The CPU planar aperture preserves read/modify/write bit order. */
+            uint8_t data       = v >> (8 * i);
+            uint8_t datapath   = s->svga.gdcreg[0x5a];
+            uint8_t plane_mask = (datapath & 4) ? 15 : s->svga.gdcreg[8] & 15;
+            uint8_t control    = s->registers[0x63ca];
+            bool    expand     = control & 0x10;
+
+            s->marked = 0;
+            for (unsigned bit = 0; bit < 8; bit++) {
+                uint32_t pixel   = offset * 8 + bit;
+                uint8_t  old     = qvision_pixel_read(s, pixel, true);
+                bool     primary = !!(data & (0x80 >> bit)) ^ (expand && (control & 8));
+                if (expand && (datapath & 0x10) && !primary)
+                    continue;
+                uint8_t color = expand ? s->svga.gdcreg[primary ? 0x43 : 0x44] : primary ? 15 : 0;
+                if ((!expand && (datapath & 0xc0)) || (datapath & 0xc0) == 0xc0 ||
+                    ((datapath & 0xc0) == 0x40 && primary) || ((datapath & 0xc0) == 0x80 && !primary))
+                    color = qvision_rop(s->registers[0x33c7], color, old);
+                qvision_pixel_write(s, pixel, (old & ~plane_mask) | (color & plane_mask), true);
             }
-            s->svga.vram[offset] = v >> (8 * i);
-            qvision_dirty(s, offset, 1);
-        } else
-            svga_write(a + i, v >> (8 * i), &s->svga);
+            continue;
+        }
+        s->svga.vram[offset] = v >> (8 * i);
+        qvision_dirty(s, offset, 1);
     }
 }
 static void
@@ -876,6 +1002,104 @@ static void
 qvision_mem_writel(uint32_t a, uint32_t v, void *p)
 {
     qvision_mem_write_data(a, v, 4, p);
+}
+
+/*
+ * Beige: the QVision on the new VGA core (vid_vga_core.c). The VGA is the core's; the packed
+ * modes go from the memory to the Bt484's pixel port at a dot a pixel, past the attribute
+ * controller. The card's own packed window, high aperture and engine write the memory and mark it.
+ */
+static double
+qvision_core_clock(svga_t *svga, UNUSED(int sel))
+{
+    double hz = qvision_clock(svga);
+
+    return (hz > 0.0) ? hz : 25175000.0;
+}
+
+static void
+qvision_core_timing(svga_t *svga)
+{
+    qvision_t *s   = svga->priv;
+    vgacore_t *c   = svga->vgacore;
+    int        row = svga->crtc[0x13] | ((svga->gdcreg[0x42] & 3) << 8);
+
+    if (!qvision_packed(s))
+        return;
+    c->ext.start_hi  = (svga->gdcreg[0x42] & 0x0c) << 14;
+    c->ext.cursor_hi = c->ext.start_hi;
+    c->ext.row_hi    = row ? (row & 0x300) : 0x100;
+    if (!qvision_pixel_port(s)) {
+        c->ext.col8      = 1;
+        c->ext.half_dots = 1;
+        return;
+    }
+    c->dots           = 8;
+    c->line_compare   = 0x7fff;
+    c->ext.ilace      = bt48x_interlaced(svga->ramdac);
+    c->ext.pan_off    = 1;
+    c->ext.spare_disp = 1; /* the modes of 1024 and 512 dots start blanking at the last character */
+    c->ext.no_border  = 1;
+    if (svga->bpp == 4)
+        c->ext.pix4p = 2;
+    else {
+        c->ext.pix8    = 3;
+        c->ext.hicolor = (svga->bpp > 8) ? svga->bpp : 0;
+    }
+}
+
+static int
+qvision_core_pointer(svga_t *svga, int line, int draw)
+{
+    qvision_t *s   = svga->priv;
+    vgacore_t *c   = svga->vgacore;
+    const int  dpc = c->dots * c->dot_div;
+    const int  w   = c->hdispend * dpc;
+    uint32_t   buf[64];
+    int        x;
+    int        size;
+
+    if (!draw && (s->cur_frame != c->frame)) {
+        s->cur_frame             = c->frame;
+        svga->dac_hwcursor_latch = svga->dac_hwcursor;
+    }
+    size = svga->dac_hwcursor_latch.cur_ysize;
+    line -= svga->dac_hwcursor_latch.y;
+    if (!svga->dac_hwcursor_latch.ena || (line < 0) || (line >= size))
+        return 0;
+    if (!draw)
+        return 1;
+    x = svga->dac_hwcursor_latch.x;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < size; i++) {
+            int       d    = x + i;
+            uint32_t *cell = ((d >= 0) && (d < w)) ? vgacore_char_cell(svga, d / dpc) : NULL;
+
+            if (cell && pass)
+                cell[d % dpc] = buf[i];
+            else if (!pass)
+                buf[i] = cell ? cell[d % dpc] : 0;
+        }
+        if (!pass)
+            bt48x_cursor_line(svga, line, 0, buf, size);
+    }
+    return 1;
+}
+
+static void
+qvision_core_init(qvision_t *s)
+{
+    svga_t    *svga = &s->svga;
+    vgacore_t *c;
+
+    s->core = 1;
+    vgacore_init(svga, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
+    c              = svga->vgacore;
+    c->clock_hz    = qvision_core_clock;
+    c->timing_hook = qvision_core_timing;
+    c->pointer     = qvision_core_pointer;
+    c->card        = s;
+    svga_recalctimings(svga);
 }
 
 static uint8_t
@@ -935,6 +1159,8 @@ qvision_init(const device_t *info)
     s->svga.getclock          = icd2042_getclock;
     s->svga.dac_hwcursor_draw = bt48x_hwcursor_draw;
     s->svga.packed_chain4     = 1;
+    if (!vgacore_legacy_forced())
+        qvision_core_init(s);
     mem_mapping_set_handler(&s->svga.mapping, qvision_mem_read, qvision_mem_readw, qvision_mem_readl,
                             qvision_mem_write, qvision_mem_writew, qvision_mem_writel);
     mem_mapping_set_p(&s->svga.mapping, s);
@@ -966,6 +1192,8 @@ qvision_close(void *p)
     qvision_t *s = p;
     if (s->slot)
         eisa_remove(s->slot);
+    if (s->core)
+        vgacore_close(&s->svga);
     svga_close(&s->svga);
     free(s);
 }
@@ -980,6 +1208,8 @@ qvision_force_redraw(void *p)
 {
     qvision_t *s       = p;
     s->svga.fullchange = s->svga.monitor->mon_changeframecount;
+    if (s->core)
+        vgacore_invalidate(&s->svga);
 }
 static int
 qvision_available(void)

@@ -1123,6 +1123,11 @@ ext_hook(svga_t *svga)
             c->ext.hmul  = 2;
             c->ext.pix4p = 1;
             break;
+        case 74: /* ... the high nibble first, as a DAC's 4-bit port has them */
+            c->ext.hmul    = 2;
+            c->ext.pix4p   = 2;
+            c->ext.pan_off = 1;
+            break;
         case 5: /* 4 colours */
             c->ext.hmul = 2;
             c->ext.pix2 = 1;
@@ -1630,6 +1635,26 @@ test_ext(void)
     run_frames(2);
     CHECK(px(c->act_x, c->act_y) == dac_px(0x01) && px(c->act_x + 1, c->act_y) == dac_px(0x20) &&
           px(c->act_x + 2, c->act_y) == dac_px(0x03) && px(c->act_x + 3, c->act_y) == dac_px(0x40), "packed 4-bit pixels");
+
+    /* ... the high nibble first, both at DAC 0nh, and no panning: the fast path and the plain one. */
+    for (int k = 0; k < 2; k++) {
+        c = ext_setup(74, 0, 0);
+        for (int i = 0; i < 1024; i++)
+            sv.vram[i] = (uint8_t) (i * 37 + 5);
+        if (k) {
+            in(0x3da);
+            out(0x3c0, 0x33);
+            out(0x3c0, 0x03);
+        }
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < 640; i++) {
+            const uint8_t b = (uint8_t) ((i >> 1) * 37 + 5);
+
+            ok &= px(c->act_x + i, c->act_y) == dac_px((i & 1) ? (b & 0x0f) : (b >> 4));
+        }
+        CHECK(ok, "packed 4-bit pixels, the high nibble first, AR13 %d", k ? 3 : 0);
+    }
 
     /* 4 colours: even pixels in planes 2-3, odd ones in planes 0-1. */
     c = ext_setup(5, 0, 0);
@@ -2934,7 +2959,7 @@ rnd_new_ext(void)
             x[1] = depth[trf() % 5];
             break;
         case 1:
-            x[14] = 1;
+            x[14] = 1 + (trf() & 1);
             break;
         case 2:
             x[15] = 1 + (trf() & 3);
@@ -3135,6 +3160,61 @@ test_mid_line(void)
 }
 
 /* Preferences > Cores, and the environment variable over it. */
+/* What panning shows of the character after the last, and blanked characters
+   when the layout changes within a line. */
+static void
+test_line_ends(void)
+{
+    vgacore_t *c;
+    uint32_t   on;
+    int        y;
+    int        hs;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    set_dac(0x07, 42, 42, 42);
+    for (int i = 0; i < 200; i++)
+        vgacore_write(0xb8001 + i * 2, 0x07, &sv);
+    in(0x3da);
+    out(0x3c0, 0x33);
+    out(0x3c0, 0x03);
+    out(0x3d4, 0x0f);
+    out(0x3d5, 80);
+    while (!c->cursor_blink_on)
+        run_frames(1);
+    run_frames(2);
+    y  = c->act_y + 13;
+    on = px(c->act_x + 719, y);
+    while (c->cursor_blink_on)
+        run_frames(1);
+    run_frames(1);
+    CHECK((on == makecol32(170, 170, 170)) && (px(c->act_x + 719, y) == makecol32(0, 0, 0)),
+          "the cursor blinks in the character panned in: %06x %06x", on, px(c->act_x + 719, y));
+    while (!c->cursor_blink_on)
+        run_frames(1);
+    run_frames(2);
+    out(0x3d4, 0x0f);
+    out(0x3d5, 160);
+    run_frames(1);
+    CHECK(px(c->act_x + 719, y) == makecol32(0, 0, 0), "... and leaves it");
+
+    out(0x3d4, 0x11);
+    out(0x3d5, 0x0e);
+    out(0x3d4, 0x00);
+    out(0x3d5, 0x5c);
+    run_frames(1);
+    hs = c->vis_hstart;
+    run_lines((c->vtotal - c->vc + 20) % c->vtotal);
+    for (int i = 0; i < 2000; i++)
+        c->line_buf[i] = 0x123456;
+    tsc = (uint64_t) ((c->line_start_full + (uint128_t) (line_time(c) * 3 / 4)) >> 32);
+    out(0x3c4, 0x01);
+    out(0x3c5, 0x08);
+    CHECK((hs > 0) && (c->drawn_chars > hs) && !c->line_buf[(97 - hs) * 9] && !c->line_buf[97 * 9 - 1],
+          "blanked characters (%d) are black after a change of clock: %06x", hs, c->line_buf[(97 - hs) * 9]);
+}
+
 static void
 test_core_choice(void)
 {
@@ -3181,6 +3261,7 @@ main(void)
     test_ega_absent_memory();
     test_line_skip();
     test_mid_line();
+    test_line_ends();
     test_random();
     test_core_choice();
     test_card_hooks();

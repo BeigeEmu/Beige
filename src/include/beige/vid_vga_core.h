@@ -210,7 +210,8 @@ typedef struct vgacore_t {
                                  or 8 addresses */
         int      col8;        /* 256 colours as mode 13h has them (a byte two dots, four bytes an address, doubleword
                                  addressing), whatever GR05, AR10 and CR14 say */
-        int      pix4p;       /* packed 4-bit pixels, even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC n0h */
+        int      pix4p;       /* packed 4-bit pixels. 1: even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC
+                                 n0h; 2: even ones in bits 4-7, all at DAC 0nh (a DAC with a 4-bit pixel port) */
         int      pix2;        /* 4 colours at 16 dots an address (with hmul 2). 1: planes 3-2, then 1-0, make each two dots;
                                  2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3.
                                  2 colours: 3 and 4, dots 0-7 from plane 0, 8-15 from plane 1, colours 0 and 1 or 0 and 7 */
@@ -221,7 +222,7 @@ typedef struct vgacore_t {
         int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
-        int      pan_off;     /* 256 colours and up: AR13 does nothing (a path past the panning) */
+        int      pan_off;     /* 256 colours and up, pix4p 2: AR13 does nothing (a path past the panning) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2; 2: in bits 0-2 */
         int      pan_add;     /* 16-colour graphics: dots the picture stands further left than AR13 says */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */

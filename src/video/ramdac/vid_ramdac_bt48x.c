@@ -26,6 +26,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 typedef struct bt48x_ramdac_t {
@@ -143,11 +144,15 @@ bt48x_set_bpp(bt48x_ramdac_t *ramdac, svga_t *svga)
                 break;
             case 0x40:
                 svga->bpp = 8;
+                if (svga->vgacore)
+                    break; /* Beige: the new core does not go by GR05 here */
                 svga->gdcreg[5] &= ~0x60;
                 svga->gdcreg[5] |= 0x40;
                 break;
             case 0x60:
                 svga->bpp = 4;
+                if (svga->vgacore)
+                    break;
                 svga->gdcreg[5] &= ~0x60;
                 break;
 
@@ -199,7 +204,7 @@ bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_
             break;
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x05: /* Ext Palette Data Register (RS value = 0101) */
             svga->dac_status = 0;
@@ -239,7 +244,10 @@ bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_
             break;
         case 0x06: /* Command Register 0 (RS value = 0110) */
             ramdac->cmd_r0    = val;
-            svga->ramdac_type = (val & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT;
+            if (svga->vgacore)
+                vgacore_set_ramdac_type(svga, (val & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            else
+                svga->ramdac_type = (val & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT;
             break;
         case 0x08: /* Command Register 1 (RS value = 1000) */
             ramdac->cmd_r1 = val;
@@ -358,7 +366,14 @@ bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
         case 0x04: /* Ext Palette Write Index Register (RS value = 0100) */
-            temp = svga_in(addr, svga);
+            if (svga->vgacore && (rs == 0x01)) {
+                /* Beige: the address is kept one further on (below), and the core reads
+                   at the address itself. */
+                svga->dac_addr = (svga->dac_addr - 1) & 0xff;
+                temp           = vgacore_in(addr, svga);
+                svga->dac_addr = (svga->dac_addr + 1) & da_mask;
+            } else
+                temp = vgacore_pal_in(addr, svga);
             break;
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
         case 0x07: /* Ext Palette Read Index Register (RS value = 0111) */
@@ -490,6 +505,13 @@ bt48x_clock_doubled(const void *priv)
     return (ramdac->type >= BT485) && (ramdac->cmd_r3 & 0x08);
 }
 
+/* Beige: command register 2's interlace bit, for a card on the new VGA core. */
+int
+bt48x_interlaced(const void *priv)
+{
+    return !!(((const bt48x_ramdac_t *) priv)->cmd_r2 & 0x08);
+}
+
 void
 bt48x_recalctimings(void *priv, svga_t *svga)
 {
@@ -520,6 +542,44 @@ bt48x_cursor64_data(void *priv)
 {
     bt48x_ramdac_t *ramdac = (bt48x_ramdac_t *) priv;
     return ramdac->cursor64_data;
+}
+
+/* Beige: for a card on the new VGA core, the cursor's row (0 to its size - 1) over the w
+   dots at p, which are the display's from its left edge on. */
+void
+bt48x_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w)
+{
+    const bt48x_ramdac_t *ramdac = (const bt48x_ramdac_t *) svga->ramdac;
+    const int             size   = svga->dac_hwcursor_latch.cur_xsize;
+    const int             pitch  = size >> 3;
+    const uint8_t        *cd     = ((size == 64) ? ramdac->cursor64_data : ramdac->cursor32_data) + row * pitch;
+    const uint32_t       *clr    = ramdac->extpallook;
+
+    for (int i = 0; i < size; i++) {
+        int sh   = 7 - (i & 7);
+        int comb = ((cd[i >> 3] >> sh) & 1) | (((cd[(i >> 3) + pitch * size] >> sh) & 1) << 1);
+
+        if (((x + i) < 0) || ((x + i) >= w))
+            continue;
+        switch (ramdac->cmd_r2 & 0x03) {
+            case 1: /* three colours */
+                if (comb)
+                    p[x + i] = clr[comb];
+                break;
+            case 2: /* PM/Windows */
+                if (comb < 2)
+                    p[x + i] = clr[comb + 1];
+                else if (comb == 3)
+                    p[x + i] ^= 0xffffff;
+                break;
+            case 3: /* X-Windows */
+                if (comb >= 2)
+                    p[x + i] = clr[comb - 1];
+                break;
+            default:
+                break;
+        }
+    }
 }
 
 void
