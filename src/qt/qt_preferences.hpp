@@ -7,6 +7,7 @@
 
 class PreferencesGeneral;
 class PreferencesEmulator;
+class PreferencesCores;
 class PreferencesSound;
 class PreferencesInput;
 class PreferencesKeyBindings;
@@ -63,6 +64,7 @@ private:
 
     PreferencesGeneral         *general;
     PreferencesEmulator        *emulator;
+    PreferencesCores           *cores = nullptr; /* Beige */
     PreferencesSound           *sound;
     PreferencesInput           *input;
     PreferencesKeyBindings     *key_bindings;

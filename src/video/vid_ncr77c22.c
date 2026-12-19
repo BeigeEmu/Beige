@@ -29,6 +29,8 @@
  *          - SR26 colour expansion (SR24/25 colours, bit 4's pixel mask) and
  *            the 64-bit latch, as the NCR Windows 3.1 drivers use them; the
  *            hardware cursor (SR0A-17, with blink and the pixel mask).
+ *          On the new VGA core (vid_vga_core.c; BEIGE_VGA_LEGACY_CORE=1: the old
+ *          one).
  *          Not modelled: the 16-bit pixel modes and packed nibbles (SR21 bits
  *          5:4 and 1), SR26 bit 2 (expansion mode 2), bit 5 (packed colour
  *          compare: the colour it compares with is not documented) and bit 7
@@ -52,6 +54,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 #include "cpu.h"
 
@@ -76,6 +79,8 @@ typedef struct ncr77c22_t {
     uint32_t qlatch[2];
 
     uint32_t line_addr; /* the memory address of the line just rendered */
+
+    int core; /* on the new core */
 } ncr77c22_t;
 
 static video_timings_t timing_ncr77c22_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -651,6 +656,332 @@ ncr77c22_recalctimings(svga_t *svga)
     svga->clock = (cpuclock * (double) (1ULL << 32)) / ncr_clocks[clk];
 }
 
+/* ---------------------------------------------------------------------------
+   The same chip on the new VGA core (vid_vga_core.c).
+   ------------------------------------------------------------------------- */
+
+static double
+ncr_core_clock(svga_t *svga, int sel)
+{
+    const ncr77c22_t *ncr = (const ncr77c22_t *) svga->priv;
+
+    return ncr_clocks[sel | ((ncr->sr[0x1f] & 0x40) ? 4 : 0)];
+}
+
+static void
+ncr_core_timing(svga_t *svga)
+{
+    const ncr77c22_t *ncr  = (const ncr77c22_t *) svga->priv;
+    vgacore_t        *c    = (vgacore_t *) svga->vgacore;
+    uint8_t           cr30 = ncr->cr[0];
+    int               gfx  = svga->gdcreg[6] & 1;
+    int               w    = ncr_font_width[ncr->sr[0x1f] & 0x0f];
+
+    c->htotal += (cr30 & 0x01) << 8;
+    c->hdispend += (cr30 & 0x02) << 7;
+    c->hblank_start |= (cr30 & 0x04) << 6;
+    c->hsync_start |= (cr30 & 0x08) << 5;
+    c->ext.ilace = (cr30 & 0x10) && gfx;
+    if (c->ext.ilace)
+        c->dscan = 0;
+
+    c->ext.start_hi = (uint32_t) (ncr->cr[1] & 0x0f) << 16;
+    c->ext.row_hi   = (ncr->cr[1] & 0x10) << 4;
+    if ((ncr->sr[0x1e] & 0x18) == 0x18)
+        c->ext.start_add = c->ext.cursor_add = ((ncr->sr[0x1a] << 8) | ncr->sr[0x1b]) << 4;
+
+    /* The character clock. Where the dots past the ninth of a wider font come
+       from is not documented. */
+    if ((ncr->sr[0x1f] & 0x10) && ((w == 4) ? gfx : (w <= 9)))
+        c->dots = w;
+
+    /* Extended chain 4 packs: the plane address is the CPU's divided by 4, and
+       the address counter's as it is. */
+    c->ext.chain4 = ncr->sr[0x20] & 0x02;
+    if (c->ext.chain4)
+        c->flags |= VGACORE_PACKED_C4;
+    else
+        c->flags &= ~VGACORE_PACKED_C4;
+
+    c->ext.card_write = ncr->sr[0x26] & 0x01;
+
+    /* The 8-bit pixel path shows 256 colours whatever GR05 bit 6 says: NCR's
+       Windows drivers write GR05 with the write mode alone. */
+    if (gfx && (ncr->sr[0x21] & 0x01)) {
+        if (c->dots == 4)
+            c->ext.pix8 = 2;
+        else if ((c->dots == 8) && !(svga->attrregs[0x10] & 0x40))
+            c->ext.pix8 = 1;
+        /* The SC11483 takes two bytes a pixel. */
+        if (c->ext.pix8 && ((svga->bpp == 15) || (svga->bpp == 16))) {
+            c->ext.hicolor  = svga->bpp;
+            c->ext.dot_skip = ((svga->crtc[0x09] & 0x9f) && !c->ext.ilace && !disable_doubling) ? c->dot_div : (c->dot_div << 1);
+        }
+    }
+}
+
+/* The host offsets, in 16-unit steps of the plane address. A16 only counts
+   with SR20 bit 0. */
+static uint32_t
+ncr_core_bank(svga_t *svga, uint32_t a, int write)
+{
+    const ncr77c22_t *ncr = (const ncr77c22_t *) svga->priv;
+    int               c4  = (svga->seqregs[4] & 0x08) || (ncr->sr[0x20] & 0x02);
+    uint32_t          ret = 0;
+
+    if (ncr->sr[0x1e] & 0x10) {
+        int sec = !write && (ncr->sr[0x1e] & 0x04);
+
+        ret = (uint32_t) ((ncr->sr[sec ? 0x1c : 0x18] << 8) | ncr->sr[sec ? 0x1d : 0x19]) << (c4 ? 6 : 4);
+    }
+    if (!(ncr->sr[0x20] & 0x01) && !(svga->gdcreg[6] & 0x0c) && (c4 || !(svga->gdcreg[6] & 0x02)))
+        ret -= a & 0x10000;
+    return ret;
+}
+
+static void
+ncr_core_latch(svga_t *svga, uint32_t poff)
+{
+    ncr77c22_t *ncr = (ncr77c22_t *) svga->priv;
+
+    memcpy(ncr->qlatch, &svga->vram[(poff & ~1) << 2], 8);
+}
+
+/* Colour expansion (vgacore_t.mem_write): ncr_expand_write(), and in chain 4
+   the planes left are the address's one. Expansion mode 2 (SR26 bit 2) is for
+   words: the upper four bits of the even byte, the lower ones of the odd. */
+static void
+ncr_core_expand(svga_t *svga, UNUSED(uint32_t off), uint32_t poff, uint8_t planes, uint8_t val)
+{
+    ncr77c22_t *ncr  = (ncr77c22_t *) svga->priv;
+    uint8_t     save = svga->seqregs[2];
+
+    if (((ncr->sr[0x26] & 0x06) == 0x06) && (poff & 1))
+        val <<= 4;
+    svga->seqregs[2] = planes;
+    ncr_expand_write(ncr, (int32_t) poff, val);
+    svga->seqregs[2] = save;
+}
+
+static void
+ncr_core_write(uint32_t addr, uint8_t val, void *priv)
+{
+    ncr77c22_t *ncr  = (ncr77c22_t *) priv;
+    svga_t     *svga = &ncr->svga;
+
+    if (ncr->sr[0x26] & 0x40) {
+        int32_t off = vgacore_cpu_offset(svga, addr, 1);
+
+        if (off < 0)
+            return;
+        if ((svga->seqregs[4] & 0x08) || (ncr->sr[0x20] & 0x02))
+            off >>= 2;
+        svga->latch.d[0] = ncr->qlatch[off & 1];
+    }
+    vgacore_write(addr, val, svga);
+}
+
+static void
+ncr_core_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    ncr77c22_t *ncr = (ncr77c22_t *) priv;
+
+    if (ncr->sr[0x26] & 0x40) {
+        ncr_core_write(addr, val & 0xff, priv);
+        ncr_core_write(addr + 1, val >> 8, priv);
+    } else
+        vgacore_writew(addr, val, &ncr->svga);
+}
+
+static uint8_t
+ncr_core_read(uint32_t addr, void *priv)
+{
+    return vgacore_read(addr, &((ncr77c22_t *) priv)->svga);
+}
+
+static uint16_t
+ncr_core_readw(uint32_t addr, void *priv)
+{
+    return vgacore_readw(addr, &((ncr77c22_t *) priv)->svga);
+}
+
+/* The hardware cursor (vgacore_t.pointer): see ncr_update_cursor(). SR17 takes
+   only its bits of a pixel from the cursor. */
+static int
+ncr_core_pointer(svga_t *svga, int line, int draw)
+{
+    const ncr77c22_t *ncr  = (const ncr77c22_t *) svga->priv;
+    vgacore_t        *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t    *sr   = ncr->sr;
+    int               row  = line - ((((sr[0x0f] & 0x03) << 8) | sr[0x10]) - (sr[0x12] & 0x7f));
+    int               x    = (((sr[0x0d] & 0x07) << 8) | sr[0x0e]) - (sr[0x11] & 0x1f);
+    uint8_t           mask = sr[0x17];
+    uint32_t          base;
+    uint32_t          and_map;
+    uint32_t          xor_map;
+    int               dpc;
+    int               n;
+
+    if (!draw) {
+        c->keep_idx = ncr_ext(ncr) && (sr[0x0c] & 0x01) && (row >= 0) && (row < (16 << ((sr[0x0c] >> 1) & 3)));
+        return c->keep_idx;
+    }
+    if ((sr[0x0c] & 0x10) && (c->frame & ((sr[0x0c] & 0x08) ? 0x10 : 0x08)))
+        return 1;
+
+    base = ((sr[0x13] << 8) | sr[0x14]) + ((uint32_t) row << 1);
+    if (sr[0x1e] & 0x10)
+        base += ((sr[0x15] << 8) | sr[0x16]) << 4;
+    memcpy(&and_map, &svga->vram[(base << 2) & svga->vram_mask], 4);
+    memcpy(&xor_map, &svga->vram[((base + 1) << 2) & svga->vram_mask], 4);
+
+    /* Dots a pixel lasts: 256 colours two, but on the 8-bit path, high colour two bytes. */
+    n   = (c->ext.pix8 ? (c->ext.hicolor ? 2 : 1) : ((svga->attrregs[0x10] & 0x40) ? 2 : 1)) * c->dot_div;
+    dpc = c->dots * c->dot_div;
+    for (int px = 0; px < 32; px++) {
+        int keep = (and_map >> px) & 1;
+        int b    = (xor_map >> px) & 1;
+
+        if ((x + px < 0) || (keep && !b))
+            continue;
+        for (int d = (x + px) * n; d < (x + px + 1) * n; d++) {
+            uint32_t *o = vgacore_char_cell(svga, d / dpc);
+            uint8_t   scr;
+
+            if (o == NULL)
+                break;
+            o += d % dpc;
+            if (c->ext.hicolor) {
+                *o = keep ? (*o ^ 0xffffff) : vgacore_idx_rgb(svga, sr[b ? 0x0a : 0x0b]);
+                continue;
+            }
+            scr = c->line_idx[o - c->line_buf];
+            *o  = vgacore_idx_rgb(svga, keep ? (scr ^ mask) : ((sr[b ? 0x0a : 0x0b] & mask) | (scr & ~mask)));
+        }
+    }
+    return 1;
+}
+
+static void
+ncr_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    ncr77c22_t *ncr  = (ncr77c22_t *) priv;
+    svga_t     *svga = &ncr->svga;
+    uint8_t     idx;
+    uint8_t     keep = 0;
+
+    switch (addr) {
+        case 0x3c4:
+            svga->seqaddr = val & 0x3f;
+            return;
+        case 0x3c5:
+            idx = svga->seqaddr;
+            if (idx < 5)
+                break;
+            if ((idx >= 0x30) || (idx == 0x08) || ((idx > 5) && !ncr_ext(ncr)))
+                return;
+            if (!(ncr->sr[5] & 4)) /* the configuration bits are locked */
+                keep = (idx == 0x1e) ? 0x03 : ((idx == 0x1f) ? 0x20 : ((idx == 0x23) ? 0x0f : ((idx == 0x27) ? 0x02 : 0)));
+            val = (val & ~keep) | (ncr->sr[idx] & keep);
+            if (ncr->sr[idx] == val)
+                return;
+            if ((idx == 0x05) || ((idx >= 0x0a) && (idx <= 0x17)) || (idx == 0x1a) || (idx == 0x1b) || (idx == 0x1e) ||
+                (idx == 0x1f) || (idx == 0x20) || (idx == 0x21))
+                vgacore_catch_up(svga);
+            ncr->sr[idx] = val;
+            switch (idx) {
+                case 0x1a:
+                case 0x1b:
+                case 0x1e:
+                case 0x1f:
+                case 0x20:
+                case 0x21:
+                case 0x26:
+                    svga_recalctimings(svga);
+                    break;
+                default:
+                    break;
+            }
+            return;
+
+        case 0x3c6 ... 0x3c9:
+            sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+            return;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!(addr & 0x20) == !(svga->miscout & 1))
+                return;
+            idx = svga->crtcreg;
+            if (idx >= 0x30) {
+                if (!ncr_ext(ncr) || (ncr->cr[idx & 0x0f] == val))
+                    return;
+                vgacore_catch_up(svga);
+                ncr->cr[idx & 0x0f] = val;
+                svga_recalctimings(svga);
+                return;
+            }
+            if (idx >= 0x19)
+                return;
+            break;
+
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+}
+
+static uint8_t
+ncr_core_in(uint16_t addr, void *priv)
+{
+    ncr77c22_t *ncr  = (ncr77c22_t *) priv;
+    svga_t     *svga = &ncr->svga;
+    uint8_t     idx;
+
+    switch (addr) {
+        case 0x3c4:
+            return svga->seqaddr;
+        case 0x3c5:
+            idx = svga->seqaddr;
+            if (idx < 5)
+                break;
+            return ((idx >= 0x30) || ((idx > 5) && !ncr_ext(ncr))) ? 0xff : ncr->sr[idx];
+
+        case 0x3c6 ... 0x3c9:
+            return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
+
+        case 0x3b5:
+        case 0x3d5:
+            idx = svga->crtcreg;
+            if ((idx < 0x19) || (!(addr & 0x20) == !(svga->miscout & 1)))
+                break;
+            return ((idx >= 0x30) && ncr_ext(ncr)) ? ncr->cr[idx & 0x0f] : 0xff;
+
+        default:
+            break;
+    }
+    return vgacore_in(addr, svga);
+}
+
+static void
+ncr_core_init(ncr77c22_t *ncr)
+{
+    svga_t    *svga = &ncr->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, 0);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = ncr_core_clock;
+    c->timing_hook = ncr_core_timing;
+    c->cpu_bank    = ncr_core_bank;
+    c->mem_write   = ncr_core_expand;
+    c->mem_read    = ncr_core_latch;
+    c->pointer     = ncr_core_pointer;
+    c->card        = ncr;
+    mem_mapping_set_handler(&svga->mapping, ncr_core_read, ncr_core_readw, NULL, ncr_core_write, ncr_core_writew, NULL);
+    mem_mapping_set_p(&svga->mapping, ncr);
+}
+
 static void *
 ncr77c22_init(const device_t *info)
 {
@@ -663,8 +994,10 @@ ncr77c22_init(const device_t *info)
 
     video_inform_card(&ncr->svga.timing, &timing_ncr77c22_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    ncr->core = !vgacore_legacy_forced();
     svga_init(info, svga, ncr, ncr->vram_size,
-              ncr77c22_recalctimings, ncr77c22_in, ncr77c22_out, ncr77c22_hwcursor_draw, NULL);
+              ncr->core ? NULL : ncr77c22_recalctimings, ncr->core ? ncr_core_in : ncr77c22_in,
+              ncr->core ? ncr_core_out : ncr77c22_out, ncr->core ? NULL : ncr77c22_hwcursor_draw, NULL);
 
     /* Reads load the 64-bit latch; colour expansion and the 64-bit latch
        writes go byte by byte. 16-bit ISA: no 32-bit handlers. */
@@ -696,11 +1029,17 @@ ncr77c22_init(const device_t *info)
     ncr->sr[0x22] = 0x03;                                   /* 16-bit memory and I/O */
     ncr->sr[0x23] = (ncr->vram_size >= (1 << 20)) ? 0x01 : 0x00; /* 32-bit memory path */
 
-    io_sethandler(0x03c0, 0x20, ncr77c22_in, NULL, NULL, ncr77c22_out, NULL, NULL, ncr);
+    if (ncr->core) {
+        ncr_core_init(ncr);
+        io_sethandler(0x03a0, 0x40, ncr_core_in, NULL, NULL, ncr_core_out, NULL, NULL, ncr);
+    } else
+        io_sethandler(0x03c0, 0x20, ncr77c22_in, NULL, NULL, ncr77c22_out, NULL, NULL, ncr);
     io_sethandler(0x46e8, 1, ncr77c22_vse_in, NULL, NULL, ncr77c22_vse_out, NULL, NULL, ncr);
     io_sethandler(0x0102, 1, ncr77c22_vse_in, NULL, NULL, ncr77c22_vse_out, NULL, NULL, ncr);
 
     svga->miscout = 1;
+    if (ncr->core)
+        svga_recalctimings(svga);
 
     return ncr;
 }
@@ -716,6 +1055,7 @@ ncr77c22_close(void *priv)
 {
     ncr77c22_t *ncr = (ncr77c22_t *) priv;
 
+    vgacore_close(&ncr->svga);
     svga_close(&ncr->svga);
 
     free(ncr);
