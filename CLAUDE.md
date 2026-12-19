@@ -4262,6 +4262,10 @@ v1aud-dos`, F8 ->
   first) and its video window's left edge is 3 too far at 24/32 bpp, as its driver compensates. A port handler that re-registers a port it
   has twice frees the node `outw()` goes to next: 3DEh did, and crashed DOS runs now and then; never register a port of 3C0h-3DFh again.
   Report: `F:\Claude\Beige\Reports\VGA core - Oak Spitfire 2026-12-19.md`.
+  2026-12-19 (branch `vga-vis`): the Tandy VIS, on the core. `ext.col8` (a byte two dots, four an address, whatever GR05, AR10
+  and CR14 say) is SR1F bit 4's mode, `ext.vdouble` shows a field's lines twice. Dot clock 14.318 MHz, 28.636 with SR1F bit 4
+  (from the firmware's tables; the 16-colour modes ran at 120 Hz before), both paths. YUV goes through `line_render`.
+  Report: `F:\Claude\Beige\Reports\VGA core - Tandy VIS 2026-12-19.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

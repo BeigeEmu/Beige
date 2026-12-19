@@ -1274,6 +1274,12 @@ ext_hook(svga_t *svga)
             c->ext.pan_off     = !!(ext_arg & 1024);
             c->ext.border_hi   = (ext_arg & 2048) ? 0x13344 : 0;
             break;
+        case 46: /* 256 colours whatever GR05, AR10 and CR14 say; 1: every line twice; 2: one dot of two */
+            c->ext.col8     = 1;
+            c->ext.chain4   = 1;
+            c->ext.vdouble  = ext_arg & 1;
+            c->ext.dot_skip = (ext_arg & 2) ? 2 : 0;
+            break;
         case 41: /* a font stored by row (the 82C452's extended text) */
             c->ext.font_rows = 1;
             break;
@@ -1332,6 +1338,37 @@ test_ext(void)
     out(0x3d5, 0x40);
     run_frames(2);
     CHECK(px(c->act_x + 10, c->act_y) == dac_px(0x66), "packed chain 4 in mode 13h from counter 4000h");
+
+    /* The Tandy VIS's 256 colours: mode 12h's registers, a byte two dots, and lines shown twice. */
+    for (int k = 0; k < 4; k++) {
+        const int vd  = k & 1;
+        const int div = (k & 2) ? 2 : 1;
+
+        ext_arg = k;
+        c       = ext_setup(46, VGACORE_PACKED_C4, 0);
+        in(0x3da);
+        for (int i = 0; i < 16; i++) { /* the palette registers mode 13h has */
+            out(0x3c0, i);
+            out(0x3c0, i);
+        }
+        out(0x3c0, 0x20);
+        for (uint32_t i = 0; i < 0x10000; i++)
+            vgacore_write(0xa0000 + i, (uint8_t) ((i * 2654435761u) >> 23), &sv);
+        run_frames(3);
+        CHECK(sv.vram[5] == (uint8_t) ((5 * 2654435761u) >> 23), "ext.col8: packed");
+        CHECK(c->act_w == (640 / div) && c->act_h == (480 << vd), "ext.col8 %d: %dx%d", k, c->act_w, c->act_h);
+        ok = 1;
+        for (int y = 0; y < 6; y++) {
+            for (int x = 0; x < c->act_w; x++)
+                ok &= px(c->act_x + x, c->act_y + y) == dac_px(sv.vram[(y >> vd) * 320 + ((x * div) >> 1)]);
+        }
+        CHECK(ok, "ext.col8 %d: the bytes in their places", k);
+        sv.vram[0] ^= 0xff; /* a CPU write to a line that is skipped otherwise */
+        vgacore_write(0xa0000, sv.vram[0], &sv);
+        run_frames(1);
+        CHECK(px(c->act_x, c->act_y + vd) == dac_px(sv.vram[0]), "ext.col8 %d: a write shows", k);
+    }
+    ext_arg = 0;
 
     /* Colour expansion: bit 3 is the left pixel, bits 7-4 do nothing. */
     c = ext_setup(7, VGACORE_PACKED_C4, 1);

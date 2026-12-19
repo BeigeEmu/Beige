@@ -147,7 +147,7 @@ typedef struct vgacore_priv_t {
     uint8_t ser[2][16];      /* serializer cache: two characters' attribute outputs */
     int     ser_k[2];        /* which display characters they hold (-1: none) */
     int     last_idx;        /* attribute output of the last dot drawn (Input Status 1 bits 4-5) */
-    int     vdouble;         /* EGA 200-line modes: each line output twice (aspect) */
+    int     vdouble;         /* EGA 200-line modes (and ext.vdouble): each line output twice (aspect) */
     int     frame_lines;     /* output rows of this frame drawn so far */
     int     blit_pending;
     uint64_t blit_time;      /* when the last frame was shown */
@@ -451,7 +451,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
         ma = (ma + c->ext.ma_add) & 0x3ffff;
     if (c->ext.mem_org)
         a = org_maddr(svga, c->ext.mem_org, ma);
-    else if (!IS_EGA(c) && (svga->crtc[0x14] & 0x40)) {
+    else if (!IS_EGA(c) && ((svga->crtc[0x14] & 0x40) || c->ext.col8)) {
         if (c->flags & VGACORE_PACKED_C4)
             a = ma; /* as chain 4 stores it: chain4_offset() */
         else {
@@ -893,9 +893,10 @@ vgacore_recalctimings(svga_t *svga)
     /* Output pixels per character; the display halved when it is pixel
        doubled and the user turned doubling off, and when a high colour DAC
        makes a pixel of two dots (but 320x200 stays doubled both ways). */
-    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && (svga->attrregs[0x10] & 0x40))));
+    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && ((svga->attrregs[0x10] & 0x40) || c->ext.col8))));
     dpc         = c->dots * c->dot_div;
-    p->vdouble  = ega && !disable_doubling && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD);
+    p->vdouble  = !disable_doubling && ((ega && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD)) ||
+                                       (c->ext.vdouble && !c->ext.ilace));
 
     c->out_div  = c->ext.dot_skip ? c->ext.dot_skip : (c->half_out ? 2 : 1);
 
@@ -957,7 +958,7 @@ vgacore_recalctimings(svga_t *svga)
     svga->linedbl          = c->dscan;
     svga->char_width       = c->dots;
     svga->interlace        = c->ext.ilace;
-    svga->lowres           = (c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.half_dots && (svga->attrregs[0x10] & 0x40));
+    svga->lowres           = (c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.half_dots && ((svga->attrregs[0x10] & 0x40) || c->ext.col8));
     svga->vertical_linedbl = 0;
     svga->x_add = svga->left_overscan = c->act_x;
     svga->y_add            = c->act_y;
@@ -1244,10 +1245,10 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
        character shows the odd planes [E 19/102, V 43/436]: the 64 KB EGA's
        odd/even graphics modes. What reaches pixel bits 1 and 3 on the
        second character is not documented; planes 0 and 2 are taken. */
-    x->sload  = (svga->seqregs[1] & 0x04) && !(gr[0x05] & 0x40);
+    x->sload  = (svga->seqregs[1] & 0x04) && !(gr[0x05] & 0x40) && !c->ext.col8;
     x->swap   = x->sload && (gr[0x06] & 0x01);
     x->pmask  = plane_mask(svga);
-    x->col8   = !ega && (ar[0x10] & 0x40) && !c->ext.pix4p;
+    x->col8   = !ega && ((ar[0x10] & 0x40) || c->ext.col8) && !c->ext.pix4p;
     x->dots9  = (c->dots > 8);
 
     for (int v = 0; v < 16; v++)
@@ -1292,7 +1293,7 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     }
 
     /* Graphics: the shift register mode (GR05 bits 5-6). */
-    if (!ega && (gr[0x05] & 0x40))
+    if (!ega && ((gr[0x05] & 0x40) || c->ext.col8))
         x->mode = 1; /* 256-colour shift: four bits a pixel, planes in turn */
     else if (gr[0x05] & 0x20)
         x->mode = 2; /* interleaved (CGA 4-colour) */

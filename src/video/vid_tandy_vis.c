@@ -31,6 +31,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include "cpu.h"
 
 typedef struct tvis_vid_t {
@@ -251,6 +252,28 @@ tvis_decode_ext(svga_t *svga, const uint8_t *buf, uint32_t *p, int n)
     }
 }
 
+/* The firmware programs a TV field, 262 lines, in every mode. More lines are a
+   VGA monitor's timing, which has the VGA's clocks. */
+static int
+tvis_is_tv(const svga_t *svga)
+{
+    const int vt = svga->crtc[6] | ((svga->crtc[7] & 0x01) << 8) | ((svga->crtc[7] & 0x20) << 4);
+
+    return svga->crtc[0x30] || (vt < 400);
+}
+
+/* The video clocks come from the 14.31818 MHz crystal (4x the NTSC colour
+   subcarrier), in the 256-colour mode from twice that, whatever the clock
+   select bits say. The firmware's horizontal totals give the TV's line rate
+   (15.8 kHz, 60 fields a second) with these only: 113 characters of 8 dots at
+   14.3 MHz in the 16-colour modes, 226 (or 113 of twice as many) at 28.6 MHz
+   in the 256-colour ones. */
+static double
+tvis_tv_clock(const svga_t *svga)
+{
+    return (svga->seqregs[0x1f] & 0x10) ? 28636363.0 : 14318181.5;
+}
+
 /* Sequencer register 0x1F bit 4 selects the 256-colour mode: it forces
    dword addressing and the 256-colour shifter regardless of the CRTC and
    GDC settings. Each pixel is then one byte shifted out over two dots, so
@@ -261,11 +284,10 @@ tvis_recalctimings(svga_t *svga)
     tvis_vid_t *vga = (tvis_vid_t *) svga->priv;
     int         tv_halved;
 
-    /* CRTC register 0x30 selects TV scanning: the vertical registers count
-       lines per field, and unless sequencer register 0x25 bit 5 is set the
-       horizontal registers are programmed at twice the character rate, so
-       each character clock carries half as many dots. With bit 4 set the
-       fields are interlaced (odd field one row down).
+    /* The vertical registers count lines per field, and in the 256-colour mode
+       the horizontal registers are programmed at twice the character rate, so
+       each character clock carries half as many dots. With CRTC register 0x30
+       bit 4 set the fields are interlaced (odd field one row down).
 
        The VIS only drives a TV, and the firmware programs a 262-line total
        in every mode, so a non-interlaced mode is a TV field whose lines each
@@ -273,16 +295,11 @@ tvis_recalctimings(svga_t *svga)
        200-line mode such as the firmware logo comes out at half height. */
     svga->interlace        = !!(svga->crtc[0x30] & 0x10);
 
-    /* The video clocks come from the 14.31818 MHz crystal. Clock select 1 is
-       twice that (8x the NTSC colour subcarrier); in TV scanning the encoder
-       needs that clock, so it is used whatever the clock select bits say.
-       The interlaced modes keep the VGA clock select 0 (miscellaneous output
-       0xE3) and would otherwise run at 53 Hz instead of 60. */
-    if (svga->crtc[0x30] || svga->vidclock)
-        svga->clock = (cpuclock * (double) (1ULL << 32)) / 28636363.0;
+    if (tvis_is_tv(svga))
+        svga->clock = (cpuclock * (double) (1ULL << 32)) / tvis_tv_clock(svga);
 
     svga->vertical_linedbl = !svga->interlace && (svga->vtotal < 400) && !disable_doubling;
-    tv_halved              = svga->crtc[0x30] && !(svga->seqregs[0x25] & 0x20);
+    tv_halved              = tvis_is_tv(svga) && (svga->seqregs[0x1f] & 0x10);
     if (tv_halved && (svga->render != svga_render_blank)) {
         svga->hdisp >>= 1;
         svga->dots_per_clock >>= 1;
@@ -307,11 +324,153 @@ tvis_recalctimings(svga_t *svga)
         }
         svga->render = tvis_render_ext;
     } else if (svga->seqregs[1] & 8) {
-        svga->hdisp >>= 1;
-        svga->dots_per_clock >>= 1;
+        if (!tv_halved) {
+            svga->hdisp >>= 1;
+            svga->dots_per_clock >>= 1;
+        }
         svga->render = svga_render_8bpp_lowres;
     } else
         svga->render = svga_render_8bpp_highres;
+}
+
+/* ---- On the VGA core (vid_vga_core.c) ---- */
+
+static double
+tvis_core_clock(svga_t *svga, int sel)
+{
+    if (tvis_is_tv(svga))
+        return tvis_tv_clock(svga);
+    return (sel == 1) ? 28322000.0 : 25175000.0;
+}
+
+/* The RAMDAC's YUV formats and its off state, over the line the core drew. */
+static void
+tvis_core_line(svga_t *svga)
+{
+    vgacore_t *c = (vgacore_t *) svga->vgacore;
+    const int  dpc = c->dots * c->dot_div;
+    uint8_t    buf[VGACORE_LINE_MAX + 8];
+    uint32_t   line[VGACORE_LINE_MAX + 8];
+    int        n = c->hdispend << 2;
+
+    if (!c->line_active || (svga->seqregs[1] & 0x20) || !(svga->crtc[0x17] & 0x80) || !(svga->attraddr & 0x20))
+        return;
+    if (n > VGACORE_LINE_MAX)
+        n = VGACORE_LINE_MAX;
+    for (int x = 0; x < n; x += 4)
+        memcpy(&buf[x], &svga->vram[(vgacore_char_addr(svga, x >> 2) << 2) & svga->vram_mask], 4);
+    memset(&buf[n], 0, 8);
+    tvis_decode_ext(svga, buf, line, n);
+    for (int x = 0; x < n; x += 4) {
+        uint32_t *o = vgacore_char_cell(svga, x >> 2);
+
+        if (o) {
+            for (int d = 0; d < dpc; d++)
+                o[d] = line[x + (d << 2) / dpc];
+        }
+    }
+}
+
+static void
+tvis_core_timing(svga_t *svga)
+{
+    const tvis_vid_t *vga    = (tvis_vid_t *) svga->priv;
+    vgacore_t        *c      = (vgacore_t *) svga->vgacore;
+    const int         col8   = !!(svga->seqregs[0x1f] & 0x10);
+    const int         direct = col8 && (svga->gdcreg[6] & 1) && (vga->m_extreg & 0x80);
+
+    if (col8 || (svga->seqregs[0x25] & 0x40))
+        c->flags |= VGACORE_PACKED_C4;
+    else
+        c->flags &= ~VGACORE_PACKED_C4;
+    c->ext.chain4  = !!(svga->seqregs[0x25] & 0x40);
+    c->ext.ilace   = !!(svga->crtc[0x30] & 0x10);
+    c->ext.vdouble = c->vtotal < 400;
+    c->line_render = NULL;
+    if (!col8)
+        return;
+
+    c->ext.col8 = 1;
+    if (tvis_is_tv(svga)) /* the TV's pixel is two of these dots, or with a wider byte and no doubling that byte */
+        c->ext.dot_skip = (disable_doubling && (c->dot_div == 2)) ? 4 : 2;
+    if (!direct)
+        return;
+    if ((vga->m_extreg & 0xc0) == 0x80)
+        c->ext.hicolor = 15;
+    else {
+        switch (vga->m_extreg & 0xc7) {
+            case 0xc0:
+            case 0xc1:
+                c->ext.hicolor = 16;
+                break;
+            case 0xc3:
+            case 0xc4:
+            case 0xc6:
+                c->line_render = tvis_core_line;
+                break;
+            case 0xc5:
+                c->ext.hicolor = 24;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+static void
+tvis_core_out(tvis_vid_t *vga, uint16_t addr, uint8_t val)
+{
+    svga_t *svga = &vga->svga;
+
+    switch (addr) {
+        case 0x3c4:
+            svga->seqaddr = val;
+            return;
+        case 0x3c5:
+            if (svga->seqaddr <= 4)
+                break;
+            if (svga->seqaddr > 0x3f)
+                return;
+            if (svga->seqregs[svga->seqaddr] == val)
+                return;
+            if ((svga->seqaddr == 0x1f) || (svga->seqaddr == 0x25))
+                vgacore_catch_up(svga);
+            svga->seqregs[svga->seqaddr] = val;
+            if (((svga->seqaddr >= 0x18) && (svga->seqaddr <= 0x1e)) || (svga->seqaddr == 0x25))
+                tvis_recalc_banks(vga);
+            if ((svga->seqaddr == 0x1f) || (svga->seqaddr == 0x25))
+                svga_recalctimings(svga);
+            return;
+        case 0x3d4:
+            val &= 0x3f;
+            break;
+        case 0x3d5:
+            if (svga->crtcreg <= 0x18)
+                break;
+            if ((svga->crtcreg == 0x30) && (svga->crtc[0x30] != val)) {
+                vgacore_catch_up(svga);
+                svga->crtc[0x30] = val;
+                svga_recalctimings(svga);
+            } else if (!(svga->crtcreg & 0x20))
+                svga->crtc[svga->crtcreg] = val;
+            return;
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+}
+
+static void
+tvis_core_init(tvis_vid_t *vga)
+{
+    svga_t    *svga = &vga->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, VGACORE_NO_IRQ);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = tvis_core_clock;
+    c->timing_hook = tvis_core_timing;
+    svga_recalctimings(svga);
 }
 
 void
@@ -323,6 +482,13 @@ tvis_out(uint16_t addr, uint8_t val, void *priv)
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
+
+    if (svga->vgacore && (addr != 0x3c6)) {
+        if ((addr >= 0x3c7) && (addr <= 0x3c9))
+            vga->rdac_ext_cnt = 0;
+        tvis_core_out(vga, addr, val);
+        return;
+    }
 
     switch (addr) {
         case 0x3c5:
@@ -352,8 +518,14 @@ tvis_out(uint16_t addr, uint8_t val, void *priv)
                                         !(svga->adv_flags & FLAG_ADDR_BY8);
                     break;
 
-                case 0x18 ... 0x1d:
+                case 0x18 ... 0x1e:
                     tvis_recalc_banks(vga);
+                    break;
+
+                case 0x25:
+                    tvis_recalc_banks(vga);
+                    if (o != val)
+                        svga_recalctimings(svga);
                     break;
 
                 case 0x1f:
@@ -368,6 +540,8 @@ tvis_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3C6:
             {
                 if (vga->rdac_ext_cnt == 4) {
+                    if (svga->vgacore)
+                        vgacore_catch_up(svga);
                     if((val & 0xc7) != 0xc7)
                         vga->m_extreg = val;
                     vga->rdac_ext_cnt = 0;
@@ -375,7 +549,7 @@ tvis_out(uint16_t addr, uint8_t val, void *priv)
                     return;
                 }
                 vga->rdac_ext_cnt = 0;
-                svga_out(addr, val, svga);
+                vgacore_pal_out(addr, val, svga);
                 return;
             }
         case 0x3c7 ... 0x3c9:
@@ -441,12 +615,12 @@ tvis_in(uint16_t addr, void *priv)
                     return vga->m_extreg;
                 }
                 vga->rdac_ext_cnt++;
-                temp = svga_in(addr, svga);
+                temp = (svga->vgacore ? vgacore_in(addr, svga) : svga_in(addr, svga));
                 break;
             }
         case 0x3c7 ... 0x3c9:
             vga->rdac_ext_cnt = 0;
-            temp = svga_in(addr, svga);
+            temp = (svga->vgacore ? vgacore_in(addr, svga) : svga_in(addr, svga));
             break;
         case 0x3D4:
             temp = svga->crtcreg;
@@ -460,7 +634,7 @@ tvis_in(uint16_t addr, void *priv)
                 temp = svga->crtc[svga->crtcreg];
             break;
         default:
-            temp = svga_in(addr, svga);
+            temp = (svga->vgacore ? vgacore_in(addr, svga) : svga_in(addr, svga));
             break;
     }
 
@@ -487,6 +661,9 @@ tvis_vid_init(const device_t *info)
 
     vga->svga.vga_enabled = 1;
 
+    if (!vgacore_legacy_forced())
+        tvis_core_init(vga);
+
     io_sethandler(0x03a0, 0x0040, tvis_in, NULL, NULL, tvis_out, NULL, NULL, vga);
 
     return vga;
@@ -497,6 +674,7 @@ tvis_vid_close(void *priv)
 {
     tvis_vid_t *vga = (tvis_vid_t *) priv;
 
+    vgacore_close(&vga->svga);
     svga_close(&vga->svga);
 
     free(vga);
@@ -516,6 +694,7 @@ tvis_vid_force_redraw(void *priv)
     tvis_vid_t *vga = (tvis_vid_t *) priv;
 
     vga->svga.fullchange = vga->svga.monitor->mon_changeframecount;
+    vgacore_invalidate(&vga->svga);
 }
 
 const device_t tvis_vid_device = {
