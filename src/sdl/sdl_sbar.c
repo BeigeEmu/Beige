@@ -162,17 +162,8 @@ sdl_sbar_hdd_count(int bus)
 static sdl_icon_t
 sdl_sbar_cdrom_icon(int type)
 {
-    if (cdrom_is_bd(type))
-        return SDL_ICON_bdrom;
-    if (cdrom_is_hd_dvd(type))
-        return SDL_ICON_hd_dvdrom;
-    if (cdrom_is_dvd(type))
-        return SDL_ICON_dvdrom;
-    if (cdrom_is_cdrw(type))
-        return SDL_ICON_cdrw;
-    if (cdrom_is_cdr(type))
-        return SDL_ICON_cdr;
-    return SDL_ICON_cdrom;
+    /* Beige: the two kinds its Qt status bar has icons for. */
+    return cdrom_is_dvd(type) ? SDL_ICON_dvdrom : SDL_ICON_cdrom;
 }
 
 static sdl_icon_t

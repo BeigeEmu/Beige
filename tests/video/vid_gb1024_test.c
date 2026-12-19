@@ -104,6 +104,13 @@ void pclog(const char *fmt, ...) { (void) fmt; }
 void pclog_ex(const char *fmt, va_list ap) { (void) fmt; (void) ap; }
 void fatal(const char *fmt, ...) { (void) fmt; abort(); }
 
+/* The VGA core (vid_vga_core.c) raises the retrace interrupt, which nothing
+   here looks at, and reads the time of a running timer callback, which the
+   tests never run: they call the callbacks themselves. */
+int       timer_cb_active = 0;
+uint128_t timer_cb_ts     = 0;
+void picint_common(uint16_t num, int level, int set, uint8_t *irq_state) { (void) num; (void) level; (void) set; (void) irq_state; }
+
 /* Enabled timers, as the timer list would hold them. */
 #define MAX_TIMERS 32
 

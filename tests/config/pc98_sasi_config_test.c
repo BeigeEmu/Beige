@@ -37,6 +37,13 @@ const device_t lpt_bpck_device = { 0 };
 const device_t lpt_frpw_device = { 0 };
 const device_t lpt_friq_device = { 0 };
 
+/* config.c warns about a hard disk over its bus's geometry limits. */
+void
+pclog(const char *fmt, ...)
+{
+    (void) fmt;
+}
+
 static unsigned checks, failures;
 #define CHECK(e)                                                    \
     do {                                                            \

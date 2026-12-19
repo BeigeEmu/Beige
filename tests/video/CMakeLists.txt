@@ -460,12 +460,13 @@ if(BUILD_TESTING)
     add_test(NAME TMS34010 COMMAND tms34010_tests)
 
     # The GB1024 test includes the board and RAMDAC sources it tests and
-    # links the svga, VGA and TMS34010 code they use.
+    # links the svga, VGA, VGA core and TMS34010 code they use.
     add_executable(gb1024_tests
         vid_gb1024_test.c
         ../../src/video/vid_svga.c
         ../../src/video/vid_svga_render.c
         ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
         ../../src/video/vid_tms34010.c
         ../../src/video/vid_tms34010_ops.c
     )

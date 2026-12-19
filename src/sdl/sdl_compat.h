@@ -427,12 +427,22 @@ SDLCompat_IsWindowFullscreenDesktop(SDL_Window *window)
 /*  Rendering                                                          */
 /* ------------------------------------------------------------------ */
 
-/* SDL2: prefer the first accelerated render driver. SDL3 already does. */
+/* SDL2: prefer the first accelerated render driver. SDL3 already does.
+ * Beige: but Direct3D 11 where there is one, like SDL3. SDL2 lists Direct3D 9
+ * first, whose picture never reaches the window on some hosts. */
 static inline void
 SDLCompat_SelectBestHWDriver(void)
 {
 #ifdef USE_SDL2_LIB
     SDL_RendererInfo info;
+
+    for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i) {
+        SDL_GetRenderDriverInfo(i, &info);
+        if (!strcmp(info.name, "direct3d11")) {
+            SDL_SetHint(SDL_HINT_RENDER_DRIVER, info.name);
+            return;
+        }
+    }
 
     for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i) {
         SDL_GetRenderDriverInfo(i, &info);
