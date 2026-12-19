@@ -4193,6 +4193,12 @@ v1aud-dos`, F8 ->
   for plain writes (`plain_write()`: chain 4, planar words on the VGA); `fast_char()` draws unpanned 8-dot 256-colour and
   planar characters straight from memory (`keep_idx` takes the long way). Video.VgaCore compares both with the long way:
   a new register or `ext` field that changes a write or a pixel must be added to `plain_write()`/`fast_kind()` and the test.
+  2026-12-19 (branch `vga-trident`): Trident TVGA8900B/8900D/8900D-R/9000B/SV9000 (and the on-board 8900D) on the core
+  (`tvga_core_*` in `vid_tvga.c`). New `ext` fields: `hicolor` 15/16/24 with `hicolor_lut` (colours through the palette),
+  `dot_skip`, `pan_lo`, `row_hi`, `pix2 == 2` (mode 60h on the 8900B and 9000: 16 pixels in a 16-clock character). Old mode
+  registers show after a write to SR0B, new ones after a read. Only the 8900D family has the high colour DAC: the 8900B's
+  BIOS never resets its command register. A line total below the display's end counts 256 more (modes 6Bh, 70h).
+  Report: `F:\Claude\Beige\Reports\VGA core - Trident TVGA8900 and 9000 2026-12-19.md`.
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig
