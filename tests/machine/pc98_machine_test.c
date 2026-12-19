@@ -73,6 +73,13 @@ machine_pc9821ap2_init(const machine_t *m)
     (void) m;
     return 0;
 }
+
+int
+machine_pc9821an_init(const machine_t *m)
+{
+    (void) m;
+    return 0;
+}
 int
 machine_at_nupro592_init(const machine_t *m)
 {
