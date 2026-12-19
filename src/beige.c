@@ -371,6 +371,7 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
         .desc="Exit",
         .seq=""
     },
+    /* The playlists of each kind of removable media. They only take the keys while one is loaded. */
     {
         .name="next_floppy",
         .desc="Next floppy image of the playlist",
@@ -380,6 +381,76 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
         .name="previous_floppy",
         .desc="Previous floppy image of the playlist",
         .seq="Ctrl+Shift+PgUp"
+    },
+    {
+        .name="next_cdrom",
+        .desc="Next CD image of the playlist",
+        .seq="Ctrl+Shift+End"
+    },
+    {
+        .name="previous_cdrom",
+        .desc="Previous CD image of the playlist",
+        .seq="Ctrl+Shift+Home"
+    },
+    {
+        .name="next_rdisk",
+        .desc="Next removable disk image of the playlist",
+        .seq="Ctrl+Alt+End"
+    },
+    {
+        .name="previous_rdisk",
+        .desc="Previous removable disk image of the playlist",
+        .seq="Ctrl+Alt+Home"
+    },
+    {
+        .name="next_mo",
+        .desc="Next MO image of the playlist",
+        .seq="Ctrl+Alt+Shift+PgDown"
+    },
+    {
+        .name="previous_mo",
+        .desc="Previous MO image of the playlist",
+        .seq="Ctrl+Alt+Shift+PgUp"
+    },
+    {
+        .name="next_tape",
+        .desc="Next tape image of the playlist",
+        .seq="Ctrl+Alt+Shift+End"
+    },
+    {
+        .name="previous_tape",
+        .desc="Previous tape image of the playlist",
+        .seq="Ctrl+Alt+Shift+Home"
+    },
+    {
+        .name="next_md",
+        .desc="Next MD DATA image of the playlist",
+        .seq="Ctrl+Alt+Shift+Down"
+    },
+    {
+        .name="previous_md",
+        .desc="Previous MD DATA image of the playlist",
+        .seq="Ctrl+Alt+Shift+Up"
+    },
+    {
+        .name="next_cassette",
+        .desc="Next cassette image of the playlist",
+        .seq="Ctrl+Shift+Right"
+    },
+    {
+        .name="previous_cassette",
+        .desc="Previous cassette image of the playlist",
+        .seq="Ctrl+Shift+Left"
+    },
+    {
+        .name="next_cartridge",
+        .desc="Next cartridge image of the playlist",
+        .seq="Ctrl+Shift+Down"
+    },
+    {
+        .name="previous_cartridge",
+        .desc="Previous cartridge image of the playlist",
+        .seq="Ctrl+Shift+Up"
     }
 };
 

@@ -58,8 +58,8 @@ extern "C" {
 #include <beige/plat.h>
 #include "haiku_runctl.hpp"
 
-/* acc_keys[] ends with the two floppy playlist shortcuts, and this frontend has no playlists. */
-#define HAIKU_ACCELS (NUM_ACCELS - 2)
+/* acc_keys[] ends with the 16 playlist shortcuts, and this frontend has no playlists. */
+#define HAIKU_ACCELS (NUM_ACCELS - 16)
 }
 
 /* ------------------------------------------------------------- modality */

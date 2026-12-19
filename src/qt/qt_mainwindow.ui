@@ -141,8 +141,6 @@
     <addaction name="actionUpdate_status_bar_icons"/>
     <addaction name="separator"/>
     <addaction name="actionPlaylist_manager"/>
-    <addaction name="actionNext_floppy"/>
-    <addaction name="actionPrevious_floppy"/>
     <addaction name="separator"/>
     <addaction name="actionTake_screenshot"/>
     <addaction name="actionTake_raw_screenshot"/>
@@ -978,22 +976,6 @@
   <action name="actionPlaylist_manager">
    <property name="text">
     <string>Play&amp;list manager…</string>
-   </property>
-  </action>
-  <action name="actionNext_floppy">
-   <property name="text">
-    <string>Ne&amp;xt floppy image</string>
-   </property>
-   <property name="autoRepeat">
-    <bool>false</bool>
-   </property>
-  </action>
-  <action name="actionPrevious_floppy">
-   <property name="text">
-    <string>Pre&amp;vious floppy image</string>
-   </property>
-   <property name="autoRepeat">
-    <bool>false</bool>
    </property>
   </action>
   <action name="actionOpen_screenshots_folder">

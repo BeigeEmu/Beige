@@ -28,8 +28,9 @@ public:
     /* The playlist manager (Tools menu): creates and edits playlists without loading them. */
     void managePlaylists();
 
-    /* The keyboard shortcuts: the next (1) or previous (-1) image of the first floppy drive with a playlist. */
-    void playlistStepFloppy(int by);
+    /* The keyboard shortcuts of the playlists: each kind of media has its own next and previous image, for its
+       first drive with a playlist loaded. Reads them from the accelerator table, for the menus and the window. */
+    void updatePlaylistShortcuts();
 
     static std::shared_ptr<MediaMenu> ptr;
 
@@ -117,9 +118,13 @@ private:
     };
     MediaPlaylist              playlists[MEDIA_KIND_MAX][MEDIA_DRIVES_MAX];
     QMap<int, PlaylistActions> playlistActions[MEDIA_KIND_MAX];
+    QAction                   *playlistShortcuts[MEDIA_KIND_MAX][2] = {}; /* Next, previous: of the window, in no menu. */
 
     void addPlaylistActions(QMenu *menu, media_kind_t kind, int id, const QIcon &icon);
-    void playlistUpdateMenu(media_kind_t kind, int id);
+    void playlistUpdateMenu(media_kind_t kind);
+    void playlistUpdateDrive(media_kind_t kind, int id);
+    int  playlistKeyDrive(media_kind_t kind) const;
+    void playlistKeyStep(media_kind_t kind, int by);
     void restorePlaylists();
     void playlistNew(media_kind_t kind, int id);
     void playlistSaved(const QString &filename);
