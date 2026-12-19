@@ -79,6 +79,16 @@ typedef struct ht216_t {
     int bank_split; /* E8h/E9h were written after F6h, F9h and Misc Output: they bank */
     int ptr_x;
     int ptr_y;
+
+    /* The CGA and Hercules emulation (HT208 and HT209; FEh bits 6-7). */
+    int     emu;           /* it is on */
+    uint8_t emu_crtc[18];  /* the 6845's registers, */
+    uint8_t emu_mode;      /* ... 3D8h or 3B8h, */
+    uint8_t emu_color;     /* ... 3D9h */
+    uint8_t emu_cfg;       /* ... and 3BFh, as the software wrote them */
+    uint8_t emu_save[25];  /* CR00-CR18 from before */
+    uint8_t emu_ar10;      /* ... and AR10 and AR11 */
+    uint8_t emu_ar11;
 } ht216_t;
 
 #define HT_MISC_PAGE_SEL (1 << 5)
@@ -116,6 +126,8 @@ uint16_t ht216_inw(uint16_t addr, void *priv);
 
 void     ht216_disable(void *priv, uint16_t port);
 void     ht216_enable(void *priv, uint16_t port);
+static int ht216_emu_64k(const ht216_t *ht216);
+static void ht216_sleep(ht216_t *ht216);
 
 #define BIOS_G2_GC205_PATH              "roms/video/video7/BIOS.BIN"
 #define BIOS_VIDEO7_VGA_1024I_219_PATH  "roms/video/video7/Video Seven VGA 1024i - BIOS - v2.19 - 435-0062-05 - U17 - 27C256.BIN"
@@ -215,20 +227,8 @@ ht216_out(uint16_t addr, uint8_t val, void *priv)
 
             ht216->pos_regs[2] = val;
 
-            if ((old ^ val) & 0x01) {
-                ht216_disable(priv, addr);
-
-                if (val & 0x01) {
-                    if (!(ht216->ctl & 0x0010)) {
-                        if (!(ht216->misc & 0x01))
-                            io_sethandler(0x03a0, 0x0020, ht216_in, NULL, NULL, ht216_out, NULL, NULL, ht216);
-
-                        io_sethandler(0x03c0, 0x0020, ht216_in, NULL, NULL, ht216_out, NULL, NULL, ht216);
-                        if (ht216->ctl & 0x0008)
-                            ht216_enable(priv, addr);
-                    }
-                }
-            }
+            if ((old ^ val) & 0x01)
+                ht216_sleep(ht216);
             return;
         case 0x104:
             if (ht216->pos_regs[2] == 0x05)
@@ -556,6 +556,24 @@ ht216_out(uint16_t addr, uint8_t val, void *priv)
     svga_out(addr, val, svga);
 }
 
+/* The card answers when port 46E8h's bit 3 (enable) is set, its bit 4 (setup)
+   is not, and port 102h's bit 0 is set. Off, it ignores every memory and I/O
+   access but to those two, and its registers stay as they are (V7VGA
+   Technical Reference Manual, 3-17). */
+static void
+ht216_sleep(ht216_t *ht216)
+{
+    ht216_disable(ht216, 0x46e8);
+
+    if ((ht216->pos_regs[2] & 0x01) && ((ht216->ctl & 0x0018) == 0x0008)) {
+        if (ht216->core || !(ht216->misc & 0x01)) /* the core decodes 3Bxh and 3Dxh itself */
+            io_sethandler(0x03a0, 0x0020, ht216_in, NULL, NULL, ht216_out, NULL, NULL, ht216);
+
+        io_sethandler(0x03c0, 0x0020, ht216_in, NULL, NULL, ht216_out, NULL, NULL, ht216);
+        ht216_enable(ht216, 0x46e8);
+    }
+}
+
 void
 ht216_outw(uint16_t addr, uint16_t val, void *priv)
 {
@@ -564,20 +582,8 @@ ht216_outw(uint16_t addr, uint16_t val, void *priv)
 
     ht216->ctl = val;
 
-    if ((old ^ val) & 0x0008) {
-        ht216_disable(priv, addr);
-
-        if (ht216->pos_regs[2] & 0x01) {
-            if (!(val & 0x0010)) {
-                if (!(ht216->misc & 0x01))
-                    io_sethandler(0x03a0, 0x0020, ht216_in, NULL, NULL, ht216_out, NULL, NULL, ht216);
-
-                io_sethandler(0x03c0, 0x0020, ht216_in, NULL, NULL, ht216_out, NULL, NULL, ht216);
-                if (val & 0x0008)
-                    ht216_enable(priv, addr);
-            }
-        }
-    }
+    if ((old ^ val) & 0x0018)
+        ht216_sleep(ht216);
 }
 
 /* SR8E, the chip's minor revision. The VGA 1024i's is 42h: V7VGA.EXE, the CGA and
@@ -796,9 +802,6 @@ ht216_disable(void *priv, uint16_t port)
                 xga->on = 1;
         }
         svga_recalctimings(svga);
-    } else {
-        svga->miscout &= ~0x01;
-        ht216->misc &= ~0x01;
     }
 }
 
@@ -823,9 +826,6 @@ ht216_enable(void *priv, uint16_t port)
                 xga->on = 0;
         }
         svga_recalctimings(svga);
-    } else {
-        svga->miscout |= 0x01;
-        ht216->misc |= 0x01;
     }
 }
 
@@ -1843,6 +1843,8 @@ ht216_core_clock(svga_t *svga, int sel)
     }
 
     sel |= (r[0xa4] & 0x10) >> 2;
+    if (ht216->emu) /* the CGA's 800 dots a line, the Hercules card's 888 or 900 */
+        return (svga->miscout & 0x01) ? 25175000.0 : 28322000.0;
     if (ht216->mca) {
         /* The Radius card: its BIOS has A4h bit 4 the other way round. */
         static const double radius_clocks[8] = {
@@ -1881,6 +1883,8 @@ ht216_core_clock(svga_t *svga, int sel)
     return svga->getclock(sel, svga->clock_gen);
 }
 
+static void ht216_emu_line(svga_t *svga);
+
 static void
 ht216_core_timing(svga_t *svga)
 {
@@ -1916,6 +1920,14 @@ ht216_core_timing(svga_t *svga)
     c->ext.ma_wrap  = !(r[0xf6] & 0x40);
     c->ext.start_hi = c->ext.cursor_hi = c->ext.font_hi = bank;
     c->ext.split_hi = (!(r[0xf6] & 0x80) != HT_IS216(ht216)) ? bank : 0;
+
+    if (ht216->emu) {
+        int color = svga->miscout & 0x01;
+
+        /* CGA: 8 dots, twice as long in 40 columns. Hercules graphics: 8; its text 9. */
+        c->dot_div = (color && !(ht216->emu_mode & 0x01)) ? 2 : 1;
+        c->dots    = (color || ((ht216->emu_mode & 0x02) && (ht216->emu_cfg & 0x01))) ? 8 : 9;
+    }
 
     c->ext.card_write = ht216_core_assist(ht216);
     c->ext.cur_steady = r[0xa5] & 0x01;
@@ -1969,6 +1981,8 @@ ht216_core_bank(svga_t *svga, uint32_t a, int write)
     int            x128  = c4 && ((r[0xfc] & 0x06) == 0x06);
     uint32_t       ret;
 
+    if (ht216->emu)
+        return 0; /* those cards have no banks: the first 64 KB, in odd/even order */
     if (gr6 & 0x08)
         a &= 0x7fff;
     if (ht216->bank_split) {
@@ -2145,6 +2159,14 @@ ht216_core_write(uint32_t addr, uint8_t val, void *priv)
     svga_t  *svga  = &ht216->svga;
     int32_t  off;
 
+    if (ht216->emu && (addr >= 0xb8000) && ht216_emu_64k(ht216)) {
+        uint32_t a = ((addr & 0xfffe) << 2) | (addr & 1); /* the Hercules card's page 1 */
+
+        cycles -= video_timing_get(&svga->timing)->write_b;
+        vgacore_mark(svga, a);
+        svga->vram[a & svga->vram_mask] = val;
+        return;
+    }
     if (!HT_IS216(ht216) || !(ht216->ht_regs[0xcd] & HT_REG_CD_FP8PCEXP)) {
         vgacore_write(addr, val, svga);
         return;
@@ -2160,7 +2182,7 @@ ht216_core_writew(uint32_t addr, uint16_t val, void *priv)
 {
     ht216_t *ht216 = (ht216_t *) priv;
 
-    if (!HT_IS216(ht216) || !(ht216->ht_regs[0xcd] & HT_REG_CD_FP8PCEXP))
+    if (!ht216->emu && (!HT_IS216(ht216) || !(ht216->ht_regs[0xcd] & HT_REG_CD_FP8PCEXP)))
         vgacore_writew(addr, val, &ht216->svga);
     else {
         ht216_core_write(addr, val & 0xff, priv);
@@ -2176,6 +2198,8 @@ ht216_core_read(uint32_t addr, void *priv)
     int32_t  off;
 
     cycles -= video_timing_get(&svga->timing)->read_b;
+    if (ht216->emu && (addr >= 0xb8000) && ht216_emu_64k(ht216))
+        return svga->vram[(((addr & 0xfffe) << 2) | (addr & 1)) & svga->vram_mask];
     off = vgacore_cpu_offset(svga, addr, 0);
     return (off < 0) ? 0xff : ht216_core_read_off(ht216, (uint32_t) off);
 }
@@ -2262,6 +2286,318 @@ ht216_core_pointer(svga_t *svga, int line, int draw)
     return 1;
 }
 
+/* The CGA and Hercules emulation in the chip, which V7VGA.EXE turns on (FEh bits
+   7 and 6, "Emulation Enable" and "Internal Emulation"; HT209 data sheet). The
+   BIOS then loads the 6845's own values, and software programs the CRTC, 3D8h
+   and 3D9h (3B8h and 3BFh) as on those cards, while the monitor goes on getting
+   a VGA picture. No document says how, so this is taken from what the two
+   programs do:
+   - ECh, EEh and EFh hold the VGA values for CR00, CR04 and CR05 and F5h the one
+     for CR12: 2Dh 2Bh A0h 8Fh for the CGA (40 columns; 80 are twice that, less
+     what the counts hold back), 6Ah 5Fh 8Ah 5Bh for the Hercules card's 90
+     characters of 8 dots by 348 lines. Its text has the VGA's own timing.
+   - The memory stays in odd/even order, as the BIOS sets it for text.
+   - Every CGA line is shown twice. */
+#define HT_EMU_COLOR(svga) ((svga)->miscout & 0x01)
+
+/* A Hercules program is in graphics: 3BFh bit 0 allows it. */
+static int
+ht216_emu_gfx(const ht216_t *ht216)
+{
+    return (ht216->emu_mode & 0x02) && (HT_EMU_COLOR(&ht216->svga) || (ht216->emu_cfg & 0x01));
+}
+
+/* The 64 KB at B0000h (E0h bit 1); the second half is page 1, which 3BFh bit 1 allows. */
+static int
+ht216_emu_64k(const ht216_t *ht216)
+{
+    return ht216->emu && !HT_EMU_COLOR(&ht216->svga) && (ht216->ht_regs[0xe0] & 0x02);
+}
+
+static void
+ht216_emu_map(ht216_t *ht216)
+{
+    svga_t *svga = &ht216->svga;
+
+    if (!svga->vga_enabled || !ht216_emu_64k(ht216))
+        return;
+    mem_mapping_set_addr(&svga->mapping, 0xb0000, (ht216->emu_cfg & 0x02) ? 0x10000 : 0x8000);
+}
+
+/* A line of graphics, or of nothing at all. */
+static void
+ht216_emu_line(svga_t *svga)
+{
+    const ht216_t   *ht216 = (ht216_t *) svga->priv;
+    const vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t   *e     = ht216->emu_crtc;
+    int              color = HT_EMU_COLOR(svga);
+    int              line  = c->vc >> (c->dscan ? 1 : 0);
+    int              rows  = (e[9] & 0x1f) + 1;
+    int              on    = ht216->emu_mode & 0x08;
+    uint32_t         ma    = c->start_latch + (uint32_t) (line / rows) * e[1];
+    uint32_t         bank  = (uint32_t) ((line % rows) & (color ? 1 : 3)) << 13;
+    uint32_t         pal[4];
+    int              wide  = !color || (ht216->emu_mode & 0x10); /* a bit a dot */
+
+    if (!c->line_active)
+        return;
+    if (!color) {
+        if ((ht216->emu_mode & 0x80) && (ht216->emu_cfg & 0x02))
+            bank |= 0x8000;
+        pal[0] = vgacore_idx_rgb(svga, svga->attrregs[0] & 0x3f);
+        pal[1] = vgacore_idx_rgb(svga, svga->attrregs[7] & 0x3f);
+    } else {
+        int col[4] = { ht216->emu_color & 0x0f, 2, 4, 6 };
+
+        if (wide) {
+            col[1] = col[0];
+            col[0] = 0;
+        } else {
+            if (ht216->emu_mode & 0x04) { /* the composite colour burst off: cyan, red, white */
+                col[1] = 3;
+                col[3] = 7;
+            } else if (ht216->emu_color & 0x20) {
+                for (int i = 1; i < 4; i++)
+                    col[i]++;
+            }
+            if (ht216->emu_color & 0x10) {
+                for (int i = 1; i < 4; i++)
+                    col[i] |= 8;
+            }
+        }
+        for (int i = 0; i < 4; i++)
+            pal[i] = vgacore_idx_rgb(svga, svga->attrregs[col[i]] & 0x3f);
+    }
+    if (!on)
+        pal[0] = vgacore_idx_rgb(svga, svga->attrregs[color ? (ht216->emu_color & 0x0f) : 0] & 0x3f);
+
+    for (int k = 0; k < c->hdispend; k++) {
+        uint32_t *o   = vgacore_char_cell(svga, k);
+        int       dpc = c->dots * c->dot_div;
+        /* Two bytes a 6845 character: 16 dots. */
+        uint32_t  a   = (((ma + (uint32_t) (k * dpc) / 16) << 1) & 0x1fff) | bank;
+        uint32_t  v   = ((uint32_t) svga->vram[((a & 0xfffe) << 2) & svga->vram_mask] << 8) | svga->vram[(((a & 0xfffe) << 2) | 1) & svga->vram_mask];
+
+        if (o == NULL)
+            continue;
+        if (!on) {
+            for (int i = 0; i < dpc; i++)
+                o[i] = pal[0];
+            continue;
+        }
+        if ((k * dpc) & 8)
+            v <<= 8;
+        for (int i = 0; i < dpc; i++)
+            o[i] = pal[wide ? ((v >> (15 - i)) & 1) : ((v >> (14 - (i & ~1))) & 3)];
+    }
+}
+
+/* The VGA's registers for what the 6845 and the mode registers say. */
+static void
+ht216_emu_update(ht216_t *ht216)
+{
+    svga_t        *svga  = &ht216->svga;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t *e     = ht216->emu_crtc;
+    const uint8_t *r     = ht216->ht_regs;
+    uint8_t       *cr    = svga->crtc;
+    int            color = HT_EMU_COLOR(svga);
+    int            gfx   = ht216_emu_gfx(ht216);
+    int            rows  = (e[9] & 0x1f) + 1;
+    int            lines = (e[6] & 0x7f) * rows;
+    int            chars = e[1];
+
+    if (!ht216->emu)
+        return;
+    vgacore_catch_up(svga);
+    cr[0x09] = (rows - 1) | 0x40;
+    if (color) {
+        int wide = ht216->emu_mode & 0x01; /* 80 columns */
+
+        cr[0x00] = wide ? ((r[0xec] << 1) + 5) : r[0xec];
+        cr[0x02] = wide ? 0x50 : 0x28;
+        cr[0x03] = wide ? 0x82 : 0x90;
+        cr[0x04] = wide ? ((r[0xee] << 1) - 2) : r[0xee];
+        cr[0x05] = (r[0xef] & 0x1f) | 0x80;
+        cr[0x10] = 0x9c;
+        cr[0x11] = 0x2e;
+        cr[0x15] = 0x96;
+        cr[0x16] = 0xb9;
+        cr[0x09] |= 0x80;
+        lines <<= 1;
+        if (lines > (r[0xf5] + 0x101))
+            lines = r[0xf5] + 0x101;
+        if (chars > (wide ? 80 : 40))
+            chars = wide ? 80 : 40;
+    } else {
+        cr[0x10] = 0x83;
+        cr[0x11] = 0x25;
+        cr[0x15] = 0x63;
+        cr[0x16] = 0xba;
+        if (gfx) {
+            chars <<= 1;
+            cr[0x00] = r[0xec];
+            cr[0x02] = 0x5a;
+            cr[0x03] = 0x8d;
+            cr[0x04] = r[0xee];
+            cr[0x05] = r[0xef];
+            if (lines > (r[0xf5] + 0x101))
+                lines = r[0xf5] + 0x101;
+            if (chars > 90)
+                chars = 90;
+        } else {
+            cr[0x00] = 0x5f;
+            cr[0x02] = 0x50;
+            cr[0x03] = 0x82;
+            cr[0x04] = 0x55;
+            cr[0x05] = 0x81;
+            if (lines > 350)
+                lines = 350;
+            if (chars > 80)
+                chars = 80;
+        }
+    }
+    if (lines < 1)
+        lines = 1;
+    if (chars < 1)
+        chars = 1;
+    lines--;
+    cr[0x01] = chars - 1;
+    cr[0x06] = 0xbf;
+    cr[0x07] = 0x1d | ((lines >> 7) & 0x02);
+    cr[0x08] = 0x00;
+    cr[0x12] = lines & 0xff;
+    cr[0x13] = e[1] >> 1;
+    cr[0x14] = 0x1f;
+    cr[0x17] = 0xa3;
+    cr[0x18] = 0xff;
+
+    /* The colour select register's low bits are the text border; the blink bit. */
+    svga->attrregs[0x11] = color ? (svga->attrregs[(ht216->emu_mode & 0x12) ? 0 : (ht216->emu_color & 0x0f)] & 0x3f) : 0;
+    svga->attrregs[0x10] = (svga->attrregs[0x10] & ~0x08) | ((ht216->emu_mode & 0x20) ? 0x08 : 0x00);
+
+    c->line_render = (gfx || !(ht216->emu_mode & 0x08)) ? ht216_emu_line : NULL;
+    vgacore_invalidate(svga);
+    svga_recalctimings(svga);
+    ht216_emu_map(ht216);
+}
+
+/* FEh, E0h or Misc Output has changed. */
+static void
+ht216_emu_check(ht216_t *ht216)
+{
+    svga_t    *svga = &ht216->svga;
+    vgacore_t *c    = (vgacore_t *) svga->vgacore;
+    int        on   = ((ht216->id == 0x7140) || (ht216->id == 0x7152)) && ((ht216->ht_regs[0xfe] & 0xc0) == 0xc0);
+
+    if (on != ht216->emu) {
+        vgacore_catch_up(svga);
+        if (on) {
+            /* The picture stays until the mode set that follows: as that card's text. */
+            static const uint8_t text[2][18] = {
+                { 0x61, 0x50, 0x52, 0x0f, 0x19, 0x06, 0x19, 0x19, 0x02, 0x0d, 0x0b, 0x0c },
+                { 0x71, 0x50, 0x5a, 0x0a, 0x1f, 0x06, 0x19, 0x1c, 0x02, 0x07, 0x06, 0x07 }
+            };
+
+            memcpy(ht216->emu_save, svga->crtc, sizeof(ht216->emu_save));
+            ht216->emu_ar10 = svga->attrregs[0x10];
+            ht216->emu_ar11 = svga->attrregs[0x11];
+            memcpy(ht216->emu_crtc, text[HT_EMU_COLOR(svga)], sizeof(ht216->emu_crtc));
+            memcpy(&ht216->emu_crtc[0x0c], &svga->crtc[0x0c], 4);
+            ht216->emu_mode  = 0x29;
+            ht216->emu_color = 0x30;
+            ht216->emu_cfg   = 0x00;
+        } else {
+            memcpy(svga->crtc, ht216->emu_save, 0x0a);
+            memcpy(&svga->crtc[0x10], &ht216->emu_save[0x10], 9);
+            svga->attrregs[0x10] = ht216->emu_ar10;
+            svga->attrregs[0x11] = ht216->emu_ar11;
+            c->line_render       = NULL;
+        }
+        ht216->emu = on;
+        vgacore_invalidate(svga);
+        svga_recalctimings(svga);
+        if (!on && svga->vga_enabled) {
+            /* The window goes back to where GR06 has it. */
+            static const uint32_t win[4][2] = { { 0xa0000, 0x20000 }, { 0xa0000, 0x10000 }, { 0xb0000, 0x8000 }, { 0xb8000, 0x8000 } };
+            const uint32_t       *w         = win[(svga->gdcreg[6] >> 2) & 3];
+
+            mem_mapping_set_addr(&svga->mapping, w[0], w[1]);
+            ht216_remap(ht216);
+        }
+    }
+    ht216_emu_update(ht216);
+}
+
+/* A write to 3B0h-3DFh with the emulation on; 1 when it is done with. */
+static int
+ht216_emu_out(ht216_t *ht216, uint16_t addr, uint8_t val)
+{
+    svga_t *svga = &ht216->svga;
+    uint8_t idx  = svga->crtcreg;
+
+    if (((addr & 0x3f0) == 0x3b0) ? HT_EMU_COLOR(svga) : (((addr & 0x3f0) == 0x3d0) && !HT_EMU_COLOR(svga)))
+        return 1;
+
+    switch (addr) {
+        case 0x3b5:
+        case 0x3d5:
+            if (idx > 0x11)
+                return 1;
+            ht216->emu_crtc[idx] = val;
+            switch (idx) {
+                case 0x0a: /* the cursor: bits 5-6 01 hide it, 10 and 11 blink it */
+                    vgacore_out(addr, (val & 0x1f) | (((val & 0x60) == 0x20) ? 0x20 : 0x00), svga);
+                    break;
+                case 0x0b:
+                    vgacore_out(addr, val & 0x1f, svga);
+                    break;
+                case 0x0c:
+                case 0x0e:
+                    vgacore_out(addr, val & 0x3f, svga);
+                    break;
+                case 0x0d:
+                case 0x0f:
+                    vgacore_out(addr, val, svga);
+                    break;
+                case 0x01:
+                case 0x06:
+                case 0x09:
+                    ht216_emu_update(ht216);
+                    break;
+                default: /* the CRT's own timing: the monitor's is fixed */
+                    break;
+            }
+            return 1;
+        case 0x3b8:
+        case 0x3d8:
+            if (ht216->emu_mode != val) {
+                vgacore_catch_up(svga);
+                ht216->emu_mode = val;
+                ht216_emu_update(ht216);
+            }
+            return 1;
+        case 0x3d9:
+            if (ht216->emu_color != val) {
+                vgacore_catch_up(svga);
+                ht216->emu_color = val;
+                ht216_emu_update(ht216);
+            }
+            return 1;
+        case 0x3bf:
+            if (ht216->emu_cfg != val) {
+                vgacore_catch_up(svga);
+                ht216->emu_cfg = val;
+                ht216_emu_update(ht216);
+            }
+            return 1;
+        default:
+            break;
+    }
+    return 0;
+}
+
 /* An extension register (3C5h, index 80h and up). */
 static void
 ht216_core_ext_out(ht216_t *ht216, uint8_t idx, uint8_t val)
@@ -2325,6 +2661,8 @@ ht216_core_ext_out(ht216_t *ht216, uint8_t idx, uint8_t val)
             r[idx]            = val;
             c->ext.card_write = ht216_core_assist(ht216);
             vgacore_path_changed(svga);
+            if (idx == 0xfe)
+                ht216_emu_check(ht216);
             return;
 
         case 0xe8:
@@ -2355,6 +2693,8 @@ ht216_core_ext_out(ht216_t *ht216, uint8_t idx, uint8_t val)
             svga_recalctimings(svga);
             if (idx == 0xc8)
                 ht216_remap(ht216);
+            else if (idx == 0xe0)
+                ht216_emu_check(ht216);
             return;
 
         default:
@@ -2368,6 +2708,9 @@ static int
 ht216_core_out(ht216_t *ht216, uint16_t addr, uint8_t val)
 {
     svga_t *svga = &ht216->svga;
+
+    if (ht216->emu && ht216_emu_out(ht216, addr, val))
+        return 1;
 
     switch (addr) {
         case 0x102 ... 0x107:
@@ -2423,6 +2766,12 @@ ht216_core_out(ht216_t *ht216, uint16_t addr, uint8_t val)
     vgacore_out(addr, val, svga);
     if ((addr == 0x3cf) && (svga->gdcaddr == 6) && (ht216->ht_regs[0xc8] & HT_REG_C8_XLAM))
         ht216_remap(ht216); /* the linear aperture takes the window's place */
+    if (ht216->emu) {
+        if (addr == 0x3c2)
+            ht216_emu_update(ht216);
+        else if ((addr == 0x3cf) && (svga->gdcaddr == 6))
+            ht216_emu_map(ht216);
+    }
     return 1;
 }
 
@@ -2518,6 +2867,20 @@ ht216_core_in(ht216_t *ht216, uint16_t addr, uint8_t *ret)
         default:
             break;
     }
+    if (ht216->emu) {
+        if ((addr == 0x3b5) || (addr == 0x3d5)) {
+            *ret = vgacore_in(addr, svga);
+            if ((svga->crtcreg < 18) && (((addr & 0x3f0) == 0x3d0) == HT_EMU_COLOR(svga)))
+                *ret = ht216->emu_crtc[svga->crtcreg];
+            return 1;
+        }
+        if ((addr == 0x3ba) && !HT_EMU_COLOR(svga)) {
+            /* Bit 7 goes low in vertical retrace: how programs tell a Hercules card. */
+            *ret = vgacore_in(addr, svga);
+            *ret = (*ret & 0x7f) | ((*ret & 0x08) ? 0x00 : 0x80);
+            return 1;
+        }
+    }
     *ret = vgacore_in(addr, svga);
     return 1;
 }
@@ -2564,6 +2927,8 @@ ht216_core_reset(ht216_t *ht216)
     ht216->ext_reg_enable = 0;
     ht216->bank_split     = 0;
     ht216->ptr_x = ht216->ptr_y = 0;
+    ht216->emu   = 0;
+    ((vgacore_t *) ht216->svga.vgacore)->line_render = NULL;
     ht216->misc    = 0;
     ht216->ctl     = rs->ctl;
     ht216->reg_3cb = rs->reg_3cb;
