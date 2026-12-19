@@ -16,9 +16,11 @@
 #include "qt_mediaplaylist.hpp"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -26,6 +28,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPalette>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSignalBlocker>
@@ -200,6 +203,8 @@ PlaylistDialog::PlaylistDialog(const QList<PlaylistKind> &kinds, const QString &
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list->setTextElideMode(Qt::ElideMiddle);
     list->setAccessibleName(tr("Images, in order"));
+    list->setAlternatingRowColors(true);
+    setRowColors();
 
     auto *addButton = new QPushButton(tr("&Add…"), this);
     removeButton    = new QPushButton(tr("&Remove"), this);
@@ -242,6 +247,34 @@ PlaylistDialog::PlaylistDialog(const QList<PlaylistKind> &kinds, const QString &
     connect(box, &QDialogButtonBox::rejected, this, &PlaylistDialog::reject);
     connect(list, &QListWidget::itemSelectionChanged, this, &PlaylistDialog::updateButtons);
     setPlaylist(QString());
+}
+
+/* Every other row in a colour that is easy to tell from the list's: the styles' own alternate colour is
+   barely visible in most of them. An eighth of the way to the text's colour leaves the text readable. */
+void
+PlaylistDialog::setRowColors()
+{
+    const QPalette app  = QApplication::palette(list);
+    const QColor   base = app.color(QPalette::Active, QPalette::Base);
+    const QColor   text = app.color(QPalette::Active, QPalette::Text);
+    const auto     mix  = [](int from, int to) { return from + (to - from) / 8; };
+
+    /* Only the roles set here are the list's own, the rest keeps following the application. */
+    QPalette palette;
+    palette.setColor(QPalette::AlternateBase, QColor(mix(base.red(), text.red()), mix(base.green(), text.green()), mix(base.blue(), text.blue())));
+    /* In a window that isn't the active one, some styles show the selection in a gray much like the other rows'. */
+    for (const auto role : { QPalette::Highlight, QPalette::HighlightedText })
+        palette.setColor(QPalette::Inactive, role, app.color(QPalette::Active, role));
+    list->setPalette(palette);
+}
+
+/* Light or dark mode, or the style, changed while the window is open. */
+void
+PlaylistDialog::changeEvent(QEvent *event)
+{
+    QDialog::changeEvent(event);
+    if ((event->type() == QEvent::PaletteChange) || (event->type() == QEvent::StyleChange))
+        setRowColors();
 }
 
 /* The playlist in the list is the file's, just read or written, or a new one without a file. */

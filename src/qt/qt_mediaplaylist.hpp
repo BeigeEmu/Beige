@@ -80,6 +80,9 @@ signals:
     /* A playlist file was written. */
     void saved(const QString &filename);
 
+protected:
+    void changeEvent(QEvent *event) override;
+
 private slots:
     void addImages();
     void removeImages();
@@ -92,6 +95,7 @@ private slots:
 private:
     PlaylistDialog(const QList<PlaylistKind> &kinds, const QString &directory, bool manager, QWidget *parent);
 
+    void setRowColors();
     void addImage(const QString &file);
     void moveImage(int by);
     bool write(const QString &filename);
