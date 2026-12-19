@@ -40,7 +40,7 @@ typedef struct sdl_blit_params {
     int h;
 } sdl_blit_params;
 extern sdl_blit_params params;
-extern int             blitreq;
+extern atomic_int      blitreq;
 
 SDL_Window         *sdl_win     = NULL;
 SDL_Renderer       *sdl_render  = NULL;
@@ -176,9 +176,16 @@ sdl_stretch(int *w, int *h, int *x, int *y)
 }
 
 static int
+sdl_rect_invalid(int x, int y, int w, int h)
+{
+    return !sdl_enabled || (pixeldata == NULL) || (x < 0) || (y < 0) || (w <= 0) || (h <= 0) || (x > 2048 - w)
+        || (y > 2048 - h);
+}
+
+static int
 sdl_blit_invalid(int x, int y, int w, int h)
 {
-    if (!sdl_enabled || (x < 0) || (y < 0) || (w <= 0) || (h <= 0) || (w > 2048) || (h > 2048) || (buffer32 == NULL))
+    if (sdl_rect_invalid(x, y, w, h))
         return 1;
 
 #ifdef USE_SDL_SHADER_PIPELINE
@@ -189,22 +196,29 @@ sdl_blit_invalid(int x, int y, int w, int h)
 }
 
 void
-sdl_blit_shim(int x, int y, int w, int h, int monitor_index)
+sdl_blit_shim(int x, int y, int w, int h, monitor_t *monitor)
 {
+    /* One window only: the other monitors have nowhere to go. A texture is not
+       needed yet: the event thread may be making a new one for a resize, and
+       draws this frame after that. */
+    if ((monitor != video_primary_monitor) || sdl_rect_invalid(x, y, w, h)) {
+        video_blit_complete_monitor(monitor);
+        return;
+    }
+
     params.x = x;
     params.y = y;
     params.w = w;
     params.h = h;
 
-    if (!sdl_blit_invalid(x, y, w, h) || (monitor_index >= 1))
-        for (int row = 0; row < h; ++row)
-            video_copy(&(((uint8_t *) pixeldata)[row * 2048 * sizeof(uint32_t)]), &(buffer32->line[y + row][x]), w * sizeof(uint32_t));
+    for (int row = 0; row < h; ++row)
+        video_copy(&(((uint8_t *) pixeldata)[row * 2048 * sizeof(uint32_t)]), &(monitor->target_buffer->line[y + row][x]), w * sizeof(uint32_t));
 
-    if (monitors[monitor_index].mon_screenshots_raw)
-        video_screenshot((uint32_t *) pixeldata, 0, 0, 2048);
+    if (monitor->mon_screenshots_raw)
+        video_screenshot_monitor((uint32_t *) pixeldata, 0, 0, 2048, monitor);
     blitreq = 1;
 
-    video_blit_complete_monitor(monitor_index);
+    video_blit_complete_monitor(monitor);
 }
 
 void ui_window_title_real(void);
@@ -315,15 +329,13 @@ sdl_blit(int x, int y, int w, int h)
         r_src.w = w;
         r_src.h = h;
         sdl_real_blit(&r_src);
-        blitreq = 0;
         return;
     }
 
     SDL_LockMutex(sdl_mutex);
 
-    if (resize_pending) {
-        if (!video_fullscreen)
-            sdl_resize(resize_w, resize_h);
+    if (resize_pending && !video_fullscreen) {
+        sdl_resize(resize_w, resize_h);
         resize_pending = 0;
     }
 
@@ -331,7 +343,6 @@ sdl_blit(int x, int y, int w, int h)
     r_src.y = y;
     r_src.w = w;
     r_src.h = h;
-    blitreq = 0;
 
     sdl_real_blit(&r_src);
     SDL_UnlockMutex(sdl_mutex);
@@ -381,9 +392,8 @@ sdl_redraw(int x, int y, int w, int h)
     SDL_LockMutex(sdl_mutex);
 
     /* The window gets its size, bars included, from the first resize. */
-    if (resize_pending) {
-        if (!video_fullscreen)
-            sdl_resize(resize_w, resize_h);
+    if (resize_pending && !video_fullscreen) {
+        sdl_resize(resize_w, resize_h);
         resize_pending = 0;
     }
 
@@ -668,16 +678,16 @@ sdl_init_common(int flags)
     sdl_win   = SDLCompat_CreateWindow("86Box",
                                          use_window_pos ? window_x : SDL_WINDOWPOS_CENTERED,
                                          use_window_pos ? window_y : SDL_WINDOWPOS_CENTERED,
-                                         scrnsz_x, scrnsz_y, window_flags);
+                                         video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, window_flags);
 #ifdef USE_SDL_IMGUI_UI
     sdl_set_qt_title();
 #endif
     sdl_set_fs(video_fullscreen);
     if (!(video_fullscreen & 1)) {
         if (vid_resize & 2)
-            plat_resize(fixed_size_x, fixed_size_y, 0);
+            plat_resize(fixed_size_x, fixed_size_y, video_primary_monitor);
         else
-            plat_resize(scrnsz_x, scrnsz_y, 0);
+            plat_resize(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, video_primary_monitor);
     }
     if ((vid_resize < 2) && window_remember) {
         SDL_SetWindowSize(sdl_win, window_w, window_h);
@@ -753,7 +763,7 @@ plat_mouse_capture(int on)
 }
 
 void
-plat_resize(int w, int h, UNUSED(int monitor_index))
+plat_resize(int w, int h, UNUSED(monitor_t *monitor))
 {
     SDL_LockMutex(sdl_mutex);
     resize_w       = w;
@@ -850,19 +860,24 @@ ui_emu_status(int speed_percent)
 }
 
 void
-ui_init_monitor(UNUSED(int monitor_index))
+ui_init_monitor(UNUSED(monitor_t *monitor))
 {
     /* No-op. */
 }
 
 void
-ui_deinit_monitor(UNUSED(int monitor_index))
+ui_deinit_monitor(UNUSED(monitor_t *monitor))
 {
     /* No-op. */
 }
 
+/* The guest's picture changed size; taken by main_thread_pass(), which waits
+   for the window to leave fullscreen. */
+atomic_bool sdl_resize_pending;
+
 void
-plat_resize_request(UNUSED(int w), UNUSED(int h), int monitor_index)
+plat_resize_request(UNUSED(int w), UNUSED(int h), monitor_t *monitor)
 {
-    atomic_store((&doresize_monitors[monitor_index]), 1);
+    if (monitor == video_primary_monitor)
+        atomic_store(&sdl_resize_pending, 1);
 }

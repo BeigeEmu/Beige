@@ -165,7 +165,7 @@ typedef struct sdl_blit_params {
 } sdl_blit_params;
 
 sdl_blit_params params  = { 0, 0, 0, 0 };
-int             blitreq = 0;
+atomic_int      blitreq = 0;
 
 volatile int cpu_thread_run = 1;
 
@@ -174,14 +174,12 @@ static void
 main_thread_pass(void)
 {
     /* If needed, handle a screen resize. */
-    if (atomic_load(&doresize_monitors[0]) && !video_fullscreen && !is_quit) {
+    if (!video_fullscreen && !is_quit && atomic_exchange(&sdl_resize_pending, 0)) {
 
         if (vid_resize & 2)
-            plat_resize(fixed_size_x, fixed_size_y, 0);
+            plat_resize(fixed_size_x, fixed_size_y, video_primary_monitor);
         else
-            plat_resize(scrnsz_x, scrnsz_y, 0);
-
-        atomic_store(&doresize_monitors[0], 1);
+            plat_resize(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y, video_primary_monitor);
     }
 }
 
@@ -217,13 +215,13 @@ do_stop(void)
     }
     if (blitreq) {
         blitreq = 0;
-        video_blit_complete();
+        video_blit_complete_monitor(video_primary_monitor);
     }
 
     while (!SDLCompat_TryLockMutex(blitmtx)) {
         if (blitreq) {
             blitreq = 0;
-            video_blit_complete();
+            video_blit_complete_monitor(video_primary_monitor);
         }
     }
     startblit();
@@ -543,7 +541,9 @@ main(int argc, char **argv)
         } while (SDL_PollEvent(&event));
 
 check_flags:
-        if (blitreq) {
+        /* Taken before the frame is read: one that comes in while this one is
+           drawn, which takes long with a resize, asks for another pass. */
+        if (atomic_exchange(&blitreq, 0)) {
             extern void sdl_blit(int x, int y, int w, int h);
             sdl_blit(params.x, params.y, params.w, params.h);
         }

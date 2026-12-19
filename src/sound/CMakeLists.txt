@@ -172,6 +172,11 @@ if(FLUIDSYNTH)
     pkg_check_modules(FLUIDSYNTH REQUIRED IMPORTED_TARGET fluidsynth)
     target_link_libraries(Beige PkgConfig::FLUIDSYNTH)
     if(STATIC_BUILD)
+        # Both libraries have the same function names: the SDL2 frontend would
+        # link, call SDL3's and crash.
+        if(SDL2 AND NOT QT AND "SDL3" IN_LIST FLUIDSYNTH_STATIC_LIBRARIES)
+            message(FATAL_ERROR "The static FluidSynth needs SDL3, which can't be linked with SDL2: use -DFLUIDSYNTH=OFF or -DSDL2=OFF")
+        endif()
         target_link_libraries(Beige -static ${FLUIDSYNTH_STATIC_LIBRARIES} -fopenmp)
         if(WIN32)
             add_compile_definitions(FLUIDSYNTH_NOT_A_DLL)
