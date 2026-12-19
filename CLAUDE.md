@@ -4207,6 +4207,14 @@ v1aud-dos`, F8 ->
   SC1502x and Bt481 DACs tell the core their format. ATI start address: B0h bit 6 is bit 16, A3h bit 4 is bit 17 (the old
   code has them swapped). `FAST_HI` draws unpanned high colour; `line_flags()` counts the cursor's blink in text only.
   Report: `F:\Claude\Beige\Reports\VGA core - Tseng ET4000AX and ATI 28800 2026-12-19.md`.
+  2026-12-19 (branch `vga-wd-oak`): Western Digital PVGA1A, WD90C11, WD90C20, WD90C30 (`paradise_core_*`) and Oak OTI-037C, 067,
+  077, 087 ISA/VLB (`oti_core_*`), boards' on-board versions included, on the core. WD90C31/C33 and the Viper VLB have drawing
+  engines and stay on the old code, so functions shared with them serve both. WD's memory organizations (PR1 bits 7-6, PR16) are
+  `ext.mem_org` (`VGACORE_ORG_*`: `org_maddr()`, `org_chain4()`, `org_oddeven()`); with one, SR04 bit 1 clear drops A14-A15 only, as the
+  OEM BIOSes size memory through PR0A in that state. For every VGA on the core: CR15/CR16 hold the line minus 1 (EGA does not), and a
+  frame shorter than 2 ms is not shown (a CRTC with all registers 0 made 300,000 a second). The OTI-087's clocks 0Ah/0Dh are 78/72 MHz
+  and the VLB card's aperture is at 64 MB up too. The PVGA1A BIOS 003056-007 needs its ROM laid out with a 4 KB hole at C6000h.
+  Report: `F:\Claude\Beige\Reports\VGA core - Western Digital and Oak 2026-12-19.md`.
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig

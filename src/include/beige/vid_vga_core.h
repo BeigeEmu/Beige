@@ -50,6 +50,14 @@
 #define VGACORE_MON_CD      1 /* Color Display (5153): IRGB */
 #define VGACORE_MON_MD      2 /* Monochrome Display (5151): video + intensity */
 
+/* ext.mem_org: where the CPU's address bits and the address counter's go in word
+   (odd/even) and doubleword (chain 4) mode, which move one or two of them down to the
+   plane address's low bits. 0: the core's own way. */
+#define VGACORE_ORG_IBM     1 /* 64 KB a plane, IBM's bits, whatever memory is fitted */
+#define VGACORE_ORG_WD256   2 /* Western Digital's, for 256 KB, 512 KB and 1 MB */
+#define VGACORE_ORG_WD512   3
+#define VGACORE_ORG_WD1M    4
+
 #define VGACORE_LINE_MAX    5120 /* dots in one scanline's buffer */
 #define VGACORE_IDX_BLACK   0x100 /* line_idx: the screen is off (SR01 bit 5, CR17 bit 7) */
 
@@ -80,7 +88,7 @@ typedef struct vgacore_t {
     int vsync_start;
     int vsync_end;          /* compared on 4 bits */
     int line_compare;
-    int dots;               /* dots per character: 8 or 9 */
+    int dots;               /* dots per character: 8 or 9 (a card's timing_hook: 6 to 10) */
     int dot_div;            /* 1 or 2 (SR01 bit 3) */
     double dot_clock;       /* Hz */
 
@@ -167,13 +175,23 @@ typedef struct vgacore_t {
         int      half_dots;   /* the dots come in pairs at a fast clock: show one of each */
         int      hicolor;     /* 15, 16, 24 or 32: the DAC takes 2, 3 or 4 bytes as a 5-5-5, 5-6-5, 8-8-8 or 8-8-8-x pixel,
                                  low byte (blue) first; a byte is a dot with pix8, two without */
-        int      hicolor_rgb; /* ... 24 and 32: red first, blue last */
+        int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2 */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
+        int      mem_org;     /* VGACORE_ORG_* */
+        int      oe_page;     /* ... and Misc Output bit 5 picks the odd/even page, as on IBM's */
+        uint32_t ma_add;      /* added to the address counter after ma_mask; 18 bits stay */
+        int      font_plane;  /* text: plane 3 holds character map A (bit 0), B (bit 1) */
+        int      font_sel;    /* ... both maps are the plane's 8 KB block font_sel - 1 (0: where SR03 says) */
+        int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
+        int      cur_steady;  /* the cursor does not blink */
+        int      rows_x2;     /* a character's rows, the cursor's and the preset row scan count two scanlines each */
+        int      no_border;   /* the border is black */
+        int      sload_ma;    /* SR01 bit 2 also clocks the address counter every 2nd character */
         uint8_t  expand_fg;
         uint8_t  expand_bg;
         /* The CPU reaches the memory through a wrong bus or chip size setting (a BIOS sizing
@@ -188,6 +206,12 @@ typedef struct vgacore_t {
     /* Card hooks; NULL keeps IBM's behaviour. */
     double (*clock_hz)(struct svga_t *svga, int sel); /* dot clock for Misc Output bits 2-3 (sel) */
     void   (*timing_hook)(struct svga_t *svga);       /* after the CRTC geometry is read, before the raster is laid out */
+    /* What a card's bank registers add to the offset in the window, for the CPU address
+       A0000h + a, in every map (NULL: svga->read_bank and write_bank, A0000h maps only). */
+    /* The registers the CRTC takes its timing from, when they are not svga->crtc
+       (a panel's shadow registers): CR00 to CR18. */
+    const uint8_t *timing_regs;
+    uint32_t (*cpu_bank)(struct svga_t *svga, uint32_t a, int write);
     void    *card;                                    /* the card's own state, for its hooks */
 
     /* A card that remaps the picture (the P70's plasma panel): with keep_idx
@@ -253,6 +277,15 @@ extern void     vgacore_write(uint32_t addr, uint8_t val, void *priv);
 extern void     vgacore_writew(uint32_t addr, uint16_t val, void *priv);
 extern uint8_t  vgacore_read(uint32_t addr, void *priv);
 extern uint16_t vgacore_readw(uint32_t addr, void *priv);
+/* For a card with handlers of its own (a linear aperture, drawing assists): the
+   offset a window address stands for, banks and all (-1: not decoded); accesses at
+   such an offset, or one in a linear aperture, through the same data path (no
+   cycles taken); and a note that the card wrote byte a of vram[] itself. */
+extern int32_t  vgacore_cpu_offset(svga_t *svga, uint32_t addr, int write);
+extern void     vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val);
+extern void     vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val);
+extern uint8_t  vgacore_read_at(svga_t *svga, uint32_t off);
+extern void     vgacore_mark(svga_t *svga, uint32_t a);
 
 /* Timing and display. svga_recalctimings() and svga_set_poll() call these
    for a core card. */
