@@ -4189,6 +4189,10 @@ v1aud-dos`, F8 ->
   Windows 95 driver writes A0h there and nothing ever resets it, so taking the command alone gives wrong colours in text
   and 256 colours. ATI monitor type (BBh): the V3 Wonder uses bits 0-3, the Edge-16 bits 0-4, so with bit 4 set the Edge
   refuses every mode. ATI 65h: the even pixel is bits 0-3 (VGADOC; the old code has them swapped).
+  2026-12-19 (branch `vga-writes`): redrawing made faster. `write_byte()` works on the four planes at once, with short cuts
+  for plain writes (`plain_write()`: chain 4, planar words on the VGA); `fast_char()` draws unpanned 8-dot 256-colour and
+  planar characters straight from memory (`keep_idx` takes the long way). Video.VgaCore compares both with the long way:
+  a new register or `ext` field that changes a write or a pixel must be added to `plain_write()`/`fast_kind()` and the test.
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig

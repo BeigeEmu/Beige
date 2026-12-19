@@ -116,6 +116,7 @@ typedef struct vgacore_priv_t {
     ser_ctx_t sx;
     uint8_t   ac_lut[16]; /* ac_lookup() of each 4-bit value */
     uint8_t   acg_lut[16]; /* ... for graphics, after the attribute blink mask */
+    int       acg_plain;   /* ... its low nibbles are the values themselves */
     int       vs_lo;      /* vertical retrace, in counter units (CR17 bit 2) */
     int       vs_hi;
     uint8_t hvis[VIS_MAX_H]; /* character h of a line is not blanked */
@@ -939,8 +940,12 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     else
         x->mode = 3; /* planar */
     vmask = ((ar[0x10] & 0x08) && !c->attr_blink_on) ? 7 : 15;
-    for (int v = 0; v < 16; v++)
+    p->acg_plain = 1;
+    for (int v = 0; v < 16; v++) {
         p->acg_lut[v] = p->ac_lut[v & vmask];
+        if ((p->acg_lut[v] & 0x0f) != v)
+            p->acg_plain = 0;
+    }
 }
 
 /* The serializer and the attribute controller for display character k of
@@ -1077,6 +1082,75 @@ ser_get(svga_t *svga, vgacore_t *c, int k)
     return p->ser[s];
 }
 
+/* The short cuts of draw_chars(): characters of 8 dots, not panned, straight
+   from memory to the screen's colours. */
+enum {
+    FAST_NONE = 0,
+    FAST_PIX8, /* 256 colours at a dot a pixel (ext.pix8) */
+    FAST_COL8, /* 256 colours at two dots a pixel (mode 13h), an identity palette */
+    FAST_PLANAR
+};
+
+static inline int
+fast_kind(const vgacore_t *c, const vgacore_priv_t *p, int pan, const uint16_t *ib)
+{
+    const ser_ctx_t *x = &p->sx;
+
+    if (pan || ib || (c->dots != 8) || c->ext.hicolor || c->ext.pix4p)
+        return FAST_NONE;
+    if (c->ext.pix8)
+        return (c->dot_div == 1) ? FAST_PIX8 : FAST_NONE;
+    if (c->ext.pix2 || x->sload)
+        return FAST_NONE;
+    if ((x->mode == 1) && x->col8 && p->acg_plain)
+        return FAST_COL8;
+    if ((x->mode == 3) && !x->col8)
+        return FAST_PLANAR;
+    return FAST_NONE;
+}
+
+static inline void
+fast_char(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, uint32_t *o, const uint32_t *pal, uint32_t pm,
+          const uint32_t *pal16)
+{
+    const ser_ctx_t *x  = &p->sx;
+    uint32_t         ma = char_ma(c, x, k);
+    uint32_t         pl = vram_planes(svga, crtc_maddr(svga, c, ma, x->row));
+
+    if (kind == FAST_PIX8) {
+        uint32_t pl2 = vram_planes(svga, crtc_maddr(svga, c, ma + 1, x->row));
+
+        for (int i = 0; i < 4; i++) {
+            o[i]     = pal[(pl >> (i << 3)) & 0xff & pm];
+            o[i + 4] = pal[(pl2 >> (i << 3)) & 0xff & pm];
+        }
+        p->last_idx = pl2 >> 24;
+    } else if (kind == FAST_COL8) {
+        int n = c->dot_div << 1;
+
+        for (int i = 0; i < 4; i++) {
+            uint32_t col = pal[(pl >> (i << 3)) & 0xff & pm];
+
+            o[0] = o[1] = col;
+            if (n == 4)
+                o[2] = o[3] = col;
+            o += n;
+        }
+        p->last_idx = pl >> 24;
+    } else {
+        uint64_t v = ser_spread[pl & 0xff] | (ser_spread[(pl >> 8) & 0xff] << 1) | (ser_spread[(pl >> 16) & 0xff] << 2) | (ser_spread[pl >> 24] << 3);
+
+        if (c->dot_div == 1) {
+            for (int i = 0; i < 8; i++)
+                o[i] = pal16[(v >> (i << 3)) & 0x0f];
+        } else {
+            for (int i = 0; i < 8; i++)
+                o[i << 1] = o[(i << 1) + 1] = pal16[(v >> (i << 3)) & 0x0f];
+        }
+        p->last_idx = p->acg_lut[v >> 56];
+    }
+}
+
 /* Draw characters [h0, h1) of the current line into its buffer. */
 static void
 draw_chars(svga_t *svga, int h0, int h1)
@@ -1097,6 +1171,8 @@ draw_chars(svga_t *svga, int h0, int h1)
     uint32_t        pm  = ega ? 0x3f : svga->dac_mask;
     /* The attribute controller outputs too, for a card's line hook. */
     uint16_t       *ib  = c->keep_idx ? c->line_idx : NULL;
+    uint32_t        pal16[16];
+    int             fast;
 
     if (c->line_y < 0)
         return;
@@ -1115,6 +1191,11 @@ draw_chars(svga_t *svga, int h0, int h1)
         pan = c->ext.hicolor ? (pan & 4) >> 1 : (pan & 6) >> 1; /* pixels, as in the 256-colour modes of two dots each */
     else if (p->sx.col8)
         pan &= 6;
+    fast = fast_kind(c, p, pan, ib);
+    if (fast == FAST_PLANAR) {
+        for (int v = 0; v < 16; v++)
+            pal16[v] = pal[p->acg_lut[v] & pm];
+    }
 
     col = (h0 - c->vis_hstart + c->htotal) % c->htotal;
     for (int h = h0; h < h1; h++, col = (col + 1 == c->htotal) ? 0 : (col + 1)) {
@@ -1158,6 +1239,11 @@ draw_chars(svga_t *svga, int h0, int h1)
                     ib[col * dpc + i] = bidx & pm;
             }
             p->last_idx = bidx;
+            continue;
+        }
+
+        if (fast) {
+            fast_char(svga, c, p, fast, k, o, pal, pm, pal16);
             continue;
         }
 
@@ -2059,8 +2145,8 @@ rotate8(uint8_t v, int n)
     return (uint8_t) ((v >> n) | (v << (8 - n)));
 }
 
-static inline uint8_t
-logic_op(uint8_t d, uint8_t l, int op)
+static inline uint32_t
+logic_op(uint32_t d, uint32_t l, int op)
 {
     switch (op) {
         default:
@@ -2137,6 +2223,43 @@ cpu_plane_offset(svga_t *svga, uint32_t off)
     return poff;
 }
 
+/* Bit n of a 4-bit value as plane n's byte: 00h or FFh. */
+static const uint32_t plane_fill[16] = {
+    0x00000000, 0x000000ff, 0x0000ff00, 0x0000ffff, 0x00ff0000, 0x00ff00ff, 0x00ffff00, 0x00ffffff,
+    0xff000000, 0xff0000ff, 0xff00ff00, 0xff00ffff, 0xffff0000, 0xffff00ff, 0xffffff00, 0xffffffff
+};
+
+static inline int
+cpu_chain4(svga_t *svga, const vgacore_t *c)
+{
+    return !IS_EGA(c) && ((svga->seqregs[4] & 0x08) || c->ext.chain4);
+}
+
+/* Nothing between the CPU and the memory: write mode 0, no set/reset,
+   rotation, logic function or bit mask, all planes enabled. */
+static inline int
+plain_write(const svga_t *svga, const vgacore_t *c)
+{
+    const uint8_t *gr = svga->gdcreg;
+
+    return !c->ext.expand && ((svga->seqregs[2] & 0x0f) == 0x0f) &&
+           !((gr[0x01] & 0x0f) | (gr[0x03] & 0x1f) | (gr[0x05] & 0x03)) && (gr[0x08] == 0xff);
+}
+
+/* The CPU writes at plane offset poff: the lines that show it must be drawn. */
+static inline void
+mark_write(vgacore_t *c, uint32_t poff)
+{
+    vgacore_priv_t *p = core_priv(c);
+    int             b = poff >> p->bucket_shift;
+
+    p->bucket_gen[b] = p->line_ctr;
+    /* Memory the current line shows: it is drawn at its end, so the
+       write shows in it. */
+    if (p->line_skip && ((line_rec(c)->mask >> b) & 1))
+        p->line_skip = 0;
+}
+
 static void
 write_byte(svga_t *svga, uint32_t off, uint8_t val)
 {
@@ -2146,10 +2269,20 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     uint32_t       poff;
     int            ega = IS_EGA(c);
     int            op  = (gr[0x03] >> 3) & 3;
-    uint8_t        bm  = gr[0x08];
     int            rot = gr[0x03] & 7;
+    uint32_t       l   = svga->latch.d[0];
+    uint32_t       m   = gr[0x08] * 0x01010101u;
+    uint32_t       w;
+    uint32_t       d;
+    uint32_t       old;
 
-    if (!ega && ((svga->seqregs[4] & 0x08) || c->ext.chain4)) {
+    if (cpu_chain4(svga, c) && plain_write(svga, c)) {
+        poff = chain4_offset(svga, off) & plane_mask(svga);
+        mark_write(c, poff);
+        svga->vram[(poff << 2) | (off & 3)] = val;
+        return;
+    }
+    if (cpu_chain4(svga, c)) {
         /* Chain 4: A0-A1 select the plane. */
         if (!c->ext.expand)
             planes &= 1 << (off & 3);
@@ -2165,56 +2298,44 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     poff &= plane_mask(svga);
     if (!planes)
         return;
-    {
-        vgacore_priv_t *p = core_priv(c);
-        int             b = poff >> p->bucket_shift;
+    mark_write(c, poff);
 
-        p->bucket_gen[b] = p->line_ctr;
-        /* Memory the current line shows: it is drawn at its end, so the
-           write shows in it. */
-        if (p->line_skip && ((line_rec(c)->mask >> b) & 1))
-            p->line_skip = 0;
+    /* The four planes at once, a byte each. */
+    switch (gr[0x05] & 3) {
+        default:
+        case 0:
+            w = plane_fill[gr[0x01] & 0x0f];
+            d = (plane_fill[gr[0x00] & 0x0f] & w) | ((rotate8(val, rot) * 0x01010101u) & ~w);
+            d = logic_op(d, l, op);
+            break;
+        case 1:
+            d = l;
+            break;
+        case 2:
+            d = logic_op(plane_fill[val & 0x0f], l, op);
+            break;
+        case 3:
+            if (ega)
+                d = rotate8(val, rot) * 0x01010101u;
+            else {
+                m &= rotate8(val, rot) * 0x01010101u;
+                d = plane_fill[gr[0x00] & 0x0f];
+            }
+            d = logic_op(d, l, op);
+            break;
     }
-
-    for (int i = 0; i < 4; i++) {
-        uint8_t l = svga->latch.b[i];
-        uint8_t d;
-        uint8_t m = bm;
-
-        if (!(planes & (1 << i)))
-            continue;
-
-        switch (gr[0x05] & 3) {
-            default:
-            case 0:
-                d = (gr[0x01] & (1 << i)) ? ((gr[0x00] & (1 << i)) ? 0xff : 0x00) : rotate8(val, rot);
-                d = logic_op(d, l, op);
-                break;
-            case 1:
-                d = l;
-                m = 0xff;
-                break;
-            case 2:
-                d = (val & (1 << i)) ? 0xff : 0x00;
-                d = logic_op(d, l, op);
-                break;
-            case 3:
-                if (ega) {
-                    d = rotate8(val, rot);
-                    d = logic_op(d, l, op);
-                } else {
-                    m = rotate8(val, rot) & bm;
-                    d = (gr[0x00] & (1 << i)) ? 0xff : 0x00;
-                    d = logic_op(d, l, op);
-                }
-                break;
+    d = (d & m) | (l & ~m);
+    if (c->ext.expand) {
+        /* Bit 3 is the first pixel. */
+        for (int i = 0; i < 4; i++) {
+            d &= ~(0xffu << (i << 3));
+            d |= (uint32_t) ((val & (8 >> i)) ? c->ext.expand_fg : c->ext.expand_bg) << (i << 3);
         }
-        if (c->ext.expand) {
-            d = (val & (8 >> i)) ? c->ext.expand_fg : c->ext.expand_bg;
-            m = 0xff;
-        }
-        svga->vram[(poff << 2) | i] = (d & m) | (l & ~m);
     }
+    w   = plane_fill[planes];
+    old = vram_planes(svga, poff);
+    d   = (d & w) | (old & ~w);
+    memcpy(&svga->vram[poff << 2], &d, 4);
 }
 
 static uint8_t
@@ -2278,11 +2399,32 @@ vgacore_write(uint32_t addr, uint8_t val, void *priv)
 void
 vgacore_writew(uint32_t addr, uint16_t val, void *priv)
 {
-    svga_t *svga = (svga_t *) priv;
-    int32_t off;
+    svga_t          *svga = (svga_t *) priv;
+    vgacore_t       *c    = CORE(svga);
+    int32_t          off;
 
     cycles -= video_timing_get(&svga->timing)->write_w;
     off = cpu_offset(svga, addr, 1);
+    if (!(addr & 1) && (off >= 0) && plain_write(svga, c)) {
+        if (cpu_chain4(svga, c)) {
+            /* Both bytes are in one group of four. */
+            uint32_t poff = chain4_offset(svga, (uint32_t) off) & plane_mask(svga);
+
+            mark_write(c, poff);
+            memcpy(&svga->vram[(poff << 2) | (off & 3)], &val, 2);
+            return;
+        }
+        if (!IS_EGA(c) && (svga->seqregs[4] & 0x04) && !(svga->gdcreg[0x06] & 0x02)) {
+            /* Planar: each byte to all four planes, at two offsets together
+               (an even one and the next: one block of mark_write()). */
+            uint32_t poff = cpu_plane_offset(svga, (uint32_t) off) & plane_mask(svga);
+            uint64_t d    = ((uint64_t) ((val >> 8) * 0x01010101u) << 32) | ((val & 0xff) * 0x01010101u);
+
+            mark_write(c, poff);
+            memcpy(&svga->vram[poff << 2], &d, 8);
+            return;
+        }
+    }
     if (off >= 0)
         write_byte(svga, (uint32_t) off, val & 0xff);
     off = cpu_offset(svga, addr + 1, 1);
