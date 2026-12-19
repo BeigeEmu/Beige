@@ -8,6 +8,9 @@
  *
  *          Oak OTI037C/67/077/087 emulation.
  *
+ *          Beige: all but the Diamond Viper VLB run on the new VGA core
+ *          (vid_vga_core.c; BEIGE_VGA_LEGACY_CORE=1: the old one).
+ *
  *          Beige: also the Diamond Viper VLB, an OTI-087X VGA beside a
  *          Weitek Power 9000 (vid_p9100.c).
  *
@@ -30,6 +33,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 #include <beige/vid_p9000.h>
 #include "cpu.h"
@@ -60,6 +64,8 @@ enum {
 
 typedef struct {
     svga_t svga;
+
+    int core; /* runs on vid_vga_core.c */
 
     rom_t bios_rom;
 
@@ -449,6 +455,240 @@ oti_in(uint16_t addr, void *priv)
     return temp;
 }
 
+/*
+ * The OTI-037C, 067 and 077 on the new VGA core (vid_vga_core.c), from Oak's OTI-037C data
+ * sheet, the OTI-077 one (August 1991) and, for the registers the OTI-087 kept, its databook.
+ */
+#define OTI_IS_077(oti) (((oti)->chip_id >= OTI_077) && ((oti)->chip_id <= OTI_077_PB400))
+
+static float oti068_getclock(int clock);
+
+/* The mode select, index 0Dh bits 4-3: 0 VGA and the 800x600 planar modes, 1 the packed
+   256-colour ones, 2 and 3 the 1024x768 ones of 4 and 16 colours. */
+static int
+oti_core_mode(const oti_t *oti)
+{
+    return oti->chip_id ? ((oti->regs[0x0d] >> 3) & 3) : 0;
+}
+
+static double
+oti_core_clock(svga_t *svga, int sel)
+{
+    const oti_t *oti = (oti_t *) svga->priv;
+
+    return oti068_getclock(sel | ((oti->regs[0x0d] & 0x20) >> 3));
+}
+
+/* The CPU finds no memory. */
+static uint32_t
+oti_core_no_mem(UNUSED(uint32_t a), UNUSED(void *priv))
+{
+    return 0xffffffff;
+}
+
+/* The memory the configuration bits (index 0Dh bits 7-6) name, in KB; 0: none the CPU
+   can reach, which is how the BIOSes size it. */
+static uint32_t
+oti_core_memsize(const oti_t *oti)
+{
+    uint8_t  r0d = oti->regs[0x0d];
+    uint32_t size;
+
+    if (!oti->chip_id)
+        return ((r0d & 0x80) || !(oti->enable_register & 1)) ? 0 : 256;
+    if (OTI_IS_077(oti))
+        size = (r0d & 0x40) ? 1024 : ((r0d & 0x80) ? 512 : 256);
+    else
+        size = (r0d & 0x80) ? 512 : 256;
+    return (size > oti->vram_size) ? 0 : size;
+}
+
+static void
+oti_core_banks(oti_t *oti)
+{
+    svga_t *svga = &oti->svga;
+    uint8_t seg  = oti->regs[0x11];
+
+    svga->read_bank  = (uint32_t) (seg & 0x0f) << 16;
+    svga->write_bank = (uint32_t) (seg >> 4) << 16;
+}
+
+static void
+oti_core_timing(svga_t *svga)
+{
+    const oti_t *oti  = (oti_t *) svga->priv;
+    vgacore_t   *c    = (vgacore_t *) svga->vgacore;
+    uint8_t      r14  = oti->regs[0x14];
+    uint8_t      r16  = oti->regs[0x16];
+    uint32_t     size = oti_core_memsize(oti);
+    int          gfx  = svga->gdcreg[0x06] & 0x01;
+    int          mode = oti_core_mode(oti);
+    int          mul  = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+
+    if (!size)
+        c->ext.mem_map = oti_core_no_mem;
+    /* Past 64 KB a plane only in the extended modes. */
+    c->ext.ma_mask = (mode && size) ? ((size << 8) - 1) : 0xffff;
+
+    if (!oti->chip_id)
+        return;
+
+    c->ext.start_hi  = ((uint32_t) (r14 & 0x08) << 13) | ((uint32_t) (r16 & 0x08) << 14);
+    c->ext.cursor_hi = ((uint32_t) (r14 & 0x10) << 12) | ((uint32_t) (r16 & 0x10) << 13);
+
+    /* Bits 10. Bit 1 is the vertical blank start's, as the OTI-087's databook has it. */
+    if (r14 & 0x01)
+        c->vtotal += 0x400 * mul;
+    if (r14 & 0x02)
+        c->vblank_start += 0x400 * mul;
+    if (r14 & 0x04)
+        c->vsync_start += 0x400 * mul;
+    /* Interlaced: the vertical registers count a field's lines. The text modes' tables
+       leave the bit alone. */
+    c->ext.ilace = (r14 & 0x80) && (gfx || (svga->attrregs[0x10] & 0x01));
+
+    if (!gfx || (mode != 1))
+        return;
+
+    /* Packed pixels: a byte a dot, eight a character clock, and the address counter in
+       units of eight bytes. The half dot clock shows each twice. */
+    c->ext.pix8        = 1;
+    c->ext.start_shift = 1;
+    c->ext.row_mul     = 4;
+    if (svga->bpp > 8) { /* the RAMDAC joins them */
+        c->ext.hicolor = svga->bpp;
+        if (svga->bpp >= 24)
+            c->ext.dot_skip = svga->bpp >> 3;
+    }
+}
+
+static void
+oti_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    oti_t  *oti  = (oti_t *) priv;
+    svga_t *svga = &oti->svga;
+    uint8_t idx;
+
+    if (!oti->chip_id && !(oti->enable_register & 1) && (addr != 0x3c3))
+        return;
+
+    switch (addr) {
+        case 0x3c3: /* video subsystem enable: the ports and the memory */
+            if (!oti->chip_id) {
+                oti->enable_register = val & 1;
+                svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (OTI_IS_077(oti)) {
+                sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+                return;
+            }
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (oti->chip_id)
+                break;
+            /* The OTI-037C decodes five bits of the index. */
+            idx           = svga->crtcreg;
+            svga->crtcreg = idx & 0x1f;
+            vgacore_out(addr, val, svga);
+            svga->crtcreg = idx;
+            return;
+
+        case 0x3de:
+            oti->index = oti->chip_id ? (val & 0x1f) : val;
+            return;
+
+        case 0x3df:
+            idx = oti->index & 0x1f;
+            if (!oti_ext_reg_present(oti, idx) || (oti->regs[idx] == val))
+                return;
+            vgacore_catch_up(svga);
+            oti->regs[idx] = val;
+            if (idx == 0x11)
+                oti_core_banks(oti);
+            if ((idx == 0x0d) || (idx == 0x14) || (idx == 0x16))
+                svga_recalctimings(svga);
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+    /* The packed modes need the graphics bit. */
+    if ((addr == 0x3cf) && (svga->gdcaddr == 6))
+        svga_recalctimings(svga);
+}
+
+static uint8_t
+oti_core_in(uint16_t addr, void *priv)
+{
+    oti_t  *oti  = (oti_t *) priv;
+    svga_t *svga = &oti->svga;
+    uint8_t idx;
+    uint8_t ret;
+
+    if (!oti->chip_id && !(oti->enable_register & 1) && (addr != 0x3c3))
+        return 0xff;
+
+    switch (addr) {
+        case 0x3c3:
+            if (!oti->chip_id)
+                return oti->enable_register;
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (OTI_IS_077(oti))
+                return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (oti->chip_id)
+                break;
+            idx           = svga->crtcreg;
+            svga->crtcreg = idx & 0x1f;
+            ret           = vgacore_in(addr, svga);
+            svga->crtcreg = idx;
+            return ret;
+
+        case 0x3de:
+            return (oti->index & 0x1f) | (oti_chip_version(oti) << 5);
+
+        case 0x3df:
+            idx = oti->index & 0x1f;
+            if (!oti_ext_reg_present(oti, idx))
+                return 0xff;
+            return (idx == 0x10) ? oti->dipswitch_val : oti->regs[idx];
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+static void
+oti_core_init(oti_t *oti, double (*clock_hz)(svga_t *svga, int sel), void (*timing)(svga_t *svga))
+{
+    vgacore_t *c;
+
+    vgacore_init(&oti->svga, VGACORE_PACKED_C4);
+    c              = (vgacore_t *) oti->svga.vgacore;
+    c->clock_hz    = clock_hz;
+    c->timing_hook = timing;
+    c->card        = oti;
+    svga_recalctimings(&oti->svga);
+}
+
+#define OTI_IN(oti)  ((oti)->core ? oti_core_in : oti_in)
+#define OTI_OUT(oti) ((oti)->core ? oti_core_out : oti_out)
+
 static void
 oti_pos_out(UNUSED(uint16_t addr), uint8_t val, void *priv)
 {
@@ -457,13 +697,13 @@ oti_pos_out(UNUSED(uint16_t addr), uint8_t val, void *priv)
     if ((val ^ oti->pos) & 8) {
         if (val & 8) {
             if (!(oti->svga.miscout & 0x01))
-                io_sethandler(0x03a0, 32, oti_in, NULL, NULL,
-                              oti_out, NULL, NULL, oti);
-            io_sethandler(0x03c0, 32, oti_in, NULL, NULL,
-                          oti_out, NULL, NULL, oti);
+                io_sethandler(0x03a0, 32, OTI_IN(oti), NULL, NULL,
+                              OTI_OUT(oti), NULL, NULL, oti);
+            io_sethandler(0x03c0, 32, OTI_IN(oti), NULL, NULL,
+                          OTI_OUT(oti), NULL, NULL, oti);
         } else
-            io_removehandler(0x03a0, 64, oti_in, NULL, NULL,
-                             oti_out, NULL, NULL, oti);
+            io_removehandler(0x03a0, 64, OTI_IN(oti), NULL, NULL,
+                             OTI_OUT(oti), NULL, NULL, oti);
     }
 
     oti->pos = val;
@@ -598,6 +838,11 @@ static const float oti087_clocks[16] = {
 
 static void    oti087_out(uint16_t addr, uint8_t val, void *priv);
 static uint8_t oti087_in(uint16_t addr, void *priv);
+static void    oti087_core_out(uint16_t addr, uint8_t val, void *priv);
+static uint8_t oti087_core_in(uint16_t addr, void *priv);
+
+#define OTI087_IN(oti)  ((oti)->core ? oti087_core_in : oti087_in)
+#define OTI087_OUT(oti) ((oti)->core ? oti087_core_out : oti087_out)
 
 /*
  * Beige: Diamond Viper VLB. The OTI-087X, with 256 KB of DRAM, is the VGA; beside it are a
@@ -701,11 +946,11 @@ oti087_update_io(oti_t *oti)
         return;
 
     if (on) {
-        io_sethandler(0x03a0, 64, oti087_in, NULL, NULL, oti087_out, NULL, NULL, oti);
+        io_sethandler(0x03a0, 64, OTI087_IN(oti), NULL, NULL, OTI087_OUT(oti), NULL, NULL, oti);
         if (oti->en_map)
             mem_mapping_enable(&oti->svga.mapping);
     } else {
-        io_removehandler(0x03a0, 64, oti087_in, NULL, NULL, oti087_out, NULL, NULL, oti);
+        io_removehandler(0x03a0, 64, OTI087_IN(oti), NULL, NULL, OTI087_OUT(oti), NULL, NULL, oti);
         oti->en_map = oti->svga.mapping.enable;
         mem_mapping_disable(&oti->svga.mapping);
     }
@@ -748,6 +993,8 @@ oti087_update_memsize(oti_t *oti)
     svga->vram_mask         = size - 1;
     svga->vram_display_mask = MIN(size, oti->vram_size << 10) - 1;
     svga->fullchange        = svga->monitor->mon_changeframecount;
+    if (svga->vgacore)
+        svga_recalctimings(svga);
 }
 
 static void
@@ -1192,6 +1439,145 @@ oti087_recalctimings(svga_t *svga)
     }
 }
 
+/* --- The OTI-087 on the new VGA core ----------------------------------------------- */
+
+static double
+oti087_core_clock(svga_t *svga, int sel)
+{
+    const oti_t *oti = (oti_t *) svga->priv;
+
+    return oti087_clocks[sel | (oti->regs[0x06] & 0x0c)];
+}
+
+/* Index 2 asks for less or more memory than is fitted: past the fitted there is none. */
+static uint32_t
+oti087_core_mem(uint32_t a, void *priv)
+{
+    const svga_t *svga = (svga_t *) priv;
+
+    a &= svga->vram_mask;
+    return (a < svga->vram_max) ? a : 0xffffffff;
+}
+
+static void
+oti087_core_timing(svga_t *svga)
+{
+    const oti_t *oti  = (oti_t *) svga->priv;
+    vgacore_t   *c    = (vgacore_t *) svga->vgacore;
+    uint8_t      r14  = oti->regs[0x14];
+    uint8_t      r21  = oti->regs[0x21];
+    int          gfx  = svga->gdcreg[0x06] & 0x01;
+    int          mul  = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+    int          n    = (r21 & 0x02) ? 3 : ((r21 & 0x01) ? 2 : 1);
+    uint32_t     size = svga->vram_mask + 1;
+
+    if (size != svga->vram_max)
+        c->ext.mem_map = oti087_core_mem;
+    c->ext.ma_mask  = (MIN(size, svga->vram_max) >> 2) - 1;
+    c->ext.start_hi = (uint32_t) (oti->regs[0x17] & 0x07) << 16;
+
+    if (r14 & 0x01)
+        c->vtotal += 0x400 * mul;
+    if (r14 & 0x02) /* the databook's; VGADOC has the display end here */
+        c->vblank_start += 0x400 * mul;
+    if (r14 & 0x04)
+        c->vsync_start += 0x400 * mul;
+    c->ext.ilace = !!(r14 & 0x80);
+
+    if (!gfx || !oti087_packed(oti))
+        return;
+
+    /* Oak packed pixels: a byte a dot. The halved dot clock changes the rate, not the
+       dots (640x480: 63 MHz halved); the offset counts 16 bytes. */
+    c->ext.pix8    = 1;
+    c->ext.row_mul = 4;
+    if (c->dot_div == 2) {
+        c->dot_div = 1;
+        svga->clock *= 2.0;
+    }
+    if (svga->bpp > 8) {
+        c->ext.hicolor = svga->bpp;
+        if (svga->bpp >= 24)
+            c->ext.dot_skip = svga->bpp >> 3;
+    }
+
+    if (n > 1) {
+        /* Hi-colour and true colour (21h bits 0 and 1): the CRTC is programmed in
+           pixels, and "all horizontal CRT parameters are multiplied" by 2 or 3. */
+        int end = c->hblank_start + 1;
+
+        while (((end ^ c->hblank_end) & c->hblank_end_mask) != 0)
+            end++;
+        if (end >= c->htotal)
+            end -= c->htotal;
+        if (n == 3) {
+            /* In the chip's own true colour mode the BIOS's display end is one character
+               short of the width (mode 5Fh: 4Eh for 640 pixels), and pixels are green,
+               red, blue, as Oak's driver writes them (neither is documented). */
+            c->hdispend++;
+            c->ext.hicolor_rgb = 2;
+            if (c->hblank_start < c->hdispend)
+                c->ext.spare_disp = 1;
+        }
+        c->htotal *= n;
+        c->hdispend *= n;
+        c->hblank_start *= n;
+        c->hblank_end      = end * n;
+        c->hblank_end_mask = 0xffff;
+        c->hsync_start *= n;
+        c->hsync_end *= n;
+        c->skew *= n;
+        svga->clock /= (double) n;
+    }
+}
+
+static void
+oti087_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    oti_t  *oti  = (oti_t *) priv;
+    svga_t *svga = &oti->svga;
+
+    switch (addr) {
+        case 0x3c6 ... 0x3c9:
+            sc1502x_ramdac_out(addr, val, oti->ramdac, svga);
+            return;
+
+        case 0x3de:
+            oti->index = val;
+            return;
+
+        case 0x3df:
+            vgacore_catch_up(svga);
+            oti087_ext_write(oti, oti->index, val);
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+    if ((addr == 0x3cf) && (svga->gdcaddr == 6))
+        svga_recalctimings(svga);
+}
+
+static uint8_t
+oti087_core_in(uint16_t addr, void *priv)
+{
+    oti_t  *oti  = (oti_t *) priv;
+    svga_t *svga = &oti->svga;
+
+    switch (addr) {
+        case 0x3c6 ... 0x3c9:
+            return sc1502x_ramdac_in(addr, oti->ramdac, svga);
+        case 0x3de:
+            return oti->index;
+        case 0x3df:
+            return oti087_ext_read(oti, oti->index);
+        default:
+            return vgacore_in(addr, svga);
+    }
+}
+
 /*
  * The drawing assists, in packed pixel mode. With the 64-bit latch (22h bit 4), colour
  * expansion (30h bit 0) or the pixel mask (30h bit 3) on, a CPU byte at address A reaches
@@ -1229,10 +1615,21 @@ oti087_bitrev(uint8_t val)
     return ((val & 0xaa) >> 1) | ((val & 0x55) << 1);
 }
 
+/* Byte addr of the memory was written. */
+static void
+oti087_mark(svga_t *svga, uint32_t addr)
+{
+    if (svga->vgacore)
+        vgacore_mark(svga, addr);
+    else
+        svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
+}
+
 static void
 oti087_write_packed(oti_t *oti, uint32_t addr, uint8_t val)
 {
     svga_t  *svga = &oti->svga;
+    int      mode = svga->gdcreg[5] & 3;
     uint8_t  ctl  = oti->regs[0x30];
     uint8_t  pmask;
     uint8_t  src;
@@ -1256,10 +1653,10 @@ oti087_write_packed(oti_t *oti, uint32_t addr, uint8_t val)
        register as of the CPU byte. */
     src = oti087_bitrev((ctl & 0x04) ? oti->regs[0x33] : val);
 
-    if (svga->writemode == 0)
+    if (mode == 0)
         val = (val >> (svga->gdcreg[3] & 7)) | (val << (8 - (svga->gdcreg[3] & 7)));
 
-    svga->changedvram[base >> 12] = svga->monitor->mon_changeframecount;
+    oti087_mark(svga, base);
 
     for (int i = 0; i < 8; i++) {
         if (!(pmask & (1 << i)))
@@ -1268,7 +1665,7 @@ oti087_write_packed(oti_t *oti, uint32_t addr, uint8_t val)
             data = (src & (1 << i)) ? oti->regs[0x31] : oti->regs[0x32];
         else
             data = val;
-        switch (svga->writemode) {
+        switch (mode) {
             case 1:
                 svga->vram[base | i] = svga->latch.b[i];
                 break;
@@ -1317,7 +1714,7 @@ oti087_write_planar(oti_t *oti, uint32_t addr, uint8_t val)
         return;
     addr &= svga->vram_mask;
 
-    svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
+    oti087_mark(svga, addr);
 
     for (int p = 0; p < 4; p++) {
         if (!(planes & (1 << p)))
@@ -1326,21 +1723,52 @@ oti087_write_planar(oti_t *oti, uint32_t addr, uint8_t val)
             data = (((oti->regs[0x31] >> p) & 1) ? val : 0x00) | (((oti->regs[0x32] >> p) & 1) ? ~val : 0x00);
         else
             data = val;
-        if (svga->writemode == 1)
+        if ((svga->gdcreg[5] & 3) == 1)
             svga->vram[addr | p] = svga->latch.b[p];
         else
             svga->vram[addr | p] = oti087_alu(svga, data, svga->latch.b[p]);
     }
 }
 
+/* A byte the assists have no part in. */
+static void
+oti087_core_write(svga_t *svga, uint32_t addr, uint8_t val, int linear)
+{
+    if (linear) {
+        cycles -= video_timing_get(&svga->timing)->write_b;
+        vgacore_write_at(svga, addr, val);
+    } else
+        vgacore_write(addr, val, svga);
+}
+
+static uint8_t
+oti087_core_read(svga_t *svga, uint32_t addr, int linear)
+{
+    if (!linear)
+        return vgacore_read(addr, svga);
+    cycles -= video_timing_get(&svga->timing)->read_b;
+    return vgacore_read_at(svga, addr);
+}
+
+/* A window address's offset, or ffffffffh. */
+static uint32_t
+oti087_decode(svga_t *svga, uint32_t addr, int write)
+{
+    return svga->vgacore ? (uint32_t) vgacore_cpu_offset(svga, addr, write) : svga_decode_addr(svga, addr, write);
+}
+
 static void
 oti087_write_common(oti_t *oti, uint32_t addr, uint8_t val, int linear)
 {
     svga_t *svga = &oti->svga;
+    int     c4   = svga->vgacore ? (svga->seqregs[4] & 8) : svga->chain4;
+    int     c2   = svga->vgacore ? !(svga->seqregs[4] & 4) : svga->chain2_write;
 
-    if (!oti087_assist(oti) || (svga->writemode > 3) ||
-        (!oti087_packed(oti) && (svga->chain4 || svga->chain2_write || !(oti->regs[0x30] & 0x09)))) {
-        if (linear)
+    if (!oti087_assist(oti) || (!svga->vgacore && (svga->writemode > 3)) ||
+        (!oti087_packed(oti) && (c4 || c2 || !(oti->regs[0x30] & 0x09)))) {
+        if (svga->vgacore)
+            oti087_core_write(svga, addr, val, linear);
+        else if (linear)
             svga_write_linear(addr, val, svga);
         else
             svga_write(addr, val, svga);
@@ -1350,7 +1778,7 @@ oti087_write_common(oti_t *oti, uint32_t addr, uint8_t val, int linear)
     cycles -= video_timing_get(&svga->timing)->write_b;
 
     if (!linear) {
-        addr = svga_decode_addr(svga, addr, 1);
+        addr = oti087_decode(svga, addr, 1);
         if (addr == 0xffffffff)
             return;
     }
@@ -1367,12 +1795,12 @@ oti087_read_common(oti_t *oti, uint32_t addr, int linear)
     svga_t *svga = &oti->svga;
 
     if (!(oti->regs[0x22] & 0x10) || !oti087_packed(oti))
-        return linear ? svga_read_linear(addr, svga) : svga_read(addr, svga);
+        return svga->vgacore ? oti087_core_read(svga, addr, linear) : linear ? svga_read_linear(addr, svga) : svga_read(addr, svga);
 
     cycles -= video_timing_get(&svga->timing)->read_b;
 
     if (!linear) {
-        addr = svga_decode_addr(svga, addr, 0);
+        addr = oti087_decode(svga, addr, 0);
         if (addr == 0xffffffff)
             return 0xff;
     }
@@ -1392,7 +1820,10 @@ oti087_writew(uint32_t addr, uint16_t val, void *priv)
     oti_t *oti = (oti_t *) priv;
 
     if (!oti087_assist(oti)) {
-        svga_writew(addr, val, &oti->svga);
+        if (oti->core)
+            vgacore_writew(addr, val, &oti->svga);
+        else
+            svga_writew(addr, val, &oti->svga);
         return;
     }
     oti087_write_common(oti, addr, val & 0xff, 0);
@@ -1404,7 +1835,7 @@ oti087_writel(uint32_t addr, uint32_t val, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    if (!oti087_assist(oti)) {
+    if (!oti087_assist(oti) && !oti->core) {
         svga_writel(addr, val, &oti->svga);
         return;
     }
@@ -1424,7 +1855,7 @@ oti087_readw(uint32_t addr, void *priv)
     oti_t *oti = (oti_t *) priv;
 
     if (!(oti->regs[0x22] & 0x10))
-        return svga_readw(addr, &oti->svga);
+        return oti->core ? vgacore_readw(addr, &oti->svga) : svga_readw(addr, &oti->svga);
 
     return oti087_read_common(oti, addr, 0) | (oti087_read_common(oti, addr + 1, 0) << 8);
 }
@@ -1434,7 +1865,7 @@ oti087_readl(uint32_t addr, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    if (!(oti->regs[0x22] & 0x10))
+    if (!(oti->regs[0x22] & 0x10) && !oti->core)
         return svga_readl(addr, &oti->svga);
 
     return oti087_readw(addr, priv) | (oti087_readw(addr + 2, priv) << 16);
@@ -1455,7 +1886,11 @@ oti087_writew_linear(uint32_t addr, uint16_t val, void *priv)
 
     addr -= oti->linear_base;
     if (!oti087_assist(oti)) {
-        svga_writew_linear(addr, val, &oti->svga);
+        if (oti->core) {
+            cycles -= video_timing_get(&oti->svga.timing)->write_w;
+            vgacore_writew_at(&oti->svga, addr, val);
+        } else
+            svga_writew_linear(addr, val, &oti->svga);
         return;
     }
     oti087_write_common(oti, addr, val & 0xff, 1);
@@ -1467,7 +1902,7 @@ oti087_writel_linear(uint32_t addr, uint32_t val, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    if (!oti087_assist(oti)) {
+    if (!oti087_assist(oti) && !oti->core) {
         svga_writel_linear(addr - oti->linear_base, val, &oti->svga);
         return;
     }
@@ -1488,6 +1923,11 @@ oti087_readw_linear(uint32_t addr, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
+    if (!(oti->regs[0x22] & 0x10) && oti->core) {
+        cycles -= video_timing_get(&oti->svga.timing)->read_w;
+        addr -= oti->linear_base;
+        return vgacore_read_at(&oti->svga, addr) | (vgacore_read_at(&oti->svga, addr + 1) << 8);
+    }
     if (!(oti->regs[0x22] & 0x10))
         return svga_readw_linear(addr - oti->linear_base, &oti->svga);
 
@@ -1499,7 +1939,7 @@ oti087_readl_linear(uint32_t addr, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    if (!(oti->regs[0x22] & 0x10))
+    if (!(oti->regs[0x22] & 0x10) && !oti->core)
         return svga_readl_linear(addr - oti->linear_base, &oti->svga);
 
     return oti087_readw_linear(addr, priv) | (oti087_readw_linear(addr + 2, priv) << 16);
@@ -1524,7 +1964,7 @@ oti087_init(oti_t *oti, const device_t *info)
 
     /* The full 2 MB the chip addresses; vram_max is what is fitted. */
     svga_init(info, svga, oti, 0x200000,
-              oti087_recalctimings, oti087_in, oti087_out, NULL, NULL);
+              oti->core ? NULL : oti087_recalctimings, OTI087_IN(oti), OTI087_OUT(oti), NULL, NULL);
     svga->vram_max = oti->vram_size << 10;
 
     mem_mapping_set_handler(&svga->mapping, oti087_read, oti087_readw, oti087_readl,
@@ -1565,6 +2005,14 @@ oti087_init(oti_t *oti, const device_t *info)
     oti->vram_mask     = (oti->vram_size << 10) - 1;
     oti087_update_memsize(oti);
 
+    if (oti->core) {
+        oti_core_init(oti, oti087_core_clock, oti087_core_timing);
+        /* The core's window handlers, behind the card's own. */
+        mem_mapping_set_handler(&svga->mapping, oti087_read, oti087_readw, oti087_readl,
+                                oti087_write, oti087_writew, oti087_writel);
+        mem_mapping_set_p(&svga->mapping, oti);
+    }
+
     /* Add-on mode: 46E8h and 102h, both on after reset. */
     oti->pos     = 0x08;
     oti->reg_102 = 0x01;
@@ -1575,6 +2023,8 @@ oti087_init(oti_t *oti, const device_t *info)
 
     svga->miscout       = 1;
     svga->packed_chain4 = 1;
+    if (oti->core)
+        svga_recalctimings(svga);
 }
 
 static void *
@@ -1584,6 +2034,7 @@ oti_init(const device_t *info)
     const char *romfn = NULL;
 
     oti->chip_id = info->local;
+    oti->core    = (oti->chip_id != OTI_087_VIPER) && !vgacore_legacy_forced();
 
     if (oti->chip_id >= OTI_087_VLB) {
         oti087_init(oti, info);
@@ -1671,17 +2122,20 @@ oti_init(const device_t *info)
         video_inform_card(&oti->svga.timing, &timing_oti, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, &oti->svga, oti, oti->vram_size << 10,
-              oti_recalctimings, oti_in, oti_out, NULL, NULL);
+              oti->core ? NULL : oti_recalctimings, OTI_IN(oti), OTI_OUT(oti), NULL, NULL);
 
     if ((oti->chip_id == OTI_077) || (oti->chip_id == OTI_077_ACER100T) ||
         (oti->chip_id == OTI_077_PCS44C) || (oti->chip_id == OTI_077_PB400))
         oti->svga.ramdac = device_add(&sc11487_ramdac_device); /*Actually a 82c487, probably a clone.*/
 
     io_sethandler(0x03a0, 64,
-                  oti_in, NULL, NULL, oti_out, NULL, NULL, oti);
+                  OTI_IN(oti), NULL, NULL, OTI_OUT(oti), NULL, NULL, oti);
 
     oti->svga.miscout       = 0;
     oti->svga.packed_chain4 = 1;
+
+    if (oti->core)
+        oti_core_init(oti, oti_core_clock, oti_core_timing);
 
     return oti;
 }
@@ -1694,6 +2148,7 @@ oti_close(void *priv)
     if (oti->p9000)
         p9000_core_close(oti->p9000);
 
+    vgacore_close(&oti->svga);
     svga_close(&oti->svga);
 
     free(oti);
@@ -1712,6 +2167,7 @@ oti_force_redraw(void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
+    vgacore_invalidate(&oti->svga);
     oti->svga.fullchange = oti->svga.monitor->mon_changeframecount;
 }
 

@@ -32,6 +32,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include "vid_wd90c31.h"
 #include "vid_wd90c33.h"
 
@@ -82,6 +83,14 @@ typedef struct paradise_t {
     uint8_t    *font_rom_data;
     uint8_t    font_page, font_ctrl;
     uint8_t    local_bus[4];
+
+    int        core;          /* on the VGA core (vid_vga_core.c) */
+    int        clk_sel;       /* the clock selected, PR11 bit 2 may hold it */
+    int        ics1394;       /* a WD90C11 with an ICS1394 clock chip */
+    uint8_t    sr1;           /* as written, where PR11 holds the register */
+    uint8_t    sr3;
+    uint8_t    gr5;
+    uint8_t    timing[0x19];  /* the WD90C20's panel timing */
 } paradise_t;
 
 static video_timings_t timing_paradise_pvga1a    = { .type = VIDEO_ISA, .write_b = 6, .write_w = 8, .write_l = 16, .read_b = 6, .read_w = 8, .read_l = 16 };
@@ -90,6 +99,12 @@ static video_timings_t timing_paradise_wd90c_mca = { .type = VIDEO_MCA, .write_b
 static video_timings_t timing_paradise_wd90c_vlb = { .type = VIDEO_BUS, .write_b = 2, .write_w = 2, .write_l =  4, .read_b = 5, .read_w = 5, .read_l = 10 };
 
 void paradise_remap(paradise_t *paradise);
+
+static uint8_t paradise_core_in(uint16_t addr, void *priv);
+static void    paradise_core_out(uint16_t addr, uint8_t val, void *priv);
+
+#define PARADISE_IN(dev)  ((dev)->core ? paradise_core_in : paradise_in)
+#define PARADISE_OUT(dev) ((dev)->core ? paradise_core_out : paradise_out)
 
 /* The SpeedStar BIOS probes the SS2410 ID after unlocking port 3c6.
    Its mode 72h writes 9eh (RGB888), modes 62h/63h write a0h (RGB555). */
@@ -891,11 +906,544 @@ paradise_readw(uint32_t addr, void *priv)
     return svga_readw_linear(addr, svga);
 }
 
+/* ---------------------------------------------------------------------------
+   The PVGA1A, WD90C11, WD90C20 and WD90C30 on the VGA core (vid_vga_core.c).
+   The PR registers as the data books have them: PVGA1A (1991) chapter 8,
+   WD90C11/11A (1992) 5.4, WD90C20/20A (1991) 5.10, WD90C30 (1993) 7.7:
+   PR0A/PR0B-PR5 = GR09-GR0F, PR10-PR17 = CR29-CR30, PR18 = CR3E,
+   PR20 = SR06, PR21-PR32 = SR07-SR12. The WD90C31 and C33, which have a
+   drawing engine, stay on the code above.
+   ------------------------------------------------------------------------- */
+
+/* The panel gives the timing while it is on (PR19 bit 4). The BIOS of the
+   5535-S leaves what it does not need at zero: that is filled in with a
+   640x480 panel's. */
+static void
+paradise_core_panel(paradise_t *dev)
+{
+    static const uint8_t defaults[][2] = {
+        { 0x00, 0x5f }, { 0x02, 0x50 }, { 0x03, 0x82 }, { 0x04, 0x55 }, { 0x05, 0x81 },
+        { 0x06, 0xbf }, { 0x07, 0x1f }, { 0x10, 0x9c }, { 0x11, 0x8e }, { 0x12, 0x8f },
+        { 0x15, 0x96 }, { 0x16, 0xb9 }
+    };
+    vgacore_t *c = (vgacore_t *) dev->svga.vgacore;
+
+    c->timing_regs = NULL;
+    if ((dev->type != WD90C20) || !(dev->svga.crtc[0x32] & 0x10))
+        return;
+    memcpy(dev->timing, dev->svga.crtc, sizeof(dev->timing));
+    for (size_t i = 0; i < (sizeof(defaults) / sizeof(defaults[0])); i++) {
+        if (!dev->timing[defaults[i][0]])
+            dev->timing[defaults[i][0]] = defaults[i][1];
+    }
+    c->timing_regs = dev->timing;
+}
+
+static double
+paradise_core_clock(svga_t *svga, int sel)
+{
+    paradise_t *dev = (paradise_t *) svga->priv;
+
+    paradise_core_panel(dev);
+
+    /* PR11 bit 2 holds the selection. */
+    if ((dev->type < WD90C11) || !(svga->crtc[0x2a] & 0x04))
+        dev->clk_sel = sel | ((svga->gdcreg[0x0c] & 0x02) ? 0 : 4) | ((svga->seqregs[0x12] & 0x04) << 1);
+
+    /* The WD90C11 card's BIOS is for an ICS1394 ("supports ICS 1394"), picked
+       by the Misc Output clock bits, USR0 and USR1 (PR32 bits 2 and 4). Its
+       frequency table is not documented: these are the ones at which the
+       BIOS's own timings give standard rates (text and 320x200 70.1 Hz, both
+       404000 dots a frame; 800x600 72.0 and, in 256 colours, 60.3 Hz;
+       1024x768 60.0 Hz; 132 columns 69 Hz, the WD90C30 BIOS's clock). */
+    if (dev->ics1394) {
+        switch (sel | ((svga->seqregs[0x12] & 0x04) ? 0x04 : 0) | ((svga->seqregs[0x12] & 0x10) ? 0x08 : 0)) {
+            case 0x04:
+                return 28322000.0;
+            case 0x08:
+                return 44900000.0;
+            case 0x0e:
+                return 50000000.0;
+            case 0x07:
+                return 40000000.0;
+            case 0x01:
+                return 65000000.0;
+            default:
+                break;
+        }
+    }
+
+    /* How VCLK2 and USR0 reach the ICS90C64 is the boards' affair. */
+    return svga->getclock(dev->clk_sel ^ ((dev->type < WD90C30) ? 0x08 : 0x04), svga->clock_gen);
+}
+
+/* 512 KB on a WD90C30 is four 256K x 4 DRAMs, on the low half of its 32-bit
+   memory bus [Appendix B, figure 20]: with the 32-bit path (PR30 bit 5 clear)
+   maps 2 and 3 are not there. Its BIOS tells 512 KB from 1 MB by map 2. */
+static uint32_t
+paradise_core_half_bus(uint32_t a, void *priv)
+{
+    const svga_t *svga = (svga_t *) priv;
+
+    return (a & 2) ? 0xffffffff : (a & (svga->vram_max - 1));
+}
+
+static void
+paradise_core_timing(svga_t *svga)
+{
+    const paradise_t *dev  = (paradise_t *) svga->priv;
+    vgacore_t        *c    = (vgacore_t *) svga->vgacore;
+    uint8_t           pr1  = svga->gdcreg[0x0b];
+    uint8_t           pr2  = svga->gdcreg[0x0c];
+    uint8_t           pr3  = svga->gdcreg[0x0d];
+    uint8_t           pr16 = svga->crtc[0x2f];
+    int               gfx  = svga->gdcreg[0x06] & 0x01;
+    int               mul  = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+
+    /* Memory: PR1 bits 7-6, PR16. */
+    c->ext.mem_org   = (pr16 & 0x02) ? VGACORE_ORG_IBM : (VGACORE_ORG_IBM + (pr1 >> 6));
+    c->ext.oe_page   = (pr16 & 0x04) && (svga->seqregs[4] & 0x02) && !(svga->seqregs[4] & 0x08);
+    c->ext.ma_mask   = (pr16 & 0x40) ? 0xffff : ((pr16 & 0x20) ? 0x1ffff : 0x3ffff);
+    c->ext.ma_add    = (uint32_t) (pr16 & 0x18) << 13;
+    c->ext.start_hi  = (uint32_t) (pr3 & 0x18) << 13;
+    c->ext.cursor_hi = c->ext.start_hi;
+    c->ext.rows_x2   = (pr3 >> 2) & 1;
+    c->ext.sload_ma  = 1;
+    if ((dev->type == WD90C30) && (dev->memory == 512) && !(svga->seqregs[0x10] & 0x20))
+        c->ext.mem_map = paradise_core_half_bus;
+
+    /* PR18: bit 10 of the vertical registers. */
+    if (dev->type == WD90C30) {
+        uint8_t pr18 = svga->crtc[0x3e];
+
+        if (pr18 & 0x01)
+            c->vtotal += 0x400 * mul;
+        if (pr18 & 0x02)
+            c->vdispend += 0x400 * mul;
+        if (pr18 & 0x04)
+            c->vsync_start += 0x400 * mul;
+        if (pr18 & 0x08)
+            c->vblank_start += 0x400 * mul;
+        if (pr18 & 0x10)
+            c->line_compare += 0x400 * mul;
+    }
+
+    /* PR2 bit 0: the horizontal timing counts whole dot clocks though SR01
+       bit 3 halves the picture's. */
+    if ((pr2 & 0x01) && (c->dot_div == 2)) {
+        c->htotal >>= 1;
+        c->hdispend >>= 1;
+        c->hblank_start >>= 1;
+        c->hblank_end >>= 1;
+        c->hblank_end_mask >>= 1;
+        c->hsync_start >>= 1;
+        c->hsync_end >>= 1;
+    }
+
+    if (gfx) {
+        c->dots = 8;
+        /* PR4 bit 0: a byte a dot. */
+        if (svga->gdcreg[0x0e] & 0x01) {
+            c->ext.pix8 = 1;
+            if (svga->bpp > 8) {
+                c->ext.hicolor = svga->bpp;
+                if (svga->bpp >= 24)
+                    c->ext.dot_skip = svga->bpp >> 3;
+            }
+        }
+    } else {
+        uint8_t sr3 = svga->seqregs[3];
+
+        /* PR2 bits 4-3: dots a character. */
+        switch (pr2 & 0x18) {
+            case 0x08:
+                c->dots = 7;
+                break;
+            case 0x10:
+                c->dots = (dev->type == WD90C11) ? 6 : 9;
+                break;
+            case 0x18:
+                if (dev->type == WD90C11)
+                    c->dots = 6;
+                else if (dev->type == WD90C30)
+                    c->dots = (svga->crtc[0x30] & 0x20) ? 10 : 6;
+                else
+                    c->dots = 10;
+                break;
+            default:
+                break;
+        }
+        c->ext.ul_odd = (pr2 >> 2) & 1;
+        if (pr2 & 0x20)
+            c->ext.font_plane = (pr2 & 0x04) ? 1 : 3;
+        /* PR15 bit 2: SR03 is a pair of maps, one a plane. */
+        if (svga->crtc[0x2e] & 0x04) {
+            static const uint8_t plane[4] = { 0, 2, 1, 3 };
+
+            c->ext.font_sel   = 1 + (sr3 & 7);
+            c->ext.font_plane = plane[(sr3 >> 3) & 3];
+        }
+    }
+    c->ext.cur_steady = (svga->seqregs[0x12] >> 6) & 1;
+    c->ext.no_border  = svga->crtc[0x2e] & 0x01;
+
+    if (c->hblank_start == (c->hdispend - 1))
+        c->ext.spare_disp = 1;
+
+    if (svga->crtc[0x2d] & 0x20) {
+        /* PR14 bit 5: interlaced; the vertical registers count a field's lines. */
+        c->ext.ilace = 1;
+    } else if ((svga->crtc[0x2d] & 0x40) && !(svga->miscout & 0x80)) {
+        /* PR14 bit 6: each line twice, for an EGA picture on a VGA monitor. */
+        c->dscan = 1;
+        c->vdispend <<= 1;
+    }
+}
+
+/* PR0A and PR0B [8.1, WD90C30 7.7.1]. */
+static uint32_t
+paradise_core_bank(svga_t *svga, uint32_t a, int write)
+{
+    const uint8_t *gr   = svga->gdcreg;
+    int            prob = 0;
+
+    if (svga->seqregs[0x11] & 0x80)
+        prob = write;
+    else if (gr[0x0b] & 0x08)
+        prob = !(a & (((gr[0x06] & 0x0c) == 0x00) ? 0x10000 : 0x8000));
+    /* Seven bits, but for the WD90C30's eight (1 MB). */
+    return (uint32_t) (gr[prob ? 0x0a : 0x09] & ((((paradise_t *) svga->priv)->type >= WD90C30) ? 0xff : 0x7f)) << 12;
+}
+
+/* Is the port the one of the pair the Misc Output register selects? */
+static int
+paradise_core_decoded(const svga_t *svga, uint16_t addr)
+{
+    return (addr >= 0x3d0) == (svga->miscout & 1);
+}
+
+/* The bits of a CRTC register PR3 and CR11 bit 7 lock [PVGA1A 8.4]. The core
+   has CR11 bit 7 itself, but PR3 bit 1 takes CR07 bits 6 and 1 out of it. */
+static uint8_t
+paradise_core_locked(const svga_t *svga, int idx)
+{
+    uint8_t pr3  = svga->gdcreg[0x0d];
+    int     prot = svga->crtc[0x11] & 0x80;
+    uint8_t ret  = 0;
+
+    switch (idx) {
+        case 0x00 ... 0x05:
+            return ((pr3 & 0x20) || prot) ? 0xff : 0;
+        case 0x06:
+            return ((pr3 & 0x01) || prot) ? 0xff : 0;
+        case 0x07:
+            if ((pr3 & 0x01) || prot)
+                ret = 0xad;
+            if (!(pr3 & 0x02) && prot)
+                ret |= 0x42;
+            return ret;
+        case 0x09:
+            return (pr3 & 0x01) ? 0x20 : 0;
+        case 0x10:
+        case 0x15:
+        case 0x16:
+            return (pr3 & 0x01) ? 0xff : 0;
+        case 0x11:
+            return (pr3 & 0x01) ? 0x0f : 0;
+        case 0x17:
+            return (pr3 & 0x20) ? 0x04 : 0;
+        default:
+            return 0;
+    }
+}
+
+/* Can CR29 and up be read, or written? */
+static int
+paradise_core_pr_open(const paradise_t *dev, int idx, int write)
+{
+    const uint8_t *cr = dev->svga.crtc;
+
+    if (dev->type == WD90C20) {
+        switch (idx) {
+            case 0x34:
+                return 1;
+            case 0x35 ... 0x3a: /* the mapping RAM, behind PR30 (CR35) */
+                if ((idx == 0x35) || (idx == 0x36) || (idx == 0x37))
+                    return (cr[0x34] & 0xe0) == 0xa0;
+                return (cr[0x35] & 0x70) == 0x30;
+            case 0x31 ... 0x33:
+            case 0x3b ... 0x3f:
+                return (cr[0x34] & 0xe0) == 0xa0;
+            default:
+                break;
+        }
+    } else if ((idx >= 0x31) && (idx <= 0x37))
+        return !write; /* the name */
+    if (idx == 0x29)
+        return write || ((cr[0x29] & 0x88) == 0x80);
+    return write ? ((cr[0x29] & 0x07) == 0x05) : ((cr[0x29] & 0x88) == 0x80);
+}
+
+/* PR4 bit 1, EGA compatible: what an EGA does not let you read. */
+static int
+paradise_core_ega(const svga_t *svga)
+{
+    return (svga->gdcreg[0x0e] & 0x02) && !(svga->seqregs[0x12] & 0x02);
+}
+
+static uint8_t
+paradise_core_in(uint16_t addr, void *priv)
+{
+    paradise_t *dev  = (paradise_t *) priv;
+    svga_t     *svga = &dev->svga;
+    uint8_t     idx  = svga->crtcreg & 0x3f;
+    int         ega  = paradise_core_ega(svga);
+
+    switch (addr) {
+        case 0x3c0:
+        case 0x3c1:
+        case 0x3ca:
+        case 0x3cc:
+            if (ega)
+                return 0xff;
+            break;
+
+        case 0x3c2:
+            if ((svga->gdcreg[0x0e] & 0x02) && (dev->type >= WD90C11))
+                /* PR11 bits 7-4: the EGA's switches 4-1. */
+                return (vgacore_in(addr, svga) & ~0x10) |
+                       (((svga->crtc[0x2a] >> (7 - ((svga->miscout >> 2) & 3))) & 1) << 4);
+            break;
+
+        case 0x3c4:
+            return svga->seqaddr;
+        case 0x3c5:
+            if (svga->seqaddr >= 6) {
+                if (dev->type < WD90C11)
+                    return 0xff;
+                if (svga->seqaddr == 6)
+                    return svga->seqregs[6];
+                if ((svga->seqregs[6] != 0x48) || (svga->seqaddr > ((dev->type >= WD90C30) ? 0x15 : 0x12)))
+                    return 0xff;
+                if (svga->seqaddr == 7) /* PR21: what the mode is */
+                    return (svga->seqregs[7] & 0xf0) | ((svga->miscout & 0x01) << 3) | ((svga->gdcreg[0x0c] >> 4) & 0x04) |
+                           (svga->gdcreg[0x0e] & 0x02);
+                return svga->seqregs[svga->seqaddr];
+            }
+            if (ega)
+                return 0xff;
+            /* Registers PR11 holds read as they were written. */
+            if (svga->seqaddr == 1)
+                return dev->sr1;
+            if (svga->seqaddr == 3)
+                return dev->sr3;
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (dev->type >= WD90C30)
+                return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
+            break;
+
+        case 0x3cf:
+            if (svga->gdcaddr > 8) {
+                if ((svga->gdcreg[0x0e] & 0x02) || (svga->gdcaddr > 0x0f))
+                    return 0xff;
+                if (svga->gdcaddr == 0x0f)
+                    return (svga->gdcreg[0x0f] & 0x07) | 0x80;
+                return svga->gdcreg[svga->gdcaddr];
+            }
+            if (ega)
+                return 0xff;
+            if (svga->gdcaddr == 5)
+                return dev->gr5;
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!paradise_core_decoded(svga, addr))
+                return 0xff;
+            if (dev->type == PVGA1A) {
+                if (svga->crtcreg & 0x20)
+                    return 0xff;
+            } else if (idx >= 0x29) {
+                if (!paradise_core_pr_open(dev, idx, 0))
+                    return 0xff;
+                if ((dev->type == WD90C20) && (idx == 0x34))
+                    return 0x00; /* VGADOC tells the WD90C20 by it */
+                return svga->crtc[idx];
+            }
+            if (ega && ((idx < 0x0c) || (idx > 0x11)))
+                return 0xff;
+            break;
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+static void
+paradise_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    paradise_t *dev  = (paradise_t *) priv;
+    svga_t     *svga = &dev->svga;
+    uint8_t     idx  = svga->crtcreg & 0x3f;
+    uint8_t     pr11 = (dev->type >= WD90C11) ? svga->crtc[0x2a] : 0;
+    uint8_t     old;
+
+    switch (addr) {
+        case 0x3c0:
+        case 0x3c1:
+            /* PR4 bit 2 locks the palette and the border colour. */
+            idx = svga->attraddr & 0x1f;
+            if (svga->attrff && (svga->gdcreg[0x0e] & 0x04) && ((idx < 0x10) || (idx == 0x11)))
+                val = svga->attrregs[idx];
+            break;
+
+        case 0x3c2:
+            /* PR3 bits 7 and 6 hold the sync polarities. */
+            old = svga->gdcreg[0x0d] & 0xc0;
+            val = (val & ~old) | (svga->miscout & old);
+            old = svga->miscout;
+            vgacore_out(addr, val, svga);
+            if ((old ^ val) & 0x80) /* PR14 bit 6 goes by it */
+                svga_recalctimings(svga);
+            return;
+
+        case 0x3c4:
+            svga->seqaddr = val & (((dev->type >= WD90C11) && (svga->seqregs[6] == 0x48)) ? 0x3f : 0x07);
+            return;
+        case 0x3c5:
+            if (svga->seqaddr >= 6) {
+                if (dev->type < WD90C11)
+                    return;
+                if (svga->seqaddr == 6) {
+                    svga->seqregs[6] = val;
+                    return;
+                }
+                if ((svga->seqregs[6] != 0x48) || (svga->seqaddr > ((dev->type >= WD90C30) ? 0x15 : 0x12)) ||
+                    (svga->seqregs[svga->seqaddr] == val))
+                    return;
+                vgacore_catch_up(svga);
+                svga->seqregs[svga->seqaddr] = val;
+                if ((svga->seqaddr == 0x10) || (svga->seqaddr == 0x12))
+                    svga_recalctimings(svga);
+                return;
+            }
+            if (svga->seqaddr == 1) {
+                old      = ((pr11 & 0x01) ? 0x01 : 0) | ((pr11 & 0x02) ? 0x3c : 0);
+                dev->sr1 = val;
+                val      = (val & ~old) | (svga->seqregs[1] & old);
+            } else if (svga->seqaddr == 3) {
+                old      = (pr11 & 0x02) ? 0x3f : 0;
+                dev->sr3 = val;
+                val      = (val & ~old) | (svga->seqregs[3] & old);
+                if ((svga->crtc[0x2e] & 0x04) && (svga->seqregs[3] != val)) {
+                    vgacore_out(addr, val, svga);
+                    svga_recalctimings(svga);
+                    return;
+                }
+            } else if ((svga->seqaddr == 4) && (svga->crtc[0x2f] & 0x04)) {
+                vgacore_out(addr, val, svga);
+                svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (svga->crtc[0x2f] & 0x01) /* PR16 bit 0 */
+                return;
+            if (dev->type >= WD90C30) {
+                sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+                return;
+            }
+            break;
+
+        case 0x3cf:
+            idx = svga->gdcaddr & 0x0f;
+            if (idx == 0x0f) {
+                svga->gdcreg[0x0f] = val & 0x07;
+                return;
+            }
+            if (idx > 8) {
+                if (((svga->gdcreg[0x0f] & 0x07) != 0x05) || (svga->gdcreg[idx] == val))
+                    return;
+                vgacore_catch_up(svga);
+                svga->gdcreg[idx] = val;
+                if (idx > 0x0a)
+                    svga_recalctimings(svga);
+                return;
+            }
+            if (idx == 5) {
+                old      = (pr11 & 0x02) ? 0x60 : 0;
+                dev->gr5 = val;
+                val      = (val & ~old) | (svga->gdcreg[5] & old);
+            }
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!paradise_core_decoded(svga, addr) || ((dev->type == PVGA1A) && (svga->crtcreg & 0x20)))
+                return;
+            if (idx >= 0x29) {
+                if (!paradise_core_pr_open(dev, idx, 1) || (svga->crtc[idx] == val))
+                    return;
+                if ((dev->type == WD90C20) && (idx == 0x31))
+                    return; /* PR18, the panel fitted */
+                vgacore_catch_up(svga);
+                svga->crtc[idx] = val;
+                svga_recalctimings(svga);
+                return;
+            }
+            old = paradise_core_locked(svga, idx);
+            if (old) {
+                val = (val & ~old) | (svga->crtc[idx] & old);
+                if ((idx <= 0x07) && (svga->crtc[0x11] & 0x80)) {
+                    /* Past the core's own lock, for what PR3 lets through. */
+                    if (svga->crtc[idx] == val)
+                        return;
+                    vgacore_catch_up(svga);
+                    svga->crtc[idx] = val;
+                    svga_recalctimings(svga);
+                    return;
+                }
+            }
+            vgacore_out(addr, val, svga);
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+}
+
+static void
+paradise_core_init(paradise_t *dev)
+{
+    svga_t    *svga = &dev->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, 0);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = paradise_core_clock;
+    c->timing_hook = paradise_core_timing;
+    c->cpu_bank    = paradise_core_bank;
+    c->card        = dev;
+    if (dev->type == WD90C20)
+        svga->crtc[0x34] = 0xa6; /* PR1B: the hardware reset leaves all open */
+    else if (dev->type >= WD90C11)
+        svga->crtc[0x2a] = 0xf0; /* PR11 bits 7-4, the EGA's switches: the chip pulls the pins up */
+}
+
 static void *
 paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int att_dac)
 {
     paradise_t *paradise = calloc(1, sizeof(paradise_t));
     svga_t     *svga     = &paradise->svga;
+
+    paradise->core = ((info->local & 0xff) <= WD90C30) && !vgacore_legacy_forced();
 
     if (info->local == PVGA1A)
         video_inform_card(&svga->timing, &timing_paradise_pvga1a, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
@@ -912,8 +1460,8 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
     switch (info->local & 0xff) {
         case PVGA1A:
             svga_init(info, svga, paradise, (memory << 10), /*256kb default*/
-                      paradise_recalctimings,
-                      paradise_in, paradise_out,
+                      paradise->core ? NULL : paradise_recalctimings,
+                      PARADISE_IN(paradise), PARADISE_OUT(paradise),
                       NULL,
                       NULL);
             paradise->vram_mask = (memory << 10) - 1;
@@ -924,8 +1472,8 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
         case WD90C11:
         case WD90C20:
             svga_init(info, svga, paradise, (memory << 10), /*512kb default*/
-                      paradise_recalctimings,
-                      paradise_in, paradise_out,
+                      paradise->core ? NULL : paradise_recalctimings,
+                      PARADISE_IN(paradise), PARADISE_OUT(paradise),
                       NULL,
                       NULL);
             paradise->vram_mask = (memory << 10) - 1;
@@ -937,8 +1485,8 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
         case WD90C31:
         case WD90C33:
             svga_init(info, svga, paradise, (memory << 10),
-                      paradise_recalctimings,
-                      paradise_in, paradise_out,
+                      paradise->core ? NULL : paradise_recalctimings,
+                      PARADISE_IN(paradise), PARADISE_OUT(paradise),
                       NULL,
                       NULL);
             paradise->vram_mask = (memory << 10) - 1;
@@ -973,16 +1521,18 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
             break;
     }
 
-    svga->read = paradise_read;
-    svga->readw = paradise_readw;
-    svga->readl = NULL;
-    svga->write = paradise_write;
-    svga->writew = paradise_writew;
-    svga->writel = NULL;
-    mem_mapping_set_handler(&svga->mapping, paradise_read, paradise_readw, NULL, paradise_write, paradise_writew, NULL);
-    mem_mapping_set_p(&svga->mapping, paradise);
+    if (!paradise->core) {
+        svga->read   = paradise_read;
+        svga->readw  = paradise_readw;
+        svga->readl  = NULL;
+        svga->write  = paradise_write;
+        svga->writew = paradise_writew;
+        svga->writel = NULL;
+        mem_mapping_set_handler(&svga->mapping, paradise_read, paradise_readw, NULL, paradise_write, paradise_writew, NULL);
+        mem_mapping_set_p(&svga->mapping, paradise);
+    }
 
-    io_sethandler(0x03a0, 0x0040, paradise_in, NULL, NULL, paradise_out, NULL, NULL, paradise);
+    io_sethandler(0x03a0, 0x0040, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
 
     /* Western Digital chipset identification (read-only CRTC registers).
        The WD90C20 has none: CRTC 31h-3Eh are its PR registers (PR18/19/1A/1B,
@@ -1021,6 +1571,9 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
     svga->miscout = 0;
 
     paradise->type = info->local & 0xff;
+
+    if (paradise->core)
+        paradise_core_init(paradise);
 
     return paradise;
 }
@@ -1103,8 +1656,10 @@ paradise_wd90c11_standalone_init(const device_t *info)
 {
     paradise_t *paradise = paradise_init(info, 512);
 
-    if (paradise)
+    if (paradise) {
         rom_init(&paradise->bios_rom, "roms/video/wd90c11/WD90C11.VBI", 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+        paradise->ics1394 = 1;
+    }
 
     return paradise;
 }
@@ -1212,7 +1767,7 @@ paradise_wd90c20_vga_disable(void *priv, uint16_t port)
     paradise_t *paradise = (paradise_t *) priv;
     svga_t     *svga     = &paradise->svga;
 
-    io_removehandler(0x03a0, 0x0040, paradise_in, NULL, NULL, paradise_out, NULL, NULL, paradise);
+    io_removehandler(0x03a0, 0x0040, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
     mem_mapping_disable(&svga->mapping);
     svga->vga_enabled = 0;
 
@@ -1228,10 +1783,10 @@ paradise_wd90c20_vga_enable(void *priv, uint16_t port)
 
     /* Remove first, so that re-enabling an already enabled controller
        does not install the same I/O handlers twice. */
-    io_removehandler(0x03a0, 0x0040, paradise_in, NULL, NULL, paradise_out, NULL, NULL, paradise);
-    io_sethandler(0x03c0, 0x0020, paradise_in, NULL, NULL, paradise_out, NULL, NULL, paradise);
+    io_removehandler(0x03a0, 0x0040, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
+    io_sethandler(0x03c0, 0x0020, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
     if (!(svga->miscout & 1))
-        io_sethandler(0x03a0, 0x0020, paradise_in, NULL, NULL, paradise_out, NULL, NULL, paradise);
+        io_sethandler(0x03a0, 0x0020, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
 
     mem_mapping_enable(&svga->mapping);
     svga->vga_enabled = 1;

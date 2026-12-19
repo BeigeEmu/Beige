@@ -259,12 +259,13 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
 
     if (!c->ext.hicolor_lut) {
         if (c->ext.hicolor >= 24)
-            return c->ext.hicolor_rgb ? makecol32(b[0], b[1], b[2]) : makecol32(b[2], b[1], b[0]);
+            return (c->ext.hicolor_rgb == 2) ? makecol32(b[1], b[0], b[2])
+                                             : (c->ext.hicolor_rgb ? makecol32(b[0], b[1], b[2]) : makecol32(b[2], b[1], b[0]));
         return (c->ext.hicolor == 15) ? video_15to32[v] : video_16to32[v];
     }
     if (c->ext.hicolor >= 24) {
-        ri = b[c->ext.hicolor_rgb ? 0 : 2];
-        gi = b[1];
+        ri = b[(c->ext.hicolor_rgb == 2) ? 1 : (c->ext.hicolor_rgb ? 0 : 2)];
+        gi = b[(c->ext.hicolor_rgb == 2) ? 0 : 1];
         bi = b[c->ext.hicolor_rgb ? 2 : 0];
     } else if (c->ext.hicolor == 16) {
         ri = (v >> 8) & 0xf8;
@@ -302,6 +303,8 @@ ac_lookup(svga_t *svga, vgacore_t *c, uint8_t v)
 static inline uint8_t
 border_idx(svga_t *svga, vgacore_t *c)
 {
+    if (c->ext.no_border)
+        return 0;
     return IS_EGA(c) ? (svga->attrregs[0x11] & 0x3f) : svga->attrregs[0x11];
 }
 
@@ -315,6 +318,69 @@ plane_mask(svga_t *svga)
     return (svga->vram_max >> 2) - 1;
 }
 
+/* The same for a card with a memory organization of its own (ext.mem_org):
+   cpu_offset()'s side is org_chain4() and org_oddeven(). Western Digital's
+   tables, WD90C30 data book tables 12-15 and PVGA1A data sheet 8.2. */
+static uint32_t
+org_maddr(const svga_t *svga, int org, uint32_t ma)
+{
+    uint8_t cr17 = svga->crtc[0x17];
+
+    if (svga->crtc[0x14] & 0x40) {
+        switch (org) {
+            case VGACORE_ORG_IBM:
+                return ((ma << 2) & 0xfffc) | ((ma >> 12) & 3);
+            case VGACORE_ORG_WD256:
+                return ((ma << 2) & 0xfffc) | ((ma >> 14) & 3);
+            case VGACORE_ORG_WD512:
+                return ((ma << 2) & 0xfffc) | ((ma >> 14) & 3) | (ma & 0x10000);
+            default:
+                return ((ma << 2) & 0x3fffc) | ((ma >> 16) & 3);
+        }
+    }
+    if (!(cr17 & 0x40)) {
+        switch (org) {
+            case VGACORE_ORG_IBM:
+                return ((ma << 1) & 0xfffe) | ((ma >> ((cr17 & 0x20) ? 15 : 13)) & 1);
+            case VGACORE_ORG_WD256:
+                return ((ma << 1) & 0xfffe) | ((ma >> 15) & 1);
+            case VGACORE_ORG_WD512:
+                return ((ma << 1) & 0xfffe) | ((ma >> 15) & 1) | (ma & 0x10000);
+            default:
+                return ((ma << 1) & 0x3fffe) | ((ma >> 17) & 1);
+        }
+    }
+    return (org == VGACORE_ORG_IBM) ? (ma & 0xffff) : ma;
+}
+
+static uint32_t
+org_chain4(int org, uint32_t off)
+{
+    switch (org) {
+        case VGACORE_ORG_IBM:
+            return (off & 0xfffc) | ((off >> 14) & 3);
+        case VGACORE_ORG_WD256:
+            return (off & 0xfffc) | ((off >> 16) & 3);
+        case VGACORE_ORG_WD512:
+            return (off & 0xfffc) | ((off >> 16) & 3) | ((off >> 2) & 0x10000);
+        default:
+            return (off & 0x3fffc) | ((off >> 18) & 3);
+    }
+}
+
+static uint32_t
+org_oddeven(const svga_t *svga, const vgacore_t *c, uint32_t off)
+{
+    int      org = c->ext.mem_org;
+    uint32_t hi  = (org == VGACORE_ORG_WD1M) ? ((off >> 18) & 1) : ((off >> 16) & 1);
+
+    if (c->ext.oe_page || ((org == VGACORE_ORG_IBM) && (svga->gdcreg[0x06] & 0x0c)))
+        hi = !(svga->miscout & 0x20);
+    if (org == VGACORE_ORG_WD1M)
+        return (off & 0x3fffe) | hi;
+    return (off & 0xfffe) | hi | ((org == VGACORE_ORG_WD512) ? ((off >> 1) & 0x10000) : 0);
+}
+
 /* The memory address the CRTC presents for address counter value ma on
    row scan row: word/byte/doubleword mode (CR17 bit 6, CR14 bit 6), the
    address wrap bit (CR17 bit 5) and the CGA/Hercules row scan
@@ -326,7 +392,11 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     uint32_t a;
 
     ma &= c->ext.ma_mask;
-    if (!IS_EGA(c) && (svga->crtc[0x14] & 0x40)) {
+    if (c->ext.ma_add)
+        ma = (ma + c->ext.ma_add) & 0x3ffff;
+    if (c->ext.mem_org)
+        a = org_maddr(svga, c->ext.mem_org, ma);
+    else if (!IS_EGA(c) && (svga->crtc[0x14] & 0x40)) {
         if (c->flags & VGACORE_PACKED_C4)
             a = ma; /* as chain 4 stores it: chain4_offset() */
         else {
@@ -400,6 +470,8 @@ char_ma(const vgacore_t *c, const ser_ctx_t *x, int k)
     if (c->ext.pix8)
         return c->ma_line + ((uint32_t) k << 1);
     if (c->ext.pix2)
+        return c->ma_line + ((uint32_t) k >> 1);
+    if (x->sload && c->ext.sload_ma && !x->cshift)
         return c->ma_line + ((uint32_t) k >> 1);
     return c->ma_line + ((uint32_t) (x->sload ? (k & ~1) : k) >> x->cshift);
 }
@@ -532,7 +604,7 @@ vgacore_recalctimings(svga_t *svga)
 {
     vgacore_t      *c   = CORE(svga);
     vgacore_priv_t *p   = core_priv(c);
-    const uint8_t  *cr  = svga->crtc;
+    const uint8_t  *cr  = c->timing_regs ? c->timing_regs : svga->crtc;
     int             ega = IS_EGA(c);
     double          hz;
     int             vt;
@@ -614,8 +686,12 @@ vgacore_recalctimings(svga_t *svga)
     c->ext.ma_mask = 0xffffffff;
     c->ext.row_mul = 2;
     c->ext.hmul    = 1;
-    if (c->timing_hook)
+    if (c->timing_hook) {
         c->timing_hook(svga);
+        c->char_ticks = (uint64_t) llround(svga->clock * (double) (c->dots * c->dot_div));
+        if (!c->char_ticks)
+            c->char_ticks = 1;
+    }
     if (c->ext.hmul == 2) {
         c->htotal <<= 1;
         c->hdispend <<= 1;
@@ -964,7 +1040,7 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     x->swap   = x->sload && (gr[0x06] & 0x01);
     x->pmask  = plane_mask(svga);
     x->col8   = !ega && (ar[0x10] & 0x40) && !c->ext.pix4p;
-    x->dots9  = (c->dots == 9);
+    x->dots9  = (c->dots > 8);
 
     for (int v = 0; v < 16; v++)
         p->ac_lut[v] = ac_lookup(svga, c, v);
@@ -974,8 +1050,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
            bits 2-3, 5) or map B (bits 0-1, 4). */
         int sa = ((svga->seqregs[3] >> 2) & 3) | (ega ? 0 : ((svga->seqregs[3] >> 3) & 4));
         int sb = (svga->seqregs[3] & 3) | (ega ? 0 : ((svga->seqregs[3] >> 2) & 4));
-        int cur_s = cr[0x0a] & 0x1f;
-        int cur_e = cr[0x0b] & 0x1f;
+        int cur_s = (cr[0x0a] & 0x1f) << c->ext.rows_x2;
+        int cur_e = ((cr[0x0b] & 0x1f) << c->ext.rows_x2) | c->ext.rows_x2;
 
         if (!ega && !(svga->seqregs[4] & 0x02)) {
             sa &= 3; /* without extended memory only 16K: map 0 */
@@ -984,6 +1060,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
         x->mode      = 0;
         x->font_a    = ((sa & 3) << 14) | ((sa >> 2) << 13);
         x->font_b    = ((sb & 3) << 14) | ((sb >> 2) << 13);
+        if (c->ext.font_sel)
+            x->font_a = x->font_b = (uint32_t) (c->ext.font_sel - 1) << 13;
         x->blink_en  = ar[0x10] & 0x08;
         x->blink_off = !c->attr_blink_on;
         x->lg        = ar[0x10] & 0x04;
@@ -993,7 +1071,7 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
         /* Cursor: the foreground colour over rows start..end. */
         x->cursor    = (((uint32_t) cr[0x0e] << 8) | cr[0x0f] | c->ext.cursor_hi) + ((cr[0x0b] >> 5) & 3) + c->ext.cursor_add;
         x->cur_row   = 0;
-        if (!(cr[0x0a] & 0x20) && c->cursor_blink_on) {
+        if (!(cr[0x0a] & 0x20) && (c->cursor_blink_on || c->ext.cur_steady)) {
             if (ega) {
                 /* EGA: rows start..end-1; an end below the start wraps. */
                 x->cur_row = (cur_s < cur_e) ? ((row >= cur_s) && (row < cur_e)) : ((row >= cur_s) || (row < cur_e));
@@ -1060,7 +1138,18 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
         return;
     }
 
-    if (x->swap && (k & 1)) {
+    if (x->swap && (k & 1) && (x->mode == 2)) {
+        /* Two bits a pixel: the first character takes planes 0 and 1, so the second
+           the other two (not documented: Western Digital's 1024x768 mode 5Bh, whose
+           pixels its BIOS writes to the four planes in turn). */
+        uint8_t t = p0;
+
+        p0 = p2;
+        p2 = t;
+        t  = p1;
+        p1 = p3;
+        p3 = t;
+    } else if (x->swap && (k & 1)) {
         uint8_t t = p0;
         p0 = p1;
         p1 = t;
@@ -1076,7 +1165,8 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
         uint8_t  fg     = at & 0x0f;
         uint8_t  bg     = at >> 4;
         uint32_t fontoff = (at & 0x08) ? x->font_a : x->font_b;
-        uint8_t  font   = svga->vram[(((fontoff | ((uint32_t) ch << 5) | (x->row & 0x1f)) & x->pmask) << 2) | 2];
+        int      fplane = 2 + ((c->ext.font_plane >> ((at & 0x08) ? 0 : 1)) & 1);
+        uint8_t  font   = svga->vram[(((fontoff | ((uint32_t) ch << 5) | (x->row & 0x1f)) & x->pmask) << 2) | fplane];
         int      on_all = 0;
         uint8_t  ofg;
         uint8_t  obg;
@@ -1086,7 +1176,11 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
             if ((at & 0x80) && x->blink_off)
                 fg = bg;
         }
-        if (x->ul_row && ((at & 0x77) == 0x01))
+        if (c->ext.ul_odd) {
+            fg &= 7;
+            if (x->ul_row && (at & 0x01))
+                on_all = 1;
+        } else if (x->ul_row && ((at & 0x77) == 0x01))
             on_all = 1;
         if (x->cur_row && (ma == x->cursor))
             on_all = 1;
@@ -1097,8 +1191,10 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
             font = 0xff;
         for (int i = 0; i < 8; i++)
             out[i] = (font & (0x80 >> i)) ? ofg : obg;
-        if (x->dots9)
+        if (x->dots9) {
             out[8] = (on_all || (x->lg && ((ch & 0xe0) == 0xc0) && (font & 1))) ? ofg : obg;
+            out[9] = out[8];
+        }
         return;
     }
 
@@ -1149,7 +1245,7 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
                 out[i] = lut[(v >> (i << 3)) & 0xf];
         }
         if (x->dots9)
-            out[8] = p->ac_lut[0];
+            out[8] = out[9] = p->ac_lut[0];
     }
 }
 
@@ -1343,10 +1439,10 @@ draw_chars(svga_t *svga, int h0, int h1)
 
     /* Panning in dots: 9-dot text counts 8, 0-7 as 0, 1-8; 8-bit colour moves in pixels. */
     pan = c->line_pan;
-    if (c->dots == 9)
+    if (c->dots >= 9)
         pan = (pan >= 8) ? 0 : (pan + 1);
     else
-        pan &= 7;
+        pan = (pan & 7) % c->dots;
     if (c->ext.pix8 || p->sx.col8) {
         /* Bytes: AR13 bits 1-2, as in the 256-colour modes of two dots each. */
         pan = c->ext.pan_lo ? (c->line_pan & 3) : ((pan & 6) >> 1);
@@ -1396,7 +1492,7 @@ draw_chars(svga_t *svga, int h0, int h1)
         if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas) {
             /* Border (or the palette being loaded: IBM shows the overscan colour then). */
             const uint8_t bb[3]  = { bidx, bidx, bidx };
-            uint32_t      col32 = c->ext.hicolor ? hicolor_rgb(svga, c, bb) : pal[bidx & pm];
+            uint32_t      col32 = c->ext.hicolor ? hicolor_rgb(svga, c, bb) : (c->ext.no_border ? 0 : pal[bidx & pm]);
             for (int i = 0; i < dpc; i++)
                 o[i] = col32;
             if (ib) {
@@ -1615,7 +1711,7 @@ step_row(svga_t *svga, vgacore_t *c)
         return;
     }
     c->dscan_ff = 0;
-    if (c->row_scan >= (svga->crtc[0x09] & 0x1f)) {
+    if (c->row_scan >= (c->ext.rows_x2 ? (((svga->crtc[0x09] & 0x1f) << 1) | 1) : (svga->crtc[0x09] & 0x1f))) {
         c->row_scan = 0;
         c->ma_row += (uint32_t) (svga->crtc[0x13] | c->ext.row_hi) * c->ext.row_mul;
     } else
@@ -1646,7 +1742,7 @@ static void
 frame_start(svga_t *svga, vgacore_t *c)
 {
     c->vc           = 0;
-    c->row_scan     = svga->crtc[0x08] & 0x1f;
+    c->row_scan     = (svga->crtc[0x08] & 0x1f) << c->ext.rows_x2;
     c->dscan_ff     = 0;
     c->ma_row       = c->start_latch;
     c->line_cmp_hit = 0;
@@ -2300,6 +2396,33 @@ vgacore_in(uint16_t addr, svga_t *svga)
    Memory
    ------------------------------------------------------------------------- */
 
+/* The offset in the window the map select decodes, or -1. */
+static int32_t
+window_offset(const svga_t *svga, uint32_t addr)
+{
+    uint32_t base = 0xa0000;
+    uint32_t size = 0x8000;
+
+    if (!(svga->miscout & 0x02) &&
+        ((svga->ven_mem_enabled == NULL) || !svga->ven_mem_enabled(svga->ven_mem_enabled_priv)))
+        return -1;
+    switch (svga->gdcreg[0x06] & 0x0c) {
+        case 0x00:
+            size = 0x20000;
+            break;
+        case 0x04:
+            size = 0x10000;
+            break;
+        case 0x08:
+            base = 0xb0000;
+            break;
+        default:
+            base = 0xb8000;
+            break;
+    }
+    return ((addr < base) || (addr >= (base + size))) ? -1 : (int32_t) (addr - base);
+}
+
 /* The window offset of a CPU address, or -1 when the map select (GR06 bits
    2-3) does not decode it or the RAM is off (Misc Output bit 1, or the
    card's own enable). An SVGA card's bank (svga->read_bank/write_bank, in
@@ -2307,6 +2430,11 @@ vgacore_in(uint16_t addr, svga_t *svga)
 static int32_t
 cpu_offset(svga_t *svga, uint32_t addr, int write)
 {
+    if (CORE(svga)->cpu_bank) {
+        int32_t off = window_offset(svga, addr);
+
+        return (off < 0) ? off : (int32_t) (off + CORE(svga)->cpu_bank(svga, addr - 0xa0000, write));
+    }
     if (!(svga->miscout & 0x02) &&
         ((svga->ven_mem_enabled == NULL) || !svga->ven_mem_enabled(svga->ven_mem_enabled_priv)))
         return -1;
@@ -2368,6 +2496,8 @@ oddeven_offset(svga_t *svga, uint32_t off)
     vgacore_t *c = CORE(svga);
     uint32_t   hi;
 
+    if (c->ext.mem_org)
+        return org_oddeven(svga, c, off);
     if (IS_EGA(c) && (plane_mask(svga) < 0x4000))
         return ((off & ~0x4001) | ((off >> 14) & 1)) & 0x3fff;
     if (!(svga->gdcreg[0x06] & 0x0c))
@@ -2387,6 +2517,8 @@ chain4_offset(svga_t *svga, uint32_t off)
 {
     uint32_t p = (off & 0xfffc) | ((off >> 14) & 3);
 
+    if (CORE(svga)->ext.mem_org)
+        return org_chain4(CORE(svga)->ext.mem_org, off);
     if (CORE(svga)->flags & VGACORE_PACKED_C4)
         return off >> 2;
 
@@ -2410,6 +2542,8 @@ cpu_plane_offset(svga_t *svga, uint32_t off)
 {
     uint32_t poff = (svga->gdcreg[0x06] & 0x02) ? oddeven_offset(svga, off) : off;
 
+    if (CORE(svga)->ext.mem_org == VGACORE_ORG_IBM)
+        poff &= 0xffff;
     if (!(svga->seqregs[4] & 0x02))
         poff &= 0x3fff;
     return poff;
@@ -2607,23 +2741,20 @@ vgacore_write(uint32_t addr, uint8_t val, void *priv)
     write_byte(svga, (uint32_t) off, val);
 }
 
-void
-vgacore_writew(uint32_t addr, uint16_t val, void *priv)
+/* A word at an even offset that needs nothing done to it: 0 if it does. */
+static inline int
+writew_plain(svga_t *svga, uint32_t off, uint16_t val)
 {
-    svga_t          *svga = (svga_t *) priv;
-    vgacore_t       *c    = CORE(svga);
-    int32_t          off;
+    vgacore_t *c = CORE(svga);
 
-    cycles -= video_timing_get(&svga->timing)->write_w;
-    off = cpu_offset(svga, addr, 1);
-    if (!(addr & 1) && (off >= 0) && plain_write(svga, c)) {
+    if (plain_write(svga, c)) {
         if (cpu_chain4(svga, c)) {
             /* Both bytes are in one group of four. */
             uint32_t poff = chain4_offset(svga, (uint32_t) off) & plane_mask(svga);
 
             mark_write(c, poff);
             memcpy(&svga->vram[(poff << 2) | (off & 3)], &val, 2);
-            return;
+            return 1;
         }
         if (!IS_EGA(c) && (svga->seqregs[4] & 0x04) && !(svga->gdcreg[0x06] & 0x02)) {
             /* Planar: each byte to all four planes, at two offsets together
@@ -2633,9 +2764,22 @@ vgacore_writew(uint32_t addr, uint16_t val, void *priv)
 
             mark_write(c, poff);
             memcpy(&svga->vram[poff << 2], &d, 8);
-            return;
+            return 1;
         }
     }
+    return 0;
+}
+
+void
+vgacore_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+    int32_t off;
+
+    cycles -= video_timing_get(&svga->timing)->write_w;
+    off = cpu_offset(svga, addr, 1);
+    if (!(addr & 1) && (off >= 0) && writew_plain(svga, (uint32_t) off, val))
+        return;
     if (off >= 0)
         write_byte(svga, (uint32_t) off, val & 0xff);
     off = cpu_offset(svga, addr + 1, 1);
@@ -2669,6 +2813,39 @@ vgacore_readw(uint32_t addr, void *priv)
     off = cpu_offset(svga, addr + 1, 0);
     ret |= ((off >= 0) ? read_byte(svga, (uint32_t) off) : 0xff) << 8;
     return ret;
+}
+
+int32_t
+vgacore_cpu_offset(svga_t *svga, uint32_t addr, int write)
+{
+    return cpu_offset(svga, addr, write);
+}
+
+void
+vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val)
+{
+    write_byte(svga, off, val);
+}
+
+void
+vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val)
+{
+    if (!(off & 1) && writew_plain(svga, off, val))
+        return;
+    write_byte(svga, off, val & 0xff);
+    write_byte(svga, off + 1, val >> 8);
+}
+
+uint8_t
+vgacore_read_at(svga_t *svga, uint32_t off)
+{
+    return read_byte(svga, off);
+}
+
+void
+vgacore_mark(svga_t *svga, uint32_t a)
+{
+    mark_write(CORE(svga), (a >> 2) & plane_mask(svga));
 }
 
 /* ---------------------------------------------------------------------------
