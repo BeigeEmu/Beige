@@ -220,7 +220,7 @@ opMOV_CRx_r_a16(uint32_t fetchdat)
             break;
         case 3:
             cr3 = cpu_state.regs[cpu_rm].l;
-            tr_tlb_flush(); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
+            tr_tlb_flush(0); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
             flushmmucache();
             break;
         case 4:
@@ -293,7 +293,7 @@ opMOV_CRx_r_a32(uint32_t fetchdat)
             break;
         case 3:
             cr3 = cpu_state.regs[cpu_rm].l;
-            tr_tlb_flush(); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
+            tr_tlb_flush(0); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
             flushmmucache();
             break;
         case 4:

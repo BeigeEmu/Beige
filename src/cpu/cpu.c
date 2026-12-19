@@ -984,12 +984,20 @@ cpu_set(void)
 
     /* Beige: the TR6/TR7 TLB test registers. The 386 layout on the 386 class
        (IBM's 386-derived parts inferred), the 486 layout from the RapidCAD (a
-       486 core) to the Cx5x86 -- Cyrix's Cx486SLC data sheet has it on the
-       SLC/DLC; the STPC and 5x86 inferred. The Pentium class has no TR6/TR7. */
+       486 core) to the Cx5x86 -- Cyrix's Cx486SLC/DLC data sheets have it on
+       the SLC/DLC; the STPC and 5x86 inferred. The Cyrix 6x86 (and 6x86L),
+       6x86MX (and MII) and MediaGX each have a layout of their own. The
+       Pentium class has no TR6/TR7; the K6 and WinChip are not modelled. */
     if ((cpu_s->cpu_type >= CPU_386SX) && (cpu_s->cpu_type < CPU_RAPIDCAD))
         tr_tlb_kind = TR_TLB_386;
     else if ((cpu_s->cpu_type >= CPU_RAPIDCAD) && (cpu_s->cpu_type <= CPU_Cx5x86))
         tr_tlb_kind = TR_TLB_486;
+    else if ((cpu_s->cpu_type == CPU_Cx6x86) || (cpu_s->cpu_type == CPU_Cx6x86L))
+        tr_tlb_kind = TR_TLB_6X86;
+    else if (cpu_s->cpu_type == CPU_Cx6x86MX)
+        tr_tlb_kind = TR_TLB_6X86MX;
+    else if (cpu_s->cpu_type == CPU_CxGX1)
+        tr_tlb_kind = TR_TLB_GX;
     else
         tr_tlb_kind = TR_TLB_NONE;
     is_am486    = (cpu_s->cpu_type == CPU_ENH_Am486DX);
