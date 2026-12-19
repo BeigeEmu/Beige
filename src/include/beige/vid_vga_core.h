@@ -97,6 +97,8 @@ typedef struct vgacore_t {
     int act_w;
     int act_h;
     int half_out;           /* output every other dot (disable_doubling with a halved dot clock) */
+    int out_div;            /* dots an output pixel takes: 1, 2 (half_out) or ext.dot_skip */
+    int out_ph;             /* the first one shown, so that they start with the display */
 
     /* Vertical state. */
     int vc;                 /* vertical counter: the line the beam is on */
@@ -152,14 +154,20 @@ typedef struct vgacore_t {
         uint32_t cursor_hi;   /* the same for the cursor address */
         int      start_shift; /* the start address is in units of 1 << start_shift addresses */
         int      row_mul;     /* CR13 units a character row (interlaced: a row of the whole picture) moves on by: 2 */
+        int      row_hi;      /* CR13 bits past 7 */
         int      hmul;        /* 2: 16 dots a character clock, shown as two 8-dot characters */
         int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */
         int      spare_disp;  /* blanking never covers the display */
         int      pix8;        /* 256 colours at a dot a pixel: 8 bytes (2 addresses) a character, straight to the DAC */
         int      pix4p;       /* packed 4-bit pixels, even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC n0h */
-        int      pix2;        /* 4 colours at 16 dots an address: planes 3-2, then 1-0, make each two dots (with hmul 2) */
+        int      pix2;        /* 4 colours at 16 dots an address (with hmul 2). 1: planes 3-2, then 1-0, make each two dots;
+                                 2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3 */
         int      half_dots;   /* the dots come in pairs at a fast clock: show one of each */
-        int      hicolor;     /* 15 or 16: the DAC takes two 8-bit dots as a 5-5-5 or 5-6-5 pixel, low byte first (with pix8) */
+        int      hicolor;     /* 15, 16 or 24: the DAC takes 2 or 3 bytes as a 5-5-5, 5-6-5 or 8-8-8 pixel, low byte (blue)
+                                 first; a byte is a dot with pix8, two without */
+        int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
+        int      dot_skip;    /* show one dot of so many (0: the core decides) */
+        int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2 */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         uint8_t  expand_fg;
@@ -226,6 +234,9 @@ extern void     vgacore_catch_up(svga_t *svga);
    a port write through vgacore_out() (a card's own registers, memory written
    behind the core's back): every line is drawn again. */
 extern void     vgacore_invalidate(svga_t *svga);
+
+/* The DAC's width: RAMDAC_6BIT or RAMDAC_8BIT. */
+extern void     vgacore_set_ramdac_type(svga_t *svga, int type);
 
 /* The beam: the character clock in the line and the line in the frame. */
 extern void     vgacore_beam(svga_t *svga, int *hc, int *vc);

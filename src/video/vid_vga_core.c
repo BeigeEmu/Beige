@@ -157,10 +157,26 @@ dac_update(svga_t *svga, int idx)
 {
     vgacore_t *c = CORE(svga);
 
-    svga->pallook[idx] = makecol32(video_6to8[svga->vgapal[idx].r & 0x3f],
-                                   video_6to8[svga->vgapal[idx].g & 0x3f],
-                                   video_6to8[svga->vgapal[idx].b & 0x3f]);
+    if (svga->ramdac_type == RAMDAC_8BIT)
+        svga->pallook[idx] = makecol32(svga->vgapal[idx].r, svga->vgapal[idx].g, svga->vgapal[idx].b);
+    else
+        svga->pallook[idx] = makecol32(video_6to8[svga->vgapal[idx].r & 0x3f],
+                                       video_6to8[svga->vgapal[idx].g & 0x3f],
+                                       video_6to8[svga->vgapal[idx].b & 0x3f]);
     c->pal_dirty = 1;
+}
+
+/* A DAC that can take 8 bits a colour (RAMDAC_8BIT) or 6. */
+void
+vgacore_set_ramdac_type(svga_t *svga, int type)
+{
+    if (svga->ramdac_type == type)
+        return;
+    vgacore_catch_up(svga);
+    svga->ramdac_type = type;
+    for (int i = 0; i < 256; i++)
+        dac_update(svga, i);
+    vgacore_invalidate(svga);
 }
 
 /* The EGA's six colour outputs (P0-P5: B G R b g r) as the monitor in use
@@ -224,13 +240,42 @@ out_rgb(svga_t *svga, vgacore_t *c, uint8_t idx)
     return svga->pallook[idx & svga->dac_mask];
 }
 
-/* A high colour DAC's pixel (ext.hicolor): past the palette and the mask. */
-static inline uint32_t
-hicolor_rgb(const vgacore_t *c, uint8_t lo, uint8_t hi)
+/* Bytes a pixel of a high colour DAC takes (ext.hicolor). */
+static inline int
+hicolor_bytes(const vgacore_t *c)
 {
-    uint16_t v = lo | (hi << 8);
+    return (c->ext.hicolor == 24) ? 3 : 2;
+}
 
-    return (c->ext.hicolor == 15) ? video_15to32[v] : video_16to32[v];
+/* Its pixel, from those bytes: past the mask, and past the palette unless
+   the DAC corrects the gamma with it. */
+static inline uint32_t
+hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
+{
+    uint16_t v = b[0] | (b[1] << 8);
+    uint8_t  ri;
+    uint8_t  gi;
+    uint8_t  bi;
+
+    if (!c->ext.hicolor_lut) {
+        if (c->ext.hicolor == 24)
+            return makecol32(b[2], b[1], b[0]);
+        return (c->ext.hicolor == 15) ? video_15to32[v] : video_16to32[v];
+    }
+    if (c->ext.hicolor == 24) {
+        ri = b[2];
+        gi = b[1];
+        bi = b[0];
+    } else if (c->ext.hicolor == 16) {
+        ri = (v >> 8) & 0xf8;
+        gi = (v >> 3) & 0xfc;
+        bi = (v << 3) & 0xf8;
+    } else {
+        ri = (v >> 7) & 0xf8;
+        gi = (v >> 2) & 0xf8;
+        bi = (v << 3) & 0xf8;
+    }
+    return (svga->pallook[ri] & 0xff0000) | (svga->pallook[gi] & 0x00ff00) | (svga->pallook[bi] & 0x0000ff);
 }
 
 /* ---------------------------------------------------------------------------
@@ -640,11 +685,13 @@ vgacore_recalctimings(svga_t *svga)
     /* Output pixels per character; the display halved when it is pixel
        doubled and the user turned doubling off, and when a high colour DAC
        makes a pixel of two dots (but 320x200 stays doubled both ways). */
-    c->half_out = c->ext.half_dots || (c->ext.hicolor && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && (svga->attrregs[0x10] & 0x40))));
+    c->half_out = c->ext.half_dots || (c->ext.hicolor && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && (svga->attrregs[0x10] & 0x40))));
     dpc         = c->dots * c->dot_div;
     p->vdouble  = ega && !disable_doubling && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD);
 
-    c->out_w = (c->vis_hchars * dpc) >> c->half_out;
+    c->out_div  = c->ext.dot_skip ? c->ext.dot_skip : (c->half_out ? 2 : 1);
+
+    c->out_w = (c->vis_hchars * dpc) / c->out_div;
     c->out_h = c->vis_lines << (p->vdouble | c->ext.ilace);
     if (c->out_w > 2048)
         c->out_w = 2048;
@@ -675,8 +722,9 @@ vgacore_recalctimings(svga_t *svga)
         c->act_x = 0;
     if (c->act_y < 0)
         c->act_y = 0;
-    c->act_x = (c->act_x * dpc) >> c->half_out;
-    c->act_w = (c->act_w * dpc) >> c->half_out;
+    c->out_ph = (c->act_x * dpc) % c->out_div;
+    c->act_x  = (c->act_x * dpc) / c->out_div;
+    c->act_w  = (c->act_w * dpc) / c->out_div;
     c->act_y <<= p->vdouble | c->ext.ilace;
     c->act_h <<= p->vdouble | c->ext.ilace;
     if (c->act_x + c->act_w > c->out_w)
@@ -1045,7 +1093,14 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
             }
         }
 
-        if (c->ext.pix2) {
+        if (c->ext.pix2 == 2) {
+            uint8_t lo = (k & 1) ? p1 : p0;
+            uint8_t hi = (k & 1) ? p3 : p2;
+
+            v = ser_spread[lo] | (ser_spread[hi] << 2);
+            for (int i = 0; i < 8; i++)
+                out[i] = lut[(v >> (i << 3)) & 0xf];
+        } else if (c->ext.pix2) {
             /* 4 colours: the address's first or second four plane columns,
                each two dots. */
             for (int i = 0; i < 4; i++) {
@@ -1187,10 +1242,14 @@ draw_chars(svga_t *svga, int h0, int h1)
         pan = (pan >= 8) ? 0 : (pan + 1);
     else
         pan &= 7;
-    if (c->ext.pix8)
-        pan = c->ext.hicolor ? (pan & 4) >> 1 : (pan & 6) >> 1; /* pixels, as in the 256-colour modes of two dots each */
-    else if (p->sx.col8)
-        pan &= 6;
+    if (c->ext.pix8 || p->sx.col8) {
+        /* Bytes: AR13 bits 1-2, as in the 256-colour modes of two dots each. */
+        pan = c->ext.pan_lo ? (c->line_pan & 3) : ((pan & 6) >> 1);
+        if (c->ext.hicolor)
+            pan -= pan % hicolor_bytes(c); /* whole pixels */
+        else if (!c->ext.pix8)
+            pan <<= 1;
+    }
     fast = fast_kind(c, p, pan, ib);
     if (fast == FAST_PLANAR) {
         for (int v = 0; v < 16; v++)
@@ -1231,7 +1290,8 @@ draw_chars(svga_t *svga, int h0, int h1)
         }
         if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas) {
             /* Border (or the palette being loaded: IBM shows the overscan colour then). */
-            uint32_t col32 = c->ext.hicolor ? hicolor_rgb(c, bidx, bidx) : pal[bidx & pm];
+            const uint8_t bb[3]  = { bidx, bidx, bidx };
+            uint32_t      col32 = c->ext.hicolor ? hicolor_rgb(svga, c, bb) : pal[bidx & pm];
             for (int i = 0; i < dpc; i++)
                 o[i] = col32;
             if (ib) {
@@ -1250,15 +1310,34 @@ draw_chars(svga_t *svga, int h0, int h1)
         {
             const uint8_t *a = ser_get(svga, c, k);
 
-            if (c->ext.hicolor && (c->dot_div == 1)) {
-                for (int j = 0; j < 8; j += 2) {
-                    const uint8_t *s = ((j + pan) < 8) ? &a[j + pan] : &ser_get(svga, c, k + 1)[j + pan - 8];
+            if (c->ext.hicolor && (D == 8)) {
+                /* The DAC joins bytes to pixels from the start of the display
+                   on; a pixel of three runs over into the next character. */
+                int sh  = c->ext.pix8 ? 0 : 1;     /* dots a byte lasts */
+                int bpc = 8 >> sh;                 /* bytes a character */
+                int bpp = hicolor_bytes(c);
+                int b0  = k * bpc;                 /* the character's first byte */
+                int n   = b0 / bpp;                /* the pixel it is in */
+                int d   = ((n * bpp - b0) << sh) * c->dot_div;
+                int dpp = (bpp << sh) * c->dot_div;
 
-                    o[j] = o[j + 1] = hicolor_rgb(c, s[0], s[1]);
-                    if (ib)
-                        ib[col * dpc + j] = ib[col * dpc + j + 1] = s[0];
+                for (; d < dpc; d += dpp, n++) {
+                    uint8_t  b[3] = { 0, 0, 0 };
+                    uint32_t col32;
+
+                    for (int i = 0; i < bpp; i++) {
+                        int at = n * bpp + pan + i;
+
+                        b[i] = ser_get(svga, c, at / bpc)[(at % bpc) << sh];
+                    }
+                    col32 = hicolor_rgb(svga, c, b);
+                    for (int j = (d < 0) ? 0 : d; (j < d + dpp) && (j < dpc); j++) {
+                        o[j] = col32;
+                        if (ib)
+                            ib[col * dpc + j] = b[0];
+                    }
                 }
-                p->last_idx = a[7];
+                p->last_idx = ser_get(svga, c, k)[7];
             } else if (!pan) {
                 if (c->dot_div == 1) {
                     for (int j = 0; j < D; j++)
@@ -1345,9 +1424,12 @@ output_line(svga_t *svga)
     for (int r = 0; r <= p->vdouble; r++) {
         uint32_t *dst = &m->target_buffer->line[(y + r) & 0x7ff][0];
 
-        if (c->half_out) {
+        if (c->out_div == 2) {
             for (int x = 0; x < w; x++)
-                dst[x] = c->line_buf[x << 1];
+                dst[x] = c->line_buf[(x << 1) + c->out_ph];
+        } else if (c->out_div > 2) {
+            for (int x = 0; x < w; x++)
+                dst[x] = c->line_buf[x * c->out_div + c->out_ph];
         } else
             memcpy(dst, c->line_buf, w * sizeof(uint32_t));
     }
@@ -1426,7 +1508,7 @@ step_row(svga_t *svga, vgacore_t *c)
     c->dscan_ff = 0;
     if (c->row_scan >= (svga->crtc[0x09] & 0x1f)) {
         c->row_scan = 0;
-        c->ma_row += (uint32_t) svga->crtc[0x13] * c->ext.row_mul;
+        c->ma_row += (uint32_t) (svga->crtc[0x13] | c->ext.row_hi) * c->ext.row_mul;
     } else
         c->row_scan = (c->row_scan + 1) & 0x1f;
 }
@@ -1910,18 +1992,18 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
                 break;
             switch (svga->dac_pos) {
                 case 0:
-                    svga->dac_r = val & 0x3f;
+                    svga->dac_r = val & ((svga->ramdac_type == RAMDAC_8BIT) ? 0xff : 0x3f);
                     svga->dac_pos++;
                     break;
                 case 1:
-                    svga->dac_g = val & 0x3f;
+                    svga->dac_g = val & ((svga->ramdac_type == RAMDAC_8BIT) ? 0xff : 0x3f);
                     svga->dac_pos++;
                     break;
                 default:
                     vgacore_catch_up(svga);
                     svga->vgapal[svga->dac_addr & 0xff].r = svga->dac_r;
                     svga->vgapal[svga->dac_addr & 0xff].g = svga->dac_g;
-                    svga->vgapal[svga->dac_addr & 0xff].b = val & 0x3f;
+                    svga->vgapal[svga->dac_addr & 0xff].b = val & ((svga->ramdac_type == RAMDAC_8BIT) ? 0xff : 0x3f);
                     dac_update(svga, svga->dac_addr & 0xff);
                     if ((svga->dac_addr & 0xff) == svga->attrregs[0x11])
                         svga->overscan_color = out_rgb(svga, c, border_idx(svga, c));
