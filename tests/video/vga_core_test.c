@@ -1288,23 +1288,47 @@ test_ext(void)
     out(0x3c0, 0x03);
     run_frames(2);
     CHECK(px(c->act_x, c->act_y) == dac_px(21), "panning in single pixels");
+    /* Standard panning (bits 1-2): high colour moves in whole pixels only,
+       256 colours at two dots each in pixels. */
+    c = ext_setup(9, VGACORE_PACKED_C4, 0);
+    for (int i = 0; i < 1280; i++)
+        sv.vram[i] = i * 7;
+    run_frames(2);
+    {
+        uint32_t first = px(c->act_x, c->act_y);
+        uint32_t next  = px(c->act_x + c->act_w / 320, c->act_y);
+
+        in(0x3da);
+        out(0x3c0, 0x33);
+        out(0x3c0, 0x02);
+        run_frames(2);
+        CHECK((first != next) && (px(c->act_x, c->act_y) == first), "16-bit colour panned by half a pixel: %08x, %08x", px(c->act_x, c->act_y), first);
+    }
+    c = ext_setup(0, 0, 1);
+    for (int i = 0; i < 1280; i++)
+        sv.vram[i] = i * 7;
+    in(0x3da);
+    out(0x3c0, 0x33);
+    out(0x3c0, 0x02);
+    run_frames(2);
+    CHECK((px(c->act_x, c->act_y) == dac_px(7)) && (px(c->act_x + 1, c->act_y) == dac_px(7)) && (px(c->act_x + 2, c->act_y) == dac_px(14)), "mode 13h panned by a pixel: %08x", px(c->act_x, c->act_y));
     /* 4 colours, the Trident way, and a ninth row bit. */
     c = ext_setup(15, 0, 0);
     sv.vram[0] = 0x80; /* plane 0: pixel 0, low bit */
     sv.vram[2] = 0x40; /* plane 2: pixel 1, high bit */
-    sv.vram[1] = 0x80; /* plane 1: pixel 8, low bit */
+    sv.vram[1] = 0x20; /* plane 1: pixel 10, low bit */
     sv.vram[3] = 0x01; /* plane 3: pixel 15, high bit */
     sv.vram[((0x128 * 2) << 2) + 0] = 0x80;
     run_frames(2);
     CHECK(px(c->act_x, c->act_y) == dac_px(1) && px(c->act_x + 1, c->act_y) == dac_px(4), "4 colours: pixels 0-7 from planes 0 and 2");
-    CHECK(px(c->act_x + 8, c->act_y) == dac_px(1) && px(c->act_x + 15, c->act_y) == dac_px(4) && px(c->act_x + 2, c->act_y) == dac_px(0), "4 colours: pixels 8-15 from planes 1 and 3");
+    CHECK(px(c->act_x + 10, c->act_y) == dac_px(1) && px(c->act_x + 8, c->act_y) == dac_px(0) && px(c->act_x + 15, c->act_y) == dac_px(4) && px(c->act_x + 2, c->act_y) == dac_px(0), "4 colours: pixels 8-15 from planes 1 and 3");
     CHECK(px(c->act_x, c->act_y + 1) == dac_px(1), "CR13's ninth bit");
 
     /* A DAC 8 bits wide. */
     c = ext_setup(1, VGACORE_PACKED_C4, 0);
     vgacore_set_ramdac_type(&sv, RAMDAC_8BIT);
-    set_dac(0x55, 0x12, 0xc3, 0xfe);
-    CHECK(sv.pallook[0x55] == makecol32(0x12, 0xc3, 0xfe), "8-bit DAC: %08x", sv.pallook[0x55]);
+    set_dac(0x55, 0xd2, 0xc3, 0xfe);
+    CHECK(sv.pallook[0x55] == makecol32(0xd2, 0xc3, 0xfe), "8-bit DAC: %08x", sv.pallook[0x55]);
     vgacore_set_ramdac_type(&sv, RAMDAC_6BIT);
     CHECK(sv.pallook[0x55] == makecol32(six_to_8[0x12], six_to_8[0x03], six_to_8[0x3e]), "... back to 6 bits: %08x", sv.pallook[0x55]);
 
