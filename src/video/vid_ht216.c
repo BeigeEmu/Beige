@@ -8,6 +8,9 @@
  *
  *          Video 7 VGA 1024i emulation.
  *
+ *          Beige: all on the new VGA core (vid_vga_core.c;
+ *          BEIGE_VGA_LEGACY_CORE=1: the old one).
+ *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
  *          Miran Grca, <mgrca8@gmail.com>
  *
@@ -35,6 +38,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_ati_eeprom.h>
 #include <beige/vid_ati_mach8.h>
 #include <beige/plat_fallthrough.h>
@@ -69,6 +73,12 @@ typedef struct ht216_t {
     uint16_t ctl;
 
     uint8_t pos_regs[8];
+
+    /* On the new core. */
+    int core;
+    int bank_split; /* E8h/E9h were written after F6h, F9h and Misc Output: they bank */
+    int ptr_x;
+    int ptr_y;
 } ht216_t;
 
 #define HT_MISC_PAGE_SEL (1 << 5)
@@ -139,6 +149,9 @@ ht216_log(const char *fmt, ...)
 #    define ht216_log(fmt, ...)
 #endif
 
+static int  ht216_core_out(ht216_t *ht216, uint16_t addr, uint8_t val);
+static int  ht216_core_in(ht216_t *ht216, uint16_t addr, uint8_t *ret);
+
 /*Remap address for chain-4/doubleword style layout*/
 static __inline uint32_t
 dword_remap(svga_t *svga, uint32_t in_addr)
@@ -189,6 +202,9 @@ ht216_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t  old;
 
     ht216_log("ht216 %i out %04X %02X %04X:%04X\n", ht216->misc & 1, addr, val, CS, cpu_state.pc);
+
+    if (ht216->core && ht216_core_out(ht216, addr, val))
+        return;
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(ht216->misc & 1))
         addr ^= 0x60;
@@ -570,6 +586,9 @@ ht216_in(uint16_t addr, void *priv)
     ht216_t *ht216 = (ht216_t *) priv;
     svga_t  *svga  = &ht216->svga;
     uint8_t  ret   = 0xff;
+
+    if (ht216->core && ht216_core_in(ht216, addr, &ret))
+        return ret;
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(ht216->misc & 1))
         addr ^= 0x60;
@@ -1778,6 +1797,773 @@ ht216_read_linear(uint32_t addr, void *priv)
     return ht216_read_common(ht216, addr);
 }
 
+/* ---------------------------------------------------------------------------
+   The same chips on the new VGA core (vid_vga_core.c), from Headland's HT209
+   and HT216-32 data sheets and Video Seven's V7VGA Technical Reference
+   Manual. The HT216s add the drawing registers C8h-CFh and colours of 8 bits
+   in FAh/FBh; the V7VGA and HT209 have masked writes (F3h/F4h).
+   ------------------------------------------------------------------------- */
+
+#define HT_IS216(ht) ((ht)->id >= 0x7761)
+
+/* What the CPU's drawing registers change: 0, and the core writes by itself. */
+static int
+ht216_core_assist(const ht216_t *ht216)
+{
+    const uint8_t *r = ht216->ht_regs;
+
+    if (HT_IS216(ht216))
+        return r[0xcd] || (r[0xfe] & HT_REG_FE_FBMC);
+    return (r[0xfe] & HT_REG_FE_FBMC) || (r[0xf3] & 0x01);
+}
+
+/* Clock select: Misc Output bits 2-3 (A4h bits 2-3 are the same two) and A4h
+   bit 4, on the HT216 bit 5 too, or the outputs F8h holds itself. */
+static double
+ht216_core_clock(svga_t *svga, int sel)
+{
+    ht216_t       *ht216  = (ht216_t *) svga->priv;
+    const uint8_t *r      = ht216->ht_regs;
+    int            ext256 = (svga->gdcreg[5] & 0x40) && (r[0xfc] & HT_REG_FC_ECOLRE);
+
+    if (HT_IS216(ht216)) {
+        sel |= (r[0xa4] & 0x30) >> 2;
+        if (r[0xf8] & 0x04)
+            sel = r[0xf8] >> 4;
+        return svga->getclock(sel, svga->clock_gen);
+    }
+
+    sel |= (r[0xa4] & 0x10) >> 2;
+    if (ht216->mca) {
+        /* The Radius card: its BIOS has A4h bit 4 the other way round. */
+        static const double radius_clocks[8] = {
+            25175000.0, 28322000.0, 61440000.0, 50350000.0, 50350000.0, 65000000.0, 37575000.0, 40000000.0
+        };
+
+        sel ^= 4;
+        if (!sel && ext256 && (r[0xe0] & 0x01))
+            return 47500000.0;
+        return radius_clocks[sel];
+    }
+    if ((r[0xf8] & 0x06) == 0x06)
+        sel = (r[0xf8] >> 5) & 0x03;
+    if (sel == 1) {
+        if ((ht216->id == 0x7140) && (ext256 || (r[0xe0] & 0x01)))
+            return 48540000.0; /* the VGA 1024i's DOC-70 */
+        if ((ht216->id >= 0x7140) && !(r[0xf8] & 0x01))
+            return 65000000.0;
+    }
+    if (ht216->id <= 0x7140) {
+        /* The Video 7 boards' own generator, as VGADOC measured it: it gives
+           every mode of the 1024i's BIOSes a standard rate (the CH9201 has the
+           later HT216 pattern). The GC205's 2 and 4 are inferred from its
+           BIOS's modes: 1024x768 interlaced with the 8514/A's timing, and
+           640x400 and 640x480 in 256 colours with the VGA's. */
+        static const double v7_clocks[8] = {
+            25175000.0, 28322000.0, 30000000.0, 32514000.0, 34000000.0, 36000000.0, 38000000.0, 40000000.0
+        };
+
+        if ((ht216->id == 0x7070) && ((sel & 7) == 2))
+            return 44900000.0;
+        if ((ht216->id == 0x7070) && ((sel & 7) == 4))
+            return 50350000.0;
+        return v7_clocks[sel & 7];
+    }
+    return svga->getclock(sel, svga->clock_gen);
+}
+
+static void
+ht216_core_timing(svga_t *svga)
+{
+    ht216_t       *ht216 = (ht216_t *) svga->priv;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t *r     = ht216->ht_regs;
+    ibm8514_t     *dev   = (ibm8514_t *) svga->dev8514;
+    mach_t        *mach  = (mach_t *) svga->ext8514;
+    int            gfx   = svga->gdcreg[6] & 0x01;
+    int            c256  = gfx && (svga->gdcreg[5] & 0x40);
+    int            wide  = 0;
+    uint32_t       bank  = (uint32_t) (r[0xf6] & 0x30) << 12;
+
+    /* The ninth bits of the horizontal counts. */
+    if (r[0xe0] & 0x20) {
+        c->htotal += (r[0xca] & 0x01) << 8;
+        c->hdispend += (r[0xca] & 0x02) << 7;
+        c->hblank_start |= (r[0xca] & 0x04) << 6;
+        c->hsync_start |= (r[0xca] & 0x08) << 5;
+    }
+    if (r[0xfc] & 0x40)
+        c->skew++;
+    if (HT_IS216(ht216) && (r[0xe2] & 0x80) && ((r[0xe2] & 0x0f) >= 6))
+        c->dots = ((r[0xe2] & 0x0f) > 9) ? 9 : (r[0xe2] & 0x0f);
+
+    /* The address counter: 16 bits within the 256 KB bank of F6h bits 4-5, or
+       18 (bit 6). The line compare goes back to bank 0 or that bank: bit 7
+       says which, 1 being bank 0 on the HT209 and the other way on the HT216. */
+    c->ext.mem_org  = VGACORE_ORG_V7;
+    c->ext.org_v7   = ((r[0xfc] & 0x04) ? VGACORE_V7_EXT256 : 0) | ((r[0xfc] & 0x20) ? VGACORE_V7_SEQ4 : 0) |
+                      ((r[0xfc] & 0x10) ? VGACORE_V7_SEQ2 : 0) | ((r[0xe0] & 0x08) ? VGACORE_V7_LIN128 : 0);
+    c->ext.ma_mask  = 0x3ffff;
+    c->ext.ma_wrap  = !(r[0xf6] & 0x40);
+    c->ext.start_hi = c->ext.cursor_hi = c->ext.font_hi = bank;
+    c->ext.split_hi = (!(r[0xf6] & 0x80) != HT_IS216(ht216)) ? bank : 0;
+
+    c->ext.card_write = ht216_core_assist(ht216);
+    c->ext.cur_steady = r[0xa5] & 0x01;
+    c->ext.cur_xor    = r[0xa5] & 0x08;
+    if (r[0xfc] & 0x01) {
+        c->ext.xattr  = ((ht216->id == 0x7152) || (ht216->id == 0x7070)) ? 2 : 1;
+        c->ext.ol_row = r[0xeb] & 0x1f;
+    }
+    /* The GC205 has no E0h. Its BIOS sets F8h bit 3 for its 1024x768 modes alone,
+       with 384 lines a field: taken as its interlace bit (no document has it). */
+    c->ext.ilace = (ht216->id == 0x7070) ? !!(r[0xf8] & 0x08) : (r[0xe0] & 0x01);
+
+    /* 256 colours at a dot a pixel, with the shift and attribute registers as
+       for 16: the HT216 has a bit for it; the BIOS of the VRAM II (HT209) sets
+       only FCh bit 2, and its counter counts in word mode then. */
+    if (gfx && HT_IS216(ht216))
+        wide = r[0xc8] & HT_REG_C8_E256;
+    else if (gfx && !c256)
+        wide = r[0xfc] & HT_REG_FC_ECOLRE;
+
+    if (c256 || wide) {
+        c->ext.pix8 = !!wide;
+        if (wide && !(svga->crtc[0x17] & 0x40) && !(svga->crtc[0x14] & 0x40))
+            c->ext.org_v7 |= VGACORE_V7_WORD8;
+        if (svga->bpp > 8) {
+            int n = (c->ext.pix8 ? 2 : 4) * c->dot_div; /* dots a pixel of two bytes lasts */
+
+            c->ext.hicolor  = svga->bpp;
+            c->ext.dot_skip = ((svga->crtc[0x09] & 0x9f) && !disable_doubling) ? (n >> 1) : n;
+        } else if (!c->ext.pix8 && (r[0xfc] & 0x24) && (c->hdispend > 100))
+            c->ext.half_dots = 1; /* 640 pixels and up, two fast dots each */
+    }
+
+    if (!gfx && ibm8514_active && (dev != NULL) && (mach != NULL)) {
+        if (!(dev->accel.advfunc_cntl & 0x01) && !(mach->accel.clock_sel & 0x01)) /*FIXME: Possibly a BIOS bug within the V7 chips when it's used with a 8514/A card?*/
+            dev->on &= ~0x01;
+    }
+}
+
+/* What goes on top of an address in the window: the 4 KB start, the two page
+   bits (offset bits 16-17) and the 256 KB bank (18-19). E8h and E9h hold all
+   of them in one register each, F6h, F9h and Misc Output bit 5 the same one
+   by one: whichever was written last counts. */
+static uint32_t
+ht216_core_bank(svga_t *svga, uint32_t a, int write)
+{
+    const ht216_t *ht216 = (ht216_t *) svga->priv;
+    const uint8_t *r     = ht216->ht_regs;
+    uint8_t        gr6   = svga->gdcreg[6];
+    int            c4    = svga->seqregs[4] & 0x08;
+    int            x128  = c4 && ((r[0xfc] & 0x06) == 0x06);
+    uint32_t       ret;
+
+    if (gr6 & 0x08)
+        a &= 0x7fff;
+    if (ht216->bank_split) {
+        int hi = (r[0xe0] & HT_REG_E0_SBAE) && (a & 0x8000);
+
+        ret = (uint32_t) r[hi ? 0xe9 : 0xe8] << 12;
+        if (!c4 && (gr6 & 0x02))
+            ret = (ret & 0xcf000) | (((gr6 & 0x0c) && !(ret & 0x20000)) ? 0x10000 : 0); /* odd/even: the page bit, inverted, takes A0's place */
+        else if (x128)
+            ret &= ~0x10000;
+        return ret - (hi ? 0x8000 : 0);
+    }
+
+    ret = (uint32_t) ((write ? r[0xf6] : (r[0xf6] >> 2)) & 0x03) << 18;
+    if (c4) {
+        if (svga->miscout & HT_MISC_PAGE_SEL)
+            ret |= 0x20000;
+        if (!x128)
+            ret |= (uint32_t) (r[0xf9] & HT_REG_F9_XPSEL) << 16;
+    } else if ((gr6 & 0x02) && (gr6 & 0x0c) && !(svga->miscout & HT_MISC_PAGE_SEL))
+        ret |= 0x10000;
+    return ret;
+}
+
+/* A CPU write with the drawing registers on (vgacore_t.mem_write). In "fat
+   pixel" mode (CDh bit 1) it is one of the eight pixels of 8 bits the byte
+   stands for, and every bit of the byte's data, masks and selects a pixel's
+   worth. */
+static void
+ht216_core_data(svga_t *svga, uint32_t off, uint32_t poff, uint8_t planes, uint8_t val)
+{
+    ht216_t       *ht216 = (ht216_t *) svga->priv;
+    const uint8_t *r     = ht216->ht_regs;
+    const uint8_t *gr    = svga->gdcreg;
+    int            h216  = HT_IS216(ht216);
+    int            cd    = h216 ? r[0xcd] : 0;
+    int            fe    = r[0xfe];
+    int            c4    = svga->seqregs[4] & 0x08;
+    int            wm    = gr[5] & 3;
+    uint8_t        bit   = 0x80 >> (off & 7);
+    uint8_t        rot   = (val >> (gr[3] & 7)) | (val << (8 - (gr[3] & 7)));
+    uint8_t        sel   = (fe & HT_REG_FE_FBRC) ? rot : r[0xf5];
+    uint8_t        data  = rot;
+    uint8_t        mask  = gr[8];
+    uint8_t        rop   = (fe & 0x20) ? r[0xf5] : ((fe & 0x10) ? gr[8] : rot);
+    uint8_t        wmask = 0xff;
+    uint8_t       *v     = &svga->vram[poff << 2];
+    const uint8_t *latch = svga->latch.b;
+
+    if (cd & HT_REG_CD_EXALU) {
+        if (cd & 0x08)
+            mask = r[0xf5];
+        else if (cd & 0x04)
+            mask = rot;
+    }
+    if (cd & HT_REG_CD_FP8PCEXP) {
+        data = (data & bit) ? 0xff : 0;
+        mask = (mask & bit) ? 0xff : 0;
+        rop  = (rop & bit) ? 0xff : 0;
+    }
+    /* The 64-bit latch: the half of the address written. */
+    if (c4 ? cd : (cd & 0x11))
+        latch = &ht216->bg_latch[c4 ? (off & 4) : ((poff & 1) << 2)];
+    if (!h216 && (r[0xf3] & 0x01))
+        wmask = (r[0xf3] & 0x02) ? rot : r[0xf4];
+    if (wm == 3)
+        mask &= data;
+
+    for (int p = 0; p < 4; p++) {
+        uint8_t m = v[p];
+        uint8_t b = (cd & HT_REG_CD_RMWMDE) ? m : latch[p];
+        uint8_t a;
+        uint8_t d;
+
+        if (!(planes & (1 << p)))
+            continue;
+        switch (fe & HT_REG_FE_FBMC) {
+            case 0x00: /* the set/reset logic */
+                if (wm == 2)
+                    a = (val & (1 << p)) ? 0xff : 0;
+                else if ((wm == 3) || (gr[1] & (1 << p)))
+                    a = (gr[0] & (1 << p)) ? 0xff : 0;
+                else
+                    a = data;
+                break;
+            case 0x04: /* the two colours, chosen by a bit of the pattern or of the CPU's byte */
+                if (c4 && h216)
+                    a = (sel & bit) ? r[0xfa] : r[0xfb];
+                else
+                    a = ((r[0xfa] & (1 << p)) ? sel : 0) | ((r[0xfb] & (1 << p)) ? (uint8_t) ~sel : 0);
+                break;
+            case 0x08: /* the foreground latches */
+                a = ht216->fg_latch[p];
+                break;
+            default:
+                a = latch[p];
+                break;
+        }
+        if (cd & HT_REG_CD_EXALU) {
+            d = (extalu(r[0xce] >> 4, a, b) & rop) | (extalu(r[0xce] & 0x0f, a, b) & ~rop);
+            d = (d & mask) | (m & ~mask);
+        } else if (wm == 1)
+            d = latch[p];
+        else {
+            switch (gr[3] & 0x18) {
+                default:
+                    break;
+                case 0x08:
+                    a &= b;
+                    break;
+                case 0x10:
+                    a |= b;
+                    break;
+                case 0x18:
+                    a ^= b;
+                    break;
+            }
+            d = (a & mask) | (b & ~mask);
+        }
+        v[p] = (d & wmask) | (m & ~wmask);
+    }
+}
+
+/* Every read loads the 64-bit latch: both addresses of the pair. */
+static void
+ht216_core_latch(svga_t *svga, uint32_t poff)
+{
+    ht216_t *ht216 = (ht216_t *) svga->priv;
+
+    memcpy(ht216->bg_latch, &svga->vram[(poff & ~1) << 2], 8);
+}
+
+/* With fat pixels a byte of the window is eight pixels: so are the addresses. */
+static void
+ht216_core_write_off(ht216_t *ht216, uint32_t off, uint8_t val)
+{
+    svga_t *svga = &ht216->svga;
+
+    if (HT_IS216(ht216) && (ht216->ht_regs[0xcd] & HT_REG_CD_FP8PCEXP)) {
+        off = (off << 3) & 0xfffff;
+        for (int i = 0; i < 8; i++)
+            vgacore_write_at(svga, off + i, val);
+    } else
+        vgacore_write_at(svga, off, val);
+}
+
+static uint8_t
+ht216_core_read_off(ht216_t *ht216, uint32_t off)
+{
+    svga_t *svga = &ht216->svga;
+    uint8_t ret;
+
+    if (!HT_IS216(ht216))
+        return vgacore_read_at(svga, off);
+
+    if (ht216->ht_regs[0xc8] & HT_REG_C8_MOVSB)
+        off = (off << 3) & 0xfffff;
+    ret = vgacore_read_at(svga, off);
+    /* Source alignment: the eight pixels from the rotate count on, in the order
+       the destination takes them. */
+    if ((ht216->ht_regs[0xcd] & HT_REG_CD_ASTODE) && (svga->seqregs[4] & 0x08)) {
+        uint32_t from = (off & ~7) + (svga->gdcreg[3] & 7);
+
+        for (int i = 0; i < 8; i++)
+            ht216->bg_latch[i] = svga->vram[vgacore_chain4_addr(svga, from + i)];
+    }
+    return ret;
+}
+
+static void
+ht216_core_write(uint32_t addr, uint8_t val, void *priv)
+{
+    ht216_t *ht216 = (ht216_t *) priv;
+    svga_t  *svga  = &ht216->svga;
+    int32_t  off;
+
+    if (!HT_IS216(ht216) || !(ht216->ht_regs[0xcd] & HT_REG_CD_FP8PCEXP)) {
+        vgacore_write(addr, val, svga);
+        return;
+    }
+    cycles -= video_timing_get(&svga->timing)->write_b;
+    off = vgacore_cpu_offset(svga, addr, 1);
+    if (off >= 0)
+        ht216_core_write_off(ht216, (uint32_t) off, val);
+}
+
+static void
+ht216_core_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    ht216_t *ht216 = (ht216_t *) priv;
+
+    if (!HT_IS216(ht216) || !(ht216->ht_regs[0xcd] & HT_REG_CD_FP8PCEXP))
+        vgacore_writew(addr, val, &ht216->svga);
+    else {
+        ht216_core_write(addr, val & 0xff, priv);
+        ht216_core_write(addr + 1, val >> 8, priv);
+    }
+}
+
+static uint8_t
+ht216_core_read(uint32_t addr, void *priv)
+{
+    ht216_t *ht216 = (ht216_t *) priv;
+    svga_t  *svga  = &ht216->svga;
+    int32_t  off;
+
+    cycles -= video_timing_get(&svga->timing)->read_b;
+    off = vgacore_cpu_offset(svga, addr, 0);
+    return (off < 0) ? 0xff : ht216_core_read_off(ht216, (uint32_t) off);
+}
+
+static uint16_t
+ht216_core_readw(uint32_t addr, void *priv)
+{
+    uint16_t ret = ht216_core_read(addr, priv);
+
+    return ret | (ht216_core_read(addr + 1, priv) << 8);
+}
+
+/* The 1 MB linear aperture (C8h bit 6): no banks. */
+static void
+ht216_core_write_linear(uint32_t addr, uint8_t val, void *priv)
+{
+    ht216_t *ht216 = (ht216_t *) priv;
+
+    cycles -= video_timing_get(&ht216->svga.timing)->write_b;
+    ht216_core_write_off(ht216, addr - ht216->linear_base, val);
+}
+
+static void
+ht216_core_writew_linear(uint32_t addr, uint16_t val, void *priv)
+{
+    ht216_t *ht216 = (ht216_t *) priv;
+
+    cycles -= video_timing_get(&ht216->svga.timing)->write_w;
+    addr -= ht216->linear_base;
+    if (HT_IS216(ht216) && (ht216->ht_regs[0xcd] & HT_REG_CD_FP8PCEXP)) {
+        ht216_core_write_off(ht216, addr, val & 0xff);
+        ht216_core_write_off(ht216, addr + 1, val >> 8);
+    } else
+        vgacore_writew_at(&ht216->svga, addr, val);
+}
+
+static uint8_t
+ht216_core_read_linear(uint32_t addr, void *priv)
+{
+    ht216_t *ht216 = (ht216_t *) priv;
+
+    cycles -= video_timing_get(&ht216->svga.timing)->read_b;
+    return ht216_core_read_off(ht216, addr - ht216->linear_base);
+}
+
+/* The hardware pointer (vgacore_t.pointer): 32x32 dots, an AND and an XOR
+   mask of 32 plane addresses each, plane 0 bit 7 leftmost. It acts on the
+   8 bits a dot sends to the DAC: 00h, FFh, the screen's or their inverse. */
+static int
+ht216_core_pointer(svga_t *svga, int line, int draw)
+{
+    ht216_t       *ht216 = (ht216_t *) svga->priv;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t *r     = ht216->ht_regs;
+    int            row   = (line >> (c->dscan ? 1 : 0)) - ht216->ptr_y;
+    const uint8_t *and_mask;
+    const uint8_t *xor_mask;
+    uint32_t       a;
+
+    if (!draw) {
+        c->keep_idx = (r[0xa5] & 0x80) && (row >= 0) && (row < 32);
+        return c->keep_idx;
+    }
+
+    a        = (((uint32_t) (r[0xff] & 0x60) << 11) | 0xc000 | ((uint32_t) r[0x94] << 6) | (uint32_t) row) << 2;
+    and_mask = &svga->vram[a & svga->vram_mask];
+    xor_mask = &svga->vram[(a | 0x80) & svga->vram_mask];
+    for (int i = 0; i < 32; i++) {
+        int       x    = ht216->ptr_x + i;
+        uint32_t *cell = vgacore_char_cell(svga, x / c->dots);
+        int       keep = and_mask[i >> 3] & (0x80 >> (i & 7));
+        int       inv  = xor_mask[i >> 3] & (0x80 >> (i & 7));
+
+        if ((cell == NULL) || (keep && !inv))
+            continue;
+        cell += (x % c->dots) * c->dot_div;
+        for (int j = 0; j < c->dot_div; j++) {
+            if (c->ext.hicolor)
+                cell[j] = keep ? (cell[j] ^ 0xffffff) : (inv ? 0xffffff : 0);
+            else
+                cell[j] = vgacore_idx_rgb(svga, keep ? (c->line_idx[&cell[j] - c->line_buf] ^ 0xff) : (inv ? 0xff : 0));
+        }
+    }
+    return 1;
+}
+
+/* An extension register (3C5h, index 80h and up). */
+static void
+ht216_core_ext_out(ht216_t *ht216, uint8_t idx, uint8_t val)
+{
+    svga_t    *svga = &ht216->svga;
+    vgacore_t *c    = (vgacore_t *) svga->vgacore;
+    uint8_t   *r    = ht216->ht_regs;
+    uint8_t    old  = r[idx];
+
+    switch (idx) {
+        case 0x83: /* the attribute controller's index and flip-flop */
+            vgacore_catch_up(svga);
+            svga->attraddr = val & 0x3f;
+            svga->attrff   = !!(val & 0x80);
+            vgacore_invalidate(svga);
+            break;
+
+        case 0xa0 ... 0xa3:
+            svga->latch.b[idx & 3] = ht216->bg_latch[idx & 3] = ht216->bg_latch[(idx & 3) | 4] = val;
+            break;
+
+        case 0xec ... 0xef:
+            ht216->fg_latch[idx & 3] = val;
+            break;
+        case 0xf0:
+            ht216->fg_latch[ht216->fg_plane_sel] = val;
+            ht216->fg_plane_sel                  = (ht216->fg_plane_sel + 1) & 3;
+            break;
+        case 0xf1:
+            ht216->bg_plane_sel = val & 3;
+            ht216->fg_plane_sel = (val & 0x30) >> 4;
+            break;
+        case 0xf2:
+            svga->latch.b[ht216->bg_plane_sel] = ht216->bg_latch[ht216->bg_plane_sel] = ht216->bg_latch[ht216->bg_plane_sel | 4] = val;
+            ht216->bg_plane_sel = (ht216->bg_plane_sel + 1) & 3;
+            break;
+
+        case 0x9f: /* the pointer's position, the four registers together */
+            r[0x9f]      = val;
+            ht216->ptr_x = ((r[0x9c] & 7) << 8) | r[0x9d];
+            ht216->ptr_y = ((r[0x9e] & 3) << 8) | val;
+            return;
+
+        case 0xa4: /* the clock selects: bits 2-3 are Misc Output's */
+            vgacore_catch_up(svga);
+            r[0xa4]       = val;
+            svga->miscout = (svga->miscout & ~0x0c) | (val & 0x0c);
+            ht216->misc   = svga->miscout;
+            svga_recalctimings(svga);
+            return;
+
+        case 0xc9:
+        case 0xcf:
+            r[idx] = val;
+            ht216_remap(ht216);
+            return;
+
+        case 0xcd:
+        case 0xf3:
+        case 0xfe:
+            r[idx]            = val;
+            c->ext.card_write = ht216_core_assist(ht216);
+            return;
+
+        case 0xe8:
+        case 0xe9:
+            ht216->bank_split = 1;
+            break;
+        case 0xf9:
+            ht216->bank_split = 0;
+            break;
+
+        case 0xa5:
+        case 0xc8:
+        case 0xca:
+        case 0xe0:
+        case 0xe2:
+        case 0xeb:
+        case 0xf6:
+        case 0xf8:
+        case 0xfc:
+            if (idx == 0xe0)
+                ht216->bank_split = 1;
+            else if ((idx == 0xf6) || (idx == 0xfc))
+                ht216->bank_split = 0;
+            if (old == val)
+                return;
+            vgacore_catch_up(svga);
+            r[idx] = val;
+            svga_recalctimings(svga);
+            if (idx == 0xc8)
+                ht216_remap(ht216);
+            return;
+
+        default:
+            break;
+    }
+    r[idx] = val;
+}
+
+/* 3B0h-3DFh; 0 when the common code is to go on with the port. */
+static int
+ht216_core_out(ht216_t *ht216, uint16_t addr, uint8_t val)
+{
+    svga_t *svga = &ht216->svga;
+
+    switch (addr) {
+        case 0x102 ... 0x107:
+        case 0x46e8:
+            return 0;
+
+        case 0x3c2:
+            ht216->misc       = val;
+            ht216->bank_split = 0;
+            ht216->ht_regs[0xa4] = (ht216->ht_regs[0xa4] & ~0x0c) | (val & 0x0c);
+            break;
+
+        case 0x3c4:
+            svga->seqaddr = val;
+            return 1;
+        case 0x3c5:
+            if (svga->seqaddr >= 0x80) {
+                if (ht216->ext_reg_enable)
+                    ht216_core_ext_out(ht216, svga->seqaddr, val);
+                return 1;
+            }
+            if (svga->seqaddr == 6) {
+                if (val == 0xea)
+                    ht216->ext_reg_enable = 1;
+                else if (val == 0xae)
+                    ht216->ext_reg_enable = 0;
+            }
+            if (svga->seqaddr > 4)
+                return 1;
+            break;
+
+        case 0x3c9:
+            if (ht216->ht_regs[0xe0] & 0x04)
+                val <<= 2;
+            fallthrough;
+        case 0x3c6 ... 0x3c8:
+            if (svga->ramdac != NULL) {
+                sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+                return 1;
+            }
+            break;
+        case 0x3cb:
+            if ((ht216->id == 0x7152) && ht216->mca) {
+                ht216->reg_3cb = val;
+                vgacore_catch_up(svga);
+                vgacore_set_ramdac_type(svga, (val & 0x20) ? RAMDAC_6BIT : RAMDAC_8BIT);
+            }
+            return 1;
+
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+    if ((addr == 0x3cf) && (svga->gdcaddr == 6) && (ht216->ht_regs[0xc8] & HT_REG_C8_XLAM))
+        ht216_remap(ht216); /* the linear aperture takes the window's place */
+    return 1;
+}
+
+static int
+ht216_core_in(ht216_t *ht216, uint16_t addr, uint8_t *ret)
+{
+    svga_t        *svga = &ht216->svga;
+    const uint8_t *r    = ht216->ht_regs;
+    uint8_t        idx  = svga->seqaddr;
+
+    switch (addr) {
+        case 0x102 ... 0x107:
+        case 0x46e8:
+            return 0;
+
+        case 0x3c4:
+            *ret = svga->seqaddr;
+            return 1;
+        case 0x3c5:
+            if (idx == 6) {
+                *ret = ht216->ext_reg_enable;
+                return 1;
+            }
+            if (idx < 0x80)
+                break;
+            *ret = 0xff;
+            if (!ht216->ext_reg_enable)
+                return 1;
+            *ret = r[idx];
+            switch (idx) {
+                case 0x83:
+                    *ret = (svga->attraddr & 0x3f) | (svga->attrff ? 0x80 : 0);
+                    break;
+                case 0x8e:
+                    *ret = ht216->id & 0xff;
+                    break;
+                case 0x8f:
+                    *ret = ht216->id >> 8;
+                    break;
+                case 0xa0 ... 0xa3:
+                    *ret = svga->latch.b[idx & 3];
+                    break;
+                case 0xa4:
+                    *ret = (r[0xa4] & ~0x0c) | (svga->miscout & 0x0c);
+                    break;
+                case 0xb4 ... 0xb7:
+                    if (HT_IS216(ht216))
+                        *ret = ht216->pos_regs[idx & 7];
+                    break;
+                case 0xec ... 0xef:
+                    *ret = ht216->fg_latch[idx & 3];
+                    break;
+                case 0xf0:
+                    *ret                = ht216->fg_latch[ht216->fg_plane_sel];
+                    ht216->fg_plane_sel = 0;
+                    break;
+                case 0xf2:
+                    *ret                = svga->latch.b[ht216->bg_plane_sel];
+                    ht216->bg_plane_sel = 0;
+                    break;
+                case 0xff:
+                    if (is286 && !HT_IS216(ht216))
+                        *ret |= 0x80;
+                    break;
+                default:
+                    break;
+            }
+            return 1;
+
+        case 0x3c6 ... 0x3c9:
+            if (svga->ramdac != NULL)
+                *ret = sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
+            else
+                *ret = vgacore_in(addr, svga);
+            if ((addr == 0x3c9) && (r[0xe0] & 0x04))
+                *ret >>= 2;
+            return 1;
+        case 0x3cb:
+            if ((ht216->id == 0x7152) && ht216->mca) {
+                *ret = ht216->reg_3cb;
+                return 1;
+            }
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if ((svga->crtcreg == 0x1f) && (!(addr & 0x20) == (svga->miscout & 0x01))) {
+                *ret = svga->crtc[0x0c] ^ 0xea;
+                return 1;
+            }
+            break;
+
+        default:
+            break;
+    }
+    *ret = vgacore_in(addr, svga);
+    return 1;
+}
+
+static void
+ht216_core_init(ht216_t *ht216)
+{
+    svga_t    *svga = &ht216->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, 0);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = ht216_core_clock;
+    c->timing_hook = ht216_core_timing;
+    c->cpu_bank    = ht216_core_bank;
+    c->mem_write   = ht216_core_data;
+    if (HT_IS216(ht216))
+        c->mem_read = ht216_core_latch;
+    c->pointer = ht216_core_pointer;
+    c->card    = ht216;
+
+    mem_mapping_set_handler(&svga->mapping, ht216_core_read, ht216_core_readw, NULL,
+                            ht216_core_write, ht216_core_writew, NULL);
+    mem_mapping_set_p(&svga->mapping, ht216);
+    mem_mapping_set_handler(&ht216->linear_mapping, ht216_core_read_linear, NULL, NULL,
+                            ht216_core_write_linear, ht216_core_writew_linear, NULL);
+    mem_mapping_set_p(&ht216->linear_mapping, ht216);
+    svga_recalctimings(svga);
+}
+
+static void
+ht216_core_reset(ht216_t *ht216)
+{
+    const ht216_t *rs = ht216->reset_state;
+
+    mem_mapping_disable(&ht216->linear_mapping);
+    memset(ht216->svga.vram, 0x00, ht216->svga.vram_max + 8);
+    memcpy(ht216->ht_regs, rs->ht_regs, sizeof(ht216->ht_regs));
+    memcpy(ht216->pos_regs, rs->pos_regs, sizeof(ht216->pos_regs));
+    memset(ht216->bg_latch, 0x00, sizeof(ht216->bg_latch));
+    memset(ht216->fg_latch, 0x00, sizeof(ht216->fg_latch));
+    ht216->svga.latch.d[0] = 0;
+    ht216->bg_plane_sel = ht216->fg_plane_sel = 0;
+    ht216->ext_reg_enable = 0;
+    ht216->bank_split     = 0;
+    ht216->ptr_x = ht216->ptr_y = 0;
+    ht216->misc    = 0;
+    ht216->ctl     = rs->ctl;
+    ht216->reg_3cb = rs->reg_3cb;
+    ht216->svga.bpp     = 8;
+    ht216->svga.seqaddr = 0;
+    vgacore_set_ramdac_type(&ht216->svga, RAMDAC_6BIT);
+    vgacore_reset(&ht216->svga);
+    mem_mapping_disable(&ht216->svga.mapping);
+}
+
 static uint8_t
 radius_mca_read(const uint16_t port, void *priv)
 {
@@ -1830,7 +2616,10 @@ ht216_reset(void *priv)
 {
     ht216_t *ht216 = (ht216_t *) priv;
 
-    if (ht216->reset_state != NULL) {
+    if (ht216->core) {
+        if (ht216->reset_state != NULL)
+            ht216_core_reset(ht216);
+    } else if (ht216->reset_state != NULL) {
         ht216_disable_handlers(ht216);
         ht216_log("HT216 reset.\n");
         ht216->svga.bpp = 8;
@@ -1863,10 +2652,12 @@ ht216_init(const device_t *info, uint32_t mem_size, int has_rom)
     else
         video_inform_card(&svga->timing, &timing_v7vga_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    ht216->core = !vgacore_legacy_forced();
+
     svga_init(info, svga, ht216, mem_size,
-              ht216_recalctimings,
+              ht216->core ? NULL : ht216_recalctimings,
               ht216_in, ht216_out,
-              ht216_hwcursor_draw,
+              ht216->core ? NULL : ht216_hwcursor_draw,
               NULL);
 
     switch (has_rom) {
@@ -1936,6 +2727,10 @@ ht216_init(const device_t *info, uint32_t mem_size, int has_rom)
     svga->bpp     = 8;
     svga->miscout = 0;
     ht216->misc   = svga->miscout;
+    /* Beige: the GC205's switch 4: its BIOS uses the extended registers only with it
+       reading 1 (the 1024i's BIOS does with its switch 8 reading 0). */
+    if (ht216->id == 0x7070)
+        ht216->ht_regs[0xf7] = 0x08;
     svga->hwcursor.cur_ysize = 32;
     ht216->vram_mask         = mem_size - 1;
     svga->decode_mask        = mem_size - 1;
@@ -1997,6 +2792,9 @@ ht216_init(const device_t *info, uint32_t mem_size, int has_rom)
     ht216->ht_regs[0x94] = 0xff;
 
     svga->adv_flags = 0;
+
+    if (ht216->core)
+        ht216_core_init(ht216);
 
     if (!ht216->mca)
         ht216_disable(ht216, 0x0102);
@@ -2096,6 +2894,7 @@ ht216_close(void *priv)
 {
     ht216_t *ht216 = (ht216_t *) priv;
 
+    vgacore_close(&ht216->svga);
     svga_close(&ht216->svga);
 
     free(ht216->reset_state);

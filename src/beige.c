@@ -224,6 +224,7 @@ int      confirm_reset                          = 1;              /* (G) enable 
 int      confirm_exit                           = 1;              /* (G) enable exit confirmation */
 int      confirm_save                           = 1;              /* (G) enable save confirmation */
 int      chd_precache_level                     = 0;              /* (G) CHD precache level */
+int      vga_legacy_core                        = 0;              /* (G) Beige: EGA/VGA cards use the old core, not vid_vga_core.c */
 int      soundcanvas_hide_panel                 = 0;              /* (G) Beige: don't open the Sound Canvas panel when its board starts */
 char     status_icon_order[256]                 = { 0 };          /* (G) Beige: status bar icon groups, in order */
 int      pit_mode                               = -1;             /* (C) force setting PIT mode */

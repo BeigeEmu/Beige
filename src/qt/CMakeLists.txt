@@ -186,6 +186,8 @@ add_library(ui STATIC
     qt_preferenceskeybindings.ui
     qt_preferencesstatusbar.cpp
     qt_preferencesstatusbar.hpp
+    qt_preferencescores.cpp
+    qt_preferencescores.hpp
     qt_preferencesmanager.cpp
     qt_preferencesmanager.hpp
     qt_preferencesmanager.ui

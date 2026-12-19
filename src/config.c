@@ -199,6 +199,8 @@ load_global_emulator(void)
 
     soundcanvas_hide_panel = ini_section_get_int(cat, "soundcanvas_hide_panel", 0);
 
+    vga_legacy_core = !!ini_section_get_int(cat, "vga_legacy_core", 0);
+
     p = ini_section_get_string(cat, "status_icon_order", "");
     snprintf(status_icon_order, sizeof(status_icon_order), "%s", p);
 
@@ -3884,6 +3886,11 @@ save_global_emulator(void)
         ini_section_set_int(cat, "soundcanvas_hide_panel", soundcanvas_hide_panel);
     else
         ini_section_delete_var(cat, "soundcanvas_hide_panel");
+
+    if (vga_legacy_core)
+        ini_section_set_int(cat, "vga_legacy_core", vga_legacy_core);
+    else
+        ini_section_delete_var(cat, "vga_legacy_core");
 
     if (status_icon_order[0])
         ini_section_set_string(cat, "status_icon_order", status_icon_order);

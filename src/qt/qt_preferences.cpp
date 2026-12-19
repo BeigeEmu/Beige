@@ -44,6 +44,7 @@ extern "C" {
 #include "qt_preferencesinput.hpp"
 #include "qt_preferenceskeybindings.hpp"
 #include "qt_preferencesstatusbar.hpp"
+#include "qt_preferencescores.hpp"
 #include "qt_preferencesmanager.hpp"
 #include "qt_defs.hpp"
 
@@ -74,12 +75,19 @@ static const QVector<PagedDialog::Page> preferencesPages = {
     { "Status bar",   "floppy_and_cdrom_drives" },
 };
 
+extern class MainWindow *main_window;
+
+static const PagedDialog::Page coresPage   = { "Cores", "processor" };
 static const PagedDialog::Page managerPage = { "VM Manager", "Beige-gray" };
 
 static QVector<PagedDialog::Page>
 pageList(bool showManager)
 {
     QVector<PagedDialog::Page> pages = preferencesPages;
+
+    /* Beige: a machine's own choice, so not in the VM manager's window. */
+    if (main_window != nullptr)
+        pages.insert(2, coresPage);
 
     if (showManager)
         pages.append(managerPage);
@@ -131,6 +139,8 @@ Preferences::Preferences(bool showManager, bool machinesRunning, QWidget *parent
 {
     general                   = new PreferencesGeneral(this);
     emulator                  = new PreferencesEmulator(this);
+    if (main_window != nullptr)
+        cores                 = new PreferencesCores(this);
     sound                     = new PreferencesSound(this);
     input                     = new PreferencesInput(this);
     key_bindings              = new PreferencesKeyBindings(this);
@@ -138,6 +148,8 @@ Preferences::Preferences(bool showManager, bool machinesRunning, QWidget *parent
 
     pageStack()->addWidget(general);
     pageStack()->addWidget(emulator);
+    if (cores)
+        pageStack()->addWidget(cores);
     pageStack()->addWidget(sound);
     pageStack()->addWidget(input);
     pageStack()->addWidget(key_bindings);
@@ -164,6 +176,8 @@ Preferences::save()
     status_bar->save(); /* first: the emulator page's save rebuilds the status bar */
     general->save();
     emulator->save();
+    if (cores)
+        cores->save();
     sound->save();
     input->save();
     key_bindings->save();
