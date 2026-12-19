@@ -268,7 +268,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   isochronous streams (USB audio at full speed via UHCI; high speed via EHCI iTDs,
   high-bandwidth endpoints included; no siTDs -- full-speed devices use the companion),
   high-speed devices shown at full speed on USB 1.1 ports (`usb_speed.c`) -- the
-  VMware-style connect prompt and USB menu in `src/qt/qt_usb_manager.cpp`, and an
+  VMware-style connect prompt and USB menu in `src/qt/qt_usb_manager.cpp` (it asks only about devices plugged in
+  after the start; `usb_watch.c` tells, since a listing through UsbDk fails or silently lacks devices while another
+  process, e.g. a second VM, lists too: the start ends once 5 listings agree, a device is gone after 4 without it), and an
   activity trace (USB menu / BEIGE_USB_TRACE=1) to usb_trace.txt. The PIIX3's and PIIX4's own USB
   functions (82371SB function 2, 8086:7020 rev 01h; 82371AB/EB 8086:7112) are this UHCI too
   (`uhci_onboard_create()`, made by `intel_piix.c` for types 3 and 4; the other southbridges go

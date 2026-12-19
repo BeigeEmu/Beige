@@ -125,6 +125,17 @@ if(BUILD_TESTING)
     )
     add_test(NAME Usb.hid COMMAND usb_hid_tests)
 
+    # What was plugged in and pulled, from listings that fail or lack devices.
+    add_executable(usb_watch_tests
+        usb_watch_test.c
+        ../../src/usb/usb_watch.c
+    )
+    target_include_directories(usb_watch_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Usb.watch COMMAND usb_watch_tests)
+
     find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
         pkg_check_modules(LIBUSB_TEST QUIET libusb-1.0)

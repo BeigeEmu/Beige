@@ -512,7 +512,7 @@ test_iso_stops_on_set_interface(void)
     fake_iso_abandon_round();
 }
 
-/* A listing that fails (UsbDk held by another process) gives no devices and
+/* A listing that fails (UsbDk held by another process) says so and
    frees nothing; the next poll lists again. */
 static void
 test_list_fails(void)
@@ -522,7 +522,7 @@ test_list_fails(void)
 
     list_fails = 1;
     for (int i = 0; i < 3; i++)
-        CHECK(usbn_host_list(info, 4) == 0, "a failed listing gives no devices");
+        CHECK(usbn_host_list(info, 4) < 0, "a failed listing says so");
     CHECK(usbn_host_open(0x1234, 0x5678, err, sizeof(err)) == NULL, "nor opens one");
     CHECK(bad_frees == 0, "and frees no list (%d)", bad_frees);
     list_fails = 0;
