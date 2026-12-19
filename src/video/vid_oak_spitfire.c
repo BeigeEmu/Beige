@@ -234,6 +234,8 @@ spitfire_recalctimings(svga_t *svga)
 
 /* ---- Extended registers (3DE/3DF) ---------------------------------------- */
 
+static void spitfire_core_set_banks(spitfire_t *spf);
+
 static void
 spitfire_update_banks(spitfire_t *spf)
 {
@@ -248,6 +250,8 @@ spitfire_update_banks(spitfire_t *spf)
         svga->read_bank  = (spf->regs[0x23] & 0x7f) << 16;
         svga->write_bank = (spf->regs[0x24] & 0x7f) << 16;
     }
+    if (svga->vgacore)
+        spitfire_core_set_banks(spf);
 }
 
 /* 64317 ER17h bit 0 (flip latch) goes off when the display start changes */
@@ -735,6 +739,7 @@ spitfire_core_timing(svga_t *svga)
     const int      bpp  = spitfire_bpp(spf);
     const int      vmul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
 
+    spitfire_core_set_banks(spf);
     if (er[0x30] & 0x01)
         c->vtotal += 0x400 * vmul;
     if (er[0x30] & 0x02) /* (the display's end has no bit 10) */
@@ -865,7 +870,8 @@ spitfire_core_out(spitfire_t *spf, uint16_t addr, uint8_t val)
     if (gr6 != svga->gdcreg[6]) {
         spitfire_update_mem(spf);
         svga_recalctimings(svga); /* text or graphics */
-    }
+    } else if ((addr == 0x3c5) && (svga->seqaddr == 4))
+        spitfire_core_set_banks(spf);
 }
 
 /* The banks (23h reads, 24h writes). Past the fitted memory there is nothing, not the memory
@@ -878,6 +884,23 @@ spitfire_core_bank(svga_t *svga, uint32_t a, int write)
     const uint32_t at   = ((a + bank) << (c4 ? 0 : 2)) & svga->decode_mask;
 
     return (at < svga->vram_max) ? bank : 0x80000000u;
+}
+
+/* The core adds the banks itself (faster) while nothing in the window can be past the memory. */
+static void
+spitfire_core_set_banks(spitfire_t *spf)
+{
+    svga_t        *svga = &spf->svga;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint32_t bank = (svga->read_bank > svga->write_bank) ? svga->read_bank : svga->write_bank;
+    const int      c4   = (svga->seqregs[4] & 0x08) || (spf->regs[0x21] & 0x04);
+    const uint32_t end  = (bank + ((svga->gdcreg[6] & 0x0c) ? 0x10000 : 0x20000)) << (c4 ? 0 : 2);
+    const int      over = end > svga->vram_max;
+
+    if (over != (c->cpu_bank != NULL)) {
+        c->cpu_bank = over ? spitfire_core_bank : NULL;
+        vgacore_path_changed(svga);
+    }
 }
 
 static void
@@ -894,6 +917,7 @@ spitfire_core_init(spitfire_t *spf)
     c->cpu_bank    = spitfire_core_bank;
     c->card        = spf;
     svga_recalctimings(svga);
+    spitfire_core_set_banks(spf);
 }
 
 /* ---- PCI ------------------------------------------------------------------ */
