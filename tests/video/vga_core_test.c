@@ -2600,6 +2600,261 @@ test_frame_limit(void)
     CHECK((blits - b) >= (int) (t / 4000), "CRTC 0: only %d frames shown in %d us", blits - b, (int) t);
 }
 
+/* Random register and memory traffic, the same with lines skipped as unchanged
+   and with every line drawn (BEIGE_VGA_NO_SKIP): the pictures must be the same
+   at every step, whatever the registers, a card's extensions and the place on
+   the line the changes come at. */
+static uint32_t trf_x;
+static int      rnd_ext[24];
+
+static uint32_t
+trf(void)
+{
+    trf_x ^= trf_x << 13;
+    trf_x ^= trf_x >> 17;
+    trf_x ^= trf_x << 5;
+    return trf_x;
+}
+
+static void
+rnd_hook(svga_t *svga)
+{
+    vgacore_t *c = CORE(svga);
+    const int *x = rnd_ext;
+
+    c->ext.pix8       = x[0];
+    c->ext.hicolor    = x[1];
+    c->ext.mem_org    = x[2];
+    c->ext.org_v7     = x[3];
+    c->ext.ma_wrap    = x[4];
+    c->ext.ma_mask    = x[5] ? 0x3ffff : 0xffffffff;
+    c->ext.xattr      = x[6];
+    c->ext.ol_row     = x[7];
+    c->ext.cur_steady = x[8];
+    c->ext.cur_xor    = x[9];
+    c->ext.font_plane = x[10];
+    c->ext.font_sel   = x[11];
+    c->ext.rows_x2    = x[12];
+    c->ext.no_border  = x[13];
+    c->ext.pix4p      = x[14];
+    c->ext.pix2       = x[15];
+    c->ext.start_hi   = x[16] << 16;
+    c->ext.cursor_hi  = x[16] << 16;
+    c->ext.ilace      = x[17];
+    c->ext.oe_page    = x[18];
+    if (x[0] == 2)
+        c->dots = 4;
+}
+
+static void
+rnd_new_ext(void)
+{
+    static const int depth[4] = { 0, 15, 16, 24 };
+    int             *x        = rnd_ext;
+
+    memset(rnd_ext, 0, sizeof(rnd_ext));
+    switch (trf() % 5) {
+        case 0:
+            x[0] = 1 + (trf() & 1);
+            x[1] = depth[trf() & 3];
+            break;
+        case 1:
+            x[14] = 1;
+            break;
+        case 2:
+            x[15] = 1 + (trf() & 1);
+            break;
+        default:
+            break;
+    }
+    x[2] = trf() % 6;
+    x[3] = (x[2] == 5) ? (int) (trf() & 0x0f) : 0;
+    x[4] = trf() & 1;
+    x[5] = trf() & 1;
+    x[6] = (trf() & 3) ? 0 : (int) (trf() % 3);
+    x[7] = trf() & 31;
+    for (int i = 8; i < 14; i++)
+        x[i] = (trf() & 3) ? 0 : (int) (trf() & ((i == 10) ? 3 : ((i == 11) ? 7 : 1)));
+    x[16] = trf() & 3;
+    x[17] = !(trf() & 3);
+    x[18] = trf() & 1;
+}
+
+/* One round; a hash of the picture after each step in hash[]. */
+static void
+rnd_round(int round, uint64_t *hash, int steps)
+{
+    static const uint8_t crtcs[8] = { 10, 11, 12, 13, 14, 15, 15, 19 };
+    static const uint8_t geo[6]   = { 8, 9, 0x14, 0x17, 0x18, 7 };
+    int                  kind;
+    uint32_t             near;
+
+    trf_x      = 0x9e3779b9u * (uint32_t) (round + 1);
+    kind       = trf() % 3; /* VGA, EGA, a card */
+    setup_vram = ((kind == 2) ? 512 : 256) << 10;
+    setup((kind == 1) ? VGACORE_EGA : 0);
+    for (int i = 0; i < 256; i++)
+        sv.pallook[i] = trf() & 0xffffff;
+    for (uint32_t i = 0; i < sv.vram_max; i += 4) {
+        uint32_t v = trf();
+        memcpy(&sv.vram[i], &v, 4);
+    }
+    memset(rnd_ext, 0, sizeof(rnd_ext));
+    if (kind == 2) {
+        CORE(&sv)->timing_hook = rnd_hook;
+        rnd_new_ext();
+    }
+    switch (trf() % 3) {
+        case 0:
+            set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+            break;
+        case 1:
+            set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+            break;
+        default:
+            set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+            break;
+    }
+    vgacore_recalctimings(&sv);
+    run_frames(2);
+    near = trf() & 0x7fff;
+
+    for (int s = 0; s < steps; s++) {
+        uint64_t h   = 14695981039346656037ULL;
+        int      ops = trf() % ((trf() & 3) ? 4 : 40);
+
+        if (trf() & 1)
+            tsc += (line_time(CORE(&sv)) >> 32) * (trf() & 255) / 300;
+        for (int k = 0; k < ops; k++) {
+            uint32_t t    = trf() % 100;
+            uint32_t win  = sv.gdcreg[6] & 0x0c;
+            uint32_t a    = ((win == 0x0c) ? 0xb8000 : ((win == 8) ? 0xb0000 : 0xa0000)) + ((near + (trf() & 0x3ff)) & 0x7fff);
+            int      crt  = (sv.miscout & 1) ? 0x3d4 : 0x3b4;
+            int      i;
+
+            if (t < 25)
+                vgacore_write(a, trf(), &sv);
+            else if (t < 50)
+                vgacore_writew(a, trf(), &sv);
+            else if (t < 55)
+                (void) vgacore_readw(a, &sv);
+            else if (t < 62) {
+                i = trf() % 5;
+                out(0x3ce, i);
+                out(0x3cf, trf());
+            } else if (t < 66) {
+                out(0x3c4, 2);
+                out(0x3c5, trf());
+            } else if (t < 78) {
+                i = crtcs[trf() & 7];
+                out(crt, i);
+                out(crt + 1, (i == 14) ? 0 : ((i < 12) ? (trf() & 0x1f) : trf()));
+            } else if (t < 82) {
+                i = geo[trf() % 6];
+                out(crt, i);
+                out(crt + 1, sv.crtc[i] ^ (1 << (trf() & 7)));
+            } else if (t < 86) {
+                in(crt + 6);
+                out(0x3c0, trf() % 21);
+                out(0x3c0, trf() & 0x3f);
+                out(0x3c0, 0x20);
+            } else if (t < 89)
+                set_dac(trf() & 255, trf(), trf(), trf());
+            else if (t < 92) {
+                out(0x3c4, 1);
+                out(0x3c5, sv.seqregs[1] ^ (1 << (trf() % 6)));
+            } else if (t < 94)
+                out(0x3c2, sv.miscout ^ (1 << (trf() & 7)) ^ 0);
+            else if ((t < 96) && (kind == 2)) {
+                vgacore_catch_up(&sv);
+                rnd_new_ext();
+                vgacore_recalctimings(&sv);
+            } else
+                in(crt + 6);
+        }
+        run_lines((trf() & 3) ? (trf() % 12) : (trf() % 1200));
+        for (int i = 0; i < (900 * 2048); i++)
+            h = (h ^ pix[i]) * 0x100000001b3ULL;
+        hash[s] = h;
+    }
+}
+
+#define RND_ROUNDS 24
+#define RND_STEPS  30
+
+static void
+test_random(void)
+{
+    static uint64_t want[RND_STEPS];
+    static uint64_t got[RND_STEPS];
+
+    for (int r = 0; r < RND_ROUNDS; r++) {
+        int bad = -1;
+
+        putenv("BEIGE_VGA_NO_SKIP=1");
+        rnd_round(r, want, RND_STEPS);
+        putenv("BEIGE_VGA_NO_SKIP=");
+        rnd_round(r, got, RND_STEPS);
+        for (int s = 0; (s < RND_STEPS) && (bad < 0); s++) {
+            if (want[s] != got[s])
+                bad = s;
+        }
+        CHECK(bad < 0, "random traffic, round %d: skipping lines changes the picture at step %d", r, bad);
+    }
+    setup_vram = 256 << 10;
+}
+
+/* Registers changed in the middle of a line. */
+static void
+test_mid_line(void)
+{
+    uint64_t t;
+    int      y;
+
+    /* A line about to be skipped as unchanged, and a card recalculating its
+       timings half way: the rest of the line is drawn the new way. */
+    memset(rnd_ext, 0, sizeof(rnd_ext));
+    setup(0);
+    CORE(&sv)->timing_hook = rnd_hook;
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    set_dac(0x3f, 10, 20, 30);
+    set_dac(0xff, 40, 50, 60);
+    memset(sv.vram, 0xff, sv.vram_max);
+    run_frames(3);
+    while (CORE(&sv)->vc != 100)
+        run_lines(1);
+    y = CORE(&sv)->line_y;
+    t = line_time(CORE(&sv)) >> 32;
+    tsc += t / 2;
+    rnd_ext[0] = 1; /* 256 colours: FFh, not 0Fh */
+    vgacore_recalctimings(&sv);
+    run_lines(1);
+    CHECK(pix[(y * 2048) + CORE(&sv)->act_x + 600] == sv.pallook[0xff], "mid-line recalculation: the skipped line shows %08x, not %08x",
+          pix[(y * 2048) + CORE(&sv)->act_x + 600], sv.pallook[0xff]);
+
+    /* From 8 to 9 dots a character half way: black in the gap, not an earlier line. */
+    setup(0);
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    memset(sv.vram, 0xff, sv.vram_max);
+    vgacore_invalidate(&sv);
+    run_frames(2);
+    while (CORE(&sv)->vc != 100)
+        run_lines(1);
+    y = CORE(&sv)->line_y;
+    tsc += t / 4;
+    out(0x3c4, 1);
+    out(0x3c5, sv.seqregs[1] & ~1);
+    {
+        int d   = CORE(&sv)->drawn_chars;
+        int col = (d - CORE(&sv)->vis_hstart + CORE(&sv)->htotal) % CORE(&sv)->htotal;
+
+        run_lines(1);
+        CHECK((d > 4) && (d < 70), "mid-line width change: at character %d", d);
+        CHECK(pix[(y * 2048) + (col * 9) - 1] == 0, "mid-line width change: the gap shows %08x", pix[(y * 2048) + (col * 9) - 1]);
+        CHECK(pix[(y * 2048) + (col * 9)] != 0, "mid-line width change: nothing after the gap");
+    }
+}
+
 /* Preferences > Cores, and the environment variable over it. */
 static void
 test_core_choice(void)
@@ -2645,6 +2900,8 @@ main(void)
     test_ega_attr_3c1();
     test_ega_absent_memory();
     test_line_skip();
+    test_mid_line();
+    test_random();
     test_core_choice();
     test_card_hooks();
     test_svga_banks();
