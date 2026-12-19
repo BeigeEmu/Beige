@@ -646,6 +646,92 @@ test_ega_mode10(void)
     CHECK(in(0x3cf) == 0xff, "EGA registers are write-only");
 }
 
+/* The EGA's light pen: the character under it goes to CR10/11 when there is
+   light there; 3DB clears the latch, 3DC sets it by hand. */
+static double pen_fx;
+static double pen_fy;
+static int    pen_on;
+
+static int
+pen_test_pos(svga_t *svga, double *x, double *y)
+{
+    (void) svga;
+    *x = pen_fx;
+    *y = pen_fy;
+    return pen_on;
+}
+
+static int
+pen_test_lit(svga_t *svga, int x, int y)
+{
+    (void) svga;
+    return (px(x, y) & 0xffffff) != 0;
+}
+
+static void
+test_ega_lightpen(void)
+{
+    static const uint8_t crtc[25] = { 0x5b, 0x4f, 0x53, 0x37, 0x52, 0x00, 0x6c, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0x00, 0x5e, 0x2b, 0x5d, 0x28, 0x0f, 0x5f, 0x0a, 0xe3, 0xff };
+    static const uint8_t seq[5]   = { 0x03, 0x01, 0x0f, 0x00, 0x06 };
+    static const uint8_t gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0f, 0xff };
+    static const uint8_t attr[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3a,
+                                       0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x01, 0x00, 0x0f, 0x00, 0x00 };
+    const uint32_t       cell     = 100 * 80 + 10; /* line 100, dots 80-87 */
+    int                  over     = enable_overscan;
+    vgacore_t           *c;
+
+    for (enable_overscan = 0; enable_overscan < 2; enable_overscan++) {
+        setup(VGACORE_EGA);
+        c              = CORE(&sv);
+        c->ega_monitor = VGACORE_MON_ECD;
+        c->pen_pos     = pen_test_pos;
+        c->pen_lit     = pen_test_lit;
+        set_mode(0xa7, seq, crtc, attr, gc);
+        if (enable_overscan) {
+            pen_fx = (c->act_x + 83.5) / (c->out_w - 1);
+            pen_fy = (c->act_y + 100.5) / (c->out_h - 1);
+        } else {
+            pen_fx = 83.5 / (c->act_w - 1);
+            pen_fy = 100.5 / (c->act_h - 1);
+        }
+        pen_on = 1;
+        run_frames(2);
+        CHECK(!(in(0x3da) & 0x02), "no light under the pen: not triggered");
+        memset(&sv.vram[cell << 2], 0xff, 4);
+        pen_on = 0;
+        run_frames(2);
+        CHECK(!(in(0x3da) & 0x02), "the pen is off the screen: not triggered");
+        pen_on = 1;
+        vgacore_invalidate(&sv);
+        run_frames(2);
+        CHECK(in(0x3da) & 0x02, "light under the pen: triggered");
+        out(0x3d4, 0x10);
+        CHECK(in(0x3d5) == (cell >> 8), "CR10 %02x", in(0x3d5));
+        out(0x3d4, 0x11);
+        CHECK(in(0x3d5) == (cell & 0xff), "CR11 %02x", in(0x3d5));
+        out(0x3db, 0);
+        CHECK(!(in(0x3da) & 0x02), "3DB clears the latch");
+        run_frames(1); /* nothing drawn anew: the picture is still there */
+        CHECK(in(0x3da) & 0x02, "triggered again in the next frame, its lines skipped as unchanged");
+        pen_on = 0;
+        (void) in(0x3db);
+        CHECK(!(in(0x3da) & 0x02), "a read of 3DB clears it too");
+        run_lines(20);
+        out(0x3dc, 0);
+        CHECK(in(0x3da) & 0x02, "3DC sets the latch");
+        CHECK((c->lightpen >= c->ma_line) && (c->lightpen <= (c->ma_line + 80)), "3DC: the beam's address %04x", c->lightpen);
+        out(0x3bb, 0);
+        CHECK(in(0x3da) & 0x02, "3BB is not decoded in the colour map");
+    }
+    enable_overscan = over;
+    /* A VGA has no light pen. */
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    out(0x3dc, 0);
+    CHECK(!CORE(&sv)->lightpen_latched, "VGA: 3DC does nothing");
+}
+
 /* Mode 10h as the IBM EGA BIOS sets it with 64 KB ([E 63/146] column 10):
    odd/even graphics (SR04 00h, GR06 07h) with shift load (SR01 bit 2), so
    bytes 2n and 2n+1 sit in planes 0/2 and 1/3 at offset 2n and show as 16
@@ -3644,6 +3730,7 @@ main(void)
     test_status_and_irq();
     test_catch_up();
     test_ega_mode10();
+    test_ega_lightpen();
     test_ega_mode10_64k();
     test_ega_status_lines();
     test_ega_attr_3c1();

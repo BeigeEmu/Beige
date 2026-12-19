@@ -24,6 +24,8 @@
 #include <wchar.h>
 #include <beige/beige.h>
 #include <beige/device.h>
+#include <beige/machine.h>
+#include <beige/mouse.h>
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/rom.h>
@@ -60,6 +62,34 @@ typedef struct ega_core_t {
     uint8_t ati_regs[256];
     ati_eeprom_t eeprom;
 } ega_core_t;
+
+/* ---------------------------------------------------------------------------
+   The light pen (the "EGA lightpen" tablet, vid_ega.c)
+   ------------------------------------------------------------------------- */
+
+static int
+ega_pen_pos(svga_t *svga, double *x, double *y)
+{
+    if (!ega_lightpen_enabled || (mouse_tablet_in_proximity <= 0) || (mouse_get_input_monitor() != svga->monitor))
+        return 0;
+    mouse_get_abs_coords(x, y);
+    return 1;
+}
+
+static int
+ega_pen_lit(svga_t *svga, int x, int y)
+{
+    return svga->monitor->target_buffer && (ega_sample_luma(svga->monitor->target_buffer, x, y) >= ega_luma_threshold);
+}
+
+/* Input Status 1 bit 2 reads 0 while the pen's switch is pressed. */
+static uint8_t
+ega_pen_switch(uint16_t addr, uint8_t ret)
+{
+    if (((addr == 0x3ba) || (addr == 0x3da)) && ega_lightpen_enabled && tablet_get_buttons_ex())
+        ret &= ~0x04;
+    return ret;
+}
 
 /* ---------------------------------------------------------------------------
    Compaq EGA. No technical reference is at hand: these follow what its BIOS
@@ -226,7 +256,7 @@ sega_in(ega_core_t *ega, uint16_t addr, uint8_t *ret)
             return 1;
         case 0x3ba:
         case 0x3da:
-            *ret = vgacore_in(addr, svga) | 0xc0; /* bits 6-7 read 1 [p43] */
+            *ret = ega_pen_switch(addr, vgacore_in(addr, svga)) | 0xc0; /* bits 6-7 read 1 [p43] */
             return 1;
         case 0x3c0:
         case 0x3c1:
@@ -467,7 +497,10 @@ ega_core_in(uint16_t addr, void *priv)
                 break;
         }
     }
-    return vgacore_in(addr, &ega->svga);
+    ret = vgacore_in(addr, &ega->svga);
+    if (((ega->svga.miscout & 1) != 0) == (addr == 0x3da))
+        ret = ega_pen_switch(addr, ret);
+    return ret;
 }
 
 /* Make a card. A master of another card (JEGA's SuperEGA) has no ROM, no
@@ -478,6 +511,7 @@ ega_core_make(const device_t *info, int card, int monitor_type, int mem, int mas
 {
     ega_core_t *ega = calloc(1, sizeof(ega_core_t));
     vgacore_t  *c;
+    int         switches;
 
     ega->card = card;
     if (master)
@@ -516,7 +550,22 @@ ega_core_make(const device_t *info, int card, int monitor_type, int mem, int mas
     }
 
 no_rom:
-    video_inform_card(&ega->svga.timing, &timing_ega_core, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
+    video_inform_card(&ega->svga.timing, &timing_ega_core,
+                      ((ega->card == EGA_IBM) && !master) ? VIDEO_FLAG_TYPE_SEC : VIDEO_FLAG_TYPE_SPECIAL,
+                      video_monitor_pending);
+
+    /* IBM's as the second adapter, beside an MDA or a CGA: the other half of the switch table. */
+    switches = monitor_type & 0x0f;
+    if ((ega->card == EGA_IBM) && !master && (video_monitor_pending != video_primary_monitor)) {
+        const int primary = video_get_primary_flags(machine, gfxcard[0]);
+
+        switches = ega_secondary_switches(primary, monitor_type);
+        if (primary == VIDEO_FLAG_TYPE_CGA) {
+            if ((monitor_type & 0x0f) != 0x0b)
+                monitor_type = 0x0b | (DISPLAY_WHITE << 4);
+        } else if ((primary == VIDEO_FLAG_TYPE_MDA) && ((monitor_type & 0x0f) == 0x0b))
+            monitor_type = 0x09;
+    }
 
     if ((mem < 64) || (mem > 256))
         mem = 256;
@@ -527,9 +576,11 @@ no_rom:
     vgacore_init(&ega->svga, VGACORE_EGA | ((ega->card == EGA_ATI800P) ? VGACORE_BLANK_CLIP : 0));
     c       = ega->svga.vgacore;
     c->card = ega;
+    c->pen_pos = ega_pen_pos;
+    c->pen_lit = ega_pen_lit;
 
     /* SW1-SW4 (1 = open); the high nibble is the monochrome phosphor. */
-    c->ega_switches = monitor_type & 0x0f;
+    c->ega_switches = switches;
     switch (monitor_type & 0x0f) {
         case 0x0b:
             c->ega_monitor = VGACORE_MON_MD;
@@ -554,7 +605,7 @@ no_rom:
             break;
     }
     /* The adapter's own copy of the switches, for other code that reads it. */
-    egaswitches = monitor_type & 0x0f;
+    egaswitches = switches;
 
     if (!master)
         io_sethandler(0x03a0, 0x0040, ega_core_in, NULL, NULL, ega_core_out, NULL, NULL, ega);

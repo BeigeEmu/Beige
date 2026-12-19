@@ -2519,6 +2519,68 @@ blit_frame(svga_t *svga)
 }
 
 /* ---------------------------------------------------------------------------
+   The EGA's light pen. The pen sees the dot under it as the beam draws it:
+   the address counter's value there goes to CR10/11 and Input Status 1 bit 1
+   comes on, until a program clears the latch (3?B). An access to 3?C sets the
+   latch by hand.
+   ------------------------------------------------------------------------- */
+
+/* At the end of a display line: is the pen on it? */
+static void
+pen_line(svga_t *svga, vgacore_t *c)
+{
+    const vgacore_priv_t *p   = core_priv(c);
+    int                   dpc = c->dots * c->dot_div;
+    double                fx;
+    double                fy;
+    int                   x;
+    int                   y;
+    int                   row;
+
+    if (c->pen_hit || c->lightpen_latched || svga->override || !c->line_active || (c->line_y < 0) || (dpc <= 0) ||
+        !c->pen_pos(svga, &fx, &fy))
+        return;
+    /* The window is what blit_frame() shows. */
+    x   = enable_overscan ? (int) (fx * (c->out_w - 1)) : (c->act_x + (int) (fx * (c->act_w - 1)));
+    y   = enable_overscan ? (int) (fy * (c->out_h - 1)) : (c->act_y + (int) (fy * (c->act_h - 1)));
+    row = c->line_y << p->vdouble;
+    if ((y < row) || (y > (row + p->vdouble)) || (x < c->act_x) || (x >= (c->act_x + c->act_w)))
+        return;
+    c->pen_hit = 1;
+    c->pen_x   = x;
+    c->pen_y   = y;
+    c->pen_ma  = vgacore_char_ma(svga, ((x - c->act_x) * c->out_div) / dpc) & 0xffff;
+}
+
+/* The frame is drawn: is there light under the pen? */
+static void
+pen_frame(svga_t *svga, vgacore_t *c)
+{
+    if (c->pen_hit && !c->lightpen_latched && c->pen_lit && c->pen_lit(svga, c->pen_x, c->pen_y)) {
+        c->lightpen_latched = 1;
+        c->lightpen         = c->pen_ma;
+    }
+    c->pen_hit = 0;
+}
+
+/* 3?B clears the latch, 3?C sets it where the beam is: reads and writes alike. */
+static void
+pen_port(svga_t *svga, vgacore_t *c, uint16_t addr)
+{
+    int k;
+
+    if ((addr & 0x0f) == 0x0b)
+        c->lightpen_latched = 0;
+    else if (!c->lightpen_latched) {
+        k = beam_hc(svga) - c->skew;
+        if (k > c->hdispend)
+            k = c->hdispend;
+        c->lightpen         = vgacore_char_ma(svga, (k < 0) ? 0 : k) & 0xffff;
+        c->lightpen_latched = 1;
+    }
+}
+
+/* ---------------------------------------------------------------------------
    The line and frame sequencing
    ------------------------------------------------------------------------- */
 
@@ -2633,6 +2695,9 @@ vgacore_poll(void *priv)
     p->line_ctr++;
     last_row = (c->line_y >= 0) && (c->line_y == (c->vis_lines - 1));
 
+    if (c->pen_pos)
+        pen_line(svga, c);
+
     /* The counters for the next line. */
     if (c->vc < c->vdispend)
         advance_rows(svga, c);
@@ -2666,8 +2731,11 @@ vgacore_poll(void *priv)
     if (c->vc >= c->vtotal)
         frame_start(svga, c);
 
-    if (last_row || (!c->vis_lines && (c->vc == 0)))
+    if (last_row || (!c->vis_lines && (c->vc == 0))) {
+        if (c->pen_pos)
+            pen_frame(svga, c);
         blit_frame(svga);
+    }
 
     /* Legacy mirrors. */
     svga->vc       = c->vc;
@@ -2990,6 +3058,11 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
             /* Feature control: bits 0-1 drive the feature connector; nothing there. */
             c->feature_ctl = val;
             break;
+        case 0x3bb ... 0x3bc:
+        case 0x3db ... 0x3dc:
+            if (ega)
+                pen_port(svga, c, addr);
+            break;
 
         case 0x3c0:
         case 0x3c1:
@@ -3222,6 +3295,11 @@ vgacore_in(uint16_t addr, svga_t *svga)
                 if (c->lightpen_latched)
                     ret |= 0x02;
             }
+            break;
+        case 0x3bb ... 0x3bc:
+        case 0x3db ... 0x3dc:
+            if (ega)
+                pen_port(svga, c, addr);
             break;
 
         case 0x3c0:

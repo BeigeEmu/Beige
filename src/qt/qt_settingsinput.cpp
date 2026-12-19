@@ -220,6 +220,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
     int c           = 0;
     int has_int_kbd = !!machine_has_flags(machineId, MACHINE_KEYBOARD);
     int has_cga_pen = Settings::settings && Settings::settings->display && !!Settings::settings->display->isLightPenUsable();
+    int has_ega_pen = Settings::settings && Settings::settings->display && !!Settings::settings->display->isEgaLightPenUsable();
     const bool usb  = usb_offered(machineId);
 
     /* No USB controller now: the machine's usual keyboard instead of a USB one. */
@@ -320,6 +321,9 @@ SettingsInput::onCurrentMachineChanged(int machineId)
             continue;
 
         if (!has_cga_pen && !strcmp(tablet_get_internal_name(i), "cga_lightpen"))
+            continue;
+
+        if (!has_ega_pen && !strcmp(tablet_get_internal_name(i), "ega_lightpen"))
             continue;
 
         const QString &name = tablet.name;
