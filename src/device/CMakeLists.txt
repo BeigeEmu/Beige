@@ -123,6 +123,7 @@ add_library(dev OBJECT
     postcard.c
     radisys_config.c
     serial_backend.c
+    serial_board_generic.c
     serial_board_ibm.c
     serial_board_pc98.c
     serial_board_table.c
