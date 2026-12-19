@@ -1253,6 +1253,13 @@ ext_hook(svga_t *svga)
         case 38:
             c->ext.font_hi = 0x10000;
             break;
+        case 40: /* 2 colours at 16 dots an address, 45 addresses a row (Hercules graphics on a C&T card) */
+            c->ext.pix2     = ext_arg;
+            c->ext.row_step = 45;
+            break;
+        case 41: /* a font stored by row (the 82C452's extended text) */
+            c->ext.font_rows = 1;
+            break;
         case 39: /* the VRAM II's 256 colours: 8 bytes a character, counted in pairs of addresses */
             c->ext.mem_org = VGACORE_ORG_V7;
             c->ext.org_v7  = VGACORE_V7_EXT256 | VGACORE_V7_SEQ4 | VGACORE_V7_WORD8;
@@ -2571,6 +2578,52 @@ test_ext4(void)
     ptr_at = -1;
 }
 
+/* What the Chips & Technologies cards need of the core. */
+static void
+test_ct(void)
+{
+    vgacore_t *c;
+
+    for (ext_arg = 3; ext_arg <= 4; ext_arg++) {
+        int fg = (ext_arg == 3) ? 1 : 7;
+
+        c = ext_setup(40, 0, 0);
+        out(0x3d4, 0x17);
+        out(0x3d5, 0xa3); /* word mode */
+        sv.vram[0]                 = 0x80; /* address 0: plane 0, dots 0-7; plane 1, 8-15 */
+        sv.vram[1]                 = 0x41;
+        sv.vram[2]                 = 0xff; /* planes 2 and 3 (the font) show nowhere */
+        sv.vram[3]                 = 0xff;
+        sv.vram[(2 << 2) | 0]      = 0x01; /* the next address, dot 23 */
+        sv.vram[((45 * 2) << 2)]   = 0x80; /* the next row */
+        run_frames(2);
+        CHECK(px(c->act_x, c->act_y) == dac_px(fg) && px(c->act_x + 1, c->act_y) == dac_px(0), "2 colours, %d: plane 0 first, colour %08x", ext_arg, px(c->act_x, c->act_y));
+        CHECK(px(c->act_x + 8, c->act_y) == dac_px(0) && px(c->act_x + 9, c->act_y) == dac_px(fg) && px(c->act_x + 15, c->act_y) == dac_px(fg), "2 colours, %d: then plane 1", ext_arg);
+        CHECK(px(c->act_x + 16, c->act_y) == dac_px(0) && px(c->act_x + 23, c->act_y) == dac_px(fg), "2 colours, %d: 16 dots an address", ext_arg);
+        CHECK(px(c->act_x, c->act_y + 1) == dac_px(fg) && px(c->act_x + 16, c->act_y + 1) == dac_px(0), "2 colours, %d: a row of 45 addresses", ext_arg);
+        /* A write into a picture that stands still shows. */
+        vgacore_write(0xa0000, 0x00, &sv);
+        sv.vram[0] = 0x80;
+        run_frames(2);
+        vgacore_write(0xa0000, 0x7f, &sv);
+        run_frames(2);
+        CHECK(px(c->act_x, c->act_y) == dac_px(0) && px(c->act_x + 1, c->act_y) == dac_px(fg), "2 colours, %d: a later write is drawn", ext_arg);
+    }
+
+    c = ext_setup(41, 0, 0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    for (int i = 0; i < 80; i++) {
+        sv.vram[i << 3]       = 0x41;
+        sv.vram[(i << 3) | 1] = (i & 1) ? 0x0e : 0x05;
+    }
+    sv.vram[((0 * 256 + 0x41) << 2) | 2] = 0x80;
+    sv.vram[((3 * 256 + 0x41) << 2) | 2] = 0x40;
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == dac_px(0x05) && px(c->act_x + 1, c->act_y) == dac_px(0), "font_rows: row 0 at byte 41h: %08x", px(c->act_x, c->act_y));
+    CHECK(px(c->act_x, c->act_y + 3) == dac_px(0) && px(c->act_x + 1, c->act_y + 3) == dac_px(0x05), "font_rows: row 3 at 341h");
+    CHECK(px(c->act_x + 9, c->act_y) != dac_px(0), "font_rows: one map for both halves of the colours");
+}
+
 /* A CRTC with all registers 0 makes hundreds of thousands of frames a second:
    at most 500 are shown; every frame of a real mode is. */
 static void
@@ -2628,6 +2681,7 @@ main(void)
     test_ext2();
     test_ext3();
     test_ext4();
+    test_ct();
     test_ksc5601();
     test_mode3_geometry();
     test_mode3_text();

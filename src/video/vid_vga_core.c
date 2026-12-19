@@ -1346,7 +1346,8 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
         uint8_t  bg     = at >> 4;
         uint32_t fontoff = (at & 0x08) ? x->font_a : x->font_b;
         int      fplane = 2 + ((c->ext.font_plane >> ((at & 0x08) ? 0 : 1)) & 1);
-        uint8_t  font   = svga->vram[(((fontoff | ((uint32_t) ch << 5) | (x->row & 0x1f)) & x->pmask) << 2) | fplane];
+        uint32_t glyph  = c->ext.font_rows ? (x->font_b | ((uint32_t) (x->row & 0x1f) << 8) | ch) : (fontoff | ((uint32_t) ch << 5) | (x->row & 0x1f));
+        uint8_t  font   = svga->vram[((glyph & x->pmask) << 2) | fplane];
         int      on_all = 0;
         int      inv    = 0;
         uint8_t  ofg;
@@ -1420,7 +1421,13 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
             }
         }
 
-        if (c->ext.pix2 == 2) {
+        if (c->ext.pix2 > 2) {
+            uint8_t v1 = (k & 1) ? p1 : p0;
+            uint8_t fg = lut[(c->ext.pix2 == 4) ? 7 : 1];
+
+            for (int i = 0; i < 8; i++)
+                out[i] = (v1 & (0x80 >> i)) ? fg : lut[0];
+        } else if (c->ext.pix2 == 2) {
             uint8_t lo = (k & 1) ? p1 : p0;
             uint8_t hi = (k & 1) ? p3 : p2;
 
@@ -1496,7 +1503,7 @@ fast_kind(const svga_t *svga, const vgacore_t *c, const vgacore_priv_t *p, int p
     if (c->ext.pix2 || x->sload)
         return FAST_NONE;
     if (!x->mode)
-        return (c->ext.hicolor || c->ext.xattr || c->ext.font_plane) ? FAST_NONE : FAST_TEXT;
+        return (c->ext.hicolor || c->ext.xattr || c->ext.font_plane || c->ext.font_rows) ? FAST_NONE : FAST_TEXT;
     if ((x->mode == 1) && x->col8 && p->acg_plain)
         return c->ext.hicolor ? FAST_HI : FAST_COL8;
     if (c->ext.hicolor)
@@ -2144,7 +2151,7 @@ step_row(svga_t *svga, vgacore_t *c)
     c->dscan_ff = 0;
     if (c->row_scan >= (c->ext.rows_x2 ? (((svga->crtc[0x09] & 0x1f) << 1) | 1) : (svga->crtc[0x09] & 0x1f))) {
         c->row_scan = 0;
-        c->ma_row += (uint32_t) (svga->crtc[0x13] | c->ext.row_hi) * c->ext.row_mul;
+        c->ma_row += c->ext.row_step ? c->ext.row_step : ((uint32_t) (svga->crtc[0x13] | c->ext.row_hi) * c->ext.row_mul);
     } else
         c->row_scan = (c->row_scan + 1) & 0x1f;
 }
