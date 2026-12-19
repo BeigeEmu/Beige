@@ -240,11 +240,11 @@ out_rgb(svga_t *svga, vgacore_t *c, uint8_t idx)
     return svga->pallook[idx & svga->dac_mask];
 }
 
-/* Bytes a pixel of a high colour DAC takes (ext.hicolor). */
+/* Bytes a pixel of a high colour DAC takes (ext.hicolor): 32 has a fourth that does not show. */
 static inline int
 hicolor_bytes(const vgacore_t *c)
 {
-    return (c->ext.hicolor == 24) ? 3 : 2;
+    return (c->ext.hicolor == 32) ? 4 : ((c->ext.hicolor == 24) ? 3 : 2);
 }
 
 /* Its pixel, from those bytes: past the mask, and past the palette unless
@@ -258,14 +258,14 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
     uint8_t  bi;
 
     if (!c->ext.hicolor_lut) {
-        if (c->ext.hicolor == 24)
-            return makecol32(b[2], b[1], b[0]);
+        if (c->ext.hicolor >= 24)
+            return c->ext.hicolor_rgb ? makecol32(b[0], b[1], b[2]) : makecol32(b[2], b[1], b[0]);
         return (c->ext.hicolor == 15) ? video_15to32[v] : video_16to32[v];
     }
-    if (c->ext.hicolor == 24) {
-        ri = b[2];
+    if (c->ext.hicolor >= 24) {
+        ri = b[c->ext.hicolor_rgb ? 0 : 2];
         gi = b[1];
-        bi = b[0];
+        bi = b[c->ext.hicolor_rgb ? 2 : 0];
     } else if (c->ext.hicolor == 16) {
         ri = (v >> 8) & 0xf8;
         gi = (v >> 3) & 0xfc;
@@ -435,6 +435,23 @@ vgacore_char_cell(svga_t *svga, int k)
     if ((col * dpc + dpc) > VGACORE_LINE_MAX)
         return NULL;
     return &c->line_buf[col * dpc];
+}
+
+int
+vgacore_char_cursor(svga_t *svga, int k)
+{
+    vgacore_t       *c = CORE(svga);
+    const ser_ctx_t *x = &core_priv(c)->sx;
+
+    return x->cur_row && (char_ma(c, x, k) == x->cursor);
+}
+
+uint32_t
+vgacore_text_rgb(svga_t *svga, int colour)
+{
+    vgacore_t *c = CORE(svga);
+
+    return out_rgb(svga, c, core_priv(c)->ac_lut[colour & 0x0f]);
 }
 
 void
@@ -794,10 +811,16 @@ vgacore_set_poll(svga_t *svga)
    Rendering
    ------------------------------------------------------------------------- */
 
+/* The cursor's phase counts in text only, the attribute's in text or where
+   graphics blink (AR10 bit 3). The mode is the one last drawn with: a register
+   that changes it makes the record old on its own (reg_gen). */
 static inline uint8_t
-line_flags(vgacore_t *c)
+line_flags(const svga_t *svga, vgacore_t *c)
 {
-    return (c->line_active ? 1 : 0) | (c->cursor_blink_on ? 2 : 0) | (c->attr_blink_on ? 4 : 0);
+    int text = (core_priv(c)->sx.mode == 0);
+
+    return (c->line_active ? 1 : 0) | ((text && c->cursor_blink_on) ? 2 : 0) |
+           (((text || (svga->attrregs[0x10] & 0x08)) && c->attr_blink_on) ? 4 : 0);
 }
 
 /* The record of the current line: each field of an interlaced picture has
@@ -835,7 +858,7 @@ vgacore_setup_line(svga_t *svga)
         const line_rec_t *r = line_rec(c);
 
         if (r->gen && (r->reg_gen == p->reg_gen) && (r->ma_line == c->ma_line) && (r->line_y == c->line_y) &&
-            (r->row_scan == c->row_scan) && (r->pan == c->line_pan) && (r->flags == line_flags(c))) {
+            (r->row_scan == c->row_scan) && (r->pan == c->line_pan) && (r->flags == line_flags(svga, c))) {
             uint64_t m = r->mask;
 
             p->line_skip = 1;
@@ -968,7 +991,7 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
            blue-on-black attribute (as the monochrome adapter's underline). */
         x->ul_row    = (row == (cr[0x14] & 0x1f));
         /* Cursor: the foreground colour over rows start..end. */
-        x->cursor    = (((uint32_t) cr[0x0e] << 8) | cr[0x0f] | c->ext.cursor_hi) + ((cr[0x0b] >> 5) & 3);
+        x->cursor    = (((uint32_t) cr[0x0e] << 8) | cr[0x0f] | c->ext.cursor_hi) + ((cr[0x0b] >> 5) & 3) + c->ext.cursor_add;
         x->cur_row   = 0;
         if (!(cr[0x0a] & 0x20) && c->cursor_blink_on) {
             if (ega) {
@@ -1019,6 +1042,10 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
             out[i + 4] = pl2 >> (i << 3);
         }
         out[8] = 0;
+        if (c->ext.col8_ar14 && (svga->attrregs[0x10] & 0x80)) {
+            for (int i = 0; i < 8; i++)
+                out[i] = (out[i] & 0x0f) | ((svga->attrregs[0x14] & 0x0f) << 4);
+        }
         return;
     }
 
@@ -1113,6 +1140,8 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
             /* 8-bit colour: two 4-bit values a pixel, each pixel two dots. */
             for (int i = 0; i < 8; i += 2) {
                 uint8_t px = ((lut[(v >> (i << 3)) & 0xf] & 0x0f) << 4) | (lut[(v >> ((i + 1) << 3)) & 0xf] & 0x0f);
+                if (c->ext.col8_ar14 && (svga->attrregs[0x10] & 0x80))
+                    px = (px & 0x0f) | ((svga->attrregs[0x14] & 0x0f) << 4);
                 out[i] = out[i + 1] = px;
             }
         } else {
@@ -1143,25 +1172,101 @@ enum {
     FAST_NONE = 0,
     FAST_PIX8, /* 256 colours at a dot a pixel (ext.pix8) */
     FAST_COL8, /* 256 colours at two dots a pixel (mode 13h), an identity palette */
+    FAST_HI,   /* high colour (ext.hicolor) over the bytes of either */
     FAST_PLANAR
 };
 
 static inline int
-fast_kind(const vgacore_t *c, const vgacore_priv_t *p, int pan, const uint16_t *ib)
+fast_kind(const svga_t *svga, const vgacore_t *c, const vgacore_priv_t *p, int pan, const uint16_t *ib)
 {
     const ser_ctx_t *x = &p->sx;
 
-    if (pan || ib || (c->dots != 8) || c->ext.hicolor || c->ext.pix4p)
+    if (pan || ib || (c->dots != 8) || c->ext.pix4p)
+        return FAST_NONE;
+    if (c->ext.col8_ar14 && (svga->attrregs[0x10] & 0x80))
         return FAST_NONE;
     if (c->ext.pix8)
-        return (c->dot_div == 1) ? FAST_PIX8 : FAST_NONE;
+        return c->ext.hicolor ? FAST_HI : ((c->dot_div == 1) ? FAST_PIX8 : FAST_NONE);
     if (c->ext.pix2 || x->sload)
         return FAST_NONE;
     if ((x->mode == 1) && x->col8 && p->acg_plain)
-        return FAST_COL8;
+        return c->ext.hicolor ? FAST_HI : FAST_COL8;
+    if (c->ext.hicolor)
+        return FAST_NONE;
     if ((x->mode == 3) && !x->col8)
         return FAST_PLANAR;
     return FAST_NONE;
+}
+
+/* The bytes character k sends to the DAC in the 256-colour layouts: eight
+   (ext.pix8) or four. */
+static inline void
+fast_bytes(svga_t *svga, vgacore_t *c, const ser_ctx_t *x, int k, uint8_t *b)
+{
+    uint32_t ma = char_ma(c, x, k);
+    uint32_t pl = vram_planes(svga, crtc_maddr(svga, c, ma, x->row));
+
+    for (int i = 0; i < 4; i++)
+        b[i] = pl >> (i << 3);
+    if (c->ext.pix8) {
+        pl = vram_planes(svga, crtc_maddr(svga, c, ma + 1, x->row));
+        for (int i = 0; i < 4; i++)
+            b[i + 4] = pl >> (i << 3);
+    }
+}
+
+/* High colour: as the general way in draw_chars() joins the bytes, from
+   memory. A pixel of three bytes may begin in the character before and end
+   in the one after. */
+static inline void
+fast_hicolor(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, uint32_t *o)
+{
+    const ser_ctx_t *x   = &p->sx;
+    int              sh  = c->ext.pix8 ? 0 : 1;
+    int              bpc = 8 >> sh;
+    int              bpp = hicolor_bytes(c);
+    int              dpp = (bpp << sh) * c->dot_div;
+    int              dpc = 8 * c->dot_div;
+    int              off = 0; /* of the character's first byte in its pixel */
+    uint8_t          buf[24];
+    uint8_t         *b   = &buf[8];
+
+    if ((bpp == 2) && !c->ext.hicolor_lut) { /* most of them */
+        const uint32_t *tab = (c->ext.hicolor == 15) ? video_15to32 : video_16to32;
+        uint32_t        ma  = char_ma(c, x, k);
+        uint32_t        pl  = 0;
+
+        for (int i = 0; i < (2 - sh); i++) {
+            pl = vram_planes(svga, crtc_maddr(svga, c, ma + i, x->row));
+            for (int j = 0; j < dpp; j += 2)
+                o[j] = o[j + 1] = tab[pl & 0xffff];
+            o += dpp;
+            for (int j = 0; j < dpp; j += 2)
+                o[j] = o[j + 1] = tab[pl >> 16];
+            o += dpp;
+        }
+        p->last_idx = pl >> 24;
+        return;
+    }
+
+    fast_bytes(svga, c, x, k, b);
+    if (bpp == 3) {
+        off = (k * bpc) % 3;
+        if (off)
+            fast_bytes(svga, c, x, k - 1, b - bpc);
+        if ((off + bpc) % 3)
+            fast_bytes(svga, c, x, k + 1, b + bpc);
+    }
+    p->last_idx = b[bpc - 1];
+
+    b -= off;
+    for (int d = -((off << sh) * c->dot_div); d < dpc; d += dpp, b += bpp) {
+        uint32_t col = hicolor_rgb(svga, c, b);
+        int      e   = (d + dpp < dpc) ? (d + dpp) : dpc;
+
+        for (int j = (d < 0) ? 0 : d; j < e; j++)
+            o[j] = col;
+    }
 }
 
 static inline void
@@ -1250,7 +1355,7 @@ draw_chars(svga_t *svga, int h0, int h1)
         else if (!c->ext.pix8)
             pan <<= 1;
     }
-    fast = fast_kind(c, p, pan, ib);
+    fast = fast_kind(svga, c, p, pan, ib);
     if (fast == FAST_PLANAR) {
         for (int v = 0; v < 16; v++)
             pal16[v] = pal[p->acg_lut[v] & pm];
@@ -1302,6 +1407,10 @@ draw_chars(svga_t *svga, int h0, int h1)
             continue;
         }
 
+        if (fast == FAST_HI) {
+            fast_hicolor(svga, c, p, k, o);
+            continue;
+        }
         if (fast) {
             fast_char(svga, c, p, fast, k, o, pal, pm, pal16);
             continue;
@@ -1322,7 +1431,7 @@ draw_chars(svga_t *svga, int h0, int h1)
                 int dpp = (bpp << sh) * c->dot_div;
 
                 for (; d < dpc; d += dpp, n++) {
-                    uint8_t  b[3] = { 0, 0, 0 };
+                    uint8_t  b[4] = { 0, 0, 0, 0 };
                     uint32_t col32;
 
                     for (int i = 0; i < bpp; i++) {
@@ -1580,7 +1689,7 @@ vgacore_poll(void *priv)
                 r->line_y   = c->line_y;
                 r->row_scan = c->row_scan;
                 r->pan      = c->line_pan;
-                r->flags    = line_flags(c);
+                r->flags    = line_flags(svga, c);
                 r->last_idx = p->last_idx;
             }
         }
@@ -1607,6 +1716,7 @@ vgacore_poll(void *priv)
         /* The start of vertical retrace: the start address is latched, the
            blink counter moves. */
         c->start_latch = (((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d] | c->ext.start_hi) << c->ext.start_shift;
+        c->start_latch += c->ext.start_add;
         c->frame++;
         c->cursor_blink_on = !(c->frame & 0x08);
         c->attr_blink_on   = !(c->frame & 0x10);
@@ -2324,7 +2434,7 @@ plain_write(const svga_t *svga, const vgacore_t *c)
 {
     const uint8_t *gr = svga->gdcreg;
 
-    return !c->ext.expand && ((svga->seqregs[2] & 0x0f) == 0x0f) &&
+    return !c->ext.expand && !c->ext.mem_map && ((svga->seqregs[2] & 0x0f) == 0x0f) &&
            !((gr[0x01] & 0x0f) | (gr[0x03] & 0x1f) | (gr[0x05] & 0x03)) && (gr[0x08] == 0xff);
 }
 
@@ -2349,6 +2459,7 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     const uint8_t *gr  = svga->gdcreg;
     uint8_t        planes = svga->seqregs[2] & 0x0f;
     uint32_t       poff;
+    uint32_t       full;
     int            ega = IS_EGA(c);
     int            op  = (gr[0x03] >> 3) & 3;
     int            rot = gr[0x03] & 7;
@@ -2377,6 +2488,7 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
         poff = cpu_plane_offset(svga, off);
     if (ega && ((poff & 0xffff) > plane_mask(svga)))
         return; /* past the fitted memory: nothing there (see read_byte) */
+    full = poff;
     poff &= plane_mask(svga);
     if (!planes)
         return;
@@ -2414,6 +2526,17 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
             d |= (uint32_t) ((val & (8 >> i)) ? c->ext.expand_fg : c->ext.expand_bg) << (i << 3);
         }
     }
+    if (c->ext.mem_map) {
+        for (int i = 0; i < 4; i++) {
+            uint32_t a = c->ext.mem_map((full << 2) | i, svga);
+
+            if ((planes & (1 << i)) && (a < svga->vram_max)) {
+                mark_write(c, a >> 2);
+                svga->vram[a] = d >> (i << 3);
+            }
+        }
+        return;
+    }
     w   = plane_fill[planes];
     old = vram_planes(svga, poff);
     d   = (d & w) | (old & ~w);
@@ -2448,6 +2571,12 @@ read_byte(svga_t *svga, uint32_t off)
            wrapping round it found every size to be 256 KB and then failed
            its own RAM test. */
         svga->latch.d[0] = 0xffffffff;
+    } else if (c->ext.mem_map) {
+        for (int i = 0; i < 4; i++) {
+            uint32_t a = c->ext.mem_map((poff << 2) | i, svga);
+
+            svga->latch.b[i] = (a < svga->vram_max) ? svga->vram[a] : 0xff;
+        }
     } else
         svga->latch.d[0] = vram_planes(svga, poff & plane_mask(svga));
 

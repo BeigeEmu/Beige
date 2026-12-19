@@ -26,6 +26,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_svga_render.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
@@ -67,7 +68,12 @@ bt481_log(const char *fmt, ...)
 static void
 bt481_update_precision(bt481_ramdac_t *ramdac, svga_t *svga)
 {
-    svga_set_ramdac_type(svga, (ramdac->pin_6_8 && (ramdac->cmd_b & 2)) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    int type = (ramdac->pin_6_8 && (ramdac->cmd_b & 2)) ? RAMDAC_8BIT : RAMDAC_6BIT;
+
+    if (svga->vgacore)
+        vgacore_set_ramdac_type(svga, type);
+    else
+        svga_set_ramdac_type(svga, type);
 }
 
 void
@@ -288,6 +294,15 @@ bt481_render_24bpp_highres(svga_t *svga)
     }
 }
 
+/* 24 bits a pixel: does red come first (command register A bit 1 clear)? */
+int
+bt481_ramdac_red_first(void *priv)
+{
+    const bt481_ramdac_t *ramdac = (bt481_ramdac_t *) priv;
+
+    return !(ramdac->cmd_a & 0x02);
+}
+
 void
 bt481_recalctimings(void *priv, svga_t *svga)
 {
@@ -315,7 +330,7 @@ bt481_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
             fallthrough;
         case 0x01:
         case 0x03:
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             ramdac->state = 0;
             break;
         case 0x04:
@@ -361,7 +376,7 @@ bt481_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
                         default:
                             break;
                         case 0:
-                            svga_out(addr, val, svga);
+                            vgacore_pal_out(addr, val, svga);
                             break;
                         case 1:
                             ramdac->overlay_mask = val;
@@ -371,7 +386,7 @@ bt481_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
                             bt481_update_precision(ramdac, svga);
                             break;
                     } else
-                        svga_out(addr, val, svga);
+                        vgacore_pal_out(addr, val, svga);
                     break;
             }
             break;
@@ -406,7 +421,7 @@ bt481_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
                             temp = 0xff;
                             break;
                         case 0:
-                            temp = svga_in(addr, svga);
+                            temp = vgacore_pal_in(addr, svga);
                             ramdac->state++;
                             break;
                         case 1:
@@ -416,7 +431,7 @@ bt481_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
                             temp = ramdac->cmd_b;
                             break;
                     } else {
-                        temp = svga_in(addr, svga);
+                        temp = vgacore_pal_in(addr, svga);
                         ramdac->state++;
                     }
                     break;
@@ -478,7 +493,7 @@ bt481_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
             }
             fallthrough;
         default:
-            temp          = svga_in(addr, svga);
+            temp          = vgacore_pal_in(addr, svga);
             ramdac->state = 0;
             break;
     }

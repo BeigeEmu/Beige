@@ -4199,6 +4199,12 @@ v1aud-dos`, F8 ->
   registers show after a write to SR0B, new ones after a read. Only the 8900D family has the high colour DAC: the 8900B's
   BIOS never resets its command register. A line total below the display's end counts 256 more (modes 6Bh, 70h).
   Report: `F:\Claude\Beige\Reports\VGA core - Trident TVGA8900 and 9000 2026-12-19.md`.
+  2026-12-19 (branch `vga-et4000`): Tseng ET4000AX and ATI 28800, all versions, on the core (`et4000_core_*`,
+  `ati28800_core_*`). Korean text is a `line_render` hook in `vid_vga_ksc5601.c`. New `ext` fields: `hicolor` 32,
+  `hicolor_rgb` (red first), `start_add`, `cursor_add`, `col8_ar14`, `mem_map` (memory set up as another size). The SC1148x,
+  SC1502x and Bt481 DACs tell the core their format. ATI start address: B0h bit 6 is bit 16, A3h bit 4 is bit 17 (the old
+  code has them swapped). `FAST_HI` draws unpanned high colour; `line_flags()` counts the cursor's blink in text only.
+  Report: `F:\Claude\Beige\Reports\VGA core - Tseng ET4000AX and ATI 28800 2026-12-19.md`.
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig

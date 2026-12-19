@@ -33,22 +33,6 @@ typedef struct sc1148x_ramdac_t {
     uint8_t ctrl;
 } sc1148x_ramdac_t;
 
-/* The palette part: the VGA core's on a card that runs on it. */
-static void
-sc1148x_pal_out(uint16_t addr, uint8_t val, svga_t *svga)
-{
-    if (svga->vgacore)
-        vgacore_out(addr, val, svga);
-    else
-        svga_out(addr, val, svga);
-}
-
-static uint8_t
-sc1148x_pal_in(uint16_t addr, svga_t *svga)
-{
-    return svga->vgacore ? vgacore_in(addr, svga) : svga_in(addr, svga);
-}
-
 void
 sc1148x_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
 {
@@ -93,14 +77,14 @@ sc1148x_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga
                         svga_recalctimings(svga);
                     return;
                 default:
-                    sc1148x_pal_out(addr, val, svga);
+                    vgacore_pal_out(addr, val, svga);
                     break;
             }
             break;
 
         default:
             ramdac->state = 0;
-            sc1148x_pal_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
     }
 }
@@ -127,14 +111,14 @@ sc1148x_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
                     ret = (ret & ~0x18) | (svga->dac_mask & 0x18);
                     break;
                 default:
-                    ret = sc1148x_pal_in(addr, svga);
+                    ret = vgacore_pal_in(addr, svga);
                     ramdac->state++;
                     break;
             }
             break;
 
         default:
-            ret           = sc1148x_pal_in(addr, svga);
+            ret           = vgacore_pal_in(addr, svga);
             ramdac->state = 0;
             break;
     }

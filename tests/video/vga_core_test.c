@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "../../src/video/vid_vga_core.c"
+#include "../../src/video/vid_vga_ksc5601.c"
 
 /* ---- stand-ins -------------------------------------------------------- */
 
@@ -826,6 +827,8 @@ skip_session(uint64_t seed, int no_skip, int mode, int ega, uint64_t *hashes, in
     }
 }
 
+static uint32_t dac_px(int i);
+
 static void
 test_line_skip(void)
 {
@@ -872,6 +875,52 @@ test_line_skip(void)
             run_lines(1);
         }
         CHECK((n < c->vis_lines) && (n > c->vis_lines - 16), "after one write: %d of %d lines skipped", n, c->vis_lines);
+    }
+
+    /* The text cursor's blink draws no graphics line again; graphics that
+       blink (AR10 bit 3) and text are drawn again at their change of phase. */
+    for (int t = 0; t < 3; t++) {
+        vgacore_t *c;
+        int        drawn = 0;
+        uint32_t   on;
+
+        setup(0);
+        if (t == 2)
+            set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+        else
+            set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+        c = CORE(&sv);
+        if (t == 1) {
+            in(0x3da);
+            out(0x3c0, 0x30);
+            out(0x3c0, 0x09);
+            for (int i = 3; i < 640 * 4; i += 4)
+                sv.vram[i] = 0xff;
+            for (int i = 0; i < 64; i++)
+                sv.pallook[i] = dac_px(i);
+            vgacore_invalidate(&sv);
+        }
+        c->frame = 0;
+        run_frames(2);
+        on = px(c->act_x, c->act_y);
+        for (int l = 0; l < 30 * c->vtotal; l++) {
+            drawn += (c->line_y >= 0) && !core_priv(c)->line_skip;
+            run_lines(1);
+        }
+        if (t == 0)
+            CHECK(!drawn, "graphics: %d lines drawn again as the cursor blinks", drawn);
+        else
+            CHECK(drawn >= c->vis_lines, "%s: %d lines drawn again as it blinks", (t == 1) ? "blinking graphics" : "text", drawn);
+        if (t == 1) {
+            while (!c->attr_blink_on || (c->frame & 0x0f) != 2)
+                run_lines(1);
+            run_frames(1);
+            on = px(c->act_x, c->act_y);
+            while (c->attr_blink_on || (c->frame & 0x0f) != 2)
+                run_lines(1);
+            run_frames(1);
+            CHECK(on != px(c->act_x, c->act_y) && on == dac_px(sv.attrregs[8]) && px(c->act_x, c->act_y) == dac_px(sv.attrregs[0]), "blinking graphics: colour 8 turns to 0 (%08x, %08x; %08x %08x)", on, px(c->act_x, c->act_y), dac_px(sv.attrregs[8]), dac_px(sv.attrregs[0]));
+        }
     }
 }
 
@@ -1036,6 +1085,15 @@ test_svga_banks(void)
 /* ---- the SVGA extensions (vgacore_t.ext) ------------------------------ */
 
 static int ext_what;
+
+/* A wrong memory size: address bit 4 does not count, the top half is empty. */
+static uint32_t
+swapped_map(uint32_t a, void *priv)
+{
+    (void) priv;
+    return (a & 0x80000) ? 0xffffffff : (a & ~0x10);
+}
+
 static void
 ext_hook(svga_t *svga)
 {
@@ -1107,6 +1165,30 @@ ext_hook(svga_t *svga)
         case 16: /* 256 colours, AR13 in single pixels */
             c->ext.pix8   = 1;
             c->ext.pan_lo = 1;
+            break;
+        case 17: /* Korean card: text read from two characters back */
+            c->ext.start_add  = -2;
+            c->ext.cursor_add = -2;
+            break;
+        case 18: /* AR14 over the DAC's high bits, with AR10 bit 7 */
+        case 19:
+            c->ext.col8_ar14 = 1;
+            c->ext.pix8      = (ext_what == 19);
+            break;
+        case 20:
+            c->ext.mem_map = swapped_map;
+            break;
+        case 21: /* 32 bits, a dot a byte */
+        case 22: /* 24 bits, red first */
+        case 23: /* ... through the palette */
+            c->ext.pix8        = 1;
+            c->ext.hicolor     = (ext_what == 21) ? 32 : 24;
+            c->ext.hicolor_rgb = (ext_what != 21);
+            c->ext.hicolor_lut = (ext_what == 23);
+            c->ext.dot_skip    = (ext_what == 21) ? 4 : 3;
+            break;
+        case 24:
+            c->line_render = vgacore_ksc5601_line;
             break;
         default:
             break;
@@ -1393,6 +1475,210 @@ test_ext(void)
     CHECK(vgacore_char_addr(&sv, 0x105) == 5, "the address counter wraps at its width");
 }
 
+static dbcs_font_t ksc_rom[16384];
+static dbcs_font_t ksc_user[192];
+dbcs_font_t       *fontdatksc5601      = ksc_rom;
+dbcs_font_t       *fontdatksc5601_user = ksc_user;
+
+/* What the ET4000 and ATI 28800 need. */
+static void
+test_ext2(void)
+{
+    vgacore_t *c;
+    int        ok;
+
+    /* start_add and cursor_add count characters, after the latched address. */
+    c = ext_setup(17, 0, 0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    out(0x3d4, 0x0d);
+    out(0x3d5, 0x0a);
+    out(0x3d4, 0x0f);
+    out(0x3d5, 0x0c);
+    run_frames(2);
+    CHECK(vgacore_char_ma(&sv, 0) == 8 && vgacore_char_ma(&sv, 3) == 11, "start_add: from %u", vgacore_char_ma(&sv, 0));
+    run_lines((c->vtotal - c->vc + 13) % c->vtotal + 1);
+    while (!core_priv(c)->sx.cur_row)
+        run_lines(1);
+    CHECK(vgacore_char_cursor(&sv, 2) && !vgacore_char_cursor(&sv, 4), "cursor_add: the cursor is two characters back");
+
+    /* AR14 instead of the DAC's bits 7-4, only while AR10 bit 7 is set. */
+    for (int k = 18; k <= 19; k++) {
+        c = ext_setup(k, VGACORE_PACKED_C4, k == 18);
+        for (int i = 0; i < 64; i++)
+            sv.vram[i] = 0x31 + i;
+        in(0x3da);
+        out(0x3c0, 0x34);
+        out(0x3c0, 0x0a);
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < 64; i++)
+            ok &= px(c->act_x + ((k == 18) ? (i * 2) : i), c->act_y) == dac_px(0x31 + i);
+        CHECK(ok, "col8_ar14, pix8 %d: not without AR10 bit 7", k == 19);
+        in(0x3da);
+        out(0x3c0, 0x30);
+        out(0x3c0, (k == 18) ? 0xc1 : 0x81);
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < 64; i++)
+            ok &= px(c->act_x + ((k == 18) ? (i * 2) : i), c->act_y) == dac_px(0xa0 | ((0x31 + i) & 0x0f));
+        CHECK(ok, "col8_ar14, pix8 %d: AR14 gives bits 7-4", k == 19);
+    }
+
+    /* A map of wrong memory settings, for bytes, words and the latches. */
+    ext_setup(20, VGACORE_PACKED_C4, 1);
+    vgacore_write(0xa0013, 0x5a, &sv);
+    CHECK(sv.vram[0x03] == 0x5a && !sv.vram[0x13], "mem_map: written to the place it gives");
+    CHECK(vgacore_read(0xa0003, &sv) == 0x5a && vgacore_read(0xa0013, &sv) == 0x5a, "mem_map: read at both");
+    vgacore_writew(0xa0020, 0x2211, &sv);
+    vgacore_writew(0xa0034, 0x4433, &sv);
+    CHECK(sv.vram[0x20] == 0x11 && sv.vram[0x21] == 0x22 && sv.vram[0x24] == 0x33 && sv.vram[0x25] == 0x44 && !sv.vram[0x34], "mem_map: words");
+    sv.write_bank = sv.read_bank = 0x80000;
+    vgacore_write(0xa0003, 0x77, &sv);
+    CHECK(sv.vram[0x03] == 0x5a && !sv.vram[0x80003] && vgacore_read(0xa0003, &sv) == 0xff, "mem_map: nothing there");
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    sv.write_bank = sv.read_bank = 0;
+    for (int i = 0; i < 4; i++)
+        sv.vram[i] = 0x10 + i;
+    vgacore_read(0xa0004, &sv); /* bytes 10h-13h: 0-3 */
+    CHECK(sv.latch.b[0] == 0x10 && sv.latch.b[3] == 0x13, "mem_map: the latches take each plane from its place");
+
+    /* 32 bits a pixel, and red first. */
+    c = ext_setup(21, VGACORE_PACKED_C4, 0);
+    for (int i = 0; i < 640; i++)
+        sv.vram[i] = i * 7;
+    run_frames(2);
+    ok = 1;
+    for (int i = 0; i < 160; i++)
+        ok &= px(c->act_x + i, c->act_y) == makecol32(sv.vram[i * 4 + 2], sv.vram[i * 4 + 1], sv.vram[i * 4]);
+    CHECK(ok && (c->act_w == 160), "32 bits: the fourth byte does not show, %d wide", c->act_w);
+    for (int k = 22; k <= 23; k++) {
+        c = ext_setup(k, VGACORE_PACKED_C4, 0);
+        for (int i = 0; i < 256; i++)
+            set_dac(i, i >> 2, 63 - (i >> 2), i & 0x3f);
+        for (int i = 0; i < 640; i++)
+            sv.vram[i] = i * 7;
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < 213; i++) {
+            uint8_t r = sv.vram[i * 3], g = sv.vram[i * 3 + 1], b = sv.vram[i * 3 + 2];
+
+            if (k == 23) {
+                r = six_to_8[r >> 2];
+                g = six_to_8[63 - (g >> 2)];
+                b = six_to_8[b & 0x3f];
+            }
+            ok &= (px(c->act_x + i, c->act_y) & 0xffffff) == (makecol32(r, g, b) & 0xffffff);
+        }
+        CHECK(ok, "24 bits, red first, palette %d", k == 23);
+    }
+}
+
+static uint32_t
+ksc_px(vgacore_t *c, int k, int row)
+{
+    uint32_t v = 0;
+
+    for (int i = 0; i < 9; i++)
+        v |= (uint32_t) (px(c->act_x + k * 9 + i, c->act_y + row) == dac_px(0x07)) << (8 - i);
+    return v;
+}
+
+static void
+ksc_put(int k, uint8_t chr, uint8_t attr)
+{
+    sv.vram[k << 3]       = chr; /* word mode: every other address */
+    sv.vram[(k << 3) | 1] = attr;
+}
+
+/* Korean text (vid_vga_ksc5601.c). */
+static void
+test_ksc5601(void)
+{
+    vgacore_t *c = ext_setup(24, 0, 0);
+
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    /* The cursor off. */
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x20);
+    sv.ksc5601_udc_area_msb[0] = 0xc9;
+    sv.ksc5601_udc_area_msb[1] = 0xfe;
+    for (int r = 0; r < 32; r++) {
+        ksc_rom[(0x30 << 7) | 0x21].chr[r]   = 0x40 + r;     /* B0A1h */
+        ksc_rom[0x21].chr[r]                 = 0xc0 + r;     /* 80A1h */
+        ksc_rom[(0x48 << 7) | 0x21].chr[r]   = 0x90 + r;     /* C8A1h */
+        ksc_rom[(0x30 << 7) | 0x22].chr[r]   = 0x80 - r;     /* B0A2h */
+        ksc_rom[(2 << 7) | (0x41 >> 1)].chr[r] = 0x11 + r;   /* 'A' of English font 2 (odd: rows 16-31) */
+        ksc_user[0x22 - 0x20].chr[r]         = 0x05 + r;     /* C9A2h */
+        ksc_user[96 + 0x22 - 0x20].chr[r]    = 0x25 + r;     /* FEA2h */
+    }
+    for (int r = 0; r < 16; r++)
+        sv.vram[((0x41 * 32 + r) << 2) | 2] = 0xe1; /* the VGA font's 'A' */
+    ksc_put(0, 0xb0, 0x07);
+    ksc_put(1, 0xa1, 0x07);
+    ksc_put(2, 0x41, 0x07);
+    ksc_put(3, 0xc9, 0x07);
+    ksc_put(4, 0xa2, 0x07);
+    ksc_put(5, 0xfe, 0x07);
+    ksc_put(6, 0xa2, 0x07);
+    ksc_put(7, 0xb0, 0x07); /* no second byte: the VGA font's */
+    ksc_put(8, 0x41, 0x07);
+    ksc_put(79, 0xb0, 0x07); /* nor at the end of the line */
+    ksc_put(80, 0xa1, 0x07);
+    run_frames(3);
+    CHECK(ksc_px(c, 0, 3) == (0x43 << 1) && ksc_px(c, 1, 3) == (0x53 << 1), "Hangul: %03x %03x", ksc_px(c, 0, 3), ksc_px(c, 1, 3));
+    CHECK(ksc_px(c, 2, 3) == (0xe1 << 1), "Latin stays the VGA font's: %03x", ksc_px(c, 2, 3));
+    CHECK(ksc_px(c, 3, 2) == 0x00f && ksc_px(c, 4, 2) == 0x02f, "user characters of C9h, the ninth dot as for C0h-DFh");
+    CHECK(ksc_px(c, 5, 2) == (0x27 << 1) && ksc_px(c, 6, 2) == (0x37 << 1), "user characters of FEh");
+    CHECK(!ksc_px(c, 7, 3) && ksc_px(c, 8, 3) == (0xe1 << 1), "a first byte alone");
+    CHECK(!ksc_px(c, 79, 3), "a first byte in the last column");
+
+    /* Each half has its own attribute. */
+    ksc_put(0, 0xb0, 0x70);
+    run_frames(1);
+    CHECK(ksc_px(c, 0, 3) == (0x1ff ^ (0x43 << 1)) && ksc_px(c, 1, 3) == (0x53 << 1), "attributes of the halves");
+    ksc_put(0, 0xb0, 0x07);
+
+    /* The hardware cursor covers both. */
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x0d);
+    out(0x3d4, 0x0f);
+    out(0x3d5, 0x00);
+    while (!c->cursor_blink_on)
+        run_frames(1);
+    run_frames(1);
+    CHECK(ksc_px(c, 0, 13) == 0x1ff && ksc_px(c, 1, 13) == 0x1ff && ksc_px(c, 0, 12) == (0x4c << 1), "the cursor: %03x %03x", ksc_px(c, 0, 13), ksc_px(c, 1, 13));
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x20);
+
+    /* The second byte's bit 7 comes from the card's mask. */
+    sv.ksc5601_sbyte_mask = 0x80;
+    ksc_put(7, 0xc9, 0x07);
+    ksc_put(8, 0x21, 0x07);
+    vgacore_invalidate(&sv);
+    run_frames(1);
+    CHECK(ksc_px(c, 7, 3) == 0x1ff, "a second byte without bit 7: solid, %03x", ksc_px(c, 7, 3));
+    sv.ksc5601_sbyte_mask = 0;
+
+    /* Johab cards' swapped rows, and the English fonts of the ROM. */
+    sv.ksc5601_swap_mode         = 1;
+    sv.ksc5601_english_font_type = 0x102;
+    vgacore_invalidate(&sv);
+    run_frames(1);
+    CHECK(ksc_px(c, 0, 3) == (0xc3 << 1), "swap mode: B0h is 80h: %03x", ksc_px(c, 0, 3));
+    ksc_put(0, 0x98, 0x07);
+    run_frames(1);
+    CHECK(ksc_px(c, 0, 3) == (0x93 << 1), "swap mode: 98h is C8h: %03x", ksc_px(c, 0, 3));
+    CHECK(ksc_px(c, 2, 3) == (0x24 << 1), "the ROM's English font: %03x", ksc_px(c, 2, 3));
+
+    /* Graphics are left alone. */
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    memset(sv.vram, 0, 4096);
+    sv.vram[0] = 0xb0;
+    sv.vram[4] = 0xa1;
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == dac_px(1) && px(c->act_x + 1, c->act_y) == dac_px(0), "no text in graphics");
+}
+
 /* ---- the write path against a plain model ----------------------------- */
 
 /* What one CPU byte does, plane by plane, as the manuals tell it: the core
@@ -1573,17 +1859,20 @@ static void
 test_draw_shortcuts(void)
 {
     static uint32_t want[640 * 480 * 2];
-    int             used[4] = { 0, 0, 0, 0 };
+    int             used[FAST_PLANAR + 1] = { 0 };
+    int             hi[4] = { 0, 0, 0, 0 };
     int             bad     = 0;
 
-    for (int n = 0; (n < 120) && !bad; n++) {
+    for (int n = 0; (n < 480) && !bad; n++) {
         vgacore_t *c;
-        int        what  = n % 3; /* 0 planar, 1 pix8, 2 mode 13h */
+        /* Planar, pix8 and mode 13h, then the high colour cases. */
+        static const uint8_t whats[12] = { 0, 1, 0, 9, 10, 11, 12, 13, 14, 21, 22, 23 };
+        int        what  = (n < 120) ? (n % 3) : (3 + rnd() % 9);
         int        last[8];
         int        w;
         int        h;
 
-        c = ext_setup((what == 1) ? 1 : 0, (n & 8) ? VGACORE_PACKED_C4 : 0, what == 2);
+        c = ext_setup(whats[what], (n & 8) ? VGACORE_PACKED_C4 : 0, (what == 2) || (whats[what] == 13) || (whats[what] == 14));
         for (uint32_t i = 0; i < sv.vram_max; i++)
             sv.vram[i] = rnd();
         sv.dac_mask = (n & 4) ? 0xff : rnd();
@@ -1632,12 +1921,17 @@ test_draw_shortcuts(void)
                     CHECK(last[i] == core_priv(c)->last_idx, "case %d: output after character %d is %02x, not %02x", n, h1, core_priv(c)->last_idx, last[i]);
             }
             if (k) {
-                used[fast_kind(c, core_priv(c), c->line_pan & 7, NULL)]++;
+                int kind = fast_kind(&sv, c, core_priv(c), c->line_pan & 7, NULL);
+
+                used[kind]++;
+                if (kind == FAST_HI)
+                    hi[(c->dot_div == 2) | (c->ext.pix8 ? 2 : 0)]++;
             }
         }
     }
     CHECK(!bad, "the drawing's short cuts");
     CHECK(used[FAST_PIX8] && used[FAST_COL8] && used[FAST_PLANAR], "short cuts taken: %d %d %d", used[FAST_PIX8], used[FAST_COL8], used[FAST_PLANAR]);
+    CHECK(hi[0] && hi[1] && hi[2] && hi[3], "... in high colour: %d %d, 8 bytes a character %d %d", hi[0], hi[1], hi[2], hi[3]);
 }
 
 /* A write marks the block of memory it went to, and has a line that shows
@@ -1681,6 +1975,8 @@ main(void)
     test_write_marks();
     test_draw_shortcuts();
     test_ext();
+    test_ext2();
+    test_ksc5601();
     test_mode3_geometry();
     test_mode3_text();
     test_ninth_dot();

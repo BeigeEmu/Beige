@@ -33,6 +33,7 @@
 #include <beige/vid_ati_eeprom.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 enum {
     VGAWONDERXL = 1,
@@ -80,6 +81,7 @@ typedef struct ati28800_t {
 
     int type, type_korean;
     int rom_paged;
+    int core; /* runs on the VGA core (vid_vga_core.c) */
 } ati28800_t;
 
 static video_timings_t timing_ati28800     = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -103,7 +105,8 @@ ati28800_log(const char *fmt, ...)
 #    define ati28800_log(fmt, ...)
 #endif
 
-static void ati28800_recalctimings(svga_t *svga);
+static void    ati28800_recalctimings(svga_t *svga);
+static uint8_t ati28800_in(uint16_t addr, void *priv);
 
 /* The VGA Wonder XL and XL24 have a 64 KB BIOS but decode only the 32 KB its
    header declares. Registers A4h and A5h page the rest in, 4 KB at a time:
@@ -283,6 +286,275 @@ ati28800_out(uint16_t addr, uint8_t val, void *priv)
     svga_out(addr, val, svga);
 }
 
+/* On the VGA core (vid_vga_core.c). The extended registers are from VGADOC's
+   ATI.TXT, checked against the BIOSes' mode tables. */
+
+static double
+ati28800_core_clock(svga_t *svga, int sel)
+{
+    const ati28800_t *ati28800 = (ati28800_t *) svga->priv;
+
+    sel |= ((ati28800->regs[0xbe] & 0x10) >> 2) | ((ati28800->regs[0xb9] & 0x02) << 2);
+    return svga->getclock(sel, svga->clock_gen) / (double) ((ati28800->regs[0xb8] >> 6) + 1);
+}
+
+static void
+ati28800_core_timing(svga_t *svga)
+{
+    const ati28800_t *ati28800 = (ati28800_t *) svga->priv;
+    vgacore_t        *c        = (vgacore_t *) svga->vgacore;
+    const uint8_t    *r        = ati28800->regs;
+    int               gfx      = svga->gdcreg[0x06] & 0x01;
+    int               packed   = gfx && (r[0xb0] & 0x20);
+
+    /* Bit 16 of the start address is in B0h, bit 17 in A3h (the old core has
+       them the other way round). */
+    c->ext.start_hi  = ((uint32_t) (r[0xb0] & 0x40) << 10) | ((uint32_t) (r[0xa3] & 0x10) << 13);
+    c->ext.cursor_hi = ((uint32_t) (r[0xb0] & 0x04) << 14) | ((uint32_t) (r[0xa3] & 0x08) << 14);
+    if (r[0xb0] & 0x01)
+        c->skew++;
+
+    /* 28800-6: the horizontal registers' ninth bits. */
+    if ((ati28800->id == 6) && (r[0xad] & 0x08)) {
+        if (r[0xad] & 0x01)
+            c->htotal += 0x100;
+        if (r[0xad] & 0x02)
+            c->hblank_start += 0x100;
+        if (r[0xad] & 0x04)
+            c->hsync_start += 0x100;
+    }
+
+    /* Without B6h bit 0 the display wraps at 256 KB, 512 KB packed. */
+    if (!(r[0xb6] & 0x01))
+        c->ext.ma_mask = packed ? 0x1ffff : 0xffff;
+
+    if (gfx && (r[0xb6] & 0x10)) {
+        /* 16 dots a character clock, CR13 in units of 4 addresses; packed
+           pixels with the 256-colour memory, else planar. */
+        c->ext.hmul    = 2;
+        c->ext.row_mul = 4;
+        c->ext.pix4p   = packed;
+    } else if (gfx && (r[0xb6] & 0x08)) {
+        c->ext.hmul = 2;
+        c->ext.pix2 = 1;
+    } else if (packed) {
+        /* 8 bytes a character clock, CR13 and the start address in units of 8. */
+        c->ext.pix8        = 1;
+        c->ext.start_shift = 1;
+        c->ext.row_mul     = 4;
+        if (svga->bpp > 8) {
+            c->ext.hicolor = svga->bpp;
+            if (svga->bpp == 24) {
+                c->ext.dot_skip    = 3;
+                c->ext.hicolor_rgb = (ati28800->type == VGAWONDERXL24) && bt481_ramdac_red_first(svga->ramdac);
+            }
+        }
+    } else if (gfx && (r[0xb3] & 0x40)) {
+        /* Planar, 16 dots a character clock, CR13 in units of 4 addresses. */
+        c->ext.hmul    = 2;
+        c->ext.row_mul = 4;
+    }
+
+    c->ext.ilace = !!(r[0xbe] & 0x02);
+
+    if (r[0xb1] & 0x40) {
+        /* The vertical timings are divided by 2: the interlaced modes' tables
+           count the whole picture. */
+        int len = (c->vsync_end - c->vsync_start) & 0x0f;
+
+        c->vtotal >>= 1;
+        c->vdispend >>= 1;
+        c->vsync_start >>= 1;
+        c->vsync_end = (c->vsync_start + (len >> 1)) & 0x0f;
+        c->vblank_start >>= 1;
+        c->vblank_end >>= 1;
+        c->vblank_end_mask >>= 1;
+        c->line_compare >>= 1;
+    }
+
+    /* The Korean cards' text. */
+    c->line_render = (!gfx && ati28800->ksc5601_mode_enabled) ? vgacore_ksc5601_line : NULL;
+}
+
+static void
+ati28800_core_banks(ati28800_t *ati28800)
+{
+    svga_t *svga = &ati28800->svga;
+    uint8_t b2   = ati28800->regs[0xb2];
+
+    svga->write_bank = svga->read_bank = (uint32_t) ((b2 >> 1) & 0x0f) << 16;
+    if (ati28800->regs[0xbe] & 0x08)
+        svga->read_bank = (uint32_t) (((b2 & 0x01) << 3) | (b2 >> 5)) << 16;
+}
+
+/* The bits of a CRTC register that B4h and B9h protect from writing. */
+static uint8_t
+ati28800_core_crtc_lock(const uint8_t *r, int idx)
+{
+    uint8_t lock = 0;
+
+    if ((r[0xb4] & 0x40) && (idx <= 7))
+        lock |= (idx == 7) ? 0xef : 0xff;
+    if (r[0xb4] & 0x20)
+        lock |= (idx == 0x08) ? 0x7f : ((idx == 0x14) ? 0x1f : 0);
+    if ((r[0xb4] & 0x10) && ((idx == 0x0a) || (idx == 0x0b)))
+        lock |= 0xff;
+    if (r[0xb4] & 0x08) {
+        switch (idx) {
+            case 0x06:
+            case 0x10:
+            case 0x12:
+            case 0x15:
+            case 0x16:
+                lock |= 0xff;
+                break;
+            case 0x07:
+                lock |= 0xef;
+                break;
+            case 0x09:
+                lock |= 0x20;
+                break;
+            case 0x11:
+                lock |= 0x0f;
+                break;
+            default:
+                break;
+        }
+    }
+    if ((r[0xb4] & 0x04) && (idx == 0x09))
+        lock |= 0x9f;
+    if ((r[0xb9] & 0x80) && (idx == 0x18))
+        lock |= 0xff;
+    return lock;
+}
+
+static void
+ati28800_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    ati28800_t    *ati28800 = (ati28800_t *) priv;
+    svga_t        *svga     = &ati28800->svga;
+    const uint8_t *r        = ati28800->regs;
+    uint8_t        old;
+    uint8_t        lock;
+    int            idx;
+
+    switch (addr) {
+        case 0x1ce:
+            ati28800->index = val;
+            return;
+        case 0x1cf:
+            old = ati28800->regs[ati28800->index];
+            if (ati28800->index == 0xb3)
+                ati_eeprom_write(&ati28800->eeprom, val & 8, val & 2, val & 1);
+            if (old == val)
+                return;
+            vgacore_catch_up(svga);
+            ati28800->regs[ati28800->index] = val;
+            switch (ati28800->index) {
+                case 0xa4:
+                case 0xa5:
+                    if (ati28800->rom_paged)
+                        ati28800_rom_window_recalc(ati28800);
+                    break;
+                case 0xb2:
+                    ati28800_core_banks(ati28800);
+                    break;
+                case 0xbe:
+                    ati28800_core_banks(ati28800);
+                    svga_recalctimings(svga);
+                    break;
+                case 0xb3:
+                    if ((old ^ val) & 0x40)
+                        svga_recalctimings(svga);
+                    break;
+                case 0xa3:
+                case 0xad:
+                case 0xb0:
+                case 0xb1:
+                case 0xb6:
+                case 0xb8:
+                case 0xb9:
+                case 0xbf:
+                    svga_recalctimings(svga);
+                    break;
+                default:
+                    break;
+            }
+            return;
+
+        case 0x3c0:
+        case 0x3c1:
+            /* B8h bits 0 and 1 protect the palette and the overscan colour. */
+            idx = svga->attraddr & 0x1f;
+            if (svga->attrff && (((r[0xb8] & 0x01) && (idx < 0x10)) || ((r[0xb8] & 0x02) && (idx == 0x11))))
+                val = svga->attrregs[idx];
+            break;
+
+        case 0x3c2:
+            if (r[0xb8] & 0x08)
+                return;
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if ((ati28800->type == VGAWONDERXL) || (ati28800->type == VGAWONDERXLPLUS))
+                sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+            else if (ati28800->type == VGAWONDERXL24) /* RS2 is bit 2 of ATI register B3 */
+                bt481_ramdac_out(addr, !!(r[0xb3] & 0x04), val, svga->ramdac, svga);
+            else
+                break;
+            return;
+
+        case 0x3b5:
+        case 0x3d5:
+            idx  = svga->crtcreg & 0x1f;
+            lock = ati28800_core_crtc_lock(r, idx);
+            if (lock)
+                val = (svga->crtc[idx] & lock) | (val & ~lock);
+            /* B4h bit 7: CR11's write protection does not count. */
+            if ((r[0xb4] & 0x80) && (svga->crtc[0x11] & 0x80) && (idx <= 7)) {
+                svga->crtc[0x11] &= ~0x80;
+                vgacore_out(addr, val, svga);
+                svga->crtc[0x11] |= 0x80;
+                return;
+            }
+            break;
+
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+}
+
+static uint8_t
+ati28800_core_in(uint16_t addr, void *priv)
+{
+    ati28800_t *ati28800 = (ati28800_t *) priv;
+    int         vc;
+
+    if ((addr == 0x01cf) && (ati28800->id >= 5) && ((ati28800->index & 0xfe) == 0xa8)) {
+        /* The line counter: A8h is its low byte from the 28800-6 on, A9h
+           before (VGADOC). */
+        vgacore_beam(&ati28800->svga, NULL, &vc);
+        return (((ati28800->index & 1) != 0) == (ati28800->id == 5)) ? (vc & 0xff) : ((vc >> 8) & 3);
+    }
+    if (((addr & 0xfffe) == 0x01ce) || ((addr >= 0x3c6) && (addr <= 0x3c9) && ati28800->svga.ramdac))
+        return ati28800_in(addr, priv);
+    return vgacore_in(addr, &ati28800->svga);
+}
+
+/* Run the card on the VGA core. Call once its svga_t is set up. */
+static void
+ati28800_core_init(ati28800_t *ati28800)
+{
+    vgacore_t *c;
+
+    vgacore_init(&ati28800->svga, VGACORE_PACKED_C4);
+    c              = (vgacore_t *) ati28800->svga.vgacore;
+    c->clock_hz    = ati28800_core_clock;
+    c->timing_hook = ati28800_core_timing;
+    svga_recalctimings(&ati28800->svga);
+}
+
 static void
 ati28800k_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -299,7 +571,10 @@ ati28800k_out(uint16_t addr, uint8_t val, void *priv)
                 ati28800->ksc5601_mode_enabled = val & 0x20;
                 svga_recalctimings(svga);
             }
-            ati28800_out(oldaddr, val, priv);
+            if (ati28800->core)
+                ati28800_core_out(oldaddr, val, priv);
+            else
+                ati28800_out(oldaddr, val, priv);
             break;
         case 0x3DD:
             ati28800->port_03dd_val = val;
@@ -341,7 +616,10 @@ ati28800k_out(uint16_t addr, uint8_t val, void *priv)
             }
             break;
         default:
-            ati28800_out(oldaddr, val, priv);
+            if (ati28800->core)
+                ati28800_core_out(oldaddr, val, priv);
+            else
+                ati28800_out(oldaddr, val, priv);
             break;
     }
 }
@@ -460,7 +738,7 @@ ati28800k_in(uint16_t addr, void *priv)
             }
             break;
         default:
-            temp = ati28800_in(oldaddr, priv);
+            temp = ati28800->core ? ati28800_core_in(oldaddr, priv) : ati28800_in(oldaddr, priv);
             break;
     }
     if (addr != 0x3da)
@@ -626,6 +904,7 @@ ati28800k_init(const device_t *info)
     ati28800_t *ati28800 = (ati28800_t *) calloc(1, sizeof(ati28800_t));
 
     ati28800->type_korean = info->local;
+    ati28800->core        = !vgacore_legacy_forced();
 
     if (ati28800->type_korean == 0) {
         ati28800->memory = device_get_config_int("memory");
@@ -661,7 +940,7 @@ ati28800k_init(const device_t *info)
     }
 
     svga_init(info, &ati28800->svga, ati28800, ati28800->memory << 10, /*Memory size, default 512KB*/
-              ati28800k_recalctimings,
+              ati28800->core ? NULL : ati28800k_recalctimings,
               ati28800k_in, ati28800k_out,
               NULL,
               NULL);
@@ -682,6 +961,9 @@ ati28800k_init(const device_t *info)
 
     ati_eeprom_load(&ati28800->eeprom, "atikorvga.nvr", 0);
 
+    if (ati28800->core)
+        ati28800_core_init(ati28800);
+
     return ati28800;
 }
 
@@ -690,6 +972,7 @@ ati28800_init(const device_t *info)
 {
     ati28800_t *ati28800;
     ati28800 = calloc(1, sizeof(ati28800_t));
+    ati28800->core = !vgacore_legacy_forced();
 
     video_inform_card(&ati28800->svga.timing, &timing_ati28800, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
@@ -749,19 +1032,20 @@ ati28800_init(const device_t *info)
     }
 
     svga_init(info, &ati28800->svga, ati28800, ati28800->memory << 10, /*default: 512kb*/
-              ati28800_recalctimings,
-              ati28800_in, ati28800_out,
+              ati28800->core ? NULL : ati28800_recalctimings,
+              ati28800->core ? ati28800_core_in : ati28800_in,
+              ati28800->core ? ati28800_core_out : ati28800_out,
               NULL,
               NULL);
     ati28800->svga.clock_gen = device_add(&ati18811_0_28800_device);
     ati28800->svga.getclock  = ics2494_getclock;
 
     io_sethandler(0x01ce, 2,
-                  ati28800_in, NULL, NULL,
-                  ati28800_out, NULL, NULL, ati28800);
+                  ati28800->core ? ati28800_core_in : ati28800_in, NULL, NULL,
+                  ati28800->core ? ati28800_core_out : ati28800_out, NULL, NULL, ati28800);
     io_sethandler(0x03a0, 64,
-                  ati28800_in, NULL, NULL,
-                  ati28800_out, NULL, NULL, ati28800);
+                  ati28800->core ? ati28800_core_in : ati28800_in, NULL, NULL,
+                  ati28800->core ? ati28800_core_out : ati28800_out, NULL, NULL, ati28800);
 
     ati28800->svga.miscout       = 1;
     ati28800->svga.bpp           = 8;
@@ -784,6 +1068,9 @@ ati28800_init(const device_t *info)
             ati_eeprom_load(&ati28800->eeprom, "ati28800.nvr", 0);
             break;
     }
+
+    if (ati28800->core)
+        ati28800_core_init(ati28800);
 
     return ati28800;
 }
@@ -811,6 +1098,7 @@ ati28800_close(void *priv)
 {
     ati28800_t *ati28800 = (ati28800_t *) priv;
 
+    vgacore_close(&ati28800->svga);
     svga_close(&ati28800->svga);
 
     free(ati28800);
@@ -829,6 +1117,7 @@ ati28800_force_redraw(void *priv)
 {
     ati28800_t *ati28800 = (ati28800_t *) priv;
 
+    vgacore_invalidate(&ati28800->svga);
     ati28800->svga.fullchange = ati28800->svga.monitor->mon_changeframecount;
 }
 

@@ -50,6 +50,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
 
@@ -82,6 +83,13 @@ typedef struct {
 
     rom_t bios_rom;
 
+    int     core; /* runs on the VGA core (vid_vga_core.c) */
+
+    uint8_t  key;       /* the extended registers can be written */
+    uint8_t  key_once;  /* ... have been: the segment select works from then on */
+    uint8_t  reg_3bf;
+    uint8_t  reg_3d8;
+
     uint8_t  banking;
     uint32_t vram_size;
     uint32_t vram_mask;
@@ -111,6 +119,9 @@ static const uint8_t crtc_mask[0x40] = {
 
 static video_timings_t timing_et4000_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
 static video_timings_t timing_et4000_mca = { .type = VIDEO_MCA, .write_b = 4, .write_w = 5, .write_l = 10, .read_b = 5, .read_w = 5, .read_l = 10 };
+
+static uint8_t et4000_core_in(uint16_t addr, void *priv);
+static void    et4000_core_out(uint16_t addr, uint8_t val, void *priv);
 
 static void    et4000_kasan_out(uint16_t addr, uint8_t val, void *priv);
 static uint8_t et4000_kasan_in(uint16_t addr, void *priv);
@@ -229,7 +240,7 @@ et4000k_in(uint16_t addr, void *priv)
             return dev->port_32cb_val;
 
         default:
-            return et4000_in(addr, priv);
+            return dev->core ? et4000_core_in(addr, priv) : et4000_in(addr, priv);
     }
 }
 
@@ -457,7 +468,10 @@ et4000k_out(uint16_t addr, uint8_t val, void *priv)
             break;
 
         default:
-            et4000_out(addr, val, priv);
+            if (dev->core)
+                et4000_core_out(addr, val, priv);
+            else
+                et4000_out(addr, val, priv);
             break;
     }
 }
@@ -493,7 +507,7 @@ et4000_kasan_in(uint16_t addr, void *priv)
                 break;
         }
     } else
-        val = et4000_in(addr, priv);
+        val = et4000->core ? et4000_core_in(addr, priv) : et4000_in(addr, priv);
 
     return val;
 }
@@ -580,7 +594,9 @@ et4000_kasan_out(uint16_t addr, uint8_t val, void *priv)
             default:
                 break;
         }
-    } else
+    } else if (et4000->core)
+        et4000_core_out(addr, val, priv);
+    else
         et4000_out(addr, val, priv);
 }
 
@@ -790,6 +806,354 @@ et4000_kasan_recalctimings(svga_t *svga)
     }
 }
 
+/* On the VGA core (vid_vga_core.c). Registers: Tseng's ET4000 graphics
+   controller data book (1990), its page numbers in [D ...]; what it leaves
+   out from VGADOC's TSENG.TXT and the BIOSes' mode tables. */
+
+static double
+et4000_core_clock(svga_t *svga, int sel)
+{
+    /* The TC6058AF boards' clocks, as the old core has them; the BIOS's tables
+       make 35.6 kHz, 87 Hz interlaced of select 5 and 34 kHz, 54 Hz of 4. */
+    static const double hz[8] = { 25175000.0, 28322000.0, 25175000.0, 40000000.0, 36000000.0, 45000000.0, 31000000.0, 38000000.0 };
+    double              ret;
+
+    /* CR34 bit 0 turns CS0 round [D 100], bit 1 is CS2 [D 130]. */
+    if (svga->crtc[0x34] & 0x01)
+        sel ^= 1;
+    sel |= (svga->crtc[0x34] << 1) & 0x04;
+    if (svga->getclock != NULL)
+        ret = svga->getclock(sel | ((svga->crtc[0x31] >> 3) & 0x08), svga->clock_gen);
+    else
+        ret = hz[sel];
+
+    /* TS07 [D 142]. */
+    if (svga->seqregs[7] & 0x01)
+        ret /= 4.0;
+    else if (svga->seqregs[7] & 0x40)
+        ret /= 2.0;
+
+    /* AR16 bit 5: 16 bits a dot clock, so a byte takes half of one. */
+    if (svga->attrregs[0x16] & 0x20)
+        ret *= 2.0;
+    return ret;
+}
+
+/* Does the bus width and chip size in CR37 fit the memory fitted? The BIOS
+   sets others in turn to find its size. The translation moves address bits
+   about, so the single bits tell. */
+static int
+et4000_core_mem_fits(svga_t *svga)
+{
+    for (uint32_t a = 1; a < svga->vram_max; a <<= 1) {
+        if (get_et4000_addr(a, svga) != a)
+            return 0;
+    }
+    return 1;
+}
+
+static void
+et4000_core_timing(svga_t *svga)
+{
+    const et4000_t *dev = (et4000_t *) svga->priv;
+    vgacore_t      *c   = (vgacore_t *) svga->vgacore;
+    uint8_t         r33 = svga->crtc[0x33];
+    uint8_t         r35 = svga->crtc[0x35];
+    uint8_t         r3f = svga->crtc[0x3f];
+    int             mul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+    int             gfx = svga->gdcreg[0x06] & 0x01;
+
+    /* CR33 [D 130]. */
+    c->ext.start_hi  = (uint32_t) (r33 & 0x03) << 16;
+    c->ext.cursor_hi = (uint32_t) (r33 & 0x0c) << 14;
+
+    /* CR35: bit 10 of the vertical registers [D 135]. */
+    if (r35 & 0x01)
+        c->vblank_start += 0x400 * mul;
+    if (r35 & 0x02)
+        c->vtotal += 0x400 * mul;
+    if (r35 & 0x04)
+        c->vdispend += 0x400 * mul;
+    if (r35 & 0x08)
+        c->vsync_start += 0x400 * mul;
+    if (r35 & 0x10)
+        c->line_compare += 0x400 * mul;
+
+    /* CR3F: the ninth bits (VGADOC; not in the data book). */
+    if (r3f & 0x01)
+        c->htotal += 0x100;
+    if (r3f & 0x04)
+        c->hblank_start += 0x100;
+    if (r3f & 0x10)
+        c->hsync_start += 0x100;
+    if (r3f & 0x80)
+        c->ext.row_hi = 0x100;
+
+    if (gfx && (svga->gdcreg[0x05] & 0x40)) {
+        if (!(svga->attrregs[0x10] & 0x40))
+            c->ext.pix8 = 1; /* a byte a dot: 8 a character clock */
+        else if (svga->seqregs[0x0e] & 0x02) {
+            /* The same from a mode 13h table, as the old core has it. */
+            c->ext.pix8        = 1;
+            c->ext.chain4      = 1;
+            c->ext.start_shift = 1;
+            c->ext.row_mul     = 4;
+        }
+        c->ext.col8_ar14 = (dev->type == ET4000_TYPE_TC6058AF);
+        if (svga->bpp > 8) {
+            c->ext.hicolor = svga->bpp;
+            if (svga->bpp >= 24)
+                c->ext.dot_skip = svga->bpp >> 3;
+        }
+    }
+    /* A row offset of 0 counts 256, but in the TC6058AF's 320-pixel modes. */
+    if (!svga->crtc[0x13] && !(c->ext.col8_ar14 && (svga->attrregs[0x10] & 0x40)))
+        c->ext.row_hi = 0x100;
+
+    if (svga->attrregs[0x16] & 0x20)
+        c->ext.hmul = 2; /* 16 bytes a character clock */
+
+    /* The 1024x768 tables start blanking in the last character shown. */
+    if (c->hblank_start == (c->hdispend - 1))
+        c->ext.spare_disp = 1;
+
+    if (r35 & 0x80) {
+        /* Interlaced: the vertical registers count the whole picture. */
+        int len = (c->vsync_end - c->vsync_start) & 0x0f;
+
+        c->ext.ilace = 1;
+        c->vtotal >>= 1;
+        c->vdispend >>= 1;
+        c->vsync_start >>= 1;
+        c->vsync_end = (c->vsync_start + (len >> 1)) & 0x0f;
+        c->vblank_start >>= 1;
+        c->vblank_end >>= 1;
+        c->vblank_end_mask >>= 1;
+        c->line_compare >>= 1;
+    }
+
+    if (!et4000_core_mem_fits(svga))
+        c->ext.mem_map = get_et4000_addr;
+
+    /* The Korean cards' text. */
+    c->line_render = NULL;
+    if (gfx || ((svga->crtc[0x37] & 0x0a) != 0x0a))
+        return;
+    if ((dev->type == ET4000_TYPE_KOREAN) || (dev->type == ET4000_TYPE_TRIGEM)) {
+        if (dev->port_32cb_val & 0x80)
+            c->ext.start_add = c->ext.cursor_add = -2;
+        if ((dev->port_32cb_val & 0xb4) == (((svga->crtc[0x37] & 3) == 2) ? 0xb4 : 0xb0))
+            c->line_render = vgacore_ksc5601_line;
+    } else if ((dev->type == ET4000_TYPE_KASAN) && (dev->kasan_cfg_regs[0] & 8)) {
+        c->hdispend++;
+        c->ext.start_add         = -4;
+        c->ext.cursor_add        = (dev->kasan_cfg_regs[0] >> 6) - 3;
+        svga->ksc5601_sbyte_mask = (dev->kasan_cfg_regs[0] & 4) << 5;
+        if (((dev->kasan_cfg_regs[0] & 0x23) == 0x20) && (dev->kasan_cfg_regs[4] & 0x80) && !(svga->crtc[0x37] & 0x01))
+            c->line_render = vgacore_ksc5601_line;
+    }
+}
+
+static void
+et4000_core_banks(et4000_t *dev)
+{
+    svga_t *svga = &dev->svga;
+
+    if ((svga->crtc[0x36] & 0x10) || (svga->gdcreg[0x06] & 0x08))
+        svga->write_bank = svga->read_bank = 0;
+    else {
+        svga->write_bank = (uint32_t) (dev->banking & 0x0f) << 16;
+        svga->read_bank  = (uint32_t) (dev->banking >> 4) << 16;
+    }
+}
+
+/* Is the port the one of the pair the Misc Output register selects? */
+static int
+et4000_core_decoded(const svga_t *svga, uint16_t addr)
+{
+    return (addr >= 0x3d0) == (svga->miscout & 1);
+}
+
+static uint8_t
+et4000_core_in(uint16_t addr, void *priv)
+{
+    et4000_t *dev  = (et4000_t *) priv;
+    svga_t   *svga = &dev->svga;
+    uint8_t   idx  = svga->crtcreg & 0x3f;
+    uint8_t   ret;
+
+    switch (addr) {
+        case 0x3c5:
+            if (svga->seqaddr == 7)
+                return svga->seqregs[7] | 0x04; /* always set [D 142] */
+            if (svga->seqaddr > 4)
+                return svga->seqregs[svga->seqaddr & 0x0f];
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (dev->type >= ET4000_TYPE_ISA)
+                return sc1502x_ramdac_in(addr, svga->ramdac, svga);
+            break;
+
+        case 0x3cd: /* Segment select */
+            return dev->banking;
+
+        case 0x3cf:
+            if (svga->gdcaddr > 8)
+                return (svga->gdcaddr < 0x10) ? svga->gdcreg[svga->gdcaddr] : 0xff;
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (et4000_core_decoded(svga, addr) && (idx > 0x18))
+                return svga->crtc[idx];
+            break;
+
+        case 0x3b8:
+        case 0x3d8:
+            return et4000_core_decoded(svga, addr) ? dev->reg_3d8 : 0xff;
+
+        case 0x3ba:
+        case 0x3da:
+            if (!et4000_core_decoded(svga, addr))
+                return 0xff;
+            ret = vgacore_in(addr, svga);
+            /* Feature Control bit 3: vertical retrace ORed with the display
+               enable; bit 7 is always the inverse of bit 3 [D 102]. */
+            if ((((vgacore_t *) svga->vgacore)->feature_ctl & 0x08) && !(ret & 0x01))
+                ret |= 0x08;
+            return (ret & 0x08) ? (ret & 0x7f) : (ret | 0x80);
+
+        case 0x3bf:
+            return dev->reg_3bf;
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+static void
+et4000_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    et4000_t *dev  = (et4000_t *) priv;
+    svga_t   *svga = &dev->svga;
+    uint8_t   idx  = svga->crtcreg & 0x3f;
+    uint8_t   old;
+
+    switch (addr) {
+        case 0x3c0:
+        case 0x3c1:
+            idx = svga->attraddr & 0x1f;
+            if (svga->attrff && (idx == 0x16)) {
+                old = svga->attrregs[0x16];
+                if (!dev->key)
+                    val = old;
+                vgacore_out(addr, val, svga);
+                if (old != val)
+                    svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3c4:
+            svga->seqaddr = val & 0x0f;
+            return;
+        case 0x3c5:
+            if (svga->seqaddr > 4) {
+                if ((((svga->seqaddr == 6) || (svga->seqaddr == 7)) && !dev->key) ||
+                    (svga->seqregs[svga->seqaddr] == val))
+                    return;
+                vgacore_catch_up(svga);
+                svga->seqregs[svga->seqaddr] = val;
+                svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (dev->type >= ET4000_TYPE_ISA) {
+                sc1502x_ramdac_out(addr, val, svga->ramdac, svga);
+                return;
+            }
+            break;
+
+        case 0x3cd: /* Segment select: works once the key has been set [D 143] */
+            if (dev->key_once) {
+                dev->banking = val;
+                et4000_core_banks(dev);
+            }
+            return;
+
+        case 0x3cf:
+            if (svga->gdcaddr > 8) {
+                if (svga->gdcaddr < 0x10)
+                    svga->gdcreg[svga->gdcaddr] = val;
+                return;
+            }
+            old = svga->gdcreg[svga->gdcaddr & 0x0f];
+            vgacore_out(addr, val, svga);
+            if (svga->gdcaddr == 6)
+                et4000_core_banks(dev);
+            if ((((svga->gdcaddr == 5) && ((old ^ val) & 0x40)) || ((svga->gdcaddr == 6) && ((old ^ val) & 0x01))))
+                svga_recalctimings(svga); /* the 256-colour modes */
+            return;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!et4000_core_decoded(svga, addr))
+                return;
+            if (idx > 0x18) {
+                /* All but 33h and 35h need the key; 35h is under CR11 bit 7
+                   too, but for its bits 4 and 7 [D 129, 135]. */
+                if (!crtc_mask[idx] || (!dev->key && (idx != 0x33) && (idx != 0x35)))
+                    return;
+                old = svga->crtc[idx];
+                val &= crtc_mask[idx];
+                if ((idx == 0x35) && (svga->crtc[0x11] & 0x80))
+                    val = (old & ~0x90) | (val & 0x90);
+                if (old == val)
+                    return;
+                vgacore_catch_up(svga);
+                svga->crtc[idx] = val;
+                if (idx == 0x36)
+                    et4000_core_banks(dev);
+                svga_recalctimings(svga);
+                return;
+            }
+            if (idx == 0x13) {
+                old = svga->crtc[0x13];
+                vgacore_out(addr, val, svga);
+                if (!old != !val)
+                    svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        /* The key [D 101]: 3 to 3BFh, then A0h to 3B8h or 3D8h. VGADOC has
+           29h there, then 1 to 3BFh, taking it away. */
+        case 0x3b8:
+        case 0x3d8:
+            if (!et4000_core_decoded(svga, addr))
+                return;
+            dev->reg_3d8 = val;
+            if ((val == 0xa0) && (dev->reg_3bf == 0x03))
+                dev->key = dev->key_once = 1;
+            return;
+        case 0x3bf:
+            dev->reg_3bf = val;
+            if ((val == 0x01) && (dev->reg_3d8 == 0x29))
+                dev->key = 0;
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+}
+
 static uint8_t
 et4000_mca_read(const uint16_t port, void *priv)
 {
@@ -841,6 +1205,7 @@ et4000_init(const device_t *info)
     int         i;
     int         vram;
 
+    dev->core            = !vgacore_legacy_forced();
     dev->name            = info->name;
     fn                   = BIOS_ROM_PATH;
 
@@ -863,10 +1228,11 @@ et4000_init(const device_t *info)
             dev->vram_size                      = vram << 10;
             video_inform_card(&dev->svga.timing, &timing_et4000_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, dev->vram_size,
-                      et4000_recalctimings, et4000_in, et4000_out,
+                      dev->core ? NULL : et4000_recalctimings, dev->core ? et4000_core_in : et4000_in,
+                      dev->core ? et4000_core_out : et4000_out,
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
-                          et4000_in, NULL, NULL, et4000_out, NULL, NULL, dev);
+                          dev->core ? et4000_core_in : et4000_in, NULL, NULL, dev->core ? et4000_core_out : et4000_out, NULL, NULL, dev);
             bios_ver      = (char *) device_get_config_bios("bios");
             fn            = (char *) device_get_bios_file(info, bios_ver, 0);
             break;
@@ -875,10 +1241,11 @@ et4000_init(const device_t *info)
             dev->vram_size                      = 1024 << 10;
             video_inform_card(&dev->svga.timing, &timing_et4000_mca, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, dev->vram_size,
-                      et4000_recalctimings, et4000_in, et4000_out,
+                      dev->core ? NULL : et4000_recalctimings, dev->core ? et4000_core_in : et4000_in,
+                      dev->core ? et4000_core_out : et4000_out,
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
-                          et4000_in, NULL, NULL, et4000_out, NULL, NULL, dev);
+                          dev->core ? et4000_core_in : et4000_in, NULL, NULL, dev->core ? et4000_core_out : et4000_out, NULL, NULL, dev);
             dev->pos_regs[0]                    = 0xf2; /* ET4000 MCA board ID */
             dev->pos_regs[1]                    = 0x80;
             mca_add(et4000_mca_read, et4000_mca_write, et4000_mca_feedb, NULL, dev);
@@ -898,7 +1265,7 @@ et4000_init(const device_t *info)
             dev->svga.ksc5601_english_font_type = 0;
             video_inform_card(&dev->svga.timing, &timing_et4000_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, dev->vram_size,
-                      et4000_recalctimings, et4000k_in, et4000k_out,
+                      dev->core ? NULL : et4000_recalctimings, et4000k_in, et4000k_out,
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
                           et4000k_in, NULL, NULL, et4000k_out, NULL, NULL, dev);
@@ -936,7 +1303,8 @@ et4000_init(const device_t *info)
             dev->kasan_access_addr = 0x250;
             video_inform_card(&dev->svga.timing, &timing_et4000_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
             svga_init(info, &dev->svga, dev, dev->vram_size,
-                      et4000_kasan_recalctimings, et4000_in, et4000_out,
+                      dev->core ? NULL : et4000_kasan_recalctimings, dev->core ? et4000_core_in : et4000_in,
+                      dev->core ? et4000_core_out : et4000_out,
                       NULL, NULL);
             io_sethandler(0x03a0, 64,
                           et4000k_in, NULL, NULL, et4000k_out, NULL, NULL, dev);
@@ -974,6 +1342,17 @@ et4000_init(const device_t *info)
 
     dev->svga.adv_flags    |= FLAG_EXT_AR;
 
+    if (dev->core) {
+        vgacore_t *c;
+
+        dev->svga.translate_address = NULL; /* et4000_core_timing() has it */
+        vgacore_init(&dev->svga, VGACORE_PACKED_C4);
+        c              = (vgacore_t *) dev->svga.vgacore;
+        c->clock_hz    = et4000_core_clock;
+        c->timing_hook = et4000_core_timing;
+        svga_recalctimings(&dev->svga);
+    }
+
     return dev;
 }
 
@@ -982,6 +1361,7 @@ et4000_close(void *priv)
 {
     et4000_t *dev = (et4000_t *) priv;
 
+    vgacore_close(&dev->svga);
     svga_close(&dev->svga);
 
     free(dev);
@@ -1000,6 +1380,7 @@ et4000_force_redraw(void *priv)
 {
     et4000_t *dev = (et4000_t *) priv;
 
+    vgacore_invalidate(&dev->svga);
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
