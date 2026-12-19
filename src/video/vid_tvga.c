@@ -28,6 +28,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 #define TVGA8900B_ID              0x03
 #define TVGA9000B_ID              0x23
@@ -56,6 +57,13 @@ typedef struct tvga_t {
 
     int      vram_size;
     uint32_t vram_mask;
+
+    /* On the VGA core: the TKD8001 RAMDAC. */
+    int     has_dac;
+    int     dac_reads; /* pixel mask reads in a row: after four, 3C6h is the command register */
+    uint8_t dac_cmd;
+    uint8_t dac_tkd;
+    uint8_t dac_test;
 } tvga_t;
 
 video_timings_t timing_tvga8900 = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 8, .read_w = 8, .read_l = 12 };
@@ -405,14 +413,392 @@ tvga_recalctimings(svga_t *svga)
     }
 }
 
+/* On the VGA core (vid_vga_core.c). Registers: VGADOC 4b TRIDENT.TXT, the
+   TKD8001 data sheet (both in Info\Specs\Video), XFree86 3.3.6
+   t89_driver.c, and the BIOSes' mode tables. */
+
+static double
+tvga_core_clock(svga_t *svga, int sel)
+{
+    /* Trident's clock chips: TCK9001 (the first eight), TCK9002, TCK9004. */
+    static const double mhz[16] = { 25.175, 28.322, 44.9, 36.0, 57.272, 65.0, 50.35, 40.0, 88.0, 98.0, 118.8, 108.0, 72.0, 77.0, 80.0, 75.0 };
+    static const double div[4]  = { 1.0, 2.0, 4.0, 1.5 };
+    const tvga_t       *tvga    = (tvga_t *) svga->priv;
+
+    sel |= (tvga->newctrl2 & 0x01) << 2;
+    if (tvga->card_id == TVGA8900CLD_ID)
+        sel |= (tvga->oldctrl1 & 0x10) >> 1;
+    else if (tvga->card_id == TVGA9000B_ID)
+        sel |= (tvga->newctrl2 & 0x40) >> 3;
+
+    return mhz[sel] * 1000000.0 / div[(tvga->newctrl2 >> 1) & 3];
+}
+
+/* What the DAC makes of the pixel bytes: the command register's bits 5-7. */
+static void
+tvga_core_dac_format(const tvga_t *tvga, vgacore_t *c)
+{
+    static const uint8_t fmt[8] = { 0, 15, 24, 16, 15, 15, 24, 16 };
+    int                  mode   = tvga->dac_cmd >> 5;
+
+    if (!tvga->has_dac)
+        return;
+    if ((mode >= 6) && (tvga->dac_tkd & 0x40))
+        mode ^= 1; /* AT&T's numbers for modes 6 and 7, not Sierra's */
+    c->ext.hicolor     = fmt[mode];
+    c->ext.hicolor_lut = (mode < 4);
+}
+
+static void
+tvga_core_timing(svga_t *svga)
+{
+    const tvga_t *tvga = (tvga_t *) svga->priv;
+    vgacore_t    *c    = (vgacore_t *) svga->vgacore;
+    uint8_t       r1e  = svga->crtc[0x1e];
+    int           cld  = (tvga->card_id == TVGA8900CLD_ID);
+    int           gfx  = svga->gdcreg[0x06] & 0x01;
+    int           c256 = gfx && (svga->gdcreg[0x05] & 0x40);
+    int           page = c256 && (tvga->oldctrl2 & 0x10);
+
+    /* CR1E bit 7: the address counter past 64K, with start address bit 16 in bit 5. */
+    if (r1e & 0x80)
+        c->ext.start_hi = (uint32_t) (r1e & 0x20) << 11;
+    else
+        c->ext.ma_mask = 0xffff;
+    if (cld) {
+        c->ext.start_hi |= (uint32_t) (svga->crtc[0x27] & 0x03) << 17;
+        c->ext.row_hi = (svga->crtc[0x29] & 0x10) << 4;
+        c->ext.pan_lo = !!(svga->gdcreg[0x0f] & 0x02);
+    } else if (!page)
+        c->ext.start_hi |= (uint32_t) (tvga->oldctrl1 & 0x01) << 17;
+
+    /* Modes 6Bh (8900D) and 70h (9000) have a line total below the display's
+       end, and write no register with a ninth bit. With 256 more, the line
+       rate comes out right (31.6 and 30.2 kHz) and their blanking and sync
+       ends fit: taken as a nine-bit counter that cannot end inside the display. */
+    if (c->htotal <= c->hdispend)
+        c->htotal += 256;
+
+    if (page) {
+        /* Paging mode: 8 bytes a character, start and row in 8 bytes too. */
+        c->ext.pix8        = 1;
+        c->ext.start_shift = 1;
+        c->ext.row_mul     = 4;
+    }
+    if (cld && gfx && (svga->gdcreg[0x0f] & 0x08))
+        c->ext.hmul = 2; /* 16 dots a character clock */
+    if (!cld && gfx && !c256 && (tvga->newctrl2 & 0x08) && (c->dot_div == 2)) {
+        /* Mode 60h, 1024x768 in 4 colours: a character of 16 clocks (SR01
+           bit 3) shows 16 pixels of 2 bits, not 8 doubled ones. */
+        c->ext.pix2 = 2;
+        c->ext.hmul = 2;
+        c->dot_div  = 1;
+        c->char_ticks >>= 1;
+    }
+    if (r1e & 0x04) {
+        /* Interlaced: CR13 is two scanlines. */
+        c->ext.ilace = 1;
+        c->ext.row_mul >>= 1;
+    }
+
+    if (c256 && (c->dots == 8)) {
+        tvga_core_dac_format(tvga, c);
+        if (c->ext.hicolor) {
+            /* A pixel is 2 or 3 bytes of a dot (paging mode) or two each: show
+               it once, or twice when its lines are doubled too. */
+            int n = ((c->ext.hicolor == 24) ? 3 : 2) * (page ? 1 : 2) * c->dot_div;
+
+            c->ext.dot_skip = ((svga->crtc[0x09] & 0x9f) && !(n & 1) && !disable_doubling) ? (n >> 1) : n;
+        } else if (!page && (c->dot_clock > 30000000.0))
+            c->ext.half_dots = 1; /* a fast clock because each byte lasts two: 640 pixels and up */
+    }
+}
+
+static void
+tvga_core_recalcbanking(tvga_t *tvga)
+{
+    if (tvga->oldmode) /* old mode: 128 KB banks */
+        tvga->svga.write_bank = tvga->svga.read_bank = ((tvga->oldctrl1 >> 1) & 3) << 17;
+    else
+        tvga_recalcbanking(tvga);
+}
+
+static int
+tvga_core_dac_in(tvga_t *tvga, uint16_t addr, uint8_t *ret)
+{
+    int rs2 = tvga->svga.crtc[0x29] & 0x01;
+
+    if (addr != 0x3c6)
+        tvga->dac_reads = 0;
+    switch (addr) {
+        case 0x3c6:
+            if (rs2)
+                *ret = tvga->dac_tkd;
+            else if (tvga->dac_reads == 4)
+                *ret = tvga->dac_cmd;
+            else {
+                tvga->dac_reads++;
+                return 0;
+            }
+            return 1;
+        case 0x3c7:
+            *ret = tvga->dac_cmd;
+            return rs2;
+        case 0x3c8:
+            *ret = 0xff;
+            return rs2;
+        default:
+            *ret = tvga->dac_test;
+            return rs2;
+    }
+}
+
+static int
+tvga_core_dac_out(tvga_t *tvga, uint16_t addr, uint8_t val)
+{
+    svga_t  *svga = &tvga->svga;
+    int      rs2  = svga->crtc[0x29] & 0x01;
+    int      cmd  = (addr == 0x3c7) ? rs2 : ((addr == 0x3c6) && !rs2 && (tvga->dac_reads == 4));
+    uint8_t *reg  = cmd ? &tvga->dac_cmd : ((addr == 0x3c6) ? &tvga->dac_tkd : &tvga->dac_test);
+
+    tvga->dac_reads = 0;
+    if (!cmd && !rs2)
+        return 0;
+    if ((addr != 0x3c8) && (*reg != val)) {
+        vgacore_catch_up(svga);
+        *reg = val;
+        vgacore_set_ramdac_type(svga, (tvga->dac_cmd & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
+        svga_recalctimings(svga);
+    }
+    return 1;
+}
+
+static uint8_t
+tvga_core_in(uint16_t addr, void *priv)
+{
+    tvga_t *tvga = (tvga_t *) priv;
+    svga_t *svga = &tvga->svga;
+    uint8_t idx  = svga->crtcreg & 0x3f;
+    uint8_t ret;
+
+    switch (addr) {
+        case 0x3c5:
+            switch (svga->seqaddr & 0x0f) {
+                case 0x0b: /* reading the chip version selects the new mode registers */
+                    tvga->oldmode = 0;
+                    tvga_core_recalcbanking(tvga);
+                    return tvga->card_id;
+                case 0x0d:
+                    return tvga->oldmode ? tvga->oldctrl2 : tvga->newctrl2;
+                case 0x0e:
+                    return tvga->oldmode ? tvga->oldctrl1 : svga->seqregs[0x0e];
+                case 0x0c:
+                case 0x0f:
+                    return svga->seqregs[svga->seqaddr & 0x0f];
+                default:
+                    break;
+            }
+            break;
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (tvga->has_dac && tvga_core_dac_in(tvga, addr, &ret))
+                return ret;
+            break;
+
+        case 0x3cf:
+            if ((svga->gdcaddr & 0x0f) >= 0x0e)
+                return svga->gdcreg[svga->gdcaddr & 0x0f];
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if ((addr == 0x3d5) != (svga->miscout & 1))
+                break;
+            if ((idx > 0x18) && (idx != 0x22) && (idx != 0x24) && (idx != 0x26))
+                return svga->crtc[idx];
+            break;
+
+        case 0x3b8:
+        case 0x3d8:
+            if ((addr == 0x3d8) == (svga->miscout & 1))
+                return tvga->tvga_3d8;
+            break;
+        case 0x3b9:
+        case 0x3d9:
+            if ((addr == 0x3d9) == (svga->miscout & 1))
+                return tvga->tvga_3d9;
+            break;
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+static void
+tvga_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    tvga_t *tvga = (tvga_t *) priv;
+    svga_t *svga = &tvga->svga;
+    uint8_t idx  = svga->crtcreg & 0x3f;
+
+    switch (addr) {
+        case 0x3c4:
+            svga->seqaddr = val & 0x0f;
+            return;
+
+        case 0x3c5:
+            switch (svga->seqaddr & 0x0f) {
+                case 0x0b: /* writing it selects the old mode registers */
+                    tvga->oldmode = 1;
+                    tvga_core_recalcbanking(tvga);
+                    return;
+                case 0x0c:
+                    if (svga->seqregs[0x0e] & 0x80)
+                        svga->seqregs[0x0c] = val;
+                    return;
+                case 0x0d:
+                    vgacore_catch_up(svga);
+                    if (tvga->oldmode)
+                        tvga->oldctrl2 = val;
+                    else
+                        tvga->newctrl2 = val;
+                    svga_recalctimings(svga);
+                    return;
+                case 0x0e:
+                    if (tvga->oldmode) {
+                        vgacore_catch_up(svga);
+                        tvga->oldctrl1 = val;
+                        svga_recalctimings(svga);
+                    } else {
+                        svga->seqregs[0x0e] = val ^ 0x02;
+                        tvga->tvga_3d8      = svga->seqregs[0x0e] & 0x0f;
+                    }
+                    tvga_core_recalcbanking(tvga);
+                    return;
+                case 0x0f:
+                    svga->seqregs[0x0f] = val;
+                    return;
+                default:
+                    break;
+            }
+            break;
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (tvga->has_dac && tvga_core_dac_out(tvga, addr, val))
+                return;
+            break;
+
+        case 0x3cf:
+            switch (svga->gdcaddr & 0x0f) {
+                case 0x0e:
+                    svga->gdcreg[0x0e] = val ^ 0x02;
+                    tvga->tvga_3d9     = svga->gdcreg[0x0e] & 0x0f;
+                    tvga_core_recalcbanking(tvga);
+                    return;
+                case 0x0f:
+                    if (svga->gdcreg[0x0f] != val) {
+                        vgacore_catch_up(svga);
+                        svga->gdcreg[0x0f] = val;
+                        tvga_core_recalcbanking(tvga);
+                        svga_recalctimings(svga);
+                    }
+                    return;
+                default:
+                    break;
+            }
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (((addr == 0x3d5) == (svga->miscout & 1)) && (idx > 0x18)) {
+                if (svga->crtc[idx] != val) {
+                    vgacore_catch_up(svga);
+                    svga->crtc[idx] = val;
+                    svga_recalctimings(svga);
+                }
+                return;
+            }
+            break;
+
+        case 0x3b8:
+        case 0x3d8:
+            if (((addr == 0x3d8) == (svga->miscout & 1)) && (svga->gdcreg[0x0f] & 0x04)) {
+                tvga->tvga_3d8 = val;
+                tvga_core_recalcbanking(tvga);
+            }
+            return;
+        case 0x3b9:
+        case 0x3d9:
+            if (((addr == 0x3d9) == (svga->miscout & 1)) && (svga->gdcreg[0x0f] & 0x04)) {
+                tvga->tvga_3d9 = val;
+                tvga_core_recalcbanking(tvga);
+            }
+            return;
+
+        case 0x3bb:
+        case 0x3db:
+            if (((addr == 0x3db) == (svga->miscout & 1)) && (tvga->card_id == TVGA8900CLD_ID)) {
+                /* A 4-bit clock select on the 8900D (in no document; from the old code). */
+                vgacore_catch_up(svga);
+                svga->miscout  = (svga->miscout & ~0x0c) | ((val & 3) << 2);
+                tvga->newctrl2 = (tvga->newctrl2 & ~0x01) | ((val & 4) >> 2);
+                tvga->oldctrl1 = (tvga->oldctrl1 & ~0x10) | ((val & 8) << 1);
+                svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+}
+
+static void
+tvga_core_start(tvga_t *tvga)
+{
+    vgacore_t *c;
+
+    vgacore_init(&tvga->svga, VGACORE_PACKED_C4);
+    c              = (vgacore_t *) tvga->svga.vgacore;
+    c->clock_hz    = tvga_core_clock;
+    c->timing_hook = tvga_core_timing;
+    /* The 8900B's BIOS (1990) has no high colour modes and never resets such a
+       DAC's command register, which Windows 3.1 sets to FFh by accident (four
+       reads of 3C6h, then a write): that board has a plain VGA DAC. */
+    tvga->has_dac  = (tvga->card_id == TVGA8900CLD_ID);
+
+    /* What the chip takes from the board's pull-ups and -downs at reset (8900D
+       and 9000 data sheets, RMD7-0 and MD7-0). SR0C: 16-bit memory, the DRAMs
+       fitted, port 46E8h, 32K BIOS. The 8900B's BIOS allows 1024x768 in 256
+       colours only with all eight DRAMs. SR0F: 16-bit BIOS, enabled, ports at
+       3xxh, ISA bus, and the switches at 0, for an interlaced monitor. */
+    if (tvga->card_id == TVGA9000B_ID)
+        tvga->svga.seqregs[0x0c] = 0x8f; /* bit 5 clear: four DRAMs, 512 KB */
+    else
+        tvga->svga.seqregs[0x0c] = 0x8d | ((tvga->vram_size >= (1 << 20)) ? 0x60 : ((tvga->vram_size >= (512 << 10)) ? 0x40 : 0x20));
+    tvga->svga.seqregs[0x0f] = 0xf0;
+    svga_recalctimings(&tvga->svga);
+}
+
 static void *
 tvga_init(const device_t *info)
 {
     const char *bios_fn;
     tvga_t     *tvga    = calloc(1, sizeof(tvga_t));
+    int         core    = !vgacore_legacy_forced();
 
     uint32_t    local   = info->local;
-    if (local == 0x00000000)
+    if ((local == 0x00000000) || (local == TVGA9000B_ID)) /* the cards with a choice of BIOS */
         local   = device_get_bios_local(info, device_get_config_bios("bios"));
 
     tvga->card_id = local & 0xff;
@@ -443,7 +829,7 @@ tvga_init(const device_t *info)
         case TVGA8900CLD_ID:
             if (local & 0x0200)
                 bios_fn = ROM_TVGA_8900D_ONBOARD;
-            if (local & 0x0100)
+            else if (local & 0x0100)
                 bios_fn = ROM_TVGA_8900DR;
             else
                 bios_fn = ROM_TVGA_8900CLD;
@@ -459,15 +845,17 @@ tvga_init(const device_t *info)
     rom_init(&tvga->bios_rom, bios_fn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
 
     svga_init(info, &tvga->svga, tvga, tvga->vram_size,
-              tvga_recalctimings,
-              tvga_in, tvga_out,
+              core ? NULL : tvga_recalctimings,
+              core ? tvga_core_in : tvga_in, core ? tvga_core_out : tvga_out,
               NULL,
               NULL);
 
-    if (tvga->card_id != TVGA9000B_ID)
+    if (core)
+        tvga_core_start(tvga);
+    else if (tvga->card_id != TVGA9000B_ID)
         tvga->svga.ramdac = device_add(&tkd8001_ramdac_device);
 
-    io_sethandler(0x03a0, 0x0040, tvga_in, NULL, NULL, tvga_out, NULL, NULL, tvga);
+    io_sethandler(0x03a0, 0x0040, core ? tvga_core_in : tvga_in, NULL, NULL, core ? tvga_core_out : tvga_out, NULL, NULL, tvga);
 
     return tvga;
 }
@@ -477,6 +865,7 @@ tvga_close(void *priv)
 {
     tvga_t *tvga = (tvga_t *) priv;
 
+    vgacore_close(&tvga->svga);
     svga_close(&tvga->svga);
 
     free(tvga);
@@ -495,6 +884,7 @@ tvga_force_redraw(void *priv)
 {
     tvga_t *tvga = (tvga_t *) priv;
 
+    vgacore_invalidate(&tvga->svga);
     tvga->svga.fullchange = tvga->svga.monitor->mon_changeframecount;
 }
 

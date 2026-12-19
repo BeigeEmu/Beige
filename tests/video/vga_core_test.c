@@ -1082,6 +1082,32 @@ ext_hook(svga_t *svga)
             c->ext.pix8    = 1;
             c->ext.hicolor = (ext_what == 9) ? 16 : 15;
             break;
+        case 11: /* 24 bits, a dot a byte */
+        case 12: /* ... through the palette */
+            c->ext.pix8        = 1;
+            c->ext.hicolor     = 24;
+            c->ext.hicolor_lut = (ext_what == 12);
+            c->ext.dot_skip    = 3;
+            break;
+        case 13: /* 24 bits, two dots a byte, 16 dots a character */
+            c->ext.hmul     = 2;
+            c->ext.hicolor  = 24;
+            c->ext.dot_skip = 6;
+            break;
+        case 14: /* 16 bits, two dots a byte; AR13 in single pixels */
+            c->ext.hicolor  = 16;
+            c->ext.dot_skip = 2;
+            c->ext.pan_lo   = 1;
+            break;
+        case 15: /* 4 colours: planes 0/2, then 1/3; CR13 bit 8 */
+            c->ext.hmul   = 2;
+            c->ext.pix2   = 2;
+            c->ext.row_hi = 0x100;
+            break;
+        case 16: /* 256 colours, AR13 in single pixels */
+            c->ext.pix8   = 1;
+            c->ext.pan_lo = 1;
+            break;
         default:
             break;
     }
@@ -1207,6 +1233,80 @@ test_ext(void)
     run_frames(2);
     CHECK(c->act_w == 640 && px(c->act_x, c->act_y) == 0x16001234 && px(c->act_x + 1, c->act_y) == 0x16001234, "high colour, doubled lines: %d wide", c->act_w);
     CHECK(px(c->act_x, c->act_y + 1) == 0x16001234, "high colour, doubled lines: row 1");
+
+    /* 24 bits: three bytes a pixel, blue first, across the characters. */
+    for (int k = 11; k <= 13; k++) {
+        c = ext_setup(k, VGACORE_PACKED_C4, k == 13);
+        for (int i = 0; i < 1280; i++)
+            sv.vram[i] = i * 7 + (i >> 5);
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < c->act_w; i++) {
+            const uint8_t *v = &sv.vram[i * 3];
+            uint32_t       w = makecol32(v[2], v[1], v[0]);
+
+            if (k == 12)
+                w = (dac_px(v[2]) & 0xff0000) | (dac_px(v[1]) & 0xff00) | (dac_px(v[0]) & 0xff);
+            ok &= px(c->act_x + i, c->act_y) == w;
+        }
+        CHECK(c->act_w == 213, "24-bit colour %d: %d wide", k, c->act_w);
+        CHECK(ok, "24-bit colour %d: a line of pixels", k);
+        /* Drawn in pieces, as catch-ups do, it is the same line. */
+        {
+            static uint32_t line[VGACORE_LINE_MAX];
+
+            while (!c->line_active || (c->line_y < 0))
+                run_lines(1);
+            draw_chars(&sv, 0, c->htotal);
+            memcpy(line, c->line_buf, sizeof(line));
+            memset(c->line_buf, 0, sizeof(c->line_buf));
+            for (int h = 0; h < c->htotal; h += 3)
+                draw_chars(&sv, h, h + 3);
+            CHECK(!memcmp(line, c->line_buf, c->vis_hchars * 8 * 4), "24-bit colour %d: drawn in pieces", k);
+        }
+    }
+    /* 16 bits at two dots a byte: a pixel is four dots, shown as two. */
+    c = ext_setup(14, VGACORE_PACKED_C4, 1);
+    for (int i = 0; i < 1280; i++)
+        sv.vram[i] = i * 7;
+    run_frames(2);
+    ok = 1;
+    for (int i = 0; i < 160; i++)
+        for (int j = 0; j < 2; j++)
+            ok &= px(c->act_x + i * 2 + j, c->act_y) == (0x16000000u | ((i * 14) & 0xff) | (((i * 14 + 7) & 0xff) << 8));
+    CHECK((c->act_w == 320) && ok, "16-bit colour at two dots a byte: %d wide", c->act_w);
+    in(0x3da);
+    out(0x3c0, 0x33);
+    out(0x3c0, 0x02);
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == (0x16000000u | 14 | (21 << 8)), "... panned by a pixel, %08x", px(c->act_x, c->act_y));
+    c = ext_setup(16, VGACORE_PACKED_C4, 0);
+    for (int i = 0; i < 1280; i++)
+        sv.vram[i] = i * 7;
+    in(0x3da);
+    out(0x3c0, 0x33);
+    out(0x3c0, 0x03);
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == dac_px(21), "panning in single pixels");
+    /* 4 colours, the Trident way, and a ninth row bit. */
+    c = ext_setup(15, 0, 0);
+    sv.vram[0] = 0x80; /* plane 0: pixel 0, low bit */
+    sv.vram[2] = 0x40; /* plane 2: pixel 1, high bit */
+    sv.vram[1] = 0x80; /* plane 1: pixel 8, low bit */
+    sv.vram[3] = 0x01; /* plane 3: pixel 15, high bit */
+    sv.vram[((0x128 * 2) << 2) + 0] = 0x80;
+    run_frames(2);
+    CHECK(px(c->act_x, c->act_y) == dac_px(1) && px(c->act_x + 1, c->act_y) == dac_px(4), "4 colours: pixels 0-7 from planes 0 and 2");
+    CHECK(px(c->act_x + 8, c->act_y) == dac_px(1) && px(c->act_x + 15, c->act_y) == dac_px(4) && px(c->act_x + 2, c->act_y) == dac_px(0), "4 colours: pixels 8-15 from planes 1 and 3");
+    CHECK(px(c->act_x, c->act_y + 1) == dac_px(1), "CR13's ninth bit");
+
+    /* A DAC 8 bits wide. */
+    c = ext_setup(1, VGACORE_PACKED_C4, 0);
+    vgacore_set_ramdac_type(&sv, RAMDAC_8BIT);
+    set_dac(0x55, 0x12, 0xc3, 0xfe);
+    CHECK(sv.pallook[0x55] == makecol32(0x12, 0xc3, 0xfe), "8-bit DAC: %08x", sv.pallook[0x55]);
+    vgacore_set_ramdac_type(&sv, RAMDAC_6BIT);
+    CHECK(sv.pallook[0x55] == makecol32(six_to_8[0x12], six_to_8[0x03], six_to_8[0x3e]), "... back to 6 bits: %08x", sv.pallook[0x55]);
 
     /* Interlaced: 480 lines a field, 960 rows; a field draws every other one. */
     c = ext_setup(2, 0, 0);
