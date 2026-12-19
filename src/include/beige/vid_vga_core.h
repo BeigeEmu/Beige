@@ -357,7 +357,11 @@ extern uint32_t  vgacore_idx_rgb(svga_t *svga, uint8_t idx);
    through the attribute controller and the DAC. */
 extern int       vgacore_char_cursor(svga_t *svga, int k);
 extern uint32_t  vgacore_text_rgb(svga_t *svga, int colour);
-/* Is the old core forced for core cards (BEIGE_VGA_LEGACY_CORE=1)? */
+/* BEIGE_VGA_LEGACY_CORE: 1 the old core, 0 the new one, -1 not set. */
+extern int      vgacore_env_override(void);
+
+/* Is the old core to be used for core cards? The environment variable says so,
+   else Preferences > Cores (vga_legacy_core). */
 extern int      vgacore_legacy_forced(void);
 
 #endif /*VIDEO_VGA_CORE_H*/

@@ -139,16 +139,22 @@ core_priv(vgacore_t *c)
     return (vgacore_priv_t *) c->frame_priv_internal;
 }
 
-static int legacy_forced = -1;
+int
+vgacore_env_override(void)
+{
+    const char *e = getenv("BEIGE_VGA_LEGACY_CORE");
 
+    return ((e == NULL) || (e[0] == '\0')) ? -1 : (e[0] != '0');
+}
+
+/* Cards ask when they are made, so the preference takes effect at the next
+   hard reset. */
 int
 vgacore_legacy_forced(void)
 {
-    if (legacy_forced < 0) {
-        const char *e = getenv("BEIGE_VGA_LEGACY_CORE");
-        legacy_forced = (e != NULL) && (e[0] != '\0') && (e[0] != '0');
-    }
-    return legacy_forced;
+    int env = vgacore_env_override();
+
+    return (env >= 0) ? env : !!vga_legacy_core;
 }
 
 /* ---------------------------------------------------------------------------

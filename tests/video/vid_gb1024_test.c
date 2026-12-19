@@ -78,6 +78,7 @@ uint64_t  TIMER_USEC;
 int       frames;
 int       machine;
 int       ibm8514_active;
+int       vga_legacy_core;
 uint64_t  VGACONST1;
 uint64_t  VGACONST2;
 cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */

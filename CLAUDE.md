@@ -183,7 +183,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   preferences (`vmm_discord_presence`, `vmm_update_check`...; Discord was `[Emulator]
   discord_presence` before, read from there once via `moved_setting_section()`).
 - VM Manager is optional and off by default (Preferences > Emulator, "Disable the VM Manager";
-  ours, not upstream's). Preferences pages: upstream's General, Emulator, Input, Key bindings, our
+  ours, not upstream's). Preferences pages: upstream's General, Emulator, our Cores, upstream's Input, Key bindings, our
   Status bar, and upstream's VM Manager page under the manager.
   Its default machines folder is `VMs\` beside the exe (created when the manager is on). Its window is the
   "Workbench" design (2026-12-18, branch `vmm-workbench`): a sidebar of CPU-family chips (`StringListProxyModel::
@@ -4224,6 +4224,10 @@ v1aud-dos`, F8 ->
   (VGADOC), not the CH9201's. NCR 256-colour modes ran at half their rate on the old code. Windows on a PS/2 rig without a
   reference diskette: `Work-Rigs\_results\vga-ht-ncr\pos.py` switches the ESDI card on during POST; start with `win /b`.
   Report: `F:\Claude\Beige\Reports\VGA core - Headland and NCR 2026-12-19.md`.
+  The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
+  new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
+  wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
+  `vgacore_legacy_forced()` at init.
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig

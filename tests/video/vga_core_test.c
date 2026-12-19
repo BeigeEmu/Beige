@@ -26,6 +26,7 @@ uint128_t timer_cb_ts;
 uint64_t  TIMER_USEC = 1ULL << 32;
 double    cpuclock   = 33333333.0;
 int       disable_doubling;
+int       vga_legacy_core;
 int       enable_overscan = 1;
 int       suppress_overscan;
 int       ibm8514_active;
@@ -2594,6 +2595,23 @@ test_frame_limit(void)
     CHECK((blits - b) >= (int) (t / 4000), "CRTC 0: only %d frames shown in %d us", blits - b, (int) t);
 }
 
+/* Preferences > Cores, and the environment variable over it. */
+static void
+test_core_choice(void)
+{
+    putenv("BEIGE_VGA_LEGACY_CORE=");
+    vga_legacy_core = 0;
+    CHECK(!vgacore_legacy_forced(), "core choice: the new one by default");
+    vga_legacy_core = 1;
+    CHECK(vgacore_legacy_forced(), "core choice: the preference picks the old one");
+    putenv("BEIGE_VGA_LEGACY_CORE=0");
+    CHECK(!vgacore_legacy_forced(), "core choice: the variable set to 0 wins over the preference");
+    vga_legacy_core = 0;
+    putenv("BEIGE_VGA_LEGACY_CORE=1");
+    CHECK(vgacore_legacy_forced(), "core choice: the variable set to 1 picks the old one");
+    putenv("BEIGE_VGA_LEGACY_CORE=");
+}
+
 int
 main(void)
 {
@@ -2622,6 +2640,7 @@ main(void)
     test_ega_attr_3c1();
     test_ega_absent_memory();
     test_line_skip();
+    test_core_choice();
     test_card_hooks();
     test_svga_banks();
 
