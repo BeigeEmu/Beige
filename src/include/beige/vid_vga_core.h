@@ -57,6 +57,18 @@
 #define VGACORE_ORG_WD256   2 /* Western Digital's, for 256 KB, 512 KB and 1 MB */
 #define VGACORE_ORG_WD512   3
 #define VGACORE_ORG_WD1M    4
+#define VGACORE_ORG_V7      5 /* Video Seven's and Headland's: four 256 KB banks of IBM's, with the
+                                 changes org_v7 turns on. The card's cpu_bank resolves the bits that
+                                 come down: offset bits 0-15 the address in the window (4 KB start
+                                 added), 16 and 17 the replacements for address bits 0 and 1, 18-19
+                                 the bank; the address counter's bits 16-17 are the bank */
+
+/* ext.org_v7 */
+#define VGACORE_V7_EXT256   0x01 /* chain 4 and doubleword mode take the next two bits down, not two they have */
+#define VGACORE_V7_SEQ4     0x02 /* chain 4 stores at consecutive addresses (read in byte mode) */
+#define VGACORE_V7_SEQ2     0x04 /* odd/even the same */
+#define VGACORE_V7_LIN128   0x08 /* planar: address bit 16 goes through */
+#define VGACORE_V7_WORD8    0x10 /* pix8 in word mode: the counter counts pairs of addresses, the two a character takes */
 
 #define VGACORE_LINE_MAX    5120 /* dots in one scanline's buffer */
 #define VGACORE_IDX_BLACK   0x100 /* line_idx: the screen is off (SR01 bit 5, CR17 bit 7) */
@@ -120,6 +132,7 @@ typedef struct vgacore_t {
     uint32_t start_latch;   /* start address, latched at the start of vertical retrace */
     int      pan_latch;     /* pixel panning for this frame (latched with the start address) */
     int      presetrow;     /* CR08 preset row scan */
+    uint32_t ma_hi;         /* ext.ma_wrap: the bits past 15 of this part of the frame */
     int      frame;         /* frame counter: cursor and attribute blink */
     int      retrace_irq;   /* the vertical retrace interrupt is pending (Input Status 0 bit 7) */
     uint8_t  irq_state;
@@ -168,7 +181,8 @@ typedef struct vgacore_t {
         int      hmul;        /* 2: 16 dots a character clock, shown as two 8-dot characters */
         int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */
         int      spare_disp;  /* blanking never covers the display */
-        int      pix8;        /* 256 colours at a dot a pixel: 8 bytes (2 addresses) a character, straight to the DAC */
+        int      pix8;        /* 256 colours at a dot a pixel: 8 bytes (2 addresses) a character, straight to the DAC;
+                                 2: characters of 4 dots, one address each (c->dots 4) */
         int      pix4p;       /* packed 4-bit pixels, even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC n0h */
         int      pix2;        /* 4 colours at 16 dots an address (with hmul 2). 1: planes 3-2, then 1-0, make each two dots;
                                  2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3 */
@@ -184,11 +198,21 @@ typedef struct vgacore_t {
         int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
         int      mem_org;     /* VGACORE_ORG_* */
         int      oe_page;     /* ... and Misc Output bit 5 picks the odd/even page, as on IBM's */
+        int      org_v7;      /* VGACORE_V7_*, with VGACORE_ORG_V7 */
+        int      ma_wrap;     /* the address counter is 16 bits: it stays in the 64 K addresses it starts in */
+        uint32_t split_hi;    /* address bits past 15 the line compare leaves in place */
+        uint32_t font_hi;     /* plane address bits past 15 of the character maps */
+        int      card_write;  /* CPU writes go through mem_write below */
         uint32_t ma_add;      /* added to the address counter after ma_mask; 18 bits stay */
         int      font_plane;  /* text: plane 3 holds character map A (bit 0), B (bit 1) */
         int      font_sel;    /* ... both maps are the plane's 8 KB block font_sel - 1 (0: where SR03 says) */
         int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
         int      cur_steady;  /* the cursor does not blink */
+        int      cur_xor;     /* ... and inverts the character's dots instead of filling them */
+        int      xattr;       /* text: plane 3 holds a third byte for each character. 1: the dots it lights on the
+                                 underline row, in place of the underline; 2: bit 7 underline, 6 reverse,
+                                 5 a line on row ol_row, 4 blink */
+        int      ol_row;
         int      rows_x2;     /* a character's rows, the cursor's and the preset row scan count two scanlines each */
         int      no_border;   /* the border is black */
         int      sload_ma;    /* SR01 bit 2 also clocks the address counter every 2nd character */
@@ -213,6 +237,17 @@ typedef struct vgacore_t {
     const uint8_t *timing_regs;
     uint32_t (*cpu_bank)(struct svga_t *svga, uint32_t a, int write);
     void    *card;                                    /* the card's own state, for its hooks */
+    /* A card's own write data path (ext.card_write): the byte at CPU offset off goes to plane
+       address poff of the planes enabled for it. The hook reads and writes vram[poff << 2 | plane];
+       the core has marked it. And, after every read, the address the latches were loaded from. */
+    void   (*mem_write)(struct svga_t *svga, uint32_t off, uint32_t poff, uint8_t planes, uint8_t val);
+    void   (*mem_read)(struct svga_t *svga, uint32_t poff);
+    /* A hardware pointer. Called for every line of the display (line: its number in the picture, so
+       an interlaced field's are two apart) as it starts, with draw 0: is the pointer on it? Such a
+       line is never skipped as unchanged, and is passed again with draw 1 once it is drawn, for the
+       hook to change its dots through vgacore_char_cell(). With keep_idx set at the first call the
+       second has the dots' DAC indexes in line_idx as well. */
+    int    (*pointer)(struct svga_t *svga, int line, int draw);
 
     /* A card that remaps the picture (the P70's plasma panel): with keep_idx
        set, line_idx holds every dot's attribute controller output (DAC
@@ -286,6 +321,8 @@ extern void     vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val);
 extern void     vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val);
 extern uint8_t  vgacore_read_at(svga_t *svga, uint32_t off);
 extern void     vgacore_mark(svga_t *svga, uint32_t a);
+/* Where in vram[] the byte at such an offset is in chain 4. */
+extern uint32_t vgacore_chain4_addr(svga_t *svga, uint32_t off);
 
 /* Timing and display. svga_recalctimings() and svga_set_poll() call these
    for a core card. */
@@ -314,6 +351,8 @@ extern void     vgacore_beam(svga_t *svga, int *hc, int *vc);
 extern uint32_t  vgacore_char_addr(svga_t *svga, int k);
 extern uint32_t  vgacore_char_ma(svga_t *svga, int k);
 extern uint32_t *vgacore_char_cell(svga_t *svga, int k);
+/* The 1-byte path's colour for a DAC index. */
+extern uint32_t  vgacore_idx_rgb(svga_t *svga, uint8_t idx);
 /* ... is the cursor on that character and this row, and a 4-bit text colour
    through the attribute controller and the DAC. */
 extern int       vgacore_char_cursor(svga_t *svga, int k);

@@ -1222,6 +1222,39 @@ ext_hook(svga_t *svga)
             c->ext.hicolor_lut = (ext_what == 32);
             c->ext.dot_skip    = 3;
             break;
+        case 33: /* Video Seven's memory organizations */
+            c->ext.mem_org = VGACORE_ORG_V7;
+            c->ext.org_v7  = ext_arg;
+            break;
+        case 34:
+            c->ext.ma_wrap  = !ext_arg;
+            c->ext.start_hi = 0x10000;
+            c->ext.split_hi = 0x30000;
+            break;
+        case 35: /* characters of four dots, a byte each */
+            c->dots     = 4;
+            c->ext.pix8 = 2;
+            if (ext_arg >= 2) {
+                c->ext.hicolor  = (ext_arg & 1) ? 15 : 16;
+                c->ext.dot_skip = 2;
+            }
+            break;
+        case 36:
+            c->ext.card_write = 1;
+            break;
+        case 37: /* text with a third byte, or an inverting cursor */
+            c->ext.xattr   = (ext_arg == 2) ? 0 : (ext_arg + 1);
+            c->ext.ol_row  = 3;
+            c->ext.cur_xor = (ext_arg == 2);
+            break;
+        case 38:
+            c->ext.font_hi = 0x10000;
+            break;
+        case 39: /* the VRAM II's 256 colours: 8 bytes a character, counted in pairs of addresses */
+            c->ext.mem_org = VGACORE_ORG_V7;
+            c->ext.org_v7  = VGACORE_V7_EXT256 | VGACORE_V7_SEQ4 | VGACORE_V7_WORD8;
+            c->ext.pix8    = 1;
+            break;
         default:
             break;
     }
@@ -1629,7 +1662,7 @@ test_ext3(void)
         ext_setup(25, 0, 1);
         ok = ok2 = 1;
         for (uint32_t off = 0; off < size[org]; off += 4)
-            ok &= (org_chain4(org, off) == org_maddr(&sv, org, off >> 2)) && (org_chain4(org, off) == org_chain4(org, off | 3));
+            ok &= (org_chain4(CORE(&sv), off) == org_maddr(&sv, org, off >> 2)) && (org_chain4(CORE(&sv), off) == org_chain4(CORE(&sv), off | 3));
         CHECK(ok, "organization %d: chain 4 and doubleword mode agree", org);
         out(0x3d4, 0x14);
         out(0x3d5, 0x00);
@@ -1658,8 +1691,8 @@ test_ext3(void)
             CHECK((cpu_plane_offset(&sv, 0x10000) == 0x10000) && (cpu_plane_offset(&sv, 0xc000) == 0), "banks without extended memory: %x %x", cpu_plane_offset(&sv, 0x10000), cpu_plane_offset(&sv, 0xc000));
             sv.seqregs[4]          = sr4;
         }
-        CHECK(org_chain4(org, 0x10000) == ((org == VGACORE_ORG_IBM) ? 0u : ((org == VGACORE_ORG_WD1M) ? 0x10000u : 1u)), "organization %d: 64 KB up is %x",
-              org, org_chain4(org, 0x10000));
+        CHECK(org_chain4(CORE(&sv), 0x10000) == ((org == VGACORE_ORG_IBM) ? 0u : ((org == VGACORE_ORG_WD1M) ? 0x10000u : 1u)), "organization %d: 64 KB up is %x",
+              org, org_chain4(CORE(&sv), 0x10000));
     }
 
     /* ma_add wraps at 18 bits. */
@@ -2114,12 +2147,13 @@ test_draw_shortcuts(void)
     for (int n = 0; (n < 480) && !bad; n++) {
         vgacore_t *c;
         /* Planar, pix8 and mode 13h, then the high colour cases. */
-        static const uint8_t whats[12] = { 0, 1, 0, 9, 10, 11, 12, 13, 14, 21, 22, 23 };
-        int        what  = (n < 120) ? (n % 3) : (3 + rnd() % 9);
+        static const uint8_t whats[13] = { 0, 1, 0, 9, 10, 11, 12, 13, 14, 21, 22, 23, 35 };
+        int        what  = (n < 120) ? (n % 3) : (3 + rnd() % 10);
         int        last[8];
         int        w;
         int        h;
 
+        ext_arg = n % 4; /* 35: 256 colours or high colour */
         c = ext_setup(whats[what], (n & 8) ? VGACORE_PACKED_C4 : 0, (what == 2) || (whats[what] == 13) || (whats[what] == 14));
         for (uint32_t i = 0; i < sv.vram_max; i++)
             sv.vram[i] = rnd();
@@ -2178,7 +2212,7 @@ test_draw_shortcuts(void)
         }
     }
     CHECK(!bad, "the drawing's short cuts");
-    CHECK(used[FAST_PIX8] && used[FAST_COL8] && used[FAST_PLANAR], "short cuts taken: %d %d %d", used[FAST_PIX8], used[FAST_COL8], used[FAST_PLANAR]);
+    CHECK(used[FAST_PIX8] && used[FAST_PIX4] && used[FAST_COL8] && used[FAST_PLANAR], "short cuts taken: %d %d %d %d", used[FAST_PIX8], used[FAST_PIX4], used[FAST_COL8], used[FAST_PLANAR]);
     CHECK(hi[0] && hi[1] && hi[2] && hi[3], "... in high colour: %d %d, 8 bytes a character %d %d", hi[0], hi[1], hi[2], hi[3]);
 }
 
@@ -2214,6 +2248,321 @@ test_write_marks(void)
         }
         CHECK(1, "marks");
     }
+}
+
+/* ---- Video Seven's, Headland's and NCR's parts -------------------------- */
+
+static int      ptr_calls[2];
+static int      ptr_at = -1; /* the display line the test's pointer is on */
+static int      cw_calls;
+static uint32_t cw_off;
+static uint32_t cw_poff;
+static uint32_t mr_poff;
+
+/* A pointer of one line: dots 2 to 5 of character 1, the second half of them the inverse. */
+static int
+ptr_hook(svga_t *svga, int line, int draw)
+{
+    vgacore_t *c = CORE(svga);
+
+    ptr_calls[draw]++;
+    if (!draw) {
+        c->keep_idx = (line == ptr_at);
+        return c->keep_idx;
+    }
+    for (int i = 0; i < 4; i++) {
+        uint32_t *o = vgacore_char_cell(svga, 1) + 2 + i;
+
+        *o = vgacore_idx_rgb(svga, (i < 2) ? 0x2a : (c->line_idx[o - c->line_buf] ^ 0x3f));
+    }
+    return 1;
+}
+
+static void
+cw_hook(svga_t *svga, uint32_t off, uint32_t poff, uint8_t planes, uint8_t val)
+{
+    cw_calls++;
+    cw_off  = off;
+    cw_poff = poff;
+    for (int i = 0; i < 4; i++) {
+        if (planes & (1 << i))
+            svga->vram[(poff << 2) | i] = ~val;
+    }
+}
+
+static void
+mr_hook(svga_t *svga, uint32_t poff)
+{
+    (void) svga;
+    mr_poff = poff;
+}
+
+/* The offsets a Video Seven card's cpu_bank makes of linear address a: bits 16 and 17 of
+   it come down, 18 and 19 are the bank; the other way for odd/even's one bit. */
+static void
+test_ext4(void)
+{
+    vgacore_t *c;
+    int        ok;
+    int        ok2;
+    uint8_t   *seen;
+    uint32_t   n;
+
+    /* What chain 4 stores is shown in order, in IBM's way, with the next two bits, and
+       sequentially (in byte mode), over the four banks. */
+    for (int k = 0; k < 3; k++) {
+        static const int org[3] = { 0, VGACORE_V7_EXT256, VGACORE_V7_EXT256 | VGACORE_V7_SEQ4 };
+
+        ext_arg = org[k];
+        c       = ext_setup(33, 0, 1);
+        if (k == 2) {
+            out(0x3d4, 0x14);
+            out(0x3d5, 0x00);
+            out(0x3d4, 0x17);
+            out(0x3d5, 0xe3);
+        }
+        seen = calloc(1 << 18, 1);
+        ok = ok2 = 1;
+        n        = 0;
+        for (uint32_t off = 0; off < (1 << 20); off += 4) {
+            uint32_t poff = org_chain4(c, off);
+            uint32_t ma;
+
+            if (!k && (off & 0x30000)) /* 64 KB a bank: bits 16 and 17 have no place */
+                continue;
+            /* The scan: 64 K doublewords in the bank, k 2 in pieces of 16 K. */
+            ma = (k == 2) ? (((off >> 2) & 0x3fff) | ((off >> 2) & 0xc000) | ((off >> 2) & 0x30000)) : (((off >> 2) & 0xffff) | ((off >> 2) & 0x30000));
+            ok &= poff == crtc_maddr(&sv, c, ma, 0);
+            if (seen[poff & 0x3ffff]++)
+                ok2 = 0;
+            n++;
+        }
+        free(seen);
+        CHECK(ok, "V7 chain 4, %d: shown where it was stored", k);
+        CHECK(ok2, "V7 chain 4, %d: %u places, each once", k, n);
+        CHECK(vgacore_chain4_addr(&sv, 0x40002) == ((0x10000 << 2) | 2), "V7 chain 4, %d: bank 1 at %x", k, vgacore_chain4_addr(&sv, 0x40002));
+    }
+
+    /* Odd/even, IBM's way and sequentially. */
+    for (int k = 0; k < 2; k++) {
+        ext_arg = k ? VGACORE_V7_SEQ2 : 0;
+        c       = ext_setup(33, 0, 0);
+        if (!k) {
+            out(0x3d4, 0x17);
+            out(0x3d5, 0xa3); /* word mode, MA15 */
+        }
+        ok = 1;
+        for (uint32_t off = 0; off < 0x20000; off += 2) {
+            uint32_t cpu = (off & 0xfffe) | (off & 0x10000);
+
+            ok &= org_oddeven(&sv, c, cpu) == crtc_maddr(&sv, c, off >> 1, 0);
+        }
+        CHECK(ok, "V7 odd/even, %d: shown where it was stored", k);
+        CHECK(org_oddeven(&sv, c, 0x80000) == 0x20000, "V7 odd/even, %d: bank 2 at %x", k, org_oddeven(&sv, c, 0x80000));
+    }
+
+    /* Planar: 64 KB a bank, or 128 KB. */
+    ext_arg = 0;
+    c       = ext_setup(33, 0, 0);
+    CHECK(cpu_plane_offset(&sv, 0x41234) == 0x11234, "V7 planar: bank 1 at %x", cpu_plane_offset(&sv, 0x41234));
+    CHECK(cpu_plane_offset(&sv, 0x11234) == 0x01234, "V7 planar: A16 drops, %x", cpu_plane_offset(&sv, 0x11234));
+    ext_arg = VGACORE_V7_LIN128;
+    c       = ext_setup(33, 0, 0);
+    CHECK(cpu_plane_offset(&sv, 0x11234) == 0x11234, "V7 planar, 128 KB: %x", cpu_plane_offset(&sv, 0x11234));
+
+    /* A 16-bit address counter stays in its 64 K, in the bank the start address names;
+       the line compare goes to another. One of 18 bits goes on into the next bank. */
+    for (int k = 0; k < 2; k++) {
+        ext_arg = k;
+        c       = ext_setup(34, 0, 0);
+        out(0x3d4, 0x0c);
+        out(0x3d5, 0xff);
+        out(0x3d4, 0x0d);
+        out(0x3d5, 0xfe);
+        out(0x3d4, 0x18);
+        out(0x3d5, 99);
+        out(0x3d4, 0x07);
+        out(0x3d5, 0x2e);
+        out(0x3d4, 0x09);
+        out(0x3d5, 0x00);
+        for (int i = 0; i < 4; i++) {
+            sv.vram[(0x1ffff << 2) | i] = 0xff;
+            sv.vram[(0x10000 << 2) | i] = (i == 1) ? 0xff : 0;
+            sv.vram[(0x20000 << 2) | i] = (i == 2) ? 0xff : 0;
+            sv.vram[(0x30000 << 2) | i] = (i == 0) ? 0xff : 0;
+            sv.vram[i]                  = (i == 3) ? 0xff : 0;
+        }
+        run_frames(2);
+        CHECK((px(c->act_x + 8, c->act_y) == dac_px(0x3f)) && (px(c->act_x + 16, c->act_y) == dac_px(k ? 0x04 : 0x02)),
+              "ma_wrap %d: %06x then %06x", !k, px(c->act_x + 8, c->act_y), px(c->act_x + 16, c->act_y));
+        CHECK(px(c->act_x, c->act_y + 100) == dac_px(0x01), "split_hi: %06x", px(c->act_x, c->act_y + 100));
+    }
+
+    /* Characters of four dots, a byte a dot: straight, panned, and as high colour. */
+    for (int k = 0; k < 6; k++) {
+        int pan = (k == 1) || (k >= 4);
+
+        ext_arg = k;
+        c       = ext_setup(35, VGACORE_PACKED_C4, 0);
+        out(0x3d4, 0x13);
+        out(0x3d5, 0x28);
+        for (int i = 0; i < 1024; i++)
+            sv.vram[i] = rnd();
+        in(0x3da);
+        out(0x3c0, 0x33);
+        out(0x3c0, pan ? 4 : 0);
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < ((k >= 2) ? 156 : 316); i++) {
+            uint32_t at = (i << 1) + (pan ? 2 : 0);
+            uint16_t w  = sv.vram[at] | (sv.vram[at + 1] << 8);
+
+            ok &= px(c->act_x + i, c->act_y) == ((k >= 2) ? ((k & 1) ? video_15to32[w] : video_16to32[w]) : dac_px(sv.vram[i + (pan ? 2 : 0)]));
+        }
+        CHECK(ok && (c->act_w == ((k >= 2) ? 160 : 320)), "four dots a character, case %d, %d wide", k, c->act_w);
+    }
+
+    c = ext_setup(39, 0, 0);
+    out(0x3d4, 0x13);
+    out(0x3d5, 0x28);
+    out(0x3d4, 0x17);
+    out(0x3d5, 0xa3);
+    out(0x3d4, 0x09);
+    out(0x3d5, 0x40);
+    for (uint32_t i = 0; i < 640 * 480; i++)
+        sv.vram[i] = rnd();
+    run_frames(2);
+    ok = 1;
+    for (int y = 0; y < c->act_h; y += 9) {
+        for (int x = 0; x < 640; x++)
+            ok &= px(c->act_x + x, c->act_y + y) == dac_px(sv.vram[y * 640 + x]);
+    }
+    CHECK(ok && (c->act_h >= 400), "8-bit pixels counted in words, %d lines", c->act_h);
+
+    /* The CPU's writes through the card, and the address its latches came from. */
+    c            = ext_setup(36, 0, 0);
+    c->mem_write = cw_hook;
+    c->mem_read  = mr_hook;
+    cw_calls     = 0;
+    out(0x3c4, 2);
+    out(0x3c5, 5);
+    vgacore_writew(0xa1234, 0x5aa5, &sv);
+    CHECK((cw_calls == 2) && (cw_off == 0x1235) && (cw_poff == 0x1235), "card_write: %d calls, %x, %x", cw_calls, cw_off, cw_poff);
+    CHECK((sv.vram[0x1234 << 2] == 0x5a) && !sv.vram[(0x1234 << 2) | 1] && (sv.vram[(0x1235 << 2) | 2] == 0xa5), "card_write: only its planes");
+    out(0x3c5, 0x0f);
+    vgacore_write(0xa2000, 0x0f, &sv); /* nothing else between the CPU and the memory */
+    CHECK((cw_calls == 3) && (sv.vram[0x2000 << 2] == 0xf0), "card_write: a plain write too");
+    vgacore_writew(0xa2002, 0x0ff0, &sv);
+    CHECK((cw_calls == 5) && (sv.vram[0x2002 << 2] == 0x0f) && (sv.vram[0x2003 << 2] == 0xf0), "card_write: a plain word too");
+    vgacore_read(0xa4321, &sv);
+    CHECK(mr_poff == 0x4321, "mem_read: %x", mr_poff);
+
+    /* The pointer's line is drawn each time, the one it left once more; the others are skipped. */
+    c          = ext_setup(0, 0, 0);
+    c->pointer = ptr_hook;
+    for (int i = 0; i < 320 * 480; i++)
+        sv.vram[i] = rnd();
+    ptr_at = 100;
+    vgacore_invalidate(&sv);
+    run_frames(3);
+    memset(ptr_calls, 0, sizeof(ptr_calls));
+    run_frames(1);
+    CHECK((ptr_calls[0] >= 480) && (ptr_calls[1] >= 1) && (ptr_calls[1] <= 2), "pointer: asked %d times, drawn %d", ptr_calls[0], ptr_calls[1]);
+    {
+        uint32_t pl = vram_planes(&sv, 100 * 80 + 1);
+        int      i4 = 0;
+
+        for (int p = 0; p < 4; p++)
+            i4 |= ((pl >> (p * 8 + 3)) & 1) << p; /* dot 4 */
+        CHECK(px(c->act_x + 10, c->act_y + 100) == dac_px(0x2a), "pointer: its colour, %06x", px(c->act_x + 10, c->act_y + 100));
+        CHECK(px(c->act_x + 12, c->act_y + 100) == dac_px(sv.attrregs[i4] ^ 0x3f), "pointer: the inverse of index %02x", sv.attrregs[i4]);
+        ptr_at = 300;
+        run_frames(1);
+        CHECK(px(c->act_x + 12, c->act_y + 100) == dac_px(sv.attrregs[i4]), "pointer: the line it left is drawn again");
+        CHECK(px(c->act_x + 10, c->act_y + 300) == dac_px(0x2a), "pointer: on its new line");
+        ptr_at = -1;
+        run_frames(1);
+        pl = vram_planes(&sv, 300 * 80 + 1);
+        i4 = 0;
+        for (int p = 0; p < 4; p++)
+            i4 |= ((pl >> (p * 8 + 5)) & 1) << p; /* dot 2 */
+        CHECK(px(c->act_x + 10, c->act_y + 300) == dac_px(sv.attrregs[i4]), "pointer: off");
+    }
+
+    /* Text: the third byte of a character, the inverting cursor. */
+    for (int k = 0; k < 3; k++) {
+        static const uint8_t lit[6] = { 0x00, 0x80, 0x40, 0x20, 0x10, 0x81 };
+
+        ext_arg = k;
+        c       = ext_setup(37, 0, 0);
+        set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+        in(0x3da);
+        out(0x3c0, 0x33);
+        out(0x3c0, 8);
+        out(0x3d4, 0x14);
+        out(0x3d5, 12);
+        out(0x3d4, 0x0a);
+        out(0x3d5, (k == 2) ? 5 : 0x20);
+        for (int i = 0; i < 6; i++) {
+            sv.vram[i << 3]       = 0x41;
+            sv.vram[(i << 3) | 1] = 0x07;
+            sv.vram[(i << 3) | 3] = (k == 2) ? 0 : lit[i];
+        }
+        for (int r = 0; r < 16; r++)
+            sv.vram[((0x41 * 32 + r) << 2) | 2] = 0x3c;
+        run_frames(2);
+        ok = 1;
+        for (int i = 0; i < 6; i++) {
+            for (int r = 0; r < 16; r++) {
+                for (int d = 0; d < 8; d++) {
+                    int on = (0x3c >> (7 - d)) & 1;
+
+                    if (!k && (r == 12))
+                        on |= (lit[i] >> (7 - d)) & 1;
+                    if (k == 1) {
+                        if (((lit[i] & 0x80) && (r == 12)) || ((lit[i] & 0x20) && (r == 3)))
+                            on = 1;
+                        else if (lit[i] & 0x40)
+                            on = !on;
+                    }
+                    if ((k == 2) && !i && (r >= 5) && (r <= 14) && c->cursor_blink_on)
+                        on = !on;
+                    if ((k == 1) && (lit[i] & 0x10)) /* blinks */
+                        continue;
+                    ok &= px(c->act_x + i * 9 + d, c->act_y + r) == dac_px(on ? 7 : 0);
+                }
+            }
+        }
+        CHECK(ok, "text variant %d", k);
+    }
+
+    /* Both character maps in another 64 K, and no pointer over a screen turned off. */
+    c = ext_setup(38, 0, 0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    out(0x3c4, 3);
+    out(0x3c5, 0x04); /* map A 1, map B 0 */
+    sv.vram[0] = sv.vram[8]                       = 0x41;
+    sv.vram[1]                                    = 0x07;
+    sv.vram[9]                                    = 0x0f;
+    sv.vram[((0x10000 + 0x41 * 32) << 2) | 2]     = 0x80;
+    sv.vram[((0x14000 + 0x41 * 32) << 2) | 2]     = 0x40;
+    in(0x3da);
+    out(0x3c0, 0x33);
+    out(0x3c0, 8);
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x20);
+    run_frames(2);
+    CHECK((px(c->act_x, c->act_y) == dac_px(7)) && (px(c->act_x + 10, c->act_y) == dac_px(0x3f)), "font_hi: %06x %06x",
+          px(c->act_x, c->act_y), px(c->act_x + 10, c->act_y));
+    c          = ext_setup(0, 0, 0);
+    c->pointer = ptr_hook;
+    ptr_at     = 10;
+    out(0x3c4, 1);
+    out(0x3c5, 0x21);
+    ptr_calls[1] = 0;
+    run_frames(2);
+    CHECK(!ptr_calls[1], "pointer: not over a blanked screen");
+    ptr_at = -1;
 }
 
 /* A CRTC with all registers 0 makes hundreds of thousands of frames a second:
@@ -2255,6 +2604,7 @@ main(void)
     test_ext();
     test_ext2();
     test_ext3();
+    test_ext4();
     test_ksc5601();
     test_mode3_geometry();
     test_mode3_text();

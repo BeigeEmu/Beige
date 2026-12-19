@@ -4215,6 +4215,15 @@ v1aud-dos`, F8 ->
   frame shorter than 2 ms is not shown (a CRTC with all registers 0 made 300,000 a second). The OTI-087's clocks 0Ah/0Dh are 78/72 MHz
   and the VLB card's aperture is at 64 MB up too. The PVGA1A BIOS 003056-007 needs its ROM laid out with a 4 KB hole at C6000h.
   Report: `F:\Claude\Beige\Reports\VGA core - Western Digital and Oak 2026-12-19.md`.
+  2026-12-19 (branch `vga-ht-ncr`): all Headland/Video 7 cards (`ht216_core_*` in `vid_ht216.c`: GC205, HT208, HT209, HT216) and the
+  NCR 77C22E (`ncr_core_*`) on the core. Headland addressing is `VGACORE_ORG_V7` with the `ext.org_v7` bits; `ma_wrap`/`ma_hi`,
+  `split_hi` and `font_hi` hold its 64K display banks. New hooks: `card_write`/`mem_write`/`mem_read` (a chip's own drawing registers),
+  `pointer` (draws the hardware cursor on the finished line; `vgacore_idx_rgb()`), `cur_xor`, `xattr`. F6h bits 5:4 pick the display
+  bank, which the old code ignored. GC205: switch 4 reads 1 (F7h = 08h) or its BIOS skips the extended modes; F8h bit 3 is
+  taken as interlace, clock selects 2 and 4 as 44.9 and 50.35 MHz (all inferred from its BIOS). The HT208 has Video 7's own clocks
+  (VGADOC), not the CH9201's. NCR 256-colour modes ran at half their rate on the old code. Windows on a PS/2 rig without a
+  reference diskette: `Work-Rigs\_results\vga-ht-ncr\pos.py` switches the ESDI card on during POST; start with `win /b`.
+  Report: `F:\Claude\Beige\Reports\VGA core - Headland and NCR 2026-12-19.md`.
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 
 ## Layout and the staged rig
