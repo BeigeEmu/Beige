@@ -16,6 +16,7 @@ cpu_state_t cpu_states[1];
 int         is486 = 1;
 int         fpu_ferr_timing, fpu_type, fpu_softfloat;
 int         fpu_irq = 13; /* FERR#'s IRQ (x87_ferr.c) */
+int         fpu_ferr_irq_off = 0; /* the ICH2 can gate FERR# (intel_ich2.c) */
 }
 
 static uint64_t destination;
