@@ -626,8 +626,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the kinds of media, New, Open and Save as, and it stays open; it never mounts. Images that don't exist are shown
   marked there, to be repaired. After either dialog writes a file, `playlistSaved()` re-reads it in the drives that
   have it loaded (position kept by image, closed where it no longer fits). Each kind of media has its accelerators,
-  `next_<kind>` / `previous_<kind>` (floppy Ctrl+Shift+PgDown / PgUp, CD-ROM Ctrl+Shift+End / Home, ...), for its first
-  drive with a playlist; that drive's menu shows them, and without a playlist the keys go to the guest. Every image a playlist
+  `next_<kind>` / `previous_<kind>` (floppy Ctrl+Shift+PgDown / PgUp, CD-ROM Ctrl+Shift+End / Home; the others
+  none by default), for its first drive with a playlist; that drive's menu shows them, and without a playlist the keys go to the guest. Every image a playlist
   mounts shows a `Toast` (`qt_toast.cpp`: an owned top-level window, as the GPU renderers draw over child widgets).
 - Status bar icon order (Preferences > Status bar, `qt_preferencesstatusbar.cpp`: a list of the icon groups --
   Sound Canvas, cassette, cartridges, floppy, CD-ROM, removable disk, MO, tape, network, hard

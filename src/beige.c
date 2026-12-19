@@ -371,7 +371,8 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
         .desc="Exit",
         .seq=""
     },
-    /* The playlists of each kind of removable media. They only take the keys while one is loaded. */
+    /* The playlists of each kind of removable media. They only take the keys while one is loaded. Only the
+       floppy and CD-ROM ones have keys by default. */
     {
         .name="next_floppy",
         .desc="Next floppy image of the playlist",
@@ -395,62 +396,62 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
     {
         .name="next_rdisk",
         .desc="Next removable disk image of the playlist",
-        .seq="Ctrl+Alt+End"
+        .seq=""
     },
     {
         .name="previous_rdisk",
         .desc="Previous removable disk image of the playlist",
-        .seq="Ctrl+Alt+Home"
+        .seq=""
     },
     {
         .name="next_mo",
         .desc="Next MO image of the playlist",
-        .seq="Ctrl+Alt+Shift+PgDown"
+        .seq=""
     },
     {
         .name="previous_mo",
         .desc="Previous MO image of the playlist",
-        .seq="Ctrl+Alt+Shift+PgUp"
+        .seq=""
     },
     {
         .name="next_tape",
         .desc="Next tape image of the playlist",
-        .seq="Ctrl+Alt+Shift+End"
+        .seq=""
     },
     {
         .name="previous_tape",
         .desc="Previous tape image of the playlist",
-        .seq="Ctrl+Alt+Shift+Home"
+        .seq=""
     },
     {
         .name="next_md",
         .desc="Next MD DATA image of the playlist",
-        .seq="Ctrl+Alt+Shift+Down"
+        .seq=""
     },
     {
         .name="previous_md",
         .desc="Previous MD DATA image of the playlist",
-        .seq="Ctrl+Alt+Shift+Up"
+        .seq=""
     },
     {
         .name="next_cassette",
         .desc="Next cassette image of the playlist",
-        .seq="Ctrl+Shift+Right"
+        .seq=""
     },
     {
         .name="previous_cassette",
         .desc="Previous cassette image of the playlist",
-        .seq="Ctrl+Shift+Left"
+        .seq=""
     },
     {
         .name="next_cartridge",
         .desc="Next cartridge image of the playlist",
-        .seq="Ctrl+Shift+Down"
+        .seq=""
     },
     {
         .name="previous_cartridge",
         .desc="Previous cartridge image of the playlist",
-        .seq="Ctrl+Shift+Up"
+        .seq=""
     }
 };
 
