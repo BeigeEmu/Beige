@@ -56,6 +56,7 @@ private:
     void           buildToolBar();
     void           styleToolBar();
     void           updateHostLoad();
+    void           updateStatusFolder();
     /* Text beside the icons while they fit, icons alone when not */
     void           fitToolBar();
     bool           fittingToolBar = false;
