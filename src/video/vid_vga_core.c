@@ -127,6 +127,8 @@ typedef struct vgacore_priv_t {
     int        font_shift;
     int        ptr_line;  /* the card's pointer is on the current line */
     int        line_skip; /* the current line is the same as last time: not drawn */
+    uint32_t   skip_lo;   /* ... and the memory blocks whose writes can change that, */
+    uint32_t   skip_span; /* ... from skip_lo to skip_lo + skip_span */
     int        no_skip;   /* BEIGE_VGA_NO_SKIP: draw every line */
     uint64_t   line_reg_gen; /* reg_gen when the current line started */
     uint8_t    line_attr; /* text: the attributes on the current line ORed (80h when not known) */
@@ -1083,7 +1085,23 @@ vgacore_setup_line(svga_t *svga)
     p->line_attr    = 0;
     p->ptr_line     = c->pointer && c->line_active && (c->line_y >= 0) && c->pointer(svga, pointer_line(c), 0);
     if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip && !c->line_render && !p->ptr_line) {
+        const line_rec_t *r = line_rec(c);
+
         p->line_skip = line_same(svga, c, p, line_rec(c));
+        p->skip_lo   = 0;
+        p->skip_span = 0xffffffff;
+        if (p->line_skip && !r->font && r->ranges) {
+            uint32_t hi = r->hi[0];
+
+            p->skip_lo = r->lo[0];
+            for (int i = 1; i < r->ranges; i++) {
+                if (r->lo[i] < p->skip_lo)
+                    p->skip_lo = r->lo[i];
+                if (r->hi[i] > hi)
+                    hi = r->hi[i];
+            }
+            p->skip_span = hi - p->skip_lo;
+        }
     }
 }
 
@@ -3119,7 +3137,7 @@ mark_write(vgacore_t *c, uint32_t poff, uint8_t planes)
         p->font_gen[poff >> p->font_shift] = p->line_ctr;
     /* Memory the current line shows: it is drawn at its end, so the
        write shows in it. */
-    if (p->line_skip)
+    if (p->line_skip && (((poff >> p->bucket_shift) - p->skip_lo) <= p->skip_span))
         mark_line(c, p, poff, planes);
 }
 
@@ -3498,7 +3516,7 @@ write_b(svga_t *svga, uint32_t addr, uint8_t val)
         return;
 
     /* The commonest. */
-    if ((t->addr == PATH_C4) || (t->addr == PATH_C4X)) {
+    if (t->addr && (t->addr < PATH_PLANAR)) {
         poff = path_poff(svga, t, t->addr, off);
         mark_write(c, poff, 1 << (off & 3));
         svga->vram[(poff << 2) | (off & 3)] = val;
@@ -3580,7 +3598,7 @@ write_w(svga_t *svga, uint32_t addr, uint16_t val)
         return;
     }
 
-    if ((t->addr == PATH_C4) || (t->addr == PATH_C4X)) {
+    if (t->addr && (t->addr < PATH_PLANAR)) {
         poff = path_poff(svga, t, t->addr, off);
         mark_write(c, poff, 3 << (off & 2));
         memcpy(&svga->vram[(poff << 2) | (off & 3)], &val, 2);
@@ -3796,7 +3814,11 @@ vgacore_init(svga_t *svga, uint32_t flags)
     c->attr_blink_on       = 1;
     p->ser_k[0] = p->ser_k[1] = -1;
     p->line_ctr = 1;
-    p->no_skip  = getenv("BEIGE_VGA_NO_SKIP") != NULL;
+    {
+        const char *e = getenv("BEIGE_VGA_NO_SKIP");
+
+        p->no_skip = (e != NULL) && e[0];
+    }
 
     svga->vgacore = c;
 
