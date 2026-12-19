@@ -70,6 +70,11 @@ static int
 map_bpp(const spitfire_cop_map_t *m)
 {
     switch (m->format & 7) {
+        case 2: /* not in the 64107's book: Oak's Windows 95 driver for the Warp 5 at True
+                   Color (24 bit). Widths and X positions then count bytes (1152 pixels are
+                   a width of 3455), operation sizes pixels, and an operation going left
+                   starts at its first pixel's last byte. */
+            return m->rgb24 ? 24 : 1;
         case 3:
             return 8;
         case 4:
@@ -81,6 +86,21 @@ map_bpp(const spitfire_cop_map_t *m)
     }
 }
 
+/* X positions a pixel takes, and the first one of the pixel at x. */
+static int
+map_step(const spitfire_cop_map_t *m)
+{
+    return (map_bpp(m) == 24) ? 3 : 1;
+}
+
+static int
+map_first(const spitfire_cop_map_t *m, int x)
+{
+    const int n = map_step(m);
+
+    return (x >= 0) ? (x - (x % n)) : (x - ((n - ((-x) % n)) % n));
+}
+
 static uint32_t
 map_pitch(const spitfire_cop_map_t *m)
 {
@@ -88,6 +108,8 @@ map_pitch(const spitfire_cop_map_t *m)
 
     if (bpp == 1)
         return (m->width + 8) >> 3;
+    if (bpp == 24)
+        return m->width + 1;
     return (m->width + 1) * (bpp >> 3);
 }
 
@@ -121,6 +143,10 @@ cop_read_pixel(spitfire_t *spf, const spitfire_cop_map_t *m, int x, int y)
         case 16:
             addr += x << 1;
             return svga->vram[addr & mask] | (svga->vram[(addr + 1) & mask] << 8);
+        case 24:
+            addr += x;
+            return svga->vram[addr & mask] | (svga->vram[(addr + 1) & mask] << 8) |
+                   (svga->vram[(addr + 2) & mask] << 16);
         default:
             addr += x << 2;
             return svga->vram[addr & mask] | (svga->vram[(addr + 1) & mask] << 8) |
@@ -160,6 +186,12 @@ cop_write_pixel(spitfire_t *spf, const spitfire_cop_map_t *m, int x, int y, uint
             svga->vram[addr & mask]       = val;
             svga->vram[(addr + 1) & mask] = val >> 8;
             break;
+        case 24:
+            addr += x;
+            svga->vram[addr & mask]       = val;
+            svga->vram[(addr + 1) & mask] = val >> 8;
+            svga->vram[(addr + 2) & mask] = val >> 16;
+            break;
         default:
             addr += x << 2;
             svga->vram[addr & mask]       = val;
@@ -168,7 +200,7 @@ cop_write_pixel(spitfire_t *spf, const spitfire_cop_map_t *m, int x, int y, uint
             svga->vram[(addr + 3) & mask] = val >> 24;
             break;
     }
-    svga->changedvram[(addr & mask) >> 12] = svga->monitor->mon_changeframecount;
+    spitfire_mark(spf, addr, (bpp + 7) >> 3);
 }
 
 static uint32_t
@@ -302,6 +334,13 @@ cop_setup(spitfire_t *spf, cop_op_t *op)
     op->mask_y = (int16_t) (MM16(0x6e) << 3) >> 3;
     op->fg     = MM32(0x58);
     op->bg     = MM32(0x5c);
+    if (map_bpp(op->dst) == 24) {
+        /* The colours have red in the low byte in this format: the driver gives a
+           COLORREF (808000h for the teal desktop, 800000h for a navy title bar),
+           while its bitmaps have blue first, as the display reads them. */
+        op->fg = ((op->fg & 0xff) << 16) | (op->fg & 0xff00) | ((op->fg >> 16) & 0xff);
+        op->bg = ((op->bg & 0xff) << 16) | (op->bg & 0xff00) | ((op->bg >> 16) & 0xff);
+    }
     op->cc     = MM32(0x4c);
     op->pbm    = MM32(0x50);
     op->cc_cond = spf->mm[0x4a] & 7;
@@ -328,24 +367,31 @@ cop_pxblt(spitfire_t *spf, int func)
     int       dx0 = (int16_t) (MM16(0x78) << 3) >> 3;
     int       dy0 = (int16_t) (MM16(0x7a) << 3) >> 3;
     int       xd, yd;
+    int       sstep, dstep, pstep;
 
     cop_setup(spf, &op);
     op.invert = (func == 9);
     xd        = (op.pixop & 4) ? -1 : 1;
     yd        = (op.pixop & 2) ? -1 : 1;
+    sstep     = xd * map_step(op.src);
+    dstep     = xd * map_step(op.dst);
+    pstep     = xd * map_step(op.pat);
 
     spitfire_log(2, "Spitfire: COP %X op %08x %dx%d src %d,%d pat %d,%d dst %d,%d maps D%x/%06x S%x/%06x fmt %02x/%02x fg %x bg %x rop %02x cc %d, pattern map %06x %dx%d fmt %02x\n",
                  func, op.pixop, w + 1, h + 1, sx0, sy0, px0, py0, dx0, dy0, (op.pixop >> 16) & 3, op.dst->base,
                  (op.pixop >> 20) & 3, op.src->base, op.dst->format, op.src->format, op.fg, op.bg, spf->mm[0x48],
                  op.cc_cond, op.pat->base, op.pat->width + 1, op.pat->height + 1, op.pat->format);
 
+    sx0 = map_first(op.src, sx0);
+    dx0 = map_first(op.dst, dx0);
+
     for (int y = 0; y <= h; y++) {
         int fill = 0;
 
         for (int x = 0; x <= w; x++) {
-            const int sx = sx0 + x * xd;
+            const int sx = sx0 + x * sstep;
             const int sy = sy0 + y * yd;
-            const int px = px0 + x * xd;
+            const int px = px0 + x * pstep;
             const int py = py0 + y * yd;
             int       force = -1;
 
@@ -374,7 +420,7 @@ cop_pxblt(spitfire_t *spf, int func)
                 force = fill | b;
             }
             cop_pixel(spf, &op, (sx < 0) ? 0 : sx, (sy < 0) ? 0 : sy, (px < 0) ? 0 : px, (py < 0) ? 0 : py,
-                      dx0 + x * xd, dy0 + y * yd, force);
+                      dx0 + x * dstep, dy0 + y * yd, force);
         }
     }
     /* the pointers move past the rectangle, as the XGA's do */
@@ -397,12 +443,14 @@ cop_line(spitfire_t *spf)
     int       px   = MM16(0x74) & 0xfff;
     int       py   = MM16(0x76) & 0xfff;
     const int oct  = MM32(0x7c) & 7;
-    const int xd   = (oct & 4) ? -1 : 1;
+    int       xd   = (oct & 4) ? -1 : 1;
     const int yd   = (oct & 2) ? -1 : 1;
     const int ymaj = oct & 1;
     const int mode = (MM32(0x7c) >> 4) & 3;
 
     cop_setup(spf, &op);
+    xd *= map_step(op.dst);
+    x = map_first(op.dst, x);
     spitfire_log(2, "Spitfire: COP line %d,%d len %d oct %d err %d k1 %d k2 %d fg %x\n", x, y, len, oct, err, k1, k2, op.fg);
 
     for (int i = 0; i <= len; i++) {
@@ -446,6 +494,7 @@ cop_step(spitfire_t *spf)
     const int        sy = MM16(0x72) & 0xfff;
 
     cop_setup(spf, &op);
+    x = map_first(op.dst, x);
     for (int c = 0; c < 4; c++) {
         const uint8_t code = spf->mm[0x2c + c];
         const int     n    = (code & 0x0f) + 1;
@@ -456,7 +505,7 @@ cop_step(spitfire_t *spf)
         for (int i = 0; i < n; i++) {
             if (code & 0x10)
                 cop_pixel(spf, &op, sx, sy, px, py, x, y, -1);
-            x += dirx[dir];
+            x += dirx[dir] * map_step(op.dst);
             y += diry[dir];
             px++;
         }
@@ -504,8 +553,10 @@ cop_start(spitfire_t *spf)
 void
 spitfire_cop_init(spitfire_t *spf)
 {
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; i++) {
         spf->maps[i].format = 3;
+        spf->maps[i].rgb24  = (spf->chip == SPITFIRE_64317);
+    }
     spf->mm[0x4a] = 6;
     spf->mm[0x50] = spf->mm[0x51] = spf->mm[0x52] = spf->mm[0x53] = 0xff;
     spf->mm[0x94] = 0x10;
@@ -536,20 +587,26 @@ spitfire_cursor_update(spitfire_t *spf)
     svga->hwcursor.addr      = (spf->mm[0x88] | (spf->mm[0x89] << 8) | (spf->mm[0x8a] << 16)) * (packed ? 8 : 4);
 }
 
-void
-spitfire_hwcursor_draw(svga_t *svga, int displine)
+int
+spitfire_cursor_on(spitfire_t *spf, int line)
 {
-    spitfire_t    *spf  = (spitfire_t *) svga->priv;
+    const hwcursor_t *cur = &spf->svga.hwcursor_latch;
+
+    return cur->ena && (line >= cur->y) && (line < (cur->y + 64 - (int) cur->yoff));
+}
+
+void
+spitfire_cursor_line(spitfire_t *spf, int line, uint32_t *p, int w)
+{
+    svga_t        *svga = &spf->svga;
     const int      moto = !!(spf->mm[0x94] & 0x04);
     const uint32_t c0   = MM32(0x8c);
     const uint32_t c1   = MM32(0x90);
-    const int      row  = svga->hwcursor_latch.yoff + (displine - svga->y_add - svga->hwcursor_latch.y);
+    const int      row  = svga->hwcursor_latch.yoff + (line - svga->hwcursor_latch.y);
     uint32_t       addr = svga->hwcursor_latch.addr + (uint32_t) row * 16;
-    uint32_t      *p;
 
-    if ((row < 0) || (row > 63) || !svga->monitor->target_buffer)
+    if ((row < 0) || (row > 63))
         return;
-    p = &((uint32_t *) svga->monitor->target_buffer->line[displine])[svga->x_add];
     for (int px = svga->hwcursor_latch.xoff; px < 64; px++) {
         const uint32_t h  = addr + ((px >> 5) << 3) + ((px & 31) >> 3);
         const int      sh = moto ? (7 - (px & 7)) : (px & 7); /* Motorola: bit 7 first */
@@ -558,7 +615,7 @@ spitfire_hwcursor_draw(svga_t *svga, int displine)
         const int      c  = an ? (xr ? 3 : 2) : xr;
         const int     x  = svga->hwcursor_latch.x + px - svga->hwcursor_latch.xoff;
 
-        if ((x < 0) || (x >= svga->hdisp))
+        if ((x < 0) || (x >= w))
             continue;
         switch (c) {
             case 0:
@@ -574,6 +631,14 @@ spitfire_hwcursor_draw(svga_t *svga, int displine)
                 break;
         }
     }
+}
+
+void
+spitfire_hwcursor_draw(svga_t *svga, int displine)
+{
+    if (svga->monitor->target_buffer)
+        spitfire_cursor_line((spitfire_t *) svga->priv, displine - svga->y_add,
+                             &((uint32_t *) svga->monitor->target_buffer->line[displine])[svga->x_add], svga->hdisp);
 }
 
 /* ---- Register file ---------------------------------------------------------- */

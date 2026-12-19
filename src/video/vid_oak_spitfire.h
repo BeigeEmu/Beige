@@ -26,6 +26,7 @@ typedef struct spitfire_cop_map_t {
     uint16_t width;  /* minus one */
     uint16_t height; /* minus one */
     uint8_t  format;
+    int      rgb24; /* format 2 is three bytes a pixel (64317) */
 } spitfire_cop_map_t;
 
 typedef struct spitfire_t {
@@ -39,6 +40,8 @@ typedef struct spitfire_t {
     uint8_t  revision;
     uint32_t vram_size;
     int      hicolor;
+    int      core;      /* on the VGA core (vid_vga_core.c), not vid_svga.c */
+    int      cur_frame; /* ... the frame its cursor was latched in */
 
     uint8_t pci_regs[256];
     uint8_t slot;
@@ -86,6 +89,8 @@ extern int  spitfire_log_level(void);
 extern void spitfire_set_log_level(int lvl);
 extern void spitfire_log(int lvl, const char *fmt, ...);
 
+/* Memory written past the CPU's path: len bytes from a on. */
+extern void    spitfire_mark(spitfire_t *spf, uint32_t a, int len);
 extern void    spitfire_update_irq(spitfire_t *spf);
 extern void    spitfire_xr_write(spitfire_t *spf, uint8_t idx, uint8_t val);
 extern uint8_t spitfire_xr_read(spitfire_t *spf, uint8_t idx);
@@ -93,6 +98,12 @@ extern uint8_t spitfire_mm_read(spitfire_t *spf, uint8_t addr);
 extern void    spitfire_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val);
 extern void    spitfire_hwcursor_draw(svga_t *svga, int displine);
 extern void    spitfire_overlay_draw(svga_t *svga, int displine);
+/* On the VGA core: the cursor and the video windows on line line of the picture,
+   p its w pixels, idx (8 bits a pixel, when a window is keyed) their palette indexes. */
+extern int     spitfire_cursor_on(spitfire_t *spf, int line);
+extern void    spitfire_cursor_line(spitfire_t *spf, int line, uint32_t *p, int w);
+extern int     spitfire_windows_on(spitfire_t *spf, int line, int *keyed);
+extern void    spitfire_windows_line(spitfire_t *spf, int line, uint32_t *p, const uint16_t *idx, int w);
 extern void    spitfire_cop_init(spitfire_t *spf);
 extern void    spitfire_video_init(spitfire_t *spf);
 extern void    spitfire_video_close(spitfire_t *spf);

@@ -4256,6 +4256,12 @@ v1aud-dos`, F8 ->
   (`chips_core_set_banks`); the hook is for the rest. Both BIOS dumps boot for a flat panel (1024x768 at 18 Hz):
   `chips_6554x_boot_crt` sets the image's OEM "CRT Boot" bits (card option `boot_crt`, default on; not on the OP47).
   Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 65545-65548 2026-12-19.md`.
+  2026-12-19 (branch `vga-spitfire`): Oak Spitfire, RV111 (OTI-64111) and Warp 5 (OTI-64317), on the core. New `ext` values: `pix8` 3
+  (a pixel a dot whatever its bytes: the way for accelerated cards), `pan_off`, `border_hi`; `vgacore_vretrace()`. Banks past the fitted
+  memory read nothing. Both cores: the Warp 5's engine has a 24-bit format (map format 2: X in bytes, fg/bg as COLORREF, bitmaps blue
+  first) and its video window's left edge is 3 too far at 24/32 bpp, as its driver compensates. A port handler that re-registers a port it
+  has twice frees the node `outw()` goes to next: 3DEh did, and crashed DOS runs now and then; never register a port of 3C0h-3DFh again.
+  Report: `F:\Claude\Beige\Reports\VGA core - Oak Spitfire 2026-12-19.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

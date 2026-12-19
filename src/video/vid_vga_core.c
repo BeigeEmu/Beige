@@ -522,6 +522,8 @@ beam_hc(svga_t *svga)
 static inline uint32_t
 char_ma(const vgacore_t *c, const ser_ctx_t *x, int k)
 {
+    if (c->ext.pix8 == 3)
+        return c->ma_line + (uint32_t) k * ((c->ext.hicolor ? hicolor_bytes(c) : 1) << 1);
     if (c->ext.pix8)
         return (c->ma_line << ((c->ext.org_v7 & VGACORE_V7_WORD8) ? 1 : 0)) + ((c->ext.pix8 == 2) ? (uint32_t) k : ((uint32_t) k << 1));
     if (c->ext.pix2)
@@ -594,6 +596,16 @@ vgacore_beam(svga_t *svga, int *hc, int *vc)
         *hc = beam_hc(svga);
     if (vc)
         *vc = CORE(svga)->vc;
+}
+
+int
+vgacore_vretrace(svga_t *svga)
+{
+    const vgacore_t      *c = CORE(svga);
+    const vgacore_priv_t *p = core_priv((vgacore_t *) c);
+    const int             n = c->vc / ((svga->crtc[0x17] & 0x04) ? 2 : 1);
+
+    return (n >= p->vs_lo) && (n < p->vs_hi);
 }
 
 /* The first counter value after start (going round total) whose low bits
@@ -881,7 +893,7 @@ vgacore_recalctimings(svga_t *svga)
     /* Output pixels per character; the display halved when it is pixel
        doubled and the user turned doubling off, and when a high colour DAC
        makes a pixel of two dots (but 320x200 stays doubled both ways). */
-    c->half_out = c->ext.half_dots || (c->ext.hicolor && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && (svga->attrregs[0x10] & 0x40))));
+    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && (svga->attrregs[0x10] & 0x40))));
     dpc         = c->dots * c->dot_div;
     p->vdouble  = ega && !disable_doubling && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD);
 
@@ -1170,7 +1182,7 @@ line_mask(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, line_rec_t *r)
     const ser_ctx_t *x  = &p->sx;
     int              sh = p->bucket_shift;
     uint32_t         ma = char_ma(c, x, 0);
-    int              n  = (int) (char_ma(c, x, c->hdispend) - ma) + 1 + (c->ext.pix8 ? 1 : 0);
+    int              n  = (int) (char_ma(c, x, c->hdispend) - ma) + 1 + ((c->ext.pix8 == 3) ? 8 : (c->ext.pix8 ? 1 : 0));
 
     r->ranges = 0;
     while (n > 0) {
@@ -1500,7 +1512,8 @@ enum {
     FAST_COL8, /* 256 colours at two dots a pixel (mode 13h), an identity palette */
     FAST_HI,   /* high colour (ext.hicolor) over the bytes of either */
     FAST_PLANAR,
-    FAST_TEXT
+    FAST_TEXT,
+    FAST_WIDE  /* high colour at a dot a pixel (ext.pix8 3), panned or not */
 };
 
 static inline int
@@ -1508,6 +1521,8 @@ fast_kind(const svga_t *svga, const vgacore_t *c, const vgacore_priv_t *p, int p
 {
     const ser_ctx_t *x = &p->sx;
 
+    if (c->ext.pix8 == 3 && c->ext.hicolor)
+        return (c->dots == 8) ? FAST_WIDE : FAST_NONE;
     if (pan || ib || c->ext.pix4p)
         return FAST_NONE;
     if (c->ext.pix8 == 2)
@@ -1599,6 +1614,89 @@ fast_hicolor(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, uint32_t *o)
 
         for (int j = (d < 0) ? 0 : d; j < e; j++)
             o[j] = col;
+    }
+}
+
+/* High colour with a pixel on every dot (ext.pix8 3): n characters of 8 pixels
+   from display character k on, and the pixels AR13 moves them by. */
+static void
+draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, uint32_t *o, uint16_t *ib)
+{
+    const int      bpp = hicolor_bytes(c);
+    uint32_t       buf[256 + 2];
+    const uint8_t *b;
+
+    while (n > 0) {
+        /* 32 characters of 4 bytes a pixel are 256 addresses. */
+        const int m     = (n > 32) ? 32 : n;
+        const int want  = (m * bpp) << 1;
+        int       words = want;
+        int       got   = 0;
+        uint32_t  ma    = char_ma(c, &p->sx, k) + (uint32_t) ((pan * bpp) >> 2);
+        uint32_t  a;
+        uint32_t  step;
+        int       r;
+
+        if ((pan * bpp) & 3)
+            words++;
+        r = addr_run(svga, c, ma, words, p->sx.row, &a, &step);
+        if ((r == words) && (step == 1))
+            b = &svga->vram[a << 2];
+        else {
+            while (got < words) {
+                r = addr_run(svga, c, ma, words - got, p->sx.row, &a, &step);
+                for (int i = 0; i < r; i++, a += step)
+                    buf[got++] = vram_planes(svga, a);
+                ma += r;
+            }
+            b = (const uint8_t *) buf;
+        }
+        b += (pan * bpp) & 3;
+
+        if (ib) {
+            for (int i = 0; i < (m << 3); i++) {
+                for (int j = 0; j < c->dot_div; j++)
+                    *ib++ = b[i * bpp];
+            }
+        }
+        if (c->ext.hicolor_lut || c->ext.hicolor_rgb) {
+            for (int i = 0; i < (m << 3); i++, b += bpp) {
+                /* Four bytes are only there for a pixel of four. */
+                const uint32_t col = hicolor_rgb(svga, c, b);
+
+                for (int j = 0; j < c->dot_div; j++)
+                    *o++ = col;
+            }
+        } else if (c->dot_div == 1) {
+            if (bpp == 2) {
+                const uint32_t *tab = (c->ext.hicolor == 15) ? video_15to32 : video_16to32;
+
+                for (int i = 0; i < (m << 3); i++) {
+                    uint16_t v;
+
+                    memcpy(&v, &b[i << 1], 2);
+                    o[i] = tab[v];
+                }
+            } else if (bpp == 4) {
+                for (int i = 0; i < (m << 3); i++) {
+                    uint32_t v;
+
+                    memcpy(&v, &b[i << 2], 4);
+                    o[i] = v & 0xffffff;
+                }
+            } else {
+                for (int i = 0; i < (m << 3); i++)
+                    o[i] = b[i * 3] | (b[i * 3 + 1] << 8) | (b[i * 3 + 2] << 16);
+            }
+            b += m * 8 * bpp;
+            o += m << 3;
+        } else {
+            for (int i = 0; i < (m << 3); i++, b += bpp, o += 2)
+                o[0] = o[1] = hicolor_rgb(svga, c, b);
+        }
+        p->last_idx = b[-1];
+        k += m;
+        n -= m;
     }
 }
 
@@ -1722,7 +1820,7 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
     }
 
     /* From here on in addresses. */
-    if (c->ext.pix8 == 1)
+    if (c->ext.pix8 & 1)
         n <<= 1;
     while (n > 0) {
         uint32_t        a;
@@ -1732,7 +1830,7 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
 
         if (x->cshift) {
             /* Addresses held for more than one character. */
-            int one = c->ext.pix8 == 1;
+            int one = c->ext.pix8 & 1;
 
             for (int i = 0; i < m; i++) {
                 int at = one ? (k + (i >> 1)) : (k + i);
@@ -1875,7 +1973,9 @@ draw_chars(svga_t *svga, int h0, int h1)
     if (c->ext.pix8 || p->sx.col8) {
         /* Bytes: AR13 bits 1-2, as in the 256-colour modes of two dots each. */
         pan = c->ext.pan_lo ? (c->line_pan & ((c->ext.pan_lo == 2) ? 7 : 3)) : ((((c->ext.pix8 == 2) ? c->line_pan : pan) & 6) >> 1);
-        if (c->ext.hicolor)
+        if (c->ext.pan_off)
+            pan = 0;
+        else if (c->ext.hicolor && (c->ext.pix8 != 3))
             pan -= pan % hicolor_bytes(c); /* whole pixels */
         else if (!c->ext.pix8)
             pan <<= 1;
@@ -1921,7 +2021,8 @@ draw_chars(svga_t *svga, int h0, int h1)
         }
         if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas) {
             /* Border (or the palette being loaded: IBM shows the overscan colour then). */
-            const uint8_t bb[3]  = { bidx, bidx, bidx };
+            const uint8_t bb[3]  = { bidx, c->ext.border_hi ? (uint8_t) c->ext.border_hi : bidx,
+                                     c->ext.border_hi ? (uint8_t) (c->ext.border_hi >> 8) : bidx };
             uint32_t      col32 = c->ext.hicolor ? hicolor_rgb(svga, c, bb) : (c->ext.no_border ? 0 : pal[bidx & pm]);
             for (int i = 0; i < dpc; i++)
                 o[i] = col32;
@@ -1957,7 +2058,10 @@ draw_chars(svga_t *svga, int h0, int h1)
                 p->line_attr = 0x80;
                 continue;
             }
-            fast_run(svga, c, p, fast, k, n, o, pal, pm);
+            if (fast == FAST_WIDE)
+                draw_wide(svga, c, p, k, n, pan, o, ib ? &ib[col * dpc] : NULL);
+            else
+                fast_run(svga, c, p, fast, k, n, o, pal, pm);
             h += n - 1;
             col += n - 1;
             continue;

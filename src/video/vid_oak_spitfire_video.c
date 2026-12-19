@@ -56,6 +56,7 @@
 #include <beige/i2c.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv.h>
 #include <beige/vid_tv_i2c.h>
@@ -103,6 +104,12 @@ spitfire_win_get(spitfire_t *spf, int n, spitfire_win_t *win)
 
     win->ena   = !!(ctl & 0x800000);
     win->x     = (int16_t) MM16(b);
+    /* With 24 and 32 bpp graphics the 64317 shows a window three pixels before
+       its register: OAKDD32 (GM6431), on chips from 217h up and only at those
+       depths, adds three to the left edge (or, at the screen's edge, to the
+       width and the source's start). */
+    if (warp && (spf->svga.bpp >= 24))
+        win->x -= 3;
     win->y     = (int16_t) MM16(b + 2);
     win->w     = (MM16(b + 4) & 0xfff) + 1;
     win->h     = ((MM16(b + 6) ^ 0x7ff) & 0x7ff) + 1;
@@ -221,7 +228,8 @@ spitfire_video_mm_read(spitfire_t *spf, uint8_t addr)
            bit 15 the vertical retrace (OAKDD32.DLL's retrace wait for chips up
            to 112h polls only this; it never ends without it). */
         const svga_t  *svga = &spf->svga;
-        const uint16_t w    = (svga->vc & 0x7ff) | ((svga->cgastat & 0x08) ? 0x8000 : 0);
+        const int      ret  = spf->core ? vgacore_vretrace(&spf->svga) : !!(svga->cgastat & 0x08);
+        const uint16_t w    = (svga->vc & 0x7ff) | (ret ? 0x8000 : 0);
         return (addr == 0xfe) ? (w & 0xff) : (w >> 8);
     }
     return spf->mm[addr];
@@ -304,18 +312,30 @@ spitfire_key_colour(svga_t *svga, uint32_t key)
     }
 }
 
-void
-spitfire_overlay_draw(svga_t *svga, int displine)
+int
+spitfire_windows_on(spitfire_t *spf, int line, int *keyed)
 {
-    spitfire_t    *spf  = (spitfire_t *) svga->priv;
-    const uint32_t mask = svga->vram_mask;
-    const int      line = displine - svga->y_add;
-    const uint8_t  fmt  = spf->mm[0xd3];
-    uint32_t      *p;
+    int on = 0;
 
-    if ((displine < 0) || !svga->monitor->target_buffer)
-        return;
-    p = &((uint32_t *) svga->monitor->target_buffer->line[displine])[svga->x_add];
+    for (int n = 0; n < 2; n++) {
+        spitfire_win_t win;
+
+        spitfire_win_get(spf, n, &win);
+        if (!win.ena || (line < win.y) || (line >= (win.y + win.h)))
+            continue;
+        on = 1;
+        if (win.keymode == SPITFIRE_KEY_EQUAL)
+            *keyed = 1;
+    }
+    return on;
+}
+
+void
+spitfire_windows_line(spitfire_t *spf, int line, uint32_t *p, const uint16_t *idx, int w)
+{
+    svga_t        *svga = &spf->svga;
+    const uint32_t mask = svga->vram_mask;
+    const uint8_t  fmt  = spf->mm[0xd3];
 
     for (int n = 0; n < 2; n++) {
         spitfire_win_t win;
@@ -335,9 +355,9 @@ spitfire_overlay_draw(svga_t *svga, int displine)
             int       sx = (i * win.hstep) >> 9;
             uint32_t  a;
 
-            if ((x < 0) || (x >= svga->hdisp))
+            if ((x < 0) || (x >= w))
                 continue;
-            if ((win.keymode == SPITFIRE_KEY_EQUAL) && ((p[x] & 0xffffff) != keyc))
+            if ((win.keymode == SPITFIRE_KEY_EQUAL) && (idx ? (idx[x] != (win.key & 0xff)) : ((p[x] & 0xffffff) != keyc)))
                 continue;
             if ((win.keymode == SPITFIRE_KEY_RANGE) && !spitfire_key_range(p[x], win.key))
                 continue;
@@ -387,6 +407,15 @@ spitfire_overlay_draw(svga_t *svga, int displine)
             }
         }
     }
+}
+
+void
+spitfire_overlay_draw(svga_t *svga, int displine)
+{
+    if ((displine < 0) || !svga->monitor->target_buffer)
+        return;
+    spitfire_windows_line((spitfire_t *) svga->priv, displine - svga->y_add,
+                          &((uint32_t *) svga->monitor->target_buffer->line[displine])[svga->x_add], NULL, svga->hdisp);
 }
 
 void
@@ -500,9 +529,11 @@ spitfire_cap_timer(void *priv)
                 svga->vram[(a + 3) & mask] = yb;
             }
         }
+        if (spf->core)
+            spitfire_mark(spf, dst, width * 2);
         written++;
     }
-    /* the windows show it: redraw */
+    /* the windows show it: redraw (the core always draws a window's lines) */
     svga->fullchange = 2;
     spf->cap_frames++;
     if (!(spf->cap_frames & 63))

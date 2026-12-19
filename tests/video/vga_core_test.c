@@ -1264,6 +1264,16 @@ ext_hook(svga_t *svga)
         case 44: /* the picture starts a pixel late (the C&T 6554x's packed 16 colours) */
             c->ext.pan_add = 1;
             break;
+        case 45: /* a pixel a dot, of 1 to 4 bytes: ext_arg the bits, 256 the palette, 512 red first, 1024 no panning,
+                    2048 a border of its own */
+            c->ext.pix8        = 3;
+            c->ext.pan_lo      = 1;
+            c->ext.hicolor     = ((ext_arg & 0xff) == 8) ? 0 : (ext_arg & 0xff);
+            c->ext.hicolor_lut = !!(ext_arg & 256);
+            c->ext.hicolor_rgb = !!(ext_arg & 512);
+            c->ext.pan_off     = !!(ext_arg & 1024);
+            c->ext.border_hi   = (ext_arg & 2048) ? 0x13344 : 0;
+            break;
         case 41: /* a font stored by row (the 82C452's extended text) */
             c->ext.font_rows = 1;
             break;
@@ -1699,6 +1709,69 @@ test_ext2(void)
         }
         CHECK(ok, "24 bits, red first, palette %d", k == 23);
     }
+
+    /* A pixel of 1 to 4 bytes on every dot: 80 characters are 640 pixels whatever their size,
+       panned in pixels, at a start address, over a line of the memory's end, half dot clock too. */
+    for (int k = 0; k < 10; k++) {
+        static const int args[10] = { 8, 15, 16, 24, 32, 16 | 256, 24 | 512, 32 | 256, 24 | 1024, 32 | 2048 };
+        const int        bits     = args[k] & 0xff;
+        const int        bpp      = (bits + 7) / 8;
+
+        ext_arg = args[k];
+        c       = ext_setup(45, VGACORE_PACKED_C4, 0);
+        for (int i = 0; i < 256; i++)
+            set_dac(i, i >> 2, 63 - (i >> 2), i & 0x3f);
+        for (uint32_t i = 0; i < sv.vram_max; i++)
+            sv.vram[i] = ((i + k + 1) * 2654435761u) >> 21;
+        for (int step = 0; step < 4; step++) {
+            const uint32_t start = (step == 1) ? 0x3fd : ((step == 2) ? 0xffa1 : 0);
+            const int      pan   = (args[k] & 1024) ? 0 : step;
+            const int      div   = (step == 3) ? 2 : 1;
+
+            out(0x3c4, 1);
+            out(0x3c5, (div == 2) ? 0x09 : 0x01);
+            out(0x3d4, 0x0c);
+            out(0x3d5, start >> 8);
+            out(0x3d4, 0x0d);
+            out(0x3d5, start & 0xff);
+            in(0x3da);
+            out(0x3c0, 0x33);
+            out(0x3c0, step);
+            out(0x3c0, 0x31);
+            out(0x3c0, 0x05);
+            run_frames(3);
+            ok = 1;
+            for (int y = 0; y < 3; y++) {
+                for (int i = 0; i < 640 * div; i++) {
+                    const uint32_t at   = (start + (uint32_t) y * sv.crtc[0x13] * 2) * 4 + (uint32_t) (i / div + pan) * bpp;
+                    const uint8_t *b    = &sv.vram[at & (sv.vram_max - 1)];
+                    const uint16_t v    = b[0] | (b[1] << 8);
+                    uint32_t       want;
+
+                    if (bits == 8)
+                        want = sv.pallook[b[0]];
+                    else if (bits == 15)
+                        want = video_15to32[v];
+                    else if (args[k] == (16 | 256))
+                        want = (sv.pallook[(v >> 8) & 0xf8] & 0xff0000) | (sv.pallook[(v >> 3) & 0xfc] & 0xff00) | (sv.pallook[(v << 3) & 0xf8] & 0xff);
+                    else if (bits == 16)
+                        want = video_16to32[v];
+                    else if (args[k] & 256)
+                        want = (sv.pallook[b[2]] & 0xff0000) | (sv.pallook[b[1]] & 0xff00) | (sv.pallook[b[0]] & 0xff);
+                    else
+                        want = (args[k] & 512) ? makecol32(b[0], b[1], b[2]) : makecol32(b[2], b[1], b[0]);
+                    ok &= (px(c->act_x + i, c->act_y + y) & 0xffffff) == (want & 0xffffff);
+                }
+            }
+            CHECK(ok && (c->act_w == 640 * div), "a pixel a dot, %d bits (%x), step %d, %d wide", bits, args[k], step, c->act_w);
+        }
+        if (args[k] & 2048)
+            CHECK((px(0, c->act_y) & 0xffffff) == 0x334405, "its border, %06x", px(0, c->act_y));
+        else if (bits >= 24)
+            CHECK(px(0, c->act_y) != 0, "its border");
+        CHECK(vgacore_vretrace(&sv) == !!(in(0x3da) & 8), "the retrace without a read of it");
+    }
+    ext_arg = 0;
 }
 
 static uint32_t
@@ -2814,14 +2887,14 @@ rnd_hook(svga_t *svga)
 static void
 rnd_new_ext(void)
 {
-    static const int depth[4] = { 0, 15, 16, 24 };
+    static const int depth[5] = { 0, 15, 16, 24, 32 };
     int             *x        = rnd_ext;
 
     memset(rnd_ext, 0, sizeof(rnd_ext));
     switch (trf() % 5) {
         case 0:
-            x[0] = 1 + (trf() & 1);
-            x[1] = depth[trf() & 3];
+            x[0] = 1 + (trf() % 3);
+            x[1] = depth[trf() % 5];
             break;
         case 1:
             x[14] = 1;

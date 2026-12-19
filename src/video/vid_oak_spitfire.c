@@ -34,6 +34,7 @@
 #include <math.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
+#include "cpu.h"
 #include <beige/io.h>
 #include <beige/timer.h>
 #include <beige/mem.h>
@@ -44,6 +45,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv.h>
@@ -85,7 +87,25 @@ spitfire_log(int lvl, const char *fmt, ...)
 
 static video_timings_t timing_spitfire = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 4, .read_b = 10, .read_w = 10, .read_l = 20 };
 
-static void spitfire_update_mappings(spitfire_t *spf);
+static void    spitfire_update_mappings(spitfire_t *spf);
+static void    spitfire_update_mem(spitfire_t *spf);
+static void    spitfire_core_out(spitfire_t *spf, uint16_t addr, uint8_t val);
+
+void
+spitfire_mark(spitfire_t *spf, uint32_t a, int len)
+{
+    svga_t *svga = &spf->svga;
+
+    if (!spf->core) {
+        svga->changedvram[(a & svga->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+        return;
+    }
+    /* The core keeps 1 KB of memory and up together. */
+    for (int i = 0; i < len; i += 256)
+        vgacore_mark(svga, (a + i) & svga->vram_mask);
+    if (len > 1)
+        vgacore_mark(svga, (a + len - 1) & svga->vram_mask);
+}
 
 /* ---- Clocks -------------------------------------------------------------- */
 
@@ -105,20 +125,58 @@ spitfire_vclk(spitfire_t *spf)
     int sel = (spf->svga.miscout >> 2) & 3;
     int idx = (sel == 0) ? 8 : ((sel == 1) ? 0x0a : 0x0c);
 
-    double f = spitfire_clock_word(spf->xio[idx] | (spf->xio[idx + 1] << 8));
-    if ((f < 5000000.0) || (f > 250000000.0))
+    /* 0: the BIOS leaves the two VGA clocks at what the chip starts with. */
+    uint16_t w = spf->xio[idx] | (spf->xio[idx + 1] << 8);
+    double   f = spitfire_clock_word(w);
+    if (!w || (f < 5000000.0) || (f > 250000000.0))
         f = (sel == 1) ? 28322000.0 : 25175000.0;
     return f;
 }
 
 /* ---- Rendering ----------------------------------------------------------- */
 
+/* What 21h bits 0 and 1 divide the horizontal counters' clock by. */
+static int
+spitfire_mul(const spitfire_t *spf)
+{
+    return (spf->regs[0x21] & 0x02) ? 3 : ((spf->regs[0x21] & 0x01) ? 2 : 1);
+}
+
+/* Bits a pixel, 0 in the VGA modes: the Pixel Interface register (38h) bits 3:0, the 64107
+   book's table. 2 is the 8-bit pixel bus: 8 bpp, or 16 and 24 bpp with the clock doubled or
+   tripled (21h bits 0/1); the Warp 5's BIOS sets 42h for 1280x1024x256, so bits 6:5 do not
+   tell. 4 is 8 bpp on the 16-bit bus, 5 16 bpp, 8 32 bpp, 3, 7 and 9 24 bpp. 6 is 32 bpp in
+   the book, but the Warp 5's BIOS uses it for its 15 and 16 bpp modes (640 pixels on lines
+   of 1280 bytes): the palette chip's pixel format (XR30 bits 7:4) tells. */
+static int
+spitfire_bpp(const spitfire_t *spf)
+{
+    if (!(spf->regs[0x21] & 0x04) || !(spf->svga.gdcreg[6] & 1))
+        return 0;
+    switch (spf->regs[0x38] & 0x0f) {
+        case 0:
+            return 0;
+        case 2:
+            return (spitfire_mul(spf) == 1) ? 8 : ((spitfire_mul(spf) == 2) ? spf->hicolor : 24);
+        case 5:
+            return spf->hicolor;
+        case 6:
+            return (((spf->xio[0x30] >> 4) == 1) || ((spf->xio[0x30] >> 4) == 2)) ? spf->hicolor : 32;
+        case 3:
+        case 7:
+        case 9:
+            return 24;
+        case 8:
+            return 32;
+        default:
+            return 8;
+    }
+}
+
 static void
 spitfire_recalctimings(svga_t *svga)
 {
     spitfire_t *spf = (spitfire_t *) svga->priv;
-    uint8_t     pix = spf->regs[0x38];
-    int         bus8 = 0;
 
     svga->clock = (cpuclock * (double) (1ULL << 32)) / spitfire_vclk(spf);
 
@@ -128,8 +186,6 @@ spitfire_recalctimings(svga_t *svga)
         svga->vblankstart += 0x400;
     if (spf->regs[0x30] & 0x04)
         svga->vsyncstart += 0x400;
-    if (spf->regs[0x30] & 0x02)
-        svga->dispend += 0x400;
     if (spf->regs[0x30] & 0x08)
         svga->rowoffset |= 0x100;
     svga->interlace = !!(spf->regs[0x30] & 0x80);
@@ -138,7 +194,7 @@ spitfire_recalctimings(svga_t *svga)
 
     svga->fb_only = !!(spf->regs[0x21] & 0x04);
 
-    if (!(spf->regs[0x21] & 0x04) || !(svga->gdcreg[6] & 1) || ((pix & 0x0f) == 0))
+    if (!spitfire_bpp(spf))
         return;
 
     /* Packed pixel: the offset and the display start count 8 bytes (quad
@@ -147,45 +203,7 @@ spitfire_recalctimings(svga_t *svga)
     svga->rowoffset <<= 1;
     svga->memaddr_latch <<= 1;
 
-    /* Pixel Interface register (38h) bits 3:0, the 64107 book's table: 2 the
-       8-bit pixel bus (8 bpp; 16 and 24 bpp by doubling or tripling the clock,
-       told apart by bits 6:5), 4 8 bpp on the 16-bit bus, 5 16 bpp, 6 and 8
-       32 bpp, 3, 7 and 9 24 bpp. Oak's 64111 drivers use 2 for 8 bpp and 5 for
-       hi-colour, with bits 6:5 clear. */
-    switch (pix & 0x0f) {
-        case 2:
-            bus8 = 1;
-            switch ((pix >> 5) & 3) {
-                case 1:
-                    svga->bpp = spf->hicolor;
-                    break;
-                case 2:
-                    svga->bpp = 24;
-                    break;
-                case 3:
-                    svga->bpp = 32;
-                    break;
-                default:
-                    svga->bpp = 8;
-                    break;
-            }
-            break;
-        case 5:
-            svga->bpp = spf->hicolor;
-            break;
-        case 3:
-        case 7:
-        case 9:
-            svga->bpp = 24;
-            break;
-        case 6:
-        case 8:
-            svga->bpp = 32;
-            break;
-        default:
-            svga->bpp = 8;
-            break;
-    }
+    svga->bpp = spitfire_bpp(spf);
     switch (svga->bpp) {
         case 15:
             svga->render = svga_render_15bpp_highres;
@@ -204,26 +222,13 @@ spitfire_recalctimings(svga_t *svga)
             break;
     }
 
-    /* On the 8-bit bus hi-colour and true colour double or triple the
-       horizontal timings inside the chip (21h bits 0/1): the CRTC is then
-       programmed in pixels. Without them the CRTC counts bytes. */
-    if (bus8 && (svga->bpp > 8)) {
-        int bytes = (svga->bpp == 15) ? 2 : (svga->bpp / 8);
-        int mul   = (spf->regs[0x21] & 0x02) ? 3 : ((spf->regs[0x21] & 0x01) ? 2 : 1);
-
-        if (bytes > mul) {
-            svga->hdisp /= (bytes / mul);
-            svga->dots_per_clock /= (bytes / mul);
-        }
-    }
-
     if (svga->seqregs[1] & 0x08) {
         svga->hdisp >>= 1;
         svga->dots_per_clock >>= 1;
     }
 
     spitfire_log(2, "Spitfire: mode %dx%d %d bpp, ER21 %02x ER38 %02x XR30 %02x rowoff %d htotal %d SR1 %02x ER06 %02x ER30 %02x\n",
-                 svga->hdisp, svga->dispend, svga->bpp, spf->regs[0x21], pix, spf->xio[0x30], svga->rowoffset,
+                 svga->hdisp, svga->dispend, svga->bpp, spf->regs[0x21], spf->regs[0x38], spf->xio[0x30], svga->rowoffset,
                  svga->htotal, svga->seqregs[1], spf->regs[0x06], spf->regs[0x30]);
 }
 
@@ -322,6 +327,12 @@ spitfire_ext_write(spitfire_t *spf, uint8_t idx, uint8_t val)
             if (old != val)
                 svga_recalctimings(svga);
             return;
+        case 0x39: /* the border's second and third byte */
+        case 0x3a:
+            spf->regs[idx] = val;
+            if (spf->core && (old != val))
+                svga_recalctimings(svga);
+            return;
         default:
             spf->regs[idx] = val;
             break;
@@ -346,7 +357,7 @@ spitfire_ext_read(spitfire_t *spf, uint8_t idx)
                chips above 112h polls it once 3DEh reads back its index 17h
                (the 64111 has its scan line word at MM FEh instead). */
             if (spf->chip == SPITFIRE_64317) {
-                ret = (ret & ~0x02) | ((spf->svga.cgastat & 0x08) ? 0x02 : 0);
+                ret = (ret & ~0x02) | ((spf->core ? vgacore_vretrace(&spf->svga) : (spf->svga.cgastat & 0x08)) ? 0x02 : 0);
                 /* bit 0: the display start address latched (set at the
                    vertical retrace, cleared by writing the start address:
                    spitfire_start_written()). OAKDD32's flip status for chips
@@ -370,6 +381,10 @@ spitfire_out(uint16_t addr, uint8_t val, void *priv)
     svga_t     *svga = &spf->svga;
     uint8_t     old;
 
+    if (spf->core) {
+        spitfire_core_out(spf, addr, val);
+        return;
+    }
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && (addr != 0x3de) && (addr != 0x3df) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -424,6 +439,8 @@ spitfire_in(uint16_t addr, void *priv)
     spitfire_t *spf  = (spitfire_t *) priv;
     svga_t     *svga = &spf->svga;
 
+    if (spf->core && (addr != 0x3de) && (addr != 0x3df))
+        return vgacore_in(addr, svga);
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && (addr != 0x3de) && (addr != 0x3df) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -626,22 +643,275 @@ spitfire_mmio_writel(uint32_t addr, uint32_t val, void *priv)
     spitfire_mmio_writew(addr + 2, val >> 16, priv);
 }
 
+/* ---- The VGA core --------------------------------------------------------- */
+
+/* On the VGA core (vid_vga_core.c): the frame buffer aperture. */
+static void
+spitfire_lin_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->write_b;
+    addr &= svga->decode_mask;
+    if (addr < svga->vram_max)
+        vgacore_write_at(svga, addr, val);
+}
+
+static void
+spitfire_lin_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->write_w;
+    addr &= svga->decode_mask;
+    if (addr < svga->vram_max)
+        vgacore_writew_at(svga, addr, val);
+}
+
+static void
+spitfire_lin_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->write_l;
+    addr &= svga->decode_mask;
+    if (addr < svga->vram_max)
+        vgacore_writel_at(svga, addr, val);
+}
+
+static uint8_t
+spitfire_lin_readb(uint32_t addr, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->read_b;
+    addr &= svga->decode_mask;
+    return (addr < svga->vram_max) ? vgacore_read_at(svga, addr) : 0xff;
+}
+
+static uint16_t
+spitfire_lin_readw(uint32_t addr, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->read_w;
+    addr &= svga->decode_mask;
+    return (addr < svga->vram_max) ? (vgacore_read_at(svga, addr) | (vgacore_read_at(svga, addr + 1) << 8)) : 0xffff;
+}
+
+static uint32_t
+spitfire_lin_readl(uint32_t addr, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->read_l;
+    addr &= svga->decode_mask;
+    return (addr < svga->vram_max) ? vgacore_readl_at(svga, addr) : 0xffffffff;
+}
+
+/* The dots' clock. The CRTC's characters are eight pixels of any size, and last the
+   table's HCLK: CCLK (8 VCLKs, or 4 with 21h bit 4) times that divider. */
+static double
+spitfire_core_clock(svga_t *svga, UNUSED(int sel))
+{
+    const spitfire_t *spf = (spitfire_t *) svga->priv;
+    const double      hz  = spitfire_vclk((spitfire_t *) spf);
+
+    if (!spitfire_bpp(spf))
+        return hz;
+    /* Mode 4, two 8-bit pixels a clock on the 16-bit bus, runs on half the pixel clock. The
+       64111's generator gives the pixel clock: its BIOS writes 110 MHz for 1280x1024 there too. */
+    if ((spf->regs[0x38] & 0x0f) == 0x04)
+        return hz * 4.0 / (double) (((spf->regs[0x21] & 0x10) ? 4 : 8) * spitfire_mul(spf));
+    return hz * 8.0 / (double) (((spf->regs[0x21] & 0x10) ? 4 : 8) * spitfire_mul(spf));
+}
+
+static void
+spitfire_core_timing(svga_t *svga)
+{
+    spitfire_t    *spf  = (spitfire_t *) svga->priv;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t *er   = spf->regs;
+    const int      bpp  = spitfire_bpp(spf);
+    const int      vmul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+
+    if (er[0x30] & 0x01)
+        c->vtotal += 0x400 * vmul;
+    if (er[0x30] & 0x02) /* (the display's end has no bit 10) */
+        c->vblank_start += 0x400 * vmul;
+    if (er[0x30] & 0x04)
+        c->vsync_start += 0x400 * vmul;
+    c->ext.row_hi   = (er[0x30] & 0x08) << 5;
+    c->ext.ilace    = !!(er[0x30] & 0x80);
+    c->ext.start_hi = (uint32_t) (er[0x31] & 0x7f) << 16;
+    if (er[0x33] & 0x01)
+        c->ext.ma_mask = 0xffff; /* round in the first 256 KB */
+    c->ext.chain4 = !!(er[0x21] & 0x04);
+    if (er[0x21] & 0x04)
+        c->flags |= VGACORE_PACKED_C4;
+    else
+        c->flags &= ~VGACORE_PACKED_C4;
+
+    svga->bpp = bpp ? bpp : 8;
+    if (bpp) {
+        /* The offset and the start count quad words; the data goes to the DAC past the
+           palette and the panning. */
+        c->dots            = 8;
+        c->ext.start_shift = 1;
+        c->ext.row_mul     = 4;
+        c->ext.pan_off     = 1;
+        c->ext.pix8        = 3;
+        c->ext.hicolor     = (bpp > 8) ? bpp : 0;
+        c->ext.border_hi = 0x10000 | er[0x39] | ((uint32_t) er[0x3a] << 8);
+    }
+
+    spitfire_log(2, "Spitfire: %d chars, %d lines, %d bpp, ER21 %02x ER22 %02x ER38 %02x XR30 %02x CR13 %02x CR14 %02x CR17 %02x "
+                    "htotal %d vtotal %d SR1 %02x ER06 %02x ER30 %02x ER33 %02x clock %.3f MHz\n",
+                 c->hdispend, c->vdispend, bpp, er[0x21], er[0x22], er[0x38], spf->xio[0x30], svga->crtc[0x13], svga->crtc[0x14],
+                 svga->crtc[0x17], c->htotal, c->vtotal, svga->seqregs[1], er[0x06], er[0x30], er[0x33], c->dot_clock / 1000000.0);
+}
+
+/* The video windows and the cursor, over the line the core drew. */
+static int
+spitfire_core_pointer(svga_t *svga, int line, int draw)
+{
+    spitfire_t     *spf = (spitfire_t *) svga->priv;
+    vgacore_t      *c   = (vgacore_t *) svga->vgacore;
+    const int       dpc = c->dots * c->dot_div;
+    int             n;
+    int             w;
+    int             keyed = 0;
+    int             cur;
+    int             win;
+    uint32_t       *cell;
+    uint32_t       *p;
+    const uint16_t *idx = NULL;
+    uint32_t        buf[VGACORE_LINE_MAX];
+    uint16_t        ibuf[VGACORE_LINE_MAX];
+
+    if (!draw && (spf->cur_frame != c->frame)) {
+        spf->cur_frame       = c->frame;
+        svga->hwcursor_latch = svga->hwcursor;
+    }
+    cur = spitfire_cursor_on(spf, line);
+    win = spitfire_windows_on(spf, line, &keyed);
+    if (!draw) {
+        c->keep_idx = keyed && (svga->bpp == 8);
+        return cur || win;
+    }
+
+    /* The dots a pixel takes. */
+    n = (!c->ext.pix8 && (svga->attrregs[0x10] & 0x40)) ? 2 : 1;
+    n *= c->dot_div;
+    w    = (c->hdispend * dpc) / n;
+    cell = vgacore_char_cell(svga, 0);
+    if ((n == 1) && cell && (vgacore_char_cell(svga, c->hdispend - 1) == (cell + (c->hdispend - 1) * dpc))) {
+        p = cell;
+        if (c->keep_idx)
+            idx = &c->line_idx[cell - c->line_buf];
+    } else {
+        for (int i = 0; i < w; i++) {
+            cell    = vgacore_char_cell(svga, (i * n) / dpc);
+            buf[i]  = cell ? cell[(i * n) % dpc] : 0;
+            ibuf[i] = cell ? c->line_idx[(cell - c->line_buf) + (i * n) % dpc] : VGACORE_IDX_BLACK;
+        }
+        p = buf;
+        if (c->keep_idx)
+            idx = ibuf;
+    }
+    if (win)
+        spitfire_windows_line(spf, line, p, idx, w);
+    if (cur)
+        spitfire_cursor_line(spf, line, p, w);
+    if (p == buf) {
+        for (int d = 0; d < (w * n); d++) {
+            cell = vgacore_char_cell(svga, d / dpc);
+            if (cell)
+                cell[d % dpc] = buf[d / n];
+        }
+    }
+    return 1;
+}
+
+static void
+spitfire_core_out(spitfire_t *spf, uint16_t addr, uint8_t val)
+{
+    svga_t       *svga = &spf->svga;
+    const uint8_t gr6  = svga->gdcreg[6];
+
+    switch (addr) {
+        case 0x3de:
+            spf->ext_idx = val;
+            return;
+        case 0x3df:
+            vgacore_catch_up(svga);
+            spitfire_ext_write(spf, spf->ext_idx, val);
+            return;
+        case 0x3b4:
+        case 0x3d4:
+            val &= 0x3f;
+            break;
+        case 0x3b5:
+        case 0x3d5:
+            if (svga->crtcreg > 0x18)
+                return;
+            if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d))
+                spitfire_start_written(spf);
+            break;
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+    if (gr6 != svga->gdcreg[6]) {
+        spitfire_update_mem(spf);
+        svga_recalctimings(svga); /* text or graphics */
+    }
+}
+
+/* The banks (23h reads, 24h writes). Past the fitted memory there is nothing, not the memory
+   again: Oak's Windows 9x drivers size it through here, and take 8 MB for what wraps. */
+static uint32_t
+spitfire_core_bank(svga_t *svga, uint32_t a, int write)
+{
+    const uint32_t bank = write ? svga->write_bank : svga->read_bank;
+    const int      c4   = (svga->seqregs[4] & 0x08) || ((spitfire_t *) svga->priv)->regs[0x21] & 0x04;
+    const uint32_t at   = ((a + bank) << (c4 ? 0 : 2)) & svga->decode_mask;
+
+    return (at < svga->vram_max) ? bank : 0x80000000u;
+}
+
+static void
+spitfire_core_init(spitfire_t *spf)
+{
+    svga_t    *svga = &spf->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, VGACORE_NO_IRQ);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = spitfire_core_clock;
+    c->timing_hook = spitfire_core_timing;
+    c->pointer     = spitfire_core_pointer;
+    c->cpu_bank    = spitfire_core_bank;
+    c->card        = spf;
+    svga_recalctimings(svga);
+}
+
 /* ---- PCI ------------------------------------------------------------------ */
 
 static void
 spitfire_update_mappings(spitfire_t *spf)
 {
-    svga_t  *svga = &spf->svga;
-    uint32_t base;
-
+    io_removehandler(0x03b0, 0x000c, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
     io_removehandler(0x03c0, 0x0020, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
     if (spf->xio_base)
         io_removehandler(spf->xio_base, 0x100, spitfire_xio_read, NULL, NULL, spitfire_xio_write, NULL, NULL, spf);
-    io_removehandler(0x03de, 0x0002, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
 
     if (spf->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO) {
+        io_sethandler(0x03b0, 0x000c, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf); /* the monochrome addresses */
+        /* 3DEh/3DFh, the extended registers, are in this range: registered a second time, a
+           write there ran twice, and one to ER14 (which comes back here) freed the node that
+           outw() was about to go on to: rare crashes */
         io_sethandler(0x03c0, 0x0020, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
-        io_sethandler(0x03de, 0x0002, spitfire_in, NULL, NULL, spitfire_out, NULL, NULL, spf);
         spf->xio_base = (spf->pci_regs[0x19] << 8) | (spf->pci_regs[0x1a] << 16);
         if (spf->xio_base && (spf->xio_base < 0x10000))
             io_sethandler(spf->xio_base, 0x100, spitfire_xio_read, NULL, NULL, spitfire_xio_write, NULL, NULL, spf);
@@ -649,6 +919,15 @@ spitfire_update_mappings(spitfire_t *spf)
             spf->xio_base = 0;
     } else
         spf->xio_base = 0;
+
+    spitfire_update_mem(spf);
+}
+
+static void
+spitfire_update_mem(spitfire_t *spf)
+{
+    svga_t  *svga = &spf->svga;
+    uint32_t base;
 
     mem_mapping_disable(&svga->mapping);
     mem_mapping_disable(&spf->linear_mapping);
@@ -899,13 +1178,23 @@ spitfire_init(const device_t *info)
 
     svga_init(info, &spf->svga, spf, spf->vram_size, spitfire_recalctimings, spitfire_in, spitfire_out,
               spitfire_hwcursor_draw, spitfire_overlay_draw);
-    spf->svga.vblank_start  = spitfire_vblank_start;
+    spf->core = !vgacore_legacy_forced();
+    if (spf->core) {
+        spf->svga.vsync_callback = spitfire_vblank_start; /* the core latches the start address there */
+        spitfire_core_init(spf);
+    } else
+        spf->svga.vblank_start = spitfire_vblank_start;
     spf->svga.decode_mask   = 0x7fffff;
     spf->svga.packed_chain4 = 1;
 
-    mem_mapping_add(&spf->linear_mapping, 0, 0, svga_readb_linear, svga_readw_linear, svga_readl_linear,
-                    svga_writeb_linear, svga_writew_linear, svga_writel_linear, NULL, MEM_MAPPING_EXTERNAL,
-                    &spf->svga);
+    if (spf->core)
+        mem_mapping_add(&spf->linear_mapping, 0, 0, spitfire_lin_readb, spitfire_lin_readw, spitfire_lin_readl,
+                        spitfire_lin_writeb, spitfire_lin_writew, spitfire_lin_writel, NULL, MEM_MAPPING_EXTERNAL,
+                        &spf->svga);
+    else
+        mem_mapping_add(&spf->linear_mapping, 0, 0, svga_readb_linear, svga_readw_linear, svga_readl_linear,
+                        svga_writeb_linear, svga_writew_linear, svga_writel_linear, NULL, MEM_MAPPING_EXTERNAL,
+                        &spf->svga);
     mem_mapping_add(&spf->mmio_mapping, 0, 0, spitfire_mmio_readb, spitfire_mmio_readw, spitfire_mmio_readl,
                     spitfire_mmio_writeb, spitfire_mmio_writew, spitfire_mmio_writel, NULL, MEM_MAPPING_EXTERNAL,
                     spf);
@@ -958,6 +1247,7 @@ spitfire_close(void *priv)
     spitfire_t *spf = (spitfire_t *) priv;
 
     spitfire_video_close(spf);
+    vgacore_close(&spf->svga);
     svga_close(&spf->svga);
     i2c_gpio_close(spf->i2c);
     free(spf);
@@ -977,6 +1267,7 @@ spitfire_force_redraw(void *priv)
     spitfire_t *spf = (spitfire_t *) priv;
 
     spf->svga.fullchange = spf->svga.monitor->mon_changeframecount;
+    vgacore_invalidate(&spf->svga);
 }
 
 static int

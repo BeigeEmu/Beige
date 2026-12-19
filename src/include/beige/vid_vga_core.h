@@ -205,7 +205,9 @@ typedef struct vgacore_t {
         int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */
         int      spare_disp;  /* blanking never covers the display */
         int      pix8;        /* 256 colours at a dot a pixel: 8 bytes (2 addresses) a character, straight to the DAC;
-                                 2: characters of 4 dots, one address each (c->dots 4) */
+                                 2: characters of 4 dots, one address each (c->dots 4);
+                                 3: a pixel a dot whatever its bytes (ext.hicolor: 2, 3 or 4), so a character takes 4, 6
+                                 or 8 addresses */
         int      pix4p;       /* packed 4-bit pixels, even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC n0h */
         int      pix2;        /* 4 colours at 16 dots an address (with hmul 2). 1: planes 3-2, then 1-0, make each two dots;
                                  2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3.
@@ -216,6 +218,7 @@ typedef struct vgacore_t {
         int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
+        int      pan_off;     /* 256 colours and up: AR13 does nothing (a path past the panning) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2; 2: in bits 0-2 */
         int      pan_add;     /* 16-colour graphics: dots the picture stands further left than AR13 says */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
@@ -241,6 +244,8 @@ typedef struct vgacore_t {
         int      ol_row;
         int      rows_x2;     /* a character's rows, the cursor's and the preset row scan count two scanlines each */
         int      no_border;   /* the border is black */
+        uint32_t border_hi;   /* high colour: the border's bytes after AR11, the second in bits 0-7, the third in 8-15, with
+                                 bit 16 set (0: AR11 in each) */
         int      sload_ma;    /* SR01 bit 2 also clocks the address counter every 2nd character */
         uint8_t  expand_fg;
         uint8_t  expand_bg;
@@ -376,6 +381,8 @@ extern void     vgacore_set_ramdac_type(svga_t *svga, int type);
 
 /* The beam: the character clock in the line and the line in the frame. */
 extern void     vgacore_beam(svga_t *svga, int *hc, int *vc);
+/* Is it in the vertical retrace (Input Status 1 bit 3, without reading it)? */
+extern int      vgacore_vretrace(svga_t *svga);
 
 /* For a line_render hook, on the line being drawn: the display memory
    offset (plane address) and the CRTC address counter of display character
