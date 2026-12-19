@@ -1269,9 +1269,293 @@ test_ext(void)
     CHECK(vgacore_char_addr(&sv, 0x105) == 5, "the address counter wraps at its width");
 }
 
+/* ---- the write path against a plain model ----------------------------- */
+
+/* What one CPU byte does, plane by plane, as the manuals tell it: the core
+   works on the four planes at once and has short cuts. */
+static void
+model_write_byte(uint8_t *vram, uint32_t off, uint8_t val)
+{
+    vgacore_t     *c      = CORE(&sv);
+    const uint8_t *gr     = sv.gdcreg;
+    uint8_t        planes = sv.seqregs[2] & 0x0f;
+    int            ega    = IS_EGA(c);
+    int            op     = (gr[0x03] >> 3) & 3;
+    int            rot    = gr[0x03] & 7;
+    uint32_t       poff;
+
+    if (!ega && ((sv.seqregs[4] & 0x08) || c->ext.chain4)) {
+        if (!c->ext.expand)
+            planes &= 1 << (off & 3);
+        poff = chain4_offset(&sv, off);
+    } else {
+        if (!(sv.seqregs[4] & 0x04))
+            planes &= (off & 1) ? 0x0a : 0x05;
+        poff = cpu_plane_offset(&sv, off);
+    }
+    if (ega && ((poff & 0xffff) > plane_mask(&sv)))
+        return;
+    poff &= plane_mask(&sv);
+
+    for (int i = 0; i < 4; i++) {
+        uint8_t l  = sv.latch.b[i];
+        uint8_t r  = (uint8_t) ((val >> rot) | (val << (8 - rot)));
+        uint8_t sr = (gr[0x00] & (1 << i)) ? 0xff : 0x00;
+        uint8_t m  = gr[0x08];
+        uint8_t d;
+
+        if (!(planes & (1 << i)))
+            continue;
+        switch (gr[0x05] & 3) {
+            case 0:
+                d = (gr[0x01] & (1 << i)) ? sr : r;
+                break;
+            case 1:
+                d = l;
+                break;
+            case 2:
+                d = (val & (1 << i)) ? 0xff : 0x00;
+                break;
+            default:
+                d = ega ? r : sr;
+                if (!ega)
+                    m &= r;
+                break;
+        }
+        if ((gr[0x05] & 3) == 1)
+            m = 0xff;
+        else if (op == 1)
+            d &= l;
+        else if (op == 2)
+            d |= l;
+        else if (op == 3)
+            d ^= l;
+        if (c->ext.expand) {
+            d = (val & (8 >> i)) ? c->ext.expand_fg : c->ext.expand_bg;
+            m = 0xff;
+        }
+        vram[(poff << 2) | i] = (d & m) | (l & ~m);
+    }
+}
+
+static uint32_t
+rnd(void)
+{
+    static uint32_t x = 0x2545f491;
+
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x;
+}
+
+static void
+test_write_model(void)
+{
+    static const uint32_t kinds[4] = { 0, VGACORE_EGA, VGACORE_PACKED_C4, 0 };
+    static const uint32_t sizes[4] = { 256 << 10, 64 << 10, 1024 << 10, 1024 << 10 };
+
+    for (int k = 0; k < 4; k++) {
+        uint8_t *ref;
+        int      bad     = 0;
+        int      skipped = 0;
+        int      plain   = 0;
+
+        setup_vram = sizes[k];
+        setup(kinds[k]);
+        setup_vram = 256 << 10;
+        ref        = malloc(sv.vram_max);
+        for (uint32_t i = 0; i < sv.vram_max; i++)
+            sv.vram[i] = rnd();
+        memcpy(ref, sv.vram, sv.vram_max);
+
+        for (int n = 0; (n < 60000) && !bad; n++) {
+            vgacore_t      *c = CORE(&sv);
+            uint32_t        addr;
+            uint16_t        val  = rnd();
+            int             word = rnd() & 1;
+            int             touched = 0;
+
+            if (!(n & 7)) {
+                int simple = rnd() & 1; /* half of them as programs mostly leave the registers */
+
+                sv.miscout    = 0x02 | (rnd() & 0x20);
+                sv.seqregs[2] = simple ? 0x0f : rnd();
+                sv.seqregs[4] = rnd() & 0x0e;
+                for (int i = 0; i < 9; i++)
+                    sv.gdcreg[i] = simple ? 0 : rnd();
+                sv.gdcreg[5] = simple ? 0 : (rnd() & 0x03);
+                sv.gdcreg[6] = rnd() & 0x0f;
+                if (simple || !(rnd() & 3))
+                    sv.gdcreg[8] = 0xff;
+                /* One register short of plain: what a short cut must look at. */
+                if (simple && (rnd() & 1)) {
+                    static const uint8_t one[6] = { 0, 1, 3, 5, 8, 2 };
+                    int                  i      = one[rnd() % 6];
+
+                    if (i == 2)
+                        sv.seqregs[2] = rnd();
+                    else
+                        sv.gdcreg[i] = (i == 5) ? (rnd() & 0x03) : (i == 3) ? ((rnd() & 1) ? (rnd() & 0x07) : (rnd() & 0x18)) : rnd();
+                    sv.gdcreg[0] = rnd();
+                }
+                c->ext.chain4    = !(rnd() & 7);
+                c->ext.expand    = !IS_EGA(c) && (c->ext.chain4 || (sv.seqregs[4] & 8)) && !(rnd() & 3);
+                c->ext.expand_fg = rnd();
+                c->ext.expand_bg = rnd();
+                sv.latch.d[0]    = rnd();
+                sv.write_bank    = (k >= 2) ? ((rnd() & 15) << 16) : 0;
+                plain += simple;
+            }
+            addr = 0xa0000 + (rnd() & 0x1ffff);
+            if (!(rnd() & 7))
+                addr = ((const uint32_t[]) { 0xaffff, 0xa7fff, 0xb7fff, 0xbffff, 0xb0000, 0xb8000, 0xa0000, 0xafffe })[rnd() & 7];
+            /* A word's two bytes are two writes, each where it decodes. */
+            for (int i = 0; i <= word; i++) {
+                int32_t off = cpu_offset(&sv, addr + i, 1);
+
+                if (off >= 0) {
+                    model_write_byte(ref, off, val >> (i * 8));
+                    touched = 1;
+                }
+            }
+            if (word)
+                vgacore_writew(addr, val, &sv);
+            else
+                vgacore_write(addr, val, &sv);
+
+            if (((n & 7) == 7) && memcmp(ref, sv.vram, sv.vram_max)) {
+                for (uint32_t i = 0; i < sv.vram_max; i++)
+                    if (ref[i] != sv.vram[i]) {
+                        printf("kind %d: write %d at %05x = %04x: byte %05x is %02x, not %02x (gr %02x %02x %02x %02x %02x %02x %02x %02x %02x sr %02x %02x)\n",
+                               k, word, addr, val, i, sv.vram[i], ref[i], sv.gdcreg[0], sv.gdcreg[1], sv.gdcreg[2], sv.gdcreg[3], sv.gdcreg[4],
+                               sv.gdcreg[5], sv.gdcreg[6], sv.gdcreg[7], sv.gdcreg[8], sv.seqregs[2], sv.seqregs[4]);
+                        break;
+                    }
+                bad = 1;
+            }
+            if (!touched)
+                skipped++;
+        }
+        CHECK(!bad, "kind %d: writes as the model's", k);
+        CHECK((skipped > 1000) && (plain > 1000), "kind %d: %d writes outside the window, %d plain register sets", k, skipped, plain);
+        free(ref);
+    }
+}
+
+/* The short cuts of the drawing against the long way round, which keep_idx
+   takes: the same frame and the same last attribute output. */
+static void
+test_draw_shortcuts(void)
+{
+    static uint32_t want[640 * 480 * 2];
+    int             used[4] = { 0, 0, 0, 0 };
+    int             bad     = 0;
+
+    for (int n = 0; (n < 120) && !bad; n++) {
+        vgacore_t *c;
+        int        what  = n % 3; /* 0 planar, 1 pix8, 2 mode 13h */
+        int        last[8];
+        int        w;
+        int        h;
+
+        c = ext_setup((what == 1) ? 1 : 0, (n & 8) ? VGACORE_PACKED_C4 : 0, what == 2);
+        for (uint32_t i = 0; i < sv.vram_max; i++)
+            sv.vram[i] = rnd();
+        sv.dac_mask = (n & 4) ? 0xff : rnd();
+        if (n & 16) { /* another palette */
+            for (int i = 0; i < 16; i++)
+                sv.attrregs[i] = rnd() & 0x3f;
+        }
+        if (n & 32)
+            sv.attrregs[0x12] = rnd() & 0x0f;
+        if (n & 64)
+            sv.attrregs[0x10] |= 0x08; /* attribute blink */
+        sv.attrregs[0x13] = (n & 1) ? 0 : (rnd() & 7);
+        sv.crtc[0x17]     = (n % 5) ? sv.crtc[0x17] : (sv.crtc[0x17] ^ (rnd() & 0x43));
+        sv.seqregs[1]     = (n % 7) ? sv.seqregs[1] : (sv.seqregs[1] ^ 0x08); /* dots doubled */
+        vgacore_recalctimings(&sv);
+        w = (c->act_w > 640) ? 640 : c->act_w;
+        h = (c->act_h > 480) ? 480 : c->act_h;
+        for (int k = 0; (k < 2) && !bad; k++) {
+            c->keep_idx = !k;
+            memset(pix, 0, 2048 * 2048 * 4);
+            core_priv(c)->reg_gen++;
+            c->frame = 0; /* the same blink phase */
+            run_frames(1);
+            core_priv(c)->reg_gen++;
+            run_frames(1);
+            for (int y = 0; (y < h) && !bad; y++)
+                for (int x = 0; x < w; x++) {
+                    if (!k)
+                        want[y * 640 + x] = px(c->act_x + x, c->act_y + y);
+                    else if (want[y * 640 + x] != px(c->act_x + x, c->act_y + y)) {
+                        printf("case %d: %d,%d is %08x, not %08x\n", n, x, y, px(c->act_x + x, c->act_y + y), want[y * 640 + x]);
+                        bad = 1;
+                        break;
+                    }
+                }
+            /* The attribute output Input Status 1 shows after some character
+               of a displayed line. */
+            run_lines(20);
+            for (int i = 0; i < 8; i++) {
+                int h1 = c->skew + 3 + i * 5;
+
+                draw_chars(&sv, 0, h1);
+                if (!k)
+                    last[i] = core_priv(c)->last_idx;
+                else
+                    CHECK(last[i] == core_priv(c)->last_idx, "case %d: output after character %d is %02x, not %02x", n, h1, core_priv(c)->last_idx, last[i]);
+            }
+            if (k) {
+                used[fast_kind(c, core_priv(c), c->line_pan & 7, NULL)]++;
+            }
+        }
+    }
+    CHECK(!bad, "the drawing's short cuts");
+    CHECK(used[FAST_PIX8] && used[FAST_COL8] && used[FAST_PLANAR], "short cuts taken: %d %d %d", used[FAST_PIX8], used[FAST_COL8], used[FAST_PLANAR]);
+}
+
+/* A write marks the block of memory it went to, and has a line that shows
+   the block drawn. */
+static void
+test_write_marks(void)
+{
+    for (int word = 0; word < 2; word++) {
+        vgacore_priv_t *p;
+        uint64_t        want;
+
+        setup(0);
+        set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+        p = core_priv(CORE(&sv));
+        run_frames(2);
+        memset(p->bucket_gen, 0, sizeof(p->bucket_gen));
+        for (int n = 0; n < 2000; n++) {
+            uint32_t off = rnd() & 0xfffe;
+            int      b   = (chain4_offset(&sv, off) & plane_mask(&sv)) >> p->bucket_shift;
+
+            want         = line_rec(CORE(&sv))->mask;
+            p->line_skip = 1;
+            p->bucket_gen[b] = 0;
+            if (word)
+                vgacore_writew(0xa0000 + off, 0x1234, &sv);
+            else
+                vgacore_write(0xa0000 + off, 0x12, &sv);
+            if ((p->bucket_gen[b] != p->line_ctr) || (p->line_skip != !((want >> b) & 1))) {
+                CHECK(0, "word %d: write at %04x, block %d: gen %d, skip %d", word, off, b, (int) p->bucket_gen[b], p->line_skip);
+                break;
+            }
+        }
+        CHECK(1, "marks");
+    }
+}
+
 int
 main(void)
 {
+    test_write_model();
+    test_write_marks();
+    test_draw_shortcuts();
     test_ext();
     test_mode3_geometry();
     test_mode3_text();
