@@ -199,6 +199,8 @@ typedef struct vgacore_t {
         int      start_shift; /* the start address is in units of 1 << start_shift addresses */
         int      row_mul;     /* CR13 units a character row (interlaced: a row of the whole picture) moves on by: 2 */
         int      row_hi;      /* CR13 bits past 7 */
+        int      win_b0_64k;  /* the window at B0000h is 64 KB (a Hercules card's two pages); the card sizes its mapping */
+        uint32_t row_step;    /* when not 0, what a character row moves on by, whatever CR13 says */
         int      hmul;        /* 2: 16 dots a character clock, shown as two 8-dot characters */
         int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */
         int      spare_disp;  /* blanking never covers the display */
@@ -206,7 +208,8 @@ typedef struct vgacore_t {
                                  2: characters of 4 dots, one address each (c->dots 4) */
         int      pix4p;       /* packed 4-bit pixels, even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC n0h */
         int      pix2;        /* 4 colours at 16 dots an address (with hmul 2). 1: planes 3-2, then 1-0, make each two dots;
-                                 2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3 */
+                                 2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3.
+                                 2 colours: 3 and 4, dots 0-7 from plane 0, 8-15 from plane 1, colours 0 and 1 or 0 and 7 */
         int      half_dots;   /* the dots come in pairs at a fast clock: show one of each */
         int      hicolor;     /* 15, 16, 24 or 32: the DAC takes 2, 3 or 4 bytes as a 5-5-5, 5-6-5, 8-8-8 or 8-8-8-x pixel,
                                  low byte (blue) first; a byte is a dot with pix8, two without */
@@ -227,6 +230,7 @@ typedef struct vgacore_t {
         uint32_t ma_add;      /* added to the address counter after ma_mask; 18 bits stay */
         int      font_plane;  /* text: plane 3 holds character map A (bit 0), B (bit 1) */
         int      font_sel;    /* ... both maps are the plane's 8 KB block font_sel - 1 (0: where SR03 says) */
+        int      font_rows;   /* text: the map goes by row: row r of character n is byte r * 256 + n; one map */
         int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
         int      cur_steady;  /* the cursor does not blink */
         int      cur_xor;     /* ... and inverts the character's dots instead of filling them */

@@ -8,6 +8,9 @@
  *
  *          Chips & Technologies 82C450/82C451/82C452 (EVGA/SVGA) emulation.
  *
+ *          They run on the new VGA core (vid_vga_core.c;
+ *          BEIGE_VGA_LEGACY_CORE=1: the old one).
+ *
  * Authors: Cacodemon345
  *
  *          Copyright 2023-2026 Cacodemon345.
@@ -28,6 +31,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_chips.h>
 #include <beige/plat_unused.h>
 #include "cpu.h"
@@ -70,6 +74,13 @@ typedef struct chips_45x_t {
     uint8_t cga_mode; /* 3D8h */
     uint8_t herc_mode; /* 3B8h */
     uint8_t herc_config; /* 3BFh */
+
+    /* CGA graphics: the text palette it stands in for (AR00-03, AR12). */
+    uint8_t emu_ar[5];
+    int     emu_ar_ok;
+
+    int     core;       /* runs on vid_vga_core.c */
+    uint8_t alt[0x19];  /* ... the CRTC's registers with the alternate horizontal ones in place */
 } chips_45x_t;
 
 enum {
@@ -117,8 +128,8 @@ chips_45x_set_seq(svga_t *svga, uint8_t idx, uint8_t val)
     const uint8_t addr = svga->seqaddr;
 
     if (svga->seqregs[idx] != val) {
-        svga_out(0x3c4, idx, svga);
-        svga_out(0x3c5, val, svga);
+        vgacore_pal_out(0x3c4, idx, svga);
+        vgacore_pal_out(0x3c5, val, svga);
     }
     svga->seqaddr = addr;
 }
@@ -129,8 +140,8 @@ chips_45x_set_gdc(svga_t *svga, uint8_t idx, uint8_t val)
     const uint8_t addr = svga->gdcaddr;
 
     if (svga->gdcreg[idx] != val) {
-        svga_out(0x3ce, idx, svga);
-        svga_out(0x3cf, val, svga);
+        vgacore_pal_out(0x3ce, idx, svga);
+        vgacore_pal_out(0x3cf, val, svga);
     }
     svga->gdcaddr = addr;
 }
@@ -142,9 +153,17 @@ chips_45x_set_attr(svga_t *svga, uint8_t idx, uint8_t val)
     const uint8_t addr = svga->attraddr;
 
     if (svga->attrregs[idx] != val) {
-        svga->attrff = 0;
-        svga_out(0x3c0, idx | svga->attr_palette_enable, svga);
-        svga_out(0x3c0, val, svga);
+        if (svga->vgacore) {
+            /* The chip's own write: the palette takes it with the display on. */
+            vgacore_catch_up(svga);
+            svga->attraddr = idx;
+            svga->attrff   = 1;
+            vgacore_out(0x3c0, val, svga);
+        } else {
+            svga->attrff = 0;
+            svga_out(0x3c0, idx | svga->attr_palette_enable, svga);
+            svga_out(0x3c0, val, svga);
+        }
     }
     svga->attrff   = ff;
     svga->attraddr = addr;
@@ -166,6 +185,27 @@ chips_45x_emu_mode(const chips_45x_t *chips)
         default:
             return EMU_VGA;
     }
+}
+
+static void chips_core_regs(chips_45x_t *chips);
+
+/* CGA graphics colours come from 3D9h, not from the palette registers, which are
+   lent to them: text finds its own again. */
+static void
+chips_45x_emu_palette(chips_45x_t *chips, int cga_graphics)
+{
+    svga_t              *svga   = &chips->svga;
+    static const uint8_t idx[5] = { 0x00, 0x01, 0x02, 0x03, 0x12 };
+
+    if (chips->emu_ar_ok == cga_graphics)
+        return;
+    for (int i = 0; i < 5; i++) {
+        if (cga_graphics)
+            chips->emu_ar[i] = svga->attrregs[idx[i]];
+        else
+            chips_45x_set_attr(svga, idx[i], chips->emu_ar[i]);
+    }
+    chips->emu_ar_ok = cga_graphics;
 }
 
 /*
@@ -195,9 +235,17 @@ chips_45x_emu_apply(chips_45x_t *chips)
         mode     = chips->herc_mode;
         color    = 0;
         graphics = (mode & 0x02) && (chips->herc_config & 0x01);
-    } else
+    } else {
+        chips_45x_emu_palette(chips, 0);
+        if (svga->vgacore) {
+            chips_core_regs(chips);
+            vgacore_invalidate(svga);
+            svga_recalctimings(svga);
+        }
         return;
+    }
 
+    chips_45x_emu_palette(chips, graphics && (emu == EMU_CGA));
     if (graphics) {
         gr6 |= 0x01;
         ar10 = (ar10 & ~0x08) | 0x01;
@@ -209,6 +257,7 @@ chips_45x_emu_apply(chips_45x_t *chips)
                 /* 640x200 two colors. */
                 sr1 &= ~0x08;
                 chips_45x_set_attr(svga, 0x12, 0x01);
+                chips_45x_set_attr(svga, 0x00, 0x00); /* always black */
                 chips_45x_set_attr(svga, 0x01, cga_to_ega[color & 0x0f]);
             } else {
                 /* 320x200 four colors. */
@@ -242,7 +291,13 @@ chips_45x_emu_apply(chips_45x_t *chips)
     chips_45x_set_gdc(svga, 6, gr6);
     chips_45x_set_seq(svga, 1, sr1);
     chips_45x_set_attr(svga, 0x10, ar10);
+    if (svga->vgacore)
+        vgacore_catch_up(svga);
     svga->crtc[0x17] = cr17;
+    if (svga->vgacore) {
+        chips_core_regs(chips);
+        vgacore_invalidate(svga);
+    }
 
     svga->fullchange = svga->monitor->mon_changeframecount;
     svga_recalctimings(svga);
@@ -253,6 +308,11 @@ chips_45x_update_mapping(chips_45x_t *chips)
 {
     svga_t  *svga   = &chips->svga;
     int      packed = 0;
+
+    if (chips->core) {
+        svga_recalctimings(svga); /* chips_core_timing() works the maps out */
+        return;
+    }
 
     chips->ext_map  = 0;
     chips->dual_map = 0;
@@ -593,6 +653,20 @@ chips_45x_xr_write(chips_45x_t *chips, uint8_t val)
     chips->xr[idx] = val;
     chips_45x_log("C&T 45x: XR%02X = %02X\n", idx, val);
 
+    if (chips->core && (idx != 0x14) && (idx != 0x7e)) {
+        if (old == val)
+            return;
+        chips_core_regs(chips);
+        /* The pointer's registers, the switches and the traps change no timing. */
+        if (((idx < 0x15) || (idx > 0x17)) && (idx != 0x1f) && (idx < 0x2a) && ((idx < 0x21) || (idx > 0x27)))
+            svga_recalctimings(svga);
+        else if ((idx >= 0x21) && (idx <= 0x24))
+            return;
+        else
+            vgacore_invalidate(svga);
+        return;
+    }
+
     switch (idx) {
         case 0x04:
             if (chips->type == CHIPS_82C451)
@@ -898,13 +972,16 @@ chips_45x_in(uint16_t addr, void *priv)
     return ret;
 }
 
+static void    chips_core_out(uint16_t addr, uint8_t val, void *priv);
+static uint8_t chips_core_in(uint16_t addr, void *priv);
+
 static void
 chips_45x_dac_out(uint16_t addr, uint8_t val, void *priv)
 {
     chips_45x_t *chips = (chips_45x_t *) priv;
 
     if (chips->xr[0x02] & 0x40)
-        chips_45x_out((addr & 0x000f) | 0x03c0, val, priv);
+        (chips->core ? chips_core_out : chips_45x_out)((addr & 0x000f) | 0x03c0, val, priv);
 }
 
 static uint8_t
@@ -913,7 +990,7 @@ chips_45x_dac_in(uint16_t addr, void *priv)
     chips_45x_t *chips = (chips_45x_t *) priv;
 
     if (chips->xr[0x02] & 0x40)
-        return chips_45x_in((addr & 0x000f) | 0x03c0, priv);
+        return (chips->core ? chips_core_in : chips_45x_in)((addr & 0x000f) | 0x03c0, priv);
 
     return 0xff;
 }
@@ -1225,6 +1302,507 @@ chips_45x_recalctimings(svga_t *svga)
     }
 }
 
+/*
+ * The same chips on the new VGA core (vid_vga_core.c), from the 82C450 (revision 2.0,
+ * June 1993), 82C451 (2.1, July 1990) and 82C452 (2.1, September 1991) data sheets.
+ */
+
+/* What the CPU window adds to an offset: the base registers are plane addresses, four
+   times that in chain 4, and the sum wraps round the memory. */
+static uint32_t
+chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
+{
+    const chips_45x_t *chips = (chips_45x_t *) svga->priv;
+    const int          win   = (svga->gdcreg[6] >> 2) & 3;
+    const int          shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+    uint32_t           half  = win ? 0x8000 : 0x10000;
+    uint32_t           off;
+    uint32_t           to;
+
+    if (!chips->ext_map)
+        return 0;
+    off = a - ((win < 2) ? 0 : ((win == 2) ? 0x10000 : 0x18000));
+    if (chips->dual_map && (win < 2) && (off >= half))
+        to = (off - half) + (chips->bank[1] << shift);
+    else
+        to = off + (chips->bank[0] << shift);
+    return (to & (svga->vram_mask >> (2 - shift))) - off;
+}
+
+static double
+chips_core_clock(svga_t *svga, UNUSED(int sel))
+{
+    return chips_45x_getclock((chips_45x_t *) svga->priv);
+}
+
+/* The 82C452's "sliding unit delay" write modes (XR20): the data is shifted by GR03's
+   count and what the last write shifted out goes in at the other end. XR21-XR24 hold
+   the last byte of each plane (modes 0 and 3 use XR21 alone). */
+static uint8_t
+chips_sud_shift(chips_45x_t *chips, int plane, uint8_t val, int n)
+{
+    uint8_t last = chips->xr[0x21 + plane];
+
+    chips->xr[0x21 + plane] = val;
+    return (chips->xr[0x20] & 0x02) ? (((last << 8) | val) >> n) : (((val << 8) | last) >> (8 - n));
+}
+
+static void
+chips_core_mem_write(svga_t *svga, UNUSED(uint32_t off), uint32_t poff, uint8_t planes, uint8_t val)
+{
+    chips_45x_t   *chips = (chips_45x_t *) svga->priv;
+    const uint8_t *gr    = svga->gdcreg;
+    const int      n     = gr[3] & 7;
+    const int      mode  = gr[5] & 3;
+    uint8_t        mask  = gr[8];
+
+    if ((mode == 0) || (mode == 3))
+        val = chips_sud_shift(chips, 0, val, n);
+    if (mode == 3)
+        mask &= val;
+
+    for (int i = 0; i < 4; i++) {
+        const uint8_t l = svga->latch.b[i];
+        uint8_t       d;
+
+        if (mode == 1)
+            d = chips_sud_shift(chips, i, l, n);
+        else {
+            if (mode == 2)
+                d = (val & (1 << i)) ? 0xff : 0x00;
+            else if ((mode == 3) || (gr[1] & (1 << i)))
+                d = (gr[0] & (1 << i)) ? 0xff : 0x00;
+            else
+                d = val;
+            switch ((gr[3] >> 3) & 3) {
+                case 1:
+                    d &= l;
+                    break;
+                case 2:
+                    d |= l;
+                    break;
+                case 3:
+                    d ^= l;
+                    break;
+                default:
+                    break;
+            }
+            d = (d & mask) | (l & ~mask);
+        }
+        if (planes & (1 << i))
+            svga->vram[((poff << 2) | i) & svga->vram_mask] = d;
+    }
+}
+
+/* The 82C452's graphics cursor: 32 dots a line, 2 bits each, from every other address. */
+static int
+chips_core_pointer(svga_t *svga, int line, int draw)
+{
+    const chips_45x_t *chips = (chips_45x_t *) svga->priv;
+    vgacore_t         *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t     *xr    = chips->xr;
+    /* A row a scanned line: the two fields of an interlaced picture show the same ones. */
+    const int          row   = (line - (((xr[0x35] & 0x0f) << 8) | xr[0x36])) >> (c->ext.ilace ? 1 : 0);
+    const int          zoom  = (xr[0x37] >> 2) & 1;
+    const uint8_t      mask  = xr[0x38];
+    const int          dpc   = c->dots * c->dot_div;
+    const uint8_t     *m0;
+    const uint8_t     *m1;
+    uint32_t           addr;
+    uint32_t           b0;
+    uint32_t           b1;
+    int                x;
+    int                n;
+
+    if (!draw) {
+        /* It ends at the line whose address bits 2-9 are XR32's. */
+        c->keep_idx = (xr[0x37] & 0x01) && (row >= 0) && (row <= ((xr[0x32] - xr[0x31]) & 0xff));
+        return c->keep_idx;
+    }
+    if ((xr[0x37] & 0x08) && (c->frame & ((xr[0x37] & 0x10) ? 0x10 : 0x08)))
+        return 1;
+
+    x    = (xr[0x33] & 0x80) ? ((xr[0x34] & 0x3f) - 0x40) : (((xr[0x33] & 0x0f) << 8) | xr[0x34]);
+    addr = ((uint32_t) xr[0x30] << 10) + ((uint32_t) xr[0x31] << 2) + ((uint32_t) row << 2);
+    m0   = &svga->vram[(addr << 2) & svga->vram_mask];
+    m1   = &svga->vram[((addr + 2) << 2) & svga->vram_mask];
+    b0   = ((uint32_t) m0[0] << 24) | (m0[1] << 16) | (m1[0] << 8) | m1[1];
+    b1   = ((uint32_t) m0[2] << 24) | (m0[3] << 16) | (m1[2] << 8) | m1[3];
+    n    = ((svga->attrregs[0x10] & 0x40) ? 2 : 1) * c->dot_div; /* the dots a pixel lasts */
+
+    for (int i = 0; i < (32 << zoom); i++) {
+        const int p0 = (b0 >> (31 - (i >> zoom))) & 1;
+        const int p1 = (b1 >> (31 - (i >> zoom))) & 1;
+
+        if ((x + i < 0) || !(p0 | p1))
+            continue;
+        for (int d = (x + i) * n; d < (x + i + 1) * n; d++) {
+            uint32_t *o = vgacore_char_cell(svga, d / dpc);
+            uint8_t   scr;
+
+            if (o == NULL)
+                break;
+            o += d % dpc;
+            scr = c->line_idx[o - c->line_buf];
+            *o  = vgacore_idx_rgb(svga, p1 ? ((xr[p0 ? 0x3a : 0x39] & mask) | (scr & ~mask)) : (scr ^ mask));
+        }
+    }
+    return 1;
+}
+
+/* The horizontal registers come from XR18-XR1E: 320x200 and 40 columns in CGA
+   emulation, the Hercules card's graphics. */
+static int
+chips_core_alt(const chips_45x_t *chips)
+{
+    const int emu = chips_45x_emu_mode(chips);
+
+    if (emu == EMU_CGA)
+        return (chips->cga_mode & 0x02) ? !(chips->cga_mode & 0x10) : !(chips->cga_mode & 0x01);
+    return (emu == EMU_HERC) && (chips->herc_mode & 0x02) && (chips->herc_config & 0x01);
+}
+
+/* Before a recalculation: the registers the CRTC is to take. */
+static void
+chips_core_regs(chips_45x_t *chips)
+{
+    svga_t        *svga = &chips->svga;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t *xr   = chips->xr;
+    uint8_t       *r    = chips->alt;
+
+    if (!chips_core_alt(chips)) {
+        c->timing_regs = NULL;
+        return;
+    }
+    memcpy(r, svga->crtc, sizeof(chips->alt));
+    r[0x00] = xr[0x1b];
+    r[0x01] = xr[0x18];
+    r[0x02] = xr[0x1c];
+    r[0x03] = (xr[0x1d] & 0x7f) | 0x80;
+    r[0x04] = xr[0x19];
+    r[0x05] = xr[0x1a];
+    if (chips_45x_emu_mode(chips) == EMU_HERC) {
+        /* "In Graphics mode, 2 lines will automatically be subtracted." */
+        int vde = (r[0x12] | ((r[0x07] & 0x02) << 7) | ((r[0x07] & 0x40) << 3)) - 2;
+
+        r[0x12] = vde & 0xff;
+        r[0x07] = (r[0x07] & ~0x42) | ((vde & 0x100) ? 0x02 : 0x00) | ((vde & 0x200) ? 0x40 : 0x00);
+    }
+    c->timing_regs = r;
+}
+
+static void
+chips_core_timing(svga_t *svga)
+{
+    chips_45x_t   *chips = (chips_45x_t *) svga->priv;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t *xr    = chips->xr;
+    const int      emu   = chips_45x_emu_mode(chips);
+    const int      gfx   = svga->gdcreg[6] & 0x01;
+    const int      alt   = chips_core_alt(chips);
+    const int      hires = (emu == EMU_CGA) && ((chips->cga_mode & 0x12) == 0x12); /* 640x200 */
+    int            packed;
+
+    /* The CPU's maps. */
+    chips->dual_map = 0;
+    chips->bank[0] = chips->bank[1] = 0;
+    if (chips->type == CHIPS_82C451) {
+        packed         = !!(xr[0x04] & 0x04);
+        chips->ext_map = packed;
+        chips->bank[0] = (xr[0x0b] & 0x03) << 14;
+    } else {
+        packed         = !!(xr[0x0b] & 0x04);
+        chips->ext_map = xr[0x0b] & 0x01;
+        if (chips->type == CHIPS_82C452) {
+            chips->bank[0] = (xr[0x10] & 0x3f) << 12;
+            chips->bank[1] = (xr[0x11] & 0x3f) << 12;
+        } else {
+            chips->bank[0] = xr[0x10] << 10;
+            chips->bank[1] = xr[0x11] << 10;
+        }
+        chips->dual_map = !!(xr[0x0b] & 0x02);
+    }
+    if (packed)
+        c->flags |= VGACORE_PACKED_C4;
+    else
+        c->flags &= ~VGACORE_PACKED_C4;
+
+    /* Addresses past 64 K a plane. */
+    c->ext.ma_mask = ((chips->type != CHIPS_82C451) && (xr[0x04] & 0x04)) ? 0xffffffff : 0xffff;
+    if (chips->type == CHIPS_82C452) {
+        c->ext.start_hi  = (uint32_t) (xr[0x0c] & 0x03) << 16;
+        c->ext.cursor_hi = (uint32_t) (xr[0x0a] & 0x03) << 16;
+        c->ext.font_rows = xr[0x0e] & 0x01;
+        c->ext.card_write = xr[0x20] & 0x01;
+    } else if (chips->type == CHIPS_82C450) {
+        c->ext.start_hi   = (uint32_t) (xr[0x0c] & 0x01) << 16;
+        c->ext.cursor_hi  = c->ext.start_hi;
+        c->ext.cur_steady = !!(xr[0x0e] & 0x04);
+        c->ext.cur_xor    = !!(xr[0x0e] & 0x08);
+    }
+
+    /* XR0D: half a step more a row. In 640x200 the address moves on every second clock:
+       its rows are as long as 320x200's. */
+    if (alt || hires)
+        c->ext.row_step = ((uint32_t) xr[0x1e] << 1) | ((xr[0x0d] >> 1) & 1);
+    else if (xr[0x0d] & 0x01)
+        c->ext.row_step = ((uint32_t) svga->crtc[0x13] << 1) | 1;
+
+    /* 640x200 and the Hercules graphics: 16 dots an address, an even and an odd byte. */
+    if (hires)
+        c->ext.pix2 = 3;
+    else if ((emu == EMU_HERC) && alt) {
+        c->ext.pix2 = 4;
+        c->dots     = 8;
+    }
+    /* Page 1 of the Hercules card is 32 KB on. */
+    if ((emu == EMU_HERC) && (chips->herc_mode & 0x80) && (chips->herc_config & 0x02))
+        c->ext.start_add = 0x4000;
+    /* Its second half is in the CPU's sight with 3BFh bit 1. */
+    c->ext.win_b0_64k = (emu == EMU_HERC) && (chips->herc_config & 0x02);
+    if (((svga->gdcreg[6] & 0x0c) == 0x08) && chips_45x_vga_enabled(chips) && (svga->mapping.size != (c->ext.win_b0_64k ? 0x10000 : 0x8000)))
+        mem_mapping_set_addr(&svga->mapping, 0xb0000, c->ext.win_b0_64k ? 0x10000 : 0x8000);
+
+    c->ext.ilace = (gfx || (svga->attrregs[0x10] & 0x01)) && (xr[0x28] & 0x20);
+
+    /* The extended 256-colour modes: a fast clock and two dots a pixel. */
+    if (packed && (svga->gdcreg[5] & 0x40) && !(svga->seqregs[1] & 0x08))
+        c->ext.half_dots = 1;
+}
+
+/* The status register's MDA and Hercules bits (XR14 bits 4-6). */
+static uint8_t
+chips_core_status(chips_45x_t *chips, uint8_t ret)
+{
+    svga_t          *svga = &chips->svga;
+    const vgacore_t *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t    vs   = ret & 0x08;
+    int              hc;
+
+    if (chips->xr[0x14] & 0x30)
+        vgacore_beam(svga, &hc, NULL);
+    if (chips->xr[0x14] & 0x10) {
+        ret &= ~0x01;
+        if ((hc >= c->hsync_start) && (((hc - c->hsync_start) & 0x1f) < ((c->hsync_end - c->hsync_start) & 0x1f)) && ((hc - c->hsync_start) < 32))
+            ret |= 0x01;
+    }
+    if (chips->xr[0x14] & 0x20) {
+        ret &= ~0x08;
+        if (hc < c->hdispend) {
+            const uint32_t *o;
+
+            vgacore_catch_up(svga);
+            o = c->line_active ? vgacore_char_cell(svga, hc ? (hc - 1) : 0) : NULL;
+            if ((o != NULL) && (o[0] & 0xffffff))
+                ret |= 0x08;
+        }
+    }
+    if (chips->xr[0x14] & 0x40)
+        ret = (ret & 0x7f) | (vs ? 0x00 : 0x80);
+    return ret;
+}
+
+/* The CRTC address an emulated 6845 is at: with the extended registers off, 3x0h-3x7h. */
+static uint16_t
+chips_core_port(const chips_45x_t *chips, uint16_t addr)
+{
+    if ((chips_45x_emu_mode(chips) != EMU_VGA) && (chips_45x_emu_mode(chips) != EMU_EGA) && !(chips->ext_enable & 0x80) &&
+        (((addr & 0xfff8) == 0x3b0) || ((addr & 0xfff8) == 0x3d0)))
+        return (addr & 0xfff9) | 4;
+    return addr;
+}
+
+static void
+chips_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    chips_45x_t *chips = (chips_45x_t *) priv;
+    svga_t      *svga  = &chips->svga;
+    uint8_t      wp    = chips->xr[0x15];
+    uint8_t      wmask;
+    int          old;
+
+    if (!chips_45x_vga_enabled(chips))
+        return;
+
+    if (chips_45x_xr_port(chips, addr)) {
+        if (addr & 1) {
+            vgacore_catch_up(svga);
+            chips_45x_xr_write(chips, val);
+        } else
+            chips->xr_index = val & 0x7f;
+        return;
+    }
+    addr = chips_core_port(chips, addr);
+
+    switch (addr) {
+        case 0x3b6:
+        case 0x3b7:
+        case 0x3d6:
+        case 0x3d7:
+            return;
+        case 0x3b8:
+            chips->herc_mode = val;
+            if (chips_45x_emu_mode(chips) == EMU_HERC)
+                chips_45x_emu_apply(chips);
+            return;
+        case 0x3bf:
+            chips->herc_config = val & 0x03;
+            if (chips_45x_emu_mode(chips) == EMU_HERC)
+                chips_45x_emu_apply(chips);
+            return;
+        case 0x3d8:
+            chips->cga_mode = val;
+            if (chips_45x_emu_mode(chips) == EMU_CGA)
+                chips_45x_emu_apply(chips);
+            return;
+        case 0x3d9:
+            chips->xr[0x7e] = val & 0x3f;
+            if (chips_45x_emu_mode(chips) == EMU_CGA)
+                chips_45x_emu_apply(chips);
+            return;
+
+        case 0x3c0:
+        case 0x3c1:
+            if (wp & 0x01)
+                return;
+            switch (chips->xr[0x02] & 0x18) {
+                case 0x08: /* index at 3C0h, data at 3C1h */
+                    svga->attrff = addr & 1;
+                    vgacore_out(0x3c0, val, svga);
+                    svga->attrff = 0;
+                    return;
+                case 0x10: /* as the EGA: both at either */
+                    addr = 0x3c0;
+                    break;
+                default:
+                    break;
+            }
+            break;
+
+        case 0x3c2:
+            if (wp & 0x10)
+                return;
+            break;
+
+        case 0x3c5:
+        case 0x3cf:
+            if (wp & 0x01)
+                return;
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (wp & 0x20)
+                return;
+            break;
+
+        case 0x3ba:
+        case 0x3da:
+            if (wp & 0x10)
+                return;
+            if ((addr == 0x3da) == (svga->miscout & 1)) {
+                svga->fcr = val;
+                vgacore_out(addr, val, svga);
+                svga_recalctimings(svga); /* its outputs choose the clock */
+            }
+            return;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (svga->crtcreg < 0x19) {
+                wmask = chips_crtc_wmask(wp, svga->crtc[0x11], svga->crtcreg);
+                val   = (svga->crtc[svga->crtcreg] & ~wmask) | (val & wmask);
+            }
+            vgacore_out(addr, val, svga);
+            if (((addr == 0x3d5) == (svga->miscout & 1)) && ((chips->xr[0x0d] & 0x01) || chips_core_alt(chips))) {
+                chips_core_regs(chips);
+                svga_recalctimings(svga);
+            }
+            return;
+
+        default:
+            break;
+    }
+
+    /* The graphics bits and chain 4 count in the card's own modes. */
+    old = (svga->gdcreg[5] << 16) | (svga->gdcreg[6] << 8) | svga->seqregs[4];
+    vgacore_out(addr, val, svga);
+    if (old != ((svga->gdcreg[5] << 16) | (svga->gdcreg[6] << 8) | svga->seqregs[4]))
+        svga_recalctimings(svga);
+}
+
+static uint8_t
+chips_core_in(uint16_t addr, void *priv)
+{
+    chips_45x_t     *chips = (chips_45x_t *) priv;
+    svga_t          *svga  = &chips->svga;
+    const vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    uint8_t          ret;
+
+    if (!chips_45x_vga_enabled(chips))
+        return 0xff;
+
+    if (chips_45x_xr_port(chips, addr))
+        return (addr & 1) ? chips_45x_xr_read(chips) : chips->xr_index;
+    addr = chips_core_port(chips, addr);
+
+    switch (addr) {
+        case 0x3b6:
+        case 0x3b7:
+        case 0x3d6:
+        case 0x3d7:
+            return 0xff;
+
+        case 0x3c2:
+            ret = vgacore_in(addr, svga);
+            if (chips->xr[0x1f] & 0x80) /* Virtual switch readback in place of the SENSE pin. */
+                ret = (ret & ~0x10) | (((chips->xr[0x1f] >> (3 - ((svga->miscout >> 2) & 3))) & 1) << 4);
+            return ret;
+
+        case 0x3ba:
+        case 0x3da:
+            ret = vgacore_in(addr, svga);
+            if ((addr == 0x3da) == (svga->miscout & 1))
+                ret = chips_core_status(chips, ret);
+            return ret;
+
+        case 0x3b5:
+        case 0x3d5:
+            ret = vgacore_in(addr, svga);
+            if (((svga->crtcreg == 0x10) || (svga->crtcreg == 0x11)) && ((addr == 0x3d5) == (svga->miscout & 1)) &&
+                ((chips_45x_emu_mode(chips) == EMU_CGA) || (chips_45x_emu_mode(chips) == EMU_HERC))) {
+                /* The light pen's registers: where the address counter was at the end of the frame. */
+                uint32_t step = c->ext.row_step ? c->ext.row_step : ((uint32_t) svga->crtc[0x13] << 1);
+                uint32_t ma   = c->start_latch + (uint32_t) (c->vdispend / (((svga->crtc[9] & 0x1f) + 1) << c->dscan)) * step;
+
+                ret = (svga->crtcreg == 0x10) ? ((ma >> 8) & 0x3f) : (ma & 0xff);
+            }
+            return ret;
+
+        default:
+            break;
+    }
+    return vgacore_in(addr, svga);
+}
+
+static void
+chips_core_init(chips_45x_t *chips)
+{
+    svga_t    *svga = &chips->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, 0);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = chips_core_clock;
+    c->timing_hook = chips_core_timing;
+    c->cpu_bank    = chips_core_bank;
+    c->mem_write   = chips_core_mem_write;
+    c->card        = chips;
+    if (chips->type == CHIPS_82C452)
+        c->pointer = chips_core_pointer;
+    svga_recalctimings(svga);
+}
+
 static void *
 chips_45x_init(const device_t *info)
 {
@@ -1255,18 +1833,22 @@ chips_45x_init(const device_t *info)
 
     video_inform_card(&chips->svga.timing, &timing_chips_45x, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    chips->core = !vgacore_legacy_forced();
     svga_init(info, &chips->svga, chips, chips->vram_size << 10,
-              chips_45x_recalctimings,
-              chips_45x_in, chips_45x_out,
-              chips_45x_hwcursor_draw,
+              chips->core ? NULL : chips_45x_recalctimings,
+              chips->core ? chips_core_in : chips_45x_in, chips->core ? chips_core_out : chips_45x_out,
+              chips->core ? NULL : chips_45x_hwcursor_draw,
               NULL);
 
-    mem_mapping_set_handler(&chips->svga.mapping,
-                            chips_45x_read, chips_45x_readw, chips_45x_readl,
-                            chips_45x_write, chips_45x_writew, chips_45x_writel);
-    mem_mapping_set_p(&chips->svga.mapping, chips);
+    if (!chips->core) {
+        mem_mapping_set_handler(&chips->svga.mapping,
+                                chips_45x_read, chips_45x_readw, chips_45x_readl,
+                                chips_45x_write, chips_45x_writew, chips_45x_writel);
+        mem_mapping_set_p(&chips->svga.mapping, chips);
+    }
 
-    io_sethandler(0x03b0, 0x0030, chips_45x_in, NULL, NULL, chips_45x_out, NULL, NULL, chips);
+    io_sethandler(0x03b0, 0x0030, chips->core ? chips_core_in : chips_45x_in, NULL, NULL,
+                  chips->core ? chips_core_out : chips_45x_out, NULL, NULL, chips);
     io_sethandler(0x0100, 0x0005, chips_45x_setup_in, NULL, NULL, chips_45x_setup_out, NULL, NULL, chips);
     io_sethandler(0x46e8, 0x0001, NULL, NULL, NULL, chips_45x_46e8_out, NULL, NULL, chips);
     if (chips->type != CHIPS_82C450)
@@ -1279,6 +1861,8 @@ chips_45x_init(const device_t *info)
     chips->svga.vram_display_mask = MIN(chips->svga.vram_mask, 0x3ffff);
 
     chips->svga.miscout = 1;
+    if (chips->core)
+        chips_core_init(chips);
 
     return chips;
 }
@@ -1306,6 +1890,7 @@ chips_45x_close(void *priv)
 {
     chips_45x_t *chips = (chips_45x_t *) priv;
 
+    vgacore_close(&chips->svga);
     svga_close(&chips->svga);
 
     free(chips);
@@ -1324,6 +1909,7 @@ chips_45x_force_redraw(void *priv)
 {
     chips_45x_t *chips = (chips_45x_t *) priv;
 
+    vgacore_invalidate(&chips->svga);
     chips->svga.fullchange = chips->svga.monitor->mon_changeframecount;
 }
 

@@ -4242,6 +4242,15 @@ v1aud-dos`, F8 ->
   (VGADOC), not the CH9201's. NCR 256-colour modes ran at half their rate on the old code. Windows on a PS/2 rig without a
   reference diskette: `Work-Rigs\_results\vga-ht-ncr\pos.py` switches the ESDI card on during POST; start with `win /b`.
   Report: `F:\Claude\Beige\Reports\VGA core - Headland and NCR 2026-12-19.md`.
+  2026-12-19 (branch `vga-fill`): the CPU's path to memory is worked out once (`vgacore_path_t`, `path_build()`) and kept until one of its
+  registers changes; `mark_write()` tracks 2^bucket_shift blocks, fonts and cursor apart. A line skipped as unchanged must be undone by
+  everything that changes it in mid-line (`line_skip = 0`); `BEIGE_VGA_NO_SKIP=1` draws every line, and the unit test's random traffic
+  compares the two. The VGA 1024i is revision 42h (V7VGA.EXE checks it) and has the CGA/Hercules emulation (`ht216_emu_*`).
+  Report: `F:\Claude\Beige\Reports\VGA core - Faster filling and Video 7 emulation 2026-12-19.md`.
+  2026-12-19 (branch `vga-ct`): C&T 82C450/451/452 (`chips_core_*` in `vid_chips_45x.c`) on the core. New `ext` fields: `row_step`,
+  `font_rows` (the 82C452's text font by row), `pix2` 3 and 4 (CGA 640x200, Hercules), `win_b0_64k`. The 450's and 451's BIOS switches
+  emulation with INT 10h AX=5F01h, BL=2 CGA, 3 MDA, 4 Hercules, 5 EGA, 6 VGA; the 452's does not. The PC5086 wants a one-byte sum
+  of CMOS 10h-31h at 37h and an XT keyboard. Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 82C45x 2026-12-19.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
