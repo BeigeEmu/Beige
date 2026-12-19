@@ -492,13 +492,24 @@ static ATOMIC_INT cpu_turbo_button  = 1;  /* state of the turbo button, set by t
 static CPU cpu_bus_entry;
 static int cpu_bus_active;
 
-/* Point cpu_s at the current CPU, or at a copy of it with a lower clock if
-   the guest or the turbo button slows it down. */
+/* The clock the board runs a CPU table entry at: its rated clock, unless the
+   machine runs it off it (machine_pc98_cpu_board_speed()). */
+static uint32_t
+cpu_board_speed(const cpu_family_t *family, const CPU *c)
+{
+    const uint32_t board = machine_pc98_cpu_board_speed(machine, family->internal_name, c->rspeed, c->multi);
+
+    return board ? board : c->rspeed;
+}
+
+/* Point cpu_s at the current CPU, or at a copy of it with a different clock
+   if the board runs it off its rated clock, or the guest or the turbo button
+   slows it down. */
 static void
 cpu_select_clock(void)
 {
     const CPU *base  = cpu_bus_active ? &cpu_bus_entry : &cpu_f->cpus[cpu_effective];
-    uint32_t   speed = base->rspeed / cpu_clock_divider;
+    uint32_t   speed = (cpu_bus_active ? base->rspeed : cpu_board_speed(cpu_f, base)) / cpu_clock_divider;
 
     if ((base->cpu_type < CPU_286) && (!cpu_turbo || !cpu_turbo_pressed) && (speed > CPU_XT_SLOW_SPEED))
         speed = CPU_XT_SLOW_SPEED;
@@ -914,6 +925,10 @@ cpu_is_eligible(const cpu_family_t *cpu_family, int cpu, int machine)
                          (((cpu_s->rspeed == 90000000) && (cpu_s->multi == 1.5)) ||
                           ((cpu_s->rspeed == 105000000) && (cpu_s->multi == 1.75)));
         const int cx   = !strcmp(cpu_family->internal_name, "cx6x86") && cpu_s->rspeed == 120000000 && cpu_s->multi == 2.0;
+        /* 66 MHz parts on interposers, run at 60 MHz times their multiplier
+         * (cpu_select_clock()); the interposer supplies their voltage. */
+        if (machine_pc98_cpu_board_speed(machine, cpu_family->internal_name, cpu_s->rspeed, cpu_s->multi))
+            return 1;
         if (!(p54c || wc || k5 || cx))
             return 0;
     }
