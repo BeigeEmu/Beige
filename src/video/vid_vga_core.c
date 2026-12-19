@@ -128,6 +128,7 @@ typedef struct vgacore_priv_t {
     int     vdouble;         /* EGA 200-line modes: each line output twice (aspect) */
     int     frame_lines;     /* output rows of this frame drawn so far */
     int     blit_pending;
+    uint64_t blit_time;      /* when the last frame was shown */
 } vgacore_priv_t;
 
 static vgacore_priv_t *
@@ -1669,6 +1670,12 @@ blit_frame(svga_t *svga)
 
     if (svga->override || !m)
         return;
+    /* A CRTC not set up yet (all registers 0) runs through hundreds of
+       thousands of frames a second. No monitor follows past 500 Hz, and each
+       one shown costs the host a whole picture. */
+    if ((timer_get_now_u64() - p->blit_time) < (2000ULL * TIMER_USEC))
+        return;
+    p->blit_time = timer_get_now_u64();
     if (c->frame_done) {
         c->frame_done(svga, c->frame_priv);
         p->blit_pending = 0;

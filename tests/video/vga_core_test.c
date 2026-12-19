@@ -1645,6 +1645,14 @@ test_ext3(void)
 
             /* How the Paradise OEM BIOSes size memory: extended memory off, 64 KB up by the bank. */
             CORE(&sv)->ext.mem_org = org;
+            /* PR16 bit 2: Misc Output bit 5 picks the page whatever the address. */
+            CORE(&sv)->ext.oe_page = 1;
+            sv.miscout |= 0x20;
+            CHECK(org_oddeven(&sv, CORE(&sv), 0x10002) == 0x0002, "page bit 1: %x", org_oddeven(&sv, CORE(&sv), 0x10002));
+            sv.miscout &= ~0x20;
+            CHECK(org_oddeven(&sv, CORE(&sv), 0x00002) == 0x0003, "page bit 0: %x", org_oddeven(&sv, CORE(&sv), 0x00002));
+            sv.miscout |= 0x20;
+            CORE(&sv)->ext.oe_page = 0;
             sv.seqregs[4]          = 0x04;
             sv.gdcreg[6]           = 0x05;
             CHECK((cpu_plane_offset(&sv, 0x10000) == 0x10000) && (cpu_plane_offset(&sv, 0xc000) == 0), "banks without extended memory: %x %x", cpu_plane_offset(&sv, 0x10000), cpu_plane_offset(&sv, 0xc000));
@@ -2208,9 +2216,39 @@ test_write_marks(void)
     }
 }
 
+/* A CRTC with all registers 0 makes hundreds of thousands of frames a second:
+   at most 500 are shown; every frame of a real mode is. */
+static void
+test_frame_limit(void)
+{
+    static const uint8_t zero[25] = { 0 };
+    uint64_t             t;
+    int                  b;
+
+    setup(0);
+    set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    run_frames(2);
+    b = blits;
+    run_lines(CORE(&sv)->vtotal * 20);
+    CHECK((blits - b) == 20, "mode 13h: %d of 20 frames shown", blits - b);
+
+    out(0x3d4, 0x11);
+    out(0x3d5, 0x00); /* CR00-CR07 unlocked */
+    set_mode(0x01, mode13_seq, zero, mode13_attr, mode13_gc);
+    run_lines(1000);
+    CHECK(CORE(&sv)->vtotal < 8, "CRTC 0: %d lines a frame", CORE(&sv)->vtotal);
+    t = CORE(&sv)->line_start_full;
+    b = blits;
+    run_lines(40000);
+    t = (CORE(&sv)->line_start_full - t) / TIMER_USEC;
+    CHECK((blits - b) <= (int) (t / 2000 + 1), "CRTC 0: %d frames shown in %d us", blits - b, (int) t);
+    CHECK((blits - b) >= (int) (t / 4000), "CRTC 0: only %d frames shown in %d us", blits - b, (int) t);
+}
+
 int
 main(void)
 {
+    test_frame_limit();
     test_write_model();
     test_write_marks();
     test_draw_shortcuts();
