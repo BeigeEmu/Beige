@@ -43,6 +43,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <beige/beige.h> /* MAX_IMAGE_PATH_LEN */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -216,6 +218,21 @@ extern void media_changed(media_kind_t kind, int id);
  * @return A mask with bit n set if drive n changed.
  */
 extern uint32_t media_take_changed(media_kind_t kind);
+
+#define MEDIA_DRIVES_MAX 32 /**< The most drives of one kind (a bit each in media_take_changed()). */
+
+/**
+ * @brief The playlist loaded for a drive.
+ *
+ * Kept here for the configuration ([Media playlists]); the frontend reads
+ * the file and mounts its images.
+ */
+typedef struct {
+    char path[MAX_IMAGE_PATH_LEN]; /**< The playlist file; empty for none. */
+    int  pos;                      /**< The current image, from 0. */
+} media_playlist_t;
+
+extern media_playlist_t media_playlists[MEDIA_KIND_MAX][MEDIA_DRIVES_MAX];
 
 /**
  * @brief What media.c needs from the driver of a kind of drive.

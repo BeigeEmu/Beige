@@ -612,6 +612,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   closes its OPL with `device_close_priv()`); MIDI out/in and the standalone MPU-401 on ISA
   (`mpu401_standalone_hotplug()`; MCA stays hard). Port enable/disable and the ECP DMA jumper
   stay hard (the UARTs/ports are made at the hard reset).
+- Media playlists (2026-12-19, branch `media-playlists`; `src/qt/qt_mediaplaylist.cpp`, `qt_mediamenu.cpp`): every
+  removable drive (floppy, CD-ROM, removable disk, MO, tape, MD DATA, cassette, cartridge) has New playlist (the
+  creator, `PlaylistDialog`) and Existing playlist in its menu, which the status bar icon opens too, and while one is
+  loaded Previous / Next image and Close playlist. The file is UTF-8 M3U: `#EXTM3U` first, an image a line (relative to
+  the playlist or absolute), `#BEIGE-MEDIA:<kind>` optional. `MediaPlaylist::load()` refuses, changing nothing, a file
+  not in that format, one for another kind of drive, or one with images that don't exist (named in the error).
+  `playlistFollow()` runs after every change of medium (`UI_NOTIFY_MEDIA`) and at every menu refresh, so it doesn't
+  matter who mounted: an image of the playlist moves its position there, any other medium closes it, an empty drive
+  keeps it. Saved in `[Media playlists]` (`<kind>_NN_playlist`, `_playlist_position`; `media_playlists[]` in media.c);
+  one that can't be read at the start shows as "not available", without a message.
 - Status bar icon order (Preferences > Status bar, `qt_preferencesstatusbar.cpp`: a list of the icon groups --
   Sound Canvas, cassette, cartridges, floppy, CD-ROM, removable disk, MO, tape, network, hard
   disks, PC Card, USB, modems, board LEDs (upstream's `board_led_device`), sound, dynarec -- drag or Move up/down, Default order): saved as

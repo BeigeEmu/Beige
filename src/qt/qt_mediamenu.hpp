@@ -4,11 +4,14 @@
 #include <QObject>
 #include <QMap>
 #include "qt_mediahistorymanager.hpp"
+#include "qt_mediaplaylist.hpp"
 
 extern "C" {
 #include <beige/beige.h>
 #include <beige/media.h>
 }
+class QAction;
+class QIcon;
 class QMenu;
 
 class MediaMenu : public QObject {
@@ -96,7 +99,29 @@ private:
     void updateMenu(media_kind_t kind, int id);
 
     /* What each drive had when the history last looked; the previous image of the next change. */
-    QString lastPaths[MEDIA_KIND_MAX][32];
+    QString lastPaths[MEDIA_KIND_MAX][MEDIA_DRIVES_MAX];
+
+    /* Playlists: the one loaded for each drive, and its entries in the drive's menu (which the status bar
+       icon opens too). media_playlists holds what the configuration saves of them. */
+    struct PlaylistActions {
+        QAction *title    = nullptr;
+        QAction *previous = nullptr;
+        QAction *next     = nullptr;
+        QAction *close    = nullptr;
+    };
+    MediaPlaylist              playlists[MEDIA_KIND_MAX][MEDIA_DRIVES_MAX];
+    QMap<int, PlaylistActions> playlistActions[MEDIA_KIND_MAX];
+
+    void addPlaylistActions(QMenu *menu, media_kind_t kind, int id, const QIcon &icon);
+    void playlistUpdateMenu(media_kind_t kind, int id);
+    void restorePlaylists();
+    void playlistNew(media_kind_t kind, int id);
+    void playlistSelect(media_kind_t kind, int id);
+    void playlistLoad(media_kind_t kind, int id, const QString &filename);
+    void playlistStep(media_kind_t kind, int id, int by);
+    void playlistMount(media_kind_t kind, int id, int pos);
+    void playlistClose(media_kind_t kind, int id);
+    void playlistFollow(media_kind_t kind, int id, bool changed);
 
     QMenu             *cassetteMenu = nullptr;
     QMap<int, QMenu *> cartridgeMenus;
