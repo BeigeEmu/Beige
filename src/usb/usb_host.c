@@ -336,6 +336,9 @@ cached_name(libusb_device *d, const struct libusb_device_descriptor *dd, uint8_t
     return name_cache[slot].desc;
 }
 
+/* The number of devices, or -1 when the host could not list them.  A list may
+   also lack devices while another process is asking UsbDk for them: see
+   usb_watch.c. */
 int
 usbn_host_list(usbn_host_info_t *out, int max)
 {
@@ -354,7 +357,7 @@ usbn_host_list(usbn_host_info_t *out, int max)
             pclog("USB: the host's USB devices could not be listed: %s\n", libusb_error_name((int) n));
             list_failed_logged = 1;
         }
-        return 0;
+        return -1;
     }
     for (ssize_t i = 0; (i < n) && (count < max); i++) {
         struct libusb_device_descriptor dd;
@@ -1333,7 +1336,7 @@ usbn_host_open(uint16_t vid, uint16_t pid, char *err, int errlen)
 {
     libusb_device **list;
     libusb_device  *found = NULL;
-    ssize_t         n;
+    ssize_t         n = 0;
     host_dev_t     *hd;
     int             r;
 
@@ -1341,19 +1344,27 @@ usbn_host_open(uint16_t vid, uint16_t pid, char *err, int errlen)
         snprintf(err, errlen, "libusb could not be initialised");
         return NULL;
     }
-    n = libusb_get_device_list(ctx, &list);
-    if (n < 0) {
+    /* A listing can fail or lack the device while another process is asking
+       UsbDk too: try a few times. */
+    for (int attempt = 0; !found && (attempt < 5); attempt++) {
+        if (attempt > 0)
+            plat_delay_ms(20);
+        n = libusb_get_device_list(ctx, &list);
+        if (n < 0)
+            continue;
+        for (ssize_t i = 0; i < n; i++) {
+            struct libusb_device_descriptor dd;
+            if ((libusb_get_device_descriptor(list[i], &dd) == 0) && (dd.idVendor == vid) && (dd.idProduct == pid)) {
+                found = libusb_ref_device(list[i]);
+                break;
+            }
+        }
+        libusb_free_device_list(list, 1);
+    }
+    if (!found && (n < 0)) {
         snprintf(err, errlen, "the USB devices could not be listed (%s)", libusb_error_name((int) n));
         return NULL;
     }
-    for (ssize_t i = 0; i < n; i++) {
-        struct libusb_device_descriptor dd;
-        if ((libusb_get_device_descriptor(list[i], &dd) == 0) && (dd.idVendor == vid) && (dd.idProduct == pid)) {
-            found = libusb_ref_device(list[i]);
-            break;
-        }
-    }
-    libusb_free_device_list(list, 1);
     if (!found) {
         snprintf(err, errlen, "the device is not plugged in");
         return NULL;

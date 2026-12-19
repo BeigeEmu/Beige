@@ -25,7 +25,9 @@ extern "C" {
 #include <beige/machine.h>
 }
 
-#define POLL_MS 2000
+#define POLL_MS         2000
+#define POLL_START_MS   200
+#define POLL_MISSING_MS 500
 
 UsbManager::UsbManager(QWidget *parent)
     : QObject(parent)
@@ -37,15 +39,6 @@ UsbManager::UsbManager(QWidget *parent)
     timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &UsbManager::poll);
     refresh();
-}
-
-QString
-UsbManager::key(const usbn_host_info_t &d)
-{
-    QString path;
-    for (int i = 0; i < d.port_depth; i++)
-        path += QString(".%1").arg(d.port_path[i]);
-    return QString("%1:%2@%3%4").arg(d.vid, 4, 16, QChar('0')).arg(d.pid, 4, 16, QChar('0')).arg(d.bus).arg(path);
 }
 
 QString
@@ -207,56 +200,52 @@ UsbManager::refresh()
     menu->menuAction()->setVisible(on);
     if (on && usbn_host_available()) {
         if (!timer->isActive()) {
-            firstPoll = true;
-            timer->start(POLL_MS);
+            usbn_watch_start(&watch);
+            timer->start(POLL_START_MS);
             poll();
         }
     } else
         timer->stop();
 }
 
-/* What is plugged into the host now; what is new since last time is offered
-   to the VM, and what the VM had and is gone from the host is unplugged. */
+/* What is plugged into the host now; what was plugged in since the machine
+   started is offered to the VM, and what the VM had and is gone from the host
+   is unplugged. */
 void
 UsbManager::poll()
 {
     if (prompting)
         return;
 
-    usbn_host_info_t list[64];
-    int              n = usbn_host_list(list, 64);
-    QSet<QString>    now;
-    QVector<usbn_host_info_t> arrived;
+    usbn_host_info_t list[USBN_WATCH_MAX];
+    usbn_host_info_t arrived[USBN_WATCH_MAX];
+    const int        n        = usbn_host_list(list, USBN_WATCH_MAX);
+    const int        narrived = usbn_watch_update(&watch, list, n, arrived);
 
-    devices.clear();
-    for (int i = 0; i < n; i++) {
-        devices.append(list[i]);
-        const QString k = key(list[i]);
-        now.insert(k);
-        if (!firstPoll && !known.contains(k))
-            arrived.append(list[i]);
-    }
+    /* Quicker while finding out what is there at the start, or whether a
+       device is really gone. */
+    const int ms = !watch.settled ? POLL_START_MS : (watch.missing ? POLL_MISSING_MS : POLL_MS);
+    if (timer->interval() != ms)
+        timer->setInterval(ms);
 
-    for (int p = 0; p < USBN_PORTS; p++) {
+    for (int p = 0; watch.settled && (p < USBN_PORTS); p++) {
         unsigned vid, pid;
         if (sscanf(usbn_port_cfg[p], "%x:%x", &vid, &pid) != 2)
             continue;
         bool present = false;
-        for (const auto &d : devices)
-            present |= (d.vid == vid) && (d.pid == pid);
-        if (!present && !firstPoll) {
+        for (int i = 0; i < watch.count; i++)
+            present |= (watch.dev[i].vid == vid) && (watch.dev[i].pid == pid);
+        if (!present) {
             usbn_detach(p);
             usbn_port_cfg[p][0] = '\0';
             config_save();
         }
     }
 
-    known     = now;
-    firstPoll = false;
-
     if (!usbn_present())
         return;
-    for (const auto &d : arrived) {
+    for (int i = 0; i < narrived; i++) {
+        const usbn_host_info_t &d = arrived[i];
         const QString choice = remembered(rememberKey(d.vid, d.pid));
         if (choice == "vm")
             connectToVm(d, true);
@@ -358,10 +347,11 @@ UsbManager::buildMenu()
     poll();
     auto *hdr = menu->addAction(tr("Host devices (checked = connected to the virtual machine)"));
     hdr->setEnabled(false);
-    if (devices.isEmpty())
+    if (watch.count == 0)
         menu->addAction(tr("(none found)"))->setEnabled(false);
 
-    for (const auto &d : devices) {
+    for (int i = 0; i < watch.count; i++) {
+        const usbn_host_info_t &d = watch.dev[i];
         auto *a = menu->addAction(label(d));
         a->setCheckable(true);
         a->setChecked(portOf(d.vid, d.pid) >= 0);

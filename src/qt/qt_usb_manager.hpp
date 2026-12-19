@@ -2,7 +2,9 @@
  * Beige  A fork of 86Box with extra features.
  *
  *             Host USB devices and the virtual machine, the way VMware and
- *             VirtualBox do it: new devices plugged into the host are noticed,
+ *             VirtualBox do it: devices plugged into the host while the
+ *             machine runs are noticed (those there at the start are not asked
+ *             about; the menu has them),
  *             and the user is asked whether to connect each one to the VM or
  *             leave it with the host (optionally remembered per device).  A
  *             USB menu lists every host device and connects or disconnects it.
@@ -14,9 +16,7 @@
 #define QT_USB_MANAGER_HPP
 
 #include <QObject>
-#include <QSet>
 #include <QString>
-#include <QVector>
 
 extern "C" {
 #include <beige/usb_next.h>
@@ -59,9 +59,7 @@ private:
     QWidget                   *parentWidget;
     QMenu                     *menu;
     QTimer                    *timer;
-    QVector<usbn_host_info_t>  devices;
-    QSet<QString>              known;
-    bool                       firstPoll = true;
+    usbn_watch_t               watch {};
     bool                       prompting = false;
 
     void poll();
@@ -71,7 +69,6 @@ private:
     void disconnectFromVm(uint16_t vid, uint16_t pid);
     int  portOf(uint16_t vid, uint16_t pid) const;
 
-    static QString key(const usbn_host_info_t &d);
     static QString label(const usbn_host_info_t &d);
     static QString rememberKey(uint16_t vid, uint16_t pid);
 };
