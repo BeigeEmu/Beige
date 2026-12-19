@@ -553,13 +553,15 @@ VMManagerMain::reload()
     disconnect(vm_model, &VMManagerModel::systemDataChanged, this, &VMManagerMain::modelDataChange);
     disconnect(vm_model, nullptr, this, nullptr);
     disconnect(vm_model, &VMManagerModel::globalConfigurationChanged, this, nullptr);
-    delete proxy_model;
-    delete vm_model;
 
-    // Reset the details view and toolbar to initial state
+    /* Reset the details view and toolbar to initial state. Before the model
+       goes, as it deletes its machines and the details view still has one. */
     selected_sysconfig = new VMManagerSystem();
     vm_details->reset();
     emit selectionOrStateChanged(nullptr);
+
+    delete proxy_model;
+    delete vm_model;
 
     /* The chips filter the old proxy: make them anew */
     qDeleteAll(chips);
@@ -754,7 +756,9 @@ VMManagerMain::rebuildChips()
             chipBox->layout()->addWidget(chip);
             chips << chip;
         }
+        chipBox->layout()->invalidate();
         chipBox->updateGeometry();
+        chipBox->layout()->activate();
     } else {
         for (auto *chip : chips) {
             const QString family = chip->property("family").toString();
@@ -1048,15 +1052,16 @@ VMManagerMain::deleteSystem(VMManagerSystem *sysconfig)
                 config.settings->remove(uuid);
         }
         vm_model->removeConfigFromModel(sysconfig);
-        delete sysconfig;
 
-        if (vm_model->rowCount(QModelIndex()) <= 0) {
-            /* no machines left - get rid of the last machine's leftovers */
+        if (selected_sysconfig == sysconfig) {
+            /* No other machine took the selection (none left, or none shown):
+               get rid of this one's leftovers while it still exists */
             selected_sysconfig = new VMManagerSystem();
             vm_details->reset();
             /* tell the mainwindow to disable the toolbar buttons */
             emit selectionOrStateChanged(nullptr);
         }
+        delete sysconfig;
     }
 }
 
