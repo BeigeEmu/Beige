@@ -27,6 +27,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 typedef struct sc1502x_ramdac_t {
@@ -64,6 +65,15 @@ sc1502x_ramdac_bpp(sc1502x_ramdac_t *ramdac, svga_t *svga)
         svga_recalctimings(svga);
 }
 
+static void
+sc1502x_ramdac_width(svga_t *svga, int type)
+{
+    if (svga->vgacore)
+        vgacore_set_ramdac_type(svga, type);
+    else
+        svga->ramdac_type = type;
+}
+
 void
 sc1502x_ramdac_out(uint16_t addr, uint8_t val, void *priv, svga_t *svga)
 {
@@ -79,13 +89,13 @@ sc1502x_ramdac_out(uint16_t addr, uint8_t val, void *priv, svga_t *svga)
                 return;
             }
             ramdac->state = 0;
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x3C7:
             if (ramdac->ctrl & 0x10)
                 ramdac->idx = val;
             else
-                svga_out(addr, val, svga);
+                vgacore_pal_out(addr, val, svga);
 
             ramdac->state = 0;
             break;
@@ -94,7 +104,7 @@ sc1502x_ramdac_out(uint16_t addr, uint8_t val, void *priv, svga_t *svga)
                 switch (ramdac->idx) {
                     case 8:
                         ramdac->regs[8] = val;
-                        svga->ramdac_type = (val & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT;
+                        sc1502x_ramdac_width(svga, (val & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
                         break;
                     case 0x0d:
                         ramdac->pixel_mask = val & svga->dac_mask;
@@ -114,13 +124,13 @@ sc1502x_ramdac_out(uint16_t addr, uint8_t val, void *priv, svga_t *svga)
                         break;
                 }
             } else
-                svga_out(addr, val, svga);
+                vgacore_pal_out(addr, val, svga);
 
             ramdac->state = 0;
             break;
         case 0x3C9:
             ramdac->state = 0;
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
 
         default:
@@ -143,7 +153,7 @@ sc1502x_rs2_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *
                 switch (ramdac->idx) {
                     case 8:
                         ramdac->regs[8] = val;
-                        svga->ramdac_type = (val & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT;
+                        sc1502x_ramdac_width(svga, (val & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
                         break;
                     case 0x0d:
                         ramdac->pixel_mask = val & svga->dac_mask;
@@ -163,10 +173,10 @@ sc1502x_rs2_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *
                         break;
                 }
             } else
-                svga_out(addr, val, svga);
+                vgacore_pal_out(addr, val, svga);
             break;
         case 0x01:
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x02:
             if (ramdac->ctrl & 0x10) {
@@ -174,18 +184,18 @@ sc1502x_rs2_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *
                 if (val != 0xff)
                     sc1502x_ramdac_bpp(ramdac, svga);
             } else
-                svga_out(addr, val, svga);
+                vgacore_pal_out(addr, val, svga);
             break;
         case 0x03:
             if (ramdac->ctrl & 0x10)
                 ramdac->idx = val;
             else
-                svga_out(addr, val, svga);
+                vgacore_pal_out(addr, val, svga);
             break;
         case 0x04:
         case 0x05:
         case 0x07:
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x06:
             ramdac->ctrl = val;
@@ -194,7 +204,7 @@ sc1502x_rs2_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *
             break;
 
         default:
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
     }
 }
@@ -203,7 +213,7 @@ uint8_t
 sc1502x_ramdac_in(uint16_t addr, void *priv, svga_t *svga)
 {
     sc1502x_ramdac_t *ramdac = (sc1502x_ramdac_t *) priv;
-    uint8_t           temp   = svga_in(addr, svga);
+    uint8_t           temp   = vgacore_pal_in(addr, svga);
 
     switch (addr) {
         case 0x3C6:
@@ -266,7 +276,7 @@ sc1502x_rs2_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
 {
     sc1502x_ramdac_t *ramdac = (sc1502x_ramdac_t *) priv;
     uint8_t rs = (addr & 0x03);
-    uint8_t temp = svga_in(addr, svga);
+    uint8_t temp = vgacore_pal_in(addr, svga);
     rs |= ((!!rs2) << 2);
 
     switch (rs) {

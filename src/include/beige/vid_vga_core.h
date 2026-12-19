@@ -152,6 +152,8 @@ typedef struct vgacore_t {
         uint32_t ma_mask;     /* the address counter's width (all ones: no limit but the memory) */
         uint32_t start_hi;    /* start address bits past CR0C/0D, ORed in when it is latched */
         uint32_t cursor_hi;   /* the same for the cursor address */
+        int      start_add;   /* characters added to the start address, after that shift (a Korean card's delayed text) */
+        int      cursor_add;  /* the same for the cursor address */
         int      start_shift; /* the start address is in units of 1 << start_shift addresses */
         int      row_mul;     /* CR13 units a character row (interlaced: a row of the whole picture) moves on by: 2 */
         int      row_hi;      /* CR13 bits past 7 */
@@ -163,15 +165,21 @@ typedef struct vgacore_t {
         int      pix2;        /* 4 colours at 16 dots an address (with hmul 2). 1: planes 3-2, then 1-0, make each two dots;
                                  2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3 */
         int      half_dots;   /* the dots come in pairs at a fast clock: show one of each */
-        int      hicolor;     /* 15, 16 or 24: the DAC takes 2 or 3 bytes as a 5-5-5, 5-6-5 or 8-8-8 pixel, low byte (blue)
-                                 first; a byte is a dot with pix8, two without */
+        int      hicolor;     /* 15, 16, 24 or 32: the DAC takes 2, 3 or 4 bytes as a 5-5-5, 5-6-5, 8-8-8 or 8-8-8-x pixel,
+                                 low byte (blue) first; a byte is a dot with pix8, two without */
+        int      hicolor_rgb; /* ... 24 and 32: red first, blue last */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2 */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
+        int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
         uint8_t  expand_fg;
         uint8_t  expand_bg;
+        /* The CPU reaches the memory through a wrong bus or chip size setting (a BIOS sizing
+           it): where byte a (plane a & 3 of address a >> 2) lands, past the memory for nowhere.
+           NULL: in its place. The second argument is the svga_t. */
+        uint32_t (*mem_map)(uint32_t a, void *svga);
     } ext;
     int field;                  /* interlaced: the field being drawn (1: the odd rows) */
 
@@ -215,6 +223,31 @@ extern void     vgacore_reset(svga_t *svga);
 extern void     vgacore_out(uint16_t addr, uint8_t val, svga_t *svga);
 extern uint8_t  vgacore_in(uint16_t addr, svga_t *svga);
 
+/* The palette part of a RAMDAC chip model (3C6h-3C9h): the core's on a card
+   that runs on it, else the old code's. */
+extern void     svga_out(uint16_t addr, uint8_t val, void *priv);
+extern uint8_t  svga_in(uint16_t addr, void *priv);
+
+static inline void
+vgacore_pal_out(uint16_t addr, uint8_t val, svga_t *svga)
+{
+    if (svga->vgacore)
+        vgacore_out(addr, val, svga);
+    else
+        svga_out(addr, val, svga);
+}
+
+static inline uint8_t
+vgacore_pal_in(uint16_t addr, svga_t *svga)
+{
+    return svga->vgacore ? vgacore_in(addr, svga) : svga_in(addr, svga);
+}
+
+/* Korean (KSC 5601) text, a line_render hook: two character cells whose
+   codes make a Hangul or Hanja are drawn from the card's font ROM
+   (fontdatksc5601, svga's ksc5601_* settings; vid_vga_ksc5601.c). */
+extern void     vgacore_ksc5601_line(svga_t *svga);
+
 /* Memory (the A0000h-BFFFFh window). */
 extern void     vgacore_write(uint32_t addr, uint8_t val, void *priv);
 extern void     vgacore_writew(uint32_t addr, uint16_t val, void *priv);
@@ -248,6 +281,10 @@ extern void     vgacore_beam(svga_t *svga, int *hc, int *vc);
 extern uint32_t  vgacore_char_addr(svga_t *svga, int k);
 extern uint32_t  vgacore_char_ma(svga_t *svga, int k);
 extern uint32_t *vgacore_char_cell(svga_t *svga, int k);
+/* ... is the cursor on that character and this row, and a 4-bit text colour
+   through the attribute controller and the DAC. */
+extern int       vgacore_char_cursor(svga_t *svga, int k);
+extern uint32_t  vgacore_text_rgb(svga_t *svga, int colour);
 /* Is the old core forced for core cards (BEIGE_VGA_LEGACY_CORE=1)? */
 extern int      vgacore_legacy_forced(void);
 

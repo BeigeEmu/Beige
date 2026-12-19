@@ -132,6 +132,7 @@ add_library(vid OBJECT
     # (Real IBM) VGA 
     vid_vga.c
     vid_vga_core.c
+    vid_vga_ksc5601.c
     vid_ega_ibm.c
     vid_mcga.c
 
