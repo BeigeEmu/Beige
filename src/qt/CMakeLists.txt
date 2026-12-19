@@ -147,6 +147,8 @@ add_library(ui STATIC
     qt_mediamenu.hpp
     qt_mediaplaylist.cpp
     qt_mediaplaylist.hpp
+    qt_toast.cpp
+    qt_toast.hpp
     qt_rendererstack.cpp
     qt_rendererstack.hpp
     qt_rendererstack.ui

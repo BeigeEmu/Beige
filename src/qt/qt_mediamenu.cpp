@@ -85,6 +85,9 @@ extern "C" {
 #include "qt_mediaplaylist.hpp"
 #include "qt_mediamenu.hpp"
 #include "qt_iconindicators.hpp"
+#include "qt_mainwindow.hpp"
+
+extern MainWindow *main_window;
 
 std::shared_ptr<MediaMenu> MediaMenu::ptr;
 
@@ -688,6 +691,69 @@ playlistKindName(media_kind_t kind)
     }
 }
 
+/* What the playlist dialog shows for a kind of drive. */
+static PlaylistKind
+playlistKindInfo(media_kind_t kind)
+{
+    QString label;
+
+    switch (kind) {
+        case MEDIA_CASSETTE:
+            label = MediaMenu::tr("Cassette");
+            break;
+        case MEDIA_CARTRIDGE:
+            label = MediaMenu::tr("Cartridge");
+            break;
+        case MEDIA_FLOPPY:
+        default:
+            label = MediaMenu::tr("Floppy disk");
+            break;
+        case MEDIA_CDROM:
+            label = MediaMenu::tr("CD/DVD");
+            break;
+        case MEDIA_RDISK:
+            label = MediaMenu::tr("Removable disk (ZIP and others)");
+            break;
+        case MEDIA_MO:
+            label = MediaMenu::tr("Magneto-optical disk");
+            break;
+        case MEDIA_TAPE:
+            label = MediaMenu::tr("Tape");
+            break;
+        case MEDIA_MD:
+            label = MediaMenu::tr("MD DATA");
+            break;
+    }
+    return { playlistKindName(kind), label, imageFilter(kind) };
+}
+
+/* A drive's name, for the notices. */
+static QString
+driveName(media_kind_t kind, int id)
+{
+    const QString number = QString::number(id + 1);
+
+    switch (kind) {
+        case MEDIA_CASSETTE:
+            return MediaMenu::tr("Cassette");
+        case MEDIA_CARTRIDGE:
+            return MediaMenu::tr("Cartridge %1").arg(number);
+        case MEDIA_FLOPPY:
+        default:
+            return MediaMenu::tr("Floppy %1").arg(number);
+        case MEDIA_CDROM:
+            return MediaMenu::tr("CD-ROM %1").arg(number);
+        case MEDIA_RDISK:
+            return MediaMenu::tr("Removable disk %1").arg(number);
+        case MEDIA_MO:
+            return MediaMenu::tr("MO %1").arg(number);
+        case MEDIA_TAPE:
+            return MediaMenu::tr("Tape %1").arg(number);
+        case MEDIA_MD:
+            return MediaMenu::tr("MD DATA %1").arg(number);
+    }
+}
+
 /* Every drive's menu gets the same actions, hidden or not, as the menus find their own by position. */
 void
 MediaMenu::addPlaylistActions(QMenu *menu, media_kind_t kind, int id, const QIcon &icon)
@@ -761,10 +827,58 @@ MediaMenu::restorePlaylists()
 void
 MediaMenu::playlistNew(media_kind_t kind, int id)
 {
-    PlaylistDialog dialog(playlistKindName(kind), imageFilter(kind), getMediaOpenDirectory(), parentWidget);
+    PlaylistDialog dialog(playlistKindInfo(kind), getMediaOpenDirectory(), parentWidget);
 
+    connect(&dialog, &PlaylistDialog::saved, this, &MediaMenu::playlistSaved);
     if (dialog.exec() == QDialog::Accepted)
         playlistLoad(kind, id, dialog.fileName());
+}
+
+/* Every kind of media, whether or not the machine has such a drive: a playlist can be for another machine. */
+void
+MediaMenu::managePlaylists()
+{
+    QList<PlaylistKind> kinds;
+
+    for (auto kind : { MEDIA_FLOPPY, MEDIA_CDROM, MEDIA_RDISK, MEDIA_MO, MEDIA_TAPE, MEDIA_MD, MEDIA_CASSETTE, MEDIA_CARTRIDGE })
+        kinds << playlistKindInfo(kind);
+
+    PlaylistDialog dialog(kinds, getMediaOpenDirectory(), parentWidget);
+    connect(&dialog, &PlaylistDialog::saved, this, &MediaMenu::playlistSaved);
+    dialog.exec();
+}
+
+/* A playlist file was written: the drives that have it loaded go on with its new list, at the image they were
+   at. Nothing is mounted. It is closed where it can't be used any more, or the image in the drive is no
+   longer in it. */
+void
+MediaMenu::playlistSaved(const QString &filename)
+{
+    const QFileInfo file(filename);
+
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        const auto kind = static_cast<media_kind_t>(k);
+        for (int id = 0; id < media_drive_count(kind); id++) {
+            const QString path = QString::fromUtf8(media_playlists[k][id].path);
+            if (path.isEmpty() || (QFileInfo(path) != file))
+                continue;
+
+            MediaPlaylist &pl  = playlists[k][id];
+            const QString  old = pl.items.value(pl.pos);
+            int            pos = media_playlists[k][id].pos;
+            if (!pl.load(path, playlistKindName(kind)).isEmpty()) {
+                playlistClose(kind, id);
+                continue;
+            }
+            if (!old.isEmpty() && (pl.items.value(pos) != old) && pl.items.contains(old))
+                pos = pl.items.indexOf(old);
+            pl.pos                     = qBound(0, pos, static_cast<int>(pl.items.size()) - 1);
+            media_playlists[k][id].pos = pl.pos;
+            config_save();
+            playlistUpdateMenu(kind, id);
+            playlistFollow(kind, id, false);
+        }
+    }
 }
 
 void
@@ -805,6 +919,22 @@ MediaMenu::playlistStep(media_kind_t kind, int id, int by)
         playlistMount(kind, id, pos);
 }
 
+void
+MediaMenu::playlistStepFloppy(int by)
+{
+    for (int id = 0; id < media_drive_count(MEDIA_FLOPPY); id++) {
+        const MediaPlaylist &pl = playlists[MEDIA_FLOPPY][id];
+        if (pl.items.isEmpty() || !playlistActions[MEDIA_FLOPPY].contains(id))
+            continue;
+        if (((pl.pos + by) >= 0) && ((pl.pos + by) < pl.items.size()))
+            playlistStep(MEDIA_FLOPPY, id, by);
+        else
+            main_window->showToast(driveName(MEDIA_FLOPPY, id), (by > 0) ? tr("This is the last image of the playlist.") : tr("This is the first image of the playlist."));
+        return;
+    }
+    main_window->showToast(tr("Floppy"), tr("No floppy drive has a playlist loaded."));
+}
+
 /* Puts an image of the playlist in the drive. The position moves even if the image can't be mounted, so that
    the images past it stay within reach. */
 void
@@ -826,8 +956,12 @@ MediaMenu::playlistMount(media_kind_t kind, int id, int pos)
         QMessageBox::critical(parentWidget, tr("Unable to mount the image"), tr("The image was not found:") + "\n\n" + QDir::toNativeSeparators(path));
     else if ((result != MEDIA_OK) && (result != MEDIA_ERR_FOLDER))
         QMessageBox::critical(parentWidget, tr("Unable to mount the image"), QDir::toNativeSeparators(path));
-    else
+    else {
+        if (result == MEDIA_OK)
+            main_window->showToast(tr("%1: image %2 of %3").arg(driveName(kind, id), QString::number(pos + 1), QString::number(playlists[kind][id].items.size())),
+                                   QFileInfo(path).fileName());
         reportMount(result, status, (kind == MEDIA_FLOPPY) ? tr("The contents exceed the capacity of the configured floppy drive.") : folderMountError(FAT_IMAGE_FULL));
+    }
 }
 
 void

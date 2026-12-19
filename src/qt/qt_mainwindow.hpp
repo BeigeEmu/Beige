@@ -38,6 +38,8 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
+    /* A short notice in the corner of the machine's screen. */
+    void         showToast(const QString &title, const QString &text);
     void         showMessage(int flags, const QString &header, const QString &message, bool richText);
     QString      getTitle();
     void         blitToWidget(int x, int y, int w, int h, monitor_t *monitor);
@@ -46,6 +48,7 @@ public:
     void         reloadAllRenderers();
     bool         isMainWindowOrRendererActive() const;
     QShortcut   *windowedShortcut;
+    class Toast *toast = nullptr;
     QKeySequence FindAcceleratorSeq(const char *name);
     bool         keyMatchesAccelerator(const QKeyEvent *ke, const char *name);
 
@@ -188,6 +191,9 @@ private slots:
     void on_actionShow_non_primary_monitors_triggered();
 
     void on_actionOpen_screenshots_folder_triggered();
+    void on_actionPlaylist_manager_triggered();
+    void on_actionNext_floppy_triggered();
+    void on_actionPrevious_floppy_triggered();
 
     void on_actionOpen_printer_tray_triggered();
 
