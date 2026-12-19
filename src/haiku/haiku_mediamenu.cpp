@@ -111,6 +111,7 @@ enum : uint32 {
     MSG_MM_PL_OPEN       = 'mmpo', /* "type", "id" */
     MSG_MM_PL_STEP       = 'mmps', /* "type", "id", "by" */
     MSG_MM_PL_CLOSE      = 'mmpc', /* "type", "id" */
+    MSG_MM_SET_STEP      = 'mmst', /* "type", "id", "by": the next or previous image of a numbered set */
 };
 
 /* File panel requests: the panel's B_REFS_RECEIVED / B_SAVE_REQUESTED
@@ -668,6 +669,8 @@ struct MediaMenu::Impl {
     /* playlists */
     std::vector<MediaPlaylist> playlists[MEDIA_TYPES]; /* [type][drive] */
     void AddPlaylist(BMenu *menu, int type, int id);
+    void AddSetSteps(BMenu *menu, int type, int id);
+    void SetStep(int type, int id, int by);
     int  PlaylistKeyDrive(int type) const;
     void PlaylistRestore();
     void PlaylistNew(int type, int id);
@@ -1085,6 +1088,7 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 add_item(menu, "Export to 86F" B_UTF8_ELLIPSIS, drive_message(MSG_MM_EXPORT, type, id),
                          (drv->image_path[0] != '\0'), false, image_icon(type, id, "eject"));
                 add_separator(menu);
+                AddSetSteps(menu, type, id);
                 AddEject(menu, type, id);
                 break;
             }
@@ -1104,6 +1108,7 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 add_separator(menu);
                 AddHistory(menu, type, id);
                 add_separator(menu);
+                AddSetSteps(menu, type, id);
                 AddEject(menu, type, id);
                 break;
             }
@@ -1483,6 +1488,15 @@ void
 MediaMenu::Impl::Refresh()
 {
     Changed();
+    /* Another image: another set. An emptied drive keeps its own. */
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        for (int id = 0; id < max_devices(type); id++) {
+            const std::string current = current_image(type, id);
+
+            if (!current.empty() && (current != last_image[type][id]))
+                media_reset_series(static_cast<media_kind_t>(type), id);
+        }
+    }
     Snapshot();
     for (int type = 0; type < MEDIA_TYPES; type++) {
         for (int id = 0; id < max_devices(type); id++)
@@ -1539,6 +1553,39 @@ MediaMenu::Impl::AddPlaylist(BMenu *menu, int type, int id)
         add_item(menu, label, msg, enabled, false, haiku_icon((by < 0) ? "rewind" : "fast_forward"));
     }
     add_item(menu, "Close playlist", drive_message(MSG_MM_PL_CLOSE, type, id));
+}
+
+/* The next and previous image of a multi-disk set, found from the numbers in
+   the file names (addStepActions() of Qt). A playlist has its own. */
+void
+MediaMenu::Impl::AddSetSteps(BMenu *menu, int type, int id)
+{
+    const char *what = (type == HAIKU_MEDIA_CDROM) ? "disc" : "disk";
+
+    if (media_playlists[type][id].path[0] != '\0')
+        return;
+    media_refresh_series(static_cast<media_kind_t>(type), id);
+    for (int by : { 1, -1 }) {
+        char        path[MAX_IMAGE_PATH_LEN];
+        const bool  found = media_get_adjacent(static_cast<media_kind_t>(type), id, by, path, sizeof(path));
+        std::string label = std::string((by > 0) ? "Next " : "Previous ") + what;
+        if (found)
+            label += " (" + leaf_name(path) + ")";
+        BMessage *msg = drive_message(MSG_MM_SET_STEP, type, id);
+        msg->AddInt32("by", by);
+        add_item(menu, label, msg, found, false, image_icon(type, id, "browse"));
+    }
+    add_separator(menu);
+}
+
+void
+MediaMenu::Impl::SetStep(int type, int id, int by)
+{
+    media_status_t       status = { FAT_IMAGE_OK, 0 };
+    const media_result_t result = media_step(static_cast<media_kind_t>(type), id, by, &status);
+
+    if (result != MEDIA_ERR_NO_ADJACENT)
+        ReportMount(type, result, status);
 }
 
 /* Loads the playlists the configuration names. One that can't be used any
@@ -2028,6 +2075,11 @@ MediaMenu::HandleMessage(BMessage *message)
         case MSG_MM_PL_STEP:
             if (drive_present(type, id))
                 impl->PlaylistStep(type, id, message->GetInt32("by", 0));
+            return true;
+
+        case MSG_MM_SET_STEP:
+            if (drive_present(type, id))
+                impl->SetStep(type, id, message->GetInt32("by", 0));
             return true;
 
         case MSG_MM_PL_CLOSE:

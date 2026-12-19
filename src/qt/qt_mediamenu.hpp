@@ -104,6 +104,9 @@ private:
     void snapshotPaths();
     void recordHistory(media_kind_t kind, int id);
     void updateMenu(media_kind_t kind, int id);
+    void addStepActions(QMenu *menu, media_kind_t kind, int id, const QIcon &icon);
+    void updateStepActions(media_kind_t kind, int id);
+    void stepImage(media_kind_t kind, int id, int dir);
 
     /* What each drive had when the history last looked; the previous image of the next change. */
     QString lastPaths[MEDIA_KIND_MAX][MEDIA_DRIVES_MAX];
@@ -134,6 +137,10 @@ private:
     void playlistMount(media_kind_t kind, int id, int pos);
     void playlistClose(media_kind_t kind, int id);
     void playlistFollow(media_kind_t kind, int id, bool changed);
+
+    /* The entries for the next and previous image of a set, for the drives that have them. */
+    QMap<int, QAction *> nextActions[MEDIA_KIND_MAX];
+    QMap<int, QAction *> previousActions[MEDIA_KIND_MAX];
 
     QMenu             *cassetteMenu = nullptr;
     QMap<int, QMenu *> cartridgeMenus;
