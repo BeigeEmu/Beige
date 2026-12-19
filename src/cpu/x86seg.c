@@ -3353,7 +3353,7 @@ taskswitch286(uint16_t seg, uint16_t *segdat, int is32)
 
     if (is32) {
         cr3 = img.cr3_val;
-        tr_tlb_flush(); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
+        tr_tlb_flush(cr4 & CR4_PGE); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
         pae_load_pdptes(); /* used only with PAE paging */
         flushmmucache();
     }

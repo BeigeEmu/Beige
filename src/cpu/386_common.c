@@ -778,7 +778,7 @@ smram_restore_state_p5(uint32_t *saved_state)
 
     cr0   = saved_state[SMRAM_FIELD_P5_CR0];
     cr3   = saved_state[SMRAM_FIELD_P5_CR3];
-    tr_tlb_flush(); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
+    tr_tlb_flush(cr4 & CR4_PGE); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
     pae_load_pdptes(); /* used only with PAE paging */
     cr4   = saved_state[SMRAM_FIELD_P5_CR4];
     cpu_dr[6] = saved_state[SMRAM_FIELD_P5_DR6];
@@ -1022,7 +1022,7 @@ smram_restore_state_p6(uint32_t *saved_state)
 
     cr0   = saved_state[SMRAM_FIELD_P6_CR0];
     cr3   = saved_state[SMRAM_FIELD_P6_CR3];
-    tr_tlb_flush(); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
+    tr_tlb_flush(cr4 & CR4_PGE); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
     pae_load_pdptes(); /* used only with PAE paging */
     cr4   = saved_state[SMRAM_FIELD_P6_CR4];
     cpu_dr[6] = saved_state[SMRAM_FIELD_P6_DR6];
@@ -1227,7 +1227,7 @@ smram_restore_state_amd_k(uint32_t *saved_state)
     cr0   = saved_state[SMRAM_FIELD_AMD_K_CR0];
     cr2   = saved_state[SMRAM_FIELD_AMD_K_CR2];
     cr3   = saved_state[SMRAM_FIELD_AMD_K_CR3];
-    tr_tlb_flush(); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
+    tr_tlb_flush(cr4 & CR4_PGE); /* Beige: CR3 loads clear the TR6/TR7 TLB's V bits */
     pae_load_pdptes(); /* used only with PAE paging */
     cr4   = saved_state[SMRAM_FIELD_AMD_K_CR4];
     cpu_dr[6] = saved_state[SMRAM_FIELD_AMD_K_DR6];
