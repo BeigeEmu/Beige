@@ -580,6 +580,15 @@ ht216_outw(uint16_t addr, uint16_t val, void *priv)
     }
 }
 
+/* SR8E, the chip's minor revision. The VGA 1024i's is 42h: V7VGA.EXE, the CGA and
+   Hercules emulation utility on the disk that came with the board, runs on no other.
+   (Its id stays 7140h here: nothing else tells the revisions apart.) */
+static uint8_t
+ht216_minor(const ht216_t *ht216)
+{
+    return (ht216->id == 0x7140) ? 0x42 : (ht216->id & 0xff);
+}
+
 uint8_t
 ht216_in(uint16_t addr, void *priv)
 {
@@ -642,7 +651,7 @@ ht216_in(uint16_t addr, void *priv)
                             break;
 
                         case 0x8e:
-                            ret = ht216->id & 0xff;
+                            ret = ht216_minor(ht216);
                             break;
                         case 0x8f:
                             ret = (ht216->id >> 8) & 0xff;
@@ -2315,6 +2324,7 @@ ht216_core_ext_out(ht216_t *ht216, uint8_t idx, uint8_t val)
         case 0xfe:
             r[idx]            = val;
             c->ext.card_write = ht216_core_assist(ht216);
+            vgacore_path_changed(svga);
             return;
 
         case 0xe8:
@@ -2447,7 +2457,7 @@ ht216_core_in(ht216_t *ht216, uint16_t addr, uint8_t *ret)
                     *ret = (svga->attraddr & 0x3f) | (svga->attrff ? 0x80 : 0);
                     break;
                 case 0x8e:
-                    *ret = ht216->id & 0xff;
+                    *ret = ht216_minor(ht216);
                     break;
                 case 0x8f:
                     *ret = ht216->id >> 8;

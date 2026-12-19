@@ -412,7 +412,8 @@ ega_core_out(uint16_t addr, uint8_t val, void *priv)
 {
     ega_core_t *ega = (ega_core_t *) priv;
 
-    vgacore_invalidate(&ega->svga); /* the card's own registers may change the picture */
+    if ((ega->card == EGA_SUPEREGA) || (ega->card == EGA_ATI800P))
+        vgacore_invalidate(&ega->svga); /* the card's own registers may change the picture */
     if (ega->card == EGA_SUPEREGA) {
         /* The CRTC answers at 3x0-3x7: A1 and A2 are not decoded [p27]. */
         if ((((addr & 0x3f8) == 0x3b0) || ((addr & 0x3f8) == 0x3d0)))

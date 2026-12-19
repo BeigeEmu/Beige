@@ -910,8 +910,10 @@ test_line_skip(void)
         }
         if (t == 0)
             CHECK(!drawn, "graphics: %d lines drawn again as the cursor blinks", drawn);
+        else if (t == 1)
+            CHECK(drawn >= c->vis_lines, "blinking graphics: %d lines drawn again as it blinks", drawn);
         else
-            CHECK(drawn >= c->vis_lines, "%s: %d lines drawn again as it blinks", (t == 1) ? "blinking graphics" : "text", drawn);
+            CHECK((drawn >= 3 * 16) && (drawn <= 4 * 16), "text: %d lines drawn again as the cursor blinks: its row's, at each change", drawn);
         if (t == 1) {
             while (!c->attr_blink_on || (c->frame & 0x0f) != 2)
                 run_lines(1);
@@ -2095,6 +2097,7 @@ test_write_model(void)
                 c->ext.expand    = !IS_EGA(c) && (c->ext.chain4 || (sv.seqregs[4] & 8)) && !(rnd() & 3);
                 c->ext.expand_fg = rnd();
                 c->ext.expand_bg = rnd();
+                vgacore_path_changed(&sv);
                 sv.latch.d[0]    = rnd();
                 sv.write_bank    = (k >= 2) ? ((rnd() & 15) << 16) : 0;
                 plain += simple;
@@ -2224,7 +2227,7 @@ test_write_marks(void)
 {
     for (int word = 0; word < 2; word++) {
         vgacore_priv_t *p;
-        uint64_t        want;
+        int             want;
 
         setup(0);
         set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
@@ -2235,14 +2238,16 @@ test_write_marks(void)
             uint32_t off = rnd() & 0xfffe;
             int      b   = (chain4_offset(&sv, off) & plane_mask(&sv)) >> p->bucket_shift;
 
-            want         = line_rec(CORE(&sv))->mask;
+            want         = 0;
+            for (int i = 0; i < line_rec(CORE(&sv))->ranges; i++)
+                want |= (b >= line_rec(CORE(&sv))->lo[i]) && (b <= line_rec(CORE(&sv))->hi[i]);
             p->line_skip = 1;
             p->bucket_gen[b] = 0;
             if (word)
                 vgacore_writew(0xa0000 + off, 0x1234, &sv);
             else
                 vgacore_write(0xa0000 + off, 0x12, &sv);
-            if ((p->bucket_gen[b] != p->line_ctr) || (p->line_skip != !((want >> b) & 1))) {
+            if ((p->bucket_gen[b] != p->line_ctr) || (p->line_skip != !want)) {
                 CHECK(0, "word %d: write at %04x, block %d: gen %d, skip %d", word, off, b, (int) p->bucket_gen[b], p->line_skip);
                 break;
             }

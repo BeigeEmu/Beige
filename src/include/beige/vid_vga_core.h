@@ -73,8 +73,29 @@
 #define VGACORE_LINE_MAX    5120 /* dots in one scanline's buffer */
 #define VGACORE_IDX_BLACK   0x100 /* line_idx: the screen is off (SR01 bit 5, CR17 bit 7) */
 
+/* How the CPU reaches the memory with the registers as they are: worked out
+   once and used until one of them changes (cpu_path() in vid_vga_core.c). */
+typedef struct vgacore_path_t {
+    uint64_t gr;       /* the registers it is for: GR00-GR07, */
+    uint64_t sr;       /* ... SR02-SR05, GR08 and Misc Output */
+    uint32_t vram_max; /* ... and the memory; 0: none */
+    uint32_t base;     /* the window; size 0: not decoded */
+    uint32_t size;
+    uint32_t pmask;    /* plane_mask() */
+    uint32_t planes;   /* SR02 as FFh a plane */
+    uint32_t keep;     /* GR08 the same */
+    uint32_t sr_on;    /* set/reset: the planes it is on for, */
+    uint32_t sr_val;   /* ... and their values */
+    uint32_t page;     /* odd/even: what takes A0's place */
+    uint8_t  addr;     /* PATH_* */
+    uint8_t  raddr;
+    uint8_t  data;
+    uint8_t  banked;   /* the bank registers count in this map */
+} vgacore_path_t;
+
 typedef struct vgacore_t {
     uint32_t flags;
+    vgacore_path_t path;
     int      ega_monitor;   /* VGACORE_MON_*, EGA only */
     int      mono_color;    /* mono EGA: the phosphor colour (DISPLAY_* style 0 white, 1 green, 2 amber) */
 
@@ -337,6 +358,9 @@ extern void     vgacore_catch_up(svga_t *svga);
    a port write through vgacore_out() (a card's own registers, memory written
    behind the core's back): every line is drawn again. */
 extern void     vgacore_invalidate(svga_t *svga);
+/* A card changed ext's CPU side (chain4, expand, card_write, mem_map, mem_org, org_v7)
+   outside its timing_hook. */
+extern void     vgacore_path_changed(svga_t *svga);
 
 /* The DAC's width: RAMDAC_6BIT or RAMDAC_8BIT. */
 extern void     vgacore_set_ramdac_type(svga_t *svga, int type);
