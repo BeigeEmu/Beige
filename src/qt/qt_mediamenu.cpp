@@ -770,11 +770,80 @@ MediaMenu::addPlaylistActions(QMenu *menu, media_kind_t kind, int id, const QIco
     a.close    = menu->addAction(tr("&Close playlist"), [this, kind, id]() { playlistClose(kind, id); });
 
     playlistActions[kind][id] = a;
-    playlistUpdateMenu(kind, id);
+    playlistUpdateMenu(kind);
+}
+
+/* The accelerators of a kind of media's playlist (beige.c). */
+static const char *
+playlistAccelerator(media_kind_t kind, bool next)
+{
+    switch (kind) {
+        case MEDIA_CASSETTE:
+            return next ? "next_cassette" : "previous_cassette";
+        case MEDIA_CARTRIDGE:
+            return next ? "next_cartridge" : "previous_cartridge";
+        case MEDIA_FLOPPY:
+        default:
+            return next ? "next_floppy" : "previous_floppy";
+        case MEDIA_CDROM:
+            return next ? "next_cdrom" : "previous_cdrom";
+        case MEDIA_RDISK:
+            return next ? "next_rdisk" : "previous_rdisk";
+        case MEDIA_MO:
+            return next ? "next_mo" : "previous_mo";
+        case MEDIA_TAPE:
+            return next ? "next_tape" : "previous_tape";
+        case MEDIA_MD:
+            return next ? "next_md" : "previous_md";
+    }
+}
+
+/* The drive that a kind of media's shortcuts are for: the first with a playlist loaded, or -1. */
+int
+MediaMenu::playlistKeyDrive(media_kind_t kind) const
+{
+    for (int id = 0; id < media_drive_count(kind); id++) {
+        if (!playlists[kind][id].items.isEmpty() && playlistActions[kind].contains(id))
+            return id;
+    }
+    return -1;
 }
 
 void
-MediaMenu::playlistUpdateMenu(media_kind_t kind, int id)
+MediaMenu::updatePlaylistShortcuts()
+{
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        const auto kind = static_cast<media_kind_t>(k);
+        for (int previous = 0; previous < 2; previous++) {
+            QAction *&action = playlistShortcuts[k][previous];
+            if (!action) {
+                action = new QAction(this);
+                action->setAutoRepeat(false); /* Held down, it would run through the whole playlist. */
+                connect(action, &QAction::triggered, this, [this, kind, previous] { playlistKeyStep(kind, previous ? -1 : 1); });
+                parentWidget->addAction(action);
+            }
+            action->setShortcut(static_cast<MainWindow *>(parentWidget)->FindAcceleratorSeq(playlistAccelerator(kind, !previous)));
+        }
+        playlistUpdateMenu(kind);
+    }
+}
+
+/* Every drive of the kind, as a change in one may give the shortcuts to another. */
+void
+MediaMenu::playlistUpdateMenu(media_kind_t kind)
+{
+    const int drive = playlistKeyDrive(kind);
+
+    for (auto *action : playlistShortcuts[kind]) {
+        if (action)
+            action->setEnabled(drive >= 0); /* Without a playlist the keys are the guest's. */
+    }
+    for (int other = 0; other < media_drive_count(kind); other++)
+        playlistUpdateDrive(kind, other);
+}
+
+void
+MediaMenu::playlistUpdateDrive(media_kind_t kind, int id)
 {
     if (!playlistActions[kind].contains(id))
         return;
@@ -794,12 +863,23 @@ MediaMenu::playlistUpdateMenu(media_kind_t kind, int id)
         return QFileInfo(file).fileName().replace("&", "&&");
     };
 
+    /* The keys, shown as a menu shows a shortcut: after a tab. The entries can't have the shortcuts themselves, as
+       at the ends of the playlist, where they are disabled, the keys still have to say so. */
+    const auto keys = [this, kind, id](bool next) {
+        const QAction *action = playlistShortcuts[kind][next ? 0 : 1];
+        if (!action || action->shortcut().isEmpty() || (playlistKeyDrive(kind) != id))
+            return QString();
+        return "\t" + action->shortcut().toString(QKeySequence::NativeText);
+    };
+
     a.title->setText(loaded ? tr("Playlist: %1 (%2 of %3)").arg(name(path), QString::number(pl.pos + 1), QString::number(pl.items.size()))
                             : tr("Playlist: %1 (not available)").arg(name(path)));
     a.previous->setEnabled(loaded && (pl.pos > 0));
     a.previous->setText(a.previous->isEnabled() ? tr("&Previous image: %1").arg(name(pl.items.at(pl.pos - 1))) : tr("&Previous image"));
+    a.previous->setText(a.previous->text() + keys(false));
     a.next->setEnabled(loaded && (pl.pos < (pl.items.size() - 1)));
     a.next->setText(a.next->isEnabled() ? tr("Nex&t image: %1").arg(name(pl.items.at(pl.pos + 1))) : tr("Nex&t image"));
+    a.next->setText(a.next->text() + keys(true));
 }
 
 /* Loads the playlists the configuration names. One that can't be used any more stays named in the menu,
@@ -875,7 +955,7 @@ MediaMenu::playlistSaved(const QString &filename)
             pl.pos                     = qBound(0, pos, static_cast<int>(pl.items.size()) - 1);
             media_playlists[k][id].pos = pl.pos;
             config_save();
-            playlistUpdateMenu(kind, id);
+            playlistUpdateMenu(kind);
             playlistFollow(kind, id, false);
         }
     }
@@ -919,20 +999,19 @@ MediaMenu::playlistStep(media_kind_t kind, int id, int by)
         playlistMount(kind, id, pos);
 }
 
+/* A shortcut. At the ends of the playlist it says so. */
 void
-MediaMenu::playlistStepFloppy(int by)
+MediaMenu::playlistKeyStep(media_kind_t kind, int by)
 {
-    for (int id = 0; id < media_drive_count(MEDIA_FLOPPY); id++) {
-        const MediaPlaylist &pl = playlists[MEDIA_FLOPPY][id];
-        if (pl.items.isEmpty() || !playlistActions[MEDIA_FLOPPY].contains(id))
-            continue;
-        if (((pl.pos + by) >= 0) && ((pl.pos + by) < pl.items.size()))
-            playlistStep(MEDIA_FLOPPY, id, by);
-        else
-            main_window->showToast(driveName(MEDIA_FLOPPY, id), (by > 0) ? tr("This is the last image of the playlist.") : tr("This is the first image of the playlist."));
+    const int id = playlistKeyDrive(kind);
+    if (id < 0)
         return;
-    }
-    main_window->showToast(tr("Floppy"), tr("No floppy drive has a playlist loaded."));
+
+    const MediaPlaylist &pl = playlists[kind][id];
+    if (((pl.pos + by) >= 0) && ((pl.pos + by) < pl.items.size()))
+        playlistStep(kind, id, by);
+    else
+        main_window->showToast(driveName(kind, id), (by > 0) ? tr("This is the last image of the playlist.") : tr("This is the first image of the playlist."));
 }
 
 /* Puts an image of the playlist in the drive. The position moves even if the image can't be mounted, so that
@@ -950,7 +1029,7 @@ MediaMenu::playlistMount(media_kind_t kind, int id, int pos)
     if (exists)
         result = media_mount(kind, id, path.toUtf8().constData(), 0, &status);
     config_save();
-    playlistUpdateMenu(kind, id);
+    playlistUpdateMenu(kind);
 
     if (!exists)
         QMessageBox::critical(parentWidget, tr("Unable to mount the image"), tr("The image was not found:") + "\n\n" + QDir::toNativeSeparators(path));
@@ -971,7 +1050,7 @@ MediaMenu::playlistClose(media_kind_t kind, int id)
     media_playlists[kind][id].path[0] = 0;
     media_playlists[kind][id].pos     = 0;
     config_save();
-    playlistUpdateMenu(kind, id);
+    playlistUpdateMenu(kind);
 }
 
 /* Keeps a drive's playlist in step with what is in the drive, wherever that came from (the menus, a drop,
@@ -1006,7 +1085,7 @@ MediaMenu::playlistFollow(media_kind_t kind, int id, bool changed)
             pl.pos                        = pos;
             media_playlists[kind][id].pos = pos;
             config_save();
-            playlistUpdateMenu(kind, id);
+            playlistUpdateMenu(kind);
             return;
         }
     }

@@ -192,8 +192,6 @@ private slots:
 
     void on_actionOpen_screenshots_folder_triggered();
     void on_actionPlaylist_manager_triggered();
-    void on_actionNext_floppy_triggered();
-    void on_actionPrevious_floppy_triggered();
 
     void on_actionOpen_printer_tray_triggered();
 
