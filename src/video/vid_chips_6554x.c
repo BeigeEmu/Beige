@@ -39,6 +39,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_chips.h>
 #include <beige/plat_unused.h>
 #include "cpu.h"
@@ -82,6 +83,7 @@ typedef struct chips_6554x_t {
     int      bus;
     int      on_board;
     int      has_rom;
+    int      core; /* runs on the new VGA core (vid_vga_core.c) */
     uint32_t vram_size;
 
     uint8_t xr_index;
@@ -125,6 +127,10 @@ typedef struct chips_6554x_t {
     } blt;
 
     uint32_t cursor_col[4];
+
+    /* The pointer's registers for this frame (new core). */
+    int      cur_frame;
+    uint32_t cur_dr[5]; /* DR08-DR0C */
 } chips_6554x_t;
 
 static video_timings_t timing_chips_6554x_isa = { .type = VIDEO_ISA, .write_b = 6, .write_w = 8, .write_l = 16, .read_b = 6, .read_w = 8, .read_l = 16 };
@@ -151,6 +157,10 @@ chips_6554x_log(const char *fmt, ...)
 
 static void chips_6554x_dr_io_update(chips_6554x_t *chips);
 static void chips_6554x_blt_host_byte(chips_6554x_t *chips, uint8_t val);
+static void    chips_core_out(chips_6554x_t *chips, uint16_t addr, uint8_t val);
+static uint8_t chips_core_in(chips_6554x_t *chips, uint16_t addr);
+static void    chips_core_set_banks(chips_6554x_t *chips);
+static void    chips_core_init(chips_6554x_t *chips);
 
 /* ---- Enables and mapping ---------------------------------------------------- */
 
@@ -233,6 +243,8 @@ chips_6554x_update_mapping(chips_6554x_t *chips)
         if ((chips->xr[0x0b] & 0x02) && (((svga->gdcreg[6] >> 2) & 3) <= 1))
             chips->dual_map = 1;
     }
+    if (chips->core)
+        chips_core_set_banks(chips);
 
     if (svga->packed_chain4 != packed) {
         svga->packed_chain4 = packed;
@@ -295,6 +307,11 @@ chips_6554x_write(uint32_t addr, uint8_t val, void *priv)
         return;
     }
 
+    if (chips->core) {
+        vgacore_write(addr, val, &chips->svga);
+        return;
+    }
+
     if (!chips->ext_map) {
         svga_write(addr, val, &chips->svga);
         return;
@@ -313,6 +330,11 @@ chips_6554x_writew(uint32_t addr, uint16_t val, void *priv)
     if (chips->blt.active) {
         chips_6554x_blt_host_byte(chips, val & 0xff);
         chips_6554x_blt_host_byte(chips, val >> 8);
+        return;
+    }
+
+    if (chips->core) {
+        vgacore_writew(addr, val, &chips->svga);
         return;
     }
 
@@ -337,6 +359,11 @@ chips_6554x_writel(uint32_t addr, uint32_t val, void *priv)
         return;
     }
 
+    if (chips->core) {
+        vgacore_writel(addr, val, &chips->svga);
+        return;
+    }
+
     if (!chips->ext_map) {
         svga_writel(addr, val, &chips->svga);
         return;
@@ -351,6 +378,9 @@ static uint8_t
 chips_6554x_read(uint32_t addr, void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
+
+    if (chips->core)
+        return vgacore_read(addr, &chips->svga);
 
     if (!chips->ext_map)
         return svga_read(addr, &chips->svga);
@@ -367,6 +397,9 @@ chips_6554x_readw(uint32_t addr, void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
 
+    if (chips->core)
+        return vgacore_readw(addr, &chips->svga);
+
     if (!chips->ext_map)
         return svga_readw(addr, &chips->svga);
 
@@ -381,6 +414,9 @@ static uint32_t
 chips_6554x_readl(uint32_t addr, void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
+
+    if (chips->core)
+        return vgacore_readl(addr, &chips->svga);
 
     if (!chips->ext_map)
         return svga_readl(addr, &chips->svga);
@@ -404,6 +440,11 @@ chips_6554x_lin_write(uint32_t addr, uint8_t val, void *priv)
         return;
     }
 
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->write_b;
+        vgacore_write_at(&chips->svga, addr & chips->svga.vram_mask, val);
+        return;
+    }
     svga_write_linear(addr & chips->svga.vram_mask, val, &chips->svga);
 }
 
@@ -418,6 +459,11 @@ chips_6554x_lin_writew(uint32_t addr, uint16_t val, void *priv)
         return;
     }
 
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->write_w;
+        vgacore_writew_at(&chips->svga, addr & chips->svga.vram_mask, val);
+        return;
+    }
     svga_writew_linear(addr & chips->svga.vram_mask, val, &chips->svga);
 }
 
@@ -432,6 +478,11 @@ chips_6554x_lin_writel(uint32_t addr, uint32_t val, void *priv)
         return;
     }
 
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->write_l;
+        vgacore_writel_at(&chips->svga, addr & chips->svga.vram_mask, val);
+        return;
+    }
     svga_writel_linear(addr & chips->svga.vram_mask, val, &chips->svga);
 }
 
@@ -440,6 +491,11 @@ chips_6554x_lin_read(uint32_t addr, void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
 
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->read_b;
+        addr &= chips->svga.vram_mask;
+        return vgacore_read_at(&chips->svga, addr);
+    }
     return svga_read_linear(addr & chips->svga.vram_mask, &chips->svga);
 }
 
@@ -448,6 +504,11 @@ chips_6554x_lin_readw(uint32_t addr, void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
 
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->read_w;
+        addr &= chips->svga.vram_mask;
+        return vgacore_read_at(&chips->svga, addr) | (vgacore_read_at(&chips->svga, addr + 1) << 8);
+    }
     return svga_readw_linear(addr & chips->svga.vram_mask, &chips->svga);
 }
 
@@ -456,6 +517,11 @@ chips_6554x_lin_readl(uint32_t addr, void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
 
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->read_l;
+        addr &= chips->svga.vram_mask;
+        return vgacore_readl_at(&chips->svga, addr);
+    }
     return svga_readl_linear(addr & chips->svga.vram_mask, &chips->svga);
 }
 
@@ -541,6 +607,8 @@ chips_6554x_blt_put(chips_6554x_t *chips, uint32_t dst, uint8_t s, int smono, in
 
     svga->vram[dst]              = chips_6554x_rop3(chips->dr[4] & 0xff, p, s, svga->vram[dst]);
     svga->changedvram[dst >> 12] = svga->monitor->mon_changeframecount;
+    if (chips->core)
+        vgacore_mark(svga, dst);
 }
 
 static void
@@ -1079,6 +1147,7 @@ chips_6554x_xr_write(chips_6554x_t *chips, uint8_t val)
         case 0x06:
         case 0x0c:
         case 0x0d:
+        case 0x0e:
         case 0x16:
         case 0x17:
         case 0x28:
@@ -1109,10 +1178,17 @@ chips_6554x_out(uint16_t addr, uint8_t val, void *priv)
     if ((addr == 0x3d6) || (addr == 0x3d7) || (addr == 0x3b6) || (addr == 0x3b7)) {
         /* XR08 is also at 3B7h; the rest of the extension registers only at 3D6h/3D7h. */
         if (addr & 1) {
+            if (chips->core)
+                vgacore_catch_up(svga);
             if ((addr == 0x3d7) || (chips->xr_index == 0x08))
                 chips_6554x_xr_write(chips, val);
         } else if (addr == 0x3d6)
             chips->xr_index = val & 0x7f;
+        return;
+    }
+
+    if (chips->core) {
+        chips_core_out(chips, addr, val);
         return;
     }
 
@@ -1237,6 +1313,9 @@ chips_6554x_in(uint16_t addr, void *priv)
             return chips_6554x_xr_read(chips);
         return 0xff;
     }
+
+    if (chips->core)
+        return chips_core_in(chips, addr);
 
     if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1461,6 +1540,350 @@ chips_6554x_recalctimings(svga_t *svga)
     }
 }
 
+/* ---- The new VGA core ----------------------------------------------------------- */
+
+/* What the CPU window adds to an offset: XR10 and XR11 are plane addresses, four times
+   that in chain 4, and the sum wraps round the memory. */
+static uint32_t
+chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
+{
+    const chips_6554x_t *chips = (chips_6554x_t *) svga->priv;
+    const int            win   = (svga->gdcreg[6] >> 2) & 3;
+    const int            shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+    const uint32_t       half  = win ? 0x8000 : 0x10000;
+    uint32_t             off;
+    uint32_t             to;
+
+    if (!chips->ext_map)
+        return 0;
+    off = a - ((win < 2) ? 0 : ((win == 2) ? 0x10000 : 0x18000));
+    if (chips->dual_map && (win < 2) && (off >= half))
+        to = (off - half) + (chips->bank[1] << shift);
+    else
+        to = off + (chips->bank[0] << shift);
+    return (to & (svga->vram_mask >> (2 - shift))) - off;
+}
+
+/* One bank over all of the A0000h window is the core's own (svga->read_bank and
+   write_bank); chips_core_bank() is for two, and for a bank in the B0000h windows. */
+static void
+chips_core_set_banks(chips_6554x_t *chips)
+{
+    svga_t    *svga  = &chips->svga;
+    vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    const int  own   = chips->ext_map && (chips->dual_map || (svga->gdcreg[6] & 0x08));
+    const int  shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+
+    if (!c)
+        return;
+    svga->read_bank = svga->write_bank = chips->ext_map ? (chips->bank[0] << shift) : 0;
+    if ((c->cpu_bank != NULL) != own) {
+        c->cpu_bank = own ? chips_core_bank : NULL;
+        vgacore_path_changed(svga);
+    }
+}
+
+static double
+chips_core_clock(svga_t *svga, UNUSED(int sel))
+{
+    const double freq = chips_6554x_getclock((chips_6554x_t *) svga->priv);
+
+    return (freq < 1000000.0) ? 25175000.0 : freq;
+}
+
+static void
+chips_core_timing(svga_t *svga)
+{
+    const chips_6554x_t *chips = (chips_6554x_t *) svga->priv;
+    vgacore_t           *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t       *xr    = chips->xr;
+    const int            gfx   = (svga->gdcreg[6] & 0x01) || (svga->attrregs[0x10] & 0x01);
+    const int            mul   = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+
+    if (xr[0x0b] & 0x04)
+        c->flags |= VGACORE_PACKED_C4;
+    else
+        c->flags &= ~VGACORE_PACKED_C4;
+
+    c->ext.ma_mask    = (xr[0x04] & 0x04) ? 0xffffffff : 0xffff;
+    c->ext.start_hi   = (uint32_t) (xr[0x0c] & 0x03) << 16;
+    c->ext.cur_steady = !!(xr[0x0e] & 0x04);
+    c->ext.cur_xor    = !!(xr[0x0e] & 0x08);
+
+    /* Bits past the VGA's (XR16, XR17). */
+    if (xr[0x16] & 0x01)
+        c->vtotal += 0x400 * mul;
+    if (xr[0x16] & 0x02)
+        c->vdispend += 0x400 * mul;
+    if (xr[0x16] & 0x04)
+        c->vsync_start += 0x400 * mul;
+    if (xr[0x16] & 0x10)
+        c->vblank_start += 0x400 * mul;
+    if (xr[0x16] & 0x40)
+        c->line_compare += 0x400;
+    if (xr[0x17] & 0x01)
+        c->htotal += 0x100;
+    if (xr[0x17] & 0x02)
+        c->hdispend += 0x100;
+    if (xr[0x17] & 0x04)
+        c->hsync_start += 0x100;
+    if (xr[0x17] & 0x10)
+        c->hblank_start += 0x100;
+    if (xr[0x17] & 0x20) {
+        c->hblank_end |= 0x40;
+        c->hblank_end_mask |= 0x40;
+    }
+
+    /* XR0D: half a step more a row. */
+    if (xr[0x0d] & 0x01)
+        c->ext.row_step = ((uint32_t) svga->crtc[0x13] << 1) | 1;
+
+    c->ext.ilace = gfx && (xr[0x28] & 0x20);
+
+    /* The 8-bit video path (GR05 bit 5 is then 0): a byte a dot, eight a character clock,
+       each pixel one, two or three of them. */
+    if (gfx && (xr[0x28] & 0x10)) {
+        c->ext.pix8   = 1;
+        c->ext.pan_lo = (xr[0x28] & 0x40) ? 2 : 0;
+        switch ((xr[0x06] >> 2) & 3) {
+            case 1:
+                c->ext.hicolor = 15;
+                break;
+            case 2:
+                c->ext.hicolor  = 24;
+                c->ext.dot_skip = 3;
+                break;
+            case 3:
+                c->ext.hicolor = 16;
+                break;
+            default:
+                break;
+        }
+    } else if (gfx && (svga->gdcreg[5] & 0x40) && !(svga->attrregs[0x10] & 0x40)) {
+        /* Packed 16-colour pixels: the first of a line comes a dot early. The BIOS puts it
+           right in modes 20h-24h: it starts an address before the picture, panned by 7. */
+        c->ext.pan_add = 1;
+    }
+
+    /* The 65548's BIOS leaves bit 8 of the horizontal total out of XR17 in modes 42h and 43h. */
+    if (c->htotal <= c->hdispend)
+        c->htotal += 0x100;
+}
+
+/* The hardware cursor and pop-up. Its position counts pixels; the registers are taken over
+   once a frame ("synchronized to VSync"), the colours at once. */
+static int
+chips_core_pointer(svga_t *svga, int line, int draw)
+{
+    chips_6554x_t *chips = (chips_6554x_t *) svga->priv;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const int      dpc   = c->dots * c->dot_div;
+    const uint8_t *src;
+    uint32_t       live[5];
+    int            width;
+    int            height;
+    int            pitch;
+    int            two_bpp;
+    int            type;
+    int            zoom;
+    int            x;
+    int            y;
+    int            n;
+
+    if (!draw && (chips->cur_frame != c->frame)) {
+        chips->cur_frame = c->frame;
+        memcpy(chips->cur_dr, &chips->dr[8], sizeof(chips->cur_dr));
+    }
+    type = chips->cur_dr[0] & 3;
+    if (!type)
+        return 0;
+
+    memcpy(live, &chips->dr[8], sizeof(live));
+    memcpy(&chips->dr[8], chips->cur_dr, sizeof(chips->cur_dr));
+    chips_6554x_cursor_geometry(chips, &width, &height, &pitch, &two_bpp);
+    memcpy(&chips->dr[8], live, sizeof(live));
+
+    x = chips->cur_dr[3] & 0x7ff;
+    y = (chips->cur_dr[3] >> 16) & 0x7ff;
+    if (chips->cur_dr[3] & 0x8000)
+        x = -x;
+    if (chips->cur_dr[3] & 0x80000000)
+        y = -y;
+    y = line - y;
+    if ((y < 0) || (y >= height))
+        return 0;
+    if (!draw)
+        return 1;
+
+    zoom = ((type == 2) && (chips->cur_dr[0] & 0x200) && !c->ext.ilace) ? 2 : 1;
+    src  = &svga->vram[((chips->cur_dr[4] & 0xffc00) + (uint32_t) (y * pitch)) & svga->vram_mask];
+    /* The dots a pixel lasts. */
+    if (c->ext.hicolor)
+        n = (c->ext.hicolor == 24) ? 3 : 2;
+    else
+        n = (!c->ext.pix8 && (svga->attrregs[0x10] & 0x40)) ? 2 : 1;
+    n *= c->dot_div;
+
+    for (int px = 0; px < (width * zoom); px++) {
+        const int s = px / zoom;
+        int       idx;
+
+        if (two_bpp) /* pairs of an AND (plane 0 or 2) and an XOR byte (1 or 3) */
+            idx = (((src[(s >> 3) << 1] >> (7 - (s & 7))) & 1) << 1) | ((src[((s >> 3) << 1) + 1] >> (7 - (s & 7))) & 1);
+        else
+            idx = (src[s >> 3] >> (7 - (s & 7))) & 1;
+        if ((x + px < 0) || ((type != 3) && (idx == 2)))
+            continue;
+        for (int d = (x + px) * n; d < (x + px + 1) * n; d++) {
+            uint32_t *o = vgacore_char_cell(svga, d / dpc);
+
+            if (o == NULL)
+                break;
+            o += d % dpc;
+            *o = ((type != 3) && (idx == 3)) ? (*o ^ 0xffffff) : chips->cursor_col[idx];
+        }
+    }
+    return 1;
+}
+
+static void
+chips_core_out(chips_6554x_t *chips, uint16_t addr, uint8_t val)
+{
+    svga_t       *svga = &chips->svga;
+    const uint8_t wp   = chips->xr[0x15];
+    const int     crt  = (((addr & 0xfff0) == 0x3d0) == (svga->miscout & 1)); /* the CRTC is at this address */
+    uint8_t       wmask;
+    int           old;
+
+    switch (addr) {
+        case 0x3c0:
+        case 0x3c1:
+            if (wp & 0x01)
+                return;
+            switch (chips->xr[0x02] & 0x18) {
+                case 0x08: /* index at 3C0h, data at 3C1h */
+                    svga->attrff = addr & 1;
+                    break;
+                case 0x10: /* as the EGA: both at either */
+                    break;
+                default:
+                    if (addr & 1)
+                        return;
+                    break;
+            }
+            if (!svga->attrff || !(wp & 0x80) || ((svga->attraddr & 0x1f) != 0x11))
+                vgacore_out(0x3c0, val, svga);
+            else
+                svga->attrff = 0; /* the border is locked */
+            if ((chips->xr[0x02] & 0x18) == 0x08)
+                svga->attrff = 0;
+            return;
+
+        case 0x3c2:
+            if (wp & 0x10)
+                return;
+            break;
+
+        case 0x3c3:
+            /* Video subsystem enable, local bus only (XR70 bit 7 locks it). */
+            if ((chips->bus == CHIPS_BUS_VLB) && !(chips->xr[0x70] & 0x80)) {
+                chips->vse = val & 0x01;
+                chips_6554x_update_enable(chips);
+            }
+            return;
+
+        case 0x3c5:
+        case 0x3cf:
+            if (wp & 0x01)
+                return;
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            if (wp & 0x20)
+                return;
+            break;
+
+        case 0x3ba:
+        case 0x3da:
+            if ((wp & 0x10) || !crt)
+                return;
+            svga->fcr = val;
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!crt)
+                return;
+            if (svga->crtcreg < 0x19) {
+                wmask = chips_crtc_wmask(wp, svga->crtc[0x11], svga->crtcreg);
+                val   = (svga->crtc[svga->crtcreg] & ~wmask) | (val & wmask);
+            }
+            vgacore_out(addr, val, svga);
+            if ((svga->crtcreg == 0x13) && (chips->xr[0x0d] & 0x01))
+                svga_recalctimings(svga);
+            return;
+
+        default:
+            break;
+    }
+
+    /* The graphics bits and chain 4 count in the maps and the extended modes. */
+    old = (svga->gdcreg[5] << 16) | (svga->gdcreg[6] << 8) | svga->seqregs[4];
+    vgacore_out(addr, val, svga);
+    if (old != ((svga->gdcreg[5] << 16) | (svga->gdcreg[6] << 8) | svga->seqregs[4])) {
+        chips_6554x_update_mapping(chips);
+        svga_recalctimings(svga);
+        if (!chips_6554x_mem_enabled(chips))
+            mem_mapping_disable(&svga->mapping);
+    }
+}
+
+static uint8_t
+chips_core_in(chips_6554x_t *chips, uint16_t addr)
+{
+    svga_t *svga = &chips->svga;
+    uint8_t ret;
+
+    switch (addr) {
+        case 0x3c3:
+            return 0xff;
+
+        case 0x3c2:
+            ret = vgacore_in(addr, svga);
+            if (chips->xr[0x1f] & 0x80) /* Virtual switch readback in place of the SENSE comparator. */
+                ret = (ret & ~0x10) | (((chips->xr[0x1f] >> (3 - ((svga->miscout >> 2) & 3))) & 1) << 4);
+            return ret;
+
+        case 0x3ba:
+        case 0x3da:
+            ret = vgacore_in(addr, svga);
+            /* XR14 bit 6: vertical sync status on bit 7, as on an MDA/Hercules. */
+            if ((chips->xr[0x14] & 0x40) && (((addr & 0xfff0) == 0x3d0) == (svga->miscout & 1)))
+                ret = (ret & 0x7f) | ((ret & 0x08) ? 0x80 : 0x00);
+            return ret;
+
+        default:
+            break;
+    }
+    return vgacore_in(addr, svga);
+}
+
+static void
+chips_core_init(chips_6554x_t *chips)
+{
+    svga_t    *svga = &chips->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, 0);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = chips_core_clock;
+    c->timing_hook = chips_core_timing;
+    c->cpu_bank    = chips_core_bank;
+    c->pointer     = chips_core_pointer;
+    c->card        = chips;
+    svga_recalctimings(svga);
+}
+
 /* ---- PCI ---------------------------------------------------------------------- */
 
 static uint8_t
@@ -1633,6 +2056,35 @@ chips_6554x_reset_regs(chips_6554x_t *chips)
     chips->svga.vram_display_mask = MIN(chips->svga.vram_mask, 0x3ffff);
 }
 
+/* Both BIOSes are dumps of machines with a flat panel and start up for it: every mode then
+   has the panel's dot clock (1024x768 at 18 Hz on a monitor). The boot display is an OEM
+   setting in the image ("CRT Boot" in Chips' BMP54X), bits 7-6 of a byte that the code
+   which reads it points to:  mov al,cs:[setting] / and al,0C0h / cmp al,0C0h. The system
+   BIOS has a say before it (INT 15h AX=5F35h). */
+static void
+chips_6554x_boot_crt(rom_t *rom, uint32_t size)
+{
+    const uint32_t len = rom->rom[2] * 512;
+    uint32_t       at;
+    uint8_t        old;
+
+    if (!len || (len > size))
+        return;
+    for (uint32_t i = 0; i < (len - 8); i++) {
+        const uint8_t *c = &rom->rom[i];
+
+        if ((c[0] != 0x2e) || (c[1] != 0xa0) || (c[4] != 0x24) || (c[5] != 0xc0) || (c[6] != 0x3c) || (c[7] != 0xc0))
+            continue;
+        at = c[2] | (c[3] << 8);
+        if (at >= (len - 1))
+            return;
+        old = rom->rom[at];
+        rom->rom[at] |= 0xc0;
+        rom->rom[len - 1] -= rom->rom[at] - old; /* the checksum */
+        return;
+    }
+}
+
 static void *
 chips_6554x_init(const device_t *info)
 {
@@ -1652,6 +2104,8 @@ chips_6554x_init(const device_t *info)
             rom_init(&chips->bios_rom, romfn, 0xc0000, 0x8000, 0x7fff, 0x0000, MEM_MAPPING_EXTERNAL);
         else
             rom_init(&chips->bios_rom, romfn, 0xc0000, 0xa000, 0xffff, 0x0000, MEM_MAPPING_EXTERNAL);
+        if (chips->bios_rom.rom && (chips->on_board || device_get_config_int("boot_crt")))
+            chips_6554x_boot_crt(&chips->bios_rom, (chips->chip == CHIPS_65548) ? 0x8000 : 0xa000);
     }
 
     switch (chips->bus) {
@@ -1666,11 +2120,14 @@ chips_6554x_init(const device_t *info)
             break;
     }
 
+    chips->core = !vgacore_legacy_forced();
     svga_init(info, &chips->svga, chips, chips->vram_size << 10,
-              chips_6554x_recalctimings,
+              chips->core ? NULL : chips_6554x_recalctimings,
               chips_6554x_in, chips_6554x_out,
-              chips_6554x_hwcursor_draw,
+              chips->core ? NULL : chips_6554x_hwcursor_draw,
               NULL);
+    if (chips->core)
+        chips_core_init(chips);
 
     mem_mapping_set_handler(&chips->svga.mapping,
                             chips_6554x_read, chips_6554x_readw, chips_6554x_readl,
@@ -1730,6 +2187,7 @@ chips_6554x_close(void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
 
+    vgacore_close(&chips->svga);
     svga_close(&chips->svga);
 
     free(chips);
@@ -1748,6 +2206,7 @@ chips_6554x_force_redraw(void *priv)
 {
     chips_6554x_t *chips = (chips_6554x_t *) priv;
 
+    vgacore_invalidate(&chips->svga);
     chips->svga.fullchange = chips->svga.monitor->mon_changeframecount;
 }
 
@@ -1765,6 +2224,21 @@ static const device_config_t chips_6554x_config[] = {
             { .description = "512 KB", .value =  512 },
             { .description = "1 MB",   .value = 1024 },
             { .description = ""                      }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "boot_crt",
+        .description    = "Display at startup",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Monitor (CRT)",               .value = 1 },
+            { .description = "As set in the BIOS (panel)",  .value = 0 },
+            { .description = ""                                        }
         },
         .bios           = { { 0 } }
     },

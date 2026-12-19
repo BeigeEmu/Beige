@@ -612,6 +612,8 @@ chips_45x_hwcursor_draw(svga_t *svga, int displine)
     }
 }
 
+static int chips_core_maps(chips_45x_t *chips);
+
 static void
 chips_45x_xr_write(chips_45x_t *chips, uint8_t val)
 {
@@ -656,6 +658,10 @@ chips_45x_xr_write(chips_45x_t *chips, uint8_t val)
     if (chips->core && (idx != 0x14) && (idx != 0x7e)) {
         if (old == val)
             return;
+        if ((idx == 0x10) || (idx == 0x11)) { /* a bank: nothing on the screen changes */
+            chips_core_maps(chips);
+            return;
+        }
         chips_core_regs(chips);
         /* The pointer's registers, the switches and the traps change no timing. */
         if (((idx < 0x15) || (idx > 0x17)) && (idx != 0x1f) && (idx < 0x2a) && ((idx < 0x21) || (idx > 0x27)))
@@ -1329,6 +1335,54 @@ chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
     return (to & (svga->vram_mask >> (2 - shift))) - off;
 }
 
+/* One bank over all of the A0000h window is the core's own (svga->read_bank and
+   write_bank); chips_core_bank() is for two, and for a bank in the B0000h windows. */
+static void
+chips_core_set_banks(chips_45x_t *chips)
+{
+    svga_t    *svga  = &chips->svga;
+    vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    const int  own   = chips->ext_map && (chips->dual_map || (svga->gdcreg[6] & 0x08));
+    const int  shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+
+    if (!c)
+        return;
+    svga->read_bank = svga->write_bank = chips->ext_map ? (chips->bank[0] << shift) : 0;
+    if ((c->cpu_bank != NULL) != own) {
+        c->cpu_bank = own ? chips_core_bank : NULL;
+        vgacore_path_changed(svga);
+    }
+}
+
+/* The CPU's maps: 1 for packed chain 4. */
+static int
+chips_core_maps(chips_45x_t *chips)
+{
+    const uint8_t *xr = chips->xr;
+    int            packed;
+
+    chips->dual_map = 0;
+    chips->bank[0] = chips->bank[1] = 0;
+    if (chips->type == CHIPS_82C451) {
+        packed         = !!(xr[0x04] & 0x04);
+        chips->ext_map = packed;
+        chips->bank[0] = (xr[0x0b] & 0x03) << 14;
+    } else {
+        packed         = !!(xr[0x0b] & 0x04);
+        chips->ext_map = xr[0x0b] & 0x01;
+        if (chips->type == CHIPS_82C452) {
+            chips->bank[0] = (xr[0x10] & 0x3f) << 12;
+            chips->bank[1] = (xr[0x11] & 0x3f) << 12;
+        } else {
+            chips->bank[0] = xr[0x10] << 10;
+            chips->bank[1] = xr[0x11] << 10;
+        }
+        chips->dual_map = !!(xr[0x0b] & 0x02);
+    }
+    chips_core_set_banks(chips);
+    return packed;
+}
+
 static double
 chips_core_clock(svga_t *svga, UNUSED(int sel))
 {
@@ -1502,27 +1556,8 @@ chips_core_timing(svga_t *svga)
     const int      gfx   = svga->gdcreg[6] & 0x01;
     const int      alt   = chips_core_alt(chips);
     const int      hires = (emu == EMU_CGA) && ((chips->cga_mode & 0x12) == 0x12); /* 640x200 */
-    int            packed;
+    const int      packed = chips_core_maps(chips); /* the CPU's */
 
-    /* The CPU's maps. */
-    chips->dual_map = 0;
-    chips->bank[0] = chips->bank[1] = 0;
-    if (chips->type == CHIPS_82C451) {
-        packed         = !!(xr[0x04] & 0x04);
-        chips->ext_map = packed;
-        chips->bank[0] = (xr[0x0b] & 0x03) << 14;
-    } else {
-        packed         = !!(xr[0x0b] & 0x04);
-        chips->ext_map = xr[0x0b] & 0x01;
-        if (chips->type == CHIPS_82C452) {
-            chips->bank[0] = (xr[0x10] & 0x3f) << 12;
-            chips->bank[1] = (xr[0x11] & 0x3f) << 12;
-        } else {
-            chips->bank[0] = xr[0x10] << 10;
-            chips->bank[1] = xr[0x11] << 10;
-        }
-        chips->dual_map = !!(xr[0x0b] & 0x02);
-    }
     if (packed)
         c->flags |= VGACORE_PACKED_C4;
     else

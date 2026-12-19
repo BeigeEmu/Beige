@@ -216,7 +216,8 @@ typedef struct vgacore_t {
         int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
-        int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2 */
+        int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2; 2: in bits 0-2 */
+        int      pan_add;     /* 16-colour graphics: dots the picture stands further left than AR13 says */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
@@ -337,6 +338,8 @@ extern void     vgacore_write(uint32_t addr, uint8_t val, void *priv);
 extern void     vgacore_writew(uint32_t addr, uint16_t val, void *priv);
 extern uint8_t  vgacore_read(uint32_t addr, void *priv);
 extern uint16_t vgacore_readw(uint32_t addr, void *priv);
+extern void     vgacore_writel(uint32_t addr, uint32_t val, void *priv);
+extern uint32_t vgacore_readl(uint32_t addr, void *priv);
 /* For a card with handlers of its own (a linear aperture, drawing assists): the
    offset a window address stands for, banks and all (-1: not decoded); accesses at
    such an offset, or one in a linear aperture, through the same data path (no
@@ -344,7 +347,9 @@ extern uint16_t vgacore_readw(uint32_t addr, void *priv);
 extern int32_t  vgacore_cpu_offset(svga_t *svga, uint32_t addr, int write);
 extern void     vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val);
 extern void     vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val);
+extern void     vgacore_writel_at(svga_t *svga, uint32_t off, uint32_t val);
 extern uint8_t  vgacore_read_at(svga_t *svga, uint32_t off);
+extern uint32_t vgacore_readl_at(svga_t *svga, uint32_t off);
 extern void     vgacore_mark(svga_t *svga, uint32_t a);
 /* Where in vram[] the byte at such an offset is in chain 4. */
 extern uint32_t vgacore_chain4_addr(svga_t *svga, uint32_t off);

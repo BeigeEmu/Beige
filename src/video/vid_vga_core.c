@@ -1874,12 +1874,13 @@ draw_chars(svga_t *svga, int h0, int h1)
         pan = (pan & 7) % c->dots;
     if (c->ext.pix8 || p->sx.col8) {
         /* Bytes: AR13 bits 1-2, as in the 256-colour modes of two dots each. */
-        pan = c->ext.pan_lo ? (c->line_pan & 3) : ((((c->ext.pix8 == 2) ? c->line_pan : pan) & 6) >> 1);
+        pan = c->ext.pan_lo ? (c->line_pan & ((c->ext.pan_lo == 2) ? 7 : 3)) : ((((c->ext.pix8 == 2) ? c->line_pan : pan) & 6) >> 1);
         if (c->ext.hicolor)
             pan -= pan % hicolor_bytes(c); /* whole pixels */
         else if (!c->ext.pix8)
             pan <<= 1;
-    }
+    } else if (p->sx.mode)
+        pan += c->ext.pan_add;
     fast = fast_kind(svga, c, p, pan, ib);
     if (fast == FAST_PLANAR)
         pair_build(p, pal, pm);
@@ -3657,9 +3658,11 @@ read_w(svga_t *svga, uint32_t addr)
     uint32_t              pl;
 
     /* Both bytes from one address: chain 4 and odd/even. */
-    if (!(addr & 1) && (off < t->size) && !c->cpu_bank && t->raddr && ((t->raddr < PATH_PLANAR) || (t->raddr == PATH_ODDEVEN))) {
+    if (!(addr & 1) && (off < t->size) && t->raddr && ((t->raddr < PATH_PLANAR) || (t->raddr == PATH_ODDEVEN))) {
         if (t->banked)
             off += svga->read_bank;
+        else if (c->cpu_bank)
+            off += c->cpu_bank(svga, addr - 0xa0000, 0);
         if (!(off & 1) && ((int32_t) off >= 0)) {
             pl               = vram_planes(svga, path_poff(svga, t, t->raddr, off));
             svga->latch.d[0] = pl;
@@ -3667,6 +3670,70 @@ read_w(svga_t *svga, uint32_t addr)
         }
     }
     return read_2b(svga, addr);
+}
+
+/* A doubleword at an offset that is a multiple of four, if nothing has to be done to it:
+   0 if something has. */
+static __attribute__((always_inline)) inline int
+store_l(svga_t *svga, vgacore_t *c, const vgacore_path_t *t, uint32_t off, uint32_t val)
+{
+    uint32_t poff;
+
+    if (t->addr && (t->addr < PATH_PLANAR)) {
+        poff = path_poff(svga, t, t->addr, off);
+        mark_write(c, poff, 0x0f);
+        memcpy(&svga->vram[poff << 2], &val, 4);
+        return 1;
+    }
+    if ((t->addr == PATH_PLANAR) && (t->data == DATA_CPU) && (t->planes == 0xffffffff)) {
+        uint32_t d[4] = { (val & 0xff) * 0x01010101u, ((val >> 8) & 0xff) * 0x01010101u,
+                          ((val >> 16) & 0xff) * 0x01010101u, (val >> 24) * 0x01010101u };
+
+        poff = off & t->pmask;
+        mark_write(c, poff, 0x0f);
+        memcpy(&svga->vram[poff << 2], d, 16);
+        return 1;
+    }
+    return 0;
+}
+
+static __attribute__((always_inline)) inline void
+write_l(svga_t *svga, uint32_t addr, uint32_t val)
+{
+    vgacore_t            *c   = CORE(svga);
+    const vgacore_path_t *t   = cpu_path(svga, c);
+    uint32_t              off = addr - t->base;
+
+    if (!(addr & 3) && t->addr && (off < t->size)) {
+        if (t->banked)
+            off += svga->write_bank;
+        else if (c->cpu_bank)
+            off += c->cpu_bank(svga, addr - 0xa0000, 1);
+        if (((int32_t) off >= 0) && !(off & 3) && store_l(svga, c, t, off, val))
+            return;
+    }
+    write_w(svga, addr, val & 0xffff);
+    write_w(svga, addr + 2, val >> 16);
+}
+
+static inline uint32_t
+read_l(svga_t *svga, uint32_t addr)
+{
+    vgacore_t            *c   = CORE(svga);
+    const vgacore_path_t *t   = cpu_path(svga, c);
+    uint32_t              off = addr - t->base;
+    uint32_t              ret;
+
+    if (!(addr & 3) && (off < t->size) && t->raddr && (t->raddr < PATH_PLANAR)) {
+        if (t->banked)
+            off += svga->read_bank;
+        else if (c->cpu_bank)
+            off += c->cpu_bank(svga, addr - 0xa0000, 0);
+        if (((int32_t) off >= 0) && !(off & 3))
+            return svga->latch.d[0] = vram_planes(svga, path_poff(svga, t, t->raddr, off));
+    }
+    ret = read_w(svga, addr);
+    return ret | ((uint32_t) read_w(svga, addr + 2) << 16);
 }
 
 void
@@ -3687,6 +3754,15 @@ vgacore_writew(uint32_t addr, uint16_t val, void *priv)
     write_w(svga, addr, val);
 }
 
+void
+vgacore_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->write_l;
+    write_l(svga, addr, val);
+}
+
 uint8_t
 vgacore_read(uint32_t addr, void *priv)
 {
@@ -3703,6 +3779,15 @@ vgacore_readw(uint32_t addr, void *priv)
 
     cycles -= video_timing_get(&svga->timing)->read_w;
     return read_w(svga, addr);
+}
+
+uint32_t
+vgacore_readl(uint32_t addr, void *priv)
+{
+    svga_t *svga = (svga_t *) priv;
+
+    cycles -= video_timing_get(&svga->timing)->read_l;
+    return read_l(svga, addr);
 }
 
 /* A word at an even offset that needs nothing done to it: 0 if it does. */
@@ -3761,10 +3846,32 @@ vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val)
     write_byte(svga, off + 1, val >> 8);
 }
 
+void
+vgacore_writel_at(svga_t *svga, uint32_t off, uint32_t val)
+{
+    vgacore_t *c = CORE(svga);
+
+    if (!(off & 3) && store_l(svga, c, cpu_path(svga, c), off, val))
+        return;
+    vgacore_writew_at(svga, off, val & 0xffff);
+    vgacore_writew_at(svga, off + 2, val >> 16);
+}
+
 uint8_t
 vgacore_read_at(svga_t *svga, uint32_t off)
 {
     return read_byte(svga, off);
+}
+
+uint32_t
+vgacore_readl_at(svga_t *svga, uint32_t off)
+{
+    const vgacore_path_t *t = cpu_path(svga, CORE(svga));
+
+    if (!(off & 3) && t->raddr && (t->raddr < PATH_PLANAR))
+        return svga->latch.d[0] = vram_planes(svga, path_poff(svga, t, t->raddr, off));
+    return read_byte(svga, off) | (read_byte(svga, off + 1) << 8) | (read_byte(svga, off + 2) << 16) |
+           ((uint32_t) read_byte(svga, off + 3) << 24);
 }
 
 void
@@ -3825,8 +3932,8 @@ vgacore_init(svga_t *svga, uint32_t flags)
     svga->vgacore = c;
 
     /* The core's memory handlers replace the old core's. */
-    mem_mapping_set_handler(&svga->mapping, vgacore_read, vgacore_readw, NULL,
-                            vgacore_write, vgacore_writew, NULL);
+    mem_mapping_set_handler(&svga->mapping, vgacore_read, vgacore_readw, vgacore_readl,
+                            vgacore_write, vgacore_writew, vgacore_writel);
     mem_mapping_set_p(&svga->mapping, svga);
     update_mapping(svga);
 

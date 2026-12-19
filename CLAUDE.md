@@ -4250,6 +4250,11 @@ v1aud-dos`, F8 ->
   `font_rows` (the 82C452's text font by row), `pix2` 3 and 4 (CGA 640x200, Hercules), `win_b0_64k`. The 450's and 451's BIOS switches
   emulation with INT 10h AX=5F01h, BL=2 CGA, 3 MDA, 4 Hercules, 5 EGA, 6 VGA; the 452's does not. The PC5086 wants a one-byte sum
   of CMOS 10h-31h at 37h and an XT keyboard. Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 82C45x 2026-12-19.md`.
+  2026-12-19 (branch `vga-ct6554x`): C&T 65545/65548 (`chips_core_*` in `vid_chips_6554x.c`) on the core. `vgacore_writel`/`readl`
+  (and `_at`) do 32 bits as one access. One bank over the whole window goes in `svga->read_bank`/`write_bank` with `cpu_bank` NULL
+  (`chips_core_set_banks`); the hook is for the rest. Both BIOS dumps boot for a flat panel (1024x768 at 18 Hz):
+  `chips_6554x_boot_crt` sets the image's OEM "CRT Boot" bits (card option `boot_crt`, default on; not on the OP47).
+  Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 65545-65548 2026-12-19.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

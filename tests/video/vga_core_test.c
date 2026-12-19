@@ -1257,6 +1257,13 @@ ext_hook(svga_t *svga)
             c->ext.pix2     = ext_arg;
             c->ext.row_step = 45;
             break;
+        case 43: /* 256 colours, AR13 over eight pixels (the C&T 6554x) */
+            c->ext.pix8   = 1;
+            c->ext.pan_lo = 2;
+            break;
+        case 44: /* the picture starts a pixel late (the C&T 6554x's packed 16 colours) */
+            c->ext.pan_add = 1;
+            break;
         case 41: /* a font stored by row (the 82C452's extended text) */
             c->ext.font_rows = 1;
             break;
@@ -1449,6 +1456,48 @@ test_ext(void)
     out(0x3c0, 0x03);
     run_frames(2);
     CHECK(px(c->act_x, c->act_y) == dac_px(21), "panning in single pixels");
+    c = ext_setup(43, VGACORE_PACKED_C4, 0);
+    for (int i = 0; i < 1280; i++)
+        sv.vram[i] = i * 7;
+    for (int n = 0; n < 8; n++) {
+        in(0x3da);
+        out(0x3c0, 0x33);
+        out(0x3c0, n);
+        run_frames(2);
+        CHECK(px(c->act_x, c->act_y) == dac_px((n * 7) & 0xff), "panning over eight pixels: %d", n);
+    }
+    c = ext_setup(44, VGACORE_PACKED_C4, 0);
+    out(0x3ce, 5);
+    out(0x3cf, 0x40);
+    in(0x3da);
+    out(0x3c0, 0x10);
+    out(0x3c0, 0x01);
+    for (int i = 0; i < 16; i++) {
+        in(0x3da);
+        out(0x3c0, i);
+        out(0x3c0, i);
+    }
+    out(0x3c0, 0x20);
+    for (int i = 0; i < 1280; i++)
+        sv.vram[i] = i * 0x35 + 0x12;
+    for (int n = 0; n < 8; n++) {
+        uint32_t want[16];
+
+        /* AR13 = n shows what n + 1 does without it. */
+        in(0x3da);
+        out(0x3c0, 0x33);
+        out(0x3c0, n);
+        run_frames(2);
+        for (int i = 0; i < 16; i++)
+            want[i] = px(c->act_x + i, c->act_y);
+        ok = 1;
+        for (int i = 0; i < 16; i++) {
+            uint8_t b = sv.vram[(i + n + 1) >> 1];
+
+            ok &= want[i] == dac_px(((i + n + 1) & 1) ? (b & 15) : (b >> 4));
+        }
+        CHECK(ok, "the picture starts a pixel late, panned by %d", n);
+    }
     /* Standard panning (bits 1-2): high colour moves in whole pixels only,
        256 colours at two dots each in pixels. */
     c = ext_setup(9, VGACORE_PACKED_C4, 0);
@@ -2042,15 +2091,15 @@ model_write_byte(uint8_t *vram, uint32_t off, uint8_t val)
     }
 }
 
+static uint32_t rnd_x = 0x2545f491;
+
 static uint32_t
 rnd(void)
 {
-    static uint32_t x = 0x2545f491;
-
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    return x;
+    rnd_x ^= rnd_x << 13;
+    rnd_x ^= rnd_x >> 17;
+    rnd_x ^= rnd_x << 5;
+    return rnd_x;
 }
 
 static void
@@ -2076,9 +2125,12 @@ test_write_model(void)
         for (int n = 0; (n < 60000) && !bad; n++) {
             vgacore_t      *c = CORE(&sv);
             uint32_t        addr;
-            uint16_t        val  = rnd();
-            int             word = rnd() & 1;
+            uint32_t        val  = rnd();
+            int             word = rnd() & 3; /* the last byte: a byte, a word, a doubleword */
             int             touched = 0;
+
+            if (word == 2)
+                word = 3;
 
             if (!(n & 7)) {
                 int simple = rnd() & 1; /* half of them as programs mostly leave the registers */
@@ -2124,15 +2176,49 @@ test_write_model(void)
                     touched = 1;
                 }
             }
-            if (word)
+            if (word == 3)
+                vgacore_writel(addr, val, &sv);
+            else if (word)
                 vgacore_writew(addr, val, &sv);
             else
                 vgacore_write(addr, val, &sv);
+            /* A doubleword read is four byte reads, and leaves the last one's latches. */
+            if (word == 3) {
+                uint32_t got = vgacore_readl(addr, &sv);
+                uint32_t lat = sv.latch.d[0];
+                uint32_t exp = 0;
+
+                for (int i = 0; i < 4; i++)
+                    exp |= (uint32_t) vgacore_read(addr + i, &sv) << (i * 8);
+                if ((got != exp) || (lat != sv.latch.d[0])) {
+                    printf("kind %d: doubleword read at %05x: %08x, not %08x; latches %08x, not %08x\n", k, addr, got, exp, lat, sv.latch.d[0]);
+                    bad = 1;
+                }
+            }
+            /* The same at a memory offset (a linear window). */
+            if (!(n & 15)) {
+                uint32_t off = rnd() & (sv.vram_max - 1) & ((rnd() & 3) ? ~3u : ~0u);
+                uint32_t got;
+                uint32_t exp = 0;
+
+                if (off > (sv.vram_max - 4))
+                    off = sv.vram_max - 4;
+                for (int i = 0; i < 4; i++)
+                    model_write_byte(ref, off + i, val >> (i * 8));
+                vgacore_writel_at(&sv, off, val);
+                got = vgacore_readl_at(&sv, off);
+                for (int i = 0; i < 4; i++)
+                    exp |= (uint32_t) vgacore_read_at(&sv, off + i) << (i * 8);
+                if (got != exp) {
+                    printf("kind %d: doubleword read at offset %05x: %08x, not %08x\n", k, off, got, exp);
+                    bad = 1;
+                }
+            }
 
             if (((n & 7) == 7) && memcmp(ref, sv.vram, sv.vram_max)) {
                 for (uint32_t i = 0; i < sv.vram_max; i++)
                     if (ref[i] != sv.vram[i]) {
-                        printf("kind %d: write %d at %05x = %04x: byte %05x is %02x, not %02x (gr %02x %02x %02x %02x %02x %02x %02x %02x %02x sr %02x %02x)\n",
+                        printf("kind %d: write %d at %05x = %08x: byte %05x is %02x, not %02x (gr %02x %02x %02x %02x %02x %02x %02x %02x %02x sr %02x %02x)\n",
                                k, word, addr, val, i, sv.vram[i], ref[i], sv.gdcreg[0], sv.gdcreg[1], sv.gdcreg[2], sv.gdcreg[3], sv.gdcreg[4],
                                sv.gdcreg[5], sv.gdcreg[6], sv.gdcreg[7], sv.gdcreg[8], sv.seqregs[2], sv.seqregs[4]);
                         break;
@@ -2158,6 +2244,7 @@ test_draw_shortcuts(void)
     int             hi[4] = { 0, 0, 0, 0 };
     int             bad     = 0;
 
+    rnd_x = 0x2545f491; /* the same cases whatever ran before: all the short cuts are met */
     for (int n = 0; (n < 480) && !bad; n++) {
         vgacore_t *c;
         /* Planar, pix8 and mode 13h, then the high colour cases. */
@@ -2679,7 +2766,7 @@ test_frame_limit(void)
    at every step, whatever the registers, a card's extensions and the place on
    the line the changes come at. */
 static uint32_t trf_x;
-static int      rnd_ext[24];
+static int      rnd_ext[26];
 
 static uint32_t
 trf(void)
@@ -2718,6 +2805,8 @@ rnd_hook(svga_t *svga)
     c->ext.oe_page    = x[18];
     c->ext.row_step   = x[19];
     c->ext.font_rows  = x[20];
+    c->ext.pan_lo     = x[21];
+    c->ext.pan_add    = x[22];
     if (x[0] == 2)
         c->dots = 4;
 }
@@ -2756,6 +2845,8 @@ rnd_new_ext(void)
     x[18] = trf() & 1;
     x[19] = (trf() & 3) ? 0 : (int) (trf() % 100);
     x[20] = !(trf() & 3);
+    x[21] = (trf() & 3) ? 0 : (int) (trf() % 3);
+    x[22] = !(trf() & 3);
 }
 
 /* One round; a hash of the picture after each step in hash[]. */
@@ -2813,9 +2904,9 @@ rnd_round(int round, uint64_t *hash, int steps)
             if (t < 25)
                 vgacore_write(a, trf(), &sv);
             else if (t < 50)
-                vgacore_writew(a, trf(), &sv);
+                ((trf() & 1) ? (void) vgacore_writel(a, trf(), &sv) : vgacore_writew(a, trf(), &sv));
             else if (t < 55)
-                (void) vgacore_readw(a, &sv);
+                (void) ((trf() & 1) ? vgacore_readl(a, &sv) : vgacore_readw(a, &sv));
             else if (t < 62) {
                 i = trf() % 5;
                 out(0x3ce, i);
