@@ -4306,6 +4306,25 @@ gd54xx_video_ap_write(gd54xx_t *gd54xx, int mode, uint32_t addr, uint32_t val, i
     cycles = left;
 }
 
+/* With SR17 bits 2 and 6 set the BitBLT registers take 256 bytes of the linear aperture. On the
+   543x, the highest 256 bytes of the linear address space (Alpine TRM, SR17 bit 6): 3FFF00h in
+   the 4 MB aperture whatever the memory size, not the end of the memory. On the 5446 and 5480,
+   the top 256 bytes of the populated memory (5446 TRM 9.4.3.2).
+   Beige: memory under 4 MB repeats in the 4 MB aperture, and so do they. Cirrus's own Win9x driver
+   (the ComboTV's CIRMM.DRV 1.41) puts them at aperture + 3FFF00h on a 5446 whatever its memory size,
+   and with 2 MB polled GR31 at an address that read memory, for ever. */
+static int
+gd54xx_linear_is_mmio(const gd54xx_t *gd54xx, uint32_t addr)
+{
+    const svga_t *svga = &gd54xx->svga;
+
+    if (!(svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) || !(svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR))
+        return 0;
+    if ((svga->crtc[0x27] == CIRRUS_ID_CLGD5446) || (svga->crtc[0x27] == CIRRUS_ID_CLGD5480))
+        return (addr & (svga->vram_max - 1)) >= (svga->vram_max - 256);
+    return (gd54xx->linear_mask >= 0xff) && (addr >= (gd54xx->linear_mask - 0xff));
+}
+
 static uint8_t
 gd54xx_readb_linear(uint32_t addr, void *priv)
 {
@@ -4318,17 +4337,8 @@ gd54xx_readb_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return gd54xx_lin_read(addr, svga);
 
-    /* Beige: the memory-mapped registers take the top 256 bytes of the
-       populated memory (TRM 9.4.3.2), and of each place it repeats in the
-       4 MB aperture: memory under 4 MB wraps. Cirrus's own Win9x driver
-       (the ComboTV's CIRMM.DRV 1.41) puts them at aperture + 3FFF00h on a
-       5446 whatever its memory size, and with 2 MB polled GR31 at an
-       address that read memory, for ever. */
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR))
-            return gd543x_mmio_read(addr & 0x000000ff, gd54xx);
-    }
+    if (gd54xx_linear_is_mmio(gd54xx, addr))
+        return gd543x_mmio_read(addr & 0x000000ff, gd54xx);
 
     /*
        Do mem sys dest reads here if the blitter is neither paused,
@@ -4378,11 +4388,9 @@ gd54xx_readw_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return gd54xx_lin_readw(addr, svga);
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            temp = gd543x_mmio_readw(addr & 0x000000ff, gd54xx);
-            return temp;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        temp = gd543x_mmio_readw(addr & 0x000000ff, gd54xx);
+        return temp;
     }
 
     /*
@@ -4432,11 +4440,9 @@ gd54xx_readl_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return gd54xx_lin_readl(addr, svga);
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            temp = gd543x_mmio_readl(addr & 0x000000ff, gd54xx);
-            return temp;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        temp = gd543x_mmio_readl(addr & 0x000000ff, gd54xx);
+        return temp;
     }
 
     /*
@@ -4573,12 +4579,9 @@ gd54xx_writeb_linear(uint32_t addr, uint8_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            gd543x_mmio_write(addr & 0x000000ff, val, gd54xx);
-            return;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        gd543x_mmio_write(addr & 0x000000ff, val, gd54xx);
+        return;
     }
 
     /*
@@ -4633,12 +4636,9 @@ gd54xx_writew_linear(uint32_t addr, uint16_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            gd543x_mmio_writew(addr & 0x000000ff, val, gd54xx);
-            return;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        gd543x_mmio_writew(addr & 0x000000ff, val, gd54xx);
+        return;
     }
 
     /*
@@ -4710,12 +4710,9 @@ gd54xx_writel_linear(uint32_t addr, uint32_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            gd543x_mmio_writel(addr & 0x000000ff, val, gd54xx);
-            return;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        gd543x_mmio_writel(addr & 0x000000ff, val, gd54xx);
+        return;
     }
 
     /*
