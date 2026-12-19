@@ -118,9 +118,9 @@ WbFlowLayout::doLayout(const QRect &rect, bool testOnly) const
     int            y = r.y();
     int            lineHeight = 0;
 
+    /* Items not on screen yet count too: a widget just added is only shown
+       later, and skipping it left it at 0,0 on top of the others */
     for (QLayoutItem *item : items) {
-        if (item->widget() && !item->widget()->isVisible())
-            continue;
         const QSize hint  = item->sizeHint();
         int         nextX = x + hint.width() + hSpace;
         if (((nextX - hSpace) > r.right()) && (lineHeight > 0)) {

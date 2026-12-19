@@ -114,14 +114,7 @@ VMManagerMainWindow::
     ui->statusbar->addPermanentWidget(statusFolder, 0);
     ui->statusbar->addPermanentWidget(statusHost, 0);
     ui->statusbar->setSizeGripEnabled(false);
-    {
-        const QString exeDir = QDir(QString(exe_path)).absolutePath();
-        const QString rel    = QDir(exeDir).relativeFilePath(QString(vmm_path));
-        statusFolder->setText(rel.startsWith("..") || QDir::isAbsolutePath(rel)
-                                  ? QDir::toNativeSeparators(QString(vmm_path))
-                                  : tr("%1 beside %2").arg(QDir::toNativeSeparators("./" + rel), QFileInfo(QCoreApplication::applicationFilePath()).fileName()));
-        statusFolder->setToolTip(QDir::toNativeSeparators(QDir(QString(vmm_path)).absolutePath()));
-    }
+    updateStatusFolder();
 #ifdef Q_OS_WINDOWS
     auto *hostTimer = new QTimer(this);
     connect(hostTimer, &QTimer::timeout, this, &VMManagerMainWindow::updateHostLoad);
@@ -246,6 +239,19 @@ VMManagerMainWindow::vmmStateChanged(const VMManagerSystem *sysconfig) const
     ui->actionCtrl_Alt_Del->setEnabled(sysconfig->window_obscured ? false : running);
     actionScreenshot->setEnabled(sysconfig->window_obscured ? false : running);
 }
+
+/* Where the machines are, in the status bar */
+void
+VMManagerMainWindow::updateStatusFolder()
+{
+    const QString exeDir = QDir(QString(exe_path)).absolutePath();
+    const QString rel    = QDir(exeDir).relativeFilePath(QString(vmm_path));
+    statusFolder->setText(rel.startsWith("..") || QDir::isAbsolutePath(rel)
+                              ? QDir::toNativeSeparators(QString(vmm_path))
+                              : tr("%1 beside %2").arg(QDir::toNativeSeparators("./" + rel), QFileInfo(QCoreApplication::applicationFilePath()).fileName()));
+    statusFolder->setToolTip(QDir::toNativeSeparators(QDir(QString(vmm_path)).absolutePath()));
+}
+
 void
 VMManagerMainWindow::preferencesTriggered()
 {
@@ -265,10 +271,12 @@ VMManagerMainWindow::preferencesTriggered()
         vmm->sendGlobalConfigurationChanged();
 
         auto new_vmm_path = QString(vmm_path_cfg);
-        if (!machinesRunning && (new_vmm_path != old_vmm_path)) {
+        /* The default folder comes with a trailing slash, the saved one without */
+        if (!machinesRunning && (QDir::cleanPath(new_vmm_path) != QDir::cleanPath(old_vmm_path))) {
             qDebug() << "Machine path changed: old path " << old_vmm_path << ", new path " << new_vmm_path;
             strncpy(vmm_path, vmm_path_cfg, sizeof(vmm_path));
             vmm->reload();
+            updateStatusFolder();
         }
     }
 }
