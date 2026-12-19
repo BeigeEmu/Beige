@@ -624,7 +624,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   one that can't be read at the start shows as "not available", without a message.
   Tools > Playlist manager (`MediaMenu::managePlaylists()`) is the same `PlaylistDialog` in its manager mode: a list of
   the kinds of media, New, Open and Save as, and it stays open; it never mounts. Images that don't exist are shown
-  marked there, to be repaired. After either dialog writes a file, `playlistSaved()` re-reads it in the drives that
+  marked there, to be repaired. Every other row has a colour of its own (`setRowColors()`: the list's base mixed with
+  an eighth of the text's, in any style, light or dark). After either dialog writes a file, `playlistSaved()` re-reads it in the drives that
   have it loaded (position kept by image, closed where it no longer fits). Each kind of media has its accelerators,
   `next_<kind>` / `previous_<kind>` (floppy Ctrl+Shift+PgDown / PgUp, CD-ROM Ctrl+Shift+End / Home; the others
   none by default), for its first drive with a playlist; that drive's menu shows them, and without a playlist the keys go to the guest. Every image a playlist
