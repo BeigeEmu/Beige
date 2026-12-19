@@ -199,6 +199,7 @@ typedef struct vgacore_t {
         int      start_shift; /* the start address is in units of 1 << start_shift addresses */
         int      row_mul;     /* CR13 units a character row (interlaced: a row of the whole picture) moves on by: 2 */
         int      row_hi;      /* CR13 bits past 7 */
+        int      win_b0_64k;  /* the window at B0000h is 64 KB (a Hercules card's two pages); the card sizes its mapping */
         uint32_t row_step;    /* when not 0, what a character row moves on by, whatever CR13 says */
         int      hmul;        /* 2: 16 dots a character clock, shown as two 8-dot characters */
         int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */

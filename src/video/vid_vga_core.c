@@ -2949,6 +2949,8 @@ window_offset(const svga_t *svga, uint32_t addr)
             break;
         case 0x08:
             base = 0xb0000;
+            if (CORE(svga)->ext.win_b0_64k)
+                size = 0x10000;
             break;
         default:
             base = 0xb8000;
@@ -3334,7 +3336,7 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
             break;
         case 0x08:
             t->base = 0xb0000;
-            t->size = 0x8000;
+            t->size = c->ext.win_b0_64k ? 0x10000 : 0x8000;
             break;
         default:
             t->base = 0xb8000;

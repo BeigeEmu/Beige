@@ -1260,6 +1260,9 @@ ext_hook(svga_t *svga)
         case 41: /* a font stored by row (the 82C452's extended text) */
             c->ext.font_rows = 1;
             break;
+        case 42: /* a Hercules card's 64 KB */
+            c->ext.win_b0_64k = ext_arg;
+            break;
         case 39: /* the VRAM II's 256 colours: 8 bytes a character, counted in pairs of addresses */
             c->ext.mem_org = VGACORE_ORG_V7;
             c->ext.org_v7  = VGACORE_V7_EXT256 | VGACORE_V7_SEQ4 | VGACORE_V7_WORD8;
@@ -2622,6 +2625,24 @@ test_ct(void)
     CHECK(px(c->act_x, c->act_y) == dac_px(0x05) && px(c->act_x + 1, c->act_y) == dac_px(0), "font_rows: row 0 at byte 41h: %08x", px(c->act_x, c->act_y));
     CHECK(px(c->act_x, c->act_y + 3) == dac_px(0) && px(c->act_x + 1, c->act_y + 3) == dac_px(0x05), "font_rows: row 3 at 341h");
     CHECK(px(c->act_x + 9, c->act_y) != dac_px(0), "font_rows: one map for both halves of the colours");
+
+    /* The window at B0000h is 32 KB, or 64 KB with both pages of a Hercules card. */
+    for (ext_arg = 0; ext_arg < 2; ext_arg++) {
+        ext_setup(42, 0, 0);
+        out(0x3ce, 0x06);
+        out(0x3cf, 0x08); /* B0000h, no odd/even */
+        out(0x3c4, 0x02);
+        out(0x3c5, 0x0f);
+        sv.vram[0x8010 << 2] = 0x11;
+        sv.vram[0x10 << 2]   = 0x11;
+        vgacore_write(0xb0010, 0x77, &sv);
+        vgacore_write(0xb8010, 0x88, &sv);
+        CHECK(sv.vram[0x10 << 2] == 0x77, "B0000h window %d: the first page takes writes", ext_arg);
+        CHECK(sv.vram[0x8010 << 2] == (ext_arg ? 0x88 : 0x11), "B0000h window %d: the second page: %02x", ext_arg, sv.vram[0x8010 << 2]);
+        vgacore_writew(0xb8010, 0x9999, &sv);
+        CHECK(sv.vram[0x8010 << 2] == (ext_arg ? 0x99 : 0x11), "B0000h window %d: the second page, words", ext_arg);
+        CHECK((vgacore_read(0xb8010, &sv) == 0x99) == ext_arg, "B0000h window %d: the second page read", ext_arg);
+    }
 }
 
 /* A CRTC with all registers 0 makes hundreds of thousands of frames a second:
@@ -2695,6 +2716,8 @@ rnd_hook(svga_t *svga)
     c->ext.cursor_hi  = x[16] << 16;
     c->ext.ilace      = x[17];
     c->ext.oe_page    = x[18];
+    c->ext.row_step   = x[19];
+    c->ext.font_rows  = x[20];
     if (x[0] == 2)
         c->dots = 4;
 }
@@ -2715,7 +2738,7 @@ rnd_new_ext(void)
             x[14] = 1;
             break;
         case 2:
-            x[15] = 1 + (trf() & 1);
+            x[15] = 1 + (trf() & 3);
             break;
         default:
             break;
@@ -2731,6 +2754,8 @@ rnd_new_ext(void)
     x[16] = trf() & 3;
     x[17] = !(trf() & 3);
     x[18] = trf() & 1;
+    x[19] = (trf() & 3) ? 0 : (int) (trf() % 100);
+    x[20] = !(trf() & 3);
 }
 
 /* One round; a hash of the picture after each step in hash[]. */

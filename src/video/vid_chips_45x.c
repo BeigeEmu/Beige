@@ -75,6 +75,10 @@ typedef struct chips_45x_t {
     uint8_t herc_mode; /* 3B8h */
     uint8_t herc_config; /* 3BFh */
 
+    /* CGA graphics: the text palette it stands in for (AR00-03, AR12). */
+    uint8_t emu_ar[5];
+    int     emu_ar_ok;
+
     int     core;       /* runs on vid_vga_core.c */
     uint8_t alt[0x19];  /* ... the CRTC's registers with the alternate horizontal ones in place */
 } chips_45x_t;
@@ -149,9 +153,17 @@ chips_45x_set_attr(svga_t *svga, uint8_t idx, uint8_t val)
     const uint8_t addr = svga->attraddr;
 
     if (svga->attrregs[idx] != val) {
-        svga->attrff = 0;
-        vgacore_pal_out(0x3c0, idx | (svga->vgacore ? (addr & 0x20) : svga->attr_palette_enable), svga);
-        vgacore_pal_out(0x3c0, val, svga);
+        if (svga->vgacore) {
+            /* The chip's own write: the palette takes it with the display on. */
+            vgacore_catch_up(svga);
+            svga->attraddr = idx;
+            svga->attrff   = 1;
+            vgacore_out(0x3c0, val, svga);
+        } else {
+            svga->attrff = 0;
+            svga_out(0x3c0, idx | svga->attr_palette_enable, svga);
+            svga_out(0x3c0, val, svga);
+        }
     }
     svga->attrff   = ff;
     svga->attraddr = addr;
@@ -176,6 +188,25 @@ chips_45x_emu_mode(const chips_45x_t *chips)
 }
 
 static void chips_core_regs(chips_45x_t *chips);
+
+/* CGA graphics colours come from 3D9h, not from the palette registers, which are
+   lent to them: text finds its own again. */
+static void
+chips_45x_emu_palette(chips_45x_t *chips, int cga_graphics)
+{
+    svga_t              *svga   = &chips->svga;
+    static const uint8_t idx[5] = { 0x00, 0x01, 0x02, 0x03, 0x12 };
+
+    if (chips->emu_ar_ok == cga_graphics)
+        return;
+    for (int i = 0; i < 5; i++) {
+        if (cga_graphics)
+            chips->emu_ar[i] = svga->attrregs[idx[i]];
+        else
+            chips_45x_set_attr(svga, idx[i], chips->emu_ar[i]);
+    }
+    chips->emu_ar_ok = cga_graphics;
+}
 
 /*
    In CGA and Hercules emulation the chip follows the emulated mode register on
@@ -205,6 +236,7 @@ chips_45x_emu_apply(chips_45x_t *chips)
         color    = 0;
         graphics = (mode & 0x02) && (chips->herc_config & 0x01);
     } else {
+        chips_45x_emu_palette(chips, 0);
         if (svga->vgacore) {
             chips_core_regs(chips);
             vgacore_invalidate(svga);
@@ -213,6 +245,7 @@ chips_45x_emu_apply(chips_45x_t *chips)
         return;
     }
 
+    chips_45x_emu_palette(chips, graphics && (emu == EMU_CGA));
     if (graphics) {
         gr6 |= 0x01;
         ar10 = (ar10 & ~0x08) | 0x01;
@@ -224,6 +257,7 @@ chips_45x_emu_apply(chips_45x_t *chips)
                 /* 640x200 two colors. */
                 sr1 &= ~0x08;
                 chips_45x_set_attr(svga, 0x12, 0x01);
+                chips_45x_set_attr(svga, 0x00, 0x00); /* always black */
                 chips_45x_set_attr(svga, 0x01, cga_to_ega[color & 0x0f]);
             } else {
                 /* 320x200 four colors. */
@@ -1367,7 +1401,8 @@ chips_core_pointer(svga_t *svga, int line, int draw)
     const chips_45x_t *chips = (chips_45x_t *) svga->priv;
     vgacore_t         *c     = (vgacore_t *) svga->vgacore;
     const uint8_t     *xr    = chips->xr;
-    const int          row   = line - (((xr[0x35] & 0x0f) << 8) | xr[0x36]);
+    /* A row a scanned line: the two fields of an interlaced picture show the same ones. */
+    const int          row   = (line - (((xr[0x35] & 0x0f) << 8) | xr[0x36])) >> (c->ext.ilace ? 1 : 0);
     const int          zoom  = (xr[0x37] >> 2) & 1;
     const uint8_t      mask  = xr[0x38];
     const int          dpc   = c->dots * c->dot_div;
@@ -1466,6 +1501,7 @@ chips_core_timing(svga_t *svga)
     const int      emu   = chips_45x_emu_mode(chips);
     const int      gfx   = svga->gdcreg[6] & 0x01;
     const int      alt   = chips_core_alt(chips);
+    const int      hires = (emu == EMU_CGA) && ((chips->cga_mode & 0x12) == 0x12); /* 640x200 */
     int            packed;
 
     /* The CPU's maps. */
@@ -1506,14 +1542,15 @@ chips_core_timing(svga_t *svga)
         c->ext.cur_xor    = !!(xr[0x0e] & 0x08);
     }
 
-    /* XR0D: half a step more a row. */
-    if (alt)
+    /* XR0D: half a step more a row. In 640x200 the address moves on every second clock:
+       its rows are as long as 320x200's. */
+    if (alt || hires)
         c->ext.row_step = ((uint32_t) xr[0x1e] << 1) | ((xr[0x0d] >> 1) & 1);
     else if (xr[0x0d] & 0x01)
         c->ext.row_step = ((uint32_t) svga->crtc[0x13] << 1) | 1;
 
     /* 640x200 and the Hercules graphics: 16 dots an address, an even and an odd byte. */
-    if ((emu == EMU_CGA) && (chips->cga_mode & 0x02) && (chips->cga_mode & 0x10))
+    if (hires)
         c->ext.pix2 = 3;
     else if ((emu == EMU_HERC) && alt) {
         c->ext.pix2 = 4;
@@ -1522,6 +1559,10 @@ chips_core_timing(svga_t *svga)
     /* Page 1 of the Hercules card is 32 KB on. */
     if ((emu == EMU_HERC) && (chips->herc_mode & 0x80) && (chips->herc_config & 0x02))
         c->ext.start_add = 0x4000;
+    /* Its second half is in the CPU's sight with 3BFh bit 1. */
+    c->ext.win_b0_64k = (emu == EMU_HERC) && (chips->herc_config & 0x02);
+    if (((svga->gdcreg[6] & 0x0c) == 0x08) && chips_45x_vga_enabled(chips) && (svga->mapping.size != (c->ext.win_b0_64k ? 0x10000 : 0x8000)))
+        mem_mapping_set_addr(&svga->mapping, 0xb0000, c->ext.win_b0_64k ? 0x10000 : 0x8000);
 
     c->ext.ilace = (gfx || (svga->attrregs[0x10] & 0x01)) && (xr[0x28] & 0x20);
 
@@ -1579,6 +1620,7 @@ chips_core_out(uint16_t addr, uint8_t val, void *priv)
     svga_t      *svga  = &chips->svga;
     uint8_t      wp    = chips->xr[0x15];
     uint8_t      wmask;
+    int          old;
 
     if (!chips_45x_vga_enabled(chips))
         return;
@@ -1682,9 +1724,10 @@ chips_core_out(uint16_t addr, uint8_t val, void *priv)
             break;
     }
 
+    /* The graphics bits and chain 4 count in the card's own modes. */
+    old = (svga->gdcreg[5] << 16) | (svga->gdcreg[6] << 8) | svga->seqregs[4];
     vgacore_out(addr, val, svga);
-    /* The graphics bit and chain 4 count in the card's own modes. */
-    if (((addr == 0x3cf) && ((svga->gdcaddr & 0x0f) >= 5)) || ((addr == 0x3c5) && (svga->seqaddr == 4)))
+    if (old != ((svga->gdcreg[5] << 16) | (svga->gdcreg[6] << 8) | svga->seqregs[4]))
         svga_recalctimings(svga);
 }
 
