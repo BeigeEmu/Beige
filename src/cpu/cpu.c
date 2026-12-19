@@ -1452,6 +1452,8 @@ cpu_set(void)
     if ((machines[machine].init == machine_xt_ibm5550_init) ||
         (machines[machine].init == machine_xt_ibm5535_init))
         io_delay = 8;
+    else if (machines[machine].init == machine_xt_ibm5550m_init)
+        io_delay = 2;
     else if (is286) {
         io_delay = cpu_rom_prefetch_cycles;
         io_delay_multi = 1;
@@ -2964,6 +2966,8 @@ cpu_set_isa_speed(int speed)
     if ((machines[machine].init == machine_xt_ibm5550_init) ||
         (machines[machine].init == machine_xt_ibm5535_init))
         io_delay = 8;
+    else if (machines[machine].init == machine_xt_ibm5550m_init)
+        io_delay = 2;
     else if (is286) {
         io_delay = cpu_rom_prefetch_cycles;
         io_delay_multi = 1;
