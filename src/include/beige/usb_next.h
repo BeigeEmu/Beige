@@ -232,8 +232,27 @@ typedef struct usbn_host_info_t {
 
 extern int            usbn_host_available(void);   /* built with libusb */
 extern int            usbn_host_uses_usbdk(void);  /* Windows: capture any device through UsbDk */
-extern int            usbn_host_list(usbn_host_info_t *out, int max);
+extern int            usbn_host_list(usbn_host_info_t *out, int max);   /* < 0: the listing failed */
 extern usbn_device_t *usbn_host_open(uint16_t vid, uint16_t pid, char *err, int errlen);
+
+/* ---- what is plugged into and pulled from the host (usb_watch.c) ---- */
+#define USBN_WATCH_MAX    64
+#define USBN_WATCH_SETTLE 5     /* listings in a row that agree before anything counts as new */
+#define USBN_WATCH_GONE   4     /* listings in a row without a device before it is gone */
+
+typedef struct usbn_watch_t {
+    usbn_host_info_t dev[USBN_WATCH_MAX];      /* the host's devices */
+    uint8_t          missed[USBN_WATCH_MAX];   /* listings in a row without it */
+    int              count;
+    int              agreed;
+    int              settled;                  /* dev[] held everything there at the start */
+    int              missing;                  /* a device was not in the last listing */
+} usbn_watch_t;
+
+extern void usbn_watch_start(usbn_watch_t *w);
+/* Takes usbn_host_list()'s answer (n < 0: failed, ignored); returns how many
+   devices were plugged in since the start, in arrived (USBN_WATCH_MAX long). */
+extern int  usbn_watch_update(usbn_watch_t *w, const usbn_host_info_t *list, int n, usbn_host_info_t *arrived);
 
 /* ---- the emulated keyboard and mouse (usb_hid.c) ----
    The keyboard type and mouse type "usb": a HID boot keyboard and a HID boot
