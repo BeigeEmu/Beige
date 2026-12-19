@@ -370,6 +370,16 @@ struct accelKey def_acc_keys[NUM_ACCELS] = {
         .name="exit",
         .desc="Exit",
         .seq=""
+    },
+    {
+        .name="next_floppy",
+        .desc="Next floppy image of the playlist",
+        .seq="Ctrl+Shift+PgDown"
+    },
+    {
+        .name="previous_floppy",
+        .desc="Previous floppy image of the playlist",
+        .seq="Ctrl+Shift+PgUp"
     }
 };
 

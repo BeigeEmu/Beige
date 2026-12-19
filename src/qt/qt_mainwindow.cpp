@@ -28,6 +28,7 @@
 #include "qt_usb_manager.hpp"
 #include "qt_guesttools.hpp"
 #include "qt_alrpanel.hpp"
+#include "qt_toast.hpp"
 #include "qt_pccard_menu.hpp"
 #include "qt_modem_menu.hpp"
 #include "ui_qt_mainwindow.h"
@@ -1263,6 +1264,8 @@ MainWindow::updateShortcuts()
     ui->actionForce_interpretation->setShortcut(QKeySequence());
     ui->actionToggle_OSD->setShortcut(QKeySequence());
     ui->actionExit->setShortcut(QKeySequence());
+    ui->actionNext_floppy->setShortcut(QKeySequence());
+    ui->actionPrevious_floppy->setShortcut(QKeySequence());
 
     int          accID;
     QKeySequence seq;
@@ -1326,6 +1329,14 @@ MainWindow::updateShortcuts()
     accID = FindAccelerator("exit");
     seq   = QKeySequence::fromString(acc_keys[accID].seq);
     ui->actionExit->setShortcut(seq);
+
+    accID = FindAccelerator("next_floppy");
+    seq   = QKeySequence::fromString(acc_keys[accID].seq);
+    ui->actionNext_floppy->setShortcut(seq);
+
+    accID = FindAccelerator("previous_floppy");
+    seq   = QKeySequence::fromString(acc_keys[accID].seq);
+    ui->actionPrevious_floppy->setShortcut(seq);
 }
 
 void
@@ -2189,6 +2200,13 @@ MainWindow::eventFilter(QObject *receiver, QEvent *event)
             }
             if (keyMatchesAccelerator(ke, "exit")) {
                 ui->actionExit->trigger();
+            }
+            /* Once a press: held down, they would run through the whole playlist. */
+            if (!ke->isAutoRepeat() && keyMatchesAccelerator(ke, "next_floppy")) {
+                ui->actionNext_floppy->trigger();
+            }
+            if (!ke->isAutoRepeat() && keyMatchesAccelerator(ke, "previous_floppy")) {
+                ui->actionPrevious_floppy->trigger();
             }
             if (keyMatchesAccelerator(ke, "toggle_ui_fullscreen")) {
                 toggleFullscreenUI();
@@ -3445,6 +3463,32 @@ MainWindow::on_actionOpen_screenshots_folder_triggered()
 {
     static_cast<void>(QDir(QString(usr_path) + QString("/screenshots/")).mkpath("."));
     QDesktopServices::openUrl(QUrl(QString("file:///") + usr_path + QString("/screenshots/")));
+}
+
+void
+MainWindow::on_actionPlaylist_manager_triggered()
+{
+    MediaMenu::ptr->managePlaylists();
+}
+
+void
+MainWindow::on_actionNext_floppy_triggered()
+{
+    MediaMenu::ptr->playlistStepFloppy(1);
+}
+
+void
+MainWindow::on_actionPrevious_floppy_triggered()
+{
+    MediaMenu::ptr->playlistStepFloppy(-1);
+}
+
+void
+MainWindow::showToast(const QString &title, const QString &text)
+{
+    if (!toast)
+        toast = new Toast(ui->stackedWidget);
+    toast->notify(title, text);
 }
 
 void

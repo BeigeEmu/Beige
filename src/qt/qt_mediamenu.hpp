@@ -25,6 +25,12 @@ public:
        UI_NOTIFY_MEDIA, on the UI thread. */
     void mediaChanged();
 
+    /* The playlist manager (Tools menu): creates and edits playlists without loading them. */
+    void managePlaylists();
+
+    /* The keyboard shortcuts: the next (1) or previous (-1) image of the first floppy drive with a playlist. */
+    void playlistStepFloppy(int by);
+
     static std::shared_ptr<MediaMenu> ptr;
 
     void cassetteNewImage();
@@ -116,6 +122,7 @@ private:
     void playlistUpdateMenu(media_kind_t kind, int id);
     void restorePlaylists();
     void playlistNew(media_kind_t kind, int id);
+    void playlistSaved(const QString &filename);
     void playlistSelect(media_kind_t kind, int id);
     void playlistLoad(media_kind_t kind, int id, const QString &filename);
     void playlistStep(media_kind_t kind, int id, int by);

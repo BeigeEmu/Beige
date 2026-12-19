@@ -57,6 +57,9 @@ extern "C" {
 #include <beige/config.h>
 #include <beige/plat.h>
 #include "haiku_runctl.hpp"
+
+/* acc_keys[] ends with the two floppy playlist shortcuts, and this frontend has no playlists. */
+#define HAIKU_ACCELS (NUM_ACCELS - 2)
 }
 
 /* ------------------------------------------------------------- modality */
@@ -573,7 +576,7 @@ private:
                              B_WILL_DRAW | B_FRAME_EVENTS | B_NAVIGABLE | B_FULL_UPDATE_ON_RESIZE);
         keys->SetSelectionMessage(new BMessage(MSG_PF_KEY_SELECTED));
         keys->SetInvocationMessage(new BMessage(MSG_PF_KEY_INVOKED));
-        for (int x = 0; x < NUM_ACCELS; x++)
+        for (int x = 0; x < HAIKU_ACCELS; x++)
             keys->AddItem(new KeyBindItem());
         RefreshInputList();
         BScrollView *scroll = new BScrollView("keys_scroll", keys, 0, false, true);
@@ -608,7 +611,7 @@ private:
 
     void RefreshInputList()
     {
-        for (int x = 0; x < NUM_ACCELS; x++) {
+        for (int x = 0; x < HAIKU_ACCELS; x++) {
             KeyBindItem *item = static_cast<KeyBindItem *>(keys->ItemAt(x));
             item->action      = acc_keys[x].desc;
             item->keybind     = acc_keys_t[x];
@@ -627,7 +630,7 @@ private:
     void EditBinding()
     {
         const int row = keys->CurrentSelection();
-        if ((row < 0) || (row >= NUM_ACCELS))
+        if ((row < 0) || (row >= HAIKU_ACCELS))
             return;
 
         std::string sequence;
@@ -638,7 +641,7 @@ private:
         if (sequence == acc_keys_t[row])
             return;
 
-        for (int x = 0; x < NUM_ACCELS; x++) {
+        for (int x = 0; x < HAIKU_ACCELS; x++) {
             if (sequence == acc_keys_t[x]) {
                 BAlert *alert = new BAlert("Bind conflict", "This key combo is already in use.", "OK", nullptr,
                                            nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
@@ -656,7 +659,7 @@ private:
     void ClearBinding()
     {
         const int row = keys->CurrentSelection();
-        if ((row < 0) || (row >= NUM_ACCELS))
+        if ((row < 0) || (row >= HAIKU_ACCELS))
             return;
         acc_keys_t[row][0] = '\0';
         RefreshInputList();
