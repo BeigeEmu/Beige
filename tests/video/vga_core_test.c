@@ -1640,6 +1640,16 @@ test_ext3(void)
         for (uint32_t off = 0; off < (size[org] >> ((org == VGACORE_ORG_IBM) ? 0 : 1)); off += 2)
             ok2 &= org_oddeven(&sv, CORE(&sv), off) == org_maddr(&sv, org, off >> 1);
         CHECK(ok2, "organization %d: odd/even and word mode agree", org);
+        if (org == VGACORE_ORG_WD512) {
+            uint8_t sr4 = sv.seqregs[4];
+
+            /* How the Paradise OEM BIOSes size memory: extended memory off, 64 KB up by the bank. */
+            CORE(&sv)->ext.mem_org = org;
+            sv.seqregs[4]          = 0x04;
+            sv.gdcreg[6]           = 0x05;
+            CHECK((cpu_plane_offset(&sv, 0x10000) == 0x10000) && (cpu_plane_offset(&sv, 0xc000) == 0), "banks without extended memory: %x %x", cpu_plane_offset(&sv, 0x10000), cpu_plane_offset(&sv, 0xc000));
+            sv.seqregs[4]          = sr4;
+        }
         CHECK(org_chain4(org, 0x10000) == ((org == VGACORE_ORG_IBM) ? 0u : ((org == VGACORE_ORG_WD1M) ? 0x10000u : 1u)), "organization %d: 64 KB up is %x",
               org, org_chain4(org, 0x10000));
     }

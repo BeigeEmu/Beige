@@ -2555,8 +2555,10 @@ cpu_plane_offset(svga_t *svga, uint32_t off)
 
     if (CORE(svga)->ext.mem_org == VGACORE_ORG_IBM)
         poff &= 0xffff;
+    /* Western Digital's banks come after it: the Paradise OEM BIOSes size the
+       memory with PR0A in this state, so A14 and A15 alone are dropped. */
     if (!(svga->seqregs[4] & 0x02))
-        poff &= 0x3fff;
+        poff &= CORE(svga)->ext.mem_org ? ~0xc000u : 0x3fff;
     return poff;
 }
 
