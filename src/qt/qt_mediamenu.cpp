@@ -1130,10 +1130,23 @@ MediaMenu::playlistFollow(media_kind_t kind, int id, bool changed)
 
     if (!media_playlists[kind][id].path[0] || path.isEmpty())
         return;
-    if (pl.items.isEmpty()) {
-        if (changed)
-            playlistClose(kind, id);
-        return;
+    const QString saved = QString::fromUtf8(media_playlists[kind][id].path);
+    if (pl.items.isEmpty() || (QFileInfo(saved) != QFileInfo(pl.path))) {
+        /* Mounted as an image (media_mount(): a drop, automation), or not usable when it was last tried. */
+        const QString error = pl.load(saved, playlistKindName(kind));
+        if (!error.isEmpty()) {
+            pl = MediaPlaylist();
+            if (changed) {
+                pclog("Playlist %s not loaded: %s\n", media_playlists[kind][id].path, error.toUtf8().constData());
+                playlistClose(kind, id);
+            }
+            return;
+        }
+        pl.pos = qBound(0, media_playlists[kind][id].pos, static_cast<int>(pl.items.size()) - 1);
+        qstrncpy(media_playlists[kind][id].path, pl.path.toUtf8().constData(), MAX_IMAGE_PATH_LEN);
+        media_playlists[kind][id].pos = pl.pos;
+        config_save();
+        playlistUpdateMenu(kind);
     }
 
     if (path.startsWith("wp://"))

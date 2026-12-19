@@ -286,6 +286,55 @@ series_need(media_kind_t kind, int id)
         media_refresh_series(kind, id);
 }
 
+/* A playlist (.m3u): its first image, with the schemes the playlist was asked for with, and its own path.
+   Returns whether it has one. */
+static int
+playlist_first(const char *request, char *first, size_t size, const char **playlist)
+{
+    static const char *const schemes[] = { "wp://", "hsf://", "udf://" };
+    const char              *path      = request;
+    media_series_t           list;
+
+    for (size_t i = 0; i < (sizeof(schemes) / sizeof(schemes[0])); i++) {
+        if (!strncmp(path, schemes[i], strlen(schemes[i])))
+            path += strlen(schemes[i]);
+    }
+    if (!media_series_from_m3u(&list, path))
+        return 0;
+    snprintf(first, size, "%.*s%s", (int) (path - request), request, list.paths[0]);
+    *playlist = path;
+    media_series_free(&list);
+    return 1;
+}
+
+/* Beige: a drive's playlist is the frontend's (media_playlists), which reads the file when it is told of the
+   change. */
+static void
+set_playlist(media_kind_t kind, int id, const char *playlist)
+{
+    media_playlist_t *pl = &media_playlists[kind][id];
+
+    snprintf(pl->path, sizeof(pl->path), "%s", playlist);
+    pl->pos = 0;
+}
+
+int
+media_prepare(media_kind_t kind, int id, const char *path, char *buf, size_t size)
+{
+    const char *playlist;
+
+    if (ops(kind, id) == NULL)
+        return 0;
+    if (media_series_is_m3u(path)) {
+        if (!playlist_first(path, buf, size, &playlist))
+            return 0;
+        set_playlist(kind, id, playlist);
+    } else
+        snprintf(buf, size, "%s", path);
+    media_reset_series(kind, id);
+    return 1;
+}
+
 /* Mounts an image in a drive that was checked, whatever its series. The driver reports every outcome with
    media_changed(), a folder that can't be built included, so the frontend also sees the series as it is
    now: the caller changes it before, not after. */
@@ -311,8 +360,20 @@ media_mount(media_kind_t kind, int id, const char *path, int wp, media_status_t 
         else {
             drive_series_t *current = &drive_series[kind][id];
             drive_series_t  other; /* the new series, then the previous one */
+            char            first[MAX_IMAGE_PATH_LEN];
+            const char     *playlist;
             unsigned        serial;
             int             restored = 0;
+
+            if (media_series_is_m3u(path)) {
+                if (!playlist_first(path, first, sizeof(first), &playlist)) {
+                    if (status)
+                        *status = st;
+                    return MEDIA_ERR_PLAYLIST;
+                }
+                set_playlist(kind, id, playlist);
+                path = first;
+            }
 
             (void) series_make(&other, path, wp);
             series_lock();

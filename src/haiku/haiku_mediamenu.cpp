@@ -1759,10 +1759,21 @@ MediaMenu::Impl::PlaylistFollow(int type, int id, bool changed)
 
     if ((media_playlists[type][id].path[0] == '\0') || path.empty())
         return;
-    if (pl.items.empty()) {
-        if (changed)
-            PlaylistClose(type, id);
-        return;
+    if (pl.items.empty() || !haiku_same_file(media_playlists[type][id].path, pl.path)) {
+        /* Mounted as an image (media_mount()), or not usable when it was last tried. */
+        const std::string error = pl.Load(media_playlists[type][id].path, playlist_kind(type).name);
+        if (!error.empty()) {
+            pl = MediaPlaylist();
+            if (changed) {
+                pclog("Playlist %s not loaded: %s\n", media_playlists[type][id].path, error.c_str());
+                PlaylistClose(type, id);
+            }
+            return;
+        }
+        if ((media_playlists[type][id].pos < 0) || (media_playlists[type][id].pos >= static_cast<int>(pl.items.size())))
+            media_playlists[type][id].pos = 0;
+        pl.pos = media_playlists[type][id].pos;
+        config_save();
     }
 
     if (starts_with(path, "wp://"))

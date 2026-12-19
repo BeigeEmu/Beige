@@ -87,7 +87,9 @@ typedef enum {
     MEDIA_ERR_FOLDER,      /**< A folder or archive could not be built into an image;
                                 media_status_t.fat_result says why. */
     MEDIA_ERR_LOAD,        /**< The image could not be opened; the drive is now empty. */
-    MEDIA_ERR_NO_ADJACENT  /**< The series of the drive has no next or previous image.
+    MEDIA_ERR_NO_ADJACENT, /**< The series of the drive has no next or previous image.
+                                Nothing changed. */
+    MEDIA_ERR_PLAYLIST     /**< A playlist could not be read or lists no images.
                                 Nothing changed. */
 } media_result_t;
 
@@ -131,6 +133,10 @@ extern int media_is_present(media_kind_t kind, int id);
  * A NULL or empty path ejects.
  *
  * Starts a new series, unless the drive kept its previous disk.
+ *
+ * Beige: an .m3u playlist mounts its first image and becomes the drive's
+ * playlist (media_playlists), which the frontend goes on with. A "wp://"
+ * prefix of the playlist goes for that image.
  *
  * @param kind   Drive kind.
  * @param id     Drive number.
@@ -219,6 +225,23 @@ extern int media_get_adjacent(media_kind_t kind, int id, int dir, char *buf, siz
  * @param id   Drive number.
  */
 extern void media_refresh_series(media_kind_t kind, int id);
+
+/**
+ * @brief Finds the image to load for a path, before the drives are set up.
+ *
+ * For the command line: the caller puts the image into the drive's settings,
+ * from which the driver loads it later. A playlist becomes the drive's, as
+ * with media_mount(). Nothing is mounted or announced.
+ *
+ * @param kind Drive kind.
+ * @param id   Drive number.
+ * @param path Image or .m3u path, as for media_mount().
+ * @param buf  Receives the image path, with any prefix. May be the drive's own.
+ * @param size Size of buf.
+ * @return Non-zero if done; zero, without any change, if a playlist can't be
+ *         read or lists no images, or for an unknown kind or id.
+ */
+extern int media_prepare(media_kind_t kind, int id, const char *path, char *buf, size_t size);
 
 /**
  * @brief Forgets the series of a drive.

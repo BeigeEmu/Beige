@@ -11,6 +11,8 @@
 #include <beige/ui.h>
 #include <beige/indicator.h>
 #include <beige/media.h>
+#include <beige/path.h>
+#include <beige/plat.h>
 #include <beige/plat_dir.h>
 #include <beige/thread.h>
 
@@ -92,6 +94,34 @@ plat_dir_free_list(char **names, int count)
     for (int i = 0; i < count; i++)
         free(names[i]);
     free(names);
+}
+
+int
+path_abs(char *path)
+{
+#ifdef _WIN32
+    return (path[0] != '\0') && ((path[1] == ':') || (path[0] == '\\') || (path[0] == '/'));
+#else
+    return path[0] == '/';
+#endif
+}
+
+/* The only playlist there is. */
+static const char *m3u_path;
+static const char *m3u_text;
+
+FILE *
+plat_fopen(const char *path, const char *mode)
+{
+    CHECK(!locked);
+    if ((m3u_path == NULL) || strcmp(path, m3u_path) || strcmp(mode, "rb"))
+        return NULL;
+
+    FILE *fp = tmpfile();
+    CHECK(fp != NULL);
+    fwrite(m3u_text, 1, strlen(m3u_text), fp);
+    rewind(fp);
+    return fp;
 }
 
 /* What the next and previous entries of the menu show for floppy drive 0, as of the last notification. */
@@ -209,6 +239,8 @@ reset(void)
     dir_files     = NULL;
     scans         = 0;
     during_scan   = NULL;
+    m3u_path      = NULL;
+    memset(media_playlists, 0, sizeof(media_playlists));
     memset(ind, 0, sizeof(ind));
     memset(fake, 0, sizeof(fake));
     for (int k = 0; k < MEDIA_KIND_MAX; k++) {
@@ -642,9 +674,48 @@ test_series_prefix(void)
     CHECK(adjacent("", "") && (step(1) == MEDIA_ERR_NO_ADJACENT) && (scans == 0));
 }
 
+/* Beige: a playlist mounted like an image becomes the drive's playlist, at its first image. */
+static void
+test_playlist(void)
+{
+    char           path[MAX_IMAGE_PATH_LEN] = "configured.img";
+    media_status_t st                       = { FAT_IMAGE_FULL, 1 };
+
+    reset();
+    m3u_path = "dir/set.m3u";
+    m3u_text = "#EXTM3U\n#BEIGE-MEDIA:fdd\nx y.img\nd2.img\n";
+    CHECK(mount("dir/set.m3u") == MEDIA_OK);
+    CHECK(!strcmp(last_path, "dir/x y.img") && (mounts == 1));
+    CHECK(!strcmp(media_playlists[MEDIA_FLOPPY][0].path, "dir/set.m3u") && (media_playlists[MEDIA_FLOPPY][0].pos == 0));
+    CHECK((notifies == 1) && (saves == 1));
+
+    /* Its prefix goes for the image. */
+    CHECK(mount("wp://dir/set.m3u") == MEDIA_OK);
+    CHECK(!strcmp(last_path, "wp://dir/x y.img") && !strcmp(media_playlists[MEDIA_FLOPPY][0].path, "dir/set.m3u"));
+
+    /* One that can't be used changes nothing. */
+    mounts = notifies = 0;
+    CHECK(media_mount(MEDIA_FLOPPY, 0, "dir/none.m3u", 0, &st) == MEDIA_ERR_PLAYLIST);
+    CHECK((st.fat_result == FAT_IMAGE_OK) && !st.left_out && !mounts && !notifies);
+    m3u_text = "#EXTM3U\n";
+    CHECK(mount("dir/set.m3u") == MEDIA_ERR_PLAYLIST);
+    CHECK(!strcmp(media_playlists[MEDIA_FLOPPY][0].path, "dir/set.m3u"));
+
+    /* The command line. */
+    reset();
+    m3u_path = "dir/set.m3u";
+    CHECK(!media_prepare(MEDIA_FLOPPY, 1, "dir/set.m3u", path, sizeof(path)) && !strcmp(path, "configured.img"));
+    m3u_text = "a.img\n";
+    CHECK(media_prepare(MEDIA_FLOPPY, 1, "dir/set.m3u", path, sizeof(path)) && !strcmp(path, "dir/a.img"));
+    CHECK(!strcmp(media_playlists[MEDIA_FLOPPY][1].path, "dir/set.m3u"));
+    CHECK(media_prepare(MEDIA_FLOPPY, 1, "A B.img", path, sizeof(path)) && !strcmp(path, "A B.img"));
+    CHECK(!mounts && !notifies);
+}
+
 int
 main(void)
 {
+    test_playlist();
     test_invalid();
     test_no_device();
     test_mount();
