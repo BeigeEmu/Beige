@@ -7,7 +7,7 @@
  *          This file is part of the Beige distribution.
  *
  *          Playlists of removable media images, and the dialog that
- *          creates them.
+ *          creates and edits them.
  *
  * Authors: Beige contributors
  *
@@ -16,18 +16,22 @@
 #include "qt_mediaplaylist.hpp"
 
 #include <QAbstractItemView>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSignalBlocker>
 #include <QStringBuilder>
 #include <QStringDecoder>
+#include <QStyle>
 #include <QVBoxLayout>
 
 #include "qt_util.hpp"
@@ -45,7 +49,7 @@ MediaPlaylist::fileFilter()
 }
 
 QString
-MediaPlaylist::load(const QString &filename, const QString &kind)
+MediaPlaylist::read(const QString &filename, QString &kind, QStringList &items)
 {
     const QFileInfo info(filename);
     QFile           file(filename);
@@ -71,35 +75,55 @@ MediaPlaylist::load(const QString &filename, const QString &kind)
     if (lines.first().trimmed() != playlistHeader)
         return badFormat + PlaylistDialog::tr("Its first line is not %1.").arg(playlistHeader);
 
-    QStringList found;
-    QStringList missing;
+    kind.clear();
+    items.clear();
     for (const auto &line : lines) {
-        if (line.startsWith(playlistKind)) {
-            const QString fileKind = line.mid(playlistKind.size()).trimmed();
-            if (fileKind != kind)
-                return PlaylistDialog::tr("The playlist is for another kind of drive (%1).").arg(fileKind);
-        }
+        if (line.startsWith(playlistKind))
+            kind = line.mid(playlistKind.size()).trimmed();
         if (line.startsWith('#') || line.trimmed().isEmpty())
             continue;
+        items << QDir::cleanPath(info.absoluteDir().absoluteFilePath(QDir::fromNativeSeparators(line)));
+    }
+    if (items.isEmpty())
+        return badFormat + PlaylistDialog::tr("It lists no images.");
+    return QString();
+}
 
-        const QString image = QDir::cleanPath(info.absoluteDir().absoluteFilePath(QDir::fromNativeSeparators(line)));
-        if (QFileInfo::exists(image))
-            found << image;
-        else
+/* Names the images of a playlist that don't exist. Empty when all do. */
+static QString
+missingImages(const QStringList &items)
+{
+    constexpr int shown = 10;
+    QStringList   missing;
+
+    for (const auto &image : items) {
+        if (!QFileInfo::exists(image))
             missing << QDir::toNativeSeparators(image);
     }
+    if (missing.isEmpty())
+        return QString();
 
-    if (!missing.isEmpty()) {
-        constexpr int shown = 10;
-        QString       names = missing.mid(0, shown).join('\n');
-        if (missing.size() > shown)
-            names += "\n" + PlaylistDialog::tr("… and %1 more").arg(missing.size() - shown);
-        return PlaylistDialog::tr("These images of the playlist were not found:") + "\n\n" + names;
-    }
-    if (found.isEmpty())
-        return badFormat + PlaylistDialog::tr("It lists no images.");
+    QString names = missing.mid(0, shown).join('\n');
+    if (missing.size() > shown)
+        names += "\n" + PlaylistDialog::tr("… and %1 more").arg(missing.size() - shown);
+    return PlaylistDialog::tr("These images of the playlist were not found:") + "\n\n" + names;
+}
 
-    path  = QDir::cleanPath(info.absoluteFilePath());
+QString
+MediaPlaylist::load(const QString &filename, const QString &kind)
+{
+    QString     fileKind;
+    QStringList found;
+    QString     error = read(filename, fileKind, found);
+
+    if (error.isEmpty() && !fileKind.isEmpty() && (fileKind != kind))
+        error = PlaylistDialog::tr("The playlist is for another kind of drive (%1).").arg(fileKind);
+    if (error.isEmpty())
+        error = missingImages(found);
+    if (!error.isEmpty())
+        return error;
+
+    path  = QDir::cleanPath(QFileInfo(filename).absoluteFilePath());
     items = found;
     pos   = 0;
     return QString();
@@ -128,13 +152,49 @@ MediaPlaylist::save(const QString &filename, const QString &kind, const QStringL
     return QString();
 }
 
-PlaylistDialog::PlaylistDialog(const QString &kind, const QString &filter, const QString &directory, QWidget *parent)
+PlaylistDialog::PlaylistDialog(const PlaylistKind &kind, const QString &directory, QWidget *parent)
+    : PlaylistDialog({ kind }, directory, false, parent)
+{
+}
+
+PlaylistDialog::PlaylistDialog(const QList<PlaylistKind> &kinds, const QString &directory, QWidget *parent)
+    : PlaylistDialog(kinds, directory, true, parent)
+{
+}
+
+PlaylistDialog::PlaylistDialog(const QList<PlaylistKind> &kinds, const QString &directory, bool manager, QWidget *parent)
     : QDialog(parent)
-    , kind(kind)
-    , filter(filter)
+    , kinds(kinds)
+    , manager(manager)
     , directory(directory)
 {
-    setWindowTitle(tr("New playlist"));
+    auto *layout = new QVBoxLayout(this);
+
+    /* The manager's top row: the kind of media, and the playlist files. */
+    kindBox = new QComboBox(this);
+    for (const auto &kind : kinds)
+        kindBox->addItem(kind.label);
+    if (manager) {
+        auto *label      = new QLabel(tr("&Media:"), this);
+        auto *newButton  = new QPushButton(tr("&New"), this);
+        auto *openButton = new QPushButton(tr("&Open…"), this);
+        auto *row        = new QHBoxLayout;
+        label->setBuddy(kindBox);
+        row->addWidget(label);
+        row->addWidget(kindBox, 1);
+        for (auto *button : { newButton, openButton }) {
+            button->setAutoDefault(false);
+            row->addWidget(button);
+        }
+        layout->addLayout(row);
+        connect(newButton, &QPushButton::clicked, this, &PlaylistDialog::newPlaylist);
+        connect(openButton, &QPushButton::clicked, this, &PlaylistDialog::openPlaylist);
+        connect(kindBox, &QComboBox::currentIndexChanged, this, [this] {
+            if (list->count() > 0)
+                setWindowModified(true);
+        });
+    } else
+        kindBox->hide();
 
     list = new QListWidget(this);
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -158,11 +218,11 @@ PlaylistDialog::PlaylistDialog(const QString &kind, const QString &filter, const
     top->addWidget(list, 1);
     top->addLayout(side);
 
-    auto *box  = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-    saveButton = box->addButton(tr("&Save…"), QDialogButtonBox::ActionRole);
+    auto *box    = new QDialogButtonBox(manager ? QDialogButtonBox::Close : QDialogButtonBox::Cancel, this);
+    saveButton   = box->addButton(manager ? tr("&Save") : tr("&Save…"), QDialogButtonBox::ActionRole);
+    saveAsButton = manager ? box->addButton(tr("Sa&ve as…"), QDialogButtonBox::ActionRole) : nullptr;
     saveButton->setDefault(true);
 
-    auto *layout = new QVBoxLayout(this);
     layout->addLayout(top, 1);
     layout->addWidget(box);
     resize(560, 340);
@@ -171,13 +231,34 @@ PlaylistDialog::PlaylistDialog(const QString &kind, const QString &filter, const
     connect(removeButton, &QPushButton::clicked, this, &PlaylistDialog::removeImages);
     connect(clearButton, &QPushButton::clicked, this, [this] {
         list->clear();
+        setWindowModified(true);
         updateButtons();
     });
     connect(upButton, &QPushButton::clicked, this, [this] { moveImage(-1); });
     connect(downButton, &QPushButton::clicked, this, [this] { moveImage(1); });
     connect(saveButton, &QPushButton::clicked, this, &PlaylistDialog::savePlaylist);
-    connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    if (manager)
+        connect(saveAsButton, &QPushButton::clicked, this, &PlaylistDialog::savePlaylistAs);
+    connect(box, &QDialogButtonBox::rejected, this, &PlaylistDialog::reject);
     connect(list, &QListWidget::itemSelectionChanged, this, &PlaylistDialog::updateButtons);
+    setPlaylist(QString());
+}
+
+/* The playlist in the list is the file's, just read or written, or a new one without a file. */
+void
+PlaylistDialog::setPlaylist(const QString &filename)
+{
+    savedName = filename;
+    if (!filename.isEmpty())
+        directory = QFileInfo(filename).absolutePath();
+
+    if (!manager)
+        setWindowTitle(tr("New playlist"));
+    else if (filename.isEmpty())
+        setWindowTitle(tr("Playlist manager") + "[*]");
+    else
+        setWindowTitle(tr("Playlist manager") + " - " + QFileInfo(filename).fileName().replace("[*]", "[*][*]") + "[*]");
+    setWindowModified(false);
     updateButtons();
 }
 
@@ -192,21 +273,35 @@ PlaylistDialog::updateButtons()
     upButton->setEnabled(row > 0);
     downButton->setEnabled((row >= 0) && (row < (list->count() - 1)));
     saveButton->setEnabled(list->count() > 0);
+    if (manager)
+        saveAsButton->setEnabled(list->count() > 0);
+}
+
+/* Adds an image at the end of the list; one that doesn't exist is marked. */
+void
+PlaylistDialog::addImage(const QString &file)
+{
+    auto *item = new QListWidgetItem(QDir::toNativeSeparators(file), list);
+
+    item->setToolTip(item->text());
+    if (!QFileInfo::exists(file)) {
+        item->setIcon(style()->standardIcon(QStyle::SP_MessageBoxWarning));
+        item->setToolTip(tr("The image was not found:") + "\n" + item->text());
+    }
 }
 
 void
 PlaylistDialog::addImages()
 {
-    const QStringList files = QFileDialog::getOpenFileNames(this, tr("Add images"), directory, filter);
+    const QStringList files = QFileDialog::getOpenFileNames(this, tr("Add images"), directory, kinds.at(kindBox->currentIndex()).filter);
 
     if (files.isEmpty())
         return;
-    for (const auto &file : files) {
-        auto *item = new QListWidgetItem(QDir::toNativeSeparators(file), list);
-        item->setToolTip(item->text());
-    }
+    for (const auto &file : files)
+        addImage(file);
     directory = QFileInfo(files.first()).absolutePath();
     list->setCurrentRow(list->count() - 1);
+    setWindowModified(true);
     updateButtons();
 }
 
@@ -214,6 +309,7 @@ void
 PlaylistDialog::removeImages()
 {
     qDeleteAll(list->selectedItems());
+    setWindowModified(true);
     updateButtons();
 }
 
@@ -231,29 +327,122 @@ PlaylistDialog::moveImage(int by)
 
     list->insertItem(to, list->takeItem(row));
     list->setCurrentRow(to);
+    setWindowModified(true);
     updateButtons();
 }
 
+/* Before the list is replaced or closed: offers to save what was changed. False to leave it as it is. */
+bool
+PlaylistDialog::keepChanges()
+{
+    if (!manager || !isWindowModified())
+        return true;
+
+    /* An emptied list can't be saved: a playlist has at least one image. */
+    const bool canSave = list->count() > 0;
+    if (!canSave && savedName.isEmpty())
+        return true;
+
+    const auto answer = QMessageBox::warning(this, tr("Playlist manager"), tr("The playlist has unsaved changes."),
+                                             (canSave ? QMessageBox::Save : QMessageBox::NoButton) | QMessageBox::Discard | QMessageBox::Cancel,
+                                             canSave ? QMessageBox::Save : QMessageBox::Cancel);
+    if (answer == QMessageBox::Save)
+        return savePlaylist();
+    return answer == QMessageBox::Discard;
+}
+
 void
+PlaylistDialog::reject()
+{
+    if (keepChanges())
+        QDialog::reject();
+}
+
+void
+PlaylistDialog::newPlaylist()
+{
+    if (!keepChanges())
+        return;
+    list->clear();
+    setPlaylist(QString());
+}
+
+/* Opens a playlist to edit it. Images that don't exist are shown, marked, so that they can be replaced. */
+void
+PlaylistDialog::openPlaylist()
+{
+    if (!keepChanges())
+        return;
+
+    const QString filename = QFileDialog::getOpenFileName(this, tr("Open playlist"), directory, MediaPlaylist::fileFilter());
+    if (filename.isEmpty())
+        return;
+
+    QString     kind;
+    QStringList items;
+    QString     error = MediaPlaylist::read(filename, kind, items);
+    int         index = kindBox->currentIndex(); /* A playlist that names no kind. */
+    if (error.isEmpty() && !kind.isEmpty()) {
+        for (index = kinds.size() - 1; (index >= 0) && (kinds.at(index).name != kind); index--)
+            ;
+        if (index < 0)
+            error = tr("The playlist is for another kind of drive (%1).").arg(kind);
+    }
+    if (!error.isEmpty()) {
+        QMessageBox::critical(this, tr("Unable to load the playlist"), QDir::toNativeSeparators(filename) + "\n\n" + error);
+        return;
+    }
+
+    {
+        const QSignalBlocker blocker(kindBox);
+        kindBox->setCurrentIndex(index);
+    }
+    list->clear();
+    for (const auto &item : items)
+        addImage(item);
+    setPlaylist(filename);
+
+    const QString missing = missingImages(items);
+    if (!missing.isEmpty())
+        QMessageBox::warning(this, tr("Playlist manager"), missing);
+}
+
+/* Saves to the playlist's own file, if it has one. */
+bool
 PlaylistDialog::savePlaylist()
+{
+    return savedName.isEmpty() ? savePlaylistAs() : write(savedName);
+}
+
+bool
+PlaylistDialog::savePlaylistAs()
 {
     QFileDialog dialog(this, tr("Save playlist"), directory, MediaPlaylist::fileFilter());
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setDefaultSuffix("m3u");
+    if (!savedName.isEmpty())
+        dialog.selectFile(QFileInfo(savedName).fileName());
     if ((dialog.exec() != QDialog::Accepted) || dialog.selectedFiles().isEmpty())
-        return;
+        return false;
+    return write(dialog.selectedFiles().first());
+}
 
+bool
+PlaylistDialog::write(const QString &filename)
+{
     QStringList items;
     for (int i = 0; i < list->count(); i++)
         items << QDir::fromNativeSeparators(list->item(i)->text());
 
-    const QString filename = dialog.selectedFiles().first();
-    const QString error    = MediaPlaylist::save(filename, kind, items);
+    const QString error = MediaPlaylist::save(filename, kinds.at(kindBox->currentIndex()).name, items);
     if (!error.isEmpty()) {
         QMessageBox::critical(this, tr("Unable to save the playlist"), error);
-        return;
+        return false;
     }
 
-    savedName = filename;
-    accept();
+    setPlaylist(filename);
+    emit saved(filename);
+    if (!manager)
+        accept();
+    return true;
 }

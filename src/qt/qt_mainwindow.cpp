@@ -28,6 +28,7 @@
 #include "qt_usb_manager.hpp"
 #include "qt_guesttools.hpp"
 #include "qt_alrpanel.hpp"
+#include "qt_toast.hpp"
 #include "qt_pccard_menu.hpp"
 #include "qt_modem_menu.hpp"
 #include "ui_qt_mainwindow.h"
@@ -1326,6 +1327,10 @@ MainWindow::updateShortcuts()
     accID = FindAccelerator("exit");
     seq   = QKeySequence::fromString(acc_keys[accID].seq);
     ui->actionExit->setShortcut(seq);
+
+    /* The playlists' next and previous image, in the drives' menus. */
+    if (MediaMenu::ptr)
+        MediaMenu::ptr->updatePlaylistShortcuts();
 }
 
 void
@@ -3445,6 +3450,20 @@ MainWindow::on_actionOpen_screenshots_folder_triggered()
 {
     static_cast<void>(QDir(QString(usr_path) + QString("/screenshots/")).mkpath("."));
     QDesktopServices::openUrl(QUrl(QString("file:///") + usr_path + QString("/screenshots/")));
+}
+
+void
+MainWindow::on_actionPlaylist_manager_triggered()
+{
+    MediaMenu::ptr->managePlaylists();
+}
+
+void
+MainWindow::showToast(const QString &title, const QString &text)
+{
+    if (!toast)
+        toast = new Toast(ui->stackedWidget);
+    toast->notify(title, text);
 }
 
 void
