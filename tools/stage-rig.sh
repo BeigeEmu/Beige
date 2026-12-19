@@ -248,7 +248,7 @@ strip_images() {
         BEGIN { while ((getline k < keepfile) > 0) { sub(/\r$/, "", k); if (k != "") keep[norm(k)] = 1 } }
         {
             line = $0; sub(/\r$/, "", line)
-            if (line ~ /^[ \t]*(cdrom_[0-9][0-9]_(image_path|iso_path|image_history_[0-9][0-9])|fdd_[0-9][0-9]_(fn|image_history_[0-9][0-9]))[ \t]*=/) {
+            if (line ~ /^[ \t]*(cdrom_[0-9][0-9]_(image_path|iso_path|image_history_[0-9][0-9])|fdd_[0-9][0-9]_(fn|image_history_[0-9][0-9])|(cdrom|fdd)_[0-9][0-9]_playlist(_position)?)[ \t]*=/) {
                 v = line; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
                 if (!(norm(v) in keep)) { dropped++; next }
             }

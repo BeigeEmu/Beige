@@ -82,6 +82,7 @@ extern "C" {
 #include "qt_util.hpp"
 #include "qt_deviceconfig.hpp"
 #include "qt_mediahistorymanager.hpp"
+#include "qt_mediaplaylist.hpp"
 #include "qt_mediamenu.hpp"
 #include "qt_iconindicators.hpp"
 
@@ -129,12 +130,55 @@ folderLeftOutWarning(int left_out, const QString &space)
     return reasons.join("\n\n");
 }
 
+/* The file dialogs' filter for the images a kind of drive takes. */
+static QString
+imageFilter(media_kind_t kind)
+{
+    switch (kind) {
+        case MEDIA_CASSETTE:
+            return MediaMenu::tr("Cassette images") % util::DlgFilter({ "pcm", "raw", "wav", "cas" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+        case MEDIA_CARTRIDGE:
+            return MediaMenu::tr("Cartridge images") % util::DlgFilter({ "a", "b", "jrc" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+        case MEDIA_FLOPPY:
+            return MediaMenu::tr("All images") %
+                util::DlgFilter(QStringList({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","pfi","pri","psi","raw","scp","td0","*fd?","mfm","xdf" }) + archive_extensions) %
+                MediaMenu::tr("Advanced sector images") %
+                util::DlgFilter({ "imd","json","psi","td0" }) %
+                MediaMenu::tr("Basic sector images") %
+                util::DlgFilter({ "0??","1??","??0","bin","cq?","d??","flp","hdm","im?","xdf","*fd?" }) %
+                MediaMenu::tr("Flux images") %
+                util::DlgFilter({ "fdi","pfi","raw","scp" }) %
+                MediaMenu::tr("Surface images") %
+                util::DlgFilter({ "86f","mfm","pri" }) %
+                MediaMenu::tr("Archives") %
+                util::DlgFilter(archive_extensions) %
+                MediaMenu::tr("All files") %
+                util::DlgFilter({ "*" }, true);
+        case MEDIA_CDROM:
+            return MediaMenu::tr("CD-ROM images") % util::DlgFilter(QStringList({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })) % MediaMenu::tr("Archives") % util::DlgFilter(archive_extensions) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+        case MEDIA_RDISK:
+            return MediaMenu::tr("All images") % util::DlgFilter(QStringList({ "im?", "rdi", "sdi", "zdi" }) + archive_extensions) %
+                MediaMenu::tr("Removable disk images") % util::DlgFilter({ "im?", "rdi", "sdi", "zdi" }) %
+                MediaMenu::tr("Archives") % util::DlgFilter(archive_extensions) %
+                MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+        case MEDIA_MO:
+            return MediaMenu::tr("MO images") % util::DlgFilter({ "im?", "mdi" }) % MediaMenu::tr("Archives") % util::DlgFilter(archive_extensions) %
+                MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+        case MEDIA_TAPE:
+            return MediaMenu::tr("Tape images") % util::DlgFilter({ "tap" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+        case MEDIA_MD:
+            return MediaMenu::tr("MD DATA images") % util::DlgFilter({ "img" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+        default:
+            return MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+    }
+}
 
 MediaMenu::MediaMenu(QWidget *parent)
     : QObject(parent)
 {
     parentWidget = parent;
     snapshotPaths();
+    restorePlaylists();
 }
 
 /* Reports a failed folder mount, or the files a folder mount left out. capacity words FAT_IMAGE_FULL. */
@@ -272,8 +316,10 @@ MediaMenu::mediaChanged()
         for (int id = 0; mask != 0; id++, mask >>= 1) {
             if (!(mask & 1))
                 continue;
+            const bool other = currentPath(kind, id) != lastPaths[k][id];
             recordHistory(kind, id);
             updateMenu(kind, id);
+            playlistFollow(kind, id, other);
             ui_sb_update_tip(statusTag(kind, id));
         }
     }
@@ -298,6 +344,12 @@ MediaMenu::refresh(QMenu *parentMenu)
 
     parentMenu->clear();
     cassetteMenu = nullptr;
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        const auto kind = static_cast<media_kind_t>(k);
+        playlistActions[k].clear();
+        for (int id = 0; id < media_drive_count(kind); id++)
+            playlistFollow(kind, id, false);
+    }
 
     if (MachineStatus::hasCassette()) {
         cassetteMenu   = parentMenu->addMenu("");
@@ -306,6 +358,8 @@ MediaMenu::refresh(QMenu *parentMenu)
         cassetteMenu->addSeparator();
         cassetteMenu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this]() { cassetteSelectImage(false); });
         cassetteMenu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, WriteProtectedBrowse), tr("Existing image (&Write-protected)…"), [this]() { cassetteSelectImage(true); });
+        cassetteMenu->addSeparator();
+        addPlaylistActions(cassetteMenu, MEDIA_CASSETTE, 0, img_icon);
         cassetteMenu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             cassetteImageHistoryPos[slot] = cassetteMenu->children().count();
@@ -333,6 +387,8 @@ MediaMenu::refresh(QMenu *parentMenu)
             QIcon img_icon = QIcon(":/settings/qt/icons/cartridge_image.ico");
             menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Image…"), [this, i]() { cartridgeSelectImage(i); });
             menu->addSeparator();
+            addPlaylistActions(menu, MEDIA_CARTRIDGE, i, img_icon);
+            menu->addSeparator();
             for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
                 cartridgeImageHistoryPos[slot] = menu->children().count();
                 menu->addAction(img_icon, tr("Image %1").arg(slot), [this, i, slot]() { cartridgeMenuSelect(i, slot); })->setCheckable(false);
@@ -358,6 +414,8 @@ MediaMenu::refresh(QMenu *parentMenu)
             if (!path.isEmpty())
                 floppyMount(i, path, false);
         });
+        menu->addSeparator();
+        addPlaylistActions(menu, MEDIA_FLOPPY, i, img_icon);
         menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             floppyImageHistoryPos[slot] = menu->children().count();
@@ -392,6 +450,8 @@ MediaMenu::refresh(QMenu *parentMenu)
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Image…"), [this, i]() { cdromMount(i, 0, nullptr); })->setCheckable(false);
         menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("&Folder…"), [this, i]() { cdromMount(i, 1, nullptr); })->setCheckable(false);
+        menu->addSeparator();
+        addPlaylistActions(menu, MEDIA_CDROM, i, img_icon);
         menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             cdromImageHistoryPos[i][slot] = menu->children().count();
@@ -486,6 +546,8 @@ MediaMenu::refresh(QMenu *parentMenu)
                 rdiskMount(i, path, false);
         });
         menu->addSeparator();
+        addPlaylistActions(menu, MEDIA_RDISK, i, img_icon);
+        menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             rdiskImageHistoryPos[slot] = menu->children().count();
             menu->addAction(img_icon, tr("Image %1").arg(slot), [this, i, slot]() { rdiskReload(i, slot); })->setCheckable(false);
@@ -511,6 +573,8 @@ MediaMenu::refresh(QMenu *parentMenu)
                 moMount(i, path, false);
         });
         menu->addSeparator();
+        addPlaylistActions(menu, MEDIA_MO, i, img_icon);
+        menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             moImageHistoryPos[slot] = menu->children().count();
             menu->addAction(img_icon, tr("Image %1").arg(slot), [this, i, slot]() { moReload(i, slot); })->setCheckable(false);
@@ -531,6 +595,8 @@ MediaMenu::refresh(QMenu *parentMenu)
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { tapeSelectImage(i, false); });
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, WriteProtectedBrowse), tr("Existing image (&Write-protected)…"), [this, i]() { tapeSelectImage(i, true); });
         menu->addSeparator();
+        addPlaylistActions(menu, MEDIA_TAPE, i, img_icon);
+        menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             tapeImageHistoryPos[slot] = menu->children().count();
             menu->addAction(img_icon, tr("Image %1").arg(slot), [this, i, slot]() { tapeReload(i, slot); })->setCheckable(false);
@@ -550,6 +616,8 @@ MediaMenu::refresh(QMenu *parentMenu)
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { mdSelectImage(i, false); });
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, WriteProtectedBrowse), tr("Existing image (&Write-protected)…"), [this, i]() { mdSelectImage(i, true); });
+        menu->addSeparator();
+        addPlaylistActions(menu, MEDIA_MD, i, img_icon);
         menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             mdImageHistoryPos[slot] = menu->children().count();
@@ -595,6 +663,222 @@ MediaMenu::refresh(QMenu *parentMenu)
     }
 }
 
+/* The #BEIGE-MEDIA name of a kind of drive. */
+static QString
+playlistKindName(media_kind_t kind)
+{
+    switch (kind) {
+        case MEDIA_CASSETTE:
+            return QStringLiteral("cassette");
+        case MEDIA_CARTRIDGE:
+            return QStringLiteral("cartridge");
+        case MEDIA_FLOPPY:
+        default:
+            return QStringLiteral("floppy");
+        case MEDIA_CDROM:
+            return QStringLiteral("optical");
+        case MEDIA_RDISK:
+            return QStringLiteral("removable-disk");
+        case MEDIA_MO:
+            return QStringLiteral("mo");
+        case MEDIA_TAPE:
+            return QStringLiteral("tape");
+        case MEDIA_MD:
+            return QStringLiteral("md-data");
+    }
+}
+
+/* Every drive's menu gets the same actions, hidden or not, as the menus find their own by position. */
+void
+MediaMenu::addPlaylistActions(QMenu *menu, media_kind_t kind, int id, const QIcon &icon)
+{
+    PlaylistActions a;
+
+    menu->addAction(getIconWithIndicator(icon, pixmap_size, QIcon::Normal, New), tr("New p&laylist…"), [this, kind, id]() { playlistNew(kind, id); });
+    menu->addAction(getIconWithIndicator(icon, pixmap_size, QIcon::Normal, Browse), tr("Existing pla&ylist…"), [this, kind, id]() { playlistSelect(kind, id); });
+    menu->addSeparator();
+    a.title = menu->addAction(QString());
+    a.title->setEnabled(false);
+    a.previous = menu->addAction(QIcon(":/settings/qt/icons/rewind.ico"), QString(), [this, kind, id]() { playlistStep(kind, id, -1); });
+    a.next     = menu->addAction(QIcon(":/settings/qt/icons/fast_forward.ico"), QString(), [this, kind, id]() { playlistStep(kind, id, 1); });
+    a.close    = menu->addAction(tr("&Close playlist"), [this, kind, id]() { playlistClose(kind, id); });
+
+    playlistActions[kind][id] = a;
+    playlistUpdateMenu(kind, id);
+}
+
+void
+MediaMenu::playlistUpdateMenu(media_kind_t kind, int id)
+{
+    if (!playlistActions[kind].contains(id))
+        return;
+
+    const PlaylistActions a      = playlistActions[kind][id];
+    const MediaPlaylist  &pl     = playlists[kind][id];
+    const bool            loaded = !pl.items.isEmpty();
+    const QString         path   = QString::fromUtf8(media_playlists[kind][id].path);
+
+    for (auto *action : { a.title, a.previous, a.next, a.close })
+        action->setVisible(!path.isEmpty());
+    if (path.isEmpty())
+        return;
+
+    /* A file's name, its ampersands kept from becoming a shortcut. */
+    const auto name = [](const QString &file) {
+        return QFileInfo(file).fileName().replace("&", "&&");
+    };
+
+    a.title->setText(loaded ? tr("Playlist: %1 (%2 of %3)").arg(name(path), QString::number(pl.pos + 1), QString::number(pl.items.size()))
+                            : tr("Playlist: %1 (not available)").arg(name(path)));
+    a.previous->setEnabled(loaded && (pl.pos > 0));
+    a.previous->setText(a.previous->isEnabled() ? tr("&Previous image: %1").arg(name(pl.items.at(pl.pos - 1))) : tr("&Previous image"));
+    a.next->setEnabled(loaded && (pl.pos < (pl.items.size() - 1)));
+    a.next->setText(a.next->isEnabled() ? tr("Nex&t image: %1").arg(name(pl.items.at(pl.pos + 1))) : tr("Nex&t image"));
+}
+
+/* Loads the playlists the configuration names. One that can't be used any more stays named in the menu,
+   without its images, rather than holding up the start with a message. */
+void
+MediaMenu::restorePlaylists()
+{
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        const auto kind = static_cast<media_kind_t>(k);
+        for (int id = 0; id < media_drive_count(kind); id++) {
+            const media_playlist_t &saved = media_playlists[k][id];
+            MediaPlaylist          &pl    = playlists[k][id];
+
+            if (!saved.path[0])
+                continue;
+            const QString error = pl.load(QString::fromUtf8(saved.path), playlistKindName(kind));
+            if (error.isEmpty())
+                pl.pos = qBound(0, saved.pos, static_cast<int>(pl.items.size()) - 1);
+            else
+                pclog("Playlist %s not loaded: %s\n", saved.path, error.toUtf8().constData());
+        }
+    }
+}
+
+void
+MediaMenu::playlistNew(media_kind_t kind, int id)
+{
+    PlaylistDialog dialog(playlistKindName(kind), imageFilter(kind), getMediaOpenDirectory(), parentWidget);
+
+    if (dialog.exec() == QDialog::Accepted)
+        playlistLoad(kind, id, dialog.fileName());
+}
+
+void
+MediaMenu::playlistSelect(media_kind_t kind, int id)
+{
+    const QString filename = QFileDialog::getOpenFileName(parentWidget, QString(), getMediaOpenDirectory(), MediaPlaylist::fileFilter());
+
+    if (!filename.isEmpty())
+        playlistLoad(kind, id, filename);
+}
+
+/* Loads a playlist and mounts its first image. One that can't be used changes nothing. */
+void
+MediaMenu::playlistLoad(media_kind_t kind, int id, const QString &filename)
+{
+    MediaPlaylist pl;
+    QString       error = pl.load(filename, playlistKindName(kind));
+
+    if (error.isEmpty() && (pl.path.toUtf8().size() >= MAX_IMAGE_PATH_LEN))
+        error = tr("The path is too long.");
+    if (!error.isEmpty()) {
+        QMessageBox::critical(parentWidget, tr("Unable to load the playlist"),
+                              QDir::toNativeSeparators(filename) + "\n\n" + error);
+        return;
+    }
+
+    playlists[kind][id] = pl;
+    qstrncpy(media_playlists[kind][id].path, pl.path.toUtf8().constData(), MAX_IMAGE_PATH_LEN);
+    playlistMount(kind, id, 0);
+}
+
+void
+MediaMenu::playlistStep(media_kind_t kind, int id, int by)
+{
+    const int pos = playlists[kind][id].pos + by;
+
+    if ((pos >= 0) && (pos < playlists[kind][id].items.size()))
+        playlistMount(kind, id, pos);
+}
+
+/* Puts an image of the playlist in the drive. The position moves even if the image can't be mounted, so that
+   the images past it stay within reach. */
+void
+MediaMenu::playlistMount(media_kind_t kind, int id, int pos)
+{
+    const QString  path   = playlists[kind][id].items.at(pos);
+    media_status_t status = { FAT_IMAGE_OK, 0 };
+    media_result_t result = MEDIA_ERR_LOAD;
+    const bool     exists = QFileInfo::exists(path);
+
+    playlists[kind][id].pos       = pos;
+    media_playlists[kind][id].pos = pos;
+    if (exists)
+        result = media_mount(kind, id, path.toUtf8().constData(), 0, &status);
+    config_save();
+    playlistUpdateMenu(kind, id);
+
+    if (!exists)
+        QMessageBox::critical(parentWidget, tr("Unable to mount the image"), tr("The image was not found:") + "\n\n" + QDir::toNativeSeparators(path));
+    else if ((result != MEDIA_OK) && (result != MEDIA_ERR_FOLDER))
+        QMessageBox::critical(parentWidget, tr("Unable to mount the image"), QDir::toNativeSeparators(path));
+    else
+        reportMount(result, status, (kind == MEDIA_FLOPPY) ? tr("The contents exceed the capacity of the configured floppy drive.") : folderMountError(FAT_IMAGE_FULL));
+}
+
+void
+MediaMenu::playlistClose(media_kind_t kind, int id)
+{
+    playlists[kind][id]               = MediaPlaylist();
+    media_playlists[kind][id].path[0] = 0;
+    media_playlists[kind][id].pos     = 0;
+    config_save();
+    playlistUpdateMenu(kind, id);
+}
+
+/* Keeps a drive's playlist in step with what is in the drive, wherever that came from (the menus, a drop,
+   automation, the guest, the settings). One of the playlist's images: the playlist goes on from there.
+   Any other medium: the playlist is closed. An empty drive, after an eject or an image that would not load,
+   keeps it. changed is whether the medium is another one than before: a playlist whose images could not be
+   read can't be compared, and is closed only then. */
+void
+MediaMenu::playlistFollow(media_kind_t kind, int id, bool changed)
+{
+    MediaPlaylist &pl   = playlists[kind][id];
+    QString        path = currentPath(kind, id);
+
+    if (!media_playlists[kind][id].path[0] || path.isEmpty())
+        return;
+    if (pl.items.isEmpty()) {
+        if (changed)
+            playlistClose(kind, id);
+        return;
+    }
+
+    if (path.startsWith("wp://"))
+        path.remove(0, 5);
+    const QFileInfo current(path);
+    const auto      isCurrent = [&](int pos) { return QFileInfo(pl.items.at(pos)) == current; };
+
+    /* First where the playlist is: an image may be in it twice. */
+    if (isCurrent(pl.pos))
+        return;
+    for (int pos = 0; pos < pl.items.size(); pos++) {
+        if (isCurrent(pos)) {
+            pl.pos                        = pos;
+            media_playlists[kind][id].pos = pos;
+            config_save();
+            playlistUpdateMenu(kind, id);
+            return;
+        }
+    }
+    playlistClose(kind, id);
+}
+
 void
 MediaMenu::cassetteNewImage()
 {
@@ -617,7 +901,7 @@ MediaMenu::cassetteSelectImage(bool wp)
     auto filename = QFileDialog::getOpenFileName(parentWidget,
                                                  QString(),
                                                  getMediaOpenDirectory(),
-                                                 tr("Cassette images") % util::DlgFilter({ "pcm", "raw", "wav", "cas" }) % tr("All files") % util::DlgFilter({ "*" }, true));
+                                                 imageFilter(MEDIA_CASSETTE));
 
     if (!filename.isEmpty())
         cassetteMount(filename, wp);
@@ -687,7 +971,7 @@ MediaMenu::cartridgeSelectImage(int i)
         parentWidget,
         QString(),
         getMediaOpenDirectory(),
-        tr("Cartridge images") % util::DlgFilter({ "a", "b", "jrc" }) % tr("All files") % util::DlgFilter({ "*" }, true));
+        imageFilter(MEDIA_CARTRIDGE));
 
     if (filename.isEmpty()) {
         return;
@@ -761,20 +1045,7 @@ MediaMenu::floppySelectImage(int i, bool wp)
         parentWidget,
         QString(),
         getMediaOpenDirectory(),
-        tr("All images") %
-        util::DlgFilter(QStringList({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","pfi","pri","psi","raw","scp","td0","*fd?","mfm","xdf" }) + archive_extensions) %
-        tr("Advanced sector images") %
-        util::DlgFilter({ "imd","json","psi","td0" }) %
-        tr("Basic sector images") %
-        util::DlgFilter({ "0??","1??","??0","bin","cq?","d??","flp","hdm","im?","xdf","*fd?" }) %
-        tr("Flux images") %
-        util::DlgFilter({ "fdi","pfi","raw","scp" }) %
-        tr("Surface images") %
-        util::DlgFilter({ "86f","mfm","pri" }) %
-        tr("Archives") %
-        util::DlgFilter(archive_extensions) %
-        tr("All files") %
-        util::DlgFilter({ "*" }, true));
+        imageFilter(MEDIA_FLOPPY));
 
     if (!filename.isEmpty())
         floppyMount(i, filename, wp);
@@ -879,7 +1150,7 @@ MediaMenu::cdromMount(int i, int dir, const QString &arg)
     else {
         filename = QFileDialog::getOpenFileName(parentWidget, QString(),
                                                 getMediaOpenDirectory(),
-                                                tr("CD-ROM images") % util::DlgFilter(QStringList({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })) % tr("Archives") % util::DlgFilter(archive_extensions) % tr("All files") % util::DlgFilter({ "*" }, true));
+                                                imageFilter(MEDIA_CDROM));
     }
 
     if (filename.isEmpty())
@@ -1194,10 +1465,7 @@ MediaMenu::rdiskSelectImage(int i, bool wp)
         parentWidget,
         QString(),
         QString(),
-        tr("All images") % util::DlgFilter(QStringList({ "im?", "rdi", "sdi", "zdi" }) + archive_extensions) %
-        tr("Removable disk images") % util::DlgFilter({ "im?", "rdi", "sdi", "zdi" }) %
-        tr("Archives") % util::DlgFilter(archive_extensions) %
-        tr("All files") % util::DlgFilter({ "*" }, true));
+        imageFilter(MEDIA_RDISK));
 
     if (!filename.isEmpty())
         rdiskMount(i, filename, wp);
@@ -1321,8 +1589,7 @@ MediaMenu::moSelectImage(int i, bool wp)
         parentWidget,
         QString(),
         getMediaOpenDirectory(),
-        tr("MO images") % util::DlgFilter({ "im?", "mdi" }) % tr("Archives") % util::DlgFilter(archive_extensions) %
-        tr("All files") % util::DlgFilter({ "*" }, true));
+        imageFilter(MEDIA_MO));
 
     if (!filename.isEmpty())
         moMount(i, filename, wp);
@@ -1372,7 +1639,7 @@ MediaMenu::tapeSelectImage(int i, bool wp)
         parentWidget,
         QString(),
         getMediaOpenDirectory(),
-        tr("Tape images") % util::DlgFilter({ "tap" }) % tr("All files") % util::DlgFilter({ "*" }, true));
+        imageFilter(MEDIA_TAPE));
 
     if (!filename.isEmpty())
         tapeMount(i, filename, wp);
@@ -1460,7 +1727,7 @@ MediaMenu::mdSelectImage(int i, bool wp)
         parentWidget,
         QString(),
         getMediaOpenDirectory(),
-        tr("MD DATA images") % util::DlgFilter({ "img" }) % tr("All files") % util::DlgFilter({ "*" }, true));
+        imageFilter(MEDIA_MD));
 
     if (!filename.isEmpty())
         mdMount(i, filename, wp);

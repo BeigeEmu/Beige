@@ -103,6 +103,7 @@
 #include <beige/vfio.h>
 #include <beige/weitek.h>
 #include <beige/fat_image.h>
+#include <beige/media.h>
 
 #ifndef USE_SDL_UI
 /* Deliberate to not make the beige.h header kitchen-sink. */
@@ -1820,6 +1821,48 @@ load_image_file(char *dest, char *p, uint8_t *ui_wp)
         free(above);
 
     return ret;
+}
+
+/* The names of the kinds of removable drives in [Media playlists]. */
+static const char *const media_playlist_kinds[MEDIA_KIND_MAX] = {
+    [MEDIA_CASSETTE]  = "cassette",
+    [MEDIA_CARTRIDGE] = "cartridge",
+    [MEDIA_FLOPPY]    = "fdd",
+    [MEDIA_CDROM]     = "cdrom",
+    [MEDIA_RDISK]     = "rdisk",
+    [MEDIA_MO]        = "mo",
+    [MEDIA_TAPE]      = "tape",
+    [MEDIA_MD]        = "md",
+};
+
+/* Load "Media playlists" section. */
+static void
+load_media_playlists(void)
+{
+    ini_section_t cat = ini_find_section(config, "Media playlists");
+    char          temp[64];
+
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        for (int c = 0; c < media_drive_count((media_kind_t) k); c++) {
+            media_playlist_t *pl = &media_playlists[k][c];
+            char             *p;
+
+            pl->path[0] = 0x00;
+            pl->pos     = 0;
+
+            snprintf(temp, sizeof(temp), "%s_%02i_playlist", media_playlist_kinds[k], c + 1);
+            p = ini_section_get_string(cat, temp, NULL);
+            if ((p == NULL) || (p[0] == 0x00))
+                continue;
+            if (load_image_file(pl->path, p, NULL)) {
+                pl->path[0] = 0x00;
+                continue;
+            }
+
+            snprintf(temp, sizeof(temp), "%s_%02i_playlist_position", media_playlist_kinds[k], c + 1);
+            pl->pos = ini_section_get_int(cat, temp, 0);
+        }
+    }
 }
 
 /* Load "Storage Controllers" section. */
@@ -3700,6 +3743,7 @@ config_load(void)
         load_hard_disks();              /* Hard disks */
         load_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
         load_other_removable_devices(); /* Other removable devices */
+        load_media_playlists();         /* Media playlists */
         load_other_peripherals();       /* Other peripherals */
 #ifndef USE_SDL_UI
         load_gl3_shaders();             /* GL3 Shaders */
@@ -4921,6 +4965,34 @@ save_image_file(char *cat, char *var, char *src)
         free(above);
 }
 
+/* Save "Media playlists" section. */
+static void
+save_media_playlists(void)
+{
+    ini_section_t cat = ini_find_or_create_section(config, "Media playlists");
+    char          temp[64];
+
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        for (int c = 0; c < media_drive_count((media_kind_t) k); c++) {
+            media_playlist_t *pl = &media_playlists[k][c];
+
+            snprintf(temp, sizeof(temp), "%s_%02i_playlist", media_playlist_kinds[k], c + 1);
+            if (pl->path[0] == 0x00)
+                ini_section_delete_var(cat, temp);
+            else
+                save_image_file(cat, temp, pl->path);
+
+            snprintf(temp, sizeof(temp), "%s_%02i_playlist_position", media_playlist_kinds[k], c + 1);
+            if ((pl->path[0] == 0x00) || (pl->pos == 0))
+                ini_section_delete_var(cat, temp);
+            else
+                ini_section_set_int(cat, temp, pl->pos);
+        }
+    }
+
+    ini_delete_section_if_empty(config, cat);
+}
+
 /* Save "Storage Controllers" section. */
 static void
 save_storage_controllers(void)
@@ -5981,6 +6053,7 @@ config_save(void)
     save_hard_disks();              /* Hard disks */
     save_floppy_and_cdrom_drives(); /* Floppy and CD-ROM drives */
     save_other_removable_devices(); /* Other removable devices */
+    save_media_playlists();         /* Media playlists */
     save_other_peripherals();       /* Other peripherals */
 #ifndef USE_SDL_UI
     save_gl3_shaders();             /* GL3 Shaders */

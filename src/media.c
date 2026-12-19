@@ -43,6 +43,8 @@ static const media_ops_t *const media_ops[MEDIA_KIND_MAX] = {
     [MEDIA_MD]        = &md_media_ops,
 };
 
+media_playlist_t media_playlists[MEDIA_KIND_MAX][MEDIA_DRIVES_MAX];
+
 /* Drives changed since the frontend last looked, one mask per kind (one bit per drive, so at most 32). */
 static atomic_uint changed[MEDIA_KIND_MAX];
 
