@@ -7,6 +7,8 @@ extern "C" {
 #include <beige/beige.h>
 }
 
+#include "qt_speedlight.hpp"
+
 class QComboBox;
 class QPushButton;
 
@@ -28,6 +30,13 @@ public:
     void save(int soft);
 
     bool isLightPenUsable();
+
+    /* Beige: the video cards for the speed light, as the page has them, or
+       as saved while there is no page. */
+    static void speedQuery(const SettingsDisplay *page, int machineId, SpeedLight::Machine &m);
+
+signals:
+    void speedChanged();
 
 public slots:
     void onCurrentMachineChanged(int machineId);

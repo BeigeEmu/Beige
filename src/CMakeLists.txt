@@ -46,6 +46,8 @@ add_executable(Beige
     ppi.c
     pci.c
     hwreport.c
+    hostspeed.c
+    hostspeed_estimate.c
     eisa.c
     mca.c
     # Beige: of upstream's USB stack only the device core and the hub

@@ -11,6 +11,18 @@ if(BUILD_TESTING)
     )
     target_link_libraries(ini_tests PRIVATE GTest::gtest_main)
 
+    # Beige: the speed light's estimate alone.
+    add_executable(hostspeed_estimate_tests
+        hostspeed_estimate_test.cpp
+        ../../src/hostspeed_estimate.c
+    )
+    target_include_directories(hostspeed_estimate_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(hostspeed_estimate_tests PRIVATE GTest::gtest_main)
+
     add_executable(pc_block_tests
         pc_block_test.cpp
     )
@@ -56,6 +68,7 @@ if(BUILD_TESTING)
     target_link_libraries(random_tests PRIVATE GTest::gtest_main)
 
     include(GoogleTest)
+    gtest_discover_tests(hostspeed_estimate_tests)
     gtest_discover_tests(ini_tests)
     gtest_discover_tests(pc_block_tests)
     gtest_discover_tests(random_tests)

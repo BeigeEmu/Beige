@@ -1,0 +1,47 @@
+#version 450
+/* Beige: the host speed test's batch (hostspeed_gpu.c): a 640x480x16 frame of
+   textured, blended pixels, with the integer arithmetic and the memory
+   accesses the cards' kernels have. Regenerate hostspeed_gpu_spv.h with
+   scripts/regen-hostspeed-gpu-spv.sh. */
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer Mem { uint mem[]; };
+layout(std430, binding = 1) readonly buffer Texm { uint texm[]; };
+layout(push_constant) uniform PC { uint words; uint pass; };
+
+uint
+texel(uint u, uint v)
+{
+    uint a = ((v & 255u) << 8) | (u & 255u);
+    return (mem[640u * 480u + (a >> 1)] >> ((a & 1u) * 16u)) & 0xffffu;
+}
+
+uint
+pixel(uint x, uint y, uint dst)
+{
+    uint u  = x * 37u + pass * 11u;
+    uint v  = y * 41u + pass * 7u;
+    uint fu = u & 31u;
+    uint fv = v & 31u;
+    uint r  = 0u;
+    for (uint i = 0u; i < 4u; i++) {
+        uint c = texel((u >> 5) + (i & 1u), (v >> 5) + (i >> 1));
+        uint w = ((i & 1u) != 0u ? fu : 32u - fu) * ((i >> 1) != 0u ? fv : 32u - fv);
+        r += (((c >> 11) & 31u) * w >> 10 << 11) + (((c >> 5) & 63u) * w >> 10 << 5) + ((c & 31u) * w >> 10);
+    }
+    return (((r >> 1) & 0x7befu) + ((dst >> 1) & 0x7befu)) & 0xffffu;
+}
+
+void
+main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= words)
+        return;
+    uint d = mem[i];
+    for (uint n = 0u; n < 4u; n++) {
+        uint x = (i * 2u) % 640u;
+        uint y = (i * 2u) / 640u + n * 16u;
+        d = pixel(x, y, d & 0xffffu) | (pixel(x + 1u, y, d >> 16) << 16);
+    }
+    mem[i] = d;
+}

@@ -27,6 +27,7 @@
 #include <QStandardItemModel>
 #include <QCompleter>
 #include <QSignalBlocker>
+#include <QThread>
 #include <QTimer>
 #include <QDate>
 #include <QDir>
@@ -223,6 +224,13 @@ SettingsMachine::SettingsMachine(QWidget *parent)
     ui->checkBoxPentiumF00F->setChecked(cpu_pentium_f00f ? true : false);
     ui->checkBoxWeitek->setChecked(weitek_fpu ? true : false);
 
+    /* Beige: the speed light */
+    connect(ui->comboBoxSpeed, &QComboBox::currentIndexChanged, this, &SettingsMachine::speedChanged);
+    connect(ui->comboBoxProcessors, &QComboBox::currentIndexChanged, this, &SettingsMachine::speedChanged);
+    connect(ui->comboBoxProcessorThreads, &QComboBox::currentIndexChanged, this, &SettingsMachine::speedChanged);
+    connect(ui->checkBoxDynamicRecompiler, &QCheckBox::toggled, this, &SettingsMachine::speedChanged);
+    connect(ui->checkBoxFPUSoftfloat, &QCheckBox::toggled, this, &SettingsMachine::speedChanged);
+
 #ifndef USE_DYNAREC
     ui->checkBoxDynamicRecompiler->setEnabled(false);
     ui->checkBoxDynamicRecompiler->setVisible(false);
@@ -309,6 +317,24 @@ int
 SettingsMachine::currentMachineId() const
 {
     return ui->comboBoxMachine->currentData().toInt();
+}
+
+void
+SettingsMachine::speedQuery(SpeedLight::Machine &m) const
+{
+    if ((ui->comboBoxCPU->currentIndex() < 0) || (ui->comboBoxSpeed->currentIndex() < 0))
+        return;
+
+    const CPU &c = cpu_families[ui->comboBoxCPU->currentData().toInt()].cpus[ui->comboBoxSpeed->currentData().toInt()];
+
+    m.query.cpu_type     = (int) c.cpu_type;
+    m.query.mhz          = c.rspeed / 1e6;
+    m.query.recompiler   = ui->checkBoxDynamicRecompiler->isChecked();
+    m.query.processors   = ui->comboBoxProcessors->isEnabled() ? ui->comboBoxProcessors->currentData().toInt() : 1;
+    m.query.in_turns     = (ui->comboBoxProcessorThreads->currentData().toInt() == CPU_SMP_MODE_TURNS) ||
+                           (ui->comboBoxProcessorThreads->currentData().toInt() == CPU_SMP_MODE_LOCKSTEP);
+    m.query.host_threads = QThread::idealThreadCount();
+    m.softFloat          = ui->checkBoxFPUSoftfloat->isChecked();
 }
 
 uint32_t
@@ -648,6 +674,9 @@ SettingsMachine::on_comboBoxSpeed_currentIndexChanged(int index)
         ui->comboBoxFPU->setCurrentIndex(selectedFpuRow);
         fpuSignals.unblock();
         on_comboBoxFPU_currentIndexChanged(ui->comboBoxFPU->currentIndex());
+
+        /* The lists are refilled with their signals blocked. */
+        emit speedChanged();
     }
 }
 

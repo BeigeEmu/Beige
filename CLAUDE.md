@@ -4291,6 +4291,15 @@ v1aud-dos`, F8 ->
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
   `vgacore_legacy_forced()` at init.
   Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
+- Speed light in Settings (2026-12-20, branch `speed-light`): green, orange or red at the bottom left for how likely the host is to
+  keep the chosen machine at 100% (`qt_speedlight.cpp`, in the dialog's footer: `PagedDialog::setFooterWidget()`). The test is a hidden
+  `Beige.exe --host-speed <file>` (`hostspeed.c`: a bare CPU and 16 MB, no ROMs or board; about 2 s; `--host-speed-check` compares the
+  recompiler with the interpreter), as the emulator's state is global. Its guest code is `tools/hostspeed/` (`build.sh` makes
+  `hostspeed_guest.h`), its Vulkan test `video/hostspeed_gpu.comp` (`scripts/regen-hostspeed-gpu-spv.sh`). The result is the host's, not a
+  machine's, so it is kept in `host-speed.ini` in the per-user Beige folder, not in `beige.cfg`. The estimate and the video cards' figures are in `hostspeed_estimate.c`: add a
+  card there when it has been timed. Changing the guest code, the shader or the recompiler's speed needs `HOSTSPEED_VERSION` raised and
+  the `HOSTSPEED_REF_*` values measured again on the i7-12700K with no build running. The timer list may not go empty: a bare CPU
+  needs two timers. Test: HostspeedEstimate. Report: `F:\Claude\Beige\Reports\Speed light in Settings 2026-12-20.md`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

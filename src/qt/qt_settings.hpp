@@ -71,6 +71,9 @@ private:
         PAGE_COUNT
     };
 
+    /* Beige: the speed light follows what the pages hold. */
+    void updateSpeedLight();
+
     void aboutToShowPage(int index) override;
     void placePage(int index, QWidget *page);
     void ensurePage(int index);
@@ -88,6 +91,7 @@ private:
     SettingsOtherRemovable     *otherRemovable;
     SettingsOtherPeripherals   *otherPeripherals;
     class SettingsModems *modems = nullptr;
+    class SpeedLight     *speedLight = nullptr;
 
     friend class SettingsMachine;
     friend class SettingsDisplay;

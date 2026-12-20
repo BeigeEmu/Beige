@@ -7,6 +7,8 @@
 #include <QHash>
 #include <QWidget>
 
+#include "qt_speedlight.hpp"
+
 namespace Ui {
 class SettingsMachine;
 }
@@ -30,8 +32,12 @@ public:
     /* The machine selected on the page, saved or not. */
     int  currentMachineId() const;
 
+    /* Beige: the processor part of the speed light's question, as the page has it. */
+    void speedQuery(SpeedLight::Machine &m) const;
+
 signals:
     void currentMachineChanged(int machineId);
+    void speedChanged();
 
 private slots:
     void on_pushButtonConfigure_clicked();

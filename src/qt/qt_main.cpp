@@ -60,6 +60,7 @@ Q_IMPORT_PLUGIN(QWindowsVistaStylePlugin)
 extern "C" {
 #include <beige/fs_name.h>
 #include <beige/beige.h>
+#include <beige/hostspeed.h>
 #include <beige/config.h>
 #include <beige/plat.h>
 #include <beige/ui.h>
@@ -504,6 +505,13 @@ static std::thread *main_thread;
 int
 main(int argc, char *argv[])
 {
+    /* Beige: the host speed test, in a process of its own (qt_speedlight.cpp) */
+    {
+        const int ret = hostspeed_main(argc, argv);
+        if (ret >= 0)
+            return ret;
+    }
+
     fs_codepage_init();
 #ifdef Q_OS_WINDOWS
     /* Check if Windows supports UTF-8 */
