@@ -2265,6 +2265,22 @@ blit_frame(svga_t *svga)
     if ((timer_get_now_u64() - p->blit_time) < (2000ULL * TIMER_USEC))
         return;
     p->blit_time = timer_get_now_u64();
+    if (svga->dpms) {
+        /* A card's syncs are off: the monitor sleeps, its screen black. */
+        if (!m->mon_dpms) {
+            video_wait_for_buffer_monitor(m);
+            if (m->target_buffer && m->target_buffer->dat)
+                memset(m->target_buffer->dat, 0, (size_t) m->target_buffer->w * m->target_buffer->h * 4);
+            video_blit_memtoscreen_monitor(0, 0, m->mon_xsize, m->mon_ysize, m);
+            m->mon_dpms = 1;
+        }
+        p->blit_pending = 0;
+        return;
+    }
+    if (m->mon_dpms) {
+        m->mon_dpms = 0;
+        p->reg_gen++; /* every line again */
+    }
     if (c->frame_done) {
         c->frame_done(svga, c->frame_priv);
         p->blit_pending = 0;
