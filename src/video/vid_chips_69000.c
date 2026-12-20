@@ -38,6 +38,7 @@
 #include <beige/bswap.h>
 #include <assert.h>
 #include <beige/debug_cmd.h>
+#include <beige/vid_vga_core.h>
 
 #pragma pack(push, 1)
 typedef struct chips_69000_bitblt_t
@@ -85,8 +86,8 @@ typedef struct chips_69000_bitblt_t
 #pragma pack(pop)
 
 typedef struct chips_69000_t {
+    svga_t        svga; /* first: the linear handlers take this struct as an svga_t */
     struct chips_69000_t *reset_state;
-    svga_t        svga;
     uint8_t       pci_conf_status;
     uint8_t       slot, irq_state;
     uint8_t       pci_line_interrupt;
@@ -139,8 +140,8 @@ typedef struct chips_69000_t {
         /* Byte counter for BitBLT port writes. */
         uint8_t bytes_written;
         uint8_t bytes_skip;
-        uint32_t mono_bytes_pitch;
         uint8_t mono_bits_skip_left;
+        int mono_discard; /* the first line's initial discard */
         uint32_t bytes_counter;
         uint32_t bytes_in_line_written;
         uint8_t bytes_port[256];
@@ -179,6 +180,18 @@ typedef struct chips_69000_t {
         uint32_t h_step, v_step;
         uint8_t  cur_buffer;
     } overlay;
+
+    /* The new VGA core (vid_vga_core.c). */
+    int      core;
+    int      blt_slow;    /* tests: no short cuts in the BitBLT engine */
+    uint32_t start_held;  /* CR40 bit 7: the start address shown until it is set */
+    uint8_t  cur[2][8];   /* XRA0-XRA7 and XRA8-XRAF as the display has them this frame */
+    uint8_t  cur_pos[2];  /* how far the four position registers are written, in order */
+    uint8_t  cur_new[2];  /* ... and all were: taken at the next vertical sync */
+    int      ov_frame;    /* the frame the overlay's address is latched for */
+    uint32_t ov_addr;
+    uint32_t ov_pitch;
+    const uint16_t *ov_idx; /* ... the line's DAC indexes, for the colour key of a VGA mode */
 } chips_69000_t;
 
 /* device_t local: bit 0 = on-board, bits 15-8 = the chip. */
@@ -210,6 +223,16 @@ void chips_69000_writel_linear(uint32_t addr, uint32_t val, void *priv);
 void chips_69000_out(uint16_t addr, uint8_t val, void *priv);
 uint8_t chips_69000_in(uint16_t addr, void *priv);
 
+static void    chips_core_out(chips_69000_t *chips, uint16_t addr, uint8_t val);
+static void    chips_core_set_banks(chips_69000_t *chips);
+static void    chips_core_start(chips_69000_t *chips);
+static void    chips_core_cursor_write(chips_69000_t *chips, uint8_t index);
+static void    chips_core_border(chips_69000_t *chips);
+static uint32_t chips_core_cursor_rgb(const chips_69000_t *chips, int i);
+static void    chips_core_vsync(chips_69000_t *chips);
+static void    chips_core_init(chips_69000_t *chips);
+static uint8_t chips_vga_port_in(chips_69000_t *chips, uint16_t addr);
+
 /* Playback memory pointer currently selected by MR20. */
 static uint32_t
 chips_69000_overlay_ptr(chips_69000_t* chips)
@@ -236,6 +259,25 @@ chips_69000_update_overlay(chips_69000_t* chips)
     int            skew_x;
     int            skew_y;
     int            first;
+    int            hdisp     = svga->hdisp;
+    int            dispend   = svga->dispend;
+    int            vsyncstart = svga->vsyncstart - 1;
+    int            vtotal    = svga->vtotal;
+    int            hblank    = (svga->htotal - svga->hblankstart - 1) * svga->char_width;
+    int            interlace = svga->interlace;
+
+    if (chips->core) {
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+
+        if (c == NULL)
+            return;
+        hdisp      = c->hdispend * c->dots;
+        dispend    = c->vdispend;
+        vsyncstart = c->vsync_start;
+        vtotal     = c->vtotal;
+        hblank     = (c->htotal - c->hblank_start - 1) * c->dots;
+        interlace  = c->ext.ilace;
+    }
 
     if ((chips->ext_regs[0x09] & 0x01) && (chips->flat_panel_regs[0x01] & 0x02)) {
         /* In FP mode the window counts in the panel timings, from the end of the panel
@@ -256,25 +298,25 @@ chips_69000_update_overlay(chips_69000_t* chips)
 
         /* The panel centres smaller modes, which are shown here as they are, so the
            centring border is taken off the window as well. */
-        if (((fr[0x40] & 0x03) == 0x03) && ((fp_hdisp << 3) > svga->hdisp))
-            skew_x += ((fp_hdisp << 3) - svga->hdisp) >> 1;
-        if (((fr[0x48] & 0x03) == 0x03) && (fp_vdisp > svga->dispend))
-            skew_y += (fp_vdisp - svga->dispend) >> 1;
+        if (((fr[0x40] & 0x03) == 0x03) && ((fp_hdisp << 3) > hdisp))
+            skew_x += ((fp_hdisp << 3) - hdisp) >> 1;
+        if (((fr[0x48] & 0x03) == 0x03) && (fp_vdisp > dispend))
+            skew_y += (fp_vdisp - dispend) >> 1;
     } else {
         /* On a CRT the window counts from the end of the blanking start character clock
            less the pipeline delay, and from the end of vertical sync, which is how the
            C&T Windows driver programs it. */
-        int vsync_start = svga->vsyncstart - 1;
+        int vsync_start = vsyncstart;
         int vsync_len   = ((svga->crtc[0x11] & 0xf) - vsync_start) & 0xf;
         int vsync_end   = vsync_start + (vsync_len ? vsync_len : 16);
 
-        skew_x = (svga->htotal - svga->hblankstart - 1) * svga->char_width - 9;
-        skew_y = svga->vtotal - vsync_end - 2;
+        skew_x = hblank - 9;
+        skew_y = vtotal - vsync_end - 2;
     }
 
     /* On an interlaced display the window counts frame lines, so the field lines from
        the end of vertical sync count twice. */
-    if (svga->interlace)
+    if (interlace)
         skew_y <<= 1;
 
     x_left   -= skew_x;
@@ -1384,6 +1426,11 @@ chips_69000_recalc_banking(chips_69000_t *chips)
     svga_t* svga = &chips->svga;
     chips->svga.read_bank = chips->svga.write_bank = 0;
 
+    if (chips->core) {
+        chips_core_set_banks(chips);
+        return;
+    }
+
     svga->chain2_write = !(svga->seqregs[0x4] & 4);
     svga->chain4       = (svga->seqregs[0x4] & 8) || (chips->ext_regs[0xA] & 0x4);
     svga->fast         = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) && ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only) && !(svga->adv_flags & FLAG_ADDR_BY8);
@@ -1424,6 +1471,44 @@ chips_65550_vlb_enable(chips_69000_t *chips)
     chips_65550_vlb_recalc_linear(chips);
 }
 
+/* The BitBLT engine's memory: the bytes themselves on the new core, whatever the VGA's
+   data path is set to; through that path on the old one, as it was. Addresses wrap at the
+   memory's end: past 4 MB the linear space is the registers. */
+static inline uint8_t
+chips_blt_readb(uint32_t addr, chips_69000_t *chips)
+{
+    if (chips->core)
+        return chips->svga.vram[addr & chips->svga.vram_mask];
+    return chips_69000_readb_linear(addr & chips->svga.vram_mask, chips);
+}
+
+static inline uint16_t
+chips_blt_readw(uint32_t addr, chips_69000_t *chips)
+{
+    if (chips->core)
+        return chips_blt_readb(addr, chips) | (chips_blt_readb(addr + 1, chips) << 8);
+    return chips_69000_readw_linear(addr & chips->svga.vram_mask, chips);
+}
+
+static inline uint32_t
+chips_blt_readl(uint32_t addr, chips_69000_t *chips)
+{
+    if (chips->core)
+        return chips_blt_readw(addr, chips) | ((uint32_t) chips_blt_readw(addr + 2, chips) << 16);
+    return chips_69000_readl_linear(addr & chips->svga.vram_mask, chips);
+}
+
+static inline void
+chips_blt_writeb(uint32_t addr, uint8_t val, chips_69000_t *chips)
+{
+    if (chips->core) {
+        addr &= chips->svga.vram_mask;
+        chips->svga.vram[addr] = val;
+        vgacore_mark(&chips->svga, addr);
+    } else
+        chips_69000_writeb_linear(addr & chips->svga.vram_mask, val, chips);
+}
+
 void
 chips_69000_process_pixel(chips_69000_t* chips, uint32_t pixel)
 {
@@ -1439,20 +1524,20 @@ chips_69000_process_pixel(chips_69000_t* chips, uint32_t pixel)
     switch (chips->bitblt_running.bytes_per_pixel) {
         case 1: /* 8 bits-per-pixel. */
             {
-                dest_pixel = chips_69000_readb_linear(dest_addr, chips);
+                dest_pixel = chips_blt_readb(dest_addr, chips);
                 break;
             }
         case 2: /* 16 bits-per-pixel. */
             {
-                dest_pixel = chips_69000_readb_linear(dest_addr, chips);
-                dest_pixel |= chips_69000_readb_linear(dest_addr + 1, chips) << 8;
+                dest_pixel = chips_blt_readb(dest_addr, chips);
+                dest_pixel |= chips_blt_readb(dest_addr + 1, chips) << 8;
                 break;
             }
         case 3: /* 24 bits-per-pixel. */
             {
-                dest_pixel = chips_69000_readb_linear(dest_addr, chips);
-                dest_pixel |= chips_69000_readb_linear(dest_addr + 1, chips) << 8;
-                dest_pixel |= chips_69000_readb_linear(dest_addr + 2, chips) << 16;
+                dest_pixel = chips_blt_readb(dest_addr, chips);
+                dest_pixel |= chips_blt_readb(dest_addr + 1, chips) << 8;
+                dest_pixel |= chips_blt_readb(dest_addr + 2, chips) << 16;
                 break;
             }
     }
@@ -1465,9 +1550,10 @@ chips_69000_process_pixel(chips_69000_t* chips, uint32_t pixel)
         if (chips->bitblt_running.bitblt.bitblt_control & (1 << 19))
             pattern_data = 0;
         else
-            pattern_data = chips_69000_readb_linear(chips->bitblt_running.bitblt.pat_addr + ((vert_pat_alignment + (chips->bitblt_running.y & 7)) & 7), chips);
+            pattern_data = chips_blt_readb(chips->bitblt_running.bitblt.pat_addr + ((vert_pat_alignment + (chips->bitblt_running.y & 7)) & 7), chips);
 
-        is_true = !!(pattern_data & (1 << (7 - ((chips->bitblt_running.bitblt.destination_addr + chips->bitblt_running.x) & 7))));
+        /* Beige: whole pixels at 24 bpp too, as the colour patterns count them. */
+        is_true = !!(pattern_data & (1 << (7 - ((chips->bitblt_running.bitblt.destination_addr / ((chips->bitblt_running.bytes_per_pixel == 3) ? 3 : 1) + chips->bitblt_running.x) & 7))));
 
         if (!is_true && (chips->bitblt_running.bitblt.bitblt_control & (1 << 17))) {
             if (chips->bitblt_running.bytes_per_pixel == 2) {
@@ -1482,29 +1568,29 @@ chips_69000_process_pixel(chips_69000_t* chips, uint32_t pixel)
         pattern_pixel &= (1 << (8 * (chips->bitblt_running.bytes_per_pixel))) - 1;
     } else {
         if (chips->bitblt_running.bytes_per_pixel == 1) {
-            pattern_pixel = chips_69000_readb_linear(chips->bitblt_running.bitblt.pat_addr
+            pattern_pixel = chips_blt_readb(chips->bitblt_running.bitblt.pat_addr
                                                         + 8 * ((vert_pat_alignment + chips->bitblt_running.y) & 7)
                                                         + (((chips->bitblt_running.bitblt.destination_addr & 7) + chips->bitblt_running.x) & 7), chips);
         }
         if (chips->bitblt_running.bytes_per_pixel == 2) {
-            pattern_pixel = chips_69000_readb_linear(chips->bitblt_running.bitblt.pat_addr
+            pattern_pixel = chips_blt_readb(chips->bitblt_running.bitblt.pat_addr
                                                         + (2 * 8 * ((vert_pat_alignment + chips->bitblt_running.y) & 7))
                                                         + (2 * (((chips->bitblt_running.bitblt.destination_addr & 7) + chips->bitblt_running.x) & 7)), chips);
 
-            pattern_pixel |= chips_69000_readb_linear(chips->bitblt_running.bitblt.pat_addr
+            pattern_pixel |= chips_blt_readb(chips->bitblt_running.bitblt.pat_addr
                                                         + (2 * 8 * ((vert_pat_alignment + chips->bitblt_running.y) & 7))
                                                         + (2 * (((chips->bitblt_running.bitblt.destination_addr & 7) + chips->bitblt_running.x) & 7)) + 1, chips) << 8;
         }
         if (chips->bitblt_running.bytes_per_pixel == 3) {
-            pattern_pixel = chips_69000_readb_linear(chips->bitblt_running.bitblt.pat_addr
+            pattern_pixel = chips_blt_readb(chips->bitblt_running.bitblt.pat_addr
                                                         + (4 * 8 * ((vert_pat_alignment + chips->bitblt_running.y) & 7))
                                                         + (3 * ((((chips->bitblt_running.bitblt.destination_addr / 3) & 7) + chips->bitblt_running.x) & 7)), chips);
 
-            pattern_pixel |= chips_69000_readb_linear(chips->bitblt_running.bitblt.pat_addr
+            pattern_pixel |= chips_blt_readb(chips->bitblt_running.bitblt.pat_addr
                                                         + (4 * 8 * ((vert_pat_alignment + chips->bitblt_running.y) & 7))
                                                         + (3 * ((((chips->bitblt_running.bitblt.destination_addr / 3) & 7) + chips->bitblt_running.x) & 7)) + 1, chips) << 8;
 
-            pattern_pixel |= chips_69000_readb_linear(chips->bitblt_running.bitblt.pat_addr
+            pattern_pixel |= chips_blt_readb(chips->bitblt_running.bitblt.pat_addr
                                                         + (4 * 8 * ((vert_pat_alignment + chips->bitblt_running.y) & 7))
                                                         + (3 * ((((chips->bitblt_running.bitblt.destination_addr / 3) & 7) + chips->bitblt_running.x) & 7)) + 2, chips) << 16;
         }
@@ -1574,23 +1660,42 @@ chips_69000_process_pixel(chips_69000_t* chips, uint32_t pixel)
     switch (chips->bitblt_running.bytes_per_pixel) {
         case 1: /* 8 bits-per-pixel. */
             {
-                chips_69000_writeb_linear(dest_addr, dest_pixel & 0xFF, chips);
+                chips_blt_writeb(dest_addr, dest_pixel & 0xFF, chips);
                 break;
             }
         case 2: /* 16 bits-per-pixel. */
             {
-                chips_69000_writeb_linear(dest_addr, dest_pixel & 0xFF, chips);
-                chips_69000_writeb_linear(dest_addr + 1, (dest_pixel >> 8) & 0xFF, chips);
+                chips_blt_writeb(dest_addr, dest_pixel & 0xFF, chips);
+                chips_blt_writeb(dest_addr + 1, (dest_pixel >> 8) & 0xFF, chips);
                 break;
             }
         case 3: /* 24 bits-per-pixel. */
             {
-                chips_69000_writeb_linear(dest_addr, dest_pixel & 0xFF, chips);
-                chips_69000_writeb_linear(dest_addr + 1, (dest_pixel >> 8) & 0xFF, chips);
-                chips_69000_writeb_linear(dest_addr + 2, (dest_pixel >> 16) & 0xFF, chips);
+                chips_blt_writeb(dest_addr, dest_pixel & 0xFF, chips);
+                chips_blt_writeb(dest_addr + 1, (dest_pixel >> 8) & 0xFF, chips);
+                chips_blt_writeb(dest_addr + 2, (dest_pixel >> 16) & 0xFF, chips);
                 break;
             }
     }
+}
+
+/* Beige: BR03 13-8, the bits to drop after a line's own. Bits left in the last byte (word,
+   ...) of an aligned line are dropped anyway: only what reaches into further ones counts. */
+static int
+chips_blt_mono_tail(const chips_69000_t *chips)
+{
+    const int clip  = chips->bitblt_running.bitblt.monochrome_source_right_clip;
+    const int align = chips->bitblt_running.bitblt.monochrome_source_alignment;
+    int       used;
+    int       unit;
+
+    if (!clip || (align == 0))
+        return 0; /* a line's start comes from the source span */
+    if (align == 1)
+        return clip;
+    unit = 4 << (align - 1);
+    used = chips->bitblt_running.actual_destination_width + chips->bitblt_running.bitblt.monochrome_source_left_clip + chips->bitblt_running.mono_discard;
+    return ((used + clip + unit - 1) & ~(unit - 1)) - ((used + unit - 1) & ~(unit - 1));
 }
 
 void
@@ -1635,13 +1740,72 @@ advance:
         chips->bitblt_running.y += chips->bitblt_running.y_dir * 1;
         chips->bitblt_running.count_x = 0;
         chips->bitblt_running.x = 0;
-        chips->bitblt_running.mono_bits_skip_left = chips->bitblt_running.bitblt.monochrome_source_left_clip;
+        chips->bitblt_running.mono_bits_skip_left = chips->bitblt_running.bitblt.monochrome_source_left_clip + chips_blt_mono_tail(chips);
+        chips->bitblt_running.mono_discard = 0;
         if (chips->bitblt_running.count_y >= (chips->bitblt_running.actual_destination_height))
             chips_69000_bitblt_interrupt(chips);
     }
 }
 
 void chips_69000_bitblt_write(chips_69000_t* chips, uint8_t data);
+
+/* Solid fills and plain copies, row by row: what process_pixel() makes of them pixel by
+   pixel. Anything else, a row past the memory's end and a copy over itself in the wrong
+   direction are left to it (0). */
+static int
+chips_blt_plain(chips_69000_t *chips)
+{
+    const struct chips_69000_bitblt_t *b     = &chips->bitblt_running.bitblt;
+    svga_t                            *svga  = &chips->svga;
+    const uint32_t                     ctl   = b->bitblt_control;
+    const int                          bpp   = chips->bitblt_running.bytes_per_pixel;
+    const int                          y_dir = chips->bitblt_running.y_dir;
+    const uint32_t                     bytes = chips->bitblt_running.actual_destination_width * bpp;
+    const int                          fill  = ((ctl & 0xff) == 0xf0) && ((ctl & (7 << 17)) == (6 << 17));
+    const int                          copy  = ((ctl & 0xff) == 0xcc) && ((ctl & (3 << 17)) != (3 << 17));
+    const uint32_t                     back  = (chips->bitblt_running.x_dir < 0) ? (bytes - bpp) : 0;
+
+    if (chips->blt_slow || (!fill && !copy) || (ctl & (1 << 14)) || !bytes || !chips->bitblt_running.actual_destination_height || (bpp > 3))
+        return 0;
+
+    /* Check every row first: nothing is drawn twice. */
+    for (uint32_t n = 0; n < chips->bitblt_running.actual_destination_height; n++) {
+        const int      y = (int) n * y_dir;
+        const uint32_t d = (b->destination_addr + (uint32_t) (y * b->destination_span) - back) & svga->vram_mask;
+        const uint32_t s = (b->source_addr + (uint32_t) (y * chips->bitblt.source_span) - back) & svga->vram_mask;
+
+        if ((d + bytes) > svga->vram_max)
+            return 0;
+        if (copy) {
+            if ((s + bytes) > svga->vram_max)
+                return 0;
+            if ((s < (d + bytes)) && (d < (s + bytes)) && ((chips->bitblt_running.x_dir > 0) ? (d > s) : (d < s)))
+                return 0;
+        }
+    }
+    for (uint32_t n = 0; n < chips->bitblt_running.actual_destination_height; n++) {
+        const int      y = (int) n * y_dir;
+        const uint32_t d = (b->destination_addr + (uint32_t) (y * b->destination_span) - back) & svga->vram_mask;
+        const uint32_t s = (b->source_addr + (uint32_t) (y * chips->bitblt.source_span) - back) & svga->vram_mask;
+        uint8_t       *o = &svga->vram[d];
+
+        if (copy)
+            memmove(o, &svga->vram[s], bytes);
+        else if (bpp == 1)
+            memset(o, b->pattern_source_key_bg & 0xff, bytes);
+        else {
+            for (uint32_t i = 0; i < bytes; i += bpp) {
+                o[i]     = b->pattern_source_key_bg & 0xff;
+                o[i + 1] = (b->pattern_source_key_bg >> 8) & 0xff;
+                if (bpp == 3)
+                    o[i + 2] = (b->pattern_source_key_bg >> 16) & 0xff;
+            }
+        }
+        for (uint32_t a = d & ~3u; a < (d + bytes); a += 4)
+            vgacore_mark(svga, a);
+    }
+    return 1;
+}
 
 void
 chips_69000_setup_bitblt(chips_69000_t* chips)
@@ -1657,7 +1821,6 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
     chips->bitblt_running.bytes_counter = 0;
     chips->bitblt_running.bytes_in_line_written = 0;
     chips->bitblt_running.bytes_skip = 0;
-    chips->bitblt_running.mono_bytes_pitch = 0;
     chips->bitblt_running.mono_bits_skip_left = 0;
     int orig_cycles = cycles;
 
@@ -1722,6 +1885,12 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
     }
 #endif
 
+    chips->bitblt_running.mono_discard = chips->bitblt_running.bitblt.monochrome_source_initial_discard;
+
+    /* Beige: every line is clipped, the first one of a source in memory too. */
+    if (chips->bitblt_running.bitblt.bitblt_control & (1 << 12))
+        chips->bitblt_running.mono_bits_skip_left = chips->bitblt_running.bitblt.monochrome_source_left_clip;
+
     if (chips->bitblt_running.bitblt.bitblt_control & (1 << 10)) {
         chips->bitblt_running.bitblt.source_addr &= 7;
         if (!(chips->bitblt_running.bitblt.bitblt_control & (1 << 12))) {
@@ -1731,14 +1900,9 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
             if ((chips->bitblt_running.bitblt.source_addr + (chips->bitblt_running.bitblt.destination_width)) > ((chips->bitblt_running.bitblt.destination_width + 7) & ~7))
                 chips->bitblt_running.bytes_skip = 8 + (((chips->bitblt_running.bitblt.destination_width + 7) & ~7) - chips->bitblt_running.bitblt.destination_width);
         } else {
-            chips->bitblt_running.mono_bits_skip_left = chips->bitblt_running.bitblt.monochrome_source_left_clip;
-
-            if (chips->bitblt_running.bitblt.monochrome_source_alignment == 5)
-                chips->bitblt_running.bitblt.monochrome_source_alignment = 0;
-
-            if (chips->bitblt_running.bitblt.monochrome_source_alignment == 0) {
-                chips->bitblt_running.mono_bytes_pitch = ((chips->bitblt_running.actual_destination_width + chips->bitblt_running.bitblt.monochrome_source_left_clip + 63) & ~63) / 8;
-            }
+            /* Quadwords for the port's reserved 0 too. */
+            if (chips->bitblt_running.bitblt.monochrome_source_alignment == 0)
+                chips->bitblt_running.bitblt.monochrome_source_alignment = 5;
         }
 
         return;
@@ -1757,7 +1921,7 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
                         uint32_t orig_source_addr = chips->bitblt_running.bitblt.source_addr;
                         while (orig_count_y == chips->bitblt_running.count_y) {
                             int i = 0;
-                            uint8_t data = chips_69000_readb_linear(orig_source_addr, chips);
+                            uint8_t data = chips_blt_readb(orig_source_addr, chips);
                             orig_source_addr++;
                             for (i = 0; i < 8; i++) {
                                 chips_69000_process_mono_bit(chips, !!(data & (1 << (7 - i))));
@@ -1776,14 +1940,14 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
                 case 1: /* Bit-aligned */
                 case 2: /* Byte-aligned */
                     {
-                        uint32_t data = chips_69000_readb_linear(source_addr, chips);
+                        uint32_t data = chips_blt_readb(source_addr, chips);
                         chips_69000_bitblt_write(chips, data & 0xFF);
                         source_addr += 1;
                         break;
                     }
                 case 3: /* Word-aligned*/
                     {
-                        uint32_t data = chips_69000_readw_linear(source_addr, chips);
+                        uint32_t data = chips_blt_readw(source_addr, chips);
                         chips_69000_bitblt_write(chips, data & 0xFF);
                         chips_69000_bitblt_write(chips, (data >> 8) & 0xFF);
                         source_addr += 2;
@@ -1791,7 +1955,7 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
                     }
                 case 4: /* Doubleword-aligned*/
                     {
-                        uint32_t data = chips_69000_readl_linear(source_addr, chips);
+                        uint32_t data = chips_blt_readl(source_addr, chips);
                         chips_69000_bitblt_write(chips, data & 0xFF);
                         chips_69000_bitblt_write(chips, (data >> 8) & 0xFF);
                         chips_69000_bitblt_write(chips, (data >> 16) & 0xFF);
@@ -1801,7 +1965,7 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
                     }
                 case 5: /* Quadword-aligned*/
                     {
-                        uint64_t data = (uint64_t)chips_69000_readl_linear(source_addr, chips) | ((uint64_t)chips_69000_readl_linear(source_addr + 4, chips) << 32ull);
+                        uint64_t data = (uint64_t)chips_blt_readl(source_addr, chips) | ((uint64_t)chips_blt_readl(source_addr + 4, chips) << 32ull);
                         chips_69000_bitblt_write(chips, data & 0xFF);
                         chips_69000_bitblt_write(chips, (data >> 8) & 0xFF);
                         chips_69000_bitblt_write(chips, (data >> 16) & 0xFF);
@@ -1818,6 +1982,11 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
         return;
     }
 
+    if (chips->core && chips_blt_plain(chips)) {
+        chips_69000_bitblt_interrupt(chips);
+        return;
+    }
+
     do {
         do {
             uint32_t pixel = 0;
@@ -1826,20 +1995,20 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
             switch (chips->bitblt_running.bytes_per_pixel) {
                 case 1: /* 8 bits-per-pixel. */
                     {
-                        pixel = chips_69000_readb_linear(source_addr, chips);
+                        pixel = chips_blt_readb(source_addr, chips);
                         break;
                     }
                 case 2: /* 16 bits-per-pixel. */
                     {
-                        pixel = chips_69000_readb_linear(source_addr, chips);
-                        pixel |= chips_69000_readb_linear(source_addr + 1, chips) << 8;
+                        pixel = chips_blt_readb(source_addr, chips);
+                        pixel |= chips_blt_readb(source_addr + 1, chips) << 8;
                         break;
                     }
                 case 3: /* 24 bits-per-pixel. */
                     {
-                        pixel = chips_69000_readb_linear(source_addr, chips);
-                        pixel |= chips_69000_readb_linear(source_addr + 1, chips) << 8;
-                        pixel |= chips_69000_readb_linear(source_addr + 2, chips) << 16;
+                        pixel = chips_blt_readb(source_addr, chips);
+                        pixel |= chips_blt_readb(source_addr + 1, chips) << 8;
+                        pixel |= chips_blt_readb(source_addr + 2, chips) << 16;
                         break;
                     }
             }
@@ -1874,22 +2043,7 @@ chips_69000_bitblt_write(chips_69000_t* chips, uint8_t data) {
             for (i = 0; i < 8; i++) {
                 chips_69000_process_mono_bit(chips, !!(val & (1 << (7 - i))));
             }
-        } else if (chips->bitblt_running.bitblt.monochrome_source_alignment == 0 && chips->bitblt_running.mono_bytes_pitch && chips->bitblt_running.mono_bytes_pitch == chips->bitblt_running.bytes_written) {
-            int orig_count_y = chips->bitblt_running.count_y;
-            int i = 0, j = 0;
-            chips->bitblt_running.bytes_written = 0;
-
-            for (j = 0; j < chips->bitblt_running.mono_bytes_pitch; j++) {
-                for (i = 0; i < 8; i++) {
-                    chips_69000_process_mono_bit(chips, !!(chips->bitblt_running.bytes_port[j] & (1 << (7 - i))));
-                    if (orig_count_y != chips->bitblt_running.count_y) {
-                        cycles = orig_cycles;
-                        return;
-                    }
-                }
-            }
-        }
-        else if ((chips->bitblt_running.bitblt.monochrome_source_alignment == 0 && !chips->bitblt_running.mono_bytes_pitch)
+        } else if ((chips->bitblt_running.bitblt.monochrome_source_alignment == 0)
         || chips->bitblt_running.bitblt.monochrome_source_alignment == 2) {
             int orig_count_y = chips->bitblt_running.count_y;
             int i = 0;
@@ -2082,6 +2236,8 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
         case 0xA:
             chips->ext_regs[chips->ext_index] = val & 0x37;
             chips_69000_recalc_banking(chips);
+            if (chips->core)
+                svga_recalctimings(&chips->svga);
             if (chips->vlb)
                 chips_65550_vlb_recalc_linear(chips);
             break;
@@ -2143,7 +2299,12 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
             break;
         case 0x80:
             chips->ext_regs[chips->ext_index] = val & 0xBF;
-            svga_set_ramdac_type(&chips->svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            if (chips->core) {
+                chips_core_border(chips);
+                vgacore_set_ramdac_type(&chips->svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                vgacore_invalidate(&chips->svga);
+            } else
+                svga_set_ramdac_type(&chips->svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
             break;
         case 0x81:
             chips->ext_regs[chips->ext_index] = val & 0x1f;
@@ -2152,6 +2313,8 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
         case 0x82:
             chips->ext_regs[chips->ext_index] = val & 0xf;
             chips->svga.lut_map = !!(val & 0x8);
+            if (chips->core)
+                svga_recalctimings(&chips->svga);
             break;
         case 0xA0:
             chips->ext_regs[chips->ext_index] = val;
@@ -2204,6 +2367,9 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
             chips->ext_regs[chips->ext_index] = val;
             break;
     }
+
+    if (chips->core && ((chips->ext_index & 0xf0) == 0xa0))
+        chips_core_cursor_write(chips, chips->ext_index);
 }
 
 static void
@@ -2218,7 +2384,7 @@ chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
 
     switch (addr) {
         case 0x3c0:
-            if (!(chips->ext_regs[0x09] & 0x02))
+            if (chips->core || !(chips->ext_regs[0x09] & 0x02))
                 break;
             svga->attraddr = val & 31;
             if ((val & 0x20) != svga->attr_palette_enable) {
@@ -2228,7 +2394,7 @@ chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
             }
             return;
         case 0x3c1:
-            if ((chips->ext_regs[0x09] & 0x02))
+            if (!chips->core && (chips->ext_regs[0x09] & 0x02))
             {
                 svga->attrff = 1;
                 svga_out(addr, val, svga);
@@ -2260,12 +2426,16 @@ chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
                         chips->cursor_pallook[index] = makecol32(chips->cursor_palette[index].r, chips->cursor_palette[index].g, chips->cursor_palette[index].b);
                     else
                         chips->cursor_pallook[index] = makecol32(video_6to8[chips->cursor_palette[index].r & 0x3f], video_6to8[chips->cursor_palette[index].g & 0x3f], video_6to8[chips->cursor_palette[index].b & 0x3f]);
+                    if (chips->core && (index == 6))
+                        chips_core_border(chips);
                     svga->dac_pos  = 0;
                     svga->dac_addr = (svga->dac_addr + 1) & 255;
                     break;
             }
             return;
         case 0x3c5:
+            if (chips->core)
+                break;
             svga_out(addr, val, svga);
             chips_69000_recalc_banking(chips);
             return;
@@ -2283,6 +2453,8 @@ chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
             svga->crtcreg = val & 0xff;
             return;
         case 0x3D5:
+            if (chips->core)
+                break;
             if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
                 return;
             if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
@@ -2310,7 +2482,10 @@ chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
             return chips_69000_write_ext_reg(chips, val);
 
     }
-    svga_out(addr, val, svga);
+    if (chips->core)
+        chips_core_out(chips, addr, val);
+    else
+        svga_out(addr, val, svga);
 }
 
 static uint8_t
@@ -2325,10 +2500,10 @@ chips_69000_vga_in(uint16_t addr, void *priv)
 
     switch (addr) {
         case 0x3C5:
-            return svga->seqregs[svga->seqaddr];
+            return svga->seqregs[svga->seqaddr & 0x0f];
         case 0x3c9:
             if (!(chips->ext_regs[0x80] & 0x01)) {
-                temp = svga_in(addr, svga);
+                temp = chips_vga_port_in(chips, addr);
                 break;
             }
             index = (svga->dac_addr - 1) & 7;
@@ -2382,7 +2557,7 @@ chips_69000_vga_in(uint16_t addr, void *priv)
                     temp = svga->crtc[svga->crtcreg];
                     break;
                 case 0x22:
-                    temp = svga_in(addr, svga);
+                    temp = chips_vga_port_in(chips, addr);
                     break;
                 default:
                     temp = 0xff;
@@ -2398,7 +2573,7 @@ chips_69000_vga_in(uint16_t addr, void *priv)
             temp = chips_69000_read_ext_reg(chips);
             break;
         default:
-            temp = svga_in(addr, svga);
+            temp = chips_vga_port_in(chips, addr);
             break;
     }
     return temp;
@@ -2926,6 +3101,76 @@ chips_69000_writel_mmio(uint32_t addr, uint32_t val, chips_69000_t* chips)
     }
 }
 
+/* The linear frame buffer. XR40 bit 1 clear: addresses wrap at 256 KB (new core). */
+static inline uint32_t
+chips_lin_addr(const chips_69000_t *chips, uint32_t addr)
+{
+    return addr & ((chips->core && !(chips->ext_regs[0x40] & 0x02)) ? (chips->svga.vram_mask & 0x3ffff) : chips->svga.vram_mask);
+}
+
+static uint8_t
+chips_lin_readb(chips_69000_t *chips, uint32_t addr)
+{
+    addr = chips_lin_addr(chips, addr);
+    if (!chips->core)
+        return svga_readb_linear(addr, &chips->svga);
+    cycles -= video_timing_get(&chips->svga.timing)->read_b;
+    return vgacore_read_at(&chips->svga, addr);
+}
+
+static uint16_t
+chips_lin_readw(chips_69000_t *chips, uint32_t addr)
+{
+    addr = chips_lin_addr(chips, addr);
+    if (!chips->core)
+        return svga_readw_linear(addr, &chips->svga);
+    cycles -= video_timing_get(&chips->svga.timing)->read_w;
+    return vgacore_read_at(&chips->svga, addr) | (vgacore_read_at(&chips->svga, addr + 1) << 8);
+}
+
+static uint32_t
+chips_lin_readl(chips_69000_t *chips, uint32_t addr)
+{
+    addr = chips_lin_addr(chips, addr);
+    if (!chips->core)
+        return svga_readl_linear(addr, &chips->svga);
+    cycles -= video_timing_get(&chips->svga.timing)->read_l;
+    return vgacore_readl_at(&chips->svga, addr);
+}
+
+static void
+chips_lin_writeb(chips_69000_t *chips, uint32_t addr, uint8_t val)
+{
+    addr = chips_lin_addr(chips, addr);
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->write_b;
+        vgacore_write_at(&chips->svga, addr, val);
+    } else
+        svga_writeb_linear(addr, val, &chips->svga);
+}
+
+static void
+chips_lin_writew(chips_69000_t *chips, uint32_t addr, uint16_t val)
+{
+    addr = chips_lin_addr(chips, addr);
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->write_w;
+        vgacore_writew_at(&chips->svga, addr, val);
+    } else
+        svga_writew_linear(addr, val, &chips->svga);
+}
+
+static void
+chips_lin_writel(chips_69000_t *chips, uint32_t addr, uint32_t val)
+{
+    addr = chips_lin_addr(chips, addr);
+    if (chips->core) {
+        cycles -= video_timing_get(&chips->svga.timing)->write_l;
+        vgacore_writel_at(&chips->svga, addr, val);
+    } else
+        svga_writel_linear(addr, val, &chips->svga);
+}
+
 uint8_t
 chips_69000_readb_linear(uint32_t addr, void *priv)
 {
@@ -2937,7 +3182,7 @@ chips_69000_readb_linear(uint32_t addr, void *priv)
     if (addr & 0x400000)
         return chips_69000_readb_mmio(addr, chips);
 
-    return svga_readb_linear(addr & svga->vram_mask, priv);
+    return chips_lin_readb(chips, addr);
 }
 
 uint16_t
@@ -2952,13 +3197,13 @@ chips_69000_readw_linear(uint32_t addr, void *priv)
         if (addr & 0x400000)
             return bswap16(chips_69000_readw_mmio(addr, chips));
 
-        return bswap16(svga_readw_linear(addr & svga->vram_mask, priv));
+        return bswap16(chips_lin_readw(chips, addr));
     }
 
     if (addr & 0x400000)
         return chips_69000_readw_mmio(addr, chips);
 
-    return svga_readw_linear(addr & svga->vram_mask, priv);
+    return chips_lin_readw(chips, addr);
 }
 
 uint32_t
@@ -2973,13 +3218,13 @@ chips_69000_readl_linear(uint32_t addr, void *priv)
         if (addr & 0x400000)
             return bswap32(chips_69000_readl_mmio(addr, chips));
 
-        return bswap32(svga_readl_linear(addr & svga->vram_mask, priv));
+        return bswap32(chips_lin_readl(chips, addr));
     }
 
     if (addr & 0x400000)
         return chips_69000_readl_mmio(addr, chips);
 
-    return svga_readl_linear(addr & svga->vram_mask, priv);
+    return chips_lin_readl(chips, addr);
 }
 
 void
@@ -2993,7 +3238,7 @@ chips_69000_writeb_linear(uint32_t addr, uint8_t val, void *priv)
     if (addr & 0x400000)
         return chips_69000_writeb_mmio(addr, val, chips);
 
-    svga_writeb_linear(addr & svga->vram_mask, val, priv);
+    chips_lin_writeb(chips, addr, val);
 }
 
 void
@@ -3010,7 +3255,7 @@ chips_69000_writew_linear(uint32_t addr, uint16_t val, void *priv)
     if (addr & 0x400000)
         return chips_69000_writew_mmio(addr, val, chips);
 
-    svga_writew_linear(addr & svga->vram_mask, val, priv);
+    chips_lin_writew(chips, addr, val);
 }
 
 void
@@ -3027,7 +3272,7 @@ chips_69000_writel_linear(uint32_t addr, uint32_t val, void *priv)
     if (addr & 0x400000)
         return chips_69000_writel_mmio(addr, val, chips);
 
-    svga_writel_linear(addr & svga->vram_mask, val, priv);
+    chips_lin_writel(chips, addr, val);
 }
 
 void
@@ -3037,6 +3282,8 @@ chips_69000_vblank_start(svga_t *svga)
     uint8_t        mr20   = chips->mm_regs[0x20];
 
     chips->mem_regs[1] |= 1 << 14;
+    if (chips->core)
+        chips_core_vsync(chips);
     chips->svga.crtc[0x40] &= ~0x80;
 
     /* Double buffered playback switches buffers on VSYNC. */
@@ -3111,7 +3358,10 @@ chips_69000_overlay_key_match(chips_69000_t* chips, uint32_t gfx_ma, int x)
             break;
         default:
             /* Indexed modes carry the colour index on the blue channel. */
-            val = vram[(gfx_ma + x) & mask];
+            if (chips->ov_idx != NULL)
+                val = chips->ov_idx[x] & 0xff;
+            else
+                val = vram[(gfx_ma + x) & mask];
             break;
     }
 
@@ -3173,21 +3423,18 @@ chips_69000_overlay_mix(uint32_t a, uint32_t b, uint32_t frac)
     return (rb & 0xff00ff) | (g & 0x00ff00);
 }
 
+/* The overlay on one line of hdisp pixels at p; gfx_ma is where its graphics start, for the
+   colour key, and addr and pitch the playback memory's as latched for the frame. */
 static void
-chips_69000_overlay_draw(svga_t *svga, int displine)
+chips_69000_overlay_line(chips_69000_t *chips, uint32_t *p, uint32_t gfx_ma, int line, int hdisp, int interlace,
+                         uint32_t addr, uint32_t pitch)
 {
-    chips_69000_t *chips    = (chips_69000_t *) svga->priv;
     const uint8_t *mr       = chips->mm_regs;
-    uint32_t      *p        = &svga->monitor->target_buffer->line[displine][svga->x_add];
-    /* The start of the graphics line just rendered, for the colour key. */
-    uint32_t       gfx_ma   = svga->memaddr_backup;
-    int            line     = svga->displine;
     int            x_start  = chips->overlay.x_start;
     int            x_end    = chips->overlay.x_end;
     int            keyed    = mr[0x3c] & 0x02;
     int            h_interp = mr[0x1f] & 0x20;
     int            v_interp = mr[0x1f] & 0x80;
-    uint32_t       pitch    = svga->overlay_latch.pitch;
     uint32_t       h_acc    = 0;
     uint32_t       v_pos;
     uint32_t       v_frac;
@@ -3200,16 +3447,16 @@ chips_69000_overlay_draw(svga_t *svga, int displine)
         idx = line - chips->overlay.y_top;
         /* Interlaced playback shows the alternate source lines in each field, otherwise
            both fields show the same ones. */
-        if (svga->interlace && !(mr[0x1e] & 0x10))
+        if (interlace && !(mr[0x1e] & 0x10))
             idx >>= 1;
 
         v_pos  = idx * chips->overlay.v_step;
         v_frac = v_pos & 0xff;
         if (mr[0x1e] & 0x02) {
-            src  = svga->overlay_latch.addr - (v_pos >> 8) * pitch;
+            src  = addr - (v_pos >> 8) * pitch;
             next = src - pitch;
         } else {
-            src  = svga->overlay_latch.addr + (v_pos >> 8) * pitch;
+            src  = addr + (v_pos >> 8) * pitch;
             next = src + pitch;
         }
         /* Do not interpolate past the last line of the window. */
@@ -3220,8 +3467,8 @@ chips_69000_overlay_draw(svga_t *svga, int displine)
             h_acc   = -x_start * chips->overlay.h_step;
             x_start = 0;
         }
-        if (x_end >= svga->hdisp)
-            x_end = svga->hdisp - 1;
+        if (x_end >= hdisp)
+            x_end = hdisp - 1;
 
         for (int x = x_start; x <= x_end; x++, h_acc += chips->overlay.h_step) {
             int sx = h_acc >> 8;
@@ -3249,9 +3496,17 @@ chips_69000_overlay_draw(svga_t *svga, int displine)
 
     if (mr[0x3c] & 0x80) {
         /* Bit 0 of each colour is forced to 0 at the output, hiding a key in it. */
-        for (int x = 0; x < svga->hdisp; x++)
+        for (int x = 0; x < hdisp; x++)
             p[x] &= 0xfefefe;
     }
+}
+
+static void
+chips_69000_overlay_draw(svga_t *svga, int displine)
+{
+    chips_69000_overlay_line((chips_69000_t *) svga->priv, &svga->monitor->target_buffer->line[displine][svga->x_add],
+                             svga->memaddr_backup, svga->displine, svga->hdisp, svga->interlace,
+                             svga->overlay_latch.addr, svga->overlay_latch.pitch);
 }
 
 static void
@@ -3394,6 +3649,443 @@ chips_69000_line_compare(svga_t* svga)
     return 1;
 }
 
+/* ---- The new VGA core ----------------------------------------------------------- */
+
+/* A monochrome CRTC address was moved to the colour one (and back) for the switches on it:
+   the core decodes the one the guest used. */
+static inline uint16_t
+chips_core_port(const chips_69000_t *chips, uint16_t addr)
+{
+    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(chips->svga.miscout & 1))
+        addr ^= 0x60;
+    return addr;
+}
+
+static uint8_t
+chips_vga_port_in(chips_69000_t *chips, uint16_t addr)
+{
+    if (chips->core)
+        return vgacore_in(chips_core_port(chips, addr), &chips->svga);
+    return svga_in(addr, &chips->svga);
+}
+
+/* XR0E's 64 KB page, and XR40 bit 1: clear, every address wraps at 256 KB. */
+static void
+chips_core_set_banks(chips_69000_t *chips)
+{
+    svga_t  *svga = &chips->svga;
+    /* XR40 bit 1's wrap at 256 KB leaves the pages alone: the 65550's and 65554's BIOSes
+       size their memory through them with that bit clear. */
+    uint32_t page = (chips->ext_regs[0x0a] & 0x01) ? (chips->ext_regs[0x0e] & 0x7f) : 0;
+
+    svga->read_bank = svga->write_bank = page << 16;
+}
+
+/* The start address. In the extended modes (XR09 bit 0) CR40 bit 7 hands a new one over at the
+   next vertical sync; without it the display keeps the one it has. The core takes CR0C and CR0D
+   there at every one, so it is given what those lack. */
+static void
+chips_core_start(chips_69000_t *chips)
+{
+    const uint8_t *cr = chips->svga.crtc;
+    vgacore_t     *c  = (vgacore_t *) chips->svga.vgacore;
+    const uint32_t lo = ((uint32_t) cr[0x0c] << 8) | cr[0x0d];
+
+    if (c == NULL)
+        return;
+    if (!(chips->ext_regs[0x09] & 0x01))
+        chips->start_held = lo;
+    else if (cr[0x40] & 0x80)
+        chips->start_held = lo | ((uint32_t) (cr[0x40] & 0x0f) << 16);
+    c->ext.start_add = (int) chips->start_held - (int) lo;
+}
+
+/* The panel path, where it cuts the picture (see chips_69000_recalctimings()). */
+static int
+chips_core_panel(const chips_69000_t *chips)
+{
+    return (chips->ext_regs[0x09] & 0x01) && (chips->flat_panel_regs[0x01] & 0x02) && (chips->chip == CHIPS_69000);
+}
+
+static double
+chips_core_clock(svga_t *svga, int sel)
+{
+    chips_69000_t *chips = (chips_69000_t *) svga->priv;
+
+    if (chips_core_panel(chips))
+        sel = (chips->flat_panel_regs[0x03] >> 2) & 3;
+    return chips_69000_getclock(sel, chips);
+}
+
+static void
+chips_core_timing(svga_t *svga)
+{
+    chips_69000_t *chips = (chips_69000_t *) svga->priv;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t *xr    = chips->ext_regs;
+    const uint8_t *cr    = svga->crtc;
+    const uint8_t *fr    = chips->flat_panel_regs;
+    const int      mode  = xr[0x81] & 0x0f;
+
+    /* Horizontal or vertical sync held still: the monitor sleeps. */
+    svga->dpms = ((xr[0x61] & 0x08) && !(xr[0x61] & 0x04)) || ((xr[0x61] & 0x02) && !(xr[0x61] & 0x01));
+
+    /* XR0A bit 2: packed pixels whatever the sequencer says. Bits 0 and 1, the paged window
+       and the linear one, address chained memory in its own order: the BIOSes' VBE modes set
+       bit 0 alone while they draw, the Windows drivers bit 1 alone. */
+    if (xr[0x0a] & 0x03)
+        c->flags |= VGACORE_PACKED_C4;
+    else
+        c->flags &= ~VGACORE_PACKED_C4;
+    if (xr[0x0a] & 0x04) {
+        c->flags |= VGACORE_PACKED_C4;
+        c->ext.chain4 = 1;
+    }
+    if (!(xr[0x40] & 0x02))
+        c->ext.ma_mask = 0xffff; /* 256 KB */
+    if (xr[0x81] & 0x10)
+        c->htotal -= 5; /* no delay against the syncs: the register is the count */
+    svga->bpp = 8;
+
+    if (xr[0x09] & 0x01) {
+        /* CR30 to CR33 in place of the bits in CR07 and CR09. */
+        c->vtotal       = (cr[0x06] | ((cr[0x30] & 0x0f) << 8)) + 2;
+        c->vdispend     = (cr[0x12] | ((cr[0x31] & 0x0f) << 8)) + 1;
+        c->vsync_start  = cr[0x10] | ((cr[0x32] & 0x0f) << 8);
+        c->vblank_start = cr[0x15] | ((cr[0x33] & 0x0f) << 8);
+        c->ext.row_hi   = (cr[0x41] & 0x0f) << 8;
+        if ((chips->chip == CHIPS_69000) || (chips->chip == CHIPS_69030)) {
+            /* CR38 and CR3C are the 69000's: the 65550 and 65554 have the VGA's bits, and
+               their BIOSes leave CR3C at 0. */
+            if (cr[0x38] & 0x01)
+                c->htotal += 0x100;
+            c->hblank_end      = (cr[0x03] & 0x1f) | ((cr[0x05] & 0x80) >> 2) | (cr[0x3c] & 0xc0);
+            c->hblank_end_mask = 0xff;
+        }
+
+        if (cr[0x70] & 0x80) {
+            /* Interlaced: the registers count the lines of a frame, the core those of a field. */
+            int len = (c->vsync_end - c->vsync_start) & 0x0f;
+
+            if (!len)
+                len = 16;
+            c->ext.ilace = 1;
+            c->vtotal >>= 1;
+            c->vdispend >>= 1;
+            c->vsync_start >>= 1;
+            c->vsync_end = (c->vsync_start + ((len + 1) >> 1)) & 0x0f;
+            c->vblank_start >>= 1;
+            c->vblank_end >>= 1;
+            c->vblank_end_mask >>= 1;
+        }
+
+        switch (mode) {
+            case 0x02:
+                c->ext.pix8 = 1;
+                break;
+            case 0x04:
+                c->ext.pix8    = 3;
+                c->ext.hicolor = svga->bpp = 15;
+                break;
+            case 0x05:
+                c->ext.pix8    = 3;
+                c->ext.hicolor = svga->bpp = 16;
+                break;
+            case 0x06:
+                c->ext.pix8    = 3;
+                c->ext.hicolor = svga->bpp = 24;
+                break;
+            case 0x07:
+                c->ext.pix8    = 3;
+                c->ext.hicolor = svga->bpp = 32;
+                break;
+            default:
+                break;
+        }
+        c->ext.hicolor_lut = c->ext.hicolor && (xr[0x82] & 0x08);
+
+        if (chips_core_panel(chips)) {
+            const int w = (fr[0x20] | ((fr[0x25] & 0x0f) << 8)) + 1;
+            int       h = (fr[0x30] | ((fr[0x35] & 0x0f) << 8)) + 1;
+
+            if (c->ext.ilace)
+                h >>= 1;
+            if (c->hdispend > w) {
+                c->hdispend = w;
+                if (c->hblank_start > w)
+                    c->hblank_start = w;
+            }
+            if (c->vdispend > h) {
+                c->vdispend = h;
+                if (c->vblank_start >= h)
+                    c->vblank_start = h - 1;
+            }
+        }
+    }
+    if (mode)
+        c->line_compare = 0xffff; /* the VGA's split screen is not in the extended pipeline */
+
+    c->ext.own_border = !!(xr[0x80] & 0x02);
+    c->ext.border_rgb = chips_core_cursor_rgb(chips, 6);
+
+    chips_core_set_banks(chips);
+    chips_core_start(chips);
+    chips_69000_update_overlay(chips);
+}
+
+/* The position registers (A4h to A7h, ACh to AFh) count once all four were written in order. */
+static void
+chips_core_cursor_write(chips_69000_t *chips, uint8_t index)
+{
+    const int n = !!(index & 0x08);
+    const int r = index & 0x07;
+
+    if (r < 4)
+        return;
+    if (r == 4)
+        chips->cur_pos[n] = 1;
+    else
+        chips->cur_pos[n] = (chips->cur_pos[n] == (r - 4)) ? (r - 3) : 0;
+    if (chips->cur_pos[n] == 4) {
+        chips->cur_pos[n] = 0;
+        chips->cur_new[n] = 1;
+    }
+}
+
+/* The start of vertical sync. */
+static void
+chips_core_vsync(chips_69000_t *chips)
+{
+    vgacore_t     *c = (vgacore_t *) chips->svga.vgacore;
+    const uint8_t *xr;
+    int            half;
+    int            at;
+
+    /* The cursors' addresses and positions change over. */
+    for (int n = 0; n < 2; n++) {
+        xr = &chips->ext_regs[0xa0 + (n << 3)];
+        chips->cur[n][2] = xr[2];
+        chips->cur[n][3] = xr[3];
+        if (chips->cur_new[n]) {
+            chips->cur_new[n] = 0;
+            memcpy(&chips->cur[n][4], &xr[4], 4);
+        }
+    }
+
+    /* FR19: the blink rates, in vertical syncs. */
+    half = (chips->flat_panel_regs[0x19] & 0x3f) + 1;
+    c->cursor_blink_on = !((c->frame / half) & 1);
+    if (chips->flat_panel_regs[0x19] & 0xc0) {
+        at               = (c->frame % (half << 2)) / half; /* quarter of the period */
+        c->attr_blink_on = at < (chips->flat_panel_regs[0x19] >> 6);
+    } else
+        c->attr_blink_on = c->cursor_blink_on;
+}
+
+/* One of the cursor colours: 4 to 7 are cursor 1's, 0 to 3 cursor 2's. */
+static uint32_t
+chips_core_cursor_rgb(const chips_69000_t *chips, int i)
+{
+    const rgb_t *p = &chips->cursor_palette[i];
+
+    if (chips->svga.ramdac_type == RAMDAC_8BIT)
+        return makecol32(p->r, p->g, p->b);
+    return makecol32(video_6to8[p->r & 0x3f], video_6to8[p->g & 0x3f], video_6to8[p->b & 0x3f]);
+}
+
+/* XR80 bit 1: the border's colour is cursor 1's colour 2 (position 6), not AR11. */
+static void
+chips_core_border(chips_69000_t *chips)
+{
+    vgacore_set_border(&chips->svga, !!(chips->ext_regs[0x80] & 0x02), chips_core_cursor_rgb(chips, 6));
+}
+
+/* A cursor on a line of the picture: is it there, and draw it. */
+static int
+chips_core_cursor(chips_69000_t *chips, int n, int line, int draw)
+{
+    svga_t        *svga = &chips->svga;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t *xr   = &chips->ext_regs[0xa0 + (n << 3)];
+    const uint8_t *cur  = chips->cur[n];
+    const int      mode = xr[0] & 0x07;
+    const int      col  = n ? 0 : 4;
+    const int      dpc  = c->dots * c->dot_div;
+    const int      size = (mode == 1) ? 32 : (((mode == 2) || (mode == 3)) ? 128 : 64);
+    int            h    = (xr[0] & 0x08) ? ((xr[1] + 1) << 2) : size;
+    int            x    = cur[4] | ((cur[5] & 0x07) << 8);
+    int            y    = cur[6] | ((cur[7] & 0x07) << 8);
+    uint32_t       rgb[4];
+    uint32_t       a;
+
+    if ((mode == 0) || (mode == 7) || (!n && !(chips->ext_regs[0x80] & 0x10)))
+        return 0;
+    if ((xr[0] & 0x80) && !c->cursor_blink_on)
+        return 0;
+    if (cur[5] & 0x80)
+        x = -x;
+    if (cur[7] & 0x80)
+        y = -y;
+    if (!(xr[0] & 0x10)) {
+        /* From the corner of the border. */
+        x -= c->act_x * c->out_div / c->dot_div;
+        y -= c->act_y;
+    }
+    y = line - y;
+    if ((y < 0) || (y >= h))
+        return 0;
+    if (!draw)
+        return 1;
+
+    a = ((uint32_t) cur[2] << 8) | ((uint32_t) (cur[3] & 0x3f) << 16);
+    if (mode == 1)
+        a += ((y >> 1) << 4) + ((y & 1) << 2); /* two rows' first planes, then their second ones */
+    else
+        a += (uint32_t) y << 4;
+    for (int i = 0; i < 4; i++)
+        rgb[i] = chips_core_cursor_rgb(chips, col + i);
+
+    for (int px = 0; px < size; px++) {
+        const uint32_t at = a + (px >> 3);
+        const int      sh = 7 - (px & 7);
+        const int      p0 = (svga->vram[at & svga->vram_mask] >> sh) & 1;
+        int            idx;
+
+        if (size == 128) {
+            if (!p0 && (mode == 3))
+                continue;
+            idx = (mode == 3) ? 2 : (2 + p0);
+        } else {
+            idx = (p0 << 1) | ((svga->vram[(at + 8) & svga->vram_mask] >> sh) & 1);
+            if ((idx == 2) && (mode != 6))
+                continue;
+        }
+        if ((x + px) < 0)
+            continue;
+        for (int d = (x + px) * c->dot_div; d < ((x + px + 1) * c->dot_div); d++) {
+            uint32_t *o = vgacore_char_cell(svga, d / dpc);
+
+            if (o == NULL)
+                break;
+            o += d % dpc;
+            *o = ((idx == 3) && ((mode == 1) || (mode == 5))) ? (*o ^ 0xffffff) : rgb[idx];
+        }
+    }
+    return 1;
+}
+
+/* What goes over the graphics: the video window (MR registers), then the cursors. */
+static int
+chips_core_pointer(svga_t *svga, int line, int draw)
+{
+    chips_69000_t *chips = (chips_69000_t *) svga->priv;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t *mr    = chips->mm_regs;
+    const int      hdisp = c->hdispend * c->dots * c->dot_div;
+    const int      first = (chips->overlay.y_top < 0) ? 0 : chips->overlay.y_top;
+    const int      video = chips->overlay.video && (line >= first) && (line <= chips->overlay.y_bottom);
+    uint32_t      *o;
+    int            ret = 0;
+
+    if (video && !draw) {
+        if (chips->ov_frame != c->frame) {
+            chips->ov_frame = c->frame;
+            chips->ov_addr  = svga->overlay.addr;
+            chips->ov_pitch = svga->overlay.pitch;
+        }
+        c->keep_idx = (mr[0x3c] & 0x02) && !(chips->ext_regs[0x81] & 0x0f);
+    } else if (!draw)
+        c->keep_idx = 0;
+
+    if (video || (mr[0x3c] & 0xa0)) {
+        ret = 1;
+        o   = draw ? vgacore_char_cell(svga, 0) : NULL;
+        if (o != NULL) {
+            int n = (int) (&c->line_buf[VGACORE_LINE_MAX] - o);
+
+            if (n > hdisp)
+                n = hdisp;
+            if (mr[0x3c] & 0x20)
+                memset(o, 0, n * sizeof(uint32_t)); /* MR3C bit 5 blanks both graphics and playback */
+            else {
+                chips->ov_idx = c->keep_idx ? &c->line_idx[o - c->line_buf] : NULL;
+                chips_69000_overlay_line(chips, o, vgacore_char_addr(svga, 0) << 2, line, n, c->ext.ilace,
+                                         chips->ov_addr, chips->ov_pitch);
+                chips->ov_idx = NULL;
+            }
+        }
+    }
+    if (!(mr[0x3c] & 0x20)) {
+        ret |= chips_core_cursor(chips, 1, line, draw);
+        ret |= chips_core_cursor(chips, 0, line, draw);
+    }
+    return ret;
+}
+
+static void
+chips_core_out(chips_69000_t *chips, uint16_t addr, uint8_t val)
+{
+    svga_t       *svga = &chips->svga;
+    const uint8_t sr4  = svga->seqregs[4];
+    const uint8_t idx  = svga->crtcreg;
+
+    addr = chips_core_port(chips, addr);
+    switch (addr) {
+        case 0x3c0:
+        case 0x3c1:
+            if (chips->ext_regs[0x09] & 0x02) {
+                /* The index at 3C0h, the data at 3C1h. */
+                svga->attrff = addr & 1;
+                vgacore_out(0x3c0, val, svga);
+                svga->attrff = 0;
+                return;
+            }
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (((addr & 0xfff0) == 0x3d0) != (svga->miscout & 1))
+                return;
+            if (idx <= 0x18) {
+                vgacore_out(addr, val, svga);
+                if ((idx == 0x0c) || (idx == 0x0d))
+                    chips_core_start(chips);
+                return;
+            }
+            if (svga->crtc[idx] == val)
+                return;
+            vgacore_catch_up(svga);
+            svga->crtc[idx] = val;
+            if (idx == 0x40)
+                chips_core_start(chips);
+            else if (((idx >= 0x30) && (idx <= 0x3f)) || (idx == 0x41) || (idx == 0x70))
+                svga_recalctimings(svga);
+            return;
+
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+    if (sr4 != svga->seqregs[4])
+        chips_core_set_banks(chips);
+}
+
+static void
+chips_core_init(chips_69000_t *chips)
+{
+    svga_t    *svga = &chips->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, chips->vlb ? 0 : VGACORE_NO_IRQ);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = chips_core_clock;
+    c->timing_hook = chips_core_timing;
+    c->pointer     = chips_core_pointer;
+    c->card        = chips;
+    chips->ov_frame = -1;
+    svga_recalctimings(svga);
+}
+
 static void
 chips_69000_disable_handlers(chips_69000_t *chips)
 {
@@ -3427,6 +4119,15 @@ chips_69000_reset(void *priv)
         chips->reset_state->slot = chips->slot;
 
         *chips = *chips->reset_state;
+
+        if (chips->core) {
+            /* The core works out again what it keeps of the registers. */
+            const int type = chips->svga.ramdac_type;
+
+            chips->svga.ramdac_type = -1;
+            vgacore_set_ramdac_type(&chips->svga, type);
+            svga_recalctimings(&chips->svga);
+        }
 
         if (chips->vlb)
             chips_65550_vlb_enable(chips);
@@ -3514,11 +4215,12 @@ chips_69000_init(const device_t *info)
 
     video_inform_card(&chips->svga.timing, chips->vlb ? &timing_chips_vlb : &timing_chips, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    chips->core = !vgacore_legacy_forced();
     svga_init(info, &chips->svga, chips, vram_size,
-              chips_69000_recalctimings,
+              chips->core ? NULL : chips_69000_recalctimings,
               chips_69000_in, chips_69000_out,
-              chips_69000_hwcursor_draw,
-              chips_69000_overlay_draw);
+              chips->core ? NULL : chips_69000_hwcursor_draw,
+              chips->core ? NULL : chips_69000_overlay_draw);
 
     /* Addresses past the DRAM wrap around; the 65554's BIOS sizes its memory by that. */
     if ((chips->chip == CHIPS_65554) || (chips->chip == CHIPS_65550))
@@ -3550,6 +4252,10 @@ chips_69000_init(const device_t *info)
     chips->ddc = ddc_init(i2c_gpio_get_bus(chips->i2c));
 
     chips->flat_panel_regs[0x01] = 1;
+    chips->flat_panel_regs[0x19] = 0x83;
+
+    if (chips->core)
+        chips_core_init(chips);
 
     chips->pci_conf_status = 0x00;
     chips->pci_rom_enable  = 0x00;
@@ -3602,6 +4308,7 @@ chips_69000_close(void *priv)
  //   thread_wait(chips->accel_thread);
     ddc_close(chips->ddc);
     i2c_gpio_close(chips->i2c);
+    vgacore_close(&chips->svga);
     svga_close(&chips->svga);
 
     free(chips->reset_state);
@@ -3622,6 +4329,8 @@ chips_69000_force_redraw(void *priv)
 {
     chips_69000_t *chips = (chips_69000_t *) priv;
 
+    if (chips->core)
+        vgacore_invalidate(&chips->svga);
     chips->svga.fullchange = chips->svga.monitor->mon_changeframecount;
 }
 

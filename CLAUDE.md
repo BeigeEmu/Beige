@@ -4286,6 +4286,15 @@ v1aud-dos`, F8 ->
   pixel, the shape in the low byte of each word, and blanks one character after CR2 in 256 colours (both from its Windows driver;
   no W32 data book). The ATT49x, SDAC and STG170x DACs serve cards on the core. Test: ET4000W32, ET4000W32.OldCore.
   Report: `F:\Claude\Beige\Reports\VGA core - Tseng ET4000-W32 2026-12-20.md`.
+  2026-12-20 (branch `vga-chips69000`): the Chips and Technologies 65550 (PCI, VL-bus), 65554, 69000 and 69030, cards and on-board
+  (NuPRO-592, AW-O671R, EM440), on the core (`chips_core_*` in `vid_chips_69000.c`). With any of XR0A bits 2:0 set the memory is
+  packed whatever the sequencer says: the BIOSes draw with 01h, the Windows drivers with 02h. XR0E pages are never wrapped at 256 KB
+  by XR40 bit 1 clear (the BIOSes size the memory that way); the linear window and the CRTC are. Both cursors in all six modes, with
+  positions taking effect at the vertical sync once all four registers were written in order. `vgacore_set_border()` gives a card a
+  border colour of its own (XR80 bit 1). Fixed on both cores: commit a92ccd5685 had moved `svga` from the start of
+  `chips_69000_t`, so `priv` pointers were off by a member; BitBLT's 24 bpp mono pattern column, left clip on the first line, right
+  clip (BR03 13:8) and addresses past 4 MB, which reached the registers. Packed 16-colour modes 22h/24h show nibbles on the 65550
+  too. Test: Chips69000, Chips69000.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 65550-69030 2026-12-20.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

@@ -508,5 +508,24 @@ if(BUILD_TESTING)
     add_test(NAME ET4000W32.OldCore COMMAND et4000w32_tests legacy)
     set_tests_properties(ET4000W32 ET4000W32.OldCore PROPERTIES TIMEOUT 120)
 
+    # The same for the Chips & Technologies 65550, 65554, 69000 and 69030.
+    add_executable(chips69000_tests
+        vid_chips_69000_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(chips69000_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(chips69000_tests PRIVATE m)
+    endif()
+    add_test(NAME Chips69000 COMMAND chips69000_tests)
+    add_test(NAME Chips69000.OldCore COMMAND chips69000_tests legacy)
+    set_tests_properties(Chips69000 Chips69000.OldCore PROPERTIES TIMEOUT 120)
+
     add_subdirectory(rage128)
 endif()
