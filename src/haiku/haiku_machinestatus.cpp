@@ -312,7 +312,7 @@ MachineStatusView::Refresh()
 
     for (int i = 0; i < MD_NUM; i++) {
         if (present(HAIKU_MEDIA_MD, i))
-            add(KIND_MD, i, "mo");
+            add(KIND_MD, i, "md");
     }
 
     for (int i = 0; i < NET_CARD_MAX; i++) {

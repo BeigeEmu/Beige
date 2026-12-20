@@ -38,7 +38,7 @@ set(HAIKU_ICONS
     # status bar
     floppy_35 floppy_525 floppy_disabled cdrom cdrom_disabled cdrom_mute
     hard_disk network sound cassette cartridge rdisk rdisk_disabled zip jaz
-    syquest mo mo_disabled tape tape_disabled recompiler interpreter
+    syquest mo mo_disabled md md_disabled tape tape_disabled recompiler interpreter
     active write_active write_protected
     num_lock_on num_lock_off caps_lock_on caps_lock_off scroll_lock_on
     scroll_lock_off kana_lock_on kana_lock_off
@@ -49,7 +49,10 @@ set(HAIKU_ICONS
     # media menu (qt_mediamenu.cpp)
     cassette_image cartridge_image floppy_35_image floppy_525_image record
     rewind export rdisk_image zip_image jaz_image syquest_image mo_image
-    tape_image
+    tape_image md_image
+    floppy_35_folder floppy_35_host floppy_35_playlist floppy_525_folder
+    floppy_525_host floppy_525_playlist rdisk_folder zip_folder jaz_folder
+    mo_folder
     cdrom_image cdrom_folder cdrom_host cdrom_unmute
     dvdrom dvdrom_image dvdrom_folder dvdrom_host dvdrom_unmute
     # Settings: page list, tabs and drive lists

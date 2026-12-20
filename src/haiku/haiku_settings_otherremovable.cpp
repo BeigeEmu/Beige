@@ -309,7 +309,7 @@ public:
         AddIconTab(tabs, MakeTab("MO drives", "mo_scroll", mo_list, mo_bus, mo_channel, mo_type), "mo");
         AddIconTab(tabs, MakeTab("Removable disk drives", "rdisk_scroll", rd_list, rd_bus, rd_channel, rd_type), "rdisk_tab");
         AddIconTab(tabs, MakeTab("Tape drives", "tape_scroll", tp_list, tp_bus, tp_channel, tp_type), "tape");
-        AddIconTab(tabs, MakeTab("MD DATA drives", "md_scroll", md_list, md_bus, md_channel, md_type), "mo");
+        AddIconTab(tabs, MakeTab("MD DATA drives", "md_scroll", md_list, md_bus, md_channel, md_type), "md");
         BLayoutBuilder::Group<>(this, B_VERTICAL)
             .SetInsets(B_USE_DEFAULT_SPACING)
             .Add(tabs);
@@ -621,7 +621,7 @@ private:
                    drives_bus_channel_name(tp[i].bus, tp[i].channel),
                    (tp[i].bus == TAPE_BUS_DISABLED) ? std::string("None") : tape_type_name(tp[i].type));
         for (int i = 0; i < MD_NUM; i++)
-            SetRow(md_list, i, haiku_icon((md[i].bus == MD_BUS_DISABLED) ? "mo_disabled" : "mo"),
+            SetRow(md_list, i, haiku_icon((md[i].bus == MD_BUS_DISABLED) ? "md_disabled" : "md"),
                    drives_bus_channel_name(md[i].bus, md[i].channel),
                    (md[i].bus == MD_BUS_DISABLED) ? std::string("None") : md_type_name(md[i].type));
     }
