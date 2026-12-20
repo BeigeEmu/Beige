@@ -289,7 +289,7 @@ SpeedLight::refresh()
         if (e.limit == HOSTSPEED_LIMIT_VIDEO) {
             tip << tr("Slowest part: 3D on the %1, about %2% of full speed under full load.").arg(video).arg(qRound(e.margin * 100.0));
             if (e.gpu_would_help)
-                tip << tr("Its option \"Draw 3D on the host GPU (Vulkan)\" should help.");
+                tip << tr("Drawing its 3D on the host GPU (Vulkan), an option of the card, should help.");
             tip << tr("2D and DOS programs may still run at full speed.");
         } else if (e.limit == HOSTSPEED_LIMIT_SSE)
             tip << tr("Programs that use SSE may run at about %1%. Others should keep 100%.").arg(qRound(e.margin * 100.0));

@@ -92,6 +92,20 @@ TEST(HostspeedEstimate, TheSlowerPartDecides)
     EXPECT_FALSE(e.gpu_would_help);
 }
 
+TEST(HostspeedEstimate, SeveralHostCoresAreNotTheGpu)
+{
+    auto q = machine(CPU_PENTIUMMMX, 233);
+    fit(q, "savage4_agp", 2);
+    auto e = run(host(), q);
+    EXPECT_NEAR(e.video_margin, 1.06, 0.001);
+    EXPECT_EQ(e.light, HOSTSPEED_LIGHT_ORANGE);
+    EXPECT_TRUE(e.gpu_would_help);
+
+    /* The Savage3D has no such mode: one core. */
+    q.video[0].name = "savage3d_agp";
+    EXPECT_NEAR(run(host(), q).video_margin, 0.47, 0.001);
+}
+
 TEST(HostspeedEstimate, TheWorstOfSeveralCards)
 {
     auto q = machine(CPU_PENTIUMMMX, 233);

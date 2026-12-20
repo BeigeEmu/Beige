@@ -66,7 +66,7 @@ enum {
 typedef struct hostspeed_video_t {
     const char *name;   /* the device's internal name */
     int         has_3d; /* it has the Vulkan option, so it draws 3D */
-    int         gpu;    /* and the option is on */
+    int         gpu;    /* drawn on 0: one host core, 1: the GPU (Vulkan), 2: several host cores */
     int         type;   /* the add-on Voodoo's board: 0 Voodoo Graphics, else 2 */
 } hostspeed_video_t;
 

@@ -69,6 +69,11 @@ video_find(const hostspeed_video_t *v)
     return -1;
 }
 
+/* The Savage4 on several host cores: the same work took 86.6 s on one core,
+   34.1 s on several and 17.5 s on the GPU (Reports\Savage4 render modes
+   2026-12-07.md), placed between its two figures above. */
+#define SAVAGE4_CORES 1.06
+
 /* Drawing on the CPU goes with the host's CPU. With the GPU lane half the
    time is still the CPU's: taken as even shares. */
 static double
@@ -77,7 +82,9 @@ video_margin(const hostspeed_t *host, int i, int gpu)
     const double cpu = host->cpu_mhz / HOSTSPEED_REF_CPU;
     const double gfx = host->gpu_score / HOSTSPEED_REF_GPU;
 
-    if (!gpu || (gfx <= 0.0))
+    if ((gpu == 2) && !strcmp(videos[i].prefix, "savage4"))
+        return SAVAGE4_CORES * cpu;
+    if ((gpu != 1) || (gfx <= 0.0))
         return videos[i].off * cpu;
     return videos[i].on / (0.5 / cpu + 0.5 / gfx);
 }
@@ -114,7 +121,7 @@ hostspeed_estimate(const hostspeed_t *host, const hostspeed_query_t *q, hostspee
             e->video_unmeasured |= v->has_3d;
             continue;
         }
-        e->gpu_missing |= v->gpu && (host->gpu_score <= 0.0);
+        e->gpu_missing |= (v->gpu == 1) && (host->gpu_score <= 0.0);
         m = video_margin(host, i, v->gpu);
         if ((e->video_margin == 0.0) || (m < e->video_margin))
             e->video_margin = m;
@@ -122,7 +129,7 @@ hostspeed_estimate(const hostspeed_t *host, const hostspeed_query_t *q, hostspee
             e->margin         = m;
             e->limit          = HOSTSPEED_LIMIT_VIDEO;
             e->limit_video    = n;
-            e->gpu_would_help = !v->gpu && (host->gpu_score > 0.0) && (video_margin(host, i, 1) > (m * 1.15));
+            e->gpu_would_help = (v->gpu != 1) && (host->gpu_score > 0.0) && (video_margin(host, i, 1) > (m * 1.15));
         }
     }
 
