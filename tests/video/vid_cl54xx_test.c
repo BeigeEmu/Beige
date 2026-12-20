@@ -1,3 +1,13 @@
+/*
+ * Beige: tests of the Cirrus Logic GD54xx cards (src/video/vid_cl54xx.c: the Acumos
+ * AVGA1/AVGA2 as GD5401/5402, and GD5420 to GD5480).
+ *
+ * The card is included as C and built on the VGA core, then on the old code
+ * ("legacy" as the first argument); a small bus model stands for the machine.
+ * What is drawn and shown is compared with the data books' rules, written out again
+ * here: the memory map and its banks, the extended write modes, the BitBLT engine,
+ * every pixel format, the cursor, the video window, the clocks and the interrupt.
+ */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
