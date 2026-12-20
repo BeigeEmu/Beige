@@ -25,7 +25,12 @@
    (Reports\Vulkan ports\_Speed tests 2026-12-05.md; the GeForce 256 in
    3DMark 2000, Reports\GeForce 256 (NV10) games and speed profile
    2026-11-22.md). One card was timed for each chip; the others with the
-   same chip or a close one share its figures. The first match counts. */
+   same chip or a close one share its figures. The first match counts.
+   The RIVAs, the G100, the Rage 128 and the i81x: Reports\3D card timings
+   for the speed light 2026-12-20.md. The Rage 128 and the i81x were timed
+   in Windows 2000, which reads lower than the Windows 98 of the others.
+   The Matrox G200 has no entry: its 3D goes through the WARP engine, which
+   is not emulated, so its scenes stay black and a timing says nothing. */
 static const struct {
     const char *prefix;
     int         type; /* -1: any */
@@ -40,6 +45,12 @@ static const struct {
     { "n9_revolution4",   -1, 0.53f, 1.05f },
     { "nv10_",            -1, 0.12f, 0.83f },
     { "nv1",              -1, 0.31f, 0.31f },
+    { "nv3",              -1, 1.14f, 1.11f },
+    { "nv4_",             -1, 1.21f, 3.24f },
+    { "nv5_",             -1, 1.21f, 3.18f },
+    { "ati_rage128",      -1, 2.43f, 2.18f },
+    { "i81",              -1, 0.84f, 1.34f },
+    { "productiva_g100",  -1, 2.35f, 2.48f },
     { "stg2000",          -1, 0.31f, 0.31f },
     { "cl_gd546",         -1, 0.60f, 0.61f },
     { "pm_at3d",          -1, 1.50f, 1.49f },

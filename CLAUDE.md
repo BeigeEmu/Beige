@@ -4306,7 +4306,10 @@ v1aud-dos`, F8 ->
   recompiler with the interpreter), as the emulator's state is global. Its guest code is `tools/hostspeed/` (`build.sh` makes
   `hostspeed_guest.h`), its Vulkan test `video/hostspeed_gpu.comp` (`scripts/regen-hostspeed-gpu-spv.sh`). The result is the host's, not a
   machine's, so it is kept in `host-speed.ini` in the per-user Beige folder, not in `beige.cfg`. The estimate and the video cards' figures are in `hostspeed_estimate.c`: add a
-  card there when it has been timed. Changing the guest code, the shader or the recompiler's speed needs `HOSTSPEED_VERSION` raised and
+  card there when it has been timed (3DMark 99, `gpu_raster` off and on; the RIVAs, Rage 128, i81x and G100 on 2026-12-20, report
+  `F:\Claude\Beige\Reports\3D card timings for the speed light 2026-12-20.md`). The G200 stays unmeasured: its 3D needs the WARP
+  engine, which isn't emulated. A script that sets a card's option writes it to `[<card> #1]` (onboard: `[<card>]`): without the
+  `#1` an add-in card ignores it once the numbered section exists. Changing the guest code, the shader or the recompiler's speed needs `HOSTSPEED_VERSION` raised and
   the `HOSTSPEED_REF_*` values measured again on the i7-12700K with no build running. The timer list may not go empty: a bare CPU
   needs two timers. Test: HostspeedEstimate. Report: `F:\Claude\Beige\Reports\Speed light in Settings 2026-12-20.md`.
 

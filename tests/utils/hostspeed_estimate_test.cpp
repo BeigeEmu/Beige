@@ -124,6 +124,14 @@ TEST(HostspeedEstimate, NamesAreNotMistaken)
     EXPECT_NEAR(run(host(), q).video_margin, 0.83, 0.001);
     q.video[0].name = "nv1";
     EXPECT_NEAR(run(host(), q).video_margin, 0.31, 0.001);
+    q.video[0].name = "nv3t_agp";
+    EXPECT_NEAR(run(host(), q).video_margin, 1.11, 0.001);
+    q.video[0].name = "nv4_tnt_agp";
+    EXPECT_NEAR(run(host(), q).video_margin, 3.24, 0.001);
+    q.video[0].name = "nv5_tnt2_ultra_agp";
+    EXPECT_NEAR(run(host(), q).video_margin, 3.18, 0.001);
+    q.video[0].name = "i815_gfx";
+    EXPECT_NEAR(run(host(), q).video_margin, 1.34, 0.001);
     q.video[0].name = "voodoo3_3k_agp";
     EXPECT_NEAR(run(host(), q).video_margin, 3.01, 0.001);
     q.video[0].name = "voodoo";
@@ -133,7 +141,7 @@ TEST(HostspeedEstimate, NamesAreNotMistaken)
 TEST(HostspeedEstimate, UnmeasuredCards)
 {
     auto q = machine(CPU_PENTIUMMMX, 233);
-    fit(q, "nv4_tnt_agp", 1);
+    fit(q, "mga_g200_agp", 1); /* its 3D (the WARP engine) is not emulated */
     auto e = run(host(), q);
     EXPECT_TRUE(e.video_unmeasured);
     EXPECT_EQ(e.light, HOSTSPEED_LIGHT_GREEN);
