@@ -2987,6 +2987,16 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
     return ret;
 }
 
+/* YDST as a signed number: ydst<21:0>, a line in units the pitch gives, not a
+   16-bit one. Matrox's NT 3.5x/4.0 MGA.DLL writes the line of its off-screen
+   brush cache for a 32-pixel pitch (A000h and up at 1280x1024 on 2 MB); taken
+   as 16 bits it was negative (upstream PR 10114, there for its Impression). */
+static int32_t
+mga_ydst(const mystique_t *mystique)
+{
+    return (int32_t) ((uint32_t) mystique->dwgreg.ydst << 10) >> 10;
+}
+
 static void
 mystique_accel_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
 {
@@ -3050,7 +3060,8 @@ mystique_accel_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
             else
                 mystique->dwgreg.ar[6] &= ~0xffff8000;
             WRITE8(addr & 1, mystique->dwgreg.ydst, val);
-            mystique->dwgreg.ydst_lin = ((int32_t) (int16_t) mystique->dwgreg.ydst * (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
+            mystique->dwgreg.ydst     = (int16_t) mystique->dwgreg.ydst;
+            mystique->dwgreg.ydst_lin = (mga_ydst(mystique) * (int32_t) (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
             break;
 
         case REG_XYEND:
@@ -3123,7 +3134,7 @@ mystique_accel_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
             if (mystique->dwgreg.pitch & PITCH_YLIN)
                 mystique->dwgreg.ydst_lin = (mystique->dwgreg.ydst << 5) + mystique->dwgreg.ydstorg;
             else {
-                mystique->dwgreg.ydst_lin = ((int32_t) (int16_t) mystique->dwgreg.ydst * (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
+                mystique->dwgreg.ydst_lin = (mga_ydst(mystique) * (int32_t) (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
                 mystique->dwgreg.selline  = val & 7;
             }
             break;
@@ -3132,7 +3143,7 @@ mystique_accel_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
             if (mystique->dwgreg.pitch & PITCH_YLIN)
                 mystique->dwgreg.ydst_lin = (mystique->dwgreg.ydst << 5) + mystique->dwgreg.ydstorg;
             else
-                mystique->dwgreg.ydst_lin = ((int32_t) (int16_t) mystique->dwgreg.ydst * (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
+                mystique->dwgreg.ydst_lin = (mga_ydst(mystique) * (int32_t) (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
             break;
 
         case REG_XDST:
@@ -3684,7 +3695,7 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
             if (mystique->dwgreg.pitch & PITCH_YLIN)
                 mystique->dwgreg.ydst_lin = (mystique->dwgreg.ydst << 5) + mystique->dwgreg.ydstorg;
             else
-                mystique->dwgreg.ydst_lin = ((int32_t) (int16_t) mystique->dwgreg.ydst * (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
+                mystique->dwgreg.ydst_lin = (mga_ydst(mystique) * (int32_t) (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
             break;
 
         case REG_YDST:
@@ -3693,7 +3704,7 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
                 mystique->dwgreg.ydst_lin = (mystique->dwgreg.ydst << 5) + mystique->dwgreg.ydstorg;
                 mystique->dwgreg.selline  = val >> 29;
             } else {
-                mystique->dwgreg.ydst_lin = ((int32_t) (int16_t) mystique->dwgreg.ydst * (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
+                mystique->dwgreg.ydst_lin = (mga_ydst(mystique) * (int32_t) (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
                 mystique->dwgreg.selline  = val & 7;
             }
             break;
@@ -6317,7 +6328,7 @@ blit_line_start(mystique_t *mystique, int closed, int autoline)
         mystique->dwgreg.xdst     = end_x;
         mystique->dwgreg.ar[6]    = end_y;
         mystique->dwgreg.ydst     = end_y;
-        mystique->dwgreg.ydst_lin = ((int32_t) (int16_t) mystique->dwgreg.ydst * (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
+        mystique->dwgreg.ydst_lin = (mga_ydst(mystique) * (int32_t) (mystique->dwgreg.pitch & PITCH_MASK)) + mystique->dwgreg.ydstorg;
         if (mystique->g200.org_applied)
             mystique->dwgreg.ydst_lin += mystique->g200.dst_off;
     }
