@@ -3666,10 +3666,10 @@ static void
 chips_core_set_banks(chips_69000_t *chips)
 {
     svga_t  *svga = &chips->svga;
+    /* XR40 bit 1's wrap at 256 KB leaves the pages alone: the 65550's and 65554's BIOSes
+       size their memory through them with that bit clear. */
     uint32_t page = (chips->ext_regs[0x0a] & 0x01) ? (chips->ext_regs[0x0e] & 0x7f) : 0;
 
-    if (!(chips->ext_regs[0x40] & 0x02))
-        page &= ((svga->seqregs[4] & 0x08) || (chips->ext_regs[0x0a] & 0x04)) ? 0x03 : 0x00;
     svga->read_bank = svga->write_bank = page << 16;
 }
 
@@ -3722,11 +3722,17 @@ chips_core_timing(svga_t *svga)
     /* Horizontal or vertical sync held still: the monitor sleeps. */
     svga->dpms = ((xr[0x61] & 0x08) && !(xr[0x61] & 0x04)) || ((xr[0x61] & 0x02) && !(xr[0x61] & 0x01));
 
+    /* XR0A bit 2: packed pixels whatever the sequencer says. Bit 0, the paged window, puts
+       XR0E above A15 to A2 of a chained address: the memory's own order (what the BIOSes' VBE
+       modes rely on: they set that bit alone). */
+    if (xr[0x0a] & 0x01)
+        c->flags |= VGACORE_PACKED_C4;
+    else
+        c->flags &= ~VGACORE_PACKED_C4;
     if (xr[0x0a] & 0x04) {
         c->flags |= VGACORE_PACKED_C4;
         c->ext.chain4 = 1;
-    } else
-        c->flags &= ~VGACORE_PACKED_C4;
+    }
     if (!(xr[0x40] & 0x02))
         c->ext.ma_mask = 0xffff; /* 256 KB */
     if (xr[0x81] & 0x10)
@@ -3739,11 +3745,15 @@ chips_core_timing(svga_t *svga)
         c->vdispend     = (cr[0x12] | ((cr[0x31] & 0x0f) << 8)) + 1;
         c->vsync_start  = cr[0x10] | ((cr[0x32] & 0x0f) << 8);
         c->vblank_start = cr[0x15] | ((cr[0x33] & 0x0f) << 8);
-        if (cr[0x38] & 0x01)
-            c->htotal += 0x100;
-        c->hblank_end      = (cr[0x03] & 0x1f) | ((cr[0x05] & 0x80) >> 2) | (cr[0x3c] & 0xc0);
-        c->hblank_end_mask = 0xff;
-        c->ext.row_hi      = (cr[0x41] & 0x0f) << 8;
+        c->ext.row_hi   = (cr[0x41] & 0x0f) << 8;
+        if ((chips->chip == CHIPS_69000) || (chips->chip == CHIPS_69030)) {
+            /* CR38 and CR3C are the 69000's: the 65550 and 65554 have the VGA's bits, and
+               their BIOSes leave CR3C at 0. */
+            if (cr[0x38] & 0x01)
+                c->htotal += 0x100;
+            c->hblank_end      = (cr[0x03] & 0x1f) | ((cr[0x05] & 0x80) >> 2) | (cr[0x3c] & 0xc0);
+            c->hblank_end_mask = 0xff;
+        }
 
         if (cr[0x70] & 0x80) {
             /* Interlaced: the registers count the lines of a frame, the core those of a field. */

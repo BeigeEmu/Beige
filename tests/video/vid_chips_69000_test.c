@@ -758,6 +758,19 @@ test_formats(void)
         picture(fmt, n, 0, "interlaced");
     }
 
+    /* A blanking end of six bits on the 65550 and 65554, of eight on the 69000s: 80 + 32. */
+    set_mode(2, 1, 0);
+    crtc(0x00, 120);
+    crtc(0x02, 60);
+    crtc(0x03, 0x80 | (112 & 31));
+    crtc(0x05, ((112 & 32) << 2) | 18);
+    crtc(0x3c, 112 & 0xc0);
+    run_frames(2);
+    CHECK(c->act_w == 320, "blanking: %d pixels", c->act_w);
+    crtc(0x3c, 0);
+    run_frames(2);
+    CHECK((c->act_w == 320) == ((ch->chip == CHIPS_65550) || (ch->chip == CHIPS_65554)), "without CR3C: %d pixels", c->act_w);
+
     /* The gamma table. */
     set_mode(6, 3, 0);
     xr(0x82, 8);
@@ -989,8 +1002,8 @@ test_vga(void)
     CHECK((rd(LIN + 0x51234, 4) & 0xff) == 0xab, "linear");
     xr(0x40, 0x01);
     wr(0xa1235, 0xcd, 1);
-    CHECK(sv->vram[0x11235] == 0xcd, "256 KB wrap in the window");
-    CHECK(rd(LIN + 0x51235, 1) == 0xcd, "and in the linear one");
+    CHECK(sv->vram[0x51235] == 0xcd, "the pages do not wrap at 256 KB");
+    CHECK(rd(LIN + 0x91235, 1) == rd(LIN + 0x11235, 1), "the linear window does");
     xr(0x40, 0x03);
     if (sv->vram_max < 0x400000) {
         wr(LIN + sv->vram_max + 0x777, 0x42, 1);
