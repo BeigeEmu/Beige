@@ -25,6 +25,8 @@
 
 #define CDROM_NUM                   8
 
+struct _device_;
+
 #define CD_STATUS_EMPTY             0
 #define CD_STATUS_DATA_ONLY         1
 #define CD_STATUS_DVD               2
@@ -343,6 +345,9 @@ typedef struct cdrom {
     uint8_t           media_type;    /**< The disc's CDROM_MEDIA_*, valid while cd_status says a disc is in. */
     double            dpm_angle;     /* DPM angle in turns under the head at dpm_time, < 0 = unknown. */
     double            dpm_time;      /* Emulated time in us of the last DPM seek. */
+
+    const struct _device_ *interface_owner; /* Private interface owning this drive, or NULL. */
+    int               interface_owner_instance;
 } cdrom_t;
 
 extern cdrom_t cdrom[CDROM_NUM];

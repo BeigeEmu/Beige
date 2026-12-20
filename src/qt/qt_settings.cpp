@@ -40,6 +40,7 @@ extern "C" {
 #include <beige/hdc.h>
 #include <beige/sound.h>
 #include <beige/scsi.h>
+#include <beige/cdrom_interface.h>
 #include <beige/pcmcia.h>
 #include <beige/scsi_device.h>
 #include <beige/hdc_ide.h>
@@ -403,6 +404,12 @@ int
 Settings::currentFdc() const
 {
     return (storageControllers != nullptr) ? storageControllers->fdcCard() : fdc_current[0];
+}
+
+int
+Settings::currentCDInterface() const
+{
+    return (storageControllers != nullptr) ? storageControllers->cdInterface() : cdrom_interface_current;
 }
 
 int

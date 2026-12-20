@@ -27,6 +27,7 @@ extern "C" {
 #include <beige/cassette.h>
 #include <beige/cdrom.h>
 #include <beige/cdrom_interface.h>
+#include <beige/cdrom_mke.h>
 #include <beige/fdd.h>
 #include <beige/lpt.h>
 #include <beige/hdc.h>
@@ -643,6 +644,7 @@ MachineStatus::iterateCDROM(const std::function<void(int)> &cb)
         if ((cdrom[i].bus_type == CDROM_BUS_SCSI) && !hasAnySCSI())
             continue;
         if ((cdrom[i].bus_type == CDROM_BUS_SONY || cdrom[i].bus_type == CDROM_BUS_CM100 || cdrom[i].bus_type == CDROM_BUS_PHILIPS || cdrom[i].bus_type == CDROM_BUS_HITACHI || cdrom[i].bus_type == CDROM_BUS_MITSUMI || cdrom[i].bus_type == CDROM_BUS_MKE) && (cdrom_interface_current == 0) &&
+            !cdrom_interface_has_owner(i) &&
             !((cdrom[i].bus_type == CDROM_BUS_MITSUMI) && (machines[machine].init == machine_at_tandy_vis_init)) &&
             /* A Mitsumi drive behind a parallel port pod has no card either. */
             !((cdrom[i].bus_type == CDROM_BUS_MITSUMI) && (cdrom[i].priv != NULL)))

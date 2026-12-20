@@ -461,6 +461,7 @@ drive_present(int type, int i)
                 if (((bus == CDROM_BUS_SONY) || (bus == CDROM_BUS_CM100) || (bus == CDROM_BUS_PHILIPS)
                      || (bus == CDROM_BUS_HITACHI) || (bus == CDROM_BUS_MITSUMI) || (bus == CDROM_BUS_MKE))
                     && (cdrom_interface_current == 0)
+                    && !cdrom_interface_has_owner(i)
                     && !((bus == CDROM_BUS_MITSUMI) && (machines[machine].init == machine_at_tandy_vis_init))
                     /* A Mitsumi drive behind a parallel port pod has no card either. */
                     && !((bus == CDROM_BUS_MITSUMI) && (cdrom[i].priv != nullptr)))

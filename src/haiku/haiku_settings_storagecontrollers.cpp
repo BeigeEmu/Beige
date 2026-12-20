@@ -198,7 +198,7 @@ public:
             const std::string name = settings_device_name(dev, cdrom_interface_get_internal_name(c), 1);
             if (name.empty())
                 break;
-            if (cdrom_interface_available(c) && device_is_valid(dev, m))
+            if (cdrom_interface_available(c) && (!cdrom_interface_hidden(c) || (c == cdif_cur)) && device_is_valid(dev, m))
                 cdif->Add(name.c_str(), c);
         }
         cdif->Select(cdif_cur);
