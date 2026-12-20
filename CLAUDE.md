@@ -4278,6 +4278,14 @@ v1aud-dos`, F8 ->
   accelerated cards can use it. Fixed on both cores: a bank number without the read/write bits sets both banks, the linear aperture
   is mapped when the BIOS writes its address before enabling memory, ENABLE clears the screen only when it turns a mode on.
   Report: `F:\Claude\Beige\Reports\VGA core - Bochs VBE 2026-12-20.md`.
+  2026-12-20 (branch `vga-et4000w32`): the Tseng ET4000/W32 family (W32, W32i, W32p; ISA, VL-bus, PCI), on the core, the first
+  with an accelerator. `vid_et4000w32.c` has the core's path (`et4000w32_core_*`, `et4000w32_aper_*`, `et4000w32_decode()`) beside the
+  old one; accelerator and MMU registers are shared, but the old core keeps its 5Ah pattern-row heuristic. The core maps 3B0h-3BBh and
+  3BFh always (the key is written there whatever the Misc register says) and decides in `et4000w32_core_decoded()`. Sprite: a dot
+  clock is a byte to the RAMDAC, 16 bits with AR16 bit 5, so x counts 1, 2 or 3 a pixel; the plain W32 with EE = 2 reads four bits a
+  pixel, the shape in the low byte of each word, and blanks one character after CR2 in 256 colours (both from its Windows driver;
+  no W32 data book). The ATT49x, SDAC and STG170x DACs serve cards on the core. Test: ET4000W32, ET4000W32.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - Tseng ET4000-W32 2026-12-20.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

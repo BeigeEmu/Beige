@@ -26,6 +26,7 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
+#include "cpu.h"
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
@@ -36,6 +37,8 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
+#include <beige/pic.h>
 
 #define BIOS_ROM_PATH_W32_MACHSPEED_VGA_GUI_2400S   "roms/video/et4000w32/ET4000W32VLB_bios_MX27C512.BIN"
 #define BIOS_ROM_PATH_W32I_REVB_AXIS_MICRODEVICE    "roms/video/et4000w32/ET4KW32I.VBI"
@@ -98,6 +101,10 @@ typedef struct et4000w32p_t {
 
     int onboard_vid;
     int vram_size;
+
+    int     core;                  /* on the VGA core (vid_vga_core.c) */
+    uint8_t key, reg_3bf, reg_3d8; /* ... the key to the extended registers */
+
     uint32_t linearbase;
     uint32_t vram_mask;
 
@@ -120,6 +127,7 @@ typedef struct et4000w32p_t {
         } queued, internal;
 
         uint8_t  suspend_terminate, osr;
+        uint8_t  sync, int_mask, int_status;
         uint8_t  status;
         uint16_t x_count, y_count;
         uint16_t cpu_x_cnt, cpu_x_cnt_back, cpu_y_cnt;
@@ -167,6 +175,9 @@ static void    et4000w32_blit(int count, int cpu_input, uint32_t src_dat, uint32
 static void    et4000w32p_blit(int count, uint32_t mix, uint32_t sdat, int cpu_input, et4000w32p_t *et4000);
 static void    et4000w32p_out(uint16_t addr, uint8_t val, void *priv);
 static uint8_t et4000w32p_in(uint16_t addr, void *priv);
+
+static void et4000w32_core_irq(et4000w32p_t *et4000);
+static void et4000w32_core_mapping(et4000w32p_t *et4000);
 
 static void
 et4000w32p_vert_int_update(svga_t *svga)
@@ -704,6 +715,11 @@ et4000w32p_recalcmapping(et4000w32p_t *et4000)
     svga_t *svga = &et4000->svga;
     int     map;
 
+    if (et4000->core) {
+        et4000w32_core_mapping(et4000);
+        return;
+    }
+
     if (et4000->pci && !(et4000->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
         mem_mapping_disable(&svga->mapping);
         mem_mapping_disable(&et4000->linear_mapping);
@@ -776,6 +792,43 @@ et4000w32p_recalcmapping(et4000w32p_t *et4000)
 
     if (!et4000->interleaved && (svga->crtc[0x32] & 0x80))
         mem_mapping_disable(&svga->mapping);
+}
+
+/* The accelerator writes a byte of display memory. */
+static __inline void
+et4000w32_store(et4000w32p_t *et4000, uint32_t addr, uint8_t val)
+{
+    svga_t *svga = &et4000->svga;
+
+    addr &= et4000->vram_mask;
+    if (et4000->core) {
+        if (svga->vram[addr] == val)
+            return;
+        svga->vram[addr] = val;
+        vgacore_mark(svga, addr);
+        return;
+    }
+    svga->vram[addr]              = val;
+    svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
+}
+
+/* An operation is over. */
+static void
+et4000w32_accel_done(et4000w32p_t *et4000)
+{
+    et4000->acl.status &= ~(ACL_XYST | ACL_SSO);
+    et4000->acl.int_status |= 0x02;
+    if (et4000->core && (et4000->acl.int_mask & 0x80))
+        et4000w32_core_irq(et4000);
+}
+
+/* The base of an MMU aperture: the W32p's third is fixed (its book, page 24). */
+static uint32_t
+et4000w32_mmu_base(const et4000w32p_t *et4000, int ap)
+{
+    if ((ap == 2) && (et4000->rev >= ET4000W32P_REVB))
+        return (et4000->svga.crtc[0x36] & 0x10) ? 0x200000 : 0;
+    return et4000->mmu.base[ap] & 0x3fffff;
 }
 
 /* Start the operation set up in the queued registers. */
@@ -953,6 +1006,15 @@ et4000w32p_accel_write_fifo(et4000w32p_t *et4000, uint32_t addr, uint8_t val)
     }
 }
 
+static uint8_t
+et4000w32_rev8(uint8_t v)
+{
+    v = (v >> 4) | (v << 4);
+    v = ((v >> 2) & 0x33) | ((v << 2) & 0xcc);
+    return ((v >> 1) & 0x55) | ((v << 1) & 0xaa);
+}
+
+/* Data for the accelerator, at offset addr of an MMU aperture. */
 static void
 et4000w32p_accel_write_mmu(et4000w32p_t *et4000, uint32_t addr, uint8_t val, uint8_t bank)
 {
@@ -963,15 +1025,27 @@ et4000w32p_accel_write_mmu(et4000w32p_t *et4000, uint32_t addr, uint8_t val, uin
         }
         if (et4000->acl.internal.ctrl_routing & 3) {
             et4000->acl.fifo_queue++;
-            if ((et4000->acl.internal.ctrl_routing & 3) == 2) /*CPU data is Mix data*/
-                et4000w32p_blit(8 - (et4000->acl.mix_addr & 7), val >> (et4000->acl.mix_addr & 7), 0, 1, et4000);
-            else if ((et4000->acl.internal.ctrl_routing & 3) == 1) /*CPU data is Source data*/
+            if ((et4000->acl.internal.ctrl_routing & 3) == 2) { /*CPU data is Mix data*/
+                const int bit = et4000->acl.mix_addr & 7;
+
+                if (et4000->acl.internal.xy_dir & 1) /* X decreasing: the highest bit first */
+                    et4000w32p_blit(bit + 1, et4000w32_rev8(val) >> (7 - bit), 0, 1, et4000);
+                else
+                    et4000w32p_blit(8 - bit, val >> bit, 0, 1, et4000);
+            } else if ((et4000->acl.internal.ctrl_routing & 3) == 1) /*CPU data is Source data*/
                 et4000w32p_blit(1, 0xffffffff, val, 2, et4000);
         }
     } else {
+        const uint8_t routing = (et4000->acl.status & ACL_XYST) ? et4000->acl.internal.ctrl_routing : et4000->acl.queued.ctrl_routing;
+
+        /* The destination: a byte of mix data is for eight of it. */
+        if ((routing & 7) == 2)
+            addr <<= 3;
+        addr += et4000w32_mmu_base(et4000, bank);
+
         if (!(et4000->acl.status & ACL_XYST)) {
             et4000->acl.fifo_queue++;
-            et4000->acl.queued.dest_addr = ((addr & 0x1fff) + et4000->mmu.base[bank]);
+            et4000->acl.queued.dest_addr = addr;
             et4000->acl.internal         = et4000->acl.queued;
             et4000w32_blit_start(et4000);
             et4000w32_log("ET4000W32 Accelerated MMU aperture start XY Block (Implicit): bank = %i, patx = %i, paty = %i, wrap x = %i, wrap y = %i\n", et4000->bank, et4000->acl.pattern_x, et4000->acl.pattern_y, et4000w32_wrap_x[et4000->acl.internal.pattern_wrap & 7], et4000w32_wrap_y[(et4000->acl.internal.pattern_wrap >> 4) & 7]);
@@ -981,6 +1055,13 @@ et4000w32p_accel_write_mmu(et4000w32p_t *et4000, uint32_t addr, uint8_t val, uin
                 et4000w32_blit(-1, 0, 0, 0xffffffff, et4000);
             } else
                 et4000->acl.mmu_start = 0;
+        } else if (((routing & 0x30) == 0x10) && !et4000->acl.cpu_input_num)
+            et4000->acl.dest_addr = addr; /* every address is the destination */
+
+        if ((routing & 0x37) == 0x10) {
+            /* ... and the data is not used: a byte a write */
+            et4000->acl.fifo_queue++;
+            et4000w32_blit(1, 0, 0, 0xffffffff, et4000);
         }
 
         if (et4000->acl.internal.ctrl_routing & 7) {
@@ -989,6 +1070,19 @@ et4000w32p_accel_write_mmu(et4000w32p_t *et4000, uint32_t addr, uint8_t val, uin
             et4000->acl.cpu_input_num++;
 
             if (et4000->acl.cpu_input_num == et4000w32_vbus[et4000->acl.internal.vbus]) {
+                if (et4000->acl.internal.xy_dir & 1) {
+                    /* X decreasing: the last byte, and its highest bit, first */
+                    uint32_t v = 0;
+
+                    for (int i = 0; i < et4000->acl.cpu_input_num; i++) {
+                        uint8_t b = et4000->acl.cpu_input >> (i << 3);
+
+                        if ((et4000->acl.internal.ctrl_routing & 7) == 2)
+                            b = et4000w32_rev8(b);
+                        v |= (uint32_t) b << ((et4000->acl.cpu_input_num - 1 - i) << 3);
+                    }
+                    et4000->acl.cpu_input = v;
+                }
                 if ((et4000->acl.internal.ctrl_routing & 7) == 2) /*CPU data is Mix data*/
                     et4000w32_blit(et4000->acl.cpu_input_num << 3, 2, 0, et4000->acl.cpu_input, et4000);
                 else if ((et4000->acl.internal.ctrl_routing & 7) == 1) /*CPU data is Source data*/
@@ -1014,87 +1108,90 @@ et4000w32p_accel_write_mmu(et4000w32p_t *et4000, uint32_t addr, uint8_t val, uin
     }
 }
 
+/* The memory-mapped registers: the MMU's and the accelerator's. */
 static void
-et4000w32p_mmu_write(uint32_t addr, uint8_t val, void *priv)
+et4000w32_reg_write(et4000w32p_t *et4000, uint8_t reg, uint8_t val)
 {
-    et4000w32p_t *et4000 = (et4000w32p_t *) priv;
-    svga_t       *svga   = &et4000->svga;
+    if (reg >= 0x80) {
+        et4000w32p_accel_write_fifo(et4000, reg, val);
+        return;
+    }
 
-    switch (addr & 0x6000) {
-        case 0x0000: /* MMU 0 */
-        case 0x2000: /* MMU 1 */
-        case 0x4000: /* MMU 2 */
-            et4000->bank = (addr >> 13) & 3;
-            if (et4000->mmu.ctrl & (1 << et4000->bank))
-                et4000w32p_accel_write_mmu(et4000, addr & 0x7fff, val, et4000->bank);
-            else {
-                if (((addr & 0x1fff) + et4000->mmu.base[et4000->bank]) < svga->vram_max) {
-                    svga->vram[((addr & 0x1fff) + et4000->mmu.base[et4000->bank]) & et4000->vram_mask]                = val;
-                    svga->changedvram[(((addr & 0x1fff) + et4000->mmu.base[et4000->bank]) & et4000->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
-                }
+    switch (reg) {
+        case 0x00:
+            et4000->mmu.base[0] = (et4000->mmu.base[0] & 0xffffff00) | val;
+            break;
+        case 0x01:
+            et4000->mmu.base[0] = (et4000->mmu.base[0] & 0xffff00ff) | (val << 8);
+            break;
+        case 0x02:
+            et4000->mmu.base[0] = (et4000->mmu.base[0] & 0xff00ffff) | (val << 16);
+            break;
+        case 0x03:
+            et4000->mmu.base[0] = (et4000->mmu.base[0] & 0x00ffffff) | (val << 24);
+            break;
+        case 0x04:
+            et4000->mmu.base[1] = (et4000->mmu.base[1] & 0xffffff00) | val;
+            break;
+        case 0x05:
+            et4000->mmu.base[1] = (et4000->mmu.base[1] & 0xffff00ff) | (val << 8);
+            break;
+        case 0x06:
+            et4000->mmu.base[1] = (et4000->mmu.base[1] & 0xff00ffff) | (val << 16);
+            break;
+        case 0x07:
+            et4000->mmu.base[1] = (et4000->mmu.base[1] & 0x00ffffff) | (val << 24);
+            break;
+        case 0x08:
+            et4000->mmu.base[2] = (et4000->mmu.base[2] & 0xffffff00) | val;
+            break;
+        case 0x09:
+            et4000->mmu.base[2] = (et4000->mmu.base[2] & 0xffff00ff) | (val << 8);
+            break;
+        case 0x0a:
+            et4000->mmu.base[2] = (et4000->mmu.base[2] & 0xff00ffff) | (val << 16);
+            break;
+        case 0x0b:
+            et4000->mmu.base[2] = (et4000->mmu.base[2] & 0x00ffffff) | (val << 24);
+            break;
+        case 0x13:
+            et4000->mmu.ctrl = val;
+            break;
+        case 0x30:
+            et4000->acl.suspend_terminate = val;
+            if (val & 0x10) { /* terminate */
+                et4000->acl.status &= ~(ACL_XYST | ACL_SSO);
+                et4000->acl.cpu_input_num = et4000->acl.cpu_dat_pos = 0;
+                et4000->acl.int_mask = et4000->acl.int_status = 0;
+                if (et4000->core)
+                    et4000w32_core_irq(et4000);
             }
             break;
-        case 0x6000:
-            /* The registers are only in the last 256 bytes */
-            if ((addr & 0xff00) != 0xff00)
-                break;
-
-            if ((addr & 0xff) >= 0x80)
-                et4000w32p_accel_write_fifo(et4000, addr & 0x7fff, val);
-            else {
-                switch (addr & 0xff) {
-                    case 0x00:
-                        et4000->mmu.base[0] = (et4000->mmu.base[0] & 0xffffff00) | val;
-                        break;
-                    case 0x01:
-                        et4000->mmu.base[0] = (et4000->mmu.base[0] & 0xffff00ff) | (val << 8);
-                        break;
-                    case 0x02:
-                        et4000->mmu.base[0] = (et4000->mmu.base[0] & 0xff00ffff) | (val << 16);
-                        break;
-                    case 0x03:
-                        et4000->mmu.base[0] = (et4000->mmu.base[0] & 0x00ffffff) | (val << 24);
-                        break;
-                    case 0x04:
-                        et4000->mmu.base[1] = (et4000->mmu.base[1] & 0xffffff00) | val;
-                        break;
-                    case 0x05:
-                        et4000->mmu.base[1] = (et4000->mmu.base[1] & 0xffff00ff) | (val << 8);
-                        break;
-                    case 0x06:
-                        et4000->mmu.base[1] = (et4000->mmu.base[1] & 0xff00ffff) | (val << 16);
-                        break;
-                    case 0x07:
-                        et4000->mmu.base[1] = (et4000->mmu.base[1] & 0x00ffffff) | (val << 24);
-                        break;
-                    case 0x08:
-                        et4000->mmu.base[2] = (et4000->mmu.base[2] & 0xffffff00) | val;
-                        break;
-                    case 0x09:
-                        et4000->mmu.base[2] = (et4000->mmu.base[2] & 0xffff00ff) | (val << 8);
-                        break;
-                    case 0x0a:
-                        et4000->mmu.base[2] = (et4000->mmu.base[2] & 0xff00ffff) | (val << 16);
-                        break;
-                    case 0x0b:
-                        et4000->mmu.base[2] = (et4000->mmu.base[2] & 0x00ffffff) | (val << 24);
-                        break;
-                    case 0x13:
-                        et4000->mmu.ctrl = val;
-                        break;
-                    case 0x30:
-                        et4000->acl.suspend_terminate = val;
-                        break;
-                    case 0x31:
-                        et4000->acl.osr = val;
-                        if (val & 1)
-                            et4000w32p_accel_start(et4000);
-                        break;
-
-                    default:
-                        break;
-                }
-            }
+        case 0x31:
+            et4000->acl.osr = val;
+            /* Bit 0 brings the queue into the accelerator. With bit 3 the
+               W32 and W32i start it; the W32p starts from the destination
+               address (et4000w32p_accel_write_fifo()). */
+            if ((et4000->rev < ET4000W32P_REVB) && ((val & 9) == 9))
+                et4000w32p_accel_start(et4000);
+            else if (val & 1)
+                et4000->acl.internal = et4000->acl.queued;
+            break;
+        case 0x32:
+            et4000->acl.sync = val & 0x17;
+            break;
+        case 0x34:
+            et4000->acl.int_mask = val & 0x8f;
+            if (et4000->core)
+                et4000w32_core_irq(et4000);
+            break;
+        case 0x35:
+            et4000->acl.int_status &= ~(val & 0x0e);
+            if (et4000->core)
+                et4000w32_core_irq(et4000);
+            break;
+        case 0x36: /* state restore */
+            et4000->acl.status = (et4000->acl.status & ~ACL_XYST) | (val & ACL_XYST);
             break;
 
         default:
@@ -1103,147 +1200,147 @@ et4000w32p_mmu_write(uint32_t addr, uint8_t val, void *priv)
 }
 
 static uint8_t
-et4000w32p_mmu_read(uint32_t addr, void *priv)
+et4000w32_reg_read(et4000w32p_t *et4000, uint8_t reg)
 {
-    et4000w32p_t *et4000 = (et4000w32p_t *) priv;
-    const svga_t *svga   = &et4000->svga;
-    uint8_t       temp;
+    switch (reg) {
+        case 0x00:
+            return et4000->mmu.base[0] & 0xff;
+        case 0x01:
+            return et4000->mmu.base[0] >> 8;
+        case 0x02:
+            return et4000->mmu.base[0] >> 16;
+        case 0x03:
+            return et4000->mmu.base[0] >> 24;
+        case 0x04:
+            return et4000->mmu.base[1] & 0xff;
+        case 0x05:
+            return et4000->mmu.base[1] >> 8;
+        case 0x06:
+            return et4000->mmu.base[1] >> 16;
+        case 0x07:
+            return et4000->mmu.base[1] >> 24;
+        case 0x08:
+            return et4000->mmu.base[2] & 0xff;
+        case 0x09:
+            return et4000->mmu.base[2] >> 8;
+        case 0x0a:
+            return et4000->mmu.base[2] >> 16;
+        case 0x0b:
+            return et4000->mmu.base[2] >> 24;
+        case 0x13:
+            return et4000->mmu.ctrl;
 
-    switch (addr & 0x6000) {
-        case 0x0000: /* MMU 0 */
-        case 0x2000: /* MMU 1 */
-        case 0x4000: /* MMU 2 */
-            et4000->bank = (addr >> 13) & 3;
-            if (et4000->mmu.ctrl & (1 << et4000->bank)) {
-                temp = 0xff;
-                if (et4000->acl.cpu_dat_pos) {
-                    et4000->acl.cpu_dat_pos--;
-                    temp = et4000->acl.cpu_dat & 0xff;
-                    et4000->acl.cpu_dat >>= 8;
-                }
-                if ((et4000->acl.queued.ctrl_routing & 0x40) && !et4000->acl.cpu_dat_pos && !(et4000->acl.internal.ctrl_routing & 3))
-                    et4000w32p_blit(4, ~0, 0, 0, et4000);
+        case 0x30:
+            return et4000->acl.suspend_terminate;
+        case 0x31:
+            return et4000->acl.osr & 0x10;
+        case 0x32:
+            return et4000->acl.sync | 0x80;
+        case 0x33:
+            return 0x00;
+        case 0x34:
+            return et4000->acl.int_mask;
+        case 0x35:
+            return et4000->acl.int_status | 0x01;
 
-                /* ???? */
-                return temp;
-            }
+        case 0x38: /* how far an operation has come: the W32p's here, the W32's at 94h */
+        case 0x39:
+        case 0x94:
+        case 0x95:
+            return ((uint16_t) (et4000->acl.internal.count_x - et4000->acl.x_count) & 0x0fff) >> ((reg & 1) << 3);
+        case 0x3a:
+        case 0x3b:
+        case 0x96:
+        case 0x97:
+            return ((uint16_t) (et4000->acl.internal.count_y - et4000->acl.y_count) & 0x0fff) >> ((reg & 1) << 3);
 
-            if ((addr & 0x1fff) + et4000->mmu.base[et4000->bank] >= svga->vram_max)
-                return 0xff;
+        case 0x36:
+            if (et4000->acl.fifo_queue) {
+                et4000->acl.status |= ACL_RDST;
+                et4000->acl.fifo_queue = 0;
+            } else
+                et4000->acl.status &= ~ACL_RDST;
 
-            return svga->vram[(addr & 0x1fff) + et4000->mmu.base[et4000->bank]];
+            return et4000->acl.status;
 
-        case 0x6000:
-            /* The registers are only in the last 256 bytes */
-            if ((addr & 0xff00) != 0xff00)
-                break;
+        case 0x80:
+            return et4000->acl.internal.pattern_addr & 0xff;
+        case 0x81:
+            return et4000->acl.internal.pattern_addr >> 8;
+        case 0x82:
+            return et4000->acl.internal.pattern_addr >> 16;
+        case 0x83:
+            return et4000->acl.internal.pattern_addr >> 24;
+        case 0x84:
+            return et4000->acl.internal.source_addr & 0xff;
+        case 0x85:
+            return et4000->acl.internal.source_addr >> 8;
+        case 0x86:
+            return et4000->acl.internal.source_addr >> 16;
+        case 0x87:
+            return et4000->acl.internal.source_addr >> 24;
+        case 0x88:
+            return et4000->acl.internal.pattern_off & 0xff;
+        case 0x89:
+            return et4000->acl.internal.pattern_off >> 8;
+        case 0x8a:
+            return et4000->acl.internal.source_off & 0xff;
+        case 0x8b:
+            return et4000->acl.internal.source_off >> 8;
+        case 0x8c:
+            return et4000->acl.internal.dest_off & 0xff;
+        case 0x8d:
+            return et4000->acl.internal.dest_off >> 8;
+        case 0x8e:
+            if (et4000->rev >= ET4000W32P_REVB)
+                return et4000->acl.internal.pixel_depth;
 
-            switch (addr & 0xff) {
-                case 0x00:
-                    return et4000->mmu.base[0] & 0xff;
-                case 0x01:
-                    return et4000->mmu.base[0] >> 8;
-                case 0x02:
-                    return et4000->mmu.base[0] >> 16;
-                case 0x03:
-                    return et4000->mmu.base[0] >> 24;
-                case 0x04:
-                    return et4000->mmu.base[1] & 0xff;
-                case 0x05:
-                    return et4000->mmu.base[1] >> 8;
-                case 0x06:
-                    return et4000->mmu.base[1] >> 16;
-                case 0x07:
-                    return et4000->mmu.base[1] >> 24;
-                case 0x08:
-                    return et4000->mmu.base[2] & 0xff;
-                case 0x09:
-                    return et4000->mmu.base[2] >> 8;
-                case 0x0a:
-                    return et4000->mmu.base[2] >> 16;
-                case 0x0b:
-                    return et4000->mmu.base[2] >> 24;
-                case 0x13:
-                    return et4000->mmu.ctrl;
+            return et4000->acl.internal.vbus;
+        case 0x8f:
+            return et4000->acl.internal.xy_dir;
+        case 0x90:
+            return et4000->acl.internal.pattern_wrap;
+        case 0x92:
+            return et4000->acl.internal.source_wrap;
+        case 0x98:
+            return et4000->acl.internal.count_x & 0xff;
+        case 0x99:
+            return et4000->acl.internal.count_x >> 8;
+        case 0x9a:
+            return et4000->acl.internal.count_y & 0xff;
+        case 0x9b:
+            return et4000->acl.internal.count_y >> 8;
+        case 0x9c:
+            return et4000->acl.internal.ctrl_routing;
+        case 0x9d:
+            return et4000->acl.internal.ctrl_reload;
+        case 0x9e:
+            return et4000->acl.internal.rop_bg;
+        case 0x9f:
+            return et4000->acl.internal.rop_fg;
+        case 0xa0:
+            return et4000->acl.internal.dest_addr & 0xff;
+        case 0xa1:
+            return et4000->acl.internal.dest_addr >> 8;
+        case 0xa2:
+            return et4000->acl.internal.dest_addr >> 16;
+        case 0xa3:
+            return et4000->acl.internal.dest_addr >> 24;
 
-                case 0x36:
-                    if (et4000->acl.fifo_queue) {
-                        et4000->acl.status |= ACL_RDST;
-                        et4000->acl.fifo_queue = 0;
-                    } else
-                        et4000->acl.status &= ~ACL_RDST;
-
-                    return et4000->acl.status;
-
-                case 0x80:
-                    return et4000->acl.internal.pattern_addr & 0xff;
-                case 0x81:
-                    return et4000->acl.internal.pattern_addr >> 8;
-                case 0x82:
-                    return et4000->acl.internal.pattern_addr >> 16;
-                case 0x83:
-                    return et4000->acl.internal.pattern_addr >> 24;
-                case 0x84:
-                    return et4000->acl.internal.source_addr & 0xff;
-                case 0x85:
-                    return et4000->acl.internal.source_addr >> 8;
-                case 0x86:
-                    return et4000->acl.internal.source_addr >> 16;
-                case 0x87:
-                    return et4000->acl.internal.source_addr >> 24;
-                case 0x88:
-                    return et4000->acl.internal.pattern_off & 0xff;
-                case 0x89:
-                    return et4000->acl.internal.pattern_off >> 8;
-                case 0x8a:
-                    return et4000->acl.internal.source_off & 0xff;
-                case 0x8b:
-                    return et4000->acl.internal.source_off >> 8;
-                case 0x8c:
-                    return et4000->acl.internal.dest_off & 0xff;
-                case 0x8d:
-                    return et4000->acl.internal.dest_off >> 8;
-                case 0x8e:
-                    if (et4000->rev >= ET4000W32P_REVB)
-                        return et4000->acl.internal.pixel_depth;
-
-                    return et4000->acl.internal.vbus;
-                case 0x8f:
-                    return et4000->acl.internal.xy_dir;
-                case 0x90:
-                    return et4000->acl.internal.pattern_wrap;
-                case 0x92:
-                    return et4000->acl.internal.source_wrap;
-                case 0x98:
-                    return et4000->acl.internal.count_x & 0xff;
-                case 0x99:
-                    return et4000->acl.internal.count_x >> 8;
-                case 0x9a:
-                    return et4000->acl.internal.count_y & 0xff;
-                case 0x9b:
-                    return et4000->acl.internal.count_y >> 8;
-                case 0x9c:
-                    return et4000->acl.internal.ctrl_routing;
-                case 0x9d:
-                    return et4000->acl.internal.ctrl_reload;
-                case 0x9e:
-                    return et4000->acl.internal.rop_bg;
-                case 0x9f:
-                    return et4000->acl.internal.rop_fg;
-                case 0xa0:
-                    return et4000->acl.internal.dest_addr & 0xff;
-                case 0xa1:
-                    return et4000->acl.internal.dest_addr >> 8;
-                case 0xa2:
-                    return et4000->acl.internal.dest_addr >> 16;
-                case 0xa3:
-                    return et4000->acl.internal.dest_addr >> 24;
-
-                default:
-                    break;
-            }
-
-            return 0xff;
+        case 0xa4 ... 0xa7:
+            return et4000->acl.internal.mix_addr >> ((reg & 3) << 3);
+        case 0xa8:
+        case 0xa9:
+            return et4000->acl.internal.mix_off >> ((reg & 1) << 3);
+        case 0xaa:
+        case 0xab:
+            return et4000->acl.internal.error >> ((reg & 1) << 3);
+        case 0xac:
+        case 0xad:
+            return et4000->acl.internal.dmin >> ((reg & 1) << 3);
+        case 0xae:
+        case 0xaf:
+            return et4000->acl.internal.dmaj >> ((reg & 1) << 3);
 
         default:
             break;
@@ -1252,11 +1349,77 @@ et4000w32p_mmu_read(uint32_t addr, void *priv)
     return 0xff;
 }
 
+/* A byte of the accelerator's result for the CPU. */
+static uint8_t
+et4000w32_accel_read(et4000w32p_t *et4000)
+{
+    uint8_t temp = 0xff;
+
+    if (et4000->acl.cpu_dat_pos) {
+        et4000->acl.cpu_dat_pos--;
+        temp = et4000->acl.cpu_dat & 0xff;
+        et4000->acl.cpu_dat >>= 8;
+    }
+    if ((et4000->acl.queued.ctrl_routing & 0x40) && !et4000->acl.cpu_dat_pos && !(et4000->acl.internal.ctrl_routing & 3))
+        et4000w32p_blit(4, ~0, 0, 0, et4000);
+
+    return temp;
+}
+
+static void
+et4000w32p_mmu_write(uint32_t addr, uint8_t val, void *priv)
+{
+    et4000w32p_t *et4000 = (et4000w32p_t *) priv;
+    svga_t       *svga   = &et4000->svga;
+    uint32_t      at;
+
+    if ((addr & 0x6000) == 0x6000) {
+        /* The registers are only in the last 256 bytes */
+        if ((addr & 0xff00) == 0xff00)
+            et4000w32_reg_write(et4000, addr & 0xff, val);
+        return;
+    }
+
+    et4000->bank = (addr >> 13) & 3;
+    if (et4000->mmu.ctrl & (1 << et4000->bank)) {
+        et4000w32p_accel_write_mmu(et4000, addr & 0x1fff, val, et4000->bank);
+        return;
+    }
+    at = (addr & 0x1fff) + et4000w32_mmu_base(et4000, et4000->bank);
+    if (at < svga->vram_max) {
+        svga->vram[at]              = val;
+        svga->changedvram[at >> 12] = svga->monitor->mon_changeframecount;
+    }
+}
+
+static uint8_t
+et4000w32p_mmu_read(uint32_t addr, void *priv)
+{
+    et4000w32p_t *et4000 = (et4000w32p_t *) priv;
+    const svga_t *svga   = &et4000->svga;
+    uint32_t      at;
+
+    if ((addr & 0x6000) == 0x6000)
+        return ((addr & 0xff00) == 0xff00) ? et4000w32_reg_read(et4000, addr & 0xff) : 0xff;
+
+    et4000->bank = (addr >> 13) & 3;
+    if (et4000->mmu.ctrl & (1 << et4000->bank))
+        return et4000w32_accel_read(et4000);
+    at = (addr & 0x1fff) + et4000w32_mmu_base(et4000, et4000->bank);
+    return (at < svga->vram_max) ? svga->vram[at] : 0xff;
+}
+
 static void
 et4000w32_blit_start(et4000w32p_t *et4000)
 {
     et4000->acl.x_count = et4000->acl.internal.count_x;
     et4000->acl.y_count = et4000->acl.internal.count_y;
+
+    /* Reload control: go on from where the last operation left off. */
+    if (et4000->acl.internal.ctrl_reload & 2)
+        et4000->acl.internal.pattern_addr = et4000->acl.pattern_addr + et4000->acl.pattern_x;
+    if (et4000->acl.internal.ctrl_reload & 1)
+        et4000->acl.internal.source_addr = et4000->acl.source_addr + et4000->acl.source_x;
 
     et4000->acl.pattern_addr = et4000->acl.internal.pattern_addr;
     et4000->acl.source_addr  = et4000->acl.internal.source_addr;
@@ -1299,6 +1462,10 @@ et4000w32_blit_start(et4000w32p_t *et4000)
         et4000->acl.source_back &= ~(((et4000w32_wrap_x[et4000->acl.internal.source_wrap & 7] + 1) * et4000w32_wrap_y[(et4000->acl.internal.source_wrap >> 4) & 7]) - 1);
     }
     et4000->acl.source_x_back = et4000->acl.source_x;
+
+    /* Beige: the VGA core takes the pattern's row from its address alone, as the data book has it (5.9.14). */
+    if (et4000->core)
+        return;
 
     if ((et4000w32_wrap_x[et4000->acl.internal.pattern_wrap & 7] == 7) && !(et4000->acl.internal.ctrl_routing & 0x37) && (et4000->acl.internal.rop_fg == 0x5a)) {
         if ((et4000->acl.internal.count_y > 0) && (et4000->acl.pattern_y > 0)) {
@@ -1350,7 +1517,7 @@ et4000w32p_blit_start(et4000w32p_t *et4000)
     }
     et4000->acl.pattern_back = et4000->acl.pattern_addr;
     if (!(et4000->acl.internal.pattern_wrap & 0x40)) {
-        et4000->acl.pattern_y = (et4000->acl.pattern_addr / (et4000w32_wrap_x[et4000->acl.internal.pattern_wrap & 7] + 1)) & (et4000w32_wrap_y[(et4000->acl.internal.pattern_wrap >> 4) & 7] - 1);
+        et4000->acl.pattern_y = (et4000->acl.pattern_addr / (((et4000->acl.internal.pattern_wrap & 7) == 7) ? 0x80 : (et4000w32_wrap_x[et4000->acl.internal.pattern_wrap & 7] + 1))) & (et4000w32_wrap_y[(et4000->acl.internal.pattern_wrap >> 4) & 7] - 1);
         et4000->acl.pattern_back &= ~(((et4000w32_wrap_x[et4000->acl.internal.pattern_wrap & 7] + 1) * et4000w32_wrap_y[(et4000->acl.internal.pattern_wrap >> 4) & 7]) - 1);
     }
     et4000->acl.pattern_x_back = et4000->acl.pattern_x;
@@ -1362,7 +1529,7 @@ et4000w32p_blit_start(et4000w32p_t *et4000)
     et4000->acl.source_back = et4000->acl.source_addr;
 
     if (!(et4000->acl.internal.source_wrap & 0x40)) {
-        et4000->acl.source_y = (et4000->acl.source_addr / (et4000w32_wrap_x[et4000->acl.internal.source_wrap & 7] + 1)) & (et4000w32_wrap_y[(et4000->acl.internal.source_wrap >> 4) & 7] - 1);
+        et4000->acl.source_y = (et4000->acl.source_addr / (((et4000->acl.internal.source_wrap & 7) == 7) ? 0x80 : (et4000w32_wrap_x[et4000->acl.internal.source_wrap & 7] + 1))) & (et4000w32_wrap_y[(et4000->acl.internal.source_wrap >> 4) & 7] - 1);
         et4000->acl.source_back &= ~(((et4000w32_wrap_x[et4000->acl.internal.source_wrap & 7] + 1) * et4000w32_wrap_y[(et4000->acl.internal.source_wrap >> 4) & 7]) - 1);
     }
     et4000->acl.source_x_back = et4000->acl.source_x;
@@ -1432,12 +1599,12 @@ et4000w32_decy(et4000w32p_t *et4000)
     et4000->acl.pattern_y--;
     if ((et4000->acl.pattern_y < 0) && !(et4000->acl.internal.pattern_wrap & 0x40)) {
         et4000->acl.pattern_y    = et4000w32_wrap_y[(et4000->acl.internal.pattern_wrap >> 4) & 7] - 1;
-        et4000->acl.pattern_addr = et4000->acl.pattern_back + (et4000w32_wrap_x[et4000->acl.internal.pattern_wrap & 7] * (et4000w32_wrap_y[(et4000->acl.internal.pattern_wrap >> 4) & 7] - 1));
+        et4000->acl.pattern_addr = et4000->acl.pattern_back + ((et4000w32_wrap_x[et4000->acl.internal.pattern_wrap & 7] + 1) * (et4000w32_wrap_y[(et4000->acl.internal.pattern_wrap >> 4) & 7] - 1));
     }
     et4000->acl.source_y--;
     if ((et4000->acl.source_y < 0) && !(et4000->acl.internal.source_wrap & 0x40)) {
         et4000->acl.source_y    = et4000w32_wrap_y[(et4000->acl.internal.source_wrap >> 4) & 7] - 1;
-        et4000->acl.source_addr = et4000->acl.source_back + (et4000w32_wrap_x[et4000->acl.internal.source_wrap & 7] * (et4000w32_wrap_y[(et4000->acl.internal.source_wrap >> 4) & 7] - 1));
+        et4000->acl.source_addr = et4000->acl.source_back + ((et4000w32_wrap_x[et4000->acl.internal.source_wrap & 7] + 1) * (et4000w32_wrap_y[(et4000->acl.internal.source_wrap >> 4) & 7] - 1));
     }
 }
 
@@ -2246,8 +2413,7 @@ et4000w32_blit(int count, int cpu_input, uint32_t src_dat, uint32_t mix_dat, et4
             ROPMIX(rop, dest, pattern, source, out);
 
             /*Write the data*/
-            svga->vram[et4000->acl.dest_addr & et4000->vram_mask]                = out;
-            svga->changedvram[(et4000->acl.dest_addr & et4000->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+            et4000w32_store(et4000, et4000->acl.dest_addr, out);
 
             if (et4000->acl.internal.xy_dir & 1)
                 et4000w32_decx(1, et4000);
@@ -2271,11 +2437,7 @@ et4000w32_blit(int count, int cpu_input, uint32_t src_dat, uint32_t mix_dat, et4
 
                 et4000->acl.y_count--;
                 if (et4000->acl.y_count == 0xffff) {
-                    et4000->acl.status &= ~ACL_XYST;
-                    if (!(et4000->acl.internal.ctrl_routing & 7) || (et4000->acl.internal.ctrl_routing & 4)) {
-                        et4000w32_log("W32i: end blit, xcount = %i\n", et4000->acl.x_count);
-                        et4000->acl.status &= ~ACL_SSO;
-                    }
+                    et4000w32_accel_done(et4000);
                     return;
                 }
             }
@@ -2295,8 +2457,7 @@ et4000w32_blit(int count, int cpu_input, uint32_t src_dat, uint32_t mix_dat, et4
             ROPMIX(rop, dest, pattern, source, out);
 
             /*Write the data*/
-            svga->vram[et4000->acl.dest_addr & et4000->vram_mask]                = out;
-            svga->changedvram[(et4000->acl.dest_addr & et4000->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+            et4000w32_store(et4000, et4000->acl.dest_addr, out);
 
             if (et4000->acl.internal.xy_dir & 1)
                 et4000w32_decx(1, et4000);
@@ -2320,11 +2481,7 @@ et4000w32_blit(int count, int cpu_input, uint32_t src_dat, uint32_t mix_dat, et4
 
                 count--;
                 if (!count) {
-                    et4000->acl.status &= ~ACL_XYST;
-                    if (!(et4000->acl.internal.ctrl_routing & 7) || (et4000->acl.internal.ctrl_routing & 4)) {
-                        et4000w32_log("W32i: end blit, xcount = %i\n", et4000->acl.x_count);
-                        et4000->acl.status &= ~ACL_SSO;
-                    }
+                    et4000w32_accel_done(et4000);
                     return;
                 }
             }
@@ -2350,8 +2507,7 @@ et4000w32_blit(int count, int cpu_input, uint32_t src_dat, uint32_t mix_dat, et4
             ROPMIX(rop, dest, pattern, source, out);
 
             /*Write the data*/
-            svga->vram[et4000->acl.dest_addr & et4000->vram_mask]                = out;
-            svga->changedvram[(et4000->acl.dest_addr & et4000->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+            et4000w32_store(et4000, et4000->acl.dest_addr, out);
 
             if (et4000->acl.internal.xy_dir & 1)
                 et4000w32_decx(1, et4000);
@@ -2375,11 +2531,7 @@ et4000w32_blit(int count, int cpu_input, uint32_t src_dat, uint32_t mix_dat, et4
 
                 et4000->acl.y_count--;
                 if (et4000->acl.y_count == 0xffff) {
-                    et4000->acl.status &= ~ACL_XYST;
-                    if (!(et4000->acl.internal.ctrl_routing & 7) || (et4000->acl.internal.ctrl_routing & 4)) {
-                        et4000w32_log("W32i: end blit, xcount = %i\n", et4000->acl.x_count);
-                        et4000->acl.status &= ~ACL_SSO;
-                    }
+                    et4000w32_accel_done(et4000);
                     et4000->acl.cpu_input_num = 0;
                     return;
                 }
@@ -2437,8 +2589,7 @@ et4000w32p_blit(int count, uint32_t mix, uint32_t sdat, int cpu_input, et4000w32
 
             et4000w32_log("%06X = %02X\n", et4000->acl.dest_addr & et4000->vram_mask, out);
             if (!(et4000->acl.internal.ctrl_routing & 0x40)) {
-                svga->vram[et4000->acl.dest_addr & et4000->vram_mask]                = out;
-                svga->changedvram[(et4000->acl.dest_addr & et4000->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+                et4000w32_store(et4000, et4000->acl.dest_addr, out);
             } else {
                 et4000->acl.cpu_dat |= ((uint64_t) out << (et4000->acl.cpu_dat_pos * 8));
                 et4000->acl.cpu_dat_pos++;
@@ -2515,7 +2666,7 @@ et4000w32p_blit(int count, uint32_t mix, uint32_t sdat, int cpu_input, et4000w32
                 }
                 if ((et4000->acl.internal.pos_x > et4000->acl.internal.count_x) || (et4000->acl.internal.pos_y > et4000->acl.internal.count_y)) {
                     et4000w32_log("ACL status linedraw 0\n");
-                    et4000->acl.status &= ~(ACL_XYST | ACL_SSO);
+                    et4000w32_accel_done(et4000);
                     return;
                 }
             }
@@ -2545,8 +2696,7 @@ et4000w32p_blit(int count, uint32_t mix, uint32_t sdat, int cpu_input, et4000w32
             ROPMIX(rop, dest, pattern, source, out);
 
             if (!(et4000->acl.internal.ctrl_routing & 0x40)) {
-                svga->vram[et4000->acl.dest_addr & et4000->vram_mask]                = out;
-                svga->changedvram[(et4000->acl.dest_addr & et4000->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+                et4000w32_store(et4000, et4000->acl.dest_addr, out);
             } else {
                 et4000->acl.cpu_dat |= ((uint64_t) out << (et4000->acl.cpu_dat_pos * 8));
                 et4000->acl.cpu_dat_pos++;
@@ -2577,7 +2727,7 @@ et4000w32p_blit(int count, uint32_t mix, uint32_t sdat, int cpu_input, et4000w32
                 et4000->acl.y_count--;
                 if (et4000->acl.y_count == 0xffff) {
                     et4000w32_log("BitBLT end\n");
-                    et4000->acl.status &= ~(ACL_XYST | ACL_SSO);
+                    et4000w32_accel_done(et4000);
                     return;
                 }
 
@@ -2674,38 +2824,896 @@ et4000w32p_hwcursor_draw(svga_t *svga, int displine)
     svga->hwcursor_latch.addr += pitch;
 }
 
+/* ---- The VGA core --------------------------------------------------------- */
+
+/* On the VGA core (vid_vga_core.c). Registers: Tseng's ET4000/W32p data book
+   (1994), its page numbers in [P ...], and the ET4000/W32i's (1993), [I ...];
+   the 3D4h index 3Fh from VGADOC's TSENG.TXT. The VGA half is the ET4000AX's
+   (vid_et4000.c) with wider addresses. */
+
+static double
+et4000w32_core_clock(svga_t *svga, int sel)
+{
+    const et4000w32p_t *et4000 = (et4000w32p_t *) svga->priv;
+    double              ret;
+
+    /* CR34 bit 0 turns CS0 round; the W32p has the sync disable there [P 121]. */
+    if ((et4000->rev < ET4000W32P_REVB) && (svga->crtc[0x34] & 0x01))
+        sel ^= 1;
+    sel |= ((svga->crtc[0x34] << 1) & 0x04) | ((svga->crtc[0x31] >> 3) & 0x08);
+    ret = svga->getclock(sel, svga->clock_gen);
+
+    /* The generators inside the RAMDACs: their first two clocks, which the
+       models give as 25.175 and 28.322 MHz, are twice that on these boards
+       (the BIOSes set TS07 to divide by two with them). */
+    if ((sel <= 1) && (svga->getclock != ics2494_getclock) && (svga->getclock != icd2061_getclock))
+        ret *= 2.0;
+
+    /* TS07 [P 126]. */
+    if (svga->seqregs[7] & 0x01)
+        ret /= 4.0;
+    else if (svga->seqregs[7] & 0x40)
+        ret /= 2.0;
+
+    /* AR16 bit 5: 16 bits a dot clock, so a byte takes half of one. */
+    if (svga->attrregs[0x16] & 0x20)
+        ret *= 2.0;
+    return (ret > 0.0) ? ret : 25175000.0;
+}
+
+static void
+et4000w32_core_timing(svga_t *svga)
+{
+    const et4000w32p_t *et4000 = (et4000w32p_t *) svga->priv;
+    vgacore_t *c   = (vgacore_t *) svga->vgacore;
+    uint8_t    r33 = svga->crtc[0x33];
+    uint8_t    r35 = svga->crtc[0x35];
+    uint8_t    r3f = svga->crtc[0x3f];
+    int        mul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+    int        gfx = svga->gdcreg[0x06] & 0x01;
+
+    /* CR33 [P 119]. */
+    c->ext.start_hi  = (uint32_t) (r33 & 0x0f) << 16;
+    c->ext.cursor_hi = (uint32_t) (r33 & 0xf0) << 12;
+
+    /* CR35: bit 10 of the vertical registers [P 122]. */
+    if (r35 & 0x01)
+        c->vblank_start += 0x400 * mul;
+    if (r35 & 0x02)
+        c->vtotal += 0x400 * mul;
+    if (r35 & 0x04)
+        c->vdispend += 0x400 * mul;
+    if (r35 & 0x08)
+        c->vsync_start += 0x400 * mul;
+    if (r35 & 0x10)
+        c->line_compare += 0x400 * mul;
+
+    /* CR3F: the ninth bits. */
+    if (r3f & 0x01)
+        c->htotal += 0x100;
+    if (r3f & 0x04)
+        c->hblank_start += 0x100;
+    if (r3f & 0x10)
+        c->hsync_start += 0x100;
+    if ((r3f & 0x80) || !svga->crtc[0x13])
+        c->ext.row_hi = 0x100;
+
+    if (gfx && (svga->gdcreg[0x05] & 0x40)) {
+        if (!(svga->attrregs[0x10] & 0x40))
+            c->ext.pix8 = 1; /* a byte a dot: 8 a character clock */
+        if (svga->bpp > 8) {
+            c->ext.hicolor = svga->bpp;
+            if (svga->bpp >= 24)
+                c->ext.dot_skip = svga->bpp >> 3;
+        }
+    }
+
+    if (svga->attrregs[0x16] & 0x20)
+        c->ext.hmul = 2; /* 16 bytes a character clock */
+
+    if (c->hblank_start == (c->hdispend - 1))
+        c->ext.spare_disp = 1;
+    else if ((et4000->rev == ET4000W32) && c->ext.pix8 && (c->hblank_start < c->hdispend))
+        /* The W32's 640x480 in 256 colours: its Windows driver displays 83
+           characters and starts blanking at the 80th (4Fh), so the blanking,
+           which is what ends the picture, comes a character after the match. */
+        c->hblank_start++;
+
+    if (r35 & 0x80) {
+        /* Interlaced: the vertical registers count the whole picture. */
+        int len = (c->vsync_end - c->vsync_start) & 0x0f;
+
+        c->ext.ilace = 1;
+        c->vtotal >>= 1;
+        c->vdispend >>= 1;
+        c->vsync_start >>= 1;
+        c->vsync_end = (c->vsync_start + (len >> 1)) & 0x0f;
+        c->vblank_start >>= 1;
+        c->vblank_end >>= 1;
+        c->vblank_end_mask >>= 1;
+        c->line_compare >>= 1;
+    }
+}
+
+/* The segment pointers: six bits each [P 127], not used with the linear map
+   or the 128 KB and B0000h ones. */
+static void
+et4000w32_core_banks(et4000w32p_t *et4000)
+{
+    svga_t *svga = &et4000->svga;
+
+    if ((svga->crtc[0x36] & 0x10) || (svga->gdcreg[0x06] & 0x08))
+        svga->write_bank = svga->read_bank = 0;
+    else {
+        svga->write_bank = (uint32_t) ((et4000->banking & 0x0f) | ((et4000->banking2 & 0x03) << 4)) << 16;
+        svga->read_bank  = (uint32_t) ((et4000->banking >> 4) | (et4000->banking2 & 0x30)) << 16;
+    }
+}
+
+/* The video memory map [P 207]: the window, the three MMU apertures and the
+   registers below 1 MB, or everything in 4 MB. */
+static void
+et4000w32_core_mapping(et4000w32p_t *et4000)
+{
+    svga_t       *svga = &et4000->svga;
+    const uint8_t r36  = svga->crtc[0x36];
+    const int     map  = (svga->gdcreg[0x06] >> 2) & 3;
+
+    mem_mapping_disable(&et4000->linear_mapping);
+    mem_mapping_disable(&et4000->mmu_mapping);
+    mem_mapping_disable(&svga->mapping);
+
+    if (et4000->pci && !(et4000->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM))
+        return;
+
+    if (r36 & 0x10) {
+        if (et4000->linearbase)
+            mem_mapping_set_addr(&et4000->linear_mapping, et4000->linearbase, 0x400000);
+        return;
+    }
+
+    /* Two banks of memory chips asked for where there is one: the BIOS sizing it. */
+    if (et4000->interleaved || !(svga->crtc[0x32] & 0x80)) {
+        static const uint32_t base[4] = { 0xa0000, 0xa0000, 0xb0000, 0xb8000 };
+        static const uint32_t size[4] = { 0x20000, 0x10000, 0x08000, 0x08000 };
+
+        mem_mapping_set_addr(&svga->mapping, base[map], size[map]);
+    }
+    if (map && (r36 & 0x28))
+        mem_mapping_set_addr(&et4000->mmu_mapping, (map == 1) ? 0xb8000 : 0xa8000, 0x08000);
+}
+
+/* Interrupts: the CRTC's, and the accelerator's [P 162-164]. */
+static void
+et4000w32_core_irq(et4000w32p_t *et4000)
+{
+    svga_t          *svga = &et4000->svga;
+    const vgacore_t *c    = (vgacore_t *) svga->vgacore;
+    int              out  = c->retrace_irq && !(svga->crtc[0x11] & 0x20);
+
+    /* The queue is never full; the other events are kept in the status. */
+    if ((et4000->acl.int_mask & 0x80) && ((et4000->acl.int_mask & 0x01) || (et4000->acl.int_mask & et4000->acl.int_status & 0x0e)))
+        out = 1;
+
+    if (et4000->pci) {
+        if (out)
+            pci_set_irq(et4000->pci_slot, PCI_INTA, &et4000->irq_state);
+        else
+            pci_clear_irq(et4000->pci_slot, PCI_INTA, &et4000->irq_state);
+    } else if (out != et4000->irq_state) {
+        if (out)
+            picint(1 << 2);
+        else
+            picintc(1 << 2);
+        et4000->irq_state = out;
+    }
+}
+
+static void
+et4000w32_core_vblank(svga_t *svga)
+{
+    et4000w32_core_irq((et4000w32p_t *) svga->priv);
+}
+
+/* The secondary CRTC (CRTCB) or the sprite [P 16-20, 143-151]. Is the picture's
+   line in it? Gives the row of its data. */
+static int
+et4000w32_crtcb_row(const et4000w32p_t *et4000, int line, int *row)
+{
+    const uint8_t *r = et4000->regs;
+    int            size;
+    int            n = line - (r[0xe4] | ((r[0xe5] & 7) << 8));
+
+    if (!(r[0xf7] & 0x80) || (n < 0))
+        return 0;
+    if (r[0xef] & 0x01) {
+        if (n > (r[0xe6] | ((r[0xe7] & 7) << 8)))
+            return 0;
+        n /= (r[0xee] >> 6) + 1;
+    } else {
+        size = (r[0xef] & 0x04) ? 128 : 64;
+        n += r[0xe6] & (size - 1);
+        if (n >= size)
+            return 0;
+    }
+    *row = n;
+    return 1;
+}
+
+static int
+et4000w32_crtcb_width(const et4000w32p_t *et4000)
+{
+    const uint8_t *r    = et4000->regs;
+    int            size = (r[0xef] & 0x04) ? 128 : 64;
+
+    return (r[0xef] & 0x01) ? ((r[0xe2] | ((r[0xe3] & 7) << 8)) + 1) : (size - (r[0xe2] & (size - 1)));
+}
+
+/* A dot clock of the sprite is a transfer to the RAMDAC: a byte, or with AR16
+   bit 5 sixteen bits, a pixel of 15 or 16 bits. In 256 colours it stays a
+   byte, the sprite being two bits for each. */
+static int
+et4000w32_crtcb_dots(svga_t *svga)
+{
+    const vgacore_t *c = (vgacore_t *) svga->vgacore;
+
+    return c->dot_div * ((c->ext.hicolor && (svga->attrregs[0x16] & 0x20)) ? 2 : 1);
+}
+
+/* The bytes a pixel of the CRTCB window sends to the RAMDAC. */
+static uint32_t
+et4000w32_crtcb_pixel(const et4000w32p_t *et4000, uint32_t addr, int px)
+{
+    const uint8_t *vram = et4000->svga.vram;
+    const uint32_t mask = et4000->vram_mask;
+
+    switch (et4000->regs[0xee] & 0x0f) {
+        case 0:
+            return (vram[(addr + (px >> 3)) & mask] >> (7 - (px & 7))) & 0x01;
+        case 1:
+            return (vram[(addr + (px >> 2)) & mask] >> (6 - ((px & 3) << 1))) & 0x03;
+        case 2:
+            return (vram[(addr + (px >> 1)) & mask] >> ((px & 1) ? 0 : 4)) & 0x0f;
+        case 4:
+            return vram[(addr + (px << 1)) & mask] | (vram[(addr + (px << 1) + 1) & mask] << 8);
+        default:
+            return vram[(addr + px) & mask];
+    }
+}
+
+static int
+et4000w32_core_pointer(svga_t *svga, int line, int draw)
+{
+    const et4000w32p_t *et4000 = (et4000w32p_t *) svga->priv;
+    const uint8_t      *r      = et4000->regs;
+    vgacore_t          *c      = (vgacore_t *) svga->vgacore;
+    int                 row;
+    int                 x;
+    int                 width;
+    int                 u;
+    int                 n;
+    int                 dpc;
+    int                 total;
+    uint32_t            addr;
+
+    if (!draw) {
+        /* Without the overlay bit it only goes to the SP pins. */
+        c->keep_idx = (r[0xef] & 0x02) && et4000w32_crtcb_row(et4000, line, &row);
+        return c->keep_idx;
+    }
+    if (!et4000w32_crtcb_row(et4000, line, &row))
+        return 1;
+
+    x     = r[0xe0] | ((r[0xe1] & 7) << 8);
+    width = et4000w32_crtcb_width(et4000);
+    addr  = (r[0xe8] | (r[0xe9] << 8) | ((uint32_t) (r[0xea] & 0x0f) << 16)) << 2;
+    dpc   = c->dots * c->dot_div;
+    total = c->hdispend * dpc;
+    u     = et4000w32_crtcb_dots(svga);
+    n     = c->ext.hicolor ? ((c->ext.hicolor + 7) >> 3) : 1; /* dots a pixel of the picture takes */
+
+    if (r[0xef] & 0x01) {
+        const int deep = (r[0xee] & 0x0f) == 4;
+
+        addr += (uint32_t) row * ((r[0xeb] | ((r[0xec] & 1) << 8)) << 3);
+        for (int px = 0; px < width; px++) {
+            uint32_t v = et4000w32_crtcb_pixel(et4000, addr, px + (r[0xed] & 0x07));
+            uint32_t rgb;
+            int      w = deep ? (c->ext.hicolor ? n : (u * 2)) : u;
+
+            if (deep && c->ext.hicolor)
+                rgb = (c->ext.hicolor == 15) ? video_15to32[v & 0xffff] : video_16to32[v & 0xffff];
+            else
+                rgb = vgacore_idx_rgb(svga, v & 0xff);
+            for (int d = (x + px) * w; (d < (x + px + 1) * w) && (d < total); d++) {
+                uint32_t *o = vgacore_char_cell(svga, d / dpc);
+
+                if (o != NULL)
+                    o[d % dpc] = (deep && !c->ext.hicolor && (d >= (x + px) * w + u)) ? vgacore_idx_rgb(svga, v >> 8) : rgb;
+            }
+        }
+        return 1;
+    }
+
+    /* The plain W32 fetches the sprite by the colour depth register: its Windows
+       driver sets 4 bits, rows of four quadwords, and puts the shape in the
+       low byte of each word (a nibble a pixel, so four pixels to 16 bits). */
+    const int wide = (et4000->rev == ET4000W32) && ((r[0xee] & 0x0f) == 2);
+
+    addr += (uint32_t) row << (((r[0xef] & 0x04) ? 5 : 4) + wide);
+    /* A pixel of the picture shows what its first byte got. */
+    for (int d = (x * u + n - 1) / n * n; (d < ((x + width) * u)) && (d < total); d += n) {
+        const int px = ((r[0xef] & 0x04) ? 128 : 64) - width + d / u - x;
+        const int b  = (svga->vram[(addr + ((px >> 2) << wide)) & et4000->vram_mask] >> ((px & 3) << 1)) & 3;
+
+        if (b == 2)
+            continue;
+        for (int k = d; k < d + n; k++) {
+            uint32_t *o = vgacore_char_cell(svga, k / dpc);
+
+            if (o == NULL)
+                continue;
+            o += k % dpc;
+            if (c->ext.hicolor)
+                *o = (b == 3) ? (*o ^ 0xffffff) : (b ? 0xffffff : 0x000000);
+            else
+                *o = vgacore_idx_rgb(svga, (b == 3) ? (c->line_idx[o - c->line_buf] ^ 0xff) : (b ? 0xff : 0x00));
+        }
+    }
+    return 1;
+}
+
+/* Is the port the one of the pair the Misc Output register selects? */
+static int
+et4000w32_core_decoded(const svga_t *svga, uint16_t addr)
+{
+    return (addr >= 0x3d0) == (svga->miscout & 1);
+}
+
+/* Is the beam in the CRTCB window or the sprite: bit 0 its lines, bit 1 its dots too. */
+static int
+et4000w32_core_window(svga_t *svga, int hc, int vc)
+{
+    const et4000w32p_t *et4000 = (et4000w32p_t *) svga->priv;
+    const vgacore_t    *c      = (vgacore_t *) svga->vgacore;
+    const int           u      = et4000w32_crtcb_dots(svga);
+    const int           dpc    = c->dots * c->dot_div;
+    const int           x      = et4000->regs[0xe0] | ((et4000->regs[0xe1] & 7) << 8);
+    const int           d      = (hc - c->skew) * dpc;
+    int                 row;
+
+    if ((vc >= c->vdispend) || !et4000w32_crtcb_row(et4000, c->ext.ilace ? ((vc << 1) | c->field) : vc, &row))
+        return 0;
+    return ((d + dpc > x * u) && (d < (x + et4000w32_crtcb_width(et4000)) * u)) ? 3 : 1;
+}
+
+static uint8_t
+et4000w32_core_in(uint16_t addr, void *priv)
+{
+    et4000w32p_t    *et4000 = (et4000w32p_t *) priv;
+    svga_t          *svga   = &et4000->svga;
+    const vgacore_t *c      = (vgacore_t *) svga->vgacore;
+    uint8_t          idx    = svga->crtcreg & 0x3f;
+    uint8_t          ret;
+    int              hc;
+    int              vc;
+    int              win;
+
+    switch (addr) {
+        case 0x3c5:
+            if (svga->seqaddr == 7)
+                return svga->seqregs[7] | 0x14; /* always set [P 126] */
+            if (svga->seqaddr > 4)
+                return svga->seqregs[svga->seqaddr & 0x0f];
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            switch (et4000->ramdac_type) {
+                case ATT49X:
+                    return att49x_ramdac_in(addr, !!(svga->crtc[0x31] & 0x40), svga->ramdac, svga);
+                case STG170X:
+                    return stg_ramdac_in(addr, svga->ramdac, svga);
+                case ET4K_SDAC:
+                    return sdac_ramdac_in(addr, !!(svga->crtc[0x31] & 0x40), svga->ramdac, svga);
+                default:
+                    break;
+            }
+            break;
+
+        case 0x3cb:
+            return et4000->banking2;
+        case 0x3cd:
+            return et4000->banking;
+
+        case 0x3cf:
+            if (svga->gdcaddr > 8)
+                return (svga->gdcaddr < 0x10) ? svga->gdcreg[svga->gdcaddr] : 0xff;
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!et4000w32_core_decoded(svga, addr) || (idx <= 0x18))
+                break;
+            ret = svga->crtc[idx];
+            /* These boards' BIOSes take the memory's width and chip size from
+               the straps: 256K chips on 32 bits for 1 MB. */
+            if ((idx == 0x37) && ((et4000->card_type == MACHSPEED_VGA_GUI_2400S) || (et4000->card_type == AXIS_MICRODEVICE_ET4W32_5)))
+                ret = (ret & ~0x09) | ((et4000->vram_size == 1) ? 0x09 : 0x00);
+            return ret;
+
+        case 0x3b8:
+        case 0x3d8:
+            return et4000w32_core_decoded(svga, addr) ? et4000->reg_3d8 : 0xff;
+        case 0x3bf:
+            return et4000->reg_3bf;
+
+        case 0x3ba:
+        case 0x3da: /* [P 95] */
+            if (!et4000w32_core_decoded(svga, addr))
+                return 0xff;
+            ret = vgacore_in(addr, svga) & 0x39;
+            vgacore_beam(svga, &hc, &vc);
+            if (hc >= c->htotal) {
+                hc = 0;
+                vc++;
+            }
+            if ((hc >= c->skew) && (hc < (c->hdispend + c->skew)))
+                ret |= 0x02; /* the OS/2 and NT drivers wait for it */
+            win = et4000w32_core_window(svga, hc, vc);
+            ret |= ((win & 1) << 6) | ((win & 2) << 1);
+            return (ret & 0x08) ? ret : (ret | 0x80);
+
+        case 0x210a ... 0x217b:
+            if ((addr & 0x0f) == 0x0a)
+                return et4000->index;
+            if ((addr & 0x0f) != 0x0b)
+                return 0xff;
+            ret = et4000->regs[et4000->index];
+            switch (et4000->index) {
+                case 0xec:
+                    return (ret & 0x0f) | (et4000->rev << 4);
+                case 0xed: /* bits 7 and 6: the last line has been shown, the display enable */
+                    ret &= 0x3f;
+                    vgacore_beam(svga, &hc, &vc);
+                    win = et4000w32_core_window(svga, hc, vc);
+                    if ((win & 1) && !(et4000w32_core_window(svga, 0, vc + 1) & 1))
+                        ret |= 0x80;
+                    return ret | ((win & 2) << 5);
+                case 0xef:
+                    /* The straps: the bus [I 149, P 44, 151]. */
+                    if (et4000->pci)
+                        return (ret & 0x07) | 0xe0;
+                    if (et4000->rev >= ET4000W32P_REVB)
+                        return (ret & 0x07) | (et4000->rev << 4) | et4000->vlb;
+                    return (ret & 0x9f) | (et4000->vlb ? 0x60 : 0x00);
+                default:
+                    return ret;
+            }
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+static void
+et4000w32_core_out(uint16_t addr, uint8_t val, void *priv)
+{
+    et4000w32p_t *et4000 = (et4000w32p_t *) priv;
+    svga_t       *svga   = &et4000->svga;
+    uint8_t       idx    = svga->crtcreg & 0x3f;
+    uint8_t       old;
+
+    switch (addr) {
+        case 0x3c0:
+        case 0x3c1:
+            idx = svga->attraddr & 0x1f;
+            if (svga->attrff && ((idx == 0x16) || (idx == 0x17))) {
+                old = svga->attrregs[idx];
+                if (!et4000->key)
+                    val = old;
+                vgacore_out(addr, val, svga);
+                if (old != val)
+                    svga_recalctimings(svga);
+                return;
+            }
+            break;
+
+        case 0x3c2:
+            if (svga->getclock == icd2061_getclock)
+                icd2061_write(svga->clock_gen, ((val >> 2) & 0x03) | ((svga->crtc[0x34] << 1) & 0x04) | ((svga->crtc[0x31] >> 3) & 0x08));
+            break;
+
+        case 0x3c4:
+            svga->seqaddr = val & 0x0f;
+            return;
+        case 0x3c5:
+            if (svga->seqaddr > 4) {
+                if ((((svga->seqaddr == 6) || (svga->seqaddr == 7)) && !et4000->key) || (svga->seqregs[svga->seqaddr] == val))
+                    return;
+                vgacore_catch_up(svga);
+                svga->seqregs[svga->seqaddr] = val;
+                svga_recalctimings(svga);
+                return;
+            }
+            if ((svga->seqaddr == 0) && !(val & 0x02)) {
+                /* A synchronous reset clears the segment pointers [P 127]. */
+                et4000->banking = et4000->banking2 = 0;
+                et4000w32_core_banks(et4000);
+            }
+            break;
+
+        case 0x3c6 ... 0x3c9:
+            switch (et4000->ramdac_type) {
+                case ATT49X:
+                    att49x_ramdac_out(addr, !!(svga->crtc[0x31] & 0x40), val, svga->ramdac, svga);
+                    return;
+                case STG170X:
+                    stg_ramdac_out(addr, val, svga->ramdac, svga);
+                    return;
+                case ET4K_SDAC:
+                    sdac_ramdac_out(addr, !!(svga->crtc[0x31] & 0x40), val, svga->ramdac, svga);
+                    return;
+                default:
+                    break;
+            }
+            break;
+
+        case 0x3cb:
+            et4000->banking2 = val;
+            et4000w32_core_banks(et4000);
+            return;
+        case 0x3cd:
+            et4000->banking = val;
+            et4000w32_core_banks(et4000);
+            return;
+
+        case 0x3cf:
+            if (svga->gdcaddr > 8) {
+                if (svga->gdcaddr < 0x10)
+                    svga->gdcreg[svga->gdcaddr] = val;
+                return;
+            }
+            old = svga->gdcreg[svga->gdcaddr & 0x0f];
+            vgacore_out(addr, val, svga);
+            if (svga->gdcaddr == 6) {
+                et4000w32_core_banks(et4000);
+                et4000w32_core_mapping(et4000);
+            }
+            if (((svga->gdcaddr == 5) && ((old ^ val) & 0x40)) || ((svga->gdcaddr == 6) && ((old ^ val) & 0x01)))
+                svga_recalctimings(svga); /* the 256-colour modes */
+            return;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (!et4000w32_core_decoded(svga, addr))
+                return;
+            if (idx > 0x18) {
+                /* All but 33h and 35h need the key; 35h is under CR11 bit 7
+                   too, but for its bits 4 and 7. */
+                if ((idx < 0x30) || ((idx > 0x37) && (idx != 0x3f)) || (!et4000->key && (idx != 0x33) && (idx != 0x35)))
+                    return;
+                old = svga->crtc[idx];
+                if ((idx == 0x35) && (svga->crtc[0x11] & 0x80))
+                    val = (old & ~0x90) | (val & 0x90);
+                if (old == val)
+                    return;
+                vgacore_catch_up(svga);
+                svga->crtc[idx] = val;
+                if (idx == 0x30) {
+                    /* Revision B has no bits 31:30. */
+                    if (et4000->pci && (et4000->rev != ET4000W32P_REVB))
+                        et4000->linearbase = (et4000->linearbase & 0xc0000000) | ((uint32_t) (val & 0xfc) << 22);
+                    else
+                        et4000->linearbase = (uint32_t) val << 22;
+                }
+                if ((idx == 0x30) || (idx == 0x32) || (idx == 0x36)) {
+                    et4000w32_core_banks(et4000);
+                    et4000w32_core_mapping(et4000);
+                }
+                svga_recalctimings(svga);
+                return;
+            }
+            old = svga->crtc[idx];
+            vgacore_out(addr, val, svga);
+            if ((idx == 0x13) && (!old != !val))
+                svga_recalctimings(svga);
+            if (idx == 0x11)
+                et4000w32_core_irq(et4000);
+            return;
+
+        /* The key [P 94]. */
+        case 0x3b8:
+        case 0x3d8:
+            if (!et4000w32_core_decoded(svga, addr))
+                return;
+            et4000->reg_3d8 = val;
+            if (((val & 0xa0) == 0xa0) && (et4000->reg_3bf == 0x03))
+                et4000->key = 1;
+            return;
+        case 0x3bf:
+            et4000->reg_3bf = val;
+            if ((val == 0x01) && (et4000->reg_3d8 == 0x29))
+                et4000->key = 0;
+            return;
+
+        case 0x210a ... 0x217b:
+            if ((addr & 0x0f) == 0x0a)
+                et4000->index = val;
+            else if ((addr & 0x0f) == 0x0b) {
+                vgacore_catch_up(svga);
+                et4000->regs[et4000->index] = val;
+            }
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+}
+
+/* An MMU aperture: to the accelerator, or to the memory, as the display mode
+   has it or (LAC) byte after byte [P 157]. */
+static void
+et4000w32_aper_write(et4000w32p_t *et4000, int ap, uint32_t off, uint32_t val, int bytes)
+{
+    svga_t        *svga = &et4000->svga;
+    const uint32_t at   = off + et4000w32_mmu_base(et4000, ap);
+
+    if (et4000->mmu.ctrl & (1 << ap)) {
+        if ((et4000->rev >= ET4000W32P_REVB) && (et4000->acl.internal.xy_dir & 1)) {
+            /* X decreasing: the data's high end is first [P 33]. */
+            for (int i = bytes - 1; i >= 0; i--)
+                et4000w32p_accel_write_mmu(et4000, off + i, val >> (i << 3), ap);
+        } else {
+            for (int i = 0; i < bytes; i++)
+                et4000w32p_accel_write_mmu(et4000, off + i, val >> (i << 3), ap);
+        }
+        return;
+    }
+    if ((at + bytes) > svga->vram_max)
+        return;
+    if (et4000->mmu.ctrl & (0x10 << ap)) {
+        memcpy(&svga->vram[at], &val, bytes);
+        vgacore_mark(svga, at);
+        if ((at & 3) + bytes > 4)
+            vgacore_mark(svga, at + bytes - 1);
+    } else if (bytes == 4)
+        vgacore_writel_at(svga, at, val);
+    else if (bytes == 2)
+        vgacore_writew_at(svga, at, val);
+    else
+        vgacore_write_at(svga, at, val);
+}
+
+static uint32_t
+et4000w32_aper_read(et4000w32p_t *et4000, int ap, uint32_t off, int bytes)
+{
+    svga_t        *svga = &et4000->svga;
+    const uint32_t at   = off + et4000w32_mmu_base(et4000, ap);
+    uint32_t       ret  = 0;
+
+    if (et4000->mmu.ctrl & (1 << ap)) {
+        for (int i = 0; i < bytes; i++)
+            ret |= (uint32_t) et4000w32_accel_read(et4000) << (i << 3);
+        return ret;
+    }
+    if ((at + bytes) > svga->vram_max)
+        return 0xffffffff;
+    if (et4000->mmu.ctrl & (0x10 << ap))
+        memcpy(&ret, &svga->vram[at], bytes);
+    else if (bytes == 4)
+        ret = vgacore_readl_at(svga, at);
+    else
+        for (int i = 0; i < bytes; i++)
+            ret |= (uint32_t) vgacore_read_at(svga, at + i) << (i << 3);
+    return ret;
+}
+
+/* An address in the 32 KB below 1 MB that hold the apertures and the registers,
+   or in the 4 MB of the linear map: the aperture and the offset in it, or
+   -1 the memory, -2 a register, -3 nothing. */
+static int
+et4000w32_decode(const et4000w32p_t *et4000, int linear, uint32_t *off)
+{
+    const uint8_t r36 = et4000->svga.crtc[0x36];
+    uint32_t      a   = *off;
+    int           ap;
+
+    if (!linear) {
+        a &= 0x7fff;
+        if (a < 0x6000) {
+            *off = a & 0x1fff;
+            return (r36 & 0x08) ? (int) (a >> 13) : -3;
+        }
+        *off = a & 0xff;
+        return ((a >= 0x7f00) && (r36 & 0x20)) ? -2 : -3;
+    }
+
+    a &= 0x3fffff;
+    *off = a;
+    if ((r36 & 0x28) != 0x28)
+        return -1;
+    if (a >= 0x3fff00) {
+        *off = a & 0xff;
+        return -2;
+    }
+    if (et4000->rev >= ET4000W32P_REVD) {
+        /* Revisions C and D: three apertures of 1 MB. */
+        ap   = a >> 20;
+        *off = a & 0xfffff;
+        return (ap < 3) ? ap : -3;
+    }
+    if (a < 0x200000)
+        return -1;
+    ap   = (a - 0x200000) >> 19;
+    *off = a & 0x7ffff;
+    return (ap < 3) ? ap : -3;
+}
+
+static void
+et4000w32_core_write(et4000w32p_t *et4000, int linear, uint32_t addr, uint32_t val, int bytes)
+{
+    svga_t *svga = &et4000->svga;
+    int     ap   = et4000w32_decode(et4000, linear, &addr);
+
+    switch (ap) {
+        case -3:
+            break;
+        case -2:
+            for (int i = 0; i < bytes; i++)
+                et4000w32_reg_write(et4000, (addr + i) & 0xff, val >> (i << 3));
+            break;
+        case -1:
+            if ((addr + bytes) > svga->vram_max)
+                break;
+            if (bytes == 4)
+                vgacore_writel_at(svga, addr, val);
+            else if (bytes == 2)
+                vgacore_writew_at(svga, addr, val);
+            else
+                vgacore_write_at(svga, addr, val);
+            break;
+        default:
+            et4000w32_aper_write(et4000, ap, addr, val, bytes);
+            break;
+    }
+}
+
+static uint32_t
+et4000w32_core_read(et4000w32p_t *et4000, int linear, uint32_t addr, int bytes)
+{
+    svga_t  *svga = &et4000->svga;
+    int      ap   = et4000w32_decode(et4000, linear, &addr);
+    uint32_t ret  = 0;
+
+    switch (ap) {
+        case -3:
+            return 0xffffffff;
+        case -2:
+            for (int i = 0; i < bytes; i++)
+                ret |= (uint32_t) et4000w32_reg_read(et4000, (addr + i) & 0xff) << (i << 3);
+            return ret;
+        case -1:
+            if ((addr + bytes) > svga->vram_max)
+                return 0xffffffff;
+            if (bytes == 4)
+                return vgacore_readl_at(svga, addr);
+            for (int i = 0; i < bytes; i++)
+                ret |= (uint32_t) vgacore_read_at(svga, addr + i) << (i << 3);
+            return ret;
+        default:
+            return et4000w32_aper_read(et4000, ap, addr, bytes);
+    }
+}
+
+#define ET4000W32_MEM(name, linear)                                                     \
+    static void et4000w32_core_##name##_writeb(uint32_t addr, uint8_t val, void *priv)  \
+    {                                                                                   \
+        et4000w32p_t *et4000 = (et4000w32p_t *) priv;                                   \
+        cycles -= video_timing_get(&et4000->svga.timing)->write_b;                       \
+        et4000w32_core_write(et4000, linear, addr, val, 1);                             \
+    }                                                                                   \
+    static void et4000w32_core_##name##_writew(uint32_t addr, uint16_t val, void *priv) \
+    {                                                                                   \
+        et4000w32p_t *et4000 = (et4000w32p_t *) priv;                                   \
+        cycles -= video_timing_get(&et4000->svga.timing)->write_w;                       \
+        et4000w32_core_write(et4000, linear, addr, val, 2);                             \
+    }                                                                                   \
+    static void et4000w32_core_##name##_writel(uint32_t addr, uint32_t val, void *priv) \
+    {                                                                                   \
+        et4000w32p_t *et4000 = (et4000w32p_t *) priv;                                   \
+        cycles -= video_timing_get(&et4000->svga.timing)->write_l;                       \
+        et4000w32_core_write(et4000, linear, addr, val, 4);                             \
+    }                                                                                   \
+    static uint8_t et4000w32_core_##name##_readb(uint32_t addr, void *priv)             \
+    {                                                                                   \
+        et4000w32p_t *et4000 = (et4000w32p_t *) priv;                                   \
+        cycles -= video_timing_get(&et4000->svga.timing)->read_b;                        \
+        return et4000w32_core_read(et4000, linear, addr, 1);                            \
+    }                                                                                   \
+    static uint16_t et4000w32_core_##name##_readw(uint32_t addr, void *priv)            \
+    {                                                                                   \
+        et4000w32p_t *et4000 = (et4000w32p_t *) priv;                                   \
+        cycles -= video_timing_get(&et4000->svga.timing)->read_w;                        \
+        return et4000w32_core_read(et4000, linear, addr, 2);                            \
+    }                                                                                   \
+    static uint32_t et4000w32_core_##name##_readl(uint32_t addr, void *priv)            \
+    {                                                                                   \
+        et4000w32p_t *et4000 = (et4000w32p_t *) priv;                                   \
+        cycles -= video_timing_get(&et4000->svga.timing)->read_l;                        \
+        return et4000w32_core_read(et4000, linear, addr, 4);                            \
+    }
+
+ET4000W32_MEM(lin, 1)
+ET4000W32_MEM(mmu, 0)
+
+static void
+et4000w32_core_init(et4000w32p_t *et4000)
+{
+    svga_t    *svga = &et4000->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, VGACORE_PACKED_C4 | VGACORE_NO_IRQ);
+    c                  = (vgacore_t *) svga->vgacore;
+    c->clock_hz        = et4000w32_core_clock;
+    c->timing_hook     = et4000w32_core_timing;
+    c->pointer         = et4000w32_core_pointer;
+    c->card            = et4000;
+    svga->vblank_start = et4000w32_core_vblank;
+}
+
 static void
 et4000w32p_io_remove(et4000w32p_t *et4000)
 {
-    io_removehandler(0x03a0, 0x0040, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
+    uint8_t (*in)(uint16_t addr, void *priv)            = et4000->core ? et4000w32_core_in : et4000w32p_in;
+    void (*out)(uint16_t addr, uint8_t val, void *priv) = et4000->core ? et4000w32_core_out : et4000w32p_out;
 
-    io_removehandler(0x210a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_removehandler(0x211a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_removehandler(0x212a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_removehandler(0x213a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_removehandler(0x214a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_removehandler(0x215a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_removehandler(0x216a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_removehandler(0x217a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
+    if (et4000->core) {
+        io_removehandler(0x03b0, 0x000c, in, NULL, NULL, out, NULL, NULL, et4000);
+        io_removehandler(0x03bf, 0x0021, in, NULL, NULL, out, NULL, NULL, et4000);
+    } else
+        io_removehandler(0x03a0, 0x0040, in, NULL, NULL, out, NULL, NULL, et4000);
+
+    io_removehandler(0x210a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_removehandler(0x211a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_removehandler(0x212a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_removehandler(0x213a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_removehandler(0x214a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_removehandler(0x215a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_removehandler(0x216a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_removehandler(0x217a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
 }
 
 static void
 et4000w32p_io_set(et4000w32p_t *et4000)
 {
+    uint8_t (*in)(uint16_t addr, void *priv)            = et4000->core ? et4000w32_core_in : et4000w32p_in;
+    void (*out)(uint16_t addr, uint8_t val, void *priv) = et4000->core ? et4000w32_core_out : et4000w32p_out;
+
     et4000w32p_io_remove(et4000);
 
-    if (!(et4000->svga.miscout & 0x01))
-        io_sethandler(0x03a0, 0x0020, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x03c0, 0x0020, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
+    if (et4000->core) {
+        /* The monochrome ports always (the core looks which pair is on), and
+           the key's 3BFh; 3BCh-3BEh are a parallel port's. */
+        io_sethandler(0x03b0, 0x000c, in, NULL, NULL, out, NULL, NULL, et4000);
+        io_sethandler(0x03bf, 0x0021, in, NULL, NULL, out, NULL, NULL, et4000);
+    } else {
+        if (!(et4000->svga.miscout & 0x01))
+            io_sethandler(0x03a0, 0x0020, in, NULL, NULL, out, NULL, NULL, et4000);
+        io_sethandler(0x03c0, 0x0020, in, NULL, NULL, out, NULL, NULL, et4000);
+    }
 
-    io_sethandler(0x210a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x211a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x212a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x213a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x214a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x215a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x216a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
-    io_sethandler(0x217a, 0x0002, et4000w32p_in, NULL, NULL, et4000w32p_out, NULL, NULL, et4000);
+    io_sethandler(0x210a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_sethandler(0x211a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_sethandler(0x212a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_sethandler(0x213a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_sethandler(0x214a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_sethandler(0x215a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_sethandler(0x216a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
+    io_sethandler(0x217a, 0x0002, in, NULL, NULL, out, NULL, NULL, et4000);
 }
 
 static uint8_t
@@ -2758,6 +3766,11 @@ et4000w32p_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x33:
             return et4000->onboard_vid ? 0x00 : et4000->pci_regs[0x33];
 
+        case 0x3c: /* the interrupt line and pin */
+            return et4000->pci_regs[0x3c];
+        case 0x3d:
+            return PCI_INTA;
+
         default:
             break;
     }
@@ -2783,11 +3796,16 @@ et4000w32p_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, v
             break;
 
         case 0x13:
+            et4000->pci_regs[0x13] = val;
             et4000->linearbase &= 0x00c00000;
             et4000->linearbase |= (et4000->pci_regs[0x13] << 24);
             svga->crtc[0x30] &= 3;
             svga->crtc[0x30] |= ((et4000->linearbase & 0x3f000000) >> 22);
             et4000w32p_recalcmapping(et4000);
+            break;
+
+        case 0x3c:
+            et4000->pci_regs[0x3c] = val;
             break;
 
         case 0x30:
@@ -2817,6 +3835,8 @@ et4000w32p_init(const device_t *info)
 {
     et4000w32p_t *et4000 = calloc(1, sizeof(et4000w32p_t));
 
+    et4000->core = !vgacore_legacy_forced();
+
     et4000->pci = (info->flags & DEVICE_PCI) ? 0x80 : 0x00;
     et4000->vlb = (info->flags & DEVICE_VLB) ? 0x40 : 0x00;
 
@@ -2843,15 +3863,17 @@ et4000w32p_init(const device_t *info)
         video_inform_card(&et4000->svga.timing, &timing_et4000w32_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     svga_init(info, &et4000->svga, et4000, et4000->vram_size << 20,
-              et4000w32p_recalctimings,
-              et4000w32p_in, et4000w32p_out,
-              et4000w32p_hwcursor_draw,
+              et4000->core ? NULL : et4000w32p_recalctimings,
+              et4000->core ? et4000w32_core_in : et4000w32p_in, et4000->core ? et4000w32_core_out : et4000w32p_out,
+              et4000->core ? NULL : et4000w32p_hwcursor_draw,
               NULL);
 
     et4000->vram_mask        = (et4000->vram_size << 20) - 1;
     et4000->svga.decode_mask = (et4000->vram_size << 20) - 1;
 
     et4000->ramdac_type = BUILT_IN;
+    if (et4000->core)
+        et4000w32_core_init(et4000);
     et4000->svga.crtc[0x31] = 0x40;
     et4000->svga.miscout = 0x01;
     et4000->svga.bpp = 8;
@@ -3000,14 +4022,20 @@ et4000w32p_init(const device_t *info)
         if (!et4000->onboard_vid)
             mem_mapping_disable(&et4000->bios_rom.mapping);
     }
-    mem_mapping_add(&et4000->linear_mapping, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear, svga_write_linear, svga_writew_linear, svga_writel_linear, NULL, MEM_MAPPING_EXTERNAL, &et4000->svga);
-    mem_mapping_add(&et4000->mmu_mapping, 0, 0, et4000w32p_mmu_read, NULL, NULL, et4000w32p_mmu_write, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL, et4000);
+    if (et4000->core) {
+        mem_mapping_add(&et4000->linear_mapping, 0, 0, et4000w32_core_lin_readb, et4000w32_core_lin_readw, et4000w32_core_lin_readl, et4000w32_core_lin_writeb, et4000w32_core_lin_writew, et4000w32_core_lin_writel, NULL, MEM_MAPPING_EXTERNAL, et4000);
+        mem_mapping_add(&et4000->mmu_mapping, 0, 0, et4000w32_core_mmu_readb, et4000w32_core_mmu_readw, et4000w32_core_mmu_readl, et4000w32_core_mmu_writeb, et4000w32_core_mmu_writew, et4000w32_core_mmu_writel, NULL, MEM_MAPPING_EXTERNAL, et4000);
+    } else {
+        mem_mapping_add(&et4000->linear_mapping, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear, svga_write_linear, svga_writew_linear, svga_writel_linear, NULL, MEM_MAPPING_EXTERNAL, &et4000->svga);
+        mem_mapping_add(&et4000->mmu_mapping, 0, 0, et4000w32p_mmu_read, NULL, NULL, et4000w32p_mmu_write, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL, et4000);
+    }
 
     et4000w32p_io_set(et4000);
 
     if (info->flags & DEVICE_PCI) {
         /* Disabled at reset */
-        et4000->svga.vert_int_update = et4000w32p_vert_int_update;
+        if (!et4000->core)
+            et4000->svga.vert_int_update = et4000w32p_vert_int_update;
         et4000->svga.crtc[0x11] |= 0x20;
     }
 
@@ -3031,6 +4059,11 @@ et4000w32p_init(const device_t *info)
 
     et4000->svga.packed_chain4 = 1;
     et4000->svga.adv_flags |= (FLAG_PANNING_ATI | FLAG_EXT_AR);
+
+    if (et4000->core) {
+        svga_recalctimings(&et4000->svga);
+        et4000w32_core_mapping(et4000);
+    }
 
     return et4000;
 }
@@ -3058,6 +4091,8 @@ et4000w32p_close(void *priv)
 {
     et4000w32p_t *et4000 = (et4000w32p_t *) priv;
 
+    if (et4000->core)
+        vgacore_close(&et4000->svga);
     svga_close(&et4000->svga);
 
     free(et4000);
@@ -3076,6 +4111,8 @@ et4000w32p_force_redraw(void *priv)
 {
     et4000w32p_t *et4000 = (et4000w32p_t *) priv;
 
+    if (et4000->core)
+        vgacore_invalidate(&et4000->svga);
     et4000->svga.fullchange = et4000->svga.monitor->mon_changeframecount;
 }
 

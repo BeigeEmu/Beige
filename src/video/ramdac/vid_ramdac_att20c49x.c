@@ -23,6 +23,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 
 typedef struct att49x_ramdac_t {
     int     type;
@@ -57,8 +58,12 @@ att49x_ramdac_control(uint8_t val, void *priv, svga_t *svga)
             svga->bpp = 8;
             break;
     }
-    if (ramdac->type == ATT_490 || ramdac->type == ATT_491)
-        svga_set_ramdac_type(svga, (val & 2) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    if (ramdac->type == ATT_490 || ramdac->type == ATT_491) {
+        if (svga->vgacore)
+            vgacore_set_ramdac_type(svga, (val & 2) ? RAMDAC_8BIT : RAMDAC_6BIT);
+        else
+            svga_set_ramdac_type(svga, (val & 2) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    }
 
     svga_recalctimings(svga);
 }
@@ -77,7 +82,7 @@ att49x_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
         case 0x04:
         case 0x05:
         case 0x07:
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             ramdac->state = 0;
             break;
         case 0x02:
@@ -86,7 +91,7 @@ att49x_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
                     att49x_ramdac_control(val, ramdac, svga);
                     break;
                 default:
-                    svga_out(addr, val, svga);
+                    vgacore_pal_out(addr, val, svga);
                     break;
             }
             break;
@@ -115,7 +120,7 @@ att49x_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
         case 0x04:
         case 0x05:
         case 0x07:
-            temp          = svga_in(addr, svga);
+            temp          = vgacore_pal_in(addr, svga);
             ramdac->state = 0;
             break;
         case 0x02:
@@ -131,7 +136,7 @@ att49x_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
                     ramdac->state = 0;
                     break;
                 default:
-                    temp = svga_in(addr, svga);
+                    temp = vgacore_pal_in(addr, svga);
                     ramdac->state++;
                     break;
             }

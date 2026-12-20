@@ -25,6 +25,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 
 enum {
     ICS_5300 = 0,
@@ -166,14 +167,14 @@ sdac_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
                     ramdac->magic_count = 0;
                     break;
                 default:
-                    svga_out(addr, val, svga);
+                    vgacore_pal_out(addr, val, svga);
                     break;
             }
             break;
         case 0x00:
         case 0x01:
         case 0x03:
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x04:
             ramdac->windex = val;
@@ -223,7 +224,7 @@ sdac_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
                     ramdac->magic_count = 0;
                     break;
                 default:
-                    temp = svga_in(addr, svga);
+                    temp = vgacore_pal_in(addr, svga);
                     ramdac->magic_count++;
                     break;
             }
@@ -231,7 +232,7 @@ sdac_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
         case 0x00:
         case 0x01:
         case 0x03:
-            temp = svga_in(addr, svga);
+            temp = vgacore_pal_in(addr, svga);
             break;
         case 0x04:
             temp = ramdac->windex;

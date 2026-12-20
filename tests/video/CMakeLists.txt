@@ -483,5 +483,30 @@ if(BUILD_TESTING)
     # Row 9 hangs if the line callback never returns.
     set_tests_properties(GB1024 GB1024.PlainVGA PROPERTIES TIMEOUT 60)
 
+    # The ET4000/W32 test includes the card and draws against a renderer of
+    # its own, on the VGA core and on the old code.
+    add_executable(et4000w32_tests
+        vid_et4000w32_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/ramdac/vid_ramdac_att20c49x.c
+        ../../src/video/ramdac/vid_ramdac_sdac.c
+        ../../src/video/ramdac/vid_ramdac_stg1702.c
+        ../../src/video/clockgen/vid_clockgen_ics2494.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+    )
+    target_include_directories(et4000w32_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(et4000w32_tests PRIVATE m)
+    endif()
+    add_test(NAME ET4000W32 COMMAND et4000w32_tests)
+    add_test(NAME ET4000W32.OldCore COMMAND et4000w32_tests legacy)
+    set_tests_properties(ET4000W32 ET4000W32.OldCore PROPERTIES TIMEOUT 120)
+
     add_subdirectory(rage128)
 endif()

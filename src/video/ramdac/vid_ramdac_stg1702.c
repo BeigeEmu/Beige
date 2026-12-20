@@ -25,6 +25,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 typedef struct stg_ramdac_t {
@@ -146,7 +147,7 @@ stg_ramdac_out(uint16_t addr, uint8_t val, void *priv, svga_t *svga)
             break;
     }
 
-    svga_out(addr, val, svga);
+    vgacore_pal_out(addr, val, svga);
 }
 
 uint8_t
@@ -162,7 +163,7 @@ stg_ramdac_in(uint16_t addr, void *priv, svga_t *svga)
                 case 1:
                 case 2:
                 case 3:
-                    temp = 0xff;
+                    temp = vgacore_pal_in(addr, svga); /* the pixel mask */
                     break;
                 case 4:
                     temp = ramdac->command;
@@ -209,7 +210,7 @@ stg_ramdac_in(uint16_t addr, void *priv, svga_t *svga)
             break;
     }
 
-    return svga_in(addr, svga);
+    return vgacore_pal_in(addr, svga);
 }
 
 float
