@@ -701,8 +701,13 @@ VmmSystem::SetupVars()
             std::string       internal = get(floppy_cdrom_config, "cdrom_" + number + "_type");
             if (internal.empty())
                 internal = "86cd";
-            const int   type  = cdrom_get_from_internal_name(internal.c_str());
+            int         type  = cdrom_get_from_internal_name(internal.c_str());
             std::string speed = get(floppy_cdrom_config, "cdrom_" + number + "_speed");
+            if (bus == "MITSUMI") {
+                if ((type < 0) || (cdrom_drive_types[type].bus_type != BUS_TYPE_MITSUMI))
+                    type = cdrom_get_from_internal_name(CDROM_MITSUMI_DEFAULT);
+                speed = std::to_string(cdrom_get_speed(type));
+            }
             if (speed.empty())
                 speed = "8";
             if ((bus != "NONE") && (type != -1)) {

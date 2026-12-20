@@ -156,6 +156,7 @@ if(BUILD_TESTING)
 
     add_executable(mitsumi_cdrom_tests
         cdrom_mitsumi_test.cpp
+        ../../src/cdrom/cdrom_table.c
     )
     target_compile_definitions(mitsumi_cdrom_tests PRIVATE IS_TEST)
     target_include_directories(mitsumi_cdrom_tests PRIVATE
@@ -180,6 +181,7 @@ endif()
 if(BUILD_BENCHMARKS)
     add_executable(mitsumi_cdrom_benchmarks
         cdrom_mitsumi_benchmark.cpp
+        ../../src/cdrom/cdrom_table.c
     )
     target_include_directories(mitsumi_cdrom_benchmarks PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

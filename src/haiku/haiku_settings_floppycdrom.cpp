@@ -135,11 +135,11 @@ cdrom_type_on_bus(int j, int bus)
 {
     const int drive_bus = cdrom_drive_types[j].bus_type;
 
-    return ((bus == CDROM_BUS_CM100) || (bus == CDROM_BUS_SONY) || (bus == CDROM_BUS_PHILIPS) || (bus == CDROM_BUS_HITACHI) ||
+    return ((bus == CDROM_BUS_MITSUMI) || (bus == CDROM_BUS_CM100) || (bus == CDROM_BUS_SONY) || (bus == CDROM_BUS_PHILIPS) || (bus == CDROM_BUS_HITACHI) ||
             (bus == CDROM_BUS_MKE) || (bus == CDROM_BUS_ATAPI) || (bus == CDROM_BUS_SCSI) || (bus == CDROM_BUS_LPT)) &&
         ((drive_bus == bus) || ((drive_bus == BUS_TYPE_IDE) && (bus == CDROM_BUS_LPT)) ||
          ((drive_bus == BUS_TYPE_BOTH) && (bus != BUS_TYPE_MKE) && (bus != BUS_TYPE_HITACHI) && (bus != CDROM_BUS_PHILIPS) &&
-          (bus != CDROM_BUS_CM100) && (bus != CDROM_BUS_SONY)));
+          (bus != CDROM_BUS_CM100) && (bus != CDROM_BUS_SONY) && (bus != CDROM_BUS_MITSUMI)));
 }
 
 /* The row icons of Qt's setFloppyType() and setCDROMBus(). */
@@ -547,7 +547,7 @@ private:
     }
 
     /* A CD-ROM row: the bus and channel with the drive's icon, the speed,
-       the type (none shown for Mitsumi, as in Qt). */
+       the type. */
     void UpdateCdromRow(int i)
     {
         if (SettingsColumnItem *item = dynamic_cast<SettingsColumnItem *>(cd_list->ItemAt(i))) {
@@ -556,10 +556,8 @@ private:
             item->SetText(1, (cd[i].speed > 72) ? std::string("Turbo") : (std::to_string(cd[i].speed) + "x"));
             if (cd[i].bus == CDROM_BUS_DISABLED)
                 item->SetText(2, "None");
-            else if (cd[i].bus != CDROM_BUS_MITSUMI)
-                item->SetText(2, cdrom_name(cd[i].type));
             else
-                item->SetText(2, "");
+                item->SetText(2, cdrom_name(cd[i].type));
             cd_list->InvalidateItem(i);
         }
     }
@@ -657,7 +655,7 @@ private:
 
         drives_populate_bus_channels(cd_channel, bus, sbt, LptBridgesCdrom);
         cd_channel->SetEnabled(single ? false : enabled);
-        cd_type->SetEnabled((bus == CDROM_BUS_MITSUMI) ? false : enabled);
+        cd_type->SetEnabled(enabled);
         cd_ecc->SetEnabled(single ? false : enabled);
     }
 
@@ -710,10 +708,8 @@ private:
         cd[r].type = cd_type->Value(0);
 
         int speed = cdrom_get_speed(cd[r].type);
-        if ((speed == -1) && (bus != CDROM_BUS_MITSUMI))
+        if (speed == -1)
             speed = cd[r].speed;
-        else if (bus == CDROM_BUS_MITSUMI)
-            speed = 2;
         cd_unlimited->SetValue(cd[r].restricted ? B_CONTROL_OFF : B_CONTROL_ON);
 
         SetSpeeds(r, cd[r].type);
