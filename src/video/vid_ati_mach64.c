@@ -1778,13 +1778,13 @@ mach64_vblank_start(svga_t *svga)
 
     if (mach64->aiw) {
         /* Beige: the All-in-Wonder's overlay follows the capture's buffers */
-        svga->overlay.addr  = mach64->scaler_buf_offset[ati_aiw_overlay_buf(mach64->aiw)] & 0x3fffff;
+        svga->overlay.addr  = mach64->scaler_buf_offset[ati_aiw_overlay_buf(mach64->aiw)] & mach64->vram_mask & 0xffffffu;
         svga->overlay.pitch = mach64->scaler_buf_pitch & 0xfff;
     } else if (mach64->type >= MACH64_GTB) {
-        svga->overlay.addr  = mach64->scaler_buf_offset[0] & 0x3fffff;
+        svga->overlay.addr  = mach64->scaler_buf_offset[0] & mach64->vram_mask & 0xffffffu;
         svga->overlay.pitch = mach64->scaler_buf_pitch & 0xfff;
     } else {
-        svga->overlay.addr  = mach64->buf_offset[0] & 0x3ffff8;
+        svga->overlay.addr  = mach64->buf_offset[0] & mach64->vram_mask & 0x3ffff8u;
         svga->overlay.pitch = mach64->buf_pitch[0] & 0xfff;
     }
 
