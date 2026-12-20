@@ -3722,10 +3722,10 @@ chips_core_timing(svga_t *svga)
     /* Horizontal or vertical sync held still: the monitor sleeps. */
     svga->dpms = ((xr[0x61] & 0x08) && !(xr[0x61] & 0x04)) || ((xr[0x61] & 0x02) && !(xr[0x61] & 0x01));
 
-    /* XR0A bit 2: packed pixels whatever the sequencer says. Bit 0, the paged window, puts
-       XR0E above A15 to A2 of a chained address: the memory's own order (what the BIOSes' VBE
-       modes rely on: they set that bit alone). */
-    if (xr[0x0a] & 0x01)
+    /* XR0A bit 2: packed pixels whatever the sequencer says. Bits 0 and 1, the paged window
+       and the linear one, address chained memory in its own order: the BIOSes' VBE modes set
+       bit 0 alone while they draw, the Windows drivers bit 1 alone. */
+    if (xr[0x0a] & 0x03)
         c->flags |= VGACORE_PACKED_C4;
     else
         c->flags &= ~VGACORE_PACKED_C4;

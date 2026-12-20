@@ -1005,6 +1005,20 @@ test_vga(void)
     CHECK(sv->vram[0x51235] == 0xcd, "the pages do not wrap at 256 KB");
     CHECK(rd(LIN + 0x91235, 1) == rd(LIN + 0x11235, 1), "the linear window does");
     xr(0x40, 0x03);
+    /* As the BIOSes (paged alone) and the Windows drivers (linear alone) leave them. */
+    for (int i = 1; i < 4; i++) {
+        xr(0x0a, i);
+        for (uint32_t o = 0; o < 64; o++) {
+            if (i & 1)
+                wr(0xa4320 + o, (o * 7 + i) & 0xff, 1);
+            else
+                wr(LIN + 0x54320 + o, (o * 7 + i) & 0xff, 1);
+            CHECK(sv->vram[0x54320 + o] == ((o * 7 + i) & 0xff), "XR0A = %d, byte %d", i, o);
+        }
+        wr(((i & 2) ? (LIN + 0x50000) : 0xa0000) + 0x6002, 0x11223344 + i, 4);
+        CHECK(!memcmp(&sv->vram[0x56002], &(uint32_t) { 0x11223344 + i }, 4), "XR0A = %d, a dword", i);
+    }
+    xr(0x0a, 0x07);
     if (sv->vram_max < 0x400000) {
         wr(LIN + sv->vram_max + 0x777, 0x42, 1);
         CHECK(sv->vram[0x777] == 0x42, "past the memory");
