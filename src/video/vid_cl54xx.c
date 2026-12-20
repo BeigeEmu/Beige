@@ -796,10 +796,14 @@ gd54xx_core_port(const gd54xx_t *gd54xx, uint16_t addr)
 static void
 gd54xx_vga_out(gd54xx_t *gd54xx, uint16_t addr, uint8_t val)
 {
-    if (gd54xx->core)
-        vgacore_out(gd54xx_core_port(gd54xx, addr), val, &gd54xx->svga);
-    else
-        svga_out(addr, val, &gd54xx->svga);
+    svga_t *svga = &gd54xx->svga;
+
+    if (gd54xx->core) {
+        vgacore_out(gd54xx_core_port(gd54xx, addr), val, svga);
+        if ((addr == 0x3c5) && (svga->seqaddr == 3) && ((vgacore_t *) svga->vgacore)->ext.font_sel)
+            svga_recalctimings(svga); /* the 132-column modes' character map */
+    } else
+        svga_out(addr, val, svga);
 }
 
 static uint8_t
@@ -811,7 +815,14 @@ gd54xx_vga_in(gd54xx_t *gd54xx, uint16_t addr)
         return svga_in(addr, svga);
     if ((addr == 0x3cf) && (svga->gdcaddr > 8))
         return svga->gdcreg[svga->gdcaddr & 0x3f];
-    return vgacore_in(gd54xx_core_port(gd54xx, addr), svga);
+    addr = gd54xx_core_port(gd54xx, addr);
+    if ((svga->crtc[0x27] == CIRRUS_ID_CLGD5402) && ((addr == 0x3ba) || (addr == 0x3da))) {
+        /* The AVGA2, interlaced: bit 6 is set in the even field. */
+        const vgacore_t *c = (vgacore_t *) svga->vgacore;
+
+        return vgacore_in(addr, svga) | ((c->ext.ilace && !c->field) ? 0x40 : 0x00);
+    }
+    return vgacore_in(addr, svga);
 }
 
 /* The display may show the byte of memory at addr: it, and the pixel that begins there. */
@@ -3265,7 +3276,12 @@ gd54xx_core_clock(svga_t *svga, int sel)
     const int       d      = (gd54xx->vclk_d[sel] >> 1) & ((id >= CIRRUS_ID_CLGD5446) ? 0x7f : 0x1f);
     double          hz;
 
-    if ((id >= CIRRUS_ID_CLGD5420) && (sr1f & 0x40) && (sr1f & 0x3f))
+    if (id == CIRRUS_ID_CLGD5401) {
+        /* Four fixed clocks (AVGA1 data sheet, page 63). */
+        static const double fixed[4] = { 25057000.0, 28189000.0, 41164000.0, 35795000.0 };
+
+        hz = fixed[sel & 3];
+    } else if ((id >= CIRRUS_ID_CLGD5420) && (sr1f & 0x40) && (sr1f & 0x3f))
         hz = (14318181.8 / 8.0) * (double) (sr1f & 0x3f) / ((gd54xx->vclk_d[3] & 0x01) ? 2.0 : 1.0); /* VCLK from MCLK */
     else if (!n || !d)
         hz = sel ? 28322000.0 : 25175000.0;
@@ -3358,8 +3374,20 @@ gd54xx_core_timing(svga_t *svga)
         c->ext.row_hi |= (cr1b & 0x40) << 3;
     gd54xx_core_start(gd54xx, 0);
 
-    /* Blanking. */
-    if (cr1b & 0x20) {
+    /* The 132-column text modes' fonts: one character map, the 8 KB block SR03 bits 2-0 number
+       (AVGA1 data sheet page 64, AVGA2 page 36; the 542x manual, appendix D5). */
+    if ((id == CIRRUS_ID_CLGD5401) ? (cr[0x00] >= 0x80) : ((cr1b & 0x40) && (id != CIRRUS_ID_CLGD5480)))
+        c->ext.font_sel = (svga->seqregs[0x03] & 0x07) + 1;
+
+    /* Blanking. The AVGA2 has neither border nor line compare when interlaced (page 38). Its BIOS
+       sets CR02 to CR01's value in its other modes and lets CR16 or CR05 end the blanking in the
+       picture's first line or character: taken as the display showing whole. */
+    if (id == CIRRUS_ID_CLGD5402) {
+        c->ext.spare_disp = 1;
+        if (gfx && (cr1a & 0x01))
+            c->line_compare = 0x7fff;
+    }
+    if ((cr1b & 0x20) || ((id == CIRRUS_ID_CLGD5402) && gfx && (cr1a & 0x01))) {
         /* By display enable: there is no border. */
         c->ext.no_border   = 1;
         c->hblank_start    = c->hdispend + c->skew;

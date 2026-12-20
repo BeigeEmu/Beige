@@ -703,6 +703,63 @@ test_blanking(void)
     out(0x3c0, 0x20);
 }
 
+/* What the Acumos data sheets have that the later manuals do not. */
+static void
+test_acumos(void)
+{
+    vgacore_t *c    = (vgacore_t *) sv->vgacore;
+    int        seen = 0;
+
+    /* 132-column text: one character map, SR03 bits 2-0 its number. */
+    set_mode(0x00, 0, 40, 0);
+    gdc(0x06, 0x0e);
+    attr(0x10, 0);
+    seq(0x03, 0x05);
+    CHECK(!c->ext.font_sel, "VGA text has two maps");
+    if (id == CIRRUS_ID_CLGD5401)
+        crtc(0x00, 0x9f);
+    else
+        crtc(0x1b, 0x42);
+    CHECK(c->ext.font_sel == ((id == CIRRUS_ID_CLGD5480) ? 0 : 6), "map 5: %d", c->ext.font_sel);
+    seq(0x03, 0x02);
+    CHECK(c->ext.font_sel == ((id == CIRRUS_ID_CLGD5480) ? 0 : 3), "map 2: %d", c->ext.font_sel);
+    seq(0x03, 0);
+    gdc(0x06, 0x05);
+    attr(0x10, 0x41);
+    in(0x3da);
+    out(0x3c0, 0x20);
+    if (id != CIRRUS_ID_CLGD5402) {
+        set_mode(0x01, 0, 40, 0);
+        return;
+    }
+
+    /* The AVGA2's BIOS: CR02 as CR01, blanking ending in the first line and character. */
+    set_mode(0x01, 0, 40, 0);
+    crtc(0x1b, 0x02);
+    crtc(0x02, 39);
+    crtc(0x15, 63);
+    crtc(0x07, 0x15);
+    crtc(0x16, 0);
+    run_frames(2);
+    CHECK((c->act_w == 320) && (c->act_h == 64), "the picture whole: %dx%d", c->act_w, c->act_h);
+
+    /* Interlaced: no border, no line compare, the field in 3DAh bit 6. */
+    set_mode(0x01, 0, 40, 1);
+    crtc(0x1b, 0x02);
+    crtc(0x18, 20);
+    crtc(0x07, 0x0d);
+    run_frames(3);
+    CHECK((c->out_w == 320) && (c->out_h == 128), "interlaced: %dx%d", c->out_w, c->out_h);
+    CHECK(c->line_compare > c->vtotal, "no line compare: %d", c->line_compare);
+    for (int f = 0; f < 4; f++) {
+        run_lines(c->vtotal);
+        CHECK(!(in(0x3da) & 0x40) == !!c->field, "the field's bit, field %d", c->field);
+        seen |= 1 << c->field;
+    }
+    CHECK(seen == 3, "both fields");
+    set_mode(0x01, 0, 40, 0);
+}
+
 static uint32_t
 cursor_want(int x, int y, uint32_t under, int size, uint32_t base)
 {
@@ -781,6 +838,18 @@ test_clock(void)
     seq(0x0e, 0x4a);
     seq(0x1e, 0x2b); /* 14.318 x 74 / (21 x 2) = 25.227 MHz */
     svga_recalctimings(sv);
+    if (id == CIRRUS_ID_CLGD5401) {
+        /* Its four are fixed. */
+        static const double hz[4] = { 25057000.0, 28189000.0, 41164000.0, 35795000.0 };
+
+        for (int i = 0; i < 4; i++) {
+            out(0x3c2, 0x23 | (i << 2));
+            svga_recalctimings(sv);
+            CHECK(fabs((sv->clock * hz[i]) / (cpuclock * 4294967296.0) - 1.0) < 0.0001, "clock %d: %f", i, sv->clock);
+        }
+        out(0x3c2, 0x23);
+        return;
+    }
     CHECK(fabs((sv->clock * 25227272.7) / (cpuclock * 4294967296.0) - 1.0) < 0.0001, "VCLK3: %f", sv->clock);
     if (card_index() >= 3) {
         const double one = sv->clock;
@@ -1318,6 +1387,7 @@ main(int argc, char **argv)
             test_blanking();
             test_cursor();
             test_clock();
+            test_acumos();
             test_overlay();
             test_wrap();
             test_memory();
