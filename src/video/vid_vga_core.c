@@ -337,6 +337,12 @@ border_idx(svga_t *svga, vgacore_t *c)
     return IS_EGA(c) ? (svga->attrregs[0x11] & 0x3f) : svga->attrregs[0x11];
 }
 
+static inline uint32_t
+border_out(svga_t *svga, vgacore_t *c)
+{
+    return c->ext.own_border ? c->ext.border_rgb : out_rgb(svga, c, border_idx(svga, c));
+}
+
 /* ---------------------------------------------------------------------------
    Display memory addressing (CRTC side)
    ------------------------------------------------------------------------- */
@@ -982,7 +988,7 @@ vgacore_recalctimings(svga_t *svga)
     svga->y_add            = c->act_y;
     svga->dispontime       = (uint64_t) c->hdispend * c->char_ticks;
     svga->dispofftime      = (uint64_t) ((c->htotal > c->hdispend) ? (c->htotal - c->hdispend) : 1) * c->char_ticks;
-    svga->overscan_color   = out_rgb(svga, c, border_idx(svga, c));
+    svga->overscan_color   = border_out(svga, c);
     svga->monitor->mon_overscan_x = c->out_w - c->act_w;
     svga->monitor->mon_overscan_y = c->out_h - c->act_h;
     svga->monitor->mon_interlace  = c->ext.ilace;
@@ -1158,6 +1164,20 @@ vgacore_invalidate(svga_t *svga)
            can no longer be the old one. */
         p->line_skip = 0;
     }
+}
+
+/* A card's own border colour in place of AR11's (on), or AR11's again. Its timing hook sets
+   ext.own_border and ext.border_rgb as well. */
+void
+vgacore_set_border(svga_t *svga, int on, uint32_t rgb)
+{
+    vgacore_t *c = (vgacore_t *) svga->vgacore;
+
+    vgacore_catch_up(svga);
+    c->ext.own_border    = on;
+    c->ext.border_rgb    = rgb;
+    svga->overscan_color = border_out(svga, c);
+    vgacore_invalidate(svga);
 }
 
 /* Address counter values from ma on whose memory addresses are evenly spaced:
@@ -2070,6 +2090,8 @@ draw_chars(svga_t *svga, int h0, int h1)
             const uint8_t bb[3]  = { bidx, c->ext.border_hi ? (uint8_t) c->ext.border_hi : bidx,
                                      c->ext.border_hi ? (uint8_t) (c->ext.border_hi >> 8) : bidx };
             uint32_t      col32 = c->ext.hicolor ? hicolor_rgb(svga, c, bb) : (c->ext.no_border ? 0 : pal[bidx & pm]);
+            if (c->ext.own_border)
+                col32 = c->ext.border_rgb;
             for (int i = 0; i < dpc; i++)
                 o[i] = col32;
             if (ib) {
@@ -2815,7 +2837,7 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
                     vgacore_catch_up(svga);
                     svga->attrregs[i] = val;
                     if (i == 0x11)
-                        svga->overscan_color = out_rgb(svga, c, border_idx(svga, c));
+                        svga->overscan_color = border_out(svga, c);
                     if ((i == 0x10) && ((old ^ val) & 0x41))
                         vgacore_recalctimings(svga);
                     if (i < 0x10)
@@ -2916,7 +2938,7 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
                     svga->vgapal[svga->dac_addr & 0xff].b = val & ((svga->ramdac_type == RAMDAC_8BIT) ? 0xff : 0x3f);
                     dac_update(svga, svga->dac_addr & 0xff);
                     if ((svga->dac_addr & 0xff) == svga->attrregs[0x11])
-                        svga->overscan_color = out_rgb(svga, c, border_idx(svga, c));
+                        svga->overscan_color = border_out(svga, c);
                     svga->dac_addr = (svga->dac_addr + 1) & 0xff;
                     svga->dac_pos  = 0;
                     break;

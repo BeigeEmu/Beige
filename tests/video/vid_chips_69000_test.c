@@ -549,41 +549,49 @@ test_blitter(void)
         same("cpu", n, &b);
     }
 
-    /* Colour expansion, byte-aligned, from the memory and the CPU. */
-    for (int n = 0; n < 300; n++) {
+    /* Colour expansion, of every alignment, from the memory and the CPU: bits dropped before the
+       first line, and before and after each. */
+    for (int n = 0; n < 1200; n++) {
+        static uint8_t bits[2048];
         const int      host  = rnd(2);
         const int      trans = rnd(2);
-        const int      clip  = rnd(8);
+        const int      align = 1 + rnd(5);
+        const int      unit  = (align == 1) ? 1 : (4 << (align - 1));
+        const int      skip  = rnd(3) ? 0 : rnd(64);
+        const int      clip  = rnd(2) ? rnd(8) : rnd(64);
+        const int      tail  = rnd(2) ? rnd(64) : 0;
         const uint32_t fg    = rnd(1 << 24);
         const uint32_t bg    = rnd(1 << 24);
-        int            bytes;
+        int            pos   = skip;
 
         random_blt(&b);
         b.xd = b.yd = 1;
         b.ctl |= (1 << 12) | (trans << 13);
         wr(MM + 0x24, bg, 4);
         wr(MM + 0x28, fg, 4);
-        wr(MM + 0x0c, clip | (0x0a << 24), 4); /* byte-aligned, the colours of BR09 and BR0A */
-        bytes = (b.w + clip + 7) >> 3;
+        wr(MM + 0x0c, clip | (tail << 8) | (skip << 16) | (align << 24) | (8 << 24), 4); /* the colours of BR09 and BR0A */
         b.src = host ? 0 : 0xa0000; /* nothing is drawn there */
+        for (unsigned i = 0; i < sizeof(bits); i++)
+            bits[i] = host ? rnd(256) : ref[0xa0000 + i];
         start_blt(&b, host);
         for (int y = 0; y < b.h; y++) {
-            uint8_t line[8];
-
-            for (int i = 0; i < bytes; i++)
-                line[i] = host ? rnd(256) : ref[(0xa0000 + y * bytes + i) & sv->vram_mask];
             for (int x = 0; x < b.w; x++) {
-                const int      on   = (line[(x + clip) >> 3] >> (7 - ((x + clip) & 7))) & 1;
+                const int      at   = pos + clip + x;
+                const int      on   = (bits[at >> 3] >> (7 - (at & 7))) & 1;
                 const uint32_t v    = on ? fg : bg;
                 const uint8_t  c[3] = { v, v >> 8, v >> 16 };
 
                 if (on || !trans)
                     ref_pixel(&b, x, y, c);
             }
-            if (host)
-                for (int i = 0; i < bytes; i++)
-                    wr(MM + 0x10000, line[i], 1);
+            pos += clip + b.w;
+            if (y < (b.h - 1))
+                pos += tail;
+            pos = (pos + unit - 1) & ~(unit - 1);
         }
+        if (host)
+            for (int i = 0; i < ((pos + 7) >> 3); i++)
+                wr(MM + 0x10000 + (i & 3), bits[i], 1);
         CHECK(!ch->engine_active, "the bits are all in");
         same(host ? "mono cpu" : "mono memory", n, &b);
     }
@@ -810,6 +818,26 @@ cursor_at(int base, int x, int y)
     xr(base + 5, (abs(x) >> 8) | ((x < 0) ? 0x80 : 0));
     xr(base + 6, abs(y) & 0xff);
     xr(base + 7, (abs(y) >> 8) | ((y < 0) ? 0x80 : 0));
+}
+
+/* XR80 bit 1: the border has cursor 1's colour 2. */
+static void
+test_border(void)
+{
+    const uint8_t xr80 = ch->ext_regs[0x80];
+
+    sv->fullchange = 0;
+    xr(0x80, 0x80);
+    cursor_colour(6, 0x123456);
+    CHECK(sv->overscan_color == sv->pallook[sv->attrregs[0x11] & sv->dac_mask], "AR11's border");
+    xr(0x80, 0x82);
+    CHECK(sv->overscan_color == makecol32(0x12, 0x34, 0x56), "its own: %06x", sv->overscan_color);
+    cursor_colour(6, 0xfedcba);
+    CHECK(sv->overscan_color == makecol32(0xfe, 0xdc, 0xba), "a new colour: %06x", sv->overscan_color);
+    svga_recalctimings(sv);
+    CHECK(sv->overscan_color == makecol32(0xfe, 0xdc, 0xba), "kept by a new timing: %06x", sv->overscan_color);
+    xr(0x80, xr80);
+    svga_recalctimings(sv);
 }
 
 /* The colour under a cursor's pixel cx, cy over the graphics' w. */
@@ -1108,6 +1136,7 @@ main(int argc, char **argv)
         if (ch->core) {
             test_formats();
             test_cursors();
+            test_border();
             test_overlay();
             test_vga();
         }

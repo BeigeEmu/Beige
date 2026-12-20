@@ -140,8 +140,8 @@ typedef struct chips_69000_t {
         /* Byte counter for BitBLT port writes. */
         uint8_t bytes_written;
         uint8_t bytes_skip;
-        uint32_t mono_bytes_pitch;
         uint8_t mono_bits_skip_left;
+        int mono_discard; /* the first line's initial discard */
         uint32_t bytes_counter;
         uint32_t bytes_in_line_written;
         uint8_t bytes_port[256];
@@ -227,6 +227,8 @@ static void    chips_core_out(chips_69000_t *chips, uint16_t addr, uint8_t val);
 static void    chips_core_set_banks(chips_69000_t *chips);
 static void    chips_core_start(chips_69000_t *chips);
 static void    chips_core_cursor_write(chips_69000_t *chips, uint8_t index);
+static void    chips_core_border(chips_69000_t *chips);
+static uint32_t chips_core_cursor_rgb(const chips_69000_t *chips, int i);
 static void    chips_core_vsync(chips_69000_t *chips);
 static void    chips_core_init(chips_69000_t *chips);
 static uint8_t chips_vga_port_in(chips_69000_t *chips, uint16_t addr);
@@ -1677,6 +1679,25 @@ chips_69000_process_pixel(chips_69000_t* chips, uint32_t pixel)
     }
 }
 
+/* Beige: BR03 13-8, the bits to drop after a line's own. Bits left in the last byte (word,
+   ...) of an aligned line are dropped anyway: only what reaches into further ones counts. */
+static int
+chips_blt_mono_tail(const chips_69000_t *chips)
+{
+    const int clip  = chips->bitblt_running.bitblt.monochrome_source_right_clip;
+    const int align = chips->bitblt_running.bitblt.monochrome_source_alignment;
+    int       used;
+    int       unit;
+
+    if (!clip || (align == 0))
+        return 0; /* a line's start comes from the source span */
+    if (align == 1)
+        return clip;
+    unit = 4 << (align - 1);
+    used = chips->bitblt_running.actual_destination_width + chips->bitblt_running.bitblt.monochrome_source_left_clip + chips->bitblt_running.mono_discard;
+    return ((used + clip + unit - 1) & ~(unit - 1)) - ((used + unit - 1) & ~(unit - 1));
+}
+
 void
 chips_69000_process_mono_bit(chips_69000_t* chips, uint8_t val)
 {
@@ -1719,7 +1740,8 @@ advance:
         chips->bitblt_running.y += chips->bitblt_running.y_dir * 1;
         chips->bitblt_running.count_x = 0;
         chips->bitblt_running.x = 0;
-        chips->bitblt_running.mono_bits_skip_left = chips->bitblt_running.bitblt.monochrome_source_left_clip;
+        chips->bitblt_running.mono_bits_skip_left = chips->bitblt_running.bitblt.monochrome_source_left_clip + chips_blt_mono_tail(chips);
+        chips->bitblt_running.mono_discard = 0;
         if (chips->bitblt_running.count_y >= (chips->bitblt_running.actual_destination_height))
             chips_69000_bitblt_interrupt(chips);
     }
@@ -1799,7 +1821,6 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
     chips->bitblt_running.bytes_counter = 0;
     chips->bitblt_running.bytes_in_line_written = 0;
     chips->bitblt_running.bytes_skip = 0;
-    chips->bitblt_running.mono_bytes_pitch = 0;
     chips->bitblt_running.mono_bits_skip_left = 0;
     int orig_cycles = cycles;
 
@@ -1864,6 +1885,8 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
     }
 #endif
 
+    chips->bitblt_running.mono_discard = chips->bitblt_running.bitblt.monochrome_source_initial_discard;
+
     /* Beige: every line is clipped, the first one of a source in memory too. */
     if (chips->bitblt_running.bitblt.bitblt_control & (1 << 12))
         chips->bitblt_running.mono_bits_skip_left = chips->bitblt_running.bitblt.monochrome_source_left_clip;
@@ -1877,12 +1900,9 @@ chips_69000_setup_bitblt(chips_69000_t* chips)
             if ((chips->bitblt_running.bitblt.source_addr + (chips->bitblt_running.bitblt.destination_width)) > ((chips->bitblt_running.bitblt.destination_width + 7) & ~7))
                 chips->bitblt_running.bytes_skip = 8 + (((chips->bitblt_running.bitblt.destination_width + 7) & ~7) - chips->bitblt_running.bitblt.destination_width);
         } else {
-            if (chips->bitblt_running.bitblt.monochrome_source_alignment == 5)
-                chips->bitblt_running.bitblt.monochrome_source_alignment = 0;
-
-            if (chips->bitblt_running.bitblt.monochrome_source_alignment == 0) {
-                chips->bitblt_running.mono_bytes_pitch = ((chips->bitblt_running.actual_destination_width + chips->bitblt_running.bitblt.monochrome_source_left_clip + 63) & ~63) / 8;
-            }
+            /* Quadwords for the port's reserved 0 too. */
+            if (chips->bitblt_running.bitblt.monochrome_source_alignment == 0)
+                chips->bitblt_running.bitblt.monochrome_source_alignment = 5;
         }
 
         return;
@@ -2023,22 +2043,7 @@ chips_69000_bitblt_write(chips_69000_t* chips, uint8_t data) {
             for (i = 0; i < 8; i++) {
                 chips_69000_process_mono_bit(chips, !!(val & (1 << (7 - i))));
             }
-        } else if (chips->bitblt_running.bitblt.monochrome_source_alignment == 0 && chips->bitblt_running.mono_bytes_pitch && chips->bitblt_running.mono_bytes_pitch == chips->bitblt_running.bytes_written) {
-            int orig_count_y = chips->bitblt_running.count_y;
-            int i = 0, j = 0;
-            chips->bitblt_running.bytes_written = 0;
-
-            for (j = 0; j < chips->bitblt_running.mono_bytes_pitch; j++) {
-                for (i = 0; i < 8; i++) {
-                    chips_69000_process_mono_bit(chips, !!(chips->bitblt_running.bytes_port[j] & (1 << (7 - i))));
-                    if (orig_count_y != chips->bitblt_running.count_y) {
-                        cycles = orig_cycles;
-                        return;
-                    }
-                }
-            }
-        }
-        else if ((chips->bitblt_running.bitblt.monochrome_source_alignment == 0 && !chips->bitblt_running.mono_bytes_pitch)
+        } else if ((chips->bitblt_running.bitblt.monochrome_source_alignment == 0)
         || chips->bitblt_running.bitblt.monochrome_source_alignment == 2) {
             int orig_count_y = chips->bitblt_running.count_y;
             int i = 0;
@@ -2295,6 +2300,7 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
         case 0x80:
             chips->ext_regs[chips->ext_index] = val & 0xBF;
             if (chips->core) {
+                chips_core_border(chips);
                 vgacore_set_ramdac_type(&chips->svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
                 vgacore_invalidate(&chips->svga);
             } else
@@ -2420,6 +2426,8 @@ chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
                         chips->cursor_pallook[index] = makecol32(chips->cursor_palette[index].r, chips->cursor_palette[index].g, chips->cursor_palette[index].b);
                     else
                         chips->cursor_pallook[index] = makecol32(video_6to8[chips->cursor_palette[index].r & 0x3f], video_6to8[chips->cursor_palette[index].g & 0x3f], video_6to8[chips->cursor_palette[index].b & 0x3f]);
+                    if (chips->core && (index == 6))
+                        chips_core_border(chips);
                     svga->dac_pos  = 0;
                     svga->dac_addr = (svga->dac_addr + 1) & 255;
                     break;
@@ -3817,6 +3825,9 @@ chips_core_timing(svga_t *svga)
     if (mode)
         c->line_compare = 0xffff; /* the VGA's split screen is not in the extended pipeline */
 
+    c->ext.own_border = !!(xr[0x80] & 0x02);
+    c->ext.border_rgb = chips_core_cursor_rgb(chips, 6);
+
     chips_core_set_banks(chips);
     chips_core_start(chips);
     chips_69000_update_overlay(chips);
@@ -3880,6 +3891,13 @@ chips_core_cursor_rgb(const chips_69000_t *chips, int i)
     if (chips->svga.ramdac_type == RAMDAC_8BIT)
         return makecol32(p->r, p->g, p->b);
     return makecol32(video_6to8[p->r & 0x3f], video_6to8[p->g & 0x3f], video_6to8[p->b & 0x3f]);
+}
+
+/* XR80 bit 1: the border's colour is cursor 1's colour 2 (position 6), not AR11. */
+static void
+chips_core_border(chips_69000_t *chips)
+{
+    vgacore_set_border(&chips->svga, !!(chips->ext_regs[0x80] & 0x02), chips_core_cursor_rgb(chips, 6));
 }
 
 /* A cursor on a line of the picture: is it there, and draw it. */

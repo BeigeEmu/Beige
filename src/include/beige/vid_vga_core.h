@@ -255,6 +255,8 @@ typedef struct vgacore_t {
         int      ol_row;
         int      rows_x2;     /* a character's rows, the cursor's and the preset row scan count two scanlines each */
         int      no_border;   /* the border is black */
+        int      own_border;  /* the border is border_rgb (vgacore_set_border()), not AR11 through the palette */
+        uint32_t border_rgb;
         uint32_t border_hi;   /* high colour: the border's bytes after AR11, the second in bits 0-7, the third in 8-15, with
                                  bit 16 set (0: AR11 in each) */
         int      sload_ma;    /* SR01 bit 2 also clocks the address counter every 2nd character */
@@ -383,6 +385,7 @@ extern void     vgacore_catch_up(svga_t *svga);
    a port write through vgacore_out() (a card's own registers, memory written
    behind the core's back): every line is drawn again. */
 extern void     vgacore_invalidate(svga_t *svga);
+extern void     vgacore_set_border(svga_t *svga, int on, uint32_t rgb);
 /* A card changed ext's CPU side (chain4, expand, card_write, mem_map, mem_org, org_v7)
    outside its timing_hook. */
 extern void     vgacore_path_changed(svga_t *svga);
