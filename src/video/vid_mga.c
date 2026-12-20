@@ -3860,6 +3860,18 @@ mystique_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
                 mystique->dma.state     = MGA_DMA_STATE_PRI;
                 //mystique->dma.pri_state = 0;
                 wake_fifo_thread(mystique);
+            } else if ((mystique->dma.state == MGA_DMA_STATE_PRI) && ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK))) {
+                /* Beige: the channel is empty once PRIMADDRESS equals PRIMEND, and ENDPRDMASTS
+                   is set whenever it is. Matrox's Win98 driver
+                   5.55 starts a list at start-up, then stops it by writing PRIMEND = PRIMADDRESS
+                   and waits for ENDPRDMASTS. On the chip the list has run by then; here the FIFO
+                   thread runs it later (wake timer, host scheduling), and when it had not yet, the
+                   list stayed pending, was dropped by the next PRIMADDRESS write with no end
+                   status, and the driver waited for ever (busy or single-core host). */
+                mystique->dma.state           = MGA_DMA_STATE_IDLE;
+                mystique->dma.pri_state       = 0;
+                mystique->dma.words_expected  = 0;
+                mystique->endprdmasts_pending = 1;
             }
             /* HACK: For DirectX 9.0b Direct3D testing on Windows 98 SE.
 

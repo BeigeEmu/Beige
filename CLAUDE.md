@@ -1993,6 +1993,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     buffering no texture memory is left, so the font's quads come as flat TRAPs of pure red (DR4 007F8000h),
     on the CPU path the same. Test `MGA.Gpu3D`
     (`tests/video/mga_gpu_test.c`, random trapezoids on the 1064SG and G100). The 2064W has no 3D: no option.
+    A PRIMEND write equal to PRIMADDRESS while a primary list is pending ends the channel with ENDPRDMASTS (branch
+    `g100-opmode-dma`, 2026-12-20; an empty list): Matrox's Win98 driver 5.55 starts a list at start-up and
+    stops it that way, and when the FIFO thread had not run it yet (busy or single-core host) the next PRIMADDRESS
+    write dropped it with no end status and the G100 hung. `AFF` in `Work-Rigs\g100h\ctl.py` puts a rig on one core.
+    `Reports\Matrox G100 driver 5.55 hang 2026-12-20.md`.
     Matrox Ultima VLB (MGA-Athena,
     `mga_ultima_vlb`; Matrox's SXCIEXT probe needs the Bt485 status ID 10b: `bt48x_set_id()`, this card
     only; Athena display mode counts start/offset in pixels; ILOAD data may come through the drawing
