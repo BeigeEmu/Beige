@@ -59,6 +59,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_svga_render.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
@@ -448,7 +449,7 @@ n9_tvp_write(n9_t *n9, int rs, uint8_t val)
         n9_log("N9: TVP rs %i = %02X at %04X:%08X\n", rs, val, CS, cpu_state.pc);
     tvp3020_ramdac_out(rs, val, n9->svga.ramdac, &n9->svga);
     if ((rs < 4) && n9->clsvga)
-        svga_out(n9_dac_port[rs], val, n9->clsvga);
+        vgacore_pal_out(n9_dac_port[rs], val, n9->clsvga);
 }
 
 static uint8_t
@@ -456,7 +457,7 @@ n9_tvp_read(n9_t *n9, int rs)
 {
     rs &= 7;
     if ((rs < 4) && n9->clsvga)
-        (void) svga_in(n9_dac_port[rs], n9->clsvga);
+        (void) vgacore_pal_in(n9_dac_port[rs], n9->clsvga);
     return tvp3020_ramdac_in(rs, n9->svga.ramdac, &n9->svga);
 }
 
@@ -506,7 +507,7 @@ n9_s2x_vga_out(uint16_t addr, uint8_t val, void *priv)
         n9_log("N9: VGA out %03X = %02X at %04X:%08X\n", addr, val, CS, cpu_state.pc);
     if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
         ibm_rgb528_ramdac_out(addr, 0, val, n9->svga.ramdac, &n9->svga);
-        svga_out(addr, val, n9->clsvga);
+        vgacore_pal_out(addr, val, n9->clsvga);
         return;
     }
     gd54xx_companion_out(addr, val, n9->cl);
@@ -519,7 +520,7 @@ n9_s2x_vga_in(uint16_t addr, void *priv)
     uint8_t ret;
 
     if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
-        (void) svga_in(addr, n9->clsvga);
+        (void) vgacore_pal_in(addr, n9->clsvga);
         ret = ibm_rgb528_ramdac_in(addr, 0, n9->svga.ramdac, &n9->svga);
     } else
         ret = gd54xx_companion_in(addr, n9->cl);
@@ -785,8 +786,11 @@ n9_recalctimings(svga_t *svga)
 
         if (n9->clsvga && (n9->clsvga->override != !vga)) {
             n9->clsvga->override = !vga;
-            if (vga)
+            if (vga) {
                 n9->clsvga->fullchange = n9->clsvga->monitor->mon_changeframecount;
+                if (n9->clsvga->vgacore)
+                    vgacore_invalidate(n9->clsvga);
+            }
         }
         if (svga->override != vga) {
             svga->override = vga;

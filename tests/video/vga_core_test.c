@@ -35,6 +35,8 @@ static uint32_t six_to_8[64];
 uint32_t *video_6to8 = six_to_8;
 static uint32_t hi_15[65536]; /* told apart by the top byte */
 static uint32_t hi_16[65536];
+uint32_t *video_8to32;
+uint32_t *video_8togs;
 uint32_t *video_15to32 = hi_15;
 uint32_t *video_16to32 = hi_16;
 

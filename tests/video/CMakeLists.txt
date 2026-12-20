@@ -527,5 +527,25 @@ if(BUILD_TESTING)
     add_test(NAME Chips69000.OldCore COMMAND chips69000_tests legacy)
     set_tests_properties(Chips69000 Chips69000.OldCore PROPERTIES TIMEOUT 120)
 
+    # The Cirrus Logic GD54xx cards on both VGA cores: every pixel format, the cursors, the video
+    # window, GR0B's write modes against the manuals' data path, the blitter on one core and the other.
+    add_executable(cl54xx_tests
+        vid_cl54xx_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(cl54xx_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(cl54xx_tests PRIVATE m)
+    endif()
+    add_test(NAME CL54xx COMMAND cl54xx_tests)
+    add_test(NAME CL54xx.OldCore COMMAND cl54xx_tests legacy)
+    set_tests_properties(CL54xx CL54xx.OldCore PROPERTIES TIMEOUT 120)
+
     add_subdirectory(rage128)
 endif()

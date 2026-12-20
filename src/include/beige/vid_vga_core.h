@@ -91,11 +91,14 @@ typedef struct vgacore_path_t {
     uint8_t  raddr;
     uint8_t  data;
     uint8_t  banked;   /* the bank registers count in this map */
+    uint8_t  wm;       /* the write mode, */
+    uint8_t  fn;       /* ... and GR03, as they count (ext.no_sr) */
 } vgacore_path_t;
 
 typedef struct vgacore_t {
     uint32_t flags;
     vgacore_path_t path;
+    int64_t  line_extra; /* ext.line_adj in ticks */
     int      ega_monitor;   /* VGACORE_MON_*, EGA only */
     int      mono_color;    /* mono EGA: the phosphor colour (DISPLAY_* style 0 white, 1 green, 2 amber) */
 
@@ -222,6 +225,7 @@ typedef struct vgacore_t {
                                  low byte (blue) first; a byte is a dot with pix8, two without */
         int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
+        int      hicolor_mix; /* ... 15: pixels with bit 15 set are palette entries, the number in their low byte */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      fb;          /* a plain frame buffer, by the card's registers: neither the CRTC's address registers
                                  nor the modes of the sequencer and the graphics controller have a part in it. 1: packed
@@ -266,6 +270,12 @@ typedef struct vgacore_t {
            it): where byte a (plane a & 3 of address a >> 2) lands, past the memory for nowhere.
            NULL: in its place. The second argument is the svga_t. */
         uint32_t (*mem_map)(uint32_t a, void *svga);
+        int      mem_256k;    /* the memory ends at 256 KB for the CPU and the display, as IBM's: whatever is fitted */
+        int      c4_a16;      /* chain 4 and doubleword mode past 256 KB: address bits 16-17 take the place of 0-1
+                                 (the core's own way keeps A14-A15 there in the first 64 KB) */
+        int      no_sr;       /* CPU writes: 1: set/reset is off; 2: and in chain 4 the rotation, the logic function, write
+                                 modes 2 and 3 (they are 0) and read mode 1 too. The bit mask and write mode 1 stay */
+        int      line_adj;    /* dots a scanline takes more (or less) than its character clocks */
     } ext;
     int field;                  /* interlaced: the field being drawn (1: the odd rows) */
 
@@ -367,6 +377,7 @@ extern void     vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val);
 extern void     vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val);
 extern void     vgacore_writel_at(svga_t *svga, uint32_t off, uint32_t val);
 extern uint8_t  vgacore_read_at(svga_t *svga, uint32_t off);
+extern uint16_t vgacore_readw_at(svga_t *svga, uint32_t off);
 extern uint32_t vgacore_readl_at(svga_t *svga, uint32_t off);
 extern void     vgacore_mark(svga_t *svga, uint32_t a);
 /* Where in vram[] the byte at such an offset is in chain 4. */

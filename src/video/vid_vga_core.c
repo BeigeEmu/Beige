@@ -273,7 +273,14 @@ out_rgb(svga_t *svga, vgacore_t *c, uint8_t idx)
 static inline int
 hicolor_bytes(const vgacore_t *c)
 {
-    return (c->ext.hicolor == 32) ? 4 : ((c->ext.hicolor == 24) ? 3 : 2);
+    return (c->ext.hicolor == 32) ? 4 : ((c->ext.hicolor == 24) ? 3 : ((c->ext.hicolor == 8) ? 1 : 2));
+}
+
+/* Are its pixels more than a look-up in video_15to32[] or video_16to32[], or their bytes as they are? */
+static inline int
+hicolor_odd(const vgacore_t *c)
+{
+    return c->ext.hicolor_lut || c->ext.hicolor_rgb || c->ext.hicolor_mix || (c->ext.hicolor == 8);
 }
 
 /* Its pixel, from those bytes: past the mask, and past the palette unless
@@ -281,11 +288,16 @@ hicolor_bytes(const vgacore_t *c)
 static inline uint32_t
 hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
 {
-    uint16_t v = b[0] | (b[1] << 8);
+    uint16_t v;
     uint8_t  ri;
     uint8_t  gi;
     uint8_t  bi;
 
+    if (c->ext.hicolor == 8)
+        return c->ext.hicolor_rgb ? video_8togs[b[0]] : video_8to32[b[0]];
+    v = b[0] | (b[1] << 8);
+    if (c->ext.hicolor_mix && (v & 0x8000))
+        return svga->pallook[b[0] & svga->dac_mask];
     if (!c->ext.hicolor_lut) {
         if (c->ext.hicolor >= 24)
             return (c->ext.hicolor_rgb == 2) ? makecol32(b[1], b[0], b[2])
@@ -350,7 +362,14 @@ border_out(svga_t *svga, vgacore_t *c)
 static inline uint32_t
 plane_mask(svga_t *svga)
 {
-    return (svga->vram_max >> 2) - 1;
+    return ((CORE(svga)->ext.mem_256k ? (256 << 10) : svga->vram_max) >> 2) - 1;
+}
+
+/* More memory than IBM's 256 KB. */
+static inline int
+big_mem(svga_t *svga)
+{
+    return (svga->vram_max > (256 << 10)) && !CORE(svga)->ext.mem_256k;
 }
 
 /* The same for a card with a memory organization of its own (ext.mem_org):
@@ -466,7 +485,9 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
             a = (ma << 2) | ((ma >> 12) & 3);
             /* An SVGA card's memory past 256 KB: the CPU side's chain 4 layout
                (chain4_offset()). */
-            if (svga->vram_max > (256 << 10))
+            if (c->ext.c4_a16)
+                a = ((ma & 0x3fff) << 2) | ((ma >> 14) & 3) | (ma & ~0xffffu);
+            else if (big_mem(svga))
                 a = ((ma & 0x3fff) << 2) | (((ma >> 12) ^ (ma >> 14)) & 3) | (ma & ~0xffffu);
         }
     } else if (!(cr17 & 0x40))
@@ -500,7 +521,7 @@ static void vgacore_setup_line(svga_t *svga);
 static uint128_t
 line_time(vgacore_t *c)
 {
-    return (uint128_t) c->char_ticks * (uint128_t) (c->htotal > 0 ? c->htotal : 1);
+    return (uint128_t) c->char_ticks * (uint128_t) (c->htotal > 0 ? c->htotal : 1) + (uint128_t) (int128_t) c->line_extra;
 }
 
 /* The character clock the beam is on in the current line. */
@@ -739,7 +760,7 @@ vgacore_recalctimings(svga_t *svga)
         }
     }
     p->bucket_shift = 0;
-    while (((plane_mask(svga) + 1) >> p->bucket_shift) > VC_BUCKETS)
+    while (((svga->vram_max >> 2) >> p->bucket_shift) > VC_BUCKETS)
         p->bucket_shift++;
     p->font_shift = p->bucket_shift + 4;
     c->path.vram_max = 0;
@@ -818,6 +839,7 @@ vgacore_recalctimings(svga_t *svga)
         if (!c->char_ticks)
             c->char_ticks = 1;
     }
+    c->line_extra = (int64_t) llround(svga->clock * (double) c->ext.line_adj);
     if (c->ext.hmul == 2) {
         c->htotal <<= 1;
         c->hdispend <<= 1;
@@ -1578,7 +1600,7 @@ fast_kind(const svga_t *svga, const vgacore_t *c, const vgacore_priv_t *p, int p
     if (pan || ib || c->ext.pix4p)
         return FAST_NONE;
     if (c->ext.pix8 == 2)
-        return ((c->dot_div == 1) && !c->ext.col8_ar14 && !c->ext.hicolor_lut && (c->ext.hicolor <= 16)) ? FAST_PIX4 : FAST_NONE;
+        return ((c->dot_div == 1) && !c->ext.col8_ar14 && !hicolor_odd(c) && (c->ext.hicolor <= 16)) ? FAST_PIX4 : FAST_NONE;
     if ((c->dots != 8) && ((c->dots != 9) || x->mode || c->ext.pix8))
         return FAST_NONE;
     if (c->ext.col8_ar14 && (svga->attrregs[0x10] & 0x80))
@@ -1631,7 +1653,7 @@ fast_hicolor(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, uint32_t *o)
     uint8_t          buf[24];
     uint8_t         *b   = &buf[8];
 
-    if ((bpp == 2) && !c->ext.hicolor_lut) { /* most of them */
+    if ((bpp == 2) && !hicolor_odd(c)) { /* most of them */
         const uint32_t *tab = (c->ext.hicolor == 15) ? video_15to32 : video_16to32;
         uint32_t        ma  = char_ma(c, x, k);
         uint32_t        pl  = 0;
@@ -1712,7 +1734,7 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
                     *ib++ = b[i * bpp];
             }
         }
-        if (c->ext.hicolor_lut || c->ext.hicolor_rgb) {
+        if (hicolor_odd(c)) {
             for (int i = 0; i < (m << 3); i++, b += bpp) {
                 /* Four bytes are only there for a pixel of four. */
                 const uint32_t col = hicolor_rgb(svga, c, b);
@@ -1866,7 +1888,7 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
         fast_text(svga, c, p, k, n, o, pal, pm);
         return;
     }
-    if ((kind == FAST_HI) && ((hicolor_bytes(c) != 2) || c->ext.hicolor_lut)) {
+    if ((kind == FAST_HI) && ((hicolor_bytes(c) != 2) || hicolor_odd(c))) {
         for (int i = 0; i < n; i++)
             fast_hicolor(svga, c, p, k + i, o + i * 8 * c->dot_div);
         return;
@@ -3249,6 +3271,8 @@ chain4_offset(svga_t *svga, uint32_t off)
         return org_chain4(CORE(svga), off);
     if (CORE(svga)->flags & VGACORE_PACKED_C4)
         return off >> 2;
+    if (CORE(svga)->ext.c4_a16)
+        return (off & 0xfffc) | ((off >> 16) & 3) | ((off >> 2) & ~0xffffu);
 
     /* More than IBM's 256 KB (an SVGA card's banks): every byte of the
        chain 4 space needs a place of its own. A16-A17 go into the two low
@@ -3256,7 +3280,7 @@ chain4_offset(svga_t *svga, uint32_t off)
        64 KB stays IBM's), A18 and up above the 64 KB; crtc_maddr() reads
        the doubleword address counter the same way. IBM's 64 KB planes drop
        A16 and up (plane_mask). */
-    if (svga->vram_max > (256 << 10))
+    if (big_mem(svga))
         p ^= ((off >> 16) & 3) | ((off >> 2) & ~0xffffu);
     return p;
 }
@@ -3293,15 +3317,40 @@ cpu_chain4(svga_t *svga, const vgacore_t *c)
     return !IS_EGA(c) && ((svga->seqregs[4] & 0x08) || c->ext.chain4);
 }
 
+/* GR01, GR03 and GR05's write mode as they count (ext.no_sr). */
+static inline int
+gr_sr_on(const svga_t *svga, const vgacore_t *c)
+{
+    return c->ext.no_sr ? 0 : (svga->gdcreg[0x01] & 0x0f);
+}
+
+static inline int
+gr_c4_off(svga_t *svga, const vgacore_t *c)
+{
+    return (c->ext.no_sr > 1) && cpu_chain4(svga, c);
+}
+
+static inline int
+gr_fn(svga_t *svga, const vgacore_t *c)
+{
+    return gr_c4_off(svga, c) ? 0 : (svga->gdcreg[0x03] & 0x1f);
+}
+
+static inline int
+gr_wm(svga_t *svga, const vgacore_t *c)
+{
+    const int wm = svga->gdcreg[0x05] & 0x03;
+
+    return ((wm & 2) && gr_c4_off(svga, c)) ? 0 : wm;
+}
+
 /* Nothing between the CPU and the memory: write mode 0, no set/reset,
    rotation, logic function or bit mask, all planes enabled. */
 static inline int
-plain_write(const svga_t *svga, const vgacore_t *c)
+plain_write(svga_t *svga, const vgacore_t *c)
 {
-    const uint8_t *gr = svga->gdcreg;
-
     return !c->ext.expand && !c->ext.mem_map && !c->ext.card_write && ((svga->seqregs[2] & 0x0f) == 0x0f) &&
-           !((gr[0x01] & 0x0f) | (gr[0x03] & 0x1f) | (gr[0x05] & 0x03)) && (gr[0x08] == 0xff);
+           !(gr_sr_on(svga, c) | gr_fn(svga, c) | gr_wm(svga, c)) && (svga->gdcreg[0x08] == 0xff);
 }
 
 static __attribute__((noinline)) void
@@ -3344,8 +3393,9 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     uint32_t       poff;
     uint32_t       full;
     int            ega = IS_EGA(c);
-    int            op  = (gr[0x03] >> 3) & 3;
-    int            rot = gr[0x03] & 7;
+    int            fn  = gr_fn(svga, c);
+    int            op  = fn >> 3;
+    int            rot = fn & 7;
     uint32_t       l   = svga->latch.d[0];
     uint32_t       m   = gr[0x08] * 0x01010101u;
     uint32_t       w;
@@ -3382,10 +3432,10 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     }
 
     /* The four planes at once, a byte each. */
-    switch (gr[0x05] & 3) {
+    switch (gr_wm(svga, c)) {
         default:
         case 0:
-            w = plane_fill[gr[0x01] & 0x0f];
+            w = plane_fill[gr_sr_on(svga, c)];
             d = (plane_fill[gr[0x00] & 0x0f] & w) | ((rotate8(val, rot) * 0x01010101u) & ~w);
             d = logic_op(d, l, op);
             break;
@@ -3469,7 +3519,7 @@ read_byte(svga_t *svga, uint32_t off)
     if (c->mem_read)
         c->mem_read(svga, poff & plane_mask(svga));
 
-    if (svga->gdcreg[0x05] & 0x08) {
+    if ((svga->gdcreg[0x05] & 0x08) && !gr_c4_off(svga, c)) {
         /* Read mode 1: colour compare. */
         uint8_t diff = 0;
 
@@ -3491,7 +3541,7 @@ enum {
     PATH_C4,       /* chain 4, IBM's 256 KB */
     PATH_C4X,      /* ... more memory (chain4_offset()) */
     PATH_C4P,      /* ... packed (VGACORE_PACKED_C4) */
-    PATH_C4O,      /* ... an organization of the card's (ext.mem_org) */
+    PATH_C4O,      /* ... an organization of the card's (ext.mem_org, ext.c4_a16) */
     PATH_PLANAR,   /* every address a byte in each plane */
     PATH_PLANAR_O, /* ... with ext.mem_org */
     PATH_ODDEVEN   /* A0 the plane pair's */
@@ -3541,15 +3591,17 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
     t->pmask  = plane_mask(svga);
     t->planes = plane_fill[svga->seqregs[2] & 0x0f];
     t->keep   = gr[0x08] * 0x01010101u;
-    t->sr_on  = plane_fill[gr[0x01] & 0x0f];
+    t->sr_on  = plane_fill[gr_sr_on(svga, c)];
     t->sr_val = plane_fill[gr[0x00] & 0x0f];
+    t->wm     = gr_wm(svga, c);
+    t->fn     = gr_fn(svga, c);
 
     /* The address side. */
     t->raddr = PATH_SLOW;
     if (ega || c->ext.mem_map) {
         /* as write_byte() and read_byte() */
     } else if (cpu_chain4(svga, c))
-        t->raddr = c->ext.mem_org ? PATH_C4O : ((c->flags & VGACORE_PACKED_C4) ? PATH_C4P : ((svga->vram_max > (256 << 10)) ? PATH_C4X : PATH_C4));
+        t->raddr = c->ext.mem_org ? PATH_C4O : ((c->flags & VGACORE_PACKED_C4) ? PATH_C4P : (c->ext.c4_a16 ? PATH_C4O : (big_mem(svga) ? PATH_C4X : PATH_C4)));
     else if (!(gr[0x06] & 0x02)) {
         t->raddr = c->ext.mem_org ? PATH_PLANAR_O : PATH_PLANAR;
         if (!(svga->seqregs[4] & 0x02) && !c->ext.mem_org)
@@ -3570,11 +3622,11 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
         t->addr = PATH_SLOW;
     if (c->ext.expand || c->ext.card_write)
         t->addr = PATH_SLOW;
-    if (c->mem_read || (gr[0x05] & 0x08))
+    if (c->mem_read || ((gr[0x05] & 0x08) && !gr_c4_off(svga, c)))
         t->raddr = PATH_SLOW;
 
     /* The data side. */
-    t->data = ((gr[0x01] & 0x0f) | (gr[0x03] & 0x1f) | (gr[0x05] & 0x03) | (gr[0x08] ^ 0xff)) ? DATA_FULL : DATA_CPU;
+    t->data = ((t->sr_on ? 1 : 0) | t->fn | t->wm | (gr[0x08] ^ 0xff)) ? DATA_FULL : DATA_CPU;
     if (t->data && (t->addr < PATH_PLANAR))
         t->addr = PATH_SLOW;
 }
@@ -3614,7 +3666,7 @@ path_poff(svga_t *svga, const vgacore_path_t *t, int kind, uint32_t off)
         case PATH_C4P:
             return (off >> 2) & t->pmask;
         case PATH_C4O:
-            return org_chain4(CORE(svga), off) & t->pmask;
+            return chain4_offset(svga, off) & t->pmask;
         case PATH_PLANAR:
             return off & t->pmask;
         case PATH_ODDEVEN:
@@ -3628,16 +3680,16 @@ path_poff(svga_t *svga, const vgacore_path_t *t, int kind, uint32_t off)
 static inline uint32_t
 path_data(const svga_t *svga, const vgacore_path_t *t, uint8_t val)
 {
-    const uint8_t *gr  = svga->gdcreg;
     uint32_t       l   = svga->latch.d[0];
     uint32_t       m   = t->keep;
-    int            op  = (gr[0x03] >> 3) & 3;
+    int            op  = t->fn >> 3;
+    int            rot = t->fn & 7;
     uint32_t       d;
 
-    switch (gr[0x05] & 3) {
+    switch (t->wm) {
         default:
         case 0:
-            d = logic_op((t->sr_val & t->sr_on) | ((rotate8(val, gr[0x03]) * 0x01010101u) & ~t->sr_on), l, op);
+            d = logic_op((t->sr_val & t->sr_on) | ((rotate8(val, rot) * 0x01010101u) & ~t->sr_on), l, op);
             break;
         case 1:
             d = l;
@@ -3646,7 +3698,7 @@ path_data(const svga_t *svga, const vgacore_path_t *t, uint8_t val)
             d = logic_op(plane_fill[val & 0x0f], l, op);
             break;
         case 3:
-            m &= rotate8(val, gr[0x03]) * 0x01010101u;
+            m &= rotate8(val, rot) * 0x01010101u;
             d = logic_op(t->sr_val, l, op);
             break;
     }
@@ -3806,6 +3858,21 @@ write_w(svga_t *svga, uint32_t addr, uint16_t val)
         write_off_w(svga, off, val);
 }
 
+/* The same for a read. */
+static __attribute__((always_inline)) inline uint8_t
+read_off(svga_t *svga, const vgacore_path_t *t, uint32_t off)
+{
+    if (!t->raddr)
+        return read_byte(svga, off);
+
+    svga->latch.d[0] = vram_planes(svga, path_poff(svga, t, t->raddr, off));
+    if (t->raddr < PATH_PLANAR)
+        return svga->latch.b[off & 3];
+    if (t->raddr == PATH_ODDEVEN)
+        return svga->latch.b[(svga->gdcreg[0x04] & 2) | (off & 1)];
+    return svga->latch.b[svga->gdcreg[0x04] & 3];
+}
+
 static inline uint8_t
 read_b(svga_t *svga, uint32_t addr)
 {
@@ -3821,15 +3888,7 @@ read_b(svga_t *svga, uint32_t addr)
         off += c->cpu_bank(svga, addr - 0xa0000, 0);
     if ((int32_t) off < 0)
         return 0xff;
-    if (!t->raddr)
-        return read_byte(svga, off);
-
-    svga->latch.d[0] = vram_planes(svga, path_poff(svga, t, t->raddr, off));
-    if (t->raddr < PATH_PLANAR)
-        return svga->latch.b[off & 3];
-    if (t->raddr == PATH_ODDEVEN)
-        return svga->latch.b[(svga->gdcreg[0x04] & 2) | (off & 1)];
-    return svga->latch.b[svga->gdcreg[0x04] & 3];
+    return read_off(svga, t, off);
 }
 
 static __attribute__((noinline)) uint16_t
@@ -3981,35 +4040,6 @@ vgacore_readl(uint32_t addr, void *priv)
     return read_l(svga, addr);
 }
 
-/* A word at an even offset that needs nothing done to it: 0 if it does. */
-static inline int
-writew_plain(svga_t *svga, uint32_t off, uint16_t val)
-{
-    vgacore_t *c = CORE(svga);
-
-    if (plain_write(svga, c)) {
-        if (cpu_chain4(svga, c)) {
-            /* Both bytes are in one group of four. */
-            uint32_t poff = chain4_offset(svga, (uint32_t) off) & plane_mask(svga);
-
-            mark_write(c, poff, 3 << (off & 2));
-            memcpy(&svga->vram[(poff << 2) | (off & 3)], &val, 2);
-            return 1;
-        }
-        if (!IS_EGA(c) && (svga->seqregs[4] & 0x04) && !(svga->gdcreg[0x06] & 0x02)) {
-            /* Planar: each byte to all four planes, at two offsets together
-               (an even one and the next: one block of mark_write()). */
-            uint32_t poff = cpu_plane_offset(svga, (uint32_t) off) & plane_mask(svga);
-            uint64_t d    = ((uint64_t) ((val >> 8) * 0x01010101u) << 32) | ((val & 0xff) * 0x01010101u);
-
-            mark_write(c, poff, 0x0f);
-            memcpy(&svga->vram[poff << 2], &d, 8);
-            return 1;
-        }
-    }
-    return 0;
-}
-
 uint32_t
 vgacore_chain4_addr(svga_t *svga, uint32_t off)
 {
@@ -4025,16 +4055,17 @@ vgacore_cpu_offset(svga_t *svga, uint32_t addr, int write)
 void
 vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val)
 {
-    write_byte(svga, off, val);
+    write_off(svga, off, val);
 }
 
 void
 vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val)
 {
-    if (!(off & 1) && writew_plain(svga, off, val))
-        return;
-    write_byte(svga, off, val & 0xff);
-    write_byte(svga, off + 1, val >> 8);
+    if (off & 1) {
+        write_off(svga, off, val & 0xff);
+        write_off(svga, off + 1, val >> 8);
+    } else
+        write_off_w(svga, off, val);
 }
 
 void
@@ -4051,7 +4082,19 @@ vgacore_writel_at(svga_t *svga, uint32_t off, uint32_t val)
 uint8_t
 vgacore_read_at(svga_t *svga, uint32_t off)
 {
-    return read_byte(svga, off);
+    return read_off(svga, cpu_path(svga, CORE(svga)), off);
+}
+
+uint16_t
+vgacore_readw_at(svga_t *svga, uint32_t off)
+{
+    const vgacore_path_t *t = cpu_path(svga, CORE(svga));
+    uint16_t              ret;
+
+    if (!(off & 1) && t->raddr && (t->raddr < PATH_PLANAR))
+        return (svga->latch.d[0] = vram_planes(svga, path_poff(svga, t, t->raddr, off))) >> ((off & 2) << 3);
+    ret = read_off(svga, t, off);
+    return ret | (read_off(svga, t, off + 1) << 8);
 }
 
 uint32_t
@@ -4068,7 +4111,7 @@ vgacore_readl_at(svga_t *svga, uint32_t off)
 void
 vgacore_mark(svga_t *svga, uint32_t a)
 {
-    mark_write(CORE(svga), (a >> 2) & plane_mask(svga), 0x0f);
+    mark_write(CORE(svga), (a >> 2) & ((svga->vram_max >> 2) - 1), 0x0f);
 }
 
 /* ---------------------------------------------------------------------------
