@@ -4299,7 +4299,13 @@ v1aud-dos`, F8 ->
   the core (`gd54xx_core_*` in `vid_cl54xx.c`), and with it the GD5424 companion of the #9 Imagine 128 (`vid_n9_i128.c`). Memory map,
   banks and wraps follow the data books (SR07, GR0B, CR1B, chain-4 with A16/A17 at `ext.c4_a16`). The GD5401/5402 follow the Acumos
   data sheets: four fixed clocks on the 5401, the 132-column fonts by SR03 (`ext.font_sel`), and on the 5402 interlaced modes without
-  border or line compare, with the field in 3DAh bit 6. Fixed on both cores: the memory-mapped long read used a wrong `priv` pointer.
+  border or line compare, with the field in 3DAh bit 6. Extended modes set `ext.spare_disp` (the 5480's Windows driver ends 1600x1200's
+  blanking past the line). Fixed on both cores: the memory-mapped long read used a wrong `priv` pointer; the video window's YUV formats
+  had red and blue swapped and 309 for BT.601's 409 in the red term (`vid_s3.c`, `vid_s3_virge.c` and `vid_mga.c` still have 309: check
+  it when they move); CR37-CR39 count the scanline counter, so CR17 bit 2 doubles them (1280x1024); GR10-GR4F read back (the 5480's
+  driver reads GR18); the fourth 4 MB aperture of the 5446/5480 (`gd54xx_video_ap_*`), CR5D, every window format and the 5480's YUV
+  4:2:0 window. New core only: the 5480's gamma palette (SR12 bit 6, `gd54xx_core_dac_width()`). The 5480's doubled clock (GR18 bit 5)
+  halving the window's zoom is inferred from its driver.
   Test: CL54xx, CL54xx.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Cirrus Logic GD54xx 2026-12-20.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
