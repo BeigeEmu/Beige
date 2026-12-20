@@ -291,6 +291,9 @@ typedef struct vgacore_t {
     const uint8_t *timing_regs;
     uint32_t (*cpu_bank)(struct svga_t *svga, uint32_t a, int write);
     void    *card;                                    /* the card's own state, for its hooks */
+    /* The vertical retrace interrupt's line, when it is not ISA IRQ 2/9 (a PCI card's INTA):
+       called with 1 while the interrupt is out, 0 once it is not. */
+    void   (*irq_hook)(struct svga_t *svga, int out);
     /* A card's own write data path (ext.card_write): the byte at CPU offset off goes to plane
        address poff of the planes enabled for it. The hook reads and writes vram[poff << 2 | plane];
        the core has marked it. And, after every read, the address the latches were loaded from. */
