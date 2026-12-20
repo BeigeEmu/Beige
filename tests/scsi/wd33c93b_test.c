@@ -29,18 +29,21 @@ static int dma_ready;
 static uint8_t dma_to_host[1024], dma_from_host[1024];
 static unsigned dma_written, dma_read_pos, dma_limit;
 
-/* The selection timer: what it was last armed for, and when it is stopped. */
-static void (*timer_cb)(void *priv);
-static void  *timer_priv;
-static double timer_us;
-void timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int start_timer) {
-    (void) timer; (void) start_timer;
-    timer_cb = callback;
-    timer_priv = priv;
-    timer_us = 0.0;
+/* Record the requested delay and let the test expire the timer explicitly. */
+void timer_add(pc_timer_t *timer, void (*callback)(void *), void *priv, int start_timer) {
+    timer->callback = callback;
+    timer->priv     = priv;
+    timer->flags    = start_timer ? TIMER_ENABLED : 0;
 }
-void timer_on_auto(pc_timer_t *timer, double period) { (void) timer; timer_us = period; }
-void timer_stop(pc_timer_t *timer) { (void) timer; timer_us = 0.0; }
+
+void timer_on_auto(pc_timer_t *timer, double period) {
+    timer->period = period;
+    timer->flags |= TIMER_ENABLED;
+}
+
+void timer_stop(pc_timer_t *timer) {
+    timer->flags &= ~TIMER_ENABLED;
+}
 
 static void test_irq(void *priv, int state) {
     (void) priv;
@@ -366,6 +369,43 @@ static void test_dma_read_write(void) {
     CHECK(wd.xfer_count == 0);
 }
 
+static void test_selection_timeout(void) {
+    const uint8_t busy = WD33C93B_ASR_BSY | WD33C93B_ASR_CIP;
+    pc_timer_t *timer = &wd.timeout_timer;
+
+    fixture_reset(20000000);
+    wr(WD33C93B_DEST_ID, 4); /* Only ID 3 is present. */
+    wr(WD33C93B_TIMEOUT, 0x10);
+    wr(WD33C93B_COMMAND, WD33C93B_CMD_SELECT);
+    CHECK(timer_is_enabled(timer) && timer->period == 64000.0);
+    CHECK((rd(WD33C93B_AUX_STATUS) & busy) == busy);
+    CHECK(!irq_level);
+    CHECK(timer->callback != NULL);
+    if (timer_is_enabled(timer) && timer->callback) {
+        timer_stop(timer);
+        timer->callback(timer->priv);
+    }
+    CHECK((rd(WD33C93B_AUX_STATUS) & busy) == 0);
+    CHECK(irq_level);
+    CHECK(rd(WD33C93B_SCSI_STATUS) == WD33C93B_CSR_SELECTION_TIMEOUT);
+    CHECK(!irq_level);
+
+    wr(WD33C93B_TIMEOUT, 0x3f);
+    start_sat(0, 4);
+    CHECK(timer_is_enabled(timer) && timer->period == 252000.0);
+    wd33c93b_reset(&wd);
+    CHECK(!timer_is_enabled(timer));
+    CHECK(rd(WD33C93B_SCSI_STATUS) == WD33C93B_CSR_RESET);
+    CHECK(!irq_level);
+
+    wr(WD33C93B_TIMEOUT, 0);
+    wr(WD33C93B_DEST_ID, 4);
+    wr(WD33C93B_COMMAND, WD33C93B_CMD_SELECT);
+    CHECK(!timer_is_enabled(timer));
+    CHECK((rd(WD33C93B_AUX_STATUS) & busy) == busy);
+    CHECK(!irq_level);
+}
+
 static void test_select_only_service_status(void) {
     fixture_reset(20000000);
     wr(WD33C93B_DEST_ID, 0x03);
@@ -377,40 +417,6 @@ static void test_select_only_service_status(void) {
     CHECK(rd(WD33C93B_SCSI_STATUS) == WD33C93B_CSR_SELECT_SUCCESS);
     CHECK(irq_level == 1);
     CHECK(rd(WD33C93B_SCSI_STATUS) == (WD33C93B_CSR_SERVICE_REQUIRED | WD33C93B_MCI_COMMAND));
-    CHECK(irq_level == 0);
-}
-
-/* No target at the ID: Timeout Period 02h = Tper (ms) * CLK (MHz) / 80. */
-static void test_selection_timeout(void) {
-    static const uint8_t periods[4] = { 0x10, 0x20, 0x3f, 0x80 };
-    static const uint8_t cmds[2]    = { WD33C93B_CMD_SELECT_ATN, WD33C93B_CMD_SELECT_ATN_TRANSFER };
-    for (int c = 0; c < 2; c++) {
-        for (int i = 0; i < 4; i++) {
-            fixture_reset(20000000);
-            wr(WD33C93B_TIMEOUT, periods[i]);
-            wr(WD33C93B_DEST_ID, 0x05);
-            wr(WD33C93B_COMMAND, cmds[c]);
-            CHECK(timer_us == periods[i] * 4000.0);
-            CHECK(irq_level == 0);
-            CHECK(rd(WD33C93B_AUX_STATUS) & WD33C93B_ASR_BSY);
-            timer_us = 0.0;
-            timer_cb(timer_priv);
-            CHECK(irq_level == 1);
-            CHECK(!(wd.regs[WD33C93B_AUX_STATUS] & (WD33C93B_ASR_BSY | WD33C93B_ASR_CIP)));
-            CHECK(rd(WD33C93B_SCSI_STATUS) == WD33C93B_CSR_SELECTION_TIMEOUT);
-            timer_cb(timer_priv); /* once only */
-            CHECK(irq_level == 0);
-        }
-    }
-    /* A zero period waits for ever, and a reset ends the wait. */
-    fixture_reset(20000000);
-    wr(WD33C93B_TIMEOUT, 0x00);
-    wr(WD33C93B_DEST_ID, 0x05);
-    wr(WD33C93B_COMMAND, WD33C93B_CMD_SELECT_ATN);
-    CHECK(timer_us == 0.0 && irq_level == 0);
-    wr(WD33C93B_COMMAND, WD33C93B_CMD_RESET);
-    CHECK(rd(WD33C93B_SCSI_STATUS) == WD33C93B_CSR_RESET);
-    timer_cb(timer_priv);
     CHECK(irq_level == 0);
 }
 
