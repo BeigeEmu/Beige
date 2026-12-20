@@ -4312,6 +4312,15 @@ v1aud-dos`, F8 ->
   4:2:0 window. New core only: the 5480's gamma palette (SR12 bit 6, `gd54xx_core_dac_width()`). The 5480's doubled clock (GR18 bit 5)
   halving the window's zoom is inferred from its driver.
   Test: CL54xx, CL54xx.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Cirrus Logic GD54xx 2026-12-20.md`.
+  2026-12-20 (branch `vga-tgui`): the Trident TGUI cards (9400CXi VL-bus, 9440AGi VL-bus/PCI/on-board, 9660XGi, 9680XGi) on the
+  core (`tgui_core_*` in `vid_tgui9440.c`). PCI INTA is the VGA retrace interrupt (CR11), level-triggered, through the core's
+  new `irq_hook` (a card whose retrace interrupt is not ISA IRQ 2/9 gets 1 while it is out, 0 once not); the old code raised
+  INTA while old-mode SR0E bit 6 was clear and never dropped it, which hangs the Oak CD-ROM driver's shared handler in WfW
+  on the 9440 PCI (the old core still does). The 96xx 16-bit pixel bus in 256 colours (`tgui_core_bus16()`: CR38 bit 0,
+  GR05 bit 6, CR2A bit 6) keeps the full pixel clock despite 3DBh bit 5 and carries two pixels a clock (9660 mode 107h
+  75 Hz; the old core garbles 1280x1024x256). 9440 high colour by CR29 bits 4/5; the 9400CXi's paging, DAC, old-mode 64 KB
+  banks and VL-bus banks follow the books. Test: TGUI, TGUI.OldCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - Trident TGUI 2026-12-20.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

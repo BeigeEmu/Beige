@@ -547,5 +547,26 @@ if(BUILD_TESTING)
     add_test(NAME CL54xx.OldCore COMMAND cl54xx_tests legacy)
     set_tests_properties(CL54xx CL54xx.OldCore PROPERTIES TIMEOUT 120)
 
+    # The Trident TGUI cards on both VGA cores: every pixel format, the 9400CXi's paging mode and
+    # DAC, the clocks, the cursor, the 9680's video window, the banks, the linear aperture, the blitter.
+    add_executable(tgui_tests
+        vid_tgui_test.c
+        ../../src/video/ramdac/vid_ramdac_tkd8001.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(tgui_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(tgui_tests PRIVATE m)
+    endif()
+    add_test(NAME TGUI COMMAND tgui_tests)
+    add_test(NAME TGUI.OldCore COMMAND tgui_tests legacy)
+    set_tests_properties(TGUI TGUI.OldCore PROPERTIES TIMEOUT 120)
+
     add_subdirectory(rage128)
 endif()

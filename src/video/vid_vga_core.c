@@ -685,6 +685,10 @@ irq_update(svga_t *svga)
 
     if (c->flags & VGACORE_NO_IRQ)
         return;
+    if (c->irq_hook) {
+        c->irq_hook(svga, out);
+        return;
+    }
     if (c->flags & VGACORE_IRQ_LEVEL) {
         if (out)
             picintlevel(1 << 2, &c->irq_state);

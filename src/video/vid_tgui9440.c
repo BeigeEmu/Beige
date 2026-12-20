@@ -73,6 +73,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 #define ROM_TGUI_9400CXI          "roms/video/tgui9440/9400CXI.VBI"
 #define ROM_TGUI_9440_VLB         "roms/video/tgui9440/trident_9440_vlb.bin"
@@ -92,6 +93,12 @@ enum {
 };
 
 #define ONBOARD 0x0100
+
+typedef struct tgui_ovl_t {
+    int      x, y, w, h;
+    uint32_t addr, pitch;
+    uint32_t hstep, vstep; /*source step per destination pixel/line, 16.16*/
+} tgui_ovl_t;
 
 typedef struct tgui_t {
     mem_mapping_t linear_mapping;
@@ -166,11 +173,7 @@ typedef struct tgui_t {
     uint8_t ext_idx;       /*TGUI9680 extended register index (port 83C8h)*/
     uint8_t ext_regs[256]; /*TGUI9680 extended registers (port 83C6h)*/
 
-    struct {
-        int      x, y, w, h;
-        uint32_t addr, pitch;
-        uint32_t hstep, vstep; /*source step per destination pixel/line, 16.16*/
-    } ovl;
+    tgui_ovl_t ovl;
 
     uint32_t vram_size, vram_mask;
 
@@ -178,6 +181,16 @@ typedef struct tgui_t {
     void        *i2c, *ddc;
 
     int has_bios;
+
+    /* On the VGA core: the whole index registers, and what the cursor and the video
+       window show this frame. */
+    int     core;
+    uint8_t sr_idx, gr_idx, cr_idx;
+    struct {
+        int        frame, size, x, y, xoff, yoff, mode, ov_ena;
+        uint32_t   addr, fg, bg;
+        tgui_ovl_t ov;
+    } shown;
 } tgui_t;
 
 video_timings_t timing_tgui_vlb = { .type = VIDEO_BUS, .write_b = 4, .write_w = 8, .write_l = 16, .read_b = 4, .read_w = 8, .read_l = 16 };
@@ -187,6 +200,14 @@ static void    tgui_out(uint16_t addr, uint8_t val, void *priv);
 static uint8_t tgui_in(uint16_t addr, void *priv);
 
 static void tgui_recalcmapping(tgui_t *tgui);
+static void    tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui);
+static uint8_t tgui_core_in(uint16_t addr, tgui_t *tgui);
+static uint8_t  tgui_core_lin_readb(uint32_t addr, void *priv);
+static uint16_t tgui_core_lin_readw(uint32_t addr, void *priv);
+static uint32_t tgui_core_lin_readl(uint32_t addr, void *priv);
+static void     tgui_core_lin_writeb(svga_t *svga, uint32_t addr, uint8_t val);
+static void     tgui_core_lin_writew(svga_t *svga, uint32_t addr, uint16_t val);
+static void     tgui_core_lin_writel(svga_t *svga, uint32_t addr, uint32_t val);
 static void tgui_overlay_update(tgui_t *tgui);
 
 static void     tgui_accel_out(uint16_t addr, uint8_t val, void *priv);
@@ -272,7 +293,7 @@ tgui_set_io(tgui_t *tgui)
 {
     tgui_remove_io(tgui);
 
-    if (!(tgui->svga.miscout & 0x01))
+    if (tgui->core || !(tgui->svga.miscout & 0x01))
         io_sethandler(0x03a0, 0x0020, tgui_in, NULL, NULL, tgui_out, NULL, NULL, tgui);
     io_sethandler(0x03c0, 0x0020, tgui_in, NULL, NULL, tgui_out, NULL, NULL, tgui);
     if (tgui->type >= TGUI_9440) {
@@ -308,6 +329,10 @@ tgui_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &tgui->svga;
     uint8_t old, o;
 
+    if (tgui->core) {
+        tgui_core_out(addr, val, tgui);
+        return;
+    }
     if (((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -623,6 +648,8 @@ tgui_in(uint16_t addr, void *priv)
     svga_t *svga = &tgui->svga;
     uint8_t temp;
 
+    if (tgui->core)
+        return tgui_core_in(addr, tgui);
     if (((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -710,6 +737,11 @@ tgui_in(uint16_t addr, void *priv)
             return tgui->tgui_3d9;
         case 0x3db:
             return tgui->alt_clock;
+
+        case 0x43c8:
+            return tgui->vclk & 0xff;
+        case 0x43c9:
+            return tgui->vclk >> 8;
 
         case 0x83c6:
             if (tgui->type == TGUI_9680)
@@ -991,12 +1023,28 @@ tgui_recalcmapping(tgui_t *tgui)
                                     tgui_ext_read, NULL, NULL,
                                     tgui_ext_write, tgui_ext_writew, tgui_ext_writel);
         } else if (svga->gdcreg[0x10] & EXT_CTRL_MONO_EXPANSION) {
+            if (tgui->core) {
+                mem_mapping_set_handler(&tgui->linear_mapping,
+                                        tgui_core_lin_readb, tgui_core_lin_readw, tgui_core_lin_readl,
+                                        tgui_ext_linear_write, tgui_ext_linear_writew, tgui_ext_linear_writel);
+                mem_mapping_set_handler(&svga->mapping,
+                                        vgacore_read, vgacore_readw, vgacore_readl,
+                                        tgui_ext_write, tgui_ext_writew, tgui_ext_writel);
+            } else {
+                mem_mapping_set_handler(&tgui->linear_mapping,
+                                        svga_read_linear, svga_readw_linear, svga_readl_linear,
+                                        tgui_ext_linear_write, tgui_ext_linear_writew, tgui_ext_linear_writel);
+                mem_mapping_set_handler(&svga->mapping,
+                                        svga_read, svga_readw, svga_readl,
+                                        tgui_ext_write, tgui_ext_writew, tgui_ext_writel);
+            }
+        } else if (tgui->core) {
             mem_mapping_set_handler(&tgui->linear_mapping,
-                                    svga_read_linear, svga_readw_linear, svga_readl_linear,
-                                    tgui_ext_linear_write, tgui_ext_linear_writew, tgui_ext_linear_writel);
+                                    tgui_core_lin_readb, tgui_core_lin_readw, tgui_core_lin_readl,
+                                    tgui_accel_write_fb_b, tgui_accel_write_fb_w, tgui_accel_write_fb_l);
             mem_mapping_set_handler(&svga->mapping,
-                                    svga_read, svga_readw, svga_readl,
-                                    tgui_ext_write, tgui_ext_writew, tgui_ext_writel);
+                                    vgacore_read, vgacore_readw, vgacore_readl,
+                                    vgacore_write, vgacore_writew, vgacore_writel);
         } else {
             mem_mapping_set_handler(&tgui->linear_mapping,
                                     svga_read_linear, svga_readw_linear, svga_readl_linear,
@@ -1034,7 +1082,7 @@ tgui_recalcmapping(tgui_t *tgui)
                 case 0x4: /*64k at A0000*/
                     mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
                     svga->banked_mask = 0xffff;
-                    if (xga_active && (svga->xga != NULL)) {
+                    if (!tgui->core && xga_active && (svga->xga != NULL)) {
                         xga->on = 0;
                         mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
                     }
@@ -1062,7 +1110,7 @@ tgui_recalcmapping(tgui_t *tgui)
             case 0x4: /*64k at A0000*/
                 mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
                 svga->banked_mask = 0xffff;
-                if (xga_active && (svga->xga != NULL)) {
+                if (!tgui->core && xga_active && (svga->xga != NULL)) {
                     xga->on = 0;
                     mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
                 }
@@ -1200,7 +1248,7 @@ tgui_overlay_key(const tgui_t *tgui, uint32_t col)
     /*The key holds raw frame buffer bytes; compare against the rendered colour.*/
     switch (svga->bpp) {
         case 8:
-            return (col & 0xffffff) == (svga->pallook[key & 0xff] & 0xffffff);
+            return (col & 0xffffff) == ((tgui->core ? vgacore_idx_rgb((svga_t *) svga, key & 0xff) : svga->pallook[key & 0xff]) & 0xffffff);
         case 15:
             return (col & 0xffffff) == (video_15to32[key & 0x7fff] & 0xffffff);
         case 16:
@@ -1340,6 +1388,824 @@ tgui_hwcursor_draw(svga_t *svga, int displine)
 
     if (svga->interlace && !svga->hwcursor_oddeven)
         svga->hwcursor_latch.addr += pitch;
+}
+
+/* ---------------------------------------------------------------------------
+   On the VGA core (vid_vga_core.c).
+
+   No Trident data book for the TGUIs is at hand. The registers are taken from
+   XFree86 3.3.6 (tvga8900/tgui_curs.c, SuperProbe), Xorg's xf86-video-trident
+   (trident_regs.h, trident_dac.c, trident_driver.c, trident_pll.c), VGADOC 4b
+   TRIDENT.TXT, and from what the cards' BIOSes write for each of their VESA
+   modes (read back on the emulator). The TGUI9400CXi keeps the TVGA8900D's
+   ways (vid_tvga.c): fixed clocks picked by 3DBh, paging mode, a TKD8001 DAC
+   inside; the 9440 and later have a PLL and a DAC of their own.
+   ------------------------------------------------------------------------- */
+
+/* The 9440 and later: the pixel's format, from the pixel bus (CR38) and the DAC's
+   command register. */
+static int
+tgui_core_bpp(const tgui_t *tgui)
+{
+    if ((tgui->svga.crtc[0x38] & 0x19) == 0x09)
+        return 32;
+    switch ((tgui->ramdac_ctrl >> 4) & 0x0f) {
+        case 0x01:
+            return 15;
+        case 0x03:
+            return 16;
+        case 0x0d:
+            return 24;
+        default:
+            return 8;
+    }
+}
+
+/* The 96xx's 16-bit pixel bus in 256 colours: two pixels a clock to the DAC. */
+static int
+tgui_core_bus16(const tgui_t *tgui)
+{
+    const svga_t *svga = &tgui->svga;
+
+    return (tgui->type >= TGUI_9660) && (svga->gdcreg[0x05] & 0x40) && (svga->crtc[0x2a] & 0x40) &&
+           (svga->crtc[0x38] & 0x01) && (tgui_core_bpp(tgui) == 8);
+}
+
+static double
+tgui_core_clock(svga_t *svga, int sel)
+{
+    const tgui_t *tgui = (tgui_t *) svga->priv;
+    double        hz;
+
+    if (tgui->type == TGUI_9400CXI) {
+        /* Trident's clock chip, as on the 8900D: Misc Output bits 2-3, then SR0D (new) bit 0 and
+           SR0E (old) bit 4, which 3DBh writes all at once; SR0D (new) bits 1-2 divide. */
+        static const double mhz[16] = { 25.175, 28.322, 44.9, 36.0, 57.272, 65.0, 50.35, 40.0, 88.0, 98.0, 118.8, 108.0, 72.0, 77.0, 80.0, 75.0 };
+        static const double div[4]  = { 1.0, 2.0, 4.0, 1.5 };
+
+        sel |= ((tgui->newctrl2 & 0x01) << 2) | ((tgui->oldctrl1 & 0x10) >> 1);
+        return mhz[sel & 15] * 1000000.0 / div[(tgui->newctrl2 >> 1) & 3];
+    }
+
+    if (sel >= 2) {
+        /* The PLL at 43C8h-43C9h: N in bits 0-6, M in 7-11, K in 12 (trident_pll.c). */
+        const int n = tgui->vclk & 0x007f;
+        const int m = (tgui->vclk >> 7) & 0x1f;
+        const int k = (tgui->vclk >> 12) & 0x01;
+
+        hz = 14318180.0 * (double) (n + 8) / ((double) (m + 2) * (double) (1 << k));
+    } else
+        hz = sel ? 28322000.0 : 25175000.0;
+
+    /* GR0F bit 3 (and 3DBh bit 5) divide the clock by two, bit 6 by three: the DAC takes a
+       pixel's bytes at the full rate. With the 16-bit pixel bus in 256 colours (CR38 bit 0, the
+       96xx's 1280x1024) the DAC takes two pixels a clock instead, and 3DBh bit 5 halves only that
+       clock: the BIOS's mode 107h comes out at 76 Hz, 81 kHz, not 38 Hz. */
+    if ((svga->gdcreg[0x0f] & 0x08) || ((tgui->alt_clock & 0x20) && !tgui_core_bus16(tgui)))
+        hz /= 2.0;
+    else if (svga->gdcreg[0x0f] & 0x40)
+        hz /= 3.0;
+    return (hz > 0.0) ? hz : 25175000.0;
+}
+
+/* The 9400CXi's DAC (a TKD8001): its command register's bits 5-7. */
+static void
+tgui_core_dac_9400(const tgui_t *tgui, vgacore_t *c)
+{
+    static const uint8_t fmt[8] = { 0, 15, 24, 16, 15, 15, 24, 16 };
+    const int            mode   = tgui->ramdac_ctrl >> 5;
+
+    c->ext.hicolor     = fmt[mode];
+    c->ext.hicolor_lut = (mode < 4);
+}
+
+static void
+tgui_core_timing(svga_t *svga)
+{
+    tgui_t        *tgui = (tgui_t *) svga->priv;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t *cr   = svga->crtc;
+    const int      gfx  = svga->gdcreg[0x06] & 0x01;
+    const int      c256 = gfx && (svga->gdcreg[0x05] & 0x40);
+    const int      mul  = (cr[0x17] & 0x04) ? 2 : 1;
+
+    /* GR23 bits 0-1: the syncs held (power management). */
+    svga->dpms = (tgui->type >= TGUI_9440) && (svga->gdcreg[0x23] & 0x03);
+
+    /* CR1E bit 7: the address counter past 64K, start address bit 16 in bit 5; CR27 bits 0-2
+       its bits 17-19. */
+    if (cr[0x1e] & 0x80)
+        c->ext.start_hi = (uint32_t) (cr[0x1e] & 0x20) << 11;
+    else
+        c->ext.ma_mask = 0xffff;
+    c->ext.start_hi |= (uint32_t) (cr[0x27] & 0x07) << 17;
+
+    /* CR27 bits 3-7: bit 10 of the vertical registers. */
+    if (cr[0x27] & 0x08)
+        c->line_compare += 0x400 * mul;
+    if (cr[0x27] & 0x10)
+        c->vdispend += 0x400 * mul;
+    if (cr[0x27] & 0x20)
+        c->vsync_start += 0x400 * mul;
+    if (cr[0x27] & 0x40)
+        c->vblank_start += 0x400 * mul;
+    if (cr[0x27] & 0x80)
+        c->vtotal += 0x400 * mul;
+
+    /* CR29 bit 4: the offset's bit 8; bit 5 its bit 9 on the 96xx (trident_dac.c). */
+    c->ext.row_hi = (cr[0x29] & 0x10) << 4;
+    if (tgui->type >= TGUI_9660)
+        c->ext.row_hi |= (cr[0x29] & 0x20) << 4;
+
+    /* GR0F bit 1: 256 colours and up pan by single pixels in AR13 bits 0-1. */
+    c->ext.pan_lo = !!(svga->gdcreg[0x0f] & 0x02);
+
+    svga->bpp = 8;
+    if (tgui->type == TGUI_9400CXI) {
+        const int page = c256 && (tgui->oldctrl2 & 0x10);
+
+        /* As on the 8900D (vid_tvga.c): mode 10Fh's line total is below the display's end and
+           no register holds a ninth bit; it is taken as a nine-bit counter. */
+        if (c->htotal <= c->hdispend)
+            c->htotal += 256;
+
+        if (page) {
+            /* Paging mode: 8 bytes a character, start and row in 8 bytes too. */
+            c->ext.pix8        = 1;
+            c->ext.start_shift = 1;
+            c->ext.row_mul     = 4;
+        }
+        if (gfx && (svga->gdcreg[0x0f] & 0x08))
+            c->ext.hmul = 2; /* 16 dots a character clock */
+        if (cr[0x1e] & 0x04) {
+            /* Interlaced: CR13 is two scanlines. */
+            c->ext.ilace = 1;
+            c->ext.row_mul >>= 1;
+        }
+        if (c256 && (c->dots == 8)) {
+            tgui_core_dac_9400(tgui, c);
+            if (c->ext.hicolor) {
+                /* A pixel is 2 or 3 bytes of a dot (paging mode) or two each. */
+                const int n = ((c->ext.hicolor == 24) ? 3 : 2) * (page ? 1 : 2) * c->dot_div;
+
+                c->ext.dot_skip = ((cr[0x09] & 0x9f) && !(n & 1) && !disable_doubling) ? (n >> 1) : n;
+                svga->bpp       = c->ext.hicolor;
+            } else if (!page && (c->dot_clock > 30000000.0))
+                c->ext.half_dots = 1;
+        }
+        return;
+    }
+
+    /* The 9440 and later: CR2B bit 0 the line total's bit 8, bit 4 the blanking start's
+       (trident_dac.c). */
+    if (cr[0x2b] & 0x01)
+        c->htotal += 256;
+    if (cr[0x2b] & 0x10)
+        c->hblank_start += 256;
+
+    /* Interlaced: the vertical registers count a field, CR13 a line of the
+       whole picture (the BIOSes' 1024x768 and 1280x1024). */
+    if (cr[0x1e] & 0x04)
+        c->ext.ilace = 1;
+
+    /* CR2A bit 6: the 256-colour and deeper modes go a byte a dot, not mode 13h's two. */
+    if (c256 && (cr[0x2a] & 0x40)) {
+        const int bpp = tgui_core_bpp(tgui);
+
+        c->ext.pix8 = 1;
+        if (bpp > 8) {
+            /* A pixel a dot, however many bytes it takes: the CRTC counts pixels. */
+            c->ext.pix8    = 3;
+            c->ext.hicolor = bpp;
+            svga->bpp      = bpp;
+        } else if (tgui_core_bus16(tgui))
+            c->ext.hmul = 2; /* the 16-bit pixel bus: 16 pixels a character clock */
+    }
+}
+
+/* The cursor and the video window take their registers over once a frame. */
+static void
+tgui_core_new_frame(tgui_t *tgui, int frame)
+{
+    const svga_t *svga = &tgui->svga;
+    const uint8_t *cr  = svga->crtc;
+
+    tgui->shown.frame = frame;
+    tgui->shown.size  = (cr[0x50] & 0x80) ? ((cr[0x50] & 0x01) ? 64 : 32) : 0;
+    tgui->shown.x     = (cr[0x40] | (cr[0x41] << 8)) & 0x7ff;
+    tgui->shown.y     = (cr[0x42] | (cr[0x43] << 8)) & 0x7ff;
+    tgui->shown.xoff  = cr[0x46] & 0x3f;
+    tgui->shown.yoff  = cr[0x47] & 0x3f;
+    tgui->shown.mode  = cr[0x50] & 0x40;
+    tgui->shown.addr  = ((uint32_t) cr[0x44] << 10) | ((uint32_t) (cr[0x45] & 0x0f) << 18);
+    if (tgui->type >= TGUI_9660) {
+        /* The 96xx's cursor colours, CR48-CR4B and CR4C-CR4F, as pixels of the picture. */
+        tgui->shown.fg = cr[0x48] | (cr[0x49] << 8) | (cr[0x4a] << 16);
+        tgui->shown.bg = cr[0x4c] | (cr[0x4d] << 8) | (cr[0x4e] << 16);
+    }
+
+    tgui->shown.ov = tgui->ovl;
+    tgui->shown.ov_ena = (tgui->type == TGUI_9680) && svga->overlay.ena;
+}
+
+/* A colour of the 96xx's cursor: the pixel's bytes as the picture's mode has them. */
+static uint32_t
+tgui_core_cursor_rgb(svga_t *svga, uint32_t v)
+{
+    const vgacore_t *c = (vgacore_t *) svga->vgacore;
+
+    switch (c->ext.hicolor) {
+        case 15:
+            return video_15to32[v & 0x7fff] & 0xffffff;
+        case 16:
+            return video_16to32[v & 0xffff] & 0xffffff;
+        case 24:
+        case 32:
+            return v & 0xffffff;
+        default:
+            return vgacore_idx_rgb(svga, v & 0xff);
+    }
+}
+
+/* The 9440's and 96xx's cursor: 32 or 64 pixels a row of two bit planes, AND then XOR, each
+   four bytes for 32 pixels (64: two such pairs). CR46-CR47 the first column and row shown. */
+static void
+tgui_core_cursor(tgui_t *tgui, int row)
+{
+    svga_t          *svga = &tgui->svga;
+    const vgacore_t *c    = (vgacore_t *) svga->vgacore;
+    const int        size = tgui->shown.size;
+    const int        dpc  = c->dots * c->dot_div;
+    const int        total = c->hdispend * dpc;
+    const uint32_t   a    = tgui->shown.addr + (uint32_t) row * ((size == 64) ? 16 : 8);
+    uint32_t         fg   = 0xffffff;
+    uint32_t         bg   = 0x000000;
+
+    if (tgui->type >= TGUI_9660) {
+        fg = tgui_core_cursor_rgb(svga, tgui->shown.fg);
+        bg = tgui_core_cursor_rgb(svga, tgui->shown.bg);
+    }
+    for (int px = tgui->shown.xoff; px < size; px++) {
+        const uint32_t q   = a + ((px >> 5) << 3) + ((px & 31) >> 3);
+        const int      sh  = 7 - (px & 7);
+        const int      p0  = (svga->vram[q & tgui->vram_mask] >> sh) & 1;
+        const int      p1  = (svga->vram[(q + 4) & tgui->vram_mask] >> sh) & 1;
+        const int      x   = tgui->shown.x + px - tgui->shown.xoff;
+        uint32_t      *o;
+
+        if (x >= total)
+            break;
+        o = vgacore_char_cell(svga, x / dpc);
+        if (o == NULL)
+            continue;
+        o += x % dpc;
+        if (tgui->shown.mode) {
+            /* X11 mode: the first plane shows the pixel, the second picks its colour. */
+            if (p0)
+                *o = p1 ? fg : bg;
+        } else if (!p0)
+            *o = p1 ? fg : bg;
+        else if (p1)
+            *o ^= 0xffffff;
+    }
+}
+
+/* The 9680's video window: what tgui_overlay_update() worked out, drawn over the line. */
+static void
+tgui_core_overlay(tgui_t *tgui, int line)
+{
+    svga_t          *svga  = &tgui->svga;
+    const vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    const int        dpc   = c->dots * c->dot_div;
+    const int        total = c->hdispend * dpc;
+    const int        n     = line - tgui->shown.ov.y;
+    const int        rgb   = svga->crtc[0x8f] & 0x01;
+    const int        hfilt = !(svga->crtc[0x8f] & 0x08);
+    const uint32_t   vacc  = (uint32_t) n * tgui->shown.ov.vstep;
+    const int        sy    = vacc >> 16;
+    const int        symax = ((uint32_t) (tgui->shown.ov.h - 1) * tgui->shown.ov.vstep) >> 16;
+    const int        fy    = (((svga->crtc[0x8f] & 0x30) == 0x20) && (sy < symax)) ? ((vacc >> 8) & 0xff) : 0;
+    const uint32_t   sxmax = ((uint32_t) (tgui->shown.ov.w - 1) * tgui->shown.ov.hstep) >> 16;
+    const uint32_t   addr  = tgui->shown.ov.addr + (uint32_t) sy * tgui->shown.ov.pitch;
+    int              xend  = tgui->shown.ov.x + tgui->shown.ov.w;
+    uint32_t         hacc  = 0;
+    int              col[3];
+    int              nxt[3];
+
+    if (xend > total)
+        xend = total;
+    for (int x = tgui->shown.ov.x; x < xend; x++, hacc += tgui->shown.ov.hstep) {
+        const uint32_t sx = hacc >> 16;
+        const int      fx = hfilt ? ((hacc >> 8) & 0xff) : 0;
+        uint32_t      *o;
+
+        if (x < 0)
+            continue;
+        o = vgacore_char_cell(svga, x / dpc);
+        if (o == NULL)
+            continue;
+        o += x % dpc;
+        if (!tgui_overlay_key(tgui, *o))
+            continue;
+        tgui_overlay_fetch_h(svga, addr, sx, sxmax, fx, rgb, col);
+        if (fy) {
+            tgui_overlay_fetch_h(svga, addr + tgui->shown.ov.pitch, sx, sxmax, fx, rgb, nxt);
+            for (uint8_t i = 0; i < 3; i++)
+                col[i] += ((nxt[i] - col[i]) * fy) >> 8;
+        }
+        if (rgb)
+            *o = (col[0] << 16) | (col[1] << 8) | col[2];
+        else {
+            const int y = (col[0] - 16) * 298;
+            const int u = col[1] - 128;
+            const int v = col[2] - 128;
+            const int r = (y + 409 * v + 128) >> 8;
+            const int g = (y - 100 * u - 208 * v + 128) >> 8;
+            const int b = (y + 516 * u + 128) >> 8;
+
+            *o = (CLAMP(r) << 16) | (CLAMP(g) << 8) | CLAMP(b);
+        }
+    }
+}
+
+/* What goes over the graphics: the video window, then the cursor. */
+static int
+tgui_core_pointer(svga_t *svga, int line, int draw)
+{
+    tgui_t          *tgui = (tgui_t *) svga->priv;
+    const vgacore_t *c    = (vgacore_t *) svga->vgacore;
+    int              video;
+    int              cursor;
+    int              row;
+
+    if (tgui->shown.frame != c->frame)
+        tgui_core_new_frame(tgui, c->frame);
+
+    video  = tgui->shown.ov_ena && (line >= tgui->shown.ov.y) && (line < (tgui->shown.ov.y + tgui->shown.ov.h));
+    row    = line - tgui->shown.y + tgui->shown.yoff;
+    cursor = tgui->shown.size && (line >= tgui->shown.y) && (row < tgui->shown.size);
+    if (draw && video)
+        tgui_core_overlay(tgui, line);
+    if (draw && cursor)
+        tgui_core_cursor(tgui, row);
+    return video || cursor;
+}
+
+static void
+tgui_core_irq(svga_t *svga, int out)
+{
+    tgui_t *tgui = (tgui_t *) ((vgacore_t *) svga->vgacore)->card;
+
+    if (out)
+        pci_set_irq(tgui->pci_slot, PCI_INTA, &tgui->irq_state);
+    else
+        pci_clear_irq(tgui->pci_slot, PCI_INTA, &tgui->irq_state);
+}
+
+static void
+tgui_core_init(tgui_t *tgui)
+{
+    svga_t    *svga = &tgui->svga;
+    vgacore_t *c;
+
+    /* The PCI chips' INTA is the vertical retrace interrupt (CR11 bits 4-5); the VLB chips
+       have no line wired. The old code raised INTA while old-mode SR0E bit 6 was clear, a
+       bit no Trident document gives that meaning: the level never fell, and a driver sharing
+       the IRQ (Oak's CD-ROM driver) looped in its handler at boot. */
+    vgacore_init(svga, VGACORE_PACKED_C4 | (tgui->pci ? VGACORE_IRQ_LEVEL : VGACORE_NO_IRQ));
+    c              = (vgacore_t *) svga->vgacore;
+    if (tgui->pci)
+        c->irq_hook = tgui_core_irq;
+    c->clock_hz    = tgui_core_clock;
+    c->timing_hook = tgui_core_timing;
+    if (tgui->type >= TGUI_9440)
+        c->pointer = tgui_core_pointer;
+    c->card           = tgui;
+    tgui->shown.frame = -1;
+}
+
+/* The linear aperture: the bytes through the VGA's data path, as the window's are. */
+static inline int32_t
+tgui_core_lin(const svga_t *svga, uint32_t addr)
+{
+    addr &= svga->decode_mask;
+    return (addr >= svga->vram_max) ? -1 : (int32_t) (addr & svga->vram_mask);
+}
+
+static uint8_t
+tgui_core_lin_readb(uint32_t addr, void *priv)
+{
+    svga_t       *svga = (svga_t *) priv;
+    const int32_t off  = tgui_core_lin(svga, addr);
+
+    cycles -= video_timing_get(&svga->timing)->read_b;
+    return (off < 0) ? 0xff : vgacore_read_at(svga, off);
+}
+
+static uint16_t
+tgui_core_lin_readw(uint32_t addr, void *priv)
+{
+    svga_t       *svga = (svga_t *) priv;
+    const int32_t off  = tgui_core_lin(svga, addr);
+
+    cycles -= video_timing_get(&svga->timing)->read_w;
+    return (off < 0) ? 0xffff : vgacore_readw_at(svga, off);
+}
+
+static uint32_t
+tgui_core_lin_readl(uint32_t addr, void *priv)
+{
+    svga_t       *svga = (svga_t *) priv;
+    const int32_t off  = tgui_core_lin(svga, addr);
+
+    cycles -= video_timing_get(&svga->timing)->read_l;
+    return (off < 0) ? 0xffffffff : vgacore_readl_at(svga, off);
+}
+
+static void
+tgui_core_lin_writeb(svga_t *svga, uint32_t addr, uint8_t val)
+{
+    const int32_t off = tgui_core_lin(svga, addr);
+
+    cycles -= video_timing_get(&svga->timing)->write_b;
+    if (off >= 0)
+        vgacore_write_at(svga, off, val);
+}
+
+static void
+tgui_core_lin_writew(svga_t *svga, uint32_t addr, uint16_t val)
+{
+    const int32_t off = tgui_core_lin(svga, addr);
+
+    cycles -= video_timing_get(&svga->timing)->write_w;
+    if (off >= 0)
+        vgacore_writew_at(svga, off, val);
+}
+
+static void
+tgui_core_lin_writel(svga_t *svga, uint32_t addr, uint32_t val)
+{
+    const int32_t off = tgui_core_lin(svga, addr);
+
+    cycles -= video_timing_get(&svga->timing)->write_l;
+    if (off >= 0)
+        vgacore_writel_at(svga, off, val);
+}
+
+/* The banks (TRIDENT.TXT): old mode 128 KB ones in SR0E bits 1-2; new mode SR0E for writing
+   and, with GR0F bit 0, GR0E for reading; with GR0F bit 2, 3D8h and 3D9h instead. */
+static void
+tgui_core_banks(tgui_t *tgui)
+{
+    svga_t *svga = &tgui->svga;
+
+    if (tgui->oldmode) {
+        svga->write_bank = svga->read_bank = (uint32_t) ((tgui->oldctrl1 >> 1) & 3) << 17;
+        return;
+    }
+    if (svga->gdcreg[0x0f] & 0x04) {
+        svga->write_bank = (uint32_t) (tgui->tgui_3d8 & 0x3f) << 16;
+        svga->read_bank  = (svga->gdcreg[0x0f] & 0x01) ? ((uint32_t) (tgui->tgui_3d9 & 0x3f) << 16) : svga->write_bank;
+    } else {
+        svga->write_bank = (uint32_t) svga->seqregs[0x0e] << 16;
+        svga->read_bank  = (svga->gdcreg[0x0f] & 0x01) ? ((uint32_t) svga->gdcreg[0x0e] << 16) : svga->write_bank;
+    }
+}
+
+/* Is the 3Bxh or 3Dxh port the one Misc Output bit 0 selects? */
+static inline int
+tgui_core_decoded(const svga_t *svga, uint16_t addr)
+{
+    return ((addr & 0xfff0) == 0x3d0) == (svga->miscout & 0x01);
+}
+
+/* The core keeps the VGA's index bits only: the card keeps the whole index of the
+   sequencer, the graphics controller and the CRTC, and the registers past IBM's. */
+static void
+tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui)
+{
+    svga_t *svga = &tgui->svga;
+    uint8_t idx;
+
+    switch (addr) {
+        case 0x3c4:
+            tgui->sr_idx = val;
+            break;
+        case 0x3c5:
+            idx = tgui->sr_idx;
+            if (idx <= 0x04)
+                break;
+            switch (idx) {
+                case 0x0b: /* writing it selects the old mode registers */
+                    tgui->oldmode = 1;
+                    tgui_core_banks(tgui);
+                    return;
+                case 0x0c:
+                    if (svga->seqregs[0x0e] & 0x80)
+                        svga->seqregs[0x0c] = val;
+                    return;
+                case 0x0d:
+                    vgacore_catch_up(svga);
+                    if (tgui->oldmode)
+                        tgui->oldctrl2 = val;
+                    else
+                        tgui->newctrl2 = val;
+                    svga_recalctimings(svga);
+                    return;
+                case 0x0e:
+                    if (tgui->oldmode) {
+                        vgacore_catch_up(svga);
+                        tgui->oldctrl1 = val;
+                        svga_recalctimings(svga);
+                    } else
+                        svga->seqregs[0x0e] = val ^ 0x02;
+                    tgui_core_banks(tgui);
+                    return;
+                default:
+                    svga->seqregs[idx] = val;
+                    return;
+            }
+            break;
+
+        case 0x3c6:
+            if (tgui->ramdac_state == 4) {
+                tgui->ramdac_state = 0;
+                if (tgui->ramdac_ctrl != val) {
+                    vgacore_catch_up(svga);
+                    tgui->ramdac_ctrl = val;
+                    svga_recalctimings(svga);
+                }
+                return;
+            }
+            break;
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            tgui->ramdac_state = 0;
+            break;
+
+        case 0x3ce:
+            tgui->gr_idx = val;
+            break;
+        case 0x3cf:
+            idx = tgui->gr_idx;
+            if (idx <= 0x08) {
+                vgacore_out(addr, val, svga);
+                if (idx == 0x06)
+                    tgui_recalcmapping(tgui);
+                return;
+            }
+            switch (idx) {
+                case 0x0e:
+                    svga->gdcreg[0x0e] = val ^ 0x02;
+                    tgui_core_banks(tgui);
+                    return;
+                case 0x0f:
+                case 0x23:
+                    if (svga->gdcreg[idx] != val) {
+                        vgacore_catch_up(svga);
+                        svga->gdcreg[idx] = val;
+                        tgui_core_banks(tgui);
+                        svga_recalctimings(svga);
+                    }
+                    return;
+                default:
+                    svga->gdcreg[idx] = val;
+                    if ((tgui->type == TGUI_9400CXI) && (idx >= 0x10) && (idx <= 0x1f))
+                        tgui_recalcmapping(tgui);
+                    return;
+            }
+
+        case 0x3b4:
+        case 0x3d4:
+            if (tgui_core_decoded(svga, addr))
+                tgui->cr_idx = val;
+            break;
+        case 0x3b5:
+        case 0x3d5:
+            idx = tgui->cr_idx;
+            if (!tgui_core_decoded(svga, addr) || (idx <= 0x18))
+                break;
+            if (!(svga->seqregs[0x0e] & 0x80) && !tgui->oldmode) {
+                switch (idx) {
+                    case 0x21:
+                    case 0x29:
+                    case 0x2a:
+                    case 0x38:
+                    case 0x39:
+                    case 0x3b:
+                    case 0x3c:
+                        return;
+                    default:
+                        break;
+                }
+            }
+            if ((svga->crtc[idx] == val) && (idx != 0x37))
+                return;
+            vgacore_catch_up(svga);
+            svga->crtc[idx] = val;
+            switch (idx) {
+                case 0x21:
+                    if (!tgui->pci) {
+                        tgui->linear_base = ((val & 0xc0) << 18) | ((val & 0x0f) << 20);
+                        tgui->linear_size = (val & 0x10) ? 0x200000 : 0x100000;
+                        svga->decode_mask = (val & 0x10) ? 0x1fffff : 0xfffff;
+                    }
+                    tgui_recalcmapping(tgui);
+                    return;
+                case 0x34:
+                case 0x35:
+                    if (tgui->type >= TGUI_9440) {
+                        tgui->ge_base = ((svga->crtc[0x35] << 0x18) | (svga->crtc[0x34] << 0x10));
+                        tgui_recalcmapping(tgui);
+                    }
+                    return;
+                case 0x36:
+                case 0x39:
+                    tgui_recalcmapping(tgui);
+                    return;
+                case 0x37:
+                    if (tgui->type >= TGUI_9440)
+                        i2c_gpio_set(tgui->i2c, (val & 0x02) || !(val & 0x04), (val & 0x01) || !(val & 0x08));
+                    return;
+                case 0x80 ... 0x96:
+                    if (tgui->type == TGUI_9680)
+                        tgui_overlay_update(tgui);
+                    return;
+                default:
+                    /* CR40-CR50, the cursor, are taken at the next frame. */
+                    if (idx < 0x40)
+                        svga_recalctimings(svga);
+                    return;
+            }
+
+        case 0x3b8:
+        case 0x3d8:
+            if (tgui_core_decoded(svga, addr)) {
+                tgui->tgui_3d8 = val;
+                tgui_core_banks(tgui);
+            }
+            return;
+        case 0x3b9:
+        case 0x3d9:
+            if (tgui_core_decoded(svga, addr)) {
+                tgui->tgui_3d9 = val;
+                tgui_core_banks(tgui);
+            }
+            return;
+        case 0x3bb:
+        case 0x3db:
+            if (!tgui_core_decoded(svga, addr))
+                return;
+            vgacore_catch_up(svga);
+            tgui->alt_clock = val;
+            if (tgui->type == TGUI_9400CXI) {
+                /* The 8900D's clock select: Misc Output bits 2-3, SR0D (new) bit 0, SR0E (old) bit 4
+                   at once (the BIOS sets every VESA mode's clock here). */
+                svga->miscout  = (svga->miscout & ~0x0c) | ((val & 3) << 2);
+                tgui->newctrl2 = (tgui->newctrl2 & ~0x01) | ((val & 4) >> 2);
+                tgui->oldctrl1 = (tgui->oldctrl1 & ~0x10) | ((val & 8) << 1);
+            }
+            svga_recalctimings(svga);
+            return;
+
+        case 0x43c8:
+        case 0x43c9:
+            vgacore_catch_up(svga);
+            if (addr == 0x43c8)
+                tgui->vclk = (tgui->vclk & 0xff00) | val;
+            else
+                tgui->vclk = (tgui->vclk & 0x00ff) | (val << 8);
+            svga_recalctimings(svga);
+            return;
+
+        case 0x83c6:
+            if (tgui->type == TGUI_9680) {
+                vgacore_catch_up(svga); /* the video window's colour key */
+                tgui->ext_regs[tgui->ext_idx] = val;
+            }
+            return;
+        case 0x83c8:
+            if (tgui->type == TGUI_9680)
+                tgui->ext_idx = val;
+            return;
+
+        default:
+            if (addr >= 0x1000)
+                return;
+            break;
+    }
+    vgacore_out(addr, val, svga);
+    if (addr == 0x3c2)
+        tgui_recalcmapping(tgui);
+}
+
+static uint8_t
+tgui_core_in(uint16_t addr, tgui_t *tgui)
+{
+    svga_t *svga = &tgui->svga;
+    uint8_t idx;
+    uint8_t ret;
+
+    switch (addr) {
+        case 0x3c4:
+            return tgui->sr_idx;
+        case 0x3c5:
+            idx = tgui->sr_idx;
+            if (idx <= 0x04)
+                break;
+            switch (idx) {
+                case 0x09:
+                    return (tgui->type == TGUI_9680) ? 0x01 : svga->seqregs[0x09];
+                case 0x0b: /* reading the chip version selects the new mode registers */
+                    tgui->oldmode = 0;
+                    tgui_core_banks(tgui);
+                    switch (tgui->type) {
+                        case TGUI_9400CXI:
+                            return 0x93;
+                        case TGUI_9440:
+                            return 0xe3;
+                        default:
+                            return 0xd3;
+                    }
+                case 0x0d:
+                    return tgui->oldmode ? tgui->oldctrl2 : tgui->newctrl2;
+                case 0x0e:
+                    return tgui->oldmode ? (tgui->oldctrl1 | 0x88) : svga->seqregs[0x0e];
+                default:
+                    return svga->seqregs[idx];
+            }
+
+        case 0x3c6:
+            if (tgui->ramdac_state == 4)
+                return tgui->ramdac_ctrl;
+            tgui->ramdac_state++;
+            break;
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            tgui->ramdac_state = 0;
+            break;
+
+        case 0x3ce:
+            return tgui->gr_idx;
+        case 0x3cf:
+            idx = tgui->gr_idx;
+            if (idx <= 0x08)
+                break;
+            return svga->gdcreg[idx];
+
+        case 0x3b4:
+        case 0x3d4:
+            return tgui_core_decoded(svga, addr) ? tgui->cr_idx : 0xff;
+        case 0x3b5:
+        case 0x3d5:
+            idx = tgui->cr_idx;
+            if (!tgui_core_decoded(svga, addr))
+                return 0xff;
+            if (idx <= 0x18)
+                break;
+            ret = svga->crtc[idx];
+            if ((idx == 0x37) && (tgui->type >= TGUI_9440)) {
+                if (!(ret & 0x04)) {
+                    ret &= ~0x02;
+                    if (i2c_gpio_get_scl(tgui->i2c))
+                        ret |= 0x02;
+                }
+                if (!(ret & 0x08)) {
+                    ret &= ~0x01;
+                    if (i2c_gpio_get_sda(tgui->i2c))
+                        ret |= 0x01;
+                }
+            }
+            return ret;
+
+        case 0x3b8:
+        case 0x3d8:
+            return tgui_core_decoded(svga, addr) ? tgui->tgui_3d8 : 0xff;
+        case 0x3b9:
+        case 0x3d9:
+            return tgui_core_decoded(svga, addr) ? tgui->tgui_3d9 : 0xff;
+        case 0x3bb:
+        case 0x3db:
+            return tgui_core_decoded(svga, addr) ? tgui->alt_clock : 0xff;
+
+        case 0x43c8:
+            return tgui->vclk & 0xff;
+        case 0x43c9:
+            return tgui->vclk >> 8;
+
+        case 0x83c6:
+            return (tgui->type == TGUI_9680) ? tgui->ext_regs[tgui->ext_idx] : 0xff;
+        case 0x83c8:
+            return (tgui->type == TGUI_9680) ? tgui->ext_idx : 0xff;
+
+        default:
+            if (addr >= 0x1000)
+                return 0xff;
+            break;
+    }
+    return vgacore_in(addr, svga);
 }
 
 uint8_t
@@ -1486,6 +2352,17 @@ tgui_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *p
     }
 }
 
+/* A byte the 9400CXi's colour expansion or latch copy writes. */
+static inline void
+tgui_ext_put(const tgui_t *tgui, uint32_t addr, uint8_t val)
+{
+    svga_t *svga = (svga_t *) &tgui->svga;
+
+    svga->vram[addr & svga->vram_mask] = val;
+    if (tgui->core)
+        vgacore_mark(svga, addr & svga->vram_mask);
+}
+
 static uint8_t
 tgui_ext_linear_read(uint32_t addr, void *priv)
 {
@@ -1500,11 +2377,11 @@ tgui_ext_linear_read(uint32_t addr, void *priv)
 
     addr &= svga->vram_mask;
     addr &= ~0x0f;
-    addr  = dword_remap(svga, addr);
+    addr  = tgui->core ? addr : dword_remap(svga, addr);
 
     for (int i = 0; i < 16; i++) {
-        tgui->copy_latch[i] = svga->vram[addr];
-        addr += ((i & 3) == 3) ? 0x0d : 0x01;
+        tgui->copy_latch[i] = svga->vram[addr & svga->vram_mask];
+        addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
     }
 
     addr &= svga->vram_mask;
@@ -1517,7 +2394,14 @@ tgui_ext_read(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    addr = (addr & svga->banked_mask) + svga->read_bank;
+    if (((tgui_t *) svga->priv)->core) {
+        const int32_t off = vgacore_cpu_offset(svga, addr, 0);
+
+        if (off < 0)
+            return 0xff;
+        addr = off;
+    } else
+        addr = (addr & svga->banked_mask) + svga->read_bank;
 
     return tgui_ext_linear_read(addr, svga);
 }
@@ -1539,16 +2423,16 @@ tgui_ext_linear_write(uint32_t addr, uint8_t val, void *priv)
 
     addr &= svga->vram_mask;
     addr &= (svga->gdcreg[0x10] & EXT_CTRL_LATCH_COPY) ? ~0x0f : ~0x07;
-    addr = dword_remap(svga, addr);
+    addr = tgui->core ? addr : dword_remap(svga, addr);
 
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
 
     if (svga->gdcreg[0x10] & EXT_CTRL_LATCH_COPY) {
         for (int i = 0; i < 8; i++) {
             if (val & (0x80 >> i))
-                svga->vram[addr] = tgui->copy_latch[i];
+                tgui_ext_put(tgui, addr, tgui->copy_latch[i]);
 
-            addr += ((i & 3) == 3) ? 0x0d : 0x01;
+            addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
             addr &= svga->vram_mask;
         }
     } else {
@@ -1556,17 +2440,17 @@ tgui_ext_linear_write(uint32_t addr, uint8_t val, void *priv)
             if (bpp) {
                 for (int i = 0; i < 8; i++) {
                     if (val & (0x80 >> i))
-                        svga->vram[addr] = fg[i & 1];
+                        tgui_ext_put(tgui, addr, fg[i & 1]);
 
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             } else {
                 for (int i = 0; i < 8; i++) {
                     if (val & (0x80 >> i))
-                        svga->vram[addr] = fg[0];
+                        tgui_ext_put(tgui, addr, fg[0]);
 
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             }
@@ -1575,24 +2459,24 @@ tgui_ext_linear_write(uint32_t addr, uint8_t val, void *priv)
                 for (int i = 0; i < 8; i++) {
                     if (val & (0x80 >> i)) {
                         if (svga->gdcreg[0x17] & (0x80 >> i))
-                            svga->vram[addr] = fg[i & 1];
+                            tgui_ext_put(tgui, addr, fg[i & 1]);
                     } else {
                         if (svga->gdcreg[0x17] & (0x80 >> i))
-                            svga->vram[addr] = bg[i & 1];
+                            tgui_ext_put(tgui, addr, bg[i & 1]);
                     }
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             } else {
                 for (int i = 0; i < 8; i++) {
                     if (val & (0x80 >> i)) {
                         if (svga->gdcreg[0x17] & (0x80 >> i))
-                            svga->vram[addr] = fg[0];
+                            tgui_ext_put(tgui, addr, fg[0]);
                     } else {
                         if (svga->gdcreg[0x17] & (0x80 >> i))
-                            svga->vram[addr] = bg[0];
+                            tgui_ext_put(tgui, addr, bg[0]);
                     }
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             }
@@ -1618,7 +2502,7 @@ tgui_ext_linear_writew(uint32_t addr, uint16_t val, void *priv)
 
     addr &= svga->vram_mask;
     addr &= ~0x0f;
-    addr = dword_remap(svga, addr);
+    addr = tgui->core ? addr : dword_remap(svga, addr);
 
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     val = (val >> 8) | (val << 8);
@@ -1626,9 +2510,9 @@ tgui_ext_linear_writew(uint32_t addr, uint16_t val, void *priv)
     if (svga->gdcreg[0x10] & EXT_CTRL_LATCH_COPY) {
         for (int i = 0; i < 16; i++) {
             if (val & (0x8000 >> i))
-                svga->vram[addr] = tgui->copy_latch[i];
+                tgui_ext_put(tgui, addr, tgui->copy_latch[i]);
 
-            addr += ((i & 3) == 3) ? 0x0d : 0x01;
+            addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
             addr &= svga->vram_mask;
         }
     } else {
@@ -1636,17 +2520,17 @@ tgui_ext_linear_writew(uint32_t addr, uint16_t val, void *priv)
             if (bpp) {
                 for (int i = 0; i < 16; i++) {
                     if (val & (0x8000 >> i))
-                        svga->vram[addr] = fg[i & 1];
+                        tgui_ext_put(tgui, addr, fg[i & 1]);
 
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             } else {
                 for (int i = 0; i < 16; i++) {
                     if (val & (0x8000 >> i))
-                        svga->vram[addr] = fg[0];
+                        tgui_ext_put(tgui, addr, fg[0]);
 
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             }
@@ -1655,24 +2539,24 @@ tgui_ext_linear_writew(uint32_t addr, uint16_t val, void *priv)
                 for (int i = 0; i < 16; i++) {
                     if (val & (0x8000 >> i)) {
                         if (mask & (0x8000 >> i))
-                            svga->vram[addr] = fg[i & 1];
+                            tgui_ext_put(tgui, addr, fg[i & 1]);
                     } else {
                         if (mask & (0x8000 >> i))
-                            svga->vram[addr] = bg[i & 1];
+                            tgui_ext_put(tgui, addr, bg[i & 1]);
                     }
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             } else {
                 for (int i = 0; i < 16; i++) {
                     if (val & (0x8000 >> i)) {
                         if (mask & (0x8000 >> i))
-                            svga->vram[addr] = fg[0];
+                            tgui_ext_put(tgui, addr, fg[0]);
                     } else {
                         if (mask & (0x8000 >> i))
-                            svga->vram[addr] = bg[0];
+                            tgui_ext_put(tgui, addr, bg[0]);
                     }
-                    addr += ((i & 3) == 3) ? 0x0d : 0x01;
+                    addr += (!tgui->core && ((i & 3) == 3)) ? 0x0d : 0x01;
                     addr &= svga->vram_mask;
                 }
             }
@@ -1691,7 +2575,14 @@ tgui_ext_write(uint32_t addr, uint8_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    addr = (addr & svga->banked_mask) + svga->write_bank;
+    if (((tgui_t *) svga->priv)->core) {
+        const int32_t off = vgacore_cpu_offset(svga, addr, 1);
+
+        if (off < 0)
+            return;
+        addr = off;
+    } else
+        addr = (addr & svga->banked_mask) + svga->write_bank;
 
     tgui_ext_linear_write(addr, val, svga);
 }
@@ -1700,7 +2591,14 @@ tgui_ext_writew(uint32_t addr, uint16_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    addr = (addr & svga->banked_mask) + svga->write_bank;
+    if (((tgui_t *) svga->priv)->core) {
+        const int32_t off = vgacore_cpu_offset(svga, addr, 1);
+
+        if (off < 0)
+            return;
+        addr = off;
+    } else
+        addr = (addr & svga->banked_mask) + svga->write_bank;
 
     tgui_ext_linear_writew(addr, val, svga);
 }
@@ -1709,7 +2607,14 @@ tgui_ext_writel(uint32_t addr, uint32_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
-    addr = (addr & svga->banked_mask) + svga->write_bank;
+    if (((tgui_t *) svga->priv)->core) {
+        const int32_t off = vgacore_cpu_offset(svga, addr, 1);
+
+        if (off < 0)
+            return;
+        addr = off;
+    } else
+        addr = (addr & svga->banked_mask) + svga->write_bank;
 
     tgui_ext_linear_writel(addr, val, svga);
 }
@@ -2526,12 +3431,18 @@ enum {
     if (tgui->accel.bpp == 0) {                                                                           \
         svga->vram[(addr) &tgui->vram_mask]                   = dat;                                      \
         svga->changedvram[((addr) & (tgui->vram_mask)) >> 12] = svga->monitor->mon_changeframecount;      \
+        if (tgui->core)                                                                                   \
+            vgacore_mark(svga, (addr) & tgui->vram_mask);                                                 \
     } else if (tgui->accel.bpp == 1) {                                                                    \
         vram_w[(addr) & (tgui->vram_mask >> 1)]                    = dat;                                 \
         svga->changedvram[((addr) & (tgui->vram_mask >> 1)) >> 11] = svga->monitor->mon_changeframecount; \
+        if (tgui->core)                                                                                   \
+            vgacore_mark(svga, ((addr) & (tgui->vram_mask >> 1)) << 1);                                   \
     } else {                                                                                              \
         vram_l[(addr) & (tgui->vram_mask >> 2)]                    = dat;                                 \
         svga->changedvram[((addr) & (tgui->vram_mask >> 2)) >> 10] = svga->monitor->mon_changeframecount; \
+        if (tgui->core)                                                                                   \
+            vgacore_mark(svga, ((addr) & (tgui->vram_mask >> 2)) << 2);                                   \
     }
 
 static void
@@ -2607,7 +3518,10 @@ tgui_accel_command(int count, uint32_t cpu_dat, tgui_t *tgui)
     }
 
     /* See Linux kernel drivers/video/tridentfb.c for the pitch */
-    tgui->accel.pitch = svga->rowoffset;
+    if (tgui->core) /* the offset with its bits past 7 (CR29) */
+        tgui->accel.pitch = svga->crtc[0x13] | ((vgacore_t *) svga->vgacore)->ext.row_hi;
+    else
+        tgui->accel.pitch = svga->rowoffset;
 
     switch (svga->bpp) {
         case 8:
@@ -4132,7 +5046,7 @@ tgui_accel_write_fb_b(uint32_t addr, uint8_t val, void *priv)
     if (tgui->write_blitter) {
         tgui_accel_command(8, val << 24, tgui);
     } else
-        svga_write_linear(addr, val, svga);
+        tgui->core ? tgui_core_lin_writeb(svga, addr, val) : svga_write_linear(addr, val, svga);
 }
 
 static void
@@ -4144,7 +5058,7 @@ tgui_accel_write_fb_w(uint32_t addr, uint16_t val, void *priv)
     if (tgui->write_blitter)
         tgui_accel_command(16, (((val & 0xff00) >> 8) | ((val & 0x00ff) << 8)) << 16, tgui);
     else
-        svga_writew_linear(addr, val, svga);
+        tgui->core ? tgui_core_lin_writew(svga, addr, val) : svga_writew_linear(addr, val, svga);
 }
 
 static void
@@ -4156,7 +5070,7 @@ tgui_accel_write_fb_l(uint32_t addr, uint32_t val, void *priv)
     if (tgui->write_blitter)
         tgui_accel_command(32, ((val & 0xff000000) >> 24) | ((val & 0x00ff0000) >> 8) | ((val & 0x0000ff00) << 8) | ((val & 0x000000ff) << 24), tgui);
     else
-        svga_writel_linear(addr, val, svga);
+        tgui->core ? tgui_core_lin_writel(svga, addr, val) : svga_writel_linear(addr, val, svga);
 }
 
 static void
@@ -4318,16 +5232,17 @@ tgui_init(const device_t *info)
     else
         video_inform_card(&svga->timing, &timing_tgui_vlb, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    tgui->core = !vgacore_legacy_forced();
     svga_init(info, svga, tgui, tgui->vram_size,
-              tgui_recalctimings,
+              tgui->core ? NULL : tgui_recalctimings,
               tgui_in, tgui_out,
-              tgui_hwcursor_draw,
-              (tgui->type == TGUI_9680) ? tgui_overlay_draw : NULL);
+              tgui->core ? NULL : tgui_hwcursor_draw,
+              (!tgui->core && (tgui->type == TGUI_9680)) ? tgui_overlay_draw : NULL);
 
-    if (tgui->type == TGUI_9400CXI)
+    if (!tgui->core && (tgui->type == TGUI_9400CXI))
         svga->ramdac = device_add(&tkd8001_ramdac_device);
 
-    mem_mapping_add(&tgui->linear_mapping, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear, tgui_accel_write_fb_b, tgui_accel_write_fb_w, tgui_accel_write_fb_l, NULL, MEM_MAPPING_EXTERNAL, svga);
+    mem_mapping_add(&tgui->linear_mapping, 0, 0, tgui->core ? tgui_core_lin_readb : svga_read_linear, tgui->core ? tgui_core_lin_readw : svga_readw_linear, tgui->core ? tgui_core_lin_readl : svga_readl_linear, tgui_accel_write_fb_b, tgui_accel_write_fb_w, tgui_accel_write_fb_l, NULL, MEM_MAPPING_EXTERNAL, svga);
     mem_mapping_add(&tgui->accel_mapping, 0, 0, tgui_accel_read, tgui_accel_read_w, tgui_accel_read_l, tgui_accel_write, tgui_accel_write_w, tgui_accel_write_l, NULL, MEM_MAPPING_EXTERNAL, tgui);
     if (tgui->type >= TGUI_9440)
         mem_mapping_add(&tgui->mmio_mapping, 0, 0, tgui_mmio_read, tgui_mmio_read_w, tgui_mmio_read_l, tgui_mmio_write, tgui_mmio_write_w, tgui_mmio_write_l, NULL, MEM_MAPPING_EXTERNAL, tgui);
@@ -4336,6 +5251,9 @@ tgui_init(const device_t *info)
 
     if (tgui->vram_size == (2 << 20))
         svga->crtc[0x21] |= 0x10;
+
+    if (tgui->core)
+        tgui_core_init(tgui);
 
     tgui_set_io(tgui);
 
@@ -4392,6 +5310,8 @@ tgui_close(void *priv)
 {
     tgui_t *tgui = (tgui_t *) priv;
 
+    if (tgui->core)
+        vgacore_close(&tgui->svga);
     svga_close(&tgui->svga);
 
     if (tgui->type >= TGUI_9440) {
