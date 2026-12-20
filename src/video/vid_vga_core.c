@@ -2907,7 +2907,7 @@ crtc_write(svga_t *svga, uint8_t val)
         if (idx < 7)
             return;
         if (idx == 7)
-            val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            val = (svga->crtc[7] & ~(0x10 | c->cr07_open)) | (val & (0x10 | c->cr07_open));
     }
     old = svga->crtc[idx];
     if (old == val)

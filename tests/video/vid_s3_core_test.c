@@ -2205,6 +2205,97 @@ test_vga(void)
 
 /* ---- the registers ------------------------------------------------------- */
 
+/* CR33 and CR35's write locks and the VGA window under the MMIO one, on either core. */
+static void
+test_locks(void)
+{
+    const int locks = S3_HAS_CR33_CR35_LOCKS(s3);
+    uint8_t   keep[0x19];
+    uint8_t   cr33, cr35, cr53, gr6, misc;
+
+    unlock();
+    cr33 = sv->crtc[0x33];
+    cr35 = sv->crtc[0x35];
+    crtc(0x35, cr35 & 0x0f);
+    crtc(0x11, sv->crtc[0x11] & 0x7f);
+    memcpy(keep, sv->crtc, sizeof(keep));
+
+    /* What each register keeps of its old value under LOCK HTMG (bit 5) and LOCK VTMG (bit 4). */
+    for (int bit = 0x10; bit <= 0x20; bit <<= 1) {
+        for (int r = 0; r <= 0x18; r++) {
+            uint8_t mask = 0;
+            uint8_t was;
+
+            if (bit == 0x20)
+                mask = (r <= 5) ? 0xff : ((r == 0x17) ? 0x04 : 0x00);
+            else if ((r == 0x06) || (r == 0x10) || (r == 0x15) || (r == 0x16))
+                mask = 0xff;
+            else if ((r == 0x07) || (r == 0x09) || (r == 0x11))
+                mask = (r == 0x07) ? 0xad : ((r == 0x09) ? 0x20 : 0x0f);
+            if (!locks)
+                mask = 0;
+            was = sv->crtc[r];
+            crtc(0x35, bit);
+            crtc(r, was ^ 0x7f);
+            CHECK(sv->crtc[r] == (was ^ (0x7f & ~mask)), "CR35 = %02x: CR%02X %02x from %02x", bit, r, sv->crtc[r], was);
+            crtc(0x35, 0x00);
+            crtc(r, was);
+        }
+    }
+
+    /* CR33 bit 1 opens CR07 bits 1 and 6 under CR11 bit 7. */
+    for (int open = 0; open <= 2; open += 2) {
+        const uint8_t bits = 0x10 | ((open && locks) ? 0x42 : 0x00);
+
+        crtc(0x33, open);
+        crtc(0x07, 0x00);
+        crtc(0x11, keep[0x11] | 0x80);
+        crtc(0x07, 0xff);
+        CHECK(sv->crtc[0x07] == bits, "CR33 = %02x: CR07 %02x under CR11 bit 7", open, sv->crtc[0x07]);
+        crtc(0x11, keep[0x11]);
+    }
+
+    /* CR33 bit 6 locks AR00-AR0F, and the flip-flop still turns. */
+    for (int lock = 0; lock <= 0x40; lock += 0x40) {
+        const uint8_t was = sv->attrregs[5];
+
+        crtc(0x33, lock);
+        in(0x3da);
+        out(0x3c0, 0x05);
+        out(0x3c0, was ^ 0x3f);
+        CHECK(sv->attrregs[5] == ((lock && locks) ? was : (was ^ 0x3f)), "CR33 = %02x: AR05 %02x from %02x", lock, sv->attrregs[5], was);
+        CHECK(!sv->attrff, "CR33 = %02x: the flip-flop after a palette write", lock);
+        crtc(0x33, 0);
+        attr(0x05, was);
+    }
+
+    for (int r = 0; r < (int) sizeof(keep); r++)
+        crtc(r, keep[r]);
+    crtc(0x33, cr33);
+    crtc(0x35, cr35);
+
+    /* GR06 and Misc Output do not bring the VGA window back under the MMIO one. */
+    if (s3->chip >= S3_VISION964) {
+        cr53 = sv->crtc[0x53];
+        gr6  = sv->gdcreg[6];
+        misc = sv->miscout;
+        crtc(0x53, (cr53 & ~0x38) | 0x10);
+        CHECK(!sv->mapping.enable, "CR53 bit 4: the VGA window is off");
+        gdc(6, (gr6 & ~0x0c) | 0x04);
+        gdc(6, (gr6 & ~0x0c) | 0x00);
+        CHECK(!sv->mapping.enable, "CR53 bit 4: the VGA window after GR06");
+        out(0x3c2, misc ^ 0x02);
+        out(0x3c2, misc);
+        CHECK(!sv->mapping.enable, "CR53 bit 4: the VGA window after Misc Output");
+        if (!(sv->crtc[0x31] & 0x08)) {
+            gdc(6, (gr6 & ~0x0c) | 0x0c);
+            CHECK(sv->mapping.enable && (sv->mapping.base == 0xb8000), "CR53 bit 4: the B8000h window stays");
+        }
+        gdc(6, gr6);
+        crtc(0x53, cr53);
+    }
+}
+
 static void
 test_regs(void)
 {
@@ -2288,6 +2379,7 @@ main(int argc, char **argv)
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
         test_regs();
+        test_locks();
         test_window();
         test_engine();
         if (!legacy) {

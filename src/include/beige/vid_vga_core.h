@@ -196,6 +196,7 @@ typedef struct vgacore_t {
     int      ega_switches;  /* EGA configuration switches (SW1-SW4, 1 = open) */
     uint8_t  feature_ctl;   /* Feature Control (3?A write) */
     uint8_t  vga_enable_3c3; /* 3C3 bit 0 */
+    uint8_t  cr07_open;      /* CR07 bits a card keeps writable under CR11 bit 7, besides bit 4 */
     uint8_t  gpos[2];       /* EGA graphics 1 and 2 position registers */
 
     /* An SVGA card's extensions. Set back to IBM's values at every
