@@ -114,6 +114,8 @@ enum {
     USB_PLUG_MOUSE,
     USB_PLUG_HUB1,
     USB_PLUG_HUB2,
+    USB_PLUG_PAD1,
+    USB_PLUG_PAD2,
     USB_PLUG_HOST, /* a host device, from the USB menu */
 };
 
@@ -189,7 +191,7 @@ public:
         /* USB: the controllers the machine will have, each with its ports. */
         BGroupView *usb   = new BGroupView(B_VERTICAL);
         BTextView  *intro = settings_hint_view("usb_intro", 3);
-        intro->SetText("What is plugged into each USB port when the machine starts. The USB keyboard and mouse are chosen on "
+        intro->SetText("What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on "
                        "the Input devices page, the USB cards on Other peripherals.");
         usb_tree = new BGroupView(B_VERTICAL, 2);
         BLayoutBuilder::Group<>(usb, B_VERTICAL, B_USE_SMALL_SPACING)
@@ -467,6 +469,11 @@ private:
             choice->Add("USB keyboard", USB_PLUG_KEYBOARD);
         if (settings_usb_mouse())
             choice->Add("USB mouse", USB_PLUG_MOUSE);
+        const int pads = settings_usb_gamepads();
+        if (pads > 0)
+            choice->Add("USB game controller 1", USB_PLUG_PAD1);
+        if (pads > 1)
+            choice->Add("USB game controller 2", USB_PLUG_PAD2);
         if (controller_port) {
             choice->Add("USB 1.1 hub (4 ports)", USB_PLUG_HUB1);
             choice->Add("USB 2.0 hub (4 ports)", USB_PLUG_HUB2);
@@ -475,6 +482,10 @@ private:
             value = USB_PLUG_KEYBOARD;
         else if (cur == "mouse")
             value = USB_PLUG_MOUSE;
+        else if ((cur == "gamepad1") && (pads > 0))
+            value = USB_PLUG_PAD1;
+        else if ((cur == "gamepad2") && (pads > 1))
+            value = USB_PLUG_PAD2;
         else if ((cur == "hub") && (usb_hub_type > 0))
             value = (usb_hub_type == 2) ? USB_PLUG_HUB2 : USB_PLUG_HUB1;
         else if (sscanf(cur.c_str(), "%x:%x", &vid, &pid) == 2) {
@@ -565,6 +576,10 @@ private:
                 break;
             case USB_PLUG_MOUSE:
                 usb_cfg[slot] = "mouse";
+                break;
+            case USB_PLUG_PAD1:
+            case USB_PLUG_PAD2:
+                usb_cfg[slot] = (value == USB_PLUG_PAD1) ? "gamepad1" : "gamepad2";
                 break;
             case USB_PLUG_HUB1:
             case USB_PLUG_HUB2:

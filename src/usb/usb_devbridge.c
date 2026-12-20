@@ -287,9 +287,22 @@ static const usbn_hub_ops_t bridge_hub_ops = { hub_connect, hub_disconnect, hub_
 
 /* ------------------------------------- what upstream's usb.c gave usb_dev --- */
 
-/* A device of upstream's at its init: onto the first free root port. */
+/* What a device is called in usbn_port_cfg. */
+static const char *
+assigned_name(const device_t *info)
+{
+    if (info && info->internal_name) {
+        if (!strcmp(info->internal_name, "usb_gamepad"))
+            return "gamepad1";
+        if (!strcmp(info->internal_name, "usb_gamepad_2"))
+            return "gamepad2";
+    }
+    return "hub";
+}
+
+/* A device of upstream's at its init: onto the port it is assigned. */
 void
-usb_dev_add(usb_dev_t *udev, UNUSED(const device_t *info))
+usb_dev_add(usb_dev_t *udev, const device_t *info)
 {
     bridge_t *b = calloc(1, sizeof(bridge_t));
     int       slot;
@@ -312,12 +325,13 @@ usb_dev_add(usb_dev_t *udev, UNUSED(const device_t *info))
     if (udev->ops->route)
         b->dev.route = bridge_route;
 
-    /* The hub goes on the controller port it is assigned (Settings > Ports >
-       USB): "hub" in usbn_port_cfg.  Not assigned, it is not plugged in. */
+    /* The port it is assigned (Settings > Ports > USB): "hub", "gamepad1" or
+       "gamepad2" in usbn_port_cfg.  Not assigned, it is not plugged in.  A hub
+       goes on a controller's port alone. */
     {
-        const int p = usbn_assigned("hub");
+        const int p = usbn_assigned(assigned_name(info));
 
-        if ((p >= 0) && (usbn_port_role(p) >= 0) && usbn_attach(p, &b->dev))
+        if ((p >= 0) && ((usbn_port_role(p) >= 0) || !udev->ops->route) && usbn_attach(p, &b->dev))
             b->port = p;
     }
     if (b->port < 0) {

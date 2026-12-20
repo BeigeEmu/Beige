@@ -56,6 +56,21 @@ enum : uint32 {
    lets Cancel put it back (Qt's org_joystick_state). */
 static joystick_state_t org_joystick_state[GAMEPORT_MAX][MAX_JOYSTICKS];
 
+/* The state whose axis mapping a slot has for joystick type `type` on host
+   pad `plat_nr` (qt_settingsinput.cpp's). */
+const joystick_state_t *
+settings_input_axis_mapping(int type, int gameport_nr, int joystick_nr, int plat_nr)
+{
+    const joystick_state_t *cur = &joystick_state[gameport_nr][joystick_nr];
+    const joystick_state_t *org = &org_joystick_state[gameport_nr][joystick_nr];
+
+    if ((cur->plat_joystick_nr == plat_nr) && (cur->axis_mapping_type == type))
+        return cur;
+    if ((org->plat_joystick_nr == plat_nr) && (org->axis_mapping_type == type))
+        return org;
+    return nullptr;
+}
+
 static bool
 has_joystick_state_changed(int gameport_nr, int joystick_nr)
 {
@@ -129,7 +144,7 @@ public:
             .AddGlue(0, 6, 3);
         grid.Layout()->SetColumnWeight(1, 1.0f);
 
-        /* The joystick types do not depend on the machine. */
+        /* The USB ones need a USB port (Ports > USB) as well. */
         for (int i = 0;; i++) {
             const char *name = joystick_get_name(i);
             if (name == nullptr)
@@ -151,6 +166,8 @@ public:
                     const joystick_state_t &org = org_joystick_state[i][j];
                     now.plat_joystick_nr        = org.plat_joystick_nr;
                     memcpy(now.axis_mapping, org.axis_mapping, sizeof(now.axis_mapping));
+                    now.axis_mapping_unset = org.axis_mapping_unset;
+                    now.axis_mapping_type  = org.axis_mapping_type;
                     memcpy(now.button_mapping, org.button_mapping, sizeof(now.button_mapping));
                     memcpy(now.pov_mapping, org.pov_mapping, sizeof(now.pov_mapping));
                 }
@@ -242,6 +259,11 @@ public:
     }
 
     bool UsbKeyboard() const { return keyboard->Value(keyboard_type) == KEYBOARD_TYPE_USB; }
+    int  UsbGamepads() const
+    {
+        const int type = joystick->Value(joystick_type[0]);
+        return joystick_get_usb_device(type) ? joystick_get_max_joysticks(type) : 0;
+    }
     bool UsbMouse() const { return mouse_get_device(mouse->Value(mouse_type)) == &mouse_usb_device; }
 
     bool Changed() override { return NeedsReset() || (keyboard_repeat_mode != key_repeat->Value(keyboard_repeat_mode)); }
@@ -272,6 +294,24 @@ public:
         tablet_type      = tablet->Value(tablet_type);
         joystick_type[0] = joystick->Value(joystick_type[0]);
         saved            = true;
+
+        /* SettingsInput::save(): each slot keeps the mapping it has for the
+           saved type, or takes the type's defaults. */
+        const uint32_t all_axes = (1u << joystick_get_axis_count(joystick_type[0])) - 1;
+        for (int js = 0; js < MAX_JOYSTICKS; js++) {
+            joystick_state_t       *state = &joystick_state[0][js];
+            const joystick_state_t *kept  = settings_input_axis_mapping(joystick_type[0], 0, js, state->plat_joystick_nr);
+
+            if (state->plat_joystick_nr && (kept != state)) {
+                if (kept != nullptr) {
+                    memcpy(state->axis_mapping, kept->axis_mapping, sizeof(state->axis_mapping));
+                    state->axis_mapping_unset = kept->axis_mapping_unset;
+                } else
+                    state->axis_mapping_unset = all_axes;
+            }
+            state->axis_mapping_type = joystick_type[0];
+        }
+        joystick_apply_default_axis_mapping();
     }
 
 private:
@@ -339,6 +379,14 @@ bool
 settings_usb_mouse()
 {
     return (input_page != nullptr) ? input_page->UsbMouse() : (mouse_get_device(mouse_type) == &mouse_usb_device);
+}
+
+int
+settings_usb_gamepads()
+{
+    if (input_page != nullptr)
+        return input_page->UsbGamepads();
+    return joystick_get_usb_device(joystick_type[0]) ? joystick_get_max_joysticks(joystick_type[0]) : 0;
 }
 
 SettingsPage *

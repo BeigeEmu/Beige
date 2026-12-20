@@ -51,6 +51,7 @@ extern "C" {
 #include <beige/fdc_ext.h>
 #include <beige/mem.h>
 #include <beige/usb.h>
+#include <beige/gameport.h>
 }
 
 #include <QStackedWidget>
@@ -475,6 +476,14 @@ Settings::currentUsbMouse() const
     if (input != nullptr)
         return input->usbMouse();
     return mouse_get_device(mouse_type) == &mouse_usb_device;
+}
+
+int
+Settings::currentUsbGamepads() const
+{
+    if (input)
+        return input->usbGamepads();
+    return joystick_get_usb_device(joystick_type[0]) ? joystick_get_max_joysticks(joystick_type[0]) : 0;
 }
 
 bool

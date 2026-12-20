@@ -187,7 +187,9 @@ JoystickConfigWindow::Rebuild()
                 choice->Add(pov_axis_name(host.pov[d].name, true).c_str(), n++);
             }
 
-            const int mapping = current.axis_mapping[c];
+            const joystick_state_t *kept    = settings_input_axis_mapping(type, state->gameport_nr, state->joystick_nr, index);
+            const int               mapping = (kept && !(kept->axis_mapping_unset & (1u << c))) ? kept->axis_mapping[c]
+                                                                                                : joystick_default_axis(type, index, c);
             if (mapping & POV_X)
                 choice->Select(host.nr_axes + (mapping & 3) * 2);
             else if (mapping & POV_Y)
@@ -359,6 +361,8 @@ haiku_joystick_configure(BWindow *parent, int type, int gameport_nr, int joystic
     if (js.plat_joystick_nr) {
         for (int axis_nr = 0; axis_nr < joystick_get_axis_count(type); axis_nr++)
             js.axis_mapping[axis_nr] = get_axis(state, axis_nr);
+        js.axis_mapping_unset = 0;
+        js.axis_mapping_type  = type;
 
         for (int button_nr = 0; button_nr < joystick_get_button_count(type); button_nr++)
             js.button_mapping[button_nr] = state.button[button_nr];

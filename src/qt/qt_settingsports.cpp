@@ -340,7 +340,7 @@ void
 SettingsPorts::buildUsbTab()
 {
     auto *layout = new QVBoxLayout();
-    auto *intro  = new QLabel(tr("What is plugged into each USB port when the machine starts. The USB keyboard and mouse are chosen on the Input devices page, the USB card on Other peripherals; host devices are connected from the USB menu while the machine runs."));
+    auto *intro  = new QLabel(tr("What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page, the USB card on Other peripherals; host devices are connected from the USB menu while the machine runs."));
 
     usbTab = new QWidget();
     usbTab->setLayout(layout);
@@ -383,6 +383,7 @@ SettingsPorts::usbRow(QVBoxLayout *layout, int slot, int indent, bool controller
     Settings  *s        = Settings::settings;
     const bool keyboard = s ? s->currentUsbKeyboard() : (keyboard_type == KEYBOARD_TYPE_USB);
     const bool mouse    = s ? s->currentUsbMouse() : false;
+    const int  pads     = s ? s->currentUsbGamepads() : 0;
     auto      *row      = new QHBoxLayout();
     auto      *label    = new QLabel(controllerPort ? tr("Port %1:").arg((slot % USBN_ROOT_PORTS) + 1)
                                                     : tr("Hub port %1:").arg(slot - USBN_HUB_BASE + 1));
@@ -395,6 +396,8 @@ SettingsPorts::usbRow(QVBoxLayout *layout, int slot, int indent, bool controller
         combo->addItem(tr("USB keyboard"), QString("keyboard"));
     if (mouse)
         combo->addItem(tr("USB mouse"), QString("mouse"));
+    for (int i = 0; i < pads; i++)
+        combo->addItem(tr("USB game controller %1").arg(i + 1), QString("gamepad%1").arg(i + 1));
     if (controllerPort) {
         combo->addItem(tr("USB 1.1 hub (4 ports)"), QString("hub1"));
         combo->addItem(tr("USB 2.0 hub (4 ports)"), QString("hub2"));
@@ -479,7 +482,7 @@ SettingsPorts::refreshUsb()
     usbFilling = false;
 }
 
-/* One port's choice.  The keyboard, mouse and hub are on one port each, so
+/* One port's choice.  The keyboard, mouse, game controllers and hub are on one port each, so
    choosing one here takes it off any other; the tree is rebuilt once the
    dropdown is done with its signal. */
 void
@@ -494,7 +497,7 @@ SettingsPorts::usbChoiceChanged(int slot, const QString &what)
         usbCfg[slot] = what;
     }
     const QString one = usbCfg[slot];
-    if ((one == "keyboard") || (one == "mouse") || (one == "hub")) {
+    if ((one == "keyboard") || (one == "mouse") || (one == "hub") || one.startsWith("gamepad")) {
         for (int p = 0; p < USBN_PORTS; p++) {
             if ((p != slot) && (usbCfg[p] == one))
                 usbCfg[p].clear();

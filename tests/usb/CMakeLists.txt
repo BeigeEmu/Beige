@@ -125,6 +125,25 @@ if(BUILD_TESTING)
     )
     add_test(NAME Usb.hid COMMAND usb_hid_tests)
 
+    # The USB joysticks and game pads, every model, through the bridge.
+    add_executable(usb_gamepad_tests
+        usb_gamepad_test.c
+        usb_test_fakes.c
+        ../../src/usb/usb_uhci.c
+        ../../src/usb/usb_bus.c
+        ../../src/usb/usb_devbridge.c
+        ../../src/usb_dev.c
+        ../../src/usb_hub.c
+        ../../src/game/joystick_usb.c
+        ../../src/game/joystick_cobra.c
+        ${USB_OHCI_SOURCES}
+    )
+    target_include_directories(usb_gamepad_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Usb.gamepad COMMAND usb_gamepad_tests)
+
     # What was plugged in and pulled, from listings that fail or lack devices.
     add_executable(usb_watch_tests
         usb_watch_test.c

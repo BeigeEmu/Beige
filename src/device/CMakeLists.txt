@@ -91,6 +91,7 @@ add_library(dev OBJECT
     ../usb/usb_speed.c
     ../usb/usb_watch.c
     ../usb/usb_host.c
+    ../usb/usb_gamepad.c
     ../usb/usb_hid.c
     funworld_io.c
     merit_io.c
