@@ -89,6 +89,33 @@ void            *saa711x_init_config(void *i2c) { (void) i2c; return NULL; }
 void             saa711x_close(void *p) { (void) p; }
 void             saa711x_reset(void *p) { (void) p; }
 void             saa711x_set_source(void *p, vinput_t *v) { (void) p, (void) v; }
+void            *px0002_init(void *i2c, uint8_t id) { (void) i2c, (void) id; return NULL; }
+void            *pcf8574_init(void *i2c, uint8_t a) { (void) i2c, (void) a; return NULL; }
+tvtuner_t       *tvtuner_init(void *i2c, uint8_t a, int type) { (void) i2c, (void) a, (void) type; return NULL; }
+int              vinput_is_pal(const vinput_t *v) { (void) v; return 0; }
 void             px0002_close(void *p) { (void) p; }
 void             pcf8574_close(void *p) { (void) p; }
 void             tvtuner_close(tvtuner_t *t) { (void) t; }
+
+/* The old VGA code: these tests are of the boards around it. The new core's entry points are
+   never reached. */
+int      vgacore_legacy_forced(void) { return 1; }
+void     vgacore_init(svga_t *s, uint32_t f) { (void) s, (void) f; abort(); }
+void     vgacore_close(svga_t *s) { (void) s; abort(); }
+void     vgacore_reset(svga_t *s) { (void) s; abort(); }
+void     vgacore_out(uint16_t a, uint8_t v, svga_t *s) { (void) a, (void) v, (void) s; abort(); }
+uint8_t  vgacore_in(uint16_t a, svga_t *s) { (void) a, (void) s; abort(); }
+void     vgacore_mark(svga_t *s, uint32_t a) { (void) s, (void) a; abort(); }
+void     vgacore_invalidate(svga_t *s) { (void) s; abort(); }
+void     vgacore_catch_up(svga_t *s) { (void) s; abort(); }
+void     vgacore_set_ramdac_type(svga_t *s, int t) { (void) s, (void) t; abort(); }
+void     vgacore_set_border(svga_t *s, int on, uint32_t rgb) { (void) s, (void) on, (void) rgb; abort(); }
+uint32_t *vgacore_char_cell(svga_t *s, int k) { (void) s, (void) k; abort(); }
+uint32_t vgacore_char_addr(svga_t *s, int k) { (void) s, (void) k; abort(); }
+uint32_t vgacore_chain4_addr(svga_t *s, uint32_t o) { (void) s, (void) o; abort(); }
+void     vgacore_write_at(svga_t *s, uint32_t o, uint8_t v) { (void) s, (void) o, (void) v; abort(); }
+void     vgacore_writew_at(svga_t *s, uint32_t o, uint16_t v) { (void) s, (void) o, (void) v; abort(); }
+void     vgacore_writel_at(svga_t *s, uint32_t o, uint32_t v) { (void) s, (void) o, (void) v; abort(); }
+uint8_t  vgacore_read_at(svga_t *s, uint32_t o) { (void) s, (void) o; abort(); }
+uint16_t vgacore_readw_at(svga_t *s, uint32_t o) { (void) s, (void) o; abort(); }
+uint32_t vgacore_readl_at(svga_t *s, uint32_t o) { (void) s, (void) o; abort(); }
