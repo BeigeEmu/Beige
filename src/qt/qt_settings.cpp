@@ -73,6 +73,7 @@ extern "C" {
 #include "qt_settingsotherperipherals.hpp"
 #include "qt_usb_manager.hpp"
 #include "qt_settingsmodems.hpp"
+#include "qt_speedlight.hpp"
 
 #include "qt_preferences.hpp"
 
@@ -137,7 +138,22 @@ Settings::Settings(QWidget *parent)
     for (int i = PAGE_DISPLAY; i < PAGE_COUNT; i++)
         pageStack()->addWidget(new QWidget(this));
 
+    speedLight = new SpeedLight(this);
+    setFooterWidget(speedLight);
+    connect(machine, &SettingsMachine::speedChanged, this, &Settings::updateSpeedLight);
+    updateSpeedLight();
+
     showFirstPage();
+}
+
+void
+Settings::updateSpeedLight()
+{
+    SpeedLight::Machine m;
+
+    machine->speedQuery(m);
+    SettingsDisplay::speedQuery(display, machine->currentMachineId(), m);
+    speedLight->setMachine(m);
 }
 
 void
@@ -174,6 +190,7 @@ Settings::ensurePage(int index)
             if (display == nullptr) {
                 display = new SettingsDisplay(this);
                 placePage(PAGE_DISPLAY, display);
+                connect(display, &SettingsDisplay::speedChanged, this, &Settings::updateSpeedLight);
                 connect(machine, &SettingsMachine::currentMachineChanged, display,
                         &SettingsDisplay::onCurrentMachineChanged);
             }

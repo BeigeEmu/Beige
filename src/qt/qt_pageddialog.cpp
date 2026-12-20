@@ -23,6 +23,7 @@
 #include <QFontMetrics>
 #include <QIcon>
 #include <QLayout>
+#include <QVBoxLayout>
 
 PagedDialogStack::PagedDialogStack(QWidget *parent)
     : QStackedWidget(parent)
@@ -159,6 +160,17 @@ void
 PagedDialog::setFitCurrentPage(bool enabled)
 {
     ui->stackedWidget->setFitCurrentPage(enabled);
+}
+
+void
+PagedDialog::setFooterWidget(QWidget *widget)
+{
+    auto *row = new QHBoxLayout;
+
+    layout()->removeWidget(ui->buttonBox);
+    row->addWidget(widget, 1);
+    row->addWidget(ui->buttonBox);
+    static_cast<QVBoxLayout *>(layout())->addLayout(row);
 }
 
 void

@@ -56,6 +56,9 @@ protected:
     /* Grows the dialog if a page added after it was shown needs more room. */
     void growToFitPages();
 
+    /* Puts a widget beside the dialog's buttons, shown with every page. */
+    void setFooterWidget(QWidget *widget);
+
     void showEvent(QShowEvent *event) override;
 
 private:

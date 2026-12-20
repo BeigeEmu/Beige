@@ -193,6 +193,8 @@ add_library(ui STATIC
     qt_preferencesmanager.ui
 
     qt_settings.cpp
+    qt_speedlight.cpp
+    qt_speedlight.hpp
     qt_settings.hpp
 
     qt_settingsmachine.cpp

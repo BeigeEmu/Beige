@@ -15,6 +15,7 @@
 #
 
 add_library(vid OBJECT
+    hostspeed_gpu.c
 
     # Video Core
     agpgart.c
@@ -497,9 +498,11 @@ if(R128_VULKAN_INCLUDE_DIR)
     target_compile_definitions(vid PRIVATE SAVAGE_GPU_HAVE_VULKAN)
     target_sources(vid PRIVATE vid_s3_savage_vk.c)
     # The NVIDIA lanes (NV1, RIVA 128, RIVA TNT/NV10) share their Vulkan plumbing,
-    # nv/nv_gpu_vk.c, and nothing else uses it: every other card has its own copy,
+    # nv/nv_gpu_vk.c, and no other card uses it: every other card has its own copy,
     # so a change to one needs no tests of another's cards
     target_sources(vid PRIVATE nv/nv_gpu_vk.c)
+    # The host speed test (hostspeed_gpu.c) runs its batches through it too
+    target_compile_definitions(vid PRIVATE HOSTSPEED_HAVE_VULKAN)
     target_sources(vid PRIVATE
         vid_alliance_vk.c
         vid_ati_mach64_vk.c

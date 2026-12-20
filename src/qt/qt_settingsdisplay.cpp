@@ -279,24 +279,28 @@ SettingsDisplay::configureVideoCard(int slot)
         gfxcard_cfg_changed[slot] |= DeviceConfig::ConfigureDevice(machine_get_vid_device(machineId));
     else
         gfxcard_cfg_changed[slot] |= DeviceConfig::ConfigureDevice(video_card_getdevice(card), slot + 1);
+    emit speedChanged();
 }
 
 void
 SettingsDisplay::on_pushButtonConfigureVoodoo_clicked()
 {
     voodoo_cfg_changed |= DeviceConfig::ConfigureDevice(&voodoo_device);
+    emit speedChanged();
 }
 
 void
 SettingsDisplay::on_pushButtonConfigurePowerVR_clicked()
 {
     powervr_cfg_changed |= DeviceConfig::ConfigureDevice(&powervr_pcx_device);
+    emit speedChanged();
 }
 
 void
 SettingsDisplay::on_checkBoxPowerVR_stateChanged(int state)
 {
     ui->pushButtonConfigurePowerVR->setEnabled(state == Qt::Checked);
+    emit speedChanged();
 }
 
 void
@@ -413,6 +417,54 @@ SettingsDisplay::updateAccelerators()
         accelerator.checkBox->setVisible(available);
         accelerator.configureButton->setVisible(available);
     }
+
+    emit speedChanged();
+}
+
+void
+SettingsDisplay::speedQuery(const SettingsDisplay *page, int machineId, SpeedLight::Machine &m)
+{
+    auto &q   = m.query;
+    auto  add = [&](const device_t *device, int instance) {
+        if ((device == nullptr) || (device->internal_name == nullptr) || (q.videos >= HOSTSPEED_VIDEO_MAX))
+            return;
+
+        hostspeed_video_t &v = q.video[q.videos];
+        v                    = {};
+        v.name               = device->internal_name;
+
+        device_context_t context;
+        device_set_context(&context, device, instance);
+        for (auto *option = device->config; (option != nullptr) && (option->type != CONFIG_END); ++option) {
+            if (option->name == nullptr)
+                continue;
+            if (!strcmp(option->name, "gpu_raster")) {
+                v.has_3d = 1;
+                v.gpu    = config_get_int(context.name, option->name, option->default_int);
+            } else if ((device == &voodoo_device) && !strcmp(option->name, "type")) {
+                const QString board = config_get_string(context.name, option->name, const_cast<char *>(option->default_string));
+                v.type              = board.endsWith("_2") ? 2 : 0;
+            }
+        }
+        m.videoNames[q.videos] = DeviceConfig::DeviceName(device, device->internal_name, 0);
+        q.videos++;
+    };
+
+    for (int slot = 0; slot < GFXCARD_MAX; slot++) {
+        const int card = (page != nullptr) ? page->videoCard[slot] : gfxcard[slot];
+
+        if (card == VID_INTERNAL)
+            add(machine_get_vid_device(machineId), 0);
+        else
+            add(video_card_getdevice(card), slot + 1);
+    }
+
+    if (machine_has_bus(machineId, MACHINE_BUS_PCI) > 0) {
+        if ((page != nullptr) ? page->ui->checkBoxVoodoo->isChecked() : (voodoo_enabled != 0))
+            add(&voodoo_device, 0);
+        if ((page != nullptr) ? page->ui->checkBoxPowerVR->isChecked() : (powervr_enabled != 0))
+            add(&powervr_pcx_device, 0);
+    }
 }
 
 bool
@@ -428,6 +480,7 @@ void
 SettingsDisplay::on_checkBoxVoodoo_stateChanged(int state)
 {
     ui->pushButtonConfigureVoodoo->setEnabled(state == Qt::Checked);
+    emit speedChanged();
 }
 
 void
