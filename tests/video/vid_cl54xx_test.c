@@ -947,6 +947,386 @@ test_overlay(void)
     crtc(0x1a, 0);
 }
 
+/* A video window 160 x 32 at 16,10 of a 320-pixel 8-bit picture, 1:1, from src. */
+static void
+window(int fmt, uint32_t src, int pitch)
+{
+    crtc(0x31, 0);
+    crtc(0x32, 0);
+    crtc(0x33, 16 / 4);
+    crtc(0x34, 160 / 4);
+    crtc(0x35, 0);
+    crtc(0x36, 0);
+    crtc(0x37, 10);
+    crtc(0x38, 41);
+    crtc(0x39, 0);
+    crtc(0x3a, (src >> 2) & 255);
+    crtc(0x3b, (src >> 10) & 255);
+    crtc(0x3c, (src >> 18) & 15);
+    crtc(0x3d, pitch >> 3);
+    crtc(0x3e, 0x01 | (fmt << 1));
+}
+
+static int
+clamp8(int v)
+{
+    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
+}
+
+static uint32_t
+yuv(int y, int u, int v)
+{
+    const int l = (298 * (y - 16)) >> 8;
+
+    u -= 128;
+    v -= 128;
+    return (clamp8(l + ((409 * v) >> 8)) << 16) | (clamp8(l - ((100 * u + 208 * v) >> 8)) << 8) | clamp8(l + ((516 * u) >> 8));
+}
+
+static int
+plane(int p, int x, int y)
+{
+    return (p == 0) ? ((x * 3 + y * 5) % 250) : ((p == 1) ? (40 + ((x * 7 + y * 11) % 180)) : (50 + ((x * 13 + y * 3) % 160)));
+}
+
+/* What is in the window against the planes: step the pixels of a source pixel, left its first one. */
+static void
+window_is(const char *what, int left, int cw, int ch)
+{
+    int bad = 0;
+
+    run_frames(3);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 160; x++) {
+            const uint32_t w = yuv(plane(0, x, y), plane(1, x / cw, y / ch), plane(2, x / cw, y / ch));
+
+            if ((pixel(left + x, y + 10) != w) && !bad++)
+                CHECK(0, "%s at %d,%d: %06x not %06x", what, x, y, pixel(left + x, y + 10), w);
+        }
+    checks++;
+}
+
+/* The fourth aperture of the 5446 and 5480, the "video aperture", in its modes; CR5D; the 5480's
+   YUV 4:2:0 window. */
+static void
+test_video_aperture(void)
+{
+    const uint32_t ap   = 0xc00000;
+    const int      c5480 = (id == CIRRUS_ID_CLGD5480);
+    const uint32_t mask = sv->vram_mask;
+
+    if (id < CIRRUS_ID_CLGD5436)
+        return;
+    set_mode(0x01, 0, 40, 0);
+    cl->linear_mask   = 0x3fffff;
+    cl->aperture_mask = 3;
+    if (id < CIRRUS_ID_CLGD5446) { /* the 5436's is reserved */
+        sv->vram[0x30000] = 0x5a;
+        gd54xx_writeb_linear(ap + 0x30000, 0x11, cl);
+        CHECK((sv->vram[0x30000] == 0x5a) && (gd54xx_readb_linear(ap + 0x30000, cl) == 0xff), "reserved");
+        return;
+    }
+    crtc(0x3e, 0);
+    crtc(0x3f, 0);
+    if (c5480)
+        crtc(0x63, 0);
+
+    /* CR3F bit 4 clear: the frame buffer as it is, in every size and write mode. */
+    gd54xx_writel_linear(ap + 0x30000, 0x44332211, cl);
+    gd54xx_writew_linear(ap + 0x30004, 0x6655, cl);
+    gd54xx_writeb_linear(ap + 0x30006, 0x77, cl);
+    for (int i = 0; i < 7; i++)
+        CHECK(sv->vram[0x30000 + i] == 0x11 * (i + 1), "plain %d: %02x", i, sv->vram[0x30000 + i]);
+    CHECK(gd54xx_readl_linear(ap + 0x30000, cl) == 0x44332211, "plain readl");
+    CHECK(gd54xx_readw_linear(ap + 0x30004, cl) == 0x6655, "plain readw");
+    CHECK(gd54xx_readb_linear(ap + 0x30006, cl) == 0x77, "plain readb");
+
+    /* BT.601's red, yellow and blue, in UYVY, as the colours they are. */
+    for (int i = 0; i < 3; i++) {
+        static const uint32_t bar[3] = { 0x51f0515a, 0xd292d210, 0x296e29f0 };
+
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 168; x += 2)
+                gd54xx_writel_linear(ap + 0x30000 + y * 512 + x * 2, bar[i], cl);
+        window(0, 0x30000, 512);
+        run_frames(3);
+        const uint32_t c = pixel(60, 20);
+        const int      cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+        CHECK((i == 0) ? ((cr > 250) && (cg < 4) && (cb < 4)) :
+              (i == 1) ? ((cr > 250) && (cg > 250) && (cb < 4)) : ((cr < 4) && (cg < 4) && (cb > 250)), "bar %d: %06x", i, c);
+    }
+
+    /* A packed picture through it, and CR5D: the window two bytes on, then the picture too. */
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 168; x += 2)
+            gd54xx_writel_linear(ap + 0x30000 + y * 512 + x * 2,
+                                 plane(1, x / 2, y) | (plane(0, x, y) << 8) | (plane(2, x / 2, y) << 16) | ((uint32_t) plane(0, x + 1, y) << 24), cl);
+    window(0, 0x30000, 512);
+    window_is("packed", 16, 2, 1);
+    crtc(0x5d, 0x02);
+    window_is("CR5D bits 1-0", 18, 2, 1);
+    crtc(0x5d, 0x30);
+    run_frames(3);
+    CHECK((pixel(16 + 162, 12) == yuv(plane(0, 162, 2), plane(1, 81, 2), plane(2, 81, 2))) &&
+          (pixel(16 + 163, 12) == want(8, 12 * 320 + 179)), "CR5D bits 5-4: %06x %06x", pixel(178, 12), pixel(179, 12));
+    crtc(0x5d, 0x00);
+    crtc(0x3a, (0x30000 >> 2) & 255);
+    window(4, 0x30000, 512);
+    crtc(0x5d, 0x08);
+    run_frames(3);
+    {
+        const uint32_t v = sv->vram[0x30002] | (sv->vram[0x30003] << 8);
+        const uint32_t w = (((v << 3) & 0xf8) | ((v >> 2) & 7)) | (((v << 6) & 0xf800) | ((v << 1) & 0x700)) |
+                           (((v << 9) & 0xf80000) | ((v << 4) & 0x70000));
+
+        CHECK(pixel(16, 10) == w, "CR5D bits 3-2: %06x not %06x", pixel(16, 10), w);
+    }
+    crtc(0x5d, 0x00);
+    crtc(0x3e, 0);
+
+    if (!c5480) {
+        /* The planar assist: figure 9-1's places, then a picture of three planes. */
+        const uint32_t base = 0x20000;
+
+        memset(&sv->vram[0x100000 & mask], 0, 16);
+        crtc(0x3f, 0x10);
+        gd54xx_writel_linear(ap + 0x100000, 0x04030201, cl);
+        gd54xx_writel_linear(ap + 0x180000, 0x14131211, cl);
+        gd54xx_writel_linear(ap + 0x1c0000, 0x24232221, cl);
+        {
+            static const uint8_t to[12] = { 1, 2, 0x11, 0x21, 3, 4, 0x12, 0x22, 0, 0, 0x13, 0x23 };
+
+            for (int i = 0; i < 12; i++)
+                CHECK(sv->vram[(0x100000 + i) & mask] == to[i], "figure 9-1, %d: %02x", i, sv->vram[(0x100000 + i) & mask]);
+        }
+        CHECK(gd54xx_readl_linear(ap + 0x180000, cl) == 0x14131211, "the V plane read back");
+        for (int y = 0; y < 32; y++) {
+            for (int x = 0; x < 160; x += 4)
+                gd54xx_writel_linear(ap + base / 2 + y * 256 + x,
+                                     plane(0, x, y) | (plane(0, x + 1, y) << 8) | (plane(0, x + 2, y) << 16) | ((uint32_t) plane(0, x + 3, y) << 24), cl);
+            for (int x = 0; x < 80; x++) {
+                gd54xx_writeb_linear(ap + 0xc0000 + base / 4 + y * 128 + x, plane(1, x, y / 2), cl);
+                gd54xx_writeb_linear(ap + 0x80000 + base / 4 + y * 128 + x, plane(2, x, y / 2), cl);
+            }
+        }
+        window(0, base, 512);
+        window_is("planar", 16, 2, 2);
+        crtc(0x3e, 0);
+    } else {
+        /* The 4:2:0 assist: U to the even bytes, V to the odd ones. */
+        const uint32_t ybase  = 0x20000;
+        const uint32_t uvbase = 0x28000;
+
+        crtc(0x63, 0x01);
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 160; x++)
+                gd54xx_writeb_linear(ybase + y * 256 + x, plane(0, x, y), cl);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 80; x += 2) {
+                gd54xx_writew_linear(ap + uvbase / 2 + y * 128 + x, plane(1, x, y) | (plane(1, x + 1, y) << 8), cl);
+                gd54xx_writew_linear(ap + 0x200000 + uvbase / 2 + y * 128 + x, plane(2, x, y) | (plane(2, x + 1, y) << 8), cl);
+            }
+        CHECK((sv->vram[uvbase] == plane(1, 0, 0)) && (sv->vram[uvbase + 1] == plane(2, 0, 0)), "U and V together");
+        window(3, ybase, 256);
+        crtc(0x4c, 0x10);
+        crtc(0x3a, (uvbase >> 2) & 255);
+        crtc(0x3b, (uvbase >> 10) & 255);
+        crtc(0x3c, (uvbase >> 18) & 15);
+        out(0x3d4, 0x3b);
+        CHECK(in(0x3d5) == ((uvbase >> 10) & 255), "CR3B of the chrominance: %02x", in(0x3d5));
+        crtc(0x4c, 0x00);
+        out(0x3d4, 0x3b);
+        CHECK(in(0x3d5) == ((ybase >> 10) & 255), "CR3B of the luminance: %02x", in(0x3d5));
+        window_is("4:2:0", 16, 2, 2);
+
+        /* From Window 1 Source 2. */
+        crtc(0x66, 0x40);
+        crtc(0x5e, 0x10);
+        crtc(0x3a, 0x55);
+        crtc(0x60, (ybase >> 2) & 255);
+        crtc(0x61, (ybase >> 10) & 255);
+        crtc(0x63, (ybase >> 14) & 0xf0);
+        crtc(0x4c, 0x10);
+        crtc(0x60, (uvbase >> 2) & 255);
+        crtc(0x61, (uvbase >> 10) & 255);
+        crtc(0x63, (uvbase >> 14) & 0xf0);
+        crtc(0x4c, 0x00);
+        window_is("4:2:0 from source 2", 16, 2, 2);
+        crtc(0x5e, 0);
+        crtc(0x66, 0);
+        crtc(0x3e, 0);
+    }
+
+    /* Decimation, RGB: the low word of every dword, at half the offset, CR3F bit 0 for A21. */
+    memset(&sv->vram[0x10000], 0xee, 64);
+    crtc(0x3e, 4 << 1);
+    crtc(0x3f, 0x10);
+    for (int i = 0; i < 8; i++)
+        gd54xx_writel_linear(ap + 0x20000 + i * 4, (0x2001 + i * 2) * 0x10000u + 0x2000 + i * 2, cl);
+    for (int i = 0; i < 8; i++)
+        CHECK((sv->vram[0x10000 + i * 2] | (sv->vram[0x10001 + i * 2] << 8)) == 0x2000 + i * 2, "one of two, %d", i);
+    CHECK(sv->vram[0x10010] == 0xee, "... and no more");
+    gd54xx_writew_linear(ap + 0x20020, 0x1234, cl);
+    gd54xx_writew_linear(ap + 0x20022, 0x5678, cl);
+    gd54xx_writeb_linear(ap + 0x20024, 0x99, cl);
+    CHECK((sv->vram[0x10010] == 0x34) && (sv->vram[0x10011] == 0x12) && (sv->vram[0x10012] == 0xee), "words, no bytes");
+    if (mask >= 0x3fffff) {
+        crtc(0x3f, 0x11);
+        sv->vram[0x210000] = 0;
+        gd54xx_writew_linear(ap + 0x20000, 0xabcd, cl);
+        CHECK(sv->vram[0x210000] == 0xcd, "CR3F bit 0");
+    }
+    if (c5480) {
+        memset(&sv->vram[0x8000], 0xee, 64);
+        crtc(0x3f, 0x10);
+        crtc(0x63, 0x02);
+        for (int i = 0; i < 8; i++)
+            gd54xx_writel_linear(ap + 0x20000 + i * 4, (0x2001 + i * 2) * 0x10000u + 0x2000 + i * 2, cl);
+        for (int i = 0; i < 4; i++)
+            CHECK((sv->vram[0x8000 + i * 2] | (sv->vram[0x8001 + i * 2] << 8)) == 0x2000 + i * 4, "one of four, %d", i);
+        CHECK(sv->vram[0x8008] == 0xee, "... and no more");
+        /* YUV 4:2:2: both colours and every second pixel's Y. */
+        crtc(0x63, 0x00);
+        crtc(0x3f, 0x18);
+        gd54xx_writel_linear(ap + 0x20000, 0x40302010, cl);
+        gd54xx_writel_linear(ap + 0x20004, 0x80706050, cl);
+        CHECK((sv->vram[0x10000] == 0x10) && (sv->vram[0x10001] == 0x20) && (sv->vram[0x10002] == 0x70) && (sv->vram[0x10003] == 0x60),
+              "YUV: %02x %02x %02x %02x", sv->vram[0x10000], sv->vram[0x10001], sv->vram[0x10002], sv->vram[0x10003]);
+    }
+    crtc(0x3e, 0);
+    crtc(0x3f, 0);
+}
+
+/* SR12 bit 6 on the 5480: a direct colour picture through three tables of 8 bits. */
+static void
+test_gamma(void)
+{
+    int bad = 0;
+
+    if (id != CIRRUS_ID_CLGD5480)
+        return;
+    set_mode(0x05, 0xc5, 120, 0);
+    seq(0x12, 0x40);
+    out(0x3c8, 0);
+    for (int i = 0; i < 256; i++) {
+        out(0x3c9, i ^ 0xff);
+        out(0x3c9, i);
+        out(0x3c9, (i * 3) & 0xff);
+    }
+    run_frames(3);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 320; x++) {
+            const uint8_t *v = &sv->vram[y * 960 + x * 3];
+            const uint32_t w = ((uint32_t) (v[2] ^ 0xff) << 16) | (v[1] << 8) | ((v[0] * 3) & 0xff);
+
+            if ((pixel(x, y) != w) && !bad++)
+                CHECK(0, "gamma at %d,%d: %06x not %06x", x, y, pixel(x, y), w);
+        }
+    checks++;
+    out(0x3c7, 200);
+    CHECK(in(0x3c9) == (200 ^ 0xff), "8 bits read back");
+    in(0x3c9);
+    in(0x3c9);
+    seq(0x12, 0);
+    out(0x3c8, 0);
+    for (int i = 0; i < 256; i++) {
+        out(0x3c9, i & 63);
+        out(0x3c9, (i >> 2) & 63);
+        out(0x3c9, (i * 5) & 63);
+    }
+    set_mode(0x01, 0, 40, 0);
+    run_frames(3);
+    CHECK(pixel(5, 5) == want(8, 5 * 320 + 5), "6 bits again");
+}
+
+static int
+gr_rd(int idx)
+{
+    out(0x3ce, idx);
+    return in(0x3cf);
+}
+
+static void
+gr_wr(int idx, int v)
+{
+    out(0x3ce, idx);
+    out(0x3cf, v);
+}
+
+/* With the 5480's DAC clock doubled (GR18 bit 5) the video window has a pixel for every two. */
+static void
+test_doubled_zoom(void)
+{
+    static uint32_t ref[32][160];
+    int             bad = 0;
+
+    if (id != CIRRUS_ID_CLGD5480)
+        return;
+    set_mode(0x01, 0, 40, 0);
+    for (int i = 0; i < 0x8000; i++)
+        sv->vram[0x40000 + i] = (uint8_t) (i * 7 + (i >> 6));
+    window(0, 0x40000, 320);
+    crtc(0x31, 0x80);
+    run_frames(3);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 160; x++)
+            ref[y][x] = pixel(16 + x, y + 10);
+    crtc(0x31, 0);
+    run_frames(3);
+    CHECK(pixel(16 + 40, 14) != ref[4][40], "not zoomed");
+    gr_wr(0x18, 0x20);
+    run_frames(3);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 160; x++)
+            bad += pixel(16 + x, y + 10) != ref[y][x];
+    CHECK(!bad, "doubled: %d pixels differ", bad);
+    gr_wr(0x18, 0);
+    crtc(0x3e, 0);
+}
+
+/* What the graphics controller's extensions read back. */
+static void
+test_gr_readback(void)
+{
+    const int g46 = (id == CIRRUS_ID_CLGD5446) || (id == CIRRUS_ID_CLGD5480);
+    const int m18 = (id == CIRRUS_ID_CLGD5480) ? 0xe8 : (((id == CIRRUS_ID_CLGD5446) || (id == CIRRUS_ID_CLGD5436)) ? 0x7f :
+                    ((id == CIRRUS_ID_CLGD5430) ? 0x03 : -1));
+
+    gr_wr(0x18, 0x5a);
+    if (m18 >= 0)
+        CHECK(gr_rd(0x18) == (0x5a & m18), "GR18 %02x", gr_rd(0x18));
+    gr_wr(0x18, 0);
+    if (m18 >= 0)
+        CHECK(gr_rd(0x18) == 0, "GR18 %02x", gr_rd(0x18));
+    if (g46) {
+        int seen = 0;
+
+        for (int i = 0x19; i <= 0x1f; i++) {
+            gr_wr(i, 0x35 + i);
+            CHECK(gr_rd(i) == 0x35 + i, "GR%02x %02x", i, gr_rd(i));
+            gr_wr(i, 0);
+        }
+        gr_wr(0x17, 0x64);
+        CHECK((gr_rd(0x17) & 0xfc) == 0x64, "GR17 %02x", gr_rd(0x17));
+        gr_wr(0x17, 0);
+        for (int i = 0; i < 400; i++) {
+            const int l = ((gr_rd(0x17) & 3) << 8) | gr_rd(0x16);
+
+            CHECK(l == (sv->vc & 0x3ff), "line %d not %d", l, sv->vc);
+            seen |= l;
+            sv->timer.callback(sv->timer.priv);
+        }
+        CHECK(seen > 0x3f, "the line counter moves: %x", seen);
+    }
+    if (id == CIRRUS_ID_CLGD5480) {
+        gr_wr(0x3a, 0x77);
+        CHECK(gr_rd(0x3a) == 0x77, "GR3A %02x", gr_rd(0x3a));
+        gr_wr(0x44, 0x9c);
+        gr_wr(0x45, 0x05);
+        CHECK((gr_rd(0x44) == 0x9c) && (gr_rd(0x45) == 0x05), "GR44/45 %02x %02x", gr_rd(0x44), gr_rd(0x45));
+    }
+}
+
 static void
 test_vga(void)
 {
@@ -1399,6 +1779,10 @@ main(int argc, char **argv)
             test_clock();
             test_acumos();
             test_overlay();
+            test_video_aperture();
+            test_gamma();
+            test_gr_readback();
+            test_doubled_zoom();
             test_wrap();
             test_memory();
             test_blitter();

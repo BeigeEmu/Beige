@@ -336,6 +336,8 @@ typedef struct gd54xx_t {
         uint8_t  colorkeycompare;
         int      region1size;
         int      region2size;
+        int      start;  /* CR5D bits 3-2: the window's first byte */
+        int      yyvu;   /* 5446, CR3F bit 4: the planar assist's byte order */
         int      colorkeymode;
         uint32_t ck;
     } overlay;
@@ -405,10 +407,16 @@ typedef struct gd54xx_t {
         uint32_t addr;
         int      ov_ena; /* the video window */
         uint32_t ov_addr;
+        uint32_t ov_uvaddr;
         uint32_t ov_pitch;
         int      ov_new; /* CR37 was written: CR31 to CR39 change over */
     } shown;
     struct gd54xx_overlay_t ov_shown;
+
+    /* Beige: the 5480's YUV 4:2:0 window: CR3A-CR3C and CR60, CR61, CR63 of the chrominance
+       matrix (reached while CR4C bit 4 is set) and the address they give, in dwords. */
+    uint8_t  uv_regs[6];
+    uint32_t ov_uvaddr;
 } gd54xx_t;
 
 static video_timings_t timing_gd54xx_isa = { .type = VIDEO_ISA,
@@ -472,43 +480,6 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
             x = ((x) < 0) ? 0 : 0xff; \
     } while (0)
 
-#define DECODE_YCbCr()                      \
-    do {                                    \
-        int c;                              \
-                                            \
-        for (c = 0; c < 2; c++) {           \
-            uint8_t y1, y2;                 \
-            int8_t  Cr, Cb;                 \
-            int     dR, dG, dB;             \
-                                            \
-            y1 = src[0];                    \
-            Cr = src[1] - 0x80;             \
-            y2 = src[2];                    \
-            Cb = src[3] - 0x80;             \
-            src += 4;                       \
-                                            \
-            dR = (359 * Cr) >> 8;           \
-            dG = (88 * Cb + 183 * Cr) >> 8; \
-            dB = (453 * Cb) >> 8;           \
-                                            \
-            r[x_write] = y1 + dR;           \
-            CLAMP(r[x_write]);              \
-            g[x_write] = y1 - dG;           \
-            CLAMP(g[x_write]);              \
-            b[x_write] = y1 + dB;           \
-            CLAMP(b[x_write]);              \
-                                            \
-            r[x_write + 1] = y2 + dR;       \
-            CLAMP(r[x_write + 1]);          \
-            g[x_write + 1] = y2 - dG;       \
-            CLAMP(g[x_write + 1]);          \
-            b[x_write + 1] = y2 + dB;       \
-            CLAMP(b[x_write + 1]);          \
-                                            \
-            x_write = (x_write + 2) & 7;    \
-        }                                   \
-    } while (0)
-
 /* Beige: the components the chroma key compares (CL-GD5446 TRM 9.5.8.2): Y, U, V for YUV video,
    red, green, blue (after the palette for 8-bit LUT) for RGB video. */
 #define CK_SET(i, k0, k1, k2)  \
@@ -519,9 +490,11 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
     } while (0)
 
 /*Both YUV formats are untested*/
+/* Beige: r[] is the pixel's low byte, so blue, and b[] red, as the RGB formats below have them: YUV
+   video had them the other way round (blue skin), and 309 for BT.601's 1.596 x 256 = 409. */
 #define DECODE_YUV211()                  \
     do {                                 \
-        uint8_t y1, y2, y3, y4;          \
+        int     y1, y2, y3, y4;          \
         int8_t  U, V;                    \
         int     dR, dG, dB;              \
                                          \
@@ -537,78 +510,100 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
         CK_SET(x_write + 3, src[5], src[0], src[3]); \
         src += 6;                        \
                                          \
-        dR = (309 * V) >> 8;             \
+        dR = (409 * V) >> 8;             \
         dG = (100 * U + 208 * V) >> 8;   \
         dB = (516 * U) >> 8;             \
                                          \
-        r[x_write] = y1 + dR;            \
+        r[x_write] = y1 + dB;            \
         CLAMP(r[x_write]);               \
         g[x_write] = y1 - dG;            \
         CLAMP(g[x_write]);               \
-        b[x_write] = y1 + dB;            \
+        b[x_write] = y1 + dR;            \
         CLAMP(b[x_write]);               \
                                          \
-        r[x_write + 1] = y2 + dR;        \
+        r[x_write + 1] = y2 + dB;        \
         CLAMP(r[x_write + 1]);           \
         g[x_write + 1] = y2 - dG;        \
         CLAMP(g[x_write + 1]);           \
-        b[x_write + 1] = y2 + dB;        \
+        b[x_write + 1] = y2 + dR;        \
         CLAMP(b[x_write + 1]);           \
                                          \
-        r[x_write + 2] = y3 + dR;        \
+        r[x_write + 2] = y3 + dB;        \
         CLAMP(r[x_write + 2]);           \
         g[x_write + 2] = y3 - dG;        \
         CLAMP(g[x_write + 2]);           \
-        b[x_write + 2] = y3 + dB;        \
+        b[x_write + 2] = y3 + dR;        \
         CLAMP(b[x_write + 2]);           \
                                          \
-        r[x_write + 3] = y4 + dR;        \
+        r[x_write + 3] = y4 + dB;        \
         CLAMP(r[x_write + 3]);           \
         g[x_write + 3] = y4 - dG;        \
         CLAMP(g[x_write + 3]);           \
-        b[x_write + 3] = y4 + dB;        \
+        b[x_write + 3] = y4 + dR;        \
         CLAMP(b[x_write + 3]);           \
                                          \
         x_write = (x_write + 4) & 7;     \
     } while (0)
 
-#define DECODE_YUV422()                      \
-    do {                                     \
-        int c;                               \
-                                             \
-        for (c = 0; c < 2; c++) {            \
-            uint8_t y1, y2;                  \
-            int8_t  U, V;                    \
-            int     dR, dG, dB;              \
-                                             \
-            U  = src[0] - 0x80;              \
-            y1 = (298 * (src[1] - 16)) >> 8; \
-            V  = src[2] - 0x80;              \
-            y2 = (298 * (src[3] - 16)) >> 8; \
-            CK_SET(x_write, src[1], src[0], src[2]);     \
-            CK_SET(x_write + 1, src[3], src[0], src[2]); \
-            src += 4;                        \
-                                             \
-            dR = (309 * V) >> 8;             \
-            dG = (100 * U + 208 * V) >> 8;   \
-            dB = (516 * U) >> 8;             \
-                                             \
-            r[x_write] = y1 + dR;            \
-            CLAMP(r[x_write]);               \
-            g[x_write] = y1 - dG;            \
-            CLAMP(g[x_write]);               \
-            b[x_write] = y1 + dB;            \
-            CLAMP(b[x_write]);               \
-                                             \
-            r[x_write + 1] = y2 + dR;        \
-            CLAMP(r[x_write + 1]);           \
-            g[x_write + 1] = y2 - dG;        \
-            CLAMP(g[x_write + 1]);           \
-            b[x_write + 1] = y2 + dB;        \
-            CLAMP(b[x_write + 1]);           \
-                                             \
-            x_write = (x_write + 2) & 7;     \
-        }                                    \
+#define DECODE_YUV422(ou, oy1, ov_, oy2, flip)                \
+    do {                                                      \
+        int c;                                                \
+                                                              \
+        for (c = 0; c < 2; c++) {                             \
+            int     y1, y2;                                   \
+            int8_t  U, V;                                     \
+            int     dR, dG, dB;                               \
+                                                              \
+            U  = (src[ou] ^ (flip)) - 0x80;                   \
+            y1 = (298 * (src[oy1] - 16)) >> 8;                \
+            V  = (src[ov_] ^ (flip)) - 0x80;                  \
+            y2 = (298 * (src[oy2] - 16)) >> 8;                \
+            CK_SET(x_write, src[oy1], src[ou], src[ov_]);     \
+            CK_SET(x_write + 1, src[oy2], src[ou], src[ov_]); \
+            src += 4;                                         \
+                                                              \
+            dR = (409 * V) >> 8;                              \
+            dG = (100 * U + 208 * V) >> 8;                    \
+            dB = (516 * U) >> 8;                              \
+                                                              \
+            r[x_write] = y1 + dB;                             \
+            CLAMP(r[x_write]);                                \
+            g[x_write] = y1 - dG;                             \
+            CLAMP(g[x_write]);                                \
+            b[x_write] = y1 + dR;                             \
+            CLAMP(b[x_write]);                                \
+                                                              \
+            r[x_write + 1] = y2 + dB;                         \
+            CLAMP(r[x_write + 1]);                            \
+            g[x_write + 1] = y2 - dG;                         \
+            CLAMP(g[x_write + 1]);                            \
+            b[x_write + 1] = y2 + dR;                         \
+            CLAMP(b[x_write + 1]);                            \
+                                                              \
+            x_write = (x_write + 2) & 7;                      \
+        }                                                     \
+    } while (0)
+
+/* Beige: the CL-GD5480's YUV 4:2:0 (TRM 9.4.1.8): a byte of Y a pixel from the luminance matrix,
+   a U and V pair for two pixels (and two lines) from the chrominance matrix at uv. */
+#define DECODE_YUV420()                                      \
+    do {                                                     \
+        for (int c = 0; c < 4; c++) {                        \
+            const uint8_t *cc = &uv[c & 2];                  \
+            const int8_t   U  = cc[0] - 0x80;                \
+            const int8_t   V  = cc[1] - 0x80;                \
+            const int      y  = (298 * (src[c] - 16)) >> 8;  \
+            CK_SET(x_write + c, src[c], cc[0], cc[1]);       \
+            r[x_write + c] = y + ((516 * U) >> 8);           \
+            CLAMP(r[x_write + c]);                           \
+            g[x_write + c] = y - ((100 * U + 208 * V) >> 8); \
+            CLAMP(g[x_write + c]);                           \
+            b[x_write + c] = y + ((409 * V) >> 8);           \
+            CLAMP(b[x_write + c]);                           \
+        }                                                    \
+        src += 4;                                            \
+        uv += 4;                                             \
+        x_write = (x_write + 4) & 7;                         \
     } while (0)
 
 #define DECODE_RGB555()                                                      \
@@ -668,53 +663,65 @@ gd54xx_normal_blit(uint32_t count, gd54xx_t *gd54xx, svga_t *svga);
 /* Beige: 8-bpp AccuPak (CL-GD5446 TRM 9.3.2.4): four pixels in a dword, Y0-Y3
    5 bits each in 16:12, 21:17, 26:22, 31:27, a shared U in 11:6 and V in 5:0
    (excess 128), expanded to YUV 4:2:2 before the colour space conversion. */
-#define DECODE_ACCUPAK()                                                                       \
-    do {                                                                                       \
+#define DECODE_ACCUPAK(flip)                                                                     \
+    do {                                                                                         \
         const uint32_t pk = src[0] | (src[1] << 8) | (src[2] << 16) | ((uint32_t) src[3] << 24); \
-        const int8_t   U  = (int8_t) (((pk >> 4) & 0xfc) - 0x80);                                \
-        const int8_t   V  = (int8_t) (((pk << 2) & 0xfc) - 0x80);                                \
-        const int      dR = (309 * V) >> 8;                                                    \
-        const int      dG = (100 * U + 208 * V) >> 8;                                          \
-        const int      dB = (516 * U) >> 8;                                                    \
-                                                                                               \
-        src += 4;                                                                              \
-        for (int c = 0; c < 4; c++) {                                                          \
-            const uint8_t yy = ((pk >> (12 + 5 * c)) & 0x1f) << 3;                             \
-            const int     y  = (298 * (yy - 16)) >> 8;                                         \
-                                                                                               \
-            CK_SET(x_write + c, yy, U + 0x80, V + 0x80);                                       \
-            r[x_write + c] = y + dR;                                                           \
-            CLAMP(r[x_write + c]);                                                             \
-            g[x_write + c] = y - dG;                                                           \
-            CLAMP(g[x_write + c]);                                                             \
-            b[x_write + c] = y + dB;                                                           \
-            CLAMP(b[x_write + c]);                                                             \
-        }                                                                                      \
-        x_write = (x_write + 4) & 7;                                                           \
+        const int8_t   U  = (int8_t) ((((pk >> 4) & 0xfc) ^ (flip)) - 0x80);                     \
+        const int8_t   V  = (int8_t) ((((pk << 2) & 0xfc) ^ (flip)) - 0x80);                     \
+        const int      dR = (409 * V) >> 8;                                                      \
+        const int      dG = (100 * U + 208 * V) >> 8;                                            \
+        const int      dB = (516 * U) >> 8;                                                      \
+                                                                                                 \
+        src += 4;                                                                                \
+        for (int c = 0; c < 4; c++) {                                                            \
+            const uint8_t yy = ((pk >> (12 + 5 * c)) & 0x1f) << 3;                               \
+            const int     y  = (298 * (yy - 16)) >> 8;                                           \
+                                                                                                 \
+            CK_SET(x_write + c, yy, U + 0x80, V + 0x80);                                         \
+            r[x_write + c] = y + dB;                                                             \
+            CLAMP(r[x_write + c]);                                                               \
+            g[x_write + c] = y - dG;                                                             \
+            CLAMP(g[x_write + c]);                                                               \
+            b[x_write + c] = y + dR;                                                             \
+            CLAMP(b[x_write + c]);                                                               \
+        }                                                                                        \
+        x_write = (x_write + 4) & 7;                                                             \
     } while (0)
 
-#define OVERLAY_SAMPLE()                \
-    do {                                \
-        switch (ov->mode) {             \
-            case 0:                     \
-                DECODE_YUV422();        \
-                break;                  \
-            case 1:                     \
-                DECODE_ACCUPAK();       \
-                break;                  \
-            case 2:                     \
-                DECODE_CLUT();          \
-                break;                  \
-            case 3:                     \
-                DECODE_YUV211();        \
-                break;                  \
-            case 4:                     \
-                DECODE_RGB555();        \
-                break;                  \
-            case 5:                     \
-                DECODE_RGB565();        \
-                break;                  \
-        }                               \
+#define OVERLAY_SAMPLE()                                                   \
+    do {                                                                   \
+        switch (ov->mode) {                                                \
+            case 0:                                                        \
+                if (ov->yyvu)                                              \
+                    DECODE_YUV422(3, 0, 2, 1, 0);                          \
+                else                                                       \
+                    DECODE_YUV422(0, 1, 2, 3, 0);                          \
+                break;                                                     \
+            case 1:                                                        \
+                DECODE_ACCUPAK(0);                                         \
+                break;                                                     \
+            case 2:                                                        \
+                DECODE_CLUT();                                             \
+                break;                                                     \
+            case 3:                                                        \
+                if (uv != NULL)                                            \
+                    DECODE_YUV420();                                       \
+                else                                                       \
+                    DECODE_YUV211();                                       \
+                break;                                                     \
+            case 4:                                                        \
+                DECODE_RGB555();                                           \
+                break;                                                     \
+            case 5:                                                        \
+                DECODE_RGB565();                                           \
+                break;                                                     \
+            case 6: /* the 5440's two's complement Cr and Cb (TRM 9.65) */ \
+                DECODE_YUV422(0, 1, 2, 3, 0x80);                           \
+                break;                                                     \
+            case 7:                                                        \
+                DECODE_ACCUPAK(0x80);                                      \
+                break;                                                     \
+        }                                                                  \
     } while (0)
 
 static int
@@ -839,13 +846,20 @@ gd54xx_mark(gd54xx_t *gd54xx, uint32_t addr)
         svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
 }
 
-/* A line of the video window: p the line's first pixel, src2 the graphics under it. */
+/* A line of the video window: p the line's first pixel, src2 the graphics under it, uvaddr the
+   line of the chrominance matrix (5480, YUV 4:2:0), in dwords. */
 static void
-gd54xx_overlay_line(const gd54xx_t *gd54xx, const struct gd54xx_overlay_t *ov, uint32_t *p, const uint8_t *src2, int width)
+gd54xx_overlay_line(const gd54xx_t *gd54xx, const struct gd54xx_overlay_t *ov, uint32_t *p, const uint8_t *src2, int width,
+                    uint32_t uvaddr)
 {
     const svga_t   *svga   = &gd54xx->svga;
     int             shift  = (svga->crtc[0x27] >= CIRRUS_ID_CLGD5446) ? 2 : 0;
     int             h_acc  = svga->overlay_latch.h_acc;
+    /* Beige: with the 5480's DAC clock doubled (GR18 bit 5) the window has a pixel per VCLK, two on
+       the screen. Not in the TRM; its Windows driver halves the zoom code then, and allows no
+       stretch below two. */
+    const int       hzoom  = ((svga->crtc[0x27] == CIRRUS_ID_CLGD5480) && (svga->gdcreg[0x18] & 0x20)) ?
+                             (ov->hzoom >> 1) : ov->hzoom;
     int             r[8];
     int             g[8];
     int             b[8];
@@ -854,7 +868,9 @@ gd54xx_overlay_line(const gd54xx_t *gd54xx, const struct gd54xx_overlay_t *ov, u
     uint8_t         c2[8];
     int             x_read = 4;
     int             x_write = 4;
-    uint8_t        *src         = &svga->vram[(svga->overlay_latch.addr << shift) & svga->vram_mask];
+    uint8_t        *src         = &svga->vram[((svga->overlay_latch.addr << shift) + ov->start) & svga->vram_mask];
+    const uint8_t  *uv          = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ?
+                                  &svga->vram[((uvaddr << shift) + (ov->start & ~1)) & svga->vram_mask] : NULL;
     int             bpp         = svga->bpp;
     int             bytesperpix = (bpp + 7) / 8;
     int             occl;
@@ -904,7 +920,7 @@ gd54xx_overlay_line(const gd54xx_t *gd54xx, const struct gd54xx_overlay_t *ov, u
         } else
             *p++ = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
 
-        h_acc += ov->hzoom;
+        h_acc += hzoom;
         if (h_acc >= 256) {
             if ((x_read ^ (x_read + 1)) & ~3)
                 OVERLAY_SAMPLE();
@@ -919,9 +935,12 @@ static void
 gd54xx_overlay_draw(svga_t *svga, int displine)
 {
     const gd54xx_t *gd54xx = (gd54xx_t *) svga->priv;
+    const uint32_t  pitch  = svga->overlay.pitch << 1;
+    const uint32_t  row    = pitch ? ((svga->overlay_latch.addr - svga->overlay.addr) / pitch) : 0;
 
     gd54xx_overlay_line(gd54xx, &gd54xx->overlay, &(svga->monitor->target_buffer->line[displine])[svga->x_add],
-                        &svga->vram[(svga->memaddr - (svga->hdisp * ((svga->bpp + 7) / 8))) & svga->vram_display_mask], svga->hdisp);
+                        &svga->vram[(svga->memaddr - (svga->hdisp * ((svga->bpp + 7) / 8))) & svga->vram_display_mask], svga->hdisp,
+                        gd54xx->ov_uvaddr + (row >> 1) * pitch);
 
     svga->overlay_latch.v_acc += gd54xx->overlay.vzoom;
     if (svga->overlay_latch.v_acc >= 256) {
@@ -973,6 +992,32 @@ gd54xx_vport_display(gd54xx_t *gd54xx)
             break;
     }
     svga->overlay.addr = gd54xx_vport_buf(svga, buf2) >> 2;
+
+    /* The 5480 (TRM 9.7.4, 9.7.12): with CR66 bit 6 the second buffer is Window 1 Source 2, and
+       the chrominance matrix of a YUV 4:2:0 window has registers of its own for both sources. */
+    if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) {
+        const uint8_t *uv  = gd54xx->uv_regs;
+        const int      src2 = buf2 && (svga->crtc[0x66] & 0x40);
+
+        if (src2) {
+            svga->overlay.addr = ((svga->crtc[0x63] & 0xf0) << 12) | (svga->crtc[0x61] << 8) | svga->crtc[0x60];
+            gd54xx->ov_uvaddr  = ((uv[5] & 0xf0) << 12) | (uv[4] << 8) | uv[3];
+        } else
+            gd54xx->ov_uvaddr  = ((uv[2] & 0x0f) << 16) | (uv[1] << 8) | uv[0];
+    }
+}
+
+/* CR4C bit 4 on the 5480: which chrominance start address register CRTC register reg is, or -1. */
+static int
+gd54xx_uv_reg(const gd54xx_t *gd54xx, int reg)
+{
+    if ((gd54xx->svga.crtc[0x27] != CIRRUS_ID_CLGD5480) || !(gd54xx->svga.crtc[0x4c] & 0x10))
+        return -1;
+    if ((reg >= 0x3a) && (reg <= 0x3c))
+        return reg - 0x3a;
+    if ((reg == 0x60) || (reg == 0x61))
+        return reg - 0x60 + 3;
+    return (reg == 0x63) ? 5 : -1;
 }
 
 static void
@@ -1203,6 +1248,14 @@ gd54xx_update_overlay(gd54xx_t *gd54xx)
        a 320-pixel window came out 341 wide) */
     int     bpp  = ((svga->bpp + 7) / 8) * 8;
 
+    /* Beige: CR5D, the window to the byte (5446 TRM 6.26, 5480 TRM 6.40). */
+    if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5446) {
+        gd54xx->overlay.r1adjust = svga->crtc[0x5d] & 3;
+        gd54xx->overlay.start    = (svga->crtc[0x5d] >> 2) & 3;
+        gd54xx->overlay.r2adjust = (svga->crtc[0x5d] >> 4) & 3;
+    }
+    gd54xx->overlay.yyvu        = (svga->crtc[0x27] == CIRRUS_ID_CLGD5446) && (svga->crtc[0x3f] & 0x10);
+
     svga->overlay.cur_ysize     = gd54xx->overlay.wve - gd54xx->overlay.wvs + 1;
     gd54xx->overlay.region1size = 32 * gd54xx->overlay.r1sz / bpp +
                                   (gd54xx->overlay.r1adjust * 8 / bpp);
@@ -1258,6 +1311,17 @@ gd54xx_set_svga_fast(gd54xx_t *gd54xx)
                      svga->fb_only);
 }
 
+/* The 5480's gamma tables (SR12 bit 6, direct colour only) hold 8 bits a colour (TRM 9.4.1.9; its
+   Windows driver loads 00h to FFh), the palette of the other modes 6. */
+static void
+gd54xx_core_dac_width(gd54xx_t *gd54xx)
+{
+    svga_t *svga = &gd54xx->svga;
+
+    if (gd54xx->core)
+        vgacore_set_ramdac_type(svga, ((vgacore_t *) svga->vgacore)->ext.hicolor_lut ? RAMDAC_8BIT : RAMDAC_6BIT);
+}
+
 static void
 gd54xx_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -1267,6 +1331,8 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t   o;
     uint8_t   index;
     uint32_t  o32;
+    int       uv;
+    int       ov_addr = 0; /* a start address of the video window was written */
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1411,6 +1477,7 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                         else
                             svga->overscan_color = svga->pallook[svga->attrregs[0x11]];
                         svga_recalctimings(svga);
+                        gd54xx_core_dac_width(gd54xx);
                         svga->hwcursor.ena = val & CIRRUS_CURSOR_SHOW;
                         if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5422)
                             svga->hwcursor.cur_xsize = svga->hwcursor.cur_ysize =
@@ -1447,6 +1514,7 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
 
                         gd54xx_set_svga_fast(gd54xx);
                         svga_recalctimings(svga);
+                        gd54xx_core_dac_width(gd54xx);
                         break;
                     case 0x17:
                         if (gd54xx_is_5422(svga))
@@ -1469,6 +1537,7 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                 gd54xx_core_catch_up(gd54xx);
                 gd54xx->ramdac.ctrl  = val;
                 svga_recalctimings(svga);
+                gd54xx_core_dac_width(gd54xx);
                 return;
             }
             gd54xx->ramdac.state = 0;
@@ -1829,6 +1898,15 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                 gd54xx_update_irqs(gd54xx);
                 return;
             }
+            uv = gd54xx_uv_reg(gd54xx, svga->crtcreg);
+            if (uv >= 0) {
+                /* only the start address is doubled: CR3C bit 5 and CR63 bits 1-0 are not */
+                const uint8_t mask = (svga->crtcreg == 0x3c) ? 0x0f : ((svga->crtcreg == 0x63) ? 0xf0 : 0xff);
+
+                gd54xx_core_catch_up(gd54xx);
+                gd54xx->uv_regs[uv] = val & mask;
+                val = (val & ~mask) | (old & mask);
+            }
             if (gd54xx->core && (svga->crtcreg <= 0x18))
                 gd54xx_vga_out(gd54xx, addr, val);
             else {
@@ -1846,6 +1924,10 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                 if ((val & ~0x30) == (old & ~0x30))
                     old = val;
             }
+
+            if (((svga->crtcreg >= 0x3a) && (svga->crtcreg <= 0x3c)) ||
+                ((svga->crtc[0x27] == CIRRUS_ID_CLGD5480) && (svga->crtcreg >= 0x60) && (svga->crtcreg <= 0x66)))
+                ov_addr = 1;
 
             if (old != val) {
                 /* Overlay registers */
@@ -1940,6 +2022,10 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                         if (!(val & 0x02))
                             gd54xx->vport_irq = 0;
                         gd54xx_update_irqs(gd54xx);
+                        gd54xx_update_overlay(gd54xx);
+                        break;
+                    case 0x5d:
+                        gd54xx_update_overlay(gd54xx);
                         break;
                     case 0x58:
                     case 0x59:
@@ -1951,9 +2037,6 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                     default:
                         break;
                 }
-                if ((svga->crtcreg >= 0x3a) && (svga->crtcreg <= 0x3c))
-                    gd54xx_vport_display(gd54xx);
-
                 if (gd54xx->core) {
                     if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d))
                         gd54xx_core_start(gd54xx, 0);
@@ -1978,6 +2061,8 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                     }
                 }
             }
+            if (ov_addr)
+                gd54xx_vport_display(gd54xx);
             if (gd54xx->core) {
                 /* CR1A bit 1: the last of a start address, and of a video window, whatever is written. */
                 if (svga->crtcreg == 0x0d)
@@ -2004,6 +2089,7 @@ gd54xx_in(uint16_t addr, void *priv)
 
     uint8_t index;
     uint8_t ret = 0xff;
+    int     uv;
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -2255,10 +2341,36 @@ gd54xx_in(uint16_t addr, void *priv)
                             ret = gd543x_mmio_read(0xb8007, gd54xx);
                             break;
 
-                        case 0x17: /* Beige: GR17[4], the V-Port interrupt (5446 TRM 8.26; the 5480's
-                                      5480 TRM 8-34 gives it the same bit; its CR62 is the 5480's second status) */
-                            if (gd54xx->vin)
-                                ret = (svga->gdcreg[0x17] & ~0x10) | (gd54xx->vport_irq ? 0x10 : 0x00);
+                        /* Beige: the line being shown (5446 TRM 8.25-8.26, 5480 TRM 8.25-8.26). */
+                        case 0x16:
+                            if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5446)
+                                ret = svga->vc & 0xff;
+                            break;
+                        case 0x17: /* bit 4: the V-Port interrupt (the 5480's CR62 is its second status) */
+                            if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5446)
+                                ret = (svga->gdcreg[0x17] & 0x6c) | ((svga->vc >> 8) & 0x03) |
+                                      ((gd54xx->vin && gd54xx->vport_irq) ? 0x10 : 0x00);
+                            break;
+                        case 0x18: /* Beige: memory timing; the 5480's bit 5 doubles the DAC's clock */
+                            if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+                                ret = svga->gdcreg[0x18] & 0xe8;
+                            else if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5436)
+                                ret = svga->gdcreg[0x18] & 0x7f;
+                            else if (svga->crtc[0x27] == CIRRUS_ID_CLGD5430) /* and the 5440 */
+                                ret = svga->gdcreg[0x18] & 0x03;
+                            break;
+                        case 0x19: /* GPIO timing */
+                        case 0x1a: /* scratch pads 4 and 5 */
+                        case 0x1b:
+                            if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5446)
+                                ret = svga->gdcreg[svga->gdcaddr];
+                            break;
+                        case 0x1c: /* chroma key, where there is a video window */
+                        case 0x1d:
+                        case 0x1e:
+                        case 0x1f:
+                            if ((svga->crtc[0x27] == CIRRUS_ID_CLGD5440) || (svga->crtc[0x27] >= CIRRUS_ID_CLGD5446))
+                                ret = svga->gdcreg[svga->gdcaddr];
                             break;
 
                         case 0x20:
@@ -2341,6 +2453,17 @@ gd54xx_in(uint16_t addr, void *priv)
                             ret = gd543x_mmio_read(0xb8021, gd54xx);
                             break;
 
+                        case 0x2b: /* Beige: the 5480's command list, fill value, X-Y positions and clipping */
+                        case 0x3a:
+                        case 0x3b:
+                            if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+                                ret = svga->gdcreg[svga->gdcaddr];
+                            break;
+                        case 0x40 ... 0x4f:
+                            if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+                                ret = gd543x_mmio_read(0xb8028 + (svga->gdcaddr & 0x0f), gd54xx);
+                            break;
+
                         case 0x3f:
                             if (svga->crtc[0x27] == CIRRUS_ID_CLGD5446)
                                 gd54xx->vportsync = !gd54xx->vportsync;
@@ -2369,12 +2492,19 @@ gd54xx_in(uint16_t addr, void *priv)
             break;
         case 0x3d5:
             ret = svga->crtc[svga->crtcreg];
+            uv  = gd54xx_uv_reg(gd54xx, svga->crtcreg);
             if (((svga->crtcreg == 0x19) || (svga->crtcreg == 0x1a) ||
                 (svga->crtcreg == 0x1b) || (svga->crtcreg == 0x1d) ||
                 (svga->crtcreg == 0x25) || (svga->crtcreg == 0x27)) &&
                 !gd54xx->unlocked)
                 ret = 0xff;
-            else
+            else if (uv >= 0) {
+                ret = gd54xx->uv_regs[uv];
+                if (svga->crtcreg == 0x3c)
+                    ret |= svga->crtc[0x3c] & 0xf0;
+                else if (svga->crtcreg == 0x63)
+                    ret |= svga->crtc[0x63] & 0x0f;
+            } else
                 switch (svga->crtcreg) {
                     case 0x22: /*Graphics Data Latches Readback Register*/
                         /*Should this be & 7 if 8 byte latch is enabled? */
@@ -3462,8 +3592,9 @@ gd54xx_core_new_frame(gd54xx_t *gd54xx, int frame)
     gd54xx->shown.addr  = (gd54xx->vram_size - 0x4000) + ((svga->seqregs[0x13] & ((gd54xx->shown.size == 64) ? 0x3c : 0x3f)) << 8);
 
     gd54xx->shown.ov_ena   = (svga->crtc[0x27] >= CIRRUS_ID_CLGD5426) && svga->overlay.ena;
-    gd54xx->shown.ov_addr  = svga->overlay.addr;
-    gd54xx->shown.ov_pitch = svga->overlay.pitch;
+    gd54xx->shown.ov_addr   = svga->overlay.addr;
+    gd54xx->shown.ov_uvaddr = gd54xx->ov_uvaddr;
+    gd54xx->shown.ov_pitch  = svga->overlay.pitch;
     /* CR1A bit 1: CR31 to CR39 wait for a write to CR37, their last. */
     if (!(svga->crtc[0x1a] & 0x02) || gd54xx->shown.ov_new) {
         gd54xx->ov_shown     = gd54xx->overlay;
@@ -3527,7 +3658,8 @@ gd54xx_core_pointer(svga_t *svga, int line, int draw)
             svga->overlay_latch.h_acc = 0;
             svga->overlay_latch.addr  = gd54xx->shown.ov_addr + (uint32_t) rows * (gd54xx->shown.ov_pitch << 1);
             gd54xx_overlay_line(gd54xx, &gd54xx->ov_shown, o, &svga->vram[(vgacore_char_addr(svga, 0) << 2) & svga->vram_mask],
-                                (dots < room) ? dots : room);
+                                (dots < room) ? dots : room,
+                                gd54xx->shown.ov_uvaddr + (uint32_t) (rows >> 1) * (gd54xx->shown.ov_pitch << 1));
         }
     }
     if (draw && cursor)
@@ -4056,6 +4188,111 @@ gd54xx_aperture2_enabled(gd54xx_t *gd54xx)
     return 1;
 }
 
+/* Beige: the fourth 4 MB aperture is the 5446's and 5480's "video aperture" (the 5436's is
+   reserved). Windows 98's 5446 driver puts the video window's pictures there. */
+enum {
+    VIDEO_AP_NONE = 0,
+    VIDEO_AP_PLAIN,  /* the frame buffer, nothing swapped */
+    VIDEO_AP_PLANAR, /* 5446 TRM 9.2.7.4: Y, V and U planes become Y0 Y1 V U dwords (figure 9-1) */
+    VIDEO_AP_DECIM,  /* 5446 TRM 6.14, 5480 TRM 6.14 and 6.45: one pixel of two, or of four */
+    VIDEO_AP_UV420   /* 5480 TRM 9.2.2.4: U to the even bytes, V to the odd ones */
+};
+
+static int
+gd54xx_video_ap_mode(const gd54xx_t *gd54xx)
+{
+    const svga_t *svga = &gd54xx->svga;
+
+    if (svga->crtc[0x27] == CIRRUS_ID_CLGD5446) {
+        if (!(svga->crtc[0x3f] & 0x10))
+            return VIDEO_AP_PLAIN;
+        return (svga->crtc[0x3e] & 0x0e) ? VIDEO_AP_DECIM : VIDEO_AP_PLANAR;
+    }
+    if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) {
+        if (svga->crtc[0x63] & 0x01)
+            return VIDEO_AP_UV420;
+        return (svga->crtc[0x3f] & 0x10) ? VIDEO_AP_DECIM : VIDEO_AP_PLAIN;
+    }
+    return VIDEO_AP_NONE;
+}
+
+/* Where a byte of the video aperture is in the frame buffer: 0 if it is dropped. */
+static int
+gd54xx_video_ap_addr(const gd54xx_t *gd54xx, int mode, uint32_t *addr)
+{
+    const svga_t  *svga = &gd54xx->svga;
+    const uint32_t a    = *addr;
+    const uint32_t mb   = a & 0x300000;
+
+    if (mode == VIDEO_AP_UV420)
+        *addr = ((a & 0x1fffff) << 1) | ((a >> 21) & 1);
+    else if (mode == VIDEO_AP_PLANAR) {
+        if (!(a & 0x80000))
+            *addr = mb | ((a & 0x7fffe) << 1) | (a & 1);
+        else
+            *addr = mb | ((a & 0x3ffff) << 2) | ((a & 0x40000) ? 3 : 2);
+    } else if (mode == VIDEO_AP_DECIM) {
+        const int      is5480  = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480);
+        const int      quarter = is5480 && (svga->crtc[0x63] & 0x02);
+        const uint32_t dw      = a >> (quarter ? 3 : 2); /* which dword, of those any pixel of is kept */
+        uint32_t       lane    = a & 3;
+
+        if (quarter && (a & 4))
+            return 0;
+        /* RGB: the low word of every dword. YUV 4:2:2: which bytes go is not documented; U and the
+           first Y of one dword, V and the first Y of the next keep every second pixel and both colours. */
+        if (is5480 && (svga->crtc[0x3f] & 0x08) && (dw & 1)) {
+            if ((lane != 1) && (lane != 2))
+                return 0;
+            lane = (lane == 1) ? 1 : 0;
+        } else if (lane > 1)
+            return 0;
+        *addr = (((dw << 1) | lane) & 0x1fffff) | ((svga->crtc[0x3f] & 0x01) << 21);
+    }
+    return 1;
+}
+
+static uint32_t
+gd54xx_video_ap_read(gd54xx_t *gd54xx, int mode, uint32_t addr, int size)
+{
+    svga_t   *svga = &gd54xx->svga;
+    uint32_t  ret  = 0;
+    const int left = cycles - ((size == 4) ? video_timing_get(&svga->timing)->read_l :
+                               ((size == 2) ? video_timing_get(&svga->timing)->read_w : video_timing_get(&svga->timing)->read_b));
+
+    /* Only writes are decimated. */
+    if (mode == VIDEO_AP_NONE)
+        return 0xffffffff;
+    for (int i = 0; i < size; i++) {
+        uint32_t a = addr + i;
+
+        if (mode != VIDEO_AP_DECIM)
+            gd54xx_video_ap_addr(gd54xx, mode, &a);
+        ret |= (uint32_t) gd54xx_lin_read(a, svga) << (i << 3);
+    }
+    cycles = left;
+    return ret;
+}
+
+static void
+gd54xx_video_ap_write(gd54xx_t *gd54xx, int mode, uint32_t addr, uint32_t val, int size)
+{
+    svga_t   *svga = &gd54xx->svga;
+    const int left = cycles - ((size == 4) ? video_timing_get(&svga->timing)->write_l :
+                               ((size == 2) ? video_timing_get(&svga->timing)->write_w : video_timing_get(&svga->timing)->write_b));
+
+    /* Nor are bytes: words and dwords only. */
+    if ((mode == VIDEO_AP_NONE) || ((mode == VIDEO_AP_DECIM) && (size == 1)))
+        return;
+    for (int i = 0; i < size; i++) {
+        uint32_t a = addr + i;
+
+        if (gd54xx_video_ap_addr(gd54xx, mode, &a))
+            gd54xx_lin_write(a, val >> (i << 3), svga);
+    }
+    cycles = left;
+}
+
 static uint8_t
 gd54xx_readb_linear(uint32_t addr, void *priv)
 {
@@ -4088,6 +4325,14 @@ gd54xx_readb_linear(uint32_t addr, void *priv)
         !gd54xx_aperture2_enabled(gd54xx) && !(gd54xx->blt.status & CIRRUS_BLT_PAUSED))
         return gd54xx_mem_sys_dest_read(gd54xx, ap);
 
+    if (ap == 3) {
+        const int mode = gd54xx_video_ap_mode(gd54xx);
+
+        if (mode != VIDEO_AP_PLAIN)
+            return gd54xx_video_ap_read(gd54xx, mode, addr, 1);
+        ap = 0;
+    }
+
     switch (ap) {
         default:
         case 0:
@@ -4100,8 +4345,6 @@ gd54xx_readb_linear(uint32_t addr, void *priv)
             /* 0 -> 3, 1 -> 2, 2 -> 1, 3 -> 0 */
             addr ^= 0x00000003;
             break;
-        case 3:
-            return 0xff;
     }
 
     return gd54xx_lin_read(addr, svga);
@@ -4140,6 +4383,14 @@ gd54xx_readw_linear(uint32_t addr, void *priv)
         return temp;
     }
 
+    if (ap == 3) {
+        const int mode = gd54xx_video_ap_mode(gd54xx);
+
+        if (mode != VIDEO_AP_PLAIN)
+            return gd54xx_video_ap_read(gd54xx, mode, addr, 2);
+        ap = 0;
+    }
+
     switch (ap) {
         default:
         case 0:
@@ -4150,8 +4401,6 @@ gd54xx_readw_linear(uint32_t addr, void *priv)
             fallthrough;
         case 1:
             return bswap16(gd54xx_lin_readw(addr, svga));
-        case 3:
-            return 0xffff;
     }
 }
 
@@ -4190,6 +4439,14 @@ gd54xx_readl_linear(uint32_t addr, void *priv)
         return temp;
     }
 
+    if (ap == 3) {
+        const int mode = gd54xx_video_ap_mode(gd54xx);
+
+        if (mode != VIDEO_AP_PLAIN)
+            return gd54xx_video_ap_read(gd54xx, mode, addr, 4);
+        ap = 0;
+    }
+
     switch (ap) {
         default:
         case 0:
@@ -4201,8 +4458,6 @@ gd54xx_readl_linear(uint32_t addr, void *priv)
             return temp;
         case 2:
             return bswap32(gd54xx_lin_readl(addr, svga));
-        case 3:
-            return 0xffffffff;
     }
 }
 
@@ -4323,6 +4578,16 @@ gd54xx_writeb_linear(uint32_t addr, uint8_t val, void *priv)
         return;
     }
 
+    if (ap == 3) {
+        const int mode = gd54xx_video_ap_mode(gd54xx);
+
+        if (mode != VIDEO_AP_PLAIN) {
+            gd54xx_video_ap_write(gd54xx, mode, addr, val, 1);
+            return;
+        }
+        ap = 0;
+    }
+
     switch (ap) {
         default:
         case 0:
@@ -4335,8 +4600,6 @@ gd54xx_writeb_linear(uint32_t addr, uint8_t val, void *priv)
             /* 0 -> 3, 1 -> 2, 2 -> 1, 3 -> 0 */
             addr ^= 0x00000003;
             break;
-        case 3:
-            return;
     }
 
     gd54xx_lin_write(addr, val, svga);
@@ -4376,6 +4639,16 @@ gd54xx_writew_linear(uint32_t addr, uint16_t val, void *priv)
         return;
     }
 
+    if (ap == 3) {
+        const int mode = gd54xx_video_ap_mode(gd54xx);
+
+        if (mode != VIDEO_AP_PLAIN) {
+            gd54xx_video_ap_write(gd54xx, mode, addr, val, 2);
+            return;
+        }
+        ap = 0;
+    }
+
     if (svga->writemode < 4) {
         switch (ap) {
             default:
@@ -4386,8 +4659,6 @@ gd54xx_writew_linear(uint32_t addr, uint16_t val, void *priv)
                 addr ^= 0x00000002;
             case 1:
                 gd54xx_lin_writew(addr, bswap16(val), svga);
-                return;
-            case 3:
                 return;
         }
     } else {
@@ -4406,8 +4677,6 @@ gd54xx_writew_linear(uint32_t addr, uint16_t val, void *priv)
                 gd54xx_lin_write(addr + 1, val & 0xff, svga);
                 gd54xx_lin_write(addr, val >> 8, svga);
                 cycles = cycles_lcl;
-                return;
-            case 3:
                 return;
         }
     }
@@ -4449,6 +4718,16 @@ gd54xx_writel_linear(uint32_t addr, uint32_t val, void *priv)
         return;
     }
 
+    if (ap == 3) {
+        const int mode = gd54xx_video_ap_mode(gd54xx);
+
+        if (mode != VIDEO_AP_PLAIN) {
+            gd54xx_video_ap_write(gd54xx, mode, addr, val, 4);
+            return;
+        }
+        ap = 0;
+    }
+
     if (svga->writemode < 4) {
         switch (ap) {
             default:
@@ -4462,8 +4741,6 @@ gd54xx_writel_linear(uint32_t addr, uint32_t val, void *priv)
                 return;
             case 2:
                 gd54xx_lin_writel(addr, bswap32(val), svga);
-                return;
-            case 3:
                 return;
         }
     } else {
@@ -4490,8 +4767,6 @@ gd54xx_writel_linear(uint32_t addr, uint32_t val, void *priv)
                 gd54xx_lin_write(addr + 1, val >> 16, svga);
                 gd54xx_lin_write(addr, val >> 24, svga);
                 cycles = cycles_lcl;
-                return;
-            case 3:
                 return;
         }
     }
@@ -6492,6 +6767,9 @@ gd54xx_reset(void *priv)
     svga->adv_flags      = 0;
     svga->writemode      = 0;
     svga->hwcursor.ena   = 0;
+    svga->overlay.ena    = 0;
+    memset(gd54xx->uv_regs, 0x00, sizeof(gd54xx->uv_regs));
+    gd54xx->overlay.r1adjust = gd54xx->overlay.r2adjust = gd54xx->overlay.start = gd54xx->overlay.yyvu = 0;
     if (gd54xx->core)
         vgacore_reset(svga);
     else {

@@ -108,6 +108,7 @@ uint8_t  vgacore_in(uint16_t a, svga_t *s) { (void) a, (void) s; abort(); }
 void     vgacore_mark(svga_t *s, uint32_t a) { (void) s, (void) a; abort(); }
 void     vgacore_invalidate(svga_t *s) { (void) s; abort(); }
 void     vgacore_catch_up(svga_t *s) { (void) s; abort(); }
+void     vgacore_set_ramdac_type(svga_t *s, int t) { (void) s, (void) t; abort(); }
 void     vgacore_set_border(svga_t *s, int on, uint32_t rgb) { (void) s, (void) on, (void) rgb; abort(); }
 uint32_t *vgacore_char_cell(svga_t *s, int k) { (void) s, (void) k; abort(); }
 uint32_t vgacore_char_addr(svga_t *s, int k) { (void) s, (void) k; abort(); }
