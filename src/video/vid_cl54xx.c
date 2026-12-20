@@ -1256,7 +1256,10 @@ gd54xx_update_overlay(gd54xx_t *gd54xx)
     }
     gd54xx->overlay.yyvu        = (svga->crtc[0x27] == CIRRUS_ID_CLGD5446) && (svga->crtc[0x3f] & 0x10);
 
-    svga->overlay.cur_ysize     = gd54xx->overlay.wve - gd54xx->overlay.wvs + 1;
+    /* Beige: CR37-CR39 count the scanline counter, which CR17 bit 2 clocks every second line (1280x1024
+       under the 5480's Windows driver, which halves the window's lines there). */
+    svga->overlay.y             = gd54xx->overlay.wvs * ((svga->crtc[0x17] & 0x04) ? 2 : 1);
+    svga->overlay.cur_ysize     = (gd54xx->overlay.wve - gd54xx->overlay.wvs + 1) * ((svga->crtc[0x17] & 0x04) ? 2 : 1);
     gd54xx->overlay.region1size = 32 * gd54xx->overlay.r1sz / bpp +
                                   (gd54xx->overlay.r1adjust * 8 / bpp);
     gd54xx->overlay.region2size = 32 * gd54xx->overlay.r2sz / bpp +
@@ -1973,7 +1976,6 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                     case 0x37:
                         gd54xx->overlay.wvs &= ~0xff;
                         gd54xx->overlay.wvs |= val;
-                        svga->overlay.y = gd54xx->overlay.wvs;
                         gd54xx_update_overlay(gd54xx); /* Beige: the height follows the start too */
                         break;
                     case 0x38:
@@ -1986,7 +1988,6 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
                         gd54xx->overlay.wvs |= (val << 8) & 0x300;
                         gd54xx->overlay.wve &= 0xff;
                         gd54xx->overlay.wve |= (val << 6) & 0x300;
-                        svga->overlay.y = gd54xx->overlay.wvs; /* Beige: its high bits too */
                         gd54xx_update_overlay(gd54xx);
                         break;
                     case 0x3a:
@@ -3544,6 +3545,9 @@ gd54xx_core_timing(svga_t *svga)
         const int wide = (dac <= 8) ? 1 : ((dac + 1) >> 3);
 
         c->dots = 8;
+        /* Cirrus's Windows driver for the 5480 ends the blanking of 1600x1200 interlaced past the line
+           (143 of 135 characters, CR1B bits 7 and 5 clear), which would cover the next line's start. */
+        c->ext.spare_disp = 1;
         if (gd54xx_core_doubled(bytes, dac))
             c->ext.hmul = 2;
         /* A pixel a dot, or where the DAC wants more than the sequencer sends in one, a byte. */
@@ -3598,6 +3602,10 @@ gd54xx_core_new_frame(gd54xx_t *gd54xx, int frame)
     /* CR1A bit 1: CR31 to CR39 wait for a write to CR37, their last. */
     if (!(svga->crtc[0x1a] & 0x02) || gd54xx->shown.ov_new) {
         gd54xx->ov_shown     = gd54xx->overlay;
+        if (svga->crtc[0x17] & 0x04) { /* the counter moves every second line */
+            gd54xx->ov_shown.wvs <<= 1;
+            gd54xx->ov_shown.wve = (gd54xx->ov_shown.wve << 1) | 1;
+        }
         gd54xx->shown.ov_new = 0;
     }
 }

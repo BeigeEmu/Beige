@@ -1006,6 +1006,20 @@ window_is(const char *what, int left, int cw, int ch)
     checks++;
 }
 
+/* Blanking that ends past the line does not cover the start of the next one. */
+static void
+test_blank_past_line(void)
+{
+    const vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    set_mode(0x01, 0, 40, 0);
+    crtc(0x1b, 0x02);
+    crtc(0x03, 0x80 | 5); /* 69 of 60 characters */
+    crtc(0x05, 18);
+    run_frames(3);
+    CHECK((c->act_w == 320) && (pixel(8, 12) == want(8, 12 * 320 + 8)), "blanking past the line: %d wide, %06x", c->act_w, pixel(8, 12));
+}
+
 /* The fourth aperture of the 5446 and 5480, the "video aperture", in its modes; CR5D; the 5480's
    YUV 4:2:0 window. */
 static void
@@ -1282,6 +1296,38 @@ test_doubled_zoom(void)
     CHECK(!bad, "doubled: %d pixels differ", bad);
     gr_wr(0x18, 0);
     crtc(0x3e, 0);
+}
+
+/* With CR17 bit 2 the window's lines count the scanline counter, two lines a step; its source goes on every line. */
+static void
+test_halved_lines(void)
+{
+    int bad = 0;
+
+    if (id < CIRRUS_ID_CLGD5446)
+        return;
+    set_mode(0x01, 0, 40, 0);
+    for (int i = 0; i < 0x8000; i++)
+        sv->vram[0x40000 + i] = (uint8_t) (i * 7 + (i >> 6));
+    window(0, 0x40000, 320);
+    run_frames(3);
+    const uint32_t top = pixel(16, 10);
+    const uint32_t mid = pixel(16, 25);
+
+    crtc(0x17, 0xe7);
+    crtc(0x37, 10);
+    crtc(0x38, 41);
+    run_frames(3);
+    CHECK(top != mid, "the source's lines differ");
+    CHECK(pixel(16, 20) == top, "the window starts on line 20: %06x not %06x", pixel(16, 20), top);
+    CHECK(pixel(16, 35) == mid, "its 16th line is the source's: %06x not %06x", pixel(16, 35), mid);
+    for (int x = 0; x < 160; x++) {
+        bad += pixel(16 + x, 19) != want(8, 19 * 320 + 16 + x);
+        bad += pixel(16 + x, 84) != want(8, 84 * 320 + 16 + x);
+    }
+    CHECK(!bad, "the graphics on either side: %d pixels differ", bad);
+    crtc(0x3e, 0);
+    crtc(0x17, 0xe3);
 }
 
 /* What the graphics controller's extensions read back. */
@@ -1783,6 +1829,8 @@ main(int argc, char **argv)
             test_gamma();
             test_gr_readback();
             test_doubled_zoom();
+            test_halved_lines();
+            test_blank_past_line();
             test_wrap();
             test_memory();
             test_blitter();
