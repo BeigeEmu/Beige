@@ -1665,6 +1665,15 @@ void
 MediaMenu::clearImageHistory()
 {
     mhm.clearImageHistory();
+    /* A drive that was emptied keeps the set of images it went through, as after an eject; forget it with the history. */
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        const auto kind = static_cast<media_kind_t>(k);
+        for (int id = 0; id < media_drive_count(kind); id++) {
+            if (currentPath(kind, id).isEmpty())
+                media_reset_series(kind, id);
+            updateStepActions(kind, id);
+        }
+    }
     ui_sb_update_panes();
 }
 
