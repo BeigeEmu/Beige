@@ -151,6 +151,7 @@ typedef struct vgacore_t {
     uint32_t ma_row;        /* start address of the current character row */
     uint32_t ma_line;       /* address counter at the start of this scanline */
     uint32_t start_latch;   /* start address, latched at the start of vertical retrace */
+    uint32_t fb_latch;      /* ext.fb_start of this frame */
     int      pan_latch;     /* pixel panning for this frame (latched with the start address) */
     int      presetrow;     /* CR08 preset row scan */
     uint32_t ma_hi;         /* ext.ma_wrap: the bits past 15 of this part of the frame */
@@ -222,6 +223,12 @@ typedef struct vgacore_t {
         int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
+        int      fb;          /* a plain frame buffer, by the card's registers: neither the CRTC's address registers
+                                 nor the modes of the sequencer and the graphics controller have a part in it. 1: packed
+                                 pixels (with pix8 3 and hicolor); 2: 16 colours in planes. The hook sets the raster */
+        uint32_t fb_start;    /* ... the byte of vram[] it starts at (2: a multiple of 4), latched at vertical retrace; may
+                                 be changed at any time */
+        uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
         int      pan_off;     /* 256 colours and up, pix4p 2: AR13 does nothing (a path past the panning) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2; 2: in bits 0-2 */
         int      pan_add;     /* 16-colour graphics: dots the picture stands further left than AR13 says */

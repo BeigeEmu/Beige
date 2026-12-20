@@ -1099,6 +1099,9 @@ swapped_map(uint32_t a, void *priv)
 
 static int ext_arg;
 
+static uint32_t fb_at;
+static uint32_t fb_pitch;
+
 static void
 ext_hook(svga_t *svga)
 {
@@ -1278,6 +1281,32 @@ ext_hook(svga_t *svga)
             c->ext.hicolor_rgb = !!(ext_arg & 512);
             c->ext.pan_off     = !!(ext_arg & 1024);
             c->ext.border_hi   = (ext_arg & 2048) ? 0x13344 : 0;
+            break;
+        case 75: /* a plain frame buffer of 320x200 pixels, ext_arg bits each */
+            c->dots            = 8;
+            c->dot_div         = 1;
+            c->skew            = 0;
+            c->htotal          = 50;
+            c->hdispend        = 40;
+            c->hblank_start    = 40;
+            c->hblank_end      = 0;
+            c->hblank_end_mask = 0xffff;
+            c->vtotal          = 230;
+            c->vdispend        = 200;
+            c->vblank_start    = 199;
+            c->vblank_end      = 229;
+            c->vblank_end_mask = 0xffff;
+            c->vsync_start     = 205;
+            c->vsync_end       = 208 & 15;
+            c->line_compare    = 0xffff;
+            c->dscan           = 0;
+            c->ext.spare_disp  = 1;
+            c->ext.no_border   = 1;
+            c->ext.fb          = (ext_arg == 4) ? 2 : 1;
+            c->ext.pix8        = (ext_arg == 4) ? 0 : 3;
+            c->ext.hicolor     = (ext_arg > 8) ? ext_arg : 0;
+            c->ext.fb_start    = fb_at;
+            c->ext.fb_step     = fb_pitch;
             break;
         case 46: /* 256 colours whatever GR05, AR10 and CR14 say; 1: every line twice; 2: one dot of two */
             c->ext.col8     = 1;
@@ -3215,6 +3244,108 @@ test_line_ends(void)
           "blanked characters (%d) are black after a change of clock: %06x", hs, c->line_buf[(97 - hs) * 9]);
 }
 
+/* What a frame buffer shows at x, y. */
+static uint32_t
+fb_px(int bits, uint32_t start, int x, int y)
+{
+    uint32_t a = start + (uint32_t) y * fb_pitch;
+    uint32_t v;
+
+    if (bits == 4) {
+        const uint8_t *b = &sv.vram[a + (x >> 3) * 4];
+
+        v = 0;
+        for (int p = 0; p < 4; p++)
+            v |= ((b[p] >> (7 - (x & 7))) & 1) << p;
+        return dac_px(sv.attrregs[v]);
+    }
+    a += x * ((bits + 7) >> 3);
+    memcpy(&v, &sv.vram[a], 4);
+    return (bits == 8) ? dac_px(v & 0xff) : ((bits <= 16) ? ((bits == 15) ? video_15to32 : video_16to32)[v & 0xffff] : (v & 0xffffff));
+}
+
+static int
+fb_shown(const vgacore_t *c, int bits, uint32_t start)
+{
+    for (int y = 0; y < 200; y++) {
+        for (int x = 0; x < 320; x++) {
+            if (px(c->act_x + x, c->act_y + y) != fb_px(bits, start, x, y))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static void
+test_frame_buffer(void)
+{
+    static const int kinds[] = { 4, 8, 15, 16, 24, 32 };
+
+    for (int k = 0; k < 6; k++) {
+        const int  bits = kinds[k];
+        const int  n    = (bits + 7) >> 3;
+        vgacore_t *c;
+        uint32_t   a;
+
+        ext_arg  = bits;
+        fb_pitch = (bits == 4) ? (41 * 4) : (323 * n);
+        fb_at    = (bits == 4) ? 8 : (3 * n);
+        c        = ext_setup(75, VGACORE_PACKED_C4, 0);
+        for (uint32_t i = 0; i < sv.vram_max; i++)
+            sv.vram[i] = (uint8_t) ((i * 2654435761u) >> 23);
+        in(0x3da);
+        for (int i = 0; i < 16; i++) {
+            out(0x3c0, i);
+            out(0x3c0, i);
+        }
+        out(0x3c0, 0x20);
+        vgacore_invalidate(&sv);
+        run_frames(3);
+        CHECK(c->act_w == 320 && c->act_h == 200, "frame buffer %d: %dx%d", bits, c->act_w, c->act_h);
+        CHECK(fb_shown(c, bits, fb_at), "frame buffer %d: the bytes in their places", bits);
+
+        /* The CRTC's, sequencer's and graphics controller's modes don't matter. */
+        out(0x3d4, 0x11);
+        out(0x3d5, 0x0e);
+        for (int i = 0; i < 0x19; i++) {
+            if (i == 0x11)
+                continue;
+            out(0x3d4, i);
+            out(0x3d5, (uint8_t) (0x5d * i + 0x24));
+        }
+        out(0x3c4, 4);
+        out(0x3c5, 2);
+        out(0x3ce, 5);
+        out(0x3cf, 0x23);
+        out(0x3ce, 6);
+        out(0x3cf, 4);
+        run_frames(3);
+        CHECK(c->act_w == 320 && c->act_h == 200 && fb_shown(c, bits, fb_at), "frame buffer %d: not by the VGA's registers", bits);
+
+        /* A write, marked, shows the next frame. */
+        a = fb_at + fb_pitch * 100 + ((bits == 4) ? 80 : (20 * n));
+        sv.vram[a] ^= 0xff;
+        vgacore_mark(&sv, a);
+        run_frames(1);
+        CHECK(fb_shown(c, bits, fb_at), "frame buffer %d: a write shows", bits);
+
+        /* A new start waits for the retrace. */
+        a = fb_at + fb_pitch * 7 + ((bits == 4) ? 4 : n);
+        run_lines((c->vtotal - c->vc + 60) % c->vtotal);
+        c->ext.fb_start = a;
+        run_lines(c->vdispend - c->vc);
+        CHECK(fb_shown(c, bits, fb_at), "frame buffer %d: the old start to the end of the frame", bits);
+        fb_at = a;
+        run_frames(2);
+        CHECK(fb_shown(c, bits, fb_at), "frame buffer %d: then the new one", bits);
+        out(0x3c4, 1);
+        out(0x3c5, sv.seqregs[1] | 0x20);
+        run_frames(2);
+        CHECK(px(c->act_x + 5, c->act_y + 5) == 0 && px(c->act_x + 200, c->act_y + 99) == 0, "frame buffer %d: the screen off", bits);
+    }
+    ext_arg = 0;
+}
+
 static void
 test_core_choice(void)
 {
@@ -3262,6 +3393,7 @@ main(void)
     test_line_skip();
     test_mid_line();
     test_line_ends();
+    test_frame_buffer();
     test_random();
     test_core_choice();
     test_card_hooks();

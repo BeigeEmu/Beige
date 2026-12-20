@@ -444,6 +444,8 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     uint8_t  cr17 = svga->crtc[0x17];
     uint32_t a;
 
+    if (c->ext.fb)
+        return ma & plane_mask(svga);
     ma &= c->ext.ma_mask;
     if (c->ext.ma_wrap)
         ma = c->ma_hi | (ma & 0xffff);
@@ -603,7 +605,7 @@ vgacore_vretrace(svga_t *svga)
 {
     const vgacore_t      *c = CORE(svga);
     const vgacore_priv_t *p = core_priv((vgacore_t *) c);
-    const int             n = c->vc / ((svga->crtc[0x17] & 0x04) ? 2 : 1);
+    const int             n = c->vc / (((svga->crtc[0x17] & 0x04) && !c->ext.fb) ? 2 : 1);
 
     return (n >= p->vs_lo) && (n < p->vs_hi);
 }
@@ -716,6 +718,7 @@ vgacore_recalctimings(svga_t *svga)
     int             old_dpc = c->dots * c->dot_div;
     int             old_hs  = c->vis_hstart;
     int             old_ht  = c->htotal;
+    int             old_fb  = c->ext.fb;
 
     p->reg_gen++;
     p->line_skip    = 0; /* as vgacore_invalidate(): the rest of this line is drawn the new way */
@@ -800,6 +803,11 @@ vgacore_recalctimings(svga_t *svga)
     c->ext.hmul    = 1;
     if (c->timing_hook) {
         c->timing_hook(svga);
+        if (c->ext.fb) {
+            vmul = 1;
+            if (!old_fb)
+                c->fb_latch = c->ext.fb_start;
+        }
         c->char_ticks = (uint64_t) llround(svga->clock * (double) (c->dots * c->dot_div));
         if (!c->char_ticks)
             c->char_ticks = 1;
@@ -903,7 +911,7 @@ vgacore_recalctimings(svga_t *svga)
     /* Output pixels per character; the display halved when it is pixel
        doubled and the user turned doubling off, and when a high colour DAC
        makes a pixel of two dots (but 320x200 stays doubled both ways). */
-    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && ((svga->attrregs[0x10] & 0x40) || c->ext.col8))));
+    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8))));
     dpc         = c->dots * c->dot_div;
     p->vdouble  = !disable_doubling && ((ega && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD)) ||
                                        (c->ext.vdouble && !c->ext.ilace));
@@ -968,7 +976,7 @@ vgacore_recalctimings(svga_t *svga)
     svga->linedbl          = c->dscan;
     svga->char_width       = c->dots;
     svga->interlace        = c->ext.ilace;
-    svga->lowres           = (c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.half_dots && ((svga->attrregs[0x10] & 0x40) || c->ext.col8));
+    svga->lowres           = (c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.half_dots && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8));
     svga->vertical_linedbl = 0;
     svga->x_add = svga->left_overscan = c->act_x;
     svga->y_add            = c->act_y;
@@ -1090,13 +1098,19 @@ vgacore_setup_line(svga_t *svga)
     c->drawn_chars = 0;
     c->line_y      = (c->vc < c->vtotal) ? p->vrow[c->vc] : -1;
     c->line_active = (c->vc < c->vdispend);
+    if (c->ext.fb) {
+        c->ma_row   = (c->fb_latch + (uint32_t) c->vc * c->ext.fb_step) >> 2;
+        c->row_scan = 0;
+    }
     c->ma_line     = c->ma_row;
-    if (!IS_EGA(c))
+    if (!IS_EGA(c) && !c->ext.fb)
         c->ma_line += (svga->crtc[0x08] >> 5) & 3; /* byte panning */
     p->ser_k[0] = p->ser_k[1] = -1;
 
     /* After a line compare, the lower screen may ignore the panning (AR10 bit 5). */
-    if (c->line_cmp_hit && !IS_EGA(c) && (svga->attrregs[0x10] & 0x20))
+    if (c->ext.fb == 1)
+        c->line_pan = (c->fb_latch + (uint32_t) c->vc * c->ext.fb_step) & 3; /* bytes */
+    else if (c->line_cmp_hit && !c->ext.fb && !IS_EGA(c) && (svga->attrregs[0x10] & 0x20))
         c->line_pan = 0;
     else
         c->line_pan = svga->attrregs[0x13] & 0x0f;
@@ -1264,7 +1278,9 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     for (int v = 0; v < 16; v++)
         p->ac_lut[v] = ac_lookup(svga, c, v);
 
-    if (!(gr[0x06] & 0x01)) {
+    if (c->ext.fb) {
+        x->cshift = x->sload = x->swap = x->col8 = 0;
+    } else if (!(gr[0x06] & 0x01)) {
         /* Alphanumeric. Character map: attribute bit 3 selects map A (SR03
            bits 2-3, 5) or map B (bits 0-1, 4). */
         int sa = ((svga->seqregs[3] >> 2) & 3) | (ega ? 0 : ((svga->seqregs[3] >> 3) & 4));
@@ -1303,7 +1319,9 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     }
 
     /* Graphics: the shift register mode (GR05 bits 5-6). */
-    if (!ega && ((gr[0x05] & 0x40) || c->ext.col8))
+    if (c->ext.fb)
+        x->mode = (c->ext.fb == 2) ? 3 : 1;
+    else if (!ega && ((gr[0x05] & 0x40) || c->ext.col8))
         x->mode = 1; /* 256-colour shift: four bits a pixel, planes in turn */
     else if (gr[0x05] & 0x20)
         x->mode = 2; /* interleaved (CGA 4-colour) */
@@ -1637,6 +1655,7 @@ static void
 draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, uint32_t *o, uint16_t *ib)
 {
     const int      bpp = hicolor_bytes(c);
+    const int      off = c->ext.fb ? pan : (pan * bpp); /* in bytes */
     uint32_t       buf[256 + 2];
     const uint8_t *b;
 
@@ -1646,12 +1665,12 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
         const int want  = (m * bpp) << 1;
         int       words = want;
         int       got   = 0;
-        uint32_t  ma    = char_ma(c, &p->sx, k) + (uint32_t) ((pan * bpp) >> 2);
+        uint32_t  ma    = char_ma(c, &p->sx, k) + (uint32_t) (off >> 2);
         uint32_t  a;
         uint32_t  step;
         int       r;
 
-        if ((pan * bpp) & 3)
+        if (off & 3)
             words++;
         r = addr_run(svga, c, ma, words, p->sx.row, &a, &step);
         if ((r == words) && (step == 1))
@@ -1665,7 +1684,7 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
             }
             b = (const uint8_t *) buf;
         }
-        b += (pan * bpp) & 3;
+        b += off & 3;
 
         if (ib) {
             for (int i = 0; i < (m << 3); i++) {
@@ -1967,7 +1986,7 @@ draw_chars(svga_t *svga, int h0, int h1)
     int             dpc = c->dots * c->dot_div;
     int             ega = IS_EGA(c);
     /* Screen off (SR01 bit 5) or the CRTC held (CR17 bit 7 clear): black. */
-    int             off = !(svga->crtc[0x17] & 0x80) || (svga->seqregs[1] & 0x20);
+    int             off = (!(svga->crtc[0x17] & 0x80) && !c->ext.fb) || (svga->seqregs[1] & 0x20);
     int             pas = svga->attraddr & 0x20; /* palette address source: the display runs */
     int             pan;
     int             col;
@@ -1993,7 +2012,9 @@ draw_chars(svga_t *svga, int h0, int h1)
         pan = (pan >= 8) ? 0 : (pan + 1);
     else
         pan = (pan & 7) % c->dots;
-    if (c->ext.pix8 || p->sx.col8) {
+    if (c->ext.fb == 1)
+        pan = c->line_pan;
+    else if (c->ext.pix8 || p->sx.col8) {
         /* Bytes: AR13 bits 1-2, as in the 256-colour modes of two dots each. */
         pan = c->ext.pan_lo ? (c->line_pan & ((c->ext.pan_lo == 2) ? 7 : 3)) : ((((c->ext.pix8 == 2) ? c->line_pan : pan) & 6) >> 1);
         if (c->ext.pan_off)
@@ -2036,7 +2057,7 @@ draw_chars(svga_t *svga, int h0, int h1)
                then waits for those bits to toggle over a pattern in the first
                line, and reports 14901 if they never do. A held CRTC (CR17
                bit 7 clear) sends nothing through. */
-            if (!(svga->crtc[0x17] & 0x80))
+            if (!(svga->crtc[0x17] & 0x80) && !c->ext.fb)
                 p->last_idx = 0;
             else if (!c->line_active || (k < 0) || (k >= c->hdispend) || !pas)
                 p->last_idx = bidx;
@@ -2309,6 +2330,8 @@ step_row(svga_t *svga, vgacore_t *c)
 static void
 advance_rows(svga_t *svga, vgacore_t *c)
 {
+    if (c->ext.fb)
+        return; /* vgacore_setup_line() works them out */
     if (c->vc == c->line_compare) {
         /* Line compare: the next line starts at address 0, row 0. */
         c->ma_row       = c->ext.split_hi;
@@ -2362,7 +2385,7 @@ vgacore_poll(void *priv)
             if (c->line_render && (c->line_y >= 0))
                 c->line_render(svga);
             /* Not over a blanked screen. */
-            if (p->ptr_line && (svga->crtc[0x17] & 0x80) && !(svga->seqregs[1] & 0x20))
+            if (p->ptr_line && ((svga->crtc[0x17] & 0x80) || c->ext.fb) && !(svga->seqregs[1] & 0x20))
                 c->pointer(svga, pointer_line(c), 1);
             output_line(svga);
             if ((c->line_y >= 0) && (c->vc < VIS_MAX_V)) {
@@ -2417,6 +2440,7 @@ vgacore_poll(void *priv)
            blink counter moves. */
         c->start_latch = (((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d] | c->ext.start_hi) << c->ext.start_shift;
         c->start_latch += c->ext.start_add;
+        c->fb_latch = c->ext.fb_start;
         c->frame++;
         c->cursor_blink_on = !(c->frame & 0x08);
         c->attr_blink_on   = !(c->frame & 0x10);
@@ -2464,7 +2488,7 @@ input_status_1(svga_t *svga)
     int             vc = c->vc;
     int             disp;
     uint8_t         ret = 0;
-    int             vmul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+    int             vmul = ((svga->crtc[0x17] & 0x04) && !c->ext.fb) ? 2 : 1;
     int             mux;
     int             idx;
     int             n;

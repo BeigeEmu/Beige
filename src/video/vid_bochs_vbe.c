@@ -29,6 +29,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include "cpu.h"
 #include <beige/beige.h>
 #include <beige/io.h>
 #include <beige/mem.h>
@@ -38,6 +39,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/pci.h>
 #include <beige/plat_unused.h>
 #include <beige/i2c.h>
@@ -126,6 +128,8 @@ typedef struct bochs_vbe_t {
     mem_mapping_t linear_mapping;
     mem_mapping_t linear_mapping_2;
     uint32_t      ma_latch_old;
+
+    int           core; /* Beige: on the new VGA core */
 
     void *        i2c;
     void *        ddc;
@@ -283,6 +287,74 @@ gen_mode_info(int hdisplay, int vdisplay, float vrefresh, vbe_mode_info_t* mode_
     /* ignore - we don't do interlace here */
 }
 
+/* Beige: the bytes a pixel takes (not with 4 bits). */
+static uint32_t
+bochs_vbe_pixel(const bochs_vbe_t *dev)
+{
+    switch (dev->vbe_regs[VBE_DISPI_INDEX_BPP]) {
+        case 15:
+        case 16:
+            return 2;
+        case 24:
+            return 3;
+        case 32:
+            return 4;
+        default:
+            return 1;
+    }
+}
+
+/* Beige: the bytes of vram[] a line takes, and the one the picture starts at. With 4 bits
+   a pixel eight pixels are four bytes, a plane each. */
+static uint32_t
+bochs_vbe_pitch(const bochs_vbe_t *dev)
+{
+    const uint32_t w = dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH];
+
+    return (dev->vbe_regs[VBE_DISPI_INDEX_BPP] == 4) ? ((w >> 3) << 2) : (w * bochs_vbe_pixel(dev));
+}
+
+static uint32_t
+bochs_vbe_start(const bochs_vbe_t *dev)
+{
+    const uint32_t x = dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET];
+
+    return (dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] * bochs_vbe_pitch(dev)) +
+           ((dev->vbe_regs[VBE_DISPI_INDEX_BPP] == 4) ? ((x >> 3) << 2) : (x * bochs_vbe_pixel(dev)));
+}
+
+/* Beige: the registers of a VBE mode brought into range, and its timings. */
+static void
+bochs_vbe_mode(bochs_vbe_t *dev, vbe_mode_info_t *mode)
+{
+    uint32_t pixels;
+
+    dev->vbe_regs[VBE_DISPI_INDEX_XRES] &= ~7;
+    if (dev->vbe_regs[VBE_DISPI_INDEX_XRES] == 0)
+        dev->vbe_regs[VBE_DISPI_INDEX_XRES] = 8;
+    if (dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] > VBE_DISPI_MAX_XRES)
+        dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] = VBE_DISPI_MAX_XRES;
+    if (dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] < dev->vbe_regs[VBE_DISPI_INDEX_XRES])
+        dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] = dev->vbe_regs[VBE_DISPI_INDEX_XRES];
+    /* Logic would dictate that offsets are 0-based, not 1-based. */
+    if (dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] >= VBE_DISPI_MAX_XRES)
+        dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] = (VBE_DISPI_MAX_XRES - 1);
+    if (dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] >= VBE_DISPI_MAX_YRES)
+        dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] = (VBE_DISPI_MAX_YRES - 1);
+
+    if (dev->vbe_regs[VBE_DISPI_INDEX_YRES] == 0)
+        dev->vbe_regs[VBE_DISPI_INDEX_YRES] = 1;
+    if (dev->vbe_regs[VBE_DISPI_INDEX_YRES] > VBE_DISPI_MAX_YRES)
+        dev->vbe_regs[VBE_DISPI_INDEX_YRES] = VBE_DISPI_MAX_YRES;
+    gen_mode_info(dev->vbe_regs[VBE_DISPI_INDEX_XRES],
+                  dev->vbe_regs[VBE_DISPI_INDEX_YRES], 72.f, mode);
+
+    dev->svga.bpp = dev->vbe_regs[VBE_DISPI_INDEX_BPP];
+    pixels        = (dev->svga.bpp == 4) ? (dev->svga.vram_max * 2) : (dev->svga.vram_max / bochs_vbe_pixel(dev));
+
+    dev->vbe_regs[VBE_DISPI_INDEX_VIRT_HEIGHT] = pixels / dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH];
+}
+
 void
 bochs_vbe_recalctimings(svga_t* svga)
 {
@@ -290,26 +362,7 @@ bochs_vbe_recalctimings(svga_t* svga)
 
     if (dev->vbe_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_ENABLED) {
         vbe_mode_info_t mode = { 0 };
-        svga->bpp = dev->vbe_regs[VBE_DISPI_INDEX_BPP];
-        dev->vbe_regs[VBE_DISPI_INDEX_XRES] &= ~7;
-        if (dev->vbe_regs[VBE_DISPI_INDEX_XRES] == 0)
-            dev->vbe_regs[VBE_DISPI_INDEX_XRES] = 8;
-        if (dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] > VBE_DISPI_MAX_XRES)
-            dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] = VBE_DISPI_MAX_XRES;
-        if (dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] < dev->vbe_regs[VBE_DISPI_INDEX_XRES])
-            dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] = dev->vbe_regs[VBE_DISPI_INDEX_XRES];
-        /* Logic would dictate that offsets are 0-based, not 1-based. */
-        if (dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] >= VBE_DISPI_MAX_XRES)
-            dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] = (VBE_DISPI_MAX_XRES - 1);
-        if (dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] >= VBE_DISPI_MAX_YRES)
-            dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] = (VBE_DISPI_MAX_YRES - 1);
-
-        if (dev->vbe_regs[VBE_DISPI_INDEX_YRES] == 0)
-            dev->vbe_regs[VBE_DISPI_INDEX_YRES] = 1;
-        if (dev->vbe_regs[VBE_DISPI_INDEX_YRES] > VBE_DISPI_MAX_YRES)
-            dev->vbe_regs[VBE_DISPI_INDEX_YRES] = VBE_DISPI_MAX_YRES;
-        gen_mode_info(dev->vbe_regs[VBE_DISPI_INDEX_XRES],
-                      dev->vbe_regs[VBE_DISPI_INDEX_YRES], 72.f, &mode);
+        bochs_vbe_mode(dev, &mode);
         svga->char_width = 1;
         svga->dots_per_clock = 1;
         svga->clock = (cpuclock * (double) (1ULL << 32)) / (mode.dot_clock * 1000.);
@@ -332,26 +385,11 @@ bochs_vbe_recalctimings(svga_t* svga)
             svga->adv_flags &= ~FLAG_NO_SHIFT3;
         }
 
-        svga->bpp = dev->vbe_regs[VBE_DISPI_INDEX_BPP];
-
-        if (svga->bpp == 4) {
-            svga->rowoffset = (dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] / 2) >> 3;
-            svga->memaddr_latch  = (dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] * svga->rowoffset) +
-                                   (dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] >> 3);
-
-            svga->fullchange = 3;
-        } else {
-            const uint32_t pitch = ((svga->bpp == 15) ? 2 : (svga->bpp / 8));
-            svga->rowoffset = dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] * pitch;
-            svga->memaddr_latch = (dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] * svga->rowoffset) +
-                                  (dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] * pitch);
-            svga->fullchange = 3;
-        }
-
-        if (svga->bpp == 4)
-            dev->vbe_regs[VBE_DISPI_INDEX_VIRT_HEIGHT] = (svga->vram_max * 2) / dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH];
-        else
-            dev->vbe_regs[VBE_DISPI_INDEX_VIRT_HEIGHT] = (svga->vram_max / ((svga->bpp == 15) ? 2 : (svga->bpp / 8))) / dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH];
+        /* Beige: the old core counts bytes here, but with 4 bits a pixel the start in units of four
+           and the row offset in units of eight. */
+        svga->rowoffset     = bochs_vbe_pitch(dev) >> ((svga->bpp == 4) ? 3 : 0);
+        svga->memaddr_latch = bochs_vbe_start(dev) >> ((svga->bpp == 4) ? 2 : 0);
+        svga->fullchange    = 3;
         svga->split = 0xffffff;
 
         switch (svga->bpp) {
@@ -396,7 +434,8 @@ bochs_vbe_inw(const uint16_t addr, void *priv)
         ret = dev->vbe_index;
     else  switch (dev->vbe_index) {
         default:
-            ret = dev->vbe_regs[dev->vbe_index];
+            /* Beige: there are sixteen */
+            ret = (dev->vbe_index < 16) ? dev->vbe_regs[dev->vbe_index] : 0xffff;
             break;
         case VBE_DISPI_INDEX_XRES:
             ret = vbe_get_caps ? VBE_DISPI_MAX_XRES : dev->vbe_regs[dev->vbe_index];
@@ -469,32 +508,30 @@ bochs_vbe_outw(const uint16_t addr, const uint16_t val, void *priv)
         case VBE_DISPI_INDEX_Y_OFFSET:
             dev->vbe_regs[dev->vbe_index] = val;
             svga_t *svga = &dev->svga;
-            if (svga->hoverride && ((dev->vbe_index == VBE_DISPI_INDEX_VIRT_WIDTH) ||
+            if (dev->core && ((dev->vbe_index == VBE_DISPI_INDEX_X_OFFSET) || (dev->vbe_index == VBE_DISPI_INDEX_Y_OFFSET)) &&
+                (val < VBE_DISPI_MAX_XRES)) {
+                /* Shown from the next frame on: a page flip or a scroll draws nothing again by itself. */
+                if (dev->vbe_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_ENABLED)
+                    ((vgacore_t *) svga->vgacore)->ext.fb_start = bochs_vbe_start(dev);
+            } else if (svga->hoverride && ((dev->vbe_index == VBE_DISPI_INDEX_VIRT_WIDTH) ||
                                     (dev->vbe_index == VBE_DISPI_INDEX_X_OFFSET) ||
                                     (dev->vbe_index == VBE_DISPI_INDEX_Y_OFFSET))) {
-                if (svga->bpp == 4) {
-                    svga->rowoffset = (dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] / 2) >> 3;
-                    svga->memaddr_latch  = (dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] * svga->rowoffset) +
-                                    (dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] >> 3);
-                } else {
-                    const uint32_t pitch = ((svga->bpp == 15) ? 2 : (svga->bpp / 8));
-                    svga->rowoffset = dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] * pitch;
-                    svga->memaddr_latch = (dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] * svga->rowoffset) +
-                                          (dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] * pitch);
-                    svga->fullchange = 3;
-                }
-
-                svga->fullchange = 3;
+                svga->rowoffset     = bochs_vbe_pitch(dev) >> ((svga->bpp == 4) ? 3 : 0);
+                svga->memaddr_latch = bochs_vbe_start(dev) >> ((svga->bpp == 4) ? 2 : 0);
+                svga->fullchange    = 3;
             }
             else
                 svga_recalctimings(&dev->svga);
             break;
 
         case VBE_DISPI_INDEX_BANK:
-            if (val & VBE_DISPI_BANK_RD)
+            /* Beige: a number without either bit sets both, as before the bits were added (Bochs'
+               "compatibility mode"): the older interface's programs only know that. */
+            if ((val & VBE_DISPI_BANK_RD) || !(val & (VBE_DISPI_BANK_RD | VBE_DISPI_BANK_WR)))
                 dev->svga.read_bank = (val & 0x1ff) * (dev->bank_gran << 10);
-            if (val & VBE_DISPI_BANK_WR)
+            if ((val & VBE_DISPI_BANK_WR) || !(val & (VBE_DISPI_BANK_RD | VBE_DISPI_BANK_WR)))
                 dev->svga.write_bank = (val & 0x1ff) * (dev->bank_gran << 10);
+            dev->vbe_regs[dev->vbe_index] = val & 0x1ff;
             break;
 
         case VBE_DISPI_INDEX_DDC:
@@ -506,21 +543,34 @@ bochs_vbe_outw(const uint16_t addr, const uint16_t val, void *priv)
             break;
 
         case VBE_DISPI_INDEX_ENABLE: {
-            uint32_t new_bank_gran;
+            uint32_t       new_bank_gran;
+            /* Beige: this tested the width's bit 0, so that every write here cleared the screen
+               (as the one that only widens the DAC). */
+            const uint16_t was = dev->vbe_regs[dev->vbe_index];
+
+            if (dev->core)
+                vgacore_catch_up(&dev->svga);
             dev->vbe_regs[dev->vbe_index] = val;
-            if ((val & VBE_DISPI_ENABLED) &&
-                !(dev->vbe_regs[VBE_DISPI_ENABLED] & VBE_DISPI_ENABLED)) {
-                dev->vbe_regs[dev->vbe_index] = val;
+            if ((val & VBE_DISPI_ENABLED) && !(was & VBE_DISPI_ENABLED)) {
                 dev->vbe_regs[VBE_DISPI_INDEX_X_OFFSET] = 0;
                 dev->vbe_regs[VBE_DISPI_INDEX_Y_OFFSET] = 0;
                 dev->vbe_regs[VBE_DISPI_INDEX_VIRT_WIDTH] = 0;
                 svga_recalctimings(&dev->svga);
                 if (!(val & VBE_DISPI_NOCLEARMEM)) {
-                    memset(dev->svga.vram, 0,
-                           (size_t) dev->vbe_regs[VBE_DISPI_INDEX_YRES] * dev->svga.rowoffset);
+                    /* Beige: not past the fitted memory, and all of a 16-colour screen. */
+                    size_t len = (size_t) dev->vbe_regs[VBE_DISPI_INDEX_YRES] * bochs_vbe_pitch(dev);
+
+                    if (len > dev->svga.vram_max)
+                        len = dev->svga.vram_max;
+                    memset(dev->svga.vram, 0, len);
+                    if (dev->core)
+                        vgacore_invalidate(&dev->svga);
                 }
-            } else
+            } else {
                 dev->svga.read_bank = dev->svga.write_bank = 0;
+                if ((val ^ was) & VBE_DISPI_ENABLED)
+                    svga_recalctimings(&dev->svga);
+            }
             if ((val & VBE_DISPI_BANK_GRANULARITY_32K) != 0)
                 new_bank_gran = 32;
             else
@@ -533,6 +583,25 @@ bochs_vbe_outw(const uint16_t addr, const uint16_t val, void *priv)
                 dev->svga.adv_flags &= ~FLAG_RAMDAC_SHIFT;
             else
                 dev->svga.adv_flags |= FLAG_RAMDAC_SHIFT;
+            if (dev->core) {
+                /* The colours stay as they are: what the DAC holds is converted. */
+                if ((val ^ was) & VBE_DISPI_8BIT_DAC) {
+                    for (int i = 0; i < 256; i++) {
+                        rgb_t *c = &dev->svga.vgapal[i];
+
+                        if (val & VBE_DISPI_8BIT_DAC) {
+                            c->r <<= 2;
+                            c->g <<= 2;
+                            c->b <<= 2;
+                        } else {
+                            c->r >>= 2;
+                            c->g >>= 2;
+                            c->b >>= 2;
+                        }
+                    }
+                }
+                vgacore_set_ramdac_type(&dev->svga, (val & VBE_DISPI_8BIT_DAC) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            }
             dev->vbe_regs[dev->vbe_index] &= ~VBE_DISPI_NOCLEARMEM;
         }
     }
@@ -552,6 +621,10 @@ bochs_vbe_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *     svga = &dev->svga;
     uint8_t      old;
 
+    if (dev->core && (addr >= 0x3b0)) {
+        vgacore_out(addr, val, svga);
+        return;
+    }
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -605,6 +678,8 @@ bochs_vbe_in(uint16_t addr, void *priv)
     svga_t *     svga = &dev->svga;
     uint8_t      ret;
 
+    if (dev->core && (addr >= 0x3b0))
+        return vgacore_in(addr, svga);
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -748,9 +823,11 @@ bochs_vbe_pci_write(const int func, const int addr, UNUSED(const int len), const
             if (dev->pci_conf_status & PCI_COMMAND_MEM) {
                 mem_mapping_enable(&dev->svga.mapping);
                 if ((dev->pci_regs[0x13] != 0x00) && (dev->pci_regs[0x13] != 0xff)) {
-                    mem_mapping_enable(&dev->linear_mapping);
+                    /* Beige: at its address, which a BIOS writes before it enables the memory:
+                       the aperture was then nowhere. */
+                    mem_mapping_set_addr(&dev->linear_mapping, (uint32_t) dev->pci_regs[0x13] << 24, 0x01000000);
                     if (dev->pci_regs[0x13] != 0xe0)
-                        mem_mapping_enable(&dev->linear_mapping_2);
+                        mem_mapping_set_addr(&dev->linear_mapping_2, 0xe0000000, 0x01000000);
                 }
                 if (dev->pci_rom_enable && (dev->rom_addr != 0x0000) && (dev->rom_addr < 0xfff8))
                     mem_mapping_set_addr(&dev->bios_rom.mapping, dev->rom_addr << 16, 0x10000);
@@ -808,7 +885,285 @@ bochs_vbe_reset(void *priv)
         dev->reset_state->slot = dev->slot;
 
         *dev = *dev->reset_state;
+        if (dev->core) {
+            vgacore_set_ramdac_type(&dev->svga, RAMDAC_6BIT);
+            vgacore_reset(&dev->svga);
+        }
     }
+}
+
+/* ---- Beige: on the new VGA core ---------------------------------------- */
+
+/* Bochs' VBE modes reach the memory byte for byte, past the sequencer and the graphics
+   controller, but for the 16-colour ones. */
+static int
+bochs_vbe_direct(const bochs_vbe_t *dev)
+{
+    return (dev->vbe_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_ENABLED) && (dev->vbe_regs[VBE_DISPI_INDEX_BPP] != 4);
+}
+
+static void
+bochs_vbe_core_timing(svga_t *svga)
+{
+    bochs_vbe_t    *dev  = (bochs_vbe_t *) svga->priv;
+    vgacore_t      *c    = (vgacore_t *) svga->vgacore;
+    vbe_mode_info_t mode = { 0 };
+
+    if (!(dev->vbe_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_ENABLED)) {
+        svga->bpp = 8;
+        return;
+    }
+    bochs_vbe_mode(dev, &mode);
+
+    c->dot_clock       = mode.dot_clock * 1000.0;
+    svga->clock        = (cpuclock * (double) (1ULL << 32)) / c->dot_clock;
+    c->dots            = 8;
+    c->dot_div         = 1;
+    c->skew            = 0;
+    c->hdispend        = mode.hdisplay >> 3;
+    c->htotal          = mode.htotal >> 3;
+    c->hblank_start    = c->hdispend;
+    c->hblank_end      = 0;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = mode.hsync_start >> 3;
+    c->hsync_end       = (mode.hsync_end >> 3) & 0x1f;
+    c->vdispend        = mode.vdisplay;
+    c->vtotal          = mode.vtotal;
+    c->vblank_start    = mode.vdisplay - 1;
+    c->vblank_end      = mode.vtotal - 1;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = mode.vsync_start;
+    c->vsync_end       = mode.vsync_end & 0x0f;
+    c->line_compare    = 0xffff;
+    c->dscan           = 0;
+
+    c->ext.spare_disp = 1;
+    c->ext.no_border  = 1;
+    c->ext.fb_start   = bochs_vbe_start(dev);
+    c->ext.fb_step    = bochs_vbe_pitch(dev);
+    if (svga->bpp == 4)
+        c->ext.fb = 2;
+    else {
+        c->ext.fb      = 1;
+        c->ext.pix8    = 3;
+        c->ext.hicolor = (bochs_vbe_pixel(dev) > 1) ? svga->bpp : 0;
+    }
+}
+
+/* Where a window address of a VBE mode is in vram[] (-1: nowhere). */
+static inline int32_t
+bochs_vbe_at(bochs_vbe_t *dev, uint32_t addr, int write)
+{
+    uint32_t off;
+
+    if ((addr & 0xffff0000) != 0xa0000)
+        return -1;
+    off = (addr & 0xffff) + (write ? dev->svga.write_bank : dev->svga.read_bank);
+    return (off >= dev->svga.vram_max) ? -1 : (int32_t) off;
+}
+
+static inline void
+bochs_vbe_store(svga_t *svga, uint32_t off, uint32_t val, uint32_t size)
+{
+    if ((off + size) > svga->vram_max)
+        return;
+    memcpy(&svga->vram[off], &val, size);
+    vgacore_mark(svga, off);
+    if ((off & 3) + size > 4)
+        vgacore_mark(svga, off + size - 1);
+}
+
+static inline uint32_t
+bochs_vbe_fetch(const svga_t *svga, uint32_t off, uint32_t size)
+{
+    uint32_t ret = 0xffffffff;
+
+    if ((off + size) <= svga->vram_max)
+        memcpy(&ret, &svga->vram[off], size);
+    return ret;
+}
+
+static void
+bochs_vbe_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+    int32_t      off;
+
+    if (!bochs_vbe_direct(dev)) {
+        vgacore_write(addr, val, &dev->svga);
+        return;
+    }
+    cycles -= video_timing_get(&dev->svga.timing)->write_b;
+    off = bochs_vbe_at(dev, addr, 1);
+    if (off >= 0)
+        bochs_vbe_store(&dev->svga, off, val, 1);
+}
+
+static void
+bochs_vbe_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+    int32_t      off;
+
+    if (!bochs_vbe_direct(dev)) {
+        vgacore_writew(addr, val, &dev->svga);
+        return;
+    }
+    cycles -= video_timing_get(&dev->svga.timing)->write_w;
+    off = bochs_vbe_at(dev, addr, 1);
+    if (off >= 0)
+        bochs_vbe_store(&dev->svga, off, val, 2);
+}
+
+static void
+bochs_vbe_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+    int32_t      off;
+
+    if (!bochs_vbe_direct(dev)) {
+        vgacore_writel(addr, val, &dev->svga);
+        return;
+    }
+    cycles -= video_timing_get(&dev->svga.timing)->write_l;
+    off = bochs_vbe_at(dev, addr, 1);
+    if (off >= 0)
+        bochs_vbe_store(&dev->svga, off, val, 4);
+}
+
+static uint8_t
+bochs_vbe_readb(uint32_t addr, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+    int32_t      off;
+
+    if (!bochs_vbe_direct(dev))
+        return vgacore_read(addr, &dev->svga);
+    cycles -= video_timing_get(&dev->svga.timing)->read_b;
+    off = bochs_vbe_at(dev, addr, 0);
+    return (off >= 0) ? bochs_vbe_fetch(&dev->svga, off, 1) : 0xff;
+}
+
+static uint16_t
+bochs_vbe_readw(uint32_t addr, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+    int32_t      off;
+
+    if (!bochs_vbe_direct(dev))
+        return vgacore_readw(addr, &dev->svga);
+    cycles -= video_timing_get(&dev->svga.timing)->read_w;
+    off = bochs_vbe_at(dev, addr, 0);
+    return (off >= 0) ? bochs_vbe_fetch(&dev->svga, off, 2) : 0xffff;
+}
+
+static uint32_t
+bochs_vbe_readl(uint32_t addr, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+    int32_t      off;
+
+    if (!bochs_vbe_direct(dev))
+        return vgacore_readl(addr, &dev->svga);
+    cycles -= video_timing_get(&dev->svga.timing)->read_l;
+    off = bochs_vbe_at(dev, addr, 0);
+    return (off >= 0) ? bochs_vbe_fetch(&dev->svga, off, 4) : 0xffffffff;
+}
+
+/* The linear frame buffer. */
+static void
+bochs_vbe_lin_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+
+    cycles -= video_timing_get(&dev->svga.timing)->write_b;
+    addr &= dev->svga.decode_mask;
+    if (bochs_vbe_direct(dev))
+        bochs_vbe_store(&dev->svga, addr, val, 1);
+    else if (addr < dev->svga.vram_max)
+        vgacore_write_at(&dev->svga, addr, val);
+}
+
+static void
+bochs_vbe_lin_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+
+    cycles -= video_timing_get(&dev->svga.timing)->write_w;
+    addr &= dev->svga.decode_mask;
+    if (bochs_vbe_direct(dev))
+        bochs_vbe_store(&dev->svga, addr, val, 2);
+    else if (addr < dev->svga.vram_max)
+        vgacore_writew_at(&dev->svga, addr, val);
+}
+
+static void
+bochs_vbe_lin_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+
+    cycles -= video_timing_get(&dev->svga.timing)->write_l;
+    addr &= dev->svga.decode_mask;
+    if (bochs_vbe_direct(dev))
+        bochs_vbe_store(&dev->svga, addr, val, 4);
+    else if (addr < dev->svga.vram_max)
+        vgacore_writel_at(&dev->svga, addr, val);
+}
+
+static uint8_t
+bochs_vbe_lin_readb(uint32_t addr, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+
+    cycles -= video_timing_get(&dev->svga.timing)->read_b;
+    addr &= dev->svga.decode_mask;
+    if (bochs_vbe_direct(dev))
+        return bochs_vbe_fetch(&dev->svga, addr, 1);
+    return (addr < dev->svga.vram_max) ? vgacore_read_at(&dev->svga, addr) : 0xff;
+}
+
+static uint16_t
+bochs_vbe_lin_readw(uint32_t addr, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+
+    cycles -= video_timing_get(&dev->svga.timing)->read_w;
+    addr &= dev->svga.decode_mask;
+    if (bochs_vbe_direct(dev))
+        return bochs_vbe_fetch(&dev->svga, addr, 2);
+    if (addr >= dev->svga.vram_max)
+        return 0xffff;
+    return vgacore_read_at(&dev->svga, addr) | (vgacore_read_at(&dev->svga, addr + 1) << 8);
+}
+
+static uint32_t
+bochs_vbe_lin_readl(uint32_t addr, void *priv)
+{
+    bochs_vbe_t *dev = (bochs_vbe_t *) priv;
+
+    cycles -= video_timing_get(&dev->svga.timing)->read_l;
+    addr &= dev->svga.decode_mask;
+    if (bochs_vbe_direct(dev))
+        return bochs_vbe_fetch(&dev->svga, addr, 4);
+    return (addr < dev->svga.vram_max) ? vgacore_readl_at(&dev->svga, addr) : 0xffffffff;
+}
+
+static void
+bochs_vbe_core_init(bochs_vbe_t *dev)
+{
+    svga_t    *svga = &dev->svga;
+    vgacore_t *c;
+
+    vgacore_init(svga, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
+    c              = (vgacore_t *) svga->vgacore;
+    c->timing_hook = bochs_vbe_core_timing;
+    c->card        = dev;
+    dev->core      = 1;
+
+    mem_mapping_set_handler(&svga->mapping, bochs_vbe_readb, bochs_vbe_readw, bochs_vbe_readl,
+                            bochs_vbe_writeb, bochs_vbe_writew, bochs_vbe_writel);
+    mem_mapping_set_p(&svga->mapping, dev);
+    svga_recalctimings(svga);
 }
 
 static void *
@@ -880,6 +1235,21 @@ bochs_vbe_init(const device_t *info)
 
     pci_add_card(PCI_ADD_NORMAL, bochs_vbe_pci_read, bochs_vbe_pci_write, dev, &dev->slot);
 
+    if (!vgacore_legacy_forced()) {
+        svga_set_ramdac_type(&dev->svga, RAMDAC_6BIT);
+        bochs_vbe_core_init(dev);
+        for (int i = 0; i < 2; i++) {
+            mem_mapping_t *m = i ? &dev->linear_mapping_2 : &dev->linear_mapping;
+
+            mem_mapping_set_handler(m, bochs_vbe_lin_readb, bochs_vbe_lin_readw, bochs_vbe_lin_readl,
+                                    bochs_vbe_lin_writeb, bochs_vbe_lin_writew, bochs_vbe_lin_writel);
+            mem_mapping_set_p(m, dev);
+        }
+        mem_mapping_disable(&dev->svga.mapping);
+        mem_mapping_disable(&dev->linear_mapping);
+        mem_mapping_disable(&dev->linear_mapping_2);
+    }
+
     dev->reset_state = malloc(sizeof(*dev->reset_state));
     *dev->reset_state = *dev;
 
@@ -900,6 +1270,7 @@ bochs_vbe_close(void *priv)
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
 
+    vgacore_close(&dev->svga);
     svga_close(&dev->svga);
 
     free(dev->reset_state);
@@ -920,6 +1291,7 @@ bochs_vbe_force_redraw(void *priv)
 {
     bochs_vbe_t *bochs_vbe = (bochs_vbe_t *) priv;
 
+    vgacore_invalidate(&bochs_vbe->svga);
     bochs_vbe->svga.fullchange = bochs_vbe->svga.monitor->mon_changeframecount;
 }
 
