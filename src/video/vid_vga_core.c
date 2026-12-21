@@ -931,6 +931,39 @@ vgacore_recalctimings(svga_t *svga)
             p->vvis[v] = 1;
     }
 
+    /* Output pixels per character; the display halved when it is pixel
+       doubled and the user turned doubling off, and when a high colour DAC
+       makes a pixel of two dots (but 320x200 stays doubled both ways). */
+    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8))));
+    dpc         = c->dots * c->dot_div;
+    p->vdouble  = !disable_doubling && ((ega && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD)) ||
+                                       (c->ext.vdouble && !c->ext.ilace));
+
+    c->out_div  = c->ext.dot_skip ? c->ext.dot_skip : (c->half_out ? 2 : 1);
+
+    /* A line wider than the output (2048 dots) loses border before picture: the border characters
+       at its start, then at its end (the STB Velocity 3D's 1600x1200 blanks only 4 of 70 border
+       characters, which cut 80 pixels off the picture's right). */
+    for (int guard = 0; guard < c->htotal; guard++) {
+        int n = 0, hs = -1, he = -1;
+
+        for (int h = 0; h < c->htotal; h++) {
+            n += p->hvis[h];
+            if (p->hvis[h] && !p->hvis[(h + c->htotal - 1) % c->htotal] && (hs < 0))
+                hs = h;
+            if (p->hvis[h] && !p->hvis[(h + 1) % c->htotal])
+                he = h;
+        }
+        if ((((n * dpc) / c->out_div) <= 2048) || (hs < 0))
+            break;
+        if (!((hs >= c->skew) && (hs < c->hdispend + c->skew)))
+            p->hvis[hs] = 0;
+        else if ((he >= 0) && !((he >= c->skew) && (he < c->hdispend + c->skew)))
+            p->hvis[he] = 0;
+        else
+            break;
+    }
+
     c->vis_hstart = 0;
     for (int h = 0; h < c->htotal; h++) {
         int prev = (h + c->htotal - 1) % c->htotal;
@@ -964,16 +997,6 @@ vgacore_recalctimings(svga_t *svga)
     c->line_y = (c->vc < c->vtotal) ? p->vrow[c->vc] : -1;
     if (c->drawn_chars > c->htotal)
         c->drawn_chars = c->htotal;
-
-    /* Output pixels per character; the display halved when it is pixel
-       doubled and the user turned doubling off, and when a high colour DAC
-       makes a pixel of two dots (but 320x200 stays doubled both ways). */
-    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8))));
-    dpc         = c->dots * c->dot_div;
-    p->vdouble  = !disable_doubling && ((ega && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD)) ||
-                                       (c->ext.vdouble && !c->ext.ilace));
-
-    c->out_div  = c->ext.dot_skip ? c->ext.dot_skip : (c->half_out ? 2 : 1);
 
     c->out_w = (c->vis_hchars * dpc) / c->out_div;
     c->out_h = c->vis_lines << (p->vdouble | c->ext.ilace);

@@ -1574,7 +1574,11 @@ test_crtc(void)
             BOTH(set_timing(245, 245, 0); crtc(0x03, 0x80 | (253 & 0x1f)); crtc(0x05, (crtc_in(0x05) & 0x7f) | ((253 & 0x20) << 2)));
             run_frames(1);
             CHECK(c->htotal == 265, "CR5D bit 0: total %d", c->htotal);
+            /* (245 characters shown: 1960 dots; with the border the line passes the 2048-dot
+               output, which takes border before picture: the old code loses 8 of the picture) */
+            book_w = 245 * 8;
             compare_old("CR5D bit 0");
+            book_w = 0;
             picture(8, 1, 0, 245 * 8, 640, 64, "CR5D bit 0");
             BOTH(set_timing(40, 40, 0));
         }

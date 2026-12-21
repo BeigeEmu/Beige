@@ -857,6 +857,26 @@ test_ext_counts(void)
     CHECK(c->ext.hblank_more == 8, "CR5D bit 3: %d more", c->ext.hblank_more);
     CHECK(c->hblank_start >= 0x100, "CR5D bit 2: blank start %d", c->hblank_start);
     CHECK(c->hsync_start >= 0x100, "CR5D bit 4: sync start %d", c->hsync_start);
+    /* The STB Velocity 3D's 120h: 1600 shown of 270 characters, blanking only 4 (CR03 = 8Ch):
+       66 characters of border with the picture would pass the 2048-dot output, and border goes
+       first (the picture was cut to 1520). */
+    BOTH(crtc(0x11, 0x00));
+    BOTH(crtc(0x00, 0x09));  /* 265 + 5 */
+    BOTH(crtc(0x01, 0xc7));
+    BOTH(crtc(0x02, 0xc8));
+    BOTH(crtc(0x03, 0x8c));
+    BOTH(crtc(0x04, 0xd0));
+    BOTH(crtc(0x05, 0x08));
+    BOTH(crtc(0x5d, 0x01));
+    BOTH(crtc(0x13, 0x00));
+    BOTH(crtc(0x51, 0x20));  /* 1600 bytes: offset 200 = 0xc8 */
+    BOTH(crtc(0x13, 0xc8));
+    BOTH(crtc(0x51, 0x00));
+    BOTH(crtc(0x11, 0x0c));
+    run_frames(2);
+    CHECK(c->act_w == 1600, "a short blank at 1600: %d wide", c->act_w);
+    CHECK(c->out_w <= 2048, "a short blank at 1600: %d dots", c->out_w);
+    picture(8, 0, 1600, 1600, 1200, "1600 with a short blank");
     BOTH(crtc(0x5d, 0x00));
     BOTH(crtc(0x5e, 0x00));
     BOTH(crtc(0x51, 0x00));
