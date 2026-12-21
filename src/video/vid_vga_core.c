@@ -2058,7 +2058,7 @@ draw_chars(svga_t *svga, int h0, int h1)
     int             ega = IS_EGA(c);
     /* Screen off (SR01 bit 5), the CRTC held (CR17 bit 7 clear) or a card's blanking (ext.blank): black. */
     int             off = (!(svga->crtc[0x17] & 0x80) && !c->ext.fb) || (svga->seqregs[1] & 0x20) || c->ext.blank;
-    int             pas = svga->attraddr & 0x20; /* palette address source: the display runs */
+    int             pas = (svga->attraddr & 0x20) || c->ext.no_pas; /* palette address source: the display runs */
     int             pan;
     int             col;
     int             D   = c->dots;

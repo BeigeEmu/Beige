@@ -911,6 +911,10 @@ mach64_core_crtc(mach64_t *mach64, vgacore_t *c)
         c->ext.hicolor_lut = vt && (bpp > 8);
     }
     c->ext.own_border = 1;
+    /* The VGA's attribute controller is not in this display's path: its palette address source
+       (AR index bit 5), which the LT Pro's BIOS leaves clear after a VESA mode set, does not blank
+       it (the old code never did). */
+    c->ext.no_pas     = 1;
     c->ext.border_rgb = mach64_core_border_rgb(mach64, bpp);
 
     svga->bpp          = bpp;

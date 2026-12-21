@@ -930,6 +930,17 @@ test_writes(void)
     CHECK(pixel(240, 319) == pal(sv->vram[319 * 640 + 240]), "engine fill: past it");
 }
 
+/* CONFIG_CNTL: in block 0 from the CT; the GX has it at I/O 6AECh only. */
+static void
+cfg_cntl(uint32_t v)
+{
+    if (m->type == MACH64_GX) {
+        for (int i = 0; i < 4; i++)
+            mach64_ext_outb(0x6aec + i, (v >> (i * 8)) & 0xff, m);
+    } else
+        reg(0xdc, v);
+}
+
 /* The core redraws only lines whose memory was written: every way into memory marks what it
    writes, each write alone in its frame, past the 64 KB the core's buckets never straddle
    (lines of 1024 pixels: line 64 starts at 64 KB). */
@@ -970,6 +981,32 @@ test_marks(void)
     run_frames(1);
     CHECK(pixel(100, 200) == pal(sv->vram[200 * 1024 + 100]), "an engine fill alone in its frame: %06x, not %06x", pixel(100, 200),
           pal(sv->vram[200 * 1024 + 100]));
+    /* The small apertures (CFG_MEM_VGA_AP_EN, CONFIG_CNTL bit 2): A0000h-A7FFFh paged by
+       MEM_VGA_WP_SEL in 32K pages, as the LT Pro's BIOS draws its VESA modes. */
+    {
+        const uint32_t cfg = m->config_cntl;
+        const uint32_t a   = 3 * 0x8000 + 2 * 1024 + 9; /* page 3: line 98 of 1024 */
+
+        cfg_cntl(cfg | 4);
+        reg(0xb4, 3 | (4u << 16));       /* MEM_VGA_WP_SEL: page 3 at A0000h, 4 at A8000h */
+        reg(0xb8, 3 | (4u << 16));       /* MEM_VGA_RP_SEL */
+        run_frames(2);
+        CHECK(wr(0xa0000 + 2 * 1024 + 9, sv->vram[a] ^ 0x66, 1), "a small aperture at A0000h");
+        CHECK(rd(0xa0000 + 2 * 1024 + 9, 1) == sv->vram[a], "small aperture: page 3 read back %02x, memory %02x", rd(0xa0000 + 2 * 1024 + 9, 1), sv->vram[a]);
+        run_frames(1);
+        CHECK(pixel(9 + 2 * 1024 % 1024, a / 1024) == pal(sv->vram[a]), "small aperture write alone in its frame: %06x, not %06x", pixel(9, a / 1024), pal(sv->vram[a]));
+        cfg_cntl(cfg);
+    }
+    /* The accelerator CRTC is outside the VGA's attribute path: with the palette address source
+       (AR index bit 5) clear, as the LT Pro's BIOS leaves it after a VESA mode set, the picture
+       still shows. */
+    (void) in(0x3da);
+    out(0x3c0, 0x00);
+    run_frames(1);
+    CHECK(pixel(5, 10) == pal(sv->vram[10 * 1024 + 5]), "AR index bit 5 clear under the accelerator CRTC: %06x, not %06x", pixel(5, 10),
+          pal(sv->vram[10 * 1024 + 5]));
+    (void) in(0x3da);
+    out(0x3c0, 0x20);
     set_crtc(2, 0, 80, 0);
 }
 

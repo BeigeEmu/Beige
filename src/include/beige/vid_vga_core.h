@@ -271,6 +271,8 @@ typedef struct vgacore_t {
         int      rows_x2;     /* a character's rows, the cursor's and the preset row scan count two scanlines each */
         int      no_border;   /* the border is black */
         int      own_border;  /* the border is border_rgb (vgacore_set_border()), not AR11 through the palette */
+        int      no_pas;      /* the display ignores the attribute controller's palette address source (AR index bit 5):
+                                 a card's own CRTC, outside the VGA's attribute path (Mach64 accelerator CRTC) */
         uint32_t border_rgb;
         uint32_t border_hi;   /* high colour: the border's bytes after AR11, the second in bits 0-7, the third in 8-15, with
                                  bit 16 set (0: AR11 in each) */
