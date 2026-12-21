@@ -705,5 +705,29 @@ if(BUILD_TESTING)
     add_test(NAME Alliance.Core.OldCore COMMAND alliance_core_tests legacy)
     set_tests_properties(Alliance.Core Alliance.Core.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Rendition Verite boards' display (V1000 with its Bt485, V2200) on the VGA core against
+    # a twin on the old code and a model of the memory: VGA modes, the native CRTC at every depth,
+    # the V2x00's PLL, the cursors, CRTCStatus, VRAM writes. The RISC is a stand-in in the test.
+    add_executable(verite_vga_core_tests
+        vid_verite_core_test.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(verite_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(verite_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Verite.VgaCore COMMAND verite_vga_core_tests)
+    add_test(NAME Verite.VgaCore.OldCore COMMAND verite_vga_core_tests legacy)
+    set_tests_properties(Verite.VgaCore Verite.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     add_subdirectory(rage128)
 endif()
