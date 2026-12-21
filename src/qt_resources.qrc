@@ -115,6 +115,7 @@
         <file>qt/icons/jaz_folder.ico</file>
         <file>qt/icons/syquest.ico</file>
         <file>qt/icons/syquest_image.ico</file>
+        <file>qt/icons/syquest_folder.ico</file>
     </qresource>
     <qresource prefix="/menuicons">
         <file>qt/icons/acpi_shutdown.ico</file>

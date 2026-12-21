@@ -52,7 +52,7 @@ set(HAIKU_ICONS
     tape_image md_image
     floppy_35_folder floppy_35_host floppy_35_playlist floppy_525_folder
     floppy_525_host floppy_525_playlist rdisk_folder zip_folder jaz_folder
-    mo_folder
+    mo_folder syquest_folder
     cdrom_image cdrom_folder cdrom_host cdrom_unmute
     dvdrom dvdrom_image dvdrom_folder dvdrom_host dvdrom_unmute
     # Settings: page list, tabs and drive lists

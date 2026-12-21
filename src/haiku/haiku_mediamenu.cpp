@@ -933,7 +933,7 @@ icons_for(int type, int id)
                 case RDISK_TYPE_SQ3270S:
                 case RDISK_TYPE_SQ5110C:
                 case RDISK_TYPE_SQ555:
-                    return { "syquest_image", "rdisk_folder", nullptr, nullptr, "syquest" };
+                    return { "syquest_image", "syquest_folder", nullptr, nullptr, "syquest" };
                 default:
                     return { "rdisk_image", "rdisk_folder", nullptr, nullptr, "rdisk" };
             }
