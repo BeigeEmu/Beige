@@ -4336,7 +4336,9 @@ v1aud-dos`, F8 ->
   past the N KB"). Before it banks wrapped (`pmask`), and the ELSA Winner 2000AVI/3D's BIOS, sizing its memory with CR6A
   7Fh/5Fh/3Fh and a walking bit, found 8 MB on a 4 MB card (CR36 68h; a black 64x64 pointer in Windows). Cards whose
   `decode_mask` is their memory (the C&T 65550/65554, whose BIOSes size it by the wrap) still wrap; EGA and the cards' own
-  `ext.mem_org`/`ext.mem_map` are untouched. Report: `F:\Claude\Beige\Reports\VGA core - missing BIOSes and bank limit 2026-12-21.md`.
+  `ext.mem_org`/`ext.mem_map` are untouched. On master the wrap had S3 BIOSes (928 to Trio64V2, ViRGE) report too much
+  memory in CR36 (34 boards); now as the old core. The TGUI's core register path applies every CR21 write (its 2 MB VLB card
+  starts with bit 4 set and `decode_mask` unset). Report: `F:\Claude\Beige\Reports\VGA core - missing BIOSes and bank limit 2026-12-21.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
