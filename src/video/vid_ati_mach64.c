@@ -502,7 +502,9 @@ mach64_update_overscan(mach64_t *mach64)
         return;
     }
 
-    if (svga->bpp <= 8)
+    /* From the CT the monitor always gets OVR_CLR's true colour: only the GX's
+       external DAC takes the OVR_CLR_8 index through the palette at 4 and 8 bpp. */
+    if ((mach64->type == MACH64_GX) && (svga->bpp <= 8))
         svga->overscan_color = svga->pallook[mach64->ovr_clr & 0xff];
     else
         svga->overscan_color = makecol32((mach64->ovr_clr >> 24) & 0xff, (mach64->ovr_clr >> 16) & 0xff, (mach64->ovr_clr >> 8) & 0xff);
@@ -620,11 +622,18 @@ mach64_recalctimings(svga_t *svga)
 
         svga->vram_display_mask = mach64->vram_mask;
 
-        svga->border_override         = 1;
-        svga->border_left             = (mach64->ovr_wid_left_right & 0x0f) * 8;
-        svga->border_top              = mach64->ovr_wid_top_bottom & 0xff;
-        svga->monitor->mon_overscan_x = svga->border_left + ((mach64->ovr_wid_left_right >> 16) & 0x0f) * 8;
-        svga->monitor->mon_overscan_y = svga->border_top + ((mach64->ovr_wid_top_bottom >> 16) & 0xff);
+        /* OVR_WID_LEFT/RIGHT 4 bits and OVR_WID_TOP/BOTTOM 8 up to the Rage Pro; 6 and
+           9 on the Rage LT Pro and Rage XL. */
+        {
+            const uint32_t wid_h = MACH64_LT_REGS(mach64) ? 0x3f : 0x0f;
+            const uint32_t wid_v = MACH64_LT_REGS(mach64) ? 0x1ff : 0xff;
+
+            svga->border_override         = 1;
+            svga->border_left             = (mach64->ovr_wid_left_right & wid_h) * 8;
+            svga->border_top              = mach64->ovr_wid_top_bottom & wid_v;
+            svga->monitor->mon_overscan_x = svga->border_left + ((mach64->ovr_wid_left_right >> 16) & wid_h) * 8;
+            svga->monitor->mon_overscan_y = svga->border_top + ((mach64->ovr_wid_top_bottom >> 16) & wid_v);
+        }
     } else {
         /* The VGA display address counter covers 256K of memory, 64K a plane,
            unless ATI36 bit 0 on the GX or, from the

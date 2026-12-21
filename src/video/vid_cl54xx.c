@@ -1935,6 +1935,11 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
             if (old != val) {
                 /* Overlay registers */
                 switch (svga->crtcreg) {
+                    case 0x17: /* bit 2 changes what the window's vertical registers count (the
+                                  VGA core redoes the window in its timing hook) */
+                        if (!gd54xx->core && ((old ^ val) & 0x04))
+                            gd54xx_update_overlay(gd54xx);
+                        break;
                     case 0x1d:
                         if (((old >> 3) & 7) != ((val >> 3) & 7)) {
                             gd54xx->overlay.colorkeymode = (val >> 3) & 7;
