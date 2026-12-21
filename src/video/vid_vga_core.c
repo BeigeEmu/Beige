@@ -3643,6 +3643,19 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
         t->size = 0;
     t->banked = !(gr[0x06] & 0x08) && !c->cpu_bank;
     t->pmask  = plane_mask(svga);
+    /* A bank past the memory the card has reaches no memory: writes are lost
+       and reads give FFh, as in the old core: svga_write_common() and
+       svga_read_common() take the byte address (the offset, times four
+       outside chain 4) through decode_mask and drop it at or above vram_max.
+       So a card whose decode_mask is its memory (the C&T 65550/65554: their
+       BIOSes size the memory by it wrapping) still wraps. The ELSA Winner
+       2000AVI/3D's BIOS sizes its memory with CR6A 7Fh, 5Fh, 3Fh and a walking
+       bit at A000:0 (C000:0C95); with the banks wrapping it found 8 MB on a
+       4 MB card. Bank 0 keeps the plane mask, as before: IBM's 128 KB map
+       reaches 64 KB planes. The cards' own memory organizations (ext.mem_org,
+       ext.mem_map) map the offset themselves. */
+    t->oshift = cpu_chain4(svga, c) ? 0 : 2;
+    t->olimit = (ega || c->ext.mem_org || c->ext.mem_map) ? UINT32_MAX : svga->vram_max;
     t->planes = plane_fill[svga->seqregs[2] & 0x0f];
     t->keep   = gr[0x08] * 0x01010101u;
     t->sr_on  = plane_fill[gr_sr_on(svga, c)];
@@ -3798,22 +3811,46 @@ write_off(svga_t *svga, uint32_t off, uint8_t val)
     path_store(svga, poff, (t->data == DATA_CPU) ? (val * 0x01010101u) : path_data(svga, t, val), planes);
 }
 
+/* Logged once a card: an access through a bank past the memory, which the
+   core drops (path_build()'s olimit). */
+static __attribute__((noinline, cold)) void
+bank_past(svga_t *svga, uint32_t bank, uint32_t off, int write)
+{
+    vgacore_t *c = CORE(svga);
+
+    if (!c->past_logged) {
+        c->past_logged = 1;
+        pclog("VGA core: %s through bank %06X at offset %06X, past the %u KB: %s\n", write ? "a write" : "a read", bank, off,
+              svga->vram_max >> 10, write ? "lost" : "FFh");
+    }
+}
+
+/* A bank (not 0) and an offset past the memory (path_build()'s olimit). */
+static __attribute__((always_inline)) inline int
+past_mem(const svga_t *svga, const vgacore_path_t *t, uint32_t bank, uint32_t off)
+{
+    return bank && (((off << t->oshift) & svga->decode_mask) >= t->olimit);
+}
+
 static __attribute__((always_inline)) inline void
 write_b(svga_t *svga, uint32_t addr, uint8_t val)
 {
     vgacore_t            *c = CORE(svga);
     const vgacore_path_t *t = cpu_path(svga, c);
     uint32_t              off = addr - t->base;
+    uint32_t              bank;
     uint32_t              poff;
 
     if (off >= t->size)
         return;
-    if (t->banked)
-        off += svga->write_bank;
-    else if (c->cpu_bank)
-        off += c->cpu_bank(svga, addr - 0xa0000, 1);
+    bank = t->banked ? svga->write_bank : (c->cpu_bank ? (uint32_t) c->cpu_bank(svga, addr - 0xa0000, 1) : 0);
+    off += bank;
     if ((int32_t) off < 0)
         return;
+    if (past_mem(svga, t, bank, off)) {
+        bank_past(svga, bank, off, 1);
+        return;
+    }
 
     /* The commonest. */
     if (t->addr && (t->addr < PATH_PLANAR)) {
@@ -3881,6 +3918,7 @@ write_w(svga_t *svga, uint32_t addr, uint16_t val)
     vgacore_t            *c   = CORE(svga);
     const vgacore_path_t *t   = cpu_path(svga, c);
     uint32_t              off = addr - t->base;
+    uint32_t              bank;
     uint32_t              poff;
 
     if ((addr & 1) || (c->cpu_bank && !t->addr)) {
@@ -3889,11 +3927,10 @@ write_w(svga_t *svga, uint32_t addr, uint16_t val)
     }
     if (off >= t->size)
         return;
-    if (t->banked)
-        off += svga->write_bank;
-    else if (c->cpu_bank)
-        off += c->cpu_bank(svga, addr - 0xa0000, 1);
-    if (((int32_t) off < 0) || (off & 1)) {
+    bank = t->banked ? svga->write_bank : (c->cpu_bank ? (uint32_t) c->cpu_bank(svga, addr - 0xa0000, 1) : 0);
+    off += bank;
+    /* Past the memory (path_build()'s olimit): byte by byte. */
+    if (((int32_t) off < 0) || (off & 1) || past_mem(svga, t, bank, off)) {
         write_2b(svga, addr, val);
         return;
     }
@@ -3933,15 +3970,19 @@ read_b(svga_t *svga, uint32_t addr)
     vgacore_t            *c   = CORE(svga);
     const vgacore_path_t *t   = cpu_path(svga, c);
     uint32_t              off = addr - t->base;
+    uint32_t              bank;
 
     if (off >= t->size)
         return 0xff;
-    if (t->banked)
-        off += svga->read_bank;
-    else if (c->cpu_bank)
-        off += c->cpu_bank(svga, addr - 0xa0000, 0);
+    bank = t->banked ? svga->read_bank : (c->cpu_bank ? (uint32_t) c->cpu_bank(svga, addr - 0xa0000, 0) : 0);
+    off += bank;
     if ((int32_t) off < 0)
         return 0xff;
+    if (past_mem(svga, t, bank, off)) {
+        bank_past(svga, bank, off, 0);
+        svga->latch.d[0] = 0xffffffff;
+        return 0xff;
+    }
     return read_off(svga, t, off);
 }
 
@@ -3963,11 +4004,10 @@ read_w(svga_t *svga, uint32_t addr)
 
     /* Both bytes from one address: chain 4 and odd/even. */
     if (!(addr & 1) && (off < t->size) && t->raddr && ((t->raddr < PATH_PLANAR) || (t->raddr == PATH_ODDEVEN))) {
-        if (t->banked)
-            off += svga->read_bank;
-        else if (c->cpu_bank)
-            off += c->cpu_bank(svga, addr - 0xa0000, 0);
-        if (!(off & 1) && ((int32_t) off >= 0)) {
+        const uint32_t bank = t->banked ? svga->read_bank : (c->cpu_bank ? (uint32_t) c->cpu_bank(svga, addr - 0xa0000, 0) : 0);
+
+        off += bank;
+        if (!(off & 1) && ((int32_t) off >= 0) && !past_mem(svga, t, bank, off)) {
             pl               = vram_planes(svga, path_poff(svga, t, t->raddr, off));
             svga->latch.d[0] = pl;
             return pl >> (((t->raddr == PATH_ODDEVEN) ? (svga->gdcreg[0x04] & 2) : (off & 2)) << 3);
@@ -4009,11 +4049,10 @@ write_l(svga_t *svga, uint32_t addr, uint32_t val)
     uint32_t              off = addr - t->base;
 
     if (!(addr & 3) && t->addr && (off < t->size)) {
-        if (t->banked)
-            off += svga->write_bank;
-        else if (c->cpu_bank)
-            off += c->cpu_bank(svga, addr - 0xa0000, 1);
-        if (((int32_t) off >= 0) && !(off & 3) && store_l(svga, c, t, off, val))
+        const uint32_t bank = t->banked ? svga->write_bank : (c->cpu_bank ? (uint32_t) c->cpu_bank(svga, addr - 0xa0000, 1) : 0);
+
+        off += bank;
+        if (((int32_t) off >= 0) && !(off & 3) && !past_mem(svga, t, bank, off) && store_l(svga, c, t, off, val))
             return;
     }
     write_w(svga, addr, val & 0xffff);
@@ -4029,11 +4068,10 @@ read_l(svga_t *svga, uint32_t addr)
     uint32_t              ret;
 
     if (!(addr & 3) && (off < t->size) && t->raddr && (t->raddr < PATH_PLANAR)) {
-        if (t->banked)
-            off += svga->read_bank;
-        else if (c->cpu_bank)
-            off += c->cpu_bank(svga, addr - 0xa0000, 0);
-        if (((int32_t) off >= 0) && !(off & 3))
+        const uint32_t bank = t->banked ? svga->read_bank : (c->cpu_bank ? (uint32_t) c->cpu_bank(svga, addr - 0xa0000, 0) : 0);
+
+        off += bank;
+        if (((int32_t) off >= 0) && !(off & 3) && !past_mem(svga, t, bank, off))
             return svga->latch.d[0] = vram_planes(svga, path_poff(svga, t, t->raddr, off));
     }
     ret = read_w(svga, addr);

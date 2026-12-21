@@ -115,6 +115,7 @@ setup(uint32_t flags)
     mon.target_buffer = &bmp;
     sv.monitor        = &mon;
     sv.vram_max       = setup_vram;
+    sv.decode_mask    = 0x7fffff; /* as svga_init() */
     sv.vram           = calloc(sv.vram_max + 4096, 1);
     sv.timing.read_b = sv.timing.read_w = sv.timing.write_b = sv.timing.write_w = 1;
     for (int i = 0; i < 64; i++)
@@ -1067,12 +1068,52 @@ test_svga_banks(void)
         }
         CHECK(!bad, "8 banks of chain 4 keep their bytes: %d wrong", bad);
     }
+    /* A bank past the 512 KB reaches no memory: writes are lost, reads give
+       FFh, as in the old core. The ELSA Winner 2000AVI/3D's BIOS sizes its
+       memory with bank 7Fh, 5Fh, 3Fh; with the banks wrapping it found 8 MB
+       on a 4 MB card. */
+    {
+        uint8_t *before  = malloc(sv.vram_max);
+        int      changed = 0;
+
+        memcpy(before, sv.vram, sv.vram_max);
+        sv.write_bank = sv.read_bank = 0x80000;
+        vgacore_write(0xa0000, 0xa5, &sv);
+        vgacore_writew(0xa0010, 0x1234, &sv);
+        vgacore_writel(0xa0020, 0x89abcdef, &sv);
+        CHECK(!memcmp(before, sv.vram, sv.vram_max), "a bank past the memory: nothing written");
+        sv.write_bank = sv.read_bank = 0x70000;
+        vgacore_writel(0xafffc, 0x13579bdf, &sv); /* the last doubleword: memory */
+        for (uint32_t i = 0; i < sv.vram_max; i++)
+            changed += before[i] != sv.vram[i];
+        CHECK(changed == 4 && vgacore_readl(0xafffc, &sv) == 0x13579bdf, "the bank's last doubleword is memory: %d bytes", changed);
+        sv.write_bank = sv.read_bank = 0x80000;
+        CHECK(vgacore_read(0xa0000, &sv) == 0xff && vgacore_readw(0xa0010, &sv) == 0xffff && vgacore_readl(0xa0020, &sv) == 0xffffffff,
+              "a bank past the memory reads FFh");
+        /* A card that decodes only its memory (decode_mask, the C&T 65550/65554:
+           their BIOSes size the memory by it) wraps, as in the old core. */
+        sv.decode_mask = sv.vram_max - 1;
+        sv.write_bank = sv.read_bank = 0x80000;
+        vgacore_write(0xa1234, 0x5c, &sv);
+        sv.read_bank = 0;
+        CHECK(vgacore_read(0xa1234, &sv) == 0x5c, "decode_mask the memory: bank 8 is bank 0");
+        sv.decode_mask = 0x7fffff;
+        free(before);
+        sv.write_bank = sv.read_bank = 0;
+        vgacore_write(0xa1234, 0x10, &sv);
+        CHECK(vgacore_read(0xa1234, &sv) == 0x10, "bank 0 is still there");
+    }
 
     /* Planar (mode 12h): the bank moves the plane offset. */
     set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
     sv.write_bank = sv.read_bank = 0x10000;
     vgacore_write(0xa0010, 0xff, &sv);
     CHECK(sv.vram[(0x10010 << 2) | 0] == 0xff && sv.vram[(0x10010 << 2) | 3] == 0xff, "planar, bank 1: plane offset 10010h");
+    /* ... and past the 128 KB of each plane (512 KB) reaches nothing. */
+    sv.write_bank = sv.read_bank = 0x20000;
+    sv.vram[0x10 << 2] = 0x00;
+    vgacore_write(0xa0010, 0xff, &sv);
+    CHECK(sv.vram[0x10 << 2] == 0x00 && vgacore_read(0xa0010, &sv) == 0xff, "planar, a bank past the planes: no write, FFh");
 
     /* RAM off in Misc Output, on through the card's enable. */
     sv.write_bank = sv.read_bank = 0;
@@ -2337,6 +2378,9 @@ test_write_model(void)
             for (int i = 0; i <= word; i++) {
                 int32_t off = cpu_offset(&sv, addr + i, 1);
 
+                /* A bank past the memory reaches nothing (path_build()'s olimit). */
+                if ((off >= 0) && past_mem(&sv, cpu_path(&sv, c), sv.write_bank, off))
+                    off = -1;
                 if (off >= 0) {
                     model_write_byte(ref, off, val >> (i * 8));
                     touched = 1;

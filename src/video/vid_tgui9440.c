@@ -2017,7 +2017,9 @@ tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui)
                         break;
                 }
             }
-            if ((svga->crtc[idx] == val) && (idx != 0x37))
+            /* CR21 always applies: the 2 MB VLB card starts with bit 4 set and decode_mask unset (the old
+               path applies every write; skipping the BIOS's 10h left bank 400000h past the memory). */
+            if ((svga->crtc[idx] == val) && (idx != 0x37) && (idx != 0x21))
                 return;
             vgacore_catch_up(svga);
             svga->crtc[idx] = val;
