@@ -953,8 +953,11 @@ ide_identify(ide_t *ide)
 
     memset(ide->buffer, 0, 512);
 
-    if (ide->type == IDE_ATAPI)
+    if (ide->type == IDE_ATAPI) {
         ide->identify((const ide_t *) ide, !IDE_ATAPI_IS_EARLY && !ide_boards[ide->board]->force_ata3 && (bm != NULL));
+        if (ide->legacy_atapi)
+            return;
+    }
     else if (ide->type == IDE_HDD)
         ide_hd_identify(ide);
     else {
@@ -1243,7 +1246,8 @@ ide_set_signature(ide_t *ide)
     ide->tf->sector   = 1;
     ide->tf->head     = 0;
     ide->tf->secount  = 1;
-    ide->tf->cylinder = ide_signatures[ide->type & ~IDE_SHADOW];
+    ide->tf->cylinder = (ide->legacy_atapi && (ide->type == IDE_ATAPI)) ?
+                        0x0000 : ide_signatures[ide->type & ~IDE_SHADOW];
 
     if (ide->type == IDE_HDD)
         ide->drive = 0;
@@ -1549,7 +1553,7 @@ ide_atapi_callback(ide_t *ide)
             ide->tf->atastat = READY_STAT;
             if (ide->sc->packet_status == PHASE_ERROR)
                 ide->tf->atastat       |= ERR_STAT;
-            ide->tf->phase         = 3;
+            ide->tf->phase         = ide->legacy_atapi ? 0 : 3;
             ide->sc->packet_status = PHASE_NONE;
             ide_irq_raise(ide);
             break;
@@ -2085,7 +2089,8 @@ ide_reset_registers(ide_t *ide)
     ide->tf->atastat  = DRDY_STAT | DSC_STAT;
     ide->tf->error    = 1;
     ide->tf->secount  = 1;
-    ide->tf->cylinder = ide_signatures[ide->type & ~IDE_SHADOW];
+    ide->tf->cylinder = (ide->legacy_atapi && (ide->type == IDE_ATAPI)) ?
+                        0x0000 : ide_signatures[ide->type & ~IDE_SHADOW];
     ide->tf->sector   = 1;
     ide->tf->head     = 0;
 
@@ -2673,8 +2678,15 @@ ide_read_data(ide_t *ide)
                     ui_sb_update_icon(SB_HDD | hdd[ide->hdd_num].bus_type, 0);
                     ide->command = WIN_INVALID;
                 }
-            } else
+            } else {
+                /* A legacy drive treats IDENTIFY PACKET DEVICE as a packet command:
+                   a second interrupt signals completion. */
+                if ((ide->type == IDE_ATAPI) && ide->legacy_atapi && (ide->command == WIN_PIDENTIFY)) {
+                    ide->tf->phase = 0;
+                    ide_irq_raise(ide);
+                }
                 ide->command = WIN_INVALID;
+            }
         }
     }
 
