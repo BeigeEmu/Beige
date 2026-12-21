@@ -24,6 +24,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 typedef struct ati68875_ramdac_t {
@@ -46,16 +47,28 @@ ati68875_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, int is_8514, v
 
     switch (rs) {
         case 0x00: /* Palette Write Index Register (RS value = 0000) */
-            svga_out(is_8514 ? 0x2ec : 0x3c8, val, svga);
+            if (is_8514)
+                svga_out(0x2ec, val, svga);
+            else
+                vgacore_pal_out(0x3c8, val, svga);
             break;
         case 0x01: /* Palette Data Register (RS value = 0001) */
-            svga_out(is_8514 ? 0x2ed : 0x3c9, val, svga);
+            if (is_8514)
+                svga_out(0x2ed, val, svga);
+            else
+                vgacore_pal_out(0x3c9, val, svga);
             break;
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-            svga_out(is_8514 ? 0x2ea : 0x3c6, val, svga);
+            if (is_8514)
+                svga_out(0x2ea, val, svga);
+            else
+                vgacore_pal_out(0x3c6, val, svga);
             break;
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
-            svga_out(is_8514 ? 0x2eb : 0x3c7, val, svga);
+            if (is_8514)
+                svga_out(0x2eb, val, svga);
+            else
+                vgacore_pal_out(0x3c7, val, svga);
             break;
         case 0x08: /* General Control Register (RS value = 1000) */
             ramdac->gen_cntl = val;
@@ -98,16 +111,16 @@ ati68875_ramdac_in(uint16_t addr, int rs2, int rs3, int is_8514, void *priv, svg
 
     switch (rs) {
         case 0x00: /* Palette Write Index Register (RS value = 0000) */
-            temp = svga_in(is_8514 ? 0x2ec : 0x3c8, svga);
+            temp = is_8514 ? svga_in(0x2ec, svga) : vgacore_pal_in(0x3c8, svga);
             break;
         case 0x01: /* Palette Data Register (RS value = 0001) */
-            temp = svga_in(is_8514 ? 0x2ed : 0x3c9, svga);
+            temp = is_8514 ? svga_in(0x2ed, svga) : vgacore_pal_in(0x3c9, svga);
             break;
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-            temp = svga_in(is_8514 ? 0x2ea : 0x3c6, svga);
+            temp = is_8514 ? svga_in(0x2ea, svga) : vgacore_pal_in(0x3c6, svga);
             break;
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
-            temp = svga_in(is_8514 ? 0x2eb : 0x3c7, svga);
+            temp = is_8514 ? svga_in(0x2eb, svga) : vgacore_pal_in(0x3c7, svga);
             break;
         case 0x08: /* General Control Register (RS value = 1000) */
             temp = ramdac->gen_cntl;

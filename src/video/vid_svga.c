@@ -226,6 +226,8 @@ svga_coproc_recalctimings(svga_t *svga)
 
     if (has8514 && (IBM_8514A || ATI_8514A_ULTRA))
         ibm8514_recalctimings(svga);
+    if (has8514 && dev->core_recalctimings)
+        dev->core_recalctimings(svga);
     if (hasxga)
         xga_recalctimings(svga);
 
@@ -241,6 +243,15 @@ svga_coproc_recalctimings(svga_t *svga)
     if (svga->override)
         return 0;
 
+    if (has8514 && dev->on && ATI_MACH32) {
+        /* The Mach32 runs ibm8514_poll()'s VGA-side path: svga's own times and geometry, which its
+           core_recalctimings set from the accelerator CRTC, as svga_recalctimings() does. */
+        svga_coproc_times((double) (uint32_t) svga->htotal, (double) (uint32_t) svga->hdisp_time,
+                          svga->clock_8514, &svga->dispontime, &svga->dispofftime);
+        svga->monitor->mon_interlace = !!svga->interlace;
+        ibm8514_set_poll(svga);
+        return 1;
+    }
     if (has8514 && dev->on) {
         svga_coproc_times((double) (uint32_t) dev->h_total, (double) (uint32_t) dev->h_disp_time,
                           svga->clock_8514, &dev->dispontime, &dev->dispofftime);

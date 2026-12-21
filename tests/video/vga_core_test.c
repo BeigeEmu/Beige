@@ -1128,6 +1128,99 @@ test_svga_banks(void)
     sv.ven_mem_enabled = NULL;
 }
 
+/* ---- ATI's Mach32: the 128 KB window and the memory boundary ---------- */
+
+/* ATI3D bit 2: A0000h-BFFFFh is one window, the pages 128 KB (the card's cpu_bank). */
+static uint32_t
+bank128(svga_t *svga, uint32_t a, int write)
+{
+    (void) a;
+    return (write ? svga->write_bank : svga->read_bank) << 1;
+}
+
+static uint32_t m32_bndry;
+
+/* MEM_BNDRY: no byte at or above the boundary (vid_ati_mach8.c's mach_core_mem_map()). */
+static uint32_t
+bndry_map(uint32_t a, void *priv)
+{
+    const svga_t *svga = (const svga_t *) priv;
+
+    a &= svga->decode_mask;
+    return ((a >= m32_bndry) || (a >= svga->vram_max)) ? UINT32_MAX : a;
+}
+
+static void
+test_mach32(void)
+{
+    vgacore_t *c;
+
+    setup_vram = 1024 << 10;
+    setup(VGACORE_PACKED_C4);
+    setup_vram = 256 << 10;
+    set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+    c = CORE(&sv);
+
+    /* GR06 maps 64 KB at A0000h: B0000h is not decoded until ATI3D bit 2. */
+    CHECK(cpu_offset(&sv, 0xb1234, 1) < 0, "64 KB map: B1234h not decoded");
+    c->ext.win_a0_128k = 1;
+    c->cpu_bank        = bank128;
+    vgacore_path_changed(&sv);
+    sv.write_bank = sv.read_bank = 0;
+    CHECK(cpu_offset(&sv, 0xb1234, 1) == 0x11234, "128 KB window: B1234h is offset 11234h (%x)", cpu_offset(&sv, 0xb1234, 1));
+    vgacore_write(0xb1234, 0x5a, &sv);
+    CHECK(sv.vram[0x11234] == 0x5a, "packed chain 4: byte 11234h");
+    /* Page 1 is the second 128 KB. */
+    sv.write_bank = sv.read_bank = 0x10000;
+    vgacore_write(0xa0010, 0x6b, &sv);
+    vgacore_writel(0xbfffc, 0x11223344, &sv);
+    CHECK(sv.vram[0x20010] == 0x6b, "page 1: byte 20010h (%02x)", sv.vram[0x20010]);
+    CHECK(*(uint32_t *) &sv.vram[0x3fffc] == 0x11223344, "page 1, the window's last doubleword: 3FFFCh");
+    CHECK(vgacore_readl(0xbfffc, &sv) == 0x11223344 && vgacore_read(0xa0010, &sv) == 0x6b, "read back through page 1");
+    /* Any map select: B8000h is offset 18000h too. */
+    out(0x3ce, 0x06);
+    out(0x3cf, 0x0d);
+    CHECK(cpu_offset(&sv, 0xb8000, 0) == 0x18000 + 0x20000, "map 3, page 1: B8000h is 38000h (%x)", cpu_offset(&sv, 0xb8000, 0));
+    out(0x3cf, 0x05);
+    c->ext.win_a0_128k = 0;
+    c->cpu_bank        = NULL;
+    vgacore_path_changed(&sv);
+    CHECK(cpu_offset(&sv, 0xb1234, 1) < 0, "off again: B1234h not decoded");
+
+    /* MEM_BNDRY 2 (512 KB): the VGA reaches nothing from 512 KB on. */
+    m32_bndry      = 512 << 10;
+    c->ext.mem_map = bndry_map;
+    vgacore_path_changed(&sv);
+    sv.write_bank = sv.read_bank = 0x70000;
+    vgacore_write(0xa0000, 0x77, &sv);
+    CHECK(sv.vram[0x70000] == 0x77 && vgacore_read(0xa0000, &sv) == 0x77, "chain 4, page 7: below the boundary");
+    sv.write_bank = sv.read_bank = 0x80000;
+    sv.vram[0x80000] = 0x12;
+    vgacore_write(0xa0000, 0x88, &sv);
+    vgacore_writel(0xa0100, 0xdeadbeef, &sv);
+    CHECK(sv.vram[0x80000] == 0x12 && *(uint32_t *) &sv.vram[0x80100] == 0, "chain 4, page 8: at the boundary, nothing written");
+    CHECK(vgacore_read(0xa0000, &sv) == 0xff && vgacore_readl(0xa0100, &sv) == 0xffffffff, "... and FFh read");
+    /* Planar: the boundary is a byte address, the plane offset times 4. */
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    c->ext.mem_map = bndry_map;
+    vgacore_path_changed(&sv);
+    sv.write_bank = sv.read_bank = 0x10000;
+    vgacore_write(0xa0010, 0xff, &sv);
+    CHECK(sv.vram[(0x10010 << 2) | 0] == 0xff && sv.vram[(0x10010 << 2) | 3] == 0xff, "planar, page 1: below 512 KB");
+    sv.write_bank = sv.read_bank = 0x20000;
+    vgacore_write(0xa0010, 0xff, &sv);
+    CHECK(sv.vram[(0x20010 << 2) | 0] == 0x00, "planar, page 2: 512 KB on, nothing written");
+    CHECK(vgacore_read(0xa0010, &sv) == 0xff, "... and the latches FFh");
+    /* Boundary 0: the VGA reaches nothing at all. */
+    m32_bndry     = 0;
+    sv.write_bank = sv.read_bank = 0;
+    sv.vram[0]    = 0x00;
+    vgacore_write(0xa0000, 0xff, &sv);
+    CHECK(sv.vram[0] == 0x00 && vgacore_read(0xa0000, &sv) == 0xff, "boundary 0: no memory");
+    c->ext.mem_map = NULL;
+    vgacore_path_changed(&sv);
+}
+
 /* ---- the SVGA extensions (vgacore_t.ext) ------------------------------ */
 
 static int ext_what;
@@ -2450,7 +2543,7 @@ static void
 test_draw_shortcuts(void)
 {
     static uint32_t want[640 * 480 * 2];
-    int             used[FAST_PLANAR + 1] = { 0 };
+    int             used[FAST_NIB + 1] = { 0 }; /* every kind fast_kind() gives */
     int             hi[4] = { 0, 0, 0, 0 };
     int             bad     = 0;
 
@@ -3444,6 +3537,7 @@ main(void)
     test_core_choice();
     test_card_hooks();
     test_svga_banks();
+    test_mach32();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

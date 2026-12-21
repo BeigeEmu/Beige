@@ -3224,6 +3224,10 @@ window_offset(const svga_t *svga, uint32_t addr)
             base = 0xb8000;
             break;
     }
+    if (CORE(svga)->ext.win_a0_128k) {
+        base = 0xa0000;
+        size = 0x20000;
+    }
     return ((addr < base) || (addr >= (base + size))) ? -1 : (int32_t) (addr - base);
 }
 
@@ -3639,6 +3643,10 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
             t->size = 0x8000;
             break;
     }
+    if (c->ext.win_a0_128k) {
+        t->base = 0xa0000;
+        t->size = 0x20000;
+    }
     if (!on)
         t->size = 0;
     t->banked = !(gr[0x06] & 0x08) && !c->cpu_bank;
@@ -3656,6 +3664,8 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
        ext.mem_map) map the offset themselves. */
     t->oshift = cpu_chain4(svga, c) ? 0 : 2;
     t->olimit = (ega || c->ext.mem_org || c->ext.mem_map) ? UINT32_MAX : svga->vram_max;
+    if ((t->olimit != UINT32_MAX) && c->ext.vram_limit && (c->ext.vram_limit < t->olimit))
+        t->olimit = c->ext.vram_limit;
     t->planes = plane_fill[svga->seqregs[2] & 0x0f];
     t->keep   = gr[0x08] * 0x01010101u;
     t->sr_on  = plane_fill[gr_sr_on(svga, c)];
