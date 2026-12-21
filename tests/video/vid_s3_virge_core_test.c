@@ -739,8 +739,12 @@ test_wide_clocks(void)
         BOTH(seq(0x15, 0x00));
     }
     if (v->chip != S3_VIRGEMX) {
-        /* CR67 = 0001: the same through the pixel format (the old code knows only SR18). */
-        BOTH(set_mode(1, 80, 0, 0x10, 1));
+        /* CR67 = 0001 with SR15 bit 4 and SR18 bit 7: on the ViRGE to the GX the display sees plain
+           8 bpp (characters of 8 pixels, the PLL at the pixel rate: the BIOSes' 107h); on the GX2
+           SR18 bit 7 makes characters of 16 pixels whatever CR67 says. */
+        const int dbl = VIRGE_IS_GX2_CORE(v);
+
+        BOTH(set_mode(1, 80, 0, 0x10, dbl));
         BOTH(crtc(0x43, 0));
         BOTH(seq(0x15, 0x10));
         BOTH(seq(0x18, 0x80));
@@ -748,11 +752,12 @@ test_wide_clocks(void)
         {
             vgacore_t   *c    = (vgacore_t *) main3->svga.vgacore;
             const double line = (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
-            const double book = book_line(50, 16, pll_hz(40, 3, 1));
+            const double book = dbl ? book_line(50, 16, pll_hz(40, 3, 1)) : book_line(100, 8, pll_hz(40, 3, 1));
 
             CHECK(c->act_w == 640, "CR67 0001: %d wide", c->act_w);
-            CHECK(fabs(line - book) <= (book * 0.002 + 2.0), "CR67 0001: line period %.0f, the book's %.0f", line, book);
+            CHECK(fabs(line - book) <= (book * 0.002 + 2.0), "CR67 0001: line period %.0f, %.0f expected", line, book);
         }
+        compare_old("CR67 0001", dbl ? book_line(50, 16, pll_hz(40, 3, 1)) : book_line(100, 8, pll_hz(40, 3, 1)));
         picture(8, 0, 640, 640, 480, "CR67 0001");
         BOTH(seq(0x18, 0x00));
         BOTH(seq(0x15, 0x00));

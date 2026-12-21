@@ -7570,11 +7570,12 @@ s3_virge_core_format(virge_t *virge)
         bpp  = svga->bpp;
         ppd2 = 2;
         if (!streams) {
-            /* The clock doubled mode: 2 pixels a VCLK at 8 bpp, CR67 = 0001 (none on the MX), with
-               SR15 bit 4 (DCLK/2) and SR18 bit 7 (CLKx2); the old code takes SR18 bit 7 alone on the
-               GX2 and the MX. The PLL then runs at the pixel rate. */
-            if ((bpp == 8) && ((((svga->crtc[0x67] >> 4) == 1) && (virge->chip != S3_VIRGEMX)) ||
-                               (VIRGE_IS_GX2_CORE(virge) && (svga->seqregs[0x18] & 0x80))))
+            /* The clock doubled mode, 2 pixels a VCLK at 8 bpp. On the ViRGE to the GX (CR67 = 0001
+               with SR15 bit 4 and SR18 bit 7) the CRTC still counts characters of 8 pixels and the
+               PLL runs at the pixel rate: the BIOSes' 107h (1280x1024, 78.75 MHz, CR01 = 9Fh) is
+               plain 8 bpp to the display, as the old code has it. On the GX2 and the MX, SR18 bit 7
+               makes a character 16 pixels (the old code's reading, which their BIOSes follow). */
+            if ((bpp == 8) && VIRGE_IS_GX2_CORE(virge) && (svga->seqregs[0x18] & 0x80))
                 ppd2 = 4;
             else if (((bpp == 15) || (bpp == 16)) && ((virge->chip == S3_VIRGE) || (virge->chip == S3_VIRGEDX)))
                 ppd2 = 1;
