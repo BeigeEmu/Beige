@@ -54,6 +54,22 @@ update_tsc(void)
 {
 }
 
+/* The new VGA core's dirty marks (vid_ati_mach64.c, vid_vga_core.c): the card here is not on the core. */
+void
+mach64_core_mark(mach64_t *mach64, uint32_t a, uint32_t n)
+{
+    (void) mach64;
+    (void) a;
+    (void) n;
+}
+
+void
+vgacore_mark(svga_t *svga, uint32_t addr)
+{
+    (void) svga;
+    (void) addr;
+}
+
 /* The Rage Pro's GPU lane (vid_ati_mach64_3d.c): never on here. */
 void
 mach64_3d_gpu_sync(mach64_t *mach64)

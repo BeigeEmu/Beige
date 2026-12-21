@@ -604,5 +604,35 @@ if(BUILD_TESTING)
     add_test(NAME S3.Core.OldCore COMMAND s3_core_tests legacy)
     set_tests_properties(S3.Core S3.Core.OldCore PROPERTIES TIMEOUT 120)
 
+    # The ATI Mach64 cards (GX to Rage XL) on the new VGA core: the accelerator CRTC's pixel
+    # widths, offset and pitch, interlace and double scan, the border, the pointer, the writes the
+    # picture must show, the counter, the palette and CRTC ports, the VGA side's ATI registers.
+    add_executable(mach64_core_tests
+        vid_ati_mach64_core_test.c
+        ../../src/video/vid_ati_mach64_accel.c
+        ../../src/video/vid_ati_mach64_3d.c
+        ../../src/video/vid_ati_mach64_ragepro.c
+        ../../src/video/vid_ati_mach64_idct.c
+        ../../src/video/vid_ati_eeprom.c
+        ../../src/video/ramdac/vid_ramdac_ati68860.c
+        ../../src/video/ramdac/vid_ramdac_ati68875.c
+        ../../src/video/clockgen/vid_clockgen_ics2595.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(mach64_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(mach64_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Mach64.Core COMMAND mach64_core_tests)
+    add_test(NAME Mach64.Core.OldCore COMMAND mach64_core_tests legacy)
+    set_tests_properties(Mach64.Core Mach64.Core.OldCore PROPERTIES TIMEOUT 120)
+
     add_subdirectory(rage128)
 endif()

@@ -505,6 +505,8 @@ extern uint8_t ati68860_ramdac_in(uint16_t addr, int is_8514, void *priv, svga_t
 extern void    ati68860_set_ramdac_type(void *priv, int type);
 extern void    ati68860_ramdac_set_render(void *priv, svga_t *svga);
 extern void    ati68860_ramdac_set_pallook(void *priv, int i, uint32_t col);
+extern uint8_t  ati68860_ramdac_get_mode(void *priv);
+extern uint32_t ati68860_hwcursor_colour(void *priv, int i);
 extern void    ati68860_hwcursor_draw(svga_t *svga, int displine);
 
 extern void    ati68875_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, int is_8514, void *priv, svga_t *svga);

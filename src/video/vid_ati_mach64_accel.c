@@ -19,6 +19,7 @@
  */
 
 #include "vid_ati_mach64.h"
+#include <beige/vid_vga_core.h>
 
 static void
 mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val);
@@ -1473,12 +1474,18 @@ mach64_below_bndry(const mach64_t *mach64, uint32_t addr, int width)
     } else if (width == 0) {                                                                                \
         svga->vram[(addr) &mach64->vram_mask]                = dest_dat;                                    \
         svga->changedvram[((addr) &mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount;         \
+        if (mach64->core)                                                                                   \
+            vgacore_mark(svga, (addr) &mach64->vram_mask);                                                  \
     } else if (width == 1) {                                                                                \
         *(uint16_t *) &svga->vram[((addr) << 1) & mach64->vram_mask] = dest_dat;                            \
         svga->changedvram[(((addr) << 1) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
+        if (mach64->core)                                                                                   \
+            vgacore_mark(svga, ((addr) << 1) & mach64->vram_mask);                                          \
     } else if (width == 2) {                                                                                \
         *(uint32_t *) &svga->vram[((addr) << 2) & mach64->vram_mask] = dest_dat;                            \
         svga->changedvram[(((addr) << 2) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
+        if (mach64->core)                                                                                   \
+            vgacore_mark(svga, ((addr) << 2) & mach64->vram_mask);                                          \
     } else if (width == WIDTH_4BIT) {                                                                       \
         uint8_t *nb_ = &svga->vram[((addr) >> 1) & mach64->vram_mask];                                      \
         int      hi_ = (mach64->dp_pix_width & DP_BYTE_PIX_ORDER) ? ((addr) & 1) : !((addr) & 1);             \
@@ -1487,6 +1494,8 @@ mach64_below_bndry(const mach64_t *mach64, uint32_t addr, int width)
         else                                                                                                \
             *nb_ = (*nb_ & 0xf0) | (dest_dat & 0xf);                                                        \
         svga->changedvram[(((addr) >> 1) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
+        if (mach64->core)                                                                                   \
+            vgacore_mark(svga, ((addr) >> 1) & mach64->vram_mask);                                          \
     } else {                                                                                                \
         if (dest_dat & 1) {                                                                                 \
             if (mach64->dp_pix_width & DP_BYTE_PIX_ORDER)                                                   \
@@ -1500,6 +1509,8 @@ mach64_below_bndry(const mach64_t *mach64, uint32_t addr, int width)
                 svga->vram[((addr) >> 3) & mach64->vram_mask] &= ~(1 << (7 - ((addr) &7)));                 \
         }                                                                                                   \
         svga->changedvram[(((addr) >> 3) & mach64->vram_mask) >> 12] = svga->monitor->mon_changeframecount; \
+        if (mach64->core)                                                                                   \
+            vgacore_mark(svga, ((addr) >> 3) & mach64->vram_mask);                                          \
     }
 
 static inline int
@@ -2512,8 +2523,11 @@ mach64_overlay_yuv(const uint32_t *line, int h_acc, int h_next, int h_max, int b
     return mach64_overlay_y2r(y | uv);
 }
 
+/* One line of the overlay, at p (its first pixel), over line desktop_y of the
+   desktop, whose pixels start at byte gbase of vram[] and are gpitch bytes a line
+   (for the graphics key). */
 void
-mach64_overlay_draw(svga_t *svga, int displine)
+mach64_overlay_line(svga_t *svga, uint32_t *p, int desktop_y, uint32_t gbase, uint32_t gpitch)
 {
     mach64_t *mach64 = (mach64_t *) svga->priv;
     int       x;
@@ -2542,7 +2556,6 @@ mach64_overlay_draw(svga_t *svga, int displine)
     uint32_t  blended[2048];
     uint32_t  scaled[2048];
     uint32_t  pixel = 0;
-    uint32_t *p;
     uint8_t  *src = &svga->vram[svga->overlay.addr];
     int       y_diff;
     int       video_key_fn    = mach64->overlay_key_cntl & 5;
@@ -2552,9 +2565,6 @@ mach64_overlay_draw(svga_t *svga, int displine)
     uint32_t  video_key_msk   = mach64->overlay_video_key_msk;
     int       gfx_src         = 0;
     int       desktop_x = mach64->svga.overlay_latch.x;
-    int       desktop_y = displine - svga->y_add;
-
-    p = &svga->monitor->target_buffer->line[displine][svga->x_add + mach64->svga.overlay_latch.x];
 
     if (mach64->type == MACH64_GTB) {
         /* The GT-B's mixer is OVERLAY_KEY_CNTL bit 8 alone: the graphics
@@ -2626,19 +2636,19 @@ mach64_overlay_draw(svga_t *svga, int displine)
             }
             switch (svga->bpp) {
                 case 8:
-                    gfx_src = svga->vram[desktop_y * (svga->rowoffset * 8) + (desktop_x + x) * 1 + svga->memaddr_latch * 4];
+                    gfx_src = svga->vram[desktop_y * gpitch + (desktop_x + x) * 1 + gbase];
                     break;
                 case 15:
                 case 16:
-                    gfx_src = *(uint16_t*)&svga->vram[desktop_y * (svga->rowoffset * 8) + (desktop_x + x) * 2 + svga->memaddr_latch * 4];
+                    gfx_src = *(uint16_t*)&svga->vram[desktop_y * gpitch + (desktop_x + x) * 2 + gbase];
                     break;
                 case 24:
-                    gfx_src = svga->vram[desktop_y * (svga->rowoffset * 8) + (desktop_x + x) * 3 + svga->memaddr_latch * 4]
-                            | (svga->vram[desktop_y * (svga->rowoffset * 8) + (desktop_x + x) * 3 + 1 + svga->memaddr_latch * 4] << 8)
-                            | (svga->vram[desktop_y * (svga->rowoffset * 8) + (desktop_x + x) * 3 + 2 + svga->memaddr_latch * 4] << 16);
+                    gfx_src = svga->vram[desktop_y * gpitch + (desktop_x + x) * 3 + gbase]
+                            | (svga->vram[desktop_y * gpitch + (desktop_x + x) * 3 + 1 + gbase] << 8)
+                            | (svga->vram[desktop_y * gpitch + (desktop_x + x) * 3 + 2 + gbase] << 16);
                     break;
                 case 32:
-                    gfx_src = *(uint32_t*)&svga->vram[desktop_y * (svga->rowoffset * 8) + (desktop_x + x) * 4 + svga->memaddr_latch * 4];
+                    gfx_src = *(uint32_t*)&svga->vram[desktop_y * gpitch + (desktop_x + x) * 4 + gbase];
                     break;
             }
             switch (graphics_key_fn) {
@@ -2726,6 +2736,13 @@ mach64_overlay_draw(svga_t *svga, int displine)
 
     mach64->scaler_update = y_diff;
     mach64->overlay_cur_y += y_diff;
+}
+
+void
+mach64_overlay_draw(svga_t *svga, int displine)
+{
+    mach64_overlay_line(svga, &svga->monitor->target_buffer->line[displine][svga->x_add + svga->overlay_latch.x],
+                        displine - svga->y_add, svga->memaddr_latch * 4, svga->rowoffset * 8);
 }
 
 /* Beige: the timing model's state, for debug_cmd "dev". */

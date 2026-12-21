@@ -27,3 +27,19 @@ fatal(const char *fmt, ...)
     fprintf(stderr, "fatal: %s", fmt);
     exit(1);
 }
+
+/* The new VGA core's dirty marks (vid_ati_mach64.c, vid_vga_core.c): the card here is not on the core. */
+void
+mach64_core_mark(void *mach64, uint32_t a, uint32_t n)
+{
+    (void) mach64;
+    (void) a;
+    (void) n;
+}
+
+void
+vgacore_mark(void *svga, uint32_t addr)
+{
+    (void) svga;
+    (void) addr;
+}

@@ -48,6 +48,7 @@
 #include <beige/vid_8514a.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 typedef struct ati68860_ramdac_t {
@@ -71,16 +72,28 @@ ati68860_ramdac_out(uint16_t addr, uint8_t val, int is_8514, void *priv, svga_t 
 
     switch (addr) {
         case 0:
-            svga_out(is_8514 ? 0x2ec : 0x3c8, val, svga);
+            if (is_8514)
+                svga_out(0x2ec, val, svga);
+            else
+                vgacore_pal_out(0x3c8, val, svga);
             break;
         case 1:
-            svga_out(is_8514 ? 0x2ed : 0x3c9, val, svga);
+            if (is_8514)
+                svga_out(0x2ed, val, svga);
+            else
+                vgacore_pal_out(0x3c9, val, svga);
             break;
         case 2:
-            svga_out(is_8514 ? 0x2ea : 0x3c6, val, svga);
+            if (is_8514)
+                svga_out(0x2ea, val, svga);
+            else
+                vgacore_pal_out(0x3c6, val, svga);
             break;
         case 3:
-            svga_out(is_8514 ? 0x2eb : 0x3c7, val, svga);
+            if (is_8514)
+                svga_out(0x2eb, val, svga);
+            else
+                vgacore_pal_out(0x3c7, val, svga);
             break;
     }
 
@@ -166,7 +179,10 @@ ati68860_ramdac_out(uint16_t addr, uint8_t val, int is_8514, void *priv, svga_t 
             }
             break;
         case 0xc:
-            svga_set_ramdac_type(svga, (val & 0x01) ? RAMDAC_6BIT : RAMDAC_8BIT);
+            if (svga->vgacore)
+                vgacore_set_ramdac_type(svga, (val & 0x01) ? RAMDAC_6BIT : RAMDAC_8BIT);
+            else
+                svga_set_ramdac_type(svga, (val & 0x01) ? RAMDAC_6BIT : RAMDAC_8BIT);
             break;
     }
 }
@@ -179,16 +195,16 @@ ati68860_ramdac_in(uint16_t addr, int is_8514, void *priv, svga_t *svga)
 
     switch (addr) {
         case 0:
-            temp = svga_in(is_8514 ? 0x2ec : 0x3c8, svga);
+            temp = is_8514 ? svga_in(0x2ec, svga) : vgacore_pal_in(0x3c8, svga);
             break;
         case 1:
-            temp = svga_in(is_8514 ? 0x2ed : 0x3c9, svga);
+            temp = is_8514 ? svga_in(0x2ed, svga) : vgacore_pal_in(0x3c9, svga);
             break;
         case 2:
-            temp = svga_in(is_8514 ? 0x2ea : 0x3c6, svga);
+            temp = is_8514 ? svga_in(0x2ea, svga) : vgacore_pal_in(0x3c6, svga);
             break;
         case 3:
-            temp = svga_in(is_8514 ? 0x2eb : 0x3c7, svga);
+            temp = is_8514 ? svga_in(0x2eb, svga) : vgacore_pal_in(0x3c7, svga);
             break;
         case 4:
         case 8:
@@ -246,6 +262,24 @@ ati68860_ramdac_set_render(void *priv, svga_t *svga)
     ati68860_ramdac_t *ramdac = (ati68860_ramdac_t *) priv;
 
     svga->render = ramdac->render;
+}
+
+/* Register 0Bh, the pixel format (for the new VGA core). */
+uint8_t
+ati68860_ramdac_get_mode(void *priv)
+{
+    const ati68860_ramdac_t *ramdac = (ati68860_ramdac_t *) priv;
+
+    return ramdac->regs[0xb];
+}
+
+/* The pointer's colour 0 or 1. */
+uint32_t
+ati68860_hwcursor_colour(void *priv, int i)
+{
+    const ati68860_ramdac_t *ramdac = (ati68860_ramdac_t *) priv;
+
+    return ramdac->pallook[i & 1];
 }
 
 void
