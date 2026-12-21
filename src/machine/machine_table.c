@@ -19528,7 +19528,7 @@ const machine_t machines[] = {
             .min_multi   = 1.5,
             .max_multi   = 3.0
         },
-        .bus_flags = MACHINE_PS2_PCI, /* No USB: the panel has no USB connector and the BIOS no USB option, although the PIIX3 has the controller. */
+        .bus_flags = MACHINE_PS2_PCI | MACHINE_BUS_PCMCIA, /* No USB: the panel has no USB connector and the BIOS no USB option, although the PIIX3 has the controller. */
         .flags     = MACHINE_IDE_DUAL | MACHINE_VIDEO, /* C&T F65548 on PCI; its BIOS (vgastn.bin) is in the system BIOS */
         .ram       = {
             .min  = 8192,
