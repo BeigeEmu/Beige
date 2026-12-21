@@ -4330,6 +4330,13 @@ v1aud-dos`, F8 ->
   go through the `pointer` hook. The core cuts a line wider than its 2048-dot output by dropping border characters before picture
   (STB VX / Stealth 3D 4000 1600x1200, whose short blank leaves 66 characters of border). Test: S3.VirgeCore,
   S3.VirgeCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 ViRGE 2026-12-21.md`.
+  2026-12-21 (branch `vga-bank-limit`): a bank past the card's memory reaches nothing, as in the old core: with a bank
+  (not 0) set, an offset whose byte address (times four outside chain 4) through `decode_mask` is at or above `vram_max`
+  is a lost write and an FFh read (`past_mem()`, `vgacore_path_t.olimit`/`oshift`), logged once per card ("VGA core: ...
+  past the N KB"). Before it banks wrapped (`pmask`), and the ELSA Winner 2000AVI/3D's BIOS, sizing its memory with CR6A
+  7Fh/5Fh/3Fh and a walking bit, found 8 MB on a 4 MB card (CR36 68h; a black 64x64 pointer in Windows). Cards whose
+  `decode_mask` is their memory (the C&T 65550/65554, whose BIOSes size it by the wrap) still wrap; EGA and the cards' own
+  `ext.mem_org`/`ext.mem_map` are untouched. Report: `F:\Claude\Beige\Reports\VGA core - missing BIOSes and bank limit 2026-12-21.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

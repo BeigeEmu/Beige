@@ -82,6 +82,8 @@ typedef struct vgacore_path_t {
     uint32_t base;     /* the window; size 0: not decoded */
     uint32_t size;
     uint32_t pmask;    /* plane_mask() */
+    uint32_t olimit;   /* with a bank set: vram_max, or UINT32_MAX where the card maps the offset itself */
+    uint8_t  oshift;   /* an offset's byte address: offset << oshift (2 outside chain 4) */
     uint32_t planes;   /* SR02 as FFh a plane */
     uint32_t keep;     /* GR08 the same */
     uint32_t sr_on;    /* set/reset: the planes it is on for, */
@@ -341,6 +343,7 @@ typedef struct vgacore_t {
     /* For tests: when set, the core calls this instead of blitting a frame. */
     void (*frame_done)(struct svga_t *svga, void *priv);
     void *frame_priv;
+    int past_logged; /* an access through a bank past the memory was logged */
 } vgacore_t;
 
 /* Make svga a core card. Call after svga_init(); flags are VGACORE_*. */
