@@ -4321,6 +4321,15 @@ v1aud-dos`, F8 ->
   75 Hz; the old core garbles 1280x1024x256). 9440 high colour by CR29 bits 4/5; the 9400CXi's paging, DAC, old-mode 64 KB
   banks and VL-bus banks follow the books. Test: TGUI, TGUI.OldCore. Report:
   `F:\Claude\Beige\Reports\VGA core - Trident TGUI 2026-12-20.md`.
+  2026-12-21 (branch `vga-virge`): the S3 ViRGE family (ViRGE, /VX, /DX, /GX, /GX2, /MX, /MX+, Trio3D and Trio3D/2X, the Ruby's
+  and TC430HX's on-board chips) on the core (`s3_virge_core_*` in `vid_s3_virge.c`). `s3_virge_core_format()` gives the pixels a
+  DCLK: 15/16 bpp on the ViRGE and DX (and the own primary stream but on the VX) is a byte a DCLK with the byte clock twice the
+  PLL (the BIOSes' 110h/111h: 25 MHz, 200 characters, 60 Hz; seen in the BIOSes only); clock-doubled 8 bpp only on the GX2/MX with
+  SR18 bit 7; CR67 0001 on the ViRGE to the GX is plain 8 bpp (BIOS 107h, 78.75 MHz). The streams processor's primary stream is
+  `ext.fb` (CR67 bit 2 alone on the GX2/MX, MM81C0/81C4 by CR67 bit 3); the overlay, colour key and cursor
+  go through the `pointer` hook. The core cuts a line wider than its 2048-dot output by dropping border characters before picture
+  (STB VX / Stealth 3D 4000 1600x1200, whose short blank leaves 66 characters of border). Test: S3.VirgeCore,
+  S3.VirgeCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 ViRGE 2026-12-21.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
