@@ -23,7 +23,9 @@
 #define EMU_VERSION_EX    "3.50" /* frozen due to IDE re-detection behavior on Windows */
 #endif
 
-#define CDROM_NUM                   88
+#include <beige/media.h>
+
+#define CDROM_NUM                   MEDIA_MAX_DRIVES
 
 struct _device_;
 

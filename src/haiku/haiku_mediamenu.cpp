@@ -1485,10 +1485,10 @@ void
 MediaMenu::Impl::Changed()
 {
     for (int type = 0; type < MEDIA_TYPES; type++) {
-        uint32_t mask = media_take_changed(static_cast<media_kind_t>(type));
+        const media_changes_t changes = media_take_changed(static_cast<media_kind_t>(type));
 
-        for (int id = 0; (mask != 0) && (id < max_devices(type)); id++, mask >>= 1) {
-            if (!(mask & 1))
+        for (int id = 0; id < max_devices(type); id++) {
+            if (!media_was_changed(&changes, id))
                 continue;
             const bool other = current_image(type, id) != last_image[type][id];
             RecordHistory(type, id);
