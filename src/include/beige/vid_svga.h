@@ -545,6 +545,7 @@ extern void    ibm_rgb528_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *
 extern uint8_t ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga);
 extern void    ibm_rgb528_recalctimings(void *priv, svga_t *svga);
 extern void    ibm_rgb528_hwcursor_draw(svga_t *svga, int displine);
+extern void    ibm_rgb528_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w); /* Beige */
 extern float   ibm_rgb528_getclock(int clock, void *priv);
 extern float   ibm_rgb528_getclock_pll(int clock, void *priv);
 extern void    ibm_rgb528_ramdac_set_ref_clock(void *priv, svga_t *svga, float ref_clock);
@@ -625,6 +626,7 @@ extern uint8_t  tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, s
 extern uint32_t tvp3026_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
 extern void     tvp3026_recalctimings(void *priv, svga_t *svga);
 extern void     tvp3026_hwcursor_draw(svga_t *svga, int displine);
+extern void     tvp3026_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w); /* Beige */
 extern float    tvp3026_getclock(int clock, void *priv);
 extern void     tvp3026_gpio(uint8_t (*read)(uint8_t cntl, void *priv), void (*write)(uint8_t cntl, uint8_t data, void *priv), void *cb_priv, void *priv);
 

@@ -25,6 +25,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_fallthrough.h>
 
 typedef struct tvp3026_ramdac_t {
@@ -220,7 +221,7 @@ tvp3026_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svg
             break;
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x05: /* Ext Palette Data Register (RS value = 0101) */
             svga->dac_status = 0;
@@ -442,7 +443,7 @@ tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
         case 0x04: /* Ext Palette Write Index Register (RS value = 0100) */
-            temp = svga_in(addr, svga);
+            temp = vgacore_pal_in(addr, svga);
             break;
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
         case 0x07: /* Ext Palette Read Index Register (RS value = 0111) */
@@ -663,6 +664,45 @@ tvp3026_recalctimings(void *priv, svga_t *svga)
                     svga->clock_multiplier = 1;
                 else if ((svga->bpp == 32) && (ramdac->latch_cntl & 0x01) && (ramdac->loop.n & 0x40))
                     svga->clock_multiplier = 1;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+/* Beige: for a card on the new VGA core, the cursor's row (0 to 63) over the w dots at p,
+   which are the display's from its left edge on; x is the cursor's first. */
+void
+tvp3026_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w)
+{
+    const tvp3026_ramdac_t *ramdac = (const tvp3026_ramdac_t *) svga->ramdac;
+    const int               size   = svga->dac_hwcursor_latch.cur_xsize;
+    const int               pitch  = size >> 3;    /* 1 bit a pixel in each plane */
+    const int               bppl   = pitch * size; /* a plane */
+    const uint8_t          *cd     = ramdac->cursor64_data + row * pitch;
+
+    for (int i = 0; i < size; i++) {
+        const int sh   = 7 - (i & 7);
+        const int comb = ((cd[i >> 3] >> sh) & 1) | (((cd[(i >> 3) + bppl] >> sh) & 1) << 1);
+        const int d    = x + i;
+
+        if ((d < 0) || (d >= w))
+            continue;
+        switch (ramdac->mode) {
+            case 1: /* three colours */
+                if (comb)
+                    p[d] = ramdac->extpallook[comb];
+                break;
+            case 2: /* XGA */
+                if (comb < 2)
+                    p[d] = ramdac->extpallook[comb + 1];
+                else if (comb == 3)
+                    p[d] ^= 0xffffff;
+                break;
+            case 3: /* X Windows */
+                if (comb >= 2)
+                    p[d] = ramdac->extpallook[comb - 1];
                 break;
             default:
                 break;

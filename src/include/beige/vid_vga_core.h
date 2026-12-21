@@ -205,9 +205,10 @@ typedef struct vgacore_t {
         int      row_hi;      /* CR13 bits past 7 */
         int      win_b0_64k;  /* the window at B0000h is 64 KB (a Hercules card's two pages); the card sizes its mapping */
         uint32_t row_step;    /* when not 0, what a character row moves on by, whatever CR13 says */
-        int      hmul;        /* 2: 16 dots a character clock, shown as two 8-dot characters */
+        int      hmul;        /* 2, 4, 8: 16, 32, 64 dots a character clock, shown as that many 8-dot characters */
         int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */
         int      spare_disp;  /* blanking never covers the display */
+        int      hblank_more; /* characters the horizontal blanking lasts past its end's match (S3's EHB+64) */
         int      pix8;        /* 256 colours at a dot a pixel: 8 bytes (2 addresses) a character, straight to the DAC;
                                  2: characters of 4 dots, one address each (c->dots 4);
                                  3: a pixel a dot whatever its bytes (ext.hicolor: 2, 3 or 4), so a character takes 4, 6
@@ -236,6 +237,10 @@ typedef struct vgacore_t {
         int      pan_off;     /* 256 colours and up, pix4p 2: AR13 does nothing (a path past the panning) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2; 2: in bits 0-2 */
         int      pan_add;     /* 16-colour graphics: dots the picture stands further left than AR13 says */
+        int      dword;       /* the CRTC addresses as in doubleword mode, whatever CR14 and CR17 say, and no count by 2
+                                 or 4 (CR17 bit 3, CR14 bit 5): S3's CR31 bit 3, which "overrides" them (Trio64 book) */
+        int      gfx;         /* graphics whatever GR06 bit 0 says (S3's enhanced modes take the pixels past the
+                                 attribute controller, CR3A bit 4: Windows' VDD leaves GR06 at 04h after a DOS box) */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
@@ -383,6 +388,8 @@ extern uint8_t  vgacore_read_at(svga_t *svga, uint32_t off);
 extern uint16_t vgacore_readw_at(svga_t *svga, uint32_t off);
 extern uint32_t vgacore_readl_at(svga_t *svga, uint32_t off);
 extern void     vgacore_mark(svga_t *svga, uint32_t a);
+/* The processor's time for such an access, for a card that does not include cpu.h. */
+extern void     vgacore_take_cycles(int n);
 /* Where in vram[] the byte at such an offset is in chain 4. */
 extern uint32_t vgacore_chain4_addr(svga_t *svga, uint32_t off);
 

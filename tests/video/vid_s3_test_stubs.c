@@ -33,6 +33,29 @@
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
+
+/* The new VGA core: these tests build the cards on the old code (s3->core is 0). */
+// clang-format off
+void vgacore_catch_up(svga_t *svga) { abort(); }
+uint8_t vgacore_in(uint16_t addr, svga_t *svga) { abort(); }
+void vgacore_out(uint16_t addr, uint8_t val, svga_t *svga) { abort(); }
+void vgacore_invalidate(svga_t *svga) { abort(); }
+void vgacore_mark(svga_t *svga, uint32_t a) { abort(); }
+void vgacore_take_cycles(int n) { abort(); }
+uint8_t vgacore_read_at(svga_t *svga, uint32_t off) { abort(); }
+uint16_t vgacore_readw_at(svga_t *svga, uint32_t off) { abort(); }
+uint32_t vgacore_readl_at(svga_t *svga, uint32_t off) { abort(); }
+void vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val) { abort(); }
+void vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val) { abort(); }
+void vgacore_writel_at(svga_t *svga, uint32_t off, uint32_t val) { abort(); }
+uint32_t *vgacore_char_cell(svga_t *svga, int k) { abort(); }
+int vgacore_legacy_forced(void) { return 1; }
+void vgacore_init(svga_t *svga, uint32_t flags) { abort(); }
+void bt48x_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w) { abort(); }
+void ibm_rgb528_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w) { abort(); }
+void tvp3026_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w) { abort(); }
+// clang-format on
 
 uint8_t      edatlookup[4][4];
 dbcs_font_t *fontdatksc5601;
@@ -185,3 +208,4 @@ S3_STUB_WEAK void tv_module_update(void *m, int input) { abort(); }
 S3_STUB_WEAK void tv_module_add_tuner(void *m, void *i2c, uint8_t addr, int type) { abort(); }
 S3_STUB_WEAK void tv_module_add_msp(void *m, void *i2c, uint8_t addr, int type) { abort(); }
 // clang-format on
+

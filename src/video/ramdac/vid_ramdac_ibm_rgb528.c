@@ -24,6 +24,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 typedef union ibm_rgb528_pixel8_t {
@@ -606,10 +607,10 @@ ibm_rgb528_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *s
                 ramdac->palettes[svga->dac_pos][index] = val;
             else
                 ramdac->palettes[svga->dac_pos][index] = (val & 0x3f) << 2;
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             break;
         case 0x04:
             ramdac->index = (ramdac->index & 0x0700) | val;
@@ -822,7 +823,7 @@ ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
         case 0x00: /* Palette Write Index Register (RS value = 0000) */
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-            temp = svga_in(addr, svga);
+            temp = vgacore_pal_in(addr, svga);
             break;
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
             temp = svga->dac_addr & 0xff;
@@ -1153,6 +1154,46 @@ ibm_rgb528_hwcursor_draw(svga_t *svga, int displine)
 
     if ((ramdac->indexed_data[0x071] & 0x20) && !svga->dac_hwcursor_oddeven)
         svga->dac_hwcursor_latch.addr += pitch;
+}
+
+/* Beige: for a card on the new VGA core, the cursor's row (0 to its size - 1) over the w
+   dots at p, which are the display's from its left edge on; x is the cursor's first. */
+void
+ibm_rgb528_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w)
+{
+    const ibm_rgb528_ramdac_t *ramdac   = (const ibm_rgb528_ramdac_t *) svga->ramdac;
+    const int                  size     = svga->dac_hwcursor_latch.cur_xsize;
+    const int                  pitch    = size >> 2; /* 2 bits a pixel, one plane */
+    const int                  pix_ordr = ramdac->indexed_data[0x30] & 0x20;
+    const int                  mode     = ramdac->indexed_data[0x30] & 0x03;
+    const uint32_t             a        = svga->dac_hwcursor_latch.addr + (uint32_t) row * pitch;
+
+    for (int i = 0; i < size; i++) {
+        const uint8_t four = ramdac->indexed_data[(a + (i >> 2)) & 0x7ff];
+        const int     dat  = pix_ordr ? ((four >> ((3 - (i & 3)) << 1)) & 3) : ((four >> ((i & 3) << 1)) & 3);
+        const int     d    = x + i;
+
+        if ((d < 0) || (d >= w))
+            continue;
+        switch (mode) {
+            case 1: /* three colours */
+                if (dat)
+                    p[d] = ramdac->extra_pal[dat - 1].pixel;
+                break;
+            case 2: /* two colours and the complement */
+                if (dat < 2)
+                    p[d] = ramdac->extra_pal[dat].pixel;
+                else if (dat == 3)
+                    p[d] ^= 0xffffff;
+                break;
+            case 3: /* X Windows */
+                if (dat >= 2)
+                    p[d] = ramdac->extra_pal[dat - 2].pixel;
+                break;
+            default:
+                break;
+        }
+    }
 }
 
 void

@@ -478,7 +478,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
         ma = (ma + c->ext.ma_add) & 0x3ffff;
     if (c->ext.mem_org)
         a = org_maddr(svga, c->ext.mem_org, ma);
-    else if (!IS_EGA(c) && ((svga->crtc[0x14] & 0x40) || c->ext.col8)) {
+    else if (!IS_EGA(c) && ((svga->crtc[0x14] & 0x40) || c->ext.col8 || c->ext.dword)) {
         if (c->flags & VGACORE_PACKED_C4)
             a = ma; /* as chain 4 stores it: chain4_offset() */
         else {
@@ -844,15 +844,19 @@ vgacore_recalctimings(svga_t *svga)
             c->char_ticks = 1;
     }
     c->line_extra = (int64_t) llround(svga->clock * (double) c->ext.line_adj);
-    if (c->ext.hmul == 2) {
-        c->htotal <<= 1;
-        c->hdispend <<= 1;
-        c->hblank_start <<= 1;
-        c->hblank_end <<= 1;
-        c->hblank_end_mask = (c->hblank_end_mask << 1) | 1;
-        c->hsync_start <<= 1;
-        c->hsync_end <<= 1;
-        c->skew <<= 1;
+    if (c->ext.hmul > 1) {
+        /* A character clock of 8 x hmul dots (a power of two), shown as hmul characters
+           of 8: the counts and the blanking end's compare widen with it. */
+        const int sh = (c->ext.hmul >= 8) ? 3 : ((c->ext.hmul >= 4) ? 2 : 1);
+
+        c->htotal <<= sh;
+        c->hdispend <<= sh;
+        c->hblank_start <<= sh;
+        c->hblank_end <<= sh;
+        c->hblank_end_mask = ((c->hblank_end_mask + 1) << sh) - 1;
+        c->hsync_start <<= sh;
+        c->hsync_end <<= sh;
+        c->skew <<= sh;
     }
     if (c->htotal > VIS_MAX_H)
         c->htotal = VIS_MAX_H;
@@ -872,6 +876,16 @@ vgacore_recalctimings(svga_t *svga)
 
     /* The visible raster: what is not blanked. */
     blank_table(p->hvis, c->htotal, c->hblank_start, c->hblank_end, c->hblank_end_mask);
+    if ((c->ext.hblank_more > 0) && (c->htotal <= VIS_MAX_H)) {
+        /* Blanking held on for so many characters after its end matches. */
+        uint8_t v0[VIS_MAX_H];
+
+        memcpy(v0, p->hvis, c->htotal);
+        for (int h = 0; h < c->htotal; h++)
+            if (v0[h] && !v0[(h + c->htotal - 1) % c->htotal])
+                for (int k = 0; k < c->ext.hblank_more; k++)
+                    p->hvis[(h + k) % c->htotal] = 0;
+    }
     if (c->flags & VGACORE_BLANK_CLIP) {
         /* Cards whose BIOS tables start blanking at the end of the display
            without the skew, or end it past the line total (the ATI EGA Wonder
@@ -1309,7 +1323,7 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     uint8_t        vmask;
 
     x->row    = row;
-    x->cshift = ((cr[0x17] & 0x08) ? 1 : 0) + ((!ega && (cr[0x14] & 0x20)) ? 1 : 0);
+    x->cshift = c->ext.dword ? 0 : (((cr[0x17] & 0x08) ? 1 : 0) + ((!ega && (cr[0x14] & 0x20)) ? 1 : 0));
     /* SR01 bit 2, shift load: the serializers are loaded every other
        character clock and planes 0/1 and 2/3 are chained, so the second
        character shows the odd planes [E 19/102, V 43/436]: the 64 KB EGA's
@@ -1326,7 +1340,7 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
 
     if (c->ext.fb) {
         x->cshift = x->sload = x->swap = x->col8 = 0;
-    } else if (!(gr[0x06] & 0x01)) {
+    } else if (!(gr[0x06] & 0x01) && !c->ext.gfx) {
         /* Alphanumeric. Character map: attribute bit 3 selects map A (SR03
            bits 2-3, 5) or map B (bits 0-1, 4). */
         int sa = ((svga->seqregs[3] >> 2) & 3) | (ega ? 0 : ((svga->seqregs[3] >> 3) & 4));
@@ -4042,6 +4056,12 @@ vgacore_readl(uint32_t addr, void *priv)
 
     cycles -= video_timing_get(&svga->timing)->read_l;
     return read_l(svga, addr);
+}
+
+void
+vgacore_take_cycles(int n)
+{
+    cycles -= n;
 }
 
 uint32_t
