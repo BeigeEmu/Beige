@@ -682,5 +682,28 @@ if(BUILD_TESTING)
     add_test(NAME S3.VirgeCore.OldCore COMMAND s3_virge_core_tests legacy)
     set_tests_properties(S3.VirgeCore S3.VirgeCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Alliance ProMotion cards (6410, 6422, AT3D, the Voodoo Rush's AT25) on the new VGA core:
+    # the extended modes against the old code and the memory, CR1A-CR1D, the clocks, the pointer,
+    # banks and sizing, the marks (the Rush's 3D chip included), the interrupt, the 20C498.
+    add_executable(alliance_core_tests
+        vid_alliance_core_test.c
+        ../../src/video/ramdac/vid_ramdac_att2xc498.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(alliance_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(alliance_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Alliance.Core COMMAND alliance_core_tests)
+    add_test(NAME Alliance.Core.OldCore COMMAND alliance_core_tests legacy)
+    set_tests_properties(Alliance.Core Alliance.Core.OldCore PROPERTIES TIMEOUT 300)
+
     add_subdirectory(rage128)
 endif()

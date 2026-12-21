@@ -64,7 +64,12 @@ att498_ramdac_control(uint8_t val, void *priv, svga_t *svga)
             break;
     }
 
-    svga_set_ramdac_type(svga, (ramdac->ctrl & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    /* The new core keeps its own DAC table: svga_set_ramdac_type() would set the type
+       and leave the core's colours as they were. */
+    if (svga->vgacore)
+        vgacore_set_ramdac_type(svga, (ramdac->ctrl & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    else
+        svga_set_ramdac_type(svga, (ramdac->ctrl & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
     svga_recalctimings(svga);
 }
 

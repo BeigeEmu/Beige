@@ -60,6 +60,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_alliance_3d.h>
 #include <beige/plat_unused.h>
 
@@ -199,8 +200,11 @@ vram_write(pm3d_t *p3d, uint32_t addr, int bytes, uint32_t val)
     for (int i = 0; i < bytes; i++) {
         const uint32_t a = (addr + i) & p3d->vram_mask;
 
-        svga->vram[a]              = val >> (i << 3);
-        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+        svga->vram[a] = val >> (i << 3);
+        if (svga->vgacore)
+            vgacore_mark(svga, a);
+        else
+            svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
     }
 }
 
@@ -1053,8 +1057,15 @@ g_complete(pm3d_t *p3d)
         const g_rng_t *r = &b->down[i];
 
         memcpy(svga->vram + r->lo, stage + r->lo, r->hi - r->lo);
-        for (uint32_t pg = r->lo >> 12; pg <= ((r->hi - 1) >> 12); pg++)
-            svga->changedvram[pg] = svga->monitor->mon_changeframecount;
+        if (svga->vgacore) {
+            /* The new core's marks: one a KB (its buckets are 1 KB or more). */
+            for (uint32_t a = r->lo; a < r->hi; a += 0x400)
+                vgacore_mark(svga, a);
+            vgacore_mark(svga, r->hi - 1);
+        } else {
+            for (uint32_t pg = r->lo >> 12; pg <= ((r->hi - 1) >> 12); pg++)
+                svga->changedvram[pg] = svga->monitor->mon_changeframecount;
+        }
         g->down_bytes += r->hi - r->lo;
     }
     if (g->verify && g->pre) {
