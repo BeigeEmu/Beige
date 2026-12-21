@@ -31,6 +31,8 @@
 #    define FLAG_PRECISETIME  2048 /* Needed for Copper demo if on dynarec. */
 #    define FLAG_PANNING_ATI  4096
 #    define FLAG_EXT_AR 8192
+#    define FLAG_CHAIN2_LATCH 16384 /* Odd/even reads load latches from the decoded address. */
+#    define FLAG_NM_WIDE_READ 32768 /* NM2093 planar read lanes and latch selection. */
 struct monitor_t;
 
 typedef struct hwcursor_t {
@@ -220,6 +222,7 @@ typedef struct svga_t {
     void (*dac_render_post)(struct svga_t *svga, uint32_t memaddr);
 
     void (*overlay_draw)(struct svga_t *svga, int displine);
+    int  (*panel_blit)(struct svga_t *svga, int x_start, int y_start, int w, int h);
 
     void (*vblank_start)(struct svga_t *svga);
 

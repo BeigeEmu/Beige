@@ -1049,6 +1049,8 @@ cpu_set_v86_status(void)
 extern uint64_t cpu_CR4_mask;
 extern uint64_t cpu_CR4_ignore;
 extern uint64_t tsc;
+extern unsigned int cpu_bus_timestamp_users;
+extern uint64_t     cpu_bus_timestamp(void);
 extern uint8_t  opcode;
 extern int      cpl_override_wp_exempt; /* per CPU class (cpu_set()); cpl_override is per processor */
 extern int      CPUID;
