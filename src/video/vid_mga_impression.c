@@ -232,6 +232,7 @@ typedef struct athena_dwg_t {
     uint32_t sgn;
     uint32_t len;
     int32_t  ar[7];
+    uint32_t spage; /* Beige: AR3 26:24, the source page above ar3's 24 bits */
     uint32_t pitch;
     uint32_t ydst;
     int32_t  ydst_lin;
@@ -1065,6 +1066,11 @@ sext18(uint32_t val)
     return (val & 0x20000) ? (int32_t) (val | 0xfffc0000) : (int32_t) (val & 0x3ffff);
 }
 
+/* Beige: a source address is ar3's 24 bits extended by spage (AR3 26:24) to 27 bits.
+   Without it a source past 2 MB at 1 bit/pixel (the 4 MB board's font cache at
+   1024x768x32) wrapped to the bottom of the memory. */
+#define ATHENA_SRC(dw, s) ((((uint32_t) (s)) & 0xffffffu) | ((dw)->spage << 24))
+
 static inline int32_t
 sext24(uint32_t val)
 {
@@ -1610,7 +1616,7 @@ athena_draw_bitblt(athena_t *athena)
             src = dw->ar[3];
             while (1) {
                 if (athena_clip(athena, x) && trans[x & 3])
-                    athena_raster_pix(athena, dw->ydst_lin + x, athena_rd_pix(athena, (uint32_t) src));
+                    athena_raster_pix(athena, dw->ydst_lin + x, athena_rd_pix(athena, ATHENA_SRC(dw, src)));
                 if (((uint32_t) src & 0x3ffff) == ((uint32_t) dw->ar[0] & 0x3ffff))
                     src -= 7;
                 else
@@ -1646,7 +1652,7 @@ athena_draw_bitblt(athena_t *athena)
                 switch (bltmod) {
                     case DWG_BMONO:
                         {
-                            uint32_t s   = (uint32_t) src & 0xffffff;
+                            uint32_t s   = ATHENA_SRC(dw, src);
                             int      bit = (athena->svga.vram[(s >> 3) & athena->vram_mask] >> (s & 7)) & 1;
 
                             if (bit || !transc)
@@ -1655,14 +1661,14 @@ athena_draw_bitblt(athena_t *athena)
                         break;
                     case DWG_BPLAN:
                         {
-                            int bit = athena_rd_pix(athena, (uint32_t) src) & 1;
+                            int bit = athena_rd_pix(athena, ATHENA_SRC(dw, src)) & 1;
 
                             if (bit || !transc)
                                 athena_raster_pix(athena, pix, bit ? dw->fcol : dw->bcol);
                         }
                         break;
                     default:
-                        athena_raster_pix(athena, pix, athena_rd_pix(athena, (uint32_t) src));
+                        athena_raster_pix(athena, pix, athena_rd_pix(athena, ATHENA_SRC(dw, src)));
                         break;
                 }
             }
@@ -1918,7 +1924,7 @@ static uint32_t
 athena_idump_pixel(athena_t *athena, int *eol)
 {
     athena_dwg_t *dw  = &athena->dw;
-    uint32_t      ret = athena_rd_pix(athena, athena->idump_src);
+    uint32_t      ret = athena_rd_pix(athena, ATHENA_SRC(dw, athena->idump_src));
 
     *eol = 0;
     if ((athena->idump_src & 0x3ffff) == ((uint32_t) dw->ar[0] & 0x3ffff)) {
@@ -2106,6 +2112,7 @@ athena_dwg_write(athena_t *athena, uint32_t addr, uint32_t val)
             break;
         case REG_AR3:
             dw->ar[3] = sext24(val);
+            dw->spage = (val >> 24) & 7;
             dw->ar[1] = dw->ar[3];
             break;
         case REG_AR4:
