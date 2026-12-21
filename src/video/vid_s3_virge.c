@@ -7545,7 +7545,10 @@ s3_virge_core_pll(virge_t *virge)
 
 /* The format of the display's pixels: virge->fmt. A character clock is 8 DCLKs (16 with CR43
    bit 7); a DCLK carries a pixel, two (the GX2's and MX's SR18 bit 7 at 8 bpp) or half of one
-   (15/16 bpp on the ViRGE and the DX: a byte a DCLK, as the old code halves their width). */
+   (15/16 bpp on the ViRGE and the DX: a byte a DCLK, as the old code halves their width). In that
+   last case the byte clock is twice the PLL's: the BIOSes' 15/16 bpp modes (VESA 110h-111h, 640
+   wide, 200 character clocks a line) give the PLL 25 MHz and run at 60 Hz on the real cards, as
+   the old code shows them; at the PLL's rate they would be 30 Hz. The books do not say. */
 static void
 s3_virge_core_format(virge_t *virge)
 {
@@ -7585,6 +7588,7 @@ s3_virge_core_format(virge_t *virge)
         virge->fmt.pix8 = 1;
         virge->fmt.skip = 2;
         virge->fmt.hmul = base / 8;
+        virge->fmt.mul  = 2.0;
     } else {
         virge->fmt.pix8 = (bpp > 8) ? 3 : 1;
         virge->fmt.hmul = (base * ppd2) / 16;

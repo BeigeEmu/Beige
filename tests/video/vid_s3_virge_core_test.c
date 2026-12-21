@@ -707,7 +707,8 @@ test_formats(void)
         BOTH(pll(40, 3, 1));
         BOTH(set_mode(k, off, 0x100, fmts[f].cr67, 0));
         run_frames(2);
-        compare_old(what, book_line(100 * k, 8, pll_hz(40, 3, 1)));
+        /* (a byte a DCLK: the byte clock is twice the PLL, so 60 Hz as the cards show it) */
+        compare_old(what, book_line(100 * k, 8, pll_hz(40, 3, 1) * k));
         CHECK(main3->svga.bpp == twin->svga.bpp, "%s: bpp %d, the old code %d", what, main3->svga.bpp, twin->svga.bpp);
         picture(bpp, 0x400, pitch, 640, 480, what);
     }
@@ -943,7 +944,8 @@ test_streams(void)
         BOTH(streams_on(sfmts[f].pfmt, 0x1000, 0x80000, stride, 0, 0, 640, 480));
         BOTH(crtc(0x67, sfmts[f].cr67 & 0x0c));
         run_frames(2);
-        compare_old(what, book_line(100 * k, 8, pll_hz(40, 3, 1)));
+        /* (a byte a DCLK: the byte clock is twice the PLL, so 60 Hz as the cards show it) */
+        compare_old(what, book_line(100 * k, 8, pll_hz(40, 3, 1) * k));
         picture(bpp, 0x1000, stride, 640, 480, what);
         {
             const vgacore_t *c = (vgacore_t *) main3->svga.vgacore;
