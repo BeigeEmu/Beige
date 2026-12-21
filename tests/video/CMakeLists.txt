@@ -568,5 +568,41 @@ if(BUILD_TESTING)
     add_test(NAME TGUI.OldCore COMMAND tgui_tests legacy)
     set_tests_properties(TGUI TGUI.OldCore PROPERTIES TIMEOUT 120)
 
+    # The S3 cards (86C911 to Trio64V2) on both VGA cores: 256 colours, every board's pixel
+    # formats against the old code's raster, banks, the linear aperture, the engine's writes, the
+    # pointers (S3's and the DACs'), CR33/CR42/CR5D/CR5E/CR43, the interrupt, the streams.
+    add_executable(s3_core_tests
+        vid_s3_core_test.c
+        ../../src/video/ramdac/vid_ramdac_att20c49x.c
+        ../../src/video/ramdac/vid_ramdac_att2xc498.c
+        ../../src/video/ramdac/vid_ramdac_bt481.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/ramdac/vid_ramdac_ibm_rgb528.c
+        ../../src/video/ramdac/vid_ramdac_mu9c1880.c
+        ../../src/video/ramdac/vid_ramdac_sc1148x.c
+        ../../src/video/ramdac/vid_ramdac_sc1502x.c
+        ../../src/video/ramdac/vid_ramdac_sdac.c
+        ../../src/video/ramdac/vid_ramdac_stg1702.c
+        ../../src/video/ramdac/vid_ramdac_tvp3026.c
+        ../../src/video/clockgen/vid_clockgen_av9194.c
+        ../../src/video/clockgen/vid_clockgen_ch9204.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+        ../../src/video/clockgen/vid_clockgen_ics2494.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(s3_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(s3_core_tests PRIVATE m)
+    endif()
+    add_test(NAME S3.Core COMMAND s3_core_tests)
+    add_test(NAME S3.Core.OldCore COMMAND s3_core_tests legacy)
+    set_tests_properties(S3.Core S3.Core.OldCore PROPERTIES TIMEOUT 120)
+
     add_subdirectory(rage128)
 endif()

@@ -23,6 +23,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 
 typedef struct att498_ramdac_t {
     int     type;
@@ -81,7 +82,7 @@ att498_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
         case 0x04:
         case 0x05:
         case 0x07:
-            svga_out(addr, val, svga);
+            vgacore_pal_out(addr, val, svga);
             ramdac->state = 0;
             break;
         case 0x02:
@@ -90,7 +91,7 @@ att498_ramdac_out(uint16_t addr, int rs2, uint8_t val, void *priv, svga_t *svga)
                     att498_ramdac_control(val, ramdac, svga);
                     break;
                 default:
-                    svga_out(addr, val, svga);
+                    vgacore_pal_out(addr, val, svga);
                     break;
             }
             break;
@@ -118,7 +119,7 @@ att498_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
         case 0x04:
         case 0x05:
         case 0x07:
-            temp          = svga_in(addr, svga);
+            temp          = vgacore_pal_in(addr, svga);
             ramdac->state = 0;
             break;
         case 0x02:
@@ -136,7 +137,7 @@ att498_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
                     ramdac->state = 0;
                     break;
                 default:
-                    temp = svga_in(addr, svga);
+                    temp = vgacore_pal_in(addr, svga);
                     ramdac->state++;
                     break;
             }

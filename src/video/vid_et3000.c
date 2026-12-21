@@ -201,13 +201,13 @@ et3000_out(uint16_t addr, uint8_t val, void *priv)
             /* It appears the extended attribute registers are **NOT**
                protected by key on the ET3000AX, as the BIOS attempts to
                write to attribute register 16h without the key. */
-            if (svga->attrff && (svga->attraddr == 0x11) && (svga->attrregs[0x16] & 0x01))
+            if (svga->attrff && ((svga->attraddr & 0x1f) == 0x11) && (svga->attrregs[0x16] & 0x01))
                 val = (val & 0xf0) | (svga->attrregs[0x11] & 0x0f);
 #ifdef ENABLE_ET3000_LOG
-            if (svga->attrff && (svga->attraddr > 0x14))
+            if (svga->attrff && ((svga->attraddr & 0x1f) > 0x14))
                 et3000_log("3C1: %02X = %02X\n", svga->attraddr, val);
 #endif
-            if (svga->attrff && (svga->attraddr == 0x16)) {
+            if (svga->attrff && ((svga->attraddr & 0x1f) == 0x16)) {
                 svga->attrregs[0x16] = val;
                 svga->chain4 &= ~0x10;
                 if (svga->gdcreg[5] & 0x40)

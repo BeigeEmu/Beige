@@ -41,6 +41,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
 #include <beige/vid_vpx3225.h>
@@ -498,6 +499,38 @@ typedef struct s3_t {
     int vram;
 
     void (*accel_start)(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_dat, void *priv);
+
+    /* Beige: the video window's colour key reads the primary stream here. */
+    uint32_t ck_base;
+    int      ck_bpp;
+    int      ck_15;
+
+    /* Beige: on the new VGA core (vid_vga_core.c). */
+    int    core;
+    int    core_vint; /* the core's vertical retrace interrupt is out */
+    double core_dclk; /* the last clock the clock chip gave */
+    /* The display's pixels, from the S3's registers and the DAC's (s3_core_format()). */
+    struct {
+        int    bpp;  /* 8, 15, 16, 24 or 32 */
+        int    num;  /* pixels a CRTC clock carries: num / den */
+        int    den;
+        int    hmul; /* the core's ext: dots a character clock / 8 */
+        int    pix8;
+        int    skip; /* dots a pixel lasts (byte-a-dot paths) */
+        int    rgb;  /* ext.hicolor_rgb */
+        double mul;  /* the dot rate over the CRTC clock */
+        int    dac;  /* the DAC draws its own pointer, not the S3 */
+        int    ilace;
+        int    cut;  /* characters the old code's table cuts from the display (968 800x600) */
+    } fmt;
+    /* The pointer's registers as the frame in progress took them. */
+    struct {
+        int      frame;
+        int      ena;
+        int      x, y, xoff, yoff, x11;
+        uint32_t addr;
+        uint32_t fg, bg;
+    } shown;
 } s3_t;
 
 static int
@@ -618,6 +651,31 @@ s3_queue(s3_t *s3, const uint32_t addr, const uint32_t val, const uint32_t type)
 
 static int s3_lpb_irq(const struct s3_t *s3);
 
+/* Something but the CPU's writes and the VGA's registers changed the picture. */
+static inline void
+s3_fullchange(s3_t *s3)
+{
+    if (s3->core)
+        vgacore_invalidate(&s3->svga);
+    else
+        s3->svga.fullchange = s3->svga.monitor->mon_changeframecount;
+}
+
+/* The accelerator (and the LPB) wrote n bytes at a of vram[] behind the display's back. */
+static inline void
+s3_mark(s3_t *s3, uint32_t a, int n)
+{
+    svga_t *svga = &s3->svga;
+
+    a &= s3->vram_mask;
+    if (s3->core) {
+        vgacore_mark(svga, a);
+        if (((a & 3) + n) > 4)
+            vgacore_mark(svga, (a + n - 1) & s3->vram_mask);
+    } else
+        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+}
+
 static void
 s3_update_irqs(s3_t *s3)
 {
@@ -625,7 +683,7 @@ s3_update_irqs(s3_t *s3)
         return;
 
     if ((s3->subsys_cntl & s3->subsys_stat & INT_MASK) ||
-        ((s3->svga.crtc[0x32] & 0x10) && svga_vert_int_active(&s3->svga)) ||
+        ((s3->svga.crtc[0x32] & 0x10) && (s3->core ? s3->core_vint : svga_vert_int_active(&s3->svga))) ||
         ((s3->svga.crtc[0x32] & 0x10) && s3_lpb_irq(s3))) /* Beige: the LPB (MMFF08) */
         pci_set_irq(s3->pci_slot, PCI_INTA, &s3->irq_state);
     else
@@ -702,7 +760,7 @@ s3_accel_write_pixel(s3_t *s3, uint32_t addr, uint8_t color)
         addr = s3_accel_addr(s3, addr) & s3->vram_mask;
         s3->svga.vram[addr] = color;
     }
-    s3->svga.changedvram[addr >> 12] = s3->svga.monitor->mon_changeframecount;
+    s3_mark(s3, addr, 1);
 }
 
 /*The scissors compare the pixel (X bits 9-0) only: some drivers keep the clip rectangle
@@ -2622,13 +2680,13 @@ s3_lpb_store(s3_t *s3, uint8_t val)
         }
         a = lpb->r.addr & s3->vram_mask;
         svga->vram[a] = val;
-        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+        s3_mark(s3, a, 1);
         val = lpb->r.swap_hold;
         lpb->r.addr++;
     }
     a = lpb->r.addr++ & s3->vram_mask;
     svga->vram[a] = val;
-    svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+    s3_mark(s3, a, 1);
 }
 
 static void
@@ -2671,7 +2729,7 @@ s3_lpb_frame_end(s3_t *s3)
         s3->streams.buffer_ctrl ^= 0x10;
     if ((svga->crtc[0x67] & 0x0c) == 0x0c)
         svga->overlay.addr = s3_sec_addr(s3);
-    svga->fullchange = svga->monitor->mon_changeframecount;
+    s3_fullchange(s3);
 
     lpb->r.intr |= S3_LPB_INT_FRAME;
     s3_update_irqs(s3);
@@ -3422,7 +3480,7 @@ s3_trio64v_colorkey(s3_t* s3, uint32_t x, uint32_t y)
     uint8_t shift = ((s3->streams.chroma_ctrl >> 24) & 7) ^ 7;
     bool is15bpp = false;
 
-    uint32_t base_addr = svga->memaddr_latch << 2;
+    uint32_t base_addr = s3->ck_base;
     uint32_t stride = s3->streams.pri_stride;
 
     if (!s3->color_key_enabled)
@@ -3438,10 +3496,9 @@ s3_trio64v_colorkey(s3_t* s3, uint32_t x, uint32_t y)
     comp_g = (s3->streams.chroma_ctrl >> 8) & 0xFF;
     comp_b = (s3->streams.chroma_ctrl) & 0xFF;
 
-    if (svga->render == svga_render_32bpp_highres) bytes_per_pel = 4;
-    if (svga->render == svga_render_24bpp_highres) bytes_per_pel = 3;
-    if (svga->render == svga_render_16bpp_highres) bytes_per_pel = 2;
-    if (svga->render == svga_render_15bpp_highres) { bytes_per_pel = 2; is15bpp = true; }
+    /* Beige: the primary stream's start and pixel size, from whichever core draws it. */
+    bytes_per_pel = s3->ck_bpp;
+    is15bpp       = s3->ck_15;
 
     switch (bytes_per_pel) {
         default:
@@ -3492,11 +3549,15 @@ s3_trio64v_colorkey(s3_t* s3, uint32_t x, uint32_t y)
     return !!(r == comp_r && g == comp_g && b == comp_b);
 }
 
+/* Beige: the video window's line y of the picture over the display line whose first pixel
+   is at line (for either core). */
 static void
-s3_trio64v_overlay_draw(svga_t *svga, int displine)
+s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y)
 {
     s3_t       *s3     = (s3_t *) svga->priv;
-    int         offset = (s3->streams.sec_x - s3->streams.pri_x) + 1;
+    /* MM81F0 and MM81F8 are both "pixel + 1": the window starts sec_x - pri_x from the
+       primary's first pixel (the old code's + 1 put it a pixel right). */
+    int         offset = s3->streams.sec_x - s3->streams.pri_x;
     int         r[8];
     int         g[8];
     int         b[8];
@@ -3509,7 +3570,7 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
     uint32_t    need;
     static uint8_t wrap[2048 * 4 + 64];
 
-    p = &((uint32_t *)svga->monitor->target_buffer->line[displine])[offset + svga->x_add];
+    p = &line[offset];
 
     if ((offset + s3->streams.sec_w) > s3->streams.pri_w)
         x_size = (s3->streams.pri_w - s3->streams.sec_x) + 1;
@@ -3532,7 +3593,7 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
     OVERLAY_SAMPLE();
 
     for (int x = 0; x < x_size; x++) {
-        if (s3_trio64v_colorkey(s3, offset + x, displine - svga->y_add))
+        if (s3_trio64v_colorkey(s3, offset + x, y))
             *p++ = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
         else
             p++;
@@ -3553,6 +3614,17 @@ s3_trio64v_overlay_draw(svga_t *svga, int displine)
         svga->overlay_latch.v_acc += (s3->streams.k2_vert_scale - s3->streams.k1_vert_scale);
         svga->overlay_latch.addr += s3->streams.sec_stride;
     }
+}
+
+static void
+s3_trio64v_overlay_draw(svga_t *svga, int displine)
+{
+    s3_t *s3 = (s3_t *) svga->priv;
+
+    s3->ck_base = svga->memaddr_latch << 2;
+    s3->ck_15   = (svga->render == svga_render_15bpp_highres);
+    s3->ck_bpp  = (svga->render == svga_render_32bpp_highres) ? 4 : ((svga->render == svga_render_24bpp_highres) ? 3 : (((svga->render == svga_render_16bpp_highres) || s3->ck_15) ? 2 : 1));
+    s3_trio64v_overlay_line(svga, (uint32_t *) svga->monitor->target_buffer->line[displine] + svga->x_add, displine - svga->y_add);
 }
 
 static void
@@ -3778,6 +3850,34 @@ s3_dclk_div2(const s3_t *s3)
     return (((svga->miscout >> 2) & 3) == 3) && (svga->seqregs[0x15] & 0x10) && !(svga->seqregs[0x18] & 0x80);
 }
 
+/* The VGA's own ports: the core's for a card on it (from the port the CPU read, which s3_in()
+   swapped for the mono or colour one), else the old code's. */
+static uint8_t
+s3_vga_in(s3_t *s3, uint16_t addr)
+{
+    svga_t *svga = &s3->svga;
+
+    if (!s3->core)
+        return svga_in(addr, svga);
+    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(svga->miscout & 1))
+        addr ^= 0x60;
+    return vgacore_in(addr, svga);
+}
+
+/* CR35/CR51/CR6A bank: 64 KB in chain 4, 16 KB (a plane's 64 KB) otherwise. On the new core chain 4 is also the
+   enhanced modes' own (ext.chain4: the 928 and 80x whatever SR04 says), as the old code's recalctimings sets
+   svga->chain4: Windows' VDD saves and restores video memory through these banks with SR04 bit 3 clear. */
+static void
+s3_set_banks(s3_t *s3)
+{
+    svga_t *svga = &s3->svga;
+    int     c4   = !!svga->chain4;
+
+    if (s3->core && svga->vgacore)
+        c4 |= ((const vgacore_t *) svga->vgacore)->ext.chain4;
+    svga->write_bank = svga->read_bank = c4 ? (s3->bank << 16) : (s3->bank << 14);
+}
+
 static void
 s3_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -3802,7 +3902,17 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                 }
                 break;
 
+        case 0x3c4:
+            if (s3->core) {
+                /* The S3's own registers past SR04: the index takes all of its bits. */
+                svga->seqaddr = val;
+                return;
+            }
+            break;
+
         case 0x3c5:
+            if (s3->core && (svga->seqaddr > 4))
+                vgacore_catch_up(svga);
             if (s3->chip == S3_TRIO64V2) {
                 if (svga->seqaddr >= 0x10) {
                     svga->seqregs[svga->seqaddr] = val;
@@ -3829,10 +3939,7 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
             {
                 svga->chain2_write = !(val & 4);
                 svga->chain4 = (svga->chain4 & ~8) | (val & 8);
-                if (svga->chain4)
-                    svga->write_bank = svga->read_bank = s3->bank << 16;
-                else
-                    svga->write_bank = svga->read_bank = s3->bank << 14;
+                s3_set_banks(s3);
 
                 s3_log("Chain4=%02x.\n", svga->chain4);
                 svga_recalctimings(svga);
@@ -3874,7 +3981,7 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
             switch (s3->ramdac_type) {
                 case BUILT_IN:
                 default:
-                    svga_out(addr, val, svga);
+                    vgacore_pal_out(addr, val, svga);
                     break;
                 case SC1148X:
                     sc1148x_ramdac_out(addr, rs2, val, svga->ramdac, svga);
@@ -3930,6 +4037,14 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             if ((s3->chip <= S3_86C924) && (svga->crtcreg >= 0x50))
                 return;
+            if (s3->core) {
+                if (svga->crtcreg <= 0x18) {
+                    /* The VGA's own: the core times and latches them. */
+                    vgacore_out((svga->miscout & 1) ? 0x3d5 : 0x3b5, val, svga);
+                    return;
+                }
+                vgacore_catch_up(svga);
+            }
 
             /* The accelerator runs from the FIFO thread, let it finish the
                queued writes before a register it depends on changes. The
@@ -4003,10 +4118,7 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x35:
                     s3->bank = (s3->bank & 0x70) | (val & 0xf);
-                    if (svga->chain4)
-                        svga->write_bank = svga->read_bank = s3->bank << 16;
-                    else
-                        svga->write_bank = svga->read_bank = s3->bank << 14;
+                    s3_set_banks(s3);
 
                     s3_log("CRTC35 Chain4=%x, Bank=%02x.\n", svga->chain4, s3->bank);
                     break;
@@ -4020,19 +4132,13 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                         s3->bank   = (s3->bank & 0x4f) | ((val & 0xc) << 2);
                         s3->ma_ext = (s3->ma_ext & ~0xc) | ((val & 3) << 2);
                     }
-                    if (svga->chain4)
-                        svga->write_bank = svga->read_bank = s3->bank << 16;
-                    else
-                        svga->write_bank = svga->read_bank = s3->bank << 14;
+                    s3_set_banks(s3);
                     break;
 
                 case 0x6a:
                     if (s3->chip >= S3_VISION964) {
                         s3->bank = val;
-                        if (svga->chain4)
-                            svga->write_bank = svga->read_bank = s3->bank << 16;
-                        else
-                            svga->write_bank = svga->read_bank = s3->bank << 14;
+                        s3_set_banks(s3);
                     }
                     break;
 
@@ -4212,6 +4318,12 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                 default:
                     break;
             }
+            if (s3->core) {
+                /* The pointer's registers are taken once a frame (s3_core_pointer()). */
+                if ((old != val) && ((svga->crtcreg < 0x45) || (svga->crtcreg > 0x4f)))
+                    svga_recalctimings(svga);
+                return;
+            }
             if (old != val) {
                 if (svga->crtcreg < 0xe || svga->crtcreg > 0x10) {
                     if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
@@ -4220,7 +4332,7 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                         if ((((svga->crtc[0x67] & 0xc) != 0xc) && (s3->chip >= S3_TRIO64V)) || (s3->chip < S3_TRIO64V))
                             svga->memaddr_latch |= (s3_ma_ext(s3) << 16);
                     } else {
-                        svga->fullchange = svga->monitor->mon_changeframecount;
+                        s3_fullchange(s3);
                         svga_recalctimings(svga);
                     }
                 }
@@ -4242,7 +4354,20 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
         default:
             break;
     }
-    svga_out(addr, val, svga);
+    if (s3->core) {
+        if ((addr == 0x3c5) && (svga->seqaddr > 4)) {
+            /* The S3's sequencer registers the code above leaves: kept as written. */
+            if (svga->seqregs[svga->seqaddr] != val) {
+                svga->seqregs[svga->seqaddr] = val;
+                svga_recalctimings(svga);
+            }
+            return;
+        }
+        if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(svga->miscout & 1))
+            addr ^= 0x60; /* back to the port the CPU wrote */
+        vgacore_out(addr, val, svga);
+    } else
+        svga_out(addr, val, svga);
 }
 
 static uint8_t
@@ -4269,18 +4394,19 @@ s3_in(uint16_t addr, void *priv)
             return temp;
 
         case 0x3c1:
-            if (svga->attraddr > 0x14)
+            /* The new core keeps the palette address source (bit 5) with the index. */
+            if ((svga->attraddr & 0x1f) > 0x14)
                 return 0xff;
             break;
 
         case 0x3c2:
             if (s3->elsa_eeprom) {
                 temp = nmc93cxx_eeprom_read(s3->eeprom) ? 0x10 : 0x00;
-                const uint8_t temp2 = (svga_in(addr, svga) & 0xef) | temp;
+                const uint8_t temp2 = (s3_vga_in(s3, addr) & 0xef) | temp;
                 return temp2;
             }
             if (s3->chip <= S3_86C924)
-                return svga_in(addr, svga) | 0x10;
+                return s3_vga_in(s3, addr) | 0x10;
             break;
 
         case 0x3c5:
@@ -4335,7 +4461,7 @@ s3_in(uint16_t addr, void *priv)
             switch (s3->ramdac_type) {
                 case BUILT_IN:
                 default:
-                    temp = svga_in(addr, svga);
+                    temp = s3_vga_in(s3, addr);
                     break;
                 case SC1148X:
                     temp = sc1148x_ramdac_in(addr, rs2, svga->ramdac, svga);
@@ -4473,7 +4599,7 @@ s3_in(uint16_t addr, void *priv)
         default:
             break;
     }
-    return svga_in(addr, svga);
+    return s3_vga_in(s3, addr);
 }
 
 uint32_t
@@ -4518,6 +4644,55 @@ s3_decode_addr(svga_t *svga, uint32_t addr, int write)
     return addr;
 }
 
+/* ---- Beige: CPU accesses on the new VGA core. The S3 decodes its window itself (s3_decode_addr():
+   CR31 bit 3's 64 KB window and the bank) and the linear aperture; the core does the rest, as the
+   old code's svga_*_linear() did. The offsets are in CPU address units. ---- */
+
+static __inline int32_t
+s3_core_off(const svga_t *svga, uint32_t addr)
+{
+    addr &= svga->decode_mask;
+    return (addr >= svga->vram_max) ? -1 : (int32_t) (addr & svga->vram_mask);
+}
+
+#define S3_CORE_RW(suf, type, ff, rd, wr)                                            \
+    static type s3_core_read##suf(svga_t *svga, uint32_t addr)                       \
+    {                                                                                \
+        const int32_t off = s3_core_off(svga, addr);                                 \
+                                                                                     \
+        vgacore_take_cycles(video_timing_get(&svga->timing)->rd);                               \
+        return (off < 0) ? (type) ff : vgacore_read##suf##_at(svga, off);            \
+    }                                                                                \
+    static void s3_core_write##suf(svga_t *svga, uint32_t addr, type val)            \
+    {                                                                                \
+        const int32_t off = s3_core_off(svga, addr);                                 \
+                                                                                     \
+        vgacore_take_cycles(video_timing_get(&svga->timing)->wr);                               \
+        if (off >= 0)                                                                \
+            vgacore_write##suf##_at(svga, off, val);                                 \
+    }                                                                                \
+    static type s3_lin_read##suf(uint32_t addr, void *priv)                          \
+    {                                                                                \
+        svga_t *svga = (svga_t *) priv;                                              \
+                                                                                     \
+        if (((s3_t *) svga->priv)->core)                                             \
+            return s3_core_read##suf(svga, addr);                                    \
+        return svga_read##suf##_linear(addr, svga);                                  \
+    }                                                                                \
+    static void s3_lin_write##suf(uint32_t addr, type val, void *priv)               \
+    {                                                                                \
+        svga_t *svga = (svga_t *) priv;                                              \
+                                                                                     \
+        if (((s3_t *) svga->priv)->core)                                             \
+            s3_core_write##suf(svga, addr, val);                                     \
+        else                                                                         \
+            svga_write##suf##_linear(addr, val, svga);                               \
+    }
+
+S3_CORE_RW(, uint8_t, 0xff, read_b, write_b)
+S3_CORE_RW(w, uint16_t, 0xffff, read_w, write_w)
+S3_CORE_RW(l, uint32_t, 0xffffffff, read_l, write_l)
+
 static void
 s3_write(uint32_t addr, uint8_t val, void *priv)
 {
@@ -4529,7 +4704,10 @@ s3_write(uint32_t addr, uint8_t val, void *priv)
     if (addr == 0xffffffff)
         return;
 
-    svga_write_linear(addr, val, svga);
+    if (s3->core)
+        s3_core_write(svga, addr, val);
+    else
+        svga_write_linear(addr, val, svga);
 }
 
 static void
@@ -4544,7 +4722,10 @@ s3_writew(uint32_t addr, uint16_t val, void *priv)
     if (addr == 0xffffffff)
         return;
 
-    svga_writew_linear(addr, val, svga);
+    if (s3->core)
+        s3_core_writew(svga, addr, val);
+    else
+        svga_writew_linear(addr, val, svga);
 }
 
 static void
@@ -4561,7 +4742,10 @@ s3_writel(uint32_t addr, uint32_t val, void *priv)
     if (addr == 0xffffffff)
         return;
 
-    svga_writel_linear(addr, val, svga);
+    if (s3->core)
+        s3_core_writel(svga, addr, val);
+    else
+        svga_writel_linear(addr, val, svga);
 }
 
 static uint8_t
@@ -4575,6 +4759,8 @@ s3_read(uint32_t addr, void *priv)
     if (addr == 0xffffffff)
         return 0xff;
 
+    if (s3->core)
+        return s3_core_read(svga, addr);
     return svga_read_linear(addr, svga);
 }
 
@@ -4590,6 +4776,8 @@ s3_readw(uint32_t addr, void *priv)
     if (addr == 0xffffffff)
         return 0xffff;
 
+    if (s3->core)
+        return s3_core_readw(svga, addr);
     return svga_readw_linear(addr, svga);
 }
 
@@ -4607,6 +4795,8 @@ s3_readl(uint32_t addr, void *priv)
     if (addr == 0xffffffff)
         return 0xffffffff;
 
+    if (s3->core)
+        return s3_core_readl(svga, addr);
     return svga_readl_linear(addr, svga);
 }
 
@@ -4624,98 +4814,12 @@ s3_render_4bpp_highres(svga_t *svga)
     svga->crtc[0x17] = cr17;
 }
 
+/* The DAC's own timing state, the chip's pixel clock rules (CR67) and the drawing engine's
+   screen width. Beige: out of s3_recalctimings(), for the new VGA core too. */
 static void
-s3_recalctimings(svga_t *svga)
+s3_dac_and_width(s3_t *s3, svga_t *svga, int enhanced_8bpp_modes)
 {
-    s3_t *s3 = (s3_t *) svga->priv;
-    int clk_sel = (svga->miscout >> 2) & 3;
     uint8_t mask = 0xc0;
-    int enhanced_8bpp_modes = 0x00;
-
-    svga->hdisp = svga->hdisp_old;
-
-    if (svga->crtc[0x33] & 0x20) {
-        /* In this mode, the dots per clock are always 8 or 16, never 9 or 18. */
-        if (!svga->scrblank && svga->attr_palette_enable)
-            svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
-    } else {
-        if (!svga->scrblank && svga->attr_palette_enable && (svga->crtc[0x43] & 0x80)) {
-            /* TODO: In case of bug reports, disable 9-dots-wide character clocks in graphics modes. */
-            svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
-            /* CR43 bit 7 doubles all the horizontal parameters, the display width too. */
-            svga->hdisp <<= 1;
-        }
-    }
-
-    svga->memaddr_latch |= (s3_ma_ext(s3) << 16);
-
-    svga->lowres = (!!(svga->attrregs[0x10] & 0x40) && !(svga->crtc[0x3a] & 0x10));
-
-    if (s3->chip >= S3_86C928) {
-        if (svga->crtc[0x5d] & 0x01)
-            svga->htotal += 0x100;
-        if (svga->crtc[0x5d] & 0x02) {
-            svga->hdisp_time += 0x100;
-            svga->hdisp += (0x100 * svga->dots_per_clock);
-        }
-
-        svga->vtotal = svga->crtc[6];
-
-        if (svga->crtc[7] & 0x01)
-            svga->vtotal |= 0x100;
-        if (svga->crtc[7] & 0x20)
-            svga->vtotal |= 0x200;
-        if (svga->crtc[0x5e] & 0x01)
-            svga->vtotal |= 0x400;
-
-        svga->vtotal += 2;
-
-        if (svga->crtc[0x5e] & 0x02)
-            svga->dispend |= 0x400;
-        if (svga->crtc[0x5e] & 0x04)
-            svga->vblankstart |= 0x400;
-        else if ((svga->crtc[0x3a] & 0x10) && !svga->lowres)
-            svga->vblankstart = svga->dispend; /*Applies only to Enhanced modes*/
-        if (svga->crtc[0x5e] & 0x10)
-            svga->vsyncstart |= 0x400;
-
-        svga->split = svga->crtc[0x18];
-        if (svga->crtc[7] & 0x10)
-            svga->split |= 0x100;
-        if (svga->crtc[9] & 0x40)
-            svga->split |= 0x200;
-        if (svga->crtc[0x5e] & 0x40)
-            svga->split |= 0x400;
-
-        svga->split++;
-        if (s3->accel.advfunc_cntl & 0x01)
-            svga->split = 0x7fff;
-        s3_log("SPLIT=%d, crtc5e bit 6=%02x, advfunccntl bit 0=%x.\n", svga->split, svga->crtc[0x5e] & 0x40, s3->accel.advfunc_cntl & 0x01);
-
-        if (svga->crtc[0x51] & 0x30)
-            svga->rowoffset |= (svga->crtc[0x51] & 0x30) << 4;
-        else if (svga->crtc[0x43] & 0x04)
-            svga->rowoffset |= 0x100;
-    } else if (svga->crtc[0x43] & 0x04)
-        svga->rowoffset |= 0x100;
-
-    if (!svga->rowoffset)
-        svga->rowoffset = 0x100;
-
-    if ((((svga->miscout >> 2) & 3) == 3) && (s3->chip < S3_TRIO32))
-        clk_sel = svga->crtc[0x42] & 0x0f;
-
-    enhanced_8bpp_modes = !!((svga->crtc[0x3a] & 0x10) && !svga->lowres);
-
-    s3_log("MiscOut=%02x, cr42=%02x.\n", (svga->miscout >> 2) & 3, svga->crtc[0x42] & 0x0f);
-
-    const double dot_clock = svga->getclock(clk_sel, svga->clock_gen);
-    /* A board may leave some clock selections unused. Keep the VGA timing
-     * fallback while a mode change selects such an input. */
-    if (dot_clock > 0.0)
-        svga->clock = (cpuclock * (double) (1ULL << 32)) / dot_clock;
-    if (s3_dclk_div2(s3))
-        svga->clock *= 2.0;
 
     switch (s3->ramdac_type) {
         case BT48X:
@@ -4803,6 +4907,927 @@ s3_recalctimings(svga_t *svga)
                 s3->width = (s3_accel_packed4(s3) && (svga->crtc[0x31] & 0x02)) ? 2048 : 1024;
         }
     }
+}
+
+/* The pixels of the enhanced modes on this board: how the old code widens svga->hdisp and
+   svga->dots_per_clock and changes svga->clock for the bpp, the chip, its DAC and its clock chip.
+   Beige: out of s3_recalctimings(), so that the new VGA core takes the same board facts. */
+static void
+s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
+{
+    s3_log("BPP=%d, pitch=%d, width=%02x, double?=%x, 16bit?=%d, highres?=%d, "
+           "attr=%02x, hdisp=%d, dotsperclock=%x, clksel=%x, clockmultiplier=%d, multiplexingrate=%d, mapenable=%x, ramdac type=%d, clksel=%d.\n", svga->bpp, s3->width, svga->crtc[0x50],
+           svga->crtc[0x31] & 0x02, s3->color_16bit, s3->accel.advfunc_cntl & 0x04,
+           svga->attrregs[0x10] & 0x40, svga->hdisp, svga->dots_per_clock, clk_sel, svga->clock_multiplier, svga->multiplexing_rate, svga->mapping.enable, s3->ramdac_type, clk_sel);
+    switch (svga->bpp) {
+        case 8:
+            svga->render = svga_render_8bpp_highres;
+            switch (s3->chip) {
+                case S3_86C928:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case BT48X: /*BT485 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
+                                    if (svga->multiplexing_rate == 2) {
+                                        if (svga->clock_multiplier == 1) {
+                                            svga->hdisp <<= 2;
+                                            svga->dots_per_clock <<= 2;
+                                            svga->clock *= 2.0;
+                                        } else {
+                                            if (clk_sel > 2) {
+                                                svga->hdisp <<= 2;
+                                                svga->dots_per_clock <<= 2;
+                                                svga->clock *= 4.0;
+                                            }
+                                        }
+                                    } else {
+                                        if (!svga->clock_multiplier) {
+                                            svga->hdisp <<= 1;
+                                            svga->dots_per_clock <<= 1;
+                                            svga->clock *= 2.0;
+                                        }
+                                    }
+                                } else {
+                                    if (svga->multiplexing_rate == 0) {
+                                        svga->hdisp <<= 1;
+                                        svga->dots_per_clock <<= 1;
+                                        svga->clock *= 2.0;
+                                    }
+                                }
+                            } else if (svga->getclock == ics2494_getclock) { /*ICS2494 clock chip*/
+                                if (svga->clock_multiplier == 1) {
+                                    if (svga->multiplexing_rate == 2) {
+                                        svga->hdisp <<= 2;
+                                        svga->dots_per_clock <<= 2;
+                                    }
+                                    svga->clock *= 2.0;
+                                } else {
+                                    if (svga->multiplexing_rate == 2) {
+                                        svga->hdisp <<= 2;
+                                        svga->dots_per_clock <<= 2;
+                                        svga->clock *= 4.0;
+                                    }
+                                }
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C801:
+                case S3_86C805:
+                case S3_86C805I:
+                case S3_86C928PCI:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    break;
+                case S3_VISION964:
+                    switch (s3->ramdac_type) {
+                        case BT48X: /*BT485 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                svga->hdisp *= (svga->clock_multiplier + 1);
+                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            }
+                            break;
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION868:
+                    switch (s3->ramdac_type) {
+                        case ATT498: /*AT&T 498 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if (s3->width >= 1024)
+                                    svga->clock /= 2.0;
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION968:
+                    switch (s3->ramdac_type) {
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            if (!s3->elsa_eeprom) {
+                                if (svga->hdisp == 832)
+                                    svga->hdisp -= 32;
+                            }
+                            break;
+                        case TVP3026: /*TVP3026 RAMDAC and clock chip*/
+                            s3_log("TVP3026 968 8bpp: clksel=%x, pitch=%d.\n", clk_sel, s3->width);
+                            if (clk_sel == 2) {
+                                if (svga->multiplexing_rate && (s3->width >= 1024)) {
+                                    svga->hdisp <<= 1;
+                                    svga->dots_per_clock <<= 1;
+                                    svga->clock *= 2.0;
+                                } else {
+                                    svga->hdisp *= (svga->clock_multiplier + 1);
+                                    svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                                    svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
+                                }
+                            } else if ((clk_sel == 3) && (s3->width >= 1024)) {
+                                svga->hdisp <<= 1;
+                                svga->dots_per_clock <<= 1;
+                                svga->clock *= 2.0;
+                            }
+                            if (svga->hdisp == 832)
+                                svga->hdisp -= 32;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+        case 15:
+            svga->render = svga_render_15bpp_highres;
+            switch (s3->chip) {
+                case S3_86C911:
+                case S3_86C924:
+                    svga->hdisp >>= 1;
+                    svga->dots_per_clock >>= 1;
+                    break;
+
+                case S3_86C801:
+                case S3_86C805:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                        case ATT49X: /*AT&T 490/1/2 RAMDAC*/
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            svga->hdisp >>= 1;
+                            if (svga->dots_per_clock == 16) {
+                                svga->clock *= 2.0;
+                                svga->dots_per_clock >>= 1;
+                            }
+                            svga->dots_per_clock >>= 1;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C805I:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                            svga->hdisp >>= 1;
+                            svga->dots_per_clock >>= 1;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C928:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case BT48X: /*BT485 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
+                                    if (svga->multiplexing_rate == 1) {
+                                        if (svga->true_color_bypass) {
+                                            if (svga->crtc[0x31] & 0x02) {
+                                                svga->hdisp <<= 2;
+                                                svga->dots_per_clock <<= 2;
+                                            } else {
+                                                svga->hdisp <<= 1;
+                                                svga->dots_per_clock <<= 1;
+                                            }
+                                            svga->clock *= 2.0;
+                                        } else {
+                                            svga->hdisp <<= 1;
+                                            svga->dots_per_clock <<= 1;
+                                            if (!svga->clock_multiplier)
+                                                svga->clock *= 2.0;
+                                        }
+                                    }
+                                } else {
+                                    if (svga->multiplexing_rate == 1) {
+                                        svga->hdisp <<= 1;
+                                        svga->dots_per_clock <<= 1;
+                                        svga->clock *= 2.0;
+                                    }
+                                }
+                            } else if (svga->getclock == ics2494_getclock) { /*ICS2494 clock chip*/
+                                if (svga->multiplexing_rate == 1) {
+                                    svga->hdisp <<= 1;
+                                    svga->dots_per_clock <<= 1;
+                                    svga->clock *= 2.0;
+                                }
+                            }
+                            break;
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if (svga->dots_per_clock == 16) {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                    svga->clock *= 2.0;
+                                } else {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                }
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C928PCI:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if (svga->dots_per_clock == 16) {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                    svga->clock *= 2.0;
+                                } else {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                }
+                            } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
+                                if (svga->dots_per_clock == 16) {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                    svga->clock *= 2.0;
+                                } else {
+                                    if (s3->width == 640) {
+                                        svga->hdisp >>= 1;
+                                        svga->dots_per_clock >>= 1;
+                                    }
+                                }
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION864:
+                    svga->hdisp >>= 1;
+                    svga->dots_per_clock >>= 1;
+                    break;
+                case S3_VISION964:
+                    switch (s3->ramdac_type) {
+                        case BT48X: /*BT485 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                svga->hdisp *= (svga->clock_multiplier + 1);
+                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            }
+                            break;
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION868:
+                    switch (s3->ramdac_type) {
+                        case ATT498: /*AT&T 498 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                svga->hdisp >>= 1;
+                                svga->dots_per_clock >>= 1;
+                                svga->clock /= 2.0;
+                            }
+                            break;
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                            svga->hdisp >>= 1;
+                            svga->dots_per_clock >>= 1;
+                            svga->clock /= 2.0;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION968:
+                    switch (s3->ramdac_type) {
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            if (!s3->elsa_eeprom) {
+                                if (svga->hdisp == 832)
+                                    svga->hdisp -= 32;
+                            } else {
+                                if (clk_sel > 7)
+                                    svga->clock *= 2.0;
+                            }
+                            break;
+                        case TVP3026: /*TVP3026 RAMDAC and clock chip*/
+                            s3_log("TVP3026 968 15bpp: clksel=%x, pitch=%d.\n", clk_sel, s3->width);
+                            if (clk_sel == 2) {
+                                svga->hdisp *= (svga->clock_multiplier + 1);
+                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                                svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
+                            } else if ((clk_sel == 3) && (s3->width >= 1024)) {
+                                svga->hdisp <<= 1;
+                                svga->dots_per_clock <<= 1;
+                                svga->clock *= 2.0;
+                            }
+                            if (svga->hdisp == 832)
+                                svga->hdisp -= 32;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+
+                case S3_TRIO64:
+                case S3_TRIO32:
+                    svga->hdisp >>= 1;
+                    svga->dots_per_clock >>= 1;
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+        case 16:
+            svga->render = svga_render_16bpp_highres;
+            switch (s3->chip) {
+                case S3_86C911:
+                case S3_86C924:
+                    svga->hdisp >>= 1;
+                    svga->dots_per_clock >>= 1;
+                    break;
+
+                case S3_86C801:
+                case S3_86C805:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                        case ATT49X: /*AT&T 490/1/2 RAMDAC*/
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            svga->hdisp >>= 1;
+                            if (svga->dots_per_clock == 16) {
+                                svga->clock *= 2.0;
+                                svga->dots_per_clock >>= 1;
+                            }
+                            svga->dots_per_clock >>= 1;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C805I:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                            svga->hdisp >>= 1;
+                            svga->dots_per_clock >>= 1;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C928:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case BT48X: /*BT485 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
+                                    if (svga->multiplexing_rate == 1) {
+                                        if (svga->true_color_bypass) {
+                                            if (svga->crtc[0x31] & 0x02) {
+                                                svga->hdisp <<= 2;
+                                                svga->dots_per_clock <<= 2;
+                                            } else {
+                                                svga->hdisp <<= 1;
+                                                svga->dots_per_clock <<= 1;
+                                            }
+                                            svga->clock *= 2.0;
+                                        } else {
+                                            svga->hdisp <<= 1;
+                                            svga->dots_per_clock <<= 1;
+                                            if (!svga->clock_multiplier)
+                                                svga->clock *= 2.0;
+                                        }
+                                    }
+                                } else {
+                                    if (svga->multiplexing_rate == 1) {
+                                        svga->hdisp <<= 1;
+                                        svga->dots_per_clock <<= 1;
+                                        svga->clock *= 2.0;
+                                    }
+                                }
+                            } else if (svga->getclock == ics2494_getclock) { /*ICS2494 clock chip*/
+                                if (svga->multiplexing_rate == 1) {
+                                    svga->hdisp <<= 1;
+                                    svga->dots_per_clock <<= 1;
+                                    svga->clock *= 2.0;
+                                }
+                            }
+                            break;
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if (svga->dots_per_clock == 16) {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                    svga->clock *= 2.0;
+                                } else {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                }
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C928PCI:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if (svga->dots_per_clock == 16) {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                    svga->clock *= 2.0;
+                                } else {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                }
+                            } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
+                                if (svga->dots_per_clock == 16) {
+                                    svga->hdisp >>= 1;
+                                    svga->dots_per_clock >>= 1;
+                                    svga->clock *= 2.0;
+                                } else {
+                                    if (s3->width == 640) {
+                                        svga->hdisp >>= 1;
+                                        svga->dots_per_clock >>= 1;
+                                    }
+                                }
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION864:
+                    svga->hdisp >>= 1;
+                    svga->dots_per_clock >>= 1;
+                    break;
+                case S3_VISION868:
+                    switch (s3->ramdac_type) {
+                        case ATT498: /*AT&T 498 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                svga->hdisp >>= 1;
+                                svga->dots_per_clock >>= 1;
+                                svga->clock /= 2.0;
+                            }
+                            break;
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                            svga->hdisp >>= 1;
+                            svga->dots_per_clock >>= 1;
+                            svga->clock /= 2.0;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION964:
+                    switch (s3->ramdac_type) {
+                        case BT48X: /*BT485 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                svga->hdisp *= (svga->clock_multiplier + 1);
+                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            }
+                            break;
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION968:
+                    switch (s3->ramdac_type) {
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            if (!s3->elsa_eeprom) {
+                                if (svga->hdisp == 832)
+                                    svga->hdisp -= 32;
+                            }
+                            break;
+                        case TVP3026: /*TVP3026 RAMDAC and clock chip*/
+                            s3_log("TVP3026 968 16bpp: clksel=%x, pitch=%d.\n", clk_sel, s3->width);
+                            if (clk_sel == 2) {
+                                svga->hdisp *= (svga->clock_multiplier + 1);
+                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                                svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
+                            } else if ((clk_sel == 3) && (s3->width >= 1024)) {
+                                svga->hdisp <<= 1;
+                                svga->dots_per_clock <<= 1;
+                                svga->clock *= 2.0;
+                            }
+                            if (svga->hdisp == 832)
+                                svga->hdisp -= 32;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+
+                case S3_TRIO64:
+                case S3_TRIO32:
+                    svga->hdisp >>= 1;
+                    svga->dots_per_clock >>= 1;
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+        case 24:
+            svga->render = svga_render_24bpp_highres;
+            switch (s3->chip) {
+                case S3_86C924:
+                    switch (s3->card_type) {
+                        case S3_AMI_86C924:
+                        case S3_DIAMOND_STEALTH_VRAM_924:
+                            svga->hdisp /= 3;
+                            svga->dots_per_clock /= 3;
+                            /* TODO: Is this still needed? */
+                            if (svga->hdisp == 645)
+                                svga->hdisp -= 5;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C801:
+                case S3_86C805:
+                case S3_86C805I:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                            if (s3->card_type == S3_SPEA_MIRAGE_86C805) {
+                                svga->hdisp = (svga->hdisp / 3) << 1;
+                                svga->dots_per_clock = (svga->dots_per_clock / 3) << 1;
+                            } else {
+                                svga->hdisp /= 3;
+                                svga->dots_per_clock /= 3;
+                            }
+                            svga->clock *= 2.0;
+                            break;
+                        case ATT49X: /*AT&T 490/1/2 RAMDAC*/
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            svga->hdisp /= 3;
+                            svga->dots_per_clock /= 3;
+                            svga->clock *= 2.0;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C928:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    if (s3->card_type == S3_PC9821AP2) {
+                        /* NEC programs the display count in bytes for the
+                         * Sierra DAC's packed 24-bit mode. */
+                        svga->hdisp /= 3;
+                        svga->dots_per_clock /= 3;
+                    }
+                    break;
+                case S3_86C928PCI: /*Technically the 928 cards don't support 24bpp.*/
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if (svga->dots_per_clock == 16) {
+                                    svga->dots_per_clock >>= 1;
+                                    svga->hdisp = (svga->hdisp << 1) / 3;
+                                    svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
+                                    svga->clock = (svga->clock * 4.0) / 3.0;
+                                    if (svga->hdisp == 640)
+                                        s3->width = 640;
+                                }
+                            } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
+                                svga->hdisp = (svga->hdisp << 1) / 3;
+                                svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION864:
+                    svga->hdisp = (svga->hdisp << 1) / 3;
+                    svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
+                    break;
+
+                case S3_VISION968:
+                    switch (s3->ramdac_type) {
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp = (svga->hdisp << 2) / 3;
+                            svga->dots_per_clock = (svga->dots_per_clock << 2) / 3;
+                            svga->clock = (svga->clock * 4.0) / 3.0;
+                            svga->clock /= 2.0;
+                            if (!s3->elsa_eeprom) {
+                                if (svga->hdisp == 832)
+                                    svga->hdisp -= 32;
+                            }
+                            break;
+
+                        case TVP3026: /*TVP3026 RAMDAC and clock chip*/
+                            svga->hdisp = (svga->hdisp << 1) / 3;
+                            if (clk_sel >= 2) {
+                                svga->hdisp <<= 1;
+                                svga->dots_per_clock <<= 1;
+                                svga->clock = (svga->clock * 4.0) / 3.0;
+                            }
+                            svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
+
+                            s3_log("TVP3026 968 24bpp: MiscOut=%x, clksel=%x.\n", (svga->miscout >> 2) & 3, clk_sel);
+                            if (svga->hdisp == 832)
+                                svga->hdisp -= 32;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+
+                case S3_TRIO64:
+                case S3_TRIO32:
+                    svga->hdisp /= 3;
+                    svga->dots_per_clock /= 3;
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+        case 32:
+            svga->render = svga_render_32bpp_highres;
+            switch (s3->chip) {
+                case S3_86C805I:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                            svga->hdisp >>= 2;
+                            svga->dots_per_clock >>= 2;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+
+                case S3_86C928:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case BT48X: /*BT485 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
+                                    if (svga->true_color_bypass) {
+                                        svga->hdisp <<= 1;
+                                        svga->dots_per_clock <<= 1;
+                                        svga->clock *= 2.0;
+                                    }
+                                }
+                                if (svga->hdisp == 800)
+                                    s3->width = 1024;
+                            }
+                            break;
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                s3_log("32bpp 928 ISA VL SC1502X double=%02x, highres=%02x, dotperclock=%d, clksel=%d, pitch=%d, hdisp=%d, clock=%02x.\n",
+                                        svga->crtc[0x31] & 0x02, s3->accel.advfunc_cntl & 0x04, svga->dots_per_clock, clk_sel, s3->width, svga->hdisp, svga->crtc[0x67] >> 4);
+                                if (svga->crtc[0x31] & 0x02) {
+                                    if (svga->dots_per_clock == 16) {
+                                        svga->hdisp >>= 2;
+                                        svga->dots_per_clock >>= 2;
+                                        svga->clock *= 2.0;
+                                        if (svga->hdisp == 640)
+                                            s3->width = 1024;
+                                    }
+                                } else {
+                                    svga->hdisp >>= 2;
+                                    svga->dots_per_clock >>= 2;
+                                }
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_86C928PCI:
+                    if (!svga->chain4)
+                        svga->chain4 |= 0x08;
+                    switch (s3->ramdac_type) {
+                        case SC1502X: /*SC15025 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                if (svga->crtc[0x31] & 0x02) {
+                                    if (svga->dots_per_clock == 16) {
+                                        svga->hdisp >>= 2;
+                                        svga->dots_per_clock >>= 2;
+                                        svga->clock *= 2.0;
+                                        if (svga->hdisp == 640)
+                                            s3->width = 1024;
+                                    }
+                                } else {
+                                    svga->hdisp >>= 2;
+                                    svga->dots_per_clock >>= 2;
+                                }
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION864:
+                    svga->hdisp >>= 2;
+                    svga->dots_per_clock >>= 2;
+                    break;
+                case S3_VISION868:
+                    /* HCTR x2 (CR43 bit 7) has already doubled dots_per_clock but not
+                       hdisp, so undo that doubling too, or the blanking (and overscan)
+                       widths come out twice as large as the active display. */
+                    switch (s3->ramdac_type) {
+                        case ATT498: /*AT&T 498 RAMDAC*/
+                            if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
+                                svga->hdisp >>= 2;
+                                svga->dots_per_clock >>= (svga->dots_per_clock == 16) ? 2 : 1;
+                            }
+                            break;
+                        case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
+                            svga->hdisp >>= 2;
+                            svga->dots_per_clock >>= (svga->dots_per_clock == 16) ? 2 : 1;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION964:
+                    switch (s3->ramdac_type) {
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                case S3_VISION968:
+                    switch (s3->ramdac_type) {
+                        case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
+                            svga->hdisp *= (svga->clock_multiplier + 1);
+                            svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                            if (!s3->elsa_eeprom) {
+                                if (svga->hdisp == 832)
+                                    svga->hdisp -= 32;
+                            } else {
+                                if (clk_sel > 7)
+                                    svga->clock *= 2.0;
+                            }
+                            break;
+                        case TVP3026: /*TVP3026 RAMDAC and clock chip*/
+                            s3_log("TVP3026 968 32bpp: MiscOut=%x, clksel=%x.\n", (svga->miscout >> 2) & 3, clk_sel);
+                            if (clk_sel == 2) {
+                                svga->hdisp *= (svga->clock_multiplier + 1);
+                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
+                                svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
+                            } else if ((clk_sel == 3) && (s3->width >= 1024)) {
+                                svga->hdisp <<= 1;
+                                svga->dots_per_clock <<= 1;
+                                svga->clock *= 2.0;
+                            }
+                            if (svga->hdisp == 832)
+                                svga->hdisp -= 32;
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+static void
+s3_recalctimings(svga_t *svga)
+{
+    s3_t *s3 = (s3_t *) svga->priv;
+    int clk_sel = (svga->miscout >> 2) & 3;
+    int enhanced_8bpp_modes = 0x00;
+
+    svga->hdisp = svga->hdisp_old;
+
+    if (svga->crtc[0x33] & 0x20) {
+        /* In this mode, the dots per clock are always 8 or 16, never 9 or 18. */
+        if (!svga->scrblank && svga->attr_palette_enable)
+            svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
+    } else {
+        if (!svga->scrblank && svga->attr_palette_enable && (svga->crtc[0x43] & 0x80)) {
+            /* TODO: In case of bug reports, disable 9-dots-wide character clocks in graphics modes. */
+            svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
+            /* CR43 bit 7 doubles all the horizontal parameters, the display width too. */
+            svga->hdisp <<= 1;
+        }
+    }
+
+    svga->memaddr_latch |= (s3_ma_ext(s3) << 16);
+
+    svga->lowres = (!!(svga->attrregs[0x10] & 0x40) && !(svga->crtc[0x3a] & 0x10));
+
+    if (s3->chip >= S3_86C928) {
+        if (svga->crtc[0x5d] & 0x01)
+            svga->htotal += 0x100;
+        if (svga->crtc[0x5d] & 0x02) {
+            svga->hdisp_time += 0x100;
+            svga->hdisp += (0x100 * svga->dots_per_clock);
+        }
+
+        svga->vtotal = svga->crtc[6];
+
+        if (svga->crtc[7] & 0x01)
+            svga->vtotal |= 0x100;
+        if (svga->crtc[7] & 0x20)
+            svga->vtotal |= 0x200;
+        if (svga->crtc[0x5e] & 0x01)
+            svga->vtotal |= 0x400;
+
+        svga->vtotal += 2;
+
+        if (svga->crtc[0x5e] & 0x02)
+            svga->dispend |= 0x400;
+        if (svga->crtc[0x5e] & 0x04)
+            svga->vblankstart |= 0x400;
+        else if ((svga->crtc[0x3a] & 0x10) && !svga->lowres)
+            svga->vblankstart = svga->dispend; /*Applies only to Enhanced modes*/
+        if (svga->crtc[0x5e] & 0x10)
+            svga->vsyncstart |= 0x400;
+
+        svga->split = svga->crtc[0x18];
+        if (svga->crtc[7] & 0x10)
+            svga->split |= 0x100;
+        if (svga->crtc[9] & 0x40)
+            svga->split |= 0x200;
+        if (svga->crtc[0x5e] & 0x40)
+            svga->split |= 0x400;
+
+        svga->split++;
+        if (s3->accel.advfunc_cntl & 0x01)
+            svga->split = 0x7fff;
+        s3_log("SPLIT=%d, crtc5e bit 6=%02x, advfunccntl bit 0=%x.\n", svga->split, svga->crtc[0x5e] & 0x40, s3->accel.advfunc_cntl & 0x01);
+
+        if (svga->crtc[0x51] & 0x30)
+            svga->rowoffset |= (svga->crtc[0x51] & 0x30) << 4;
+        else if (svga->crtc[0x43] & 0x04)
+            svga->rowoffset |= 0x100;
+    } else if (svga->crtc[0x43] & 0x04)
+        svga->rowoffset |= 0x100;
+
+    if (!svga->rowoffset)
+        svga->rowoffset = 0x100;
+
+    if ((((svga->miscout >> 2) & 3) == 3) && (s3->chip < S3_TRIO32))
+        clk_sel = svga->crtc[0x42] & 0x0f;
+
+    enhanced_8bpp_modes = !!((svga->crtc[0x3a] & 0x10) && !svga->lowres);
+
+    s3_log("MiscOut=%02x, cr42=%02x.\n", (svga->miscout >> 2) & 3, svga->crtc[0x42] & 0x0f);
+
+    const double dot_clock = svga->getclock(clk_sel, svga->clock_gen);
+    /* A board may leave some clock selections unused. Keep the VGA timing
+     * fallback while a mode change selects such an input. */
+    if (dot_clock > 0.0)
+        svga->clock = (cpuclock * (double) (1ULL << 32)) / dot_clock;
+    if (s3_dclk_div2(s3))
+        svga->clock *= 2.0;
+
+    s3_dac_and_width(s3, svga, enhanced_8bpp_modes);
 
     if (svga->crtc[0x33] & 0x20) {
         /* The S3 version of the Cirrus' special blanking mode, with identical behavior. */
@@ -4843,824 +5868,7 @@ s3_recalctimings(svga_t *svga)
     svga->packed_4bpp = s3_accel_packed4(s3);
 
     if (enhanced_8bpp_modes) {
-        s3_log("BPP=%d, pitch=%d, width=%02x, double?=%x, 16bit?=%d, highres?=%d, "
-               "attr=%02x, hdisp=%d, dotsperclock=%x, clksel=%x, clockmultiplier=%d, multiplexingrate=%d, mapenable=%x, ramdac type=%d, clksel=%d.\n", svga->bpp, s3->width, svga->crtc[0x50],
-               svga->crtc[0x31] & 0x02, s3->color_16bit, s3->accel.advfunc_cntl & 0x04,
-               svga->attrregs[0x10] & 0x40, svga->hdisp, svga->dots_per_clock, clk_sel, svga->clock_multiplier, svga->multiplexing_rate, svga->mapping.enable, s3->ramdac_type, clk_sel);
-        switch (svga->bpp) {
-            case 8:
-                svga->render = svga_render_8bpp_highres;
-                switch (s3->chip) {
-                    case S3_86C928:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case BT48X: /*BT485 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
-                                        if (svga->multiplexing_rate == 2) {
-                                            if (svga->clock_multiplier == 1) {
-                                                svga->hdisp <<= 2;
-                                                svga->dots_per_clock <<= 2;
-                                                svga->clock *= 2.0;
-                                            } else {
-                                                if (clk_sel > 2) {
-                                                    svga->hdisp <<= 2;
-                                                    svga->dots_per_clock <<= 2;
-                                                    svga->clock *= 4.0;
-                                                }
-                                            }
-                                        } else {
-                                            if (!svga->clock_multiplier) {
-                                                svga->hdisp <<= 1;
-                                                svga->dots_per_clock <<= 1;
-                                                svga->clock *= 2.0;
-                                            }
-                                        }
-                                    } else {
-                                        if (svga->multiplexing_rate == 0) {
-                                            svga->hdisp <<= 1;
-                                            svga->dots_per_clock <<= 1;
-                                            svga->clock *= 2.0;
-                                        }
-                                    }
-                                } else if (svga->getclock == ics2494_getclock) { /*ICS2494 clock chip*/
-                                    if (svga->clock_multiplier == 1) {
-                                        if (svga->multiplexing_rate == 2) {
-                                            svga->hdisp <<= 2;
-                                            svga->dots_per_clock <<= 2;
-                                        }
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        if (svga->multiplexing_rate == 2) {
-                                            svga->hdisp <<= 2;
-                                            svga->dots_per_clock <<= 2;
-                                            svga->clock *= 4.0;
-                                        }
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C801:
-                    case S3_86C805:
-                    case S3_86C805I:
-                    case S3_86C928PCI:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        break;
-                    case S3_VISION964:
-                        switch (s3->ramdac_type) {
-                            case BT48X: /*BT485 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    svga->hdisp *= (svga->clock_multiplier + 1);
-                                    svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                }
-                                break;
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION868:
-                        switch (s3->ramdac_type) {
-                            case ATT498: /*AT&T 498 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if (s3->width >= 1024)
-                                        svga->clock /= 2.0;
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION968:
-                        switch (s3->ramdac_type) {
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                if (!s3->elsa_eeprom) {
-                                    if (svga->hdisp == 832)
-                                        svga->hdisp -= 32;
-                                }
-                                break;
-                            case TVP3026: /*TVP3026 RAMDAC and clock chip*/
-                                s3_log("TVP3026 968 8bpp: clksel=%x, pitch=%d.\n", clk_sel, s3->width);
-                                if (clk_sel == 2) {
-                                    if (svga->multiplexing_rate && (s3->width >= 1024)) {
-                                        svga->hdisp <<= 1;
-                                        svga->dots_per_clock <<= 1;
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        svga->hdisp *= (svga->clock_multiplier + 1);
-                                        svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                        svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
-                                    }
-                                } else if ((clk_sel == 3) && (s3->width >= 1024)) {
-                                    svga->hdisp <<= 1;
-                                    svga->dots_per_clock <<= 1;
-                                    svga->clock *= 2.0;
-                                }
-                                if (svga->hdisp == 832)
-                                    svga->hdisp -= 32;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-
-                    default:
-                        break;
-                }
-                break;
-            case 15:
-                svga->render = svga_render_15bpp_highres;
-                switch (s3->chip) {
-                    case S3_86C911:
-                    case S3_86C924:
-                        svga->hdisp >>= 1;
-                        svga->dots_per_clock >>= 1;
-                        break;
-
-                    case S3_86C801:
-                    case S3_86C805:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                            case ATT49X: /*AT&T 490/1/2 RAMDAC*/
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                svga->hdisp >>= 1;
-                                if (svga->dots_per_clock == 16) {
-                                    svga->clock *= 2.0;
-                                    svga->dots_per_clock >>= 1;
-                                }
-                                svga->dots_per_clock >>= 1;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C805I:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                                svga->hdisp >>= 1;
-                                svga->dots_per_clock >>= 1;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C928:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case BT48X: /*BT485 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
-                                        if (svga->multiplexing_rate == 1) {
-                                            if (svga->true_color_bypass) {
-                                                if (svga->crtc[0x31] & 0x02) {
-                                                    svga->hdisp <<= 2;
-                                                    svga->dots_per_clock <<= 2;
-                                                } else {
-                                                    svga->hdisp <<= 1;
-                                                    svga->dots_per_clock <<= 1;
-                                                }
-                                                svga->clock *= 2.0;
-                                            } else {
-                                                svga->hdisp <<= 1;
-                                                svga->dots_per_clock <<= 1;
-                                                if (!svga->clock_multiplier)
-                                                    svga->clock *= 2.0;
-                                            }
-                                        }
-                                    } else {
-                                        if (svga->multiplexing_rate == 1) {
-                                            svga->hdisp <<= 1;
-                                            svga->dots_per_clock <<= 1;
-                                            svga->clock *= 2.0;
-                                        }
-                                    }
-                                } else if (svga->getclock == ics2494_getclock) { /*ICS2494 clock chip*/
-                                    if (svga->multiplexing_rate == 1) {
-                                        svga->hdisp <<= 1;
-                                        svga->dots_per_clock <<= 1;
-                                        svga->clock *= 2.0;
-                                    }
-                                }
-                                break;
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if (svga->dots_per_clock == 16) {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C928PCI:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if (svga->dots_per_clock == 16) {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                    }
-                                } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
-                                    if (svga->dots_per_clock == 16) {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        if (s3->width == 640) {
-                                            svga->hdisp >>= 1;
-                                            svga->dots_per_clock >>= 1;
-                                        }
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION864:
-                        svga->hdisp >>= 1;
-                        svga->dots_per_clock >>= 1;
-                        break;
-                    case S3_VISION964:
-                        switch (s3->ramdac_type) {
-                            case BT48X: /*BT485 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    svga->hdisp *= (svga->clock_multiplier + 1);
-                                    svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                }
-                                break;
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION868:
-                        switch (s3->ramdac_type) {
-                            case ATT498: /*AT&T 498 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    svga->hdisp >>= 1;
-                                    svga->dots_per_clock >>= 1;
-                                    svga->clock /= 2.0;
-                                }
-                                break;
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                                svga->hdisp >>= 1;
-                                svga->dots_per_clock >>= 1;
-                                svga->clock /= 2.0;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION968:
-                        switch (s3->ramdac_type) {
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                if (!s3->elsa_eeprom) {
-                                    if (svga->hdisp == 832)
-                                        svga->hdisp -= 32;
-                                } else {
-                                    if (clk_sel > 7)
-                                        svga->clock *= 2.0;
-                                }
-                                break;
-                            case TVP3026: /*TVP3026 RAMDAC and clock chip*/
-                                s3_log("TVP3026 968 15bpp: clksel=%x, pitch=%d.\n", clk_sel, s3->width);
-                                if (clk_sel == 2) {
-                                    svga->hdisp *= (svga->clock_multiplier + 1);
-                                    svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                    svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
-                                } else if ((clk_sel == 3) && (s3->width >= 1024)) {
-                                    svga->hdisp <<= 1;
-                                    svga->dots_per_clock <<= 1;
-                                    svga->clock *= 2.0;
-                                }
-                                if (svga->hdisp == 832)
-                                    svga->hdisp -= 32;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-
-                    case S3_TRIO64:
-                    case S3_TRIO32:
-                        svga->hdisp >>= 1;
-                        svga->dots_per_clock >>= 1;
-                        break;
-
-                    default:
-                        break;
-                }
-                break;
-            case 16:
-                svga->render = svga_render_16bpp_highres;
-                switch (s3->chip) {
-                    case S3_86C911:
-                    case S3_86C924:
-                        svga->hdisp >>= 1;
-                        svga->dots_per_clock >>= 1;
-                        break;
-
-                    case S3_86C801:
-                    case S3_86C805:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                            case ATT49X: /*AT&T 490/1/2 RAMDAC*/
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                svga->hdisp >>= 1;
-                                if (svga->dots_per_clock == 16) {
-                                    svga->clock *= 2.0;
-                                    svga->dots_per_clock >>= 1;
-                                }
-                                svga->dots_per_clock >>= 1;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C805I:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                                svga->hdisp >>= 1;
-                                svga->dots_per_clock >>= 1;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C928:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case BT48X: /*BT485 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
-                                        if (svga->multiplexing_rate == 1) {
-                                            if (svga->true_color_bypass) {
-                                                if (svga->crtc[0x31] & 0x02) {
-                                                    svga->hdisp <<= 2;
-                                                    svga->dots_per_clock <<= 2;
-                                                } else {
-                                                    svga->hdisp <<= 1;
-                                                    svga->dots_per_clock <<= 1;
-                                                }
-                                                svga->clock *= 2.0;
-                                            } else {
-                                                svga->hdisp <<= 1;
-                                                svga->dots_per_clock <<= 1;
-                                                if (!svga->clock_multiplier)
-                                                    svga->clock *= 2.0;
-                                            }
-                                        }
-                                    } else {
-                                        if (svga->multiplexing_rate == 1) {
-                                            svga->hdisp <<= 1;
-                                            svga->dots_per_clock <<= 1;
-                                            svga->clock *= 2.0;
-                                        }
-                                    }
-                                } else if (svga->getclock == ics2494_getclock) { /*ICS2494 clock chip*/
-                                    if (svga->multiplexing_rate == 1) {
-                                        svga->hdisp <<= 1;
-                                        svga->dots_per_clock <<= 1;
-                                        svga->clock *= 2.0;
-                                    }
-                                }
-                                break;
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if (svga->dots_per_clock == 16) {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C928PCI:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if (svga->dots_per_clock == 16) {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                    }
-                                } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
-                                    if (svga->dots_per_clock == 16) {
-                                        svga->hdisp >>= 1;
-                                        svga->dots_per_clock >>= 1;
-                                        svga->clock *= 2.0;
-                                    } else {
-                                        if (s3->width == 640) {
-                                            svga->hdisp >>= 1;
-                                            svga->dots_per_clock >>= 1;
-                                        }
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION864:
-                        svga->hdisp >>= 1;
-                        svga->dots_per_clock >>= 1;
-                        break;
-                    case S3_VISION868:
-                        switch (s3->ramdac_type) {
-                            case ATT498: /*AT&T 498 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    svga->hdisp >>= 1;
-                                    svga->dots_per_clock >>= 1;
-                                    svga->clock /= 2.0;
-                                }
-                                break;
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                                svga->hdisp >>= 1;
-                                svga->dots_per_clock >>= 1;
-                                svga->clock /= 2.0;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION964:
-                        switch (s3->ramdac_type) {
-                            case BT48X: /*BT485 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    svga->hdisp *= (svga->clock_multiplier + 1);
-                                    svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                }
-                                break;
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION968:
-                        switch (s3->ramdac_type) {
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                if (!s3->elsa_eeprom) {
-                                    if (svga->hdisp == 832)
-                                        svga->hdisp -= 32;
-                                }
-                                break;
-                            case TVP3026: /*TVP3026 RAMDAC and clock chip*/
-                                s3_log("TVP3026 968 16bpp: clksel=%x, pitch=%d.\n", clk_sel, s3->width);
-                                if (clk_sel == 2) {
-                                    svga->hdisp *= (svga->clock_multiplier + 1);
-                                    svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                    svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
-                                } else if ((clk_sel == 3) && (s3->width >= 1024)) {
-                                    svga->hdisp <<= 1;
-                                    svga->dots_per_clock <<= 1;
-                                    svga->clock *= 2.0;
-                                }
-                                if (svga->hdisp == 832)
-                                    svga->hdisp -= 32;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-
-                    case S3_TRIO64:
-                    case S3_TRIO32:
-                        svga->hdisp >>= 1;
-                        svga->dots_per_clock >>= 1;
-                        break;
-
-                    default:
-                        break;
-                }
-                break;
-            case 24:
-                svga->render = svga_render_24bpp_highres;
-                switch (s3->chip) {
-                    case S3_86C924:
-                        switch (s3->card_type) {
-                            case S3_AMI_86C924:
-                            case S3_DIAMOND_STEALTH_VRAM_924:
-                                svga->hdisp /= 3;
-                                svga->dots_per_clock /= 3;
-                                /* TODO: Is this still needed? */
-                                if (svga->hdisp == 645)
-                                    svga->hdisp -= 5;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C801:
-                    case S3_86C805:
-                    case S3_86C805I:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                                if (s3->card_type == S3_SPEA_MIRAGE_86C805) {
-                                    svga->hdisp = (svga->hdisp / 3) << 1;
-                                    svga->dots_per_clock = (svga->dots_per_clock / 3) << 1;
-                                } else {
-                                    svga->hdisp /= 3;
-                                    svga->dots_per_clock /= 3;
-                                }
-                                svga->clock *= 2.0;
-                                break;
-                            case ATT49X: /*AT&T 490/1/2 RAMDAC*/
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                svga->hdisp /= 3;
-                                svga->dots_per_clock /= 3;
-                                svga->clock *= 2.0;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C928:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        if (s3->card_type == S3_PC9821AP2) {
-                            /* NEC programs the display count in bytes for the
-                             * Sierra DAC's packed 24-bit mode. */
-                            svga->hdisp /= 3;
-                            svga->dots_per_clock /= 3;
-                        }
-                        break;
-                    case S3_86C928PCI: /*Technically the 928 cards don't support 24bpp.*/
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if (svga->dots_per_clock == 16) {
-                                        svga->dots_per_clock >>= 1;
-                                        svga->hdisp = (svga->hdisp << 1) / 3;
-                                        svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
-                                        svga->clock = (svga->clock * 4.0) / 3.0;
-                                        if (svga->hdisp == 640)
-                                            s3->width = 640;
-                                    }
-                                } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
-                                    svga->hdisp = (svga->hdisp << 1) / 3;
-                                    svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION864:
-                        svga->hdisp = (svga->hdisp << 1) / 3;
-                        svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
-                        break;
-
-                    case S3_VISION968:
-                        switch (s3->ramdac_type) {
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp = (svga->hdisp << 2) / 3;
-                                svga->dots_per_clock = (svga->dots_per_clock << 2) / 3;
-                                svga->clock = (svga->clock * 4.0) / 3.0;
-                                svga->clock /= 2.0;
-                                if (!s3->elsa_eeprom) {
-                                    if (svga->hdisp == 832)
-                                        svga->hdisp -= 32;
-                                }
-                                break;
-
-                            case TVP3026: /*TVP3026 RAMDAC and clock chip*/
-                                svga->hdisp = (svga->hdisp << 1) / 3;
-                                if (clk_sel >= 2) {
-                                    svga->hdisp <<= 1;
-                                    svga->dots_per_clock <<= 1;
-                                    svga->clock = (svga->clock * 4.0) / 3.0;
-                                }
-                                svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
-
-                                s3_log("TVP3026 968 24bpp: MiscOut=%x, clksel=%x.\n", (svga->miscout >> 2) & 3, clk_sel);
-                                if (svga->hdisp == 832)
-                                    svga->hdisp -= 32;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-
-                    case S3_TRIO64:
-                    case S3_TRIO32:
-                        svga->hdisp /= 3;
-                        svga->dots_per_clock /= 3;
-                        break;
-
-                    default:
-                        break;
-                }
-                break;
-            case 32:
-                svga->render = svga_render_32bpp_highres;
-                switch (s3->chip) {
-                    case S3_86C805I:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                                svga->hdisp >>= 2;
-                                svga->dots_per_clock >>= 2;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-
-                    case S3_86C928:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case BT48X: /*BT485 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if ((svga->clock_multiplier == 1) || (s3->width >= 1024)) {
-                                        if (svga->true_color_bypass) {
-                                            svga->hdisp <<= 1;
-                                            svga->dots_per_clock <<= 1;
-                                            svga->clock *= 2.0;
-                                        }
-                                    }
-                                    if (svga->hdisp == 800)
-                                        s3->width = 1024;
-                                }
-                                break;
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    s3_log("32bpp 928 ISA VL SC1502X double=%02x, highres=%02x, dotperclock=%d, clksel=%d, pitch=%d, hdisp=%d, clock=%02x.\n",
-                                            svga->crtc[0x31] & 0x02, s3->accel.advfunc_cntl & 0x04, svga->dots_per_clock, clk_sel, s3->width, svga->hdisp, svga->crtc[0x67] >> 4);
-                                    if (svga->crtc[0x31] & 0x02) {
-                                        if (svga->dots_per_clock == 16) {
-                                            svga->hdisp >>= 2;
-                                            svga->dots_per_clock >>= 2;
-                                            svga->clock *= 2.0;
-                                            if (svga->hdisp == 640)
-                                                s3->width = 1024;
-                                        }
-                                    } else {
-                                        svga->hdisp >>= 2;
-                                        svga->dots_per_clock >>= 2;
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_86C928PCI:
-                        if (!svga->chain4)
-                            svga->chain4 |= 0x08;
-                        switch (s3->ramdac_type) {
-                            case SC1502X: /*SC15025 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    if (svga->crtc[0x31] & 0x02) {
-                                        if (svga->dots_per_clock == 16) {
-                                            svga->hdisp >>= 2;
-                                            svga->dots_per_clock >>= 2;
-                                            svga->clock *= 2.0;
-                                            if (svga->hdisp == 640)
-                                                s3->width = 1024;
-                                        }
-                                    } else {
-                                        svga->hdisp >>= 2;
-                                        svga->dots_per_clock >>= 2;
-                                    }
-                                }
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION864:
-                        svga->hdisp >>= 2;
-                        svga->dots_per_clock >>= 2;
-                        break;
-                    case S3_VISION868:
-                        /* HCTR x2 (CR43 bit 7) has already doubled dots_per_clock but not
-                           hdisp, so undo that doubling too, or the blanking (and overscan)
-                           widths come out twice as large as the active display. */
-                        switch (s3->ramdac_type) {
-                            case ATT498: /*AT&T 498 RAMDAC*/
-                                if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
-                                    svga->hdisp >>= 2;
-                                    svga->dots_per_clock >>= (svga->dots_per_clock == 16) ? 2 : 1;
-                                }
-                                break;
-                            case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
-                                svga->hdisp >>= 2;
-                                svga->dots_per_clock >>= (svga->dots_per_clock == 16) ? 2 : 1;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION964:
-                        switch (s3->ramdac_type) {
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-                    case S3_VISION968:
-                        switch (s3->ramdac_type) {
-                            case IBM_RGB: /*IBM RGB528 RAMDAC and clock chip*/
-                                svga->hdisp *= (svga->clock_multiplier + 1);
-                                svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                if (!s3->elsa_eeprom) {
-                                    if (svga->hdisp == 832)
-                                        svga->hdisp -= 32;
-                                } else {
-                                    if (clk_sel > 7)
-                                        svga->clock *= 2.0;
-                                }
-                                break;
-                            case TVP3026: /*TVP3026 RAMDAC and clock chip*/
-                                s3_log("TVP3026 968 32bpp: MiscOut=%x, clksel=%x.\n", (svga->miscout >> 2) & 3, clk_sel);
-                                if (clk_sel == 2) {
-                                    svga->hdisp *= (svga->clock_multiplier + 1);
-                                    svga->dots_per_clock *= (svga->clock_multiplier + 1);
-                                    svga->clock = (svga->clock * (double)(svga->clock_multiplier + 1.0));
-                                } else if ((clk_sel == 3) && (s3->width >= 1024)) {
-                                    svga->hdisp <<= 1;
-                                    svga->dots_per_clock <<= 1;
-                                    svga->clock *= 2.0;
-                                }
-                                if (svga->hdisp == 832)
-                                    svga->hdisp -= 32;
-                                break;
-                            default:
-                                break;
-                        }
-                        break;
-
-                    default:
-                        break;
-                }
-                break;
-
-            default:
-                break;
-        }
+        s3_enh_pixels(s3, svga, clk_sel);
         svga->vram_display_mask = s3->vram_mask;
     } else {
         if (svga->crtc[0x31] & 0x08) {
@@ -5940,6 +6148,620 @@ s3_trio64v_recalctimings(svga_t *svga)
         svga->render = svga_render_2bpp_s3_highres;
 }
 
+/* ---------------------------------------------------------------------------
+   Beige: the S3 chips on the new VGA core (vid_vga_core.c).
+
+   The CRTC counts character clocks of 8 DCLKs (16 with CR43 bit 7). On the chips that pass the
+   pixels to the DAC over the 8-bit PA bus (911-928, 801/805, the 864/868 and the Trios) a byte
+   goes over it each DCLK, so a 2-byte pixel takes two (the reference runs of every BIOS show it:
+   640 pixels wide at 160 character clocks). Where a DAC takes pixels straight from VRAM and
+   multiplexes them (the 928 with a Bt485, the 964 and the 968), the pixels per character clock
+   and the clock that reaches the S3 are the board's wiring, which no data book gives: they come
+   from the old code's table of chips, DACs and clock chips (s3_enh_pixels()).
+   ------------------------------------------------------------------------- */
+
+static void      s3_core_overlay_setup(s3_t *s3);
+static uint32_t *s3_core_dot(svga_t *svga, int d);
+
+static int
+s3_core_bytes(int bpp)
+{
+    return (bpp >= 32) ? 4 : ((bpp >= 24) ? 3 : ((bpp >= 15) ? 2 : 1));
+}
+
+/* 1, 2, 4 or 8 for a power of two that close, else 0. */
+static int
+s3_core_pow2(double x)
+{
+    for (int n = 1; n <= 8; n <<= 1) {
+        if (fabs(x - (double) n) < 0.01)
+            return n;
+    }
+    return 0;
+}
+
+/* The S3's enhanced modes: 256 colours and up at a byte (or more) a dot. */
+static int
+s3_core_enh(const s3_t *s3)
+{
+    const svga_t *svga = &s3->svga;
+
+    /* As the old code: CR3A bit 4 (ENH 256), not with SR01 bit 3's halved dot clock. */
+    return (svga->crtc[0x3a] & 0x10) && !(svga->seqregs[0x01] & 0x08);
+}
+
+/* The streams processor shows the primary stream (Trio64V+, V2: CR67 bits 2-3). */
+static int
+s3_core_streams(const s3_t *s3)
+{
+    return (s3->chip >= S3_TRIO64V) && ((s3->svga.crtc[0x67] & 0x0c) == 0x0c);
+}
+
+/* The format of the display's pixels: s3->fmt, from the S3's registers, the DAC's and the
+   board's. The DCLK in Hz; returns the core's dot clock. */
+static double
+s3_core_format(s3_t *s3, double dclk, int clk_sel)
+{
+    svga_t      *svga  = &s3->svga;
+    const int    enh   = s3_core_enh(s3);
+    const int    dbl   = (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) && !(svga->crtc[0x33] & 0x20);
+    const int    base  = dbl ? 16 : 8;
+    const int    mux   = (s3->chip == S3_VISION964) || (s3->chip == S3_VISION968) || (s3->ramdac_type == BT48X) ||
+                         (s3->ramdac_type == IBM_RGB) || (s3->ramdac_type == TVP3026);
+    int          hd    = svga->crtc[0x01] + 1;
+    const int    sv_hdisp = svga->hdisp;
+    const int    sv_dpc   = svga->dots_per_clock;
+    const int    sv_c4    = svga->chain4;
+    const int    sv_il    = svga->interlace;
+    const double sv_clock = svga->clock;
+    void (*sv_render)(struct svga_t *) = svga->render;
+    double       p;
+    double       k = 1.0;
+    int          b;
+    int          n;
+
+    if ((s3->chip >= S3_86C928) && (svga->crtc[0x5d] & 0x02))
+        hd += 0x100;
+
+    memset(&s3->fmt, 0, sizeof(s3->fmt));
+    s3->fmt.bpp  = 8;
+    s3->fmt.hmul = dbl ? 2 : 1;
+    s3->fmt.mul  = 1.0;
+
+    /* The DAC's own state (its interlace, multiplexing and clock doubling), the engine's
+       width, and the old code's per-board table, on scratch copies of the old core's
+       fields: svga->clock there is the period, here a factor of the DCLK's. */
+    svga->clock = 1.0;
+    s3_dac_and_width(s3, svga, enh);
+    s3->fmt.ilace = (svga->crtc[0x42] & 0x20) || svga->interlace;
+    if (enh) {
+        /* The DCLK's factor from the DAC's own state and CR67 (the Trio's and 864's two clocks
+           a pixel); a period, like k below. */
+        double kdac = (svga->clock > 0.0) ? svga->clock : 1.0;
+
+        /* The 868 at 15/16 bpp: two pixels' bytes a DCLK, as the old code's s3_enh_pixels()
+           (SDAC, and the ATT498 with the ICD2061) has it; s3_dac_and_width() knows only the 864's
+           CR67. */
+        if ((s3->chip == S3_VISION868) && ((svga->bpp == 15) || (svga->bpp == 16)))
+            kdac /= 2.0;
+
+        svga->hdisp          = hd * base;
+        svga->dots_per_clock = base;
+        s3_enh_pixels(s3, svga, clk_sel);
+        b = s3_core_bytes(svga->bpp);
+        if (mux) {
+            /* A board whose DAC takes several pixels a clock: the board's wiring, from the old
+               code's table. */
+            p = (double) svga->hdisp / (double) hd; /* pixels a character clock */
+            k = svga->clock;                        /* the pixel's period in DCLKs */
+            /* The table cuts 800x600's 832 dots to 800 on the 968 with the RGB528 and TVP3026
+               (the BIOS's two extra characters): keep the dots a character, display two fewer. */
+            if (!s3_core_pow2(p / 8.0) && (svga->dots_per_clock >= 8) && s3_core_pow2(svga->dots_per_clock / 8.0) &&
+                (svga->hdisp % svga->dots_per_clock) == 0) {
+                s3->fmt.cut = hd - (svga->hdisp / svga->dots_per_clock);
+                p           = svga->dots_per_clock;
+            }
+        } else {
+            /* The books: a character clock is 8 DCLKs (16 with CR43 bit 7) and a byte of the
+               pixel bus goes to the DAC each DCLK, so a character is base / b pixels. */
+            /* DCLKs a pixel where it isn't the pixel's bytes. A DAC latching a 15/16-bit pixel on
+               both edges (AT&T 49x HICOLOR1, SC15025 80h/C0h, with CR43 bit 0) doesn't change the
+               count: the CRTC counts the PA bus's bytes, and every BIOS programs 160 characters
+               for 640 pixels in 110h, the DEC 805's with CR43 bit 0 and the DAC at 80h too. */
+            int dck = 0;
+
+            if ((s3->chip >= S3_TRIO32) && ((svga->crtc[0x67] >> 4) == 0x0d))
+                dck = 1; /* Trio64 book Table 8-1, mode 13: a pixel a VCLK on PA[23:0] */
+            p = (double) base / (double) ((svga->bpp <= 8) ? 1 : (dck ? dck : b));
+            k = kdac;
+        }
+        if (p < 1.0)
+            p = base;
+        if (k <= 0.0)
+            k = 1.0;
+        s3->fmt.bpp = svga->bpp;
+        if (svga->bpp <= 8) {
+            if ((n = s3_core_pow2(p / 8.0))) {
+                s3->fmt.pix8 = 1;
+                s3->fmt.hmul = n;
+                s3->fmt.mul  = 1.0 / k;
+            } else {
+                s3->fmt.pix8 = 1; /* not met in any BIOS */
+                s3->fmt.mul  = 1.0 / k;
+            }
+        } else if ((n = s3_core_pow2(p / 8.0))) {
+            /* A pixel a dot, of so many bytes. */
+            s3->fmt.pix8 = 3;
+            s3->fmt.hmul = n;
+            s3->fmt.mul  = 1.0 / k;
+        } else if ((n = s3_core_pow2(p * b / 8.0))) {
+            /* A byte a dot: a pixel lasts b of them. */
+            s3->fmt.pix8 = 1;
+            s3->fmt.hmul = n;
+            s3->fmt.skip = b;
+        } else {
+            s3->fmt.pix8 = 3; /* not met in any BIOS */
+            s3->fmt.mul  = 1.0 / k;
+        }
+    }
+
+    if (enh) {
+        if (mux)
+            /* A character clock is 8 DCLKs times the doubling, which the old code gives as the
+               period factor k: the dots of a character come at hmul / k times the DCLK. */
+            s3->fmt.mul = (double) s3->fmt.hmul / k;
+        else
+            /* A dot a byte of the pixel bus, at the DCLK. */
+            s3->fmt.mul = (s3->fmt.pix8 == 3) ? ((double) s3->fmt.hmul * 8.0 / (double) base) / k : 1.0 / k;
+    }
+
+    svga->hdisp          = sv_hdisp;
+    svga->dots_per_clock = sv_dpc;
+    svga->chain4         = sv_c4;
+    svga->interlace      = sv_il;
+    svga->clock          = sv_clock;
+    svga->render         = sv_render;
+
+    if (s3_core_streams(s3)) {
+        /* The primary stream, a pixel a dot; 16-bit pixels at twice the DCLK, as the old
+           code has them. */
+        static const int fmt_bpp[8] = { 8, 8, 8, 15, 8, 16, 24, 32 };
+        const int        f          = (s3->streams.pri_ctrl >> 24) & 7;
+
+        memset(&s3->fmt, 0, sizeof(s3->fmt));
+        s3->fmt.bpp   = fmt_bpp[f];
+        s3->fmt.pix8  = (s3->fmt.bpp > 8) ? 3 : 1;
+        s3->fmt.hmul  = 1;
+        s3->fmt.mul   = ((f == 3) || (f == 5)) ? 2.0 : 1.0;
+        s3->fmt.ilace = !!(svga->crtc[0x42] & 0x20);
+    }
+    s3->fmt.dac = (svga->dac_hwcursor_draw != NULL);
+    return dclk * s3->fmt.mul;
+}
+
+static double
+s3_core_clock(svga_t *svga, int sel)
+{
+    s3_t  *s3      = (s3_t *) svga->priv;
+    int    clk_sel = sel;
+    double hz      = 0.0;
+
+    if ((sel == 3) && (s3->chip < S3_TRIO32))
+        clk_sel = svga->crtc[0x42] & 0x0f;
+    if (svga->getclock)
+        hz = svga->getclock(clk_sel, svga->clock_gen);
+    /* A board may leave a selection unused: the last clock stays, as in the old code. */
+    if (hz <= 0.0)
+        hz = (s3->core_dclk > 0.0) ? s3->core_dclk : ((sel & 1) ? 28322000.0 : 25175000.0);
+    s3->core_dclk = hz;
+    if (s3_dclk_div2(s3))
+        hz /= 2.0;
+    return s3_core_format(s3, hz, clk_sel);
+}
+
+static void
+s3_core_timing(svga_t *svga)
+{
+    s3_t          *s3   = (s3_t *) svga->priv;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t *cr   = svga->crtc;
+    const int      vmul = (cr[0x17] & 0x04) ? 2 : 1;
+    const int      enh  = s3_core_enh(s3);
+
+    /* Start address bits 16 and up: CR31 bits 4-5 and CR51 bits 0-1, or CR69. */
+    c->ext.start_hi = (uint32_t) s3_ma_ext(s3) << 16;
+
+    if (s3->chip >= S3_86C928) {
+        /* The 928, the 801/805 and later: CR5D and CR5E, bit 8 of the horizontal counts and
+           bit 10 of the vertical ones. */
+        if (cr[0x5d] & 0x01)
+            c->htotal += 0x100;
+        if (cr[0x5d] & 0x02)
+            c->hdispend += 0x100;
+        if (cr[0x5d] & 0x04)
+            c->hblank_start += 0x100;
+        if (cr[0x5d] & 0x10)
+            c->hsync_start += 0x100;
+        if ((s3->chip >= S3_TRIO32) && (cr[0x5d] & 0x08)) {
+            /* The Trios: CR5D bit 3 is the blanking end's bit 6 (the Trio64V2 book: "End
+               Horizontal Blank ... programmed in CR5D_3, CR5_7 and CR3_4-0"). */
+            c->hblank_end |= 0x40;
+            c->hblank_end_mask = 0x7f;
+        } else if ((s3->chip >= S3_VISION964) && (cr[0x5d] & 0x08)) {
+            /* The 864/868 and 964/968: "EHB+64", the BLANK pulse 64 DCLKs longer (864 and 964
+               books p.17-9; there is no bit 6 of the end). A character is 8 DCLKs, 16 with
+               CR43 bit 7. */
+            c->ext.hblank_more = ((cr[0x43] & 0x80) && !(cr[0x33] & 0x20)) ? 4 : 8;
+        }
+        if (cr[0x5e] & 0x01)
+            c->vtotal += 0x400 * vmul;
+        if (cr[0x5e] & 0x02)
+            c->vdispend += 0x400 * vmul;
+        if (cr[0x5e] & 0x04)
+            c->vblank_start += 0x400 * vmul;
+        if (cr[0x5e] & 0x10)
+            c->vsync_start += 0x400 * vmul;
+        if (cr[0x5e] & 0x40)
+            c->line_compare += 0x400 * vmul;
+        /* The offset's bits 8-9: CR51 bits 4-5, else CR43 bit 2 (bit 8). */
+        c->ext.row_hi = (cr[0x51] & 0x30) ? ((cr[0x51] & 0x30) << 4) : ((cr[0x43] & 0x04) << 6);
+    } else
+        c->ext.row_hi = (cr[0x43] & 0x04) << 6;
+
+    /* In the enhanced display the line compare does nothing (4AE8h bit 0). */
+    if (s3->accel.advfunc_cntl & 0x01)
+        c->line_compare = 0x7fff;
+
+    /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say. */
+    c->ext.dword = !!(cr[0x31] & 0x08);
+
+    c->ext.ilace = s3->fmt.ilace;
+    c->ext.hmul  = s3->fmt.hmul;
+    /* svga->bpp stays the DAC's (or CR67's) own: a DAC tells it only when its mode changes. */
+    if (enh) {
+        c->ext.pix8 = s3->fmt.pix8;
+        c->ext.gfx  = 1;
+        if (s3->fmt.bpp > 8)
+            c->ext.hicolor = s3->fmt.bpp;
+        c->ext.dot_skip = s3->fmt.skip;
+        /* The 928 and 80x take the CPU's bytes in chain 4 in these modes, whatever SR04 says. */
+        if ((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I))
+            c->ext.chain4 = 1;
+    } else if (s3_accel_packed4(s3)) {
+        /* The accelerated 16-colour modes (Windows' 4 bpp drivers): two pixels a byte as the
+           drawing engine packs them, the first in bits 4-7, to DAC entries 0-15. */
+        c->ext.pix4p = 2;
+        c->ext.gfx   = 1;
+    } else if ((s3->chip <= S3_86C924) && (cr[0x31] & 0x08) && (s3->accel.advfunc_cntl & 0x01) && (svga->gdcreg[0x06] & 0x01)) {
+        /* The 911/924's enhanced display without CR3A bit 4: a byte a dot. */
+        c->ext.pix8 = 1;
+    }
+
+    if (s3_core_streams(s3)) {
+        /* The streams processor: the primary stream is a frame buffer of its own. */
+        c->ext.fb       = 1;
+        c->ext.fb_start = (s3->streams.buffer_ctrl & 1) ? s3->streams.pri_fb1 : s3->streams.pri_fb0;
+        c->ext.fb_step  = s3->streams.pri_stride;
+        c->ext.pix8     = s3->fmt.pix8;
+        c->ext.hicolor  = (s3->fmt.bpp > 8) ? s3->fmt.bpp : 0;
+        c->ext.dot_skip = 0;
+        c->ext.dword    = 0;
+        c->dots         = 8;
+        svga->bpp       = s3->fmt.bpp;
+        c->hdispend     = (s3->streams.pri_w + 8) >> 3;
+        if ((s3->streams.pri_h > 0) && (s3->streams.pri_h < c->vdispend))
+            c->vdispend = s3->streams.pri_h;
+    }
+
+    /* Every S3 BIOS's extended modes, and XFree86's vgaHW, start blanking at the last displayed
+       character (CR02 = CR01) for a whole picture: the blanking comes a character after the
+       match, as on the Tseng W32. The vertical blanking keeps the books' rule (CR15 and CR16
+       are the line minus 1: the 928 book), so a BIOS's CR16 of 0 blanks the top line. */
+    /* The Trio's and Vision's BIOS modes end the vertical blank with CR16 = 0 (101h-117h on most
+       boards): with CR15/CR16 as "line minus 1" that blanks line 0, or lines 0-1 with CR17 bit 2,
+       inside the display. A monitor shows them as black lines of a full picture; the raster
+       keeps every display line and character (as the old code; spare_disp, as the ET4000, W32,
+       Paradise, Oak, C&T and Cirrus have it), so 104h stays 1024x768, not 1024x766. */
+    c->ext.spare_disp = 1; /* the same for the display's characters: CR02 = CR01, EHB+64 past the total */
+    if (c->hblank_start == (c->hdispend - 1))
+        c->hblank_start++;
+    if (enh && (s3->fmt.cut > 0) && (s3->fmt.cut < c->hdispend))
+        c->hdispend -= s3->fmt.cut;
+
+    if ((cr[0x33] & 0x20) || s3_core_streams(s3)) {
+        /* CR33 bit 5 (and the streams processor): blanking is the display enable's inverse, no
+           border. */
+        c->hblank_start    = c->hdispend;
+        c->hblank_end      = 0;
+        c->hblank_end_mask = 0xffff;
+        c->vblank_start    = c->vdispend - 1;
+        c->vblank_end      = (c->vtotal / vmul) - 1;
+        c->vblank_end_mask = 0xffff;
+        c->ext.spare_disp  = 1;
+        c->ext.no_border   = 1;
+        if (cr[0x33] & 0x20)
+            c->dots = 8;
+    }
+
+    /* The drawing engine's view (as s3_recalctimings() leaves it). */
+    svga->packed_4bpp = s3_accel_packed4(s3);
+    s3_set_banks(s3);
+
+    /* The pointer and the video window over it. */
+    s3_core_overlay_setup(s3);
+}
+
+/* The Trio64V+/V2's video window (the secondary stream), as the old code sets it up. */
+static void
+s3_core_overlay_setup(s3_t *s3)
+{
+    svga_t *svga = &s3->svga;
+
+    if (!s3_core_streams(s3)) {
+        svga->overlay.ena = 0;
+        return;
+    }
+    svga->overlay.x         = s3->streams.sec_x - s3->streams.pri_x;
+    svga->overlay.y         = s3->streams.sec_y - s3->streams.pri_y;
+    svga->overlay.cur_ysize = s3->streams.sec_h;
+    svga->overlay.addr      = s3_sec_addr(s3);
+    svga->overlay.h_acc     = s3->streams.dda_horiz_accumulator;
+    svga->overlay.v_acc     = s3->streams.dda_vert_accumulator;
+    svga->overlay.ena       = (svga->overlay.x >= 0) && ((((s3->streams.blend_ctrl >> 24) & 7) == 0b000) ||
+                                                         (((s3->streams.blend_ctrl >> 24) & 7) == 0b101));
+}
+
+/* Its line over the display: drawn on a line of its own, then put on the dots. */
+static void
+s3_core_video(s3_t *s3, int line)
+{
+    static uint32_t buf[2048 + 64];
+    svga_t         *svga = &s3->svga;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int       w    = s3->streams.pri_w + 1;
+    const int       n    = (w < 2048) ? w : 2048;
+
+    s3->ck_base = c->ext.fb_start;
+    s3->ck_bpp  = s3_core_bytes(s3->fmt.bpp);
+    s3->ck_15   = (s3->fmt.bpp == 15);
+    for (int x = 0; x < n; x++) {
+        const uint32_t *o = s3_core_dot(svga, x);
+
+        buf[x] = o ? *o : 0;
+    }
+    s3_trio64v_overlay_line(svga, buf, line);
+    for (int x = 0; x < n; x++) {
+        uint32_t *o = s3_core_dot(svga, x);
+
+        if (o)
+            *o = buf[x] & 0xffffff;
+    }
+}
+
+/* ---- The pointers: the S3's own (CR45-CR4F), a DAC's, and the Trio64V+/V2's video
+   window (the secondary stream). ---- */
+
+static void
+s3_core_new_frame(s3_t *s3, int frame)
+{
+    svga_t        *svga = &s3->svga;
+    const uint8_t *cr   = svga->crtc;
+    const int      old  = (s3->chip <= S3_86C924);
+
+    s3->shown.frame = frame;
+    s3->shown.ena   = (cr[0x45] & 0x01) && (s3->chip != S3_VISION964) && (s3->chip != S3_VISION968);
+    s3->shown.x     = ((cr[0x46] << 8) | cr[0x47]) & 0x7ff;
+    s3->shown.y     = ((cr[0x48] << 8) | cr[0x49]) & (old ? 0x3ff : 0x7ff);
+    s3->shown.xoff  = cr[0x4e] & 0x3f;
+    s3->shown.yoff  = cr[0x4f] & 0x3f;
+    s3->shown.x11   = !!(cr[0x55] & 0x10);
+    s3->shown.addr  = (((cr[0x4c] << 8) | cr[0x4d]) & (old ? 0x3ff : 0xfff)) << 10;
+    s3->shown.fg    = s3->hwc_fg_col;
+    s3->shown.bg    = s3->hwc_bg_col;
+    /* The DAC's pointer and the video window are latched once a frame too. */
+    s3->svga.dac_hwcursor_latch = s3->svga.dac_hwcursor;
+    s3->svga.overlay_latch      = s3->svga.overlay;
+}
+
+/* The colour of the S3 pointer's foreground or background (stack, CR0E or CR0F). */
+static uint32_t
+s3_core_cursor_rgb(s3_t *s3, uint32_t stack, uint8_t idx)
+{
+    svga_t *svga = &s3->svga;
+
+    switch (s3->fmt.bpp) {
+        case 15:
+        case 16:
+            if ((s3->chip <= S3_86C924) || (((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I)) && s3->color_16bit))
+                return svga->pallook[idx];
+            return (s3->fmt.bpp == 15) ? (video_15to32[stack & 0xffff] & 0xffffff) : (video_16to32[stack & 0xffff] & 0xffffff);
+        case 24:
+            if (s3->chip <= S3_86C924)
+                return svga->pallook[idx];
+            return stack & 0xffffff;
+        case 32:
+            return stack & 0xffffff;
+        default:
+            if (s3->chip >= S3_TRIO32)
+                return svga->pallook[stack & 0xff];
+            return svga->pallook[idx & (s3_accel_packed4(s3) ? 0x0f : 0xff)];
+    }
+}
+
+/* Where the pointer's pattern row starts in vram[] (CR45 bit 4: at the ends of the lines). */
+static uint32_t
+s3_core_cursor_addr(s3_t *s3, uint32_t a)
+{
+    const svga_t *svga = &s3->svga;
+
+    if ((svga->crtc[0x45] & 0x10) && (((svga->gdcreg[5] & 0x60) == 0x20) || (svga->crtc[0x3a] & 0x10) || s3_accel_packed4(s3))) {
+        if (svga->crtc[0x3a] & 0x10)
+            return ((a & 0xfffff1ff) | ((a & 0x200) << 2)) | 0x600;
+        return ((a & 0xfffff0ff) | ((a & 0x300) << 2)) | 0x300;
+    }
+    return a;
+}
+
+/* The dots a pixel of the display takes. */
+static int
+s3_core_dpp(const s3_t *s3)
+{
+    const vgacore_t *c = (const vgacore_t *) s3->svga.vgacore;
+
+    return (c->ext.dot_skip > 1) ? c->ext.dot_skip : 1;
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+s3_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The S3's pointer: 64 x 64 of two planes in 16-bit words, AND then XOR (CR55 bit 4: X11's
+   logic). The 928 and earlier count X in the PA bus's bytes and stretch a pattern bit over 2 or
+   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels. */
+static void
+s3_core_cursor(s3_t *s3, int row)
+{
+    svga_t         *svga  = &s3->svga;
+    const int       dpp   = s3_core_dpp(s3);
+    const int       pix   = (s3->chip == S3_86C805I) || (s3->chip >= S3_VISION964);
+    const int       width = pix ? dpp : ((svga->crtc[0x45] & 0x08) ? 3 : ((svga->crtc[0x45] & 0x04) ? 2 : 1));
+    const int       x0    = pix ? (s3->shown.x * dpp) : s3->shown.x;
+    const uint32_t  fg    = s3_core_cursor_rgb(s3, s3->shown.fg, svga->crtc[0x0e]);
+    const uint32_t  bg    = s3_core_cursor_rgb(s3, s3->shown.bg, svga->crtc[0x0f]);
+    const uint32_t  a     = s3->shown.addr + (uint32_t) row * 16;
+
+    for (int px = s3->shown.xoff; px < 64; px++) {
+        const uint32_t q   = s3_core_cursor_addr(s3, a + ((px >> 4) << 2));
+        const int      sh  = 15 - (px & 15);
+        const int      and = (((svga->vram[q & s3->vram_mask] << 8) | svga->vram[(q + 1) & s3->vram_mask]) >> sh) & 1;
+        const int      xor = (((svga->vram[(q + 2) & s3->vram_mask] << 8) | svga->vram[(q + 3) & s3->vram_mask]) >> sh) & 1;
+        const int      d0  = x0 + (px - s3->shown.xoff) * width;
+
+        for (int i = 0; i < width; i++) {
+            uint32_t *o = s3_core_dot(svga, d0 + i);
+
+            if (o == NULL)
+                continue;
+            if (s3->shown.x11) {
+                if (and)
+                    *o = xor ? fg : bg;
+            } else if (!and)
+                *o = xor ? fg : bg;
+            else if (xor)
+                *o ^= 0xffffff;
+        }
+    }
+}
+
+/* A DAC's pointer (the 928's Bt485, the 964's and 968's DACs), at its pixels. */
+static void
+s3_core_dac_cursor(s3_t *s3, int row)
+{
+    svga_t   *svga = &s3->svga;
+    const int dpp  = s3_core_dpp(s3);
+    const int size = svga->dac_hwcursor_latch.cur_xsize;
+    uint32_t  buf[64];
+
+    if ((size <= 0) || (size > 64))
+        return;
+    for (int i = 0; i < size; i++) {
+        const uint32_t *o = s3_core_dot(svga, (svga->dac_hwcursor_latch.x + i) * dpp);
+
+        buf[i] = o ? *o : 0;
+    }
+    switch (s3->ramdac_type) {
+        case BT48X:
+            bt48x_cursor_line(svga, row, 0, buf, size);
+            break;
+        case IBM_RGB:
+            ibm_rgb528_cursor_line(svga, row, 0, buf, size);
+            break;
+        case TVP3026:
+            tvp3026_cursor_line(svga, row, 0, buf, size);
+            break;
+        default:
+            return;
+    }
+    for (int i = 0; i < size; i++) {
+        for (int j = 0; j < dpp; j++) {
+            uint32_t *o = s3_core_dot(svga, (svga->dac_hwcursor_latch.x + i) * dpp + j);
+
+            if (o)
+                *o = buf[i];
+        }
+    }
+}
+
+static int
+s3_core_pointer(svga_t *svga, int line, int draw)
+{
+    s3_t            *s3 = (s3_t *) svga->priv;
+    const vgacore_t *c  = (const vgacore_t *) svga->vgacore;
+    int              cursor;
+    int              dac;
+    int              video;
+    int              row;
+    int              drow;
+
+    if (s3->shown.frame != c->frame)
+        s3_core_new_frame(s3, c->frame);
+
+    row    = line - s3->shown.y + s3->shown.yoff;
+    cursor = s3->shown.ena && (line >= s3->shown.y) && (row < 64);
+    drow   = line - svga->dac_hwcursor_latch.y;
+    dac    = s3->fmt.dac && svga->dac_hwcursor_latch.ena && (drow >= 0) && (drow < svga->dac_hwcursor_latch.cur_ysize);
+    video  = s3_core_streams(s3) && svga->overlay_latch.ena && (line >= svga->overlay_latch.y) &&
+             (line < (svga->overlay_latch.y + svga->overlay_latch.cur_ysize)); /* MM81FC: the height in lines */
+    if (draw) {
+        if (video)
+            s3_core_video(s3, line);
+        if (cursor)
+            s3_core_cursor(s3, row);
+        if (dac)
+            s3_core_dac_cursor(s3, drow);
+    }
+    return cursor || dac || video;
+}
+
+static void
+s3_core_irq(svga_t *svga, int out)
+{
+    s3_t *s3 = (s3_t *) svga->priv;
+
+    s3->core_vint = out;
+    s3_update_irqs(s3);
+}
+
+static void
+s3_core_init(s3_t *s3)
+{
+    svga_t    *svga = &s3->svga;
+    vgacore_t *c;
+
+    /* The PCI chips' INTA is the vertical retrace interrupt (CR32 bit 4 with CR11) and the
+       drawing engine's; the old code drives no line on the others. */
+    vgacore_init(svga, VGACORE_PACKED_C4 | (s3->pci ? VGACORE_IRQ_LEVEL : VGACORE_NO_IRQ));
+    c = (vgacore_t *) svga->vgacore;
+    if (s3->pci)
+        c->irq_hook = s3_core_irq;
+    c->clock_hz    = s3_core_clock;
+    c->timing_hook = s3_core_timing;
+    c->pointer     = s3_core_pointer;
+    c->card        = s3;
+    s3->shown.frame = -1;
+    svga_recalctimings(svga);
+}
+
 static uint32_t
 s3_linear_window_size(const s3_t *s3)
 {
@@ -6208,10 +7030,15 @@ s3_accel_out(uint16_t port, uint8_t val, void *priv)
                 if (s3_enable_fifo(s3))
                     s3_wait_fifo_idle(s3);
 
+                if (s3->core && ((s3->accel.advfunc_cntl ^ val) & 0x01)) {
+                    /* The enhanced display on or off: the line compare, the 911/924's format. */
+                    s3->accel.advfunc_cntl = val;
+                    svga_recalctimings(&s3->svga);
+                }
                 s3->accel.advfunc_cntl = val;
                 if ((s3->chip <= S3_86C805I) ||
                     ((s3->chip > S3_86C805I) && ((svga->crtc[0x50] & 0xc1) == 0x80))) {
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     svga_recalctimings(svga);
                 }
                 s3_updatemapping(s3);
@@ -7489,6 +8316,11 @@ s3_accel_write(uint32_t addr, uint8_t val, void *priv)
                     s3_update_irqs(s3);
                     break;
                 case 0x850c:
+                    if (s3->core && ((s3->accel.advfunc_cntl ^ val) & 0x01)) {
+                        /* The enhanced display on or off: the line compare, the 911/924's format. */
+                        s3->accel.advfunc_cntl = val;
+                        svga_recalctimings(&s3->svga);
+                    }
                     s3->accel.advfunc_cntl = val;
                     s3_updatemapping(s3);
                     break;
@@ -7577,7 +8409,7 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                 case 0x8180:
                     s3->streams.pri_ctrl = val;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;;
+                    s3_fullchange(s3);
                     break;
                 case 0x8184:
                     s3->streams.chroma_ctrl = val;
@@ -7604,27 +8436,27 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                         s3->streams.k2_horiz_scale |= ~0x7ff;
 
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81a0:
                     s3->streams.blend_ctrl = val;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81c0:
                     s3->streams.pri_fb0 = val & 0x3fffff;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81c4:
                     s3->streams.pri_fb1 = val & 0x3fffff;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81c8:
                     s3->streams.pri_stride = val & 0xfff;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81cc:
                     s3->streams.buffer_ctrl = val;
@@ -7633,22 +8465,22 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                     if ((val & 0x20) && s3->lpb)
                         s3->lpb->r.pending_sel = 1 + ((val >> 4) & 1);
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81d0:
                     s3->streams.sec_fb0 = val;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81d4:
                     s3->streams.sec_fb1 = val;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81d8:
                     s3->streams.sec_stride = val;
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81dc:
                     s3->streams.overlay_ctrl = val;
@@ -7669,7 +8501,7 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                         s3->streams.dda_vert_accumulator |= ~0xfff;
 
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81ec:
                     s3->streams.fifo_ctrl = val;
@@ -7679,28 +8511,28 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
                     s3->streams.pri_x = (int32_t) ((val >> 16) & 0x7ff);
                     s3->streams.pri_y = (int32_t) (val & 0x7ff);
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81f4:
                     s3->streams.pri_size = val;
                     s3->streams.pri_w = (int32_t) ((val >> 16) & 0x7ff);
                     s3->streams.pri_h = (int32_t) (val & 0x7ff);
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81f8:
                     s3->streams.sec_start = val;
                     s3->streams.sec_x = (int32_t) ((val >> 16) & 0x7ff);
                     s3->streams.sec_y = (int32_t) (val & 0x7ff);
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
                 case 0x81fc:
                     s3->streams.sec_size = val;
                     s3->streams.sec_w = (int32_t) ((val >> 16) & 0x7ff);
                     s3->streams.sec_h = (int32_t) (val & 0x7ff);
                     svga_recalctimings(svga);
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    s3_fullchange(s3);
                     break;
 
                 case 0x8504:
@@ -9095,13 +9927,13 @@ polygon_end(s3_t *s3)
         s3_accel_write_pixel(s3, addr, dat);                                                                            \
     } else if (s3->bpp == 1) {                                                                                             \
         *(uint16_t *)&vram[(addr) & s3->vram_mask] = dat;                                                                  \
-        svga->changedvram[((addr) & s3->vram_mask) >> 12] = svga->monitor->mon_changeframecount;                           \
+        s3_mark(s3, (addr), 4);                                                                                            \
     } else if (s3->bpp == 2) {                                                                                             \
         *(uint32_t *)&vram[(addr) & s3->vram_mask] = (dat & 0xffffff) | (vram[(addr + 3) & s3->vram_mask] << 24);          \
-        svga->changedvram[((addr) & s3->vram_mask) >> 12] = svga->monitor->mon_changeframecount;                           \
+        s3_mark(s3, (addr), 4);                                                                                            \
     } else {                                                                                                               \
         *(uint32_t *)&vram[(addr) & s3->vram_mask] = dat;                                                                  \
-        svga->changedvram[((addr) & s3->vram_mask) >> 12] = svga->monitor->mon_changeframecount;                           \
+        s3_mark(s3, (addr), 4);                                                                                            \
     }
 
 static __inline void
@@ -11381,6 +12213,12 @@ s3_reset(void *priv)
 
         *s3 = *s3->reset_state;
         s3_lpb_reset(s3); /* Beige: the LPB (outside the copy) to power-on */
+        if (s3->core) {
+            /* Beige: the core draws from the registers as they are now. */
+            s3->shown.frame = -1;
+            vgacore_invalidate(&s3->svga);
+            svga_recalctimings(&s3->svga);
+        }
     } else
         s3_log("NULL reset.\n");
 }
@@ -11992,8 +12830,8 @@ s3_init(const device_t *info)
 
 
     mem_mapping_add(&s3->linear_mapping, 0, 0,
-                    svga_read_linear, svga_readw_linear, svga_readl_linear,
-                    svga_write_linear, svga_writew_linear, svga_writel_linear,
+                    s3_lin_read, s3_lin_readw, s3_lin_readl,
+                    s3_lin_write, s3_lin_writew, s3_lin_writel,
                     NULL, MEM_MAPPING_EXTERNAL, &s3->svga);
     /*It's hardcoded to 0xa0000 before the Trio64V+ and expects so*/
     if (chip >= S3_TRIO64V)
@@ -12013,25 +12851,28 @@ s3_init(const device_t *info)
     mem_mapping_disable(&s3->mmio_mapping);
     mem_mapping_disable(&s3->new_mmio_mapping);
 
+    /* Beige: the new VGA core, unless the old one is asked for (Preferences > Cores). */
+    s3->chip = chip;
+    s3->core = !vgacore_legacy_forced();
     if ((chip == S3_VISION964) || (chip == S3_VISION968))
         svga_init(info, &s3->svga, s3, vram_size,
-                  s3_recalctimings,
+                  s3->core ? NULL : s3_recalctimings,
                   s3_in, s3_out,
                   NULL,
                   NULL);
     else {
         if (chip >= S3_TRIO64V) {
             svga_init(info, svga, s3, vram_size,
-                      s3_trio64v_recalctimings,
+                      s3->core ? NULL : s3_trio64v_recalctimings,
                       s3_in, s3_out,
-                      s3_hwcursor_draw,
-                      s3_trio64v_overlay_draw);
+                      s3->core ? NULL : s3_hwcursor_draw,
+                      s3->core ? NULL : s3_trio64v_overlay_draw);
             s3->color_key_enabled = s3_is_pc98_wsn_v(s3) ? true : !!device_get_config_int("colorkey");
         } else {
             svga_init(info, svga, s3, vram_size,
-                      s3_recalctimings,
+                      s3->core ? NULL : s3_recalctimings,
                       s3_in, s3_out,
-                      s3_hwcursor_draw,
+                      s3->core ? NULL : s3_hwcursor_draw,
                       NULL);
         }
     }
@@ -12732,6 +13573,9 @@ s3_init(const device_t *info)
     s3->fifo_thread_run     = 1;
     s3->fifo_thread         = thread_create(mach64_fifo_thread, s3);
 
+    if (s3->core)
+        s3_core_init(s3);
+
     s3->reset_state = malloc(sizeof(*s3->reset_state));
     *s3->reset_state = *s3;
 
@@ -13095,7 +13939,7 @@ pc98_wsn_v_mem_readb_common(s3_t *s3, uint32_t addr, int is_32k)
     if (pc98_wsn_v_in_mmio(s3, pci_addr))
         return s3_accel_read(pci_addr, s3);
     if (pc98_wsn_v_in_lfb(s3, pci_addr))
-        return svga_read_linear(pci_addr - s3->linear_base, &s3->svga);
+        return s3_lin_read(pci_addr - s3->linear_base, &s3->svga);
     if ((pci_addr >= 0xa0000) && (pci_addr < 0xc0000))
         return s3_read(pci_addr, s3);
     return 0xff;
@@ -13111,7 +13955,7 @@ pc98_wsn_v_mem_readw_common(s3_t *s3, uint32_t addr, int is_32k)
     if (pc98_wsn_v_in_mmio(s3, pci_addr))
         return s3_accel_read_w(pci_addr, s3);
     if (pc98_wsn_v_in_lfb(s3, pci_addr))
-        return svga_readw_linear(pci_addr - s3->linear_base, &s3->svga);
+        return s3_lin_readw(pci_addr - s3->linear_base, &s3->svga);
     if ((pci_addr >= 0xa0000) && (pci_addr < 0xc0000))
         return s3_readw(pci_addr, s3);
     return 0xffff;
@@ -13127,7 +13971,7 @@ pc98_wsn_v_mem_readl_common(s3_t *s3, uint32_t addr, int is_32k)
     if (pc98_wsn_v_in_mmio(s3, pci_addr))
         return s3_accel_read_l(pci_addr, s3);
     if (pc98_wsn_v_in_lfb(s3, pci_addr))
-        return svga_readl_linear(pci_addr - s3->linear_base, &s3->svga);
+        return s3_lin_readl(pci_addr - s3->linear_base, &s3->svga);
     if ((pci_addr >= 0xa0000) && (pci_addr < 0xc0000))
         return s3_readl(pci_addr, s3);
     return 0xffffffff;
@@ -13143,7 +13987,7 @@ pc98_wsn_v_mem_writeb_common(s3_t *s3, uint32_t addr, uint8_t val, int is_32k)
     if (pc98_wsn_v_in_mmio(s3, pci_addr))
         s3_accel_write(pci_addr, val, s3);
     else if (pc98_wsn_v_in_lfb(s3, pci_addr))
-        svga_write_linear(pci_addr - s3->linear_base, val, &s3->svga);
+        s3_lin_write(pci_addr - s3->linear_base, val, &s3->svga);
     else if ((pci_addr >= 0xa0000) && (pci_addr < 0xc0000))
         s3_write(pci_addr, val, s3);
 }
@@ -13158,7 +14002,7 @@ pc98_wsn_v_mem_writew_common(s3_t *s3, uint32_t addr, uint16_t val, int is_32k)
     if (pc98_wsn_v_in_mmio(s3, pci_addr))
         s3_accel_write_w(pci_addr, val, s3);
     else if (pc98_wsn_v_in_lfb(s3, pci_addr))
-        svga_writew_linear(pci_addr - s3->linear_base, val, &s3->svga);
+        s3_lin_writew(pci_addr - s3->linear_base, val, &s3->svga);
     else if ((pci_addr >= 0xa0000) && (pci_addr < 0xc0000))
         s3_writew(pci_addr, val, s3);
 }
@@ -13173,7 +14017,7 @@ pc98_wsn_v_mem_writel_common(s3_t *s3, uint32_t addr, uint32_t val, int is_32k)
     if (pc98_wsn_v_in_mmio(s3, pci_addr))
         s3_accel_write_l(pci_addr, val, s3);
     else if (pc98_wsn_v_in_lfb(s3, pci_addr))
-        svga_writel_linear(pci_addr - s3->linear_base, val, &s3->svga);
+        s3_lin_writel(pci_addr - s3->linear_base, val, &s3->svga);
     else if ((pci_addr >= 0xa0000) && (pci_addr < 0xc0000))
         s3_writel(pci_addr, val, s3);
 }
