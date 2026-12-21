@@ -21,6 +21,7 @@
  */
 
 #include "vid_ati_mach64.h"
+#include <beige/vid_vga_core.h>
 #include <beige/vid_tv.h>
 
 video_timings_t timing_mach64_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -150,6 +151,16 @@ mach64_crtc_write_filter(const mach64_t *mach64, int reg, uint8_t old, uint8_t *
 
 static int mach64_lt_vga_shadowed(const mach64_t *mach64, uint8_t index);
 static double mach64_vga_clock(const mach64_t *mach64);
+static int mach64_core_beam(const mach64_t *mach64, int *field);
+static uint32_t mach64_core_border_rgb(const mach64_t *mach64, int bpp);
+static void mach64_core_init(mach64_t *mach64);
+static int mach64_core_vblank(const mach64_t *mach64);
+static uint8_t  mach64_core_vga_read(uint32_t addr, void *priv);
+static uint16_t mach64_core_vga_readw(uint32_t addr, void *priv);
+static uint32_t mach64_core_vga_readl(uint32_t addr, void *priv);
+static void     mach64_core_vga_write(uint32_t addr, uint8_t val, void *priv);
+static void     mach64_core_vga_writew(uint32_t addr, uint16_t val, void *priv);
+static void     mach64_core_vga_writel(uint32_t addr, uint32_t val, void *priv);
 
 /* ATIX bits 7:6 carry the index offset, which must match the one GDC 51h
    set; anything else addresses no register. */
@@ -162,9 +173,10 @@ mach64_ati_index_ok(const mach64_t *mach64)
 void
 mach64_out(uint16_t addr, uint8_t val, void *priv)
 {
-    mach64_t *mach64 = priv;
-    svga_t   *svga   = &mach64->svga;
-    uint8_t   old;
+    mach64_t      *mach64 = priv;
+    svga_t        *svga   = &mach64->svga;
+    const uint16_t port   = addr; /* the core decodes 3Bxh and 3Dxh itself */
+    uint8_t        old;
 
     if (((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -271,7 +283,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                    set-up (C000:5B00). DAC_REGS uses DAC_EXT_SEL instead. */
                 ati68860_ramdac_out((addr & 3) | (((mach64->regs[0x20] >> 5) & 3) << 2), val, 0, svga->ramdac, svga);
             } else
-                svga_out(addr, val, svga);
+                vgacore_pal_out(addr, val, svga);
             return;
         case 0x3cf:
             /* GDC 50h and 51h are the ATI extended registers' I/O address
@@ -282,6 +294,11 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                depends on its revision (GX-2 has the address fixed). */
             if ((mach64->type == MACH64_GX) && ((svga->gdcaddr == 0x50) || (svga->gdcaddr == 0x51))) {
                 mach64->ati_io[svga->gdcaddr & 1] = val;
+                return;
+            }
+            if ((svga->gdcaddr == 6) && mach64->core) {
+                vgacore_out(addr, val, svga);
+                mach64_updatemapping(mach64);
                 return;
             }
             if (svga->gdcaddr == 6) {
@@ -316,6 +333,24 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                 if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
                     val = (old & ~0x10) | (val & 0x10);
             }
+            if (mach64->core) {
+                /* The protection is the card's, done: the core writes what is left, with CR11's
+                   bit 7 out of the way for this one write. Past CR18 the card keeps them. */
+                const uint8_t cr11 = svga->crtc[0x11];
+
+                if (MACH64_LT_REGS(mach64) && (svga->crtcreg == 0x12))
+                    mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
+                if (svga->crtcreg > 0x18) {
+                    svga->crtc[svga->crtcreg] = val;
+                    return;
+                }
+                if (svga->crtcreg != 0x11)
+                    svga->crtc[0x11] &= 0x7f;
+                vgacore_out(port, val, svga);
+                if (svga->crtcreg != 0x11)
+                    svga->crtc[0x11] = cr11;
+                return;
+            }
             svga->crtc[svga->crtcreg] = val;
             /* On the Rage LT Pro and Rage XL the VGA's vertical display
                end (CR12) is the accelerator's too, CRTC_V_DISP 7:0
@@ -345,14 +380,18 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
         default:
             break;
     }
-    svga_out(addr, val, svga);
+    if (mach64->core)
+        vgacore_out(port, val, svga);
+    else
+        svga_out(addr, val, svga);
 }
 
 uint8_t
 mach64_in(uint16_t addr, void *priv)
 {
-    mach64_t *mach64 = priv;
-    svga_t   *svga   = &mach64->svga;
+    mach64_t      *mach64 = priv;
+    svga_t        *svga   = &mach64->svga;
+    const uint16_t port   = addr; /* the core decodes 3Bxh and 3Dxh itself */
 
     if (((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -366,16 +405,16 @@ mach64_in(uint16_t addr, void *priv)
             /* ATI28 and ATI29: the vertical line counter, bits 9:8 and
                7:0, read only. */
             if ((mach64->index & 0x3f) == 0x28)
-                return (svga->vc >> 8) & 3;
+                return ((mach64->core ? mach64_core_beam(mach64, NULL) : svga->vc) >> 8) & 3;
             if ((mach64->index & 0x3f) == 0x29)
-                return svga->vc & 0xff;
+                return (mach64->core ? mach64_core_beam(mach64, NULL) : svga->vc) & 0xff;
             return mach64->regs[mach64->index & 0x3f];
         case 0x3C6 ... 0x3C9:
             if (!mach64_vga_dac_decoded(mach64))
                 return 0xff;
             if (mach64->type == MACH64_GX)
                 return ati68860_ramdac_in((addr & 3) | (((mach64->regs[0x20] >> 5) & 3) << 2), 0, svga->ramdac, svga);
-            return svga_in(addr, svga);
+            return vgacore_pal_in(addr, svga);
         case 0x3cc:
             /* ATI26 bit 7 forces GENMO bits 7:1 to read as 0. */
             if ((mach64->type == MACH64_GX) && (mach64->regs[0x26] & 0x80))
@@ -397,7 +436,7 @@ mach64_in(uint16_t addr, void *priv)
         default:
             break;
     }
-    return svga_in(addr, svga);
+    return mach64->core ? vgacore_in(port, svga) : svga_in(addr, svga);
 }
 
 /* CRTC_PIX_WIDTH 4 bpp (CRTC_GEN_CNTL bits 10:8): two pixels in each byte,
@@ -445,6 +484,18 @@ mach64_update_overscan(mach64_t *mach64)
 {
     svga_t *svga = &mach64->svga;
 
+    if (mach64->core) {
+        /* A palette entry's change shows at the next frame, as the old code's. */
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+
+        if (mach64->core_bpp) {
+            const uint32_t rgb = mach64_core_border_rgb(mach64, mach64->core_bpp);
+
+            if (!c->ext.own_border || (c->ext.border_rgb != rgb))
+                vgacore_set_border(svga, 1, rgb);
+        }
+        return;
+    }
     if (((mach64->crtc_gen_cntl >> 24) & 3) != 3) {
         svga->border_override = 0;
         svga->overscan_color  = svga->pallook[svga->attrregs[0x11]];
@@ -645,6 +696,476 @@ mach64_recalctimings(svga_t *svga)
        active, whichever CRTC mode is running. */
     if (mach64->crtc_gen_cntl & 0x40)
         svga->render = svga_render_blank;
+}
+
+/* ---- Beige: the new VGA core (vid_vga_core.c). The accelerator CRTC is a plain frame buffer
+   (ext.fb) laid out from the CRTC_* registers; the VGA CRTC is the core's, with the ATI extended
+   registers on top. ---- */
+
+void
+mach64_core_mark(mach64_t *mach64, uint32_t a, uint32_t n)
+{
+    svga_t *svga = &mach64->svga;
+
+    if (!n)
+        return;
+    a &= mach64->vram_mask;
+    vgacore_mark(svga, a);
+    if (n > 1) {
+        /* One mark a KB: the core's buckets are 1 KB or more (1024 over 1 MB and up). */
+        for (uint32_t o = 0x400 - (a & 0x3ff); o < n; o += 0x400)
+            vgacore_mark(svga, (a + o) & mach64->vram_mask);
+        vgacore_mark(svga, (a + n - 1) & mach64->vram_mask);
+    }
+}
+
+/* The VGA dot clock for Misc Output bits 3:2 (sel). The GX's is one of the clock chip's 16
+   entries: GENMO 3:2, ATI39 bit 1 and ATI3E bit 4 select it and ATI38 bit 6 halves it;
+   from the CT the PLL's VCLK0-3. A clock nothing has programmed (0 Hz) keeps the last one. */
+static double
+mach64_core_clock(svga_t *svga, int sel)
+{
+    mach64_t *mach64 = (mach64_t *) svga->priv;
+    double    hz;
+
+    if (mach64->type != MACH64_GX)
+        hz = mach64_vga_clock(mach64);
+    else {
+        hz = ics2595_getclock_entry(svga->clock_gen, sel | ((mach64->regs[0x39] & 0x02) ? 4 : 0) | ((mach64->regs[0x3e] & 0x10) ? 8 : 0));
+        if (mach64->regs[0x38] & 0x40)
+            hz /= 2.0;
+    }
+    if (hz > 0.0)
+        mach64->core_vga_hz = hz;
+    return (mach64->core_vga_hz > 0.0) ? mach64->core_vga_hz : 25175000.0;
+}
+
+/* The accelerator CRTC's border colour: from the CT, OVR_CLR's true colour, which never goes
+   through the palette (the 8-bit index is for the feature connector). The GX's
+   external DAC: not known, so as the old code has it, OVR_CLR_8 through the palette at 4 and
+   8 bpp. */
+static uint32_t
+mach64_core_border_rgb(const mach64_t *mach64, int bpp)
+{
+    if ((mach64->type == MACH64_GX) && (bpp <= 8))
+        return mach64->svga.pallook[mach64->ovr_clr & 0xff];
+    return makecol32((mach64->ovr_clr >> 24) & 0xff, (mach64->ovr_clr >> 16) & 0xff, (mach64->ovr_clr >> 8) & 0xff);
+}
+
+/* The GX's pixel format is the ATI68860's (register 0Bh, the modes in the old code's
+   ati68860_ramdac_out()): bits a pixel, and the order of a 32-bit pixel's bytes (ext.hicolor_rgb). */
+static int
+mach64_core_gx_format(const mach64_t *mach64, int *rgb)
+{
+    const uint8_t m = mach64->svga.ramdac ? ati68860_ramdac_get_mode(mach64->svga.ramdac) : 0x83;
+
+    *rgb = 0;
+    switch (m) {
+        case 0x82:
+            return 4;
+        case 0xa0:
+        case 0xb0:
+            return 15;
+        case 0xa1:
+        case 0xb1:
+            return 16;
+        case 0xc0:
+        case 0xd0:
+            return 24;
+        case 0xe2:
+        case 0xf7:
+            return 32;
+        case 0xe3:
+            *rgb = 1; /* red, green, blue, a byte that does not show */
+            return 32;
+        case 0xf2:
+            *rgb = 3; /* a byte that does not show, then blue, green, red */
+            return 32;
+        default:
+            return 8;
+    }
+}
+
+/* The accelerator CRTC (CRTC_EXT_DISP_EN and CRTC_EN): timings in the CRTC_* registers, all
+   counts less one, horizontal ones in characters of 8 pixels; no blanking registers: what is not
+   display (H_DISP, V_DISP) or border (OVR_WID_*) is blank. */
+static void
+mach64_core_crtc(mach64_t *mach64, vgacore_t *c)
+{
+    svga_t        *svga  = &mach64->svga;
+    const uint32_t g     = mach64->crtc_gen_cntl;
+    const int      vt    = mach64->type >= MACH64_VT;
+    const int      lt    = MACH64_LT_REGS(mach64);
+    const int      ilace = !!(g & 2);
+    const int      htotal = (int) (mach64->crtc_h_total_disp & (vt ? 0x1ff : 0xff)) + 1;
+    const int      hdisp  = (int) ((mach64->crtc_h_total_disp >> 16) & 0xff) + 1;
+    const int      hss    = (int) ((mach64->crtc_h_sync_strt_wid & 0xff) | (vt ? ((mach64->crtc_h_sync_strt_wid >> 4) & 0x100) : 0));
+    const int      hsw    = (int) ((mach64->crtc_h_sync_strt_wid >> 16) & 0x1f);
+    const int      vtotal = (int) (mach64->crtc_v_total_disp & 0x7ff) + 1;
+    const int      vdisp  = (int) ((mach64->crtc_v_total_disp >> 16) & 0x7ff) + 1;
+    const int      vss    = (int) (mach64->crtc_v_sync_strt_wid & 0x7ff);
+    const int      vsw    = (int) ((mach64->crtc_v_sync_strt_wid >> 16) & 0x1f);
+    /* The border widths: LT Pro and XL widen them. */
+    const int      left   = (int) (mach64->ovr_wid_left_right & (lt ? 0x3f : 0x0f));
+    const int      right  = (int) ((mach64->ovr_wid_left_right >> 16) & (lt ? 0x3f : 0x0f));
+    const int      top    = (int) (mach64->ovr_wid_top_bottom & (lt ? 0x1ff : 0xff));
+    const int      bottom = (int) ((mach64->ovr_wid_top_bottom >> 16) & (lt ? 0x1ff : 0xff));
+    int            width;
+    int            bpp;
+    int            rgb = 0;
+    int            hbs;
+    int            hbe;
+    int            vbs;
+    int            vbe;
+    double         hz;
+
+    /* CRTC_PIX_WIDTH (bits 10:8): 1 4 bpp, 2 8, 3 15, 4 16, 5 24, 6 32. */
+    switch ((g >> 8) & 7) {
+        case BPP_4:
+            width = 4;
+            break;
+        case BPP_15:
+            width = 15;
+            break;
+        case BPP_16:
+            width = 16;
+            break;
+        case BPP_24:
+            width = 24;
+            break;
+        case BPP_32:
+            width = 32;
+            break;
+        default:
+            width = 8;
+            break;
+    }
+    /* The GX's DAC turns the CRTC's bytes into pixels; at 4 bpp the CRTC's own order stands (the
+       old code's renderer). */
+    bpp = ((mach64->type == MACH64_GX) && (width != 4)) ? mach64_core_gx_format(mach64, &rgb) : width;
+
+    /* The clock: CLOCK_SEL's entry, divided by CLOCK_DIV on the GX; CRTC_PIX_BY_2_EN
+       (bit 5) has the CRTC take two pixels a clock. */
+    hz = ics2595_getclock(svga->clock_gen);
+    if ((mach64->type == MACH64_GX) && (((mach64->clock_cntl >> 4) & 3) < 3))
+        hz /= (double) (1 << ((mach64->clock_cntl >> 4) & 3));
+    if (hz > 0.0)
+        mach64->core_crt_hz = hz;
+    hz = (mach64->core_crt_hz > 0.0) ? mach64->core_crt_hz : 25175000.0;
+    if (g & 0x20)
+        hz *= 2.0;
+    c->dot_clock = hz;
+    svga->clock  = (cpuclock * (double) (1ULL << 32)) / hz;
+    c->dots      = 8;
+    c->dot_div   = 1;
+    c->skew      = 0;
+
+    /* The right border follows the display, the left one is the last OVR_WID_LEFT characters of
+       the line; neither reaches into the sync (the porches bound them). */
+    hbs = hdisp + right;
+    if ((hss >= hdisp) && (hbs > hss))
+        hbs = hss;
+    hbe = left ? (htotal - left) : 0;
+    if (left && (hbe < (hss + hsw)) && ((hss + hsw) < htotal))
+        hbe = hss + hsw;
+    c->htotal          = htotal;
+    c->hdispend        = hdisp;
+    c->hblank_start    = hbs;
+    c->hblank_end      = hbe;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = hss;
+    c->hsync_end       = (hss + hsw) & 0x1f;
+
+    /* Interlaced (CRTC_INTERLACE_EN, bit 1), the vertical registers count the frame's lines and a
+       field scans half of them (V_DISP 257h, V_TOTAL 2BCh at 800x600). */
+    vbs = vdisp + bottom;
+    if ((vss >= vdisp) && (vbs > vss))
+        vbs = vss;
+    vbe = top ? (vtotal - top) : vtotal;
+    if (top && (vbe < (vss + vsw)) && ((vss + vsw) < vtotal))
+        vbe = vss + vsw;
+    c->vtotal          = vtotal >> ilace;
+    c->vdispend        = vdisp >> ilace;
+    /* The core's VGA blanking registers count "minus 1": it ends and starts a line after. */
+    c->vblank_start    = (vbs >> ilace) - 1;
+    c->vblank_end      = ((vbe >> ilace) + c->vtotal - 1) % c->vtotal;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = vss >> ilace;
+    c->vsync_end       = ((vss + vsw) >> ilace) & 0x0f;
+    c->line_compare    = 0xffff;
+    c->dscan           = g & 1; /* CRTC_DBL_SCAN_EN */
+
+    c->ext.fb         = 1;
+    c->ext.spare_disp = 1;
+    c->ext.ilace      = ilace;
+    /* CRTC_OFFSET (19:0) in qwords; CRTC_PITCH (31:22) in 8 pixels of the CRTC's width. */
+    c->ext.fb_start   = (mach64->crtc_off_pitch & 0xfffff) << 3;
+    c->ext.fb_step    = (mach64->crtc_off_pitch >> 22) * ((width == 15) ? 16 : width);
+    if (bpp == 4)
+        c->ext.pix4p = (g & (1 << 11)) ? 3 : 2; /* CRTC_BYTE_PIX_ORDER: the low nibble first */
+    else {
+        c->ext.pix8        = 3;
+        c->ext.hicolor     = (bpp > 8) ? bpp : 0;
+        c->ext.hicolor_rgb = rgb;
+        /* From the VT the true colour goes through the palette (the old code's lut_map). */
+        c->ext.hicolor_lut = vt && (bpp > 8);
+    }
+    c->ext.own_border = 1;
+    c->ext.border_rgb = mach64_core_border_rgb(mach64, bpp);
+
+    svga->bpp          = bpp;
+    svga->interlace    = ilace;
+    svga->lut_map      = vt;
+    mach64->core_bpp   = bpp;
+    mach64->core_fb    = c->ext.fb_start;
+    mach64->core_pitch = c->ext.fb_step;
+}
+
+/* The VGA CRTC with the ATI extended registers (GX, CX and EX
+   only; the CT and later have VGA_* bits in CRTC_GEN_CNTL instead). */
+static void
+mach64_core_vga(mach64_t *mach64, vgacore_t *c)
+{
+    svga_t        *svga = &mach64->svga;
+    const uint8_t *r    = mach64->regs;
+    const int      gx   = (mach64->type == MACH64_GX);
+
+    svga->bpp        = 8;
+    svga->lut_map    = 0;
+    mach64->core_bpp = 0;
+
+    /* The display address counter covers 64K a plane unless ATI36 bit 0 (GX) or VGA_XCRT_CNT_EN
+       (CRTC_GEN_CNTL bit 30, CT and later) extends it. */
+    if (!((gx && (r[0x36] & 0x01)) || (!gx && (mach64->crtc_gen_cntl & (1u << 30)))))
+        c->ext.ma_mask = 0xffff;
+    /* Start address bit 16 in ATI30 bit 6 (GX), bit 17 in ATI23 bit 4 (as the old code: on every
+       chip). */
+    if (gx && (r[0x30] & 0x40))
+        c->ext.start_hi |= 0x10000;
+    if (r[0x23] & 0x10)
+        c->ext.start_hi |= 0x20000;
+    /* ATI30 bit 5: 256 colours, a byte a pixel to the DAC, in graphics without the 256-colour
+       shift (GR05 bit 6). */
+    if ((r[0x30] & 0x20) && ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1)) && !(svga->gdcreg[5] & 0x40)) {
+        if (svga->attrregs[0x10] & 0x40)
+            c->ext.col8 = 1;
+        else
+            c->ext.pix8 = 1;
+    }
+    if (!gx)
+        return;
+    /* ATI35 bit 5: the cursor does not blink. */
+    c->ext.cur_steady = !!(r[0x35] & 0x20);
+    c->ext.ilace      = !!(r[0x3e] & 0x02);
+    /* ATI31 bits 5:3 = 001 or 101, or ATI33 bit 7: double scan in place of CR09 bit 7. */
+    if ((((r[0x31] >> 3) & 0x03) == 0x01) || (r[0x33] & 0x80))
+        c->dscan = 1;
+    if (r[0x31] & 0x40) {
+        /* ATI31 bit 6 halves the vertical timings (the interlaced modes' tables count the whole
+           picture), as the VGA Wonder's B1h. */
+        int len = (c->vsync_end - c->vsync_start) & 0x0f;
+
+        c->vtotal >>= 1;
+        c->vdispend >>= 1;
+        c->vsync_start >>= 1;
+        c->vsync_end = (c->vsync_start + (len >> 1)) & 0x0f;
+        c->vblank_start >>= 1;
+        c->vblank_end >>= 1;
+        c->vblank_end_mask >>= 1;
+        c->line_compare >>= 1;
+    }
+}
+
+static void
+mach64_core_timing(svga_t *svga)
+{
+    mach64_t  *mach64 = (mach64_t *) svga->priv;
+    vgacore_t *c      = (vgacore_t *) svga->vgacore;
+
+    /* The CPU reaches memory linearly under the accelerator CRTC and VGA_ATI_LINEAR (svga->fb_only):
+       packed chain 4, whatever SR04 says, as the old svga_write's chain4_byte. */
+    if (svga->fb_only) {
+        c->ext.chain4 = 1;
+        c->ext.packed = 1;
+    }
+    /* CRTC_DISPLAY_DIS (bit 6) holds the blanking signal active, whichever CRTC runs. */
+    c->ext.blank = !!(mach64->crtc_gen_cntl & 0x40);
+    if (((mach64->crtc_gen_cntl >> 24) & 3) == 3)
+        mach64_core_crtc(mach64, c);
+    else
+        mach64_core_vga(mach64, c);
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+mach64_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* A pointer's row: 64 pixels of 2 bits, the first in the low bits; 00 colour 0, 01 colour 1,
+   10 transparent, 11 the complement. CUR_HORZ_OFF skips pixels at the start of each
+   row; CUR_VERT_OFF only shortens it (the start is CUR_OFFSET). At 4 bpp the old code takes a
+   pattern nibble from each byte; kept. */
+static void
+mach64_core_cursor(mach64_t *mach64, const hwcursor_t *h, int row, uint32_t col0, uint32_t col1)
+{
+    svga_t   *svga  = &mach64->svga;
+    const int shift = (mach64->core_bpp == 4);
+    const int step  = 8 >> shift;
+    uint32_t  addr  = h->addr + (uint32_t) row * (uint32_t) ((h->cur_xsize / step) * 2);
+    int       pos   = h->x - h->xoff;
+
+    for (int x = 0; x < h->cur_xsize; x += step, addr += 2) {
+        uint16_t dat;
+
+        if (shift) {
+            dat = svga->vram[addr & svga->vram_mask] & 0x0f;
+            dat |= (svga->vram[(addr + 1) & svga->vram_mask] << 4);
+            dat |= (svga->vram[(addr + 2) & svga->vram_mask] << 8);
+            dat |= (svga->vram[(addr + 3) & svga->vram_mask] << 12);
+        } else
+            dat = svga->vram[addr & svga->vram_mask] | (svga->vram[(addr + 1) & svga->vram_mask] << 8);
+        for (int xx = 0; xx < step; xx++, pos++) {
+            uint32_t *o;
+
+            if (pos < h->x)
+                continue;
+            o = mach64_core_dot(svga, pos);
+            if (o == NULL)
+                continue;
+            switch ((dat >> (xx << 1)) & 3) {
+                case 0:
+                    *o = col0;
+                    break;
+                case 1:
+                    *o = col1;
+                    break;
+                case 3:
+                    *o ^= 0xffffff;
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+}
+
+/* The overlay's line over the display: drawn on a line of its own, then put on the dots. */
+static void
+mach64_core_overlay(mach64_t *mach64, int line)
+{
+    static uint32_t buf[2048];
+    svga_t         *svga = &mach64->svga;
+    const int       x0   = svga->overlay_latch.x;
+    const int       n    = (svga->overlay_latch.cur_xsize < 2048) ? svga->overlay_latch.cur_xsize : 2048;
+
+    if (n <= 0)
+        return;
+    for (int x = 0; x < n; x++) {
+        const uint32_t *o = mach64_core_dot(svga, x0 + x);
+
+        buf[x] = o ? *o : 0;
+    }
+    mach64_overlay_line(svga, buf, line, mach64->core_fb, mach64->core_pitch);
+    for (int x = 0; x < n; x++) {
+        uint32_t *o = mach64_core_dot(svga, x0 + x);
+
+        if (o)
+            *o = buf[x] & 0xffffff;
+    }
+}
+
+/* The pointers (the Mach64's own from the CT, the ATI68860's on the GX) and the overlay, latched
+   once a frame as the old core does at its start. */
+static int
+mach64_core_pointer(svga_t *svga, int line, int draw)
+{
+    mach64_t         *mach64 = (mach64_t *) svga->priv;
+    const vgacore_t  *c      = (const vgacore_t *) svga->vgacore;
+    const int         gx     = (mach64->type == MACH64_GX);
+    const hwcursor_t *h;
+    int               row;
+    int               cursor;
+    int               video;
+
+    if (mach64->core_frame != c->frame) {
+        mach64->core_frame       = c->frame;
+        svga->hwcursor_latch     = svga->hwcursor;
+        svga->dac_hwcursor_latch = svga->dac_hwcursor;
+        svga->overlay_latch      = svga->overlay;
+    }
+    h      = gx ? &svga->dac_hwcursor_latch : &svga->hwcursor_latch;
+    row    = line - h->y;
+    cursor = h->ena && (row >= 0) && (row < (h->cur_ysize - h->yoff));
+    video  = !gx && svga->overlay_latch.ena && (line >= svga->overlay_latch.y) &&
+             (line < (svga->overlay_latch.y + svga->overlay_latch.cur_ysize - svga->overlay_latch.yoff));
+    if (draw) {
+        if (video)
+            mach64_core_overlay(mach64, line);
+        if (cursor) {
+            uint32_t col0;
+            uint32_t col1;
+
+            if (gx) {
+                col0 = ati68860_hwcursor_colour(svga->ramdac, 0);
+                col1 = ati68860_hwcursor_colour(svga->ramdac, 1);
+            } else {
+                col0 = makecol32((mach64->cur_clr0 >> 24) & 0xff, (mach64->cur_clr0 >> 16) & 0xff, (mach64->cur_clr0 >> 8) & 0xff);
+                col1 = makecol32((mach64->cur_clr1 >> 24) & 0xff, (mach64->cur_clr1 >> 16) & 0xff, (mach64->cur_clr1 >> 8) & 0xff);
+            }
+            mach64_core_cursor(mach64, h, row, col0, col1);
+        }
+    }
+    return cursor || video;
+}
+
+/* The line the beam is on and, interlaced, the field: the core's, at this moment. */
+static int
+mach64_core_beam(const mach64_t *mach64, int *field)
+{
+    svga_t          *svga = (svga_t *) &mach64->svga;
+    const vgacore_t *c    = (const vgacore_t *) svga->vgacore;
+    int              hc;
+    int              vc;
+
+    vgacore_beam(svga, &hc, &vc);
+    if (field)
+        *field = c->ext.ilace ? c->field : 0;
+    return vc;
+}
+
+static int
+mach64_core_vblank(const mach64_t *mach64)
+{
+    const vgacore_t *c = (const vgacore_t *) mach64->svga.vgacore;
+
+    return mach64_core_beam(mach64, NULL) >= c->vdispend;
+}
+
+static void
+mach64_core_init(mach64_t *mach64)
+{
+    svga_t    *svga = &mach64->svga;
+    vgacore_t *c;
+
+    /* No VGA retrace interrupt: the old code wires none (the GX's ATI36 bit 5 and CRTC_INT_CNTL
+       raise the card's own). */
+    vgacore_init(svga, VGACORE_NO_IRQ);
+    c              = (vgacore_t *) svga->vgacore;
+    c->clock_hz    = mach64_core_clock;
+    c->timing_hook = mach64_core_timing;
+    c->pointer     = mach64_core_pointer;
+    c->card        = mach64;
+    mach64->core_frame = -1;
+    svga_recalctimings(svga);
 }
 
 /* A GX card's EEPROM as ATI's INSTALL utility (mach64 driver CD, release
@@ -867,7 +1388,14 @@ mach64_updatemapping(mach64_t *mach64)
         }
         mach64_mapping_set(&mach64->mmio_mapping, 0xc0000 - mach64_reg_window(mach64), mach64_reg_window(mach64));
     } else {
-        if ((svga->mapping.write_b != mach64_vga_write) || (svga->mapping.priv != svga)) {
+        if (mach64->core) {
+            if ((svga->mapping.write_b != mach64_core_vga_write) || (svga->mapping.priv != svga)) {
+                mem_mapping_set_handler(&svga->mapping, mach64_core_vga_read, mach64->isa_8bit ? NULL : mach64_core_vga_readw,
+                                        mach64->isa_8bit ? NULL : mach64_core_vga_readl, mach64_core_vga_write,
+                                        mach64->isa_8bit ? NULL : mach64_core_vga_writew, mach64->isa_8bit ? NULL : mach64_core_vga_writel);
+                mem_mapping_set_p(&svga->mapping, svga);
+            }
+        } else if ((svga->mapping.write_b != mach64_vga_write) || (svga->mapping.priv != svga)) {
             mem_mapping_set_handler(&svga->mapping, svga_read, mach64->isa_8bit ? NULL : svga_readw, mach64->isa_8bit ? NULL : svga_readl,
                                     mach64_vga_write, mach64->isa_8bit ? NULL : svga_writew, mach64->isa_8bit ? NULL : svga_writel);
             mem_mapping_set_p(&svga->mapping, svga);
@@ -956,6 +1484,12 @@ mach64_crnt_vline(const mach64_t *mach64)
 {
     const svga_t *svga = &mach64->svga;
 
+    if (mach64->core) {
+        int field;
+        int vc = mach64_core_beam(mach64, &field);
+
+        return (((const vgacore_t *) svga->vgacore)->ext.ilace ? ((vc << 1) | field) : vc) & 0x7ff;
+    }
     if (svga->interlace)
         return ((svga->vc << 1) | (svga->oddeven & 1)) & 0x7ff;
     return svga->vc & 0x7ff;
@@ -966,11 +1500,17 @@ mach64_crtc_int_cntl_read(const mach64_t *mach64)
 {
     uint32_t ret = mach64->crtc_int_cntl & ~0x61;
 
-    if (!mach64->svga.dispon)
+    if (mach64->core ? mach64_core_vblank(mach64) : !mach64->svga.dispon)
         ret |= 0x01; /* CRTC_VBLANK */
     if (mach64_crnt_vline(mach64) & 1)
         ret |= 0x20; /* CRTC_VLINE_SYNC: odd scan line */
-    if (mach64->svga.interlace && (mach64->svga.oddeven & 1))
+    if (mach64->core) {
+        int field;
+
+        mach64_core_beam(mach64, &field);
+        if (field)
+            ret |= 0x40; /* CRTC_FRAME: odd frame */
+    } else if (mach64->svga.interlace && (mach64->svga.oddeven & 1))
         ret |= 0x40; /* CRTC_FRAME: odd frame */
     return ret;
 }
@@ -1876,7 +2416,7 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                         ret = ati68860_ramdac_in((addr & 3) | ((mach64->dac_cntl & 3) << 2), 0, mach64->svga.ramdac, &mach64->svga);
                     else {
                         uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
-                        ret = svga_in(port_list[addr & 3], svga);
+                        ret = vgacore_pal_in(port_list[addr & 3], svga);
                     }
                     break;
                 case 0xc4 ... 0xc6: // optimise
@@ -2580,7 +3120,7 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                         ati68860_ramdac_out((addr & 3) | ((mach64->dac_cntl & 3) << 2), val, 0, svga->ramdac, svga);
                     else {
                         uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
-                        svga_out(port_list[addr & 3], val, svga);
+                        vgacore_pal_out(port_list[addr & 3], val, svga);
                     }
                     break;
                 case 0xc4 ... 0xc7:
@@ -2599,7 +3139,10 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                     }
                     mach64_log("Ext RAMDAC TYPE write=%x, bit set=%03x.\n", addr & 0x3ff, mach64->dac_cntl & 0x100);
                     if ((addr & 3) >= 1) {
-                        svga_set_ramdac_type(svga, !!(mach64->dac_cntl & 0x100));
+                        if (mach64->core)
+                            vgacore_set_ramdac_type(svga, !!(mach64->dac_cntl & 0x100));
+                        else
+                            svga_set_ramdac_type(svga, !!(mach64->dac_cntl & 0x100));
                         if (mach64->type == MACH64_GX)
                             ati68860_set_ramdac_type(svga->ramdac, !!(mach64->dac_cntl & 0x100));
                     }
@@ -2807,7 +3350,7 @@ mach64_ext_inb_reg(uint16_t port, void *priv)
                     ret = ati68860_ramdac_in((lane) | ((mach64->dac_cntl & 3) << 2), 0, mach64->svga.ramdac, &mach64->svga);
                 else {
                     uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
-                    ret = svga_in(port_list[lane], svga);
+                    ret = vgacore_pal_in(port_list[lane], svga);
                 }
                 break;
             case 0x6a: // 6eec-6eef
@@ -2939,7 +3482,7 @@ mach64_ext_outb_reg(uint16_t port, uint8_t val, void *priv)
                     ati68860_ramdac_out((port & 3) | ((mach64->dac_cntl & 3) << 2), val, 0, svga->ramdac, svga);
                 else {
                     uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
-                    svga_out(port_list[port & 3], val, svga);
+                    vgacore_pal_out(port_list[port & 3], val, svga);
                 }
                 break;
             case 0x6a: { // 6eec-6eef
@@ -3144,6 +3687,61 @@ mach64_vga_translate(uint32_t addr, void *priv)
     return addr;
 }
 
+/* ---- Beige: CPU accesses on the new VGA core. The VGA window and the small apertures go through
+   the core's data path (the old code's svga_read/svga_write and svga_*_linear); the linear
+   aperture stays plain memory (mach64_*_linear), with the core told of the writes. ---- */
+
+/* MEM_BNDRY_EN: the VGA apertures reach only the memory below MEM_BNDRY.
+   The byte of vram[] a CPU offset reaches: packed (linear) or planar. */
+static int
+mach64_core_past_bndry(const mach64_t *mach64, uint32_t off)
+{
+    const svga_t *svga = &mach64->svga;
+
+    if (!mach64_mem_bndry_en(mach64))
+        return 0;
+    return (((svga->fb_only || svga->chain4) ? off : (off << 2)) >= mach64_mem_bndry(mach64));
+}
+
+#define MACH64_CORE_VGA(suf, type, ff, rd, wr)                                              \
+    static type mach64_core_vga_read##suf(uint32_t addr, void *priv)                        \
+    {                                                                                       \
+        svga_t        *svga = (svga_t *) priv;                                              \
+        const int32_t  off  = vgacore_cpu_offset(svga, addr, 0);                            \
+                                                                                            \
+        cycles -= video_timing_get(&svga->timing)->rd;                                      \
+        if ((off < 0) || mach64_core_past_bndry((mach64_t *) svga->priv, (uint32_t) off))   \
+            return (type) ff;                                                               \
+        return vgacore_read##suf##_at(svga, (uint32_t) off);                                \
+    }                                                                                       \
+    static void mach64_core_vga_write##suf(uint32_t addr, type val, void *priv)             \
+    {                                                                                       \
+        svga_t        *svga = (svga_t *) priv;                                              \
+        const int32_t  off  = vgacore_cpu_offset(svga, addr, 1);                            \
+                                                                                            \
+        cycles -= video_timing_get(&svga->timing)->wr;                                      \
+        if ((off >= 0) && !mach64_core_past_bndry((mach64_t *) svga->priv, (uint32_t) off)) \
+            vgacore_write##suf##_at(svga, (uint32_t) off, val);                             \
+    }                                                                                       \
+    /* The small apertures (CFG_MEM_VGA_AP_EN): MEM_VGA_WP_SEL and _RP_SEL page them. */    \
+    static type mach64_core_ap_read##suf(mach64_t *mach64, uint32_t off)                    \
+    {                                                                                       \
+        cycles -= video_timing_get(&mach64->svga.timing)->rd;                               \
+        if (mach64_core_past_bndry(mach64, off))                                            \
+            return (type) ff;                                                               \
+        return vgacore_read##suf##_at(&mach64->svga, off);                                  \
+    }                                                                                       \
+    static void mach64_core_ap_write##suf(mach64_t *mach64, uint32_t off, type val)         \
+    {                                                                                       \
+        cycles -= video_timing_get(&mach64->svga.timing)->wr;                               \
+        if (!mach64_core_past_bndry(mach64, off))                                           \
+            vgacore_write##suf##_at(&mach64->svga, off, val);                               \
+    }
+
+MACH64_CORE_VGA(, uint8_t, 0xff, read_b, write_b)
+MACH64_CORE_VGA(w, uint16_t, 0xffff, read_w, write_w)
+MACH64_CORE_VGA(l, uint32_t, 0xffffffff, read_l, write_l)
+
 void
 mach64_write(uint32_t addr, uint8_t val, void *priv)
 {
@@ -3154,7 +3752,10 @@ mach64_write(uint32_t addr, uint8_t val, void *priv)
        mach64_vga_write()). */
     if (addr != 0xffffffff) {
         mach64_gpu_touch(mach64, addr, 1);
-        svga_writeb_linear(addr, val, svga);
+        if (mach64->core)
+            mach64_core_ap_write(mach64, addr, val);
+        else
+            svga_writeb_linear(addr, val, svga);
     }
 }
 void
@@ -3165,7 +3766,10 @@ mach64_writew(uint32_t addr, uint16_t val, void *priv)
     addr = mach64_decode_addr(mach64, addr, 1);
     if (addr != 0xffffffff) {
         mach64_gpu_touch(mach64, addr, 2);
-        svga_writew_linear(addr, val, svga);
+        if (mach64->core)
+            mach64_core_ap_writew(mach64, addr, val);
+        else
+            svga_writew_linear(addr, val, svga);
     }
 }
 void
@@ -3176,7 +3780,10 @@ mach64_writel(uint32_t addr, uint32_t val, void *priv)
     addr = mach64_decode_addr(mach64, addr, 1);
     if (addr != 0xffffffff) {
         mach64_gpu_touch(mach64, addr, 4);
-        svga_writel_linear(addr, val, svga);
+        if (mach64->core)
+            mach64_core_ap_writel(mach64, addr, val);
+        else
+            svga_writel_linear(addr, val, svga);
     }
 }
 
@@ -3189,7 +3796,7 @@ mach64_read(uint32_t addr, void *priv)
     addr = mach64_decode_addr(mach64, addr, 0);
     if (addr != 0xffffffff) {
         mach64_gpu_touch(mach64, addr, 1);
-        ret = svga_read_linear(addr, svga);
+        ret = mach64->core ? mach64_core_ap_read(mach64, addr) : svga_read_linear(addr, svga);
     }
     return ret;
 }
@@ -3202,7 +3809,7 @@ mach64_readw(uint32_t addr, void *priv)
     addr = mach64_decode_addr(mach64, addr, 0);
     if (addr != 0xffffffff) {
         mach64_gpu_touch(mach64, addr, 2);
-        ret = svga_readw_linear(addr, svga);
+        ret = mach64->core ? mach64_core_ap_readw(mach64, addr) : svga_readw_linear(addr, svga);
     }
     return ret;
 }
@@ -3215,7 +3822,7 @@ mach64_readl(uint32_t addr, void *priv)
     addr = mach64_decode_addr(mach64, addr, 0);
     if (addr != 0xffffffff) {
         mach64_gpu_touch(mach64, addr, 4);
-        ret = svga_readl_linear(addr, svga);
+        ret = mach64->core ? mach64_core_ap_readl(mach64, addr) : svga_readl_linear(addr, svga);
     }
     return ret;
 }
@@ -3466,6 +4073,8 @@ mach64_write_linear(uint32_t addr, uint8_t val, void *priv)
     mach64_gpu_touch((mach64_t *) svga->priv, addr, 1);
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     svga->vram[addr]              = val;
+    if (((mach64_t *) svga->priv)->core)
+        vgacore_mark(svga, addr);
 }
 
 static void
@@ -3482,6 +4091,8 @@ mach64_writew_linear(uint32_t addr, uint16_t val, void *priv)
     mach64_gpu_touch((mach64_t *) svga->priv, addr, 2);
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint16_t *) &svga->vram[addr] = val;
+    if (((mach64_t *) svga->priv)->core)
+        mach64_core_mark((mach64_t *) svga->priv, addr, 2);
 }
 
 static void
@@ -3529,6 +4140,8 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
     mach64_gpu_touch((mach64_t *) svga->priv, addr, 4);
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint32_t *) &svga->vram[addr] = val;
+    if (mach64->core)
+        mach64_core_mark(mach64, addr, 4);
 }
 
 /*
@@ -3994,6 +4607,10 @@ mach64_reset(void *priv)
         mach64_io_map(dev);
         memset(dev->svga.vram, 0, dev->svga.vram_max);
         memset(dev->svga.changedvram, 0, (dev->svga.vram_max >> 12) + 1);
+        if (dev->core) {
+            dev->core_frame = -1;
+            vgacore_invalidate(&dev->svga);
+        }
         dev->svga.dpms = 1;
         svga_recalctimings(&dev->svga);
         dev->svga.dpms = 0;
@@ -4013,6 +4630,7 @@ mach64_common_init(const device_t *info)
     svga = &mach64->svga;
 
     mach64->type = info->local & 0xff;
+    mach64->core = !vgacore_legacy_forced();
     /* The ISA card in an 8-bit slot: the bus splits every word into two
        byte cycles, which is what a device with byte handlers alone gets from
        the I/O and memory cores. The card itself is unchanged. */
@@ -4084,6 +4702,10 @@ mach64_common_init(const device_t *info)
     svga->clock_gen         = device_add(&ics2595_device);
     svga->line_callback     = mach64_line_callback;
     svga->translate_address = mach64_vga_translate;
+    if (mach64->core) {
+        mach64_core_init(mach64);
+        mach64_updatemapping(mach64);
+    }
 
     if (mach64->type >= MACH64_VT)
         svga->conv_16to32 = mach64_conv_16to32;

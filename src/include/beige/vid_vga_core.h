@@ -216,7 +216,8 @@ typedef struct vgacore_t {
         int      col8;        /* 256 colours as mode 13h has them (a byte two dots, four bytes an address, doubleword
                                  addressing), whatever GR05, AR10 and CR14 say */
         int      pix4p;       /* packed 4-bit pixels. 1: even ones in bits 0-3 and at DAC 0nh, odd ones in bits 4-7 and at DAC
-                                 n0h; 2: even ones in bits 4-7, all at DAC 0nh (a DAC with a 4-bit pixel port) */
+                                 n0h; 2: even ones in bits 4-7, all at DAC 0nh (a DAC with a 4-bit pixel port); 3: even
+                                 ones in bits 0-3, all at DAC 0nh */
         int      pix2;        /* 4 colours at 16 dots an address (with hmul 2). 1: planes 3-2, then 1-0, make each two dots;
                                  2: dots 0-7 from planes 0 and 2, 8-15 from planes 1 and 3.
                                  2 colours: 3 and 4, dots 0-7 from plane 0, 8-15 from plane 1, colours 0 and 1 or 0 and 7 */
@@ -224,13 +225,16 @@ typedef struct vgacore_t {
         int      half_dots;   /* the dots come in pairs at a fast clock: show one of each */
         int      hicolor;     /* 15, 16, 24 or 32: the DAC takes 2, 3 or 4 bytes as a 5-5-5, 5-6-5, 8-8-8 or 8-8-8-x pixel,
                                  low byte (blue) first; a byte is a dot with pix8, two without */
-        int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue */
+        int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue; 3 (32): a byte that does
+                                 not show, then blue, green, red */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction) */
         int      hicolor_mix; /* ... 15: pixels with bit 15 set are palette entries, the number in their low byte */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      fb;          /* a plain frame buffer, by the card's registers: neither the CRTC's address registers
                                  nor the modes of the sequencer and the graphics controller have a part in it. 1: packed
-                                 pixels (with pix8 3 and hicolor); 2: 16 colours in planes. The hook sets the raster */
+                                 pixels (with pix8 3 and hicolor, or pix4p); 2: 16 colours in planes. The hook sets the
+                                 raster. Interlaced (ilace), a field's line n is the buffer's line 2n + field;
+                                 double scanned (dscan), lines 2n and 2n + 1 show line n */
         uint32_t fb_start;    /* ... the byte of vram[] it starts at (2: a multiple of 4), latched at vertical retrace; may
                                  be changed at any time */
         uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
@@ -242,6 +246,8 @@ typedef struct vgacore_t {
         int      gfx;         /* graphics whatever GR06 bit 0 says (S3's enhanced modes take the pixels past the
                                  attribute controller, CR3A bit 4: Windows' VDD leaves GR06 at 04h after a DOS box) */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
+        int      packed;      /* chain 4 and doubleword mode pack, as VGACORE_PACKED_C4 (a card that reaches memory
+                                 linearly in some modes only) */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
         int      mem_org;     /* VGACORE_ORG_* */
@@ -281,6 +287,7 @@ typedef struct vgacore_t {
         int      no_sr;       /* CPU writes: 1: set/reset is off; 2: and in chain 4 the rotation, the logic function, write
                                  modes 2 and 3 (they are 0) and read mode 1 too. The bit mask and write mode 1 stay */
         int      line_adj;    /* dots a scanline takes more (or less) than its character clocks */
+        int      blank;       /* the card holds the picture blanked: black everywhere, border and pointer too */
     } ext;
     int field;                  /* interlaced: the field being drawn (1: the odd rows) */
 

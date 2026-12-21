@@ -370,6 +370,8 @@ aiw_store_field(ati_aiw_t *aiw, uint32_t base, int frame_line, int interleave)
             for (int k = 0; k < 4; k++)
                 svga->vram[(a + k) & mach64->vram_mask] = s[k];
             svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+            if (mach64->core)
+                mach64_core_mark(mach64, a, 4);
         }
     }
 }

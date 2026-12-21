@@ -311,6 +311,8 @@ mach64_ragepro_bm_gui_dword(mach64_t *mach64, uint32_t target, uint32_t val)
         mach64_gpu_touch(mach64, target, 4);
         *(uint32_t *) &svga->vram[target]   = val;
         svga->changedvram[target >> 12]     = svga->monitor->mon_changeframecount;
+        if (mach64->core)
+            mach64_core_mark(mach64, target, 4);
         return;
     }
 
@@ -491,6 +493,8 @@ mach64_ragepro_bm_copy(mach64_t *mach64, int to_host)
         uint8_t  stamp = svga->monitor->mon_changeframecount;
 
         dma_bm_read(sys, buf, count, 1);
+        if (mach64->core)
+            mach64_core_mark(mach64, start, count);
         if (count <= first) {
             uint32_t p0 = start >> 12;
             uint32_t p1 = (start + count - 1) >> 12;

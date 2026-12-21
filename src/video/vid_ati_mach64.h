@@ -190,6 +190,15 @@ typedef struct mach64_t {
     int pci;
     int vlb;
 
+    /* Beige: on the new VGA core (vid_vga_core.c), and its state there. */
+    int    core;
+    int    core_frame;  /* the core's frame the pointers were latched for */
+    double core_vga_hz; /* the last VGA dot clock that was not 0 */
+    double core_crt_hz; /* ... and the accelerator CRTC's */
+    uint32_t core_fb;   /* the accelerator CRTC's start, bytes, and its line, */
+    uint32_t core_pitch;
+    int      core_bpp;  /* ... and bits a pixel (0: the VGA CRTC) */
+
     uint8_t pci_slot;
     uint8_t irq_state;
     int     isa_irq;        /* ISA/VLB interrupt jumper; 0 = not fitted */
@@ -607,6 +616,9 @@ void     mach64_start_line(mach64_t *mach64);
 void     mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64);
 void     mach64_load_context(mach64_t *mach64);
 void     mach64_overlay_draw(svga_t *svga, int displine);
+void     mach64_overlay_line(svga_t *svga, uint32_t *p, int desktop_y, uint32_t gbase, uint32_t gpitch);
+/* Beige: n bytes at a of vram[] were written behind the display's back (the new VGA core). */
+void     mach64_core_mark(mach64_t *mach64, uint32_t a, uint32_t n);
 void     mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
 
 uint8_t  mach64_ext_readb(uint32_t addr, void *priv);

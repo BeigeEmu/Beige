@@ -541,6 +541,8 @@ mach64_3d_vram_changed(mach64_t *mach64, uint32_t addr, unsigned bytes)
         mach64->svga.changedvram[first >> 12] = stamp;
     if (((first >> 12) != (last >> 12)) && (mach64->svga.changedvram[last >> 12] != stamp))
         mach64->svga.changedvram[last >> 12] = stamp;
+    if (mach64->core)
+        mach64_core_mark(mach64, addr, bytes);
 }
 
 /* Marks every 4 KB page touched by a contiguous or wrapping span. */
@@ -551,6 +553,9 @@ mach64_3d_vram_mark_range(mach64_t *mach64, uint32_t addr, uint32_t bytes)
     uint32_t last_pg  = ((addr + bytes - 1) & mach64->vram_mask) >> 12;
     uint8_t  stamp    = mach64->svga.monitor->mon_changeframecount;
     uint8_t *chg      = mach64->svga.changedvram;
+
+    if (mach64->core)
+        mach64_core_mark(mach64, addr, bytes);
 
     if (first_pg <= last_pg) {
         for (uint32_t pg = first_pg; pg <= last_pg; pg++) {
