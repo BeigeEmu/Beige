@@ -214,7 +214,7 @@ ati28800_out(uint16_t addr, uint8_t val, void *priv)
                         svga->write_bank = ((ati28800->regs[0xb2] & 0x1e) >> 1) * 0x10000;
                     }
                     if (ati28800->index == 0xbe) {
-                        if ((old ^ val) & 0x10)
+                        if ((old ^ val) & 0x12) /* Beige: bit 1 interlace too */
                             svga_recalctimings(svga);
                     }
                     break;
