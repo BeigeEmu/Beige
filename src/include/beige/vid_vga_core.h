@@ -206,6 +206,8 @@ typedef struct vgacore_t {
         int      row_mul;     /* CR13 units a character row (interlaced: a row of the whole picture) moves on by: 2 */
         int      row_hi;      /* CR13 bits past 7 */
         int      win_b0_64k;  /* the window at B0000h is 64 KB (a Hercules card's two pages); the card sizes its mapping */
+        int      win_a0_128k; /* the window is A0000h-BFFFFh whatever GR06 bits 2-3 say (ATI's ATI3D bit 2); the card
+                                 sizes its mapping */
         uint32_t row_step;    /* when not 0, what a character row moves on by, whatever CR13 says */
         int      hmul;        /* 2, 4, 8: 16, 32, 64 dots a character clock, shown as that many 8-dot characters */
         int      ilace;       /* interlaced: a field draws every other row; the vertical counts are a field's */
@@ -285,6 +287,8 @@ typedef struct vgacore_t {
            it): where byte a (plane a & 3 of address a >> 2) lands, past the memory for nowhere.
            NULL: in its place. The second argument is the svga_t. */
         uint32_t (*mem_map)(uint32_t a, void *svga);
+        uint32_t vram_limit;  /* the CPU reaches no byte at or above this (0: vram_max), as past the memory: writes lost,
+                                 reads FFh. Like vram_max it never cuts bank 0 (a card that must, maps with mem_map) */
         int      mem_256k;    /* the memory ends at 256 KB for the CPU and the display, as IBM's: whatever is fitted */
         int      c4_a16;      /* chain 4 and doubleword mode past 256 KB: address bits 16-17 take the place of 0-1
                                  (the core's own way keeps A14-A15 there in the first 64 KB) */
@@ -400,6 +404,13 @@ extern uint8_t  vgacore_read_at(svga_t *svga, uint32_t off);
 extern uint16_t vgacore_readw_at(svga_t *svga, uint32_t off);
 extern uint32_t vgacore_readl_at(svga_t *svga, uint32_t off);
 extern void     vgacore_mark(svga_t *svga, uint32_t a);
+/* An accelerator that shares the VGA's memory (the Mach32's) wrote byte a of vram[]: while the
+   VGA shows the picture (the accelerator's CRTC is off), the core must draw it again. */
+#define VGACORE_ACCEL_MARK(svga, dev, a)                  \
+    do {                                                  \
+        if ((svga)->vgacore && !(dev)->on)                \
+            vgacore_mark((svga), (a));                    \
+    } while (0)
 /* The processor's time for such an access, for a card that does not include cpu.h. */
 extern void     vgacore_take_cycles(int n);
 /* Where in vram[] the byte at such an offset is in chain 4. */

@@ -40,6 +40,7 @@
 #include <beige/vid_8514a_device.h>
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_ati_eeprom.h>
 #include <beige/vid_ati_mach8.h>
@@ -241,9 +242,11 @@ ibm8514_log(void *priv, const char *format, ...)
         if (dev->bpp) {                                                                                         \
             vga_vram_w[(addr) & (svga->vram_mask >> 1)]           = dat;                                        \
             svga->changedvram[(((addr)) & (svga->vram_mask >> 1)) >> 11] = svga->monitor->mon_changeframecount; \
+            VGACORE_ACCEL_MARK(svga, dev, ((addr) << 1) & svga->vram_mask);                                       \
         } else {                                                                                                \
             svga->vram[(addr) & svga->vram_mask]                  = dat;                                        \
             svga->changedvram[((addr) & svga->vram_mask) >> 12] = svga->monitor->mon_changeframecount;          \
+            VGACORE_ACCEL_MARK(svga, dev, (addr) & svga->vram_mask);                                             \
         }                                                                                                       \
     } else {                                                                                                    \
             dev->vram[((addr)) & (dev->vram_mask)]                = dat;                                        \

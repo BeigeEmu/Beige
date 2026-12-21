@@ -64,6 +64,8 @@ typedef struct mach_t {
     mach_ramdac_type ramdac_type;
     mach_eisa_id_type eisa_id_type;
     int old_mode;
+    int core;         /* Beige: the VGA side runs on the VGA core (vid_vga_core.c) */
+    int core_bndry_logged;
 
     uint16_t config1;
     uint16_t config2;

@@ -299,6 +299,9 @@ typedef struct ibm8514_t {
     latch8514_t latch;
 
     void (*vblank_start)(void *priv);
+    /* Beige: on the VGA core, a combined card's (Mach8, Mach32) accelerator CRTC timings, called by
+       svga_coproc_recalctimings() after the core has laid out the VGA's. */
+    void (*core_recalctimings)(void *svga); /* an svga_t (vid_8514a.h comes before vid_svga.h) */
     void (*accel_out_fifo)(void *priv, uint16_t port, uint16_t val, int len);
     void (*update_irqs)(void *priv);
 
