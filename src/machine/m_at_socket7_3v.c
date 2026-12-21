@@ -24,6 +24,7 @@
 #include <beige/rom.h>
 #include <beige/pci.h>
 #include <beige/device.h>
+#include <beige/pcmcia.h>
 #include <beige/chipset.h>
 #include <beige/hdc.h>
 #include <beige/hdc_ide.h>
@@ -1554,7 +1555,9 @@ machine_at_op47_init(const machine_t *model)
     if (gfxcard[0] == VID_INTERNAL)
         device_add(machine_get_vid_device(machine));
 
-    /* TODO: Implement the VADEM VG-469 PCMCIA controller. */
+    /* The VADEM VG-469 PC Card controller, on the board at 0x3E0. */
+    if (pcmcia_enabled == PCMCIA_CONTROLLER_INTERNAL)
+        device_add(machine_get_pcmcia_device(machine));
 
     return ret;
 }

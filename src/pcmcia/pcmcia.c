@@ -79,6 +79,7 @@ extern const device_t i82092aa_device;
 extern const device_t i82092aa_4_device;
 extern const device_t pcic_i82365sl_device;
 extern const device_t pcic_pd6729_device;
+extern const device_t pcic_vg469_device;
 
 int  pcmcia_enabled;
 int  pcmcia_card_type[PCMCIA_SOCKETS];
@@ -119,6 +120,7 @@ static const struct {
     { "Cirrus Logic CL-PD6729 (PCI, 2 sockets)",         "pcic_pd6729", &pcic_pd6729_device, 2, 1 },
     /* The machine adds it itself, in its init, where it also gets the PCI slot the board gives it. */
     { "Internal device",                                 "internal",    &device_internal,   2, 0 },
+    { "Vadem VG-469 (ISA, 2 sockets)",                   "pcic_vg469",  &pcic_vg469_device, 2, 0 },
     { NULL,                                              NULL,          NULL,               0, 0 }
     // clang-format on
 };

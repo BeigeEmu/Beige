@@ -25,6 +25,7 @@
 #include <beige/mem.h>
 #include <beige/rom.h>
 #include <beige/device.h>
+#include <beige/pcmcia.h>
 #include <beige/mouse.h>
 #include <beige/chipset.h>
 #include <beige/cyrix_gxm.h>
@@ -19552,6 +19553,7 @@ const machine_t machines[] = {
         .vid_device               = &chips_65548_pci_onboard_device,
         .snd_device               = NULL,
         .net_device               = NULL,
+        .pcmcia_device            = &pcic_vg469_onboard_device,
         .aliases                  = { "" }
     },
 

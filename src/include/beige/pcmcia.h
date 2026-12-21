@@ -33,6 +33,7 @@ extern "C" {
 #define PCMCIA_CONTROLLER_I82365SL   4 /* Intel 82365SL rev. 0, ISA, 2 sockets   */
 #define PCMCIA_CONTROLLER_PD6729     5 /* Cirrus CL-PD6729, PCI, 2 sockets       */
 #define PCMCIA_CONTROLLER_INTERNAL   6 /* the machine's own, on its board (machine_t.pcmcia_device) */
+#define PCMCIA_CONTROLLER_VG469      7 /* Vadem VG-469, ISA, 2 sockets           */
 
 /* A 16-bit PC Card as the socket sees it.  Addresses are card addresses:
    attribute and common memory from 0, I/O as the host port (a card decodes
@@ -118,6 +119,7 @@ extern const device_t *pcmcia_card_get_device(int card);
 /* A controller's device, for its settings; NULL for none. */
 extern const device_t *pcmcia_controller_get_device(int type);
 extern const device_t pcic_pd6729_onboard_device;
+extern const device_t pcic_vg469_onboard_device;
 #endif
 
 /* For a network card: attach to the network the way network_attach() does,

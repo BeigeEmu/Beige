@@ -69,7 +69,8 @@ SettingsPcmcia::SettingsPcmcia(QWidget *parent)
                           "PC Card adapter cards:\n"
                           "the Cirrus Logic CL-PD6722, an ISA card at ports 3E0h-3E1h with two sockets, or\n"
                           "the Intel 82092AA, a PCI card with two or four sockets, or\n"
-                          "the Cirrus Logic CL-PD6729, a PCI card with two sockets.\n"
+                          "the Cirrus Logic CL-PD6729, a PCI card with two sockets, or\n"
+                          "the Vadem VG-469, an ISA card at ports 3E0h-3E1h or 3E2h-3E3h with two sockets.\n"
                           "DOS card and socket services, Windows 95/98 and Linux (i82365, i82092) find them."));
     ctlRow->addWidget(new QLabel(tr("PC Card controller:")));
     ctlRow->addWidget(enable, 1);

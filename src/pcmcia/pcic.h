@@ -5,7 +5,8 @@
  *             the controllers built on it use it: the Cirrus CL-PD6722 and
  *             a plain Intel 82365SL (revision 0) on ISA (pcic_pd6722.c
  *             itself), the Intel 82092AA (pcic_i82092aa.c) and the Cirrus
- *             CL-PD6729 (pcic_pd6729.c) on PCI.  One controller per machine.
+ *             CL-PD6729 (pcic_pd6729.c) on PCI, and the Vadem VG-469
+ *             (pcic_vg469.c) on ISA.  One controller per machine.
  *
  *             Released under the GNU General Public License version 2 or
  *             later.  See COPYING for more information.
@@ -19,6 +20,7 @@
 #define PCIC_CHIP_I82092AA 1
 #define PCIC_CHIP_I82365SL 2 /* the plain 82365SL, ID 82h: no extensions */
 #define PCIC_CHIP_PD6729   3
+#define PCIC_CHIP_VG469    4 /* Vadem VG-469 */
 
 #define PD6729_REVISION    0x07 /* PCI revision and mask revision */
 

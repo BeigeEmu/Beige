@@ -36,6 +36,18 @@ if(BUILD_TESTING)
     )
     add_test(NAME Pcmcia.pd6729 COMMAND pcmcia_pd6729_tests)
 
+    # The Vadem VG-469: its unlock, voltage select and status changes.
+    add_executable(pcmcia_vg469_tests
+        vg469_test.c
+        ../../src/pcmcia/pcic_pd6722.c
+        ../../src/pcmcia/pcic_vg469.c
+    )
+    target_include_directories(pcmcia_vg469_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Pcmcia.vg469 COMMAND pcmcia_vg469_tests)
+
     # The cards' CIS: parsed by Linux cistpl.c's rules, Windows 9x IDs.
     add_executable(pcmcia_cis_tests
         cis_test.c
