@@ -634,5 +634,27 @@ if(BUILD_TESTING)
     add_test(NAME Mach64.Core.OldCore COMMAND mach64_core_tests legacy)
     set_tests_properties(Mach64.Core Mach64.Core.OldCore PROPERTIES TIMEOUT 120)
 
+    # The S3 ViRGE cards (ViRGE to Trio3D/2X) on the new VGA core: the pixel formats, CR43 bit 7,
+    # the start and offset extensions, the streams processor and the video window, the pointer,
+    # the banks and the linear aperture, the interrupt, the DACs, reset.
+    add_executable(s3_virge_core_tests
+        vid_s3_virge_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(s3_virge_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(s3_virge_core_tests PRIVATE m)
+    endif()
+    add_test(NAME S3.VirgeCore COMMAND s3_virge_core_tests)
+    add_test(NAME S3.VirgeCore.OldCore COMMAND s3_virge_core_tests legacy)
+    set_tests_properties(S3.VirgeCore S3.VirgeCore.OldCore PROPERTIES TIMEOUT 300)
+
     add_subdirectory(rage128)
 endif()

@@ -40,6 +40,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
 #include <beige/debug_cmd.h>
@@ -500,7 +501,65 @@ typedef struct virge_t {
     int is_agp;
 
     pc_timer_t irq_timer;
+
+    /* Beige: on the new VGA core (vid_vga_core.c). */
+    int    core;
+    int    core_vint; /* the core's vertical retrace interrupt is out */
+    /* The display's pixels (s3_virge_core_format()). */
+    struct {
+        int    bpp;  /* 8, 15, 16, 24 or 32 */
+        int    hmul; /* the core's ext: dots a character clock / 8 */
+        int    pix8;
+        int    skip; /* dots a pixel lasts (byte-a-dot paths) */
+        double mul;  /* the dot rate over the DCLK */
+    } fmt;
+    /* The pointer's registers as the frame in progress took them. */
+    struct {
+        int      frame;
+        int      ena;
+        int      x, y, xoff, yoff, x11;
+        uint32_t addr;
+        uint32_t fg, bg;
+    } shown;
 } virge_t;
+
+/* Something but the CPU's writes and the VGA's registers changed the picture. */
+static inline void
+s3_virge_fullchange(virge_t *virge)
+{
+    if (virge->core)
+        vgacore_invalidate(&virge->svga);
+    else
+        virge->svga.fullchange = virge->svga.monitor->mon_changeframecount;
+}
+
+/* The drawing engines (and the LPB) wrote vram[] at a behind the display's back. */
+static inline void
+s3_virge_mark(virge_t *virge, uint32_t a)
+{
+    a &= virge->vram_mask;
+    if (virge->core)
+        vgacore_mark(&virge->svga, a);
+    else
+        virge->svga.changedvram[a >> 12] = virge->svga.monitor->mon_changeframecount;
+}
+
+/* ... n bytes of it: one mark a KB, the core's buckets being 1 KB or more. */
+static void
+s3_virge_mark_range(virge_t *virge, uint32_t a, uint32_t n)
+{
+    if (!n)
+        return;
+    if (!virge->core) {
+        for (uint32_t page = (a & virge->vram_mask) >> 12; page <= (((a + n - 1) & virge->vram_mask) >> 12); page++)
+            virge->svga.changedvram[page] = virge->svga.monitor->mon_changeframecount;
+        return;
+    }
+    s3_virge_mark(virge, a);
+    for (uint32_t o = 0x400 - (a & 0x3ff); o < n; o += 0x400)
+        s3_virge_mark(virge, a + o);
+    s3_virge_mark(virge, a + n - 1);
+}
 
 static __inline void
 wake_fifo_thread(virge_t *virge)
@@ -714,7 +773,7 @@ s3_virge_update_irqs(virge_t *virge)
 
     if ((virge->svga.crtc[0x32] & 0x10) &&
         ((virge->subsys_stat & virge->subsys_cntl & 0x7f) || (virge->subsys_stat & 0x80) ||
-         svga_vert_int_active(&virge->svga)))
+         (virge->core ? virge->core_vint : svga_vert_int_active(&virge->svga))))
         pci_set_irq(virge->pci_slot, PCI_INTA, &virge->irq_state);
     else
         pci_clear_irq(virge->pci_slot, PCI_INTA, &virge->irq_state);
@@ -803,15 +862,30 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
     virge_t *virge = (virge_t *) priv;
     svga_t  *svga  = &virge->svga;
     uint8_t  old;
+    int      ma_old;
     uint32_t cursoraddr;
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
     switch (addr) {
+        case 0x3c4:
+            if (virge->core) {
+                /* The S3's own registers past SR04: the index takes all of its bits. */
+                svga->seqaddr = val;
+                return;
+            }
+            break;
+
         case 0x3c5:
+            if (virge->core && (svga->seqaddr > 4))
+                vgacore_catch_up(svga);
             if (svga->seqaddr >= 0x10) {
                 svga->seqregs[svga->seqaddr] = val;
+                /* The Trio3D/2X: SR1B bit 4 is the DAC's 8-bit mode (the old code takes it in
+                   s3_virge_recalctimings()). */
+                if (virge->core && (virge->chip == S3_TRIO3D2X) && (svga->seqaddr == 0x1b))
+                    vgacore_set_ramdac_type(svga, (val & 0x10) ? RAMDAC_8BIT : RAMDAC_6BIT);
                 svga_recalctimings(svga);
                 return;
             }
@@ -860,9 +934,18 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             if ((svga->crtcreg == 0x36) && (svga->crtc[0x39] != 0xa5))
                 return;
+            if (virge->core) {
+                if (svga->crtcreg <= 0x18) {
+                    /* The VGA's own: the core times and latches them. */
+                    vgacore_out((svga->miscout & 1) ? 0x3d5 : 0x3b5, val, svga);
+                    return;
+                }
+                vgacore_catch_up(svga);
+            }
 
             old                       = svga->crtc[svga->crtcreg];
             svga->crtc[svga->crtcreg] = val;
+            ma_old                    = virge->ma_ext;
 
             switch (svga->crtcreg) {
                 case 0x11:
@@ -976,7 +1059,9 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x55:
                     /* CLUT Access Alignment (ViRGE/VX book p. 18-20, reserved on the ViRGE). */
-                    if (virge->chip == S3_VIRGEVX)
+                    if ((virge->chip == S3_VIRGEVX) && virge->core)
+                        vgacore_set_ramdac_type(svga, (val & 0x40) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                    else if (virge->chip == S3_VIRGEVX)
                         svga_set_ramdac_type(svga, (val & 0x40) ? RAMDAC_8BIT : RAMDAC_6BIT);
                     break;
 
@@ -1020,6 +1105,12 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
                 default:
                     break;
             }
+            if (virge->core) {
+                /* The pointer's registers are taken once a frame (s3_virge_core_pointer()). */
+                if (((old != val) || (virge->ma_ext != ma_old)) && ((svga->crtcreg < 0x45) || (svga->crtcreg > 0x4f)))
+                    svga_recalctimings(svga);
+                return;
+            }
             if (old != val) {
                 if (svga->crtcreg < 0xe || svga->crtcreg > 0x10) {
                     if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
@@ -1029,7 +1120,7 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
                         if ((svga->crtc[0x67] & 0xc) != 0xc)
                             svga->memaddr_latch |= (virge->ma_ext << 16);
                     } else {
-                        svga->fullchange = svga->monitor->mon_changeframecount;
+                        s3_virge_fullchange((virge_t *) svga->priv);
                         svga_recalctimings(svga);
                     }
                 }
@@ -1044,7 +1135,34 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
         default:
             break;
     }
-    svga_out(addr, val, svga);
+    if (virge->core) {
+        if ((addr == 0x3c5) && (svga->seqaddr > 4)) {
+            /* The S3's sequencer registers the code above leaves: kept as written. */
+            if (svga->seqregs[svga->seqaddr] != val) {
+                svga->seqregs[svga->seqaddr] = val;
+                svga_recalctimings(svga);
+            }
+            return;
+        }
+        if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(svga->miscout & 1))
+            addr ^= 0x60; /* back to the port the CPU wrote */
+        vgacore_out(addr, val, svga);
+    } else
+        svga_out(addr, val, svga);
+}
+
+/* The VGA's own ports on the in side: the core's for a card on it (from the port the CPU read,
+   which s3_virge_in() swapped for the mono or colour one), else the old code's. */
+static uint8_t
+s3_virge_vga_in(virge_t *virge, uint16_t addr)
+{
+    svga_t *svga = &virge->svga;
+
+    if (!virge->core)
+        return svga_in(addr, svga);
+    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(svga->miscout & 1))
+        addr ^= 0x60;
+    return vgacore_in(addr, svga);
 }
 
 static uint8_t
@@ -1062,7 +1180,7 @@ s3_virge_in(uint16_t addr, void *priv)
             if (svga->attraddr > 0x14)
                 ret = 0xff;
             else
-                ret = svga_in(addr, svga);
+                ret = s3_virge_vga_in(virge, addr);
             break;
 
         case 0x3c2:
@@ -1075,7 +1193,7 @@ s3_virge_in(uint16_t addr, void *priv)
                 else
                     ret = 0x10;
             }
-            if (svga->vert_int)
+            if (virge->core ? virge->core_vint : svga->vert_int)
                 ret |= 0x80;
             break;
 
@@ -1088,7 +1206,7 @@ s3_virge_in(uint16_t addr, void *priv)
             else if (svga->seqaddr >= 8)
                 ret = svga->seqregs[svga->seqaddr];
             else if (svga->seqaddr <= 4)
-                ret = svga_in(addr, svga);
+                ret = s3_virge_vga_in(virge, addr);
             else
                 ret = 0xff;
             break;
@@ -1178,7 +1296,7 @@ s3_virge_in(uint16_t addr, void *priv)
             break;
 
         default:
-            ret = svga_in(addr, svga);
+            ret = s3_virge_vga_in(virge, addr);
             break;
     }
 
@@ -1546,7 +1664,7 @@ s3_virge_updatemapping(virge_t *virge)
         /* Enhanced mode forces 64kb at 0xa0000*/
         mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
         svga->banked_mask = 0xffff;
-        if (xga_active && (svga->xga != NULL)) {
+        if (xga_active && (svga->xga != NULL) && !virge->core) {
             xga->on = 0;
             mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
         }
@@ -1559,7 +1677,7 @@ s3_virge_updatemapping(virge_t *virge)
             case 0x4: /*64k at A0000*/
                 mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
                 svga->banked_mask = 0xffff;
-                if (xga_active && (svga->xga != NULL)) {
+                if (xga_active && (svga->xga != NULL) && !virge->core) {
                     xga->on = 0;
                     mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
                 }
@@ -1705,13 +1823,13 @@ s3_virge_lpb_store(virge_t *virge, uint8_t val)
         }
         a = lpb->r.addr & svga->vram_mask;
         svga->vram[a]                = val;
-        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+        s3_virge_mark((virge_t *) svga->priv, a);
         val = lpb->r.swap_hold;
         lpb->r.addr++;
     }
     a = lpb->r.addr++ & svga->vram_mask;
     svga->vram[a]                = val;
-    svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+    s3_virge_mark((virge_t *) svga->priv, a);
 }
 
 /* HSYNC: the next line starts a stride on (contiguous with a stride of 0). */
@@ -1756,7 +1874,7 @@ s3_virge_lpb_frame_end(virge_t *virge)
         virge->streams.buffer_ctrl ^= 0x10;
     if ((svga->crtc[0x67] & 0x0c) == 0x0c)
         svga->overlay.addr = s3_virge_sec_addr(virge);
-    svga->fullchange = svga->monitor->mon_changeframecount;
+    s3_virge_fullchange((virge_t *) svga->priv);
 
     lpb->r.intr |= LPB_INT_FRAME;
     s3_virge_update_irqs(virge);
@@ -1924,12 +2042,45 @@ s3_virge_cpu_vram_sync(virge_t *virge)
         thread_wait_event(virge->not_full_event, 1);
 }
 
+/* ---- Beige: the linear aperture's CPU accesses on the new VGA core, as the old code's
+   svga_*_linear() do them: the offset in the memory, the core's write and read paths. ---- */
+
+static __inline int32_t
+s3_virge_core_off(const svga_t *svga, uint32_t addr)
+{
+    addr &= svga->decode_mask;
+    return (addr >= svga->vram_max) ? -1 : (int32_t) (addr & svga->vram_mask);
+}
+
+#define VIRGE_CORE_RW(suf, type, ff, rd, wr)                                         \
+    static type s3_virge_core_read##suf(svga_t *svga, uint32_t addr)                 \
+    {                                                                                \
+        const int32_t off = s3_virge_core_off(svga, addr);                           \
+                                                                                     \
+        vgacore_take_cycles(video_timing_get(&svga->timing)->rd);                    \
+        return (off < 0) ? (type) ff : vgacore_read##suf##_at(svga, off);            \
+    }                                                                                \
+    static void s3_virge_core_write##suf(svga_t *svga, uint32_t addr, type val)      \
+    {                                                                                \
+        const int32_t off = s3_virge_core_off(svga, addr);                           \
+                                                                                     \
+        vgacore_take_cycles(video_timing_get(&svga->timing)->wr);                    \
+        if (off >= 0)                                                                \
+            vgacore_write##suf##_at(svga, off, val);                                 \
+    }
+
+VIRGE_CORE_RW(, uint8_t, 0xff, read_b, write_b)
+VIRGE_CORE_RW(w, uint16_t, 0xffff, read_w, write_w)
+VIRGE_CORE_RW(l, uint32_t, 0xffffffff, read_l, write_l)
+
 static uint8_t
 s3_virge_read_linear(uint32_t addr, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
     s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    if (((virge_t *) svga->priv)->core)
+        return s3_virge_core_read(svga, addr);
     return svga_read_linear(addr, priv);
 }
 
@@ -1939,6 +2090,8 @@ s3_virge_readw_linear(uint32_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    if (((virge_t *) svga->priv)->core)
+        return s3_virge_core_readw(svga, addr);
     return svga_readw_linear(addr, priv);
 }
 
@@ -1948,6 +2101,8 @@ s3_virge_readl_linear(uint32_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     s3_virge_cpu_vram_sync((virge_t *) svga->priv);
+    if (((virge_t *) svga->priv)->core)
+        return s3_virge_core_readl(svga, addr);
     return svga_readl_linear(addr, priv);
 }
 
@@ -1957,7 +2112,10 @@ s3_virge_write_linear(uint32_t addr, uint8_t val, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     s3_virge_cpu_vram_sync((virge_t *) svga->priv);
-    svga_write_linear(addr, val, priv);
+    if (((virge_t *) svga->priv)->core)
+        s3_virge_core_write(svga, addr, val);
+    else
+        svga_write_linear(addr, val, priv);
 }
 
 static void
@@ -1966,7 +2124,10 @@ s3_virge_writew_linear(uint32_t addr, uint16_t val, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     s3_virge_cpu_vram_sync((virge_t *) svga->priv);
-    svga_writew_linear(addr, val, priv);
+    if (((virge_t *) svga->priv)->core)
+        s3_virge_core_writew(svga, addr, val);
+    else
+        svga_writew_linear(addr, val, priv);
 }
 
 static void
@@ -1975,7 +2136,10 @@ s3_virge_writel_linear(uint32_t addr, uint32_t val, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     s3_virge_cpu_vram_sync((virge_t *) svga->priv);
-    svga_writel_linear(addr, val, priv);
+    if (((virge_t *) svga->priv)->core)
+        s3_virge_core_writel(svga, addr, val);
+    else
+        svga_writel_linear(addr, val, priv);
 }
 
 static uint8_t
@@ -2869,7 +3033,7 @@ s3_virge_mmio_write_l(uint32_t addr, uint32_t val, void *priv)
             case 0x8180:
                 virge->streams.pri_ctrl = val;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x8184:
                 virge->streams.chroma_ctrl = val;
@@ -2896,29 +3060,29 @@ s3_virge_mmio_write_l(uint32_t addr, uint32_t val, void *priv)
                     virge->streams.k2_horiz_scale |= ~0x3ff;
 
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81a0:
                 virge->streams.blend_ctrl = val;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81c0:
                 virge->streams.pri_fb0 = val & ((virge->memory_size == 8) ?
                                                 (val & 0x7fffff) : (val & 0x3fffff));
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81c4:
                 virge->streams.pri_fb1 = ((virge->memory_size == 8) ?
                                           (val & 0x7fffff) : (val & 0x3fffff));
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81c8:
                 virge->streams.pri_stride = val & 0xfff;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81cc:
                 /* Beige: bit 4 (the LPB input buffer) takes effect at once, or
@@ -2929,7 +3093,7 @@ s3_virge_mmio_write_l(uint32_t addr, uint32_t val, void *priv)
                 }
                 virge->streams.buffer_ctrl = val;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
 
             case 0xff00 ... 0xff1f:
@@ -2940,18 +3104,18 @@ s3_virge_mmio_write_l(uint32_t addr, uint32_t val, void *priv)
                 virge->streams.sec_fb0 = ((virge->memory_size == 8) ?
                                           (val & 0x7fffff) : (val & 0x3fffff));
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81d4:
                 virge->streams.sec_fb1 = ((virge->memory_size == 8) ?
                                           (val & 0x7fffff) : (val & 0x3fffff));
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81d8:
                 virge->streams.sec_stride = val & 0xfff;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81dc:
                 virge->streams.overlay_ctrl = val;
@@ -2972,7 +3136,7 @@ s3_virge_mmio_write_l(uint32_t addr, uint32_t val, void *priv)
                     virge->streams.dda_vert_accumulator |= ~0x7ff;
 
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81ec:
                 virge->streams.fifo_ctrl = val;
@@ -2982,28 +3146,28 @@ s3_virge_mmio_write_l(uint32_t addr, uint32_t val, void *priv)
                 virge->streams.pri_x     = (val >> 16) & 0x7ff;
                 virge->streams.pri_y     = val & 0x7ff;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81f4:
                 virge->streams.pri_size = val;
                 virge->streams.pri_w    = (val >> 16) & 0x7ff;
                 virge->streams.pri_h    = val & 0x7ff;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81f8:
                 virge->streams.sec_start = val;
                 virge->streams.sec_x     = (val >> 16) & 0x7ff;
                 virge->streams.sec_y     = val & 0x7ff;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
             case 0x81fc:
                 virge->streams.sec_size = val;
                 virge->streams.sec_w    = (val >> 16) & 0x7ff;
                 virge->streams.sec_h    = val & 0x7ff;
                 svga_recalctimings(svga);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                s3_virge_fullchange((virge_t *) svga->priv);
                 break;
 
             case 0x8504:
@@ -3941,19 +4105,16 @@ s3_virge_mmio_write_l(uint32_t addr, uint32_t val, void *priv)
         switch (bpp) {                                                           \
             case 0: /*8 bpp*/                                                    \
                 vram[addr & virge->vram_mask] = val;                             \
-                virge->svga.changedvram[(addr & virge->vram_mask) >> 12] =       \
-                    virge->svga.monitor->mon_changeframecount;                     \
+                s3_virge_mark(virge, addr);                                              \
                 break;                                                           \
             case 1: /*16 bpp*/                                                   \
                  *(uint16_t *)&vram[addr & virge->vram_mask] = val;              \
-                virge->svga.changedvram[(addr & virge->vram_mask) >> 12] =       \
-                    virge->svga.monitor->mon_changeframecount;                     \
+                s3_virge_mark(virge, addr);                                              \
                 break;                                                           \
             case 2: /*24 bpp*/                                                   \
                 *(uint32_t *)&vram[addr & virge->vram_mask] = (val & 0xffffff) | \
                     (vram[(addr + 3) & virge->vram_mask] << 24);                 \
-                virge->svga.changedvram[(addr & virge->vram_mask) >> 12] =       \
-                    virge->svga.monitor->mon_changeframecount;                     \
+                s3_virge_mark(virge, addr);                                              \
                 break;                                                           \
         }                                                                        \
     } while (0)
@@ -4019,8 +4180,7 @@ s3_virge_bitblt_copy_rows(virge_t *virge, int x_mul, int x_inc, int y_inc)
 
         memcpy(&vram[d], &vram[s], len);
         /* The pixel loop marks the page each pixel starts in. */
-        for (uint32_t page = d >> 12; page <= ((d + len - x_mul) >> 12); page++)
-            virge->svga.changedvram[page] = virge->svga.monitor->mon_changeframecount;
+        s3_virge_mark_range(virge, d, len - x_mul + 1);
     }
 
     /* Leave the engine where the pixel loop would. */
@@ -5012,7 +5172,7 @@ s3d_line(virge_t *virge, const s3d_t *s3d_tri, s3d_state_t *state)
 
             if (update && (!use_z || s3d_z_test(virge, s3d_tri, z_addr, z))) {
                 s3d_draw_pixel(virge, s3d_tri, state, dest_addr, x, y);
-                virge->svga.changedvram[dest_addr >> 12] = virge->svga.monitor->mon_changeframecount;
+                s3_virge_mark(virge, dest_addr);
             }
 
             z += (uint32_t) s3d_tri->TdZdY << 1;
@@ -5159,7 +5319,9 @@ tri(virge_t *virge, s3d_t *s3d_tri, s3d_state_t *state, int yc, int32_t dx1, int
 
             /* Lanes share these pages: writing only on a change keeps the
                cache line from bouncing between the render threads. */
-            if (virge->svga.changedvram[(dest_offset & virge->vram_mask) >> 12] != virge->svga.monitor->mon_changeframecount)
+            if (virge->core)
+                vgacore_mark(&virge->svga, dest_offset & virge->vram_mask);
+            else if (virge->svga.changedvram[(dest_offset & virge->vram_mask) >> 12] != virge->svga.monitor->mon_changeframecount)
                 virge->svga.changedvram[(dest_offset & virge->vram_mask) >> 12] = virge->svga.monitor->mon_changeframecount;
 
             dest_addr = dest_offset + (x * (bpp + 1));
@@ -6193,7 +6355,7 @@ s3d_gpu_store(virge_t *virge, const uint8_t *stage, uint32_t lo, uint32_t hi)
             if (stage[i] != g->snap[i]) {
                 vram[i] = stage[i];
                 changed++;
-                virge->svga.changedvram[(i & virge->vram_mask) >> 12] = virge->svga.monitor->mon_changeframecount;
+                s3_virge_mark(virge, i);
             }
         }
     }
@@ -7135,6 +7297,18 @@ s3_virge_colorkey(virge_t* virge, uint32_t x, uint32_t y)
     uint32_t base_addr = svga->memaddr_latch << 2;
     uint32_t stride = (virge->chip < S3_VIRGEGX2) ? virge->streams.pri_stride : (svga->rowoffset << 3);
 
+    if (virge->core) {
+        /* The primary stream as the core shows it (s3_virge_core_timing()). */
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+
+        if (c->ext.fb) /* the ViRGE to the DX's own stream, the GX2's MM81C0/MM81C4 */
+            base_addr = c->ext.fb_start;
+        else
+            base_addr = ((((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d]) | ((uint32_t) virge->ma_ext << 16)) << 2;
+        stride = (virge->chip < S3_VIRGEGX2) ? virge->streams.pri_stride :
+                                               (((uint32_t) svga->crtc[0x13] | c->ext.row_hi) << 3);
+    }
+
     bool color_key = false;
     bool alpha_key = false;
 
@@ -7161,6 +7335,12 @@ s3_virge_colorkey(virge_t* virge, uint32_t x, uint32_t y)
     if (svga->render == svga_render_24bpp_highres) bytes_per_pel = 3;
     if (svga->render == svga_render_16bpp_highres) bytes_per_pel = 2;
     if (svga->render == svga_render_15bpp_highres) { bytes_per_pel = 2; is15bpp = true; }
+    if (virge->core) {
+        const int b = virge->fmt.bpp;
+
+        bytes_per_pel = (b >= 32) ? 4 : ((b >= 24) ? 3 : ((b >= 15) ? 2 : 1));
+        is15bpp       = (b == 15);
+    }
 
     if (virge->chip >= S3_VIRGEDX && bytes_per_pel == 1) {
         // TODO: Is this right for GX2 and later? Windows 2000 sources indicate that this is the format for alpha keying, but it's never used.
@@ -7246,8 +7426,10 @@ s3_virge_colorkey(virge_t* virge, uint32_t x, uint32_t y)
     return true;
 }
 
+/* The secondary stream's line over the display row whose first dot is at row[0] (y: the row of
+   the picture, for the colour key). */
 static void
-s3_virge_overlay_draw(svga_t *svga, int displine)
+s3_virge_overlay_line(svga_t *svga, uint32_t *row, int y)
 {
     virge_t  *virge = (virge_t *) svga->priv;
     int       offset;
@@ -7266,7 +7448,7 @@ s3_virge_overlay_draw(svga_t *svga, int displine)
     else
         offset = virge->streams.sec_x + 1;
 
-    p = &((uint32_t *) svga->monitor->target_buffer->line[displine])[offset + svga->x_add];
+    p = &row[offset];
 
     if (virge->chip < S3_VIRGEGX2) {
         if ((offset + virge->streams.sec_w) > virge->streams.disp_w)
@@ -7282,7 +7464,7 @@ s3_virge_overlay_draw(svga_t *svga, int displine)
     OVERLAY_SAMPLE();
 
     for (x = 0; x < x_size; x++) {
-        if (s3_virge_colorkey(virge, offset + x, displine - svga->y_add))
+        if (s3_virge_colorkey(virge, offset + x, y))
             *p++ = r[x_read] | (g[x_read] << 8) | (b[x_read] << 16);
         else
             p++;
@@ -7303,6 +7485,464 @@ s3_virge_overlay_draw(svga_t *svga, int displine)
         svga->overlay_latch.v_acc += (virge->streams.k2_vert_scale - virge->streams.k1_vert_scale);
         svga->overlay_latch.addr += virge->streams.sec_stride;
     }
+}
+
+static void
+s3_virge_overlay_draw(svga_t *svga, int displine)
+{
+    s3_virge_overlay_line(svga, &((uint32_t *) svga->monitor->target_buffer->line[displine])[svga->x_add],
+                          displine - svga->y_add);
+}
+
+/* ---- Beige: the new VGA core (vid_vga_core.c). The VGA part is the core's; the ViRGE's
+   extended CRTC registers, its enhanced modes (CR3A bit 4 with GR05 bit 6), the streams
+   processor's primary stream (CR67 bits 2-3; before the GX2 a frame buffer of its own) and the
+   pointer (CR45-CR4F) are laid on top. ---- */
+
+static int
+s3_virge_core_streams(const virge_t *virge)
+{
+    /* The GX2 and the MX: CR67 bit 2 alone (bit 3 picks the primary's address); the chips before
+       them: bits 3-2 = 11 (01 is the overlay on a VGA picture, which nothing here draws). */
+    if (VIRGE_IS_GX2_CORE(virge))
+        return !!(virge->svga.crtc[0x67] & 0x04);
+    return (virge->svga.crtc[0x67] & 0x0c) == 0x0c;
+}
+
+/* The enhanced modes: 256 colours and up at a byte (or more) a dot. */
+static int
+s3_virge_core_enh(const virge_t *virge)
+{
+    const svga_t *svga = &virge->svga;
+
+    return (svga->gdcreg[0x05] & 0x40) && (svga->crtc[0x3a] & 0x10);
+}
+
+/* The primary stream from its own registers (the chips before the GX2). */
+static int
+s3_virge_core_own_stream(const virge_t *virge)
+{
+    return s3_virge_core_streams(virge) && (virge->chip < S3_VIRGEGX2);
+}
+
+/* The DCLK PLL (SR12, SR13): (M + 2) / ((N + 2) x 2^R) x 14.318 MHz. */
+static double
+s3_virge_core_pll(virge_t *virge)
+{
+    const svga_t *svga = &virge->svga;
+
+    virge->clock.n = svga->seqregs[0x12] & 0x1f;
+    if (virge->chip >= S3_VIRGEGX2)
+        virge->clock.r = ((svga->seqregs[0x12] >> 6) & 0x03) | ((svga->seqregs[0x29] & 0x01) << 2);
+    else if ((virge->chip == S3_VIRGEVX) || (virge->chip == S3_VIRGEDX))
+        virge->clock.r = (svga->seqregs[0x12] >> 5) & 0x07;
+    else
+        virge->clock.r = (svga->seqregs[0x12] >> 5) & 0x03;
+    virge->clock.m    = svga->seqregs[0x13] & 0x7f;
+    virge->clock.freq = (((double) virge->clock.m + 2) / (((double) virge->clock.n + 2) * (double) (1 << virge->clock.r))) * 14318184.0;
+    return virge->clock.freq;
+}
+
+/* The format of the display's pixels: virge->fmt. A character clock is 8 DCLKs (16 with CR43
+   bit 7); a DCLK carries a pixel, two (the GX2's and MX's SR18 bit 7 at 8 bpp) or half of one
+   (15/16 bpp on the ViRGE and the DX: a byte a DCLK, as the old code halves their width). */
+static void
+s3_virge_core_format(virge_t *virge)
+{
+    static const int fmt_bpp[8] = { 8, 8, 8, 15, 8, 16, 24, 32 };
+    const svga_t    *svga       = &virge->svga;
+    const int        streams    = s3_virge_core_streams(virge);
+    const int        base       = ((svga->crtc[0x43] & 0x80) && !(svga->crtc[0x33] & 0x20) && !streams) ? 16 : 8;
+    int              bpp;
+    int              ppd2; /* pixels a DCLK, times 2 */
+
+    memset(&virge->fmt, 0, sizeof(virge->fmt));
+    virge->fmt.bpp  = 8;
+    virge->fmt.hmul = 1;
+    virge->fmt.mul  = 1.0;
+    if (s3_virge_core_own_stream(virge)) {
+        bpp  = fmt_bpp[(virge->streams.pri_ctrl >> 24) & 7];
+        ppd2 = (((bpp == 15) || (bpp == 16)) && (virge->chip != S3_VIRGEVX)) ? 1 : 2;
+    } else if (streams || s3_virge_core_enh(virge)) {
+        bpp  = svga->bpp;
+        ppd2 = 2;
+        if (!streams) {
+            /* The clock doubled mode: 2 pixels a VCLK at 8 bpp, CR67 = 0001 (none on the MX), with
+               SR15 bit 4 (DCLK/2) and SR18 bit 7 (CLKx2); the old code takes SR18 bit 7 alone on the
+               GX2 and the MX. The PLL then runs at the pixel rate. */
+            if ((bpp == 8) && ((((svga->crtc[0x67] >> 4) == 1) && (virge->chip != S3_VIRGEMX)) ||
+                               (VIRGE_IS_GX2_CORE(virge) && (svga->seqregs[0x18] & 0x80))))
+                ppd2 = 4;
+            else if (((bpp == 15) || (bpp == 16)) && ((virge->chip == S3_VIRGE) || (virge->chip == S3_VIRGEDX)))
+                ppd2 = 1;
+        }
+    } else
+        return;
+
+    virge->fmt.bpp = bpp;
+    if (ppd2 == 1) {
+        /* A byte a dot: a pixel lasts two of them. */
+        virge->fmt.pix8 = 1;
+        virge->fmt.skip = 2;
+        virge->fmt.hmul = base / 8;
+    } else {
+        virge->fmt.pix8 = (bpp > 8) ? 3 : 1;
+        virge->fmt.hmul = (base * ppd2) / 16;
+        virge->fmt.mul  = (ppd2 == 4) ? 1.0 : (ppd2 / 2.0);
+    }
+}
+
+static double
+s3_virge_core_clock(svga_t *svga, int sel)
+{
+    virge_t *virge = (virge_t *) svga->priv;
+    double   hz;
+
+    if (sel == 3)
+        hz = s3_virge_core_pll(virge);
+    else
+        hz = (sel & 1) ? 28322000.0 : 25175000.0;
+    s3_virge_core_format(virge);
+    return hz * virge->fmt.mul;
+}
+
+static void s3_virge_core_overlay_setup(virge_t *virge);
+
+static void
+s3_virge_core_timing(svga_t *svga)
+{
+    virge_t       *virge   = (virge_t *) svga->priv;
+    vgacore_t     *c       = (vgacore_t *) svga->vgacore;
+    const uint8_t *cr      = svga->crtc;
+    const int      vmul    = (cr[0x17] & 0x04) ? 2 : 1;
+    const int      streams = s3_virge_core_streams(virge);
+    const int      pix     = streams || s3_virge_core_enh(virge);
+
+    /* Start address bits 16 and up: CR31 bits 4-5 and CR51 bits 0-1, or CR69. */
+    c->ext.start_hi = (uint32_t) virge->ma_ext << 16;
+
+    /* CR5D and CR5E: bit 8 of the horizontal counts and bit 10 of the vertical ones. */
+    if (cr[0x5d] & 0x01)
+        c->htotal += 0x100;
+    if (cr[0x5d] & 0x02)
+        c->hdispend += 0x100;
+    if (cr[0x5d] & 0x04)
+        c->hblank_start += 0x100;
+    if (cr[0x5d] & 0x10)
+        c->hsync_start += 0x100;
+    if (cr[0x5d] & 0x08)
+        /* EHB+64: the BLANK pulse 64 DCLKs longer. */
+        c->ext.hblank_more = ((cr[0x43] & 0x80) && !(cr[0x33] & 0x20)) ? 4 : 8;
+    if (cr[0x5e] & 0x01)
+        c->vtotal += 0x400 * vmul;
+    if (cr[0x5e] & 0x02)
+        c->vdispend += 0x400 * vmul;
+    if (cr[0x5e] & 0x04)
+        c->vblank_start += 0x400 * vmul;
+    if (cr[0x5e] & 0x10)
+        c->vsync_start += 0x400 * vmul;
+    if (cr[0x5e] & 0x40)
+        c->line_compare += 0x400 * vmul;
+    /* The offset's bits 8-9: CR51 bits 4-5, else CR43 bit 2 (bit 8). An offset of 0 is 256, as
+       the old code has it. */
+    c->ext.row_hi = (cr[0x51] & 0x30) ? ((cr[0x51] & 0x30) << 4) : (VIRGE_IS_GX2_CORE(virge) ? 0 : ((cr[0x43] & 0x04) << 6));
+    if (!(cr[0x13] | c->ext.row_hi))
+        c->ext.row_step = 0x100 * c->ext.row_mul;
+
+    /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say. */
+    c->ext.dword = !!(cr[0x31] & 0x08);
+    /* CR42 bit 5: interlaced. */
+    c->ext.ilace = !!(cr[0x42] & 0x20);
+    /* The linear aperture (CR58 bit 4, MM850C bit 4) is a plain array of bytes, as the old
+       code's fb_only: chain 4 for the CPU whatever SR04 says. */
+    if ((cr[0x58] & 0x10) || (virge->advfunc_cntl & 0x10))
+        c->ext.chain4 = 1;
+
+    if (pix) {
+        c->ext.hmul     = virge->fmt.hmul;
+        c->ext.pix8     = virge->fmt.pix8;
+        c->ext.gfx      = 1;
+        c->ext.hicolor  = (virge->fmt.bpp > 8) ? virge->fmt.bpp : 0;
+        c->ext.dot_skip = virge->fmt.skip;
+        /* The ViRGE and the DX at 24 bpp: the old code's offset of three quarters of CR13's. */
+        if (!streams && (virge->fmt.bpp == 24) && ((virge->chip == S3_VIRGE) || (virge->chip == S3_VIRGEDX)))
+            c->ext.row_step = ((uint32_t) ((cr[0x13] | c->ext.row_hi) ? (cr[0x13] | c->ext.row_hi) : 0x100) * c->ext.row_mul * 3) >> 2;
+    }
+    /* The Trio3D/2X: SR1B bit 3 puts the high colour pixels through the palette. */
+    if ((virge->chip == S3_TRIO3D2X) && (svga->seqregs[0x1b] & 0x08) && (virge->fmt.bpp > 8))
+        c->ext.hicolor_lut = 1;
+
+    virge->streams.pri_off = 0;
+    if (s3_virge_core_own_stream(virge)) {
+        /* The primary stream is a frame buffer of its own; the CRTC times it. */
+        const int dpp   = virge->fmt.skip ? virge->fmt.skip : 1; /* dots a pixel */
+        const int crtcw = (c->hdispend * 8 * virge->fmt.hmul) / dpp;  /* pixels the CRTC shows */
+
+        c->ext.fb       = 1;
+        c->ext.fb_start = (virge->streams.buffer_ctrl & 1) ? virge->streams.pri_fb1 : virge->streams.pri_fb0;
+        c->ext.fb_step  = virge->streams.pri_stride;
+        c->ext.dword    = 0;
+        c->ext.row_step = 0;
+        c->dots         = 8;
+        svga->bpp       = virge->fmt.bpp;
+        /* Programs that only show the secondary stream (to scale their picture) move the primary
+           one off the screen: black, but for the video window. */
+        virge->streams.pri_off = (virge->streams.pri_x > crtcw) || (virge->streams.pri_y > (c->vdispend / vmul));
+        if (virge->streams.pri_off) {
+            virge->streams.org_x  = 1;
+            virge->streams.org_y  = 1;
+            virge->streams.disp_w = crtcw - 1;
+        } else {
+            c->hdispend = ((virge->streams.pri_w + 1) * dpp + 7) >> 3;
+            if (virge->streams.pri_h < c->vdispend)
+                c->vdispend = virge->streams.pri_h;
+            virge->streams.org_x  = virge->streams.pri_x;
+            virge->streams.org_y  = virge->streams.pri_y;
+            virge->streams.disp_w = virge->streams.pri_w;
+        }
+    }
+
+    /* The GX2 and the MX with CR67 bit 3: the primary stream's address from MM81C0 or MM81C4
+       (MM81CC bit 0), its stride still CR13's. */
+    if (streams && VIRGE_IS_GX2_CORE(virge) && (cr[0x67] & 0x08)) {
+        const uint32_t off = (cr[0x13] | c->ext.row_hi) ? (cr[0x13] | c->ext.row_hi) : 0x100;
+
+        c->ext.fb       = 1;
+        c->ext.fb_start = (virge->streams.buffer_ctrl & 1) ? virge->streams.pri_fb1 : virge->streams.pri_fb0;
+        c->ext.fb_step  = off << 3;
+        c->ext.dword    = 0;
+        c->ext.row_step = 0;
+    }
+
+    /* As the other S3s: the BIOS modes start blanking at the last displayed character (CR02 =
+       CR01) and end the vertical blank with CR16 = 0; the raster keeps every display line and
+       character. */
+    c->ext.spare_disp = 1;
+    if (c->hblank_start == (c->hdispend - 1))
+        c->hblank_start++;
+
+    if ((cr[0x33] & 0x20) || streams) {
+        /* CR33 bit 5 (and the streams processor): blanking is the display enable's inverse, no
+           border; 8 dots a character. */
+        c->hblank_start    = c->hdispend;
+        c->hblank_end      = 0;
+        c->hblank_end_mask = 0xffff;
+        c->vblank_start    = c->vdispend - 1;
+        c->vblank_end      = (c->vtotal / vmul) - 1;
+        c->vblank_end_mask = 0xffff;
+        c->ext.no_border   = 1;
+        c->dots            = 8;
+    }
+
+    s3_virge_core_overlay_setup(virge);
+}
+
+/* The video window (the secondary stream), as the old code sets it up. */
+static void
+s3_virge_core_overlay_setup(virge_t *virge)
+{
+    svga_t *svga = &virge->svga;
+
+    if (!s3_virge_core_streams(virge)) {
+        svga->overlay.ena = 0;
+        return;
+    }
+    if (virge->chip < S3_VIRGEGX2) {
+        svga->overlay.x = virge->streams.sec_x - virge->streams.org_x;
+        svga->overlay.y = virge->streams.sec_y - virge->streams.org_y;
+    } else {
+        svga->overlay.x = virge->streams.sec_x;
+        svga->overlay.y = virge->streams.sec_y;
+    }
+    svga->overlay.cur_ysize = virge->streams.sec_h;
+    svga->overlay.addr      = s3_virge_sec_addr(virge);
+    svga->overlay.h_acc     = virge->streams.dda_horiz_accumulator;
+    svga->overlay.v_acc     = virge->streams.dda_vert_accumulator;
+    svga->overlay.ena       = (svga->overlay.x >= 0);
+    if (svga->overlay.ena) {
+        if (virge->chip <= S3_VIRGEDX)
+            svga->overlay.ena = (((virge->streams.blend_ctrl >> 24) & 7) == 0) || (((virge->streams.blend_ctrl >> 24) & 7) == 5);
+        else
+            svga->overlay.ena = !!(virge->streams.blend_ctrl & 0x20); /* the secondary stream on */
+    }
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+s3_virge_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The dots a pixel of the display takes. */
+static int
+s3_virge_core_dpp(const virge_t *virge)
+{
+    const vgacore_t *c = (const vgacore_t *) virge->svga.vgacore;
+
+    return (c->ext.dot_skip > 1) ? c->ext.dot_skip : 1;
+}
+
+/* The video window's line over the display (and the black of a primary stream moved off the
+   screen): drawn on a line of pixels, then put on the dots. */
+static void
+s3_virge_core_video(virge_t *virge, int line, int video)
+{
+    static uint32_t  buf[4352];
+    svga_t          *svga = &virge->svga;
+    const vgacore_t *c    = (const vgacore_t *) svga->vgacore;
+    const int        dpp  = s3_virge_core_dpp(virge);
+    const int        w    = (c->hdispend * c->dots * c->dot_div) / dpp;
+    const int        n    = (w < 4096) ? w : 4096;
+
+    for (int x = 0; x < n; x++) {
+        const uint32_t *o = s3_virge_core_dot(svga, x * dpp);
+
+        buf[x] = (o && !virge->streams.pri_off) ? *o : 0;
+    }
+    if (video)
+        s3_virge_overlay_line(svga, buf, line);
+    for (int x = 0; x < n; x++) {
+        for (int j = 0; j < dpp; j++) {
+            uint32_t *o = s3_virge_core_dot(svga, x * dpp + j);
+
+            if (o)
+                *o = buf[x] & 0xffffff;
+        }
+    }
+}
+
+static void
+s3_virge_core_new_frame(virge_t *virge, int frame)
+{
+    svga_t        *svga = &virge->svga;
+    const uint8_t *cr   = svga->crtc;
+
+    virge->shown.frame = frame;
+    virge->shown.ena   = cr[0x45] & 0x01;
+    virge->shown.x     = ((cr[0x46] << 8) | cr[0x47]) & 0x7ff;
+    virge->shown.y     = ((cr[0x48] << 8) | cr[0x49]) & 0x7ff;
+    virge->shown.xoff  = cr[0x4e] & 0x3f;
+    virge->shown.yoff  = cr[0x4f] & 0x3f;
+    virge->shown.x11   = !!(cr[0x55] & 0x10);
+    virge->shown.addr  = (((cr[0x4c] << 8) | cr[0x4d]) & ((virge->memory_size == 8) ? 0x1fff : 0x0fff)) << 10;
+    virge->shown.fg    = virge->hwc_fg_col;
+    virge->shown.bg    = virge->hwc_bg_col;
+    svga->overlay_latch = svga->overlay;
+}
+
+/* The colour of the pointer's foreground or background: a palette index at 8 bpp, a pixel of
+   the display's format at 15/16 bpp, RGB above; the GX2 and the MX take RGB at every depth. */
+static uint32_t
+s3_virge_core_cursor_rgb(virge_t *virge, uint32_t col)
+{
+    if (VIRGE_IS_GX2_CORE(virge))
+        return col & 0xffffff;
+    switch (virge->fmt.bpp) {
+        case 15:
+            return video_15to32[col & 0xffff] & 0xffffff;
+        case 16:
+            return video_16to32[col & 0xffff] & 0xffffff;
+        case 24:
+        case 32:
+            return col & 0xffffff;
+        default:
+            return virge->svga.pallook[col & 0xff];
+    }
+}
+
+/* The pointer: 64 x 64 of two planes in 16-bit words, AND then XOR (CR55 bit 4: X11's logic,
+   whose AND plane the GX2 and the MX take inverted). */
+static void
+s3_virge_core_cursor(virge_t *virge, int row)
+{
+    svga_t        *svga = &virge->svga;
+    const int      dpp  = s3_virge_core_dpp(virge);
+    const uint32_t fg   = s3_virge_core_cursor_rgb(virge, virge->shown.fg);
+    const uint32_t bg   = s3_virge_core_cursor_rgb(virge, virge->shown.bg);
+    const uint32_t a    = virge->shown.addr + (uint32_t) row * 16;
+    const int      inv  = VIRGE_IS_GX2_CORE(virge) && virge->shown.x11;
+
+    for (int px = virge->shown.xoff; px < 64; px++) {
+        const uint32_t q   = a + ((px >> 4) << 2);
+        const int      sh  = 15 - (px & 15);
+        const int      and = ((((svga->vram[q & virge->vram_mask] << 8) | svga->vram[(q + 1) & virge->vram_mask]) >> sh) & 1) ^ inv;
+        const int      xor = (((svga->vram[(q + 2) & virge->vram_mask] << 8) | svga->vram[(q + 3) & virge->vram_mask]) >> sh) & 1;
+        const int      d0  = (virge->shown.x + px - virge->shown.xoff) * dpp;
+
+        for (int i = 0; i < dpp; i++) {
+            uint32_t *o = s3_virge_core_dot(svga, d0 + i);
+
+            if (o == NULL)
+                continue;
+            if (virge->shown.x11) {
+                if (and)
+                    *o = xor ? fg : bg;
+            } else if (!and)
+                *o = xor ? fg : bg;
+            else if (xor)
+                *o ^= 0xffffff;
+        }
+    }
+}
+
+static int
+s3_virge_core_pointer(svga_t *svga, int line, int draw)
+{
+    virge_t         *virge = (virge_t *) svga->priv;
+    const vgacore_t *c     = (const vgacore_t *) svga->vgacore;
+    int              cursor;
+    int              video;
+    int              row;
+
+    if (virge->shown.frame != c->frame)
+        s3_virge_core_new_frame(virge, c->frame);
+
+    row    = line - virge->shown.y + virge->shown.yoff;
+    cursor = virge->shown.ena && (line >= virge->shown.y) && (row < 64);
+    video  = s3_virge_core_streams(virge) && svga->overlay_latch.ena && (line >= svga->overlay_latch.y) &&
+             (line < (svga->overlay_latch.y + svga->overlay_latch.cur_ysize));
+    if (draw) {
+        if (video || virge->streams.pri_off)
+            s3_virge_core_video(virge, line, video);
+        if (cursor)
+            s3_virge_core_cursor(virge, row);
+    }
+    return cursor || video || virge->streams.pri_off;
+}
+
+static void
+s3_virge_core_irq(svga_t *svga, int out)
+{
+    virge_t *virge = (virge_t *) svga->priv;
+
+    virge->core_vint = out;
+    s3_virge_update_irqs(virge);
+}
+
+static void
+s3_virge_core_init(virge_t *virge)
+{
+    svga_t    *svga = &virge->svga;
+    vgacore_t *c;
+
+    /* INTA is the vertical retrace interrupt (CR32 bit 4 with CR11) and the engines'. */
+    vgacore_init(svga, VGACORE_PACKED_C4 | VGACORE_IRQ_LEVEL);
+    c              = (vgacore_t *) svga->vgacore;
+    c->irq_hook    = s3_virge_core_irq;
+    c->clock_hz    = s3_virge_core_clock;
+    c->timing_hook = s3_virge_core_timing;
+    c->pointer     = s3_virge_core_pointer;
+    c->card        = virge;
+    virge->shown.frame = -1;
+    svga_recalctimings(svga);
 }
 
 static uint8_t
@@ -7637,6 +8277,12 @@ s3_virge_reset(void *priv)
         /* Beige: the LPB registers back to their power-on values */
         memset(&dev->lpb->r, 0, sizeof(dev->lpb->r));
         saa711x_reset(dev->lpb->decoder);
+        if (dev->core) {
+            /* Beige: the core draws from the registers as they are now. */
+            dev->shown.frame = -1;
+            vgacore_invalidate(&dev->svga);
+            svga_recalctimings(&dev->svga);
+        }
     }
 }
 
@@ -7764,11 +8410,12 @@ s3_virge_init(const device_t *info)
                 return NULL;
         }
 
+    virge->core = !vgacore_legacy_forced();
     svga_init(info, &virge->svga, virge, virge->memory_size << 20,
-              s3_virge_recalctimings,
+              virge->core ? NULL : s3_virge_recalctimings,
               s3_virge_in, s3_virge_out,
-              s3_virge_hwcursor_draw,
-              s3_virge_overlay_draw);
+              virge->core ? NULL : s3_virge_hwcursor_draw,
+              virge->core ? NULL : s3_virge_overlay_draw);
     virge->svga.hwcursor.cur_ysize = 64;
     virge->svga.conv_16to32        = tvp3026_conv_16to32;
 
@@ -8006,6 +8653,9 @@ s3_virge_init(const device_t *info)
     virge_debug = virge;
     debug_cmd_set_device_hook(s3_virge_debug_hook);
 
+    if (virge->core)
+        s3_virge_core_init(virge);
+
     virge->reset_state = malloc(sizeof(*virge->reset_state));
     *virge->reset_state = *virge;
 
@@ -8030,6 +8680,7 @@ s3_virge_close(void *priv)
     s3d_gpu_close(virge);
     s3d_render_close(virge);
 
+    vgacore_close(&virge->svga);
     svga_close(&virge->svga);
 
     saa711x_close(virge->lpb->decoder);
@@ -8096,7 +8747,7 @@ s3_virge_force_redraw(void *priv)
 {
     virge_t *virge = (virge_t *) priv;
 
-    virge->svga.fullchange = virge->svga.monitor->mon_changeframecount;
+    s3_virge_fullchange(virge);
 }
 
 #define S3_VIRGE_RENDER_THREADS_CONFIG                               \
