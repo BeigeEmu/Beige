@@ -1982,8 +1982,11 @@ svga_poll(void *priv)
             else
                 svga->cursoron = (svga->blink >> svga->cursor_blink_half) & (16 + (16 * blink_delay));
 
+            /* Two frames, one spent on this retrace: an interlaced frame is two fields, so three
+               there (as mon_changeframecount), or only one field -- always the same one -- is ever
+               redrawn and a line of the other that missed its change stays stale. */
             if (!(svga->blink & 15))
-                svga->fullchange = 2;
+                svga->fullchange = svga->interlace ? 3 : 2;
 
             svga->blink = (svga->blink + 1) & 0x7f;
 
