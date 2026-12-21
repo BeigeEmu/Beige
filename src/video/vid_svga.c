@@ -1711,7 +1711,8 @@ svga_latch_panning(svga_t *svga)
             }
             svga->half_pixel  = 0;
         } else if ((svga->render == svga_render_2bpp_lowres) || (svga->render == svga_render_2bpp_highres) ||
-                   (svga->render == svga_render_4bpp_lowres) || (svga->render == svga_render_4bpp_highres)) {
+                   (svga->render == svga_render_4bpp_lowres) || (svga->render == svga_render_4bpp_highres) ||
+                   (svga->render == svga_render_4bpp_tseng_highres)) {
             svga->half_pixel  = 0;
             svga->scrollcache &= 0x07;
         } else {
@@ -1877,7 +1878,8 @@ svga_poll(void *priv)
                     }
                     svga->half_pixel  = 0;
                 } else if ((svga->render == svga_render_2bpp_lowres) || (svga->render == svga_render_2bpp_highres) ||
-                           (svga->render == svga_render_4bpp_lowres) || (svga->render == svga_render_4bpp_highres)) {
+                           (svga->render == svga_render_4bpp_lowres) || (svga->render == svga_render_4bpp_highres) ||
+                           (svga->render == svga_render_4bpp_tseng_highres)) {
                     svga->half_pixel  = 0;
                     svga->scrollcache &= 0x07;
                 } else {
