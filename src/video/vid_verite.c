@@ -499,7 +499,10 @@ verite_core_init(verite_t *v)
     vgacore_t *c;
 
     /* No VGA retrace interrupt: the old code wires none (INTA is the RISC's). */
-    vgacore_init(svga, VGACORE_NO_IRQ);
+    /* The V2x00 BIOS's 320-wide modes start blanking at the display's end with a display
+       enable skew of one character (CR02 28h, CR03 B0h in mode Dh): the chip shows all 40
+       characters, so blanking must spare the skewed display. */
+    vgacore_init(svga, VGACORE_NO_IRQ | VGACORE_BLANK_CLIP);
     c              = (vgacore_t *) svga->vgacore;
     c->timing_hook = verite_core_timing;
     c->pointer     = verite_core_pointer;
@@ -959,7 +962,9 @@ verite_decode(verite_t *v, int enable)
     v->vga.svga.vga_enabled = !!(v->command & 1);
     if (v->command & 1) {
         io_sethandler(0x3c0, 0x20, verite_vga_in, NULL, NULL, verite_vga_out, NULL, NULL, v);
-        if (!(v->vga.svga.miscout & 1))
+        /* The old svga remaps 3B0h-3BFh at every Misc Output write; the core decodes the
+           range itself by Misc bit 0, so it stays installed there. */
+        if (v->on_core || !(v->vga.svga.miscout & 1))
             io_sethandler(0x3a0, 0x20, verite_vga_in, NULL, NULL, verite_vga_out, NULL, NULL, v);
         if (v->io_hi) {
             v->io_installed = v->io_hi;
