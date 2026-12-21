@@ -869,6 +869,7 @@ test_cursor(void)
     CHECK(pixel(100, 50) == c1, "HORZ_OFF 16: %06x, not colour 1", pixel(100, 50));
     CHECK(pixel(147, 50) == (pal(sv->vram[50 * 640 + 147]) ^ 0xffffff), "HORZ_OFF 16: the complement at 147: %06x", pixel(147, 50));
     CHECK(pixel(148, 50) == pal(sv->vram[50 * 640 + 148]), "HORZ_OFF 16: ends at 147: %06x", pixel(148, 50));
+    CHECK(pixel(99, 50) == pal(sv->vram[50 * 640 + 99]), "HORZ_OFF 16: the skipped dots are not drawn left of it: %06x", pixel(99, 50));
     CHECK(pixel(105, 103) == c1, "VERT_OFF 10: row 53: %06x", pixel(105, 103));
     CHECK(pixel(105, 104) == pal(sv->vram[104 * 640 + 105]), "VERT_OFF 10: no row 54: %06x", pixel(105, 104));
     BOTH(reg(0x70, 0));
@@ -929,6 +930,49 @@ test_writes(void)
     CHECK(pixel(240, 319) == pal(sv->vram[319 * 640 + 240]), "engine fill: past it");
 }
 
+/* The core redraws only lines whose memory was written: every way into memory marks what it
+   writes, each write alone in its frame, past the 64 KB the core's buckets never straddle
+   (lines of 1024 pixels: line 64 starts at 64 KB). */
+static void
+test_marks(void)
+{
+    const uint32_t f = 2 * 65536 - 2;
+
+    set_crtc(2, 0, 128, 0);
+    run_frames(2);
+    mach64_write_linear(10 * 1024 + 5, sv->vram[10 * 1024 + 5] ^ 0x5a, sv);
+    run_frames(1);
+    CHECK(pixel(5, 10) == pal(sv->vram[10 * 1024 + 5]), "a linear byte alone in its frame: %06x", pixel(5, 10));
+    /* A word over 64 KB: its second byte is the first of line 64. */
+    mach64_writew_linear(65535, 0xa1a2 ^ (sv->vram[65536] << 8), sv);
+    run_frames(1);
+    CHECK(pixel(0, 64) == pal(sv->vram[65536]), "a linear word over 64 KB: %06x, not %06x", pixel(0, 64), pal(sv->vram[65536]));
+    /* A dword over 128 KB: its last two bytes start line 128. */
+    mach64_writel_linear(f, 0xb1b2b3b4 ^ ((uint32_t) sv->vram[f + 2] << 16), sv);
+    run_frames(1);
+    CHECK(pixel(0, 128) == pal(sv->vram[f + 2]), "a linear dword over 128 KB: %06x, not %06x", pixel(0, 128), pal(sv->vram[f + 2]));
+    /* The drawing engine: set up, a frame, then the fill alone. */
+    reg(0x100, 128u << 22);          /* DST_OFF_PITCH: 1024 pixels */
+    reg(0x130, 3);                   /* DST_CNTL: left to right, top to bottom */
+    reg(0x2c8, 0xffffffff);          /* DP_WRITE_MASK */
+    reg(0x2d0, 0x00020202);          /* DP_PIX_WIDTH: 8 bpp */
+    reg(0x2d8, 0x00000100);          /* DP_SRC: DP_FRGD_CLR */
+    reg(0x2d4, 0x00070003);          /* DP_MIX: S */
+    reg(0x2a8, 1023u << 16);         /* SC_LEFT_RIGHT */
+    reg(0x2b4, 479u << 16);          /* SC_TOP_BOTTOM */
+    reg(0x308, 0);                   /* CLR_CMP_CNTL */
+    reg(0x2c4, sv->vram[200 * 1024 + 100] ^ 0x3c); /* DP_FRGD_CLR */
+    reg(0x10c, (100u << 16) | 200);  /* DST_Y_X: x 100, y 200 */
+    engine_run();
+    run_frames(2);
+    reg(0x118, (8u << 16) | 4);      /* DST_HEIGHT_WIDTH: 8 wide, 4 high */
+    engine_run();
+    run_frames(1);
+    CHECK(pixel(100, 200) == pal(sv->vram[200 * 1024 + 100]), "an engine fill alone in its frame: %06x, not %06x", pixel(100, 200),
+          pal(sv->vram[200 * 1024 + 100]));
+    set_crtc(2, 0, 80, 0);
+}
+
 /* The vertical counter and the blanking status (CRTC_VLINE_CRNT_VLINE, CRTC_INT_CNTL bit 0). */
 static void
 test_counter(void)
@@ -957,6 +1001,33 @@ find_byte(uint8_t b, int *x, int *y)
                 return 1;
             }
     return 0;
+}
+
+/* A palette change between two frames reaches the screen: the write goes through the core's own
+   port (vgacore_pal_out), which redraws what it changes; the old svga_out would leave the core
+   showing the frame it already has. Every entry goes white, through the VGA's 3C9h or DAC_REGS. */
+static void
+pal_change_check(int via_vga, const char *what)
+{
+    const int v = (sv->ramdac_type == RAMDAC_8BIT) ? 0xff : 0x3f;
+
+    run_frames(1);
+    if (via_vga) {
+        out(0x3c6, 0xff);
+        out(0x3c8, 0);
+        for (int i = 0; i < 768; i++)
+            out(0x3c9, v);
+    } else {
+        reg(0xc4, m->dac_cntl & ~3u);
+        regb(0xc2, 0xff);
+        regb(0xc0, 0);
+        for (int i = 0; i < 768; i++)
+            regb(0xc1, v);
+    }
+    run_frames(1);
+    CHECK(pixel(10, 10) == 0xffffff, "%s: a palette change between frames shows %06x, not white", what, pixel(10, 10));
+    load_pal(0);
+    run_frames(1);
 }
 
 /* The palette and CRTC ports: 3C8h/3C9h reach the core's palette (the BIOS's first writes), and
@@ -988,6 +1059,7 @@ test_ports(void)
     regb(0xc0, 0x12);
     for (int k = 0; k < 3; k++)
         regb(0xc1, pal_rgb[0x12][k]);
+    pal_change_check(0, "DAC_REGS under the accelerator CRTC");
     /* Mono: the CRTC at 3B4h/3B5h. */
     out(0x3c2, 0x22);
     out(0x3b4, 0x13);
@@ -1002,7 +1074,9 @@ test_ports(void)
     out(0x3d4, 0x13);
     out(0x3d5, 0x28);
     CHECK(sv->crtc[0x13] == 0x28, "CR13 through 3D5h in colour: %02x", sv->crtc[0x13]);
-    /* The 8-bit DAC from DAC_CNTL: the core's palette follows at once. */
+    /* The 8-bit DAC from DAC_CNTL: the core's palette follows at once, a change alone in its frame
+       (the lines it shows are drawn again). */
+    run_frames(2);
     dac8(1);
     run_frames(1);
     if (find_byte(0x31, &x, &y))
@@ -1051,6 +1125,7 @@ test_vga(void)
     BOTH(set_vga480());
     run_frames(2);
     compare_old("VGA 640x480x16");
+    pal_change_check(1, "3C9h on the VGA CRTC");
     /* ATI30 bit 5: a byte a pixel. */
     BOTH(ati(0x30, 0x20));
     BOTH(seq(4, 0x0e));
@@ -1112,6 +1187,7 @@ main(int argc, char **argv)
             test_border();
             test_cursor();
             test_writes();
+            test_marks();
             test_counter();
             test_ports();
             test_vga();
