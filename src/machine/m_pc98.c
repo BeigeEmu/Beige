@@ -6107,9 +6107,10 @@ pc98_mb_init(const device_t *info)
         d->ccu2 = device_add_inst(&ns16550_device, 4); /* pc98_mb_reset() maps it */
     }
 
-    /* Genuine PC-98 interrupt/DMA decoders.  These functions are supplied by
-     * the small core patches installed by apply_to_upd7220_code.py. */
-    pic_init_pc98();
+    /* PC-98 interrupt/DMA decoders. The Xe10 reads FFh at 04h, 06h, 0Ch
+     * and 0Eh (MiSTer_PC9821 docs/probes/PORTS.TXT). Assume the same
+     * read behavior on the BX4. */
+    pic_init_pc98(d->model != PC98_MODEL_BX4);
     dma_init_pc98();
     if (d->h98s) {
         /* The PC-H98S ITF verifies the timer interrupt before it programmes
