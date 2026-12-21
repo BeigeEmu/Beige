@@ -17,6 +17,7 @@
 #include <beige/video.h>
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_vga.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_vpx3225.h>
@@ -110,6 +111,13 @@ typedef struct {
     vpx3225_t    *vpx;
     pc_timer_t    vin_timer;
     uint8_t       vin_line[VPX3225_MAX_LINE];
+    /* Beige: on the VGA core (vid_vga_core.c) unless the old one is forced. */
+    int           on_core;
+    int           core_native;    /* the native CRTC drives the display (verite_core_timing()) */
+    int           core_vsync_end; /* the line its vertical sync ends at */
+    int           core_h[4];      /* its horizontal sections in characters: active, front porch, sync, back porch */
+    int           core_v[4];      /* ... and vertical ones in lines */
+    int           core_frame;     /* the frame the pointer's registers were taken in */
 } verite_t;
 
 static const uint16_t dac_ports[] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
@@ -295,10 +303,219 @@ verite_recalctimings(svga_t *svga)
     svga->monitor->mon_overscan_x = svga->monitor->mon_overscan_y = 0;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Beige: the VGA core's hooks (vid_vga_core.c).                             */
+/* ------------------------------------------------------------------------- */
+
+/* The native CRTC (CRTCCtl bit 12, outside VGA mode): CRTCHorz in characters of 8 pixels --
+   display (7:0), back porch (14:9), sync (20:16), front porch (23:21), each "count - 1"
+   (XFree86 vmodes.c; the old code only sums them) --
+   and CRTCVert in lines -- display (10:0), back porch (16:11), sync (19:17), front porch
+   (25:20) -- as verite_recalctimings() has them; the frame at FrameBase, the pitch from the
+   FIFO size and CRTCOffset, pixels big-endian in the RISC's words. */
+static void
+verite_core_native(verite_t *v, vgacore_t *c, uint32_t ctl)
+{
+    svga_t  *svga = &v->vga.svga;
+    int      bpp;
+    switch (ctl & 15) {
+        case 1:
+        case 2:
+            bpp = 8;
+            break;
+        case 4:
+            bpp = 16;
+            break;
+        case 6:
+            bpp = 15;
+            break;
+        case 12:
+            bpp = 32;
+            break;
+        default:
+            v->core_native = 0;
+            return;
+    }
+    if ((v->chip == VERITE_V1000) && ((bpp == 15) || (bpp == 16)))
+        bpp = (bt48x_ramdac_in(0x3c8, 0, 1, v->ramdac, svga) & 0x08) ? 16 : 15;
+
+    uint32_t horz  = verite_reg(v, CRTC_HORZ);
+    uint32_t vert  = verite_reg(v, CRTC_VERT);
+    int      hdisp = (int) (horz & 0xff) + 1;
+    int      hbp   = (int) ((horz >> 9) & 63) + 1;
+    int      hsw   = (int) ((horz >> 16) & 31) + 1;
+    int      hfp   = (int) ((horz >> 21) & 7) + 1;
+    int      lines = (int) (vert & 0x7ff) + 1;
+    int      front = (int) ((vert >> 20) & 63) + 1;
+    int      sync  = (int) ((vert >> 17) & 7) + 1;
+    int      back  = (int) ((vert >> 11) & 63) + 1;
+    int      width = hdisp * 8;
+    int      total = hdisp + hfp + hsw + hbp;
+    int      vtot  = lines + front + sync + back;
+    unsigned bytes = width * ((bpp + 7) / 8);
+    unsigned fifo  = (v->chip != VERITE_V1000 && (ctl & 0x800000)) ? 256 : ((ctl & 0x10) ? 128 : 64);
+    double   hz    = 60.0 * total * 8 * vtot;
+
+    v->frame = verite_reg(v, FRAME_BASE) & 0xffffff;
+    v->pitch = ((bytes - !(v->frame & 7)) / fifo * fifo) + (verite_reg(v, CRTC_OFFSET) & 0xffff);
+    if (v->pitch < bytes)
+        v->pitch = bytes;
+
+    if (v->chip != VERITE_V1000) {
+        /* The V2x00's pixel clock PLL, as verite_recalctimings(). */
+        uint32_t pll = verite_reg(v, PCLK_PLL);
+        unsigned m = pll & 0x1ff, p = (pll >> 9) & 15, n = (pll >> 13) & 63;
+        if (m && n && p) {
+            double f = 14318180.0 * m / n / p;
+            if (pll & 0x200000)
+                f /= 2.0;
+            if (pll & 0x4000000)
+                f *= 2.0;
+            double refresh = f / ((double) total * 8 * vtot);
+            if (refresh >= 40.0 && refresh <= 200.0)
+                hz = f;
+        }
+    }
+    c->dot_clock = hz;
+    svga->clock  = (cpuclock * (double) (1ULL << 32)) / hz;
+    c->dots      = 8;
+    c->dot_div   = 1;
+    c->skew      = 0;
+
+    c->htotal          = total;
+    c->hdispend        = hdisp;
+    c->hblank_start    = hdisp;
+    c->hblank_end      = 0;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = hdisp + hfp;
+    c->hsync_end       = (hdisp + hfp + hsw) & 0x1f;
+    c->vtotal          = vtot;
+    c->vdispend        = lines;
+    c->vblank_start    = lines - 1;
+    c->vblank_end      = vtot - 1;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = lines + front;
+    c->vsync_end       = (lines + front + sync) & 0x0f;
+    c->line_compare    = 0xffff;
+    /* CRTCCtl bit 17: every line shown twice (the old renderer's displine >> 1). */
+    c->dscan           = !!(ctl & 0x20000);
+
+    c->ext.fb          = 1;
+    c->ext.spare_disp  = 1;
+    c->ext.fb_start    = v->frame;
+    c->ext.fb_step     = v->pitch;
+    c->ext.fb_swap     = (bpp == 8) ? 3 : ((bpp == 32) ? 0 : 2);
+    c->ext.pix8        = 3;
+    c->ext.hicolor     = (bpp > 8) ? bpp : 0;
+    c->ext.own_border  = 1;
+    c->ext.no_pas      = 1;
+    c->ext.border_rgb  = 0;
+    svga->bpp          = bpp;
+    v->core_native     = 1;
+    v->core_vsync_end  = lines + front + sync;
+    v->core_h[0] = hdisp, v->core_h[1] = hfp, v->core_h[2] = hsw, v->core_h[3] = hbp;
+    v->core_v[0] = lines, v->core_v[1] = front, v->core_v[2] = sync, v->core_v[3] = back;
+}
+
+static void
+verite_core_timing(svga_t *svga)
+{
+    verite_t  *v   = (verite_t *) svga->priv;
+    vgacore_t *c   = (vgacore_t *) svga->vgacore;
+    uint32_t   ctl = verite_reg(v, CRTC_CTL);
+
+    v->core_native = 0;
+    /* In VGA mode the card drives the Bt485's VGA path, whatever pixel port mode it holds. */
+    svga->bpp = 8;
+    if ((ctl & 0x1000) && !(v->mode & MODE_VGA))
+        verite_core_native(v, c, ctl);
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+verite_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+    uint32_t        *cell;
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / (c->dots * c->dot_div));
+    return cell ? (cell + (d % (c->dots * c->dot_div))) : NULL;
+}
+
+/* The Bt485's pointer, only in native mode (verite_hwcursor_draw()): latched once a frame. */
+static int
+verite_core_pointer(svga_t *svga, int line, int draw)
+{
+    verite_t        *v = (verite_t *) svga->priv;
+    const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+    hwcursor_t      *h = &svga->dac_hwcursor_latch;
+    int              row;
+    int              size;
+    uint32_t         buf[64];
+
+    if (v->core_frame != c->frame) {
+        v->core_frame = c->frame;
+        *h            = svga->dac_hwcursor;
+        if (v->chip != VERITE_V1000)
+            h->cur_xsize = h->cur_ysize = 64;
+    }
+    row = line - h->y;
+    if (!v->core_native || !h->ena || (row < 0) || (row >= h->cur_ysize))
+        return 0;
+    if (!draw)
+        return 1;
+    size = h->cur_xsize;
+    if ((size <= 0) || (size > 64))
+        return 1;
+    if (v->chip != VERITE_V1000) {
+        /* The V2x00's cursor in its memory at CursorBase, as verite_hwcursor_draw(). */
+        uint8_t       *cd   = bt48x_cursor64_data(v->ramdac);
+        const uint8_t *ram  = svga->vram;
+        uint32_t       base = verite_reg(v, CURSOR_BASE) & 0xfffc00;
+        for (int k = 0; k < 8; k++) {
+            uint32_t a            = base + 16 * (63 - row) + k;
+            cd[row * 8 + k]       = ram[(a ^ 3) & (v->vram_size - 1)];
+            cd[512 + row * 8 + k] = ram[((a + 8) ^ 3) & (v->vram_size - 1)];
+        }
+    }
+    for (int i = 0; i < size; i++) {
+        const uint32_t *o = verite_core_dot(svga, h->x + i);
+        buf[i]            = o ? *o : 0;
+    }
+    bt48x_cursor_line(svga, row, 0, buf, size);
+    for (int i = 0; i < size; i++) {
+        uint32_t *o = verite_core_dot(svga, h->x + i);
+        if (o)
+            *o = buf[i];
+    }
+    return 1;
+}
+
+static void
+verite_core_init(verite_t *v)
+{
+    svga_t    *svga = &v->vga.svga;
+    vgacore_t *c;
+
+    /* No VGA retrace interrupt: the old code wires none (INTA is the RISC's). */
+    vgacore_init(svga, VGACORE_NO_IRQ);
+    c              = (vgacore_t *) svga->vgacore;
+    c->timing_hook = verite_core_timing;
+    c->pointer     = verite_core_pointer;
+    c->card        = v;
+    v->core_frame  = -1;
+    svga_recalctimings(svga);
+}
+
 static void
 verite_redraw(void *priv)
 {
-    verite_t *v            = priv;
+    verite_t *v = priv;
+    if (v->on_core) {
+        vgacore_invalidate(&v->vga.svga);
+        return;
+    }
     v->vga.svga.fullchange = v->vga.svga.monitor->mon_changeframecount;
 }
 
@@ -313,6 +530,36 @@ verite_ext_read(void *priv, uint8_t reg, uint8_t len)
        bits 23:22 (01 front porch, 11 sync, 10 back porch), the scan lines left
        in 21:11, the horizontal state in 10:9. Windows 98's rend.drv waits for
        the vertical sync bits before it moves the frame base. */
+    if (v->on_core) {
+        /* The core's beam: the same states from its counters. */
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+        int              hc;
+        int              vc;
+        vgacore_beam(svga, &hc, &vc);
+        native = v->core_native;
+        if (native) {
+            /* CRTCStatus: 7:0 characters left in the current horizontal section, 10:9 its
+               state, 21:11 lines left in the current vertical section, 23:22 its state -- 0
+               active, 1 front porch, 3 sync, 2 back porch. */
+            static const uint32_t state[4] = { 0, 1, 3, 2 };
+            int                   h = hc;
+            int                   y = vc;
+            int                   i;
+            for (i = 0; (i < 3) && (h >= v->core_h[i]); i++)
+                h -= v->core_h[i];
+            status |= ((uint32_t) (v->core_h[i] - h) & 0xff) | (state[i] << 9);
+            for (i = 0; (i < 3) && (y >= v->core_v[i]); i++)
+                y -= v->core_v[i];
+            status |= (((uint32_t) (v->core_v[i] - y) & 0x7ff) << 11) | (state[i] << 22);
+        } else {
+            if (vgacore_vretrace(svga))
+                status = 3u << 22;
+            else if (vc >= c->vdispend)
+                status = (vc < c->vsync_start ? 1u : 2u) << 22;
+            if ((hc >= c->hdispend) || (vc >= c->vdispend))
+                status |= 1u << 9;
+        }
+    } else {
     if (svga->cgastat & 8)
         status = 3u << 22;
     else if (svga->vc >= svga->dispend)
@@ -321,6 +568,7 @@ verite_ext_read(void *priv, uint8_t reg, uint8_t len)
         status |= 1u << 9;
     if (native && (svga->vc < svga->dispend))
         status |= ((uint32_t) (svga->dispend - svga->vc) & 0x7ff) << 11;
+    }
 
     uint32_t value = 0;
     for (unsigned i = 0; i < len; i++) {
@@ -509,6 +757,8 @@ verite_vin_field(void *priv)
                     uint32_t a                         = ((addr + i + order[k]) & mask) ^ 3;
                     v->vga.svga.vram[a]                = v->vin_line[i + k];
                     v->vga.svga.changedvram[a >> 12] = v->vga.svga.monitor->mon_changeframecount;
+                    if (v->on_core)
+                        vgacore_mark(&v->vga.svga, a);
                 }
             }
         }
@@ -622,6 +872,8 @@ verite_vram_write(verite_t *v, uint32_t addr, uint8_t value)
     addr                                = (addr ^ v->endian) & (v->vram_size - 1);
     v->vga.svga.vram[addr]              = value;
     v->vga.svga.changedvram[addr >> 12] = v->vga.svga.monitor->mon_changeframecount;
+    if (v->on_core)
+        vgacore_mark(&v->vga.svga, addr);
 }
 
 static uint8_t
@@ -1059,9 +1311,13 @@ verite_init(const device_t *info)
             v->vpx = vpx3225_init(i2c_gpio_get_bus(v->i2c), VPX3225_I2C_ADDR, v->vin);
         }
     }
-    v->vga.svga.dac_hwcursor_draw = verite_hwcursor_draw;
     v->vga.svga.ramdac            = v->ramdac;
     v->vga.svga.vsync_callback    = verite_vsync;
+    v->on_core                    = !vgacore_legacy_forced();
+    if (v->on_core)
+        verite_core_init(v);
+    else
+        v->vga.svga.dac_hwcursor_draw = verite_hwcursor_draw;
     mem_mapping_add(&v->linear, 0, 0, linear_read, NULL, NULL, linear_write, NULL, NULL,
                     NULL, MEM_MAPPING_EXTERNAL, v);
     mem_mapping_add(&v->banked, 0xa0000, 0x10000, banked_read, NULL, NULL, banked_write, NULL, NULL,
@@ -1106,6 +1362,8 @@ verite_close(void *priv)
     mem_mapping_disable(&v->banked);
     mem_mapping_disable(&v->mmio);
     mem_mapping_disable(&v->bios.mapping);
+    if (v->on_core)
+        vgacore_close(&v->vga.svga);
     svga_close(&v->vga.svga);
     if (v->ddc)
         ddc_close(v->ddc);

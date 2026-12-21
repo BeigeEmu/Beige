@@ -242,6 +242,8 @@ typedef struct vgacore_t {
         uint32_t fb_start;    /* ... the byte of vram[] it starts at (2: a multiple of 4), latched at vertical retrace; may
                                  be changed at any time */
         uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
+        int      fb_swap;     /* ... and the display reads byte b of it from b ^ fb_swap within its 32-bit word (1-3): the
+                                 Verite's RISC keeps pixels big-endian in a little-endian word (3 at 8 bpp, 2 at 16) */
         int      pan_off;     /* 256 colours and up, pix4p 2: AR13 does nothing (a path past the panning) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2; 2: in bits 0-2 */
         int      pan_add;     /* 16-colour graphics: dots the picture stands further left than AR13 says */
