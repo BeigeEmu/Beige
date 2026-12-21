@@ -28114,7 +28114,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_NIC | MACHINE_ACPI | MACHINE_USB | MACHINE_SBLINK,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_NIC | MACHINE_ACPI | MACHINE_USB | MACHINE_SBLINK | MACHINE_ECC,
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
@@ -28164,7 +28164,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_SBLINK,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_ACPI | MACHINE_USB | MACHINE_SBLINK | MACHINE_ECC,
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
@@ -28314,7 +28314,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PS2_AGP | MACHINE_BUS_USB,
-        .flags     = MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_ACPI | MACHINE_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SCSI | MACHINE_ACPI | MACHINE_USB | MACHINE_ECC,
         .ram       = {
             .min  = 16384,
             .max  = 2097152,
