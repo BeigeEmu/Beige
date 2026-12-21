@@ -93,6 +93,29 @@ std::shared_ptr<MediaMenu> MediaMenu::ptr;
 
 static QSize pixmap_size(16, 16);
 
+/* The icon of a drive or device on its submenu, grayed when the drive is
+   empty or the device disconnected, as on the status bar. */
+static QIcon
+submenuIcon(const QString &name, bool empty)
+{
+    return getIconWithIndicator(getMediaIcon(name, MediaIcon::Drive), pixmap_size, empty ? QIcon::Disabled : QIcon::Normal, None);
+}
+
+/* A separator shows only when the group before it has a visible entry. Qt
+   would hide the others by itself, but not on macOS, where that is off. */
+static void
+updateSeparators(const QMenu *menu)
+{
+    bool shown = false;
+    for (auto *action : menu->actions()) {
+        if (action->isSeparator()) {
+            action->setVisible(shown);
+            shown = false;
+        } else
+            shown = shown || action->isVisible();
+    }
+}
+
 /* Archives that media can be mounted from, as libarchive reads them. */
 static const QStringList archive_extensions = {
     "7z", "cab", "cpio", "lha", "lzh", "rar", "tar", "taz", "tb2", "tbz", "tbz2", "tgz", "tlz", "txz", "tz2", "tzst", "xar", "zip",
@@ -748,6 +771,7 @@ MediaMenu::refresh(QMenu *parentMenu)
         mdUpdateMenu(i);
     });
 
+    parentMenu->addSeparator();
     netMenus.clear();
     MachineStatus::iterateNIC([this, parentMenu](int i) {
         auto *menu    = parentMenu->addMenu("");
@@ -757,7 +781,10 @@ MediaMenu::refresh(QMenu *parentMenu)
         netMenus[i] = menu;
         nicUpdateMenu(i);
     });
+
+    parentMenu->addSeparator();
     parentMenu->addAction(tr("Clear image &history"), [this]() { clearImageHistory(); });
+    updateSeparators(parentMenu);
 }
 
 /* The #BEIGE-MEDIA name of a kind of drive. */
@@ -1271,6 +1298,7 @@ MediaMenu::cassetteUpdateMenu()
     recordMenu->setChecked(isSaving);
     playMenu->setChecked(!isSaving);
 
+    cassetteMenu->setIcon(submenuIcon(QStringLiteral("cassette"), name.isEmpty()));
     cassetteMenu->setTitle(tr("C&assette: %1").arg(name.isEmpty() ? tr("(empty)") : name));
     cassetteMenu->setToolTip(tr("Cassette: %1").arg(name.isEmpty() ? tr("(empty)") : name));
 
@@ -1323,6 +1351,7 @@ MediaMenu::cartridgeUpdateMenu(int i)
     auto         *ejectMenu = dynamic_cast<QAction *>(childs[cartridgeEjectPos]);
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
+    menu->setIcon(submenuIcon(QStringLiteral("cartridge"), name.isEmpty()));
     menu->setTitle(tr("Car&tridge %1: %2").arg(QString::number(i + 1), name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("Cartridge %1: %2").arg(QString::number(i + 1), name.isEmpty() ? tr("(empty)") : name));
 
@@ -1439,6 +1468,7 @@ MediaMenu::floppyUpdateMenu(int i)
     }
 
     int type = fdd_get_type(&drives[i]);
+    floppyMenus[i]->setIcon(submenuIcon(icon_name, name.isEmpty()));
     floppyMenus[i]->setTitle(tr("&Floppy %1 (%2): %3").arg(QString::number(i + 1), fdd_getname(type), name.isEmpty() ? tr("(empty)") : name));
     floppyMenus[i]->setToolTip(tr("Floppy %1 (%2): %3").arg(QString::number(i + 1), fdd_getname(type), name.isEmpty() ? tr("(empty)") : name));
 }
@@ -1824,6 +1854,7 @@ MediaMenu::cdromUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(icon_name, name.isEmpty()));
     menu->setTitle(tr("&CD-ROM %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name2));
     menu->setToolTip(tr("CD-ROM %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name2));
 }
@@ -1913,6 +1944,7 @@ MediaMenu::moUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(QStringLiteral("mo"), name.isEmpty()));
     menu->setTitle(tr("&MO %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("MO %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
 
@@ -1962,6 +1994,7 @@ MediaMenu::rdiskUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(icon_name, name.isEmpty()));
     menu->setTitle(tr("&Removable disk %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("Removable disk %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
 
@@ -2098,6 +2131,7 @@ MediaMenu::tapeUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(QStringLiteral("tape"), name.isEmpty()));
     menu->setTitle(tr("&Tape %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("Tape %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
 
@@ -2171,6 +2205,7 @@ MediaMenu::mdUpdateMenu(int i)
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
 
+    menu->setIcon(submenuIcon(QStringLiteral("md"), name.isEmpty()));
     menu->setTitle(tr("&MD DATA %1 (%2): %3").arg(QString::number(i + 1), "SCSI", name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("MD DATA %1 (%2): %3").arg(QString::number(i + 1), "SCSI", name.isEmpty() ? tr("(empty)") : name));
 
@@ -2234,6 +2269,7 @@ MediaMenu::nicUpdateMenu(int i)
     auto *connectedAction = dynamic_cast<QAction *>(childs[netDisconnPos]);
     connectedAction->setChecked(network_is_connected(i));
 
+    menu->setIcon(submenuIcon(QStringLiteral("network"), !network_is_connected(i)));
     menu->setTitle(tr("&NIC %1 (%2) %3").arg(QString::number(i + 1), netType, devName));
     menu->setToolTip(tr("NIC %1 (%2) %3").arg(QString::number(i + 1), netType, devName));
 }

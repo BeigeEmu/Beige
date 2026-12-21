@@ -1891,6 +1891,8 @@ MediaMenu::Rebuild(BMenu *media_menu)
         }
     }
 
+    add_separator(media_menu);
+
     /* One submenu per network card, with its "Connected" switch. */
     for (int i = 0; i < NET_CARD_MAX; i++) {
         if (!network_dev_available(i))
@@ -1910,6 +1912,7 @@ MediaMenu::Rebuild(BMenu *media_menu)
         media_menu->AddItem(sub);
     }
 
+    add_separator(media_menu);
     add_item(media_menu, "Clear image history", new BMessage(MSG_MM_CLEAR_HISTORY));
 
     set_targets(media_menu, BMessenger(impl->window));
