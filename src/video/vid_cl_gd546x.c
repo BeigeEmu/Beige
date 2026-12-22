@@ -471,8 +471,20 @@ static inline void
 laguna_mark(laguna_t *dev, uint32_t addr)
 {
     dev->svga.changedvram[(addr & dev->vram_mask) >> 12] = dev->svga.monitor->mon_changeframecount;
+    if (dev->core)
+        vgacore_mark(&dev->svga, addr & dev->vram_mask);
     if ((addr >= dev->tex_lo) && (addr < dev->tex_hi))
         dev->tex_valid = 0; /* the cached texture map was written */
+}
+
+/* A register of the card's own that changes the display: on the new core
+   the beam's line so far is drawn the old way first. */
+static void
+laguna_recalc(laguna_t *dev)
+{
+    if (dev->core)
+        vgacore_catch_up(&dev->svga);
+    svga_recalctimings(&dev->svga);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -670,7 +682,7 @@ laguna_update_irq(laguna_t *dev)
     if (dev->mmio[0x112] & 0x08)
         irq = dev->vp_ext_irq || dev->pf_irq;
     else
-        irq = svga_vert_int_active(&dev->svga) || dev->pf_irq;
+        irq = (dev->core ? dev->core_irq : svga_vert_int_active(&dev->svga)) || dev->pf_irq;
 
     if (irq)
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
@@ -704,7 +716,7 @@ laguna_vblank_start(svga_t *svga)
         dev->mbuf_pending = 0;
         dev->mbuf_ctrl &= ~0x01;
         dev->mbuf_bsd_wait = (dev->mbuf_ctrl >> 4) & 3;
-        svga_recalctimings(svga);
+        laguna_recalc(dev);
     }
     /* video window register loads complete at vertical blank; while a
        window is on every line is drawn again (its source changes) */
@@ -952,6 +964,7 @@ laguna_recalctimings(svga_t *svga)
 }
 
 static inline uint32_t laguna_vw32(const laguna_t *dev, int w, int r);
+static void            laguna_overlays(laguna_t *dev, uint32_t memaddr, uint32_t *p, int line, int poll);
 static inline uint32_t laguna_vw16(const laguna_t *dev, int w, int r);
 
 /* ------------------------------------------------------------------------ */
@@ -1307,20 +1320,43 @@ laguna_core_irq(svga_t *svga, int out)
     laguna_update_irq(dev);
 }
 
-/* Anything that changes the picture outside the VGA's registers: what the
-   beam passed is drawn as it was, the rest the new way. */
-static void
-laguna_core_catch_up(laguna_t *dev)
-{
-    if (dev->core)
-        vgacore_catch_up(&dev->svga);
-}
-
 static void
 laguna_core_changed(laguna_t *dev)
 {
     if (dev->core)
         vgacore_invalidate(&dev->svga);
+}
+
+/* The beam, for the status registers: the scan line, vertical blank (from
+   the end of the display to the next frame) and vertical sync. */
+static int
+laguna_scanline(laguna_t *dev)
+{
+    int hc, vc;
+
+    if (!dev->core)
+        return dev->svga.vc;
+    vgacore_beam(&dev->svga, &hc, &vc);
+    return vc;
+}
+
+static int
+laguna_in_vblank(laguna_t *dev)
+{
+    int hc, vc;
+
+    if (!dev->core)
+        return !dev->svga.dispon;
+    vgacore_beam(&dev->svga, &hc, &vc);
+    return vc >= ((vgacore_t *) dev->svga.vgacore)->vdispend;
+}
+
+static int
+laguna_in_vsync(laguna_t *dev)
+{
+    if (!dev->core)
+        return !!(dev->svga.cgastat & 0x08);
+    return vgacore_vretrace(&dev->svga);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1383,12 +1419,190 @@ laguna_update_shadow(laguna_t *dev)
                       ((svga->miscout & 0x01) ? 0x100 : 0);
 }
 
+/* The VGA ports on the new core: the standard registers are the core's
+   (given the port as the CPU wrote it, as the core decodes 3Bx/3Dx itself),
+   the extended ones the card's. The indexes keep all their bits. */
+static void
+laguna_core_out(laguna_t *dev, uint16_t raw, uint8_t val)
+{
+    svga_t   *svga = &dev->svga;
+    uint16_t  addr = raw;
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    if ((addr == 0x3c0) && svga->attrff && ((svga->attraddr & 0x1f) == 0x13) && (val & 0x0f))
+        laguna_log("Laguna: AR13 <- %02x @%04x:%08x\n", val, CS, cpu_state.pc);
+
+    switch (addr) {
+        case 0x3c2:
+            vgacore_out(raw, val, svga);
+            laguna_update_shadow(dev);
+            return;
+
+        case 0x3c4:
+            svga->seqaddr = val;
+            return;
+
+        case 0x3c5:
+            if (svga->seqaddr < 0x05)
+                break;
+            switch (svga->seqaddr) {
+                case 0x06: /* read only: 12h */
+                    return;
+                case 0x07:
+                    vgacore_catch_up(svga);
+                    svga->seqregs[0x07] = val & 0x01;
+                    svga->packed_chain4 = val & 0x01;
+                    laguna_recalc_banking(dev);
+                    vgacore_path_changed(svga);
+                    laguna_recalc(dev);
+                    return;
+                case 0x0b:
+                case 0x0c:
+                case 0x0d:
+                case 0x0e:
+                case 0x1b:
+                case 0x1c:
+                case 0x1d:
+                case 0x1e:
+                    vgacore_catch_up(svga);
+                    svga->seqregs[svga->seqaddr] = val;
+                    laguna_recalc(dev);
+                    return;
+                case 0x18:
+                    laguna_sg_write(dev, val);
+                    return;
+                case 0x19:
+                case 0x1a:
+                    return;
+                default:
+                    svga->seqregs[svga->seqaddr] = val;
+                    return;
+            }
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (dev->pal_state & 0x08) {
+                vgacore_catch_up(svga);
+                laguna_ext_dac_write(dev, addr, val);
+                return;
+            }
+            break;
+
+        case 0x3ce:
+            svga->gdcaddr = val;
+            laguna_update_shadow(dev);
+            return;
+
+        case 0x3cf:
+            if (svga->gdcaddr >= 0x09) {
+                if (svga->gdcaddr <= 0x0b) {
+                    svga->gdcreg[svga->gdcaddr] = val;
+                    laguna_recalc_banking(dev);
+                    vgacore_path_changed(svga);
+                }
+                return;
+            }
+            vgacore_out(raw, val, svga);
+            if (svga->gdcaddr == 6) {
+                laguna_recalc_mapping(dev);
+                laguna_update_shadow(dev);
+            }
+            return;
+
+        case 0x3d4:
+            svga->crtcreg = val;
+            return;
+
+        case 0x3d5:
+            if (svga->crtcreg <= 0x18) {
+                uint8_t old = svga->crtc[0x11];
+
+                vgacore_out(raw, val, svga);
+                if ((svga->crtcreg == 0x11) && ((old ^ svga->crtc[0x11]) & 0x30))
+                    laguna_log("Laguna: CR11 %02x -> %02x @%04x:%08x\n", old, svga->crtc[0x11], CS, cpu_state.pc);
+                if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
+                    laguna_core_start(dev, svga->crtcreg == 0x0d);
+                    if (((vgacore_t *) svga->vgacore)->ext.fb)
+                        laguna_recalc(dev);
+                }
+                return;
+            }
+            if ((svga->crtcreg == 0x22) || (svga->crtcreg == 0x24) || (svga->crtcreg == 0x26))
+                return;
+            if (svga->crtc[svga->crtcreg] != val) {
+                vgacore_catch_up(svga);
+                svga->crtc[svga->crtcreg] = val;
+                if (svga->crtcreg < 0x20)
+                    laguna_recalc(dev);
+            }
+            return;
+
+        default:
+            break;
+    }
+
+    vgacore_out(raw, val, svga);
+}
+
+static uint8_t
+laguna_core_in(laguna_t *dev, uint16_t raw)
+{
+    svga_t   *svga = &dev->svga;
+    uint16_t  addr = raw;
+
+    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        addr ^= 0x60;
+
+    switch (addr) {
+        case 0x3c4:
+            return svga->seqaddr;
+        case 0x3c5:
+            if (svga->seqaddr == 0x06)
+                return 0x12;
+            if (svga->seqaddr >= 0x05)
+                return svga->seqregs[svga->seqaddr];
+            break;
+        case 0x3c9:
+            if (dev->pal_state & 0x08)
+                return laguna_ext_dac_read(dev);
+            break;
+        case 0x3ce:
+            return svga->gdcaddr;
+        case 0x3cf:
+            if ((svga->gdcaddr >= 0x09) && (svga->gdcaddr <= 0x0b))
+                return svga->gdcreg[svga->gdcaddr];
+            if (svga->gdcaddr > 0x0b)
+                return 0xff;
+            break;
+        case 0x3d4:
+            return svga->crtcreg;
+        case 0x3d5:
+            if ((svga->crtcreg > 0x18) && (svga->crtcreg != 0x22) && (svga->crtcreg != 0x24) && (svga->crtcreg != 0x26))
+                return svga->crtc[svga->crtcreg];
+            if (svga->crtcreg > 0x3f)
+                return svga->crtc[svga->crtcreg];
+            break;
+        default:
+            break;
+    }
+    return vgacore_in(raw, svga);
+}
+
 static void
 laguna_out(uint16_t addr, uint8_t val, void *priv)
 {
     laguna_t *dev  = (laguna_t *) priv;
     svga_t   *svga = &dev->svga;
     uint8_t   old;
+
+    if (dev->core) {
+        laguna_core_out(dev, addr, val);
+        return;
+    }
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1402,7 +1616,7 @@ laguna_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3c2:
             svga_out(addr, val, svga);
             laguna_update_shadow(dev);
-            svga_recalctimings(svga);
+            laguna_recalc(dev);
             return;
 
         case 0x3c5:
@@ -1414,7 +1628,7 @@ laguna_out(uint16_t addr, uint8_t val, void *priv)
                         svga->seqregs[0x07] = val & 0x01;
                         svga->packed_chain4 = val & 0x01;
                         laguna_recalc_banking(dev);
-                        svga_recalctimings(svga);
+                        laguna_recalc(dev);
                         return;
                     case 0x0b:
                     case 0x0c:
@@ -1425,7 +1639,7 @@ laguna_out(uint16_t addr, uint8_t val, void *priv)
                     case 0x1d:
                     case 0x1e:
                         svga->seqregs[svga->seqaddr] = val;
-                        svga_recalctimings(svga);
+                        laguna_recalc(dev);
                         return;
                     case 0x18:
                         laguna_sg_write(dev, val);
@@ -1492,10 +1706,10 @@ laguna_out(uint16_t addr, uint8_t val, void *priv)
                 if ((svga->crtcreg < 0x0e) || (svga->crtcreg > 0x10)) {
                     if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d)) {
                         svga->fullchange = 3;
-                        svga_recalctimings(svga);
+                        laguna_recalc(dev);
                     } else {
                         svga->fullchange = svga->monitor->mon_changeframecount;
-                        svga_recalctimings(svga);
+                        laguna_recalc(dev);
                     }
                 }
             }
@@ -1514,6 +1728,9 @@ laguna_in(uint16_t addr, void *priv)
     laguna_t *dev  = (laguna_t *) priv;
     svga_t   *svga = &dev->svga;
     uint8_t   ret;
+
+    if (dev->core)
+        return laguna_core_in(dev, addr);
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1620,8 +1837,16 @@ laguna_vga_write(uint32_t addr, uint8_t val, void *priv)
         cycles -= video_timing_get(&svga->timing)->write_b;
         svga->vram[a] = val;
         svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
-    } else if (laguna_packed(svga))
-        svga_write_linear(laguna_packed_addr(svga, addr), val, svga);
+        if (dev->core)
+            vgacore_mark(svga, a);
+    } else if (laguna_packed(svga)) {
+        if (dev->core) {
+            cycles -= video_timing_get(&svga->timing)->write_b;
+            vgacore_write_at(svga, laguna_packed_addr(svga, addr), val);
+        } else
+            svga_write_linear(laguna_packed_addr(svga, addr), val, svga);
+    } else if (dev->core)
+        vgacore_write(addr, val, svga);
     else
         svga_write(addr, val, svga);
 }
@@ -1635,7 +1860,9 @@ laguna_vga_writew(uint32_t addr, uint16_t val, void *priv)
     if (laguna_packed(svga)) {
         laguna_vga_write(addr, val & 0xff, priv);
         laguna_vga_write(addr + 1, val >> 8, priv);
-    } else
+    } else if (((const laguna_t *) svga->priv)->core)
+        vgacore_writew(addr, val, svga);
+    else
         svga_writew(addr, val, svga);
 }
 
@@ -1648,7 +1875,9 @@ laguna_vga_writel(uint32_t addr, uint32_t val, void *priv)
     if (laguna_packed(svga)) {
         laguna_vga_writew(addr, val & 0xffff, priv);
         laguna_vga_writew(addr + 2, val >> 16, priv);
-    } else
+    } else if (((const laguna_t *) svga->priv)->core)
+        vgacore_writel(addr, val, svga);
+    else
         svga_writel(addr, val, svga);
 }
 
@@ -1664,8 +1893,15 @@ laguna_vga_read(uint32_t addr, void *priv)
         cycles -= video_timing_get(&svga->timing)->read_b;
         return svga->vram[laguna_packed_addr(svga, addr) & dev->vram_mask];
     }
-    if (laguna_packed(svga))
+    if (laguna_packed(svga)) {
+        if (dev->core) {
+            cycles -= video_timing_get(&svga->timing)->read_b;
+            return vgacore_read_at(svga, laguna_packed_addr(svga, addr));
+        }
         return svga_read_linear(laguna_packed_addr(svga, addr), svga);
+    }
+    if (dev->core)
+        return vgacore_read(addr, svga);
     return svga_read(addr, svga);
 }
 
@@ -1677,6 +1913,8 @@ laguna_vga_readw(uint32_t addr, void *priv)
 
     if (laguna_packed(svga))
         return laguna_vga_read(addr, priv) | (laguna_vga_read(addr + 1, priv) << 8);
+    if (((const laguna_t *) svga->priv)->core)
+        return vgacore_readw(addr, svga);
     return svga_readw(addr, svga);
 }
 
@@ -1688,6 +1926,8 @@ laguna_vga_readl(uint32_t addr, void *priv)
 
     if (laguna_packed(svga))
         return laguna_vga_readw(addr, priv) | (laguna_vga_readw(addr + 2, priv) << 16);
+    if (((const laguna_t *) svga->priv)->core)
+        return vgacore_readl(addr, svga);
     return svga_readl(addr, svga);
 }
 
@@ -2163,7 +2403,7 @@ laguna_cfg_write(laguna_t *dev, int addr, uint8_t val)
             if ((old ^ dev->vs_control) & VSC_EXT_DISP) {
                 laguna_update_cursor(dev);
                 svga->fullchange = svga->monitor->mon_changeframecount;
-                svga_recalctimings(svga);
+                laguna_recalc(dev);
             }
             break;
         }
@@ -3651,11 +3891,11 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             return;
         case 0x84:
             svga->seqregs[0x0e] = val;
-            svga_recalctimings(svga);
+            laguna_recalc(dev);
             return;
         case 0x88:
             svga->seqregs[0x1e] = val;
-            svga_recalctimings(svga);
+            laguna_recalc(dev);
             return;
         case 0x8c:
             dev->bclk = val;
@@ -3704,7 +3944,7 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
         case 0xc0:
             dev->format = laguna_r16(dev, 0xc0);
             svga->fullchange = svga->monitor->mon_changeframecount;
-            svga_recalctimings(svga);
+            laguna_recalc(dev);
             laguna_update_cursor(dev);
             break;
         case 0xe0:
@@ -3728,7 +3968,7 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             break;
         case 0xea:
             dev->dttc = laguna_r16(dev, 0xea);
-            svga_recalctimings(svga);
+            laguna_recalc(dev);
             break;
         case 0x144:
             /* The secondary start address takes effect at the next vertical
@@ -3742,7 +3982,7 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
                switch PF_STATUS_3D bit 3 and WAIT_ON_!ARM see, cleared at VBLANK */
             dev->mbuf_ctrl    = (dev->mbuf_ctrl & 0xc0) | (dev->mmio[0x148] & 0x33);
             dev->mbuf_pending = dev->mbuf_ctrl & 0x01;
-            svga_recalctimings(svga);
+            laguna_recalc(dev);
             break;
         case 0x112:
             /* V-Port Mode 23:16: bit 18 a strobe clearing the external
@@ -3773,7 +4013,7 @@ laguna_low_write8(laguna_t *dev, int reg, uint8_t val)
             break;
         case 0x2c4:
             dev->tile_ctrl65 = laguna_r16(dev, 0x2c4);
-            svga_recalctimings(svga);
+            laguna_recalc(dev);
             break;
         default:
             break;
@@ -3828,15 +4068,15 @@ laguna_low_read8(laguna_t *dev, int reg)
         case 0xb0:
             return dev->pal_state | ((svga->dac_pos) & 3);
         case 0x140:
-            return svga->vc & 0xff;
+            return laguna_scanline(dev) & 0xff;
         case 0x141:
-            return (svga->vc >> 8) & 0x0f;
+            return (laguna_scanline(dev) >> 8) & 0x0f;
         case 0x148: {
             /* bit 7 VBLANK (from the end of the display to the next frame);
                bit 6 VSYNC, set by its leading edge and cleared by its end or
                by reading this register (HRM 4.36) */
-            uint8_t ret = (dev->mbuf_ctrl & 0x33) | (svga->dispon ? 0x00 : 0x80);
-            if ((svga->cgastat & 0x08) && !dev->mbuf_vs_read) {
+            uint8_t ret = (dev->mbuf_ctrl & 0x33) | (laguna_in_vblank(dev) ? 0x80 : 0x00);
+            if (laguna_in_vsync(dev) && !dev->mbuf_vs_read) {
                 ret |= 0x40;
                 dev->mbuf_vs_read = 1;
             }
@@ -3982,7 +4222,7 @@ laguna_pf_events(laguna_t *dev)
 {
     uint32_t ev = 0;
 
-    if (dev->svga.cgastat & 0x08)
+    if (laguna_in_vsync(dev))
         ev |= 0x003; /* CRT_VSYNC, CRT_EVSYNC */
     if (dev->line_cmp_flag)
         ev |= 0x004;
@@ -6429,6 +6669,7 @@ laguna_gpu_run(laguna_t *dev)
                 memcpy(dev->svga.vram + lo, stage + lo, n);
                 for (uint32_t a = lo & ~0xfffu; a < lo + n; a += 0x1000)
                     dev->svga.changedvram[a >> 12] = dev->svga.monitor->mon_changeframecount;
+                laguna_core_changed(dev);
                 if ((lo < dev->tex_hi) && ((lo + n) > dev->tex_lo))
                     dev->tex_valid = 0;
             }
@@ -6912,7 +7153,7 @@ laguna_pf_status(laguna_t *dev)
 {
     uint32_t ret = 0;
 
-    if (dev->svga.cgastat & 0x08)
+    if (laguna_in_vsync(dev))
         ret |= 0x03;
     if (dev->line_cmp_flag)
         ret |= 0x04;
@@ -7113,6 +7354,8 @@ laguna_reset_regs(laguna_t *dev)
     dev->pf_int_en          = 0;
     dev->hp_need            = 0;
     svga->vert_int          = 0;
+    dev->core_irq           = 0;
+    dev->core_frame         = -1;
 
     /* VCLK reset values (HRM 4.24) */
     svga->seqregs[0x0b] = 0x3b;
@@ -7268,6 +7511,24 @@ laguna_init(const device_t *info)
     dev->svga.vblank_start       = laguna_vblank_start;
     dev->svga.dac_render_post    = laguna_vw_render;
     dev->svga.vsync_callback     = laguna_vsync;
+    /* The new VGA core, unless the old one is asked for (Preferences >
+       Cores, BEIGE_VGA_LEGACY_CORE). */
+    dev->core = !vgacore_legacy_forced();
+    if (dev->core) {
+        vgacore_t *c;
+
+        dev->svga.dac_render_post = NULL;
+        dev->svga.vert_int_update = NULL;
+        vgacore_init(&dev->svga, 0);
+        c              = (vgacore_t *) dev->svga.vgacore;
+        c->card        = dev;
+        c->clock_hz    = laguna_core_clock;
+        c->timing_hook = laguna_core_timing;
+        c->pointer     = laguna_core_pointer;
+        c->irq_hook    = laguna_core_irq;
+        dev->core_frame = -1;
+        svga_recalctimings(&dev->svga);
+    }
     mem_mapping_set_handler(&dev->svga.mapping, laguna_vga_read, laguna_vga_readw, laguna_vga_readl,
                             laguna_vga_write, laguna_vga_writew, laguna_vga_writel);
 
@@ -7335,6 +7596,8 @@ laguna_close(void *priv)
         vinput_close(dev->vin);
     }
     saa711x_close(dev->decoder);
+    if (dev->core)
+        vgacore_close(&dev->svga);
     svga_close(&dev->svga);
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
@@ -7350,6 +7613,8 @@ laguna_reset(void *priv)
 
     laguna_3d_sync(dev);
     io_removehandler(0x03c0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
+    if (dev->core)
+        vgacore_reset(&dev->svga);
     laguna_reset_regs(dev);
     laguna_recalc_mapping(dev);
     saa711x_reset(dev->decoder); /* Beige */
