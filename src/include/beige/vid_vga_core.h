@@ -244,6 +244,11 @@ typedef struct vgacore_t {
         uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
         int      fb_swap;     /* ... and the display reads byte b of it from b ^ fb_swap within its 32-bit word (1-3): the
                                  Verite's RISC keeps pixels big-endian in a little-endian word (3 at 8 bpp, 2 at 16) */
+        int      fb_mapped;   /* ... and every 32-bit word of it is read where the card's fb_map hook says (the Rage
+                                 128's tiled scanout) */
+        uint32_t fb_mask;     /* ... and the display reaches vram[] through this mask of 32-bit word addresses (0: the
+                                 memory's size; a card that keeps display-only copies past it, the Rage 128's GPU
+                                 snapshots) */
         int      pan_off;     /* 256 colours and up, pix4p 2: AR13 does nothing (a path past the panning) */
         int      pan_lo;      /* 256 colours and up: AR13 counts pixels in bits 0-1, not 1-2; 2: in bits 0-2 */
         int      pan_add;     /* 16-colour graphics: dots the picture stands further left than AR13 says */
@@ -327,6 +332,9 @@ typedef struct vgacore_t {
        hook to change its dots through vgacore_char_cell(). With keep_idx set at the first call the
        second has the dots' DAC indexes in line_idx as well. */
     int    (*pointer)(struct svga_t *svga, int line, int draw);
+    /* With ext.fb_mapped: the 32-bit word of vram[] the display reads for the linear word address
+       ma (fb_start / 4 and on, fb_step bytes a line). Called for each word, from the display only. */
+    uint32_t (*fb_map)(struct svga_t *svga, uint32_t ma);
 
     /* A card that remaps the picture (the P70's plasma panel): with keep_idx
        set, line_idx holds every dot's attribute controller output (DAC

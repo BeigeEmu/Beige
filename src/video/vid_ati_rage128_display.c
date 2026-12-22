@@ -39,6 +39,11 @@
 #include "cpu.h"
 #include <beige/vid_ati_rage128.h>
 #include <beige/vid_ati_rage128_regs.h>
+#include <beige/vid_vga_core.h>
+
+static void rage128_core_vsync(rage128_t *dev);
+
+static void rage128_recalctimings_apply(rage128_t *dev);
 
 /* Guest CPU name and speed for the telemetry header. It lives here
    because the segment macros in cpu.h clash with the GPU file, which
@@ -516,8 +521,12 @@ rage128_dac_off(uint32_t dac_cntl, uint8_t pmcsr)
 static void
 rage128_ramdac_apply(rage128_t *dev)
 {
-    svga_set_ramdac_type(&dev->svga,
-                         (dev->dac_cntl & RAGE128_DAC_8BIT_EN) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    const int type = (dev->dac_cntl & RAGE128_DAC_8BIT_EN) ? RAMDAC_8BIT : RAMDAC_6BIT;
+
+    if (dev->core)
+        vgacore_set_ramdac_type(&dev->svga, type);
+    else
+        svga_set_ramdac_type(&dev->svga, type);
 }
 
 static void
@@ -639,7 +648,7 @@ rage128_palette_data_write(rage128_t *dev, uint32_t val, uint32_t mask)
     svga->vgapal[idx].g = g;
     svga->vgapal[idx].b = b;
     svga->pallook[idx]  = makecol32(r, g, b);
-    svga->fullchange    = svga->monitor->mon_changeframecount;
+    rage128_redraw(dev);
     dev->lut_dirty      = 1;
     atomic_store(&dev->conv_stale, 1);
 
@@ -878,7 +887,7 @@ rage128_gui_trig_vline_in(rage128_t *dev)
 {
     uint32_t strt = dev->crtc_gui_trig_vline & 0x7ff;
     uint32_t end  = (dev->crtc_gui_trig_vline >> 16) & 0x7ff;
-    uint32_t line = (uint32_t) dev->svga.displine;
+    uint32_t line = rage128_raster_line(dev);
 
     return line >= strt && line <= end;
 }
@@ -932,7 +941,7 @@ rage128_latch_crtc_offset(rage128_t *dev)
        mon_changeframecount leaves at least one forced frame after the
        decrement; a latch in mid-frame gets the rest of this frame and
        the next. */
-    svga->fullchange = svga->monitor->mon_changeframecount;
+    rage128_redraw(dev);
 }
 
 /* Wait out GPU work still in flight over the displayed buffer, on the
@@ -1435,9 +1444,13 @@ rage128_overscan_touch(rage128_t *dev, svga_t *svga)
 {
     if (!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN))
         return;
+    if (dev->core) {
+        rage128_recalctimings_apply(dev);
+        return;
+    }
 
     rage128_overscan_apply(dev, svga);
-    svga->fullchange = svga->monitor->mon_changeframecount;
+    rage128_redraw(dev);
 }
 
 /* Forced DAC data: the 8-bit DAC_FORCE_DATA value driven onto the DAC
@@ -1846,7 +1859,7 @@ rage128_vblank_start(svga_t *svga)
        flip still waiting for a horizontal blank is taken here too. This
        comes after the CRC capture above, because the frame that just
        ended was scanned from the old base. */
-    if (dev->crtc_offset_pending && !dev->crtc_offset_lock) {
+    if (!dev->core && dev->crtc_offset_pending && !dev->crtc_offset_lock) {
         rage128_latch_crtc_offset(dev);
         dev->crtc_offset_hblank = 0;
         /* Release a WAIT_UNTIL EVENT_CRTC_OFFSET stall on the CCE
@@ -1888,7 +1901,7 @@ rage128_scan_install(rage128_t *dev, int tiled, int wrap_render)
     }
     svga->remap_required = tiled;
     if (tiled)
-        svga->fullchange = svga->monitor->mon_changeframecount;
+        rage128_redraw(dev);
 }
 
 /* Recalculate timings after a register write in mid-frame.
@@ -1914,6 +1927,8 @@ rage128_recalctimings_apply(rage128_t *dev)
         return;
     }
     svga_recalctimings(&dev->svga);
+    if (dev->core)
+        return;
     if (svga->timer.callback != rage128_svga_poll_timed)
         timer_set_callback(&svga->timer, rage128_svga_poll_timed);
     if (!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN))
@@ -1939,11 +1954,9 @@ rage128_recalctimings_apply(rage128_t *dev)
 void
 rage128_dac_power_state_written(rage128_t *dev, uint8_t old_pmcsr)
 {
-    svga_t *svga = &dev->svga;
-
     if (rage128_dac_off(dev->dac_cntl, old_pmcsr)
         != rage128_dac_off(dev->dac_cntl, dev->pci_regs[0x60])) {
-        svga->fullchange = svga->monitor->mon_changeframecount;
+        rage128_redraw(dev);
         rage128_recalctimings_apply(dev);
     }
 }
@@ -1953,7 +1966,7 @@ rage128_vsync_callback(svga_t *svga)
 {
     rage128_t *dev = (rage128_t *) svga->priv;
 
-    if (dev->svga.timer.callback != rage128_svga_poll_timed)
+    if (!dev->core && (dev->svga.timer.callback != rage128_svga_poll_timed))
         timer_set_callback(&dev->svga.timer, rage128_svga_poll_timed);
 
     rage128_display_sync(dev);
@@ -1975,6 +1988,13 @@ rage128_vsync_callback(svga_t *svga)
         rage128_ppll_commit(dev);
         dev->ppll_update_pending = 0;
         rage128_recalctimings_apply(dev);
+    }
+
+    /* The core: the frame's base and snapshot, the change marks; VLINE is
+       the line callback's. */
+    if (dev->core) {
+        rage128_core_vsync(dev);
+        return;
     }
 
     /* Seed this frame's scan from one read of the latched base. The core
@@ -2020,7 +2040,7 @@ rage128_vsync_callback(svga_t *svga)
            a full redraw every frame would only cost time. */
         if (snap != dev->scanout_snap_cur
             || (snap && sseq != dev->scanout_snap_seq))
-            svga->fullchange = svga->monitor->mon_changeframecount;
+            rage128_redraw(dev);
         dev->scanout_snap_cur = snap;
         dev->scanout_snap_seq = sseq;
         /* Hazard state for this frame, guest buffer only: one range
@@ -2059,7 +2079,7 @@ rage128_vsync_callback(svga_t *svga)
             else if (++dev->scanout_idle_frames >= 3)
                 haz = 0;
             if (haz != dev->scanout_hazard)
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                rage128_redraw(dev);
             dev->scanout_hazard = haz;
         }
         seed = base >> 2;
@@ -2219,8 +2239,14 @@ rage128_snapshot_take(rage128_t *dev)
         atomic_fetch_or(&dev->disp_defer, RAGE128_DISP_DEFER_SNAPSHOT);
         return;
     }
-    dev->snapshot_vh_counts = rage128_snapshot_hcount(dev)
-        | (((uint32_t) dev->svga.displine & 0x7ff) << 16);
+    if (dev->core) {
+        uint32_t hc;
+        uint32_t vc = rage128_core_raster(dev, &hc);
+
+        dev->snapshot_vh_counts = (hc & 0x1ff) | ((vc & 0x7ff) << 16);
+    } else
+        dev->snapshot_vh_counts = rage128_snapshot_hcount(dev)
+            | (((uint32_t) dev->svga.displine & 0x7ff) << 16);
     dev->snapshot_f_count = dev->frame_count & 0x1fffff;
     atomic_fetch_or(&dev->gen_int_status, RAGE128_GIS_SNAPSHOT);
     rage128_gen_int_update(dev);
@@ -2733,6 +2759,19 @@ rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
                Bit 3 is taken as 0 for an even frame and 1 for an odd one
                (modeled). Under interlace displine counts frame lines
                while dispend holds field lines, hence the shift. */
+            if (dev->core) {
+                /* The core: vertical blank is past the display and the bottom
+                   border, in field lines. */
+                const uint32_t line = rage128_core_raster(dev, NULL);
+                const vgacore_t *c  = (const vgacore_t *) svga->vgacore;
+
+                *val = RAGE128_CRTC_STATUS_DEFAULT
+                    | ((c->vc >= dev->core_vbs) ? 0x1 : 0x0)
+                    | (dev->vblank_save ? 0x2 : 0x0)
+                    | ((line & 1u) << 2)
+                    | ((dev->frame_count & 1u) << 3);
+                return 1;
+            }
             *val = RAGE128_CRTC_STATUS_DEFAULT
                 | ((svga->displine >= (svga->dispend << svga->interlace)) ? 0x1 : 0x0)
                 | (dev->vblank_save ? 0x2 : 0x0)
@@ -2766,7 +2805,7 @@ rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
         case RAGE128_CRTC_VLINE_CRNT_VLINE:
             /* [26:16] CRTC_CRNT_VLINE is the read-only current raster
                line. */
-            *val = (dev->crtc_vline & 0x7ff) | (((uint32_t) svga->displine & 0x7ff) << 16);
+            *val = (dev->crtc_vline & 0x7ff) | ((rage128_raster_line(dev) & 0x7ff) << 16);
             return 1;
         case RAGE128_CRTC_CRNT_FRAME:
             *val = dev->frame_count;
@@ -2888,7 +2927,7 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
                     dev->crtc_v_disp_active = (dev->crtc_v_total_disp >> 16) & 0x7ff;
                 rage128_update_banking(dev);
                 rage128_update_hwcursor(dev);
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                rage128_redraw(dev);
                 rage128_recalctimings_apply(dev);
                 return 1;
             }
@@ -2896,7 +2935,7 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
             MERGE(dev->crtc_ext_cntl);
             rage128_update_banking(dev);
             rage128_update_hwcursor(dev);
-            svga->fullchange = svga->monitor->mon_changeframecount;
+            rage128_redraw(dev);
             rage128_recalctimings_apply(dev);
             return 1;
         case RAGE128_DAC_CNTL:
@@ -2911,11 +2950,11 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
                    VRAM write, so force a redraw; the change marks would
                    otherwise keep the old frame. */
                 if ((dac_old ^ dev->dac_cntl) & RAGE128_DAC_4BPP_PIX_ORDER)
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    rage128_redraw(dev);
                 /* DAC_PDWN decides which renderer is installed, so recalculate
                    the timings, and force a redraw since VRAM did not change. */
                 if ((dac_old ^ dev->dac_cntl) & RAGE128_DAC_PDWN) {
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    rage128_redraw(dev);
                     rage128_recalctimings_apply(dev);
                 }
                 /* DAC_CRC_EN acts only when it changes: setting it arms the
@@ -3164,7 +3203,7 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
                    and DAC_FORCE_DATA all change the output without a VRAM
                    write, so recalculate and force a redraw. */
                 if ((ext_old ^ dev->dac_ext_cntl) & 0x0000fff0) {
-                    svga->fullchange = svga->monitor->mon_changeframecount;
+                    rage128_redraw(dev);
                     rage128_recalctimings_apply(dev);
                 }
                 return 1;
@@ -3288,4 +3327,673 @@ rage128_display_reset(rage128_t *dev)
     dev->mem_vga_rp_sel = 0;
     rage128_update_banking(dev);
     rage128_updatemapping(dev);
+}
+
+/* The line the raster is on, as CRTC_CRNT_VLINE reports it. */
+uint32_t
+rage128_raster_line(rage128_t *dev)
+{
+    return dev->core ? rage128_core_raster(dev, NULL) : (uint32_t) dev->svga.displine;
+}
+
+/* Draw every line again (the picture changed without a memory write): any thread. */
+void
+rage128_redraw(rage128_t *dev)
+{
+    if (dev->core)
+        atomic_store(&dev->core_redraw, 1);
+    else
+        dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+}
+
+/* ------------------------------------------------------------------ */
+/* Beige: the new VGA core (vid_vga_core.c). VGA mode is the core's own
+   VGA with the chip's clock, line slip and DAC on top; extended mode
+   (CRTC_EXT_DISP_EN) is a plain frame buffer (ext.fb) laid out from the
+   CRTC_* registers, as the Mach64's.                          */
+/* ------------------------------------------------------------------ */
+
+/* The current raster line as CRTC_CRNT_VLINE, CRTC_STATUS and the
+   snapshot count it: the core's line, an interlaced field's two apart
+   (frame lines, as the old code's displine), and the character clock
+   in it. */
+uint32_t
+rage128_core_raster(rage128_t *dev, uint32_t *hcount)
+{
+    svga_t          *svga = &dev->svga;
+    const vgacore_t *c    = (const vgacore_t *) svga->vgacore;
+    int              hc;
+    int              vc;
+
+    vgacore_beam(svga, &hc, &vc);
+    if (hcount)
+        *hcount = (uint32_t) hc;
+    return c->ext.ilace ? (((uint32_t) vc << 1) | (uint32_t) c->field) : (uint32_t) vc;
+}
+
+/* The line the next display line is, from the line callback (the beam's
+   own time is still the last line's there). */
+static uint32_t
+rage128_core_line_now(const rage128_t *dev)
+{
+    const vgacore_t *c = (const vgacore_t *) dev->svga.vgacore;
+
+    return c->ext.ilace ? (((uint32_t) c->vc << 1) | (uint32_t) c->field) : (uint32_t) c->vc;
+}
+
+/* The VGA dot clock for GENMO bits 3:2 (sel): once VCLK_SRC_SEL selects
+   the PPLL, the divider set VGA_CKSEL picks; else the standard 25.175 /
+   28.322 MHz, as the old code keeps them while the clock source is
+   PCICLK. */
+static double
+rage128_core_clock(svga_t *svga, int sel)
+{
+    rage128_t *dev = (rage128_t *) svga->priv;
+
+    if ((dev->pll_regs[RAGE128_PLL_VCLK_ECP_CNTL] & RAGE128_VCLK_SRC_SEL_MASK) == RAGE128_VCLK_SRC_PPLL) {
+        const double hz = rage128_dot_clock_hz(dev);
+
+        if (hz >= 1000000.0)
+            return hz;
+    }
+    return (sel == 1) ? 28322000.0 : 25175000.0;
+}
+
+/* A dot of the display line, or NULL. */
+static uint32_t *
+rage128_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if ((d < 0) || (d >= (c->hdispend * dpc)))
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* DAC_FORCE_DATA_EN: the forced colour in place of every display dot
+   (the border takes it through own_border). A line_render hook, set only
+   while the data is forced. */
+static void
+rage128_core_dac_line(svga_t *svga)
+{
+    const rage128_t *dev = (const rage128_t *) svga->priv;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+
+    for (int k = 0; k < c->hdispend; k++) {
+        uint32_t *cell = vgacore_char_cell(svga, k);
+
+        if (cell) {
+            for (int i = 0; i < dpc; i++)
+                cell[i] = dev->dac_const_color;
+        }
+    }
+}
+
+/* The DAC stage, after graphics, cursor, overlay and border: powered
+   down (DAC_PDWN or a power state other than D0) it puts out black,
+   with its inputs forced (DAC_FORCE_DATA_EN) the forced colour, which
+   leaves a blanked picture blank. */
+static void
+rage128_core_dac(rage128_t *dev, vgacore_t *c, int blanked)
+{
+    dev->dac_const_on = 0;
+    c->line_render    = NULL;
+    if (rage128_dac_off(dev->dac_cntl, dev->pci_regs[0x60])) {
+        dev->dac_const_on    = 1;
+        dev->dac_const_color = makecol32(0, 0, 0);
+        c->ext.blank         = 1;
+    } else if ((dev->dac_ext_cntl & RAGE128_DAC_FORCE_DATA_EN) && !blanked) {
+        dev->dac_const_on    = 1;
+        dev->dac_const_color = rage128_dac_forced_color(dev);
+        c->line_render       = rage128_core_dac_line;
+        c->ext.own_border    = 1;
+        c->ext.border_rgb    = dev->dac_const_color;
+    }
+}
+
+/* VGA mode (CRTC_EXT_DISP_EN clear). */
+static void
+rage128_core_vga(rage128_t *dev, vgacore_t *c)
+{
+    svga_t *svga = &dev->svga;
+
+    svga->bpp            = 8;
+    svga->lut_map        = 0;
+    dev->core_vbs        = c->vdispend;
+    dev->dac_blank_frame = 0;
+    dev->scanout_tiled   = 0;
+    /* The display address counter covers 64K unless VGA_XCRT_CNT_EN extends it. */
+    if (!(dev->crtc_ext_cntl & RAGE128_CRTC_XCRT_CNT_EN))
+        c->ext.ma_mask = 0xffff;
+    /* CRTC_DISPLAY_DIS forces the blanking signal active in any mode, unless the DAC's blank is
+       held off. */
+    if ((dev->crtc_ext_cntl & RAGE128_CRTC_DISPLAY_DIS) && !(dev->dac_ext_cntl & RAGE128_DAC_FORCE_BLANK_OFF_EN))
+        c->ext.blank = 1;
+    /* HTOTAL_CNTL's line slip, VGA form: whole pixels, two a step with SEQ_PCLKBY2. The line is
+       that much longer: the dot clock is slowed by the ratio, which keeps fractions. */
+    svga->clock *= rage128_htotal_multiplier(dev, c->htotal * c->dots * c->dot_div, 1, !!(svga->seqregs[1] & 0x08));
+    rage128_core_dac(dev, c, c->ext.blank);
+}
+
+/* The extended CRTC: timings in the CRTC_* registers, each a count less 1 (X r128), horizontal ones
+   in characters of 8 pixels; no blanking registers: what is neither display (H_DISP, V_DISP) nor
+   border (OVR_WID_*) is blank. */
+static void
+rage128_core_crtc(rage128_t *dev, vgacore_t *c)
+{
+    svga_t        *svga   = &dev->svga;
+    const uint32_t g      = dev->crtc_gen_cntl;
+    const int      ilace  = !!(g & RAGE128_CRTC_INTERLACE_EN);
+    const int      htotal = (int) (dev->crtc_h_total_disp & 0x1ff) + 1;
+    const int      hdisp  = (int) ((dev->crtc_h_total_disp >> 16) & 0xff) + 1;
+    /* CRTC_H_SYNC_STRT_CHAR [11:3] is the start less 1 (X r128 writes HSyncStart - 8 + a
+       fudge); the sync's place in the character (STRT_PIX) is below what the core counts. */
+    const int      hss    = (int) ((dev->crtc_h_sync_strt_wid >> 3) & 0x1ff) + 1;
+    const int      hsw    = (int) ((dev->crtc_h_sync_strt_wid >> 16) & 0x3f);
+    int            vtotal = (int) (dev->crtc_v_total_disp & 0x7ff) + 1;
+    /* The height the raster runs on, not the CRTC_V_DISP read-back (see rage128_vga_out). */
+    int            vdisp  = (int) (dev->crtc_v_disp_active & 0x7ff) + 1;
+    int            vss    = (int) (dev->crtc_v_sync_strt_wid & 0x7ff) + 1;
+    const int      vsw    = (int) ((dev->crtc_v_sync_strt_wid >> 16) & 0x1f);
+    /* OVR_WID_LEFT_RIGHT: right 5:0, left 21:16, in characters; OVR_WID_TOP_BOTTOM: bottom 8:0,
+       top 24:16, in lines. */
+    const int      right  = (int) (dev->ovr_wid_left_right & 0x3f);
+    const int      left   = (int) ((dev->ovr_wid_left_right >> 16) & 0x3f);
+    const int      bottom = (int) (dev->ovr_wid_top_bottom & 0x1ff);
+    const int      top    = (int) ((dev->ovr_wid_top_bottom >> 16) & 0x1ff);
+    const uint32_t pitch  = dev->crtc_pitch & 0x3ff;
+    int            bpp;
+    int            blank;
+    int            hbs;
+    int            hbe;
+    int            vbs;
+    int            vbe;
+    double         hz;
+
+    /* The pixel clock: the PPLL's set PPLL_DIV_SEL picks. A stopped divider gives none; the line
+       timer then runs on the reference rate, as the old code (modeled). HTOTAL_CNTL's slips, both
+       always live in extended mode, lengthen each line. */
+    hz = rage128_dot_clock_hz(dev);
+    if (hz < 1000000.0)
+        hz = dev->ref_freq_hz;
+    c->dot_clock = hz;
+    c->dots      = 8;
+    c->dot_div   = 1;
+    c->skew      = 0;
+    svga->clock  = ((cpuclock * (double) (1ULL << 32)) / hz) * rage128_htotal_multiplier(dev, htotal * 8, 0, 0);
+
+    /* The right border follows the display, the left one is the last OVR_WID_LEFT characters of
+       the line; neither reaches into the sync. */
+    hbs = hdisp + right;
+    if ((hss >= hdisp) && (hbs > hss))
+        hbs = hss;
+    hbe = left ? (htotal - left) : 0;
+    if (left && (hbe < (hss + hsw)) && ((hss + hsw) < htotal))
+        hbe = hss + hsw;
+    c->htotal          = htotal;
+    c->hdispend        = hdisp;
+    c->hblank_start    = hbs;
+    c->hblank_end      = hbe;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = hss;
+    c->hsync_end       = (hss + hsw) & 0x1f;
+
+    /* Interlaced, the vertical registers hold frame counts and a field scans half of each, as the
+       Windows XP driver programs an interlaced mode (the old code's halving kept). */
+    if (ilace) {
+        vtotal = (vtotal + 1) >> 1;
+        vdisp  = (vdisp + 1) >> 1;
+        vss    = (vss + 1) >> 1;
+    }
+    vbs = vdisp + (bottom >> ilace);
+    if ((vss >= vdisp) && (vbs > vss))
+        vbs = vss;
+    vbe = top ? (vtotal - (top >> ilace)) : vtotal;
+    if (top && (vbe < (vss + (vsw >> ilace))) && ((vss + (vsw >> ilace)) < vtotal))
+        vbe = vss + (vsw >> ilace);
+    c->vtotal          = vtotal;
+    c->vdispend        = vdisp;
+    dev->core_vbs      = vbs;
+    /* The core's VGA blanking registers count "minus 1": it ends and starts a line after. */
+    c->vblank_start    = vbs - 1;
+    c->vblank_end      = (vbe + vtotal - 1) % vtotal;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = vss;
+    c->vsync_end       = (vss + (vsw >> ilace)) & 0x0f;
+    c->line_compare    = 0xffff;
+    /* CRTC_DBL_SCAN_EN changes only the address: the pitch is added every second line; the vertical
+       registers stay in physical lines, as the core's fb double scan. */
+    c->dscan = !!(g & RAGE128_CRTC_DBL_SCAN_EN);
+
+    /* CRTC_PIX_WIDTH [10:8]: 1 = 4, 2 = 8, 3 = 15, 4 = 16, 5 = 24, 6 = 32 bpp; CRTC_PITCH in 8
+       pixels at every depth, 24 bpp too. */
+    switch ((g >> RAGE128_CRTC_PIX_WIDTH_SHIFT) & 7) {
+        case 1:
+            bpp = 4;
+            break;
+        case 2:
+            bpp = 8;
+            break;
+        case 3:
+            bpp = 15;
+            break;
+        case 4:
+            bpp = 16;
+            break;
+        case 5:
+            bpp = 24;
+            break;
+        case 6:
+            bpp = 32;
+            break;
+        default:
+            bpp = 0; /* undefined: blanked */
+            break;
+    }
+    dev->core_bpb   = (bpp == 4) ? 0 : ((bpp == 15) ? 2 : (bpp >> 3));
+    dev->core_pitch = (bpp == 4) ? (pitch * 4) : (pitch * 8 * (uint32_t) (dev->core_bpb ? dev->core_bpb : 1));
+    dev->core_line_bytes = (bpp == 4) ? ((uint32_t) hdisp * 4) : ((uint32_t) hdisp * 8 * (uint32_t) (dev->core_bpb ? dev->core_bpb : 1));
+
+    c->ext.fb         = 1;
+    c->ext.spare_disp = 1;
+    c->ext.ilace      = ilace;
+    c->ext.fb_start   = dev->scanout_seed_base;
+    c->ext.fb_step    = dev->core_pitch;
+    if (bpp == 4)
+        c->ext.pix4p = (dev->dac_cntl & RAGE128_DAC_4BPP_PIX_ORDER) ? 3 : 2; /* 1: the low nibble first */
+    else {
+        c->ext.pix8        = 3;
+        c->ext.hicolor     = (bpp > 8) ? bpp : 0;
+        /* The palette is in the path at every depth: the gamma ramp for direct colour. */
+        c->ext.hicolor_lut = (bpp > 8);
+    }
+    /* The VGA attribute controller is not in this path. */
+    c->ext.no_pas     = 1;
+    c->ext.own_border = 1;
+    c->ext.border_rgb = makecol32((dev->ovr_clr >> 16) & 0xff, (dev->ovr_clr >> 8) & 0xff, dev->ovr_clr & 0xff);
+
+    /* Tiled scanout (CRTC_TILE_EN with a pitch the tile transform is defined for): every word the
+       display reads goes through the transform from the frame's anchor. */
+    dev->scanout_tiled      = r128_tiled_ok(dev->crtc_offset_cntl & RAGE128_CRTC_TILE_EN, dev->core_pitch);
+    dev->scanout_tile_pitch = dev->core_pitch;
+    rage128_scanout_tile_line_refresh(dev);
+    if (dev->scanout_tiled)
+        rage128_scanout_tile_anchor(dev, dev->scanout_seed_base);
+    c->ext.fb_mapped = dev->scanout_tiled;
+    /* With the GPU backend the present snapshots sit past the guest's memory (gpu_vram_reseat). */
+    c->ext.fb_mask          = dev->gpu ? (((dev->vram_size * 2) >> 2) - 1) : 0;
+    svga->vram_display_mask = dev->gpu ? (dev->vram_size * 2 - 1) : dev->vram_mask;
+
+    /* Blank while CRTC_EN holds the CRTC in reset, CRTC_DISP_REQ_EN_B stops display requests, or
+       CRTC_DISPLAY_DIS forces the blanking signal (unless DAC_FORCE_BLANK_OFF_EN holds the DAC's
+       blank off), and for an undefined pixel width. */
+    blank = !bpp || !(g & RAGE128_CRTC_EN) || (g & RAGE128_CRTC_DISP_REQ_EN_B) ||
+            ((dev->crtc_ext_cntl & RAGE128_CRTC_DISPLAY_DIS) && !(dev->dac_ext_cntl & RAGE128_DAC_FORCE_BLANK_OFF_EN));
+    c->ext.blank         = blank;
+    dev->dac_blank_frame = blank;
+    rage128_core_dac(dev, c, blank);
+
+    svga->bpp       = (bpp > 4) ? bpp : 8; /* 4 bpp reads 8, as the old code has it */
+    svga->interlace = ilace;
+    svga->lut_map   = 1;
+    dev->lut_dirty  = 1;
+    /* Stale snapshots do not survive a mode set; the hazard check is conservative until the next
+       vsync (as the old code). */
+    dev->scanout_snap_cur    = 0;
+    dev->scanout_hazard      = 1;
+    dev->scanout_idle_frames = 0;
+}
+
+static void
+rage128_core_timing(svga_t *svga)
+{
+    rage128_t *dev = (rage128_t *) svga->priv;
+    vgacore_t *c   = (vgacore_t *) svga->vgacore;
+
+    rage128_update_hwcursor(dev);
+    rage128_ov0_update(dev);
+    rage128_dac_mask_apply(dev); /* DAC_MASK acts in VGA modes only */
+    /* CRTC_HSYNC_DIS / CRTC_VSYNC_DIS: the monitor's power saving. */
+    svga->dpms = !!(dev->crtc_ext_cntl & (RAGE128_CRTC_HSYNC_DIS | RAGE128_CRTC_VSYNC_DIS));
+    /* The CPU reaches memory linearly through the window in extended mode (svga->fb_only, as
+       rage128_update_banking sets it): packed chain 4, as the old svga_write's chain4_byte. */
+    if (svga->fb_only) {
+        c->ext.chain4 = 1;
+        c->ext.packed = 1;
+    }
+    if (dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN)
+        rage128_core_crtc(dev, c);
+    else
+        rage128_core_vga(dev, c);
+}
+
+/* A word of the tiled frame buffer: the linear word ma the core walks, from the frame's base
+   (fb_latch) and pitch, through the tile transform from the anchor (rage128_scan_remap's). */
+static uint32_t
+rage128_core_fb_map(svga_t *svga, uint32_t ma)
+{
+    const rage128_t *dev   = (const rage128_t *) svga->priv;
+    const vgacore_t *c     = (const vgacore_t *) svga->vgacore;
+    const uint32_t   pitch = dev->scanout_tile_pitch;
+    const uint32_t   delta = (ma << 2) - c->fb_latch;
+    const uint32_t   n     = delta / pitch;
+    const uint32_t   dx    = delta - n * pitch;
+
+    return (dev->scanout_tile_c0 + r128_tile_off(dev->scanout_tile_xin + dx, dev->scanout_tile_line + n, pitch)) >> 2;
+}
+
+/* A byte of the scanned frame, for the overlay's graphics key: tiled, through the transform. */
+uint32_t
+rage128_core_scan_byte(const rage128_t *dev, uint32_t a)
+{
+    const vgacore_t *c = (const vgacore_t *) dev->svga.vgacore;
+
+    if (dev->scanout_tiled) {
+        const uint32_t pitch = dev->scanout_tile_pitch;
+        const uint32_t delta = a - c->fb_latch;
+        const uint32_t n     = delta / pitch;
+        const uint32_t dx    = delta - n * pitch;
+
+        a = dev->scanout_tile_c0 + r128_tile_off(dev->scanout_tile_xin + dx, dev->scanout_tile_line + n, pitch);
+    }
+    return a & dev->svga.vram_display_mask;
+}
+
+/* The start of an extended display line: the old scan wrapper's per-line work (synctel's
+   record, the GPU scan barrier) and whether the drawing engines changed what it shows. The engines
+   and the GPU backend mark changedvram (4 KB pages, mon_changeframecount frames), not the core's
+   blocks; a line whose pages are marked is drawn again. */
+static int
+rage128_core_line_start(rage128_t *dev, const vgacore_t *c)
+{
+    svga_t        *svga = &dev->svga;
+    const uint32_t lin  = (uint32_t) c->ma_row << 2;
+    uint32_t       base = lin;
+    uint32_t       len  = dev->core_line_bytes;
+    uint32_t       lo;
+    uint32_t       hi;
+
+    dev->core_key_base = lin;
+    if (!len)
+        return 0;
+    if (dev->scanout_tiled) {
+        /* A tiled line's bytes are spread over its 16-line tile row. */
+        const uint32_t n = (lin - c->fb_latch) / dev->scanout_tile_pitch;
+
+        base = dev->scanout_tile_c0 + r128_tile_row_start(dev->scanout_tile_line + n, dev->scanout_tile_pitch);
+        len  = 16u * dev->scanout_tile_pitch;
+    }
+    if (dev->synctel)
+        rage128_synctel_scanline(dev, base & dev->vram_mask, len);
+    if (dev->gpu && dev->scanout_hazard && !dev->scanout_snap_cur &&
+        !rage128_gpu_scan_barrier(dev, base & dev->vram_mask, len)) {
+        /* Drawn before a GPU write into the shown buffer completed: mark it for the next frame. */
+        svga->changedvram[(base & dev->vram_mask) >> 12]             = svga->monitor->mon_changeframecount;
+        svga->changedvram[((base + len - 1u) & dev->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+        return 1;
+    }
+    lo = (base & svga->vram_display_mask) >> 12;
+    hi = ((base + len - 1u) & svga->vram_display_mask) >> 12;
+    if (hi < lo)
+        return 1; /* wraps: draw it */
+    for (uint32_t pg = lo; pg <= hi; pg++) {
+        if (svga->changedvram[pg])
+            return 1;
+    }
+    return 0;
+}
+
+/* The pointer's row: 16 bytes, 8 of AND bits then 8 of XOR bits, pixel 0 in bit 7; AND 0 draws
+   CUR_CLR0 or CUR_CLR1 by the XOR bit, AND 1 is transparent or the complement. CUR_HORZ_OFF
+   skips pixels at the start of each row. */
+static void
+rage128_core_cursor(rage128_t *dev, const hwcursor_t *h, int row)
+{
+    svga_t        *svga = &dev->svga;
+    const uint32_t col0 = makecol32((dev->cur_clr0 >> 16) & 0xff, (dev->cur_clr0 >> 8) & 0xff, dev->cur_clr0 & 0xff);
+    const uint32_t col1 = makecol32((dev->cur_clr1 >> 16) & 0xff, (dev->cur_clr1 >> 8) & 0xff, dev->cur_clr1 & 0xff);
+    const uint32_t base = h->addr + (uint32_t) row * 16u;
+    int            pos  = h->x - h->xoff;
+
+    for (int xx = 0; xx < 64; xx++, pos++) {
+        uint32_t *o;
+        int       a;
+        int       s;
+
+        if (pos < h->x)
+            continue;
+        o = rage128_core_dot(svga, pos);
+        if (o == NULL)
+            continue;
+        a = (svga->vram[(base + (uint32_t) (xx >> 3)) & svga->vram_mask] >> (7 - (xx & 7))) & 1;
+        s = (svga->vram[(base + 8u + (uint32_t) (xx >> 3)) & svga->vram_mask] >> (7 - (xx & 7))) & 1;
+        if (!a)
+            *o = s ? col1 : col0;
+        else if (s)
+            *o ^= 0xffffff;
+    }
+}
+
+/* The overlay's part of a display line: drawn over a copy of the line's dots, then put back. */
+static void
+rage128_core_overlay(rage128_t *dev, int line)
+{
+    static uint32_t buf[2048];
+    svga_t         *svga = &dev->svga;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    int             w    = c->hdispend * c->dots * c->dot_div;
+
+    if (w > 2048)
+        w = 2048;
+    for (int x = 0; x < w; x++) {
+        const uint32_t *o = rage128_core_dot(svga, x);
+
+        buf[x] = o ? *o : 0;
+    }
+    rage128_overlay_compose(svga, buf, line);
+    for (int x = 0; x < w; x++) {
+        uint32_t *o = rage128_core_dot(svga, x);
+
+        if (o)
+            *o = buf[x] & 0xffffff;
+    }
+}
+
+/* The pointer and the overlay, latched once a frame as the old core does at its start; and, at the
+   start of each extended display line (draw 0), that line's own work. */
+static int
+rage128_core_pointer(svga_t *svga, int line, int draw)
+{
+    rage128_t        *dev = (rage128_t *) svga->priv;
+    const vgacore_t  *c   = (const vgacore_t *) svga->vgacore;
+    const int         ext = !!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN);
+    const hwcursor_t *h;
+    int               dy;
+    int               cursor;
+    int               video;
+
+    if (dev->core_frame != c->frame) {
+        dev->core_frame       = c->frame;
+        svga->hwcursor_latch  = svga->hwcursor;
+        svga->overlay_latch   = svga->overlay;
+    }
+    h  = &svga->hwcursor_latch;
+    dy = line - h->y;
+    /* The cursor and overlay are mixed in before the DAC, and a blanked frame shows neither. */
+    cursor = ext && h->ena && (dy >= 0) && (dy < (h->cur_ysize - h->yoff)) && !dev->dac_const_on && !dev->dac_blank_frame;
+    video  = ext && svga->overlay_latch.ena && !dev->dac_const_on && (line >= svga->overlay_latch.y) &&
+             (line < (svga->overlay_latch.y + svga->overlay_latch.cur_ysize - svga->overlay_latch.yoff));
+    if (!draw) {
+        const int changed = ext && rage128_core_line_start(dev, c);
+
+        return cursor || video || changed;
+    }
+    if (video)
+        rage128_core_overlay(dev, line);
+    if (cursor) {
+        /* Double scan adds the cursor pitch at the end of odd lines only: each row shows on two
+           lines. The row follows the frame line, so an interlaced field shows every other row
+           (both, with double scan). */
+        rage128_core_cursor(dev, h, (dev->crtc_gen_cntl & RAGE128_CRTC_DBL_SCAN_EN) ? (dy >> 1) : dy);
+    }
+    return 1;
+}
+
+/* Take a CRTC_OFFSET that waits for the frame's start (CRTC_OFFSET_FLIP_CNTL clear): with
+   CRTC_GEN_CNTL bit 18 clear at vcount = vtotal, set at vsync start. */
+static void
+rage128_core_flip(rage128_t *dev)
+{
+    if (dev->crtc_offset_pending && !dev->crtc_offset_lock) {
+        rage128_latch_crtc_offset(dev);
+        dev->crtc_offset_hblank = 0;
+        rage128_pm4_flip_notify(dev);
+    }
+}
+
+/* The scan follows the base: a flip latched at a horizontal blank (or from the CCE thread) is
+   picked up at the next line, as the old scan wrapper did. */
+static void
+rage128_core_follow(rage128_t *dev)
+{
+    vgacore_t     *c    = (vgacore_t *) dev->svga.vgacore;
+    const uint32_t base = dev->scanout_snap_cur ? dev->scanout_snap_cur : (dev->crtc_offset_latched & 0x01fffff8);
+
+    if (base != dev->scanout_seed_base) {
+        dev->scanout_seed_base = base;
+        c->fb_latch            = base;
+        if (dev->scanout_tiled)
+            rage128_scanout_tile_anchor(dev, base);
+    }
+}
+
+/* Every line (the core's line callback, before the next line is set up). */
+static void
+rage128_core_line(svga_t *svga)
+{
+    rage128_t      *dev = (rage128_t *) svga->priv;
+    const vgacore_t *c  = (const vgacore_t *) svga->vgacore;
+    uint32_t        line;
+
+    if (atomic_exchange(&dev->core_redraw, 0))
+        vgacore_invalidate(svga);
+    if ((c->vc == 0) && !(dev->crtc_gen_cntl & (1u << 18)))
+        rage128_core_flip(dev);
+    rage128_crtc_offset_hblank_tick(dev);
+    rage128_gui_trig_vline_tick(dev);
+    /* CRTC_VLINE: the line the event is raised at, in the units CRTC_CRNT_VLINE reports; a
+       line at or past the frame's end never comes. */
+    line = rage128_core_line_now(dev);
+    if (line == (dev->crtc_vline & 0x7ff)) {
+        atomic_fetch_or(&dev->gen_int_status, RAGE128_GIS_VLINE);
+        rage128_gen_int_update(dev);
+    }
+    if (dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN)
+        rage128_core_follow(dev);
+}
+
+/* The vsync callback's display part on the core: the frame's base and snapshot, the GPU hazard
+   state, and the change marks. */
+static void
+rage128_core_vsync(rage128_t *dev)
+{
+    svga_t    *svga  = &dev->svga;
+    vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    uint32_t   pages = (svga->vram_display_mask >> 12) + 1;
+    int        any   = 0;
+
+    if (dev->crtc_gen_cntl & (1u << 18))
+        rage128_core_flip(dev);
+
+    /* The change marks age a frame (the old core's frame-end step). */
+    for (uint32_t pg = 0; pg < pages; pg++) {
+        if (svga->changedvram[pg]) {
+            svga->changedvram[pg]--;
+            any = 1;
+        }
+    }
+
+    if (!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN)) {
+        dev->scanout_tiled = 0;
+        /* VGA mode: only the core's own writes mark its blocks; what the engines or the linear
+           aperture wrote is drawn again in full. */
+        if (any)
+            vgacore_invalidate(svga);
+        return;
+    }
+
+    {
+        uint32_t base  = dev->crtc_offset_latched & 0x01fffff8;
+        int      tiled = r128_tiled_ok(dev->crtc_offset_cntl & RAGE128_CRTC_TILE_EN, dev->core_pitch);
+        uint32_t snap  = 0;
+        uint64_t sseq  = 0;
+        int      haz   = 1;
+        uint32_t hbase;
+        uint32_t hbytes;
+
+        /* The newest finished GPU copy of the latched buffer, never for a tiled frame (as the old
+           code). */
+        if (dev->gpu && !tiled && rage128_gpu_snap_pick(dev, base, &snap, &sseq))
+            base = snap;
+        if (tiled != dev->scanout_tiled) {
+            c->ext.fb_mapped = tiled;
+            vgacore_invalidate(svga);
+        }
+        dev->scanout_tiled      = tiled;
+        dev->scanout_tile_pitch = dev->core_pitch;
+        rage128_scanout_tile_line_refresh(dev);
+        if (tiled)
+            rage128_scanout_tile_anchor(dev, base);
+        if ((snap != dev->scanout_snap_cur) || (snap && (sseq != dev->scanout_snap_seq)))
+            vgacore_invalidate(svga);
+        dev->scanout_snap_cur = snap;
+        dev->scanout_snap_seq = sseq;
+
+        hbase  = base;
+        hbytes = dev->core_pitch * ((uint32_t) c->vdispend << (c->ext.ilace ? 1 : 0));
+        if (tiled && hbytes) {
+            hbase  = dev->scanout_tile_c0;
+            hbytes = r128_tile_rows_bytes(dev->scanout_tile_line - 1u + ((uint32_t) c->vdispend << (c->ext.ilace ? 1 : 0)),
+                                          dev->scanout_tile_pitch);
+        }
+        if (snap) {
+            haz                      = 0;
+            dev->scanout_idle_frames = 0;
+        } else if (rage128_gpu_scan_hazard(dev, hbase, hbytes))
+            dev->scanout_idle_frames = 0;
+        else if (++dev->scanout_idle_frames >= 3)
+            haz = 0;
+        if (haz != dev->scanout_hazard)
+            vgacore_invalidate(svga);
+        dev->scanout_hazard = haz;
+
+        /* The GPU backend may have moved memory since the mode was set (gpu_vram_reseat). */
+        c->ext.fb_mask = dev->gpu ? (((dev->vram_size * 2) >> 2) - 1) : 0;
+        c->fb_latch            = base;
+        dev->scanout_seed_base = base;
+    }
+}
+
+void
+rage128_core_init(rage128_t *dev)
+{
+    svga_t    *svga = &dev->svga;
+    vgacore_t *c;
+
+    /* No VGA retrace interrupt: GENS0.CRT_INTR has no known routing; the card's own GEN_INT
+       keeps its PCI path. */
+    vgacore_init(svga, VGACORE_NO_IRQ);
+    c                   = (vgacore_t *) svga->vgacore;
+    c->clock_hz         = rage128_core_clock;
+    c->timing_hook      = rage128_core_timing;
+    c->pointer          = rage128_core_pointer;
+    c->fb_map           = rage128_core_fb_map;
+    c->card             = dev;
+    svga->line_callback = rage128_core_line;
+    dev->core_frame     = -1;
+    svga_recalctimings(svga);
 }

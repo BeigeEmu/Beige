@@ -11349,7 +11349,7 @@ gpu_vram_reseat(rage128_t *dev, r128_gpu_t *g)
     /* deferred bring-up runs during scanout, and the new dirty map is
        all clean, so without a full redraw the frame from before the
        move would stay on screen */
-    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+    rage128_redraw(dev);
     g->snap_stride       = (dev->vram_size / GPU_SNAPS) & ~4095u;
     for (unsigned i = 0; i < GPU_SNAPS; i++)
         g->snaps[i].dst = dev->vram_size + i * g->snap_stride;
