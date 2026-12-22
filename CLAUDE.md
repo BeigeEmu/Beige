@@ -4379,7 +4379,9 @@ v1aud-dos`, F8 ->
   `hicolor_lut` 2: a 15/16 bpp field indexes the palette widened by repeating its top bits (S3's driver loads an identity
   ramp). The VGA retrace interrupt now reaches INTA (CR32 bit 4); SR29 bit 4 is N bit 6 on both chips (fixed on both cores).
   The core keeps AR index bit 5 (PAS) in `attraddr`: a card's "index above 14h" test must mask it (the ViRGE port had the
-  same bug). Tests: S3.SavageCore, S3.SavageCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 Savage 2026-12-22.md`.
+  same bug). The Savage4's BCI page flip (A0000000h) is taken at once on the core too, as the old code takes it (S3's
+  Direct3D driver redraws the old front buffer right after: latched at VSYNC, the cube showed in bands); the line under
+  way keeps its frame start (`core_line_fb`). Tests: S3.SavageCore, S3.SavageCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 Savage 2026-12-22.md`.
   2026-12-22 (branch `vga-i740`): the Intel i740 on the core (`i740_core_*` in `vid_intel_i740.c`; `dev->core`). The card
   keeps the CRTC index's eight bits (CR30-CR70 its own, with the old masks), the GR index's (GR10 and up), XR/MR and the
   extended palette. The timing hook gives, under XR09 bit 0, CR30-33's vertical bits 11:8, CR35/CR39's horizontal bits,
