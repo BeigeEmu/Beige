@@ -18,7 +18,7 @@
 <a class="skip" href="#main">Skip to the content</a>
 <header class="w top">
 <a class="brand" href="index.html"><img src="assets/icon.svg" alt="">Beige</a>
-<nav aria-label="Main"><a href="hardware.html">Hardware</a><a href="screenshots.html">Screenshots</a><a href="https://github.com/BeigeEmu/Beige">GitHub</a><a href="https://github.com/BeigeEmu/Beige/releases/latest">Download</a></nav>
+<nav aria-label="Main"><a href="hardware.html">Hardware</a><a href="screenshots.html">Screenshots</a><a href="https://github.com/BeigeEmu/Beige">GitHub</a><a href="https://discord.gg/e7uqnnZbdh">Discord</a><a href="https://github.com/BeigeEmu/Beige/releases/latest">Download</a></nav>
 </header>
 <main id="main">
 <div class="w">
@@ -52,6 +52,9 @@
 <div class="feat"><div><h2>Six processors, if the board has the sockets</h2><p>Beige runs multiprocessor boards, up to the six Pentium Pros of the ALR Revolution 6X6. Give each processor a core of your own PC, or let them take turns on one.</p></div><figure class="frame"><img src="assets/shots/win2000-six-cpus.webp" width="640" height="480" alt="Windows 2000 Task Manager with six processor graphs" loading="lazy"><figcaption>Windows 2000 on the ALR Revolution 6X6</figcaption></figure></div>
 <div class="feat"><div><h2>3D cards, oddballs included</h2><p>From the NVIDIA NV1, which drew curves instead of triangles, to the GeForce 256. For many cards, your own graphics card can do the 3D drawing through Vulkan.</p></div><figure class="frame"><img src="assets/shots/panzer-dragoon.webp" width="1024" height="768" alt="Panzer Dragoon on the NVIDIA NV1" loading="lazy"><figcaption>Panzer Dragoon on the NVIDIA NV1</figcaption></figure></div>
 <div class="feat"><div><h2>Television in a window</h2><p>TV tuner cards run their original viewers, radio and closed captions included. The channels can come from video files, streams or a capture device.</p></div><figure class="frame"><img src="assets/shots/tv-win31.webp" width="800" height="600" alt="TV Viewer in Windows 3.1 on the Real Vision RV111" loading="lazy"><figcaption>TV Viewer in Windows 3.1 on the Real Vision RV111</figcaption></figure></div>
+<div class="next"><div><small>Coming in the next release</small><h2>A new VGA core</h2></div>
+<div><p>The part of Beige that draws the picture for EGA and VGA cards has been written again, from IBM's manuals and the chip makers' data books. It follows the monitor's beam across the screen, so a colour changed halfway along a line changes halfway along that line.</p>
+<p>IBM's own EGA and VGA run on it, and so do most of the card families that came after them, S3, Cirrus Logic, Tseng Labs, Trident and ATI among them. The rest are being moved over. In DOS tests on the IBM VGA it keeps up with the old core, which you can still switch back to in Preferences.</p></div></div>
 <div class="spec">
 <div><h3>Roland Sound Canvas</h3><p>From the SC-55 to the SC-8850, with front panels you can press.</p></div>
 <div><h3>Modems that ring</h3><p>Machines have phone numbers and can call each other, or dial up to the Internet through Beige ISP.</p></div>
@@ -62,7 +65,8 @@
 </div></div></section>
 <section class="get" id="get"><div class="w">
 <div><h2>Build your first PC</h2><p>Beige is free and open source. Release 0.3.8 is out for Windows (x64) and for macOS on Apple Silicon. On Linux, build it from the source.</p>
-<div class="row" style="margin-top:28px"><a class="key dark" href="https://github.com/BeigeEmu/Beige/releases/latest">Download 0.3.8</a><a class="key" href="https://github.com/BeigeEmu/Beige#building-beige">Build from source</a></div></div>
+<div class="row" style="margin-top:28px"><a class="key dark" href="https://github.com/BeigeEmu/Beige/releases/latest">Download 0.3.8</a><a class="key" href="https://github.com/BeigeEmu/Beige#building-beige">Build from source</a></div>
+<p style="margin-top:28px">Stuck, or just want to talk old PCs? <a href="https://discord.gg/e7uqnnZbdh">Join the Beige Discord</a>.</p></div>
 <ol><li><div><h3>Unpack the program</h3>On Windows it is a single <code>Beige.exe</code>, with nothing to install.</div></li>
 <li><div><h3>Add the ROMs</h3>They are not included. Get the <a href="https://github.com/Xeon3D/roms">ROM set</a> and put it in a folder named <code>roms</code> next to the program.</div></li>
 <li><div><h3>Choose a machine</h3>Pick a motherboard, a processor and cards in Settings, then install an operating system as you would on the real thing.</div></li></ol>
@@ -73,7 +77,7 @@
 <div><p>Beige builds on <a href="https://github.com/86Box/86Box">86Box</a> and the work of its contributors. It is a separate project: please report Beige's problems to Beige.</p>
 <p>Released under the GNU General Public License, version 2 or later. Builds with the Roland Sound Canvas (88emu) are under version 3.</p></div>
 <ul><li><a href="hardware.html">Emulated hardware</a></li><li><a href="screenshots.html">Screenshots</a></li><li><a href="https://github.com/BeigeEmu/Beige/releases/latest">Download</a></li></ul>
-<ul><li><a href="https://github.com/BeigeEmu/Beige">Source code</a></li><li><a href="https://github.com/Xeon3D/roms">ROM set</a></li><li><a href="https://github.com/BeigeEmu/Beige-ISP">Beige ISP</a></li></ul>
+<ul><li><a href="https://github.com/BeigeEmu/Beige">Source code</a></li><li><a href="https://github.com/Xeon3D/roms">ROM set</a></li><li><a href="https://github.com/BeigeEmu/Beige-ISP">Beige ISP</a></li><li><a href="https://discord.gg/e7uqnnZbdh">Discord</a></li></ul>
 </div>
 </footer>
 <script src="assets/hardware.js"></script>
