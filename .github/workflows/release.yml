@@ -126,11 +126,14 @@ jobs:
         run: >-
           brew install ninja pkgconf qt sdl3 rtmidi openal-soft fluidsynth libslirp
           libserialport libsndfile vulkan-headers zstd libusb freetype libpng libarchive
-          molten-vk
+          molten-vk readline
       - uses: actions/checkout@v5
       - name: Build
         run: |
           echo "$LAST_BUILD" > .build-number
+          # FluidSynth's .pc asks for readline's, which is keg-only: without it the
+          # whole of FluidSynth is missing at the link.
+          export PKG_CONFIG_PATH="$(brew --prefix readline)/lib/pkgconfig"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DLATEST_VERSIONS=OFF -DAUTOMATION=ON \
             -DOpenAL_ROOT="$(brew --prefix openal-soft)" \
             -DLIBSERIALPORT_ROOT="$(brew --prefix libserialport)" \
@@ -155,6 +158,12 @@ jobs:
           fi
           codesign --force --deep -s - -o runtime --entitlements src/mac/entitlements.plist dist/Beige.app
           codesign --verify --deep --strict dist/Beige.app
+          # It must start: --list-hardware writes the devices compiled in and exits.
+          mkdir -p smoke/roms
+          perl -e 'alarm 90; exec @ARGV' dist/Beige.app/Contents/MacOS/Beige --vmpath "$PWD/smoke" \
+            --rompath "$PWD/smoke/roms" --list-hardware "$PWD/smoke/hardware.txt" --noconfirm
+          wc -l smoke/hardware.txt
+          [ "$(wc -l < smoke/hardware.txt)" -gt 1000 ]
           mkdir package
           ditto dist/Beige.app package/Beige.app
           cp COPYING package/
