@@ -379,8 +379,9 @@ compare_old(const char *what)
     svga_t      *o       = &twin->svga;
     const double newline = (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
     const double oldline = (double) o->dispontime + (double) o->dispofftime;
-    /* The old code doubles 320-wide double-scanned modes for the shape (rules 8.18). */
-    const int    oldw    = twin->render_hdbl_base ? (o->hdisp / 2) : o->hdisp;
+    /* Both double 320-wide double-scanned modes for the shape: the old code's hdisp says 640
+       then. */
+    const int    oldw    = o->hdisp;
 
     CHECK(c->act_w == oldw, "%s: %d wide, the old code %d", what, c->act_w, oldw);
     CHECK(c->act_h == (o->dispend << (c->ext.ilace ? 1 : 0)), "%s: %d high, the old code %d", what, c->act_h, o->dispend);
@@ -692,6 +693,43 @@ test_cursor(void)
     CHECK(pixel(100, 50) == want(32, 50 * 2560, 100, 0), "cursor off");
 }
 
+/* 320x200 double-scanned (VESA 10Dh-10Fh, 120h): each pixel twice, the line's time kept, and the
+   pointer on the doubled dots. */
+static void
+test_hdbl(void)
+{
+    BOTH(set_crtc(6, 0, 40, RAGE128_CRTC_DBL_SCAN_EN));
+    BOTH(reg(RAGE128_CRTC_H_TOTAL_DISP, 49 | (39u << 16)));
+    BOTH(reg(RAGE128_CRTC_H_SYNC_STRT_WID, (42u << 3) | (4u << 16)));
+    BOTH(reg(RAGE128_CRTC_V_TOTAL_DISP, 448 | (399u << 16)));
+    BOTH(reg(RAGE128_CRTC_V_SYNC_STRT_WID, 412 | (2u << 16)));
+    run_frames(2);
+    compare_old("320x200 doubled");
+    CHECK(((vgacore_t *) sv->vgacore)->act_w == 640, "320x200: %d wide", ((vgacore_t *) sv->vgacore)->act_w);
+    for (int y = 0; y < 400; y += 37)
+        for (int x = 0; x < 320; x += 29) {
+            const uint32_t exp = want(32, (uint32_t) (y >> 1) * 1280, x, 0);
+
+            CHECK(pixel(2 * x, y) == exp && pixel(2 * x + 1, y) == exp, "320x200 (%d,%d): %06x %06x, want %06x", x, y, pixel(2 * x, y),
+                  pixel(2 * x + 1, y), exp);
+        }
+    /* The pointer at pixel 100: dots 200-201. */
+    for (int row = 0; row < 64; row++)
+        for (int i = 0; i < 16; i++)
+            sv->vram[0x200000 + row * 16 + i] = (i < 8) ? 0x00 : 0xff; /* AND 0, XOR 1: CUR_CLR1 */
+    reg(RAGE128_CUR_CLR1, 0x445566);
+    reg(RAGE128_CUR_OFFSET, 0x200000);
+    reg(RAGE128_CUR_HORZ_VERT_OFF, 0);
+    reg(RAGE128_CUR_HORZ_VERT_POSN, 20 | (100u << 16));
+    reg(RAGE128_CRTC_GEN_CNTL, r->crtc_gen_cntl | RAGE128_CRTC_CUR_EN);
+    run_frames(2);
+    CHECK(pixel(199, 40) == want(32, 20u * 1280, 99, 0), "320x200 pointer: left of it %06x", pixel(199, 40));
+    CHECK(pixel(200, 40) == 0x445566 && pixel(201, 40) == 0x445566 && pixel(327, 40) == 0x445566, "320x200 pointer: %06x %06x %06x",
+          pixel(200, 40), pixel(201, 40), pixel(327, 40));
+    CHECK(pixel(328, 40) == want(32, 20u * 1280, 164, 0), "320x200 pointer: right of it %06x", pixel(328, 40));
+    reg(RAGE128_CRTC_GEN_CNTL, r->crtc_gen_cntl & ~(uint32_t) RAGE128_CRTC_CUR_EN);
+}
+
 /* Interlace and double scan. */
 static void
 test_scan(void)
@@ -908,6 +946,28 @@ test_vga(void)
     BOTH(attr(0x10, 0x0c));
     run_frames(2);
     compare_old("mode 3");
+    /* Mode 7: Misc bit 0 clear, the CRTC at 3B4h/3B5h (the core decodes them itself; the card's
+       own colour-address switch must not reach it as 3D5h). */
+    BOTH(out(0x3c2, 0x66));
+    BOTH(seq(1, 0x00));
+    {
+        static const uint8_t cr[25] = { 0x5f, 0x4f, 0x50, 0x82, 0x55, 0x81, 0xbf, 0x1f, 0x00, 0x4d, 0x0b, 0x0c, 0, 0, 0, 0,
+                                        0x83, 0x85, 0x5d, 0x28, 0x0d, 0x63, 0xba, 0xa3, 0xff };
+
+        for (int i = 0; i < 25; i++)
+            BOTH(out(0x3b4, i); out(0x3b5, cr[i]));
+    }
+    BOTH(attr(0x10, 0x0e));
+    run_frames(2);
+    compare_old("mode 7");
+    CHECK(((vgacore_t *) sv->vgacore)->act_h == 350, "mode 7: %d lines", ((vgacore_t *) sv->vgacore)->act_h);
+    out(0x3b4, 0x0a);
+    CHECK(in(0x3b5) == 0x0b, "3B5h reads CR0A back: %02x", in(0x3b5));
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x3f);
+    out(0x3b4, 0x0a);
+    CHECK(in(0x3b5) == 0x0b, "3D5h ignored with Misc bit 0 clear: %02x", in(0x3b5));
+    BOTH(out(0x3c2, 0x67));
 }
 
 int
@@ -959,6 +1019,7 @@ main(int argc, char **argv)
         test_cursor();
         fill_vram();
         test_scan();
+        test_hdbl();
         test_counter();
         test_marks();
         fill_vram();

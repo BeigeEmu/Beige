@@ -299,6 +299,10 @@ rage128_vga_in(uint16_t addr, void *priv)
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
 
+    /* The core decodes 3Bx/3Dx by Misc bit 0 itself and gets the port as it came; the switch
+       below keeps the colour addresses. */
+    const uint16_t port = addr;
+
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -318,7 +322,7 @@ rage128_vga_in(uint16_t addr, void *priv)
                 return 0xff;
             return svga->crtc[svga->crtcreg];
         default:
-            return dev->core ? vgacore_in(addr, svga) : svga_in(addr, svga);
+            return dev->core ? vgacore_in(port, svga) : svga_in(addr, svga);
     }
 }
 
@@ -328,6 +332,10 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
     uint8_t    old;
+
+    /* The core decodes 3Bx/3Dx by Misc bit 0 itself and gets the port as it came; the switch
+       below keeps the colour addresses. */
+    const uint16_t port = addr;
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -354,7 +362,7 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
             dev->lut_dirty = 1;
             atomic_store(&dev->conv_stale, 1);
             if (dev->core)
-                vgacore_out(addr, val, svga);
+                vgacore_out(port, val, svga);
             else
                 svga_out(addr, val, svga);
             return;
@@ -363,7 +371,7 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
                window: redo the placement so the A0000 cases keep the
                split-bank handlers. */
             if (dev->core)
-                vgacore_out(addr, val, svga);
+                vgacore_out(port, val, svga);
             else
                 svga_out(addr, val, svga);
             if ((svga->gdcaddr & 15) == 6)
@@ -392,7 +400,7 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
                 else {
                     if (svga->crtcreg != 0x11)
                         svga->crtc[0x11] &= 0x7f;
-                    vgacore_out(addr, val, svga);
+                    vgacore_out(port, val, svga);
                     if (svga->crtcreg != 0x11)
                         svga->crtc[0x11] = cr11;
                 }
@@ -447,7 +455,7 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
             return;
         default:
             if (dev->core)
-                vgacore_out(addr, val, svga);
+                vgacore_out(port, val, svga);
             else
                 svga_out(addr, val, svga);
             return;

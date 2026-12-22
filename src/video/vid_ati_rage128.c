@@ -2130,7 +2130,9 @@ rage128_vga_decode_update(rage128_t *dev)
                      rage128_vga_in, NULL, NULL,
                      rage128_vga_out, NULL, NULL, dev);
     if (!dev->vga_disabled && !(dev->config_cntl & RAGE128_CFG_VGA_IO_DIS)) {
-        if (!(dev->svga.miscout & 0x01))
+        /* The new core decodes 3B0-3BF/3D0-3DF by Misc bit 0 itself: the range stays (the old
+           svga re-ran this at every Misc write; the core does not). */
+        if (dev->core || !(dev->svga.miscout & 0x01))
             io_sethandler(0x03a0, 0x0020,
                           rage128_vga_in, NULL, NULL,
                           rage128_vga_out, NULL, NULL, dev);

@@ -3598,6 +3598,14 @@ rage128_core_crtc(rage128_t *dev, vgacore_t *c)
     dev->core_pitch = (bpp == 4) ? (pitch * 4) : (pitch * 8 * (uint32_t) (dev->core_bpb ? dev->core_bpb : 1));
     dev->core_line_bytes = (bpp == 4) ? ((uint32_t) hdisp * 4) : ((uint32_t) hdisp * 8 * (uint32_t) (dev->core_bpb ? dev->core_bpb : 1));
 
+    /* 320 pixels wide with 400 or more lines (double scan): each pixel shown twice, as the old code
+       does for the picture's shape; the line keeps its time. */
+    if (!disable_doubling && bpp && (hdisp == 40) && ((vdisp << ilace) >= 400)) {
+        c->dot_div   = 2;
+        c->dot_clock = hz * 2.0;
+        svga->clock /= 2.0;
+    }
+
     c->ext.fb         = 1;
     c->ext.spare_disp = 1;
     c->ext.ilace      = ilace;
@@ -3757,24 +3765,27 @@ rage128_core_cursor(rage128_t *dev, const hwcursor_t *h, int row)
     const uint32_t col0 = makecol32((dev->cur_clr0 >> 16) & 0xff, (dev->cur_clr0 >> 8) & 0xff, dev->cur_clr0 & 0xff);
     const uint32_t col1 = makecol32((dev->cur_clr1 >> 16) & 0xff, (dev->cur_clr1 >> 8) & 0xff, dev->cur_clr1 & 0xff);
     const uint32_t base = h->addr + (uint32_t) row * 16u;
+    const int      dd   = ((const vgacore_t *) svga->vgacore)->dot_div; /* dots a pixel */
     int            pos  = h->x - h->xoff;
 
     for (int xx = 0; xx < 64; xx++, pos++) {
-        uint32_t *o;
-        int       a;
-        int       s;
+        int a;
+        int s;
 
         if (pos < h->x)
             continue;
-        o = rage128_core_dot(svga, pos);
-        if (o == NULL)
-            continue;
         a = (svga->vram[(base + (uint32_t) (xx >> 3)) & svga->vram_mask] >> (7 - (xx & 7))) & 1;
         s = (svga->vram[(base + 8u + (uint32_t) (xx >> 3)) & svga->vram_mask] >> (7 - (xx & 7))) & 1;
-        if (!a)
-            *o = s ? col1 : col0;
-        else if (s)
-            *o ^= 0xffffff;
+        for (int j = 0; j < dd; j++) {
+            uint32_t *o = rage128_core_dot(svga, pos * dd + j);
+
+            if (o == NULL)
+                continue;
+            if (!a)
+                *o = s ? col1 : col0;
+            else if (s)
+                *o ^= 0xffffff;
+        }
     }
 }
 
@@ -3785,21 +3796,24 @@ rage128_core_overlay(rage128_t *dev, int line)
     static uint32_t buf[2048];
     svga_t         *svga = &dev->svga;
     const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
-    int             w    = c->hdispend * c->dots * c->dot_div;
+    const int       dd   = c->dot_div; /* dots a pixel */
+    int             w    = c->hdispend * c->dots;
 
     if (w > 2048)
         w = 2048;
     for (int x = 0; x < w; x++) {
-        const uint32_t *o = rage128_core_dot(svga, x);
+        const uint32_t *o = rage128_core_dot(svga, x * dd);
 
         buf[x] = o ? *o : 0;
     }
     rage128_overlay_compose(svga, buf, line);
     for (int x = 0; x < w; x++) {
-        uint32_t *o = rage128_core_dot(svga, x);
+        for (int j = 0; j < dd; j++) {
+            uint32_t *o = rage128_core_dot(svga, x * dd + j);
 
-        if (o)
-            *o = buf[x] & 0xffffff;
+            if (o)
+                *o = buf[x] & 0xffffff;
+        }
     }
 }
 
