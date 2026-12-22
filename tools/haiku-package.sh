@@ -74,7 +74,11 @@ for lib in $(objdump -p "$bin" | awk '$1 == "NEEDED" { print $2 }'); do
         requires+=("$name")
     fi
 done
-echo "==> $pkg $version-$pkgrev requires: ${requires[*]:-(base system only)}"
+# The Haiku it was built on is the oldest it is sure to run on: a build made on
+# a nightly can use symbols that the last beta doesn't have.
+haiku=$(catattr -d SYS:PACKAGE "$(readlink -f /boot/system/lib/libbe.so)" | sed 's/^haiku-//; s/-[0-9]*$//')
+[ -n "$haiku" ] || die "could not read Haiku's version"
+echo "==> $pkg $version-$pkgrev for Haiku $haiku or newer, requires: ${requires[*]:-(base system only)}"
 
 # --- package contents -----------------------------------------------------
 root=$work/root
@@ -136,7 +140,7 @@ cp "$readme" "$root/documentation/packages/$pkg/"
     echo "    app:Beige = $version"
     echo "}"
     echo "requires {"
-    echo "    haiku"
+    echo "    haiku >= $haiku"
     for r in "${requires[@]}"; do echo "    $r"; done
     echo "}"
     echo "conflicts {"

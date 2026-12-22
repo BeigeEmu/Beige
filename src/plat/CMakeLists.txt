@@ -92,4 +92,8 @@ else()
         endif()
     endif()
     target_sources(plat_common PRIVATE joystick_sdl.c)
+    # Only the SDL frontend reads the quit event SDL makes of SIGINT and SIGTERM.
+    if(QT OR HAIKU_NATIVE)
+        target_compile_definitions(plat_common PRIVATE SDL_LEAVE_SIGNALS)
+    endif()
 endif()

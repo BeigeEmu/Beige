@@ -51,6 +51,12 @@ static BMessenger   client_target;
 /* The manager is the built-in one (VMManagerClientSocket::vmm_supervised). */
 static std::atomic<bool> vmm_supervised { false };
 
+bool
+haiku_vmm_client_supervised(void)
+{
+    return vmm_supervised;
+}
+
 static void
 client_post(uint32 what, bool force = false)
 {

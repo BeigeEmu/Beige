@@ -48,6 +48,7 @@ private:
     PageHeader                 *header;
     std::vector<SettingsPage *> pages;
     bool                        finished;
+    bool                        soft; /* saved without needing a hard reset */
 };
 
 #endif

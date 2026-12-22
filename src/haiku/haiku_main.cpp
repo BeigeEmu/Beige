@@ -11,7 +11,7 @@
  *            pc_init -> pc_init_roms -> (VM manager | settings only |
  *            pc_init_modules -> moved/copied check -> main window ->
  *            pc_reset_hard_init -> emulation thread (runctl_thread_run_loop) ->
- *            pc_onesec() every second -> on quit: stop, join, pc_close).
+ *            pc_speed_tick() every 250 ms -> on quit: stop, join, pc_close).
  *
  * Authors: Marcos Alves
  *
@@ -59,7 +59,7 @@ public:
         : BApplication("application/x-vnd.Beige")
         , mode(MODE_MACHINE)
         , emu_thread(nullptr)
-        , one_second(nullptr)
+        , speed_tick(nullptr)
     {
     }
 
@@ -73,7 +73,7 @@ private:
     void StopEmulation();
 
     std::thread    *emu_thread;
-    BMessageRunner *one_second;
+    BMessageRunner *speed_tick;
 };
 
 static void
@@ -120,15 +120,15 @@ EmuApplication::ReadyToRun()
     runctl_thread_starting();
     emu_thread = new std::thread(emu_thread_fn);
 
-    one_second = new BMessageRunner(BMessenger(this), new BMessage(MSG_ONE_SECOND), 1000000);
+    speed_tick = new BMessageRunner(BMessenger(this), new BMessage(MSG_SPEED_TICK), RUNCTL_SPEED_TICK_MS * 1000);
 }
 
 void
 EmuApplication::MessageReceived(BMessage *message)
 {
     switch (message->what) {
-        case MSG_ONE_SECOND:
-            pc_onesec();
+        case MSG_SPEED_TICK:
+            pc_speed_tick();
             break;
         default:
             BApplication::MessageReceived(message);
@@ -141,8 +141,8 @@ EmuApplication::MessageReceived(BMessage *message)
 void
 EmuApplication::StopEmulation()
 {
-    delete one_second;
-    one_second = nullptr;
+    delete speed_tick;
+    speed_tick = nullptr;
 
     if (emu_thread != nullptr) {
         runctl_request_stop();

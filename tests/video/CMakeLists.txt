@@ -708,6 +708,30 @@ if(BUILD_TESTING)
     add_test(NAME S3.VirgeCore.OldCore COMMAND s3_virge_core_tests legacy)
     set_tests_properties(S3.VirgeCore S3.VirgeCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The S3 Savage3D and Savage4 on the new VGA core: the BIOS's enhanced modes against the old
+    # code, the Savage3D's two clocks a pixel, CR31/CR51/CR69 start bits, CR51 5:4, CR5D-CR5F, the
+    # PLL (SR29 bit 4), the primary stream (MM81C0-81C8 linear and tiled, PBS), the pointer, the
+    # secondary stream, the engines' marks, the retrace interrupt, status word 2, the mono ports,
+    # the window and the linear aperture with their bus time.
+    add_executable(savage_core_tests
+        vid_s3_savage_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(savage_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(savage_core_tests PRIVATE m)
+    endif()
+    add_test(NAME S3.SavageCore COMMAND savage_core_tests)
+    add_test(NAME S3.SavageCore.OldCore COMMAND savage_core_tests legacy)
+    set_tests_properties(S3.SavageCore S3.SavageCore.OldCore PROPERTIES TIMEOUT 300)
+
     # The Alliance ProMotion cards (6410, 6422, AT3D, the Voodoo Rush's AT25) on the new VGA core:
     # the extended modes against the old code and the memory, CR1A-CR1D, the clocks, the pointer,
     # banks and sizing, the marks (the Rush's 3D chip included), the interrupt, the 20C498.
@@ -835,6 +859,27 @@ if(BUILD_TESTING)
     add_test(NAME Laguna.VgaCore COMMAND laguna_vga_core_tests)
     add_test(NAME Laguna.VgaCore.OldCore COMMAND laguna_vga_core_tests legacy)
     set_tests_properties(Laguna.VgaCore Laguna.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The SiS 6326, 530 and 5597 VGA on the new core.
+    add_executable(sis6326_vga_core_tests
+        vid_sis6326_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(sis6326_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(sis6326_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME SiS6326.VgaCore COMMAND sis6326_vga_core_tests)
+    add_test(NAME SiS6326.VgaCore.OldCore COMMAND sis6326_vga_core_tests legacy)
+    set_tests_properties(SiS6326.VgaCore SiS6326.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
     add_subdirectory(rage128)
 endif()

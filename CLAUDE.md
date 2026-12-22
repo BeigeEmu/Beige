@@ -1848,9 +1848,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Haiku R1/beta6 x86_64 -- Qt (`-D QT=ON -D USE_QT6=ON`, package `beige`) and a native Be API UI
   (`-D HAIKU_NATIVE=ON`, `src/haiku/`, package `beige_native`; they conflict, both install /bin/Beige). The native
   UI was written against upstream's newer 86Box and uses Beige's `runctl.c` (its stand-in `haiku_runctl.cpp` is gone since
-  2026-12-07; not yet built since), and it has none of Beige's own Settings pages (USB, PCMCIA, modems,
-  Guest Tools, I/O boards, Time & Date) nor upstream's memory viewer, USB ports or CD-R/RW kinds -- use the Qt build
-  for those. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
+  2026-12-07) and the platform files of `src/sdl` and `src/plat` (`HAIKU_NATIVE_PATHS` leaves out what
+  `src/haiku` has itself). Since 2026-12-22 it has what the Qt UI has (USB, PCMCIA, modems, Guest Tools, I/O boards,
+  the software keyboard, Sound Canvas and ALR panels, machine search, playlists, QCOW2 tools, all Preferences pages);
+  put a new Qt feature there too. Still different: flat drive and device lists (Qt sorts and groups them), file
+  panels without an "All files" choice, no guest input from secondary monitor windows, no update check and no VNC.
+  `src/qt/softkeyboard_layouts.hpp` is shared by both and must stay free of Qt. Build the packages on beta6, not on
+  a nightly: the native UI built on a nightly doesn't start on beta6 (`BMenuItem` virtual renamed). ROMs in a Haiku
+  VM: mount the original folder read-only (`sftp-server -R` in WSL, `sshfs` in the VM), never a copy, and unmount it
+  before deleting the rig (if `unmount` hangs, end its `userlandfs_server sshfs`). beta6 can lose pages of a file
+  while it is written (zeros, no error but "Resource busy" in the syslog): `haiku-vm-build.sh` watches for it and
+  builds those files again. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
   only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
   and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; no CI job); `tools/haiku-package.sh`
@@ -4367,6 +4375,21 @@ v1aud-dos`, F8 ->
   card's bus time themselves before the core's `*_at()` helpers, which charge nothing (as the Mach64's): a new card that
   calls them must too. Tests: Rage128.Core, Rage128.Core.OldCore. The MAXX needs the `RAGE128_MAXX` CMake option.
   Report: `F:\Claude\Beige\Reports\VGA core - ATI Rage 128 2026-12-22.md`.
+  2026-12-22 (branch `vga-savage`): the S3 Savage3D (STB Nitro 3200 PCI/AGP) and Savage4 (every board of `savage4_agp`) on
+  the core (`savage_core_*` in `vid_s3_savage_core.c`, #included by `vid_s3_savage.c`; `dev->core`). Enhanced modes are
+  the core's packed path; the primary stream (CR69 bit 7) is `ext.fb` with the start from MM81C0/81C4 by PBS (bit 23 on the
+  Savage3D, bit 25 on the Savage4: the old code's MM81CC bit 0 was wrong, fixed on both cores) and tiled scan-out through
+  `fb_map` (`savage_tiled_addr`); the PSFC 2x stretch is a `line_render` hook; the cursor and the overlay
+  (`savage_overlay_compose()`, shared with the old code) are the pointer hook. The engines mark `changedvram`, so the
+  pointer hook asks the core to redraw lines whose pages are marked and `savage_core_vsync` ages them. The Savage3D's CR67
+  20h/40h keep the old code's two clocks a pixel (`dot_skip` 2, clock x2). CR31 bit 3 addresses the display by dwords in
+  graphics modes only (the STB BIOS leaves it set in its 132-column text modes). SR1B bit 3 (gamma) uses the core's
+  `hicolor_lut` 2: a 15/16 bpp field indexes the palette widened by repeating its top bits (S3's driver loads an identity
+  ramp). The VGA retrace interrupt now reaches INTA (CR32 bit 4); SR29 bit 4 is N bit 6 on both chips (fixed on both cores).
+  The core keeps AR index bit 5 (PAS) in `attraddr`: a card's "index above 14h" test must mask it (the ViRGE port had the
+  same bug). The Savage4's BCI page flip (A0000000h) is taken at once on the core too, as the old code takes it (S3's
+  Direct3D driver redraws the old front buffer right after: latched at VSYNC, the cube showed in bands); the line under
+  way keeps its frame start (`core_line_fb`). Tests: S3.SavageCore, S3.SavageCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 Savage 2026-12-22.md`.
   2026-12-22 (branch `vga-i740`): the Intel i740 on the core (`i740_core_*` in `vid_intel_i740.c`; `dev->core`). The card
   keeps the CRTC index's eight bits (CR30-CR70 its own, with the old masks), the GR index's (GR10 and up), XR/MR and the
   extended palette. The timing hook gives, under XR09 bit 0, CR30-33's vertical bits 11:8, CR35/CR39's horizontal bits,
@@ -4386,6 +4409,17 @@ v1aud-dos`, F8 ->
   Format 15:14 a VCLK postscale (inferred to matter nowhere: its drivers write 0). 3B0h-3BFh stay installed on the core.
   The 2D/3D engines, host data, display lists, V-Port and the GPU lane's read-back mark or invalidate what they write.
   Test: Laguna.VgaCore, Laguna.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Cirrus Laguna 2026-12-22.md`.
+  2026-12-22 (branch `vga-sis6326`): the SiS 6326 (PCI, AGP, the M747's on-board), the 530/620's 6306 and the 5597/5598's
+  VGA on the core (`sis6306_core_*` in `vid_sis6306.c`; `dev->core`). The timing hook takes SR0A/SR12's extended counts,
+  SR06 D5 interlace (a write that changes it recomputes the timing), SR38 D2 (no line compare), CR02 = CR01 as `spare_disp`,
+  and the enhanced modes (SR06 D[4:1]; the 530's 32 bpp by SR09 D7) as packed pixels; SR0B D7 clear is red first. SR07 D2
+  is the reverse of the books: *set*, the palette corrects high colour (`hicolor_lut` 2, the fields widened as the old
+  code indexed the driver's ramp; every BIOS high-colour mode leaves it clear with a 6-bit palette, SiS's Windows driver
+  sets it with an identity ramp). Start bits from SR27/SR26; banks by SR0B D3. Cursor and video window through the
+  pointer hook (`sis6306_overlay_line()`/`sis6326_overlay_line()`, shared with the old code), the retrace interrupt to
+  INTA. The card decodes 3A0h-3DFh by the PCI I/O enable alone, so 3B0h-3BFh needed nothing. Old-core bug found: VESA
+  10Dh/10Fh (SR01 bit 3) shown as 640 single pixels. Text modes are 720 wide on the core (9-dot characters), 640 on the
+  old. Tests: SiS6326.VgaCore, SiS6326.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - SiS 6326 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

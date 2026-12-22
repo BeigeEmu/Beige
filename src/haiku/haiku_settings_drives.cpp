@@ -23,16 +23,6 @@
 
 #include "haiku_settings_drives.hpp"
 
-/* The controllers chosen on the Storage controllers page (not yet saved). */
-#if __has_include("haiku_settings_storage.hpp")
-#    include "haiku_settings_storage.hpp"
-#else
-/* Until haiku_settings_storage.hpp exists: defined by the Storage
-   controllers page (Settings::currentHdc() and currentScsiCard() in Qt). */
-int settings_current_hdc(int i);
-int settings_current_scsi_card(int i);
-#endif
-
 extern "C" {
 #include <beige/beige.h>
 #include <beige/timer.h>
@@ -46,6 +36,7 @@ extern "C" {
 #include <beige/scsi_device.h>
 #include <beige/rdisk.h>
 #include <beige/mo.h>
+#include <beige/md.h>
 #include <beige/scsi_tape.h>
 #include <beige/lpt.h>
 #include <beige/sound.h>
@@ -320,6 +311,8 @@ bus_tracking_fill(BusTracking *sbt)
         sbt->DeviceTrack(1, DEV_RDISK, rdisk_drives[i].bus_type, rdisk_drives[i].res);
     for (int i = 0; i < MO_NUM; i++)
         sbt->DeviceTrack(1, DEV_MO, mo_drives[i].bus_type, mo_drives[i].res);
+    for (int i = 0; i < MD_NUM; i++)
+        sbt->DeviceTrack(1, DEV_MD, md_drives[i].bus_type, md_drives[i].scsi_device_id);
     for (int i = 0; i < TAPE_NUM; i++)
         sbt->DeviceTrack(1, DEV_TAPE, tape_drives[i].bus_type, tape_drives[i].res);
 }
@@ -345,44 +338,57 @@ settings_bus_tracking_release()
 
 /* ------------------------------------------------------- bus owners */
 
-/* The owner of each IDE board for what the settings hold now: the machine
-   and disk controllers selected; the sound cards as saved (the Sound page
-   does not publish its selection). Returns the number of boards to show. */
+/* The owner of each IDE board for what the settings hold now: the machine,
+   disk controllers and sound cards selected. Returns the number of boards
+   to show. */
 int
 drives_ide_plan(bus_owner_t *owners, ide_conflict_t *conflicts, int *conflict_count)
 {
-    int hdc[HDC_MAX];
-    int snd[SOUND_CARD_MAX];
+    int            hdc[HDC_MAX];
+    int            snd[SOUND_CARD_MAX];
+    ide_conflict_t dummy[IDE_CONFLICTS_MAX];
+    int            dummy_count = 0;
 
     for (int i = 0; i < HDC_MAX; i++)
         hdc[i] = settings_current_hdc(i);
     for (int i = 0; i < SOUND_CARD_MAX; i++)
-        snd[i] = sound_card_current[i];
+        snd[i] = settings_current_sound_card(i);
 
-    return ide_plan(owners, SettingsPage::CurrentMachine(), hdc, snd, conflicts, conflict_count);
+    return ide_plan(owners, SettingsPage::CurrentMachine(), hdc, snd, conflicts ? conflicts : dummy,
+                    conflict_count ? conflict_count : &dummy_count);
 }
 
-/* The owner of each SCSI bus, as for IDE: the machine and SCSI cards
-   selected; sound and network cards and the USB mass storage as saved. */
+/* The controller of an MFM/RLL, SASI, XTA or ESDI bus: returns 1 with one,
+   else 0. */
+int
+drives_hdc_plan(bus_owner_t *owner, int bus)
+{
+    int hdc[HDC_MAX];
+
+    for (int i = 0; i < HDC_MAX; i++)
+        hdc[i] = settings_current_hdc(i);
+
+    return hdc_plan(owner, bus, SettingsPage::CurrentMachine(), hdc);
+}
+
+/* The owner of each SCSI bus, as for IDE: the machine and the SCSI, sound,
+   network and PCMCIA cards selected. */
 int
 drives_scsi_plan(bus_owner_t *owners)
 {
     int snd[SOUND_CARD_MAX];
     int scsi[SCSI_CARD_MAX];
     int net[NET_CARD_MAX];
+    int pccard[PCMCIA_SOCKETS];
 
     for (int i = 0; i < SOUND_CARD_MAX; i++)
-        snd[i] = sound_card_current[i];
+        snd[i] = settings_current_sound_card(i);
     for (int i = 0; i < SCSI_CARD_MAX; i++)
         scsi[i] = settings_current_scsi_card(i);
     for (int i = 0; i < NET_CARD_MAX; i++)
-        net[i] = net_cards_conf[i].device_num;
-
-    /* The native UI has no PCMCIA page: the saved cards (Qt's
-       currentPcmciaCard() while its Settings are open). */
-    int pccard[PCMCIA_SOCKETS];
+        net[i] = settings_current_net_card(i);
     for (int s = 0; s < PCMCIA_SOCKETS; s++)
-        pccard[s] = pcmcia_enabled ? pcmcia_card_type[s] : 0;
+        pccard[s] = settings_current_pcmcia_card(s);
 
     return scsi_plan(owners, SettingsPage::CurrentMachine(), snd, net, scsi, pccard);
 }
@@ -421,22 +427,25 @@ device_label(const device_t *dev, int instance, int onboard, const bus_owner_t *
     return name;
 }
 
-static std::string
-owner_name(int bus, const bus_owner_t *owners, int count, const ide_conflict_t *conflicts = nullptr, int conflict_count = 0)
+std::string
+drives_owner_name(int bus, const bus_owner_t *owners, int count, const ide_conflict_t *conflicts, int conflict_count)
 {
     if ((bus < 0) || (bus >= count))
-        return "(none)";
+        return "None";
 
     const bus_owner_t &owner = owners[bus];
 
     if (owner.device == nullptr)
-        return owner.onboard ? "Onboard" : "(none)";
+        return owner.onboard ? "Onboard" : "None";
 
-    return device_label(owner.device, owner.instance, owner.onboard, owners, count, conflicts, conflict_count);
+    if (owner.onboard)
+        return std::string("Onboard ") + ((owner.device->short_name != nullptr) ? owner.device->short_name : owner.device->name);
+
+    return device_label(owner.device, owner.instance, 0, owners, count, conflicts, conflict_count);
 }
 
-static std::string
-conflict_text(int index, const bus_owner_t *owners, int count, const ide_conflict_t *conflicts, int conflict_count)
+std::string
+drives_conflict_text(int index, const bus_owner_t *owners, int count, const ide_conflict_t *conflicts, int conflict_count)
 {
     const ide_conflict_t &c     = conflicts[index];
     const std::string     label = device_label(c.device, c.instance, c.onboard, owners, count, conflicts, conflict_count);
@@ -468,13 +477,23 @@ drives_lpt_bridge_name(int bridge)
 bool
 drives_lpt_port_enabled(int port)
 {
-    return (port >= 0) && (port < PARALLEL_MAX) && lpt_ports[port].enabled;
+    return (port >= 0) && (port < PARALLEL_MAX) && settings_current_lpt_enabled(port);
 }
 
 std::string
 drives_bus_channel_name(uint8 bus, uint8 channel)
 {
     char temp[512];
+
+    /* A drive that found no free channel on its bus has none yet. */
+    if ((channel == CHANNEL_NONE) && (bus == HDD_BUS_IDE))
+        return "IDE";
+    if ((channel == CHANNEL_NONE) && (bus == HDD_BUS_ATAPI))
+        return "ATAPI";
+    if ((channel == CHANNEL_NONE) && (bus == HDD_BUS_SCSI))
+        return "SCSI";
+    if ((channel == CHANNEL_NONE) && (bus == TAPE_BUS_LPT))
+        return "LPT";
 
     switch (bus) {
         case HDD_BUS_DISABLED:
@@ -494,8 +513,8 @@ drives_bus_channel_name(uint8 bus, uint8 channel)
                 bus_owner_t owners[IDE_BUS_MAX];
                 const int   owned = drives_ide_plan(owners);
 
-                snprintf(temp, sizeof(temp), "%s %i:%i %s", (bus == HDD_BUS_IDE) ? "IDE" : "ATAPI",
-                         channel >> 1, channel & 1, owner_name(channel >> 1, owners, owned).c_str());
+                snprintf(temp, sizeof(temp), "%s %i:%i (%s)", (bus == HDD_BUS_IDE) ? "IDE" : "ATAPI",
+                         channel >> 1, channel & 1, drives_owner_name(channel >> 1, owners, owned).c_str());
                 return temp;
             }
         case HDD_BUS_SCSI:
@@ -503,8 +522,8 @@ drives_bus_channel_name(uint8 bus, uint8 channel)
                 bus_owner_t owners[SCSI_BUS_MAX];
                 const int   owned = drives_scsi_plan(owners);
 
-                snprintf(temp, sizeof(temp), "SCSI %i:%02i %s", channel >> 4, channel & 15,
-                         owner_name(channel >> 4, owners, owned).c_str());
+                snprintf(temp, sizeof(temp), "SCSI %i:%02i (%s)", channel >> 4, channel & 15,
+                         drives_owner_name(channel >> 4, owners, owned).c_str());
                 return temp;
             }
         case CDROM_BUS_PHILIPS:
@@ -622,9 +641,9 @@ drives_populate_bus_channels(Choice *channel, int bus, const BusTracking *sbt, i
             const int port   = i / HDD_LPT_BRIDGES;
             const int bridge = i % HDD_LPT_BRIDGES;
 
-            snprintf(temp, sizeof(temp), "LPT%i %s", port + 1, drives_lpt_bridge_name(bridge).c_str());
+            snprintf(temp, sizeof(temp), "LPT%i (%s)", port + 1, drives_lpt_bridge_name(bridge).c_str());
             channel->Add(temp, port | (bridge << 2));
-            choice_set_item_enabled(channel, i, !used(port) && lpt_ports[port].enabled &&
+            choice_set_item_enabled(channel, i, !used(port) && drives_lpt_port_enabled(port) &&
                                                     ((lpt_bridges != LptBridgesCdrom) || cdrom_lpt_bridge_valid(bridge)));
         }
         return;
@@ -634,16 +653,16 @@ drives_populate_bus_channels(Choice *channel, int bus, const BusTracking *sbt, i
         if (bus == TAPE_BUS_LPT)
             snprintf(temp, sizeof(temp), "LPT%i", i + 1);
         else if (is_ide)
-            snprintf(temp, sizeof(temp), "%i:%i %s", i >> 1, i & 1,
-                     owner_name(i >> 1, owners, owned, conflicts, conflict_count).c_str());
+            snprintf(temp, sizeof(temp), "%i:%i (%s)", i >> 1, i & 1,
+                     drives_owner_name(i >> 1, owners, owned, conflicts, conflict_count).c_str());
         else if (is_scsi)
-            snprintf(temp, sizeof(temp), "%i:%02i %s", i >> 4, i & 15, owner_name(i >> 4, owners, owned).c_str());
+            snprintf(temp, sizeof(temp), "%i:%02i (%s)", i >> 4, i & 15, drives_owner_name(i >> 4, owners, owned).c_str());
         else
             snprintf(temp, sizeof(temp), "%i:%0*i", i >> shifter, sub_channel_width, i & orer);
         channel->Add(temp, ((i >> shifter) << shifter) | (i & orer));
 
         bool enabled = !used(i);
-        if ((bus == TAPE_BUS_LPT) && (i < PARALLEL_MAX) && !lpt_ports[i].enabled)
+        if ((bus == TAPE_BUS_LPT) && !drives_lpt_port_enabled(i))
             enabled = false;
         if (is_ide && !owners[i >> 1].onboard && (owners[i >> 1].device == nullptr))
             enabled = false;
@@ -654,7 +673,7 @@ drives_populate_bus_channels(Choice *channel, int bus, const BusTracking *sbt, i
 
     /* Then, not to be picked, each controller left without its channels. */
     for (int i = 0; is_ide && (i < conflict_count); i++) {
-        channel->Add(conflict_text(i, owners, owned, conflicts, conflict_count).c_str(), CHANNEL_NONE);
+        channel->Add(drives_conflict_text(i, owners, owned, conflicts, conflict_count).c_str(), CHANNEL_NONE);
         choice_set_item_enabled(channel, bus_rows + i, false);
     }
 }

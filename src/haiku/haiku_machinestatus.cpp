@@ -30,15 +30,20 @@
 #include <PopUpMenu.h>
 #include <Window.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include "haiku_devicemenus.hpp"
 #include "haiku_frontend.hpp"
 #include "haiku_icons.hpp"
 #include "haiku_machinestatus.hpp"
 #include "haiku_mainwindow.hpp"
 #include "haiku_mediamenu.hpp"
+#ifdef USE_SOUNDCANVAS
+#    include "haiku_soundcanvas.hpp"
+#endif
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
@@ -57,6 +62,7 @@ extern "C" {
 #include <beige/cdrom.h>
 #include <beige/rdisk.h>
 #include <beige/mo.h>
+#include <beige/md.h>
 #include <beige/scsi_tape.h>
 #include <beige/hdd.h>
 #include <beige/keyboard.h>
@@ -67,6 +73,7 @@ extern "C" {
 #include <beige/indicator.h>
 #include "haiku_runctl.hpp"
 #include <beige/sound.h>
+#include <beige/midi.h>
 #include <beige/mem.h>
 #include "../cpu/cpu.h"
 }
@@ -88,6 +95,8 @@ hdd_bus_name(int bus)
     switch (bus) {
         case HDD_BUS_MFM:
             return "MFM/RLL";
+        case HDD_BUS_SASI:
+            return "SASI";
         case HDD_BUS_XTA:
             return "XTA";
         case HDD_BUS_ESDI:
@@ -128,6 +137,13 @@ hdd_bus_shown(int bus)
     switch (bus) {
         case HDD_BUS_MFM:
             return (machine_has_flags(machine, MACHINE_MFM) > 0) || !strncmp(name, "st506", 5);
+        case HDD_BUS_SASI:
+            /* The PC-9801-27 of a PC-98. */
+            for (int i = 0; IS_ARCH(machine, MACHINE_PC98) && (i < HDC_MAX); i++) {
+                if (!strcmp(hdc_get_internal_name(hdc_current[i]), "pc9801_27"))
+                    return true;
+            }
+            return false;
         case HDD_BUS_ESDI:
             return (machine_has_flags(machine, MACHINE_ESDI) > 0) || !strncmp(name, "esdi", 4);
         case HDD_BUS_XTA:
@@ -171,6 +187,54 @@ has_kana_lock()
     return machine_has_bus(machine, MACHINE_BUS_PS2_PORTS | MACHINE_BUS_AT_KBD) && (keyboard_type == KEYBOARD_TYPE_AX);
 }
 
+const std::vector<haiku_status_group> haiku_status_groups = {
+    { "midi", "Roland Sound Canvas" },
+    { "cassette", "Cassette" },
+    { "cartridge", "Cartridges" },
+    { "floppy", "Floppy drives" },
+    { "cdrom", "CD-ROM drives" },
+    { "rdisk", "Removable disk drives" },
+    { "mo", "MO drives" },
+    { "tape", "Tape drives" },
+    { "md", "MD DATA drives" },
+    { "network", "Network" },
+    { "hdd", "Hard disks" },
+    { "pccard", "PC Card slots" },
+    { "usb", "USB" },
+    { "modem", "Modems" },
+    { "boardled", "Board LEDs" },
+    { "sound", "Sound" },
+    { "dynarec", "Dynamic recompiler" },
+};
+
+/* MachineStatus::iconOrder(): the groups named in the setting, then the
+   others as they come. */
+std::vector<int>
+haiku_status_order()
+{
+    std::vector<int> order;
+    auto             add = [&order](int g) {
+        if (std::find(order.begin(), order.end(), g) == order.end())
+            order.push_back(g);
+    };
+
+    const std::string text = status_icon_order;
+    for (size_t pos = 0; pos <= text.size();) {
+        const size_t end = std::min(text.find(',', pos), text.size());
+        std::string  key = text.substr(pos, end - pos);
+        key.erase(0, key.find_first_not_of(" \t"));
+        key.erase(key.find_last_not_of(" \t") + 1);
+        for (size_t g = 0; g < haiku_status_groups.size(); g++) {
+            if (key == haiku_status_groups[g].key)
+                add(static_cast<int>(g));
+        }
+        pos = end + 1;
+    }
+    for (size_t g = 0; g < haiku_status_groups.size(); g++)
+        add(static_cast<int>(g));
+    return order;
+}
+
 MachineStatusView::MachineStatusView(BRect frame, bool locks)
     : BView(frame, locks ? "lock_leds" : "machine_status", (locks ? B_FOLLOW_RIGHT : B_FOLLOW_LEFT) | B_FOLLOW_BOTTOM,
             B_WILL_DRAW | B_PULSE_NEEDED)
@@ -208,6 +272,11 @@ MachineStatusView::Refresh()
     /* The drives the media menu has, by Qt's iterate*() rules. */
     auto present = [](haiku_media_type type, int i) { return MediaMenu::DrivePresent(type, i); };
 
+#ifdef USE_SOUNDCANVAS
+    if (midi_out_device_getdevice(midi_output_device_current) == &soundcanvas_device)
+        add(KIND_MIDI, 0, "midi");
+#endif
+
     if (present(HAIKU_MEDIA_CASSETTE, 0))
         add(KIND_CASSETTE, 0, "cassette");
 
@@ -241,6 +310,11 @@ MachineStatusView::Refresh()
             add(KIND_TAPE, i, "tape");
     }
 
+    for (int i = 0; i < MD_NUM; i++) {
+        if (present(HAIKU_MEDIA_MD, i))
+            add(KIND_MD, i, "mo");
+    }
+
     for (int i = 0; i < NET_CARD_MAX; i++) {
         if (network_dev_available(i))
             add(KIND_NETWORK, i, "network");
@@ -248,10 +322,17 @@ MachineStatusView::Refresh()
 
     /* One icon per hard-disk bus with disks on it and a controller for
        it, by the rules and in the order of Qt's MachineStatus::refresh(). */
-    for (int bus : { HDD_BUS_MFM, HDD_BUS_ESDI, HDD_BUS_XTA, HDD_BUS_IDE, HDD_BUS_ATAPI, HDD_BUS_SCSI }) {
+    for (int bus : { HDD_BUS_MFM, HDD_BUS_SASI, HDD_BUS_ESDI, HDD_BUS_XTA, HDD_BUS_IDE, HDD_BUS_ATAPI, HDD_BUS_SCSI }) {
         if ((hdd_count(bus) > 0) && hdd_bus_shown(bus))
             add(KIND_HDD, bus, "hard_disk");
     }
+
+    if (haiku_pccard_present())
+        add(KIND_PCCARD, 0, "pcmcia");
+    if (haiku_usb_present())
+        add(KIND_USB, 0, "usb");
+    if (haiku_modem_present())
+        add(KIND_MODEM, 0, "modem");
 
     for (int i = 0; i < board_led_count(); i++)
         add(KIND_BOARD_LED, i, nullptr);
@@ -280,6 +361,19 @@ MachineStatusView::Refresh()
             kept.push_back(item);
     }
     items.swap(kept);
+
+    /* The order chosen in Preferences; within a group as they came. */
+    if (!lock_leds) {
+        static const Kind kinds[] = { KIND_MIDI, KIND_CASSETTE, KIND_CARTRIDGE, KIND_FLOPPY, KIND_CDROM, KIND_RDISK,
+                                      KIND_MO, KIND_TAPE, KIND_MD, KIND_NETWORK, KIND_HDD, KIND_PCCARD, KIND_USB,
+                                      KIND_MODEM, KIND_BOARD_LED, KIND_SOUND, KIND_DYNAREC }; /* as haiku_status_groups */
+        int               place[KIND_LOCK_LED + 1] = { 0 };
+        int               n                        = 0;
+        for (int group : haiku_status_order())
+            place[kinds[group]] = n++;
+        std::stable_sort(items.begin(), items.end(),
+                         [&place](const Item &a, const Item &b) { return place[a.kind] < place[b.kind]; });
+    }
 
     float x = 2;
     for (Item &item : items) {
@@ -329,10 +423,21 @@ MachineStatusView::ItemState(const Item &item) const
             return drive(IND_MO, item.id, true);
         case KIND_TAPE:
             return drive(IND_TAPE, item.id, true);
+        case KIND_MD:
+            return drive(IND_MD, item.id, true);
         case KIND_HDD:
             return drive(IND_HDD, item.id, true) & ~(STATE_EMPTY | STATE_WRITE_PROT);
         case KIND_NETWORK:
             return drive(IND_NETWORK, item.id) & ~STATE_WRITE_PROT;
+        case KIND_MIDI:
+#ifdef USE_SOUNDCANVAS
+            return haiku_soundcanvas_running() ? 0 : STATE_OFF;
+#else
+            return 0;
+#endif
+        case KIND_MODEM:
+            return haiku_modem_busy() ? STATE_ACTIVE : 0;
+        case KIND_PCCARD:
         case KIND_USB:
             return 0;
         case KIND_BOARD_LED:
@@ -483,6 +588,9 @@ MachineStatusView::ToolTipFor(const Item &item, char *buf, size_t len) const
         case KIND_TAPE:
             snprintf(buf, len, "Tape %i: %s", item.id + 1, image(tape_drives[item.id].image_path));
             break;
+        case KIND_MD:
+            snprintf(buf, len, "MD DATA %i: %s", item.id + 1, image(md_drives[item.id].image_path));
+            break;
         case KIND_HDD:
             snprintf(buf, len, "Hard disk (%s)", hdd_bus_name(item.id));
             break;
@@ -490,8 +598,19 @@ MachineStatusView::ToolTipFor(const Item &item, char *buf, size_t len) const
             snprintf(buf, len, "Network card #%i%s", item.id + 1,
                      (indicator_get(IND_NETWORK, item.id) & IND_EMPTY) ? " (disconnected)" : "");
             break;
+        case KIND_MIDI:
+#ifdef USE_SOUNDCANVAS
+            snprintf(buf, len, "%s", haiku_soundcanvas_tip().c_str());
+#endif
+            break;
+        case KIND_PCCARD:
+            snprintf(buf, len, "%s", haiku_pccard_tip().c_str());
+            break;
         case KIND_USB:
-            snprintf(buf, len, "USB");
+            snprintf(buf, len, "%s", haiku_usb_tip().c_str());
+            break;
+        case KIND_MODEM:
+            snprintf(buf, len, "%s", haiku_modem_tip().c_str());
             break;
         case KIND_BOARD_LED:
             if (board_led_count() > 1)
@@ -538,6 +657,9 @@ MachineStatusView::MediaTypeOf(Kind kind, int *type)
             return true;
         case KIND_TAPE:
             *type = HAIKU_MEDIA_TAPE;
+            return true;
+        case KIND_MD:
+            *type = HAIKU_MEDIA_MD;
             return true;
         default:
             return false;
@@ -598,6 +720,17 @@ MachineStatusView::MouseMoved(BPoint where, uint32 transit, const BMessage *drag
     BView::MouseMoved(where, transit, drag);
 }
 
+/* SetTargetForItems() leaves submenus out. */
+static void
+set_targets(BMenu *menu, BHandler *target)
+{
+    menu->SetTargetForItems(target);
+    for (int32 i = 0; i < menu->CountItems(); i++) {
+        if (BMenu *sub = menu->SubmenuAt(i))
+            set_targets(sub, target);
+    }
+}
+
 /* Clicking a drive or network card opens its media menu; the USB icon the
    menu of the working ports; the sound icon the sound menu; the
    recompiler icon the "Force interpretation" switch -- as in Qt. */
@@ -624,6 +757,28 @@ MachineStatusView::MouseDown(BPoint where)
         case KIND_NETWORK:
             owner->Media()->PopUpNic(item.id, point);
             return;
+
+        case KIND_MIDI:
+        case KIND_PCCARD:
+        case KIND_USB:
+        case KIND_MODEM:
+            {
+                BPopUpMenu *menu = new BPopUpMenu("menu", false, false);
+                menu->SetAsyncAutoDestruct(true);
+                if (item.kind == KIND_PCCARD)
+                    haiku_pccard_fill(menu);
+                else if (item.kind == KIND_USB)
+                    haiku_usb_fill(menu);
+                else if (item.kind == KIND_MODEM)
+                    haiku_modem_fill(menu);
+#ifdef USE_SOUNDCANVAS
+                else
+                    haiku_soundcanvas_fill(menu);
+#endif
+                set_targets(menu, owner);
+                menu->Go(point, true, false, true);
+                return;
+            }
 
         case KIND_SOUND:
         case KIND_DYNAREC:

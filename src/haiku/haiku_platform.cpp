@@ -7,7 +7,7 @@
  *          This file is part of the Beige distribution.
  *
  *          Native Haiku frontend: platform globals and helpers that the
- *          reused src/unix platform layer does not provide (the Qt frontend
+ *          reused src/sdl platform layer does not provide (the Qt frontend
  *          keeps these in qt_platform.cpp).
  *
  * Authors: Marcos Alves
