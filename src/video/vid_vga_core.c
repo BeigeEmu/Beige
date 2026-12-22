@@ -513,6 +513,21 @@ vram_planes(svga_t *svga, uint32_t off)
     return v;
 }
 
+/* A display read of address off: as vram_planes(), its bytes in the order ext.fb_swap says. */
+static inline uint32_t
+disp_planes(svga_t *svga, const vgacore_t *c, uint32_t off)
+{
+    uint32_t v = vram_planes(svga, off);
+
+    if (__builtin_expect(c->ext.fb_swap, 0)) {
+        if (c->ext.fb_swap & 2)
+            v = (v >> 16) | (v << 16);
+        if (c->ext.fb_swap & 1)
+            v = ((v >> 8) & 0x00ff00ffu) | ((v << 8) & 0xff00ff00u);
+    }
+    return v;
+}
+
 /* ---------------------------------------------------------------------------
    Beam and timing
    ------------------------------------------------------------------------- */
@@ -1439,14 +1454,14 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
     const ser_ctx_t *x    = &p->sx;
     uint32_t         ma   = char_ma(c, x, k);
     uint32_t         addr = crtc_maddr(svga, c, ma, x->row);
-    uint32_t         pl   = vram_planes(svga, addr);
+    uint32_t         pl   = disp_planes(svga, c, addr);
     uint8_t          p0   = pl & 0xff;
     uint8_t          p1   = (pl >> 8) & 0xff;
     uint8_t          p2   = (pl >> 16) & 0xff;
     uint8_t          p3   = pl >> 24;
 
     if (c->ext.pix8) {
-        uint32_t pl2 = vram_planes(svga, crtc_maddr(svga, c, ma + 1, x->row));
+        uint32_t pl2 = disp_planes(svga, c, crtc_maddr(svga, c, ma + 1, x->row));
 
         for (int i = 0; i < 4; i++) {
             out[i]     = pl >> (i << 3);
@@ -1678,12 +1693,12 @@ static inline void
 fast_bytes(svga_t *svga, vgacore_t *c, const ser_ctx_t *x, int k, uint8_t *b)
 {
     uint32_t ma = char_ma(c, x, k);
-    uint32_t pl = vram_planes(svga, crtc_maddr(svga, c, ma, x->row));
+    uint32_t pl = disp_planes(svga, c, crtc_maddr(svga, c, ma, x->row));
 
     for (int i = 0; i < 4; i++)
         b[i] = pl >> (i << 3);
     if (c->ext.pix8) {
-        pl = vram_planes(svga, crtc_maddr(svga, c, ma + 1, x->row));
+        pl = disp_planes(svga, c, crtc_maddr(svga, c, ma + 1, x->row));
         for (int i = 0; i < 4; i++)
             b[i + 4] = pl >> (i << 3);
     }
@@ -1711,7 +1726,7 @@ fast_hicolor(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, uint32_t *o)
         uint32_t        pl  = 0;
 
         for (int i = 0; i < (2 - sh); i++) {
-            pl = vram_planes(svga, crtc_maddr(svga, c, ma + i, x->row));
+            pl = disp_planes(svga, c, crtc_maddr(svga, c, ma + i, x->row));
             for (int j = 0; j < dpp; j += 2)
                 o[j] = o[j + 1] = tab[pl & 0xffff];
             o += dpp;
@@ -1767,13 +1782,13 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
         if (off & 3)
             words++;
         r = addr_run(svga, c, ma, words, p->sx.row, &a, &step);
-        if ((r == words) && (step == 1))
+        if ((r == words) && (step == 1) && !c->ext.fb_swap)
             b = &svga->vram[a << 2];
         else {
             while (got < words) {
                 r = addr_run(svga, c, ma, words - got, p->sx.row, &a, &step);
                 for (int i = 0; i < r; i++, a += step)
-                    buf[got++] = vram_planes(svga, a);
+                    buf[got++] = disp_planes(svga, c, a);
                 ma += r;
             }
             b = (const uint8_t *) buf;
@@ -1962,17 +1977,17 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
             for (int i = 0; i < m; i++) {
                 int at = one ? (k + (i >> 1)) : (k + i);
 
-                buf[i] = vram_planes(svga, crtc_maddr(svga, c, char_ma(c, x, at) + (one ? (i & 1) : 0), x->row));
+                buf[i] = disp_planes(svga, c, crtc_maddr(svga, c, char_ma(c, x, at) + (one ? (i & 1) : 0), x->row));
             }
             k += one ? (m >> 1) : m;
             src = buf;
         } else {
             m = addr_run(svga, c, ma, m, x->row, &a, &step);
-            if (step == 1)
+            if ((step == 1) && !c->ext.fb_swap)
                 src = (const uint32_t *) &svga->vram[a << 2];
             else {
                 for (int i = 0; i < m; i++, a += step)
-                    buf[i] = vram_planes(svga, a);
+                    buf[i] = disp_planes(svga, c, a);
                 src = buf;
             }
             ma += m;
