@@ -1894,6 +1894,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Beige ISP has its own releases (BeigeEmu/Beige-ISP). `F:\Claude\Beige\Versions\Release-N` keeps the packages, notes
   and build number (never overwritten). The website's What's new page (`website/whats-new.html`) gets an article per release.
   `tools/make-release.sh N` still makes a local Windows-only release.
+- Building on the second PC (owner, 2026-12-22): `tools/build-on-server.sh [branch|commit]`, in any checkout, builds a
+  static Windows development build on the server over ssh (host `server`) and brings back
+  `F:\Claude\Beige\Builds\server\<label>\src\Beige.exe`, with `BUILD.txt` beside it. Without an argument it takes the
+  checkout as it is, uncommitted changes included (`git add` new files first). The code goes as a git bundle: nothing
+  goes to GitHub. The server keeps a worktree per label (`Worktrees\srv-<label>`), so the next build is incremental;
+  `-r` removes it, `-c` builds from nothing, `-g` uses the gate for parallel builds, `-l` names the build.
+  `tools/build-on-server-job.sh` is the server's half. BeigeEmu/Beige has no self-hosted runners since that day.
 - Datasheet "shared gaps" (2026-11-02; `F:\Claude\Beige\Info\Datasheet review - Beige.md`). New
   options, all off/old behaviour by default: `[Machine] cpu_pentium_f00f` (LOCK CMPXCHG8B reg hangs
   the bus, `cpu_bus_hung`; Intel Pentium/MMX/OverDrives only), the serial mice's "pnp" (PnP COM ID,
