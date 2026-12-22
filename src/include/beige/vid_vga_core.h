@@ -233,6 +233,8 @@ typedef struct vgacore_t {
                                  not show, then blue, green, red */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction); 2: indexed by the field widened by repeating its top bits */
         int      hicolor_mix; /* ... 15: pixels with bit 15 set are palette entries, the number in their low byte */
+        int      lut_base;    /* the palette entries the DAC looks up start here (0 or 256: the Banshee's 512-entry CLUT,
+                                 vidProcCfg DESKTOP_CLUT_SEL) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      fb;          /* a plain frame buffer, by the card's registers: neither the CRTC's address registers
                                  nor the modes of the sequencer and the graphics controller have a part in it. 1: packed
