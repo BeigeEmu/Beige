@@ -318,6 +318,12 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
         gi = (v >> 2) & 0xf8;
         bi = (v << 3) & 0xf8;
     }
+    if (c->ext.hicolor_lut == 2) {
+        /* The field widened to 8 bits by repeating its top bits (the S3 Savage's). */
+        ri |= ri >> 5;
+        gi |= (c->ext.hicolor == 16) ? (gi >> 6) : (gi >> 5);
+        bi |= bi >> 5;
+    }
     return (svga->pallook[ri] & 0xff0000) | (svga->pallook[gi] & 0x00ff00) | (svga->pallook[bi] & 0x0000ff);
 }
 

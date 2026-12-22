@@ -180,7 +180,10 @@ savage_core_timing(svga_t *svga)
         c->ext.gfx         = 1;
         c->ext.hicolor     = (bpp > 8) ? bpp : 0;
         /* SR1B bit 3: high colour through the palette (the old code's lut_map). */
-        c->ext.hicolor_lut = (bpp > 8) && (svga->seqregs[0x1b] & 0x08);
+        /* As a palette index each 15/16 bpp field is widened by repeating its top bits: S3's
+           driver loads an identity ramp with SR1B = 18h, and white is then 255 (the old code's
+           svga_lookup_lut_ram() on the expanded pixel). */
+        c->ext.hicolor_lut = ((bpp > 8) && (svga->seqregs[0x1b] & 0x08)) ? 2 : 0;
         if (dev->core_two_clk) {
             /* A byte a dot: a pixel lasts two of them. */
             c->ext.pix8     = 1;
