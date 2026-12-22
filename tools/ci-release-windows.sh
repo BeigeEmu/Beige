@@ -1,15 +1,14 @@
 #!/bin/sh
-# Beige: the Windows x64 release build, run by release.yml on the owner's PC
-# (a self-hosted GitHub Actions runner, label beige-builder) from the
-# workflow's checkout -- or by hand from a clean checkout.
+# Beige: the Windows x64 release build, run by release.yml on GitHub's Windows
+# runner -- or by hand from a clean checkout.
 #
 #   NEXT_RELEASE=<N> SLUG=Release-<N> tools/ci-release-windows.sh <last build number> [jobs]
 #
 # Git Bash, with MSYS2 UCRT64 (qt6-static and the packages CLAUDE.md lists)
 # in C:\msys64.  Builds a static Qt Beige.exe with build number <last> + 1
 # and writes Beige-Windows-64-$SLUG.zip (Beige.exe, COPYING) in the checkout.
-# The job limit (default 6) leaves the host's other cores to the owner and
-# other sessions (ground rules).
+# The job limit (default 6) is for a run on the owner's PC, where other
+# sessions work too (ground rules).
 set -eu
 LAST=${1:?usage: tools/ci-release-windows.sh <last build number> [jobs]}
 JOBS=${2:-6}
@@ -32,6 +31,12 @@ rm -rf build-release
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON \
     -DDYNAREC=ON -DLATEST_VERSIONS=OFF -DAUTOMATION=ON -DFFMPEG_ROOT="$FFMPEG_ROOT"
 cmake --build build-release -j "$JOBS"
+
+# One exe that needs nothing but Windows: neither Qt's DLLs nor MSYS2's.
+if objdump -p build-release/src/Beige.exe | grep -iE 'DLL Name: (Qt|lib|zlib|SDL|av|sw)'; then
+    echo "Beige.exe is not static" >&2
+    exit 1
+fi
 
 d=Beige-Windows-64-$SLUG
 rm -rf dist "$d.zip"

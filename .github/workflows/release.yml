@@ -1,21 +1,24 @@
 # Beige release builds -- the only workflow, and it runs only when started by
 # hand.  Nothing builds on a push, a pull request or a schedule.
 #
-#   Windows x64: built on the owner's PC, a self-hosted runner (label
-#     beige-builder; tools/ci-release-windows.sh does the build).  The runner
-#     must be running (F:\Claude\Beige\Runner\start-runner.bat) or the job
-#     waits for it.
-#   macOS arm64: built on WarpBuild (billed per minute) only when the run is
-#     started with macos=true.
-#
-# Start it with
-#   gh workflow run release.yml --ref release-N -f release=N -f build=B [-f macos=true] [-f publish=true]
+# Everything here builds on GitHub's own runners:
+#   Windows x64   tools/ci-release-windows.sh (MSYS2 UCRT64, one static exe)
+#   Linux x86_64  tools/ci-release-linux.sh (AppImage, built on Ubuntu 24.04)
+#   macOS arm64   below (Homebrew, one ad-hoc signed .app)
+# The Haiku packages cannot be built here: tools/haiku-release.sh builds them in
+# the Haiku VM on the owner's server.  tools/release.sh runs both and puts the
+# release together (Docs/Markdown/RELEASING.md); by hand it is
+#   gh workflow run release.yml --ref release-N -f release=N -f build=B [-f publish=true]
 # on the commit to release.  `release` is the title bar's version (NEXT_RELEASE);
 # `build` is the last build number (.build-number), so every package shows
 # build B+1.  With `publish` on, the packages go to a draft release on tag
 # release-N (the tag must already be pushed); publishing the draft stays a
-# manual step.  Beige ISP is a separate project (BeigeEmu/Beige-ISP).
+# separate step.  `platforms` builds only some of them, to repeat one that failed.
+# Beige ISP is a separate project (BeigeEmu/Beige-ISP).
+#
+# No self-hosted runner: on a public repository a pull request could run code on it.
 name: Release
+run-name: Release ${{ inputs.release }} (${{ inputs.platforms }})
 
 on:
   workflow_dispatch:
@@ -26,45 +29,98 @@ on:
       build:
         description: "Last build number (.build-number); the builds get this + 1"
         required: true
-      macos:
-        description: "Also build macOS arm64 on WarpBuild (billed)"
-        type: boolean
-        default: false
+      platforms:
+        description: "What to build"
+        default: "windows linux macos"
       publish:
         description: "Upload to a draft release on tag release-N"
         type: boolean
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   NEXT_RELEASE: ${{ inputs.release }}
   SLUG: Release-${{ inputs.release }}
+  LAST_BUILD: ${{ inputs.build }}
+  # The minimal FFmpeg for the TV channels (tools/build-ffmpeg-min.sh)
+  FFMPEG: ffmpeg-9.0.1
+  FFMPEG_SHA256: cf38e0e28c7e5605942c4a77755349b0145804a397af37eb1fb4c77cb237f635
 
 jobs:
 
   windows:
-    name: Windows x64 (this PC)
-    runs-on: [self-hosted, Windows, X64, beige-builder]
+    name: Windows x64
+    if: ${{ contains(inputs.platforms, 'windows') }}
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash  # Git Bash; the scripts put C:\msys64's compilers first themselves
+    env:
+      FFMPEG_ROOT: C:/beige-deps/ffmpeg-min
     steps:
-      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
         with:
-          submodules: recursive
-      - name: Build and package
-        shell: powershell
+          release: false  # the image's own C:\msys64, where the scripts look
+          msystem: UCRT64
+          update: true
+          install: make diffutils
+          pacboy: >-
+            gcc:p cmake:p ninja:p pkgconf:p nasm:p
+            qt6-static:p qt6-tools:p qt6-translations:p
+            sdl3:p rtmidi:p openal:p fluidsynth:p libslirp:p libserialport:p libsndfile:p
+            libarchive:p libpng:p libtiff:p libwebp:p freetype:p zlib:p zstd:p libusb:p
+            vulkan-headers:p vulkan-loader:p
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: C:/beige-deps/ffmpeg-min
+          key: win-${{ env.FFMPEG }}-${{ hashFiles('tools/build-ffmpeg-min.sh') }}
+      - name: Minimal FFmpeg
         run: |
-          & 'C:\Program Files\Git\bin\bash.exe' -eo pipefail tools/ci-release-windows.sh '${{ inputs.build }}' 6
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [ ! -f "$FFMPEG_ROOT/lib/pkgconfig/libavcodec.pc" ] || exit 0
+          mkdir -p /c/beige-deps/src
+          curl -fsSL --retry 3 -o "/c/beige-deps/src/$FFMPEG.tar.xz" "https://ffmpeg.org/releases/$FFMPEG.tar.xz"
+          echo "$FFMPEG_SHA256  /c/beige-deps/src/$FFMPEG.tar.xz" | sha256sum -c -
+          bash tools/build-ffmpeg-min.sh "/c/beige-deps/src/$FFMPEG.tar.xz" /c/beige-deps/ffmpeg-min -j "$(nproc)"
+      - name: Build and package
+        run: bash tools/ci-release-windows.sh "$LAST_BUILD" "$(nproc)"
       - uses: actions/upload-artifact@v5
         with:
           name: windows-x64
           path: Beige-Windows-*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux x86_64
+    if: ${{ contains(inputs.platforms, 'linux') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: ~/beige-deps/prefix
+          key: linux-${{ env.FFMPEG }}-${{ hashFiles('tools/ci-release-linux.sh', 'tools/build-ffmpeg-min.sh') }}
+      - name: Dependencies
+        run: bash tools/ci-release-linux.sh deps
+      - name: Build and package
+        run: bash tools/ci-release-linux.sh build "$LAST_BUILD" "$(nproc)"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux-x86_64
+          path: Beige-Linux-*.AppImage
+          if-no-files-found: error
+          retention-days: 7
 
   macos:
-    name: macOS arm64 (WarpBuild)
-    if: ${{ inputs.macos }}
-    runs-on: warp-macos-15-arm64-6x
+    name: macOS arm64
+    if: ${{ contains(inputs.platforms, 'macos') }}
+    runs-on: macos-15  # Apple Silicon
+    timeout-minutes: 150
     steps:
       - name: Dependencies
         run: >-
@@ -72,11 +128,9 @@ jobs:
           libserialport libsndfile vulkan-headers zstd libusb freetype libpng libarchive
           molten-vk
       - uses: actions/checkout@v5
-        with:
-          submodules: recursive
       - name: Build
         run: |
-          echo "${{ inputs.build }}" > .build-number
+          echo "$LAST_BUILD" > .build-number
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DLATEST_VERSIONS=OFF -DAUTOMATION=ON \
             -DOpenAL_ROOT="$(brew --prefix openal-soft)" \
             -DLIBSERIALPORT_ROOT="$(brew --prefix libserialport)" \
@@ -110,34 +164,33 @@ jobs:
         with:
           name: macos-arm64
           path: Beige-macOS-*.zip
+          if-no-files-found: error
+          retention-days: 7
 
   release:
     name: Draft release
-    needs: [windows, macos]
-    # The macOS job may have been skipped (macos=false); the Windows one must
-    # have built.
-    if: ${{ !cancelled() && inputs.publish && needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
-    runs-on: [self-hosted, Windows, X64, beige-builder]
+    needs: [windows, linux, macos]
+    # A platform left out of `platforms` is skipped; none may have failed.
+    if: ${{ !cancelled() && inputs.publish && !contains(needs.*.result, 'failure') && contains(needs.*.result, 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v5
         with:
           path: assets
           merge-multiple: true
       - name: Draft release
-        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: release-${{ inputs.release }}
         run: |
-          # Windows PowerShell stops on a native command's stderr under the
-          # runner's 'Stop'; gh's "release not found" is expected here.
-          $ErrorActionPreference = 'Continue'
-          Get-ChildItem assets
-          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY 2>&1 | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --draft --verify-tag `
-              --title "Beige Release ${{ inputs.release }}" --notes "Release ${{ inputs.release }}"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          gh release upload $env:TAG (Get-ChildItem assets).FullName --clobber --repo $env:GITHUB_REPOSITORY
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ls -l assets
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --draft --verify-tag \
+              --title "Beige Release $NEXT_RELEASE" --notes "Release $NEXT_RELEASE"
+          # Only ever into a draft: a published release's files stay as they are.
+          [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" = true ] ||
+            { echo "$TAG is already published" >&2; exit 1; }
+          gh release upload "$TAG" assets/* --clobber
