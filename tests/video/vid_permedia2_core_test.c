@@ -656,7 +656,26 @@ test_regs(void)
     CHECK(gdc_in(0x0a) == 0xff, "GR0A reads %02X", gdc_in(0x0a));
     crtc(0x13, 0x28);
     CHECK(crtc_in(0x13) == 0x28, "CR13 reads %02X", crtc_in(0x13));
+    crtc(0x19, 0x55);
     CHECK(crtc_in(0x19) == 0xff, "CR19 reads %02X", crtc_in(0x19));
+    crtc(0x18, 0x5a);
+    CHECK(crtc_in(0x18) == 0x5a, "CR18 reads %02X", crtc_in(0x18));
+    crtc(0x18, 0xff);
+
+    /* SR05 = 10h: 3C8h is register 4 (the cursor colour address), 3C9h register 5. */
+    seq(5, 0x18);
+    out(0x3c8, 0x02);
+    out(0x3c9, 0x11);
+    out(0x3c9, 0x22);
+    out(0x3c9, 0x33);
+    out(0x3c8, 0x02);
+    CHECK(in(0x3c8) == 0x02, "SR05 = 10h: register 4 reads %02X", in(0x3c8));
+    {
+        const uint8_t r = in(0x3c9), g = in(0x3c9), bl = in(0x3c9);
+
+        CHECK(r == 0x11 && g == 0x22 && bl == 0x33, "SR05 = 10h: cursor colour 2 reads %02X %02X %02X", r, g, bl);
+    }
+    seq(5, 0x08);
 
     /* SR05 bits 5:4 put the RAMDAC's other registers on 3C6h-3C9h: register = (SR05 bits 5:4) << 2 | the
        port's (3C8h 0, 3C9h 1, 3C6h 2, 3C7h 3). With SR05 = 28h, 3C6h is register 0Ah, the indexed data. */
@@ -724,6 +743,35 @@ test_bank_b(void)
 }
 
 /* The VGA picture: mode 13h and mode 640's 8-bit colour, against the old code. */
+static int
+vga_shown(void)
+{
+    int lit = 0;
+
+    for (int y = 0; y < 200; y += 9)
+        for (int x = 0; x < 320; x += 7)
+            lit += pixel(x, y) != 0;
+    return lit > 20;
+}
+
+/* Mode 640 at 8 bpp: a byte a pixel, rows of 640 from base. */
+static void
+probe_640(uint32_t base, const char *what)
+{
+    int bad = 0;
+
+    for (int y = 0; y < 480; y += 23)
+        for (int x = 0; x < 640; x += 13) {
+            const uint32_t want = pal(vram_at(base + y * 640 + x));
+
+            checks++;
+            if ((pixel(x, y) != want) && (bad++ < 3))
+                CHECK(0, "%s: %d,%d is %06X, want %06X", what, x, y, pixel(x, y), want);
+            else if (pixel(x, y) != want)
+                failures++;
+        }
+}
+
 static void
 test_vga(void)
 {
@@ -762,11 +810,28 @@ test_vga(void)
     run_frames(2);
     compare_old("mode 13h");
 
-    /* SR05 bit 3 clear: no VGA picture. */
-    seq(5, 0x00);
+    /* SR01 bit 3 at a clock above 40 MHz (PLL A2: 14.318 x 7 / 2 = 50 MHz). */
+    BOTH(do {
+        tvp(TVP_PIXCLK_A1 + 6, 7);
+        tvp(TVP_PIXCLK_A1 + 7, 2);
+        tvp(TVP_PIXCLK_A1 + 8, 0x08);
+        out(0x3c2, 0x6b);
+        seq(1, 0x09);
+    } while (0));
+    run_frames(2);
+    compare_old("mode 13h, SR01 bit 3 at 50 MHz");
+    BOTH(do {
+        out(0x3c2, 0x63);
+        seq(1, 0x01);
+    } while (0));
+
+    /* SR05 bit 3 clear: no VGA picture (bit 2 is the interrupt's). */
+    seq(5, 0x04);
     run_frames(2);
     CHECK(pixel(10, 10) == 0 && pixel(200, 100) == 0, "SR05 bit 3 clear: %06X %06X", pixel(10, 10), pixel(200, 100));
     seq(5, 0x08);
+    run_frames(2);
+    CHECK(vga_shown(), "SR05 bit 3 set: no picture");
 
     /* Mode 640 (GR09 bit 7) with chain 4: a byte a pixel, two dots each; start bit 16 from GR09 bit 6. */
     BOTH(do {
@@ -792,9 +857,11 @@ test_vga(void)
     } while (0));
     run_frames(2);
     compare_old("mode 640 x 480 x 8");
+    probe_640(0, "mode 640");
     BOTH(gdc(9, 0xc0));
     run_frames(2);
     compare_old("mode 640, start bit 16");
+    probe_640(0x40000, "mode 640, start bit 16");
     BOTH(gdc(9, 0x00));
     seq(5, 0x08);
 }
@@ -864,10 +931,52 @@ test_vtg(void)
                   "line doubled: row %d is %06X/%06X, want %06X", y, pixel(17, 2 * y), pixel(17, 2 * y + 1), expect(17, y, 0, 8));
     }
 
-    /* DPMS: syncs forced low blank the picture. */
+    /* The vertical blank from the first line past the display; vsync VsStart + 1 lines after it (VsStart is the line
+       before), to VsEnd + 1 (3DAh bits 0 and 3 at each line's start). */
+    if (!legacy) {
+        vgacore_t *c      = (vgacore_t *) sv->vgacore;
+        int        vb     = -1;
+        int        vs     = -1;
+        int        vs_end = -1;
+
+        vtg_mode(640, 480, 8, 0, 0, 0);
+        run_frames(1);
+        for (int i = 0; i < c->vtotal; i++) {
+            const int     vc = c->vc;
+            const uint8_t st = in(0x3da);
+
+            if ((vc >= 400) && (st & 0x01) && (vb < 0) && (vc < 520))
+                vb = vc;
+            if ((st & 0x08) && (vs < 0))
+                vs = vc;
+            if (!(st & 0x08) && (vs >= 0) && (vs_end < 0))
+                vs_end = vc;
+            run_lines(1);
+        }
+        CHECK(vb == 480, "VTG: the vertical blank from line %d, want 480", vb);
+        CHECK(vs == 490 && vs_end == 492, "VTG: vsync lines %d-%d, want 490-492", vs, vs_end);
+    }
+
+    /* DPMS: syncs forced low blank the picture, either sync; active low or high (1, 3) does not. */
     vtg_mode(640, 480, 8, 0, 0, 2 << 3);
     run_frames(2);
     CHECK(pixel(100, 100) == 0 && pixel(300, 200) == 0, "DPMS: %06X %06X", pixel(100, 100), pixel(300, 200));
+    vtg_mode(640, 480, 8, 0, 0, 2 << 5);
+    run_frames(2);
+    CHECK(pixel(100, 100) == 0 && pixel(300, 200) == 0, "DPMS vsync: %06X %06X", pixel(100, 100), pixel(300, 200));
+    vtg_mode(640, 480, 8, 0, 0, (3 << 3) | (3 << 5));
+    run_frames(2);
+    check_picture("syncs active high", 640, 480, 0, 8);
+    vtg_mode(640, 480, 8, 0, 0, (1 << 3) | (1 << 5));
+    run_frames(2);
+    check_picture("syncs active low", 640, 480, 0, 8);
+
+    /* A write through the aperture shows at the next frame (the core redraws the line). */
+    vtg_mode(640, 480, 8, 0, 0, 0);
+    run_frames(2);
+    wr(AP0 + 77 * 640 + 33, vram_at(77 * 640 + 33) ^ 0x5a, 1);
+    run_frames(1);
+    CHECK(pixel(33, 77) == expect(33, 77, 0, 8), "an aperture write: %06X, want %06X", pixel(33, 77), expect(33, 77, 0, 8));
 
     /* The VTG off, or the RAMDAC on VGA pixels: the VGA's picture again. */
     BOTH(vtg_mode(640, 480, 8, 0, 0, 0));
