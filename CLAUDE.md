@@ -1862,7 +1862,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   builds those files again. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
   only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
-  and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; no CI job); `tools/haiku-package.sh`
+  and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; releases: `tools/haiku-release.sh`); `tools/haiku-package.sh`
   runs inside it. Icon: `src/haiku/Beige.rdef`, traced from the 32x32 PNG by `src/haiku/png2hvif.py`.
 - CI: `release.yml` is the only workflow, run by hand (below); upstream's `cmake_*`/`codeql_*`
   workflows were deleted on 2026-11-11 so nothing builds by itself.
@@ -1879,24 +1879,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   COPYING) and writes `BUILD.txt` (build number, commit).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige v0.3". It is read from the environment on every build, so the next build without it
-  is a development build again. Every release: commit, tag `release-N` and `v<version>` (what
-  development builds count from) and push them
-  (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
-  -f publish=true [-f macos=true]` -- `.github/workflows/release.yml`, the only workflow (owner,
-  2026-11-11: nothing builds on a push, pull request or schedule; upstream's cmake/codeql workflows
-  were deleted), builds Windows x64 on the owner's PC -- a self-hosted runner, labels `self-hosted,
-  Windows, X64, beige-builder`, in `F:\Claude\Beige\Runner` (`start-runner.bat` starts it; the job
-  waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`, the minimal FFmpeg of
-  `F:\Claude\Beige\Deps\ffmpeg-min` or `FFMPEG_ROOT`: it stops without one), and,
-  only with `macos=true`, macOS arm64 on WarpBuild (`warp-macos-15-arm64-6x`, billed; Homebrew, one
-  .app ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), all with build number B+1; the
-  runner uploads them to a draft release; since 0.3.4 the Haiku packages go with it -- `NEXT_RELEASE=1
-  tools/haiku-vm-build.sh build qt package`, then `native` (release build B+1, `beige[_native]-<version>-1-x86_64.hpkg`,
-  `Beige-Haiku-Qt|Native-x86_64-Release-<version>.zip`), uploaded to the draft with `gh release upload`; add the notes and publish it. Up to 0.3 it also built
-  Windows ARM64, Linux x86_64/arm64 AppImages, Intel macOS and Beige ISP; those jobs are in
-  release.yml's history if wanted again. Beige ISP has its own releases (BeigeEmu/Beige-ISP). Then set
-  `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
-  (one per release, never overwritten) and stage its exes in the rigs.
+  is a development build again. A release (owner, 2026-12-22; `Docs/Markdown/RELEASING.md` is the runbook, follow it
+  whenever the owner asks for a release): `tools/release.sh prepare|check|build|publish N`. It tags `release-N` and
+  `v<version>` (what development builds count from), pushes them with `master` (only when the owner
+  says so), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,
+  2026-11-11: nothing builds on a push, pull request or schedule) -- on GitHub's own runners, Windows x64
+  (`tools/ci-release-windows.sh`: MSYS2 UCRT64, static Qt, the minimal FFmpeg), a Linux x86_64 AppImage
+  (`tools/ci-release-linux.sh`: Ubuntu 24.04, so glibc 2.39 or newer; its own SDL3 and minimal FFmpeg) and a macOS 15
+  arm64 .app (Homebrew, ad-hoc signed with `src/mac/entitlements.plist`); and the Haiku packages, `beige` and
+  `beige_native`, .hpkg only, on the owner's second PC (`tools/haiku-release.sh` sends the commit over ssh,
+  `tools/haiku-release-job.sh` runs in its WSL and builds in the beta6 VM). All carry build number B+1. No self-hosted
+  runner and no WarpBuild any more: a public repository must not have self-hosted runners. Up to 0.3 it also built
+  Windows ARM64, Linux arm64, Intel macOS and Beige ISP; those jobs are in release.yml's history if wanted again.
+  Beige ISP has its own releases (BeigeEmu/Beige-ISP). `F:\Claude\Beige\Versions\Release-N` keeps the packages, notes
+  and build number (never overwritten). The website's What's new page (`website/whats-new.html`) gets an article per release.
   `tools/make-release.sh N` still makes a local Windows-only release.
 - Datasheet "shared gaps" (2026-11-02; `F:\Claude\Beige\Info\Datasheet review - Beige.md`). New
   options, all off/old behaviour by default: `[Machine] cpu_pentium_f00f` (LOCK CMPXCHG8B reg hangs

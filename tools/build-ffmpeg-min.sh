@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Build a minimal, statically linkable FFmpeg (LGPL) for Beige on Windows x64
-# with the MSYS2 UCRT64 toolchain. Produces static .a libraries that need only
-# Windows system libraries (plus zlib, which Beige already links statically).
+# Build a minimal FFmpeg (LGPL) for Beige.
+#   Windows x64, with the MSYS2 UCRT64 toolchain: static .a libraries that need only
+#   Windows system libraries (plus zlib, which Beige already links statically).
+#   Linux: shared libraries, which the AppImage takes along (TLS from OpenSSL).
 #
 # Usage: tools/build-ffmpeg-min.sh [tarball] [prefix] [-j N]
 #   tarball  default F:/Claude/Beige/Deps/src/ffmpeg-9.0.1.tar.xz
@@ -30,8 +31,14 @@ done
 TARBALL="${TARBALL:-/f/Claude/Beige/Deps/src/ffmpeg-9.0.1.tar.xz}"
 PREFIX="${PREFIX:-/f/Claude/Beige/Deps/ffmpeg-min}"
 
-export PATH="/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH"
-export MSYSTEM=UCRT64 MSYSTEM_PREFIX=C:/msys64/ucrt64
+case "$(uname -s)" in
+    Linux) HOST=linux ;;
+    *)
+        HOST=windows
+        export PATH="/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH"
+        export MSYSTEM=UCRT64 MSYSTEM_PREFIX=C:/msys64/ucrt64
+        ;;
+esac
 
 SRCPARENT="$(cd "$(dirname "$TARBALL")" && pwd)"
 SRCNAME="$(basename "$TARBALL")"; SRCNAME="${SRCNAME%.tar.*}"
@@ -47,7 +54,15 @@ mkdir -p "$BUILD" "$PREFIX"
 # gcc on Windows writes its temporaries to TMP/TEMP; some environments point
 # those at a folder it may not write (C:\WINDOWS). Use one inside the build.
 mkdir -p "$BUILD/tmp"
-TMP="$(cygpath -m "$BUILD/tmp")"; export TMP TEMP="$TMP" TMPDIR="$BUILD/tmp"
+if [ "$HOST" = windows ]; then
+    TMP="$(cygpath -m "$BUILD/tmp")"
+    PLATFORM=(--target-os=mingw32 --arch=x86_64 --pkg-config-flags=--static --enable-static --disable-shared
+              --enable-w32threads --enable-schannel --enable-indev=dshow)
+else
+    TMP="$BUILD/tmp"
+    PLATFORM=(--disable-static --enable-shared --enable-pthreads --enable-openssl --enable-indev=v4l2)
+fi
+export TMP TEMP="$TMP" TMPDIR="$BUILD/tmp"
 
 ASM="--disable-x86asm"
 if command -v nasm >/dev/null 2>&1; then ASM="--x86asmexe=nasm"; fi
@@ -73,16 +88,13 @@ cd "$BUILD"
 set -x
 "$SRC/configure" \
     --prefix="$PREFIX" \
-    --target-os=mingw32 --arch=x86_64 \
-    --pkg-config=pkg-config --pkg-config-flags=--static \
-    --enable-static --disable-shared \
+    --pkg-config=pkg-config \
     --disable-autodetect --disable-everything \
     --disable-programs --disable-doc --disable-debug \
-    $ASM \
-    --enable-w32threads --enable-schannel --enable-zlib --enable-network \
+    $ASM "${PLATFORM[@]}" \
+    --enable-zlib --enable-network \
     --enable-avutil --enable-avcodec --enable-avformat --enable-avdevice \
     --enable-swscale --enable-swresample --disable-avfilter \
-    --enable-indev=dshow \
     --enable-demuxer="$(join "${DEMUXERS[@]}")" \
     --enable-decoder="$(join "${DECODERS[@]}")" \
     --enable-parser="$(join "${PARSERS[@]}")" \
@@ -95,4 +107,4 @@ make -j "$JOBS" TMP="$TMP" TEMP="$TEMP"
 make install TMP="$TMP" TEMP="$TEMP"
 
 echo "Installed to $PREFIX"
-ls -l "$PREFIX/lib"/*.a
+ls -l "$PREFIX/lib"

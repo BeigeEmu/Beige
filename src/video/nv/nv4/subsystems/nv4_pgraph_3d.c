@@ -67,6 +67,7 @@
  *
  *          Copyright 2026 Marcos Alves
  */
+#include <stddef.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
