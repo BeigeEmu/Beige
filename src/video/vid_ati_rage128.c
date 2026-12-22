@@ -41,6 +41,7 @@
 #include "cpu.h"
 #include <beige/vid_ati_rage128.h>
 #include <beige/vid_ati_rage128_regs.h>
+#include <beige/vid_vga_core.h>
 
 /* The device's routine log lines (mode changes, the speed line, startup
    and close summaries) print only when logging is on. The build flag
@@ -2129,7 +2130,9 @@ rage128_vga_decode_update(rage128_t *dev)
                      rage128_vga_in, NULL, NULL,
                      rage128_vga_out, NULL, NULL, dev);
     if (!dev->vga_disabled && !(dev->config_cntl & RAGE128_CFG_VGA_IO_DIS)) {
-        if (!(dev->svga.miscout & 0x01))
+        /* The new core decodes 3B0-3BF/3D0-3DF by Misc bit 0 itself: the range stays (the old
+           svga re-ran this at every Misc write; the core does not). */
+        if (dev->core || !(dev->svga.miscout & 0x01))
             io_sethandler(0x03a0, 0x0020,
                           rage128_vga_in, NULL, NULL,
                           rage128_vga_out, NULL, NULL, dev);
@@ -2752,6 +2755,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
 
     video_inform_card(&svga->timing, dev->is_agp ? &timing_rage128_agp : &timing_rage128, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    dev->core = !vgacore_legacy_forced();
     svga_init(info, svga, dev, dev->vram_size,
               rage128_recalctimings,
               rage128_vga_in, rage128_vga_out,
@@ -2897,6 +2901,11 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     pci_add_card(dev->is_agp ? PCI_ADD_AGP : PCI_ADD_NORMAL,
                  rage128_pci_read, rage128_pci_write, dev, &dev->pci_slot);
 
+    if (dev->core) {
+        rage128_core_init(dev);
+        rage128_updatemapping(dev);
+    }
+
     return dev;
 }
 
@@ -2977,7 +2986,7 @@ rage128_chip_speed_changed(rage128_t *dev)
 void
 rage128_chip_force_redraw(rage128_t *dev)
 {
-    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+    rage128_redraw(dev);
 }
 
 void

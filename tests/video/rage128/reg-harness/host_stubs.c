@@ -1078,3 +1078,29 @@ svga_render_32bpp_highres(svga_t *svga)
 {
     (void) svga;
 }
+
+/* The new VGA core (vid_vga_core.c) is not linked: the harness runs the
+   card on the old code, so vgacore_legacy_forced() says so and nothing
+   else of the core may be reached. */
+#include <beige/vid_vga_core.h>
+int vgacore_legacy_forced(void) { return 1; }
+#define VGACORE_UNREACHED abort()
+void vgacore_init(svga_t *svga, uint32_t flags) { (void) svga; (void) flags; VGACORE_UNREACHED; }
+void vgacore_out(uint16_t addr, uint8_t val, svga_t *svga) { (void) addr; (void) val; (void) svga; VGACORE_UNREACHED; }
+uint8_t vgacore_in(uint16_t addr, svga_t *svga) { (void) addr; (void) svga; VGACORE_UNREACHED; return 0xff; }
+uint8_t vgacore_read(uint32_t addr, void *priv) { (void) addr; (void) priv; VGACORE_UNREACHED; return 0xff; }
+uint16_t vgacore_readw(uint32_t addr, void *priv) { (void) addr; (void) priv; VGACORE_UNREACHED; return 0xffff; }
+uint32_t vgacore_readl(uint32_t addr, void *priv) { (void) addr; (void) priv; VGACORE_UNREACHED; return 0xffffffffu; }
+void vgacore_write(uint32_t addr, uint8_t val, void *priv) { (void) addr; (void) val; (void) priv; VGACORE_UNREACHED; }
+void vgacore_writew(uint32_t addr, uint16_t val, void *priv) { (void) addr; (void) val; (void) priv; VGACORE_UNREACHED; }
+void vgacore_writel(uint32_t addr, uint32_t val, void *priv) { (void) addr; (void) val; (void) priv; VGACORE_UNREACHED; }
+uint8_t vgacore_read_at(svga_t *svga, uint32_t off) { (void) svga; (void) off; VGACORE_UNREACHED; return 0xff; }
+uint16_t vgacore_readw_at(svga_t *svga, uint32_t off) { (void) svga; (void) off; VGACORE_UNREACHED; return 0xffff; }
+uint32_t vgacore_readl_at(svga_t *svga, uint32_t off) { (void) svga; (void) off; VGACORE_UNREACHED; return 0xffffffffu; }
+void vgacore_write_at(svga_t *svga, uint32_t off, uint8_t val) { (void) svga; (void) off; (void) val; VGACORE_UNREACHED; }
+void vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val) { (void) svga; (void) off; (void) val; VGACORE_UNREACHED; }
+void vgacore_writel_at(svga_t *svga, uint32_t off, uint32_t val) { (void) svga; (void) off; (void) val; VGACORE_UNREACHED; }
+void vgacore_invalidate(svga_t *svga) { (void) svga; VGACORE_UNREACHED; }
+void vgacore_set_ramdac_type(svga_t *svga, int type) { (void) svga; (void) type; VGACORE_UNREACHED; }
+void vgacore_beam(svga_t *svga, int *hc, int *vc) { (void) svga; (void) hc; (void) vc; VGACORE_UNREACHED; }
+uint32_t *vgacore_char_cell(svga_t *svga, int k) { (void) svga; (void) k; VGACORE_UNREACHED; return NULL; }

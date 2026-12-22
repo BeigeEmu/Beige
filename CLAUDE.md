@@ -4347,6 +4347,36 @@ v1aud-dos`, F8 ->
   each Misc write, the core decodes them itself; the AGP V2200's mode Fh lost its CRTC writes) and `VGACORE_BLANK_CLIP`
   (the V2x00 BIOS's mode Dh blanks at the display end with a skew of 1). Test: Verite.VgaCore, Verite.VgaCore.OldCore.
   Report: `F:\Claude\Beige\Reports\VGA core - Rendition Verite 2026-12-21.md`.
+  2026-12-22 (branch `vga-cyberpro`): the IGS CyberPro 2000 and 2010 on the core (`cyberpro_core_*` in
+  `vid_igs_cyberpro.c`). The 3CE index keeps all eight bits (`cp->gr_idx`): 10h and up stay the card's extended registers.
+  The timing hook gives 3CF/11's tenth vertical bits and interlace (`ext.ilace`), 3CF/10 the start address's 19:16, 3CF/15
+  the offset's 9:8, 3CF/77 the packed depths (8 bpp `pix8` 1, high colour `pix8` 3 through the palette by component unless
+  the RAMDAC bypass is on). Interlaced vertical registers hold a field's lines, as IGS's NT4 driver programs them. The
+  sprite and video window come through the pointer hook, the VGA retrace interrupt through `irq_hook` to INTA. Old-core
+  bugs found: Linux `cyber2000fb` at 8 bpp (3CF/77 = 01h with AR10 = 01h) runs its pixels through the attribute palette,
+  and NT4's pointer is striped in interlaced modes. Test: CyberPro.VgaCore, CyberPro.VgaCore.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - IGS CyberPro 2026-12-22.md`.
+  2026-12-22 (branch `vga-rage128`): the ATI Rage 128 family (Xpert 128, Rage 128 Pro, All-in-Wonder 128 Pro, Rage Fury
+  MAXX) on the core (`rage128_core_*` in `vid_ati_rage128_display.c`; `dev->core`). The extended CRTC is `ext.fb` (4-32 bpp,
+  borders in OVR_CLR, the palette in the path at every depth, double scan, interlace as frame counts halved per field);
+  CRTC_OFFSET loads at vtotal (or vsync start with CRTC_GEN_CNTL bit 18), FLIP_CNTL flips at a horizontal blank from the
+  line callback, VLINE/VBLANK/VSYNC come from the core's callbacks and beam. The core gained `fb_map` (`ext.fb_mapped`,
+  `ext.fb_mask`): a card maps each display word the core walks, for tiled scan-out and the GPU backend's present
+  snapshots past the guest's memory. 320x200 double-scanned modes keep the old code's doubled pixels (`dot_div` 2, clock
+  halved). 3B0h-3BFh stay installed on the core, which gets the port as it came. The A0000h window's handlers charge the
+  card's bus time themselves before the core's `*_at()` helpers, which charge nothing (as the Mach64's): a new card that
+  calls them must too. Tests: Rage128.Core, Rage128.Core.OldCore. The MAXX needs the `RAGE128_MAXX` CMake option.
+  Report: `F:\Claude\Beige\Reports\VGA core - ATI Rage 128 2026-12-22.md`.
+  2026-12-22 (branch `vga-i740`): the Intel i740 on the core (`i740_core_*` in `vid_intel_i740.c`; `dev->core`). The card
+  keeps the CRTC index's eight bits (CR30-CR70 its own, with the old masks), the GR index's (GR10 and up), XR/MR and the
+  extended palette. The timing hook gives, under XR09 bit 0, CR30-33's vertical bits 11:8, CR35/CR39's horizontal bits,
+  CR41's offset bits, CR70 interlace and `spare_disp` (the BIOS's extended modes start blanking at CR02 = CR01 with CR39
+  clear); in GUI mode (XR40 bit 0) `ext.fb` from the extended start, XR81's depth and XR82 bit 3 through the palette
+  (`hicolor_lut`). The start is loaded in the svga's vsync callback into both `ext.fb_start` and `fb_latch` (the core
+  latches `fb_latch` just before calling it). The cursor and overlay come through the pointer hook; no VGA interrupt
+  (`VGACORE_NO_IRQ`, the HiQV's "phantom" one). Old-core bugs found: VESA 121h garbled, Windows 2000's 1280x1024 split by
+  a line compare the old code applied to the frame buffer, XR82 ignored. Tests: I740.VgaCore, I740.VgaCore.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - Intel i740 2026-12-22.md`.
   2026-12-22 (branch `vga-laguna`): the Cirrus Logic Laguna (GD5462, GD5464, GD5465 PCI/AGP) on the core (`laguna_core_*`
   in `vid_cl_gd546x.c`). With VS_CONTROL EXT_DISP, or a format above 8 bpp in the BIOS's banked VESA modes, the screen is
   `ext.fb` (start from the CRTC or the secondary start in KB, pitch from CR13/CR1B/CR1D or the tile pitch); cursor, YUV and

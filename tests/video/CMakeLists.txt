@@ -634,6 +634,32 @@ if(BUILD_TESTING)
     add_test(NAME Mach64.Core.OldCore COMMAND mach64_core_tests legacy)
     set_tests_properties(Mach64.Core Mach64.Core.OldCore PROPERTIES TIMEOUT 120)
 
+    # The ATI Rage 128's display on the new VGA core: the extended CRTC's pixel widths, offset and
+    # flips, tiled scanout, borders, blanking and the DAC, the pointer, interlace and double scan,
+    # the raster registers, the engines' change marks, the palette and VGA mode. The rest of the
+    # chip is stubbed in the test.
+    add_executable(rage128_core_tests
+        vid_ati_rage128_core_test.c
+        ../../src/video/vid_ati_rage128_display.c
+        ../../src/video/vid_ati_rage128_vga.c
+        ../../src/video/vid_ati_rage128_ov0.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(rage128_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(rage128_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Rage128.Core COMMAND rage128_core_tests)
+    add_test(NAME Rage128.Core.OldCore COMMAND rage128_core_tests legacy)
+    set_tests_properties(Rage128.Core Rage128.Core.OldCore PROPERTIES TIMEOUT 120)
+
     # The ATI Mach8 and Mach32 cards on the new VGA core: banks, the 128 KB window, MEM_BNDRY, the
     # write protects, the line counter, the timing hook, the accelerator CRTC's timing, the interrupt.
     add_executable(mach32_core_tests
@@ -729,6 +755,47 @@ if(BUILD_TESTING)
     add_test(NAME Verite.VgaCore.OldCore COMMAND verite_vga_core_tests legacy)
     set_tests_properties(Verite.VgaCore Verite.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The IGS CyberPro 2000/2010 on the new VGA core (vid_igs_cyberpro.c's core path); "legacy" puts them on the old.
+    add_executable(cyberpro_vga_core_tests
+        vid_igs_cyberpro_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(cyberpro_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(cyberpro_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME CyberPro.VgaCore COMMAND cyberpro_vga_core_tests)
+    add_test(NAME CyberPro.VgaCore.OldCore COMMAND cyberpro_vga_core_tests legacy)
+    set_tests_properties(CyberPro.VgaCore CyberPro.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The Intel i740 on the new VGA core (vid_intel_i740.c's core path); "legacy" puts it on the old.
+    add_executable(i740_vga_core_tests
+        vid_intel_i740_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(i740_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(i740_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME I740.VgaCore COMMAND i740_vga_core_tests)
+    add_test(NAME I740.VgaCore.OldCore COMMAND i740_vga_core_tests legacy)
+    set_tests_properties(I740.VgaCore I740.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The Cirrus Logic Laguna on the new VGA core (vid_cl_gd546x.c's core path); "legacy" puts it on the old.
     add_executable(laguna_vga_core_tests
         vid_cirrus_laguna_core_test.c
         ../../src/video/vid_svga.c

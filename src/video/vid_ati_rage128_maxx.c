@@ -338,6 +338,8 @@ maxx_route_output(r128_maxx_t *maxx)
 {
     svga_set_override(&maxx->chip[MAXX_A]->svga, maxx->shown != MAXX_A);
     svga_set_override(&maxx->chip[MAXX_B]->svga, maxx->shown != MAXX_B);
+    rage128_redraw(maxx->chip[MAXX_A]);
+    rage128_redraw(maxx->chip[MAXX_B]);
     maxx_update_inputs(maxx);
 }
 

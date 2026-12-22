@@ -773,11 +773,16 @@ ov0_gfx_key_match(rage128_t *dev, int x)
     uint32_t clr  = OV0_ACT(dev, RAGE128_OV0_GRAPHICS_KEY_CLR);
     uint32_t msk  = OV0_ACT(dev, RAGE128_OV0_GRAPHICS_KEY_MSK);
     int      bpb  = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
-    uint32_t ma   = svga->memaddr_backup + (uint32_t) x * (uint32_t) bpb;
+    uint32_t ma;
     uint32_t px;
 
-    if (svga->remap_required)
-        ma = svga->remap_func(svga, ma);
+    if (dev->core)
+        ma = rage128_core_scan_byte(dev, dev->core_key_base + (uint32_t) x * (uint32_t) bpb);
+    else {
+        ma = svga->memaddr_backup + (uint32_t) x * (uint32_t) bpb;
+        if (svga->remap_required)
+            ma = svga->remap_func(svga, ma);
+    }
     ma &= svga->vram_display_mask;
     switch (bpb) {
         case 1:
@@ -975,13 +980,22 @@ ov0_gpu_frame_row(rage128_t *dev, const r128_ov0_frame_t *f, int fmt,
     return NULL;
 }
 
+/* The old core's overlay hook: the line in the output buffer, past the left border. */
 void
 rage128_overlay_draw(svga_t *svga, int displine)
+{
+    rage128_overlay_compose(svga, svga->monitor->target_buffer->line[displine] + svga->x_add,
+                            svga->displine - svga->overlay_latch.y);
+}
+
+/* The overlay over one display line: line holds its dots from the display's first, out_row is
+   the line's place in the window (frame lines). */
+void
+rage128_overlay_compose(svga_t *svga, uint32_t *line, int out_row)
 {
     rage128_t *dev   = (rage128_t *) svga->priv;
     uint32_t   scale = OV0_ACT(dev, RAGE128_OV0_SCALE_CNTL);
     int        fmt   = (scale & RAGE128_OV0_SCALER_SURFAC_FORMAT) >> RAGE128_OV0_SCALER_FORMAT_SHIFT;
-    uint32_t  *line  = svga->monitor->target_buffer->line[displine];
     uint8_t   *vram  = svga->vram;
     uint32_t   vmask = dev->vram_mask;
 
@@ -999,7 +1013,6 @@ rage128_overlay_draw(svga_t *svga, int displine)
     uint32_t end     = OV0_ACT(dev, RAGE128_OV0_Y_X_END);
     int      dst_x1  = strt & 0xfff;
     int      dst_x2  = (end & 0xfff) + 1;
-    int      out_row = svga->displine - svga->overlay_latch.y;
     /* Row index for the vertical DDA. The drivers' V_INC settings show
        that the accumulator steps once per line the CRTC scans: the DDX
        doubles V_INC for an interlaced mode and halves it for a
@@ -1368,7 +1381,7 @@ rage128_overlay_draw(svga_t *svga, int displine)
             int show_video = mix_and ? (gpass && vpass) : (gpass || vpass);
 
             if (show_video)
-                rage128_hdbl_put(line + svga->x_add, sh, x1 + i, rgb);
+                rage128_hdbl_put(line, sh, x1 + i, rgb);
         }
         return;
     }
@@ -1523,7 +1536,7 @@ rage128_overlay_draw(svga_t *svga, int displine)
             int show_video = mix_and ? (gpass && vpass) : (gpass || vpass);
 
             if (show_video)
-                rage128_hdbl_put(line + svga->x_add, sh, x1 + i, rgb);
+                rage128_hdbl_put(line, sh, x1 + i, rgb);
         }
     }
     if (vbad)
