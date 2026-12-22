@@ -47,7 +47,8 @@ jobs=${HAIKU_JOBS:-3}
 src=$(cd "$(dirname "$0")/.." && pwd)
 image_url=https://github.com/cross-platform-actions/haiku-builder/releases/download/v0.2.0/haiku-r1beta6-x86-64.qcow2
 
-ssh_opts=(-p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10)
+ssh_opts=(-p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10
+          -o ServerAliveInterval=30 -o ServerAliveCountMax=10)
 vm() { sshpass -p vagrant ssh "${ssh_opts[@]}" user@127.0.0.1 "$@"; }
 
 need() { command -v "$1" >/dev/null || { echo "haiku-vm-build: needs $1 (apt install $2)" >&2; exit 1; }; }
@@ -113,42 +114,24 @@ build)
     last_release=${BEIGE_LAST_RELEASE:-$(gitd describe --tags --abbrev=0 --match 'v[0-9]*')}
     date=$(gitd log -1 --format=%cd --date=format:%Y%m%d || date +%Y%m%d)
     env="BEIGE_COMMIT='$commit' BEIGE_LAST_RELEASE='$last_release' NEXT_RELEASE='${NEXT_RELEASE:-}'"
-    release= number=:
+    release= number=- target=all
     if [ -n "${NEXT_RELEASE:-}" ]; then
         release=1
-        # Before each try: a try that linked has counted one up.
-        [ -f "$src/.build-number" ] && number="echo $(tr -dc 0-9 < "$src/.build-number") > .build-number"
+        target=Beige   # nothing but the emulator goes in the package
+        [ -f "$src/.build-number" ] && number=$(tr -dc 0-9 < "$src/.build-number")
     fi
     echo "==> Beige for Haiku, $variant UI, commit ${commit:-unknown}${release:+, release}"
-    # Haiku beta6 sometimes loses pages of a file being written (seen in the
-    # linked program, 2026-12-22: blank icons) and nothing reports an error but
-    # the kernel, in the syslog: such a build is done again.
     # CMAKE_POLICY_VERSION_MINIMUM: Haiku's OpenALConfig.cmake declares a
     # minimum CMake version that CMake 4 rejects.
-    vm "busy() { cat /var/log/syslog.old /var/log/syslog 2>/dev/null | grep -c 'returned error .Device/File/Resource busy'; }
-        cd /Work/beige &&
+    # haiku-vm-guard.sh: beta6 loses data and hangs compilers without a word.
+    vm "cd /Work/beige &&
         { [ -f $tree/build.ninja ] ||
           cmake -S . -B $tree --preset regular -G Ninja $opts -D CMAKE_POLICY_VERSION_MINIMUM=3.5; } || exit 1
-        for try in 1 2 3 4; do
-            touch $tree/.build-start; before=\$(busy); $number
-            $env cmake --build $tree -j $jobs || exit 1
-            [ \"\$(busy)\" = \"\$before\" ] && exit 0
-            echo '==> Haiku lost part of what this build wrote (kernel: Resource busy): building it again'
-            find $tree -type f \\( -name '*.o' -o -name '*.a' -o -name Beige \\) -newer $tree/.build-start -delete
-        done
-        echo 'haiku-vm-build: Haiku kept losing data; restart the VM' >&2; exit 1"
+        $env bash tools/haiku-vm-guard.sh build $tree $number cmake --build $tree -j $jobs --target $target"
     if [ "${3:-}" = package ]; then
-        # The stripped copy and the package can lose pages just as well.
-        vm "busy() { cat /var/log/syslog.old /var/log/syslog 2>/dev/null | grep -c 'returned error .Device/File/Resource busy'; }
-            cd /Work/beige || exit 1
-            for try in 1 2 3 4; do
-                before=\$(busy); rm -rf /Work/dist-$variant
-                PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' bash tools/haiku-package.sh $variant $tree /Work/dist-$variant || exit 1
-                sync
-                [ \"\$(busy)\" = \"\$before\" ] && exit 0
-                echo '==> Haiku lost part of the package: packaging again'
-            done
-            exit 1"
+        vm "cd /Work/beige &&
+            PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' \
+            bash tools/haiku-vm-guard.sh package /Work/dist-$variant bash tools/haiku-package.sh $variant $tree /Work/dist-$variant"
         mkdir -p "$src/dist-haiku"
         sshpass -p vagrant rsync -rt -e "ssh ${ssh_opts[*]}" user@127.0.0.1:/Work/dist-$variant/ "$src/dist-haiku/"
         ls -l "$src/dist-haiku"

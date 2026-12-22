@@ -71,10 +71,10 @@ build=$work/src/tools/haiku-vm-build.sh
 for v in ${VARIANTS:-qt native}; do
     for try in 1 2; do
         say "building the $v package (try $try)"
-        rc=0; timeout 100m bash "$build" build "$v" package 9>&- || rc=$?
+        rc=0; timeout 60m bash "$build" build "$v" package 9>&- || rc=$?
         [ $rc != 0 ] || break
-        # 124: a compiler of beta6 locked up; 255: the VM went away. Anything
-        # else is an error in the build itself, the same the next time.
+        # 124: the VM hangs; 255: it went away. (A hung compiler is dealt with in
+        # the VM.) Anything else is an error in the build, the same the next time.
         case $rc in 124|255) ;; *) die "the $v build (exit $rc)" ;; esac
         [ $try = 1 ] && [ -n "$qemu" ] || die "the $v build hung (exit $rc); restart the VM"
         say "the VM hung: restarting it"
