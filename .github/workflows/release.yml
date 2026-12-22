@@ -74,13 +74,8 @@ jobs:
             libarchive:p libpng:p libtiff:p libwebp:p freetype:p zlib:p zstd:p libusb:p
             vulkan-headers:p vulkan-loader:p
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
-        with:
-          path: C:/beige-deps/ffmpeg-min
-          key: win-${{ env.FFMPEG }}-${{ hashFiles('tools/build-ffmpeg-min.sh') }}
       - name: Minimal FFmpeg
         run: |
-          [ ! -f "$FFMPEG_ROOT/lib/pkgconfig/libavcodec.pc" ] || exit 0
           mkdir -p /c/beige-deps/src
           curl -fsSL --retry 3 -o "/c/beige-deps/src/$FFMPEG.tar.xz" "https://ffmpeg.org/releases/$FFMPEG.tar.xz"
           echo "$FFMPEG_SHA256  /c/beige-deps/src/$FFMPEG.tar.xz" | sha256sum -c -
@@ -101,10 +96,6 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
-        with:
-          path: ~/beige-deps/prefix
-          key: linux-${{ env.FFMPEG }}-${{ hashFiles('tools/ci-release-linux.sh', 'tools/build-ffmpeg-min.sh') }}
       - name: Dependencies
         run: bash tools/ci-release-linux.sh deps
       - name: Build and package

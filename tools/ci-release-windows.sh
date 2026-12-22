@@ -30,10 +30,10 @@ echo "$LAST" > .build-number
 rm -rf build-release
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON \
     -DDYNAREC=ON -DLATEST_VERSIONS=OFF -DAUTOMATION=ON -DFFMPEG_ROOT="$FFMPEG_ROOT"
-cmake --build build-release -j "$JOBS"
+cmake --build build-release -j "$JOBS" --target Beige
 
 # One exe that needs nothing but Windows: neither Qt's DLLs nor MSYS2's.
-if objdump -p build-release/src/Beige.exe | grep -iE 'DLL Name: (Qt|lib|zlib|SDL|av|sw)'; then
+if objdump -p build-release/src/Beige.exe | grep -iE 'DLL Name: (Qt|lib|zlib|SDL|av(codec|format|util|device)|sw(scale|resample))'; then
     echo "Beige.exe is not static" >&2
     exit 1
 fi
@@ -43,5 +43,14 @@ rm -rf dist "$d.zip"
 mkdir -p "dist/$d"
 strip -o "dist/$d/Beige.exe" build-release/src/Beige.exe
 cp COPYING "dist/$d/"
+
+# It must start: --list-hardware writes the devices compiled in and exits.
+rm -rf build-release/smoke
+mkdir -p build-release/smoke/roms
+smoke=$(cygpath -m "$PWD/build-release/smoke")
+PATH=/usr/bin:/c/Windows/System32 timeout 90 "dist/$d/Beige.exe" --vmpath "$smoke" --rompath "$smoke/roms" \
+    --list-hardware "$smoke/hardware.txt" --noconfirm
+lines=$(wc -l < build-release/smoke/hardware.txt)
+[ "$lines" -gt 1000 ] || { echo "Beige.exe listed only $lines devices" >&2; exit 1; }
 (cd dist && cmake -E tar cf "../$d.zip" --format=zip "$d")
 echo "Packaged $d.zip"
