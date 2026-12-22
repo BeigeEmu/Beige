@@ -9,8 +9,9 @@
 #                                                 install the build dependencies
 #   tools/haiku-vm-build.sh build <qt|native> [package]
 #                                                 copy this tree in, build, and with
-#                                                 "package" make the .hpkg/.zip
-#                                                 (fetched into dist-haiku/)
+#                                                 "package" make the .hpkg (and, but
+#                                                 for a release, a .zip), fetched
+#                                                 into dist-haiku/
 #   tools/haiku-vm-build.sh ssh [command]         a shell (or a command) in the VM
 #
 # The VM is cross-platform-actions' Haiku image (the one GitHub's Haiku
@@ -32,7 +33,9 @@
 # A release: NEXT_RELEASE=1 tools/haiku-vm-build.sh build <qt|native> package
 # -- the title bar reads "Beige v<version>", the build number is this
 # checkout's .build-number + 1 (as release.yml's) and the packages are named
-# as a release's (tools/haiku-package.sh, BEIGE_RELEASE=1).
+# as a release's (tools/haiku-package.sh, BEIGE_RELEASE=1). A release gets a
+# build tree of its own, made from nothing and removed afterwards.
+# tools/haiku-release.sh does all of it on the owner's server.
 #
 # From Windows, run it through WSL: wsl -d Ubuntu -- bash tools/haiku-vm-build.sh ...
 #
@@ -102,14 +105,19 @@ build)
     # beta6 build (its libbe lacks symbols that the nightly's headers use).
     tree=/Work/build-$variant
     case $(vm uname -r) in *beta*) tree=$tree-beta ;; esac
+    if [ -n "${NEXT_RELEASE:-}" ]; then
+        tree=$tree-release
+        vm "rm -rf $tree"
+    fi
     commit=${BEIGE_COMMIT:-$(gitd describe --always --dirty --abbrev=9 --exclude='*')}
     last_release=${BEIGE_LAST_RELEASE:-$(gitd describe --tags --abbrev=0 --match 'v[0-9]*')}
     date=$(gitd log -1 --format=%cd --date=format:%Y%m%d || date +%Y%m%d)
     env="BEIGE_COMMIT='$commit' BEIGE_LAST_RELEASE='$last_release' NEXT_RELEASE='${NEXT_RELEASE:-}'"
-    release=
+    release= number=:
     if [ -n "${NEXT_RELEASE:-}" ]; then
         release=1
-        [ -f "$src/.build-number" ] && vm "echo $(tr -dc 0-9 < "$src/.build-number") > /Work/beige/.build-number"
+        # Before each try: a try that linked has counted one up.
+        [ -f "$src/.build-number" ] && number="echo $(tr -dc 0-9 < "$src/.build-number") > .build-number"
     fi
     echo "==> Beige for Haiku, $variant UI, commit ${commit:-unknown}${release:+, release}"
     # Haiku beta6 sometimes loses pages of a file being written (seen in the
@@ -122,7 +130,7 @@ build)
         { [ -f $tree/build.ninja ] ||
           cmake -S . -B $tree --preset regular -G Ninja $opts -D CMAKE_POLICY_VERSION_MINIMUM=3.5; } || exit 1
         for try in 1 2 3 4; do
-            touch $tree/.build-start; before=\$(busy)
+            touch $tree/.build-start; before=\$(busy); $number
             $env cmake --build $tree -j $jobs || exit 1
             [ \"\$(busy)\" = \"\$before\" ] && exit 0
             echo '==> Haiku lost part of what this build wrote (kernel: Resource busy): building it again'
@@ -130,11 +138,21 @@ build)
         done
         echo 'haiku-vm-build: Haiku kept losing data; restart the VM' >&2; exit 1"
     if [ "${3:-}" = package ]; then
-        vm "cd /Work/beige && rm -rf /Work/dist-$variant &&
-            PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' bash tools/haiku-package.sh $variant $tree /Work/dist-$variant"
+        # The stripped copy and the package can lose pages just as well.
+        vm "busy() { cat /var/log/syslog.old /var/log/syslog 2>/dev/null | grep -c 'returned error .Device/File/Resource busy'; }
+            cd /Work/beige || exit 1
+            for try in 1 2 3 4; do
+                before=\$(busy); rm -rf /Work/dist-$variant
+                PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' bash tools/haiku-package.sh $variant $tree /Work/dist-$variant || exit 1
+                sync
+                [ \"\$(busy)\" = \"\$before\" ] && exit 0
+                echo '==> Haiku lost part of the package: packaging again'
+            done
+            exit 1"
         mkdir -p "$src/dist-haiku"
         sshpass -p vagrant rsync -rt -e "ssh ${ssh_opts[*]}" user@127.0.0.1:/Work/dist-$variant/ "$src/dist-haiku/"
         ls -l "$src/dist-haiku"
+        [ -z "$release" ] || vm "rm -rf $tree"
     fi
     ;;
 ssh)
