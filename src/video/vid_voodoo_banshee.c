@@ -46,6 +46,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_voodoo_common.h>
 #include <beige/vid_voodoo_display.h>
 #include <beige/vid_voodoo_fb.h>
@@ -197,6 +198,24 @@ typedef struct banshee_t {
     int        overlay_even;   /* leftOverlayBuf bit 31 of the buffer shown: an even field (Bob) */
     uint32_t   vsync_irq;      /* intrCtrl bits 9:8, vertical sync interrupts generated */
     uint8_t    vin_line[1024 * 2];
+    /* Beige: the new VGA core (vid_vga_core.c), chosen at init; the old svga path otherwise */
+    int core;
+    struct {
+        int      frame; /* the core's frame these were latched for */
+        int      cur_ena, cur_x, cur_y, cur_x11;
+        uint32_t cur_addr, cur_c0, cur_c1;
+        int      ov_ena, ov_x, ov_y, ov_w, ov_h, ov_tiled;
+        uint32_t ov_addr, ov_pitch;
+        uint32_t src_y; /* the overlay's source line (20.20), stepped per shown line */
+    } shown;
+    uint32_t core_lin;  /* the line about to be drawn: its first byte in VRAM */
+    uint32_t core_len;  /* and how many bytes it spans */
+    int      core_line; /* its output line */
+    int      core_fb;   /* the desktop is the frame buffer (EXTENDED_SHIFT_OUT) */
+    int      core_bpp;  /* its bytes a pixel */
+    int      core_tiled;
+    uint32_t core_stride; /* bytes from one desktop line to the next (linear) or the tile row's pitch */
+    uint32_t ov_line[2048 + 16];
 } banshee_t;
 
 enum {
@@ -580,6 +599,63 @@ banshee_vblank_start(svga_t *svga)
     banshee_update_irqs(banshee);
 }
 
+/* Beige: the VGA ports on the new VGA core (vid_vga_core.c), which decodes 3Bxh/3Dxh by Misc
+   Output bit 0 itself. CR19 and up are the Banshee's own (CR1A/CR1B the counts' high bits, CR1C
+   and on stored): kept as written, the timing worked out again when they change. */
+static void
+banshee_core_out(banshee_t *banshee, uint16_t addr, uint8_t val)
+{
+    svga_t   *svga = &banshee->svga;
+    const int data = (addr == ((svga->miscout & 1) ? 0x3d5 : 0x3b5));
+
+    if (data && ((svga->crtcreg & 0x3f) > 0x18)) {
+        const int idx = svga->crtcreg & 0x3f;
+
+        if (svga->crtc[idx] != val) {
+            vgacore_catch_up(svga);
+            svga->crtc[idx] = val;
+            svga_recalctimings(svga);
+        }
+        return;
+    }
+    if (data && ((svga->crtcreg & 0x3f) == 0x11)) {
+        /* The card's retrace interrupt (pciInit0 bit 18): bit 4 clear clears and holds it. */
+        if (!(val & 0x10)) {
+            if (banshee->vblank_irq > 0)
+                banshee->vblank_irq = -1;
+        } else if (banshee->vblank_irq < 0)
+            banshee->vblank_irq = 0;
+        banshee_update_irqs(banshee);
+    }
+    vgacore_out(addr, val, svga);
+}
+
+static uint8_t
+banshee_core_in(banshee_t *banshee, uint16_t addr)
+{
+    svga_t   *svga = &banshee->svga;
+    const int data = (addr == ((svga->miscout & 1) ? 0x3d5 : 0x3b5));
+    uint8_t   ret;
+
+    if (data) {
+        const int idx = svga->crtcreg & 0x3f;
+
+        if ((idx > 0x18) && (idx != 0x22) && (idx != 0x24) && (idx != 0x26))
+            return svga->crtc[idx];
+    }
+    ret = vgacore_in(addr, svga);
+    if (addr == 0x3c2) {
+        /* Bit 4: the DAC's sense of palette entry 0 (the BIOS's monitor check), bit 7 the card's
+           retrace interrupt. */
+        ret &= 0x6f;
+        if ((svga->vgapal[0].r + svga->vgapal[0].g + svga->vgapal[0].b) < 0x40)
+            ret |= 0x10;
+        if (banshee->vblank_irq > 0)
+            ret |= 0x80;
+    }
+    return ret;
+}
+
 static void
 banshee_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -587,6 +663,10 @@ banshee_out(uint16_t addr, uint8_t val, void *priv)
     svga_t    *svga    = &banshee->svga;
     uint8_t    old;
 
+    if (banshee->core) {
+        banshee_core_out(banshee, addr, val);
+        return;
+    }
 #if 0
     if (addr != 0x3c9)
         banshee_log("banshee_out : %04X %02X  %04X:%04X\n", addr, val, CS,cpu_state.pc);
@@ -642,6 +722,8 @@ banshee_in(uint16_t addr, void *priv)
     svga_t    *svga    = &banshee->svga;
     uint8_t    temp;
 
+    if (banshee->core)
+        return banshee_core_in(banshee, addr);
 #if 0
     if (addr != 0x3da)
         banshee_log("banshee_in : %04X ", addr);
@@ -702,7 +784,7 @@ banshee_updatemapping(banshee_t *banshee)
         case 0x4: /*64k at A0000*/
             mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x10000);
             svga->banked_mask = 0xffff;
-            if (xga_active && (svga->xga != NULL)) {
+            if (!banshee->core && xga_active && (svga->xga != NULL)) {
                 xga->on = 0;
                 mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
             }
@@ -977,6 +1059,403 @@ banshee_recalctimings(svga_t *svga)
     }
 }
 
+static void banshee_overlay_line(svga_t *svga, uint32_t *p, int ky, int skip_same);
+static void banshee_vsync_callback(svga_t *svga);
+
+/* ---------------------------------------------------------------------------
+   Beige: the new VGA core (vid_vga_core.c).
+   ------------------------------------------------------------------------- */
+
+/* The dot clock for Misc Output bits 3:2: pllCtrl0 for 3, else the VGA's. */
+static double
+banshee_core_clock(svga_t *svga, int sel)
+{
+    const banshee_t *banshee = (const banshee_t *) svga->priv;
+
+    if (sel == 3) {
+        const int k = banshee->pllCtrl0 & 3;
+        const int m = (banshee->pllCtrl0 >> 2) & 0x3f;
+        const int n = (banshee->pllCtrl0 >> 8) & 0xff;
+
+        return (((double) n + 2.0) / (((double) m + 2.0) * (double) (1 << k))) * 14318184.0;
+    }
+    return (sel == 1) ? 28322000.0 : 25175000.0;
+}
+
+/* Byte offsets of a tiled desktop (vidProcCfg bit 24): tiles of 128 bytes by 32 lines,
+   4 KB each, stride counting tiles. rel is the byte from the frame's start in a linear view of
+   stride x 128 bytes a line. */
+static uint32_t
+banshee_core_tiled(uint32_t base, uint32_t stride_tiles, uint32_t rel)
+{
+    const uint32_t lbytes = stride_tiles << 7;
+    const uint32_t row    = rel / lbytes;
+    const uint32_t col    = rel - row * lbytes;
+
+    return base + ((row & 31) << 7) + (row >> 5) * (stride_tiles << 12) + ((col >> 7) << 12) + (col & 127);
+}
+
+static uint32_t
+banshee_core_fb_map(svga_t *svga, uint32_t ma)
+{
+    const banshee_t *banshee = (const banshee_t *) svga->priv;
+    const vgacore_t *c       = (const vgacore_t *) svga->vgacore;
+
+    return banshee_core_tiled(c->fb_latch, banshee->core_stride, (ma << 2) - c->fb_latch) >> 2;
+}
+
+static void
+banshee_core_timing(svga_t *svga)
+{
+    banshee_t     *banshee = (banshee_t *) svga->priv;
+    vgacore_t     *c       = (vgacore_t *) svga->vgacore;
+    const uint8_t *cr      = svga->crtc;
+    const int      vmul    = (cr[0x17] & 0x04) ? 2 : 1;
+    const uint32_t cfg     = banshee->vidProcCfg;
+
+    banshee->core_fb    = 0;
+    banshee->core_tiled = 0;
+    svga->overlay.ena   = 0;
+
+    /* CR1A: bit 8 of the horizontal total, display end, blank start and sync start (bits 0, 2,
+       4, 6); bit 5 the blank end's bit 6 (the old code takes it with vgaInit0 bit 6
+       only, the 7-bit compare). */
+    if (cr[0x1a] & 0x01)
+        c->htotal += 0x100;
+    if (cr[0x1a] & 0x04)
+        c->hdispend += 0x100;
+    if (cr[0x1a] & 0x10)
+        c->hblank_start += 0x100;
+    if (cr[0x1a] & 0x40)
+        c->hsync_start += 0x100;
+    if (banshee->vgaInit0 & 0x40) {
+        c->hblank_end      = (c->hblank_end & 0x3f) | ((cr[0x1a] & 0x20) << 1);
+        c->hblank_end_mask = 0x7f;
+    }
+    /* CR1B: bit 10 of the vertical total, display end, blank start and retrace start. */
+    if (cr[0x1b] & 0x01)
+        c->vtotal += 0x400 * vmul;
+    if (cr[0x1b] & 0x04)
+        c->vdispend += 0x400 * vmul;
+    if (cr[0x1b] & 0x10)
+        c->vblank_start += 0x400 * vmul;
+    if (cr[0x1b] & 0x40)
+        c->vsync_start += 0x400 * vmul;
+
+    if (cfg & VIDPROCCFG_VIDPROC_ENABLE) {
+        /* The video processor: the CPU sees the memory as a plain array of bytes (the old code's
+           fb_only). */
+        c->ext.chain4 = 1;
+    }
+
+    if (banshee->vgaInit0 & VGAINIT0_EXTENDED_SHIFT_OUT) {
+        const int      fmt    = (cfg >> 18) & 7;
+        const uint32_t stride = banshee->vidDesktopOverlayStride & 0x7fff; /* bits 14:0 (V3) */
+        const int      tiled  = !!(cfg & VIDPROCCFG_DESKTOP_TILE);
+        int            bpp;
+        int            pix_w;
+
+        switch (fmt) {
+            case PIX_FORMAT_RGB565:
+                bpp = 16;
+                break;
+            case PIX_FORMAT_RGB24:
+                bpp = 24;
+                break;
+            case PIX_FORMAT_RGB32:
+                bpp = 32;
+                break;
+            default:
+                bpp = 8;
+                break;
+        }
+        banshee->core_bpp    = bpp >> 3;
+        banshee->core_fb     = 1;
+        banshee->core_tiled  = tiled;
+        banshee->core_stride = stride;
+        /* The overlay's colour key reads a tiled desktop by tile rows (banshee_chroma_key()). */
+        banshee->desktop_stride_tiled = stride * 128 * 32;
+
+        c->dots         = 8;
+        c->dot_div      = 1;
+        c->ext.fb       = 1;
+        c->ext.gfx      = 1;
+        c->ext.dword    = 0;
+        c->ext.row_step = 0;
+        c->ext.pix8     = (bpp > 8) ? 3 : 1;
+        c->ext.hicolor  = (bpp > 8) ? bpp : 0;
+        /* The desktop's CLUT (vidProcCfg bits 10, 12): 8 bpp always through it, 16 bpp
+           unless bypassed; 24/32 bpp never (the old code's lut_map). */
+        c->ext.hicolor_lut = ((bpp == 16) && !(cfg & VIDPROCCFG_DESKTOP_CLUT_BYPASS)) ? 1 : 0;
+        c->ext.lut_base    = (cfg & VIDPROCCFG_DESKTOP_CLUT_SEL) ? 256 : 0;
+        c->ext.fb_start    = banshee->vidDesktopStartAddr & 0xffffff;
+        c->ext.fb_step     = tiled ? (stride << 7) : stride;
+        c->ext.fb_mapped   = tiled && stride;
+        /* Half mode: the stride is added every other line (V3). */
+        c->ext.fb_half = !!(cfg & VIDPROCCFG_HALF_MODE);
+        /* 2X mode: two pixels a clock, the horizontal counts half the pixels (V3; tdfxfb). */
+        if (cfg & VIDPROCCFG_2X_MODE)
+            c->ext.hmul = 2;
+        /* Interlace is "not supported" (V3); kept as the old code has it. */
+        c->ext.ilace = !!(cfg & VIDPROCCFG_INTERLACE);
+
+        /* The overlay window (the old code's, from vidOverlayStartCoords/EndScreenCoord). */
+        {
+            const voodoo_t *voodoo = banshee->voodoo;
+
+            svga->overlay.ena       = !!(cfg & VIDPROCCFG_OVERLAY_ENABLE);
+            svga->overlay.x         = voodoo->overlay.start_x;
+            svga->overlay.y         = voodoo->overlay.start_y;
+            svga->overlay.cur_xsize = voodoo->overlay.size_x;
+            svga->overlay.cur_ysize = voodoo->overlay.size_y;
+            svga->overlay.pitch     = (banshee->vidDesktopOverlayStride & VID_STRIDE_OVERLAY_MASK) >> VID_STRIDE_OVERLAY_SHIFT;
+            if (cfg & VIDPROCCFG_OVERLAY_TILE)
+                svga->overlay.pitch *= 128 * 32;
+            if ((svga->overlay.cur_xsize <= 0) || (svga->overlay.cur_ysize <= 0))
+                svga->overlay.ena = 0;
+        }
+
+        /* A double-scanned low resolution mode (320 pixels on 400 or more lines, or 400 on 600
+           scanned twice) shows each pixel twice, as the old core does for the picture's shape. */
+        pix_w = c->hdispend * 8 * c->ext.hmul;
+        if (!disable_doubling && !svga->override && (c->dot_div == 1) &&
+            (((pix_w == 320) && (c->vdispend >= 400)) ||
+             ((pix_w == 400) && (c->vdispend >= 600) && (c->ext.fb_half || (cr[0x09] & 0x80))))) {
+            c->dot_div   = 2;
+            c->dot_clock = c->dot_clock * 2.0;
+            svga->clock /= 2.0;
+        }
+    }
+
+    c->ext.spare_disp = 1;
+    if (c->hblank_start == (c->hdispend - 1))
+        c->hblank_start++;
+
+    if (cfg & VIDPROCCFG_VIDPROC_ENABLE) {
+        /* With the video processor on, blanking is the display enable's inverse: no border (the
+           old code's). */
+        c->hblank_start    = c->hdispend;
+        c->hblank_end      = 0;
+        c->hblank_end_mask = 0xffff;
+        c->vblank_start    = c->vdispend - 1;
+        c->vblank_end      = (c->vtotal / vmul) - 1;
+        c->vblank_end_mask = 0xffff;
+        c->ext.no_border   = 1;
+    }
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+banshee_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The dots a desktop pixel takes in the core's line. */
+static int
+banshee_core_dpp(const vgacore_t *c)
+{
+    return c->dot_div;
+}
+
+/* The blitter, the 3D engine and the linear aperture mark changedvram (4 KB pages for
+   mon_changeframecount frames), not the core's blocks: a desktop line whose pages are marked is
+   drawn again. A tiled line's bytes are spread over its tile row. */
+static int
+banshee_core_changed(banshee_t *banshee, const vgacore_t *c)
+{
+    svga_t  *svga = &banshee->svga;
+    uint32_t base;
+    uint32_t len;
+    uint32_t lo;
+    uint32_t hi;
+
+    if (!banshee->core_fb)
+        return 0;
+    if (banshee->core_tiled) {
+        const uint32_t rel = banshee->core_lin - c->fb_latch;
+        const uint32_t row = banshee->core_stride ? (rel / (banshee->core_stride << 7)) : 0;
+
+        base = c->fb_latch + (row >> 5) * (banshee->core_stride << 12);
+        len  = (banshee->core_stride << 12) ? (banshee->core_stride << 12) : 4096;
+    } else {
+        base = banshee->core_lin;
+        len  = (uint32_t) c->hdispend * 8 * (uint32_t) c->ext.hmul * (uint32_t) banshee->core_bpp + 64;
+    }
+    lo = (base & svga->vram_mask) >> 12;
+    hi = ((base + len - 1) & svga->vram_mask) >> 12;
+    if (hi < lo)
+        return 1;
+    for (uint32_t pg = lo; pg <= hi; pg++) {
+        if (svga->changedvram[pg])
+            return 1;
+    }
+    return 0;
+}
+
+/* A new frame: the cursor's registers and the overlay, as they are now. The cursor's pattern
+   ends at hwCurLoc (its bottom right; tdfxfb writes x + 63, y + 63). */
+static void
+banshee_core_new_frame(banshee_t *banshee, int frame)
+{
+    svga_t *svga = &banshee->svga;
+
+    banshee->shown.frame   = frame;
+    banshee->shown.cur_ena = !!(banshee->vidProcCfg & VIDPROCCFG_HWCURSOR_ENA);
+    banshee->shown.cur_x   = (int) (banshee->hwCurLoc & 0x7ff) - 63;
+    banshee->shown.cur_y   = (int) ((banshee->hwCurLoc >> 16) & 0x7ff) - 63;
+    banshee->shown.cur_x11 = !!(banshee->vidProcCfg & VIDPROCCFG_CURSOR_MODE);
+    banshee->shown.cur_addr = banshee->hwCurPatAddr & 0xfffff0;
+    banshee->shown.cur_c0  = banshee->hwCurC0 & 0xffffff;
+    banshee->shown.cur_c1  = banshee->hwCurC1 & 0xffffff;
+
+    svga->overlay_latch   = svga->overlay;
+    banshee->shown.ov_ena = banshee->core_fb && svga->overlay.ena;
+    banshee->shown.ov_x   = svga->overlay.x;
+    banshee->shown.ov_y   = svga->overlay.y;
+    banshee->shown.ov_w   = svga->overlay.cur_xsize;
+    banshee->shown.ov_h   = svga->overlay.cur_ysize - svga->overlay.yoff;
+}
+
+/* One line of the cursor: 16 bytes a row, plane 0 then plane 1, the leftmost pixel in bit 7.
+   Windows mode: plane 0 clear shows C0/C1, both set inverts; X11 mode: plane 0 set shows
+   C0/C1. Clipped to the line in both (the old code's X11 mode was not). */
+static void
+banshee_core_cursor(banshee_t *banshee, int row)
+{
+    svga_t          *svga = &banshee->svga;
+    const vgacore_t *c    = (const vgacore_t *) svga->vgacore;
+    const uint32_t   a    = banshee->shown.cur_addr + ((uint32_t) row << 4);
+    const int        dpp  = banshee_core_dpp(c);
+
+    for (int x = 0; x < 64; x++) {
+        const int b  = 7 - (x & 7);
+        const int p0 = (svga->vram[(a + (x >> 3)) & svga->vram_mask] >> b) & 1;
+        const int p1 = (svga->vram[(a + 8 + (x >> 3)) & svga->vram_mask] >> b) & 1;
+        uint32_t  col;
+        int       mode; /* 0 transparent, 1 colour, 2 invert */
+
+        if (banshee->shown.cur_x11)
+            mode = p0 ? 1 : 0;
+        else
+            mode = !p0 ? 1 : (p1 ? 2 : 0);
+        if (!mode)
+            continue;
+        col = p1 ? banshee->shown.cur_c1 : banshee->shown.cur_c0;
+        for (int k = 0; k < dpp; k++) {
+            uint32_t *dot = banshee_core_dot(svga, (banshee->shown.cur_x + x) * dpp + k);
+
+            if (dot)
+                *dot = (mode == 2) ? (*dot ^ 0xffffff) : col;
+        }
+    }
+}
+
+/* One line of the overlay: the old code's pass (banshee_overlay_line()) into a copy of the
+   line's dots, keyed against the desktop line it shows over, then back. */
+static void
+banshee_core_video(banshee_t *banshee, int line)
+{
+    svga_t          *svga = &banshee->svga;
+    const vgacore_t *c    = (const vgacore_t *) svga->vgacore;
+    const int        dpp  = banshee_core_dpp(c);
+    const int        w    = (banshee->shown.ov_w > 2048) ? 2048 : banshee->shown.ov_w;
+    const int        half = !!(banshee->vidProcCfg & VIDPROCCFG_HALF_MODE);
+
+    for (int x = 0; x < w; x++) {
+        const uint32_t *dot = banshee_core_dot(svga, (banshee->shown.ov_x + x) * dpp);
+
+        banshee->ov_line[x] = dot ? *dot : 0;
+    }
+    banshee->desktop_addr = c->fb_latch;
+    banshee->desktop_y    = line + 1;
+    banshee_overlay_line(svga, banshee->ov_line, half ? (line >> 1) : line, 0);
+    for (int x = 0; x < w; x++) {
+        for (int k = 0; k < dpp; k++) {
+            uint32_t *dot = banshee_core_dot(svga, (banshee->shown.ov_x + x) * dpp + k);
+
+            if (dot)
+                *dot = banshee->ov_line[x];
+        }
+    }
+}
+
+static int
+banshee_core_pointer(svga_t *svga, int line, int draw)
+{
+    banshee_t       *banshee = (banshee_t *) svga->priv;
+    const vgacore_t *c       = (const vgacore_t *) svga->vgacore;
+    int              row;
+    int              cursor;
+    int              video;
+
+    if (banshee->shown.frame != c->frame)
+        banshee_core_new_frame(banshee, c->frame);
+
+    row    = line - banshee->shown.cur_y;
+    cursor = banshee->shown.cur_ena && (row >= 0) && (row < 64);
+    video  = banshee->shown.ov_ena && (banshee->shown.ov_h > 0) && (line >= banshee->shown.ov_y) &&
+             (line < (banshee->shown.ov_y + banshee->shown.ov_h));
+    if (!draw) {
+        banshee->core_line = line;
+        banshee->core_lin  = (uint32_t) c->ma_line << 2;
+        return cursor || video || banshee_core_changed(banshee, c);
+    }
+    if (video)
+        banshee_core_video(banshee, line);
+    if (cursor)
+        banshee_core_cursor(banshee, row);
+    return 1;
+}
+
+/* The start of vertical retrace: the old code's swap and overlay work, then the change marks age
+   a frame (the old core's frame-end step); in VGA modes what the blitter or the linear aperture
+   wrote is drawn again in full. */
+static void
+banshee_core_vsync(svga_t *svga)
+{
+    banshee_t     *banshee = (banshee_t *) svga->priv;
+    const uint32_t pages   = (svga->vram_mask >> 12) + 1;
+    int            any     = 0;
+
+    banshee_vsync_callback(svga);
+    for (uint32_t pg = 0; pg < pages; pg++) {
+        if (svga->changedvram[pg]) {
+            svga->changedvram[pg]--;
+            any = 1;
+        }
+    }
+    if (any && !banshee->core_fb)
+        vgacore_invalidate(svga);
+}
+
+static void
+banshee_core_init(banshee_t *banshee)
+{
+    svga_t    *svga = &banshee->svga;
+    vgacore_t *c;
+
+    /* The retrace interrupt stays the card's (banshee_vblank_start(), pciInit0 bit 18). */
+    vgacore_init(svga, VGACORE_NO_IRQ);
+    c                    = (vgacore_t *) svga->vgacore;
+    c->clock_hz          = banshee_core_clock;
+    c->timing_hook       = banshee_core_timing;
+    c->pointer           = banshee_core_pointer;
+    c->fb_map            = banshee_core_fb_map;
+    c->card              = banshee;
+    svga->vsync_callback = banshee_core_vsync;
+    banshee->shown.frame = -1;
+    vgacore_set_ramdac_type(svga, (banshee->vgaInit0 & VGAINIT0_RAMDAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    svga_recalctimings(svga);
+}
+
 static uint32_t banshee_ext_inl(uint16_t addr, void *priv);
 static void     banshee_ext_outl(uint16_t addr, uint32_t val, void *priv);
 
@@ -1072,6 +1551,38 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
         }
     }
 
+    /* Beige: on the new VGA core a register the display reads is drawn up to the beam first,
+       so a change made in mid-line shows from where the beam is (vgacore_catch_up()). */
+    if (banshee->core) {
+        switch (addr & 0xff) {
+            case Init_vgaInit0:
+            case Init_vgaInit1:
+            case PLL_pllCtrl0:
+            case DAC_dacMode:
+            case DAC_dacData:
+            case Video_vidProcCfg:
+            case Video_hwCurPatAddr:
+            case Video_hwCurLoc:
+            case Video_hwCurC0:
+            case Video_hwCurC1:
+            case Video_vidChromaKeyMin:
+            case Video_vidChromaKeyMax:
+            case Video_vidScreenSize:
+            case Video_vidOverlayStartCoords:
+            case Video_vidOverlayEndScreenCoords:
+            case Video_vidOverlayDudx:
+            case Video_vidOverlayDudxOffsetSrcWidth:
+            case Video_vidOverlayDvdy:
+            case Video_vidOverlayDvdyOffset:
+            case Video_vidDesktopStartAddr:
+            case Video_vidDesktopOverlayStride:
+                vgacore_catch_up(svga);
+                break;
+            default:
+                break;
+        }
+    }
+
     switch (addr & 0xff) {
         case Init_pciInit0:
             banshee->pciInit0  = val;
@@ -1117,7 +1628,10 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
             break;
         case Init_vgaInit0:
             banshee->vgaInit0 = val;
-            svga_set_ramdac_type(svga, (val & VGAINIT0_RAMDAC_8BIT ? RAMDAC_8BIT : RAMDAC_6BIT));
+            if (banshee->core)
+                vgacore_set_ramdac_type(svga, (val & VGAINIT0_RAMDAC_8BIT ? RAMDAC_8BIT : RAMDAC_6BIT));
+            else
+                svga_set_ramdac_type(svga, (val & VGAINIT0_RAMDAC_8BIT ? RAMDAC_8BIT : RAMDAC_6BIT));
             svga_recalctimings(svga);
             break;
         case Init_vgaInit1:
@@ -1127,11 +1641,15 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
             svga->packed_chain4 = !!(val & 0x00100000);
             svga->fast          = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) &&
                                   ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only) &&
-                                  !(svga->adv_flags & FLAG_ADDR_BY8);;
+                                  !(svga->adv_flags & FLAG_ADDR_BY8);
+            if (banshee->core)
+                vgacore_path_changed(svga);
             break;
 
         case PLL_pllCtrl0:
             banshee->pllCtrl0 = val;
+            if (banshee->core)
+                svga_recalctimings(svga);
             break;
         case PLL_pllCtrl1:
             banshee->pllCtrl1 = val;
@@ -1151,6 +1669,8 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
         case DAC_dacData:
             svga->pallook[banshee->dacAddr] = val & 0xffffff;
             svga->fullchange                = voodoo->monitor->mon_changeframecount;
+            if (banshee->core)
+                vgacore_invalidate(svga);
             break;
 
         case Video_vidProcCfg:
@@ -1561,7 +2081,15 @@ banshee_ext_inl(uint16_t addr, void *priv)
             ret = banshee->vidPixelBufThold;
             break;
         case Video_vidCurrentLine:
-            ret = svga->vc & 0x7ff;
+            if (banshee->core) {
+                /* The line the beam is on. */
+                int hc;
+                int vc;
+
+                vgacore_beam(&banshee->svga, &hc, &vc);
+                ret = vc & 0x7ff;
+            } else
+                ret = svga->vc & 0x7ff;
             if (banshee->type != TYPE_BANSHEE)
                 ret |= banshee_vidin_status(banshee) << 16;
             break;
@@ -3074,12 +3602,13 @@ banshee_chroma_key(banshee_t* banshee, uint32_t x, uint32_t y)
     return res;
 }
 
+/* One line of the overlay into p (its first pixel), keyed against desktop line ky. With
+   skip_same, a line the old core shows unchanged is passed over. */
 static void
-banshee_overlay_draw(svga_t *svga, int displine)
+banshee_overlay_line(svga_t *svga, uint32_t *p, int ky, int skip_same)
 {
     banshee_t      *banshee = (banshee_t *) svga->priv;
     voodoo_t       *voodoo  = banshee->voodoo;
-    uint32_t       *p;
     bool            chroma_test_passed = true;
     int             x;
     int             y         = voodoo->overlay.src_y >> 20;
@@ -3091,22 +3620,20 @@ banshee_overlay_draw(svga_t *svga, int displine)
     int             skip_filtering;
     const uint32_t *clut = &svga->pallook[(banshee->vidProcCfg & VIDPROCCFG_OVERLAY_CLUT_SEL) ? 256 : 0];
 
-    if (svga->render == svga_render_null && !svga->changedvram[src_addr >> 12] && !svga->changedvram[src_addr2 >> 12] && !svga->fullchange && ((voodoo->overlay.src_y >> 20) < 2048 && !voodoo->dirty_line[voodoo->overlay.src_y >> 20]) && !(banshee->vidProcCfg & VIDPROCCFG_V_SCALE_ENABLE)) {
+    if (skip_same && svga->render == svga_render_null && !svga->changedvram[src_addr >> 12] && !svga->changedvram[src_addr2 >> 12] && !svga->fullchange && ((voodoo->overlay.src_y >> 20) < 2048 && !voodoo->dirty_line[voodoo->overlay.src_y >> 20]) && !(banshee->vidProcCfg & VIDPROCCFG_V_SCALE_ENABLE)) {
         voodoo->overlay.src_y += (1 << 20);
         return;
     }
 
-    chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x, displine - svga->y_add);
+    chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x, ky);
 
     if ((voodoo->overlay.src_y >> 20) < 2048)
         voodoo->dirty_line[voodoo->overlay.src_y >> 20] = 0;
 #if 0
-    pclog("displine=%i addr=%08x %08x  %08x  %08x\n", displine, svga->overlay_latch.addr, src_addr, voodoo->overlay.vidOverlayDvdy, *(uint32_t *)src);
+    pclog("ky=%i addr=%08x %08x  %08x  %08x\n", ky, svga->overlay_latch.addr, src_addr, voodoo->overlay.vidOverlayDvdy, *(uint32_t *)src);
     if (src_addr >= 0x800000)
         fatal("overlay out of range!\n");
 #endif
-    p = &(svga->monitor->target_buffer->line[displine])[svga->overlay_latch.x + svga->x_add];
-
     if (banshee->voodoo->scrfilter && banshee->voodoo->scrfilterEnabled)
         skip_filtering = ((banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_MASK) != VIDPROCCFG_FILTER_MODE_BILINEAR && !(banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) && !(banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_DITHER_4X4) && !(banshee->vidProcCfg & VIDPROCCFG_FILTER_MODE_DITHER_2X2));
     else
@@ -3139,7 +3666,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                         int      r         = (((samp0 >> 16) & 0xff) * coeffs[0] + ((samp1 >> 16) & 0xff) * coeffs[1] + ((samp2 >> 16) & 0xff) * coeffs[2] + ((samp3 >> 16) & 0xff) * coeffs[3]) >> 16;
                         int      g         = (((samp0 >> 8) & 0xff) * coeffs[0] + ((samp1 >> 8) & 0xff) * coeffs[1] + ((samp2 >> 8) & 0xff) * coeffs[2] + ((samp3 >> 8) & 0xff) * coeffs[3]) >> 16;
                         int      b         = ((samp0 & 0xff) * coeffs[0] + (samp1 & 0xff) * coeffs[1] + (samp2 & 0xff) * coeffs[2] + (samp3 & 0xff) * coeffs[3]) >> 16;
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
 
                         if (chroma_test_passed)
                             p[x] = (r << 16) | (g << 8) | b;
@@ -3153,7 +3680,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                         int      r         = (((samp0 >> 16) & 0xff) * (0x10000 - y_coeff) + ((samp1 >> 16) & 0xff) * y_coeff) >> 16;
                         int      g         = (((samp0 >> 8) & 0xff) * (0x10000 - y_coeff) + ((samp1 >> 8) & 0xff) * y_coeff) >> 16;
                         int      b         = ((samp0 & 0xff) * (0x10000 - y_coeff) + (samp1 & 0xff) * y_coeff) >> 16;
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
 
                         if (chroma_test_passed)
                             p[x] = (r << 16) | (g << 8) | b;
@@ -3214,7 +3741,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                         fil[x * 3]         = vb_filter_v1_rb[fil[x * 3]][fil3[(x + 1) * 3]];
                         fil[x * 3 + 1]     = vb_filter_v1_g[fil[x * 3 + 1]][fil3[(x + 1) * 3 + 1]];
                         fil[x * 3 + 2]     = vb_filter_v1_rb[fil[x * 3 + 2]][fil3[(x + 1) * 3 + 2]];
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
 
                         if (chroma_test_passed)
                             p[x] = (fil[x * 3 + 2] << 16) | (fil[x * 3 + 1] << 8) | fil[x * 3];
@@ -3223,7 +3750,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                 {
                     if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
                         for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                             if (chroma_test_passed)
                                 p[x] = banshee->overlay_buffer[0][src_x >> 20];
 
@@ -3231,7 +3758,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                         }
                     } else {
                         for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                             if (chroma_test_passed)
                                 p[x] = banshee->overlay_buffer[0][x];
                         }
@@ -3289,7 +3816,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                     if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) /* 2x2 on a scaled low res */
                     {
                         for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                             if (chroma_test_passed)
                                 p[x] = (fil[(src_x >> 20) * 3 + 2] << 16) | (fil[(src_x >> 20) * 3 + 1] << 8) | fil[(src_x >> 20) * 3];
 
@@ -3297,7 +3824,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                         }
                     } else {
                         for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                             if (chroma_test_passed)
                                 p[x] = (fil[x * 3 + 2] << 16) | (fil[x * 3 + 1] << 8) | fil[x * 3];
                         }
@@ -3306,7 +3833,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                 {
                     if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
                         for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                             if (chroma_test_passed)
                                 p[x] = banshee->overlay_buffer[0][src_x >> 20];
 
@@ -3314,7 +3841,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                         }
                     } else {
                         for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                            chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                             if (chroma_test_passed)
                                 p[x] = banshee->overlay_buffer[0][x];
                         }
@@ -3326,7 +3853,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
             default:
                 if (banshee->vidProcCfg & VIDPROCCFG_H_SCALE_ENABLE) {
                     for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                         if (chroma_test_passed)
                             p[x] = banshee->overlay_buffer[0][src_x >> 20];
 
@@ -3334,7 +3861,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
                     }
                 } else {
                     for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
-                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, displine - svga->y_add);
+                        chroma_test_passed = banshee_chroma_key(banshee, svga->overlay_latch.x + x, ky);
                         if (chroma_test_passed)
                             p[x] = banshee->overlay_buffer[0][x];
                     }
@@ -3347,6 +3874,13 @@ banshee_overlay_draw(svga_t *svga, int displine)
         voodoo->overlay.src_y += voodoo->overlay.vidOverlayDvdy;
     else
         voodoo->overlay.src_y += (1 << 20);
+}
+
+static void
+banshee_overlay_draw(svga_t *svga, int displine)
+{
+    banshee_overlay_line(svga, &(svga->monitor->target_buffer->line[displine])[svga->overlay_latch.x + svga->x_add],
+                         displine - svga->y_add, 1);
 }
 
 void
@@ -3831,9 +4365,14 @@ banshee_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 if (banshee->ioBaseAddr)
                     io_removehandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
 
-                if (!(banshee->svga.miscout & 0x01))
-                    io_sethandler(0x03a0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
-                io_sethandler(0x03c0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+                /* On the core 3B0h-3BFh stay installed: it decodes them by Misc Output bit 0. */
+                if (banshee->core)
+                    io_sethandler(0x03b0, 0x0030, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+                else {
+                    if (!(banshee->svga.miscout & 0x01))
+                        io_sethandler(0x03a0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+                    io_sethandler(0x03c0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+                }
                 if (banshee->ioBaseAddr)
                     io_sethandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
             } else {
@@ -4019,11 +4558,15 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     if (clamp)
         video_clamp_vram(bios_flags, &mem_size);
 
+    /* Beige: the new VGA core unless Preferences > Cores (or BEIGE_VGA_LEGACY_CORE) asks for
+       the old code. On the core the core draws everything: the cursor and the overlay through
+       its pointer hook (banshee_core_pointer()). */
+    banshee->core = !vgacore_legacy_forced();
     svga_init(info, &banshee->svga, banshee, mem_size << 20,
               banshee_recalctimings,
               banshee_in, banshee_out,
-              banshee_hwcursor_draw,
-              banshee_overlay_draw);
+              banshee->core ? NULL : banshee_hwcursor_draw,
+              banshee->core ? NULL : banshee_overlay_draw);
     banshee->svga.vsync_callback = banshee_vsync_callback;
 
     mem_mapping_add(&banshee->linear_mapping, 0, 0, banshee_read_linear,
@@ -4205,6 +4748,9 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
 
     video_inform_card(&banshee->svga.timing, banshee->agp ? &timing_banshee_agp : &timing_banshee, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    if (banshee->core)
+        banshee_core_init(banshee);
+
     return banshee;
 }
 
@@ -4329,6 +4875,8 @@ banshee_close(void *priv)
     banshee_t *banshee = (banshee_t *) priv;
 
     voodoo_card_close(banshee->voodoo);
+    if (banshee->core)
+        vgacore_close(&banshee->svga);
     svga_close(&banshee->svga);
     ddc_close(banshee->ddc);
     if (banshee->vin) {
@@ -4378,6 +4926,8 @@ banshee_force_redraw(void *priv)
     banshee_t *banshee = (banshee_t *) priv;
 
     banshee->svga.fullchange = banshee->svga.monitor->mon_changeframecount;
+    if (banshee->core)
+        vgacore_invalidate(&banshee->svga);
 }
 
 // clang-format off
