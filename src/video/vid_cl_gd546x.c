@@ -2305,8 +2305,15 @@ laguna_cfg_write(laguna_t *dev, int addr, uint8_t val)
         case 0x04:
             dev->pci_regs[0x04] = val & 0x27;
             io_removehandler(0x03c0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
-            if (val & PCI_COMMAND_IO)
+            /* The old svga remaps 3B0h-3BFh at every Misc Output write; the core decodes
+               the range itself by Misc bit 0, so there it stays installed. */
+            if (dev->core)
+                io_removehandler(0x03a0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
+            if (val & PCI_COMMAND_IO) {
                 io_sethandler(0x03c0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
+                if (dev->core)
+                    io_sethandler(0x03a0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
+            }
             laguna_recalc_mapping(dev);
             break;
         case 0x07:
@@ -7606,8 +7613,10 @@ laguna_reset(void *priv)
 
     laguna_3d_sync(dev);
     io_removehandler(0x03c0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
-    if (dev->core)
+    if (dev->core) {
+        io_removehandler(0x03a0, 0x0020, laguna_in, NULL, NULL, laguna_out, NULL, NULL, dev);
         vgacore_reset(&dev->svga);
+    }
     laguna_reset_regs(dev);
     laguna_recalc_mapping(dev);
     saa711x_reset(dev->decoder); /* Beige */

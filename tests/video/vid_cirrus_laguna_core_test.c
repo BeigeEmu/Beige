@@ -143,10 +143,11 @@ const char *device_get_config_bios(const char *name) { (void) name; return ""; }
 uint32_t device_get_bios_local(const device_t *dev, const char *name) { (void) dev; (void) name; return 0; }
 uint64_t device_get_bios_flags(const device_t *dev, const char *name) { (void) dev; (void) name; return 0; }
 const char *device_get_config_string(const char *name) { (void) name; return ""; }
+static int mem_mb = 4;
 int device_get_config_int(const char *name)
 {
     if (!strcmp(name, "memory"))
-        return 4;
+        return mem_mb;
     return 0;
 }
 void video_clamp_vram(uint64_t flags, int *size) { (void) flags; (void) size; }
@@ -216,16 +217,47 @@ void mem_mapping_set_handler(mem_mapping_t *map,
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
 void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_ignore = mask; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
+/* The port handlers as the card installs them, so the ports a test uses must be decoded. */
+typedef struct {
+    uint16_t base, size;
+    uint8_t (*ib)(uint16_t, void *);
+    void (*ob)(uint16_t, uint8_t, void *);
+    void *p;
+} io_h_t;
+static io_h_t io_h[64];
+static int    n_io_h;
+
 void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
+{
+    (void) iw; (void) il; (void) ow; (void) ol;
+    if (n_io_h < 64)
+        io_h[n_io_h++] = (io_h_t) { b, s, ib, ob, p };
+}
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
+{
+    (void) iw; (void) il; (void) ow; (void) ol;
+    for (int i = 0; i < n_io_h; i++)
+        if ((io_h[i].base == b) && (io_h[i].size == s) && (io_h[i].ib == ib) && (io_h[i].ob == ob) && (io_h[i].p == p)) {
+            io_h[i] = io_h[--n_io_h];
+            return;
+        }
+}
+
+static io_h_t *
+io_find(uint16_t port, void *p)
+{
+    for (int i = 0; i < n_io_h; i++)
+        if ((io_h[i].p == p) && (port >= io_h[i].base) && (port < io_h[i].base + io_h[i].size))
+            return &io_h[i];
+    return NULL;
+}
 
 /* ---- harness ---------------------------------------------------------- */
 
 typedef struct {
     const char     *name;
     const device_t *dev;
+    int             mb; /* the memory, 0: 4 MB */
 } card_t;
 
 static const card_t cards[] = {
@@ -233,6 +265,7 @@ static const card_t cards[] = {
     { "GD5464", &gd5464_pci_device },
     { "GD5465 AGP", &gd5465_agp_device },
     { "GD5465 PCI", &gd5465_pci_device },
+    { "GD5465 AGP 8 MB", &gd5465_agp_device, 8 },
 };
 
 static const card_t *card;
@@ -311,12 +344,32 @@ wr(uint32_t a, uint8_t val)
     return 1;
 }
 
-static void     out(uint16_t p, uint8_t val) { laguna_out(p, val, v); }
-static uint8_t  in(uint16_t p) { return laguna_in(p, v); }
-static void     crtc(int i, int val) { out(0x3d4, i); out(0x3d5, val); }
+static int      io_missing;
+static void
+out(uint16_t p, uint8_t val)
+{
+    const io_h_t *h = io_find(p, v);
+
+    if (h && h->ob)
+        h->ob(p, val, h->p);
+    else
+        io_missing++;
+}
+static uint8_t
+in(uint16_t p)
+{
+    const io_h_t *h = io_find(p, v);
+
+    if (h && h->ib)
+        return h->ib(p, h->p);
+    io_missing++;
+    return 0xff;
+}
+static uint16_t crtc_port = 0x3d4;
+static void     crtc(int i, int val) { out(crtc_port, i); out(crtc_port + 1, val); }
 static void     gdc(int i, int val) { out(0x3ce, i); out(0x3cf, val); }
 static void     seq(int i, int val) { out(0x3c4, i); out(0x3c5, val); }
-static void     attr(int i, int val) { in(0x3da); out(0x3c0, i); out(0x3c0, val); in(0x3da); out(0x3c0, 0x20); }
+static void     attr(int i, int val) { in(crtc_port + 6); out(0x3c0, i); out(0x3c0, val); in(crtc_port + 6); out(0x3c0, 0x20); }
 static void     reg16(int r, uint16_t val) { laguna_reg_write(v, r, val, 2); }
 static void     reg8(int r, uint8_t val) { laguna_reg_write(v, r, val, 1); }
 static uint32_t reg_rd(int r, int size) { return laguna_reg_read(v, r, size); }
@@ -515,6 +568,7 @@ bytes_of(int bpp)
     switch (bpp) {
         case 8:
         case 9:
+        case 10:
             return 1;
         case 24:
             return 3;
@@ -531,6 +585,8 @@ format_of(int bpp)
     switch (bpp) {
         case 9:
             return 0x0200;
+        case 10:
+            return 0x0800; /* AccuPak */
         case 15:
             return 0x1600;
         case 16:
@@ -626,6 +682,12 @@ model_pix(const native_t *n, int x, int y)
             return t15[vb(a) | (vb(a + 1) << 8)] & 0xffffff;
         case 16:
             return t16[vb(a) | (vb(a + 1) << 8)] & 0xffffff;
+        case 10: {
+            const uint32_t p  = n->base + (uint32_t) y * n->pitch + ((uint32_t) x & ~3u);
+            const uint32_t pk = vb(p) | (vb(p + 1) << 8) | (vb(p + 2) << 16) | ((uint32_t) vb(p + 3) << 24);
+
+            return laguna_yuv_rgb(((pk >> (12 + 5 * (x & 3))) & 0x1f) << 3, (pk >> 4) & 0xfc, (pk << 2) & 0xfc) & 0xffffff;
+        }
         case 17: {
             const uint32_t p = n->base + (uint32_t) y * n->pitch + (((uint32_t) x * 2) & ~3u);
 
@@ -721,6 +783,7 @@ test_native(void)
         uint32_t start;
     } cases[] = {
         { 8, 640, 0 },       { 8, 1024, 0x100 },  { 8, 2048, 0x12345 }, { 9, 640, 0 },
+        { 10, 640, 0 },      { 10, 1024, 0x2001 },
         { 15, 1280, 0 },     { 16, 1280, 0x40 },  { 16, 2048, 0x9a000 }, { 17, 1280, 0 },
         { 24, 1920, 0 },     { 24, 2048, 0x800 }, { 32, 2560, 0 },       { 32, 4096, 0x20000 },
     };
@@ -855,27 +918,77 @@ static void
 test_cr1e(void)
 {
     native_t n;
+    int      b[8];
 
     if (!main3->core)
         return;
-    BOTH(set_native(&n, 8, 640, 0));
-    BOTH(crtc(0x1e, 0xc0)); /* total and display end + 256 characters */
-    run_frames(1);
-    {
-        const vgacore_t *c = (vgacore_t *) sv->vgacore;
+    for (int cr17 = 0; cr17 < 2; cr17++) {
+        const int vmul = cr17 ? 2 : 1;
 
-        CHECK(c->htotal == 100 + 256, "CR1E bit 7: %d characters a line", c->htotal);
-        CHECK(c->hdispend == 80 + 256, "CR1E bit 6: the display ends at character %d", c->hdispend);
+        for (int bit = -1; bit < 8; bit++) {
+            const vgacore_t *c = (vgacore_t *) sv->vgacore;
+            int              a[8];
+
+            BOTH(set_native(&n, 8, 640, 0));
+            if (cr17)
+                BOTH(crtc(0x17, 0xe7));
+            if (bit >= 0)
+                BOTH(crtc(0x1e, (uint8_t) (1 << bit)));
+            run_frames(1);
+            c    = (vgacore_t *) sv->vgacore;
+            a[0] = c->vsync_start;
+            a[1] = c->vblank_start;
+            a[2] = c->vdispend;
+            a[3] = c->vtotal;
+            a[4] = c->hsync_start;
+            a[5] = c->hblank_start;
+            a[6] = c->hdispend;
+            a[7] = c->htotal;
+            if (bit < 0) {
+                memcpy(b, a, sizeof(b));
+                continue;
+            }
+            for (int k = 0; k < 8; k++) {
+                const int e = b[k] + ((k == bit) ? ((k < 4) ? 0x400 * vmul : 0x100) : 0);
+
+                CHECK(a[k] == e, "CR1E bit %d, CR17 bit 2 %d: value %d is %d, not %d", bit, cr17, k, a[k], e);
+            }
+        }
     }
     BOTH(set_native(&n, 8, 640, 0));
-    BOTH(crtc(0x1e, 0x08)); /* the vertical total + 1024 */
+    BOTH(crtc(0x1e, 0x08)); /* the vertical total + 1024: the same on the old code */
     run_frames(1);
-    {
+    if (twin) {
         const vgacore_t *c = (vgacore_t *) sv->vgacore;
 
-        CHECK(c->vtotal == 525 + 1024, "CR1E bit 3: %d lines", c->vtotal);
-        if (twin)
-            CHECK(c->vtotal == twin->svga.vtotal, "CR1E bit 3: the old code %d lines", twin->svga.vtotal);
+        CHECK(c->vtotal == twin->svga.vtotal, "CR1E bit 3: %d lines, the old code %d", c->vtotal, twin->svga.vtotal);
+    }
+    BOTH(set_native(&n, 8, 640, 0));
+}
+
+/* The start address's high bits (CR1B 0, 3:2, CR1D 4:3: 16, 18:17, 20:19), CR08 6:5's
+   doubleword pan, and a start past the memory wrapping. */
+static void
+test_start_bits(void)
+{
+    static const uint32_t starts[] = { 0x10000, 0x20000, 0x40000, 0x80000, 0x100000, 0x1ffff0, 0x3ff00 };
+    native_t              n;
+    char                  what[64];
+
+    for (unsigned i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+        snprintf(what, sizeof(what), "start %06x", starts[i]);
+        BOTH(set_native(&n, 8, 640, starts[i]));
+        n.base &= sv->vram_mask;
+        check_native(&n, what);
+    }
+    for (int pan = 1; pan < 4; pan++) {
+        BOTH(set_native(&n, 8, 640, 0x100));
+        BOTH(crtc(0x08, (uint8_t) (pan << 5)));
+        n.base = (0x100 + pan) << 2;
+        snprintf(what, sizeof(what), "CR08 pan %d", pan);
+        run_frames(2);
+        if (main3->core)
+            picture_model(main3, &n, what);
     }
     BOTH(set_native(&n, 8, 640, 0));
 }
@@ -982,6 +1095,34 @@ test_cursor(void)
     BOTH(reg16(0xe6, 1));
     BOTH(cursor_at(200, 200, 0, 64));
     check_native(&n, "cursor off (Y preset 64)");
+    BOTH(reg16(0xe6, 0));
+}
+
+/* The core takes the cursor over once a frame: a move in mid-frame shows from the next. */
+static void
+test_cursor_latch(void)
+{
+    native_t   n;
+    vgacore_t *c;
+    int        bad = 0;
+
+    if (!main3->core)
+        return;
+    BOTH(set_native(&n, 16, 2560, 0));
+    BOTH(cursor_load(0x3ffc00));
+    BOTH(cursor_at(100, 300, 0, 0));
+    BOTH(reg16(0xe6, 1));
+    run_frames(2);
+    c = (vgacore_t *) sv->vgacore;
+    while (c->vc != 50)
+        core_lines(sv, 1);
+    BOTH(cursor_at(400, 100, 0, 0));
+    while (c->vc != 0)
+        core_lines(sv, 1);
+    for (int y = 280; y < 380; y++)
+        for (int x = 80; x < 180; x++)
+            bad += pix_of(main3, x, y) != model_cursor(x, y, 100, 300, 0, 0, model_pix(&n, x, y));
+    CHECK(!bad, "cursor moved in mid-frame: %d pixels not the old position's", bad);
     BOTH(reg16(0xe6, 0));
 }
 
@@ -1239,6 +1380,43 @@ set_mode13(void)
     crtc(0x18, 0xff);
 }
 
+/* Mode 7: monochrome text, the CRTC at 3B4h (Misc Output bit 0 clear). */
+static void
+set_mode7(void)
+{
+    static const uint8_t cr[25] = { 0x5f, 0x4f, 0x50, 0x82, 0x55, 0x81, 0xbf, 0x1f, 0x00, 0x4d, 0x0b, 0x0c, 0x00,
+                                    0x00, 0x00, 0x00, 0x83, 0x85, 0x5d, 0x28, 0x0d, 0x63, 0xba, 0xa3, 0xff };
+
+    vga_ext_off();
+    out(0x3c2, 0xa6);
+    crtc_port = 0x3b4;
+    seq(0, 0x03);
+    seq(1, 0x00);
+    seq(2, 0x03);
+    seq(3, 0x00);
+    seq(4, 0x03);
+    gdc(0, 0);
+    gdc(1, 0);
+    gdc(2, 0);
+    gdc(3, 0);
+    gdc(4, 0);
+    gdc(5, 0x10);
+    gdc(6, 0x0a);
+    gdc(7, 0x00);
+    gdc(8, 0xff);
+    out(0x3c6, 0xff);
+    for (int i = 0; i < 16; i++)
+        attr(i, (i == 0) ? 0x00 : ((i < 8) ? 0x08 : 0x18));
+    attr(0x10, 0x0e);
+    attr(0x11, 0x00);
+    attr(0x12, 0x0f);
+    attr(0x13, 0x08);
+    attr(0x14, 0x00);
+    crtc(0x11, 0x00);
+    for (int i = 0; i < 25; i++)
+        crtc(i, cr[i]);
+}
+
 static void
 compare_vga(const char *what, int w, int h)
 {
@@ -1250,6 +1428,98 @@ compare_vga(const char *what, int w, int h)
     CHECK(c->vtotal == o->vtotal, "%s: %d lines, the old code %d", what, c->vtotal, o->vtotal);
     CHECK((c->act_w == w) && (c->act_h == h), "%s: %dx%d, not %dx%d", what, c->act_w, c->act_h, w, h);
     picture_twin(w, h, what);
+}
+
+/* The extension registers' effect on the VGA modes, as the core is given them (the core only:
+   D6, the blanking and the start hold are the core's). */
+static void
+test_vga_ext(void)
+{
+    vgacore_t *c = (vgacore_t *) main3->svga.vgacore;
+
+    if (!main3->core)
+        return;
+    for (int sr7 = 0; sr7 < 2; sr7++)
+        for (int b1 = 0; b1 < 2; b1++) {
+            BOTH(set_mode13());
+            BOTH(seq(7, (uint8_t) sr7));
+            BOTH(crtc(0x1b, b1 ? 0x02 : 0x00));
+            run_frames(1);
+            CHECK(!!(c->flags & VGACORE_PACKED_C4) == sr7, "SR07 %d CR1B %d: packed %d", sr7, b1, !!(c->flags & VGACORE_PACKED_C4));
+            if (sr7) {
+                CHECK(c->ext.ma_mask == (b1 ? 0xffffffffu : 0xffffu), "SR07 1 CR1B %d: address mask %x", b1, c->ext.ma_mask);
+            } else {
+                CHECK(c->ext.c4_a16 == b1, "CR1B %d: c4_a16 %d", b1, c->ext.c4_a16);
+                CHECK(c->ext.mem_256k == !b1, "CR1B %d: mem_256k %d", b1, c->ext.mem_256k);
+            }
+        }
+
+    /* CR1B bit 5: blanking by display enable. */
+    BOTH(set_mode13());
+    BOTH(crtc(0x1b, 0x22));
+    run_frames(1);
+    CHECK(c->ext.no_border, "CR1B bit 5: a border");
+    CHECK(c->hblank_start == c->hdispend + c->skew, "CR1B bit 5: blank starts at %d, the display ends at %d", c->hblank_start, c->hdispend);
+    CHECK(c->vblank_start == c->vdispend - 1, "CR1B bit 5: vertical blank starts at %d, display end %d", c->vblank_start, c->vdispend);
+
+    /* CR1B bit 7: CR1A 5:4 and 7:6 extend the blanking ends. */
+    BOTH(set_mode13());
+    BOTH(crtc(0x1a, 0xf0));
+    BOTH(crtc(0x1b, 0x82));
+    run_frames(1);
+    CHECK((c->hblank_end & 0xc0) == 0xc0, "CR1B bit 7: horizontal blank end %x", c->hblank_end);
+    CHECK((c->vblank_end & 0x300) == 0x300, "CR1B bit 7: vertical blank end %x", c->vblank_end);
+    BOTH(crtc(0x1b, 0x02));
+    run_frames(1);
+    CHECK(!(c->hblank_end & 0x80), "CR1B bit 7 clear: horizontal blank end %x", c->hblank_end);
+
+    /* CR1A bit 0: interlace in graphics. */
+    BOTH(set_mode13());
+    BOTH(crtc(0x1a, 0x01));
+    run_frames(1);
+    CHECK(c->ext.ilace, "CR1A bit 0: not interlaced");
+    BOTH(crtc(0x1a, 0x00));
+
+    /* CR1A bit 1: the start address held until CR0D. */
+    BOTH(set_mode13());
+    BOTH(crtc(0x1a, 0x02));
+    BOTH(crtc(0x0c, 0x10));
+    run_frames(1);
+    CHECK(c->ext.start_add == -0x1000, "CR1A bit 1: start added %d, not -4096", c->ext.start_add);
+    BOTH(crtc(0x0d, 0x00));
+    run_frames(1);
+    CHECK(c->ext.start_add == 0, "CR1A bit 1, CR0D written: start added %d", c->ext.start_add);
+    BOTH(crtc(0x1a, 0x00));
+    BOTH(crtc(0x0c, 0x00));
+
+    /* SR07 written after the mode: packed at once. */
+    BOTH(set_mode13());
+    run_frames(1);
+    BOTH(seq(7, 1));
+    CHECK(c->flags & VGACORE_PACKED_C4, "SR07 1 written: not packed");
+
+    /* GR09 with 16 KB granules (GR0B bit 5): CPU writes through the new bank. */
+    BOTH(set_mode13());
+    BOTH(seq(7, 1));
+    BOTH(crtc(0x1b, 0x02));
+    BOTH(gdc(0x0b, 0x20));
+    BOTH(wr(0xa0000, 0x11));
+    BOTH(gdc(0x09, 0x02));
+    BOTH(wr(0xa0005, 0x5a));
+    CHECK(main3->svga.vram[0x8005] == 0x5a, "GR09 2: the write went elsewhere (%02x)", main3->svga.vram[0x8005]);
+    if (twin)
+        CHECK(twin->svga.vram[0x8005] == 0x5a, "GR09 2: the old code's write went elsewhere");
+    BOTH(gdc(0x09, 0x00));
+    BOTH(gdc(0x0b, 0x00));
+
+    /* Read back: SR06 (the unlock) 12h; CR19 and up as written. */
+    BOTH(out(0x3c4, 0x06));
+    CHECK(in(0x3c5) == 0x12, "SR06 reads %02x", in(0x3c5));
+    BOTH(crtc(0x19, 0x37));
+    BOTH(out(0x3d4, 0x19));
+    CHECK(in(0x3d5) == 0x37, "CR19 reads %02x", in(0x3d5));
+    BOTH(crtc(0x19, 0x00));
+    BOTH(set_mode13());
 }
 
 static void
@@ -1277,6 +1547,25 @@ test_vga(void)
         BOTH(wr(0xa0000 + i, (uint8_t) ((i * 2654435761u) >> 24)));
     run_frames(2);
     compare_vga("mode 13h", 640, 400);
+    /* The mono ports: the CRTC through 3B4h/3B5h, 3BAh for the attribute flip-flop. */
+    BOTH(set_mode7());
+    /* The same font in both: mode 13h's chain 4 put its bytes in other plane places on the
+       core (IBM's doubleword layout) than in the old code. */
+    fill_vram(8);
+    /* The underline row past the cell: the old code draws no underline (the core does, IBM's rule). */
+    BOTH(crtc(0x14, 0x1f));
+    for (int i = 0; i < 80 * 25; i++) {
+        BOTH(wr(0xb0000 + 2 * i, (uint8_t) (i * 7 + (i >> 4))));
+        BOTH(wr(0xb0001 + 2 * i, (uint8_t) ((i * 13) & 0xff)));
+    }
+    run_frames(2);
+    {
+        const vgacore_t *c = (vgacore_t *) main3->svga.vgacore;
+
+        CHECK(c->vtotal == 449, "mode 7: %d lines, not 449", c->vtotal);
+    }
+    compare_vga("mode 7", 720, 350);
+    BOTH(crtc_port = 0x3d4);
     /* The BIOS's banked hi-colour: EXT_DISP clear, GR05 bit 6, the format 16 bpp: linear. */
     BOTH(set_native(&n, 16, 1280, 0));
     BOTH(ext_disp(0));
@@ -1290,6 +1579,7 @@ static void
 start_card(const card_t *d)
 {
     card       = d;
+    mem_mb     = d->mb ? d->mb : 4;
     n_mappings = 0;
     twin       = legacy ? NULL : make_card(d, 1, &mon_twin);
     main3      = make_card(d, legacy, &mon_main);
@@ -1343,12 +1633,18 @@ main(int argc, char **argv)
         test_cr1e();
         fill_vram(2);
         test_cursor();
+        test_cursor_latch();
         test_start_hold();
         test_status();
         test_vint();
         test_writes();
-        if (!legacy)
+        test_start_bits();
+        if (!legacy) {
             test_vga();
+            test_vga_ext();
+        }
+        CHECK(!io_missing, "%d port accesses no handler of the card decoded", io_missing);
+        io_missing = 0;
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
         twin = NULL;
