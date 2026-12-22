@@ -1881,8 +1881,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   "Beige v0.3". It is read from the environment on every build, so the next build without it
   is a development build again. A release (owner, 2026-12-22; `Docs/Markdown/RELEASING.md` is the runbook, follow it
   whenever the owner asks for a release): `tools/release.sh prepare|check|build|publish N`. It tags `release-N` and
-  `v<version>` (what development builds count from), pushes them with `master` (only when the owner asked for that
-  release), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,
+  `v<version>` (what development builds count from), pushes them with `master` (only when the owner
+  says so), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,
   2026-11-11: nothing builds on a push, pull request or schedule) -- on GitHub's own runners, Windows x64
   (`tools/ci-release-windows.sh`: MSYS2 UCRT64, static Qt, the minimal FFmpeg), a Linux x86_64 AppImage
   (`tools/ci-release-linux.sh`: Ubuntu 24.04, so glibc 2.39 or newer; its own SDL3 and minimal FFmpeg) and a macOS 15

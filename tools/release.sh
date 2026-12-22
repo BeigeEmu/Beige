@@ -11,7 +11,7 @@
 #   tools/release.sh publish N          publish the draft with its notes, then the website
 #
 # Git Bash on the main PC, in the checkout that has `master`. `build` and
-# `publish` push to GitHub: only when the owner has asked for this release.
+# `publish` push to GitHub: only when the owner says so.
 # Every step can be repeated after a failure. Release N keeps its packages, notes
 # and build number (BUILD) in ../Versions/Release-N.
 set -euo pipefail
