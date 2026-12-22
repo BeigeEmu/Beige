@@ -740,7 +740,35 @@ typedef struct nv4_s {
     /* PME (nv4_pme.c), INTR_0 and INTR_EN_0 among them; with the media
        port idle the engine changes none of them */
     uint32_t pme_regs[0x1000 / 4];
+
+    /* The new VGA core (nv4_vga_core.c): in use (Preferences > Cores),
+       the CRTC index with all its 8 bits (the core keeps 6), and the
+       cursor and overlay as the frame being drawn shows them. */
+    int     core;
+    uint8_t cr_idx;
+    struct {
+        int      frame;
+        int      ena;
+        int      x, y;
+        int      size;
+        int      bpp;
+        int      in_fb;
+        int      blend;
+        uint32_t addr;
+        int      ovl_ena;
+        int      ovl_x, ovl_y;
+        int      ovl_w, ovl_h;
+    } shown;
 } nv4_t;
+
+/* A line of the overlay to draw (nv4_pvideo.c): its pixels p[0..hdisp-1]
+   at bpp, line sy of the picture whose bytes start at fb (pitch from
+   the PCRTC), the overlay's window at ox, oy and w pixels wide. */
+typedef struct {
+    uint32_t *p;
+    int       sy, ox, oy, w, hdisp, bpp;
+    uint32_t  fb;
+} nv4_ovl_line_t;
 
 /* nv4_core.c */
 #ifdef ENABLE_NV4_LOG
@@ -764,6 +792,14 @@ extern void    nv4_vga_reset(nv4_t *nv4);
 extern void    nv4_vga_update_mapping(nv4_t *nv4);
 extern void    nv4_vga_update_banks(nv4_t *nv4);
 extern void    nv4_vga_mem_access(nv4_t *nv4, uint32_t addr, int n, int write);
+/* nv4_vga_core.c: the new VGA core */
+extern void    nv4_core_init(nv4_t *nv4);
+extern uint8_t nv4_core_in(nv4_t *nv4, uint16_t addr);
+extern void    nv4_core_out(nv4_t *nv4, uint16_t addr, uint8_t val);
+extern void    nv4_core_flip(nv4_t *nv4, uint32_t start);
+extern int     nv4_core_raster(nv4_t *nv4, int *vblank);
+extern void    nv4_core_redraw(nv4_t *nv4);
+extern void    nv4_core_scan(nv4_t *nv4, uint32_t *lo, uint32_t *pitch, int *lines);
 
 /* subsystems/nv4_pmc.c */
 extern void     nv4_pmc_reset(nv4_t *nv4);
@@ -1016,6 +1052,7 @@ extern void     nv4_pvideo_write(nv4_t *nv4, uint32_t addr, uint32_t val);
 extern uint32_t nv4_pvideo_pending(nv4_t *nv4);
 extern void     nv4_pvideo_vblank(nv4_t *nv4);
 extern void     nv4_pvideo_draw(svga_t *svga, int displine);
+extern void     nv4_pvideo_line(nv4_t *nv4, const nv4_ovl_line_t *l);
 extern void     nv4_pvideo_dump(nv4_t *nv4);
 extern void     nv4_pme_reset(nv4_t *nv4);
 extern uint32_t nv4_pme_read(nv4_t *nv4, uint32_t addr);

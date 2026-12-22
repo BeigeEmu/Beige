@@ -35,6 +35,7 @@
 #include <beige/vid_svga.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
+#include <beige/vid_vga_core.h>
 #include <beige/nv/vid_nv4.h>
 
 /* The legacy decode is on while PCI_NV_21 VGA is set, the ports with
@@ -97,6 +98,23 @@ nv4_vga_mem_access(nv4_t *nv4, uint32_t addr, int n, int write)
     svga_t  *svga = &nv4->svga;
     uint32_t lo, hi;
 
+    if (nv4->core) {
+        int32_t o0, o1;
+
+        if ((svga->crtc[NV4_CR_ENH] & 0x80) || !(svga->seqregs[4] & 0x08) || !((vgacore_t *) svga->vgacore)->ext.packed) {
+            nv4_3d_sync(nv4, NV4_SYNC_VGA);
+            return;
+        }
+        o0 = vgacore_cpu_offset(svga, addr, write);
+        o1 = vgacore_cpu_offset(svga, addr + n - 1, write);
+        if ((o0 < 0) && (o1 < 0))
+            return;
+        if ((o0 < 0) || (o1 < 0) || (((uint32_t) o1 | 3u) > nv4->vram_mask))
+            nv4_3d_sync(nv4, NV4_SYNC_VGA);
+        else
+            nv4_3d_access(nv4, (uint32_t) o0 & ~3u, (uint32_t) o1 | 3u, NV4_SYNC_VGA);
+        return;
+    }
     if ((svga->crtc[NV4_CR_ENH] & 0x80) || !((svga->chain4 && svga->packed_chain4) || svga->fb_only)
         || (svga->adv_flags & (FLAG_ADDR_BY8 | FLAG_ADDR_BY16))) {
         nv4_3d_sync(nv4, NV4_SYNC_VGA);
@@ -122,7 +140,7 @@ nv4_vga_mem_read(uint32_t addr, void *priv)
     nv4_vga_mem_access(nv4, addr, 1, 0);
     if (nv4->svga.crtc[NV4_CR_ENH] & 0x80)
         return nv4_ramin_read8(nv4, addr & 0xffff);
-    return svga_read(addr, &nv4->svga);
+    return nv4->core ? vgacore_read(addr, &nv4->svga) : svga_read(addr, &nv4->svga);
 }
 
 static uint16_t
@@ -133,7 +151,7 @@ nv4_vga_mem_readw(uint32_t addr, void *priv)
     nv4_vga_mem_access(nv4, addr, 2, 0);
     if (nv4->svga.crtc[NV4_CR_ENH] & 0x80)
         return nv4_ramin_read16(nv4, addr & 0xffff);
-    return svga_readw(addr, &nv4->svga);
+    return nv4->core ? vgacore_readw(addr, &nv4->svga) : svga_readw(addr, &nv4->svga);
 }
 
 static uint32_t
@@ -144,7 +162,7 @@ nv4_vga_mem_readl(uint32_t addr, void *priv)
     nv4_vga_mem_access(nv4, addr, 4, 0);
     if (nv4->svga.crtc[NV4_CR_ENH] & 0x80)
         return nv4_ramin_read32(nv4, addr & 0xffff);
-    return svga_readl(addr, &nv4->svga);
+    return nv4->core ? vgacore_readl(addr, &nv4->svga) : svga_readl(addr, &nv4->svga);
 }
 
 static void
@@ -155,6 +173,8 @@ nv4_vga_mem_write(uint32_t addr, uint8_t val, void *priv)
     nv4_vga_mem_access(nv4, addr, 1, 1);
     if (nv4->svga.crtc[NV4_CR_ENH] & 0x80)
         nv4_ramin_write8(nv4, addr & 0xffff, val);
+    else if (nv4->core)
+        vgacore_write(addr, val, &nv4->svga);
     else
         svga_write(addr, val, &nv4->svga);
 }
@@ -167,6 +187,8 @@ nv4_vga_mem_writew(uint32_t addr, uint16_t val, void *priv)
     nv4_vga_mem_access(nv4, addr, 2, 1);
     if (nv4->svga.crtc[NV4_CR_ENH] & 0x80)
         nv4_ramin_write16(nv4, addr & 0xffff, val);
+    else if (nv4->core)
+        vgacore_writew(addr, val, &nv4->svga);
     else
         svga_writew(addr, val, &nv4->svga);
 }
@@ -179,6 +201,8 @@ nv4_vga_mem_writel(uint32_t addr, uint32_t val, void *priv)
     nv4_vga_mem_access(nv4, addr, 4, 1);
     if (nv4->svga.crtc[NV4_CR_ENH] & 0x80)
         nv4_ramin_write32(nv4, addr & 0xffff, val);
+    else if (nv4->core)
+        vgacore_writel(addr, val, &nv4->svga);
     else
         svga_writel(addr, val, &nv4->svga);
 }
@@ -419,6 +443,9 @@ nv4_vga_in(uint16_t addr, void *priv)
     svga_t *svga = &nv4->svga;
     uint8_t idx;
 
+    if (nv4->core)
+        return nv4_core_in(nv4, addr);
+
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -472,6 +499,11 @@ nv4_vga_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &nv4->svga;
     uint8_t idx;
     uint8_t old;
+
+    if (nv4->core) {
+        nv4_core_out(nv4, addr, val);
+        return;
+    }
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;

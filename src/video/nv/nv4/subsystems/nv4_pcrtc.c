@@ -79,6 +79,19 @@ nv4_flip(nv4_t *nv4, uint32_t start)
 
     if (!pitch)
         pitch = (uint32_t) svga->hdisp * ((svga->bpp + 7) >> 3);
+    if (nv4->core) {
+        uint32_t lo;
+        int      lines;
+
+        if (nv4->pcrtc_config & 1) {
+            nv4_3d_flush(nv4);
+            return;
+        }
+        nv4_core_scan(nv4, &lo, &pitch, &lines);
+        nv4_3d_vblank(nv4, start, start + pitch * (uint32_t) lines);
+        nv4_core_flip(nv4, start);
+        return;
+    }
     if (nv4->pcrtc_config & 1)
         nv4_3d_flush(nv4);
     else {
@@ -110,6 +123,12 @@ nv4_pcrtc_read(nv4_t *nv4, uint32_t addr)
             return nv4->pcrtc_config;
         case NV4_PCRTC_RASTER:
             /* position 10:0, vertical blank 16 */
+            if (nv4->core) {
+                int vr;
+                int vc = nv4_core_raster(nv4, &vr);
+
+                return (vc & 0x7ff) | (vr ? 0x10000 : 0);
+            }
             return (svga->displine & 0x7ff) | ((svga->cgastat & 8) ? 0x10000 : 0);
         default:
             if ((nv4->chip == NV4_CHIP_NV10) && (addr >= 0x600800) && (addr < 0x600900))
@@ -210,7 +229,14 @@ nv4_vblank_start(svga_t *svga)
 
     /* what the 3D engine has queued is on screen by the next frame
        (waited for only when it draws into the displayed bytes) */
-    {
+    if (nv4->core) {
+        uint32_t lo;
+        uint32_t pitch;
+        int      lines;
+
+        nv4_core_scan(nv4, &lo, &pitch, &lines);
+        nv4_3d_vblank(nv4, lo, lo + pitch * (uint32_t) lines);
+    } else {
         uint32_t lo    = svga->memaddr_latch << 2;
         uint32_t pitch = svga->rowoffset << 3;
         uint32_t len;

@@ -33,6 +33,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/nv/vid_nv4.h>
 
 #define NV4_PLL_SELECT_PROG_MPLL  (1u << 8)
@@ -75,7 +76,12 @@ nv4_pramdac_update_clocks(nv4_t *nv4)
 static void
 nv4_pramdac_update_dac(nv4_t *nv4)
 {
-    svga_set_ramdac_type(&nv4->svga, (nv4->general_control & NV4_PRAMDAC_GC_BPC_8BITS) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    int type = (nv4->general_control & NV4_PRAMDAC_GC_BPC_8BITS) ? RAMDAC_8BIT : RAMDAC_6BIT;
+
+    if (nv4->core)
+        vgacore_set_ramdac_type(&nv4->svga, type);
+    else
+        svga_set_ramdac_type(&nv4->svga, type);
 }
 
 void

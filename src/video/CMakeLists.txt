@@ -292,6 +292,7 @@ add_library(vid OBJECT
     # NVidia RIVA TNT / TNT2
     nv/nv4/nv4_core.c
     nv/nv4/nv4_vga.c
+    nv/nv4/nv4_vga_core.c
     nv/nv4/subsystems/nv4_pmc.c
     nv/nv4/subsystems/nv4_pbus.c
     nv/nv4/subsystems/nv4_ptimer.c
