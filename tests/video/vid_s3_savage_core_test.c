@@ -1133,15 +1133,18 @@ test_primary(void)
         checks++;
         /* Flips part way through a line near the top (where the driver's flips land, after its
            vblank wait): that line ends from the buffer it began with, the next shows the new. */
-        for (int k = 1; k <= 9; k++) {
-            const int      fl = 4 + k;
+        for (int k = 1; k <= 39 + 41; k++) {
+            const int      fl = 4 + (k % 9);
             const uint32_t to = (k & 1) ? s0 : s1;
             const uint32_t fr = (k & 1) ? s1 : s0;
 
             run_frames(1);
             mm(0x81c0, to);
             run_to_line(fl);
-            tsc = (uint64_t) ((core()->line_start_full + (uint128_t) (line_ticks() * k / 10.0)) >> 32);
+            /* As while Direct3D draws: the engine has marked the buffers' pages (drawn, not skipped). */
+            if (k > 9)
+                memset(sv->changedvram, 2, (sv->vram_mask >> 12) + 1);
+            tsc = (uint64_t) ((core()->line_start_full + (uint128_t) (line_ticks() * ((k <= 9) ? (k / 10.0) : ((k <= 39) ? ((k - 9) / 31.0) : ((520.0 + k) / 800.0))))) >> 32);
             s3_savage_bci_write(v, 0xa0000000u);
             run_lines(core()->vtotal - fl);
             bad = 0;
@@ -1150,7 +1153,7 @@ test_primary(void)
                     const uint32_t e = want_at(16, savage_tiled_addr((y <= fl) ? fr : to, 10, (uint32_t) (x * 2), (uint32_t) y, 2));
 
                     if ((pixel(x, y) != e) && !bad++)
-                        CHECK(0, "BCI flip at %d/10 of line %d: %d,%d %06x not %06x", k, fl, x, y, pixel(x, y), e);
+                        CHECK(0, "BCI flip, case %d, line %d: %d,%d %06x not %06x", k, fl, x, y, pixel(x, y), e);
                 }
             checks++;
         }
