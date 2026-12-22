@@ -41,11 +41,14 @@
 #include <string>
 #include <unordered_map>
 
+#include "haiku_alrpanel.hpp"
+#include "haiku_devicemenus.hpp"
 #include "haiku_dialogs.hpp"
 #include "haiku_frontend.hpp"
 #include "haiku_keyboardgrab.hpp"
 #include "haiku_machinestatus.hpp"
 #include "haiku_mainwindow.hpp"
+#include "haiku_guesttools.hpp"
 #include "haiku_monitorwindow.hpp"
 #include "haiku_iconmenuitem.hpp"
 #include "haiku_icons.hpp"
@@ -61,6 +64,10 @@ static bool tracing = false;
 #include "haiku_rendererview.hpp"
 #include "haiku_settings.hpp"
 #include "haiku_settings_common.hpp"
+#include "haiku_softkeyboard.hpp"
+#ifdef USE_SOUNDCANVAS
+#    include "haiku_soundcanvas.hpp"
+#endif
 #include "haiku_toolbar.hpp"
 #include "haiku_tooldialogs.hpp"
 #include "haiku_vmmanager.hpp"
@@ -94,6 +101,12 @@ extern "C" {
 
 extern void nmi_raise(void);
 extern int  vid_resize;
+#include <beige/device.h>
+#include <beige/char.h>
+#include <beige/lpt.h>
+#include <beige/serial.h>
+#include <beige/guest_tools.h>
+#include <beige/alr_panel.h>
 }
 
 MainWindow *main_window              = nullptr;
@@ -129,7 +142,13 @@ enum : uint32 {
     MSG_OPEN_PRINTER_TRAY   = 'mwop',
     MSG_DOCUMENTATION       = 'mwdc',
     MSG_PREFERENCES         = 'mwpf',
-    MSG_MCA_DEVICES         = 'mwmd',
+    MSG_PLAYLIST_MANAGER    = 'mwpm',
+    MSG_BUS_DEVICES         = 'mwbd',
+    MSG_RESET_INTO_SETUP    = 'mwrz',
+    MSG_SEND_UNDERSCORE     = 'mwus',
+    MSG_SOFT_KEYBOARD       = 'mwsk',
+    MSG_ALR_PANEL           = 'mwal',
+    MSG_MAIN_MONITOR        = 'mwmi', /* int32 "monitor" */
     MSG_CGA_SETTINGS        = 'mwcg',
     MSG_RENDERER            = 'mwrn', /* int32 "api" */
     MSG_RENDERER_OPTIONS    = 'mwro',
@@ -339,6 +358,9 @@ MainWindow::HandleAccelerators(uint16_t code, bool repeat)
         return true;
     }
 
+    if (media->PlaylistKey([this, code](const char *name) { return MatchAccelerator(name, code); }, repeat))
+        return true;
+
     for (const auto &action : actions) {
         if (MatchAccelerator(action.name, code)) {
             if (repeat)
@@ -359,10 +381,12 @@ MainWindow::MainWindow()
               B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS)
     , media(nullptr)
     , settings_window(nullptr)
+    , io_menu(nullptr)
     , emu_w(640)
     , emu_h(480)
     , fullscreen_ui(false)
     , zoomed(false)
+    , modem_shown(false)
     , dialog_depth(0)
     , dialog_had_capture(false)
 {
@@ -385,6 +409,7 @@ MainWindow::MainWindow()
     tool_bar->AddSeparator();
     tool_bar->AddButton("take_screenshot", "Take screenshot", MSG_SCREENSHOT);
     tool_bar->AddButton("copy_screenshot", "Copy screenshot", MSG_COPY_SCREENSHOT);
+    tool_bar->Mark();
     AddChild(tool_bar);
     tool_height = ToolBarView::PreferredHeight();
 
@@ -431,11 +456,14 @@ MainWindow::MainWindow()
     LayoutViews();
     UpdatePauseState();
 
+    haiku_softkeyboard_start(this);
+    haiku_guest_tools_start(this, renderer);
     video_setblit(haiku_blit);
 }
 
 MainWindow::~MainWindow()
 {
+    haiku_guest_tools_stop();
     delete media;
     main_window = nullptr;
 }
@@ -474,7 +502,9 @@ MainWindow::BuildMenus()
     item_force_interpreter = add_icon_item(action, "Force interpretation", MSG_FORCE_INTERPRETER, "interpreter");
     action->AddSeparatorItem();
     add_icon_item(action, "Hard reset", MSG_HARD_RESET, "hard_reset");
+    add_item(action, "Hard reset into setup", MSG_RESET_INTO_SETUP);
     add_icon_item(action, "Ctrl+Alt+Del", MSG_CTRL_ALT_DEL, "send_cad");
+    add_item(action, "Send underscore", MSG_SEND_UNDERSCORE);
     action->AddSeparatorItem();
     add_icon_item(action, "Ctrl+Alt+Esc", MSG_CTRL_ALT_ESC, "send_cae");
     add_item(action, "Non-maskable interrupt", MSG_NMI);
@@ -487,6 +517,9 @@ MainWindow::BuildMenus()
     BMenu *view = new BMenu("View");
     add_item(view, "Hide toolbar", MSG_HIDE_TOOL_BAR);
     add_item(view, "Hide status bar", MSG_HIDE_STATUS_BAR);
+    monitor_menu = new BMenu("Main window monitor");
+    monitor_menu->SetRadioMode(true);
+    view->AddItem(monitor_menu);
     add_item(view, "Show non-primary monitors", MSG_SECOND_MONITORS);
     view->AddSeparatorItem();
     add_item(view, "Resizeable window", MSG_RESIZABLE);
@@ -502,6 +535,7 @@ MainWindow::BuildMenus()
     add_item_int(stretch_menu, "Square pixels (Keep ratio)", MSG_STRETCH_MODE, "mode", FULLSCR_SCALE_KEEPRATIO);
     add_item_int(stretch_menu, "Integer scale", MSG_STRETCH_MODE, "mode", FULLSCR_SCALE_INT);
     add_item_int(stretch_menu, "4:3 Integer scale", MSG_STRETCH_MODE, "mode", FULLSCR_SCALE_INT43);
+    add_item_int(stretch_menu, "4:3 Integer scale (vertical)", MSG_STRETCH_MODE, "mode", FULLSCR_SCALE_INT43_VERT);
     add_item_int(stretch_menu, "Center", MSG_STRETCH_MODE, "mode", FULLSCR_SCALE_CENTER);
     add_item_int(stretch_menu, "4:3 Center", MSG_STRETCH_MODE, "mode", FULLSCR_SCALE_CENTER43);
     view->AddItem(stretch_menu);
@@ -552,7 +586,10 @@ MainWindow::BuildMenus()
     /* Tools (Qt's menuTools, in its order) */
     BMenu *tools = new BMenu("Tools");
     add_icon_item(tools, "Settings" B_UTF8_ELLIPSIS, MSG_SETTINGS, "settings");
+    item_guest_tools = add_item(tools, haiku_guest_tools_label().c_str(), MSG_GUEST_TOOLS_INSERT);
     add_item(tools, "Update status bar icons", MSG_UPDATE_ICONS);
+    tools->AddSeparatorItem();
+    add_item(tools, "Playlist manager" B_UTF8_ELLIPSIS, MSG_PLAYLIST_MANAGER);
     tools->AddSeparatorItem();
     add_icon_item_int(tools, "Take screenshot", MSG_SCREENSHOT_KIND, "kind", SHOT_NORMAL, "take_screenshot");
     add_icon_item_int(tools, "Take raw screenshot", MSG_SCREENSHOT_KIND, "kind", SHOT_RAW, "take_raw_screenshot");
@@ -567,6 +604,14 @@ MainWindow::BuildMenus()
     midi_menu = new BMenu("MIDI output device");
     midi_menu->SetRadioMode(false);
     sound->AddItem(midi_menu);
+    midi_command_menu = new BMenu("Send MIDI command");
+    add_item_int(midi_command_menu, "GM System On", MSG_MIDI_COMMAND, "command", MIDI_CMD_GM_ON);
+    add_item_int(midi_command_menu, "GS Reset", MSG_MIDI_COMMAND, "command", MIDI_CMD_GS_RESET);
+    add_item_int(midi_command_menu, "XG System On", MSG_MIDI_COMMAND, "command", MIDI_CMD_XG_ON);
+    add_item_int(midi_command_menu, "MT-32 Reset", MSG_MIDI_COMMAND, "command", MIDI_CMD_MT32_RESET);
+    midi_command_menu->AddSeparatorItem();
+    add_item_int(midi_command_menu, "All notes off", MSG_MIDI_COMMAND, "command", MIDI_CMD_ALL_NOTES_OFF);
+    sound->AddItem(midi_command_menu);
     tools->AddItem(sound);
     tools->AddSeparatorItem();
     add_item(tools, "Preferences" B_UTF8_ELLIPSIS, MSG_PREFERENCES);
@@ -577,10 +622,12 @@ MainWindow::BuildMenus()
     add_item(tools, "End trace", MSG_END_TRACE);
     tools->AddSeparatorItem();
 #endif
-    add_item(tools, "MCA devices" B_UTF8_ELLIPSIS, MSG_MCA_DEVICES);
+    add_item(tools, "Expansion bus devices" B_UTF8_ELLIPSIS, MSG_BUS_DEVICES);
+    item_soft_keyboard = add_item(tools, "Software keyboard", MSG_SOFT_KEYBOARD);
     tools->AddSeparatorItem();
     add_item(tools, "Open printer tray" B_UTF8_ELLIPSIS, MSG_OPEN_PRINTER_TRAY);
     add_item(tools, "Open screenshots folder" B_UTF8_ELLIPSIS, MSG_OPEN_SCREENSHOTS);
+    item_alr_panel = add_item(tools, "ALR Front Panel" B_UTF8_ELLIPSIS, MSG_ALR_PANEL);
     menu_bar->AddItem(tools);
 
     /* Help */
@@ -617,9 +664,21 @@ set_enabled(BMenu *root, uint32 what, bool enabled)
     }
 }
 
+/* While a menu is open its keys are the menu's: the guest would get the Esc
+   that closes it, and never its release. */
+void
+MainWindow::MenusEnded()
+{
+    menus_open = false;
+    keyboard_all_up();
+    memset(key_states, 0, sizeof(key_states));
+    BWindow::MenusEnded();
+}
+
 void
 MainWindow::MenusBeginning()
 {
+    menus_open = true;
     BMenu *root = menu_bar;
 
     set_marked(root, MSG_KBD_CAPTURE, kbd_req_capture);
@@ -655,13 +714,29 @@ MainWindow::MenusBeginning()
         if ((item->Message() != nullptr) && (item->Message()->what == MSG_ACPI_SHUTDOWN))
             item->SetLabel(soft_power ? "Power off (soft)" : ((confirm_exit && confirm_exit_cmdl) ? "Power off" B_UTF8_ELLIPSIS : "Power off"));
     }
-    set_enabled(root, MSG_MCA_DEVICES, machine_has_bus(machine, MACHINE_BUS_MCA));
+    set_enabled(root, MSG_BUS_DEVICES, machine_has_bus(machine, MACHINE_BUS_PCI | MACHINE_BUS_MCA | MACHINE_BUS_EISA));
+    set_enabled(root, MSG_RESET_INTO_SETUP, machine_pc98_has_setup_menu(machine));
+    set_enabled(root, MSG_SEND_UNDERSCORE, machine_has_bus(machine, MACHINE_PC98) > 0);
+    item_guest_tools->SetLabel(haiku_guest_tools_label().c_str());
+    item_soft_keyboard->SetMarked(haiku_softkeyboard_visible());
+    /* Only there while the machine has the panel, as in Qt; the last of its menu. */
+    if ((alr_panel_present() != 0) != (item_alr_panel->Menu() != nullptr)) {
+        if (item_alr_panel->Menu() != nullptr)
+            item_alr_panel->Menu()->RemoveItem(item_alr_panel);
+        else
+            item_soft_keyboard->Menu()->AddItem(item_alr_panel);
+    }
+    midi_command_menu->SetEnabled(midi_out_device_is_open() != 0);
+    RefreshMonitorMenu();
+    UpdateIoBoard(false);
+    if (io_menu != nullptr)
+        haiku_ioboard_fill(io_menu);
     bool composite = false;
     video_monitor_for_each([](monitor_t *monitor, void *priv) {
         *static_cast<bool *>(priv) |= monitor->mon_composite != 0;
     }, &composite);
     set_enabled(root, MSG_CGA_SETTINGS, composite);
-    set_enabled(root, MSG_FORCE_DEVICE_ASPECT, video_primary_monitor && (video_primary_monitor->mon_device_aspect_x > 0) && (video_primary_monitor->mon_device_aspect_y > 0));
+    set_enabled(root, MSG_FORCE_DEVICE_ASPECT, renderer->MonitorPtr() && (renderer->MonitorPtr()->mon_device_aspect_x > 0) && (renderer->MonitorPtr()->mon_device_aspect_y > 0));
     item_mute->SetLabel(sound_muted ? "Unmute" : "Mute");
 
     mark_by_value(scale_menu, "scale", scale);
@@ -714,6 +789,94 @@ MainWindow::RefreshMidiMenu()
 
     midi_menu->AddSeparatorItem();
     add_item(midi_menu, "Restart device", MSG_MIDI_RESTART)->SetEnabled(midi_output_device_current > 0);
+}
+
+/* Qt MainWindow::updateMainMonitorMenu(). */
+void
+MainWindow::RefreshMonitorMenu()
+{
+    while (BMenuItem *item = monitor_menu->RemoveItem((int32) 0))
+        delete item;
+
+    for (int i = 0; i < HAIKU_MONITORS; i++) {
+        if (!haiku_monitor_exists(i))
+            continue;
+        const monitor_t *mon   = (i == 0) ? video_primary_monitor : video_monitor_by_id(i);
+        std::string      label = "Monitor #" + std::to_string(i + 1);
+        if ((mon != nullptr) && mon->name[0])
+            label += std::string(" (") + mon->name + ")";
+        add_item_int(monitor_menu, label.c_str(), MSG_MAIN_MONITOR, "monitor", i);
+    }
+    mark_by_value(monitor_menu, "monitor", haiku_main_monitor());
+    monitor_menu->SetEnabled(monitor_menu->CountItems() > 1);
+}
+
+/* The windows show other monitors now: their sizes, titles and pictures. */
+void
+MainWindow::MainMonitorChanged()
+{
+    if (mouse_capture)
+        plat_mouse_capture(0);
+    haiku_monitors_update();
+    if (!video_fullscreen) {
+        video_monitor_for_each([](monitor_t *monitor, void *) {
+            plat_resize_request(monitor->mon_scrnsz_x, monitor->mon_scrnsz_y, monitor);
+        }, nullptr);
+    }
+    renderer->UpdateDestination();
+    device_force_redraw();
+}
+
+/* The arcade I/O board's menu and tool bar buttons, there while the machine
+   has one (Qt: IOBoardControls::refresh()). */
+void
+MainWindow::UpdateIoBoard(bool rebuild)
+{
+    const bool present = haiku_ioboard_present();
+    if (!rebuild && (present == (io_menu != nullptr)))
+        return;
+
+    if (present && (io_menu == nullptr)) {
+        io_menu = new BMenu("I/O Board");
+        haiku_ioboard_fill(io_menu);
+        menu_bar->AddItem(io_menu, menu_bar->CountItems() - 1); /* before Help */
+    } else if (!present && (io_menu != nullptr)) {
+        BMenuItem *item = menu_bar->RemoveItem(menu_bar->IndexOf(io_menu));
+        io_menu         = nullptr;
+        delete item;
+    }
+    tool_bar->RemoveSinceMark();
+    if (present) {
+        tool_bar->AddSeparator();
+        haiku_ioboard_toolbar(tool_bar);
+    }
+}
+
+void
+MainWindow::RefreshStatusIcons()
+{
+    status_icons->Refresh();
+    status_locks->Refresh();
+    LayoutViews();
+}
+
+/* Ten times a second: what the running machine has that its settings do
+   not tell. */
+void
+MainWindow::Tick()
+{
+    UpdateIoBoard(false);
+    haiku_alr_panel_tick(this);
+    haiku_usb_tick(this);
+#ifdef USE_SOUNDCANVAS
+    if (haiku_soundcanvas_tick(this))
+        status_icons->Invalidate();
+#endif
+    /* A modem on a PC Card appears when the card does. */
+    if (haiku_modem_present() != modem_shown) {
+        modem_shown = !modem_shown;
+        RefreshStatusIcons();
+    }
 }
 
 void
@@ -878,8 +1041,8 @@ MainWindow::ToggleFullscreen()
         ResizeTo(windowed_frame.Width(), windowed_frame.Height());
         LayoutViews();
         if (vid_resize != 1)
-            ResizeContents((vid_resize == 2) ? fixed_size_x : video_primary_monitor->mon_scrnsz_x,
-                           (vid_resize == 2) ? fixed_size_y : video_primary_monitor->mon_scrnsz_y);
+            ResizeContents((vid_resize == 2) ? fixed_size_x : renderer->MonitorPtr()->mon_scrnsz_x,
+                           (vid_resize == 2) ? fixed_size_y : renderer->MonitorPtr()->mon_scrnsz_y);
     } else {
         if ((mouse_type != MOUSE_TYPE_NONE) || machine_has_mouse())
             plat_mouse_capture(1);
@@ -1031,8 +1194,8 @@ MainWindow::UpdatePauseState()
 
 /* -------------------------------------------------------------- actions */
 
-void
-MainWindow::HardReset()
+bool
+MainWindow::ConfirmReset()
 {
     if (confirm_reset) {
         BAlert *alert = new BAlert(EMU_NAME, "Are you sure you want to hard reset the emulated machine?",
@@ -1042,8 +1205,16 @@ MainWindow::HardReset()
         const int32 answer = alert->Go();
         EndDialog();
         if (answer != 1)
-            return;
+            return false;
     }
+    return true;
+}
+
+void
+MainWindow::HardReset()
+{
+    if (!ConfirmReset())
+        return;
 
     config_changed = 2;
     pc_reset_hard();
@@ -1112,20 +1283,28 @@ MainWindow::OpenSettings()
 /* The window has written the new settings to the core: hard reset the
    machine with them, as Qt does, then resume. */
 void
-MainWindow::SettingsClosed(bool apply)
+MainWindow::SettingsClosed(bool apply, bool soft)
 {
     settings_window = nullptr;
 
     if (apply) {
         config_changed = 2;
-        pc_reset_hard();
+        if (soft) {
+            /* As Qt's Settings::accept() for changes without a reset. */
+            lpt_devices_reset();
+            serial_devices_reset();
+            ui_sb_update_panes();
+            midi_config_changed();
+            video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;
+        } else
+            pc_reset_hard();
         config_save();
         reset_screen_size();
         device_force_redraw();
         video_monitor_for_each([](monitor_t *monitor, void *) { video_force_resize_set_monitor(1, monitor); }, nullptr);
-        status_icons->Refresh();
-        status_locks->Refresh();
-        LayoutViews();
+        media->Refresh();
+        UpdateIoBoard(true);
+        RefreshStatusIcons();
         haiku_vmm_client_configuration_changed();
     }
 
@@ -1200,7 +1379,7 @@ MainWindow::HandleKeyMessage(BMessage *message)
     if (message->what == B_MODIFIERS_CHANGED) {
         if (haiku_osd_is_visible())
             return false;
-        if (!kbd_req_capture || mouse_capture)
+        if ((!kbd_req_capture || mouse_capture || guest_tools_keyboard()) && !guest_tools_keyboard_outside())
             SyncModifierKeys();
         return false;
     }
@@ -1211,6 +1390,9 @@ MainWindow::HandleKeyMessage(BMessage *message)
     message->FindInt32("modifiers", &modifiers);
 
     const bool down = (message->what == B_KEY_DOWN) || (message->what == B_UNMAPPED_KEY_DOWN);
+
+    if (menus_open)
+        return false;
 
     /* While the OSD is open it gets every key, except its own toggle
        accelerator, so that one still closes it (as in Qt). */
@@ -1241,7 +1423,12 @@ MainWindow::HandleKeyMessage(BMessage *message)
 
     /* Without capture, Command shortcuts belong to the menus, and with
        "Keyboard requires capture" so does everything else. */
-    if (!video_fullscreen && !mouse_capture && (kbd_req_capture || (down && (modifiers & B_COMMAND_KEY))))
+    if (!video_fullscreen && !mouse_capture
+        && ((kbd_req_capture && !guest_tools_keyboard()) || (down && (modifiers & B_COMMAND_KEY))))
+        return false;
+
+    /* Guest Tools: the pointer is off the guest's display, so are the keys. */
+    if (guest_tools_keyboard_outside())
         return false;
 
     /* A modifier key arrives here as a plain key when its modifier role is
@@ -1276,6 +1463,10 @@ MainWindow::DispatchMessage(BMessage *message, BHandler *handler)
 
         case B_MODIFIERS_CHANGED:
             HandleKeyMessage(message);
+            break;
+
+        case B_PULSE:
+            Tick();
             break;
 
         default:
@@ -1320,6 +1511,10 @@ MainWindow::MessageReceived(BMessage *message)
             break;
         case MSG_HARD_RESET:
             HardReset();
+            break;
+        case MSG_RESET_INTO_SETUP:
+            if (ConfirmReset())
+                machine_pc98_hard_reset_setup();
             break;
         case MSG_CTRL_ALT_DEL:
             pc_send_cad();
@@ -1422,7 +1617,7 @@ MainWindow::MessageReceived(BMessage *message)
         case MSG_RESIZABLE:
             vid_resize = (vid_resize == 1) ? 0 : 1;
             SetResizable(vid_resize == 1);
-            ResizeContents(video_primary_monitor->mon_scrnsz_x, video_primary_monitor->mon_scrnsz_y);
+            ResizeContents(renderer->MonitorPtr()->mon_scrnsz_x, renderer->MonitorPtr()->mon_scrnsz_y);
 
             renderer->UpdateDestination();
             config_save();
@@ -1542,8 +1737,37 @@ MainWindow::MessageReceived(BMessage *message)
         case MSG_PREFERENCES:
             haiku_preferences_dialog(this);
             break;
-        case MSG_MCA_DEVICES:
-            haiku_mca_devices_dialog(this);
+        case MSG_PLAYLIST_MANAGER:
+            BeginDialog();
+            media->ManagePlaylists();
+            EndDialog();
+            break;
+        case MSG_GUEST_TOOLS_INSERT:
+            haiku_guest_tools_insert(this, media);
+            break;
+        case MSG_SEND_UNDERSCORE:
+            pc_send_underscore();
+            break;
+        case MSG_SOFT_KEYBOARD:
+            haiku_softkeyboard_show(this, !haiku_softkeyboard_visible());
+            break;
+        case MSG_ALR_PANEL:
+            haiku_alr_panel_show(this);
+            break;
+        case MSG_MAIN_MONITOR:
+            if (haiku_set_main_monitor(message->GetInt32("monitor", 0)))
+                MainMonitorChanged();
+            break;
+        case MSG_MAIN_MONITOR_CHANGED:
+            MainMonitorChanged();
+            break;
+        case MSG_MIDI_COMMAND:
+            runctl_sync_pause();
+            midi_out_send_command(message->GetInt32("command", MIDI_CMD_ALL_NOTES_OFF));
+            runctl_sync_resume();
+            break;
+        case MSG_BUS_DEVICES:
+            haiku_bus_devices_dialog(this);
             break;
         case MSG_CGA_SETTINGS:
             haiku_cga_settings_dialog(this);
@@ -1588,20 +1812,25 @@ MainWindow::MessageReceived(BMessage *message)
             SetMouseCapture(message->GetBool("on", false));
             break;
         case MSG_SB_PANES:
-            status_icons->Refresh();
-            status_locks->Refresh();
-            LayoutViews();
+            media->Refresh();
+            UpdateIoBoard(true);
+            RefreshStatusIcons();
             break;
 
         case MSG_SETTINGS:
             OpenSettings();
             break;
         case MSG_SETTINGS_CLOSED:
-            SettingsClosed(message->GetBool("apply", false));
+            SettingsClosed(message->GetBool("apply", false), message->GetBool("soft", false));
             break;
 
         default:
-            if (!media->HandleMessage(message))
+#ifdef USE_SOUNDCANVAS
+            if (haiku_soundcanvas_message(this, message))
+                break;
+#endif
+            if (!haiku_guest_tools_message(message) && !haiku_device_menu_message(this, message)
+                && !haiku_softkeyboard_message(message) && !media->HandleMessage(message))
                 BWindow::MessageReceived(message);
             break;
     }

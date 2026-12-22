@@ -56,6 +56,7 @@ enum : uint32 {
     MSG_SB_PANES        = 'sbpn', /* rebuild the status-bar drive icons */
     MSG_SETTINGS        = 'sets', /* open the Settings window */
     MSG_SETTINGS_CLOSED = 'setc', /* bool "apply": the pages were saved */
+    MSG_MAIN_MONITOR_CHANGED = 'mwmn', /* the main window shows another monitor */
     MSG_MUTE              = 'mwmu', /* toggle sound_muted */
     MSG_SOUND_GAIN        = 'mwsg', /* open the Sound gain dialog */
     MSG_FORCE_INTERPRETER = 'mwfi', /* toggle cpu_force_interpreter */

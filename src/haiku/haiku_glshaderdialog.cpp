@@ -90,8 +90,7 @@ public:
         , done(create_sem(0, "Beige modal dialog"))
         , parent(parent)
     {
-        if (parent != nullptr)
-            AddToSubset(parent);
+        haiku_set_modal_parent(this, parent);
     }
 
     ~GLModalWindow() override { release_sem(done); }

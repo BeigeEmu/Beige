@@ -16,9 +16,10 @@
  *          The emulation keeps running, as in Qt, except around an 86F
  *          export, where Qt pauses it too.
  *
- *          This file also provides plat_cdrom_ui_update(), called by
- *          ui_notify() (haiku_ui.cpp), so a disc the guest ejects or
- *          reloads goes into the image history as in Qt.
+ *          Every mount and eject goes through the core (media.h), which
+ *          tells ui_notify() (haiku_ui.cpp) about each change, whoever made
+ *          it; haiku_media_changed() passes that on to the main window,
+ *          which records the history and moves the playlists along.
  *
  * Authors: Marcos Alves
  *
@@ -38,6 +39,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -46,7 +48,10 @@
 #include "haiku_iconmenuitem.hpp"
 #include "haiku_icons.hpp"
 #include "haiku_mediamenu.hpp"
+#include "haiku_modalwindow.hpp"
 #include "haiku_newfloppydialog.hpp"
+#include "haiku_playlist.hpp"
+#include "haiku_qcow2dialogs.hpp"
 #include "haiku_settings_common.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
@@ -68,6 +73,7 @@ extern "C" {
 #include <beige/scsi_device.h>
 #include <beige/rdisk.h>
 #include <beige/mo.h>
+#include <beige/md.h>
 #include <beige/scsi_tape.h>
 #include <beige/lpt.h>
 #include <beige/sound.h>
@@ -78,6 +84,10 @@ extern "C" {
 #include <beige/mem.h>
 #include <beige/path.h>
 #include <beige/plat_floppy_ioctl.h>
+#include <beige/fat_image.h>
+#include <beige/hdd.h>
+#include <beige/media.h>
+#include <beige/qcow2.h>
 #include <beige/version.h>
 
 extern volatile int fdcinited;
@@ -96,33 +106,38 @@ enum : uint32 {
     MSG_MM_CAS_REWIND    = 'mmcw',
     MSG_MM_CAS_FFWD      = 'mmcf',
     MSG_MM_CD_MUTE       = 'mmmu', /* "id" */
-    MSG_MM_CD_BLANK      = 'mmbl', /* "id", "blank" */
     MSG_MM_NIC           = 'mmni', /* "id" */
     MSG_MM_CLEAR_HISTORY = 'mmch',
-    MSG_MM_CD_UPDATE     = 'mmcu', /* "id": plat_cdrom_ui_update() */
-    MSG_MM_USB_TOGGLE    = 'mmut', /* "slot" */
-    MSG_MM_USB_UNPLUG    = 'mmud', /* "slot" */
-    MSG_MM_USB_MOVE      = 'mmum', /* "slot", "label" */
-    MSG_MM_USB_NEW       = 'mmun', /* "label" */
-    MSG_MM_USB_EXISTING  = 'mmue', /* "label", "wp" */
-    MSG_MM_USB_PLUG      = 'mmup', /* "label", "path" */
-    MSG_MM_USB_EJECT     = 'mmux', /* "label" */
+    MSG_MM_CHANGED       = 'mmcu', /* haiku_media_changed() */
+    MSG_MM_PL_NEW        = 'mmpn', /* "type", "id" */
+    MSG_MM_PL_OPEN       = 'mmpo', /* "type", "id" */
+    MSG_MM_PL_STEP       = 'mmps', /* "type", "id", "by" */
+    MSG_MM_PL_CLOSE      = 'mmpc', /* "type", "id" */
+    MSG_MM_QCOW2_BITMAPS = 'mmqb', /* "id" */
+    MSG_MM_QCOW2_MERGE   = 'mmqm', /* "id" */
 };
 
 /* File panel requests: the panel's B_REFS_RECEIVED / B_SAVE_REQUESTED
    carries "mm_action" with one of these, and the fields of the item. */
 enum {
     PANEL_OPEN = 1, /* mount the file in drive "type"/"id", "wp" */
+    PANEL_MD_NEW,   /* create the file and mount it in MD DATA drive "id" */
     PANEL_FOLDER,   /* mount the folder in drive "type"/"id" */
     PANEL_CASSETTE_NEW,
     PANEL_EXPORT_86F, /* "id" */
-    PANEL_CD_BLANK,   /* "id", "blank" */
-    PANEL_USB_OPEN,   /* plug the file into USB port "label", "wp" */
+    PANEL_PLAYLIST,   /* load the playlist in drive "type"/"id" */
 };
 
 static const char *const PANEL_TAG = "mm_action";
 
-static const int MEDIA_TYPES = HAIKU_MEDIA_TAPE + 1;
+static const int MEDIA_TYPES = HAIKU_MEDIA_MD + 1;
+
+/* The types are the core's kinds of drive. */
+static_assert(((int) HAIKU_MEDIA_CASSETTE == (int) MEDIA_CASSETTE) && ((int) HAIKU_MEDIA_CARTRIDGE == (int) MEDIA_CARTRIDGE)
+                  && ((int) HAIKU_MEDIA_FLOPPY == (int) MEDIA_FLOPPY) && ((int) HAIKU_MEDIA_CDROM == (int) MEDIA_CDROM)
+                  && ((int) HAIKU_MEDIA_RDISK == (int) MEDIA_RDISK) && ((int) HAIKU_MEDIA_MO == (int) MEDIA_MO)
+                  && ((int) HAIKU_MEDIA_TAPE == (int) MEDIA_TAPE) && ((int) HAIKU_MEDIA_MD == (int) MEDIA_MD),
+              "haiku_media_type must match media_kind_t");
 
 /* ------------------------------------------------------------ helpers */
 
@@ -258,6 +273,8 @@ max_devices(int type)
             return MO_NUM;
         case HAIKU_MEDIA_TAPE:
             return TAPE_NUM;
+        case HAIKU_MEDIA_MD:
+            return MD_NUM;
         default:
             return 0;
     }
@@ -282,33 +299,121 @@ core_history(int type, int index)
             return &mo_drives[index].image_history[0];
         case HAIKU_MEDIA_TAPE:
             return &tape_drives[index].image_history[0];
+        case HAIKU_MEDIA_MD:
+            return &md_drives[index].image_history[0];
         default:
             return nullptr;
     }
 }
 
-static const char *
+static std::string
 current_image(int type, int index)
 {
+    char buf[MAX_IMAGE_PATH_LEN];
+    return media_get_path(static_cast<media_kind_t>(type), index, buf, sizeof(buf));
+}
+
+/* The images a kind of drive takes, and the archives it can be filled from. */
+static std::vector<std::string>
+image_patterns(int type)
+{
+    static const std::vector<std::string> archives = {
+        "7z", "cab", "cpio", "lha", "lzh", "rar", "tar", "taz", "tb2", "tbz", "tbz2", "tgz", "tlz", "txz", "tz2",
+        "tzst", "xar", "zip", "tar.bz2", "tar.gz", "tar.lz", "tar.lzma", "tar.xz", "tar.z", "tar.zst"
+    };
+    std::vector<std::string> patterns;
+
     switch (type) {
         case HAIKU_MEDIA_CASSETTE:
-            return cassette_fname;
+            return { "pcm", "raw", "wav", "cas" };
         case HAIKU_MEDIA_CARTRIDGE:
-            return cart_fns[index];
+            return { "a", "b", "jrc" };
         case HAIKU_MEDIA_FLOPPY:
-            return drives[index].image_path;
+            patterns = { "0??", "1??", "??0", "86f", "bin", "cq?", "d??", "flp", "hdm", "im?", "json", "pfi", "pri",
+                         "psi", "raw", "scp", "td0", "*fd?", "mfm", "xdf" };
+            break;
         case HAIKU_MEDIA_CDROM:
-            return cdrom[index].image_path;
+            patterns = { "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" };
+            break;
         case HAIKU_MEDIA_RDISK:
-            return rdisk_drives[index].image_path;
+            patterns = { "im?", "rdi", "sdi", "zdi" };
+            break;
         case HAIKU_MEDIA_MO:
-            return mo_drives[index].image_path;
+            patterns = { "im?", "mdi" };
+            break;
         case HAIKU_MEDIA_TAPE:
-            return tape_drives[index].image_path;
+            return { "tap" };
+        case HAIKU_MEDIA_MD:
+            return { "img" };
         default:
-            return "";
+            return {};
+    }
+    patterns.insert(patterns.end(), archives.begin(), archives.end());
+    return patterns;
+}
+
+/* Why a folder or an archive could not be mounted. */
+static const char *
+folder_error(int result)
+{
+    switch (result) {
+        case FAT_IMAGE_UNSUPPORTED:
+            return "The selected drive does not support folder mounting.";
+        case FAT_IMAGE_FULL:
+            return "The contents don't fit on any medium the drive takes, or a file is 4 GB or larger.";
+        case FAT_IMAGE_ROOT_FULL:
+            return "There are too many files in the top folder for the root directory of the medium.";
+        case FAT_IMAGE_WRITE_ERROR:
+            return "The temporary image could not be written.";
+        case FAT_IMAGE_NO_MEMORY:
+            return "There is not enough memory to build the image.";
+        default:
+            return "The folder or archive could not be read.";
     }
 }
+
+/* ---------------------------------------------- playlists: the names */
+
+/* The #BEIGE-MEDIA name of a kind of drive, and what the dialog calls it. */
+static PlaylistKind
+playlist_kind(int type)
+{
+    static const struct {
+        const char *name;
+        const char *label;
+    } kinds[MEDIA_TYPES] = {
+        { "cassette", "Cassette" },
+        { "cartridge", "Cartridge" },
+        { "floppy", "Floppy disk" },
+        { "optical", "CD/DVD" },
+        { "removable-disk", "Removable disk (ZIP and others)" },
+        { "mo", "Magneto-optical disk" },
+        { "tape", "Tape" },
+        { "md-data", "MD DATA" },
+    };
+    return { kinds[type].name, kinds[type].label, image_patterns(type) };
+}
+
+/* A drive's name, for the notices. */
+static std::string
+drive_name(int type, int id)
+{
+    static const char *const names[MEDIA_TYPES]
+        = { "Cassette", "Cartridge", "Floppy", "CD-ROM", "Removable disk", "MO", "Tape", "MD DATA" };
+    return (type == HAIKU_MEDIA_CASSETTE) ? names[type] : names[type] + (" " + std::to_string(id + 1));
+}
+
+/* The accelerators of each kind's playlist (acc_keys[] in beige.c). */
+static const char *const playlist_keys[MEDIA_TYPES][2] = {
+    { "previous_cassette", "next_cassette" },
+    { "previous_cartridge", "next_cartridge" },
+    { "previous_floppy", "next_floppy" },
+    { "previous_cdrom", "next_cdrom" },
+    { "previous_rdisk", "next_rdisk" },
+    { "previous_mo", "next_mo" },
+    { "previous_tape", "next_tape" },
+    { "previous_md", "next_md" },
+};
 
 /* ------------------------------------------------- which drives exist */
 
@@ -385,6 +490,9 @@ drive_present(int type, int i)
                     return false;
                 return bus != 0;
             }
+
+        case HAIKU_MEDIA_MD:
+            return (md_drives[i].bus_type == MD_BUS_SCSI) && has_scsi();
 
         case HAIKU_MEDIA_TAPE:
             {
@@ -540,40 +648,52 @@ struct MediaMenu::Impl {
     void PrepareOpen(BFilePanel *panel, const BMessage &msg, const char *title);
     void OpenFile(int type, int id, bool wp);
     void OpenFolder(int type, int id);
+    void OpenPlaylist(int type, int id);
     void SaveFile(BMessage &msg, const char *title, const std::vector<std::string> &patterns);
     void PanelResult(BMessage *message);
 
     /* actions */
     void NewImage(int type, int id);
     void Mount(int type, int id, const std::string &fn, bool wp);
+    void ReportMount(int type, int result, const media_status_t &status);
     void HistorySelect(int type, int id, int slot);
     void Eject(int type, int id);
 
-    void CassetteMount(const std::string &fn, bool wp);
-    void CassetteEject();
-    void CartridgeMount(int i, const std::string &fn);
-    void CartridgeEject(int i);
-    void FloppyMount(int i, const std::string &fn, bool wp);
-    void FloppyEject(int i);
     void FloppyExportTo86f(int i, const std::string &fn);
     void CdromMute(int i);
-    void CdromMount(int i, const std::string &fn);
-    void CdromEject(int i);
-    void RDiskMount(int i, const std::string &fn, bool wp);
-    void RDiskEject(int i);
-    void MoMount(int i, const std::string &fn, bool wp);
-    void MoEject(int i);
-    void TapeMount(int i, const std::string &fn, bool wp);
-    void TapeEject(int i);
 
-    void CdromUpdateUi(int i);
+    /* What was in each drive when last looked, for the history. */
+    std::vector<std::string> last_image[MEDIA_TYPES];
+    void                     Snapshot();
+    void                     RecordHistory(int type, int id);
+    void                     Changed();
+    void                     Refresh();
 
+    /* playlists */
+    std::vector<MediaPlaylist> playlists[MEDIA_TYPES]; /* [type][drive] */
+    void AddPlaylist(BMenu *menu, int type, int id);
+    int  PlaylistKeyDrive(int type) const;
+    void PlaylistRestore();
+    void PlaylistNew(int type, int id);
+    void PlaylistManage();
+    void PlaylistSaved(const std::string &filename);
+    void PlaylistLoad(int type, int id, const std::string &filename);
+    void PlaylistStep(int type, int id, int by);
+    void PlaylistMount(int type, int id, int pos);
+    void PlaylistClose(int type, int id);
+    void PlaylistFollow(int type, int id, bool changed);
 };
 
 MediaMenu::Impl::Impl(BWindow *w)
     : window(w)
 {
     HistoryInit();
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        last_image[type].resize(max_devices(type));
+        playlists[type].resize(max_devices(type));
+    }
+    Snapshot();
+    PlaylistRestore();
 }
 
 MediaMenu::Impl::~Impl()
@@ -743,6 +863,9 @@ MediaMenu::Impl::Title(int type, int id) const
         case HAIKU_MEDIA_TAPE:
             snprintf(head, sizeof(head), "Tape %i (%s): ", id + 1, tape_bus_name(tape_drives[id].bus_type));
             break;
+        case HAIKU_MEDIA_MD:
+            snprintf(head, sizeof(head), "MD DATA %i (SCSI): ", id + 1);
+            break;
         default:
             return shown;
     }
@@ -807,6 +930,7 @@ icons_for(int type, int id)
                     return { "rdisk_image", nullptr, nullptr, nullptr, nullptr };
             }
         case HAIKU_MEDIA_MO:
+        case HAIKU_MEDIA_MD:
             return { "mo_image", nullptr, nullptr, nullptr, nullptr };
         case HAIKU_MEDIA_TAPE:
             return { "tape_image", nullptr, nullptr, nullptr, nullptr };
@@ -908,6 +1032,8 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 add_item(menu, "Existing image (Write-protected)" B_UTF8_ELLIPSIS, wp, true, false,
                          image_icon(type, id, "write_protected", "browse"));
                 add_separator(menu);
+                AddPlaylist(menu, type, id);
+                add_separator(menu);
                 AddHistory(menu, type, id);
                 add_separator(menu);
                 add_item(menu, "Record", new BMessage(MSG_MM_CAS_RECORD), has_image, saving, haiku_icon("record"));
@@ -924,6 +1050,8 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
         case HAIKU_MEDIA_CARTRIDGE:
             add_item(menu, "Image" B_UTF8_ELLIPSIS, drive_message(MSG_MM_EXISTING, type, id), true, false,
                      image_icon(type, id, "browse"));
+            add_separator(menu);
+            AddPlaylist(menu, type, id);
             add_separator(menu);
             AddHistory(menu, type, id);
             add_separator(menu);
@@ -943,6 +1071,10 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 wp->AddBool("wp", true);
                 add_item(menu, "Existing image (Write-protected)" B_UTF8_ELLIPSIS, wp, true, false,
                          image_icon(type, id, "write_protected", "browse"));
+                add_item(menu, "Mount folder" B_UTF8_ELLIPSIS, drive_message(MSG_MM_FOLDER, type, id), true, false,
+                         image_icon(type, id, "browse"));
+                add_separator(menu);
+                AddPlaylist(menu, type, id);
                 add_separator(menu);
                 AddHistory(menu, type, id);
                 add_separator(menu);
@@ -963,8 +1095,6 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
 
         case HAIKU_MEDIA_CDROM:
             {
-                const int t = cdrom[id].type;
-
                 const drive_icons icons = icons_for(type, id);
                 add_item(menu, (cdrom[id].sound_on == 0) ? "Unmute" : "Mute", drive_message(MSG_MM_CD_MUTE, type, id), true,
                          false, haiku_icon((cdrom[id].sound_on == 0) ? icons.unmute : "cdrom_mute"));
@@ -973,6 +1103,8 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                          haiku_icon_with(icons.image, "browse"));
                 add_item(menu, "Folder" B_UTF8_ELLIPSIS, drive_message(MSG_MM_FOLDER, type, id), true, false,
                          haiku_icon_with(icons.folder, "browse"));
+                add_separator(menu);
+                AddPlaylist(menu, type, id);
                 add_separator(menu);
                 AddHistory(menu, type, id);
                 add_separator(menu);
@@ -983,6 +1115,7 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
         case HAIKU_MEDIA_RDISK:
         case HAIKU_MEDIA_MO:
         case HAIKU_MEDIA_TAPE:
+        case HAIKU_MEDIA_MD:
             {
                 add_item(menu, "New image" B_UTF8_ELLIPSIS, drive_message(MSG_MM_NEW, type, id), true, false,
                          image_icon(type, id, "new"));
@@ -993,6 +1126,11 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 wp->AddBool("wp", true);
                 add_item(menu, "Existing image (Write-protected)" B_UTF8_ELLIPSIS, wp, true, false,
                          image_icon(type, id, "write_protected", "browse"));
+                if ((type == HAIKU_MEDIA_RDISK) || (type == HAIKU_MEDIA_MO))
+                    add_item(menu, "Mount folder" B_UTF8_ELLIPSIS, drive_message(MSG_MM_FOLDER, type, id), true, false,
+                             image_icon(type, id, "browse"));
+                add_separator(menu);
+                AddPlaylist(menu, type, id);
                 add_separator(menu);
                 AddHistory(menu, type, id);
                 add_separator(menu);
@@ -1038,38 +1176,33 @@ MediaMenu::Impl::OpenFile(int type, int id, bool wp)
 
     switch (type) {
         case HAIKU_MEDIA_CASSETTE:
-            open_filter.SetPatterns({ "pcm", "raw", "wav", "cas" });
             title = EMU_NAME ": Cassette image";
             break;
         case HAIKU_MEDIA_CARTRIDGE:
-            open_filter.SetPatterns({ "a", "b", "jrc" });
             title = EMU_NAME ": Cartridge image";
             break;
         case HAIKU_MEDIA_FLOPPY:
-            open_filter.SetPatterns({ "0??", "1??", "??0", "86f", "bin", "cq?", "d??", "flp", "hdm", "im?", "json",
-                                      "td0", "*fd?", "mfm", "xdf" });
             title = EMU_NAME ": Floppy image";
             break;
         case HAIKU_MEDIA_CDROM:
-            open_filter.SetPatterns({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf",
-                                      "aaruformat", "aif", "chd" });
             title = EMU_NAME ": CD-ROM image";
             break;
         case HAIKU_MEDIA_RDISK:
-            open_filter.SetPatterns({ "im?", "rdi", "sdi", "zdi" });
             title = EMU_NAME ": Removable disk image";
             break;
         case HAIKU_MEDIA_MO:
-            open_filter.SetPatterns({ "im?", "mdi" });
             title = EMU_NAME ": MO image";
             break;
         case HAIKU_MEDIA_TAPE:
-            open_filter.SetPatterns({ "tap" });
             title = EMU_NAME ": Tape image";
+            break;
+        case HAIKU_MEDIA_MD:
+            title = EMU_NAME ": MD DATA image";
             break;
         default:
             return;
     }
+    open_filter.SetPatterns(image_patterns(type));
 
     if (open_panel == nullptr) {
         open_panel = new BFilePanel(B_OPEN_PANEL, nullptr, nullptr, B_FILE_NODE, false, nullptr, &open_filter, true);
@@ -1097,7 +1230,26 @@ MediaMenu::Impl::OpenFolder(int type, int id)
     msg.AddInt32("type", type);
     msg.AddInt32("id", id);
     PrepareOpen(dir_panel, msg,
-                (type == HAIKU_MEDIA_FLOPPY) ? EMU_NAME ": Mount folder as a temporary floppy" : EMU_NAME ": CD-ROM folder");
+                (type == HAIKU_MEDIA_CDROM) ? EMU_NAME ": CD-ROM folder"
+                    : (type == HAIKU_MEDIA_FLOPPY) ? EMU_NAME ": Mount folder as a temporary floppy"
+                                                   : EMU_NAME ": Mount folder as a temporary removable disk");
+}
+
+void
+MediaMenu::Impl::OpenPlaylist(int type, int id)
+{
+    open_filter.SetPatterns({ "m3u", "m3u8" });
+
+    if (open_panel == nullptr) {
+        open_panel = new BFilePanel(B_OPEN_PANEL, nullptr, nullptr, B_FILE_NODE, false, nullptr, &open_filter, true);
+        start_directory(open_panel);
+    }
+
+    BMessage msg(B_REFS_RECEIVED);
+    msg.AddInt32(PANEL_TAG, PANEL_PLAYLIST);
+    msg.AddInt32("type", type);
+    msg.AddInt32("id", id);
+    PrepareOpen(open_panel, msg, EMU_NAME ": Playlist");
 }
 
 void
@@ -1147,18 +1299,28 @@ MediaMenu::Impl::PanelResult(BMessage *message)
             break;
 
         case PANEL_FOLDER:
-            if (!drive_present(type, id))
-                break;
-            if (type == HAIKU_MEDIA_FLOPPY)
-                FloppyMount(id, fn, false);
-            else if (type == HAIKU_MEDIA_CDROM)
-                CdromMount(id, fn);
+            if (drive_present(type, id))
+                Mount(type, id, fn, false);
+            break;
+
+        case PANEL_PLAYLIST:
+            if (drive_present(type, id))
+                PlaylistLoad(type, id, fn);
             break;
 
         case PANEL_CASSETTE_NEW:
             if (suffix_of(fn).empty())
                 fn += ".cas";
-            CassetteMount(fn, false);
+            Mount(HAIKU_MEDIA_CASSETTE, 0, fn, false);
+            break;
+
+        case PANEL_MD_NEW:
+            if (suffix_of(fn).empty())
+                fn += ".img";
+            if (md_create_image(fn.c_str()) != 0)
+                show_alert("Unable to create image", fn.c_str(), B_STOP_ALERT);
+            else
+                Mount(HAIKU_MEDIA_MD, id, fn, false);
             break;
 
         case PANEL_EXPORT_86F:
@@ -1191,62 +1353,76 @@ MediaMenu::Impl::NewImage(int type, int id)
 
         case HAIKU_MEDIA_FLOPPY:
             if (haiku_new_floppy_dialog(window, NewImageMedia::Floppy, -1, &fn, &medium))
-                FloppyMount(id, fn, false);
+                Mount(type, id, fn, false);
             break;
 
         case HAIKU_MEDIA_RDISK:
             if (haiku_new_floppy_dialog(window, NewImageMedia::RDisk, rdisk_drives[id].type, &fn, &medium)) {
                 rdisk_drives[id].medium_type = medium;
-                RDiskMount(id, fn, false);
+                Mount(type, id, fn, false);
             }
             break;
 
         case HAIKU_MEDIA_MO:
             if (haiku_new_floppy_dialog(window, NewImageMedia::Mo, mo_drives[id].type, &fn, &medium)) {
                 mo_drives[id].medium_type = medium;
-                MoMount(id, fn, false);
+                Mount(type, id, fn, false);
             }
             break;
 
         case HAIKU_MEDIA_TAPE:
             if (haiku_new_floppy_dialog(window, NewImageMedia::Tape, tape_drives[id].type, &fn, &medium)) {
                 tape_drives[id].medium_type = medium;
-                TapeMount(id, fn, false);
+                Mount(type, id, fn, false);
             }
             break;
+
+        case HAIKU_MEDIA_MD:
+            {
+                BMessage msg(B_SAVE_REQUESTED);
+                msg.AddInt32(PANEL_TAG, PANEL_MD_NEW);
+                msg.AddInt32("id", id);
+                SaveFile(msg, EMU_NAME ": Create" B_UTF8_ELLIPSIS, {});
+                break;
+            }
 
         default:
             break;
     }
 }
 
+/* The core reports the change (MSG_MM_CHANGED). */
 void
 MediaMenu::Impl::Mount(int type, int id, const std::string &fn, bool wp)
 {
-    switch (type) {
-        case HAIKU_MEDIA_CASSETTE:
-            CassetteMount(fn, wp);
-            break;
-        case HAIKU_MEDIA_CARTRIDGE:
-            CartridgeMount(id, fn);
-            break;
-        case HAIKU_MEDIA_FLOPPY:
-            FloppyMount(id, fn, wp);
-            break;
-        case HAIKU_MEDIA_CDROM:
-            CdromMount(id, fn);
-            break;
-        case HAIKU_MEDIA_RDISK:
-            RDiskMount(id, fn, wp);
-            break;
-        case HAIKU_MEDIA_MO:
-            MoMount(id, fn, wp);
-            break;
-        case HAIKU_MEDIA_TAPE:
-            TapeMount(id, fn, wp);
-            break;
-        default:
-            break;
+    media_status_t       status;
+    const media_result_t result = media_mount(static_cast<media_kind_t>(type), id, fn.c_str(), wp ? 1 : 0, &status);
+
+    if ((result == MEDIA_ERR_LOAD) && (type == HAIKU_MEDIA_MD))
+        show_alert("Unable to open image", fn.c_str(), B_STOP_ALERT);
+    else
+        ReportMount(type, result, status);
+}
+
+/* Reports a failed folder mount, or the files a folder mount left out. */
+void
+MediaMenu::Impl::ReportMount(int type, int result, const media_status_t &status)
+{
+    const char *full = (type == HAIKU_MEDIA_FLOPPY) ? "The contents exceed the capacity of the configured floppy drive."
+                                                    : folder_error(FAT_IMAGE_FULL);
+
+    if (result == MEDIA_ERR_FOLDER)
+        show_alert("Unable to mount folder or archive",
+                   (status.fat_result == FAT_IMAGE_FULL) ? full : folder_error(status.fat_result), B_STOP_ALERT);
+    else if ((result == MEDIA_OK) && status.left_out) {
+        std::string reasons;
+        if (status.left_out & FAT_IMAGE_LEFT_OUT_SPACE)
+            reasons = full;
+        if (status.left_out & FAT_IMAGE_LEFT_OUT_ROOT)
+            reasons += (reasons.empty() ? "" : "\n\n") + std::string(folder_error(FAT_IMAGE_ROOT_FULL));
+        if (status.left_out & FAT_IMAGE_LEFT_OUT_READ)
+            reasons += (reasons.empty() ? "" : "\n\n") + std::string("Unable to read file");
+        show_alert("Warning", reasons.c_str(), B_WARNING_ALERT);
     }
 }
 
@@ -1254,159 +1430,316 @@ MediaMenu::Impl::Mount(int type, int id, const std::string &fn, bool wp)
 void
 MediaMenu::Impl::HistorySelect(int type, int id, int slot)
 {
-    const std::string fn = ImageForSlot(type, id, slot);
-
-    switch (type) {
-        case HAIKU_MEDIA_RDISK:
-            RDiskMount(id, fn, rdisk_drives[id].read_only);
-            break;
-        default:
-            Mount(type, id, fn, false);
-            break;
-    }
+    Mount(type, id, ImageForSlot(type, id, slot), (type == HAIKU_MEDIA_RDISK) && rdisk_drives[id].read_only);
 }
 
 void
 MediaMenu::Impl::Eject(int type, int id)
 {
-    switch (type) {
-        case HAIKU_MEDIA_CASSETTE:
-            CassetteEject();
-            break;
-        case HAIKU_MEDIA_CARTRIDGE:
-            CartridgeEject(id);
-            break;
-        case HAIKU_MEDIA_FLOPPY:
-            FloppyEject(id);
-            break;
-        case HAIKU_MEDIA_CDROM:
-            CdromEject(id);
-            break;
-        case HAIKU_MEDIA_RDISK:
-            RDiskEject(id);
-            break;
-        case HAIKU_MEDIA_MO:
-            MoEject(id);
-            break;
-        case HAIKU_MEDIA_TAPE:
-            TapeEject(id);
-            break;
-        default:
-            break;
+    media_eject(static_cast<media_kind_t>(type), id);
+}
+
+/* -------------------------------------------------- after each change */
+
+void
+MediaMenu::Impl::Snapshot()
+{
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        for (int id = 0; id < max_devices(type); id++)
+            last_image[type][id] = current_image(type, id);
     }
 }
 
-/* ---------------------------------------------------------- cassette */
+/* The history records the image a drive had before each change, wherever
+   the change came from. */
+void
+MediaMenu::Impl::RecordHistory(int type, int id)
+{
+    const std::string current = current_image(type, id);
+
+    if (current != last_image[type][id]) {
+        AddToHistory(type, id, last_image[type][id], current);
+        last_image[type][id] = current;
+    }
+}
+
+/* MediaMenu::mediaChanged() */
+void
+MediaMenu::Impl::Changed()
+{
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        uint32_t mask = media_take_changed(static_cast<media_kind_t>(type));
+
+        for (int id = 0; (mask != 0) && (id < max_devices(type)); id++, mask >>= 1) {
+            if (!(mask & 1))
+                continue;
+            const bool other = current_image(type, id) != last_image[type][id];
+            RecordHistory(type, id);
+            PlaylistFollow(type, id, other);
+        }
+    }
+}
+
+/* MediaMenu::refresh(): a settings change replaces the drives' images
+   without being a media change, so the history starts over from what is in
+   the drives now. */
+void
+MediaMenu::Impl::Refresh()
+{
+    Changed();
+    Snapshot();
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        for (int id = 0; id < max_devices(type); id++)
+            PlaylistFollow(type, id, false);
+    }
+}
+
+/* --------------------------------------------------------- playlists */
+
+/* The drive that a kind of media's shortcuts are for: the first with a
+   playlist loaded, or -1. */
+int
+MediaMenu::Impl::PlaylistKeyDrive(int type) const
+{
+    for (int id = 0; id < max_devices(type); id++) {
+        if (!playlists[type][id].items.empty() && drive_present(type, id))
+            return id;
+    }
+    return -1;
+}
 
 void
-MediaMenu::Impl::CassetteMount(const std::string &filename, bool wp)
+MediaMenu::Impl::AddPlaylist(BMenu *menu, int type, int id)
 {
-    const std::string previous = cassette_fname;
+    const MediaPlaylist &pl     = playlists[type][id];
+    const std::string    path   = media_playlists[type][id].path;
+    const int            count  = static_cast<int>(pl.items.size());
+    const bool           keyed  = PlaylistKeyDrive(type) == id;
 
-    pc_cas_set_fname(cassette, nullptr);
-    memset(cassette_fname, 0, sizeof(cassette_fname));
-    cassette_ui_writeprot = wp ? 1 : 0;
+    add_item(menu, "New playlist" B_UTF8_ELLIPSIS, drive_message(MSG_MM_PL_NEW, type, id), true, false,
+             image_icon(type, id, "new"));
+    add_item(menu, "Existing playlist" B_UTF8_ELLIPSIS, drive_message(MSG_MM_PL_OPEN, type, id), true, false,
+             image_icon(type, id, "browse"));
+    if (path.empty())
+        return;
 
-    if (!filename.empty()) {
-        std::string name = filename;
+    add_separator(menu);
+    add_item(menu,
+             "Playlist: " + leaf_name(path)
+                 + ((count == 0) ? std::string(" (not available)")
+                                 : " (" + std::to_string(pl.pos + 1) + " of " + std::to_string(count) + ")"),
+             nullptr, false);
+    for (int by : { -1, 1 }) {
+        const int   to      = pl.pos + by;
+        const bool  enabled = (to >= 0) && (to < count);
+        std::string label   = (by < 0) ? "Previous image" : "Next image";
+        if (enabled)
+            label += ": " + leaf_name(pl.items[to]);
+        const int key = FindAccelerator(playlist_keys[type][(by < 0) ? 0 : 1]);
+        if (keyed && (key >= 0) && (acc_keys[key].seq[0] != '\0'))
+            label += std::string("  (") + acc_keys[key].seq + ")";
+        BMessage *msg = drive_message(MSG_MM_PL_STEP, type, id);
+        msg->AddInt32("by", by);
+        add_item(menu, label, msg, enabled, false, haiku_icon((by < 0) ? "rewind" : "fast_forward"));
+    }
+    add_item(menu, "Close playlist", drive_message(MSG_MM_PL_CLOSE, type, id));
+}
 
-        if (starts_with(filename, "wp://"))
-            cassette_ui_writeprot = 1;
-        else if (cassette_ui_writeprot)
-            name = "wp://" + filename;
+/* Loads the playlists the configuration names. One that can't be used any
+   more stays named in the menu, without its images, rather than holding up
+   the start with a message. */
+void
+MediaMenu::Impl::PlaylistRestore()
+{
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        for (int id = 0; id < max_devices(type); id++) {
+            const media_playlist_t &saved = media_playlists[type][id];
+            MediaPlaylist          &pl    = playlists[type][id];
 
-        snprintf(cassette_fname, sizeof(cassette_fname), "%s", name.c_str());
-        pc_cas_set_fname(cassette, cassette_fname);
+            if (saved.path[0] == '\0')
+                continue;
+            const std::string error = pl.Load(saved.path, playlist_kind(type).name);
+            if (error.empty())
+                pl.pos = std::clamp(saved.pos, 0, static_cast<int>(pl.items.size()) - 1);
+            else
+                pclog("Playlist %s not loaded: %s\n", saved.path, error.c_str());
+        }
+    }
+}
+
+/* Where the playlist windows start (getMediaOpenDirectory()). */
+static std::string
+playlist_directory()
+{
+    return (open_dir_usr_path > 0) ? usr_path : "";
+}
+
+void
+MediaMenu::Impl::PlaylistNew(int type, int id)
+{
+    const std::string file = haiku_playlist_new(window, playlist_kind(type), playlist_directory());
+
+    if (file.empty())
+        return;
+    PlaylistSaved(file);
+    PlaylistLoad(type, id, file);
+}
+
+/* Every kind of media, whether or not the machine has such a drive: a
+   playlist can be for another machine. */
+void
+MediaMenu::Impl::PlaylistManage()
+{
+    std::vector<PlaylistKind> kinds;
+
+    for (int type : { HAIKU_MEDIA_FLOPPY, HAIKU_MEDIA_CDROM, HAIKU_MEDIA_RDISK, HAIKU_MEDIA_MO, HAIKU_MEDIA_TAPE,
+                      HAIKU_MEDIA_MD, HAIKU_MEDIA_CASSETTE, HAIKU_MEDIA_CARTRIDGE })
+        kinds.push_back(playlist_kind(type));
+    for (const std::string &file : haiku_playlist_manager(window, kinds, playlist_directory()))
+        PlaylistSaved(file);
+}
+
+/* A playlist file was written: the drives that have it loaded go on with
+   its new list, at the image they were at. Nothing is mounted. It is closed
+   where it can't be used any more, or the image in the drive is no longer
+   in it. */
+void
+MediaMenu::Impl::PlaylistSaved(const std::string &filename)
+{
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        for (int id = 0; id < max_devices(type); id++) {
+            const std::string path = media_playlists[type][id].path;
+            if (path.empty() || !haiku_same_file(path, filename))
+                continue;
+
+            MediaPlaylist    &pl  = playlists[type][id];
+            const std::string old = pl.items.empty() ? std::string() : pl.items[pl.pos];
+            int               pos = media_playlists[type][id].pos;
+            if (!pl.Load(path, playlist_kind(type).name).empty()) {
+                PlaylistClose(type, id);
+                continue;
+            }
+            const int count = static_cast<int>(pl.items.size());
+            if (!old.empty() && ((pos < 0) || (pos >= count) || (pl.items[pos] != old))) {
+                const auto found = std::find(pl.items.begin(), pl.items.end(), old);
+                if (found != pl.items.end())
+                    pos = static_cast<int>(found - pl.items.begin());
+            }
+            pl.pos                        = std::clamp(pos, 0, count - 1);
+            media_playlists[type][id].pos = pl.pos;
+            config_save();
+            PlaylistFollow(type, id, false);
+        }
+    }
+}
+
+/* Loads a playlist and mounts its first image. One that can't be used
+   changes nothing. */
+void
+MediaMenu::Impl::PlaylistLoad(int type, int id, const std::string &filename)
+{
+    MediaPlaylist pl;
+    std::string   error = pl.Load(filename, playlist_kind(type).name);
+
+    if (error.empty() && (pl.path.size() >= MAX_IMAGE_PATH_LEN))
+        error = "The path is too long.";
+    if (!error.empty()) {
+        haiku_message("Unable to load the playlist", filename + "\n\n" + error, B_STOP_ALERT);
+        return;
     }
 
-    ui_sb_update_icon_state(SB_CASSETTE, cassette->fname == nullptr);
-    ui_sb_update_icon_wp(SB_CASSETTE, cassette_ui_writeprot);
-    AddToHistory(HAIKU_MEDIA_CASSETTE, 0, previous, filename);
-    ui_sb_update_tip(SB_CASSETTE);
-    config_save();
+    playlists[type][id] = pl;
+    snprintf(media_playlists[type][id].path, MAX_IMAGE_PATH_LEN, "%s", pl.path.c_str());
+    PlaylistMount(type, id, 0);
 }
 
 void
-MediaMenu::Impl::CassetteEject()
+MediaMenu::Impl::PlaylistStep(int type, int id, int by)
 {
-    AddToHistory(HAIKU_MEDIA_CASSETTE, 0, cassette_fname, std::string());
-    pc_cas_set_fname(cassette, nullptr);
-    memset(cassette_fname, 0, sizeof(cassette_fname));
-    ui_sb_update_icon_state(SB_CASSETTE, 1);
-    ui_sb_update_tip(SB_CASSETTE);
-    config_save();
+    const int pos = playlists[type][id].pos + by;
+
+    if ((pos >= 0) && (pos < static_cast<int>(playlists[type][id].items.size())))
+        PlaylistMount(type, id, pos);
 }
 
-/* -------------------------------------------------------- cartridges */
-
+/* Puts an image of the playlist in the drive. The position moves even if
+   the image can't be mounted, so that the images past it stay within reach. */
 void
-MediaMenu::Impl::CartridgeMount(int i, const std::string &filename)
+MediaMenu::Impl::PlaylistMount(int type, int id, int pos)
 {
-    const std::string previous = cart_fns[i];
-    std::vector<char> name(filename.begin(), filename.end());
-    name.push_back('\0');
+    const std::string path   = playlists[type][id].items[pos];
+    media_status_t    status = { FAT_IMAGE_OK, 0 };
+    media_result_t    result = MEDIA_ERR_LOAD;
+    struct stat       st;
+    const bool        exists = stat(path.c_str(), &st) == 0;
 
-    cart_close(i);
-    cart_load(i, name.data());
-
-    ui_sb_update_icon_state(SB_CARTRIDGE | i, cart_fns[i][0] == 0);
-    AddToHistory(HAIKU_MEDIA_CARTRIDGE, i, previous, filename);
-    ui_sb_update_tip(SB_CARTRIDGE | i);
+    playlists[type][id].pos       = pos;
+    media_playlists[type][id].pos = pos;
+    if (exists)
+        result = media_mount(static_cast<media_kind_t>(type), id, path.c_str(), 0, &status);
     config_save();
-}
 
-void
-MediaMenu::Impl::CartridgeEject(int i)
-{
-    AddToHistory(HAIKU_MEDIA_CARTRIDGE, i, cart_fns[i], std::string());
-    cart_close(i);
-    ui_sb_update_icon_state(SB_CARTRIDGE | i, 1);
-    ui_sb_update_tip(SB_CARTRIDGE | i);
-    config_save();
-}
-
-/* ---------------------------------------------------------- floppies */
-
-void
-MediaMenu::Impl::FloppyMount(int i, const std::string &filename, bool wp)
-{
-    /* Qt's MediaMenu::floppyMount() (Beige has no folder or ZIP floppies). */
-    fdd_drive_t      *drv         = &drives[i];
-    const std::string previous    = drv->image_path;
-    const bool        prefixed_wp = starts_with(filename, "wp://");
-
-    fdd_close(drv);
-    drv->read_only   = wp ? 1 : 0;
-    std::string name = filename;
-
-    if (!filename.empty()) {
-        if (prefixed_wp)
-            drv->read_only = 1;
-        else if (drv->read_only)
-            name = "wp://" + name;
-        std::vector<char> buf(name.begin(), name.end());
-        buf.push_back('\0');
-        fdd_load(drv, buf.data());
+    if (!exists)
+        haiku_message("Unable to mount the image", "The image was not found:\n\n" + path, B_STOP_ALERT);
+    else if ((result != MEDIA_OK) && (result != MEDIA_ERR_FOLDER))
+        haiku_message("Unable to mount the image", path, B_STOP_ALERT);
+    else {
+        if (result == MEDIA_OK)
+            haiku_toast(drive_name(type, id) + ": image " + std::to_string(pos + 1) + " of "
+                            + std::to_string(playlists[type][id].items.size()),
+                        leaf_name(path));
+        ReportMount(type, result, status);
     }
-    AddToHistory(HAIKU_MEDIA_FLOPPY, i, previous, name);
-
-    ui_sb_update_icon_state(SB_FLOPPY | i, drv->empty);
-    ui_sb_update_icon_wp(SB_FLOPPY | i, drv->read_only);
-    ui_sb_update_tip(SB_FLOPPY | i);
-    config_save();
 }
 
 void
-MediaMenu::Impl::FloppyEject(int i)
+MediaMenu::Impl::PlaylistClose(int type, int id)
 {
-    fdd_drive_t *drv = &drives[i];
-
-    AddToHistory(HAIKU_MEDIA_FLOPPY, i, drv->image_path, std::string());
-    fdd_close(drv);
-    ui_sb_update_icon_state(SB_FLOPPY | i, 1);
-    ui_sb_update_tip(SB_FLOPPY | i);
+    playlists[type][id]               = MediaPlaylist();
+    media_playlists[type][id].path[0] = '\0';
+    media_playlists[type][id].pos     = 0;
     config_save();
 }
+
+/* Keeps a drive's playlist in step with what is in the drive, wherever that
+   came from (the menus, a drop, automation, the guest, the settings). One
+   of the playlist's images: the playlist goes on from there. Any other
+   medium: the playlist is closed. An empty drive, after an eject or an image
+   that would not load, keeps it. `changed` is whether the medium is another
+   one than before: a playlist whose images could not be read can't be
+   compared, and is closed only then. */
+void
+MediaMenu::Impl::PlaylistFollow(int type, int id, bool changed)
+{
+    MediaPlaylist &pl   = playlists[type][id];
+    std::string    path = current_image(type, id);
+
+    if ((media_playlists[type][id].path[0] == '\0') || path.empty())
+        return;
+    if (pl.items.empty()) {
+        if (changed)
+            PlaylistClose(type, id);
+        return;
+    }
+
+    if (starts_with(path, "wp://"))
+        path.erase(0, 5);
+
+    /* First where the playlist is: an image may be in it twice. */
+    if (haiku_same_file(pl.items[pl.pos], path))
+        return;
+    for (int pos = 0; pos < static_cast<int>(pl.items.size()); pos++) {
+        if (haiku_same_file(pl.items[pos], path)) {
+            pl.pos                        = pos;
+            media_playlists[type][id].pos = pos;
+            config_save();
+            return;
+        }
+    }
+    PlaylistClose(type, id);
+}
+
+/* ------------------------------------------------ floppies, CD-ROMs */
 
 void
 MediaMenu::Impl::FloppyExportTo86f(int i, const std::string &filename)
@@ -1422,8 +1755,6 @@ MediaMenu::Impl::FloppyExportTo86f(int i, const std::string &filename)
         show_alert("Unable to write file", "Make sure the file is being saved to a writable directory", B_STOP_ALERT);
 }
 
-/* ----------------------------------------------------------- CD-ROMs */
-
 void
 MediaMenu::Impl::CdromMute(int i)
 {
@@ -1432,296 +1763,21 @@ MediaMenu::Impl::CdromMute(int i)
     sound_cd_thread_reset();
 }
 
-void
-MediaMenu::Impl::CdromMount(int i, const std::string &filename)
-{
-    std::vector<char> fn(filename.begin(), filename.end());
-    fn.push_back('\0');
-    const int was_empty = cdrom_is_empty(i);
+/* ------------------------------------------------- changes in the core */
 
-    cdrom_exit(i);
-
-    memset(cdrom[i].image_path, 0, sizeof(cdrom[i].image_path));
-    const size_t len = strlen(fn.data());
-    if ((len >= 1) && (fn[len - 1] == '\\'))
-        fn[len - 1] = '/';
-    cdrom_load(&cdrom[i], fn.data(), 1);
-
-    /* Signal media change to the emulated machine. */
-    if (cdrom[i].insert) {
-        cdrom[i].insert(cdrom[i].priv);
-
-        /* The drive was previously empty, transition directly to UNIT ATTENTION. */
-        if (was_empty)
-            cdrom[i].insert(cdrom[i].priv);
-    }
-
-    ui_sb_update_icon_state(SB_CDROM | i, (cdrom[i].image_path[0] != '\0') ? 0 : 1);
-    AddToHistory(HAIKU_MEDIA_CDROM, i, cdrom[i].prev_image_path, cdrom[i].image_path);
-    ui_sb_update_tip(SB_CDROM | i);
-    config_save();
-}
-
-/* The burned disc is written to `filename` when the guest closes a
-   session. */
-void
-MediaMenu::Impl::CdromEject(int i)
-{
-    AddToHistory(HAIKU_MEDIA_CDROM, i, cdrom[i].image_path, std::string());
-    cdrom_eject(i);
-    ui_sb_update_tip(SB_CDROM | i);
-}
-
-/* ---------------------------------------------------- removable disks */
-
-void
-MediaMenu::Impl::RDiskMount(int i, const std::string &filename, bool wp)
-{
-    rdisk_t *dev = static_cast<rdisk_t *>(rdisk_drives[i].priv);
-    if (dev == nullptr)
-        return;
-    const int was_empty = rdisk_is_empty(i);
-
-    rdisk_disk_close(dev);
-    rdisk_drives[i].read_only = wp;
-    if (!filename.empty()) {
-        std::string name = filename;
-
-        if (starts_with(filename, "wp://"))
-            rdisk_drives[i].read_only = 1;
-        else if (rdisk_drives[i].read_only)
-            name = "wp://" + filename;
-
-        rdisk_load(dev, name.c_str(), 1);
-
-        /* Signal media change to the emulated machine. */
-        rdisk_insert(dev);
-
-        /* The drive was previously empty, transition directly to UNIT ATTENTION. */
-        if (was_empty)
-            rdisk_insert(dev);
-    }
-    AddToHistory(HAIKU_MEDIA_RDISK, i, rdisk_drives[i].prev_image_path, rdisk_drives[i].image_path);
-
-    ui_sb_update_icon_state(SB_RDISK | i, rdisk_drives[i].fp == nullptr);
-    /* rdisk_load() may have made the image read-only on its own (e.g. a ZIP
-       100 disk in a ZIP 750), so show the drive's state. */
-    ui_sb_update_icon_wp(SB_RDISK | i, rdisk_drives[i].read_only);
-    ui_sb_update_tip(SB_RDISK | i);
-
-    config_save();
-}
-
-void
-MediaMenu::Impl::RDiskEject(int i)
-{
-    rdisk_t *dev = static_cast<rdisk_t *>(rdisk_drives[i].priv);
-    if (dev == nullptr)
-        return;
-
-    AddToHistory(HAIKU_MEDIA_RDISK, i, rdisk_drives[i].image_path, std::string());
-    rdisk_disk_close(dev);
-    rdisk_drives[i].image_path[0] = 0;
-    if (rdisk_drives[i].bus_type) {
-        /* Signal disk change to the emulated machine. */
-        rdisk_insert(dev);
-    }
-
-    ui_sb_update_icon_state(SB_RDISK | i, 1);
-    ui_sb_update_tip(SB_RDISK | i);
-    config_save();
-}
-
-/* -------------------------------------------------------------- MO */
-
-void
-MediaMenu::Impl::MoMount(int i, const std::string &filename, bool wp)
-{
-    mo_t *dev = static_cast<mo_t *>(mo_drives[i].priv);
-    if (dev == nullptr)
-        return;
-    const int was_empty = mo_is_empty(i);
-
-    mo_disk_close(dev);
-    mo_drives[i].read_only = wp;
-    if (!filename.empty()) {
-        std::string name = filename;
-
-        if (starts_with(filename, "wp://"))
-            mo_drives[i].read_only = 1;
-        else if (mo_drives[i].read_only)
-            name = "wp://" + filename;
-
-        mo_load(dev, name.c_str(), 1);
-
-        /* Signal media change to the emulated machine. */
-        mo_insert(dev);
-
-        /* The drive was previously empty, transition directly to UNIT ATTENTION. */
-        if (was_empty)
-            mo_insert(dev);
-    }
-    AddToHistory(HAIKU_MEDIA_MO, i, mo_drives[i].prev_image_path, mo_drives[i].image_path);
-
-    ui_sb_update_icon_state(SB_MO | i, mo_drives[i].fp == nullptr);
-    ui_sb_update_tip(SB_MO | i);
-
-    config_save();
-}
-
-void
-MediaMenu::Impl::MoEject(int i)
-{
-    mo_t *dev = static_cast<mo_t *>(mo_drives[i].priv);
-    if (dev == nullptr)
-        return;
-
-    AddToHistory(HAIKU_MEDIA_MO, i, mo_drives[i].image_path, std::string());
-    mo_disk_close(dev);
-    mo_drives[i].image_path[0] = 0;
-    if (mo_drives[i].bus_type) {
-        /* Signal disk change to the emulated machine. */
-        mo_insert(dev);
-    }
-
-    ui_sb_update_icon_state(SB_MO | i, 1);
-    ui_sb_update_tip(SB_MO | i);
-    config_save();
-}
-
-/* ------------------------------------------------------------ tapes */
-
-void
-MediaMenu::Impl::TapeMount(int i, const std::string &filename, bool wp)
-{
-    tape_t   *dev       = static_cast<tape_t *>(tape_drives[i].priv);
-    const int was_empty = (tape_drives[i].fp == nullptr);
-
-    if ((tape_drives[i].bus_type == TAPE_BUS_FDC) || (tape_drives[i].bus_type == TAPE_BUS_LPT)) {
-        /* The floppy-tape and Ditto cores take care of their own image
-           handling through the bus-agnostic dispatch. */
-        if (!filename.empty()) {
-            std::string name = filename;
-            if (wp && !starts_with(filename, "wp://"))
-                name = "wp://" + filename;
-            tape_mount(i, name.c_str(), wp, nullptr);
-        } else
-            tape_eject(i);
-
-        AddToHistory(HAIKU_MEDIA_TAPE, i, tape_drives[i].prev_image_path, tape_drives[i].image_path);
-
-        ui_sb_update_icon_state(SB_TAPE | i, tape_drives[i].image_path[0] == '\0');
-        ui_sb_update_icon_wp(SB_TAPE | i, tape_drives[i].read_only);
-        ui_sb_update_tip(SB_TAPE | i);
-
-        config_save();
-        return;
-    }
-
-    if (dev == nullptr)
-        return;
-
-    tape_disk_close(dev);
-    tape_drives[i].read_only = wp;
-    if (!filename.empty()) {
-        std::string name = filename;
-
-        if (starts_with(filename, "wp://"))
-            tape_drives[i].read_only = 1;
-        else if (tape_drives[i].read_only)
-            name = "wp://" + filename;
-
-        tape_load(dev, name.c_str(), 1);
-
-        /* Signal media change to the emulated machine. */
-        tape_insert(dev);
-
-        /* The drive was previously empty, transition directly to UNIT ATTENTION. */
-        if (was_empty)
-            tape_insert(dev);
-    }
-    AddToHistory(HAIKU_MEDIA_TAPE, i, tape_drives[i].prev_image_path, tape_drives[i].image_path);
-
-    ui_sb_update_icon_state(SB_TAPE | i, tape_drives[i].fp == nullptr);
-    ui_sb_update_icon_wp(SB_TAPE | i, wp);
-    ui_sb_update_tip(SB_TAPE | i);
-
-    config_save();
-}
-
-void
-MediaMenu::Impl::TapeEject(int i)
-{
-    tape_t *dev = static_cast<tape_t *>(tape_drives[i].priv);
-
-    if ((tape_drives[i].bus_type == TAPE_BUS_FDC) || (tape_drives[i].bus_type == TAPE_BUS_LPT)) {
-        AddToHistory(HAIKU_MEDIA_TAPE, i, tape_drives[i].image_path, std::string());
-        tape_eject(i);
-
-        ui_sb_update_icon_state(SB_TAPE | i, 1);
-        ui_sb_update_icon_wp(SB_TAPE | i, 0);
-        ui_sb_update_tip(SB_TAPE | i);
-        config_save();
-        return;
-    }
-
-    if (dev == nullptr)
-        return;
-
-    AddToHistory(HAIKU_MEDIA_TAPE, i, tape_drives[i].image_path, std::string());
-    tape_disk_close(dev);
-    tape_drives[i].image_path[0] = 0;
-    if (tape_drives[i].bus_type) {
-        /* Signal media change to the emulated machine. */
-        tape_insert(dev);
-    }
-
-    ui_sb_update_icon_state(SB_TAPE | i, 1);
-    ui_sb_update_tip(SB_TAPE | i);
-    config_save();
-}
-
-/* MediaMenu::cdromUpdateUi(): the core loaded, reloaded or ejected a disc
-   on its own (the guest asked, or an image failed to open). */
-void
-MediaMenu::Impl::CdromUpdateUi(int i)
-{
-    cdrom_t *drv = &cdrom[i];
-
-    if (drv->image_path[0] == '\0') {
-        AddToHistory(HAIKU_MEDIA_CDROM, i, drv->prev_image_path, std::string());
-        ui_sb_update_icon_state(SB_CDROM | i, 1);
-    } else {
-        AddToHistory(HAIKU_MEDIA_CDROM, i, drv->prev_image_path, drv->image_path);
-        ui_sb_update_icon_state(SB_CDROM | i, 0);
-    }
-
-    ui_sb_update_tip(SB_CDROM | i);
-}
-
-/* ----------------------------------------------- guest-initiated changes */
-
-/* The window the media menu posts to, for plat_cdrom_ui_update(), which
-   the core calls from the emulation thread. */
 static BMessenger        media_target;
 static std::atomic<bool> media_target_ok(false);
 
-/* A CD-ROM drive changed (media.h; haiku_ui.cpp's ui_notify(UI_NOTIFY_MEDIA)
-   calls this for each, on any thread): the main window gets a message and
-   passes it to HandleMessage(). Before the window exists, only the status
-   bar is updated. */
-extern "C" void
-plat_cdrom_ui_update(uint8_t id, uint8_t)
+/* A drive changed (media.h; haiku_ui.cpp's ui_notify(UI_NOTIFY_MEDIA) calls
+   this on any thread): the main window gets a message and passes it to
+   HandleMessage(). */
+void
+haiku_media_changed()
 {
     if (media_target_ok.load()) {
-        BMessage msg(MSG_MM_CD_UPDATE);
-        msg.AddInt32("id", id);
-        if (media_target.SendMessage(&msg, (BHandler *) nullptr, 0) == B_OK)
-            return;
+        BMessage msg(MSG_MM_CHANGED);
+        media_target.SendMessage(&msg, (BHandler *) nullptr, 0);
     }
-
-    ui_sb_update_icon_state(SB_CDROM | id, (cdrom[id].image_path[0] == '\0') ? 1 : 0);
-    ui_sb_update_tip(SB_CDROM | id);
 }
 
 /* --------------------------------------------------------- MediaMenu */
@@ -1749,6 +1805,7 @@ MediaMenu::Rebuild(BMenu *media_menu)
     static const haiku_media_type order[] = {
         HAIKU_MEDIA_CASSETTE, HAIKU_MEDIA_CARTRIDGE, HAIKU_MEDIA_FLOPPY, HAIKU_MEDIA_CDROM,
         HAIKU_MEDIA_RDISK,    HAIKU_MEDIA_MO,        HAIKU_MEDIA_TAPE,
+        HAIKU_MEDIA_MD,
     };
 
     for (haiku_media_type type : order) {
@@ -1781,6 +1838,21 @@ MediaMenu::Rebuild(BMenu *media_menu)
     }
 
     add_item(media_menu, "Clear image history", new BMessage(MSG_MM_CLEAR_HISTORY));
+
+    /* One submenu per QCOW2 hard disk: its bitmaps, and merging it into its
+       parent image. */
+    for (int i = 0; i < HDD_NUM; i++) {
+        if (!hdd[i].bus_type || !hdd[i].fn[0] || !image_is_qcow2(hdd[i].fn, 0))
+            continue;
+        qcow2_t   *q        = hdd_image_get_qcow2(static_cast<uint8_t>(i));
+        const bool writable = (q != nullptr) && !hdd_image_is_read_only(static_cast<uint8_t>(i));
+        BMenu     *sub      = new BMenu(("Hard disk " + std::to_string(i + 1) + ": " + leaf_name(hdd[i].fn)).c_str());
+        add_item(sub, "Bitmaps" B_UTF8_ELLIPSIS, drive_message(MSG_MM_QCOW2_BITMAPS, -1, i), q != nullptr);
+        add_separator(sub);
+        add_item(sub, "Merge into parent image" B_UTF8_ELLIPSIS, drive_message(MSG_MM_QCOW2_MERGE, -1, i),
+                 writable && (qcow2_get_backing_path(q) != nullptr));
+        media_menu->AddItem(sub);
+    }
 
     set_targets(media_menu, BMessenger(impl->window));
 }
@@ -1821,6 +1893,47 @@ MediaMenu::Mount(haiku_media_type type, int id, const char *path)
 
     impl->Mount(type, id, path, false);
     return true;
+}
+
+void
+MediaMenu::Refresh()
+{
+    impl->Refresh();
+}
+
+void
+MediaMenu::ManagePlaylists()
+{
+    impl->PlaylistManage();
+}
+
+/* A playlist's key: used only while a drive of its kind has a playlist
+   loaded, or it is the guest's. At the ends of the playlist it says so. */
+bool
+MediaMenu::PlaylistKey(const std::function<bool(const char *)> &matches, bool repeat)
+{
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        for (int next = 0; next < 2; next++) {
+            const int id = impl->PlaylistKeyDrive(type);
+            if ((id < 0) || !matches(playlist_keys[type][next]))
+                continue;
+            if (repeat) /* Held down, it would run through the whole playlist. */
+                return true;
+
+            const MediaPlaylist &pl = impl->playlists[type][id];
+            const int            to = pl.pos + (next ? 1 : -1);
+            if ((to >= 0) && (to < static_cast<int>(pl.items.size()))) {
+                BMessage *msg = drive_message(MSG_MM_PL_STEP, type, id);
+                msg->AddInt32("by", next ? 1 : -1);
+                impl->window->PostMessage(msg);
+                delete msg;
+            } else
+                haiku_toast(drive_name(type, id), next ? "This is the last image of the playlist."
+                                                       : "This is the first image of the playlist.");
+            return true;
+        }
+    }
+    return false;
 }
 
 bool
@@ -1865,7 +1978,7 @@ MediaMenu::HandleMessage(BMessage *message)
 
         case MSG_MM_HOST_FLOPPY:
             if (drive_present(HAIKU_MEDIA_FLOPPY, id))
-                impl->FloppyMount(id, message->GetString("path", ""), false);
+                impl->Mount(HAIKU_MEDIA_FLOPPY, id, message->GetString("path", ""), false);
             return true;
 
         case MSG_MM_EXPORT:
@@ -1917,9 +2030,36 @@ MediaMenu::HandleMessage(BMessage *message)
             impl->ClearHistory();
             return true;
 
-        case MSG_MM_CD_UPDATE:
-            if ((id >= 0) && (id < CDROM_NUM))
-                impl->CdromUpdateUi(id);
+        case MSG_MM_CHANGED:
+            impl->Changed();
+            return true;
+
+        case MSG_MM_PL_NEW:
+            if (drive_present(type, id))
+                impl->PlaylistNew(type, id);
+            return true;
+
+        case MSG_MM_PL_OPEN:
+            if (drive_present(type, id))
+                impl->OpenPlaylist(type, id);
+            return true;
+
+        case MSG_MM_PL_STEP:
+            if (drive_present(type, id))
+                impl->PlaylistStep(type, id, message->GetInt32("by", 0));
+            return true;
+
+        case MSG_MM_PL_CLOSE:
+            if (drive_present(type, id))
+                impl->PlaylistClose(type, id);
+            return true;
+
+        case MSG_MM_QCOW2_BITMAPS:
+            haiku_qcow2_bitmaps(impl->window, id);
+            return true;
+
+        case MSG_MM_QCOW2_MERGE:
+            haiku_qcow2_merge_into_parent(id);
             return true;
 
         default:

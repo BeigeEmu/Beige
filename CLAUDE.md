@@ -1849,9 +1849,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`-D HAIKU_NATIVE=ON`, `src/haiku/`, package `beige_native`; they conflict, both install /bin/Beige). The native
   UI was written against upstream's newer 86Box and uses Beige's `runctl.c` (its stand-in `haiku_runctl.cpp` is gone since
   2026-12-07) and the platform files of `src/sdl` and `src/plat` (`HAIKU_NATIVE_PATHS` leaves out what
-  `src/haiku` has itself); both UIs last built and run 2026-12-22, on nightly hrev60677. It has none of Beige's own Settings pages (USB, PCMCIA, modems,
-  Guest Tools, I/O boards, Time & Date) nor upstream's memory viewer, USB ports or CD-R/RW kinds -- use the Qt build
-  for those. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
+  `src/haiku` has itself). Since 2026-12-22 it has what the Qt UI has (USB, PCMCIA, modems, Guest Tools, I/O boards,
+  the software keyboard, Sound Canvas and ALR panels, machine search, playlists, QCOW2 tools, all Preferences pages);
+  put a new Qt feature there too. Still different: flat drive and device lists (Qt sorts and groups them), file
+  panels without an "All files" choice, no guest input from secondary monitor windows, no update check and no VNC.
+  `src/qt/softkeyboard_layouts.hpp` is shared by both and must stay free of Qt. Build the packages on beta6, not on
+  a nightly: the native UI built on a nightly doesn't start on beta6 (`BMenuItem` virtual renamed). ROMs in a Haiku
+  VM: mount the original folder read-only (`sftp-server -R` in WSL, `sshfs` in the VM), never a copy, and unmount it
+  before deleting the rig (if `unmount` hangs, end its `userlandfs_server sshfs`). beta6 can lose pages of a file
+  while it is written (zeros, no error but "Resource busy" in the syslog): `haiku-vm-build.sh` watches for it and
+  builds those files again. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
   only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
   and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; no CI job); `tools/haiku-package.sh`

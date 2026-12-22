@@ -17,8 +17,12 @@
  */
 #include <atomic> /* before the core headers: plat.h and video.h include it under C++ */
 #include <Alert.h>
+#include <LayoutBuilder.h>
 #include <Message.h>
+#include <Messenger.h>
 #include <OS.h>
+#include <StatusBar.h>
+#include <Window.h>
 
 #include <cstdarg>
 #include <cstdio>
@@ -28,9 +32,10 @@
 
 #include "haiku_frontend.hpp"
 #include <beige/media.h>
-extern "C" void plat_cdrom_ui_update(uint8_t id, uint8_t reload); /* haiku_mediamenu.cpp */
+void haiku_media_changed(); /* haiku_mediamenu.cpp */
 #include "haiku_mainwindow.hpp"
 #include "haiku_monitorwindow.hpp"
+#include "haiku_rendererview.hpp"
 
 extern "C" {
 #include <beige/beige.h>
@@ -161,8 +166,9 @@ plat_resize_request(int w, int h, monitor_t *monitor)
 void
 plat_resize(int w, int h, monitor_t *monitor)
 {
-    if (monitor != video_primary_monitor) {
-        haiku_monitor_resize(video_monitor_id(monitor), w, h);
+    const int window = haiku_window_of_monitor(video_monitor_id(monitor));
+    if (window != 0) {
+        haiku_monitor_resize(window, w, h);
         return;
     }
     if (main_window == nullptr)
@@ -300,12 +306,61 @@ ui_confirm_unsupported_hardware(const ui_unsupported_hardware_t *items, int coun
     return ui_msgbox_header(MBX_WARNING | MBX_QUESTION_YN, plat_get_string(STRING_UNSUPPORTED_TITLE), message) == 1;
 }
 
-/* Waits until poll() reaches total. A progress window is not shown yet. */
+/* The window of a long wait: a message and how far it is. It stays until the
+   wait is over. */
+class ProgressWindow : public BWindow {
+public:
+    ProgressWindow(const char *message, int total)
+        : BWindow(BRect(0, 0, 360, 80), EMU_NAME, B_TITLED_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
+                  B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_NOT_CLOSABLE | B_AVOID_FOCUS | B_AUTO_UPDATE_SIZE_LIMITS
+                      | B_ASYNCHRONOUS_CONTROLS)
+        , bar(new BStatusBar("progress", message))
+    {
+        bar->SetMaxValue((total > 0) ? total : 1);
+        bar->SetExplicitMinSize(BSize(340, B_SIZE_UNSET));
+        BLayoutBuilder::Group<>(this, B_VERTICAL)
+            .SetInsets(B_USE_WINDOW_SPACING)
+            .Add(bar);
+        CenterOnScreen();
+    }
+
+    bool QuitRequested() override { return MainWindow::app_quitting; }
+
+    void SetValue(int value) { bar->SetTo(value); }
+
+private:
+    BStatusBar *bar;
+};
+
+/* Waits until poll() reaches total, with a window that shows how far it is
+   when that takes more than a moment. Called off the window's thread. */
 void
-ui_progress_wait(const char *, int total, int (*poll)(void *arg), void *arg)
+ui_progress_wait(const char *message, int total, int (*poll)(void *arg), void *arg)
 {
-    while (poll(arg) < total)
+    const bigtime_t show_at = system_time() + 250000;
+    BMessenger      window;
+    int             value;
+
+    while ((value = poll(arg)) < total) {
+        if (!window.IsValid() && (main_window != nullptr) && (system_time() >= show_at)) {
+            BWindow *made = new ProgressWindow(message ? message : "", total);
+            window        = BMessenger(made);
+            made->Show();
+        }
+        if (window.LockTarget()) {
+            BLooper *looper = nullptr;
+            window.Target(&looper);
+            static_cast<ProgressWindow *>(looper)->SetValue(value);
+            looper->Unlock();
+        }
         snooze(50000);
+    }
+
+    if (window.LockTarget()) {
+        BLooper *looper = nullptr;
+        window.Target(&looper);
+        looper->Quit(); /* unlocks and deletes it */
+    }
 }
 
 /* ------------------------------------------------------------ status bar */
@@ -412,17 +467,8 @@ ui_notify(int what)
         ui_emu_status(runctl_speed());
     } else if (what == UI_NOTIFY_SPEED)
         ui_emu_status(runctl_speed());
-    else if (what == UI_NOTIFY_MEDIA) {
-        /* The media menu refreshes a drive it changed itself; a CD-ROM the
-           guest changed (eject, tray) needs its menu and history updated. */
-        uint32_t cd = media_take_changed(MEDIA_CDROM);
-        for (int i = 0; cd; i++, cd >>= 1) {
-            if (cd & 1)
-                plat_cdrom_ui_update((uint8_t) i, 0);
-        }
-        for (int k = 0; k < MEDIA_KIND_MAX; k++)
-            (void) media_take_changed((media_kind_t) k);
-    }
+    else if (what == UI_NOTIFY_MEDIA)
+        haiku_media_changed();
 }
 
 } /* extern "C" */

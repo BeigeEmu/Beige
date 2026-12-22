@@ -20,6 +20,7 @@
  */
 #include <atomic> /* before the core headers: plat.h and video.h include it under C++ */
 #include <Button.h>
+#include <CheckBox.h>
 #include <LayoutBuilder.h>
 #include <ListItem.h>
 
@@ -40,12 +41,18 @@
 #include "haiku_harddrive_common.hpp"
 #include "haiku_icons.hpp"
 #include "haiku_settings_common.hpp"
+#include "haiku_settings_storage.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
 #include <beige/beige.h>
 #include <beige/hdd.h>
 #include <beige/hdd_audio.h>
+#include <beige/device.h>
+#include <beige/scsi.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
+#include <beige/qcow2.h>
 }
 
 enum : uint32 {
@@ -58,6 +65,7 @@ enum : uint32 {
     MSG_HD_NEW       = 'shnw',
     MSG_HD_EXISTING  = 'shex',
     MSG_HD_REMOVE    = 'shrm',
+    MSG_HD_SAFE      = 'shsf',
 };
 
 static bool
@@ -86,6 +94,10 @@ struct Disk {
     uint32      speed;
     uint32      audio;
     uint32      blocksize;
+    int         slot;  /* its place in hdd[], kept when others are removed */
+    uint8       safe_writes;
+    std::string data_file; /* qcow2_data_file */
+    std::string parent;    /* vhd_parent */
     std::string fn;
     char        vendor[9];
     char        model[41];
@@ -94,7 +106,7 @@ struct Disk {
 
 /* ---------------------------------------------------- the list's columns */
 
-static const char *const column_titles[] = { "Bus", "File", "Geometry", "Model" };
+static const char *const column_titles[] = { "Channel", "File", "Geometry", "Model" };
 static const float       column_share[]  = { 0.29f, 0.31f, 0.20f, 0.20f };
 static const int         COLUMNS         = 4;
 
@@ -207,6 +219,12 @@ public:
         existing     = new BButton("existing", "Existing…", new BMessage(MSG_HD_EXISTING));
         remove       = new BButton("remove", "Remove", new BMessage(MSG_HD_REMOVE));
 
+        /* Offered only where sync points wait for the host disk. */
+        safe_writes = new BCheckBox("safe_writes", "Safe writes (QCOW2): order every write on the host disk; slower",
+                                    new BMessage(MSG_HD_SAFE));
+        safe_writes->SetToolTip("Keeps the image consistent if the host crashes or loses power, and makes the guest's cache\n"
+                                "flushes wait until its data is on the host disk.");
+
         BLayoutBuilder::Group<>(this, B_VERTICAL)
             .SetInsets(B_USE_DEFAULT_SPACING)
             .AddGroup(B_VERTICAL, 0)
@@ -219,6 +237,7 @@ public:
                 .AddMenuField(speed->field, 0, 1)
                 .Add(configure, 2, 1, 2)
                 .AddMenuField(audio->field, 0, 2)
+                .Add(safe_writes, 0, 3, 4)
             .End()
             .AddGroup(B_HORIZONTAL)
                 .Add(new_disk)
@@ -241,6 +260,10 @@ public:
                 d.audio     = hdd[i].audio_profile;
                 d.blocksize = hdd[i].vhd_blocksize;
                 d.fn        = hdd[i].fn;
+                d.slot        = i;
+                d.safe_writes = hdd[i].safe_writes;
+                d.data_file   = hdd[i].qcow2_data_file;
+                d.parent      = hdd[i].vhd_parent;
                 snprintf(d.vendor, sizeof(d.vendor), "%s", hdd[i].custom_vendor);
                 snprintf(d.model, sizeof(d.model), "%s", hdd[i].custom_model);
                 snprintf(d.version, sizeof(d.version), "%s", hdd[i].custom_version);
@@ -259,6 +282,16 @@ public:
        decide who has each IDE channel: bring the names up to date. */
     void Show() override
     {
+        /* On SCSI, a model can belong to the controller it had before. */
+        for (Disk &d : disks) {
+            if (d.bus != HDD_BUS_SCSI)
+                continue;
+            const uint32 resolved = hdd_preset_resolve_for_scsi_controller(d.speed, ScsiController(d.channel));
+            if (resolved != d.speed) {
+                d.speed = resolved;
+                d.audio = 0;
+            }
+        }
         RefreshRows();
         RowChanged();
         SettingsPage::Show();
@@ -276,7 +309,7 @@ public:
 
         for (size_t i = 0; !changed && (i < disks.size()); i++) {
             const Disk        &d  = disks[i];
-            const hard_disk_t *hd = &hdd[i];
+            const hard_disk_t *hd = &hdd[d.slot];
             changed |= (hd->bus_type != d.bus);
             changed |= (list_channel(hd) != d.channel);
             changed |= (hd->tracks != d.tracks);
@@ -285,6 +318,7 @@ public:
             changed |= (hd->speed_preset != d.speed);
             changed |= (hd->audio_profile != d.audio);
             changed |= (hd->vhd_blocksize != d.blocksize);
+            changed |= (hd->safe_writes != d.safe_writes);
             changed |= (strcmp(hd->custom_vendor, d.vendor) != 0);
             changed |= (strcmp(hd->custom_model, d.model) != 0);
             changed |= (strcmp(hd->custom_version, d.version) != 0);
@@ -300,9 +334,10 @@ public:
 
         for (size_t i = 0; i < disks.size(); i++) {
             const Disk  &d  = disks[i];
-            hard_disk_t *hd = &hdd[i];
+            hard_disk_t *hd = &hdd[d.slot];
             hd->bus_type = d.bus;
-            hd->channel  = d.channel;
+            /* hdd[] has no "no channel": such a disk takes the first. */
+            hd->channel  = (d.channel == CHANNEL_NONE) ? 0 : d.channel;
             if (hd->bus_type == HDD_BUS_LPT) {
                 hd->lpt_bridge = hd->channel >> 2;
                 hd->channel &= 3;
@@ -317,7 +352,10 @@ public:
             snprintf(hd->custom_model, sizeof(hd->custom_model), "%s", d.model);
             snprintf(hd->custom_version, sizeof(hd->custom_version), "%s", d.version);
             strncpy(hd->fn, d.fn.c_str(), sizeof(hd->fn) - 1);
-            hd->priv = nullptr;
+            snprintf(hd->qcow2_data_file, sizeof(hd->qcow2_data_file), "%s", d.data_file.c_str());
+            snprintf(hd->vhd_parent, sizeof(hd->vhd_parent), "%s", d.parent.c_str());
+            hd->safe_writes = d.safe_writes ? 1 : 0;
+            hd->priv        = nullptr;
         }
     }
 
@@ -342,6 +380,9 @@ public:
                     if ((d != nullptr) && (value != CHANNEL_NONE)) {
                         d->channel = value;
                         RefreshRow(row);
+                        /* Another SCSI controller can take other models. */
+                        if (d->bus == HDD_BUS_SCSI)
+                            RowChanged();
                     }
                     return true;
                 }
@@ -363,9 +404,16 @@ public:
                     d->audio = message->GetInt32("value", 0);
                 return true;
 
+            case MSG_HD_SAFE:
+                if (d != nullptr)
+                    d->safe_writes = (safe_writes->Value() == B_CONTROL_ON) ? 1 : 0;
+                return true;
+
             case MSG_HD_CONFIGURE:
-                if ((d != nullptr) && generic_hdd(d->bus, d->speed))
-                    harddisk_identity_dialog(Window(), d->vendor, d->model, d->version);
+                if ((d != nullptr) && generic_hdd(d->bus, d->speed)) {
+                    const bool nec = (d->bus == HDD_BUS_SCSI) && hdd_scsi_controller_requires_nec_scsi1(ScsiController(d->channel));
+                    harddisk_identity_dialog(Window(), d->vendor, d->model, d->version, nec);
+                }
                 return true;
 
             case MSG_HD_NEW:
@@ -388,10 +436,42 @@ public:
     }
 
 private:
-    /* The channels taken, by all disks but the one given. */
-    BusTracking Tracking(int skip) const
+    /* The internal name of the controller of a SCSI channel's bus. */
+    static const char *ScsiController(int channel)
     {
-        BusTracking tracking;
+        bus_owner_t owners[SCSI_BUS_MAX];
+        const int   owned    = drives_scsi_plan(owners);
+        const int   scsi_bus = (channel >> 4) & 0x0f;
+        return ((channel != CHANNEL_NONE) && (scsi_bus < owned) && (owners[scsi_bus].device != nullptr))
+                   ? owners[scsi_bus].device->internal_name
+                   : nullptr;
+    }
+
+    /* The sector size of a disk: a SASI one's can be 256 bytes. */
+    static uint32 SectorSize(const Disk &d)
+    {
+        if (d.bus != HDD_BUS_SASI)
+            return 512;
+        hdd_image_info_t info;
+        memset(&info, 0, sizeof(info));
+        if ((hdd_image_probe(d.fn.c_str(), &info) == HDD_IMAGE_OK) && info.sector_size)
+            return info.sector_size;
+        return (image_is_hdi(d.fn.c_str()) || image_is_nhd(d.fn.c_str(), 0)) ? 256 : 512;
+    }
+
+    int FreeSlot() const
+    {
+        for (int i = 0; i < HDD_NUM; i++) {
+            if (std::none_of(disks.begin(), disks.end(), [i](const Disk &d) { return d.slot == i; }))
+                return i;
+        }
+        return -1;
+    }
+
+    /* The channels taken, by all disks but the one given. */
+    DiskBusTracking Tracking(int skip) const
+    {
+        DiskBusTracking tracking;
         tracking.AddSavedDrives();
         for (size_t i = 0; i < disks.size(); i++) {
             if ((int) i != skip)
@@ -415,8 +495,10 @@ private:
 
         const Disk &d = disks[row];
         char        geometry[128];
-        snprintf(geometry, sizeof(geometry), "%u, %u, %u (%u MiB)", (unsigned) d.tracks, (unsigned) d.hpc, (unsigned) d.spt,
-                 (unsigned) (((uint64) d.tracks * d.hpc * d.spt) >> 11));
+        const uint32 sector_size = SectorSize(d);
+        const uint64 bytes       = (uint64) d.tracks * d.hpc * d.spt * sector_size;
+        snprintf(geometry, sizeof(geometry), "%u/%u/%u (%u MiB)", (unsigned) d.tracks, (unsigned) d.hpc, (unsigned) d.spt,
+                 (unsigned) (((sector_size == 256) ? (bytes + 0xfffff) : bytes) >> 20));
 
         /* A file under the user's directory is shown relative to it. */
         std::string     file   = d.fn;
@@ -483,16 +565,24 @@ private:
         SetShown(channel->field, shown);
         SetShown(speed->field, shown);
         SetShown(audio->field, shown);
+        SetShown(safe_writes, shown && qcow2_syncs_to_disk() && image_is_qcow2(disks[row].fn.c_str(), 0));
         if (!shown) {
             SetShown(configure, false);
             return;
         }
 
-        const Disk &d = disks[row];
+        Disk &d = disks[row];
+        safe_writes->SetValue(d.safe_writes ? B_CONTROL_ON : B_CONTROL_OFF);
         bus->Select(d.bus);
         Harddrives::PopulateBusChannels(channel, d.bus, Tracking(row));
         channel->Select(d.channel);
-        Harddrives::PopulateSpeeds(speed, d.bus);
+        Harddrives::PopulateSpeeds(speed, d.bus, d.channel);
+        if (!speed->Has(d.speed)) {
+            /* Not a model for this controller. */
+            d.speed = 0;
+            d.audio = 0;
+            RefreshRow(row);
+        }
         speed->Select(d.speed);
         PopulateAudio(d.speed);
         audio->Select(d.audio);
@@ -502,20 +592,18 @@ private:
     }
 
     /* Qt's on_comboBoxBus_currentIndexChanged(): the disk moves to the next
-       free channel of the new bus, with the first model. */
+       free channel of the new bus, or to none. */
     void BusChosen(int row, int new_bus)
     {
         Disk &d = disks[row];
         if (new_bus == d.bus)
             return;
 
-        const BusTracking tracking = Tracking(row);
+        const DiskBusTracking tracking = Tracking(row);
         const uint8       next     = tracking.NextFree(new_bus);
 
         d.bus     = new_bus;
-        d.channel = (next == CHANNEL_NONE) ? 0 : next;
-        d.speed   = 0;
-        d.audio   = 0;
+        d.channel = next;
         RefreshRow(row);
         RowChanged();
     }
@@ -526,7 +614,7 @@ private:
             return;
 
         /* The dialog keeps a reference to it. */
-        const BusTracking tracking = Tracking(-1);
+        const DiskBusTracking tracking = Tracking(-1);
         HarddiskDialog   *dialog   = new HarddiskDialog(Window(), from_existing, tracking);
         if (dialog->Go() && dialog->Lock()) {
             Disk d;
@@ -541,6 +629,8 @@ private:
             d.speed     = dialog->Speed();
             d.audio     = 0;
             d.blocksize = 0;
+            d.slot        = FreeSlot();
+            d.safe_writes = 0;
             d.fn        = dialog->FileName();
             dialog->Unlock();
 
@@ -557,6 +647,7 @@ private:
     Choice           *channel;
     Choice           *speed;
     Choice           *audio;
+    BCheckBox        *safe_writes;
     BButton          *configure;
     BButton          *new_disk;
     BButton          *existing;

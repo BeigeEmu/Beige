@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
 #include <QFont>
 #include <QFontMetrics>
 #include <QFrame>
@@ -78,6 +79,12 @@ styleLedLabel(QLabel *lbl, bool lit)
 }
 
 } // namespace
+
+QString
+softKeyboardLayoutName(int layout)
+{
+    return QCoreApplication::translate("SoftKeyboardWindow", softKeyboardLayoutText(layout));
+}
 
 SoftKeyButton::SoftKeyButton(int keyIndex, SoftKeyboardWindow *owner, QWidget *parent)
     : QPushButton(parent)
@@ -348,9 +355,9 @@ SoftKeyboardWindow::rebuildButtons()
     if (keyFont.pointSize() > 8)
         keyFont.setPointSize(8);
 
-    buttons.reserve(spec.keys.size());
+    buttons.reserve(keyCount());
     int maxRow = 0;
-    for (int i = 0; i < spec.keys.size(); i++) {
+    for (int i = 0; i < keyCount(); i++) {
         const SoftKeySpec &k   = spec.keys[i];
         auto              *btn = new SoftKeyButton(i, this, gridHost);
         btn->setFont(keyFont);
@@ -514,7 +521,7 @@ SoftKeyboardWindow::releaseAllKeys()
 void
 SoftKeyboardWindow::sendKeyDown(int index)
 {
-    if ((index < 0) || (index >= spec.keys.size()))
+    if ((index < 0) || (index >= keyCount()))
         return;
     const uint16_t scan = spec.keys[index].scan;
     if (pc98Mode)
@@ -526,7 +533,7 @@ SoftKeyboardWindow::sendKeyDown(int index)
 void
 SoftKeyboardWindow::sendKeyUp(int index)
 {
-    if ((index < 0) || (index >= spec.keys.size()))
+    if ((index < 0) || (index >= keyCount()))
         return;
     const uint16_t scan = spec.keys[index].scan;
     if (pc98Mode)
@@ -551,7 +558,7 @@ SoftKeyboardWindow::releaseStickyModifiers()
 void
 SoftKeyboardWindow::toggleKeyLock(int index)
 {
-    if ((index < 0) || (index >= spec.keys.size()))
+    if ((index < 0) || (index >= keyCount()))
         return;
     if (spec.keys[index].kind == SoftKeyKind::MomentaryLock)
         return;
@@ -576,7 +583,7 @@ SoftKeyboardWindow::toggleKeyLock(int index)
 void
 SoftKeyboardWindow::onKeyMousePress(int index, QMouseEvent *event)
 {
-    if ((index < 0) || (index >= spec.keys.size()))
+    if ((index < 0) || (index >= keyCount()))
         return;
 
     if (event->button() == Qt::MiddleButton) {
@@ -631,7 +638,7 @@ SoftKeyboardWindow::onKeyMousePress(int index, QMouseEvent *event)
 void
 SoftKeyboardWindow::onKeyDoubleClick(int index, QMouseEvent *event)
 {
-    if ((event->button() == Qt::LeftButton) && (index >= 0) && (index < spec.keys.size())
+    if ((event->button() == Qt::LeftButton) && (index >= 0) && (index < keyCount())
         && (spec.keys[index].kind == SoftKeyKind::Modifier)) {
         stickyKeys.remove(index);
         lockedKeys.insert(index);
@@ -771,7 +778,7 @@ SoftKeyboardWindow::showContextMenu(const QPoint &globalPos, int keyIndex)
 {
     QMenu menu(this);
 
-    if ((keyIndex >= 0) && (keyIndex < spec.keys.size())
+    if ((keyIndex >= 0) && (keyIndex < keyCount())
         && (spec.keys[keyIndex].kind != SoftKeyKind::MomentaryLock)) {
         QAction *holdAct = menu.addAction(
             tr("Hold \"%1\" down").arg(QString::fromUtf8(spec.keys[keyIndex].name)));

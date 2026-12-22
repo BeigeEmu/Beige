@@ -290,6 +290,7 @@ add_library(ui STATIC
     qt_soundgain.ui
 
     qt_softkeyboard.hpp
+    softkeyboard_layouts.hpp
     qt_softkeyboard_layouts.cpp
     qt_softkeyboard.cpp
     qt_styleoverride.cpp
