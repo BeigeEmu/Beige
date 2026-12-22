@@ -630,6 +630,12 @@ expect(int x, int y, uint32_t base)
         gi = (v >> 2) & 0xf8;
         bi = (v << 3) & 0xf8;
     }
+    if (mode_bpp < 24) {
+        /* Each field widened by repeating its top bits, as the old code's ramp is indexed. */
+        ri |= ri >> 5;
+        gi |= (mode_bpp == 16) ? (gi >> 6) : (gi >> 5);
+        bi |= bi >> 5;
+    }
     return (pal(ri, 1) & 0xff0000) | (pal(gi, 1) & 0x00ff00) | (pal(bi, 1) & 0x0000ff);
 }
 

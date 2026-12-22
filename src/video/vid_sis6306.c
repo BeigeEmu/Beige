@@ -2212,8 +2212,10 @@ sis6306_core_timing(svga_t *svga)
             c->ext.hicolor_rgb = (bpp >= 24) && !(dev->ext_seq[0x0b] & 0x80);
             /* SR07 D2: the 24-bit palette corrects direct colour. The books
                say when clear, but every BIOS high-colour mode leaves it clear
-               with the VGA's 256-colour palette loaded: set, as it works. */
-            c->ext.hicolor_lut = !!(dev->ext_seq[0x07] & 0x04);
+               with the VGA's 256-colour palette loaded: set, as it works.
+               Each 5/6-bit field is widened by repeating its top bits before
+               the lookup, as the old code indexes the driver's ramp. */
+            c->ext.hicolor_lut = (dev->ext_seq[0x07] & 0x04) ? 2 : 0;
         }
     }
     svga->bpp = bpp;
