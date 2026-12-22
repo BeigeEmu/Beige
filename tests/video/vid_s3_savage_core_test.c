@@ -1626,6 +1626,80 @@ test_dac(void)
     seq(0x14, 0x00);
 }
 
+/* SR1B bit 3 (gamma): 15/16 bpp fields index the palette widened by repeating their top bits
+   (S3's driver loads an identity ramp and shows white as 255), 24/32 bpp bytes as they are. A
+   palette unlike any ramp tells the index apart. */
+static uint8_t gam[256][3];
+
+static uint32_t
+gamma_want(int bpp, uint32_t a)
+{
+    const uint8_t *m = sv->vram;
+    int            ri, gi, bi;
+
+    if (bpp == 16) {
+        const unsigned w = m[a] | (m[a + 1] << 8);
+        const unsigned r = w >> 11, g = (w >> 5) & 63, bl = w & 31;
+
+        ri = (r << 3) | (r >> 2);
+        gi = (g << 2) | (g >> 4);
+        bi = (bl << 3) | (bl >> 2);
+    } else {
+        bi = m[a];
+        gi = m[a + 1];
+        ri = m[a + 2];
+    }
+    return makecol32(gam[ri][0], gam[gi][1], gam[bi][2]) & 0xffffff;
+}
+
+static void
+test_gamma(void)
+{
+    static const struct {
+        const tm_t *t;
+        int         cr67, bpp;
+    } modes[] = { { &m800, 0x50, 16 }, { &m1024, 0xd0, 32 } };
+
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        const tm_t *t   = modes[i].t;
+        const int   bpp = modes[i].bpp;
+        const int   b   = bytes_of(bpp);
+        const int   off = t->hd * 8 * b / 8;
+        int         bad = 0;
+        char        what[64];
+
+        snprintf(what, sizeof(what), "gamma %s x %d", t->name, bpp);
+        set_mode(t, 1, modes[i].cr67, off, 0);
+        seq(0x1b, 0x18);
+        out(0x3c6, 0xff);
+        out(0x3c8, 0);
+        for (int k = 0; k < 256; k++) {
+            gam[k][0] = 255 - k;
+            gam[k][1] = (k * 7 + 3) & 255;
+            gam[k][2] = k ^ 0x5a;
+            for (int j = 0; j < 3; j++)
+                out(0x3c9, gam[k][j]);
+        }
+        run_frames(2);
+        CHECK(core()->ext.hicolor_lut == 2, "%s: hicolor_lut %d", what, core()->ext.hicolor_lut);
+        for (int y = 0; y < t->vd; y += 7)
+            for (int x = 0; x < t->hd * 8; x += 5) {
+                const uint32_t a = (uint32_t) y * off * 8 + (uint32_t) (x * b);
+                const uint32_t e = gamma_want(bpp, a);
+
+                if ((pixel(x, y) != e) && !bad++)
+                    CHECK(0, "%s at %d,%d: %06x not %06x", what, x, y, pixel(x, y), e);
+            }
+        checks++;
+        /* Gamma off: the plain colours again. */
+        seq(0x1b, 0x10);
+        run_frames(1);
+        CHECK(core()->ext.hicolor_lut == 0, "%s off: hicolor_lut %d", what, core()->ext.hicolor_lut);
+    }
+    seq(0x1b, 0x00);
+    load_pal();
+}
+
 /* ---- the CPU's window and the linear aperture ------------------------------------- */
 
 static void
@@ -1878,6 +1952,8 @@ main(int argc, char **argv)
             test_status2();
             test_mono();
             test_dac();
+            fill_vram();
+            test_gamma();
             test_seq_kept();
             test_latches();
         }
