@@ -47,6 +47,7 @@
 #include "haiku_settings.hpp"
 #include "haiku_settings_common.hpp"
 #include "haiku_settings_storage.hpp"
+#include "haiku_speedlight.hpp"
 
 extern "C" {
 #include <beige/beige.h>
@@ -196,7 +197,8 @@ SettingsWindow::SettingsWindow(BWindow *owner)
         page_list->AddItem(new SettingsIconItem(page->Name(), page_icon(page->Name())));
         cards->AddView(page);
     }
-    header = new PageHeader();
+    header      = new PageHeader();
+    speed_light = new SpeedLight();
 
     BButton *ok     = new BButton("ok", "OK", new BMessage(MSG_OK));
     BButton *cancel = new BButton("cancel", "Cancel", new BMessage(MSG_CANCEL));
@@ -211,6 +213,7 @@ SettingsWindow::SettingsWindow(BWindow *owner)
             .End()
         .End()
         .AddGroup(B_HORIZONTAL)
+            .Add(speed_light)
             .AddGlue()
             .Add(cancel)
             .Add(ok)
@@ -222,6 +225,7 @@ SettingsWindow::SettingsWindow(BWindow *owner)
        machine to offer devices for. */
     for (SettingsPage *page : pages)
         page->Start();
+    UpdateSpeedLight();
     page_list->Select(0);
     page_list->MakeFocus(true);
 
@@ -236,6 +240,17 @@ SettingsWindow::MachineChanged(int machine_id)
 {
     for (SettingsPage *page : pages)
         page->MachineChanged(machine_id);
+}
+
+/* After every change on the pages: the estimate costs nothing. */
+void
+SettingsWindow::UpdateSpeedLight()
+{
+    speed_machine_t m;
+
+    settings_machine_speed_query(m);
+    settings_display_speed_query(SettingsPage::CurrentMachine(), m);
+    speed_light->SetMachine(m);
 }
 
 void
@@ -271,11 +286,14 @@ SettingsWindow::MessageReceived(BMessage *message)
             Finish(false);
             break;
         case MSG_SETTINGS_IGNORE:
+            UpdateSpeedLight();
             break;
         default:
             for (SettingsPage *page : pages) {
-                if (page->Handle(message))
+                if (page->Handle(message)) {
+                    UpdateSpeedLight();
                     return;
+                }
             }
             BWindow::MessageReceived(message);
             break;

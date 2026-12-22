@@ -1850,7 +1850,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   UI was written against upstream's newer 86Box and uses Beige's `runctl.c` (its stand-in `haiku_runctl.cpp` is gone since
   2026-12-07) and the platform files of `src/sdl` and `src/plat` (`HAIKU_NATIVE_PATHS` leaves out what
   `src/haiku` has itself). Since 2026-12-22 it has what the Qt UI has (USB, PCMCIA, modems, Guest Tools, I/O boards,
-  the software keyboard, Sound Canvas and ALR panels, machine search, playlists, QCOW2 tools, all Preferences pages);
+  the software keyboard, Sound Canvas and ALR panels, machine search, playlists, QCOW2 tools, all Preferences pages,
+  the speed light, `haiku_speedlight.cpp`);
   put a new Qt feature there too. Still different: flat drive and device lists (Qt sorts and groups them), file
   panels without an "All files" choice, no guest input from secondary monitor windows, no update check and no VNC.
   `src/qt/softkeyboard_layouts.hpp` is shared by both and must stay free of Qt. Build the packages on beta6, not on
