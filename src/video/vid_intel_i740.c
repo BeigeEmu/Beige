@@ -827,6 +827,12 @@ i740_core_out(i740_t *dev, uint16_t addr, uint8_t val)
     else if ((addr == (crt + 5)) && (dev->cr_idx > 0x18)) {
         i740_core_crtc_ext(dev, val);
         return;
+    } else if ((addr == (crt + 5)) && (dev->cr_idx == 0x13) && (svga->crtc[0x13] != val)) {
+        /* The core reads CR13 a row at a time, but the GUI mode's pitch is the
+           timing hook's: taken again. */
+        vgacore_out(addr, val, svga);
+        svga_recalctimings(svga);
+        return;
     }
     vgacore_out(addr, val, svga);
 }
@@ -1638,11 +1644,22 @@ i740_core_timing(svga_t *svga)
         svga->bpp          = bpp;
         if (ilace) {
             /* The registers count the frame's lines here (the old code's
-               reading; no source says): a field is half of them. */
+               reading; no source says): a field is half of them. The ends,
+               compared on their low bits, are the frame's lines after the
+               starts. */
+            int vbe = (c->vblank_start & ~0xff) | cr[0x16];
+            int vse = (c->vsync_start & ~0x0f) | (cr[0x11] & 0x0f);
+
+            if (vbe <= c->vblank_start)
+                vbe += 0x100;
+            if (vse <= c->vsync_start)
+                vse += 0x10;
             c->vtotal >>= 1;
             c->vdispend >>= 1;
             c->vsync_start >>= 1;
             c->vblank_start >>= 1;
+            c->vblank_end = (vbe >> 1) & 0xff;
+            c->vsync_end  = (vse >> 1) & 0x0f;
         }
     } else {
         svga->bpp = 8;
