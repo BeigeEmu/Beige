@@ -278,6 +278,7 @@ typedef struct savage_t {
     int      core_tiled;   /* ... tiled (ext.fb_mapped, savage_core_fb_map()) */
     int      core_pri2x;   /* ... the Savage4's 2x stretch (PSFC 1/2): savage_core_pri2x_line() */
     int      core_bpp;     /* ... its depth (CR67, or PSIDF) */
+    int      core_vint;    /* the core's VGA retrace interrupt is out (CR11 4/5, with CR32 bit 4) */
     int      core_two_clk; /* ... two clocks a pixel (the Savage3D's CR67 20h/40h) */
     double   core_mul;     /* ... the dot clock against the PLL's */
     int      core_bytespp; /* ... bytes a pixel */
@@ -793,16 +794,16 @@ savage_primary_stride(savage_t *dev)
     return dev->streams[(0x81c8 - 0x8180) >> 2];
 }
 
-/* The primary stream's start: buffer 0 or 1 (MM81C0/81C4), chosen by MM81CC
-   bit 0 on the Savage3D and by MM81C0 bit 25 on the Savage4, whose addresses
-   take 25 bits. */
+/* The primary stream's start: buffer 0 or 1 (MM81C0/81C4), chosen by MM81C0's
+   PBS, bit 23 on the Savage3D (addresses 22:0; MM81CC bit 0 is reserved) and
+   bit 25 on the Savage4 (addresses 24:0). */
 static uint32_t
 savage_primary_start(savage_t *dev)
 {
     if (dev->chip == SAVAGE_4)
         return dev->pri_fb[(dev->pri_fb[0] & 0x02000000) ? 1 : 0] & 0x1fffff8;
 
-    return dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
+    return dev->streams[((dev->streams[(0x81c0 - 0x8180) >> 2] & 0x00800000) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
 }
 
 /* Whether the primary stream scans out a tiled surface, and its width in
@@ -1684,7 +1685,7 @@ savage_lpb_irq(const savage_t *dev)
 static void
 s3_savage_update_irq(savage_t *dev)
 {
-    if ((dev->svga.crtc[0x32] & 0x10) && ((dev->subsys_stat & dev->subsys_cntl) || savage_lpb_irq(dev)))
+    if ((dev->svga.crtc[0x32] & 0x10) && ((dev->subsys_stat & dev->subsys_cntl) || savage_lpb_irq(dev) || (dev->core && dev->core_vint)))
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
     else
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
@@ -2245,7 +2246,7 @@ s3_savage_recalctimings(svga_t *svga)
 
     /* DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], SR29 bit 2 = R[2]. */
     if (((svga->miscout >> 2) & 3) == 3) {
-        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((dev->chip == SAVAGE_4) ? ((svga->seqregs[0x29] & 0x10) << 2) : 0);
+        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((svga->seqregs[0x29] & 0x10) << 2); /* N bit 6: both chips */
         dev->clock.r    = ((svga->seqregs[0x12] >> 6) & 3) | (svga->seqregs[0x29] & 0x04);
         dev->clock.m    = svga->seqregs[0x13] | ((svga->seqregs[0x29] & 0x08) << 5);
         dev->clock.freq = (((double) dev->clock.m + 2) / (((double) dev->clock.n + 2) * (double) (1 << dev->clock.r))) * 14318184.0;
@@ -3200,9 +3201,14 @@ savage_status1(const savage_t *dev)
    both chips (86Box PR 9505: S3's Windows 2000 Savage4 driver hung
    in ring 0 on a word that never moved while an overlay window moved). */
 static uint32_t
-savage_status2(const savage_t *dev)
+savage_status2(savage_t *dev)
 {
-    return (dev->svga.vc & 0x7ff) | ((uint32_t) dev->vretrace_count << 11);
+    int hc;
+    int vc = dev->svga.vc;
+
+    if (dev->core)
+        vgacore_beam(&dev->svga, &hc, &vc);
+    return (vc & 0x7ff) | ((uint32_t) dev->vretrace_count << 11);
 }
 
 /* Savage3D: the BCI index of a register at MM48500-48CFF other than the

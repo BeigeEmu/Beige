@@ -26,17 +26,18 @@ savage_core_enh(const savage_t *dev)
     return (dev->svga.gdcreg[5] & 0x40) && (dev->svga.crtc[0x3a] & 0x10);
 }
 
-/* The display's depth and how the CRTC counts it: CR67 7:4, or on the Savage4 with the streams
-   processor on (CR67 3:2 = 01 or 11) MM8180 26:24 (PSIDF) once a driver wrote it. The
-   Savage3D's CR67 20h/40h count two clocks a pixel at 15/16 bpp (the BIOS doubles the
-   horizontal timings for 640x480x16), 30h/50h one: as the ViRGE's, the dot clock runs at
-   twice the PLL's and a pixel is two of its dots. */
+/* The display's depth and how the CRTC counts it: CR67 7:4, or MM8180 26:24 (PSIDF) once a
+   driver wrote it: on the Savage4 with the streams processor on (CR67 3:2 = 01 or 11, the old
+   code's reading), on the Savage3D with full streams (CR67 3:2 = 11: CR67's
+   colour field holds only with streams off). The Savage3D's CR67 20h/40h count two clocks a
+   pixel at 15/16 bpp (the BIOS doubles the horizontal timings for 640x480x16), 30h/50h one: as
+   the ViRGE's, the dot clock runs at twice the PLL's and a pixel is two of its dots. */
 static void
 savage_core_format(savage_t *dev)
 {
     svga_t *svga = &dev->svga;
 
-    if ((dev->chip == SAVAGE_4) && (svga->crtc[0x67] & 0x04) && dev->ps_ctrl_set) {
+    if (dev->ps_ctrl_set && ((dev->chip == SAVAGE_4) ? (svga->crtc[0x67] & 0x04) : ((svga->crtc[0x67] & 0x0c) == 0x0c))) {
         static const int psidf_bpp[8] = { 8, 32, 8, 15, 8, 16, 24, 32 };
 
         svga->bpp = psidf_bpp[(SREG(dev, 0x8180) >> 24) & 7];
@@ -54,9 +55,9 @@ savage_core_clock(svga_t *svga, int sel)
     double    hz;
 
     if (sel == 3) {
-        /* DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], SR29 bit 2 = R[2] (bit 3 M[8], and on
-           the Savage4 bit 4 N[6]), as the old code has it. */
-        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((dev->chip == SAVAGE_4) ? ((svga->seqregs[0x29] & 0x10) << 2) : 0);
+        /* DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], SR29 bit 2 = R[2], bit 3 M[8], bit 4
+           N[6] on both chips (the old code took N[6] on the Savage4 only). */
+        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((svga->seqregs[0x29] & 0x10) << 2);
         dev->clock.r    = ((svga->seqregs[0x12] >> 6) & 3) | (svga->seqregs[0x29] & 0x04);
         dev->clock.m    = svga->seqregs[0x13] | ((svga->seqregs[0x29] & 0x08) << 5);
         dev->clock.freq = (((double) dev->clock.m + 2) / (((double) dev->clock.n + 2) * (double) (1 << dev->clock.r))) * 14318184.0;
@@ -123,8 +124,9 @@ savage_core_timing(svga_t *svga)
     dev->core_pri2x = 0;
     c->line_render  = NULL;
 
-    /* Start address bits 16 and up: CR31 bits 4-5, CR51 bits 0-1, or CR69. */
-    c->ext.start_hi = (uint32_t) dev->ma_ext << 16;
+    /* Start address bits 16 and up: CR31 bits 4-5, CR51 bits 0-1, or CR69 (bits 4:0 on the
+       Savage3D's 8 MB, 6:0 on the Savage4's 32 MB). */
+    c->ext.start_hi = (uint32_t) (dev->ma_ext & ((dev->chip == SAVAGE_4) ? 0x7f : 0x1f)) << 16;
 
     /* CR5D and CR5E: bit 8 of the horizontal counts and bit 10 of the vertical ones; CR5D bit 3
        is bit 6 of the horizontal blanking's end (the old code's reading). */
@@ -136,6 +138,11 @@ savage_core_timing(svga_t *svga)
         c->hblank_start += 0x100;
     if (cr[0x5d] & 0x10)
         c->hsync_start += 0x100;
+    /* CR5F: bits 10:9 of the same four, for modes over 2048 characters. */
+    c->htotal += (cr[0x5f] & 0x03) << 9;
+    c->hdispend += ((cr[0x5f] >> 2) & 0x03) << 9;
+    c->hblank_start += ((cr[0x5f] >> 4) & 0x03) << 9;
+    c->hsync_start += ((cr[0x5f] >> 6) & 0x03) << 9;
     c->hblank_end      = (c->hblank_end & 0x3f) | ((cr[0x5d] & 0x08) << 3);
     c->hblank_end_mask = 0x7f;
     if (cr[0x5e] & 0x01)
@@ -148,8 +155,9 @@ savage_core_timing(svga_t *svga)
         c->vsync_start += 0x400 * vmul;
     if (cr[0x5e] & 0x40)
         c->line_compare += 0x400 * vmul;
-    /* The offset's bits 8-10: CR51 bits 4-6, else CR43 bit 2 (bit 8). An offset of 0 is 256. */
-    c->ext.row_hi = (cr[0x51] & 0x70) ? ((cr[0x51] & 0x70) << 4) : ((cr[0x43] & 0x04) << 6);
+    /* The offset's bits 8-9: CR51 bits 5:4 (CR51 bit 6 and CR43 bit 2, the old
+       code's, are reserved). An offset of 0 is 256. */
+    c->ext.row_hi = (cr[0x51] & 0x30) << 4;
     if (!(cr[0x13] | c->ext.row_hi))
         c->ext.row_step = 0x100 * c->ext.row_mul;
 
@@ -214,8 +222,8 @@ savage_core_timing(svga_t *svga)
             if ((pri_h > 0) && (pri_h < c->vdispend))
                 c->vdispend = pri_h;
 
-            /* The Savage4's MM8180 30:28 (PSFC) 1 and 2: the primary stream stretched 2x. */
-            if ((dev->chip == SAVAGE_4) && ((((SREG(dev, 0x8180) >> 28) & 7) == 1) || (((SREG(dev, 0x8180) >> 28) & 7) == 2))) {
+            /* MM8180 30:28 (PSFC) 1 and 2: the primary stream stretched 2x (both chips). */
+            if (((((SREG(dev, 0x8180) >> 28) & 7) == 1) || (((SREG(dev, 0x8180) >> 28) & 7) == 2))) {
                 dev->core_pri2x  = 1;
                 dev->pri2x_tiled = dev->core_tiled;
                 c->line_render   = savage_core_pri2x_line;
@@ -448,7 +456,8 @@ savage_core_pointer(svga_t *svga, int line, int draw)
 
     row    = line - dev->shown.y + dev->shown.yoff;
     cursor = dev->shown.ena && (line >= dev->shown.y) && (row < 64);
-    video  = dev->core_enh && (dev->ov.h > 0) && (line >= dev->ov.y) && (line < (dev->ov.y + dev->ov.h));
+    /* No secondary stream with the streams processor off (CR67 3:2 = 00). */
+    video  = dev->core_enh && (svga->crtc[0x67] & 0x0c) && (dev->ov.h > 0) && (line >= dev->ov.y) && (line < (dev->ov.y + dev->ov.h));
     if (!draw) {
         /* The line about to be drawn: where it is, for the change test, the secondary stream's
            keys and the 2x stretch. */
@@ -462,6 +471,16 @@ savage_core_pointer(svga_t *svga, int line, int draw)
     if (cursor)
         savage_core_cursor(dev, row);
     return 1;
+}
+
+/* The VGA retrace interrupt (CR11 bits 4/5), to INTA with CR32 bit 4 (s3_savage_update_irq()). */
+static void
+savage_core_irq(svga_t *svga, int out)
+{
+    savage_t *dev = (savage_t *) svga->priv;
+
+    dev->core_vint = out;
+    s3_savage_update_irq(dev);
 }
 
 /* The start of vertical retrace: the change marks age a frame (the old core's frame-end step). In
@@ -490,10 +509,11 @@ savage_core_init(savage_t *dev)
     svga_t    *svga = &dev->svga;
     vgacore_t *c;
 
-    /* No VGA retrace interrupt, as the old code: the vertical sync interrupt is MM8504's
-       (s3_savage_vblank_start()), INTA with CR32 bit 4. */
-    vgacore_init(svga, VGACORE_PACKED_C4 | VGACORE_NO_IRQ);
+    /* INTA: the VGA retrace interrupt (CR11 bits 4/5 with CR32 bit 4; the old code had none),
+       MM8504's (s3_savage_vblank_start()) and the engines'. */
+    vgacore_init(svga, VGACORE_PACKED_C4 | VGACORE_IRQ_LEVEL);
     c                    = (vgacore_t *) svga->vgacore;
+    c->irq_hook          = savage_core_irq;
     c->clock_hz          = savage_core_clock;
     c->timing_hook       = savage_core_timing;
     c->pointer           = savage_core_pointer;
