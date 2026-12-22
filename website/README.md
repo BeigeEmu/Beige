@@ -4,7 +4,7 @@ Static pages, no build step: open `index.html`, or serve this folder (`python -m
 
 - `assets/hardware.js` is generated from the device tables in `src/`. After adding machines or cards, run
   `python tools/website-hardware.py`. The home page's card counts follow it.
-- Release number: "0.3.8" is written in `index.html` (two buttons and one sentence). The links go to the latest release.
+- Release number: "0.3.8" is written in `index.html` (two buttons). The links go to the latest release.
 - Screenshots are WebP files in `assets/shots/`, listed in `screenshots.html`.
 - Publishing: `tools/publish-website.sh` shows what would change, `tools/publish-website.sh --push` publishes it to
   <https://beigeemu.github.io/>. The site is served from a public repository of its own, BeigeEmu/BeigeEmu.github.io
