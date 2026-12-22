@@ -64,6 +64,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 
 /* Run the 2D and 3D engines on one ordered accelerator worker */
@@ -649,10 +650,18 @@ typedef struct sis6306_t {
     uint32_t fast_page_start;
     uint32_t fast_page_flip_count;
     uint8_t  fast_page_valid;
+
+    /* The new VGA core (vid_vga_core.c), unless the old code is forced. */
+    int        core;
+    int        core_irq;   /* the core's vertical retrace interrupt is out */
+    int        core_frame; /* the frame the cursor below was taken over in */
+    hwcursor_t core_cur;   /* the cursor as this frame shows it */
+    uint8_t    irq_state;
 } sis6306_t;
 
 static void sis6306_accel_sync(sis6306_t *dev);
 static void sis6306_update_mappings(sis6306_t *dev);
+static void sis6306_core_start(sis6306_t *dev);
 
 
 static video_timings_t timing_sis6306 = {
@@ -712,7 +721,7 @@ sis6306_legacy_readb_nosync(sis6306_t *dev, uint32_t addr)
     uint32_t vram_addr;
 
     if (!sis6306_enhanced_window_addr(dev, addr, 0, &vram_addr))
-        return svga_read(addr, &dev->svga);
+        return dev->core ? vgacore_read(addr, &dev->svga) : svga_read(addr, &dev->svga);
 
     if (vram_addr == 0xffffffff)
         return 0xff;
@@ -762,7 +771,7 @@ sis6306_legacy_readw(uint32_t addr, void *priv)
     sis6306_accel_sync(dev);
 
     if (!sis6306_packed_graphics(dev))
-        return svga_readw(addr, &dev->svga);
+        return dev->core ? vgacore_readw(addr, &dev->svga) : svga_readw(addr, &dev->svga);
 
     if (sis6306_enhanced_window_span(dev, addr, 0, 2, &vram_addr)) {
         const uint8_t *p = &dev->svga.vram[vram_addr];
@@ -782,7 +791,7 @@ sis6306_legacy_readl(uint32_t addr, void *priv)
     sis6306_accel_sync(dev);
 
     if (!sis6306_packed_graphics(dev))
-        return svga_readl(addr, &dev->svga);
+        return dev->core ? vgacore_readl(addr, &dev->svga) : svga_readl(addr, &dev->svga);
 
     if (sis6306_enhanced_window_span(dev, addr, 0, 4, &vram_addr)) {
         const uint8_t *p = &dev->svga.vram[vram_addr];
@@ -804,7 +813,10 @@ sis6306_legacy_writeb_nosync(sis6306_t *dev, uint32_t addr, uint8_t val)
     uint32_t vram_addr;
 
     if (!sis6306_enhanced_window_addr(dev, addr, 1, &vram_addr)) {
-        svga_write(addr, val, &dev->svga);
+        if (dev->core)
+            vgacore_write(addr, val, &dev->svga);
+        else
+            svga_write(addr, val, &dev->svga);
         return;
     }
 
@@ -821,7 +833,7 @@ sis6306_standard_chain4_fast_eligible(const sis6306_t *dev)
 {
     const svga_t *svga = &dev->svga;
 
-    if (sis6306_packed_graphics(dev))
+    if (dev->core || sis6306_packed_graphics(dev))
         return 0;
     if (!(svga->gdcreg[0x06] & 0x01))
         return 0; /* Text/alpha mode */
@@ -1016,7 +1028,10 @@ sis6306_legacy_writew(uint32_t addr, uint16_t val, void *priv)
         }
 
 
-        svga_writew(addr, val, &dev->svga);
+        if (dev->core)
+            vgacore_writew(addr, val, &dev->svga);
+        else
+            svga_writew(addr, val, &dev->svga);
         return;
     }
 
@@ -1047,7 +1062,10 @@ sis6306_legacy_writel(uint32_t addr, uint32_t val, void *priv)
         }
 
 
-        svga_writel(addr, val, &dev->svga);
+        if (dev->core)
+            vgacore_writel(addr, val, &dev->svga);
+        else
+            svga_writel(addr, val, &dev->svga);
         return;
     }
 
@@ -1093,6 +1111,8 @@ sis6306_update_banks(sis6306_t *dev)
         svga->write_bank = (uint32_t) ((dev->segment0 >> 4) & 0x0f) << 16;
         svga->read_bank  = (uint32_t) (dev->segment0 & 0x0f) << 16;
     }
+    if (dev->core)
+        vgacore_path_changed(svga);
 }
 
 static uint32_t
@@ -1388,13 +1408,27 @@ sis6306_overlay_uv_base(const uint8_t *cr, int v_plane)
     return dword_address << 2;
 }
 
+/* The video's pixel as the DAC shows it: the old code's collected gamma
+   ramp, or on the core the palette when it corrects high colour (SR07 D2). */
+static uint32_t
+sis6306_overlay_gamma(const sis6306_t *dev, uint32_t rgb)
+{
+    if (dev->core) {
+        const svga_t *svga = &dev->svga;
+
+        if (!((const vgacore_t *) svga->vgacore)->ext.hicolor_lut)
+            return rgb;
+        return (svga->pallook[(rgb >> 16) & 0xff] & 0xff0000) | (svga->pallook[(rgb >> 8) & 0xff] & 0x00ff00) |
+               (svga->pallook[rgb & 0xff] & 0x0000ff);
+    }
+    return dev->gamma_active ? sis6306_gamma_rgb(dev, rgb) : rgb;
+}
+
 static void
-sis6306_overlay_scanline(svga_t *svga)
+sis6306_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width)
 {
     sis6306_t *dev = (sis6306_t *) svga->priv;
     const uint8_t *cr = dev->ext_crtc;
-    bitmap_t *dst = svga->monitor->target_buffer;
-    const int y = svga->displine;
     const int xstart = (int) cr[0x81] | ((int) (cr[0x83] & 7) << 8);
     const int xend   = (int) cr[0x82] | ((int) ((cr[0x83] >> 4) & 7) << 8);
     const int ystart = (int) cr[0x84] | ((int) (cr[0x86] & 7) << 8);
@@ -1413,19 +1447,14 @@ sis6306_overlay_scanline(svga_t *svga)
     const int format = (cr[0x93] >> 6) & 3;
     int left, right;
 
-    if (!(cr[0x98] & 2) || ((cr[0xa9] & 15) != 15) || !dst || !dst->dat ||
+    if (!(cr[0x98] & 2) || ((cr[0xa9] & 15) != 15) || !pixels ||
         !svga->vram || !stride || (planar_yuv420 && !uv_stride) ||
         !hfactor || xend <= xstart ||
-        yend <= ystart || y < ystart || y >= yend ||
-        y + svga->y_add < 0 || y + svga->y_add >= dst->h)
+        yend <= ystart || y < ystart || y >= yend)
         return;
 
     left  = (xstart > 0) ? xstart : 0;
-    right = (xend < svga->hdisp) ? xend : svga->hdisp;
-    if (left + svga->x_add < 0)
-        left = -svga->x_add;
-    if (right + svga->x_add > dst->w)
-        right = dst->w - svga->x_add;
+    right = (xend < width) ? xend : width;
     if (left >= right)
         return;
 
@@ -1438,9 +1467,6 @@ sis6306_overlay_scanline(svga_t *svga)
                             (uint64_t) sis6306_overlay_uv_base(cr, 0) + uv_row : 0;
     const uint64_t v_base = planar_yuv420 ?
                             (uint64_t) sis6306_overlay_uv_base(cr, 1) + uv_row : 0;
-    uint32_t *pixels = dst->line[y + svga->y_add];
-    if (!pixels)
-        return;
 
     for (int x = left; x < right; x++) {
         const uint32_t src_x = (uint32_t) (((uint64_t) (x - xstart) * hfactor) >> 6);
@@ -1500,7 +1526,7 @@ sis6306_overlay_scanline(svga_t *svga)
                                                  ((uint16_t) svga->vram[addr + 1] << 8));
             rgb = (format & 1) ? video_16to32[colour] : video_15to32[colour & 0x7fff];
         }
-        pixels[x + svga->x_add] = dev->gamma_active ? sis6306_gamma_rgb(dev, rgb) : rgb;
+        pixels[x] = sis6306_overlay_gamma(dev, rgb);
     }
 }
 
@@ -1531,12 +1557,10 @@ sis6326_key_range(uint32_t v, uint32_t lo, uint32_t hi,
 }
 
 static void
-sis6326_overlay_scanline(svga_t *svga, uint32_t line_addr)
+sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t line_addr)
 {
     sis6306_t *dev = (sis6306_t *) svga->priv;
     const uint8_t *cr = dev->ext_crtc;
-    bitmap_t *dst = svga->monitor->target_buffer;
-    const int y = svga->displine;
     const unsigned mode = cr[0xa9] & 15;
     const int xstart = (int) cr[0x81] | ((int) (cr[0x83] & 7) << 8);
     const int xend   = (int) cr[0x82] | ((int) ((cr[0x83] >> 4) & 7) << 8);
@@ -1559,26 +1583,18 @@ sis6326_overlay_scanline(svga_t *svga, uint32_t line_addr)
     const unsigned gbytes = ((unsigned) svga->bpp + 7) >> 3;
     int left, right;
 
-    if (!(cr[0x98] & 2) || !mode || !dst || !dst->dat || !svga->vram ||
+    if (!(cr[0x98] & 2) || !mode || !pixels || !svga->vram ||
         !stride || !hfactor || xend <= xstart || yend <= ystart ||
-        y < ystart || y >= yend ||
-        y + svga->y_add < 0 || y + svga->y_add >= dst->h)
+        y < ystart || y >= yend)
         return;
 
     left  = (xstart > 0) ? xstart : 0;
-    right = (xend < svga->hdisp) ? xend : svga->hdisp;
-    if (left + svga->x_add < 0)
-        left = -svga->x_add;
-    if (right + svga->x_add > dst->w)
-        right = dst->w - svga->x_add;
+    right = (xend < width) ? xend : width;
     if (left >= right)
         return;
 
     const uint32_t src_y = (uint32_t) (((uint64_t) (y - ystart) * vfactor) >> 6);
     const uint64_t base = (uint64_t) fb_addr + (uint64_t) src_y * stride;
-    uint32_t *pixels = dst->line[y + svga->y_add];
-    if (!pixels)
-        return;
 
     for (int x = left; x < right; x++) {
         const uint32_t src_x = (uint32_t) (((uint64_t) (x - xstart) * hfactor) >> 6);
@@ -1658,7 +1674,7 @@ sis6326_overlay_scanline(svga_t *svga, uint32_t line_addr)
             continue;
 
         if (ga || va) {
-            const uint32_t g = pixels[x + svga->x_add];
+            const uint32_t g = pixels[x];
             uint32_t out = 0;
             for (int c = 0; c < 24; c += 8) {
                 const unsigned v = (((g >> c) & 0xff) * ga + ((rgb >> c) & 0xff) * va) / 15;
@@ -1666,8 +1682,36 @@ sis6326_overlay_scanline(svga_t *svga, uint32_t line_addr)
             }
             rgb = out;
         }
-        pixels[x + svga->x_add] = dev->gamma_active ? sis6306_gamma_rgb(dev, rgb) : rgb;
+        pixels[x] = sis6306_overlay_gamma(dev, rgb);
     }
+}
+
+/* The video window over a displayed line y: pixels are its width display
+   pixels, line_addr the memory they come from. */
+static void
+sis6306_overlay(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t line_addr)
+{
+    const sis6306_t *dev = (const sis6306_t *) svga->priv;
+
+    if (dev->chip == SIS_CHIP_6326)
+        sis6326_overlay_line(svga, y, pixels, width, line_addr);
+    else if (svga->bpp >= 15 ||
+             (svga->bpp == 8 && (dev->ext_crtc[0xb6] & 0x04) &&
+              (dev->ext_crtc[0x98] & 0x40)))
+        sis6306_overlay_line(svga, y, pixels, width);
+}
+
+/* Is line y in the video window? */
+static int
+sis6306_overlay_on(const sis6306_t *dev, int y)
+{
+    const uint8_t *cr = dev->ext_crtc;
+    const int ystart = (int) cr[0x84] | ((int) (cr[0x86] & 7) << 8);
+    const int yend   = (int) cr[0x85] | ((int) ((cr[0x86] >> 4) & 7) << 8);
+
+    if (!(cr[0x98] & 2) || (y < ystart) || (y >= yend))
+        return 0;
+    return (dev->chip == SIS_CHIP_6326) ? !!(cr[0xa9] & 15) : ((cr[0xa9] & 15) == 15);
 }
 
 static void
@@ -1763,12 +1807,16 @@ sis6306_render_packed_base(svga_t *svga)
             pixels[x] = sis6306_gamma_rgb(dev, pixels[x]);
     }
 
-    if (dev->chip == SIS_CHIP_6326)
-        sis6326_overlay_scanline(svga, line_addr);
-    else if (svga->bpp >= 15 ||
-             (svga->bpp == 8 && (dev->ext_crtc[0xb6] & 0x04) &&
-              (dev->ext_crtc[0x98] & 0x40)))
-        sis6306_overlay_scanline(svga);
+    {
+        bitmap_t *dst = svga->monitor->target_buffer;
+        const int y = svga->displine;
+
+        if (dst && dst->dat && (y + svga->y_add >= 0) && (y + svga->y_add < dst->h) &&
+            dst->line[y + svga->y_add] && (svga->x_add >= 0) && (svga->x_add < dst->w))
+            sis6306_overlay(svga, y, dst->line[y + svga->y_add] + svga->x_add,
+                            (svga->hdisp < dst->w - svga->x_add) ? svga->hdisp : (dst->w - svga->x_add),
+                            line_addr);
+    }
 }
 
 static void
@@ -1827,6 +1875,10 @@ sis6306_update_display_start(sis6306_t *dev)
 {
     svga_t *svga = &dev->svga;
 
+    if (dev->core) {
+        sis6306_core_start(dev);
+        return;
+    }
     if ((dev->ext_seq[0x2f] & 0x10) && dev->fast_page_valid)
         svga->memaddr_latch = dev->fast_page_start & 0x1fffff;
     else
@@ -1851,7 +1903,10 @@ sis6306_fast_page_flip_latch(sis6306_t *dev)
         ((uint32_t) dev->ext_seq[0x31] << 8) |
         (uint32_t) dev->ext_seq[0x30];
     dev->fast_page_valid = 1;
-    dev->svga.memaddr_latch = dev->fast_page_start;
+    if (dev->core)
+        sis6306_core_start(dev);
+    else
+        dev->svga.memaddr_latch = dev->fast_page_start;
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
     dev->fast_page_flip_count++;
 }
@@ -2010,6 +2065,276 @@ sis6306_recalctimings(svga_t *svga)
     sis6306_update_display_start(dev);
 }
 
+/* ------------------------------------------------------------------------ */
+/* The new VGA core                                                         */
+/* ------------------------------------------------------------------------ */
+
+/* A register of the card's own that changes the display: on the new core
+   the beam's line so far is drawn the old way first. */
+static void
+sis6306_recalc(sis6306_t *dev)
+{
+    if (dev->core)
+        vgacore_catch_up(&dev->svga);
+    svga_recalctimings(&dev->svga);
+}
+
+/* The dot clock for Misc Output bits 3:2: 00 the 25 MHz register set, 01 the
+   28 MHz one, 11 the internal one (SR38 D[1:0] only chooses the set the CPU
+   reaches). SR07 D4 halves the extended (internal) clock. */
+static double
+sis6306_core_clock(svga_t *svga, int sel)
+{
+    const sis6306_t *dev  = (const sis6306_t *) svga->priv;
+    const unsigned   bank = (sel == 3) ? 0 : (unsigned) (sel + 1);
+    double           hz   = (bank < 3) ? sis6306_vclk_hz(dev, bank) : 0.0;
+
+    if (hz <= 0.0)
+        return (sel & 1) ? 28322000.0 : 25175000.0;
+    if ((bank == 0) && (dev->ext_seq[0x07] & 0x10))
+        hz /= 2.0;
+    return hz;
+}
+
+/* The start address: CR0C/CR0D, SR27 D[3:0] (bits 19:16) and on the 530
+   SR26 D0 (bit 20). With the fast page flip on (SR2F D4), the address the
+   last write to SR32 latched (the core takes it at vertical retrace). */
+static void
+sis6306_core_start(sis6306_t *dev)
+{
+    vgacore_t     *c  = (vgacore_t *) dev->svga.vgacore;
+    const uint8_t *cr = dev->svga.crtc;
+    uint32_t       hi;
+
+    if (!c)
+        return;
+    hi = ((uint32_t) ((dev->chip == SIS_CHIP_6326) ? 0 : (dev->ext_seq[0x26] & 0x01)) << 20) |
+         ((uint32_t) (dev->ext_seq[0x27] & 0x0f) << 16);
+    c->ext.start_hi  = hi;
+    c->ext.start_add = 0;
+    if ((dev->ext_seq[0x2f] & 0x10) && dev->fast_page_valid)
+        c->ext.start_add = (int) (dev->fast_page_start & 0x1fffff) - (int) (hi | ((uint32_t) cr[0x0c] << 8) | cr[0x0d]);
+}
+
+/* The accelerator threads, the 3D GPU lane and the card's own windows mark
+   the 4 KB pages they write in changedvram[]: once a frame they are given
+   to the core (and cleared). */
+static void
+sis6306_core_dirty(sis6306_t *dev)
+{
+    svga_t        *svga  = &dev->svga;
+    const uint32_t pages = svga->vram_max >> 12;
+
+    for (uint32_t pg = 0; pg < pages; pg++) {
+        if (svga->changedvram[pg] && __atomic_exchange_n(&svga->changedvram[pg], 0, __ATOMIC_RELAXED)) {
+            for (uint32_t a = pg << 12; a < ((pg + 1) << 12); a += 1024)
+                vgacore_mark(svga, a);
+        }
+    }
+}
+
+static void
+sis6306_core_timing(svga_t *svga)
+{
+    sis6306_t     *dev    = (sis6306_t *) svga->priv;
+    vgacore_t     *c      = (vgacore_t *) svga->vgacore;
+    const uint8_t  mode   = dev->ext_seq[0x06];
+    const uint8_t  vext   = dev->ext_seq[0x0a];
+    const uint8_t  hext   = dev->ext_seq[0x12];
+    const int      packed = !!(mode & 0x1e);
+    const int      gfx    = packed || (svga->gdcreg[6] & 1);
+    const int      vmul   = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+    int            bpp    = 8;
+
+    /* SR0A: bit 10 of the vertical counts; D[7:4] the offset's bits 11:8. */
+    if (vext & 0x01)
+        c->vtotal += 0x400 * vmul;
+    if (vext & 0x02)
+        c->vdispend += 0x400 * vmul;
+    if (vext & 0x04)
+        c->vblank_start += 0x400 * vmul;
+    if (vext & 0x08)
+        c->vsync_start += 0x400 * vmul;
+    c->ext.row_hi = (vext & 0xf0) << 4;
+
+    /* SR12: bit 8 of the horizontal total, display end, blank start and
+       retrace start; D4 bit 6 of the blank end. */
+    if (hext & 0x01)
+        c->htotal += 0x100;
+    if (hext & 0x02)
+        c->hdispend += 0x100;
+    if (hext & 0x04)
+        c->hblank_start += 0x100;
+    if (hext & 0x08)
+        c->hsync_start += 0x100;
+    if (hext & 0x10) {
+        c->hblank_end |= 0x40;
+        c->hblank_end_mask = 0x7f;
+    }
+
+    /* SR38 D2: the line compare is off. */
+    if (dev->ext_seq[0x38] & 0x04)
+        c->line_compare = 0x7fff;
+
+    sis6306_core_start(dev);
+
+    /* The SiS BIOS starts the horizontal blanking at the last displayed
+       character (CR02 = CR01) for a whole picture, as the S3 BIOSes do: the
+       blanking never covers the display. */
+    c->ext.spare_disp = 1;
+    if (c->hblank_start == (c->hdispend - 1))
+        c->hblank_start++;
+
+    /* SR06 D5: interlaced graphics. The offset is the two fields' stride. */
+    c->ext.ilace = gfx && !!(mode & 0x20);
+    if (c->ext.ilace)
+        c->ext.row_mul = 1;
+
+    /* The enhanced modes (SR06 D[4:1]): packed pixels, a byte or more a dot,
+       straight to the DAC. */
+    if (packed) {
+        if ((dev->chip != SIS_CHIP_6326) && (dev->ext_seq[0x09] & 0x80))
+            bpp = 32;
+        else if (mode & 0x10)
+            bpp = 24;
+        else if (mode & 0x08)
+            bpp = 16;
+        else if (mode & 0x04)
+            bpp = 15;
+        c->ext.gfx        = 1;
+        c->ext.pix8       = 3;
+        c->ext.chain4     = 1;
+        c->ext.packed     = 1;
+        c->ext.dword      = 1;
+        if (bpp > 8) {
+            c->ext.hicolor = bpp;
+            /* SR0B D7 clear: red, green, blue in byte order. */
+            c->ext.hicolor_rgb = (bpp >= 24) && !(dev->ext_seq[0x0b] & 0x80);
+            /* SR07 D2: the 24-bit palette corrects direct colour. The books
+               say when clear, but every BIOS high-colour mode leaves it clear
+               with the VGA's 256-colour palette loaded: set, as it works.
+               Each 5/6-bit field is widened by repeating its top bits before
+               the lookup, as the old code indexes the driver's ramp. */
+            c->ext.hicolor_lut = (dev->ext_seq[0x07] & 0x04) ? 2 : 0;
+        }
+    }
+    svga->bpp = bpp;
+    vgacore_set_ramdac_type(svga, c->ext.hicolor_lut ? RAMDAC_8BIT : RAMDAC_6BIT);
+}
+
+/* A display dot d of the line (one pixel in the enhanced modes), or NULL. */
+static uint32_t *
+sis6306_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* Row row of the 64x64 cursor: two bits a pixel, AND then XOR, 16 bytes a row. */
+static void
+sis6306_core_cursor(sis6306_t *dev, int row)
+{
+    svga_t           *svga = &dev->svga;
+    const vgacore_t  *c    = (const vgacore_t *) svga->vgacore;
+    const hwcursor_t *h    = &dev->core_cur;
+    const uint32_t    col0 = sis6306_cursor_color(dev, 0);
+    const uint32_t    col1 = sis6306_cursor_color(dev, 1);
+    const uint32_t    addr = h->addr + (uint32_t) row * 16;
+
+    for (int x = 0; x < 64; x++) {
+        const uint16_t bits = ((uint16_t) svga->vram[(addr + (x >> 3) * 2) & svga->vram_mask] << 8) |
+                              svga->vram[(addr + (x >> 3) * 2 + 1) & svga->vram_mask];
+        const int      sh   = 14 - ((x & 7) * 2);
+        const int      a    = (bits >> (sh + 1)) & 1;
+        const int      xr   = (bits >> sh) & 1;
+        const int      px   = h->x - h->xoff + x;
+
+        if (a && !xr)
+            continue;
+        for (int d = px * c->dot_div; d < (px + 1) * c->dot_div; d++) {
+            uint32_t *o = sis6306_core_dot(svga, d);
+
+            if (o == NULL)
+                continue;
+            if (!a)
+                *o = xr ? col1 : col0;
+            else
+                *o ^= 0x00ffffff;
+        }
+    }
+}
+
+/* The pointer hook: the cursor and the video window are drawn over the
+   core's line, which is then never skipped as unchanged. Once a frame the
+   cursor is latched and the pages the card wrote itself are marked. */
+static int
+sis6306_core_pointer(svga_t *svga, int line, int draw)
+{
+    sis6306_t       *dev = (sis6306_t *) svga->priv;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        ov  = sis6306_overlay_on(dev, line);
+    int              row = -1;
+
+    if (dev->core_frame != c->frame) {
+        dev->core_frame = c->frame;
+        sis6306_core_dirty(dev);
+        sis6306_update_cursor(dev);
+        dev->core_cur = svga->hwcursor;
+    }
+    if (dev->core_cur.ena && dev->cursor_pattern_valid && (line >= dev->core_cur.y) &&
+        ((line - dev->core_cur.y) < (64 - dev->core_cur.yoff)))
+        row = line - dev->core_cur.y;
+
+    if (!draw)
+        return (row >= 0) || ov;
+
+    if (ov && (svga->hdisp > 0)) {
+        const int w   = svga->hdisp;
+        uint32_t *buf = (uint32_t *) malloc(w * sizeof(uint32_t));
+
+        if (buf) {
+            for (int x = 0; x < w; x++) {
+                const uint32_t *o = sis6306_core_dot(svga, x * c->dot_div);
+
+                buf[x] = o ? *o : 0;
+            }
+            sis6306_overlay(svga, line, buf, w, (vgacore_char_addr(svga, 0) << 2) & svga->vram_mask);
+            for (int x = 0; x < w; x++) {
+                for (int d = x * c->dot_div; d < (x + 1) * c->dot_div; d++) {
+                    uint32_t *o = sis6306_core_dot(svga, d);
+
+                    if (o)
+                        *o = buf[x];
+                }
+            }
+            free(buf);
+        }
+    }
+    if (row >= 0)
+        sis6306_core_cursor(dev, row);
+    return 1;
+}
+
+/* The core's vertical retrace interrupt (CR11 D[5:4]): INTA# on the 6326
+   and the 5597 (the 530 has no interrupt pin). */
+static void
+sis6306_core_irq(svga_t *svga, int out)
+{
+    sis6306_t *dev = (sis6306_t *) svga->priv;
+
+    dev->core_irq = out;
+    if (out)
+        pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
+    else
+        pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
+}
+
 static void
 sis6306_update_graphics_mode(sis6306_t *dev)
 {
@@ -2024,7 +2349,7 @@ sis6306_update_graphics_mode(sis6306_t *dev)
     if (!packed)
         dev->svga.bpp = 8;
 
-    svga_recalctimings(&dev->svga);
+    sis6306_recalc(dev);
 
     /*
      * Entering SiS packed 256-colour mode must expose all eight pixel bits
@@ -2038,7 +2363,7 @@ sis6306_update_graphics_mode(sis6306_t *dev)
      * guest writes to 3C6 remain fully honoured, preserving real PEL-mask
      * behaviour instead of forcing FF continuously.
      */
-    if (packed && (dev->svga.bpp == 8) && (!old_packed || (old_bpp != 8)))
+    if (!dev->core && packed && (dev->svga.bpp == 8) && (!old_packed || (old_bpp != 8)))
         dev->svga.dac_mask = 0xff;
 
     if ((old_bpp >= 15) && (dev->svga.bpp < 15)) {
@@ -2099,9 +2424,10 @@ sis6306_gamma_dac_entry(sis6306_t *dev, unsigned index)
 static void
 sis6306_out(uint16_t addr, uint8_t val, void *priv)
 {
-    sis6306_t *dev  = (sis6306_t *) priv;
-    svga_t    *svga = &dev->svga;
-    uint8_t    old;
+    sis6306_t     *dev  = (sis6306_t *) priv;
+    svga_t        *svga = &dev->svga;
+    const uint16_t raw  = addr; /* the core decodes 3Bx/3Dx itself */
+    uint8_t        old;
 
     if ((((addr & 0xfff0) == 0x03d0) || ((addr & 0xfff0) == 0x03b0)) &&
         !(svga->miscout & 1))
@@ -2113,6 +2439,40 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
 	 */
     if ((addr == 0x03c0) || (addr == 0x03c2) || (addr == 0x03cf))
         sis6306_accel_sync(dev);
+
+    if (dev->core) {
+        switch (addr) {
+            case 0x03c4:
+                /* All eight index bits: the extended registers. */
+                svga->seqaddr = val;
+                return;
+            case 0x03c5:
+                if (svga->seqaddr < 0x05) {
+                    vgacore_out(raw, val, svga);
+                    return;
+                }
+                break;
+            case 0x03c6:
+            case 0x03c8:
+            case 0x03c9:
+                vgacore_out(raw, val, svga);
+                return;
+            case 0x03d5:
+                if (dev->sis_crtc_index < 0x20) {
+                    sis6306_accel_sync(dev);
+                    if (svga->crtcreg <= 0x18) {
+                        vgacore_out(raw, val, svga);
+                        if ((svga->crtcreg == 0x0c) || (svga->crtcreg == 0x0d))
+                            sis6306_core_start(dev);
+                    } else
+                        svga->crtc[svga->crtcreg] = val; /* CR19-CR1F: signature read-back */
+                    return;
+                }
+                break;
+            default:
+                break;
+        }
+    }
 
     switch (addr) {
         case 0x03c8:
@@ -2184,8 +2544,11 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
                     const uint8_t index = dev->sis_crtc_index;
                     if (dev->ext_crtc[index] != val &&
                         ((index >= 0x81 && index <= 0x98) || index == 0xa9 ||
-                         (index >= 0xb6 && index <= 0xbe)))
+                         (index >= 0xb6 && index <= 0xbe))) {
                         svga->fullchange = svga->monitor->mon_changeframecount;
+                        if (dev->core)
+                            vgacore_invalidate(svga); /* the video window moved */
+                    }
                     dev->ext_crtc[index] = val;
                 }
                 return;
@@ -2253,7 +2616,7 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
                             dev->vclk_regs[bank][slot] = val;
                             if (slot != 0)
                                 dev->vclk_written[bank] |= (uint8_t) (1U << (slot - 1));
-                            svga_recalctimings(svga);
+                            sis6306_recalc(dev);
                         }
                     }
 
@@ -2268,13 +2631,16 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
                                          !!(val & 0x01), !!(val & 0x02));
                     }
 
-                    if ((index == 0x06) && ((old_ext ^ val) & 0x5e))
+                    if ((index == 0x06) && ((old_ext ^ val) & (dev->core ? 0x7e : 0x5e)))
                         sis6306_update_graphics_mode(dev);
                     if ((index == 0x09) && ((old_ext ^ val) & 0x80))
                         sis6306_update_graphics_mode(dev);
-                    if (((index == 0x0a) || (index == 0x12)) &&
+                    if (((index == 0x0a) || (index == 0x12) ||
+                         (dev->core && ((index == 0x07) || (index == 0x0b) ||
+                                        (index == 0x26) || (index == 0x27) ||
+                                        (index == 0x2f) || (index == 0x38)))) &&
                         (old_ext != val))
-                        svga_recalctimings(svga);
+                        sis6306_recalc(dev);
                     if ((index == 0x0b) && (old_ext != val)) {
                         if ((old_ext ^ val) & 0x08)
                             sis6306_update_banks(dev);
@@ -2324,19 +2690,31 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
             break;
     }
 
-    svga_out(addr, val, svga);
+    if (dev->core)
+        vgacore_out(raw, val, svga);
+    else
+        svga_out(addr, val, svga);
 }
 
 static uint8_t
 sis6306_in(uint16_t addr, void *priv)
 {
-    sis6306_t *dev  = (sis6306_t *) priv;
-    svga_t    *svga = &dev->svga;
+    sis6306_t     *dev  = (sis6306_t *) priv;
+    svga_t        *svga = &dev->svga;
+    const uint16_t raw  = addr; /* the core decodes 3Bx/3Dx itself */
 
     if ((((addr & 0xfff0) == 0x03d0) || ((addr & 0xfff0) == 0x03b0)) &&
         !(svga->miscout & 1))
         addr ^= 0x60;
 
+    if (dev->core) {
+        if ((addr == 0x03c4))
+            return svga->seqaddr;
+        if ((addr == 0x03c5) && (svga->seqaddr < 0x05))
+            return vgacore_in(raw, svga);
+        if ((addr == 0x03d5) && (dev->sis_crtc_index < 0x20))
+            return (svga->crtcreg <= 0x18) ? vgacore_in(raw, svga) : svga->crtc[svga->crtcreg];
+    }
 
     switch (addr) {
         case 0x03cb: {
@@ -2487,10 +2865,7 @@ sis6306_in(uint16_t addr, void *priv)
             break;
     }
 
-    {
-        uint8_t ret = svga_in(addr, svga);
-        return ret;
-    }
+    return dev->core ? vgacore_in(raw, svga) : svga_in(addr, svga);
 }
 
 static uint8_t
@@ -8524,10 +8899,11 @@ sis6306_init(const device_t *info)
         video_inform_card(&dev->svga.timing, &timing_sis6306, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
 
+    dev->core = !vgacore_legacy_forced();
     svga_init(info, &dev->svga, dev, dev->vram_size,
-              sis6306_recalctimings,
+              dev->core ? NULL : sis6306_recalctimings,
               sis6306_in, sis6306_out,
-              sis6306_hwcursor_draw, NULL);
+              dev->core ? NULL : sis6306_hwcursor_draw, NULL);
 
     if ((dev->chip == SIS_CHIP_6326) && !dev->sis5597) {
         /* Room for the system memory texture slots past the frame buffer
@@ -8553,8 +8929,23 @@ sis6306_init(const device_t *info)
         }
     }
 
-    dev->svga.conv_16to32 = sis6306_gamma_conv_16to32;
-    dev->svga.line_compare = sis6306_line_compare;
+    if (dev->core) {
+        vgacore_t *c;
+
+        /* The 530 has no interrupt pin. */
+        vgacore_init(&dev->svga, (dev->chip == SIS_CHIP_6326) ? 0 : VGACORE_NO_IRQ);
+        c              = (vgacore_t *) dev->svga.vgacore;
+        c->card        = dev;
+        c->clock_hz    = sis6306_core_clock;
+        c->timing_hook = sis6306_core_timing;
+        c->pointer     = sis6306_core_pointer;
+        if (dev->chip == SIS_CHIP_6326)
+            c->irq_hook = sis6306_core_irq;
+        dev->core_frame = -1;
+    } else {
+        dev->svga.conv_16to32 = sis6306_gamma_conv_16to32;
+        dev->svga.line_compare = sis6306_line_compare;
+    }
 
     /*
      * Replace only the legacy-memory callbacks.  Standard VGA modes still
@@ -8683,6 +9074,8 @@ sis6306_close(void *priv)
     free(dev->d3_queue);
     free(dev->r180_finish_tsc);
 
+    if (dev->core)
+        vgacore_close(&dev->svga);
     svga_close(&dev->svga);
     free(dev);
 }
@@ -8699,6 +9092,8 @@ sis6306_force_redraw(void *priv)
 {
     sis6306_t *dev = (sis6306_t *) priv;
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+    if (dev->core)
+        vgacore_invalidate(&dev->svga);
 }
 
 static const device_config_t sis6306_config[] = {

@@ -4409,6 +4409,17 @@ v1aud-dos`, F8 ->
   Format 15:14 a VCLK postscale (inferred to matter nowhere: its drivers write 0). 3B0h-3BFh stay installed on the core.
   The 2D/3D engines, host data, display lists, V-Port and the GPU lane's read-back mark or invalidate what they write.
   Test: Laguna.VgaCore, Laguna.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Cirrus Laguna 2026-12-22.md`.
+  2026-12-22 (branch `vga-sis6326`): the SiS 6326 (PCI, AGP, the M747's on-board), the 530/620's 6306 and the 5597/5598's
+  VGA on the core (`sis6306_core_*` in `vid_sis6306.c`; `dev->core`). The timing hook takes SR0A/SR12's extended counts,
+  SR06 D5 interlace (a write that changes it recomputes the timing), SR38 D2 (no line compare), CR02 = CR01 as `spare_disp`,
+  and the enhanced modes (SR06 D[4:1]; the 530's 32 bpp by SR09 D7) as packed pixels; SR0B D7 clear is red first. SR07 D2
+  is the reverse of the books: *set*, the palette corrects high colour (`hicolor_lut` 2, the fields widened as the old
+  code indexed the driver's ramp; every BIOS high-colour mode leaves it clear with a 6-bit palette, SiS's Windows driver
+  sets it with an identity ramp). Start bits from SR27/SR26; banks by SR0B D3. Cursor and video window through the
+  pointer hook (`sis6306_overlay_line()`/`sis6326_overlay_line()`, shared with the old code), the retrace interrupt to
+  INTA. The card decodes 3A0h-3DFh by the PCI I/O enable alone, so 3B0h-3BFh needed nothing. Old-core bug found: VESA
+  10Dh/10Fh (SR01 bit 3) shown as 640 single pixels. Text modes are 720 wide on the core (9-dot characters), 640 on the
+  old. Tests: SiS6326.VgaCore, SiS6326.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - SiS 6326 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
