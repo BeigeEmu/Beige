@@ -858,9 +858,12 @@ test_line_compare(void)
 {
     mode(640, 480, 8);
     start_at(0x40000);
+    crtc(0x07, crtc_in(0x07) & ~0x10);
+    crtc(0x09, crtc_in(0x09) & ~0x40);
     crtc(0x18, 99);
     run_frames(2);
-    CHECK(pixel(10, 101) == expect(10, 0, 0), "line compare: line 101 is %06X, want %06X", pixel(10, 101), expect(10, 0, 0));
+    CHECK(pixel(10, 100) == expect(10, 0, 0), "line compare: line 100 is %06X, want %06X", pixel(10, 100), expect(10, 0, 0));
+    CHECK(pixel(10, 101) == expect(10, 1, 0), "line compare: line 101 is %06X, want %06X", pixel(10, 101), expect(10, 1, 0));
     seq(0x38, 0x04);
     run_frames(2);
     CHECK(pixel(10, 101) == expect(10, 101, 0x40000), "SR38 D2: line 101 is %06X, want %06X", pixel(10, 101),
