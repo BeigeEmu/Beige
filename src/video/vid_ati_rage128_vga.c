@@ -58,6 +58,8 @@ rage128_aper_read(uint32_t addr, void *priv)
         rage128_synctel_cpu_read(dev, addr, 1);
     if (dev->gpu)
         rage128_gpu_cpu_access(dev, addr, 1, 0);
+    if (dev->core)
+        cycles -= video_timing_get(&dev->svga.timing)->read_b; /* the core's _at access charges nothing */
     return dev->core ? vgacore_read_at(&dev->svga, addr) : svga_read_linear(addr, &dev->svga);
 }
 
@@ -71,6 +73,8 @@ rage128_aper_readw(uint32_t addr, void *priv)
         rage128_synctel_cpu_read(dev, addr, 2);
     if (dev->gpu)
         rage128_gpu_cpu_access(dev, addr, 2, 0);
+    if (dev->core)
+        cycles -= video_timing_get(&dev->svga.timing)->read_w; /* the core's _at access charges nothing */
     return dev->core ? vgacore_readw_at(&dev->svga, addr) : svga_readw_linear(addr, &dev->svga);
 }
 
@@ -84,6 +88,8 @@ rage128_aper_readl(uint32_t addr, void *priv)
         rage128_synctel_cpu_read(dev, addr, 4);
     if (dev->gpu)
         rage128_gpu_cpu_access(dev, addr, 4, 0);
+    if (dev->core)
+        cycles -= video_timing_get(&dev->svga.timing)->read_l; /* the core's _at access charges nothing */
     return dev->core ? vgacore_readl_at(&dev->svga, addr) : svga_readl_linear(addr, &dev->svga);
 }
 
@@ -97,9 +103,10 @@ rage128_aper_write(uint32_t addr, uint8_t val, void *priv)
         rage128_synctel_cpu_write(dev, addr, 1);
     if (dev->gpu)
         rage128_gpu_cpu_access(dev, addr, 1, 1);
-    if (dev->core)
+    if (dev->core) {
+        cycles -= video_timing_get(&dev->svga.timing)->write_b; /* the core's _at access charges nothing */
         vgacore_write_at(&dev->svga, addr, val);
-    else
+    } else
         svga_write_linear(addr, val, &dev->svga);
     r128_vram_hnew_all(dev);
 }
@@ -114,9 +121,10 @@ rage128_aper_writew(uint32_t addr, uint16_t val, void *priv)
         rage128_synctel_cpu_write(dev, addr, 2);
     if (dev->gpu)
         rage128_gpu_cpu_access(dev, addr, 2, 1);
-    if (dev->core)
+    if (dev->core) {
+        cycles -= video_timing_get(&dev->svga.timing)->write_w; /* the core's _at access charges nothing */
         vgacore_writew_at(&dev->svga, addr, val);
-    else
+    } else
         svga_writew_linear(addr, val, &dev->svga);
     r128_vram_hnew_all(dev);
 }
@@ -131,9 +139,10 @@ rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
         rage128_synctel_cpu_write(dev, addr, 4);
     if (dev->gpu)
         rage128_gpu_cpu_access(dev, addr, 4, 1);
-    if (dev->core)
+    if (dev->core) {
+        cycles -= video_timing_get(&dev->svga.timing)->write_l; /* the core's _at access charges nothing */
         vgacore_writel_at(&dev->svga, addr, val);
-    else
+    } else
         svga_writel_linear(addr, val, &dev->svga);
     r128_vram_hnew_all(dev);
 }

@@ -84,6 +84,13 @@ void timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int 
 }
 void video_timing_update(video_timing_t *timing) { timing->generation = video_timing_generation; }
 void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int type, monitor_t *monitor) { (void) timing; (void) desc; (void) type; (void) monitor; }
+/* The card's bus costs (vid_ati_rage128.c's counts, in 3 CPU cycles a bus clock): set by hand, as
+   the card's init isn't run here. */
+static void
+card_timing(video_timing_t *t)
+{
+    *t = (video_timing_t) { .generation = 1, .write_b = 6, .write_w = 6, .write_l = 3, .read_b = 60, .read_w = 60, .read_l = 63 };
+}
 void video_wait_for_buffer_monitor(monitor_t *monitor) { (void) monitor; }
 void video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *monitor) { (void) x; (void) y; (void) w; (void) h; (void) monitor; }
 uint8_t video_force_resize_get_monitor(monitor_t *monitor) { (void) monitor; return 0; }
@@ -273,6 +280,7 @@ make_card(int old)
     c->core         = !vgacore_legacy_forced();
     svga_init(&info, &c->svga, c, c->vram_size, rage128_recalctimings, rage128_vga_in, rage128_vga_out,
               rage128_hwcursor_draw, rage128_overlay_draw);
+    card_timing(&c->svga.timing);
     c->svga.vsync_callback = rage128_vsync_callback;
     c->svga.vblank_start   = rage128_vblank_start;
     c->svga.conv_16to32    = rage128_conv_16to32;
@@ -932,6 +940,28 @@ test_vga(void)
     sv->mapping.write_b(0xa0000 + 5 * 320 + 9, 0x42, sv->mapping.priv);
     run_frames(1);
     CHECK(pixel(18, 10) == 0x424242, "mode 13h window write: %06x", pixel(18, 10));
+    /* Each window access costs the card's bus time on the core as on the old code (the core's _at
+       helpers charge nothing: the card charges). */
+    rage128_updatemapping(twin);
+    {
+        const video_timing_t *t = video_timing_get(&sv->timing);
+        int                   d[2][2];
+
+        for (int i = 0; i < 2; i++) {
+            svga_t *s2 = i ? &twin->svga : sv;
+            int     c0 = cycles;
+
+            s2->mapping.write_b(0xa0000 + 7, 0x11, s2->mapping.priv);
+            d[i][0] = c0 - cycles;
+            c0      = cycles;
+            (void) s2->mapping.read_b(0xa0000 + 7, s2->mapping.priv);
+            d[i][1] = c0 - cycles;
+        }
+        CHECK(d[0][0] == t->write_b && d[0][1] == t->read_b, "window access time: write %d read %d, want %d %d", d[0][0], d[0][1],
+              t->write_b, t->read_b);
+        CHECK(d[0][0] == d[1][0] && d[0][1] == d[1][1], "window access time: write %d read %d, the old code %d %d", d[0][0], d[0][1],
+              d[1][0], d[1][1]);
+    }
     /* Mode 3 (text) geometry against the old code. */
     BOTH(out(0x3c2, 0x67));
     BOTH(seq(1, 0); seq(4, 0x02));
