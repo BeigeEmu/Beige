@@ -76,6 +76,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
 #include <beige/debug_cmd.h>
@@ -268,6 +269,31 @@ typedef struct savage_t {
     int      disp_tiles; /* tiled scan-out: width in tiles */
     int      disp_dblx;  /* tiled scan-out: each pixel drawn twice */
     uint32_t disp_row0;  /* tiled scan-out: the CRTC row address at line 0 */
+
+    /* The new VGA core (vid_vga_core.c), unless the old one is chosen: the savage_core_*
+       hooks set it up, and the old code's renderers above are not used. */
+    int      core;
+    int      core_enh;     /* this frame's timing: the enhanced (packed pixel) display */
+    int      core_fb;      /* ... from the primary stream's registers (CR69 bit 7): ext.fb */
+    int      core_tiled;   /* ... tiled (ext.fb_mapped, savage_core_fb_map()) */
+    int      core_pri2x;   /* ... the Savage4's 2x stretch (PSFC 1/2): savage_core_pri2x_line() */
+    int      core_bpp;     /* ... its depth (CR67, or PSIDF) */
+    int      core_vint;    /* the core's VGA retrace interrupt is out (CR11 4/5, with CR32 bit 4) */
+    int      core_two_clk; /* ... two clocks a pixel (the Savage3D's CR67 20h/40h) */
+    double   core_mul;     /* ... the dot clock against the PLL's */
+    int      core_bytespp; /* ... bytes a pixel */
+    uint32_t core_step;    /* ... bytes a line */
+    uint32_t core_lbytes;  /* ... bytes a display line reads (linear) */
+    uint32_t core_lin;     /* the line being drawn: its first byte (linear), */
+    int      core_y;       /* ... its row of the tiled surface, */
+    int      core_line;    /* ... its line of the picture, */
+    uint32_t core_base;    /* ... and the frame's start */
+    uint32_t core_line_fb; /* ... the frame start the current line was set up with (a BCI flip
+                              mid-line changes fb_latch, not the line being fetched) */
+    struct {
+        int      frame, ena, x, y, xoff, yoff, x11;
+        uint32_t addr, fg, bg;
+    } shown;               /* the pointer as this frame shows it */
 
     /* Beige (86Box PR 9505): the streams processor's working
        registers. A write lands in streams[] (what reads give back) and
@@ -770,16 +796,16 @@ savage_primary_stride(savage_t *dev)
     return dev->streams[(0x81c8 - 0x8180) >> 2];
 }
 
-/* The primary stream's start: buffer 0 or 1 (MM81C0/81C4), chosen by MM81CC
-   bit 0 on the Savage3D and by MM81C0 bit 25 on the Savage4, whose addresses
-   take 25 bits. */
+/* The primary stream's start: buffer 0 or 1 (MM81C0/81C4), chosen by MM81C0's
+   PBS, bit 23 on the Savage3D (addresses 22:0; MM81CC bit 0 is reserved) and
+   bit 25 on the Savage4 (addresses 24:0). */
 static uint32_t
 savage_primary_start(savage_t *dev)
 {
     if (dev->chip == SAVAGE_4)
         return dev->pri_fb[(dev->pri_fb[0] & 0x02000000) ? 1 : 0] & 0x1fffff8;
 
-    return dev->streams[((dev->streams[(0x81cc - 0x8180) >> 2] & 1) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
+    return dev->streams[((dev->streams[(0x81c0 - 0x8180) >> 2] & 0x00800000) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
 }
 
 /* Whether the primary stream scans out a tiled surface, and its width in
@@ -919,7 +945,7 @@ savage_render_tiled_32bpp(svga_t *svga)
    for the doubled size, so this draws half its width and height of the
    source, linear or tiled. */
 static uint32_t
-savage_pri_2x_pixel(svga_t *svga, savage_t *dev, uint32_t base, int x, int y)
+savage_pri_2x_pixel(svga_t *svga, savage_t *dev, uint32_t base, uint32_t pitch, int x, int y)
 {
     int      bpp = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
     uint32_t a;
@@ -927,7 +953,7 @@ savage_pri_2x_pixel(svga_t *svga, savage_t *dev, uint32_t base, int x, int y)
     if (dev->pri2x_tiled && ((bpp == 2) || (bpp == 4)))
         a = savage_tiled_addr(base, dev->disp_tiles, (uint32_t) x * bpp, y, bpp);
     else
-        a = base + (uint32_t) y * (svga->rowoffset << 3) + (uint32_t) x * bpp;
+        a = base + (uint32_t) y * pitch + (uint32_t) x * bpp;
     a &= svga->vram_mask;
 
     switch (svga->bpp) {
@@ -967,11 +993,11 @@ savage_render_pri_2x(svga_t *svga)
     svga->lastline_draw = svga->displine;
 
     for (int x = 0; x < src_w; x++) {
-        uint32_t c0 = savage_pri_2x_pixel(svga, dev, base, x, svga->displine >> 1);
+        uint32_t c0 = savage_pri_2x_pixel(svga, dev, base, svga->rowoffset << 3, x, svga->displine >> 1);
 
         p[x << 1] = c0;
         if (interp && ((x + 1) < src_w)) {
-            uint32_t c1 = savage_pri_2x_pixel(svga, dev, base, x + 1, svga->displine >> 1);
+            uint32_t c1 = savage_pri_2x_pixel(svga, dev, base, svga->rowoffset << 3, x + 1, svga->displine >> 1);
 
             p[(x << 1) + 1] = ((((c0 >> 16) & 0xff) + ((c1 >> 16) & 0xff)) >> 1) << 16 |
                               ((((c0 >> 8) & 0xff) + ((c1 >> 8) & 0xff)) >> 1) << 8 |
@@ -1416,6 +1442,15 @@ savage_key_match(uint32_t c, uint32_t lo, uint32_t hi, int whole)
 
 static void savage_render_streams(svga_t *svga);
 
+/* The new core: where the primary stream's pixel x of the line being composed is. */
+static uint32_t
+savage_core_raw_addr(const savage_t *dev, int x, int bpp)
+{
+    if (dev->core_tiled)
+        return savage_tiled_addr(dev->core_base, dev->disp_tiles ? dev->disp_tiles : 1, (uint32_t) x * bpp, (uint32_t) dev->core_y, bpp);
+    return dev->core_lin + (uint32_t) x * bpp;
+}
+
 /* The primary stream's own bits at screen pixel x of the line being drawn
    (for keys on the index or the KRGB key bit, and 4-bit alpha). */
 static uint32_t
@@ -1425,7 +1460,9 @@ savage_primary_raw(savage_t *dev, int x)
     int      bpp  = (svga->bpp == 15) ? 2 : ((svga->bpp + 7) >> 3);
     uint32_t a;
 
-    if ((svga->render == savage_render_streams) &&
+    if (dev->core)
+        a = savage_core_raw_addr(dev, x, bpp);
+    else if ((svga->render == savage_render_streams) &&
         ((dev->primary_render == savage_render_tiled_16bpp) || (dev->primary_render == savage_render_tiled_32bpp))) {
         uint32_t pitch = svga->rowoffset << 3;
         int      y     = pitch ? (int) (((svga->memaddr_backup - dev->disp_row0) & svga->vram_display_mask) / pitch) : 0;
@@ -1457,10 +1494,10 @@ savage_primary_raw(savage_t *dev, int x)
    Savage4's Kp/Ks are 3 bits (12:10, 4:2). Its MM8184 bit 28 (KC) 0 keys on
    a KRGB-16 stream's key bit, bit 29 (CKI) on an 8 bpp primary's index. */
 static void
-savage_overlay_line(savage_t *dev)
+savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
 {
     svga_t  *svga  = &dev->svga;
-    int      row   = svga->displine - dev->ov.y;
+    int      row   = displine - dev->ov.y;
     uint32_t blend = dev->ov.blend;
     int      s4    = (dev->chip == SAVAGE_4);
     int      mode  = (blend >> 24) & 7;
@@ -1475,12 +1512,8 @@ savage_overlay_line(savage_t *dev)
     uint32_t pmask = 0xffffff;
     int64_t  fy;
     int      sl, vf, x0, x1;
-    uint32_t *p;
 
-    if ((row < 0) || (row >= dev->ov.h) || (mode == 1) || (mode == 7) || (dev->ov.x >= svga->hdisp))
-        return;
-    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
-        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+    if ((row < 0) || (row >= dev->ov.h) || (mode == 1) || (mode == 7) || (dev->ov.x >= hdisp))
         return;
 
     fy = (s4 ? (int64_t) (int32_t) dev->ov.vinit : (int64_t) dev->ov.vinit) + (int64_t) row * dev->ov.vstep;
@@ -1503,8 +1536,7 @@ savage_overlay_line(savage_t *dev)
         pmask = 0xfcfcfc;
 
     x0 = MAX(dev->ov.x, 0);
-    x1 = MIN(dev->ov.x + dev->ov.w, svga->hdisp);
-    p  = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    x1 = MIN(dev->ov.x + dev->ov.w, hdisp);
 
     for (int x = x0; x < x1; x++) {
         uint32_t      fx = dev->ov.hinit + (uint32_t) (x - dev->ov.x) * dev->ov.hstep;
@@ -1589,6 +1621,19 @@ savage_overlay_line(savage_t *dev)
     }
 }
 
+/* The old code: the secondary stream over the screen line just drawn. */
+static void
+savage_overlay_line(savage_t *dev)
+{
+    svga_t *svga = &dev->svga;
+
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    savage_overlay_compose(dev, &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add],
+                           svga->displine, svga->hdisp);
+}
+
 /* The primary stream's renderer, then the secondary stream over it. While
    an overlay is up every line is redrawn, so that keying always looks at
    the primary stream rather than last frame's mix. */
@@ -1642,7 +1687,7 @@ savage_lpb_irq(const savage_t *dev)
 static void
 s3_savage_update_irq(savage_t *dev)
 {
-    if ((dev->svga.crtc[0x32] & 0x10) && ((dev->subsys_stat & dev->subsys_cntl) || savage_lpb_irq(dev)))
+    if ((dev->svga.crtc[0x32] & 0x10) && ((dev->subsys_stat & dev->subsys_cntl) || savage_lpb_irq(dev) || (dev->core && dev->core_vint)))
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
     else
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
@@ -1678,6 +1723,11 @@ s3_savage_vblank_start(svga_t *svga)
             savage_bci_drain(dev);
         }
     }
+
+    /* The core latches the frame's start at the vertical retrace, after this: the flip the
+       frame takes (the old code's disp_base). */
+    if (dev->core && dev->core_fb)
+        ((vgacore_t *) svga->vgacore)->ext.fb_start = savage_primary_start(dev);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2198,7 +2248,7 @@ s3_savage_recalctimings(svga_t *svga)
 
     /* DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], SR29 bit 2 = R[2]. */
     if (((svga->miscout >> 2) & 3) == 3) {
-        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((dev->chip == SAVAGE_4) ? ((svga->seqregs[0x29] & 0x10) << 2) : 0);
+        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((svga->seqregs[0x29] & 0x10) << 2); /* N bit 6: both chips */
         dev->clock.r    = ((svga->seqregs[0x12] >> 6) & 3) | (svga->seqregs[0x29] & 0x04);
         dev->clock.m    = svga->seqregs[0x13] | ((svga->seqregs[0x29] & 0x08) << 5);
         dev->clock.freq = (((double) dev->clock.m + 2) / (((double) dev->clock.n + 2) * (double) (1 << dev->clock.r))) * 14318184.0;
@@ -2629,7 +2679,17 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
     }
 
     switch (addr) {
+        case 0x3c4:
+            if (dev->core) {
+                /* The S3's own registers past SR04: the index takes all of its bits. */
+                svga->seqaddr = val;
+                return;
+            }
+            break;
+
         case 0x3c5:
+            if (dev->core && (svga->seqaddr > 4))
+                vgacore_catch_up(svga);
             if (svga->seqaddr >= 0x08) {
                 if (svga->seqaddr == 0x08) {
                     svga->seqregs[0x08] = val & 0x0f;
@@ -2638,6 +2698,10 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                 if ((svga->seqregs[0x08] & 0x0f) != 0x06)
                     return;
                 svga->seqregs[svga->seqaddr] = val;
+                /* SR1B bit 4: the DAC's 8-bit mode (the old code takes it in
+                   s3_savage_recalctimings()). */
+                if (dev->core && (svga->seqaddr == 0x1b))
+                    vgacore_set_ramdac_type(svga, (val & 0x10) ? RAMDAC_8BIT : RAMDAC_6BIT);
                 if (svga->seqaddr == 0x0d)
                     svga->dpms = (svga->seqregs[0x0d] & 0x50) || (svga->crtc[0x56] & 0x06);
                 if ((svga->seqaddr >= 0x10) || (svga->seqaddr == 0x0d))
@@ -2675,6 +2739,20 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                 svga->crtc[0xa4] = val;
                 savage4_flash_write(dev, savage4_flash_addr(svga), val);
                 return;
+            }
+            if (dev->core) {
+                if (svga->crtcreg <= 0x18) {
+                    const uint8_t old13 = svga->crtc[0x13];
+
+                    /* The VGA's own: the core times and latches them. */
+                    vgacore_out((svga->miscout & 1) ? 0x3d5 : 0x3b5, val, svga);
+                    /* The core takes CR13 without working the timing out again, but the timing
+                       hook reads it too (an offset of 0 is 256, the enhanced line's length). */
+                    if ((svga->crtcreg == 0x13) && (svga->crtc[0x13] != old13))
+                        svga_recalctimings(svga);
+                    return;
+                }
+                vgacore_catch_up(svga);
             }
 
             old                       = svga->crtc[svga->crtcreg];
@@ -2837,6 +2915,12 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     break;
             }
 
+            if (dev->core) {
+                /* The pointer's registers are taken once a frame (savage_core_pointer()). */
+                if ((old != val) && ((svga->crtcreg < 0x45) || (svga->crtcreg > 0x4f)))
+                    svga_recalctimings(svga);
+                return;
+            }
             if (old != val) {
                 if ((svga->crtcreg < 0xe) || (svga->crtcreg > 0x10)) {
                     if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
@@ -2855,7 +2939,34 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
             break;
     }
 
-    svga_out(addr, val, svga);
+    if (dev->core) {
+        if ((addr == 0x3c5) && (svga->seqaddr > 4)) {
+            /* The S3's sequencer registers the code above leaves: kept as written. */
+            if (svga->seqregs[svga->seqaddr] != val) {
+                svga->seqregs[svga->seqaddr] = val;
+                svga_recalctimings(svga);
+            }
+            return;
+        }
+        if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(svga->miscout & 1))
+            addr ^= 0x60; /* back to the port the CPU wrote */
+        vgacore_out(addr, val, svga);
+    } else
+        svga_out(addr, val, svga);
+}
+
+/* The VGA's own ports on the in side: the core's for a card on it (from the port the CPU read,
+   which s3_savage_in() swapped for the mono or colour one), else the old code's. */
+static uint8_t
+savage_vga_in(savage_t *dev, uint16_t addr)
+{
+    svga_t *svga = &dev->svga;
+
+    if (!dev->core)
+        return svga_in(addr, svga);
+    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(svga->miscout & 1))
+        addr ^= 0x60;
+    return vgacore_in(addr, svga);
 }
 
 static uint8_t
@@ -2870,10 +2981,10 @@ s3_savage_in(uint16_t addr, void *priv)
 
     switch (addr) {
         case 0x3c1:
-            if (svga->attraddr > 0x14)
+            if ((svga->attraddr & 0x1f) > 0x14) /* the core keeps bit 5 (PAS) in it */
                 ret = 0xff;
             else
-                ret = svga_in(addr, svga);
+                ret = savage_vga_in(dev, addr);
             break;
 
         case 0x3c2:
@@ -2882,6 +2993,10 @@ s3_savage_in(uint16_t addr, void *priv)
                 ret = 0;
             else
                 ret = 0x10;
+            /* Input Status 0 bit 7: the VGA retrace interrupt is pending (the core's; the old
+               code has none). */
+            if (dev->core && dev->core_vint)
+                ret |= 0x80;
             break;
 
         case 0x3c5:
@@ -2901,7 +3016,7 @@ s3_savage_in(uint16_t addr, void *priv)
             else if (svga->seqaddr >= 8)
                 ret = svga->seqregs[svga->seqaddr];
             else if (svga->seqaddr <= 4)
-                ret = svga_in(addr, svga);
+                ret = savage_vga_in(dev, addr);
             else
                 ret = 0xff;
             break;
@@ -2974,7 +3089,7 @@ s3_savage_in(uint16_t addr, void *priv)
             break;
 
         default:
-            ret = svga_in(addr, svga);
+            ret = savage_vga_in(dev, addr);
             break;
     }
 
@@ -3098,9 +3213,14 @@ savage_status1(const savage_t *dev)
    both chips (86Box PR 9505: S3's Windows 2000 Savage4 driver hung
    in ring 0 on a word that never moved while an overlay window moved). */
 static uint32_t
-savage_status2(const savage_t *dev)
+savage_status2(savage_t *dev)
 {
-    return (dev->svga.vc & 0x7ff) | ((uint32_t) dev->vretrace_count << 11);
+    int hc;
+    int vc = dev->svga.vc;
+
+    if (dev->core)
+        vgacore_beam(&dev->svga, &hc, &vc);
+    return (vc & 0x7ff) | ((uint32_t) dev->vretrace_count << 11);
 }
 
 /* Savage3D: the BCI index of a register at MM48500-48CFF other than the
@@ -6944,12 +7064,47 @@ savage_triangle(savage_t *dev, int i0, int i1, int i2)
         savage_3d_triangle(dev, i0, i1, i2);
 }
 
+/* The new core: the linear aperture is the core's memory at the offset it stands for, through
+   the same data path as the window; the bus time is the card's own (the core's _at() accesses
+   charge nothing). */
+static int32_t
+savage_core_off(svga_t *svga, uint32_t addr)
+{
+    addr &= svga->decode_mask;
+    return (addr >= svga->vram_max) ? -1 : (int32_t) (addr & svga->vram_mask);
+}
+
+#define SAVAGE_CORE_RW(suf, type, ff, rd, wr)                                        \
+    static type savage_core_read##suf(svga_t *svga, uint32_t addr)                   \
+    {                                                                                \
+        const int32_t off = savage_core_off(svga, addr);                             \
+                                                                                     \
+        vgacore_take_cycles(video_timing_get(&svga->timing)->rd);                    \
+        return (off < 0) ? (type) ff : vgacore_read##suf##_at(svga, off);            \
+    }                                                                                \
+    static void savage_core_write##suf(svga_t *svga, uint32_t addr, type val)        \
+    {                                                                                \
+        const int32_t off = savage_core_off(svga, addr);                             \
+                                                                                     \
+        vgacore_take_cycles(video_timing_get(&svga->timing)->wr);                    \
+        if (off >= 0)                                                                \
+            vgacore_write##suf##_at(svga, off, val);                                 \
+    }
+
+SAVAGE_CORE_RW(, uint8_t, 0xff, read_b, write_b)
+SAVAGE_CORE_RW(w, uint16_t, 0xffff, read_w, write_w)
+SAVAGE_CORE_RW(l, uint32_t, 0xffffffff, read_l, write_l)
+
+#define SAVAGE_CORE(svga) (((savage_t *) (svga)->priv)->core)
+
 /* The linear frame buffer and the VGA window: what queued triangles draw
    is there first. */
 static uint8_t
 s3_savage_linear_read(uint32_t addr, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        return savage_core_read((svga_t *) priv, addr);
     return svga_read_linear(addr, priv);
 }
 
@@ -6957,6 +7112,8 @@ static uint16_t
 s3_savage_linear_readw(uint32_t addr, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        return savage_core_readw((svga_t *) priv, addr);
     return svga_readw_linear(addr, priv);
 }
 
@@ -6964,6 +7121,8 @@ static uint32_t
 s3_savage_linear_readl(uint32_t addr, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        return savage_core_readl((svga_t *) priv, addr);
     return svga_readl_linear(addr, priv);
 }
 
@@ -6971,27 +7130,39 @@ static void
 s3_savage_linear_write(uint32_t addr, uint8_t val, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
-    svga_write_linear(addr, val, priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        savage_core_write((svga_t *) priv, addr, val);
+    else
+        svga_write_linear(addr, val, priv);
 }
 
 static void
 s3_savage_linear_writew(uint32_t addr, uint16_t val, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
-    svga_writew_linear(addr, val, priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        savage_core_writew((svga_t *) priv, addr, val);
+    else
+        svga_writew_linear(addr, val, priv);
 }
 
 static void
 s3_savage_linear_writel(uint32_t addr, uint32_t val, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
-    svga_writel_linear(addr, val, priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        savage_core_writel((svga_t *) priv, addr, val);
+    else
+        svga_writel_linear(addr, val, priv);
 }
 
+/* The window: the core's handlers charge the bus time themselves. */
 static uint8_t
 s3_savage_vga_read(uint32_t addr, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        return vgacore_read(addr, priv);
     return svga_read(addr, priv);
 }
 
@@ -6999,6 +7170,8 @@ static uint16_t
 s3_savage_vga_readw(uint32_t addr, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        return vgacore_readw(addr, priv);
     return svga_readw(addr, priv);
 }
 
@@ -7006,6 +7179,8 @@ static uint32_t
 s3_savage_vga_readl(uint32_t addr, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        return vgacore_readl(addr, priv);
     return svga_readl(addr, priv);
 }
 
@@ -7013,22 +7188,33 @@ static void
 s3_savage_vga_write(uint32_t addr, uint8_t val, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
-    svga_write(addr, val, priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        vgacore_write(addr, val, priv);
+    else
+        svga_write(addr, val, priv);
 }
 
 static void
 s3_savage_vga_writew(uint32_t addr, uint16_t val, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
-    svga_writew(addr, val, priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        vgacore_writew(addr, val, priv);
+    else
+        svga_writew(addr, val, priv);
 }
 
 static void
 s3_savage_vga_writel(uint32_t addr, uint32_t val, void *priv)
 {
     savage_gpu_sync((savage_t *) ((svga_t *) priv)->priv);
-    svga_writel(addr, val, priv);
+    if (SAVAGE_CORE((svga_t *) priv))
+        vgacore_writel(addr, val, priv);
+    else
+        svga_writel(addr, val, priv);
 }
+
+#include "vid_s3_savage_core.c"
 
 /* A complete vertex: assemble triangles by the primitive type. */
 static void
@@ -7435,7 +7621,15 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                 dev->pri_fb[1] = SREG(dev, 0x81c4);
                 dev->pri_dirty = 0;
                 dev->disp_base = savage_primary_start(dev);
-                if (savage_primary_mmio(dev) && ((dev->svga.memaddr_latch << 2) != dev->disp_base)) {
+                if (dev->core && dev->core_fb && savage_primary_mmio(dev)) {
+                    /* The new core latches the start at VSYNC; this flip, as in the old
+                       code, is taken now (the next line shows it). */
+                    vgacore_t *c = (vgacore_t *) dev->svga.vgacore;
+
+                    vgacore_catch_up(&dev->svga);
+                    svga_recalctimings(&dev->svga);
+                    c->fb_latch = c->ext.fb_start;
+                } else if (!dev->core && savage_primary_mmio(dev) && ((dev->svga.memaddr_latch << 2) != dev->disp_base)) {
                     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
                     svga_recalctimings(&dev->svga);
                 }
@@ -7691,9 +7885,10 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
 
     switch (addr) {
         case PCI_REG_COMMAND:
-            io_removehandler(0x03c0, 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
+            /* On the core 3B0h-3BFh too: the core decodes them by Misc Output bit 0. */
+            io_removehandler(dev->core ? 0x03b0 : 0x03c0, dev->core ? 0x0030 : 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
             if (val & PCI_COMMAND_IO)
-                io_sethandler(0x03c0, 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
+                io_sethandler(dev->core ? 0x03b0 : 0x03c0, dev->core ? 0x0030 : 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
             dev->pci_regs[PCI_REG_COMMAND] = val & 0x27;
             s3_savage_updatemapping(dev);
             break;
@@ -8055,10 +8250,11 @@ s3_savage_init(const device_t *info)
         }
     }
 
+    dev->core = !vgacore_legacy_forced();
     svga_init(info, &dev->svga, dev, vram,
-              s3_savage_recalctimings,
+              dev->core ? NULL : s3_savage_recalctimings,
               s3_savage_in, s3_savage_out,
-              s3_savage_hwcursor_draw,
+              dev->core ? NULL : s3_savage_hwcursor_draw,
               NULL);
     dev->svga.hwcursor.cur_ysize = 64;
     dev->svga.decode_mask        = ((dev->chip == SAVAGE_4) ? S4_LFB_SIZE : BAR0_MMIO) - 1;
@@ -8074,6 +8270,8 @@ s3_savage_init(const device_t *info)
     dev->svga.writel = s3_savage_vga_writel;
     mem_mapping_set_handler(&dev->svga.mapping, dev->svga.read, dev->svga.readw, dev->svga.readl, dev->svga.write,
                             dev->svga.writew, dev->svga.writel);
+    if (dev->core)
+        savage_core_init(dev);
 
     /* "gpu_raster": 0 the 3D engine on the emulation thread, 1 on the host GPU
        (Vulkan), 2 on render threads (the Savage4; the Savage3D draws in order) */
@@ -8119,7 +8317,7 @@ s3_savage_init(const device_t *info)
     mem_mapping_disable(&dev->old_mmio_mapping);
     mem_mapping_disable(&dev->bci_mapping);
 
-    io_sethandler(0x03c0, 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
+    io_sethandler(dev->core ? 0x03b0 : 0x03c0, dev->core ? 0x0030 : 0x0020, s3_savage_in, NULL, NULL, s3_savage_out, NULL, NULL, dev);
 
     /* The LPB: Savage3D and Savage4 (without the video conferencing capture
        and MMFF1C) */
@@ -8173,6 +8371,8 @@ s3_savage_close(void *priv)
     free(dev->gpu_rtris);
     free(dev->gpu_vbuf);
 
+    if (dev->core)
+        vgacore_close(&dev->svga);
     svga_close(&dev->svga);
 
     if (dev->lpb)

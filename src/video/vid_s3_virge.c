@@ -936,8 +936,14 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             if (virge->core) {
                 if (svga->crtcreg <= 0x18) {
+                    const uint8_t old13 = svga->crtc[0x13];
+
                     /* The VGA's own: the core times and latches them. */
                     vgacore_out((svga->miscout & 1) ? 0x3d5 : 0x3b5, val, svga);
+                    /* The core takes CR13 without working the timing out again, but the timing
+                       hook reads it too (an offset of 0 is 256; the 24 bpp and GX2 stream pitches). */
+                    if ((svga->crtcreg == 0x13) && (svga->crtc[0x13] != old13))
+                        svga_recalctimings(svga);
                     return;
                 }
                 vgacore_catch_up(svga);
@@ -1177,7 +1183,7 @@ s3_virge_in(uint16_t addr, void *priv)
 
     switch (addr) {
         case 0x3c1:
-            if (svga->attraddr > 0x14)
+            if ((svga->attraddr & 0x1f) > 0x14) /* the core keeps bit 5 (PAS) in it */
                 ret = 0xff;
             else
                 ret = s3_virge_vga_in(virge, addr);
