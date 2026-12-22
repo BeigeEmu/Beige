@@ -944,8 +944,8 @@ test_depths(void)
 
     /* PIXCONF bit 15: the 8-bit DAC. */
     mode_flags = 0x8000;
-    load_pal(1);
     BOTH(mode(800, 600, 8, 0));
+    load_pal(1);
     run_frames(2);
     compare_old("800x600x8, 8-bit DAC");
     check_picture("800x600x8, 8-bit DAC", 800, 600, 0, 8);
@@ -1062,23 +1062,29 @@ test_timing(void)
 
     /* The PLL: DCLK_2D through Misc bits 3:2 = 2. */
     BOTH(mode(800, 600, 16, 0));
-    BOTH(mmio(0x06008, (7 << 16) | 0x30));
-    BOTH(mmio(0x06010, 0x40044040)); /* DCLK_2D: loop 16, P 1 */
+    BOTH(mmio(0x06008, (4 << 16) | 0x30));
+    BOTH(mmio(0x06010, 0x40404040)); /* DCLK_2D: loop 4, P 16 */
     BOTH(out(0x3c2, 0x2b));
     run_frames(1);
     compare_old("DCLK_2D");
     {
-        const double want = 24000000.0 * 16.0 * (0x30 + 2) / (7 + 2) / 1.0;
+        const double want = 24000000.0 * 4.0 * (0x30 + 2) / (4 + 2) / 16.0;
 
         CHECK(fabs(c->dot_clock - want) < 1000.0, "DCLK_2D: %.0f Hz, want %.0f", c->dot_clock, want);
     }
     BOTH(out(0x3c2, 0x23));
 
-    /* GUI mode off again: VGA 13h with CR80 off. */
+    /* GUI mode off again: VGA 13h with CR80 off. The old code keeps the GUI mode's depth in
+       svga->bpp (only its GUI branch sets it), so it draws 13h as 16 bpp: no comparison of the
+       depth here, the picture against the stolen block instead. */
     BOTH(mode13());
     run_frames(2);
-    compare_old("13h after the GUI");
     CHECK(!c->ext.fb, "13h still a frame buffer");
+    CHECK(sv->bpp == 8, "13h after the GUI: bpp %d", sv->bpp);
+    CHECK(twin->svga.bpp == 16, "the old code's 13h after the GUI: bpp %d (it kept 16 until now)", twin->svga.bpp);
+    for (int y = 0; y < c->act_h; y += 41)
+        for (int x = 0; x < c->act_w; x += 13)
+            CHECK(pixel(x, y) == pal(ram[STOLEN + (y * 200 / c->act_h) * 320 + x * 320 / c->act_w]), "13h after the GUI: %d,%d", x, y);
 }
 
 /* The cursor: CURCNTR modes, CURBASE (physical), CURPOS's signs, PIXCONF bit 12. */
