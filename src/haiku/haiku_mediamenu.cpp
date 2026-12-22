@@ -12,14 +12,13 @@
  *
  *          The menus are made again each time they open, from the core's
  *          state, so nothing has to be updated after a mount. Mounting
- *          follows Qt step by step (the plain-C helpers of sdl_cdrom.c do
- *          less: no history, no "wp://" handling, no media-change signal).
+ *          follows Qt step by step.
  *          The emulation keeps running, as in Qt, except around an 86F
  *          export, where Qt pauses it too.
  *
- *          This file also provides plat_cdrom_ui_update() (sdl_cdrom.c
- *          leaves it out under HAIKU_NATIVE_MEDIA), so a disc the guest
- *          ejects or reloads goes into the image history as in Qt.
+ *          This file also provides plat_cdrom_ui_update(), called by
+ *          ui_notify() (haiku_ui.cpp), so a disc the guest ejects or
+ *          reloads goes into the image history as in Qt.
  *
  * Authors: Marcos Alves
  *

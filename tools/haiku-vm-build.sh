@@ -70,7 +70,8 @@ setup)
         pkgman refresh
         pkgman install -y cmake ninja pkgconfig qt6_base_devel qt6_tools_devel \
             libsdl2_devel libsdl3_devel freetype_devel libpng16_devel zlib_devel zstd_devel \
-            openal_devel libslirp_devel rtmidi_devel fluidsynth2_devel libsndfile_devel mesa_devel'
+            openal_devel libslirp_devel rtmidi_devel fluidsynth2_devel libsndfile_devel mesa_devel \
+            libarchive_devel'
     ;;
 build)
     need sshpass sshpass

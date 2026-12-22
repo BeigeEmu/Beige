@@ -14,7 +14,7 @@
  *            haiku_rendererview.cpp <-> qt_softwarerenderer.cpp / qt_rendererstack.cpp
  *            haiku_ui.cpp           <-> qt_ui.cpp
  *            haiku_platform.cpp     <-> the parts of qt_platform.cpp not shared
- *                                       with src/unix
+ *                                       with src/sdl
  *
  * Authors: Marcos Alves
  *
@@ -61,13 +61,7 @@ enum : uint32 {
     MSG_FORCE_INTERPRETER = 'mwfi', /* toggle cpu_force_interpreter */
     MSG_MEDIA_OPEN      = 'mopn', /* int32 "type", "id" */
     MSG_MEDIA_EJECT     = 'mejc', /* int32 "type", "id" */
-    MSG_ONE_SECOND      = '1sec',
-};
-
-/* Media types for MSG_MEDIA_OPEN / MSG_MEDIA_EJECT. */
-enum {
-    MEDIA_FLOPPY = 0,
-    MEDIA_CDROM  = 1,
+    MSG_SPEED_TICK      = 'sptk', /* every RUNCTL_SPEED_TICK_MS: pc_speed_tick() */
 };
 
 /* Monitor numbers (video_monitor_id()) the frontend gives a window: the
@@ -81,7 +75,7 @@ extern "C" void haiku_blit(int x, int y, int w, int h, struct monitor_t *monitor
 
 
 /* Sets the window title (haiku_ui.cpp); with nullptr returns it. ui_notify()
-   in src/unix/sdl_plat.c uses it to mark the title while paused, so the
+   uses it to mark the title while paused, so the
    main window sets its title through it too. */
 extern "C" char *ui_window_title(char *str);
 

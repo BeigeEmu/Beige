@@ -953,22 +953,22 @@ void
 MainWindow::TakeScreenshot(int kind)
 {
     startblit();
-    for (auto &monitor : monitors) {
-        switch (kind) {
+    video_monitor_for_each([](monitor_t *monitor, void *priv) {
+        switch (*(const int *) priv) {
             case SHOT_NORMAL:
-                ++monitor.mon_screenshots;
+                ++monitor->mon_screenshots;
                 break;
             case SHOT_RAW:
-                ++monitor.mon_screenshots_raw;
+                ++monitor->mon_screenshots_raw;
                 break;
             case SHOT_COPY:
-                ++monitor.mon_screenshots_clipboard;
+                ++monitor->mon_screenshots_clipboard;
                 break;
             case SHOT_COPY_RAW:
-                ++monitor.mon_screenshots_raw_clipboard;
+                ++monitor->mon_screenshots_raw_clipboard;
                 break;
         }
-    }
+    }, &kind);
     endblit();
     device_force_redraw();
 }

@@ -81,7 +81,7 @@ extern "C" {
 
 /* ----------------------------------------------------- window and title */
 
-/* Used by ui_notify() in src/unix/sdl_plat.c to mark the title while
+/* Used by ui_notify() to mark the title while
    paused: with no argument it returns the current title. */
 char *
 ui_window_title(char *str)

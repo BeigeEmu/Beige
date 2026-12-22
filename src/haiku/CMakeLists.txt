@@ -13,31 +13,24 @@
 #          Copyright 2026 Marcos Alves.
 #
 
-set(UNIX_DIR ${CMAKE_SOURCE_DIR}/src/unix)
-set(QT_DIR   ${CMAKE_SOURCE_DIR}/src/qt)
+set(SDL_DIR ${CMAKE_SOURCE_DIR}/src/sdl)
+set(QT_DIR  ${CMAKE_SOURCE_DIR}/src/qt)
 
 # Platform helpers. The plain-C platform layer of the SDL frontend is reused
 # as is: it needs SDL only for timers and the settings directory, and SDL is
-# already a dependency for joysticks.
+# already a dependency for joysticks. Threads, sockets, drive passthrough and
+# joysticks come from src/plat (plat_common), as for every frontend.
 add_library(plat OBJECT
     haiku_paths.cpp
     haiku_platform.cpp
-    ${UNIX_DIR}/sdl_plat.c
-    ${UNIX_DIR}/sdl_plat_unix.c
-    ${UNIX_DIR}/unix_netsocket.c
-    ${UNIX_DIR}/unix_dynld.c
-    ${UNIX_DIR}/dummy_cdrom_ioctl.c
-    ${UNIX_DIR}/dummy_floppy_ioctl.c
-    ${QT_DIR}/sdl_joystick.c
+    ${SDL_DIR}/sdl_plat.c
+    ${SDL_DIR}/sdl_plat_unix.c
+    ${SDL_DIR}/dynld_posix.c
 )
-target_include_directories(plat PRIVATE ${UNIX_DIR})
+target_include_directories(plat PRIVATE ${SDL_DIR})
 # Use haiku_paths.cpp instead of the SDL UI's folder functions.
 target_compile_definitions(plat PRIVATE HAIKU_NATIVE_PATHS)
 target_compile_definitions(plat PUBLIC _FILE_OFFSET_BITS=64)
-
-if (NOT CPPTHREADS)
-    target_sources(plat PRIVATE ${UNIX_DIR}/unix_thread.c)
-endif()
 
 # Status-bar icons, shared with the Qt UI, are compiled into the binary so it
 # needs no files next to it; haiku_machinestatus.cpp decodes them.
@@ -140,9 +133,6 @@ add_library(ui OBJECT
 )
 target_include_directories(ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${QT_DIR}
     ${CMAKE_SOURCE_DIR}/src/osd ${CMAKE_SOURCE_DIR}/src/osd/imgui)
-# The media menu's own plat_cdrom_ui_update() records guest CD changes in the
-# image history, as Qt does (called from ui_notify(UI_NOTIFY_MEDIA)).
-target_compile_definitions(ui PRIVATE HAIKU_NATIVE_MEDIA)
 # The MIDI device choices of the device configuration dialog (as in Qt).
 if(RTMIDI)
     target_compile_definitions(ui PRIVATE USE_RTMIDI)
