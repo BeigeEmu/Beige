@@ -535,11 +535,11 @@ compare_old(const char *what)
     const double oldline = (double) o->dispontime + (double) o->dispofftime;
 
     CHECK(c->act_w == o->hdisp, "%s: %d wide, the old code %d", what, c->act_w, o->hdisp);
-    /* Interlaced, both give the frame (the old code keeps the registers' frame lines). */
-    CHECK(c->act_h == o->dispend, "%s: %d high, the old code %d", what, c->act_h, o->dispend);
+    /* Interlaced, the registers count a field's lines: the frame is twice that. */
+    CHECK(c->act_h == (o->dispend << (c->ext.ilace ? 1 : 0)), "%s: %d high, the old code %d", what, c->act_h, o->dispend);
     CHECK(fabs(newline - oldline) <= (oldline * 0.002 + 2.0), "%s: line period %.0f, the old code %.0f (dot clock %.0f)", what, newline,
           oldline, c->dot_clock);
-    CHECK(c->vtotal == (o->vtotal >> (c->ext.ilace ? 1 : 0)) || (c->vtotal == o->vtotal), "%s: %d lines, the old code %d", what, c->vtotal,
+    CHECK(c->vtotal == o->vtotal, "%s: %d lines, the old code %d", what, c->vtotal,
           o->vtotal);
     CHECK(main3->svga.bpp == o->bpp, "%s: bpp %d, the old code %d", what, main3->svga.bpp, o->bpp);
     if (getenv("CP_DBG"))
@@ -863,13 +863,12 @@ test_timing(void)
             compare_old("1600x1200x8");
     }
 
-    /* Interlaced: the registers count a frame's lines. */
-    BOTH(mode(1024, 768, 8, 817); ext(0x11, m->ext[0x11] | 0x20));
+    /* Interlaced: the registers count a field's lines (384 of a 768-line frame). */
+    BOTH(mode(1024, 384, 8, 408); ext(0x11, m->ext[0x11] | 0x20));
     run_frames(2);
     CHECK(((vgacore_t *) sv->vgacore)->ext.ilace, "3CF/11 bit 5 not interlaced");
-    /* CR15 768: blanking from the frame's line 769, the field's 384: the core's register
-       one less. */
-    CHECK(((vgacore_t *) sv->vgacore)->vblank_start == 383, "interlaced: field blank start %d, want 383",
+    /* CR15 384 as written: a field's line, not halved. */
+    CHECK(((vgacore_t *) sv->vgacore)->vblank_start == 384, "interlaced: field blank start %d, want 384",
           ((vgacore_t *) sv->vgacore)->vblank_start);
     CHECK(((vgacore_t *) sv->vgacore)->act_h == 768, "interlaced 1024x768: %d high", ((vgacore_t *) sv->vgacore)->act_h);
     check_picture("1024x768x8 interlaced", 1024, 768, 0, 8);
@@ -1105,7 +1104,7 @@ test_overlay(void)
     for (int y = ys; y < ye; y++)
         for (int x = xs; x < xe; x++)
             sv->vram[y * mode_pitch + x] = (uint8_t) (x ^ y);
-    BOTH(mode(1024, 768, 8, 817); ext(0x11, m->ext[0x11] | 0x20));
+    BOTH(mode(1024, 384, 8, 408); ext(0x11, m->ext[0x11] | 0x20));
     mode_pitch = 1024;
     ext(0xdc, 0x82);
     run_frames(2);

@@ -1062,7 +1062,7 @@ cyberpro_core_timing(svga_t *svga)
     cyberpro_update_cursor(cp);
 
     /* 3CF/11: bit 10 of the vertical total, display end, retrace start, blank start
-       and line compare; bit 5 interlaced. */
+       and line compare. */
     if (ofl & 0x01)
         c->vtotal += 0x400 * vmul;
     if (ofl & 0x02)
@@ -1073,40 +1073,10 @@ cyberpro_core_timing(svga_t *svga)
         c->vblank_start += 0x400 * vmul;
     if (ofl & 0x10)
         c->line_compare += 0x400 * vmul;
+    /* Bit 5 interlaced. The vertical registers count a field's lines, as the old code and
+       IGS's NT4 driver have them (its 1280x1024 interlaced mode: display end 511, total
+       547); the core shows each field's lines on every other row of the frame. */
     c->ext.ilace = !!(ofl & 0x20);
-    if (c->ext.ilace) {
-        /* The registers count the lines of a frame (cyber2000fb programs them so),
-           the core those of a field. */
-        const int vbs = c->vblank_start / vmul;
-        const int vss = c->vsync_start / vmul;
-        const int vbe = vbs + ((c->vblank_end - vbs) & c->vblank_end_mask);
-        const int vse = vss + ((c->vsync_end - vss) & 0x0f);
-
-        const int vt  = c->vtotal >> 1;
-        int       vbs_f;
-        int       vbe_f;
-        int       vse_f;
-
-        /* CR15/CR16 hold the line "minus 1" (blanking changes on the line after the
-           match): halve the real lines, then take 1 off again. A line at or past the
-           field's total is in the next field (a frame's blanking ending on its last
-           line ends at the field's first). */
-        vbs_f = ((c->vblank_start + 1) >> 1) - 1;
-        vbe_f = (vbe + 1) >> 1;
-        vse_f = vse >> 1;
-        if (vbe_f >= vt)
-            vbe_f -= vt;
-        vbe_f = (vbe_f + vt - 1) % vt;
-        if (vse_f >= vt)
-            vse_f -= vt;
-        c->vtotal = vt;
-        c->vdispend >>= 1;
-        c->vblank_start = vbs_f;
-        c->vsync_start >>= 1;
-        c->line_compare >>= 1;
-        c->vblank_end = vbe_f & c->vblank_end_mask;
-        c->vsync_end  = vse_f & 0x0f;
-    }
     /* 3CF/10 bits 3:0 the start address's bits 19:16 with bit 4 set; 3CF/15 bits 5:4
        the offset's bits 9:8. */
     if (cp->ext[0x10] & 0x10)
