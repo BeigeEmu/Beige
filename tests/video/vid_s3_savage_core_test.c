@@ -601,7 +601,7 @@ set_mode(const tm_t *t, int k, int cr67, int offset, uint32_t start)
     const int vs  = t->vs - 1;
     const int vbs = t->vd - 1;
     const int vbe = (t->vt - 1) & 0xff;
-    int       m, n, r;
+    int       m = 0, n = 0, r = 0;
 
     pll_for(t->hz, &m, &n, &r);
     pll(m, n, r);
@@ -769,7 +769,7 @@ test_bios_modes(void)
         const int   bpp = modes[i].bpp;
         const int   off = t->hd * 8 * bytes_of(bpp) / 8;
         char        what[64];
-        int         m, n, r;
+        int         m = 0, n = 0, r = 0;
 
         snprintf(what, sizeof(what), "%s x %d", t->name, bpp);
         BOTH(set_mode(t, 1, modes[i].cr67, off, 0));
@@ -812,7 +812,7 @@ test_two_clocks(void)
     for (int i = 0; i < 2; i++) {
         const int bpp = (i == 0) ? 15 : 16;
         char      what[48];
-        int       m, n, r;
+        int       m = 0, n = 0, r = 0;
 
         snprintf(what, sizeof(what), "CR67 %02xh", cr67s[i]);
         BOTH(set_mode(&m640, 2, cr67s[i], 160, 0));
@@ -833,6 +833,23 @@ test_two_clocks(void)
 }
 
 /* ---- the start address and the offset ----------------------------------- */
+
+/* MM8180 26:24 (PSIDF) gives the format once a driver wrote it: on the Savage4 with CR67 bit 2,
+   on the Savage3D only with CR67 3:2 = 11. */
+static void
+test_psidf(void)
+{
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+    BOTH(mm(0x8180, 5u << 24));
+    BOTH(crtc(0x67, 0x04));
+    CHECK(main3->core_bpp == (s4() ? 16 : 8), "CR67 04h, PSIDF 5: %d bpp", main3->core_bpp);
+    BOTH(crtc(0x67, 0x0c));
+    CHECK(main3->core_bpp == 16, "CR67 0Ch, PSIDF 5: %d bpp", main3->core_bpp);
+    BOTH(crtc(0x67, 0x00));
+    BOTH(mm(0x8180, 0));
+    BOTH(v->ps_ctrl_set = 0);
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+}
 
 static void
 test_start(void)
@@ -980,6 +997,35 @@ test_overflow(void)
 /* The DCLK PLL: SR29 bit 4 is N's bit 6 on both chips (the old code took it on the Savage4 only);
    bit 2 R's bit 2, bit 3 M's bit 8. */
 static void
+test_shape(void)
+{
+    static const tm_t m320 = { "320x400", 40, 41, 47, 50, 400, 412, 414, 449, 12587500.0 };
+
+    /* CR42 bit 5: interlaced, as the old code. */
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+    BOTH(crtc(0x42, 0x20));
+    CHECK(core()->ext.ilace && twin->svga.interlace, "CR42 bit 5: interlace %d, the old code %d", core()->ext.ilace, twin->svga.interlace);
+    BOTH(crtc(0x42, 0x00));
+    CHECK(!core()->ext.ilace, "CR42 bit 5 clear: interlaced");
+    /* Blanking that starts inside the display (CR02 < CR01) blanks none of it. */
+    BOTH(crtc(0x02, 0x40));
+    BOTH(crtc(0x15, 0x80));
+    run_frames(2);
+    picture(8, 0, 640, 640, 480, 3, "CR02 and CR15 inside the display");
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+    /* 320 pixels on 400 lines: each pixel shown twice, as the old code. */
+    BOTH(set_mode(&m320, 1, 0x00, 40, 0));
+    run_frames(2);
+    /* (the old code keeps 320 and has the blit double it: the line and frame times compare) */
+    CHECK(core()->act_w == 640 && core()->act_h == 400, "320x400: shown %dx%d", core()->act_w, core()->act_h);
+    CHECK(fabs(line_ticks() - (double) (twin->svga.dispontime + twin->svga.dispofftime)) <= line_ticks() * 0.002 + 2.0, "320x400: the line period");
+    CHECK(core()->vtotal == twin->svga.vtotal, "320x400: %d lines, the old code %d", core()->vtotal, twin->svga.vtotal);
+    CHECK(core()->dot_div == 2, "320x400: dot_div %d", core()->dot_div);
+    CHECK(pixel(2, 5) == pal(sv->vram[5 * 320 + 1]) && pixel(3, 5) == pal(sv->vram[5 * 320 + 1]), "320x400: pixel 1 shown at 2 and 3");
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+}
+
+static void
 test_pll(void)
 {
     static const int set[][3] = { { 0x48, 0x41, 0 }, { 0x150, 0x30, 2 }, { 0x30, 0x05, 4 }, { 0x1a0, 0x48, 2 } };
@@ -1082,6 +1128,12 @@ test_primary(void)
     run_frames(2);
     CHECK(!main3->core_tiled, "8 bpp taken as tiled");
     picture(8, s0, 640, 640, 480, 3, "8 bpp from MM81C0, linear");
+    /* No stride in MM81C8 and CR13 = 0: the line is 256 x 8 bytes. */
+    BOTH(crtc(0x13, 0x00));
+    BOTH(mm(0x81c8, 0));
+    run_frames(2);
+    picture(8, s0, 2048, 640, 480, 3, "MM81C8 stride 0, CR13 0: 2048 bytes a line");
+    BOTH(crtc(0x13, 80));
     /* CR69 bit 7 clear: back to the CRTC's start. */
     BOTH(crtc(0x69, 0x00));
     run_frames(2);
@@ -1313,13 +1365,60 @@ test_video(void)
     run_frames(2);
     bad = video_shown(sx + 40, sy + 10, w, h, sfb);
     CHECK(!bad, "moved video window: %d pixels differ", bad);
+    CHECK(core()->ext.no_border, "CR67 3:2 = 11: a border beside the streams");
+    /* The primary stream's window (MM81F4) narrower and shorter than the CRTC's display. */
+    BOTH(mm(0x81f4, ((512u - 1) << 16) | 400));
+    run_frames(2);
+    CHECK(core()->act_w == 512 && core()->act_h == 400, "MM81F4: %dx%d shown, want 512x400", core()->act_w, core()->act_h);
+    BOTH(mm(0x81f4, ((640u - 1) << 16) | 480));
+    run_frames(2);
+    CHECK(core()->act_w == 640 && core()->act_h == 480, "MM81F4 640x480: %dx%d", core()->act_w, core()->act_h);
+    if (s4()) {
+        /* The Savage4's key on the primary's index (MM8184 bit 29, 8 bpp, compose mode 5): the
+           video only where the primary's own byte is the key. */
+        const uint8_t key = sv->vram[(sy + 3) * 640 + sx + 5];
+        int           shown = 0;
+
+        BOTH(crtc(0x67, 0x04));
+        BOTH(crtc(0x13, 80));
+        BOTH(mm(0x81f8, ((uint32_t) (sx + 1) << 16) | (uint32_t) (sy + 1)));
+        BOTH(mm(0x8184, 0x20000000u | key));
+        BOTH(mm(0x81a0, 5u << 24));
+        run_frames(3);
+        bad = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const uint8_t  pr = sv->vram[(sy + y) * 640 + sx + x];
+                const uint32_t a  = sfb + (uint32_t) (y * w * 2 + x * 2);
+                const uint32_t e  = (pr == key) ? rgb565(sv->vram[a] | (sv->vram[a + 1] << 8)) : pal(pr);
+
+                shown += (pr == key);
+                bad += (pixel(sx + x, sy + y) != e);
+            }
+        CHECK(shown && !bad, "MM8184 bit 29: the index key, %d pixels differ (%d keyed)", bad, shown);
+        BOTH(mm(0x81a0, 0));
+        BOTH(mm(0x8184, 0));
+    }
     BOTH(mm(0x81fc, 0));
     BOTH(mm(0x81f4, 0));
     BOTH(crtc(0x67, 0x00));
     run_frames(2);
+    CHECK(!core()->ext.no_border, "CR67 3:2 = 00 and CR33 bit 5 clear: no border");
 }
 
 /* ---- what the engines write behind the core's back ------------------------------ */
+
+/* A sum of every pixel of the 640x480 picture. */
+static uint32_t
+frame_sum(void)
+{
+    uint32_t h = 0;
+
+    for (int y = 0; y < 480; y++)
+        for (int x = 0; x < 640; x++)
+            h = (h * 31u) ^ pixel(x, y);
+    return h;
+}
 
 static void
 test_marks(void)
@@ -1351,6 +1450,23 @@ test_marks(void)
     sv->vram[a + 640] ^= 0x33;
     vgacore_invalidate(sv);
     run_frames(4);
+    /* A mark on a page holding only the end of a line draws it (800x600x32: line 6 is bytes
+       19200-22399, pages 4 and 5). */
+    BOTH(set_mode(&m800, 1, 0xd0, 400, 0));
+    run_frames(3);
+    {
+        const uint32_t e = 6 * 3200 + 790 * 4;
+        const uint32_t was = pixel(790, 6);
+
+        sv->vram[e] ^= 0xff;
+        run_frames(1);
+        CHECK(pixel(790, 6) == was, "unmarked line end drawn");
+        sv->changedvram[e >> 12] = 2;
+        run_frames(1);
+        CHECK(pixel(790, 6) == want_at(32, e), "a mark on the line's last page: %06x, want %06x", pixel(790, 6), want_at(32, e));
+    }
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+    run_frames(2);
     /* Tiled: a mark anywhere in the line's tile row draws it. */
     BOTH(set_mode(&m640, 1, 0x50, 160, 0));
     BOTH(crtc(0x69, 0x80));
@@ -1383,10 +1499,22 @@ test_marks(void)
     sv->changedvram[0] = 2;
     run_frames(2);
     CHECK(!main3->core_enh, "CR3A bit 4 clear: enhanced");
+    {
+        const uint32_t marked = frame_sum();
+
+        vgacore_invalidate(sv);
+        run_frames(2);
+        CHECK(frame_sum() == marked, "VGA mode: a marked change not drawn with the frame");
+    }
     BOTH(crtc(0x3a, 0x10));
     sv->vram[0x10] ^= 0x77;
     sv->changedvram[0] = 2;
     run_frames(3);
+    /* GR05 bit 6 clear (CR3A bit 4 set): not enhanced either. */
+    BOTH(gdc(5, 0x00));
+    CHECK(!main3->core_enh, "GR05 bit 6 clear: enhanced");
+    BOTH(gdc(5, 0x40));
+    CHECK(main3->core_enh, "GR05 bit 6 and CR3A bit 4: not enhanced");
 }
 
 /* ---- the interrupt, status word 2 ---------------------------------------------- */
@@ -1622,6 +1750,61 @@ test_memory(void)
 
 /* ---- reset ----------------------------------------------------------------------- */
 
+/* The S3's sequencer registers past SR04 read back what was written, as on the old code. */
+static void
+test_seq_kept(void)
+{
+    static const int idx[] = { 0x05, 0x06, 0x07, 0x0a, 0x0d, 0x14, 0x1a, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70 };
+    int              bad   = 0;
+
+    for (unsigned i = 0; i < sizeof(idx) / sizeof(idx[0]); i++) {
+        uint8_t was, got, old;
+
+        out(0x3c4, idx[i]);
+        was = in(0x3c5);
+        BOTH(seq(idx[i], was ^ 0x21));
+        out(0x3c4, idx[i]);
+        got = in(0x3c5);
+        use(twin);
+        out(0x3c4, idx[i]);
+        old = in(0x3c5);
+        use(main3);
+        if ((got != old) && !bad++)
+            CHECK(0, "SR%02X: %02x read back, the old code %02x", idx[i], got, old);
+        BOTH(seq(idx[i], was));
+    }
+    checks++;
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+}
+
+/* The window's and the aperture's reads load the VGA latches its writes use (write mode 1, planar). */
+static void
+test_latches(void)
+{
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+    BOTH(seq(4, 0x06));
+    BOTH(gdc(5, 0x00));
+    BOTH(crtc(0x31, 0x09));
+    BOTH(s3_savage_updatemapping(v));
+    for (int p = 0; p < 4; p++)
+        sv->vram[(0x700 << 2) + p] = (uint8_t) (0x10 + p);
+    memset(&sv->vram[0x701 << 2], 0, 8);
+    (void) rd(0xa0700, 1);
+    BOTH(gdc(5, 0x01));
+    wr(0xa0701, 0, 1);
+    CHECK(!memcmp(&sv->vram[0x700 << 2], &sv->vram[0x701 << 2], 4), "window: write mode 1 after a window read: %02x %02x %02x %02x",
+          sv->vram[(0x701 << 2)], sv->vram[(0x701 << 2) + 1], sv->vram[(0x701 << 2) + 2], sv->vram[(0x701 << 2) + 3]);
+    BOTH(gdc(5, 0x00));
+    (void) rd(LFB + 0x700, 1);
+    BOTH(gdc(5, 0x01));
+    wr(0xa0702, 0, 1);
+    CHECK(!memcmp(&sv->vram[0x700 << 2], &sv->vram[0x702 << 2], 4), "window: write mode 1 after an aperture read: %02x %02x %02x %02x",
+          sv->vram[(0x702 << 2)], sv->vram[(0x702 << 2) + 1], sv->vram[(0x702 << 2) + 2], sv->vram[(0x702 << 2) + 3]);
+    BOTH(gdc(5, 0x40));
+    BOTH(seq(4, 0x0e));
+    BOTH(set_mode(&m640, 1, 0x00, 80, 0));
+}
+
 static void
 test_reset(void)
 {
@@ -1679,8 +1862,10 @@ main(int argc, char **argv)
             fill_vram();
             test_bios_modes();
             test_two_clocks();
+            test_psidf();
             test_start();
             test_overflow();
+            test_shape();
             test_pll();
             fill_vram();
             test_primary();
@@ -1693,6 +1878,8 @@ main(int argc, char **argv)
             test_status2();
             test_mono();
             test_dac();
+            test_seq_kept();
+            test_latches();
         }
         test_reset();
         if (failures != before)
