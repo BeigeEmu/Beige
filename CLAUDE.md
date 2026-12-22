@@ -1848,7 +1848,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Haiku R1/beta6 x86_64 -- Qt (`-D QT=ON -D USE_QT6=ON`, package `beige`) and a native Be API UI
   (`-D HAIKU_NATIVE=ON`, `src/haiku/`, package `beige_native`; they conflict, both install /bin/Beige). The native
   UI was written against upstream's newer 86Box and uses Beige's `runctl.c` (its stand-in `haiku_runctl.cpp` is gone since
-  2026-12-07; not yet built since), and it has none of Beige's own Settings pages (USB, PCMCIA, modems,
+  2026-12-07) and the platform files of `src/sdl` and `src/plat` (`HAIKU_NATIVE_PATHS` leaves out what
+  `src/haiku` has itself); both UIs last built and run 2026-12-22, on nightly hrev60677. It has none of Beige's own Settings pages (USB, PCMCIA, modems,
   Guest Tools, I/O boards, Time & Date) nor upstream's memory viewer, USB ports or CD-R/RW kinds -- use the Qt build
   for those. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
   only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
