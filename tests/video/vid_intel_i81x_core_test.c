@@ -652,9 +652,29 @@ expect(int x, int y, uint32_t base, int bpp)
 
     if (bpp == 8)
         return pal(b0);
+    uint32_t        c;
+
     if (bpp >= 24)
-        return (b2 << 16) | (b1 << 8) | b0;
-    return ((bpp == 15) ? t15[v] : t16[v]) & 0xffffff;
+        c = (b2 << 16) | (b1 << 8) | b0;
+    else
+        c = ((bpp == 15) ? t15[v] : t16[v]) & 0xffffff;
+    /* PIXCONF bit 27, display gamma: each component (widened by its top
+       bits) through the palette. */
+    if (m->pixconf & 0x08000000) {
+        int r = (c >> 16) & 0xff;
+        int g = (c >> 8) & 0xff;
+        int b = c & 0xff;
+
+        if (bpp == 15) {
+            r = (v >> 10) & 31, g = (v >> 5) & 31, b = v & 31;
+            r = (r << 3) | (r >> 2), g = (g << 3) | (g >> 2), b = (b << 3) | (b >> 2);
+        } else if (bpp == 16) {
+            r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+            r = (r << 3) | (r >> 2), g = (g << 2) | (g >> 4), b = (b << 3) | (b >> 2);
+        }
+        c = (uint32_t) ((pal_part(r, 0) << 16) | (pal_part(g, 1) << 8) | pal_part(b, 2));
+    }
+    return c;
 }
 
 static void
@@ -956,6 +976,29 @@ test_depths(void)
     load_pal(0);
     run_frames(1);
     check_picture("800x600x8, another palette", 800, 600, 0, 8);
+
+    /* PIXCONF bit 27: display gamma, 15/16/24/32 bpp through the palette
+       (the old code has none: no comparison). */
+    mode_flags = 0x08000000;
+    for (unsigned i = 1; i < sizeof(depths) / sizeof(depths[0]); i++) {
+        const int bpp = depths[i];
+
+        BOTH(mode(640, 480, bpp, 0));
+        load_pal(0);
+        run_frames(2);
+        sprintf(what, "640x480x%d, display gamma", bpp);
+        check_picture(what, 640, 480, 0, bpp);
+        check_row(what, 101, 640, 0, bpp);
+    }
+    mode_flags = 0x08008000; /* and the 8-bit DAC */
+    BOTH(mode(640, 480, 16, 0));
+    load_pal(0);
+    run_frames(2);
+    check_picture("640x480x16, display gamma, 8-bit DAC", 640, 480, 0, 16);
+    mode_flags = 0;
+    BOTH(mode(800, 600, 8, 0));
+    load_pal(0);
+    run_frames(1);
 
     /* Memory written behind the core's back (the engines, the aperture: guest RAM) shows on the next frame. */
     for (int k = 0; k < 4096; k++)
