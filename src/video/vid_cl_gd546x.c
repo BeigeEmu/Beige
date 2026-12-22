@@ -6669,7 +6669,8 @@ laguna_gpu_run(laguna_t *dev)
                 memcpy(dev->svga.vram + lo, stage + lo, n);
                 for (uint32_t a = lo & ~0xfffu; a < lo + n; a += 0x1000)
                     dev->svga.changedvram[a >> 12] = dev->svga.monitor->mon_changeframecount;
-                laguna_core_changed(dev);
+                if (dev->core) /* written behind the core's back */
+                    vgacore_invalidate(&dev->svga);
                 if ((lo < dev->tex_hi) && ((lo + n) > dev->tex_lo))
                     dev->tex_valid = 0;
             }
