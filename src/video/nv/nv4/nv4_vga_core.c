@@ -127,6 +127,7 @@ nv4_core_timing(svga_t *svga)
         c->ext.fb          = 1;
         c->ext.fb_start    = nv4->pcrtc_start;
         c->ext.fb_step     = ((uint32_t) cr[0x13] | c->ext.row_hi) << 3;
+        c->ext.fb_split    = 1; /* the VGA CRTC's own line compare */
         c->ext.pix8        = 3;
         c->ext.hicolor     = (bpp > 8) ? bpp : 0;
         c->ext.hicolor_lut = (bpp > 8);
@@ -257,7 +258,8 @@ nv4_core_changed(nv4_t *nv4, int line)
         return 1;
     if (!c->ext.fb)
         return 0;
-    lo = c->fb_latch + (uint32_t) (c->ext.ilace ? (line >> 1) : line) * c->ext.fb_step;
+    (void) line; /* the core's line under way: its address counter holds where it starts (line compare included) */
+    lo = ((uint32_t) c->ma_row << 2) | (uint32_t) c->line_pan;
     hi = lo + (uint32_t) c->hdispend * 8 * ((svga->bpp + 7) >> 3);
     for (uint32_t pg = lo >> 12; pg <= (hi >> 12); pg++) {
         if (svga->changedvram[pg & (svga->vram_mask >> 12)])
@@ -303,7 +305,7 @@ nv4_core_pointer(svga_t *svga, int line, int draw)
             l.w     = nv4->shown.ovl_w;
             l.hdisp = w;
             l.bpp   = svga->bpp;
-            l.fb    = c->fb_latch + (uint32_t) line * c->ext.fb_step;
+            l.fb    = ((uint32_t) c->ma_row << 2) | (uint32_t) c->line_pan;
             nv4_pvideo_line(nv4, &l);
         }
         if (cursor)

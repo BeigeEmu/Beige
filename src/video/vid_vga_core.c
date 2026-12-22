@@ -582,6 +582,21 @@ fb_row(const vgacore_t *c)
     return (uint32_t) c->vc >> (c->dscan ? 1 : 0);
 }
 
+/* The byte address a frame buffer line starts at: from the latched start, or with ext.fb_split from
+   0 on the lines after the line compare. */
+static inline uint32_t
+fb_addr(const vgacore_t *c)
+{
+    if (c->ext.fb_split && (c->vc > c->line_compare)) {
+        uint32_t vc = (uint32_t) (c->vc - c->line_compare - 1);
+
+        if (c->ext.ilace)
+            return ((vc << 1) | (uint32_t) c->field) * c->ext.fb_step;
+        return (vc >> (c->dscan ? 1 : 0)) * c->ext.fb_step;
+    }
+    return c->fb_latch + fb_row(c) * c->ext.fb_step;
+}
+
 /* The address counter for display character k of the current line. */
 static inline uint32_t
 char_ma(const vgacore_t *c, const ser_ctx_t *x, int k)
@@ -1203,7 +1218,7 @@ vgacore_setup_line(svga_t *svga)
     c->line_y      = (c->vc < c->vtotal) ? p->vrow[c->vc] : -1;
     c->line_active = (c->vc < c->vdispend);
     if (c->ext.fb) {
-        c->ma_row   = (c->fb_latch + fb_row(c) * c->ext.fb_step) >> 2;
+        c->ma_row   = fb_addr(c) >> 2;
         c->row_scan = 0;
     }
     c->ma_line     = c->ma_row;
@@ -1213,7 +1228,7 @@ vgacore_setup_line(svga_t *svga)
 
     /* After a line compare, the lower screen may ignore the panning (AR10 bit 5). */
     if (c->ext.fb == 1)
-        c->line_pan = (c->fb_latch + fb_row(c) * c->ext.fb_step) & 3; /* bytes */
+        c->line_pan = fb_addr(c) & 3; /* bytes */
     else if (c->line_cmp_hit && !c->ext.fb && !IS_EGA(c) && (svga->attrregs[0x10] & 0x20))
         c->line_pan = 0;
     else
