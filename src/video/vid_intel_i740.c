@@ -1645,7 +1645,11 @@ i740_core_timing(svga_t *svga)
         c->ext.fb_step     = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << 3;
         c->ext.pix8        = 3;
         c->ext.hicolor     = (bpp > 8) ? bpp : 0;
-        c->ext.hicolor_lut = (bpp > 8) && (dev->xr[XR_PIXPIPE_2] & 0x08);
+        /* XR82 bit 3: high colour through the palette. A 15/16 bpp field
+           indexes it widened by repeating its top bits (the core's
+           hicolor_lut 2, as the Savage's): Intel's Win98 PV2.1 sets the bit
+           with an identity ramp, and white then stays white. */
+        c->ext.hicolor_lut = ((bpp > 8) && (dev->xr[XR_PIXPIPE_2] & 0x08)) ? 2 : 0;
         c->dots            = 8;
         svga->bpp          = bpp;
         if (ilace) {
