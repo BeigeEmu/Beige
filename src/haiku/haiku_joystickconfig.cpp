@@ -177,25 +177,23 @@ JoystickConfigWindow::Rebuild()
             row++;
         };
 
+        /* As in Qt, every item's value is the mapping it stands for; one this
+           pad does not have, or the list does not offer, shows as None (the
+           first item). */
         for (int c = 0; c < joystick_get_axis_count(type); c++) {
             Choice *choice = new Choice(nullptr, nullptr, MSG_SETTINGS_IGNORE);
-            int     n      = 0;
+            choice->Add("None", JOY_MAP_NONE);
             for (int d = 0; d < host.nr_axes; d++)
-                choice->Add(host.axis[d].name, n++);
+                choice->Add(host.axis[d].name, d);
             for (int d = 0; d < host.nr_povs; d++) {
-                choice->Add(pov_axis_name(host.pov[d].name, false).c_str(), n++);
-                choice->Add(pov_axis_name(host.pov[d].name, true).c_str(), n++);
+                choice->Add(pov_axis_name(host.pov[d].name, false).c_str(), (int32) (POV_X | d));
+                choice->Add(pov_axis_name(host.pov[d].name, true).c_str(), (int32) (POV_Y | d));
             }
 
             const joystick_state_t *kept    = settings_input_axis_mapping(type, state->gameport_nr, state->joystick_nr, index);
             const int               mapping = (kept && !(kept->axis_mapping_unset & (1u << c))) ? kept->axis_mapping[c]
                                                                                                 : joystick_default_axis(type, index, c);
-            if (mapping & POV_X)
-                choice->Select(host.nr_axes + (mapping & 3) * 2);
-            else if (mapping & POV_Y)
-                choice->Select(host.nr_axes + (mapping & 3) * 2 + 1);
-            else
-                choice->Select(mapping);
+            choice->Select(mapping);
             choice->SetEnabled(true);
 
             axes.push_back(choice);
@@ -204,8 +202,17 @@ JoystickConfigWindow::Rebuild()
 
         for (int c = 0; c < joystick_get_button_count(type); c++) {
             Choice *choice = new Choice(nullptr, nullptr, MSG_SETTINGS_IGNORE);
+            choice->Add("None", JOY_MAP_NONE);
             for (int d = 0; d < host.nr_buttons; d++)
                 choice->Add(host.button[d].name, d);
+            /* The triggers, which are axes on the host pad: an axis with no
+               role may be one, so only the sticks are left out. */
+            for (int d = 0; d < host.nr_axes; d++) {
+                const int role = host.axis[d].role;
+
+                if ((role < JOY_AXIS_ROLE_LEFT_X) || (role > JOY_AXIS_ROLE_RIGHT_Y))
+                    choice->Add(host.axis[d].name, JOY_MAP_BUTTON_AXIS + d);
+            }
             choice->Select(current.button_mapping[c]);
             choice->SetEnabled(true);
 
@@ -215,21 +222,15 @@ JoystickConfigWindow::Rebuild()
 
         for (int c = 0; c < joystick_get_pov_count(type) * 2; c++) {
             Choice *choice = new Choice(nullptr, nullptr, MSG_SETTINGS_IGNORE);
-            int     n      = 0;
+            choice->Add("None", JOY_MAP_NONE);
             for (int d = 0; d < host.nr_povs; d++) {
-                choice->Add(pov_axis_name(host.pov[d].name, false).c_str(), n++);
-                choice->Add(pov_axis_name(host.pov[d].name, true).c_str(), n++);
+                choice->Add(pov_axis_name(host.pov[d].name, false).c_str(), (int32) (POV_X | d));
+                choice->Add(pov_axis_name(host.pov[d].name, true).c_str(), (int32) (POV_Y | d));
             }
             for (int d = 0; d < host.nr_axes; d++)
-                choice->Add(host.axis[d].name, n++);
+                choice->Add(host.axis[d].name, d);
 
-            const int mapping = current.pov_mapping[c / 2][c & 1];
-            if (mapping & POV_X)
-                choice->Select((mapping & 3) * 2);
-            else if (mapping & POV_Y)
-                choice->Select((mapping & 3) * 2 + 1);
-            else
-                choice->Select(mapping + host.nr_povs * 2);
+            choice->Select(current.pov_mapping[c / 2][c & 1]);
             choice->SetEnabled(true);
 
             povs.push_back(choice);
@@ -286,40 +287,6 @@ JoystickConfigWindow::MessageReceived(BMessage *message)
 
 /* --------------------------------------------------------- the interface */
 
-/* get_axis() / get_pov() of qt_settingsinput.cpp: a pop-up index back to
-   the core's mapping (an axis number, or POV_X / POV_Y with the hat). */
-static int
-get_axis(const JoystickDialogState &s, int axis)
-{
-    int       axis_sel = s.axis[axis];
-    const int nr_axes  = plat_joystick_state[joystick_state[s.gameport_nr][s.joystick_nr].plat_joystick_nr - 1].nr_axes;
-
-    if (axis_sel < nr_axes)
-        return axis_sel;
-
-    axis_sel -= nr_axes;
-    if (axis_sel & 1)
-        return POV_Y | (axis_sel >> 1);
-    else
-        return POV_X | (axis_sel >> 1);
-}
-
-static int
-get_pov(const JoystickDialogState &s, int pov)
-{
-    const int pov_sel = s.pov[pov];
-    const int nr_povs = plat_joystick_state[joystick_state[s.gameport_nr][s.joystick_nr].plat_joystick_nr - 1].nr_povs * 2;
-
-    if (pov_sel < nr_povs) {
-        if (pov_sel & 1)
-            return POV_Y | (pov_sel >> 1);
-        else
-            return POV_X | (pov_sel >> 1);
-    }
-
-    return pov_sel - nr_povs;
-}
-
 bool
 haiku_joystick_configure(BWindow *parent, int type, int gameport_nr, int joystick_nr)
 {
@@ -360,7 +327,7 @@ haiku_joystick_configure(BWindow *parent, int type, int gameport_nr, int joystic
     js.plat_joystick_nr  = state.device;
     if (js.plat_joystick_nr) {
         for (int axis_nr = 0; axis_nr < joystick_get_axis_count(type); axis_nr++)
-            js.axis_mapping[axis_nr] = get_axis(state, axis_nr);
+            js.axis_mapping[axis_nr] = state.axis[axis_nr];
         js.axis_mapping_unset = 0;
         js.axis_mapping_type  = type;
 
@@ -368,8 +335,8 @@ haiku_joystick_configure(BWindow *parent, int type, int gameport_nr, int joystic
             js.button_mapping[button_nr] = state.button[button_nr];
 
         for (int pov_nr = 0; pov_nr < joystick_get_pov_count(type); pov_nr++) {
-            js.pov_mapping[pov_nr][0] = get_pov(state, pov_nr * 2);     /* X axis */
-            js.pov_mapping[pov_nr][1] = get_pov(state, pov_nr * 2 + 1); /* Y axis */
+            js.pov_mapping[pov_nr][0] = state.pov[pov_nr * 2];     /* X axis */
+            js.pov_mapping[pov_nr][1] = state.pov[pov_nr * 2 + 1]; /* Y axis */
         }
     }
 
