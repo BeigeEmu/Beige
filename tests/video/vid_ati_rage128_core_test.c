@@ -492,6 +492,13 @@ test_offset(void)
     picture(32, 0x80000, 2560, 640, 480, 0, "bit 18 offset 80000h");
     reg(RAGE128_CRTC_GEN_CNTL, r->crtc_gen_cntl & ~(1u << 18));
 
+    /* CRTC_OFFSET_LOCK (bit 31) holds the update back until it is cleared. */
+    reg(RAGE128_CRTC_OFFSET, 0x20000 | 0x80000000u);
+    run_frames(2);
+    CHECK(r->crtc_offset_latched != 0x20000, "CRTC_OFFSET_LOCK held the flip: %08x", r->crtc_offset_latched);
+    reg(RAGE128_CRTC_OFFSET, 0x20000);
+    run_frames(2);
+    CHECK(r->crtc_offset_latched == 0x20000, "the flip after the lock: %08x", r->crtc_offset_latched);
     /* CRTC_OFFSET_FLIP_CNTL: the next horizontal blank; the lines after show the new base at the
        same row offset. */
     reg(RAGE128_CRTC_OFFSET, 0x10000);
@@ -561,6 +568,7 @@ test_border(void)
     compare_old("border");
     CHECK(pixel(-1, 100) == clr, "left border %06x", pixel(-1, 100));
     CHECK(pixel(-16, 100) == clr, "left border's first %06x", pixel(-16, 100));
+    CHECK(pixel(-17, 100) == 0, "blank left of the left border: %06x", pixel(-17, 100));
     CHECK(pixel(640, 100) == clr, "right border %06x", pixel(640, 100));
     CHECK(pixel(640 + 23, 100) == clr, "right border's last %06x", pixel(640 + 23, 100));
     CHECK(pixel(100, -1) == clr, "top border %06x", pixel(100, -1));
@@ -668,6 +676,11 @@ test_cursor(void)
 
         CHECK(pixel(100, 50) == exp, "cursor offsets: %06x, want %06x", pixel(100, 50), exp);
     }
+    /* A blanked frame shows no pointer either. */
+    reg(RAGE128_CRTC_EXT_CNTL, RAGE128_CRTC_DISPLAY_DIS);
+    run_frames(2);
+    CHECK(pixel(100, 50) == 0 && pixel(103, 51) == 0, "pointer in a blanked frame: %06x", pixel(100, 50));
+    reg(RAGE128_CRTC_EXT_CNTL, 0);
     /* Double scan: each cursor row on two lines. */
     reg(RAGE128_CUR_HORZ_VERT_OFF, 0);
     reg(RAGE128_CRTC_GEN_CNTL, r->crtc_gen_cntl | RAGE128_CRTC_DBL_SCAN_EN);
@@ -700,6 +713,12 @@ test_scan(void)
 
         CHECK((l >> 1) == 100 || (l >> 1) == 99, "interlaced CRNT_VLINE %u at field line 100", l);
     }
+    /* VLINE counts frame lines too: line 400 comes in an interlaced frame of 525. */
+    reg(RAGE128_CRTC_VLINE_CRNT_VLINE, 400);
+    atomic_store(&r->gen_int_status, 0);
+    run_frames(2);
+    CHECK(atomic_load(&r->gen_int_status) & RAGE128_GIS_VLINE, "interlaced VLINE at frame line 400");
+    reg(RAGE128_CRTC_VLINE_CRNT_VLINE, 0);
     BOTH(set_crtc(2, 0, 80, 0));
 }
 
@@ -727,7 +746,7 @@ test_counter(void)
     atomic_store(&r->gen_int_status, 0);
     run_to_line(199);
     CHECK(!(atomic_load(&r->gen_int_status) & RAGE128_GIS_VLINE), "VLINE before line 200");
-    run_to_line(202);
+    run_to_line(200);
     CHECK(atomic_load(&r->gen_int_status) & RAGE128_GIS_VLINE, "VLINE at line 200");
     /* A line past the frame never comes. */
     reg(RAGE128_CRTC_VLINE_CRNT_VLINE, 600);
@@ -848,6 +867,25 @@ test_vga(void)
     run_frames(1);
     CHECK(pixel(64, 64) == 0, "DISPLAY_DIS in VGA mode: %06x", pixel(64, 64));
     reg(RAGE128_CRTC_EXT_CNTL, 0);
+    /* Input status 1 through the core: vertical retrace (bit 3) only in the sync. */
+    run_to_line(100);
+    CHECK(!(in(0x3da) & 0x08), "3DAh retrace in the picture: %02x", in(0x3da));
+    run_to_line(((vgacore_t *) sv->vgacore)->vsync_start + 1);
+    CHECK(in(0x3da) & 0x08, "3DAh retrace in the sync: %02x (vsync %d of %d)", in(0x3da), ((vgacore_t *) sv->vgacore)->vsync_start, ((vgacore_t *) sv->vgacore)->vtotal);
+    /* A planar write through the window: SR02 lets plane 1 alone take it. */
+    {
+        const uint8_t p0 = sv->vram[400], p2 = sv->vram[402];
+
+        seq(4, 0x06);
+        gdc(5, 0x00);
+        seq(2, 0x02);
+        sv->mapping.write_b(0xa0000 + 100, 0x5a, sv->mapping.priv);
+        CHECK(sv->vram[401] == 0x5a, "planar write: plane 1 %02x", sv->vram[401]);
+        CHECK(sv->vram[400] == p0 && sv->vram[402] == p2, "planar write: other planes %02x %02x", sv->vram[400], sv->vram[402]);
+        seq(2, 0x0f);
+        seq(4, 0x0e);
+        gdc(5, 0x40);
+    }
     /* The CR12 write reads back through CRTC_V_DISP. */
     crtc(0x12, 0x8f);
     CHECK(((reg_in(RAGE128_CRTC_V_TOTAL_DISP) >> 16) & 0x7ff) == 0x18f, "CR12 in CRTC_V_DISP: %08x", reg_in(RAGE128_CRTC_V_TOTAL_DISP));
