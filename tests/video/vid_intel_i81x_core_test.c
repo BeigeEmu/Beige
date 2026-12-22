@@ -791,6 +791,27 @@ test_regs(void)
     CHECK(in(0x3c1) == 0x2a, "AR05 written at 3C1 reads %02X", in(0x3c1));
     out(0x3c0, 0x05);
     out(0x3c0, 0x20);
+    if (!legacy) {
+        /* With it 3C0h is always the index (no flip-flop): two index writes, then the data. */
+        out(0x3c0, 0x06);
+        out(0x3c0, 0x05);
+        out(0x3c1, 0x2b);
+        out(0x3c0, 0x05);
+        CHECK(in(0x3c1) == 0x2b, "CR80 bit 1: AR05 after two index writes reads %02X", in(0x3c1));
+        out(0x3c0, 0x06);
+        CHECK(in(0x3c1) == 0x06, "CR80 bit 1: AR06 reads %02X", in(0x3c1));
+        out(0x3c0, 0x20);
+        /* Clear: a strict VGA, 3C1h read only (the old code writes it). */
+        crtc(0x80, 0x00);
+        in(0x3da);
+        out(0x3c0, 0x05);
+        out(0x3c1, 0x3c);
+        in(0x3da);
+        out(0x3c0, 0x05);
+        CHECK(in(0x3c1) == 0x2b, "CR80 bit 1 clear: 3C1h wrote AR05 (%02X)", in(0x3c1));
+        out(0x3c0, 0x20);
+        in(0x3da);
+    }
     crtc(0x80, 0x00);
     attr(5, 5);
 
@@ -1058,7 +1079,6 @@ test_timing(void)
     BOTH(start_at(0x100000));
     check_picture("start before VSYNC", 640, 480, 0, 16);
     run_frames(1);
-    run_frames(1);
     check_picture("start 100000h", 640, 480, 0x100000, 16);
     CHECK(!(crtc_in(0x40) & 0x80), "CR40 bit 7 still set after the VSYNC");
     CHECK(vblank_lo == 0x100000, "the 3D engine was told the frame starts at %X", vblank_lo);
@@ -1089,11 +1109,27 @@ test_timing(void)
     run_frames(2);
     compare_old("1600x1200x8");
     CHECK(c->vsync_start == 1210, "1600x1200: vsync at %d", c->vsync_start);
+    CHECK(c->vblank_start == 1200, "1600x1200: vblank at %d (CR33)", c->vblank_start);
+    CHECK(c->ext.spare_disp, "CR80 bit 0: blanking may cover the display");
     check_picture("1600x1200x8", 1600, 1200, 0, 8);
     BOTH(mode_ht(640, 480, 8, 0, 300));
     run_frames(1);
     compare_old("ht 300 (CR35)");
     CHECK(c->htotal == 300, "CR35: htotal %d", c->htotal);
+    /* CR39 bit 0: the blanking end's bit 6 (ht 330: 329 = 149h). */
+    BOTH(mode_ht(640, 480, 8, 0, 330));
+    run_frames(1);
+    compare_old("ht 330 (CR39)");
+    CHECK(c->hblank_end == 0x49, "CR39: hblank end %02X", c->hblank_end);
+    /* A GUI mode is 8 dots a character whatever SR01 bit 0 says. */
+    BOTH(seq(1, 0x00));
+    BOTH(mode(640, 480, 8, 0));
+    run_frames(1);
+    /* (The old code's line takes 9 dots a character here; the PRM is silent and every driver
+       sets SR01 bit 0 in its GUI modes, so only the picture's width is compared.) */
+    CHECK(c->act_w == 640, "9-dot SR01 in a GUI mode: %d wide", c->act_w);
+    CHECK(c->dots == 8, "SR01 bit 0 clear: %d dots a character in a GUI mode", c->dots);
+    BOTH(seq(1, 0x01));
 
     /* Interlace (CR70 bit 7): the registers count the frame's lines. */
     BOTH(mode(1024, 768, 8, 800));
@@ -1101,6 +1137,8 @@ test_timing(void)
     run_frames(2);
     compare_old("1024x768 interlaced");
     CHECK(c->ext.ilace, "CR70 bit 7: not interlaced");
+    /* The field's blanking end: (CR15/CR33 300h | CR16 1Fh) / 2. */
+    CHECK(c->vblank_end == 0x8f, "interlaced: vblank end %02X", c->vblank_end);
     BOTH(crtc(0x70, 0x00));
 
     /* The PLL: DCLK_2D through Misc bits 3:2 = 2. */

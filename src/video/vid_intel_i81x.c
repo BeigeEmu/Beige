@@ -724,13 +724,25 @@ i81x_core_out(i81x_t *dev, uint16_t addr, uint8_t val)
     const uint16_t crt  = (svga->miscout & 1) ? 0x3d0 : 0x3b0;
 
     switch (addr) {
-        case 0x3c1:
-            /* CR80 bit 1: the attribute controller's data at 3C1h. */
+        case 0x3c0:
+            /* CR80 bit 1: 3C0h is the attribute index alone, no flip-flop
+               (PRM 9.6.39). */
             if (svga->crtc[0x80] & 0x02) {
+                svga->attrff = 0;
                 vgacore_out(0x3c0, val, svga);
+                svga->attrff = 0;
                 return;
             }
             break;
+        case 0x3c1:
+            /* CR80 bit 1: 3C1h the attribute data; clear, a strict VGA, where
+               3C1h is read only (PRM 9.6.39). */
+            if (svga->crtc[0x80] & 0x02) {
+                svga->attrff = 1;
+                vgacore_out(0x3c0, val, svga);
+                svga->attrff = 0;
+            }
+            return;
         case 0x3c8:
         case 0x3c9:
             /* PIXCONF bit 8: the 8 extended palette locations (the cursor's
@@ -753,8 +765,8 @@ i81x_core_out(i81x_t *dev, uint16_t addr, uint8_t val)
                 i81x_gr_ext(dev, dev->gr_idx, val);
                 return;
             }
+            /* GR00-08 change nothing of the window (GR10/GR11 do). */
             vgacore_out(addr, val, svga);
-            i81x_recalc_banking(dev);
             return;
         case 0x3c5:
             vgacore_out(addr, val, svga);
