@@ -1339,9 +1339,12 @@ p2_core_timing(svga_t *svga)
         if (svga->gdcreg[9] & 0x80) {
             c->ext.start_hi = (uint32_t) (svga->gdcreg[9] & 0x40) << 10;
             /* 8 bit colour with chain 4 (GR05 has no 256 colour shift here):
-               one byte a pixel, two dots each. */
-            if ((svga->attrregs[0x10] & 0x40) && (svga->gdcreg[6] & 1))
-                c->ext.col8 = 1;
+               one byte a pixel, two dots each at the doubled clock (VESA 101h
+               programs 160 characters for 640 pixels): show one of each pair. */
+            if ((svga->attrregs[0x10] & 0x40) && (svga->gdcreg[6] & 1)) {
+                c->ext.col8      = 1;
+                c->ext.half_dots = 1;
+            }
         }
         if (!(svga->seqregs[5] & 0x08))
             c->ext.blank = 1;
