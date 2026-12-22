@@ -4347,6 +4347,17 @@ v1aud-dos`, F8 ->
   each Misc write, the core decodes them itself; the AGP V2200's mode Fh lost its CRTC writes) and `VGACORE_BLANK_CLIP`
   (the V2x00 BIOS's mode Dh blanks at the display end with a skew of 1). Test: Verite.VgaCore, Verite.VgaCore.OldCore.
   Report: `F:\Claude\Beige\Reports\VGA core - Rendition Verite 2026-12-21.md`.
+  2026-12-22 (branch `vga-rage128`): the ATI Rage 128 family (Xpert 128, Rage 128 Pro, All-in-Wonder 128 Pro, Rage Fury
+  MAXX) on the core (`rage128_core_*` in `vid_ati_rage128_display.c`; `dev->core`). The extended CRTC is `ext.fb` (4-32 bpp,
+  borders in OVR_CLR, the palette in the path at every depth, double scan, interlace as frame counts halved per field);
+  CRTC_OFFSET loads at vtotal (or vsync start with CRTC_GEN_CNTL bit 18), FLIP_CNTL flips at a horizontal blank from the
+  line callback, VLINE/VBLANK/VSYNC come from the core's callbacks and beam. The core gained `fb_map` (`ext.fb_mapped`,
+  `ext.fb_mask`): a card maps each display word the core walks, for tiled scan-out and the GPU backend's present
+  snapshots past the guest's memory. 320x200 double-scanned modes keep the old code's doubled pixels (`dot_div` 2, clock
+  halved). 3B0h-3BFh stay installed on the core, which gets the port as it came. The A0000h window's handlers charge the
+  card's bus time themselves before the core's `*_at()` helpers, which charge nothing (as the Mach64's): a new card that
+  calls them must too. Tests: Rage128.Core, Rage128.Core.OldCore. The MAXX needs the `RAGE128_MAXX` CMake option.
+  Report: `F:\Claude\Beige\Reports\VGA core - ATI Rage 128 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
