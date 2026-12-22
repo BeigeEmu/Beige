@@ -162,6 +162,7 @@ extern void ad1848_filter_line_in(int channel, double *buffer, void *priv); /* B
 extern double ad1848_record_ain(const ad1848_t *ad1848, int input, const int16_t *eline, const int16_t *ecd, int c); /* Beige */
 extern void ad1848_filter_channel(void* priv, int channel, double* out_l, double* out_r);
 extern void ad1848_update_cd_vol(ad1848_t *ad1848);
+extern void ad1848_set_fm_volume(ad1848_t *ad1848, int channel, uint8_t val, int internal);
 
 extern void ad1848_init(ad1848_t *ad1848, uint8_t type);
 
