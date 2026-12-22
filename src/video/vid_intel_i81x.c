@@ -1894,6 +1894,10 @@ i81x_core_timing(svga_t *svga)
         c->ext.fb_mask  = (I81X_GA_SIZE >> 2) - 1;
         c->ext.pix8     = 3;
         c->ext.hicolor  = (bpp > 8) ? bpp : 0;
+        /* PIXCONF bit 27: 16 and 24 bpp go through the palette (PRM 20.3.1);
+           how a 5/6-bit field indexes it is not documented (inferred:
+           widened by its top bits, the drivers load ramps). */
+        c->ext.hicolor_lut = ((bpp > 8) && (dev->pixconf & 0x08000000)) ? 2 : 0;
         c->dots         = 8;
         svga->bpp       = bpp;
         if (ilace) {
