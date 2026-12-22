@@ -4377,6 +4377,15 @@ v1aud-dos`, F8 ->
   (`VGACORE_NO_IRQ`, the HiQV's "phantom" one). Old-core bugs found: VESA 121h garbled, Windows 2000's 1280x1024 split by
   a line compare the old code applied to the frame buffer, XR82 ignored. Tests: I740.VgaCore, I740.VgaCore.OldCore.
   Report: `F:\Claude\Beige\Reports\VGA core - Intel i740 2026-12-22.md`.
+  2026-12-22 (branch `vga-laguna`): the Cirrus Logic Laguna (GD5462, GD5464, GD5465 PCI/AGP) on the core (`laguna_core_*`
+  in `vid_cl_gd546x.c`). With VS_CONTROL EXT_DISP, or a format above 8 bpp in the BIOS's banked VESA modes, the screen is
+  `ext.fb` (start from the CRTC or the secondary start in KB, pitch from CR13/CR1B/CR1D or the tile pitch); cursor, YUV and
+  AccuPak screens, video windows, signature generator and the auto-BitBLT poll go through the pointer hook
+  (`laguna_overlays()`, shared with the old core's `laguna_vw_render`). The core follows the books where the old code did
+  not: CR1E bit 4 HSS[8], CR1B bit 5 blanking by display enable, CR1B bit 1 clear a 16-bit character counter, the 5465's
+  Format 15:14 a VCLK postscale (inferred to matter nowhere: its drivers write 0). 3B0h-3BFh stay installed on the core.
+  The 2D/3D engines, host data, display lists, V-Port and the GPU lane's read-back mark or invalidate what they write.
+  Test: Laguna.VgaCore, Laguna.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Cirrus Laguna 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
