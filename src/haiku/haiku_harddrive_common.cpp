@@ -43,6 +43,7 @@ extern "C" {
 #include <beige/scsi_tape.h>
 #include <beige/rdisk.h>
 #include <beige/mo.h>
+#include <beige/md.h>
 #include <beige/lpt.h>
 #include <beige/hdc.h>
 #include <beige/hdc_ide.h>
@@ -54,21 +55,21 @@ extern "C" {
 #include <beige/network.h>
 }
 
-/* ---------------------------------------------------------- BusTracking */
+/* ---------------------------------------------------------- DiskBusTracking */
 
-BusTracking::BusTracking()
+DiskBusTracking::DiskBusTracking()
 {
     Clear();
 }
 
 void
-BusTracking::Clear()
+DiskBusTracking::Clear()
 {
     memset(use, 0, sizeof(use));
 }
 
 int
-BusTracking::Slot(int bus) const
+DiskBusTracking::Slot(int bus) const
 {
     switch (bus) {
         case HDD_BUS_MFM:
@@ -84,13 +85,15 @@ BusTracking::Slot(int bus) const
             return 4;
         case HDD_BUS_LPT:
             return 5;
+        case HDD_BUS_SASI:
+            return 6;
         default:
             return -1;
     }
 }
 
 void
-BusTracking::Track(bool set, int bus, int channel)
+DiskBusTracking::Track(bool set, int bus, int channel)
 {
     const int slot = Slot(bus);
     if (channel == CHANNEL_NONE)
@@ -106,7 +109,7 @@ BusTracking::Track(bool set, int bus, int channel)
 }
 
 bool
-BusTracking::InUse(int bus, int channel) const
+DiskBusTracking::InUse(int bus, int channel) const
 {
     const int slot = Slot(bus);
     if (channel == CHANNEL_NONE)
@@ -117,7 +120,7 @@ BusTracking::InUse(int bus, int channel) const
 }
 
 std::vector<int>
-BusTracking::InUse(int bus) const
+DiskBusTracking::InUse(int bus) const
 {
     std::vector<int> list;
     const int        slot = Slot(bus);
@@ -129,7 +132,7 @@ BusTracking::InUse(int bus) const
 }
 
 void
-BusTracking::AddSavedDrives()
+DiskBusTracking::AddSavedDrives()
 {
     for (int i = 0; i < CDROM_NUM; i++) {
         if ((cdrom[i].bus_type == CDROM_BUS_ATAPI) || (cdrom[i].bus_type == CDROM_BUS_SCSI) || (cdrom[i].bus_type == CDROM_BUS_LPT))
@@ -145,6 +148,10 @@ BusTracking::AddSavedDrives()
         if ((bus == MO_BUS_ATAPI) || (bus == MO_BUS_SCSI) || (bus == MO_BUS_LPT))
             Track(true, bus, mo_drives[i].ide_channel);
     }
+    for (int i = 0; i < MD_NUM; i++) {
+        if (md_drives[i].bus_type == MD_BUS_SCSI)
+            Track(true, HDD_BUS_SCSI, md_drives[i].scsi_device_id);
+    }
     for (int i = 0; i < TAPE_NUM; i++) {
         const int bus = tape_drives[i].bus_type;
         if ((bus == TAPE_BUS_ATAPI) || (bus == TAPE_BUS_SCSI) || (bus == TAPE_BUS_LPT))
@@ -152,54 +159,12 @@ BusTracking::AddSavedDrives()
     }
 }
 
-/* The owner of each IDE board for what the settings hold now. Returns the
-   number of boards to show. */
-static int
-ide_plan_now(bus_owner_t *owners, ide_conflict_t *conflicts = nullptr, int *conflict_count = nullptr)
-{
-    int hdc[HDC_MAX];
-    int snd[SOUND_CARD_MAX];
-
-    for (int i = 0; i < HDC_MAX; i++)
-        hdc[i] = settings_current_hdc(i);
-    for (int i = 0; i < SOUND_CARD_MAX; i++)
-        snd[i] = sound_card_current[i];
-
-    ide_conflict_t dummy[IDE_CONFLICTS_MAX];
-    int            dummy_count = 0;
-    return ide_plan(owners, SettingsPage::CurrentMachine(), hdc, snd, conflicts ? conflicts : dummy,
-                    conflict_count ? conflict_count : &dummy_count);
-}
-
-/* The owner of each SCSI bus, as for IDE. Returns the number of buses taken. */
-static int
-scsi_plan_now(bus_owner_t *owners)
-{
-    int snd[SOUND_CARD_MAX];
-    int scsi[SCSI_CARD_MAX];
-    int net[NET_CARD_MAX];
-
-    for (int i = 0; i < SOUND_CARD_MAX; i++)
-        snd[i] = sound_card_current[i];
-    for (int i = 0; i < SCSI_CARD_MAX; i++)
-        scsi[i] = settings_current_scsi_card(i);
-    for (int i = 0; i < NET_CARD_MAX; i++)
-        net[i] = net_cards_conf[i].device_num;
-
-    /* The native UI has no PCMCIA page: the saved cards (Qt's
-       currentPcmciaCard() while its Settings are open). */
-    int pccard[PCMCIA_SOCKETS];
-    for (int s = 0; s < PCMCIA_SOCKETS; s++)
-        pccard[s] = pcmcia_enabled ? pcmcia_card_type[s] : 0;
-
-    return scsi_plan(owners, SettingsPage::CurrentMachine(), snd, net, scsi, pccard);
-}
-
 uint8
-BusTracking::NextFree(int bus) const
+DiskBusTracking::NextFree(int bus) const
 {
     switch (bus) {
         case HDD_BUS_MFM:
+        case HDD_BUS_SASI:
         case HDD_BUS_XTA:
         case HDD_BUS_ESDI:
             for (int i = 0; i < 2; i++) {
@@ -214,7 +179,7 @@ BusTracking::NextFree(int bus) const
                 /* A free channel on a board with a controller, or failing
                    that the first free one listed. */
                 bus_owner_t owners[IDE_BUS_MAX];
-                const int   channels = ide_plan_now(owners) * 2;
+                const int   channels = drives_ide_plan(owners) * 2;
                 for (int pass = 0; pass < 2; pass++) {
                     for (int i = 0; i < channels; i++) {
                         const bool owned = owners[i >> 1].onboard || (owners[i >> 1].device != nullptr);
@@ -228,7 +193,7 @@ BusTracking::NextFree(int bus) const
         case HDD_BUS_SCSI:
             {
                 bus_owner_t owners[SCSI_BUS_MAX];
-                const int   buses = scsi_plan_now(owners);
+                const int   buses = drives_scsi_plan(owners);
                 for (int pass = 0; pass < 2; pass++) {
                     for (int i = 0; i < (((pass == 0) ? buses : 1) * SCSI_ID_MAX); i++) {
                         if (!InUse(bus, i))
@@ -255,74 +220,12 @@ BusTracking::NextFree(int bus) const
 
 /* ----------------------------------------------------------- Harddrives */
 
-/* A device's label: its short name, with "(Onboard)" for a chip on the
-   machine's board; where there are two or more of a card, each is
-   numbered by its slot order, #1 first. */
-static std::string
-device_label(const device_t *dev, int instance, int onboard, const bus_owner_t *owners, int count,
-             const ide_conflict_t *conflicts, int conflict_count)
-{
-    const std::string name = (dev->short_name != nullptr) ? dev->short_name : dev->name;
-
-    if (onboard)
-        return name + " (Onboard)";
-
-    std::vector<int> instances;
-    for (int i = 0; i < count; i++) {
-        if ((owners[i].device == dev) && (std::find(instances.begin(), instances.end(), owners[i].instance) == instances.end()))
-            instances.push_back(owners[i].instance);
-    }
-    for (int i = 0; i < conflict_count; i++) {
-        if ((conflicts[i].device == dev) && (std::find(instances.begin(), instances.end(), conflicts[i].instance) == instances.end()))
-            instances.push_back(conflicts[i].instance);
-    }
-    if (instances.size() > 1) {
-        std::sort(instances.begin(), instances.end());
-        const int number = (int) (std::find(instances.begin(), instances.end(), instance) - instances.begin()) + 1;
-        return name + " #" + std::to_string(number);
-    }
-
-    return name;
-}
-
-static std::string
-owner_name(int bus, const bus_owner_t *owners, int count, const ide_conflict_t *conflicts = nullptr, int conflict_count = 0)
-{
-    if ((bus < 0) || (bus >= count))
-        return "(none)";
-
-    const bus_owner_t &owner = owners[bus];
-    if (owner.device == nullptr)
-        return owner.onboard ? "Onboard" : "(none)";
-
-    return device_label(owner.device, owner.instance, owner.onboard, owners, count, conflicts, conflict_count);
-}
-
-static std::string
-conflict_text(int index, const bus_owner_t *owners, int count, const ide_conflict_t *conflicts, int conflict_count)
-{
-    const ide_conflict_t &c     = conflicts[index];
-    const std::string     label = device_label(c.device, c.instance, c.onboard, owners, count, conflicts, conflict_count);
-
-    if (c.lost == 0)
-        return label + ": no free channels";
-
-    std::string boards;
-    for (int board = 0; board < IDE_BUS_MAX; board++) {
-        if (c.lost & (1 << board)) {
-            if (!boards.empty())
-                boards += ", ";
-            boards += std::to_string(board);
-        }
-    }
-    return label + ": channels " + boards + " in use";
-}
-
 void
 Harddrives::PopulateBuses(Choice *choice)
 {
     choice->Clear();
     choice->Add("ST-506/ST-412 (MFM/RLL)", HDD_BUS_MFM);
+    choice->Add("SASI", HDD_BUS_SASI);
     choice->Add("XTA", HDD_BUS_XTA);
     choice->Add("ESDI", HDD_BUS_ESDI);
     choice->Add("IDE", HDD_BUS_IDE);
@@ -332,12 +235,22 @@ Harddrives::PopulateBuses(Choice *choice)
 }
 
 void
-Harddrives::PopulateSpeeds(Choice *choice, int bus)
+Harddrives::PopulateSpeeds(Choice *choice, int bus, int channel)
 {
-    int num_preset;
+    int         num_preset;
+    const char *ctrl = nullptr;
+
+    if ((bus == HDD_BUS_SCSI) && (channel != CHANNEL_NONE)) {
+        bus_owner_t owners[SCSI_BUS_MAX];
+        const int   owned    = drives_scsi_plan(owners);
+        const int   scsi_bus = (channel >> 4) & 0x0f;
+        if ((scsi_bus < owned) && (owners[scsi_bus].device != nullptr))
+            ctrl = owners[scsi_bus].device->internal_name;
+    }
 
     switch (bus) {
         case HDD_BUS_MFM:
+        case HDD_BUS_SASI:
         case HDD_BUS_XTA:
         case HDD_BUS_ESDI:
         case HDD_BUS_IDE:
@@ -351,8 +264,10 @@ Harddrives::PopulateSpeeds(Choice *choice, int bus)
     }
 
     choice->Clear();
-    for (int i = 0; i < num_preset; i++)
-        choice->Add(hdd_preset_getname(i), i);
+    for (int i = 0; i < num_preset; i++) {
+        if ((bus != HDD_BUS_SCSI) || hdd_preset_allowed_for_scsi_controller(i, ctrl))
+            choice->Add(hdd_preset_getname(i), i);
+    }
 }
 
 std::string
@@ -365,7 +280,7 @@ Harddrives::LptBridgeName(int bridge)
 bool
 Harddrives::LptPortEnabled(int port)
 {
-    return (port >= 0) && (port < PARALLEL_MAX) && lpt_ports[port].enabled;
+    return (port >= 0) && (port < PARALLEL_MAX) && settings_current_lpt_enabled(port);
 }
 
 /* The last item added to a choice, to disable it. */
@@ -378,7 +293,7 @@ disable_last(Choice *choice)
 }
 
 void
-Harddrives::PopulateBusChannels(Choice *choice, int bus, const BusTracking &tracking)
+Harddrives::PopulateBusChannels(Choice *choice, int bus, const DiskBusTracking &tracking)
 {
     char           text[512];
     bus_owner_t    owners[(IDE_BUS_MAX > SCSI_BUS_MAX) ? IDE_BUS_MAX : SCSI_BUS_MAX];
@@ -396,7 +311,7 @@ Harddrives::PopulateBusChannels(Choice *choice, int bus, const BusTracking &trac
         for (int i = 0; i < (PARALLEL_MAX * HDD_LPT_BRIDGES); i++) {
             const int port   = i / HDD_LPT_BRIDGES;
             const int bridge = i % HDD_LPT_BRIDGES;
-            snprintf(text, sizeof(text), "LPT%i %s", port + 1, LptBridgeName(bridge).c_str());
+            snprintf(text, sizeof(text), "LPT%i (%s)", port + 1, LptBridgeName(bridge).c_str());
             choice->Add(text, port | (bridge << 2));
             if (tracking.InUse(bus, port) || !LptPortEnabled(port))
                 disable_last(choice);
@@ -405,19 +320,24 @@ Harddrives::PopulateBusChannels(Choice *choice, int bus, const BusTracking &trac
     }
 
     switch (bus) {
+        case HDD_BUS_SASI:
+            rows = 2;
+            break;
         case HDD_BUS_MFM:
         case HDD_BUS_XTA:
         case HDD_BUS_ESDI:
-            rows = 2;
+            /* The one controller of the bus, to name on its channels. */
+            owned = drives_hdc_plan(owners, bus);
+            rows  = 2;
             break;
         case HDD_BUS_IDE:
         case HDD_BUS_ATAPI:
-            owned = ide_plan_now(owners, conflicts, &conflict_count);
+            owned = drives_ide_plan(owners, conflicts, &conflict_count);
             rows  = owned * 2;
             break;
         case HDD_BUS_SCSI:
             /* The buses something has, at least the first. */
-            owned = scsi_plan_now(owners);
+            owned = drives_scsi_plan(owners);
             rows  = ((owned > 0) ? owned : 1) * SCSI_ID_MAX;
             break;
         default:
@@ -435,11 +355,13 @@ Harddrives::PopulateBusChannels(Choice *choice, int bus, const BusTracking &trac
 
     for (int i = 0; i < rows; i++) {
         if (is_ide)
-            snprintf(text, sizeof(text), "%i:%i %s", i >> 1, i & 1, owner_name(i >> 1, owners, owned, conflicts, conflict_count).c_str());
+            snprintf(text, sizeof(text), "%i:%i (%s)", i >> 1, i & 1, drives_owner_name(i >> 1, owners, owned, conflicts, conflict_count).c_str());
         else if (is_scsi)
-            snprintf(text, sizeof(text), "%i:%02i %s", i >> 4, i & 15, owner_name(i >> 4, owners, owned).c_str());
+            snprintf(text, sizeof(text), "%i:%02i (%s)", i >> 4, i & 15, drives_owner_name(i >> 4, owners, owned).c_str());
+        else if (bus == HDD_BUS_SASI)
+            snprintf(text, sizeof(text), "Unit %i", i);
         else
-            snprintf(text, sizeof(text), "%i:%i", i >> 1, i & 1);
+            snprintf(text, sizeof(text), "%i:%i (%s)", i >> 1, i & 1, drives_owner_name(i >> 1, owners, owned).c_str());
         choice->Add(text, i);
 
         bool enabled = !tracking.InUse(bus, i);
@@ -453,7 +375,7 @@ Harddrives::PopulateBusChannels(Choice *choice, int bus, const BusTracking &trac
 
     /* Then, not to be picked, each controller left without its channels. */
     for (int i = 0; is_ide && (i < conflict_count); i++) {
-        choice->Add(conflict_text(i, owners, owned, conflicts, conflict_count).c_str(), CHANNEL_NONE);
+        choice->Add(drives_conflict_text(i, owners, owned, conflicts, conflict_count).c_str(), CHANNEL_NONE);
         disable_last(choice);
     }
 }
@@ -463,32 +385,64 @@ Harddrives::BusChannelName(uint8 bus, uint8 channel)
 {
     char text[512];
 
+    auto hdc = [&text, bus, channel](const char *name) {
+        bus_owner_t owner[1];
+        const int   owned = drives_hdc_plan(owner, bus);
+        snprintf(text, sizeof(text), "%s %i:%i (%s)", name, channel >> 1, channel & 1,
+                 drives_owner_name(channel >> 1, owner, owned).c_str());
+    };
+
+    if (channel == CHANNEL_NONE) {
+        /* A disk that found no free channel on its bus has none yet. */
+        switch (bus) {
+            case HDD_BUS_MFM:
+                return "MFM/RLL";
+            case HDD_BUS_SASI:
+                return "SASI";
+            case HDD_BUS_XTA:
+                return "XTA";
+            case HDD_BUS_ESDI:
+                return "ESDI";
+            case HDD_BUS_IDE:
+                return "IDE";
+            case HDD_BUS_ATAPI:
+                return "ATAPI";
+            case HDD_BUS_SCSI:
+                return "SCSI";
+            default:
+                break;
+        }
+    }
+
     switch (bus) {
         case HDD_BUS_DISABLED:
             return "Disabled";
         case HDD_BUS_MFM:
-            snprintf(text, sizeof(text), "MFM/RLL (%i:%i)", channel >> 1, channel & 1);
+            hdc("MFM/RLL");
+            break;
+        case HDD_BUS_SASI:
+            hdc("SASI");
             break;
         case HDD_BUS_XTA:
-            snprintf(text, sizeof(text), "XTA (%i:%i)", channel >> 1, channel & 1);
+            hdc("XTA");
             break;
         case HDD_BUS_ESDI:
-            snprintf(text, sizeof(text), "ESDI (%i:%i)", channel >> 1, channel & 1);
+            hdc("ESDI");
             break;
         case HDD_BUS_IDE:
         case HDD_BUS_ATAPI:
             {
                 bus_owner_t owners[IDE_BUS_MAX];
-                const int   owned = ide_plan_now(owners);
-                snprintf(text, sizeof(text), "%s %i:%i %s", (bus == HDD_BUS_IDE) ? "IDE" : "ATAPI", channel >> 1, channel & 1,
-                         owner_name(channel >> 1, owners, owned).c_str());
+                const int   owned = drives_ide_plan(owners);
+                snprintf(text, sizeof(text), "%s %i:%i (%s)", (bus == HDD_BUS_IDE) ? "IDE" : "ATAPI", channel >> 1, channel & 1,
+                         drives_owner_name(channel >> 1, owners, owned).c_str());
                 break;
             }
         case HDD_BUS_SCSI:
             {
                 bus_owner_t owners[SCSI_BUS_MAX];
-                const int   owned = scsi_plan_now(owners);
-                snprintf(text, sizeof(text), "SCSI %i:%02i %s", channel >> 4, channel & 15, owner_name(channel >> 4, owners, owned).c_str());
+                const int   owned = drives_scsi_plan(owners);
+                snprintf(text, sizeof(text), "SCSI %i:%02i (%s)", channel >> 4, channel & 15, drives_owner_name(channel >> 4, owners, owned).c_str());
                 break;
             }
         case HDD_BUS_LPT:

@@ -18,17 +18,19 @@
 #include <CheckBox.h>
 #include <Entry.h>
 #include <LayoutBuilder.h>
+#include <Notification.h>
 #include <Roster.h>
 #include <Slider.h>
 #include <StringView.h>
 #include <TextControl.h>
+#include <TextView.h>
 #include <Window.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <sys/stat.h>
 
-#include "haiku_dialogs.hpp"
+#include "haiku_modalwindow.hpp"
 
 extern "C" {
 #include <beige/beige.h>
@@ -36,6 +38,13 @@ extern "C" {
 #include <beige/plat.h>
 #include <beige/sound.h>
 #include <beige/version.h>
+}
+
+void
+haiku_set_modal_parent(BWindow *dialog, BWindow *parent)
+{
+    if ((parent == nullptr) || (dialog->AddToSubset(parent) != B_OK))
+        dialog->SetFeel(B_MODAL_APP_WINDOW_FEEL);
 }
 
 /* ------------------------------------------------------------- modality */
@@ -51,34 +60,31 @@ haiku_run_modal(BWindow *dialog, BWindow *parent, int done_sem)
     delete_sem(done_sem);
 }
 
-/* A window that releases a semaphore when it goes away, so its creator can
-   wait for it with haiku_run_modal(). */
-class ModalWindow : public BWindow {
-public:
-    ModalWindow(BWindow *parent, const char *title)
-        : BWindow(BRect(0, 0, 100, 100), title, B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
-                  B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS
-                      | B_CLOSE_ON_ESCAPE)
-        , done(create_sem(0, "Beige modal dialog"))
-        , parent(parent)
-    {
-        if (parent != nullptr)
-            AddToSubset(parent);
-    }
+void
+haiku_message(const std::string &title, const std::string &text, alert_type type)
+{
+    haiku_question(title, text, "OK", nullptr, nullptr, type);
+}
 
-    ~ModalWindow() override { release_sem(done); }
+int32
+haiku_question(const std::string &title, const std::string &text, const char *button0, const char *button1,
+               const char *button2, alert_type type)
+{
+    BAlert *alert = new BAlert(EMU_NAME, (title + "\n\n" + text).c_str(), button0, button1, button2, B_WIDTH_AS_USUAL, type);
+    alert->SetShortcut(0, B_ESCAPE);
+    return alert->Go();
+}
 
-    void Go()
-    {
-        if (parent != nullptr)
-            CenterIn(parent->Frame());
-        haiku_run_modal(this, parent, done);
-    }
-
-protected:
-    sem_id   done;
-    BWindow *parent;
-};
+void
+haiku_toast(const std::string &title, const std::string &text)
+{
+    BNotification notification(B_INFORMATION_NOTIFICATION);
+    notification.SetGroup(EMU_NAME);
+    notification.SetTitle(title.c_str());
+    notification.SetContent(text.c_str());
+    notification.SetMessageID("beige_toast"); /* a new one takes the place of the last */
+    notification.Send();
+}
 
 enum : uint32 {
     MSG_DLG_OK     = 'dgok',
@@ -86,6 +92,62 @@ enum : uint32 {
     MSG_DLG_SLIDER = 'dgsl',
     MSG_DLG_SITE   = 'dgws',
 };
+
+/* ---------------------------------------------------------- a line of text */
+
+class TextWindow : public ModalWindow {
+public:
+    TextWindow(BWindow *parent, const char *title, const char *label, std::string *text, bool *accepted)
+        : ModalWindow(parent, title)
+        , text(text)
+        , accepted(accepted)
+        , edit(new BTextControl("text", label, text->c_str(), nullptr))
+    {
+        BButton *ok = new BButton("ok", "OK", new BMessage(MSG_DLG_OK));
+        edit->TextView()->SetExplicitMinSize(BSize(280, B_SIZE_UNSET));
+        BLayoutBuilder::Group<>(this, B_VERTICAL)
+            .SetInsets(B_USE_WINDOW_SPACING)
+            .Add(edit)
+            .AddGroup(B_HORIZONTAL)
+                .AddGlue()
+                .Add(new BButton("cancel", "Cancel", new BMessage(MSG_DLG_CANCEL)))
+                .Add(ok)
+            .End();
+        SetDefaultButton(ok);
+        edit->MakeFocus(true);
+        edit->TextView()->SelectAll();
+    }
+
+    void MessageReceived(BMessage *message) override
+    {
+        switch (message->what) {
+            case MSG_DLG_OK:
+                *text     = edit->Text();
+                *accepted = true;
+                Quit();
+                break;
+            case MSG_DLG_CANCEL:
+                Quit();
+                break;
+            default:
+                ModalWindow::MessageReceived(message);
+                break;
+        }
+    }
+
+private:
+    std::string  *text;
+    bool         *accepted;
+    BTextControl *edit;
+};
+
+bool
+haiku_text_dialog(BWindow *parent, const char *title, const char *label, std::string *text)
+{
+    bool accepted = false;
+    (new TextWindow(parent, title, label, text, &accepted))->Go();
+    return accepted;
+}
 
 /* ----------------------------------------------------------- sound gain */
 

@@ -35,6 +35,7 @@
 #include <MenuField.h>
 #include <MenuItem.h>
 #include <PopUpMenu.h>
+#include <TextView.h>
 #include <View.h>
 
 #include <string>
@@ -51,9 +52,11 @@ struct _device_;
      'sm..' Machine          'sd..' Display        'si..' Input
      'ss..' Sound            'sn..' Network        'sp..' Ports
      'sc..' Storage ctrl.    'sh..' Hard disks     'sf..' Floppy & CD-ROM
-     'sr..' Other removable  'so..' Other periph.  'sw..' the window   */
+     'sr..' Other removable  'so..' Other periph.  'sw..' the window
+     'sl..' Modems           'sg..' Integration    'sfw.' forwarding   */
 enum : uint32 {
     MSG_SETTINGS_IGNORE = 'swig', /* a control that needs no reaction */
+    MSG_SETTINGS_MODEMS = 'swmo', /* to the window: show the Modems page */
 };
 
 /* A labelled pop-up choice with an int32 value per item, like a Qt combo box
@@ -70,6 +73,7 @@ public:
     bool  Has(int32 value) const;
     int32 Count() const;
     void  SetEnabled(bool enabled);
+    void  SetItemEnabled(int32 value, bool enabled);
 
     BMenuField *field;
 
@@ -134,6 +138,10 @@ public:
 
     virtual bool Changed() = 0;
     virtual void Save()    = 0;
+    /* Whether what changed takes a hard reset (Qt: SETTINGS_REQUIRE_HARD_RESET). */
+    virtual bool NeedsReset() { return Changed(); }
+    /* On Cancel: puts back what the page wrote before OK. */
+    virtual void Restore() { }
     virtual void MachineChanged(int /* machine_id */) { }
     /* Called once all pages exist, before the window is shown. */
     virtual void Start() { }
@@ -145,6 +153,32 @@ public:
 
 /* Used by the Machine page to publish its selection. */
 void settings_set_current_machine(int m);
+
+/* True while Save() runs for changes that the running machine takes without
+   a reset (Qt: save(1)). */
+bool settings_saving_soft();
+void settings_set_saving_soft(bool soft);
+
+/* Show or hide a view inside a page, once. */
+void settings_set_visible(BView *view, bool visible);
+
+/* A wrapped, read-only text on the panel's background, `lines` lines high. */
+BTextView *settings_hint_view(const char *name, int lines);
+
+/* What the pages need to know of each other's choices, not yet saved. The
+   COM ports are the Ports page's, which the Modems page shows too. */
+#define SETTINGS_COM_PORTS 4
+int  settings_com_device(int i);
+bool settings_com_enabled(int i);
+void settings_com_set_device(int i, int device);
+void settings_com_configured(int i);
+bool settings_is_modem(int chardev);
+std::string settings_modem_summary(int chardev, int inst);
+/* Other peripherals' USB cards, 0 for none, and whether the Input devices
+   page has the USB keyboard and mouse. */
+int  settings_usb_card(int i);
+bool settings_usb_keyboard();
+bool settings_usb_mouse();
 
 /* Page factories, in the order of the page list (as in Qt). */
 SettingsPage *create_machine_page(SettingsWindow *window);
@@ -158,5 +192,7 @@ SettingsPage *create_hard_disks_page();
 SettingsPage *create_floppy_cdrom_page();
 SettingsPage *create_other_removable_page();
 SettingsPage *create_other_peripherals_page();
+SettingsPage *create_modems_page();
+SettingsPage *create_integration_page();
 
 #endif

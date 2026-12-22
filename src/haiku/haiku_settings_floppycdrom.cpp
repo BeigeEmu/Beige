@@ -24,7 +24,10 @@
 #include <ScrollView.h>
 #include <TabView.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <iterator>
 #include <string>
 
 #include "haiku_icons.hpp"
@@ -101,16 +104,25 @@ cdrom_name(int type)
     std::string parts;
     auto        part = [&parts](const std::string &p) {
         if (!parts.empty())
-            parts += " / ";
+            parts += "/";
         parts += p;
     };
-    /* Qt's CDROMName() */
+    /* Qt's CDROMName(): a speed of -1 is one that can be set. */
     if (cd > 0)
-        part(std::to_string(cd) + "x CD");
+        part(std::to_string(cd) + ((dvd != 0) ? "x CD" : "x"));
     if (dvd > 0)
         part(std::to_string(dvd) + "x DVD");
+    else if (dvd == -1)
+        part("DVD");
+    const char *hd_name = (cdrom_drive_types[type].hd_type == 1) ? "HD" : "BD";
     if (hd > 0)
-        part(std::to_string(hd) + ((cdrom_drive_types[type].hd_type == 1) ? "x HD DVD" : "x Blu-ray"));
+        part(std::to_string(hd) + "x " + hd_name);
+    else if (hd == -1) {
+        if ((cdrom_drive_types[type].hd_type == 1) || !strcmp(cdrom_drive_types[type].internal_name, "86ultra"))
+            part("HD");
+        if (cdrom_drive_types[type].hd_type == 0)
+            part("BD");
+    }
     if (!parts.empty())
         name += " (" + parts + ")";
     return name;
@@ -299,17 +311,37 @@ public:
     void MachineChanged(int m) override
     {
         const bool fixed = (machines[m].init == machine_ibm5140_init);
-        fd_type->SetEnabled(!fixed);
-        fd_turbo->SetEnabled(!fixed);
-        if (fixed) {
-            for (int i = 0; i < FDD_NUM; i++) {
-                fd[i].type  = (i < 2) ? fdd_get_from_internal_name((char *) "35_2dd") : 0;
-                fd[i].turbo = false;
-            }
-        }
+        const bool none  = (machines[m].init == machine_at_tandy_vis_init);
+        const int  now   = none ? LAYOUT_NONE : (fixed ? LAYOUT_CONVERTIBLE : LAYOUT_CONFIGURABLE);
 
-        /* The IBM 5140 has its two drives only: the list hides the others. */
-        const int32 rows     = fixed ? 2 : FDD_NUM;
+        /* The drives set up by hand are kept for a machine that can have
+           them again. */
+        if (now != layout) {
+            if (layout == LAYOUT_CONFIGURABLE)
+                std::copy(std::begin(fd), std::end(fd), std::begin(fd_kept));
+            for (int i = 0; i < FDD_NUM; i++) {
+                sbt->DeviceTrack(0, DEV_FDD, TAPE_BUS_FDC, i);
+                fd[i] = fd_kept[i];
+                if (none)
+                    fd[i].type = 0;
+                else if (fixed) {
+                    const int type = (i < 2) ? fdd_get_from_internal_name((char *) "35_2dd") : 0;
+                    if (fd[i].type != type)
+                        fd[i].audio = 0;
+                    fd[i].type  = type;
+                    fd[i].turbo = false;
+                }
+                sbt->DeviceTrack(fd[i].type ? 1 : 0, DEV_FDD, TAPE_BUS_FDC, i);
+            }
+            layout = now;
+        }
+        fd_type->SetEnabled(!fixed && !none);
+        fd_turbo->SetEnabled(!fixed && !none);
+        fd_bpb->SetEnabled(!none);
+
+        /* The IBM 5140 has its two drives only, and the Tandy VIS none: the
+           list hides the others. */
+        const int32 rows     = none ? 0 : (fixed ? 2 : FDD_NUM);
         int32       selected = fixed ? 0 : fd_list->CurrentSelection();
         while (BListItem *item = fd_list->RemoveItem((int32) 0))
             delete item;
@@ -319,8 +351,11 @@ public:
         }
         if ((selected < 0) || (selected >= rows))
             selected = 0;
-        fd_list->Select(selected);
+        if (rows > 0)
+            fd_list->Select(selected);
         FloppyRowChanged();
+        if (none)
+            fd_audio->SetEnabled(false);
     }
 
     /* Like showEvent(): the machine, disk controllers and sound cards
@@ -735,7 +770,13 @@ private:
 
     BusTracking *sbt;
 
+    /* What the machine lets be set up: the drives chosen, two fixed ones, or
+       none. */
+    enum { LAYOUT_CONFIGURABLE, LAYOUT_CONVERTIBLE, LAYOUT_NONE };
+    int layout { LAYOUT_CONFIGURABLE };
+
     FloppyRowData fd[FDD_NUM];
+    FloppyRowData fd_kept[FDD_NUM];
     CdromRowData  cd[CDROM_NUM];
 
     BListView *fd_list;

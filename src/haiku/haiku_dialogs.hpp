@@ -23,6 +23,11 @@ class BWindow;
    haiku_modal_done()) from its destructor. */
 void haiku_run_modal(BWindow *dialog, BWindow *parent, int done_sem);
 
+/* Makes `dialog` modal to `parent`. Haiku never shows a window in the subset
+   of one that is modal itself (Settings over a machine, say): over those it
+   is modal to the whole application. */
+void haiku_set_modal_parent(BWindow *dialog, BWindow *parent);
+
 /* Sound gain (Qt SoundGain): a slider that changes sound_gain live; OK
    saves, Cancel restores. */
 void haiku_sound_gain_dialog(BWindow *parent);

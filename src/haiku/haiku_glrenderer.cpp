@@ -227,6 +227,16 @@ standalone_scale(int_rect &destination, int width, int height, int_rect source, 
             dy          = (hh - dh) / 2.0;
             destination = { (int) dx, (int) dy, (int) dw, (int) dh };
             break;
+        case FULLSCR_SCALE_INT43_VERT:
+            /* As 4:3 integer scale, but every guest line gets the same
+               number of host lines (qt_renderercommon.cpp). */
+            dh = (r43 <= hsr) ? hh : (hw / r43);
+            integer_scale(&dh, &gh);
+            dw = std::round(dh * r43);
+            dx = (hw - dw) / 2.0;
+            dy = (hh - dh) / 2.0;
+            destination = { (int) dx, (int) dy, (int) dw, (int) dh };
+            break;
         case FULLSCR_SCALE_43:
         case FULLSCR_SCALE_KEEPRATIO:
             gsr = (scalemode == FULLSCR_SCALE_43) ? r43 : (gw / gh);

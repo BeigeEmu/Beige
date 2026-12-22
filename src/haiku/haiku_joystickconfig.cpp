@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "haiku_dialogs.hpp"
 #include "haiku_joystickconfig.hpp"
 #include "haiku_settings_common.hpp"
 
@@ -93,12 +94,7 @@ JoystickConfigWindow::JoystickConfigWindow(BWindow *parent, JoystickDialogState 
     , device(new Choice("device", "Device", MSG_JC_DEVICE))
     , ct(new BGridView("mapping", B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING))
 {
-    /* A modal parent (the Settings window) cannot be put in a subset:
-       be modal to the whole application then. */
-    if (parent != nullptr) {
-        if (AddToSubset(parent) != B_OK)
-            SetFeel(B_MODAL_APP_WINDOW_FEEL);
-    }
+    haiku_set_modal_parent(this, parent);
 
     device->Add("None", 0);
     for (int c = 0; c < joysticks_present; c++)

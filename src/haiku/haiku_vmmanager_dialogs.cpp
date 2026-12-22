@@ -96,8 +96,7 @@ public:
         , done(create_sem(0, "Beige VMM dialog"))
         , parent(parent)
     {
-        if (parent != nullptr)
-            AddToSubset(parent);
+        haiku_set_modal_parent(this, parent);
     }
 
     ~VmmDialog() override { release_sem(done); }
@@ -781,8 +780,7 @@ vmm_run_with_progress(BWindow *parent, const char *title, const char *text, bool
     BWindow *window = new BWindow(BRect(0, 0, 100, 100), title, B_MODAL_WINDOW_LOOK,
                                   (parent != nullptr) ? B_MODAL_SUBSET_WINDOW_FEEL : B_MODAL_APP_WINDOW_FEEL,
                                   B_NOT_CLOSABLE | B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS);
-    if (parent != nullptr)
-        window->AddToSubset(parent);
+    haiku_set_modal_parent(window, parent);
     BLayoutBuilder::Group<>(window, B_VERTICAL)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(new BStringView("text", text));

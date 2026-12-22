@@ -19,16 +19,20 @@
 #include <ListView.h>
 #include <TabView.h>
 #include <TextView.h>
+#include <StringView.h>
 #include <Window.h>
 
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "haiku_deviceconfig.hpp"
 #include "haiku_settings.hpp"
 #include "haiku_icons.hpp"
 #include "haiku_settings_common.hpp"
+#include "haiku_settings_storage.hpp"
+#include "haiku_settings_usb.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
@@ -45,10 +49,11 @@ extern "C" {
 #include <beige/serial.h>
 #include <beige/char.h>
 #include <beige/mem.h>
+#include <beige/usb_next.h>
 }
 
 /* The serial ports the page shows (Qt: SERIAL_MAX_UI). */
-#define SERIAL_MAX_UI 4
+#define SERIAL_MAX_UI SETTINGS_COM_PORTS
 
 /* Per-port codes: the last character is '0' + the port index. */
 enum : uint32 {
@@ -58,12 +63,7 @@ enum : uint32 {
     MSG_COM_ENABLE    = 'spg0',
     MSG_COM_DEVICE    = 'sph0',
     MSG_COM_CONFIGURE = 'spi0',
-    MSG_USB_CARD      = 'spuc',
-    MSG_USB_MSD       = 'spum',
-    MSG_USB_HDD       = 'spuh',
-    MSG_USB_CDROM     = 'spuo',
-    MSG_USB_RDISK     = 'spur',
-    MSG_USB_BUS       = 'spub', /* the USB bus changed: refresh the other pages */
+    MSG_USB_PORT      = 'spup', /* the USB slot is added */
 };
 
 /* The "port" a COM/LPT network card or mouse is configured for. */
@@ -106,6 +106,19 @@ port_used_by_network_or_mouse(bool parallel, int port)
 
     return false;
 }
+
+/* A USB port's choices, as numbers for its pop-up. */
+enum {
+    USB_PLUG_NONE = 0,
+    USB_PLUG_KEYBOARD,
+    USB_PLUG_MOUSE,
+    USB_PLUG_HUB1,
+    USB_PLUG_HUB2,
+    USB_PLUG_HOST, /* a host device, from the USB menu */
+};
+
+class PortsPage;
+static PortsPage *ports_page = nullptr;
 
 /* --- Ports (qt_settingsports.cpp) ------------------------------------- */
 
@@ -159,9 +172,11 @@ public:
                 com[i].configure = new BButton("configure", "Configure", new BMessage(MSG_COM_CONFIGURE + i));
                 com[i].changed   = false;
                 com[i].enable->SetValue((com_ports[i].enabled > 0) ? B_CONTROL_ON : B_CONTROL_OFF);
-                grid.Add(com[i].enable, 0, i)
-                    .Add(com[i].device->field, 1, i)
-                    .Add(com[i].configure, 2, i);
+                com_note[i] = settings_hint_view("com_note", 2);
+                grid.Add(com[i].enable, 0, i * 2)
+                    .Add(com[i].device->field, 1, i * 2)
+                    .Add(com[i].configure, 2, i * 2)
+                    .Add(com_note[i], 1, i * 2 + 1, 2);
             }
             grid.SetColumnWeight(1, 1.0f);
             BLayoutBuilder::Group<>(serial, B_VERTICAL)
@@ -171,9 +186,55 @@ public:
         }
         AddTab(tabs, serial, "Serial ports", "serial_ports");
 
+        /* USB: the controllers the machine will have, each with its ports. */
+        BGroupView *usb   = new BGroupView(B_VERTICAL);
+        BTextView  *intro = settings_hint_view("usb_intro", 3);
+        intro->SetText("What is plugged into each USB port when the machine starts. The USB keyboard and mouse are chosen on "
+                       "the Input devices page, the USB cards on Other peripherals.");
+        usb_tree = new BGroupView(B_VERTICAL, 2);
+        BLayoutBuilder::Group<>(usb, B_VERTICAL, B_USE_SMALL_SPACING)
+            .SetInsets(B_USE_DEFAULT_SPACING)
+            .Add(intro)
+            .Add(usb_tree)
+            .AddGlue();
+        AddTab(tabs, usb, "USB", "usb");
+        for (int p = 0; p < USBN_PORTS; p++)
+            usb_cfg[p] = usbn_port_cfg[p];
+        usb_hub_type = usbn_hub_type;
+        ports_page   = this;
+
         BLayoutBuilder::Group<>(this, B_VERTICAL)
             .Add(tabs)
             .SetInsets(B_USE_DEFAULT_SPACING);
+    }
+
+    ~PortsPage() override
+    {
+        ports_page = nullptr;
+        for (Choice *c : usb_choices)
+            delete c;
+    }
+
+    /* The other pages' USB cards, keyboard and mouse may have changed. */
+    void Show() override
+    {
+        RefreshUsb();
+        SettingsPage::Show();
+    }
+
+    int  ComDevice(int i) const { return com[i].device->Value(com_ports[i].device); }
+    bool LptEnabled(int i) const { return lpt[i].enable->Value() == B_CONTROL_ON; }
+    bool ComEnabled(int i) const { return com[i].enable->Value() == B_CONTROL_ON; }
+    void SetComDevice(int i, int device)
+    {
+        if (com[i].device->Has(device))
+            com[i].device->Select(device);
+        UpdatePort(com[i], false, i);
+    }
+    void ComConfigured(int i)
+    {
+        com[i].changed = true;
+        UpdateNote(i);
     }
 
     void MachineChanged(int m) override
@@ -233,6 +294,7 @@ public:
             com[i].device->Select(cur_com[i]);
             UpdatePort(com[i], false, i);
         }
+        RefreshUsb();
     }
 
     bool Changed() override
@@ -251,8 +313,25 @@ public:
             changed |= com[i].changed;
             changed |= (com_ports[i].device != com[i].device->Value(com_ports[i].device));
         }
+        for (int p = 0; p < USBN_PORTS; p++)
+            changed |= (usb_cfg[p] != usbn_port_cfg[p]);
+        changed |= (UsbHub() != usbn_hub_type);
 
         return changed;
+    }
+
+    /* Only a device swapped on a port that takes it while running is soft. */
+    bool NeedsReset() override
+    {
+        bool reset = (jumpered_internal_ecp_dma != ecp_dma->Value(jumpered_internal_ecp_dma));
+
+        for (int i = 0; i < PARALLEL_MAX; i++)
+            reset |= PortNeedsReset(lpt[i], lpt_ports[i].enabled, lpt_ports[i].device, lpt_ports[i].hotunplug);
+        for (int i = 0; i < SERIAL_MAX_UI; i++)
+            reset |= PortNeedsReset(com[i], com_ports[i].enabled, com_ports[i].device, com_ports[i].hotunplug);
+        for (int p = 0; p < USBN_PORTS; p++)
+            reset |= (usb_cfg[p] != usbn_port_cfg[p]);
+        return reset || (UsbHub() != usbn_hub_type);
     }
 
     void Save() override
@@ -265,6 +344,12 @@ public:
             com_ports[i].device  = com[i].device->Value(com_ports[i].device);
             com_ports[i].enabled = (com[i].enable->Value() == B_CONTROL_ON) ? 1 : 0;
         }
+
+        const int hub = UsbHub();
+        for (int p = 0; p < USBN_PORTS; p++)
+            snprintf(usbn_port_cfg[p], sizeof(usbn_port_cfg[p]), "%s", usb_cfg[p].c_str());
+        usbn_layout   = 2; /* assignments by port name from now on */
+        usbn_hub_type = hub;
 
         jumpered_internal_ecp_dma = ecp_dma->Value(jumpered_internal_ecp_dma);
     }
@@ -294,10 +379,11 @@ public:
             }
         }
 
-        switch (what) {
-            default:
-                return false;
+        if ((what >= MSG_USB_PORT) && (what < MSG_USB_PORT + USBN_PORTS)) {
+            UsbChosen(what - MSG_USB_PORT, message->GetInt32("value", USB_PLUG_NONE));
+            return true;
         }
+        return false;
     }
 
 private:
@@ -321,11 +407,194 @@ private:
 
         port.device->SetEnabled(enabled && (port.device->Count() > 1) && !port_used_by_network_or_mouse(parallel, i));
         port.configure->SetEnabled(enabled && haiku_device_has_config(char_get_device(port.device->Value(0))));
+        if (!parallel)
+            UpdateNote(i);
+    }
+
+    static bool PortNeedsReset(const Port &port, int enabled, int device, int hotunplug)
+    {
+        const int now = port.device->Value(device);
+
+        if (enabled != ((port.enable->Value() == B_CONTROL_ON) ? 1 : 0))
+            return true;
+        if (!port.changed && (device == now))
+            return false;
+        const device_t *dev = char_get_device(now);
+        return (hotunplug >= CHAR_PORT_NOHOTUNPLUG) || (dev == nullptr) || !(dev->flags & DEVICE_HOTPLUG_IN);
+    }
+
+    /* Under a COM port holding a modem, its settings. */
+    void UpdateNote(int i)
+    {
+        const int  device = ComDevice(i);
+        const bool modem  = ComEnabled(i) && settings_is_modem(device);
+
+        if (modem)
+            com_note[i]->SetText((settings_modem_summary(device, i + 1) + ". Set up on the Modems page (Configure).").c_str());
+        settings_set_visible(com_note[i], modem);
+    }
+
+    /* The hub, when it is on a port the machine has. */
+    int UsbHub() const
+    {
+        int cards[USBN_CARDS];
+
+        if (usb_hub_type <= 0)
+            return 0;
+        for (int i = 0; i < USBN_CARDS; i++)
+            cards[i] = settings_usb_card(i);
+        for (int p = 0; p < USBN_HUB_BASE; p++) {
+            if ((usb_cfg[p] == "hub") && haiku_usb_port_exists(machine_id, cards, usb_hub_type, p))
+                return usb_hub_type;
+        }
+        return 0;
+    }
+
+    void UsbRow(int slot, float indent, bool controller_port)
+    {
+        const std::string cur = usb_cfg[slot];
+        char              label[32];
+        unsigned          vid, pid;
+        int               value = USB_PLUG_NONE;
+
+        if (controller_port)
+            snprintf(label, sizeof(label), "Port %i:", (slot % USBN_ROOT_PORTS) + 1);
+        else
+            snprintf(label, sizeof(label), "Hub port %i:", slot - USBN_HUB_BASE + 1);
+        Choice *choice = new Choice("usb_port", label, MSG_USB_PORT + slot);
+        choice->Add("None", USB_PLUG_NONE);
+        if (settings_usb_keyboard())
+            choice->Add("USB keyboard", USB_PLUG_KEYBOARD);
+        if (settings_usb_mouse())
+            choice->Add("USB mouse", USB_PLUG_MOUSE);
+        if (controller_port) {
+            choice->Add("USB 1.1 hub (4 ports)", USB_PLUG_HUB1);
+            choice->Add("USB 2.0 hub (4 ports)", USB_PLUG_HUB2);
+        }
+        if (cur == "keyboard")
+            value = USB_PLUG_KEYBOARD;
+        else if (cur == "mouse")
+            value = USB_PLUG_MOUSE;
+        else if ((cur == "hub") && (usb_hub_type > 0))
+            value = (usb_hub_type == 2) ? USB_PLUG_HUB2 : USB_PLUG_HUB1;
+        else if (sscanf(cur.c_str(), "%x:%x", &vid, &pid) == 2) {
+            choice->Add(("Host device " + cur + " (from the USB menu)").c_str(), USB_PLUG_HOST);
+            value = USB_PLUG_HOST;
+        }
+        if (!choice->Has(value)) {
+            value = USB_PLUG_NONE;
+            usb_cfg[slot].clear(); /* that device is not chosen any more */
+        }
+        choice->Select(value);
+        choice->field->SetEnabled(true);
+        usb_choices.push_back(choice);
+
+        BGroupView *row = new BGroupView(B_HORIZONTAL);
+        row->GroupLayout()->SetInsets(indent, 0, 0, 0);
+        row->AddChild(choice->field);
+        usb_tree->AddChild(row);
+    }
+
+    /* SettingsPorts::refreshUsb(): the ports as the machine, cards, hub,
+       keyboard and mouse are chosen now. */
+    void RefreshUsb()
+    {
+        int  cards[USBN_CARDS];
+        bool any = false;
+
+        if (machine_id < 0)
+            return;
+        while (BView *child = usb_tree->ChildAt(0)) {
+            child->RemoveSelf();
+            delete child;
+        }
+        for (Choice *c : usb_choices)
+            delete c;
+        usb_choices.clear();
+
+        for (int i = 0; i < USBN_CARDS; i++)
+            cards[i] = settings_usb_card(i);
+        for (int role = 0; role < USBN_ROLES; role++) {
+            const int n = haiku_usb_machine_ports(machine_id, cards, role);
+            if (n <= 0)
+                continue;
+            any = true;
+
+            std::string title;
+            if (role == USBN_ROLE_ONBOARD)
+                title = "Motherboard";
+            else if (role == USBN_ROLE_ONBOARD2)
+                title = "Motherboard (second USB controller)";
+            else {
+                title = usb_card_get_name(cards[role - USBN_ROLE_CARD]);
+                if (role > USBN_ROLE_CARD)
+                    title += " (card " + std::to_string(role - USBN_ROLE_CARD + 1) + ")";
+            }
+            BStringView *head = new BStringView("usb_head", title.c_str());
+            head->SetFont(be_bold_font);
+            usb_tree->AddChild(head);
+
+            for (int i = 0; i < n; i++) {
+                const int slot = role * USBN_ROOT_PORTS + i;
+                UsbRow(slot, 16, true);
+                if ((usb_cfg[slot] == "hub") && (usb_hub_type > 0)) {
+                    for (int h = 0; h < USBN_HUB_PORTS; h++)
+                        UsbRow(USBN_HUB_BASE + h, 48, false);
+                }
+            }
+        }
+        if (!any) {
+            BTextView *none = settings_hint_view("usb_none", 2);
+            none->SetText("This machine has no USB controller: choose a motherboard with USB, or fit a USB card on "
+                          "Other peripherals > USB.");
+            usb_tree->AddChild(none);
+        }
+    }
+
+    /* SettingsPorts::usbChoiceChanged(): the keyboard, mouse and hub are on
+       one port each. */
+    void UsbChosen(int slot, int value)
+    {
+        const bool was_hub = (usb_cfg[slot] == "hub");
+
+        switch (value) {
+            case USB_PLUG_HOST:
+                return; /* what it has already */
+            case USB_PLUG_KEYBOARD:
+                usb_cfg[slot] = "keyboard";
+                break;
+            case USB_PLUG_MOUSE:
+                usb_cfg[slot] = "mouse";
+                break;
+            case USB_PLUG_HUB1:
+            case USB_PLUG_HUB2:
+                usb_cfg[slot] = "hub";
+                usb_hub_type  = (value == USB_PLUG_HUB2) ? 2 : 1;
+                break;
+            default:
+                usb_cfg[slot].clear();
+                break;
+        }
+        if (was_hub && (usb_cfg[slot] != "hub"))
+            usb_hub_type = 0; /* unplugged: its ports go with it */
+        if ((value != USB_PLUG_NONE) && (value != USB_PLUG_HOST)) {
+            for (int p = 0; p < USBN_PORTS; p++) {
+                if ((p != slot) && (usb_cfg[p] == usb_cfg[slot]))
+                    usb_cfg[p].clear();
+            }
+        }
+        RefreshUsb();
     }
 
     void Configure(Port &port, int i)
     {
         const device_t *dev = char_get_device(port.device->Value(0));
+
+        /* A modem is set up on the Modems page. */
+        if ((&port >= com) && (&port < com + SERIAL_MAX_UI) && settings_is_modem(port.device->Value(0))) {
+            Window()->PostMessage(MSG_SETTINGS_MODEMS);
+            return;
+        }
 
         /* The ports attach their device as instance i + 1 (lpt.c,
            serial_host.c). */
@@ -338,7 +607,47 @@ private:
     Choice *ecp_dma;
     Port    lpt[PARALLEL_MAX];
     Port    com[SERIAL_MAX_UI];
+
+    BTextView            *com_note[SERIAL_MAX_UI];
+    BGroupView           *usb_tree;
+    std::vector<Choice *> usb_choices;
+    std::string           usb_cfg[USBN_PORTS];
+    int                   usb_hub_type;
 };
+
+bool
+settings_current_lpt_enabled(int port)
+{
+    if ((port < 0) || (port >= PARALLEL_MAX))
+        return false;
+    return (ports_page != nullptr) ? ports_page->LptEnabled(port) : (lpt_ports[port].enabled > 0);
+}
+
+int
+settings_com_device(int i)
+{
+    return (ports_page != nullptr) ? ports_page->ComDevice(i) : com_ports[i].device;
+}
+
+bool
+settings_com_enabled(int i)
+{
+    return (ports_page != nullptr) ? ports_page->ComEnabled(i) : (com_ports[i].enabled > 0);
+}
+
+void
+settings_com_set_device(int i, int device)
+{
+    if (ports_page != nullptr)
+        ports_page->SetComDevice(i, device);
+}
+
+void
+settings_com_configured(int i)
+{
+    if (ports_page != nullptr)
+        ports_page->ComConfigured(i);
+}
 
 
 SettingsPage *

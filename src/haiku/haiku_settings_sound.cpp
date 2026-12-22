@@ -27,6 +27,10 @@
 #include "haiku_deviceconfig.hpp"
 #include "haiku_icons.hpp"
 #include "haiku_settings_common.hpp"
+#ifdef USE_SOUNDCANVAS
+#    include "haiku_soundcanvas.hpp"
+#endif
+#include "haiku_settings_storage.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
@@ -67,8 +71,14 @@ add_device_list(std::vector<std::string> &names, const char *list)
 
 /* --- Sound (qt_settingssound.cpp) ------------------------------------- */
 
+class SoundPage;
+static SoundPage *sound_page = nullptr;
+
 class SoundPage : public SettingsPage {
 public:
+    /* The card in slot i as selected now. */
+    int CurrentCard(int i) const { return cards[i]->Value(sound_card_current[i]); }
+
     SoundPage()
         : SettingsPage("Sound")
         , machine_id(0)
@@ -204,6 +214,7 @@ public:
 
     ~SoundPage() override
     {
+        sound_page = nullptr;
         for (int i = 0; i < SOUND_CARD_MAX; i++)
             delete cards[i];
         delete fm;
@@ -276,6 +287,13 @@ public:
                 UpdateMidiControls();
                 return true;
             case MSG_SS_MIDI_OUT_CFG:
+#ifdef USE_SOUNDCANVAS
+                /* The Sound Canvas has a window of its own. */
+                if (midi_out_device_getdevice(midi_out->Value(0)) == &soundcanvas_device) {
+                    midi_out_cfg_changed |= haiku_soundcanvas_configure(Window());
+                    return true;
+                }
+#endif
                 midi_out_cfg_changed |= haiku_device_configure(Window(), midi_out_device_getdevice(midi_out->Value(0)));
                 return true;
             case MSG_SS_MIDI_IN_CFG:
@@ -494,5 +512,14 @@ private:
 SettingsPage *
 create_sound_page()
 {
-    return new SoundPage();
+    sound_page = new SoundPage();
+    return sound_page;
+}
+
+int
+settings_current_sound_card(int i)
+{
+    if ((i < 0) || (i >= SOUND_CARD_MAX))
+        return 0;
+    return (sound_page != nullptr) ? sound_page->CurrentCard(i) : sound_card_current[i];
 }

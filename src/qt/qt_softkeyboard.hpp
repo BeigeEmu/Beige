@@ -16,46 +16,12 @@ extern "C" {
 #include <beige/m_pc98.h>
 }
 
+#include "softkeyboard_layouts.hpp"
+
 class QComboBox;
 class QGridLayout;
 class QLabel;
 
-enum class SoftKeyKind {
-    Normal,
-    Modifier,
-    Lock,          /* Mechanical latching lock key (e.g. PC-98 CAPS / KANA) */
-    MomentaryLock  /* Momentary lock key whose indicator reflects live LED state (AT/PS/2/XT) */
-};
-
-enum SoftLedMask : unsigned {
-    SoftLedNone   = 0u,
-    SoftLedNum    = 1u << 0,
-    SoftLedCaps   = 1u << 1,
-    SoftLedScroll = 1u << 2,
-    SoftLedKana   = 1u << 3
-};
-
-struct SoftKeySpec {
-    int         col;
-    int         row;
-    int         colSpan;
-    int         rowSpan;
-    uint16_t    scan;
-    SoftKeyKind kind;
-    bool        isDuplicateVisual;
-    const char *name;
-    const char *label;
-};
-
-struct SoftLayoutSpec {
-    int                  totalCols    = 0;
-    int                  gapRow       = -1;
-    unsigned             ledMask      = SoftLedNone;
-    bool                 kanaKatakana = false;
-    QVector<SoftKeySpec> keys;
-};
-
-void    buildSoftKeyboardLayout(int layout, SoftLayoutSpec &out);
 QString softKeyboardLayoutName(int layout);
 
 class SoftKeyboardWindow;
@@ -118,6 +84,7 @@ private:
     void populateLayoutCombo();
     void rebuildButtons();
     int  computeBaseFontPx() const;
+    int  keyCount() const { return static_cast<int>(spec.keys.size()); }
     void updateButtonFonts();
     void updateButtonStates();
     void updateLedLabels();

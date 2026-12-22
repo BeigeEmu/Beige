@@ -16,32 +16,49 @@
 #include <Box.h>
 #include <Button.h>
 #include <CheckBox.h>
+#include <Entry.h>
+#include <FilePanel.h>
 #include <GridView.h>
 #include <GroupView.h>
 #include <LayoutBuilder.h>
+#include <Path.h>
 #include <RadioButton.h>
 #include <StringView.h>
 #include <TabView.h>
 #include <TextControl.h>
+#include <TextView.h>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "haiku_deviceconfig.hpp"
 #include "haiku_settings.hpp"
 #include "haiku_icons.hpp"
+#include "haiku_machinesearch.hpp"
 #include "haiku_settings_common.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
 #include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 #include <beige/plat.h>
 #include <beige/timer.h>
 #include <beige/device.h>
 #include <beige/machine.h>
+#include <beige/mem.h>
+#include <beige/rom.h>
 #include <beige/nvr.h>
 #include <beige/video.h>
 #include <beige/keyboard.h>
@@ -50,6 +67,8 @@ extern "C" {
 #include <beige/midi.h>
 #include <beige/version.h>
 #include "../cpu/cpu.h"
+#include "../cpu/cpu_smp.h"
+#include <beige/weitek.h> /* after cpu.h */
 }
 
 enum : uint32 {
@@ -66,6 +85,13 @@ enum : uint32 {
     MSG_DATE_MODE      = 'smdm',
     MSG_YEARS_OFFSET   = 'smyo',
     MSG_FIXED_YEAR     = 'smfy',
+    MSG_WAIT_STATES    = 'smws',
+    MSG_PROCESSORS     = 'smpr',
+    MSG_SEARCH         = 'smas',
+    MSG_BIOS_TEXT      = 'smbt',
+    MSG_BIOS_BROWSE    = 'smbb',
+    MSG_BIOS_FILE      = 'smbf', /* the file panel's "refs" */
+    MSG_BIOS_CLEAR     = 'smbc',
 };
 
 /* Shows or hides a view once, whatever its current state. */
@@ -121,6 +147,39 @@ clamp_int(int value, int min, int max)
     return (value < min) ? min : ((value > max) ? max : value);
 }
 
+/* Names in the order people read them: "2" before "10", whatever the case
+   (Models::NameLess()). */
+static bool
+name_less(const char *a, const char *b)
+{
+    while (*a && *b) {
+        if (isdigit((unsigned char) *a) && isdigit((unsigned char) *b)) {
+            char               *end_a;
+            char               *end_b;
+            const unsigned long na = strtoul(a, &end_a, 10);
+            const unsigned long nb = strtoul(b, &end_b, 10);
+            if (na != nb)
+                return na < nb;
+            a = end_a;
+            b = end_b;
+            continue;
+        }
+        const int ca = tolower((unsigned char) *a);
+        const int cb = tolower((unsigned char) *b);
+        if (ca != cb)
+            return ca < cb;
+        a++;
+        b++;
+    }
+    return !*a && *b;
+}
+
+static std::string
+size_text(int64_t n)
+{
+    return (n % 1024) ? (std::to_string(n) + " bytes") : (std::to_string(n / 1024) + " KB");
+}
+
 /* --- Machine (qt_settingsmachine.cpp) --------------------------------- */
 
 class MachinePage : public SettingsPage {
@@ -131,20 +190,30 @@ public:
         , type(new Choice("type", "Machine type:", MSG_MACHINE_TYPE))
         , machine_choice(new Choice("machine", "Machine:", MSG_MACHINE))
         , configure(new BButton("configure", "Configure", new BMessage(MSG_MACHINE_CFG)))
+        , search(new BButton("search", "Advanced search" B_UTF8_ELLIPSIS, new BMessage(MSG_SEARCH)))
+        , bios_vendor(new BStringView("bios_vendor", ""))
+        , custom_bios(new BTextControl("custom_bios", "Custom BIOS:", machine_custom_bios, nullptr))
+        , custom_bios_note(settings_hint_view("custom_bios_note", 2))
         , cpu_family(new Choice("cpu", "CPU type:", MSG_CPU_FAMILY))
         , cpu_speed(new Choice("speed", "Frequency:", MSG_CPU_SPEED))
         , fpu(new Choice("fpu", "FPU:", MSG_FPU))
-        , wait_states(new Choice("wait", "Wait states:", MSG_SETTINGS_IGNORE))
+        , wait_states(new Choice("wait", "Wait states:", MSG_WAIT_STATES))
+        , processors(new Choice("processors", "Processors:", MSG_PROCESSORS))
+        , processor_threads(new Choice("processor_threads", "Processor threads:", MSG_SETTINGS_IGNORE))
         , pit(new Choice("pit", "PIT mode:", MSG_SETTINGS_IGNORE))
         , memory(new BTextControl("memory", "Memory:", "", nullptr))
         , memory_unit(new BStringView("unit", "MB"))
-        , softfloat(new BCheckBox("softfloat", "Softfloat FPU", new BMessage(MSG_SOFTFLOAT)))
+        , softfloat(new BCheckBox("softfloat", "Exact 80-bit FPU arithmetic (SoftFloat)", new BMessage(MSG_SOFTFLOAT)))
         , softfloat_warning(new BStringView("softfloat_warning", "High performance impact"))
         , override_interpreter(new BCheckBox("override_interpreter",
                                              "Use the 486 interpreter for 286 and 386 processors",
                                              new BMessage(MSG_SETTINGS_IGNORE)))
+        , legacy_808x(new BCheckBox("legacy_808x", "Use the legacy 8088/8086/V20/V30 cores",
+                                    new BMessage(MSG_SETTINGS_IGNORE)))
+        , pentium_f00f(new BCheckBox("pentium_f00f", "Pentium F00F erratum", new BMessage(MSG_SETTINGS_IGNORE)))
+        , weitek(new BCheckBox("weitek", "Weitek WTL 3167 coprocessor", new BMessage(MSG_SETTINGS_IGNORE)))
         , dynarec(new BCheckBox("dynarec", "Dynamic recompiler", new BMessage(MSG_DYNAREC)))
-        , accurate_fpu(new BCheckBox("accurate_fpu", "Accurate FPU environment on the dynamic recompiler",
+        , accurate_fpu(new BCheckBox("accurate_fpu", "Track FPU instruction and data pointers",
                                      new BMessage(MSG_SETTINGS_IGNORE)))
         , block_link(new BCheckBox("block_link", "Block linking on the dynamic recompiler",
                                    new BMessage(MSG_SETTINGS_IGNORE)))
@@ -187,7 +256,32 @@ public:
         fixed_year_field   = number_field("fixed_year_value", clamp_int(fixed_value, 1980, 2099), false,
                                           MSG_FIXED_YEAR);
 
+        custom_bios->SetModificationMessage(new BMessage(MSG_BIOS_TEXT));
+        custom_bios->SetToolTip("A BIOS image file used instead of the board's own at the next hard reset. The ROM set "
+                                "is not changed. Empty: the board's own BIOS.");
+        bios_vendor->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
+        bios_vendor->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+        bios_vendor->SetTruncation(B_TRUNCATE_END);
+
         BuildLayout();
+        SetToolTips();
+
+        want_waits     = cpu_waitstates;
+        want_softfloat = fpu_softfloat != 0;
+        want_dynarec   = cpu_use_dynarec != 0;
+
+        /* How the processors run on the host (cpu_smp_mode). Modes 1 and 2
+           are for measurements: shown only on a machine set to one, so
+           opening Settings does not change it. */
+        processors->Add("1", 1);
+        processor_threads->Add("CPUs on the same Host CPU Core (Slow)", CPU_SMP_MODE_TURNS);
+        if (cpu_smp_mode == CPU_SMP_MODE_LOCKSTEP)
+            processor_threads->Add("Separate threads, in turns", CPU_SMP_MODE_LOCKSTEP);
+        if (cpu_smp_mode == CPU_SMP_MODE_BARRIER)
+            processor_threads->Add("At the same time, barrier every period", CPU_SMP_MODE_BARRIER);
+        processor_threads->Add("CPUs on Multiple Host Cores (80\u00b5s - Fast)", CPU_SMP_MODE_CONCURRENT_4);
+        processor_threads->Add("CPUs on Multiple Host Cores (160\u00b5s - Faster)", CPU_SMP_MODE_CONCURRENT_8);
+        processor_threads->Select(cpu_smp_mode);
 
         wait_states->Add("Default", 0);
         for (int i = 0; i < 8; i++) {
@@ -197,7 +291,7 @@ public:
         }
 
         pit->Add("Auto", -1);
-        pit->Add("Slow", 0);
+        pit->Add("Accurate", 0);
         pit->Add("Fast", 1);
         pit->Select(pit_mode);
 
@@ -222,11 +316,16 @@ public:
         larger_frames->SetValue(force_10ms ? B_CONTROL_ON : B_CONTROL_OFF);
         smaller_frames->SetValue(force_10ms ? B_CONTROL_OFF : B_CONTROL_ON);
         override_interpreter->SetValue(cpu_override_interpreter ? B_CONTROL_ON : B_CONTROL_OFF);
+        legacy_808x->SetValue(cpu_legacy_808x ? B_CONTROL_ON : B_CONTROL_OFF);
+        pentium_f00f->SetValue(cpu_pentium_f00f ? B_CONTROL_ON : B_CONTROL_OFF);
+        weitek->SetValue(weitek_fpu ? B_CONTROL_ON : B_CONTROL_OFF);
         debug_regs->SetValue(cpu_debug_regs_486 ? B_CONTROL_ON : B_CONTROL_OFF);
 
         set_shown(softfloat_warning, false);
         set_shown(debug_regs_warning, cpu_debug_regs_486 != 0);
 
+        accurate_fpu->SetValue(cpu_dyn_accurate_fpu_env ? B_CONTROL_ON : B_CONTROL_OFF);
+        block_link->SetValue(cpu_dyn_block_link ? B_CONTROL_ON : B_CONTROL_OFF);
 #ifndef USE_DYNAREC
         dynarec->SetEnabled(false);
         dynarec->Hide();
@@ -246,7 +345,10 @@ public:
         delete cpu_speed;
         delete fpu;
         delete wait_states;
+        delete processors;
+        delete processor_threads;
         delete pit;
+        delete bios_panel;
     }
 
     /* Filled after the other pages exist, since it tells them the machine. */
@@ -280,7 +382,35 @@ public:
                 MachineSelected();
                 return true;
             case MSG_MACHINE_CFG:
-                machine_cfg_changed |= haiku_device_configure(Window(), machine_get_device(SelectedMachine()), 0);
+                ConfigureMachine();
+                return true;
+            case MSG_SEARCH:
+                Search();
+                return true;
+            case MSG_BIOS_TEXT:
+                UpdateBiosLine();
+                UpdateBiosNote();
+                return true;
+            case MSG_BIOS_BROWSE:
+                BrowseBios();
+                return true;
+            case MSG_BIOS_FILE:
+                {
+                    entry_ref ref;
+                    BPath     path;
+                    if ((message->FindRef("refs", &ref) == B_OK) && (path.SetTo(&ref) == B_OK))
+                        custom_bios->SetText(path.Path());
+                    return true;
+                }
+            case MSG_BIOS_CLEAR:
+                custom_bios->SetText("");
+                return true;
+            case MSG_WAIT_STATES:
+                want_waits = wait_states->Value(0);
+                return true;
+            case MSG_PROCESSORS:
+                want_processors = processors->Value(1);
+                UpdateProcessorThreads();
                 return true;
             case MSG_CPU_FAMILY:
                 CpuFamilyChanged();
@@ -292,13 +422,15 @@ public:
                 FpuChanged();
                 return true;
             case MSG_SOFTFLOAT:
-                set_shown(softfloat_warning, softfloat->Value() == B_CONTROL_ON);
+                want_softfloat = softfloat->Value() == B_CONTROL_ON;
+                set_shown(softfloat_warning, want_softfloat);
                 return true;
             case MSG_DEBUG_REGS:
                 set_shown(debug_regs_warning, debug_regs->Value() == B_CONTROL_ON);
                 return true;
             case MSG_DYNAREC:
 #ifdef USE_DYNAREC
+                want_dynarec = dynarec->Value() == B_CONTROL_ON;
                 accurate_fpu->SetEnabled(dynarec->Value() == B_CONTROL_ON);
                 block_link->SetEnabled(dynarec->Value() == B_CONTROL_ON);
 #endif
@@ -324,7 +456,13 @@ public:
         bool changed = false;
 
         changed |= (machine != SelectedMachine());
-        changed |= machine_cfg_changed;
+        changed |= !original_config.empty();
+        changed |= (CustomBios() != machine_custom_bios);
+        changed |= (cpu_smp_requested != ProcessorCount());
+        changed |= (cpu_smp_mode != processor_threads->Value(cpu_smp_mode));
+        changed |= (cpu_legacy_808x != Checked(legacy_808x));
+        changed |= (cpu_pentium_f00f != Checked(pentium_f00f));
+        changed |= (weitek_fpu != Checked(weitek));
         changed |= (cpu_f != &cpu_families[cpu_family->Value(0)]);
         changed |= (cpu != cpu_speed->Value(0));
         changed |= (fpu_type != fpu->Value(0));
@@ -354,8 +492,36 @@ public:
         return changed;
     }
 
+    /* DeviceConfig writes the live configuration, so that what the board
+       takes follows it; Cancel puts the options back. */
+    void Restore() override
+    {
+        ini_t ini = config_get_ini();
+        for (const auto &device : original_config) {
+            const char *section = device.first->name;
+            for (const auto &option : device.second) {
+                if (!option.second.first)
+                    ini_delete_var(ini, section, option.first.c_str());
+                else
+                    ini_set_string(ini, section, option.first.c_str(), option.second.second.c_str());
+            }
+            ini_delete_section_if_empty(ini, ini_find_section(ini, section));
+        }
+        original_config.clear();
+    }
+
     void Save() override
     {
+        if (settings_saving_soft())
+            return;
+
+        original_config.clear();
+        snprintf(machine_custom_bios, MAX_IMAGE_PATH_LEN, "%s", CustomBios().c_str());
+        cpu_smp_requested        = ProcessorCount();
+        cpu_smp_mode             = processor_threads->Value(cpu_smp_mode);
+        cpu_legacy_808x          = Checked(legacy_808x);
+        cpu_pentium_f00f         = Checked(pentium_f00f);
+        weitek_fpu               = Checked(weitek);
         machine                  = SelectedMachine();
         cpu_f                    = const_cast<cpu_family_t *>(&cpu_families[cpu_family->Value(0)]);
         cpu                      = cpu_speed->Value(0);
@@ -431,8 +597,17 @@ private:
                 .AddMenuField(type->field, 0, 0, B_ALIGN_LEFT, 1, 2)
                 .AddMenuField(machine_choice->field, 0, 1)
                 .Add(configure, 2, 1)
-                .AddTextControl(memory, 0, 2)
-                .Add(memory_unit, 2, 2)
+                .Add(new BStringView("bios_label", "BIOS:"), 0, 2)
+                .Add(bios_vendor, 1, 2)
+                .Add(search, 2, 2)
+                .AddTextControl(memory, 0, 3)
+                .Add(memory_unit, 2, 3)
+                .AddTextControl(custom_bios, 0, 4)
+                .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING, 2, 4)
+                    .Add(new BButton("bios_browse", "Browse" B_UTF8_ELLIPSIS, new BMessage(MSG_BIOS_BROWSE)))
+                    .Add(new BButton("bios_clear", "Clear", new BMessage(MSG_BIOS_CLEAR)))
+                .End()
+                .Add(custom_bios_note, 1, 5, 2)
                 .SetColumnWeight(1, 1.0f)
             .End()
             .Add(time_box)
@@ -448,13 +623,17 @@ private:
                 .AddMenuField(cpu_speed->field, 0, 1)
                 .AddMenuField(fpu->field, 0, 2)
                 .AddMenuField(wait_states->field, 0, 3)
-                .AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING, 1, 4)
-                    .Add(softfloat)
-                    .Add(softfloat_warning)
-                    .AddGlue()
-                .End()
+                .AddMenuField(processors->field, 0, 4)
+                .AddMenuField(processor_threads->field, 0, 5)
                 .SetColumnWeight(1, 1.0f)
             .End()
+            .AddGroup(B_HORIZONTAL)
+                .Add(softfloat)
+                .Add(softfloat_warning)
+                .AddGlue()
+            .End()
+            .Add(weitek)
+            .Add(pentium_f00f)
             .AddGlue();
         AddTab(tabs, cpu_tab, "Processor", "processor");
 
@@ -477,6 +656,7 @@ private:
                 .AddGlue(2, 0)
             .End()
             .Add(override_interpreter)
+            .Add(legacy_808x)
             .Add(dynarec)
             .Add(accurate_fpu)
             .Add(block_link)
@@ -496,15 +676,25 @@ private:
 
     void TypeChanged()
     {
+        FillMachines();
+        MachineSelected();
+    }
+
+    void FillMachines()
+    {
         const int t = type->Value(0);
 
         machine_choice->Clear();
+        std::vector<int> ids;
         for (int i = 0; i < machine_count(); i++) {
             if ((machine_get_type(i) == t) && machine_available(i))
-                machine_choice->Add(machines[i].name, i);
+                ids.push_back(i);
         }
+        std::stable_sort(ids.begin(), ids.end(),
+                         [](int a, int b) { return name_less(machines[a].name, machines[b].name); });
+        for (int i : ids)
+            machine_choice->Add(machines[i].name, i);
         machine_choice->Select(machine);
-        MachineSelected();
     }
 
     void MachineSelected()
@@ -512,24 +702,19 @@ private:
         const int m = SelectedMachine();
 
         configure->SetEnabled(haiku_device_has_config(machine_get_device(m)));
+        UpdateBiosLine();
+        UpdateBiosNote();
+        FillCpus();
 
-        cpu_family->Clear();
-        for (int i = 0; cpu_families[i].package != 0; i++) {
-            if (cpu_family_is_eligible(&cpu_families[i], m)) {
-                char label[256];
-                snprintf(label, sizeof(label), "%s %s", cpu_families[i].manufacturer, cpu_families[i].name);
-                cpu_family->Add(label, i);
-            }
-        }
-        cpu_family->Select(static_cast<int32>(cpu_f - cpu_families));
-        CpuFamilyChanged();
-
-        /* Memory, in KB or MB depending on the machine's step. */
+        /* Memory, in KB or MB depending on the machine's step; the size
+           typed for the machine before, where this one takes it. */
+        const uint32_t typed = memory_shown ? static_cast<uint32_t>(strtoul(memory->Text(), nullptr, 10) * divisor) : mem_size;
+        memory_shown         = true;
         const int gran = machine_get_ram_granularity(m);
         divisor        = (gran < 1024) ? 1 : 1024;
         memory_unit->SetText((divisor == 1) ? "KB" : "MB");
 
-        uint32_t size = mem_size;
+        uint32_t size = typed;
         if (size < (uint32_t) machine_get_min_ram(m))
             size = machine_get_min_ram(m);
         if (size > (uint32_t) machine_get_max_ram(m))
@@ -548,7 +733,30 @@ private:
         window->MachineChanged(m);
     }
 
-    void CpuFamilyChanged()
+    /* The processors the machine takes, on the one shown before (at first
+       the saved one) where it can: also after Configure, whose options can
+       change what is eligible. */
+    void FillCpus()
+    {
+        const int m      = SelectedMachine();
+        const int before = cpu_family->Value(static_cast<int32>(cpu_f - cpu_families));
+        const int speed  = cpu_speed->Value(cpu);
+
+        cpu_family->Clear();
+        for (int i = 0; cpu_families[i].package != 0; i++) {
+            if (cpu_family_is_eligible(&cpu_families[i], m)) {
+                char label[256];
+                snprintf(label, sizeof(label), "%s %s", cpu_families[i].manufacturer, cpu_families[i].name);
+                cpu_family->Add(label, i);
+            }
+        }
+        cpu_family->Select(before);
+        FillSpeeds((cpu_family->Value(0) == before) ? speed : 0);
+    }
+
+    void CpuFamilyChanged() { FillSpeeds((&cpu_families[cpu_family->Value(0)] == cpu_f) ? cpu : 0); }
+
+    void FillSpeeds(int preferred)
     {
         const int           m      = SelectedMachine();
         const cpu_family_t *family = &cpu_families[cpu_family->Value(0)];
@@ -558,7 +766,7 @@ private:
             if (cpu_is_eligible(family, i, m))
                 cpu_speed->Add(family->cpus[i].name, i);
         }
-        cpu_speed->Select(cpu);
+        cpu_speed->Select(preferred);
         CpuSpeedChanged();
     }
 
@@ -571,7 +779,7 @@ private:
 
         /* Wait states only exist on 286-class CPUs (not on the Tandy VIS). */
         const bool waits = (type >= CPU_286) && (type < CPU_386DX) && (machines[m].init != machine_at_tandy_vis_init);
-        wait_states->Select(waits ? cpu_waitstates : 0);
+        wait_states->Select(waits ? want_waits : 0);
         wait_states->field->SetEnabled(waits);
 
 #ifdef USE_DYNAREC
@@ -587,14 +795,11 @@ private:
             accurate_fpu->SetEnabled(true);
             block_link->SetEnabled(true);
         } else {
-            dynarec->SetValue(cpu_use_dynarec ? B_CONTROL_ON : B_CONTROL_OFF);
+            dynarec->SetValue(want_dynarec ? B_CONTROL_ON : B_CONTROL_OFF);
             dynarec->SetEnabled(true);
-            accurate_fpu->SetEnabled(cpu_use_dynarec != 0);
-            block_link->SetEnabled(cpu_use_dynarec != 0);
+            accurate_fpu->SetEnabled(want_dynarec);
+            block_link->SetEnabled(want_dynarec);
         }
-
-        accurate_fpu->SetValue(cpu_dyn_accurate_fpu_env ? B_CONTROL_ON : B_CONTROL_OFF);
-        block_link->SetValue(cpu_dyn_block_link ? B_CONTROL_ON : B_CONTROL_OFF);
 #endif
 
         /* The 486 interpreter only replaces the 286/386 ones of Intel-style
@@ -603,8 +808,24 @@ private:
                                            || !strcmp(family->manufacturer, "Cyrix")
                                            || !strcmp(family->manufacturer, "ST") || (type > CPU_486DLC)));
 
+        /* More processors where the board has the sockets and the processor
+           can share a bus; the count chosen is kept while they change. */
+        const int max_cpus = cpu_smp_cpu_type_capable(family, id) ? cpu_smp_machine_max(m) : 1;
+        const int want     = std::max(1, std::min(max_cpus, (want_processors > 0) ? want_processors : cpu_smp_requested));
+        processors->Clear();
+        for (int n = 1; n <= max_cpus; n++)
+            processors->Add(std::to_string(n).c_str(), n);
+        processors->Select(want);
+        processors->SetEnabled(max_cpus > 1);
+        UpdateProcessorThreads();
+
+        /* The processors with the erratum; the Weitek socket is beside a 386DX. */
+        pentium_f00f->SetEnabled(cpu_family_has_f00f(family, id));
+        weitek->SetEnabled(weitek_cpu_family_ok(family) && !machine_has_flags(m, MACHINE_NO_FPU_SOCKET));
+
         /* A board without an FPU socket only offers the CPU's own FPU. */
         const bool no_socket = machine_has_flags(m, MACHINE_NO_FPU_SOCKET);
+        const int fpu_before = fpu->Value(fpu_type);
         fpu->Clear();
         for (int i = 0; fpu_get_name_from_index(family, id, i) != nullptr; i++) {
             const int t = fpu_get_type_from_index(family, id, i);
@@ -612,7 +833,7 @@ private:
                 continue;
             fpu->Add(fpu_get_name_from_index(family, id, i), t);
         }
-        fpu->Select(fpu_type);
+        fpu->Select(fpu_before);
         FpuChanged();
     }
 
@@ -625,10 +846,177 @@ private:
             softfloat->SetEnabled(false);
         } else {
             const bool only = machine_has_flags(m, MACHINE_SOFTFLOAT_ONLY);
-            softfloat->SetValue((only || fpu_softfloat) ? B_CONTROL_ON : B_CONTROL_OFF);
+            softfloat->SetValue((only || want_softfloat) ? B_CONTROL_ON : B_CONTROL_OFF);
             softfloat->SetEnabled(!only);
         }
         set_shown(softfloat_warning, softfloat->Value() == B_CONTROL_ON);
+    }
+
+    int ProcessorCount() const { return processors->field->IsEnabled() ? processors->Value(1) : 1; }
+
+    /* It means something only with two processors or more. */
+    void UpdateProcessorThreads() { processor_threads->SetEnabled(ProcessorCount() > 1); }
+
+    void ConfigureMachine()
+    {
+        const device_t *device = machine_get_device(SelectedMachine());
+        if ((device == nullptr) || (device->config == nullptr))
+            return;
+
+        std::map<std::string, std::pair<bool, std::string>> original;
+        for (const device_config_t *option = device->config; option->type != CONFIG_END; option++) {
+            if (option->name && option->name[0]) {
+                const char *value      = config_get_string(const_cast<char *>(device->name), const_cast<char *>(option->name), nullptr);
+                original[option->name] = { value != nullptr, value ? value : "" };
+            }
+        }
+        const bool skip = config_get_int(const_cast<char *>(device->name), const_cast<char *>("skip_timer_checks"), 0) != 0;
+        if (!haiku_device_configure(Window(), device, 0))
+            return;
+        original_config.emplace(device, original); /* the first time's stay */
+        if (skip != (config_get_int(const_cast<char *>(device->name), const_cast<char *>("skip_timer_checks"), 0) != 0))
+            FillCpus();
+        UpdateBiosNote();
+    }
+
+    void Search()
+    {
+        const int m = haiku_machine_search(Window());
+        if ((m < 0) || !type->Has(machine_get_type(m)))
+            return;
+        type->Select(machine_get_type(m));
+        FillMachines();
+        machine_choice->Select(m);
+        MachineSelected();
+    }
+
+    std::string CustomBios() const
+    {
+        std::string text = custom_bios->Text();
+        text.erase(0, text.find_first_not_of(" \t"));
+        text.erase(text.find_last_not_of(" \t") + 1);
+        return text;
+    }
+
+    void BrowseBios()
+    {
+        const std::string now  = CustomBios();
+        const size_t      cut  = now.rfind('/');
+        const std::string from = (cut == std::string::npos) ? std::string(usr_path) : now.substr(0, cut + 1);
+        BMessenger        target(this);
+        if (bios_panel == nullptr) {
+            BMessage message(MSG_BIOS_FILE);
+            bios_panel = new BFilePanel(B_OPEN_PANEL, &target, nullptr, B_FILE_NODE, false, &message);
+            bios_panel->Window()->SetTitle("Choose a BIOS image");
+        }
+        bios_panel->SetPanelDirectory(from.c_str());
+        bios_panel->Show();
+    }
+
+    void UpdateBiosLine()
+    {
+        const int   m = SelectedMachine();
+        std::string own;
+        std::string others;
+        for (int i = 0; const char *vendor = machine_get_bios_vendor(m, i); i++) {
+            if (i == 0)
+                own = vendor;
+            else
+                others += (others.empty() ? "" : ", ") + std::string(vendor);
+        }
+        if (own.empty())
+            own = "Unknown";
+        else if (!others.empty())
+            own += " (default); " + others + " selectable in Configure";
+
+        const std::string file = CustomBios();
+        if (!file.empty())
+            own = "Custom file " + file.substr(file.rfind('/') + 1) + " (the board's own: " + own + ")";
+        bios_vendor->SetText(own.c_str());
+    }
+
+    /* The size against the BIOS the board asks for: rom.c repeats a smaller
+       image through the window and grows the window for a larger one. */
+    void UpdateBiosNote()
+    {
+        std::string path = CustomBios();
+        set_shown(custom_bios_note, !path.empty());
+        if (path.empty())
+            return;
+        if (path[0] != '/') {
+            const std::string base = usr_path;
+            path                   = base + ((base.empty() || (base.back() == '/')) ? "" : "/") + path;
+        }
+
+        std::string text;
+        bool        warn = true;
+        struct stat st;
+        if ((stat(path.c_str(), &st) != 0) || !S_ISREG(st.st_mode) || (access(path.c_str(), R_OK) != 0))
+            text = "The file cannot be read: the board's own BIOS will be used.";
+        else if ((st.st_size <= 0) || (st.st_size > 0x00100000))
+            text = "The file must hold 1 byte to 1 MB: the board's own BIOS will be used.";
+        else {
+            const int64_t   size   = st.st_size;
+            const int       m      = SelectedMachine();
+            const device_t *dev    = machine_get_device(m);
+            bool            choice = false; /* of BIOS, in Configure: its size can change */
+            if ((dev != nullptr) && (dev->config != nullptr)) {
+                for (const device_config_t *c = dev->config; c->type != CONFIG_END; c++)
+                    choice |= (c->type == CONFIG_BIOS);
+            }
+            if (choice || !bios_sizes.count(m))
+                bios_sizes[m] = machine_get_bios_size(m);
+            const uint32_t board = bios_sizes[m];
+
+            warn = false;
+            if (board == 0)
+                text = size_text(size) + ". The board's BIOS size is not known.";
+            else if (size == board)
+                text = size_text(size) + ", the size of the board's BIOS.";
+            else {
+                warn = true;
+                text = size_text(size)
+                    + ((size < board) ? (", smaller than the board's " + size_text(board) + " BIOS: it is repeated to fill the BIOS area.")
+                                      : (", larger than the board's " + size_text(board) + " BIOS: the BIOS area is enlarged to "
+                                         + size_text(bios_override_window(static_cast<uint32_t>(size))) + "."))
+                    + " This may not be a BIOS for this board.";
+            }
+        }
+        const rgb_color colour = warn ? make_color(0xc0, 0, 0) : ui_color(B_PANEL_TEXT_COLOR);
+        custom_bios_note->SetFontAndColor(be_plain_font, B_FONT_ALL, &colour);
+        custom_bios_note->SetText(text.c_str());
+    }
+
+    /* The Qt page's tool tips. */
+    void SetToolTips()
+    {
+        processors->field->SetToolTip("Boards with more than one processor socket can run two or more Intel Pentium, "
+                                      "Pentium MMX or P6-family processors, up to the board's count.\nMore processors "
+                                      "need the dynamic recompiler; on one host core each runs at about 1/N of the speed of one.");
+        processor_threads->field->SetToolTip("How the processors run on the host.\nSame host core: they take turns on "
+                                             "one core (the most tested, and runs repeat exactly).\nMultiple host cores: "
+                                             "all run at once, each on a host core of its own, much faster;\none may run "
+                                             "up to 80 \u00b5s or 160 \u00b5s ahead of the others before it waits.");
+        pit->field->SetToolTip("How the emulated programmable interval timer (PIT) works. Some software reads its "
+                               "counters for precise timing.\nAuto: Chooses the recommended mode for the selected "
+                               "machine.\nAccurate: Advances the counters on every tick like the real chip, but is "
+                               "slower.\nFast: Only updates the counters on demand, which may break timing-sensitive software.");
+        dynarec->SetToolTip("Translates guest code into host code in blocks instead of interpreting it one instruction "
+                            "at a time.\nMuch faster, and required by the fastest processors.");
+        override_interpreter->SetToolTip("Runs these processors on the faster interpreter used for the 486 instead of "
+                                         "their own, more accurate one.\nHas no effect while the dynamic recompiler is on.");
+        legacy_808x->SetToolTip("Runs the 8088, 8086, V20 and V30 on the older 86Box cores instead of the cycle-exact "
+                                "XTCE ones. Faster and less accurate.");
+        softfloat->SetToolTip("Emulates the FPU's 80-bit arithmetic, rounding and exceptions exactly, instead of the "
+                              "faster but less precise 64-bit approximation.");
+        accurate_fpu->SetToolTip("Keeps the FPU's last instruction and operand pointers, as saved by FNSTENV and FNSAVE, "
+                                 "up to date in recompiled code.\nSome FPU exception handlers and diagnostics need them.");
+        debug_regs->SetToolTip("Makes breakpoints set in the debug registers (DR0 to DR7) trigger on 486 and later "
+                               "processors.\nOnly needed by debuggers and software that relies on them.");
+        pentium_f00f->SetToolTip("Pentium erratum 81: LOCK CMPXCHG8B with a register operand hangs the machine until a "
+                                 "reset,\nunless the operating system works around it.");
+        weitek->SetToolTip("The Weitek floating-point coprocessor in the socket beside the 386DX, memory-mapped at "
+                           "C0000000h;\nprograms use it beside or instead of a 387.");
     }
 
     /* Qt: updateTimeControlsEnabled(), plus what the checkable group box
@@ -709,16 +1097,26 @@ private:
     Choice         *type;
     Choice         *machine_choice;
     BButton        *configure;
+    BButton        *search;
+    BStringView    *bios_vendor;
+    BTextControl   *custom_bios;
+    BTextView      *custom_bios_note;
+    BFilePanel     *bios_panel = nullptr;
     Choice         *cpu_family;
     Choice         *cpu_speed;
     Choice         *fpu;
     Choice         *wait_states;
+    Choice         *processors;
+    Choice         *processor_threads;
     Choice         *pit;
     BTextControl   *memory;
     BStringView    *memory_unit;
     BCheckBox      *softfloat;
     BStringView    *softfloat_warning;
     BCheckBox      *override_interpreter;
+    BCheckBox      *legacy_808x;
+    BCheckBox      *pentium_f00f;
+    BCheckBox      *weitek;
     BCheckBox      *dynarec;
     BCheckBox      *accurate_fpu;
     BCheckBox      *block_link;
@@ -739,7 +1137,18 @@ private:
     BTextControl   *years_offset_field = nullptr;
     BTextControl   *fixed_year_field   = nullptr;
     int             divisor            = 1024;
-    bool            machine_cfg_changed = false;
+    bool            memory_shown       = false;
+
+    /* What the user chose, kept while a machine or processor that cannot
+       have it is selected. */
+    int  want_waits      = 0;
+    int  want_processors = 0;
+    bool want_softfloat  = false;
+    bool want_dynarec    = false;
+
+    std::map<int, uint32_t> bios_sizes;
+    /* Each device configured here: its options as they were, set or not. */
+    std::map<const device_t *, std::map<std::string, std::pair<bool, std::string>>> original_config;
 
     int  this_year                = 0;
     int  offset_min               = 0;

@@ -25,6 +25,10 @@
 # $HAIKU_VM_DIR (default ~/haiku-beige on the Linux side). Builds use -j 3
 # (HAIKU_JOBS) per the ground rules.
 #
+# Build the packages for others on beta6, not on a nightly: the native UI
+# built on a nightly doesn't start on beta6 ("Symbol not found", a virtual of
+# BMenuItem was renamed), while a beta6 build runs on both.
+#
 # A release: NEXT_RELEASE=1 tools/haiku-vm-build.sh build <qt|native> package
 # -- the title bar reads "Beige v<version>", the build number is this
 # checkout's .build-number + 1 (as release.yml's) and the packages are named
@@ -70,7 +74,8 @@ setup)
         pkgman refresh
         pkgman install -y cmake ninja pkgconfig qt6_base_devel qt6_tools_devel \
             libsdl2_devel libsdl3_devel freetype_devel libpng16_devel zlib_devel zstd_devel \
-            openal_devel libslirp_devel rtmidi_devel fluidsynth2_devel libsndfile_devel mesa_devel'
+            openal_devel libslirp_devel rtmidi_devel fluidsynth2_devel libsndfile_devel mesa_devel \
+            libarchive_devel'
     ;;
 build)
     need sshpass sshpass
@@ -93,6 +98,10 @@ build)
         git -C "$src" "$@" 2>/dev/null ||
             { command -v git.exe >/dev/null && git.exe -C "$(wslpath -w "$src")" "$@" 2>/dev/null | tr -d '\r'; }
     }
+    # A build tree for each Haiku: objects made on a nightly don't belong in a
+    # beta6 build (its libbe lacks symbols that the nightly's headers use).
+    tree=/Work/build-$variant
+    case $(vm uname -r) in *beta*) tree=$tree-beta ;; esac
     commit=${BEIGE_COMMIT:-$(gitd describe --always --dirty --abbrev=9 --exclude='*')}
     last_release=${BEIGE_LAST_RELEASE:-$(gitd describe --tags --abbrev=0 --match 'v[0-9]*')}
     date=$(gitd log -1 --format=%cd --date=format:%Y%m%d || date +%Y%m%d)
@@ -103,15 +112,26 @@ build)
         [ -f "$src/.build-number" ] && vm "echo $(tr -dc 0-9 < "$src/.build-number") > /Work/beige/.build-number"
     fi
     echo "==> Beige for Haiku, $variant UI, commit ${commit:-unknown}${release:+, release}"
+    # Haiku beta6 sometimes loses pages of a file being written (seen in the
+    # linked program, 2026-12-22: blank icons) and nothing reports an error but
+    # the kernel, in the syslog: such a build is done again.
     # CMAKE_POLICY_VERSION_MINIMUM: Haiku's OpenALConfig.cmake declares a
     # minimum CMake version that CMake 4 rejects.
-    vm "cd /Work/beige &&
-        { [ -f /Work/build-$variant/build.ninja ] ||
-          cmake -S . -B /Work/build-$variant --preset regular -G Ninja $opts -D CMAKE_POLICY_VERSION_MINIMUM=3.5; } &&
-        $env cmake --build /Work/build-$variant -j $jobs"
+    vm "busy() { cat /var/log/syslog.old /var/log/syslog 2>/dev/null | grep -c 'returned error .Device/File/Resource busy'; }
+        cd /Work/beige &&
+        { [ -f $tree/build.ninja ] ||
+          cmake -S . -B $tree --preset regular -G Ninja $opts -D CMAKE_POLICY_VERSION_MINIMUM=3.5; } || exit 1
+        for try in 1 2 3 4; do
+            touch $tree/.build-start; before=\$(busy)
+            $env cmake --build $tree -j $jobs || exit 1
+            [ \"\$(busy)\" = \"\$before\" ] && exit 0
+            echo '==> Haiku lost part of what this build wrote (kernel: Resource busy): building it again'
+            find $tree -type f \\( -name '*.o' -o -name '*.a' -o -name Beige \\) -newer $tree/.build-start -delete
+        done
+        echo 'haiku-vm-build: Haiku kept losing data; restart the VM' >&2; exit 1"
     if [ "${3:-}" = package ]; then
         vm "cd /Work/beige && rm -rf /Work/dist-$variant &&
-            PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' bash tools/haiku-package.sh $variant /Work/build-$variant /Work/dist-$variant"
+            PKGREV='${PKGREV:-1}' BEIGE_RELEASE='$release' BEIGE_COMMIT='$commit' BEIGE_DATE='$date' bash tools/haiku-package.sh $variant $tree /Work/dist-$variant"
         mkdir -p "$src/dist-haiku"
         sshpass -p vagrant rsync -rt -e "ssh ${ssh_opts[*]}" user@127.0.0.1:/Work/dist-$variant/ "$src/dist-haiku/"
         ls -l "$src/dist-haiku"
