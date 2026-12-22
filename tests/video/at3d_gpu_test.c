@@ -66,6 +66,14 @@ fatal(const char *fmt, ...)
     exit(2);
 }
 
+/* The 3D engine marks what it writes for the new VGA core (vgacore_mark); the core is not linked here. */
+void
+vgacore_mark(svga_t *svga, uint32_t a)
+{
+    (void) svga;
+    (void) a;
+}
+
 /* vid_alliance_vk.c's telemetry file (AT3D_VK_TELEMETRY) */
 char usr_path[1024];
 

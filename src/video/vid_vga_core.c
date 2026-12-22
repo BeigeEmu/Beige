@@ -470,8 +470,11 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     uint8_t  cr17 = svga->crtc[0x17];
     uint32_t a;
 
-    if (c->ext.fb)
-        return ma & plane_mask(svga);
+    if (c->ext.fb) {
+        if (c->ext.fb_mapped && c->fb_map)
+            ma = c->fb_map(svga, ma);
+        return ma & (c->ext.fb_mask ? c->ext.fb_mask : plane_mask(svga));
+    }
     ma &= c->ext.ma_mask;
     if (c->ext.ma_wrap)
         ma = c->ma_hi | (ma & 0xffff);
@@ -1279,8 +1282,8 @@ addr_run(svga_t *svga, vgacore_t *c, uint32_t ma, int n, int row, uint32_t *a, u
 {
     int left = 0x400 - (ma & 0x3ff);
 
-    if (c->ext.ma_add & 0x3ff)
-        left = 1;
+    if ((c->ext.ma_add & 0x3ff) || (c->ext.fb && c->ext.fb_mapped))
+        left = 1; /* a mapped frame buffer: each word where the card says */
     if (n > left)
         n = left;
     *a    = crtc_maddr(svga, c, ma, row);
@@ -1323,8 +1326,15 @@ line_mask(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, line_rec_t *r)
         uint32_t a;
         uint32_t step;
         int      m = addr_run(svga, c, ma, n, c->row_scan, &a, &step);
+        uint32_t lo = a >> sh;
+        uint32_t hi = (a + (uint32_t) (m - 1) * step) >> sh;
 
-        rec_range(r, a >> sh, (a + (uint32_t) (m - 1) * step) >> sh);
+        /* Words past the memory (ext.fb_mask) are no CPU's to write: kept in the table. */
+        if (hi >= VC_BUCKETS)
+            hi = VC_BUCKETS - 1;
+        if (lo > hi)
+            lo = hi;
+        rec_range(r, lo, hi);
         ma += m;
         n -= m;
     }

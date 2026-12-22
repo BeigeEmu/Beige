@@ -465,6 +465,15 @@ typedef struct rage128_t {
                                         start pixel's tile: the anchor every
                                         fetch offsets from via r128_tile_off */
     uint32_t crtc_offset_cntl;       /* tile control bits                    */
+    /* Beige: the new VGA core (vid_vga_core.c; Preferences > Cores). */
+    int        core;            /* the display runs on the new core          */
+    int        core_frame;      /* the core frame the pointer was latched in */
+    int        core_bpb;        /* bytes a pixel (0: 4 bpp)                  */
+    int        core_vbs;        /* first vertical blank line (field lines)   */
+    uint32_t   core_pitch;      /* bytes a display line                      */
+    uint32_t   core_line_bytes; /* bytes the display part of a line reads    */
+    uint32_t   core_key_base;   /* the line's start, for the overlay key     */
+    atomic_int core_redraw;     /* redraw every line (any thread)            */
     uint32_t crtc_tile_line_latched; /* CRTC_TILE_LINE [4:0] as the CRTC
                                         shows it. CRTC_OFFSET_LOCK holds
                                         CRTC_OFFSET and CRTC_TILE_LINE
@@ -2446,6 +2455,12 @@ extern void rage128_ov0_vblank(rage128_t *dev);
 extern int  rage128_subpic_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
 extern int  rage128_subpic_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
 extern void rage128_overlay_draw(svga_t *svga, int displine);
+extern void rage128_overlay_compose(svga_t *svga, uint32_t *line, int out_row);
+extern void     rage128_core_init(rage128_t *dev);
+extern uint32_t rage128_core_raster(rage128_t *dev, uint32_t *hcount);
+extern uint32_t rage128_core_scan_byte(const rage128_t *dev, uint32_t a);
+extern uint32_t rage128_raster_line(rage128_t *dev);
+extern void     rage128_redraw(rage128_t *dev);
 
 /* One chip of a board (vid_ati_rage128.c). A single-chip board is the
    device itself; a multi-chip board (vid_ati_rage128_maxx.c) builds each
