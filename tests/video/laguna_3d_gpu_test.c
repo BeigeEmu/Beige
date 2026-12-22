@@ -112,6 +112,22 @@ dma_bm_write(uint32_t a, const uint8_t *d, uint32_t n, int t)
         host_ram[(a + i) & (HOST_RAM - 1)] = d[i];
 }
 
+/* the new VGA core: the cards here are made without it (dev->core 0) */
+void      vgacore_beam(svga_t *s, int *h, int *v) { (void) s; *h = 0; *v = 0; }
+void      vgacore_catch_up(svga_t *s) { (void) s; }
+uint32_t  vgacore_char_addr(svga_t *s, int k) { (void) s; (void) k; return 0; }
+uint32_t *vgacore_char_cell(svga_t *s, int k) { (void) s; (void) k; return NULL; }
+void      vgacore_close(svga_t *s) { (void) s; }
+uint8_t   vgacore_in(uint16_t a, svga_t *s) { (void) a; (void) s; return 0xff; }
+void      vgacore_init(svga_t *s, uint32_t f) { (void) s; (void) f; }
+void      vgacore_invalidate(svga_t *s) { (void) s; }
+int       vgacore_legacy_forced(void) { return 1; }
+void      vgacore_mark(svga_t *s, uint32_t a) { (void) s; (void) a; }
+void      vgacore_out(uint16_t a, uint8_t v, svga_t *s) { (void) a; (void) v; (void) s; }
+void      vgacore_reset(svga_t *s) { (void) s; }
+void      vgacore_set_ramdac_type(svga_t *s, int t) { (void) s; (void) t; }
+int       vgacore_vretrace(svga_t *s) { (void) s; return 0; }
+
 /* never reached: the card is never initialised through its device */
 void  ddc_close(void *p) { (void) p; }
 void *ddc_init(void *i) { (void) i; return NULL; }
