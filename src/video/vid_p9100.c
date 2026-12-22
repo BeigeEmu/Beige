@@ -106,6 +106,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 #include <beige/vid_p9000.h>
 #include "cpu.h"
@@ -222,6 +223,10 @@ typedef struct p9100_t {
     uint32_t p9000_base;
     uint32_t p9000_window;
     mem_mapping_t window_mapping;
+
+    /* Beige: on the new VGA core (P9100 boards only; the Power 9000 keeps the old). */
+    int core;
+    int core_frame;
 } p9100_t;
 
 static video_timings_t timing_p9100_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
@@ -284,6 +289,8 @@ p9100_gha_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
 
     *(uint32_t *) &svga->vram[off] = (old & ~mask) | (val & mask);
     svga->changedvram[off >> 12]   = svga->monitor->mon_changeframecount;
+    if (p9100->core)
+        vgacore_mark(svga, off);
 }
 
 /* Nibble mask to bit mask. */
