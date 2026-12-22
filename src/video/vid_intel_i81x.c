@@ -58,6 +58,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/vid_i81x.h>
@@ -191,6 +192,10 @@ typedef struct i81x_t {
 
     uint32_t start_act; /* the extended start address, latched at VSYNC */
 
+    int     core;   /* Beige: on the new VGA core (vid_vga_core.c) */
+    uint8_t cr_idx; /* the core: the CRTC's and the graphics controller's index registers, all eight bits */
+    uint8_t gr_idx;
+
     /* The 8 extended palette locations (PIXCONF bit 8): 4-7 the cursor's. */
     uint8_t  ext_pal[8][3];
     int      ext_pal_idx;
@@ -267,6 +272,13 @@ i81x_stolen_map(i81x_t *dev)
     if (!dev->gui)
         svga->vram_display_mask = svga->vram_mask;
     svga->fullchange = svga->monitor->mon_changeframecount;
+    if (dev->core && svga->vgacore) {
+        /* The VGA buffer moved (or changed size): the core's paths and
+           every line again. */
+        vgacore_path_changed(svga);
+        vgacore_invalidate(svga);
+        svga_recalctimings(svga);
+    }
 }
 
 /* The fences (PRM 16.1.1): the 512 KB blocks each valid one covers. */
@@ -626,6 +638,196 @@ i81x_recalc_banking(i81x_t *dev)
     i81x_lm_window_update(dev);
 }
 
+/* ------------------------------------------------- the new VGA core: ports */
+
+/* The GR index's 10h and up: GR10 (the window's mapping) and GR11 (its page)
+   rebank; GR14-1Fh are kept. */
+static void
+i81x_gr_ext(i81x_t *dev, uint8_t idx, uint8_t val)
+{
+    svga_t *svga = &dev->svga;
+
+    switch (idx) {
+        case 0x10:
+            if (dev->core && ((svga->gdcreg[0x10] ^ val) & 0x04)) {
+                /* Bit 2, packed: chain 4 by itself (the timing hook's). */
+                vgacore_catch_up(svga);
+                svga->gdcreg[0x10] = val & 0x1f;
+                i81x_recalc_banking(dev);
+                svga_recalctimings(svga);
+                return;
+            }
+            svga->gdcreg[0x10] = val & 0x1f;
+            i81x_recalc_banking(dev);
+            return;
+        case 0x11:
+            svga->gdcreg[0x11] = val;
+            i81x_recalc_banking(dev);
+            return;
+        case 0x14 ... 0x1f:
+            svga->gdcreg[idx] = val;
+            return;
+        default:
+            return;
+    }
+}
+
+/* The CRTC's registers past 18h, with the old code's masks (PRM 9.6). */
+static void
+i81x_core_crtc_ext(i81x_t *dev, uint8_t val)
+{
+    svga_t       *svga = &dev->svga;
+    const uint8_t idx  = dev->cr_idx;
+    uint8_t       v;
+
+    switch (idx) {
+        case 0x30:
+        case 0x31:
+        case 0x32:
+        case 0x33:
+        case 0x41:
+            v = val & 0x0f;
+            break;
+        case 0x35:
+        case 0x39:
+            v = val & 0x01;
+            break;
+        case 0x40:
+            v = val & 0xbf;
+            break;
+        case 0x42:
+        case 0x70:
+        case 0x82:
+            v = val;
+            break;
+        case 0x80:
+            v = val & 0x03;
+            break;
+        default:
+            return;
+    }
+    if (svga->crtc[idx] == v)
+        return;
+    vgacore_catch_up(svga);
+    svga->crtc[idx] = v;
+    svga_recalctimings(svga);
+}
+
+/* The ports on the new core: the VGA's go to the core, which decodes 3Bxh/3Dxh
+   by the Misc Output register itself; the card keeps the index registers'
+   eight bits (the CRTC's past 18h, GR10h and up), CR80 bit 1's attribute data
+   at 3C1h and the extended palette. */
+static void
+i81x_core_out(i81x_t *dev, uint16_t addr, uint8_t val)
+{
+    svga_t        *svga = &dev->svga;
+    const uint16_t crt  = (svga->miscout & 1) ? 0x3d0 : 0x3b0;
+
+    switch (addr) {
+        case 0x3c1:
+            /* CR80 bit 1: the attribute controller's data at 3C1h. */
+            if (svga->crtc[0x80] & 0x02) {
+                vgacore_out(0x3c0, val, svga);
+                return;
+            }
+            break;
+        case 0x3c8:
+        case 0x3c9:
+            /* PIXCONF bit 8: the 8 extended palette locations (the cursor's
+               colours). */
+            if (dev->pixconf & 0x100) {
+                if (addr == 0x3c8)
+                    dev->ext_pal_idx = (val & 7) * 3;
+                else {
+                    dev->ext_pal[(dev->ext_pal_idx / 3) & 7][dev->ext_pal_idx % 3] = val;
+                    dev->ext_pal_idx = (dev->ext_pal_idx + 1) % 24;
+                }
+                return;
+            }
+            break;
+        case 0x3ce:
+            dev->gr_idx = val;
+            break;
+        case 0x3cf:
+            if (dev->gr_idx >= 0x10) {
+                i81x_gr_ext(dev, dev->gr_idx, val);
+                return;
+            }
+            vgacore_out(addr, val, svga);
+            i81x_recalc_banking(dev);
+            return;
+        case 0x3c5:
+            vgacore_out(addr, val, svga);
+            if (svga->seqaddr == 0x04)
+                i81x_recalc_banking(dev);
+            return;
+        default:
+            break;
+    }
+
+    if (addr == (crt + 4))
+        dev->cr_idx = val;
+    else if ((addr == (crt + 5)) && (dev->cr_idx > 0x18)) {
+        i81x_core_crtc_ext(dev, val);
+        return;
+    } else if ((addr == (crt + 5)) && (dev->cr_idx == 0x13) && (svga->crtc[0x13] != val)) {
+        /* The GUI mode's pitch is the timing hook's: taken again. */
+        vgacore_out(addr, val, svga);
+        svga_recalctimings(svga);
+        return;
+    }
+    vgacore_out(addr, val, svga);
+}
+
+static uint8_t
+i81x_core_in(i81x_t *dev, uint16_t addr)
+{
+    svga_t        *svga = &dev->svga;
+    const uint16_t crt  = (svga->miscout & 1) ? 0x3d0 : 0x3b0;
+    uint8_t        ret;
+
+    switch (addr) {
+        case 0x3c9:
+            if (dev->pixconf & 0x100) {
+                ret = dev->ext_pal[(dev->ext_pal_idx / 3) & 7][dev->ext_pal_idx % 3];
+                dev->ext_pal_idx = (dev->ext_pal_idx + 1) % 24;
+                return ret;
+            }
+            break;
+        case 0x3ce:
+            return dev->gr_idx;
+        case 0x3cf:
+            if (dev->gr_idx >= 0x10)
+                return ((dev->gr_idx == 0x10) || (dev->gr_idx == 0x11) || (dev->gr_idx >= 0x14)) ? svga->gdcreg[dev->gr_idx] : 0x00;
+            break;
+        default:
+            break;
+    }
+
+    if (addr == (crt + 4))
+        return dev->cr_idx;
+    if ((addr == (crt + 5)) && (dev->cr_idx > 0x18) && (dev->cr_idx != 0x22) && (dev->cr_idx != 0x24)) {
+        switch (dev->cr_idx) {
+            case 0x30:
+            case 0x31:
+            case 0x32:
+            case 0x33:
+            case 0x35:
+            case 0x39:
+            case 0x40:
+            case 0x41:
+            case 0x42:
+            case 0x70:
+            case 0x80:
+            case 0x82:
+                return svga->crtc[dev->cr_idx];
+            default:
+                return 0x00;
+        }
+    }
+    return vgacore_in(addr, svga);
+}
+
 static void
 i81x_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -633,6 +835,10 @@ i81x_out(uint16_t addr, uint8_t val, void *priv)
     svga_t  *svga = &dev->svga;
     uint8_t  old;
 
+    if (dev->core) {
+        i81x_core_out(dev, addr, val);
+        return;
+    }
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -761,6 +967,8 @@ i81x_in(uint16_t addr, void *priv)
     svga_t *svga = &dev->svga;
     uint8_t ret;
 
+    if (dev->core)
+        return i81x_core_in(dev, addr);
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -951,12 +1159,12 @@ i81x_ovl_comp(const uint8_t *l, int n, int bpc, int off, uint32_t x, int lin)
 }
 
 /* The overlay over display line y (PRM 15.4), drawn into the line already
-   rendered; ga0 is the primary's first byte, for the destination key. */
+   rendered, out[0..w-1]; pd is the primary's first byte in the shadow, for
+   the destination key, at sbpp bits a pixel; dispend the display's lines. */
 static void
-i81x_ovl_line(i81x_t *dev, svga_t *svga, uint32_t ga0)
+i81x_ovl_line(i81x_t *dev, int y, uint32_t *out, int w, int dispend, int sbpp, const uint8_t *pd)
 {
     const uint32_t cmd = OVL(0x68);
-    const int      y   = svga->displine;
     const int      wx  = OVL(0x2c) & 0x7ff;
     const int      wy  = (OVL(0x2c) >> 16) & 0x7ff;
     const int      ww  = OVL(0x30) & 0x7ff;
@@ -979,7 +1187,7 @@ i81x_ovl_line(i81x_t *dev, svga_t *svga, uint32_t ga0)
     const uint32_t hstep     = i81x_ovl_step(hfil, (ysc >> 15) & 3, (ysc >> 3) & 0xfff);
     const uint32_t uvvstep   = i81x_ovl_step((cmd >> 28) & 7, uvsc & 3, (uvsc >> 20) & 0xfff);
     const uint32_t uvhstep   = i81x_ovl_step((cmd >> 22) & 7, (ysc >> 15) & 3, (uvsc >> 3) & 0xfff);
-    const int      bpp       = (svga->bpp + 7) >> 3;
+    const int      bpp       = (sbpp + 7) >> 3;
     const uint32_t dkm       = OVL(0x54);
     const uint32_t skm       = OVL(0x60);
     const int      dk_en     = (dkm >> 31) & 1;
@@ -1008,13 +1216,11 @@ i81x_ovl_line(i81x_t *dev, svga_t *svga, uint32_t ga0)
     const int      vsel      = ((cmd >> 6) & 1) ? (fieldm ? fld : buf) : 0;
     int64_t        sy, suv;
     int            l0, l1, u0, u1, fy, fuv, npx, nuv;
-    uint32_t      *out;
-    const uint8_t *pd;
     int            x1;
 
-    if (!(cmd & 1) || !dev->gui || (y < wy) || (y >= (wy + wh)) || !ww || (y >= svga->dispend) || !(packed422 || planar || rgb))
+    if (!(cmd & 1) || !dev->gui || (y < wy) || (y >= (wy + wh)) || !ww || (y >= dispend) || !(packed422 || planar || rgb))
         return;
-    x1 = MIN(wx + ww, svga->hdisp);
+    x1 = MIN(wx + ww, w);
     if (wx >= x1)
         return;
 
@@ -1064,8 +1270,6 @@ i81x_ovl_line(i81x_t *dev, svga_t *svga, uint32_t ga0)
     if (npx < 1)
         return;
 
-    out = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
-    pd  = dev->shadow + (ga0 & (I81X_GA_SIZE - 1));
 
     for (int x = MAX(wx, 0); x < x1; x++) {
         const uint32_t sx = (uint32_t) (x - wx) * hstep + ((OVL(0x24) >> 4) & 0xfff);
@@ -1180,9 +1384,9 @@ i81x_ovl_line(i81x_t *dev, svga_t *svga, uint32_t ga0)
 
             for (int b = 0; b < bpp; b++)
                 prim |= (uint32_t) pd[x * bpp + b] << (b << 3);
-            if (svga->bpp == 15)
+            if (sbpp == 15)
                 prim = (((prim >> 10) & 0x1f) << 19) | (((prim >> 5) & 0x1f) << 11) | ((prim & 0x1f) << 3);
-            else if (svga->bpp == 16)
+            else if (sbpp == 16)
                 prim = (((prim >> 11) & 0x1f) << 19) | (((prim >> 5) & 0x3f) << 10) | ((prim & 0x1f) << 3);
             if (((prim ^ OVL(0x50)) & ~dkm & 0xffffff) != 0) {
                 show = 0;
@@ -1298,7 +1502,8 @@ i81x_render_gui(svga_t *svga)
 
         dev->render_hi(svga);
         if (OVL(0x68) & 1)
-            i81x_ovl_line(dev, svga, ga0);
+            i81x_ovl_line(dev, svga->displine, &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add],
+                          svga->hdisp, svga->dispend, svga->bpp, dev->shadow + (ga0 & (I81X_GA_SIZE - 1)));
     }
     svga->vram        = vram;
     svga->changedvram = chg;
@@ -1372,6 +1577,9 @@ i81x_recalctimings(svga_t *svga)
     svga_set_ramdac_type(svga, (dev->pixconf & 0x8000) ? RAMDAC_8BIT : RAMDAC_6BIT);
 }
 
+static void     i81x_core_show(i81x_t *dev, int pitch);
+static uint32_t i81x_core_frame_bytes(const i81x_t *dev);
+
 /* A start address taken at VSYNC applies to the frame starting now: svga
    loaded the frame's address from the latch before calling us, which
    would show a flip one frame late, while the driver, told the flip is
@@ -1405,7 +1613,9 @@ i81x_vsync(svga_t *svga)
         dev->start_act = ((svga->crtc[0x42] << 24) | ((svga->crtc[0x40] & 0x3f) << 18) | (svga->crtc[0x0c] << 10) |
                           (svga->crtc[0x0d] << 2));
         svga->crtc[0x40] &= ~0x80;
-        if (dev->gui) {
+        if (dev->core)
+            i81x_core_show(dev, -1);
+        else if (dev->gui) {
             svga->memaddr_latch = dev->start_act >> 2;
             i81x_start_now(svga);
         }
@@ -1451,11 +1661,13 @@ i81x_vsync(svga_t *svga)
     if (dev->flip_pending) {
         dev->flip_pending = 0;
         dev->start_act    = dev->flip_base;
-        if (dev->flip_pitch) {
+        if (dev->core)
+            i81x_core_show(dev, dev->flip_pitch);
+        else if (dev->flip_pitch) {
             /* QWords; CR13/CR41 count in 8 bytes too in hi-res modes. */
             svga->rowoffset = dev->flip_pitch;
         }
-        if (dev->gui) {
+        if (dev->gui && !dev->core) {
             svga->memaddr_latch = dev->start_act >> 2;
             i81x_start_now(svga);
         }
@@ -1472,7 +1684,9 @@ i81x_vsync(svga_t *svga)
        GPU work on the displayed bytes is waited for. */
     {
         const uint32_t lo = dev->start_act & (I81X_GA_SIZE - 1);
-        const uint32_t hi = dev->gui ? (lo + ((uint32_t) svga->rowoffset << 3) * (uint32_t) svga->dispend) : lo;
+        const uint32_t hi = !dev->gui ? lo :
+                            dev->core ? (lo + i81x_core_frame_bytes(dev)) :
+                                        (lo + ((uint32_t) svga->rowoffset << 3) * (uint32_t) svga->dispend);
 
         i81x_3d_vblank(dev->r3d, lo, hi);
     }
@@ -1557,6 +1771,286 @@ i81x_hwcursor_draw(svga_t *svga, UNUSED(int displine))
                 break;
         }
     }
+}
+
+/* -------------------------------------------- the new VGA core: the display */
+
+/* The display line the beam is on, and (vbl) whether it is past the display. */
+static int
+i81x_line(i81x_t *dev, int *vbl)
+{
+    svga_t *svga = &dev->svga;
+
+    if (dev->core) {
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+        int              hc;
+        int              vc;
+
+        vgacore_beam(svga, &hc, &vc);
+        if (vbl)
+            *vbl = (vc >= c->vdispend);
+        return vc;
+    }
+    if (vbl)
+        *vbl = (svga->displine >= svga->dispend);
+    return svga->displine;
+}
+
+static double
+i81x_core_clock(svga_t *svga, int sel)
+{
+    return (double) i81x_getclock(sel, svga->priv);
+}
+
+/* The frame shown from the frame starting now (called from the VSYNC
+   callback, after the core latched the frame's start): start_act, and a
+   flip's pitch in QWords (pitch > 0; the next recalc takes CR13/CR41's again,
+   as on the old code). */
+static void
+i81x_core_show(i81x_t *dev, int pitch)
+{
+    vgacore_t *c = (vgacore_t *) dev->svga.vgacore;
+
+    if (!dev->gui)
+        return;
+    c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
+    c->fb_latch     = c->ext.fb_start;
+    if (pitch > 0)
+        c->ext.fb_step = (uint32_t) pitch << 3;
+}
+
+/* The bytes the GUI frame takes, for the 3D engine's sync. */
+static uint32_t
+i81x_core_frame_bytes(const i81x_t *dev)
+{
+    const vgacore_t *c = (const vgacore_t *) dev->svga.vgacore;
+
+    return c->ext.fb_step * (uint32_t) c->vdispend;
+}
+
+/* The core's timing hook: CR80 bit 0's extended CRTC registers (CR30-33 the
+   vertical counts' bits 11:8, CR35 the total's bit 8, CR39 the blanking end's
+   bit 6, CR70 bit 7 interlace), CR41 the offset's bits 11:8 whatever CR80
+   says (PRM 9.6.36); in the GUI mode (PIXCONF bit 0) the frame buffer in the
+   graphics address space from the start the VSYNC took, PIXCONF 19:16 the
+   depth. */
+static void
+i81x_core_timing(svga_t *svga)
+{
+    i81x_t        *dev  = (i81x_t *) svga->priv;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t *cr   = svga->crtc;
+    const int      ext  = cr[0x80] & 0x01;
+    const int      vmul = (cr[0x17] & 0x04) ? 2 : 1;
+    int            ilace = 0;
+
+    /* GR10 bit 2: packed, chain 4 by itself (the card is VGACORE_PACKED_C4). */
+    c->ext.chain4 = !!(svga->gdcreg[0x10] & 0x04);
+    c->ext.row_hi = (cr[0x41] & 0x0f) << 8;
+
+    if (ext) {
+        c->vtotal          = ((cr[0x06] | ((cr[0x30] & 0x0f) << 8)) + 2) * vmul;
+        c->vdispend        = ((cr[0x12] | ((cr[0x31] & 0x0f) << 8)) + 1) * vmul;
+        c->vsync_start     = (cr[0x10] | ((cr[0x32] & 0x0f) << 8)) * vmul;
+        c->vblank_start    = (cr[0x15] | ((cr[0x33] & 0x0f) << 8)) * vmul;
+        c->htotal          = (cr[0x00] | ((cr[0x35] & 0x01) << 8)) + 5;
+        c->hblank_end      = (cr[0x03] & 0x1f) | ((cr[0x05] & 0x80) >> 2) | ((cr[0x39] & 0x01) << 6);
+        c->hblank_end_mask = 0x7f;
+        ilace              = !!(cr[0x70] & 0x80);
+        /* Blanking never covers the display, as on the old code (the HiQV's
+           extended modes, the i740's: CR02 = CR01 with CR39 clear). */
+        c->ext.spare_disp = 1;
+    }
+    c->ext.ilace = ilace;
+
+    dev->gui = !!(dev->pixconf & 0x01);
+    if (dev->gui) {
+        int bpp;
+
+        switch ((dev->pixconf >> 16) & 0x0f) {
+            case 0x4:
+                bpp = 15;
+                break;
+            case 0x5:
+                bpp = 16;
+                break;
+            case 0x6:
+                bpp = 24;
+                break;
+            case 0x7:
+                bpp = 32;
+                break;
+            default:
+                bpp = 8;
+                break;
+        }
+        /* The frame buffer read linearly through the GTT (gathered a line at
+           a time into the shadow, the core's fb_mem) from the start the
+           VSYNC took, CR13 and CR41 the pitch in QWords; the attribute
+           controller is not in the path. */
+        c->ext.fb       = 1;
+        c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
+        c->ext.fb_step  = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << 3;
+        c->ext.fb_mask  = (I81X_GA_SIZE >> 2) - 1;
+        c->ext.pix8     = 3;
+        c->ext.hicolor  = (bpp > 8) ? bpp : 0;
+        c->dots         = 8;
+        svga->bpp       = bpp;
+        if (ilace) {
+            /* The registers count the frame's lines (the old code's reading):
+               a field is half of them, the ends the frame's lines after the
+               starts. */
+            int vbe = (c->vblank_start & ~0xff) | cr[0x16];
+            int vse = (c->vsync_start & ~0x0f) | (cr[0x11] & 0x0f);
+
+            if (vbe <= c->vblank_start)
+                vbe += 0x100;
+            if (vse <= c->vsync_start)
+                vse += 0x10;
+            c->vtotal >>= 1;
+            c->vdispend >>= 1;
+            c->vsync_start >>= 1;
+            c->vblank_start >>= 1;
+            c->vblank_end = (vbe >> 1) & 0xff;
+            c->vsync_end  = (vse >> 1) & 0x0f;
+        }
+    } else
+        svga->bpp = 8;
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+i81x_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The cursor's row r (0 is its first) over pixels p[0..w-1], as
+   i81x_hwcursor_draw(). */
+static void
+i81x_cursor_row(i81x_t *dev, uint32_t *p, int r, int x0, int w)
+{
+    const int      mode = dev->curcntr_act & 7;
+    const int      size = (mode == 1) ? 32 : 64;
+    /* 64x64: a row in 16 bytes, its two planes 8 bytes each. 32x32: two rows
+       in 16 bytes, the two rows' plane 0 (4 bytes each), then their plane 1. */
+    const uint32_t offs = (size == 32) ? (((r >> 1) << 4) + ((r & 1) << 2)) : (r << 4);
+    const uint8_t *src  = i81x_phys_ptr(dev, (dev->curbase_act & 0x1fffff00) + offs);
+    uint32_t       col[4];
+
+    if (src == NULL)
+        return;
+    for (int i = 0; i < 4; i++) {
+        col[i] = (dev->ext_pal[4 + i][0] << 16) | (dev->ext_pal[4 + i][1] << 8) | dev->ext_pal[4 + i][2];
+        if (!(dev->pixconf & 0x8000))
+            col[i] = ((col[i] & 0x3f3f3f) << 2) | ((col[i] >> 4) & 0x030303);
+    }
+    for (int x = 0; x < size; x++) {
+        const int byte = x >> 3;
+        const int bit  = 7 - (x & 7);
+        const int a    = (src[byte] >> bit) & 1;     /* plane 0 */
+        const int b    = (src[byte + 8] >> bit) & 1; /* plane 1 */
+        const int px   = x0 + x;
+
+        if ((px < 0) || (px >= w))
+            continue;
+        switch (mode) {
+            case 1:
+            case 5: /* AND/XOR */
+                if (!a)
+                    p[px] = b ? col[1] : col[0];
+                else if (b)
+                    p[px] ^= 0xffffff;
+                break;
+            case 4: /* 3 colours and transparency */
+                if (a || b)
+                    p[px] = col[(a << 1) | b];
+                break;
+            case 6: /* 4 colours */
+                p[px] = col[(a << 1) | b];
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+/* The core's pointer hook. As a display line starts (draw 0), in the GUI mode,
+   its bytes are gathered through the fences and the GTT into the shadow the
+   core reads (fb_mem), as the old code does before drawing each line; once
+   it is drawn (draw 1), the overlay and then the cursor over it. */
+static int
+i81x_core_pointer(svga_t *svga, int line, int draw)
+{
+    static uint32_t  buf[VGACORE_LINE_MAX];
+    i81x_t          *dev = (i81x_t *) svga->priv;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        mode = dev->curcntr_act & 7;
+    const int        size = (mode == 1) ? 32 : 64;
+    int              cx   = dev->curpos_act & 0x7ff;
+    int              cy   = (dev->curpos_act >> 16) & 0x7ff;
+    int              r;
+    int              cursor;
+    int              video;
+
+    if (dev->curpos_act & 0x8000)
+        cx = -cx;
+    if (dev->curpos_act & 0x80000000)
+        cy = -cy;
+    r      = line - cy;
+    cursor = mode && (dev->pixconf & 0x1000) && (r >= 0) && (r < size);
+    video  = c->ext.fb && (OVL(0x68) & 1);
+
+    if (!draw && c->ext.fb) {
+        const uint32_t bytes = (uint32_t) (c->hdispend * c->dots) * ((svga->bpp + 7) >> 3) + 64;
+        uint32_t       ga    = (c->ma_line << 2) & (I81X_GA_SIZE - 1);
+        uint32_t       left  = bytes;
+
+        while (left) {
+            uint32_t       run;
+            const uint8_t *p = i81x_ga_span(dev, ga, &run);
+            const uint32_t n = MIN(MIN(left, run), I81X_GA_SIZE - ga);
+
+            if (p)
+                memcpy(dev->shadow + ga, p, n);
+            else
+                memset(dev->shadow + ga, 0, n);
+            ga = (ga + n) & (I81X_GA_SIZE - 1);
+            left -= n;
+        }
+    }
+    if (draw && (cursor || video)) {
+        int w = c->hdispend * c->dots * c->dot_div;
+
+        if (w > VGACORE_LINE_MAX)
+            w = VGACORE_LINE_MAX;
+        for (int x = 0; x < w; x++) {
+            const uint32_t *o = i81x_core_dot(svga, x);
+
+            buf[x] = o ? *o : 0;
+        }
+        if (video) {
+            const uint32_t ga0 = (c->fb_latch + (uint32_t) (c->dscan ? (line >> 1) : line) * c->ext.fb_step) & (I81X_GA_SIZE - 1);
+
+            i81x_ovl_line(dev, line, buf, w, c->vdispend, svga->bpp, dev->shadow + ga0);
+        }
+        if (cursor)
+            i81x_cursor_row(dev, buf, r, cx, w);
+        for (int x = 0; x < w; x++) {
+            uint32_t *o = i81x_core_dot(svga, x);
+
+            if (o)
+                *o = buf[x] & 0xffffff;
+        }
+    }
+    return cursor || video;
 }
 
 /* ------------------------------------------------------------------- MMIO */
@@ -2255,7 +2749,7 @@ i81x_exec(i81x_t *dev, int r, int batch, const uint32_t *c, int n, uint32_t *bb_
                         return 0;
                     }
                     if (h & 0x02) {
-                        const int line = dev->svga.displine;
+                        const int line = i81x_line(dev, NULL);
                         const int in   = (line >= (int) (dev->scan_lines >> 16)) && (line <= (int) (dev->scan_lines & 0xffff));
 
                         if (dev->scan_incl ? in : !in) {
@@ -2538,8 +3032,7 @@ i81x_run_rings(i81x_t *dev)
 static uint32_t
 i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
 {
-    svga_t  *svga = &dev->svga;
-    uint32_t ret  = 0x00000000;
+    uint32_t ret = 0x00000000;
 
     addr &= I81X_MMIO_SIZE - 1;
 
@@ -2641,8 +3134,13 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             ret = dev->gtt[(addr - 0x10000) >> 2];
             break;
         case 0x30008: /* DOV0STA */
-            ret = (dev->ovl_pending ? 0x80000000 : 0) | ((uint32_t) dev->ovl_bf << 19) |
-                  ((dev->svga.displine >= dev->svga.dispend) ? 0x1000 : 0) | (dev->svga.displine & 0x7ff);
+            {
+                int vbl;
+                const int line = i81x_line(dev, &vbl);
+
+                ret = (dev->ovl_pending ? 0x80000000 : 0) | ((uint32_t) dev->ovl_bf << 19) | (vbl ? 0x1000 : 0) |
+                      (line & 0x7ff);
+            }
             break;
         case 0x30000 ... 0x30007:
         case 0x3000c ... 0x3017f:
@@ -2656,7 +3154,7 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             ret = dev->lcdtv[(addr >> 2) & 15];
             break;
         case 0x70000:
-            ret = svga->displine & 0xfff;
+            ret = i81x_line(dev, NULL) & 0xfff;
             break;
         case 0x70004:
             ret = dev->disp_slc;
@@ -2861,6 +3359,15 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
             I81X_SET(dev->disp_slc);
             break;
         case 0x70008:
+            if (dev->core) {
+                /* The GUI mode, its depth, the 8-bit DAC (bit 15). */
+                vgacore_catch_up(svga);
+                I81X_SET(dev->pixconf);
+                vgacore_set_ramdac_type(svga, (dev->pixconf & 0x8000) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                vgacore_invalidate(svga);
+                svga_recalctimings(svga);
+                break;
+            }
             I81X_SET(dev->pixconf);
             svga->fullchange = svga->monitor->mon_changeframecount;
             svga_recalctimings(svga);
@@ -3224,9 +3731,10 @@ i81x_init(const device_t *info)
     video_inform_card(&dev->svga.timing, &timing_i81x, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     /* The VGA buffer: the stolen block, 1 MB at most. */
+    dev->core = !vgacore_legacy_forced();
     svga_init(info, &dev->svga, dev, 1 << 20,
-              i81x_recalctimings, i81x_in, i81x_out,
-              i81x_hwcursor_draw, NULL);
+              dev->core ? NULL : i81x_recalctimings, i81x_in, i81x_out,
+              dev->core ? NULL : i81x_hwcursor_draw, NULL);
     dev->svga.bpp            = 8;
     dev->svga.miscout        = 1;
     dev->svga.getclock       = i81x_getclock;
@@ -3246,6 +3754,21 @@ i81x_init(const device_t *info)
     dev->vram_own   = dev->svga.vram;
     dev->shadow     = (uint8_t *) calloc(1, I81X_GA_SIZE + 0x1000);
     dev->shadow_chg = (uint8_t *) calloc(1, (I81X_GA_SIZE >> 12) + 2);
+    if (dev->core) {
+        /* The new VGA core: the GUI mode's frame buffer from the shadow, the
+           cursor and the overlay through its pointer hook. No VGA retrace
+           interrupt (the old code has none); chain 4 packs, as
+           packed_chain4 has it on the old code. */
+        vgacore_t *c;
+
+        vgacore_init(&dev->svga, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
+        c              = (vgacore_t *) dev->svga.vgacore;
+        c->clock_hz    = i81x_core_clock;
+        c->timing_hook = i81x_core_timing;
+        c->pointer     = i81x_core_pointer;
+        c->fb_mem      = dev->shadow;
+        c->card        = dev;
+    }
     /* svga marks changedvram at the display address with the cursor on;
        in the GUI mode that is anywhere in the 64 MB graphics space. */
     free(dev->svga.changedvram);
@@ -3302,7 +3825,10 @@ i81x_close(void *priv)
     }
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
-    dev->svga.vram = dev->vram_own;
+    dev->svga.vram     = dev->vram_own;
+    dev->svga.vram_max = 1 << 20;
+    if (dev->core)
+        vgacore_close(&dev->svga);
     svga_close(&dev->svga);
     free(dev->shadow);
     free(dev->shadow_chg);
@@ -3325,7 +3851,10 @@ i81x_force_redraw(void *priv)
 {
     i81x_t *dev = (i81x_t *) priv;
 
-    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+    if (dev->core)
+        vgacore_invalidate(&dev->svga);
+    else
+        dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
 }
 
 static const device_config_t i81x_config[] = {

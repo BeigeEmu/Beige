@@ -816,5 +816,25 @@ if(BUILD_TESTING)
     add_test(NAME Laguna.VgaCore.OldCore COMMAND laguna_vga_core_tests legacy)
     set_tests_properties(Laguna.VgaCore Laguna.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Intel 810/815 graphics on the new VGA core (vid_intel_i81x.c's core path); "legacy" puts it on the old.
+    add_executable(i81x_vga_core_tests
+        vid_intel_i81x_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(i81x_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(i81x_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME I81x.VgaCore COMMAND i81x_vga_core_tests)
+    add_test(NAME I81x.VgaCore.OldCore COMMAND i81x_vga_core_tests legacy)
+    set_tests_properties(I81x.VgaCore I81x.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     add_subdirectory(rage128)
 endif()
