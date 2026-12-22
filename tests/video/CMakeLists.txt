@@ -729,5 +729,25 @@ if(BUILD_TESTING)
     add_test(NAME Verite.VgaCore.OldCore COMMAND verite_vga_core_tests legacy)
     set_tests_properties(Verite.VgaCore Verite.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    add_executable(laguna_vga_core_tests
+        vid_cirrus_laguna_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(laguna_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(laguna_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Laguna.VgaCore COMMAND laguna_vga_core_tests)
+    add_test(NAME Laguna.VgaCore.OldCore COMMAND laguna_vga_core_tests legacy)
+    set_tests_properties(Laguna.VgaCore Laguna.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     add_subdirectory(rage128)
 endif()

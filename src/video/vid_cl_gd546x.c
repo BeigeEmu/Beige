@@ -1320,13 +1320,6 @@ laguna_core_irq(svga_t *svga, int out)
     laguna_update_irq(dev);
 }
 
-static void
-laguna_core_changed(laguna_t *dev)
-{
-    if (dev->core)
-        vgacore_invalidate(&dev->svga);
-}
-
 /* The beam, for the status registers: the scan line, vertical blank (from
    the end of the display to the next frame) and vertical sync. */
 static int
