@@ -288,6 +288,8 @@ typedef struct savage_t {
     int      core_y;       /* ... its row of the tiled surface, */
     int      core_line;    /* ... its line of the picture, */
     uint32_t core_base;    /* ... and the frame's start */
+    uint32_t core_line_fb; /* ... the frame start the current line was set up with (a BCI flip
+                              mid-line changes fb_latch, not the line being fetched) */
     struct {
         int      frame, ena, x, y, xoff, yoff, x11;
         uint32_t addr, fg, bg;
@@ -7619,7 +7621,15 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                 dev->pri_fb[1] = SREG(dev, 0x81c4);
                 dev->pri_dirty = 0;
                 dev->disp_base = savage_primary_start(dev);
-                if (savage_primary_mmio(dev) && ((dev->svga.memaddr_latch << 2) != dev->disp_base)) {
+                if (dev->core && dev->core_fb && savage_primary_mmio(dev)) {
+                    /* The new core latches the start at VSYNC; this flip, as in the old
+                       code, is taken now (the next line shows it). */
+                    vgacore_t *c = (vgacore_t *) dev->svga.vgacore;
+
+                    vgacore_catch_up(&dev->svga);
+                    svga_recalctimings(&dev->svga);
+                    c->fb_latch = c->ext.fb_start;
+                } else if (!dev->core && savage_primary_mmio(dev) && ((dev->svga.memaddr_latch << 2) != dev->disp_base)) {
                     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
                     svga_recalctimings(&dev->svga);
                 }

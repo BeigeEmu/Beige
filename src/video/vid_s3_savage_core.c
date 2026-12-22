@@ -75,12 +75,11 @@ static uint32_t
 savage_core_fb_map(svga_t *svga, uint32_t ma)
 {
     const savage_t  *dev   = (const savage_t *) svga->priv;
-    const vgacore_t *c     = (const vgacore_t *) svga->vgacore;
-    const uint32_t   delta = (ma << 2) - c->fb_latch;
+    const uint32_t   delta = (ma << 2) - dev->core_line_fb;
     const uint32_t   y     = delta / dev->core_step;
     const uint32_t   xb    = delta - y * dev->core_step;
 
-    return savage_tiled_addr(c->fb_latch, dev->disp_tiles ? dev->disp_tiles : 1, xb, y, dev->core_bytespp) >> 2;
+    return savage_tiled_addr(dev->core_line_fb, dev->disp_tiles ? dev->disp_tiles : 1, xb, y, dev->core_bytespp) >> 2;
 }
 
 /* The dots a pixel of the display takes in the core's line: two at two clocks a pixel, twice
@@ -214,6 +213,8 @@ savage_core_timing(svga_t *svga)
                 c->ext.pix8 = 3;
             dev->core_fb    = 1;
             dev->core_tiled = tiled;
+            if (!dev->core_line_fb)
+                dev->core_line_fb = start;
         }
 
         /* CR67 3:2 = 11: what is shown is the primary stream's window (MM81F4 width - 1 26:16,
@@ -289,7 +290,7 @@ savage_core_changed(savage_t *dev, const vgacore_t *c)
         const uint32_t tiles = (uint32_t) (dev->disp_tiles ? dev->disp_tiles : 1);
         const int      ths   = (dev->core_bytespp == 1) ? 5 : 4;
 
-        base = c->fb_latch + ((((uint32_t) dev->core_y >> ths) * tiles) << 11);
+        base = dev->core_line_fb + ((((uint32_t) dev->core_y >> ths) * tiles) << 11);
         len  = tiles << 11;
     } else {
         base = dev->core_lin;
@@ -468,8 +469,9 @@ savage_core_pointer(svga_t *svga, int line, int draw)
         /* The line about to be drawn: where it is, for the change test, the secondary stream's
            keys and the 2x stretch. */
         dev->core_line = line;
-        dev->core_lin  = (uint32_t) c->ma_line << 2;
-        dev->core_y    = (dev->core_tiled && dev->core_step) ? (int) ((dev->core_lin - c->fb_latch) / dev->core_step) : 0;
+        dev->core_lin     = (uint32_t) c->ma_line << 2;
+        dev->core_line_fb = c->fb_latch;
+        dev->core_y       = (dev->core_tiled && dev->core_step) ? (int) ((dev->core_lin - c->fb_latch) / dev->core_step) : 0;
         return cursor || video || savage_core_changed(dev, c);
     }
     if (video)

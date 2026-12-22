@@ -1114,6 +1114,28 @@ test_primary(void)
     run_frames(2);
     CHECK(main3->core_tiled && core()->ext.fb_mapped, "MM81C8 bit 31: tiled %d mapped %d", main3->core_tiled, core()->ext.fb_mapped);
     picture_tiled(16, s0, 10, 640, 480, 1, "tiled 16 bpp");
+    /* The Savage4's BCI page flip (S3's Direct3D driver) is taken at once, as the old code
+       takes it: the driver clears the old front buffer right after it. */
+    if (s4()) {
+        int bad = 0;
+
+        mm(0x81c0, s1);
+        run_to_line(240);
+        s3_savage_bci_write(v, 0xa0000000u);
+        run_lines(core()->vtotal - 240);
+        for (int y = 0; y < 480; y += 3)
+            for (int x = 0; x < 640; x += 7) {
+                const uint32_t e = want_at(16, savage_tiled_addr((y <= 240) ? s0 : s1, 10, (uint32_t) (x * 2), (uint32_t) y, 2));
+
+                if ((pixel(x, y) != e) && !bad++)
+                    CHECK(0, "BCI flip at line 240: %d,%d %06x not %06x", x, y, pixel(x, y), e);
+            }
+        checks++;
+        run_frames(1);
+        picture_tiled(16, s1, 10, 640, 480, 3, "after the BCI flip");
+        BOTH(pri_start(s0, s1, 0));
+        run_frames(2);
+    }
     /* Width 0 in tiles: the stride rounded up to whole tiles (1300 bytes: 11 tiles). */
     BOTH(mm(0x81c8, 0x80000000u | 1300));
     run_frames(2);
