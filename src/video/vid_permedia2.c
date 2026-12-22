@@ -1334,8 +1334,13 @@ p2_core_timing(svga_t *svga)
         const double freq = p2_pixclk(p2, (sel > 2) ? 2 : sel);
 
         svga->bpp = 8;
-        if ((svga->seqregs[1] & 0x08) && (freq > 40000000.0))
-            c->ext.half_dots = 1;
+        /* SR01 bit 3 with a clock above 40 MHz is the DAC's divider (TVP4020DivClk):
+           the VGA sees half the clock, a dot a pixel. Timing unchanged. */
+        if ((svga->seqregs[1] & 0x08) && (freq > 40000000.0)) {
+            c->dot_div   = 1;
+            c->dot_clock = freq / 2.0;
+            svga->clock *= 2.0;
+        }
         if (svga->gdcreg[9] & 0x80) {
             c->ext.start_hi = (uint32_t) (svga->gdcreg[9] & 0x40) << 10;
             /* 8 bit colour with chain 4 (GR05 has no 256 colour shift here):

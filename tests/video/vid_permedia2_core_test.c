@@ -862,6 +862,20 @@ test_vga(void)
     run_frames(2);
     compare_old("mode 640, start bit 16");
     probe_640(0x40000, "mode 640, start bit 16");
+
+    /* VESA 101h as the BIOS sets it: mode 640 at PLL A2's 50 MHz with SR01 bit 3. */
+    BOTH(do {
+        gdc(9, 0x80);
+        out(0x3c2, 0xeb);
+        seq(1, 0x09);
+    } while (0));
+    run_frames(2);
+    compare_old("mode 640, SR01 bit 3 at 50 MHz");
+    probe_640(0, "mode 640, SR01 bit 3 at 50 MHz");
+    BOTH(do {
+        out(0x3c2, 0xe3);
+        seq(1, 0x01);
+    } while (0));
     BOTH(gdc(9, 0x00));
     seq(5, 0x08);
 }
