@@ -762,8 +762,6 @@ p2_vga_in(p2_t *p2, uint16_t addr)
 static void
 p2_dac_write(p2_t *p2, int reg, uint8_t val)
 {
-    svga_t *svga = &p2->svga;
-
     if (((reg & 0x0f) >= 4) || ((reg & 0x0f) == 0))
         p2_log("P2: dac write %X = %02X (index %02X)\n", reg & 0x0f, val, p2->dac_index);
     switch (reg & 0x0f) {
@@ -826,7 +824,6 @@ p2_dac_write(p2_t *p2, int reg, uint8_t val)
 static uint8_t
 p2_dac_read(p2_t *p2, int reg)
 {
-    svga_t *svga = &p2->svga;
     uint8_t ret  = 0x00;
 
     switch (reg & 0x0f) {
