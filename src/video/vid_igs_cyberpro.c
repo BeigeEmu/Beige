@@ -58,6 +58,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_vinput.h>
 #include <beige/vid_tv_i2c.h>
 #include <beige/debug_cmd.h>
@@ -170,6 +171,21 @@ typedef struct cyberpro_t {
     int log_reads;  /* reads still to log (BEIGE_CYBERPRO_LOG=2) */
     int log_writes; /* engine writes and host data still to log */
     int log_lin;    /* frame buffer writes still to log (BEIGE_CYBERPRO_LOG=3) */
+
+    /* The new VGA core (vid_vga_core.c) draws the picture; 0: the old svga code. */
+    int core;
+    int     core_vint; /* the core's vertical retrace interrupt is out */
+    uint8_t gr_idx;    /* 3CEh, all eight bits (the core keeps four) */
+    struct {
+        int      frame; /* the core's frame these were latched for */
+        int      ena;
+        int      x;
+        int      y;
+        int      xoff;
+        int      size;
+        int      rows; /* rows shown: the size less yoff */
+        uint32_t addr; /* pattern row 0 (the yoff'th of the sprite) */
+    } shown;
 } cyberpro_t;
 
 static void    cyberpro_out(uint16_t addr, uint8_t val, void *priv);
@@ -215,6 +231,29 @@ cyberpro_cur_colour(const cyberpro_t *cp, int n)
         b = (b << 2) | (b >> 4);
     }
     return (r << 16) | (g << 8) | b;
+}
+
+/* The card wrote byte a of its memory itself (the engine, capture, bus master). */
+static void
+cyberpro_mark(cyberpro_t *cp, uint32_t a)
+{
+    svga_t *svga = &cp->svga;
+
+    a &= cp->vram_mask;
+    if (cp->core)
+        vgacore_mark(svga, a);
+    else
+        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+}
+
+/* The picture changed some other way: draw every line again. */
+static void
+cyberpro_redraw(cyberpro_t *cp)
+{
+    if (cp->core)
+        vgacore_invalidate(&cp->svga);
+    else
+        cp->svga.fullchange = cp->svga.monitor->mon_changeframecount;
 }
 
 static void
@@ -300,7 +339,8 @@ cyberpro_hwcursor_draw(svga_t *svga, int displine)
 static void
 cyberpro_update_irq(cyberpro_t *cp)
 {
-    int act = (cp->ext[0x12] & 0x01) && (svga_vert_int_active(&cp->svga) || cp->vid_irq || cp->bm_irq);
+    int vint = cp->core ? cp->core_vint : svga_vert_int_active(&cp->svga);
+    int act  = (cp->ext[0x12] & 0x01) && (vint || cp->vid_irq || cp->bm_irq);
 
     if (act)
         pci_set_irq(cp->pci_slot, PCI_INTA, &cp->irq_state);
@@ -462,14 +502,14 @@ cyberpro_ov_chroma(const cyberpro_t *cp, uint32_t rgb)
            (b >= cp->ext[0x8f]) && (b <= cp->ext[0x8e]);
 }
 
-/* After each rendered line: draw the window's part of it. */
+/* The window's part of display line l (a frame line, halved when interlaced): p the
+   line's first displayed pixel, memaddr the byte address of its graphics, width its
+   pixels and bpp the graphics' depth (for the colour compare). Both cores. */
 static void
-cyberpro_render_post(svga_t *svga, uint32_t memaddr)
+cyberpro_ov_line(cyberpro_t *cp, uint32_t *p, int l, uint32_t memaddr, int width, int bpp)
 {
-    cyberpro_t *cp = (cyberpro_t *) svga->priv;
+    svga_t        *svga = &cp->svga;
     const uint8_t *e = cp->ext;
-    uint32_t      *p;
-    int            l;
     int            xs, xe, ys, ye;
     int            gbytes;
     uint32_t       key = 0;
@@ -484,19 +524,15 @@ cyberpro_render_post(svga_t *svga, uint32_t memaddr)
 
     if (!(e[0xdc] & 0x80))
         return;
-    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
-        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
-        return;
 
-    l  = svga->interlace ? (svga->displine >> 1) : svga->displine;
     ys = e[0xc9] | ((e[0xca] & 7) << 8);
     ye = e[0xcb] | ((e[0xcc] & 7) << 8);
     if ((l < ys) || (l >= ye))
         return;
     xs = e[0xc5] | ((e[0xc6] & 7) << 8);
     xe = e[0xc7] | ((e[0xc8] & 7) << 8);
-    if (xe > svga->hdisp)
-        xe = svga->hdisp;
+    if (xe > width)
+        xe = width;
     if (xs >= xe)
         return;
 
@@ -527,7 +563,7 @@ cyberpro_render_post(svga_t *svga, uint32_t memaddr)
     line0 = start + sy * pitch;
     line1 = line0 + pitch;
 
-    switch (svga->bpp) {
+    switch (bpp) {
         case 8:
             gbytes = 1;
             key    = e[0xce];
@@ -548,7 +584,6 @@ cyberpro_render_post(svga_t *svga, uint32_t memaddr)
     }
     keyed = !(e[0xdc] & 0x42);
 
-    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
     for (int x = xs; x < xe; x++) {
         int      hpos = (x - xs) * hinc + (hini - 0x800);
         int      sx;
@@ -587,6 +622,21 @@ cyberpro_render_post(svga_t *svga, uint32_t memaddr)
     }
 }
 
+/* After each rendered line (the old core): draw the window's part of it. */
+static void
+cyberpro_render_post(svga_t *svga, uint32_t memaddr)
+{
+    cyberpro_t *cp = (cyberpro_t *) svga->priv;
+
+    if (!(cp->ext[0xdc] & 0x80))
+        return;
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    cyberpro_ov_line(cp, &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add],
+                     svga->interlace ? (svga->displine >> 1) : svga->displine, memaddr, svga->hdisp, svga->bpp);
+}
+
 /* At the vertical display end: the double buffer flips, the video interrupt is raised
    and, while the window is on, every line is drawn again (the video changes when the
    graphics under it don't). */
@@ -609,7 +659,8 @@ cyberpro_vblank_start(svga_t *svga)
         cyberpro_update_irq(cp);
     }
 
-    if (on || cp->ov_was_on)
+    /* (On the core the window's lines are pointer lines, never skipped.) */
+    if ((on || cp->ov_was_on) && !cp->core)
         svga->fullchange = svga->monitor->mon_changeframecount;
     if (on && !cp->ov_logged && cp->log) {
         cp->ov_logged = 1;
@@ -750,7 +801,7 @@ cyberpro_capture_field(cyberpro_t *cp)
                 svga->vram[a & cp->vram_mask]       = yv;
                 svga->vram[(a + 1) & cp->vram_mask] = (dx & 1) ? v : u;
             }
-            svga->changedvram[(a & cp->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+            cyberpro_mark(cp, a);
             ox++;
         }
         oy++;
@@ -830,7 +881,7 @@ cyberpro_bm_control(cyberpro_t *cp, uint8_t val)
             for (uint32_t i = 0; i < n; i++) {
                 uint32_t a = (vid + done + i) & cp->vram_mask;
                 cp->svga.vram[a] = buf[i];
-                cp->svga.changedvram[a >> 12] = cp->svga.monitor->mon_changeframecount;
+                cyberpro_mark(cp, a);
             }
             done += n;
         }
@@ -953,6 +1004,220 @@ cyberpro_recalcbanks(cyberpro_t *cp)
 }
 
 /* ------------------------------------------------------------------------ */
+/* The new VGA core (vid_vga_core.c)                                        */
+/* ------------------------------------------------------------------------ */
+
+/* Clock selects 0 and 1 are the VGA's 25.175 and 28.322 MHz; 2 and 3 the
+   programmable VCLK (B0h/B1h). */
+static double
+cyberpro_core_clock(svga_t *svga, int sel)
+{
+    cyberpro_t *cp = (cyberpro_t *) svga->priv;
+
+    if (sel >= 2) {
+        double f = cyberpro_vclk(cp);
+
+        if (f > 1000000.0)
+            return f;
+    }
+    return (sel & 1) ? 28322000.0 : 25175000.0;
+}
+
+/* The extended depth of 3CF/77 MSL, in bits a pixel (0: none). */
+static int
+cyberpro_core_bpp(const cyberpro_t *cp)
+{
+    const svga_t *svga = &cp->svga;
+    const int     msl  = cp->ext[0x77] & 0x0f;
+
+    if (!msl || !(svga->gdcreg[6] & 1) || !(svga->gdcreg[5] & 0x40) || !(svga->crtc[0x17] & 0x80))
+        return 0;
+    switch (msl) {
+        case 0x01:
+        case 0x09:
+            return 8;
+        case 0x02:
+        case 0x0a:
+            return 16;
+        case 0x06:
+            return 15;
+        case 0x04:
+            return 24;
+        case 0x03:
+            return 32;
+        default:
+            return 0;
+    }
+}
+
+static void
+cyberpro_core_timing(svga_t *svga)
+{
+    cyberpro_t *cp   = (cyberpro_t *) svga->priv;
+    vgacore_t  *c    = (vgacore_t *) svga->vgacore;
+    const int   ofl  = cp->ext[0x11];
+    const int   vmul = (svga->crtc[0x17] & 0x04) ? 2 : 1;
+    const int   bpp  = cyberpro_core_bpp(cp);
+
+    cyberpro_update_cursor(cp);
+
+    /* 3CF/11: bit 10 of the vertical total, display end, retrace start, blank start
+       and line compare. */
+    if (ofl & 0x01)
+        c->vtotal += 0x400 * vmul;
+    if (ofl & 0x02)
+        c->vdispend += 0x400 * vmul;
+    if (ofl & 0x04)
+        c->vsync_start += 0x400 * vmul;
+    if (ofl & 0x08)
+        c->vblank_start += 0x400 * vmul;
+    if (ofl & 0x10)
+        c->line_compare += 0x400 * vmul;
+    /* Bit 5 interlaced. The vertical registers count a field's lines, as the old code and
+       IGS's NT4 driver have them (its 1280x1024 interlaced mode: display end 511, total
+       547); the core shows each field's lines on every other row of the frame. */
+    c->ext.ilace = !!(ofl & 0x20);
+    /* 3CF/10 bits 3:0 the start address's bits 19:16 with bit 4 set; 3CF/15 bits 5:4
+       the offset's bits 9:8. */
+    if (cp->ext[0x10] & 0x10)
+        c->ext.start_hi = (uint32_t) (cp->ext[0x10] & 0x0f) << 16;
+    c->ext.row_hi = (cp->ext[0x15] & 0x30) << 4;
+    /* MSL: chain 4 and doubleword addresses are linear bytes. */
+    c->ext.packed = !!(cp->ext[0x77] & 0x0f);
+
+    svga->bpp = 8;
+    if (bpp) {
+        c->ext.dword = 1;
+        c->ext.gfx   = 1;
+        c->dots      = 8;
+        if (bpp == 8)
+            c->ext.pix8 = 1;
+        else {
+            c->ext.pix8        = 3;
+            c->ext.hicolor     = bpp;
+            c->ext.hicolor_lut = !(cp->ramdac_ctrl & RAMDAC_BYPASS);
+        }
+        svga->bpp = bpp;
+    }
+}
+
+static void
+cyberpro_core_new_frame(cyberpro_t *cp, int frame)
+{
+    const svga_t *svga = &cp->svga;
+    const int     big  = !!(cp->ext[0x56] & 0x02);
+
+    cp->shown.frame = frame;
+    cp->shown.ena   = svga->hwcursor.ena;
+    cp->shown.x     = svga->hwcursor.x;
+    cp->shown.y     = svga->hwcursor.y;
+    cp->shown.xoff  = svga->hwcursor.xoff;
+    cp->shown.size  = big ? 64 : 32;
+    cp->shown.addr  = svga->hwcursor.addr;
+    cp->shown.rows  = cp->shown.size - svga->hwcursor.yoff;
+}
+
+/* The sprite over pixels p[0..w-1]: its row r (from the row yoff). */
+static void
+cyberpro_core_cursor(cyberpro_t *cp, uint32_t *p, int r, int w)
+{
+    const svga_t  *svga = &cp->svga;
+    const int      bpl  = cp->shown.size >> 2;
+    const uint32_t addr = cp->shown.addr + (uint32_t) r * bpl;
+    const uint32_t c0   = cyberpro_cur_colour(cp, 0);
+    const uint32_t c1   = cyberpro_cur_colour(cp, 1);
+    int            px   = cp->shown.x;
+
+    for (int x = cp->shown.xoff; x < cp->shown.size; x++, px++) {
+        const int pv = (svga->vram[(addr + (x >> 2)) & svga->vram_mask] >> ((x & 3) << 1)) & 3;
+
+        if ((px < 0) || (px >= w))
+            continue;
+        switch (pv) {
+            case 0:
+                p[px] = c0;
+                break;
+            case 1:
+                p[px] = c1;
+                break;
+            case 3:
+                p[px] ^= 0xffffff;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+cyberpro_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The video window's line l (in its own lines: a field's when interlaced) and the
+   sprite over the core's display line: drawn, as the chip mixes them, over the
+   graphics pixels. */
+static int
+cyberpro_core_pointer(svga_t *svga, int line, int draw)
+{
+    static uint32_t  buf[VGACORE_LINE_MAX];
+    cyberpro_t      *cp = (cyberpro_t *) svga->priv;
+    const vgacore_t *c  = (const vgacore_t *) svga->vgacore;
+    const uint8_t   *e  = cp->ext;
+    const int        ol = c->ext.ilace ? (line >> 1) : line;
+    int              r;
+    int              cursor;
+    int              video;
+
+    if (cp->shown.frame != c->frame)
+        cyberpro_core_new_frame(cp, c->frame);
+    r      = line - cp->shown.y;
+    cursor = cp->shown.ena && (r >= 0) && (r < cp->shown.rows);
+    video  = (e[0xdc] & 0x80) && (ol >= (e[0xc9] | ((e[0xca] & 7) << 8))) && (ol < (e[0xcb] | ((e[0xcc] & 7) << 8)));
+    if (draw && (cursor || video)) {
+        int w = c->hdispend * c->dots * c->dot_div;
+
+        if (w > VGACORE_LINE_MAX)
+            w = VGACORE_LINE_MAX;
+        for (int x = 0; x < w; x++) {
+            const uint32_t *o = cyberpro_core_dot(svga, x);
+
+            buf[x] = o ? *o : 0;
+        }
+        if (video)
+            cyberpro_ov_line(cp, buf, ol, vgacore_char_addr(svga, 0) << 2, w, svga->bpp);
+        if (cursor)
+            cyberpro_core_cursor(cp, buf, r, w);
+        for (int x = 0; x < w; x++) {
+            uint32_t *o = cyberpro_core_dot(svga, x);
+
+            if (o)
+                *o = buf[x] & 0xffffff;
+        }
+    }
+    return cursor || video;
+}
+
+/* The vertical retrace interrupt (CR11 bits 4/5), through 3CF/12 to INTA. */
+static void
+cyberpro_core_irq(svga_t *svga, int out)
+{
+    cyberpro_t *cp = (cyberpro_t *) svga->priv;
+
+    cp->core_vint = out;
+    cyberpro_update_irq(cp);
+}
+
+/* ------------------------------------------------------------------------ */
 /* 2D engine                                                                */
 /* ------------------------------------------------------------------------ */
 
@@ -1002,7 +1267,7 @@ cop_write_px(cyberpro_t *cp, uint32_t addr, int bpp, uint32_t v)
     for (int i = 0; i < bpp; i++) {
         uint32_t a   = (addr + i) & cp->vram_mask;
         svga->vram[a] = v >> (i * 8);
-        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+        cyberpro_mark(cp, a);
     }
 }
 
@@ -1748,6 +2013,23 @@ cyberpro_host_target(const cyberpro_t *cp, int seg)
     return !(cp->ext[0x33] & (seg ? BIU_SEG2MEM : BIU_LIN2MEM));
 }
 
+/* The frame buffer window on the new core. Past the fitted memory (through the 8 MB decode)
+   bytes read FFh and writes are lost, as the old path has it: the BIOS sizes memory so. */
+static int
+cyberpro_core_lin_past(const cyberpro_t *cp, uint32_t off)
+{
+    return (off & cp->svga.decode_mask) >= cp->svga.vram_max;
+}
+
+static uint8_t
+cyberpro_core_lin_read(cyberpro_t *cp, uint32_t off)
+{
+    cycles -= video_timing_get(&cp->svga.timing)->read_b;
+    if (cyberpro_core_lin_past(cp, off))
+        return 0xff;
+    return vgacore_read_at(&cp->svga, off);
+}
+
 static uint8_t
 cyberpro_linear_readb(uint32_t addr, void *priv)
 {
@@ -1758,7 +2040,7 @@ cyberpro_linear_readb(uint32_t addr, void *priv)
         return cyberpro_mmio_readb(cp, off - CP_MMIO_OFFSET);
     if (cyberpro_host_target(cp, 0) && (cp->cop.host_dir == 1))
         return cop_host_read(cp);
-    return svga_read_linear(off, &cp->svga);
+    return cp->core ? cyberpro_core_lin_read(cp, off) : svga_read_linear(off, &cp->svga);
 }
 
 static uint16_t
@@ -1769,6 +2051,8 @@ cyberpro_linear_readw(uint32_t addr, void *priv)
 
     if ((off >= CP_MMIO_OFFSET) || cyberpro_host_target(cp, 0))
         return cyberpro_linear_readb(addr, priv) | (cyberpro_linear_readb(addr + 1, priv) << 8);
+    if (cp->core)
+        return cyberpro_core_lin_read(cp, off) | (cyberpro_core_lin_read(cp, off + 1) << 8);
     return svga_readw_linear(off, &cp->svga);
 }
 
@@ -1780,6 +2064,13 @@ cyberpro_linear_readl(uint32_t addr, void *priv)
 
     if ((off >= CP_MMIO_OFFSET) || cyberpro_host_target(cp, 0))
         return cyberpro_linear_readw(addr, priv) | (cyberpro_linear_readw(addr + 2, priv) << 16);
+    if (cp->core) {
+        if (cyberpro_core_lin_past(cp, off + 3))
+            return cyberpro_core_lin_read(cp, off) | (cyberpro_core_lin_read(cp, off + 1) << 8) |
+                   (cyberpro_core_lin_read(cp, off + 2) << 16) | ((uint32_t) cyberpro_core_lin_read(cp, off + 3) << 24);
+        cycles -= video_timing_get(&cp->svga.timing)->read_l;
+        return vgacore_readl_at(&cp->svga, off);
+    }
     return svga_readl_linear(off, &cp->svga);
 }
 
@@ -1805,7 +2096,12 @@ cyberpro_linear_writeb(uint32_t addr, uint8_t val, void *priv)
         cp->log_lin--;
         pclog("CyberPro: lin %06X = %02X\n", off, val);
     }
-    svga_write_linear(off, val, &cp->svga);
+    if (cp->core) {
+        cycles -= video_timing_get(&cp->svga.timing)->write_b;
+        if (!cyberpro_core_lin_past(cp, off))
+            vgacore_write_at(&cp->svga, off, val);
+    } else
+        svga_write_linear(off, val, &cp->svga);
 }
 
 static void
@@ -1823,7 +2119,14 @@ cyberpro_linear_writew(uint32_t addr, uint16_t val, void *priv)
         cp->log_lin--;
         pclog("CyberPro: linw %06X = %04X\n", off, val);
     }
-    svga_writew_linear(off, val, &cp->svga);
+    if (cp->core) {
+        cycles -= video_timing_get(&cp->svga.timing)->write_w;
+        if (!cyberpro_core_lin_past(cp, off + 1))
+            vgacore_writew_at(&cp->svga, off, val);
+        else if (!cyberpro_core_lin_past(cp, off))
+            vgacore_write_at(&cp->svga, off, val & 0xff);
+    } else
+        svga_writew_linear(off, val, &cp->svga);
 }
 
 static void
@@ -1841,7 +2144,16 @@ cyberpro_linear_writel(uint32_t addr, uint32_t val, void *priv)
         cp->log_lin--;
         pclog("CyberPro: linl %06X = %08X\n", off, val);
     }
-    svga_writel_linear(off, val, &cp->svga);
+    if (cp->core) {
+        cycles -= video_timing_get(&cp->svga.timing)->write_l;
+        if (!cyberpro_core_lin_past(cp, off + 3))
+            vgacore_writel_at(&cp->svga, off, val);
+        else
+            for (int i = 0; i < 4; i++)
+                if (!cyberpro_core_lin_past(cp, off + i))
+                    vgacore_write_at(&cp->svga, off + i, val >> (i * 8));
+    } else
+        svga_writel_linear(off, val, &cp->svga);
 }
 
 /* The legacy A0000h window: VGA memory, or the engine's host data during a host
@@ -1853,7 +2165,7 @@ cyberpro_seg_readb(uint32_t addr, void *priv)
 
     if (cyberpro_host_target(cp, 1) && (cp->cop.host_dir == 1))
         return cop_host_read(cp);
-    return svga_read(addr, &cp->svga);
+    return cp->core ? vgacore_read(addr, &cp->svga) : svga_read(addr, &cp->svga);
 }
 
 static uint16_t
@@ -1863,7 +2175,7 @@ cyberpro_seg_readw(uint32_t addr, void *priv)
 
     if (cyberpro_host_target(cp, 1))
         return cyberpro_seg_readb(addr, priv) | (cyberpro_seg_readb(addr + 1, priv) << 8);
-    return svga_readw(addr, &cp->svga);
+    return cp->core ? vgacore_readw(addr, &cp->svga) : svga_readw(addr, &cp->svga);
 }
 
 static uint32_t
@@ -1873,7 +2185,7 @@ cyberpro_seg_readl(uint32_t addr, void *priv)
 
     if (cyberpro_host_target(cp, 1))
         return cyberpro_seg_readw(addr, priv) | (cyberpro_seg_readw(addr + 2, priv) << 16);
-    return svga_readl(addr, &cp->svga);
+    return cp->core ? vgacore_readl(addr, &cp->svga) : svga_readl(addr, &cp->svga);
 }
 
 static void
@@ -1889,7 +2201,10 @@ cyberpro_seg_writeb(uint32_t addr, uint8_t val, void *priv)
         cp->log_writes--;
         pclog("CyberPro: segment write %05X = %02X during a host transfer\n", addr, val);
     }
-    svga_write(addr, val, &cp->svga);
+    if (cp->core)
+        vgacore_write(addr, val, &cp->svga);
+    else
+        svga_write(addr, val, &cp->svga);
 }
 
 static void
@@ -1902,7 +2217,10 @@ cyberpro_seg_writew(uint32_t addr, uint16_t val, void *priv)
         cop_host_write(cp, addr + 1, val >> 8);
         return;
     }
-    svga_writew(addr, val, &cp->svga);
+    if (cp->core)
+        vgacore_writew(addr, val, &cp->svga);
+    else
+        svga_writew(addr, val, &cp->svga);
 }
 
 static void
@@ -1915,7 +2233,10 @@ cyberpro_seg_writel(uint32_t addr, uint32_t val, void *priv)
             cop_host_write(cp, addr + i, val >> (i * 8));
         return;
     }
-    svga_writel(addr, val, &cp->svga);
+    if (cp->core)
+        vgacore_writel(addr, val, &cp->svga);
+    else
+        svga_writel(addr, val, &cp->svga);
 }
 
 /* The engine in the legacy window (3CF/33 bit 2): AF000h or BF000h (bit 3), the
@@ -2050,9 +2371,16 @@ cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
 
     switch (idx) {
         case 0x18:
-            return svga->vc & 0xff;
-        case 0x19:
-            return (svga->vc >> 8) & 0x07;
+        case 0x19: {
+            int vc = svga->vc;
+
+            if (cp->core) {
+                int hc;
+
+                vgacore_beam(svga, &hc, &vc);
+            }
+            return (idx == 0x18) ? (vc & 0xff) : ((vc >> 8) & 0x07);
+        }
         case 0x35:
             return cp->linear_base >> 24;
         case 0x73:
@@ -2104,6 +2432,8 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
         cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f] = val;
         return;
     }
+    if (cp->core)
+        vgacore_catch_up(svga);
 
     if ((idx >= 0xb0) && (idx <= 0xb2) && (cp->ext[0xbf] & 0x01)) {
         cp->ext_xb[idx - 0xb0] = val;
@@ -2212,7 +2542,7 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
 
         case 0xdc:
             if ((old ^ val) & 0x80) {
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                cyberpro_redraw(cp);
                 cp_log(cp, "CyberPro: video window %s\n", (val & 0x80) ? "on" : "off");
             }
             break;
@@ -2237,6 +2567,121 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
 /* I/O                                                                      */
 /* ------------------------------------------------------------------------ */
 
+/* The ports on the new core: the VGA's go to the core (which decodes 3Bx/3Dx by the Misc
+   Output register itself); the CyberPro's own are the old path's. */
+static void
+cyberpro_core_out(cyberpro_t *cp, uint16_t addr, uint8_t val)
+{
+    svga_t *svga = &cp->svga;
+    uint8_t old;
+
+    switch (addr) {
+        case 0x102:
+            cp->port_102 = val;
+            return;
+        case 0x46e8:
+            cp->port_46e8 = val;
+            return;
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (!(cp->ext[0x56] & 0x04))
+                break;
+            /* The hidden RAMDAC control and the sprite's two colours. */
+            vgacore_catch_up(svga);
+            switch (addr) {
+                case 0x3c6:
+                    old             = cp->ramdac_ctrl;
+                    cp->ramdac_ctrl = val;
+                    vgacore_set_ramdac_type(svga, (val & RAMDAC_DAC8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                    if ((old ^ val) & RAMDAC_BYPASS)
+                        svga_recalctimings(svga);
+                    vgacore_invalidate(svga);
+                    break;
+                case 0x3c7:
+                    cp->cur_pal_r_idx = val & 1;
+                    cp->cur_pal_r_pos = 0;
+                    break;
+                case 0x3c8:
+                    cp->cur_pal_w_idx = val & 1;
+                    cp->cur_pal_w_pos = 0;
+                    break;
+                default:
+                    cp->cur_pal[cp->cur_pal_w_idx][cp->cur_pal_w_pos] = val;
+                    if (++cp->cur_pal_w_pos == 3) {
+                        cp->cur_pal_w_pos = 0;
+                        cp->cur_pal_w_idx ^= 1;
+                    }
+                    break;
+            }
+            return;
+
+        case 0x3ce:
+            /* The core keeps the VGA's four index bits; the extended registers
+               need all eight. */
+            cp->gr_idx = val;
+            break;
+        case 0x3cf:
+            if (cp->gr_idx >= 0x10) {
+                cyberpro_ext_write(cp, cp->gr_idx, val);
+                return;
+            }
+            break;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+    /* The core places the A0000h window by GR06 and the Misc Output register; the
+       BIU's segment disable and PCI's memory enable come on top. */
+    if ((addr == 0x3c2) || ((addr == 0x3cf) && (cp->gr_idx == 0x06)))
+        cyberpro_recalcmapping(cp);
+}
+
+static uint8_t
+cyberpro_core_in(cyberpro_t *cp, uint16_t addr)
+{
+    svga_t *svga = &cp->svga;
+    uint8_t ret;
+
+    switch (addr) {
+        case 0x102:
+            return cp->port_102;
+        case 0x46e8:
+            return cp->port_46e8;
+
+        case 0x3c6:
+            if (cp->ext[0x56] & 0x04)
+                return cp->ramdac_ctrl;
+            break;
+        case 0x3c9:
+            if (cp->ext[0x56] & 0x04) {
+                ret = cp->cur_pal[cp->cur_pal_r_idx][cp->cur_pal_r_pos];
+                if (++cp->cur_pal_r_pos == 3) {
+                    cp->cur_pal_r_pos = 0;
+                    cp->cur_pal_r_idx ^= 1;
+                }
+                return ret;
+            }
+            break;
+
+        case 0x3ce:
+            return cp->gr_idx;
+        case 0x3cf:
+            if (cp->gr_idx >= 0x10)
+                return cyberpro_ext_read(cp, cp->gr_idx);
+            break;
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
 static void
 cyberpro_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -2244,6 +2689,10 @@ cyberpro_out(uint16_t addr, uint8_t val, void *priv)
     svga_t     *svga = &cp->svga;
     uint8_t     old;
 
+    if (cp->core) {
+        cyberpro_core_out(cp, addr, val);
+        return;
+    }
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -2347,6 +2796,8 @@ cyberpro_in(uint16_t addr, void *priv)
     svga_t     *svga = &cp->svga;
     uint8_t     ret;
 
+    if (cp->core)
+        return cyberpro_core_in(cp, addr);
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -2402,6 +2853,8 @@ cyberpro_io_remove(cyberpro_t *cp)
     if (!cp->io_on)
         return;
     io_removehandler(0x03c0, 0x0020, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    if (cp->core)
+        io_removehandler(0x03b0, 0x0010, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
     io_removehandler(0x0102, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
     io_removehandler(0x46e8, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
     cp->io_on = 0;
@@ -2412,6 +2865,8 @@ cyberpro_io_set(cyberpro_t *cp)
 {
     cyberpro_io_remove(cp);
     io_sethandler(0x03c0, 0x0020, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
+    if (cp->core) /* the core decodes the monochrome ports itself */
+        io_sethandler(0x03b0, 0x0010, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
     io_sethandler(0x0102, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
     io_sethandler(0x46e8, 0x0001, cyberpro_in, NULL, NULL, cyberpro_out, NULL, NULL, cp);
     cp->io_on = 1;
@@ -2615,15 +3070,30 @@ cyberpro_init(const device_t *info)
 
     video_inform_card(&cp->svga.timing, &timing_cyberpro, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    cp->core = !vgacore_legacy_forced();
     svga_init(info, svga, cp, cp->vram_size,
-              cyberpro_recalctimings,
+              cp->core ? NULL : cyberpro_recalctimings,
               cyberpro_in, cyberpro_out,
-              cyberpro_hwcursor_draw,
+              cp->core ? NULL : cyberpro_hwcursor_draw,
               NULL);
     svga->conv_16to32     = cyberpro_conv_16to32;
-    svga->dac_render_post = cyberpro_render_post;
     svga->vblank_start    = cyberpro_vblank_start;
-    svga->vert_int_update = cyberpro_vert_int_update;
+    if (cp->core) {
+        /* The new VGA core: the overlay and the sprite through its pointer hook. */
+        vgacore_t *c;
+
+        vgacore_init(svga, VGACORE_IRQ_LEVEL);
+        c              = (vgacore_t *) svga->vgacore;
+        c->clock_hz    = cyberpro_core_clock;
+        c->timing_hook = cyberpro_core_timing;
+        c->pointer     = cyberpro_core_pointer;
+        c->irq_hook    = cyberpro_core_irq;
+        c->card        = cp;
+        cp->shown.frame = -1;
+    } else {
+        svga->dac_render_post = cyberpro_render_post;
+        svga->vert_int_update = cyberpro_vert_int_update;
+    }
 
     /* Addresses past the fitted memory read FFh and drop writes (svga_init's 8 MB decode):
        the BIOS sizes memory by banking through 64 KB pages with 3CF/72 set to 4 MB, and a
@@ -2652,6 +3122,8 @@ cyberpro_init(const device_t *info)
 
     cyberpro_reset_regs(cp);
     cyberpro_update_cursor(cp);
+    if (cp->core)
+        svga_recalctimings(svga);
 
     cp->pci_regs[PCI_REG_COMMAND] = 0x03;
     cp->pci_regs[0x30]            = 0x00;
@@ -2693,6 +3165,8 @@ cyberpro_close(void *priv)
     if (cp->vin)
         vinput_close(cp->vin);
     saa711x_close(cp->decoder);
+    if (cp->core)
+        vgacore_close(&cp->svga);
     svga_close(&cp->svga);
     ddc_close(cp->ddc);
     i2c_gpio_close(cp->i2c);
@@ -2713,7 +3187,7 @@ cyberpro_force_redraw(void *priv)
 {
     cyberpro_t *cp = (cyberpro_t *) priv;
 
-    cp->svga.fullchange = cp->svga.monitor->mon_changeframecount;
+    cyberpro_redraw(cp);
 }
 
 // clang-format off

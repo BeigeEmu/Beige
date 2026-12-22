@@ -4347,6 +4347,15 @@ v1aud-dos`, F8 ->
   each Misc write, the core decodes them itself; the AGP V2200's mode Fh lost its CRTC writes) and `VGACORE_BLANK_CLIP`
   (the V2x00 BIOS's mode Dh blanks at the display end with a skew of 1). Test: Verite.VgaCore, Verite.VgaCore.OldCore.
   Report: `F:\Claude\Beige\Reports\VGA core - Rendition Verite 2026-12-21.md`.
+  2026-12-22 (branch `vga-cyberpro`): the IGS CyberPro 2000 and 2010 on the core (`cyberpro_core_*` in
+  `vid_igs_cyberpro.c`). The 3CE index keeps all eight bits (`cp->gr_idx`): 10h and up stay the card's extended registers.
+  The timing hook gives 3CF/11's tenth vertical bits and interlace (`ext.ilace`), 3CF/10 the start address's 19:16, 3CF/15
+  the offset's 9:8, 3CF/77 the packed depths (8 bpp `pix8` 1, high colour `pix8` 3 through the palette by component unless
+  the RAMDAC bypass is on). Interlaced vertical registers hold a field's lines, as IGS's NT4 driver programs them. The
+  sprite and video window come through the pointer hook, the VGA retrace interrupt through `irq_hook` to INTA. Old-core
+  bugs found: Linux `cyber2000fb` at 8 bpp (3CF/77 = 01h with AR10 = 01h) runs its pixels through the attribute palette,
+  and NT4's pointer is striped in interlaced modes. Test: CyberPro.VgaCore, CyberPro.VgaCore.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - IGS CyberPro 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

@@ -729,5 +729,25 @@ if(BUILD_TESTING)
     add_test(NAME Verite.VgaCore.OldCore COMMAND verite_vga_core_tests legacy)
     set_tests_properties(Verite.VgaCore Verite.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The IGS CyberPro 2000/2010 on the new VGA core (vid_igs_cyberpro.c's core path); "legacy" puts them on the old.
+    add_executable(cyberpro_vga_core_tests
+        vid_igs_cyberpro_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(cyberpro_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(cyberpro_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME CyberPro.VgaCore COMMAND cyberpro_vga_core_tests)
+    add_test(NAME CyberPro.VgaCore.OldCore COMMAND cyberpro_vga_core_tests legacy)
+    set_tests_properties(CyberPro.VgaCore CyberPro.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     add_subdirectory(rage128)
 endif()
