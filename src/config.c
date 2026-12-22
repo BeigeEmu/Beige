@@ -1700,25 +1700,6 @@ load_network(void)
     }
 }
 
-/* Whether a COM port is enabled when the config doesn't say.  COM1 and COM2
- * are, except on a PC-98, where COM2 is a channel of an optional PC-9861K
- * expansion board and stays off until it is enabled.  On the PC-9821Xe10,
- * COM4 is the 2nd CCU on the mainboard, so it is on unless switched off;
- * switching it off also clears the board strap its firmware reports it from
- * (m_pc98.c). */
-static int
-serial_default_enabled(int c)
-{
-    if (c == 0)
-        return 1;
-    if (c == 1)
-        return !machine_has_bus(machine, MACHINE_PC98);
-    if (c == 3)
-        return machine_has_bus(machine, MACHINE_PC98) && machine_pc98_com_available(machine, 3);
-
-    return 0;
-}
-
 /* Load "Ports" section. */
 static void
 load_ports(void)
@@ -1740,18 +1721,14 @@ load_ports(void)
         ini_section_delete_var(cat, "jumpered_internal_ecp_dma");
     }
 
-    int has_serial_board = 0;
-
-    p = ini_section_get_string(cat, "serial_board", NULL);
-    if (p != NULL) {
-        serial_board_type = serial_board_get_from_internal_name(p);
-        has_serial_board   = 1;
-    } else
-        serial_board_type = 0;
+    const int defaults = serial_default_ports(machine);
+    int       enabled  = 0;
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        com_ports[c].enabled = !!ini_section_get_int(cat, temp, serial_default_enabled(c));
+        com_ports[c].enabled = !!ini_section_get_int(cat, temp, (defaults >> c) & 1);
+        if (com_ports[c].enabled)
+            enabled |= 1 << c;
 
         /* Get old serial passthrough enable. */
         sprintf(temp, "serial%d_passthrough_enabled", c + 1);
@@ -1809,12 +1786,16 @@ load_ports(void)
         com_ports[c].device = config_known(char_get_from_internal_name(p, DEVICE_COM), STRING_UNSUPPORTED_SERIAL, p);
     }
 
-    /* PC-98 configurations from before the Serial Board option fitted the
-       PC-9861K whenever COM2 or COM3 was enabled. */
+    p                 = ini_section_get_string(cat, "serial_board", NULL);
+    serial_board_type = p ? serial_board_get_from_internal_name(p) : serial_board_get_default(machine, enabled);
+
+    /* Beige: PC-98 configurations from before the Serial Board option fitted
+       the PC-9861K whenever COM2 or COM3 was enabled, and kept its options
+       with the machine's (Beige 0.3.9 and older). */
     if (machine_has_bus(machine, MACHINE_PC98)) {
         const device_t *machine_dev = machine_get_device(machine);
 
-        if (!has_serial_board && (com_ports[1].enabled || com_ports[2].enabled))
+        if ((p == NULL) && (com_ports[1].enabled || com_ports[2].enabled))
             serial_board_type = serial_board_get_from_internal_name("pc9861k");
 
         if (machine_dev != NULL) {
@@ -3857,12 +3838,11 @@ config_load(void)
             hdc_current[i]         = hdc_get_from_internal_name("none");
 
         jumpered_internal_ecp_dma = -1;
-        serial_board_type         = 0;
 
-        com_ports[0].enabled = 1;
-        com_ports[1].enabled = 1;
-        for (i = 2; i < (SERIAL_MAX - 1); i++)
-            com_ports[i].enabled = 0;
+        const int defaults = serial_default_ports(machine);
+        serial_board_type  = serial_board_get_default(machine, defaults);
+        for (i = 0; i < (SERIAL_MAX - 1); i++)
+            com_ports[i].enabled = (defaults >> i) & 1;
 
         lpt_ports[0].enabled = 1;
 
@@ -5068,15 +5048,14 @@ save_ports(void)
 
     if ((serial_board_type > 0) && (serial_board_type < serial_board_get_ndev()))
         ini_section_set_string(cat, "serial_board", serial_board_get_internal_name(serial_board_type));
-    else if (machine_has_bus(machine, MACHINE_PC98) && (com_ports[1].enabled || com_ports[2].enabled))
-        /* A missing key would make load_ports() fit a PC-9861K on the next boot. */
-        ini_section_set_string(cat, "serial_board", "none");
     else
-        ini_section_delete_var(cat, "serial_board");
+        ini_section_set_string(cat, "serial_board", "none");
+
+    const int defaults = serial_default_ports(machine);
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        if (com_ports[c].enabled == serial_default_enabled(c))
+        if (com_ports[c].enabled == ((defaults >> c) & 1))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_int(cat, temp, com_ports[c].enabled);
