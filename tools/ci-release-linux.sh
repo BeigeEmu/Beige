@@ -65,7 +65,7 @@ build)
     cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DDYNAREC=ON -DAUTOMATION=ON \
         -DLATEST_VERSIONS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="$PREFIX" -DFFMPEG_ROOT="$PREFIX"
     grep -q '^FFMPEG_FOUND:INTERNAL=1' build-release/CMakeCache.txt || { echo "no FFmpeg in this build" >&2; exit 1; }
-    cmake --build build-release -j "$JOBS"
+    cmake --build build-release -j "$JOBS" -- -k 0   # every error at once
     DESTDIR=$PWD/AppDir cmake --install build-release --strip
 
     # linuxdeploy brings in the libraries and Qt's plugins.
