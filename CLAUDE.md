@@ -4339,6 +4339,14 @@ v1aud-dos`, F8 ->
   `ext.mem_org`/`ext.mem_map` are untouched. On master the wrap had S3 BIOSes (928 to Trio64V2, ViRGE) report too much
   memory in CR36 (34 boards); now as the old core. The TGUI's core register path applies every CR21 write (its 2 MB VLB card
   starts with bit 4 set and `decode_mask` unset). Report: `F:\Claude\Beige\Reports\VGA core - missing BIOSes and bank limit 2026-12-21.md`.
+  2026-12-21 (branch `vga-verite`): the Rendition Verite (V1000, V2100, V2200, CT6240) on the core (`verite_core_*` in
+  `vid_verite.c`). The native CRTC (CRTCCtl bit 12 outside VGA mode) is `ext.fb` with CRTCHorz's porches
+  (14:9 back, 23:21 front); the RISC's big-endian pixels need the core's `ext.fb_swap` (display reads swap
+  bytes within the word: 3 at 8 bpp, 2 at 15/16); CRTCStatus is read from the core's beam in native mode;
+  the Bt485 / V2x00 pointer through the pointer hook. On the core 3B0h-3BFh stay installed (the old svga remaps them at
+  each Misc write, the core decodes them itself; the AGP V2200's mode Fh lost its CRTC writes) and `VGACORE_BLANK_CLIP`
+  (the V2x00 BIOS's mode Dh blanks at the display end with a skew of 1). Test: Verite.VgaCore, Verite.VgaCore.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - Rendition Verite 2026-12-21.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
