@@ -52,6 +52,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/agpgart.h>
@@ -171,6 +172,27 @@ typedef struct i740_t {
     uint8_t mr_idx;
     uint8_t mr[256];
 
+    /* On the new VGA core (vid_vga_core.c): the core keeps six bits of the
+       CRTC index and four of the graphics controller's, so the card keeps
+       the whole of both; nomem: only DRAM row 1 (the card has none) is on. */
+    int     core;
+    uint8_t cr_idx;
+    uint8_t gr_idx;
+    int     nomem;
+    /* The hardware cursor as the frame being drawn shows it (taken at its
+       first line). */
+    struct {
+        int      frame;
+        int      ena;
+        int      mode;
+        int      size;
+        int      x;
+        int      y;
+        uint32_t base;
+        uint32_t ovl_addr;
+        uint32_t ovl_pitch;
+    } shown;
+
     /* The 8 extended palette locations (XR80 bit 0): 4-7 the cursor's. */
     uint8_t ext_pal[8][3];
     int     ext_pal_idx;
@@ -249,6 +271,30 @@ typedef struct i740_t {
 
 static i740_t *i740_active;
 static void    i740_fifo_resume(i740_t *dev);
+
+/* The card wrote byte a of its memory itself (the LFB, the BLT engine, the
+   3D rasteriser): the lines that show it are drawn again. */
+static inline void
+i740_mark(i740_t *dev, uint32_t a)
+{
+    svga_t *svga = &dev->svga;
+
+    if (dev->core) {
+        if (a < dev->vram_size)
+            vgacore_mark(svga, a);
+    } else
+        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+}
+
+/* The picture changed some other way: every line again. */
+static inline void
+i740_redraw(i740_t *dev)
+{
+    if (dev->core)
+        vgacore_invalidate(&dev->svga);
+    else
+        dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+}
 
 /* The parser stops for a queued flip or while the 3D engine is busy. */
 static inline int
@@ -374,9 +420,17 @@ i740_dram_update(i740_t *dev)
     const int      on0  = (dev->xr[XR_DRAM_ROW_TYPE] & 0x07) != 0x07;
     const int      on1  = (dev->xr[XR_DRAM_ROW_TYPE] & 0x38) != 0x38;
 
+    dev->nomem = 0;
     if (on0 && !on1) {
         svga->vram     = dev->vram_base;
         svga->vram_max = r0;
+    } else if (!on0 && on1 && dev->core) {
+        /* The core's masks need the real memory behind svga->vram: the
+           window reaches nothing through ext.mem_map instead (writes lost,
+           reads FFh), and the display keeps row 0. */
+        svga->vram     = dev->vram_base;
+        svga->vram_max = dev->vram_size;
+        dev->nomem     = (r1 == 0);
     } else if (!on0 && on1) {
         svga->vram     = dev->vram_base + r0;
         svga->vram_max = r1;
@@ -393,6 +447,8 @@ i740_dram_update(i740_t *dev)
     }
     svga->vram_display_mask = svga->vram_mask;
     i740_recalc_banking(dev);
+    if (dev->core)
+        svga_recalctimings(svga);
 }
 
 static int
@@ -475,6 +531,23 @@ i740_xr_write(i740_t *dev, uint8_t idx, uint8_t val)
     if (i740_trace)
         pclog("i740: XR%02X = %02X at %04X:%08X\n", idx, val, CS, cpu_state.pc);
 
+    /* On the core, the line so far is drawn the old way before a register
+       that changes the picture does. */
+    if (dev->core && (old != val)) {
+        switch (idx) {
+            case XR_IO_CTNL:
+            case XR_DISPLAY_CNTL:
+            case XR_PIXPIPE_1:
+            case XR_PIXPIPE_2:
+            case XR_DPMS:
+            case 0xc0 ... 0xcf:
+                vgacore_catch_up(svga);
+                break;
+            default:
+                break;
+        }
+    }
+
     switch (idx) {
         case 0x00 ... 0x08:
         case 0x0c:
@@ -511,16 +584,22 @@ i740_xr_write(i740_t *dev, uint8_t idx, uint8_t val)
             i740_dram_update(dev);
             break;
         case XR_ADDR_MAPPING:
+            i740_recalc_banking(dev);
+            /* Bit 2's chain 4 is the core's timing hook's. */
+            if (dev->core && ((old ^ val) & 0x04))
+                svga_recalctimings(svga);
+            break;
         case XR_PAGE:
             i740_recalc_banking(dev);
             break;
         case XR_IO_CTNL:
         case XR_DISPLAY_CNTL:
         case XR_PIXPIPE_1:
+        case XR_PIXPIPE_2:
         case XR_DPMS:
         case 0xc0 ... 0xcf:
             if (old != val) {
-                svga->fullchange = svga->monitor->mon_changeframecount;
+                i740_redraw(dev);
                 svga_recalctimings(svga);
             }
             break;
@@ -529,7 +608,10 @@ i740_xr_write(i740_t *dev, uint8_t idx, uint8_t val)
             i740_ddc_update(dev);
             break;
         case XR_PIXPIPE_0:
-            svga_set_ramdac_type(svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            if (dev->core)
+                vgacore_set_ramdac_type(svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            else
+                svga_set_ramdac_type(svga, (val & 0x80) ? RAMDAC_8BIT : RAMDAC_6BIT);
             i740_update_cursor(dev);
             break;
         case XR_CURSOR_CNTL ... XR_CURSOR_Y_HI:
@@ -590,12 +672,222 @@ i740_mono_swap(const svga_t *svga, uint16_t addr)
     return (reg != 0x02) && (reg != 0x03) && (reg != 0x06) && (reg != 0x07);
 }
 
+/* MR (3D3h): the multimedia registers. */
+static void
+i740_mr_write(i740_t *dev, uint8_t val)
+{
+    if (i740_trace)
+        pclog("i740: MR%02X = %02X\n", dev->mr_idx, val);
+    if ((dev->mr_idx == 0x20) && !(val & 0x20))
+        dev->ovl.cur_buffer = !!(val & 0x10);
+    dev->mr[dev->mr_idx] = val;
+    if ((dev->mr_idx >= 0x1e) && (dev->mr_idx <= 0x42))
+        i740_ovl_update(dev);
+}
+
+/* MR1C/MR1D: the scan line and vertical blank, as gfxdd32.dll's
+   GetScanLine (B00B2870h) and GetVerticalBlankStatus read them: MR1C bit 0
+   in vertical blank, bits 7:1 the line's bits 6:0, MR1D bits 2:0 its bits
+   9:7. */
+static uint8_t
+i740_mr_read(i740_t *dev)
+{
+    svga_t *svga = &dev->svga;
+
+    if ((dev->mr_idx == 0x1c) || (dev->mr_idx == 0x1d)) {
+        int line;
+        int vbl;
+
+        if (dev->core) {
+            int hc;
+
+            vgacore_beam(svga, &hc, &line);
+            vbl = (line >= ((const vgacore_t *) svga->vgacore)->vdispend);
+        } else {
+            line = svga->vc;
+            vbl  = (svga->vc >= svga->dispend);
+        }
+        line &= 0x3ff;
+        if (dev->mr_idx == 0x1c)
+            return ((line & 0x7f) << 1) | (vbl ? 1 : 0);
+        return (dev->mr[0x1d] & ~0x07) | ((line >> 7) & 0x07);
+    }
+    return dev->mr[dev->mr_idx];
+}
+
+/* The CRTC's extended registers (index 19h and up), on the core. */
+static void
+i740_core_crtc_ext(i740_t *dev, uint8_t val)
+{
+    svga_t       *svga = &dev->svga;
+    const uint8_t idx  = dev->cr_idx;
+    uint8_t       v;
+
+    if (i740_trace)
+        pclog("i740: CR%02X = %02X\n", idx, val);
+    switch (idx) {
+        case 0x30:
+        case 0x31:
+        case 0x32:
+        case 0x33:
+        case 0x41:
+            v = val & 0x0f;
+            break;
+        case 0x35:
+        case 0x38:
+        case 0x39:
+            v = val & 0x01;
+            break;
+        case 0x3c:
+            v = val & 0xc0;
+            break;
+        case 0x40:
+            v = val & 0xbf;
+            break;
+        case 0x42:
+        case 0x70:
+        case 0x71:
+            v = val;
+            break;
+        default:
+            if (idx < 0x80)
+                svga->crtc[idx] = val;
+            return;
+    }
+    if (svga->crtc[idx] == v)
+        return;
+    vgacore_catch_up(svga);
+    svga->crtc[idx] = v;
+    svga_recalctimings(svga);
+}
+
+/* The ports on the new core: the VGA's go to the core, which decodes 3Bxh/3Dxh
+   by the Misc Output register itself; the card keeps its index registers (MR,
+   XR, the CRTC's past 18h, GR10h and up) and the extended palette. */
+static void
+i740_core_out(i740_t *dev, uint16_t addr, uint8_t val)
+{
+    svga_t        *svga = &dev->svga;
+    const uint16_t crt  = (svga->miscout & 1) ? 0x3d0 : 0x3b0;
+
+    switch (addr) {
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (dev->xr[XR_PIXPIPE_0] & 0x01) {
+                if (addr == 0x3c8)
+                    dev->ext_pal_idx = (val & 7) * 3;
+                else if (addr == 0x3c7)
+                    dev->ext_pal_ridx = (val & 7) * 3;
+                else {
+                    dev->ext_pal[(dev->ext_pal_idx / 3) & 7][dev->ext_pal_idx % 3] = val;
+                    dev->ext_pal_idx = (dev->ext_pal_idx + 1) % 24;
+                }
+                return;
+            }
+            break;
+
+        case 0x3ce:
+            dev->gr_idx = val;
+            break;
+        case 0x3cf:
+            if (dev->gr_idx >= 0x10) {
+                svga->gdcreg[dev->gr_idx] = val;
+                return;
+            }
+            vgacore_out(addr, val, svga);
+            i740_recalc_banking(dev);
+            return;
+
+        case 0x3c5:
+            vgacore_out(addr, val, svga);
+            if (svga->seqaddr == 0x04)
+                i740_recalc_banking(dev);
+            return;
+
+        case 0x3d2:
+            dev->mr_idx = val;
+            return;
+        case 0x3d3:
+            i740_mr_write(dev, val);
+            return;
+        case 0x3d6:
+            dev->xr_idx = val;
+            return;
+        case 0x3d7:
+            i740_xr_write(dev, dev->xr_idx, val);
+            return;
+
+        default:
+            break;
+    }
+
+    if (addr == (crt + 4))
+        dev->cr_idx = val;
+    else if ((addr == (crt + 5)) && (dev->cr_idx > 0x18)) {
+        i740_core_crtc_ext(dev, val);
+        return;
+    } else if ((addr == (crt + 5)) && (dev->cr_idx == 0x13) && (svga->crtc[0x13] != val)) {
+        /* The core reads CR13 a row at a time, but the GUI mode's pitch is the
+           timing hook's: taken again. */
+        vgacore_out(addr, val, svga);
+        svga_recalctimings(svga);
+        return;
+    }
+    vgacore_out(addr, val, svga);
+}
+
+static uint8_t
+i740_core_in(i740_t *dev, uint16_t addr)
+{
+    svga_t        *svga = &dev->svga;
+    const uint16_t crt  = (svga->miscout & 1) ? 0x3d0 : 0x3b0;
+    uint8_t        ret;
+
+    switch (addr) {
+        case 0x3c9:
+            if (dev->xr[XR_PIXPIPE_0] & 0x01) {
+                ret = dev->ext_pal[(dev->ext_pal_ridx / 3) & 7][dev->ext_pal_ridx % 3];
+                dev->ext_pal_ridx = (dev->ext_pal_ridx + 1) % 24;
+                return ret;
+            }
+            break;
+        case 0x3ce:
+            return dev->gr_idx;
+        case 0x3cf:
+            if (dev->gr_idx >= 0x10)
+                return svga->gdcreg[dev->gr_idx];
+            break;
+        case 0x3d2:
+            return dev->mr_idx;
+        case 0x3d3:
+            return i740_mr_read(dev);
+        case 0x3d6:
+            return dev->xr_idx;
+        case 0x3d7:
+            return i740_xr_read(dev, dev->xr_idx);
+        default:
+            break;
+    }
+
+    if (addr == (crt + 4))
+        return dev->cr_idx;
+    if ((addr == (crt + 5)) && (dev->cr_idx > 0x18) && (dev->cr_idx != 0x22) && (dev->cr_idx != 0x24) && (dev->cr_idx != 0x26))
+        return (dev->cr_idx < 0x80) ? svga->crtc[dev->cr_idx] : 0x00;
+    return vgacore_in(addr, svga);
+}
+
 static void
 i740_out(uint16_t addr, uint8_t val, void *priv)
 {
     i740_t *dev  = (i740_t *) priv;
     svga_t *svga = &dev->svga;
     uint8_t old;
+
+    if (dev->core) {
+        i740_core_out(dev, addr, val);
+        return;
+    }
 
     if (i740_mono_swap(svga, addr))
         addr ^= 0x60;
@@ -648,13 +940,7 @@ i740_out(uint16_t addr, uint8_t val, void *priv)
             dev->mr_idx = val;
             return;
         case 0x3d3:
-            if (i740_trace)
-                pclog("i740: MR%02X = %02X\n", dev->mr_idx, val);
-            if ((dev->mr_idx == 0x20) && !(val & 0x20))
-                dev->ovl.cur_buffer = !!(val & 0x10);
-            dev->mr[dev->mr_idx] = val;
-            if ((dev->mr_idx >= 0x1e) && (dev->mr_idx <= 0x42))
-                i740_ovl_update(dev);
+            i740_mr_write(dev, val);
             return;
 
         case 0x3d6:
@@ -739,6 +1025,9 @@ i740_in(uint16_t addr, void *priv)
     svga_t *svga = &dev->svga;
     uint8_t ret;
 
+    if (dev->core)
+        return i740_core_in(dev, addr);
+
     if (i740_mono_swap(svga, addr))
         addr ^= 0x60;
 
@@ -762,21 +1051,7 @@ i740_in(uint16_t addr, void *priv)
             ret = dev->mr_idx;
             break;
         case 0x3d3:
-            /* MR1C/MR1D: the scan line and vertical blank, as gfxdd32.dll's
-               GetScanLine (B00B2870h) and GetVerticalBlankStatus read them:
-               MR1C bit 0 in vertical blank, bits 7:1 the line's bits 6:0,
-               MR1D bits 2:0 its bits 9:7. */
-            if ((dev->mr_idx == 0x1c) || (dev->mr_idx == 0x1d)) {
-                const int line = svga->vc & 0x3ff;
-                const int vbl  = (svga->vc >= svga->dispend);
-
-                if (dev->mr_idx == 0x1c)
-                    ret = ((line & 0x7f) << 1) | (vbl ? 1 : 0);
-                else
-                    ret = (dev->mr[0x1d] & ~0x07) | ((line >> 7) & 0x07);
-                break;
-            }
-            ret = dev->mr[dev->mr_idx];
+            ret = i740_mr_read(dev);
             break;
         case 0x3d6:
             ret = dev->xr_idx;
@@ -917,6 +1192,16 @@ i740_show(i740_t *dev, uint32_t s)
     svga_t *svga = &dev->svga;
 
     dev->start_act = s;
+    if (dev->core) {
+        /* The core latched the frame's start just before its VSYNC callback
+           (this): the frame that starts now shows the new buffer, as on the
+           old code. Its lines start at new addresses: drawn again. */
+        vgacore_t *c = (vgacore_t *) svga->vgacore;
+
+        c->ext.fb_start = s;
+        c->fb_latch     = s;
+        return;
+    }
     /* Another buffer: every line again (the dirty-page tracking only
        follows writes to the buffer shown). */
     svga->fullchange = svga->monitor->mon_changeframecount;
@@ -1079,10 +1364,13 @@ i740_ovl_update(i740_t *dev)
     int            y_top    = mr[0x2e] | ((mr[0x2f] & 7) << 8);
     int            y_bottom = mr[0x30] | ((mr[0x31] & 7) << 8);
     int            width_qw = (mr[0x20] & 0x40) ? mr[0x34] : mr[0x28];
-    const int      vss      = svga->vsyncstart - 1;
+    /* The core's sync start is the register's line, the old code's one more;
+       the core keeps no horizontal blanking start in the svga_t. */
+    const int      vss      = dev->core ? svga->vsyncstart : (svga->vsyncstart - 1);
+    const int      hbs      = dev->core ? svga->crtc[0x02] : svga->hblankstart;
     const int      vlen     = ((svga->crtc[0x11] & 0xf) - vss) & 0xf;
     const int      vse      = vss + (vlen ? vlen : 16);
-    const int      skew_x   = (svga->htotal - svga->hblankstart - 1) * svga->char_width - 9;
+    const int      skew_x   = (svga->htotal - hbs - 1) * svga->char_width - 9;
     const int      skew_y   = svga->vtotal - vse - 2;
 
     x_left -= skew_x;
@@ -1270,6 +1558,333 @@ i740_ovl_draw(svga_t *svga, int displine)
     }
 }
 
+/* ---------------------------------------------------------- the new VGA core */
+
+static double
+i740_core_clock(svga_t *svga, int sel)
+{
+    return (double) i740_getclock(sel, svga->priv);
+}
+
+/* Only DRAM row 1 on (the BIOS sizing it alone): the card has none, so a CPU
+   byte lands nowhere. */
+static uint32_t
+i740_core_nomem(UNUSED(uint32_t a), UNUSED(void *priv))
+{
+    return 0xffffffffu;
+}
+
+/* The core's timing hook: XR09 bit 0's extended CRTC registers (CR30-33 the
+   vertical counts' bits 11:8, CR35 the total's bit 8, CR39 the blanking end's
+   bit 6, CR41 the offset's bits 11:8, CR40 the start's bits 21:16, CR70 bit 7
+   interlace); in the GUI mode (XR40 bit 0) the frame buffer from the start
+   the VSYNC took, XR81's depth, XR82 bit 3 the palette for high colour. */
+static void
+i740_core_timing(svga_t *svga)
+{
+    i740_t        *dev   = (i740_t *) svga->priv;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const uint8_t *cr    = svga->crtc;
+    const int      ext   = dev->xr[XR_IO_CTNL] & 0x01;
+    const int      vmul  = (cr[0x17] & 0x04) ? 2 : 1;
+    int            ilace = 0;
+
+    /* XR61: DPMS, the syncs turned off. */
+    svga->dpms = !!(dev->xr[XR_DPMS] & 0x0a);
+    /* XR0A bit 2: chain 4, packed (the card is VGACORE_PACKED_C4). */
+    c->ext.chain4 = !!(dev->xr[XR_ADDR_MAPPING] & 0x04);
+    if (dev->nomem)
+        c->ext.mem_map = i740_core_nomem;
+
+    if (ext) {
+        /* The CHIPS registers give the high bits; CR07's and CR09's are not used. */
+        c->vtotal          = ((cr[0x06] | ((cr[0x30] & 0x0f) << 8)) + 2) * vmul;
+        c->vdispend        = ((cr[0x12] | ((cr[0x31] & 0x0f) << 8)) + 1) * vmul;
+        c->vsync_start     = (cr[0x10] | ((cr[0x32] & 0x0f) << 8)) * vmul;
+        c->vblank_start    = (cr[0x15] | ((cr[0x33] & 0x0f) << 8)) * vmul;
+        c->htotal          = (cr[0x00] | ((cr[0x35] & 0x01) << 8)) + 5;
+        c->hblank_end      = (cr[0x03] & 0x1f) | ((cr[0x05] & 0x80) >> 2) | ((cr[0x39] & 0x01) << 6);
+        c->hblank_end_mask = 0x7f;
+        c->ext.row_hi      = (cr[0x41] & 0x0f) << 8;
+        ilace              = !!(cr[0x70] & 0x80);
+        /* The BIOS's extended modes start blanking at the last character
+           (CR02 = CR01) and leave CR39 bit 0 clear where the end needs it
+           (101h: CR03/05 give 23h, the line 100 characters): blanking that
+           would reach into the next line's display. The old code drew the
+           whole display; so does the core. */
+        c->ext.spare_disp = 1;
+    }
+    c->ext.ilace = ilace;
+
+    if (i740_gui(dev)) {
+        int bpp;
+
+        switch (dev->xr[XR_PIXPIPE_1] & 0x0f) {
+            case 0x4:
+                bpp = 15;
+                break;
+            case 0x5:
+                bpp = 16;
+                break;
+            case 0x6:
+                bpp = 24;
+                break;
+            case 0x7:
+                bpp = 32;
+                break;
+            default:
+                bpp = 8;
+                break;
+        }
+        /* The frame buffer read linearly from the start the VSYNC took, CR13
+           and CR41 the pitch in QWords; the attribute controller is not in the
+           path. SR01 bit 3 halves the dot clock: each pixel twice (the core's
+           dot_div). */
+        c->ext.fb          = 1;
+        c->ext.fb_start    = dev->start_act;
+        c->ext.fb_step     = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << 3;
+        c->ext.pix8        = 3;
+        c->ext.hicolor     = (bpp > 8) ? bpp : 0;
+        c->ext.hicolor_lut = (bpp > 8) && (dev->xr[XR_PIXPIPE_2] & 0x08);
+        c->dots            = 8;
+        svga->bpp          = bpp;
+        if (ilace) {
+            /* The registers count the frame's lines here (the old code's
+               reading; no source says): a field is half of them. The ends,
+               compared on their low bits, are the frame's lines after the
+               starts. */
+            int vbe = (c->vblank_start & ~0xff) | cr[0x16];
+            int vse = (c->vsync_start & ~0x0f) | (cr[0x11] & 0x0f);
+
+            if (vbe <= c->vblank_start)
+                vbe += 0x100;
+            if (vse <= c->vsync_start)
+                vse += 0x10;
+            c->vtotal >>= 1;
+            c->vdispend >>= 1;
+            c->vsync_start >>= 1;
+            c->vblank_start >>= 1;
+            c->vblank_end = (vbe >> 1) & 0xff;
+            c->vsync_end  = (vse >> 1) & 0x0f;
+        }
+    } else {
+        svga->bpp = 8;
+        if (ext)
+            c->ext.start_hi = (uint32_t) (cr[0x40] & 0x3f) << 16;
+    }
+}
+
+/* The cursor and the overlay as the frame being drawn shows them. */
+static void
+i740_core_new_frame(i740_t *dev, int frame)
+{
+    const svga_t *svga = &dev->svga;
+    int           x    = dev->xr[XR_CURSOR_X_LO] | ((dev->xr[XR_CURSOR_X_HI] & 0x07) << 8);
+    int           y    = dev->xr[XR_CURSOR_Y_LO] | ((dev->xr[XR_CURSOR_Y_HI] & 0x07) << 8);
+
+    if (dev->xr[XR_CURSOR_X_HI] & 0x80)
+        x = -x;
+    if (dev->xr[XR_CURSOR_Y_HI] & 0x80)
+        y = -y;
+    dev->shown.frame = frame;
+    dev->shown.ena   = svga->hwcursor.ena;
+    dev->shown.mode  = dev->xr[XR_CURSOR_CNTL] & 7;
+    dev->shown.size  = svga->hwcursor.cur_xsize;
+    dev->shown.x     = x;
+    dev->shown.y     = y;
+    dev->shown.base  = (dev->xr[XR_CURSOR_BASE_LO] << 8) | ((dev->xr[XR_CURSOR_BASE_HI] & 0x3f) << 16);
+    dev->shown.ovl_addr  = svga->overlay.addr;
+    dev->shown.ovl_pitch = svga->overlay.pitch;
+}
+
+/* The cursor's row r (0 is its first) over pixels p[0..w-1]. */
+static void
+i740_core_cursor(i740_t *dev, uint32_t *p, int r, int w)
+{
+    const svga_t *svga = &dev->svga;
+    const int     size = dev->shown.size;
+    const int     mode = dev->shown.mode;
+    uint32_t      col[4];
+    uint32_t      addr;
+    int           plane1;
+
+    /* A 32 wide cursor keeps two rows in 16 bytes, each plane 8 bytes on. */
+    if (size == 32) {
+        addr   = dev->shown.base + ((r >> 1) << 4) + ((r & 1) << 2);
+        plane1 = 8;
+    } else if (size == 128) {
+        addr   = dev->shown.base + (r << 5);
+        plane1 = 16;
+    } else {
+        addr   = dev->shown.base + (r << 4);
+        plane1 = 8;
+    }
+    for (int i = 0; i < 4; i++) {
+        col[i] = (dev->ext_pal[4 + i][0] << 16) | (dev->ext_pal[4 + i][1] << 8) | dev->ext_pal[4 + i][2];
+        if (!(dev->xr[XR_PIXPIPE_0] & 0x80))
+            col[i] = ((col[i] & 0x3f3f3f) << 2) | ((col[i] >> 4) & 0x030303);
+    }
+    for (int x = 0; x < size; x++) {
+        const int      px   = dev->shown.x + x;
+        const uint32_t byte = addr + (x >> 3);
+        const int      bit  = 7 - (x & 7);
+        int            a;
+        int            b;
+
+        if ((px < 0) || (px >= w))
+            continue;
+        a = (svga->vram[byte & svga->vram_mask] >> bit) & 1;
+        b = (size == 128) ? 0 : ((svga->vram[(byte + plane1) & svga->vram_mask] >> bit) & 1);
+        switch (mode) {
+            case 1:
+            case 5: /* AND/XOR */
+                if (!a)
+                    p[px] = b ? col[1] : col[0];
+                else if (b)
+                    p[px] ^= 0xffffff;
+                break;
+            case 2: /* 128x128, two colours */
+                p[px] = a ? col[1] : col[0];
+                break;
+            case 3: /* 128x128, one colour and transparency */
+                if (a)
+                    p[px] = col[1];
+                break;
+            case 4: /* 3 colours and transparency */
+                if (a || b)
+                    p[px] = col[(a << 1) | b];
+                break;
+            case 6: /* 4 colours */
+                p[px] = col[(a << 1) | b];
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+/* XR82 bit 2: the overlay's pixels through the palette (gamma). */
+static uint32_t
+i740_core_ovl_gamma(svga_t *svga, uint32_t c)
+{
+    return (vgacore_idx_rgb(svga, (c >> 16) & 0xff) & 0xff0000) | (vgacore_idx_rgb(svga, (c >> 8) & 0xff) & 0x00ff00) |
+           (vgacore_idx_rgb(svga, c & 0xff) & 0x0000ff);
+}
+
+/* The overlay window's picture line over pixels p[0..w-1], as i740_ovl_draw(). */
+static void
+i740_core_ovl_line(i740_t *dev, uint32_t *p, int line, int w)
+{
+    svga_t          *svga     = &dev->svga;
+    const vgacore_t *c        = (const vgacore_t *) svga->vgacore;
+    const uint8_t   *mr       = dev->mr;
+    int              x_start  = dev->ovl.x_start;
+    int              x_end    = dev->ovl.x_end;
+    const int        keyed    = mr[0x3c] & 0x02;
+    const int        h_interp = mr[0x1f] & 0x20;
+    const int        v_interp = mr[0x1f] & 0x80;
+    const int        gamma    = dev->xr[XR_PIXPIPE_2] & 0x04;
+    const uint32_t   pitch    = dev->shown.ovl_pitch;
+    uint32_t         h_acc    = 0;
+    uint32_t         gfx_ma;
+    uint32_t         v_pos, v_frac, src, next, col;
+
+    /* The graphics the colour key compares: the line's first byte. */
+    if (c->ext.fb)
+        gfx_ma = c->fb_latch + (uint32_t) (c->dscan ? (line >> 1) : line) * c->ext.fb_step;
+    else
+        gfx_ma = vgacore_char_addr(svga, 0) << 2;
+    v_pos  = (line - dev->ovl.y_top) * dev->ovl.v_step;
+    v_frac = v_pos & 0xff;
+    if (mr[0x1e] & 0x02) {
+        src  = dev->shown.ovl_addr - (v_pos >> 8) * pitch;
+        next = src - pitch;
+    } else {
+        src  = dev->shown.ovl_addr + (v_pos >> 8) * pitch;
+        next = src + pitch;
+    }
+    if (line == dev->ovl.y_bottom)
+        next = src;
+    if (x_start < 0) {
+        h_acc   = -x_start * dev->ovl.h_step;
+        x_start = 0;
+    }
+    if (x_end >= w)
+        x_end = w - 1;
+    for (int x = x_start; x <= x_end; x++, h_acc += dev->ovl.h_step) {
+        const int sx = h_acc >> 8;
+
+        if (keyed && !i740_ovl_key(dev, gfx_ma, x))
+            continue;
+        col = i740_ovl_pixel(dev, src, sx);
+        if (h_interp && (h_acc & 0xff))
+            col = i740_ovl_mix(col, i740_ovl_pixel(dev, src, sx + 1), h_acc & 0xff);
+        if (v_interp) {
+            uint32_t n = i740_ovl_pixel(dev, next, sx);
+
+            if (h_interp && (h_acc & 0xff))
+                n = i740_ovl_mix(n, i740_ovl_pixel(dev, next, sx + 1), h_acc & 0xff);
+            col = i740_ovl_mix(col, n, (mr[0x1f] & 0x40) ? 0x80 : v_frac);
+        }
+        p[x] = gamma ? i740_core_ovl_gamma(svga, col) : col;
+    }
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+i740_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The core's pointer hook: the overlay and then the cursor over the finished
+   line, as the old code draws them after the graphics. */
+static int
+i740_core_pointer(svga_t *svga, int line, int draw)
+{
+    static uint32_t  buf[VGACORE_LINE_MAX];
+    i740_t          *dev = (i740_t *) svga->priv;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    int              r;
+    int              cursor;
+    int              video;
+
+    if (dev->shown.frame != c->frame)
+        i740_core_new_frame(dev, c->frame);
+    r      = line - dev->shown.y;
+    cursor = dev->shown.ena && (r >= 0) && (r < dev->shown.size);
+    video  = dev->ovl.video && (line >= dev->ovl.y_top) && (line <= dev->ovl.y_bottom);
+    if (draw && (cursor || video)) {
+        int w = c->hdispend * c->dots * c->dot_div;
+
+        if (w > VGACORE_LINE_MAX)
+            w = VGACORE_LINE_MAX;
+        for (int x = 0; x < w; x++) {
+            const uint32_t *o = i740_core_dot(svga, x);
+
+            buf[x] = o ? *o : 0;
+        }
+        if (video)
+            i740_core_ovl_line(dev, buf, line, w);
+        if (cursor)
+            i740_core_cursor(dev, buf, r, w);
+        for (int x = 0; x < w; x++) {
+            uint32_t *o = i740_core_dot(svga, x);
+
+            if (o)
+                *o = buf[x] & 0xffffff;
+        }
+    }
+    return cursor || video;
+}
+
 /* --------------------------------------------------------------- the LFB */
 
 static uint8_t
@@ -1322,8 +1937,8 @@ i740_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
         return;
     }
     I740_3D_TOUCH(dev->eng, addr, addr + 1);
-    dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
-    dev->vram_base[addr]              = val;
+    i740_mark(dev, addr);
+    dev->vram_base[addr] = val;
 }
 
 static void
@@ -1338,9 +1953,9 @@ i740_lfb_writew(uint32_t addr, uint16_t val, void *priv)
         return;
     }
     I740_3D_TOUCH(dev->eng, addr, addr + 2);
-    dev->svga.changedvram[addr >> 12]       = dev->svga.monitor->mon_changeframecount;
-    dev->svga.changedvram[(addr + 1) >> 12] = dev->svga.monitor->mon_changeframecount;
-    *(uint16_t *) &dev->vram_base[addr]     = val;
+    i740_mark(dev, addr);
+    i740_mark(dev, addr + 1);
+    *(uint16_t *) &dev->vram_base[addr] = val;
 }
 
 static void
@@ -1355,9 +1970,9 @@ i740_lfb_writel(uint32_t addr, uint32_t val, void *priv)
         return;
     }
     I740_3D_TOUCH(dev->eng, addr, addr + 4);
-    dev->svga.changedvram[addr >> 12]       = dev->svga.monitor->mon_changeframecount;
-    dev->svga.changedvram[(addr + 3) >> 12] = dev->svga.monitor->mon_changeframecount;
-    *(uint32_t *) &dev->vram_base[addr]     = val;
+    i740_mark(dev, addr);
+    i740_mark(dev, addr + 3);
+    *(uint32_t *) &dev->vram_base[addr] = val;
 }
 
 /* --------------------------------------------------------------- BLT engine */
@@ -1420,8 +2035,8 @@ i740_blt_writeb(i740_t *dev, uint32_t a, uint8_t val)
 {
     if (a < I740_LFB_SIZE) {
         a &= dev->vram_size - 1;
-        dev->vram_base[a]              = val;
-        dev->svga.changedvram[a >> 12] = dev->svga.monitor->mon_changeframecount;
+        dev->vram_base[a] = val;
+        i740_mark(dev, a);
     } else
         mem_writeb_phys(a, val);
 }
@@ -1771,7 +2386,7 @@ i740_3d_mark(void *priv, uint32_t addr)
 {
     i740_t *dev = (i740_t *) priv;
 
-    dev->svga.changedvram[addr >> 12] = dev->svga.monitor->mon_changeframecount;
+    i740_mark(dev, addr);
 }
 
 /* 3D timing, from the rates Intel measured (SDM 290617-001, 4.1.3, Table
@@ -2860,7 +3475,9 @@ i740_init(const device_t *info)
 
     video_inform_card(&dev->svga.timing, &timing_i740_agp, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
-    svga_init(info, &dev->svga, dev, dev->vram_size, i740_recalctimings, i740_in, i740_out, i740_hwcursor_draw, i740_ovl_draw);
+    dev->core = !vgacore_legacy_forced();
+    svga_init(info, &dev->svga, dev, dev->vram_size, dev->core ? NULL : i740_recalctimings, i740_in, i740_out,
+              dev->core ? NULL : i740_hwcursor_draw, dev->core ? NULL : i740_ovl_draw);
     dev->svga.bpp            = 8;
     dev->svga.miscout        = 1;
     dev->svga.getclock       = i740_getclock;
@@ -2868,6 +3485,21 @@ i740_init(const device_t *info)
     dev->svga.packed_chain4  = 1;
     dev->vram_base           = dev->svga.vram;
     dev->svga.decode_mask    = dev->vram_size - 1;
+    if (dev->core) {
+        /* The new VGA core: the cursor and the overlay through its pointer
+           hook. CR11's retrace interrupt is only a status bit on the HiQV
+           family ("do NOT actually generate this interrupt", 69000 book 7-13);
+           chain 4 packs, as packed_chain4 has it on the old code. */
+        vgacore_t *c;
+
+        vgacore_init(&dev->svga, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
+        c                = (vgacore_t *) dev->svga.vgacore;
+        c->clock_hz      = i740_core_clock;
+        c->timing_hook   = i740_core_timing;
+        c->pointer       = i740_core_pointer;
+        c->card          = dev;
+        dev->shown.frame = -1;
+    }
 
     i740_trace = getenv("I740_TRACE") ? atoi(getenv("I740_TRACE")) : 0;
     i740_3d_timing = getenv("I740_3D_TIMING") ? atoi(getenv("I740_3D_TIMING")) : 1;
@@ -2954,6 +3586,8 @@ i740_close(void *priv)
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
     dev->svga.vram = dev->vram_base;
+    if (dev->core)
+        vgacore_close(&dev->svga);
     svga_close(&dev->svga);
     free(dev->host);
     for (int i = 0; i < 2; i++)
@@ -2977,7 +3611,7 @@ i740_force_redraw(void *priv)
 {
     i740_t *dev = (i740_t *) priv;
 
-    dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+    i740_redraw(dev);
 }
 
 #define I740_BIOS(n, in, f, sz)                                                                       \
