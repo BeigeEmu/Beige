@@ -56,6 +56,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/vid_vinput.h>
@@ -414,6 +415,20 @@ typedef struct p2_t {
     uint32_t  lfb_writes; /* Debug ("dev p2 tags"): aperture writes since the last call. */
     struct p2_gpu_t *gpu;   /* The GPU lane (device option gpu_raster), or NULL. */
     int       gpu_pending;  /* Its batch holds spans VRAM does not have yet. */
+
+    /* The new VGA core (vid_vga_core.c), unless the old one is forced. */
+    int     core;
+    int     core_irq;      /* the core's CR11 retrace interrupt is out */
+    uint8_t seq_idx;       /* 3C4h and 3CEh as written: the core keeps 3 and 4 bits */
+    uint8_t gr_idx;
+    struct {
+        int      frame;    /* the frame these were taken for */
+        int      mode;     /* TVP cursor control bits 1:0 */
+        int      size;
+        int      x;        /* the cursor's top left */
+        int      y;
+        uint32_t base;     /* its first row in the cursor RAM */
+    } shown;
 } p2_t;
 
 #ifdef P2_GPU_HAVE_VULKAN
@@ -460,10 +475,18 @@ static void     p2_vs_rom_access(p2_t *p2);
 /* Interrupts                                                                */
 /* ------------------------------------------------------------------------- */
 
+/* IntFlags bit 31: the SVGA unit's interrupt (CR11's retrace interrupt, out
+   while SR05 bit 2 enables it). Only the new core raises it. */
+static int
+p2_svga_irq(const p2_t *p2)
+{
+    return p2->core && p2->core_irq && (p2->svga.seqregs[5] & 0x04);
+}
+
 static void
 p2_update_irq(p2_t *p2)
 {
-    if (p2->int_flags & p2->int_enable)
+    if ((p2->int_flags & p2->int_enable) || p2_svga_irq(p2))
         pci_set_irq(p2->pci_slot, PCI_INTA, &p2->irq_state);
     else
         pci_clear_irq(p2->pci_slot, PCI_INTA, &p2->irq_state);
@@ -504,7 +527,15 @@ p2_vsync_callback(svga_t *svga)
            and the graphics processor goes on with what was held back. */
         p2->suspended = 0;
         p2_vtg_write(p2, VTG_SCREEN_BASE, p2->suspend_base);
-        if (p2_vtg_active(p2)) {
+        if (p2->core) {
+            /* The core took this frame's start before calling us. */
+            vgacore_t *c = (vgacore_t *) svga->vgacore;
+
+            if (p2_vtg_active(p2)) {
+                c->fb_latch = c->ext.fb_start;
+                vgacore_invalidate(svga);
+            }
+        } else if (p2_vtg_active(p2)) {
             /* The SVGA core latched this frame's start before calling us: the
                new page must show from this frame on, or the drivers (released
                now) draw into the page still on screen. */
@@ -680,7 +711,10 @@ p2_dac_index_write(p2_t *p2, uint8_t idx, uint8_t val)
             p2_update_cursor(p2);
             break;
         case TVP_MISC_CONTROL:
-            svga_set_ramdac_type(svga, (val & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            if (p2->core)
+                vgacore_set_ramdac_type(svga, (val & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            else
+                svga_set_ramdac_type(svga, (val & 0x02) ? RAMDAC_8BIT : RAMDAC_6BIT);
             svga_recalctimings(svga);
             break;
         case TVP_COLOR_MODE:
@@ -708,6 +742,22 @@ p2_dac_index_read(p2_t *p2, uint8_t idx)
     }
 }
 
+/* The VGA's own ports, through whichever core runs it. */
+static void
+p2_vga_out(p2_t *p2, uint16_t addr, uint8_t val)
+{
+    if (p2->core)
+        vgacore_out(addr, val, &p2->svga);
+    else
+        svga_out(addr, val, &p2->svga);
+}
+
+static uint8_t
+p2_vga_in(p2_t *p2, uint16_t addr)
+{
+    return p2->core ? vgacore_in(addr, &p2->svga) : svga_in(addr, &p2->svga);
+}
+
 /* The 16 direct registers: 0-3 are the VGA DAC's own (write address, data, mask, read address). */
 static void
 p2_dac_write(p2_t *p2, int reg, uint8_t val)
@@ -719,17 +769,17 @@ p2_dac_write(p2_t *p2, int reg, uint8_t val)
     switch (reg & 0x0f) {
         case 0x00:
             p2->dac_index = val;
-            svga_out(0x3c8, val, svga);
+            p2_vga_out(p2, 0x3c8, val);
             break;
         case 0x01:
-            svga_out(0x3c9, val, svga);
+            p2_vga_out(p2, 0x3c9, val);
             break;
         case 0x02:
-            svga_out(0x3c6, val, svga);
+            p2_vga_out(p2, 0x3c6, val);
             break;
         case 0x03:
             p2->dac_index = val;
-            svga_out(0x3c7, val, svga);
+            p2_vga_out(p2, 0x3c7, val);
             break;
         case 0x04:
             p2->cursor_col_addr = val;
@@ -784,13 +834,13 @@ p2_dac_read(p2_t *p2, int reg)
             ret = p2->dac_index;
             break;
         case 0x01:
-            ret = svga_in(0x3c9, svga);
+            ret = p2_vga_in(p2, 0x3c9);
             break;
         case 0x02:
-            ret = svga_in(0x3c6, svga);
+            ret = p2_vga_in(p2, 0x3c6);
             break;
         case 0x03:
-            ret = svga_in(0x3c7, svga);
+            ret = p2_vga_in(p2, 0x3c7);
             break;
         case 0x04:
             ret = p2->cursor_col_addr;
@@ -907,6 +957,31 @@ p2_dac_port_reg(uint16_t addr)
     }
 }
 
+/* The new core, with Mode640 on: BankA for A0000h-AFFFFh, BankB for
+   B0000h-BFFFFh (GR09), each a 64 KB window of its own. The core adds this to
+   the offset in the map GR06 selects, counted from the map's base. */
+static uint32_t
+p2_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
+{
+    const uint8_t gr9 = svga->gdcreg[9];
+    uint32_t      base;
+
+    if (a < 0x10000)
+        return (uint32_t) (gr9 & 0x07) << 16;
+    switch (svga->gdcreg[6] & 0x0c) {
+        case 0x08:
+            base = 0xb0000;
+            break;
+        case 0x0c:
+            base = 0xb8000;
+            break;
+        default:
+            base = 0xa0000;
+            break;
+    }
+    return ((uint32_t) ((gr9 >> 3) & 0x07) << 16) + base - 0xb0000;
+}
+
 static void
 p2_update_banks(p2_t *p2)
 {
@@ -919,7 +994,19 @@ p2_update_banks(p2_t *p2)
         svga->write_bank = 0;
         svga->read_bank  = 0;
     }
+    if (p2->core) {
+        vgacore_t *c   = (vgacore_t *) svga->vgacore;
+        const int  on = !!(svga->gdcreg[9] & 0x80);
+
+        if (on != (c->cpu_bank != NULL)) {
+            c->cpu_bank = on ? p2_core_bank : NULL;
+            vgacore_path_changed(svga);
+        }
+    }
 }
+
+static void p2_core_out(p2_t *p2, uint16_t addr, uint8_t val);
+static uint8_t p2_core_in(p2_t *p2, uint16_t addr);
 
 static void
 p2_out(uint16_t addr, uint8_t val, void *priv)
@@ -927,6 +1014,11 @@ p2_out(uint16_t addr, uint8_t val, void *priv)
     p2_t   *p2   = (p2_t *) priv;
     svga_t *svga = &p2->svga;
     uint8_t old;
+
+    if (p2->core) {
+        p2_core_out(p2, addr, val);
+        return;
+    }
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1008,6 +1100,9 @@ p2_in(uint16_t addr, void *priv)
 {
     p2_t   *p2   = (p2_t *) priv;
     svga_t *svga = &p2->svga;
+
+    if (p2->core)
+        return p2_core_in(p2, addr);
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1213,6 +1308,359 @@ p2_recalctimings(svga_t *svga)
 }
 
 /* ------------------------------------------------------------------------- */
+/* The new VGA core (vid_vga_core.c)                                         */
+/* ------------------------------------------------------------------------- */
+
+static double
+p2_core_clock(svga_t *svga, int sel)
+{
+    return p2_pixclk((p2_t *) svga->priv, (sel > 2) ? 2 : sel);
+}
+
+/* The core's timing hook. The VGA unit: SR01's divide by two from a clock
+   above 40 MHz is a normal width picture (TVP4020DivClk), Mode640's start
+   bit 16 and byte per pixel 256 colours, SR05 bit 3 the VGA's picture. The
+   VTG: a frame buffer from ScreenBase (64-bit units, latched at the vertical
+   retrace) at the RAMDAC's depth, its raster from the VTG's registers as the
+   drivers program them (HbEnd and VbEnd the blank's length, vsync VsStart + 1
+   lines past the display). */
+static void
+p2_core_timing(svga_t *svga)
+{
+    p2_t      *p2 = (p2_t *) svga->priv;
+    vgacore_t *c  = (vgacore_t *) svga->vgacore;
+
+    svga->disable_blink = p2_vtg_active(p2);
+
+    if (!p2_vtg_active(p2)) {
+        const int    sel  = (svga->miscout >> 2) & 3;
+        const double freq = p2_pixclk(p2, (sel > 2) ? 2 : sel);
+
+        svga->bpp = 8;
+        if ((svga->seqregs[1] & 0x08) && (freq > 40000000.0))
+            c->ext.half_dots = 1;
+        if (svga->gdcreg[9] & 0x80) {
+            c->ext.start_hi = (uint32_t) (svga->gdcreg[9] & 0x40) << 10;
+            /* 8 bit colour with chain 4 (GR05 has no 256 colour shift here):
+               one byte a pixel, two dots each. */
+            if ((svga->attrregs[0x10] & 0x40) && (svga->gdcreg[6] & 1))
+                c->ext.col8 = 1;
+        }
+        if (!(svga->seqregs[5] & 0x08))
+            c->ext.blank = 1;
+        return;
+    }
+
+    const uint32_t vc       = p2->vtg[VTG_VIDEO_CONTROL];
+    const int      bpp      = p2_bpp(p2);
+    const int      unitbits = (vc & VC_DATA64) ? 64 : 32;
+    const int      bits     = (bpp == 15) ? 16 : bpp;
+    const int      htotal   = (p2->vtg[VTG_H_TOTAL] & 0x7ff) + 1;
+    const int      hbend    = p2->vtg[VTG_HB_END] & 0x7ff;
+    const int      vtotal   = (p2->vtg[VTG_V_TOTAL] & 0x7ff) + 1;
+    const int      vbend    = p2->vtg[VTG_VB_END] & 0x7ff;
+    int            hdisp    = ((htotal - hbend) * unitbits) / bits;
+    int            htot_px  = (htotal * unitbits) / bits;
+    int            vdisp    = vtotal - vbend;
+    int            vtot     = vtotal;
+    int            hd;
+    int            ht;
+    int            hss;
+    int            hse;
+    int            vss;
+    int            vse;
+    double         hz;
+
+    if ((hdisp <= 0) || (vdisp <= 0) || (htot_px <= 0) || (hdisp > htot_px)) {
+        hdisp   = 640;
+        htot_px = 800;
+        vdisp   = 480;
+        vtot    = 525;
+    }
+    hd = hdisp >> 3;
+    ht = htot_px >> 3;
+    if (hd < 1)
+        hd = 1;
+    if (ht <= hd)
+        ht = hd + 1;
+
+    hz = p2_pixclk(p2, ((p2->vclk_ctl & 3) == 3) ? 2 : (p2->vclk_ctl & 3));
+    c->dot_clock = hz;
+    c->dots      = 8;
+    c->dot_div   = 1;
+    c->skew      = 0;
+    svga->clock  = (cpuclock * (double) (1ULL << 32)) / hz;
+
+    /* The syncs, counted in units from the start of the blank. */
+    hss = hd + ((int) (p2->vtg[VTG_HS_START] & 0x7ff) * unitbits / bits) / 8;
+    hse = hd + ((int) (p2->vtg[VTG_HS_END] & 0x7ff) * unitbits / bits) / 8;
+    if (hss >= ht)
+        hss = ht - 1;
+    c->htotal          = ht;
+    c->hdispend        = hd;
+    c->hblank_start    = hd;
+    c->hblank_end      = 0;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = hss;
+    c->hsync_end       = ((hse > hss) ? hse : (hss + 1)) & 0x1f;
+
+    vss = vdisp + (int) (p2->vtg[VTG_VS_START] & 0x7ff) + 1;
+    vse = vdisp + (int) (p2->vtg[VTG_VS_END] & 0x7ff) + 1;
+    if (vss >= vtot)
+        vss = vtot - 1;
+    if (vse <= vss)
+        vse = vss + 1;
+    c->vtotal          = vtot;
+    c->vdispend        = vdisp;
+    /* The core counts its blanking "minus 1": it starts and ends a line after. */
+    c->vblank_start    = vdisp - 1;
+    c->vblank_end      = vtot - 1;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = vss;
+    c->vsync_end       = vse & 0x0f;
+    c->line_compare    = 0xffff;
+    c->dscan           = !!(vc & VC_LINE_DOUBLE);
+
+    c->ext.fb          = 1;
+    c->ext.spare_disp  = 1;
+    c->ext.fb_start    = (p2->vtg[VTG_SCREEN_BASE] & 0xfffff) << 3;
+    c->ext.fb_step     = (p2->vtg[VTG_SCREEN_STRIDE] & 0xfffff) << 3;
+    c->ext.pix8        = 3;
+    c->ext.hicolor     = (bpp > 8) ? bpp : 0;
+    /* The VGA attribute controller is not in this path, and the VTG has no
+       border: what is not display is blanked. */
+    c->ext.no_pas      = 1;
+    c->ext.own_border  = 1;
+    c->ext.border_rgb  = 0x000000;
+    /* Syncs forced low (bits 4:3, 6:5 = 2) is the drivers' DPMS blanking. */
+    if ((((vc >> 3) & 3) == 2) || (((vc >> 5) & 3) == 2))
+        c->ext.blank = 1;
+    svga->bpp = bpp;
+}
+
+/* The core's retrace interrupt (CR11): IntFlags bit 31 and INTA, with SR05
+   bit 2. */
+static void
+p2_core_irq(svga_t *svga, int out)
+{
+    p2_t *p2 = (p2_t *) svga->priv;
+
+    if (p2->core_irq != out) {
+        p2->core_irq = out;
+        p2_update_irq(p2);
+    }
+}
+
+/* The cursor as the frame being drawn shows it. */
+static void
+p2_core_new_frame(p2_t *p2, int frame)
+{
+    const uint8_t cc   = p2->dac_regs[TVP_CURSOR_CONTROL];
+    const int     size = (cc & 0x40) ? 64 : 32;
+
+    p2->shown.frame = frame;
+    p2->shown.mode  = cc & 0x03;
+    p2->shown.size  = size;
+    /* The position registers hold the cursor's bottom right corner. */
+    p2->shown.x    = (int) p2->cursor_x - size;
+    p2->shown.y    = (int) p2->cursor_y - size;
+    /* The RAM always holds two 64x64 planes, 8 bytes a row, MSB first; a
+       32x32 cursor is one quadrant of them. */
+    p2->shown.base = 0;
+    if (size == 32) {
+        const int sel = (cc >> 4) & 3;
+
+        p2->shown.base = (sel & 1) * 4 + (sel >> 1) * 256;
+    }
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+p2_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The core's pointer hook: the TVP4020's cursor over the finished line. */
+static int
+p2_core_pointer(svga_t *svga, int line, int draw)
+{
+    p2_t            *p2 = (p2_t *) svga->priv;
+    const vgacore_t *c  = (const vgacore_t *) svga->vgacore;
+    const uint8_t   *cd = p2->cursor_ram;
+    int              r;
+    int              w;
+    uint32_t         base;
+
+    if (p2->shown.frame != c->frame)
+        p2_core_new_frame(p2, c->frame);
+    r = line - p2->shown.y;
+    if (!p2->shown.mode || (r < 0) || (r >= p2->shown.size))
+        return 0;
+    if (!draw)
+        return 1;
+
+    w    = c->hdispend * c->dots * c->dot_div;
+    base = p2->shown.base + r * 8;
+    for (int x = 0; x < p2->shown.size; x++) {
+        const int      px   = p2->shown.x + x;
+        const uint8_t  b0   = cd[(base + (x >> 3)) & 0x3ff];
+        const uint8_t  b1   = cd[(base + 0x200 + (x >> 3)) & 0x3ff];
+        const int      comb = ((b0 >> (7 - (x & 7))) & 1) | (((b1 >> (7 - (x & 7))) & 1) << 1);
+        uint32_t      *o;
+
+        if ((px < 0) || (px >= w))
+            continue;
+        o = p2_core_dot(svga, px);
+        if (!o)
+            continue;
+        switch (p2->shown.mode) {
+            case 1: /* Three colours. */
+                if (comb)
+                    *o = p2->cursor_pal[comb - 1];
+                break;
+            case 2: /* XGA. */
+                if (comb == 0)
+                    *o = p2->cursor_pal[0];
+                else if (comb == 1)
+                    *o = p2->cursor_pal[1];
+                else if (comb == 3)
+                    *o ^= 0xffffff;
+                break;
+            case 3: /* X Windows. */
+                if (comb == 2)
+                    *o = p2->cursor_pal[0];
+                else if (comb == 3)
+                    *o = p2->cursor_pal[1];
+                break;
+            default:
+                break;
+        }
+    }
+    return 1;
+}
+
+/* The VGA ports on the new core: no 3Bx/3Dx remap (the core decodes them by
+   Misc bit 0), the card's own SR05 and GR09, its 8-bit index registers. */
+static void
+p2_core_out(p2_t *p2, uint16_t addr, uint8_t val)
+{
+    svga_t *svga = &p2->svga;
+    uint8_t old;
+
+    switch (addr) {
+        case 0x3c4:
+            p2->seq_idx = val;
+            break;
+        case 0x3c5:
+            if (p2->seq_idx == 0x05) {
+                old = svga->seqregs[5];
+                if (old == val)
+                    return;
+                vgacore_catch_up(svga);
+                svga->seqregs[5] = val;
+                if ((old ^ val) & 0x48)
+                    svga_recalctimings(svga);
+                if ((old ^ val) & 0x04)
+                    p2_update_irq(p2);
+                return;
+            }
+            if (p2->seq_idx > 0x04)
+                return; /* No other extended sequencer registers. */
+            break;
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (svga->seqregs[5] & 0x30) {
+                p2_dac_write(p2, ((svga->seqregs[5] & 0x30) >> 2) | p2_dac_port_reg(addr), val);
+                return;
+            }
+            if ((addr == 0x3c8) || (addr == 0x3c7))
+                p2->dac_index = val;
+            break;
+
+        case 0x3ce:
+            p2->gr_idx = val;
+            break;
+        case 0x3cf:
+            if (p2->gr_idx == 0x09) {
+                old = svga->gdcreg[9];
+                if (old == val)
+                    return;
+                vgacore_catch_up(svga);
+                svga->gdcreg[9] = val;
+                p2_update_banks(p2);
+                vgacore_path_changed(svga);
+                if ((old ^ val) & 0xc0)
+                    svga_recalctimings(svga);
+                return;
+            }
+            if (p2->gr_idx > 0x08)
+                return;
+            break;
+
+        default:
+            break;
+    }
+
+    vgacore_out(addr, val, svga);
+}
+
+static uint8_t
+p2_core_in(p2_t *p2, uint16_t addr)
+{
+    svga_t *svga = &p2->svga;
+
+    switch (addr) {
+        case 0x3c4:
+            return p2->seq_idx;
+        case 0x3c5:
+            if (p2->seq_idx == 0x05)
+                return svga->seqregs[5] & 0x7f;
+            if (p2->seq_idx > 0x04)
+                return 0xff;
+            break;
+
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (svga->seqregs[5] & 0x30)
+                return p2_dac_read(p2, ((svga->seqregs[5] & 0x30) >> 2) | p2_dac_port_reg(addr));
+            break;
+
+        case 0x3ce:
+            return p2->gr_idx;
+        case 0x3cf:
+            if (p2->gr_idx == 0x09)
+                return svga->gdcreg[9];
+            if (p2->gr_idx > 0x08)
+                return 0xff;
+            break;
+
+        case 0x3b5:
+        case 0x3d5:
+            if (svga->crtcreg > 0x18)
+                return 0xff;
+            break;
+
+        default:
+            break;
+    }
+
+    return vgacore_in(addr, svga);
+}
+
+/* ------------------------------------------------------------------------- */
 /* Linear framebuffer apertures                                              */
 /* ------------------------------------------------------------------------- */
 
@@ -1220,6 +1668,8 @@ static inline void
 p2_vram_changed(p2_t *p2, uint32_t addr)
 {
     p2->svga.changedvram[addr >> 12] = p2->svga.monitor->mon_changeframecount;
+    if (p2->core)
+        vgacore_mark(&p2->svga, addr);
 }
 
 static uint8_t
@@ -2317,6 +2767,12 @@ p2_vtg_write(p2_t *p2, int idx, uint32_t val)
             return;
         case VTG_SCREEN_BASE:
             p2->vtg[idx] = val;
+            if (p2->core) {
+                /* Latched at the next vertical retrace. */
+                if (p2_vtg_active(p2))
+                    ((vgacore_t *) svga->vgacore)->ext.fb_start = (val & 0xfffff) << 3;
+                return;
+            }
             if (p2_vtg_active(p2))
                 svga->memaddr_latch = (val & 0xfffff) << 1;
             svga->fullchange = 3;
@@ -2546,7 +3002,7 @@ p2_ctrl_read_int(p2_t *p2, uint32_t addr)
             ret = p2->int_enable;
             break;
         case P2_INT_FLAGS:
-            ret = p2->int_flags;
+            ret = p2->int_flags | (p2_svga_irq(p2) ? 0x80000000 : 0);
             break;
         case P2_IN_FIFO_SPACE:
             /* Empty: 256 entries and two more in the input stage. ELSA's NT
@@ -5199,42 +5655,51 @@ static uint8_t
 p2_gpu_svga_readb(uint32_t addr, void *priv)
 {
     P2_GPU_SYNC((p2_t *) priv);
-    return svga_read(addr, priv);
+    return ((p2_t *) priv)->core ? vgacore_read(addr, priv) : svga_read(addr, priv);
 }
 
 static uint16_t
 p2_gpu_svga_readw(uint32_t addr, void *priv)
 {
     P2_GPU_SYNC((p2_t *) priv);
-    return svga_readw(addr, priv);
+    return ((p2_t *) priv)->core ? vgacore_readw(addr, priv) : svga_readw(addr, priv);
 }
 
 static uint32_t
 p2_gpu_svga_readl(uint32_t addr, void *priv)
 {
     P2_GPU_SYNC((p2_t *) priv);
-    return svga_readl(addr, priv);
+    return ((p2_t *) priv)->core ? vgacore_readl(addr, priv) : svga_readl(addr, priv);
 }
 
 static void
 p2_gpu_svga_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     P2_GPU_SYNC((p2_t *) priv);
-    svga_write(addr, val, priv);
+    if (((p2_t *) priv)->core)
+        vgacore_write(addr, val, priv);
+    else
+        svga_write(addr, val, priv);
 }
 
 static void
 p2_gpu_svga_writew(uint32_t addr, uint16_t val, void *priv)
 {
     P2_GPU_SYNC((p2_t *) priv);
-    svga_writew(addr, val, priv);
+    if (((p2_t *) priv)->core)
+        vgacore_writew(addr, val, priv);
+    else
+        svga_writew(addr, val, priv);
 }
 
 static void
 p2_gpu_svga_writel(uint32_t addr, uint32_t val, void *priv)
 {
     P2_GPU_SYNC((p2_t *) priv);
-    svga_writel(addr, val, priv);
+    if (((p2_t *) priv)->core)
+        vgacore_writel(addr, val, priv);
+    else
+        svga_writel(addr, val, priv);
 }
 #endif
 
@@ -6372,8 +6837,14 @@ p2_update_mappings(p2_t *p2)
     uint32_t base;
 
     io_removehandler(0x03c0, 0x0020, p2_in, NULL, NULL, p2_out, NULL, NULL, p2);
-    if (p2->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO)
+    if (p2->core)
+        io_removehandler(0x03b0, 0x0010, p2_in, NULL, NULL, p2_out, NULL, NULL, p2);
+    if (p2->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO) {
         io_sethandler(0x03c0, 0x0020, p2_in, NULL, NULL, p2_out, NULL, NULL, p2);
+        /* The core decodes 3Bxh by Misc bit 0 itself. */
+        if (p2->core)
+            io_sethandler(0x03b0, 0x0010, p2_in, NULL, NULL, p2_out, NULL, NULL, p2);
+    }
 
     if (!(p2->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
         mem_mapping_disable(&svga->mapping);
@@ -6933,17 +7404,32 @@ p2_init(const device_t *info)
 
     video_inform_card(&p2->svga.timing, p2->is_agp ? &timing_p2_agp : &timing_p2_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    p2->core = !vgacore_legacy_forced();
     svga_init(info, svga, p2, p2->vram_size,
-              p2_recalctimings,
+              p2->core ? NULL : p2_recalctimings,
               p2_in, p2_out,
               NULL,
               NULL);
-    svga->dac_hwcursor_draw = p2_hwcursor_draw;
+    if (!p2->core)
+        svga->dac_hwcursor_draw = p2_hwcursor_draw;
     svga->vsync_callback    = p2_vsync_callback;
     svga->line_callback     = p2_line_callback;
     svga->force_old_addr    = 1;
     svga->decode_mask       = p2->vram_mask;
     svga->vram_display_mask = p2->vram_mask;
+    if (p2->core) {
+        vgacore_t *c;
+
+        /* Chain 4 packs, as the old path's force_old_addr has it. */
+        vgacore_init(svga, VGACORE_PACKED_C4);
+        c              = (vgacore_t *) svga->vgacore;
+        c->clock_hz    = p2_core_clock;
+        c->timing_hook = p2_core_timing;
+        c->pointer     = p2_core_pointer;
+        c->irq_hook    = p2_core_irq;
+        c->card        = p2;
+        p2->shown.frame = -1;
+    }
 
     mem_mapping_add(&p2->ctrl_mapping, 0, 0,
                     p2_mmio_readb, p2_mmio_readw, p2_mmio_readl,
@@ -7008,6 +7494,8 @@ p2_init(const device_t *info)
     p2_reset_state(p2);
 
     io_sethandler(0x03c0, 0x0020, p2_in, NULL, NULL, p2_out, NULL, NULL, p2);
+    if (p2->core)
+        io_sethandler(0x03b0, 0x0010, p2_in, NULL, NULL, p2_out, NULL, NULL, p2);
     p2->pci_regs[PCI_REG_COMMAND] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
 
     pci_add_card(p2->is_agp ? PCI_ADD_AGP : PCI_ADD_NORMAL, p2_pci_read, p2_pci_write, p2, &p2->pci_slot);
@@ -7053,6 +7541,8 @@ p2_close(void *priv)
 #ifdef P2_GPU_HAVE_VULKAN
     p2_gpu_close(p2); /* before svga_close frees VRAM */
 #endif
+    if (p2->core)
+        vgacore_close(&p2->svga);
     svga_close(&p2->svga);
     ddc_close(p2->ddc);
     i2c_gpio_close(p2->i2c_ddc);
@@ -7077,6 +7567,8 @@ p2_force_redraw(void *priv)
     p2_t *p2 = (p2_t *) priv;
 
     p2->svga.fullchange = p2->svga.monitor->mon_changeframecount;
+    if (p2->core)
+        vgacore_invalidate(&p2->svga);
 }
 
 static const device_config_t p2_pci_config[] = {
