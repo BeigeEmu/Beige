@@ -93,6 +93,9 @@ nv4_core_timing(svga_t *svga)
        screen taller than 1024 lines. */
     if ((c->line_compare >= 0x3ff * vmul) && (c->vdispend > 0x400))
         c->line_compare = 0x7fffffff;
+    /* CR1A bit 2 clear (large screen) turns line compare off. */
+    if (!(cr[NV4_CR_RPC1] & 0x04))
+        c->line_compare = 0x7fffffff;
 
     /* CR39 is the half-line point of an interlaced frame, FFh none; the
        vertical registers count a field's lines. */
@@ -128,6 +131,10 @@ nv4_core_timing(svga_t *svga)
         c->ext.hicolor     = (bpp > 8) ? bpp : 0;
         c->ext.hicolor_lut = (bpp > 8);
         c->dots            = 8;
+        /* The BIOSes' extended modes start blanking at the last displayed
+           character (CR02 = CR01: 101h, 111h...); the old code showed the
+           whole display, as the drivers' monitors do. So does the core. */
+        c->ext.spare_disp  = 1;
         svga->bpp          = bpp;
     } else {
         svga->bpp = 8;
@@ -505,6 +512,15 @@ nv4_core_out(nv4_t *nv4, uint16_t addr, uint8_t val)
             }
             if (old != val)
                 svga_recalctimings(svga);
+            return;
+        case 0x3c2:
+            old = svga->miscout;
+            vgacore_out(addr, val, svga);
+            /* the 3Bx decode follows the colour/mono bit (nv4_vga_init) */
+            if ((old ^ val) & 0x01) {
+                nv4_vga_close(nv4);
+                nv4_vga_init(nv4);
+            }
             return;
         case 0x3cf:
             vgacore_out(addr, val, svga);
