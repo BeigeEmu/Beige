@@ -1177,7 +1177,7 @@ s3_virge_in(uint16_t addr, void *priv)
 
     switch (addr) {
         case 0x3c1:
-            if (svga->attraddr > 0x14)
+            if ((svga->attraddr & 0x1f) > 0x14) /* the core keeps bit 5 (PAS) in it */
                 ret = 0xff;
             else
                 ret = s3_virge_vga_in(virge, addr);

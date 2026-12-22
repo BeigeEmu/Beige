@@ -2740,8 +2740,14 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
             }
             if (dev->core) {
                 if (svga->crtcreg <= 0x18) {
+                    const uint8_t old13 = svga->crtc[0x13];
+
                     /* The VGA's own: the core times and latches them. */
                     vgacore_out((svga->miscout & 1) ? 0x3d5 : 0x3b5, val, svga);
+                    /* The core takes CR13 without working the timing out again, but the timing
+                       hook reads it too (an offset of 0 is 256, the enhanced line's length). */
+                    if ((svga->crtcreg == 0x13) && (svga->crtc[0x13] != old13))
+                        svga_recalctimings(svga);
                     return;
                 }
                 vgacore_catch_up(svga);
@@ -2973,7 +2979,7 @@ s3_savage_in(uint16_t addr, void *priv)
 
     switch (addr) {
         case 0x3c1:
-            if (svga->attraddr > 0x14)
+            if ((svga->attraddr & 0x1f) > 0x14) /* the core keeps bit 5 (PAS) in it */
                 ret = 0xff;
             else
                 ret = savage_vga_in(dev, addr);
@@ -2985,6 +2991,10 @@ s3_savage_in(uint16_t addr, void *priv)
                 ret = 0;
             else
                 ret = 0x10;
+            /* Input Status 0 bit 7: the VGA retrace interrupt is pending (the core's; the old
+               code has none). */
+            if (dev->core && dev->core_vint)
+                ret |= 0x80;
             break;
 
         case 0x3c5:
