@@ -799,5 +799,46 @@ if(BUILD_TESTING)
     add_test(NAME CyberPro.VgaCore.OldCore COMMAND cyberpro_vga_core_tests legacy)
     set_tests_properties(CyberPro.VgaCore CyberPro.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Intel i740 on the new VGA core (vid_intel_i740.c's core path); "legacy" puts it on the old.
+    add_executable(i740_vga_core_tests
+        vid_intel_i740_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(i740_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(i740_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME I740.VgaCore COMMAND i740_vga_core_tests)
+    add_test(NAME I740.VgaCore.OldCore COMMAND i740_vga_core_tests legacy)
+    set_tests_properties(I740.VgaCore I740.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The Cirrus Logic Laguna on the new VGA core (vid_cl_gd546x.c's core path); "legacy" puts it on the old.
+    add_executable(laguna_vga_core_tests
+        vid_cirrus_laguna_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(laguna_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(laguna_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Laguna.VgaCore COMMAND laguna_vga_core_tests)
+    add_test(NAME Laguna.VgaCore.OldCore COMMAND laguna_vga_core_tests legacy)
+    set_tests_properties(Laguna.VgaCore Laguna.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     add_subdirectory(rage128)
 endif()
