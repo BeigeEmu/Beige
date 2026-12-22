@@ -4420,6 +4420,16 @@ v1aud-dos`, F8 ->
   INTA. The card decodes 3A0h-3DFh by the PCI I/O enable alone, so 3B0h-3BFh needed nothing. Old-core bug found: VESA
   10Dh/10Fh (SR01 bit 3) shown as 640 single pixels. Text modes are 720 wide on the core (9-dot characters), 640 on the
   old. Tests: SiS6326.VgaCore, SiS6326.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - SiS 6326 2026-12-22.md`.
+  2026-12-22 (branch `vga-permedia2`): the 3Dlabs Permedia 2 (every BIOS of `glyder_max2_pci` and `glyder_max2_agp`) on the
+  core (`p2_core_*` in `vid_permedia2.c`; `p2->core`). The VGA unit: SR05 bit 3 clear blanks the VGA's picture, bits 4/5 send
+  3C6h-3C9h to the TVP4020's other groups, bit 2 the CR11 retrace interrupt (IntFlags bit 31 and INTA; the old code has none),
+  bit 7 reads 0; GR09 bit 7 Mode640: BankA/BankB for A0000h/B0000h (`cpu_bank`), bit 6 the start's bit 16, chain-4 256 colours
+  as `col8`. SR01 bit 3 with a clock above 40 MHz is the DAC's divider: half the dot clock, a dot a pixel (`half_dots` made
+  VESA 101h 1280 wide). The VTG (VideoControl Enable with the DAC's graphics mode, as the old code decides) is `ext.fb` from
+  ScreenBase (64-bit units, latched at vblank), its raster from HbEnd/VbEnd as lengths (the drivers'), vsync VsStart + 1 lines
+  past the display, no border; the TVP4020 cursor through the pointer hook. Every BIOS reports 512 KB and modes 100h/101h only
+  to VBE on both cores (the BIOS's). Win2000's inbox perm2 at 16/32 bpp shows a black square for the pointer on both cores.
+  Tests: Permedia2.VgaCore, Permedia2.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Permedia 2 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
