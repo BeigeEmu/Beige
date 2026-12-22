@@ -109,6 +109,13 @@ footer a { color: var(--hi); }
 .get li::before { content: counter(n); font: 700 32px/1 var(--slab); }
 code { font: .92em Consolas, "Cascadia Mono", Menlo, monospace; background: #fff6; padding: 2px 6px; border-radius: 4px; }
 
+/* What's new: one article for each release */
+.hero .new { margin: 24px 0 0; font-size: 17px; }
+.rel { padding: 44px 0 84px; border-top: 2px solid var(--lo); }
+.rel > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 28px; margin-bottom: 44px; }
+.rel > header p { margin: 0; color: var(--soft); } .rel > header a { margin-left: 18px; }
+.rel .feat { margin-bottom: 60px; } .rel .feat h3 { font-size: 34px; }
+
 /* Screenshots */
 .lead { padding: 40px 0 50px; max-width: 46em; }
 .lead p { font-size: 20px; color: var(--soft); margin: 20px 0 0; }
