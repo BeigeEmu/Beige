@@ -38,7 +38,7 @@ deps)
         libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev libudev-dev \
         libasound2-dev libpulse-dev libpipewire-0.3-dev \
         qt6-base-dev qt6-base-private-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
-        qt6-translations-l10n qt6-wayland libqt6opengl6-dev
+        qt6-translations-l10n qt6-wayland libqt6opengl6-dev xvfb xauth
     mkdir -p "$DEPS/src" "$PREFIX"
     if [ ! -f "$PREFIX/lib/pkgconfig/sdl3.pc" ]; then
         fetch "https://github.com/libsdl-org/SDL/releases/download/release-${SDL#SDL3-}/$SDL.tar.gz" "$DEPS/src/$SDL.tar.gz" "$SDL_SHA256"
@@ -106,7 +106,7 @@ build)
     # devices compiled in and exits.
     (unset LD_LIBRARY_PATH
      mkdir -p build-release/smoke/roms
-     QT_QPA_PLATFORM=offscreen timeout 60 "./$out" --vmpath "$PWD/build-release/smoke" --rompath "$PWD/build-release/smoke/roms" \
+     timeout 120 xvfb-run -a "./$out" --vmpath "$PWD/build-release/smoke" --rompath "$PWD/build-release/smoke/roms" \
          --list-hardware "$PWD/build-release/smoke/hardware.txt" --noconfirm)
     lines=$(wc -l < build-release/smoke/hardware.txt)
     [ "$lines" -gt 1000 ] || { echo "the AppImage listed only $lines devices" >&2; exit 1; }
