@@ -942,6 +942,50 @@ test_vga_start(void)
     crtc(NV4_CR_RPC1, 0x3c);
 }
 
+/* VESA 102h as the BIOS sets it: planar 800x600, blanking from the last displayed character
+   (CR02 = CR01); all 100 characters are shown, as the old code shows them. */
+static void
+test_planar_spare(void)
+{
+    vgacore_t *c;
+
+    if (legacy)
+        return;
+    mode_x(800, 600, 8, 1, 0x3ff, 40.0);
+    crtc(NV4_CR_PIXEL, 0);
+    seq(4, 0x06);
+    gdc(5, 0x00);
+    attr(0x10, 0x01);
+    run_frames(2);
+    c = (vgacore_t *) sv->vgacore;
+    CHECK((c->act_w == 800) && (c->act_h == 600), "planar 800x600, CR02 = CR01: %dx%d", c->act_w, c->act_h);
+}
+
+/* 320x200 at 32 bpp (VESA 10Fh: 40 characters, double scanned): shown 640 wide, each pixel twice,
+   with the line keeping its time. */
+static void
+test_320(void)
+{
+    vgacore_t *c;
+
+    if (legacy)
+        return;
+    mode_x(320, 400, 32, 1, 0x3ff, 12.5875);
+    crtc(0x09, crtc_in(0x09) | 0x80);
+    run_frames(2);
+    c = (vgacore_t *) sv->vgacore;
+    CHECK((c->act_w == 640) && (c->act_h == 400), "320x400 at 32 bpp: %dx%d, expected 640x400", c->act_w, c->act_h);
+    CHECK(c->dot_div == 2, "320 wide: dot_div %d", c->dot_div);
+    {
+        int pairs = 0, differ = 0;
+        for (int x = 0; x < 320; x++) {
+            pairs += pixel(2 * x, 0) == pixel(2 * x + 1, 0);
+            differ += (x > 0) && (pixel(2 * x, 0) != pixel(2 * x - 2, 0));
+        }
+        CHECK((pairs == 320) && (differ > 100), "320 wide: %d of 320 pixels shown twice (%d changes)", pairs, differ);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -976,6 +1020,8 @@ main(int argc, char **argv)
         test_hbe();
         test_ilace();
         test_vga_start();
+        test_planar_spare();
+        test_320();
     }
     printf("%s: %d checks, %d failures\n", legacy ? "NV old core" : "NV core", checks, failures);
     return failures ? 1 : 0;

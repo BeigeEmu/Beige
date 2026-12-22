@@ -137,8 +137,20 @@ nv4_core_timing(svga_t *svga)
            whole display, as the drivers' monitors do. So does the core. */
         c->ext.spare_disp  = 1;
         svga->bpp          = bpp;
+        /* 320 pixels wide on 400 lines (10Fh, 10Eh...): each pixel shown
+           twice, as the old code does for the picture's shape; the line
+           keeps its time. */
+        if (!disable_doubling && (c->hdispend == 40) && (c->vdispend >= 400) && (c->dot_div == 1)) {
+            c->dot_div   = 2;
+            c->dot_clock *= 2.0;
+            svga->clock /= 2.0;
+        }
     } else {
         svga->bpp = 8;
+        /* The planar extended modes (102h, 104h, 106h) do the same; the
+           standard modes blank past their display, so it changes nothing
+           there. */
+        c->ext.spare_disp = 1;
         /* The start is the latch PCRTC_START and the CRTC start registers
            share: what it holds past (or apart from) CR0C/CR0D. */
         c->ext.start_add = (nv4->pcrtc_start >> 2) - vga_s;
