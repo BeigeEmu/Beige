@@ -161,8 +161,11 @@ savage_core_timing(svga_t *svga)
     if (!(cr[0x13] | c->ext.row_hi))
         c->ext.row_step = 0x100 * c->ext.row_mul;
 
-    /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say. */
-    c->ext.dword = !!(cr[0x31] & 0x08);
+    /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say
+       -- in graphics modes only: the STB Nitro 3200 BIOS leaves it set in its
+       132-column text modes (109h, 10Ah), which show only if the text is fetched as in VGA (an
+       inference; the old code never let CR31 address the display, force_old_addr). */
+    c->ext.dword = (cr[0x31] & 0x08) && (svga->gdcreg[6] & 0x01);
     /* CR42 bit 5: interlaced. */
     c->ext.ilace = !!(cr[0x42] & 0x20);
     /* CR58 bit 4: the linear aperture alone, a plain array of bytes (the old code's fb_only). */
