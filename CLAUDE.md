@@ -4367,6 +4367,21 @@ v1aud-dos`, F8 ->
   card's bus time themselves before the core's `*_at()` helpers, which charge nothing (as the Mach64's): a new card that
   calls them must too. Tests: Rage128.Core, Rage128.Core.OldCore. The MAXX needs the `RAGE128_MAXX` CMake option.
   Report: `F:\Claude\Beige\Reports\VGA core - ATI Rage 128 2026-12-22.md`.
+  2026-12-22 (branch `vga-savage`): the S3 Savage3D (STB Nitro 3200 PCI/AGP) and Savage4 (every board of `savage4_agp`) on
+  the core (`savage_core_*` in `vid_s3_savage_core.c`, #included by `vid_s3_savage.c`; `dev->core`). Enhanced modes are
+  the core's packed path; the primary stream (CR69 bit 7) is `ext.fb` with the start from MM81C0/81C4 by PBS (bit 23 on the
+  Savage3D, bit 25 on the Savage4: the old code's MM81CC bit 0 was wrong, fixed on both cores) and tiled scan-out through
+  `fb_map` (`savage_tiled_addr`); the PSFC 2x stretch is a `line_render` hook; the cursor and the overlay
+  (`savage_overlay_compose()`, shared with the old code) are the pointer hook. The engines mark `changedvram`, so the
+  pointer hook asks the core to redraw lines whose pages are marked and `savage_core_vsync` ages them. The Savage3D's CR67
+  20h/40h keep the old code's two clocks a pixel (`dot_skip` 2, clock x2). CR31 bit 3 addresses the display by dwords in
+  graphics modes only (the STB BIOS leaves it set in its 132-column text modes). SR1B bit 3 (gamma) uses the core's
+  `hicolor_lut` 2: a 15/16 bpp field indexes the palette widened by repeating its top bits (S3's driver loads an identity
+  ramp). The VGA retrace interrupt now reaches INTA (CR32 bit 4); SR29 bit 4 is N bit 6 on both chips (fixed on both cores).
+  The core keeps AR index bit 5 (PAS) in `attraddr`: a card's "index above 14h" test must mask it (the ViRGE port had the
+  same bug). The Savage4's BCI page flip (A0000000h) is taken at once on the core too, as the old code takes it (S3's
+  Direct3D driver redraws the old front buffer right after: latched at VSYNC, the cube showed in bands); the line under
+  way keeps its frame start (`core_line_fb`). Tests: S3.SavageCore, S3.SavageCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 Savage 2026-12-22.md`.
   2026-12-22 (branch `vga-i740`): the Intel i740 on the core (`i740_core_*` in `vid_intel_i740.c`; `dev->core`). The card
   keeps the CRTC index's eight bits (CR30-CR70 its own, with the old masks), the GR index's (GR10 and up), XR/MR and the
   extended palette. The timing hook gives, under XR09 bit 0, CR30-33's vertical bits 11:8, CR35/CR39's horizontal bits,
