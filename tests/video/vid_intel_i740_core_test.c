@@ -905,6 +905,12 @@ test_timing(void)
     }
     check_picture("640x480 SR01 0", 640, 480, 0, 8);
     BOTH(seq(1, 0x01));
+    /* The BIOS's 101h: blanking from the last character (CR02 = CR01), its end 23h on six bits
+       and CR39 clear: the whole display still shows. */
+    BOTH(mode_ht(640, 480, 8, 0, 100); crtc(0x02, 0x4f); crtc(0x03, 0x83); crtc(0x05, 0x80); crtc(0x39, 0x00));
+    run_frames(2);
+    compare_old("the BIOS's 101h blanking");
+    check_picture("the BIOS's 101h blanking", 640, 480, 0, 8);
     /* CR35: a line of 300 characters. */
     BOTH(mode_ht(1600, 600, 8, 0, 300));
     run_frames(2);

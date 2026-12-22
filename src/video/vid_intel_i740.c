@@ -1607,6 +1607,12 @@ i740_core_timing(svga_t *svga)
         c->hblank_end_mask = 0x7f;
         c->ext.row_hi      = (cr[0x41] & 0x0f) << 8;
         ilace              = !!(cr[0x70] & 0x80);
+        /* The BIOS's extended modes start blanking at the last character
+           (CR02 = CR01) and leave CR39 bit 0 clear where the end needs it
+           (101h: CR03/05 give 23h, the line 100 characters): blanking that
+           would reach into the next line's display. The old code drew the
+           whole display; so does the core. */
+        c->ext.spare_disp = 1;
     }
     c->ext.ilace = ilace;
 
