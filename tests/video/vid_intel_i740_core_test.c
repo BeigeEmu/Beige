@@ -272,6 +272,7 @@ typedef struct {
 } card_t;
 
 static const card_t cards[] = {
+    { "2M", 2 },
     { "4M", 4 },
     { "8M", 8 },
 };
@@ -769,6 +770,18 @@ test_banks(void)
     CHECK(rd(0xa0055, 1) == 0xff, "row 1 only: reads %02X", rd(0xa0055, 1));
     xr(XR_DRAM_ROW_TYPE, 0x00);
     CHECK(rd(0xa0055, 1) == 0x21, "both rows: reads %02X", rd(0xa0055, 1));
+    /* XR0A bit 2 is chain 4 by itself (SR04 bit 3 off), at once. */
+    xr(XR_PAGE, 1);
+    xr(XR_ADDR_MAPPING, 0x01);
+    seq(4, 0x06);
+    xr(XR_PIXPIPE_2, 0x08); /* a recalculation with XR0A bit 2 clear */
+    xr(XR_PIXPIPE_2, 0x00);
+    xr(XR_ADDR_MAPPING, 0x05);
+    for (int i = 0; i < 4; i++)
+        wr(0xa0200 + i, 0x31 + i, 1);
+    for (int i = 0; i < 4; i++)
+        CHECK(m->vram_base[0x10200 + i] == 0x31 + i, "XR0A bit 2, SR04 06h: byte %d at %02X", i, m->vram_base[0x10200 + i]);
+    CHECK(rd(0xa0202, 1) == 0x33, "XR0A bit 2, SR04 06h: reads %02X", rd(0xa0202, 1));
     /* Without bit 2: 16 KB pages. */
     xr(XR_ADDR_MAPPING, 0x01);
     seq(4, 0x0e);
@@ -862,8 +875,11 @@ test_timing(void)
     BOTH(start_at(s));
     run_lines(10);
     check_picture("start not yet taken", 640, 480, 0, 8);
-    run_frames(2);
+    run_frames(1);
     check_picture("start taken", 640, 480, s, 8);
+    BOTH(xr(XR_PIXPIPE_2, 0x08); xr(XR_PIXPIPE_2, 0x00));
+    run_frames(2);
+    check_picture("start kept through a recalculation", 640, 480, s, 8);
     CHECK(!(crtc_in(0x40) & 0x80), "CR40 bit 7 not cleared at VSYNC");
     BOTH(start_at(0));
 
@@ -871,6 +887,24 @@ test_timing(void)
     run_frames(2);
     compare_old("1280x1024 (CR30-33)");
     check_picture("1280x1024", 1280, 1024, 0, 8);
+    BOTH(mode(1600, 1200, 8, 1250));
+    run_frames(2);
+    compare_old("1600x1200 (CR31-32 bit 10)");
+    CHECK(((vgacore_t *) sv->vgacore)->vsync_start == 1210, "1600x1200: sync at line %d", ((vgacore_t *) sv->vgacore)->vsync_start);
+    check_picture("1600x1200", 1600, 1200, 0, 8);
+    /* 9-dot characters (SR01 bit 0 clear): the GUI mode's pixels are 8 a character still. */
+    BOTH(mode(640, 480, 8, 0); seq(1, 0x00));
+    run_frames(2);
+    /* (The old code times this line at 9 dots a character and draws 8; SR01 bit 0 is the
+       text modes' 8/9 dots in the book: the core keeps 8, as drawn.) */
+    {
+        const vgacore_t *c = (const vgacore_t *) sv->vgacore;
+
+        CHECK((c->dots == 8) && (c->act_w == twin->svga.hdisp), "SR01 0: %d dots, %d wide (the old code %d)", c->dots, c->act_w,
+              twin->svga.hdisp);
+    }
+    check_picture("640x480 SR01 0", 640, 480, 0, 8);
+    BOTH(seq(1, 0x01));
     /* CR35: a line of 300 characters. */
     BOTH(mode_ht(1600, 600, 8, 0, 300));
     run_frames(2);
@@ -1038,12 +1072,12 @@ test_overlay(void)
     const int      ht    = 640 / 8 + 24;
     const int      skx   = (ht - (640 / 8) - 1) * 8 - 9;
     const int      vss   = 480 + 10;
-    const int      vlen  = ((0x0c & 0xf) - vss) & 0xf;
+    const int      vlen  = ((0x0a & 0xf) - vss) & 0xf;
     const int      vse   = vss + (vlen ? vlen : 16);
     const int      sky   = (480 + 45) - vse - 2;
     int            bad   = 0;
 
-    BOTH(mode(640, 480, 8, 0));
+    BOTH(mode(640, 480, 8, 0); crtc(0x11, 0x0a));
     for (int y = ys; y < ys + oh; y++)
         for (int x = xs; x < xs + ow; x++)
             m->vram_base[y * 640 + x] = (x & 1) ? 0x66 : 0x55;
@@ -1115,6 +1149,13 @@ test_overlay(void)
     mr(0x3c, 0x00);
     run_frames(2);
     check_picture("overlay off", 640, 480, 0, 8);
+    bad = 0;
+    for (int y = ys; y < ys + oh; y += 5)
+        for (int x = xs; x < xs + ow; x += 3) {
+            checks++;
+            if ((pixel(x, y) != expect(x, y, 0, 8)) && (bad++ < 4))
+                CHECK(0, "overlay off: %d,%d is %06X, want %06X", x, y, pixel(x, y), expect(x, y, 0, 8));
+        }
     fill_vram();
 }
 
