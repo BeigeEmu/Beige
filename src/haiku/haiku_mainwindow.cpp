@@ -306,10 +306,10 @@ MainWindow::MatchAccelerator(const char *name, uint16_t code) const
     return (ctrl == want_ctrl) && (shift == want_shift) && (alt == want_alt);
 }
 
-/* Runs the accelerator for a key press, if it is one. Returns true when
-   the key was used. */
+/* Runs the accelerator for a key press, if it is one; a held key runs it
+   once. Returns true when the key was used. */
 bool
-MainWindow::HandleAccelerators(uint16_t code)
+MainWindow::HandleAccelerators(uint16_t code, bool repeat)
 {
     static const struct {
         const char *name;
@@ -334,12 +334,15 @@ MainWindow::HandleAccelerators(uint16_t code)
     };
 
     if (video_fullscreen && MatchAccelerator("toggle_ui_fullscreen", code)) {
-        ToggleFullscreenUI();
+        if (!repeat)
+            ToggleFullscreenUI();
         return true;
     }
 
     for (const auto &action : actions) {
         if (MatchAccelerator(action.name, code)) {
+            if (repeat)
+                return true;
             BMessage msg(action.what);
             msg.AddInt32("kind", action.kind);
             PostMessage(&msg);
@@ -1226,9 +1229,15 @@ MainWindow::HandleKeyMessage(BMessage *message)
        mouse is free; while captured only "release mouse" (ProcessKey). */
     if (down && (video_fullscreen || !mouse_capture)) {
         const auto found = be_keycodes.find(static_cast<uint8_t>(key));
-        if ((found != be_keycodes.end()) && HandleAccelerators(found->second))
+        if ((found != be_keycodes.end())
+            && HandleAccelerators(found->second, message->GetInt32("be:key_repeat", 0) != 0))
             return true;
     }
+
+    /* A paused machine gets no keys, but its accelerators work: Pause is
+       also what resumes it. */
+    if (dopause)
+        return false;
 
     /* Without capture, Command shortcuts belong to the menus, and with
        "Keyboard requires capture" so does everything else. */
@@ -1261,7 +1270,7 @@ MainWindow::DispatchMessage(BMessage *message, BHandler *handler)
         case B_KEY_UP:
         case B_UNMAPPED_KEY_DOWN:
         case B_UNMAPPED_KEY_UP:
-            if (!dopause && HandleKeyMessage(message))
+            if (HandleKeyMessage(message))
                 return;
             break;
 

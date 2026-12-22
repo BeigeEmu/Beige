@@ -62,7 +62,7 @@ private:
     void SyncModifierKeys();
     void ProcessKey(uint8_t key, bool down);
     bool MatchAccelerator(const char *name, uint16_t code) const;
-    bool HandleAccelerators(uint16_t code);
+    bool HandleAccelerators(uint16_t code, bool repeat);
 
     void HardReset();
     void AcpiShutdown();
