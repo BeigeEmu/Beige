@@ -1367,6 +1367,11 @@ void nv3_init_mappings_svga(void)
     nv3_svga_read, NULL, NULL, 
     nv3_svga_write, NULL, NULL, 
     nv3);
+
+    /* Beige: on the VGA core the mono CRTC (3B4h/3B5h, 3BAh) is decoded too: the core follows
+       the Misc register's I/O address select, as the IBM VGA */
+    if (nv3->core)
+        io_sethandler(0x03b0, 0x0010, nv3_svga_read, NULL, NULL, nv3_svga_write, NULL, NULL, nv3);
 }
 
 void nv3_init_mappings(void)
@@ -1392,12 +1397,18 @@ void nv3_update_mappings(void)
         nv3_svga_read, NULL, NULL, 
         nv3_svga_write, NULL, NULL, 
         nv3);
+    if (nv3->core)
+        io_removehandler(0x03b0, 0x0010, nv3_svga_read, NULL, NULL, nv3_svga_write, NULL, NULL, nv3);
 
     if (nv3->nvbase.pci_config.pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO)
+    {
         io_sethandler(0x03c0, 0x0020, 
         nv3_svga_read, NULL, NULL, 
         nv3_svga_write, NULL, NULL, 
         nv3);   
+        if (nv3->core)
+            io_sethandler(0x03b0, 0x0010, nv3_svga_read, NULL, NULL, nv3_svga_write, NULL, NULL, nv3);
+    }
     
     /* With memory decode off the card answers no memory cycles, the VGA window included (Windows
        turns both decodes off on a display adapter it has no driver for; drawing on through the
@@ -1903,6 +1914,7 @@ void* nv3_init(UNUSED(const device_t *info))
            batch goes before them */
         mem_mapping_set_handler(&nv3->nvbase.svga.mapping, nv3_vga_read, nv3_vga_readw, nv3_vga_readl,
                                 nv3_vga_write, nv3_vga_writew, nv3_vga_writel);
+        io_sethandler(0x03b0, 0x0010, nv3_svga_read, NULL, NULL, nv3_svga_write, NULL, NULL, nv3);
     }
     timer_add(&nv3->dma_pusher_timer, nv3_pfifo_dma_pusher_timer, NULL, 0);
     {
