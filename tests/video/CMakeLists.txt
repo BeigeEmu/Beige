@@ -819,6 +819,28 @@ if(BUILD_TESTING)
     add_test(NAME I740.VgaCore.OldCore COMMAND i740_vga_core_tests legacy)
     set_tests_properties(I740.VgaCore I740.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Number Nine Imagine 128 family on the new VGA core (vid_n9_i128.c's core path); "legacy" puts it on the old.
+    add_executable(n9_i128_vga_core_tests
+        vid_n9_i128_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/ramdac/vid_ramdac_ibm_rgb528.c
+        ../../src/video/ramdac/vid_ramdac_tvp3020.c
+    )
+    target_include_directories(n9_i128_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(n9_i128_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME N9I128.VgaCore COMMAND n9_i128_vga_core_tests)
+    add_test(NAME N9I128.VgaCore.OldCore COMMAND n9_i128_vga_core_tests legacy)
+    set_tests_properties(N9I128.VgaCore N9I128.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     # The 3Dlabs Permedia 2 on the new VGA core (vid_permedia2.c's core path); "legacy" puts it on the old.
     add_executable(permedia2_vga_core_tests
         vid_permedia2_core_test.c
@@ -838,6 +860,46 @@ if(BUILD_TESTING)
     add_test(NAME Permedia2.VgaCore COMMAND permedia2_vga_core_tests)
     add_test(NAME Permedia2.VgaCore.OldCore COMMAND permedia2_vga_core_tests legacy)
     set_tests_properties(Permedia2.VgaCore Permedia2.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The 3dfx Voodoo Banshee and Voodoo3 on the new VGA core (vid_voodoo_banshee.c's core path); "legacy" the old.
+    add_executable(banshee_vga_core_tests
+        vid_voodoo_banshee_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(banshee_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(banshee_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME Banshee.VgaCore COMMAND banshee_vga_core_tests)
+    add_test(NAME Banshee.VgaCore.OldCore COMMAND banshee_vga_core_tests legacy)
+    set_tests_properties(Banshee.VgaCore Banshee.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The IBM XGA with the new VGA core (vid_xga.c's INMOS card and its core path); "legacy" the old.
+    add_executable(xga_vga_core_tests
+        vid_xga_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(xga_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(xga_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME XGA.VgaCore COMMAND xga_vga_core_tests)
+    add_test(NAME XGA.VgaCore.OldCore COMMAND xga_vga_core_tests legacy)
+    set_tests_properties(XGA.VgaCore XGA.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
     # The Cirrus Logic Laguna on the new VGA core (vid_cl_gd546x.c's core path); "legacy" puts it on the old.
     add_executable(laguna_vga_core_tests
@@ -860,6 +922,84 @@ if(BUILD_TESTING)
     add_test(NAME Laguna.VgaCore.OldCore COMMAND laguna_vga_core_tests legacy)
     set_tests_properties(Laguna.VgaCore Laguna.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The NVIDIA RIVA TNT/TNT2/GeForce 256 on the new VGA core (nv4_vga_core.c); "legacy" puts them on the old.
+    add_executable(nv_vga_core_tests
+        vid_nv_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(nv_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(nv_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME NV.VgaCore COMMAND nv_vga_core_tests)
+    add_test(NAME NV.VgaCore.OldCore COMMAND nv_vga_core_tests legacy)
+    set_tests_properties(NV.VgaCore NV.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The NVIDIA RIVA 128 / 128 ZX on the new VGA core (nv3_vga_core.c).
+    add_executable(nv3_vga_core_tests
+        vid_nv3_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(nv3_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(nv3_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME NV3.VgaCore COMMAND nv3_vga_core_tests)
+    set_tests_properties(NV3.VgaCore PROPERTIES TIMEOUT 300)
+
+    # The NVIDIA NV1 / STG2000 on the new VGA core (nv1_core.c).
+    add_executable(nv1_vga_core_tests
+        vid_nv1_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(nv1_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(nv1_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME NV1.VgaCore COMMAND nv1_vga_core_tests)
+    set_tests_properties(NV1.VgaCore PROPERTIES TIMEOUT 300)
+
+    # The Intel 810/815 graphics on the new VGA core (vid_intel_i81x.c's core path); "legacy" puts it on the old.
+    add_executable(i81x_vga_core_tests
+        vid_intel_i81x_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(i81x_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(i81x_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME I81x.VgaCore COMMAND i81x_vga_core_tests)
+    add_test(NAME I81x.VgaCore.OldCore COMMAND i81x_vga_core_tests legacy)
+    set_tests_properties(I81x.VgaCore I81x.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     # The SiS 6326, 530 and 5597 VGA on the new core.
     add_executable(sis6326_vga_core_tests
         vid_sis6326_core_test.c
@@ -880,6 +1020,29 @@ if(BUILD_TESTING)
     add_test(NAME SiS6326.VgaCore COMMAND sis6326_vga_core_tests)
     add_test(NAME SiS6326.VgaCore.OldCore COMMAND sis6326_vga_core_tests legacy)
     set_tests_properties(SiS6326.VgaCore SiS6326.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The Weitek Power 9100 cards on the new core.
+    add_executable(p9100_vga_core_tests
+        vid_p9100_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/ramdac/vid_ramdac_ibm_rgb528.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+    )
+    target_include_directories(p9100_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(p9100_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME P9100.VgaCore COMMAND p9100_vga_core_tests)
+    add_test(NAME P9100.VgaCore.OldCore COMMAND p9100_vga_core_tests legacy)
+    set_tests_properties(P9100.VgaCore P9100.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
     add_subdirectory(rage128)
 endif()

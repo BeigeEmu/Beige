@@ -1520,8 +1520,17 @@ typedef struct nv3_s
     pc_timer_t dma_pusher_timer;    // the DMA pusher fetches asynchronously, a moment after it is started
     nv3_prim_state_t prim_saved[NV3_PGRAPH_CHANNELS]; // the other channels' primitive state (see nv3_prim_state_t)
     struct nv3_d3d_batch_s *batch3d; // the 3D work queued to draw (nv3_render_d3d.c)
-    //more here
-
+    /* The new VGA core (nv3_vga_core.c): in use (Preferences > Cores),
+       the CRTC index with all its 8 bits (the core keeps 6), and the
+       cursor and overlay as the frame being drawn shows them. */
+    int     core;
+    uint8_t cr_idx;
+    struct {
+        int      frame;
+        int      ena, x, y;
+        uint32_t addr;
+        int      ovl_ena, ovl_x, ovl_y, ovl_w, ovl_h;
+    } shown;
 } nv3_t;
 
 // device object
@@ -1742,5 +1751,21 @@ void        nv3_ptimer_update(void);       // bring TIME up to date with guest t
 uint32_t    nv3_pvideo_read(uint32_t address);
 void        nv3_pvideo_write(uint32_t address, uint32_t value);
 void        nv3_pvideo_draw(svga_t *svga, int displine);
+/* A line of the overlay to draw: its pixels p[0..hdisp-1] at bpp, line sy
+   of the picture whose bytes start at fb, the overlay's window at ox, oy
+   and w pixels wide. */
+typedef struct {
+    uint32_t *p;
+    int       sy, ox, oy, w, hdisp, bpp;
+    uint32_t  fb;
+} nv3_ovl_line_t;
+void        nv3_pvideo_line(const nv3_ovl_line_t *l);
+
+/* nv3_vga_core.c: the card on the data-book VGA core */
+void        nv3_core_init(void);
+uint8_t     nv3_core_in(uint16_t addr);
+void        nv3_core_out(uint16_t addr, uint8_t val);
+void        nv3_core_scan(uint32_t *lo, uint32_t *pitch, int *lines);
+void        nv3_core_checksum_geometry(int *width, int *left, int *height, int *top, int *step, int *hdisp, int *dispend);
 void        nv3_pvideo_vblank(void);
 void        nv3_pvideo_init(void);

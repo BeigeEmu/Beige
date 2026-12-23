@@ -30,6 +30,7 @@
  *          Copyright 2024-2026 Connor Hyde
  *          Copyright 2026 Marcos Alves
  */
+#pragma once
 #ifdef EMU_DEVICE_H // what
 
 //TODO: split this all into nv1, nv3, nv4...

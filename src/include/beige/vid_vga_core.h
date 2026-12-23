@@ -129,6 +129,7 @@ typedef struct vgacore_t {
     int dots;               /* dots per character: 8 or 9 (a card's timing_hook: 6 to 10) */
     int dot_div;            /* 1 or 2 (SR01 bit 3) */
     double dot_clock;       /* Hz */
+    int    bad_clock_logged; /* a non-finite or absurd clock was reported */
 
     /* Visible raster (what the monitor shows), in characters/lines from the
        start of the line/frame, and in output pixels. */
@@ -233,6 +234,8 @@ typedef struct vgacore_t {
                                  not show, then blue, green, red */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction); 2: indexed by the field widened by repeating its top bits; 3: by the field's own value (Matrox) */
         int      hicolor_mix; /* ... 15: pixels with bit 15 set are palette entries, the number in their low byte */
+        int      lut_base;    /* the palette entries the DAC looks up start here (0 or 256: the Banshee's 512-entry CLUT,
+                                 vidProcCfg DESKTOP_CLUT_SEL) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      fb;          /* a plain frame buffer, by the card's registers: neither the CRTC's address registers
                                  nor the modes of the sequencer and the graphics controller have a part in it. 1: packed
@@ -242,6 +245,10 @@ typedef struct vgacore_t {
         uint32_t fb_start;    /* ... the byte of vram[] it starts at (2: a multiple of 4), latched at vertical retrace; may
                                  be changed at any time */
         uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
+        int      fb_split;    /* ... and the line compare applies: the lines after it start again from address 0
+                                 (a card whose frame buffer is the VGA CRTC's, NVIDIA's packed modes) */
+        int      fb_half;     /* ... and each of its lines shows on two scanlines, as with dscan, whatever CR09 says (the
+                                 Banshee's vidProcCfg half mode) */
         int      fb_swap;     /* ... and the display reads byte b of it from b ^ fb_swap within its 32-bit word (1-3): the
                                  Verite's RISC keeps pixels big-endian in a little-endian word (3 at 8 bpp, 2 at 16) */
         int      fb_mapped;   /* ... and every 32-bit word of it is read where the card's fb_map hook says (the Rage
@@ -335,6 +342,11 @@ typedef struct vgacore_t {
     /* With ext.fb_mapped: the 32-bit word of vram[] the display reads for the linear word address
        ma (fb_start / 4 and on, fb_step bytes a line). Called for each word, from the display only. */
     uint32_t (*fb_map)(struct svga_t *svga, uint32_t ma);
+    /* With ext.fb: the memory the display reads in place of vram[] (NULL: vram[]), through
+       ext.fb_mask, which must then be set. For a card whose frame buffer is not its VGA memory
+       (the i810's, gathered through its GTT): the CPU and the VGA modes keep vram[]. No CPU write
+       marks it, so no line from it is ever skipped as unchanged. */
+    uint8_t *fb_mem;
 
     /* A card that remaps the picture (the P70's plasma panel): with keep_idx
        set, line_idx holds every dot's attribute controller output (DAC
@@ -396,6 +408,12 @@ vgacore_pal_in(uint16_t addr, svga_t *svga)
 extern void     vgacore_ksc5601_line(svga_t *svga);
 
 /* Memory (the A0000h-BFFFFh window). */
+/* Set by an XGA attached to the VGA: its memory test watches the VGA's cycles. */
+extern void (*vgacore_xga_write_test)(uint32_t addr, uint8_t val, void *priv);
+extern uint8_t (*vgacore_xga_read_test)(uint32_t addr, void *priv);
+/* The core's memory handlers on svga->mapping (a coprocessor that took the
+   window over gives it back with them). */
+extern void     vgacore_restore_mapping(svga_t *svga);
 extern void     vgacore_write(uint32_t addr, uint8_t val, void *priv);
 extern void     vgacore_writew(uint32_t addr, uint16_t val, void *priv);
 extern uint8_t  vgacore_read(uint32_t addr, void *priv);

@@ -4432,8 +4432,73 @@ v1aud-dos`, F8 ->
   VESA 101h 1280 wide). The VTG (VideoControl Enable with the DAC's graphics mode, as the old code decides) is `ext.fb` from
   ScreenBase (64-bit units, latched at vblank), its raster from HbEnd/VbEnd as lengths (the drivers'), vsync VsStart + 1 lines
   past the display, no border; the TVP4020 cursor through the pointer hook. Every BIOS reports 512 KB and modes 100h/101h only
-  to VBE on both cores (the BIOS's). Win2000's inbox perm2 at 16/32 bpp shows a black square for the pointer on both cores.
+  to VBE on both cores (the BIOS's). Win2000's shadowed pointer (render 3040h: SyncOnHostData with Texel0 words) goes through the 3D units, the host texel in place of the texture read (branch `p2-host-texel`, both cores; it was a black square).
   Tests: Permedia2.VgaCore, Permedia2.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Permedia 2 2026-12-22.md`.
+  2026-12-23 (branch `vga-i128`): the Number Nine Imagine 128 family (Series 1, Series 2, Series 2 EXTVGA, Revolution 3D,
+  Revolution IV PCI/AGP) on the core (`n9_core_*` in `vid_n9_i128.c`). The internal VGA's ports and memory go to the
+  core (3B0h-3DFh all registered: the core decodes the mono CRTC itself; MODE MONO and VESA 10Fh were 320 wide without),
+  the GD5424 companion boards keep it. The I128 CRT is `ext.fb` through the timing hook: horizontal values in VCLKs of
+  (the DAC's pixel port / bpp) pixels, HSFT as a doubled dot, CRT_ZOOM, DB_ADR at the vertical blank (at once before the
+  sync), DB_PTCH, interlace, stereo and zoom beyond 2 through the pointer hook, which also draws the RGB52x/TVP3025
+  cursors (`tvp3020_cursor_line()`, new). High colour: RGB52x indirect (0Ch DCOL 00, SPR/CNT 0) is `hicolor_lut` 1, or
+  2 with ZIB/LIN (Number Nine's I2 writes 06h with an identity ramp: white 255); the Revolution IV is direct at 15/16
+  bpp whatever 0Ch says (REV4 writes 06h but loads no ramp); both inferred. Memory windows, engines, DLP, host DMA and
+  the 3D engine mark the core's buckets (the 3D context's `mark()` callback). Tests: N9I128.VgaCore, N9I128.VgaCore.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - Number Nine Imagine 128 2026-12-22.md`.
+  2026-12-23 (branch `vga-banshee`): every card of `vid_voodoo_banshee.c` (Voodoo Banshee PCI/AGP, Voodoo3 1000-3000 PCI/AGP,
+  the MS-6168's on-board one, the 3500 TV, Velocity 100/200) on the core (`banshee_core_*`; `banshee->core`). The desktop
+  (vidProcCfg bit 0) is `ext.fb` from vidDesktopStartAddr, the stride 15 bits (x128 tiled, the 128-byte x 32-line tiles through
+  `fb_map`); 16 bpp through the CLUT unless bit 10 bypasses it, the CLUT's upper half by bit 12 (core `ext.lut_base`), 2X mode
+  `hmul` 2 with the dot clock doubled, half mode each line twice (core `ext.fb_half`, which stands in for CR09's double scan, not
+  on top of it: VESA 10Eh/10Fh set both). CR1A bits 0/2/4/6 are bit 8 of the horizontal total, display end, blank and sync
+  start, CR1B the vertical bit 10; vgaInit1 bit 20 packed chain 4; Misc clock 3 the PLL. The cursor (top left at hwCurLoc - 63;
+  the old code - 64) and the overlay (the old code's drawing) through the pointer hook; vidCurrentLine from the
+  beam; the retrace interrupt stays the card's (`VGACORE_NO_IRQ`); 3B0h-3BFh always installed. The old code swaps red and blue
+  in 16 bpp through the CLUT. Tests: Banshee.VgaCore, Banshee.VgaCore.OldCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - Voodoo Banshee 2026-12-22.md`.
+  2026-12-23 (branch `vga-i81x`): the Intel 810/815 graphics (`i815_gfx`, `i810_gfx`, `i810e_gfx`, `i810dc_gfx`, on-board) on the
+  core (`i81x_core_*` in `vid_intel_i81x.c`; `dev->core`). The card keeps the CRTC and GR indexes' eight bits; CR80 bit 0 gives
+  CR30-33/35/39/70 (vertical bits 11:8, total bit 8, blank end bit 6, interlace) and `spare_disp`, CR41 the offset's 11:8
+  always; CR80 bit 1 as PRM 9.6.39 has it (set: 3C0h the index alone, 3C1h the data; clear: 3C1h writes nothing). GUI mode
+  (PIXCONF bit 0) is `ext.fb` from CR42:CR40:CR0C:CR0D (latched at VSYNC after CR40 bit 7), depth PIXCONF 19:16, bit 27
+  through the palette at 16/24 bpp (`hicolor_lut` 2; the old code ignores it). The frame buffer is behind the fences and the
+  GTT: the pointer hook gathers each display line into a shadow at draw 0, which the core reads through its new `fb_mem`
+  (in place of `vram[]`; lines read from it are never skipped), then draws the overlay and cursor at draw 1.
+  `VGACORE_NO_IRQ`, `VGACORE_PACKED_C4`. Black 32x32 pointer at 8 bpp under Win2000 on both cores (CURBASE physical, open).
+  Tests: I81x.VgaCore, I81x.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Intel i81x 2026-12-22.md`.
+  2026-12-23 (branch `vga-nv`): the NVIDIA family on the core -- NV1/STG2000 (`nv1_core.c`), RIVA 128/128 ZX
+  (`nv3_vga_core.c`), TNT/TNT2/Vanta/GeForce 256 (`nv4_vga_core.c`); `dev->core`. Their timing hooks give the extended
+  CRTC (CR19 start and offset, CR25 vertical bits 10 and, with CR1A bit 2 clear, the blank end's bit 6, CR2D, CR41) and
+  the extended depths as `ext.fb` (`pix8` 3, the CRTC's pitch, start latched at the vertical sync, `spare_disp`); CR1A
+  bit 2 clear turns line compare off, and in frame-buffer modes the line compare restarts from address 0 (the new core
+  option `ext.fb_split`). The RIVA 128 decodes 3B0h-3BFh on the core (until then every mode after 7 stayed 720x400),
+  and indexes its gamma ramp at 15/16 bpp by the widened field (`hicolor_lut` 2: one colour step off the old code's).
+  The NV1's native scan-out is `ext.fb` with `no_pas` (no palette address source), 32 bpp D1X1R10G10B10; its VGA
+  function has no bank register, so DOS VESA 100h/101h/103h show only the first 64 KB on both cores. Cursors and
+  overlays through the pointer hook. Tests: NV.VgaCore, NV.VgaCore.OldCore, NV3.VgaCore, NV1.VgaCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - NVIDIA 2026-12-22.md`.
+  2026-12-23 (branch `vga-xga`): the IBM XGA (`vid_xga.c`: the MCA XGA, `[Video] xga = 1`, and the INMOS XGA ISA card) on the
+  core. One `svga_t`, the VGA's (the host card's for the MCA XGA, its own for INMOS), with the XGA on `svga->xga`. The XGA
+  takes the monitor from inside the VGA's timing (`svga_coproc_recalctimings()` -> `xga_recalctimings()`, its own poll on
+  the timer): the core then stops its line (`line_running` 0, or catch-up drew VGA lines into the XGA's frame) and starts
+  its poll again when the XGA lets go. The XGA's "give the VGA its handlers back" is `xga_vga_mapping()`: the core's
+  (`vgacore_restore_mapping()`) on a core card. The core's memory handlers call the XGA's memory size test through
+  `vgacore_xga_write_test`/`_read_test` (set by `xga_init()`), its GR06 64 KB A0000h map turns the XGA off as the old
+  `svga_out()` does, and its 3BAh/3DAh read takes the MCA XGA's 8 ISA cycles. The INMOS card's VGA is
+  `vgacore_init()`ed in `svga_xga_init()` and its ports go to `vgacore_out/in()`; the MCA XGA is on the core whenever its
+  host card is. Display code unchanged. WfW 3.11 needs its own XGA.DRV/VDDXGA.386/V7VGA.3GR (Windows 3.1's VDD under WfW
+  gives "Incorrect system version" at every DOS box). Test: XGA.VgaCore, XGA.VgaCore.OldCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - IBM XGA 2026-12-23.md`.
+  2026-12-22 (branch `vga-p9100`): the Weitek P9100 boards (Diamond Viper SE, DSystems Papilio) on the core (`p9100_core_*`
+  in `vid_p9100.c`; `p9100->core`; the Power 9000 Viper VLB stays on the old code). The timing hook picks the display by
+  CONFIG65 MODESELECT: the W5286 VGA (CR08 bit 7 a 128K-word wrap, SR05 bit 3 or RGB528 71h bit 5 interlace with the
+  vertical counts halved to a field's and the blank end clamped to it, SR05 bit 7 the dual start address from CR1A-1C,
+  GR0C's packed formats) or the native CRTC as `ext.fb` (a CRTC clock one 64-bit word, blanked by SRTCTL bit 5 clear). The
+  RGB525/528 pixel port's formats are the core's `hicolor` fields, SWAP_WORD (72h bit 4) the `fb_map` (`ma ^ 1`), the
+  cursor and the coprocessor's `changedvram` marks the pointer hook. 3A0h-3BFh stay installed on the core; RGB528 palette
+  reads step the core's DAC address back and on again. Old-core bug: VESA 105h (1024x768 interlaced) black below line 512.
+  Windows 98 SE with Weitek's p9x00 2.24 at 800x600x8/32 and 1024x768x16 the same on both cores. Tests: P9100.VgaCore,
+  P9100.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Weitek P9100 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

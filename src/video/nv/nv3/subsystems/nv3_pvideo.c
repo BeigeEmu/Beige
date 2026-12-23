@@ -191,8 +191,9 @@ nv3_pvideo_rgb(int Y, int U, int V)
    on (else each pair's U and V are replicated), converted, drawn where the primary surface holds
    the key colour if keying is on */
 void
-nv3_pvideo_draw(svga_t *svga, int displine)
+nv3_pvideo_line(const nv3_ovl_line_t *l)
 {
+    svga_t  *svga   = &nv3->nvbase.svga;
     uint32_t buf    = nv3->pvideo.shown;
     uint32_t start  = PV(buf ? PV_START1 : PV_START0) & 0x7FFFFC;
     uint32_t pitch  = PV(buf ? PV_PITCH1 : PV_PITCH0) & 0x3FF0;
@@ -203,26 +204,25 @@ nv3_pvideo_draw(svga_t *svga, int displine)
     bool     keyed  = (PV(PV_CONTROL) >> 4) & 1;
     bool     blur   = PV(PV_CTRL_Y) & 1;
     bool     chroma = (PV(PV_CSC_ADJ) >> 16) & 1;
-    int      ox     = svga->overlay_latch.x;
-    int      sy     = displine - svga->y_add;
-    int      line   = sy - svga->overlay_latch.y;
-    int      w      = svga->overlay_latch.cur_xsize;
+    int      ox     = l->ox;
+    int      line   = l->sy - l->oy;
+    int      w      = l->w;
     uint32_t mask   = svga->vram_mask;
-    int      bpp    = svga->bpp;
+    int      bpp    = l->bpp;
     int      bytes  = (bpp + 7) >> 3;
     uint32_t kmask  = (bpp == 8) ? 0xFF : ((bpp == 15) ? 0x7FFF : ((bpp == 16) ? 0xFFFF : 0xFFFFFF));
-    uint32_t fb     = (svga->memaddr_latch << 2) + (uint32_t) sy * (svga->rowoffset << 3);
+    uint32_t fb     = l->fb;
 
     if (line < 0)
         return;
-    if (ox + w > svga->hdisp)
-        w = svga->hdisp - ox;
+    if (ox + w > l->hdisp)
+        w = l->hdisp - ox;
 
     /* the odd field of an interlaced source starts a quarter or half line down ("bob") */
     uint32_t  yf   = (uint32_t) line * ystep + ((((offs >> 4) & 3) == 1) ? 512 : ((((offs >> 4) & 3) == 2) ? 1024 : 0));
     uint32_t  row0 = start + (yf >> 11) * pitch;
     int       fy   = blur ? ((yf >> 3) & 0xFF) : 0;
-    uint32_t *p    = &(svga->monitor->target_buffer->line[displine])[svga->x_add];
+    uint32_t *p    = l->p;
 
     for (int x = (ox < 0) ? -ox : 0; x < w; x++) {
         int sx = ox + x;
@@ -275,4 +275,22 @@ nv3_pvideo_draw(svga_t *svga, int displine)
 
         p[sx] = nv3_pvideo_rgb(Y, U, V);
     }
+}
+
+/* The old core's overlay hook: one line of its target buffer. */
+void
+nv3_pvideo_draw(svga_t *svga, int displine)
+{
+    nv3_ovl_line_t l;
+    int            sy = displine - svga->y_add;
+
+    l.p     = &(svga->monitor->target_buffer->line[displine])[svga->x_add];
+    l.sy    = sy;
+    l.ox    = svga->overlay_latch.x;
+    l.oy    = svga->overlay_latch.y;
+    l.w     = svga->overlay_latch.cur_xsize;
+    l.hdisp = svga->hdisp;
+    l.bpp   = svga->bpp;
+    l.fb    = (svga->memaddr_latch << 2) + (uint32_t) sy * (svga->rowoffset << 3);
+    nv3_pvideo_line(&l);
 }

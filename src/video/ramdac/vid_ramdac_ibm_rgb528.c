@@ -823,7 +823,14 @@ ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
         case 0x00: /* Palette Write Index Register (RS value = 0000) */
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-            temp = vgacore_pal_in(addr, svga);
+            if (svga->vgacore && (rs == 0x01)) {
+                /* Beige: the address is kept one further on (the read index above), and
+                   the core reads at the address itself (as the Bt48x model does). */
+                svga->dac_addr = (svga->dac_addr - 1) & 0xff;
+                temp           = vgacore_in(addr, svga);
+                svga->dac_addr = (svga->dac_addr + 1) & 0x3ff;
+            } else
+                temp = vgacore_pal_in(addr, svga);
             break;
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
             temp = svga->dac_addr & 0xff;

@@ -25,6 +25,7 @@ int       timer_cb_active;
 uint128_t timer_cb_ts;
 uint64_t  TIMER_USEC = 1ULL << 32;
 double    cpuclock   = 33333333.0;
+double    isa_timing;
 int       disable_doubling;
 int       vga_legacy_core;
 int       enable_overscan = 1;
@@ -1014,6 +1015,47 @@ test_card_hooks(void)
     CHECK(vgacore_char_ma(&sv, 1) == c->ma_line + 1, "address counter of character 1");
     CHECK(vgacore_char_cell(&sv, c->hdispend) == NULL, "no cell past the display");
     c->line_render = NULL;
+}
+
+static double bad_hz;
+static double
+bad_clock(svga_t *svga, int sel)
+{
+    (void) svga;
+    (void) sel;
+    return bad_hz;
+}
+
+/* A clock generator that answers infinity or NaN (a PLL with a divider of 0,
+   the 9FX 771's RGB528 at power-on): the core keeps its last clock, so lines
+   keep their length and the emulation does not crawl. */
+static void
+test_bad_clock(void)
+{
+    vgacore_t *c;
+    uint64_t   ticks;
+    double     dot;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c     = CORE(&sv);
+    ticks = c->char_ticks;
+    dot   = c->dot_clock;
+    c->clock_hz = bad_clock;
+    bad_hz = INFINITY;
+    vgacore_recalctimings(&sv);
+    CHECK(c->dot_clock == dot, "an infinite clock keeps the last: %f Hz (was %f)", c->dot_clock, dot);
+    CHECK(c->char_ticks == ticks, "and the character time: %llu (was %llu)", (unsigned long long) c->char_ticks, (unsigned long long) ticks);
+    bad_hz = NAN;
+    vgacore_recalctimings(&sv);
+    CHECK(c->dot_clock == dot, "a NaN clock keeps the last: %f Hz", c->dot_clock);
+    bad_hz = 5.0e12;
+    vgacore_recalctimings(&sv);
+    CHECK(c->dot_clock == dot, "a 5 THz clock keeps the last: %f Hz", c->dot_clock);
+    bad_hz = 40000000.0;
+    vgacore_recalctimings(&sv);
+    CHECK(c->dot_clock == 40000000.0, "a real clock is taken again: %f Hz", c->dot_clock);
+    c->clock_hz = NULL;
 }
 
 static int ven_on;
@@ -3536,6 +3578,7 @@ main(void)
     test_random();
     test_core_choice();
     test_card_hooks();
+    test_bad_clock();
     test_svga_banks();
     test_mach32();
 

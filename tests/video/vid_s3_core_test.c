@@ -2042,6 +2042,22 @@ test_regs(void)
         hdr(0x00);
         CHECK(hdr_in() == 0x00, "DAC command reads %02x", hdr_in());
     }
+    /* The palette reads back at the entry asked for, on from it, and round from 255 to 0
+       (the RGB528 keeps its read index one entry further on). */
+    for (int n = 0; n < 2; n++) {
+        const int first = n ? 255 : 5;
+
+        out(0x3c8, first);
+        for (int i = 0; i < 6; i++)
+            out(0x3c9, 0x11 + i);
+        out(0x3c7, first);
+        for (int i = 0; i < 6; i++) {
+            const int v = in(0x3c9) & 0x3f;
+
+            CHECK(v == 0x11 + i, "palette %d byte %d reads %02x", first, i, v);
+        }
+    }
+    setup_regs(); /* the palette the pictures are drawn with */
 }
 
 int

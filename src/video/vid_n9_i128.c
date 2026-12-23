@@ -178,6 +178,8 @@ typedef struct n9_t {
     uint32_t io_base;
     int      io_mapped;
     int      vga_io_mapped;
+    uint16_t vga_io_base; /* the VGA's ports while mapped: 3C0h-3DFh, on the new core 3B0h-3DFh */
+    uint16_t vga_io_len;
 
     uint32_t vram_size;
     uint32_t vram_mask;
@@ -294,6 +296,14 @@ typedef struct n9_t {
     int dac528;
 
     n9_3d_ctx_t e3d; /* the 3D engine (vid_n9_i128_3d.c) */
+
+    /* Beige: on the new VGA core (vid_vga_core.c), with its hooks below. */
+    int      core;
+    uint32_t core_pitch;   /* DB_PTCH as the frame's lines step */
+    int      core_zoom;    /* CRT_ZOOM's line repeat (lines a buffer row shows, less 1) */
+    int      core_cursor;  /* the DAC's pointer, latched with the frame: on */
+    int      core_frame;   /* the core's frame the pointer was latched for */
+    uint32_t core_lat_adr; /* the frame's start (DB_ADR), for stereo and the line repeat */
 } n9_t;
 
 static inline n9_3d_ctx_t *n9_3d(n9_t *n9);
@@ -529,6 +539,24 @@ n9_s2x_vga_in(uint16_t addr, void *priv)
     return ret;
 }
 
+static void n9_pictures(n9_t *n9);
+
+/* On the new VGA core, after a DAC write: the DAC's width (RGB52x Misc Control 2 bit 2, TVP3025
+   MCCR 1Eh bit 3) holds from the next palette write on, not from the next mode calculation. The
+   palette's index needs nothing here: the RGB52x model keeps it for the core. */
+static void
+n9_core_dac(n9_t *n9, int rs)
+{
+    svga_t *svga = &n9->svga;
+
+    if (rs >= 4) {
+        if (n9->type == N9_I128)
+            n9_pictures(n9);
+        else
+            vgacore_set_ramdac_type(svga, (ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x71) & 0x04) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    }
+}
+
 static void
 n9_dac_write(n9_t *n9, int rs, uint8_t val)
 {
@@ -537,6 +565,8 @@ n9_dac_write(n9_t *n9, int rs, uint8_t val)
     rs &= 0x0f;
     if (n9->type == N9_I128) {
         n9_tvp_write(n9, rs, val);
+        if (n9->core)
+            n9_core_dac(n9, rs);
         return;
     }
     if (rs >= 8)
@@ -551,6 +581,8 @@ n9_dac_write(n9_t *n9, int rs, uint8_t val)
         return;
     }
     ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
+    if (n9->core)
+        n9_core_dac(n9, rs);
 }
 
 static uint8_t
@@ -569,6 +601,68 @@ n9_dac_read(n9_t *n9, int rs)
 /* ------------------------------------------------------------------------ */
 /* VGA core.                                                                 */
 /* ------------------------------------------------------------------------ */
+/* On the new VGA core: the CRTC index has 6 bits and 20h-3Fh decode nothing (no extended
+   CRTC registers: the old code's reading); the DAC's ports only with VGA_CTRL's VDE; the A0000
+   window stays gated by VGA_CTRL after a GR06 or Misc Output write. */
+static void
+n9_core_out(n9_t *n9, uint16_t addr, uint8_t val)
+{
+    svga_t  *svga = &n9->svga;
+    uint16_t a    = addr;
+
+    if (((a & 0xfff0) == 0x3d0 || (a & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        a ^= 0x60;
+    switch (a) {
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (!(n9->vga_ctrl & VC_VDE))
+                return;
+            ibm_rgb528_ramdac_out(a, 0, val, svga->ramdac, svga);
+            n9_core_dac(n9, a & 3);
+            return;
+        case 0x3d4:
+            val &= 0x3f;
+            break;
+        case 0x3d5:
+            if (svga->crtcreg & 0x20)
+                return;
+            break;
+        default:
+            break;
+    }
+    vgacore_out(addr, val, svga);
+    if (((a == 0x3cf) && (svga->gdcaddr == 6)) || (a == 0x3c2))
+        n9_update_mappings(n9);
+}
+
+static uint8_t
+n9_core_in(n9_t *n9, uint16_t addr)
+{
+    svga_t  *svga = &n9->svga;
+    uint16_t a    = addr;
+
+    if (((a & 0xfff0) == 0x3d0 || (a & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+        a ^= 0x60;
+    switch (a) {
+        case 0x3c6:
+        case 0x3c7:
+        case 0x3c8:
+        case 0x3c9:
+            if (!(n9->vga_ctrl & VC_VDE))
+                return 0xff;
+            return ibm_rgb528_ramdac_in(a, 0, svga->ramdac, svga);
+        case 0x3d5:
+            if (svga->crtcreg & 0x20)
+                return 0xff;
+            break;
+        default:
+            break;
+    }
+    return vgacore_in(addr, svga);
+}
+
 static void
 n9_vga_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -577,6 +671,10 @@ n9_vga_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t old;
 
     n9_3d_done(n9); /* the VGA's own memory paths do not look at the 3D batch */
+    if (n9->core) {
+        n9_core_out(n9, addr, val);
+        return;
+    }
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -635,6 +733,8 @@ n9_vga_in(uint16_t addr, void *priv)
     svga_t *svga = &n9->svga;
     uint8_t ret;
 
+    if (n9->core)
+        return n9_core_in(n9, addr);
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -761,6 +861,74 @@ n9_tvp_bpp(void *ramdac)
     }
 }
 
+/* Whether 15/16/24/32 bpp pixels go through the palette (indirect colour, sparse: each field
+   indexes its palette from the top bits, the low ones 0), as the core's hicolor_lut 1 does.
+   RGB52x: 16 BPP Control (0Ch) bits 7:6 B16 DCOL 00 with bit 0 SPR/CNT 0, 24 BPP Packed Control
+   (0Dh) bit 0 0, 32 BPP Control (0Eh) bits 1:0 B32 DCOL 00 (RGB526 5.5); TVP3025: MCR1 bit 6, true
+   colour through the palettes (TVP3020 2.6). Contiguous addressing and dynamic bypass are shown
+   direct (open item). Gives the core's hicolor_lut: 1 sparse with the low index bits 0 (ZIB); 2 at
+   15/16 bpp with 16 BPP Control bit 2 ZIB/LIN set, which is undefined there: taken as
+   the direct path's LIN fill, the top bits repeated (inferred: Number Nine's Win9x driver sets 06h
+   with an identity palette, where ZIB would make its white 248,252,248). The T2R4's DAC is its
+   own, programmed as an RGB52x but undocumented: at 15/16 bpp it is taken as direct
+   whatever 0Ch says (inferred: Number Nine's REV4 driver also sets 06h but loads no ramp, and its
+   desktop is right only so -- as the old core shows it). */
+static int
+n9_core_indirect(n9_t *n9, int bpp)
+{
+    void *r = n9->svga.ramdac;
+
+    if (n9->type == N9_I128)
+        return !!(tvp3020_get_indexed(r, 0x18) & 0x40);
+    if (bpp <= 16) {
+        const uint8_t v = ibm_rgb528_ramdac_get_indexed(r, 0x0c);
+
+        if ((n9->type == N9_T2R4) || (v & 0xc0) || (v & 0x01))
+            return 0;
+        return (v & 0x04) ? 2 : 1;
+    }
+    if (bpp == 24)
+        return !(ibm_rgb528_ramdac_get_indexed(r, 0x0d) & 0x01);
+    return !(ibm_rgb528_ramdac_get_indexed(r, 0x0e) & 0x03);
+}
+
+/* Series 1 and Series 2 EXTVGA: one picture reaches the monitor, the CL-GD5424's through the
+   DAC's VGA port or the I128's; the other svga is kept from drawing (override). */
+static void
+n9_pictures(n9_t *n9)
+{
+    svga_t *svga = &n9->svga;
+    int     vga;
+
+    if ((n9->type != N9_I128) && !n9->extvga)
+        return;
+    vga = svga->ramdac ? n9_vga_shown(n9) : 1;
+    if (n9->clsvga && (n9->clsvga->override != !vga)) {
+        n9->clsvga->override = !vga;
+        if (vga) {
+            n9->clsvga->fullchange = n9->clsvga->monitor->mon_changeframecount;
+            if (n9->clsvga->vgacore)
+                vgacore_invalidate(n9->clsvga);
+        }
+    }
+    if (svga->override != vga) {
+        svga->override = vga;
+        if (!vga) {
+            svga->fullchange = svga->monitor->mon_changeframecount;
+            if (n9->core)
+                vgacore_invalidate(svga);
+        }
+    }
+    if (svga->ramdac && (n9->type == N9_I128)) {
+        int t = (tvp3020_get_indexed(svga->ramdac, 0x1e) & 0x08) ? RAMDAC_8BIT : RAMDAC_6BIT;
+
+        if (n9->core)
+            vgacore_set_ramdac_type(svga, t);
+        else
+            svga->ramdac_type = t;
+    }
+}
+
 static void
 n9_recalctimings(svga_t *svga)
 {
@@ -776,32 +944,10 @@ n9_recalctimings(svga_t *svga)
     double         freq;
 
     svga->interlace = 0;
-
-    if ((n9->type == N9_I128) || n9->extvga) {
-        /* Series 1: one picture reaches the monitor, the CL-GD5424's through
-           the TVP3025's VGA port or the I128's; the other svga is kept from
-           drawing (override). Series 2 EXTVGA: the same, through the RGB526's
-           VGA port. */
-        int vga = svga->ramdac ? n9_vga_shown(n9) : 1;
-
-        if (n9->clsvga && (n9->clsvga->override != !vga)) {
-            n9->clsvga->override = !vga;
-            if (vga) {
-                n9->clsvga->fullchange = n9->clsvga->monitor->mon_changeframecount;
-                if (n9->clsvga->vgacore)
-                    vgacore_invalidate(n9->clsvga);
-            }
-        }
-        if (svga->override != vga) {
-            svga->override = vga;
-            if (!vga)
-                svga->fullchange = svga->monitor->mon_changeframecount;
-        }
-        if (svga->ramdac && (n9->type == N9_I128))
-            svga->ramdac_type = (tvp3020_get_indexed(svga->ramdac, 0x1e) & 0x08) ? RAMDAC_8BIT : RAMDAC_6BIT;
-    }
+    n9_pictures(n9);
 
     if (n9_vga_shown(n9)) {
+
         /* The VGA core drives the DAC. */
         svga->hoverride        = 0;
         svga->native_crtc      = 0;
@@ -988,6 +1134,287 @@ n9_recalctimings(svga_t *svga)
            (n9->type == N9_I128) ? tvp3020_get_indexed(svga->ramdac, 0x1b) : ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70));
 }
 
+/* ------------------------------------------------------------------------ */
+/* The new VGA core's hooks (vid_vga_core.c).                                */
+/* ------------------------------------------------------------------------ */
+
+/* The VGA's dot clocks (Misc Output bits 2-3): the RGB52x's (its PLL, or its
+   reference); the Series 1's VGA is the CL-GD5424, this svga never shows it. */
+static double
+n9_core_clock(svga_t *svga, int sel)
+{
+    n9_t *n9 = (n9_t *) svga->priv;
+    float f;
+
+    if ((n9->type == N9_I128) || !svga->clock_gen)
+        return (sel & 1) ? 28322000.0 : 25175000.0;
+    f = ibm_rgb528_getclock(sel, svga->clock_gen);
+    if (!(f >= 1000000.0f) || (f > 1000000000.0f))
+        return (sel & 1) ? 28322000.0 : 25175000.0;
+    return f;
+}
+
+/* The pixel clock of the I128's own CRT (the DAC's PLL), as the old code. */
+static double
+n9_core_pixclk(n9_t *n9)
+{
+    double freq;
+
+    if (n9->type == N9_I128)
+        freq = tvp3025_getclock(n9->svga.ramdac);
+    else
+        freq = ibm_rgb528_getclock(2, n9->svga.clock_gen);
+    if (!(freq >= 1000000.0) || (freq > 1000000000.0)) /* PLL not programmed yet */
+        freq = 25175000.0;
+    return freq;
+}
+
+/* The core's timing from the I128's CRT registers (rules report, CRT): the horizontal values
+   count VCLKs of n9_pixels_per_vclk() pixels each, the vertical ones lines. The core counts
+   8-pixel characters; what a line has past whole characters goes in ext.line_adj. */
+static void
+n9_core_timing(svga_t *svga)
+{
+    n9_t           *n9 = (n9_t *) svga->priv;
+    vgacore_t      *c  = (vgacore_t *) svga->vgacore;
+    const uint32_t *g  = n9->gregs;
+    int             bpp;
+    int             ppc;
+    int             hac;
+    int             hbl;
+    int             hfp;
+    int             hs;
+    int             vac;
+    int             vbl;
+    int             vfp;
+    int             vs;
+    int             sh;
+    int             hsft;
+    int             pact;
+    int             ptot;
+    int             vtot;
+    int             vss;
+    double          freq;
+
+    if (!svga->ramdac)
+        return; /* svga_init(), before the RAMDAC is there */
+
+    n9_pictures(n9);
+
+    /* The DAC's width, as the RGB52x's Misc Control 2 bit 2 sets it (the Series 1's TVP3025:
+       n9_pictures()). */
+    if (n9->type != N9_I128)
+        vgacore_set_ramdac_type(svga, (ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x71) & 0x04) ? RAMDAC_8BIT : RAMDAC_6BIT);
+
+    if (n9_vga_shown(n9))
+        return; /* the VGA's CRTC, as IBM's */
+
+    if (n9->type == N9_I128)
+        bpp = n9_tvp_bpp(svga->ramdac);
+    else
+        bpp = ibm_rgb528_ramdac_get_port_bpp(svga->ramdac);
+    if (bpp < 8)
+        bpp = 8;
+    ppc = n9_pixels_per_vclk(n9, bpp);
+
+    hac = g[G_CRT_HAC >> 2] & 0x3fff;
+    hbl = g[G_CRT_HBL >> 2] & 0x3fff;
+    hfp = g[G_CRT_HFP >> 2] & 0x3fff;
+    hs  = g[G_CRT_HS >> 2] & 0x3fff;
+    vac = g[G_CRT_VAC >> 2] & 0xfff;
+    vbl = g[G_CRT_VBL >> 2] & 0xfff;
+    vfp = g[G_CRT_VFP >> 2] & 0xfff;
+    vs  = g[G_CRT_VS >> 2] & 0xfff;
+
+    /* CRT_ZOOM 19:16 HSFT: every horizontal value shifted right, each pixel shown that many
+       times wide (the old code's reading). The core repeats a dot twice at most: 4x and up
+       show 2x (open item). */
+    hsft = (g[G_CRT_ZOOM >> 2] >> 16) & 0x0f;
+    sh   = (hsft >= 0x0f) ? 4 : (hsft >= 0x07) ? 3 : (hsft >= 0x03) ? 2 : (hsft >= 0x01) ? 1 : 0;
+    n9->hzoom = 1 << sh;
+    hac >>= sh;
+    hbl >>= sh;
+    hfp >>= sh;
+    hs  >>= sh;
+
+    n9->stereo    = !!(g[G_CRT_1CON >> 2] & 0x40000000);
+    n9->core_zoom = n9->stereo ? 0 : (g[G_CRT_ZOOM >> 2] & 0x0f);
+    n9->core_pitch = g[G_DB_PTCH >> 2] & 0xfffff0;
+    /* A recalculation takes DB_ADR at once, as the old code's (svga->memaddr_latch). */
+    n9->core_lat_adr = g[G_DB_ADR >> 2] & 0x1fffff0;
+
+    freq = n9_core_pixclk(n9);
+    svga->bpp = bpp;
+
+    if ((hac <= 0) || (vac <= 0) || (vbl <= 0) || (hbl <= 0)) {
+        /* No timing yet: a blank 640x480 at 25.175 MHz, as the old code. */
+        hac  = 80;
+        hbl  = 20;
+        hfp  = 2;
+        hs   = 12;
+        ppc  = 8;
+        vac  = 480;
+        vbl  = 45;
+        vfp  = 10;
+        vs   = 2;
+        freq = 25175000.0;
+        n9->hzoom     = 1;
+        n9->stereo    = 0;
+        n9->core_zoom = 0;
+        c->ext.blank  = 1;
+    } else
+        c->ext.blank = !(g[G_CRT_1CON >> 2] & 0x40); /* CRT_1CON bit 6: the display on */
+
+    pact = hac * ppc;
+    ptot = (hac + hbl) * ppc;
+    c->dots       = 8;
+    c->dot_div    = (n9->hzoom > 1) ? 2 : 1;
+    c->dot_clock  = freq; /* the output dot rate: a zoomed pixel is dot_div dots */
+    c->skew       = 0;
+    c->ext.hmul   = 0;
+    c->htotal     = ptot >> 3;
+    c->hdispend   = (pact + 7) >> 3;
+    if (c->hdispend > c->htotal)
+        c->hdispend = c->htotal;
+    c->ext.line_adj  = (ptot - (c->htotal << 3)) * c->dot_div;
+    c->hblank_start  = c->hdispend;
+    c->hblank_end    = 0;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start   = ((hac + hfp) * ppc) >> 3;
+    c->hsync_end     = (c->hsync_start + ((hs * ppc) >> 3)) & 0x1f;
+    svga->clock      = (cpuclock * (double) (1ULL << 32)) / freq;
+
+    /* Vertical: lines. The sync starts VFP lines into the blank, CRT_VS lines long (the core
+       sees 16 at most); a front porch past the frame's end wraps into the next frame (the old
+       code's reading). CRT_1CON bit 3 INL: the counts are a field's (CRT_VAC "Vertical Field
+       Active"), two fields interleaved. */
+    vtot = vac + vbl;
+    vss  = vac + vfp;
+    if (vss >= vtot)
+        vss %= vtot;
+    if (vs < 1)
+        vs = 1;
+    c->vtotal          = vtot;
+    c->vdispend        = vac;
+    c->vblank_start    = vac - 1; /* the core's VGA blanking starts a line after */
+    c->vblank_end      = vtot - 1;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = vss;
+    c->vsync_end       = (vss + vs) & 0x0f;
+    c->line_compare    = 0xffff;
+    c->ext.ilace       = (g[G_CRT_1CON >> 2] & 0x08) && !n9->stereo;
+    c->dscan           = (n9->core_zoom == 1);
+    /* The rest of the old code's frame events: n9_line_callback's sync status and HB_INT. */
+    n9->vs_line  = vss;
+    n9->vs_lines = vs;
+
+    c->ext.fb         = 1;
+    c->ext.spare_disp = 1;
+    c->ext.fb_start   = n9->core_lat_adr;
+    c->ext.fb_step    = n9->core_pitch;
+    c->ext.pix8       = 3;
+    c->ext.hicolor    = (bpp > 8) ? bpp : 0;
+    c->ext.hicolor_lut = (bpp > 8) ? n9_core_indirect(n9, bpp) : 0;
+    c->ext.no_pas     = 1;
+    c->ext.own_border = 1;
+    c->ext.border_rgb = 0;
+    svga->vram_display_mask = n9->vram_mask;
+}
+
+/* The DAC's pointer (RGB52x, TVP3025), latched once a frame. */
+static void
+n9_core_cursor(n9_t *n9, int row)
+{
+    svga_t          *svga = &n9->svga;
+    const vgacore_t *c    = (const vgacore_t *) svga->vgacore;
+    const int        dpp  = c->dot_div;
+    const int        size = svga->dac_hwcursor_latch.cur_xsize;
+    uint32_t         buf[64];
+
+    if ((size <= 0) || (size > 64))
+        return;
+    for (int i = 0; i < size; i++) {
+        const int       d    = (svga->dac_hwcursor_latch.x + i) * dpp;
+        const uint32_t *cell = (d >= 0) ? vgacore_char_cell(svga, d / (c->dots * c->dot_div)) : NULL;
+
+        buf[i] = cell ? cell[d % (c->dots * c->dot_div)] : 0;
+    }
+    if (n9->type == N9_I128)
+        tvp3020_cursor_line(svga, row, 0, buf, size);
+    else
+        ibm_rgb528_cursor_line(svga, row, 0, buf, size);
+    for (int i = 0; i < size; i++) {
+        for (int j = 0; j < dpp; j++) {
+            const int d    = (svga->dac_hwcursor_latch.x + i) * dpp + j;
+            uint32_t *cell = (d >= 0) ? vgacore_char_cell(svga, d / (c->dots * c->dot_div)) : NULL;
+
+            if (cell)
+                cell[d % (c->dots * c->dot_div)] = buf[i];
+        }
+    }
+}
+
+/* Every display line: the DAC's pointer; and in the I128's picture, the line's address for
+   CRT_ZOOM's line repeat past 2 and for line sequential stereo (CRT_1CON SM: output lines
+   alternate between DB_ADR and DB_ADR2, each buffer's rows taken once), which the core's own
+   frame-buffer addressing does not have. */
+static int
+n9_core_pointer(svga_t *svga, int line, int draw)
+{
+    n9_t      *n9  = (n9_t *) svga->priv;
+    vgacore_t *c   = (vgacore_t *) svga->vgacore;
+    int        own = 0;
+    int        drow;
+    int        cur;
+
+    if (n9->core_frame != c->frame) {
+        n9->core_frame              = c->frame;
+        svga->dac_hwcursor_latch    = svga->dac_hwcursor;
+        n9->core_cursor             = svga->dac_hwcursor_latch.ena;
+    }
+    if (c->ext.fb && (n9->stereo || (n9->core_zoom > 1))) {
+        own = 1;
+        if (!draw) {
+            uint32_t a;
+
+            if (n9->stereo)
+                a = ((c->vc & 1) ? (n9->gregs[G_DB_ADR2 >> 2] & 0x1fffff0) : c->fb_latch) + (uint32_t) (c->vc >> 1) * n9->core_pitch;
+            else
+                a = c->fb_latch + (uint32_t) (c->vc / (n9->core_zoom + 1)) * n9->core_pitch;
+            c->ma_line  = (a & n9->vram_mask) >> 2;
+            c->line_pan = a & 3;
+        }
+    }
+    drow = line - svga->dac_hwcursor_latch.y;
+    cur  = n9->core_cursor && (drow >= 0) && (drow < svga->dac_hwcursor_latch.cur_ysize);
+    if (draw && cur)
+        n9_core_cursor(n9, drow);
+    return cur || own;
+}
+
+/* The display start (DB_ADR) for the frame the core starts next. */
+static void
+n9_core_start(n9_t *n9, uint32_t a)
+{
+    vgacore_t *c = (vgacore_t *) n9->svga.vgacore;
+
+    n9->core_lat_adr = a;
+    c->ext.fb_start  = a;
+}
+
+/* The line the beam is on. */
+static int
+n9_beam_line(n9_t *n9)
+{
+    int hc;
+    int vc;
+
+    if (!n9->core)
+        return n9->svga.vc;
+    vgacore_beam(&n9->svga, &hc, &vc);
+    return vc;
+}
+
 /* Series 4 PCI bus master status write: on an edge
    of a status bit that PCI_BMTM (RBASE_I E4h) leaves unmasked (mask bit 0),
    the chip writes the status dword, bit 31 set, to PCI_BMWA (E0h) in system
@@ -1012,6 +1439,15 @@ n9_recalctimings(svga_t *svga)
 static inline int
 n9_in_vblank(const svga_t *svga)
 {
+    const n9_t *n9 = (const n9_t *) svga->priv;
+
+    if (n9->core) {
+        int hc;
+        int vc;
+
+        vgacore_beam((svga_t *) svga, &hc, &vc);
+        return vc >= svga->dispend;
+    }
     return svga->vc >= svga->dispend;
 }
 
@@ -1071,7 +1507,12 @@ n9_vblank_start(svga_t *svga)
     /* Display start address and source select are taken at vertical blank. */
     if (n9->db_adr_pending) {
         n9->db_adr_pending = 0;
-        if (!n9_vga_shown(n9)) {
+        if (!n9_vga_shown(n9) && n9->core) {
+            /* The core latches ext.fb_start at the sync, which may come before the blank (a
+               front porch that wraps): the frame's start is set here as well. */
+            n9_core_start(n9, n9->gregs[G_DB_ADR >> 2] & 0x1fffff0);
+            ((vgacore_t *) svga->vgacore)->fb_latch = n9->core_lat_adr;
+        } else if (!n9_vga_shown(n9)) {
             uint32_t a = n9->gregs[G_DB_ADR >> 2] & 0x1fffff0;
 
             /* A flip shows lines the change tracking knows nothing of:
@@ -1157,7 +1598,18 @@ n9_update_irq(n9_t *n9)
 static inline void
 n9_vram_dirty(n9_t *n9, uint32_t addr)
 {
+    if (n9->core) {
+        vgacore_mark(&n9->svga, addr & n9->vram_mask);
+        return;
+    }
     n9->svga.changedvram[(addr & n9->vram_mask) >> 12] = n9->svga.monitor->mon_changeframecount;
+}
+
+/* The 3D engine's changes, for the new VGA core. */
+static void
+n9_core_mark(void *svga, uint32_t addr)
+{
+    vgacore_mark((svga_t *) svga, addr);
 }
 
 /* The 3D engine's view of the card, as it is now (svga.vram moves when the
@@ -1168,8 +1620,10 @@ n9_3d(n9_t *n9)
     n9_3d_ctx_t *c = &n9->e3d;
 
     c->vram        = n9->svga.vram;
-    c->changedvram = n9->svga.changedvram;
+    c->changedvram = n9->core ? NULL : n9->svga.changedvram;
     c->framecount  = n9->svga.monitor ? n9->svga.monitor->mon_changeframecount : 0;
+    c->core        = n9->core ? &n9->svga : NULL;
+    c->mark        = n9_core_mark;
     return c;
 }
 
@@ -2956,7 +3410,7 @@ n9_g_read(n9_t *n9, uint32_t off)
         case G_CRT_LCNT: {
             int vbl = n9->gregs[G_CRT_VBL >> 2] & 0xfff;
             int vac = n9->gregs[G_CRT_VAC >> 2] & 0xfff;
-            int vc  = svga->vc;
+            int vc  = n9_beam_line(n9);
 
             /* Zero at the start of vertical blank. */
             ret = (vc >= vac) ? (vc - vac) : (vc + vbl);
@@ -3003,7 +3457,15 @@ n9_g_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
                frame late, and a HAL that flips in the blank then drew into
                the buffer on screen (DDTEST at 16/32 bpp: a row of the
                cleared background across its fills). */
-            if (!n9_vga_shown(n9) && (svga->vc >= svga->dispend) && (svga->vc < svga->vsyncstart)) {
+            if (n9->core) {
+                /* In the blank before the core's start latch (at the sync): this frame's. */
+                int vc = n9_beam_line(n9);
+
+                if (!n9_vga_shown(n9) && (vc >= svga->dispend) && (vc < svga->vsyncstart)) {
+                    n9_core_start(n9, val & 0x1fffff0);
+                    n9->db_adr_pending = 0;
+                }
+            } else if (!n9_vga_shown(n9) && (svga->vc >= svga->dispend) && (svga->vc < svga->vsyncstart)) {
                 uint32_t a = val & 0x1fffff0;
 
                 if (a != svga->memaddr_latch)
@@ -3015,8 +3477,21 @@ n9_g_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
         case G_DB_ADR2:
             n9->gregs[off >> 2] = val & 0x1ffffff;
             svga->fullchange    = svga->monitor->mon_changeframecount;
+            if (n9->core) {
+                vgacore_catch_up(svga);
+                vgacore_invalidate(svga);
+            }
             break;
         case G_DB_PTCH:
+            if (n9->core) {
+                /* The frame buffer's pitch: lines from the next one on. */
+                vgacore_catch_up(svga);
+                n9->core_pitch = val & 0xfffff0;
+                if (!n9_vga_shown(n9))
+                    ((vgacore_t *) svga->vgacore)->ext.fb_step = n9->core_pitch;
+                vgacore_invalidate(svga);
+                break;
+            }
             if (!n9_vga_shown(n9))
                 svga->rowoffset = val & 0xfffff0;
             svga->fullchange = svga->monitor->mon_changeframecount;
@@ -3025,8 +3500,11 @@ n9_g_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
         case G_CRT_ZOOM:
         case G_CRT_1CON:
         case G_CRT_2CON:
-            if (old != val)
+            if (old != val) {
+                if (n9->core)
+                    vgacore_catch_up(svga);
                 svga_recalctimings(svga);
+            }
             break;
         default:
             break;
@@ -3250,7 +3728,7 @@ n9_blk_readb(uint32_t addr, void *priv)
     uint32_t v  = n9_blk_readl_int(n9, addr & ~3, &hit);
 
     if (!hit)
-        return n9_blk_vga(n9, addr) ? svga_read(addr, &n9->svga) : 0xff;
+        return n9_blk_vga(n9, addr) ? (n9->core ? vgacore_read(addr, &n9->svga) : svga_read(addr, &n9->svga)) : 0xff;
     return v >> ((addr & 3) << 3);
 }
 
@@ -3262,7 +3740,7 @@ n9_blk_readw(uint32_t addr, void *priv)
     uint32_t v  = n9_blk_readl_int(n9, addr & ~3, &hit);
 
     if (!hit)
-        return n9_blk_vga(n9, addr) ? svga_readw(addr, &n9->svga) : 0xffff;
+        return n9_blk_vga(n9, addr) ? (n9->core ? vgacore_readw(addr, &n9->svga) : svga_readw(addr, &n9->svga)) : 0xffff;
     return v >> ((addr & 2) << 3);
 }
 
@@ -3274,7 +3752,7 @@ n9_blk_readl(uint32_t addr, void *priv)
     uint32_t v  = n9_blk_readl_int(n9, addr & ~3, &hit);
 
     if (!hit)
-        return n9_blk_vga(n9, addr) ? svga_readl(addr, &n9->svga) : 0xffffffff;
+        return n9_blk_vga(n9, addr) ? (n9->core ? vgacore_readl(addr, &n9->svga) : svga_readl(addr, &n9->svga)) : 0xffffffff;
     return v;
 }
 
@@ -3285,7 +3763,7 @@ n9_blk_writeb(uint32_t addr, uint8_t val, void *priv)
     int   sh = (addr & 3) << 3;
 
     if (!n9_blk_write_int(n9, addr & ~3, (uint32_t) val << sh, 0xffu << sh) && n9_blk_vga(n9, addr))
-        svga_write(addr, val, &n9->svga);
+        (n9->core ? vgacore_write : svga_write)(addr, val, &n9->svga);
 }
 
 static void
@@ -3295,7 +3773,7 @@ n9_blk_writew(uint32_t addr, uint16_t val, void *priv)
     int   sh = (addr & 2) << 3;
 
     if (!n9_blk_write_int(n9, addr & ~3, (uint32_t) val << sh, 0xffffu << sh) && n9_blk_vga(n9, addr))
-        svga_writew(addr, val, &n9->svga);
+        (n9->core ? vgacore_writew : svga_writew)(addr, val, &n9->svga);
 }
 
 static void
@@ -3304,7 +3782,7 @@ n9_blk_writel(uint32_t addr, uint32_t val, void *priv)
     n9_t *n9 = (n9_t *) priv;
 
     if (!n9_blk_write_int(n9, addr & ~3, val, 0xffffffff) && n9_blk_vga(n9, addr))
-        svga_writel(addr, val, &n9->svga);
+        (n9->core ? vgacore_writel : svga_writel)(addr, val, &n9->svga);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -3351,13 +3829,17 @@ n9_update_mappings(n9_t *n9)
 
     /* VGA. */
     if (n9->vga_io_mapped) {
-        io_removehandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
+        io_removehandler(n9->vga_io_base, n9->vga_io_len, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 0;
     }
     if ((n9->type == N9_I128) || n9->extvga)
         vga = 0; /* Series 1, Series 2 EXTVGA: the CL-GD5424 is the VGA */
     if (io && vga) {
-        io_sethandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
+        /* On the new core 3B0h-3BFh too: the core decodes the mono CRTC itself (the old svga
+           code moves its own handler at each Misc Output write). */
+        n9->vga_io_base = n9->core ? 0x03b0 : 0x03c0;
+        n9->vga_io_len  = n9->core ? 0x0030 : 0x0020;
+        io_sethandler(n9->vga_io_base, n9->vga_io_len, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 1;
     }
     if (mem && vga && (n9->vga_ctrl & VC_MEM_EN)) {
@@ -3593,7 +4075,8 @@ n9_init(const device_t *info)
 
     video_inform_card(&n9->svga.timing, n9->agp ? &timing_n9_agp : &timing_n9_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
-    svga_init(info, &n9->svga, n9, n9->vram_size, n9_recalctimings, n9_vga_in, n9_vga_out, NULL, NULL);
+    n9->core = !vgacore_legacy_forced();
+    svga_init(info, &n9->svga, n9, n9->vram_size, n9->core ? NULL : n9_recalctimings, n9_vga_in, n9_vga_out, NULL, NULL);
     svga                    = &n9->svga;
     svga->decode_mask       = n9->vram_mask;
     svga->vram_display_mask = n9->vram_mask;
@@ -3616,6 +4099,20 @@ n9_init(const device_t *info)
         svga->getclock          = ibm_rgb528_getclock;
         svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
         ibm_rgb528_ramdac_set_ref_clock(svga->ramdac, svga, (n9->type == N9_T2R4) ? 37500000.0f : 25175000.0f);
+    }
+    if (n9->core) {
+        /* The new VGA core: the internal VGA (Series 2 to 4; chain 4 packed, as the frame buffer
+           the memory windows reach) and the I128's own CRT (its timing hook). No VGA interrupt:
+           the chip's INTA is GINTP's and the drawing engine's. */
+        vgacore_t *c;
+
+        vgacore_init(svga, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
+        c              = (vgacore_t *) svga->vgacore;
+        c->clock_hz    = n9_core_clock;
+        c->timing_hook = n9_core_timing;
+        c->pointer     = n9_core_pointer;
+        c->card        = n9;
+        n9->core_frame = -1;
     }
     mem_mapping_disable(&svga->mapping);
 
@@ -3833,6 +4330,8 @@ n9_close(void *priv)
     if (n9_dbg == n9)
         n9_dbg = NULL;
     n9_3d_gpu_close(n9_3d(n9)); /* gives svga.vram back if it was imported */
+    if (n9->core)
+        vgacore_close(&n9->svga);
     ddc_close(n9->ddc_dev);
     i2c_gpio_close(n9->i2c);
     svga_close(&n9->svga);
@@ -3853,6 +4352,8 @@ n9_force_redraw(void *priv)
     n9_t *n9 = (n9_t *) priv;
 
     n9->svga.fullchange = n9->svga.monitor->mon_changeframecount;
+    if (n9->core)
+        vgacore_invalidate(&n9->svga);
 }
 
 static int
