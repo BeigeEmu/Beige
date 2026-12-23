@@ -45,6 +45,7 @@ uint8_t   edatlookup[4][4];
 int       enable_overscan;
 int       suppress_overscan;
 double    isa_timing;
+double    pci_timing;
 dbcs_font_t *fontdatksc5601;
 dbcs_font_t *fontdatksc5601_user;
 int       xga_active;
