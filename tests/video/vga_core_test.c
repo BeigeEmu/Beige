@@ -25,6 +25,7 @@ int       timer_cb_active;
 uint128_t timer_cb_ts;
 uint64_t  TIMER_USEC = 1ULL << 32;
 double    cpuclock   = 33333333.0;
+double    isa_timing;
 int       disable_doubling;
 int       vga_legacy_core;
 int       enable_overscan = 1;
