@@ -739,6 +739,9 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t  old;
     const uint16_t raw = addr;
 
+    if (getenv("BEIGE_P9100_IO_LOG"))
+        pclog("OUT %03X %02X\n", raw, val);
+
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -933,8 +936,18 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
         svga_out(addr, val, svga);
 }
 
+static uint8_t p9100_in_real(uint16_t addr, void *priv);
 static uint8_t
 p9100_in(uint16_t addr, void *priv)
+{
+    uint8_t r = p9100_in_real(addr, priv);
+    if (getenv("BEIGE_P9100_IO_LOG"))
+        pclog("IN %03X %02X\n", addr, r);
+    return r;
+}
+
+static uint8_t
+p9100_in_real(uint16_t addr, void *priv)
 {
     p9100_t *p9100 = (p9100_t *) priv;
     svga_t  *svga  = &p9100->svga;
@@ -2907,8 +2920,15 @@ p9100_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
         case PCI_REG_COMMAND:
             p9100->pci_regs[PCI_REG_COMMAND] = val & 0x23;
             io_removehandler(0x03c0, 0x0020, p9100_in, NULL, NULL, p9100_out, NULL, NULL, p9100);
-            if (val & PCI_COMMAND_IO)
+            if (p9100->core)
+                io_removehandler(0x03a0, 0x0020, p9100_in, NULL, NULL, p9100_out, NULL, NULL, p9100);
+            if (val & PCI_COMMAND_IO) {
                 io_sethandler(0x03c0, 0x0020, p9100_in, NULL, NULL, p9100_out, NULL, NULL, p9100);
+                /* The old svga maps 3A0h-3BFh at every Misc Output write; the core decodes
+                   3B0h-3BFh itself by Misc bit 0, so the range stays installed there. */
+                if (p9100->core)
+                    io_sethandler(0x03a0, 0x0020, p9100_in, NULL, NULL, p9100_out, NULL, NULL, p9100);
+            }
             p9100_recalcmapping(p9100);
             p9100_rom_recalc(p9100);
             break;
@@ -3144,6 +3164,24 @@ p9100_core_vga(p9100_t *p9100, vgacore_t *c)
     /* CR08 bit 7: the serial address wraps at 128K 32-bit words instead of 64K. */
     c->ext.ma_mask = (svga->crtc[0x08] & 0x80) ? 0x1ffff : 0xffff;
     c->ext.ilace   = !!(sr05 & 0x08) || !!(ibm_rgb528_ramdac_get_indexed(r, 0x71) & 0x20);
+    if (c->ext.ilace) {
+        /* Interlaced, the BIOS programs the frame's lines (1024x768i: CR12 767,
+           vertical total 815 at 35.5 kHz) and the CRTC counts each field half of
+           them; the core takes the vertical counts as a field's. Inferred: no
+           W5x86 data book gives the rule, but 43 Hz frames need it. */
+        const int vbs_end = c->vblank_start + ((c->vblank_end - c->vblank_start) & c->vblank_end_mask);
+
+        c->vtotal >>= 1;
+        c->vdispend >>= 1;
+        c->vblank_start >>= 1;
+        /* The blanking's end, taken over the whole frame count and halved; past the
+           field's total (the BIOS's 1024x768i ends it at 816 of 815) it ends with
+           the field (the core shows the match a line later: CR16 is "minus 1"). */
+        c->vblank_end = ((vbs_end >> 1) >= c->vtotal) ? (c->vtotal - 1) : (vbs_end >> 1);
+        c->vsync_start >>= 1;
+        c->vsync_end = (c->vsync_start + (((svga->crtc[0x11] & 0x0f) - svga->crtc[0x10]) & 0x0f) / 2) & 0x0f;
+        c->line_compare >>= 1;
+    }
     if (sr05 & 0x80)
         /* Dual start address: the row offset from CR1C (the start, p9100_core_vsync). */
         c->ext.row_step = (uint32_t) svga->crtc[0x1c] * (uint32_t) c->ext.row_mul;
@@ -3184,6 +3222,21 @@ p9100_core_timing(svga_t *svga)
         p9100_core_native(p9100, c);
     else
         p9100_core_vga(p9100, c);
+
+    if (getenv("BEIGE_P9100_CORE_LOG")) {
+        static char last[160];
+        char        now[160];
+
+        snprintf(now, sizeof(now), "P9100 core: cfg65 %02X GR05 %02X GR06 %02X GR0C %02X AR10 %02X SR05 %02X DAC 0B %02X 70 %02X 71 %02X 72 %02X hicolor %i pix8 %i fb %i\n",
+                 p9100->config65, svga->gdcreg[5], svga->gdcreg[6], svga->gdcreg[0x0c], svga->attrregs[0x10], svga->seqregs[5],
+                 ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0b), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70),
+                 ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x71), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x72),
+                 c->ext.hicolor, c->ext.pix8, c->ext.fb);
+        if (strcmp(now, last)) {
+            strcpy(last, now);
+            pclog("%s", now);
+        }
+    }
 }
 
 /* The W5286's dual start address (SR05 bit 7) replaces CR0C/0D at the latch. */
@@ -3358,6 +3411,8 @@ p9100_init(const device_t *info)
     mem_mapping_disable(&p9100->native_mapping);
 
     io_sethandler(0x03c0, 0x0020, p9100_in, NULL, NULL, p9100_out, NULL, NULL, p9100);
+    if (p9100->core)
+        io_sethandler(0x03a0, 0x0020, p9100_in, NULL, NULL, p9100_out, NULL, NULL, p9100);
 
     pci_add_card(PCI_ADD_NORMAL, p9100_pci_read, p9100_pci_write, p9100, &p9100->pci_slot);
 
