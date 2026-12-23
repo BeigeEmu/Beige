@@ -1225,7 +1225,7 @@ ide_next_sector(ide_t *ide)
 static void
 loadhd(ide_t *ide, int d, UNUSED(const char *fn))
 {
-    const ide_board_t *board      = ide_drive_board(ide);
+    const ide_board_t *board      = ide_boards[ide->board];
     const uint32_t     load_flags = board ? board->hdd_load_flags : 0;
 
     if (!hdd_image_load_ex(d, load_flags)) {

@@ -119,7 +119,17 @@ add_library(dev OBJECT
     mouse_upc.c
     nec_mate_unk.c
     guest_tools.c
+    pc98_board.c
+    pc98_dma.c
+    pc98_fdc.c
+    pc98_h98s.c
+    pc98_memory.c
+    pc98_ppi.c
     pc98_ppi8255.c
+    pc98_rtc.c
+    pc98_sdip.c
+    pc98_serial.c
+    pc98_timer.c
     pci_bridge.c
     phoenix_486_jumper.c
     postcard.c

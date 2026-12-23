@@ -122,6 +122,10 @@ add_library(vid OBJECT
     # NEC PC-9801 dual GDC / GRCG / EGC
     vid_upd7220.c
     vid_pc98_core.c
+    vid_pc98_cg.c
+    vid_egc.c
+    vid_pegc.c
+    vid_pc98_render.c
     vid_pc98.c
     vid_ga1280a.c
     vid_pc98_wab.c

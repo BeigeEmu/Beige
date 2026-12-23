@@ -27,14 +27,12 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pc98_profiles.inc"
     "const machine_t machines[] = {\n${vx_profile}\n${bx4_profile}\n${xe10_profile}\n${ap2_profile}\n{ .cpu = { .package = CPU_PKG_286, .min_bus = 8000000, .max_bus = 10000000 } }\n};\n")
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/include/beige/m_pc98.h" pc98_header)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc98.c" motherboard)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc9801.c" pc98_9801)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc98h.c" pc98_h)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc9821.c" pc98_9821)
-string(APPEND motherboard "\n${pc98_9801}\n${pc98_h}\n${pc98_9821}\n${pc98_header}")
+set(motherboard "${pc98_9801}\n${pc98_h}\n${pc98_9821}\n${pc98_header}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/include/beige/m_pc98.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc98.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc9801.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc98h.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/machine/m_pc9821.c")
@@ -94,7 +92,11 @@ add_executable(pc98_video_mapping_tests ../pc98_video_mapping_test.c
     ../../../src/mem/pc98_rom.c
     ../../../src/mem/pc98_bios_patch.c
     ../../../src/video/vid_cga.c
-    ../../../src/video/vid_pc98_core.c ../../../src/video/vid_upd7220.c)
+    ../../../src/video/vid_pc98_core.c
+    ../../../src/video/vid_pc98_cg.c
+    ../../../src/video/vid_egc.c
+    ../../../src/video/vid_pegc.c
+    ../../../src/video/vid_upd7220.c)
 target_include_directories(pc98_video_mapping_tests PRIVATE ../../../src/include)
 if(COMMAND beige_test_cpu_shim)
     beige_test_cpu_shim(pc98_video_mapping_tests)

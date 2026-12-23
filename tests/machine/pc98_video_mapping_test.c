@@ -1,6 +1,7 @@
 /* Initialize the actual video wrapper with synthetic ROMs and inspect the
    registered bus handlers. Host presentation and clocks are passive adapters. */
 #include "../../src/video/vid_pc98.c"
+#include "../../src/video/vid_pc98_render.c"
 #include <beige/pit.h>
 #include "../../src/pic.c"
 #include "../pc98_pic_stubs.h"
@@ -291,7 +292,7 @@ set_screen_size_monitor(int x, int y, monitor_t *monitor)
     resize_count++;
 }
 
-static pc98_86box_t *
+static pc98_beige_t *
 open_video(const device_t *dev)
 {
     video_bus_reset();
@@ -299,16 +300,16 @@ open_video(const device_t *dev)
     da_roms  = dev == &pc9801da_video_device;
     bx4_roms = dev == &pc9801bx4_video_device;
     ap2_roms = dev == &pc9821ap2_video_device;
-    pc98_86box_t *d = dev->init(dev);
+    pc98_beige_t *d = dev->init(dev);
     CHECK(d != NULL);
     return d;
 }
 
 /* Raster and clock tests need the core without ROMs or bus registration. */
-static pc98_86box_t *
+static pc98_beige_t *
 new_video_core(void)
 {
-    pc98_86box_t *d = calloc(1, sizeof(*d));
+    pc98_beige_t *d = calloc(1, sizeof(*d));
     if (!d)
         abort();
     d->monitor = &test_monitor;
@@ -317,14 +318,14 @@ new_video_core(void)
 }
 
 static void
-free_video_core(pc98_86box_t *d)
+free_video_core(pc98_beige_t *d)
 {
     pc98_video_destroy(&d->core);
     free(d);
 }
 
 static bitmap_t *
-attach_screen(pc98_86box_t *d)
+attach_screen(pc98_beige_t *d)
 {
     bitmap_t *b = calloc(1, sizeof(*b));
     if (!b)
@@ -352,7 +353,7 @@ detach_screen(void)
 static void
 test_model(const device_t *dev, unsigned aliases, unsigned seed)
 {
-    pc98_86box_t *d = open_video(dev);
+    pc98_beige_t *d = open_video(dev);
     if (!d)
         return;
     CHECK(bus_readb(0xa3fee) == (dev == &pc9801da_video_device ? 0x08 : 0x00));
@@ -423,7 +424,7 @@ test_model(const device_t *dev, unsigned aliases, unsigned seed)
 }
 
 static upd7220_t *
-setup_text_display(pc98_86box_t *d)
+setup_text_display(pc98_beige_t *d)
 {
     upd7220_t *g = &d->core.text_gdc;
     g->de        = 1;
@@ -447,7 +448,7 @@ text_partition(upd7220_t *g, unsigned part, unsigned sad, unsigned lines)
 static void
 test_text_partitions(void)
 {
-    pc98_86box_t *d = new_video_core();
+    pc98_beige_t *d = new_video_core();
     bitmap_t     *b = attach_screen(d);
     pc98_video_t *v = &d->core;
     v->font_rom     = calloc(1, PC98_FONT_ADDRESS_SIZE);
@@ -533,7 +534,7 @@ test_text_partitions(void)
 static void
 test_raster_page_switch(void)
 {
-    pc98_86box_t *d = new_video_core();
+    pc98_beige_t *d = new_video_core();
     bitmap_t     *b = attach_screen(d);
     pc98_video_t *v = &d->core;
     upd7220_t    *g = &v->graph_gdc;
@@ -554,7 +555,7 @@ test_raster_page_switch(void)
     v->gvram[1][PC98_PLANE_R][40] = 1;
 
     pc98_update_layout(d);
-    pc98_86box_t *saved = pc98_active;
+    pc98_beige_t *saved = pc98_active;
     pc98_active         = d;
     d->raster_phase     = 4;
     d->raster_line      = 24;
@@ -628,7 +629,7 @@ test_pic_special_fully_nested_mode(void)
 }
 
 static void
-setup_clock_test(pc98_86box_t *d)
+setup_clock_test(pc98_beige_t *d)
 {
     for (unsigned i = 0; i < 2; i++) {
         upd7220_t *g = i ? &d->core.graph_gdc : &d->core.text_gdc;
@@ -647,7 +648,7 @@ setup_clock_test(pc98_86box_t *d)
 static void
 test_gdc_clock_domains(void)
 {
-    pc98_86box_t *d         = new_video_core();
+    pc98_beige_t *d         = new_video_core();
     uint64_t      saved_tsc = tsc, saved_usec = TIMER_USEC;
     TIMER_USEC = 1ULL << 32;
     tsc        = 0;
@@ -675,7 +676,7 @@ test_gdc_clock_domains(void)
 
     /* One second must yield identical clock counts and residual phase,
      * whether the guest polls thousands of times or makes one access. */
-    pc98_86box_t *other = new_video_core();
+    pc98_beige_t *other = new_video_core();
     pc98_video_reset(&d->core);
     TIMER_USEC = 8ULL << 32;
     tsc        = 0;
@@ -714,7 +715,7 @@ test_gdc_clock_domains(void)
 static void
 test_gdc_pram_burst(void)
 {
-    pc98_86box_t  *d         = new_video_core();
+    pc98_beige_t  *d         = new_video_core();
     const uint64_t saved_tsc = tsc, saved_usec = TIMER_USEC;
     TIMER_USEC = 21ULL << 32;
     tsc        = 0;
@@ -762,8 +763,8 @@ test_gdc_pram_burst(void)
 static void
 test_gdc_vertical_blank_status(void)
 {
-    pc98_86box_t *d     = new_video_core();
-    pc98_86box_t *saved = pc98_active;
+    pc98_beige_t *d     = new_video_core();
+    pc98_beige_t *saved = pc98_active;
     pc98_active         = d;
 
     /* Two back porch lines, four active lines, two front porch lines and
@@ -826,7 +827,7 @@ static void
 test_vram_stock_waits_and_upgrades(void)
 {
     const uint64_t saved_tsc = tsc, saved_usec = TIMER_USEC;
-    pc98_86box_t *d = open_video(&pc9801_video_device);
+    pc98_beige_t *d = open_video(&pc9801_video_device);
     if (!d)
         return;
     CPU           selected      = { .multi = 1.0 };
@@ -976,7 +977,7 @@ test_vram_stock_waits_and_upgrades(void)
 }
 
 static void
-close_ap2_video(pc98_86box_t *d)
+close_ap2_video(pc98_beige_t *d)
 {
     /* The live memory bus retains the ROM mapping node until reset. */
     rom_t *bios = d->sound_bios;
@@ -990,7 +991,7 @@ close_ap2_video(pc98_86box_t *d)
 static void
 test_ap2_backup_ram(void)
 {
-    pc98_86box_t *d = open_video(&pc9821ap2_video_device);
+    pc98_beige_t *d = open_video(&pc9821ap2_video_device);
     if (!d)
         return;
 
@@ -1053,7 +1054,7 @@ test_ap2_backup_ram(void)
 static void
 test_ap2_sound_bios(void)
 {
-    pc98_86box_t *d = open_video(&pc9821ap2_video_device);
+    pc98_beige_t *d = open_video(&pc9821ap2_video_device);
     if (!d)
         return;
 
@@ -1085,7 +1086,7 @@ test_ap2_sound_bios(void)
 static void
 test_ap2_pegc_mapping(void)
 {
-    pc98_86box_t *d = open_video(&pc9821ap2_video_device);
+    pc98_beige_t *d = open_video(&pc9821ap2_video_device);
     if (!d)
         return;
 
@@ -1158,7 +1159,7 @@ static void
 test_ap2_wab(void)
 {
     wab_option = 1;
-    pc98_86box_t *d = open_video(&pc9821ap2_video_device);
+    pc98_beige_t *d = open_video(&pc9821ap2_video_device);
     wab_option = 0;
     CHECK(io_slots[0xfaa].in && io_slots[0xfaa].out && io_slots[0xfab].in && io_slots[0xfab].out);
     if (!d)
@@ -1236,7 +1237,7 @@ test_ap2_wab(void)
 static void
 test_undocumented_video_ports(void)
 {
-    pc98_86box_t *d = open_video(&pc9801bx4_video_device);
+    pc98_beige_t *d = open_video(&pc9801bx4_video_device);
     if (!d)
         return;
 
@@ -1304,7 +1305,7 @@ main(void)
     cpu_16bitbus = 0;
     test_model(&pc9801da_video_device, 3, 3);
     onboard_sound = 0;
-    pc98_86box_t *da = open_video(&pc9801da_video_device);
+    pc98_beige_t *da = open_video(&pc9801da_video_device);
     if (da) {
         CHECK(bus_readb(0xa3fee) == 0x00);
         pc9801da_video_device.close(da);
