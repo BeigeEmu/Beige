@@ -1426,6 +1426,21 @@ test_regs(void)
         if ((mm_in(REG_CRTCEXT_DATA, 1) != o) && !bad++)
             CHECK(0, "CRTCEXT%d reads %02x through the aperture", i, mm_in(REG_CRTCEXT_DATA, 1));
     }
+    if (v->type == MGA_G200) {
+        /* The bits there are: the BIOS refuses its VESA modes if CRTCEXT7 keeps A0h. */
+        for (int t = 0; t < 2; t++) {
+            use(t ? twin : card0);
+            ext(7, 0xa0);
+            CHECK(ext_in(7) == 0x00, "CRTCEXT7 keeps %02x of A0h", ext_in(7));
+            ext(7, 0xff);
+            CHECK(ext_in(7) == 0x01, "CRTCEXT7 reads %02x", ext_in(7));
+            ext(6, 0xff);
+            CHECK(ext_in(6) == 0x77, "CRTCEXT6 reads %02x", ext_in(6));
+            ext(6, 0);
+            ext(7, 0);
+        }
+        use(card0);
+    }
     for (int i = 0; i < 0x20; i++) {
         uint8_t o;
 

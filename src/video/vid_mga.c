@@ -876,6 +876,14 @@ static void mystique_g200_render(svga_t *svga);
 static int  mystique_g200_bes_latch(mystique_t *mystique);
 static void     blit_iload_write(mystique_t *mystique, uint32_t data, int size);
 
+/* The bits CRTCEXT6 and 7 have. The G200's BIOS writes A0h to CRTCEXT7 and refuses
+   every VESA mode if that reads back (C000:5248). */
+static uint8_t
+mystique_crtcext_mask(int idx)
+{
+    return (idx == 7) ? 0x01 : ((idx == 6) ? 0x77 : 0xff);
+}
+
 /* Beige: OPTION<12> doubles the CRTC's start address and offset (interleaved memory) on
    the Millennium/Mystique/G100 path; on the G200 that bit is part of memconfig. */
 static int
@@ -975,7 +983,7 @@ mystique_out(uint16_t addr, uint8_t val, void *priv)
                 svga->dpms = !!(val & 0x30);
             old = mystique->crtcext_regs[mystique->crtcext_idx & 7];
             if (mystique->crtcext_idx < ((mystique->type == MGA_G200) ? 8 : 6))
-                mystique->crtcext_regs[mystique->crtcext_idx] = val;
+                mystique->crtcext_regs[mystique->crtcext_idx] = val & mystique_crtcext_mask(mystique->crtcext_idx);
 
             if ((mystique->type >= MGA_1064SG) && (mystique->crtcext_idx == 0) &&
                 (mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE)) {

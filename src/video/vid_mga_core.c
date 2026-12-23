@@ -208,6 +208,7 @@ mystique_core_ext_out(mystique_t *mystique, uint8_t val)
 
     if (idx >= ((mystique->type == MGA_G200) ? 8 : 6))
         return;
+    val &= mystique_crtcext_mask(idx);
     old = mystique->crtcext_regs[idx];
     if (idx == 4) {
         mystique->crtcext_regs[idx] = val;
