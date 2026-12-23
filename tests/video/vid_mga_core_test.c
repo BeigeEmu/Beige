@@ -2179,6 +2179,206 @@ test_athena_memory(void)
     aw(0x1e00, 0, 4);
 }
 
+/* 16 colours in planes, as the DACs' 4 bpp settings show the serial port's words. */
+static void
+test_athena_4bpp(void)
+{
+#ifndef MGA_TEST_IMPRESSION
+    int bad = 0;
+
+    BOTH(athena_mode(&m640, 8, 40, 0x100));
+    if (has_3020())
+        BOTH(tvp20(0x18, 0x80); tvp20(0x19, 0x14));
+    else
+        BOTH(dac(8, 0x60));
+    run_frames(2);
+    CHECK((card0->svga.bpp == 4) && (twin->svga.bpp == 4), "4 bpp: %d, the old code %d", card0->svga.bpp, twin->svga.bpp);
+    CHECK(core()->ext.fb_start == (uint32_t) twin->svga.memaddr_latch << 2, "4 bpp: start %x, the old code %x", core()->ext.fb_start, (uint32_t) twin->svga.memaddr_latch << 2);
+    for (int y = 0; y < 480; y += 7)
+        for (int x = 0; x < 640; x++) {
+            const uint8_t *m = &sv->vram[0x100 * 8 + y * 640 + (x >> 3) * 4];
+            int            i = 0;
+
+            for (int p = 0; p < 4; p++)
+                i |= ((m[p] >> (7 - (x & 7))) & 1) << p;
+            if ((pixel(x, y) != pal(i)) && !bad++)
+                CHECK(0, "4 bpp: %d,%d %06x not %06x", x, y, pixel(x, y), pal(i));
+        }
+    checks++;
+#endif
+}
+
+/* 8 bits a colour, and back. */
+static void
+test_athena_dac8(void)
+{
+    athena_mode(&m640, 8, 40, 0);
+    for (int on = 1; on >= 0; on--) {
+        if (has_3020()) {
+            tvp20(0x2a, on);
+            tvp20(0x2b, on);
+        } else if (has_3026())
+            tvp26(0x1e, 0x04 | (on << 3));
+        else
+            dac(6, on << 1);
+        CHECK(sv->ramdac_type == (on ? RAMDAC_8BIT : RAMDAC_6BIT), "%s bits a colour", on ? "8" : "6");
+        run_frames(1);
+        picture(8, 0, 640, 640, 480, 7, on ? "8 bits a colour" : "6 bits a colour again");
+        load_pal();
+        run_frames(1);
+        picture(8, 0, 640, 640, 480, 7, on ? "8 bits a colour, loaded" : "6 bits a colour, loaded");
+    }
+}
+
+/* A register written in the middle of a line: the dots before it are drawn already. */
+static void
+test_athena_midline(void)
+{
+    vgacore_t *c = core();
+
+    for (int k = 0; k < 2; k++) {
+        const uint32_t a = 200 * 640;
+
+        athena_mode(&m640, 8, 40, 0);
+        run_frames(2);
+        run_to_line(200);
+        tsc = (uint64_t) ((c->line_start_full + (uint128_t) (line_ticks() / 2.0)) >> 32);
+        if (k == 0)
+            out(0x3c6, 0x0f);
+        else
+            for (int i = 0; i < 256; i++) {
+                out(0x3c8, i);
+                out(0x3c9, 0x3f);
+                out(0x3c9, 0);
+                out(0x3c9, 0);
+            }
+        run_lines(4);
+        for (int x = 300; x < 308; x++)
+            CHECK(pixel(x, 200) == pal(sv->vram[a + x]), "mid-line write %d: the dot %d before it", k, x);
+        for (int x = 560; x < 568; x++)
+            CHECK(pixel(x, 200) == (k ? 0xff0000 : pal(sv->vram[a + x] & 0x0f)), "mid-line write %d: the dot %d after it", k, x);
+        load_pal();
+    }
+}
+
+/* The TVP3026's colour key over 32 bpp. */
+static void
+test_athena_key(void)
+{
+    uint32_t want[640];
+    int      seen = 0;
+    int      bad  = 0;
+
+    if (!has_3026())
+        return;
+    athena_mode(&m640, 32, 40, 0x40);
+    tvp26(0x32, 0x00);
+    tvp26(0x33, 0x7f);
+    tvp26(0x38, 0x12);
+    run_frames(2);
+    for (int y = 0; y < 480; y += 9) {
+        tvp3026_color_key_px(sv, 0x40 * 32 + y * 2560, want, 640);
+        for (int x = 0; x < 640; x++) {
+            if ((pixel(x, y) != (want[x] & 0xffffff)) && !bad++)
+                CHECK(0, "colour key: %d,%d %06x not %06x", x, y, pixel(x, y), want[x] & 0xffffff);
+            seen += (want[x] & 0xffffff) != want_at(32, 0x40 * 32 + y * 2560 + x * 4);
+        }
+    }
+    checks++;
+    CHECK(seen > 1000, "colour key: %d keyed pixels", seen);
+    tvp26(0x38, 0x00);
+}
+
+/* The other clocks of Misc Output, and one programmed. */
+static void
+icd_bit(int d)
+{
+    out(0x3c2, 0x23 | (d << 3));
+    out(0x3c2, 0x27 | (d << 3));
+}
+
+static void
+test_athena_clock(void)
+{
+    double hz;
+
+    athena_mode(&m640, 8, 40, 0);
+    out(0x3c2, 0x27);
+    run_frames(1);
+    CHECK(fabs(line_ticks() / book_line(800, 28322000.0) - 1.0) < 0.002, "28.322 MHz: a dot clock of %.0f Hz", core()->dot_clock);
+    if (has_3026()) {
+        tvp26(0x2c, 0);
+        tvp26(0x2d, 0xc0 | 51);
+        tvp26(0x2d, 30);
+        tvp26(0x2d, 0xb0 | 3);
+        out(0x3c2, 0x2b);
+        hz = 14318184.0 * 8.0 * 35.0 / 14.0 / 8.0;
+    } else {
+        const uint32_t word = (64 << 11) | (1 << 8) | (22 << 1); /* register 0: P 67, M 2, Q 24 */
+
+        for (int i = 0; i < 6; i++)
+            icd_bit(1);
+        icd_bit(0);
+        for (int i = 0; i < 26; i++)
+            icd_bit((word >> i) & 1);
+        out(0x3c2, 0x23);
+        hz = 14318184.0 * 2.0 * 67.0 / (24.0 * 2.0);
+    }
+    run_frames(1);
+    CHECK(fabs(line_ticks() / book_line(800, hz) - 1.0) < 0.002, "a programmed clock: %.0f Hz, not %.0f", core()->dot_clock, hz);
+    out(0x3c2, 0x23);
+}
+
+/* The VGA's window follows GR06 and Misc Output bit 1, not in Power Graphic mode; the extensions. */
+static void
+test_athena_mapping(void)
+{
+    athena_mode13();
+    CHECK(find(0xa0000) && !find(0xb8000), "GR06 = 05h: A0000h");
+    gdc(6, 0x0f);
+    CHECK(find(0xb8000) && !find(0xa0000), "GR06 = 0Fh: B8000h");
+    gdc(6, 0x05);
+    out(0x3c2, 0x21);
+    out(0x3c2, 0x23);
+    CHECK(find(0xa0000) != NULL, "A0000h again");
+    /* Without CRTC extended addressing there are 256 KB. */
+    aux(9, 0);
+    wr(0xa0123, 0x5a, 1);
+    aux(9, 4);
+    CHECK(rd(0xa0123, 1) == 0x5a, "bank 4 is bank 0 without auxiliary 0Ah bit 4");
+    aux(0x0a, 0x1e);
+    CHECK(core()->ext.cursor_hi == 0x30000, "auxiliary 0Ah 3:2: %x", core()->ext.cursor_hi);
+    wr(0xa0123, 0xa5, 1);
+    aux(9, 0);
+    CHECK(rd(0xa0123, 1) == 0x5a, "bank 4 is its own with it");
+    /* Extended page enable: address bits 16 and 17 in the place of 0 and 1. */
+    aux(1, 1);
+    aux(9, 2);
+    wr(0xa4567, 0x77, 1);
+    CHECK(sv->vram[(0x4566 & ~3) * 4 + 2 * 4 + 3] == 0x77, "extended page: where bank 2's byte goes");
+    aux(9, 0);
+    aux(1, 0);
+    aux(0x0a, 0);
+    /* What the engine writes in a VGA mode shows. */
+    run_frames(4);
+    CHECK(!sv->changedvram[0], "the change marks run out");
+    sv->vram[0] ^= 0x3f;
+    sv->changedvram[0] = 2;
+    run_frames(2);
+    CHECK(pixel(0, 0) == pal(sv->vram[0]), "an engine write in mode 13h");
+    athena_vga(0);
+    out(0x3c2, 0x21);
+    out(0x3c2, 0x23);
+    CHECK(!find(0xa0000), "no VGA window in Power Graphic mode");
+#ifndef MGA_TEST_IMPRESSION
+    in(0x3da);
+    out(0x3c0, 0x35);
+    CHECK(in(0x3c1) == 0x00, "attribute index 15h reads 0");
+    in(0x3da);
+    out(0x3c0, 0x20);
+#endif
+}
+
 static void
 test_athena(const card_t *d)
 {
@@ -2197,14 +2397,21 @@ test_athena(const card_t *d)
         test_athena_shape();
         test_athena_cursor();
         test_athena_gamma();
+        test_athena_4bpp();
+        test_athena_dac8();
+        test_athena_midline();
+        test_athena_key();
         test_athena_window();
         test_athena_regs();
-        if (has_vga())
+        if (has_vga()) {
             test_athena_vga();
+            test_athena_mapping();
+        }
         fill_vram();
         athena_mode(&m640, 8, 40, 0);
         run_frames(2);
         picture(8, 0, 640, 640, 480, 3, "Power Graphic mode after the VGA's");
+        test_athena_clock();
     }
     mystique_close(card0);
     if (twin)
