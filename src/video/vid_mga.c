@@ -8848,10 +8848,11 @@ mga_athena_recalc_mapping(mystique_t *mystique)
     int     ioen   = mystique->athena.isa || (mystique->pci_regs[0x04] & PCI_COMMAND_IO);
     uint32_t base;
 
-    /* The VGA's registers stay at their ports in Power Graphic mode: the drivers program
-       the CRTC, sequencer and auxiliary registers there with the VGA off. */
+    /* The VGA's registers answer at their ports only while the VGA is enabled: with
+       it off they are reached through the window at 1FB0h-1FDFh. The Windows drivers' VxDs test the
+       sequencer index at 3C4h to tell whether they still have to switch the board to VGA. */
     io_removehandler(0x03b0, 0x0030, mga_athena_in, NULL, NULL, mga_athena_out, NULL, NULL, mystique);
-    if (ioen)
+    if (ioen && vgaen)
         io_sethandler(0x03b0, 0x0030, mga_athena_in, NULL, NULL, mga_athena_out, NULL, NULL, mystique);
 
     /* The VGA frame buffer. */

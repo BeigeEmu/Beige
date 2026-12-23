@@ -257,18 +257,32 @@ mem_mapping_set_handler(mem_mapping_t *map,
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
 void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_ignore = mask; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
+/* Who answers at 3C4h. */
+static uint8_t (*seq_in)(uint16_t, void *);
+static void (*seq_out)(uint16_t, uint8_t, void *);
+static void *seq_priv;
+
 void
 io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *),
               void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
 {
-    (void) iw; (void) il; (void) ow; (void) ol; (void) p;
+    (void) iw; (void) il; (void) ow; (void) ol;
+    if ((b <= 0x3c4) && (b + s > 0x3c4)) {
+        seq_in   = ib;
+        seq_out  = ob;
+        seq_priv = p;
+    }
     if ((ib == mystique_in) && (ob == mystique_out)) {
         io_base = b;
         io_size = s;
     }
 }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
+{
+    (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p;
+    if ((b <= 0x3c4) && (b + s > 0x3c4))
+        seq_in = NULL;
+}
 
 /* ---- harness ------------------------------------------------------------ */
 
@@ -2045,6 +2059,36 @@ test_athena_window(void)
     CHECK(ar(0x1e14, 4) & ATHENA_STATUS_VSYNCSTS, "VSYNCSTS in the retrace");
 }
 
+/* The VGA's ports answer only while the VGA is on (the Windows VxDs' test: the sequencer index at
+   3C4h); the window's copy always does. */
+static int
+seq_answers(void)
+{
+    uint8_t old;
+    uint8_t now;
+
+    if (!seq_in)
+        return 0;
+    old = seq_in(0x3c4, seq_priv);
+    seq_out(0x3c4, old ^ 7, seq_priv);
+    now = seq_in(0x3c4, seq_priv);
+    seq_out(0x3c4, old, seq_priv);
+    return now == (uint8_t) (old ^ 7);
+}
+
+static void
+test_athena_ports(void)
+{
+    athena_vga(1);
+    CHECK(seq_answers(), "3C4h answers with the VGA on");
+    athena_vga(0);
+    CHECK(!seq_answers(), "3C4h does not answer with the VGA off");
+    aw(0x1fc4, 2, 1);
+    CHECK((ar(0x1fc4, 1) & 7) == 2, "the window's 3C4h with the VGA off");
+    athena_vga(1);
+    CHECK(seq_answers(), "3C4h answers with the VGA back on");
+}
+
 static void
 test_athena_regs(void)
 {
@@ -2458,6 +2502,7 @@ test_athena(const card_t *d)
         test_athena_window();
         test_athena_regs();
         if (has_vga()) {
+            test_athena_ports();
             test_athena_vga();
             test_athena_mapping();
         }
