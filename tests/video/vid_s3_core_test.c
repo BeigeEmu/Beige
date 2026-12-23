@@ -2057,6 +2057,7 @@ test_regs(void)
             CHECK(v == 0x11 + i, "palette %d byte %d reads %02x", first, i, v);
         }
     }
+    setup_regs(); /* the palette the pictures are drawn with */
 }
 
 int
