@@ -1102,8 +1102,13 @@ vgacore_recalctimings(svga_t *svga)
 
     /* An 8514/A or XGA may drive the monitor instead. */
     c->path.vram_max = 0; /* timing_hook may have set ext's CPU side */
-    if (svga_coproc_recalctimings(svga))
+    if (svga_coproc_recalctimings(svga)) {
+        /* Its poll has the timer: the VGA's line is not running (no catch-up
+           drawing into the coprocessor's frame); vgacore_set_poll() starts
+           it again once the VGA has the monitor back. */
+        c->line_running = 0;
         return;
+    }
     if ((svga->timer.callback != vgacore_poll) || !timer_is_enabled(&svga->timer))
         vgacore_set_poll(svga);
 }
@@ -3087,8 +3092,15 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
                         vgacore_catch_up(svga);
                         svga->gdcreg[svga->gdcaddr] = val;
                     }
-                    if ((old ^ val) & 0x0c)
+                    if ((old ^ val) & 0x0c) {
                         update_mapping(svga);
+                        /* An XGA's 64 KB aperture at A0000h gives the window
+                           back to the VGA (as the old core's svga_out()). */
+                        if (xga_active && svga->xga && ((val & 0x0c) == 0x04)) {
+                            ((xga_t *) svga->xga)->on = 0;
+                            vgacore_restore_mapping(svga);
+                        }
+                    }
                     break;
                 case 0x02:
                     svga->colourcompare = val;
@@ -3135,6 +3147,10 @@ vgacore_in(uint16_t addr, svga_t *svga)
             break;
         case 0x3ba:
         case 0x3da:
+            /* An MCA XGA's BIOS needs the status read to take time (the old
+               core's delay, there for every MCA machine). */
+            if (xga_active && svga->xga && (((xga_t *) svga->xga)->bus & DEVICE_MCA))
+                cycles -= (int) (isa_timing * 8);
             svga->attrff = 0;
             ret          = input_status_1(svga);
             if (ega) {
@@ -4121,12 +4137,38 @@ read_l(svga_t *svga, uint32_t addr)
     return ret | ((uint32_t) read_w(svga, addr + 2) << 16);
 }
 
+/* An XGA attached to this VGA watches its memory cycles (the XGA's memory
+   size test, xga_write_test()/xga_read_test(): the old core's svga_write/read
+   call them). Set by the XGA, so a core without one links nothing of it. */
+void (*vgacore_xga_write_test)(uint32_t addr, uint8_t val, void *priv) = NULL;
+uint8_t (*vgacore_xga_read_test)(uint32_t addr, void *priv)            = NULL;
+
+#define XGA_WTEST(svga, a, v)                                     \
+    do {                                                          \
+        if (vgacore_xga_write_test && (svga)->xga)                \
+            vgacore_xga_write_test((a), (uint8_t) (v), (svga));   \
+    } while (0)
+#define XGA_RTEST(svga, a)                                        \
+    do {                                                          \
+        if (vgacore_xga_read_test && (svga)->xga)                 \
+            (void) vgacore_xga_read_test((a), (svga));            \
+    } while (0)
+
+void
+vgacore_restore_mapping(svga_t *svga)
+{
+    mem_mapping_set_handler(&svga->mapping, vgacore_read, vgacore_readw, vgacore_readl,
+                            vgacore_write, vgacore_writew, vgacore_writel);
+    mem_mapping_set_p(&svga->mapping, svga);
+}
+
 void
 vgacore_write(uint32_t addr, uint8_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
 
     cycles -= video_timing_get(&svga->timing)->write_b;
+    XGA_WTEST(svga, addr, val);
     write_b(svga, addr, val);
 }
 
@@ -4136,6 +4178,8 @@ vgacore_writew(uint32_t addr, uint16_t val, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     cycles -= video_timing_get(&svga->timing)->write_w;
+    XGA_WTEST(svga, addr, val);
+    XGA_WTEST(svga, addr + 1, val >> 8);
     write_w(svga, addr, val);
 }
 
@@ -4145,6 +4189,10 @@ vgacore_writel(uint32_t addr, uint32_t val, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     cycles -= video_timing_get(&svga->timing)->write_l;
+    XGA_WTEST(svga, addr, val);
+    XGA_WTEST(svga, addr + 1, val >> 8);
+    XGA_WTEST(svga, addr + 2, val >> 16);
+    XGA_WTEST(svga, addr + 3, val >> 24);
     write_l(svga, addr, val);
 }
 
@@ -4154,6 +4202,7 @@ vgacore_read(uint32_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     cycles -= video_timing_get(&svga->timing)->read_b;
+    XGA_RTEST(svga, addr);
     return read_b(svga, addr);
 }
 
@@ -4163,6 +4212,8 @@ vgacore_readw(uint32_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     cycles -= video_timing_get(&svga->timing)->read_w;
+    XGA_RTEST(svga, addr);
+    XGA_RTEST(svga, addr + 1);
     return read_w(svga, addr);
 }
 
@@ -4172,6 +4223,10 @@ vgacore_readl(uint32_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
 
     cycles -= video_timing_get(&svga->timing)->read_l;
+    XGA_RTEST(svga, addr);
+    XGA_RTEST(svga, addr + 1);
+    XGA_RTEST(svga, addr + 2);
+    XGA_RTEST(svga, addr + 3);
     return read_l(svga, addr);
 }
 
