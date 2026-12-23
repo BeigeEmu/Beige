@@ -120,10 +120,10 @@ add_library(dev OBJECT
     nec_mate_unk.c
     guest_tools.c
     pc98_board.c
+    pc98_bx4.c
     pc98_dma.c
     pc98_fdc.c
     pc98_h98s.c
-    pc98_memory.c
     pc98_ppi.c
     pc98_ppi8255.c
     pc98_rtc.c

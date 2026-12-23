@@ -58,6 +58,15 @@ typedef enum pc98_board_variant_t {
 
 extern pc98_board_variant_t pc98_board_variant;
 
+#define PC98_IPL_WINDOW_SIZE 0x18000u
+#define PC98_IPL_REGION_SIZE 0x30000u
+/* PC-H98S: the 96 KiB window is banked in two pieces, 64 KiB at F0000-FFFFF
+ * and 32 KiB at E8000-EFFFF, picked from four 64 KiB halves of the two
+ * 128 KiB chips.  The region holds those four banks. */
+#define PC98_IPL_H98S_REGION_SIZE 0x40000u
+#define PC98_IPL_HIGH_SIZE        0x10000u
+#define PC98_IPL_LOW_SIZE         0x08000u
+
 #define PC98_BX4_BANK_SIZE  0x8000u
 #define PC98_BX4_BANKS_SIZE (8u * PC98_BX4_BANK_SIZE)
 int      pc98_ipl_available_for_model(pc98_model_t model);

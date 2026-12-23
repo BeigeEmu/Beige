@@ -9,6 +9,7 @@
 #include <beige/beige.h>
 #include <beige/device.h>
 #include <beige/m_pc98.h>
+#include <beige/nec_pc98.h>
 #include <beige/machine.h>
 #include <beige/pc98_rom.h>
 #include <beige/vid_pc98.h>
@@ -201,10 +202,15 @@ machine_pc9801h98s_init(const machine_t *model)
     if (bios_only)
         return 1;
 
+    /* The chipset's ROM windows go below the video and onboard IDE mappings. */
+    nec_pc98_t *chipset = (nec_pc98_t *) device_add(&pc9801h98s_chipset_device);
+    if (!chipset)
+        return 0;
     void *video = device_add(model->vid_device);
     if (!video)
         return 0;
-    device_add_params(&pc9801h98s_motherboard_device, video);
+    nec_pc98_attach_video(chipset, video);
+    device_add_params(&pc9801h98s_motherboard_device, chipset);
     device_add(&pc9801h98s_cache_device);
     if (model->ide_device)
         device_add(model->ide_device);

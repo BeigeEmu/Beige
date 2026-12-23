@@ -53,7 +53,7 @@ pc98_graphics_rgb(const pc98_video_t *v, unsigned pen)
 static unsigned
 pc98_text_cycle_dots(const pc98_beige_t *d)
 {
-    unsigned dots = (d->ipl_h98s && (d->core.text_gdc.mode & 0x08u)) ? 28u : 8u;
+    unsigned dots = (d->h98s && (d->core.text_gdc.mode & 0x08u)) ? 28u : 8u;
 
     if (d->core.video_ff[2])
         dots <<= 1;
@@ -68,7 +68,7 @@ pc98_text_cycle_dots(const pc98_beige_t *d)
 static const uint16_t *
 pc98_text_ram(const pc98_beige_t *d, const upd7220_t *g)
 {
-    return (d->ipl_h98s && (g->mode & 0x08u)) ? d->ext_tvram : d->core.tvram;
+    return (d->h98s && (g->mode & 0x08u)) ? d->ext_tvram : d->core.tvram;
 }
 
 /* 24-dot glyph for a double-byte GDC code, or NULL when the font does not
@@ -290,7 +290,7 @@ pc98_render_text_scanline(pc98_beige_t *d, const upd7220_t *g,
     /* A 24-dot kanji dropped into the same 30-line cell keeps whole pixels
      * too: centre its 24 rows, three blank rows above and below. */
     const int     font24_row      = (int) (sy * 2u + sub) - ((int) lr - 12);
-    const int     font24_ok       = d->font24 && d->ipl_h98s && (g->mode & 0x08u);
+    const int     font24_ok       = d->font24 && d->h98s && (g->mode & 0x08u);
 
     for (unsigned col = 0; col < cols;) {
         const uint32_t ta       = (base + col * widthmul) & 0x0fffu;
@@ -435,7 +435,7 @@ pc98_render_text(pc98_beige_t *d, const upd7220_t *g,
     unsigned      pitch, cols, lr, widthmul, char_size;
     /* The PC-H98S high-resolution text cycle carries two characters, each 14
      * dots wide, so its 40 cycles hold the 80 columns of a line. */
-    const unsigned per_cycle = (d->ipl_h98s && (g->mode & 0x08u)) ? 2u : 1u;
+    const unsigned per_cycle = (d->h98s && (g->mode & 0x08u)) ? 2u : 1u;
     const unsigned cell_dots = pc98_text_cycle_dots(d) / per_cycle;
     const int     cursor_on = pc98_cursor_phase(d, g);
     const int     blink_off = pc98_attribute_blink_off(d, g);

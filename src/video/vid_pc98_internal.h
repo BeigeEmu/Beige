@@ -108,7 +108,6 @@ struct pc98_beige_t {
     uint8_t          display_on; /* last presented state of video FF 7 */
     uint8_t          logged_state;
 #endif
-    uint8_t         *ipl;
     uint8_t         *font24;      /* optional; see PC98_FONT24_PATH */
     uint8_t         *font24_have; /* one bit per font24 cell that has dots */
     /* NEC uPD72120 AGDC: register n sits at I/O 4(n>>4)A(n&0F)h, so the
@@ -120,14 +119,7 @@ struct pc98_beige_t {
     uint16_t         agdc_port;
     uint32_t         agdc_port_addr;
     int              agdc_port_left;
-    uint8_t         *firmware_banks;
-    rom_t            sound_bios;
-    const uint8_t   *ide_bios;
-    uint8_t          ipl_bank;
-    uint8_t          ipl_h98s;
-    /* Experiment: RAM behind the F0000h-FFFFFh window while 43Dh selects 12h. */
-    uint8_t          h98s_shadow[0x10000];
-    mem_mapping_t    h98s_shadow_map;
+    uint8_t          h98s;        /* PC-H98S display */
     /* Experiment: the H98S E0000h-E3FFFh window as its own 16 KiB store,
      * independent of the A0000h text VRAM. */
     uint16_t         ext_tvram[0x2000];
@@ -135,10 +127,8 @@ struct pc98_beige_t {
      * the ITF POST writes and verifies like plain memory. */
     uint8_t          h98_cgram[0x4000];
     mem_mapping_t    h98_cgram_map;
-    uint8_t          flash_bank;
     uint8_t          ems[0x10000];
     uint8_t          backup_ram[PC98_BACKUP_RAM_SIZE];
-    mem_mapping_t    ipl_low_map;
     mem_mapping_t    tvram_map;
     mem_mapping_t    cg_map;
     /* PC-H98S additionally exposes the text and CG windows at E0000h and
@@ -148,23 +138,9 @@ struct pc98_beige_t {
     mem_mapping_t    gvram_map[6];
     /* Four extra plane windows for the PC-H98S 128 KiB GVRAM block. */
     mem_mapping_t    gvram_hi_map[4];
-    mem_mapping_t    ipl_high_map;
-    mem_mapping_t    ipl_reset_map;
-    mem_mapping_t    ide_bios_map;
-    /* BX4 063Ch flash window at D8000h: the IDE BIOS (bank 3), the PCI
-     * BIOS or the ACFG ROM (bank 0); see flash_window_out(). */
-    uint8_t          flash_window;
-    mem_mapping_t    pci_bios_map;
     pc98_plane_map_t plane_map[6];
-    /* BX4 BIOS shadow: the RAM hidden under C0000h-FFFFFh, reached through
-     * the 80000h-9FFFFh window (0461h) and shown at E8000h-FFFFFh by 053Dh. */
-    uint8_t         *shadow_ram;
-    uint8_t          window_bank;
-    uint8_t          window_a_bank; /* 0463h: A0000h-BFFFFh RAM window bank */
-    uint8_t          ram_bios_ctrl;
     uint8_t          vram_detach;   /* 0EAAh: detach planar/text VRAM from CPU bus */
     uint8_t          display_relay; /* 0FACh: display output relay */
-    mem_mapping_t    window_map;
     pc98_plane_map_t plane_hi_map[4];
 };
 
@@ -177,7 +153,7 @@ pc98_gdc_clock_divisor(const pc98_beige_t *d, unsigned index)
      * pc98_text_cycle_dots()).  Graphics uses the physical SW2-8 selection
      * reported at PPI port 31h bit 7, not BIOS bookkeeping RAM. */
     if (!index) {
-        if (d->ipl_h98s && (d->core.text_gdc.mode & 0x08u))
+        if (d->h98s && (d->core.text_gdc.mode & 0x08u))
             return 14u;
         return 4u;
     }
