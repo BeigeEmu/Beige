@@ -233,6 +233,8 @@ typedef struct vgacore_t {
                                  not show, then blue, green, red */
         int      hicolor_lut; /* ... each part of it through the palette (gamma correction); 2: indexed by the field widened by repeating its top bits */
         int      hicolor_mix; /* ... 15: pixels with bit 15 set are palette entries, the number in their low byte */
+        int      lut_base;    /* the palette entries the DAC looks up start here (0 or 256: the Banshee's 512-entry CLUT,
+                                 vidProcCfg DESKTOP_CLUT_SEL) */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      fb;          /* a plain frame buffer, by the card's registers: neither the CRTC's address registers
                                  nor the modes of the sequencer and the graphics controller have a part in it. 1: packed
@@ -242,6 +244,8 @@ typedef struct vgacore_t {
         uint32_t fb_start;    /* ... the byte of vram[] it starts at (2: a multiple of 4), latched at vertical retrace; may
                                  be changed at any time */
         uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
+        int      fb_half;     /* ... and each of its lines shows on two scanlines, as with dscan, whatever CR09 says (the
+                                 Banshee's vidProcCfg half mode) */
         int      fb_swap;     /* ... and the display reads byte b of it from b ^ fb_swap within its 32-bit word (1-3): the
                                  Verite's RISC keeps pixels big-endian in a little-endian word (3 at 8 bpp, 2 at 16) */
         int      fb_mapped;   /* ... and every 32-bit word of it is read where the card's fb_map hook says (the Rage

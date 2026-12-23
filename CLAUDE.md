@@ -4432,8 +4432,30 @@ v1aud-dos`, F8 ->
   VESA 101h 1280 wide). The VTG (VideoControl Enable with the DAC's graphics mode, as the old code decides) is `ext.fb` from
   ScreenBase (64-bit units, latched at vblank), its raster from HbEnd/VbEnd as lengths (the drivers'), vsync VsStart + 1 lines
   past the display, no border; the TVP4020 cursor through the pointer hook. Every BIOS reports 512 KB and modes 100h/101h only
-  to VBE on both cores (the BIOS's). Win2000's inbox perm2 at 16/32 bpp shows a black square for the pointer on both cores.
+  to VBE on both cores (the BIOS's). Win2000's shadowed pointer (render 3040h: SyncOnHostData with Texel0 words) goes through the 3D units, the host texel in place of the texture read (branch `p2-host-texel`, both cores; it was a black square).
   Tests: Permedia2.VgaCore, Permedia2.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Permedia 2 2026-12-22.md`.
+  2026-12-23 (branch `vga-i128`): the Number Nine Imagine 128 family (Series 1, Series 2, Series 2 EXTVGA, Revolution 3D,
+  Revolution IV PCI/AGP) on the core (`n9_core_*` in `vid_n9_i128.c`). The internal VGA's ports and memory go to the
+  core (3B0h-3DFh all registered: the core decodes the mono CRTC itself; MODE MONO and VESA 10Fh were 320 wide without),
+  the GD5424 companion boards keep it. The I128 CRT is `ext.fb` through the timing hook: horizontal values in VCLKs of
+  (the DAC's pixel port / bpp) pixels, HSFT as a doubled dot, CRT_ZOOM, DB_ADR at the vertical blank (at once before the
+  sync), DB_PTCH, interlace, stereo and zoom beyond 2 through the pointer hook, which also draws the RGB52x/TVP3025
+  cursors (`tvp3020_cursor_line()`, new). High colour: RGB52x indirect (0Ch DCOL 00, SPR/CNT 0) is `hicolor_lut` 1, or
+  2 with ZIB/LIN (Number Nine's I2 writes 06h with an identity ramp: white 255); the Revolution IV is direct at 15/16
+  bpp whatever 0Ch says (REV4 writes 06h but loads no ramp); both inferred. Memory windows, engines, DLP, host DMA and
+  the 3D engine mark the core's buckets (the 3D context's `mark()` callback). Tests: N9I128.VgaCore, N9I128.VgaCore.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - Number Nine Imagine 128 2026-12-22.md`.
+  2026-12-23 (branch `vga-banshee`): every card of `vid_voodoo_banshee.c` (Voodoo Banshee PCI/AGP, Voodoo3 1000-3000 PCI/AGP,
+  the MS-6168's on-board one, the 3500 TV, Velocity 100/200) on the core (`banshee_core_*`; `banshee->core`). The desktop
+  (vidProcCfg bit 0) is `ext.fb` from vidDesktopStartAddr, the stride 15 bits (x128 tiled, the 128-byte x 32-line tiles through
+  `fb_map`); 16 bpp through the CLUT unless bit 10 bypasses it, the CLUT's upper half by bit 12 (core `ext.lut_base`), 2X mode
+  `hmul` 2 with the dot clock doubled, half mode each line twice (core `ext.fb_half`, which stands in for CR09's double scan, not
+  on top of it: VESA 10Eh/10Fh set both). CR1A bits 0/2/4/6 are bit 8 of the horizontal total, display end, blank and sync
+  start, CR1B the vertical bit 10; vgaInit1 bit 20 packed chain 4; Misc clock 3 the PLL. The cursor (top left at hwCurLoc - 63;
+  the old code - 64) and the overlay (the old code's drawing) through the pointer hook; vidCurrentLine from the
+  beam; the retrace interrupt stays the card's (`VGACORE_NO_IRQ`); 3B0h-3BFh always installed. The old code swaps red and blue
+  in 16 bpp through the CLUT. Tests: Banshee.VgaCore, Banshee.VgaCore.OldCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - Voodoo Banshee 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

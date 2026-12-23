@@ -30,6 +30,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/plat_unused.h>
 
 typedef struct tvp3020_ramdac_t {
@@ -269,7 +270,7 @@ tvp3020_ramdac_out(int rs, uint8_t val, void *priv, svga_t *svga)
         case 1:
         case 2:
         case 3:
-            svga_out(ports[rs & 3], val, svga);
+            vgacore_pal_out(ports[rs & 3], val, svga);
             break;
         case 6:
             ramdac->ind_idx = val;
@@ -293,7 +294,7 @@ tvp3020_ramdac_in(int rs, void *priv, svga_t *svga)
         case 1:
         case 2:
         case 3:
-            return svga_in(ports[rs & 3], svga);
+            return vgacore_pal_in(ports[rs & 3], svga);
         case 6:
             return ramdac->ind_idx;
         case 7:
@@ -356,6 +357,32 @@ tvp3020_hwcursor_draw(svga_t *svga, int displine)
         }
     }
     svga->dac_hwcursor_latch.addr += 16;
+}
+
+/* Beige: for a card on the new VGA core, the sprite's row (0 to 63) over the w dots at p,
+   which are the display's from its left edge on; x is the sprite's first. As
+   tvp3020_hwcursor_draw(), a row at a time. */
+void
+tvp3020_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w)
+{
+    const tvp3020_ramdac_t *ramdac = (const tvp3020_ramdac_t *) svga->ramdac;
+    const int               xwin   = !!(ramdac->regs[0x06] & 0x10);
+    const uint8_t          *cd     = &ramdac->cursor_ram[(row * 16) & 0x3ff];
+
+    for (int i = 0; i < 64; i++) {
+        const int comb = (cd[i >> 2] >> (6 - ((i & 3) << 1))) & 3;
+        const int d    = x + i;
+
+        if ((d < 0) || (d >= w))
+            continue;
+        if (xwin) {
+            if (comb & 2)
+                p[d] = ramdac->cursor_col[comb & 1];
+        } else if (comb < 2)
+            p[d] = ramdac->cursor_col[comb];
+        else if (comb == 3)
+            p[d] ^= 0xffffff;
+    }
 }
 
 /* Beige: the TVP3025's pixel clock: 14.31818 MHz x 8 (M + 2) / (N + 2) / 2^P
