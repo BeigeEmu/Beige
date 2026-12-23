@@ -405,7 +405,7 @@ mode_native(int w, int h, int bpp, double mhz, uint32_t start)
     pfb(PFB_START, start);
     pfb(PFB_HOR_FRONT_PORCH, 16);
     pfb(PFB_HOR_SYNC_WIDTH, 96);
-    pfb(PFB_HOR_BACK_PORCH, 48 + 3);
+    pfb(PFB_HOR_BACK_PORCH, 48);
     pfb(PFB_VER_FRONT_PORCH, 10);
     pfb(PFB_VER_SYNC_WIDTH, 2);
     pfb(PFB_VER_BACK_PORCH, 33 + 3);
@@ -449,7 +449,7 @@ check_geometry(const char *what, int w, int h)
 {
     vgacore_t   *c     = core();
     const double line  = (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
-    const int    htot  = w + 16 + 96 + 48;
+    const int    htot  = w + 16 + 96 + 48 - 3; /* the porches less 3, as nv1driver.c writes them */
     const double want  = (double) (htot & ~7) / (mode_mhz * 1e6) * cpuclock * 4294967296.0;
 
     CHECK(nv->native, "%s: not native", what);
@@ -545,6 +545,13 @@ test_cursor(void)
     CHECK(l != r, "cursor halves the same: %06x", l);
     CHECK(pixel(199, 110) == expect_rgb(110 * mode_pitch + 199 * 4), "left of the cursor: %06x", pixel(199, 110));
     CHECK(pixel(205, 132) == expect_rgb(132 * mode_pitch + 205 * 4), "under the cursor: %06x", pixel(205, 132));
+    /* moved: where it was is the picture again */
+    dac(DAC_CURSOR_Y_LO, 200);
+    run_frames(2);
+    CHECK(pixel(205, 110) == expect_rgb(110 * mode_pitch + 205 * 4), "cursor moved away: %06x", pixel(205, 110));
+    CHECK(pixel(205, 210) != expect_rgb(210 * mode_pitch + 205 * 4), "cursor moved here: %06x", pixel(205, 210));
+    dac(DAC_CURSOR_Y_LO, 100);
+    run_frames(2);
     dac(DAC_CURSOR_CTRL_A, 0);
     run_frames(2);
     CHECK(pixel(205, 110) == expect_rgb(110 * mode_pitch + 205 * 4), "cursor off: %06x", pixel(205, 110));

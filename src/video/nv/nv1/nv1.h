@@ -210,8 +210,6 @@ typedef struct nv1_t {
     int rlog_left; /* "dev rlog N": the next N register reads */
     int view;      /* "dev view": 0 auto, 1 VGA, 2 native */
     int core;      /* Beige: the data-book VGA core (vid_vga_core.c) runs the display */
-    int cur_y0, cur_y1; /* Beige: lines the DAC cursor was drawn on in the last frame (core path) */
-    int cur_n0, cur_n1; /* Beige: and in this one */
 
     /* The engine (nv1_engine.c). PFIFO's registers, CACHE1's entries among
        them, live in r_pmc; PGRAPH's in r_pgraph. This is what has no

@@ -527,12 +527,8 @@ nv1_core_pointer(svga_t *svga, int line, int draw)
                 buf[x] = o ? *o : 0;
             }
         }
-        if (cursor) {
+        if (cursor)
             nv1_cursor_draw(nv1, buf, line, w);
-            if (nv1->cur_n1 <= nv1->cur_n0)
-                nv1->cur_n0 = line;
-            nv1->cur_n1 = line + 1;
-        }
         for (int x = 0; x < w; x++) {
             uint32_t *o = nv1_core_dot(svga, x);
 
@@ -541,8 +537,8 @@ nv1_core_pointer(svga_t *svga, int line, int draw)
         }
     }
     /* At 32 bpp the core cannot draw a line itself (its 32 is 8-8-8-x): every
-       line is ours. A line the cursor left in the last frame is drawn again. */
-    return d32 || cursor || ((line >= nv1->cur_y0) && (line < nv1->cur_y1)) || nv1_core_changed(nv1);
+       line is ours. (A line the cursor leaves the core draws again itself.) */
+    return d32 || cursor || nv1_core_changed(nv1);
 }
 
 /* Vertical sync: the marks of memory the core did not write itself age by
@@ -552,11 +548,6 @@ nv1_core_vsync(svga_t *svga)
 {
     nv1_t *nv1 = (nv1_t *) svga->priv;
 
-    /* the lines the cursor was drawn on in the frame just ended: the next
-       frame draws them again, whether it moved or went off */
-    nv1->cur_y0 = nv1->cur_n0;
-    nv1->cur_y1 = nv1->cur_n1;
-    nv1->cur_n0 = nv1->cur_n1 = 0;
     for (uint32_t pg = 0; pg <= ((nv1->vram_size - 1) >> 12); pg++) {
         if (svga->changedvram[pg])
             svga->changedvram[pg]--;
