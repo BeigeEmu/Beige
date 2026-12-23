@@ -129,6 +129,7 @@ typedef struct vgacore_t {
     int dots;               /* dots per character: 8 or 9 (a card's timing_hook: 6 to 10) */
     int dot_div;            /* 1 or 2 (SR01 bit 3) */
     double dot_clock;       /* Hz */
+    int    bad_clock_logged; /* a non-finite or absurd clock was reported */
 
     /* Visible raster (what the monitor shows), in characters/lines from the
        start of the line/frame, and in output pixels. */

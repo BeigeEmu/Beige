@@ -837,6 +837,16 @@ vgacore_recalctimings(svga_t *svga)
         hz = (sel == 1) ? 16257000.0 : (157500000.0 / 11.0);
     else
         hz = (sel == 1) ? 28322000.0 : 25175000.0;
+    /* A clock generator left unprogrammed can give infinity or NaN (a PLL whose
+       divider reads 0): each line would then take one tick and the emulation
+       would crawl. Keep the last clock (or IBM's), and say so once. */
+    if (!isfinite(hz) || (hz > 1000000000.0)) {
+        if (!c->bad_clock_logged) {
+            pclog("VGA core: clock select %i gives %f Hz; the last clock is kept\n", sel, hz);
+            c->bad_clock_logged = 1;
+        }
+        hz = (c->dot_clock > 0.0) ? c->dot_clock : 25175000.0;
+    }
     if (hz < 1000000.0)
         hz = 1000000.0;
 
