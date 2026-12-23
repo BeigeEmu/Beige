@@ -828,7 +828,7 @@ main(int argc, char *argv[])
         QObject::connect(&manager_socket, &VMManagerClientSocket::resetVM, main_window, &MainWindow::hardReset);
         QObject::connect(&manager_socket, &VMManagerClientSocket::showsettings, main_window, &MainWindow::showSettings);
         QObject::connect(&manager_socket, &VMManagerClientSocket::ctrlaltdel, []() { pc_send_cad(); });
-        QObject::connect(&manager_socket, &VMManagerClientSocket::take_screenshot, main_window, [main_window]() {
+        QObject::connect(&manager_socket, &VMManagerClientSocket::take_screenshot, main_window, []() {
             if (auto *action = main_window->findChild<QAction *>("actionTake_screenshot"))
                 action->trigger();
         });

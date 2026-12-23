@@ -40,6 +40,7 @@
 extern "C" {
 #include <beige/beige.h>
 #include <beige/fs_name.h>
+#include <beige/hostspeed.h>
 #include <beige/plat.h>
 #include "haiku_runctl.hpp"
 #include <beige/ui.h>
@@ -177,6 +178,11 @@ ask(const char *title, const char *text, const char *b0, const char *b1, const c
 int
 main(int argc, char *argv[])
 {
+    /* The speed light's test, in a process of its own (haiku_speedlight.cpp). */
+    const int speed = hostspeed_main(argc, argv);
+    if (speed >= 0)
+        return speed;
+
     EmuApplication app;
 
     /* A previous run may have died with the Command keys unassigned. */

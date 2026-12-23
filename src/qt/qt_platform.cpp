@@ -24,6 +24,9 @@
 
 #include <cstdio>
 #include <cstring>
+#if defined(__HAIKU__) && defined(__x86_64__)
+#    include <cpuid.h>
+#endif
 
 #include <mutex>
 #include <chrono>
@@ -1387,6 +1390,12 @@ plat_get_cpu_string(char *outbuf, uint8_t len)
     auto idx = command_result.indexOf(':');
     if (idx > -1)
         cpu_string = command_result.mid(idx + 1).trimmed();
+#elif defined(Q_OS_HAIKU) && defined(__x86_64__)
+    unsigned int regs[13] = { 0 };
+    if (__get_cpuid(0x80000002, &regs[0], &regs[1], &regs[2], &regs[3]) &&
+        __get_cpuid(0x80000003, &regs[4], &regs[5], &regs[6], &regs[7]) &&
+        __get_cpuid(0x80000004, &regs[8], &regs[9], &regs[10], &regs[11]))
+        cpu_string = QString::fromLatin1(reinterpret_cast<const char *>(regs)).trimmed();
 #endif
 
     qstrncpy(outbuf, cpu_string.toUtf8().constData(), len);

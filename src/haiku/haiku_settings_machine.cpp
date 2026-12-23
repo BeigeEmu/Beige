@@ -39,6 +39,7 @@
 #include <ctime>
 #include <map>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -47,6 +48,7 @@
 #include "haiku_icons.hpp"
 #include "haiku_machinesearch.hpp"
 #include "haiku_settings_common.hpp"
+#include "haiku_speedlight.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
@@ -181,6 +183,9 @@ size_text(int64_t n)
 }
 
 /* --- Machine (qt_settingsmachine.cpp) --------------------------------- */
+
+class MachinePage;
+static MachinePage *machine_page = nullptr;
 
 class MachinePage : public SettingsPage {
 public:
@@ -335,10 +340,13 @@ public:
         if (!codegen_has_block_link)
             block_link->Hide();
 #endif
+        machine_page = this;
     }
 
     ~MachinePage() override
     {
+        if (machine_page == this)
+            machine_page = nullptr;
         delete type;
         delete machine_choice;
         delete cpu_family;
@@ -368,6 +376,24 @@ public:
         }
         type->Select(machine_get_type(machine));
         TypeChanged();
+    }
+
+    /* SettingsMachine::speedQuery(). */
+    void SpeedQuery(speed_machine_t &m) const
+    {
+        if ((cpu_family->Count() == 0) || (cpu_speed->Count() == 0))
+            return;
+
+        const CPU  &c    = cpu_families[cpu_family->Value(0)].cpus[cpu_speed->Value(0)];
+        const int32 mode = processor_threads->Value(cpu_smp_mode);
+
+        m.query.cpu_type     = (int) c.cpu_type;
+        m.query.mhz          = c.rspeed / 1e6;
+        m.query.recompiler   = Checked(dynarec);
+        m.query.processors   = ProcessorCount();
+        m.query.in_turns     = (mode == CPU_SMP_MODE_TURNS) || (mode == CPU_SMP_MODE_LOCKSTEP);
+        m.query.host_threads = (int) std::thread::hardware_concurrency();
+        m.softfloat          = Checked(softfloat);
     }
 
     int SelectedMachine() const { return machine_choice->Value(machine); }
@@ -1159,6 +1185,13 @@ private:
     bool fixed_year_manipulated   = false;
 };
 
+
+void
+settings_machine_speed_query(speed_machine_t &m)
+{
+    if (machine_page != nullptr)
+        machine_page->SpeedQuery(m);
+}
 
 SettingsPage *
 create_machine_page(SettingsWindow *window)
