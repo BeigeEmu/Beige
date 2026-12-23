@@ -4432,7 +4432,7 @@ v1aud-dos`, F8 ->
   VESA 101h 1280 wide). The VTG (VideoControl Enable with the DAC's graphics mode, as the old code decides) is `ext.fb` from
   ScreenBase (64-bit units, latched at vblank), its raster from HbEnd/VbEnd as lengths (the drivers'), vsync VsStart + 1 lines
   past the display, no border; the TVP4020 cursor through the pointer hook. Every BIOS reports 512 KB and modes 100h/101h only
-  to VBE on both cores (the BIOS's). Win2000's inbox perm2 at 16/32 bpp shows a black square for the pointer on both cores.
+  to VBE on both cores (the BIOS's). Win2000's shadowed pointer (render 3040h: SyncOnHostData with Texel0 words) goes through the 3D units, the host texel in place of the texture read (branch `p2-host-texel`, both cores; it was a black square).
   Tests: Permedia2.VgaCore, Permedia2.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Permedia 2 2026-12-22.md`.
   2026-12-23 (branch `vga-i128`): the Number Nine Imagine 128 family (Series 1, Series 2, Series 2 EXTVGA, Revolution 3D,
   Revolution IV PCI/AGP) on the core (`n9_core_*` in `vid_n9_i128.c`). The internal VGA's ports and memory go to the
