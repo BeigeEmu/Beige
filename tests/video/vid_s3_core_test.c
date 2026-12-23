@@ -1833,6 +1833,36 @@ streams_w(uint32_t reg, uint32_t v)
     s3_accel_write_l(0xa0000 | reg, v, s3);
 }
 
+#define TOL 1.01
+/* The YUV formats' colours, worked out in floating point from BT.601: studio (Y 16-235, Cb and Cr around 128) or full
+   range (Y 0-255, U and V signed). */
+static const uint8_t yuv_in[][3] = {
+    { 16, 128, 128 }, { 235, 128, 128 }, { 0, 128, 128 }, { 255, 128, 128 }, /* black, white, and past both */
+    { 81, 90, 240 }, { 145, 54, 34 }, { 41, 240, 110 },                      /* red, green, blue */
+    { 100, 128, 168 }, { 100, 168, 128 }, { 180, 100, 90 },
+};
+
+static int
+yuv_near(uint32_t got, int y, int u, int v, int studio)
+{
+    const double l  = studio ? ((y - 16) * 1.16438) : y;
+    const double cb = studio ? (u - 128) : (int8_t) u;
+    const double cr = studio ? (v - 128) : (int8_t) v;
+    const double e[3] = { l + cr * (studio ? 1.59603 : 1.402),
+                          l - cb * (studio ? 0.39176 : 0.34414) - cr * (studio ? 0.81297 : 0.71414),
+                          l + cb * (studio ? 2.01723 : 1.772) };
+
+    for (int i = 0; i < 3; i++) {
+        const double w = (e[i] < 0.0) ? 0.0 : ((e[i] > 255.0) ? 255.0 : e[i]);
+        const double d = (double) ((got >> (16 - i * 8)) & 0xff) - w;
+
+        if ((d > TOL) || (d < -TOL))
+            return 0;
+    }
+    return 1;
+}
+#define YUV_COLOURS (sizeof(yuv_in) / sizeof(yuv_in[0]))
+
 static void
 test_streams(void)
 {
@@ -1939,6 +1969,30 @@ test_streams(void)
             }
         checks++;
     }
+    streams_w(0x8184, 0);
+    streams_w(0x81a0, 0);
+    /* The YUV formats (MM8190 SDIF 1, 2 and 4; the byte orders measured on real cards): a row of one colour each. */
+    for (int f = 1; f <= 4; f++) {
+        if (f == 3)
+            continue;
+        streams_w(0x8190, (uint32_t) f << 24);
+        for (unsigned i = 0; i < YUV_COLOURS; i++)
+            for (int x = 0; x < 64; x += 2) {
+                uint8_t *p = &sv->vram[ov + i * 256 + x * 2];
+
+                p[0] = p[2] = yuv_in[i][0];
+                p[1]        = yuv_in[i][1];
+                p[3]        = yuv_in[i][2];
+            }
+        vgacore_invalidate(sv);
+        run_frames(2);
+        for (unsigned i = 0; i < YUV_COLOURS; i++) {
+            const uint32_t got = pixel(40 + 20, 8 + i);
+
+            CHECK(yuv_near(got, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], f == 1), "YUV window, format %d, Y %d U %d V %d: %06x",
+                  f, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], got);
+        }
+    }
     /* A window starting left of the primary's first pixel (MM81F8 x below MM81F0's) is not shown. */
     streams_w(0x81f8, (0u << 16) | (8u + 1));
     run_frames(1);
@@ -1946,6 +2000,24 @@ test_streams(void)
     streams_w(0x81f8, (0x7ffu << 16) | 0x7ffu);
     crtc(0x67, 0x00);
     set_dac(8);
+}
+
+/* The 868's and 968's video engine: YUV (U Y0 V Y1) to RGB, each colour held to 0-255. */
+static void
+test_engine_yuv(void)
+{
+    for (unsigned i = 0; i < YUV_COLOURS; i++) {
+        const uint32_t src = yuv_in[i][1] | (yuv_in[i][0] << 8) | (yuv_in[i][2] << 16) | ((uint32_t) yuv_in[i][0] << 24);
+        uint8_t        r[2], g[2], b[2];
+
+        convert_to_rgb32(4, 1, src, &r[0], &g[0], &b[0], &r[1], &g[1], &b[1]);
+        for (int k = 0; k < 2; k++) {
+            const uint32_t got = (r[k] << 16) | (g[k] << 8) | b[k];
+
+            CHECK(yuv_near(got, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], 1), "video engine, Y %d U %d V %d: %06x",
+                  yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], got);
+        }
+    }
 }
 
 /* ---- plain VGA on an S3 -------------------------------------------------- */
@@ -2110,6 +2182,7 @@ main(int argc, char **argv)
             test_dac_cursor();
             test_irq();
             test_streams();
+            test_engine_yuv();
             test_vga();
         }
         if (failures != before)

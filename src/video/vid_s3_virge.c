@@ -7067,133 +7067,76 @@ s3_virge_hwcursor_draw(svga_t *svga, int displine)
         svga->hwcursor_latch.addr += 16;
 }
 
-#define DECODE_YCbCr()                      \
-    do {                                    \
-        for (uint8_t c = 0; c < 2; c++) {   \
-            uint8_t y1, y2;                 \
-            int8_t  Cr;                     \
-            int8_t  Cb;                     \
-            int     dR;                     \
-            int     dG;                     \
-            int     dB;                     \
-                                            \
-            y1 = src[0];                    \
-            Cr = src[1] - 0x80;             \
-            y2 = src[2];                    \
-            Cb = src[3] - 0x80;             \
-            src += 4;                       \
-                                            \
-            dR = (359 * Cr) >> 8;           \
-            dG = (88 * Cb + 183 * Cr) >> 8; \
-            dB = (453 * Cb) >> 8;           \
-                                            \
-            r[x_write] = y1 + dR;           \
-            CLAMP(r[x_write]);              \
-            g[x_write] = y1 - dG;           \
-            CLAMP(g[x_write]);              \
-            b[x_write] = y1 + dB;           \
-            CLAMP(b[x_write]);              \
-                                            \
-            r[x_write + 1] = y2 + dR;       \
-            CLAMP(r[x_write + 1]);          \
-            g[x_write + 1] = y2 - dG;       \
-            CLAMP(g[x_write + 1]);          \
-            b[x_write + 1] = y2 + dB;       \
-            CLAMP(b[x_write + 1]);          \
-                                            \
-            x_write = (x_write + 2) & 7;    \
-        }                                   \
+/* The secondary stream's YUV formats, byte order and matrices as 86Box's authors measured them on a real Trio64V+ and a
+   ViRGE/VX (86Box 1e4e981323, 05c8b44f29 and the ViRGE's counterparts).
+
+   One pixel from luma and colour differences scaled by 256. r[] holds the low byte of the 0x00RRGGBB output (blue) and
+   b[] the high byte (red), as in the RGB decoders below. */
+#define YUV_PIXEL(i, y, dr, dg, db)     \
+    do {                                \
+        b[i] = ((y) + (dr) + 128) >> 8; \
+        CLAMP(b[i]);                    \
+        g[i] = ((y) - (dg) + 128) >> 8; \
+        CLAMP(g[i]);                    \
+        r[i] = ((y) + (db) + 128) >> 8; \
+        CLAMP(r[i]);                    \
     } while (0)
 
-/*Both YUV formats are untested*/
-#define DECODE_YUV211()                  \
-    do {                                 \
-        uint8_t y1, y2, y3, y4;          \
-        int8_t  U, V;                    \
-        int     dR;                      \
-        int     dG;                      \
-        int     dB;                      \
-                                         \
-        U  = src[0] - 0x80;              \
-        y1 = (298 * (src[1] - 16)) >> 8; \
-        y2 = (298 * (src[2] - 16)) >> 8; \
-        V  = src[3] - 0x80;              \
-        y3 = (298 * (src[4] - 16)) >> 8; \
-        y4 = (298 * (src[5] - 16)) >> 8; \
-        src += 6;                        \
-                                         \
-        dR = (309 * V) >> 8;             \
-        dG = (100 * U + 208 * V) >> 8;   \
-        dB = (516 * U) >> 8;             \
-                                         \
-        r[x_write] = y1 + dR;            \
-        CLAMP(r[x_write]);               \
-        g[x_write] = y1 - dG;            \
-        CLAMP(g[x_write]);               \
-        b[x_write] = y1 + dB;            \
-        CLAMP(b[x_write]);               \
-                                         \
-        r[x_write + 1] = y2 + dR;        \
-        CLAMP(r[x_write + 1]);           \
-        g[x_write + 1] = y2 - dG;        \
-        CLAMP(g[x_write + 1]);           \
-        b[x_write + 1] = y2 + dB;        \
-        CLAMP(b[x_write + 1]);           \
-                                         \
-        r[x_write + 2] = y3 + dR;        \
-        CLAMP(r[x_write + 2]);           \
-        g[x_write + 2] = y3 - dG;        \
-        CLAMP(g[x_write + 2]);           \
-        b[x_write + 2] = y3 + dB;        \
-        CLAMP(b[x_write + 2]);           \
-                                         \
-        r[x_write + 3] = y4 + dR;        \
-        CLAMP(r[x_write + 3]);           \
-        g[x_write + 3] = y4 - dG;        \
-        CLAMP(g[x_write + 3]);           \
-        b[x_write + 3] = y4 + dB;        \
-        CLAMP(b[x_write + 3]);           \
-                                         \
-        x_write = (x_write + 4) & 7;     \
+/* YCbCr-16 (4:2:2, 16-240 input): Y0 Cb Y1 Cr, BT.601 studio range. x256: luma 1.164, Cr to red 1.596, Cb and Cr to
+   green 0.392 and 0.813, Cb to blue 2.017. */
+#define DECODE_YCbCr()                                \
+    do {                                              \
+        for (uint8_t c = 0; c < 2; c++) {             \
+            int y0 = 298 * (src[0] - 16);             \
+            int cb = src[1] - 128;                    \
+            int y1 = 298 * (src[2] - 16);             \
+            int cr = src[3] - 128;                    \
+            src += 4;                                 \
+                                                      \
+            YUV_PIXEL(x_write, y0, 409 * cr,          \
+                      100 * cb + 208 * cr, 516 * cb); \
+            YUV_PIXEL(x_write + 1, y1, 409 * cr,      \
+                      100 * cb + 208 * cr, 516 * cb); \
+                                                      \
+            x_write = (x_write + 2) & 7;              \
+        }                                             \
     } while (0)
 
-#define DECODE_YUV422()                      \
-    do {                                     \
-        for (uint8_t c = 0; c < 2; c++) {    \
-            uint8_t y1;                      \
-            uint8_t y2;                      \
-            int8_t  U;                       \
-            int8_t  V;                       \
-            int     dR;                      \
-            int     dG;                      \
-            int     dB;                      \
-                                             \
-            U  = src[0] - 0x80;              \
-            y1 = (298 * (src[1] - 16)) >> 8; \
-            V  = src[2] - 0x80;              \
-            y2 = (298 * (src[3] - 16)) >> 8; \
-            src += 4;                        \
-                                             \
-            dR = (309 * V) >> 8;             \
-            dG = (100 * U + 208 * V) >> 8;   \
-            dB = (516 * U) >> 8;             \
-                                             \
-            r[x_write] = y1 + dR;            \
-            CLAMP(r[x_write]);               \
-            g[x_write] = y1 - dG;            \
-            CLAMP(g[x_write]);               \
-            b[x_write] = y1 + dB;            \
-            CLAMP(b[x_write]);               \
-                                             \
-            r[x_write + 1] = y2 + dR;        \
-            CLAMP(r[x_write + 1]);           \
-            g[x_write + 1] = y2 - dG;        \
-            CLAMP(g[x_write + 1]);           \
-            b[x_write + 1] = y2 + dB;        \
-            CLAMP(b[x_write + 1]);           \
-                                             \
-            x_write = (x_write + 2) & 7;     \
-        }                                    \
+/* YUV (2:1:1): Y0 U Y2 V for four pixels, each luma sample shown on two, U and V as in YUV-16. */
+#define DECODE_YUV211()                                                 \
+    do {                                                                \
+        int y0 = src[0] << 8;                                           \
+        int u  = (int8_t) src[1];                                       \
+        int y2 = src[2] << 8;                                           \
+        int v  = (int8_t) src[3];                                       \
+        src += 4;                                                       \
+                                                                        \
+        YUV_PIXEL(x_write, y0, 359 * v, 88 * u + 183 * v, 454 * u);     \
+        YUV_PIXEL(x_write + 1, y0, 359 * v, 88 * u + 183 * v, 454 * u); \
+        YUV_PIXEL(x_write + 2, y2, 359 * v, 88 * u + 183 * v, 454 * u); \
+        YUV_PIXEL(x_write + 3, y2, 359 * v, 88 * u + 183 * v, 454 * u); \
+                                                                        \
+        x_write = (x_write + 4) & 7;                                    \
+    } while (0)
+
+/* YUV-16 (4:2:2): Y0 U Y1 V, full-range luma, signed U and V, BT.601. x256: V to red 1.402, U and V to green 0.344
+   and 0.714, U to blue 1.772. */
+#define DECODE_YUV422()                           \
+    do {                                          \
+        for (uint8_t c = 0; c < 2; c++) {         \
+            int y0 = src[0] << 8;                 \
+            int u  = (int8_t) src[1];             \
+            int y1 = src[2] << 8;                 \
+            int v  = (int8_t) src[3];             \
+            src += 4;                             \
+                                                  \
+            YUV_PIXEL(x_write, y0, 359 * v,       \
+                      88 * u + 183 * v, 454 * u); \
+            YUV_PIXEL(x_write + 1, y1, 359 * v,   \
+                      88 * u + 183 * v, 454 * u); \
+                                                  \
+            x_write = (x_write + 2) & 7;          \
+        }                                         \
     } while (0)
 
 #define DECODE_RGB555()                   \
