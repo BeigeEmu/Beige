@@ -2592,6 +2592,80 @@ test_athena(const card_t *d)
     memory_mb = 8;
 }
 
+#ifndef MGA_TEST_IMPRESSION
+#define TOL 3.01 /* (each term is cut to a whole number) */
+/* The YUV formats' colours, worked out in floating point from BT.601: studio (Y 16-235, Cb and Cr around 128) or full
+   range (Y 0-255, U and V signed). */
+static const uint8_t yuv_in[][3] = {
+    { 16, 128, 128 }, { 235, 128, 128 }, { 0, 128, 128 }, { 255, 128, 128 }, /* black, white, and past both */
+    { 81, 90, 240 }, { 145, 54, 34 }, { 41, 240, 110 },                      /* red, green, blue */
+    { 100, 128, 168 }, { 100, 168, 128 }, { 180, 100, 90 },
+};
+
+static int
+yuv_near(uint32_t got, int y, int u, int v, int studio)
+{
+    const double l  = studio ? ((y - 16) * 1.16438) : y;
+    const double cb = studio ? (u - 128) : (int8_t) u;
+    const double cr = studio ? (v - 128) : (int8_t) v;
+    const double e[3] = { l + cr * (studio ? 1.59603 : 1.402),
+                          l - cb * (studio ? 0.39176 : 0.34414) - cr * (studio ? 0.81297 : 0.71414),
+                          l + cb * (studio ? 2.01723 : 1.772) };
+
+    for (int i = 0; i < 3; i++) {
+        const double w = (e[i] < 0.0) ? 0.0 : ((e[i] > 255.0) ? 255.0 : e[i]);
+        const double d = (double) ((got >> (16 - i * 8)) & 0xff) - w;
+
+        if ((d > TOL) || (d < -TOL))
+            return 0;
+    }
+    return 1;
+}
+#define YUV_COLOURS (sizeof(yuv_in) / sizeof(yuv_in[0]))
+
+/* The engine's YUV sources (BLTMOD BUYUV: Y0 U Y1 V) at 32 bpp, by each ILOAD that takes them. */
+static void
+test_yuv(void)
+{
+    static void (*const op[4])(mystique_t *, uint32_t, int) = { blit_iload_iload, blit_iload_iload_scale, blit_iload_iload_high, NULL };
+    const __typeof__(v->dwgreg) dwg = v->dwgreg;
+    const uint32_t              maccess = v->maccess_running;
+
+    for (int k = 0; k < 4; k++)
+        for (unsigned i = 0; i < YUV_COLOURS; i++) {
+            const uint32_t src = yuv_in[i][0] | (yuv_in[i][1] << 8) | (yuv_in[i][0] << 16) | ((uint32_t) yuv_in[i][2] << 24);
+            const uint32_t *px = (const uint32_t *) sv->vram;
+
+            memset(sv->vram, 0, 64);
+            v->dwgreg.dwgctrl_running = DWGCTRL_BLTMOD_BUYUV | DWGCTRL_ATYPE_RPL | (0xc << 16); /* replace, source copy */
+            v->maccess_running        = MACCESS_PWIDTH_32;
+            v->dwgreg.plnwt           = 0xffffffff;
+            v->dwgreg.xdst = v->dwgreg.fxleft = v->dwgreg.cxleft = 0;
+            v->dwgreg.fxright = v->dwgreg.cxright = 64;
+            v->dwgreg.ydst_lin = v->dwgreg.ytop = 0;
+            v->dwgreg.ybot             = 0xffffff;
+            v->dwgreg.length_cur       = 2;
+            v->dwgreg.iload_rem_count  = 0;
+            v->dwgreg.iload_rem_data   = 0;
+            v->dwgreg.filter_have_prev = 0;
+            v->dwgreg.ar[2]            = 64;
+            v->dwgreg.ar[6]            = 0;
+            v->busy                    = 1;
+            for (int n = 0; n < 4; n++) {
+                if (op[k])
+                    op[k](v, src, 32);
+                else
+                    blit_iload_iload_filter(v, src);
+            }
+            CHECK(yuv_near(px[3] & 0xffffff, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], 1), "ILOAD %d, Y %d U %d V %d: %06x", k,
+                  yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], px[3]);
+        }
+    v->dwgreg          = dwg;
+    v->maccess_running = maccess;
+    v->busy            = 0;
+}
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -2630,6 +2704,8 @@ main(int argc, char **argv)
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
         test_memory();
+        if (!mga_is_athena(v))
+            test_yuv();
         if (!legacy) {
             fill_vram();
             test_modes();
