@@ -1438,9 +1438,16 @@ set(RecompOpFn *table, int opcode, RecompOpFn fn)
         table[opcode | 0x100] = fn;
 }
 
+/*The 0F opcodes whose compiled form is one of SSE's on MMX registers: with
+  the softfloat FPU they stay interpreted, where MMX's own are compiled
+  (codegen_mmx_sf_form)*/
+uint8_t codegen_sse_mmx_ops[256];
+
 static void
 set_0f(int opcode, RecompOpFn fn, int mmx)
 {
+    if (mmx)
+        codegen_sse_mmx_ops[opcode] = 1;
     set(recomp_opcodes_0f, opcode, fn);
     if (!mmx) /*the no-MMX table (a softfloat FPU) keeps MMX registers interpreted*/
         set(recomp_opcodes_0f_no_mmx, opcode, fn);
@@ -1576,6 +1583,8 @@ codegen_sse_tables_init(void)
 }
 
 #else
+uint8_t codegen_sse_mmx_ops[256];
+
 void
 codegen_sse_tables_init(void)
 {

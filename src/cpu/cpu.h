@@ -510,6 +510,12 @@ typedef struct {
     int         pc_prefetch_bytes;
     uint16_t    pc_x87_ferr_store_unmasked;
     int         pc_x87_ferr_store_was_es;
+    /* What compiled softfloat x87 code and its helpers hand each other
+       (codegen_ops_fpu_sf.c, x87.h): upstream's globals, but the compiled
+       code is every processor's */
+    uint32_t    pc_sf_jit_guard;
+    uint64_t    pc_sf_jit_operand;
+    uint32_t    pc_sf_jit_store_sw;
     /* The TSC the processor runs on and the timer target its block links
        check: the BSP's are the machine's (tsc, timer_target), an AP's its
        own below (cpu_tsc, cpu_timer_target; MTTCG phase 4b) */
@@ -701,6 +707,9 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define prefetch_bytes          cpu_state.pc_prefetch_bytes
 #define x87_ferr_store_unmasked cpu_state.pc_x87_ferr_store_unmasked
 #define x87_ferr_store_was_es   cpu_state.pc_x87_ferr_store_was_es
+#define sf_jit_guard            cpu_state.pc_sf_jit_guard
+#define sf_jit_operand          cpu_state.pc_sf_jit_operand
+#define sf_jit_store_sw         cpu_state.pc_sf_jit_store_sw
 #define cpu_tsc                 (*cpu_state.pc_tscp)
 #define cache_flush_tsc         cpu_state.pc_cache_flush_tsc
 /* pc_cache_flush_tsc of an AP out of RESET: empty caches, nothing run yet */

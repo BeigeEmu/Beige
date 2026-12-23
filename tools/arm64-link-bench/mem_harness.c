@@ -228,3 +228,60 @@ h_set_abrt(int v)
 {
     cpu_state.abrt = v;
 }
+
+/* The uops of compiled softfloat x87 code (codegen_ops_fpu_sf.c) on fpu_state,
+   built with processor 0 running: op 0 LOAD_PTR_IDX, 1 STORE_PTR_IDX,
+   2 STORE_PTR_REG, 3 SWAP_PTR_IDX16. The index is in W20 (and W21), the value
+   in W19 or D8. The pointer is st_space[0], or with global one outside
+   cpu_state */
+uint64_t h_ptr_global[16];
+
+void
+h_ptr_build(int op, int size, int global)
+{
+    static uop_t uop;
+    void        *p     = global ? (void *) h_ptr_global : (void *) &fpu_state.st_space[0];
+    const int    value = (size == 8) ? (REG_V8 | IREG_SIZE_Q) : (REG_W19 | IREG_SIZE_L);
+
+    block_write_data = codeblock_allocator_get_ptr(NULL);
+    block_pos        = 0;
+    codegen_addlong(&h_dummy, 0x14000000);
+    h_inl = &block_write_data[block_pos];
+    memset(&uop, 0, sizeof(uop));
+    uop.p        = p;
+    uop.imm_data = size;
+    switch (op) {
+        case 0:
+            uop.dest_reg_a_real = value;
+            uop.src_reg_a_real  = REG_W20 | IREG_SIZE_L;
+            codegen_LOAD_PTR_IDX(&h_dummy, &uop);
+            break;
+        case 1:
+            uop.src_reg_a_real = REG_W20 | IREG_SIZE_L;
+            uop.src_reg_b_real = value;
+            codegen_STORE_PTR_IDX(&h_dummy, &uop);
+            break;
+        case 2:
+            uop.src_reg_a_real = value;
+            codegen_STORE_PTR_REG(&h_dummy, &uop);
+            break;
+        default:
+            uop.src_reg_a_real = REG_W20 | IREG_SIZE_L;
+            uop.src_reg_b_real = REG_W21 | IREG_SIZE_L;
+            codegen_SWAP_PTR_IDX16(&h_dummy, &uop);
+            break;
+    }
+    host_arm64_RET(&h_dummy, REG_X30);
+}
+
+uint64_t
+h_ptr_fpu(int cpu)
+{
+    return (uint64_t) (uintptr_t) &cpu_states[cpu].pc_fpu.st_space[0];
+}
+
+uint64_t
+h_ptr_state(int cpu)
+{
+    return (uint64_t) (uintptr_t) &cpu_states[cpu];
+}

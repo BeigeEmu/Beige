@@ -196,6 +196,14 @@ x87_ferr_store_done(void)
     x87_ferr_store_unmasked = 0;
 }
 
+/* Whether x87_ferr_store_done has anything to do: for the recompiler's
+   compiled stores, which call it only then (codegen_ops_fpu_sf.c) */
+int
+x87_ferr_store_held(void)
+{
+    return x87_ferr_store_unmasked != 0;
+}
+
 /* The legacy FPU's ES and B as the flags its control word leaves unmasked
    make them, not as an environment image or the last control word did:
    "the value of ES (bit 7) and its reflection in the B bit (bit 15) are not
@@ -225,6 +233,7 @@ x87_sf_status_es(int was_es, uint16_t op)
 
     if (unmasked) {
         fpu_state.swd |= (FPU_SW_Summary | FPU_SW_Backward);
+        sf_jit_guard = 1;
         x87_ferr_raised(was_es, unmasked, op);
     } else {
         fpu_state.swd &= ~(FPU_SW_Summary | FPU_SW_Backward);

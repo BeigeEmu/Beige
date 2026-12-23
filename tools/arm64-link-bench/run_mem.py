@@ -256,5 +256,48 @@ for rcpc in (1, 0):
                         ab, _ = run_inl(a, reg, fp)
                         check('%s store misaligned %x' % (tag, a), not ab and slow() == (a, size | 0x100, data))
 
+# Compiled softfloat x87's uops, built with processor 0 running and run on each
+# processor: they reach that one's fpu_state, and a global wherever it runs
+REGS = bytes((i * 7 + 3) & 0xff for i in range(128))
+W19 = 0xb1b2b3b4
+D8 = 0x1122334455667788
+
+
+def run_ptr(cpu, a, b):
+    mu.reg_write(UC_ARM64_REG_X29, call('h_ptr_state', cpu))
+    mu.reg_write(UC_ARM64_REG_X19, W19)
+    mu.reg_write(UC_ARM64_REG_Q8, D8)
+    mu.reg_write(UC_ARM64_REG_X20, a)
+    mu.reg_write(UC_ARM64_REG_X21, b)
+    mu.reg_write(UC_ARM64_REG_LR, STOP)
+    mu.emu_start(q('h_inl'), STOP, count=100)
+    return mu.reg_read(UC_ARM64_REG_X19) & 0xffffffffffffffff, mu.reg_read(UC_ARM64_REG_Q8)
+
+
+OPS = ['LOAD_PTR_IDX', 'STORE_PTR_IDX', 'STORE_PTR_REG', 'SWAP_PTR_IDX16']
+for op, oname in enumerate(OPS):
+    for size in ((16,) if op == 3 else (1, 2, 4, 8)):
+        for far in (0, 1):
+            for cpu in (0, 1):
+                here_p = byname['h_ptr_global'] if far else call('h_ptr_fpu', cpu)
+                other = call('h_ptr_fpu', 1 - cpu)
+                mu.mem_write(here_p, REGS)
+                mu.mem_write(other, bytes(128))
+                call('h_ptr_build', op, size, far)
+                r, v = run_ptr(cpu, 0x30, 0x50)
+                exp = bytearray(REGS)
+                ok = True
+                if op == 0:
+                    got = v if size == 8 else r
+                    ok = got == le(REGS[0x30:0x30 + size])
+                elif op == 3:
+                    exp[0x30:0x40], exp[0x50:0x60] = REGS[0x50:0x60], REGS[0x30:0x40]
+                else:
+                    at = 0x30 if op == 1 else 0
+                    val = D8 if size == 8 else W19
+                    exp[at:at + size] = (val & ((1 << (8 * size)) - 1)).to_bytes(size, 'little')
+                check('%s %d bytes, %s, processor %d' % (oname, size, 'global' if far else 'fpu_state', cpu),
+                      ok and bytes(mu.mem_read(here_p, 128)) == bytes(exp) and bytes(mu.mem_read(other, 128)) == bytes(128))
+
 print('%d passed, %d failed' % (passes, fails))
 sys.exit(1 if fails else 0)

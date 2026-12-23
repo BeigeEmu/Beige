@@ -1597,6 +1597,7 @@ rop0F01_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op
             uop_LOAD_FUNC_ARG_REG(ir, 0, IREG_temp0_W);
         }
         uop_CALL_FUNC(ir, dynarec_lmsw);
+        codegen_fpu_sf_reset();
         codegen_fpu_entered = 0;
         codegen_mmx_entered = 0;
         codegen_sse_entered = 0;

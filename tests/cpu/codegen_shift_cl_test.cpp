@@ -23,6 +23,7 @@ int op_ssegs;
 void *codegen_exit_rout, *codegen_gpf_rout, *codegen_ss_rout;
 uint8_t znptable8[256];
 uint8_t reg_last_version[IREG_COUNT];
+int     codegen_reg_in_place;
 uint64_t dirty_ir_regs[2];
 uint64_t ireg_permanent_mask[2];
 reg_version_t reg_version[IREG_COUNT][256];

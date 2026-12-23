@@ -411,9 +411,11 @@ codegen_mmx_unavailable(void)
     x86_int((cr0 & 0x4) ? 6 : 7);
 }
 
-/* Before the compiled MMX_ENTER: a pending x87 exception is taken ahead of
-   an MMX instruction (SDM 1999, 11.5.1). #UD and #NM come first, from
-   the MMX_ENTER uop. */
+
+/* Beige: before the operand of an SSE conversion on MMX registers
+   (sse_mmx_pending): a pending x87 exception is taken ahead of an MMX
+   instruction (SDM 1999, 11.5.1). #UD and #NM come first, from the
+   MMX_ENTER uop. */
 int
 codegen_mmx_fpu_pending(void)
 {
@@ -425,7 +427,6 @@ codegen_mmx_fpu_pending(void)
         return x87_legacy_pending();
     return 0;
 }
-
 
 int
 codegen_fp_enter(void)
