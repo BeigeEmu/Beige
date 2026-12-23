@@ -194,7 +194,9 @@ thread_t *thread_create_named(void (*f)(void *param), void *param, const char *n
 void thread_destroy_event(event_t *e) { (void) e; }
 int thread_wait(thread_t *t) { (void) t; return 0; }
 void thread_reset_event(event_t *e) { (void) e; }
-int thread_wait_event(event_t *e, int timeout) { (void) e; (void) timeout; return 0; }
+/* wait_fifo_idle()'s wait (1 ms) runs what is queued, when a test asks for it. */
+static void (*fifo_pump)(int timeout);
+int thread_wait_event(event_t *e, int timeout) { (void) e; if (fifo_pump) fifo_pump(timeout); return 0; }
 void thread_set_event(event_t *e) { (void) e; }
 mutex_t *thread_create_mutex(void) { return (mutex_t *) &dummy_handle; }
 void thread_close_mutex(mutex_t *m) { (void) m; }
@@ -2089,6 +2091,47 @@ test_athena_ports(void)
     CHECK(seq_answers(), "3C4h answers with the VGA back on");
 }
 
+#ifndef MGA_TEST_IMPRESSION
+/* One pass of the FIFO thread: its own wait for work (-1) ends the loop. */
+static void
+run_fifo(int timeout)
+{
+    if (timeout == 1) {
+        v->thread_run = 1;
+        mach64_fifo_thread(v);
+    } else
+        v->thread_run = 0;
+}
+
+/* NT 4.0's vMgaGet8bppSliceFromScreen() with one double word to read: STATUS must not say busy. */
+static void
+test_athena_idump(void)
+{
+    const uint32_t at = 700 * 640 + 33;
+
+    athena_mode(&m640, 8, 40, 0);
+    fifo_pump      = run_fifo;
+    sv->vram[at]   = 0x5a;
+    aw(REG_SGN, 0, 4);
+    aw(REG_SHIFT, 0, 4);
+    aw(REG_FXLEFT, 0, 4);
+    aw(REG_AR5, 640, 4);
+    aw(REG_LEN, 1, 4);
+    aw(REG_DWGCTL, 0x040c000a, 4);
+    aw(REG_FXRIGHT, 0, 4);
+    aw(REG_AR3, at, 4);
+    aw(REG_AR0, at, 4);
+    aw(0x1e54, 0x0c, 1);
+    aw(0x1e54, 0x0d, 1);
+    aw(REG_LEN | 0x100, 1, 4);
+    CHECK(!(ar(0x1e14, 4) & STATUS_DWGENGSTS), "a one-dword IDUMP leaves the engine idle");
+    CHECK((ar(0, 4) & 0xff) == 0x5a, "the IDUMP's pixel");
+    CHECK(!(ar(0x1e14, 4) & STATUS_DWGENGSTS), "idle after the IDUMP");
+    aw(0x1e54, 0, 1);
+    fifo_pump = NULL;
+}
+#endif
+
 static void
 test_athena_regs(void)
 {
@@ -2500,6 +2543,9 @@ test_athena(const card_t *d)
         test_athena_midline();
         test_athena_key();
         test_athena_window();
+#ifndef MGA_TEST_IMPRESSION
+        test_athena_idump();
+#endif
         test_athena_regs();
         if (has_vga()) {
             test_athena_ports();

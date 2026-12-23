@@ -8627,6 +8627,7 @@ mystique_tvp3026_gpio_write(uint8_t cntl, uint8_t data, void *priv)
 #define ATHENA_CONFIG_VGAEN       (1 << 10)
 #define ATHENA_CONFIG_EXPDEV      (1 << 16)
 #define ATHENA_OPMODE_PSEUDODMA   (1 << 0)
+#define ATHENA_OPMODE_DMAMOD      (3 << 2) /* 3 = DMA BLIT Read */
 #define ATHENA_TEST_ROBITWREN     (1 << 8)
 #define ATHENA_STATUS_VSYNCSTS    (1 << 3)
 #define ATHENA_IEN_VSYNCIEN       (1 << 3)
@@ -9185,6 +9186,11 @@ mga_athena_host_read(mystique_t *mystique, uint32_t addr)
                 fifocount = 32;
             return 0x21000000 | fifocount | (FIFO_EMPTY ? 0x200 : ((FIFO_ENTRIES >= 32) ? 0x100 : 0));
         case 0x14: /* STATUS */
+            /* An IDUMP just sent starts at once on the chip; here it waits for the FIFO thread, which
+               is woken late. NT 4.0's driver reads STATUS seven times after a one-dword IDUMP and
+               takes a set dwgengsts for a failed dump (1000 retries, then garbage). */
+            if ((mystique->athena.opmode & (ATHENA_OPMODE_DMAMOD | ATHENA_OPMODE_PSEUDODMA)) == (ATHENA_OPMODE_DMAMOD | ATHENA_OPMODE_PSEUDODMA))
+                wait_fifo_idle(mystique);
             return (mystique->athena.status & 0x07) | ((mystique->core ? vgacore_vretrace(svga) : (svga->cgastat & 8)) ? ATHENA_STATUS_VSYNCSTS : 0) |
                    (mga_athena_busy(mystique) ? STATUS_DWGENGSTS : 0);
         case 0x1c: /* IEN */
