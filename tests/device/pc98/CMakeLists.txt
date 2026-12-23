@@ -10,9 +10,12 @@ include(../../test_ipo.cmake)
 add_executable(pc98_mouse_tests ../pc98_mouse_test.c
     ../../../src/device/pc98_ppi.c ../../../src/device/pc98_rtc.c
     ../../../src/device/mouse_logibus.c ../../../src/ppi.c
+    ../../../src/device/lpt_pc98.c
     ../../../src/device/serial_i8251.c ../../../src/device/serial_host.c
     ../../../src/device/serial_backend.c
-    ../../../src/device/lpt.c ../../../src/utils/fifo.c)
+    ../../../src/device/lpt.c ../../../src/utils/fifo.c
+    ../../../src/device/pc98_h98s.c ../../../src/disk/pc98_sasi.c
+    ../../common/cpu_lock_shim.c)
 target_include_directories(pc98_mouse_tests PRIVATE ../../../src/include ../../../src/cpu
     ${CMAKE_CURRENT_BINARY_DIR}/include ${PROJECT_BINARY_DIR}/src/include)
 target_compile_features(pc98_mouse_tests PRIVATE c_std_11)

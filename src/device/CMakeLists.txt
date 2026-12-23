@@ -67,6 +67,7 @@ add_library(dev OBJECT
     lpt.c
     lpt_bpck.c
     lpt_bpck_link.c
+    lpt_pc98.c
     lpt_bpfdd.c
     lpt_on26.c
     lpt_epia.c
@@ -112,6 +113,7 @@ add_library(dev OBJECT
     mouse_elo_touchscreen.c
     mouse_ibm7690_tablet.c
     mouse_microtouch_touchscreen.c
+    mouse_pc98.c
     mouse_ps2.c
     # Generic Intel 8255 core used by PC-98
     mouse_logibus.c
@@ -120,15 +122,14 @@ add_library(dev OBJECT
     nec_mate_unk.c
     guest_tools.c
     pc98_board.c
-    pc98_bx4.c
+    pc98_bx4_xe10.c
     pc98_dma.c
-    pc98_fdc.c
     pc98_h98s.c
+    pc98_mbcfg.c
     pc98_ppi.c
     pc98_ppi8255.c
     pc98_rtc.c
     pc98_sdip.c
-    pc98_serial.c
     pc98_timer.c
     pci_bridge.c
     phoenix_486_jumper.c
@@ -138,6 +139,7 @@ add_library(dev OBJECT
     serial_board_generic.c
     serial_board_ibm.c
     serial_board_pc98.c
+    serial_pc98.c
     serial_board_table.c
     serial_host.c
     serial_i8251.c

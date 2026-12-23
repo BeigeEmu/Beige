@@ -24,6 +24,7 @@ add_library(fdd OBJECT
     fdc_compaticard.c
     fdc_magitronic.c
     fdc_monster.c
+    fdc_pc98.c
     fdc_pii15xb.c
     fdd.c
     fdi2raw.c

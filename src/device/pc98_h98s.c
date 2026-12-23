@@ -9,6 +9,7 @@
 #include "cpu.h"
 #include <beige/io.h>
 #include <beige/machine.h>
+#include <beige/nvr.h>
 #include <beige/pic.h>
 #include <beige/pc98_sasi.h>
 #include <beige/plat_unused.h>
