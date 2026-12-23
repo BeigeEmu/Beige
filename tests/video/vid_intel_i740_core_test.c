@@ -626,13 +626,14 @@ expect(int x, int y, uint32_t base, int bpp)
         gi = b1;
         bi = b0;
     } else if (bpp == 16) {
-        ri = (v >> 8) & 0xf8;
-        gi = (v >> 3) & 0xfc;
-        bi = (v << 3) & 0xf8;
+        /* A field indexes the palette widened by repeating its top bits. */
+        ri = (((v >> 11) & 0x1f) << 3) | (((v >> 11) & 0x1f) >> 2);
+        gi = (((v >> 5) & 0x3f) << 2) | (((v >> 5) & 0x3f) >> 4);
+        bi = ((v & 0x1f) << 3) | ((v & 0x1f) >> 2);
     } else {
-        ri = (v >> 7) & 0xf8;
-        gi = (v >> 2) & 0xf8;
-        bi = (v << 3) & 0xf8;
+        ri = (((v >> 10) & 0x1f) << 3) | (((v >> 10) & 0x1f) >> 2);
+        gi = (((v >> 5) & 0x1f) << 3) | (((v >> 5) & 0x1f) >> 2);
+        bi = ((v & 0x1f) << 3) | ((v & 0x1f) >> 2);
     }
     return (pal(ri) & 0xff0000) | (pal(gi) & 0x00ff00) | (pal(bi) & 0x0000ff);
 }
@@ -850,6 +851,39 @@ test_depths(void)
         snprintf(what, sizeof(what), "640x480x%d no gamma", b);
         check_picture(what, 640, 480, 0, b);
     }
+    /* An identity ramp (Intel's Win98 driver's): white stays white at 15, 16 and 32 bpp, and every 16 bpp
+       field shows widened by repeating its top bits. */
+    load_pal(1);
+    for (int b = 15; b <= 32; b += (b == 16) ? 16 : 1) {
+        const uint32_t white = (b == 15) ? 0x7fff : (b == 16) ? 0xffff : 0xffffff;
+
+        BOTH(mode(640, 480, b, 0));
+        xr(XR_PIXPIPE_2, 0x08);
+        for (int k = 0; k < mode_bytes; k++)
+            m->vram_base[k] = (white >> (k << 3)) & 0xff;
+        vgacore_invalidate(sv);
+        run_frames(2);
+        CHECK(pixel(0, 0) == 0xffffff, "%d bpp, identity ramp: white is %06X", b, pixel(0, 0));
+        if (b == 16) {
+            int bad = 0;
+
+            for (uint32_t v = 0; v < 65536; v += 97) {
+                m->vram_base[0] = v & 0xff;
+                m->vram_base[1] = v >> 8;
+                vgacore_invalidate(sv);
+                run_frames(1);
+                const uint32_t r = (v >> 11) & 0x1f, g = (v >> 5) & 0x3f, bl = v & 0x1f;
+                const uint32_t want = (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((bl << 3) | (bl >> 2));
+
+                if ((pixel(0, 0) != want) && (bad++ < 3))
+                    CHECK(0, "16 bpp, identity ramp: %04X shows %06X, want %06X", v, pixel(0, 0), want);
+            }
+            checks++;
+        }
+        xr(XR_PIXPIPE_2, 0x00);
+    }
+    load_pal(0);
+    fill_vram();
     xr(XR_PIXPIPE_0, 0x00);
     /* SR01 bit 3: each pixel twice. */
     BOTH(mode(320, 240, 16, 0); crtc(0x13, (640 >> 3)); seq(1, 0x09));

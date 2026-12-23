@@ -40,6 +40,7 @@ public:
     void MessageReceived(BMessage *message) override;
     void DispatchMessage(BMessage *message, BHandler *handler) override;
     void MenusBeginning() override;
+    void MenusEnded() override;
     void WindowActivated(bool active) override;
     void FrameMoved(BPoint where) override;
     void FrameResized(float width, float height) override;
@@ -50,6 +51,14 @@ public:
     /* Set once the application is quitting, so closing the window no
        longer asks the application to quit again. */
     static bool app_quitting;
+
+    /* Around modal dialogs: free the mouse and, with "pause on dialogs",
+       pause the emulation (Qt does both while the window is blocked). */
+    void BeginDialog();
+    void EndDialog();
+
+    /* The status bar's icons again, in their order. */
+    void RefreshStatusIcons();
 
 private:
     void BuildMenus();
@@ -62,13 +71,14 @@ private:
     void SyncModifierKeys();
     void ProcessKey(uint8_t key, bool down);
     bool MatchAccelerator(const char *name, uint16_t code) const;
-    bool HandleAccelerators(uint16_t code);
+    bool HandleAccelerators(uint16_t code, bool repeat);
 
     void HardReset();
+    bool ConfirmReset();
     void AcpiShutdown();
     bool ConfirmExit();
     void OpenSettings();
-    void SettingsClosed(bool apply);
+    void SettingsClosed(bool apply, bool soft);
     void ToggleFullscreen();
     void ToggleFullscreenUI();
     void SetResizable(bool resizable);
@@ -78,10 +88,10 @@ private:
     void SwitchMidiOut(int device);
     void TakeScreenshot(int kind);
     void ToggleOsd();
-    /* Around modal dialogs: free the mouse and, with "pause on dialogs",
-       pause the emulation (Qt does both while the window is blocked). */
-    void BeginDialog();
-    void EndDialog();
+    void Tick();
+    void UpdateIoBoard(bool rebuild);
+    void RefreshMonitorMenu();
+    void MainMonitorChanged();
 
     BMenuBar          *menu_bar;
     ToolBarView       *tool_bar;
@@ -95,6 +105,9 @@ private:
 
     BMenu     *media_menu;
     BMenu     *midi_menu;
+    BMenu     *midi_command_menu;
+    BMenu     *monitor_menu;
+    BMenu     *io_menu; /* the arcade I/O board's, in the menu bar while one is fitted */
     BMenu     *scale_menu;
     BMenu     *filter_menu;
     BMenu     *stretch_menu;
@@ -106,6 +119,9 @@ private:
     IconMenuItem *item_pause;
     IconMenuItem *item_force_interpreter;
     BMenuItem *item_mute;
+    BMenuItem *item_guest_tools;
+    BMenuItem *item_soft_keyboard;
+    BMenuItem *item_alr_panel;
 
     float   menu_height;
     float   tool_height;
@@ -115,9 +131,11 @@ private:
     BRect   windowed_frame;   /* the window before going fullscreen */
     bool    fullscreen_ui;    /* menus shown in fullscreen */
     bool    zoomed;
+    bool    modem_shown;      /* the status bar has the modem icon */
     int     dialog_depth;
     bool    dialog_had_capture;
     uint8_t key_states[16];   /* modifier keys last sent to the guest */
+    bool    menus_open = false;
 };
 
 #endif

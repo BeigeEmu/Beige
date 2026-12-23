@@ -21,12 +21,17 @@
 
 #include <SupportDefs.h>
 
+#include <functional>
+
 class BMenu;
 class BMessage;
 class BPoint;
 class BWindow;
 
-/* Media types, also used by the status bar. */
+/* The core changed what is in a drive (ui_notify(), any thread). */
+void haiku_media_changed();
+
+/* Media types (the core's media_kind_t), also used by the status bar. */
 enum haiku_media_type {
     HAIKU_MEDIA_CASSETTE,
     HAIKU_MEDIA_CARTRIDGE,
@@ -35,6 +40,7 @@ enum haiku_media_type {
     HAIKU_MEDIA_RDISK,
     HAIKU_MEDIA_MO,
     HAIKU_MEDIA_TAPE,
+    HAIKU_MEDIA_MD,
 };
 
 class MediaMenu {
@@ -52,10 +58,6 @@ public:
        status-bar icon). */
     void PopUp(haiku_media_type type, int id, BPoint screen_where);
 
-    /* The working USB ports, one submenu each, as a pop-up at a screen
-       point (clicking the status bar's USB icon). Nothing opens when no
-       port works. */
-
     /* A network card's submenu ("Connected"), as a pop-up at a screen
        point (clicking its status-bar icon). */
     void PopUpNic(int id, BPoint screen_where);
@@ -64,6 +66,14 @@ public:
        drive's status-bar icon does in Qt. Returns false when the drive does
        not exist or the path is empty. */
     bool Mount(haiku_media_type type, int id, const char *path);
+
+    /* The drives were configured anew (Qt: MediaMenu::refresh()). */
+    void Refresh();
+
+    /* The playlist manager, and the playlists' keys: `matches` says whether
+       the key pressed is an accelerator (by its name in acc_keys[]). */
+    void ManagePlaylists();
+    bool PlaylistKey(const std::function<bool(const char *)> &matches, bool repeat);
 
     /* Whether a drive exists and has a menu, by the rules of Qt's
        MachineStatus::iterate*(); the status bar shows the same drives. */

@@ -17,10 +17,9 @@
  *          named by their position (raw Haiku key code), which is also how
  *          the main window matches them.
  *
- *          The native UI has no translations and no VM manager, so the
- *          language list only offers the system default and the VM manager
- *          page is left out; the colour scheme and multimedia keys options
- *          are Windows-only in Qt and hidden here as well.
+ *          The native UI has no translations, so the language list only
+ *          offers the system default. The colour scheme and style are the
+ *          system's, and the multimedia keys option is Windows-only in Qt.
  *
  * Authors: Marcos Alves
  *
@@ -28,38 +27,49 @@
  */
 #include <atomic> /* before the core headers: plat.h and video.h include it under C++ */
 #include <Alert.h>
+#include <Box.h>
 #include <Button.h>
 #include <CheckBox.h>
+#include <GroupView.h>
 #include <InterfaceDefs.h>
 #include <LayoutBuilder.h>
 #include <ListItem.h>
 #include <ListView.h>
+#include <RadioButton.h>
 #include <ScrollView.h>
 #include <Slider.h>
 #include <String.h>
 #include <StringView.h>
 #include <TabView.h>
+#include <TextView.h>
 #include <Window.h>
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "haiku_dialogs.hpp"
+#include "haiku_frontend.hpp"
 #include "haiku_keyboardgrab.hpp"
+#include "haiku_machinestatus.hpp"
+#include "haiku_mainwindow.hpp"
 #include "haiku_settings_common.hpp"
 #include "haiku_tooldialogs.hpp"
+#include "haiku_vmmanager.hpp"
+#include "haiku_vmmanager_ui.hpp"
 
 /* The core headers are not self-contained: keep this order. */
 extern "C" {
 #include <beige/beige.h>
 #include <beige/config.h>
 #include <beige/plat.h>
+#include <beige/sound.h>
 #include "haiku_runctl.hpp"
 
-/* acc_keys[] ends with the 16 playlist shortcuts, and this frontend has no playlists. */
-#define HAIKU_ACCELS (NUM_ACCELS - 16)
+extern int vgacore_env_override(void);
 }
 
 /* ------------------------------------------------------------- modality */
@@ -75,8 +85,7 @@ public:
         , done(create_sem(0, "Beige modal dialog"))
         , parent(parent)
     {
-        if (parent != nullptr)
-            AddToSubset(parent);
+        haiku_set_modal_parent(this, parent);
     }
 
     ~PrefsModalWindow() override { release_sem(done); }
@@ -104,6 +113,11 @@ enum : uint32 {
     MSG_PF_KEY_INVOKED   = 'pfki',
     MSG_PF_KEY_BIND      = 'pfkb',
     MSG_PF_KEY_CLEAR     = 'pfkc',
+    MSG_PF_IGNORE        = 'pfig',
+    MSG_PF_ICON_UP       = 'pfiu',
+    MSG_PF_ICON_DOWN     = 'pfid',
+    MSG_PF_ICON_DEFAULT  = 'pfif',
+    MSG_PF_MANAGER       = 'pfmg',
 };
 
 /* ------------------------------------------------------------- key names */
@@ -413,10 +427,15 @@ public:
         , sensitivity_value(mouse_sensitivity)
     {
         BTabView *tabs = new BTabView("tabs", B_WIDTH_FROM_LABEL);
+        tabs->SetExplicitMinSize(BSize(490, B_SIZE_UNSET)); /* room for all the tabs */
         tabs->AddTab(CreateGeneralPage());
         tabs->AddTab(CreateEmulatorPage());
+        if (main_window != nullptr) /* a machine's own choice, not the VM manager's */
+            tabs->AddTab(CreateCoresPage());
+        tabs->AddTab(CreateSoundPage());
         tabs->AddTab(CreateInputPage());
         tabs->AddTab(CreateKeyBindingsPage());
+        tabs->AddTab(CreateStatusBarPage());
 
         BButton *ok = new BButton("ok", "OK", new BMessage(MSG_PF_OK));
         BLayoutBuilder::Group<>(this, B_VERTICAL)
@@ -430,7 +449,12 @@ public:
         SetDefaultButton(ok);
     }
 
-    ~PreferencesWindow() override { delete language; }
+    ~PreferencesWindow() override
+    {
+        delete language;
+        delete output_device;
+        delete resampler;
+    }
 
     void MessageReceived(BMessage *message) override
     {
@@ -454,6 +478,22 @@ public:
                 break;
             case MSG_PF_KEY_CLEAR:
                 ClearBinding();
+                break;
+            case MSG_PF_ICON_UP:
+                MoveIcon(-1);
+                break;
+            case MSG_PF_ICON_DOWN:
+                MoveIcon(1);
+                break;
+            case MSG_PF_ICON_DEFAULT:
+                icon_order.clear();
+                for (size_t i = 0; i < haiku_status_groups.size(); i++)
+                    icon_order.push_back(static_cast<int>(i));
+                FillIcons(0);
+                break;
+            case MSG_PF_MANAGER:
+                /* The machine this window belongs to is running. */
+                vmm_preferences_dialog(this, true);
                 break;
             case MSG_PF_OK:
                 /* Qt's Preferences::accept(). */
@@ -509,6 +549,13 @@ private:
         confirm_exit_box      = NewCheckBox("confirm_exit", "Ask for confirmation before quitting", confirm_exit);
         confirm_reset_box     = NewCheckBox("confirm_reset", "Ask for confirmation before hard resetting", confirm_reset);
         chd_precache_box      = NewCheckBox("chd_precache", "Precache CHD files into memory", chd_precache_level > 0);
+        disable_vmm_box       = NewCheckBox("disable_vmm", "Disable the VM Manager", vmm_disabled != 0);
+#ifdef USE_SOUNDCANVAS
+        hide_soundcanvas_box  = NewCheckBox("hide_soundcanvas",
+                                            "Don't show the Roland Sound Canvas panel when the synth starts",
+                                            soundcanvas_hide_panel != 0);
+        hide_soundcanvas_box->SetToolTip("The status bar's piano icon shows the panel at any time.");
+#endif
 
         BLayoutBuilder::Group<>(view, B_VERTICAL, 0)
             .SetInsets(B_USE_DEFAULT_SPACING)
@@ -519,8 +566,175 @@ private:
             .Add(confirm_exit_box)
             .Add(confirm_reset_box)
             .Add(chd_precache_box)
+            .Add(disable_vmm_box)
+#ifdef USE_SOUNDCANVAS
+            .Add(hide_soundcanvas_box)
+#endif
+            .AddGlue();
+        /* The VM manager's own page, in a machine it started. */
+        if (haiku_vmm_client_supervised() && !vmm_disabled) {
+            BLayoutBuilder::Group<>(static_cast<BGroupLayout *>(view->GetLayout()))
+                .AddGroup(B_HORIZONTAL)
+                    .Add(new BButton("manager", "VM manager preferences" B_UTF8_ELLIPSIS, new BMessage(MSG_PF_MANAGER)))
+                    .AddGlue()
+                .End();
+        }
+        return view;
+    }
+
+    /* --- Cores (qt_preferencescores.cpp) --- */
+    BView *CreateCoresPage()
+    {
+        BView *view = new BView("Cores", 0);
+        view->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+
+        BRadioButton *vga_new = new BRadioButton("vga_new", "New core (recommended)", new BMessage(MSG_PF_IGNORE));
+        vga_old               = new BRadioButton("vga_old", "Old core", new BMessage(MSG_PF_IGNORE));
+
+        BGroupView *box_view = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
+        BTextView  *note     = settings_hint_view("vga_note", 2);
+        note->SetText("A change takes effect at the next hard reset. Cards that have not been moved to the new core "
+                      "yet always use the old one.");
+        BLayoutBuilder::Group<>(box_view)
+            .SetInsets(B_USE_DEFAULT_SPACING)
+            .Add(vga_new)
+            .Add(vga_old)
+            .Add(note);
+        (vga_legacy_core ? vga_old : vga_new)->SetValue(B_CONTROL_ON);
+
+        const int env = vgacore_env_override();
+        if (env >= 0) {
+            BTextView *forced = settings_hint_view("vga_forced", 2);
+            forced->SetText(env ? "The BEIGE_VGA_LEGACY_CORE environment variable is set: the old core is used "
+                                  "whatever is chosen here."
+                                : "The BEIGE_VGA_LEGACY_CORE environment variable is set: the new core is used "
+                                  "whatever is chosen here.");
+            box_view->AddChild(forced);
+        }
+
+        BBox *box = new BBox("vga_box");
+        box->SetLabel("EGA and VGA cards");
+        box->AddChild(box_view);
+        BLayoutBuilder::Group<>(view, B_VERTICAL)
+            .SetInsets(B_USE_DEFAULT_SPACING)
+            .Add(box)
             .AddGlue();
         return view;
+    }
+
+    /* --- Sound (qt_preferencessound.cpp) --- */
+    BView *CreateSoundPage()
+    {
+        BView *view = new BView("Sound", 0);
+        view->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+
+        output_device = new Choice("output_device", "Audio output device:", MSG_PF_IGNORE);
+        output_device->Add("System Default", 0);
+        output_names.push_back("");
+        int32 selected = 0;
+        if (const char *list = sound_backend_get_output_devices()) {
+            for (const char *dev = list; *dev != '\0'; dev += strlen(dev) + 1) {
+                if (strcmp(dev, sound_output_device) == 0)
+                    selected = output_names.size();
+                output_device->Add(dev, output_names.size());
+                output_names.push_back(dev);
+            }
+        }
+        output_device->Select(selected);
+
+        /* The backend's default saves an empty name, so the setting follows
+           the default when another backend version changes it. Without a
+           known default, an entry of its own stands for it. */
+        resampler                      = new Choice("resampler", "Resampler:", MSG_PF_IGNORE);
+        int                      def   = -1;
+        const char              *list  = sound_backend_get_resamplers(&def);
+        std::vector<std::string> names;
+        for (const char *name = list; (name != nullptr) && (*name != '\0'); name += strlen(name) + 1)
+            names.push_back(name);
+        if (def >= static_cast<int>(names.size()))
+            def = -1;
+        if (def < 0) {
+            resampler->Add("Default", 0);
+            resampler_names.push_back("");
+        }
+        selected = 0;
+        for (size_t i = 0; i < names.size(); i++) {
+            /* From the fastest and lowest quality to the slowest and best. */
+            std::string notes = (static_cast<int>(i) == def) ? "Default" : "";
+            const char *speed = (i == 0) ? "fastest, lowest quality" : ((i == names.size() - 1) ? "slowest, best quality" : "");
+            if (speed[0])
+                notes += (notes.empty() ? "" : ", ") + std::string(speed);
+            const bool is_default = static_cast<int>(i) == def;
+            if (names[i] == sound_resampler)
+                selected = resampler_names.size();
+            else if (is_default && (selected == 0))
+                selected = resampler_names.size();
+            resampler->Add((notes.empty() ? names[i] : (names[i] + " [" + notes + "]")).c_str(), resampler_names.size());
+            resampler_names.push_back(is_default ? "" : names[i]);
+        }
+        resampler->Select(selected);
+        resampler->SetEnabled(list != nullptr);
+
+        BLayoutBuilder::Group<>(view, B_VERTICAL)
+            .SetInsets(B_USE_DEFAULT_SPACING)
+            .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
+                .AddMenuField(output_device->field, 0, 0)
+                .AddMenuField(resampler->field, 0, 1)
+                .SetColumnWeight(1, 1.0f)
+            .End()
+            .AddGlue();
+        return view;
+    }
+
+    /* --- Status bar (qt_preferencesstatusbar.cpp) --- */
+    BView *CreateStatusBarPage()
+    {
+        BView *view = new BView("Status bar", 0);
+        view->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+
+        icons = new BListView("icons");
+        icons->SetToolTip("The order of the icons at the bottom left of the window, top to bottom here being left to "
+                          "right there. Use the buttons to move a group.");
+        icon_order = haiku_status_order();
+        FillIcons(0);
+
+        BGroupView *box_view = new BGroupView(B_HORIZONTAL);
+        BLayoutBuilder::Group<>(box_view)
+            .SetInsets(B_USE_DEFAULT_SPACING)
+            .Add(new BScrollView("icons_scroll", icons, 0, false, true), 1)
+            .AddGroup(B_VERTICAL)
+                .Add(new BButton("icon_up", "Move up", new BMessage(MSG_PF_ICON_UP)))
+                .Add(new BButton("icon_down", "Move down", new BMessage(MSG_PF_ICON_DOWN)))
+                .AddGlue()
+                .Add(new BButton("icon_default", "Default order", new BMessage(MSG_PF_ICON_DEFAULT)))
+            .End();
+        BBox *box = new BBox("icons_box");
+        box->SetLabel("Icon order");
+        box->AddChild(box_view);
+        BLayoutBuilder::Group<>(view, B_VERTICAL)
+            .SetInsets(B_USE_DEFAULT_SPACING)
+            .Add(box);
+        return view;
+    }
+
+    void FillIcons(int32 select)
+    {
+        while (BListItem *item = icons->RemoveItem((int32) 0))
+            delete item;
+        for (int group : icon_order)
+            icons->AddItem(new BStringItem(haiku_status_groups[group].name));
+        icons->Select(select);
+        icons->ScrollToSelection();
+    }
+
+    void MoveIcon(int delta)
+    {
+        const int32 row = icons->CurrentSelection();
+        const int32 to  = row + delta;
+        if ((row < 0) || (to < 0) || (to >= static_cast<int32>(icon_order.size())))
+            return;
+        std::swap(icon_order[row], icon_order[to]);
+        FillIcons(to);
     }
 
     /* --- Input (qt_preferencesinput.cpp) --- */
@@ -576,7 +790,7 @@ private:
                              B_WILL_DRAW | B_FRAME_EVENTS | B_NAVIGABLE | B_FULL_UPDATE_ON_RESIZE);
         keys->SetSelectionMessage(new BMessage(MSG_PF_KEY_SELECTED));
         keys->SetInvocationMessage(new BMessage(MSG_PF_KEY_INVOKED));
-        for (int x = 0; x < HAIKU_ACCELS; x++)
+        for (int x = 0; x < NUM_ACCELS; x++)
             keys->AddItem(new KeyBindItem());
         RefreshInputList();
         BScrollView *scroll = new BScrollView("keys_scroll", keys, 0, false, true);
@@ -611,7 +825,7 @@ private:
 
     void RefreshInputList()
     {
-        for (int x = 0; x < HAIKU_ACCELS; x++) {
+        for (int x = 0; x < NUM_ACCELS; x++) {
             KeyBindItem *item = static_cast<KeyBindItem *>(keys->ItemAt(x));
             item->action      = acc_keys[x].desc;
             item->keybind     = acc_keys_t[x];
@@ -630,7 +844,7 @@ private:
     void EditBinding()
     {
         const int row = keys->CurrentSelection();
-        if ((row < 0) || (row >= HAIKU_ACCELS))
+        if ((row < 0) || (row >= NUM_ACCELS))
             return;
 
         std::string sequence;
@@ -641,7 +855,7 @@ private:
         if (sequence == acc_keys_t[row])
             return;
 
-        for (int x = 0; x < HAIKU_ACCELS; x++) {
+        for (int x = 0; x < NUM_ACCELS; x++) {
             if (sequence == acc_keys_t[x]) {
                 BAlert *alert = new BAlert("Bind conflict", "This key combo is already in use.", "OK", nullptr,
                                            nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
@@ -659,7 +873,7 @@ private:
     void ClearBinding()
     {
         const int row = keys->CurrentSelection();
-        if ((row < 0) || (row >= HAIKU_ACCELS))
+        if ((row < 0) || (row >= NUM_ACCELS))
             return;
         acc_keys_t[row][0] = '\0';
         RefreshInputList();
@@ -677,6 +891,31 @@ private:
         confirm_save              = Checked(confirm_save_box);
         confirm_reset             = Checked(confirm_reset_box);
         chd_precache_level        = Checked(chd_precache_box);
+
+        vmm_disabled = Checked(disable_vmm_box);
+#ifdef USE_SOUNDCANVAS
+        soundcanvas_hide_panel = Checked(hide_soundcanvas_box);
+#endif
+        if (vga_old != nullptr)
+            vga_legacy_core = (vga_old->Value() == B_CONTROL_ON) ? 1 : 0;
+
+        const std::string &device = output_names[output_device->Value(0)];
+        const std::string &method = resampler_names[resampler->Value(0)];
+        const bool         moved  = (device != sound_output_device) || (method != sound_resampler);
+        snprintf(sound_output_device, sizeof(sound_output_device), "%s", device.c_str());
+        snprintf(sound_resampler, sizeof(sound_resampler), "%s", method.c_str());
+        /* The VM manager has no sound running. */
+        if (moved && sound_output_is_open())
+            sound_reopen_output();
+
+        /* Kept only when it differs from the default order. */
+        std::string order;
+        bool        is_default = true;
+        for (size_t i = 0; i < icon_order.size(); i++) {
+            is_default &= icon_order[i] == static_cast<int>(i);
+            order += (i ? "," : "") + std::string(haiku_status_groups[icon_order[i]].key);
+        }
+        snprintf(status_icon_order, sizeof(status_icon_order), "%s", is_default ? "" : order.c_str());
 
         mouse_sensitivity = sensitivity_value;
 
@@ -696,6 +935,15 @@ private:
     BCheckBox *confirm_exit_box;
     BCheckBox *confirm_reset_box;
     BCheckBox *chd_precache_box;
+    BCheckBox *disable_vmm_box;
+    BCheckBox *hide_soundcanvas_box = nullptr;
+    BRadioButton *vga_old           = nullptr;
+    Choice    *output_device        = nullptr;
+    Choice    *resampler            = nullptr;
+    BListView *icons                = nullptr;
+    std::vector<int>         icon_order; /* indices into haiku_status_groups */
+    std::vector<std::string> output_names;
+    std::vector<std::string> resampler_names;
     BCheckBox *system_grab_box;
     BSlider   *sensitivity;
     double     sensitivity_value;
@@ -720,4 +968,6 @@ haiku_preferences_dialog(BWindow *parent)
         runctl_pause(RUN_PAUSE_DIALOG);
     (new PreferencesWindow(parent))->Go();
     runctl_resume(RUN_PAUSE_DIALOG);
+    if (MainWindow *main = dynamic_cast<MainWindow *>(parent))
+        main->RefreshStatusIcons();
 }

@@ -33,6 +33,6 @@ fi
 login=$(gh api user -q .login)
 mail=$(gh api user -q .id)+$login@users.noreply.github.com
 git -c user.name="$login" -c user.email="$mail" commit -q -m "${2:-Update the website}" \
-    -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+    -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 git push -q origin main
 echo "Published: https://beigeemu.github.io/"

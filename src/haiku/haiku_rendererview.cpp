@@ -38,6 +38,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "haiku_frontend.hpp"
 #include "haiku_glrenderer.hpp"
@@ -47,10 +48,12 @@
 
 #include "haiku_osd.hpp"
 #include "haiku_rendererview.hpp"
+#include "haiku_guesttools.hpp"
 
 extern "C" {
 #include <beige/beige.h>
 #include <beige/mouse.h>
+#include <beige/guest_tools.h>
 #include <beige/plat.h>
 #include <beige/renderdefs.h>
 #include <beige/video.h>
@@ -70,6 +73,8 @@ static const int MAX_H = 2112;
    blit thread draws into it. */
 static RendererView *renderer_views[HAIKU_MONITORS] = { nullptr };
 static std::mutex     views_lock;
+/* The monitor in the main window; its own window shows the first then. */
+static std::atomic_int main_shown(0);
 
 enum : uint32 {
     MSG_RENDERER_RELOAD = 'rrld',
@@ -155,7 +160,44 @@ haiku_blit(int x, int y, int w, int h, monitor_t *monitor)
 monitor_t *
 RendererView::MonitorPtr() const
 {
-    return (monitor == 0) ? video_primary_monitor : video_monitor_by_id(monitor);
+    const int id = shown;
+    return (id == 0) ? video_primary_monitor : video_monitor_by_id(id);
+}
+
+int
+haiku_main_monitor()
+{
+    return main_shown;
+}
+
+int
+haiku_window_of_monitor(int id)
+{
+    const int in_main = main_shown;
+    return (id == in_main) ? 0 : ((id == 0) ? in_main : id);
+}
+
+bool
+haiku_set_main_monitor(int id)
+{
+    std::lock_guard<std::mutex> guard(views_lock);
+
+    if ((id < 0) || (id >= HAIKU_MONITORS) || (id == main_shown) || ((id != 0) && (renderer_views[id] == nullptr)))
+        return false;
+
+    auto exchange = [](int a) {
+        std::swap(renderer_views[0], renderer_views[a]);
+        for (int i : { 0, a }) {
+            if (renderer_views[i] != nullptr)
+                renderer_views[i]->shown = i;
+        }
+    };
+    if (main_shown != 0)
+        exchange(main_shown); /* everything at its own place first */
+    if (id != 0)
+        exchange(id);
+    main_shown = id;
+    return true;
 }
 
 /* Copy a frame to the clipboard as an archived BBitmap, the form ShowImage
@@ -204,6 +246,7 @@ integer_scale(double *d, double *g)
 RendererView::RendererView(BRect frame, int monitor_index)
     : BView(frame, "renderer", B_FOLLOW_ALL, B_WILL_DRAW | B_FRAME_EVENTS)
     , monitor(monitor_index)
+    , shown(monitor_index)
     , frame_pending(false)
     , bitmap(new BBitmap(BRect(0, 0, MAX_W - 1, MAX_H - 1), B_RGB32))
     , source(0, 0, 639, 479)
@@ -234,8 +277,8 @@ RendererView::~RendererView()
 
     {
         std::lock_guard<std::mutex> guard(views_lock);
-        if ((monitor >= 0) && (monitor < HAIKU_MONITORS) && (renderer_views[monitor] == this))
-            renderer_views[monitor] = nullptr;
+        if ((monitor >= 0) && (monitor < HAIKU_MONITORS) && (renderer_views[shown] == this))
+            renderer_views[shown] = nullptr;
     }
 
     /* The backend's view is deleted with the backend, not by ~BView. */
@@ -501,6 +544,15 @@ RendererView::UpdateDestination()
                 dx = (hw - dw) / 2.0;
                 dy = (hh - dh) / 2.0;
                 break;
+            case FULLSCR_SCALE_INT43_VERT:
+                /* As 4:3 integer scale, but every guest line gets the same
+                   number of host lines (qt_renderercommon.cpp). */
+                dh = (r43 <= hsr) ? hh : (hw / r43);
+                integer_scale(&dh, &gh);
+                dw = std::round(dh * r43);
+                dx = (hw - dw) / 2.0;
+                dy = (hh - dh) / 2.0;
+                break;
             case FULLSCR_SCALE_43:
             case FULLSCR_SCALE_KEEPRATIO:
                 gsr = (mode == FULLSCR_SCALE_43) ? r43 : (gw / gh);
@@ -687,6 +739,15 @@ RendererView::MessageReceived(BMessage *message)
             }
             break;
 
+        case B_SIMPLE_DATA:
+            /* Files dropped on the guest: the agent takes them at its pointer. */
+            if (gt_drag && message->WasDropped()) {
+                GuestToolsPointerAt(ConvertFromScreen(message->DropPoint()), true);
+                guest_tools_host_drag(2);
+                gt_drag = false;
+            }
+            break;
+
         case B_MOUSE_WHEEL_CHANGED:
             {
                 if (Duplicate())
@@ -699,7 +760,7 @@ RendererView::MessageReceived(BMessage *message)
                     haiku_osd_mouse_wheel(-wx, -wy);
                     break;
                 }
-                if (!mouse_capture && (mouse_input_mode < 1))
+                if (!mouse_capture && (mouse_input_mode < 1) && !GuestToolsPointer())
                     break;
 
                 float dy = 0.0f;
@@ -785,6 +846,39 @@ RendererView::UpdateAbsolute(BPoint where)
     mouse_set_input_monitor(MonitorPtr());
 }
 
+bool
+RendererView::GuestToolsPointer() const
+{
+    return (monitor == 0) && !mouse_capture && guest_tools_pointer_active();
+}
+
+/* Tell Guest Tools where the host pointer is over the guest's display, and
+   hide the host's own pointer there while the guest's follows it
+   (RendererStack::guestToolsPointerAt()). */
+void
+RendererView::GuestToolsPointerAt(BPoint where, bool over)
+{
+    const double w      = destination.Width() + 1;
+    const double h      = destination.Height() + 1;
+    double       x      = 0.0;
+    double       y      = 0.0;
+    bool         inside = false;
+
+    if (over && (w > 1) && (h > 1)) {
+        x      = (where.x - destination.left) / w;
+        y      = (where.y - destination.top) / h;
+        inside = (x >= 0.0) && (x <= 1.0) && (y >= 0.0) && (y <= 1.0);
+    }
+    guest_tools_host_pointer(x, y, inside);
+
+    const bool hide = inside && GuestToolsPointer();
+    if (hide != gt_cursor_hidden) {
+        gt_cursor_hidden = hide;
+        BCursor cursor(hide ? B_CURSOR_ID_NO_CURSOR : B_CURSOR_ID_SYSTEM_DEFAULT);
+        SetViewCursor(&cursor);
+    }
+}
+
 void
 RendererView::MouseDown(BPoint where)
 {
@@ -805,6 +899,14 @@ RendererView::MouseDown(BPoint where)
 
     if (mouse_input_mode >= 1) {
         UpdateAbsolute(where);
+        UpdateButtons(now);
+        return;
+    }
+    if (GuestToolsPointer()) {
+        /* Keep getting the drag when it leaves the view. */
+        SetMouseEventMask(B_POINTER_EVENTS, 0);
+        GuestToolsPointerAt(where, true);
+        gt_buttons = true;
         UpdateButtons(now);
         return;
     }
@@ -837,6 +939,14 @@ RendererView::MouseUp(BPoint where)
         UpdateButtons(now);
         return;
     }
+    /* A drag of files dropped on the guest arrives as B_SIMPLE_DATA; a
+       button pressed while Guest Tools had the pointer goes up the same way,
+       even if the agent stopped following meanwhile. */
+    if (GuestToolsPointer() || gt_buttons) {
+        UpdateButtons(now);
+        gt_buttons = (now != 0);
+        return;
+    }
     if (mouse_capture) {
         UpdateButtons(now);
         return;
@@ -854,7 +964,7 @@ RendererView::MouseUp(BPoint where)
 }
 
 void
-RendererView::MouseMoved(BPoint where, uint32 transit, const BMessage *)
+RendererView::MouseMoved(BPoint where, uint32 transit, const BMessage *drag)
 {
     if (monitor != 0)
         return;
@@ -882,8 +992,19 @@ RendererView::MouseMoved(BPoint where, uint32 transit, const BMessage *)
         return;
     }
 
-    if (!mouse_capture)
+    if (!mouse_capture) {
+        const bool over = (transit != B_EXITED_VIEW) && (transit != B_OUTSIDE_VIEW);
+
+        /* Files dragged over the guest (Qt's drag events). */
+        if ((drag != nullptr) && (transit == B_ENTERED_VIEW))
+            gt_drag = haiku_guest_tools_drag_enter(drag);
+        if (gt_drag)
+            guest_tools_host_drag(over ? 1 : 0);
+        if (!over || (drag == nullptr))
+            gt_drag = false;
+        GuestToolsPointerAt(where, over);
         return;
+    }
 
     const BPoint center = ScreenCenter();
     const BPoint pos    = ConvertToScreen(where);

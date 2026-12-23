@@ -117,6 +117,62 @@ Choice::SetEnabled(bool enabled)
     field->SetEnabled(enabled);
 }
 
+void
+Choice::SetItemEnabled(int32 value, bool enabled)
+{
+    for (int32 i = 0; i < menu->CountItems(); i++) {
+        BMenuItem *item = menu->ItemAt(i);
+        if ((item->Message() != nullptr) && (item->Message()->GetInt32("value", -1) == value))
+            item->SetEnabled(enabled);
+    }
+}
+
+/* --------------------------------------------------------------- helpers */
+
+static bool saving_soft = false;
+
+bool
+settings_saving_soft()
+{
+    return saving_soft;
+}
+
+void
+settings_set_saving_soft(bool soft)
+{
+    saving_soft = soft;
+}
+
+void
+settings_set_visible(BView *view, bool visible)
+{
+    if (visible && view->IsHidden(view))
+        view->Show();
+    else if (!visible && !view->IsHidden(view))
+        view->Hide();
+}
+
+BTextView *
+settings_hint_view(const char *name, int lines)
+{
+    BTextView *view = new BTextView(name, B_WILL_DRAW);
+    font_height fh;
+
+    be_plain_font->GetHeight(&fh);
+    view->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    view->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+    const rgb_color text = ui_color(B_PANEL_TEXT_COLOR);
+    view->SetFontAndColor(be_plain_font, B_FONT_ALL, &text);
+    view->MakeEditable(false);
+    view->MakeSelectable(false);
+    view->SetWordWrap(true);
+    const float height = ceilf(fh.ascent + fh.descent + fh.leading) * lines + 4;
+    view->SetExplicitMinSize(BSize(200, height));
+    view->SetExplicitPreferredSize(BSize(400, height));
+    view->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, height));
+    return view;
+}
+
 /* ------------------------------------------------------- device names */
 
 std::string

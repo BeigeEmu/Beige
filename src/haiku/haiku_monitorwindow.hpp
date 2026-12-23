@@ -52,6 +52,7 @@ private:
    and plat_resize for monitors 1 and up); they only post messages. */
 void haiku_monitor_init(int monitor_index);
 void haiku_monitor_deinit(int monitor_index);
+bool haiku_monitor_exists(int monitor_index);
 void haiku_monitor_resize(int monitor_index, int w, int h);
 /* Show or hide every non-primary monitor window (show_second_monitors). */
 void haiku_monitors_show(bool show);

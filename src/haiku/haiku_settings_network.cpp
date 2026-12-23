@@ -27,6 +27,8 @@
 #include "haiku_deviceconfig.hpp"
 #include "haiku_icons.hpp"
 #include "haiku_settings_common.hpp"
+#include "haiku_settings_storage.hpp"
+#include "haiku_slirpforwarding.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
@@ -43,6 +45,7 @@ enum : uint32 {
     MSG_NET_CARD      = 'snc0', /* adapter model */
     MSG_NET_TYPE      = 'snt0', /* mode */
     MSG_NET_CONFIGURE = 'snb0', /* "Configure" */
+    MSG_NET_FORWARD   = 'snf0', /* "Port Forwarding" */
 };
 
 static void
@@ -64,8 +67,14 @@ copy_text(char *dest, size_t size, const BTextControl *control)
 
 /* --- Network (qt_settingsnetwork.cpp) --------------------------------- */
 
+class NetworkPage;
+static NetworkPage *network_page = nullptr;
+
 class NetworkPage : public SettingsPage {
 public:
+    /* The card in slot i as selected now. */
+    int CurrentCard(int i) const { return adapters[i].card->Value(net_cards_conf[i].device_num); }
+
     NetworkPage()
         : SettingsPage("Network")
         , machine_id(-1)
@@ -93,6 +102,11 @@ public:
             a.promisc   = new BCheckBox("promisc", "Hub Mode", new BMessage(MSG_SETTINGS_IGNORE));
             a.hostname  = new BTextControl("hostname", "Hostname:", "", nullptr);
 
+            a.rx8023    = new BCheckBox("slirp8023", "Receive 802.3 frames", new BMessage(MSG_SETTINGS_IGNORE));
+            a.forward   = new BButton("slirpfwd", "Port Forwarding" B_UTF8_ELLIPSIS, new BMessage(MSG_NET_FORWARD + i));
+            a.tftp      = new BTextControl("tftp", "TFTP folder:", "", nullptr);
+            a.boot      = new BTextControl("boot", "Boot file:", "", nullptr);
+
             BGroupView *tab = new BGroupView(B_VERTICAL);
             BLayoutBuilder::Group<>(tab, B_VERTICAL, B_USE_SMALL_SPACING)
                 .SetInsets(B_USE_DEFAULT_SPACING)
@@ -110,6 +124,10 @@ public:
                     .AddTextControl(a.secret, 0, 3)
                     .Add(a.promisc, 1, 4)
                     .AddTextControl(a.hostname, 0, 5)
+                    .AddTextControl(a.tftp, 0, 6)
+                    .AddTextControl(a.boot, 0, 7)
+                    .Add(a.rx8023, 1, 8)
+                    .Add(a.forward, 1, 9)
                     .SetColumnWeight(1, 1.0f)
                 .End()
                 .AddGlue();
@@ -124,6 +142,8 @@ public:
             .Add(tabs)
             .SetInsets(B_USE_DEFAULT_SPACING);
     }
+
+    ~NetworkPage() override { network_page = nullptr; }
 
     void MachineChanged(int m) override
     {
@@ -192,6 +212,13 @@ public:
                 copy_text(secret, sizeof(secret), a.secret);
             }
 
+            changed |= a.fwd_changed;
+            if (net_type == NET_TYPE_SLIRP) {
+                changed |= (net_cards_conf[i].slirp_8023_rx != (a.rx8023->Value() == B_CONTROL_ON));
+                changed |= (strcmp(net_cards_conf[i].slirp_tftp_path, a.tftp->Text()) != 0);
+                changed |= (strcmp(net_cards_conf[i].slirp_bootfile, a.boot->Text()) != 0);
+            }
+
             changed |= (strcmp(host_dev_name, net_cards_conf[i].host_dev_name[0] ? net_cards_conf[i].host_dev_name : "none") != 0);
             changed |= (strncmp(secret, net_cards_conf[i].secret, sizeof(secret)) != 0);
             changed |= (strncmp(nrs_hostname, net_cards_conf[i].nrs_hostname, sizeof(nrs_hostname)) != 0);
@@ -203,7 +230,7 @@ public:
     void Save() override
     {
         for (int i = 0; i < NET_CARD_MAX; i++) {
-            const Adapter &a    = adapters[i];
+            Adapter        &a   = adapters[i];
             netcard_conf_t *cfg = &net_cards_conf[i];
 
             cfg->device_num = a.card->Value(cfg->device_num);
@@ -216,6 +243,18 @@ public:
                 cfg->promisc_mode = (a.promisc->Value() == B_CONTROL_ON);
                 copy_text(cfg->secret, sizeof(cfg->secret), a.secret);
             }
+
+            const bool slirp   = (cfg->net_type == NET_TYPE_SLIRP);
+            cfg->slirp_8023_rx = slirp && (a.rx8023->Value() == B_CONTROL_ON);
+            memset(cfg->slirp_tftp_path, '\0', sizeof(cfg->slirp_tftp_path));
+            memset(cfg->slirp_bootfile, '\0', sizeof(cfg->slirp_bootfile));
+            if (slirp) {
+                copy_text(cfg->slirp_tftp_path, sizeof(cfg->slirp_tftp_path), a.tftp);
+                copy_text(cfg->slirp_bootfile, sizeof(cfg->slirp_bootfile), a.boot);
+            }
+            if (a.fwd_changed)
+                haiku_slirp_rules_write(i, a.fwd);
+            a.fwd_changed = false;
         }
     }
 
@@ -230,6 +269,15 @@ public:
             }
             if (what == MSG_NET_CONFIGURE + i) {
                 Configure(i);
+                return true;
+            }
+            if (what == MSG_NET_FORWARD + i) {
+                Adapter               &a     = adapters[i];
+                std::vector<SlirpRule> rules = a.fwd_changed ? a.fwd : haiku_slirp_rules_read(i);
+                if (haiku_slirp_rules_edit(Window(), i, rules)) {
+                    a.fwd         = rules;
+                    a.fwd_changed = !(rules == haiku_slirp_rules_read(i));
+                }
                 return true;
             }
         }
@@ -248,7 +296,13 @@ private:
         BTextControl   *secret;
         BCheckBox      *promisc;
         BTextControl   *hostname;
+        BCheckBox      *rx8023;
+        BButton        *forward;
+        BTextControl   *tftp;
+        BTextControl   *boot;
         bool            cfg_changed;
+        std::vector<SlirpRule> fwd;
+        bool            fwd_changed = false;
     };
 
     /* The modes and host interfaces do not depend on the machine: filled
@@ -291,6 +345,9 @@ private:
         a.secret->SetText(cfg.secret);
         a.hostname->SetText(cfg.nrs_hostname);
         a.promisc->SetValue(cfg.promisc_mode == 1 ? B_CONTROL_ON : B_CONTROL_OFF);
+        a.rx8023->SetValue(cfg.slirp_8023_rx ? B_CONTROL_ON : B_CONTROL_OFF);
+        a.tftp->SetText(cfg.slirp_tftp_path);
+        a.boot->SetText(cfg.slirp_bootfile);
     }
 
     /* The host device a mode connects to, "none" if it has none (Qt:
@@ -352,6 +409,7 @@ private:
         a.configure->SetEnabled(haiku_device_has_config(ConfigDevice(i, &instance)));
 
         bool intf = false, vde = false, bridge = false, secret = false, promisc = false, hostname = false;
+        bool slirp = false, slirp_ethernet = false;
         if (nic != 0) {
             switch (net_type) {
 #ifdef HAS_VDE
@@ -367,6 +425,13 @@ private:
                     bridge = true;
                     break;
 #endif
+                case NET_TYPE_SLIRP:
+                    {
+                        const char *name = network_card_get_internal_name(nic);
+                        slirp            = true;
+                        slirp_ethernet   = (name != nullptr) && strcmp(name, "modem") && strcmp(name, "plip");
+                        break;
+                    }
                 case NET_TYPE_NLSWITCH:
                     secret  = true;
                     promisc = true;
@@ -381,13 +446,17 @@ private:
         }
 
         a.intf->field->SetEnabled(net_type == NET_TYPE_PCAP);
-        set_visible(a.options, intf || vde || bridge || secret || promisc || hostname);
+        set_visible(a.options, intf || vde || bridge || secret || promisc || hostname || slirp);
         set_visible(a.intf->field, intf);
         set_visible(a.vde, vde);
         set_visible(a.bridge, bridge);
         set_visible(a.secret, secret);
         set_visible(a.promisc, promisc);
         set_visible(a.hostname, hostname);
+        set_visible(a.rx8023, slirp_ethernet);
+        set_visible(a.forward, slirp);
+        set_visible(a.tftp, slirp_ethernet);
+        set_visible(a.boot, slirp_ethernet);
     }
 
     Adapter adapters[NET_CARD_MAX];
@@ -398,5 +467,14 @@ private:
 SettingsPage *
 create_network_page()
 {
-    return new NetworkPage();
+    network_page = new NetworkPage();
+    return network_page;
+}
+
+int
+settings_current_net_card(int i)
+{
+    if ((i < 0) || (i >= NET_CARD_MAX))
+        return 0;
+    return (network_page != nullptr) ? network_page->CurrentCard(i) : net_cards_conf[i].device_num;
 }

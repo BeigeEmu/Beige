@@ -35,6 +35,9 @@ public:
     /* Buttons send `what` to the window. */
     void AddButton(const char *icon, const char *tip, uint32 what);
     void AddSeparator();
+    /* Takes away what was added since Mark() (nothing before the first). */
+    void Mark();
+    void RemoveSinceMark();
 
     void SetButtonIcon(uint32 what, const char *icon, const char *tip);
     void SetButtonMarked(uint32 what, bool marked);
@@ -46,6 +49,9 @@ private:
     std::vector<IconButton *> buttons;
     std::vector<float>        separators;
     float                     next_x;
+    size_t                    mark_buttons;
+    size_t                    mark_separators;
+    float                     mark_x;
     std::string               text;
 };
 

@@ -29,7 +29,8 @@ class RendererBackend;
 
 class RendererView : public BView {
 public:
-    /* One view per monitor; monitor 0 is the main window's. */
+    /* One view per monitor; view 0 is the main window's. They show their
+       own monitor until haiku_set_main_monitor() swaps two. */
     explicit RendererView(BRect frame, int monitor_index = 0);
     ~RendererView() override;
 
@@ -68,6 +69,8 @@ public:
     void OsdChanged();
 
     int         Monitor() const { return monitor; }
+    /* The number of the monitor shown. */
+    int         Shown() const { return shown; }
     /* The core's monitor of this view, nullptr while it has none. */
     struct monitor_t *MonitorPtr() const;
 
@@ -82,16 +85,20 @@ public:
 
 private:
     friend class SoftwareBackend;
+    friend bool haiku_set_main_monitor(int id);
 
     void   DrawSoftware(BRect update);
     bool   Duplicate();
     void   CenterPointer();
     void   UpdateButtons(int32 buttons);
     void   UpdateAbsolute(BPoint where);
+    bool   GuestToolsPointer() const;
+    void   GuestToolsPointerAt(BPoint where, bool over);
     BPoint ScreenCenter();
     void   SetBackend(RendererBackend *next);
 
     int              monitor;
+    std::atomic_int  shown;
     BMessenger       messenger;
     std::atomic_bool frame_pending; /* one MSG_FRAME in flight at most */
     BBitmap         *bitmap;
@@ -104,6 +111,11 @@ private:
     /* The primary button went down over the view while the mouse was free
        (Qt's isMouseDown & 1): only its release captures the mouse. */
     bool             primary_down_free;
+    /* Guest Tools: the host pointer is hidden over the guest's, buttons went
+       down through it, and files are being dragged over it. */
+    bool             gt_cursor_hidden = false;
+    bool             gt_buttons       = false;
+    bool             gt_drag          = false;
     RendererBackend *backend;
     int              pending_api; /* renderer to start once attached */
     bool             vnc_active;
@@ -116,5 +128,13 @@ private:
     /* Redraws the OSD about 60 times a second while it needs drawing. */
     BMessageRunner *osd_runner;
 };
+
+/* Show monitor `id` in the main window and monitor 1 in that one's (Qt:
+   MainWindow::setMainWindowMonitor()). False when nothing changed. */
+bool haiku_set_main_monitor(int id);
+/* The monitor the main window shows. */
+int  haiku_main_monitor();
+/* The number of the window that shows a monitor, 0 for the main one. */
+int  haiku_window_of_monitor(int id);
 
 #endif

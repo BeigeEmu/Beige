@@ -8,9 +8,12 @@
  *
  *          Button-grid layout definitions for all emulated keyboards.
  */
-#include "qt_softkeyboard.hpp"
+#include "softkeyboard_layouts.hpp"
 
-#include <QCoreApplication>
+/* Marks the names for translation; also built without Qt (src/haiku). */
+#ifndef QT_TRANSLATE_NOOP
+#    define QT_TRANSLATE_NOOP(scope, x) x
+#endif
 
 #include <algorithm>
 
@@ -786,50 +789,50 @@ buildOlivettiLayout(SoftLayoutSpec &out)
 
 } // namespace
 
-QString
-softKeyboardLayoutName(int layout)
+const char *
+softKeyboardLayoutText(int layout)
 {
     switch (layout) {
         case KBD_SOFT_AUTO:
-            return QCoreApplication::translate("SoftKeyboardWindow", "Auto (match machine)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "Auto (match machine)");
         case KBD_SOFT_XT_83:
-            return QCoreApplication::translate("SoftKeyboardWindow", "83-key (XT)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "83-key (XT)");
         case KBD_SOFT_AT_84:
-            return QCoreApplication::translate("SoftKeyboardWindow", "84-key (AT)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "84-key (AT)");
         case KBD_SOFT_ANSI_101:
-            return QCoreApplication::translate("SoftKeyboardWindow", "101-key (ANSI)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "101-key (ANSI)");
         case KBD_SOFT_ISO_102:
-            return QCoreApplication::translate("SoftKeyboardWindow", "102-key (ISO)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "102-key (ISO)");
         case KBD_SOFT_ANSI_104:
-            return QCoreApplication::translate("SoftKeyboardWindow", "104-key (ANSI)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "104-key (ANSI)");
         case KBD_SOFT_ISO_105:
-            return QCoreApplication::translate("SoftKeyboardWindow", "105-key (ISO)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "105-key (ISO)");
         case KBD_SOFT_JIS_109:
-            return QCoreApplication::translate("SoftKeyboardWindow", "109-key (JIS)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "109-key (JIS)");
         case KBD_SOFT_KSC_106:
-            return QCoreApplication::translate("SoftKeyboardWindow", "106-key (KSC)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "106-key (KSC)");
         case KBD_SOFT_ABNT2_107:
-            return QCoreApplication::translate("SoftKeyboardWindow", "107-key (ABNT2)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "107-key (ABNT2)");
         case KBD_SOFT_AX:
-            return QCoreApplication::translate("SoftKeyboardWindow", "105-key (AX)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "105-key (AX)");
         case KBD_SOFT_PS55:
-            return QCoreApplication::translate("SoftKeyboardWindow", "106-key (5576)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "106-key (5576)");
         case KBD_SOFT_LK250:
-            return QCoreApplication::translate("SoftKeyboardWindow", "105-key (LK250)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "105-key (LK250)");
         case KBD_SOFT_PCJR:
-            return QCoreApplication::translate("SoftKeyboardWindow", "62-key (PCjr)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "62-key (PCjr)");
         case KBD_SOFT_TANDY:
-            return QCoreApplication::translate("SoftKeyboardWindow", "90-key (1000 / 2000)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "90-key (1000 / 2000)");
         case KBD_SOFT_AMSTRAD:
-            return QCoreApplication::translate("SoftKeyboardWindow", "85-key (PC1512 / PC200)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "85-key (PC1512 / PC200)");
         case KBD_SOFT_OLIVETTI:
-            return QCoreApplication::translate("SoftKeyboardWindow", "102-key (M24 / M240)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "102-key (M24 / M240)");
         case KBD_SOFT_PC98_CLASSIC:
-            return QCoreApplication::translate("SoftKeyboardWindow", "PC-9801 (Classic / Katakana)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "PC-9801 (Classic / Katakana)");
         case KBD_SOFT_PC98_EXTENDED:
-            return QCoreApplication::translate("SoftKeyboardWindow", "PC-9801-119 (Extended / Hiragana)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "PC-9801-119 (Extended / Hiragana)");
         default:
-            return QCoreApplication::translate("SoftKeyboardWindow", "104-key (ANSI)");
+            return QT_TRANSLATE_NOOP("SoftKeyboardWindow", "104-key (ANSI)");
     }
 }
 
