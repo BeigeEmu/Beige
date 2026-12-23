@@ -21,9 +21,26 @@
 #ifndef USE_G100
 #    define USE_G100 /* built only with it (DEV_BRANCH) */
 #endif
+#define HAVE_STDARG_H
 #include <beige/beige.h>
 #include <beige/machine.h>
-#include "../../src/video/vid_mga.c"
+#include <beige/thread.h>
+#ifdef MGA_TEST_IMPRESSION
+#    include "../../src/video/vid_mga_impression.c"
+
+/* This card under the names the tests know. */
+typedef athena_t mystique_t;
+#    define mystique_in                 athena_in
+#    define mystique_out                athena_out
+#    define mystique_pci_write          athena_pci_write
+#    define mystique_close              athena_close
+#    define mga_is_athena(m)            1
+#    define mga_athena_in(p, m)         athena_vga_in(p, m)
+#    define mga_athena_out(p, val, m)   athena_vga_out(p, val, m)
+#    define ATHENA_STATUS_VSYNCSTS      8
+#else
+#    include "../../src/video/vid_mga.c"
+#endif
 #include "cpu.h"
 
 /* ---- Beige services ---------------------------------------------------- */
@@ -133,6 +150,9 @@ void bt481_render_24bpp_lowres(svga_t *svga) { (void) svga; abort(); }
 /* The device layer: 8 MB cards (the Athena boards 4 MB); the devices they add are the RAMDACs and
    the clock chip. */
 static int memory_mb = 8;
+
+int video_set_override(int val) { (void) val; return 0; }
+int  device_get_config_hex20(const char *name) { (void) name; return 0xc8000; }
 int rom_present(const char *fn) { (void) fn; return 1; }
 void *device_add(const device_t *dev) { return dev->init ? dev->init(dev) : NULL; }
 int device_get_config_int(const char *name) { return !strcmp(name, "memory") ? memory_mb : (!strcmp(name, "mapsel") ? 2 : 0); }
@@ -149,6 +169,7 @@ void pci_add_card(uint8_t type, uint8_t (*r)(int, int, int, void *), void (*w)(i
 void dma_bm_read(uint32_t a, uint8_t *d, uint32_t n, int t) { (void) a; (void) t; memset(d, 0xff, n); }
 void dma_bm_write(uint32_t a, const uint8_t *d, uint32_t n, int t) { (void) a; (void) d; (void) n; (void) t; }
 
+#ifndef MGA_TEST_IMPRESSION
 /* The GPU lane and the video input port: never opened. */
 mga_gpu_t *mga_gpu_init(uint8_t **vram, size_t vram_alloc, uint32_t vram_size, svga_t *svga, mga_gpu_replay_t replay, void *priv, size_t snap_size) { (void) vram; (void) vram_alloc; (void) vram_size; (void) svga; (void) replay; (void) priv; (void) snap_size; return NULL; }
 void mga_gpu_close(mga_gpu_t *g) { (void) g; }
@@ -165,6 +186,7 @@ int mga_vin_irq(const mga_vin_t *v) { (void) v; return 0; }
 int mga_vin_has_misc_bus(const mga_vin_t *v) { (void) v; return 0; }
 void mga_vin_misc_set(mga_vin_t *v, uint8_t genioctrl, uint8_t geniodata) { (void) v; (void) genioctrl; (void) geniodata; }
 uint8_t mga_vin_misc_get(const mga_vin_t *v) { (void) v; return 0; }
+#endif
 
 /* The engines' threads: never started. */
 event_t *thread_create_event(void) { return (event_t *) &dummy_handle; }
@@ -255,6 +277,7 @@ typedef struct {
     const device_t *dev;
 } card_t;
 
+#ifndef MGA_TEST_IMPRESSION
 static const card_t cards[] = {
     { "Millennium", &millennium_device },
     { "Mystique", &mystique_device },
@@ -263,6 +286,7 @@ static const card_t cards[] = {
     { "G100", &productiva_g100_device },
     { "G200", &mga_g200_agp_device },
 };
+#endif
 
 static const card_t *card;
 static int           legacy;
@@ -308,11 +332,13 @@ core(void)
     return (vgacore_t *) card0->svga.vgacore;
 }
 
+#ifndef MGA_TEST_IMPRESSION
 static int
 tvp(void)
 {
     return (v->type == MGA_2064W) || (v->type == MGA_2164W);
 }
+#endif
 
 static mem_mapping_t *
 find(uint32_t a)
@@ -371,11 +397,13 @@ static uint8_t  ext_in(int i) { out(0x3de, i); return in(0x3df); }
 static void     gdc(int i, int val) { out(0x3ce, i); out(0x3cf, val); }
 static void     seq(int i, int val) { out(0x3c4, i); out(0x3c5, val); }
 static void     attr(int i, int val) { in(0x3da); out(0x3c0, i); out(0x3c0, val); in(0x3da); out(0x3c0, 0x20); }
+#ifndef MGA_TEST_IMPRESSION
 /* The control aperture, and an indexed register of the DAC through it (the TVP3026's too). */
 static void     mm(uint32_t off, uint32_t val, int n) { wr(CTRL + off, val, n); }
 static uint32_t mm_in(uint32_t off, int n) { return rd(CTRL + off, n); }
 static void     xreg(int i, int val) { mm(REG_PALWTADD, i, 1); mm(REG_X_DATAREG, val, 1); }
 static uint8_t  xreg_in(int i) { mm(REG_PALWTADD, i, 1); return mm_in(REG_X_DATAREG, 1); }
+#endif
 
 /* The palette through 3C8h/3C9h: a scrambled one (6 bits a colour). */
 static uint8_t pal_rgb[256][3];
@@ -402,6 +430,7 @@ pal(int i)
     return makecol32(t6[pal_rgb[i][0] & 63], t6[pal_rgb[i][1] & 63], t6[pal_rgb[i][2] & 63]) & 0xffffff;
 }
 
+#ifndef MGA_TEST_IMPRESSION
 /* The pixel clock: a PLL setting near hz, for either DAC. */
 static void
 pll_for(double hz)
@@ -505,6 +534,7 @@ make_card(const card_t *d, int old)
     setup_regs();
     return c;
 }
+#endif
 
 static void
 fill_vram(void)
@@ -529,6 +559,7 @@ make_bitmap(void)
     }
 }
 
+#ifndef MGA_TEST_IMPRESSION
 static void
 start_card(const card_t *d)
 {
@@ -540,6 +571,7 @@ start_card(const card_t *d)
     use(card0);
     fill_vram();
 }
+#endif
 
 /* Run the same register writes on the twin and the card. */
 #define BOTH(stmt)       \
@@ -691,6 +723,7 @@ picture(int bpp, uint32_t start, uint32_t pitch, int w, int h, int step, const c
     return !bad;
 }
 
+#ifndef MGA_TEST_IMPRESSION
 /* The bytes one unit of the offset and of the start address stand for in Power
    Graphic mode (no interleave, but on the Millennium II, tested as it is). */
 static uint32_t
@@ -1582,13 +1615,20 @@ test_vga(void)
     run_frames(2);
     picture(8, 0, 640, 640, 480, 3, "Power Graphic mode after mode 13h");
 }
+#endif
 
 /* ---- the MGA-Atlas and MGA-Athena boards ----------------------------------------- */
 
 static const card_t athena_cards[] = {
+#ifdef MGA_TEST_IMPRESSION
+    { "Impression Plus PCI", &mga_impression_plus_pci_device },
+    { "Impression Plus VLB", &mga_impression_plus_vlb_device },
+    { "PC-9821A-E11", &pc9821a_e11_device },
+#else
     { "Ultima PCI", &mga_ultima_pci_device },
     { "Ultima Plus PCI", &mga_ultima_plus_pci_device },
     { "Ultima VLB", &mga_ultima_vlb_device },
+#endif
 };
 
 static uint32_t awin; /* the 16 KB window */
@@ -1600,10 +1640,29 @@ static uint8_t  aux_in(int i) { out(0x3de, i); return in(0x3df); }
 static void     dac(int rs, int val) { aw(0x3c00 + rs * 4, val, 1); }
 static void     tvp20(int i, int val) { dac(6, i); dac(7, val); }
 
+#ifdef MGA_TEST_IMPRESSION
+static void     tvp26(int i, int val) { dac(0, i); dac(10, val); }
+static int      has_3020(void) { return 0; }
+static int      has_3026(void) { return !v->is_e11; }
+#else
 static int
 has_3020(void)
 {
     return v->athena.ramdac == ATHENA_RAMDAC_TVP3020;
+}
+static int      has_3026(void) { return 0; }
+static void     tvp26(int i, int val) { (void) i; (void) val; }
+#endif
+
+/* (NEC's board has no PC VGA window.) */
+static int
+has_vga(void)
+{
+#ifdef MGA_TEST_IMPRESSION
+    return !v->is_e11;
+#else
+    return 1;
+#endif
 }
 
 static void
@@ -1618,6 +1677,10 @@ athena_depth(int bpp)
     if (has_3020()) {
         tvp20(0x18, (bpp == 8) ? 0x80 : ((bpp == 15) ? 0x44 : ((bpp == 16) ? 0x45 : 0x46)));
         tvp20(0x19, 0x1c);
+    } else if (has_3026()) {
+        tvp26(0x18, (bpp == 8) ? 0x80 : ((bpp == 15) ? 0x04 : ((bpp == 16) ? 0x05 : 0x06)));
+        tvp26(0x19, 0x4c);
+        tvp26(0x1e, (bpp == 8) ? 0x04 : 0x24);
     } else {
         dac(8, (bpp == 8) ? 0x40 : ((bpp == 15) ? 0x30 : ((bpp == 16) ? 0x38 : 0x10)));
         dac(9, 0x20);
@@ -1634,8 +1697,18 @@ make_athena(const card_t *d, int old)
     if (!c)
         return NULL;
     use(c);
+#ifdef MGA_TEST_IMPRESSION
+    if (c->is_e11) {
+        /* The window at F0F80000h, and the board's picture on the monitor. */
+        awin = 0xf0f80000u;
+        e11_out(0xfa2, 3, c);
+        e11_out(0xfa3, 3, c);
+    } else if (!c->is_pci)
+        awin = mapsel_base[(c->config & CFG_MAPSEL_MASK) >> CFG_MAPSEL_SHIFT];
+#else
     if (c->athena.isa)
         awin = athena_isa_bases[c->athena.mapsel];
+#endif
     else {
         awin = CTRL;
         mystique_pci_write(0, 0x04, 1, 3, c);
@@ -1658,6 +1731,13 @@ make_athena(const card_t *d, int old)
     attr(0x12, 0x0f);
     load_pal();
     return c;
+}
+
+/* CRTC_CTRL 1:0: the pixel's width, which the start and offset go by. */
+static int
+athena_pwid(int bpp)
+{
+    return (bpp == 8) ? 0 : ((bpp == 32) ? 2 : 1);
 }
 
 /* A Power Graphic mode: 8-pixel characters, start and offset in 8 and 16 pixels. */
@@ -1695,7 +1775,7 @@ athena_mode(const tm_t *t, int bpp, int offset, uint32_t start)
     crtc(0x0c, start >> 8);
     crtc(0x0d, start);
     athena_vga(0);
-    aw(0x1e5c, 0, 4);
+    aw(0x1e5c, athena_pwid(bpp), 4);
     athena_depth(bpp);
 }
 
@@ -1809,9 +1889,13 @@ test_athena_cursor(void)
         dac(4, 1);
         for (int i = 0; i < 9; i++)
             dac(5, 5 + i * 6);
-        dac(6, 0x80);
-        dac(0, 1);
-        dac(10, 0x04); /* 64x64 */
+        if (has_3026())
+            tvp26(0x06, 0x02);
+        else {
+            dac(6, 0x80);
+            dac(0, 1);
+            dac(10, 0x04); /* 64x64 */
+        }
         dac(0, 0);
         for (int i = 0; i < 1024; i++)
             dac(11, (i * 73) >> 2);
@@ -1819,7 +1903,8 @@ test_athena_cursor(void)
         dac(13, (200 + 64) >> 8);
         dac(14, 100 + 64);
         dac(15, 0);
-        dac(9, 0x22); /* the pixel port, the PM/Windows cursor */
+        if (!has_3026())
+            dac(9, 0x22); /* the pixel port, the PM/Windows cursor */
     }
     run_frames(2);
     for (int y = 0; y < 64; y++) {
@@ -1829,6 +1914,8 @@ test_athena_cursor(void)
             line[x] = want_at(16, (uint32_t) ((y + 100) * 1280 + (x + 200) * 2));
         if (has_3020())
             tvp3020_cursor_line(sv, y, 0, line, 64);
+        else if (has_3026())
+            tvp3026_cursor_line(sv, y, 0, line, 64);
         else
             bt48x_cursor_line(sv, y, 0, line, 64);
         for (int x = 0; x < 64; x++) {
@@ -1842,6 +1929,8 @@ test_athena_cursor(void)
     CHECK((pixel(199, 100) == want_at(16, 100 * 1280 + 199 * 2)) && (pixel(264, 100) == want_at(16, 100 * 1280 + 264 * 2)), "cursor: past its sides");
     if (has_3020())
         tvp20(0x06, 0);
+    else if (has_3026())
+        tvp26(0x06, 0);
     else {
         dac(9, 0x20);
         dac(0, 1);
@@ -1850,6 +1939,30 @@ test_athena_cursor(void)
     }
     run_frames(2);
     picture(16, 0, 1280, 640, 480, 1, "cursor off");
+}
+
+/* The TVP3026's palette as gamma ramps: the fields index it from their top. */
+static void
+test_athena_gamma(void)
+{
+    int bad = 0;
+
+    if (!has_3026())
+        return;
+    athena_mode(&m640, 16, 40, 0);
+    tvp26(0x18, 0x45);
+    tvp26(0x1e, 0x04);
+    CHECK(sv->lut_map, "no gamma");
+    run_frames(2);
+    for (int y = 0; y < 480; y += 7)
+        for (int x = 0; x < 640; x += 3) {
+            const uint32_t w = sv->vram[y * 1280 + x * 2] | (sv->vram[y * 1280 + x * 2 + 1] << 8);
+            const uint32_t e = (pal((w >> 11) << 3) & 0xff0000) | (pal(((w >> 5) & 63) << 2) & 0xff00) | (pal((w & 31) << 3) & 0xff);
+
+            if ((pixel(x, y) != e) && !bad++)
+                CHECK(0, "gamma: %d,%d %06x not %06x", x, y, pixel(x, y), e);
+        }
+    checks++;
 }
 
 /* What the CPU and the engine write is shown, though the core never sees it go by. */
@@ -1932,7 +2045,9 @@ athena_mode13(void)
 
     athena_vga(1);
     athena_depth(8);
-    if (!has_3020())
+    if (has_3026())
+        tvp26(0x19, 0x98);
+    else if (!has_3020())
         dac(9, 0);
     else
         tvp20(0x19, 0x98);
@@ -2045,17 +2160,19 @@ test_athena_vga(void)
 static void
 test_athena_memory(void)
 {
-    athena_vga(1);
-    aux(1, 0x09);
-    aux(0x0a, 0x10);
-    window_fill(0x100000);
-    aux(1, 0);
+    if (has_vga()) {
+        athena_vga(1);
+        aux(1, 0x09);
+        aux(0x0a, 0x10);
+        window_fill(0x100000);
+        aux(1, 0);
+    }
     athena_vga(0);
-    for (uint32_t pg = 0; pg < 4; pg++) {
+    for (uint32_t pg = 0; pg < (sv->vram_max >> 20); pg++) {
         aw(0x1e00, pg << 20, 4);
         aw(0x40, 0x01020304 + pg, 4);
     }
-    for (uint32_t pg = 0; pg < 4; pg++) {
+    for (uint32_t pg = 0; pg < (sv->vram_max >> 20); pg++) {
         aw(0x1e00, pg << 20, 4);
         CHECK(ar(0x40, 4) == 0x01020304 + pg, "VRAMPAGE %u MB", pg);
     }
@@ -2079,9 +2196,11 @@ test_athena(const card_t *d)
         test_athena_modes();
         test_athena_shape();
         test_athena_cursor();
+        test_athena_gamma();
         test_athena_window();
         test_athena_regs();
-        test_athena_vga();
+        if (has_vga())
+            test_athena_vga();
         fill_vram();
         athena_mode(&m640, 8, 40, 0);
         run_frames(2);
@@ -2121,6 +2240,7 @@ main(int argc, char **argv)
     video_8to32  = t332;
     video_15to32 = t15;
     video_16to32 = t16;
+#ifndef MGA_TEST_IMPRESSION
     for (unsigned i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         const int before = failures;
 
@@ -2154,6 +2274,7 @@ main(int argc, char **argv)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
         twin = NULL;
     }
+#endif
     for (unsigned i = 0; i < sizeof(athena_cards) / sizeof(athena_cards[0]); i++) {
         const int before = failures;
 
