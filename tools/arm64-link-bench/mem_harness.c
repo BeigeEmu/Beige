@@ -3,7 +3,9 @@
    run in unicorn by run_mem.py on the fast paths -- a lookup table's hit, and
    a store to a tracked RAM page. Reuses the link bench's harness (its
    allocator, stubs and loader). */
+#define BENCH_WITH_UOPS
 #include "harness.c"
+#include "codegen_backend_arm64_uops.c"
 
 /* At code generation the backend maps call targets for the CPU_FX copy
    (cpu_fx.c): here they stay as they are. */
@@ -51,13 +53,6 @@ codegen_allocator_veneer(const void *src, const void *dst)
     (void) src;
     (void) dst;
     return NULL;
-}
-
-/* As codegen_backend_arm64_uops.c has it (the slow paths read the abort flag) */
-void
-codegen_direct_read_8(codeblock_t *block, int host_reg, void *p)
-{
-    host_arm64_LDRB_IMM_W(block, host_reg, REG_CPUSTATE, (uintptr_t) p - (uintptr_t) &cpu_state);
 }
 
 /* The routines, [ordered][n]: loads byte, word, long, word_ea, long_ea,
@@ -141,3 +136,95 @@ h_mem_setup(void)
 void    *h_ram_p      = h_ram;
 uint64_t h_dirty_mask_p(void) { return h_page_t.dirty_mask; }
 uint64_t h_bdm_word(int i) { return h_bdm[i]; }
+
+/* The accesses a block makes in place (codegen_mem_load(), codegen_mem_store()
+   in codegen_backend_arm64_uops.c) with their paths after the block. The C
+   functions they fall back to are stand-ins that say they ran. */
+uint32_t h_slow_addr;
+uint32_t h_slow_size; /* | 100h for a store */
+uint64_t h_slow_data;
+
+static uint64_t
+h_slow_read(uint32_t addr, int size)
+{
+    h_slow_addr = addr;
+    h_slow_size = size;
+    return 0x8877665544332211ULL;
+}
+
+static void
+h_slow_write(uint32_t addr, int size, uint64_t val)
+{
+    h_slow_addr = addr;
+    h_slow_size = size | 0x100;
+    h_slow_data = val;
+}
+
+uint8_t  readmembl(uint32_t addr) { return (uint8_t) h_slow_read(addr, 1); }
+uint16_t readmemwl(uint32_t addr) { return (uint16_t) h_slow_read(addr, 2); }
+uint32_t readmemll(uint32_t addr) { return (uint32_t) h_slow_read(addr, 4); }
+uint64_t readmemql(uint32_t addr) { return h_slow_read(addr, 8); }
+void     writemembl(uint32_t addr, uint8_t val) { h_slow_write(addr, 1, val); }
+void     writememwl(uint32_t addr, uint16_t val) { h_slow_write(addr, 2, val); }
+void     writememll(uint32_t addr, uint32_t val) { h_slow_write(addr, 4, val); }
+void     writememql(uint32_t addr, uint64_t val) { h_slow_write(addr, 8, val); }
+
+uint8_t *h_inl;      /* the code: W0 = address, X19 or D8 the register */
+uint8_t *h_inl_fast; /* where the paths after the block begin */
+uint8_t *h_inl_end;
+uint8_t *h_inl_abort; /* codegen_exit_rout: B . */
+
+void
+h_inl_build(int ordered, int store, int kind, int imm)
+{
+    static uop_t uop;
+    const int    fp = (kind >= MEM_INL_Q);
+    int          reg = fp ? REG_V8 : REG_W19;
+    void        *rout;
+
+    switch (kind) {
+        case MEM_INL_B:
+        case MEM_INL_BH:
+            rout = h_mem_rout[ordered][store ? 8 : 0];
+            break;
+        case MEM_INL_W:
+            rout = h_mem_rout[ordered][store ? 9 : 1];
+            break;
+        case MEM_INL_L:
+            rout = h_mem_rout[ordered][store ? 10 : 2];
+            break;
+        case MEM_INL_Q:
+            rout = h_mem_rout[ordered][store ? 11 : 5];
+            break;
+        case MEM_INL_SINGLE:
+            rout = h_mem_rout[ordered][store ? 12 : 6];
+            break;
+        default:
+            rout = h_mem_rout[ordered][store ? 13 : 7];
+            break;
+    }
+    codegen_mem_ordered = ordered;
+    block_write_data    = codeblock_allocator_get_ptr(NULL);
+    block_pos           = 0;
+    h_inl_abort         = block_write_data;
+    codegen_exit_rout   = h_inl_abort;
+    codegen_addlong(&h_dummy, 0x14000000);
+    h_inl = &block_write_data[block_pos];
+    codegen_mem_cold_reset();
+    host_arm64_STP_PREIDX_X(&h_dummy, REG_X29, REG_X30, REG_XSP, -16);
+    if (store)
+        codegen_mem_store(&h_dummy, &uop, kind, imm ? -1 : reg, (uint32_t) imm, rout);
+    else
+        codegen_mem_load(&h_dummy, &uop, kind, reg, rout);
+    host_arm64_LDP_POSTIDX_X(&h_dummy, REG_X29, REG_X30, REG_XSP, 16);
+    host_arm64_RET(&h_dummy, REG_X30);
+    h_inl_fast = &block_write_data[block_pos];
+    codegen_mem_cold_emit(&h_dummy);
+    h_inl_end = &block_write_data[block_pos];
+}
+
+void
+h_set_abrt(int v)
+{
+    cpu_state.abrt = v;
+}
