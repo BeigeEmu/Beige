@@ -266,7 +266,7 @@ out_rgb(svga_t *svga, vgacore_t *c, uint8_t idx)
 {
     if (IS_EGA(c))
         return c->ega_pal[idx & 0x3f];
-    return svga->pallook[idx & svga->dac_mask];
+    return svga->pallook[c->ext.lut_base + (idx & svga->dac_mask)];
 }
 
 /* Bytes a pixel of a high colour DAC takes (ext.hicolor): 32 has a fourth that does not show. */
@@ -297,7 +297,7 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
         return c->ext.hicolor_rgb ? video_8togs[b[0]] : video_8to32[b[0]];
     v = b[0] | (b[1] << 8);
     if (c->ext.hicolor_mix && (v & 0x8000))
-        return svga->pallook[b[0] & svga->dac_mask];
+        return svga->pallook[c->ext.lut_base + (b[0] & svga->dac_mask)];
     if (!c->ext.hicolor_lut) {
         if (c->ext.hicolor >= 24)
             return (c->ext.hicolor_rgb == 3) ? makecol32(b[3], b[2], b[1])
@@ -324,7 +324,9 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
         gi |= (c->ext.hicolor == 16) ? (gi >> 6) : (gi >> 5);
         bi |= bi >> 5;
     }
-    return (svga->pallook[ri] & 0xff0000) | (svga->pallook[gi] & 0x00ff00) | (svga->pallook[bi] & 0x0000ff);
+    const uint32_t *pl = svga->pallook + c->ext.lut_base;
+
+    return (pl[ri] & 0xff0000) | (pl[gi] & 0x00ff00) | (pl[bi] & 0x0000ff);
 }
 
 /* ---------------------------------------------------------------------------
@@ -578,8 +580,8 @@ static inline uint32_t
 fb_row(const vgacore_t *c)
 {
     if (c->ext.ilace)
-        return ((uint32_t) c->vc << 1) | (uint32_t) c->field;
-    return (uint32_t) c->vc >> (c->dscan ? 1 : 0);
+        return (((uint32_t) c->vc << 1) | (uint32_t) c->field) >> (c->ext.fb_half ? 1 : 0);
+    return (uint32_t) c->vc >> ((c->dscan || c->ext.fb_half) ? 1 : 0);
 }
 
 /* The address counter for display character k of the current line. */
@@ -2118,7 +2120,7 @@ draw_chars(svga_t *svga, int h0, int h1)
     int             D   = c->dots;
     uint8_t         bidx = border_idx(svga, c);
     /* out_rgb() without the per-dot test */
-    const uint32_t *pal = ega ? c->ega_pal : svga->pallook;
+    const uint32_t *pal = ega ? c->ega_pal : (svga->pallook + c->ext.lut_base);
     uint32_t        pm  = ega ? 0x3f : svga->dac_mask;
     /* The attribute controller outputs too, for a card's line hook. */
     uint16_t       *ib  = c->keep_idx ? c->line_idx : NULL;
