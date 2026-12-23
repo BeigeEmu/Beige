@@ -288,6 +288,7 @@ add_library(vid OBJECT
     nv/nv3/subsystems/nv3_pramin.c 
     nv/nv3/subsystems/nv3_pvideo.c
     nv/nv3/subsystems/nv3_user.c
+    nv/nv3/nv3_vga_core.c
 
     # NVidia RIVA TNT / TNT2
     nv/nv4/nv4_core.c

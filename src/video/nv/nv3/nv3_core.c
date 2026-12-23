@@ -30,6 +30,8 @@
 #include <beige/debug_cmd.h>
 #include <beige/dma.h>
 #include <beige/video.h>
+#include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/nv/vid_nv.h>
 #include <beige/nv/vid_nv3.h>
 #include "cpu.h"
@@ -910,6 +912,9 @@ uint8_t nv3_svga_read(uint16_t addr, void* priv)
         return ret;
     }
 
+    if (nv3->core)
+        return nv3_core_in(addr);
+
     // mask off b0/d0 registers 
     if ((((addr & 0xFFF0) == 0x3D0 
     || (addr & 0xFFF0) == 0x3B0) && addr < 0x3de) 
@@ -973,6 +978,11 @@ void nv3_svga_write(uint16_t addr, uint8_t val, UNUSED(void* priv))
         uint32_t real_rma_write_addr = ((nv3->pbus.rma.mode & (NV3_CRTC_REGISTER_RMA_MODE_MAX - 1)) << 1) + (addr & 0x03); 
 
         nv3_pbus_rma_write(real_rma_write_addr, nv3->pbus.rma.rma_regs[addr & 3]);
+        return;
+    }
+
+    if (nv3->core) {
+        nv3_core_out(addr, val);
         return;
     }
 
@@ -1286,37 +1296,46 @@ void nv3_init_mappings_mmio(void)
 static uint8_t nv3_vga_read(uint32_t addr, void* priv)
 {
     nv3_d3d_sync(NV3_SYNC_VGA);
-    return svga_read(addr, priv);
+    return nv3->core ? vgacore_read(addr, priv) : svga_read(addr, priv);
 }
 
 static uint16_t nv3_vga_readw(uint32_t addr, void* priv)
 {
     nv3_d3d_sync(NV3_SYNC_VGA);
-    return svga_readw(addr, priv);
+    return nv3->core ? vgacore_readw(addr, priv) : svga_readw(addr, priv);
 }
 
 static uint32_t nv3_vga_readl(uint32_t addr, void* priv)
 {
     nv3_d3d_sync(NV3_SYNC_VGA);
-    return svga_readl(addr, priv);
+    return nv3->core ? vgacore_readl(addr, priv) : svga_readl(addr, priv);
 }
 
 static void nv3_vga_write(uint32_t addr, uint8_t val, void* priv)
 {
     nv3_d3d_sync(NV3_SYNC_VGA);
-    svga_write(addr, val, priv);
+    if (nv3->core)
+        vgacore_write(addr, val, priv);
+    else
+        svga_write(addr, val, priv);
 }
 
 static void nv3_vga_writew(uint32_t addr, uint16_t val, void* priv)
 {
     nv3_d3d_sync(NV3_SYNC_VGA);
-    svga_writew(addr, val, priv);
+    if (nv3->core)
+        vgacore_writew(addr, val, priv);
+    else
+        svga_writew(addr, val, priv);
 }
 
 static void nv3_vga_writel(uint32_t addr, uint32_t val, void* priv)
 {
     nv3_d3d_sync(NV3_SYNC_VGA);
-    svga_writel(addr, val, priv);
+    if (nv3->core)
+        vgacore_writel(addr, val, priv);
+    else
+        svga_writel(addr, val, priv);
 }
 
 void nv3_init_mappings_svga(void)
@@ -1878,6 +1897,14 @@ void* nv3_init(UNUSED(const device_t *info))
     nv3_pramdac_init();             // Initialise RAMDAC (CLUT, final pixel presentation etc)
     nv3_pgraph_init();              // Initialise accelerated graphics engine
     nv3_pvideo_init();              // Initialise video overlay
+    nv3->core = !vgacore_legacy_forced();
+    if (nv3->core) {
+        nv3_core_init();             // the data-book VGA core (nv3_vga_core.c)
+        /* the core sets the A0000 window's handlers; the card's wait for the 3D
+           batch goes before them */
+        mem_mapping_set_handler(&nv3->nvbase.svga.mapping, nv3_vga_read, nv3_vga_readw, nv3_vga_readl,
+                                nv3_vga_write, nv3_vga_writew, nv3_vga_writel);
+    }
     timer_add(&nv3->dma_pusher_timer, nv3_pfifo_dma_pusher_timer, NULL, 0);
     {
         int gpu = device_get_config_int("gpu_raster");

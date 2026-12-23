@@ -31,6 +31,7 @@
 #include <beige/pci.h>
 #include <beige/rom.h> // DEPENDENT!!!
 #include <beige/video.h>
+#include <beige/vid_vga_core.h>
 #include <beige/nv/vid_nv.h>
 #include <beige/nv/vid_nv3.h>
 
@@ -107,6 +108,8 @@ void nv3_pramdac_set_pixel_clock_register(uint32_t value)
     nv3->pramdac.pixel_clock_p = (value >> 16) & 0x07;
 
     nv3_pramdac_set_pixel_clock();
+    if (nv3->core) /* the core takes the clock at its next recalculation */
+        svga_recalctimings(&nv3->nvbase.svga);
 }
 
 void nv3_pramdac_set_core_clock(void)
@@ -241,6 +244,11 @@ void nv3_pramdac_checksum_frame(svga_t *svga)
     int left   = svga->x_add * ratio;
     int height = svga->dispend + svga->monitor->mon_overscan_y;
     int top    = svga->y_add;
+    int hdisp  = svga->hdisp;
+    int disp   = svga->dispend;
+
+    if (nv3->core) /* the data-book core keeps the raster itself */
+        nv3_core_checksum_geometry(&width, &left, &height, &top, &step, &hdisp, &disp);
 
     /* the border is the overscan colour's current palette entry (overscan_color is only refreshed
        when the attribute register is written) */
@@ -249,7 +257,7 @@ void nv3_pramdac_checksum_frame(svga_t *svga)
 
     for (int y = 0; y < height; y++) {
         int line = y - top;
-        if ((line < 0) || (line >= svga->dispend) || (y >= svga->monitor->target_buffer->h)) {
+        if ((line < 0) || (line >= disp) || (y >= svga->monitor->target_buffer->h)) {
             for (int x = 0; x < width; x += step)
                 s = nv3_pramdac_checksum_clock(s, border);
             continue;
@@ -257,7 +265,7 @@ void nv3_pramdac_checksum_frame(svga_t *svga)
         const uint32_t *row = svga->monitor->target_buffer->line[y];
         for (int x = 0; x < width; x += step) {
             int px = x - left;
-            if ((px < 0) || (px >= svga->hdisp))
+            if ((px < 0) || (px >= hdisp))
                 s = nv3_pramdac_checksum_clock(s, border);
             else
                 s = nv3_pramdac_checksum_clock(s, nv3_pramdac_checksum_dac((row[x] >> shift) & 0xFF, bits));
@@ -368,7 +376,10 @@ void nv3_pramdac_write(uint32_t address, uint32_t value)
         case NV3_PRAMDAC_GENERAL_CONTROL:
             nv3->pramdac.general_control = value;
             /* BPC_8BITS: the CLUT takes 8-bit entries (the driver sets it for its modes) */
-            svga_set_ramdac_type(&nv3->nvbase.svga, ((value >> NV3_PRAMDAC_GENERAL_CONTROL_BPC_8BITS) & 1) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            if (nv3->core)
+                vgacore_set_ramdac_type(&nv3->nvbase.svga, ((value >> NV3_PRAMDAC_GENERAL_CONTROL_BPC_8BITS) & 1) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            else
+                svga_set_ramdac_type(&nv3->nvbase.svga, ((value >> NV3_PRAMDAC_GENERAL_CONTROL_BPC_8BITS) & 1) ? RAMDAC_8BIT : RAMDAC_6BIT);
             svga_recalctimings(&nv3->nvbase.svga);
             break;
         case NV3_PRAMDAC_TEST_CONTROL:
