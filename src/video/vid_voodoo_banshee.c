@@ -1142,6 +1142,10 @@ banshee_core_timing(svga_t *svga)
     if (cr[0x1b] & 0x40)
         c->vsync_start += 0x400 * vmul;
 
+    /* vgaInit1 bit 20: chain 4 packed, byte A at offset A for the CPU and the CRTC alike (the old
+       code's packed_chain4). */
+    c->ext.packed = !!(banshee->vgaInit1 & 0x00100000);
+
     if (cfg & VIDPROCCFG_VIDPROC_ENABLE) {
         /* The video processor: the CPU sees the memory as a plain array of bytes (the old code's
            fb_only). */
@@ -1193,9 +1197,14 @@ banshee_core_timing(svga_t *svga)
         c->ext.fb_mapped   = tiled && stride;
         /* Half mode: the stride is added every other line (V3). */
         c->ext.fb_half = !!(cfg & VIDPROCCFG_HALF_MODE);
-        /* 2X mode: two pixels a clock, the horizontal counts half the pixels (V3; tdfxfb). */
-        if (cfg & VIDPROCCFG_2X_MODE)
-            c->ext.hmul = 2;
+        /* 2X mode: "two screen pixels per video clock" (V3 vidProcCfg bit 26), so a character is 16
+           pixels at twice the PLL's rate and the line keeps its time; the horizontal counts are half
+           the pixels (tdfxfb). */
+        if (cfg & VIDPROCCFG_2X_MODE) {
+            c->ext.hmul  = 2;
+            c->dot_clock = c->dot_clock * 2.0;
+            svga->clock /= 2.0;
+        }
         /* Interlace is "not supported" (V3); kept as the old code has it. */
         c->ext.ilace = !!(cfg & VIDPROCCFG_INTERLACE);
 
@@ -1635,6 +1644,10 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
             svga_recalctimings(svga);
             break;
         case Init_vgaInit1:
+            if (banshee->core && ((banshee->vgaInit1 ^ val) & 0x00100000)) {
+                banshee->vgaInit1 = val;
+                svga_recalctimings(svga);
+            }
             banshee->vgaInit1   = val;
             svga->write_bank    = (val & 0x3ff) << 15;
             svga->read_bank     = ((val >> 10) & 0x3ff) << 15;
