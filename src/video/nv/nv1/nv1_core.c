@@ -49,6 +49,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 
 #include "cpu.h"
 
@@ -273,11 +274,291 @@ nv1_recalctimings(svga_t *svga)
     svga->monitor->mon_overscan_x = svga->monitor->mon_overscan_y = 0;
 }
 
+/* ------------------------------------------------------------------------ */
+/* The data-book VGA core (Beige, vid_vga_core.c): nv1->core                 */
+/* ------------------------------------------------------------------------ */
+
+/* The VGA memory and DAC ports, on whichever core runs. */
+static uint8_t
+nv1_vmem_read(nv1_t *nv1, uint32_t addr)
+{
+    return nv1->core ? vgacore_read(addr, &nv1->svga) : svga_read(addr, &nv1->svga);
+}
+
+static void
+nv1_vmem_write(nv1_t *nv1, uint32_t addr, uint8_t val)
+{
+    if (nv1->core)
+        vgacore_write(addr, val, &nv1->svga);
+    else
+        svga_write(addr, val, &nv1->svga);
+}
+
+static uint8_t
+nv1_vport_in(nv1_t *nv1, uint16_t addr)
+{
+    return nv1->core ? vgacore_in(addr, &nv1->svga) : svga_in(addr, &nv1->svga);
+}
+
+static void
+nv1_vport_out(nv1_t *nv1, uint16_t addr, uint8_t val)
+{
+    if (nv1->core)
+        vgacore_out(addr, val, &nv1->svga);
+    else
+        svga_out(addr, val, &nv1->svga);
+}
+
+/* PFB CONFIG_0 bit 0: in vertical blank (the old core's 3DAh bit 3). */
+static int
+nv1_in_vblank(nv1_t *nv1)
+{
+    return nv1->core ? vgacore_vretrace(&nv1->svga) : !!(nv1->svga.cgastat & 8);
+}
+
+/* The core's timing hook. The VGA's own timing is the IBM VGA's (the chip
+   emulates it: datasheet D); the native display (nv1_native()) is a frame
+   buffer from PFB_START at the width's pitch, timed by PFB's display widths
+   and porches (in pixels) and the VPLL, with no border, as nv1_recalctimings()
+   lays it out for the old core. */
+static void
+nv1_core_timing(svga_t *svga)
+{
+    nv1_t     *nv1 = (nv1_t *) svga->priv;
+    vgacore_t *c   = (vgacore_t *) svga->vgacore;
+
+    if (nv1->batch) /* a new mode: what the engine batched goes now */
+        nv1_batch_flush(nv1);
+    nv1->native = nv1_native(nv1);
+    svga->disable_blink = nv1->native;
+    if (!nv1->native)
+        return;
+
+    int bpp;
+    switch ((nv1_pfb(nv1, PFB_CONFIG_0) >> 8) & 3) {
+        case 2:
+            bpp = 15;
+            break;
+        case 3:
+            bpp = 32;
+            break;
+        default:
+            bpp = 8;
+            break;
+    }
+
+    int hdisp  = nv1_pfb(nv1, PFB_HOR_DISP_WIDTH) & 0xfff;
+    int vdisp  = nv1_pfb(nv1, PFB_VER_DISP_WIDTH) & 0xfff;
+    int hfront = nv1_pfb(nv1, PFB_HOR_FRONT_PORCH) & 0xfff;
+    int hsync  = nv1_pfb(nv1, PFB_HOR_SYNC_WIDTH) & 0xfff;
+    int htotal = hdisp + hfront + hsync + (nv1_pfb(nv1, PFB_HOR_BACK_PORCH) & 0xfff) - 3;
+    int vfront = nv1_pfb(nv1, PFB_VER_FRONT_PORCH) & 0xfff;
+    int vsyncw = nv1_pfb(nv1, PFB_VER_SYNC_WIDTH) & 0xfff;
+    int vtotal = vdisp + vfront + vsyncw + (nv1_pfb(nv1, PFB_VER_BACK_PORCH) & 0xfff) - 3;
+    if (htotal <= hdisp)
+        htotal = hdisp + 160;
+    if (vtotal <= vdisp)
+        vtotal = vdisp + 45;
+
+    nv1->frame = nv1_pfb(nv1, PFB_START) & (nv1->vram_size - 1);
+    nv1->pitch = hdisp * ((bpp + 7) / 8);
+    svga->bpp  = bpp;
+
+    /* VPLL: fout = N / (M * P) * 12.096 MHz (nv1driver.c). */
+    double  hz = 0.0;
+    uint8_t m = nv1->dac_ext[DAC_VPLL_M], n = nv1->dac_ext[DAC_VPLL_N], p = nv1->dac_ext[DAC_VPLL_P];
+    if (m && n && p)
+        hz = 12096000.0 * n / ((double) m * p);
+    double refresh = hz / ((double) htotal * vtotal);
+    if (refresh < 40.0 || refresh > 200.0)
+        hz = 60.0 * htotal * vtotal;
+
+    int hd = hdisp >> 3;
+    int ht = htotal >> 3;
+    if (hd < 1)
+        hd = 1;
+    if (ht <= hd)
+        ht = hd + 1;
+    int hss = (hdisp + (hfront ? hfront - 1 : 0)) >> 3;
+    int hse = hss + ((hsync + 7) >> 3);
+    if (hss >= ht)
+        hss = ht - 1;
+    if (hse <= hss)
+        hse = hss + 1;
+
+    c->dot_clock       = hz;
+    c->dots            = 8;
+    c->dot_div         = 1;
+    c->skew            = 0;
+    svga->clock        = (cpuclock * (double) (1ULL << 32)) / hz;
+    c->htotal          = ht;
+    c->hdispend        = hd;
+    c->hblank_start    = hd;
+    c->hblank_end      = 0;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = hss;
+    c->hsync_end       = hse & 0x1f;
+
+    int vss = vdisp + (vfront ? vfront - 1 : 0);
+    int vse = vss + (vsyncw ? vsyncw : 1);
+    if (vss >= vtotal)
+        vss = vtotal - 1;
+    c->vtotal          = vtotal;
+    c->vdispend        = vdisp;
+    /* the core counts its blanking "minus 1": it starts and ends a line after */
+    c->vblank_start    = vdisp - 1;
+    c->vblank_end      = vtotal - 1;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = vss;
+    c->vsync_end       = vse & 0x0f;
+    c->line_compare    = 0xffff;
+    c->dscan           = 0;
+
+    c->ext.fb          = 1;
+    c->ext.spare_disp  = 1;
+    c->ext.fb_start    = nv1->frame;
+    c->ext.fb_step     = nv1->pitch;
+    c->ext.pix8        = 3;
+    /* 15: X1R5G5B5 straight to the screen; 32 is D1X1R10G10B10, which the
+       pointer hook draws (the core's 32 is 8-8-8-x) */
+    c->ext.hicolor     = (bpp > 8) ? bpp : 0;
+    c->ext.hicolor_lut = 0;
+    c->ext.ilace       = 0;
+}
+
+/* Dot d of the display line, or NULL. */
+static uint32_t *
+nv1_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* The bytes of the native line the core is on: its address counter holds
+   where it starts. */
+static uint32_t
+nv1_core_line_addr(svga_t *svga)
+{
+    const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+
+    return ((uint32_t) c->ma_row << 2) | (uint32_t) c->line_pan;
+}
+
+/* Did the engine or the frame buffer window (which mark changedvram, as
+   for the old core) write the bytes of this native line? */
+static int
+nv1_core_changed(nv1_t *nv1)
+{
+    svga_t  *svga = &nv1->svga;
+    uint32_t lo;
+    uint32_t hi;
+
+    if (svga->fullchange)
+        return 1;
+    if (!nv1->native)
+        return 0;
+    lo = nv1_core_line_addr(svga);
+    hi = lo + nv1->pitch;
+    for (uint32_t pg = lo >> 12; pg <= (hi >> 12); pg++) {
+        if (svga->changedvram[pg & ((nv1->vram_size - 1) >> 12)])
+            return 1;
+    }
+    return 0;
+}
+
+static int
+nv1_cursor_on_line(const nv1_t *nv1, int line)
+{
+    const uint8_t *d = nv1->dac_ext;
+    int            cy;
+
+    if (!(d[DAC_CURSOR_CTRL_A] & 3))
+        return 0;
+    cy = (int16_t) (d[DAC_CURSOR_Y_LO] | (d[DAC_CURSOR_Y_HI] << 8));
+    return (line >= cy) && (line < cy + 32);
+}
+
+/* The core's pointer hook: on the native display, the 32 bpp pixels and
+   then the DAC's cursor over the finished line, as nv1_render() draws them
+   for the old core. */
+static int
+nv1_core_pointer(svga_t *svga, int line, int draw)
+{
+    static uint32_t  buf[VGACORE_LINE_MAX];
+    nv1_t           *nv1 = (nv1_t *) svga->priv;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    int              d32;
+    int              cursor;
+
+    if (!nv1->native || !c->ext.fb)
+        return 0;
+    d32    = (svga->bpp == 32);
+    cursor = nv1_cursor_on_line(nv1, line);
+    if (draw && (d32 || cursor)) {
+        int w = c->hdispend * c->dots * c->dot_div;
+
+        if (w > VGACORE_LINE_MAX)
+            w = VGACORE_LINE_MAX;
+        if (d32) {
+            /* D1X1R10G10B10 (envytools nv1/pgraph.rst); bit 31 is the DAC
+               LUT bypass, taken as a linear ramp here */
+            const uint8_t *ram   = svga->vram;
+            uint32_t       vmask = nv1->vram_size - 1;
+            uint32_t       a     = nv1_core_line_addr(svga);
+
+            for (int x = 0; x < w; x++, a += 4) {
+                uint32_t v = ram[a & vmask] | ((uint32_t) ram[(a + 1) & vmask] << 8) | ((uint32_t) ram[(a + 2) & vmask] << 16)
+                           | ((uint32_t) ram[(a + 3) & vmask] << 24);
+
+                buf[x] = (((v >> 22) & 0xff) << 16) | (((v >> 12) & 0xff) << 8) | ((v >> 2) & 0xff);
+            }
+        } else {
+            for (int x = 0; x < w; x++) {
+                const uint32_t *o = nv1_core_dot(svga, x);
+
+                buf[x] = o ? *o : 0;
+            }
+        }
+        if (cursor)
+            nv1_cursor_draw(nv1, buf, line, w);
+        for (int x = 0; x < w; x++) {
+            uint32_t *o = nv1_core_dot(svga, x);
+
+            if (o)
+                *o = buf[x] & 0xffffff;
+        }
+    }
+    return cursor || nv1_core_changed(nv1);
+}
+
+/* Vertical sync: the marks of memory the core did not write itself age by
+   a frame, as the old core's do. */
+static void
+nv1_core_vsync(svga_t *svga)
+{
+    nv1_t *nv1 = (nv1_t *) svga->priv;
+
+    for (uint32_t pg = 0; pg <= ((nv1->vram_size - 1) >> 12); pg++) {
+        if (svga->changedvram[pg])
+            svga->changedvram[pg]--;
+    }
+    if (svga->fullchange)
+        svga->fullchange--;
+}
+
 static void
 nv1_redraw(void *priv)
 {
     nv1_t *nv1           = priv;
     nv1->svga.fullchange = nv1->svga.monitor->mon_changeframecount;
+    if (nv1->core)
+        vgacore_invalidate(&nv1->svga);
 }
 
 /* The DAC's palette width (RGB_PAL_CTRL bit 7: 1 = 6 bits) and the VGA
@@ -287,6 +568,10 @@ nv1_update_palette_mode(nv1_t *nv1)
 {
     svga_t *svga = &nv1->svga;
     int     type = (nv1->dac_ext[DAC_RGB_PAL_CTRL] & 0x80) ? RAMDAC_6BIT : RAMDAC_8BIT;
+    if (nv1->core) {
+        vgacore_set_ramdac_type(svga, type);
+        return;
+    }
     if (svga->ramdac_type != type) {
         svga->ramdac_type = type;
         for (int i = 0; i < 256; i++) {
@@ -351,15 +636,15 @@ nv1_dac_read(nv1_t *nv1, uint32_t reg)
     uint8_t  ret;
     switch (reg & 0x1c) {
         case 0x00: /* WRITE_PALETTE */
-            return svga_in(0x3c8, &nv1->svga);
+            return nv1_vport_in(nv1, 0x3c8);
         case 0x04: /* COLOUR_DATA: the DAC's own width, no conversion */
             nv1_set_vga_shift(nv1, 0);
-            ret = svga_in(0x3c9, &nv1->svga);
+            ret = nv1_vport_in(nv1, 0x3c9);
             return ret;
         case 0x08:
-            return svga_in(0x3c6, &nv1->svga);
+            return nv1_vport_in(nv1, 0x3c6);
         case 0x0c:
-            return svga_in(0x3c7, &nv1->svga);
+            return nv1_vport_in(nv1, 0x3c7);
         case 0x10:
             return nv1->dac_index_lo;
         case 0x14:
@@ -394,17 +679,17 @@ nv1_dac_write(nv1_t *nv1, uint32_t reg, uint8_t val)
     }
     switch (reg & 0x1c) {
         case 0x00:
-            svga_out(0x3c8, val, &nv1->svga);
+            nv1_vport_out(nv1, 0x3c8, val);
             break;
         case 0x04:
             nv1_set_vga_shift(nv1, 0);
-            svga_out(0x3c9, val, &nv1->svga);
+            nv1_vport_out(nv1, 0x3c9, val);
             break;
         case 0x08:
-            svga_out(0x3c6, val, &nv1->svga);
+            nv1_vport_out(nv1, 0x3c6, val);
             break;
         case 0x0c:
-            svga_out(0x3c7, val, &nv1->svga);
+            nv1_vport_out(nv1, 0x3c7, val);
             break;
         case 0x10:
             nv1->dac_index_lo = val;
@@ -629,6 +914,8 @@ nv1_vsync(svga_t *svga)
     nv1_t *nv1 = svga->priv;
     if (nv1->batch) /* the frame's drawing reaches the screen */
         nv1_batch_flush(nv1);
+    if (nv1->core)
+        nv1_core_vsync(svga);
     nv1_raise(svga->priv, NV1_PGRAPH + 0x100, 0x100);
 }
 
@@ -700,7 +987,7 @@ nv1_reg_read_raw(nv1_t *nv1, uint32_t addr)
         if (off == PFB_CONFIG_0) {
             /* bit 0: in vertical blank */
             uint32_t v = nv1->r_pfb[off >> 2] & ~1u;
-            if (nv1->svga.cgastat & 8)
+            if (nv1_in_vblank(nv1))
                 v |= 1;
             return v;
         }
@@ -922,7 +1209,7 @@ nv1_space_readb(nv1_t *nv1, uint32_t addr)
     if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000) {
         if (nv1->batch)
             nv1_batch_flush(nv1);
-        return svga_read(0xa0000 + (addr - NV1_PRMFB), &nv1->svga);
+        return nv1_vmem_read(nv1, 0xa0000 + (addr - NV1_PRMFB));
     }
     if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000)
         return (addr & 3) ? 0 : nv1_dac_read(nv1, addr - NV1_PDAC);
@@ -958,7 +1245,7 @@ nv1_space_writeb(nv1_t *nv1, uint32_t addr, uint8_t val)
     if (addr >= NV1_PRMFB && addr < NV1_PRMFB + 0x20000) {
         if (nv1->batch)
             nv1_batch_flush(nv1);
-        svga_write(0xa0000 + (addr - NV1_PRMFB), val, &nv1->svga);
+        nv1_vmem_write(nv1, 0xa0000 + (addr - NV1_PRMFB), val);
         return;
     }
     if (addr >= NV1_PDAC && addr < NV1_PDAC + 0x1000) {
@@ -1073,7 +1360,7 @@ nv1_rm_readb(uint32_t addr, void *priv)
 {
     nv1_t *nv1 = priv;
     if (!nv1->rm_live)
-        return nv1_vga_maps(nv1, addr) ? svga_read(addr, &nv1->svga) : 0xff;
+        return nv1_vga_maps(nv1, addr) ? nv1_vmem_read(nv1, addr) : 0xff;
     return nv1_space_readb(nv1, nv1_rm_addr(nv1, addr));
 }
 
@@ -1102,7 +1389,7 @@ nv1_rm_writeb(uint32_t addr, uint8_t val, void *priv)
     nv1_t *nv1 = priv;
     if (!nv1->rm_live) {
         if (nv1_vga_maps(nv1, addr))
-            svga_write(addr, val, &nv1->svga);
+            nv1_vmem_write(nv1, addr, val);
         return;
     }
     nv1_space_writeb(nv1, nv1_rm_addr(nv1, addr), val);
@@ -1179,6 +1466,37 @@ nv1_vga_out(uint16_t addr, uint8_t val, void *priv)
         pclog("NV1: out %03X = %02X (%04X:%08X)\n", addr, val, CS, cpu_state.pc);
     }
 
+    if (nv1->core) {
+        /* the core decodes 3Bx/3Dx by the Misc register itself and gets the
+           port as it came */
+        uint16_t a = addr;
+
+        if (((a & 0xfff0) == 0x3d0 || (a & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+            a ^= 0x60;
+        switch (a) {
+            case 0x3c9:
+                /* VGA data is 6-bit unless PRM says full width (nv1_vga_port_shift()) */
+                vgacore_out(addr, nv1_vga_port_shift(nv1) ? (uint8_t) (val << 2) : val, svga);
+                return;
+            case 0x3cf:
+                vgacore_out(addr, val, svga);
+                if (svga->gdcaddr == 6)
+                    nv1_update_rmwin(nv1);
+                return;
+            case 0x3d4: /* five index bits; 00h-18h are the CRTC (datasheet D.3) */
+                vgacore_out(addr, val & 0x1f, svga);
+                return;
+            case 0x3d5:
+                if ((svga->crtcreg & 0x1f) > 0x18)
+                    return;
+                vgacore_out(addr, val, svga);
+                return;
+            default:
+                vgacore_out(addr, val, svga);
+                return;
+        }
+    }
+
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -1228,6 +1546,27 @@ nv1_vga_in(uint16_t addr, void *priv)
 {
     nv1_t  *nv1  = priv;
     svga_t *svga = &nv1->svga;
+
+    if (nv1->core) {
+        uint16_t a = addr;
+
+        if (((a & 0xfff0) == 0x3d0 || (a & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+            a ^= 0x60;
+        switch (a) {
+            case 0x3c9:
+                {
+                    uint8_t v = vgacore_in(addr, svga);
+
+                    return nv1_vga_port_shift(nv1) ? (uint8_t) (v >> 2) : v;
+                }
+            case 0x3d5:
+                if ((svga->crtcreg & 0x1f) > 0x18)
+                    return 0xff;
+                return vgacore_in(addr, svga);
+            default:
+                return vgacore_in(addr, svga);
+        }
+    }
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1547,6 +1886,16 @@ nv1_init(const device_t *info)
     gameport_add(&gameport_201_device);
     svga_init(info, &nv1->svga, nv1, nv1->vram_size, nv1_recalctimings, nv1_vga_in, nv1_vga_out, NULL, NULL);
     nv1->svga.decode_mask = nv1->vram_size - 1;
+    nv1->core             = !vgacore_legacy_forced();
+    if (nv1->core) {
+        vgacore_t *c;
+
+        vgacore_init(&nv1->svga, VGACORE_NO_IRQ);
+        c              = (vgacore_t *) nv1->svga.vgacore;
+        c->timing_hook = nv1_core_timing;
+        c->pointer     = nv1_core_pointer;
+        c->card        = nv1;
+    }
 
     mem_mapping_add(&nv1->mmio, 0, 0, nv1_mmio_readb, nv1_mmio_readw, nv1_mmio_readl,
                     nv1_mmio_writeb, nv1_mmio_writew, nv1_mmio_writel, NULL, MEM_MAPPING_EXTERNAL, nv1);
