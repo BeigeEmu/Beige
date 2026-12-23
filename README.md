@@ -89,9 +89,10 @@ The program is `build/src/Beige.exe`. To build it with FFmpeg, build a minimal s
 With [Homebrew](https://brew.sh/):
 
 ```sh
-brew install cmake ninja pkgconf qt sdl3 rtmidi openal-soft fluidsynth libslirp libserialport libsndfile libarchive freetype libpng zstd libusb vulkan-headers molten-vk
+brew install cmake ninja pkgconf qt sdl3 rtmidi openal-soft fluidsynth libslirp libserialport libsndfile libarchive freetype libpng zstd libusb vulkan-headers molten-vk readline
 git clone https://github.com/BeigeEmu/Beige.git
 cd Beige
+export PKG_CONFIG_PATH="$(brew --prefix readline)/lib/pkgconfig"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DOpenAL_ROOT="$(brew --prefix openal-soft)" \
   -DLIBSERIALPORT_ROOT="$(brew --prefix libserialport)" \
