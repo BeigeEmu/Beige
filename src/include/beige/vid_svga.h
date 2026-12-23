@@ -630,6 +630,8 @@ extern uint32_t tvp3026_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
 extern void     tvp3026_recalctimings(void *priv, svga_t *svga);
 extern void     tvp3026_hwcursor_draw(svga_t *svga, int displine);
 extern void     tvp3026_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w); /* Beige */
+extern int      tvp3026_color_key_active(const svga_t *svga); /* Beige */
+extern void     tvp3026_color_key_px(const svga_t *svga, uint32_t memaddr, uint32_t *p, int n); /* Beige */
 extern float    tvp3026_getclock(int clock, void *priv);
 extern void     tvp3026_gpio(uint8_t (*read)(uint8_t cntl, void *priv), void (*write)(uint8_t cntl, uint8_t data, void *priv), void *cb_priv, void *priv);
 

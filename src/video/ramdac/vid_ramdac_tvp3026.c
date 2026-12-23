@@ -137,28 +137,28 @@ tvp3026_crc(const tvp3026_ramdac_t *ramdac, svga_t *svga)
    line: where palette graphics win -- the key, or the port select (MSC5 = 0, PSEL taken as low) --
    the overlay through the palette or the gamma-corrected true color shows, else the direct color.
    Only while a comparator is on (CKC3-0); otherwise the renderers' whole-screen choice stands. */
-static void
-tvp3026_color_key_line(svga_t *svga, uint32_t memaddr)
+/* Beige: whether colour keying is on (both cores). */
+int
+tvp3026_color_key_active(const svga_t *svga)
 {
-    const tvp3026_ramdac_t *ramdac = (tvp3026_ramdac_t *) svga->ramdac;
+    const tvp3026_ramdac_t *ramdac = (const tvp3026_ramdac_t *) svga->ramdac;
+    const uint8_t           mode   = ramdac->true_color;
+
+    if (!(ramdac->color_key_ctrl & 0x0f) || (svga->bpp != 32))
+        return 0;
+    return (mode == 0x06) || (mode == 0x07) || (mode == 0x46) || (mode == 0x47);
+}
+
+/* Beige: the keyed pixels of n display pixels from memaddr (bytes) on, into p (both cores). */
+void
+tvp3026_color_key_px(const svga_t *svga, uint32_t memaddr, uint32_t *p, int n)
+{
+    const tvp3026_ramdac_t *ramdac = (const tvp3026_ramdac_t *) svga->ramdac;
     const uint8_t           ckc    = ramdac->color_key_ctrl;
     const uint8_t           mode   = ramdac->true_color;
-    uint32_t               *p;
 
-    if (!(ckc & 0x0f) || (svga->bpp != 32) || svga->remap_required || svga->force_old_addr)
-        return;
-    if ((mode != 0x06) && (mode != 0x07) && (mode != 0x46) && (mode != 0x47))
-        return;
-    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
-        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
-        return;
-    if (!svga->changedvram[(memaddr & svga->vram_display_mask) >> 12] && !svga->changedvram[((memaddr & svga->vram_display_mask) >> 12) + 1] && !svga->fullchange)
-        return;
-
-    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
-
-    for (int x = 0; x <= (svga->hdisp + svga->scrollcache); x++) {
-        const uint32_t dat = *(uint32_t *) &svga->vram[(memaddr + (x << 2)) & svga->vram_display_mask];
+    for (int x = 0; x < n; x++) {
+        const uint32_t dat = *(const uint32_t *) &svga->vram[(memaddr + (x << 2)) & svga->vram_display_mask];
         uint8_t        ol;
         uint8_t        r;
         uint8_t        g;
@@ -192,6 +192,26 @@ tvp3026_color_key_line(svga_t *svga, uint32_t memaddr)
         } else
             p[x] = makecol32(r, g, b);
     }
+}
+
+/* Beige: color-key switching (data manual 2.8.2, equation 12) in the 32-bit direct-color modes with
+   overlay (O-R-G-B 06h, B-G-R-O 07h) and true-color modes (46h, 47h), pixel by pixel on the rendered
+   line: where palette graphics win -- the key, or the port select (MSC5 = 0, PSEL taken as low) --
+   the overlay through the palette or the gamma-corrected true color shows, else the direct color.
+   Only while a comparator is on (CKC3-0); otherwise the renderers' whole-screen choice stands. */
+static void
+tvp3026_color_key_line(svga_t *svga, uint32_t memaddr)
+{
+    if (!tvp3026_color_key_active(svga) || svga->remap_required || svga->force_old_addr)
+        return;
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    if (!svga->changedvram[(memaddr & svga->vram_display_mask) >> 12] && !svga->changedvram[((memaddr & svga->vram_display_mask) >> 12) + 1] && !svga->fullchange)
+        return;
+
+    tvp3026_color_key_px(svga, memaddr, &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add],
+                         svga->hdisp + svga->scrollcache + 1);
 }
 
 void

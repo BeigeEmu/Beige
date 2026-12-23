@@ -2510,15 +2510,16 @@ mystique_g200_bes_keyed(const mystique_t *mystique, int x)
     return 1;
 }
 
+/* One destination line of the window: wy its line in the window, p[x] the pixel x0 + x of
+   the display line for x below xsize (both cores). */
 static void
-mystique_g200_overlay_draw(svga_t *svga, int displine)
+mystique_g200_bes_row(mystique_t *mystique, int wy, int x0, int xsize, uint32_t *p)
 {
-    mystique_t     *mystique = (mystique_t *) svga->priv;
+    svga_t         *svga     = &mystique->svga;
     const uint32_t  ctl      = mystique->g200.bes.ctl;
     const int       field    = (ctl >> BESCTL_BESFSEL_SHIFT) & 3;
     const int       planar   = !!(ctl & BESCTL_BES420PL);
     const int       hzoom    = (mystique->g200.bes.globctl & BESGLOBCTL_BESHZOOM) ? 1 : 0;
-    const int       wy       = svga->overlay_latch.cur_ysize - svga->overlay_on;
     const uint32_t  pitch    = mystique->g200.bes.pitch & 0xfff;
     const uint32_t  viscal   = (mystique->g200.bes.viscal >> 2) & 0x7ffff;
     const uint32_t  hiscal   = (mystique->g200.bes.hiscal >> 2) & 0x7ffff;
@@ -2539,11 +2540,6 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
     uint32_t        luma1;
     uint32_t        chroma0;
     uint32_t        chroma1;
-    uint32_t       *p;
-
-    if ((displine < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[displine] == NULL))
-        return;
-    p = &svga->monitor->target_buffer->line[displine][svga->x_add + svga->overlay_latch.x];
 
     /* Source line: the field's starting weight (0.14, with a sign at bit 16) plus a step of
        the inverse scale (5.14) per destination line, up to the field's last line. */
@@ -2575,7 +2571,7 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
     if (xlast > hsrclst)
         xlast = hsrclst;
 
-    for (int x = 0; x < svga->overlay_latch.cur_xsize; x++) {
+    for (int x = 0; x < xsize; x++) {
         uint32_t hpos = hsrcst + (uint32_t) (x >> hzoom) * hiscal;
         int      sx   = (int) (hpos >> 14);
         int      sx2;
@@ -2585,7 +2581,7 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
         int      cb;
         int      cr;
 
-        if (keying && !mystique_g200_bes_keyed(mystique, svga->overlay_latch.x + x))
+        if (keying && !mystique_g200_bes_keyed(mystique, x0 + x))
             continue;
 
         if (ctl & BESCTL_BESBLANK) {
@@ -2650,6 +2646,18 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
 
         p[x] = mystique_g200_yuv_rgb(y, cb, cr);
     }
+}
+
+static void
+mystique_g200_overlay_draw(svga_t *svga, int displine)
+{
+    mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if ((displine < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[displine] == NULL))
+        return;
+    mystique_g200_bes_row(mystique, svga->overlay_latch.cur_ysize - svga->overlay_on, svga->overlay_latch.x,
+                          svga->overlay_latch.cur_xsize,
+                          &svga->monitor->target_buffer->line[displine][svga->x_add + svga->overlay_latch.x]);
 }
 
 static uint8_t
