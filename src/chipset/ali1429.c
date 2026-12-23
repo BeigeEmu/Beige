@@ -98,6 +98,7 @@
 #include <beige/timer.h>
 #include <beige/io.h>
 #include <beige/device.h>
+#include <beige/pic.h>
 
 #include <beige/apm.h>
 #include <beige/mem.h>
@@ -377,6 +378,11 @@ ali1429_init(const device_t *info)
 
     dev->cfg_locked = 1;
     GREEN           = info->local;
+
+    /* The DataExpert EXP4349's BIOS needs an IRQ0 edge that came in while IRQ0 was
+       masked to still be pending when it unmasks IRQ0, so these boards hold one.
+       Inferred from that BIOS: there is no datasheet to say which part does it. */
+    pic_set_keep_masked_edge(1);
 
     /* M1429 Ports:
                 22h	Index Port
