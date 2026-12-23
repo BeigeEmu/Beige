@@ -110,6 +110,10 @@ mga_athena_crtc_vga(svga_t *svga, const uint8_t *aux)
         c->ext.pix8  = 1;
         c->ext.dword = 1;
     }
+    /* MGAVESA.COM's mode 105h starts blanking with its 128th and last character (CR01 = CR02 = 7Fh):
+       that one stays shown, as on the later cards (inferred). */
+    if (svga->crtc[0x02] == svga->crtc[0x01])
+        c->ext.spare_disp = 1;
     /* Interlace: the offset register holds two lines, and an inverted address bit is the odd field's
        line. */
     if (aux[0x0d] & 0x40) {

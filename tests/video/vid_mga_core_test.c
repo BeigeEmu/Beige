@@ -2274,6 +2274,12 @@ test_athena_vga(void)
             if ((pixel(x, y) != pal(pat((uint32_t) (y * 640 + x)))) && !bad++)
                 CHECK(0, "HR256: %d,%d %06x not %06x", x, y, pixel(x, y), pal(pat((uint32_t) (y * 640 + x))));
     checks++;
+    /* Blanking starts with the last character, as MGAVESA.COM's 105h has it: that one stays shown. */
+    crtc(0x11, 0x0e); /* CR00-CR07 unlocked */
+    crtc(0x02, 0x4f);
+    run_frames(2);
+    CHECK((core()->act_w == 640) && (pixel(639, 9) == pal(pat(9 * 640 + 639))), "HR256, CR02 = CR01: %d wide", core()->act_w);
+    crtc(0x02, 0x50);
     /* Interlaced: 200 lines a field, the offset register holding two of the picture's. */
     crtc(0x11, 0x0e);
     crtc(0x06, 0xde);
