@@ -1610,6 +1610,15 @@ test_vga(void)
     run_frames(1);
     CHECK(pixel(14, 100) == pal(0x2b) && pixel(15, 101) == pal(0x2b), "mode 13h: a window write shows %06x not %06x", pixel(14, 100), pal(0x2b));
     CHECK(pixel(16, 100) == pal(0x4d), "mode 13h: the next one %06x not %06x", pixel(16, 100), pal(0x4d));
+    /* Blanking set to start with the last character, as the later BIOSes do in mode 102h: it stays shown. */
+    BOTH(crtc(0x11, 0x0e)); /* CR00-CR07 unlocked */
+    BOTH(crtc(0x02, 0x4f));
+    run_frames(2);
+    CHECK(core()->act_w == 640, "CR02 = CR01: %d wide", core()->act_w);
+    CHECK(pixel(638, 0) == pal((319 * 7 + 1) & 0xff), "CR02 = CR01: the last pixel %06x not %06x", pixel(638, 0), pal((319 * 7 + 1) & 0xff));
+    BOTH(crtc(0x02, 0x4e));
+    run_frames(2);
+    CHECK((core()->act_w < 640) || !pixel(630, 0), "CR02 before the last character: %d wide, %06x", core()->act_w, pixel(630, 0));
     /* And back. */
     BOTH(set_mode(&m640, 8, pitch_units(&m640, 8), 0));
     run_frames(2);

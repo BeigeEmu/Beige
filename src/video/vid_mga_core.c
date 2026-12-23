@@ -123,6 +123,10 @@ mystique_core_timing(svga_t *svga)
         svga->lut_map   = 0;
         if (mystique->type >= MGA_1064SG)
             svga->bpp = 8;
+        /* The later BIOSes set the 800x600 modes 6Ah and 102h as Power Graphic modes are set
+           (hblkstr equal to hdispend): blanking starts after that character, not on it. */
+        if (cr[0x02] == cr[0x01])
+            c->ext.spare_disp = 1;
         return;
     }
 
