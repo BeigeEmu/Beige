@@ -4511,7 +4511,10 @@ v1aud-dos`, F8 ->
   and up, and the old core lost the masked bits. The G200's CRTCEXT7 keeps only bit 0 and CRTCEXT6 bits 77h (both cores): its
   BIOS writes A0h there and refuses every VESA mode if it reads back. 800x600 modes 6Ah/102h blank from their last character
   (`spare_disp`). On ISA and VLB boards the Power Graphic window sits at AC000h while the VGA is off or at B0000h: a DOS
-  program that fills A0000h-AFFFFh in text mode writes the card's registers. Tests: MGA.VgaCore, MGA.ImpressionCore and
+  program that fills A0000h-AFFFFh in text mode writes the card's registers. The Ultima boards on both cores: ports 3B0h-3DFh
+  only while CONFIG `vgaen` is set (Matrox's MGA.VXD tests 3C4h before it switches to VGA: DOS boxes stayed blank), and a
+  STATUS read in DMA BLIT Read mode waits for the FIFO (NT4's driver takes busy after a one-dword IDUMP for a failure).
+  Tests: MGA.VgaCore, MGA.ImpressionCore and
   their .OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Matrox 2026-12-23.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
