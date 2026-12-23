@@ -1,9 +1,10 @@
 /*
- * Beige: tests of the Matrox Millennium, Mystique, Mystique 220, Millennium II, Productiva G100
- * and MGA-G200 (src/video/vid_mga.c with vid_mga_core.c) on the new VGA core.
+ * Beige: tests of the Matrox Ultima, Ultima Plus, Millennium, Mystique, Mystique 220, Millennium II,
+ * Productiva G100 and MGA-G200 (src/video/vid_mga.c with vid_mga_core.c and vid_mga_athena_core.c)
+ * on the new VGA core.
  *
  * The card is included as C and built on the VGA core (vid_vga_core.c), with the real vid_svga.c
- * and TVP3026; a small bus model stands for the machine, and the GPU lane, the video input port
+ * and RAMDACs; a small bus model stands for the machine, and the GPU lane, the video input port
  * and the I2C buses are stubs. With "legacy" as the first argument the same cards run on the old
  * code and only the checks that hold for both run (the CPU's window and the linear aperture). On
  * the core, every card also gets a twin on the old code with the same registers, whose picture
@@ -129,10 +130,12 @@ void video_lightpen_check_trigger_strobe(int x_offset, int y, int x_offset_from_
 void bt481_render_24bpp_highres(svga_t *svga) { (void) svga; abort(); }
 void bt481_render_24bpp_lowres(svga_t *svga) { (void) svga; abort(); }
 
-/* The device layer: 8 MB cards; the one device they add is the TVP3026. */
+/* The device layer: 8 MB cards (the Athena boards 4 MB); the devices they add are the RAMDACs and
+   the clock chip. */
+static int memory_mb = 8;
 int rom_present(const char *fn) { (void) fn; return 1; }
 void *device_add(const device_t *dev) { return dev->init ? dev->init(dev) : NULL; }
-int device_get_config_int(const char *name) { return !strcmp(name, "memory") ? 8 : 0; }
+int device_get_config_int(const char *name) { return !strcmp(name, "memory") ? memory_mb : (!strcmp(name, "mapsel") ? 2 : 0); }
 int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
 {
@@ -145,24 +148,6 @@ void pci_irq(uint8_t slot, uint8_t pin, int irq, int set, uint8_t *state) { (voi
 void pci_add_card(uint8_t type, uint8_t (*r)(int, int, int, void *), void (*w)(int, int, int, uint8_t, void *), void *priv, uint8_t *slot) { (void) type; (void) r; (void) w; (void) priv; *slot = 0; }
 void dma_bm_read(uint32_t a, uint8_t *d, uint32_t n, int t) { (void) a; (void) t; memset(d, 0xff, n); }
 void dma_bm_write(uint32_t a, const uint8_t *d, uint32_t n, int t) { (void) a; (void) d; (void) n; (void) t; }
-
-/* The Athena boards' RAMDACs and clock chip: not reached by these cards. */
-const device_t bt485_ramdac_device;
-const device_t icd2061_device;
-const device_t tvp3020_ramdac_device;
-void bt48x_hwcursor_draw(svga_t *svga, int displine) { (void) svga; (void) displine; }
-uint8_t bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga) { (void) addr; (void) rs2; (void) rs3; (void) priv; (void) svga; return 0xff; }
-void bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_t *svga) { (void) addr; (void) rs2; (void) rs3; (void) val; (void) priv; (void) svga; }
-void bt48x_recalctimings(void *priv, svga_t *svga) { (void) priv; (void) svga; }
-void bt48x_set_id(void *priv, uint8_t id) { (void) priv; (void) id; }
-float icd2061_getclock(int clock, void *priv) { (void) clock; (void) priv; return 0; }
-void icd2061_set_clocks(void *priv, float ref_clock, float reg0, float reg1, float reg2) { (void) priv; (void) ref_clock; (void) reg0; (void) reg1; (void) reg2; }
-void icd2061_write(void *priv, int val) { (void) priv; (void) val; }
-void tvp3020_hwcursor_draw(svga_t *svga, int displine) { (void) svga; (void) displine; }
-uint8_t tvp3020_ramdac_in(int rs, void *priv, svga_t *svga) { (void) rs; (void) priv; (void) svga; return 0; }
-void tvp3020_ramdac_out(int rs, uint8_t val, void *priv, svga_t *svga) { (void) rs; (void) val; (void) priv; (void) svga; }
-void tvp3020_recalctimings(void *priv, svga_t *svga) { (void) priv; (void) svga; }
-void tvp3020_set_gpio(void *priv, void (*gpio)(uint8_t oe, uint8_t data, void *priv), void *gpio_priv) { (void) priv; (void) gpio; (void) gpio_priv; }
 
 /* The GPU lane and the video input port: never opened. */
 mga_gpu_t *mga_gpu_init(uint8_t **vram, size_t vram_alloc, uint32_t vram_size, svga_t *svga, mga_gpu_replay_t replay, void *priv, size_t snap_size) { (void) vram; (void) vram_alloc; (void) vram_size; (void) svga; (void) replay; (void) priv; (void) snap_size; return NULL; }
@@ -370,8 +355,15 @@ rd(uint32_t a, int n)
     return (n == 2) ? mp->read_w(a, mp->priv) : mp->read_b(a, mp->priv);
 }
 
-static void     out(uint16_t p, uint8_t val) { mystique_out(p, val, v); }
-static uint8_t  in(uint16_t p) { return mystique_in(p, v); }
+static void
+out(uint16_t p, uint8_t val)
+{
+    if (mga_is_athena(v))
+        mga_athena_out(p, val, v);
+    else
+        mystique_out(p, val, v);
+}
+static uint8_t  in(uint16_t p) { return mga_is_athena(v) ? mga_athena_in(p, v) : mystique_in(p, v); }
 static void     crtc(int i, int val) { out(0x3d4, i); out(0x3d5, val); }
 static uint8_t  crtc_in(int i) { out(0x3d4, i); return in(0x3d5); }
 static void     ext(int i, int val) { out(0x3de, i); out(0x3df, val); }
@@ -524,9 +516,8 @@ fill_vram(void)
 }
 
 static void
-start_card(const card_t *d)
+make_bitmap(void)
 {
-    card = d;
     if (!bmp.dat) {
         bmp.w   = 4096;
         bmp.h   = 2048;
@@ -536,6 +527,13 @@ start_card(const card_t *d)
         test_monitor.target_buffer        = &bmp;
         test_monitor.mon_changeframecount = 2;
     }
+}
+
+static void
+start_card(const card_t *d)
+{
+    card = d;
+    make_bitmap();
     n_mappings = 0;
     twin       = legacy ? NULL : make_card(d, 1);
     card0      = make_card(d, legacy);
@@ -1585,6 +1583,517 @@ test_vga(void)
     picture(8, 0, 640, 640, 480, 3, "Power Graphic mode after mode 13h");
 }
 
+/* ---- the MGA-Atlas and MGA-Athena boards ----------------------------------------- */
+
+static const card_t athena_cards[] = {
+    { "Ultima PCI", &mga_ultima_pci_device },
+    { "Ultima Plus PCI", &mga_ultima_plus_pci_device },
+    { "Ultima VLB", &mga_ultima_vlb_device },
+};
+
+static uint32_t awin; /* the 16 KB window */
+
+static void     aw(uint32_t off, uint32_t val, int n) { wr(awin + off, val, n); }
+static uint32_t ar(uint32_t off, int n) { return rd(awin + off, n); }
+static void     aux(int i, int val) { out(0x3de, i); out(0x3df, val); }
+static uint8_t  aux_in(int i) { out(0x3de, i); return in(0x3df); }
+static void     dac(int rs, int val) { aw(0x3c00 + rs * 4, val, 1); }
+static void     tvp20(int i, int val) { dac(6, i); dac(7, val); }
+
+static int
+has_3020(void)
+{
+    return v->athena.ramdac == ATHENA_RAMDAC_TVP3020;
+}
+
+static void
+athena_vga(int on)
+{
+    aw(0x1e51, on ? 0x06 : 0x02, 1);
+}
+
+static void
+athena_depth(int bpp)
+{
+    if (has_3020()) {
+        tvp20(0x18, (bpp == 8) ? 0x80 : ((bpp == 15) ? 0x44 : ((bpp == 16) ? 0x45 : 0x46)));
+        tvp20(0x19, 0x1c);
+    } else {
+        dac(8, (bpp == 8) ? 0x40 : ((bpp == 15) ? 0x30 : ((bpp == 16) ? 0x38 : 0x10)));
+        dac(9, 0x20);
+    }
+}
+
+static mystique_t *
+make_athena(const card_t *d, int old)
+{
+    mystique_t *c;
+
+    vga_legacy_core = old;
+    c               = device_add(d->dev);
+    if (!c)
+        return NULL;
+    use(c);
+    if (c->athena.isa)
+        awin = athena_isa_bases[c->athena.mapsel];
+    else {
+        awin = CTRL;
+        mystique_pci_write(0, 0x04, 1, 3, c);
+        mystique_pci_write(0, 0x11, 1, 0, c);
+        mystique_pci_write(0, 0x12, 1, 0, c);
+        mystique_pci_write(0, 0x13, 1, CTRL >> 24, c);
+    }
+    out(0x3c2, 0x23);
+    seq(0, 3);
+    seq(1, 1);
+    seq(2, 0x0f);
+    seq(4, 0x0e);
+    gdc(5, 0x40);
+    gdc(6, 0x05);
+    gdc(7, 0x0f);
+    gdc(8, 0xff);
+    for (int i = 0; i < 16; i++)
+        attr(i, i);
+    attr(0x10, 0x41);
+    attr(0x12, 0x0f);
+    load_pal();
+    return c;
+}
+
+/* A Power Graphic mode: 8-pixel characters, start and offset in 8 and 16 pixels. */
+static void
+athena_mode(const tm_t *t, int bpp, int offset, uint32_t start)
+{
+    const int hd  = t->hd - 1;
+    const int vt  = t->vt - 2;
+    const int vd  = t->vd - 1;
+    const int vs  = t->vs - 1;
+
+    out(0x3c2, 0x23);
+    crtc(0x11, 0x00);
+    crtc(0x00, t->ht - 5);
+    crtc(0x01, hd);
+    crtc(0x02, hd);
+    crtc(0x03, 0x80); /* as Matrox's drivers have it: the blanking ends in the next line */
+    crtc(0x04, t->hs);
+    crtc(0x05, t->he & 0x1f);
+    crtc(0x06, vt);
+    crtc(0x07, ((vt >> 8) & 1) | (((vd >> 8) & 1) << 1) | (((vs >> 8) & 1) << 2) | (((vd >> 8) & 1) << 3) | 0x10 |
+                   (((vt >> 9) & 1) << 5) | (((vd >> 9) & 1) << 6) | (((vs >> 9) & 1) << 7));
+    crtc(0x08, 0x00);
+    crtc(0x09, 0x40 | (((vd >> 9) & 1) << 5));
+    crtc(0x10, vs);
+    crtc(0x11, 0x20 | ((t->ve - 1) & 0x0f));
+    crtc(0x12, vd);
+    crtc(0x13, offset);
+    crtc(0x14, 0x40);
+    crtc(0x15, vd);
+    crtc(0x16, t->vt - 1);
+    crtc(0x17, 0xc3);
+    crtc(0x18, 0xff);
+    aux(0x0a, 0x10 | ((start >> 16) & 3));
+    crtc(0x0c, start >> 8);
+    crtc(0x0d, start);
+    athena_vga(0);
+    aw(0x1e5c, 0, 4);
+    athena_depth(bpp);
+}
+
+static void
+test_athena_modes(void)
+{
+    static const tm_t *const tms[]  = { &m640, &m800, &m1024 };
+    static const int         bpps[] = { 8, 15, 16, 32 };
+
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 4; j++) {
+            const tm_t *t   = tms[i];
+            const int   bpp = bpps[j];
+            const int   off = (t->hd + 1) / 2;
+            const int   b   = bytes_of(bpp);
+            char        what[64];
+
+            snprintf(what, sizeof(what), "%s x %d", t->name, bpp);
+            BOTH(athena_mode(t, bpp, off, 0));
+            run_frames(2);
+            compare_old(what, book_line(t->ht * 8, 25175000.0));
+            CHECK((core()->act_w == t->hd * 8) && (core()->act_h == t->vd) && (core()->vtotal == t->vt), "%s: %dx%d, %d lines", what, core()->act_w, core()->act_h, core()->vtotal);
+            CHECK((card0->svga.bpp == bpp) && (twin->svga.bpp == bpp), "%s: bpp %d, the old code %d", what, card0->svga.bpp, twin->svga.bpp);
+            CHECK(core()->ext.fb_step == (uint32_t) twin->svga.rowoffset << 3, "%s: pitch %u, the old code %u", what, core()->ext.fb_step, (uint32_t) twin->svga.rowoffset << 3);
+            picture(bpp, 0, (uint32_t) (off * 16 * b), t->hd * 8, t->vd, 3, what);
+            BOTH(athena_mode(t, bpp, 64, 0x12346));
+            run_frames(2);
+            CHECK(core()->ext.fb_start == (uint32_t) twin->svga.memaddr_latch << 2, "%s: start %x, the old code %x", what, core()->ext.fb_start, (uint32_t) twin->svga.memaddr_latch << 2);
+            picture(bpp, 0x12346u * 8 * b, (uint32_t) (1024 * b), t->hd * 8, t->vd, 5, "panned");
+        }
+    /* Panning without a mode set, each of the registers. */
+    athena_mode(&m640, 16, 40, 0);
+    crtc(0x0d, 0x10);
+    run_frames(2);
+    picture(16, 0x10 * 16, 1280, 640, 480, 5, "CRTC0D");
+    crtc(0x0c, 0x02);
+    run_frames(2);
+    picture(16, 0x210 * 16, 1280, 640, 480, 5, "CRTC0C");
+    aux(0x0a, 0x11);
+    run_frames(2);
+    picture(16, 0x10210 * 16, 1280, 640, 480, 5, "auxiliary 0Ah");
+    crtc(0x13, 64);
+    run_frames(2);
+    picture(16, 0x10210 * 16, 2048, 640, 480, 5, "CRTC13");
+}
+
+static void
+test_athena_shape(void)
+{
+    int bad;
+
+    /* The vertical zoom and the double scan. */
+    for (int z = 1; z <= 4; z++)
+        for (int d = 0; d < 2; d++) {
+            athena_mode(&m640, 8, 40, 0);
+            crtc(0x09, 0x40 | (d << 7) | (z - 1));
+            run_frames(2);
+            bad = 0;
+            for (int y = 0; y < 480; y++)
+                if ((pixel(77, y) != want_at(8, (uint32_t) (y / (z << d)) * 640 + 77)) && !bad++)
+                    CHECK(0, "zoom %d, double scan %d: line %d", z, d, y);
+            checks++;
+        }
+    /* The line compare: the lines after it from address 0. */
+    athena_mode(&m640, 16, 40, 0x1000);
+    crtc(0x18, 200);
+    crtc(0x07, crtc_in(0x07) & ~0x10);
+    crtc(0x09, 0x00);
+    run_frames(2);
+    bad = 0;
+    for (int y = 0; y < 480; y++) {
+        const uint32_t a = (y <= 200) ? (0x1000 * 16 + (uint32_t) y * 1280) : ((uint32_t) (y - 201) * 1280);
+
+        if ((pixel(33, y) != want_at(16, a + 66)) && !bad++)
+            CHECK(0, "line compare 200: line %d", y);
+    }
+    checks++;
+    /* Interlaced: the vertical registers count a field. */
+    BOTH(athena_mode(&m640, 8, 40, 0));
+    BOTH(aw(0x1e5c, 0x08, 4));
+    run_frames(4);
+    CHECK(twin->svga.interlace && core()->ext.ilace, "CRTC_CTRL 4:3 = 01b: interlaced");
+    CHECK(core()->act_h == 960, "interlaced: %d lines", core()->act_h);
+    picture(8, 0, 640, 640, 960, 7, "interlaced");
+    aw(0x1e5c, 0, 4);
+}
+
+static void
+test_athena_cursor(void)
+{
+    int bad  = 0;
+    int seen = 0;
+
+    athena_mode(&m640, 16, 40, 0);
+    if (has_3020()) {
+        for (int i = 0; i < 6; i++)
+            tvp20(0x23 + i, 20 + i * 37);
+        tvp20(0x08, 0);
+        tvp20(0x09, 0);
+        dac(6, 0x0a);
+        for (int i = 0; i < 1024; i++)
+            dac(7, (i * 73) >> 2);
+        tvp20(0x04, 0);
+        tvp20(0x05, 0);
+        tvp20(0x00, 200);
+        tvp20(0x01, 0);
+        tvp20(0x02, 100);
+        tvp20(0x03, 0);
+        tvp20(0x06, 0x40);
+    } else {
+        dac(4, 1);
+        for (int i = 0; i < 9; i++)
+            dac(5, 5 + i * 6);
+        dac(6, 0x80);
+        dac(0, 1);
+        dac(10, 0x04); /* 64x64 */
+        dac(0, 0);
+        for (int i = 0; i < 1024; i++)
+            dac(11, (i * 73) >> 2);
+        dac(12, (200 + 64) & 0xff);
+        dac(13, (200 + 64) >> 8);
+        dac(14, 100 + 64);
+        dac(15, 0);
+        dac(9, 0x22); /* the pixel port, the PM/Windows cursor */
+    }
+    run_frames(2);
+    for (int y = 0; y < 64; y++) {
+        uint32_t line[64];
+
+        for (int x = 0; x < 64; x++)
+            line[x] = want_at(16, (uint32_t) ((y + 100) * 1280 + (x + 200) * 2));
+        if (has_3020())
+            tvp3020_cursor_line(sv, y, 0, line, 64);
+        else
+            bt48x_cursor_line(sv, y, 0, line, 64);
+        for (int x = 0; x < 64; x++) {
+            if ((pixel(x + 200, y + 100) != (line[x] & 0xffffff)) && !bad++)
+                CHECK(0, "cursor: %d,%d %06x not %06x", x, y, pixel(x + 200, y + 100), line[x] & 0xffffff);
+            seen += (line[x] & 0xffffff) != want_at(16, (uint32_t) ((y + 100) * 1280 + (x + 200) * 2));
+        }
+    }
+    checks++;
+    CHECK(seen > 1000, "cursor: %d of its pixels change the picture", seen);
+    CHECK((pixel(199, 100) == want_at(16, 100 * 1280 + 199 * 2)) && (pixel(264, 100) == want_at(16, 100 * 1280 + 264 * 2)), "cursor: past its sides");
+    if (has_3020())
+        tvp20(0x06, 0);
+    else {
+        dac(9, 0x20);
+        dac(0, 1);
+        dac(10, 0);
+        dac(6, 0);
+    }
+    run_frames(2);
+    picture(16, 0, 1280, 640, 480, 1, "cursor off");
+}
+
+/* What the CPU and the engine write is shown, though the core never sees it go by. */
+static void
+test_athena_window(void)
+{
+    athena_mode(&m640, 8, 40, 0);
+    run_frames(4);
+    aw(0x1e00, 0, 4);
+    aw(100, 0x12, 1);
+    aw(102, 0x3456, 2);
+    aw(104, 0x789abcde, 4);
+    run_frames(1);
+    CHECK((sv->vram[100] == 0x12) && (sv->vram[103] == 0x34) && (sv->vram[107] == 0x78), "the VRAM window writes");
+    CHECK((pixel(100, 0) == pal(0x12)) && (pixel(103, 0) == pal(0x34)) && (pixel(107, 0) == pal(0x78)), "the VRAM window's writes show");
+    run_frames(4);
+    sv->vram[640 * 300 + 9] ^= 0x55;
+    sv->changedvram[(640 * 300 + 9) >> 12] = 2;
+    run_frames(1);
+    picture(8, 0, 640, 640, 480, 3, "an engine write shows");
+    CHECK((ar(104, 4) == 0x789abcde) && (ar(102, 2) == 0x3456) && (ar(100, 1) == 0x12), "the VRAM window reads");
+    /* STATUS follows the retrace. */
+    run_to_line(100);
+    CHECK(!(ar(0x1e14, 4) & ATHENA_STATUS_VSYNCSTS), "VSYNCSTS at line 100");
+    run_to_line(490);
+    CHECK(ar(0x1e14, 4) & ATHENA_STATUS_VSYNCSTS, "VSYNCSTS in the retrace");
+}
+
+static void
+test_athena_regs(void)
+{
+    static const uint8_t patterns[4] = { 0x00, 0xff, 0x55, 0xaa };
+
+    for (int i = 0; i < 16; i++)
+        for (int p = 0; p < 4; p++) {
+            uint8_t a, b;
+
+            if ((i == 1) || (i == 9) || (i == 10) || (i == 13))
+                continue; /* (they move the picture: below) */
+            use(twin);
+            aux(i, patterns[p]);
+            b = aux_in(i);
+            use(card0);
+            aux(i, patterns[p]);
+            a = aux_in(i);
+            CHECK(a == b, "auxiliary %02X reads %02x, the old code %02x", i, a, b);
+        }
+    BOTH(aux(4, 0));
+    /* The CRTC at 3Bxh or 3Dxh by Misc Output bit 0, and in the window. */
+    out(0x3c2, 0x23);
+    crtc(0x0f, 0x5a);
+    CHECK((crtc_in(0x0f) == 0x5a) && (ar(0x1fd5, 1) == 0x5a), "colour: CRTC0F");
+    out(0x3b4, 0x0f);
+    CHECK(in(0x3b5) == 0xff, "colour: 3B5h reads %02x", in(0x3b5));
+    out(0x3c2, 0x22);
+    out(0x3b4, 0x0f);
+    CHECK((in(0x3b5) == 0x5a) && (ar(0x1fb5, 1) == 0x5a), "mono: CRTC0F %02x", in(0x3b5));
+    CHECK(in(0x3d5) == 0xff, "mono: 3D5h reads %02x", in(0x3d5));
+    out(0x3de, 4);
+    out(0x3df, 0x77);
+    CHECK(in(0x3df) == 0x77, "mono: the auxiliary registers");
+    out(0x3c2, 0x23);
+    aux(4, 0);
+    /* The palette reads back through the RAMDAC. */
+    load_pal();
+    out(0x3c7, 7);
+    for (int i = 0; i < 6; i++) {
+        const uint8_t e = pal_rgb[7 + i / 3][i % 3];
+        const uint8_t g = in(0x3c9);
+
+        CHECK(g == e, "palette byte %d reads %02x not %02x", i, g, e);
+    }
+}
+
+/* Mode 13h, 256 colours at a pixel a dot (HR256) and the interlaced VGA, through the CPU's window. */
+static void
+athena_mode13(void)
+{
+    static const uint8_t cr[25] = { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0xbf, 0x1f, 0, 0x41, 0, 0, 0, 0, 0, 0, 0x9c, 0x8e, 0x8f, 0x28, 0x40, 0x96, 0xb9, 0xa3, 0xff };
+
+    athena_vga(1);
+    athena_depth(8);
+    if (!has_3020())
+        dac(9, 0);
+    else
+        tvp20(0x19, 0x98);
+    out(0x3c2, 0x63);
+    aux(1, 0);
+    aux(9, 0);
+    aux(0x0a, 0);
+    aux(0x0d, 0);
+    crtc(0x11, 0);
+    for (int i = 0; i < 25; i++)
+        crtc(i, cr[i]);
+    seq(1, 1);
+    seq(4, 0x0e);
+    gdc(5, 0x40);
+    gdc(6, 0x05);
+    attr(0x10, 0x41);
+    attr(0x13, 0);
+}
+
+static uint8_t
+pat(uint32_t n)
+{
+    return (uint8_t) (n * 7 + (n >> 8) * 3 + (n >> 16) * 41);
+}
+
+static void
+window_fill(uint32_t size)
+{
+    for (uint32_t n = 0; n < size; n++) {
+        if (!(n & 0xffff))
+            aux(9, n >> 16);
+        wr(0xa0000 + (n & 0xffff), pat(n), 1);
+    }
+    for (uint32_t n = 0; n < size; n += 4999) {
+        aux(9, n >> 16);
+        CHECK(rd(0xa0000 + (n & 0xffff), 1) == pat(n), "the window reads %05x back", n);
+    }
+    aux(9, 0);
+}
+
+static void
+test_athena_vga(void)
+{
+    int bad;
+
+    for (int e = 0; e < 2; e++) {
+        BOTH(athena_mode13());
+        BOTH(aux(1, e)); /* extended page enable */
+        window_fill(64000);
+        run_frames(2);
+        CHECK((core()->act_w == 640) && (core()->act_h == 400), "mode 13h: %dx%d", core()->act_w, core()->act_h);
+        CHECK(core()->vtotal == twin->svga.vtotal, "mode 13h: %d lines, the old code %d", core()->vtotal, twin->svga.vtotal);
+        bad = 0;
+        for (int y = 0; y < 400; y++)
+            for (int x = 0; x < 640; x++)
+                if ((pixel(x, y) != pal(pat((uint32_t) ((y >> 1) * 320 + (x >> 1))))) && !bad++)
+                    CHECK(0, "mode 13h, auxiliary 01h = %d: %d,%d", e, x, y);
+        checks++;
+    }
+    /* Page 1 through the start address: 64 KB on is 16384 doublewords. */
+    aux(0x0a, 0x10);
+    window_fill(0x30000);
+    crtc(0x0c, 0x40);
+    run_frames(2);
+    CHECK(pixel(20, 10) == pal(pat(0x10000 + 5 * 320 + 10)), "mode 13h: the second page");
+    crtc(0x0c, 0x00);
+    aux(0x0a, 0x11);
+    run_frames(2);
+    CHECK(pixel(0, 0) != pal(pat(0)), "mode 13h: start address bit 16");
+    /* HR256, 640x400. */
+    BOTH(athena_mode13());
+    BOTH(aux(1, 0x09));
+    BOTH(aux(0x0a, 0x10));
+    BOTH(crtc(0x13, 0x50));
+    BOTH(crtc(0x09, 0x40));
+    window_fill(640 * 400);
+    run_frames(2);
+    CHECK((core()->act_w == 640) && (core()->act_h == 400), "HR256: %dx%d", core()->act_w, core()->act_h);
+    CHECK((twin->svga.hdisp == 640) && (twin->svga.dispend == 400), "HR256: the old code %dx%d", twin->svga.hdisp, twin->svga.dispend);
+    bad = 0;
+    for (int y = 0; y < 400; y++)
+        for (int x = 0; x < 640; x++)
+            if ((pixel(x, y) != pal(pat((uint32_t) (y * 640 + x)))) && !bad++)
+                CHECK(0, "HR256: %d,%d %06x not %06x", x, y, pixel(x, y), pal(pat((uint32_t) (y * 640 + x))));
+    checks++;
+    /* Interlaced: 200 lines a field, the offset register holding two of the picture's. */
+    crtc(0x11, 0x0e);
+    crtc(0x06, 0xde);
+    crtc(0x07, 0x10);
+    crtc(0x09, 0x40);
+    crtc(0x10, 0xd0);
+    crtc(0x12, 0xc7);
+    crtc(0x15, 0xc8);
+    crtc(0x16, 0xd8);
+    crtc(0x13, 0xa0);
+    aux(0x0d, 0x44);
+    run_frames(4);
+    CHECK(core()->act_h == 400, "interlaced HR256: %d lines", core()->act_h);
+    bad = 0;
+    for (int y = 0; y < 400; y++)
+        for (int x = 0; x < 640; x += 3)
+            if ((pixel(x, y) != pal(pat((uint32_t) (y * 640 + x)))) && !bad++)
+                CHECK(0, "interlaced HR256: %d,%d %06x not %06x", x, y, pixel(x, y), pal(pat((uint32_t) (y * 640 + x))));
+    checks++;
+    aux(0x0d, 0);
+    aux(1, 0);
+}
+
+/* The CPU's ways to the memory, on either core. */
+static void
+test_athena_memory(void)
+{
+    athena_vga(1);
+    aux(1, 0x09);
+    aux(0x0a, 0x10);
+    window_fill(0x100000);
+    aux(1, 0);
+    athena_vga(0);
+    for (uint32_t pg = 0; pg < 4; pg++) {
+        aw(0x1e00, pg << 20, 4);
+        aw(0x40, 0x01020304 + pg, 4);
+    }
+    for (uint32_t pg = 0; pg < 4; pg++) {
+        aw(0x1e00, pg << 20, 4);
+        CHECK(ar(0x40, 4) == 0x01020304 + pg, "VRAMPAGE %u MB", pg);
+    }
+    aw(0x1e00, 0, 4);
+}
+
+static void
+test_athena(const card_t *d)
+{
+    card = d;
+    make_bitmap();
+    memory_mb  = 4;
+    n_mappings = 0;
+    twin       = legacy ? NULL : make_athena(d, 1);
+    card0      = make_athena(d, legacy);
+    use(card0);
+    CHECK(card0->core == !legacy, "which core");
+    test_athena_memory();
+    if (!legacy) {
+        fill_vram();
+        test_athena_modes();
+        test_athena_shape();
+        test_athena_cursor();
+        test_athena_window();
+        test_athena_regs();
+        test_athena_vga();
+        fill_vram();
+        athena_mode(&m640, 8, 40, 0);
+        run_frames(2);
+        picture(8, 0, 640, 640, 480, 3, "Power Graphic mode after the VGA's");
+    }
+    mystique_close(card0);
+    if (twin)
+        mystique_close(twin);
+    twin      = NULL;
+    memory_mb = 8;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1644,6 +2153,15 @@ main(int argc, char **argv)
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
         twin = NULL;
+    }
+    for (unsigned i = 0; i < sizeof(athena_cards) / sizeof(athena_cards[0]); i++) {
+        const int before = failures;
+
+        if (only && strcmp(only, athena_cards[i].name))
+            continue;
+        test_athena(&athena_cards[i]);
+        if (failures != before)
+            printf("card %s: %d failed\n", athena_cards[i].name, failures - before);
     }
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

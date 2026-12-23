@@ -8645,6 +8645,8 @@ static const uint32_t athena_isa_bases[8] = { 0, 0xac000, 0xc8000, 0xcc000, 0xd0
 
 static void    mga_athena_recalc_mapping(mystique_t *mystique);
 static void    mga_athena_out(uint16_t addr, uint8_t val, void *priv);
+static void    mga_athena_core_out(mystique_t *mystique, uint16_t addr, uint8_t val);
+static uint8_t mga_athena_core_in(mystique_t *mystique, uint16_t addr);
 static uint8_t mga_athena_in(uint16_t addr, void *priv);
 static uint8_t mystique_pci_read(int func, int addr, int len, void *priv);
 static void    mystique_pci_write(int func, int addr, int len, uint8_t val, void *priv);
@@ -8909,6 +8911,8 @@ mga_athena_ramdac_out(mystique_t *mystique, int rs, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
 
+    if (mystique->core)
+        vgacore_catch_up(svga);
     /* The TVP3020 has three select lines (RS3 is not connected to it). */
     if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020) {
         tvp3020_ramdac_out(rs & 7, val, svga->ramdac, svga);
@@ -8925,7 +8929,10 @@ mga_athena_tvp3020_gpio(uint8_t oe, uint8_t data, void *priv)
 {
     mystique_t *mystique = (mystique_t *) priv;
 
-    svga_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    if (mystique->core)
+        vgacore_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    else
+        svga_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
 }
 
 static uint8_t
@@ -8953,6 +8960,8 @@ mga_athena_aux_write(mystique_t *mystique, int idx, uint8_t val)
         default:
             break;
     }
+    if (mystique->core)
+        vgacore_catch_up(svga);
     mystique->athena.aux[idx] = val;
     if (old == val)
         return;
@@ -8998,6 +9007,11 @@ mga_athena_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t     old;
 
     ATHENA_DBG(mystique, "io out %03x %02x\n", addr, val);
+
+    if (mystique->core) {
+        mga_athena_core_out(mystique, addr, val);
+        return;
+    }
 
     if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -9069,6 +9083,9 @@ mga_athena_in(uint16_t addr, void *priv)
 {
     mystique_t *mystique = (mystique_t *) priv;
     svga_t     *svga     = &mystique->svga;
+
+    if (mystique->core)
+        return mga_athena_core_in(mystique, addr);
 
     if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -9158,7 +9175,7 @@ mga_athena_host_read(mystique_t *mystique, uint32_t addr)
                 fifocount = 32;
             return 0x21000000 | fifocount | (FIFO_EMPTY ? 0x200 : ((FIFO_ENTRIES >= 32) ? 0x100 : 0));
         case 0x14: /* STATUS */
-            return (mystique->athena.status & 0x07) | ((svga->cgastat & 8) ? ATHENA_STATUS_VSYNCSTS : 0) |
+            return (mystique->athena.status & 0x07) | ((mystique->core ? vgacore_vretrace(svga) : (svga->cgastat & 8)) ? ATHENA_STATUS_VSYNCSTS : 0) |
                    (mga_athena_busy(mystique) ? STATUS_DWGENGSTS : 0);
         case 0x1c: /* IEN */
             return mystique->athena.ien;
@@ -9202,6 +9219,8 @@ mga_athena_host_write(mystique_t *mystique, uint32_t addr, uint8_t val)
     uint32_t old;
     int      wren = !!(mystique->athena.test & ATHENA_TEST_ROBITWREN);
 
+    if (mystique->core && ((addr & 0xf0) == 0x50)) /* CONFIG and CRTC_CTRL change the picture */
+        vgacore_catch_up(svga);
     switch (addr & 0xff) {
         case 0x00:
         case 0x01:
@@ -9662,6 +9681,8 @@ mga_athena_recalctimings(svga_t *svga)
     svga->disable_blink = (svga->bpp > 4);
 }
 
+#include "vid_mga_athena_core.c" /* Beige: these boards on the new VGA core */
+
 static void *
 mga_athena_init(const device_t *info)
 {
@@ -9766,6 +9787,9 @@ mga_athena_init(const device_t *info)
     mystique->ddc     = ddc_init(i2c_gpio_get_bus(mystique->i2c_ddc));
 
     mystique->dwgreg.plnwt = 0xffffffff;
+
+    if (!vgacore_legacy_forced())
+        mga_athena_core_init(mystique);
 
     return mystique;
 }

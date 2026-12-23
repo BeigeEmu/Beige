@@ -615,16 +615,15 @@ mystique_core_line(svga_t *svga)
     }
 }
 
-/* The start of vertical retrace: the old code's step (VSYNCPEN, the GPU lane), and the change marks
-   age a frame. In VGA modes what the engine or the linear aperture wrote is drawn again in full. */
+/* At vertical retrace the change marks age a frame. In VGA modes what the engine or the linear
+   aperture wrote is drawn again in full. */
 static void
-mystique_core_vsync(svga_t *svga)
+mystique_core_age(svga_t *svga)
 {
     const vgacore_t *c     = (const vgacore_t *) svga->vgacore;
     const uint32_t   pages = (svga->vram_mask >> 12) + 1;
     int              any   = 0;
 
-    mystique_vsync_callback(svga);
     for (uint32_t pg = 0; pg < pages; pg++) {
         if (svga->changedvram[pg]) {
             svga->changedvram[pg]--;
@@ -633,6 +632,14 @@ mystique_core_vsync(svga_t *svga)
     }
     if (any && !c->ext.fb)
         vgacore_invalidate(svga);
+}
+
+/* ... after the old code's step (VSYNCPEN, the GPU lane). */
+static void
+mystique_core_vsync(svga_t *svga)
+{
+    mystique_vsync_callback(svga);
+    mystique_core_age(svga);
 }
 
 static void
