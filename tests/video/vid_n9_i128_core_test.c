@@ -1,0 +1,1142 @@
+/*
+ * Beige: tests of the Number Nine Imagine 128 family (src/video/vid_n9_i128.c) on the new VGA core.
+ *
+ * The card is included as C and built on the VGA core (vid_vga_core.c) with the real vid_svga.c and the
+ * real IBM RGB52x and TI TVP3025 models; its 3D engine and the Series 1's CL-GD5424 companion are stubbed.
+ * With "legacy" as the first argument the cards run on the old code and only the checks that hold for both
+ * run (the VGA ports, the DAC's ports behind VGA_CTRL VDE, the status bits). On the core, each card also
+ * gets a twin on the old code with the same registers: width, height, line period, line count and depth
+ * are compared with what the old code works out, and the picture with the memory as the chip lays it out: the I128's CRT at 8/15/16/32 bpp (horizontal values
+ * in VCLKs of the DAC's pixels a word), DB_ADR taken at the vertical blank, DB_PTCH, CRT_ZOOM's line repeat,
+ * CRT_1CON's video enable, the RGB52x's indirect colour (sparse, through the palettes) and direct colour,
+ * the TVP3025's true colour, the DACs' cursors, the memory windows' writes reaching the picture, which
+ * picture the Series 1 and EXTVGA boards show, and the internal VGA in mode 13h.
+ */
+#define HAVE_STDARG_H
+#include <stdarg.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <beige/beige.h>
+#include <beige/machine.h>
+#include "../../src/video/vid_n9_i128.c"
+#include "cpu.h"
+
+static int blits;
+
+static monitor_t test_monitor;
+monitor_t       *video_monitor_pending = &test_monitor;
+monitor_t       *video_primary_monitor = &test_monitor;
+int       disable_doubling;
+uint64_t  tsc;
+double    cpuclock = 33333333.0;
+uint64_t  TIMER_USEC;
+int       frames;
+int       machine;
+int       ibm8514_active;
+int       vga_legacy_core;
+uint64_t  VGACONST1;
+uint64_t  VGACONST2;
+cpu_state_t cpu_states[1];
+uint8_t   edatlookup[4][4];
+int       enable_overscan;
+int       suppress_overscan;
+double    isa_timing;
+dbcs_font_t *fontdatksc5601;
+dbcs_font_t *fontdatksc5601_user;
+int       xga_active;
+int       vid_cga_contrast;
+int       video_grayscale;
+int       video_graytype;
+uint32_t *video_6to8;
+uint32_t *video_8togs;
+uint32_t *video_8to32;
+uint32_t *video_15to32;
+uint32_t *video_16to32;
+const machine_t machines[] = { { .bus_flags = MACHINE_AT | MACHINE_PCI | MACHINE_VLB | MACHINE_AGP } };
+static int dummy_handle;
+void *i2c_gpio_init(char *bus_name) { (void) bus_name; return &dummy_handle; }
+void i2c_gpio_close(void *dev_handle) { (void) dev_handle; }
+void i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda) { (void) dev_handle; (void) scl; (void) sda; }
+uint8_t i2c_gpio_get_scl(void *dev_handle) { (void) dev_handle; return 1; }
+uint8_t i2c_gpio_get_sda(void *dev_handle) { (void) dev_handle; return 1; }
+void *i2c_gpio_get_bus(void *dev_handle) { (void) dev_handle; return NULL; }
+void *ddc_init(void *i2c) { (void) i2c; return NULL; }
+void ddc_close(void *eeprom) { (void) eeprom; }
+void always_log(const char *fmt, ...) { (void) fmt; }
+void timer_on_auto(pc_timer_t *timer, double period) { (void) timer; (void) period; }
+void pclog(const char *fmt, ...) { (void) fmt; }
+void pclog_ex(const char *fmt, va_list ap) { (void) fmt; (void) ap; }
+void fatal(const char *fmt, ...) { (void) fmt; abort(); }
+
+int       timer_cb_active = 0;
+uint128_t timer_cb_ts     = 0;
+void picint_common(uint16_t num, int level, int set, uint8_t *irq_state) { (void) num; (void) level; (void) set; (void) irq_state; }
+
+#define MAX_TIMERS 64
+
+static pc_timer_t *live_timers[MAX_TIMERS];
+
+static void
+timer_list_set(pc_timer_t *timer, int on)
+{
+    int slot = -1;
+
+    for (int i = 0; i < MAX_TIMERS; i++) {
+        if (live_timers[i] == timer) {
+            if (!on)
+                live_timers[i] = NULL;
+            return;
+        }
+        if (!live_timers[i] && (slot < 0))
+            slot = i;
+    }
+    if (on && (slot >= 0))
+        live_timers[slot] = timer;
+}
+
+void timer_enable(pc_timer_t *timer) { timer->flags |= TIMER_ENABLED; timer_list_set(timer, 1); }
+void timer_disable(pc_timer_t *timer) { timer->flags &= ~TIMER_ENABLED; timer_list_set(timer, 0); }
+void timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int start_timer)
+{
+    timer->callback = callback;
+    timer->priv     = priv;
+    timer->flags    = 0;
+    if (start_timer)
+        timer_enable(timer);
+}
+
+uint32_t video_timing_generation = 1;
+void video_timing_update(video_timing_t *timing) { timing->generation = video_timing_generation; }
+void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int type, monitor_t *monitor)
+{
+    if (timing) {
+        timing->desc       = desc;
+        timing->generation = video_timing_generation;
+    }
+    (void) type;
+    (void) monitor;
+}
+void video_wait_for_buffer_monitor(monitor_t *monitor) { (void) monitor; }
+void video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *monitor) { (void) x; (void) y; (void) w; (void) h; (void) monitor; blits++; }
+uint8_t video_force_resize_get_monitor(monitor_t *monitor) { (void) monitor; return 0; }
+void video_force_resize_set_monitor(uint8_t res, monitor_t *monitor) { (void) res; (void) monitor; }
+int machine_has_bus(int m, uintptr_t bus_flags) { (void) m; return !!(machines[0].bus_flags & bus_flags); }
+
+void ibm8514_set_poll(svga_t *svga) { (void) svga; abort(); }
+void ibm8514_recalctimings(svga_t *svga) { (void) svga; abort(); }
+void ibm8514_output_recalctimings(svga_t *svga) { (void) svga; abort(); }
+void ibm8514_redraw(svga_t *svga) { (void) svga; abort(); }
+void xga_write_test(uint32_t addr, uint8_t val, void *priv) { (void) addr; (void) val; (void) priv; }
+uint8_t xga_read_test(uint32_t addr, void *priv) { (void) addr; (void) priv; return 0xff; }
+void xga_set_poll(svga_t *svga) { (void) svga; abort(); }
+void xga_recalctimings(svga_t *svga) { (void) svga; abort(); }
+void bt481_render_24bpp_lowres(svga_t *svga) { (void) svga; abort(); }
+void bt481_render_24bpp_highres(svga_t *svga) { (void) svga; abort(); }
+
+const char *machine_get_internal_name(void) { return "test"; }
+int rom_present(const char *fn) { (void) fn; return 1; }
+void *device_add(const device_t *dev) { return dev->init ? dev->init(dev) : NULL; }
+void *device_add_inst_params(const device_t *dev, int inst, void *params) { (void) dev; (void) inst; (void) params; return NULL; }
+int device_get_instance(void) { return 0; }
+void pci_irq(uint8_t slot, uint8_t pin, int irq, int set, uint8_t *state) { (void) slot; (void) pin; (void) irq; *state = set; }
+void pci_add_card(uint8_t type, uint8_t (*r)(int, int, int, void *), void (*w)(int, int, int, uint8_t, void *), void *priv, uint8_t *slot) { (void) type; (void) r; (void) w; (void) priv; *slot = 0; }
+const char *device_get_config_bios(const char *name) { (void) name; return ""; }
+uint32_t device_get_bios_local(const device_t *dev, const char *name) { (void) dev; (void) name; return 0; }
+uint64_t device_get_bios_flags(const device_t *dev, const char *name) { (void) dev; (void) name; return 0; }
+const char *device_get_config_string(const char *name) { (void) name; return ""; }
+static int config_memory;
+int device_get_config_int(const char *name) { return !strcmp(name, "memory") ? config_memory : 0; }
+int
+rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
+{
+    (void) fn; (void) address; (void) mask; (void) file_offset; (void) flags;
+    rom->rom = calloc(1, size);
+    rom->sz  = size;
+    return 0;
+}
+const char *device_get_bios_file(const device_t *dev, const char *name, unsigned int n) { (void) dev; (void) name; (void) n; return ""; }
+int device_get_config_hex16(const char *name) { (void) name; return 0; }
+
+int cpu_pci_speed = 33333333;
+void debug_cmd_set_device_hook(void (*hook)(const char *args)) { (void) hook; }
+void dma_bm_read(uint32_t a, uint8_t *d, uint32_t n, int t) { (void) a; (void) t; memset(d, 0, n); }
+void dma_bm_write(uint32_t a, const uint8_t *d, uint32_t n, int t) { (void) a; (void) d; (void) n; (void) t; }
+uint8_t log2i(uint32_t i) { uint8_t r = 0; while (i >>= 1) r++; return r; }
+FILE *nvr_fopen(char *str, char *mode) { (void) str; (void) mode; return NULL; }
+uint8_t rom_read(uint32_t addr, void *priv) { (void) addr; (void) priv; return 0xff; }
+uint64_t timer_freq = 1000000;
+void set_screen_size_monitor(int x, int y, monitor_t *monitor) { (void) x; (void) y; (void) monitor; }
+void video_lightpen_hsync(monitor_t *monitor) { (void) monitor; }
+void video_lightpen_vsync(monitor_t *monitor) { (void) monitor; }
+void video_lightpen_check_trigger_strobe(int x_offset, int y, int x_offset_from_hsync, int firstline, double pix_clock, monitor_t *monitor)
+{
+    (void) x_offset; (void) y; (void) x_offset_from_hsync; (void) firstline; (void) pix_clock; (void) monitor;
+}
+uint8_t mem_readb_phys(uint32_t addr) { (void) addr; return 0xff; }
+uint32_t mem_readl_phys(uint32_t addr) { (void) addr; return 0xffffffff; }
+void mem_writeb_phys(uint32_t addr, uint8_t val) { (void) addr; (void) val; }
+void mem_writel_phys(uint32_t addr, uint32_t val) { (void) addr; (void) val; }
+
+#define MAX_MAPPINGS 1024
+
+static mem_mapping_t *mappings[MAX_MAPPINGS];
+static int            n_mappings;
+
+void
+mem_mapping_add(mem_mapping_t *map, uint32_t base, uint32_t size,
+                uint8_t (*read_b)(uint32_t addr, void *priv), uint16_t (*read_w)(uint32_t addr, void *priv), uint32_t (*read_l)(uint32_t addr, void *priv),
+                void (*write_b)(uint32_t addr, uint8_t val, void *priv), void (*write_w)(uint32_t addr, uint16_t val, void *priv), void (*write_l)(uint32_t addr, uint32_t val, void *priv),
+                uint8_t *exec, uint32_t flags, void *priv)
+{
+    map->base    = base;
+    map->size    = size;
+    map->read_b  = read_b;
+    map->read_w  = read_w;
+    map->read_l  = read_l;
+    map->write_b = write_b;
+    map->write_w = write_w;
+    map->write_l = write_l;
+    map->exec    = exec;
+    map->flags   = flags;
+    map->priv    = priv;
+    map->enable  = 1;
+    if (n_mappings < MAX_MAPPINGS)
+        mappings[n_mappings++] = map;
+}
+
+void mem_mapping_enable(mem_mapping_t *map) { map->enable = 1; }
+void mem_mapping_disable(mem_mapping_t *map) { map->enable = 0; }
+void mem_mapping_set_handler(mem_mapping_t *map,
+                             uint8_t (*read_b)(uint32_t addr, void *priv), uint16_t (*read_w)(uint32_t addr, void *priv), uint32_t (*read_l)(uint32_t addr, void *priv),
+                             void (*write_b)(uint32_t addr, uint8_t val, void *priv), void (*write_w)(uint32_t addr, uint16_t val, void *priv), void (*write_l)(uint32_t addr, uint32_t val, void *priv))
+{
+    map->read_b  = read_b;
+    map->read_w  = read_w;
+    map->read_l  = read_l;
+    map->write_b = write_b;
+    map->write_w = write_w;
+    map->write_l = write_l;
+}
+void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
+void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_ignore = mask; }
+void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
+void mem_mapping_set_exec(mem_mapping_t *map, uint8_t *exec) { map->exec = exec; }
+/* The VGA port range the card has registered (one handler set at a time). */
+static void (*vga_ob)(uint16_t, uint8_t, void *);
+static int  vga_io_lo = -1;
+static int  vga_io_hi = -1;
+void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
+{
+    (void) ib; (void) iw; (void) il; (void) ow; (void) ol; (void) p;
+    if (vga_ob && (ob == vga_ob)) {
+        vga_io_lo = b;
+        vga_io_hi = b + s - 1;
+    }
+}
+void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
+{
+    (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ow; (void) ol; (void) p;
+    if (vga_ob && (ob == vga_ob))
+        vga_io_lo = vga_io_hi = -1;
+}
+
+/* The I128's own outside world: the 3D engine, and the Series 1's CL-GD5424 (a bare svga_t: which
+   picture shows is its override). */
+void n9_3d_trian(n9_3d_ctx_t *c) { (void) c; }
+void n9_3d_line(n9_3d_ctx_t *c) { (void) c; }
+void n9_3d_fp_colour(n9_3d_ctx_t *c, uint32_t off, uint32_t val) { (void) c; (void) off; (void) val; }
+void n9_3d_flush(n9_3d_ctx_t *c, int wait) { (void) c; (void) wait; }
+void n9_3d_sync(n9_3d_ctx_t *c, uint32_t lo, uint32_t hi, int write) { (void) c; (void) lo; (void) hi; (void) write; }
+int  n9_3d_gpu_open(n9_3d_ctx_t *c, int gpu, uint8_t **vram, size_t vram_alloc) { (void) c; (void) gpu; (void) vram; (void) vram_alloc; return 0; }
+void n9_3d_gpu_close(n9_3d_ctx_t *c) { (void) c; }
+
+static svga_t cl_svga;
+static int    cl_outs;
+void   *gd5424_companion_add(int vram_kb) { (void) vram_kb; memset(&cl_svga, 0, sizeof(cl_svga)); cl_svga.monitor = &test_monitor; return &cl_svga; }
+uint8_t gd54xx_companion_in(uint16_t addr, void *priv) { (void) addr; (void) priv; return 0xff; }
+void    gd54xx_companion_out(uint16_t addr, uint8_t val, void *priv) { (void) addr; (void) val; (void) priv; cl_outs++; }
+svga_t *gd54xx_companion_svga(void *priv) { return (svga_t *) priv; }
+
+/* ---- harness ---------------------------------------------------------- */
+
+typedef struct {
+    const char     *name;
+    const device_t *dev;
+    int             memory; /* MB */
+} card_t;
+
+static const card_t cards[] = {
+    { "S1", &n9_imagine128_pci_device, 4 },
+    { "S2", &n9_imagine128_2_pci_device, 4 },
+    { "S2-8M", &n9_imagine128_2_pci_device, 8 },
+    { "S2X", &n9_imagine128_2x_pci_device, 4 },
+    { "T2R", &n9_revolution3d_pci_device, 8 },
+    { "T2R4", &n9_revolution4_pci_device, 16 },
+    { "T2R4-AGP", &n9_revolution4_agp_device, 32 },
+};
+
+static const card_t *card;
+static int           legacy;
+static n9_t         *m;     /* the card the helpers talk to */
+static n9_t         *main3; /* the card under test */
+static n9_t         *twin;  /* the same board on the old code (core runs only) */
+static svga_t       *sv;
+static bitmap_t      bmp;
+static int           failures;
+static int           checks;
+static int           max_shown = 80;
+static uint32_t      t6[256];
+static uint32_t      t8[256];
+static uint32_t      t332[256];
+static uint32_t      t15[65536];
+static uint32_t      t16[65536];
+
+#define CHECK(cond, ...)                                                   \
+    do {                                                                   \
+        checks++;                                                          \
+        if (!(cond)) {                                                     \
+            if (failures++ < max_shown) {                                  \
+                printf("FAIL %s %s:%d: ", card->name, __func__, __LINE__); \
+                printf(__VA_ARGS__);                                       \
+                printf("\n");                                              \
+            }                                                              \
+        }                                                                  \
+    } while (0)
+
+static void
+use(n9_t *c)
+{
+    m  = c;
+    sv = &c->svga;
+}
+
+static int     s1(void) { return m->type == N9_I128; }
+static int     t4(void) { return m->type == N9_T2R4; }
+static int     own_vga(void) { return (m->type != N9_I128) && !m->extvga; }
+static void    out(uint16_t p, uint8_t v) { n9_vga_out(p, v, m); }
+static uint8_t in(uint16_t p) { return n9_vga_in(p, m); }
+static void    crtc(int i, int v) { out(0x3d4, i); out(0x3d5, v); }
+static uint8_t crtc_in(int i) { out(0x3d4, i); return in(0x3d5); }
+static void    gdc(int i, int v) { out(0x3ce, i); out(0x3cf, v); }
+static void    seq(int i, int v) { out(0x3c4, i); out(0x3c5, v); }
+static void    attr(int i, int v) { in(0x3da); out(0x3c0, i); out(0x3c0, v); in(0x3da); out(0x3c0, 0x20); }
+static void    g(uint32_t off, uint32_t v) { n9_g_write(m, off, v, 0xffffffff); }
+static uint32_t g_in(uint32_t off) { return n9_g_read(m, off); }
+static void    vga_ctrl(uint32_t v) { n9_cfg_write(m, 0x30, v, 0xffffffff); }
+
+/* A DAC register: the RGB52x's index low/high and data (RS 4, 5, 6), the TVP3025's index and data
+   (RS 6, 7). */
+static void
+dac(int idx, int v)
+{
+    if (s1()) {
+        n9_dac_write(m, 6, idx);
+        n9_dac_write(m, 7, v);
+    } else {
+        n9_dac_write(m, 4, idx & 0xff);
+        n9_dac_write(m, 5, idx >> 8);
+        n9_dac_write(m, 6, v);
+    }
+}
+
+static uint8_t pal_rgb[256][3];
+
+/* The palette through the DAC's RS 0/1 (8-bit values; a 6-bit DAC keeps the low 6). Kind 0
+   scrambled, kind 1 the identity. */
+static void
+load_pal(int kind)
+{
+    n9_dac_write(m, 2, 0xff);
+    n9_dac_write(m, 0, 0);
+    for (int i = 0; i < 256; i++) {
+        pal_rgb[i][0] = kind ? i : ((i * 7 + 3) & 0xff);
+        pal_rgb[i][1] = kind ? i : ((i * 13 + 5) & 0xff);
+        pal_rgb[i][2] = kind ? i : (255 - i);
+        for (int k = 0; k < 3; k++)
+            n9_dac_write(m, 1, pal_rgb[i][k]);
+    }
+}
+
+static int dac8 = 1;
+
+static int
+pal_part(int i, int k)
+{
+    return dac8 ? pal_rgb[i][k] : (int) t6[pal_rgb[i][k] & 63];
+}
+
+static uint32_t
+pal(int i)
+{
+    return (uint32_t) ((pal_part(i, 0) << 16) | (pal_part(i, 1) << 8) | pal_part(i, 2));
+}
+
+static n9_t *
+make_card(const card_t *d, int old)
+{
+    n9_t *c;
+
+    config_memory   = d->memory;
+    vga_legacy_core = old;
+    c               = device_add(d->dev);
+    if (!c)
+        return NULL;
+    use(c);
+    n9_pci_write(0, 0x04, 1, 0x03, c);
+    return c;
+}
+
+static void
+fill_vram(void)
+{
+    for (uint32_t i = 0; i < m->vram_size; i++)
+        sv->vram[i] = (i * 2654435761u) >> 24;
+    if (sv->vgacore)
+        vgacore_invalidate(sv);
+}
+
+static void
+start_card(const card_t *d)
+{
+    card = d;
+    if (!bmp.dat) {
+        bmp.w = bmp.h = 2048;
+        bmp.dat = calloc(2048 * 2048, 4);
+        for (int y = 0; y < 2048; y++)
+            bmp.line[y] = &bmp.dat[y * 2048];
+        test_monitor.target_buffer = &bmp;
+    }
+    n_mappings = 0;
+    twin       = legacy ? NULL : make_card(d, 1);
+    main3      = make_card(d, legacy);
+    use(main3);
+    fill_vram();
+}
+
+#define BOTH(stmt)                \
+    do {                          \
+        if (twin) {               \
+            use(twin);            \
+            stmt;                 \
+        }                         \
+        use(main3);               \
+        stmt;                     \
+    } while (0)
+
+static void
+run_lines(int n)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    for (int i = 0; i < n; i++) {
+        timer_cb_active = 1;
+        timer_cb_ts     = c->line_start_full + (uint128_t) c->char_ticks * (uint128_t) c->htotal + (uint128_t) (int128_t) c->line_extra;
+        vgacore_poll(sv);
+        timer_cb_active = 0;
+        tsc             = (uint64_t) (c->line_start_full >> 32);
+    }
+}
+
+/* To the start of a frame, then n whole frames. */
+static void
+run_frames(int n)
+{
+    vgacore_t *c     = (vgacore_t *) sv->vgacore;
+    int        guard = 0;
+
+    do
+        run_lines(1);
+    while ((c->vc != 0) && (guard++ < 10000));
+    run_lines(c->vtotal * n);
+}
+
+/* To line vc of the frame. */
+static void
+run_to(int vc)
+{
+    vgacore_t *c     = (vgacore_t *) sv->vgacore;
+    int        guard = 0;
+
+    while ((c->vc != vc) && (guard++ < 10000))
+        run_lines(1);
+}
+
+static uint32_t
+pixel(int x, int y)
+{
+    const vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    return bmp.line[(c->act_y + y) & 2047][(c->act_x + x) & 2047] & 0xffffff;
+}
+
+static void
+compare_old(const char *what)
+{
+    vgacore_t   *c       = (vgacore_t *) main3->svga.vgacore;
+    svga_t      *o       = &twin->svga;
+    const double newline = (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
+    const double oldline = (double) o->dispontime + (double) o->dispofftime;
+    const int    oldh    = o->dispend * ((twin->hzoom > 0) ? 1 : 1);
+
+    CHECK(c->act_w == o->hdisp, "%s: %d wide, the old code %d", what, c->act_w, o->hdisp);
+    CHECK(c->act_h == (oldh << (c->ext.ilace ? 1 : 0)) * (c->dscan ? 1 : 1), "%s: %d high, the old code %d", what, c->act_h, oldh);
+    CHECK(fabs(newline - oldline) <= (oldline * 0.002 + 2.0), "%s: line period %.0f, the old code %.0f (dot clock %.0f)", what,
+          newline, oldline, c->dot_clock);
+    CHECK(c->vtotal == o->vtotal, "%s: %d lines, the old code %d", what, c->vtotal, o->vtotal);
+    CHECK(main3->svga.bpp == o->bpp, "%s: bpp %d, the old code %d", what, main3->svga.bpp, o->bpp);
+    if (getenv("N9_DBG"))
+        printf("  [%s] old htotal %d hdisp %d dispend %d vtotal %d; new htotal %d dots %d div %d vtotal %d w %d h %d\n", what,
+               o->htotal, o->hdisp, o->dispend, o->vtotal, c->htotal, c->dots, c->dot_div, c->vtotal, c->act_w, c->act_h);
+}
+
+/* ---- modes ------------------------------------------------------------- */
+
+static int      mode_w;
+static int      mode_h;
+static int      mode_bpp;
+static int      mode_bytes;
+static uint32_t mode_pitch;
+static uint32_t mode_start;
+
+/* The DAC's depth and pixel path: direct colour, or (indirect) through the palettes. */
+static void
+dac_depth(int bpp, int indirect)
+{
+    if (s1()) {
+        /* MCR1 (18h): 80h pseudo colour; 0n direct, 4n true colour: n 4 555, 5 565, 6 8888. */
+        int v = (bpp == 8) ? 0x80 : (bpp == 15) ? 0x04 : (bpp == 16) ? 0x05 : 0x06;
+
+        if ((bpp > 8) && indirect)
+            v |= 0x40;
+        dac(0x18, v);
+        dac(0x19, 0x00);
+        dac(0x1e, dac8 ? 0x08 : 0x00);
+        return;
+    }
+    /* Pixel Format (0Ah) 3 8, 4 16, 6 32; 16 BPP Control (0Ch) bits 7:6 DCOL (00 indirect,
+       11 direct), bit 2 LIN, bit 1 565; 32 BPP Control (0Eh) bits 1:0 DCOL. */
+    dac(0x0a, (bpp == 8) ? 3 : (bpp <= 16) ? 4 : 6);
+    dac(0x0c, (indirect ? 0x00 : 0xc4) | ((bpp == 16) ? 0x02 : 0x00));
+    dac(0x0e, indirect ? 0x00 : 0x03);
+    dac(0x71, 0x01 | (dac8 ? 0x04 : 0x00));
+}
+
+/* A mode of the I128's own CRT: w x h at bpp from start, pitch bytes a line. */
+static void
+mode_full(int w, int h, int bpp, uint32_t start, uint32_t pitch, int indirect)
+{
+    int ppc;
+
+    mode_w     = w;
+    mode_h     = h;
+    mode_bpp   = bpp;
+    mode_bytes = (bpp + 7) / 8;
+    mode_pitch = pitch;
+    mode_start = start;
+    vga_ctrl(0);
+    if (s1()) {
+        /* Output clock select (1Bh): V field 2 (four pixels a VCLK); the pixel PLL (1Ah 05h):
+           N, M, P = 10, 20, 2 (52.5 MHz). */
+        dac(0x1b, 0x10);
+        dac(0x1a, 0x05);
+        dac(0x2c, 0x00);
+        dac(0x2d, 10);
+        dac(0x2d, 20);
+        dac(0x2d, 2);
+    } else {
+        /* Misc Control 1 (70h): a 64-bit pixel port; PLL 22h: DF 4, VCO count 16. */
+        dac(0x70, 0x01);
+        dac(0x10, 0x00);
+        dac(0x22, 0x40 | 16);
+    }
+    dac_depth(bpp, indirect);
+    ppc = n9_pixels_per_vclk(m, bpp);
+    g(G_CRT_HAC, w / ppc);
+    g(G_CRT_HBL, 160 / ppc);
+    g(G_CRT_HFP, 16 / ppc);
+    g(G_CRT_HS, 64 / ppc);
+    g(G_CRT_VAC, h);
+    g(G_CRT_VBL, 40);
+    g(G_CRT_VFP, 3);
+    g(G_CRT_VS, 4);
+    g(G_CRT_ZOOM, 0);
+    g(G_DB_PTCH, pitch);
+    g(G_DB_ADR, start);
+    g(G_CRT_2CON, 0x100);
+    g(G_CRT_1CON, 0x70);
+}
+
+static void
+mode(int w, int h, int bpp)
+{
+    mode_full(w, h, bpp, 0, (uint32_t) (w * ((bpp + 7) / 8)), 0);
+}
+
+static uint32_t
+vram_at(uint32_t a)
+{
+    return sv->vram[a & m->vram_mask];
+}
+
+static uint32_t
+raw_at(uint32_t a, int bytes)
+{
+    uint32_t v = 0;
+
+    for (int i = 0; i < bytes; i++)
+        v |= vram_at(a + i) << (i * 8);
+    return v;
+}
+
+/* The colour of the pixel at x, y of the I128's picture. */
+static int ind; /* the mode's pixels go through the palettes */
+
+static uint32_t
+expect(int x, int y)
+{
+    const uint32_t a = mode_start + (uint32_t) y * mode_pitch + (uint32_t) (x * mode_bytes);
+    const uint32_t v = raw_at(a, mode_bytes);
+
+    if (mode_bpp == 8)
+        return pal(v & 0xff);
+    if (ind) {
+        int ri;
+        int gi;
+        int bi;
+
+        if (mode_bpp == 16) {
+            ri = (v >> 8) & 0xf8;
+            gi = (v >> 3) & 0xfc;
+            bi = (v << 3) & 0xf8;
+            if (ind == 2) { /* ZIB/LIN set: the top bits repeated (inferred) */
+                ri |= ri >> 5;
+                gi |= gi >> 6;
+                bi |= bi >> 5;
+            }
+        } else if (mode_bpp == 15) {
+            ri = (v >> 7) & 0xf8;
+            gi = (v >> 2) & 0xf8;
+            bi = (v << 3) & 0xf8;
+        } else {
+            ri = (v >> 16) & 0xff;
+            gi = (v >> 8) & 0xff;
+            bi = v & 0xff;
+        }
+        return (uint32_t) ((pal_part(ri, 0) << 16) | (pal_part(gi, 1) << 8) | pal_part(bi, 2));
+    }
+    if (mode_bpp == 15)
+        return t15[v & 0x7fff] & 0xffffff;
+    if (mode_bpp == 16)
+        return t16[v & 0xffff] & 0xffffff;
+    return v & 0xffffff;
+}
+
+static int
+check_picture(const char *what, int step)
+{
+    int bad = 0;
+
+    for (int y = 0; y < mode_h; y += step) {
+        for (int x = 0; x < mode_w; x += step) {
+            const uint32_t want = expect(x, y);
+            const uint32_t got  = pixel(x, y);
+
+            if (want != got) {
+                if (!bad)
+                    CHECK(0, "%s: (%d,%d) %06X, want %06X", what, x, y, got, want);
+                bad++;
+            }
+        }
+    }
+    CHECK(!bad, "%s: %d pixels wrong", what, bad);
+    return bad;
+}
+
+/* ---- the tests ---------------------------------------------------------- */
+
+/* The VGA's ports (both cores): CRTC index 6 bits, 20h-3Fh decode nothing; the DAC's ports only
+   with VGA_CTRL VDE. */
+static void
+test_regs(void)
+{
+    if (!own_vga())
+        return;
+    vga_ctrl(VC_VGA_EN | VC_MEM_EN | VC_VID_MUX | VC_MEM_MUX);
+    out(0x3c2, 0x23);
+    crtc(0x13, 0x5a);
+    CHECK(crtc_in(0x13) == 0x5a, "CR13 reads %02X", crtc_in(0x13));
+    out(0x3d4, 0x53);
+    CHECK(in(0x3d4) == 0x13, "CRTC index %02X, want 13 (6 bits)", in(0x3d4));
+    CHECK(crtc_in(0x13) == 0x5a, "CR53 is CR13");
+    crtc(0x25, 0x77);
+    CHECK(crtc_in(0x25) == 0xff, "CR25 reads %02X, want FF", crtc_in(0x25));
+    seq(0x02, 0x0f);
+    out(0x3c4, 0x02);
+    CHECK((in(0x3c5) & 0x0f) == 0x0f, "SR02 reads %02X", in(0x3c5));
+
+    /* The DAC: palette entry 5 through 3C8/3C9 with VDE, nothing without. */
+    vga_ctrl(VC_VGA_EN | VC_MEM_EN | VC_VID_MUX | VC_MEM_MUX | VC_VDE);
+    out(0x3c8, 5);
+    out(0x3c9, 0x11);
+    out(0x3c9, 0x22);
+    out(0x3c9, 0x33);
+    out(0x3c7, 5);
+    CHECK((in(0x3c9) & 0x3f) == 0x11, "palette 5 red");
+    CHECK((in(0x3c9) & 0x3f) == 0x22, "palette 5 green");
+    CHECK((in(0x3c9) & 0x3f) == 0x33, "palette 5 blue");
+    vga_ctrl(VC_VGA_EN | VC_MEM_EN | VC_VID_MUX | VC_MEM_MUX);
+    out(0x3c8, 5);
+    out(0x3c9, 0x01);
+    out(0x3c9, 0x02);
+    out(0x3c9, 0x03);
+    CHECK(in(0x3c9) == 0xff, "3C9 without VDE reads %02X", in(0x3c9));
+    vga_ctrl(VC_VGA_EN | VC_MEM_EN | VC_VID_MUX | VC_MEM_MUX | VC_VDE);
+    out(0x3c7, 5);
+    CHECK((in(0x3c9) & 0x3f) == 0x11, "palette 5 kept without VDE");
+
+    /* The mono CRTC (3B4/3B5, Misc bit 0 clear): on the new core the card itself must take
+       3B0h-3BFh, as nothing else maps them (the old svga code moves its own handler there). */
+    if (!legacy) {
+        CHECK((vga_io_lo == 0x3b0) && (vga_io_hi == 0x3df), "VGA ports %03X-%03X, want 3B0-3DF", vga_io_lo, vga_io_hi);
+        out(0x3c2, 0x22);
+        out(0x3b4, 0x13);
+        out(0x3b5, 0x28);
+        CHECK(sv->crtc[0x13] == 0x28, "CR13 through 3B5 reads %02X", sv->crtc[0x13]);
+        out(0x3c2, 0x23);
+    }
+    vga_ctrl(0);
+}
+
+/* DB_ADR's VS bit and CRT_LCNT (on the core: the beam). */
+static void
+test_status(void)
+{
+    vgacore_t *c;
+
+    mode(640, 480, 8);
+    if (legacy)
+        return;
+    c = (vgacore_t *) sv->vgacore;
+    run_frames(1);
+    run_to(100);
+    CHECK(g_in(G_DB_ADR) & 0x20000000, "VS in the active lines");
+    CHECK(g_in(G_CRT_LCNT) == (uint32_t) (100 + 40), "LCNT %u at line 100, want 140", g_in(G_CRT_LCNT));
+    run_to(485);
+    CHECK(!(g_in(G_DB_ADR) & 0x20000000), "VS clear in the blank");
+    CHECK(g_in(G_CRT_LCNT) == 5, "LCNT %u at line 485, want 5", g_in(G_CRT_LCNT));
+    (void) c;
+}
+
+static void
+test_depths(void)
+{
+    static const struct {
+        int w, h, bpp;
+    } modes[] = {
+        { 640, 480, 8 },  { 800, 600, 8 },   { 1024, 768, 8 }, { 640, 480, 15 }, { 800, 600, 16 },
+        { 1024, 768, 16 }, { 640, 480, 32 }, { 1152, 864, 8 }, { 1280, 1024, 8 },
+    };
+    char what[64];
+
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        if (((uint32_t) modes[i].w * modes[i].h * ((modes[i].bpp + 7) / 8)) > main3->vram_size)
+            continue;
+        for (int d8 = 0; d8 < 2; d8++) {
+            snprintf(what, sizeof(what), "%dx%d %d bpp %s DAC", modes[i].w, modes[i].h, modes[i].bpp, d8 ? "8-bit" : "6-bit");
+            dac8 = d8;
+            ind  = 0;
+            BOTH(mode(modes[i].w, modes[i].h, modes[i].bpp));
+            BOTH(load_pal(0));
+            compare_old(what);
+            run_frames(2);
+            check_picture(what, 7);
+        }
+    }
+    dac8 = 1;
+}
+
+/* Indirect colour: 15/16/32 bpp through the palettes, each field indexing its palette from the
+   top bits (sparse, the low bits 0); the TVP3025's true colour. Contiguous addressing shows direct. */
+static void
+test_indirect(void)
+{
+    static const int bpps[] = { 15, 16, 32 };
+    char             what[64];
+
+    dac8 = 1;
+    for (unsigned i = 0; i < 3; i++) {
+        snprintf(what, sizeof(what), "640x480 %d bpp indirect", bpps[i]);
+        /* The T2R4's own DAC: 15/16 bpp direct whatever 0Ch says (inferred). */
+        const int want = (t4() && (bpps[i] <= 16)) ? 0 : 1;
+
+        ind = want;
+        mode_full(640, 480, bpps[i], 0, 640 * ((bpps[i] + 7) / 8), 1);
+        load_pal(0);
+        run_frames(2);
+        CHECK(((vgacore_t *) sv->vgacore)->ext.hicolor_lut == want, "%s: hicolor_lut %d", what, ((vgacore_t *) sv->vgacore)->ext.hicolor_lut);
+        check_picture(what, 5);
+    }
+    if (!s1()) {
+        /* 16 bpp sparse with ZIB/LIN set (Number Nine's Win9x driver: 06h): the low index bits
+           repeat the top ones (hicolor_lut 2; inferred). */
+        ind = t4() ? 0 : 2;
+        mode_full(640, 480, 16, 0, 1280, 1);
+        dac(0x0c, 0x06);
+        load_pal(0);
+        run_frames(2);
+        CHECK(((vgacore_t *) sv->vgacore)->ext.hicolor_lut == ind, "16 bpp LIN: hicolor_lut %d", ((vgacore_t *) sv->vgacore)->ext.hicolor_lut);
+        check_picture("16 bpp sparse LIN", 5);
+        /* Contiguous (SPR/CNT 1): shown direct (open item). */
+        ind = 0;
+        mode_full(640, 480, 16, 0, 1280, 1);
+        dac(0x0c, 0x03);
+        load_pal(0);
+        run_frames(2);
+        check_picture("16 bpp contiguous", 9);
+    }
+    ind = 0;
+}
+
+/* The start and the pitch; DB_ADR waits for the vertical blank (a write in the active lines shows
+   the next frame, one in the blank before the sync this one). */
+static void
+test_start(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    dac8 = 1;
+    ind  = 0;
+    BOTH(mode_full(640, 400, 8, 0x12340, 1024, 0));
+    BOTH(load_pal(0));
+    compare_old("640x400 pitch 1024");
+    run_frames(2);
+    check_picture("start 12340h pitch 1024", 3);
+
+    run_frames(1);
+    run_to(100);
+    g(G_DB_ADR, 0x40000);
+    CHECK(g_in(G_DB_ADR) & 0x80000000, "AS set while waiting");
+    run_to(399);
+    run_lines(c->vtotal - 399 + 10);
+    CHECK(!(g_in(G_DB_ADR) & 0x80000000), "AS clear after the blank");
+    run_frames(1);
+    mode_start = 0x40000;
+    check_picture("DB_ADR 40000h after the blank", 3);
+
+    run_to(402);
+    g(G_DB_ADR, 0x80000);
+    run_frames(1);
+    mode_start = 0x80000;
+    check_picture("DB_ADR 80000h written in the blank", 3);
+
+    g(G_DB_PTCH, 2048);
+    mode_pitch = 2048;
+    run_frames(2);
+    check_picture("DB_PTCH 2048", 3);
+}
+
+/* Writes through memory window 0 reach the picture. */
+static void
+test_window(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    dac8 = 1;
+    ind  = 0;
+    mode(640, 480, 8);
+    load_pal(0);
+    run_frames(2);
+    check_picture("before the window writes", 11);
+    m->wregs[0x00 >> 2] = 0;
+    m->wregs[0x08 >> 2] = 0x0d;
+    m->wregs[0x0c >> 2] = 0;
+    m->wregs[0x10 >> 2] = 0;
+    m->wregs[0x24 >> 2] = 0xffffffff;
+    for (int y = 0; y < 480; y += 37)
+        for (int x = 0; x < 640; x += 4)
+            n9_mw_writel((uint32_t) (y * 640 + x), 0x01020304u * (uint32_t) (x + y), &m->mw[0]);
+    for (int x = 0; x < 640; x++)
+        n9_mw_writeb((uint32_t) (300 * 640 + x), (uint8_t) (x * 3), &m->mw[0]);
+    run_frames(1);
+    check_picture("window writes", 1);
+    (void) c;
+}
+
+/* CRT_ZOOM: n + 1 lines a row; CRT_1CON bit 6 off blanks. */
+static void
+test_zoom(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    dac8 = 1;
+    ind  = 0;
+    for (int z = 1; z <= 3; z++) {
+        char what[48];
+        int  bad = 0;
+
+        snprintf(what, sizeof(what), "CRT_ZOOM %d", z);
+        BOTH(mode(640, 480, 8));
+        BOTH(load_pal(0));
+        BOTH(g(G_CRT_ZOOM, z));
+        compare_old(what);
+        run_frames(2);
+        for (int y = 0; y < 480; y += 3)
+            for (int x = 0; x < 640; x += 7)
+                if (pixel(x, y) != expect(x, y / (z + 1)))
+                    bad++;
+        CHECK(!bad, "%s: %d pixels wrong", what, bad);
+    }
+    mode(640, 480, 8);
+    load_pal(0);
+    g(G_CRT_1CON, 0x30);
+    run_frames(2);
+    CHECK(c->ext.blank, "CRT_1CON bit 6 clear: blank");
+    CHECK(pixel(100, 100) == 0 && pixel(600, 400) == 0, "blank picture %06X %06X", pixel(100, 100), pixel(600, 400));
+    g(G_CRT_1CON, 0x70);
+}
+
+/* The DAC's cursor: RGB52x (three colours, 32x32 and 64x64), TVP3025 (three colours, 64x64). */
+static void
+test_cursor(void)
+{
+    static const uint32_t col[3] = { 0xff0000, 0x00ff00, 0x0000ff };
+    const int             cx = 200, cy = 150;
+
+    dac8 = 1;
+    ind  = 0;
+    for (int big = 0; big < 2; big++) {
+        const int size = (s1() || big) ? 64 : 32;
+        int       bad  = 0;
+
+        mode(640, 480, 8);
+        load_pal(0);
+        if (s1()) {
+            /* Cursor colours 0 (23h-25h) and 1 (26h-28h); the cursor RAM through 08h/09h/0Ah (16
+               bytes a row, 2 bits a pixel, the first in bits 7:6); CCR 06h bit 6 on; origin 04h/05h
+               0, so the crosshair (00h-03h) is the sprite's top left (TVP3020 2.5.3). */
+            for (int k = 0; k < 3; k++) {
+                dac(0x23 + k, (col[0] >> (16 - 8 * k)) & 0xff);
+                dac(0x26 + k, (col[1] >> (16 - 8 * k)) & 0xff);
+            }
+            dac(0x08, 0);
+            dac(0x09, 0);
+            for (int i = 0; i < 1024; i++)
+                dac(0x0a, (i & 1) ? 0x1b : 0xe4);
+            dac(0x04, 0);
+            dac(0x05, 0);
+            dac(0x06, 0x40);
+            dac(0x00, cx & 0xff);
+            dac(0x01, cx >> 8);
+            dac(0x02, cy & 0xff);
+            dac(0x03, cy >> 8);
+        } else {
+            for (int k = 0; k < 3; k++) {
+                dac(0x40 + k * 3, col[k] >> 16);
+                dac(0x41 + k * 3, (col[k] >> 8) & 0xff);
+                dac(0x42 + k * 3, col[k] & 0xff);
+            }
+            /* Cursor data: 2 bits a pixel, the first pixel in bits 1:0: pixel i of every row
+               colour (i % 3) + 1. */
+            for (int r = 0; r < size; r++)
+                for (int b = 0; b < size / 4; b++) {
+                    int v = 0;
+
+                    for (int p = 0; p < 4; p++)
+                        v |= (((b * 4 + p) % 3) + 1) << (p * 2);
+                    dac(0x100 + r * (size / 4) + b, v);
+                }
+            dac(0x35, 0);
+            dac(0x36, 0);
+            dac(0x30, (size == 64) ? 0x05 : 0x01);
+            dac(0x31, cx & 0xff);
+            dac(0x32, cx >> 8);
+            dac(0x33, cy & 0xff);
+            dac(0x34, cy >> 8);
+        }
+        run_frames(2);
+        if (s1()) {
+            /* What the model's cursor_line draws for the same position, compared pixel by pixel. */
+            for (int y = cy - 2; y < cy + size + 2; y++) {
+                uint32_t line[64 + 8];
+                int      row = y - sv->dac_hwcursor_latch.y;
+
+                for (int i = 0; i < size; i++)
+                    line[i] = expect(sv->dac_hwcursor_latch.x + i, y);
+                if ((row >= 0) && (row < size))
+                    tvp3020_cursor_line(sv, row, 0, line, size);
+                for (int i = 0; i < size; i++)
+                    if (pixel(sv->dac_hwcursor_latch.x + i, y) != (line[i] & 0xffffff)) {
+                        if (!bad)
+                            CHECK(0, "TVP cursor: (%d,%d) %06X want %06X", sv->dac_hwcursor_latch.x + i, y,
+                                  pixel(sv->dac_hwcursor_latch.x + i, y), line[i]);
+                        bad++;
+                    }
+            }
+            CHECK(sv->dac_hwcursor_latch.ena, "TVP cursor on");
+        } else {
+            for (int y = cy - 2; y < cy + size + 2; y++)
+                for (int x = cx - 2; x < cx + size + 2; x++) {
+                    const int      in_c = (x >= cx) && (x < cx + size) && (y >= cy) && (y < cy + size);
+                    const uint32_t want = in_c ? col[(x - cx) % 3] : expect(x, y);
+
+                    if (pixel(x, y) != want) {
+                        if (!bad)
+                            CHECK(0, "cursor %d: (%d,%d) %06X want %06X", size, x, y, pixel(x, y), want);
+                        bad++;
+                    }
+                }
+        }
+        CHECK(!bad, "cursor %d: %d pixels wrong", size, bad);
+        if (s1()) {
+            CHECK((sv->dac_hwcursor_latch.x == cx) && (sv->dac_hwcursor_latch.y == cy), "TVP cursor at %d,%d", sv->dac_hwcursor_latch.x, sv->dac_hwcursor_latch.y);
+            dac(0x06, 0x00);
+            break;
+        }
+        dac(0x30, 0x00);
+    }
+    run_frames(1);
+    check_picture("cursor off", 5);
+}
+
+/* Series 1 and EXTVGA: the CL-GD5424's picture (TVP3025 pass-through, RGB526 PORT SEL clear) or the
+   I128's; the other kept from drawing. */
+static void
+test_pictures(void)
+{
+    if (own_vga())
+        return;
+    if (s1()) {
+        dac(0x18, 0x80);
+        dac(0x19, 0x98);
+    } else
+        dac(0x71, 0x00);
+    svga_recalctimings(sv);
+    CHECK(sv->override == 1, "VGA shown: the I128's override %d", sv->override);
+    CHECK(cl_svga.override == 0, "VGA shown: the CL-GD5424's override %d", cl_svga.override);
+    mode(640, 480, 8);
+    svga_recalctimings(sv);
+    CHECK(sv->override == 0, "GUI shown: the I128's override %d", sv->override);
+    CHECK(cl_svga.override == 1, "GUI shown: the CL-GD5424's override %d", cl_svga.override);
+}
+
+/* The internal VGA in mode 13h: A0000h through the core, its palette through VDE. */
+static void
+test_vga(void)
+{
+    const uint8_t crtc13[25] = { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0xbf, 0x1f, 0x00, 0x41, 0x00, 0x00, 0x00,
+                                 0x00, 0x00, 0x00, 0x9c, 0x8e, 0x8f, 0x28, 0x40, 0x96, 0xb9, 0xa3, 0xff };
+    int           bad      = 0;
+
+    if (!own_vga())
+        return;
+    vga_ctrl(VC_VGA_EN | VC_MEM_EN | VC_VID_MUX | VC_MEM_MUX | VC_VDE);
+    dac(0x71, 0x00);
+    out(0x3c2, 0x63);
+    seq(0, 3);
+    seq(1, 0x01);
+    seq(2, 0x0f);
+    seq(3, 0x00);
+    seq(4, 0x0e);
+    crtc(0x11, 0x00);
+    for (int i = 0; i < 25; i++)
+        crtc(i, crtc13[i]);
+    gdc(5, 0x40);
+    gdc(6, 0x05);
+    gdc(7, 0x0f);
+    gdc(8, 0xff);
+    for (int i = 0; i < 16; i++)
+        attr(i, i);
+    attr(0x10, 0x41);
+    attr(0x12, 0x0f);
+    attr(0x13, 0x00);
+    attr(0x14, 0x00);
+    dac8 = 0;
+    out(0x3c6, 0xff);
+    out(0x3c8, 0);
+    for (int i = 0; i < 256; i++) {
+        pal_rgb[i][0] = i & 63;
+        pal_rgb[i][1] = (i >> 2) & 63;
+        pal_rgb[i][2] = (i * 5) & 63;
+        for (int k = 0; k < 3; k++)
+            out(0x3c9, pal_rgb[i][k]);
+    }
+    for (int i = 0; i < 320 * 200; i++)
+        vgacore_write(0xa0000 + i, (uint8_t) (i * 7 + (i >> 8)), sv);
+    run_frames(2);
+    for (int y = 0; y < 400; y += 3)
+        for (int x = 0; x < 640; x += 5) {
+            const int      i    = (y / 2) * 320 + x / 2;
+            const uint32_t want = pal((uint8_t) (i * 7 + (i >> 8)));
+
+            if (pixel(x, y) != want) {
+                if (!bad)
+                    CHECK(0, "mode 13h (%d,%d) %06X want %06X", x, y, pixel(x, y), want);
+                bad++;
+            }
+        }
+    CHECK(!bad, "mode 13h: %d pixels wrong", bad);
+    CHECK(vgacore_read(0xa0000 + 1234, sv) == (uint8_t) (1234 * 7 + (1234 >> 8)), "A0000h reads back");
+    dac8 = 1;
+    vga_ctrl(0);
+}
+
+int
+main(int argc, char **argv)
+{
+    const char *only = getenv("N9_CARD");
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    legacy = (argc > 1) && !strcmp(argv[1], "legacy");
+    if (getenv("N9_SHOW"))
+        max_shown = atoi(getenv("N9_SHOW"));
+    vga_ob     = n9_vga_out;
+    TIMER_USEC = (uint64_t) (cpuclock / 1000000.0 * 4294967296.0);
+    VGACONST1  = (uint64_t) (cpuclock / 25175000.0 * (double) (1ULL << 32));
+    VGACONST2  = (uint64_t) (cpuclock / 28322000.0 * (double) (1ULL << 32));
+    for (int i = 0; i < 64; i++)
+        t6[i] = (i * 255) / 63;
+    for (int i = 0; i < 256; i++) {
+        t8[i]   = makecol32(i, i, i);
+        t332[i] = makecol32(((i >> 5) * 255) / 7, (((i >> 2) & 7) * 255) / 7, ((i & 3) * 255) / 3);
+    }
+    for (int i = 0; i < 65536; i++) {
+        t15[i] = makecol32((((i >> 10) & 31) * 255) / 31, (((i >> 5) & 31) * 255) / 31, ((i & 31) * 255) / 31);
+        t16[i] = makecol32((((i >> 11) & 31) * 255) / 31, (((i >> 5) & 63) * 255) / 63, ((i & 31) * 255) / 31);
+    }
+    video_6to8   = t6;
+    video_8togs  = t8;
+    video_8to32  = t332;
+    video_15to32 = t15;
+    video_16to32 = t16;
+    for (unsigned i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+        const int before = failures;
+
+        if (only && strcmp(only, cards[i].name))
+            continue;
+        start_card(&cards[i]);
+        CHECK(main3->core == !legacy, "which core");
+        if (twin)
+            CHECK(!twin->core, "the twin is on the old code");
+        test_regs();
+        test_status();
+        if (!legacy) {
+            test_depths();
+            test_indirect();
+            test_start();
+            test_window();
+            test_zoom();
+            test_cursor();
+            test_pictures();
+            test_vga();
+        }
+        if (failures != before)
+            printf("card %s: %d failed\n", cards[i].name, failures - before);
+        twin = NULL;
+    }
+    printf("%d checks, %d failed\n", checks, failures);
+    return failures ? 1 : 0;
+}

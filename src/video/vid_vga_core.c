@@ -266,7 +266,7 @@ out_rgb(svga_t *svga, vgacore_t *c, uint8_t idx)
 {
     if (IS_EGA(c))
         return c->ega_pal[idx & 0x3f];
-    return svga->pallook[idx & svga->dac_mask];
+    return svga->pallook[c->ext.lut_base + (idx & svga->dac_mask)];
 }
 
 /* Bytes a pixel of a high colour DAC takes (ext.hicolor): 32 has a fourth that does not show. */
@@ -297,7 +297,7 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
         return c->ext.hicolor_rgb ? video_8togs[b[0]] : video_8to32[b[0]];
     v = b[0] | (b[1] << 8);
     if (c->ext.hicolor_mix && (v & 0x8000))
-        return svga->pallook[b[0] & svga->dac_mask];
+        return svga->pallook[c->ext.lut_base + (b[0] & svga->dac_mask)];
     if (!c->ext.hicolor_lut) {
         if (c->ext.hicolor >= 24)
             return (c->ext.hicolor_rgb == 3) ? makecol32(b[3], b[2], b[1])
@@ -324,7 +324,9 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
         gi |= (c->ext.hicolor == 16) ? (gi >> 6) : (gi >> 5);
         bi |= bi >> 5;
     }
-    return (svga->pallook[ri] & 0xff0000) | (svga->pallook[gi] & 0x00ff00) | (svga->pallook[bi] & 0x0000ff);
+    const uint32_t *pl = svga->pallook + c->ext.lut_base;
+
+    return (pl[ri] & 0xff0000) | (pl[gi] & 0x00ff00) | (pl[bi] & 0x0000ff);
 }
 
 /* ---------------------------------------------------------------------------
@@ -522,11 +524,20 @@ vram_planes(svga_t *svga, uint32_t off)
     return v;
 }
 
+/* The memory the display reads: vram[], or the card's fb_mem in frame buffer mode. */
+static inline const uint8_t *
+disp_mem(const svga_t *svga, const vgacore_t *c)
+{
+    return (c->ext.fb && c->fb_mem) ? c->fb_mem : svga->vram;
+}
+
 /* A display read of address off: as vram_planes(), its bytes in the order ext.fb_swap says. */
 static inline uint32_t
 disp_planes(svga_t *svga, const vgacore_t *c, uint32_t off)
 {
-    uint32_t v = vram_planes(svga, off);
+    uint32_t v;
+
+    memcpy(&v, &disp_mem(svga, c)[off << 2], 4);
 
     if (__builtin_expect(c->ext.fb_swap, 0)) {
         if (c->ext.fb_swap & 2)
@@ -578,8 +589,8 @@ static inline uint32_t
 fb_row(const vgacore_t *c)
 {
     if (c->ext.ilace)
-        return ((uint32_t) c->vc << 1) | (uint32_t) c->field;
-    return (uint32_t) c->vc >> (c->dscan ? 1 : 0);
+        return (((uint32_t) c->vc << 1) | (uint32_t) c->field) >> (c->ext.fb_half ? 1 : 0);
+    return (uint32_t) c->vc >> ((c->dscan || c->ext.fb_half) ? 1 : 0);
 }
 
 /* The byte address a frame buffer line starts at: from the latched start, or with ext.fb_split from
@@ -1240,7 +1251,8 @@ vgacore_setup_line(svga_t *svga)
     p->line_cur_gen = p->cur_gen;
     p->line_attr    = 0;
     p->ptr_line     = c->pointer && c->line_active && (c->line_y >= 0) && c->pointer(svga, pointer_line(c), 0);
-    if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip && !c->line_render && !p->ptr_line) {
+    if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip && !c->line_render && !p->ptr_line &&
+        !(c->ext.fb && c->fb_mem)) {
         const line_rec_t *r = line_rec(c);
 
         p->line_skip = line_same(svga, c, p, line_rec(c));
@@ -1814,7 +1826,7 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
             words++;
         r = addr_run(svga, c, ma, words, p->sx.row, &a, &step);
         if ((r == words) && (step == 1) && !c->ext.fb_swap)
-            b = &svga->vram[a << 2];
+            b = &disp_mem(svga, c)[a << 2];
         else {
             while (got < words) {
                 r = addr_run(svga, c, ma, words - got, p->sx.row, &a, &step);
@@ -2015,7 +2027,7 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
         } else {
             m = addr_run(svga, c, ma, m, x->row, &a, &step);
             if ((step == 1) && !c->ext.fb_swap)
-                src = (const uint32_t *) &svga->vram[a << 2];
+                src = (const uint32_t *) &disp_mem(svga, c)[a << 2];
             else {
                 for (int i = 0; i < m; i++, a += step)
                     buf[i] = disp_planes(svga, c, a);
@@ -2133,7 +2145,7 @@ draw_chars(svga_t *svga, int h0, int h1)
     int             D   = c->dots;
     uint8_t         bidx = border_idx(svga, c);
     /* out_rgb() without the per-dot test */
-    const uint32_t *pal = ega ? c->ega_pal : svga->pallook;
+    const uint32_t *pal = ega ? c->ega_pal : (svga->pallook + c->ext.lut_base);
     uint32_t        pm  = ega ? 0x3f : svga->dac_mask;
     /* The attribute controller outputs too, for a card's line hook. */
     uint16_t       *ib  = c->keep_idx ? c->line_idx : NULL;

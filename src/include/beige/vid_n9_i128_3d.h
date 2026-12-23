@@ -100,6 +100,8 @@ typedef struct n9_3d_ctx_t {
     uint32_t  vram_mask;
     uint8_t  *changedvram; /* svga.changedvram, NULL for none */
     int       framecount;  /* the value a changed page gets */
+    void     *core;        /* the svga_t, when it is on the new VGA core: changes go to mark() */
+    void    (*mark)(void *core, uint32_t addr);
     int       pending;     /* a batch is being gathered or is in flight */
     struct n9_3d_batch_t *b; /* the batch and the GPU lane, NULL: everything at once on the CPU */
 } n9_3d_ctx_t;
