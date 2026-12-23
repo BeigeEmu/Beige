@@ -178,6 +178,8 @@ typedef struct n9_t {
     uint32_t io_base;
     int      io_mapped;
     int      vga_io_mapped;
+    uint16_t vga_io_base; /* the VGA's ports while mapped: 3C0h-3DFh, on the new core 3B0h-3DFh */
+    uint16_t vga_io_len;
 
     uint32_t vram_size;
     uint32_t vram_mask;
@@ -3822,13 +3824,17 @@ n9_update_mappings(n9_t *n9)
 
     /* VGA. */
     if (n9->vga_io_mapped) {
-        io_removehandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
+        io_removehandler(n9->vga_io_base, n9->vga_io_len, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 0;
     }
     if ((n9->type == N9_I128) || n9->extvga)
         vga = 0; /* Series 1, Series 2 EXTVGA: the CL-GD5424 is the VGA */
     if (io && vga) {
-        io_sethandler(0x03c0, 0x0020, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
+        /* On the new core 3B0h-3BFh too: the core decodes the mono CRTC itself (the old svga
+           code moves its own handler at each Misc Output write). */
+        n9->vga_io_base = n9->core ? 0x03b0 : 0x03c0;
+        n9->vga_io_len  = n9->core ? 0x0030 : 0x0020;
+        io_sethandler(n9->vga_io_base, n9->vga_io_len, n9_vga_in, NULL, NULL, n9_vga_out, NULL, NULL, n9);
         n9->vga_io_mapped = 1;
     }
     if (mem && vga && (n9->vga_ctrl & VC_MEM_EN)) {

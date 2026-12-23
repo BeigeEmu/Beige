@@ -225,10 +225,24 @@ void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { ma
 void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_ignore = mask; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 void mem_mapping_set_exec(mem_mapping_t *map, uint8_t *exec) { map->exec = exec; }
+/* The VGA port range the card has registered (one handler set at a time). */
+static void (*vga_ob)(uint16_t, uint8_t, void *);
+static int  vga_io_lo = -1;
+static int  vga_io_hi = -1;
 void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
+{
+    (void) ib; (void) iw; (void) il; (void) ow; (void) ol; (void) p;
+    if (vga_ob && (ob == vga_ob)) {
+        vga_io_lo = b;
+        vga_io_hi = b + s - 1;
+    }
+}
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
+{
+    (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ow; (void) ol; (void) p;
+    if (vga_ob && (ob == vga_ob))
+        vga_io_lo = vga_io_hi = -1;
+}
 
 /* The I128's own outside world: the 3D engine, and the Series 1's CL-GD5424 (a bare svga_t: which
    picture shows is its override). */
@@ -677,6 +691,17 @@ test_regs(void)
     vga_ctrl(VC_VGA_EN | VC_MEM_EN | VC_VID_MUX | VC_MEM_MUX | VC_VDE);
     out(0x3c7, 5);
     CHECK((in(0x3c9) & 0x3f) == 0x11, "palette 5 kept without VDE");
+
+    /* The mono CRTC (3B4/3B5, Misc bit 0 clear): on the new core the card itself must take
+       3B0h-3BFh, as nothing else maps them (the old svga code moves its own handler there). */
+    if (!legacy) {
+        CHECK((vga_io_lo == 0x3b0) && (vga_io_hi == 0x3df), "VGA ports %03X-%03X, want 3B0-3DF", vga_io_lo, vga_io_hi);
+        out(0x3c2, 0x22);
+        out(0x3b4, 0x13);
+        out(0x3b5, 0x28);
+        CHECK(sv->crtc[0x13] == 0x28, "CR13 through 3B5 reads %02X", sv->crtc[0x13]);
+        out(0x3c2, 0x23);
+    }
     vga_ctrl(0);
 }
 
@@ -1050,6 +1075,7 @@ main(int argc, char **argv)
     legacy = (argc > 1) && !strcmp(argv[1], "legacy");
     if (getenv("N9_SHOW"))
         max_shown = atoi(getenv("N9_SHOW"));
+    vga_ob     = n9_vga_out;
     TIMER_USEC = (uint64_t) (cpuclock / 1000000.0 * 4294967296.0);
     VGACONST1  = (uint64_t) (cpuclock / 25175000.0 * (double) (1ULL << 32));
     VGACONST2  = (uint64_t) (cpuclock / 28322000.0 * (double) (1ULL << 32));
