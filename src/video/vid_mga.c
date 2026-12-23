@@ -37,6 +37,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_mga_gpu.h>
 #include <beige/vid_tv.h>
 #include <beige/vid_mga_rrg.h> /* Beige: VIN port, CODEC interface, Rainbow Runner G */
@@ -711,6 +712,11 @@ typedef struct mystique_t {
     mga_gpu_t      *gpu;
     void           *gpu_snap;
     mga_gpu_span_t *gpu_spans;
+
+    /* Beige: on the new VGA core (vid_mga_core.c); the frame the pointers were last latched in, and
+       the TVP3026 register its index points at */
+    int     core, core_frame;
+    uint8_t core_tvp_idx;
 } mystique_t;
 
 static inline int
@@ -859,9 +865,24 @@ static void     mystique_iload_write_l(uint32_t addr, uint32_t val, void *priv);
 
 static uint32_t blit_idump_read(mystique_t *mystique);
 
+static void     mystique_core_out(mystique_t *mystique, uint16_t addr, uint8_t val);
+static uint8_t  mystique_core_in(mystique_t *mystique, uint16_t addr);
+static void     mystique_core_reg_out(mystique_t *mystique, uint16_t addr, uint8_t val);
+static uint8_t  mystique_core_reg_in(mystique_t *mystique, uint16_t addr);
+static void     mystique_core_tvp_out(mystique_t *mystique, uint16_t addr, int rs2, int rs3, uint8_t val);
+static int      mystique_core_zoom(const mystique_t *mystique);
+
 static void mystique_g200_render(svga_t *svga);
 static int  mystique_g200_bes_latch(mystique_t *mystique);
 static void     blit_iload_write(mystique_t *mystique, uint32_t data, int size);
+
+/* The bits CRTCEXT6 and 7 have. The G200's BIOS writes A0h to CRTCEXT7 and refuses
+   every VESA mode if that reads back (C000:5248). */
+static uint8_t
+mystique_crtcext_mask(int idx)
+{
+    return (idx == 7) ? 0x01 : ((idx == 6) ? 0x77 : 0xff);
+}
 
 /* Beige: OPTION<12> doubles the CRTC's start address and offset (interleaved memory) on
    the Millennium/Mystique/G100 path; on the G200 that bit is part of memconfig. */
@@ -891,6 +912,11 @@ mystique_out(uint16_t addr, uint8_t val, void *priv)
     mystique_t *mystique = (mystique_t *) priv;
     svga_t     *svga     = &mystique->svga;
     uint8_t     old;
+
+    if (mystique->core) {
+        mystique_core_out(mystique, addr, val);
+        return;
+    }
 
     if ((((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && addr < 0x3de) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -957,7 +983,7 @@ mystique_out(uint16_t addr, uint8_t val, void *priv)
                 svga->dpms = !!(val & 0x30);
             old = mystique->crtcext_regs[mystique->crtcext_idx & 7];
             if (mystique->crtcext_idx < ((mystique->type == MGA_G200) ? 8 : 6))
-                mystique->crtcext_regs[mystique->crtcext_idx] = val;
+                mystique->crtcext_regs[mystique->crtcext_idx] = val & mystique_crtcext_mask(mystique->crtcext_idx);
 
             if ((mystique->type >= MGA_1064SG) && (mystique->crtcext_idx == 0) &&
                 (mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE)) {
@@ -1034,6 +1060,9 @@ mystique_in(uint16_t addr, void *priv)
     mystique_t *mystique = (mystique_t *) priv;
     svga_t     *svga     = &mystique->svga;
     uint8_t     temp     = 0xff;
+
+    if (mystique->core)
+        return mystique_core_in(mystique, addr);
 
     if ((((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && addr < 0x3de) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -1359,7 +1388,7 @@ mystique_recalc_mapping(mystique_t *mystique)
 
     io_removehandler(0x03a0, 0x0040, mystique_in, NULL, NULL, mystique_out, NULL, NULL, mystique);
     if ((mystique->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO) && (mystique->pci_regs[0x41] & 1)) {
-        if (!(svga->miscout & 0x01))
+        if (!(svga->miscout & 0x01) || mystique->core) /* the core decodes 3Bxh itself */
             io_sethandler(0x03a0, 0x0020, mystique_in, NULL, NULL, mystique_out, NULL, NULL, mystique);
         io_sethandler(0x03c0, 0x0020, mystique_in, NULL, NULL, mystique_out, NULL, NULL, mystique);
     }
@@ -1398,7 +1427,10 @@ mystique_recalc_mapping(mystique_t *mystique)
                 svga->banked_mask = 0xffff;
                 if (xga_active && (svga->xga != NULL)) {
                     xga->on = 0;
-                    mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+                    if (mystique->core)
+                        vgacore_restore_mapping(svga);
+                    else
+                        mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
                 }
                 break;
             case 0x8: /*32k at B0000*/
@@ -1413,8 +1445,8 @@ mystique_recalc_mapping(mystique_t *mystique)
             default:
                 break;
         }
-        /* Beige: the G200's page register has all 8 bits (16 MB). */
-        uint8_t page_mask = (mystique->type == MGA_G200) ? 0xff : 0x7f;
+        /* Beige: the page register has all 8 bits from the 2164W on (16 MB, CRTCEXT4). */
+        uint8_t page_mask = (mystique->type >= MGA_2164W) ? 0xff : 0x7f;
         if (svga->gdcreg[6] & 0xc) {
             /*64k banks*/
             svga->read_bank  = (mystique->crtcext_regs[4] & page_mask) << 16;
@@ -1728,9 +1760,14 @@ static void
 mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
+    /* Beige: on the new core, the registers that change the picture take effect at the beam */
+    int     core = mystique->core && ((reg == XREG_XMULCTRL) || (reg == XREG_XMISCCTRL) || (reg == XREG_XZOOMCTRL) || (reg == XREG_XGENCTRL) ||
+                                      (reg == XREG_XPIXPLLCM) || (reg == XREG_XPIXPLLCN) || (reg == XREG_XPIXPLLCP));
 
     if ((mystique->type == MGA_G200) && mystique_g200_write_xreg(mystique, reg, val))
         return;
+    if (core)
+        vgacore_catch_up(svga);
 
     switch (reg) {
         case XREG_XCURADDL:
@@ -1774,7 +1811,10 @@ mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
 
         case XREG_XMISCCTRL:
             mystique->xmiscctrl = val;
-            svga_set_ramdac_type(svga, (val & XMISCCTRL_VGA8DAC) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            if (mystique->core)
+                vgacore_set_ramdac_type(svga, (val & XMISCCTRL_VGA8DAC) ? RAMDAC_8BIT : RAMDAC_6BIT);
+            else
+                svga_set_ramdac_type(svga, (val & XMISCCTRL_VGA8DAC) ? RAMDAC_8BIT : RAMDAC_6BIT);
             if (mystique->crtcext_regs[3] & CRTCX_R3_MGAMODE)
                 svga->lut_map       = !!(mystique->xmiscctrl & XMISCCTRL_RAMCS);
             break;
@@ -1882,6 +1922,8 @@ mystique_write_xreg(mystique_t *mystique, int reg, uint8_t val)
         default:
             break;
     }
+    if (core)
+        svga_recalctimings(svga);
 }
 
 /* Beige: MGA-G200 registers. */
@@ -2472,6 +2514,9 @@ mystique_g200_bes_keyed(const mystique_t *mystique, int x)
     uint32_t      v;
     int           lut[3];
 
+    if (mystique->core) /* the scaler counts the dots shown */
+        x /= mystique_core_zoom(mystique);
+
     switch (mystique->xmulctrl & XMULCTRL_DEPTH_MASK) {
         case XMULCTRL_DEPTH_8:
         case XMULCTRL_DEPTH_2G8V16:
@@ -2510,15 +2555,16 @@ mystique_g200_bes_keyed(const mystique_t *mystique, int x)
     return 1;
 }
 
+/* One destination line of the window: wy its line in the window, p[x] the pixel x0 + x of
+   the display line for x below xsize (both cores). */
 static void
-mystique_g200_overlay_draw(svga_t *svga, int displine)
+mystique_g200_bes_row(mystique_t *mystique, int wy, int x0, int xsize, uint32_t *p)
 {
-    mystique_t     *mystique = (mystique_t *) svga->priv;
+    svga_t         *svga     = &mystique->svga;
     const uint32_t  ctl      = mystique->g200.bes.ctl;
     const int       field    = (ctl >> BESCTL_BESFSEL_SHIFT) & 3;
     const int       planar   = !!(ctl & BESCTL_BES420PL);
     const int       hzoom    = (mystique->g200.bes.globctl & BESGLOBCTL_BESHZOOM) ? 1 : 0;
-    const int       wy       = svga->overlay_latch.cur_ysize - svga->overlay_on;
     const uint32_t  pitch    = mystique->g200.bes.pitch & 0xfff;
     const uint32_t  viscal   = (mystique->g200.bes.viscal >> 2) & 0x7ffff;
     const uint32_t  hiscal   = (mystique->g200.bes.hiscal >> 2) & 0x7ffff;
@@ -2539,11 +2585,6 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
     uint32_t        luma1;
     uint32_t        chroma0;
     uint32_t        chroma1;
-    uint32_t       *p;
-
-    if ((displine < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[displine] == NULL))
-        return;
-    p = &svga->monitor->target_buffer->line[displine][svga->x_add + svga->overlay_latch.x];
 
     /* Source line: the field's starting weight (0.14, with a sign at bit 16) plus a step of
        the inverse scale (5.14) per destination line, up to the field's last line. */
@@ -2575,7 +2616,7 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
     if (xlast > hsrclst)
         xlast = hsrclst;
 
-    for (int x = 0; x < svga->overlay_latch.cur_xsize; x++) {
+    for (int x = 0; x < xsize; x++) {
         uint32_t hpos = hsrcst + (uint32_t) (x >> hzoom) * hiscal;
         int      sx   = (int) (hpos >> 14);
         int      sx2;
@@ -2585,7 +2626,7 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
         int      cb;
         int      cr;
 
-        if (keying && !mystique_g200_bes_keyed(mystique, svga->overlay_latch.x + x))
+        if (keying && !mystique_g200_bes_keyed(mystique, x0 + x))
             continue;
 
         if (ctl & BESCTL_BESBLANK) {
@@ -2650,6 +2691,49 @@ mystique_g200_overlay_draw(svga_t *svga, int displine)
 
         p[x] = mystique_g200_yuv_rgb(y, cb, cr);
     }
+}
+
+static void
+mystique_g200_overlay_draw(svga_t *svga, int displine)
+{
+    mystique_t *mystique = (mystique_t *) svga->priv;
+
+    if ((displine < 0) || (svga->monitor->target_buffer == NULL) || (svga->monitor->target_buffer->line[displine] == NULL))
+        return;
+    mystique_g200_bes_row(mystique, svga->overlay_latch.cur_ysize - svga->overlay_on, svga->overlay_latch.x,
+                          svga->overlay_latch.cur_xsize,
+                          &svga->monitor->target_buffer->line[displine][svga->x_add + svga->overlay_latch.x]);
+}
+
+/* Beige: VCOUNT, the line the beam is on. */
+static uint32_t
+mystique_vcount(mystique_t *mystique)
+{
+    int vc = mystique->svga.vc;
+
+    if (mystique->core)
+        vgacore_beam(&mystique->svga, NULL, &vc);
+    return (uint32_t) vc;
+}
+
+/* Beige: the VGA registers in the control aperture, on either core. */
+static uint8_t
+mystique_mmio_in(mystique_t *mystique, uint16_t addr)
+{
+    if (mystique->core)
+        return mystique_core_reg_in(mystique, addr);
+    return (addr < 0x3ce) ? svga_in(addr, &mystique->svga) : mystique_in(addr, mystique);
+}
+
+static void
+mystique_mmio_out(mystique_t *mystique, uint16_t addr, uint8_t val)
+{
+    if (mystique->core)
+        mystique_core_reg_out(mystique, addr, val);
+    else if (addr < 0x3ce)
+        svga_out(addr, val, &mystique->svga);
+    else
+        mystique_out(addr, val, mystique);
 }
 
 static uint8_t
@@ -2717,7 +2801,7 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
 
             case REG_STATUS:
                 ret = mystique->status & 0xff;
-                if (svga->cgastat & 8)
+                if (mystique->core ? vgacore_vretrace(svga) : (svga->cgastat & 8))
                     ret |= REG_STATUS_VSYNCSTS;
                 if (ret & 1)
                     mystique->softrap_status_read = 1;
@@ -2785,25 +2869,25 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
             case REG_VCOUNT + 1:
             case REG_VCOUNT + 2:
             case REG_VCOUNT + 3:
-                READ8(addr, svga->vc);
+                READ8(addr, mystique_vcount(mystique));
                 break;
 
             case REG_ATTR_IDX:
-                ret = svga_in(0x3c0, svga);
+                ret = mystique_mmio_in(mystique, 0x3c0);
                 break;
             case REG_ATTR_DATA:
-                ret = svga_in(0x3c1, svga);
+                ret = mystique_mmio_in(mystique, 0x3c1);
                 break;
 
             case REG_INSTS0:
-                ret = svga_in(0x3c2, svga);
+                ret = mystique_mmio_in(mystique, 0x3c2);
                 break;
 
             case REG_SEQ_IDX:
-                ret = svga_in(0x3c4, svga);
+                ret = mystique_mmio_in(mystique, 0x3c4);
                 break;
             case REG_SEQ_DATA:
-                ret = svga_in(0x3c5, svga);
+                ret = mystique_mmio_in(mystique, 0x3c5);
                 break;
 
             case REG_MISCREAD:
@@ -2811,41 +2895,41 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
                 break;
 
             case REG_GCTL_IDX:
-                ret = mystique_in(0x3ce, mystique);
+                ret = mystique_mmio_in(mystique, 0x3ce);
                 break;
             case REG_GCTL_DATA:
-                ret = mystique_in(0x3cf, mystique);
+                ret = mystique_mmio_in(mystique, 0x3cf);
                 break;
 
             case REG_CRTC_IDX:
-                ret = mystique_in(0x3d4, mystique);
+                ret = mystique_mmio_in(mystique, 0x3d4);
                 break;
             case REG_CRTC_DATA:
-                ret = mystique_in(0x3d5, mystique);
+                ret = mystique_mmio_in(mystique, 0x3d5);
                 break;
 
             case REG_INSTS1:
-                ret = mystique_in(0x3da, mystique);
+                ret = mystique_mmio_in(mystique, 0x3da);
                 break;
 
             case REG_CRTCEXT_IDX:
-                ret = mystique_in(0x3de, mystique);
+                ret = mystique_mmio_in(mystique, 0x3de);
                 break;
             case REG_CRTCEXT_DATA:
-                ret = mystique_in(0x3df, mystique);
+                ret = mystique_mmio_in(mystique, 0x3df);
                 break;
 
             case REG_PALWTADD:
-                ret = svga_in(0x3c8, svga);
+                ret = mystique_mmio_in(mystique, 0x3c8);
                 break;
             case REG_PALDATA:
-                ret = svga_in(0x3c9, svga);
+                ret = mystique_mmio_in(mystique, 0x3c9);
                 break;
             case REG_PIXRDMSK:
-                ret = svga_in(0x3c6, svga);
+                ret = mystique_mmio_in(mystique, 0x3c6);
                 break;
             case REG_PALRDADD:
-                ret = svga_in(0x3c7, svga);
+                ret = mystique_mmio_in(mystique, 0x3c7);
                 break;
 
             case REG_X_DATAREG:
@@ -3278,7 +3362,10 @@ mystique_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
             rs3 = 1;
         }
 
-        tvp3026_ramdac_out(addr_0x03, rs2, rs3, val, svga->ramdac, svga);
+        if (mystique->core)
+            mystique_core_tvp_out(mystique, addr_0x03, rs2, rs3, val);
+        else
+            tvp3026_ramdac_out(addr_0x03, rs2, rs3, val, svga->ramdac, svga);
         return;
     }
 
@@ -3391,59 +3478,59 @@ mystique_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
             break;
 
         case REG_ATTR_IDX:
-            svga_out(0x3c0, val, svga);
+            mystique_mmio_out(mystique, 0x3c0, val);
             break;
         case REG_ATTR_DATA:
-            svga_out(0x3c1, val, svga);
+            mystique_mmio_out(mystique, 0x3c1, val);
             break;
 
         case REG_MISC:
-            svga_out(0x3c2, val, svga);
+            mystique_mmio_out(mystique, 0x3c2, val);
             break;
 
         case REG_SEQ_IDX:
-            svga_out(0x3c4, val, svga);
+            mystique_mmio_out(mystique, 0x3c4, val);
             break;
         case REG_SEQ_DATA:
-            svga_out(0x3c5, val, svga);
+            mystique_mmio_out(mystique, 0x3c5, val);
             break;
 
         case REG_GCTL_IDX:
-            mystique_out(0x3ce, val, mystique);
+            mystique_mmio_out(mystique, 0x3ce, val);
             break;
         case REG_GCTL_DATA:
-            mystique_out(0x3cf, val, mystique);
+            mystique_mmio_out(mystique, 0x3cf, val);
             break;
 
         case REG_CRTC_IDX:
-            mystique_out(0x3d4, val, mystique);
+            mystique_mmio_out(mystique, 0x3d4, val);
             break;
         case REG_CRTC_DATA:
-            mystique_out(0x3d5, val, mystique);
+            mystique_mmio_out(mystique, 0x3d5, val);
             break;
 
         case REG_CRTCEXT_IDX:
-            mystique_out(0x3de, val, mystique);
+            mystique_mmio_out(mystique, 0x3de, val);
             break;
         case REG_CRTCEXT_DATA:
-            mystique_out(0x3df, val, mystique);
+            mystique_mmio_out(mystique, 0x3df, val);
             break;
 
         case REG_CACHEFLUSH:
             break;
 
         case REG_PALWTADD:
-            svga_out(0x3c8, val, svga);
+            mystique_mmio_out(mystique, 0x3c8, val);
             mystique->xreg_idx = val;
             break;
         case REG_PALDATA:
-            svga_out(0x3c9, val, svga);
+            mystique_mmio_out(mystique, 0x3c9, val);
             break;
         case REG_PIXRDMSK:
-            svga_out(0x3c6, val, svga);
+            mystique_mmio_out(mystique, 0x3c6, val);
             break;
         case REG_PALRDADD:
-            svga_out(0x3c7, val, svga);
+            mystique_mmio_out(mystique, 0x3c7, val);
             break;
 
         case REG_X_DATAREG:
@@ -4080,6 +4167,8 @@ mystique_writeb_linear(uint32_t addr, uint8_t val, void *priv)
     addr &= svga->vram_mask;
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     svga->vram[addr]              = val;
+    if (svga->vgacore)
+        vgacore_mark(svga, addr);
 }
 
 static void
@@ -4097,6 +4186,8 @@ mystique_writew_linear(uint32_t addr, uint16_t val, void *priv)
     addr &= svga->vram_mask;
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint16_t *) &svga->vram[addr] = val;
+    if (svga->vgacore)
+        vgacore_mark(svga, addr);
 }
 
 static void
@@ -4114,6 +4205,8 @@ mystique_writel_linear(uint32_t addr, uint32_t val, void *priv)
     addr &= svga->vram_mask;
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint32_t *) &svga->vram[addr] = val;
+    if (svga->vgacore)
+        vgacore_mark(svga, addr);
 }
 
 static void
@@ -8494,6 +8587,9 @@ mystique_g200_hwcursor_draw(svga_t *svga, int displine)
         svga->hwcursor_latch.addr += size;
 }
 
+#include "vid_mga_crtc.h"
+#include "vid_mga_core.c" /* Beige: these cards on the new VGA core */
+
 static uint8_t
 mystique_tvp3026_gpio_read(UNUSED(uint8_t cntl), void *priv)
 {
@@ -8531,6 +8627,7 @@ mystique_tvp3026_gpio_write(uint8_t cntl, uint8_t data, void *priv)
 #define ATHENA_CONFIG_VGAEN       (1 << 10)
 #define ATHENA_CONFIG_EXPDEV      (1 << 16)
 #define ATHENA_OPMODE_PSEUDODMA   (1 << 0)
+#define ATHENA_OPMODE_DMAMOD      (3 << 2) /* 3 = DMA BLIT Read */
 #define ATHENA_TEST_ROBITWREN     (1 << 8)
 #define ATHENA_STATUS_VSYNCSTS    (1 << 3)
 #define ATHENA_IEN_VSYNCIEN       (1 << 3)
@@ -8558,6 +8655,8 @@ static const uint32_t athena_isa_bases[8] = { 0, 0xac000, 0xc8000, 0xcc000, 0xd0
 
 static void    mga_athena_recalc_mapping(mystique_t *mystique);
 static void    mga_athena_out(uint16_t addr, uint8_t val, void *priv);
+static void    mga_athena_core_out(mystique_t *mystique, uint16_t addr, uint8_t val);
+static uint8_t mga_athena_core_in(mystique_t *mystique, uint16_t addr);
 static uint8_t mga_athena_in(uint16_t addr, void *priv);
 static uint8_t mystique_pci_read(int func, int addr, int len, void *priv);
 static void    mystique_pci_write(int func, int addr, int len, uint8_t val, void *priv);
@@ -8727,18 +8826,9 @@ mga_athena_cfg_write(mystique_t *mystique, int addr, uint8_t val)
 static void
 mga_athena_recalc_banks(mystique_t *mystique)
 {
-    svga_t  *svga = &mystique->svga;
-    uint32_t bank = 0;
+    svga_t *svga = &mystique->svga;
 
-    /* CPU page select (aux 09h): in effect with HR256 (aux 01h bit 3) or a 256-colour
-       shift mode (GR05 bit 6); CPU A16 select (aux 01h bit 2) replaces its bit 0. */
-    if ((mystique->athena.aux[1] & 0x08) || (svga->gdcreg[5] & 0x40)) {
-        bank = (mystique->athena.aux[9] & 0x0f) << 16;
-        if (mystique->athena.aux[1] & 0x04)
-            bank &= ~0x10000;
-    }
-    svga->read_bank  = bank;
-    svga->write_bank = bank;
+    svga->read_bank = svga->write_bank = mga_athena_vga_bank(svga, mystique->athena.aux);
 }
 
 static void
@@ -8750,10 +8840,11 @@ mga_athena_recalc_mapping(mystique_t *mystique)
     int     ioen   = mystique->athena.isa || (mystique->pci_regs[0x04] & PCI_COMMAND_IO);
     uint32_t base;
 
-    /* The VGA's registers stay at their ports in Power Graphic mode: the drivers program
-       the CRTC, sequencer and auxiliary registers there with the VGA off. */
+    /* The VGA's registers answer at their ports only while the VGA is enabled: with
+       it off they are reached through the window at 1FB0h-1FDFh. The Windows drivers' VxDs test the
+       sequencer index at 3C4h to tell whether they still have to switch the board to VGA. */
     io_removehandler(0x03b0, 0x0030, mga_athena_in, NULL, NULL, mga_athena_out, NULL, NULL, mystique);
-    if (ioen)
+    if (ioen && vgaen)
         io_sethandler(0x03b0, 0x0030, mga_athena_in, NULL, NULL, mga_athena_out, NULL, NULL, mystique);
 
     /* The VGA frame buffer. */
@@ -8822,6 +8913,8 @@ mga_athena_ramdac_out(mystique_t *mystique, int rs, uint8_t val)
 {
     svga_t *svga = &mystique->svga;
 
+    if (mystique->core)
+        vgacore_catch_up(svga);
     /* The TVP3020 has three select lines (RS3 is not connected to it). */
     if (mystique->athena.ramdac == ATHENA_RAMDAC_TVP3020) {
         tvp3020_ramdac_out(rs & 7, val, svga->ramdac, svga);
@@ -8838,7 +8931,10 @@ mga_athena_tvp3020_gpio(uint8_t oe, uint8_t data, void *priv)
 {
     mystique_t *mystique = (mystique_t *) priv;
 
-    svga_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    if (mystique->core)
+        vgacore_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
+    else
+        svga_set_ramdac_type(&mystique->svga, ((oe & data) & 0x01) ? RAMDAC_8BIT : RAMDAC_6BIT);
 }
 
 static uint8_t
@@ -8866,6 +8962,8 @@ mga_athena_aux_write(mystique_t *mystique, int idx, uint8_t val)
         default:
             break;
     }
+    if (mystique->core)
+        vgacore_catch_up(svga);
     mystique->athena.aux[idx] = val;
     if (old == val)
         return;
@@ -8878,6 +8976,7 @@ mga_athena_aux_write(mystique_t *mystique, int idx, uint8_t val)
             break;
         case 0x0a: /* CRTC extended address */
         case 0x0d: /* interlace support */
+            mga_athena_recalc_banks(mystique);
             svga->fullchange = svga->monitor->mon_changeframecount;
             svga_recalctimings(svga);
             break;
@@ -8911,6 +9010,11 @@ mga_athena_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t     old;
 
     ATHENA_DBG(mystique, "io out %03x %02x\n", addr, val);
+
+    if (mystique->core) {
+        mga_athena_core_out(mystique, addr, val);
+        return;
+    }
 
     if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -8982,6 +9086,9 @@ mga_athena_in(uint16_t addr, void *priv)
 {
     mystique_t *mystique = (mystique_t *) priv;
     svga_t     *svga     = &mystique->svga;
+
+    if (mystique->core)
+        return mga_athena_core_in(mystique, addr);
 
     if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr < 0x3de) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -9071,7 +9178,12 @@ mga_athena_host_read(mystique_t *mystique, uint32_t addr)
                 fifocount = 32;
             return 0x21000000 | fifocount | (FIFO_EMPTY ? 0x200 : ((FIFO_ENTRIES >= 32) ? 0x100 : 0));
         case 0x14: /* STATUS */
-            return (mystique->athena.status & 0x07) | ((svga->cgastat & 8) ? ATHENA_STATUS_VSYNCSTS : 0) |
+            /* An IDUMP just sent starts at once on the chip; here it waits for the FIFO thread, which
+               is woken late. NT 4.0's driver reads STATUS seven times after a one-dword IDUMP and
+               takes a set dwgengsts for a failed dump (1000 retries, then garbage). */
+            if ((mystique->athena.opmode & (ATHENA_OPMODE_DMAMOD | ATHENA_OPMODE_PSEUDODMA)) == (ATHENA_OPMODE_DMAMOD | ATHENA_OPMODE_PSEUDODMA))
+                wait_fifo_idle(mystique);
+            return (mystique->athena.status & 0x07) | ((mystique->core ? vgacore_vretrace(svga) : (svga->cgastat & 8)) ? ATHENA_STATUS_VSYNCSTS : 0) |
                    (mga_athena_busy(mystique) ? STATUS_DWGENGSTS : 0);
         case 0x1c: /* IEN */
             return mystique->athena.ien;
@@ -9115,6 +9227,8 @@ mga_athena_host_write(mystique_t *mystique, uint32_t addr, uint8_t val)
     uint32_t old;
     int      wren = !!(mystique->athena.test & ATHENA_TEST_ROBITWREN);
 
+    if (mystique->core && ((addr & 0xf0) == 0x50)) /* CONFIG and CRTC_CTRL change the picture */
+        vgacore_catch_up(svga);
     switch (addr & 0xff) {
         case 0x00:
         case 0x01:
@@ -9575,6 +9689,8 @@ mga_athena_recalctimings(svga_t *svga)
     svga->disable_blink = (svga->bpp > 4);
 }
 
+#include "vid_mga_athena_core.c" /* Beige: these boards on the new VGA core */
+
 static void *
 mga_athena_init(const device_t *info)
 {
@@ -9679,6 +9795,9 @@ mga_athena_init(const device_t *info)
     mystique->ddc     = ddc_init(i2c_gpio_get_bus(mystique->i2c_ddc));
 
     mystique->dwgreg.plnwt = 0xffffffff;
+
+    if (!vgacore_legacy_forced())
+        mga_athena_core_init(mystique);
 
     return mystique;
 }
@@ -10055,9 +10174,15 @@ mystique_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
         case 0x40:
             mystique->pci_regs[0x40] = val & ((mystique->type == MGA_G200) ? 0x7f : 0x3f);
             break;
-        case 0x41:
+        case 0x41: {
+            const uint8_t old = mystique->pci_regs[0x41];
+
             mystique->pci_regs[0x41] = val;
+            /* Beige: interleave counts in the display's pitch and start */
+            if (mystique->core && ((old ^ val) & (OPTION_INTERLEAVE >> 8)))
+                svga_recalctimings(&mystique->svga);
             break;
+        }
         case 0x42:
             mystique->pci_regs[0x42] = val & ((mystique->type == MGA_G200) ? 0x5f : 0x1f);
             break;
@@ -10391,6 +10516,11 @@ mystique_init(const device_t *info)
 
     mystique->dwgreg.plnwt = 0xffffffff;
 
+    /* Beige: the display on the new VGA core, unless the old one is asked for */
+    mystique->core = !vgacore_legacy_forced();
+    if (mystique->core)
+        mystique_core_init(mystique);
+
     /* Beige: the G100/G200 video-in port, CODEC interface and what plugs on them */
     if ((mystique->type == MGA_G100) || (mystique->type == MGA_G200)) {
         mga_vin_host_t host = { 0 };
@@ -10426,6 +10556,7 @@ mystique_close(void *priv)
     free(mystique->gpu_snap);
     free(mystique->gpu_spans);
 
+    vgacore_close(&mystique->svga); /* Beige */
     svga_close(&mystique->svga);
 
     mga_vin_close(mystique->vin); /* Beige */
@@ -10494,6 +10625,8 @@ mystique_force_redraw(void *priv)
     mystique_t *mystique = (mystique_t *) priv;
 
     mystique->svga.fullchange = mystique->svga.monitor->mon_changeframecount;
+    if (mystique->svga.vgacore)
+        vgacore_invalidate(&mystique->svga);
 }
 
 static const device_config_t mystique_config[] = {

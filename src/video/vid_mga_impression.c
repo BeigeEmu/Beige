@@ -97,6 +97,8 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
+#include "vid_mga_crtc.h"
 #include <beige/vid_pc98_wab.h>
 
 #define ROM_IMPRESSION_PLUS     "roms/video/matrox/mga_impression_plus_v36p.bin"
@@ -326,6 +328,11 @@ typedef struct athena_t {
     uint32_t zmask;
 
     uint32_t log_unhandled;
+
+    /* Beige: on the new VGA core (vid_mga_impression_core.c); the frame the cursor was last latched
+       in, and the TVP3026's index register. */
+    int     core, core_frame;
+    uint8_t core_dac_idx;
 } athena_t;
 
 static video_timings_t timing_athena_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -386,6 +393,9 @@ dither5(int c, int off)
 }
 
 static void     athena_recalc_mapping(athena_t *athena);
+static void     athena_core_out(athena_t *athena, uint16_t addr, uint8_t val);
+static uint8_t  athena_core_in(athena_t *athena, uint16_t addr);
+static void     athena_core_ramdac_out(athena_t *athena, uint16_t port, int rs2, int rs3, uint8_t val);
 static void     athena_dwg_write(athena_t *athena, uint32_t addr, uint32_t val);
 static void     athena_iload_data(athena_t *athena, uint32_t val);
 static uint32_t athena_idump_data(athena_t *athena);
@@ -517,7 +527,9 @@ athena_ramdac_out(athena_t *athena, uint16_t port, int rs2, int rs3, uint8_t val
 {
     svga_t *svga = &athena->svga;
 
-    if (athena->is_e11)
+    if (athena->core)
+        athena_core_ramdac_out(athena, port, rs2, rs3, val);
+    else if (athena->is_e11)
         bt48x_ramdac_out(port, rs2, rs3, val, svga->ramdac, svga);
     else
         tvp3026_ramdac_out(port, rs2, rs3, val, svga->ramdac, svga);
@@ -533,11 +545,76 @@ athena_ramdac_in(athena_t *athena, uint16_t port, int rs2, int rs3)
     return tvp3026_ramdac_in(port, rs2, rs3, svga->ramdac, svga);
 }
 
+/* The auxiliary register the index names (3DFh). */
+static void
+athena_aux_out(athena_t *athena, uint8_t val)
+{
+    svga_t *svga = &athena->svga;
+
+    athena_log(athena, LOG_REGS, "Athena: AUX[%02X] = %02X\n", athena->aux_idx, val);
+    switch (athena->aux_idx) {
+        case 0x05: /* trap flag, read only */
+        case 0x06: /* CRTC FIFO read */
+        case 0x07: /* aux input 1 */
+        case 0x08: /* aux input 2 */
+            break;
+        default:
+            athena->aux[athena->aux_idx] = val;
+            break;
+    }
+    switch (athena->aux_idx) {
+        case 0x01:
+        case 0x09:
+        case 0x0c:
+        case 0x0a:
+            svga->read_bank = svga->write_bank = mga_athena_vga_bank(svga, athena->aux);
+            svga_recalctimings(svga);
+            break;
+        case 0x0d:
+            svga_recalctimings(svga);
+            break;
+        default:
+            break;
+    }
+}
+
+static uint8_t
+athena_aux_in(athena_t *athena)
+{
+    uint8_t ret;
+
+    switch (athena->aux_idx) {
+        case 0x05:
+        case 0x06:
+            ret = 0x00;
+            break;
+        case 0x07:
+            /* Monitor sense 11 on the real board. */
+            ret = 0xc0;
+            break;
+        case 0x08:
+            /* Revision code 101, memory config 00, display type 111,
+               as read from a real IS-ATHENA R2. */
+            ret = 0xa7;
+            break;
+        default:
+            ret = athena->aux[athena->aux_idx];
+            break;
+    }
+    athena_log(athena, LOG_ALL, "Athena: AUX[%02X] read %02X\n", athena->aux_idx, ret);
+    return ret;
+}
+
 static void
 athena_vga_out(uint16_t addr, uint8_t val, athena_t *athena)
 {
     svga_t *svga = &athena->svga;
     uint8_t old;
+
+    if (athena->core) {
+        athena_core_out(athena, addr, val);
+        return;
+    }
 
     /* The auxiliary index/data ports stay at 3DEh/3DFh in both modes. */
     if ((addr != 0x3de) && (addr != 0x3df) && ((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
@@ -585,31 +662,7 @@ athena_vga_out(uint16_t addr, uint8_t val, athena_t *athena)
             athena->aux_idx = val & 0x0f;
             return;
         case 0x3df:
-            athena_log(athena, LOG_REGS, "Athena: AUX[%02X] = %02X\n", athena->aux_idx, val);
-            switch (athena->aux_idx) {
-                case 0x05: /* trap flag, read only */
-                case 0x06: /* CRTC FIFO read */
-                case 0x07: /* aux input 1 */
-                case 0x08: /* aux input 2 */
-                    break;
-                default:
-                    athena->aux[athena->aux_idx] = val;
-                    break;
-            }
-            switch (athena->aux_idx) {
-                case 0x01:
-                case 0x09:
-                case 0x0c:
-                    svga->read_bank = svga->write_bank = (athena->aux[0x09] & 0x0f) << 16;
-                    svga_recalctimings(svga);
-                    break;
-                case 0x0a:
-                case 0x0d:
-                    svga_recalctimings(svga);
-                    break;
-                default:
-                    break;
-            }
+            athena_aux_out(athena, val);
             return;
 
         default:
@@ -626,7 +679,9 @@ static uint8_t
 athena_vga_in(uint16_t addr, athena_t *athena)
 {
     svga_t *svga = &athena->svga;
-    uint8_t ret;
+
+    if (athena->core)
+        return athena_core_in(athena, addr);
 
     /* The auxiliary index/data ports stay at 3DEh/3DFh in both modes. */
     if ((addr != 0x3de) && (addr != 0x3df) && ((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
@@ -647,26 +702,7 @@ athena_vga_in(uint16_t addr, athena_t *athena)
         case 0x3de:
             return athena->aux_idx;
         case 0x3df:
-            switch (athena->aux_idx) {
-                case 0x05:
-                case 0x06:
-                    ret = 0x00;
-                    break;
-                case 0x07:
-                    /* Monitor sense 11 on the real board (the spec says 00). */
-                    ret = 0xc0;
-                    break;
-                case 0x08:
-                    /* Revision code 101, memory config 00, display type 111,
-                       as read from a real IS-ATHENA R2. */
-                    ret = 0xa7;
-                    break;
-                default:
-                    ret = athena->aux[athena->aux_idx];
-                    break;
-            }
-            athena_log(athena, LOG_ALL, "Athena: AUX[%02X] read %02X\n", athena->aux_idx, ret);
-            return ret;
+            return athena_aux_in(athena);
 
         default:
             break;
@@ -876,6 +912,8 @@ athena_recalc_mapping(athena_t *athena)
     svga_t  *svga = &athena->svga;
     uint32_t base;
     int      enable;
+
+    svga->read_bank = svga->write_bank = mga_athena_vga_bank(svga, athena->aux); /* GR05 bit 6 has a say */
 
     if (athena->is_e11) {
         /* ATLSXX/VATLSXX select a 16 KB Power Graphic aperture. The NEC
@@ -2258,7 +2296,7 @@ athena_host_read_b(athena_t *athena, uint32_t addr)
             break;
         case REG_STATUS:
             val = athena->istat & 7;
-            if (athena->svga.cgastat & 8)
+            if (athena->core ? vgacore_vretrace(&athena->svga) : (athena->svga.cgastat & 8))
                 val |= 8;
             /* During IDUMP the engine runs ahead of the host into the bus
                FIFO, so it reports idle while the last dword is still to be
@@ -2358,6 +2396,8 @@ athena_host_write_b(athena_t *athena, uint32_t addr, uint8_t val)
             break;
         case REG_CONFIG:
             old = athena->config;
+            if (athena->core)
+                vgacore_catch_up(&athena->svga);
             /* config<1:0>, 200MHz, misc, nodubic<1:0>, biosen, vgaen, levelirq, expdev are
                writable (SXCI sets nodubic<0> on a real board, which reads 0A000310). */
             athena->config = (athena->config & ~(mask & 0x00010e3f)) | (v & 0x00010e3f);
@@ -2381,6 +2421,8 @@ athena_host_write_b(athena_t *athena, uint32_t addr, uint8_t val)
             break;
         case REG_CRTC_CTRL:
             old               = athena->crtc_ctrl;
+            if (athena->core)
+                vgacore_catch_up(&athena->svga);
             athena->crtc_ctrl = (athena->crtc_ctrl & ~mask) | v;
             if (old != athena->crtc_ctrl) {
                 athena_log(athena, LOG_REGS, "Athena: CRTC_CTRL %08X\n", athena->crtc_ctrl);
@@ -2730,6 +2772,8 @@ e11_reset(void *priv)
     e11_output(a, 0);
 }
 
+#include "vid_mga_impression_core.c" /* Beige: the display on the new VGA core */
+
 static void *
 athena_init(const device_t *info)
 {
@@ -2848,6 +2892,9 @@ athena_init(const device_t *info)
         pci_add_card(PCI_ADD_NORMAL, athena_pci_read, athena_pci_write, athena, &athena->pci_slot);
     }
 
+    if (!vgacore_legacy_forced())
+        athena_core_init(athena);
+
     athena_recalc_mapping(athena);
 
     athena_log(athena, LOG_SUMMARY, "Athena: %s, %d MB, window %s%05X, VD straps %08X%08X\n",
@@ -2877,6 +2924,7 @@ athena_close(void *priv)
 
     if (athena->is_e11)
         io_removehandler(0xfa2, 2, e11_in, NULL, NULL, e11_out, NULL, NULL, athena);
+    vgacore_close(&athena->svga); /* Beige */
     svga_close(&athena->svga);
     free(athena->ztag);
     free(athena);
@@ -2896,6 +2944,8 @@ athena_force_redraw(void *priv)
     athena_t *athena = (athena_t *) priv;
 
     athena->svga.fullchange = athena->svga.monitor->mon_changeframecount;
+    if (athena->svga.vgacore)
+        vgacore_invalidate(&athena->svga);
 }
 
 static const device_config_t athena_config[] = {

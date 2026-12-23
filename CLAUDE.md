@@ -4499,6 +4499,26 @@ v1aud-dos`, F8 ->
   reads step the core's DAC address back and on again. Old-core bug: VESA 105h (1024x768 interlaced) black below line 512.
   Windows 98 SE with Weitek's p9x00 2.24 at 800x600x8/32 and 1024x768x16 the same on both cores. Tests: P9100.VgaCore,
   P9100.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Weitek P9100 2026-12-22.md`.
+  2026-12-23 (branch `vga-matrox`): the Matrox cards on the core. The Mystique family (Millennium 2064W, Mystique
+  1064SG/220, Millennium II 2164W, G100, G200; `vid_mga_core.c`, included by `vid_mga.c`) and the DUBIC-less boards (Ultima,
+  Ultima Plus = Atlas/Athena: `vid_mga_athena_core.c`; Impression Plus, PC-9821A-E11: `vid_mga_impression_core.c`; their
+  CRTC rules shared in `vid_mga_crtc.h`); `mystique->core`. Power Graphic mode is `ext.fb` (pitch, start, maxscan and
+  XZOOMCTRL zoom, interlace from the CRTC and CRTCEXT; from the 1064SG on a new start counts from the next line, through
+  `fb_latch`); VGA mode is the core's own, CRTCEXT4 the bank. The card raises its own vertical interrupt (`VGACORE_NO_IRQ`).
+  High colour through the palette is `hicolor_lut` 1 on the TVP3026, 3 on Matrox's DAC (new: each 5/6-bit field through the
+  entry of that number). In Power Graphic mode the A0000h window is direct access (new core option `ext.direct`: no bit
+  mask, map mask, write or read modes): the Millennium II's and G100's BIOSes leave the line's length in GR08 at 1280x1024
+  and up, and the old core lost the masked bits. The G200's CRTCEXT7 keeps only bit 0 and CRTCEXT6 bits 77h (both cores): its
+  BIOS writes A0h there and refuses every VESA mode if it reads back. 800x600 modes 6Ah/102h blank from their last character
+  (`spare_disp`). On ISA and VLB boards the Power Graphic window sits at AC000h while the VGA is off or at B0000h: a DOS
+  program that fills A0000h-AFFFFh in text mode writes the card's registers. The Ultima boards on both cores: ports 3B0h-3DFh
+  only while CONFIG `vgaen` is set (Matrox's MGA.VXD tests 3C4h before it switches to VGA: DOS boxes stayed blank), and a
+  STATUS read in DMA BLIT Read mode waits for the FIFO (NT4's driver takes busy after a one-dword IDUMP for a failure).
+  Athena VGA modes (`mga_athena_crtc_vga()`): with HR256 the address counter counts 8 pixels (MGAVESA.COM's 100h-105h),
+  CR02 = CR01 keeps the last character, and outside the 256-colour modes the page register's bits 3:2 pick the 64 KB page
+  (`mga_athena_vga_bank()`, both cores: 104h had no rows from 512 down). The old core draws 100h, 101h, 103h, 104h wrong.
+  Tests: MGA.VgaCore, MGA.ImpressionCore and
+  their .OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Matrox 2026-12-23.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

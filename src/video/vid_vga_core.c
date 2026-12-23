@@ -305,6 +305,18 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
                                                 : (c->ext.hicolor_rgb ? makecol32(b[0], b[1], b[2]) : makecol32(b[2], b[1], b[0])));
         return (c->ext.hicolor == 15) ? video_15to32[v] : video_16to32[v];
     }
+    if ((c->ext.hicolor_lut == 3) && (c->ext.hicolor < 24)) {
+        /* Each LUT indexed by its field's own value (the Matrox DACs' gamma, XMISCCTRL RAMCS). */
+        if (c->ext.hicolor == 16) {
+            ri = (v >> 11) & 0x1f;
+            gi = (v >> 5) & 0x3f;
+        } else {
+            ri = (v >> 10) & 0x1f;
+            gi = (v >> 5) & 0x1f;
+        }
+        bi = v & 0x1f;
+        return (svga->pallook[ri] & 0xff0000) | (svga->pallook[gi] & 0x00ff00) | (svga->pallook[bi] & 0x0000ff);
+    }
     if (c->ext.hicolor >= 24) {
         ri = b[(c->ext.hicolor_rgb == 3) ? 3 : ((c->ext.hicolor_rgb == 2) ? 1 : (c->ext.hicolor_rgb ? 0 : 2))];
         gi = b[(c->ext.hicolor_rgb == 3) ? 2 : ((c->ext.hicolor_rgb == 2) ? 0 : 1)];
@@ -588,9 +600,11 @@ beam_hc(svga_t *svga)
 static inline uint32_t
 fb_row(const vgacore_t *c)
 {
+    const uint32_t rep = (c->ext.fb_rep > 1) ? (uint32_t) c->ext.fb_rep : 1;
+
     if (c->ext.ilace)
-        return (((uint32_t) c->vc << 1) | (uint32_t) c->field) >> (c->ext.fb_half ? 1 : 0);
-    return (uint32_t) c->vc >> ((c->dscan || c->ext.fb_half) ? 1 : 0);
+        return ((((uint32_t) c->vc << 1) | (uint32_t) c->field) >> (c->ext.fb_half ? 1 : 0)) / rep;
+    return ((uint32_t) c->vc >> ((c->dscan || c->ext.fb_half) ? 1 : 0)) / rep;
 }
 
 /* The byte address a frame buffer line starts at: from the latched start, or with ext.fb_split from
@@ -994,7 +1008,7 @@ vgacore_recalctimings(svga_t *svga)
     /* Output pixels per character; the display halved when it is pixel
        doubled and the user turned doubling off, and when a high colour DAC
        makes a pixel of two dots (but 320x200 stays doubled both ways). */
-    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8))));
+    c->half_out = c->ext.half_dots || (c->ext.hicolor && (c->ext.pix8 != 3) && !c->ext.dot_skip && !(cr[0x09] & 0x9f)) || (disable_doubling && ((c->dot_div >= 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8))));
     dpc         = c->dots * c->dot_div;
     p->vdouble  = !disable_doubling && ((ega && !(svga->miscout & 0x80) && (c->ega_monitor != VGACORE_MON_MD)) ||
                                        (c->ext.vdouble && !c->ext.ilace));
@@ -1116,7 +1130,7 @@ vgacore_recalctimings(svga_t *svga)
     svga->linedbl          = c->dscan;
     svga->char_width       = c->dots;
     svga->interlace        = c->ext.ilace;
-    svga->lowres           = (c->dot_div == 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.half_dots && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8));
+    svga->lowres           = (c->dot_div >= 2) || (!ega && !c->ext.pix8 && !c->ext.pix4p && !c->ext.half_dots && !c->ext.fb && ((svga->attrregs[0x10] & 0x40) || c->ext.col8));
     svga->vertical_linedbl = 0;
     svga->x_add = svga->left_overscan = c->act_x;
     svga->y_add            = c->act_y;
@@ -1891,8 +1905,12 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
             b += m * 8 * bpp;
             o += m << 3;
         } else {
-            for (int i = 0; i < (m << 3); i++, b += bpp, o += 2)
-                o[0] = o[1] = hicolor_rgb(svga, c, b);
+            for (int i = 0; i < (m << 3); i++, b += bpp) {
+                const uint32_t col = hicolor_rgb(svga, c, b);
+
+                for (int j = 0; j < c->dot_div; j++)
+                    *o++ = col;
+            }
         }
         p->last_idx = b[-1];
         k += m;
@@ -2322,11 +2340,11 @@ draw_chars(svga_t *svga, int h0, int h1)
                             ib[col * dpc + j] = a[j] & pm;
                     }
                 } else {
-                    for (int j = 0; j < D; j++)
-                        o[j << 1] = o[(j << 1) + 1] = pal[a[j] & pm];
+                    for (int j = 0; j < dpc; j++)
+                        o[j] = pal[a[j / c->dot_div] & pm];
                     if (ib) {
-                        for (int j = 0; j < D; j++)
-                            ib[col * dpc + (j << 1)] = ib[col * dpc + (j << 1) + 1] = a[j] & pm;
+                        for (int j = 0; j < dpc; j++)
+                            ib[col * dpc + j] = a[j / c->dot_div] & pm;
                     }
                 }
                 p->last_idx = a[D - 1];
@@ -2344,14 +2362,10 @@ draw_chars(svga_t *svga, int h0, int h1)
                             b = ser_get(svga, c, k + 1);
                         idx = b[s - D];
                     }
-                    if (c->dot_div == 2) {
-                        o[j << 1] = o[(j << 1) + 1] = pal[idx & pm];
+                    for (int i = 0; i < c->dot_div; i++) {
+                        o[j * c->dot_div + i] = pal[idx & pm];
                         if (ib)
-                            ib[col * dpc + (j << 1)] = ib[col * dpc + (j << 1) + 1] = idx & pm;
-                    } else {
-                        o[j] = pal[idx & pm];
-                        if (ib)
-                            ib[col * dpc + j] = idx & pm;
+                            ib[col * dpc + j * c->dot_div + i] = idx & pm;
                     }
                 }
                 p->last_idx = idx;
@@ -3790,6 +3804,10 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
     t->data = ((t->sr_on ? 1 : 0) | t->fn | t->wm | (gr[0x08] ^ 0xff)) ? DATA_FULL : DATA_CPU;
     if (t->data && (t->addr < PATH_PLANAR))
         t->addr = PATH_SLOW;
+    if (c->ext.direct) {
+        t->addr = t->raddr = PATH_C4P;
+        t->data = DATA_CPU;
+    }
 }
 
 static inline const vgacore_path_t *

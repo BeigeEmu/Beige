@@ -732,6 +732,57 @@ if(BUILD_TESTING)
     add_test(NAME S3.SavageCore.OldCore COMMAND savage_core_tests legacy)
     set_tests_properties(S3.SavageCore S3.SavageCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Matrox cards on the new VGA core: the Millennium, Mystique, Mystique 220, Millennium II, G100 and
+    # G200 (Power Graphic modes against the old code and the memory, start and offset, CRTCEXT, vertical and
+    # horizontal zoom, interlace, gamma, both kinds of pointer, the G200's scaler, STATUS and INTA, the
+    # registers' ports, mode 13h) and the Atlas and Athena boards (also the auxiliary registers, HR256, the
+    # line compare, the VRAM window, the Bt485's and TVP3020's cursors).
+    add_executable(mga_core_tests
+        vid_mga_core_test.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/ramdac/vid_ramdac_tvp3020.c
+        ../../src/video/ramdac/vid_ramdac_tvp3026.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(mga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(mga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME MGA.VgaCore COMMAND mga_core_tests)
+    add_test(NAME MGA.VgaCore.OldCore COMMAND mga_core_tests legacy)
+    set_tests_properties(MGA.VgaCore MGA.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The Impression Plus and NEC's PC-9821A-E11: the same file's Athena tests on vid_mga_impression.c.
+    add_executable(mga_impression_core_tests
+        vid_mga_impression_core_test.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/ramdac/vid_ramdac_tvp3026.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(mga_impression_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(mga_impression_core_tests PRIVATE m)
+    endif()
+    add_test(NAME MGA.ImpressionCore COMMAND mga_impression_core_tests)
+    add_test(NAME MGA.ImpressionCore.OldCore COMMAND mga_impression_core_tests legacy)
+    set_tests_properties(MGA.ImpressionCore MGA.ImpressionCore.OldCore PROPERTIES TIMEOUT 300)
+
     # The Alliance ProMotion cards (6410, 6422, AT3D, the Voodoo Rush's AT25) on the new VGA core:
     # the extended modes against the old code and the memory, CR1A-CR1D, the clocks, the pointer,
     # banks and sizing, the marks (the Rush's 3D chip included), the interrupt, the 20C498.

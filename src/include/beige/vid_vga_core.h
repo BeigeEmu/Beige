@@ -127,7 +127,7 @@ typedef struct vgacore_t {
     int vsync_end;          /* compared on 4 bits */
     int line_compare;
     int dots;               /* dots per character: 8 or 9 (a card's timing_hook: 6 to 10) */
-    int dot_div;            /* 1 or 2 (SR01 bit 3) */
+    int dot_div;            /* 1 or 2 (SR01 bit 3); a card's timing_hook: 4 too (Matrox's zoom) */
     double dot_clock;       /* Hz */
     int    bad_clock_logged; /* a non-finite or absurd clock was reported */
 
@@ -232,7 +232,7 @@ typedef struct vgacore_t {
                                  low byte (blue) first; a byte is a dot with pix8, two without */
         int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue; 3 (32): a byte that does
                                  not show, then blue, green, red */
-        int      hicolor_lut; /* ... each part of it through the palette (gamma correction); 2: indexed by the field widened by repeating its top bits */
+        int      hicolor_lut; /* ... each part of it through the palette (gamma correction); 2: indexed by the field widened by repeating its top bits; 3: by the field's own value (Matrox) */
         int      hicolor_mix; /* ... 15: pixels with bit 15 set are palette entries, the number in their low byte */
         int      lut_base;    /* the palette entries the DAC looks up start here (0 or 256: the Banshee's 512-entry CLUT,
                                  vidProcCfg DESKTOP_CLUT_SEL) */
@@ -249,6 +249,8 @@ typedef struct vgacore_t {
                                  (a card whose frame buffer is the VGA CRTC's, NVIDIA's packed modes) */
         int      fb_half;     /* ... and each of its lines shows on two scanlines, as with dscan, whatever CR09 says (the
                                  Banshee's vidProcCfg half mode) */
+        int      fb_rep;      /* ... and each shows on so many scanlines, on top of dscan or fb_half (0 and 1: one; the
+                                 Matrox chips' vertical zoom, CR09 bits 0-4 + 1) */
         int      fb_swap;     /* ... and the display reads byte b of it from b ^ fb_swap within its 32-bit word (1-3): the
                                  Verite's RISC keeps pixels big-endian in a little-endian word (3 at 8 bpp, 2 at 16) */
         int      fb_mapped;   /* ... and every 32-bit word of it is read where the card's fb_map hook says (the Rage
@@ -266,6 +268,9 @@ typedef struct vgacore_t {
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      packed;      /* chain 4 and doubleword mode pack, as VGACORE_PACKED_C4 (a card that reaches memory
                                  linearly in some modes only) */
+        int      direct;      /* ... and the CPU's window is that memory's bytes: the map mask, the bit mask, the write and
+                                 read modes, set/reset, rotation and logic functions have no part in it (with chain4 and
+                                 packed: the Matrox chips' Power Graphic mode) */
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
         int      mem_org;     /* VGACORE_ORG_* */
