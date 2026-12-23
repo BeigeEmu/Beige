@@ -91,11 +91,24 @@ mga_marks_age(svga_t *svga)
         vgacore_invalidate(svga);
 }
 
+/* The CPU's page in the VGA window (auxiliary 09h). With HR256 (01h bit 3) or a 256-colour shift mode
+   (GR05 bit 6) it is a 64 KB page, whose bit 0 CPU A16 select (01h bit 2) replaces.
+   Otherwise 18-bit addressing (0Ah bit 4) makes its bits 3:2 the plane address's 17:16, as
+   MGAVESA.COM uses them in mode 104h. */
+static inline uint32_t
+mga_athena_vga_bank(const svga_t *svga, const uint8_t *aux)
+{
+    if ((aux[0x01] & 0x08) || (svga->gdcreg[5] & 0x40))
+        return (uint32_t) (aux[0x09] & ((aux[0x01] & 0x04) ? 0x0e : 0x0f)) << 16;
+    return (aux[0x0a] & 0x10) ? ((uint32_t) (aux[0x09] & 0x0c) << 14) : 0;
+}
+
 /* The VGA, with the auxiliary registers' extensions. */
 static inline void
 mga_athena_crtc_vga(svga_t *svga, const uint8_t *aux)
 {
-    vgacore_t *c = (vgacore_t *) svga->vgacore;
+    vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    const int  hr256 = (aux[0x01] & 0x08) && (svga->gdcreg[5] & 0x40);
 
     /* Extended page enable: address bits 16 and 17 take the place of 0 and 1. */
     c->ext.c4_a16 = aux[0x01] & 0x01;
@@ -105,10 +118,13 @@ mga_athena_crtc_vga(svga_t *svga, const uint8_t *aux)
         c->ext.cursor_hi = (uint32_t) (aux[0x0a] & 0x0c) << 14;
     } else
         c->ext.mem_256k = 1;
-    /* HR256: 256 colours at a pixel a dot. */
-    if ((aux[0x01] & 0x08) && (svga->gdcreg[5] & 0x40)) {
-        c->ext.pix8  = 1;
-        c->ext.dword = 1;
+    /* HR256: 256 colours at a pixel a dot, the address counter counting 8 of them (its
+       bit 7 is 1024 pixels; MGAVESA.COM sets 640 a line with an offset of 28h, and starts by 8). */
+    if (hr256) {
+        c->ext.pix8        = 1;
+        c->ext.dword       = 1;
+        c->ext.row_mul     = 4;
+        c->ext.start_shift = 1;
     }
     /* MGAVESA.COM's mode 105h starts blanking with its 128th and last character (CR01 = CR02 = 7Fh):
        that one stays shown, as on the later cards (inferred). */
@@ -117,8 +133,8 @@ mga_athena_crtc_vga(svga_t *svga, const uint8_t *aux)
     /* Interlace: the offset register holds two lines, and an inverted address bit is the odd field's
        line. */
     if (aux[0x0d] & 0x40) {
-        c->ext.ilace    = 1;
-        c->ext.row_step = svga->crtc[0x13];
+        c->ext.ilace   = 1;
+        c->ext.row_mul = hr256 ? 2 : 1;
     }
 }
 

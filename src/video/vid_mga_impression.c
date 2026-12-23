@@ -566,10 +566,10 @@ athena_aux_out(athena_t *athena, uint8_t val)
         case 0x01:
         case 0x09:
         case 0x0c:
-            svga->read_bank = svga->write_bank = (athena->aux[0x09] & 0x0f) << 16;
+        case 0x0a:
+            svga->read_bank = svga->write_bank = mga_athena_vga_bank(svga, athena->aux);
             svga_recalctimings(svga);
             break;
-        case 0x0a:
         case 0x0d:
             svga_recalctimings(svga);
             break;
@@ -912,6 +912,8 @@ athena_recalc_mapping(athena_t *athena)
     svga_t  *svga = &athena->svga;
     uint32_t base;
     int      enable;
+
+    svga->read_bank = svga->write_bank = mga_athena_vga_bank(svga, athena->aux); /* GR05 bit 6 has a say */
 
     if (athena->is_e11) {
         /* ATLSXX/VATLSXX select a 16 KB Power Graphic aperture. The NEC

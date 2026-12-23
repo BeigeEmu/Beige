@@ -2262,7 +2262,7 @@ test_athena_vga(void)
     BOTH(athena_mode13());
     BOTH(aux(1, 0x09));
     BOTH(aux(0x0a, 0x10));
-    BOTH(crtc(0x13, 0x50));
+    BOTH(crtc(0x13, 0x28)); /* the counter counts 8 pixels: what MGAVESA.COM sets for 640 */
     BOTH(crtc(0x09, 0x40));
     window_fill(640 * 400);
     run_frames(2);
@@ -2289,8 +2289,8 @@ test_athena_vga(void)
     crtc(0x12, 0xc7);
     crtc(0x15, 0xc8);
     crtc(0x16, 0xd8);
-    crtc(0x13, 0xa0);
     aux(0x0d, 0x44);
+    crtc(0x13, 0x50); /* after the interlace bit: it counts all the same */
     run_frames(4);
     CHECK(core()->act_h == 400, "interlaced HR256: %d lines", core()->act_h);
     bad = 0;
@@ -2300,6 +2300,27 @@ test_athena_vga(void)
                 CHECK(0, "interlaced HR256: %d,%d %06x not %06x", x, y, pixel(x, y), pal(pat((uint32_t) (y * 640 + x))));
     checks++;
     aux(0x0d, 0);
+    /* The start address counts 8 pixels too: line 3, pixel 16. */
+    crtc(0x13, 0x28);
+    crtc(0x0d, 3 * 80 + 2);
+    run_frames(2);
+    CHECK(pixel(5, 0) == pal(pat(3 * 640 + 16 + 5)), "HR256: start address 242 shows %06x not %06x", pixel(5, 0), pal(pat(3 * 640 + 21)));
+    crtc(0x0d, 0);
+    /* 16 colours: the page is bits 3:2 with 18-bit addressing, as MGAVESA.COM's 104h has it, else none. */
+    aux(1, 0x01);
+    seq(4, 0x06);
+    gdc(5, 0x00);
+    for (int hi = 1; hi >= 0; hi--) {
+        aux(0x0a, hi ? 0x10 : 0x00);
+        aux(9, 0x00);
+        wr(0xa0000 + 0x1234, 0x5a, 1);
+        aux(9, 0x04);
+        wr(0xa0000 + 0x1234, 0xa5, 1);
+        CHECK(rd(0xa0000 + 0x1234, 1) == 0xa5, "16 colours, page 1: %02x", rd(0xa0000 + 0x1234, 1));
+        aux(9, 0x03);
+        CHECK(rd(0xa0000 + 0x1234, 1) == (hi ? 0x5a : 0xa5), "16 colours, page bits 1:0 (18-bit %d): %02x", hi, rd(0xa0000 + 0x1234, 1));
+    }
+    aux(9, 0);
     aux(1, 0);
 }
 

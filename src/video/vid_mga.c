@@ -8826,18 +8826,9 @@ mga_athena_cfg_write(mystique_t *mystique, int addr, uint8_t val)
 static void
 mga_athena_recalc_banks(mystique_t *mystique)
 {
-    svga_t  *svga = &mystique->svga;
-    uint32_t bank = 0;
+    svga_t *svga = &mystique->svga;
 
-    /* CPU page select (aux 09h): in effect with HR256 (aux 01h bit 3) or a 256-colour
-       shift mode (GR05 bit 6); CPU A16 select (aux 01h bit 2) replaces its bit 0. */
-    if ((mystique->athena.aux[1] & 0x08) || (svga->gdcreg[5] & 0x40)) {
-        bank = (mystique->athena.aux[9] & 0x0f) << 16;
-        if (mystique->athena.aux[1] & 0x04)
-            bank &= ~0x10000;
-    }
-    svga->read_bank  = bank;
-    svga->write_bank = bank;
+    svga->read_bank = svga->write_bank = mga_athena_vga_bank(svga, mystique->athena.aux);
 }
 
 static void
@@ -8985,6 +8976,7 @@ mga_athena_aux_write(mystique_t *mystique, int idx, uint8_t val)
             break;
         case 0x0a: /* CRTC extended address */
         case 0x0d: /* interlace support */
+            mga_athena_recalc_banks(mystique);
             svga->fullchange = svga->monitor->mon_changeframecount;
             svga_recalctimings(svga);
             break;
