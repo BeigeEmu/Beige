@@ -123,14 +123,16 @@ nv4_core_timing(svga_t *svga)
         }
         /* The frame buffer from the PCRTC start, the attribute controller
            out of the path; direct colour through the palette as a gamma
-           ramp. */
+           ramp, which each 5/6-bit field indexes widened to 8 bits by
+           repeating its top bits (a field of all ones reads entry 255), as
+           on the NV3. */
         c->ext.fb          = 1;
         c->ext.fb_start    = nv4->pcrtc_start;
         c->ext.fb_step     = ((uint32_t) cr[0x13] | c->ext.row_hi) << 3;
         c->ext.fb_split    = 1; /* the VGA CRTC's own line compare */
         c->ext.pix8        = 3;
         c->ext.hicolor     = (bpp > 8) ? bpp : 0;
-        c->ext.hicolor_lut = (bpp > 8);
+        c->ext.hicolor_lut = (bpp > 8) ? 2 : 0;
         c->dots            = 8;
         /* The BIOSes' extended modes start blanking at the last displayed
            character (CR02 = CR01: 101h, 111h...); the old code showed the
