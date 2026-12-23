@@ -1905,8 +1905,12 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
             b += m * 8 * bpp;
             o += m << 3;
         } else {
-            for (int i = 0; i < (m << 3); i++, b += bpp, o += 2)
-                o[0] = o[1] = hicolor_rgb(svga, c, b);
+            for (int i = 0; i < (m << 3); i++, b += bpp) {
+                const uint32_t col = hicolor_rgb(svga, c, b);
+
+                for (int j = 0; j < c->dot_div; j++)
+                    *o++ = col;
+            }
         }
         p->last_idx = b[-1];
         k += m;

@@ -391,7 +391,7 @@ mystique_core_port(const mystique_t *mystique, uint16_t *addr)
     if ((*addr == 0x3de) || (*addr == 0x3df))
         return 1;
     if ((*addr & 0x3f0) == 0x3b0) {
-        *addr |= 0x60;
+        *addr ^= 0x60;
         return !colour && (*addr < 0x3de);
     }
     if ((*addr & 0x3f0) == 0x3d0)
@@ -641,8 +641,8 @@ mystique_core_init(mystique_t *mystique)
     svga_t    *svga = &mystique->svga;
     vgacore_t *c;
 
-    /* The vertical interrupt is the chip's own: it waits in STATUS (VSYNCPEN), which ICLEAR clears as
-       CR11 bit 4 does, and which the core's would not know of. */
+    /* The vertical interrupt is the chip's own: it waits in STATUS (VSYNCPEN) until CR11 bit 4 is
+       cleared (ICLEAR has no bit for it) and shares INTA with the other sources there. */
     vgacore_init(svga, VGACORE_NO_IRQ);
     c                    = (vgacore_t *) svga->vgacore;
     c->clock_hz          = mystique_core_clock;
