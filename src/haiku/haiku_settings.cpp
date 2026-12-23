@@ -27,9 +27,14 @@
 #include <Application.h>
 #include <Button.h>
 #include <CardLayout.h>
+#include <CheckBox.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
 #include <ScrollView.h>
+#include <StringView.h>
+
+#include <dirent.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -38,14 +43,20 @@
 
 #include "haiku_frontend.hpp"
 #include "haiku_icons.hpp"
+#include "haiku_modalwindow.hpp"
 #include "haiku_settings.hpp"
 #include "haiku_settings_common.hpp"
+#include "haiku_settings_storage.hpp"
+#include "haiku_speedlight.hpp"
 
 extern "C" {
 #include <beige/beige.h>
 #include <beige/config.h>
 #include <beige/device.h>
 #include <beige/machine.h>
+#include <beige/hdd.h>
+#include <beige/hdc.h>
+#include <beige/hdc_ide.h>
 #include <beige/version.h>
 }
 
@@ -71,6 +82,8 @@ static const struct {
     { "Floppy & CD-ROM drives", "floppy_and_cdrom_drives" },
     { "Other removable devices", "other_removable_devices" },
     { "Other peripherals", "other_peripherals" },
+    { "Modems", "modem" },
+    { "Integration", "Beige-green" },
 };
 
 static BBitmap *
@@ -138,6 +151,7 @@ SettingsWindow::SettingsWindow(BWindow *owner)
               B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS | B_CLOSE_ON_ESCAPE)
     , owner(owner)
     , finished(false)
+    , soft(false)
 {
     /* Without an owner (settings-only mode, -S) it is an ordinary window
        and quits the application when closed. It gets that feel when it is
@@ -161,6 +175,8 @@ SettingsWindow::SettingsWindow(BWindow *owner)
         create_floppy_cdrom_page(),
         create_other_removable_page(),
         create_other_peripherals_page(),
+        create_modems_page(),
+        create_integration_page(),
     };
     /* A page not written yet returns nullptr and is left out. */
     for (SettingsPage *page : created) {
@@ -181,7 +197,8 @@ SettingsWindow::SettingsWindow(BWindow *owner)
         page_list->AddItem(new SettingsIconItem(page->Name(), page_icon(page->Name())));
         cards->AddView(page);
     }
-    header = new PageHeader();
+    header      = new PageHeader();
+    speed_light = new SpeedLight();
 
     BButton *ok     = new BButton("ok", "OK", new BMessage(MSG_OK));
     BButton *cancel = new BButton("cancel", "Cancel", new BMessage(MSG_CANCEL));
@@ -196,6 +213,7 @@ SettingsWindow::SettingsWindow(BWindow *owner)
             .End()
         .End()
         .AddGroup(B_HORIZONTAL)
+            .Add(speed_light)
             .AddGlue()
             .Add(cancel)
             .Add(ok)
@@ -207,6 +225,7 @@ SettingsWindow::SettingsWindow(BWindow *owner)
        machine to offer devices for. */
     for (SettingsPage *page : pages)
         page->Start();
+    UpdateSpeedLight();
     page_list->Select(0);
     page_list->MakeFocus(true);
 
@@ -221,6 +240,17 @@ SettingsWindow::MachineChanged(int machine_id)
 {
     for (SettingsPage *page : pages)
         page->MachineChanged(machine_id);
+}
+
+/* After every change on the pages: the estimate costs nothing. */
+void
+SettingsWindow::UpdateSpeedLight()
+{
+    speed_machine_t m;
+
+    settings_machine_speed_query(m);
+    settings_display_speed_query(SettingsPage::CurrentMachine(), m);
+    speed_light->SetMachine(m);
 }
 
 void
@@ -243,6 +273,12 @@ SettingsWindow::MessageReceived(BMessage *message)
                 }
                 break;
             }
+        case MSG_SETTINGS_MODEMS:
+            for (size_t i = 0; i < pages.size(); i++) {
+                if (strcmp(pages[i]->Name(), "Modems") == 0)
+                    page_list->Select(i);
+            }
+            break;
         case MSG_OK:
             Accept();
             break;
@@ -250,16 +286,61 @@ SettingsWindow::MessageReceived(BMessage *message)
             Finish(false);
             break;
         case MSG_SETTINGS_IGNORE:
+            UpdateSpeedLight();
             break;
         default:
             for (SettingsPage *page : pages) {
-                if (page->Handle(message))
+                if (page->Handle(message)) {
+                    UpdateSpeedLight();
                     return;
+                }
             }
             BWindow::MessageReceived(message);
             break;
     }
 }
+
+/* The question before a hard reset, which can be the last one asked. */
+class SaveQuestionWindow : public ModalWindow {
+public:
+    SaveQuestionWindow(BWindow *parent, bool *save, bool *ask_again)
+        : ModalWindow(parent, EMU_NAME)
+        , save(save)
+        , ask_again(ask_again)
+        , dont_ask(new BCheckBox("dont_ask", "Don't show this message again", nullptr))
+    {
+        BStringView *title = new BStringView("title", "Do you want to save the settings?");
+        title->SetFont(be_bold_font);
+        BButton *ok = new BButton("save", "Save", new BMessage(MSG_OK));
+        BLayoutBuilder::Group<>(this, B_VERTICAL)
+            .SetInsets(B_USE_WINDOW_SPACING)
+            .Add(title)
+            .Add(new BStringView("text", "This will hard reset the emulated machine."))
+            .Add(dont_ask)
+            .AddGroup(B_HORIZONTAL)
+                .AddGlue()
+                .Add(new BButton("cancel", "Cancel", new BMessage(MSG_CANCEL)))
+                .Add(ok)
+            .End();
+        SetDefaultButton(ok);
+    }
+
+    void MessageReceived(BMessage *message) override
+    {
+        if ((message->what != MSG_OK) && (message->what != MSG_CANCEL)) {
+            ModalWindow::MessageReceived(message);
+            return;
+        }
+        *save      = message->what == MSG_OK;
+        *ask_again = dont_ask->Value() != B_CONTROL_ON;
+        Quit();
+    }
+
+private:
+    bool      *save;
+    bool      *ask_again;
+    BCheckBox *dont_ask;
+};
 
 /* Like Settings::accept(): nothing changed closes the window; otherwise
    confirm the hard reset, write the pages to the core and let the main
@@ -269,9 +350,29 @@ SettingsWindow::MessageReceived(BMessage *message)
 void
 SettingsWindow::Accept()
 {
+    /* A controller that cannot have the IDE channels it needs (two cards
+       that can only use the legacy ports, say) will not work: ask. */
+    bus_owner_t    owners[IDE_BUS_MAX];
+    ide_conflict_t conflicts[IDE_CONFLICTS_MAX];
+    int            conflict_count = 0;
+    const int      owned          = drives_ide_plan(owners, conflicts, &conflict_count);
+    if (conflict_count > 0) {
+        std::string lines;
+        for (int i = 0; i < conflict_count; i++)
+            lines += drives_conflict_text(i, owners, owned, conflicts, conflict_count) + "\n";
+        if (haiku_question("IDE Conflict",
+                           "These IDE controllers need channels that another device already has, and will not work:\n\n"
+                               + lines + "\nDo you want to save the configuration anyway?",
+                           "No", "Yes") != 1)
+            return;
+    }
+
     bool changed = false;
-    for (SettingsPage *page : pages)
+    bool reset   = false;
+    for (SettingsPage *page : pages) {
         changed |= page->Changed();
+        reset |= page->NeedsReset();
+    }
 
     if (!changed && (owner != nullptr)) {
         Finish(false);
@@ -279,19 +380,40 @@ SettingsWindow::Accept()
     }
 
     /* There is no machine to reset in settings-only mode. */
-    if (confirm_save && (owner != nullptr)) {
-        BAlert *alert = new BAlert(EMU_NAME, "Do you want to save the settings?\n\n"
-                                             "This will hard reset the emulated machine.",
-                                   "Cancel", "Save", nullptr, B_WIDTH_AS_USUAL, B_IDEA_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
-        if (alert->Go() != 1)
+    if (reset && confirm_save && (owner != nullptr)) {
+        bool save      = false;
+        bool ask_again = true;
+        (new SaveQuestionWindow(this, &save, &ask_again))->Go();
+        if (!save)
             return;
+        if (!ask_again) {
+            confirm_save = 0;
+            config_save_global_setting("Emulator", "confirm_save");
+        }
     }
 
+    /* What the running machine takes as it is (a PC Card, say) needs no
+       reset (Qt: save(1)). */
+    soft = !reset && (owner != nullptr);
+    settings_set_saving_soft(soft);
     for (SettingsPage *page : pages)
         page->Save();
+    settings_set_saving_soft(false);
 
     Finish(true);
+}
+
+static bool
+folder_is_empty(const char *path)
+{
+    DIR *dir = opendir(path);
+    if (dir == nullptr)
+        return false;
+    int n = 0;
+    while (readdir(dir) != nullptr)
+        n++;
+    closedir(dir);
+    return n <= 2; /* . and .. */
 }
 
 void
@@ -301,9 +423,19 @@ SettingsWindow::Notify(bool apply)
         return;
     finished = true;
 
+    /* Settings::reject(): the options written before OK go back, and so does
+       the folder of a machine that never came to be. */
+    if (!apply) {
+        for (SettingsPage *page : pages)
+            page->Restore();
+        if (folder_is_empty(usr_path))
+            rmdir(usr_path);
+    }
+
     if (owner != nullptr) {
         BMessage msg(MSG_SETTINGS_CLOSED);
         msg.AddBool("apply", apply);
+        msg.AddBool("soft", soft);
         owner->PostMessage(&msg);
     } else {
         /* Settings-only mode: save and leave, as Qt's main() does. */

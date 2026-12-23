@@ -40,6 +40,9 @@ void haiku_vmm_client_running_state(int state);
 void haiku_vmm_client_configuration_changed(void);
 void haiku_vmm_client_window_activated(void);
 
+/* Whether the built-in manager started this machine. */
+bool haiku_vmm_client_supervised(void);
+
 /* Closes the connection (at quit). */
 void haiku_vmm_client_stop(void);
 

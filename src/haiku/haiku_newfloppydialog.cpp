@@ -40,6 +40,7 @@
 #include <thread>
 #include <vector>
 
+#include "haiku_dialogs.hpp"
 #include "haiku_newfloppydialog.hpp"
 #include "haiku_settings_common.hpp"
 
@@ -729,8 +730,7 @@ NewFloppyWindow::NewFloppyWindow(BWindow *parent, NewFloppyState *s)
     , creating(false)
     , target_type(0)
 {
-    if (parent != nullptr)
-        AddToSubset(parent);
+    haiku_set_modal_parent(this, parent);
 
     Build();
 

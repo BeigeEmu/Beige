@@ -860,5 +860,27 @@ if(BUILD_TESTING)
     add_test(NAME I81x.VgaCore.OldCore COMMAND i81x_vga_core_tests legacy)
     set_tests_properties(I81x.VgaCore I81x.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The SiS 6326, 530 and 5597 VGA on the new core.
+    add_executable(sis6326_vga_core_tests
+        vid_sis6326_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(sis6326_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(sis6326_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME SiS6326.VgaCore COMMAND sis6326_vga_core_tests)
+    add_test(NAME SiS6326.VgaCore.OldCore COMMAND sis6326_vga_core_tests legacy)
+    set_tests_properties(SiS6326.VgaCore SiS6326.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+
     add_subdirectory(rage128)
 endif()

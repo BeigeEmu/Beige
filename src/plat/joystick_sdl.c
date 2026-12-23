@@ -61,6 +61,11 @@ static SDL_Joystick  *sdl_joy[MAX_PLAT_JOYSTICKS];
 void
 joystick_init(void)
 {
+#ifdef SDL_LEAVE_SIGNALS
+    /* SDL would turn SIGINT and SIGTERM into an event nobody reads: "kill" did nothing. */
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#endif
+
 #ifdef _WIN32
     /* This is needed for SDL's Windows raw input backend to work properly without SDL video. */
     SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "1");
