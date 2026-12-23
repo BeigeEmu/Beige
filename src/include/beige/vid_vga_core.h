@@ -231,7 +231,7 @@ typedef struct vgacore_t {
                                  low byte (blue) first; a byte is a dot with pix8, two without */
         int      hicolor_rgb; /* ... 24 and 32. 1: red first, blue last; 2: green, red, blue; 3 (32): a byte that does
                                  not show, then blue, green, red */
-        int      hicolor_lut; /* ... each part of it through the palette (gamma correction); 2: indexed by the field widened by repeating its top bits */
+        int      hicolor_lut; /* ... each part of it through the palette (gamma correction); 2: indexed by the field widened by repeating its top bits; 3: by the field's own value (Matrox) */
         int      hicolor_mix; /* ... 15: pixels with bit 15 set are palette entries, the number in their low byte */
         int      dot_skip;    /* show one dot of so many (0: the core decides) */
         int      fb;          /* a plain frame buffer, by the card's registers: neither the CRTC's address registers

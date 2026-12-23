@@ -305,6 +305,18 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
                                                 : (c->ext.hicolor_rgb ? makecol32(b[0], b[1], b[2]) : makecol32(b[2], b[1], b[0])));
         return (c->ext.hicolor == 15) ? video_15to32[v] : video_16to32[v];
     }
+    if ((c->ext.hicolor_lut == 3) && (c->ext.hicolor < 24)) {
+        /* Each LUT indexed by its field's own value (the Matrox DACs' gamma, XMISCCTRL RAMCS). */
+        if (c->ext.hicolor == 16) {
+            ri = (v >> 11) & 0x1f;
+            gi = (v >> 5) & 0x3f;
+        } else {
+            ri = (v >> 10) & 0x1f;
+            gi = (v >> 5) & 0x1f;
+        }
+        bi = v & 0x1f;
+        return (svga->pallook[ri] & 0xff0000) | (svga->pallook[gi] & 0x00ff00) | (svga->pallook[bi] & 0x0000ff);
+    }
     if (c->ext.hicolor >= 24) {
         ri = b[(c->ext.hicolor_rgb == 3) ? 3 : ((c->ext.hicolor_rgb == 2) ? 1 : (c->ext.hicolor_rgb ? 0 : 2))];
         gi = b[(c->ext.hicolor_rgb == 3) ? 2 : ((c->ext.hicolor_rgb == 2) ? 0 : 1)];
