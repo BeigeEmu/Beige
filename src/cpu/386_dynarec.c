@@ -925,8 +925,8 @@ exec386_dynarec_dyn(const int dbg)
     uint32_t fetchdat; /* this processor's own: see exec386_dynarec_int_common() */
     uint32_t start_pc  = 0;
     uint32_t phys_addr = get_phys(cs + cpu_state.pc);
-    int      hash      = HASH(phys_addr);
-    codeblock_t *block = &codeblock[codeblock_hash[hash]];
+    int      hash;
+    codeblock_t *block;
     int valid_block = 0;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /* Only a path that ends in compiled code sets it again. */
@@ -1075,6 +1075,9 @@ exec386_dynarec_dyn(const int dbg)
     /* Beige: the lookup, the checks and a compile are made under the code
        lock (cpu_lock.h), let go only while the block runs. */
     codegen_lock();
+
+    hash  = BLOCK_HASH(phys_addr, cpu_cur_status);
+    block = &codeblock[codeblock_hash[hash]];
 
     if (!cpu_state.abrt)
     {
