@@ -1177,7 +1177,12 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
 
     /*A temporary's value on block entry is undefined, so its first partial
       write in the block has no parent to read in*/
-    if (!reg_is_native_size(ir_reg) && !(ireg_data[IREG_GET_REG(ir_reg.reg)].is_volatile && ir_reg.version == 1)) {
+    const int undefined_parent = ireg_data[IREG_GET_REG(ir_reg.reg)].is_volatile && (ir_reg.version == 1);
+    /*An x87 tag is a byte written as 32 bits, the whole of its host register:
+      nothing of the old one is left to read in*/
+    const int whole_tag        = (ireg_data[IREG_GET_REG(ir_reg.reg)].native_size == REG_FPU_ST_BYTE) && (IREG_GET_SIZE(ir_reg.reg) == IREG_SIZE_L);
+
+    if (!reg_is_native_size(ir_reg) && !undefined_parent && !whole_tag) {
         /*Read in parent register so we can do partial accesses to it*/
         ir_reg_t parent_reg;
 
