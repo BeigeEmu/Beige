@@ -869,7 +869,13 @@ n9_tvp_bpp(void *ramdac)
    RGB52x: 16 BPP Control (0Ch) bits 7:6 B16 DCOL 00 with bit 0 SPR/CNT 0, 24 BPP Packed Control
    (0Dh) bit 0 0, 32 BPP Control (0Eh) bits 1:0 B32 DCOL 00 (RGB526 5.5); TVP3025: MCR1 bit 6, true
    colour through the palettes (TVP3020 2.6). Contiguous addressing and dynamic bypass are shown
-   direct (open item). */
+   direct (open item). Gives the core's hicolor_lut: 1 sparse with the low index bits 0 (ZIB); 2 at
+   15/16 bpp with 16 BPP Control bit 2 ZIB/LIN set, which is undefined there: taken as
+   the direct path's LIN fill, the top bits repeated (inferred: Number Nine's Win9x driver sets 06h
+   with an identity palette, where ZIB would make its white 248,252,248). The T2R4's DAC is its
+   own, programmed as an RGB52x but undocumented: at 15/16 bpp it is taken as direct
+   whatever 0Ch says (inferred: Number Nine's REV4 driver also sets 06h but loads no ramp, and its
+   desktop is right only so -- as the old core shows it). */
 static int
 n9_core_indirect(n9_t *n9, int bpp)
 {
@@ -880,7 +886,9 @@ n9_core_indirect(n9_t *n9, int bpp)
     if (bpp <= 16) {
         const uint8_t v = ibm_rgb528_ramdac_get_indexed(r, 0x0c);
 
-        return !(v & 0xc0) && !(v & 0x01);
+        if ((n9->type == N9_T2R4) || (v & 0xc0) || (v & 0x01))
+            return 0;
+        return (v & 0x04) ? 2 : 1;
     }
     if (bpp == 24)
         return !(ibm_rgb528_ramdac_get_indexed(r, 0x0d) & 0x01);
@@ -1309,7 +1317,7 @@ n9_core_timing(svga_t *svga)
     c->ext.fb_step    = n9->core_pitch;
     c->ext.pix8       = 3;
     c->ext.hicolor    = (bpp > 8) ? bpp : 0;
-    c->ext.hicolor_lut = (bpp > 8) && n9_core_indirect(n9, bpp);
+    c->ext.hicolor_lut = (bpp > 8) ? n9_core_indirect(n9, bpp) : 0;
     c->ext.no_pas     = 1;
     c->ext.own_border = 1;
     c->ext.border_rgb = 0;

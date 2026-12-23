@@ -315,6 +315,7 @@ use(n9_t *c)
 }
 
 static int     s1(void) { return m->type == N9_I128; }
+static int     t4(void) { return m->type == N9_T2R4; }
 static int     own_vga(void) { return (m->type != N9_I128) && !m->extvga; }
 static void    out(uint16_t p, uint8_t v) { n9_vga_out(p, v, m); }
 static uint8_t in(uint16_t p) { return n9_vga_in(p, m); }
@@ -611,6 +612,11 @@ expect(int x, int y)
             ri = (v >> 8) & 0xf8;
             gi = (v >> 3) & 0xfc;
             bi = (v << 3) & 0xf8;
+            if (ind == 2) { /* ZIB/LIN set: the top bits repeated (inferred) */
+                ri |= ri >> 5;
+                gi |= gi >> 6;
+                bi |= bi >> 5;
+            }
         } else if (mode_bpp == 15) {
             ri = (v >> 7) & 0xf8;
             gi = (v >> 2) & 0xf8;
@@ -764,14 +770,26 @@ test_indirect(void)
     dac8 = 1;
     for (unsigned i = 0; i < 3; i++) {
         snprintf(what, sizeof(what), "640x480 %d bpp indirect", bpps[i]);
-        ind = 1;
+        /* The T2R4's own DAC: 15/16 bpp direct whatever 0Ch says (inferred). */
+        const int want = (t4() && (bpps[i] <= 16)) ? 0 : 1;
+
+        ind = want;
         mode_full(640, 480, bpps[i], 0, 640 * ((bpps[i] + 7) / 8), 1);
         load_pal(0);
         run_frames(2);
-        CHECK(((vgacore_t *) sv->vgacore)->ext.hicolor_lut == 1, "%s: hicolor_lut %d", what, ((vgacore_t *) sv->vgacore)->ext.hicolor_lut);
+        CHECK(((vgacore_t *) sv->vgacore)->ext.hicolor_lut == want, "%s: hicolor_lut %d", what, ((vgacore_t *) sv->vgacore)->ext.hicolor_lut);
         check_picture(what, 5);
     }
     if (!s1()) {
+        /* 16 bpp sparse with ZIB/LIN set (Number Nine's Win9x driver: 06h): the low index bits
+           repeat the top ones (hicolor_lut 2; inferred). */
+        ind = t4() ? 0 : 2;
+        mode_full(640, 480, 16, 0, 1280, 1);
+        dac(0x0c, 0x06);
+        load_pal(0);
+        run_frames(2);
+        CHECK(((vgacore_t *) sv->vgacore)->ext.hicolor_lut == ind, "16 bpp LIN: hicolor_lut %d", ((vgacore_t *) sv->vgacore)->ext.hicolor_lut);
+        check_picture("16 bpp sparse LIN", 5);
         /* Contiguous (SPR/CNT 1): shown direct (open item). */
         ind = 0;
         mode_full(640, 480, 16, 0, 1280, 1);
