@@ -122,24 +122,25 @@ uint8_t scsi_cdrom_command_flags[0x100] = {
 };
 
 static uint64_t scsi_cdrom_ms_page_flags           = (GPMODEP_R_W_ERROR_PAGE | GPMODEP_CDROM_PAGE |
-                                                      GPMODEP_CDROM_AUDIO_PAGE | (1ULL << 0x0fULL) |
+                                                      GPMODEP_CDROM_AUDIO_PAGE | GPMODEP_DATA_COMPRESS_PAGE |
+                                                      GPMODEP_REMOVABLE_BLOCK_PAGE |
                                                       GPMODEP_CAPABILITIES_PAGE | GPMODEP_ALL_PAGES);
 static uint64_t scsi_cdrom_ms_page_flags_scsi      = (GPMODEP_UNIT_ATN_PAGE | GPMODEP_R_W_ERROR_PAGE |
                                                       GPMODEP_DISCONNECT_PAGE | GPMODEP_FORMAT_DEVICE_PAGE |
                                                       GPMODEP_CDROM_PAGE | GPMODEP_CDROM_AUDIO_PAGE |
-                                                      (1ULL << 0x0fULL) | GPMODEP_CAPABILITIES_PAGE |
-                                                      GPMODEP_ALL_PAGES);
+                                                      GPMODEP_DATA_COMPRESS_PAGE | GPMODEP_REMOVABLE_BLOCK_PAGE |
+                                                      GPMODEP_CAPABILITIES_PAGE | GPMODEP_ALL_PAGES);
 static uint64_t scsi_cdrom_ms_page_flags_sony_scsi = (GPMODEP_R_W_ERROR_PAGE | GPMODEP_DISCONNECT_PAGE |
                                                       GPMODEP_CDROM_PAGE_SONY | GPMODEP_CDROM_AUDIO_PAGE_SONY |
-                                                      (1ULL << 0x0fULL) | GPMODEP_CAPABILITIES_PAGE |
+                                                      GPMODEP_DATA_COMPRESS_PAGE | GPMODEP_CAPABILITIES_PAGE |
                                                       GPMODEP_ALL_PAGES);
 
-static uint64_t scsi_cdrom_drive_status_page_flags    = ((1ULL << 0x01ULL) | (1ULL << 0x02ULL) |
-                                                         (1ULL << 0x0fULL) | GPMODEP_ALL_PAGES);
+static uint64_t scsi_cdrom_drive_status_page_flags = (GPMODEP_DRIVE_STATUS_PIONEER | GPMODEP_AUDIO_STATUS_PIONEER |
+                                                      GPMODEP_DATA_COMPRESS_PAGE | GPMODEP_ALL_PAGES);
 
 static const mode_sense_pages_t scsi_cdrom_drive_status_pages = {
-    { [0x01] = { 0x01, 0x00, 0x02, 0x0f, 0xbf },    /* Drive Status Data Format */
-      [0x02] = { 0x02, 0x00, 0x01, 0x00       } }   /* Audio Play Status Format */
+    { [0x01] = { GPMODE_DRIVE_STATUS_PIONEER, 0x00, 0x02, 0x0f, 0xbf },    /* Drive Status Data Format */
+      [0x02] = { GPMODE_AUDIO_STATUS_PIONEER, 0x00, 0x01, 0x00       } }   /* Audio Play Status Format */
 };
 
 static const mode_sense_pages_t scsi_cdrom_ms_pages_default = {
@@ -149,6 +150,8 @@ static const mode_sense_pages_t scsi_cdrom_ms_pages_default = {
                  0x01,                                0xff, 0x02, 0xff, 0x00, 0x00, 0x00, 0x00 },
       [0x0f] = { 0x0f,                                0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                 0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
+      [0x1b] = { GPMODE_REMOVABLE_BLOCK_PAGE,         0x0a, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
       [0x2a] = { GPMODE_CAPABILITIES_PAGE,            0x12, 0x07, 0x00, 0x7f, 0x01, 0x0d, 0x03,
                  0x02,                                0xc2, 0x01, 0x00, 0x00, 0x00, 0x02, 0xc2,
@@ -168,6 +171,8 @@ static const mode_sense_pages_t scsi_cdrom_ms_pages_default_scsi = {
                  0x01,                                0xff, 0x02, 0xff, 0x00, 0x00, 0x00, 0x00 },
       [0x0f] = { 0x0f,                                0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                 0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
+      [0x1b] = { GPMODE_REMOVABLE_BLOCK_PAGE,         0x0a, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
       [0x2a] = { GPMODE_CAPABILITIES_PAGE,            0x12, 0x07, 0x00, 0x7f, 0x01, 0x0d, 0x03,
                  0x02,                                0xc2, 0x01, 0x00, 0x00, 0x00, 0x02, 0xc2,
@@ -203,6 +208,8 @@ static const mode_sense_pages_t scsi_cdrom_ms_pages_changeable = {
       [0x0f] = { 0x0f,                                0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
+      [0x1b] = { GPMODE_REMOVABLE_BLOCK_PAGE,         0x0a, 0x00, 0x00, 0x00, 0x00,
+                 0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
       [0x2a] = { GPMODE_CAPABILITIES_PAGE,            0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                                       0x00, 0x00, 0x00, 0x00, 0x00             } }
@@ -221,6 +228,8 @@ static const mode_sense_pages_t scsi_cdrom_ms_pages_changeable_scsi = {
                  0xff,                                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff },
       [0x0f] = { 0x0f,                                0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                 0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
+      [0x1b] = { GPMODE_REMOVABLE_BLOCK_PAGE,         0x0a, 0x00, 0x00, 0x00, 0x00,
                  0x00,                                0x00, 0x00, 0x00, 0x00, 0x00             },
       [0x2a] = { GPMODE_CAPABILITIES_PAGE,            0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
