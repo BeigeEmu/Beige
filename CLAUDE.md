@@ -4489,6 +4489,16 @@ v1aud-dos`, F8 ->
   host card is. Display code unchanged. WfW 3.11 needs its own XGA.DRV/VDDXGA.386/V7VGA.3GR (Windows 3.1's VDD under WfW
   gives "Incorrect system version" at every DOS box). Test: XGA.VgaCore, XGA.VgaCore.OldCore. Report:
   `F:\Claude\Beige\Reports\VGA core - IBM XGA 2026-12-23.md`.
+  2026-12-22 (branch `vga-p9100`): the Weitek P9100 boards (Diamond Viper SE, DSystems Papilio) on the core (`p9100_core_*`
+  in `vid_p9100.c`; `p9100->core`; the Power 9000 Viper VLB stays on the old code). The timing hook picks the display by
+  CONFIG65 MODESELECT: the W5286 VGA (CR08 bit 7 a 128K-word wrap, SR05 bit 3 or RGB528 71h bit 5 interlace with the
+  vertical counts halved to a field's and the blank end clamped to it, SR05 bit 7 the dual start address from CR1A-1C,
+  GR0C's packed formats) or the native CRTC as `ext.fb` (a CRTC clock one 64-bit word, blanked by SRTCTL bit 5 clear). The
+  RGB525/528 pixel port's formats are the core's `hicolor` fields, SWAP_WORD (72h bit 4) the `fb_map` (`ma ^ 1`), the
+  cursor and the coprocessor's `changedvram` marks the pointer hook. 3A0h-3BFh stay installed on the core; RGB528 palette
+  reads step the core's DAC address back and on again. Old-core bug: VESA 105h (1024x768 interlaced) black below line 512.
+  Windows 98 SE with Weitek's p9x00 2.24 at 800x600x8/32 and 1024x768x16 the same on both cores. Tests: P9100.VgaCore,
+  P9100.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Weitek P9100 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
