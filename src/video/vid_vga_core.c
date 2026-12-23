@@ -524,11 +524,20 @@ vram_planes(svga_t *svga, uint32_t off)
     return v;
 }
 
+/* The memory the display reads: vram[], or the card's fb_mem in frame buffer mode. */
+static inline const uint8_t *
+disp_mem(const svga_t *svga, const vgacore_t *c)
+{
+    return (c->ext.fb && c->fb_mem) ? c->fb_mem : svga->vram;
+}
+
 /* A display read of address off: as vram_planes(), its bytes in the order ext.fb_swap says. */
 static inline uint32_t
 disp_planes(svga_t *svga, const vgacore_t *c, uint32_t off)
 {
-    uint32_t v = vram_planes(svga, off);
+    uint32_t v;
+
+    memcpy(&v, &disp_mem(svga, c)[off << 2], 4);
 
     if (__builtin_expect(c->ext.fb_swap, 0)) {
         if (c->ext.fb_swap & 2)
@@ -1227,7 +1236,8 @@ vgacore_setup_line(svga_t *svga)
     p->line_cur_gen = p->cur_gen;
     p->line_attr    = 0;
     p->ptr_line     = c->pointer && c->line_active && (c->line_y >= 0) && c->pointer(svga, pointer_line(c), 0);
-    if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip && !c->line_render && !p->ptr_line) {
+    if ((c->line_y >= 0) && (c->vc < VIS_MAX_V) && !p->no_skip && !c->line_render && !p->ptr_line &&
+        !(c->ext.fb && c->fb_mem)) {
         const line_rec_t *r = line_rec(c);
 
         p->line_skip = line_same(svga, c, p, line_rec(c));
@@ -1801,7 +1811,7 @@ draw_wide(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int k, int n, int pan, 
             words++;
         r = addr_run(svga, c, ma, words, p->sx.row, &a, &step);
         if ((r == words) && (step == 1) && !c->ext.fb_swap)
-            b = &svga->vram[a << 2];
+            b = &disp_mem(svga, c)[a << 2];
         else {
             while (got < words) {
                 r = addr_run(svga, c, ma, words - got, p->sx.row, &a, &step);
@@ -2002,7 +2012,7 @@ fast_run(svga_t *svga, vgacore_t *c, vgacore_priv_t *p, int kind, int k, int n, 
         } else {
             m = addr_run(svga, c, ma, m, x->row, &a, &step);
             if ((step == 1) && !c->ext.fb_swap)
-                src = (const uint32_t *) &svga->vram[a << 2];
+                src = (const uint32_t *) &disp_mem(svga, c)[a << 2];
             else {
                 for (int i = 0; i < m; i++, a += step)
                     buf[i] = disp_planes(svga, c, a);
