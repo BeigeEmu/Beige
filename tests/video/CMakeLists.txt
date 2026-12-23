@@ -881,6 +881,26 @@ if(BUILD_TESTING)
     add_test(NAME Banshee.VgaCore.OldCore COMMAND banshee_vga_core_tests legacy)
     set_tests_properties(Banshee.VgaCore Banshee.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The IBM XGA with the new VGA core (vid_xga.c's INMOS card and its core path); "legacy" the old.
+    add_executable(xga_vga_core_tests
+        vid_xga_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(xga_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(xga_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME XGA.VgaCore COMMAND xga_vga_core_tests)
+    add_test(NAME XGA.VgaCore.OldCore COMMAND xga_vga_core_tests legacy)
+    set_tests_properties(XGA.VgaCore XGA.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     # The Cirrus Logic Laguna on the new VGA core (vid_cl_gd546x.c's core path); "legacy" puts it on the old.
     add_executable(laguna_vga_core_tests
         vid_cirrus_laguna_core_test.c

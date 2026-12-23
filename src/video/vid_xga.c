@@ -99,14 +99,9 @@ svga_xga_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t old;
 
     if (svga->vgacore) {
-        /* The INMOS card's VGA on the new core: CRTC registers 20h-3Fh are
-           not there (the old path's filter); the core decodes the rest. */
-        uint16_t a = addr;
-
-        if (((a & 0xfff0) == 0x3d0 || (a & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
-            a ^= 0x60;
-        if ((a == 0x3d5) && (svga->crtcreg & 0x20))
-            return;
+        /* The INMOS card's VGA on the new core, which decodes the mono and
+           colour addresses itself and has no CRTC registers past 18h (the
+           old path drops 20h-3Fh here). */
         vgacore_out(addr, val, svga);
         return;
     }
@@ -152,15 +147,8 @@ svga_xga_in(uint16_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
     uint8_t temp;
 
-    if (svga->vgacore) {
-        uint16_t a = addr;
-
-        if (((a & 0xfff0) == 0x3d0 || (a & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
-            a ^= 0x60;
-        if ((a == 0x3d5) && (svga->crtcreg & 0x20))
-            return 0xff;
+    if (svga->vgacore)
         return vgacore_in(addr, svga);
-    }
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
