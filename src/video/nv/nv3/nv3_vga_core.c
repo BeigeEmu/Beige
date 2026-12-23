@@ -143,8 +143,10 @@ nv3_core_timing(svga_t *svga)
         c->ext.pix8        = 3;
         c->ext.hicolor     = (bpp > 8) ? bpp : 0;
         /* Direct colour goes through the CLUT as a gamma ramp unless
-           GENERAL_CONTROL IDC_MODE selects index. */
-        c->ext.hicolor_lut = (bpp > 8) && !((gc >> NV3_PRAMDAC_GENERAL_CONTROL_IDC_MODE) & 1);
+           GENERAL_CONTROL IDC_MODE selects index; each field indexes it
+           widened to 8 bits by repeating its top bits (a field of all ones
+           reads entry 255), as the old code's svga_conv_16to32 does. */
+        c->ext.hicolor_lut = ((bpp > 8) && !((gc >> NV3_PRAMDAC_GENERAL_CONTROL_IDC_MODE) & 1)) ? 2 : 0;
         c->dots            = 8;
         /* The BIOS's extended modes start blanking at the last displayed
            character (CR02 = CR01); the old code showed the whole display. */

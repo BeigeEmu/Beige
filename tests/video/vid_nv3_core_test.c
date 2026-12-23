@@ -476,6 +476,12 @@ expect_rgb(uint32_t a)
     } else {
         r = (v >> 7) & 0xf8, g = (v >> 2) & 0xf8, bl = (v << 3) & 0xf8;
     }
+    /* each field indexes the gamma ramp widened by repeating its top bits */
+    if (mode_bpp != 32) {
+        r |= r >> 5;
+        g |= (mode_bpp == 16) ? (g >> 6) : (g >> 5);
+        bl |= bl >> 5;
+    }
     return (sv->pallook[r] & 0xff0000) | (sv->pallook[g] & 0x00ff00) | (sv->pallook[bl] & 0x0000ff);
 }
 
