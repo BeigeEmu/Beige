@@ -28,6 +28,7 @@
 #include <beige/mem.h>
 #include <beige/pci.h>
 #include <beige/rom.h>
+#include <beige/plat_unused.h>
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
