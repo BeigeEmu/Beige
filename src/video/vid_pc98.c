@@ -1862,16 +1862,10 @@ pc9801_video_firmware_available_for_model(pc98_model_t model)
     return have_ipl && pc98_rom_has_size(PC98_FONT_PATH, PC98_FONT_DUMP_SIZE) && pc98_rom_has_size(PC98_KANJI_X01_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X02_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X03_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X04_PATH, 0x8000u);
 }
 
-int
-pc9801_video_firmware_available(void)
-{
-    return pc9801_video_firmware_available_for_model(PC98_MODEL_VX);
-}
-
 static int
 pc98_available(void)
 {
-    return pc9801_video_firmware_available();
+    return pc9801_video_firmware_available_for_model(PC98_MODEL_VX);
 }
 
 static int
@@ -2037,11 +2031,11 @@ pc98_ap2_apply_sound_switch(pc98_beige_t *d)
      * The firmware treats the remaining encoding, 1, as 3. */
     const uint8_t sound = (uint8_t) ~d->backup_ram[0x409u] & 3u;
     pc98_86_set_internal_enabled(sound != 0);
-    if (d->sound_bios) {
+    if (d->sound_bios.rom) {
         if (sound & 1u)
-            mem_mapping_enable(&d->sound_bios->mapping);
+            mem_mapping_enable(&d->sound_bios.mapping);
         else
-            mem_mapping_disable(&d->sound_bios->mapping);
+            mem_mapping_disable(&d->sound_bios.mapping);
     }
 }
 
@@ -2132,8 +2126,8 @@ pc98_init(const device_t *info)
      * 256 colours itself (bank 6 offsets 6231h and 7D4Fh, BDA 054Dh bit 7). */
     d->core.has_pegc = (d->core.model == PC98_MODEL_AP2) || (d->core.model == PC98_MODEL_BX4);
 
-    d->odd_line_level  = (uint16_t) ((machine_get_config_int("odd_line_brightness") * 256) / 100);
-    d->ipl   = pc98_ipl_load_for_model(d->core.model);
+    d->odd_line_level = (uint16_t) ((machine_get_config_int("odd_line_brightness") * 256) / 100);
+    d->ipl            = pc98_ipl_load_for_model(d->core.model, &d->firmware_banks);
     if (d->core.model == PC98_MODEL_H98S) {
         d->ipl_h98s = 1u;
         if (d->ipl) {
@@ -2147,16 +2141,6 @@ pc98_init(const device_t *info)
         /* The H98S ITF never writes the FF7 display-enable bit; it relies on
          * the power-on default, which is "display on" on real hardware. */
         d->core.video_ff[7] = 1u;
-    }
-    if (d->ipl && d->core.model == PC98_MODEL_BX4) {
-        d->firmware_banks = pc98_bx4_banks_load();
-        if (!d->firmware_banks) {
-            free(d->ipl);
-            d->ipl = NULL;
-        }
-    } else if (d->ipl && d->core.model == PC98_MODEL_AP2) {
-        /* NULL with a separate itf.rom + bios.rom: 043Fh then selects nothing. */
-        d->firmware_banks = pc9821ap2_banks_load();
     }
     if (!d->ipl) {
         pc98_video_destroy(&d->core);
@@ -2197,10 +2181,6 @@ pc98_init(const device_t *info)
         pc98_log(" %02X", d->ipl[0x17ff0u + i]);
     pc98_log("\n");
 #endif
-    d->core.ipl_rom  = d->ipl;
-    d->core.ipl_size = d->ipl_h98s ? PC98_IPL_H98S_REGION_SIZE : PC98_IPL_REGION_SIZE;
-    d->core.owns_ipl = 0;
-
     /* The Ap2 maps its CG backup RAM with SDIP 8E1Eh bit 2, the BX4 with
      * 18F2h index 17h bit 0 (both in pc98_board.c). */
     if (pc98_backup_ram_file(d->core.model)) {
@@ -2383,7 +2363,7 @@ pc98_init(const device_t *info)
      * replaces it rather than sharing those ports. */
     if ((d->core.model == PC98_MODEL_BX4) && (pc98_board_variant == PC98_VARIANT_BX4) && !pc98_wab_enabled &&
         device_get_config_int("onboard_gd5430"))
-        d->onboard_gd5430 = device_add(&pc98_gd5430_onboard_device);
+        device_add(&pc98_gd5430_onboard_device);
 
     if (d->core.model == PC98_MODEL_AP2 && !pc98_wab_enabled && device_get_config_int("onboard_s3")) {
         d->wab_gpu = device_add(&s3_pc9821ap2_device);
@@ -2400,16 +2380,9 @@ pc98_init(const device_t *info)
      * dereference in the first case and a wait that never completes in the
      * second.  need_resize makes the first scheduled frame establish the
      * geometry instead, which is a millisecond away. */
-    if ((d->core.model == PC98_MODEL_AP2) && d->firmware_banks) {
-        d->sound_bios = calloc(1, sizeof(*d->sound_bios));
-        if (d->sound_bios && rom_init_data(d->sound_bios,
-                                          d->firmware_banks + 0x0c000u,
-                                          0xcc000u, 0x4000, 0x3fff,
-                                          MEM_MAPPING_EXTERNAL) != 0) {
-            free(d->sound_bios);
-            d->sound_bios = NULL;
-        }
-    }
+    if ((d->core.model == PC98_MODEL_AP2) && d->firmware_banks)
+        rom_init_data(&d->sound_bios, d->firmware_banks + 0x0c000u,
+                      0xcc000u, 0x4000, 0x3fff, MEM_MAPPING_EXTERNAL);
     pc98_ap2_apply_sound_switch(d);
     return d;
 }
@@ -2489,23 +2462,13 @@ pc98_close(void *priv)
 
     pc98_backup_ram_save(d);
 
-    if (d->sound_bios) {
-        /* Keep the registered mapping node alive until the memory reset. */
-        mem_mapping_disable(&d->sound_bios->mapping);
-        mem_mapping_set_handler(&d->sound_bios->mapping, NULL, NULL, NULL, NULL, NULL, NULL);
-        mem_mapping_set_exec(&d->sound_bios->mapping, NULL);
-        mem_mapping_set_p(&d->sound_bios->mapping, NULL);
-        free(d->sound_bios->rom);
-        d->sound_bios->rom = NULL;
-    }
+    free(d->sound_bios.rom);
     free(d->ipl);
     free(d->firmware_banks);
     free(d->shadow_ram);
     free(d->linear_graphics);
     free(d->font24);
     free(d->font24_have);
-    d->ipl          = NULL;
-    d->core.ipl_rom = NULL;
     pc98_video_destroy(&d->core);
     free(d);
 }
