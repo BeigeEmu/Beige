@@ -739,9 +739,6 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
     uint8_t  old;
     const uint16_t raw = addr;
 
-    if (getenv("BEIGE_P9100_IO_LOG"))
-        pclog("OUT %03X %02X\n", raw, val);
-
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -936,18 +933,8 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
         svga_out(addr, val, svga);
 }
 
-static uint8_t p9100_in_real(uint16_t addr, void *priv);
 static uint8_t
 p9100_in(uint16_t addr, void *priv)
-{
-    uint8_t r = p9100_in_real(addr, priv);
-    if (getenv("BEIGE_P9100_IO_LOG"))
-        pclog("IN %03X %02X\n", addr, r);
-    return r;
-}
-
-static uint8_t
-p9100_in_real(uint16_t addr, void *priv)
 {
     p9100_t *p9100 = (p9100_t *) priv;
     svga_t  *svga  = &p9100->svga;
@@ -3222,21 +3209,6 @@ p9100_core_timing(svga_t *svga)
         p9100_core_native(p9100, c);
     else
         p9100_core_vga(p9100, c);
-
-    if (getenv("BEIGE_P9100_CORE_LOG")) {
-        static char last[160];
-        char        now[160];
-
-        snprintf(now, sizeof(now), "P9100 core: cfg65 %02X GR05 %02X GR06 %02X GR0C %02X AR10 %02X SR05 %02X DAC 0B %02X 70 %02X 71 %02X 72 %02X hicolor %i pix8 %i fb %i\n",
-                 p9100->config65, svga->gdcreg[5], svga->gdcreg[6], svga->gdcreg[0x0c], svga->attrregs[0x10], svga->seqregs[5],
-                 ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x0b), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x70),
-                 ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x71), ibm_rgb528_ramdac_get_indexed(svga->ramdac, 0x72),
-                 c->ext.hicolor, c->ext.pix8, c->ext.fb);
-        if (strcmp(now, last)) {
-            strcpy(last, now);
-            pclog("%s", now);
-        }
-    }
 }
 
 /* The W5286's dual start address (SR05 bit 7) replaces CR0C/0D at the latch. */
