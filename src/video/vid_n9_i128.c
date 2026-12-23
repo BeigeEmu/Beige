@@ -541,17 +541,14 @@ n9_s2x_vga_in(uint16_t addr, void *priv)
 
 static void n9_pictures(n9_t *n9);
 
-/* On the new VGA core, after a DAC write: the palette's write and read index (3C8h/3C7h, which
-   the RGB52x model keeps in the svga_t only) reach the core, and the DAC's width (RGB52x Misc
-   Control 2 bit 2, TVP3025 MCCR 1Eh bit 3) holds from the next palette write on, not from the next
-   mode calculation. */
+/* On the new VGA core, after a DAC write: the DAC's width (RGB52x Misc Control 2 bit 2, TVP3025
+   MCCR 1Eh bit 3) holds from the next palette write on, not from the next mode calculation. The
+   palette's index needs nothing here: the RGB52x model keeps it for the core. */
 static void
-n9_core_dac(n9_t *n9, int rs, uint8_t val)
+n9_core_dac(n9_t *n9, int rs)
 {
     svga_t *svga = &n9->svga;
 
-    if ((n9->type != N9_I128) && ((rs == 0) || (rs == 3)))
-        vgacore_pal_out(n9_dac_port[rs], val, svga);
     if (rs >= 4) {
         if (n9->type == N9_I128)
             n9_pictures(n9);
@@ -569,7 +566,7 @@ n9_dac_write(n9_t *n9, int rs, uint8_t val)
     if (n9->type == N9_I128) {
         n9_tvp_write(n9, rs, val);
         if (n9->core)
-            n9_core_dac(n9, rs, val);
+            n9_core_dac(n9, rs);
         return;
     }
     if (rs >= 8)
@@ -585,7 +582,7 @@ n9_dac_write(n9_t *n9, int rs, uint8_t val)
     }
     ibm_rgb528_ramdac_out(n9_dac_port[rs & 3], rs & 4, val, svga->ramdac, svga);
     if (n9->core)
-        n9_core_dac(n9, rs, val);
+        n9_core_dac(n9, rs);
 }
 
 static uint8_t
@@ -623,7 +620,7 @@ n9_core_out(n9_t *n9, uint16_t addr, uint8_t val)
             if (!(n9->vga_ctrl & VC_VDE))
                 return;
             ibm_rgb528_ramdac_out(a, 0, val, svga->ramdac, svga);
-            n9_core_dac(n9, a & 3, val);
+            n9_core_dac(n9, a & 3);
             return;
         case 0x3d4:
             val &= 0x3f;
