@@ -156,9 +156,12 @@ mystique_core_timing(svga_t *svga)
             c->ext.hicolor_lut = (mystique_has_tvp(mystique) || (svga->bpp >= 24)) ? 1 : 3;
     }
     mystique_core_scan(mystique);
-    /* The CPU's window is the frame buffer's bytes in order. */
+    /* The CPU's window is the frame buffer's bytes in order, its address the page's bits and the CPU's.
+       The graphics controller has no part in it: the Millennium II's and G100's BIOSes leave the line's
+       length in GR08 in the 1280x1024 modes. */
     c->ext.chain4 = 1;
     c->ext.packed = 1;
+    c->ext.direct = 1;
 
     /* Zoomed horizontally, the DAC repeats each pixel and the memory address counts up more slowly.
        The CRTC counts the dots shown: here fewer characters of wider pixels, and the line keeps its

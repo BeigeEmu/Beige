@@ -3804,6 +3804,10 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
     t->data = ((t->sr_on ? 1 : 0) | t->fn | t->wm | (gr[0x08] ^ 0xff)) ? DATA_FULL : DATA_CPU;
     if (t->data && (t->addr < PATH_PLANAR))
         t->addr = PATH_SLOW;
+    if (c->ext.direct) {
+        t->addr = t->raddr = PATH_C4P;
+        t->data = DATA_CPU;
+    }
 }
 
 static inline const vgacore_path_t *

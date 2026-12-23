@@ -1532,6 +1532,36 @@ test_memory(void)
         run_frames(1);
         picture(8, 0, 640, 640, 2, 1, "window writes");
     }
+    if (!legacy) {
+        /* "Direct access": the sequencer's and the graphics controller's masks and modes have no part. The
+           Millennium II's and G100's BIOSes leave GR08 at 50h in mode 107h. */
+        static const uint8_t gr[7][2] = { { 8, 0x50 }, { 3, 0x18 }, { 1, 0x0f }, { 5, 0x42 }, { 5, 0x48 }, { 4, 2 }, { 7, 0 } };
+
+        memset(&sv->vram[0x100], 0xff, 16);
+        (void) rd(0xa0100, 4);
+        for (int i = 0; i < 8; i++) {
+            if (i < 7)
+                gdc(gr[i][0], gr[i][1]);
+            else {
+                out(0x3c4, 2);
+                out(0x3c5, 1);
+            }
+            wr(0xa0111, 0x21 + i, 1);
+            wr(0xa0112, 0x3456 + i, 2);
+            wr(0xa0114, 0x789abcd0 + i, 4);
+            CHECK((sv->vram[0x111] == 0x21 + i) && (rd(0xa0111, 1) == (uint32_t) (0x21 + i)), "direct window %d: byte %02x", i, sv->vram[0x111]);
+            CHECK((*(uint16_t *) &sv->vram[0x112] == 0x3456 + i) && (rd(0xa0112, 2) == (uint32_t) (0x3456 + i)), "direct window %d: word", i);
+            CHECK((*(uint32_t *) &sv->vram[0x114] == 0x789abcd0u + i) && (rd(0xa0114, 4) == 0x789abcd0u + i), "direct window %d: dword", i);
+        }
+        out(0x3c4, 2);
+        out(0x3c5, 0x0f);
+        gdc(8, 0xff);
+        gdc(3, 0);
+        gdc(1, 0);
+        gdc(5, 0x40);
+        gdc(4, 0);
+        gdc(7, 0x0f);
+    }
     /* PCI: no window without memory space, or it comes back. */
     mystique_pci_write(0, PCI_REG_COMMAND, 1, 1, v);
     CHECK(find(0xa1235) == NULL, "window with memory space off");
