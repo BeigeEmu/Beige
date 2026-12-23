@@ -31,9 +31,9 @@
 #include <beige/pci.h>
 #include <beige/rom.h> // DEPENDENT!!!
 #include <beige/video.h>
-#include <beige/vid_vga_core.h>
 #include <beige/nv/vid_nv.h>
 #include <beige/nv/vid_nv3.h>
+#include <beige/vid_vga_core.h>
 
 void nv3_pramdac_init(void)
 {

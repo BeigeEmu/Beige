@@ -30,10 +30,9 @@
 #include <beige/debug_cmd.h>
 #include <beige/dma.h>
 #include <beige/video.h>
-#include <beige/vid_svga.h>
-#include <beige/vid_vga_core.h>
 #include <beige/nv/vid_nv.h>
 #include <beige/nv/vid_nv3.h>
+#include <beige/vid_vga_core.h>
 #include "cpu.h"
 
 /* Main device object pointer */
