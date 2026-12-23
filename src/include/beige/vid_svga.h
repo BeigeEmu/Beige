@@ -614,6 +614,7 @@ extern uint8_t tvp3020_ramdac_in(int rs, void *priv, svga_t *svga);             
 extern int     tvp3020_vga_passthrough(void *priv);                              /* Beige */
 extern void    tvp3020_recalctimings(void *priv, svga_t *svga);                  /* Beige */
 extern void    tvp3020_hwcursor_draw(svga_t *svga, int displine);                /* Beige */
+extern void    tvp3020_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w); /* Beige */
 extern void    tvp3020_set_gpio(void *priv, void (*gpio)(uint8_t oe, uint8_t data, void *priv), void *gpio_priv); /* Beige */
 extern float   tvp3025_getclock(void *priv);                                     /* Beige */
 /* Beige: a CL-GD5424 as the VGA half of another card (vid_cl54xx.c). */
