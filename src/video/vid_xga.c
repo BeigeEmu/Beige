@@ -31,6 +31,7 @@
 #include <beige/vid_xga.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_xga_device.h>
 #include "cpu.h"
 #include <beige/plat.h>
@@ -80,11 +81,30 @@ xga_log(const char *fmt, ...)
 #    define xga_log(fmt, ...)
 #endif
 
+/* Beige: the VGA's own memory handlers back on its window (the new VGA
+   core's on a card that runs it, else the old core's). */
+static void
+xga_vga_mapping(svga_t *svga)
+{
+    if (svga->vgacore)
+        vgacore_restore_mapping(svga);
+    else
+        mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+}
+
 void
 svga_xga_out(uint16_t addr, uint8_t val, void *priv)
 {
     svga_t *svga = (svga_t *) priv;
     uint8_t old;
+
+    if (svga->vgacore) {
+        /* The INMOS card's VGA on the new core, which decodes the mono and
+           colour addresses itself and has no CRTC registers past 18h (the
+           old path drops 20h-3Fh here). */
+        vgacore_out(addr, val, svga);
+        return;
+    }
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -127,6 +147,9 @@ svga_xga_in(uint16_t addr, void *priv)
     svga_t *svga = (svga_t *) priv;
     uint8_t temp;
 
+    if (svga->vgacore)
+        return vgacore_in(addr, svga);
+
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
@@ -168,7 +191,7 @@ xga_updatemapping(svga_t *svga)
             xga_log("XGA: VGA mode address decode enabled.\n");
             mem_mapping_disable(&xga->linear_mapping);
             xga->test_stage = 0;
-            mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+            xga_vga_mapping(svga);
             switch (svga->gdcreg[6] & 0xc) {
                 case 0x0: /*128k at A0000*/
                     mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
@@ -202,7 +225,7 @@ xga_updatemapping(svga_t *svga)
             xga_log("XGA: 132-Column mode address decode enabled.\n");
             mem_mapping_disable(&xga->linear_mapping);
             xga->test_stage = 0;
-            mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+            xga_vga_mapping(svga);
             switch (svga->gdcreg[6] & 0xc) {
                 case 0x0: /*128k at A0000*/
                     mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
@@ -3593,7 +3616,7 @@ xga_mca_reset(void *priv)
     svga_t *svga = (svga_t *) priv;
 
     xga_log("MCA Reset.\n");
-    mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+    xga_vga_mapping(svga);
     xga_mca_write(0x102, 0, svga);
 }
 
@@ -3609,7 +3632,7 @@ xga_reset(void *priv)
     xga->on                    = 0;
     xga->a5_test               = 0;
     xga->test_stage            = 0;
-    mem_mapping_set_handler(&svga->mapping, svga->read, svga->readw, svga->readl, svga->write, svga->writew, svga->writel);
+    xga_vga_mapping(svga);
     svga_set_poll(svga);
 }
 
@@ -3793,6 +3816,11 @@ xga_init(const device_t *info)
 
     svga->xga         = xga;
 
+    /* The new VGA core's memory handlers call the XGA's memory size test as
+       the old core's do. */
+    vgacore_xga_write_test = xga_write_test;
+    vgacore_xga_read_test  = xga_read_test;
+
     xga->type         = device_get_config_int("type");
     xga->display_id   = strtoul(device_get_config_string("montype"), NULL, 16) & 0xffff;
     xga->dma_channel  = device_get_config_int("dma");
@@ -3868,6 +3896,11 @@ svga_xga_init(const device_t *info)
     svga->miscout = 0;
     xga_active    = 1;
 
+    /* Beige: the card's VGA on the new VGA core unless the old one is
+       chosen (Preferences > Cores, BEIGE_VGA_LEGACY_CORE). */
+    if (!vgacore_legacy_forced())
+        vgacore_init(svga, 0);
+
     return xga_init(info);
 }
 
@@ -3878,6 +3911,9 @@ xga_close(void *priv)
     xga_t  *xga  = (xga_t *) svga->xga;
 
     if (svga) {
+        /* The INMOS card's own VGA (an MCA XGA rides on the host card's). */
+        if (!(xga->bus & DEVICE_MCA) && svga->vgacore)
+            vgacore_close(svga);
         free(xga->vram);
         free(xga->changedvram);
 

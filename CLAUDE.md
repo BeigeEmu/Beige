@@ -4477,6 +4477,18 @@ v1aud-dos`, F8 ->
   function has no bank register, so DOS VESA 100h/101h/103h show only the first 64 KB on both cores. Cursors and
   overlays through the pointer hook. Tests: NV.VgaCore, NV.VgaCore.OldCore, NV3.VgaCore, NV1.VgaCore. Report:
   `F:\Claude\Beige\Reports\VGA core - NVIDIA 2026-12-22.md`.
+  2026-12-23 (branch `vga-xga`): the IBM XGA (`vid_xga.c`: the MCA XGA, `[Video] xga = 1`, and the INMOS XGA ISA card) on the
+  core. One `svga_t`, the VGA's (the host card's for the MCA XGA, its own for INMOS), with the XGA on `svga->xga`. The XGA
+  takes the monitor from inside the VGA's timing (`svga_coproc_recalctimings()` -> `xga_recalctimings()`, its own poll on
+  the timer): the core then stops its line (`line_running` 0, or catch-up drew VGA lines into the XGA's frame) and starts
+  its poll again when the XGA lets go. The XGA's "give the VGA its handlers back" is `xga_vga_mapping()`: the core's
+  (`vgacore_restore_mapping()`) on a core card. The core's memory handlers call the XGA's memory size test through
+  `vgacore_xga_write_test`/`_read_test` (set by `xga_init()`), its GR06 64 KB A0000h map turns the XGA off as the old
+  `svga_out()` does, and its 3BAh/3DAh read takes the MCA XGA's 8 ISA cycles. The INMOS card's VGA is
+  `vgacore_init()`ed in `svga_xga_init()` and its ports go to `vgacore_out/in()`; the MCA XGA is on the core whenever its
+  host card is. Display code unchanged. WfW 3.11 needs its own XGA.DRV/VDDXGA.386/V7VGA.3GR (Windows 3.1's VDD under WfW
+  gives "Incorrect system version" at every DOS box). Test: XGA.VgaCore, XGA.VgaCore.OldCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - IBM XGA 2026-12-23.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

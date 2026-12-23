@@ -407,6 +407,12 @@ vgacore_pal_in(uint16_t addr, svga_t *svga)
 extern void     vgacore_ksc5601_line(svga_t *svga);
 
 /* Memory (the A0000h-BFFFFh window). */
+/* Set by an XGA attached to the VGA: its memory test watches the VGA's cycles. */
+extern void (*vgacore_xga_write_test)(uint32_t addr, uint8_t val, void *priv);
+extern uint8_t (*vgacore_xga_read_test)(uint32_t addr, void *priv);
+/* The core's memory handlers on svga->mapping (a coprocessor that took the
+   window over gives it back with them). */
+extern void     vgacore_restore_mapping(svga_t *svga);
 extern void     vgacore_write(uint32_t addr, uint8_t val, void *priv);
 extern void     vgacore_writew(uint32_t addr, uint16_t val, void *priv);
 extern uint8_t  vgacore_read(uint32_t addr, void *priv);
