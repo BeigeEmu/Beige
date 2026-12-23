@@ -266,6 +266,9 @@ typedef struct p2_raster_t {
     int64_t  dcolor_dy[3];
     uint32_t alpha;
     int      use3d;      /* Fragments through the texture, depth and blend units. */
+    int      host3d;     /* Host data with 3D state: Texel0 words go through those units. */
+    int      host_texel; /* p2_fragment_3d: texel from the host (Texel0) in `texel`. */
+    uint32_t texel;
     int      frag_x;     /* The fragment in the 3D units (LUT DirectIndex). */
     int      frag_y;
     int64_t  z;          /* 17.11 */
@@ -3791,7 +3794,7 @@ p2_step_interpolants(p2_raster_t *r)
         for (int i = 0; i < 3; i++)
             r->color[i] += r->dcolor_dy[i];
     }
-    if (r->use3d) {
+    if (r->use3d || r->host3d) {
         r->z += r->dz_dy;
         for (int i = 0; i < 3; i++) {
             r->tex[i] += r->dtex_dy[i];
@@ -4688,8 +4691,15 @@ p2_fragment_3d(p2_t *p2, int x, int y)
         kd = MAX(0, MIN(512, kd));
     }
 
-    /* Texture. */
-    if ((cmd & RENDER_TEXTURE) && (p2->gp[TAG_TEXTURE_READ_MODE] & 1)) {
+    /* Texture. A texel the host sent (Texel0 with SyncOnHostData) takes the
+       texture read unit's place: Windows 2000's perm2 draws the pointer with
+       its shadow that way (texture read off, the image as Texel0 words, then
+       the texture colour and alpha blend units). */
+    if (r->host_texel) {
+        p2_unpack_abgr(r->texel, t);
+        if ((cmd & RENDER_TEXTURE) && (p2->gp[TAG_TEXTURE_COLOR_MODE] & 1))
+            p2_apply_texture(p2, f, t, ks, kd);
+    } else if ((cmd & RENDER_TEXTURE) && (p2->gp[TAG_TEXTURE_READ_MODE] & 1)) {
         const int res = p2_texture_3d(p2, P2_AT(r->tex[0], r->dtex_dx[0]), P2_AT(r->tex[1], r->dtex_dx[1]),
                                       P2_AT(r->tex[2], r->dtex_dx[2]), t);
 
@@ -5882,6 +5892,16 @@ p2_draw_step(p2_t *p2)
         return 1;
     }
 
+    if (r->host3d && (r->payload_tag == TAG_TEXEL0)) {
+        r->host_texel = 1;
+        r->texel      = r->payload;
+        r->payload_left--;
+        p2_fragment_3d(p2, x, y);
+        r->host_texel = 0;
+        p2_next_fragment(p2);
+        return 1;
+    }
+
     if ((cmd & RENDER_TEXTURE) && !(cmd & RENDER_FAST_FILL) && p2_clipped(p2, x, y, 0)) {
         p2_next_fragment(p2);
         return 1;
@@ -5913,7 +5933,8 @@ p2_draw_step(p2_t *p2)
         draw = r->payload & 1;
         r->payload >>= 1;
         r->payload_left--;
-    } else if ((cmd & RENDER_TEXTURE) && !(cmd & RENDER_FAST_FILL) && !p2_texel_test_only(p2)) {
+    } else if ((cmd & RENDER_TEXTURE) && !(cmd & RENDER_FAST_FILL) && !p2_texel_test_only(p2) &&
+               !(host && (r->payload_tag == TAG_TEXEL0))) {
         color = p2_texture_color(p2, &raw);
         if (!raw)
             draw = p2_yuv_unit(p2, &color);
@@ -6118,7 +6139,9 @@ p2_raster_start(p2_t *p2, uint32_t command)
         r->alpha = MAX(0, MIN(255, p2_sext(p2->gp[TAG_A_START] >> 4, 20) / 2048));
     }
 
-    r->use3d = p2_need_3d(p2, command);
+    r->use3d  = p2_need_3d(p2, command);
+    r->host3d = !r->use3d && ((command & (RENDER_FAST_FILL | RENDER_SYNC_BITMASK | RENDER_SYNC_HOSTDATA)) == RENDER_SYNC_HOSTDATA) &&
+                p2_need_3d(p2, command & ~RENDER_SYNC_HOSTDATA);
     if (r->use3d && p2->mode_log) {
         /* Debug ("dev p2 modes"): each new combination of the 3D unit modes once. */
         const uint32_t m[9] = { command, p2->gp[TAG_TEXTURE_COLOR_MODE], p2->gp[TAG_ALPHA_BLEND_MODE], p2->gp[TAG_DEPTH_MODE],
@@ -6139,7 +6162,7 @@ p2_raster_start(p2_t *p2, uint32_t command)
                   p2->gp[TAG_TEXTURE_BASE]);
         }
     }
-    if (r->use3d) {
+    if (r->use3d || r->host3d) {
         /* Depth 17.11 (upper: sign and integer, lower: 11 fraction bits at 31:21). */
         r->z     = (int64_t) p2_sext(p2->gp[TAG_Z_START_U], 17) * 2048 + (p2->gp[TAG_Z_START_L] >> 21);
         r->dz_dx = (int64_t) p2_sext(p2->gp[TAG_DZ_DX_U], 17) * 2048 + (p2->gp[TAG_DZ_DX_L] >> 21);
