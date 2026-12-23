@@ -6351,7 +6351,7 @@ s3_core_clock(svga_t *svga, int sel)
     if (svga->getclock)
         hz = svga->getclock(clk_sel, svga->clock_gen);
     /* A board may leave a selection unused: the last clock stays, as in the old code. */
-    if (hz <= 0.0)
+    if (!(hz > 0.0) || !isfinite(hz))
         hz = (s3->core_dclk > 0.0) ? s3->core_dclk : ((sel & 1) ? 28322000.0 : 25175000.0);
     s3->core_dclk = hz;
     if (s3_dclk_div2(s3))
