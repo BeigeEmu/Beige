@@ -1,12 +1,12 @@
 #!/bin/bash
 #
-# Packages a Haiku build of Beige as a .zip and an .hpkg.
+# Packages a Haiku build of Beige as an .hpkg, and a development build as a .zip too.
 #
 #   tools/haiku-package.sh <qt|native> <build dir> [output dir]
 #
 # PKGREV sets the package revision (default 1). BEIGE_RELEASE=1 packages a
-# release: the version is CMakeLists.txt's alone and the zip is named
-# Beige-Haiku-<Qt|Native>-<arch>-Release-<version>.zip, as the other releases.
+# release: the version is CMakeLists.txt's alone, and only the .hpkg is made
+# (owner, 2026-12-22).
 #
 # Runs on Haiku. The .hpkg's dependencies are worked out from the libraries
 # the binary links to: each one is looked up in /boot/system/lib and its
@@ -92,6 +92,12 @@ ln -s ../apps/Beige/Beige "$root/bin/Beige"
 ln -s ../../../../apps/Beige/Beige "$root/data/deskbar/menu/Applications/Beige"
 cp "$src/COPYING" "$root/documentation/packages/$pkg/"
 
+zipnote=
+[ "${BEIGE_RELEASE:-}" = 1 ] || zipnote="To use the .zip instead, install the libraries first:
+
+    pkgman install ${requires[*]:-}
+
+"
 readme=$work/README-Haiku.txt
 cat > "$readme" << EOF
 Beige $version for Haiku $arch, $ui
@@ -109,11 +115,7 @@ menu and pulls in the libraries it needs. Install it with
 
     pkgman install ./$pkg-$version-$pkgrev-$arch.hpkg
 
-To use the .zip instead, install the libraries first:
-
-    pkgman install ${requires[*]:-}
-
-Keyboard capture: while the mouse is captured, the system shortcuts
+${zipnote}Keyboard capture: while the mouse is captured, the system shortcuts
 (Command+F-keys, Ctrl+Tab and so on) go to the emulated machine when the
 system has BWindow::SetKeyboardGrab(), which needs a patched Haiku; see
 https://github.com/Xeon3D/Haiku-grab-patcher. On an unpatched system Beige
@@ -154,16 +156,13 @@ hpkg=$out/$pkg-$version-$pkgrev-$arch.hpkg
 rm -f "$hpkg"
 (cd "$root" && package create -q -i "$work/.PackageInfo" "$hpkg")
 
+echo "==> $hpkg"
+[ "${BEIGE_RELEASE:-}" = 1 ] && exit 0
+
 zipdir=$work/zip/Beige
 mkdir -p "$zipdir"
 cp "$root/apps/Beige/Beige" "$src/COPYING" "$readme" "$zipdir/"
 zip=$out/Beige-Haiku-$variant-$version-$arch.zip
-if [ "${BEIGE_RELEASE:-}" = 1 ]; then
-    case $variant in qt) name=Qt ;; native) name=Native ;; esac
-    zip=$out/Beige-Haiku-$name-$arch-Release-$version.zip
-fi
 rm -f "$zip"
 (cd "$work/zip" && zip -qry "$zip" Beige)
-
-echo "==> $hpkg"
 echo "==> $zip"

@@ -42,7 +42,9 @@
 static inline void
 n9_vram_dirty(n9_3d_ctx_t *n9, uint32_t addr)
 {
-    if (n9->changedvram)
+    if (n9->core)
+        n9->mark(n9->core, addr & n9->vram_mask);
+    else if (n9->changedvram)
         n9->changedvram[(addr & n9->vram_mask) >> 12] = n9->framecount;
 }
 
@@ -1989,7 +1991,11 @@ n9_gpu_wait(n9_3d_ctx_t *c)
             continue;
         if (!b->vk.vram_import)
             memcpy(c->vram + r->lo, (uint8_t *) b->vk.b[N9_VK_B_VSTAGE].map + r->lo, r->hi - r->lo);
-        if (c->changedvram) {
+        if (c->core) {
+            /* The core's change buckets are 1 KB or more (1024 of them over 1 MB and up). */
+            for (uint32_t a = r->lo & ~0x3ffu; a < r->hi; a += 0x400)
+                c->mark(c->core, a & c->vram_mask);
+        } else if (c->changedvram) {
             for (uint32_t pg = r->lo >> 12; pg <= ((r->hi - 1) >> 12); pg++)
                 c->changedvram[pg] = c->framecount;
         }

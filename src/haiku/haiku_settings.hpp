@@ -24,6 +24,7 @@ class BCardLayout;
 class BListView;
 class PageHeader;
 class SettingsPage;
+class SpeedLight;
 
 class SettingsWindow : public BWindow {
 public:
@@ -41,11 +42,13 @@ private:
     void Accept();
     void Finish(bool apply);
     void Notify(bool apply);
+    void UpdateSpeedLight();
 
     BWindow                    *owner;
     BListView                  *page_list;
     BCardLayout                *cards;
     PageHeader                 *header;
+    SpeedLight                 *speed_light;
     std::vector<SettingsPage *> pages;
     bool                        finished;
     bool                        soft; /* saved without needing a hard reset */

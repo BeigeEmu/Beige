@@ -131,6 +131,7 @@ add_library(ui OBJECT
     haiku_settings_usb.cpp
     haiku_slirpforwarding.cpp
     haiku_softkeyboard.cpp
+    haiku_speedlight.cpp
     ${QT_DIR}/qt_softkeyboard_layouts.cpp
     haiku_ui.cpp
     haiku_util.cpp

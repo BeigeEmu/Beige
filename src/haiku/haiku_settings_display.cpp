@@ -42,10 +42,13 @@
 #include "haiku_icons.hpp"
 #include "haiku_settings_common.hpp"
 #include "haiku_settings_display.hpp"
+#include "haiku_speedlight.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
 #include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 #include <beige/plat.h>
 #include <beige/timer.h>
 #include <beige/device.h>
@@ -123,6 +126,35 @@ lightpen_check_name(int card, bool &usable)
     const char *name = video_get_internal_name(card);
     if ((name != nullptr) && (!strcmp(name, "cga") || !strcmp(name, "plantronics")))
         usable = true;
+}
+
+/* A video card for the speed light, with its options as configured. */
+static void
+speed_add(const device_t *device, int instance, speed_machine_t &m)
+{
+    if ((device == nullptr) || (device->internal_name == nullptr) || (m.query.videos >= HOSTSPEED_VIDEO_MAX))
+        return;
+
+    hostspeed_video_t &v = m.query.video[m.query.videos];
+    device_context_t   context;
+
+    v      = {};
+    v.name = device->internal_name;
+    device_set_context(&context, device, instance);
+    for (auto *option = device->config; (option != nullptr) && (option->type != CONFIG_END); ++option) {
+        if (option->name == nullptr)
+            continue;
+        if (!strcmp(option->name, "gpu_raster")) {
+            v.has_3d = 1;
+            v.gpu    = config_get_int(context.name, option->name, option->default_int);
+        } else if ((device == &voodoo_device) && !strcmp(option->name, "type")) {
+            const std::string board = config_get_string(context.name, option->name,
+                                                        const_cast<char *>(option->default_string));
+            v.type = ((board.size() >= 2) && (board.compare(board.size() - 2, 2, "_2") == 0)) ? 2 : 0;
+        }
+    }
+    m.video_names[m.query.videos] = settings_device_name(device, device->internal_name, 0);
+    m.query.videos++;
 }
 
 /* --- Display (qt_settingsdisplay.cpp) --------------------------------- */
@@ -385,6 +417,24 @@ public:
         for (int card : video_card)
             lightpen_check_name(card, usable);
         return usable;
+    }
+
+    /* SettingsDisplay::speedQuery(). */
+    void SpeedQuery(int m, speed_machine_t &speed) const
+    {
+        for (int slot = 0; slot < GFXCARD_MAX; slot++) {
+            if (video_card[slot] == VID_INTERNAL)
+                speed_add(machine_get_vid_device(m), 0, speed);
+            else
+                speed_add(video_card_getdevice(video_card[slot]), slot + 1, speed);
+        }
+
+        if (machine_has_bus(m, MACHINE_BUS_PCI) > 0) {
+            if (Checked(voodoo))
+                speed_add(&voodoo_device, 0, speed);
+            if (Checked(powervr))
+                speed_add(&powervr_pcx_device, 0, speed);
+        }
     }
 
 private:
@@ -692,6 +742,12 @@ settings_display_light_pen_usable()
     return usable;
 }
 
+void
+settings_display_speed_query(int machine_id, speed_machine_t &m)
+{
+    if (display_page != nullptr)
+        display_page->SpeedQuery(machine_id, m);
+}
 
 SettingsPage *
 create_display_page()

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Build Beige Release N, keep its zip and stage it in every rig.
+# Local and Windows only: a real release is made with tools/release.sh.
 #
 #   tools/make-release.sh N      (run from the repo root, Git Bash)
 #

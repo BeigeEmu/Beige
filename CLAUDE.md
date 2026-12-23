@@ -1850,7 +1850,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   UI was written against upstream's newer 86Box and uses Beige's `runctl.c` (its stand-in `haiku_runctl.cpp` is gone since
   2026-12-07) and the platform files of `src/sdl` and `src/plat` (`HAIKU_NATIVE_PATHS` leaves out what
   `src/haiku` has itself). Since 2026-12-22 it has what the Qt UI has (USB, PCMCIA, modems, Guest Tools, I/O boards,
-  the software keyboard, Sound Canvas and ALR panels, machine search, playlists, QCOW2 tools, all Preferences pages);
+  the software keyboard, Sound Canvas and ALR panels, machine search, playlists, QCOW2 tools, all Preferences pages,
+  the speed light, `haiku_speedlight.cpp`);
   put a new Qt feature there too. Still different: flat drive and device lists (Qt sorts and groups them), file
   panels without an "All files" choice, no guest input from secondary monitor windows, no update check and no VNC.
   `src/qt/softkeyboard_layouts.hpp` is shared by both and must stay free of Qt. Build the packages on beta6, not on
@@ -1861,7 +1862,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   builds those files again. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
   only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
-  and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; no CI job); `tools/haiku-package.sh`
+  and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; releases: `tools/haiku-release.sh`); `tools/haiku-package.sh`
   runs inside it. Icon: `src/haiku/Beige.rdef`, traced from the 32x32 PNG by `src/haiku/png2hvif.py`.
 - CI: `release.yml` is the only workflow, run by hand (below); upstream's `cmake_*`/`codeql_*`
   workflows were deleted on 2026-11-11 so nothing builds by itself.
@@ -1878,25 +1879,28 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   COPYING) and writes `BUILD.txt` (build number, commit).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige v0.3". It is read from the environment on every build, so the next build without it
-  is a development build again. Every release: commit, tag `release-N` and `v<version>` (what
-  development builds count from) and push them
-  (only when the owner says so), then `gh workflow run release.yml --ref release-N -f release=N -f build=<.build-number>
-  -f publish=true [-f macos=true]` -- `.github/workflows/release.yml`, the only workflow (owner,
-  2026-11-11: nothing builds on a push, pull request or schedule; upstream's cmake/codeql workflows
-  were deleted), builds Windows x64 on the owner's PC -- a self-hosted runner, labels `self-hosted,
-  Windows, X64, beige-builder`, in `F:\Claude\Beige\Runner` (`start-runner.bat` starts it; the job
-  waits until it runs) -- with `tools/ci-release-windows.sh` (MSYS2 UCRT64, static Qt, `-j 6`, the minimal FFmpeg of
-  `F:\Claude\Beige\Deps\ffmpeg-min` or `FFMPEG_ROOT`: it stops without one), and,
-  only with `macos=true`, macOS arm64 on WarpBuild (`warp-macos-15-arm64-6x`, billed; Homebrew, one
-  .app ad-hoc signed with `src/mac/entitlements.plist`, macOS 15+), all with build number B+1; the
-  runner uploads them to a draft release; since 0.3.4 the Haiku packages go with it -- `NEXT_RELEASE=1
-  tools/haiku-vm-build.sh build qt package`, then `native` (release build B+1, `beige[_native]-<version>-1-x86_64.hpkg`,
-  `Beige-Haiku-Qt|Native-x86_64-Release-<version>.zip`), uploaded to the draft with `gh release upload`; add the notes and publish it. Up to 0.3 it also built
-  Windows ARM64, Linux x86_64/arm64 AppImages, Intel macOS and Beige ISP; those jobs are in
-  release.yml's history if wanted again. Beige ISP has its own releases (BeigeEmu/Beige-ISP). Then set
-  `.build-number` to B+1, keep the release's packages and notes in `F:\Claude\Beige\Versions\`
-  (one per release, never overwritten) and stage its exes in the rigs.
+  is a development build again. A release (owner, 2026-12-22; `Docs/Markdown/RELEASING.md` is the runbook, follow it
+  whenever the owner asks for a release): `tools/release.sh prepare|check|build|publish N`. It tags `release-N` and
+  `v<version>` (what development builds count from), pushes them with `master` (only when the owner
+  says so), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,
+  2026-11-11: nothing builds on a push, pull request or schedule) -- on GitHub's own runners, Windows x64
+  (`tools/ci-release-windows.sh`: MSYS2 UCRT64, static Qt, the minimal FFmpeg), a Linux x86_64 AppImage
+  (`tools/ci-release-linux.sh`: Ubuntu 24.04, so glibc 2.39 or newer; its own SDL3 and minimal FFmpeg) and a macOS 15
+  arm64 .app (Homebrew, ad-hoc signed with `src/mac/entitlements.plist`); and the Haiku packages, `beige` and
+  `beige_native`, .hpkg only, on the owner's second PC (`tools/haiku-release.sh` sends the commit over ssh,
+  `tools/haiku-release-job.sh` runs in its WSL and builds in the beta6 VM). All carry build number B+1. No self-hosted
+  runner and no WarpBuild any more: a public repository must not have self-hosted runners. Up to 0.3 it also built
+  Windows ARM64, Linux arm64, Intel macOS and Beige ISP; those jobs are in release.yml's history if wanted again.
+  Beige ISP has its own releases (BeigeEmu/Beige-ISP). `F:\Claude\Beige\Versions\Release-N` keeps the packages, notes
+  and build number (never overwritten). The website's What's new page (`website/whats-new.html`) gets an article per release.
   `tools/make-release.sh N` still makes a local Windows-only release.
+- Building on the second PC (owner, 2026-12-22): `tools/build-on-server.sh [branch|commit]`, in any checkout, builds a
+  static Windows development build on the server over ssh (host `server`) and brings back
+  `F:\Claude\Beige\Builds\server\<label>\src\Beige.exe`, with `BUILD.txt` beside it. Without an argument it takes the
+  checkout as it is, uncommitted changes included (`git add` new files first). The code goes as a git bundle: nothing
+  goes to GitHub. The server keeps a worktree per label (`Worktrees\srv-<label>`), so the next build is incremental;
+  `-r` removes it, `-c` builds from nothing, `-g` uses the gate for parallel builds, `-l` names the build.
+  `tools/build-on-server-job.sh` is the server's half. BeigeEmu/Beige has no self-hosted runners since that day.
 - Datasheet "shared gaps" (2026-11-02; `F:\Claude\Beige\Info\Datasheet review - Beige.md`). New
   options, all off/old behaviour by default: `[Machine] cpu_pentium_f00f` (LOCK CMPXCHG8B reg hangs
   the bus, `cpu_bus_hung`; Intel Pentium/MMX/OverDrives only), the serial mice's "pnp" (PnP COM ID,
@@ -4420,6 +4424,38 @@ v1aud-dos`, F8 ->
   INTA. The card decodes 3A0h-3DFh by the PCI I/O enable alone, so 3B0h-3BFh needed nothing. Old-core bug found: VESA
   10Dh/10Fh (SR01 bit 3) shown as 640 single pixels. Text modes are 720 wide on the core (9-dot characters), 640 on the
   old. Tests: SiS6326.VgaCore, SiS6326.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - SiS 6326 2026-12-22.md`.
+  2026-12-22 (branch `vga-permedia2`): the 3Dlabs Permedia 2 (every BIOS of `glyder_max2_pci` and `glyder_max2_agp`) on the
+  core (`p2_core_*` in `vid_permedia2.c`; `p2->core`). The VGA unit: SR05 bit 3 clear blanks the VGA's picture, bits 4/5 send
+  3C6h-3C9h to the TVP4020's other groups, bit 2 the CR11 retrace interrupt (IntFlags bit 31 and INTA; the old code has none),
+  bit 7 reads 0; GR09 bit 7 Mode640: BankA/BankB for A0000h/B0000h (`cpu_bank`), bit 6 the start's bit 16, chain-4 256 colours
+  as `col8`. SR01 bit 3 with a clock above 40 MHz is the DAC's divider: half the dot clock, a dot a pixel (`half_dots` made
+  VESA 101h 1280 wide). The VTG (VideoControl Enable with the DAC's graphics mode, as the old code decides) is `ext.fb` from
+  ScreenBase (64-bit units, latched at vblank), its raster from HbEnd/VbEnd as lengths (the drivers'), vsync VsStart + 1 lines
+  past the display, no border; the TVP4020 cursor through the pointer hook. Every BIOS reports 512 KB and modes 100h/101h only
+  to VBE on both cores (the BIOS's). Win2000's inbox perm2 at 16/32 bpp shows a black square for the pointer on both cores.
+  Tests: Permedia2.VgaCore, Permedia2.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Permedia 2 2026-12-22.md`.
+  2026-12-23 (branch `vga-i128`): the Number Nine Imagine 128 family (Series 1, Series 2, Series 2 EXTVGA, Revolution 3D,
+  Revolution IV PCI/AGP) on the core (`n9_core_*` in `vid_n9_i128.c`). The internal VGA's ports and memory go to the
+  core (3B0h-3DFh all registered: the core decodes the mono CRTC itself; MODE MONO and VESA 10Fh were 320 wide without),
+  the GD5424 companion boards keep it. The I128 CRT is `ext.fb` through the timing hook: horizontal values in VCLKs of
+  (the DAC's pixel port / bpp) pixels, HSFT as a doubled dot, CRT_ZOOM, DB_ADR at the vertical blank (at once before the
+  sync), DB_PTCH, interlace, stereo and zoom beyond 2 through the pointer hook, which also draws the RGB52x/TVP3025
+  cursors (`tvp3020_cursor_line()`, new). High colour: RGB52x indirect (0Ch DCOL 00, SPR/CNT 0) is `hicolor_lut` 1, or
+  2 with ZIB/LIN (Number Nine's I2 writes 06h with an identity ramp: white 255); the Revolution IV is direct at 15/16
+  bpp whatever 0Ch says (REV4 writes 06h but loads no ramp); both inferred. Memory windows, engines, DLP, host DMA and
+  the 3D engine mark the core's buckets (the 3D context's `mark()` callback). Tests: N9I128.VgaCore, N9I128.VgaCore.OldCore.
+  Report: `F:\Claude\Beige\Reports\VGA core - Number Nine Imagine 128 2026-12-22.md`.
+  2026-12-23 (branch `vga-banshee`): every card of `vid_voodoo_banshee.c` (Voodoo Banshee PCI/AGP, Voodoo3 1000-3000 PCI/AGP,
+  the MS-6168's on-board one, the 3500 TV, Velocity 100/200) on the core (`banshee_core_*`; `banshee->core`). The desktop
+  (vidProcCfg bit 0) is `ext.fb` from vidDesktopStartAddr, the stride 15 bits (x128 tiled, the 128-byte x 32-line tiles through
+  `fb_map`); 16 bpp through the CLUT unless bit 10 bypasses it, the CLUT's upper half by bit 12 (core `ext.lut_base`), 2X mode
+  `hmul` 2 with the dot clock doubled, half mode each line twice (core `ext.fb_half`, which stands in for CR09's double scan, not
+  on top of it: VESA 10Eh/10Fh set both). CR1A bits 0/2/4/6 are bit 8 of the horizontal total, display end, blank and sync
+  start, CR1B the vertical bit 10; vgaInit1 bit 20 packed chain 4; Misc clock 3 the PLL. The cursor (top left at hwCurLoc - 63;
+  the old code - 64) and the overlay (the old code's drawing) through the pointer hook; vidCurrentLine from the
+  beam; the retrace interrupt stays the card's (`VGACORE_NO_IRQ`); 3B0h-3BFh always installed. The old code swaps red and blue
+  in 16 bpp through the CLUT. Tests: Banshee.VgaCore, Banshee.VgaCore.OldCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - Voodoo Banshee 2026-12-22.md`.
   2026-12-22 (branch `vga-p9100`): the Weitek P9100 boards (Diamond Viper SE, DSystems Papilio) on the core (`p9100_core_*`
   in `vid_p9100.c`; `p9100->core`; the Power 9000 Viper VLB stays on the old code). The timing hook picks the display by
   CONFIG65 MODESELECT: the W5286 VGA (CR08 bit 7 a 128K-word wrap, SR05 bit 3 or RGB528 71h bit 5 interlace with the
