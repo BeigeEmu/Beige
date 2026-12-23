@@ -4514,6 +4514,9 @@ v1aud-dos`, F8 ->
   program that fills A0000h-AFFFFh in text mode writes the card's registers. The Ultima boards on both cores: ports 3B0h-3DFh
   only while CONFIG `vgaen` is set (Matrox's MGA.VXD tests 3C4h before it switches to VGA: DOS boxes stayed blank), and a
   STATUS read in DMA BLIT Read mode waits for the FIFO (NT4's driver takes busy after a one-dword IDUMP for a failure).
+  Athena VGA modes (`mga_athena_crtc_vga()`): with HR256 the address counter counts 8 pixels (MGAVESA.COM's 100h-105h),
+  CR02 = CR01 keeps the last character, and outside the 256-colour modes the page register's bits 3:2 pick the 64 KB page
+  (`mga_athena_vga_bank()`, both cores: 104h had no rows from 512 down). The old core draws 100h, 101h, 103h, 104h wrong.
   Tests: MGA.VgaCore, MGA.ImpressionCore and
   their .OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Matrox 2026-12-23.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
