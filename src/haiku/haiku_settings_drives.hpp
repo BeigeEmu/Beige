@@ -29,9 +29,7 @@
 #include <vector>
 
 #include "haiku_settings_common.hpp"
-
-struct bus_owner_t;
-struct ide_conflict_t;
+#include "haiku_settings_storage.hpp"
 
 #define DEV_HDD      0x01
 #define DEV_CDROM    0x02
@@ -40,6 +38,7 @@ struct ide_conflict_t;
 #define DEV_TAPE     0x10
 #define DEV_FDD      0x20
 #define DEV_LPT      0x40
+#define DEV_MD       0x80
 
 #define CHANNEL_NONE 0xff
 
@@ -88,8 +87,6 @@ void        drives_populate_bus_channels(Choice *channel, int bus, const BusTrac
 std::string drives_bus_channel_name(uint8 bus, uint8 channel);
 std::string drives_lpt_bridge_name(int bridge);
 bool        drives_lpt_port_enabled(int port);
-int         drives_ide_plan(bus_owner_t *owners, ide_conflict_t *conflicts = nullptr, int *conflict_count = nullptr);
-int         drives_scsi_plan(bus_owner_t *owners);
 
 /* What a Choice lacks for these pages: its items by row, as a combo box
    index, and enabling one item. Selecting keeps the field's enabled state

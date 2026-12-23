@@ -27,6 +27,15 @@
 
 class BBitmap;
 
+/* The groups of icons, whose order Preferences changes. */
+struct haiku_status_group {
+    const char *key; /* in status_icon_order */
+    const char *name;
+};
+extern const std::vector<haiku_status_group> haiku_status_groups; /* in their default order */
+/* The groups in the order chosen (indices into haiku_status_groups). */
+std::vector<int> haiku_status_order();
+
 class MachineStatusView : public BView {
 public:
     /* lock_leds: the view of the Num/Caps/Scroll/Kana Lock LEDs only, at
@@ -50,6 +59,7 @@ public:
 
 private:
     enum Kind {
+        KIND_MIDI, /* the Roland Sound Canvas */
         KIND_CASSETTE,
         KIND_CARTRIDGE,
         KIND_FLOPPY,
@@ -57,9 +67,12 @@ private:
         KIND_RDISK,
         KIND_MO,
         KIND_TAPE,
+        KIND_MD,
         KIND_HDD,
         KIND_NETWORK,
+        KIND_PCCARD,
         KIND_USB, /* one icon for all the ports */
+        KIND_MODEM,
         KIND_BOARD_LED,
         KIND_SOUND,
         KIND_DYNAREC,

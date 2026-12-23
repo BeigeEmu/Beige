@@ -29,7 +29,7 @@ void haiku_preferences_dialog(BWindow *parent);
    Cancel restores; the machine configuration is saved afterwards. */
 void haiku_cga_settings_dialog(BWindow *parent);
 
-/* MCA devices (Qt MCADeviceList): the cards in the MCA slots. */
-void haiku_mca_devices_dialog(BWindow *parent);
+/* Bus devices (Qt BusDeviceList): what is on the PCI, MCA and EISA buses. */
+void haiku_bus_devices_dialog(BWindow *parent);
 
 #endif

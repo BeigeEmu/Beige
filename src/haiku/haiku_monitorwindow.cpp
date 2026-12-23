@@ -83,6 +83,10 @@ haiku_monitor_deinit(int monitor_index)
     if ((monitor_index < 1) || (monitor_index >= HAIKU_MONITORS))
         return;
 
+    /* Its picture leaves the main window with it. */
+    if ((haiku_main_monitor() == monitor_index) && haiku_set_main_monitor(0) && (main_window != nullptr))
+        main_window->PostMessage(MSG_MAIN_MONITOR_CHANGED);
+
     BMessenger target;
     {
         std::lock_guard<std::mutex> guard(monitor_lock);
@@ -90,6 +94,15 @@ haiku_monitor_deinit(int monitor_index)
         monitor_windows[monitor_index] = BMessenger();
     }
     target.SendMessage(MSG_MONITOR_CLOSE);
+}
+
+bool
+haiku_monitor_exists(int monitor_index)
+{
+    if ((monitor_index < 1) || (monitor_index >= HAIKU_MONITORS))
+        return monitor_index == 0;
+    std::lock_guard<std::mutex> guard(monitor_lock);
+    return monitor_windows[monitor_index].IsValid();
 }
 
 void
@@ -175,6 +188,11 @@ MonitorWindow::MessageReceived(BMessage *message)
             renderer->SwitchRenderer(message->GetInt32("api", vid_api));
             break;
         case MSG_MONITOR_UPDATE:
+            {
+                char title[64];
+                snprintf(title, sizeof(title), "Beige Monitor #%i", renderer->Shown() + 1);
+                SetTitle(title);
+            }
             renderer->UpdateDestination();
             break;
         case MSG_RESIZE:

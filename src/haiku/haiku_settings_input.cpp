@@ -75,6 +75,9 @@ has_joystick_state_changed(int gameport_nr, int joystick_nr)
     return has_changed;
 }
 
+class InputPage;
+static InputPage *input_page = nullptr;
+
 /* --- Input (qt_settingsinput.cpp) ------------------------------------- */
 
 class InputPage : public SettingsPage {
@@ -83,6 +86,7 @@ public:
         : SettingsPage("Input devices")
         , keyboard(new Choice("keyboard", "Keyboard:", MSG_SI_KEYBOARD))
         , keyboard_button(new BButton("keyboard_cfg", "Configure", new BMessage(MSG_SI_KEYBOARD_CFG)))
+        , key_repeat(new Choice("key_repeat", "Key repeat:", MSG_SETTINGS_IGNORE))
         , mouse(new Choice("mouse", "Mouse:", MSG_SI_MOUSE))
         , mouse_button(new BButton("mouse_cfg", "Configure", new BMessage(MSG_SI_MOUSE_CFG)))
         , tablet(new Choice("tablet", "Tablet:", MSG_SI_TABLET))
@@ -106,17 +110,23 @@ public:
         for (int i = 0; i < MAX_JOYSTICKS; i++)
             joystick_buttons->AddChild(joystick_button[i]);
 
+        key_repeat->Add("Emulated keyboard", KEYBOARD_REPEAT_EMULATED);
+        key_repeat->Add("Host", KEYBOARD_REPEAT_HOST);
+        key_repeat->Select(keyboard_repeat_mode);
+        input_page = this;
+
         BLayoutBuilder::Grid<> grid(this, B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
         grid.SetInsets(B_USE_DEFAULT_SPACING)
             .AddMenuField(keyboard->field, 0, 0)
             .Add(keyboard_button, 2, 0)
-            .AddMenuField(mouse->field, 0, 1)
-            .Add(mouse_button, 2, 1)
-            .AddMenuField(tablet->field, 0, 2)
-            .Add(tablet_button, 2, 2)
-            .AddMenuField(joystick->field, 0, 3, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
-            .Add(joystick_buttons, 0, 4, 3)
-            .AddGlue(0, 5, 3);
+            .AddMenuField(key_repeat->field, 0, 1, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
+            .AddMenuField(mouse->field, 0, 2)
+            .Add(mouse_button, 2, 2)
+            .AddMenuField(tablet->field, 0, 3)
+            .Add(tablet_button, 2, 3)
+            .AddMenuField(joystick->field, 0, 4, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
+            .Add(joystick_buttons, 0, 5, 3)
+            .AddGlue(0, 6, 3);
         grid.Layout()->SetColumnWeight(1, 1.0f);
 
         /* The joystick types do not depend on the machine. */
@@ -147,7 +157,9 @@ public:
             }
         }
 
+        input_page = nullptr;
         delete keyboard;
+        delete key_repeat;
         delete mouse;
         delete tablet;
         delete joystick;
@@ -229,7 +241,12 @@ public:
         return false;
     }
 
-    bool Changed() override
+    bool UsbKeyboard() const { return keyboard->Value(keyboard_type) == KEYBOARD_TYPE_USB; }
+    bool UsbMouse() const { return mouse_get_device(mouse->Value(mouse_type)) == &mouse_usb_device; }
+
+    bool Changed() override { return NeedsReset() || (keyboard_repeat_mode != key_repeat->Value(keyboard_repeat_mode)); }
+
+    bool NeedsReset() override
     {
         bool changed = false;
 
@@ -245,6 +262,11 @@ public:
 
     void Save() override
     {
+        keyboard_repeat_mode = key_repeat->Value(keyboard_repeat_mode);
+        if (settings_saving_soft()) {
+            saved = true;
+            return;
+        }
         keyboard_type    = keyboard->Value(keyboard_type);
         mouse_type       = mouse->Value(mouse_type);
         tablet_type      = tablet->Value(tablet_type);
@@ -293,6 +315,7 @@ private:
 
     Choice  *keyboard;
     BButton *keyboard_button;
+    Choice  *key_repeat;
     Choice  *mouse;
     BButton *mouse_button;
     Choice  *tablet;
@@ -305,6 +328,18 @@ private:
     bool     saved;
 };
 
+
+bool
+settings_usb_keyboard()
+{
+    return (input_page != nullptr) ? input_page->UsbKeyboard() : (keyboard_type == KEYBOARD_TYPE_USB);
+}
+
+bool
+settings_usb_mouse()
+{
+    return (input_page != nullptr) ? input_page->UsbMouse() : (mouse_get_device(mouse_type) == &mouse_usb_device);
+}
 
 SettingsPage *
 create_input_page()

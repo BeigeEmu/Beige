@@ -742,7 +742,9 @@ aaru_image_open(cdrom_t *dev, const char *path)
     aaru_image_t *img = (aaru_image_t *) calloc(1, sizeof(aaru_image_t));
 
     if (!ensure_libaaruformat()) {
-        warning(plat_get_string(STRING_CDROM_LOAD_AARU_ERROR), path);
+        /* cdrom_load() also tries this on any image it could not open, missing files included. */
+        if (cdrom_image_is_aaru(path))
+            warning(plat_get_string(STRING_CDROM_LOAD_AARU_ERROR), path);
         free(img);
         return NULL;
     }
