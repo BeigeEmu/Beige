@@ -805,6 +805,18 @@ test_2x(void)
     CHECK(c->act_w == 1280, "2X mode: %d wide, the CRTC's 640 doubled is 1280", c->act_w);
     compare_old("2x");
     check_picture("2X mode", 1280, 480, 0, 1, 1);
+    {
+        /* Two pixels a video clock: the line takes as long as the CRTC's 640 without 2X. */
+        const double l2x = (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
+        const double d2x = c->dot_clock;
+        double       l1x;
+
+        BOTH(desk_mode(640, 480, 16, 0, 0, 2048 * 2));
+        run_frames(1);
+        l1x = (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
+        CHECK(fabs(l2x - l1x) <= l1x * 0.002 + 2.0, "2X mode: line period %.0f, without 2X %.0f", l2x, l1x);
+        CHECK(fabs(d2x - 2.0 * c->dot_clock) < 1.0, "2X mode: dot clock %.0f, without 2X %.0f", d2x, c->dot_clock);
+    }
 }
 
 static void
@@ -840,6 +852,14 @@ test_crtc_ext(void)
     compare_old("1600x1200");
     check_picture("1600x1200", 1600, 1200, 0, 1, 1);
     CHECK(c->ext.no_border, "the video processor shows a border");
+    /* Blanking is the display enable's inverse: no border character either side. */
+    CHECK(c->vis_hchars == c->hdispend, "1600x1200: %d characters shown, %d displayed", c->vis_hchars, c->hdispend);
+
+    /* 2056 wide: the total's and the display end's bit 8 (CR1A bits 0 and 2). */
+    BOTH(desk_mode(2056, 100, 8, 0, 0, 2056));
+    run_frames(1);
+    CHECK(c->hdispend == 257, "2056 wide: display end %d characters", c->hdispend);
+    CHECK(c->htotal == 257 + 64 + 8, "2056 wide: total %d characters", c->htotal);
 }
 
 static void
