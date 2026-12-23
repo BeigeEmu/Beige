@@ -127,7 +127,7 @@ typedef struct vgacore_t {
     int vsync_end;          /* compared on 4 bits */
     int line_compare;
     int dots;               /* dots per character: 8 or 9 (a card's timing_hook: 6 to 10) */
-    int dot_div;            /* 1 or 2 (SR01 bit 3) */
+    int dot_div;            /* 1 or 2 (SR01 bit 3); a card's timing_hook: 4 too (Matrox's zoom) */
     double dot_clock;       /* Hz */
     int    bad_clock_logged; /* a non-finite or absurd clock was reported */
 
@@ -249,6 +249,8 @@ typedef struct vgacore_t {
                                  (a card whose frame buffer is the VGA CRTC's, NVIDIA's packed modes) */
         int      fb_half;     /* ... and each of its lines shows on two scanlines, as with dscan, whatever CR09 says (the
                                  Banshee's vidProcCfg half mode) */
+        int      fb_rep;      /* ... and each shows on so many scanlines, on top of dscan or fb_half (0 and 1: one; the
+                                 Matrox chips' vertical zoom, CR09 bits 0-4 + 1) */
         int      fb_swap;     /* ... and the display reads byte b of it from b ^ fb_swap within its 32-bit word (1-3): the
                                  Verite's RISC keeps pixels big-endian in a little-endian word (3 at 8 bpp, 2 at 16) */
         int      fb_mapped;   /* ... and every 32-bit word of it is read where the card's fb_map hook says (the Rage
