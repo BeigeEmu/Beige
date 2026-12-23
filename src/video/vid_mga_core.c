@@ -412,42 +412,6 @@ mystique_core_in(mystique_t *mystique, uint16_t addr)
     return mystique_core_port(mystique, &addr) ? mystique_core_reg_in(mystique, addr) : 0xff;
 }
 
-/* Dot d of the display line, or NULL. */
-static uint32_t *
-mystique_core_dot(svga_t *svga, int d)
-{
-    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
-    const int        dpc = c->dots * c->dot_div;
-    uint32_t        *cell;
-
-    if (d < 0)
-        return NULL;
-    cell = vgacore_char_cell(svga, d / dpc);
-    return cell ? (cell + (d % dpc)) : NULL;
-}
-
-/* n of the line's dots from x on, out of it and back in. */
-static void
-mystique_core_get(svga_t *svga, int x, uint32_t *buf, int n)
-{
-    for (int i = 0; i < n; i++) {
-        const uint32_t *o = mystique_core_dot(svga, x + i);
-
-        buf[i] = o ? (*o & 0xffffff) : 0;
-    }
-}
-
-static void
-mystique_core_put(svga_t *svga, int x, const uint32_t *buf, int n)
-{
-    for (int i = 0; i < n; i++) {
-        uint32_t *o = mystique_core_dot(svga, x + i);
-
-        if (o)
-            *o = buf[i] & 0xffffff;
-    }
-}
-
 /* The chip's own pointer (XCURCTRL): 64 x 64, two slices of 8 bytes a line, or the G200's six for
    16 colours. Its colours are registers of red, green, blue in that order. Not zoomed. */
 static void
@@ -466,7 +430,7 @@ mystique_core_cursor(mystique_t *mystique, int row)
         col[i] = mystique_g200_curcol(svga, (i < 3) ? mystique->cursor.col[i] : mystique->g200.curcol[i]);
 
     for (int x = 0; x < 64; x++) {
-        uint32_t *p   = mystique_core_dot(svga, svga->hwcursor_latch.x + x);
+        uint32_t *p   = mga_line_dot(svga, svga->hwcursor_latch.x + x);
         const int bit = 63 - x;
         const int c   = (int) (((dat[1] >> bit) & 1) << 1) | (int) ((dat[0] >> bit) & 1);
 
@@ -499,24 +463,6 @@ mystique_core_cursor(mystique_t *mystique, int row)
                 break;
         }
     }
-}
-
-/* The engine, the DMA, the video input and the linear aperture mark changedvram (4 KB pages for
-   mon_changeframecount frames), not the core's blocks: a line whose pages are marked is drawn again. */
-static int
-mystique_core_changed(const svga_t *svga, const vgacore_t *c)
-{
-    const uint32_t bpp = c->ext.hicolor ? (uint32_t) ((c->ext.hicolor + 7) >> 3) : 1;
-    const uint32_t lo  = ((c->ma_line << 2) & svga->vram_mask) >> 12;
-    const uint32_t hi  = (((c->ma_line << 2) + (uint32_t) c->hdispend * 8 * bpp + 3) & svga->vram_mask) >> 12;
-
-    if (hi < lo)
-        return 1;
-    for (uint32_t pg = lo; pg <= hi; pg++) {
-        if (svga->changedvram[pg])
-            return 1;
-    }
-    return 0;
 }
 
 /* CURPOS and the scaler's window are taken once a frame. */
@@ -558,7 +504,7 @@ mystique_core_pointer(svga_t *svga, int line, int draw)
              (line < (svga->overlay_latch.y + svga->overlay_latch.cur_ysize));
     key    = (c->ext.fb == 1) && mystique_has_tvp(mystique) && tvp3026_color_key_active(svga);
     if (!draw)
-        return cursor || dac || video || key || (c->ext.fb && mystique_core_changed(svga, c));
+        return cursor || dac || video || key || (c->ext.fb && mga_line_changed(svga, c));
 
     if (key || video) {
         uint32_t       buf[2048];
@@ -568,7 +514,7 @@ mystique_core_pointer(svga_t *svga, int line, int draw)
             const int n = (w > 2048) ? 2048 : w;
 
             tvp3026_color_key_px(svga, addr, buf, n);
-            mystique_core_put(svga, 0, buf, n);
+            mga_line_put(svga, 0, buf, n);
         }
         if (video) {
             const int x = svga->overlay_latch.x;
@@ -580,9 +526,9 @@ mystique_core_pointer(svga_t *svga, int line, int draw)
                 n = 2048;
             if (n > 0) {
                 mystique->g200.line_addr = addr;
-                mystique_core_get(svga, x, buf, n);
+                mga_line_get(svga, x, buf, n);
                 mystique_g200_bes_row(mystique, line - svga->overlay_latch.y, x, n, buf);
-                mystique_core_put(svga, x, buf, n);
+                mga_line_put(svga, x, buf, n);
             }
         }
     }
@@ -593,9 +539,9 @@ mystique_core_pointer(svga_t *svga, int line, int draw)
         const int size = svga->dac_hwcursor_latch.cur_xsize;
 
         if ((size > 0) && (size <= 64)) {
-            mystique_core_get(svga, svga->dac_hwcursor_latch.x, buf, size);
+            mga_line_get(svga, svga->dac_hwcursor_latch.x, buf, size);
             tvp3026_cursor_line(svga, drow, 0, buf, size);
-            mystique_core_put(svga, svga->dac_hwcursor_latch.x, buf, size);
+            mga_line_put(svga, svga->dac_hwcursor_latch.x, buf, size);
         }
     }
     return 1;
@@ -615,31 +561,12 @@ mystique_core_line(svga_t *svga)
     }
 }
 
-/* At vertical retrace the change marks age a frame. In VGA modes what the engine or the linear
-   aperture wrote is drawn again in full. */
-static void
-mystique_core_age(svga_t *svga)
-{
-    const vgacore_t *c     = (const vgacore_t *) svga->vgacore;
-    const uint32_t   pages = (svga->vram_mask >> 12) + 1;
-    int              any   = 0;
-
-    for (uint32_t pg = 0; pg < pages; pg++) {
-        if (svga->changedvram[pg]) {
-            svga->changedvram[pg]--;
-            any = 1;
-        }
-    }
-    if (any && !c->ext.fb)
-        vgacore_invalidate(svga);
-}
-
-/* ... after the old code's step (VSYNCPEN, the GPU lane). */
+/* The start of vertical retrace: the old code's step (VSYNCPEN, the GPU lane), and the change marks. */
 static void
 mystique_core_vsync(svga_t *svga)
 {
     mystique_vsync_callback(svga);
-    mystique_core_age(svga);
+    mga_marks_age(svga);
 }
 
 static void

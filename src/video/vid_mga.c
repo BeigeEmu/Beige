@@ -8579,6 +8579,7 @@ mystique_g200_hwcursor_draw(svga_t *svga, int displine)
         svga->hwcursor_latch.addr += size;
 }
 
+#include "vid_mga_crtc.h"
 #include "vid_mga_core.c" /* Beige: these cards on the new VGA core */
 
 static uint8_t
