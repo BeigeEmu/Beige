@@ -227,7 +227,10 @@ typedef struct p9100_t {
     /* Beige: on the new VGA core (P9100 boards only; the Power 9000 keeps the old). */
     int core;
     int core_frame;
+    double core_tpc; /* new core: ticks per native CRTC clock */
 } p9100_t;
+
+static void p9100_core_dac_changed(p9100_t *p9100);
 
 static video_timings_t timing_p9100_pci = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2, .write_l = 1, .read_b = 10, .read_w = 10, .read_l = 10 };
 
@@ -734,6 +737,7 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
     p9100_t *p9100 = (p9100_t *) priv;
     svga_t  *svga  = &p9100->svga;
     uint8_t  old;
+    const uint16_t raw = addr;
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -741,7 +745,7 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
     switch (addr) {
         case 0x3c0:
         case 0x3c1:
-            if (svga->attrff && (svga->attraddr == 0x15)) {
+            if (svga->attrff && ((svga->attraddr & 0x1f) == 0x15)) {
                 svga->attrregs[0x15] = val;
                 svga->attrff ^= 1;
                 return;
@@ -749,6 +753,8 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
             break;
 
         case 0x3c4:
+            if (p9100->core)
+                vgacore_out(raw, val, svga);
             svga->seqaddr = val & 0x17;
             return;
         case 0x3c5:
@@ -791,6 +797,8 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
                     p9100_log("P9100 SEQ11 = %02X\n", svga->seqregs[0x11]);
                     p9100_recalcbanking(p9100);
                     p9100_recalcmapping(p9100);
+                    if (p9100->core)
+                        vgacore_path_changed(svga);
                     return;
                 case 0x12:
                 case 0x13:
@@ -807,7 +815,11 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
             break;
 
         case 0x3c2:
-            svga_out(addr, val, svga);
+            if (p9100->core) {
+                vgacore_out(raw, val, svga);
+                p9100_recalcmapping(p9100);
+            } else
+                svga_out(addr, val, svga);
             p9100_cksel_update(p9100);
             return;
 
@@ -816,18 +828,32 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3c8:
         case 0x3c9:
             ibm_rgb528_ramdac_out(addr, 0, val, svga->ramdac, svga);
+            p9100_core_dac_changed(p9100);
             return;
 
         case 0x3cd:
             p9100->bank = val;
             p9100_recalcbanking(p9100);
+            if (p9100->core)
+                vgacore_path_changed(svga);
             return;
+
+        case 0x3ce:
+            if (p9100->core) {
+                vgacore_out(raw, val, svga);
+                svga->gdcaddr = val;
+                return;
+            }
+            break;
 
         case 0x3cf:
             switch (svga->gdcaddr) {
                 case 0x05:
                 case 0x06:
-                    svga_out(addr, val, svga);
+                    if (p9100->core)
+                        vgacore_out(raw, val, svga);
+                    else
+                        svga_out(addr, val, svga);
                     p9100_recalcmapping(p9100);
                     return;
                 case 0x0c:
@@ -838,6 +864,8 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
                     p9100_log("P9100 GDC0C = %02X\n", val);
                     svga->packed_chain4 = !!(val & 0x04);
                     svga->fast          = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) && svga->chain4 && svga->packed_chain4;
+                    if (p9100->core)
+                        vgacore_path_changed(svga);
                     if (old != val)
                         svga_recalctimings(svga);
                     return;
@@ -857,6 +885,8 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
             break;
 
         case 0x3d4:
+            if (p9100->core)
+                vgacore_out(raw, val, svga);
             svga->crtcreg = val & 0x3f;
             return;
         case 0x3d5:
@@ -868,6 +898,10 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
                     if (old != val)
                         svga_recalctimings(svga);
                 }
+                return;
+            }
+            if (p9100->core) {
+                vgacore_out(raw, val, svga);
                 return;
             }
             if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
@@ -893,7 +927,10 @@ p9100_out(uint16_t addr, uint8_t val, void *priv)
             break;
     }
 
-    svga_out(addr, val, svga);
+    if (p9100->core)
+        vgacore_out(raw, val, svga);
+    else
+        svga_out(addr, val, svga);
 }
 
 static uint8_t
@@ -902,13 +939,14 @@ p9100_in(uint16_t addr, void *priv)
     p9100_t *p9100 = (p9100_t *) priv;
     svga_t  *svga  = &p9100->svga;
     uint8_t  ret;
+    const uint16_t raw = addr;
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
     switch (addr) {
         case 0x3c1:
-            if (svga->attraddr == 0x15)
+            if ((svga->attraddr & 0x1f) == 0x15)
                 return svga->attrregs[0x15];
             break;
 
@@ -973,6 +1011,8 @@ p9100_in(uint16_t addr, void *priv)
                 default:
                     if (svga->crtcreg > 0x18)
                         return 0xff;
+                    if (p9100->core)
+                        return vgacore_in(raw, svga);
                     return svga->crtc[svga->crtcreg];
             }
 
@@ -980,7 +1020,7 @@ p9100_in(uint16_t addr, void *priv)
             break;
     }
 
-    ret = svga_in(addr, svga);
+    ret = p9100->core ? vgacore_in(raw, svga) : svga_in(addr, svga);
     return ret;
 }
 
@@ -2017,12 +2057,23 @@ p9100_video_read(p9100_t *p9100, int idx)
 
             if (period < 2)
                 period = 0x1000;
+            if (p9100->core && (p9100->core_tpc > 0.0))
+                return (uint32_t) fmod(((double) tsc * 4294967296.0) / p9100->core_tpc, (double) period);
             if (svga->clock <= 0.0)
                 return 0;
             return (uint32_t) fmod(((double) tsc * 4294967296.0) / svga->clock, (double) period);
         }
         case 0x07:
             /* The svga line counter starts at the end of vertical blanking. */
+            if (p9100->core) {
+                int hc;
+                int vc;
+
+                vgacore_beam(svga, &hc, &vc);
+                if (p9100_native_shown(p9100) && p9100->video_regs[0x08])
+                    return (vc + p9100->video_regs[0x0a]) % (p9100->video_regs[0x08] & 0xfff);
+                return vc & 0xfff;
+            }
             if (p9100_native_shown(p9100) && p9100->video_regs[0x08])
                 return (svga->vc + p9100->video_regs[0x0a]) % (p9100->video_regs[0x08] & 0xfff);
             return svga->vc & 0xfff;
@@ -2205,6 +2256,9 @@ p9100_reg_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
             dat = val >> 24;
 
         ibm_rgb528_ramdac_out(0x03c6 + ((rs + 2) & 3), !!(rs & 4), dat, svga->ramdac, svga);
+        p9100_core_dac_changed(p9100);
+        if (p9100->core && (rs & 4) && !(p9100->config65 & CFG65_MODESELECT))
+            svga_recalctimings(svga);
         /* The RAMDAC does not recalculate for its PLL and clock divider registers. */
         if ((rs == 6) && !(p9100->config65 & CFG65_MODESELECT))
             svga_recalctimings(svga);
@@ -2588,7 +2642,7 @@ p9100_vga_read(uint32_t addr, void *priv)
         return p9100_native_read_n(p9100, addr & 0xffff, 1, 1);
 
     dual = p9100_vga_dual_bank(p9100, addr);
-    ret  = svga_read(addr, &p9100->svga);
+    ret  = p9100->core ? vgacore_read(addr, &p9100->svga) : svga_read(addr, &p9100->svga);
     if (dual)
         p9100_recalcbanking(p9100);
     return ret;
@@ -2605,7 +2659,7 @@ p9100_vga_readw(uint32_t addr, void *priv)
         return p9100_native_read_n(p9100, addr & 0xffff, 2, 1);
 
     dual = p9100_vga_dual_bank(p9100, addr);
-    ret  = svga_readw(addr, &p9100->svga);
+    ret  = p9100->core ? vgacore_readw(addr, &p9100->svga) : svga_readw(addr, &p9100->svga);
     if (dual)
         p9100_recalcbanking(p9100);
     return ret;
@@ -2622,7 +2676,7 @@ p9100_vga_readl(uint32_t addr, void *priv)
         return p9100_native_read_n(p9100, addr & 0xffff, 4, 1);
 
     dual = p9100_vga_dual_bank(p9100, addr);
-    ret  = svga_readl(addr, &p9100->svga);
+    ret  = p9100->core ? vgacore_readl(addr, &p9100->svga) : svga_readl(addr, &p9100->svga);
     if (dual)
         p9100_recalcbanking(p9100);
     return ret;
@@ -2640,7 +2694,10 @@ p9100_vga_write(uint32_t addr, uint8_t val, void *priv)
     }
 
     dual = p9100_vga_dual_bank(p9100, addr);
-    svga_write(addr, val, &p9100->svga);
+    if (p9100->core)
+        vgacore_write(addr, val, &p9100->svga);
+    else
+        svga_write(addr, val, &p9100->svga);
     if (dual)
         p9100_recalcbanking(p9100);
 }
@@ -2657,7 +2714,10 @@ p9100_vga_writew(uint32_t addr, uint16_t val, void *priv)
     }
 
     dual = p9100_vga_dual_bank(p9100, addr);
-    svga_writew(addr, val, &p9100->svga);
+    if (p9100->core)
+        vgacore_writew(addr, val, &p9100->svga);
+    else
+        svga_writew(addr, val, &p9100->svga);
     if (dual)
         p9100_recalcbanking(p9100);
 }
@@ -2674,7 +2734,10 @@ p9100_vga_writel(uint32_t addr, uint32_t val, void *priv)
     }
 
     dual = p9100_vga_dual_bank(p9100, addr);
-    svga_writel(addr, val, &p9100->svga);
+    if (p9100->core)
+        vgacore_writel(addr, val, &p9100->svga);
+    else
+        svga_writel(addr, val, &p9100->svga);
     if (dual)
         p9100_recalcbanking(p9100);
 }
@@ -2882,6 +2945,362 @@ p9100_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
     }
 }
 
+/* ---------------------------------------------------------------------------
+   Beige: the new VGA core (vid_vga_core.c). The VGA side is the core's; the
+   native CRTC (CONFIG65 MODESELECT clear) is a plain frame buffer, ext.fb, laid
+   out from the video registers as the data book has them (rules report,
+   "VGA core - Weitek P9100 data-book rules 2026-12-22.md"). The RGB525/528 pixel
+   port's formats are the core's hicolor fields, its pointer the pointer hook.
+   ------------------------------------------------------------------------- */
+
+static double
+p9100_core_clock(svga_t *svga, int sel)
+{
+    double hz = 0.0;
+
+    if (svga->getclock)
+        hz = svga->getclock(sel, svga->clock_gen);
+    return hz;
+}
+
+/* The RGB525/528 pixel port's format for a pixel of so many bytes, as its
+   renderers decode it (ibm_rgb528_render_*): direct colour or the palette. */
+static void
+p9100_core_dac(p9100_t *p9100, vgacore_t *c, int bytes)
+{
+    svga_t   *svga   = &p9100->svga;
+    void     *r      = svga->ramdac;
+    const int swaprb = !!(ibm_rgb528_ramdac_get_indexed(r, 0x72) & 0x80);
+
+    c->ext.pix8 = 3;
+    switch (bytes) {
+        default: {
+            /* 0Bh bit 0: the pixel through the palette, or bypassed to all three guns. */
+            if (ibm_rgb528_ramdac_get_indexed(r, 0x0b) & 0x01) {
+                c->ext.hicolor     = 8;
+                c->ext.hicolor_rgb = 1;
+            }
+            svga->bpp = 8;
+            break;
+        }
+        case 2: {
+            const uint8_t c0   = ibm_rgb528_ramdac_get_indexed(r, 0x0c);
+            const int     dcol = (c0 >> 6) & 3;
+            const int     pol  = !!(c0 & 0x20);
+            const int     b565 = (c0 & 0x02) && (dcol != 1);
+
+            c->ext.hicolor = b565 ? 16 : 15;
+            if (b565)
+                c->ext.hicolor_lut = (dcol == 0);
+            else
+                /* DCOL 1: a pixel with bit 15 clear (after the polarity) goes through
+                   the palette, one with it set does not; taken by the polarity alone. */
+                c->ext.hicolor_lut = (dcol == 0) || ((dcol == 1) && !pol);
+            svga->bpp = c->ext.hicolor;
+            break;
+        }
+        case 3:
+            c->ext.hicolor     = 24;
+            c->ext.hicolor_lut = !(ibm_rgb528_ramdac_get_indexed(r, 0x0d) & 0x01);
+            c->ext.hicolor_rgb = swaprb;
+            svga->bpp          = 24;
+            break;
+        case 4: {
+            const uint8_t e0   = ibm_rgb528_ramdac_get_indexed(r, 0x0e);
+            const int     dcol = e0 & 3;
+
+            c->ext.hicolor     = 32;
+            c->ext.hicolor_lut = (dcol == 0) || ((dcol == 1) && !(e0 & 0x04));
+            c->ext.hicolor_rgb = swaprb;
+            svga->bpp          = 32;
+            break;
+        }
+    }
+}
+
+/* The pixel port reads 64 bits at a time with 70h's port width; 72h SWAP_WORD
+   swaps its 32-bit halves. */
+static uint32_t
+p9100_core_fb_map(svga_t *svga, uint32_t ma)
+{
+    (void) svga;
+    return ma ^ 1;
+}
+
+static void
+p9100_core_native(p9100_t *p9100, vgacore_t *c)
+{
+    svga_t         *svga  = &p9100->svga;
+    const uint32_t *v     = p9100->video_regs;
+    const int       bytes = p9100_bytes_pp(p9100);
+    const int       hrzt  = (int) (v[0x02] & 0xfff) + 1;
+    const int       hrzsr = (int) (v[0x03] & 0xfff);
+    const int       hrzbr = (int) (v[0x04] & 0xfff);
+    const int       hrzbf = (int) (v[0x05] & 0xfff);
+    const int       vrtt  = (int) (v[0x08] & 0xfff);
+    const int       vrtsr = (int) (v[0x09] & 0xfff);
+    const int       vrtbr = (int) (v[0x0a] & 0xfff);
+    const int       vrtbf = (int) (v[0x0b] & 0xfff);
+    void           *r     = svga->ramdac;
+    int             valid = (hrzbf > hrzbr) && (vrtbf > vrtbr) && (vrtt > (vrtbf - vrtbr)) && (hrzt > (hrzbf - hrzbr));
+    int             htotal;
+    int             hdisp;
+    int             hss;
+    int             hsw;
+    int             vtotal;
+    int             vdisp;
+    int             vss;
+    double          word_hz = 0.0;
+    double          ticks;
+
+    /* One CRTC clock is a 64-bit word of the frame buffer: 8 / bytes pixels. The word
+       rate as the old code had it (CKSEL over the RAMDAC's frequency registers). */
+    if (svga->getclock)
+        word_hz = svga->getclock(((p9100->config66 >> 2) & 0x03) | 0x04, svga->clock_gen);
+    if (word_hz < 1000000.0)
+        word_hz = 25175000.0;
+    if (p9100->type == P9100_PAPILIO) {
+        word_hz = ibm_rgb528_getclock_pll(((p9100->config66 >> 2) & 0x03) | 0x04, svga->clock_gen);
+        if (word_hz < 1000000.0)
+            word_hz = 25175000.0;
+        word_hz = (word_hz * bytes) / 8.0;
+    } else if (bytes == 3)
+        word_hz *= 3.0;
+    p9100->core_tpc = (cpuclock * (double) (1ULL << 32)) / word_hz;
+
+    if (!valid) {
+        /* Not programmed yet: a 640x480 raster keeps the timer sane, blanked. */
+        htotal = 100;
+        hdisp  = 80;
+        hss    = 82;
+        hsw    = 12;
+        vtotal = 525;
+        vdisp  = 480;
+        vss    = 490;
+        ticks  = (cpuclock * (double) (1ULL << 32)) / 25175000.0;
+    } else {
+        /* Characters of 8 pixels: a CRTC clock is 1 / bytes of one. The line keeps its
+           time in CRTC clocks exactly; the characters are rounded. */
+        htotal = (int) ((hrzt + (bytes >> 1)) / bytes);
+        hdisp  = ((hrzbf - hrzbr) * 8) / (bytes * 8);
+        if (htotal <= hdisp)
+            htotal = hdisp + 1;
+        /* The counter's 0 is the fall of HSYNC; the display starts at hrzbr. */
+        hss    = (int) (((hrzt - hrzbr) + (bytes >> 1)) / bytes) % htotal;
+        hsw    = (int) ((hrzsr + 1 + (bytes >> 1)) / bytes);
+        vtotal = vrtt;
+        vdisp  = vrtbf - vrtbr;
+        vss    = (vrtt - vrtbr) % vtotal;
+        ticks  = (p9100->core_tpc * (double) hrzt) / ((double) htotal * 8.0);
+    }
+
+    c->dot_clock = (cpuclock * (double) (1ULL << 32)) / ticks;
+    c->dots      = 8;
+    c->dot_div   = 1;
+    c->skew      = 0;
+    svga->clock  = ticks;
+
+    c->htotal          = htotal;
+    c->hdispend        = hdisp;
+    c->hblank_start    = hdisp;
+    c->hblank_end      = 0;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = hss;
+    c->hsync_end       = (hss + hsw) & 0x1f;
+    c->vtotal          = vtotal;
+    c->vdispend        = vdisp;
+    c->vblank_start    = vdisp - 1;
+    c->vblank_end      = vtotal - 1;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = vss;
+    c->vsync_end       = (vss + vrtsr) & 0x0f;
+    c->line_compare    = 0xffff;
+    c->dscan           = 0;
+
+    c->ext.fb         = 1;
+    c->ext.spare_disp = 1;
+    /* Buffer 1's place (srtctl bit 3) is not in the data book: buffer 0 is shown. */
+    c->ext.fb_start   = 0;
+    c->ext.fb_step    = p9100_pitch(p9100);
+    c->ext.no_pas     = 1;
+    c->ext.own_border = 1;
+    c->ext.border_rgb = 0;
+    c->ext.fb_mapped  = (ibm_rgb528_ramdac_get_indexed(r, 0x70) & 0x03) && (ibm_rgb528_ramdac_get_indexed(r, 0x72) & 0x10);
+    p9100_core_dac(p9100, c, bytes);
+    c->ext.blank      = !valid || !(v[0x0e] & 0x20);
+
+    svga->interlace         = 0;
+    svga->vram_display_mask = p9100->vram_mask;
+}
+
+static void
+p9100_core_vga(p9100_t *p9100, vgacore_t *c)
+{
+    svga_t       *svga = &p9100->svga;
+    void         *r    = svga->ramdac;
+    const uint8_t epfc = svga->gdcreg[0x0c] & 0x03;
+    const uint8_t sr05 = svga->seqregs[0x05];
+
+    /* CR08 bit 7: the serial address wraps at 128K 32-bit words instead of 64K. */
+    c->ext.ma_mask = (svga->crtc[0x08] & 0x80) ? 0x1ffff : 0xffff;
+    c->ext.ilace   = !!(sr05 & 0x08) || !!(ibm_rgb528_ramdac_get_indexed(r, 0x71) & 0x20);
+    if (sr05 & 0x80)
+        /* Dual start address: the row offset from CR1C (the start, p9100_core_vsync). */
+        c->ext.row_step = (uint32_t) svga->crtc[0x1c] * (uint32_t) c->ext.row_mul;
+    if (svga->gdcreg[0x0c] & 0x04)
+        c->ext.packed = 1;
+
+    if (svga->gdcreg[6] & 0x01) {
+        const int port = (ibm_rgb528_ramdac_get_indexed(r, 0x71) & 0x01) ? ibm_rgb528_ramdac_get_port_bpp(r) : 0;
+
+        switch (epfc) {
+            case 0x01: /* 8-bit packed, a pixel a dot whatever AR10 bit 6 says */
+                c->ext.pix8 = 1;
+                if (port == 8)
+                    p9100_core_dac(p9100, c, 1);
+                c->ext.pix8 = 1;
+                svga->bpp   = 8;
+                break;
+            case 0x03: /* 16-bit packed, a byte a dot */
+                c->ext.hicolor = 16;
+                if ((port == 15) || (port == 16))
+                    p9100_core_dac(p9100, c, 2);
+                c->ext.pix8 = 1;
+                break;
+            default:
+                break;
+        }
+    }
+    svga->interlace = c->ext.ilace;
+}
+
+static void
+p9100_core_timing(svga_t *svga)
+{
+    p9100_t   *p9100 = (p9100_t *) svga->priv;
+    vgacore_t *c     = (vgacore_t *) svga->vgacore;
+
+    if (!(p9100->config65 & CFG65_MODESELECT))
+        p9100_core_native(p9100, c);
+    else
+        p9100_core_vga(p9100, c);
+}
+
+/* The W5286's dual start address (SR05 bit 7) replaces CR0C/0D at the latch. */
+static void
+p9100_core_vsync(svga_t *svga)
+{
+    p9100_t   *p9100 = (p9100_t *) svga->priv;
+    vgacore_t *c     = (vgacore_t *) svga->vgacore;
+
+    if ((p9100->config65 & CFG65_MODESELECT) && (svga->seqregs[0x05] & 0x80)) {
+        c->start_latch      = svga->crtc[0x1b] | (svga->crtc[0x1a] << 8) | ((svga->seqregs[0x05] & 0x04) << 14);
+        svga->memaddr_latch = c->start_latch;
+    }
+}
+
+static uint32_t *
+p9100_core_dot(svga_t *svga, int d)
+{
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    uint32_t        *cell;
+
+    if (d < 0)
+        return NULL;
+    cell = vgacore_char_cell(svga, d / dpc);
+    return cell ? (cell + (d % dpc)) : NULL;
+}
+
+/* What the engine, the GHA and the frame buffer apertures wrote (changedvram) is
+   marked for the core's redraw once a frame. */
+static void
+p9100_core_dirty(p9100_t *p9100)
+{
+    svga_t        *svga  = &p9100->svga;
+    const uint32_t pages = svga->vram_max >> 12;
+
+    for (uint32_t pg = 0; pg < pages; pg++) {
+        if (svga->changedvram[pg] && __atomic_exchange_n(&svga->changedvram[pg], 0, __ATOMIC_RELAXED)) {
+            for (uint32_t a = pg << 12; a < ((pg + 1) << 12); a += 1024)
+                vgacore_mark(svga, a);
+        }
+    }
+}
+
+static void
+p9100_core_cursor(svga_t *svga, int row)
+{
+    const int size = svga->dac_hwcursor_latch.cur_xsize;
+    uint32_t  buf[64];
+
+    if ((size <= 0) || (size > 64))
+        return;
+    for (int i = 0; i < size; i++) {
+        const uint32_t *o = p9100_core_dot(svga, svga->dac_hwcursor_latch.x + i);
+
+        buf[i] = o ? *o : 0;
+    }
+    ibm_rgb528_cursor_line(svga, row, 0, buf, size);
+    for (int i = 0; i < size; i++) {
+        uint32_t *o = p9100_core_dot(svga, svga->dac_hwcursor_latch.x + i);
+
+        if (o)
+            *o = buf[i];
+    }
+}
+
+static int
+p9100_core_pointer(svga_t *svga, int line, int draw)
+{
+    p9100_t         *p9100 = (p9100_t *) svga->priv;
+    const vgacore_t *c     = (const vgacore_t *) svga->vgacore;
+    int              drow;
+    int              on;
+
+    if (p9100->core_frame != c->frame) {
+        p9100->core_frame        = c->frame;
+        svga->dac_hwcursor_latch = svga->dac_hwcursor;
+        p9100_core_dirty(p9100);
+    }
+    drow = line - svga->dac_hwcursor_latch.y;
+    on   = svga->dac_hwcursor_latch.ena && (drow >= 0) && (drow < svga->dac_hwcursor_latch.cur_ysize);
+    if (draw && on)
+        p9100_core_cursor(svga, drow);
+    return on;
+}
+
+/* After a write to the RAMDAC: its type (6- or 8-bit palette) and formats. */
+static void
+p9100_core_dac_changed(p9100_t *p9100)
+{
+    svga_t *svga = &p9100->svga;
+
+    if (!p9100->core)
+        return;
+    vgacore_set_ramdac_type(svga, svga->ramdac_type);
+    vgacore_invalidate(svga);
+}
+
+static void
+p9100_core_init(p9100_t *p9100)
+{
+    svga_t    *svga = &p9100->svga;
+    vgacore_t *c;
+
+    /* The W5286's interrupt is not wired: INTA is the CoProcessor's (vblank_start). */
+    vgacore_init(svga, VGACORE_NO_IRQ);
+    c                    = (vgacore_t *) svga->vgacore;
+    c->card              = p9100;
+    c->clock_hz          = p9100_core_clock;
+    c->timing_hook       = p9100_core_timing;
+    c->pointer           = p9100_core_pointer;
+    c->fb_map            = p9100_core_fb_map;
+    svga->vsync_callback = p9100_core_vsync;
+    p9100->core_frame    = -1;
+}
+
+
 static void *
 p9100_init(const device_t *info)
 {
@@ -2920,9 +3339,13 @@ p9100_init(const device_t *info)
     ibm_rgb528_ramdac_set_ref_clock(svga->ramdac, svga, 50000000.0f);
     /* The W5286 only drives the VGA port, so PORT SEL decides on its own. */
     ibm_rgb528_ramdac_set_port_sel_only(svga->ramdac, svga, 1);
-    svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
+    p9100->core = !vgacore_legacy_forced();
+    if (!p9100->core)
+        svga->dac_hwcursor_draw = ibm_rgb528_hwcursor_draw;
     svga->decode_mask       = p9100->vram_mask;
     svga->vblank_start      = p9100_vblank_start;
+    if (p9100->core)
+        p9100_core_init(p9100);
 
     mem_mapping_set_handler(&svga->mapping, p9100_vga_read, p9100_vga_readw, p9100_vga_readl,
                             p9100_vga_write, p9100_vga_writew, p9100_vga_writel);
@@ -2980,6 +3403,8 @@ p9100_close(void *priv)
 {
     p9100_t *p9100 = (p9100_t *) priv;
 
+    if (p9100->core)
+        vgacore_close(&p9100->svga);
     svga_close(&p9100->svga);
 
     free(p9100);
@@ -2999,6 +3424,8 @@ p9100_force_redraw(void *priv)
     p9100_t *p9100 = (p9100_t *) priv;
 
     p9100->svga.fullchange = p9100->svga.monitor->mon_changeframecount;
+    if (p9100->core)
+        vgacore_invalidate(&p9100->svga);
 }
 
 /* Beige: the Power 9000 core, for a card that puts a VGA chip beside it. */
