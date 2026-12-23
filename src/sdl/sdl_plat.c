@@ -6,6 +6,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__HAIKU__) && defined(__x86_64__)
+#    include <cpuid.h>
+#endif
 
 #ifdef _WIN32
 #    include <direct.h>
@@ -390,12 +393,15 @@ plat_get_exe_name(char *s, int size)
     snprintf(s, size, "%s%s", basepath, basepath[strlen(basepath) - 1] == '/' ? EMU_NAME : "/" EMU_NAME);
 }
 
+#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
 void
 plat_get_global_config_dir(char *outbuf, const size_t len)
 {
     return plat_get_global_data_dir(outbuf, len);
 }
+#endif
 
+#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
 void
 plat_get_vmm_dir(char *outbuf, const size_t len)
 {
@@ -403,6 +409,7 @@ plat_get_vmm_dir(char *outbuf, const size_t len)
     if (len > 0)
         outbuf[0] = 0;
 }
+#endif
 
 /*
  * Timer functions
@@ -484,6 +491,7 @@ plat_power_off(void)
     runctl_request_stop();
 }
 
+#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
 /* Run state changes (runctl.h): mark the title while paused. */
 void
 ui_notify(int what)
@@ -525,17 +533,29 @@ ui_notify(int what)
         ui_window_title(oldtitle);
     }
 }
+#endif
 
+#ifndef HAIKU_NATIVE_PATHS /* the native Haiku UI has its own (src/haiku) */
 char *
 plat_vidapi_name(UNUSED(int i))
 {
     return "default";
 }
+#endif
 
 void
 plat_get_cpu_string(char *outbuf, uint8_t len)
 {
-    char cpu_string[] = "Unknown";
+    const char *cpu_string = "Unknown";
+
+#if defined(__HAIKU__) && defined(__x86_64__)
+    /* Beige: the native Haiku UI uses this file */
+    unsigned int regs[13] = { 0 };
+    if (__get_cpuid(0x80000002, &regs[0], &regs[1], &regs[2], &regs[3]) &&
+        __get_cpuid(0x80000003, &regs[4], &regs[5], &regs[6], &regs[7]) &&
+        __get_cpuid(0x80000004, &regs[8], &regs[9], &regs[10], &regs[11]))
+        cpu_string = (const char *) regs;
+#endif
 
     strncpy(outbuf, cpu_string, len);
 }

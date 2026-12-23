@@ -20,7 +20,7 @@
 #include <atomic> /* before the core headers: plat.h and video.h include it under C++ */
 #include <Alert.h>
 #include <Button.h>
-#include <ByteOrder.h>
+#include <CheckBox.h>
 #include <Entry.h>
 #include <FilePanel.h>
 #include <LayoutBuilder.h>
@@ -37,6 +37,7 @@
 #include <string>
 #include <vector>
 
+#include "haiku_dialogs.hpp"
 #include "haiku_harddiskdialog.hpp"
 #include "haiku_harddrive_common.hpp"
 #include "haiku_settings_common.hpp"
@@ -46,7 +47,7 @@ extern "C" {
 #include <beige/beige.h>
 #include <beige/hdd.h>
 #include <beige/plat.h>
-#include "../disk/minivhd/minivhd.h"
+#include <beige/qcow2.h>
 }
 
 enum : uint32 {
@@ -55,7 +56,10 @@ enum : uint32 {
     MSG_HD_BROWSE      = 'hdbr',
     MSG_HD_FILE_OPEN   = 'hdfo', /* open panel: an existing image */
     MSG_HD_FILE_SAVE   = 'hdfs', /* save panel: a new image */
-    MSG_HD_PARENT_OPEN = 'hdpa', /* open panel: a differencing VHD's parent */
+    MSG_HD_PARENT_OPEN = 'hdpa', /* open panel: a differencing image's parent */
+    MSG_HD_RELINK_OPEN = 'hdrl', /* open panel: where a QCOW2 image's parent went */
+    MSG_HD_CHANNEL     = 'hdch',
+    MSG_HD_SPEED       = 'hdsp',
     MSG_HD_CYLINDERS   = 'hdcy',
     MSG_HD_HEADS       = 'hdhd',
     MSG_HD_SECTORS     = 'hdsc',
@@ -72,15 +76,34 @@ enum : uint32 {
     MSG_ID_CANCEL      = 'hicn',
 };
 
-/* The format pop-up, in Qt's order (IMG_FMT_*). */
-static const char *const format_names[] = {
-    "Raw image (.img)",
-    "HDI image (.hdi)",
-    "HDX image (.hdx)",
-    "Fixed-size VHD (.vhd)",
-    "Dynamic-size VHD (.vhd)",
-    "Differencing VHD (.vhd)",
+/* The format pop-up, in Qt's order. */
+static const struct {
+    int         format;
+    const char *name;
+} formats[] = {
+    { IMG_FMT_RAW,         "Raw image (.img)"                    },
+    { IMG_FMT_HDI,         "HDI image (.hdi)"                    },
+    { IMG_FMT_HDX,         "HDX image (.hdx)"                    },
+    { IMG_FMT_VHD_FIXED,   "Fixed-size VHD (.vhd)"               },
+    { IMG_FMT_VHD_DYNAMIC, "Dynamic-size VHD (.vhd)"             },
+    { IMG_FMT_VHD_DIFF,    "Differencing VHD (.vhd)"             },
+    { IMG_FMT_QCOW2,       "QCOW2 image (.qcow2)"                },
+    { IMG_FMT_QCOW2_DIFF,  "Differencing QCOW2 image (.qcow2)"   },
 };
+
+/* The parent decides the geometry of these. */
+static bool
+is_differencing(int format)
+{
+    return (format == IMG_FMT_VHD_DIFF) || (format == IMG_FMT_QCOW2_DIFF);
+}
+
+static bool
+is_qcow2(int format)
+{
+    return (format == IMG_FMT_QCOW2) || (format == IMG_FMT_QCOW2_DIFF);
+}
+
 static const int DEFAULT_DISK_FORMAT = IMG_FMT_VHD_DYNAMIC;
 
 /* Table entries 0 .. HDD_TABLE_COUNT - 1 are the presets; then the two custom entries. */
@@ -96,10 +119,7 @@ ModalDialog::ModalDialog(const char *title, BWindow *parent)
     , done_sem(-1)
     , accepted(false)
 {
-    /* Modal to the parent only; a window that cannot be in a subset (one
-       that is modal itself) gets an application-modal dialog. */
-    if ((parent == nullptr) || (AddToSubset(parent) != B_OK))
-        SetFeel(B_MODAL_APP_WINDOW_FEEL);
+    haiku_set_modal_parent(this, parent);
 }
 
 /* Like BAlert::Go(): wait for Done(), keeping the parent window drawn. */
@@ -156,235 +176,32 @@ ModalDialog::QuitRequested()
 
 /* ------------------------------------------------------- image creation */
 
-typedef struct Geom {
-    uint32 cyl;
-    uint32 heads;
-    uint32 spt;
-} Geom;
-
-/* If the geometry asked for does not fit the VHD's, take the next larger
-   size that does (as Qt does); only for VHDs over 31.5 GB. */
-static void
-adjust_beige_geometry_for_vhd(Geom *geometry, MVHDGeom *vhd_geometry)
-{
-    if (geometry->cyl <= 65535) {
-        vhd_geometry->cyl   = geometry->cyl;
-        vhd_geometry->heads = geometry->heads;
-        vhd_geometry->spt   = geometry->spt;
-        return;
-    }
-
-    int desired_sectors = geometry->cyl * geometry->heads * geometry->spt;
-    if (desired_sectors > 267321600)
-        desired_sectors = 267321600;
-
-    const int remainder = desired_sectors % 85680; /* the LCM of 1008 (63 * 16) and 4080 (255 * 16) */
-    if (remainder > 0)
-        desired_sectors += (85680 - remainder);
-
-    geometry->cyl   = desired_sectors / (16 * 63);
-    geometry->heads = 16;
-    geometry->spt   = 63;
-
-    vhd_geometry->cyl   = desired_sectors / (16 * 255);
-    vhd_geometry->heads = 16;
-    vhd_geometry->spt   = 255;
-}
-
-static void
-adjust_vhd_geometry_for_beige(const MVHDGeom *vhd_geometry, Geom *geometry)
-{
-    if (vhd_geometry->spt <= 63) {
-        geometry->cyl   = vhd_geometry->cyl;
-        geometry->heads = vhd_geometry->heads;
-        geometry->spt   = vhd_geometry->spt;
-        return;
-    }
-
-    int desired_sectors = vhd_geometry->cyl * vhd_geometry->heads * vhd_geometry->spt;
-    if (desired_sectors > 267321600)
-        desired_sectors = 267321600;
-
-    const int remainder = desired_sectors % 85680;
-    if (remainder > 0)
-        desired_sectors -= remainder;
-
-    geometry->cyl   = desired_sectors / (16 * 63);
-    geometry->heads = 16;
-    geometry->spt   = 63;
-}
-
 /* What the creation thread gets. */
 struct CreateJob {
-    HarddiskDialog *dialog;
-    std::string     file_name;
-    std::string     parent;
-    int             format;
-    Geom            geometry;
-    int             block_size;
+    HarddiskDialog           *dialog;
+    std::string               file_name;
+    std::string               parent;
+    hdd_image_create_params_t params;
 };
 
-/* mvhd_create_fixed() reports its progress here; one image at a time. */
-static HarddiskDialog *progress_dialog = nullptr;
-
 static void
-vhd_progress(uint32_t current_sector, uint32_t total_sectors)
+create_progress(int percent, void *priv)
 {
-    if ((progress_dialog != nullptr) && (total_sectors > 0))
-        progress_dialog->Progress((int) (((uint64) current_sector * 100) / total_sectors));
+    static_cast<HarddiskDialog *>(priv)->Progress(percent);
 }
 
-static bool
-write_le32(FILE *fp, uint32 value)
-{
-    const uint32 le = B_HOST_TO_LENDIAN_INT32(value);
-    return fwrite(&le, sizeof(le), 1, fp) == 1;
-}
-
-static bool
-write_le64(FILE *fp, uint64 value)
-{
-    const uint64 le = B_HOST_TO_LENDIAN_INT64(value);
-    return fwrite(&le, sizeof(le), 1, fp) == 1;
-}
-
-/* A raw, HDI or HDX image: the header, then the zeroed data. */
-static bool
-create_plain_image(const CreateJob *job)
-{
-    const uint32 sector_size = 512;
-    const uint64 size        = (uint64) job->geometry.cyl * job->geometry.heads * job->geometry.spt * sector_size;
-
-    FILE *fp = plat_fopen(job->file_name.c_str(), "wb");
-    if (fp == nullptr)
-        return false;
-
-    bool ok = true;
-    if (job->format == IMG_FMT_HDI) {
-        ok &= write_le32(fp, 0);                    /* 00000000: Zero/unknown */
-        ok &= write_le32(fp, 0);                    /* 00000004: Zero/unknown */
-        ok &= write_le32(fp, 0x1000);               /* 00000008: Offset at which data starts */
-        ok &= write_le32(fp, (uint32) size);        /* 0000000C: Full size of the data (32-bit) */
-        ok &= write_le32(fp, sector_size);          /* 00000010: Sector size in bytes */
-        ok &= write_le32(fp, job->geometry.spt);    /* 00000014: Sectors per cylinder */
-        ok &= write_le32(fp, job->geometry.heads);  /* 00000018: Heads per cylinder */
-        ok &= write_le32(fp, job->geometry.cyl);    /* 0000001C: Cylinders */
-        for (int i = 0; ok && (i < 0x3f8); i++)
-            ok &= write_le32(fp, 0);
-    } else if (job->format == IMG_FMT_HDX) {
-        ok &= write_le64(fp, 0xD778A82044445459ULL); /* 00000000: Signature */
-        ok &= write_le64(fp, size);                  /* 00000008: Full size of the data (64-bit) */
-        ok &= write_le32(fp, sector_size);           /* 00000010: Sector size in bytes */
-        ok &= write_le32(fp, job->geometry.spt);     /* 00000014: Sectors per cylinder */
-        ok &= write_le32(fp, job->geometry.heads);   /* 00000018: Heads per cylinder */
-        ok &= write_le32(fp, job->geometry.cyl);     /* 0000001C: Cylinders */
-        ok &= write_le32(fp, 0);                     /* 00000020: [Translation] Sectors per cylinder */
-        ok &= write_le32(fp, 0);                     /* 00000024: [Translation] Heads per cylinder */
-    }
-
-    std::vector<char> buf(1048576, 0);
-    const uint64      blocks = size >> 20;
-    const uint64      rest   = size & 0xfffff;
-
-    if (ok && rest)
-        ok = fwrite(buf.data(), 1, rest, fp) == rest;
-    for (uint64 i = 0; ok && (i < blocks); i++) {
-        ok = fwrite(buf.data(), 1, buf.size(), fp) == buf.size();
-        job->dialog->Progress((int) ((i * 100) / blocks));
-    }
-    job->dialog->Progress(100);
-
-    ok &= (fclose(fp) == 0);
-    return ok;
-}
-
-static Geom
-create_vhd(const CreateJob *job)
-{
-    Geom     geometry = job->geometry;
-    MVHDGeom vhd_geometry;
-    int      vhd_error = 0;
-    MVHDMeta *vhd      = nullptr;
-
-    std::string path   = job->file_name;
-    std::string parent = job->parent;
-
-    switch (job->format) {
-        case IMG_FMT_VHD_FIXED:
-            adjust_beige_geometry_for_vhd(&geometry, &vhd_geometry);
-            progress_dialog = job->dialog;
-            vhd             = mvhd_create_fixed(&path[0], vhd_geometry, &vhd_error, vhd_progress);
-            progress_dialog = nullptr;
-            break;
-
-        case IMG_FMT_VHD_DYNAMIC:
-            {
-                adjust_beige_geometry_for_vhd(&geometry, &vhd_geometry);
-                MVHDCreationOptions options;
-                memset(&options, 0, sizeof(options));
-                options.block_size_in_sectors = job->block_size;
-                options.path                  = &path[0];
-                options.size_in_bytes         = 0;
-                options.geometry              = vhd_geometry;
-                options.type                  = MVHD_TYPE_DYNAMIC;
-                vhd                           = mvhd_create_ex(options, &vhd_error);
-                break;
-            }
-
-        case IMG_FMT_VHD_DIFF:
-            {
-                MVHDCreationOptions options;
-                memset(&options, 0, sizeof(options));
-                options.block_size_in_sectors = job->block_size;
-                options.path                  = &path[0];
-                options.parent_path           = &parent[0];
-                options.type                  = MVHD_TYPE_DIFF;
-                vhd                           = mvhd_create_ex(options, &vhd_error);
-                if (vhd != nullptr) {
-                    vhd_geometry = mvhd_get_geometry(vhd);
-                    if (vhd_geometry.spt > 63) {
-                        geometry.cyl   = mvhd_calc_size_sectors(&vhd_geometry) / (16 * 63);
-                        geometry.heads = 16;
-                        geometry.spt   = 63;
-                    } else {
-                        geometry.cyl   = vhd_geometry.cyl;
-                        geometry.heads = vhd_geometry.heads;
-                        geometry.spt   = vhd_geometry.spt;
-                    }
-                }
-                break;
-            }
-
-        default:
-            break;
-    }
-
-    if (vhd == nullptr)
-        geometry = { 0, 0, 0 };
-    else
-        mvhd_close(vhd);
-
-    return geometry;
-}
-
+/* The core writes the image; its result and the geometry it settled on go
+   back to the dialog. */
 int32
 HarddiskDialog::CreateThread(void *data)
 {
     CreateJob *job = static_cast<CreateJob *>(data);
     BMessage   done(MSG_HD_CREATED);
 
-    if (job->format >= IMG_FMT_VHD_FIXED) {
-        const Geom geometry = create_vhd(job);
-        done.AddBool("ok", (geometry.cyl != 0) || (geometry.heads != 0) || (geometry.spt != 0));
-        done.AddInt32("cylinders", geometry.cyl);
-        done.AddInt32("heads", geometry.heads);
-        done.AddInt32("sectors", geometry.spt);
-    } else {
-        done.AddBool("ok", create_plain_image(job));
-        done.AddInt32("cylinders", job->geometry.cyl);
-        done.AddInt32("heads", job->geometry.heads);
-        done.AddInt32("sectors", job->geometry.spt);
-    }
+    done.AddInt32("result", hdd_image_create(&job->params));
+    done.AddInt32("cylinders", job->params.cylinders);
+    done.AddInt32("heads", job->params.heads);
+    done.AddInt32("sectors", job->params.spt);
 
     BMessenger(job->dialog).SendMessage(&done);
     delete job;
@@ -431,7 +248,7 @@ yes_no_alert(const char *title, const char *text)
 static const char *const write_failed = "Failed to write the disk image. Make sure the file is being saved to a writable directory.";
 static const char *const read_failed  = "Failed to read the disk image. Make sure the file exists and is readable.";
 
-HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const BusTracking &tracking)
+HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTracking &tracking)
     : ModalDialog(existing ? "Add Existing Hard Disk" : "Add New Hard Disk", parent)
     , existing(existing)
     , tracking(tracking)
@@ -446,6 +263,9 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const BusTracking
     , file_ok(false)
     , busy(false)
     , last_progress(-1)
+    , block_size_kind(-1)
+    , existing_sector_size(512)
+    , default_format_after_sasi(false)
 {
     file_name = new BTextControl("file_name", "File name:", "", new BMessage(MSG_HD_FILE_DONE));
     file_name->SetModificationMessage(new BMessage(MSG_HD_FILE_TEXT));
@@ -459,10 +279,15 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const BusTracking
 
     type       = new Choice("type", "Type:", MSG_HD_TYPE);
     bus        = new Choice("bus", "Bus:", MSG_HD_BUS);
-    channel    = new Choice("channel", "Channel:", MSG_SETTINGS_IGNORE);
-    speed      = new Choice("speed", "Model:", MSG_SETTINGS_IGNORE);
+    channel    = new Choice("channel", "Channel:", MSG_HD_CHANNEL);
+    speed      = new Choice("speed", "Model:", MSG_HD_SPEED);
     format     = new Choice("format", "Image Format:", MSG_HD_FORMAT);
     block_size = new Choice("block_size", "Block Size:", MSG_SETTINGS_IGNORE);
+
+    qcow2_preallocate = new BCheckBox("preallocate", "Preallocate metadata", nullptr);
+    qcow2_preallocate->SetToolTip("Allocate every mapping table now, so that the image never has to add one later.");
+    qcow2_version2 = new BCheckBox("version2", "Version 2", nullptr);
+    qcow2_version2->SetToolTip("Readable by QEMU versions older than 1.1; zeroed areas then take space.");
 
     progress = new BStatusBar("progress");
     progress->SetMaxValue(100);
@@ -484,7 +309,9 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const BusTracking
             .AddMenuField(channel->field, 4, 3, B_ALIGN_HORIZONTAL_UNSET, 1, 2)
             .AddMenuField(speed->field, 0, 4, B_ALIGN_HORIZONTAL_UNSET, 1, 6)
             .AddMenuField(format->field, 0, 5, B_ALIGN_HORIZONTAL_UNSET, 1, 6)
-            .AddMenuField(block_size->field, 0, 6, B_ALIGN_HORIZONTAL_UNSET, 1, 6)
+            .AddMenuField(block_size->field, 0, 6, B_ALIGN_HORIZONTAL_UNSET, 1, 3)
+            .Add(qcow2_preallocate, 4, 6, 2)
+            .Add(qcow2_version2, 6, 6)
         .End()
         .Add(progress)
         .AddGlue()
@@ -496,11 +323,10 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const BusTracking
 
     SetDefaultButton(ok);
 
-    for (int i = IMG_FMT_RAW; i <= IMG_FMT_VHD_DIFF; i++)
-        format->Add(format_names[i], i);
-    block_size->Add("Large blocks (2 MB)", MVHD_BLOCK_LARGE);
-    block_size->Add("Small blocks (512 KB)", MVHD_BLOCK_SMALL);
-    block_size->Select(MVHD_BLOCK_LARGE);
+    for (const auto &entry : formats)
+        format->Add(entry.name, entry.format);
+    format->Select(DEFAULT_DISK_FORMAT);
+    FillBlockSizes(false);
 
     for (int i = 0; i < TYPE_CUSTOM; i++) {
         char           text[128];
@@ -529,10 +355,10 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const BusTracking
         EnableGeometry(false);
         format->field->Hide();
         block_size->field->Hide();
-    } else {
-        format->Select(DEFAULT_DISK_FORMAT);
+        qcow2_preallocate->Hide();
+        qcow2_version2->Hide();
+    } else
         FormatChanged();
-    }
 }
 
 HarddiskDialog::~HarddiskDialog()
@@ -571,6 +397,56 @@ HarddiskDialog::Speed() const
     return (uint32) speed->Value(0);
 }
 
+int
+HarddiskDialog::Format() const
+{
+    return format->Value(DEFAULT_DISK_FORMAT);
+}
+
+void
+HarddiskDialog::SetFormat(int fmt)
+{
+    format->Select(fmt);
+    FormatChanged();
+}
+
+/* A new HDI for the SASI bus has 256-byte sectors. */
+uint32
+HarddiskDialog::SectorSize() const
+{
+    if (existing)
+        return existing_sector_size;
+    return ((Bus() == HDD_BUS_SASI) && (Format() == IMG_FMT_HDI)) ? 256 : 512;
+}
+
+/* The block sizes of a VHD, or the cluster sizes of a QCOW2 image. */
+void
+HarddiskDialog::FillBlockSizes(bool qcow2)
+{
+    if (block_size_kind == (qcow2 ? 1 : 0))
+        return;
+    block_size_kind = qcow2 ? 1 : 0;
+
+    block_size->Clear();
+    if (qcow2) {
+        block_size->field->SetLabel("Cluster size:");
+        for (uint32 size = 4096; size <= QCOW2_MAX_CLUSTER_SIZE; size <<= 1) {
+            char text[32];
+            if (size >= (1U << 20))
+                snprintf(text, sizeof(text), "%u MiB", (unsigned) (size >> 20));
+            else
+                snprintf(text, sizeof(text), "%u KiB", (unsigned) (size >> 10));
+            block_size->Add(text, size);
+        }
+        block_size->Select(QCOW2_DEFAULT_CLUSTER_SIZE);
+    } else {
+        block_size->field->SetLabel("Block Size:");
+        block_size->Add("Large blocks (2 MB)", HDD_VHD_BLOCK_LARGE);
+        block_size->Add("Small blocks (512 KB)", HDD_VHD_BLOCK_SMALL);
+        block_size->Select(HDD_VHD_BLOCK_LARGE);
+    }
+}
+
 void
 HarddiskDialog::Progress(int percent)
 {
@@ -602,11 +478,22 @@ HarddiskDialog::SetGeometryText()
     RecalcSize();
 }
 
+/* SASI geometries are just below their nominal size in MiB: 5 MB would
+   show as 4. */
+uint32
+HarddiskDialog::ShownMiB() const
+{
+    const uint32 sector_size = SectorSize();
+    const uint64 size        = (uint64) cylinders * heads * sectors * sector_size;
+    return (uint32) (((!existing && (sector_size == 256)) ? (size + 0xfffff) : size) >> 20);
+}
+
 void
 HarddiskDialog::RecalcSize()
 {
-    const uint64 size = ((uint64) cylinders * heads * sectors) << 9;
-    size_text->SetText(std::to_string(size >> 20).c_str());
+    if (!existing && is_differencing(Format()))
+        return;
+    size_text->SetText(std::to_string(ShownMiB()).c_str());
 }
 
 void
@@ -659,6 +546,30 @@ HarddiskDialog::BusChanged()
             max_heads     = 15;
             max_cylinders = 2047;
             break;
+        case HDD_BUS_SASI:
+            if (existing) {
+                /* 256-byte images with alternate cylinders, or 512-byte HDI
+                   and NHD images that the core imports. */
+                max_sectors   = 255;
+                max_heads     = 255;
+                max_cylinders = 266305;
+            } else {
+                max_sectors   = 33;
+                max_heads     = 8;
+                max_cylinders = 665;
+                /* New PC-9801-27 media start with its 5 MB geometry, as an
+                   HDI, which other emulators read as well. */
+                cylinders = 153;
+                heads     = 4;
+                sectors   = 33;
+                type->Select(TYPE_CUSTOM);
+                if (Format() == DEFAULT_DISK_FORMAT) {
+                    SetFormat(IMG_FMT_HDI);
+                    default_format_after_sasi = true;
+                } else if (!is_differencing(Format()))
+                    SetGeometryText();
+            }
+            break;
         case HDD_BUS_XTA:
             max_sectors   = 63;
             max_heads     = 16;
@@ -682,23 +593,38 @@ HarddiskDialog::BusChanged()
             break;
     }
 
-    if ((format->Value(DEFAULT_DISK_FORMAT) != IMG_FMT_VHD_DIFF) || existing)
+    if (existing || !is_differencing(Format()))
         CheckAndAdjust();
+    if (!existing && (b != HDD_BUS_SASI) && default_format_after_sasi)
+        SetFormat(DEFAULT_DISK_FORMAT);
+    else
+        RecalcSize();
 
     Harddrives::PopulateBusChannels(channel, b, tracking);
-    Harddrives::PopulateSpeeds(speed, b);
-    speed->Select(0);
 
     const uint8 next = tracking.NextFree(b);
     channel->Select((next == CHANNEL_NONE) ? 0 : next);
+    RefreshSpeeds();
+}
+
+/* The models that go on the bus, and on SCSI with the channel's controller;
+   the one chosen stays if it is among them. */
+void
+HarddiskDialog::RefreshSpeeds()
+{
+    const int32 previous = speed->Value(0);
+    Harddrives::PopulateSpeeds(speed, Bus(), Channel());
+    speed->Select(speed->Has(previous) ? previous : 0);
 }
 
 void
 HarddiskDialog::FormatChanged()
 {
-    const int index = format->Value(DEFAULT_DISK_FORMAT);
+    const int  index = Format();
+    const bool qcow2 = is_qcow2(index);
 
-    if (index == IMG_FMT_VHD_DIFF) {
+    default_format_after_sasi = false;
+    if (is_differencing(index)) {
         /* The geometry is the parent's. */
         EnableGeometry(false);
         cylinders_text->SetText("(N/A)");
@@ -710,12 +636,12 @@ HarddiskDialog::FormatChanged()
         SetGeometryText();
     }
 
-    if (index < IMG_FMT_VHD_DYNAMIC) {
-        if (!block_size->field->IsHidden())
-            block_size->field->Hide();
-    } else if (block_size->field->IsHidden()) {
-        block_size->field->Show();
-    }
+    const bool blocks = qcow2 || (index == IMG_FMT_VHD_DYNAMIC) || (index == IMG_FMT_VHD_DIFF);
+    if (blocks)
+        FillBlockSizes(qcow2);
+    settings_set_visible(block_size->field, blocks);
+    settings_set_visible(qcow2_preallocate, qcow2);
+    settings_set_visible(qcow2_version2, qcow2);
 }
 
 void
@@ -736,6 +662,8 @@ HarddiskDialog::SetBusy(bool on)
     speed->SetEnabled(!on);
     format->SetEnabled(!on);
     block_size->SetEnabled(!on);
+    qcow2_preallocate->SetEnabled(!on);
+    qcow2_version2->SetEnabled(!on);
     cancel->SetEnabled(!on);
     if (on) {
         EnableGeometry(false);
@@ -746,14 +674,14 @@ HarddiskDialog::SetBusy(bool on)
     } else {
         if (!progress->IsHidden())
             progress->Hide();
-        if (format->Value(DEFAULT_DISK_FORMAT) != IMG_FMT_VHD_DIFF)
+        if (!is_differencing(Format()))
             EnableGeometry(true);
         /* Restore what the pop-ups' own rules say (one item: disabled). */
         bus->Select(bus->Value(HDD_BUS_IDE));
         channel->Select(channel->Value(0));
         speed->Select(speed->Value(0));
         format->Select(format->Value(DEFAULT_DISK_FORMAT));
-        block_size->Select(block_size->Value(MVHD_BLOCK_LARGE));
+        block_size->Select(block_size->Value(HDD_VHD_BLOCK_LARGE));
     }
     UpdateOk();
 }
@@ -785,127 +713,103 @@ HarddiskDialog::Browse()
 void
 HarddiskDialog::ExistingFileSelected(const std::string &name, bool precheck)
 {
-    uint64 size        = 0;
-    uint32 sector_size = 0;
-    uint32 s           = 0;
-    uint32 h           = 0;
-    uint32 c           = 0;
-    int    vhd_error   = 0;
-
     file_ok = false;
     UpdateOk();
     if (name.empty())
         return;
 
-    std::string path = name;
-    if (plat_is_block_device(&path[0])) {
-        const int64_t dev_size = plat_get_block_device_size(&path[0]);
-        if (dev_size <= 0) {
-            if (!precheck)
-                error_alert("Unable to read device", "Could not determine block device size. Make sure you have permission to access this device.");
+    std::string      path = name;
+    hdd_image_info_t info;
+    memset(&info, 0, sizeof(info));
+    int res = hdd_image_probe(path.c_str(), &info);
+
+    if (res == HDD_IMAGE_ERR_VHD_TIMESTAMP) {
+        if (!yes_no_alert("Parent and child disk timestamps do not match",
+                          "Parent and child disk timestamps do not match. This could mean that the parent image was "
+                          "modified after the differencing image was created.\n\nIt can also happen if the image files "
+                          "were moved or copied, or by a bug in the program that created this disk.\n\nDo you want to "
+                          "fix the timestamps?"))
+            return;
+        if (hdd_image_fix_vhd_timestamp(path.c_str()) != HDD_IMAGE_OK) {
+            error_alert("Error", "Could not fix VHD timestamp.");
             return;
         }
-        size = (uint64) dev_size;
-        s    = 63;
-        h    = 16;
-        c    = ((size >> 9) / h) / s;
-    } else {
-        FILE *fp = plat_fopen(path.c_str(), "rb");
-        if (fp == nullptr) {
-            if (!precheck)
-                error_alert("Unable to read file", read_failed);
-            return;
-        }
-
-        if (image_is_hdi(path.c_str()) || image_is_hdx(path.c_str(), 1)) {
-            uint32 header[4] = { 0, 0, 0, 0 };
-            fseek(fp, 0x10, SEEK_SET);
-            const size_t got = fread(header, sizeof(uint32), 4, fp);
-            fclose(fp);
-            if (got != 4) {
-                error_alert("Unable to read file", read_failed);
-                return;
-            }
-            sector_size = B_LENDIAN_TO_HOST_INT32(header[0]);
-            if (sector_size != 512) {
-                error_alert("Unsupported disk image", "HDI or HDX images with a sector size other than 512 are not supported.");
-                return;
-            }
-            s = B_LENDIAN_TO_HOST_INT32(header[1]);
-            h = B_LENDIAN_TO_HOST_INT32(header[2]);
-            c = B_LENDIAN_TO_HOST_INT32(header[3]);
-        } else if (image_is_vhd(path.c_str(), 1)) {
-            fclose(fp);
-            MVHDMeta *vhd = mvhd_open(&path[0], 0, &vhd_error);
-            if (vhd == nullptr) {
-                error_alert("Unable to read file", read_failed);
-                return;
-            } else if (vhd_error == MVHD_ERR_TIMESTAMP) {
-                if (!yes_no_alert("Parent and child disk timestamps do not match",
-                                  "Parent and child disk timestamps do not match. This could mean that the parent image was "
-                                  "modified after the differencing image was created.\n\nIt can also happen if the image files "
-                                  "were moved or copied, or by a bug in the program that created this disk.\n\nDo you want to "
-                                  "fix the timestamps?")) {
-                    mvhd_close(vhd);
-                    return;
-                }
-                if (mvhd_diff_update_par_timestamp(vhd, &vhd_error) != 0) {
-                    error_alert("Error", "Could not fix VHD timestamp");
-                    mvhd_close(vhd);
-                    return;
-                }
-            }
-
-            const MVHDGeom vhd_geom = mvhd_get_geometry(vhd);
-            Geom           geom;
-            adjust_vhd_geometry_for_beige(&vhd_geom, &geom);
-            c = geom.cyl;
-            h = geom.heads;
-            s = geom.spt;
-            mvhd_close(vhd);
-        } else {
-            fseeko(fp, 0, SEEK_END);
-            const off_t end = ftello(fp);
-            fclose(fp);
-            size = (end > 0) ? (uint64) end : 0;
-
-            if (((size % 17) == 0) && (size <= 142606336)) {
-                s = 17;
-                if (size <= 26738688)
-                    h = 4;
-                else if (((size % 3072) == 0) && (size <= 53477376))
-                    h = 6;
-                else {
-                    uint32 i;
-                    for (i = 5; i < 16; i++) {
-                        if (((size % (i << 9)) == 0) && (size <= ((uint64) (i * 17) << 19)))
-                            break;
-                        if (i == 5)
-                            i++;
-                    }
-                    h = i;
-                }
-            } else {
-                s = 63;
-                h = 16;
-            }
-            c = ((size >> 9) / h) / s;
-        }
+        res = hdd_image_probe(path.c_str(), &info);
     }
 
-    if ((s > max_sectors) || (h > max_heads) || (c > max_cylinders)) {
+    /* A QCOW2 image whose parent is not where it says: offer to point it at
+       the parent's new place (MSG_HD_RELINK_OPEN goes on from there). */
+    if ((res == HDD_IMAGE_ERR_BACKING) && !precheck) {
+        char        stored[1280] = "";
+        std::string text         = "The parent image of this QCOW2 image was not found:\n";
+        hdd_image_qcow2_backing_name(path.c_str(), stored, sizeof(stored));
+        text += std::string(stored) + "\n\nDo you want to locate it?";
+        if (yes_no_alert("Parent image not found", text.c_str())) {
+            relink_image = path;
+            AskParent(MSG_HD_RELINK_OPEN, "Select the parent image");
+        } else
+            error_alert("Unable to read file", "The parent image of this disk image cannot be read.");
+        return;
+    }
+
+    if (res != HDD_IMAGE_OK) {
+        if ((res == HDD_IMAGE_ERR_UNSUPPORTED) || (res == HDD_IMAGE_ERR_TRUNCATED))
+            error_alert("Unsupported disk image", "Invalid disk image header or unsupported sector size.");
+        else if (precheck)
+            return;
+        else if (plat_is_block_device(path.c_str()))
+            error_alert("Unable to read device", "Could not determine block device size. Make sure you have permission to access this device.");
+        else
+            error_alert("Unable to read file", read_failed);
+        return;
+    }
+
+    if (info.is_block_device && ((info.spt > max_sectors) || (info.heads > max_heads) || (info.cylinders > max_cylinders))) {
+        error_alert("Device too large", "Block device is too large to be used as a hard disk.");
+        return;
+    }
+
+    /* 256-byte sectors are a SASI disk's. */
+    if ((info.sector_size == 256) && ((info.type == HDD_IMAGE_HDI) || (info.type == HDD_IMAGE_NHD))
+        && (Bus() != HDD_BUS_SASI)) {
+        bus->Select(HDD_BUS_SASI);
+        BusChanged();
+    }
+    if ((info.spt == 0) || (info.heads == 0) || (info.cylinders == 0) || (info.spt > max_sectors) || (info.heads > max_heads)
+        || (info.cylinders > max_cylinders)) {
         error_alert("Unable to read file", read_failed);
         return;
     }
 
-    cylinders = c;
-    heads     = h;
-    sectors   = s;
+    cylinders            = info.cylinders;
+    heads                = info.heads;
+    sectors              = info.spt;
+    existing_sector_size = info.sector_size ? info.sector_size : 512;
     SetGeometryText();
     RecalcSelection();
     EnableGeometry(true);
     file_ok = true;
     UpdateOk();
+}
+
+void
+HarddiskDialog::AskParent(uint32 what, const char *title)
+{
+    BMessage message(what);
+
+    if (parent_panel == nullptr) {
+        BMessenger target(this);
+        entry_ref  dir;
+        const bool has_dir = (get_ref_for_path(usr_path, &dir) == B_OK);
+        parent_panel       = new BFilePanel(B_OPEN_PANEL, &target, has_dir ? &dir : nullptr, B_FILE_NODE, false, &message, nullptr,
+                                            true, true);
+    } else
+        parent_panel->SetMessage(&message);
+    if (parent_panel->Window()->Lock()) {
+        parent_panel->Window()->SetTitle(title);
+        parent_panel->Window()->Unlock();
+    }
+    parent_panel->Show();
 }
 
 void
@@ -921,20 +825,9 @@ HarddiskDialog::Accept()
         return;
     }
 
-    if (format->Value(DEFAULT_DISK_FORMAT) == IMG_FMT_VHD_DIFF) {
+    if (is_differencing(Format())) {
         /* The parent first. */
-        if (parent_panel == nullptr) {
-            BMessenger target(this);
-            entry_ref  dir;
-            const bool has_dir = (get_ref_for_path(usr_path, &dir) == B_OK);
-            parent_panel       = new BFilePanel(B_OPEN_PANEL, &target, has_dir ? &dir : nullptr, B_FILE_NODE, false,
-                                                new BMessage(MSG_HD_PARENT_OPEN), nullptr, true, true);
-            if (parent_panel->Window()->Lock()) {
-                parent_panel->Window()->SetTitle("Select the parent VHD");
-                parent_panel->Window()->Unlock();
-            }
-        }
-        parent_panel->Show();
+        AskParent(MSG_HD_PARENT_OPEN, (Format() == IMG_FMT_VHD_DIFF) ? "Select the parent VHD" : "Select the parent image");
         return;
     }
 
@@ -951,20 +844,20 @@ HarddiskDialog::CreateNewFile(const std::string &vhd_parent)
 
     /* A block device is used as it is, like an existing disk. */
     if (plat_is_block_device(&name[0])) {
-        const int64_t dev_size = plat_get_block_device_size(&name[0]);
-        if (dev_size <= 0) {
+        hdd_image_info_t info;
+        memset(&info, 0, sizeof(info));
+        if (hdd_image_probe(name.c_str(), &info) != HDD_IMAGE_OK) {
             error_alert("Unable to read device", "Could not determine block device size. Make sure you have permission to access this device.");
             return;
         }
-        const uint64 size = (uint64) dev_size;
-        const uint32 c    = ((size >> 9) / 16) / 63;
-        if (c > max_cylinders) {
+        if (info.cylinders > max_cylinders) {
             error_alert("Device too large", "Block device is too large to be used as a hard disk.");
             return;
         }
-        cylinders = c;
-        heads     = 16;
-        sectors   = 63;
+        const uint64 size = info.size_bytes;
+        cylinders         = info.cylinders;
+        heads             = info.heads;
+        sectors           = info.spt;
         SetGeometryText();
 
         char text[2048];
@@ -975,12 +868,13 @@ HarddiskDialog::CreateNewFile(const std::string &vhd_parent)
         return;
     }
 
-    const int img_format = format->Value(DEFAULT_DISK_FORMAT);
+    const int    img_format  = Format();
+    const uint32 sector_size = SectorSize();
 
-    const uint64 size = (uint64) cylinders * heads * sectors * 512;
-    if ((img_format != IMG_FMT_VHD_DIFF) && (size == 0))
+    const uint64 size = (uint64) cylinders * heads * sectors * sector_size;
+    if (!is_differencing(img_format) && (size == 0))
         return;
-    if (size > 0x1FFFFFFE00LL) {
+    if (!is_differencing(img_format) && (size > 0x1FFFFFFE00LL)) {
         error_alert("Disk image too large", "Disk images cannot be larger than 127 GB.");
         return;
     }
@@ -1001,6 +895,10 @@ HarddiskDialog::CreateNewFile(const std::string &vhd_parent)
         case IMG_FMT_VHD_DYNAMIC:
         case IMG_FMT_VHD_DIFF:
             suffix = "vhd";
+            break;
+        case IMG_FMT_QCOW2:
+        case IMG_FMT_QCOW2_DIFF:
+            suffix = "qcow2";
             break;
         default:
             break;
@@ -1024,13 +922,32 @@ HarddiskDialog::CreateNewFile(const std::string &vhd_parent)
             return;
     }
 
-    CreateJob *job  = new CreateJob;
-    job->dialog     = this;
-    job->file_name  = name;
-    job->parent     = vhd_parent;
-    job->format     = img_format;
-    job->geometry   = { cylinders, heads, sectors };
-    job->block_size = block_size->Value(MVHD_BLOCK_LARGE);
+    CreateJob *job = new CreateJob;
+    job->dialog    = this;
+    job->file_name = name;
+    job->parent    = vhd_parent;
+
+    hdd_image_create_params_t &params = job->params;
+    memset(&params, 0, sizeof(params));
+    params.path          = job->file_name.c_str();
+    params.format        = img_format;
+    params.cylinders     = cylinders;
+    params.heads         = heads;
+    params.spt           = sectors;
+    params.sector_size   = sector_size;
+    params.vhd_blocksize = HDD_VHD_BLOCK_LARGE;
+    if (is_qcow2(img_format)) {
+        params.qcow2_cluster_size = block_size->Value(QCOW2_DEFAULT_CLUSTER_SIZE);
+        params.qcow2_preallocate  = (qcow2_preallocate->Value() == B_CONTROL_ON) ? 1 : 0;
+        params.qcow2_version      = (qcow2_version2->Value() == B_CONTROL_ON) ? 2 : 0;
+    } else if (block_size_kind == 0)
+        params.vhd_blocksize = block_size->Value(HDD_VHD_BLOCK_LARGE);
+    params.vhd_parent = job->parent.empty() ? nullptr : job->parent.c_str();
+    if ((img_format == IMG_FMT_RAW) || (img_format == IMG_FMT_HDI) || (img_format == IMG_FMT_HDX)
+        || (img_format == IMG_FMT_VHD_FIXED)) {
+        params.progress_cb   = create_progress;
+        params.progress_priv = this;
+    }
 
     last_progress = -1;
     SetBusy(true);
@@ -1048,15 +965,27 @@ HarddiskDialog::CreationDone(BMessage *message)
 {
     SetBusy(false);
 
-    if (!message->GetBool("ok", false)) {
-        error_alert("Unable to write file", write_failed);
+    const int res = message->GetInt32("result", HDD_IMAGE_ERR_IO);
+    const int fmt = Format();
+    if (res != HDD_IMAGE_OK) {
+        if (res == HDD_IMAGE_ERR_TOO_LARGE)
+            error_alert("Disk image too large", (fmt == IMG_FMT_HDI) ? "HDI disk images cannot be larger than 4 GB."
+                                                                     : "Disk images cannot be larger than 127 GB.");
+        else if ((fmt == IMG_FMT_QCOW2_DIFF) && (res == HDD_IMAGE_ERR_UNSUPPORTED))
+            error_alert("Unsupported parent image", "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image.");
+        else if ((fmt == IMG_FMT_QCOW2_DIFF) && (res == HDD_IMAGE_ERR_OPEN))
+            error_alert("Unable to read file", "Failed to read the parent image. Make sure the file exists and is readable.");
+        else
+            error_alert("Unable to write file", write_failed);
         return;
     }
 
-    cylinders = message->GetInt32("cylinders", 0);
-    heads     = message->GetInt32("heads", 0);
-    sectors   = message->GetInt32("sectors", 0);
-    if (format->Value(DEFAULT_DISK_FORMAT) != IMG_FMT_VHD_DIFF) {
+    if ((fmt == IMG_FMT_VHD_FIXED) || (fmt == IMG_FMT_VHD_DYNAMIC) || is_differencing(fmt)) {
+        cylinders = message->GetInt32("cylinders", 0);
+        heads     = message->GetInt32("heads", 0);
+        sectors   = message->GetInt32("sectors", 0);
+    }
+    if (!is_differencing(fmt)) {
         SetGeometryText();
         info_alert("Disk image created", "The disk image has been successfully created.\n\nRemember to partition and format the newly-created drive.");
     }
@@ -1076,7 +1005,7 @@ HarddiskDialog::QuitRequested()
 void
 HarddiskDialog::MessageReceived(BMessage *message)
 {
-    const bool diff = !existing && (format->Value(DEFAULT_DISK_FORMAT) == IMG_FMT_VHD_DIFF);
+    const bool diff = !existing && is_differencing(Format());
 
     switch (message->what) {
         case MSG_HD_FILE_TEXT:
@@ -1123,13 +1052,13 @@ HarddiskDialog::MessageReceived(BMessage *message)
                             fmt = IMG_FMT_HDI;
                         else if (!strcasecmp(dot, ".hdx"))
                             fmt = IMG_FMT_HDX;
-                        else if (!strcasecmp(dot, ".vhd") && (format->Value(DEFAULT_DISK_FORMAT) < IMG_FMT_VHD_FIXED))
+                        else if (!strcasecmp(dot, ".vhd") && ((Format() < IMG_FMT_VHD_FIXED) || is_qcow2(Format())))
                             fmt = DEFAULT_DISK_FORMAT;
+                        else if (!strcasecmp(dot, ".qcow2") && !is_qcow2(Format()))
+                            fmt = IMG_FMT_QCOW2;
                     }
-                    if ((fmt >= 0) && (fmt != format->Value(DEFAULT_DISK_FORMAT))) {
-                        format->Select(fmt);
-                        FormatChanged();
-                    }
+                    if ((fmt >= 0) && (fmt != Format()))
+                        SetFormat(fmt);
                     UpdateOk();
                 }
                 break;
@@ -1141,6 +1070,44 @@ HarddiskDialog::MessageReceived(BMessage *message)
                 BPath     path;
                 if ((message->FindRef("refs", &ref) == B_OK) && (path.SetTo(&ref) == B_OK))
                     CreateNewFile(path.Path());
+                break;
+            }
+
+        case MSG_HD_RELINK_OPEN:
+            {
+                entry_ref ref;
+                BPath     path;
+                if (relink_image.empty() || (message->FindRef("refs", &ref) != B_OK) || (path.SetTo(&ref) != B_OK))
+                    break;
+                const std::string image = relink_image;
+                relink_image.clear();
+                const int res = hdd_image_qcow2_relink(image.c_str(), path.Path());
+                if (res != HDD_IMAGE_OK)
+                    error_alert("Unable to write file", (res == HDD_IMAGE_ERR_UNSUPPORTED)
+                                                            ? "A QCOW2 image needs a QCOW2, VHD or raw parent image."
+                                                            : "Could not change the parent image.");
+                else
+                    ExistingFileSelected(image, false);
+                break;
+            }
+
+        case MSG_HD_CHANNEL:
+            RefreshSpeeds();
+            break;
+
+        case MSG_HD_SPEED:
+            {
+                /* A new disk takes the model's geometry, if it has one. */
+                const int preset = speed->Value(0);
+                if (existing || busy || (hdd_preset_get_tracks(preset) == 0))
+                    break;
+                cylinders = hdd_preset_get_tracks(preset);
+                heads     = hdd_preset_get_hpc(preset);
+                sectors   = hdd_preset_get_spt(preset);
+                if (!diff)
+                    SetGeometryText();
+                CheckAndAdjust();
+                RecalcSelection();
                 break;
             }
 
@@ -1171,11 +1138,18 @@ HarddiskDialog::MessageReceived(BMessage *message)
                 if (busy || diff)
                     break;
                 const uint32 typed = (uint32) strtoul(size_text->Text(), nullptr, 10);
-                if (typed == (uint32) ((((uint64) cylinders * heads * sectors) << 9) >> 20))
+                if (typed == ShownMiB())
                     break;
                 /* hdd_image_calc_chs() keeps to what a VHD can hold. The
                    size typed stays as it is. */
-                hdd_image_calc_chs(&cylinders, &heads, &sectors, typed);
+                if (!existing && (SectorSize() == 256)) {
+                    /* The PC-9801-27's BIOS offers 5, 10, 15, 20, 30 and
+                       40 MB. */
+                    cylinders = (typed <= 5) ? 153 : ((typed <= 20) ? 310 : 615);
+                    heads     = (typed <= 10) ? 4 : (((typed <= 15) || ((typed > 20) && (typed <= 30))) ? 6 : 8);
+                    sectors   = 33;
+                } else
+                    hdd_image_calc_chs(&cylinders, &heads, &sectors, typed);
                 cylinders_text->SetText(std::to_string(cylinders).c_str());
                 heads_text->SetText(std::to_string(heads).c_str());
                 sectors_text->SetText(std::to_string(sectors).c_str());
@@ -1246,10 +1220,12 @@ namespace {
 
 class IdentityDialog : public ModalDialog {
 public:
-    IdentityDialog(BWindow *parent, const char *vendor, const char *model, const char *version)
+    IdentityDialog(BWindow *parent, const char *vendor, const char *model, const char *version, bool force_nec)
         : ModalDialog("[Generic HDD] Device Configuration", parent)
     {
         vendor_text  = new BTextControl("vendor", "Brand:", vendor, nullptr);
+        /* A PC-98 SCSI controller that takes only NEC drives. */
+        vendor_text->SetEnabled(!force_nec);
         model_text   = new BTextControl("model", "Model:", model, nullptr);
         version_text = new BTextControl("version", "Revision:", version, nullptr);
         vendor_text->TextView()->SetMaxBytes(8);
@@ -1298,9 +1274,9 @@ public:
 }
 
 bool
-harddisk_identity_dialog(BWindow *parent, char *vendor, char *model, char *version)
+harddisk_identity_dialog(BWindow *parent, char *vendor, char *model, char *version, bool force_nec)
 {
-    IdentityDialog *dialog   = new IdentityDialog(parent, vendor, model, version);
+    IdentityDialog *dialog   = new IdentityDialog(parent, force_nec ? "NEC" : vendor, model, version, force_nec);
     const bool      accepted = dialog->Go();
 
     if (accepted && dialog->Lock()) {

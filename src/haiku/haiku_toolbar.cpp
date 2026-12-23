@@ -128,6 +128,9 @@ private:
 ToolBarView::ToolBarView(BRect frame)
     : BView(frame, "tool_bar", B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP, B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE)
     , next_x(SPACING + 2)
+    , mark_buttons(0)
+    , mark_separators(0)
+    , mark_x(next_x)
 {
 }
 
@@ -161,6 +164,27 @@ ToolBarView::AddSeparator()
 {
     separators.push_back(next_x + 2);
     next_x += 6;
+}
+
+void
+ToolBarView::Mark()
+{
+    mark_buttons    = buttons.size();
+    mark_separators = separators.size();
+    mark_x          = next_x;
+}
+
+void
+ToolBarView::RemoveSinceMark()
+{
+    while (buttons.size() > mark_buttons) {
+        RemoveChild(buttons.back());
+        delete buttons.back();
+        buttons.pop_back();
+    }
+    separators.resize(mark_separators);
+    next_x = mark_x;
+    Invalidate();
 }
 
 void

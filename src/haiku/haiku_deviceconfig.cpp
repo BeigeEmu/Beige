@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "haiku_dialogs.hpp"
 #include "haiku_deviceconfig.hpp"
 #include "haiku_settings_common.hpp"
 
@@ -334,8 +335,7 @@ DeviceConfigWindow::DeviceConfigWindow(BWindow *parent, DialogState *s)
     const std::string title = name + " Device Configuration";
     SetTitle(title.c_str());
 
-    if (parent != nullptr)
-        AddToSubset(parent);
+    haiku_set_modal_parent(this, parent);
 
     Build();
 

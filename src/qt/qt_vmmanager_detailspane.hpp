@@ -22,7 +22,7 @@ public:
     using QWidget::QWidget;
     virtual void reset()                                      = 0;
     virtual void updateData(VMManagerSystem *passed_sysconfig) = 0;
-    virtual void updateStyle()                                = 0;
+    virtual void updateStyle() { } /* only the Windows builds restyle */
 };
 
 /* True when this process shows the classic design: [Manager] classic_design

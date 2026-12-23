@@ -29,10 +29,11 @@ class Choice;
 
 /* The channels taken on each kind of bus, like Qt's SettingsBusTracking.
    Channels are the list's: on bus LPT the port (the bridge does not
-   matter). IDE and ATAPI share their channels. */
-class BusTracking {
+   matter). IDE and ATAPI share their channels. The other drive pages have a
+   BusTracking of their own (haiku_settings_drives.hpp). */
+class DiskBusTracking {
 public:
-    BusTracking();
+    DiskBusTracking();
 
     void Clear();
     void Track(bool set, int bus, int channel);
@@ -50,17 +51,19 @@ public:
 private:
     int Slot(int bus) const;
 
-    enum { SLOTS = 6, CHANNELS = 160 };
+    enum { SLOTS = 7, CHANNELS = 160 };
     uint8 use[SLOTS][CHANNELS];
 };
 
 namespace Harddrives {
 
 void        PopulateBuses(Choice *choice);
-void        PopulateSpeeds(Choice *choice, int bus);
+/* On bus SCSI a preset can belong to certain controllers: channel says whose
+   (CHANNEL_NONE: no controller known). */
+void        PopulateSpeeds(Choice *choice, int bus, int channel = CHANNEL_NONE);
 /* channel: on bus LPT, port | bridge << 2. Disabled entries are channels
    in use; for IDE, the controllers left without boards follow. */
-void        PopulateBusChannels(Choice *choice, int bus, const BusTracking &tracking);
+void        PopulateBusChannels(Choice *choice, int bus, const DiskBusTracking &tracking);
 std::string BusChannelName(uint8 bus, uint8 channel);
 std::string LptBridgeName(int bridge);
 bool        LptPortEnabled(int port);

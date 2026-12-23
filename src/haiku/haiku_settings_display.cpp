@@ -42,10 +42,13 @@
 #include "haiku_icons.hpp"
 #include "haiku_settings_common.hpp"
 #include "haiku_settings_display.hpp"
+#include "haiku_speedlight.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
 #include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 #include <beige/plat.h>
 #include <beige/timer.h>
 #include <beige/device.h>
@@ -56,14 +59,15 @@ extern "C" {
 #include <beige/vid_xga_device.h>
 #include <beige/vid_ps55da2.h>
 #include <beige/vid_ddc.h>
+#include <beige/vid_pc98_wab.h>
 #include <beige/version.h>
 }
 
 enum : uint32 {
-    MSG_VIDEO           = 'sdvi',
-    MSG_VIDEO_CFG       = 'sdvc',
-    MSG_SECONDARY       = 'sd2v',
-    MSG_SECONDARY_CFG   = 'sd2c',
+    MSG_VIDEO           = 'sdv0', /* the slot is added */
+    MSG_VIDEO_CFG       = 'sdc0', /* the slot is added */
+    MSG_WAB             = 'sdwb',
+    MSG_WAB_CFG         = 'sdwC',
     MSG_VOODOO          = 'sdvo',
     MSG_VOODOO_CFG      = 'sdvC',
     MSG_8514            = 'sd85',
@@ -124,6 +128,35 @@ lightpen_check_name(int card, bool &usable)
         usable = true;
 }
 
+/* A video card for the speed light, with its options as configured. */
+static void
+speed_add(const device_t *device, int instance, speed_machine_t &m)
+{
+    if ((device == nullptr) || (device->internal_name == nullptr) || (m.query.videos >= HOSTSPEED_VIDEO_MAX))
+        return;
+
+    hostspeed_video_t &v = m.query.video[m.query.videos];
+    device_context_t   context;
+
+    v      = {};
+    v.name = device->internal_name;
+    device_set_context(&context, device, instance);
+    for (auto *option = device->config; (option != nullptr) && (option->type != CONFIG_END); ++option) {
+        if (option->name == nullptr)
+            continue;
+        if (!strcmp(option->name, "gpu_raster")) {
+            v.has_3d = 1;
+            v.gpu    = config_get_int(context.name, option->name, option->default_int);
+        } else if ((device == &voodoo_device) && !strcmp(option->name, "type")) {
+            const std::string board = config_get_string(context.name, option->name,
+                                                        const_cast<char *>(option->default_string));
+            v.type = ((board.size() >= 2) && (board.compare(board.size() - 2, 2, "_2") == 0)) ? 2 : 0;
+        }
+    }
+    m.video_names[m.query.videos] = settings_device_name(device, device->internal_name, 0);
+    m.query.videos++;
+}
+
 /* --- Display (qt_settingsdisplay.cpp) --------------------------------- */
 
 class DisplayPage;
@@ -133,10 +166,6 @@ class DisplayPage : public SettingsPage {
 public:
     DisplayPage()
         : SettingsPage("Display")
-        , video(new Choice("video", "Video:", MSG_VIDEO))
-        , video_cfg(new BButton("video_cfg", "Configure", new BMessage(MSG_VIDEO_CFG)))
-        , secondary(new Choice("secondary", "Video #2:", MSG_SECONDARY))
-        , secondary_cfg(new BButton("secondary_cfg", "Configure", new BMessage(MSG_SECONDARY_CFG)))
         , voodoo(new BCheckBox("voodoo", "Voodoo 1 or 2 Graphics", new BMessage(MSG_VOODOO)))
         , voodoo_cfg(new BButton("voodoo_cfg", "Configure", new BMessage(MSG_VOODOO_CFG)))
         , ibm8514(new BCheckBox("8514", "IBM 8514/A Graphics", new BMessage(MSG_8514)))
@@ -147,6 +176,8 @@ public:
         , da2_cfg(new BButton("da2_cfg", "Configure", new BMessage(MSG_DA2_CFG)))
         , powervr(new BCheckBox("powervr", "PowerVR PCX1/PCX2 Graphics", new BMessage(MSG_POWERVR)))
         , powervr_cfg(new BButton("powervr_cfg", "Configure", new BMessage(MSG_POWERVR_CFG)))
+        , wab(new BCheckBox("wab", "PC-98 Window Accelerator Board", new BMessage(MSG_WAB)))
+        , wab_cfg(new BButton("wab_cfg", "Configure", new BMessage(MSG_WAB_CFG)))
         , screen_type(new Choice("screen_type", "VGA screen type:", MSG_SETTINGS_IGNORE))
         , conversion(new Choice("conversion", "Grayscale conversion type:", MSG_SETTINGS_IGNORE))
         , edid_default(new BRadioButton("edid_default", "Default", new BMessage(MSG_EDID_MODE)))
@@ -156,15 +187,27 @@ public:
         , edid_browse(new BButton("edid_browse", "Browse" B_UTF8_ELLIPSIS, new BMessage(MSG_EDID_BROWSE)))
         , overscan(new BCheckBox("overscan", "Overscan", new BMessage(MSG_SETTINGS_IGNORE)))
         , inverted(new BCheckBox("inverted", "Inverted VGA monitor", new BMessage(MSG_SETTINGS_IGNORE)))
+        , no_doubling(new BCheckBox("no_doubling", "Disable pixel and line doubling", new BMessage(MSG_SETTINGS_IGNORE)))
         , contrast(new BCheckBox("contrast", "Change contrast for monochrome display",
                                  new BMessage(MSG_SETTINGS_IGNORE)))
     {
-        for (int i = 0; i < GFXCARD_MAX; i++)
+        for (int i = 0; i < GFXCARD_MAX; i++) {
+            char name[16];
+            char label[16];
+            snprintf(name, sizeof(name), "video%i", i);
+            snprintf(label, sizeof(label), (i == 0) ? "Video:" : "Video #%i:", i + 1);
+            video[i]               = new Choice(name, label, MSG_VIDEO + i);
+            video_cfg[i]           = new BButton("video_cfg", "Configure", new BMessage(MSG_VIDEO_CFG + i));
+            video_card[i]          = gfxcard[i];
             gfxcard_cfg_changed[i] = false;
-        /* This page sets the first two slots; the cards of the others are kept
-           for the compatibility checks. */
-        for (int i = 0; i < GFXCARD_MAX; i++)
-            video_card[i] = gfxcard[i];
+        }
+        voodoo->SetValue(voodoo_enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+        powervr->SetValue(powervr_enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+        ibm8514->SetValue(ibm8514_standalone_enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+        xga->SetValue(xga_standalone_enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+        da2->SetValue(da2_standalone_enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+        wab->SetValue(pc98_wab_enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+        no_doubling->SetValue(disable_doubling ? B_CONTROL_ON : B_CONTROL_OFF);
 
         BuildLayout();
 
@@ -199,79 +242,33 @@ public:
     {
         if (display_page == this)
             display_page = nullptr;
-        delete video;
-        delete secondary;
+        for (Choice *c : video)
+            delete c;
         delete screen_type;
         delete conversion;
     }
 
     void MachineChanged(int m) override
     {
-        machine_id         = m;
-        const int current  = video_card[0];
-
-        filling = true;
-        video->Clear();
-        for (int c = 0;; c++) {
-            const device_t   *dev  = video_card_getdevice(c);
-            const std::string name = settings_device_name(dev, video_get_internal_name(c), 1);
-            if (name.empty())
-                break;
-
-            /* The external display entry belongs to the secondary list. */
-            if (c == VID_EXTERNAL)
-                continue;
-            /* "Internal" only on machines with on-board video. */
-            if ((c == VID_INTERNAL) && !machine_has_flags(m, MACHINE_VIDEO))
-                continue;
-            if (!video_card_available(c) || !device_is_valid(dev, m))
-                continue;
-
-            std::string     label   = name;
-            const device_t *onboard = machine_get_vid_device(m);
-            if ((c == VID_INTERNAL) && (onboard != nullptr) && device_available(onboard))
-                label += " (" + settings_device_name(onboard, onboard->internal_name, 0) + ")";
-            video->Add(label.c_str(), c);
-        }
-
-        if (machine_has_flags(m, MACHINE_VIDEO_ONLY)) {
-            secondary_allowed = machine_has_flags(m, MACHINE_VIDEO_EXT);
-            video->Select(VID_INTERNAL);
-            video->SetEnabled(false);
-        } else {
-            secondary_allowed = true;
-            video->Select(current);
-            video->SetEnabled(true);
-        }
-        secondary->SetEnabled(secondary_allowed);
-        secondary_cfg->SetEnabled(secondary_allowed);
-        filling = false;
-
-        VideoChanged();
-
-        if (gfxcard[1] == 0)
-            secondary_cfg->SetEnabled(false);
+        machine_id = m;
+        UpdateVideo();
     }
 
     bool Handle(BMessage *message) override
     {
+        for (int i = 0; i < GFXCARD_MAX; i++) {
+            if (message->what == MSG_VIDEO + static_cast<uint32>(i)) {
+                video_card[i] = video[i]->Value(0);
+                UpdateVideo();
+                return true;
+            }
+            if (message->what == MSG_VIDEO_CFG + static_cast<uint32>(i)) {
+                ConfigureCard(i);
+                return true;
+            }
+        }
+
         switch (message->what) {
-            case MSG_VIDEO:
-                VideoChanged();
-                return true;
-            case MSG_VIDEO_CFG:
-                ConfigurePrimary();
-                return true;
-            case MSG_SECONDARY:
-                SecondaryChanged();
-                return true;
-            case MSG_SECONDARY_CFG:
-                {
-                    const device_t *dev = video_card_getdevice(secondary->Value(0));
-                    if (dev != nullptr)
-                        gfxcard_cfg_changed[1] |= haiku_device_configure(Window(), dev, 2);
-                    return true;
-                }
             case MSG_VOODOO:
                 voodoo_cfg->SetEnabled(voodoo->Value() == B_CONTROL_ON);
                 return true;
@@ -306,6 +303,12 @@ public:
             case MSG_POWERVR_CFG:
                 powervr_cfg_changed |= haiku_device_configure(Window(), &powervr_pcx_device, 0);
                 return true;
+            case MSG_WAB:
+                wab_cfg->SetEnabled(wab->Value() == B_CONTROL_ON);
+                return true;
+            case MSG_WAB_CFG:
+                wab_cfg_changed |= haiku_device_configure(Window(), &pc98_wab_device, 0);
+                return true;
             case MSG_EDID_MODE:
                 UpdateEdidControls();
                 return true;
@@ -335,12 +338,23 @@ public:
         }
     }
 
-    bool Changed() override
+    /* What needs no hard reset (Qt: soft_changed). */
+    bool SoftChanged() const
+    {
+        return (video_grayscale != screen_type->Value(0)) || (video_graytype != conversion->Value(0))
+            || (enable_overscan != Checked(overscan)) || (vid_cga_contrast != Checked(contrast))
+            || (invert_display != Checked(inverted)) || (disable_doubling != Checked(no_doubling));
+    }
+
+    bool Changed() override { return NeedsReset() || SoftChanged(); }
+
+    bool NeedsReset() override
     {
         bool changed = false;
 
-        changed |= (gfxcard[0] != video->Value(gfxcard[0]));
-        changed |= (gfxcard[1] != secondary->Value(0));
+        for (int i = 0; i < GFXCARD_MAX; i++)
+            changed |= (gfxcard[i] != video_card[i]);
+        changed |= (pc98_wab_enabled != Checked(wab)) || wab_cfg_changed;
 
         changed |= (voodoo_enabled != Checked(voodoo));
         changed |= (powervr_enabled != Checked(powervr));
@@ -358,13 +372,6 @@ public:
         changed |= xga_cfg_changed;
         changed |= ps55da2_cfg_changed;
 
-        /* Qt counts these as changes that need no hard reset. */
-        changed |= (video_grayscale != screen_type->Value(0));
-        changed |= (video_graytype != conversion->Value(0));
-        changed |= (enable_overscan != Checked(overscan));
-        changed |= (vid_cga_contrast != Checked(contrast));
-        changed |= (invert_display != Checked(inverted));
-
         return changed;
     }
 
@@ -378,9 +385,19 @@ public:
         enable_overscan  = Checked(overscan);
         vid_cga_contrast = Checked(contrast);
         invert_display   = Checked(inverted);
+        disable_doubling = Checked(no_doubling);
 
-        gfxcard[0] = video->Value(gfxcard[0]);
-        gfxcard[1] = secondary->Value(0);
+        if (!settings_saving_soft())
+            SaveCards();
+
+        video_monitor_for_each([](monitor_t *monitor, void *) { cgapal_rebuild_monitor(monitor); }, nullptr);
+    }
+
+    void SaveCards()
+    {
+        for (int i = 0; i < GFXCARD_MAX; i++)
+            gfxcard[i] = video_card[i];
+        pc98_wab_enabled = Checked(wab);
 
         voodoo_enabled             = Checked(voodoo);
         powervr_enabled            = Checked(powervr);
@@ -391,21 +408,33 @@ public:
 
         strncpy(monitor_edid_path, edid_path->Text(), sizeof(monitor_edid_path) - 1);
         monitor_edid_path[sizeof(monitor_edid_path) - 1] = '\0';
-
-        video_monitor_for_each([](monitor_t *monitor, void *) { cgapal_rebuild_monitor(monitor); }, nullptr);
-
     }
 
     /* Qt: isLightPenUsable(). */
     bool LightPenUsable() const
     {
-        if (video->Count() == 0)
-            return false;
-
         bool usable = false;
-        lightpen_check_name(video->Value(0), usable);
-        lightpen_check_name(secondary->Value(0), usable);
+        for (int card : video_card)
+            lightpen_check_name(card, usable);
         return usable;
+    }
+
+    /* SettingsDisplay::speedQuery(). */
+    void SpeedQuery(int m, speed_machine_t &speed) const
+    {
+        for (int slot = 0; slot < GFXCARD_MAX; slot++) {
+            if (video_card[slot] == VID_INTERNAL)
+                speed_add(machine_get_vid_device(m), 0, speed);
+            else
+                speed_add(video_card_getdevice(video_card[slot]), slot + 1, speed);
+        }
+
+        if (machine_has_bus(m, MACHINE_BUS_PCI) > 0) {
+            if (Checked(voodoo))
+                speed_add(&voodoo_device, 0, speed);
+            if (Checked(powervr))
+                speed_add(&powervr_pcx_device, 0, speed);
+        }
     }
 
 private:
@@ -419,20 +448,26 @@ private:
         BLayoutBuilder::Group<>(general, B_VERTICAL)
             .SetInsets(B_USE_DEFAULT_SPACING)
             .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
-                .AddMenuField(video->field, 0, 0)
-                .Add(video_cfg, 2, 0)
-                .AddMenuField(secondary->field, 0, 1)
-                .Add(secondary_cfg, 2, 1)
-                .Add(voodoo, 0, 2, 2)
-                .Add(voodoo_cfg, 2, 2)
-                .Add(ibm8514, 0, 3, 2)
-                .Add(ibm8514_cfg, 2, 3)
-                .Add(xga, 0, 4, 2)
-                .Add(xga_cfg, 2, 4)
-                .Add(da2, 0, 5, 2)
-                .Add(da2_cfg, 2, 5)
-                .Add(powervr, 0, 6, 2)
-                .Add(powervr_cfg, 2, 6)
+                .AddMenuField(video[0]->field, 0, 0)
+                .Add(video_cfg[0], 2, 0)
+                .AddMenuField(video[1]->field, 0, 1)
+                .Add(video_cfg[1], 2, 1)
+                .AddMenuField(video[2]->field, 0, 2)
+                .Add(video_cfg[2], 2, 2)
+                .AddMenuField(video[3]->field, 0, 3)
+                .Add(video_cfg[3], 2, 3)
+                .Add(voodoo, 0, 4, 2)
+                .Add(voodoo_cfg, 2, 4)
+                .Add(ibm8514, 0, 5, 2)
+                .Add(ibm8514_cfg, 2, 5)
+                .Add(xga, 0, 6, 2)
+                .Add(xga_cfg, 2, 6)
+                .Add(da2, 0, 7, 2)
+                .Add(da2_cfg, 2, 7)
+                .Add(wab, 0, 8, 2)
+                .Add(wab_cfg, 2, 8)
+                .Add(powervr, 0, 9, 2)
+                .Add(powervr_cfg, 2, 9)
                 .SetColumnWeight(1, 1.0f)
             .End()
             .AddGlue();
@@ -467,6 +502,7 @@ private:
             .Add(overscan)
             .Add(inverted)
             .Add(contrast)
+            .Add(no_doubling)
             .AddGlue();
         tabs->AddTab(monitor, settings_icon_tab(monitor, haiku_icon("monitor")));
 
@@ -475,122 +511,104 @@ private:
             .Add(tabs);
     }
 
-    /* The text of the selected primary card, as the list shows it. */
-    std::string PrimaryLabel() const
+    static std::string CardName(int card)
     {
-        BMenuItem *item = video->field->Menu()->FindMarked();
-        return (item != nullptr) ? item->Label() : "";
+        return settings_device_name(video_card_getdevice(card), video_get_internal_name(card), 1);
     }
 
-    /* Qt: on_comboBoxVideo_currentIndexChanged(). */
-    void VideoChanged()
+    /* SettingsDisplay::updateVideoSelectors(): every slot lists the cards
+       that go with those in the other slots. */
+    void UpdateVideo()
     {
-        if (filling || (video->Count() == 0))
-            return;
+        const int  m                     = machine_id;
+        const bool fixed_video           = machine_has_flags(m, MACHINE_VIDEO_ONLY);
+        int        retained[GFXCARD_MAX] = {};
 
-        const int m           = machine_id;
-        const int current_2nd = video_card[1];
-        video_card[0]         = video->Value(0);
+        if (fixed_video)
+            video_card[0] = VID_INTERNAL;
 
-        if (video_card[0] == VID_INTERNAL) {
-            const device_t *onboard = machine_get_vid_device(m);
-            video_cfg->SetEnabled(machine_has_flags(m, MACHINE_VIDEO) && (onboard != nullptr)
-                                  && haiku_device_has_config(onboard) && device_available(onboard));
-        } else
-            video_cfg->SetEnabled(video_card_has_config(video_card[0]) > 0);
+        /* Keep compatible choices on machine changes, the earlier slots first. */
+        for (int slot = 0; slot < GFXCARD_MAX; slot++) {
+            const int card = video_card[slot];
+            if (!CardName(card).empty() && video_card_available(card) && video_card_can_select(m, retained, slot, card))
+                retained[slot] = card;
+        }
+        for (int slot = 0; slot < GFXCARD_MAX; slot++)
+            video_card[slot] = retained[slot];
 
-        const bool pci = machine_has_bus(m, MACHINE_BUS_PCI) > 0;
-        powervr->SetEnabled(pci);
-        powervr->SetValue((powervr_enabled && pci) ? B_CONTROL_ON : B_CONTROL_OFF);
-        powervr_cfg->SetEnabled(pci && (powervr->Value() == B_CONTROL_ON));
+        const device_t *onboard = machine_get_vid_device(m);
+        for (int slot = 0; slot < GFXCARD_MAX; slot++) {
+            video[slot]->Clear();
+            for (int c = 0;; c++) {
+                std::string label = CardName(c);
+                if (label.empty())
+                    break;
+                if (!video_card_available(c) || !video_card_can_select(m, video_card, slot, c))
+                    continue;
+                if ((c == VID_INTERNAL) && (onboard != nullptr) && device_available(onboard))
+                    label += " (" + settings_device_name(onboard, onboard->internal_name, 0) + ")";
+                video[slot]->Add(label.c_str(), c);
+            }
+            video[slot]->Select(video_card[slot]);
+            video[slot]->SetEnabled((slot == 0) ? !fixed_video : (video[slot]->Count() > 1));
 
+            const device_t *dev = (video_card[slot] == VID_INTERNAL) ? onboard : video_card_getdevice(video_card[slot]);
+            video_cfg[slot]->SetEnabled((dev != nullptr) && haiku_device_has_config(dev) && device_available(dev));
+        }
+
+        UpdateAccelerators();
+    }
+
+    /* An add-on card: shown when the machine and cards take it. */
+    static void ShowAccelerator(BCheckBox *box, BButton *configure, bool possible, bool enabled)
+    {
+        if (!possible)
+            box->SetValue(B_CONTROL_OFF);
+        box->SetEnabled(enabled);
+        configure->SetEnabled(possible && (box->Value() == B_CONTROL_ON));
+        settings_set_visible(box, enabled);
+        settings_set_visible(configure, enabled);
+    }
+
+    /* SettingsDisplay::updateAccelerators(). */
+    void UpdateAccelerators()
+    {
+        const int  m     = machine_id;
+        const bool pci   = machine_has_bus(m, MACHINE_BUS_PCI) > 0;
+        const bool cbus  = machine_has_bus(m, MACHINE_BUS_CBUS) > 0;
         const bool isa16 = machine_has_bus(m, MACHINE_BUS_ISA16) > 0;
         const bool mca   = machine_has_bus(m, MACHINE_BUS_MCA) > 0;
         const int  flags = video_get_primary_flags(m, video_card[0]);
 
-        const bool supports_8514 = (isa16 || mca) && (flags != VIDEO_FLAG_TYPE_8514);
-        const bool supports_xga  = mca && device_available(&xga_device) && (flags != VIDEO_FLAG_TYPE_XGA);
-        const bool supports_da2  = mca && device_available(&ps55da2_device) && (flags != VIDEO_FLAG_TYPE_DA2);
+        const bool has_8514 = (isa16 || mca) && (flags != VIDEO_FLAG_TYPE_8514);
+        const bool has_xga  = mca && device_available(&xga_device) && (flags != VIDEO_FLAG_TYPE_XGA);
+        const bool has_da2  = mca && device_available(&ps55da2_device) && (flags != VIDEO_FLAG_TYPE_DA2);
 
-        ibm8514->SetEnabled(supports_8514);
-        ibm8514->SetValue((ibm8514_standalone_enabled && supports_8514) ? B_CONTROL_ON : B_CONTROL_OFF);
-        ibm8514_cfg->SetEnabled(supports_8514 && (ibm8514->Value() == B_CONTROL_ON));
+        ShowAccelerator(powervr, powervr_cfg, pci, pci);
+        ShowAccelerator(wab, wab_cfg, cbus, cbus);
+        ShowAccelerator(ibm8514, ibm8514_cfg, has_8514, has_8514);
+        ShowAccelerator(xga, xga_cfg, has_xga, has_xga);
+        ShowAccelerator(da2, da2_cfg, has_da2, has_da2);
 
-        xga->SetEnabled(supports_xga);
-        xga->SetValue((xga_standalone_enabled && supports_xga) ? B_CONTROL_ON : B_CONTROL_OFF);
-        da2->SetEnabled(supports_da2);
-        da2->SetValue((da2_standalone_enabled && supports_da2) ? B_CONTROL_ON : B_CONTROL_OFF);
-        xga_cfg->SetEnabled(supports_xga && (xga->Value() == B_CONTROL_ON));
-        da2_cfg->SetEnabled(supports_da2 && (da2->Value() == B_CONTROL_ON));
-
-        /* The secondary list: None, the machine's external display when
-           its fixed video can drive one, then the cards that can drive a
-           second monitor next to the primary one. */
-        secondary->Clear();
-        secondary->Add("None", 0);
-        if (machine_has_flags(m, MACHINE_VIDEO_EXT))
-            secondary->Add("External", VID_EXTERNAL);
-
-        const device_t *primary_dev    = video_card_getdevice(video_card[0]);
-        const bool      primary_is_agp = (primary_dev != nullptr) && (primary_dev->flags & DEVICE_AGP);
-        for (int c = 0;; c++) {
-            const device_t   *dev  = video_card_getdevice(c);
-            const std::string name = settings_device_name(dev, video_get_internal_name(c), 1);
-            if (name.empty())
-                break;
-
-            if ((c == VID_NONE) || (c == VID_INTERNAL) || (c == VID_EXTERNAL))
-                continue;
-
-            const bool secondary_is_agp = (dev != nullptr) && (dev->flags & DEVICE_AGP);
-            if (video_card_available(c) && device_is_valid(dev, m) && video_card_can_select(m, video_card, 1, c)
-                && !(primary_is_agp && secondary_is_agp))
-                secondary->Add(name.c_str(), c);
+        /* A Voodoo in a slot leaves no room for the add-on one, unless a
+           saved card is a Voodoo too (set by hand). */
+        bool has_voodoo   = false;
+        bool saved_voodoo = false;
+        for (int slot = 0; slot < GFXCARD_MAX; slot++) {
+            BMenuItem *item = video[slot]->field->Menu()->FindMarked();
+            has_voodoo |= (item != nullptr) && is_voodoo_name(item->Label());
+            saved_voodoo |= is_voodoo_name(CardName(gfxcard[slot]));
         }
-        secondary->Select(current_2nd);
-        secondary->SetEnabled(secondary_allowed);
-        SecondaryChanged();
-
-        if ((video_card[1] == 0)
-            || (machine_has_flags(m, MACHINE_VIDEO_ONLY) && !machine_has_flags(m, MACHINE_VIDEO_EXT))) {
-            secondary->Select(0);
-            secondary->SetEnabled(secondary_allowed);
-            SecondaryChanged();
-            secondary_cfg->SetEnabled(false);
-        }
-
-        /* A Voodoo as the primary card leaves no room for the add-on one,
-           unless the saved card is a Voodoo too (set by hand). */
-        if (is_voodoo_name(PrimaryLabel())) {
-            const std::string saved = settings_device_name(video_card_getdevice(gfxcard[0]),
-                                                           video_get_internal_name(gfxcard[0]), 1);
-            if ((voodoo->Value() == B_CONTROL_ON) && !is_voodoo_name(saved))
-                voodoo->SetValue(B_CONTROL_OFF);
-            voodoo->SetEnabled(false);
-        } else {
-            voodoo->SetEnabled(pci);
-            if (pci)
-                voodoo->SetValue(voodoo_enabled ? B_CONTROL_ON : B_CONTROL_OFF);
-        }
-        voodoo_cfg->SetEnabled(pci && (voodoo->Value() == B_CONTROL_ON));
+        ShowAccelerator(voodoo, voodoo_cfg, pci && (!has_voodoo || saved_voodoo), pci && !has_voodoo);
     }
 
-    /* Qt: on_comboBoxVideoSecondary_currentIndexChanged(). */
-    void SecondaryChanged()
+    void ConfigureCard(int slot)
     {
-        video_card[1] = secondary->Value(0);
-        secondary_cfg->SetEnabled((video_card[1] != 0) && (video_card_has_config(video_card[1]) > 0));
-    }
+        const bool      internal = (video_card[slot] == VID_INTERNAL);
+        const device_t *dev      = internal ? machine_get_vid_device(machine_id) : video_card_getdevice(video_card[slot]);
 
-    void ConfigurePrimary()
-    {
-        const int card = video->Value(0);
-        if (card == VID_INTERNAL) {
-            const device_t *dev = machine_get_vid_device(machine_id);
-            if (dev != nullptr)
-                gfxcard_cfg_changed[0] |= haiku_device_configure(Window(), dev, 0);
-        } else if (const device_t *dev = video_card_getdevice(card))
-            gfxcard_cfg_changed[0] |= haiku_device_configure(Window(), dev, 1);
+        if (dev != nullptr)
+            gfxcard_cfg_changed[slot] |= haiku_device_configure(Window(), dev, internal ? 0 : (slot + 1));
     }
 
     void UpdateEdidControls()
@@ -670,10 +688,8 @@ private:
         fclose(file);
     }
 
-    Choice       *video;
-    BButton      *video_cfg;
-    Choice       *secondary;
-    BButton      *secondary_cfg;
+    Choice       *video[GFXCARD_MAX];
+    BButton      *video_cfg[GFXCARD_MAX];
     BCheckBox    *voodoo;
     BButton      *voodoo_cfg;
     BCheckBox    *ibm8514;
@@ -684,6 +700,8 @@ private:
     BButton      *da2_cfg;
     BCheckBox    *powervr;
     BButton      *powervr_cfg;
+    BCheckBox    *wab;
+    BButton      *wab_cfg;
     Choice       *screen_type;
     Choice       *conversion;
     BRadioButton *edid_default;
@@ -693,6 +711,7 @@ private:
     BButton      *edid_browse;
     BCheckBox    *overscan;
     BCheckBox    *inverted;
+    BCheckBox    *no_doubling;
     BCheckBox    *contrast;
 
     std::unique_ptr<BFilePanel> edid_panel;
@@ -702,17 +721,13 @@ private:
     int  machine_id        = 0;
     int  video_card[GFXCARD_MAX] = {};
 
-    bool secondary_allowed = true;
-    /* The primary list is being filled: the secondary one is built once,
-       at the end. */
-    bool filling = false;
-
     bool gfxcard_cfg_changed[GFXCARD_MAX];
     bool voodoo_cfg_changed  = false;
     bool powervr_cfg_changed = false;
     bool ibm8514_cfg_changed = false;
     bool xga_cfg_changed     = false;
     bool ps55da2_cfg_changed = false;
+    bool wab_cfg_changed     = false;
 };
 
 bool
@@ -722,11 +737,17 @@ settings_display_light_pen_usable()
         return display_page->LightPenUsable();
 
     bool usable = false;
-    lightpen_check_name(gfxcard[0], usable);
-    lightpen_check_name(gfxcard[1], usable);
+    for (int card : gfxcard)
+        lightpen_check_name(card, usable);
     return usable;
 }
 
+void
+settings_display_speed_query(int machine_id, speed_machine_t &m)
+{
+    if (display_page != nullptr)
+        display_page->SpeedQuery(machine_id, m);
+}
 
 SettingsPage *
 create_display_page()

@@ -8,7 +8,7 @@
  *
  *          Native Haiku frontend: the Other removable devices Settings page
  *          (qt_settingsotherremovable.cpp): MO, removable disk (Zip, Jaz,
- *          SyQuest...) and tape drives.
+ *          SyQuest...), tape and MD DATA drives.
  *
  *          As in Qt, each list keeps the drives' values until Save() writes
  *          them to the core; the controls below a list edit its selected
@@ -38,6 +38,7 @@ extern "C" {
 #include <beige/timer.h>
 #include <beige/scsi_device.h>
 #include <beige/mo.h>
+#include <beige/md.h>
 #include <beige/hdd.h>
 #include <beige/rdisk.h>
 #include <beige/scsi_tape.h>
@@ -56,6 +57,10 @@ enum : uint32 {
     MSG_TAPE_BUS      = 'srtb',
     MSG_TAPE_CHANNEL  = 'srtc',
     MSG_TAPE_TYPE     = 'srtt',
+    MSG_MD_ROW        = 'srdr',
+    MSG_MD_BUS        = 'srdb',
+    MSG_MD_CHANNEL    = 'srdc',
+    MSG_MD_TYPE       = 'srdt',
 };
 
 static std::string
@@ -68,6 +73,12 @@ static std::string
 mo_type_name(uint32 i)
 {
     return drive_type_name(mo_drive_types[i].vendor, mo_drive_types[i].model, mo_drive_types[i].revision);
+}
+
+static std::string
+md_type_name(uint32 i)
+{
+    return drive_type_name(md_drive_types[i].vendor, md_drive_types[i].model, md_drive_types[i].revision);
 }
 
 static std::string
@@ -281,6 +292,9 @@ public:
         , tp_bus(new Choice("tape_bus", "Bus:", MSG_TAPE_BUS))
         , tp_channel(new Choice("tape_channel", "Channel:", MSG_TAPE_CHANNEL))
         , tp_type(new Choice("tape_type", "Type:", MSG_TAPE_TYPE))
+        , md_bus(new Choice("md_bus", "Bus:", MSG_MD_BUS))
+        , md_channel(new Choice("md_channel", "Channel:", MSG_MD_CHANNEL))
+        , md_type(new Choice("md_type", "Type:", MSG_MD_TYPE))
     {
         mo_list = new BListView("mo_list");
         mo_list->SetSelectionMessage(new BMessage(MSG_MO_ROW));
@@ -288,11 +302,14 @@ public:
         rd_list->SetSelectionMessage(new BMessage(MSG_RDISK_ROW));
         tp_list = new BListView("tape_list");
         tp_list->SetSelectionMessage(new BMessage(MSG_TAPE_ROW));
+        md_list = new BListView("md_list");
+        md_list->SetSelectionMessage(new BMessage(MSG_MD_ROW));
 
         BTabView *tabs = new BTabView("tabs", B_WIDTH_FROM_LABEL);
         AddIconTab(tabs, MakeTab("MO drives", "mo_scroll", mo_list, mo_bus, mo_channel, mo_type), "mo");
         AddIconTab(tabs, MakeTab("Removable disk drives", "rdisk_scroll", rd_list, rd_bus, rd_channel, rd_type), "rdisk_tab");
         AddIconTab(tabs, MakeTab("Tape drives", "tape_scroll", tp_list, tp_bus, tp_channel, tp_type), "tape");
+        AddIconTab(tabs, MakeTab("MD DATA drives", "md_scroll", md_list, md_bus, md_channel, md_type), "mo");
         BLayoutBuilder::Group<>(this, B_VERTICAL)
             .SetInsets(B_USE_DEFAULT_SPACING)
             .Add(tabs);
@@ -340,13 +357,26 @@ public:
         }
         tp_list->Select(0);
         TapeRowChanged();
+
+        /* MD DATA drives are SCSI only. */
+        md_bus->Add("Disabled", MD_BUS_DISABLED);
+        md_bus->Add("SCSI", MD_BUS_SCSI);
+        for (uint32 i = 0; i < KNOWN_MD_DRIVE_TYPES; i++)
+            md_type->Add(md_type_name(i).c_str(), i);
+        for (int i = 0; i < MD_NUM; i++) {
+            md[i] = { md_drives[i].bus_type, md_drives[i].scsi_device_id, md_drives[i].type };
+            md_list->AddItem(new SettingsColumnItem(removable_columns));
+        }
+        md_list->Select(0);
+        MdRowChanged();
         UpdateRows();
     }
 
     ~OtherRemovablePage() override
     {
         settings_bus_tracking_release();
-        for (Choice *c : { mo_bus, mo_channel, mo_type, rd_bus, rd_channel, rd_type, tp_bus, tp_channel, tp_type })
+        for (Choice *c : { mo_bus, mo_channel, mo_type, rd_bus, rd_channel, rd_type, tp_bus, tp_channel, tp_type, md_bus, md_channel,
+                           md_type })
             delete c;
     }
 
@@ -358,6 +388,7 @@ public:
         ReloadChannels(mo_bus, mo_channel, LptBridgesNone);
         ReloadRDiskChannels();
         ReloadChannels(tp_bus, tp_channel, LptBridgesNone);
+        ReloadChannels(md_bus, md_channel, LptBridgesNone);
         SettingsPage::Show();
     }
 
@@ -379,6 +410,11 @@ public:
             changed |= (tape_drives[i].bus_type != tp[i].bus);
             changed |= (tape_drives[i].res != tp[i].channel);
             changed |= (tape_drives[i].type != tp[i].type);
+        }
+        for (int i = 0; i < MD_NUM; i++) {
+            changed |= (md_drives[i].bus_type != md[i].bus);
+            changed |= (md_drives[i].scsi_device_id != md[i].channel);
+            changed |= (md_drives[i].type != md[i].type);
         }
 
         return changed;
@@ -414,6 +450,14 @@ public:
             tape_drives[i].bus_type = tp[i].bus;
             tape_drives[i].res      = tp[i].channel;
             tape_drives[i].type     = tp[i].type;
+        }
+
+        for (int i = 0; i < MD_NUM; i++) {
+            md_drives[i].fp             = NULL;
+            md_drives[i].priv           = NULL;
+            md_drives[i].bus_type       = md[i].bus;
+            md_drives[i].scsi_device_id = md[i].channel;
+            md_drives[i].type           = md[i].type;
         }
     }
 
@@ -487,6 +531,27 @@ public:
                 UpdateRows();
                 return true;
 
+            case MSG_MD_ROW:
+                MdRowChanged();
+                return true;
+            case MSG_MD_BUS:
+                BusIndexChanged(md_bus, md_channel, md_type, MD_BUS_DISABLED, LptBridgesNone);
+                MdBusActivated(Row(md_list));
+                return true;
+            case MSG_MD_CHANNEL:
+                {
+                    const int r = Row(md_list);
+                    sbt->DeviceTrack(0, DEV_MD, md[r].bus, md[r].channel);
+                    md[r].channel = md_channel->Value(0);
+                    sbt->DeviceTrack(1, DEV_MD, md[r].bus, md[r].channel);
+                    UpdateRows();
+                    return true;
+                }
+            case MSG_MD_TYPE:
+                md[Row(md_list)].type = md_type->Value(0);
+                UpdateRows();
+                return true;
+
             default:
                 return false;
         }
@@ -555,6 +620,10 @@ private:
             SetRow(tp_list, i, haiku_icon((tp[i].bus == TAPE_BUS_DISABLED) ? "tape_disabled" : "tape"),
                    drives_bus_channel_name(tp[i].bus, tp[i].channel),
                    (tp[i].bus == TAPE_BUS_DISABLED) ? std::string("None") : tape_type_name(tp[i].type));
+        for (int i = 0; i < MD_NUM; i++)
+            SetRow(md_list, i, haiku_icon((md[i].bus == MD_BUS_DISABLED) ? "mo_disabled" : "mo"),
+                   drives_bus_channel_name(md[i].bus, md[i].channel),
+                   (md[i].bus == MD_BUS_DISABLED) ? std::string("None") : md_type_name(md[i].type));
     }
 
     /* updateRDiskTypeCombo() / updateTapeTypeCombo(): the types that do not
@@ -721,11 +790,36 @@ private:
         UpdateRows();
     }
 
+    /* ---- MD DATA ---- */
+
+    void MdRowChanged()
+    {
+        const int r = Row(md_list);
+        choice_pick(md_bus, md[r].bus);
+        BusIndexChanged(md_bus, md_channel, md_type, MD_BUS_DISABLED, LptBridgesNone);
+        choice_pick(md_channel, md[r].channel);
+        choice_pick(md_type, md[r].type);
+        EnableSelectedChannel(md_channel, false);
+    }
+
+    void MdBusActivated(int r)
+    {
+        sbt->DeviceTrack(0, DEV_MD, md[r].bus, md[r].channel);
+        const uint8 next_free = sbt->NextFreeScsiId();
+        choice_pick_index(md_channel, (next_free == CHANNEL_NONE) ? -1 : next_free);
+        md[r].bus     = md_bus->Value(MD_BUS_DISABLED);
+        md[r].channel = md_channel->Value(0);
+        md[r].type    = md_type->Value(0);
+        sbt->DeviceTrack(1, DEV_MD, md[r].bus, md[r].channel);
+        UpdateRows();
+    }
+
     BusTracking *sbt;
 
     RowData mo[MO_NUM];
     RowData rd[RDISK_NUM];
     RowData tp[TAPE_NUM];
+    RowData md[MD_NUM];
 
     BListView *mo_list;
     Choice    *mo_bus;
@@ -741,6 +835,11 @@ private:
     Choice    *tp_bus;
     Choice    *tp_channel;
     Choice    *tp_type;
+
+    BListView *md_list;
+    Choice    *md_bus;
+    Choice    *md_channel;
+    Choice    *md_type;
 };
 
 SettingsPage *

@@ -28,11 +28,12 @@
 #include <string>
 
 class BButton;
+class BCheckBox;
 class BFilePanel;
 class BStatusBar;
 class BStringView;
 class BTextControl;
-class BusTracking;
+class DiskBusTracking;
 class Choice;
 
 /* A window run modally by Go(), from the thread of the parent window. */
@@ -58,7 +59,7 @@ private:
 
 class HarddiskDialog : public ModalDialog {
 public:
-    HarddiskDialog(BWindow *parent, bool existing, const BusTracking &tracking);
+    HarddiskDialog(BWindow *parent, bool existing, const DiskBusTracking &tracking);
     ~HarddiskDialog() override;
 
     void MessageReceived(BMessage *message) override;
@@ -89,13 +90,20 @@ private:
     void ExistingFileSelected(const std::string &name, bool precheck);
     void Accept();
     void CreateNewFile(const std::string &vhd_parent);
+    void AskParent(uint32 what, const char *title);
+    void RefreshSpeeds();
+    void FillBlockSizes(bool qcow2);
+    void SetFormat(int fmt);
+    int    Format() const;
+    uint32 SectorSize() const;
+    uint32 ShownMiB() const;
     void CreationDone(BMessage *message);
     void SetBusy(bool busy);
 
     static int32 CreateThread(void *data);
 
     bool               existing;
-    const BusTracking &tracking;
+    const DiskBusTracking &tracking;
 
     BTextControl *file_name;
     BButton      *browse;
@@ -109,6 +117,8 @@ private:
     Choice       *speed;
     Choice       *format;
     Choice       *block_size;
+    BCheckBox    *qcow2_preallocate;
+    BCheckBox    *qcow2_version2;
     BStatusBar   *progress;
     BButton      *ok;
     BButton      *cancel;
@@ -124,11 +134,15 @@ private:
     bool   file_ok;
     bool   busy;
     int    last_progress;
+    int    block_size_kind;       /* what block_size lists: 0 VHD, 1 QCOW2, -1 nothing yet */
+    uint32 existing_sector_size;
+    bool   default_format_after_sasi;
+    std::string relink_image;     /* the QCOW2 image whose parent is being looked for */
 };
 
 /* The vendor, model and revision a generic hard disk reports (Qt's
    "[Generic HDD] Device Configuration"). The buffers hold 9, 41 and 5
    bytes, as in hard_disk_t; they are changed only when accepted. */
-bool harddisk_identity_dialog(BWindow *parent, char *vendor, char *model, char *version);
+bool harddisk_identity_dialog(BWindow *parent, char *vendor, char *model, char *version, bool force_nec = false);
 
 #endif
