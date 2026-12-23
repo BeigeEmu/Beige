@@ -4456,6 +4456,16 @@ v1aud-dos`, F8 ->
   beam; the retrace interrupt stays the card's (`VGACORE_NO_IRQ`); 3B0h-3BFh always installed. The old code swaps red and blue
   in 16 bpp through the CLUT. Tests: Banshee.VgaCore, Banshee.VgaCore.OldCore. Report:
   `F:\Claude\Beige\Reports\VGA core - Voodoo Banshee 2026-12-22.md`.
+  2026-12-23 (branch `vga-i81x`): the Intel 810/815 graphics (`i815_gfx`, `i810_gfx`, `i810e_gfx`, `i810dc_gfx`, on-board) on the
+  core (`i81x_core_*` in `vid_intel_i81x.c`; `dev->core`). The card keeps the CRTC and GR indexes' eight bits; CR80 bit 0 gives
+  CR30-33/35/39/70 (vertical bits 11:8, total bit 8, blank end bit 6, interlace) and `spare_disp`, CR41 the offset's 11:8
+  always; CR80 bit 1 as PRM 9.6.39 has it (set: 3C0h the index alone, 3C1h the data; clear: 3C1h writes nothing). GUI mode
+  (PIXCONF bit 0) is `ext.fb` from CR42:CR40:CR0C:CR0D (latched at VSYNC after CR40 bit 7), depth PIXCONF 19:16, bit 27
+  through the palette at 16/24 bpp (`hicolor_lut` 2; the old code ignores it). The frame buffer is behind the fences and the
+  GTT: the pointer hook gathers each display line into a shadow at draw 0, which the core reads through its new `fb_mem`
+  (in place of `vram[]`; lines read from it are never skipped), then draws the overlay and cursor at draw 1.
+  `VGACORE_NO_IRQ`, `VGACORE_PACKED_C4`. Black 32x32 pointer at 8 bpp under Win2000 on both cores (CURBASE physical, open).
+  Tests: I81x.VgaCore, I81x.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Intel i81x 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
