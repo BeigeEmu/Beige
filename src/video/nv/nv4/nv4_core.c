@@ -37,6 +37,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/i2c.h>
 #include <beige/vid_ddc.h>
 #include <beige/plat_unused.h>
@@ -1255,9 +1256,12 @@ nv4_init(const device_t *info)
 
     video_inform_card(&nv4->svga.timing, nv4->is_agp ? &timing_nv4_agp : &timing_nv4_pci, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
+    /* The data-book VGA core (vid_vga_core.c) unless Preferences > Cores
+       or BEIGE_VGA_LEGACY_CORE asks for the old one. */
+    nv4->core = !vgacore_legacy_forced();
     svga_init(info, &nv4->svga, nv4, nv4->vram_size,
-              nv4_recalctimings, nv4_vga_in, nv4_vga_out,
-              nv4_hwcursor_draw, nv4_pvideo_draw);
+              nv4->core ? NULL : nv4_recalctimings, nv4_vga_in, nv4_vga_out,
+              nv4->core ? NULL : nv4_hwcursor_draw, nv4->core ? NULL : nv4_pvideo_draw);
     nv4->svga.vblank_start      = nv4_vblank_start;
     nv4->svga.hwcursor.cur_xsize = 32;
     nv4->svga.hwcursor.cur_ysize = 32;
@@ -1266,6 +1270,8 @@ nv4_init(const device_t *info)
     nv4->ddc = ddc_init(i2c_gpio_get_bus(nv4->i2c));
     if (nv4->chip >= NV4_CHIP_TNT2)
         nv4->i2c1 = i2c_gpio_init("i2c_nv5_sp1");
+    if (nv4->core)
+        nv4_core_init(nv4);
 
     mem_mapping_add(&nv4->mmio_mapping, 0, 0,
                     nv4_mmio_readb, nv4_mmio_readw, nv4_mmio_readl,
@@ -1345,6 +1351,8 @@ nv4_force_redraw(void *priv)
 {
     nv4_t *nv4 = (nv4_t *) priv;
     nv4->svga.fullchange = nv4->svga.monitor->mon_changeframecount;
+    if (nv4->core)
+        nv4_core_redraw(nv4);
 }
 
 /* ------------------------------------------------------------------ */

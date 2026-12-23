@@ -4466,6 +4466,17 @@ v1aud-dos`, F8 ->
   (in place of `vram[]`; lines read from it are never skipped), then draws the overlay and cursor at draw 1.
   `VGACORE_NO_IRQ`, `VGACORE_PACKED_C4`. Black 32x32 pointer at 8 bpp under Win2000 on both cores (CURBASE physical, open).
   Tests: I81x.VgaCore, I81x.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Intel i81x 2026-12-22.md`.
+  2026-12-23 (branch `vga-nv`): the NVIDIA family on the core -- NV1/STG2000 (`nv1_core.c`), RIVA 128/128 ZX
+  (`nv3_vga_core.c`), TNT/TNT2/Vanta/GeForce 256 (`nv4_vga_core.c`); `dev->core`. Their timing hooks give the extended
+  CRTC (CR19 start and offset, CR25 vertical bits 10 and, with CR1A bit 2 clear, the blank end's bit 6, CR2D, CR41) and
+  the extended depths as `ext.fb` (`pix8` 3, the CRTC's pitch, start latched at the vertical sync, `spare_disp`); CR1A
+  bit 2 clear turns line compare off, and in frame-buffer modes the line compare restarts from address 0 (the new core
+  option `ext.fb_split`). The RIVA 128 decodes 3B0h-3BFh on the core (until then every mode after 7 stayed 720x400),
+  and indexes its gamma ramp at 15/16 bpp by the widened field (`hicolor_lut` 2: one colour step off the old code's).
+  The NV1's native scan-out is `ext.fb` with `no_pas` (no palette address source), 32 bpp D1X1R10G10B10; its VGA
+  function has no bank register, so DOS VESA 100h/101h/103h show only the first 64 KB on both cores. Cursors and
+  overlays through the pointer hook. Tests: NV.VgaCore, NV.VgaCore.OldCore, NV3.VgaCore, NV1.VgaCore. Report:
+  `F:\Claude\Beige\Reports\VGA core - NVIDIA 2026-12-22.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

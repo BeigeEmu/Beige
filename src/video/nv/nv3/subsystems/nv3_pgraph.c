@@ -568,10 +568,13 @@ void nv3_pgraph_vblank_start(svga_t* svga)
     {
         uint32_t lo    = svga->memaddr_latch << 2;
         uint32_t pitch = svga->rowoffset << 3;
+        int      lines = svga->dispend;
 
         if (!pitch)
             pitch = (uint32_t) svga->hdisp * ((svga->bpp + 7) >> 3);
-        nv3_d3d_vblank(lo, lo + pitch * svga->dispend);
+        if (nv3->core)
+            nv3_core_scan(&lo, &pitch, &lines);
+        nv3_d3d_vblank(lo, lo + pitch * lines);
     }
     nv3_pramdac_checksum_frame(svga);
     nv3_pgraph_interrupt_valid(NV3_PGRAPH_INTR_0_VBLANK);

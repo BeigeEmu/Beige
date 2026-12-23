@@ -209,6 +209,7 @@ typedef struct nv1_t {
     int vlog_left; /* "dev vlog N": the next N VGA port writes */
     int rlog_left; /* "dev rlog N": the next N register reads */
     int view;      /* "dev view": 0 auto, 1 VGA, 2 native */
+    int core;      /* Beige: the data-book VGA core (vid_vga_core.c) runs the display */
 
     /* The engine (nv1_engine.c). PFIFO's registers, CACHE1's entries among
        them, live in r_pmc; PGRAPH's in r_pgraph. This is what has no
