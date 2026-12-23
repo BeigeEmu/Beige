@@ -581,7 +581,7 @@ fb_row(const vgacore_t *c)
 {
     if (c->ext.ilace)
         return (((uint32_t) c->vc << 1) | (uint32_t) c->field) >> (c->ext.fb_half ? 1 : 0);
-    return (uint32_t) c->vc >> ((c->dscan ? 1 : 0) + (c->ext.fb_half ? 1 : 0));
+    return (uint32_t) c->vc >> ((c->dscan || c->ext.fb_half) ? 1 : 0);
 }
 
 /* The address counter for display character k of the current line. */

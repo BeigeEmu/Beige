@@ -791,6 +791,13 @@ test_half(void)
     run_frames(2);
     compare_old("half");
     check_picture("half mode", 640, 480, 0, 1, 2);
+    /* Half mode with CR09's double scan, as the BIOS's 320x200 high colour modes and tdfxfb set them: the
+       lines are shown twice, not four times. */
+    BOTH(desk_mode(640, 480, 16, VIDPROCCFG_HALF_MODE, 0x20000, 1280));
+    BOTH(crtc(0x09, 0xc0));
+    run_frames(2);
+    compare_old("half + double scan");
+    check_picture("half mode + double scan", 640, 480, 0, 1, 2);
 }
 
 static void
