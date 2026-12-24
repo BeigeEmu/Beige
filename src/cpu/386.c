@@ -265,8 +265,24 @@ exec386_2386(int32_t cycs)
     while (cycles > 0) {
         /* Beige: off the bus, time passes to the next timer. */
         if (UNLIKELY(cpu_hold)) {
-            int64_t idle = (int64_t) (timer_target - (uint64_t) tsc) + 1;
+            uint64_t until = timer_target;
+            int64_t  idle;
 
+            /* Who has the bus runs ahead of that: it moves the time on when it
+               needs the rest of the machine, and may give the bus back. */
+            if (cpu_hold_run != NULL) {
+                const uint64_t start = tsc;
+                const int      left  = cycles;
+
+                until  = cpu_hold_run();
+                cycles = left - (int) (tsc - start);
+                if (!cpu_hold)
+                    continue;
+                if ((int64_t) (until - timer_target) > 0)
+                    until = timer_target;
+            }
+
+            idle = (int64_t) (until - (uint64_t) tsc) + 1;
             if (idle > cycles)
                 idle = cycles;
             if (idle < 1)

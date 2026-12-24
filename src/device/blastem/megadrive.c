@@ -48,8 +48,8 @@
 #define ADJUST_BUFFER         (8 * MCLKS_LINE * 313)
 #define MAX_NO_ADJUST         0x80000000u
 
-/* What an access to the PC takes longer than one to memory of its own: an ISA
-   cycle.  Not measured. */
+/* What an access to the Teradrive's side takes at least longer than one to
+   memory of its own.  Not measured. */
 #define HOST_DELAY            (3 * MCLKS_PER_68K)
 
 #define VERSION_REG           0x20 /* Japanese, 60 Hz, nothing on the expansion port, no version */
@@ -533,6 +533,49 @@ md_wait_vdp(megadrive_t *md)
     md->m68k->cycles += wait;
 }
 
+/* The Teradrive's own addresses */
+static uint16_t
+md_host_read(megadrive_t *md, uint32_t addr, int word)
+{
+    uint32_t wait = 0;
+    uint16_t ret;
+
+    if (md->held && md->running)
+        return 0xffff; /* the prefetch of an instruction that ended its run */
+
+    md->m68k->cycles += HOST_DELAY;
+    ret = md->host->read(addr, word, &wait, md->priv);
+    md->m68k->cycles += wait;
+
+    return ret;
+}
+
+static void
+md_host_write(megadrive_t *md, uint32_t addr, uint16_t value, int word)
+{
+    uint32_t wait = 0;
+
+    if (md->held && md->running)
+        return;
+
+    md->m68k->cycles += HOST_DELAY;
+    md->host->write(addr, value, word, &wait, md->priv);
+    /* It may have ended the run, which moved the time. */
+    if (!md->held)
+        md->m68k->cycles += wait;
+}
+
+static int
+md_host_at(const megadrive_t *md, uint32_t addr)
+{
+    if (md->host == NULL)
+        return 0;
+    if (addr < 0x800000)
+        return md->cart_hidden;
+
+    return ((addr & 0xfffffc) == 0xae0000) || ((addr >= 0xaf0000) && (addr < 0xc00000));
+}
+
 /* What the VDP asks for */
 uint16_t
 read_dma_value(uint32_t address)
@@ -542,6 +585,12 @@ read_dma_value(uint32_t address)
     address *= 2;
     if (((address >= 0xa00000) && (address < 0xb00000)) || ((address >= 0xc00000) && (address <= 0xe00000)))
         return 0;
+
+    /* The PC's memory: the VDP has the bus, and the 68000's time stands still.
+       That it is fast enough for the VDP, which takes what is there when it
+       reads, has not been measured. */
+    if (md_host_at(md, address))
+        return md->host->read(address, 1, NULL, md->priv);
 
     return read_word(address, (void **) md->m68k->mem_pointers, &md->m68k->opts->gen, md->m68k);
 }
@@ -825,6 +874,8 @@ z80_bank_read(uint32_t addr, void *priv)
     }
     md_z80_arbitrate(md);
 
+    if (md_host_at(md, addr) && ((addr < 0x800000) || (addr >= 0xb00000)))
+        return md_host_read(md, addr, 0);
     if (addr < 0x400000)
         return md_cart_readb(addr, md->m68k);
     /* The version register can be read this way; the rest is not known. */
@@ -852,6 +903,8 @@ z80_bank_write(uint32_t addr, void *priv, uint8_t value)
         *word = (addr & 1) ? ((*word & 0xff00) | value) : ((*word & 0x00ff) | (value << 8));
     } else if (addr >= 0xc00000)
         z80_vdp_write(addr & 0xff, z80, value);
+    else if (md_host_at(md, addr) && ((addr < 0x800000) || (addr >= 0xb00000)))
+        md_host_write(md, addr, value, 0);
     else
         md_log("Mega Drive: Z80 write of %02X to 68000 address %06X\n", value, addr);
 
@@ -1051,49 +1104,6 @@ md_io_readw(uint32_t addr, void *priv)
 
 /* The cartridge **************************************************************/
 
-/* The Teradrive's own addresses */
-static uint16_t
-md_host_readw(megadrive_t *md, uint32_t addr)
-{
-    if (md->held && md->running)
-        return 0xffff; /* the prefetch of an instruction that ended its run */
-
-    md->m68k->cycles += HOST_DELAY;
-
-    return (md->host->read(addr & 0xfffffe, md->priv) << 8) | md->host->read(addr | 1, md->priv);
-}
-
-static uint8_t
-md_host_readb(megadrive_t *md, uint32_t addr)
-{
-    if (md->held && md->running)
-        return 0xff;
-
-    md->m68k->cycles += HOST_DELAY;
-
-    return md->host->read(addr, md->priv);
-}
-
-static void
-md_host_write(megadrive_t *md, uint32_t addr, uint8_t value)
-{
-    if (md->held && md->running)
-        return;
-
-    md->host->write(addr, value, md->priv);
-}
-
-static int
-md_host_at(const megadrive_t *md, uint32_t addr)
-{
-    if (md->host == NULL)
-        return 0;
-    if (addr < 0x800000)
-        return md->cart_hidden;
-
-    return ((addr & 0xfffffc) == 0xae0000) || ((addr >= 0xaf0000) && (addr < 0xc00000));
-}
-
 static int
 md_sram_at(const megadrive_t *md, uint32_t addr)
 {
@@ -1121,7 +1131,7 @@ md_cart_readw(uint32_t addr, void *priv)
 
     addr &= 0x3ffffe;
     if (md_host_at(md, addr))
-        return md_host_readw(md, addr);
+        return md_host_read(md, addr, 1);
     if (md_sram_at(md, addr)) {
         uint32_t offset = addr - md->sram_start;
 
@@ -1149,7 +1159,7 @@ md_cart_readb(uint32_t addr, void *priv)
     uint16_t     ret;
 
     if (md_host_at(md, addr & 0x3fffff))
-        return md_host_readb(md, addr & 0x3fffff);
+        return md_host_read(md, addr & 0x3fffff, 0);
 
     ret = md_cart_readw(addr, priv);
 
@@ -1163,7 +1173,7 @@ md_cart_writeb(uint32_t addr, void *priv, uint8_t value)
 
     addr &= 0x3fffff;
     if (md_host_at(md, addr)) {
-        md_host_write(md, addr, value);
+        md_host_write(md, addr, value, 0);
         return priv;
     }
     /* Bit 1 of A130F1h write-protects it, where there is such a register. */
@@ -1180,6 +1190,12 @@ md_cart_writeb(uint32_t addr, void *priv, uint8_t value)
 static void *
 md_cart_writew(uint32_t addr, void *priv, uint16_t value)
 {
+    megadrive_t *md = ((m68k_context *) priv)->system;
+
+    if (md_host_at(md, addr & 0x3ffffe)) {
+        md_host_write(md, addr & 0x3ffffe, value, 1);
+        return priv;
+    }
     md_cart_writeb(addr & ~1, priv, value >> 8);
 
     return md_cart_writeb(addr | 1, priv, value);
@@ -1231,7 +1247,7 @@ md_unused_readw(uint32_t addr, void *priv)
     if (addr >= 0x800000)
         md_unused_refresh(md);
     if (md_host_at(md, addr))
-        return md_host_readw(md, addr);
+        return md_host_read(md, addr & 0xfffffe, 1);
     if (addr < 0x800000)
         return 0xffff;
     if (md_selected(addr))
@@ -1251,7 +1267,7 @@ md_unused_readb(uint32_t addr, void *priv)
     if (md_host_at(md, addr)) {
         if (addr >= 0x800000)
             md_unused_refresh(md);
-        return md_host_readb(md, addr);
+        return md_host_read(md, addr, 0);
     }
 
     ret = md_unused_readw(addr & 0xfffffe, priv);
@@ -1279,11 +1295,9 @@ md_unused_write(uint32_t addr, void *priv, uint8_t value)
 
     if (addr >= 0x800000)
         md_unused_refresh(md);
-    if (md_host_at(md, addr)) {
-        if (!md->held || !md->running)
-            m68k->cycles += HOST_DELAY;
-        md_host_write(md, addr, value);
-    } else if ((addr & 0xffff00) == 0xa13000)
+    if (md_host_at(md, addr))
+        md_host_write(md, addr, value, 0);
+    else if ((addr & 0xffff00) == 0xa13000)
         md_time_write(md, addr, value);
     else if (!md_selected(addr))
         md_freeze(md, "write to", addr);
@@ -1297,8 +1311,9 @@ md_unused_writew(uint32_t addr, void *priv, uint16_t value)
     if ((addr & 0xfffffc) == 0xa14000)
         md_lock_write(md, addr, value);
     else if (md_host_at(md, addr)) {
-        md_unused_write(addr & 0xfffffe, priv, value >> 8);
-        md_host_write(md, addr | 1, value);
+        if (addr >= 0x800000)
+            md_unused_refresh(md);
+        md_host_write(md, addr & 0xfffffe, value, 1);
     } else
         md_unused_write(addr, priv, value);
 
@@ -1523,6 +1538,12 @@ megadrive_run(megadrive_t *md, uint32_t cycles)
                 m68k->cycles = md->held_cycle;
         }
     }
+}
+
+int32_t
+megadrive_ahead(const megadrive_t *md)
+{
+    return (int32_t) (md->m68k->cycles - md->run_until);
 }
 
 static uint32_t
