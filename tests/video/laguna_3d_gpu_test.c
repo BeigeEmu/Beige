@@ -122,6 +122,7 @@ uint8_t   vgacore_in(uint16_t a, svga_t *s) { (void) a; (void) s; return 0xff; }
 void      vgacore_init(svga_t *s, uint32_t f) { (void) s; (void) f; }
 void      vgacore_invalidate(svga_t *s) { (void) s; }
 int       vgacore_legacy_forced(void) { return 1; }
+void      vgacore_path_changed(svga_t *s) { (void) s; }
 void      vgacore_mark(svga_t *s, uint32_t a) { (void) s; (void) a; }
 void      vgacore_out(uint16_t a, uint8_t v, svga_t *s) { (void) a; (void) v; (void) s; }
 void      vgacore_reset(svga_t *s) { (void) s; }

@@ -153,6 +153,7 @@ option(SDL2         "Use SDL2 instead of SDL3"                                  
 option(SDL_UI       "SDL frontend: build the ImGui UI (status bar, later menus)" OFF)
 option(TIMING_TESTS "Build the headless CPU timing instruments and run them with ctest" OFF)
 option(BUILD_TESTING "Build the unit test suite"                                  OFF)
+option(RAGE128_TESTS "Build the ATI Rage 128 tests too (long runs; one needs a real GPU)" OFF)
 option(BEIGE_BUILD_BIOS_TESTER "BIOS identification and beigebios-scan"          ON)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)
 

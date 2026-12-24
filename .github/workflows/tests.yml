@@ -46,12 +46,12 @@ jobs:
           find tests src/qt -type f ! -path '*/CMakeFiles/*' \( -executable -o -name '*.spv' \) -print0 |
             tar --null -czf tests-linux-x86_64.tar.gz -T -
 
-      # Compile all Rage 128 harnesses above, but leave the long runs to developers.
+      # The Rage 128 tests are not built (RAGE128_TESTS): their long runs are for developers.
       - name: Run tests
         id: ctest
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --parallel 4 --output-on-failure --no-tests=error -E '^Rage128\.'
+        run: ctest --test-dir build --parallel 4 --output-on-failure --no-tests=error
 
       - name: Upload test binaries
         if: "!cancelled() && steps.package.outcome == 'success'"

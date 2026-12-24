@@ -579,6 +579,10 @@ TEST_F(PcjxBoard, ClockHoldStopReservedHourBitAndRemoval)
 } // namespace
 
 extern "C" {
+// cartridge.c asks which machine it is in: the JX, never a Teradrive.
+int  machine = 0;
+int  machine_is_teradrive(int) { return 0; }
+void pc_reset_hard(void) { }
 uint64_t tsc = 0, TIMER_USEC = 1ULL << 32;
 uint8_t *ram;
 uint32_t mem_size = 512;

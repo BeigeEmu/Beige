@@ -9,6 +9,18 @@ function(beige_test_cpu_shim target)
     )
 endfunction()
 
+# The thread-local processor pointer of the hosts without a fixed TEB slot for
+# it (common/cpu_cur_tls.c), and libm, which is a library of its own there.
+if(NOT WIN32)
+    add_library(beige_test_cpu_cur STATIC common/cpu_cur_tls.c)
+    target_include_directories(beige_test_cpu_cur PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    link_libraries(beige_test_cpu_cur m)
+endif()
+
 add_subdirectory(acpi)
 add_subdirectory(cdrom)
 add_subdirectory(chipset)
