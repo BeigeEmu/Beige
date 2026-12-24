@@ -19,6 +19,7 @@ if(BUILD_TESTING)
         $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
         $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
     )
+    beige_test_cpu_shim(rtl8139_timer_tests)
     add_test(NAME rtl8139_timer COMMAND rtl8139_timer_tests)
 
     add_executable(rtl8139_rx_tests rtl8139_rx_test.c)

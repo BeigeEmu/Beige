@@ -88,9 +88,7 @@ ati_eeprom_load_mach8(ati_eeprom_t *eeprom, char *fn, int mca)
     if (fp == NULL) {
         if (mca) {
             memset(eeprom->data + 2, 0xff, size - 2);
-            fp = nvr_fopen(eeprom->fn, "wb");
-            fwrite(eeprom->data, 1, size, fp);
-            fclose(fp);
+            ati_eeprom_save(eeprom); /* leaves it in memory only if the file cannot be made */
         } else
             memset(eeprom->data, 0xff, size);
         return;
@@ -126,9 +124,7 @@ ati_eeprom_load_mach8_vga(ati_eeprom_t *eeprom, char *fn)
     size = 128;
     if (!fp) { /*A new card starts with a real card's EEPROM: zeroed, ATI's drivers cannot set modes above 640x480.*/
         memcpy(eeprom->data, mach8_vga_eeprom_default, size);
-        fp = nvr_fopen(eeprom->fn, "wb");
-        fwrite(eeprom->data, 1, size, fp);
-        fclose(fp);
+        ati_eeprom_save(eeprom); /* leaves it in memory only if the file cannot be made */
         return;
     }
     if (fread(eeprom->data, 1, size, fp) != size)

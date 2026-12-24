@@ -292,7 +292,7 @@ void media_changed(media_kind_t, int) { }
 int
 machine_has_cartridge(int)
 {
-    return 1;
+    return CART_NUM; // the number of slots
 }
 
 // These loader tests use PCjr mappings; the JX decoder has separate board tests.
@@ -301,6 +301,15 @@ machine_is_pcjx(int)
 {
     return 0;
 }
+
+// Nor the Teradrive, whose cartridges reset the whole machine.
+int
+machine_is_teradrive(int)
+{
+    return 0;
+}
+
+void pc_reset_hard(void) { }
 
 FILE *
 plat_fopen(const char *path, const char *mode)
