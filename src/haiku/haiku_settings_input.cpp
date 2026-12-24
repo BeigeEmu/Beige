@@ -195,11 +195,11 @@ public:
             const int       internal      = (i == KEYBOARD_TYPE_INTERNAL);
             const bool      pc5086_filter = strstr(keyboard_get_internal_name(i), "ps")
                 && (machines[m].init == machine_xt_pc5086_init);
-            if ((internal != has_int_kbd) || !device_is_valid(dev, m) || pc5086_filter)
+            if ((internal != has_int_kbd) || !device_is_valid(dev, m) || pc5086_filter || !machine_takes_keyboard(m, i))
                 continue;
             keyboard->Add(settings_device_name(dev, keyboard_get_internal_name(i), 0).c_str(), i);
         }
-        keyboard->Select(cur_keyboard);
+        keyboard->Select(machine_takes_keyboard(m, cur_keyboard) ? cur_keyboard : KEYBOARD_TYPE_PS2);
         /* Select() disables a single choice; the internal one stays fixed too. */
         if (has_int_kbd)
             keyboard->SetEnabled(false);

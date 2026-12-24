@@ -1261,6 +1261,13 @@ machine_is_teradrive(int m)
     return machines[m].init == machine_at_teradrive_init;
 }
 
+/* The Teradrive's keyboard goes into a PS/2 port: no AT or AX one. */
+int
+machine_takes_keyboard(int m, int type)
+{
+    return !machine_is_teradrive(m) || ((type != KEYBOARD_TYPE_AT) && (type != KEYBOARD_TYPE_AX));
+}
+
 /* WD76C10LP */
 int
 machine_at_teradrive_init(const machine_t *model)

@@ -274,6 +274,8 @@ SettingsInput::onCurrentMachineChanged(int machineId)
     /* No USB controller now: the machine's usual keyboard instead of a USB one. */
     if ((curKeyboardType == KEYBOARD_TYPE_USB) && !usb)
         curKeyboardType = machine_has_bus(machineId, MACHINE_BUS_PS2_PORTS) ? KEYBOARD_TYPE_PS2 : KEYBOARD_TYPE_AT;
+    if (!machine_takes_keyboard(machineId, curKeyboardType))
+        curKeyboardType = KEYBOARD_TYPE_PS2;
 
     Models::Batch keyboardRows(keyboardModel);
     for (const auto &keyboard : Models::Devices(keyboard_get_device, keyboard_get_internal_name, nullptr, 0)) {
@@ -283,7 +285,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
 
         bool pc5086_filter = (strstr(keyboard_get_internal_name(i), "ps") && machines[machineId].init == machine_xt_pc5086_init);
 
-        if ((ikbd != has_int_kbd) || !device_is_valid(dev, machineId) || pc5086_filter)
+        if ((ikbd != has_int_kbd) || !device_is_valid(dev, machineId) || pc5086_filter || !machine_takes_keyboard(machineId, i))
             continue;
         if ((i == KEYBOARD_TYPE_USB) && !usb)
             continue;

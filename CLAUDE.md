@@ -4616,6 +4616,16 @@ v1aud-dos`, F8 ->
   TV shows only the 15 kHz modes; the BIOS picks 200-line modes there). 1165h bit 2 is the switch. All three (front, back,
   TV) are controls, not device options: there is no "Start as". Automation `monshot <n> <path>` takes a second display's picture.
   RetroSwim's C "hello" cartridge puts the VGA back on the monitor by itself (1164h = 83h). Tests: `Test-Programs\Teradrive\stage5`.
+- The Teradrive's details (2026-12-24, branch `teradrive-details`; report `F:\Claude\Beige\Reports\Teradrive stage 6 - details
+  2026-12-24.md`). An access of the 286's to the 68000's bus that nothing answers costs it `TERA_TIMEOUT_CLOCKS` (8.3 us, an
+  assumption: no source has the length) and sets 1165h bit 3; so does the PC's own memory or ports through that bus (`pc_dead`,
+  only for the PC's own address: the Z80's bank window may ask for PC memory during the same access). While the 286 has the bus
+  (`md->held`) refreshes and the Z80's bus use cost time only in an access of its own; they used to pile up for the next one.
+  Z80: Toshiba's CMOS part. `q_op`/`q_prev` in `z80.cpu` keep this instruction and the one before for SCF/CCF
+  (`z80_flags_3_5()` in `z80_util.c`: bit 5 ORed unless the one before set the flags), OUT (C),0 sends FFh, IN r,(C) sets its
+  flags (BlastEm had left that out). The original Model 3 disk (921/2/33, DOS J5.0/V) boots from `teradrive_hdc_device` as it is.
+  The keyboard port is PS/2: `machine_takes_keyboard()` keeps the AT and AX keyboards out of Settings and moves an old config to
+  PS/2, so Teradrive rigs have `keyboard_ps2`, not the AT keyboard other rigs get. Tests: `Test-Programs\Teradrive\stage6`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

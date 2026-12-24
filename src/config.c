@@ -1212,6 +1212,9 @@ load_input_devices(void)
         else
             keyboard_type = KEYBOARD_TYPE_PC_XT;
     }
+    /* Beige: the Teradrive has a PS/2 keyboard port only. */
+    if (!machine_takes_keyboard(machine, keyboard_type))
+        keyboard_type = KEYBOARD_TYPE_PS2;
 
     /* PC-98 keyboard layout configurations from before the host
        keyboard mapping moved to the keyboard device section. */
