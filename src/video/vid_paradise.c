@@ -662,7 +662,7 @@ paradise_recalctimings(svga_t *svga)
             clk_sel |= 0x04;
 
         clk_sel |= (svga->seqregs[0x12] & 0x04) << 1;
-        clk_sel ^= 0x08; /*VGATTL*/
+        clk_sel ^= paradise->c10 ? 0x0c : 0x08; /*VGATTL*/
 
         svga->clock = (cpuclock * (double) (1ULL << 32)) / svga->getclock(clk_sel, svga->clock_gen);
         if ((svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1)) {
@@ -994,7 +994,11 @@ paradise_core_clock(svga_t *svga, int sel)
         }
     }
 
-    /* How VCLK2 and USR0 reach the ICS90C64 is the boards' affair. */
+    /* How VCLK2 and USR0 reach the ICS90C64 is the boards' affair. The
+       Teradrive's BIOS leaves PR2 at 02h and USR0 at 0 for the IBM modes,
+       which are the chip's 25.175 and 28.322 MHz then. */
+    if (dev->c10)
+        return svga->getclock(dev->clk_sel ^ 0x0c, svga->clock_gen);
     return svga->getclock(dev->clk_sel ^ ((dev->type < WD90C30) ? 0x08 : 0x04), svga->clock_gen);
 }
 

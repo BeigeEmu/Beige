@@ -4564,7 +4564,7 @@ v1aud-dos`, F8 ->
   and word had separate locks and both had to be set), and FC72h floats while locked, as the data sheet has it: Quadtel's
   SEGAEMS.SYS tells the chip by its bit 15 toggling and said "Not a WD76C10 system board"; an odd word access to
   RAM is two byte cycles. WD90C10 (`paradise_wd90c10_teradrive_device`): the WD90C11 without the name in CR31-CR37 (FFh) and
-  with SR10 bit 2 fixed at 0.
+  with SR10 bit 2 fixed at 0; its clock select is wired so that the IBM modes get 25.175 and 28.322 MHz (70.09 and 59.94 Hz).
 - The Teradrive's Mega Drive (2026-12-24, branch `teradrive-md`; report `F:\Claude\Beige\Reports\Teradrive stage 2 - Mega
   Drive 2026-12-24.md`): BlastEm (GPL 3 or later, libretro/blastem b910633) in `src/device/blastem/`, used only through
   `megadrive.h`. **Never add that folder to the include paths** (its `io.h` hides the system's); `names.h` is put before
@@ -4587,14 +4587,22 @@ v1aud-dos`, F8 ->
   the video and sound chips run on, about 35 ms of host time per emulated s on the i7-12700K. The keyboard is pad 1 only while the
   68000 has the bus. The front switch is live, not a reset setting: the toolbar's PC / Mega Drive pair
   (`src/qt/qt_teradrive_switch.cpp`, two buttons on Haiku; only on this machine) changes 1165h bit 0 and resets the machine at
-  once. `BEIGE_TERADRIVE_LOG=1` logs the ports, `=2` the window too. Not there: the 68000 reaching the PC's memory and ports,
-  both processors at once.
+  once. `BEIGE_TERADRIVE_LOG=1` logs the ports, `=2` the window too.
   Hard disk: `teradrive_hdc_device` (`hdc_xta_ps1.c`, 320h, IRQ 14, DMA 3; the Internal controller, fitted only with an XTA
   disk, since without a drive the BIOS stops with 1790). It is the PS/1's but for status byte 0 bit 5, which this BIOS
   (E000:1694) wants set. The BIOS knows drive types by geometry: use 921/2/33 (type 35, the Model 3's 30 MB drive). An IDE
   controller must be a card (the WD76C10LP leaves the IDE ports alone): `xtide_at` with XTIDE 2.x works from Sega's menu;
   `xtide_at_ps2` (1.1.5) hangs the menu's DOS, because the BIOS's ROM disk becomes drive 81h and that BIOS answers INT 13h
   AH=8 with its own count.
+- The Teradrive's 68000 in the PC (2026-12-24, branch `teradrive-68k`; report `F:\Claude\Beige\Reports\Teradrive stage 4 -
+  68000 in the PC 2026-12-24.md`). While the 68000 has the bus: PC ports at AF0000h, PC memory at B00000h (the 1 MB bank in
+  AE0003h), or at 0 with AE0001h bit 7 and the cartridge hidden; words are byte-swapped; the VDP's DMA and the Z80's bank
+  window reach it as well. Time: `cpu_hold_run()` (`tera_hold_run()`) lets the Mega Drive run up to 2 ms ahead of the held
+  286, and each access first moves the PC's TSC and timers up to the 68000 (`tera_pc_time()`), so that timers, retrace and
+  interrupt requests are seen to the cycle; never go back to running it behind the PC. The waits (`HOST_DELAY`,
+  `TERA_IO_WAIT`) are not measured on a machine, nor is DMA from PC memory without waits. Not there: both processors at once.
+  Leaving `svga_set_override()` invalidates the VGA core's kept lines, or the other picture's stay on the screen.
+  Tests: `F:\Claude\Beige\Test-Programs\Teradrive\stage4`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

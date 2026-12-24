@@ -63,11 +63,14 @@ typedef struct megadrive_frame_t {
 
 typedef void (*megadrive_frame_fn)(const megadrive_frame_t *frame, void *priv);
 
-/* The Teradrive around it, a byte at a time: AE0000h-AE0003h, AF0000h-BFFFFFh,
-   and 000000h-7FFFFFh while the cartridge is not there. */
+/* The Teradrive around it: AE0000h-AE0003h, AF0000h-BFFFFFh, and
+   000000h-7FFFFFh while the cartridge is not there.  A byte, or a word at an
+   even address, in the 68000's byte order.  They may add to *wait what the
+   cycle takes longer than one to the firmware, in cycles of the master clock;
+   the VDP, which reads as well (DMA), waits for nothing: it passes NULL. */
 typedef struct megadrive_host_t {
-    uint8_t (*read)(uint32_t addr, void *priv);
-    void (*write)(uint32_t addr, uint8_t val, void *priv);
+    uint16_t (*read)(uint32_t addr, int word, uint32_t *wait, void *priv);
+    void (*write)(uint32_t addr, uint16_t val, int word, uint32_t *wait, void *priv);
     void (*unlock)(int on, void *priv); /* A14000h holds "SEGA", or not any more */
 } megadrive_host_t;
 
@@ -99,6 +102,10 @@ extern int          megadrive_bus_write(megadrive_t *md, uint32_t addr, int word
 
 /* Run for that many cycles of the master clock. */
 extern void         megadrive_run(megadrive_t *md, uint32_t mclks);
+
+/* How far it is past (or before) the end of the last megadrive_run(), or of the
+   one that is under way: for the host's functions. */
+extern int32_t      megadrive_ahead(const megadrive_t *md);
 
 /* Mix up to that many stereo samples into the buffer; returns how many there were. */
 extern int          megadrive_sound(megadrive_t *md, int32_t *buffer, int len);
