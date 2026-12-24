@@ -3201,7 +3201,7 @@ const machine_t machines[] = {
         .aliases                  = { "" }
     },
     {
-        .name              = "[8086] IBM Multistation 5550",
+        .name              = "[8086] IBM Multistation 5550-A/B",
         .internal_name     = "ibm5550",
         .type              = MACHINE_TYPE_8086,
         .chipset           = MACHINE_CHIPSET_PROPRIETARY,
@@ -5269,6 +5269,53 @@ const machine_t machines[] = {
         .aliases                  = { "TriGem TG286M", "" }
     },
     /* 286 Multistation (non-AT) machine */
+    {
+        .name              = "[Multistation] IBM Multistation 5550-M",
+        .internal_name     = "ibm5550m",
+        .type              = MACHINE_TYPE_286,
+        .chipset           = MACHINE_CHIPSET_PROPRIETARY,
+        .init              = machine_xt_ibm5550m_init,
+        .p1_handler        = NULL,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_286,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 10000000,
+            .max_bus     = 10000000,
+            .min_voltage = 0,
+            .max_voltage = 0,
+            .min_multi   = 0,
+            .max_multi   = 0
+        },
+        .bus_flags = MACHINE_PC,
+        .flags     = MACHINE_VIDEO_FIXED | MACHINE_FDC | MACHINE_KEYBOARD | MACHINE_MOUSE,
+        .ram       = {
+            .min  = 1024,
+            .max  = 1024,
+            .step = 1024
+        },
+        .nvrmask                  = 15,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0xff,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &ibm5550m_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
     {
         .name              = "[Multistation] IBM Multistation 5535-M",
         .internal_name     = "ibm5535",
@@ -9476,7 +9523,7 @@ const machine_t machines[] = {
         .gpio_acpi_handler = NULL,
         .cpu               = {
             .package     = CPU_PKG_386DX | CPU_PKG_SOCKET3,
-            .block       = CPU_BLOCK_NONE,
+            .block       = CPU_BLOCK(CPU_P24T),
             .min_bus     = 25000000,
             .max_bus     = 50000000,
             .min_voltage = 3300,
@@ -9503,7 +9550,7 @@ const machine_t machines[] = {
         .kbc_p1                   = 0x000004f0,
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
-        .device                   = NULL,
+        .device                   = &exp4349_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = NULL,
@@ -11798,6 +11845,58 @@ const machine_t machines[] = {
         .snd_device               = NULL,
         .net_device               = NULL,
         .scsi_device              = &aic6360_onboard_device,
+        .aliases                  = { "" }
+    },
+    /*
+       Has a VLSI VL82C113 (technically a VL82C114) SCAMP Combination I/O
+       which holds the KBC.
+     */
+    {
+        .name              = "[VLSI 82C481] Compaq ProLinea MT",
+        .internal_name     = "prolineamt",
+        .type              = MACHINE_TYPE_SOCKET2,
+        .chipset           = MACHINE_CHIPSET_VLSI_VL82C481,
+        .init              = machine_at_prolineamt_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET3,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 25000000,
+            .max_bus     = 33333333,
+            .min_voltage = 5000,
+            .max_voltage = 5000,
+            .min_multi   = 0,
+            .max_multi   = 0
+        },
+        .bus_flags = MACHINE_PS2,
+        .flags     = MACHINE_IDE | MACHINE_VIDEO,
+        .ram       = {
+            .min  = 4096,
+            .max  = 65536,
+            .step = 4096
+        },
+        .nvrmask                  = 127,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        /* The NVR is on the VLSI VL82C113. */
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x000004f0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &prolineamt_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = &gd5428_onboard_device,
+        .snd_device               = NULL,
+        .net_device               = NULL,
         .aliases                  = { "" }
     },
     /* Has a VLSI VL82C113A SCAMP Combination I/O which holds the KBC. */
@@ -19701,6 +19800,55 @@ const machine_t machines[] = {
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
         .device                   = NULL,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = &gd5436_onboard_pci_device,
+        .snd_device               = NULL,
+        .net_device               = NULL,
+        .aliases                  = { "" }
+    },
+    /* Has an SMC FDC37C669 Super I/O at 370h. */
+    {
+        .name              = "[SiS 5511] IBM PC 340 (type 6560)",
+        .internal_name     = "pc340_6560",
+        .type              = MACHINE_TYPE_SOCKET7_3V,
+        .chipset           = MACHINE_CHIPSET_SIS_5511,
+        .init              = machine_at_pc340_6560_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = machine_at_pc340_6560_gpio_handler,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET5_7,
+            .block       = CPU_BLOCK(CPU_Cx6x86, CPU_Cx6x86L, CPU_Cx6x86MX),
+            .min_bus     = 50000000,
+            .max_bus     = 66666667,
+            .min_voltage = 3380,
+            .max_voltage = 3520,
+            .min_multi   = 1.5,
+            .max_multi   = 3.0
+        },
+        .bus_flags = MACHINE_PS2_PCI,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_VIDEO,
+        .ram       = {
+            .min  = 8192,
+            .max  = 131072,
+            .step = 8192
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = &kbc_at_device,
+        .kbc_params               = 0x00000000, /* Assumed IBM, like the PC 330. */
+        /* NVR is on the chipset. */
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &pc340_6560_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = &gd5436_onboard_pci_device,
@@ -29871,9 +30019,22 @@ machine_get_fdc_device(int m)
     return (NULL);
 }
 
+/* The third-party UniCORE PB810 BIOS targets a configuration without the
+   on-board S3 adapter. Keep internal video available for the original BIOSes.
+   Consult the live device BIOS selection so the Settings UI updates promptly. */
+static int
+pb810_unicore22_selected(int m)
+{
+    return !strcmp(machine_get_internal_name_ex(m), "pb810") &&
+           !strcmp(machine_get_nvr_name_ex(m), "pb810_unicore22");
+}
+
 const device_t *
 machine_get_vid_device(int m)
 {
+    if (pb810_unicore22_selected(m))
+        return NULL;
+
     if (machines[m].vid_device)
         return (machines[m].vid_device);
 
@@ -29942,6 +30103,9 @@ machine_has_flags(int m, uintptr_t flags)
 {
     int ret = machines[m].flags & flags;
 
+    if ((flags & MACHINE_VIDEO) && pb810_unicore22_selected(m))
+        ret &= ~MACHINE_VIDEO;
+
     /* Can't have PS/2 ports with an AT KBC. */
     if ((flags & MACHINE_PS2_KBC) &&
         (machines[m].bus_flags & MACHINE_BUS_PS2_PORTS))
@@ -29954,6 +30118,9 @@ uintptr_t
 machine_has_flags_64(int m, uintptr_t flags)
 {
     uintptr_t ret = machines[m].flags & flags;
+
+    if ((flags & MACHINE_VIDEO) && pb810_unicore22_selected(m))
+        ret &= ~MACHINE_VIDEO;
 
     /* Can't have PS/2 ports with an AT KBC. */
     if ((flags & MACHINE_PS2_KBC) &&

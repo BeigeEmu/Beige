@@ -307,6 +307,7 @@ const machine_t machines[1];
 int machine_at_wd76c10_init(const machine_t *model) { (void) model; return 0; }
 int machine_xt_ibm5550_init(const machine_t *model) { (void) model; return 0; }
 int machine_xt_ibm5535_init(const machine_t *model) { (void) model; return 0; }
+int machine_xt_ibm5550m_init(const machine_t *model) { (void) model; return 0; }
 void ibm5140_clock_wake(void) { }
 /* The XTCE 8088 core (it was m808x_86box_*) is not running here. */
 bool xtce_active(void) { return false; }

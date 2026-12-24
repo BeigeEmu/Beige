@@ -327,8 +327,11 @@ port_r(uint16_t port)
     drain();
     if (io[port].inw)
         val = io[port].inw(port, &s3);
-    else if (io[port].inb)
-        val = io[port].inb(port, &s3) | ((io[port + 1].inb ? io[port + 1].inb(port + 1, &s3) : 0xff) << 8);
+    else if (io[port].inb) {
+        /* Reading the high byte of BEE8h advances READ_SEL. */
+        val = io[port].inb(port, &s3);
+        val |= (io[port + 1].inb ? io[port + 1].inb(port + 1, &s3) : 0xff) << 8;
+    }
     return val;
 }
 
@@ -501,6 +504,56 @@ print_matrix(void)
 }
 
 static void
+test_pc98_wab_b_readback(void)
+{
+    asserted = 1;
+    card_setup(&chips[2], 8);
+    s3.card_type = S3_PC9801_85;
+    pc98_wab_b_init_registers(&s3);
+
+    pc98_wab_b_out(0xfa2, 2, &s3);
+    pc98_wab_b_out(0xfa3, 0, &s3);
+    check(pc98_wab_b_in(0xfa3, &s3) == 0xff, "WAB-B register 02h after writing zero");
+    check(pc98_s3_readb(0xdf002, &s3) == 0xff, "WAB-B POS before enable");
+    pc98_s3_writeb(0xdf002, 1, &s3);
+    check(pc98_s3_readb(0xdf002, &s3) == 0xff, "WAB-B POS after enable");
+    check(pc98_s3_readw(0xdf2b8, &s3) == 0x0002, "WAB-B initial FRGD_MIX");
+    check(pc98_s3_readw(0xdf2b4, &s3) == 0x0007, "WAB-B initial BKGD_MIX");
+    check(pc98_s3_readw(0xdf248, &s3) == 0x0002, "WAB-B initial ADVFUNC_CNTL");
+    pc98_s3_writew(0xdf2bc, 0xf005, &s3);
+    check(pc98_s3_readw(0xdf2bc, &s3) == 0xa080, "WAB-B initial PIX_CNTL");
+
+    /* Supply the captured contents explicitly, including MULT_MISC after card_setup's WRT_MASK. */
+    static const uint16_t regs[] = { 0x0f6f, 0x1c42, 0x22e4, 0x3798, 0x4920, 0xa080, 0xe000, 0x120b };
+    for (unsigned i = 0; i < 7; i++)
+        pc98_s3_writew(0xdf2bc, regs[i], &s3);
+    pc98_s3_writew(0xdf298, regs[7], &s3);
+    for (unsigned i = 0; i < 8; i++) {
+        pc98_s3_writew(0xdf2bc, 0xf000 | i, &s3);
+        uint16_t value = pc98_s3_readw(0xdf2bc, &s3);
+        check(value == regs[i], "WAB-B direct READ_SEL %u: %04x, expected %04x", i, value, regs[i]);
+    }
+    pc98_s3_writew(0xdf2bc, 0xf000, &s3);
+    for (unsigned i = 0; i < 8; i++) {
+        uint16_t value = pc98_s3_readw(0xdf2bc, &s3);
+        check(value == regs[i], "WAB-B sequential READ_SEL %u: %04x, expected %04x", i, value, regs[i]);
+    }
+    check(pc98_s3_readw(0xdf2bc, &s3) == regs[0], "WAB-B READ_SEL wraps to zero");
+
+    pc98_s3_writew(0xdf2b8, 0x0027, &s3);
+    check(pc98_s3_readw(0xdf2b8, &s3) == 0x0027, "WAB-B FRGD_MIX word");
+    crtc_w(0x40, 0x08);
+    pc98_s3_writew(0xdf2bc, 0xa000, &s3);
+    pc98_s3_writew(0xdf2b8, 0x0000, &s3);
+    check(pc98_s3_readw(0xdf2b8, &s3) == 0xffff, "WAB-B disabled FRGD_MIX");
+    crtc_w(0x40, 0x01);
+    check(pc98_s3_readw(0xdf2b8, &s3) == 0x0027, "WAB-B disabled write changed FRGD_MIX");
+    pc98_s3_writeb(0xdf002, 0, &s3);
+    check(pc98_s3_readw(0xdf2b8, &s3) == 0xffff, "WAB-B POS disable");
+    check(pc98_s3_readb(0xdf002, &s3) == 0xff, "WAB-B POS after disable");
+}
+
+static void
 test_pc98_linear_window(void)
 {
     asserted = 1;
@@ -632,6 +685,23 @@ test_bee8_port(void)
     port_w(0xbee8, 0x0000 | 7);
     port_w(0x9ae8, 0x40b1);
     check_rows(8);
+}
+
+static void
+test_pix_cntl_readback(void)
+{
+    port_w(0xbee8, 0xa000);
+    port_w(0xbee8, 0xf005);
+    if (cur_chip->bit & (C_911 | C_924)) {
+        check(port_r(0xbee8) == 0xffff, "unexpected PIX_CNTL readback");
+        return;
+    }
+    check(port_r(0xbee8) == 0xa000, "PIX_CNTL index");
+    port_w(0xbee8, 0xa084);
+    port_w(0xbee8, 0xe020);
+    port_w(0xbee8, 0xf005);
+    check(port_r(0xbee8) == 0xa084, "PIX_CNTL index and data");
+    check(port_r(0xbee8) == 0x0020, "READ_SEL advances to MULT_MISC");
 }
 
 /* A doubleword store to BEE8h in the standard MMIO window writes one 16-bit register:
@@ -1142,6 +1212,22 @@ test_pc98_melco_wsn_v(void)
         pc98_wsn_v_f1_writew(0xf103d4, 0x1358, &s3); /* 4 MB LFB */
         pc98_wsn_v_f1_writew(0xf103d4, 0x0059, &s3);
         pc98_wsn_v_f1_writew(0xf103d4, 0x405a, &s3);
+
+        /* The Windows 95 driver ends odd-byte monochrome rows with a byte at PIX_TRANS. */
+        port_w(0xbae8, 0x0027);
+        port_w(0xb6e8, 0x0007);
+        color_w(0xa6e8, color());
+        color_w(0xa2e8, 0);
+        port_w(0xbee8, 0xa080);
+        xfer_start(24, CMD_XFER | CMD_PX_MD | 0x200);
+        for (int y = 0; y < XH; y++) {
+            pc98_wsn_v_f1_writew(0xf1e2e8, 0x0080 >> y, &s3);
+            pc98_wsn_v_f1_writeb(0xf1e2e8, 0x01 << y, &s3);
+        }
+        for (int y = 0; y < XH; y++)
+            for (int x = 0; x <= 24; x++)
+                check(pix(XX + x, XY + y) == ((x == y || x == 23 - y) ? color() : 0),
+                      "WSN-V%d: mixed word/byte PIX_TRANS at (%d, %d)", is_v4 ? 4 : 2, x, y);
 
         /* Program 53E2h VRAM bank = 0x80 (bank 0) and MMIO bank = 0x15 (0xA8000). */
         pc98_wsn_v_port_out(0x53e3, 0xff, &s3);
@@ -3039,6 +3125,7 @@ main(int argc, char **argv)
     verbose = (argc > 1) && !strcmp(argv[1], "-v");
 
     test_init_io();
+    test_pc98_wab_b_readback();
     test_pc98_linear_window();
     test_pc98_host_data();
     test_pc98_melco_wsn_v();
@@ -3046,6 +3133,7 @@ main(int argc, char **argv)
     run("dac_lock", test_dac_lock, C_ALL);
     run("cur_xy", test_cur_xy, C_ALL);
     run("bee8_port", test_bee8_port, C_ALL);
+    run("pix_cntl_readback", test_pix_cntl_readback, C_ALL);
     run("bee8_mmio32", test_bee8_mmio32,
         C_928 | C_928PCI | C_864 | C_868 | C_964 | C_968 | C_TRIO32 | C_TRIO64 | C_TRIO64V | C_TRIO64V2);
     run("packed_mmio", test_packed_mmio, C_868 | C_968 | C_TRIO32 | C_TRIO64 | C_TRIO64V | C_TRIO64V2);

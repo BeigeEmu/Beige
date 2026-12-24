@@ -1358,20 +1358,6 @@ const device_t cubx_device = {
     .config        = asus_jen_config
 };
 
-const device_t p3bf_device = {
-    .name          = "ASUS P3B-F",
-    .internal_name = "p3bf_device",
-    .flags         = 0,
-    .local         = 0,
-    .init          = NULL,
-    .close         = NULL,
-    .reset         = NULL,
-    .available     = NULL,
-    .speed_changed = NULL,
-    .force_redraw  = NULL,
-    .config        = asus_jen_config
-};
-
 const device_t p3v4x_device = {
     .name          = "ASUS P3V4X",
     .internal_name = "p3v4x_device",

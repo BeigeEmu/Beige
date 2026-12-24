@@ -1578,9 +1578,9 @@ load_network(void)
 /* Whether a COM port is enabled when the config doesn't say.  COM1 and COM2
  * are, except on a PC-98, where COM2 is a channel of an optional PC-9861K
  * expansion board and stays off until it is enabled.  On the PC-9821Xe10,
- * COM4 is the 2nd CCU on the mainboard, which its firmware reports whatever
- * the setting (the ITF sets bit 3 of F800:0E91h in shadow RAM, and Windows
- * 95's detection reads it), so it is on unless switched off. */
+ * COM4 is the 2nd CCU on the mainboard, so it is on unless switched off;
+ * switching it off also clears the board strap its firmware reports it from
+ * (m_pc98.c). */
 static int
 serial_default_enabled(int c)
 {
@@ -2397,11 +2397,13 @@ load_floppy_and_cdrom_drives(void)
             d = fdd_get_from_internal_name("525_2hd");
         else if (!strcmp(p, "35_2hd_ps2"))
             d = fdd_get_from_internal_name("35_2hd");
+        else if (!strcmp(p, "35_2hd_nec"))
+            d = fdd_get_from_internal_name("35_2hd_3mode");
         else
             d = fdd_get_from_internal_name(p);
         fdd_set_type(&drives[c], d);
-        if (fdd_get_type(&drives[c]) > 13)
-            fdd_set_type(&drives[c], 13);
+        if (fdd_get_type(&drives[c]) > 12)
+            fdd_set_type(&drives[c], 12);
 
         sprintf(temp, "fdd_%02i_writeprot", c + 1);
         drv->read_only = !!ini_section_get_int(cat, temp, 0);
@@ -5516,9 +5518,10 @@ save_hard_disks(void)
 
         sprintf(temp, "hdd_%02i_speed", c + 1);
         if (!hdd_is_valid(c) ||
-            ((hdd[c].bus_type != HDD_BUS_MFM) && (hdd[c].bus_type != HDD_BUS_ESDI) &&
-            (hdd[c].bus_type != HDD_BUS_IDE) && (hdd[c].bus_type != HDD_BUS_SCSI) &&
-            (hdd[c].bus_type != HDD_BUS_ATAPI) && (hdd[c].bus_type != HDD_BUS_LPT)))
+            ((hdd[c].bus_type != HDD_BUS_MFM) && (hdd[c].bus_type != HDD_BUS_XTA) &&
+             (hdd[c].bus_type != HDD_BUS_ESDI) && (hdd[c].bus_type != HDD_BUS_IDE) &&
+             (hdd[c].bus_type != HDD_BUS_SCSI) && (hdd[c].bus_type != HDD_BUS_ATAPI) &&
+             (hdd[c].bus_type != HDD_BUS_LPT)))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp, hdd_preset_get_internal_name(hdd[c].speed_preset));

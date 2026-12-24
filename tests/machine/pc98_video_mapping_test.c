@@ -6,6 +6,14 @@
 #include "../pc98_pic_stubs.h"
 
 #include "../pc98_video_bus.h"
+
+/* The Ap2's Sound BIOS: no test here maps it. */
+int
+rom_init_data(rom_t *rom, const uint8_t *data, uint32_t address, int size, int mask, uint32_t flags)
+{
+    (void) rom, (void) data, (void) address, (void) size, (void) mask, (void) flags;
+    return -1;
+}
 #include "pc98_config.inc"
 
 void *
@@ -725,6 +733,23 @@ test_gdc_vertical_blank_status(void)
     d->raster_line  = 9;
     d->raster_phase = 4;
     pc98_scan_tick(d); /* Back porch keeps blanking after VSYNC falls. */
+    CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == UPD7220_SR_HBLANK);
+
+    /* Zero vertical fields give 64 + 1024 + 64 + 32 raster lines. */
+    const uint8_t maximum[] = { 0x20, 0x4e, 0x07, 0x1c, 0x09, 0x80, 0, 0 };
+    pc98_video_out8(&d->core, 0x62, 0x0e);
+    for (unsigned i = 0; i < sizeof(maximum); i++)
+        pc98_video_out8(&d->core, 0x60, maximum[i]);
+    upd7220_advance(&d->core.text_gdc, 64);
+    pc98_update_layout(d);
+    d->raster_line  = 1151;
+    d->raster_phase = 4;
+    pc98_scan_tick(d);
+    CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == status_bits);
+    d->raster_line  = 1183;
+    d->raster_phase = 4;
+    pc98_scan_tick(d);
+    CHECK(d->raster_line == 0);
     CHECK((pc98_video_in8(&d->core, 0x60) & status_bits) == UPD7220_SR_HBLANK);
 
     pc98_active = saved;

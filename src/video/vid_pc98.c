@@ -187,6 +187,7 @@ struct pc98_86box_t {
     uint32_t         agdc_port_addr;
     int              agdc_port_left;
     uint8_t         *firmware_banks;
+    rom_t           *sound_bios;
     const uint8_t   *ide_bios;
     uint8_t          ipl_bank;
     uint8_t          ipl_h98s;
@@ -235,6 +236,7 @@ struct pc98_86box_t {
 };
 
 static void pc98_gdc_sync(pc98_86box_t *d);
+static void pc98_ap2_apply_sound_switch(pc98_86box_t *d);
 static void pc98_gdc_schedule(pc98_86box_t *d);
 static void pc98_vram_begin(pc98_86box_t *d, unsigned index, int write);
 static void pc98_vram_stall(pc98_86box_t *d, unsigned index, uint32_t clocks);
@@ -1913,9 +1915,6 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
         unsigned       addr_pitch  = g->pitch >> pitch_shift;
         if (!addr_pitch)
             addr_pitch = 40u;
-        unsigned display_pitch = g->pitch >> pitch_shift;
-        if (!display_pitch)
-            display_pitch = 40u;
         unsigned width_words = g->aw ? (g->aw >> pitch_shift) : 40u;
         if (width_words > 40u)
             width_words = 40u;
@@ -1946,9 +1945,12 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
                     continue;
 
                 for (unsigned w = 0; w < width_words; w++) {
-                    /* Each plane is a 32 KB window, so the word address wraps
-                     * at 16384 words (14 bits), not at the 16000-word picture. */
-                    const uint32_t wa = (line_addr + (area.wd + 1u) * (w % display_pitch)) & 0x3fffu;
+                    /* The display address counts on across the whole line; PITCH
+                     * only sets where the next line starts, so a pitch narrower
+                     * than AW runs into the following line's data.  Each plane
+                     * is a 32 KB window, so the word address wraps at 16384
+                     * words (14 bits), not at the 16000-word picture. */
+                    const uint32_t wa = (line_addr + (area.wd + 1u) * w) & 0x3fffu;
                     const uint16_t pb = v->gvram[v->display_page & 1][PC98_PLANE_B][wa];
                     const uint16_t pr = v->gvram[v->display_page & 1][PC98_PLANE_R][wa];
                     const uint16_t pg = v->gvram[v->display_page & 1][PC98_PLANE_G][wa];
@@ -2699,7 +2701,7 @@ pc98_raster_limits(const pc98_86box_t *d, uint16_t *total_lines,
     unsigned active = (unsigned) g->vbp + g->al;
     unsigned top    = g->vbp;
 
-    if (!g->al || !g->vs || total <= active || total > 1024u) {
+    if (!g->al || !g->vs || total <= active) {
         total        = PC98_DEFAULT_TOTAL_LINES;
         active       = PC98_DEFAULT_ACTIVE_END;
         top          = PC98_DEFAULT_ACTIVE_START;
@@ -3199,8 +3201,10 @@ pc9801_video_set_cg_backup(void *priv, int select)
 
     if (!d)
         return;
-    if (d->core.cg_backup_select && !select)
+    if (d->core.cg_backup_select && !select) {
         pc98_backup_ram_save(d);
+        pc98_ap2_apply_sound_switch(d);
+    }
     d->core.cg_backup_select = !!select;
 }
 
@@ -3262,18 +3266,6 @@ pc98_memsw_save(pc98_86box_t *d)
     }
 }
 
-/* MSW3 (A3FEAh) bit 3 is the Ap2 sound-function switch.  MSW4 (A3FEEh)
- * bit 3 is the SoundBIOS ROM presence; it is stored with the other memory
- * switches but the CC000h mapping is not modelled here. */
-static void
-pc98_ap2_apply_sound_switch(pc98_86box_t *d)
-{
-    if (!d || (d->core.model != PC98_MODEL_AP2))
-        return;
-
-    pc98_86_set_internal_enabled((d->core.memsw[5] & 0x08u) != 0);
-}
-
 void
 pc9801_video_memsw_commit(void *priv)
 {
@@ -3285,6 +3277,25 @@ pc9801_video_memsw_commit(void *priv)
     if (pc98_memsw_save(d))
         d->memsw_dirty = 0;
     pc98_ap2_apply_sound_switch(d);
+}
+
+static void
+pc98_ap2_apply_sound_switch(pc98_86box_t *d)
+{
+    if (!d || (d->core.model != PC98_MODEL_AP2))
+        return;
+
+    /* SETUP stores inverted sound bits at CG 5620h, line 4 (RAM 409h):
+     * 0 = disabled, 2 = sound without BIOS, 3 = sound with BIOS.
+     * The firmware treats the remaining encoding, 1, as 3. */
+    const uint8_t sound = (uint8_t) ~d->backup_ram[0x409u] & 3u;
+    pc98_86_set_internal_enabled(sound != 0);
+    if (d->sound_bios) {
+        if (sound & 1u)
+            mem_mapping_enable(&d->sound_bios->mapping);
+        else
+            mem_mapping_disable(&d->sound_bios->mapping);
+    }
 }
 
 static int
@@ -3653,8 +3664,17 @@ pc98_init(const device_t *info)
      * dereference in the first case and a wait that never completes in the
      * second.  need_resize makes the first scheduled frame establish the
      * geometry instead, which is a millisecond away. */
-    if (d->core.model == PC98_MODEL_AP2)
-        pc98_ap2_apply_sound_switch(d);
+    if ((d->core.model == PC98_MODEL_AP2) && d->firmware_banks) {
+        d->sound_bios = calloc(1, sizeof(*d->sound_bios));
+        if (d->sound_bios && rom_init_data(d->sound_bios,
+                                          d->firmware_banks + 0x0c000u,
+                                          0xcc000u, 0x4000, 0x3fff,
+                                          MEM_MAPPING_EXTERNAL) != 0) {
+            free(d->sound_bios);
+            d->sound_bios = NULL;
+        }
+    }
+    pc98_ap2_apply_sound_switch(d);
     return d;
 }
 
@@ -3664,6 +3684,7 @@ pc98_reset(void *priv)
     pc98_86box_t *d = (pc98_86box_t *) priv;
 
     pc9801_video_memsw_commit(d);
+    pc98_ap2_apply_sound_switch(d);
     d->ipl_bank        = 0;
     d->flash_bank      = 0xffu;
     if ((d->core.model == PC98_MODEL_BX4) && d->firmware_banks) {
@@ -3695,7 +3716,6 @@ pc98_reset(void *priv)
     d->vram_page_deadline = 0;
     d->vram_write_read    = 0;
     pc9801_video_vrtc_reset(d);
-    pc98_ap2_apply_sound_switch(d);
     pc98_arm_raster(d, 1000u);
     video_force_resize_set_monitor(1, d->monitor);
 
@@ -3733,6 +3753,15 @@ pc98_close(void *priv)
 
     pc98_backup_ram_save(d);
 
+    if (d->sound_bios) {
+        /* Keep the registered mapping node alive until the memory reset. */
+        mem_mapping_disable(&d->sound_bios->mapping);
+        mem_mapping_set_handler(&d->sound_bios->mapping, NULL, NULL, NULL, NULL, NULL, NULL);
+        mem_mapping_set_exec(&d->sound_bios->mapping, NULL);
+        mem_mapping_set_p(&d->sound_bios->mapping, NULL);
+        free(d->sound_bios->rom);
+        d->sound_bios->rom = NULL;
+    }
     free(d->ipl);
     free(d->firmware_banks);
     free(d->shadow_ram);

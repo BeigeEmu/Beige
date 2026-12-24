@@ -25,6 +25,12 @@ machine_xt_ibm5535_init(const machine_t *model)
     abort();
 }
 int
+machine_xt_ibm5550m_init(const machine_t *model)
+{
+    (void) model;
+    abort();
+}
+int
 machine_at_wd76c10_init(const machine_t *model)
 {
     (void) model;

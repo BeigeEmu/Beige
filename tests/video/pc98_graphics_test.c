@@ -642,6 +642,38 @@ bus_fixture(unsigned mode, unsigned line, unsigned h, unsigned zoom)
 }
 
 static void
+nec_sync_counts(void)
+{
+    const uint8_t sync[]  = { 0x02, 0x4e, 0x43, 0x0c, 0x02, 0x47, 0x90, 0x65 };
+    const uint8_t reset[] = { 0x02, 0xff, 0x03, 0x0c, 0x42, 0x80, 0, 0 };
+
+    init_gdc();
+    cmd(&f.g, 0x0f, sync, sizeof(sync));
+    CHECK(f.g.aw == 80 && f.g.pitch == 80);
+    CHECK(f.g.al == 400 && f.g.vfp == 7 && f.g.vbp == 25 && f.g.vs == 2);
+
+    cmd(&f.g, 0x00, reset, sizeof(reset));
+    CHECK(f.g.aw == 256 && f.g.pitch == 256);
+    CHECK(f.g.al == 1024 && f.g.vfp == 64 && f.g.vbp == 64 && f.g.vs == 32);
+    CHECK(f.g.vh == 1);
+}
+
+static void
+nec_cchar_blink_rate(void)
+{
+    const uint8_t full[] = { 0x8f, 0x40, 0x7e };
+    const uint8_t edit[] = { 0x8f, 0x82, 0x38 };
+
+    init_gdc();
+    cmd(&f.g, 0x4b, full, sizeof(full));
+    CHECK(f.g.br == 25 && f.g.cbot == 15);
+    cmd(&f.g, 0x4b, edit, 2);
+    CHECK(f.g.br == 26 && f.g.ctop == 2 && f.g.cbot == 15);
+    cmd(&f.g, 0x4b, edit, sizeof(edit));
+    CHECK(f.g.br == 2 && f.g.cbot == 7);
+}
+
+static void
 nec_mode_only_sync(void)
 {
     bus_fixture(2, 25, 0, 0);
@@ -1111,7 +1143,25 @@ pegc_planar_shifts(void)
     CHECK(v.ext_gvram[0] == 0xffu && v.ext_gvram[1] == 0u);
     CHECK(v.pegc_remain == 0u);
 
+    pc98_pegc_mmio_write16(&v, 0x0108u, 0x90f0u);
+    pc98_pegc_vram_write16(&v, 2u, 0xffffu);
+    pc98_pegc_vram_write16(&v, 4u, 0u);
+    CHECK(memcmp(v.ext_gvram + 16, v.ext_gvram, 16) == 0);
+    CHECK(memcmp(v.ext_gvram + 32, v.ext_gvram, 16) == 0);
+
+    memset(v.ext_gvram + 48, 0x53, 16);
+    (void) pc98_pegc_vram_read16(&v, 6u);
+    pc98_pegc_vram_write16(&v, 8u, 0u);
+    pc98_pegc_vram_write16(&v, 10u, 0u);
+    CHECK(memcmp(v.ext_gvram + 80, v.ext_gvram + 48, 16) == 0);
+    pc98_pegc_mmio_write16(&v, 0x0112u, 1u);
+    (void) pc98_pegc_vram_read16(&v, 0u);
+    pc98_pegc_vram_write16(&v, 10u, 0u);
+    CHECK(memcmp(v.ext_gvram + 80, v.ext_gvram + 48, 16) == 0);
+
     /* A dword can select and mask pixels in its upper half. */
+    pc98_pegc_mmio_write8(&v, 0x0100u, 1u);
+    pc98_pegc_mmio_write16(&v, 0x0108u, 0x0100u);
     pc98_pegc_mmio_write32(&v, 0x010cu, 0x00080000u);
     pc98_pegc_mmio_write16(&v, 0x0110u, 0u);
     pc98_pegc_mmio_write16(&v, 0x0112u, 0x1411u);
@@ -1266,6 +1316,8 @@ main(void)
     rectangle_character_and_empty_work();
     rendering_characterization();
     graphics_character_geometry();
+    nec_sync_counts();
+    nec_cchar_blink_rate();
     nec_mode_only_sync();
     display_bus_arbitration();
     bus_chunk_invariance_and_reset();

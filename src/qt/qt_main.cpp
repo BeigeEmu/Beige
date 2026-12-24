@@ -230,6 +230,17 @@ win_keyboard_handle(uint32_t scancode, int up, int e0, int e1)
         if ((scancode == 0x11d) && rctrl_is_lalt)
             scancode = 0x038;
 
+        /* The Hanja and Han/Eng keys only report being pressed, so release
+           them at once: a key left held would have its next press ignored as
+           the host's key repeat. */
+        if ((scancode == 0x0f1) || (scancode == 0x0f2)) {
+            if (!up) {
+                keyboard_input(1, scancode);
+                keyboard_input(0, scancode);
+            }
+            return;
+        }
+
         /* Normal scan code pass through, pass it through as is if
            it's not an invalid scan code. */
         if (scancode != 0xFFFF)
@@ -615,9 +626,10 @@ main(int argc, char *argv[])
         QTimer::singleShot(0, [] {
             const auto vmm_main_window = new VMManagerMainWindow();
             vmm_main_window->show();
-            QApplication::processEvents(); // let the window paint before loading the list
-            // Load cached list and start background discovery after the window is visible
-            vmm_main_window->startBackgroundDiscovery();
+            /* Load the cached list and start background discovery from the event
+               loop, once the window is visible. Processing events here, while the
+               application is still starting, leaves it not responding on macOS. */
+            QTimer::singleShot(0, vmm_main_window, &VMManagerMainWindow::startBackgroundDiscovery);
         });
         QApplication::exec();
         return 0;
