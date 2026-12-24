@@ -969,6 +969,8 @@ exec386_dynarec_dyn(const int dbg)
                 }
                 continue;
             }
+            hash  = BLOCK_HASH(phys_addr, cpu_cur_status);
+            block = &codeblock[codeblock_hash[hash]];
             if (!((block->pc == cs + cpu_state.pc) && (block->_cs == cs) && (block->phys == phys_addr) &&
                   !((block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK)))) {
                 const page_t *page        = &pages[phys_addr >> 12];
