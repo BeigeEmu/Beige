@@ -908,9 +908,9 @@ SettingsMachine::setupCustomBios()
     labelCustomBiosNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     label->setBuddy(lineEditCustomBios);
-    ui->gridLayout->addWidget(label, 4, 0);
-    ui->gridLayout->addWidget(row, 4, 1, 1, 2);
-    ui->gridLayout->addWidget(labelCustomBiosNote, 5, 1, 1, 2);
+    ui->gridLayout->addWidget(label, 5, 0);
+    ui->gridLayout->addWidget(row, 5, 1, 1, 2);
+    ui->gridLayout->addWidget(labelCustomBiosNote, 6, 1, 1, 2);
 
     connect(browse, &QPushButton::clicked, this, [this]() {
         QString dir = QFileInfo(customBiosPath()).absolutePath();

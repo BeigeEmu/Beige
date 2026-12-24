@@ -784,8 +784,8 @@ SettingsOtherPeripherals::updateUSBHint()
 {
     QString text;
 
-    /* As many cards as free PCI slotText: known for the machine that ran last
-       (its slotText, less the PCI cards that are not ours), else all four. */
+    /* As many cards as free PCI slots: known for the machine that ran last
+       (its slots, less the PCI cards that are not ours), else all four. */
     const bool pci   = machine_has_bus(machineId, MACHINE_BUS_PCI) > 0;
     int        allow = USBN_CARDS;
     QString    slotText;
@@ -800,7 +800,7 @@ SettingsOtherPeripherals::updateUSBHint()
         slotText = tr("This board has %n PCI slot(s)", "", pci_get_normal_slots()) + ", " +
                 tr("%n of them free for USB cards (as the machine was last started).", "", allow);
     } else if (pci)
-        slotText = tr("Up to four cards; how many PCI slotText this board has free is known once it has run.");
+        slotText = tr("Up to four cards; how many PCI slots this board has free is known once it has run.");
     for (int c = 0; c < USBN_CARDS; c++) {
         const bool on = pci && ((c < allow) || (usbBox(c)->currentData().toInt() > 0));
         usbBox(c)->setEnabled(on);
@@ -810,7 +810,7 @@ SettingsOtherPeripherals::updateUSBHint()
     }
 
     if (!pci)
-        text = tr("A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slotText on the Machine page to fit one.");
+        text = tr("A USB controller card is a PCI card, and this machine has no PCI slot. Choose a machine with PCI slots on the Machine page to fit one.");
     else if (UsbManager::machineHasOnboardUsb(machineId))
         text = tr("This motherboard has its own USB controller; each card adds two more ports beside it. What is plugged into each port is chosen in Ports > USB.") + " " + slotText;
     else

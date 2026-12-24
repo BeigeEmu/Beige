@@ -161,7 +161,27 @@ PagedDialog::showEvent(QShowEvent *event)
 {
     if (!sized) {
         updatePageSizes();
-        setFixedSize(minimumSizeHint().expandedTo(defaultSize));
+        /* Beige: the list shows every page's row without scrolling. */
+        int rows = 2 * ui->listView->frameWidth();
+        for (int i = 0; i < ui->listView->model()->rowCount(); i++)
+            rows += ui->listView->sizeHintForRow(i) + (2 * ui->listView->spacing());
+        const QMargins margins = ui->listView->contentsMargins();
+        ui->listView->setMinimumHeight(rows + margins.top() + margins.bottom());
+        layout()->invalidate();
+        layout()->activate();
+
+        const QSize hint = minimumSizeHint();
+        QSize       fit  = hint.expandedTo(defaultSize);
+
+        /* Beige: a page with wrapped text can need more height at this width than its size hint says. */
+        const QSize stackHint = ui->stackedWidget->minimumSizeHint();
+        const int   width     = stackHint.width() + fit.width() - hint.width();
+        for (int i = 0; i < ui->stackedWidget->count(); i++) {
+            const QLayout *page = ui->stackedWidget->widget(i)->layout();
+            if ((page != nullptr) && page->hasHeightForWidth())
+                fit.setHeight(qMax(fit.height(), hint.height() + page->totalHeightForWidth(width) - stackHint.height()));
+        }
+        setFixedSize(fit);
         sized = true;
     }
     QDialog::showEvent(event);
