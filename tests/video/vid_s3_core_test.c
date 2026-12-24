@@ -1090,6 +1090,18 @@ test_window(void)
     BOTH(enh_on(); set_dac(8));
     if (!legacy)
         BOTH(set_timing(40, 40, 0));
+    if (s3->chip >= S3_VISION964) {
+        /* CR31 bit 0 clear turns the bank registers off; set, the bank they hold is back. */
+        crtc(0x31, 0x08);
+        crtc(0x6a, 1);
+        sv->vram[0x2468]           = 0x11;
+        sv->vram[0x10000 + 0x2468] = 0x22;
+        CHECK(rd(0xa0000 + 0x2468, 1) == 0x11, "CR31 bit 0 clear: bank 0, not %02x", rd(0xa0000 + 0x2468, 1));
+        crtc(0x31, 0x09);
+        CHECK(rd(0xa0000 + 0x2468, 1) == 0x22, "CR31 bit 0 set: bank 1, not %02x", rd(0xa0000 + 0x2468, 1));
+        CHECK(crtc_in(0x6a) == 1, "CR6A reads %02x", crtc_in(0x6a));
+        sv->vram[0x2468] = sv->vram[0x10000 + 0x2468] = 0;
+    }
     for (int b = 1; b < banks; b += (banks > 16) ? 7 : 3) {
         const uint32_t off = 0x1234 + b * 4;
         uint8_t        v;
@@ -1110,6 +1122,8 @@ test_window(void)
     }
     crtc(0x35, 0);
     crtc(0x6a, 0);
+    if (s3->chip >= S3_VISION964)
+        crtc(0x31, 0x08);
     if (s3->chip >= S3_86C928)
         crtc(0x51, crtc_in(0x51) & ~0x0c);
 
