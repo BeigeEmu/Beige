@@ -4536,6 +4536,21 @@ v1aud-dos`, F8 ->
   `#1` an add-in card ignores it once the numbered section exists. Changing the guest code, the shader or the recompiler's speed needs `HOSTSPEED_VERSION` raised and
   the `HOSTSPEED_REF_*` values measured again on the i7-12700K with no build running. The timer list may not go empty: a bare CPU
   needs two timers. Test: HostspeedEstimate. Report: `F:\Claude\Beige\Reports\Speed light in Settings 2026-12-20.md`.
+- Sega Teradrive / IBM Teradrive, the PC side (2026-12-24, branch `teradrive`; machine `teradrive`, 286 at 10 MHz; report
+  `F:\Claude\Beige\Reports\Teradrive stage 1 - PC side 2026-12-24.md`, the plan for the rest in `Teradrive integration
+  feasibility 2026-12-24.md`). The Mega Drive is not emulated: `src/device/teradrive_bus.c` (the IBM 79F2661 bus switch,
+  ports 1160h-1167h, an 8 KB window at CE000h onto the 512 KB ROM or the 68000's address space) stands in for it: giving
+  the 68000 the bus returns at once, its address space reads as no cartridge and no pads, and the security unlock is
+  granted only when Sega's licence text is in PC memory (`tera_firmware()`). ROMs `machines/teradrive/bios-27c010.bin` (system and
+  video BIOS) and `tru-27c800.bin` (font, ROM disk with the Sega menu). The KBC (8042, IBM 1513) is not dumped: generic.
+  RAM is 512 KB on board (bank 0) plus a 128 KB, 512 KB or 2 MB card (bank 1): 512, 640, 1024 or 2560 KB; a size
+  between is the lower one (`wd76c10_teradrive_banks()`), and a 2 MB card comes first in the address space.
+  WD76C10LP (`wd76c10lp_teradrive_device`): 9872h, A072h, and FC72h bit 0 = 1 (the BIOS halts on 0; not in the data sheet).
+  For every WD76C10 machine (the MegaPC too): F073h takes DAh as a byte or a word and any other value locks again (byte
+  and word had separate locks and both had to be set), and FC72h floats while locked, as the data sheet has it: Quadtel's
+  SEGAEMS.SYS tells the chip by its bit 15 toggling and said "Not a WD76C10 system board"; an odd word access to
+  RAM is two byte cycles. WD90C10 (`paradise_wd90c10_teradrive_device`): the WD90C11 without the name in CR31-CR37 (FFh) and
+  with SR10 bit 2 fixed at 0.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

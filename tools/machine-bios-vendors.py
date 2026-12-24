@@ -43,7 +43,7 @@ OVERRIDES = {
     "gw286ct": "Chips and Technologies",
     "elt": "Epson", "maz1016": "IMM", "iskra3104": None,
     "lxt3": "Central Point Software",
-    "ibmps1es": "IBM", "ibmps1_2121": "IBM", "cobalt": "IBM",
+    "ibmps1es": "IBM", "teradrive": "IBM", "ibmps1_2121": "IBM", "cobalt": "IBM",
     "cmdpc30": "Commodore",
     "ft286": "AMI", "ftbaby286": "AMI", "at122": "AMI",
     "pb286": "ERSO",

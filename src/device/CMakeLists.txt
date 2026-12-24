@@ -112,6 +112,7 @@ add_library(dev OBJECT
     pci_bridge.c
     phoenix_486_jumper.c
     postcard.c
+    teradrive_bus.c
     radisys_config.c
     serial_backend.c
     serial_host.c

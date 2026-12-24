@@ -651,6 +651,7 @@ extern const device_t paradise_pvga1a_pc2086_device;
 extern const device_t paradise_pvga1a_pc3086_device;
 extern const device_t paradise_pvga1a_ncr3302_device;
 extern const device_t paradise_pvga1a_device;
+extern const device_t paradise_wd90c10_teradrive_device;
 extern const device_t paradise_wd90c11_megapc_device;
 extern const device_t paradise_wd90c11_device;
 extern const device_t paradise_wd90c20_5535s_device;

@@ -45,6 +45,7 @@
 #include <beige/vid_cga_comp.h>
 #include <beige/flash.h>
 #include <beige/machine.h>
+#include <beige/teradrive.h>
 
 /* ISA */
 static const device_config_t ibmat_config[] = {
@@ -1248,6 +1249,34 @@ machine_at_senor_scat286_init(const machine_t *model)
 
     if (fdc_current[0] == FDC_INTERNAL)
         device_add(&fdc_at_device);
+
+    return ret;
+}
+
+/* WD76C10LP */
+int
+machine_at_teradrive_init(const machine_t *model)
+{
+    int ret;
+
+    /* The video BIOS is in the first half of the same chip. */
+    ret = bios_load_linear("roms/machines/teradrive/bios-27c010.bin",
+                           0x000e0000, 131072, 0);
+
+    ret = ret && rom_present(TERADRIVE_ROM);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    if (gfxcard[0] == VID_INTERNAL)
+        device_add(machine_get_vid_device(machine));
+
+    machine_at_add_kbc(model);
+
+    device_add(&wd76c10lp_teradrive_device);
+    device_add(&teradrive_bus_switch_device);
 
     return ret;
 }

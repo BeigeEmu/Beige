@@ -97,6 +97,7 @@ static const machine_bios_vendor_t machine_bios_vendors[] = {
     { "pc9801vx",            { "NEC" } },             /* by hand: its ROMs are not in the set */
     { "pc9801bx4",           { "NEC" } },
     { "ibmat",               { "IBM" } },
+    { "teradrive",           { "IBM" } },
     { "ibmps1es",            { "IBM" } },
     { "ibmps2_m30_286",      { "IBM" } },
     { "ibmxt286",            { "IBM" } },

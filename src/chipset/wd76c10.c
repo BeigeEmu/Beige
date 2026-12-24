@@ -106,7 +106,10 @@ typedef struct
     uint16_t ems_page_regs[40];
     uint16_t lpt_base;
 
-    int locked, lock8, lock16;
+    int locked;
+
+    int      lp; /* the WD76C10LP of the Teradrive */
+    uint16_t diag, delay_line;
 
     uint32_t mem_top, hmwp_base;
     uint32_t fast;
@@ -525,6 +528,10 @@ wd76c10_read_ramw(uint32_t addr, void *priv)
     wd76c10_t *dev = (wd76c10_t *) priv;
     uint16_t ret = 0xffff;
 
+    /* An odd word is two byte cycles: its bytes need not be neighbours in the banks. */
+    if ((addr & 1) && !dev->fast)
+        return wd76c10_read_ram(addr, priv) | (wd76c10_read_ram(addr + 1, priv) << 8);
+
     addr = wd76c10_calc_addr(dev, addr);
 
     if (addr != WD76C10_ADDR_INVALID) {
@@ -556,6 +563,12 @@ static void
 wd76c10_write_ramw(uint32_t addr, uint16_t val, void *priv)
 {
     wd76c10_t *dev = (wd76c10_t *) priv;
+
+    if ((addr & 1) && !dev->fast) {
+        wd76c10_write_ram(addr, val & 0xff, priv);
+        wd76c10_write_ram(addr + 1, val >> 8, priv);
+        return;
+    }
 
     addr = wd76c10_calc_addr(dev, addr);
 
@@ -1056,8 +1069,7 @@ wd76c10_outb(uint16_t port, uint8_t val, void *priv)
             break;
 
         case 0xf073:
-            dev->lock8 = ((val & 0x00ff) != 0x00da);
-            dev->locked = dev->lock8 && dev->lock16;
+            dev->locked = ((val & 0x00ff) != 0x00da);
             break;
     }
 }
@@ -1141,6 +1153,20 @@ wd76c10_outw(uint16_t port, uint16_t val, void *priv)
             dev->pmc_in = val;
             break;
 
+        case 0x9872:
+            if (dev->lp)
+                dev->diag = val;
+            break;
+
+        case 0xa072:
+            if (dev->lp) {
+                /* The count can be written only while the delay line is frozen. */
+                if (!(val & 0x0040))
+                    val = (val & 0x00c0) | (dev->delay_line & 0x003f);
+                dev->delay_line = val & 0x00ff;
+            }
+            break;
+
         case 0xc072:
             dev->hmwpb = val;
             wd76c10_high_mem_wp_recalc(dev);
@@ -1173,8 +1199,7 @@ wd76c10_outw(uint16_t port, uint16_t val, void *priv)
             break;
 
         case 0xf073:
-            dev->lock16 = ((val & 0x00ff) != 0x00da);
-            dev->locked = dev->lock8 && dev->lock16;
+            dev->locked = ((val & 0x00ff) != 0x00da);
             break;
 
         case 0xf872:
@@ -1207,7 +1232,8 @@ wd76c10_inw(uint16_t port, void *priv)
 
     wd76c10_log("WD76C10: R dev->regs[%04x]\n", port);
 
-    if (!dev->locked || (port < 0x1072) || (port > 0xf872) ||
+    /* Locked, FC72h is the bus's too: programs tell the lock by its bit 15 not changing. */
+    if (!dev->locked || (port < 0x1072) || (port > 0xfc72) ||
                         (port == 0xe072) || (port == 0xe872) || (port == 0xf073))  switch (port) {
         case 0x1072:
             ret = dev->cpuclk;
@@ -1261,6 +1287,17 @@ wd76c10_inw(uint16_t port, void *priv)
             ret = dev->pmc_in;
             break;
 
+        /* Diagnostic: version 3, production; bit 7 is the processor found, a 386SX or a 286. */
+        case 0x9872:
+            if (dev->lp)
+                ret = 0x6000 | (dev->diag & 0x1d3f) | (is386 ? 0x0080 : 0x0000);
+            break;
+
+        case 0xa072:
+            if (dev->lp)
+                ret = dev->delay_line;
+            break;
+
         case 0xb872:
             ret = dma[0].mode;
             ret |= (((uint16_t) dma[1].mode) << 8);
@@ -1291,6 +1328,9 @@ wd76c10_inw(uint16_t port, void *priv)
             ret = ((lpt_read_status(dev->lpt) & 0x20) >> 2);
             ret |= (((uint16_t) dma_m) << 4);
             ret |= dev->toggle;
+            /* The data sheet leaves bit 0 out, but the Teradrive's BIOS halts if it reads 0. */
+            if (dev->lp)
+                ret |= 0x0001;
             dev->toggle ^= 0x8000;
             break;
     }
@@ -1312,8 +1352,6 @@ wd76c10_reset(void *priv)
 {
     wd76c10_t *dev = (wd76c10_t *)priv;
 
-    dev->lock8  = 1;
-    dev->lock16 = 1;
     dev->locked = 1;
     dev->toggle = 0;
 
@@ -1332,6 +1370,8 @@ wd76c10_reset(void *priv)
     dev->ems_pp = 0x0000;
     dev->ser_par_cs = 0x0000;
     dev->rtc_disk_cs = 0x0000;
+    dev->diag = 0x0000;
+    dev->delay_line = 0x0000;
 
     for (uint8_t i = 0; i < 40; i++) {
         dev->ems_page_regs[i] = 0x0000;
@@ -1356,16 +1396,50 @@ wd76c10_reset(void *priv)
 }
 
 
+/* The Teradrive: bank 0 is always the 512 kB on the board and bank 1 the memory
+   card, 128 kB, 512 kB or 2 MB. The BIOS tells the cards apart by where bank 1
+   repeats itself. A size between two of these is the lower one. The physical
+   addresses are where the BIOS puts the banks: a 2 MB card comes first. */
+static void
+wd76c10_teradrive_banks(wd76c10_t *dev)
+{
+    uint32_t card = 0x00000000;
+
+    for (int8_t j = 2; j >= 0; j--)
+        if (((512 << 10) + bank_sizes[j]) <= (mem_size << 10)) {
+            card = bank_sizes[j];
+            break;
+        }
+
+    for (uint8_t i = 0; i < 4; i++)
+        dev->ram_banks[i].phys_addr = WD76C10_ADDR_INVALID;
+
+    dev->ram_banks[0].phys_on   = 1;
+    dev->ram_banks[0].phys_addr = (card > 0x00080000) ? card : 0x00000000;
+    dev->ram_banks[0].phys_size = 0x00080000;
+
+    if (card != 0x00000000) {
+        dev->ram_banks[1].phys_on   = 1;
+        dev->ram_banks[1].phys_addr = (card > 0x00080000) ? 0x00000000 : 0x00080000;
+        dev->ram_banks[1].phys_size = card;
+    }
+}
+
 static void *
-wd76c10_init(UNUSED(const device_t *info))
+wd76c10_init(const device_t *info)
 {
     wd76c10_t *dev = (wd76c10_t *) calloc(1, sizeof(wd76c10_t));
     uint32_t total_mem = mem_size << 10;
     uint32_t accum_mem = 0x00000000;
     ram_bank_t *rb = NULL;
 
+    dev->lp = info->local;
+
     /* Calculate the physical RAM banks. */
-    for (uint8_t i = 0; i < 4; i++) {
+    if (dev->lp)
+        wd76c10_teradrive_banks(dev);
+
+    for (uint8_t i = 0; (i < 4) && !dev->lp; i++) {
         rb = &(dev->ram_banks[i]);
         uint32_t size = 0x00000000;
         for (int8_t j = 3; j >= 0; j--) {
@@ -1386,7 +1460,7 @@ wd76c10_init(UNUSED(const device_t *info))
             rb->phys_addr = WD76C10_ADDR_INVALID;
     }
 
-    if (mem_size == 3072) {
+    if (!dev->lp && (mem_size == 3072)) {
         /* Reorganize the banks a bit so, we have 2048, 0, 512, 512. */
         ram_bank_t rt = dev->ram_banks[3];
         dev->ram_banks[3] = dev->ram_banks[2];
@@ -1456,6 +1530,14 @@ wd76c10_init(UNUSED(const device_t *info))
     /* PMC Inputs */
     io_sethandler(0x8872, 1, NULL, wd76c10_inw, NULL, NULL, wd76c10_outw, NULL, dev);
 
+    if (dev->lp) {
+        /* Diagnostic */
+        io_sethandler(0x9872, 1, NULL, wd76c10_inw, NULL, NULL, wd76c10_outw, NULL, dev);
+
+        /* Delay Line Diagnostic */
+        io_sethandler(0xa072, 1, NULL, wd76c10_inw, NULL, NULL, wd76c10_outw, NULL, dev);
+    }
+
     /* DMA Mode Shadow Register */
     io_sethandler(0xb872, 1, NULL, wd76c10_inw, NULL, NULL, NULL, NULL, dev);
 
@@ -1511,6 +1593,21 @@ const device_t wd76c10_device = {
     .internal_name = "wd76c10",
     .flags         = 0,
     .local         = 0,
+    .init          = wd76c10_init,
+    .close         = wd76c10_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL
+};
+
+/* The Teradrive's, with its two banks of memory. */
+const device_t wd76c10lp_teradrive_device = {
+    .name          = "Western Digital WD76C10LP (Teradrive)",
+    .internal_name = "wd76c10lp_teradrive",
+    .flags         = 0,
+    .local         = 1,
     .init          = wd76c10_init,
     .close         = wd76c10_close,
     .reset         = NULL,
