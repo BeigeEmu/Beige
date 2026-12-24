@@ -826,6 +826,11 @@ MediaMenu::Impl::ClearHistory()
     for (int type = 0; type < MEDIA_TYPES; type++) {
         history[type].assign(max_devices(type), history_list(MAX_PREV_IMAGES));
         Serialize(type);
+        /* A drive that was emptied keeps the set of images it went through, as after an eject; forget it too. */
+        for (int id = 0; (type < MEDIA_KIND_MAX) && (id < media_drive_count(static_cast<media_kind_t>(type))); id++) {
+            if (current_image(type, id).empty())
+                media_reset_series(static_cast<media_kind_t>(type), id);
+        }
     }
     ui_sb_update_panes();
 }
