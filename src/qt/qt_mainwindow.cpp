@@ -22,6 +22,7 @@
 
 #include "qt_mainwindow.hpp"
 #include "qt_ioboard_controls.hpp"
+#include "qt_teradrive_switch.hpp"
 #ifdef USE_SOUNDCANVAS
 #    include "qt_soundcanvas.hpp"
 #endif
@@ -520,6 +521,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     /* Beige: the arcade I/O board's cabinet controls. */
     ioBoard = new IOBoardControls(this, ui->menubar, ui->menuAbout->menuAction(), ui->toolBar, ui->toolBar->actions().last());
+    /* Beige: the Teradrive's front panel switch. */
+    teraSwitch = new TeradriveSwitch(ui->toolBar, ui->toolBar->actions().last());
 
     this->setWindowFlag(Qt::CustomizeWindowHint, true);
     this->setWindowFlag(Qt::MSWindowsFixedSizeDialogHint, vid_resize != 1);
@@ -2369,6 +2372,8 @@ MainWindow::refreshMediaMenu()
     ui->actionBus_devices->setVisible(machine_has_bus(machine, MACHINE_BUS_PCI | MACHINE_BUS_MCA | MACHINE_BUS_EISA));
     if (ioBoard)
         ioBoard->refresh();
+    if (teraSwitch)
+        teraSwitch->refresh();
     if (usbManager)
         usbManager->refresh();
     if (softKeyboard)

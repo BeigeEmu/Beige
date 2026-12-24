@@ -14,18 +14,21 @@
  *          Registers after Michael Pavone's hardware notes
  *          (retrodev.com/blastem, TeradriveHardwareNotes) and the BIOS.
  *
- *          Behind it is the Mega Drive (blastem/).  It runs from its
- *          cartridge, by itself: the 68000 cannot reach the PC yet, nor the
- *          PC the Mega Drive.  Its own firmware does not run either: giving
- *          it the bus returns at once, with what it leaves behind for the PC
- *          (tera_firmware()), and the 68000's address space reads as a
- *          machine with no cartridge and nobody at the pads.
+ *          Behind it is the Mega Drive (blastem/).  One side runs at a time:
+ *          setting bit 0 of 1164h stops the 286 and lets the 68000 out of its
+ *          reset, and the 68000 gives the bus back by clearing it.  It starts
+ *          from the ROM's page 21h, Sega's firmware, or from the cartridge.
+ *          The PC drives the Mega Drive's chips through the window while the
+ *          68000 is in reset.  Both processors at the same time (bits 1 and 3)
+ *          are not emulated, nor are the PC's ports from the 68000, but for
+ *          these.
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
  *          Copyright 2026 Marcos Alves.
  */
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +36,9 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
+#include "cpu.h"
+#include <beige/config.h>
+#include <beige/ini.h>
 #include <beige/device.h>
 #include <beige/io.h>
 #include <beige/mem.h>
@@ -59,6 +65,10 @@
 #define TERA_CTL_68K      0x02 /* it shows the 68000's side, not the ROM */
 #define TERA_CTL_RO       0x30 /* the 68000's two handshake bits */
 
+/* AE0001h, the 68000's side of them */
+#define TERA_MD_TO_PC     0x03 /* 1163h bits 5:4 */
+#define TERA_MD_FROM_PC   0x0c /* 1163h bits 7:6 */
+
 /* 1164h */
 #define TERA_SW_68K       0x01 /* the 68000 has the bus */
 #define TERA_SW_CART      0x02 /* its cartridge is at 0, not the firmware */
@@ -69,9 +79,11 @@
 /* 1165h */
 #define TERA_ST_PC_BOOT   0x01 /* the front panel's MD/PC switch */
 #define TERA_ST_RGB       0x04 /* the VIDEO/RGB switch */
+#define TERA_ST_TIMEOUT   0x08 /* nothing answered the PC on the 68000's bus */
 #define TERA_ST_UNLOCKED  0x20 /* the 68000 wrote 'SEGA' to A14000h */
 
 #define TERA_TICK         2000 /* us */
+#define TERA_POLL         20   /* us, while the 286 waits for the firmware */
 #define TERA_SAVE_TICKS   500  /* cartridge RAM goes to its file this often */
 
 typedef struct tera_bus_t {
@@ -81,6 +93,10 @@ typedef struct tera_bus_t {
     uint8_t sw;       /* 1164h */
     uint8_t md_page[2]; /* 1166h, 1167h: 68000 address >> 12 */
     uint8_t unlocked;
+    uint8_t timeout;
+    uint8_t md_ctl;   /* AE0001h */
+    uint8_t pc_bank;  /* AE0003h: what of the PC's memory is at B00000h, >> 20 */
+    uint8_t pc_cycle; /* the PC is on the 68000's bus */
 
     uint8_t rom[TERA_ROM_SIZE];
 
@@ -89,33 +105,36 @@ typedef struct tera_bus_t {
     megadrive_t *md;
     int          md_running;
     int          md_video;
-    int          pc_boot;      /* the MD/PC switch */
     int          keyboard_pad;
     int          pad_buttons;  /* what is plugged in, -1: not yet known */
     int          save_ticks;
     uint64_t     md_us;        /* time since it started... */
     uint64_t     md_cycles;    /* ...and how much of it the 68000 has had */
     pc_timer_t   md_timer;
+    pc_timer_t   poll_timer;
     char         save_fn[1024];
 } tera_bus_t;
 
-#ifdef ENABLE_TERADRIVE_LOG
-int teradrive_do_log = ENABLE_TERADRIVE_LOG;
+/* The MD/PC switch on the front panel: 1 = PC.  The user can throw it at any
+   time, which resets the machine; the BIOS and the firmware then look at it. */
+static atomic_int tera_panel_pc = 1;
+
+/* BEIGE_TERADRIVE_LOG=1 logs the ports and who has the bus, 2 every access
+   through the window to the 68000's side as well. */
+static int teradrive_do_log = 0;
 
 static void
-tera_log(const char *fmt, ...)
+tera_log_ex(int level, const char *fmt, ...)
 {
     va_list ap;
 
-    if (teradrive_do_log) {
+    if (teradrive_do_log >= level) {
         va_start(ap, fmt);
         pclog_ex(fmt, ap);
         va_end(ap);
     }
 }
-#else
-#    define tera_log(fmt, ...)
-#endif
+#define tera_log(...) tera_log_ex(1, __VA_ARGS__)
 
 /* The cartridge's battery-backed RAM is a file in the machine's nvr folder,
    with the cartridge's name. */
@@ -215,7 +234,9 @@ tera_pads(tera_bus_t *dev)
             }
         }
 
-        if ((pad == 0) && dev->keyboard_pad && dev->md_video) {
+        /* While the 286 runs, the keys are its own: Puzzle Construction draws on
+           the Mega Drive and reads both the keyboard and the pads. */
+        if ((pad == 0) && dev->keyboard_pad && dev->md_video && (dev->sw & TERA_SW_68K)) {
             for (size_t i = 0; i < (sizeof(keys) / sizeof(keys[0])); i++) {
                 if (keyboard_recv(keys[i].key))
                     pressed |= keys[i].button;
@@ -277,14 +298,22 @@ tera_frame(const megadrive_frame_t *frame, void *priv)
 static void
 tera_md_run(tera_bus_t *dev, uint64_t us)
 {
-    const uint64_t cycles = (us * MD_CLOCK) / 1000000;
+    const uint64_t mclks = (us * MD_CLOCK) / 1000000;
 
-    if (cycles > dev->md_cycles) {
-        const uint32_t todo = (uint32_t) (cycles - dev->md_cycles);
+    if (mclks > dev->md_cycles) {
+        const uint32_t todo = (uint32_t) (mclks - dev->md_cycles);
 
-        dev->md_cycles = cycles;
+        dev->md_cycles = mclks;
         megadrive_run(dev->md, todo);
     }
+}
+
+/* Up to now */
+static void
+tera_md_sync(tera_bus_t *dev)
+{
+    if (dev->md_running)
+        tera_md_run(dev, dev->md_us + TERA_TICK - (uint64_t) timer_get_remaining_us(&dev->md_timer));
 }
 
 static void
@@ -312,7 +341,7 @@ tera_md_sound(int32_t *buffer, uint16_t len, void *priv)
     if (!dev->md_running)
         return;
 
-    tera_md_run(dev, dev->md_us + TERA_TICK - (uint64_t) timer_get_remaining_us(&dev->md_timer));
+    tera_md_sync(dev);
     megadrive_sound(dev->md, buffer, len);
 }
 
@@ -325,10 +354,11 @@ tera_md_stop(tera_bus_t *dev)
     tera_log("Teradrive: Mega Drive stopped\n");
     dev->md_running = 0;
     timer_disable(&dev->md_timer);
+    timer_disable(&dev->poll_timer);
     tera_save_store(dev);
 }
 
-/* The 68000 leaves its reset, with the cartridge at 0. */
+/* The Mega Drive runs from the first time its 68000 may. */
 static void
 tera_md_start(tera_bus_t *dev)
 {
@@ -385,42 +415,106 @@ tera_md_addr(const tera_bus_t *dev, uint32_t addr)
 }
 
 static uint8_t
-tera_md_read(uint32_t addr)
+tera_rom_read(const tera_bus_t *dev, uint32_t addr)
 {
-    if (addr == 0xa10001)
-        return 0x20; /* Japanese, 60 Hz, no Mega-CD, first version */
-    if ((addr >= 0xa10002) && (addr <= 0xa10007))
-        return 0x7f; /* no button pressed */
-    if ((addr & 0xffff00) == 0xa11100)
-        return 0x00; /* the Z80's bus is granted */
-    if ((addr & 0xffe000) == 0xa04000)
-        return 0x00; /* the YM3438 is not busy */
-
-    return 0xff;
+    return dev->rom[((dev->rom_page << 13) | (addr & (TERA_WINDOW_SIZE - 1))) & (TERA_ROM_SIZE - 1)];
 }
 
-static uint8_t
-tera_window_read(uint32_t addr, void *priv)
+/* The 286 is held until the other side is done with its cycle. */
+static void
+tera_md_wait(uint32_t wait)
 {
-    const tera_bus_t *dev = (tera_bus_t *) priv;
-    uint8_t           ret;
+    cycles -= (int) (((uint64_t) wait * cpu_s->rspeed) / MD_CLOCK);
+}
 
-    if (!(dev->ctl & TERA_CTL_68K))
-        return dev->rom[((dev->rom_page << 13) | (addr & (TERA_WINDOW_SIZE - 1))) & (TERA_ROM_SIZE - 1)];
+/* A cycle of the PC's on the 68000's bus, in the PC's byte order: its even
+   bytes are the upper half of the 68000's words.  Locked, nothing answers. */
+static uint16_t
+tera_md_read(tera_bus_t *dev, uint32_t addr, int word)
+{
+    uint16_t ret  = 0xffff;
+    uint32_t wait = 0;
+    int      ok   = 0;
 
-    ret = tera_md_read(tera_md_addr(dev, addr));
-    tera_log("Teradrive: 68000 side read %06X = %02X\n", tera_md_addr(dev, addr), ret);
+    addr = tera_md_addr(dev, addr);
+    if (dev->md_running && dev->unlocked && !dev->pc_cycle && !(dev->sw & TERA_SW_68K)) {
+        tera_md_sync(dev);
+        dev->pc_cycle = 1;
+        ok            = megadrive_bus_read(dev->md, addr, word, &ret, &wait);
+        dev->pc_cycle = 0;
+        tera_md_wait(wait);
+        if (word)
+            ret = (ret << 8) | (ret >> 8);
+    }
+    if (!ok) {
+        ret          = 0xffff;
+        dev->timeout = 1;
+    }
+    tera_log_ex(2, "Teradrive: %04X:%04X read %06X%s = %04X%s\n", CS, cpu_state.oldpc, addr, word ? ".w" : "",
+                word ? ret : (ret & 0xff), ok ? "" : ", nothing there");
 
     return ret;
 }
 
 static void
+tera_md_write(tera_bus_t *dev, uint32_t addr, uint16_t val, int word)
+{
+    uint32_t wait = 0;
+    int      ok   = 0;
+
+    addr = tera_md_addr(dev, addr);
+    if (dev->md_running && dev->unlocked && !dev->pc_cycle && !(dev->sw & TERA_SW_68K)) {
+        tera_md_sync(dev);
+        dev->pc_cycle = 1;
+        ok            = megadrive_bus_write(dev->md, addr, word, word ? (uint16_t) ((val << 8) | (val >> 8)) : val, &wait);
+        dev->pc_cycle = 0;
+        tera_md_wait(wait);
+    }
+    if (!ok)
+        dev->timeout = 1;
+    tera_log_ex(2, "Teradrive: %04X:%04X write %06X%s = %04X%s\n", CS, cpu_state.oldpc, addr, word ? ".w" : "", val,
+                ok ? "" : ", nothing there");
+}
+
+static uint8_t
+tera_window_read(uint32_t addr, void *priv)
+{
+    tera_bus_t *dev = (tera_bus_t *) priv;
+
+    return (dev->ctl & TERA_CTL_68K) ? tera_md_read(dev, addr, 0) : tera_rom_read(dev, addr);
+}
+
+static uint16_t
+tera_window_readw(uint32_t addr, void *priv)
+{
+    tera_bus_t *dev = (tera_bus_t *) priv;
+
+    if ((dev->ctl & TERA_CTL_68K) && !(addr & 1))
+        return tera_md_read(dev, addr, 1);
+
+    return tera_window_read(addr, priv) | (tera_window_read(addr + 1, priv) << 8);
+}
+
+static void
 tera_window_write(uint32_t addr, uint8_t val, void *priv)
 {
-    const tera_bus_t *dev = (tera_bus_t *) priv;
+    tera_bus_t *dev = (tera_bus_t *) priv;
 
     if (dev->ctl & TERA_CTL_68K)
-        tera_log("Teradrive: 68000 side write %06X = %02X\n", tera_md_addr(dev, addr), val);
+        tera_md_write(dev, addr, val, 0);
+}
+
+static void
+tera_window_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    tera_bus_t *dev = (tera_bus_t *) priv;
+
+    if ((dev->ctl & TERA_CTL_68K) && !(addr & 1))
+        tera_md_write(dev, addr, val, 1);
+    else {
+        tera_window_write(addr, val & 0xff, priv);
+        tera_window_write(addr + 1, val >> 8, priv);
+    }
 }
 
 static void
@@ -432,54 +526,54 @@ tera_window_recalc(tera_bus_t *dev)
         mem_mapping_disable(&dev->window);
 }
 
-/* The PC asks for the Mega Drive by giving the address of Sega's licence text
-   in its own memory, >> 12.  The firmware looks at every even address from
-   there: 640 KB from 0, 8 KB below A0000h and FE0000h, otherwise 16 KB. */
-static int
-tera_licensed(uint16_t page)
+/* Who has the bus: after a change of 1164h, from either side. */
+static void
+tera_bus_grant(tera_bus_t *dev)
 {
-    static const char text[] = "PRODUCED BY OR UNDER LICENSE FROM SEGA ENTERPRISES Ltd.";
-    uint32_t          base   = (uint32_t) page << 12;
-    uint32_t          len    = 0x4000;
+    const int md = !!(dev->sw & TERA_SW_68K);
 
-    if (page == 0x000)
-        len = 0xa0000;
-    else if ((page == 0x09e) || (page == 0xfde))
-        len = 0x2000;
+    megadrive_cart_visible(dev->md, !!(dev->sw & TERA_SW_CART));
 
-    for (uint32_t i = 0; i < len; i += 2) {
-        uint32_t c = 0;
+    if ((dev->sw & (TERA_SW_CART | TERA_SW_BOTH)) == (TERA_SW_CART | TERA_SW_BOTH))
+        pclog("Teradrive: both processors at the same time are not emulated\n");
 
-        while ((c < sizeof(text)) && (mem_readb_phys(base + i + c) == (uint8_t) text[c]))
-            c++;
-        if (c == sizeof(text))
-            return 1;
+    if (md == cpu_hold)
+        return;
+
+    tera_log("Teradrive: the bus goes to the %s, %02X, parameter %X%02X\n", md ? "68000" : "286", dev->sw,
+             dev->md_page[1], dev->md_page[0]);
+    cpu_hold = md;
+    if (md) {
+        if (dev->md_running)
+            tera_md_sync(dev);
+        else
+            tera_md_start(dev);
+        megadrive_cart_visible(dev->md, !!(dev->sw & TERA_SW_CART));
+        megadrive_hold(dev->md, 0);
+        /* A game keeps it; the firmware gives it back, and the 286 should not
+           be late then. */
+        if (!(dev->sw & TERA_SW_CART))
+            timer_set_delay_u64(&dev->poll_timer, TERA_POLL * TIMER_USEC);
+    } else {
+        megadrive_hold(dev->md, 1);
+        timer_disable(&dev->poll_timer);
     }
-
-    return 0;
 }
 
-/* The 68000 started from the ROM's page 21h, for as long as there is none:
-   what its firmware does for the PC before it gives the bus back. */
 static void
-tera_firmware(tera_bus_t *dev)
+tera_poll(void *priv)
 {
-    uint16_t page = ((dev->md_page[1] << 8) | dev->md_page[0]) & 0x0ffe;
+    tera_bus_t *dev = (tera_bus_t *) priv;
 
-    /* A0h-FEh and FE0h-FFEh are commands: reset the hardware, show the logo,
-       run a program in work RAM.  They all leave it locked. */
-    if ((page < 0x0a0) || ((page >= 0x100) && (page < 0xfe0)))
-        dev->unlocked = tera_licensed(page);
-    else
-        dev->unlocked = 0;
-
-    tera_log("Teradrive: 68000 started with %03X, %s\n", page, dev->unlocked ? "unlocked" : "locked");
+    timer_advance_u64(&dev->poll_timer, TERA_POLL * TIMER_USEC);
+    tera_md_sync(dev);
 }
 
 static uint8_t
 tera_bus_in(uint16_t port, void *priv)
 {
-    const tera_bus_t *dev = (tera_bus_t *) priv;
+    tera_bus_t *dev = (tera_bus_t *) priv;
+    uint8_t     ret;
 
     switch (port & 7) {
         case 0:
@@ -487,11 +581,14 @@ tera_bus_in(uint16_t port, void *priv)
         case 2:
             return dev->win_seg;
         case 3:
-            return dev->ctl;
+            return dev->ctl | ((dev->md_ctl & TERA_MD_TO_PC) << 4);
         case 4:
             return dev->sw;
         case 5:
-            return (dev->pc_boot ? TERA_ST_PC_BOOT : 0) | TERA_ST_RGB | (dev->unlocked ? TERA_ST_UNLOCKED : 0);
+            ret = (atomic_load(&tera_panel_pc) ? TERA_ST_PC_BOOT : 0) | TERA_ST_RGB |
+                  (dev->timeout ? TERA_ST_TIMEOUT : 0) | (dev->unlocked ? TERA_ST_UNLOCKED : 0);
+            dev->timeout = 0;
+            return ret;
         case 6:
         case 7:
             return dev->md_page[port & 1];
@@ -501,11 +598,9 @@ tera_bus_in(uint16_t port, void *priv)
 }
 
 static void
-tera_bus_out(uint16_t port, uint8_t val, void *priv)
+tera_bus_write(tera_bus_t *dev, uint16_t port, uint8_t val, int from_md)
 {
-    tera_bus_t *dev = (tera_bus_t *) priv;
-
-    tera_log("Teradrive: out %04X = %02X\n", port, val);
+    tera_log("Teradrive: %s out %04X = %02X\n", from_md ? "68000" : "286", port, val);
 
     switch (port & 7) {
         case 0:
@@ -516,22 +611,12 @@ tera_bus_out(uint16_t port, uint8_t val, void *priv)
             tera_window_recalc(dev);
             break;
         case 3:
-            dev->ctl = (val & ~TERA_CTL_RO) | (dev->ctl & TERA_CTL_RO);
+            dev->ctl = val & ~TERA_CTL_RO;
             tera_window_recalc(dev);
             break;
         case 4:
-            dev->sw = val | (dev->sw & TERA_SW_TOP);
-            /* With the cartridge at 0 nothing gives the bus back; the BIOS
-               waits for ever after asking for that. */
-            if (dev->sw & TERA_SW_68K) {
-                if (dev->sw & TERA_SW_CART)
-                    tera_md_start(dev);
-                else {
-                    tera_firmware(dev);
-                    dev->sw &= ~TERA_SW_68K;
-                }
-            } else
-                tera_md_stop(dev);
+            dev->sw = from_md ? val : (val | (dev->sw & TERA_SW_TOP));
+            tera_bus_grant(dev);
             tera_md_video(dev, !!(dev->sw & TERA_SW_VIDEO));
             break;
         case 6:
@@ -546,6 +631,102 @@ tera_bus_out(uint16_t port, uint8_t val, void *priv)
 }
 
 static void
+tera_bus_out(uint16_t port, uint8_t val, void *priv)
+{
+    tera_bus_write((tera_bus_t *) priv, port, val, 0);
+}
+
+/* The 68000's side ***********************************************************/
+
+static uint8_t
+tera_host_read(uint32_t addr, void *priv)
+{
+    tera_bus_t *dev = (tera_bus_t *) priv;
+
+    /* The PC does not get to itself this way. */
+    if (addr >= 0xae0000) {
+        if (dev->pc_cycle)
+            return 0xff;
+        if (addr == 0xae0001)
+            return (dev->md_ctl & ~TERA_MD_FROM_PC) | ((dev->ctl >> 4) & TERA_MD_FROM_PC);
+        if (addr == 0xae0003)
+            return dev->pc_bank;
+        if (addr < 0xaf0000)
+            return 0xff;
+        if (addr < 0xb00000) {
+            if ((addr & 0xfff8) == 0x1160)
+                return tera_bus_in(addr & 0xffff, dev);
+            tera_log("Teradrive: 68000 read from port %04X\n", addr & 0xffff);
+            return 0xff;
+        }
+
+        /* Its own window is among that; it shows the ROM but not the 68000. */
+        dev->pc_cycle = 1;
+        addr          = mem_readb_phys(((uint32_t) dev->pc_bank << 20) | (addr & 0xfffff));
+        dev->pc_cycle = 0;
+        return addr;
+    }
+
+    /* The upper half of the ROM's page */
+    if ((addr < 0x1000) && ((dev->ctl & (TERA_CTL_WINDOW | TERA_CTL_68K)) == TERA_CTL_WINDOW))
+        return tera_rom_read(dev, addr | 0x1000);
+
+    return 0xff;
+}
+
+static void
+tera_host_write(uint32_t addr, uint8_t val, void *priv)
+{
+    tera_bus_t *dev = (tera_bus_t *) priv;
+
+    if (dev->pc_cycle)
+        return;
+
+    if (addr == 0xae0001) {
+        tera_log("Teradrive: 68000 write AE0001 = %02X\n", val);
+        dev->md_ctl = val & ~TERA_MD_FROM_PC;
+    } else if (addr == 0xae0003)
+        dev->pc_bank = val;
+    else if ((addr & 0xfffff8) == 0xaf1160)
+        tera_bus_write(dev, addr & 0xffff, val, 1);
+    else if (addr >= 0xaf0000)
+        tera_log("Teradrive: 68000 write %06X = %02X\n", addr, val);
+}
+
+static void
+tera_host_unlock(int on, void *priv)
+{
+    tera_bus_t *dev = (tera_bus_t *) priv;
+
+    if (on != dev->unlocked)
+        tera_log("Teradrive: %s for the PC\n", on ? "unlocked" : "locked");
+    dev->unlocked = on;
+}
+
+static const megadrive_host_t tera_host = {
+    .read   = tera_host_read,
+    .write  = tera_host_write,
+    .unlock = tera_host_unlock
+};
+
+/* The switch, from the user interface.  It is wired to the machine's reset as
+   well (Plutiedev's Teradrive notes). */
+int
+teradrive_get_panel_switch(void)
+{
+    return atomic_load(&tera_panel_pc);
+}
+
+void
+teradrive_set_panel_switch(int pc)
+{
+    atomic_store(&tera_panel_pc, !!pc);
+    config_set_int((char *) teradrive_bus_switch_device.name, "panel_switch", !!pc);
+    config_save();
+    pc_reset_hard();
+}
+
+static void
 tera_bus_reset(void *priv)
 {
     tera_bus_t *dev = (tera_bus_t *) priv;
@@ -557,8 +738,13 @@ tera_bus_reset(void *priv)
     dev->md_page[0] = 0x00;
     dev->md_page[1] = 0x00;
     dev->unlocked   = 0;
+    dev->timeout    = 0;
+    dev->md_ctl     = 0x00;
+    dev->pc_bank    = 0x00;
+    cpu_hold        = 0;
 
     tera_md_stop(dev);
+    megadrive_reset(dev->md);
     tera_md_video(dev, 0);
 
     tera_window_recalc(dev);
@@ -569,6 +755,7 @@ tera_bus_close(void *priv)
 {
     tera_bus_t *dev = (tera_bus_t *) priv;
 
+    cpu_hold = 0;
     tera_md_stop(dev);
     megadrive_close(dev->md);
     free(dev);
@@ -590,16 +777,21 @@ tera_bus_init(UNUSED(const device_t *info))
     }
 
     mem_mapping_add(&dev->window, 0xce000, TERA_WINDOW_SIZE,
-                    tera_window_read, NULL, NULL,
-                    tera_window_write, NULL, NULL,
+                    tera_window_read, tera_window_readw, NULL,
+                    tera_window_write, tera_window_writew, NULL,
                     NULL, MEM_MAPPING_EXTERNAL, dev);
 
-    dev->pc_boot      = device_get_config_int("panel_switch");
+    if (getenv("BEIGE_TERADRIVE_LOG") != NULL)
+        teradrive_do_log = atoi(getenv("BEIGE_TERADRIVE_LOG"));
+
+    atomic_store(&tera_panel_pc, device_get_config_int("panel_switch"));
     dev->keyboard_pad = device_get_config_int("keyboard_pad");
     dev->md           = megadrive_init(SOUND_FREQ, tera_frame, dev);
     if (dev->md == NULL)
         fatal("Teradrive: no memory for the Mega Drive\n");
+    megadrive_host(dev->md, &tera_host);
     timer_add(&dev->md_timer, tera_md_tick, dev, 0);
+    timer_add(&dev->poll_timer, tera_poll, dev, 0);
     sound_source_set_label(sound_source_add_stream(I_NORMAL, tera_md_sound, dev), "Mega Drive");
 
     tera_bus_reset(dev);

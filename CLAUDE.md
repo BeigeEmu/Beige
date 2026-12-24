@@ -4555,9 +4555,7 @@ v1aud-dos`, F8 ->
 - Sega Teradrive / IBM Teradrive, the PC side (2026-12-24, branch `teradrive`; machine `teradrive`, 286 at 10 MHz; report
   `F:\Claude\Beige\Reports\Teradrive stage 1 - PC side 2026-12-24.md`, the plan for the rest in `Teradrive integration
   feasibility 2026-12-24.md`). `src/device/teradrive_bus.c` is the IBM 79F2661 bus switch, ports 1160h-1167h, with an 8 KB
-  window at CE000h onto the 512 KB ROM or the 68000's address space. The two sides do not reach each other yet: giving
-  the 68000 the bus with its firmware at 0 returns at once, its address space reads as no cartridge and no pads, and the
-  security unlock is granted only when Sega's licence text is in PC memory (`tera_firmware()`). ROMs `machines/teradrive/bios-27c010.bin` (system and
+  window at CE000h onto the 512 KB ROM or the 68000's address space (the bridge: below). ROMs `machines/teradrive/bios-27c010.bin` (system and
   video BIOS) and `tru-27c800.bin` (font, ROM disk with the Sega menu). The KBC (8042, IBM 1513) is not dumped: generic.
   RAM is 512 KB on board (bank 0) plus a 128 KB, 512 KB or 2 MB card (bank 1): 512, 640, 1024 or 2560 KB; a size
   between is the lower one (`wd76c10_teradrive_banks()`), and a 2 MB card comes first in the address space.
@@ -4581,6 +4579,22 @@ v1aud-dos`, F8 ->
   battery RAM is `nvr\<cartridge>.srm`. Pads are the joystick types `megadrive_3button`/`megadrive_6button`
   (`md_buttons`, no game port added); the keyboard is pad 1 too (`keyboard_pad`). Test cartridge, its generator and the
   rig scripts: `F:\Claude\Beige\Test-Programs\Teradrive`.
+- The Teradrive's bridge, one side at a time (2026-12-24, branch `teradrive-bridge`; report `F:\Claude\Beige\Reports\Teradrive
+  stage 3 - bridge 2026-12-24.md`). 1164h bit 0 stops the 286 (`cpu_hold`, looked at only by `exec386_2386()`: time goes on to
+  the next timer) and lets the 68000 out of reset at 0, which is the ROM's page 21h (offset 43000h, Sega's own firmware: logo,
+  licence check, unlock, reset) or, with bit 1, the cartridge; the 68000 gives the bus back by clearing it. While it is held
+  the PC drives the Mega Drive's chips through the window (1163h bit 1; its words are byte-swapped against the 68000's), and
+  the video and sound chips run on, about 35 ms of host time per emulated s on the i7-12700K. The keyboard is pad 1 only while the
+  68000 has the bus. The front switch is live, not a reset setting: the toolbar's PC / Mega Drive pair
+  (`src/qt/qt_teradrive_switch.cpp`, two buttons on Haiku; only on this machine) changes 1165h bit 0 and resets the machine at
+  once. `BEIGE_TERADRIVE_LOG=1` logs the ports, `=2` the window too. Not there: the 68000 reaching the PC's memory and ports,
+  both processors at once.
+  Hard disk: `teradrive_hdc_device` (`hdc_xta_ps1.c`, 320h, IRQ 14, DMA 3; the Internal controller, fitted only with an XTA
+  disk, since without a drive the BIOS stops with 1790). It is the PS/1's but for status byte 0 bit 5, which this BIOS
+  (E000:1694) wants set. The BIOS knows drive types by geometry: use 921/2/33 (type 35, the Model 3's 30 MB drive). An IDE
+  controller must be a card (the WD76C10LP leaves the IDE ports alone): `xtide_at` with XTIDE 2.x works from Sega's menu;
+  `xtide_at_ps2` (1.1.5) hangs the menu's DOS, because the BIOS's ROM disk becomes drive 81h and that BIOS answers INT 13h
+  AH=8 with its own count.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

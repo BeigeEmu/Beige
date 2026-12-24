@@ -209,6 +209,7 @@ private:
     std::shared_ptr<MediaMenu>     mm;
     QMenu                         *dynarecMenu = nullptr;
     class IOBoardControls         *ioBoard     = nullptr; /* Beige */
+    class TeradriveSwitch         *teraSwitch  = nullptr; /* Beige */
     class UsbManager              *usbManager  = nullptr; /* Beige */
     class PcCardMenu              *pcCardMenu  = nullptr; /* Beige */
     QActionGroup                  *midiOutGroup = nullptr;

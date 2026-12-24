@@ -57,6 +57,8 @@ extern "C" {
 #include <beige/funworld_io.h>
 #include <beige/merit_io.h>
 #include <beige/dolphin_io.h>
+#include <beige/machine.h>
+#include <beige/teradrive.h>
 }
 
 enum : uint32 {
@@ -64,6 +66,8 @@ enum : uint32 {
     MSG_IO_KEY_FIT    = 'dkft',
     MSG_IO_KEY_FILE   = 'dkfl', /* the file panel's "refs" */
     MSG_IO_KEY_REMOVE = 'dkrm',
+    MSG_TERA_MD       = 'dtmd',
+    MSG_TERA_PC       = 'dtpc',
     MSG_PCCARD        = 'dpcc', /* int32 "socket", "card" */
     MSG_MODEM_LINE    = 'dmln', /* int32 "modem", "line" */
     MSG_MODEM_HOST    = 'dmho', /* int32 "modem" */
@@ -227,6 +231,27 @@ haiku_ioboard_toolbar(ToolBarView *bar)
         any = true;
         bar->AddButton(c.icon, c.tip, MSG_IO_LINE + c.line);
     }
+}
+
+/* ---------------------------------------------- the Teradrive's front panel */
+
+int
+haiku_teradrive_switch()
+{
+    return machine_is_teradrive(machine) ? (teradrive_get_panel_switch() ? 2 : 1) : 0;
+}
+
+void
+haiku_teradrive_toolbar(ToolBarView *bar)
+{
+    const int at = haiku_teradrive_switch();
+
+    if (at == 0)
+        return;
+    bar->AddSeparator();
+    bar->AddButton("machine", "Front panel switch: start as a PC (resets the machine)", MSG_TERA_PC);
+    bar->AddButton("cartridge", "Front panel switch: start the cartridge on the Mega Drive (resets the machine)", MSG_TERA_MD);
+    bar->SetButtonMarked((at == 2) ? MSG_TERA_PC : MSG_TERA_MD, true);
 }
 
 /* ---------------------------------------------------------------- PC Cards */
@@ -898,6 +923,12 @@ haiku_device_menu_message(BWindow *window, BMessage *message)
     }
 
     switch (message->what) {
+        case MSG_TERA_MD:
+        case MSG_TERA_PC:
+            /* Already there: a click on that side moves nothing. */
+            if (haiku_teradrive_switch() == ((message->what == MSG_TERA_PC) ? 1 : 2))
+                teradrive_set_panel_switch(message->what == MSG_TERA_PC);
+            return true;
         case MSG_IO_KEY_FIT:
             {
                 static BFilePanel *panel = nullptr;

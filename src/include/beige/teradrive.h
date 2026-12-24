@@ -21,4 +21,9 @@
 extern const device_t teradrive_bus_switch_device;
 #endif
 
+/* The front panel's switch: 1 = PC, 0 = Mega Drive.  Throwing it resets the
+   machine, as on the real one, and is kept in the machine's settings. */
+extern int  teradrive_get_panel_switch(void);
+extern void teradrive_set_panel_switch(int pc);
+
 #endif /*EMU_TERADRIVE_H*/

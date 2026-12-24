@@ -833,8 +833,10 @@ void
 MainWindow::UpdateIoBoard(bool rebuild)
 {
     const bool present = haiku_ioboard_present();
-    if (!rebuild && (present == (io_menu != nullptr)))
+    const int  tera    = haiku_teradrive_switch();
+    if (!rebuild && (present == (io_menu != nullptr)) && (tera == tera_switch))
         return;
+    tera_switch = tera;
 
     if (present && (io_menu == nullptr)) {
         io_menu = new BMenu("I/O Board");
@@ -850,6 +852,7 @@ MainWindow::UpdateIoBoard(bool rebuild)
         tool_bar->AddSeparator();
         haiku_ioboard_toolbar(tool_bar);
     }
+    haiku_teradrive_toolbar(tool_bar);
 }
 
 void

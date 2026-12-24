@@ -1093,6 +1093,9 @@ extern void cpu_dr7_update(void);
    instruction or interrupt runs while it is set. */
 extern int  cpu_pentium_f00f;
 extern int  cpu_bus_hung;
+/* The 286's HOLD pin: another processor has the bus (the Teradrive's 68000).
+   Only exec386_2386() looks at it, after each instruction. */
+extern int  cpu_hold;
 extern int  cpu_family_has_f00f(const cpu_family_t *family, int cpu);
 /* Beige: a processor that can be one of two (cpu_smp.c). */
 extern int  cpu_smp_cpu_type_capable(const cpu_family_t *family, int cpu);

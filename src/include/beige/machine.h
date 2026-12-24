@@ -1933,6 +1933,7 @@ extern int             machine_ps1_m2133_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern void            ps1_hdc_inform(void *, uint8_t *);
 extern const device_t  ps1_hdc_device;
+extern const device_t  teradrive_hdc_device;
 extern const device_t  ps2_m25_hdc_device;
 #endif
 
