@@ -52,6 +52,7 @@ int cpu_debug_regs_486 = 0;
 int cpu_pentium_f00f = 0;
 int cpu_bus_hung     = 0;
 int cpu_hold         = 0;
+uint64_t (*cpu_hold_run)(void) = NULL;
 
 
 

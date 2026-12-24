@@ -123,8 +123,11 @@ svga_set_override(svga_t *svga, int val)
     xga_t     *xga = (xga_t *) svga->xga;
     uint8_t    ret_poll = 0;
 
-    if (svga->override && !val)
+    if (svga->override && !val) {
         svga->fullchange = svga->monitor->mon_changeframecount;
+        /* The other picture is over the lines the core keeps. */
+        vgacore_invalidate(svga);
+    }
 
     svga->override = val;
 
