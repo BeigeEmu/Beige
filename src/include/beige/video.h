@@ -195,6 +195,8 @@ typedef struct monitor_t {
     /* Set by the device when a refresh rate means nothing for its display. */
     atomic_bool              mon_hide_refresh_rate;
     struct blit_data_struct *mon_blit_data_ptr;
+    /* Beige: another display that shows what this one does; video_monitor_mirror(). */
+    struct monitor_t        *mon_mirror;
 } monitor_t;
 
 typedef struct monitor_settings_t {
@@ -219,6 +221,9 @@ extern monitor_t *video_monitor_pending;
 extern int video_monitor_id(const monitor_t *monitor);
 extern monitor_t *video_monitor_by_id(int id);
 extern void video_monitor_for_each(void (*callback)(monitor_t *monitor, void *priv), void *priv);
+/* Beige: let one display show the pictures of another from now on, its last one
+   at once; mirror NULL ends it.  On the CPU thread. */
+extern void video_monitor_mirror(monitor_t *monitor, monitor_t *mirror);
 extern monitor_settings_t monitor_primary_settings;
 extern monitor_settings_t *config_get_monitor_settings(int id);
 /* Settings kept under a name instead of a display number. */

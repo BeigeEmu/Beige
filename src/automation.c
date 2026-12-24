@@ -3030,6 +3030,44 @@ handle_request(char *line)
         thread_release_mutex(frame_mutex);
         if (!ok)
             respond_error(frame_buf ? "could not write file" : "no frame rendered yet");
+    } else if (!strcmp(argv[0], "monshot") && (argc >= 3)) {
+        /* monshot <n> <path>: as screenshot, of display n (0 is the main window's). */
+        monitor_t *mon = video_monitor_by_id(atoi(argv[1]));
+        int        x;
+        int        y;
+        int        w;
+        int        h;
+
+        video_get_blit_rect_monitor(mon, &x, &y, &w, &h);
+        if ((mon == NULL) || (w <= 0) || (h <= 0) || ((x + w) > mon->target_buffer->w) || ((y + h) > mon->target_buffer->h))
+            respond_error(mon ? "no frame rendered yet" : "no such display");
+        else {
+            uint32_t *main_buf;
+            int       main_w;
+            int       main_h;
+            int       ok;
+
+            thread_wait_mutex(frame_mutex);
+            main_buf  = frame_buf;
+            main_w    = frame_w;
+            main_h    = frame_h;
+            frame_buf = malloc((size_t) w * h * sizeof(uint32_t));
+            for (int row = 0; row < h; row++)
+                memcpy(&frame_buf[row * w], &mon->target_buffer->line[y + row][x], w * sizeof(uint32_t));
+            frame_w = w;
+            frame_h = h;
+            ok      = write_png(rest[2]);
+            free(frame_buf);
+            frame_buf = main_buf;
+            frame_w   = main_w;
+            frame_h   = main_h;
+            thread_release_mutex(frame_mutex);
+            resp.len = 0;
+            if (ok)
+                sb_printf(&resp, "{\"ok\":true,\"w\":%d,\"h\":%d,\"name\":\"%s\"}", w, h, mon->name);
+            else
+                respond_error("could not write file");
+        }
     } else if (!strcmp(argv[0], "record") && (argc >= 2)) {
         /* record start <interval_ms> [<dir>] | record stop | record pull [<max_frames>] */
         if (!strcmp(argv[1], "stop")) {

@@ -1,7 +1,7 @@
 /*
  * Beige  A fork of 86Box with extra features.
  *
- *             The PC / Mega Drive switch on the Sega Teradrive's front panel, in
+ *             The Sega Teradrive's PC / Mega Drive and VIDEO / RGB switches, in
  *             the toolbar while that is the machine.
  *
  *             Released under the GNU General Public License version 2 or
@@ -30,6 +30,8 @@ private:
     QAction     *action;
     QToolButton *pc;
     QToolButton *megaDrive;
+    QToolButton *video;
+    QToolButton *rgb;
 
     void flip(bool toPc);
 };

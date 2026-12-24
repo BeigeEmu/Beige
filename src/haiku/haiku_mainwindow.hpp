@@ -90,7 +90,7 @@ private:
     void ToggleOsd();
     void Tick();
     void UpdateIoBoard(bool rebuild);
-    int  tera_switch = 0; /* the Teradrive's switch, as the tool bar has it */
+    int  tera_switch = 0; /* the Teradrive's switches, as the tool bar has them */
     void RefreshMonitorMenu();
     void MainMonitorChanged();
 

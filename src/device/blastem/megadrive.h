@@ -100,8 +100,14 @@ extern void         megadrive_hold(megadrive_t *md, int on);
 extern int          megadrive_bus_read(megadrive_t *md, uint32_t addr, int word, uint16_t *val, uint32_t *wait);
 extern int          megadrive_bus_write(megadrive_t *md, uint32_t addr, int word, uint16_t val, uint32_t *wait);
 
-/* Run for that many cycles of the master clock. */
-extern void         megadrive_run(megadrive_t *md, uint32_t mclks);
+/* The host's processor runs as well: the 68000 goes on with that clock in Hz,
+   and of the host only AE0000h-AE0003h (and unlock()) is left; the rest of it
+   does not answer.  The host may do so in write(). */
+extern void         megadrive_dual(megadrive_t *md, int on, uint32_t clock);
+
+/* Run for that many cycles of the master clock.  Returns how many of them it did
+   not, because megadrive_dual() was called in between. */
+extern uint32_t     megadrive_run(megadrive_t *md, uint32_t mclks);
 
 /* How far it is past (or before) the end of the last megadrive_run(), or of the
    one that is under way: for the host's functions. */

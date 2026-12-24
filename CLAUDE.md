@@ -4600,9 +4600,22 @@ v1aud-dos`, F8 ->
   window reach it as well. Time: `cpu_hold_run()` (`tera_hold_run()`) lets the Mega Drive run up to 2 ms ahead of the held
   286, and each access first moves the PC's TSC and timers up to the 68000 (`tera_pc_time()`), so that timers, retrace and
   interrupt requests are seen to the cycle; never go back to running it behind the PC. The waits (`HOST_DELAY`,
-  `TERA_IO_WAIT`) are not measured on a machine, nor is DMA from PC memory without waits. Not there: both processors at once.
+  `TERA_IO_WAIT`) are not measured on a machine, nor is DMA from PC memory without waits.
   Leaving `svga_set_override()` invalidates the VGA core's kept lines, or the other picture's stay on the screen.
   Tests: `F:\Claude\Beige\Test-Programs\Teradrive\stage4`.
+- The Teradrive's both processors at once, TV and back switch (2026-12-24, branch `teradrive-both`; report
+  `F:\Claude\Beige\Reports\Teradrive stage 5 - both at once and the TV 2026-12-24.md`). 1164h bits 1 and 3 (8Ah: F2 held at
+  power-on with the back switch on RGB) run both, whatever bit 0 says; going between that and the 68000 alone resets nothing.
+  The 68000 then reaches of the PC only AE0000h-AE0003h (AE0001h and 1163h: two handshake bits each way), the rest gives no
+  DTACK and stops it; the 286's window times out. The 68000 runs at the 286's clock (`megadrive_dual()`, 10 MHz as Japanese
+  Wikipedia has it; only the 68000, an assumption): BlastEm's divisor is whole, so it alternates 5 and 6 a quarter line
+  (`md_dual_clock()`). `megadrive_run()` returns what it did not run when the 68000 itself switches to both.
+  TV: a second monitor (`video_monitor_create_named()`, settings name "Teradrive TV") in View > Non-primary monitors, made
+  and closed while the machine runs (`teradrive_set_tv()`, on the CPU thread; `tv` in the bus switch's section). RGB: the
+  Mega Drive's picture always; VIDEO: what the VGA connector has, through `video_monitor_mirror()` at any line rate (a real
+  TV shows only the 15 kHz modes; the BIOS picks 200-line modes there). 1165h bit 2 is the switch. All three (front, back,
+  TV) are controls, not device options: there is no "Start as". Automation `monshot <n> <path>` takes a second display's picture.
+  RetroSwim's C "hello" cartridge puts the VGA back on the monitor by itself (1164h = 83h). Tests: `Test-Programs\Teradrive\stage5`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.

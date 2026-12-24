@@ -40,6 +40,13 @@
 #define MCLKS_PER_Z80         15
 #define MCLKS_PER_PSG         (MCLKS_PER_Z80 * 16)
 #define Z80_INT_PULSE_MCLKS   2573 /* measured value is ~171.5 Z80 clocks */
+/* Both processors at once: how long the 68000 keeps one of the two whole
+   divisors around its real one. */
+#define DUAL_SLICE            (MCLKS_LINE / 4)
+
+/* One cycle of the 68000's clock as it runs now */
+#define MCLKS_68K_NOW(md)     ((md)->m68k_opts.gen.clock_divider)
+
 #define MAX_SOUND_CYCLES      (MCLKS_PER_YM * OPN2_NUM_OPERATORS * 6 * 4)
 #define REFRESH_INTERVAL      (128 * MCLKS_PER_68K)
 #define REFRESH_DELAY         (2 * MCLKS_PER_68K)
@@ -50,7 +57,7 @@
 
 /* What an access to the Teradrive's side takes at least longer than one to
    memory of its own.  Not measured. */
-#define HOST_DELAY            (3 * MCLKS_PER_68K)
+#define HOST_DELAY(md)        (3 * MCLKS_68K_NOW(md))
 
 #define VERSION_REG           0x20 /* Japanese, 60 Hz, nothing on the expansion port, no version */
 
@@ -113,9 +120,16 @@ struct megadrive_t {
     const megadrive_host_t *host;
     uint8_t         held;        /* the 68000 is in reset */
     uint8_t         cart_hidden; /* the host is at 0, not the cartridge */
+    uint8_t         wind_back;   /* a picture ended: the counters may be wound back */
+    uint8_t         dual;        /* the PC runs too: out of reach, and gives the 68000 its clock */
+    uint8_t         yield;       /* the run under way ends at held_cycle */
+    uint8_t         in_run;      /* inside megadrive_run() */
+    double          dual_mclks;  /* master clocks to one of the 68000's then */
+    double          dual_error;  /* what the slices so far took too long */
     uint8_t         running;     /* inside m68k_execute()... */
     uint32_t        exec_target; /* ...which ends here */
     uint32_t        held_cycle;
+    uint32_t        yield_at;
     uint16_t        lock[2];     /* A14000h */
 
     uint16_t        pad_state[2];
@@ -337,14 +351,14 @@ static void
 md_refresh_free_access(megadrive_t *md)
 {
     m68k_context *m68k   = md->m68k;
-    uint32_t      before = m68k->cycles - 4 * MCLKS_PER_68K;
+    uint32_t      before = m68k->cycles - 4 * MCLKS_68K_NOW(md);
 
     if (before < md->last_sync_cycle)
         return;
 
     m68k->cycles += md_refresh_advance(md, before - md->last_sync_cycle);
     md->last_sync_cycle = m68k->cycles;
-    md->refresh_counter = (md->refresh_counter + 4 * MCLKS_PER_68K) % REFRESH_INTERVAL;
+    md->refresh_counter = (md->refresh_counter + 4 * MCLKS_68K_NOW(md)) % REFRESH_INTERVAL;
 }
 
 /* After it: the counter ran on */
@@ -415,6 +429,17 @@ md_next_stop(megadrive_t *md)
     if (m68k->should_return)
         m68k->sync_cycle = m68k->cycles;
 
+    /* The 286 looks at the handshake bits meanwhile: stop on time, and change
+       divisors often. */
+    if (md->dual && md->in_run) {
+        uint32_t end = m68k->cycles + DUAL_SLICE;
+
+        if (end > md->run_until)
+            end = md->run_until;
+        if (end < m68k->sync_cycle)
+            m68k->sync_cycle = end;
+    }
+
     m68k->target_cycle = m68k->int_cycle < m68k->sync_cycle ? m68k->int_cycle : m68k->sync_cycle;
     /* A change of the status register can bring an interrupt from the past. */
     if (m68k->target_cycle < m68k->cycles)
@@ -483,19 +508,22 @@ md_sync(m68k_context *m68k, uint32_t address)
 
     if (md->vdp->frame != md->last_frame) {
         md->last_frame = md->vdp->frame;
-        if (cycles > MAX_NO_ADJUST) {
-            uint32_t deduction = cycles - ADJUST_BUFFER;
+        md->wind_back  = cycles > MAX_NO_ADJUST;
+    }
+    /* Not while m68k_execute() counts up to where it ends. */
+    if (md->wind_back && !md->running) {
+        const uint32_t deduction = cycles - ADJUST_BUFFER;
 
-            vdp_adjust_cycles(md->vdp, deduction);
-            for (int i = 0; i < 3; i++)
-                io_adjust_cycles(&md->io.ports[i], cycles, deduction);
-            m68k->cycles -= deduction;
-            z80_adjust_cycles(md->z80, deduction);
-            ym_adjust_cycles(md->ym, deduction);
-            md->psg->cycles -= deduction;
-            md->last_sync_cycle -= deduction;
-            md->run_until -= deduction;
-        }
+        md->wind_back = 0;
+        vdp_adjust_cycles(md->vdp, deduction);
+        for (int i = 0; i < 3; i++)
+            io_adjust_cycles(&md->io.ports[i], cycles, deduction);
+        m68k->cycles -= deduction;
+        z80_adjust_cycles(md->z80, deduction);
+        ym_adjust_cycles(md->ym, deduction);
+        md->psg->cycles -= deduction;
+        md->last_sync_cycle -= deduction;
+        md->run_until -= deduction;
     }
 
     md->frame_end = m68k->sync_cycle = vdp_cycles_to_frame_end(md->vdp);
@@ -516,7 +544,7 @@ md_int_ack(m68k_context *m68k)
 
     /* Interrupts are acknowledged with VPA, a slow 6800 cycle: 9 to 18 cycles
        have been measured, of which the processor has counted 4. */
-    m68k->cycles += 5 + ((m68k->cycles / MCLKS_PER_68K) % 10);
+    m68k->cycles += 5 + ((m68k->cycles / MCLKS_68K_NOW(md)) % 10);
 
     return m68k;
 }
@@ -525,11 +553,12 @@ md_int_ack(m68k_context *m68k)
 static void
 md_wait_vdp(megadrive_t *md)
 {
-    uint32_t diff = md->vdp->cycles - md->m68k->cycles;
-    uint32_t wait = diff / MCLKS_PER_68K * MCLKS_PER_68K;
+    const uint32_t clock = MCLKS_68K_NOW(md);
+    uint32_t       diff  = md->vdp->cycles - md->m68k->cycles;
+    uint32_t       wait  = diff / clock * clock;
 
     if (wait < diff)
-        wait += MCLKS_PER_68K;
+        wait += clock;
     md->m68k->cycles += wait;
 }
 
@@ -543,7 +572,7 @@ md_host_read(megadrive_t *md, uint32_t addr, int word)
     if (md->held && md->running)
         return 0xffff; /* the prefetch of an instruction that ended its run */
 
-    md->m68k->cycles += HOST_DELAY;
+    md->m68k->cycles += HOST_DELAY(md);
     ret = md->host->read(addr, word, &wait, md->priv);
     md->m68k->cycles += wait;
 
@@ -558,7 +587,7 @@ md_host_write(megadrive_t *md, uint32_t addr, uint16_t value, int word)
     if (md->held && md->running)
         return;
 
-    md->m68k->cycles += HOST_DELAY;
+    md->m68k->cycles += HOST_DELAY(md);
     md->host->write(addr, value, word, &wait, md->priv);
     /* It may have ended the run, which moved the time. */
     if (!md->held)
@@ -570,6 +599,8 @@ md_host_at(const megadrive_t *md, uint32_t addr)
 {
     if (md->host == NULL)
         return 0;
+    if (md->dual)
+        return (addr & 0xfffffc) == 0xae0000;
     if (addr < 0x800000)
         return md->cart_hidden;
 
@@ -591,6 +622,9 @@ read_dma_value(uint32_t address)
        reads, has not been measured. */
     if (md_host_at(md, address))
         return md->host->read(address, 1, NULL, md->priv);
+    /* Out of reach while the PC runs as well; the VDP does not ask for an answer. */
+    if (md->dual && (address >= 0xb00000) && (address < 0xc00000))
+        return 0xffff;
 
     return read_word(address, (void **) md->m68k->mem_pointers, &md->m68k->opts->gen, md->m68k);
 }
@@ -723,7 +757,7 @@ md_vdp_readw(uint32_t port, void *priv)
 
     before = m68k->cycles;
     if (port < 4) {
-        ret = vdp_data_port_read(md->vdp, &m68k->cycles, MCLKS_PER_68K);
+        ret = vdp_data_port_read(md->vdp, &m68k->cycles, MCLKS_68K_NOW(md));
         md_vdp_dead(md);
     } else if (port < 8)
         ret = vdp_control_port_read(md->vdp);
@@ -759,7 +793,7 @@ static void
 md_z80_arbitrate(megadrive_t *md)
 {
     md->z80->cycles += 3 * MCLKS_PER_Z80;
-    md->m68k->cycles += 8 * MCLKS_PER_68K;
+    md->m68k->cycles += 8 * MCLKS_68K_NOW(md);
 }
 
 static void *
@@ -933,7 +967,7 @@ md_io_writeb_common(megadrive_t *md, uint32_t addr, uint8_t value)
     uint32_t      area;
 
     if (addr < 0x10000) {
-        cycles = (m68k->cycles += MCLKS_PER_68K);
+        cycles = (m68k->cycles += MCLKS_68K_NOW(md));
         if (z80_get_busack(md->z80, cycles)) {
             addr &= 0x7fff;
             if (addr < 0x4000)
@@ -1025,7 +1059,7 @@ md_io_readb(uint32_t addr, void *priv)
     md_refresh_free_access(md);
 
     if (addr < 0x10000) {
-        m68k->cycles += MCLKS_PER_68K;
+        m68k->cycles += MCLKS_68K_NOW(md);
         if (z80_get_busack(md->z80, m68k->cycles)) {
             uint32_t local = addr & 0x7fff;
 
@@ -1224,9 +1258,9 @@ md_unused_refresh(megadrive_t *md)
 {
     m68k_context *m68k = md->m68k;
 
-    md->refresh_counter += m68k->cycles - 4 * MCLKS_PER_68K - md->last_sync_cycle;
+    md->refresh_counter += m68k->cycles - 4 * MCLKS_68K_NOW(md) - md->last_sync_cycle;
     m68k->cycles += REFRESH_DELAY * (md->refresh_counter / REFRESH_INTERVAL);
-    md->refresh_counter = (md->refresh_counter + 4 * MCLKS_PER_68K) % REFRESH_INTERVAL;
+    md->refresh_counter = (md->refresh_counter + 4 * MCLKS_68K_NOW(md)) % REFRESH_INTERVAL;
     md->last_sync_cycle = m68k->cycles;
 }
 
@@ -1399,6 +1433,8 @@ megadrive_reset(megadrive_t *md)
     md->sram_ctl              = 0;
     md->held                  = md->host != NULL;
     md->cart_hidden           = md->held;
+    md->yield                 = 0;
+    megadrive_dual(md, 0, 0);
     md->lock[0] = md->lock[1] = 0;
     for (int i = 0; i < CART_PAGES; i++)
         md->bank[i] = i;
@@ -1464,6 +1500,39 @@ megadrive_hold(megadrive_t *md, int on)
         md_freeze(md, "start at", m68k->pc);
 }
 
+void
+megadrive_dual(megadrive_t *md, int on, uint32_t clock)
+{
+    if (md->dual == !!on)
+        return;
+
+    md->dual                        = !!on;
+    md->dual_mclks                  = on ? ((double) MD_CLOCK / clock) : 0.0;
+    md->dual_error                  = 0.0;
+    md->m68k_opts.gen.clock_divider = on ? (uint32_t) md->dual_mclks : MCLKS_PER_68K;
+
+    /* From one of the 68000's instructions, while it was ahead of the PC: it
+       goes on once the PC is there too. */
+    if (on && md->running && !md->held && !md->yield) {
+        md->yield      = 1;
+        md->held_cycle = md->m68k->cycles;
+        if (md->m68k->cycles < md->exec_target)
+            md->m68k->cycles = md->exec_target;
+        md->yield_at = md->m68k->cycles;
+    }
+}
+
+/* Its real clock is no whole part of the master clock: take the divisor below
+   or above it, whichever makes up for the time so far. */
+static void
+md_dual_clock(megadrive_t *md, uint32_t start)
+{
+    const uint32_t low = (uint32_t) md->dual_mclks;
+
+    md->dual_error += (double) (md->m68k->cycles - start) * (1.0 - (md->dual_mclks / MCLKS_68K_NOW(md)));
+    md->m68k_opts.gen.clock_divider = (md->dual_error > 0.0) ? low : (low + 1);
+}
+
 /* Something stuck there is the PC's trouble alone. */
 static int
 md_bus_end(megadrive_t *md, uint8_t frozen, uint32_t *wait)
@@ -1484,7 +1553,7 @@ megadrive_bus_read(megadrive_t *md, uint32_t addr, int word, uint16_t *val, uint
 
     md_current = md;
     md->frozen = 0;
-    m68k->cycles += 4 * MCLKS_PER_68K;
+    m68k->cycles += 4 * MCLKS_68K_NOW(md);
     if (word)
         *val = read_word(addr, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
     else
@@ -1501,7 +1570,7 @@ megadrive_bus_write(megadrive_t *md, uint32_t addr, int word, uint16_t val, uint
 
     md_current = md;
     md->frozen = 0;
-    m68k->cycles += 4 * MCLKS_PER_68K;
+    m68k->cycles += 4 * MCLKS_68K_NOW(md);
     if (word)
         write_word(addr, val, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
     else
@@ -1510,13 +1579,15 @@ megadrive_bus_write(megadrive_t *md, uint32_t addr, int word, uint16_t val, uint
     return md_bus_end(md, frozen, wait);
 }
 
-void
+uint32_t
 megadrive_run(megadrive_t *md, uint32_t cycles)
 {
     m68k_context *m68k = md->m68k;
+    uint32_t      left = 0;
 
     md_current = md;
     md->run_until += cycles;
+    md->in_run = 1;
 
     /* It stops when it can by itself, at most a line late (or a DMA transfer),
        and owes that to the next call: how often this is called then makes no
@@ -1529,15 +1600,33 @@ megadrive_run(megadrive_t *md, uint32_t cycles)
             m68k->cycles += (left > MCLKS_LINE) ? MCLKS_LINE : left;
             md_sync(m68k, 0);
         } else {
+            uint32_t start;
+
             md_sync(m68k, 0);
+            start           = m68k->cycles;
             md->exec_target = m68k->target_cycle;
             md->running     = 1;
             m68k_execute(m68k, md->exec_target);
             md->running = 0;
             if (md->held)
                 m68k->cycles = md->held_cycle;
+            else if (md->yield)
+                m68k->cycles -= md->yield_at - md->held_cycle;
+            if (md->last_sync_cycle > m68k->cycles)
+                md->last_sync_cycle = m68k->cycles;
+            if (md->yield) {
+                md->yield = 0;
+                if (!md->held && (m68k->cycles < md->run_until)) {
+                    left          = md->run_until - m68k->cycles;
+                    md->run_until = m68k->cycles;
+                }
+            } else if (md->dual)
+                md_dual_clock(md, start);
         }
     }
+    md->in_run = 0;
+
+    return left;
 }
 
 int32_t

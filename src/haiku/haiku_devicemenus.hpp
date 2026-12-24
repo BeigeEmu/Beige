@@ -34,8 +34,8 @@ bool haiku_ioboard_present();
 void haiku_ioboard_fill(BMenu *menu);
 void haiku_ioboard_toolbar(ToolBarView *bar);
 
-/* The Teradrive's front panel switch: 0 on another machine, 1 on Mega Drive,
-   2 on PC; and its two tool bar buttons. */
+/* The Teradrive's switches: 0 on another machine, else 1 with 2 for the front
+   panel's on PC and 4 for the back's on RGB; and their tool bar buttons. */
 int  haiku_teradrive_switch();
 void haiku_teradrive_toolbar(ToolBarView *bar);
 

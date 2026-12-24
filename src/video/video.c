@@ -468,11 +468,64 @@ blit_thread(void *param)
     }
 }
 
+/* Beige: a picture for the display that repeats this one's */
+static void
+video_mirror_blit(int x, int y, int w, int h, const monitor_t *monitor)
+{
+    monitor_t      *mirror = monitor->mon_mirror;
+    const bitmap_t *in     = monitor->target_buffer;
+    bitmap_t       *out    = mirror->target_buffer;
+
+    if ((x < 0) || (y < 0) || (x >= in->w) || (y >= in->h))
+        return;
+    w = MIN(w, in->w - x);
+    h = MIN(h, in->h - y);
+
+    video_wait_for_buffer_monitor(mirror);
+    for (int row = y; row < (y + h); row++)
+        memcpy(&out->line[row][x], &in->line[row][x], w * sizeof(uint32_t));
+
+    mirror->mon_overscan_x = monitor->mon_overscan_x;
+    mirror->mon_overscan_y = monitor->mon_overscan_y;
+    if ((mirror->mon_unscaled_size_x != monitor->mon_unscaled_size_x) ||
+        (mirror->mon_efscrnsz_y != monitor->mon_efscrnsz_y) || mirror->mon_force_resize) {
+        mirror->mon_force_resize = 0;
+        set_screen_size_monitor(monitor->mon_unscaled_size_x, monitor->mon_efscrnsz_y, mirror);
+    }
+    mirror->mon_xsize     = monitor->mon_xsize;
+    mirror->mon_ysize     = monitor->mon_ysize;
+    mirror->mon_res_x     = monitor->mon_res_x;
+    mirror->mon_res_y     = monitor->mon_res_y;
+    mirror->mon_bpp       = monitor->mon_bpp;
+    mirror->mon_interlace = monitor->mon_interlace;
+    mirror->mon_dpms      = monitor->mon_dpms;
+    video_blit_memtoscreen_monitor(x, y, w, h, mirror);
+}
+
+void
+video_monitor_mirror(monitor_t *monitor, monitor_t *mirror)
+{
+    const blit_data_t *blit = monitor->mon_blit_data_ptr;
+
+    if (monitor->mon_mirror == mirror)
+        return;
+
+    monitor->mon_mirror = mirror;
+    if (mirror != NULL) {
+        mirror->mon_force_resize = 1;
+        if ((blit->w > 0) && (blit->h > 0))
+            video_mirror_blit(blit->x, blit->y, blit->w, blit->h, monitor);
+    }
+}
+
 void
 video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *monitor)
 {
     if ((w <= 0) || (h <= 0))
         return;
+
+    if (monitor->mon_mirror)
+        video_mirror_blit(x, y, w, h, monitor);
 
     MTR_BEGIN("video", "video_blit_memtoscreen");
     video_wait_for_blit_monitor(monitor);
@@ -1032,6 +1085,10 @@ video_monitor_close(monitor_t *monitor)
     while (*link != data)
         link = &(*link)->next;
     *link = data->next;
+    for (blit_data_t *other = monitor_list; other; other = other->next) {
+        if (other->monitor->mon_mirror == monitor)
+            other->monitor->mon_mirror = NULL;
+    }
     thread_release_mutex(monitor_mutex);
 
     ui_deinit_monitor(monitor);

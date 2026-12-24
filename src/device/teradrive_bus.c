@@ -45,6 +45,7 @@
 #include <beige/io.h>
 #include <beige/mem.h>
 #include <beige/rom.h>
+#include <beige/runctl.h>
 #include <beige/timer.h>
 #include <beige/cartridge.h>
 #include <beige/gameport.h>
@@ -99,6 +100,8 @@ typedef struct tera_bus_t {
     uint8_t timeout;
     uint8_t md_ctl;   /* AE0001h */
     uint8_t pc_bank;  /* AE0003h: what of the PC's memory is at B00000h, >> 20 */
+    uint8_t md_free;  /* the 68000 is out of reset... */
+    uint8_t both;     /* ...and the 286 runs too */
     uint8_t pc_cycle; /* one side is on the other's bus */
     uint8_t in_run;   /* inside megadrive_run() */
     uint8_t on_bus;   /* ...with the 286 held and nothing else going on */
@@ -110,6 +113,7 @@ typedef struct tera_bus_t {
     megadrive_t *md;
     int          md_running;
     int          md_video;
+    monitor_t   *tv;           /* on the VIDEO output, if there is one */
     int          keyboard_pad;
     int          pad_buttons;  /* what is plugged in, -1: not yet known */
     int          save_ticks;
@@ -124,6 +128,14 @@ static tera_bus_t *tera_held;
 /* The MD/PC switch on the front panel: 1 = PC.  The user can throw it at any
    time, which resets the machine; the BIOS and the firmware then look at it. */
 static atomic_int tera_panel_pc = 1;
+
+/* The VIDEO/RGB switch on the back.  RGB: the VIDEO output has the Mega Drive's
+   picture, whatever the VGA connector has.  VIDEO: it has the same picture as
+   the VGA connector, and the BIOS sets video modes a TV can show. */
+static atomic_int tera_back_rgb = 1;
+
+/* Whether a TV is plugged into the VIDEO output */
+static atomic_int tera_tv_there = 0;
 
 /* BEIGE_TERADRIVE_LOG=1 logs the ports and who has the bus, 2 every access
    through the window to the 68000's side as well. */
@@ -262,16 +274,14 @@ tera_pads(tera_bus_t *dev)
 /* A picture from the VDP, every pixel twice in both directions; of an
    interlaced one, every other line. */
 static void
-tera_frame(const megadrive_frame_t *frame, void *priv)
+tera_draw(monitor_t *mon, const megadrive_frame_t *frame)
 {
-    const tera_bus_t *dev  = (tera_bus_t *) priv;
-    monitor_t        *mon  = svga_get_pri()->monitor;
-    const int         left = enable_overscan ? 0 : frame->x;
-    const int         top  = enable_overscan ? 0 : frame->y;
-    const int         w    = enable_overscan ? frame->width : frame->w;
-    const int         h    = enable_overscan ? frame->height : frame->h;
+    const int left = enable_overscan ? 0 : frame->x;
+    const int top  = enable_overscan ? 0 : frame->y;
+    const int w    = enable_overscan ? frame->width : frame->w;
+    const int h    = enable_overscan ? frame->height : frame->h;
 
-    if (!dev->md_video || (w <= 0) || (h <= 0))
+    if ((w <= 0) || (h <= 0))
         return;
 
     video_wait_for_buffer_monitor(mon);
@@ -293,11 +303,79 @@ tera_frame(const megadrive_frame_t *frame, void *priv)
             video_force_resize_set_monitor(0, mon);
     }
     video_blit_memtoscreen_monitor(0, 0, mon->mon_xsize, mon->mon_ysize, mon);
-    frames++;
 
     mon->mon_res_x = frame->w;
     mon->mon_res_y = frame->interlace ? (frame->h * 2) : frame->h;
     mon->mon_bpp   = 9;
+}
+
+/* The VGA on the board, before the switch; not there when a card is used. */
+static svga_t *
+tera_vga(void)
+{
+    return (gfxcard[0] == VID_INTERNAL) ? svga_get_pri() : NULL;
+}
+
+static void
+tera_frame(const megadrive_frame_t *frame, void *priv)
+{
+    const tera_bus_t *dev = (tera_bus_t *) priv;
+
+    if (dev->md_video) {
+        tera_draw(svga_get_pri()->monitor, frame);
+        frames++;
+    }
+    /* On VIDEO the TV has what the VGA's monitor has, see tera_tv_source(). */
+    if ((dev->tv != NULL) && (atomic_load(&tera_back_rgb) || ((tera_vga() == NULL) && (dev->sw & TERA_SW_VIDEO))))
+        tera_draw(dev->tv, frame);
+}
+
+static void
+tera_black(monitor_t *mon)
+{
+    if ((mon->mon_xsize <= 0) || (mon->mon_ysize <= 0))
+        return;
+
+    video_wait_for_buffer_monitor(mon);
+    for (int y = 0; (y < mon->mon_ysize) && (y < mon->target_buffer->h); y++)
+        memset(mon->target_buffer->line[y], 0, MIN(mon->mon_xsize, mon->target_buffer->w) * sizeof(uint32_t));
+    video_blit_memtoscreen_monitor(0, 0, mon->mon_xsize, mon->mon_ysize, mon);
+}
+
+/* The TV is plugged in or taken away, at any time */
+static void
+tera_tv_plug(tera_bus_t *dev)
+{
+    const int there = atomic_load(&tera_tv_there);
+
+    if (there && (dev->tv == NULL)) {
+        dev->tv = video_monitor_create_named(VIDEO_MONITOR_VIDEO, TERADRIVE_TV_SETTINGS);
+        video_monitor_set_name(dev->tv, TERADRIVE_TV_NAME);
+        video_inform_card(NULL, NULL, VIDEO_FLAG_TYPE_SPECIAL, dev->tv);
+    } else if (!there && (dev->tv != NULL)) {
+        video_monitor_close(dev->tv);
+        dev->tv = NULL;
+    }
+}
+
+/* After a change of the switch on the back, or a reset */
+static void
+tera_tv_source(tera_bus_t *dev)
+{
+    svga_t *svga = tera_vga();
+
+    if (dev->tv == NULL)
+        return;
+
+    if (svga != NULL)
+        video_monitor_mirror(svga->monitor, atomic_load(&tera_back_rgb) ? NULL : dev->tv);
+    if ((svga == NULL) || atomic_load(&tera_back_rgb)) {
+        /* Until the Mega Drive's next picture */
+        dev->tv->mon_interlace = 0;
+        dev->tv->mon_dpms      = 0;
+        video_force_resize_set_monitor(1, dev->tv);
+        tera_black(dev->tv);
+    }
 }
 
 /* Bring the Mega Drive up to that many cycles of its clock after its start.
@@ -311,7 +389,8 @@ tera_md_run(tera_bus_t *dev, uint64_t clocks)
 
         dev->md_cycles = clocks;
         dev->in_run    = 1;
-        megadrive_run(dev->md, todo);
+        /* What it leaves is for later: the 68000 has let the 286 go meanwhile. */
+        dev->md_cycles -= megadrive_run(dev->md, todo);
         dev->in_run = 0;
     }
 }
@@ -444,25 +523,34 @@ tera_md_start(tera_bus_t *dev)
 static void
 tera_md_video(tera_bus_t *dev, int on)
 {
-    svga_t    *svga = svga_get_pri();
-    monitor_t *mon;
+    svga_t *svga = tera_vga();
 
     /* The switch is behind the VGA on the board. */
-    if ((on == dev->md_video) || (gfxcard[0] != VID_INTERNAL) || (svga == NULL))
+    if ((on == dev->md_video) || (svga == NULL))
         return;
 
     tera_log("Teradrive: monitor on the %s\n", on ? "Mega Drive" : "VGA");
-    mon           = svga->monitor;
     dev->md_video = on;
     svga_set_override(svga, on);
 
     /* Nothing replaces the VGA's picture until the 68000 runs. */
-    if (on && (mon->mon_xsize > 0) && (mon->mon_ysize > 0)) {
-        video_wait_for_buffer_monitor(mon);
-        for (int y = 0; (y < mon->mon_ysize) && (y < mon->target_buffer->h); y++)
-            memset(mon->target_buffer->line[y], 0, MIN(mon->mon_xsize, mon->target_buffer->w) * sizeof(uint32_t));
-        video_blit_memtoscreen_monitor(0, 0, mon->mon_xsize, mon->mon_ysize, mon);
-    }
+    if (on)
+        tera_black(svga->monitor);
+}
+
+/* Both processors run: 1164h has the cartridge at 0 and bit 3 set, whatever bit 0
+   says.  Between the two there are then only the handshake bits. */
+static int
+tera_both(const tera_bus_t *dev)
+{
+    return (dev->sw & (TERA_SW_CART | TERA_SW_BOTH)) == (TERA_SW_CART | TERA_SW_BOTH);
+}
+
+/* The 68000 is out of reset: nobody else can use its bus. */
+static int
+tera_md_busy(const tera_bus_t *dev)
+{
+    return !dev->md_running || dev->pc_cycle || (dev->sw & TERA_SW_68K) || tera_both(dev);
 }
 
 static uint32_t
@@ -501,7 +589,7 @@ tera_md_read(tera_bus_t *dev, uint32_t addr, int word)
     int      ok   = 0;
 
     addr = tera_md_addr(dev, addr);
-    if (dev->md_running && dev->unlocked && !dev->pc_cycle && !(dev->sw & TERA_SW_68K)) {
+    if (dev->unlocked && !tera_md_busy(dev)) {
         tera_md_sync(dev);
         dev->pc_cycle = 1;
         ok            = megadrive_bus_read(dev->md, addr, word, &ret, &wait);
@@ -527,7 +615,7 @@ tera_md_write(tera_bus_t *dev, uint32_t addr, uint16_t val, int word)
     int      ok   = 0;
 
     addr = tera_md_addr(dev, addr);
-    if (dev->md_running && dev->unlocked && !dev->pc_cycle && !(dev->sw & TERA_SW_68K)) {
+    if (dev->unlocked && !tera_md_busy(dev)) {
         tera_md_sync(dev);
         dev->pc_cycle = 1;
         ok            = megadrive_bus_write(dev->md, addr, word, word ? (uint16_t) ((val << 8) | (val >> 8)) : val, &wait);
@@ -594,28 +682,35 @@ tera_window_recalc(tera_bus_t *dev)
 static void
 tera_bus_grant(tera_bus_t *dev)
 {
-    const int md = !!(dev->sw & TERA_SW_68K);
+    const int both = tera_both(dev);
+    const int md   = both || (dev->sw & TERA_SW_68K);
 
     megadrive_cart_visible(dev->md, !!(dev->sw & TERA_SW_CART));
 
-    if ((dev->sw & (TERA_SW_CART | TERA_SW_BOTH)) == (TERA_SW_CART | TERA_SW_BOTH))
-        pclog("Teradrive: both processors at the same time are not emulated\n");
-
-    if (md == cpu_hold)
+    if ((md == dev->md_free) && (both == dev->both))
         return;
 
-    tera_log("Teradrive: the bus goes to the %s, %02X, parameter %X%02X\n", md ? "68000" : "286", dev->sw,
+    tera_log("Teradrive: %s, %02X, parameter %X%02X\n",
+             both ? "both processors run" : (md ? "the bus goes to the 68000" : "the bus goes to the 286"), dev->sw,
              dev->md_page[1], dev->md_page[0]);
-    cpu_hold = md;
+    cpu_hold     = md && !both;
+    dev->md_free = md;
+    dev->both    = both;
     if (md) {
         if (dev->md_running)
             tera_md_sync(dev);
         else
             tera_md_start(dev);
         megadrive_cart_visible(dev->md, !!(dev->sw & TERA_SW_CART));
+        /* The 68000 gets the PC's clock then (Japanese Wikipedia; the hardware
+           notes give it as "10MHz depending on the mode").  A change between this
+           and having the bus alone does not reset it. */
+        megadrive_dual(dev->md, both, (uint32_t) cpu_s->rspeed);
         megadrive_hold(dev->md, 0);
-    } else
+    } else {
         megadrive_hold(dev->md, 1);
+        megadrive_dual(dev->md, 0, 0);
+    }
 }
 
 static uint8_t
@@ -630,11 +725,14 @@ tera_bus_in(uint16_t port, void *priv)
         case 2:
             return dev->win_seg;
         case 3:
+            /* The 68000 may be writing its bits right now. */
+            if (dev->both)
+                tera_md_sync(dev);
             return dev->ctl | ((dev->md_ctl & TERA_MD_TO_PC) << 4);
         case 4:
             return dev->sw;
         case 5:
-            ret = (atomic_load(&tera_panel_pc) ? TERA_ST_PC_BOOT : 0) | TERA_ST_RGB |
+            ret = (atomic_load(&tera_panel_pc) ? TERA_ST_PC_BOOT : 0) | (atomic_load(&tera_back_rgb) ? TERA_ST_RGB : 0) |
                   (dev->timeout ? TERA_ST_TIMEOUT : 0) | (dev->unlocked ? TERA_ST_UNLOCKED : 0);
             dev->timeout = 0;
             return ret;
@@ -682,7 +780,11 @@ tera_bus_write(tera_bus_t *dev, uint16_t port, uint8_t val, int from_md)
 static void
 tera_bus_out(uint16_t port, uint8_t val, void *priv)
 {
-    tera_bus_write((tera_bus_t *) priv, port, val, 0);
+    tera_bus_t *dev = (tera_bus_t *) priv;
+
+    if (dev->both)
+        tera_md_sync(dev);
+    tera_bus_write(dev, port, val, 0);
 }
 
 /* The 68000's side ***********************************************************/
@@ -883,6 +985,46 @@ teradrive_set_panel_switch(int pc)
     pc_reset_hard();
 }
 
+int
+teradrive_get_back_switch(void)
+{
+    return atomic_load(&tera_back_rgb);
+}
+
+static void
+tera_back_changed(UNUSED(void *priv))
+{
+    if (tera_held != NULL) {
+        tera_tv_plug(tera_held);
+        tera_tv_source(tera_held);
+    }
+}
+
+/* It resets nothing: the BIOS looks at it when it sets a video mode. */
+void
+teradrive_set_back_switch(int rgb)
+{
+    atomic_store(&tera_back_rgb, !!rgb);
+    config_set_int((char *) teradrive_bus_switch_device.name, "back_switch", !!rgb);
+    config_save();
+    runctl_call(tera_back_changed, NULL);
+}
+
+int
+teradrive_get_tv(void)
+{
+    return atomic_load(&tera_tv_there);
+}
+
+void
+teradrive_set_tv(int there)
+{
+    atomic_store(&tera_tv_there, !!there);
+    config_set_int((char *) teradrive_bus_switch_device.name, "tv", !!there);
+    config_save();
+    runctl_call(tera_back_changed, NULL);
+}
+
 static void
 tera_bus_reset(void *priv)
 {
@@ -898,11 +1040,14 @@ tera_bus_reset(void *priv)
     dev->timeout    = 0;
     dev->md_ctl     = 0x00;
     dev->pc_bank    = 0x00;
+    dev->md_free    = 0;
+    dev->both       = 0;
     cpu_hold        = 0;
 
     tera_md_stop(dev);
     megadrive_reset(dev->md);
     tera_md_video(dev, 0);
+    tera_tv_source(dev);
 
     tera_window_recalc(dev);
 }
@@ -917,6 +1062,7 @@ tera_bus_close(void *priv)
     tera_held    = NULL;
     tera_md_stop(dev);
     megadrive_close(dev->md);
+    video_monitor_close(dev->tv);
     free(dev);
 }
 
@@ -943,7 +1089,11 @@ tera_bus_init(UNUSED(const device_t *info))
     if (getenv("BEIGE_TERADRIVE_LOG") != NULL)
         teradrive_do_log = atoi(getenv("BEIGE_TERADRIVE_LOG"));
 
-    atomic_store(&tera_panel_pc, device_get_config_int("panel_switch"));
+    /* Where the machine's switches are: they are in the toolbar, not in the
+       settings, and stay where they were left. */
+    atomic_store(&tera_panel_pc, !!config_get_int((char *) teradrive_bus_switch_device.name, "panel_switch", 1));
+    atomic_store(&tera_back_rgb, !!config_get_int((char *) teradrive_bus_switch_device.name, "back_switch", 1));
+    atomic_store(&tera_tv_there, !!config_get_int((char *) teradrive_bus_switch_device.name, "tv", 0));
     dev->keyboard_pad = device_get_config_int("keyboard_pad");
     dev->md           = megadrive_init(SOUND_FREQ, tera_frame, dev);
     if (dev->md == NULL)
@@ -952,6 +1102,7 @@ tera_bus_init(UNUSED(const device_t *info))
     timer_add(&dev->md_timer, tera_md_tick, dev, 0);
     sound_source_set_label(sound_source_add_stream(I_NORMAL, tera_md_sound, dev), "Mega Drive");
 
+    tera_tv_plug(dev);
     tera_bus_reset(dev);
     tera_held    = dev;
     cpu_hold_run = tera_hold_run;
@@ -963,21 +1114,6 @@ tera_bus_init(UNUSED(const device_t *info))
 
 // clang-format off
 static const device_config_t tera_bus_config[] = {
-    {
-        .name           = "panel_switch",
-        .description    = "Start as",
-        .type           = CONFIG_SELECTION,
-        .default_string = NULL,
-        .default_int    = 1,
-        .file_filter    = NULL,
-        .spinner        = { 0 },
-        .selection      = {
-            { .description = "PC",         .value = 1 },
-            { .description = "Mega Drive", .value = 0 },
-            { .description = ""                       }
-        },
-        .bios           = { { 0 } }
-    },
     {
         .name           = "keyboard_pad",
         .description    = "Keyboard as Mega Drive control pad 1 (arrows, Z X C, A S D, Enter)",

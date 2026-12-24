@@ -26,4 +26,15 @@ extern const device_t teradrive_bus_switch_device;
 extern int  teradrive_get_panel_switch(void);
 extern void teradrive_set_panel_switch(int pc);
 
+/* The VIDEO/RGB switch on the back: 1 = RGB.  It resets nothing. */
+extern int  teradrive_get_back_switch(void);
+extern void teradrive_set_back_switch(int rgb);
+
+/* A TV on the VIDEO output, in a window of its own: at any time, no reset.
+   Its settings_name and its name, for the menus: */
+#define TERADRIVE_TV_SETTINGS "Teradrive TV"
+#define TERADRIVE_TV_NAME     "TV on the VIDEO output"
+extern int  teradrive_get_tv(void);
+extern void teradrive_set_tv(int there);
+
 #endif /*EMU_TERADRIVE_H*/

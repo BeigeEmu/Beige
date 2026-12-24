@@ -68,6 +68,8 @@ enum : uint32 {
     MSG_IO_KEY_REMOVE = 'dkrm',
     MSG_TERA_MD       = 'dtmd',
     MSG_TERA_PC       = 'dtpc',
+    MSG_TERA_VIDEO    = 'dtvi',
+    MSG_TERA_RGB      = 'dtrg',
     MSG_PCCARD        = 'dpcc', /* int32 "socket", "card" */
     MSG_MODEM_LINE    = 'dmln', /* int32 "modem", "line" */
     MSG_MODEM_HOST    = 'dmho', /* int32 "modem" */
@@ -233,12 +235,12 @@ haiku_ioboard_toolbar(ToolBarView *bar)
     }
 }
 
-/* ---------------------------------------------- the Teradrive's front panel */
+/* ---------------------------------------------- the Teradrive's switches */
 
 int
 haiku_teradrive_switch()
 {
-    return machine_is_teradrive(machine) ? (teradrive_get_panel_switch() ? 2 : 1) : 0;
+    return machine_is_teradrive(machine) ? (1 | (teradrive_get_panel_switch() ? 2 : 0) | (teradrive_get_back_switch() ? 4 : 0)) : 0;
 }
 
 void
@@ -251,7 +253,11 @@ haiku_teradrive_toolbar(ToolBarView *bar)
     bar->AddSeparator();
     bar->AddButton("machine", "Front panel switch: start as a PC (resets the machine)", MSG_TERA_PC);
     bar->AddButton("cartridge", "Front panel switch: start the cartridge on the Mega Drive (resets the machine)", MSG_TERA_MD);
-    bar->SetButtonMarked((at == 2) ? MSG_TERA_PC : MSG_TERA_MD, true);
+    bar->SetButtonMarked((at & 2) ? MSG_TERA_PC : MSG_TERA_MD, true);
+    bar->AddSeparator();
+    bar->AddButton("monitor", "Switch on the back, VIDEO: the TV shows the same picture as the VGA monitor", MSG_TERA_VIDEO);
+    bar->AddButton("display", "Switch on the back, RGB: the TV always shows the Mega Drive's picture", MSG_TERA_RGB);
+    bar->SetButtonMarked((at & 4) ? MSG_TERA_RGB : MSG_TERA_VIDEO, true);
 }
 
 /* ---------------------------------------------------------------- PC Cards */
@@ -926,8 +932,13 @@ haiku_device_menu_message(BWindow *window, BMessage *message)
         case MSG_TERA_MD:
         case MSG_TERA_PC:
             /* Already there: a click on that side moves nothing. */
-            if (haiku_teradrive_switch() == ((message->what == MSG_TERA_PC) ? 1 : 2))
+            if (haiku_teradrive_switch() && (!!teradrive_get_panel_switch() != (message->what == MSG_TERA_PC)))
                 teradrive_set_panel_switch(message->what == MSG_TERA_PC);
+            return true;
+        case MSG_TERA_VIDEO:
+        case MSG_TERA_RGB:
+            if (haiku_teradrive_switch())
+                teradrive_set_back_switch(message->what == MSG_TERA_RGB);
             return true;
         case MSG_IO_KEY_FIT:
             {

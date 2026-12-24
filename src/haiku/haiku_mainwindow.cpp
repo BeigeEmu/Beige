@@ -92,6 +92,7 @@ extern "C" {
 #include <beige/renderdefs.h>
 #include "haiku_runctl.hpp"
 #include <beige/sound.h>
+#include <beige/teradrive.h>
 #include <beige/ui.h>
 #include <beige/version.h>
 #include <beige/video.h>
@@ -124,6 +125,7 @@ enum : uint32 {
     MSG_RESIZABLE           = 'mwrs',
     MSG_REMEMBER_SIZE       = 'mwrm',
     MSG_SECOND_MONITORS     = 'mwnp',
+    MSG_TERADRIVE_TV        = 'mwtv',
     MSG_TOGGLE_OSD          = 'mwod',
     MSG_BEGIN_TRACE         = 'mwtb',
     MSG_END_TRACE           = 'mwte',
@@ -521,6 +523,7 @@ MainWindow::BuildMenus()
     monitor_menu->SetRadioMode(true);
     view->AddItem(monitor_menu);
     add_item(view, "Show non-primary monitors", MSG_SECOND_MONITORS);
+    add_item(view, "Teradrive: " TERADRIVE_TV_NAME, MSG_TERADRIVE_TV);
     view->AddSeparatorItem();
     add_item(view, "Resizeable window", MSG_RESIZABLE);
     add_item(view, "Remember size & position", MSG_REMEMBER_SIZE);
@@ -688,6 +691,8 @@ MainWindow::MenusBeginning()
     set_marked(root, MSG_HIDE_TOOL_BAR, hide_tool_bar);
     set_marked(root, MSG_HIDE_STATUS_BAR, hide_status_bar);
     set_marked(root, MSG_SECOND_MONITORS, show_second_monitors);
+    set_enabled(root, MSG_TERADRIVE_TV, haiku_teradrive_switch() != 0);
+    set_marked(root, MSG_TERADRIVE_TV, haiku_teradrive_switch() && teradrive_get_tv());
 #ifdef MTR_ENABLED
     set_enabled(root, MSG_BEGIN_TRACE, !tracing);
     set_enabled(root, MSG_END_TRACE, tracing);
@@ -1643,6 +1648,9 @@ MainWindow::MessageReceived(BMessage *message)
 #endif
         case MSG_TOGGLE_OSD:
             ToggleOsd();
+            break;
+        case MSG_TERADRIVE_TV:
+            teradrive_set_tv(!teradrive_get_tv());
             break;
         case MSG_SECOND_MONITORS:
             /* Qt on_actionShow_non_primary_monitors_triggered(). */

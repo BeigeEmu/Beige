@@ -64,6 +64,7 @@ extern "C" {
 #include <beige/vid_neomagic.h>
 #include <beige/mouse.h>
 #include <beige/machine.h>
+#include <beige/teradrive.h>
 #include <beige/vid_ega.h>
 #include <beige/version.h>
 #include <beige/timer.h>
@@ -267,6 +268,15 @@ processEventsOnlyWhenPausedOrModal()
 
 
 
+/* Beige: the TV of the Teradrive, in the menu of the non-primary monitors */
+static constexpr int TERADRIVE_TV_ACTION = -1;
+
+static bool
+isTeradriveTv(const monitor_t *monitor)
+{
+    return (monitor != nullptr) && !strcmp(monitor->settings_name, TERADRIVE_TV_SETTINGS);
+}
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , renderers(1)
@@ -365,7 +375,17 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->menuSecondary_monitors, &QMenu::aboutToShow, this, &MainWindow::updateSecondaryMonitorsMenu);
     connect(ui->menuSecondary_monitors, &QMenu::triggered, this, [this](QAction *action) {
         const int slot = action->data().toInt();
-        if (slot > 0 && slot < static_cast<int>(renderers.size()) && renderers[slot])
+        if (slot == TERADRIVE_TV_ACTION) {
+            /* Beige: it is plugged in and taken away, not only shown. */
+            config_get_monitor_settings_by_name(TERADRIVE_TV_SETTINGS)->mon_window_hidden = 0;
+            if (action->isChecked() && teradrive_get_tv()) {
+                for (int i = 1; i < static_cast<int>(renderers.size()); i++) {
+                    if (renderers[i] && isTeradriveTv(renderers[i]->monitor()))
+                        setSecondaryWindowHidden(renderers[i].get(), false);
+                }
+            } else
+                teradrive_set_tv(action->isChecked());
+        } else if (slot > 0 && slot < static_cast<int>(renderers.size()) && renderers[slot])
             setSecondaryWindowHidden(renderers[slot].get(), !action->isChecked());
     });
     status->setSoundMenu(ui->menuSound);
@@ -521,7 +541,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     /* Beige: the arcade I/O board's cabinet controls. */
     ioBoard = new IOBoardControls(this, ui->menubar, ui->menuAbout->menuAction(), ui->toolBar, ui->toolBar->actions().last());
-    /* Beige: the Teradrive's front panel switch. */
+    /* Beige: the Teradrive's two switches. */
     teraSwitch = new TeradriveSwitch(ui->toolBar, ui->toolBar->actions().last());
 
     this->setWindowFlag(Qt::CustomizeWindowHint, true);
@@ -2374,6 +2394,7 @@ MainWindow::refreshMediaMenu()
         ioBoard->refresh();
     if (teraSwitch)
         teraSwitch->refresh();
+    updateSecondaryMonitorsMenu();
     if (usbManager)
         usbManager->refresh();
     if (softKeyboard)
@@ -3587,7 +3608,7 @@ MainWindow::updateSecondaryMonitorsMenu()
     menu->clear();
     for (int slot = 1; slot < static_cast<int>(renderers.size()); slot++) {
         const auto *window = renderers[slot].get();
-        if (!window || !window->monitor() || !window->windowSettings())
+        if (!window || !window->monitor() || !window->windowSettings() || isTeradriveTv(window->monitor()))
             continue;
         /* Named after what the window shows now: with the main window
            showing this monitor, its window shows the primary one. */
@@ -3595,6 +3616,14 @@ MainWindow::updateSecondaryMonitorsMenu()
         action->setData(slot);
         action->setCheckable(true);
         action->setChecked(!window->windowSettings()->mon_window_hidden);
+    }
+    /* Beige: always there with the Teradrive, to plug a TV in. */
+    if (machine_is_teradrive(machine)) {
+        auto *action = menu->addAction(tr(TERADRIVE_TV_NAME));
+        action->setData(TERADRIVE_TV_ACTION);
+        action->setCheckable(true);
+        action->setChecked(teradrive_get_tv()
+                           && !config_get_monitor_settings_by_name(TERADRIVE_TV_SETTINGS)->mon_window_hidden);
     }
     menu->setEnabled(show_second_monitors && !menu->isEmpty());
 }
