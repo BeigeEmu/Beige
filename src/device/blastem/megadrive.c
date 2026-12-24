@@ -48,6 +48,10 @@
 #define ADJUST_BUFFER         (8 * MCLKS_LINE * 313)
 #define MAX_NO_ADJUST         0x80000000u
 
+/* What an access to the PC takes longer than one to memory of its own: an ISA
+   cycle.  Not measured. */
+#define HOST_DELAY            (3 * MCLKS_PER_68K)
+
 #define VERSION_REG           0x20 /* Japanese, 60 Hz, nothing on the expansion port, no version */
 
 #define WORK_RAM_SIZE         0x10000
@@ -105,6 +109,14 @@ struct megadrive_t {
     uint16_t        z80_bank_reg;
     uint8_t         bus_busy;
     uint8_t         frozen;
+
+    const megadrive_host_t *host;
+    uint8_t         held;        /* the 68000 is in reset */
+    uint8_t         cart_hidden; /* the host is at 0, not the cartridge */
+    uint8_t         running;     /* inside m68k_execute()... */
+    uint32_t        exec_target; /* ...which ends here */
+    uint32_t        held_cycle;
+    uint16_t        lock[2];     /* A14000h */
 
     uint16_t        pad_state[2];
 
@@ -1039,6 +1051,49 @@ md_io_readw(uint32_t addr, void *priv)
 
 /* The cartridge **************************************************************/
 
+/* The Teradrive's own addresses */
+static uint16_t
+md_host_readw(megadrive_t *md, uint32_t addr)
+{
+    if (md->held && md->running)
+        return 0xffff; /* the prefetch of an instruction that ended its run */
+
+    md->m68k->cycles += HOST_DELAY;
+
+    return (md->host->read(addr & 0xfffffe, md->priv) << 8) | md->host->read(addr | 1, md->priv);
+}
+
+static uint8_t
+md_host_readb(megadrive_t *md, uint32_t addr)
+{
+    if (md->held && md->running)
+        return 0xff;
+
+    md->m68k->cycles += HOST_DELAY;
+
+    return md->host->read(addr, md->priv);
+}
+
+static void
+md_host_write(megadrive_t *md, uint32_t addr, uint8_t value)
+{
+    if (md->held && md->running)
+        return;
+
+    md->host->write(addr, value, md->priv);
+}
+
+static int
+md_host_at(const megadrive_t *md, uint32_t addr)
+{
+    if (md->host == NULL)
+        return 0;
+    if (addr < 0x800000)
+        return md->cart_hidden;
+
+    return ((addr & 0xfffffc) == 0xae0000) || ((addr >= 0xaf0000) && (addr < 0xc00000));
+}
+
 static int
 md_sram_at(const megadrive_t *md, uint32_t addr)
 {
@@ -1053,7 +1108,7 @@ md_cart_map(megadrive_t *md)
         int      sram = (md->sram != NULL) && (base <= md->sram_end) && ((base + CART_PAGE) > md->sram_start) && (!md->sram_switched || (md->sram_ctl & 1));
 
         /* A page without a pointer goes through the functions below. */
-        md->m68k->mem_pointers[i] = ((md->rom == NULL) || sram) ? NULL : &md->rom[((md->bank[i] & md->rom_mask) * CART_PAGE) >> 1];
+        md->m68k->mem_pointers[i] = ((md->rom == NULL) || sram || md->cart_hidden) ? NULL : &md->rom[((md->bank[i] & md->rom_mask) * CART_PAGE) >> 1];
     }
 }
 
@@ -1062,9 +1117,11 @@ md_cart_readw(uint32_t addr, void *priv)
 {
     m68k_context *m68k = priv;
     megadrive_t  *md   = m68k->system;
-    uint16_t      ret  = m68k->prefetch;
+    uint16_t      ret  = 0xffff; /* the firmware takes that for an empty slot */
 
     addr &= 0x3ffffe;
+    if (md_host_at(md, addr))
+        return md_host_readw(md, addr);
     if (md_sram_at(md, addr)) {
         uint32_t offset = addr - md->sram_start;
 
@@ -1088,7 +1145,13 @@ md_cart_readw(uint32_t addr, void *priv)
 static uint8_t
 md_cart_readb(uint32_t addr, void *priv)
 {
-    uint16_t ret = md_cart_readw(addr, priv);
+    megadrive_t *md = ((m68k_context *) priv)->system;
+    uint16_t     ret;
+
+    if (md_host_at(md, addr & 0x3fffff))
+        return md_host_readb(md, addr & 0x3fffff);
+
+    ret = md_cart_readw(addr, priv);
 
     return (addr & 1) ? ret : (ret >> 8);
 }
@@ -1099,6 +1162,10 @@ md_cart_writeb(uint32_t addr, void *priv, uint8_t value)
     megadrive_t *md = ((m68k_context *) priv)->system;
 
     addr &= 0x3fffff;
+    if (md_host_at(md, addr)) {
+        md_host_write(md, addr, value);
+        return priv;
+    }
     /* Bit 1 of A130F1h write-protects it, where there is such a register. */
     if (md_sram_at(md, addr) && !(md->sram_switched && (md->sram_ctl & 2)) && (md->sram_lanes & ((addr & 1) ? 1 : 2))) {
         uint32_t offset = addr - md->sram_start;
@@ -1163,6 +1230,10 @@ md_unused_readw(uint32_t addr, void *priv)
 
     if (addr >= 0x800000)
         md_unused_refresh(md);
+    if (md_host_at(md, addr))
+        return md_host_readw(md, addr);
+    if (addr < 0x800000)
+        return 0xffff;
     if (md_selected(addr))
         return m68k->prefetch;
 
@@ -1173,9 +1244,31 @@ md_unused_readw(uint32_t addr, void *priv)
 static uint8_t
 md_unused_readb(uint32_t addr, void *priv)
 {
-    uint16_t ret = md_unused_readw(addr & 0xfffffe, priv);
+    megadrive_t *md = ((m68k_context *) priv)->system;
+    uint16_t     ret;
+
+    /* A byte alone: the PC's ports must not see the one beside it. */
+    if (md_host_at(md, addr)) {
+        if (addr >= 0x800000)
+            md_unused_refresh(md);
+        return md_host_readb(md, addr);
+    }
+
+    ret = md_unused_readw(addr & 0xfffffe, priv);
 
     return (addr & 1) ? ret : (ret >> 8);
+}
+
+/* A14000h takes "SEGA" to unlock the PC's way in; it is no lock for the Mega
+   Drive itself, unlike the one of later models.  Every write is one of a word;
+   a byte is on both halves of the bus. */
+static void
+md_lock_write(megadrive_t *md, uint32_t addr, uint16_t value)
+{
+    md_unused_refresh(md);
+    md->lock[(addr >> 1) & 1] = value;
+    if (md->host != NULL)
+        md->host->unlock((md->lock[0] == 0x5345) && (md->lock[1] == 0x4741), md->priv);
 }
 
 static void
@@ -1186,18 +1279,28 @@ md_unused_write(uint32_t addr, void *priv, uint8_t value)
 
     if (addr >= 0x800000)
         md_unused_refresh(md);
-    if ((addr & 0xffff00) == 0xa13000)
+    if (md_host_at(md, addr)) {
+        if (!md->held || !md->running)
+            m68k->cycles += HOST_DELAY;
+        md_host_write(md, addr, value);
+    } else if ((addr & 0xffff00) == 0xa13000)
         md_time_write(md, addr, value);
-    /* A14000h takes "SEGA" to unlock the PC's way in; it is no lock for the
-       Mega Drive itself, unlike the one of later models. */
-    else if (!md_selected(addr) && ((addr & 0xfffffc) != 0xa14000))
+    else if (!md_selected(addr))
         md_freeze(md, "write to", addr);
 }
 
 static void *
 md_unused_writew(uint32_t addr, void *priv, uint16_t value)
 {
-    md_unused_write(addr, priv, value);
+    megadrive_t *md = ((m68k_context *) priv)->system;
+
+    if ((addr & 0xfffffc) == 0xa14000)
+        md_lock_write(md, addr, value);
+    else if (md_host_at(md, addr)) {
+        md_unused_write(addr & 0xfffffe, priv, value >> 8);
+        md_host_write(md, addr | 1, value);
+    } else
+        md_unused_write(addr, priv, value);
 
     return priv;
 }
@@ -1205,8 +1308,10 @@ md_unused_writew(uint32_t addr, void *priv, uint16_t value)
 static void *
 md_unused_writeb(uint32_t addr, void *priv, uint8_t value)
 {
+    if ((addr & 0xfffffc) == 0xa14000)
+        md_lock_write(((m68k_context *) priv)->system, addr, value | (value << 8));
     /* The mapper's registers are on the odd bytes. */
-    if ((addr & 1) || ((addr & 0xffff00) != 0xa13000))
+    else if ((addr & 1) || ((addr & 0xffff00) != 0xa13000))
         md_unused_write(addr, priv, value);
 
     return priv;
@@ -1277,6 +1382,9 @@ megadrive_reset(megadrive_t *md)
     md->header.enter_debugger = 0;
     md->z80_bank_reg          = 0;
     md->sram_ctl              = 0;
+    md->held                  = md->host != NULL;
+    md->cart_hidden           = md->held;
+    md->lock[0] = md->lock[1] = 0;
     for (int i = 0; i < CART_PAGES; i++)
         md->bank[i] = i;
     md_cart_map(md);
@@ -1292,8 +1400,99 @@ megadrive_reset(megadrive_t *md)
     md->m68k->stopped       = 0;
     md->m68k->trace_pending = 0;
     md->m68k->int_pending   = INT_PENDING_NONE;
-    if (md->rom != NULL)
+    if ((md->rom != NULL) && !md->held)
         m68k_reset(md->m68k);
+}
+
+void
+megadrive_host(megadrive_t *md, const megadrive_host_t *host)
+{
+    md->host = host;
+    megadrive_reset(md);
+}
+
+void
+megadrive_cart_visible(megadrive_t *md, int on)
+{
+    md->cart_hidden = !on;
+    md_cart_map(md);
+}
+
+void
+megadrive_hold(megadrive_t *md, int on)
+{
+    m68k_context *m68k = md->m68k;
+
+    if (md->held == !!on)
+        return;
+
+    md->held = !!on;
+    if (on) {
+        /* From one of its own instructions: that is the last one.  The time
+           goes to the end of the run, which stops it, and is put back there. */
+        if (md->running) {
+            md->held_cycle = m68k->cycles;
+            if (m68k->cycles < md->exec_target)
+                m68k->cycles = md->exec_target;
+        }
+        return;
+    }
+
+    md_current              = md;
+    md->frozen              = 0;
+    m68k->stopped           = 0;
+    m68k->trace_pending     = 0;
+    m68k->int_pending       = INT_PENDING_NONE;
+    m68k_reset(m68k);
+    /* An empty slot reads FFFFFFFFh: an address error, and another one. */
+    if (m68k->pc & 1)
+        md_freeze(md, "start at", m68k->pc);
+}
+
+/* Something stuck there is the PC's trouble alone. */
+static int
+md_bus_end(megadrive_t *md, uint8_t frozen, uint32_t *wait)
+{
+    const int answered = !md->frozen;
+
+    md->frozen = frozen;
+    *wait      = (md->m68k->cycles > md->run_until) ? (md->m68k->cycles - md->run_until) : 0;
+
+    return answered;
+}
+
+int
+megadrive_bus_read(megadrive_t *md, uint32_t addr, int word, uint16_t *val, uint32_t *wait)
+{
+    m68k_context *m68k   = md->m68k;
+    const uint8_t frozen = md->frozen;
+
+    md_current = md;
+    md->frozen = 0;
+    m68k->cycles += 4 * MCLKS_PER_68K;
+    if (word)
+        *val = read_word(addr, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
+    else
+        *val = read_byte(addr, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
+
+    return md_bus_end(md, frozen, wait);
+}
+
+int
+megadrive_bus_write(megadrive_t *md, uint32_t addr, int word, uint16_t val, uint32_t *wait)
+{
+    m68k_context *m68k   = md->m68k;
+    const uint8_t frozen = md->frozen;
+
+    md_current = md;
+    md->frozen = 0;
+    m68k->cycles += 4 * MCLKS_PER_68K;
+    if (word)
+        write_word(addr, val, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
+    else
+        write_byte(addr, val, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
+
+    return md_bus_end(md, frozen, wait);
 }
 
 void
@@ -1308,15 +1507,20 @@ megadrive_run(megadrive_t *md, uint32_t cycles)
        and owes that to the next call: how often this is called then makes no
        difference to what happens inside. */
     while (m68k->cycles < md->run_until) {
-        if (md->frozen || (md->rom == NULL)) {
-            /* The 68000 is stuck in a bus cycle, the rest is not. */
+        if (md->frozen || md->held || ((md->rom == NULL) && (md->host == NULL))) {
+            /* The 68000 is stuck in a bus cycle or in reset, the rest is not. */
             uint32_t left = md->run_until - m68k->cycles;
 
             m68k->cycles += (left > MCLKS_LINE) ? MCLKS_LINE : left;
             md_sync(m68k, 0);
         } else {
             md_sync(m68k, 0);
-            m68k_execute(m68k, m68k->target_cycle);
+            md->exec_target = m68k->target_cycle;
+            md->running     = 1;
+            m68k_execute(m68k, md->exec_target);
+            md->running = 0;
+            if (md->held)
+                m68k->cycles = md->held_cycle;
         }
     }
 }

@@ -263,6 +263,23 @@ exec386_2386(int32_t cycs)
     cycles += cycs;
 
     while (cycles > 0) {
+        /* Beige: off the bus, time passes to the next timer. */
+        if (UNLIKELY(cpu_hold)) {
+            int64_t idle = (int64_t) (timer_target - (uint64_t) tsc) + 1;
+
+            if (idle > cycles)
+                idle = cycles;
+            if (idle < 1)
+                idle = 1;
+            cycles -= (int32_t) idle;
+            tsc += idle;
+            if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint64_t) tsc))
+                timer_process();
+            if (automation_int_pending)
+                automation_int_check();
+            continue;
+        }
+
         cycle_period = cpu_bus_period();
 
         x86_was_reset = 0;
@@ -463,6 +480,9 @@ exec386_2386(int32_t cycs)
 #endif
             if (automation_int_pending)
                 automation_int_check();
+
+            if (UNLIKELY(cpu_hold))
+                break;
         }
     }
 }

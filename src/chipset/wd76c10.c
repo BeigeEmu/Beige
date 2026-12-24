@@ -1038,11 +1038,15 @@ wd76c10_ser_par_cs_recalc(wd76c10_t *dev)
 static void
 wd76c10_disk_cs_recalc(wd76c10_t *dev)
 {
-    ide_pri_disable();
-    ide_set_base(0, (dev->rtc_disk_cs & 0x0010) ? 0x0170 : 0x01f0);
-    ide_set_side(0, (dev->rtc_disk_cs & 0x0010) ? 0x0376 : 0x03f6);
-    if (!(dev->rtc_disk_cs & 0x0002))
-        ide_pri_enable();
+    /* The Teradrive has no drive on this select: an IDE controller there is a
+       card, which decodes its ports itself. */
+    if (!dev->lp) {
+        ide_pri_disable();
+        ide_set_base(0, (dev->rtc_disk_cs & 0x0010) ? 0x0170 : 0x01f0);
+        ide_set_side(0, (dev->rtc_disk_cs & 0x0010) ? 0x0376 : 0x03f6);
+        if (!(dev->rtc_disk_cs & 0x0002))
+            ide_pri_enable();
+    }
 
     fdc_remove(dev->fdc);
     if (!(dev->rtc_disk_cs & 0x0001))
@@ -1484,7 +1488,8 @@ wd76c10_init(const device_t *info)
     dev->uart[1] = device_add_inst(&ns16450_device, 2);
     dev->lpt = device_add_inst(&lpt_port_device, 1);
     dev->fdc = device_add(&fdc_at_device);
-    device_add(&ide_isa_device);
+    if (!dev->lp)
+        device_add(&ide_isa_device);
 
     wd76c10_reset(dev);
 

@@ -63,6 +63,14 @@ typedef struct megadrive_frame_t {
 
 typedef void (*megadrive_frame_fn)(const megadrive_frame_t *frame, void *priv);
 
+/* The Teradrive around it, a byte at a time: AE0000h-AE0003h, AF0000h-BFFFFFh,
+   and 000000h-7FFFFFh while the cartridge is not there. */
+typedef struct megadrive_host_t {
+    uint8_t (*read)(uint32_t addr, void *priv);
+    void (*write)(uint32_t addr, uint8_t val, void *priv);
+    void (*unlock)(int on, void *priv); /* A14000h holds "SEGA", or not any more */
+} megadrive_host_t;
+
 /* There can be only one at a time. */
 extern megadrive_t *megadrive_init(int sample_rate, megadrive_frame_fn frame, void *priv);
 extern void         megadrive_close(megadrive_t *md);
@@ -75,8 +83,22 @@ extern void         megadrive_reset(megadrive_t *md);
    *dirty is set when it has been written to since the last call. */
 extern uint32_t     megadrive_save_ram(megadrive_t *md, uint8_t **data, int *dirty);
 
+/* With a host the 68000 is held in reset from megadrive_reset() on, and the
+   cartridge is not at 0. */
+extern void         megadrive_host(megadrive_t *md, const megadrive_host_t *host);
+extern void         megadrive_cart_visible(megadrive_t *md, int on);
+/* Hold the 68000 in reset, or let it start.  The host may do so in write(). */
+extern void         megadrive_hold(megadrive_t *md, int on);
+
+/* A bus cycle of the PC's, only while the 68000 is held: a byte, or a word at
+   an even address, in the 68000's byte order.  Returns 0 if nothing answered.
+   *wait is by how many cycles of the master clock it ended after the time that
+   megadrive_run() had reached. */
+extern int          megadrive_bus_read(megadrive_t *md, uint32_t addr, int word, uint16_t *val, uint32_t *wait);
+extern int          megadrive_bus_write(megadrive_t *md, uint32_t addr, int word, uint16_t val, uint32_t *wait);
+
 /* Run for that many cycles of the master clock. */
-extern void         megadrive_run(megadrive_t *md, uint32_t cycles);
+extern void         megadrive_run(megadrive_t *md, uint32_t mclks);
 
 /* Mix up to that many stereo samples into the buffer; returns how many there were. */
 extern int          megadrive_sound(megadrive_t *md, int32_t *buffer, int len);

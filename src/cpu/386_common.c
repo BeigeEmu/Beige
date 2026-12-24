@@ -51,6 +51,7 @@ int cpu_debug_regs_486 = 0;
 /* Beige: the Pentium F00F erratum, see x86_f00f(). */
 int cpu_pentium_f00f = 0;
 int cpu_bus_hung     = 0;
+int cpu_hold         = 0;
 
 
 

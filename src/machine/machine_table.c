@@ -3993,7 +3993,7 @@ const machine_t machines[] = {
             .max_multi   = 0
         },
         .bus_flags = MACHINE_PS2,
-        .flags     = MACHINE_VIDEO | MACHINE_CARTRIDGE | MACHINE_JAPANESE,
+        .flags     = MACHINE_VIDEO | MACHINE_XTA | MACHINE_CARTRIDGE | MACHINE_JAPANESE,
         .ram       = {
             .min  = 512,
             .max  = 2560,

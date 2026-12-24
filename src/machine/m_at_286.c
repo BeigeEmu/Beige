@@ -34,6 +34,7 @@
 #include <beige/fdc.h>
 #include <beige/fdc_ext.h>
 #include <beige/hdc.h>
+#include <beige/hdd.h>
 #include <beige/ibm_5161.h>
 #include <beige/nvr.h>
 #include <beige/port_6x.h>
@@ -1284,6 +1285,18 @@ machine_at_teradrive_init(const machine_t *model)
 
     device_add(&wd76c10lp_teradrive_device);
     device_add(&teradrive_bus_switch_device);
+
+    /* The Model 3's drive has its controller on it and takes the ISA bus
+       directly, as the PS/1's does: 320h, IRQ 14, DMA 3.  No drive, no
+       controller: the BIOS stops with 1790 at one without a drive. */
+    if (hdc_current[0] == HDC_INTERNAL) {
+        for (int i = 0; i < HDD_NUM; i++) {
+            if ((hdd[i].bus_type == HDD_BUS_XTA) && (hdd[i].xta_channel == 0)) {
+                device_add(&teradrive_hdc_device);
+                break;
+            }
+        }
+    }
 
     return ret;
 }

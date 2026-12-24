@@ -115,7 +115,8 @@
 
 enum {
     HDC_VARIANT_PS1 = 0,
-    HDC_VARIANT_PS2_M25
+    HDC_VARIANT_PS2_M25,
+    HDC_VARIANT_TERADRIVE /* the IBM WDL-330P of the Teradrive Model 3 */
 };
 
 enum {
@@ -185,7 +186,7 @@ typedef struct ssb_t {
     uint8_t mbz2         : 1; /* 0            */
     uint8_t cylinder_err : 1; /* CE           */
     uint8_t write_fault  : 1; /* WF           */
-    uint8_t mbz3         : 1; /* 0            */
+    uint8_t mbz3         : 1; /* 0; 1 from the Teradrive's drive */
     uint8_t seek_end     : 1; /* SE           */
     uint8_t not_ready    : 1; /* NR           */
 
@@ -1628,6 +1629,9 @@ hdc_send_ssb(hdc_t *dev)
 
     /* Update position fields. */
     dev->ssb.track_0       = !!(dev->track == 0);
+    /* The Teradrive's BIOS (E000:1694) takes every command for a controller
+       failure without this bit; no PS/1 BIOS looks at it. */
+    dev->ssb.mbz3          = (dev->variant == HDC_VARIANT_TERADRIVE);
     dev->ssb.last_cyl_low  = dev->ssb.curr_cyl_low;
     dev->ssb.last_cyl_high = dev->ssb.curr_cyl_high;
     dev->ssb.last_head     = dev->ssb.curr_head;
@@ -1962,6 +1966,21 @@ const device_t ps2_m25_hdc_device = {
     .force_redraw  = NULL,
     .config        = NULL,
     .short_name    = "PS/2 XTA"
+};
+
+const device_t teradrive_hdc_device = {
+    .name          = "IBM Teradrive Fixed Disk Controller",
+    .internal_name = "teradrive_hdc",
+    .flags         = DEVICE_ISA | DEVICE_ONBOARD,
+    .local         = HDC_VARIANT_TERADRIVE,
+    .init          = ps1_hdc_init,
+    .close         = ps1_hdc_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = NULL,
+    .short_name    = "Teradrive XTA"
 };
 
 /*
