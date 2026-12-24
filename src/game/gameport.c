@@ -181,6 +181,8 @@ static const struct {
     { &joystick_gravis_gamepad_pro                      },
     { &joystick_gravis_gamepad_pro_rudder               },
     { &joystick_gravis_blackhawk_digital                },
+    { &joystick_megadrive_3button                       },
+    { &joystick_megadrive_6button                       },
 #if 0
     { &joystick_gravis_xterminator_digital              },
     { &joystick_gravis_xterminator_dualcontrol          },
@@ -453,6 +455,13 @@ joystick_get_usb_device(int js)
     return joysticks[js].joystick->usb_device[0];
 }
 
+/* 3 or 6 for a Mega Drive control pad, 0 for all others */
+int
+joystick_get_md_buttons(int js)
+{
+    return joysticks[js].joystick->md_buttons;
+}
+
 static void
 gameport_time(joystick_instance_t *joystick, int nr, int axis)
 {
@@ -569,7 +578,7 @@ gameport_update_joystick_type(uint8_t gp)
         for (int js = 0; js < intf->max_joysticks; js++)
             if (JOYSTICK_PRESENT(gp, js))
                 device_add(intf->usb_device[js]);
-    } else if (standalone_gameport_type)
+    } else if (standalone_gameport_type && !intf->md_buttons)
         gameport_add(standalone_gameport_type);
 
     /* Reset the joystick interface. */

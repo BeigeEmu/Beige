@@ -1253,6 +1253,13 @@ machine_at_senor_scat286_init(const machine_t *model)
     return ret;
 }
 
+/* The Mega Drive in it takes cartridges and control pads. */
+int
+machine_is_teradrive(int m)
+{
+    return machines[m].init == machine_at_teradrive_init;
+}
+
 /* WD76C10LP */
 int
 machine_at_teradrive_init(const machine_t *model)

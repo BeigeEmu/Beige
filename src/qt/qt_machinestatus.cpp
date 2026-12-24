@@ -1063,7 +1063,7 @@ MachineStatus::refresh(QStatusBar *sbar)
     }
 
     if (machine_has_cartridge(machine)) {
-        for (int i = 0; i < CART_NUM; ++i) {
+        for (int i = 0; i < machine_has_cartridge(machine); ++i) {
             d->cartridge[i].label = std::make_unique<ClickableLabel>();
             d->cartridge[i].setEmpty(QString(cart_fns[i]).isEmpty());
             d->cartridge[i].refresh();

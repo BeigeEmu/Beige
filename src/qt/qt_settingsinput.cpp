@@ -382,7 +382,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
     while (joyName) {
         const device_t *usbDevice = joystick_get_usb_device(i);
 
-        if ((usbDevice == nullptr) || usb) {
+        if (((usbDevice == nullptr) || usb) && (!joystick_get_md_buttons(i) || machine_is_teradrive(machineId))) {
             int row = joystickRows.add(tr(joyName).toUtf8().data(), i);
             scJoystick0->addDevice(nullptr, tr(joyName));
             if (i == curJoystickType)

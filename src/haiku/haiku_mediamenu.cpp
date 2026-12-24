@@ -446,7 +446,7 @@ drive_present(int type, int i)
             return cassette_enable > 0;
 
         case HAIKU_MEDIA_CARTRIDGE:
-            return machine_has_cartridge(machine) != 0;
+            return i < machine_has_cartridge(machine);
 
         case HAIKU_MEDIA_FLOPPY:
             return fdcinited && (fdd_get_type(&drives[i]) != 0);

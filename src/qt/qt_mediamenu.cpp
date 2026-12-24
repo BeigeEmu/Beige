@@ -176,7 +176,7 @@ imageFilter(media_kind_t kind)
         case MEDIA_CASSETTE:
             return MediaMenu::tr("Cassette images") % util::DlgFilter({ "pcm", "raw", "wav", "cas" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
         case MEDIA_CARTRIDGE:
-            return MediaMenu::tr("Cartridge images") % util::DlgFilter({ "a", "b", "jrc" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+            return MediaMenu::tr("Cartridge images") % util::DlgFilter(machine_is_teradrive(machine) ? QStringList({ "md", "gen", "bin", "smd" }) : QStringList({ "a", "b", "jrc" })) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
         case MEDIA_FLOPPY:
             return MediaMenu::tr("All images") %
                 util::DlgFilter(QStringList({ "0??","1??","??0","86f","bin","cq?","d??","flp","hdm","im?","json","pfi","pri","psi","raw","scp","td0","*fd?","mfm","xdf" }) + archive_extensions) %
@@ -533,7 +533,7 @@ MediaMenu::refresh(QMenu *parentMenu)
 
     cartridgeMenus.clear();
     if (machine_has_cartridge(machine)) {
-        for (int i = 0; i < CART_NUM; i++) {
+        for (int i = 0; i < machine_has_cartridge(machine); i++) {
             auto *menu     = parentMenu->addMenu("");
             QIcon img_icon = getMediaIcon(QStringLiteral("cartridge"), MediaIcon::Image);
             menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Image…"), [this, i]() { cartridgeSelectImage(i); });
@@ -1577,7 +1577,7 @@ MediaMenu::updateImageHistory(int index, int slot, ui::MediaType type)
             }
             break;
         case ui::MediaType::Cartridge:
-            if (!machine_has_cartridge(machine))
+            if (index >= machine_has_cartridge(machine))
                 return;
             menu                  = cartridgeMenus[index];
             children              = menu->children();

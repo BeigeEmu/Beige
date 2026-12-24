@@ -149,7 +149,8 @@ public:
             const char *name = joystick_get_name(i);
             if (name == nullptr)
                 break;
-            joystick->Add(name, i);
+            if (!joystick_get_md_buttons(i) || machine_is_teradrive(machine))
+                joystick->Add(name, i);
         }
         joystick->Select(joystick_type[0]);
         joystick->SetEnabled(true);

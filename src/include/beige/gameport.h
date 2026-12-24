@@ -105,6 +105,10 @@ typedef struct joystick_t {
        mapping is saved; JOY_AXIS_ROLE_NONE where the type does not say. */
     uint8_t axis_roles[MAX_JOY_AXES];
 
+    /* A Mega Drive control pad with that many buttons: it plugs into the
+       Teradrive, not into a game port. */
+    int md_buttons;
+
     /* A USB pad: the device for each pad, added instead of using a game port. */
     const device_t *usb_device[MAX_JOYSTICKS];
 } joystick_t;
@@ -215,6 +219,7 @@ extern void        joystick_apply_default_axis_mapping(void);
 extern const char *joystick_get_button_name(int js, int id);
 extern const char *joystick_get_pov_name(int js, int id);
 extern const device_t *joystick_get_usb_device(int js);
+extern int             joystick_get_md_buttons(int js);
 
 /* The game port side of a USB pad, which is nothing. */
 extern void   *joystick_usb_init(uint8_t gp);
@@ -264,6 +269,9 @@ extern const joystick_t joystick_usb_gamepad;
 extern const joystick_t joystick_usb_gamepad_6axis;
 
 extern const joystick_t joystick_gravis_gamepad;
+
+extern const joystick_t joystick_megadrive_3button;
+extern const joystick_t joystick_megadrive_6button;
 
 // Generic Steering Wheels
 extern const joystick_t joystick_steering_wheel_2_button;
