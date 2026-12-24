@@ -164,6 +164,13 @@ cdromReadsHdDvd(int type)
            ((cdrom_drive_types[type].hd_type == 1) || !strcmp(cdrom_drive_types[type].internal_name, "86ultra"));
 }
 
+/** @brief Whether a drive reads Blu-ray. */
+static bool
+cdromReadsBd(int type)
+{
+    return (cdrom_drive_types[type].hd_speed != 0) && (cdrom_drive_types[type].hd_type == 0);
+}
+
 /** @brief Whether a drive reads DVD. */
 static bool
 cdromReadsDvd(int type)
@@ -174,8 +181,8 @@ cdromReadsDvd(int type)
 /**
  * @brief The media families a drive takes, each by the most it does with them.
  *
- * A drive reads the families below its top one, so a lower family is only
- * named for the media it writes: "CD-RW, DVD-ROM", but "DVD-ROM".
+ * A drive reads the families below its top one, which go unnamed. Beige's
+ * drives only read, so no recordable media are listed.
  */
 static QString
 cdromMedia(int type, bool mitsumi)
@@ -184,18 +191,12 @@ cdromMedia(int type, bool mitsumi)
         return QStringLiteral("CD-ROM");
 
     const bool  hdDvd = cdromReadsHdDvd(type);
-    const bool  bd    = cdrom_is_bd(type);
+    const bool  bd    = cdromReadsBd(type);
     const bool  dvd   = cdromReadsDvd(type);
     QStringList media;
-    if (cdrom_is_cdrw(type))
-        media << QStringLiteral("CD-RW");
-    else if (cdrom_is_cdr(type))
-        media << QStringLiteral("CD-R");
-    else if (!dvd && !hdDvd && !bd)
+    if (!dvd && !hdDvd && !bd)
         media << QStringLiteral("CD-ROM");
-    if (cdrom_is_dvdram(type))
-        media << QStringLiteral("DVD-RAM");
-    else if (dvd && !hdDvd && !bd)
+    if (dvd && !hdDvd && !bd)
         media << QStringLiteral("DVD-ROM");
     if (hdDvd)
         media << QStringLiteral("HD DVD-ROM");
@@ -225,36 +226,15 @@ driveSpeed(int fixed, int selected, int max)
     return (selected > max) ? SpeedUnlimited : selected;
 }
 
-/**
- * @brief A medium's speeds for the tooltip: the read speed alone, one speed
- *        for both if the drive writes as fast as it reads, else both apart.
- *
- * @param read   The read speed, from driveSpeed().
- * @param writes Whether the drive writes the medium.
- * @param write  The write speed, or SpeedUnknown.
- */
+/** @brief A medium's speed in a drive's tooltip. */
 static QString
-mediumSpeeds(int read, bool writes, int write = SpeedUnknown)
+mediumSpeed(int read)
 {
-    if (writes && (write == read)) {
-        if (read == SpeedUnlimited)
-            return SettingsFloppyCDROM::tr("unlimited read/write");
-        if (read == SpeedUnknown)
-            return SettingsFloppyCDROM::tr("read/write");
-        return SettingsFloppyCDROM::tr("%1x read/write").arg(read);
-    }
-
-    QString text;
     if (read == SpeedUnlimited)
-        text = SettingsFloppyCDROM::tr("unlimited read");
-    else if (read == SpeedUnknown)
-        text = SettingsFloppyCDROM::tr("read");
-    else
-        text = SettingsFloppyCDROM::tr("%1x read").arg(read);
-    if (writes)
-        text += QStringLiteral(", ") %
-                ((write > 0) ? SettingsFloppyCDROM::tr("%1x write").arg(write) : SettingsFloppyCDROM::tr("write"));
-    return text;
+        return SettingsFloppyCDROM::tr("unlimited read");
+    if (read == SpeedUnknown)
+        return SettingsFloppyCDROM::tr("read");
+    return SettingsFloppyCDROM::tr("%1x read").arg(read);
 }
 
 /** @brief An optical drive's tooltip: its model, then its speeds by medium. */
@@ -268,7 +248,7 @@ cdromToolTip(const QModelIndex &idx)
 
     if (mitsumi) {
         lines << SettingsFloppyCDROM::tr("Model: %1").arg(QStringLiteral("Mitsumi"));
-        lines << QStringLiteral("CD: ") % mediumSpeeds(2, false);
+        lines << QStringLiteral("CD: ") % mediumSpeed(2);
         return lines.join(QLatin1Char('\n'));
     }
 
@@ -277,22 +257,16 @@ cdromToolTip(const QModelIndex &idx)
     lines << SettingsFloppyCDROM::tr("Model: %1").arg(QObject::tr(name));
 
     const auto   &drive = cdrom_drive_types[type];
-    /* The drive's one write speed is for CD-R and CD-RW. */
-    lines << QStringLiteral("CD: ") %
-             mediumSpeeds(driveSpeed(drive.speed, speeds.data(Qt::UserRole).toInt(), 72),
-                          cdrom_is_cdr(type) || cdrom_is_cdrw(type), (drive.write_speed > 0) ? drive.write_speed : SpeedUnknown);
+    lines << QStringLiteral("CD: ") % mediumSpeed(driveSpeed(drive.speed, speeds.data(Qt::UserRole).toInt(), 72));
 
     const int dvd = driveSpeed(drive.dvd_speed, speeds.data(Qt::UserRole + 2).toInt(), 16);
     if (cdromReadsDvd(type))
-        lines << QStringLiteral("DVD: ") % mediumSpeeds(dvd, false);
-    /* DVD-RAM goes at the DVD speed, both ways. */
-    if (cdrom_is_dvdram(type))
-        lines << QStringLiteral("DVD-RAM: ") % mediumSpeeds(dvd, true, dvd);
+        lines << QStringLiteral("DVD: ") % mediumSpeed(dvd);
 
-    const QString hd = mediumSpeeds(driveSpeed(drive.hd_speed, speeds.data(Qt::UserRole + 3).toInt(), 2), false);
+    const QString hd = mediumSpeed(driveSpeed(drive.hd_speed, speeds.data(Qt::UserRole + 3).toInt(), 2));
     if (cdromReadsHdDvd(type))
         lines << QStringLiteral("HD DVD: ") % hd;
-    if (cdrom_is_bd(type))
+    if (cdromReadsBd(type))
         lines << QStringLiteral("BD: ") % hd;
     return lines.join(QLatin1Char('\n'));
 }

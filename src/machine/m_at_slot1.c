@@ -2364,6 +2364,12 @@ static const device_config_t p3bf_config[] = {
             { .files_no = 0 }
         },
     },
+    {
+        .name        = "jumperfree",
+        .description = "JumperFree mode (JEN)",
+        .type        = CONFIG_BINARY,
+        .default_int = 0
+    },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -2371,7 +2377,7 @@ static const device_config_t p3bf_config[] = {
 
 const device_t p3bf_device = {
     .name          = "ASUS P3B-F",
-    .internal_name = "p3bf",
+    .internal_name = "p3bf_device",
     .flags         = 0,
     .local         = 0,
     .init          = NULL,

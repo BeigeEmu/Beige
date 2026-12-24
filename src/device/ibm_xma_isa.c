@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Emulation of the IBM 2Mb Expanded Memory Adapter (XMA),
  *          P/N 1497250, for the PC/XT, AT and 3270 PC.
@@ -52,13 +52,13 @@
 #include <string.h>
 #include <wchar.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/dma.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/isamem.h>
-#include <86box/plat_unused.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/dma.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/isamem.h>
+#include <beige/plat_unused.h>
 
 #define XMA_IO_BASE    0x31a0
 #define XMA_SIZE       (2048 << 10)

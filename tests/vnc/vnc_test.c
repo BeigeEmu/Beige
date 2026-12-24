@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          Tests of the VNC renderer with a client on a real socket.
  *
@@ -21,12 +21,12 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include <rfb/rfb.h>
-#include <86box/86box.h>
-#include <86box/device.h>
-#include <86box/video.h>
-#include <86box/mouse.h>
-#include <86box/runctl.h>
-#include <86box/vnc.h>
+#include <beige/beige.h>
+#include <beige/device.h>
+#include <beige/video.h>
+#include <beige/mouse.h>
+#include <beige/runctl.h>
+#include <beige/vnc.h>
 
 #define CHECK(x)                                                    \
     do {                                                            \
@@ -36,7 +36,7 @@
         }                                                           \
     } while (0)
 
-/* What vnc.c needs from the rest of 86Box. */
+/* What vnc.c needs from the rest of Beige. */
 char       vm_name[1024] = "test";
 double     mouse_x_abs;
 double     mouse_y_abs;

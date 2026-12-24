@@ -99,7 +99,7 @@ static const int32_t pc98_86_atten_gain[16] = {
 /*
  * The board's analog summing, against the FM: a TL-0 sine against SSG
  * channel A at level 15 is -8.79 dB (RMS against RMS), and the PCM's
- * full-scale sine at step 0 is +15.31 dB (amplitudes). In 86Box's default
+ * full-scale sine at step 0 is +15.31 dB (amplitudes). In Beige's default
  * YM2608 mix these are -12.53 and +18.09 dB, so the SSG is raised by
  * 3.74 dB and the PCM lowered by 2.78 dB. The rhythm (-5.76 against
  * -5.88 dB) and ADPCM-B (+5.92 against +5.76 dB) are summed inside the

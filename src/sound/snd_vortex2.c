@@ -904,8 +904,8 @@ host_codec_adc(void *priv, float *l, float *r, int n)
     int        host_in = sl == 0 || sl == 4 || sr == 0 || sr == 4;
     uint32_t   avail = dev->cd_wr - dev->cd_rd;
 
-    /* CD audio arrives from Beige's CD thread in chunks of 100 ms
-       (CD_BUFLEN), at times late. Hold about 136 ms in reserve before
+    /* CD audio arrives from Beige's CD thread in chunks of one
+       sector (CD_BUFLEN, 13.3 ms), at times late. Hold about 136 ms in reserve before
        playing, and start
        over if it runs dry, so a late chunk does not leave gaps; drop only
        a large backlog, so the delay stays short. */

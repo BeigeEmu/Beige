@@ -1,10 +1,10 @@
 /*
- * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ * Beige    A hypervisor and IBM PC system emulator that specializes in
  *          running old operating systems and software designed for IBM
  *          PC systems and compatibles from 1981 through fairly recent
  *          system designs based on the PCI bus.
  *
- *          This file is part of the 86Box distribution.
+ *          This file is part of the Beige distribution.
  *
  *          I-O DATA GA-1280A C-bus graphics accelerator emulation.
  *
@@ -66,15 +66,15 @@
 #include <stdlib.h>
 #include <string.h>
 #define HAVE_STDARG_H
-#include <86box/86box.h>
+#include <beige/beige.h>
 #include "cpu.h"
-#include <86box/device.h>
-#include <86box/io.h>
-#include <86box/mem.h>
-#include <86box/timer.h>
-#include <86box/video.h>
-#include <86box/vid_pc98_wab.h>
-#include <86box/plat_unused.h>
+#include <beige/device.h>
+#include <beige/io.h>
+#include <beige/mem.h>
+#include <beige/timer.h>
+#include <beige/video.h>
+#include <beige/vid_pc98_wab.h>
+#include <beige/plat_unused.h>
 
 #ifdef ENABLE_GA1280A_LOG
 int ga1280a_do_log = ENABLE_GA1280A_LOG;

@@ -2402,8 +2402,8 @@ load_floppy_and_cdrom_drives(void)
         else
             d = fdd_get_from_internal_name(p);
         fdd_set_type(&drives[c], d);
-        if (fdd_get_type(&drives[c]) > 13)
-            fdd_set_type(&drives[c], 13);
+        if (fdd_get_type(&drives[c]) > 12)
+            fdd_set_type(&drives[c], 12);
 
         sprintf(temp, "fdd_%02i_writeprot", c + 1);
         drv->read_only = !!ini_section_get_int(cat, temp, 0);

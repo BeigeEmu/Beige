@@ -962,7 +962,7 @@ fdc_tandy2k_ready_poll(void *priv)
     fdc->ready_seen    = ready;
     fdc->ready_dropped = 0;
 
-    if (fdc->ready_sis_count && !fdc->fintr && !fdc->reset_sis_mask) {
+    if (fdc->ready_sis_count && !fdc->fintr && !fdc->reset_stat) {
         fdc->st0            = fdc->ready_sis_q[fdc->ready_sis_head];
         fdc->ready_sis_head = (uint8_t) ((fdc->ready_sis_head + 1u) & 7u);
         fdc->ready_sis_count--;

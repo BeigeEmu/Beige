@@ -4108,7 +4108,7 @@ mystique_accel_iload_write_l(UNUSED(uint32_t addr), uint32_t val, void *priv)
  * frame buffer, and drivers rely on that: the Millennium Windows 9x driver
  * composes each icon with the CPU in an off-screen scratch area and queues
  * a blit of it to the screen, then composes the next icon without waiting
- * for that blit. 86Box queues far more entries, so let the CPU's own frame
+ * for that blit. Beige queues far more entries, so let the CPU's own frame
  * buffer accesses wait for the queued commands. A host transfer in progress
  * (ILOAD) waits for the CPU, so it is not waited for.
  */
