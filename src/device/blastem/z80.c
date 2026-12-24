@@ -2727,10 +2727,17 @@ static void ed_nop_X_00111111(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_000(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[0] = context->scratch1;
+	context->zflag = (context->main[0] & 255) == 0;
+	context->last_flag_result = context->main[0];
+	gen_tmp8__ = (context->main[0] ^ (context->main[0] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
 static void out_bc_R_000(z80_context *context, uint32_t target_cycle)
 {
@@ -2809,10 +2816,17 @@ static void ld_i_a(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_001(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[1] = context->scratch1;
+	context->zflag = (context->main[1] & 255) == 0;
+	context->last_flag_result = context->main[1];
+	gen_tmp8__ = (context->main[1] ^ (context->main[1] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
 static void out_bc_R_001(z80_context *context, uint32_t target_cycle)
 {
@@ -2904,10 +2918,17 @@ static void ld_r_a(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_010(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[2] = context->scratch1;
+	context->zflag = (context->main[2] & 255) == 0;
+	context->last_flag_result = context->main[2];
+	gen_tmp8__ = (context->main[2] ^ (context->main[2] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
 static void out_bc_R_010(z80_context *context, uint32_t target_cycle)
 {
@@ -2991,10 +3012,17 @@ static void ld_a_i(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_011(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[3] = context->scratch1;
+	context->zflag = (context->main[3] & 255) == 0;
+	context->last_flag_result = context->main[3];
+	gen_tmp8__ = (context->main[3] ^ (context->main[3] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
 static void out_bc_R_011(z80_context *context, uint32_t target_cycle)
 {
@@ -3092,10 +3120,17 @@ static void ld_a_r(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_100(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[4] = context->scratch1;
+	context->zflag = (context->main[4] & 255) == 0;
+	context->last_flag_result = context->main[4];
+	gen_tmp8__ = (context->main[4] ^ (context->main[4] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
 static void out_bc_R_100(z80_context *context, uint32_t target_cycle)
 {
@@ -3191,10 +3226,17 @@ static void rrd(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_101(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[5] = context->scratch1;
+	context->zflag = (context->main[5] & 255) == 0;
+	context->last_flag_result = context->main[5];
+	gen_tmp8__ = (context->main[5] ^ (context->main[5] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
 static void out_bc_R_101(z80_context *context, uint32_t target_cycle)
 {
@@ -3303,16 +3345,23 @@ static void rld(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_110(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[6] = context->scratch1;
+	context->zflag = (context->main[6] & 255) == 0;
+	context->last_flag_result = context->main[6];
+	gen_tmp8__ = (context->main[6] ^ (context->main[6] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
-static void out_bc_R_110(z80_context *context, uint32_t target_cycle)
+static void out_bc_ff(z80_context *context, uint32_t target_cycle)
 {
 	context->scratch2 = context->main[0] << 8;
 	context->scratch2 = context->main[1] | context->scratch2;
-	context->scratch1 = context->main[6];
+	context->scratch1 = 255;
 	z80_io_write8(context);
 }
 static void sbc_hl_sp(z80_context *context, uint32_t target_cycle)
@@ -3382,10 +3431,17 @@ static void ed_nop_X_01110111(z80_context *context, uint32_t target_cycle)
 }
 static void in_bc_R_111(z80_context *context, uint32_t target_cycle)
 {
+	uint8_t gen_tmp8__;
 	context->scratch1 = context->main[0] << 8;
 	context->scratch1 = context->main[1] | context->scratch1;
 	z80_io_read8(context);
 	context->main[7] = context->scratch1;
+	context->zflag = (context->main[7] & 255) == 0;
+	context->last_flag_result = context->main[7];
+	gen_tmp8__ = (context->main[7] ^ (context->main[7] >> 4)) & 0xF;
+	context->pvflag = 0x9669 >> gen_tmp8__ & 1;
+	context->chflags &= ~8;
+	context->nflag = 0;
 }
 static void out_bc_R_111(z80_context *context, uint32_t target_cycle)
 {
@@ -13086,6 +13142,7 @@ static void ddcb_prefix(z80_context *context, uint32_t target_cycle)
 	context->scratch1 = context->pc;
 	z80_read_8(context);
 	context->pc = 1 + context->pc;
+	context->q_op = 256 | context->scratch1;
 	impl_ddcb[context->scratch1](context, target_cycle);
 }
 static void dd_normal_O_11001100(z80_context *context, uint32_t target_cycle)
@@ -14777,6 +14834,7 @@ static void fdcb_prefix(z80_context *context, uint32_t target_cycle)
 	context->scratch1 = context->pc;
 	z80_read_8(context);
 	context->pc = 1 + context->pc;
+	context->q_op = 256 | context->scratch1;
 	impl_fdcb[context->scratch1](context, target_cycle);
 }
 static void fd_normal_O_11001100(z80_context *context, uint32_t target_cycle)
@@ -15714,10 +15772,7 @@ static void ld_to_hl_immed(z80_context *context, uint32_t target_cycle)
 }
 static void scf(z80_context *context, uint32_t target_cycle)
 {
-	uint8_t tmp;
-	context->last_flag_result = 128 & context->last_flag_result;
-	tmp = 127 & context->main[7];
-	context->last_flag_result = tmp | context->last_flag_result;
+	z80_flags_3_5(context);
 	context->chflags &= ~8;
 	context->nflag = 0;
 	context->chflags |= 128;
@@ -15807,9 +15862,7 @@ static void ld_immed_R_111(z80_context *context, uint32_t target_cycle)
 static void ccf(z80_context *context, uint32_t target_cycle)
 {
 	uint8_t tmp;
-	context->last_flag_result = 128 & context->last_flag_result;
-	tmp = 127 & context->main[7];
-	context->last_flag_result = tmp | context->last_flag_result;
+	z80_flags_3_5(context);
 	context->chflags = 128 & context->chflags;
 	tmp = context->chflags >> 4;
 	context->chflags = tmp | context->chflags;
@@ -17116,6 +17169,7 @@ static void cb_prefix(z80_context *context, uint32_t target_cycle)
 	context->scratch1 = context->pc;
 	z80_read_8(context);
 	context->pc = 1 + context->pc;
+	context->q_op = 256 | context->scratch1;
 	impl_cb[context->scratch1](context, target_cycle);
 }
 static void call_cond_C_001(z80_context *context, uint32_t target_cycle)
@@ -17445,6 +17499,7 @@ static void dd_prefix(z80_context *context, uint32_t target_cycle)
 	context->scratch1 = context->pc;
 	z80_read_8(context);
 	context->pc = 1 + context->pc;
+	context->q_op = 1024 | context->scratch1;
 	impl_dd[context->scratch1](context, target_cycle);
 }
 static void sbc_immed(z80_context *context, uint32_t target_cycle)
@@ -17713,6 +17768,7 @@ static void ed_prefix(z80_context *context, uint32_t target_cycle)
 	context->scratch1 = context->pc;
 	z80_read_8(context);
 	context->pc = 1 + context->pc;
+	context->q_op = 512 | context->scratch1;
 	impl_ed[context->scratch1](context, target_cycle);
 }
 static void xor_immed(z80_context *context, uint32_t target_cycle)
@@ -18030,6 +18086,7 @@ static void fd_prefix(z80_context *context, uint32_t target_cycle)
 	context->scratch1 = context->pc;
 	z80_read_8(context);
 	context->pc = 1 + context->pc;
+	context->q_op = 1024 | context->scratch1;
 	impl_fd[context->scratch1](context, target_cycle);
 }
 static void cp_immed(z80_context *context, uint32_t target_cycle)
@@ -18442,7 +18499,7 @@ static impl_fun impl_ed[256] = {
 	im3_D_1,
 	rld,
 	in_bc_R_110,
-	out_bc_R_110,
+	out_bc_ff,
 	sbc_hl_sp,
 	ld_sp_to_immed,
 	neg_D_110,
@@ -20403,6 +20460,7 @@ void z80_execute(z80_context *context, uint32_t target_cycle)
 	if (context->cycles >= context->nmi_cycle) {
 	uint8_t pch;
 	context->nmi_cycle = 4294967295;
+	context->q_op = 0;
 	context->iff1 = 0;
 	pch = context->pc >> 8;
 	context->cycles += context->opts->gen.clock_divider * 1;
@@ -20421,6 +20479,7 @@ void z80_execute(z80_context *context, uint32_t target_cycle)
 	if (context->cycles >= context->int_cycle) {
 	context->iff1 = 0;
 	context->iff2 = 0;
+	context->q_op = 0;
 	context->cycles += context->opts->gen.clock_divider * 6;
 	z80_sync_cycle(context, target_cycle);
 	switch(context->imode)
@@ -20448,6 +20507,8 @@ void z80_execute(z80_context *context, uint32_t target_cycle)
 	context->scratch1 = context->pc;
 	z80_read_8(context);
 	context->pc = 1 + context->pc;
+	context->q_prev = context->q_op;
+	context->q_op = context->scratch1;
 	impl_main[context->scratch1](context, target_cycle);
 	}
 }

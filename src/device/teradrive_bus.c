@@ -98,6 +98,8 @@ typedef struct tera_bus_t {
     uint8_t md_page[2]; /* 1166h, 1167h: 68000 address >> 12 */
     uint8_t unlocked;
     uint8_t timeout;
+    uint8_t  pc_dead; /* the 286's cycle there came back for the PC's own bus */
+    uint32_t pc_addr; /* its address: the Z80 may ask for something meanwhile */
     uint8_t md_ctl;   /* AE0001h */
     uint8_t pc_bank;  /* AE0003h: what of the PC's memory is at B00000h, >> 20 */
     uint8_t md_free;  /* the 68000 is out of reset... */
@@ -572,11 +574,25 @@ tera_md_clocks(int clocks)
     return (uint32_t) (((uint64_t) clocks * MD_CLOCK) / cpu_s->rspeed);
 }
 
+/* The 286 waits this long for an answer before 1165h bit 3 is set, in clocks of
+   the 68000 (8.3 us).  Nobody has published the real figure.  It cannot be much
+   shorter, as the VDP can keep a cycle waiting for several us when its FIFO is
+   full, nor longer than the 15.6 us between two refreshes of the ISA bus. */
+#define TERA_TIMEOUT_CLOCKS 64
+
 /* The 286 is held until the other side is done with its cycle. */
 static void
 tera_md_wait(uint32_t wait)
 {
     cycles -= (int) (((uint64_t) wait * cpu_s->rspeed) / MD_CLOCK);
+}
+
+/* Nothing answered. */
+static void
+tera_md_timeout(tera_bus_t *dev)
+{
+    tera_md_wait(TERA_TIMEOUT_CLOCKS * 7);
+    dev->timeout = 1;
 }
 
 /* A cycle of the PC's on the 68000's bus, in the PC's byte order: its even
@@ -592,15 +608,20 @@ tera_md_read(tera_bus_t *dev, uint32_t addr, int word)
     if (dev->unlocked && !tera_md_busy(dev)) {
         tera_md_sync(dev);
         dev->pc_cycle = 1;
+        dev->pc_dead  = 0;
+        dev->pc_addr  = addr;
         ok            = megadrive_bus_read(dev->md, addr, word, &ret, &wait);
         dev->pc_cycle = 0;
-        tera_md_wait(wait);
+        if (dev->pc_dead)
+            ok = 0;
+        if (ok)
+            tera_md_wait(wait);
         if (word)
             ret = (ret << 8) | (ret >> 8);
     }
     if (!ok) {
-        ret          = 0xffff;
-        dev->timeout = 1;
+        ret = 0xffff;
+        tera_md_timeout(dev);
     }
     tera_log_ex(2, "Teradrive: %04X:%04X read %06X%s = %04X%s\n", CS, cpu_state.oldpc, addr, word ? ".w" : "",
                 word ? ret : (ret & 0xff), ok ? "" : ", nothing there");
@@ -618,12 +639,17 @@ tera_md_write(tera_bus_t *dev, uint32_t addr, uint16_t val, int word)
     if (dev->unlocked && !tera_md_busy(dev)) {
         tera_md_sync(dev);
         dev->pc_cycle = 1;
+        dev->pc_dead  = 0;
+        dev->pc_addr  = addr;
         ok            = megadrive_bus_write(dev->md, addr, word, word ? (uint16_t) ((val << 8) | (val >> 8)) : val, &wait);
         dev->pc_cycle = 0;
-        tera_md_wait(wait);
+        if (dev->pc_dead)
+            ok = 0;
+        if (ok)
+            tera_md_wait(wait);
     }
     if (!ok)
-        dev->timeout = 1;
+        tera_md_timeout(dev);
     tera_log_ex(2, "Teradrive: %04X:%04X write %06X%s = %04X%s\n", CS, cpu_state.oldpc, addr, word ? ".w" : "", val,
                 ok ? "" : ", nothing there");
 }
@@ -903,9 +929,13 @@ tera_host_read(uint32_t addr, int word, uint32_t *wait, void *priv)
     uint32_t    pc  = addr;
     uint16_t    ret = 0xffff;
 
-    /* The PC does not get to itself this way. */
-    if (dev->pc_cycle && (addr >= 0x1000))
+    /* The PC does not get to itself this way: its bus is taken by the very cycle
+       that waits here, so nothing can answer it (not tried on a machine). */
+    if (dev->pc_cycle && (addr >= 0x1000) && !((addr >= 0xae0000) && (addr < 0xaf0000))) {
+        if ((addr | 1) == (dev->pc_addr | 1))
+            dev->pc_dead = 1;
         return 0xffff;
+    }
 
     if (tera_pc_mem(dev, &pc))
         ret = dev->pc_cycle ? 0xffff : tera_pc_read(dev, pc, word, 0, wait);
@@ -933,8 +963,11 @@ tera_host_write(uint32_t addr, uint16_t val, int word, uint32_t *wait, void *pri
     tera_bus_t *dev = (tera_bus_t *) priv;
     uint32_t    pc  = addr;
 
-    if (dev->pc_cycle)
+    if (dev->pc_cycle) {
+        if (((addr | 1) == (dev->pc_addr | 1)) && ((addr >= 0xaf0000) || ((addr >= 0x1000) && (addr < 0x800000))))
+            dev->pc_dead = 1;
         return;
+    }
 
     if (tera_pc_mem(dev, &pc))
         tera_pc_write(dev, pc, val, word, 0, wait);

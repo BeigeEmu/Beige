@@ -44,6 +44,8 @@ regs
 	wz 16
 	nflag 8
 	last_flag_result 8
+	q_op 16
+	q_prev 16
 	pvflag 8
 	chflags 8
 	zflag 8
@@ -88,12 +90,15 @@ z80_run_op
 	#printf "Z80: %X @ %d\n" pc cycles
 	#printf "Z80: %X - A: %X, B: %X, C: %X D: %X, E: %X, H: %X, L: %X, SP: %X, IX: %X, IY: %X @ %d\n" pc a b c d e h l sp ix iy cycles
 	z80_op_fetch
+	q_prev = q_op
+	q_op = scratch1
 	dispatch scratch1
 
 z80_interrupt
 	if cycles >=U nmi_cycle
 		
 		nmi_cycle = 0xFFFFFFFF
+		q_op = 0
 		iff1 = 0
 		local pch 8
 		pch = pc >> 8
@@ -109,6 +114,7 @@ z80_interrupt
 			
 				iff1 = 0
 				iff2 = 0
+				q_op = 0
 				cycles 6
 				update_sync
 				
@@ -133,18 +139,22 @@ z80_interrupt
 	
 11001011 cb_prefix
 	z80_op_fetch
+	or 0x100 scratch1 q_op
 	dispatch scratch1 cb
 
 11011101 dd_prefix
 	z80_op_fetch
+	or 0x400 scratch1 q_op
 	dispatch scratch1 dd
 
 11101101 ed_prefix
 	z80_op_fetch
+	or 0x200 scratch1 q_op
 	dispatch scratch1 ed
 
 11111101 fd_prefix
 	z80_op_fetch
+	or 0x400 scratch1 q_op
 	dispatch scratch1 fd
 	
 dd 11001011 ddcb_prefix
@@ -153,6 +163,7 @@ dd 11001011 ddcb_prefix
 	scratch1 = pc
 	ocall read_8
 	pc += 1
+	or 0x100 scratch1 q_op
 	dispatch scratch1 ddcb
 	
 fd 11001011 fdcb_prefix
@@ -161,6 +172,7 @@ fd 11001011 fdcb_prefix
 	scratch1 = pc
 	ocall read_8
 	pc += 1
+	or 0x100 scratch1 q_op
 	dispatch scratch1 fdcb
 	
 z80_check_cond
@@ -1531,9 +1543,7 @@ ed 01DDD100 neg
 
 00111111 ccf
 	local tmp 8
-	and 0x80 last_flag_result last_flag_result
-	and 0x7F a tmp
-	or tmp last_flag_result last_flag_result
+	ccall z80_flags_3_5 context
 	and 0x80 chflags chflags
 	lsr chflags 4 tmp
 	or tmp chflags chflags
@@ -1541,10 +1551,7 @@ ed 01DDD100 neg
 	update_flags N0
 
 00110111 scf
-	local tmp 8
-	and 0x80 last_flag_result last_flag_result
-	and 0x7F a tmp
-	or tmp last_flag_result last_flag_result
+	ccall z80_flags_3_5 context
 	update_flags H0N0C1
 
 00000000 nop
@@ -1723,7 +1730,9 @@ ed 01RRR000 in_bc
 	lsl b 8 scratch1
 	or c scratch1 scratch1
 	ocall io_read8
+	#Beige: with its flags
 	mov scratch1 main.R
+	update_flags SZYH0PXN0
 	
 z80_ini_ind
 	arg change 16
@@ -1790,11 +1799,19 @@ ed 10111010 indr
 	ocall io_write8
 	
 ed 01RRR001 out_bc
+	invalid R 6
 	lsl b 8 scratch2
 	or c scratch2 scratch2
 	mov main.R scratch1
 	ocall io_write8
 	
+#Beige: FFh from a CMOS Z80, 0 from an NMOS one
+ed 01110001 out_bc_ff
+	lsl b 8 scratch2
+	or c scratch2 scratch2
+	mov 0xFF scratch1
+	ocall io_write8
+
 z80_outi_outd
 	arg change 16
 	local tmp 8

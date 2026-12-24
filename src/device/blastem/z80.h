@@ -56,6 +56,8 @@ struct z80_context {
 	uint8_t pvflag;
 	uint8_t nflag;
 	uint8_t last_flag_result;
+	uint16_t q_op;   /* Beige: this instruction and the one before, for SCF and CCF */
+	uint16_t q_prev;
 	uint8_t int_value;
 	uint8_t imode;
 	uint8_t iff2;

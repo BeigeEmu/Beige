@@ -1,5 +1,45 @@
 #include <string.h>
 
+/* Beige: the instructions that set flags, a bit each: the main ones, those after
+   CBh, those after EDh.  q_op is the opcode, with 100h after CBh, 200h after EDh
+   and 400h after DDh or FDh, whose instructions are the main ones. */
+static uint8_t z80_sets_flags(uint16_t op)
+{
+	uint8_t code = op & 0xFF;
+
+	if (op & 0x100)
+		return code < 0x80; /* shifts and BIT; not RES and SET */
+	if (op & 0x200) {
+		if (code >= 0xA0)
+			return (code < 0xC0) && !(code & 4); /* the block instructions */
+		if ((code < 0x40) || (code >= 0x80))
+			return 0;
+		return !(code & 7) || ((code & 7) == 2) || ((code & 7) == 4) || /* IN r,(C); ADC and SBC HL; NEG */
+		       (code == 0x57) || (code == 0x5F) || (code == 0x67) || (code == 0x6F); /* LD A,I and R; RRD, RLD */
+	}
+	if (code < 0x40)
+		return ((code & 7) == 4) || ((code & 7) == 5) || ((code & 7) == 7) || ((code & 15) == 9);
+
+	return ((code >= 0x80) && (code < 0xC0)) || ((code & 0xC7) == 0xC6);
+}
+
+/* Beige: bits 5 and 3 of the flags after SCF and CCF.  They come from A, but on
+   the Teradrive's CMOS Z80, a Toshiba, bit 5 is ORed with what it was unless the
+   instruction before set the flags (POP AF and EX AF,AF' do not count, and
+   neither does a DDh or FDh before the SCF).  A Zilog does that with bit 3 too.
+   Toshiba's and ST's CMOS parts give the same results in
+   github.com/skiselev/z80-tests; the rule is the one for ST's in
+   github.com/hoglet67/Z80Decoder's wiki. */
+static void z80_flags_3_5(z80_context *context)
+{
+	const uint8_t a   = context->main[7];
+	uint8_t       old = context->last_flag_result;
+
+	if ((context->q_op < 0x400) && z80_sets_flags(context->q_prev))
+		old &= ~0x20;
+	context->last_flag_result = (old & 0xA0) | (a & 0x7F);
+}
+
 void z80_read_8(z80_context *context)
 {
 	context->cycles += 3 * context->opts->gen.clock_divider;

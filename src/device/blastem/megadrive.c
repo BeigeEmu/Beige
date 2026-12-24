@@ -498,7 +498,7 @@ md_sync(m68k_context *m68k, uint32_t address)
 
     (void) address;
 
-    if (md->bus_busy)
+    if (md->bus_busy || md->held) /* the refreshes of an idle bus hold up nobody */
         md_refresh_no_wait(md);
     else
         md_refresh(md);
@@ -792,12 +792,21 @@ md_vdp_readb(uint32_t port, void *priv)
 
 /* The Z80's side *************************************************************/
 
+/* The 68000 waits for the Z80, unless it is off the bus and the host makes no
+   access either: then there is nobody to wait. */
+static void
+md_z80_holds_68k(megadrive_t *md, uint32_t clocks)
+{
+    if (!md->held || !md->in_run)
+        md->m68k->cycles += clocks;
+}
+
 /* It gets the 68000's bus: both wait for that. */
 static void
 md_z80_arbitrate(megadrive_t *md)
 {
     md->z80->cycles += 3 * MCLKS_PER_Z80;
-    md->m68k->cycles += 8 * MCLKS_68K_NOW(md);
+    md_z80_holds_68k(md, 8 * MCLKS_68K_NOW(md));
 }
 
 static void *
@@ -854,7 +863,7 @@ z80_vdp_read(uint32_t port, void *priv)
             ret = vdp_control_port_read(md->vdp);
         else
             ret = vdp_hv_counter_read(md->vdp);
-        md->m68k->cycles += z80->cycles - before;
+        md_z80_holds_68k(md, z80->cycles - before);
     }
 
     return (port & 1) ? ret : (ret >> 8);
@@ -1557,6 +1566,8 @@ megadrive_bus_read(megadrive_t *md, uint32_t addr, int word, uint16_t *val, uint
 
     md_current = md;
     md->frozen = 0;
+    if (md->held)
+        md_refresh_no_wait(md);
     m68k->cycles += 4 * MCLKS_68K_NOW(md);
     if (word)
         *val = read_word(addr, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
@@ -1574,6 +1585,8 @@ megadrive_bus_write(megadrive_t *md, uint32_t addr, int word, uint16_t val, uint
 
     md_current = md;
     md->frozen = 0;
+    if (md->held)
+        md_refresh_no_wait(md);
     m68k->cycles += 4 * MCLKS_68K_NOW(md);
     if (word)
         write_word(addr, val, (void **) m68k->mem_pointers, &m68k->opts->gen, m68k);
