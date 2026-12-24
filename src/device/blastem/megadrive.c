@@ -198,6 +198,10 @@ md_freeze(megadrive_t *md, const char *what, uint32_t addr)
     if (!md->frozen)
         md_log("Mega Drive: stuck, %s %06X, PC %06X\n", what, addr, md->m68k->pc);
     md->frozen = 1;
+    /* The instruction under way is the last: to the end of the run at once, or
+       those after it would still be carried out. */
+    if (md->running && (md->m68k->cycles < md->exec_target))
+        md->m68k->cycles = md->exec_target;
 }
 
 /* Picture ********************************************************************/
@@ -569,7 +573,7 @@ md_host_read(megadrive_t *md, uint32_t addr, int word)
     uint32_t wait = 0;
     uint16_t ret;
 
-    if (md->held && md->running)
+    if ((md->held || md->frozen) && md->running)
         return 0xffff; /* the prefetch of an instruction that ended its run */
 
     md->m68k->cycles += HOST_DELAY(md);
@@ -584,7 +588,7 @@ md_host_write(megadrive_t *md, uint32_t addr, uint16_t value, int word)
 {
     uint32_t wait = 0;
 
-    if (md->held && md->running)
+    if ((md->held || md->frozen) && md->running)
         return;
 
     md->m68k->cycles += HOST_DELAY(md);
