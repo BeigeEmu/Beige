@@ -178,7 +178,8 @@ SettingsModems::refreshLive()
 {
     QStringList rows;
 
-    if (!isVisible())
+    /* The pages are built before they are shown: fill it once even then. */
+    if (!isVisible() && !live->text().isEmpty())
         return;
     for (int com = 0; com < char_modem_slots(); com++) {
         if (!char_modem_present(com))

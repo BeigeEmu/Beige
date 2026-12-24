@@ -3,6 +3,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(pc98_dma_tests C)
     enable_testing()
 endif()
+include(../../test_ipo.cmake)
 add_executable(pc98_dma_tests ../pc98_dma_test.c)
 target_include_directories(pc98_dma_tests PRIVATE ../../../src/include ../../../src/cpu)
 target_compile_features(pc98_dma_tests PRIVATE c_std_11)
@@ -10,12 +11,5 @@ if(COMMAND beige_test_cpu_shim)
     beige_test_cpu_shim(pc98_dma_tests)
 endif()
 target_compile_definitions(pc98_dma_tests PRIVATE "$<$<CONFIG:Release>:RELEASE_BUILD>")
-set_property(TARGET pc98_dma_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-target_compile_options(pc98_dma_tests PRIVATE
-    $<$<AND:$<CONFIG:Debug>,$<C_COMPILER_ID:GNU,Clang,AppleClang>>:-O1>
-    $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffunction-sections;-fdata-sections>)
-target_link_options(pc98_dma_tests PRIVATE
-    $<$<AND:$<CONFIG:Debug>,$<C_COMPILER_ID:GNU,Clang,AppleClang>>:-O1>
-    $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
-    $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<C_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>)
+enable_test_ipo(pc98_dma_tests)
 add_test(NAME pc98_dma COMMAND pc98_dma_tests)

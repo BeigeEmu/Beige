@@ -136,6 +136,9 @@ enum {
 #define CPU_RISE             32 /* Beige: a Rise mP6, on the P55C core */
 #define CPU_L2_1M            64 /* Beige: a P6 with 1 MB of L2 (44h) */
 #define CPU_L2_2M            128 /* Beige: a P6 with 2 MB of L2 (45h) */
+#define CPU_OVERCLOCK        256
+#define CPU_UNDERCLOCK       512
+#define CPU_SAMPLE           1024
 
 typedef struct fpu_t {
     const char *name;
@@ -153,7 +156,7 @@ typedef struct cpu_t {
     uint32_t    edx_reset;
     uint32_t    cpuid_model;
     uint16_t    cyrix_id;
-    uint8_t     cpu_flags;
+    uint16_t    cpu_flags; /* Beige: 16 bits, it has more flags */
     int16_t     mem_read_cycles; /* Beige: 16 bits, as atclk_div (the Pentium 4 needs up to 180) */
     int16_t     mem_write_cycles;
     int16_t     cache_read_cycles;

@@ -183,7 +183,26 @@ VMManagerDetails::VMManagerDetails(QWidget *parent)
     QApplication::setFont(Preferences::getUIFont());
 #endif
 
-    auto *layout = new QVBoxLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    welcome            = new QWidget;
+    auto *welcomeRow   = new QHBoxLayout(welcome);
+    auto *welcomeLabel = new QLabel(welcomeText());
+    auto *welcomeImage = new QLabel;
+    welcomeRow->setContentsMargins(26, 18, 26, 18);
+    welcomeLabel->setWordWrap(true);
+    welcomeImage->setPixmap(QIcon(":/settings/qt/icons/Beige-gray.ico").pixmap(QSize(128, 128)));
+    connect(welcomeLabel, &QLabel::linkActivated, this, &VMManagerDetails::welcomeLink);
+    welcomeRow->addWidget(welcomeLabel, 1, Qt::AlignTop);
+    welcomeRow->addWidget(welcomeImage, 0, Qt::AlignTop);
+    outer->addWidget(welcome, 1);
+
+    content = new QWidget;
+    outer->addWidget(content, 1);
+
+    auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(26, 18, 26, 0);
     layout->setSpacing(0);
 
@@ -424,6 +443,8 @@ VMManagerDetails::reset()
     disconnect(sysconfig->process, nullptr, this, nullptr);
     sysconfig = new VMManagerSystem();
 
+    welcome->show();
+    content->hide();
     iconLabel->clear();
     nameLabel->setText(tr("No machines yet"));
     statusPill->hide();
@@ -462,6 +483,8 @@ VMManagerDetails::updateData(VMManagerSystem *passed_sysconfig)
     connect(sysconfig, &VMManagerSystem::previewChanged, this, [this] { updateScreenshots(sysconfig); });
     connect(sysconfig, &VMManagerSystem::eventLogged, this, &VMManagerDetails::updateLog);
 
+    welcome->hide();
+    content->show();
     tabBar->setEnabled(true);
     moreButton->setEnabled(true);
     notesEdit->setPlainText(sysconfig->notes);

@@ -167,6 +167,21 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   files follow upstream and are not built. Ported later the same day: its Savage4 fixes (9505) by hand onto Beige's Savage
   (below), the CT6240 (9693) onto Beige's Verite (see its entry), and the ViRGE rewrite (9762: CPU renderer, then the GPU
   lane's kernel to match; see the ViRGE GPU lane below).
+  2026-12-24: from upstream after 86Box@a835369e2 up to 9de118367 (`Reports\Upstream sync 2026-12-24.md`), the owner picked
+  107 items (round 1) and 202 (rounds 2-5: merged PRs, direct commits, 9821/10127/10206 from `version/next`, 64c2be7a8).
+  Video picks went into the old core and, where it had the fault, the new one. Not taken: 9877, 9923, 10029, 10030, 10098,
+  10203, 10204 (Beige has them its own way or lacks the device) and 10250 (arm64 link epoch: assumes one CPU thread and one
+  TLB; owner to decide). Beige's own form: `sb16_scsi` kept (10117; the sound card's interface stays off when a separate
+  controller of its kind is chosen); USB game controllers on Beige's bus, ports `gamepad1`/`gamepad2` in `[USB]`, a pad
+  fitted only when a host controller is mapped to it (10112); Bt848 snow and an 18-field lock-in in `vid_bt848.c` (10107);
+  the VG-469 on Beige's PCIC core; 10127's Maestro-2E/MX400 record through the shared AC'97 ADC; the PC-H98S stays apart
+  (`pc98_h98s.c`, model 6 in the split chipset devices). `svga_reset_keep_attached()`: a card that returns from a reset by
+  copying an image of itself must call it, or a separate 8514/A or XGA is cut off. 10252 (x87 and MMX compiled for the
+  softfloat FPU): `sf_jit_*` state is per processor in `cpu_state`, the FX copy has twins (`sf_jit_lookup_fx`), and every SSE
+  form with an MMX register, prefixed 66/F2/F3 ones too, stays interpreted with softfloat. 10248's lock-free path crashed
+  with processors on threads (a block evicted between the lookup and the mark): `exec386_dynarec_dyn()` looks `hash` and
+  `block` up again after marking. Creative SB16/AWE mixers reset to -14 dB, line and CD to -62 dB until set (10234); the
+  CS423x plays its FM through the codec, so it is silent after a reset until software sets the mixer (10213). The "Regression tests" workflow is manual only.
 - **Never open pull requests, issues or comments against 86Box/86Box** unless the owner
   explicitly asks for that specific submission. All PRs target `BeigeEmu/Beige`.
 
@@ -1077,7 +1092,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   mute, +3 dB a step to 8, +1.5 dB a step to 15; dB at 15 per input: Audio 1 +1.5, Audio 2 / 32h 0, FM and mic
   +10.5, CD/AuxB/line +3), not 2 dB steps; ES1788+ master resets to 36h (-6.75 dB). The ES1788+ master is computed
   (`ess_6bit_gain()`): the old table was filled after the mixer reset, so those cards were silent until the first
-  mixer write. At equal dB the ES1869 and the SB16 give the same level; Beige's SB16 resets its mixer to 0 dB.
+  mixer write. At equal dB the ES1869 and the SB16 give the same level;
+  Creative's SB16/AWE mixers reset to -14 dB, line and CD to -62 dB (since 2026-12-24, 86Box PR 10234).
 - Audio input (2026-11-01): every sound device whose real hardware could record takes the host's input
   (`sound_in_add_handler()`, host capture opened by `sound_in_start_input()` -- only while recording where
   the card allows -- and `DEVICE_AUDIO_IN` on the device, or on a board's internal sound device, else
@@ -1359,7 +1375,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (DMA) entry points and LOCK'd instructions (`cpu_atomic_run()`) and MFENCE fence fully. On x86 hosts all of it
   compiles to plain accesses. Not tested on an arm64 machine yet. No arm64 host here: `tools/arm64-link-bench/run.sh`
   builds the real routines with clang for arm64 and runs them in unicorn (26 cases: BSP, an AP in turns, an AP on
-  its own thread with X29 at `cpu_states[1]`, the one-processor routine, `codegen_mutating`; and a real block prologue entered at its start and at `CODEGEN_LINK_ENTRY_OFFSET`). The link entry is past the prologue's `SUB X29, X0, #128` (28 on arm64; 2026-12-11, branch `arm-link-entry`): at 24 a linked entry ran it with X0 the exit's slot, X29 pointed into `codegen_link_slots` and the first guest load read a TLB table pointer of 0 -- the arm-tso Mac test build segfaulted at its first linked block. Both prologues now fail with `fatal()` if the offset is wrong. `tools/arm64-link-bench/run-mem.sh` does the same for the load,
+  its own thread with X29 at `cpu_states[1]`, the one-processor routine, `codegen_mutating`; and a real block prologue entered at its start and at `CODEGEN_LINK_ENTRY_OFFSET`). The link entry is past the prologue's `SUB X29, X0, #128` (44 on arm64 since 10245 saves d8-d15, 2026-12-24; it was 28; 2026-12-11, branch `arm-link-entry`): at 24 a linked entry ran it with X0 the exit's slot, X29 pointed into `codegen_link_slots` and the first guest load read a TLB table pointer of 0 -- the arm-tso Mac test build segfaulted at its first linked block. Both prologues now fail with `fatal()` if the offset is wrong. `tools/arm64-link-bench/run-mem.sh` does the same for the load,
   store and REP routines, plain and ordered, under LDAPR and LDAR (84 cases: values through the tables, tracked RAM
   stores and their dirty bits, and the instructions each build uses). An AP's turn also lifts `timer_target` out of
   reach (no timer runs in it; put back from `timer_head` after), or every link missed once the AP's TSC

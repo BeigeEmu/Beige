@@ -23,6 +23,7 @@
 #ifdef _WIN32
 #    define _CRT_RAND_S /* rand_s(): the OS cryptographic RNG */
 #endif
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -83,6 +84,9 @@ typedef int sock_t;
 #include <beige/thread.h>
 #include <beige/ui.h>
 #include <beige/video.h>
+#include <beige/rom.h>
+#include <beige/vid_8514a.h>
+#include <beige/vid_xga.h>
 #include <beige/version.h>
 #include <beige/nvr.h>
 #include <beige/acpi.h>
@@ -101,6 +105,8 @@ typedef int sock_t;
 #include <beige/media.h>
 #include <beige/vid_pc98.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
+#include <beige/pcmcia.h>
 #include <zstd.h>
 #ifdef USE_GDBSTUB
 #    include <beige/gdbstub.h>
@@ -618,6 +624,78 @@ cmd_text(void)
         sb_printf(&resp, "\"");
     }
     sb_printf(&resp, "]}");
+}
+
+/* timing: the primary SVGA card's effective dot clock, horizontal and
+   vertical totals, and resulting line and frame rates, all from the model's
+   svga_t state. A raw selected DCLK is not generic: each card family selects
+   and divides its clock differently in recalctimings_ex. */
+static void
+cmd_timing(void)
+{
+    svga_t    *svga = svga_get_pri();
+    ibm8514_t *dev;
+    xga_t     *xga;
+    double     dot_clock, line_ticks, line_khz, frame_hz;
+    int        dots_per_clock, hblankstart, hblankend, vdisp, vblankend;
+
+    if (svga == NULL) {
+        respond_error("no SVGA card on the primary monitor");
+        return;
+    }
+    dots_per_clock = svga->dots_per_clock;
+    hblankstart    = svga->hblankstart;
+    hblankend      = svga->hblankend;
+    vdisp          = svga->vdisp;
+    vblankend      = svga->vblankend;
+
+    dev = (ibm8514_t *) svga->dev8514;
+    xga = (xga_t *) svga->xga;
+    /* Match the display poll selection: an explicit VGA override wins, then a
+       passthrough 8514/A, then XGA. An 8514/A with its own output leaves the
+       primary VGA display, and therefore this readout, alone. */
+    if (!svga->override && ibm8514_active && (dev != NULL) && dev->on && (dev->output == NULL)) {
+        respond_error("VGA timing is unavailable while the 8514/A display is active");
+        return;
+    }
+    if (!svga->override && xga_active && (xga != NULL) && xga->on) {
+        respond_error("VGA timing is unavailable while the XGA display is active");
+        return;
+    }
+
+    /* svga->clock is cpuclock * 2^32 / effective dot clock, so the dot clock
+       in Hz is the reverse. The display and blanking intervals are in the same
+       32.32 TSC units and are the line period the emulator actually uses. */
+    dot_clock  = (svga->clock > 0.0) ? (cpuclock * (double) (1ULL << 32)) / svga->clock : 0.0;
+    line_ticks = (double) svga->dispontime + (double) svga->dispofftime;
+    line_khz   = (line_ticks > 0.0) ? (cpuclock * (double) (1ULL << 32)) / line_ticks / 1000.0 : 0.0;
+    if (svga->vgacore != NULL) {
+        /* Beige: the VGA core counts characters: its line has extra dots on
+           some cards, and the blanking ends are its own. */
+        const vgacore_t *c = (const vgacore_t *) svga->vgacore;
+
+        dot_clock /= (c->dot_div > 1) ? c->dot_div : 1;
+        line_ticks     = (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
+        line_khz       = (line_ticks > 0.0) ? (cpuclock * (double) (1ULL << 32)) / line_ticks / 1000.0 : 0.0;
+        dots_per_clock = c->dots * c->dot_div;
+        hblankstart    = c->hblank_start;
+        hblankend      = c->hblank_end;
+        vdisp          = c->vdispend;
+        vblankend      = c->vblank_end;
+    }
+    frame_hz   = ((svga->vtotal > 0) && (line_khz > 0.0)) ? line_khz * 1000.0 / svga->vtotal : 0.0;
+
+    resp.len = 0;
+    sb_printf(&resp, "{\"ok\":true,\"clock_hz\":%.3f,\"line_khz\":%.3f,\"frame_hz\":%.3f,"
+                     "\"bpp\":%u,\"lowres\":%u,\"interlace\":%u,\"rowcount\":%u,\"char_width\":%d,\"dots_per_clock\":%d,"
+                     "\"htotal\":%d,\"hdisp\":%d,\"hblankstart\":%d,\"hblankend\":%d,"
+                     "\"vtotal\":%d,\"dispend\":%d,\"vdisp\":%d,\"vsyncstart\":%d,\"vblankstart\":%d,\"vblankend\":%d,\"split\":%d,"
+                     "\"rowoffset\":%d}",
+              dot_clock, line_khz, frame_hz,
+              svga->bpp, svga->lowres, svga->interlace, svga->rowcount, svga->char_width, dots_per_clock,
+              svga->htotal, svga->hdisp, hblankstart, hblankend,
+              svga->vtotal, svga->dispend, vdisp, svga->vsyncstart, svga->vblankstart, vblankend,
+              svga->split, svga->rowoffset);
 }
 
 /* ---- Serial ports (CPU thread) ---- */
@@ -3019,6 +3097,8 @@ handle_request(char *line)
         cmd_svgaregs();
     } else if (!strcmp(argv[0], "text")) {
         cmd_text();
+    } else if (!strcmp(argv[0], "timing") && (argc == 1)) {
+        cmd_timing();
     } else if (!strcmp(argv[0], "memr") && (argc >= 3) && (argc <= 5)) {
         uint32_t addr = strtoul(argv[1], NULL, 0);
         int      len  = atoi(argv[2]);
@@ -3301,6 +3381,8 @@ handle_request(char *line)
             const media_result_t ret = media_mount(MEDIA_FLOPPY, id, rest[3], 0, &st);
             if (ret == MEDIA_ERR_FOLDER)
                 respond_error("could not build a floppy from the folder or archive");
+            else if (ret == MEDIA_ERR_PLAYLIST)
+                respond_error("cannot read the playlist, or it lists no images");
             else if (ret == MEDIA_ERR_LOAD)
                 respond_error("cannot load the image; the log says why");
             else if (ret != MEDIA_OK)
@@ -3323,6 +3405,8 @@ handle_request(char *line)
             const media_result_t ret = media_mount(MEDIA_CDROM, id, rest[3], 0, NULL);
             if (ret == MEDIA_OK)
                 respond_ok_time();
+            else if (ret == MEDIA_ERR_PLAYLIST)
+                respond_error("cannot read the playlist, or it lists no images");
             else if (ret == MEDIA_ERR_LOAD)
                 respond_error("cannot load the image; the log says why");
             else
@@ -3343,6 +3427,8 @@ handle_request(char *line)
             const media_result_t ret = media_mount(MEDIA_RDISK, id, rest[3], 0, &st);
             if (ret == MEDIA_ERR_FOLDER)
                 respond_error("could not build a removable disk from the folder or archive");
+            else if (ret == MEDIA_ERR_PLAYLIST)
+                respond_error("cannot read the playlist, or it lists no images");
             else if (ret == MEDIA_OK)
                 respond_ok_left_out(st.left_out);
             else
@@ -3363,6 +3449,8 @@ handle_request(char *line)
             const media_result_t ret = media_mount(MEDIA_MO, id, rest[3], 0, &st);
             if (ret == MEDIA_ERR_FOLDER)
                 respond_error("could not build an M.O. disk from the folder or archive");
+            else if (ret == MEDIA_ERR_PLAYLIST)
+                respond_error("cannot read the playlist, or it lists no images");
             else if (ret == MEDIA_OK)
                 respond_ok_left_out(st.left_out);
             else
@@ -3385,6 +3473,24 @@ handle_request(char *line)
                 respond_error("cannot load the cartridge; the log says why");
         } else
             respond_error("usage: cart load <slot> <path> | cart eject <slot>");
+    } else if (!strcmp(argv[0], "pccard") && (argc >= 3)) {
+        /* pccard <a-d> eject | card <internal name>: the PC Card status bar menu */
+        const int s = argv[1][1] ? -1 : (tolower((unsigned char) argv[1][0]) - 'a');
+        if ((s < 0) || (s >= pcmcia_sockets()) || !pcmcia_slots_active())
+            respond_error("no such PC Card socket");
+        else if (!strcmp(argv[2], "eject") && (argc == 3)) {
+            pcmcia_request_card(s, 0);
+            respond_ok_time();
+        } else if (!strcmp(argv[2], "card") && (argc == 4)) {
+            const int type = pcmcia_card_get_from_internal_name(argv[3]);
+            if (type <= 0)
+                respond_error("unknown card");
+            else {
+                pcmcia_request_card(s, type);
+                respond_ok_time();
+            }
+        } else
+            respond_error("usage: pccard <a-d> eject | card <internal name>");
     } else if (!strcmp(argv[0], "reset") && (argc == 2) && !strcmp(argv[1], "hard")) {
         pc_reset_hard();
         respond_ok_time();

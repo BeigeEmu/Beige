@@ -364,6 +364,9 @@ int32_t         cycles_main = 0;
 /* The block link routine does the loop-top stores itself. */
 #    else
 #    endif
+#    ifndef CPU_FX
+static int dynarec_executing; /* the emulation thread is in exec386_dynarec() */
+#    endif
 
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 /* Slot pair returned by the last compiled block, while the loop has run
@@ -410,22 +413,6 @@ codegen_mmx_unavailable(void)
 {
     x86_int((cr0 & 0x4) ? 6 : 7);
 }
-
-/* Before the compiled MMX_ENTER: a pending x87 exception is taken ahead of
-   an MMX instruction (SDM 1999, 11.5.1). #UD and #NM come first, from
-   the MMX_ENTER uop. */
-int
-codegen_mmx_fpu_pending(void)
-{
-    if (cr0 & 0xc)
-        return 0;
-    if (fpu_softfloat) {
-        FPU_check_pending_exceptions();
-    } else
-        return x87_legacy_pending();
-    return 0;
-}
-
 
 int
 codegen_fp_enter(void)
@@ -982,6 +969,8 @@ exec386_dynarec_dyn(const int dbg)
                 }
                 continue;
             }
+            hash  = BLOCK_HASH(phys_addr, cpu_cur_status);
+            block = &codeblock[codeblock_hash[hash]];
             if (!((block->pc == cs + cpu_state.pc) && (block->_cs == cs) && (block->phys == phys_addr) &&
                   !((block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK)))) {
                 const page_t *page        = &pages[phys_addr >> 12];
@@ -2231,11 +2220,13 @@ void
 exec386_dynarec(int32_t cycs)
 {
 #    ifndef CPU_FX
+    dynarec_executing = 1;
     /* The emulation thread's processor is cpu_states[0]: the copy with it at
        a fixed address runs it (cpu_fx.c). */
     if (LIKELY(cpu_fx_on)) {
         cpu_fx_sync();
         exec386_dynarec_fx(cycs);
+        dynarec_executing = 0;
         return;
     }
 #    endif
@@ -2243,11 +2234,36 @@ exec386_dynarec(int32_t cycs)
         exec386_dynarec_dbg(cycs);
     else
         exec386_dynarec_common(cycs, 0);
+#    ifndef CPU_FX
+    dynarec_executing = 0;
+#    endif
 }
 #endif
 
 /* The rest is not hot enough for a second copy (cpu_fx.c). */
 #ifndef CPU_FX
+/* Memory handlers can run before the current block's cycles reach the TSC.
+   Sample those cycles without advancing timers inside a memory access.
+   Beige: with several processors the machine's TSC alone, as the running
+   one's may be its own. */
+unsigned int cpu_bus_timestamp_users;
+
+uint64_t
+cpu_bus_timestamp(void)
+{
+    if (timer_cb_active)
+        return (uint64_t) (timer_cb_ts >> 32);
+#ifdef USE_DYNAREC
+    if (dynarec_executing && (cpu_smp_count <= 1)) {
+        const int elapsed = cpu_state._cycles_old - cycles;
+
+        if (elapsed > 0 && (uint64_t) elapsed > tsc - cpu_state._tsc_old)
+            return cpu_state._tsc_old + elapsed;
+    }
+#endif
+    return tsc;
+}
+
 int
 is_dynarec_active(void)
 {

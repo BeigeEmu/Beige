@@ -2641,16 +2641,12 @@ gd543x_recalc_mapping(gd54xx_t *gd54xx)
         mem_mapping_disable(&gd54xx->mmio_mapping);
         mem_mapping_disable(&gd54xx->aperture2_mapping);
 
-        /* A built-in GD5430 also decodes a 4 MB linear aperture: at the 16 MB
-           boundary FAAh/FABh register 2 selects, or else where the PCI BIOS
-           placed BAR0. The B3 board exposes only the banked C-Bus window. */
+        /* A built-in GD5430 also decodes a 4 MB linear aperture at the 16 MB
+           boundary FAAh/FABh register 2 selects. The B3 board exposes only the
+           banked C-Bus window. */
         base = 0;
-        if (gd54xx->pc98.builtin) {
-            if ((gd54xx->pc98.linear != 0x00) && (gd54xx->pc98.linear != 0xff))
-                base = (uint32_t) gd54xx->pc98.linear << 24;
-            else if (gd54xx->pci && (gd54xx->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM))
-                base = gd54xx->lfb_base;
-        }
+        if (gd54xx->pc98.builtin && (gd54xx->pc98.linear != 0x00) && (gd54xx->pc98.linear != 0xff))
+            base = (uint32_t) gd54xx->pc98.linear << 24;
         if (base) {
             gd54xx->linear_mask = 0x003fffff;
             mem_mapping_set_addr(&gd54xx->linear_mapping, base, 4 * 1024 * 1024);
@@ -4306,6 +4302,25 @@ gd54xx_video_ap_write(gd54xx_t *gd54xx, int mode, uint32_t addr, uint32_t val, i
     cycles = left;
 }
 
+/* With SR17 bits 2 and 6 set the BitBLT registers take 256 bytes of the linear aperture. On the
+   543x, the highest 256 bytes of the linear address space (Alpine TRM, SR17 bit 6): 3FFF00h in
+   the 4 MB aperture whatever the memory size, not the end of the memory. On the 5446 and 5480,
+   the top 256 bytes of the populated memory (5446 TRM 9.4.3.2).
+   Beige: memory under 4 MB repeats in the 4 MB aperture, and so do they. Cirrus's own Win9x driver
+   (the ComboTV's CIRMM.DRV 1.41) puts them at aperture + 3FFF00h on a 5446 whatever its memory size,
+   and with 2 MB polled GR31 at an address that read memory, for ever. */
+static int
+gd54xx_linear_is_mmio(const gd54xx_t *gd54xx, uint32_t addr)
+{
+    const svga_t *svga = &gd54xx->svga;
+
+    if (!(svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) || !(svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR))
+        return 0;
+    if ((svga->crtc[0x27] == CIRRUS_ID_CLGD5446) || (svga->crtc[0x27] == CIRRUS_ID_CLGD5480))
+        return (addr & (svga->vram_max - 1)) >= (svga->vram_max - 256);
+    return (gd54xx->linear_mask >= 0xff) && (addr >= (gd54xx->linear_mask - 0xff));
+}
+
 static uint8_t
 gd54xx_readb_linear(uint32_t addr, void *priv)
 {
@@ -4318,17 +4333,8 @@ gd54xx_readb_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return gd54xx_lin_read(addr, svga);
 
-    /* Beige: the memory-mapped registers take the top 256 bytes of the
-       populated memory (TRM 9.4.3.2), and of each place it repeats in the
-       4 MB aperture: memory under 4 MB wraps. Cirrus's own Win9x driver
-       (the ComboTV's CIRMM.DRV 1.41) puts them at aperture + 3FFF00h on a
-       5446 whatever its memory size, and with 2 MB polled GR31 at an
-       address that read memory, for ever. */
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR))
-            return gd543x_mmio_read(addr & 0x000000ff, gd54xx);
-    }
+    if (gd54xx_linear_is_mmio(gd54xx, addr))
+        return gd543x_mmio_read(addr & 0x000000ff, gd54xx);
 
     /*
        Do mem sys dest reads here if the blitter is neither paused,
@@ -4378,11 +4384,9 @@ gd54xx_readw_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return gd54xx_lin_readw(addr, svga);
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            temp = gd543x_mmio_readw(addr & 0x000000ff, gd54xx);
-            return temp;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        temp = gd543x_mmio_readw(addr & 0x000000ff, gd54xx);
+        return temp;
     }
 
     /*
@@ -4432,11 +4436,9 @@ gd54xx_readl_linear(uint32_t addr, void *priv)
     if (!(svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA))
         return gd54xx_lin_readl(addr, svga);
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) && (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            temp = gd543x_mmio_readl(addr & 0x000000ff, gd54xx);
-            return temp;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        temp = gd543x_mmio_readl(addr & 0x000000ff, gd54xx);
+        return temp;
     }
 
     /*
@@ -4573,12 +4575,9 @@ gd54xx_writeb_linear(uint32_t addr, uint8_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            gd543x_mmio_write(addr & 0x000000ff, val, gd54xx);
-            return;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        gd543x_mmio_write(addr & 0x000000ff, val, gd54xx);
+        return;
     }
 
     /*
@@ -4633,12 +4632,9 @@ gd54xx_writew_linear(uint32_t addr, uint16_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            gd543x_mmio_writew(addr & 0x000000ff, val, gd54xx);
-            return;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        gd543x_mmio_writew(addr & 0x000000ff, val, gd54xx);
+        return;
     }
 
     /*
@@ -4710,12 +4706,9 @@ gd54xx_writel_linear(uint32_t addr, uint32_t val, void *priv)
 
     addr &= gd54xx->linear_mask; /* the aperture's own width: 4 MB, or 1-2 MB on ISA */
 
-    if ((addr & (svga->vram_max - 1)) >= (svga->vram_max - 256)) {
-        if ((svga->seqregs[0x17] & CIRRUS_MMIO_ENABLE) &&
-            (svga->seqregs[0x17] & CIRRUS_MMIO_USE_PCIADDR)) {
-            gd543x_mmio_writel(addr & 0x000000ff, val, gd54xx);
-            return;
-        }
+    if (gd54xx_linear_is_mmio(gd54xx, addr)) {
+        gd543x_mmio_writel(addr & 0x000000ff, val, gd54xx);
+        return;
     }
 
     /*
@@ -6672,7 +6665,7 @@ cl_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *pri
             gd54xx->pci_regs[PCI_REG_COMMAND] = val & 0x23;
             mem_mapping_disable(&gd54xx->vgablt_mapping);
             io_removehandler(0x03a0, 0x0040, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
-            if ((val & PCI_COMMAND_IO) && !gd54xx->pc98.present) {
+            if (val & PCI_COMMAND_IO) {
                 if (gd54xx->core || !(gd54xx->svga.miscout & 0x01))
                     io_sethandler(0x03a0, 0x0020, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
                 io_sethandler(0x03c0, 0x0020, gd54xx_in, NULL, NULL, gd54xx_out, NULL, NULL, gd54xx);
@@ -6988,10 +6981,12 @@ gd54xx_init(const device_t *info)
     gd54xx->id = id;
     gd54xx->companion = !!(local & GD54XX_COMPANION);
 
-    if (gd54xx->vlb && ((gd54xx->id == CIRRUS_ID_CLGD5430) ||
-                        (gd54xx->id == CIRRUS_ID_CLGD5434) ||
-                        (gd54xx->id == CIRRUS_ID_CLGD5434_4) ||
-                        (gd54xx->id == CIRRUS_ID_CLGD5440)))
+    /* The PC-98 onboard GD5430 places its aperture through FAAh/FABh. */
+    if (gd54xx->vlb && !gd54xx->pc98.present &&
+        ((gd54xx->id == CIRRUS_ID_CLGD5430) ||
+         (gd54xx->id == CIRRUS_ID_CLGD5434) ||
+         (gd54xx->id == CIRRUS_ID_CLGD5434_4) ||
+         (gd54xx->id == CIRRUS_ID_CLGD5440)))
         gd54xx->vlb_lfb_base = device_get_config_int("lfb_base") << 20;
 
     switch (id) {
@@ -7554,11 +7549,10 @@ pc98_wab_init(const device_t *info)
     return gd54xx;
 }
 
-/* GD5430 built into a PC-98 motherboard (PC-9801BX4). The BX4's ITF drives
-   it on the built-in ports: VGA at CA0h-CAFh, CRTC at BA4h/DA4h and the
-   board registers at FA2h/FAAh. It is also a device on the BX4's internal PCI
-   bus, so the bank-0 PCI BIOS and PCI display drivers can find it; its PC VGA
-   ports are never decoded. */
+/* GD5430 built into a PC-98 motherboard (PC-9801BX4 and PC-9821Xe10). The ITF
+   drives it on the built-in ports: VGA at CA0h-CAFh, CRTC at BA4h/DA4h and the
+   board registers at FA2h/FAAh. Its PC VGA ports are never decoded. NEC's
+   PC-9801BX4 specification gives it as a local bus connection. */
 static void *
 pc98_gd5430_onboard_init(const device_t *info)
 {
@@ -9069,9 +9063,10 @@ const device_t pc98_iodata_ga98nb4_device = {
 };
 
 const device_t pc98_gd5430_onboard_device = {
+    /* Also on the Xe10. The name is the configuration section, so keep it. */
     .name          = "NEC PC-9801BX4 onboard Cirrus Logic GD5430",
     .internal_name = "pc98_gd5430_onboard",
-    .flags         = DEVICE_PCI,
+    .flags         = DEVICE_VLB,
     .local         = CIRRUS_ID_CLGD5430 | 0x200 | CIRRUS_PC98_BUILTIN,
     .init          = pc98_gd5430_onboard_init,
     .close         = gd54xx_close,

@@ -1090,6 +1090,18 @@ test_window(void)
     BOTH(enh_on(); set_dac(8));
     if (!legacy)
         BOTH(set_timing(40, 40, 0));
+    if (s3->chip >= S3_VISION964) {
+        /* CR31 bit 0 clear turns the bank registers off; set, the bank they hold is back. */
+        crtc(0x31, 0x08);
+        crtc(0x6a, 1);
+        sv->vram[0x2468]           = 0x11;
+        sv->vram[0x10000 + 0x2468] = 0x22;
+        CHECK(rd(0xa0000 + 0x2468, 1) == 0x11, "CR31 bit 0 clear: bank 0, not %02x", rd(0xa0000 + 0x2468, 1));
+        crtc(0x31, 0x09);
+        CHECK(rd(0xa0000 + 0x2468, 1) == 0x22, "CR31 bit 0 set: bank 1, not %02x", rd(0xa0000 + 0x2468, 1));
+        CHECK(crtc_in(0x6a) == 1, "CR6A reads %02x", crtc_in(0x6a));
+        sv->vram[0x2468] = sv->vram[0x10000 + 0x2468] = 0;
+    }
     for (int b = 1; b < banks; b += (banks > 16) ? 7 : 3) {
         const uint32_t off = 0x1234 + b * 4;
         uint8_t        v;
@@ -1110,6 +1122,8 @@ test_window(void)
     }
     crtc(0x35, 0);
     crtc(0x6a, 0);
+    if (s3->chip >= S3_VISION964)
+        crtc(0x31, 0x08);
     if (s3->chip >= S3_86C928)
         crtc(0x51, crtc_in(0x51) & ~0x0c);
 
@@ -1842,6 +1856,20 @@ static const uint8_t yuv_in[][3] = {
     { 100, 128, 168 }, { 100, 168, 128 }, { 180, 100, 90 },
 };
 
+/* (primary x kp + secondary x ks) / 8 for each colour, held to 255. */
+static uint32_t
+compose(uint32_t p, uint32_t s, int kp, int ks)
+{
+    uint32_t out = 0;
+
+    for (int sh = 0; sh < 24; sh += 8) {
+        int c = (((int) ((p >> sh) & 0xff) * kp) + ((int) ((s >> sh) & 0xff) * ks)) / 8;
+
+        out |= (uint32_t) ((c > 255) ? 255 : c) << sh;
+    }
+    return out;
+}
+
 static int
 yuv_near(uint32_t got, int y, int u, int v, int studio)
 {
@@ -1895,6 +1923,26 @@ test_streams(void)
     compare_old("streams XRGB-32");
     skip_bpp = 0;
     picture(32, 4, fb, 1024, 256, 64, "primary stream XRGB-32");
+
+    /* Stretched by 2 (MM8180 30-28: 1 repeats the pixels, 2 interpolates them; measured on a Trio64V+): the first stored
+       line is shown once, the others twice. */
+    for (int psfc = 1; psfc <= 2; psfc++) {
+        int sbad = 0;
+
+        BOTH(streams_w(0x8180, (7u << 24) | ((uint32_t) psfc << 28)));
+        run_frames(2);
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 320; x++) {
+                const uint32_t at = fb + (uint32_t) ((y + 1) >> 1) * 1024 + (uint32_t) (x >> 1) * 4;
+                uint32_t       e  = *(uint32_t *) &sv->vram[at] & 0xffffff;
+
+                if ((psfc == 2) && (x & 1))
+                    e = compose(e, *(uint32_t *) &sv->vram[at + 4] & 0xffffff, 4, 4);
+                if ((pixel(x, y) != e) && !sbad++)
+                    CHECK(0, "primary stretch %d at %d,%d: %06x not %06x", psfc, x, y, pixel(x, y), e);
+            }
+        checks++;
+    }
 
     /* The secondary stream: XRGB-32 at 1:1, 64 x 16 at 40, 8, keyed on the primary's colour. */
     streams_w(0x8180, 5u << 24);
@@ -1993,6 +2041,78 @@ test_streams(void)
                   f, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], got);
         }
     }
+    /* The compose modes (MM81A0 26:24) and the key on the secondary stream, with an XRGB-32 window. */
+    {
+        const uint32_t pc = t16[0x8410] & 0xffffff; /* the primary: one colour under the window */
+        const uint32_t sc = 0x40c020;
+
+        for (int y = 8; y < 24; y++)
+            for (int x = 40; x < 104; x++) {
+                sv->vram[fb + y * 1024 + x * 2]     = 0x10;
+                sv->vram[fb + y * 1024 + x * 2 + 1] = 0x84;
+                *(uint32_t *) &sv->vram[ov + (y - 8) * 256 + (x - 40) * 4] = sc;
+            }
+        vgacore_invalidate(sv);
+        streams_w(0x8190, 7u << 24);
+        const struct {
+            uint32_t blend, key, hi, e;
+        } modes[] = {
+            { 0, 0, 0, sc },
+            { 1u << 24, 0, 0, pc },                                    /* primary on top */
+            { (2u << 24) | (3u << 10), 0, 0, compose(pc, sc, 3, 5) },  /* dissolve: Ks is 8 - Kp */
+            { 2u << 24, 0, 0, 0 },                                     /* Kp 0: weights 0 and 0 */
+            { (3u << 24) | (2u << 10) | (7u << 2), 0, 0, compose(pc, sc, 2, 7) },
+            { 4u << 24, 0, 0, pc },
+            { 6u << 24, (1u << 28) | (7u << 24) | sc, 0, pc },         /* the secondary is the key: primary */
+            { 6u << 24, (1u << 28) | (7u << 24) | (sc ^ 1), 0, sc },
+            { 6u << 24, (1u << 28) | (6u << 24) | (sc ^ 1), 0, pc },   /* seven bits compared */
+            { 7u << 24, 0, 0, pc }
+        };
+        for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+            streams_w(0x81a0, modes[i].blend);
+            streams_w(0x8184, modes[i].key);
+            run_frames(2);
+            CHECK(pixel(60, 12) == modes[i].e, "compose %08x key %08x: %06x not %06x", modes[i].blend, modes[i].key, pixel(60, 12), modes[i].e);
+        }
+        /* Chroma key: the stored Y, U and V within MM8184-MM8194, inclusive. */
+        for (int x = 0; x < 64; x += 2) {
+            uint8_t *p = &sv->vram[ov + 4 * 256 + x * 2];
+
+            p[0] = p[2] = 100;
+            p[1]        = 30;
+            p[3]        = 200;
+        }
+        vgacore_invalidate(sv);
+        streams_w(0x8190, 2u << 24);
+        streams_w(0x81a0, 6u << 24);
+        streams_w(0x8184, (1u << 28) | (100u << 16) | (20u << 8) | 190u);
+        streams_w(0x8194, (110u << 16) | (30u << 8) | 200u);
+        run_frames(2);
+        CHECK(pixel(60, 12) == pc, "chroma key in range: %06x not %06x", pixel(60, 12), pc);
+        streams_w(0x8194, (110u << 16) | (29u << 8) | 200u);
+        run_frames(2);
+        CHECK(pixel(60, 12) != pc, "chroma key out of range still shows the primary");
+        streams_w(0x8184, 0);
+        streams_w(0x8194, 0);
+        streams_w(0x81a0, 0);
+
+        /* 32 source pixels on 64: K1 = W0 - 1, K2 = W0 - W1, the DDA from 2(W0 - 1) - (W1 - 1). Replicated, then
+           bi-linear, whose second pixel of a run is half the next one. */
+        for (int x = 0; x < 64; x++)
+            *(uint32_t *) &sv->vram[ov + 4 * 256 + x * 4] = (uint32_t) (x * 8);
+        vgacore_invalidate(sv);
+        streams_w(0x8198, ((uint32_t) (-32 & 0x7ff) << 16) | 31u);
+        for (int sfc = 0; sfc <= 2; sfc += 2) {
+            streams_w(0x8190, (7u << 24) | ((uint32_t) sfc << 28) | 0xfffu);
+            run_frames(2);
+            for (int x = 0; x < 40; x++) {
+                const uint32_t e = (uint32_t) ((x / 2) * 8 + ((sfc && (x & 1)) ? 4 : 0));
+
+                CHECK(pixel(40 + x, 12) == e, "2x window, filter %d, pixel %d: %06x not %06x", sfc, x, pixel(40 + x, 12), e);
+            }
+        }
+        streams_w(0x8198, (16u << 16) | 16u);
+    }
     /* A window starting left of the primary's first pixel (MM81F8 x below MM81F0's) is not shown. */
     streams_w(0x81f8, (0u << 16) | (8u + 1));
     run_frames(1);
@@ -2085,6 +2205,97 @@ test_vga(void)
 
 /* ---- the registers ------------------------------------------------------- */
 
+/* CR33 and CR35's write locks and the VGA window under the MMIO one, on either core. */
+static void
+test_locks(void)
+{
+    const int locks = S3_HAS_CR33_CR35_LOCKS(s3);
+    uint8_t   keep[0x19];
+    uint8_t   cr33, cr35, cr53, gr6, misc;
+
+    unlock();
+    cr33 = sv->crtc[0x33];
+    cr35 = sv->crtc[0x35];
+    crtc(0x35, cr35 & 0x0f);
+    crtc(0x11, sv->crtc[0x11] & 0x7f);
+    memcpy(keep, sv->crtc, sizeof(keep));
+
+    /* What each register keeps of its old value under LOCK HTMG (bit 5) and LOCK VTMG (bit 4). */
+    for (int bit = 0x10; bit <= 0x20; bit <<= 1) {
+        for (int r = 0; r <= 0x18; r++) {
+            uint8_t mask = 0;
+            uint8_t was;
+
+            if (bit == 0x20)
+                mask = (r <= 5) ? 0xff : ((r == 0x17) ? 0x04 : 0x00);
+            else if ((r == 0x06) || (r == 0x10) || (r == 0x15) || (r == 0x16))
+                mask = 0xff;
+            else if ((r == 0x07) || (r == 0x09) || (r == 0x11))
+                mask = (r == 0x07) ? 0xad : ((r == 0x09) ? 0x20 : 0x0f);
+            if (!locks)
+                mask = 0;
+            was = sv->crtc[r];
+            crtc(0x35, bit);
+            crtc(r, was ^ 0x7f);
+            CHECK(sv->crtc[r] == (was ^ (0x7f & ~mask)), "CR35 = %02x: CR%02X %02x from %02x", bit, r, sv->crtc[r], was);
+            crtc(0x35, 0x00);
+            crtc(r, was);
+        }
+    }
+
+    /* CR33 bit 1 opens CR07 bits 1 and 6 under CR11 bit 7. */
+    for (int open = 0; open <= 2; open += 2) {
+        const uint8_t bits = 0x10 | ((open && locks) ? 0x42 : 0x00);
+
+        crtc(0x33, open);
+        crtc(0x07, 0x00);
+        crtc(0x11, keep[0x11] | 0x80);
+        crtc(0x07, 0xff);
+        CHECK(sv->crtc[0x07] == bits, "CR33 = %02x: CR07 %02x under CR11 bit 7", open, sv->crtc[0x07]);
+        crtc(0x11, keep[0x11]);
+    }
+
+    /* CR33 bit 6 locks AR00-AR0F, and the flip-flop still turns. */
+    for (int lock = 0; lock <= 0x40; lock += 0x40) {
+        const uint8_t was = sv->attrregs[5];
+
+        crtc(0x33, lock);
+        in(0x3da);
+        out(0x3c0, 0x05);
+        out(0x3c0, was ^ 0x3f);
+        CHECK(sv->attrregs[5] == ((lock && locks) ? was : (was ^ 0x3f)), "CR33 = %02x: AR05 %02x from %02x", lock, sv->attrregs[5], was);
+        CHECK(!sv->attrff, "CR33 = %02x: the flip-flop after a palette write", lock);
+        crtc(0x33, 0);
+        attr(0x05, was);
+    }
+
+    for (int r = 0; r < (int) sizeof(keep); r++)
+        crtc(r, keep[r]);
+    crtc(0x33, cr33);
+    crtc(0x35, cr35);
+
+    /* GR06 and Misc Output do not bring the VGA window back under the MMIO one. */
+    if (s3->chip >= S3_VISION964) {
+        cr53 = sv->crtc[0x53];
+        gr6  = sv->gdcreg[6];
+        misc = sv->miscout;
+        crtc(0x53, (cr53 & ~0x38) | 0x10);
+        CHECK(!sv->mapping.enable, "CR53 bit 4: the VGA window is off");
+        gdc(6, (gr6 & ~0x0c) | 0x04);
+        gdc(6, (gr6 & ~0x0c) | 0x00);
+        CHECK(!sv->mapping.enable, "CR53 bit 4: the VGA window after GR06");
+        out(0x3c2, misc ^ 0x02);
+        out(0x3c2, misc);
+        CHECK(!sv->mapping.enable, "CR53 bit 4: the VGA window after Misc Output");
+        if (!(sv->crtc[0x31] & 0x08)) {
+            gdc(6, (gr6 & ~0x0c) | 0x0c);
+            CHECK(sv->mapping.enable && (sv->mapping.base == 0xb8000), "CR53 bit 4: the B8000h window stays");
+        }
+        gdc(6, gr6);
+        crtc(0x53, cr53);
+    }
+}
+
 static void
 test_regs(void)
 {
@@ -2168,6 +2379,7 @@ main(int argc, char **argv)
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
         test_regs();
+        test_locks();
         test_window();
         test_engine();
         if (!legacy) {

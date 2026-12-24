@@ -83,6 +83,7 @@ ropIN_OUT(codeblock_t *block, ir_data_t *ir, uint8_t opcode, UNUSED(uint32_t fet
     if (is_in)
         uop_MOV_REG_PTR(ir, IREG_EAX, &EAX);
     uop_MOV_REG_PTR(ir, IREG_cycles, &cpu_state._cycles);
+    codegen_fpu_sf_reset(); /*a write to F0h asserts IGNNE#*/
     /*As after a hand-over (codegen.c): the tags are not taken as known*/
     codegen_fpu_tag_valid = 0;
     codegen_fpu_tag_empty = 0;

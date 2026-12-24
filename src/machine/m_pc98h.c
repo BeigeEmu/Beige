@@ -9,6 +9,7 @@
 #include <beige/beige.h>
 #include <beige/device.h>
 #include <beige/m_pc98.h>
+#include <beige/nec_pc98.h>
 #include <beige/machine.h>
 #include <beige/pc98_rom.h>
 #include <beige/vid_pc98.h>
@@ -18,18 +19,6 @@
 /* PC-H98S (NESA) */
 static const device_config_t pc9801h98s_config[] = {
     // clang-format off
-    {
-        .name        = "host_keyboard_layout",
-        .description = "Host keyboard mapping",
-        .type        = CONFIG_SELECTION,
-        .default_int = PC98_HOST_KEYS_NATIVE,
-        .selection   = {
-            { .description = "PC-98 key positions",            .value = PC98_HOST_KEYS_NATIVE   },
-            { .description = "US ANSI symbols (PC-98 keymap)", .value = PC98_HOST_KEYS_US_PC98  },
-            { .description = "US ANSI symbols (Plamo Linux)",  .value = PC98_HOST_KEYS_US_PLAMO },
-            { .description = ""                                                                 }
-        }
-    },
     {
         .name        = "h98s_display",
         .description = "Monitor type (SW1-1)",
@@ -82,12 +71,6 @@ static const device_config_t pc9801h98s_config[] = {
         .name        = "",
         .description = "Compatibility",
         .type        = CONFIG_ADVANCED
-    },
-    {
-        .name        = "continuous_vrtc",
-        .description = "Raise IRQ 2 on every vertical retrace",
-        .type        = CONFIG_BINARY,
-        .default_int = 1
     },
     {
         .name        = "skip_timer_checks",
@@ -206,7 +189,7 @@ static const device_t pc9801h98s_motherboard_device = {
     .close         = pc98_mb_close,
     .reset         = pc98_mb_reset,
     .available     = NULL,
-    .speed_changed = pc98_mb_speed_changed,
+    .speed_changed = NULL,
     .force_redraw  = NULL,
     .config        = NULL
 };
@@ -219,10 +202,15 @@ machine_pc9801h98s_init(const machine_t *model)
     if (bios_only)
         return 1;
 
+    /* The chipset's ROM windows go below the video and onboard IDE mappings. */
+    nec_pc98_t *chipset = (nec_pc98_t *) device_add(&pc9801h98s_chipset_device);
+    if (!chipset)
+        return 0;
     void *video = device_add(model->vid_device);
     if (!video)
         return 0;
-    device_add_params(&pc9801h98s_motherboard_device, video);
+    nec_pc98_attach_video(chipset, video);
+    device_add_params(&pc9801h98s_motherboard_device, chipset);
     device_add(&pc9801h98s_cache_device);
     if (model->ide_device)
         device_add(model->ide_device);

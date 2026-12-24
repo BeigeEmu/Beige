@@ -103,14 +103,10 @@ RecompOpFn recomp_opcodes_0f[512] = {
 /*a0*/  ropPUSH_FS_16,  ropPOP_FS_16,   NULL,           ropBT_w_r,      ropSHLD_16_imm, ropSHLD_16_CL,  NULL,           NULL,           ropPUSH_GS_16,  ropPOP_GS_16,   NULL,           ropBTS_w_r,     ropSHRD_16_imm, ropSHRD_16_CL,  NULL,           ropIMUL_w_rm,
 /*b0*/  ropCMPXCHG_b,   ropCMPXCHG_w,   ropLSS_16,      ropBTR_w_r,     ropLFS_16,      ropLGS_16,      ropMOVZX_16_8,  ropMOV_r_w,     NULL,           NULL,           ropBA_w,        ropBTC_w_r,     ropBSF_w,       ropBSR_w,       ropMOVSX_16_8,  ropMOV_r_w,
 
-/*c0*/  ropXADD_b,      ropXADD_w,  NULL,           NULL,  NULL,           NULL,           NULL,           NULL,           ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,
-/*d0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMULLW,      NULL,  NULL,           ropPSUBUSB,     ropPSUBUSW,  NULL,           ropPAND,        ropPADDUSB,     ropPADDUSW,  NULL,           ropPANDN,
-/*e0*/  NULL,           NULL,           NULL,  NULL,  NULL,           ropPMULHW,      NULL,           NULL,           ropPSUBSB,      ropPSUBSW,  NULL,           ropPOR,         ropPADDSB,      ropPADDSW,  NULL,           ropPXOR,
-#if defined __ARM_EABI__ || defined _ARM_ || defined _M_ARM || defined __aarch64__ || defined _M_ARM64
-/*f0*/  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,  NULL,           NULL,           ropPSUBB,       ropPSUBW,       ropPSUBD,       NULL,           ropPADDB,       ropPADDW,       ropPADDD,       NULL,
-#else
-/*f0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMADDWD,  NULL,           NULL,           ropPSUBB,       ropPSUBW,       ropPSUBD,       NULL,           ropPADDB,       ropPADDW,       ropPADDD,       NULL,
-#endif
+/*c0*/  ropXADD_b,      ropXADD_w,      NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,
+/*d0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMULLW,      NULL,           NULL,           ropPSUBUSB,     ropPSUBUSW,     NULL,           ropPAND,        ropPADDUSB,     ropPADDUSW,     NULL,           ropPANDN,
+/*e0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMULHW,      NULL,           NULL,           ropPSUBSB,      ropPSUBSW,      NULL,           ropPOR,         ropPADDSB,      ropPADDSW,      NULL,           ropPXOR,
+/*f0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMADDWD,     NULL,           NULL,           ropPSUBB,       ropPSUBW,       ropPSUBD,       NULL,           ropPADDB,       ropPADDW,       ropPADDD,       NULL,
 
         /*32-bit data*/
 /*      00              01              02              03              04              05              06              07              08              09              0a              0b              0c              0d              0e              0f*/
@@ -129,14 +125,10 @@ RecompOpFn recomp_opcodes_0f[512] = {
 /*a0*/  ropPUSH_FS_32,  ropPOP_FS_32,   NULL,           ropBT_l_r,      ropSHLD_32_imm, ropSHLD_32_CL,  NULL,           NULL,           ropPUSH_GS_32,  ropPOP_GS_32,   NULL,           ropBTS_l_r,     ropSHRD_32_imm, ropSHRD_32_CL,  NULL,           ropIMUL_l_rm,
 /*b0*/  ropCMPXCHG_b,   ropCMPXCHG_l,   ropLSS_32,      ropBTR_l_r,     ropLFS_32,      ropLGS_32,      ropMOVZX_32_8,  ropMOVZX_32_16, NULL,           NULL,           ropBA_l,        ropBTC_l_r,     ropBSF_l,       ropBSR_l,       ropMOVSX_32_8,  ropMOVSX_32_16,
 
-/*c0*/  ropXADD_b,      ropXADD_l,  NULL,           NULL,  NULL,           NULL,           NULL,           NULL,           ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,
-/*d0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMULLW,      NULL,  NULL,           ropPSUBUSB,     ropPSUBUSW,  NULL,           ropPAND,        ropPADDUSB,     ropPADDUSW,  NULL,           ropPANDN,
-/*e0*/  NULL,           NULL,           NULL,  NULL,  NULL,           ropPMULHW,      NULL,           NULL,           ropPSUBSB,      ropPSUBSW,  NULL,           ropPOR,         ropPADDSB,      ropPADDSW,  NULL,           ropPXOR,
-#if defined __ARM_EABI__ || defined _ARM_ || defined _M_ARM || defined __aarch64__ || defined _M_ARM64
-/*f0*/  NULL,           NULL,           NULL,           NULL,           NULL,           NULL,  NULL,           NULL,           ropPSUBB,       ropPSUBW,       ropPSUBD,       NULL,           ropPADDB,       ropPADDW,       ropPADDD,       NULL,
-#else
-/*f0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMADDWD,  NULL,           NULL,           ropPSUBB,       ropPSUBW,       ropPSUBD,       NULL,           ropPADDB,       ropPADDW,       ropPADDD,       NULL,
-#endif
+/*c0*/  ropXADD_b,      ropXADD_l,      NULL,           NULL,           NULL,           NULL,           NULL,           NULL,           ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,       ropBSWAP,
+/*d0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMULLW,      NULL,           NULL,           ropPSUBUSB,     ropPSUBUSW,     NULL,           ropPAND,        ropPADDUSB,     ropPADDUSW,     NULL,           ropPANDN,
+/*e0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMULHW,      NULL,           NULL,           ropPSUBSB,      ropPSUBSW,      NULL,           ropPOR,         ropPADDSB,      ropPADDSW,      NULL,           ropPXOR,
+/*f0*/  NULL,           NULL,           NULL,           NULL,           NULL,           ropPMADDWD,     NULL,           NULL,           ropPSUBB,       ropPSUBW,       ropPSUBD,       NULL,           ropPADDB,       ropPADDW,       ropPADDD,       NULL,
     // clang-format on
 };
 

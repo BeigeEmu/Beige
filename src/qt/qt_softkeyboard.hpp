@@ -37,6 +37,7 @@ public:
     void  fitFont(int basePixelSize, bool bold);
 
 protected:
+    void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
@@ -44,6 +45,8 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
+    QRect labelRect() const;
+
     int                 index;
     SoftKeyboardWindow *window;
     int                 lastBasePx = 11;

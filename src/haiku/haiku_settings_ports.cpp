@@ -37,6 +37,8 @@
 /* The core headers are not self-contained: keep this order (as in Qt). */
 extern "C" {
 #include <beige/beige.h>
+#include <beige/ini.h>
+#include <beige/config.h>
 #include <beige/timer.h>
 #include <beige/device.h>
 #include <beige/machine.h>
@@ -63,6 +65,8 @@ enum : uint32 {
     MSG_COM_ENABLE    = 'spg0',
     MSG_COM_DEVICE    = 'sph0',
     MSG_COM_CONFIGURE = 'spi0',
+    MSG_BOARD_DEVICE  = 'spbd',
+    MSG_BOARD_CONFIG  = 'spbc',
     MSG_USB_PORT      = 'spup', /* the USB slot is added */
 };
 
@@ -114,6 +118,8 @@ enum {
     USB_PLUG_MOUSE,
     USB_PLUG_HUB1,
     USB_PLUG_HUB2,
+    USB_PLUG_PAD1,
+    USB_PLUG_PAD2,
     USB_PLUG_HOST, /* a host device, from the USB menu */
 };
 
@@ -128,6 +134,7 @@ public:
         : SettingsPage("Ports")
         , machine_id(-1)
         , ecp_dma(new Choice("ecp_dma", "Internal LPT ECP DMA:", MSG_SETTINGS_IGNORE))
+        , board(new Choice("serial_board", "Serial board:", MSG_BOARD_DEVICE))
     {
         BTabView *tabs = new BTabView("tabs", B_WIDTH_FROM_LABEL);
 
@@ -162,6 +169,9 @@ public:
         BGroupView *serial = new BGroupView(B_VERTICAL);
         {
             BLayoutBuilder::Grid<> grid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING);
+            board_configure = new BButton("configure", "Configure", new BMessage(MSG_BOARD_CONFIG));
+            grid.AddMenuField(board->field, 0, 0)
+                .Add(board_configure, 2, 0);
             for (int i = 0; i < SERIAL_MAX_UI; i++) {
                 char label[16];
                 char name[16];
@@ -172,12 +182,20 @@ public:
                 com[i].configure = new BButton("configure", "Configure", new BMessage(MSG_COM_CONFIGURE + i));
                 com[i].changed   = false;
                 com[i].enable->SetValue((com_ports[i].enabled > 0) ? B_CONTROL_ON : B_CONTROL_OFF);
+                if (com_ports[i].enabled)
+                    com_requested |= 1 << i;
                 com_note[i] = settings_hint_view("com_note", 2);
-                grid.Add(com[i].enable, 0, i * 2)
-                    .Add(com[i].device->field, 1, i * 2)
-                    .Add(com[i].configure, 2, i * 2)
-                    .Add(com_note[i], 1, i * 2 + 1, 2);
+                grid.Add(com[i].enable, 0, i * 2 + 1)
+                    .Add(com[i].device->field, 1, i * 2 + 1)
+                    .Add(com[i].configure, 2, i * 2 + 1)
+                    .Add(com_note[i], 1, i * 2 + 2, 2);
             }
+            /* A new machine follows its own defaults until the user picks a
+               board or toggles a port (as in Qt). */
+            if (config_get_string("Machine", "machine", nullptr) || config_get_string("Ports (COM & LPT)", "serial_board", nullptr))
+                board_preferred = serial_board_type;
+            else
+                com_defaults = (1 << SERIAL_MAX_UI) - 1;
             grid.SetColumnWeight(1, 1.0f);
             BLayoutBuilder::Group<>(serial, B_VERTICAL)
                 .SetInsets(B_USE_DEFAULT_SPACING)
@@ -189,7 +207,7 @@ public:
         /* USB: the controllers the machine will have, each with its ports. */
         BGroupView *usb   = new BGroupView(B_VERTICAL);
         BTextView  *intro = settings_hint_view("usb_intro", 3);
-        intro->SetText("What is plugged into each USB port when the machine starts. The USB keyboard and mouse are chosen on "
+        intro->SetText("What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on "
                        "the Input devices page, the USB cards on Other peripherals.");
         usb_tree = new BGroupView(B_VERTICAL, 2);
         BLayoutBuilder::Group<>(usb, B_VERTICAL, B_USE_SMALL_SPACING)
@@ -257,6 +275,23 @@ public:
         ecp_dma->Select(cur_dma);
         ecp_dma->SetEnabled((n != 1) && has_jumpers);
 
+        /* Serial board */
+        com_requested = (com_requested & ~com_defaults) | (serial_default_ports(m) & com_defaults);
+        const int cur_board = (board_preferred < 0) ? serial_board_get_default(m, com_requested) : board_preferred;
+
+        board->Clear();
+        n = 0;
+        for (int c = 0; c < serial_board_get_ndev(); c++) {
+            const std::string name = settings_device_name(serial_board_get_device(c), serial_board_get_internal_name(c), 0);
+            if (name.empty() || !serial_board_is_valid(m, c))
+                continue;
+            board->Add(name.c_str(), c);
+            n++;
+        }
+        board->Select(board->Has(cur_board) ? cur_board : 0);
+        board->SetEnabled(n > 1);
+        UpdateBoard();
+
         /* LPT and COM devices: the character devices for each bus. */
         int cur_lpt[PARALLEL_MAX];
         int cur_com[SERIAL_MAX_UI];
@@ -299,7 +334,7 @@ public:
 
     bool Changed() override
     {
-        bool changed = false;
+        bool changed = board_changed || (serial_board_type != board->Value(serial_board_type));
 
         changed |= (jumpered_internal_ecp_dma != ecp_dma->Value(jumpered_internal_ecp_dma));
 
@@ -309,7 +344,7 @@ public:
             changed |= (lpt_ports[i].device != lpt[i].device->Value(lpt_ports[i].device));
         }
         for (int i = 0; i < SERIAL_MAX_UI; i++) {
-            changed |= (com_ports[i].enabled != (com[i].enable->Value() == B_CONTROL_ON ? 1 : 0));
+            changed |= (com_ports[i].enabled != ((com_requested >> i) & 1));
             changed |= com[i].changed;
             changed |= (com_ports[i].device != com[i].device->Value(com_ports[i].device));
         }
@@ -325,10 +360,12 @@ public:
     {
         bool reset = (jumpered_internal_ecp_dma != ecp_dma->Value(jumpered_internal_ecp_dma));
 
+        reset |= board_changed || (serial_board_type != board->Value(serial_board_type));
+
         for (int i = 0; i < PARALLEL_MAX; i++)
-            reset |= PortNeedsReset(lpt[i], lpt_ports[i].enabled, lpt_ports[i].device, lpt_ports[i].hotunplug);
+            reset |= PortNeedsReset(lpt[i], lpt_ports[i].enabled, LptEnabled(i), lpt_ports[i].device, lpt_ports[i].hotunplug);
         for (int i = 0; i < SERIAL_MAX_UI; i++)
-            reset |= PortNeedsReset(com[i], com_ports[i].enabled, com_ports[i].device, com_ports[i].hotunplug);
+            reset |= PortNeedsReset(com[i], com_ports[i].enabled, (com_requested >> i) & 1, com_ports[i].device, com_ports[i].hotunplug);
         for (int p = 0; p < USBN_PORTS; p++)
             reset |= (usb_cfg[p] != usbn_port_cfg[p]);
         return reset || (UsbHub() != usbn_hub_type);
@@ -342,7 +379,7 @@ public:
         }
         for (int i = 0; i < SERIAL_MAX_UI; i++) {
             com_ports[i].device  = com[i].device->Value(com_ports[i].device);
-            com_ports[i].enabled = (com[i].enable->Value() == B_CONTROL_ON) ? 1 : 0;
+            com_ports[i].enabled = (com_requested >> i) & 1;
         }
 
         const int hub = UsbHub();
@@ -352,6 +389,7 @@ public:
         usbn_hub_type = hub;
 
         jumpered_internal_ecp_dma = ecp_dma->Value(jumpered_internal_ecp_dma);
+        serial_board_type         = board->Value(serial_board_type);
     }
 
     bool Handle(BMessage *message) override
@@ -368,7 +406,29 @@ public:
                 return true;
             }
         }
+        if (what == MSG_BOARD_DEVICE) {
+            board_preferred = board->Value(0);
+            UpdateBoard();
+            for (int i = 0; i < SERIAL_MAX_UI; i++)
+                UpdatePort(com[i], false, i);
+            return true;
+        }
+        if (what == MSG_BOARD_CONFIG) {
+            if (haiku_device_configure(Window(), serial_board_get_device(board->Value(0)), 0)) {
+                board_changed = true;
+                for (int i = 0; i < SERIAL_MAX_UI; i++)
+                    UpdatePort(com[i], false, i);
+            }
+            return true;
+        }
         for (int i = 0; i < SERIAL_MAX_UI; i++) {
+            if (what == MSG_COM_ENABLE + i) {
+                com_defaults &= ~(1 << i);
+                if (com[i].enable->Value() == B_CONTROL_ON)
+                    com_requested |= 1 << i;
+                else
+                    com_requested &= ~(1 << i);
+            }
             if ((what == MSG_COM_ENABLE + i) || (what == MSG_COM_DEVICE + i)) {
                 UpdatePort(com[i], false, i);
                 return true;
@@ -403,6 +463,15 @@ private:
     /* Qt: updateLptPortControls() / updateComPortControls(). */
     void UpdatePort(Port &port, bool parallel, int i)
     {
+        /* A COM port neither the board nor the machine has is greyed out; the
+           user's choice is kept for a board that has it. */
+        if (!parallel && (machine_id >= 0)) {
+            const bool available = (serial_board_get_ports(machine_id, board->Value(0)) >> i) & 1;
+
+            port.enable->SetValue((available && ((com_requested >> i) & 1)) ? B_CONTROL_ON : B_CONTROL_OFF);
+            port.enable->SetEnabled(available);
+        }
+
         const bool enabled = (port.enable->Value() == B_CONTROL_ON);
 
         port.device->SetEnabled(enabled && (port.device->Count() > 1) && !port_used_by_network_or_mouse(parallel, i));
@@ -411,11 +480,11 @@ private:
             UpdateNote(i);
     }
 
-    static bool PortNeedsReset(const Port &port, int enabled, int device, int hotunplug)
+    static bool PortNeedsReset(const Port &port, int enabled, int enable_now, int device, int hotunplug)
     {
         const int now = port.device->Value(device);
 
-        if (enabled != ((port.enable->Value() == B_CONTROL_ON) ? 1 : 0))
+        if (enabled != enable_now)
             return true;
         if (!port.changed && (device == now))
             return false;
@@ -467,6 +536,11 @@ private:
             choice->Add("USB keyboard", USB_PLUG_KEYBOARD);
         if (settings_usb_mouse())
             choice->Add("USB mouse", USB_PLUG_MOUSE);
+        const int pads = settings_usb_gamepads();
+        if (pads > 0)
+            choice->Add("USB game controller 1", USB_PLUG_PAD1);
+        if (pads > 1)
+            choice->Add("USB game controller 2", USB_PLUG_PAD2);
         if (controller_port) {
             choice->Add("USB 1.1 hub (4 ports)", USB_PLUG_HUB1);
             choice->Add("USB 2.0 hub (4 ports)", USB_PLUG_HUB2);
@@ -475,6 +549,10 @@ private:
             value = USB_PLUG_KEYBOARD;
         else if (cur == "mouse")
             value = USB_PLUG_MOUSE;
+        else if ((cur == "gamepad1") && (pads > 0))
+            value = USB_PLUG_PAD1;
+        else if ((cur == "gamepad2") && (pads > 1))
+            value = USB_PLUG_PAD2;
         else if ((cur == "hub") && (usb_hub_type > 0))
             value = (usb_hub_type == 2) ? USB_PLUG_HUB2 : USB_PLUG_HUB1;
         else if (sscanf(cur.c_str(), "%x:%x", &vid, &pid) == 2) {
@@ -566,6 +644,10 @@ private:
             case USB_PLUG_MOUSE:
                 usb_cfg[slot] = "mouse";
                 break;
+            case USB_PLUG_PAD1:
+            case USB_PLUG_PAD2:
+                usb_cfg[slot] = (value == USB_PLUG_PAD1) ? "gamepad1" : "gamepad2";
+                break;
             case USB_PLUG_HUB1:
             case USB_PLUG_HUB2:
                 usb_cfg[slot] = "hub";
@@ -602,9 +684,22 @@ private:
             port.changed |= haiku_device_configure(Window(), dev, i + 1);
     }
 
+    void UpdateBoard()
+    {
+        const int b = board->Value(0);
+
+        board_configure->SetEnabled((b > 0) && haiku_device_has_config(serial_board_get_device(b)));
+    }
+
     int machine_id;
 
-    Choice *ecp_dma;
+    Choice  *ecp_dma;
+    Choice  *board;
+    BButton *board_configure;
+    int      board_preferred = -1;    /* what the user chose; -1: the machine's default */
+    bool     board_changed   = false; /* its configuration was changed */
+    int      com_requested   = 0;     /* the COM ports turned on, a bit each */
+    int      com_defaults    = 0;     /* the ones still following the machine */
     Port    lpt[PARALLEL_MAX];
     Port    com[SERIAL_MAX_UI];
 

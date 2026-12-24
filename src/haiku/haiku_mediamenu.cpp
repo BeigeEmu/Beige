@@ -51,7 +51,6 @@
 #include "haiku_modalwindow.hpp"
 #include "haiku_newfloppydialog.hpp"
 #include "haiku_playlist.hpp"
-#include "haiku_qcow2dialogs.hpp"
 #include "haiku_settings_common.hpp"
 
 /* The core headers are not self-contained: keep this order (as in Qt). */
@@ -87,7 +86,6 @@ extern "C" {
 #include <beige/fat_image.h>
 #include <beige/hdd.h>
 #include <beige/media.h>
-#include <beige/qcow2.h>
 #include <beige/version.h>
 
 extern volatile int fdcinited;
@@ -113,8 +111,7 @@ enum : uint32 {
     MSG_MM_PL_OPEN       = 'mmpo', /* "type", "id" */
     MSG_MM_PL_STEP       = 'mmps', /* "type", "id", "by" */
     MSG_MM_PL_CLOSE      = 'mmpc', /* "type", "id" */
-    MSG_MM_QCOW2_BITMAPS = 'mmqb', /* "id" */
-    MSG_MM_QCOW2_MERGE   = 'mmqm', /* "id" */
+    MSG_MM_SET_STEP      = 'mmst', /* "type", "id", "by": the next or previous image of a numbered set */
 };
 
 /* File panel requests: the panel's B_REFS_RECEIVED / B_SAVE_REQUESTED
@@ -464,6 +461,7 @@ drive_present(int type, int i)
                 if (((bus == CDROM_BUS_SONY) || (bus == CDROM_BUS_CM100) || (bus == CDROM_BUS_PHILIPS)
                      || (bus == CDROM_BUS_HITACHI) || (bus == CDROM_BUS_MITSUMI) || (bus == CDROM_BUS_MKE))
                     && (cdrom_interface_current == 0)
+                    && !cdrom_interface_has_owner(i)
                     && !((bus == CDROM_BUS_MITSUMI) && (machines[machine].init == machine_at_tandy_vis_init))
                     /* A Mitsumi drive behind a parallel port pod has no card either. */
                     && !((bus == CDROM_BUS_MITSUMI) && (cdrom[i].priv != nullptr)))
@@ -672,6 +670,8 @@ struct MediaMenu::Impl {
     /* playlists */
     std::vector<MediaPlaylist> playlists[MEDIA_TYPES]; /* [type][drive] */
     void AddPlaylist(BMenu *menu, int type, int id);
+    void AddSetSteps(BMenu *menu, int type, int id);
+    void SetStep(int type, int id, int by);
     int  PlaylistKeyDrive(int type) const;
     void PlaylistRestore();
     void PlaylistNew(int type, int id);
@@ -827,6 +827,11 @@ MediaMenu::Impl::ClearHistory()
     for (int type = 0; type < MEDIA_TYPES; type++) {
         history[type].assign(max_devices(type), history_list(MAX_PREV_IMAGES));
         Serialize(type);
+        /* A drive that was emptied keeps the set of images it went through, as after an eject; forget it too. */
+        for (int id = 0; (type < MEDIA_KIND_MAX) && (id < media_drive_count(static_cast<media_kind_t>(type))); id++) {
+            if (current_image(type, id).empty())
+                media_reset_series(static_cast<media_kind_t>(type), id);
+        }
     }
     ui_sb_update_panes();
 }
@@ -882,6 +887,7 @@ struct drive_icons {
     const char *host;
     const char *unmute;
     const char *drive;
+    const char *playlist = nullptr;
 };
 
 static drive_icons
@@ -893,7 +899,9 @@ icons_for(int type, int id)
         case HAIKU_MEDIA_CARTRIDGE:
             return { "cartridge_image", nullptr, nullptr, nullptr, nullptr };
         case HAIKU_MEDIA_FLOPPY:
-            return { fdd_is_525(&drives[id]) ? "floppy_525_image" : "floppy_35_image", nullptr, nullptr, nullptr, nullptr };
+            if (fdd_is_525(&drives[id]))
+                return { "floppy_525_image", "floppy_525_folder", "floppy_525_host", nullptr, "floppy_525", "floppy_525_playlist" };
+            return { "floppy_35_image", "floppy_35_folder", "floppy_35_host", nullptr, "floppy_35", "floppy_35_playlist" };
         case HAIKU_MEDIA_CDROM:
             {
                 const int t = cdrom[id].type;
@@ -907,10 +915,10 @@ icons_for(int type, int id)
                 case RDISK_TYPE_ZIP_100_PLUS:
                 case RDISK_TYPE_ZIP_250:
                 case RDISK_TYPE_ZIP_750:
-                    return { "zip_image", nullptr, nullptr, nullptr, nullptr };
+                    return { "zip_image", "zip_folder", nullptr, nullptr, "zip" };
                 case RDISK_TYPE_JAZ_1GB:
                 case RDISK_TYPE_JAZ_2GB:
-                    return { "jaz_image", nullptr, nullptr, nullptr, nullptr };
+                    return { "jaz_image", "jaz_folder", nullptr, nullptr, "jaz" };
                 case RDISK_TYPE_SYJET_1_5GB:
                 case RDISK_TYPE_SYJET_S:
                 case RDISK_TYPE_SPARQ_1GB:
@@ -925,13 +933,14 @@ icons_for(int type, int id)
                 case RDISK_TYPE_SQ3270S:
                 case RDISK_TYPE_SQ5110C:
                 case RDISK_TYPE_SQ555:
-                    return { "syquest_image", nullptr, nullptr, nullptr, nullptr };
+                    return { "syquest_image", "syquest_folder", nullptr, nullptr, "syquest" };
                 default:
-                    return { "rdisk_image", nullptr, nullptr, nullptr, nullptr };
+                    return { "rdisk_image", "rdisk_folder", nullptr, nullptr, "rdisk" };
             }
         case HAIKU_MEDIA_MO:
+            return { "mo_image", "mo_folder", nullptr, nullptr, "mo" };
         case HAIKU_MEDIA_MD:
-            return { "mo_image", nullptr, nullptr, nullptr, nullptr };
+            return { "md_image", nullptr, nullptr, nullptr, "md" };
         case HAIKU_MEDIA_TAPE:
             return { "tape_image", nullptr, nullptr, nullptr, nullptr };
         default:
@@ -945,6 +954,24 @@ image_icon(int type, int id, const char *indicator = nullptr, const char *indica
 {
     const char *image = icons_for(type, id).image;
     return (image != nullptr) ? haiku_icon_with(image, indicator, indicator2) : nullptr;
+}
+
+/* The icon of what an image path is: a host drive, a folder, an image, or the
+   empty drive itself. */
+static const char *
+path_icon(int type, int id, const std::string &path)
+{
+    const drive_icons icons = icons_for(type, id);
+    const std::string file  = starts_with(path, "wp://") ? path.substr(5) : path;
+    struct stat       st;
+
+    if (path.empty() && (icons.drive != nullptr))
+        return icons.drive;
+    if (starts_with(path, "ioctl://") && (icons.host != nullptr))
+        return icons.host;
+    if ((icons.folder != nullptr) && (stat(file.c_str(), &st) == 0) && S_ISDIR(st.st_mode))
+        return icons.folder;
+    return icons.image;
 }
 
 /* The recent images (MediaMenu::updateImageHistory()): one item per entry
@@ -977,7 +1004,7 @@ MediaMenu::Impl::AddHistory(BMenu *menu, int type, int id)
         if (type == HAIKU_MEDIA_CARTRIDGE)
             icon = image_icon(type, id);
         else if (type != HAIKU_MEDIA_CDROM)
-            icon = starts_with(fn, "wp://") ? image_icon(type, id, "write_protected") : image_icon(type, id);
+            icon = haiku_icon_with(path_icon(type, id, fn), starts_with(fn, "wp://") ? "write_protected" : nullptr);
 
         BMessage *msg = drive_message(MSG_MM_HISTORY, type, id);
         msg->AddInt32("slot", slot);
@@ -997,19 +1024,7 @@ MediaMenu::Impl::AddEject(BMenu *menu, int type, int id)
         else
             label += " " + leaf_name(name);
     }
-    BBitmap *icon = image_icon(type, id, "eject");
-    if (type == HAIKU_MEDIA_CDROM) {
-        const drive_icons icons = icons_for(type, id);
-        const char       *base  = icons.image;
-        struct stat       st;
-        if (starts_with(name, "ioctl://"))
-            base = icons.host;
-        else if (name.empty())
-            base = icons.drive;
-        else if ((stat(cdrom[id].image_path, &st) == 0) && S_ISDIR(st.st_mode))
-            base = icons.folder;
-        icon = haiku_icon_with(base, "eject");
-    }
+    BBitmap *icon = haiku_icon_with(path_icon(type, id, name), "eject");
     add_item(menu, label, drive_message(MSG_MM_EJECT, type, id), !name.empty(), false, icon);
 }
 
@@ -1072,7 +1087,7 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 add_item(menu, "Existing image (Write-protected)" B_UTF8_ELLIPSIS, wp, true, false,
                          image_icon(type, id, "write_protected", "browse"));
                 add_item(menu, "Mount folder" B_UTF8_ELLIPSIS, drive_message(MSG_MM_FOLDER, type, id), true, false,
-                         image_icon(type, id, "browse"));
+                         haiku_icon_with(icons_for(type, id).folder, "browse"));
                 add_separator(menu);
                 AddPlaylist(menu, type, id);
                 add_separator(menu);
@@ -1082,13 +1097,14 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 if ((host != nullptr) && (host[0] != '\0')) {
                     BMessage *msg = drive_message(MSG_MM_HOST_FLOPPY, type, id);
                     msg->AddString("path", (std::string("ioctl://") + host).c_str());
-                    add_item(menu, "Use Host Floppy Drive", msg, true, false, image_icon(type, id));
+                    add_item(menu, "Use Host Floppy Drive", msg, true, false, haiku_icon(icons_for(type, id).host));
                     add_separator(menu);
                 }
                 /* Qt's Export indicator is the eject icon. */
                 add_item(menu, "Export to 86F" B_UTF8_ELLIPSIS, drive_message(MSG_MM_EXPORT, type, id),
                          (drv->image_path[0] != '\0'), false, image_icon(type, id, "eject"));
                 add_separator(menu);
+                AddSetSteps(menu, type, id);
                 AddEject(menu, type, id);
                 break;
             }
@@ -1108,6 +1124,7 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                 add_separator(menu);
                 AddHistory(menu, type, id);
                 add_separator(menu);
+                AddSetSteps(menu, type, id);
                 AddEject(menu, type, id);
                 break;
             }
@@ -1128,7 +1145,7 @@ MediaMenu::Impl::Fill(BMenu *menu, int type, int id)
                          image_icon(type, id, "write_protected", "browse"));
                 if ((type == HAIKU_MEDIA_RDISK) || (type == HAIKU_MEDIA_MO))
                     add_item(menu, "Mount folder" B_UTF8_ELLIPSIS, drive_message(MSG_MM_FOLDER, type, id), true, false,
-                             image_icon(type, id, "browse"));
+                             haiku_icon_with(icons_for(type, id).folder, "browse"));
                 add_separator(menu);
                 AddPlaylist(menu, type, id);
                 add_separator(menu);
@@ -1468,10 +1485,10 @@ void
 MediaMenu::Impl::Changed()
 {
     for (int type = 0; type < MEDIA_TYPES; type++) {
-        uint32_t mask = media_take_changed(static_cast<media_kind_t>(type));
+        const media_changes_t changes = media_take_changed(static_cast<media_kind_t>(type));
 
-        for (int id = 0; (mask != 0) && (id < max_devices(type)); id++, mask >>= 1) {
-            if (!(mask & 1))
+        for (int id = 0; id < max_devices(type); id++) {
+            if (!media_was_changed(&changes, id))
                 continue;
             const bool other = current_image(type, id) != last_image[type][id];
             RecordHistory(type, id);
@@ -1487,6 +1504,15 @@ void
 MediaMenu::Impl::Refresh()
 {
     Changed();
+    /* Another image: another set. An emptied drive keeps its own. */
+    for (int type = 0; type < MEDIA_TYPES; type++) {
+        for (int id = 0; id < max_devices(type); id++) {
+            const std::string current = current_image(type, id);
+
+            if (!current.empty() && (current != last_image[type][id]))
+                media_reset_series(static_cast<media_kind_t>(type), id);
+        }
+    }
     Snapshot();
     for (int type = 0; type < MEDIA_TYPES; type++) {
         for (int id = 0; id < max_devices(type); id++)
@@ -1516,10 +1542,13 @@ MediaMenu::Impl::AddPlaylist(BMenu *menu, int type, int id)
     const int            count  = static_cast<int>(pl.items.size());
     const bool           keyed  = PlaylistKeyDrive(type) == id;
 
+    const drive_icons icons = icons_for(type, id);
+    const char       *icon  = (icons.playlist != nullptr) ? icons.playlist : icons.image;
+
     add_item(menu, "New playlist" B_UTF8_ELLIPSIS, drive_message(MSG_MM_PL_NEW, type, id), true, false,
-             image_icon(type, id, "new"));
+             haiku_icon_with(icon, "new"));
     add_item(menu, "Existing playlist" B_UTF8_ELLIPSIS, drive_message(MSG_MM_PL_OPEN, type, id), true, false,
-             image_icon(type, id, "browse"));
+             haiku_icon_with(icon, "browse"));
     if (path.empty())
         return;
 
@@ -1543,6 +1572,39 @@ MediaMenu::Impl::AddPlaylist(BMenu *menu, int type, int id)
         add_item(menu, label, msg, enabled, false, haiku_icon((by < 0) ? "rewind" : "fast_forward"));
     }
     add_item(menu, "Close playlist", drive_message(MSG_MM_PL_CLOSE, type, id));
+}
+
+/* The next and previous image of a multi-disk set, found from the numbers in
+   the file names (addStepActions() of Qt). A playlist has its own. */
+void
+MediaMenu::Impl::AddSetSteps(BMenu *menu, int type, int id)
+{
+    const char *what = (type == HAIKU_MEDIA_CDROM) ? "disc" : "disk";
+
+    if (media_playlists[type][id].path[0] != '\0')
+        return;
+    media_refresh_series(static_cast<media_kind_t>(type), id);
+    for (int by : { 1, -1 }) {
+        char        path[MAX_IMAGE_PATH_LEN];
+        const bool  found = media_get_adjacent(static_cast<media_kind_t>(type), id, by, path, sizeof(path));
+        std::string label = std::string((by > 0) ? "Next " : "Previous ") + what;
+        if (found)
+            label += " (" + leaf_name(path) + ")";
+        BMessage *msg = drive_message(MSG_MM_SET_STEP, type, id);
+        msg->AddInt32("by", by);
+        add_item(menu, label, msg, found, false, image_icon(type, id, "browse"));
+    }
+    add_separator(menu);
+}
+
+void
+MediaMenu::Impl::SetStep(int type, int id, int by)
+{
+    media_status_t       status = { FAT_IMAGE_OK, 0 };
+    const media_result_t result = media_step(static_cast<media_kind_t>(type), id, by, &status);
+
+    if (result != MEDIA_ERR_NO_ADJACENT)
+        ReportMount(type, result, status);
 }
 
 /* Loads the playlists the configuration names. One that can't be used any
@@ -1716,10 +1778,21 @@ MediaMenu::Impl::PlaylistFollow(int type, int id, bool changed)
 
     if ((media_playlists[type][id].path[0] == '\0') || path.empty())
         return;
-    if (pl.items.empty()) {
-        if (changed)
-            PlaylistClose(type, id);
-        return;
+    if (pl.items.empty() || !haiku_same_file(media_playlists[type][id].path, pl.path)) {
+        /* Mounted as an image (media_mount()), or not usable when it was last tried. */
+        const std::string error = pl.Load(media_playlists[type][id].path, playlist_kind(type).name);
+        if (!error.empty()) {
+            pl = MediaPlaylist();
+            if (changed) {
+                pclog("Playlist %s not loaded: %s\n", media_playlists[type][id].path, error.c_str());
+                PlaylistClose(type, id);
+            }
+            return;
+        }
+        if ((media_playlists[type][id].pos < 0) || (media_playlists[type][id].pos >= static_cast<int>(pl.items.size())))
+            media_playlists[type][id].pos = 0;
+        pl.pos = media_playlists[type][id].pos;
+        config_save();
     }
 
     if (starts_with(path, "wp://"))
@@ -1818,6 +1891,8 @@ MediaMenu::Rebuild(BMenu *media_menu)
         }
     }
 
+    add_separator(media_menu);
+
     /* One submenu per network card, with its "Connected" switch. */
     for (int i = 0; i < NET_CARD_MAX; i++) {
         if (!network_dev_available(i))
@@ -1837,22 +1912,8 @@ MediaMenu::Rebuild(BMenu *media_menu)
         media_menu->AddItem(sub);
     }
 
+    add_separator(media_menu);
     add_item(media_menu, "Clear image history", new BMessage(MSG_MM_CLEAR_HISTORY));
-
-    /* One submenu per QCOW2 hard disk: its bitmaps, and merging it into its
-       parent image. */
-    for (int i = 0; i < HDD_NUM; i++) {
-        if (!hdd[i].bus_type || !hdd[i].fn[0] || !image_is_qcow2(hdd[i].fn, 0))
-            continue;
-        qcow2_t   *q        = hdd_image_get_qcow2(static_cast<uint8_t>(i));
-        const bool writable = (q != nullptr) && !hdd_image_is_read_only(static_cast<uint8_t>(i));
-        BMenu     *sub      = new BMenu(("Hard disk " + std::to_string(i + 1) + ": " + leaf_name(hdd[i].fn)).c_str());
-        add_item(sub, "Bitmaps" B_UTF8_ELLIPSIS, drive_message(MSG_MM_QCOW2_BITMAPS, -1, i), q != nullptr);
-        add_separator(sub);
-        add_item(sub, "Merge into parent image" B_UTF8_ELLIPSIS, drive_message(MSG_MM_QCOW2_MERGE, -1, i),
-                 writable && (qcow2_get_backing_path(q) != nullptr));
-        media_menu->AddItem(sub);
-    }
 
     set_targets(media_menu, BMessenger(impl->window));
 }
@@ -2049,17 +2110,14 @@ MediaMenu::HandleMessage(BMessage *message)
                 impl->PlaylistStep(type, id, message->GetInt32("by", 0));
             return true;
 
+        case MSG_MM_SET_STEP:
+            if (drive_present(type, id))
+                impl->SetStep(type, id, message->GetInt32("by", 0));
+            return true;
+
         case MSG_MM_PL_CLOSE:
             if (drive_present(type, id))
                 impl->PlaylistClose(type, id);
-            return true;
-
-        case MSG_MM_QCOW2_BITMAPS:
-            haiku_qcow2_bitmaps(impl->window, id);
-            return true;
-
-        case MSG_MM_QCOW2_MERGE:
-            haiku_qcow2_merge_into_parent(id);
             return true;
 
         default:

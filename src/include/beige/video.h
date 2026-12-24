@@ -109,6 +109,9 @@ typedef struct video_timings_t {
     int read_l;
     video_wait_states_cb_t wait_states;
     void                  *wait_states_priv;
+    /* Optional: when non-zero, the six charges above are in 1/clock_div bus clocks (PCI and AGP cards), for
+       devices whose measured cost is not a whole number of clocks. Zero keeps whole clocks. */
+    int                    clock_div;
 } video_timings_t;
 
 /* Bus access costs of a video card, in CPU cycles. Each card that charges
@@ -200,6 +203,7 @@ typedef struct monitor_settings_t {
     int mon_window_w;
     int mon_window_h;
     int mon_window_maximized;
+    int mon_window_hidden; /* (C) window not shown, even with show_second_monitors set. */
 } monitor_settings_t;
 
 enum {
@@ -448,6 +452,7 @@ extern const device_t mach64ragelt_agp_device;      /* Beige */
 extern const device_t mach64ragepro_onboard_device; /* Beige */
 extern const device_t mach64rage2_onboard_device;   /* Beige */
 extern const device_t mach64rage2c_agp_onboard_device; /* Beige */
+extern const device_t mach64ragepro_v70ma_device;
 extern const device_t mach64ragepro_gd_onboard_device;
 extern const device_t mach64vt3_onboard_device;
 extern const device_t mach64vt_onboard_device;
@@ -629,6 +634,10 @@ extern const device_t mga_g200_onboard_device; /* Beige */
 
 /* JEGA */
 extern const device_t if386jega_device;
+
+/* NeoMagic */
+extern const device_t neomagic_nm2093_device;
+extern const device_t neomagic_nm2093_onboard_device;
 
 /* Oak OTI-0x7 */
 extern const device_t oti037c_device;

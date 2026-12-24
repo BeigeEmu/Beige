@@ -30,8 +30,6 @@
 #include <QTextStream>
 #include <QFileInfo>
 
-#include "qt_qcow2dialogs.hpp"
-
 extern "C" {
 #ifdef Q_OS_WINDOWS
 #    define BITMAP WINDOWS_BITMAP
@@ -73,9 +71,11 @@ extern "C" {
 #include <beige/mem.h>
 #include <beige/usb.h>
 #include <beige/pcmcia.h>
+#include <beige/plat_cdrom_ioctl.h>
 #include <beige/media.h>
 #include <beige/hdd.h>
 #include <beige/qcow2.h>
+#include <beige/media_series.h>
 };
 
 #include "qt_newfloppydialog.hpp"
@@ -93,11 +93,46 @@ std::shared_ptr<MediaMenu> MediaMenu::ptr;
 
 static QSize pixmap_size(16, 16);
 
+/* The icon of a drive or device on its submenu, grayed when the drive is
+   empty or the device disconnected, as on the status bar. */
+static QIcon
+submenuIcon(const QString &name, bool empty)
+{
+    return getIconWithIndicator(getMediaIcon(name, MediaIcon::Drive), pixmap_size, empty ? QIcon::Disabled : QIcon::Normal, None);
+}
+
+/* A separator shows only when the group before it has a visible entry. Qt
+   would hide the others by itself, but not on macOS, where that is off. */
+static void
+updateSeparators(const QMenu *menu)
+{
+    bool shown = false;
+    for (auto *action : menu->actions()) {
+        if (action->isSeparator()) {
+            action->setVisible(shown);
+            shown = false;
+        } else
+            shown = shown || action->isVisible();
+    }
+}
+
 /* Archives that media can be mounted from, as libarchive reads them. */
 static const QStringList archive_extensions = {
     "7z", "cab", "cpio", "lha", "lzh", "rar", "tar", "taz", "tb2", "tbz", "tbz2", "tgz", "tlz", "txz", "tz2", "tzst", "xar", "zip",
     "tar.bz2", "tar.gz", "tar.lz", "tar.lzma", "tar.xz", "tar.z", "tar.zst"
 };
+
+#ifdef Q_OS_MACOS
+/* The path of a host drive is an identifier, so show the name from it. */
+static QString
+hostDriveName(const QString &path)
+{
+    char name[256];
+
+    ioctl_get_drive_name(path.toUtf8().constData(), name, sizeof(name));
+    return QString::fromUtf8(name);
+}
+#endif
 
 /* Explains why a folder or an archive could not be mounted. */
 static QString
@@ -173,6 +208,51 @@ imageFilter(media_kind_t kind)
             return MediaMenu::tr("MD DATA images") % util::DlgFilter({ "img" }) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
         default:
             return MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+    }
+}
+
+/* The names of the icons for each drive, see getMediaIcon(). */
+static QString
+floppyIconName(fdd_drive_t *drv)
+{
+    return fdd_is_525(drv) ? QStringLiteral("floppy_525") : QStringLiteral("floppy_35");
+}
+
+static QString
+opticalIconName(int type)
+{
+    return cdrom_is_dvd(type) ? QStringLiteral("dvdrom") : QStringLiteral("cdrom");
+}
+
+static QString
+rdiskIconName(int type)
+{
+    switch (type) {
+        case RDISK_TYPE_ZIP_100:
+        case RDISK_TYPE_ZIP_100_PLUS:
+        case RDISK_TYPE_ZIP_250:
+        case RDISK_TYPE_ZIP_750:
+            return QStringLiteral("zip");
+        case RDISK_TYPE_JAZ_1GB:
+        case RDISK_TYPE_JAZ_2GB:
+            return QStringLiteral("jaz");
+        case RDISK_TYPE_SYJET_1_5GB:
+        case RDISK_TYPE_SYJET_S:
+        case RDISK_TYPE_SPARQ_1GB:
+        case RDISK_TYPE_SQ5200C:
+        case RDISK_TYPE_SQ3105S:
+        case RDISK_TYPE_EZ230S:
+        case RDISK_TYPE_EZ135A:
+        case RDISK_TYPE_EZ230A:
+        case RDISK_TYPE_SQ3105A:
+        case RDISK_TYPE_SQ3270A:
+        case RDISK_TYPE_EZ135S:
+        case RDISK_TYPE_SQ3270S:
+        case RDISK_TYPE_SQ5110C:
+        case RDISK_TYPE_SQ555:
+            return QStringLiteral("syquest");
+        default:
+            return QStringLiteral("rdisk");
     }
 }
 
@@ -309,15 +389,76 @@ MediaMenu::updateMenu(media_kind_t kind, int id)
     }
 }
 
+/* Adds the group of entries that go through a multi-disk set. The set is read again each time the menu opens, as
+   files may have come or gone. */
+void
+MediaMenu::addStepActions(QMenu *menu, media_kind_t kind, int id, const QIcon &icon)
+{
+    nextActions[kind][id]     = menu->addAction(icon, QString(), [this, kind, id]() { stepImage(kind, id, 1); });
+    previousActions[kind][id] = menu->addAction(icon, QString(), [this, kind, id]() { stepImage(kind, id, -1); });
+    menu->addSeparator();
+    connect(menu, &QMenu::aboutToShow, this, [this, kind, id] {
+        media_refresh_series(kind, id);
+        updateStepActions(kind, id);
+    });
+}
+
+void
+MediaMenu::updateStepActions(media_kind_t kind, int id)
+{
+    const bool disc   = (kind == MEDIA_CDROM);
+    const auto update = [kind, id](QAction *action, int dir, QString text) {
+        char path[MAX_IMAGE_PATH_LEN];
+
+        if (action == nullptr)
+            return;
+        const bool found = media_get_adjacent(kind, id, dir, path, sizeof(path));
+        if (found)
+            text += QStringLiteral(" (%1)").arg(QFileInfo(QString::fromUtf8(path)).fileName().replace('&', "&&"));
+        action->setEnabled(found);
+        action->setText(text);
+        /* Beige: a playlist loaded in the drive has its own next and previous image. */
+        action->setVisible(media_playlists[kind][id].path[0] == 0);
+    };
+
+    update(nextActions[kind].value(id), 1, disc ? tr("Nex&t disc") : tr("Nex&t disk"));
+    update(previousActions[kind].value(id), -1, disc ? tr("Pre&vious disc") : tr("Pre&vious disk"));
+
+    if (kind == MEDIA_FLOPPY) {
+        /* Beige: with a playlist loaded these are hidden; the playlist's own entries have its icon. */
+        const QIcon step_icon = getMediaIcon(floppyIconName(&drives[id]), MediaIcon::Image);
+        const QPixmap icon_pixmap = getIconWithIndicator(step_icon, pixmap_size, QIcon::Normal, Browse);
+        if (QAction *next = nextActions[kind].value(id))
+            next->setIcon(icon_pixmap);
+        if (QAction *prev = previousActions[kind].value(id))
+            prev->setIcon(icon_pixmap);
+    }
+}
+
+void
+MediaMenu::stepImage(media_kind_t kind, int id, int dir)
+{
+    media_status_t       status;
+    const media_result_t result = media_step(kind, id, dir, &status);
+
+    /* Nothing was mounted, so nothing was announced; the file went away while the menu was open. */
+    if (result == MEDIA_ERR_NO_ADJACENT)
+        updateStepActions(kind, id);
+
+    /* As the other mounts of each kind do. */
+    if (kind == MEDIA_FLOPPY)
+        reportMount(result, status, tr("The contents exceed the capacity of the configured floppy drive."));
+}
+
 void
 MediaMenu::mediaChanged()
 {
     for (int k = 0; k < MEDIA_KIND_MAX; k++) {
-        const auto kind = static_cast<media_kind_t>(k);
-        uint32_t   mask = media_take_changed(kind);
+        const auto kind    = static_cast<media_kind_t>(k);
+        const auto changes = media_take_changed(kind);
 
-        for (int id = 0; mask != 0; id++, mask >>= 1) {
-            if (!(mask & 1))
+        for (int id = 0, count = media_drive_count(kind); id < count; id++) {
+            if (!media_was_changed(&changes, id))
                 continue;
             const bool other = currentPath(kind, id) != lastPaths[k][id];
             recordHistory(kind, id);
@@ -333,15 +474,22 @@ MediaMenu::refresh(QMenu *parentMenu)
 {
     /* Record the changes still queued while the old menus exist; the new menus show the rest. A settings
        change replaces the drives' images without being a media change, so start the history over from
-       what is in the drives now. */
+       what is in the drives now. The set of images a drive goes through starts over too if it has another
+       image; a drive that was emptied keeps it, as after an eject. */
     for (int k = 0; k < MEDIA_KIND_MAX; k++) {
-        const auto kind = static_cast<media_kind_t>(k);
-        uint32_t   mask = media_take_changed(kind);
+        const auto kind    = static_cast<media_kind_t>(k);
+        const auto changes = media_take_changed(kind);
 
-        for (int id = 0; mask != 0; id++, mask >>= 1) {
-            if (mask & 1)
+        for (int id = 0, count = media_drive_count(kind); id < count; id++) {
+            if (media_was_changed(&changes, id))
                 recordHistory(kind, id);
+
+            const QString current = currentPath(kind, id);
+            if (!current.isEmpty() && (current != lastPaths[kind][id]))
+                media_reset_series(kind, id);
         }
+        nextActions[k].clear();
+        previousActions[k].clear();
     }
     snapshotPaths();
 
@@ -356,7 +504,7 @@ MediaMenu::refresh(QMenu *parentMenu)
 
     if (MachineStatus::hasCassette()) {
         cassetteMenu   = parentMenu->addMenu("");
-        QIcon img_icon = QIcon(":/settings/qt/icons/cassette_image.ico");
+        QIcon img_icon = getMediaIcon(QStringLiteral("cassette"), MediaIcon::Image);
         cassetteMenu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("&New image…"), [this]() { cassetteNewImage(); });
         cassetteMenu->addSeparator();
         cassetteMenu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this]() { cassetteSelectImage(false); });
@@ -387,7 +535,7 @@ MediaMenu::refresh(QMenu *parentMenu)
     if (machine_has_cartridge(machine)) {
         for (int i = 0; i < CART_NUM; i++) {
             auto *menu     = parentMenu->addMenu("");
-            QIcon img_icon = QIcon(":/settings/qt/icons/cartridge_image.ico");
+            QIcon img_icon = getMediaIcon(QStringLiteral("cartridge"), MediaIcon::Image);
             menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Image…"), [this, i]() { cartridgeSelectImage(i); });
             menu->addSeparator();
             addPlaylistActions(menu, MEDIA_CARTRIDGE, i, img_icon);
@@ -406,19 +554,22 @@ MediaMenu::refresh(QMenu *parentMenu)
 
     floppyMenus.clear();
     MachineStatus::iterateFDD([this, parentMenu](int i) {
-        auto *menu     = parentMenu->addMenu("");
-        QIcon img_icon = fdd_is_525(&drives[i]) ? QIcon(":/settings/qt/icons/floppy_525_image.ico") : QIcon(":/settings/qt/icons/floppy_35_image.ico");
+        auto      *menu        = parentMenu->addMenu("");
+        const QString icon_name = floppyIconName(&drives[i]);
+        QIcon      img_icon    = getMediaIcon(icon_name, MediaIcon::Image);
+        QIcon      folder_icon = getMediaIcon(icon_name, MediaIcon::Folder);
+        QIcon      host_icon   = getMediaIcon(icon_name, MediaIcon::Host);
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("&New image…"), [this, i]() { floppyNewImage(i); });
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { floppySelectImage(i, false); });
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, WriteProtectedBrowse), tr("Existing image (&Write-protected)…"), [this, i]() { floppySelectImage(i, true); });
-        menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() {
+        menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() {
             const auto path = QFileDialog::getExistingDirectory(parentWidget, tr("Mount folder as a temporary floppy"), getMediaOpenDirectory());
             if (!path.isEmpty())
                 floppyMount(i, path, false);
         });
         menu->addSeparator();
-        addPlaylistActions(menu, MEDIA_FLOPPY, i, img_icon);
+        addPlaylistActions(menu, MEDIA_FLOPPY, i, getMediaIcon(icon_name, MediaIcon::Playlist));
         menu->addSeparator();
         for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
             floppyImageHistoryPos[slot] = menu->children().count();
@@ -427,7 +578,7 @@ MediaMenu::refresh(QMenu *parentMenu)
         menu->addSeparator();
         const char *hostDevice = fdd_get_host_device(&drives[i]);
         if (hostDevice && hostDevice[0] != '\0') {
-            menu->addAction(img_icon, tr("&Use Host Floppy Drive"), [this, i, hostDevice] {
+            menu->addAction(host_icon, tr("&Use Host Floppy Drive"), [this, i, hostDevice] {
                 floppyMount(i, QString("ioctl://%1").arg(QString::fromUtf8(hostDevice)), false);
             })->setCheckable(false);
             menu->addSeparator();
@@ -435,6 +586,7 @@ MediaMenu::refresh(QMenu *parentMenu)
         floppyExportPos = menu->children().count();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Export), tr("E&xport to 86F…"), [this, i]() { floppyExportTo86f(i); });
         menu->addSeparator();
+        addStepActions(menu, MEDIA_FLOPPY, i, getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse));
         floppyEjectPos = menu->children().count();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Eject), tr("E&ject"), [this, i]() { floppyEject(i); });
         floppyMenus[i] = menu;
@@ -442,17 +594,24 @@ MediaMenu::refresh(QMenu *parentMenu)
     });
 
     cdromMenus.clear();
-    MachineStatus::iterateCDROM([this, parentMenu](int i) {
+#ifdef Q_OS_MACOS
+    QVector<ioctl_host_drive_t> hostDrives(16);
+    hostDrives.resize(ioctl_get_host_drives(hostDrives.data(), hostDrives.size()));
+#endif
+    MachineStatus::iterateCDROM([&](int i) {
         auto *menu        = parentMenu->addMenu("");
         int   t           = cdrom[i].type;
-        QIcon img_icon    = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_image.ico")  : QIcon(":/settings/qt/icons/cdrom_image.ico");
-        QIcon folder_icon = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_folder.ico") : QIcon(":/settings/qt/icons/cdrom_folder.ico");
-        QIcon host_icon   = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_host.ico")   : QIcon(":/settings/qt/icons/cdrom_host.ico");
+        const QString icon_name   = opticalIconName(t);
+        const QIcon   img_icon    = getMediaIcon(icon_name, MediaIcon::Image);
+        const QIcon   folder_icon = getMediaIcon(icon_name, MediaIcon::Folder);
+        const QIcon   host_icon   = getMediaIcon(icon_name, MediaIcon::Host);
         cdromMutePos[i] = menu->children().count();
         menu->addAction(QIcon(":/settings/qt/icons/cdrom_mute.ico"), tr("&Mute"), [this, i]() { cdromMute(i); })->setCheckable(true);
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Image…"), [this, i]() { cdromMount(i, 0, nullptr); })->setCheckable(false);
         menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("&Folder…"), [this, i]() { cdromMount(i, 1, nullptr); })->setCheckable(false);
+        menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Folder (&High Sierra)…"), [this, i]() { cdromMount(i, 3, nullptr); })->setCheckable(false);
+        menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Folder (&UDF only)…"), [this, i]() { cdromMount(i, 4, nullptr); })->setCheckable(false);
         menu->addSeparator();
         addPlaylistActions(menu, MEDIA_CDROM, i, img_icon);
         menu->addSeparator();
@@ -496,7 +655,15 @@ MediaMenu::refresh(QMenu *parentMenu)
             }
         }
         menu->addSeparator();
+#elif defined(Q_OS_MACOS)
+        for (const auto &drive : hostDrives) {
+            const QString path = QString::fromUtf8(drive.path);
+            /* The path already starts with ioctl://, so do not use dir = 2. */
+            menu->addAction(host_icon, tr("&Host CD/DVD Drive (%1)").arg(QString::fromUtf8(drive.name)), [this, i, path] { cdromMount(i, path); })->setCheckable(false);
+        }
+        menu->addSeparator();
 #endif
+        addStepActions(menu, MEDIA_CDROM, i, getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse));
         cdromEjectPos[i] = menu->children().count();
         menu->addAction(tr("E&ject"), [this, i]() { cdromEject(i); })->setCheckable(false);
         cdromMenus[i] = menu;
@@ -505,45 +672,15 @@ MediaMenu::refresh(QMenu *parentMenu)
 
     rdiskMenus.clear();
     MachineStatus::iterateRDisk([this, parentMenu](int i) {
-        auto *menu     = parentMenu->addMenu("");
-        int   t        = rdisk_drives[i].type;
-        QString img_icon_name = QStringLiteral(":/settings/qt/icons/rdisk_image.ico");
-        switch (t) {
-            case RDISK_TYPE_ZIP_100:
-            case RDISK_TYPE_ZIP_100_PLUS:
-            case RDISK_TYPE_ZIP_250:
-            case RDISK_TYPE_ZIP_750:
-                img_icon_name = QStringLiteral(":/settings/qt/icons/zip_image.ico");
-                break;
-            case RDISK_TYPE_JAZ_1GB:
-            case RDISK_TYPE_JAZ_2GB:
-                img_icon_name = QStringLiteral(":/settings/qt/icons/jaz_image.ico");
-                break;
-            case RDISK_TYPE_SYJET_1_5GB:
-            case RDISK_TYPE_SYJET_S:
-            case RDISK_TYPE_SPARQ_1GB:
-            case RDISK_TYPE_SQ5200C:
-            case RDISK_TYPE_SQ3105S:
-            case RDISK_TYPE_EZ230S:
-            case RDISK_TYPE_EZ135A:
-            case RDISK_TYPE_EZ230A:
-            case RDISK_TYPE_SQ3105A:
-            case RDISK_TYPE_SQ3270A:
-            case RDISK_TYPE_EZ135S:
-            case RDISK_TYPE_SQ3270S:
-            case RDISK_TYPE_SQ5110C:
-            case RDISK_TYPE_SQ555:
-                img_icon_name = QStringLiteral(":/settings/qt/icons/syquest_image.ico");
-                break;
-            default:
-                break;
-        }
-        QIcon img_icon(img_icon_name);
+        auto *menu = parentMenu->addMenu("");
+        const QString icon_name   = rdiskIconName(rdisk_drives[i].type);
+        const QIcon   img_icon    = getMediaIcon(icon_name, MediaIcon::Image);
+        const QIcon   folder_icon = getMediaIcon(icon_name, MediaIcon::Folder);
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("&New image…"), [this, i]() { rdiskNewImage(i); });
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { rdiskSelectImage(i, false); });
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, WriteProtectedBrowse), tr("Existing image (&Write-protected)…"), [this, i]() { rdiskSelectImage(i, true); });
-        menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() {
+        menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() {
             const auto path = QFileDialog::getExistingDirectory(parentWidget, tr("Mount folder as a temporary removable disk"), getMediaOpenDirectory());
             if (!path.isEmpty())
                 rdiskMount(i, path, false);
@@ -564,13 +701,14 @@ MediaMenu::refresh(QMenu *parentMenu)
 
     moMenus.clear();
     MachineStatus::iterateMO([this, parentMenu](int i) {
-        auto *menu     = parentMenu->addMenu("");
-        QIcon img_icon = QIcon(":/settings/qt/icons/mo_image.ico");
+        auto *menu        = parentMenu->addMenu("");
+        QIcon img_icon    = getMediaIcon(QStringLiteral("mo"), MediaIcon::Image);
+        QIcon folder_icon = getMediaIcon(QStringLiteral("mo"), MediaIcon::Folder);
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("&New image…"), [this, i]() { moNewImage(i); });
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { moSelectImage(i, false); });
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, WriteProtectedBrowse), tr("Existing image (&Write-protected)…"), [this, i]() { moSelectImage(i, true); });
-        menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() {
+        menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Mount &folder…"), [this, i]() {
             const auto path = QFileDialog::getExistingDirectory(parentWidget, tr("Mount folder as a temporary removable disk"), getMediaOpenDirectory());
             if (!path.isEmpty())
                 moMount(i, path, false);
@@ -592,7 +730,7 @@ MediaMenu::refresh(QMenu *parentMenu)
     tapeMenus.clear();
     MachineStatus::iterateTape([this, parentMenu](int i) {
         auto *menu     = parentMenu->addMenu("");
-        QIcon img_icon = QIcon(":/settings/qt/icons/tape_image.ico");
+        QIcon img_icon = getMediaIcon(QStringLiteral("tape"), MediaIcon::Image);
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("&New image…"), [this, i]() { tapeNewImage(i); });
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { tapeSelectImage(i, false); });
@@ -614,7 +752,7 @@ MediaMenu::refresh(QMenu *parentMenu)
     mdMenus.clear();
     MachineStatus::iterateMD([this, parentMenu](int i) {
         auto *menu     = parentMenu->addMenu("");
-        QIcon img_icon = QIcon(":/settings/qt/icons/mo_image.ico");
+        QIcon img_icon = getMediaIcon(QStringLiteral("md"), MediaIcon::Image);
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("&New image…"), [this, i]() { mdNewImage(i); });
         menu->addSeparator();
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Existing image…"), [this, i]() { mdSelectImage(i, false); });
@@ -633,6 +771,7 @@ MediaMenu::refresh(QMenu *parentMenu)
         mdUpdateMenu(i);
     });
 
+    parentMenu->addSeparator();
     netMenus.clear();
     MachineStatus::iterateNIC([this, parentMenu](int i) {
         auto *menu    = parentMenu->addMenu("");
@@ -642,28 +781,10 @@ MediaMenu::refresh(QMenu *parentMenu)
         netMenus[i] = menu;
         nicUpdateMenu(i);
     });
-    parentMenu->addAction(tr("Clear image &history"), [this]() { clearImageHistory(); });
 
-    /* One submenu per QCOW2 hard disk: its bitmaps, and merging it into
-       its parent image. */
-    for (int i = 0; i < HDD_NUM; i++) {
-        if (!hdd[i].bus_type || !hdd[i].fn[0] || !image_is_qcow2(hdd[i].fn, 0))
-            continue;
-        auto *menu = parentMenu->addMenu(tr("&Hard disk %1: %2").arg(i + 1).arg(QFileInfo(QString::fromUtf8(hdd[i].fn)).fileName()));
-        menu->setToolTip(QString::fromUtf8(hdd[i].fn));
-        auto *bitmaps = menu->addAction(tr("&Bitmaps…"), [this, i]() {
-            Qcow2BitmapDialog dialog(i, parentWidget);
-            dialog.exec();
-        });
-        menu->addSeparator();
-        auto *merge = menu->addAction(tr("&Merge into parent image…"), [this, i]() { qcow2MergeIntoParent(i, parentWidget); });
-        connect(menu, &QMenu::aboutToShow, this, [bitmaps, merge, i]() {
-            qcow2_t   *q        = hdd_image_get_qcow2(static_cast<uint8_t>(i));
-            const bool writable = q && !hdd_image_is_read_only(static_cast<uint8_t>(i));
-            bitmaps->setEnabled(q != nullptr);
-            merge->setEnabled(writable && qcow2_get_backing_path(q));
-        });
-    }
+    parentMenu->addSeparator();
+    parentMenu->addAction(tr("Clear image &history"), [this]() { clearImageHistory(); });
+    updateSeparators(parentMenu);
 }
 
 /* The #BEIGE-MEDIA name of a kind of drive. */
@@ -845,6 +966,7 @@ MediaMenu::playlistUpdateMenu(media_kind_t kind)
 void
 MediaMenu::playlistUpdateDrive(media_kind_t kind, int id)
 {
+    updateStepActions(kind, id);
     if (!playlistActions[kind].contains(id))
         return;
 
@@ -1066,10 +1188,23 @@ MediaMenu::playlistFollow(media_kind_t kind, int id, bool changed)
 
     if (!media_playlists[kind][id].path[0] || path.isEmpty())
         return;
-    if (pl.items.isEmpty()) {
-        if (changed)
-            playlistClose(kind, id);
-        return;
+    const QString saved = QString::fromUtf8(media_playlists[kind][id].path);
+    if (pl.items.isEmpty() || (QFileInfo(saved) != QFileInfo(pl.path))) {
+        /* Mounted as an image (media_mount(): a drop, automation), or not usable when it was last tried. */
+        const QString error = pl.load(saved, playlistKindName(kind));
+        if (!error.isEmpty()) {
+            pl = MediaPlaylist();
+            if (changed) {
+                pclog("Playlist %s not loaded: %s\n", media_playlists[kind][id].path, error.toUtf8().constData());
+                playlistClose(kind, id);
+            }
+            return;
+        }
+        pl.pos = qBound(0, media_playlists[kind][id].pos, static_cast<int>(pl.items.size()) - 1);
+        qstrncpy(media_playlists[kind][id].path, pl.path.toUtf8().constData(), MAX_IMAGE_PATH_LEN);
+        media_playlists[kind][id].pos = pl.pos;
+        config_save();
+        playlistUpdateMenu(kind);
     }
 
     if (path.startsWith("wp://"))
@@ -1163,6 +1298,7 @@ MediaMenu::cassetteUpdateMenu()
     recordMenu->setChecked(isSaving);
     playMenu->setChecked(!isSaving);
 
+    cassetteMenu->setIcon(submenuIcon(QStringLiteral("cassette"), name.isEmpty()));
     cassetteMenu->setTitle(tr("C&assette: %1").arg(name.isEmpty() ? tr("(empty)") : name));
     cassetteMenu->setToolTip(tr("Cassette: %1").arg(name.isEmpty() ? tr("(empty)") : name));
 
@@ -1215,6 +1351,7 @@ MediaMenu::cartridgeUpdateMenu(int i)
     auto         *ejectMenu = dynamic_cast<QAction *>(childs[cartridgeEjectPos]);
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
+    menu->setIcon(submenuIcon(QStringLiteral("cartridge"), name.isEmpty()));
     menu->setTitle(tr("Car&tridge %1: %2").arg(QString::number(i + 1), name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("Cartridge %1: %2").arg(QString::number(i + 1), name.isEmpty() ? tr("(empty)") : name));
 
@@ -1310,15 +1447,28 @@ MediaMenu::floppyUpdateMenu(int i)
 
     auto *ejectMenu  = dynamic_cast<QAction *>(childs[floppyEjectPos]);
     auto *exportMenu = dynamic_cast<QAction *>(childs[floppyExportPos]);
+    const QString icon_name = floppyIconName(drv);
+    QIcon         menu_icon;
+    if (name.isEmpty())
+        menu_icon = getMediaIcon(icon_name, MediaIcon::Drive);
+    else if (name.left(8) == "ioctl://")
+        menu_icon = getMediaIcon(icon_name, MediaIcon::Host);
+    else {
+        const QString real_name = (name.left(5) == "wp://") ? name.mid(5) : name;
+        menu_icon = getMediaIcon(icon_name, QFileInfo(real_name).isDir() ? MediaIcon::Folder : MediaIcon::Image);
+    }
+    ejectMenu->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, Eject));
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
     exportMenu->setEnabled(!name.isEmpty() && !drv->folder_image);
+    updateStepActions(MEDIA_FLOPPY, i);
 
     for (int slot = 0; slot < MAX_PREV_IMAGES; slot++) {
         updateImageHistory(i, slot, ui::MediaType::Floppy);
     }
 
     int type = fdd_get_type(&drives[i]);
+    floppyMenus[i]->setIcon(submenuIcon(icon_name, name.isEmpty()));
     floppyMenus[i]->setTitle(tr("&Floppy %1 (%2): %3").arg(QString::number(i + 1), fdd_getname(type), name.isEmpty() ? tr("(empty)") : name));
     floppyMenus[i]->setToolTip(tr("Floppy %1 (%2): %3").arg(QString::number(i + 1), fdd_getname(type), name.isEmpty() ? tr("(empty)") : name));
 }
@@ -1351,14 +1501,20 @@ MediaMenu::cdromMount(int i, int dir, const QString &arg)
     QString   filename;
     QFileInfo fi(cdrom[i].image_path);
 
-    if (dir > 1)
+    if (dir == 2)
         filename = QString::asprintf(R"(ioctl://%s)", arg.toUtf8().data());
-    else if (dir == 1) {
+    else if ((dir == 1) || (dir == 3) || (dir == 4)) {
         QFileDialog::Options options = QFileDialog::ShowDirsOnly;
 #ifdef Q_OS_LINUX
         options |= QFileDialog::DontUseNativeDialog;
 #endif
         filename = QFileDialog::getExistingDirectory(parentWidget, QString(), getMediaOpenDirectory(), options);
+        if (!filename.isEmpty()) {
+            if (dir == 3)
+                filename = QStringLiteral("hsf://") + filename;
+            else if (dir == 4)
+                filename = QStringLiteral("udf://") + filename;
+        }
     }
     else {
         filename = QFileDialog::getOpenFileName(parentWidget, QString(),
@@ -1407,7 +1563,7 @@ MediaMenu::updateImageHistory(int index, int slot, ui::MediaType type)
             menu                  = cassetteMenu;
             children              = menu->children();
             imageHistoryUpdatePos = dynamic_cast<QAction *>(children[cassetteImageHistoryPos[slot]]);
-            menu_icon             = QIcon(":/settings/qt/icons/cassette_image.ico");
+            menu_icon             = getMediaIcon(QStringLiteral("cassette"), MediaIcon::Image);
             if (fn.left(5) == "wp://")
                 fi.setFile(fn.right(fn.length() - 5));
             else
@@ -1429,94 +1585,119 @@ MediaMenu::updateImageHistory(int index, int slot, ui::MediaType type)
             fi.setFile(fn);
             menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : fn;
             break;
-        case ui::MediaType::Floppy:
+        case ui::MediaType::Floppy: {
             if (!floppyMenus.contains(index))
                 return;
+            const QString icon_name = floppyIconName(&drives[index]);
             menu                  = floppyMenus[index];
             children              = menu->children();
             imageHistoryUpdatePos = dynamic_cast<QAction *>(children[floppyImageHistoryPos[slot]]);
-            menu_icon             = fdd_is_525(&drives[index]) ? QIcon(":/settings/qt/icons/floppy_525_image.ico") : QIcon(":/settings/qt/icons/floppy_35_image.ico");
-            if (fn.left(5) == "wp://")
-                fi.setFile(fn.right(fn.length() - 5));
-            else
+            if (fn.left(8) == "ioctl://") {
                 fi.setFile(fn);
-            if (!fi.fileName().isEmpty() && (fn.left(5) == "wp://")) {
-                menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : "🔒 " + fn.right(fn.length() - 5);
-                imageHistoryUpdatePos->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, WriteProtected));
-            } else {
-                menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : fn;
+                menu_icon      = getMediaIcon(icon_name, MediaIcon::Host);
+                menu_item_name = fn;
                 imageHistoryUpdatePos->setIcon(menu_icon);
+            } else {
+                const bool    wp      = (fn.left(5) == "wp://");
+                const QString real_fn = wp ? fn.right(fn.length() - 5) : fn;
+                fi.setFile(real_fn);
+                if (media_series_is_m3u(real_fn.toUtf8().constData()))
+                    menu_icon = getMediaIcon(icon_name, MediaIcon::Playlist);
+                else if (fi.isDir())
+                    menu_icon = getMediaIcon(icon_name, MediaIcon::Folder);
+                else
+                    menu_icon = getMediaIcon(icon_name, MediaIcon::Image);
+                if (!fi.fileName().isEmpty() && wp) {
+                    menu_item_name = "🔒 " + real_fn;
+                    imageHistoryUpdatePos->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, WriteProtected));
+                } else {
+                    menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : fn;
+                    imageHistoryUpdatePos->setIcon(menu_icon);
+                }
             }
             break;
+        }
         case ui::MediaType::Optical: {
             if (!cdromMenus.contains(index))
                 return;
-            int   t           = cdrom[index].type;
-            QIcon img_icon    = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_image.ico")  : QIcon(":/settings/qt/icons/cdrom_image.ico");
-            QIcon folder_icon = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_folder.ico") : QIcon(":/settings/qt/icons/cdrom_folder.ico");
-            QIcon host_icon   = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_host.ico")   : QIcon(":/settings/qt/icons/cdrom_host.ico");
+            const QString icon_name = opticalIconName(cdrom[index].type);
             menu                  = cdromMenus[index];
             children              = menu->children();
             imageHistoryUpdatePos = dynamic_cast<QAction *>(children[cdromImageHistoryPos[index][slot]]);
             if (fn.left(8) == "ioctl://") {
-                menu_icon = host_icon;
+                menu_icon = getMediaIcon(icon_name, MediaIcon::Host);
 #ifdef Q_OS_WINDOWS
                 menu_item_name = tr("Host CD/DVD Drive (%1)").arg(fn.right(2));
+#elif defined(Q_OS_MACOS)
+                menu_item_name = tr("Host CD/DVD Drive (%1)").arg(hostDriveName(fn));
 #else
                 menu_item_name = tr("Host CD/DVD Drive (%1)").arg(fn.right(fn.length() - 8));
 #endif
             } else {
-                fi.setFile(fn);
-                menu_icon      = fi.isDir() ? folder_icon : img_icon;
-                menu_item_name = fn.isEmpty() ? tr("Reload previous image") : fn;
+                QString real_fn = fn;
+                QString tag;
+                if (real_fn.left(6) == "hsf://") {
+                    real_fn = real_fn.mid(6);
+                    tag     = tr("[High Sierra] ");
+                } else if (real_fn.left(6) == "udf://") {
+                    real_fn = real_fn.mid(6);
+                    tag     = tr("[UDF] ");
+                } else if (real_fn.left(5) == "wp://") {
+                    real_fn = real_fn.mid(5);
+                    tag     = QStringLiteral("🔒 ");
+                }
+                fi.setFile(real_fn);
+                menu_icon      = getMediaIcon(icon_name, fi.isDir() ? MediaIcon::Folder : MediaIcon::Image);
+                menu_item_name = fn.isEmpty() ? tr("Reload previous image") : (tag + real_fn);
             }
             imageHistoryUpdatePos->setIcon(menu_icon);
             break;
-        } case ui::MediaType::RDisk:
+        } case ui::MediaType::RDisk: {
             if (!rdiskMenus.contains(index))
                 return;
+            const QString icon_name = rdiskIconName(rdisk_drives[index].type);
             menu                  = rdiskMenus[index];
             children              = menu->children();
             imageHistoryUpdatePos = dynamic_cast<QAction *>(children[rdiskImageHistoryPos[slot]]);
-            menu_icon             = QIcon(":/settings/qt/icons/mo_image.ico");
-            if (fn.left(5) == "wp://")
-                fi.setFile(fn.right(fn.length() - 5));
-            else
-                fi.setFile(fn);
-            if (!fi.fileName().isEmpty() && (fn.left(5) == "wp://")) {
-                menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : "🔒 " + fn.right(fn.length() - 5);
+            const bool    wp      = (fn.left(5) == "wp://");
+            const QString real_fn = wp ? fn.right(fn.length() - 5) : fn;
+            fi.setFile(real_fn);
+            menu_icon = getMediaIcon(icon_name, fi.isDir() ? MediaIcon::Folder : MediaIcon::Image);
+            if (!fi.fileName().isEmpty() && wp) {
+                menu_item_name = "🔒 " + real_fn;
                 imageHistoryUpdatePos->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, WriteProtected));
             } else {
                 menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : fn;
                 imageHistoryUpdatePos->setIcon(menu_icon);
             }
             break;
-        case ui::MediaType::Mo:
+        }
+        case ui::MediaType::Mo: {
             if (!moMenus.contains(index))
                 return;
             menu                  = moMenus[index];
             children              = menu->children();
             imageHistoryUpdatePos = dynamic_cast<QAction *>(children[moImageHistoryPos[slot]]);
-            menu_icon             = QIcon(":/settings/qt/icons/mo_image.ico");
-            if (fn.left(5) == "wp://")
-                fi.setFile(fn.right(fn.length() - 5));
-            else
-                fi.setFile(fn);
-            if (!fi.fileName().isEmpty() && (fn.left(5) == "wp://")) {
-                menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : "🔒 " + fn.right(fn.length() - 5);
+            const bool    wp      = (fn.left(5) == "wp://");
+            const QString real_fn = wp ? fn.right(fn.length() - 5) : fn;
+            fi.setFile(real_fn);
+            menu_icon = getMediaIcon(QStringLiteral("mo"), fi.isDir() ? MediaIcon::Folder : MediaIcon::Image);
+            if (!fi.fileName().isEmpty() && wp) {
+                menu_item_name = "🔒 " + real_fn;
                 imageHistoryUpdatePos->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, WriteProtected));
             } else {
                 menu_item_name = fi.fileName().isEmpty() ? tr("Reload previous image") : fn;
                 imageHistoryUpdatePos->setIcon(menu_icon);
             }
             break;
+        }
         case ui::MediaType::Tape:
             if (!tapeMenus.contains(index))
                 return;
             menu                  = tapeMenus[index];
             children              = menu->children();
             imageHistoryUpdatePos = dynamic_cast<QAction *>(children[tapeImageHistoryPos[slot]]);
-            menu_icon             = QIcon(":/settings/qt/icons/tape_image.ico");
+            menu_icon             = getMediaIcon(QStringLiteral("tape"), MediaIcon::Image);
             if (fn.left(5) == "wp://")
                 fi.setFile(fn.right(fn.length() - 5));
             else
@@ -1535,7 +1716,7 @@ MediaMenu::updateImageHistory(int index, int slot, ui::MediaType type)
             menu                  = mdMenus[index];
             children              = menu->children();
             imageHistoryUpdatePos = dynamic_cast<QAction *>(children[mdImageHistoryPos[slot]]);
-            menu_icon             = QIcon(":/settings/qt/icons/mo_image.ico");
+            menu_icon             = getMediaIcon(QStringLiteral("md"), MediaIcon::Image);
             if (fn.left(5) == "wp://")
                 fi.setFile(fn.right(fn.length() - 5));
             else
@@ -1567,6 +1748,15 @@ void
 MediaMenu::clearImageHistory()
 {
     mhm.clearImageHistory();
+    /* A drive that was emptied keeps the set of images it went through, as after an eject; forget it with the history. */
+    for (int k = 0; k < MEDIA_KIND_MAX; k++) {
+        const auto kind = static_cast<media_kind_t>(k);
+        for (int id = 0; id < media_drive_count(kind); id++) {
+            if (currentPath(kind, id).isEmpty())
+                media_reset_series(kind, id);
+            updateStepActions(kind, id);
+        }
+    }
     ui_sb_update_panes();
 }
 
@@ -1582,14 +1772,11 @@ MediaMenu::cdromUpdateMenu(int i)
     auto *menu   = cdromMenus[i];
     auto  childs = menu->children();
 
-    int   t           = cdrom[i].type;
-    QIcon img_icon    = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_image.ico")  : QIcon(":/settings/qt/icons/cdrom_image.ico");
-    QIcon folder_icon = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_folder.ico") : QIcon(":/settings/qt/icons/cdrom_folder.ico");
-    QIcon host_icon   = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom_host.ico")   : QIcon(":/settings/qt/icons/cdrom_host.ico");
-    QIcon drv_icon    = cdrom_is_dvd(t) ? QIcon(":/settings/qt/icons/dvdrom.ico")        : QIcon(":/settings/qt/icons/cdrom.ico");
+    const QString icon_name = opticalIconName(cdrom[i].type);
 
     auto *muteMenu = dynamic_cast<QAction *>(childs[cdromMutePos[i]]);
-    muteMenu->setIcon(QIcon((cdrom[i].sound_on == 0) ? ":/settings/qt/icons/cdrom_unmute.ico" : ":/settings/qt/icons/cdrom_mute.ico"));
+    muteMenu->setIcon((cdrom[i].sound_on == 0) ? getMediaIcon(icon_name, MediaIcon::Unmute)
+                                               : QIcon(":/settings/qt/icons/cdrom_mute.ico"));
     muteMenu->setText((cdrom[i].sound_on == 0) ? tr("&Unmute") : tr("&Mute"));
 
     auto *ejectMenu = dynamic_cast<QAction *>(childs[cdromEjectPos[i]]);
@@ -1598,23 +1785,38 @@ MediaMenu::cdromUpdateMenu(int i)
     if (name.left(8) == "ioctl://") {
 #ifdef Q_OS_WINDOWS
         menu_item_name = tr("Host CD/DVD Drive (%1)").arg(name.right(2));
+#elif defined(Q_OS_MACOS)
+        menu_item_name = tr("Host CD/DVD Drive (%1)").arg(hostDriveName(name));
 #else
         menu_item_name = tr("Host CD/DVD Drive (%1)").arg(name.right(name.length() - 8));
 #endif
         name2     = menu_item_name;
-        menu_icon = host_icon;
+        menu_icon = getMediaIcon(icon_name, MediaIcon::Host);
     } else {
-        QFileInfo fi(cdrom[i].image_path);
+        QString real_name = name;
+        QString tag;
+        if (real_name.left(6) == "hsf://") {
+            real_name = real_name.mid(6);
+            tag       = tr("[High Sierra] ");
+        } else if (real_name.left(6) == "udf://") {
+            real_name = real_name.mid(6);
+            tag       = tr("[UDF] ");
+        } else if (real_name.left(5) == "wp://") {
+            real_name = real_name.mid(5);
+            tag       = QStringLiteral("🔒 ");
+        }
+        QFileInfo fi(real_name);
 
-        menu_item_name = name.isEmpty() ? QString() : fi.fileName();
-        name2          = name;
+        menu_item_name = name.isEmpty() ? QString() : (tag + fi.fileName());
+        name2          = name.isEmpty() ? QString() : (tag + real_name);
         if (name.isEmpty())
-            menu_icon = drv_icon;
+            menu_icon = getMediaIcon(icon_name, MediaIcon::Drive);
         else
-            menu_icon = fi.isDir() ? folder_icon : img_icon;
+            menu_icon = getMediaIcon(icon_name, fi.isDir() ? MediaIcon::Folder : MediaIcon::Image);
     }
     ejectMenu->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, Eject));
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(menu_item_name));
+    updateStepActions(MEDIA_CDROM, i);
 
     for (int slot = 0; slot < MAX_PREV_IMAGES; slot++)
         updateImageHistory(i, slot, ui::MediaType::Optical);
@@ -1652,6 +1854,7 @@ MediaMenu::cdromUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(icon_name, name.isEmpty()));
     menu->setTitle(tr("&CD-ROM %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name2));
     menu->setToolTip(tr("CD-ROM %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name2));
 }
@@ -1718,6 +1921,14 @@ MediaMenu::moUpdateMenu(int i)
     auto  childs = menu->children();
 
     auto *ejectMenu = dynamic_cast<QAction *>(childs[moEjectPos]);
+    QIcon menu_icon;
+    if (name.isEmpty())
+        menu_icon = QIcon(":/settings/qt/icons/mo.ico");
+    else {
+        const QString real_name = (name.left(5) == "wp://") ? name.mid(5) : name;
+        menu_icon = getMediaIcon(QStringLiteral("mo"), QFileInfo(real_name).isDir() ? MediaIcon::Folder : MediaIcon::Image);
+    }
+    ejectMenu->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, Eject));
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
 
@@ -1733,6 +1944,7 @@ MediaMenu::moUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(QStringLiteral("mo"), name.isEmpty()));
     menu->setTitle(tr("&MO %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("MO %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
 
@@ -1752,6 +1964,15 @@ MediaMenu::rdiskUpdateMenu(int i)
     auto  childs = menu->children();
 
     auto *ejectMenu = dynamic_cast<QAction *>(childs[rdiskEjectPos]);
+    const QString icon_name = rdiskIconName(rdisk_drives[i].type);
+    QIcon         menu_icon;
+    if (name.isEmpty())
+        menu_icon = getMediaIcon(icon_name, MediaIcon::Drive);
+    else {
+        const QString real_name = (name.left(5) == "wp://") ? name.mid(5) : name;
+        menu_icon = getMediaIcon(icon_name, QFileInfo(real_name).isDir() ? MediaIcon::Folder : MediaIcon::Image);
+    }
+    ejectMenu->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, Eject));
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
 
@@ -1773,6 +1994,7 @@ MediaMenu::rdiskUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(icon_name, name.isEmpty()));
     menu->setTitle(tr("&Removable disk %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("Removable disk %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
 
@@ -1909,6 +2131,7 @@ MediaMenu::tapeUpdateMenu(int i)
             break;
     }
 
+    menu->setIcon(submenuIcon(QStringLiteral("tape"), name.isEmpty()));
     menu->setTitle(tr("&Tape %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("Tape %1 (%2): %3").arg(QString::number(i + 1), busName, name.isEmpty() ? tr("(empty)") : name));
 
@@ -1977,9 +2200,12 @@ MediaMenu::mdUpdateMenu(int i)
     auto  childs = menu->children();
 
     auto *ejectMenu = dynamic_cast<QAction *>(childs[mdEjectPos]);
+    QIcon menu_icon = name.isEmpty() ? QIcon(":/settings/qt/icons/md.ico") : getMediaIcon(QStringLiteral("md"), MediaIcon::Image);
+    ejectMenu->setIcon(getIconWithIndicator(menu_icon, pixmap_size, QIcon::Normal, Eject));
     ejectMenu->setEnabled(!name.isEmpty());
     ejectMenu->setText(name.isEmpty() ? tr("E&ject") : tr("E&ject %1").arg(fi.fileName()));
 
+    menu->setIcon(submenuIcon(QStringLiteral("md"), name.isEmpty()));
     menu->setTitle(tr("&MD DATA %1 (%2): %3").arg(QString::number(i + 1), "SCSI", name.isEmpty() ? tr("(empty)") : name));
     menu->setToolTip(tr("MD DATA %1 (%2): %3").arg(QString::number(i + 1), "SCSI", name.isEmpty() ? tr("(empty)") : name));
 
@@ -2043,6 +2269,7 @@ MediaMenu::nicUpdateMenu(int i)
     auto *connectedAction = dynamic_cast<QAction *>(childs[netDisconnPos]);
     connectedAction->setChecked(network_is_connected(i));
 
+    menu->setIcon(submenuIcon(QStringLiteral("network"), !network_is_connected(i)));
     menu->setTitle(tr("&NIC %1 (%2) %3").arg(QString::number(i + 1), netType, devName));
     menu->setToolTip(tr("NIC %1 (%2) %3").arg(QString::number(i + 1), netType, devName));
 }

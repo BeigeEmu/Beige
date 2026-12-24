@@ -31,6 +31,7 @@
 #include <beige/cassette.h>
 #include <beige/cdrom.h>
 #include <beige/cdrom_interface.h>
+#include <beige/cdrom_mke.h>
 #include <beige/fdd.h>
 #include <beige/lpt.h>
 #include <beige/scsi.h>
@@ -194,6 +195,7 @@ sdl_sbar_cdrom_shown(int i)
     if (((bus == CDROM_BUS_SONY) || (bus == CDROM_BUS_CM100) || (bus == CDROM_BUS_PHILIPS) || (bus == CDROM_BUS_HITACHI)
          || (bus == CDROM_BUS_MITSUMI) || (bus == CDROM_BUS_MKE))
         && (cdrom_interface_current == 0)
+        && !cdrom_interface_has_owner(i)
         && !((bus == CDROM_BUS_MITSUMI) && (machines[machine].init == machine_at_tandy_vis_init))
         && !((bus == CDROM_BUS_MITSUMI) && (cdrom[i].priv != NULL)))
         return 0;
@@ -274,7 +276,7 @@ sdl_sbar_rebuild(void)
 
     for (int i = 0; i < MD_NUM; i++) {
         if ((md_drives[i].bus_type == MD_BUS_SCSI) && sdl_sbar_has_any_scsi())
-            sdl_sbar_add(IND_MD, i, SDL_ICON_mo, SDL_SBAR_STYLE_EMPTY_ACTIVE, 1);
+            sdl_sbar_add(IND_MD, i, SDL_ICON_md, SDL_SBAR_STYLE_EMPTY_ACTIVE, 1);
     }
 
     for (int i = 0; i < NET_CARD_MAX; i++) {

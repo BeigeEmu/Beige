@@ -40,6 +40,7 @@ protected:
     bool was_osd_visible = false;
 
     void render();
+    void takeScreenshots();
 
     QScopedPointer<QBackingStore> m_backingStore;
 };

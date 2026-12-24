@@ -17,6 +17,7 @@
 #include "qt_slirpforwardingdialog.hpp"
 
 extern "C" {
+#include <beige/device.h>
 #include <beige/pcmcia.h>
 }
 
@@ -58,15 +59,19 @@ private:
 
     void updateSocket(int s);
     void updateState();
+    void updateInternalItem(int m);
+    const device_t *controllerDevice() const;
     int  controller() const;   /* the one chosen, if this machine takes it */
     bool fits(int type) const;
     int  hostIndex(int s) const;
     bool cardSettingsChanged(int s) const;
 
-    int        machineId { 0 };
-    QComboBox *enable;
-    QLabel    *hint;
-    Socket     sock[PCMCIA_SOCKETS];
+    int          machineId { -1 };
+    QComboBox   *enable;
+    QPushButton *configure;   /* the controller's own settings */
+    int          ctlCfgChanged = 0;
+    QLabel      *hint;
+    Socket       sock[PCMCIA_SOCKETS];
 };
 
 #endif // QT_SETTINGSPCMCIA_HPP

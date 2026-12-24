@@ -207,6 +207,14 @@ SettingsMachine::SettingsMachine(QWidget *parent)
             [this](int index) { preferredWaitStates = index; });
     connect(ui->checkBoxFPUSoftfloat, &QCheckBox::clicked, this,
             [this](bool checked) { preferSoftFloat = checked; });
+
+    preferEcc = mem_ecc != 0;
+    ui->spinBoxECCRate->setSuffix(tr(" per hour"));
+    ui->spinBoxECCRate->setValue(mem_ecc_rate);
+    connect(ui->checkBoxECC, &QCheckBox::clicked, this, [this](bool checked) {
+        preferEcc = checked;
+        updateEccControls(currentMachineId());
+    });
 #ifdef USE_DYNAREC
     preferDynarec = cpu_use_dynarec != 0;
     connect(ui->checkBoxDynamicRecompiler, &QCheckBox::clicked, this,
@@ -270,6 +278,8 @@ SettingsMachine::changed()
 
     has_changed |= (mem_size                   != selectedRamKiB());
     has_changed |= (QString::fromUtf8(machine_custom_bios) != customBiosPath());
+    has_changed |= (mem_ecc                    != (ui->checkBoxECC->isChecked() ? 1 : 0));
+    has_changed |= (mem_ecc_rate               != static_cast<uint32_t>(ui->spinBoxECCRate->value()));
 
     if (ui->comboBoxWaitStates->isEnabled())
         temp = ui->comboBoxWaitStates->currentData().toInt();
@@ -350,6 +360,19 @@ SettingsMachine::selectedRamKiB() const
     return minimum + ((ram - minimum) / granularity) * granularity;
 }
 
+/* ECC modules only for machines whose chipset emulates ECC; the error rate
+   only with them. */
+void
+SettingsMachine::updateEccControls(int machineId)
+{
+    const bool hasEcc = machine_has_flags_64(machineId, MACHINE_ECC);
+
+    ui->checkBoxECC->setEnabled(hasEcc);
+    ui->checkBoxECC->setChecked(hasEcc && preferEcc);
+    ui->labelECCRate->setEnabled(ui->checkBoxECC->isChecked());
+    ui->spinBoxECCRate->setEnabled(ui->checkBoxECC->isChecked());
+}
+
 void
 SettingsMachine::save(int soft)
 {
@@ -372,7 +395,9 @@ SettingsMachine::save(int soft)
 #endif
     fpu_softfloat            = ui->checkBoxFPUSoftfloat->isChecked() ? 1 : 0;
 
-    mem_size = selectedRamKiB();
+    mem_size     = selectedRamKiB();
+    mem_ecc      = ui->checkBoxECC->isChecked() ? 1 : 0;
+    mem_ecc_rate = ui->spinBoxECCRate->value();
 
     {
         const QByteArray fn = customBiosPath().toUtf8();
@@ -496,6 +521,8 @@ SettingsMachine::on_comboBoxMachine_currentIndexChanged(int index)
         ramUnitKiB = divisor;
         ui->spinBoxRAM->setEnabled(machine_get_min_ram(machineId) != machine_get_max_ram(machineId));
 
+        updateEccControls(machineId);
+
         emit currentMachineChanged(machineId);
     }
 }
@@ -560,7 +587,18 @@ SettingsMachine::updateCpuSpeeds(int preferredSpeed)
     Models::Batch rows(model);
     for (int i = 0; cpuFamily->cpus[i].cpu_type != 0; ++i) {
         if (cpu_is_eligible(cpuFamily, i, machineId)) {
-            rows.add(QString::fromUtf8(cpuFamily->cpus[i].name), i);
+            auto    cpuName  = QString::fromUtf8(cpuFamily->cpus[i].name);
+            int     cpuFlags = cpuFamily->cpus[i].cpu_flags;
+
+            if (cpuFlags & CPU_UNDERCLOCK)
+                cpuName = cpuName.append(" (%1)").arg(tr("Underclocked"));
+            else if (cpuFlags & CPU_OVERCLOCK)
+                cpuName = cpuName.append(" (%1)").arg(tr("Overclocked"));
+
+            if (cpuFlags & CPU_SAMPLE)
+                cpuName = cpuName.append(" (%1)").arg(tr("Engineering Sample"));
+
+            rows.add(cpuName, i);
             if (i == preferredSpeed)
                 selectedRow = eligibleRows;
             ++eligibleRows;
@@ -724,9 +762,9 @@ SettingsMachine::on_pushButtonConfigure_clicked()
     if (skipTimerChecks != (config_get_int(device->name, "skip_timer_checks", 0) != 0))
         updateCpuChoices(machineId);
 
-    /* The UniCORE PB810 BIOS removes onboard video: refresh Display choices
-       when the BIOS is changed via the Machine Configure dialog. */
-    if (!strcmp(machine_get_internal_name_ex(machineId), "pb810"))
+    /* The PB810 BIOS choice affects video and the IBM 5140's optional
+       serial/parallel adapter determines whether COM1 is present. */
+    if (!strcmp(machine_get_internal_name_ex(machineId), "pb810") || (machines[machineId].init == machine_ibm5140_init))
         emit currentMachineChanged(machineId);
 }
 
@@ -870,9 +908,9 @@ SettingsMachine::setupCustomBios()
     labelCustomBiosNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     label->setBuddy(lineEditCustomBios);
-    ui->gridLayout->addWidget(label, 4, 0);
-    ui->gridLayout->addWidget(row, 4, 1, 1, 2);
-    ui->gridLayout->addWidget(labelCustomBiosNote, 5, 1, 1, 2);
+    ui->gridLayout->addWidget(label, 5, 0);
+    ui->gridLayout->addWidget(row, 5, 1, 1, 2);
+    ui->gridLayout->addWidget(labelCustomBiosNote, 6, 1, 1, 2);
 
     connect(browse, &QPushButton::clicked, this, [this]() {
         QString dir = QFileInfo(customBiosPath()).absolutePath();

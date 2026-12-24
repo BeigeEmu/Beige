@@ -284,11 +284,6 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTrac
     format     = new Choice("format", "Image Format:", MSG_HD_FORMAT);
     block_size = new Choice("block_size", "Block Size:", MSG_SETTINGS_IGNORE);
 
-    qcow2_preallocate = new BCheckBox("preallocate", "Preallocate metadata", nullptr);
-    qcow2_preallocate->SetToolTip("Allocate every mapping table now, so that the image never has to add one later.");
-    qcow2_version2 = new BCheckBox("version2", "Version 2", nullptr);
-    qcow2_version2->SetToolTip("Readable by QEMU versions older than 1.1; zeroed areas then take space.");
-
     progress = new BStatusBar("progress");
     progress->SetMaxValue(100);
 
@@ -310,8 +305,6 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTrac
             .AddMenuField(speed->field, 0, 4, B_ALIGN_HORIZONTAL_UNSET, 1, 6)
             .AddMenuField(format->field, 0, 5, B_ALIGN_HORIZONTAL_UNSET, 1, 6)
             .AddMenuField(block_size->field, 0, 6, B_ALIGN_HORIZONTAL_UNSET, 1, 3)
-            .Add(qcow2_preallocate, 4, 6, 2)
-            .Add(qcow2_version2, 6, 6)
         .End()
         .Add(progress)
         .AddGlue()
@@ -355,8 +348,6 @@ HarddiskDialog::HarddiskDialog(BWindow *parent, bool existing, const DiskBusTrac
         EnableGeometry(false);
         format->field->Hide();
         block_size->field->Hide();
-        qcow2_preallocate->Hide();
-        qcow2_version2->Hide();
     } else
         FormatChanged();
 }
@@ -640,8 +631,6 @@ HarddiskDialog::FormatChanged()
     if (blocks)
         FillBlockSizes(qcow2);
     settings_set_visible(block_size->field, blocks);
-    settings_set_visible(qcow2_preallocate, qcow2);
-    settings_set_visible(qcow2_version2, qcow2);
 }
 
 void
@@ -662,8 +651,6 @@ HarddiskDialog::SetBusy(bool on)
     speed->SetEnabled(!on);
     format->SetEnabled(!on);
     block_size->SetEnabled(!on);
-    qcow2_preallocate->SetEnabled(!on);
-    qcow2_version2->SetEnabled(!on);
     cancel->SetEnabled(!on);
     if (on) {
         EnableGeometry(false);
@@ -938,8 +925,6 @@ HarddiskDialog::CreateNewFile(const std::string &vhd_parent)
     params.vhd_blocksize = HDD_VHD_BLOCK_LARGE;
     if (is_qcow2(img_format)) {
         params.qcow2_cluster_size = block_size->Value(QCOW2_DEFAULT_CLUSTER_SIZE);
-        params.qcow2_preallocate  = (qcow2_preallocate->Value() == B_CONTROL_ON) ? 1 : 0;
-        params.qcow2_version      = (qcow2_version2->Value() == B_CONTROL_ON) ? 2 : 0;
     } else if (block_size_kind == 0)
         params.vhd_blocksize = block_size->Value(HDD_VHD_BLOCK_LARGE);
     params.vhd_parent = job->parent.empty() ? nullptr : job->parent.c_str();

@@ -30,6 +30,7 @@ public:
     void save(int soft);
 
     bool isLightPenUsable();
+    bool isEgaLightPenUsable();
 
     /* Beige: the video cards for the speed light, as the page has them, or
        as saved while there is no page. */

@@ -60,11 +60,27 @@ extern int codegen_fx_recording;
    back before each of those uops. */
 #define CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
 void codegen_lazy_stubs_emit(codeblock_t *block);
+/* The slow paths of the loads and stores the block makes in place, emitted
+   after its last exit and before the lazy stubs (codegen_mem_cold_emit). */
+void codegen_mem_cold_reset(void);
+void codegen_mem_cold_emit(codeblock_t *block);
+/* A memory routine's entry past its table lookup, or (no_entry) where a
+   store routine takes an aligned address with no entry
+   (codegen_backend_arm64.c). */
+void *codegen_mem_routine_entry(void *routine, int no_entry);
+/* Beige (mem_tso.h): blocks are being made for processors running at the same
+   time, so their loads are acquires and their stores releases */
+extern int codegen_mem_ordered;
 /* CMP_IMM_JZ_DEST_COLD, TEST_IMM_JZ_DEST_COLD and FCMP_JWITHIN_DEST_COLD, the
    branches over a cold region (UOP_TYPE_COLD). A backend without them writes
    back before those branches (CMP_IMM_JZ_DEST, FCMP_JWITHIN_DEST), and makes
    the no-wait FERR# call unconditionally. */
 #define CODEGEN_BACKEND_HAS_COLD_REGION
+/*LOAD_PTR_IDX, STORE_PTR_IDX and STORE_PTR_REG: what compiles softfloat x87
+  instructions (codegen_ops_fpu_sf.c)*/
+#define CODEGEN_BACKEND_HAS_PTR_IDX
+/*SWAP_PTR_IDX16*/
+#define CODEGEN_BACKEND_HAS_SWAP16
 
 /* Blocks jump straight to their successor when nothing between them needs
    the C loop (codegen_link.h). The option below adds work to every loop

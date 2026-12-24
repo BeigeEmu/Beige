@@ -76,7 +76,9 @@ static SCSI_CARD scsi_cards[] = {
     /* ISA/Sidecar */
     { &scsi_ls2000_device,       },
     /* ISA16 */
+    { &ac520_device,             },
     { &ava1505_device,           },
+    { &ava1505a_device,          },
     { &aha1520a_device,          },
     { &aha154xa_device,          },
     { &aha154xb_device,          },
@@ -132,6 +134,8 @@ static SCSI_CARD scsi_cards[] = {
     { &dc390_pci_device,         },
     /* NEC PC-98 C-BUS */
     { &scsi_pc9801_55_device,    },
+    { &scsi_pc9801_92_device,    },
+    { &scsi_iodata_sc98_device,  },
     { NULL,                      },
     // clang-format on
 };

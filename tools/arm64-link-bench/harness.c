@@ -33,6 +33,14 @@ codegen_allocator_written(const uint8_t *p, uint32_t n)
     (void) n;
 }
 
+#ifndef BENCH_WITH_UOPS
+/* codegen_backend_arm64_uops.c, which only the memory bench builds */
+void
+codegen_mem_cold_reset(void)
+{
+}
+#endif
+
 const char *h_fatal;
 
 void

@@ -58,6 +58,8 @@ int     machine;
 int     machine_has_bus(UNUSED(int m), UNUSED(uintptr_t f)) { return 1; }
 const device_t i82092aa_device   = { .name = "i82092aa", .internal_name = "i82092aa" };
 const device_t i82092aa_4_device = { .name = "i82092aa_4", .internal_name = "i82092aa_4" };
+const device_t pcic_pd6729_device = { .name = "pcic_pd6729", .internal_name = "pcic_pd6729" };
+const device_t pcic_vg469_device = { .name = "pcic_vg469", .internal_name = "pcic_vg469" };
 const device_t pcic_i82365sl_device = { .name = "i82365sl", .internal_name = "pcic_i82365sl" };
 uint8_t scsi_get_bus(void) { return 2; }
 
@@ -102,6 +104,7 @@ fake_close(void *priv)
 
 /* In pcmcia.c's list order: 1 3C589D, 2 TE100, 3 3C562D, 4 APA-1460, 5 Accura 56K. */
 const device_t device_none = { .name = "None", .internal_name = "none" };
+const device_t device_internal = { .name = "Internal", .internal_name = "internal" };
 FAKE(threec589d_device, 1);
 FAKE(te100pc16_device, 2);
 FAKE(pccard_3c562d_device, 3);

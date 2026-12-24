@@ -31,6 +31,9 @@ extern "C" {
 #define PCMCIA_CONTROLLER_I82092AA   2 /* Intel 82092AA, PCI, 2 sockets (mode 0) */
 #define PCMCIA_CONTROLLER_I82092AA_4 3 /* Intel 82092AA, PCI, 4 sockets (mode 1) */
 #define PCMCIA_CONTROLLER_I82365SL   4 /* Intel 82365SL rev. 0, ISA, 2 sockets   */
+#define PCMCIA_CONTROLLER_PD6729     5 /* Cirrus CL-PD6729, PCI, 2 sockets       */
+#define PCMCIA_CONTROLLER_INTERNAL   6 /* the machine's own, on its board (machine_t.pcmcia_device) */
+#define PCMCIA_CONTROLLER_VG469      7 /* Vadem VG-469, ISA, 2 sockets           */
 
 /* A 16-bit PC Card as the socket sees it.  Addresses are card addresses:
    attribute and common memory from 0, I/O as the host port (a card decodes
@@ -65,6 +68,7 @@ extern const char *pcmcia_controller_get_internal_name(int type);
 extern int         pcmcia_controller_get_from_internal_name(const char *s);
 extern int         pcmcia_controller_sockets(int type);
 extern int         pcmcia_controller_is_pci(int type);
+extern int         pcmcia_controller_has_config(int type);
 /* The sockets there are: the controller's, or while there is none the
    chosen one's. */
 extern int         pcmcia_sockets(void);
@@ -112,6 +116,10 @@ extern int         pcmcia_card_is_scsi(int card);
 extern uint8_t     pcmcia_scsi_bus(int socket);
 #ifdef EMU_DEVICE_H
 extern const device_t *pcmcia_card_get_device(int card);
+/* A controller's device, for its settings; NULL for none. */
+extern const device_t *pcmcia_controller_get_device(int type);
+extern const device_t pcic_pd6729_onboard_device;
+extern const device_t pcic_vg469_onboard_device;
 #endif
 
 /* For a network card: attach to the network the way network_attach() does,

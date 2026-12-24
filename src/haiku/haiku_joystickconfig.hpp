@@ -28,4 +28,10 @@ class BWindow;
    parent window's thread, like BAlert::Go(). */
 bool haiku_joystick_configure(BWindow *parent, int type, int gameport_nr, int joystick_nr);
 
+/* The state whose axis mapping a slot has for joystick type `type` on host
+   pad `plat_nr`: the current one, or the one the Settings window opened
+   with; nullptr when neither was made for that type and pad. */
+struct joystick_state_t;
+const joystick_state_t *settings_input_axis_mapping(int type, int gameport_nr, int joystick_nr, int plat_nr);
+
 #endif

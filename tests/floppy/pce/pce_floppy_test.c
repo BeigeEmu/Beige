@@ -87,6 +87,8 @@ void fdi_load(void *p, char *f) { (void) p; (void) f; }
 void fdi_close(void *p) { (void) p; }
 void imd_load(void *p, char *f) { (void) p; (void) f; }
 void imd_close(void *p) { (void) p; }
+void nfd_load(void *p, char *f) { (void) p; (void) f; }
+void nfd_close(void *p) { (void) p; }
 void pcjs_load(void *p, char *f) { (void) p; (void) f; }
 void pcjs_close(void *p) { (void) p; }
 void mfm_load(void *p, char *f) { (void) p; (void) f; }
@@ -109,6 +111,7 @@ const device_t fdc_pii151b_device = { .name = "PII151B" };
 const device_t fdc_pii158b_device = { .name = "PII158B" };
 const device_t fdc_compaticard_i_device = { .name = "CCI" };
 const device_t fdc_compaticard_ii_device = { .name = "CCII" };
+const device_t fdc_compaticard_iv_device = { .name = "CCIV" };
 const device_t fdc_monster_device = { .name = "Monster" };
 const device_t fdc_qd6500_device = { .name = "QD6500" };
 cpu_state_t cpu_states[1]; /* cpu_state is (*cpu_cur): processor 0 here */

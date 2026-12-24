@@ -457,6 +457,82 @@ test_mode13(void)
     CHECK(px(c->act_x, c->act_y + 200) == makecol32(255, 0, 255), "byte 32000 shows at row 100: %08x", px(c->act_x, c->act_y + 200));
 }
 
+/* IBM's own VGA (svga->ibm_vga), as measured on a PS/2 Model 30 286 (upstream
+   86Box #10017): the 128 KB window in sixteen register settings, and the
+   256-colour shift with AR10 bit 6 clear. Any other VGA keeps the core's rules. */
+static void
+test_ibm_vga(void)
+{
+    static const uint16_t words[2][4]       = { { 0x1211, 0x2221, 0x3231, 0x4241 }, { 0x5453, 0x6463, 0x7473, 0x8483 } };
+    static const uint16_t expected[3][2][4] = {
+        { { 0x3231, 0x4241, 0x3231, 0x4241 }, { 0x5453, 0x6463, 0x5453, 0x6463 } },
+        { { 0x1211, 0x2221, 0x3231, 0x4241 }, { 0x5453, 0x6463, 0x7473, 0x8483 } },
+        { { 0x1212, 0x2222, 0x3232, 0x4242 }, { 0x5454, 0x6464, 0x7474, 0x8484 } }
+    };
+    static const int     result[16] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 2 };
+    static const uint8_t input[8]   = { 0x11, 0x11, 0x22, 0x12, 0x34, 0x12, 0x12, 0x21 };
+    static const uint8_t dots[16]   = { 0x01, 0x11, 0x11, 0x11, 0x12, 0x22, 0x21, 0x12,
+                                        0x23, 0x34, 0x41, 0x12, 0x21, 0x12, 0x22, 0x21 };
+    vgacore_t           *c;
+
+    setup(0);
+    sv.ibm_vga = 1;
+    set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+    out(0x3c4, 2);
+    out(0x3c5, 3);
+    for (int n = 0; n < 16; n++) {
+        out(0x3c2, 0xc3 | ((n & 4) << 3));
+        out(0x3c4, 4);
+        out(0x3c5, ((n & 1) << 1) | ((n & 8) >> 1));
+        out(0x3ce, 5);
+        out(0x3cf, (n & 8) ? 0x00 : 0x10);
+        out(0x3ce, 6);
+        out(0x3cf, 1 | (n & 2));
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < 4; i++) {
+                int page = pass ? (3 - i) : i;
+
+                vgacore_writew(0xa0000 + page * 0x8000, words[pass][page], &sv);
+            }
+            for (int page = 0; page < 4; page++) {
+                uint32_t addr = 0xa0000 + page * 0x8000;
+                uint16_t want = expected[result[n]][pass][page];
+                uint16_t got  = vgacore_readw(addr, &sv);
+
+                CHECK(got == want, "case %d pass %d at %05x: %04x, not %04x", n, pass, addr, got, want);
+                got = vgacore_read(addr, &sv) | (vgacore_read(addr + 1, &sv) << 8);
+                CHECK(got == want, "case %d pass %d at %05x by bytes: %04x, not %04x", n, pass, addr, got, want);
+            }
+        }
+        for (int i = 0; i < 4; i++)
+            vgacore_write(0xa0000 + i * 0x4000, 0x91 + i, &sv);
+        for (int i = 0; i < 4; i++)
+            CHECK(vgacore_read(0xa0000 + i * 0x4000, &sv) == 0x91 + i, "case %d: 16 KB block %d", n, i);
+    }
+
+    for (int ibm = 1; ibm >= 0; ibm--) {
+        setup(0);
+        sv.ibm_vga = ibm;
+        set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+        c = CORE(&sv);
+        for (int i = 0; i < 256; i++)
+            set_dac(i, i & 63, i >> 6, 0);
+        for (int i = 0; i < 8; i++)
+            vgacore_write(0xa0000 + i, input[i], &sv);
+        in(0x3da);
+        out(0x3c0, 0x30);
+        out(0x3c0, 0x01);
+        run_frames(2);
+        CHECK(c->act_w == 640, "still 640 dots: %d", c->act_w);
+        for (int i = 0; i < 16; i++) {
+            int idx = ibm ? dots[i] : (dots[i] & 0x0f);
+
+            CHECK(px(c->act_x + i, c->act_y) == makecol32(six_to_8[idx & 63], six_to_8[idx >> 6], 0), "ibm %d dot %d: %08x, not DAC %02x",
+                  ibm, i, px(c->act_x + i, c->act_y), idx);
+        }
+    }
+}
+
 static void
 test_line_compare(void)
 {
@@ -568,6 +644,92 @@ test_ega_mode10(void)
     run_frames(1);
     CHECK(px(c->act_x, c->act_y) == makecol32(255, 255, 255), "colour 15 -> AR0F 3Fh white: %08x", px(c->act_x, c->act_y));
     CHECK(in(0x3cf) == 0xff, "EGA registers are write-only");
+}
+
+/* The EGA's light pen: the character under it goes to CR10/11 when there is
+   light there; 3DB clears the latch, 3DC sets it by hand. */
+static double pen_fx;
+static double pen_fy;
+static int    pen_on;
+
+static int
+pen_test_pos(svga_t *svga, double *x, double *y)
+{
+    (void) svga;
+    *x = pen_fx;
+    *y = pen_fy;
+    return pen_on;
+}
+
+static int
+pen_test_lit(svga_t *svga, int x, int y)
+{
+    (void) svga;
+    return (px(x, y) & 0xffffff) != 0;
+}
+
+static void
+test_ega_lightpen(void)
+{
+    static const uint8_t crtc[25] = { 0x5b, 0x4f, 0x53, 0x37, 0x52, 0x00, 0x6c, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0x00, 0x5e, 0x2b, 0x5d, 0x28, 0x0f, 0x5f, 0x0a, 0xe3, 0xff };
+    static const uint8_t seq[5]   = { 0x03, 0x01, 0x0f, 0x00, 0x06 };
+    static const uint8_t gc[9]    = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0f, 0xff };
+    static const uint8_t attr[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3a,
+                                       0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x01, 0x00, 0x0f, 0x00, 0x00 };
+    const uint32_t       cell     = 100 * 80 + 10; /* line 100, dots 80-87 */
+    int                  over     = enable_overscan;
+    vgacore_t           *c;
+
+    for (enable_overscan = 0; enable_overscan < 2; enable_overscan++) {
+        setup(VGACORE_EGA);
+        c              = CORE(&sv);
+        c->ega_monitor = VGACORE_MON_ECD;
+        c->pen_pos     = pen_test_pos;
+        c->pen_lit     = pen_test_lit;
+        set_mode(0xa7, seq, crtc, attr, gc);
+        if (enable_overscan) {
+            pen_fx = (c->act_x + 83.5) / (c->out_w - 1);
+            pen_fy = (c->act_y + 100.5) / (c->out_h - 1);
+        } else {
+            pen_fx = 83.5 / (c->act_w - 1);
+            pen_fy = 100.5 / (c->act_h - 1);
+        }
+        pen_on = 1;
+        run_frames(2);
+        CHECK(!(in(0x3da) & 0x02), "no light under the pen: not triggered");
+        memset(&sv.vram[cell << 2], 0xff, 4);
+        pen_on = 0;
+        run_frames(2);
+        CHECK(!(in(0x3da) & 0x02), "the pen is off the screen: not triggered");
+        pen_on = 1;
+        vgacore_invalidate(&sv);
+        run_frames(2);
+        CHECK(in(0x3da) & 0x02, "light under the pen: triggered");
+        out(0x3d4, 0x10);
+        CHECK(in(0x3d5) == (cell >> 8), "CR10 %02x", in(0x3d5));
+        out(0x3d4, 0x11);
+        CHECK(in(0x3d5) == (cell & 0xff), "CR11 %02x", in(0x3d5));
+        out(0x3db, 0);
+        CHECK(!(in(0x3da) & 0x02), "3DB clears the latch");
+        run_frames(1); /* nothing drawn anew: the picture is still there */
+        CHECK(in(0x3da) & 0x02, "triggered again in the next frame, its lines skipped as unchanged");
+        pen_on = 0;
+        (void) in(0x3db);
+        CHECK(!(in(0x3da) & 0x02), "a read of 3DB clears it too");
+        run_lines(20);
+        out(0x3dc, 0);
+        CHECK(in(0x3da) & 0x02, "3DC sets the latch");
+        CHECK((c->lightpen >= c->ma_line) && (c->lightpen <= (c->ma_line + 80)), "3DC: the beam's address %04x", c->lightpen);
+        out(0x3bb, 0);
+        CHECK(in(0x3da) & 0x02, "3BB is not decoded in the colour map");
+    }
+    enable_overscan = over;
+    /* A VGA has no light pen. */
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    out(0x3dc, 0);
+    CHECK(!CORE(&sv)->lightpen_latched, "VGA: 3DC does nothing");
 }
 
 /* Mode 10h as the IBM EGA BIOS sets it with 64 KB ([E 63/146] column 10):
@@ -2092,7 +2254,7 @@ test_ext3(void)
             CORE(&sv)->ext.oe_page = 0;
             sv.seqregs[4]          = 0x04;
             sv.gdcreg[6]           = 0x05;
-            CHECK((cpu_plane_offset(&sv, 0x10000) == 0x10000) && (cpu_plane_offset(&sv, 0xc000) == 0), "banks without extended memory: %x %x", cpu_plane_offset(&sv, 0x10000), cpu_plane_offset(&sv, 0xc000));
+            CHECK((cpu_plane_offset(&sv, 0x10000, 0) == 0x10000) && (cpu_plane_offset(&sv, 0xc000, 0) == 0), "banks without extended memory: %x %x", cpu_plane_offset(&sv, 0x10000, 0), cpu_plane_offset(&sv, 0xc000, 0));
             sv.seqregs[4]          = sr4;
         }
         CHECK(org_chain4(CORE(&sv), 0x10000) == ((org == VGACORE_ORG_IBM) ? 0u : ((org == VGACORE_ORG_WD1M) ? 0x10000u : 1u)), "organization %d: 64 KB up is %x",
@@ -2386,7 +2548,7 @@ model_write_byte(uint8_t *vram, uint32_t off, uint8_t val)
     } else {
         if (!(sv.seqregs[4] & 0x04))
             planes &= (off & 1) ? 0x0a : 0x05;
-        poff = cpu_plane_offset(&sv, off);
+        poff = cpu_plane_offset(&sv, off, 0);
     }
     if (ega && ((poff & 0xffff) > plane_mask(&sv)))
         return;
@@ -2812,11 +2974,11 @@ test_ext4(void)
     /* Planar: 64 KB a bank, or 128 KB. */
     ext_arg = 0;
     c       = ext_setup(33, 0, 0);
-    CHECK(cpu_plane_offset(&sv, 0x41234) == 0x11234, "V7 planar: bank 1 at %x", cpu_plane_offset(&sv, 0x41234));
-    CHECK(cpu_plane_offset(&sv, 0x11234) == 0x01234, "V7 planar: A16 drops, %x", cpu_plane_offset(&sv, 0x11234));
+    CHECK(cpu_plane_offset(&sv, 0x41234, 0) == 0x11234, "V7 planar: bank 1 at %x", cpu_plane_offset(&sv, 0x41234, 0));
+    CHECK(cpu_plane_offset(&sv, 0x11234, 0) == 0x01234, "V7 planar: A16 drops, %x", cpu_plane_offset(&sv, 0x11234, 0));
     ext_arg = VGACORE_V7_LIN128;
     c       = ext_setup(33, 0, 0);
-    CHECK(cpu_plane_offset(&sv, 0x11234) == 0x11234, "V7 planar, 128 KB: %x", cpu_plane_offset(&sv, 0x11234));
+    CHECK(cpu_plane_offset(&sv, 0x11234, 0) == 0x11234, "V7 planar, 128 KB: %x", cpu_plane_offset(&sv, 0x11234, 0));
 
     /* A 16-bit address counter stays in its 64 K, in the bank the start address names;
        the line compare goes to another. One of 18 bits goes on into the next bank. */
@@ -3563,10 +3725,12 @@ main(void)
     test_write_modes();
     test_mode12_pixels();
     test_mode13();
+    test_ibm_vga();
     test_line_compare();
     test_status_and_irq();
     test_catch_up();
     test_ega_mode10();
+    test_ega_lightpen();
     test_ega_mode10_64k();
     test_ega_status_lines();
     test_ega_attr_3c1();

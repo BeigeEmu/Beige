@@ -40,6 +40,10 @@ extern void ddma_claim_slave(uint16_t base, int claim);
 /* Beige: the slave registers (offset addr & 0Fh) of 8237 channel ch. */
 extern uint8_t ddma_slave_read(uint8_t ch, uint16_t addr);
 extern void    ddma_slave_write(uint8_t ch, uint16_t addr, uint8_t val);
+/* whether the chipset's DDMA master sends the given legacy channel to a
+   slave at base: what a DDMA slave needs to receive its channel's
+   transfers. */
+extern int  ddma_channel_is_mapped(uint8_t ch, uint16_t base);
 
 #ifdef __cplusplus
 }
