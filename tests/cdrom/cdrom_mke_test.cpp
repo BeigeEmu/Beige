@@ -11,9 +11,16 @@ extern "C" {
 #include <beige/beige.h>
 #include <beige/device.h>
 #include <beige/cdrom.h>
+#include <beige/cdrom_interface.h>
 #include <beige/cdrom_mke.h>
 #include <beige/timer.h>
 }
+
+extern "C" uint8_t mke_read(uint16_t port, void *priv);
+extern "C" void    mke_write(uint16_t port, uint8_t val, void *priv);
+
+/* The separate controller chosen, for cdrom_interface_get_device(). */
+static const device_t *selected_interface;
 
 namespace {
 uint8_t (*read_port)(uint16_t, void *);
@@ -801,10 +808,54 @@ TEST_F(TeacTest, AudioPauseSenseAndDoorLock)
     EXPECT_EQ(response(), (std::vector<uint8_t> { 0 }));
     EXPECT_EQ(eject_calls, 1);
 }
+
+/* The interface on a sound card (upstream PR 10117). */
+TEST(MkeEmbedded, ClaimsDrivesUnlessASeparateControllerIsChosen)
+{
+    static const device_t card = { };
+
+    memset(cdrom, 0, sizeof(cdrom));
+    cdrom[2].bus_type    = CDROM_BUS_MKE;
+    cdrom[2].mke_channel = 0;
+
+    void *mki = mke_init_embedded(1, 0x230, &card, 1);
+    ASSERT_NE(mki, nullptr);
+    EXPECT_NE(cdrom[2].priv, nullptr);
+    EXPECT_EQ(cdrom[2].interface_owner, &card);
+    EXPECT_EQ(mke_read(0x231, mki), 0xff); /* the idle drive's status */
+    mke_close(mki);
+    EXPECT_EQ(cdrom[2].priv, nullptr);
+    EXPECT_EQ(cdrom[2].interface_owner, nullptr);
+
+    /* The CT2720's: the register is in the port's high byte. */
+    mki = mke_init_embedded(1 | 4, 0xd2, &card, 1);
+    ASSERT_NE(mki, nullptr);
+    EXPECT_EQ(mke_read(0x31d2, mki), 0xff);
+    mke_write(0x33d2, 1, mki); /* a drive that isn't there */
+    EXPECT_EQ(mke_read(0x30d2, mki), 0x00);
+    EXPECT_EQ(mke_read(0x32d2, mki), 0x00);
+    EXPECT_EQ(mke_read(0x33d2, mki), 0xff);
+    mke_close(mki);
+
+    /* The same ports as the separate controller's: only that one answers. */
+    cdrom_interface_current = 1;
+    selected_interface      = &mke_cdrom_device;
+    EXPECT_EQ(mke_init_embedded(1, 0x230, &card, 1), nullptr);
+    EXPECT_EQ(cdrom[2].priv, nullptr);
+    cdrom_interface_current = 0;
+    selected_interface      = nullptr;
+    memset(cdrom, 0, sizeof(cdrom));
+}
 } // namespace
 
 extern "C" {
 cdrom_t  cdrom[CDROM_NUM];
+int      cdrom_interface_current = 0;
+const device_t *
+cdrom_interface_get_device(const int)
+{
+    return selected_interface;
+}
 uint64_t TIMER_USEC = 1ULL << 32;
 uint64_t tsc, timer_target;
 void
@@ -852,6 +903,13 @@ io_sethandler(uint16_t base, uint16_t size, uint8_t (*rb)(uint16_t, void *),
     read_port  = rb;
     read_word  = rw;
     write_port = wb;
+}
+void
+io_removehandler(uint16_t, uint16_t, uint8_t (*)(uint16_t, void *),
+                 uint16_t (*)(uint16_t, void *), uint32_t (*)(uint16_t, void *),
+                 void (*)(uint16_t, uint8_t, void *), void (*)(uint16_t, uint16_t, void *),
+                 void (*)(uint16_t, uint32_t, void *), void *)
+{
 }
 char *
 cdrom_get_internal_name(int type)

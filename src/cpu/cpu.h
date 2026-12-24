@@ -510,6 +510,12 @@ typedef struct {
     int         pc_prefetch_bytes;
     uint16_t    pc_x87_ferr_store_unmasked;
     int         pc_x87_ferr_store_was_es;
+    /* What compiled softfloat x87 code and its helpers hand each other
+       (codegen_ops_fpu_sf.c, x87.h): upstream's globals, but the compiled
+       code is every processor's */
+    uint32_t    pc_sf_jit_guard;
+    uint64_t    pc_sf_jit_operand;
+    uint32_t    pc_sf_jit_store_sw;
     /* The TSC the processor runs on and the timer target its block links
        check: the BSP's are the machine's (tsc, timer_target), an AP's its
        own below (cpu_tsc, cpu_timer_target; MTTCG phase 4b) */
@@ -701,6 +707,9 @@ extern CPU_TLS cpu_state_t *cpu_cur_tls;
 #define prefetch_bytes          cpu_state.pc_prefetch_bytes
 #define x87_ferr_store_unmasked cpu_state.pc_x87_ferr_store_unmasked
 #define x87_ferr_store_was_es   cpu_state.pc_x87_ferr_store_was_es
+#define sf_jit_guard            cpu_state.pc_sf_jit_guard
+#define sf_jit_operand          cpu_state.pc_sf_jit_operand
+#define sf_jit_store_sw         cpu_state.pc_sf_jit_store_sw
 #define cpu_tsc                 (*cpu_state.pc_tscp)
 #define cache_flush_tsc         cpu_state.pc_cache_flush_tsc
 /* pc_cache_flush_tsc of an AP out of RESET: empty caches, nothing run yet */
@@ -1040,6 +1049,8 @@ cpu_set_v86_status(void)
 extern uint64_t cpu_CR4_mask;
 extern uint64_t cpu_CR4_ignore;
 extern uint64_t tsc;
+extern unsigned int cpu_bus_timestamp_users;
+extern uint64_t     cpu_bus_timestamp(void);
 extern uint8_t  opcode;
 extern int      cpl_override_wp_exempt; /* per CPU class (cpu_set()); cpl_override is per processor */
 extern int      CPUID;
@@ -1128,6 +1139,8 @@ extern cpu_state_t *cpu_smp_state_of(int n); /* processor n's state, wherever it
 extern int cpu_mca_bus;
 extern int io_waitstates;
 extern int reg_op_waitstates;
+extern int cpu_dram_line_fill;
+extern void cpu_set_dram_burst(int clocks);
 extern int cpu_cache_ext_enabled;
 extern int cpu_isa_speed;
 extern int cpu_pci_speed;
@@ -1221,11 +1234,41 @@ extern void     cpu_apic_base_msr_write_current(uint64_t val);
 
 extern void exec386_2386(int32_t cycs);
 extern void cpu_bus_stall(int clocks);
-extern int  cpu_pc98_vx_bus_active(void);
-extern void cpu_pc98_memory_wait(uint32_t addr, unsigned size);
-extern void cpu_pc98_io_wait(uint16_t port, unsigned size);
+/* Non-zero only on PC-98 machines; keeps the PC-98 bus hooks off the hot paths of everything else. */
+extern int  cpu_pc98_hooks;
+extern int  cpu_pc98_vx_bus_active_impl(void);
+extern void cpu_pc98_memory_wait_impl(uint32_t addr, unsigned size);
+extern void cpu_pc98_io_wait_impl(uint16_t port, unsigned size);
 extern void cpu_pc98_interrupt_wait(void);
-extern int  cpu_pc98_prefetch_cycles(uint32_t addr);
+extern int  cpu_pc98_prefetch_cycles_impl(uint32_t addr);
+extern void cpu_pc98_hooks_update(void);
+
+static inline int
+cpu_pc98_vx_bus_active(void)
+{
+    return cpu_pc98_hooks && cpu_pc98_vx_bus_active_impl();
+}
+
+static inline void
+cpu_pc98_memory_wait(uint32_t addr, unsigned size)
+{
+    if (cpu_pc98_hooks)
+        cpu_pc98_memory_wait_impl(addr, size);
+}
+
+static inline void
+cpu_pc98_io_wait(uint16_t port, unsigned size)
+{
+    if (cpu_pc98_hooks)
+        cpu_pc98_io_wait_impl(port, size);
+}
+
+static inline int
+cpu_pc98_prefetch_cycles(uint32_t addr)
+{
+    return cpu_pc98_hooks ? cpu_pc98_prefetch_cycles_impl(addr) : 0;
+}
+
 static inline void
 cpu_bus_retire(int clocks, uint64_t instruction_tsc)
 {
@@ -1264,6 +1307,15 @@ extern int  cpu_effective;
 extern void cpu_dynamic_switch(int new_cpu);
 extern void cpu_speed_switch(int new_cpu);
 extern void cpu_bus_switch(double bus);
+
+extern void cpu_reset_clock(void);
+extern void cpu_set_turbo(int turbo);
+extern void cpu_set_clock_divider(int divider);
+
+extern int  cpu_turbo_button_available(void);
+extern int  cpu_turbo_button_get(void);
+extern void cpu_turbo_button_set(int turbo);
+extern void cpu_turbo_button_process(void);
 
 extern void cpu_ven_reset(void);
 

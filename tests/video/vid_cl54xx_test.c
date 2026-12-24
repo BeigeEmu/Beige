@@ -1786,6 +1786,44 @@ test_linear(void)
     seq(7, 0x01);
 }
 
+/* Where SR17 bits 2 and 6 put the BitBLT registers in the linear aperture: the 543x at its top, the
+   5446 and 5480 at the top of the populated memory and of each place it repeats. */
+static void
+test_linear_mmio(void)
+{
+    const int      populated = (id == CIRRUS_ID_CLGD5446) || (id == CIRRUS_ID_CLGD5480);
+    const uint32_t top       = 0x400000 - 256;
+    const uint32_t memtop    = sv->vram_max - 256;
+    const uint8_t  keep      = sv->seqregs[0x17];
+
+    if ((id < CIRRUS_ID_CLGD5430) || !cl->pci)
+        return;
+    seq(7, 0xe1);
+    cl->linear_mask = 0x3fffff;
+    sv->seqregs[0x17] = (keep & ~0x44) | 0x44;
+    for (uint32_t a = memtop; a < 0x400000; a += sv->vram_max) {
+        const int regs = populated || (a == top);
+
+        sv->vram[memtop] = 0x5a;
+        cl->blt.bg_col   = 0;
+        gd54xx_writeb_linear(a, 0x77, cl);
+        CHECK((cl->blt.bg_col & 0xff) == (regs ? 0x77 : 0), "write at %06x: background %02x", a, cl->blt.bg_col & 0xff);
+        CHECK(sv->vram[memtop] == (regs ? 0x5a : 0x77), "write at %06x: memory %02x", a, sv->vram[memtop]);
+        gd54xx_writew_linear(a, 0x3344, cl);
+        CHECK((cl->blt.bg_col & 0xffff) == (regs ? 0x3344 : 0), "word write at %06x: %04x", a, cl->blt.bg_col & 0xffff);
+        sv->vram[memtop] = 0x5a;
+        CHECK(gd54xx_readb_linear(a, cl) == (regs ? 0x44 : 0x5a), "read at %06x: %02x", a, gd54xx_readb_linear(a, cl));
+        CHECK((gd54xx_readw_linear(a, cl) & 0xff) == (regs ? 0x44 : 0x5a), "word read at %06x", a);
+        CHECK((gd54xx_readl_linear(a, cl) & 0xff) == (regs ? 0x44 : 0x5a), "dword read at %06x", a);
+    }
+    sv->seqregs[0x17] = keep & ~0x44;
+    gd54xx_writeb_linear(memtop, 0x21, cl);
+    CHECK(sv->vram[memtop] == 0x21, "registers off: memory");
+    sv->seqregs[0x17] = keep;
+    cl->blt.bg_col    = 0;
+    seq(7, 0x01);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1817,6 +1855,7 @@ main(int argc, char **argv)
         start_card(&cards[i], legacy);
         CHECK(cl->core == !legacy, "which core");
         test_linear();
+        test_linear_mmio();
         if (cl->core) {
             test_formats();
             test_start();

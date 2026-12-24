@@ -52,11 +52,18 @@ vmmClassicDesign()
 }
 
 static VMManagerDetailsPane *
-newDetailsPane(QWidget *parent = nullptr)
+newDetailsPane(VMManagerMain *vmm, QWidget *parent = nullptr)
 {
+    VMManagerDetailsPane *pane;
+
     if (vmmClassicDesign())
-        return new VMManagerClassicDetails(parent);
-    return new VMManagerDetails(parent);
+        pane = new VMManagerClassicDetails(parent);
+    else
+        pane = new VMManagerDetails(parent);
+    /* The welcome screen's links */
+    QObject::connect(pane, &VMManagerDetailsPane::newMachineRequested, vmm, &VMManagerMain::newMachineWizard);
+    QObject::connect(pane, &VMManagerDetailsPane::addExistingRequested, vmm, &VMManagerMain::addExistingMachine);
+    return pane;
 }
 
 // https://stackoverflow.com/a/36460740
@@ -239,9 +246,9 @@ VMManagerMain::VMManagerMain(QWidget *parent)
             QAction setSystemIcon(tr("Set &icon…"));
             contextMenu.addAction(&setSystemIcon);
             connect(&setSystemIcon, &QAction::triggered, [this] {
-                IconSelectionDialog dialog(":/systemicons/");
+                IconSelectionDialog dialog(":/systemicons/", nullptr, selected_sysconfig->icon);
                 if (dialog.exec() == QDialog::Accepted) {
-                    const QString iconName = dialog.getSelectedIconName();
+                    const QString iconName = dialog.getSelectedIconName(this, selected_sysconfig->icon);
                     // A Blank iconName will cause setIcon to reset to the default
                     selected_sysconfig->setIcon(iconName);
                 }
@@ -478,7 +485,7 @@ illegal_chars:
     connect(vm_model, &VMManagerModel::globalConfigurationChanged, this, &VMManagerMain::onGlobalConfigurationChanged);
 
     // Initial default details view
-    vm_details = newDetailsPane(ui->detailsArea);
+    vm_details = newDetailsPane(this, ui->detailsArea);
     ui->detailsArea->layout()->addWidget(vm_details);
     const QItemSelectionModel *selection_model = ui->listView->selectionModel();
 
@@ -954,7 +961,7 @@ VMManagerMain::addNewSystem(const QString &name, const QString &dir, const QStri
                 if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
                     qInfo().nospace().noquote() << "Abnormal program termination while creating new system: exit code " << exitCode << ", exit status " << exitStatus;
                     qInfo() << "Not adding system due to errors";
-                    QString errMsg = tr("The virtual machine \"%1\"'s process has unexpectedly terminated with exit code %2.").arg((!displayName.isEmpty() ? displayName : name), QString::number(exitCode));
+                    QString errMsg = tr("The virtual machine \"%1\"'s process has unexpectedly terminated with exit code %2.").arg((!displayName.isEmpty() ? displayName : name), QString("%1 (0x%2)").arg(QString::number(exitCode), QString::number(static_cast<uint>(exitCode), 16)));
                     QMessageBox::critical(this, tr("Error adding system"),
                                           QString("%1\n\n%2").arg(errMsg, tr("The system will not be added.")));
                     fail = true;
@@ -1182,7 +1189,7 @@ VMManagerMain::onLanguageUpdated()
        without going through layers of abstraction */
     ui->detailsArea->layout()->removeWidget(vm_details);
     delete vm_details;
-    vm_details = newDetailsPane();
+    vm_details = newDetailsPane(this);
     ui->detailsArea->layout()->addWidget(vm_details);
     if (vm_model->rowCount(QModelIndex()) > 0)
         vm_details->updateData(selected_sysconfig);

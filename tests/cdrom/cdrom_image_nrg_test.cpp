@@ -284,6 +284,16 @@ TEST_F(NrgTest, DaoDataTrack)
     EXPECT_FALSE(dev.ops->has_audio(dev.local));
 }
 
+/* A sector size the read buffers cannot hold is refused, not read. */
+TEST_F(NrgTest, DaoOversizedSectorIsRejected)
+{
+    add_sectors(4096, 150 + 300);
+    cuex({ { 0x41, 0, 0, -150 }, { 0x41, 1, 0, -150 }, { 0x41, 1, 1, 0 }, { 0x41, 0xaa, 1, 300 } });
+    dao(true, { { 4096, 0x00, 0, 150 * 4096, 450 * 4096 } });
+    sinf(1);
+    EXPECT_FALSE(open());
+}
+
 TEST_F(NrgTest, OldFooterWithDaoiAndCues)
 {
     add_sectors(2048, 150 + 300);
@@ -507,5 +517,33 @@ TEST_F(NrgTest, CueIndexAboveOneKeepsTrackEnd)
     ASSERT_NE(dev.local, nullptr);
     EXPECT_EQ(track_end(1), track_pos(2));
     EXPECT_EQ(q_index(80), 2);
+}
+
+TEST_F(NrgTest, CueSecondSessionWithoutIndexZero)
+{
+    /* The 2 seconds before the session's first track are in the file, but not in the cue sheet. */
+    add_sectors(2352, 12000);
+    {
+        std::ofstream out(dir / "disc.bin", std::ios::binary);
+        out.write(reinterpret_cast<const char *>(image.data()), image.size());
+        std::ofstream cue(dir / "disc.cue");
+        cue << "REM SESSION 01\n"
+               "FILE \"disc.bin\" BINARY\n"
+               "  TRACK 01 AUDIO\n"
+               "    INDEX 01 00:00:00\n"
+               "REM LEAD-OUT 00:04:00\n"
+               "REM SESSION 02\n"
+               "  TRACK 02 MODE2/2352\n"
+               "    INDEX 01 02:36:00\n";
+    }
+    dev.local = image_open(&dev, (dir / "disc.cue").string().c_str());
+    ASSERT_NE(dev.local, nullptr);
+
+    const uint32_t start = track_pos(2) - kPregap;
+    uint8_t        buf[2448];
+
+    EXPECT_GT(dev.ops->read_sector(dev.local, buf, start), 0);
+    for (uint32_t lba = start - 150; lba < start; lba++)
+        EXPECT_GT(dev.ops->read_sector(dev.local, buf, lba), 0) << "LBA " << lba;
 }
 }

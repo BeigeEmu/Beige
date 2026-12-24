@@ -45,6 +45,7 @@ extern "C" {
 /* The socket is added to the per-socket codes. */
 enum : uint32 {
     MSG_PC_CONTROLLER = 'socc',
+    MSG_PC_CTL_CONFIG = 'socC',
     MSG_PC_CARD       = 'soq0',
     MSG_PC_CONFIGURE  = 'soQ0',
     MSG_PC_NET        = 'sov0',
@@ -63,11 +64,10 @@ public:
         : SettingsPage("PCMCIA")
         , machine_id(machine)
         , controller(new Choice("pc_controller", "PC Card controller:", MSG_PC_CONTROLLER))
+        , ctl_configure(new BButton("pc_ctl_cfg", "Configure", new BMessage(MSG_PC_CTL_CONFIG)))
         , hint(settings_hint_view("pc_hint", 2))
     {
-        for (int c = 0; c < pcmcia_controller_count(); c++)
-            controller->Add((c == PCMCIA_CONTROLLER_NONE) ? "None" : pcmcia_controller_get_name(c), c);
-        controller->Select(pcmcia_enabled);
+        FillControllers(pcmcia_enabled);
 
         /* Sorted by name, None first (Models::Devices()). */
         std::vector<std::pair<std::string, int>> cards;
@@ -129,6 +129,7 @@ public:
             .SetInsets(B_USE_DEFAULT_SPACING)
             .AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
                 .AddMenuField(controller->field, 0, 0)
+                .Add(ctl_configure, 2, 0)
                 .SetColumnWeight(1, 1.0f)
             .End()
             .Add(hint)
@@ -150,7 +151,13 @@ public:
 
     void MachineChanged(int m) override
     {
+        /* Another machine with a controller of its own: that one, as
+           internal video is chosen for a machine that has it. */
+        const bool changed = (machine_id != m);
+        const int  type    = controller->Value(PCMCIA_CONTROLLER_NONE);
+
         machine_id = m;
+        FillControllers((changed && machine_get_pcmcia_device(m)) ? PCMCIA_CONTROLLER_INTERNAL : type);
         Update();
     }
 
@@ -159,7 +166,12 @@ public:
         const uint32 what = message->what;
 
         if (what == MSG_PC_CONTROLLER) {
+            ctl_cfg_changed = false;
             Update();
+            return true;
+        }
+        if (what == MSG_PC_CTL_CONFIG) {
+            ctl_cfg_changed |= haiku_device_configure(Window(), ControllerDevice(), 0);
             return true;
         }
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
@@ -193,7 +205,7 @@ public:
     {
         const int type = Controller();
 
-        if (type != pcmcia_enabled)
+        if ((type != pcmcia_enabled) || ctl_cfg_changed)
             return true;
         for (int s = 0; s < pcmcia_controller_sockets(type); s++) {
             if ((sock[s].card->Value(0) != pcmcia_card_type[s]) || CardSettingsChanged(s))
@@ -203,7 +215,7 @@ public:
     }
 
     /* PC Cards are hot-pluggable; the controller is not. */
-    bool NeedsReset() override { return Changed() && ((Controller() != pcmcia_enabled) || !pcmcia_slots_active()); }
+    bool NeedsReset() override { return Changed() && ((Controller() != pcmcia_enabled) || ctl_cfg_changed || !pcmcia_slots_active()); }
 
     void Save() override
     {
@@ -223,7 +235,8 @@ public:
             sock[s].fwd_changed = false;
         }
 
-        pcmcia_enabled = Controller();
+        pcmcia_enabled  = Controller();
+        ctl_cfg_changed = false;
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
             if (soft && (type[s] != pcmcia_card_type[s]))
                 pcmcia_request_card(s, type[s]);
@@ -254,11 +267,39 @@ private:
     bool HasIsa() const { return machine_has_bus(machine_id, MACHINE_BUS_ISA | MACHINE_BUS_SIDECAR) > 0; }
     bool HasPci() const { return machine_has_bus(machine_id, MACHINE_BUS_PCI) > 0; }
 
+    /* The controllers, with "Internal device (its name)" right after None
+       and only on a machine with its own; then the one to select, None when
+       it is gone. */
+    void FillControllers(int select)
+    {
+        const device_t *own = machine_get_pcmcia_device(machine_id);
+
+        controller->Clear();
+        controller->Add("None", PCMCIA_CONTROLLER_NONE);
+        if (own != nullptr) {
+            const std::string name = "Internal device (" + settings_device_name(own, own->internal_name, 0) + ")";
+            controller->Add(name.c_str(), PCMCIA_CONTROLLER_INTERNAL);
+        }
+        for (int c = PCMCIA_CONTROLLER_NONE + 1; c < pcmcia_controller_count(); c++)
+            if (c != PCMCIA_CONTROLLER_INTERNAL)
+                controller->Add(pcmcia_controller_get_name(c), c);
+        controller->Select(select);
+    }
+
+    /* The device the chosen controller is: for the internal one, the machine's. */
+    const device_t *ControllerDevice() const
+    {
+        const int type = Controller();
+        return (type == PCMCIA_CONTROLLER_INTERNAL) ? machine_get_pcmcia_device(machine_id) : pcmcia_controller_get_device(type);
+    }
+
     /* Whether this machine has a slot for that controller. */
     bool Fits(int type) const
     {
         if (type == PCMCIA_CONTROLLER_NONE)
             return true;
+        if (type == PCMCIA_CONTROLLER_INTERNAL)
+            return machine_get_pcmcia_device(machine_id) != nullptr;
         return pcmcia_controller_is_pci(type) ? HasPci() : HasIsa();
     }
 
@@ -298,8 +339,10 @@ private:
 
         for (int c = 0; c < pcmcia_controller_count(); c++)
             controller->SetItemEnabled(c, Fits(c));
-        controller->SetEnabled(HasIsa() || HasPci());
-        if (!HasIsa() && !HasPci())
+        const bool own = machine_get_pcmcia_device(machine_id) != nullptr;
+        controller->SetEnabled(HasIsa() || HasPci() || own);
+        ctl_configure->SetEnabled((ControllerDevice() != nullptr) && device_has_config(ControllerDevice()));
+        if (!HasIsa() && !HasPci() && !own)
             text = "The PC Card controllers are ISA and PCI cards, and this machine has neither slot. "
                    "Choose a machine with ISA or PCI slots on the Machine page to fit one.";
         else if (!Fits(type))
@@ -340,7 +383,9 @@ private:
 
     int        machine_id;
     Choice    *controller;
+    BButton   *ctl_configure;
     BTextView *hint;
+    bool       ctl_cfg_changed = false;
     Socket     sock[PCMCIA_SOCKETS];
 };
 

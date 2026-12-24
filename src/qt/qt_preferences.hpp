@@ -36,6 +36,7 @@ public:
 #endif
     static int     languageCodeToId(QString langCode);
     static QString languageIdToCode(int id);
+    static QString labelColon();
     static void    getSysLang(QObject *parent = nullptr);
     static void    loadTranslators(QObject *parent = nullptr);
     static void    reloadStrings();

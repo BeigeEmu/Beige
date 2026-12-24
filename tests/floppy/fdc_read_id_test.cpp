@@ -178,7 +178,7 @@ TEST_F(FdcReadId, NoMovementSeekInterruptIsOptInAndRespectsDorGate)
         for (bool irq_gate : { false, true }) {
             SCOPED_TRACE(::testing::Message() << "option=" << enabled << " DOR IRQ gate=" << irq_gate);
             controller->flags      = base_flags | (enabled ? FDC_FLAG_IRQ_ON_NOOP_SEEK : 0);
-            controller->reset_stat = 0;
+            controller->reset_sis_mask = 0;
             fdc_write(0x3f2, irq_gate ? 0x1c : 0x14, controller);
             asserted_irqs = 0;
 

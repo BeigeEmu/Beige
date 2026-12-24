@@ -100,8 +100,9 @@ extern usbn_device_t *usbn_port_device(int port);
 extern int            usbn_port_role(int port);     /* USBN_ROLE_*, -1 the hub's, -2 none */
 extern const char    *usbn_port_key(int port, char *buf, int len);
 extern int            usbn_port_from_key(const char *key);
-/* What each port is assigned (usbn_port_cfg: "keyboard", "mouse", "hub", or a
-   host device "vvvv:pppp"), and the slot that has one of the first three. */
+/* What each port is assigned (usbn_port_cfg: "keyboard", "mouse", "hub",
+   "gamepad1", "gamepad2", or a host device "vvvv:pppp"), and the slot that has
+   one of the named ones. */
 extern int            usbn_assigned(const char *what);
 extern int            usbn_layout;                  /* (C) 2: assignments by port name */
 extern char           usbn_legacy_cfg[6][16];       /* (C) an older config's port1-port6 */

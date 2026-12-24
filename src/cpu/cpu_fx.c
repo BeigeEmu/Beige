@@ -41,6 +41,8 @@
 #include "x86_ops.h"
 #include "cpu_smp.h"
 #include "cpu_fx.h"
+#include "x87_sf.h"
+#include "x87.h"
 
 int cpu_fx_on = 1;
 int cpu_fx_blocks;
@@ -181,6 +183,8 @@ cpu_fx_hash_add(const void *slot, const void *fx)
     fatal("CPU_FX: call map full\n");
 }
 
+extern const sf_jit_op_t *sf_jit_lookup_fx(int (*handler)(uint32_t fetchdat));
+
 static void
 cpu_fx_hash_build(void)
 {
@@ -198,8 +202,18 @@ cpu_fx_hash_build(void)
         const OpFn *s = (const OpFn *) cpu_fx_tables[i].slot;
         const OpFn *f = (const OpFn *) cpu_fx_tables[i].fx;
 
-        for (size_t e = 0; e < cpu_fx_tables[i].n; e++)
+        for (size_t e = 0; e < cpu_fx_tables[i].n; e++) {
+            const sf_jit_op_t *so;
+            const sf_jit_op_t *fo;
+
             cpu_fx_hash_add((const void *) s[e], (const void *) f[e]);
+            /* The function a softfloat x87 handler's compiled form calls
+               is static too: found by its handler */
+            so = s[e] ? sf_jit_lookup(s[e]) : NULL;
+            fo = f[e] ? sf_jit_lookup_fx(f[e]) : NULL;
+            if (so && fo)
+                cpu_fx_hash_add((const void *) so->fn, (const void *) fo->fn);
+        }
     }
     for (uint32_t h = 0; h < CPU_FX_HASH_SIZE; h++)
         n += (cpu_fx_hash_key[h] != NULL);

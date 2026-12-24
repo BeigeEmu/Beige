@@ -31,6 +31,8 @@
 #    define FLAG_PRECISETIME  2048 /* Needed for Copper demo if on dynarec. */
 #    define FLAG_PANNING_ATI  4096
 #    define FLAG_EXT_AR 8192
+#    define FLAG_CHAIN2_LATCH 16384 /* Odd/even reads load latches from the decoded address. */
+#    define FLAG_NM_WIDE_READ 32768 /* NM2093 planar read lanes and latch selection. */
 struct monitor_t;
 
 typedef struct hwcursor_t {
@@ -61,6 +63,7 @@ typedef struct svga_t {
     uint8_t chain4;
     uint8_t chain2_write;
     uint8_t chain2_read;
+    uint8_t ibm_vga;
     uint8_t ext_overscan;
     uint8_t bus_size;
     uint8_t lowres;
@@ -219,6 +222,7 @@ typedef struct svga_t {
     void (*dac_render_post)(struct svga_t *svga, uint32_t memaddr);
 
     void (*overlay_draw)(struct svga_t *svga, int displine);
+    int  (*panel_blit)(struct svga_t *svga, int x_start, int y_start, int w, int h);
 
     void (*vblank_start)(struct svga_t *svga);
 
@@ -266,8 +270,9 @@ typedef struct svga_t {
     uint32_t (*translate_address)(uint32_t addr, void *priv);
     /*If set then another device is driving the monitor output and the SVGA
       card should not attempt to display anything */
-    int   override;
-    void *priv;
+    int             override;
+    void           *priv;
+    const device_t *info; /* Device that owns this state. */
 
     int vga_enabled;
     /* The PS/55 POST BIOS has a special monitor detection for its internal VGA
@@ -332,6 +337,11 @@ typedef struct svga_t {
     int force_dword_mode;
 
     int force_old_addr;
+
+    /* Pixel shifter contents the renderers carry from one line to the next. */
+    uint32_t gfx_col;
+    uint32_t gfx_col2;
+    uint32_t text_col;
 
     int remap_required;
     uint32_t (*remap_func)(struct svga_t *svga, uint32_t in_addr);
@@ -431,6 +441,19 @@ extern uint16_t ati8514_bios_rom_readw(uint32_t addr, void *priv);
 extern uint32_t ati8514_bios_rom_readl(uint32_t addr, void *priv);
 extern void     ati8514_mca_write(const uint16_t port, uint8_t val, void *priv);
 extern void     ati8514_pos_write(uint16_t port, uint8_t val, void *priv);
+/* A card that resets by copying back an image of itself taken at init: carry over to the image what a
+   separate 8514/A or XGA attached to this SVGA afterwards, or it is cut off at the first reset. */
+static inline void
+svga_reset_keep_attached(svga_t *image, const svga_t *svga)
+{
+    image->timer_8514    = svga->timer_8514;
+    image->timer_xga     = svga->timer_xga;
+    image->dev8514       = svga->dev8514;
+    image->ext8514       = svga->ext8514;
+    image->clock_gen8514 = svga->clock_gen8514;
+    image->xga           = svga->xga;
+}
+
 extern void     ati8514_init(svga_t *svga, void *ext8514, void *dev8514);
 
 extern void     xga_write_test(uint32_t addr, uint8_t val, void *priv);
@@ -497,6 +520,9 @@ enum {
 };
 
 uint32_t svga_lookup_lut_ram(svga_t* svga, uint32_t val);
+
+/* The default conv_16to32. */
+uint32_t svga_conv_16to32(struct svga_t *svga, uint16_t color, uint8_t bpp);
 
 /* We need a way to add a device with a pointer to a parent device so it can attach itself to it, and
    possibly also a second ATi 68860 RAM DAC type that auto-sets SVGA render on RAM DAC render change. */

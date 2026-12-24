@@ -54,4 +54,14 @@ if(BUILD_TESTING)
     target_link_libraries(network_queue_tests PRIVATE PkgConfig::NETWORK_TEST_SLIRP)
     add_test(NAME network_queue COMMAND network_queue_tests)
     endif()
+
+    add_executable(net_i8255x_tests net_i8255x_test.c)
+
+    target_include_directories(net_i8255x_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+
+    add_test(NAME net_i8255x COMMAND net_i8255x_tests)
 endif()

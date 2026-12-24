@@ -305,6 +305,12 @@ FPU_write_eflags_fpu_compare(int float_relation)
     }
 }
 
+void
+sf_jit_guard_update(void)
+{
+    sf_jit_guard = (fpu_state.swd & FPU_SW_Summary) | fpu_ignne | (cr0 & 0xc);
+}
+
 static uint16_t
 FPU_exception_record(uint16_t exceptions, int store)
 {
@@ -325,6 +331,7 @@ FPU_exception_record(uint16_t exceptions, int store)
     /* Set summary bits if exception isn't masked */
     if (unmasked) {
         fpu_state.swd |= (FPU_SW_Summary | FPU_SW_Backward);
+        sf_jit_guard = 1;
     }
 
     if (exceptions & FPU_EX_Invalid) {
@@ -391,7 +398,7 @@ FPU_exception_record(uint16_t exceptions, int store)
    exceptions masked, or only precision unmasked) raises it once the write
    is done (FPU_store_done): a faulting write leaves the status as it was. */
 uint16_t
-FPU_exception(UNUSED(uint32_t fetchdat), uint16_t exceptions, int store)
+FPU_exception_raise(UNUSED(uint32_t fetchdat), uint16_t exceptions, int store)
 {
     const int was_es = fpu_state.swd & FPU_SW_Summary;
     uint16_t  raised = (exceptions & FPU_SW_Exceptions_Mask) & ~fpu_state.cwd & FPU_CW_Exceptions_Mask;

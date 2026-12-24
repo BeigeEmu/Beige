@@ -142,5 +142,162 @@ for rcpc in (1, 0):
                 for i in disasm(routs[o][n], end):
                     print('%x: %s %s' % (i.address, i.mnemonic, i.op_str))
 
+    # The accesses made in the block: hit, tracked page, no entry, misaligned, abort
+    KINDS = [('byte', 1), ('byte high', 1), ('word', 2), ('long', 4), ('quad', 8), ('single', 4), ('double', 8)]
+    SLOW = 0x8877665544332211
+    REG_START = 0xa1a2a3a4b1b2b3b4
+
+    def single_bits(v):
+        return struct.unpack('<Q', struct.pack('<d', struct.unpack('<f', struct.pack('<I', v))[0]))[0]
+
+    def merged(kind, data):
+        """The destination register after a load of data"""
+        if kind == 0:
+            return (REG_START & 0xffffff00) | data
+        if kind == 1:
+            return (REG_START & 0xffff00ff) | (data << 8)
+        if kind == 2:
+            return (REG_START & 0xffff0000) | data
+        return single_bits(data) if kind == 5 else data
+
+    def run_inl(addr, reg, fp):
+        aborted = []
+
+        def hook(uc, address, size, user):
+            if address == q('h_inl_abort'):
+                aborted.append(1)
+                uc.emu_stop()
+        h = mu.hook_add(UC_HOOK_CODE, hook)
+        mu.reg_write(UC_ARM64_REG_X0, addr)
+        mu.reg_write(UC_ARM64_REG_X29, q('h_cpu_states'))
+        mu.reg_write(UC_ARM64_REG_X18, 0x7d000000)
+        mu.reg_write(UC_ARM64_REG_X19, reg if not fp else 0)
+        mu.reg_write(UC_ARM64_REG_Q8, reg if fp else 0)
+        mu.reg_write(UC_ARM64_REG_SP, STACK - 0x100)
+        mu.reg_write(UC_ARM64_REG_LR, STOP)
+        try:
+            mu.emu_start(q('h_inl'), STOP, count=4000)
+        except UcError as e:
+            raise SystemExit('inline access: %s at pc %x' % (e, mu.reg_read(UC_ARM64_REG_PC)))
+        mu.hook_del(h)
+        if not aborted and mu.reg_read(UC_ARM64_REG_PC) != STOP:
+            raise SystemExit('inline access did not return')
+        return aborted, (mu.reg_read(UC_ARM64_REG_Q8) if fp else mu.reg_read(UC_ARM64_REG_X19)) & 0xffffffffffffffff
+
+    def slow():
+        return (rd32(byname['h_slow_addr']), rd32(byname['h_slow_size']), q('h_slow_data'))
+
+    def setup():
+        call('h_mem_setup')
+        mu.mem_write(byname['h_slow_addr'], bytes(4))
+        mu.mem_write(byname['h_slow_size'], bytes(4))
+        mu.mem_write(byname['h_slow_data'], bytes(8))
+
+    for o in range(2):
+        for kind, (kname, size) in enumerate(KINDS):
+            fp = kind >= 4
+            mask = (1 << (8 * size)) - 1
+            tag = 'inline %s %s' % ('ordered ' + acq if o else 'plain', kname)
+            # Loads
+            call('h_inl_build', o, 0, kind, 0)
+            fast = [i.mnemonic for i in disasm(q('h_inl'), q('h_inl_fast'))]
+            check('%s load: %s' % (tag, fast), sum(m.startswith(acq) for m in fast) == o
+                  and (o or not any(m.startswith(('ldapr', 'ldar')) for m in fast)))
+            keep = 0xffffffff if not fp else 0xffffffffffffffff
+            setup()
+            ab, r = run_inl(0x5048, REG_START, fp)
+            check('%s load hit %x' % (tag, r), not ab and slow()[1] == 0
+                  and r & keep == merged(kind, le(ram(0)[0x48:0x48 + size])))
+            setup()
+            ab, r = run_inl(0x7048, REG_START, fp)
+            check('%s load, no entry %x' % (tag, r), not ab and slow()[:2] == (0x7048, size)
+                  and r & keep == merged(kind, SLOW & mask))
+            setup()
+            call('h_set_abrt', 1)
+            ab, r = run_inl(0x7048, REG_START, fp)
+            check('%s load, abort' % tag, bool(ab))
+            if size > 1:
+                for a in (0x5049, 0x7049):
+                    setup()
+                    ab, r = run_inl(a, REG_START, fp)
+                    check('%s load misaligned %x: %x' % (tag, a, r), not ab and slow()[:2] == (a, size)
+                          and r & keep == merged(kind, SLOW & mask))
+            # Stores, from a register and (integers) an immediate
+            for imm in ((0,) if kind == 1 or fp else (0, 0x12345678 & mask)):
+                call('h_inl_build', o, 1, kind, imm)
+                fast = [i.mnemonic for i in disasm(q('h_inl'), q('h_inl_fast'))]
+                check('%s store: %s' % (tag, fast), sum(m.startswith('stlr') for m in fast) == o)
+                reg = single_bits(0x3fc00000) if kind == 5 else REG_START
+                data = imm or (0x3fc00000 if kind == 5 else ((reg >> 8) & 0xff if kind == 1 else reg & mask))
+                setup()
+                exp = bytearray(ram(0))
+                exp[0x48:0x48 + size] = data.to_bytes(size, 'little')
+                ab, _ = run_inl(0x5048, reg, fp)
+                check('%s store hit' % tag, not ab and slow()[1] == 0 and ram(0) == bytes(exp))
+                setup()
+                exp = bytearray(ram(1))
+                exp[0x48:0x48 + size] = data.to_bytes(size, 'little')
+                ab, _ = run_inl(0x6048, reg, fp)
+                if fp:      # the routines take these to C
+                    check('%s store tracked (C)' % tag, not ab and slow() == (0x6048, size | 0x100, data))
+                else:
+                    check('%s store tracked' % tag, not ab and slow()[1] == 0 and ram(1) == bytes(exp)
+                          and call('h_dirty_mask_p') == 2)
+                setup()
+                ab, _ = run_inl(0x7048, reg, fp)
+                check('%s store, no entry %x' % (tag, slow()[2]), not ab and slow() == (0x7048, size | 0x100, data))
+                setup()
+                call('h_set_abrt', 1)
+                ab, _ = run_inl(0x7048, reg, fp)
+                check('%s store, abort' % tag, bool(ab))
+                if size > 1:
+                    for a in (0x5049, 0x7049):
+                        setup()
+                        ab, _ = run_inl(a, reg, fp)
+                        check('%s store misaligned %x' % (tag, a), not ab and slow() == (a, size | 0x100, data))
+
+# Compiled softfloat x87's uops, built with processor 0 running and run on each
+# processor: they reach that one's fpu_state, and a global wherever it runs
+REGS = bytes((i * 7 + 3) & 0xff for i in range(128))
+W19 = 0xb1b2b3b4
+D8 = 0x1122334455667788
+
+
+def run_ptr(cpu, a, b):
+    mu.reg_write(UC_ARM64_REG_X29, call('h_ptr_state', cpu))
+    mu.reg_write(UC_ARM64_REG_X19, W19)
+    mu.reg_write(UC_ARM64_REG_Q8, D8)
+    mu.reg_write(UC_ARM64_REG_X20, a)
+    mu.reg_write(UC_ARM64_REG_X21, b)
+    mu.reg_write(UC_ARM64_REG_LR, STOP)
+    mu.emu_start(q('h_inl'), STOP, count=100)
+    return mu.reg_read(UC_ARM64_REG_X19) & 0xffffffffffffffff, mu.reg_read(UC_ARM64_REG_Q8)
+
+
+OPS = ['LOAD_PTR_IDX', 'STORE_PTR_IDX', 'STORE_PTR_REG', 'SWAP_PTR_IDX16']
+for op, oname in enumerate(OPS):
+    for size in ((16,) if op == 3 else (1, 2, 4, 8)):
+        for far in (0, 1):
+            for cpu in (0, 1):
+                here_p = byname['h_ptr_global'] if far else call('h_ptr_fpu', cpu)
+                other = call('h_ptr_fpu', 1 - cpu)
+                mu.mem_write(here_p, REGS)
+                mu.mem_write(other, bytes(128))
+                call('h_ptr_build', op, size, far)
+                r, v = run_ptr(cpu, 0x30, 0x50)
+                exp = bytearray(REGS)
+                ok = True
+                if op == 0:
+                    got = v if size == 8 else r
+                    ok = got == le(REGS[0x30:0x30 + size])
+                elif op == 3:
+                    exp[0x30:0x40], exp[0x50:0x60] = REGS[0x50:0x60], REGS[0x30:0x40]
+                else:
+                    at = 0x30 if op == 1 else 0
+                    val = D8 if size == 8 else W19
+                    exp[at:at + size] = (val & ((1 << (8 * size)) - 1)).to_bytes(size, 'little')
+                check('%s %d bytes, %s, processor %d' % (oname, size, 'global' if far else 'fpu_state', cpu),
+                      ok and bytes(mu.mem_read(here_p, 128)) == bytes(exp) and bytes(mu.mem_read(other, 128)) == bytes(128))
+
 print('%d passed, %d failed' % (passes, fails))
 sys.exit(1 if fails else 0)

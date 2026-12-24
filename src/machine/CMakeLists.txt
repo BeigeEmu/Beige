@@ -40,6 +40,7 @@ add_library(mch OBJECT
     m_pc9801.c
     m_pc98h.c
     m_pc9821.c
+    m_mindset.c
     m_tandy1k.c
     m_tandy2k.c
     m_v86p.c

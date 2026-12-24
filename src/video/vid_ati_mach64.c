@@ -1543,6 +1543,8 @@ mach64_update_irqs(mach64_t *mach64)
     pending = !!((mach64->crtc_int_cntl & (crtc_en << 1)) || (mach64->bus_cntl & (bus_en << 1)));
 
     if (mach64->pci) {
+        if (mach64->no_int)
+            return;
         if (pending)
             pci_set_irq(mach64->pci_slot, PCI_INTA, &mach64->irq_state);
         else
@@ -1695,7 +1697,8 @@ pll_write(mach64_t *mach64, uint32_t addr, uint8_t val)
         case 0: /*Clock sel*/
             break;
         case 1: /*PLL_WR_EN (bit 9), PLL_ADDR (15:10)*/
-            mach64->pll_addr = (val >> 2) & 0x3f;
+            /* The Rage II/II+/II+DVD has 16 PLL registers: indexes 10h-1Fh wrap to 00h-0Fh. */
+            mach64->pll_addr = (val >> 2) & ((mach64_rage2_family(mach64) && !mach64->rage2c) ? 0x0f : 0x3f);
             break;
         case 2: /*PLL_DATA: written only with PLL_WR_EN, read only otherwise*/
             if (!(mach64->clock_cntl & 0x200))
@@ -1776,13 +1779,13 @@ mach64_vblank_start(svga_t *svga)
 
     if (mach64->aiw) {
         /* Beige: the All-in-Wonder's overlay follows the capture's buffers */
-        svga->overlay.addr  = mach64->scaler_buf_offset[ati_aiw_overlay_buf(mach64->aiw)] & 0x3fffff;
+        svga->overlay.addr  = mach64->scaler_buf_offset[ati_aiw_overlay_buf(mach64->aiw)] & mach64->vram_mask & 0xffffffu;
         svga->overlay.pitch = mach64->scaler_buf_pitch & 0xfff;
     } else if (mach64->type >= MACH64_GTB) {
-        svga->overlay.addr  = mach64->scaler_buf_offset[0] & 0x3fffff;
+        svga->overlay.addr  = mach64->scaler_buf_offset[0] & mach64->vram_mask & 0xffffffu;
         svga->overlay.pitch = mach64->scaler_buf_pitch & 0xfff;
     } else {
-        svga->overlay.addr  = mach64->buf_offset[0] & 0x3ffff8;
+        svga->overlay.addr  = mach64->buf_offset[0] & mach64->vram_mask & 0x3ffff8u;
         svga->overlay.pitch = mach64->buf_pitch[0] & 0xfff;
     }
 
@@ -2732,7 +2735,7 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                     /* DSTX/DSTY against the scissors, bits 8-11. */
                     int x  = ((int) (mach64->dst_y_x << 3)) >> 19;
                     int y  = ((int) (mach64->dst_y_x << 17)) >> 17;
-                    const int sc_shift = (mach64->type >= MACH64_GTB) ? 18 : 19;
+                    const int sc_shift = ((mach64->type >= MACH64_GTB) && !mach64_sc_x_13bit(mach64)) ? 18 : 19;
                     int sl = ((int) (mach64->sc_left_right << sc_shift)) >> sc_shift;
                     int sr = ((int) ((mach64->sc_left_right >> 16) << sc_shift)) >> sc_shift;
                     int st = ((int) (mach64->sc_top_bottom << 17)) >> 17;
@@ -3951,6 +3954,23 @@ mach64_block_io(const mach64_t *mach64)
     return mach64->block_decoded_io;
 }
 
+/* Whether the block I/O base (PCI 14h) is there. The original 3D Rage has it
+   only while block decoding (PCI 40h bit 2) is on, and powers up with sparse
+   I/O: with it off, the BAR reads 0 and takes no writes. Its BIOSes (2.199,
+   2.221) test that: they write F000h and, reading 0 back, set 40h to 08h and
+   keep the sparse 2ECh. With a block base they look for a VT in all 255 other
+   blocks on every INT 10h A0xx call; Windows 95 traps each of those unowned
+   ports and queues an event for it, and with ATI's miniVDD making that call
+   during its init the events run out and Windows stops with a protection
+   error. */
+static int
+mach64_block_io_bar(const mach64_t *mach64)
+{
+    if (mach64->type < MACH64_CT)
+        return 0;
+    return (mach64->type != MACH64_GT) || mach64->use_block_decoded_io;
+}
+
 static void
 mach64_io_unmap(mach64_t *mach64)
 {
@@ -4393,19 +4413,19 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case PCI_REG_BAR0_BYTE3:
             return mach64->linear_base >> 24;
         case PCI_REG_BAR1_BYTE0:
-            if (mach64->type >= MACH64_CT)
+            if (mach64_block_io_bar(mach64))
                 return 0x01; /*Block decoded IO address*/
             return 0x00;
         case PCI_REG_BAR1_BYTE1:
-            if (mach64->type >= MACH64_CT)
+            if (mach64_block_io_bar(mach64))
                 return mach64_block_io(mach64) >> 8;
             return 0x00;
         case PCI_REG_BAR1_BYTE2:
-            if (mach64->type >= MACH64_CT)
+            if (mach64_block_io_bar(mach64))
                 return mach64_block_io(mach64) >> 16;
             return 0x00;
         case PCI_REG_BAR1_BYTE3:
-            if (mach64->type >= MACH64_CT)
+            if (mach64_block_io_bar(mach64))
                 return mach64_block_io(mach64) >> 24;
             return 0x00;
         case PCI_REG_BAR2_BYTE0 ... PCI_REG_BAR2_BYTE3:
@@ -4499,15 +4519,15 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
             mach64_updatemapping(mach64);
             break;
         case PCI_REG_BAR1_BYTE1:
-            if (mach64->type >= MACH64_CT)
+            if (mach64_block_io_bar(mach64))
                 mach64->block_decoded_io = (mach64->block_decoded_io & 0xffff00ff) | (val << 8);
             break;
         case PCI_REG_BAR1_BYTE2:
-            if (mach64->type >= MACH64_CT)
+            if (mach64_block_io_bar(mach64))
                 mach64->block_decoded_io = (mach64->block_decoded_io & 0xff00ffff) | (val << 16);
             break;
         case PCI_REG_BAR1_BYTE3:
-            if (mach64->type >= MACH64_CT)
+            if (mach64_block_io_bar(mach64))
                 mach64->block_decoded_io = (mach64->block_decoded_io & 0x00ffffff) | (val << 24);
             break;
         case PCI_REG_BAR2_BYTE0 ... PCI_REG_BAR2_BYTE3:
@@ -4593,8 +4613,7 @@ mach64_disable_handlers(mach64_t *dev)
     dev->reset_state->aux_mapping               = dev->aux_mapping;
 
     dev->reset_state->svga.timer      = dev->svga.timer;
-    dev->reset_state->svga.timer_8514 = dev->svga.timer_8514;
-    dev->reset_state->svga.timer_xga  = dev->svga.timer_xga;
+    svga_reset_keep_attached(&dev->reset_state->svga, &dev->svga);
 }
 
 static void
@@ -5017,6 +5036,8 @@ mach64gtb_init(const device_t *info)
         mach64->config_chip_id = 0x5c000000 | mach64->pci_id;
         if (!(info->local & (MACH64_FLAG_RAGEXL | MACH64_FLAG_RAGELT)))
             mach64->fixed_io = device_get_config_hex16("fixed_io") & 0xff00;
+        if (info->local & MACH64_FLAG_INTJMP)
+            mach64->no_int = !device_get_config_int("interrupt");
         if (info->local & MACH64_FLAG_ONBOARD)
             mach64->config_stat0 = 4 | (1 << 4);
         else
@@ -5051,8 +5072,9 @@ mach64gtb_init(const device_t *info)
         mach64_ragepro_reset(mach64);
         mach64_ragepro_debug_attach(mach64, 1);
     }
-    mach64->use_block_decoded_io          = 4;
-    mach64->pci_regs[MACH64_PCI_IOCONFIG] = 4;
+    /* The original 3D Rage powers up with sparse I/O (mach64_block_io_bar). */
+    mach64->use_block_decoded_io          = original ? 0 : 4;
+    mach64->pci_regs[MACH64_PCI_IOCONFIG] = original ? 0 : 4;
     mach64->genena                        = 0x08;
     mach64->genvs                         = 0x01;
 
@@ -6235,6 +6257,70 @@ static const device_config_t mach64ragelt_config[] = {
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
+/* The Acer V70MA's Rage Pro Turbo: 2 MB, upgradable to 4 MB, and a "VGA
+   Interrupt" jumper (JP1), disabled by default (V70MA System Board User's
+   Guide, table 1). */
+static const device_config_t mach64ragepro_v70ma_config[] = {
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "2 MB", .value = 2 },
+            { .description = "4 MB", .value = 4 },
+            { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "interrupt",
+        .description    = "VGA Interrupt",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Disabled", .value = 0 },
+            { .description = "Enabled",  .value = 1 },
+            { .description = ""                     }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "render_threads",
+        .description    = "Render threads",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 2,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "1", .value = 1 },
+            { .description = "2", .value = 2 },
+            { .description = "4", .value = 4 },
+            { .description = ""              }
+        },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "gpu_raster",
+        .description    = "Draw 3D on the host GPU (Vulkan)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
 /* Beige: the on-board 3D Rage Pro Turbo. The Intel BL440ZX has 8 MB of
    SDRAM (TPS 1.7), so 8 MB stays the default; boards that fitted 4 MB
    can choose it (upstream PR 9129 made 4 MB the default). Its BIOS is in
@@ -6692,6 +6778,20 @@ const device_t mach64ragepro_onboard_device = {
     .speed_changed = mach64_speed_changed,
     .force_redraw  = mach64_force_redraw,
     .config        = mach64ragepro_onboard_config
+};
+
+const device_t mach64ragepro_v70ma_device = {
+    .name          = "ATI Rage Pro Turbo AGP (On-Board) (Acer V70MA)",
+    .internal_name = "mach64_ragepro_v70ma",
+    .flags         = DEVICE_AGP,
+    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_ONBOARD | MACH64_FLAG_INTJMP,
+    .init          = mach64gtb_init,
+    .close         = mach64_close,
+    .reset         = mach64_reset,
+    .available     = NULL,
+    .speed_changed = mach64_speed_changed,
+    .force_redraw  = mach64_force_redraw,
+    .config        = mach64ragepro_v70ma_config
 };
 
 /* The 3D Rage Pro (AGP 1x, on-board): the GD part (4744h), the OEM

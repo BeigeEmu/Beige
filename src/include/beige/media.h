@@ -33,6 +33,15 @@
  *          Paths are passed through as they are, "wp://" and "ioctl://"
  *          prefixes included.
  *
+ *          Each drive has a series, the images of the multi-disk set its
+ *          image belongs to (media_series.h), for media_step() to go
+ *          through. It is made when an image is mounted with
+ *          media_mount(), or when it is first needed for one that was
+ *          loaded from the configuration. Ejects and images that fail to
+ *          load leave it as it is, so the next or previous disk can still
+ *          be put in. It does not follow a driver that puts an earlier
+ *          image back on its own (a tray reload).
+ *
  * Authors: David Hrdlička, <hrdlickadavid@outlook.com>
  *
  *          Copyright 2026 David Hrdlička.
@@ -44,6 +53,9 @@
 #include <stdint.h>
 
 #include <beige/beige.h> /* MAX_IMAGE_PATH_LEN */
+
+#define MEDIA_MAX_DRIVES   88
+#define MEDIA_CHANGE_WORDS ((MEDIA_MAX_DRIVES + 31) / 32)
 
 #ifdef __cplusplus
 extern "C" {
@@ -68,7 +80,7 @@ typedef enum {
 } media_kind_t;
 
 /**
- * @brief The outcome of media_mount(), media_eject() or media_reload().
+ * @brief The outcome of media_mount(), media_eject(), media_reload() or media_step().
  */
 typedef enum {
     MEDIA_OK = 0,          /**< Done. */
@@ -77,7 +89,11 @@ typedef enum {
     MEDIA_ERR_UNSUPPORTED, /**< The drive kind doesn't support this operation. Nothing changed. */
     MEDIA_ERR_FOLDER,      /**< A folder or archive could not be built into an image;
                                 media_status_t.fat_result says why. */
-    MEDIA_ERR_LOAD         /**< The image could not be opened; the drive is now empty. */
+    MEDIA_ERR_LOAD,        /**< The image could not be opened; the drive is now empty. */
+    MEDIA_ERR_NO_ADJACENT, /**< The series of the drive has no next or previous image.
+                                Nothing changed. */
+    MEDIA_ERR_PLAYLIST     /**< A playlist could not be read or lists no images.
+                                Nothing changed. */
 } media_result_t;
 
 /**
@@ -118,6 +134,12 @@ extern int media_is_present(media_kind_t kind, int id);
  *
  * Calls the driver's mount, which reports the change (media_changed()).
  * A NULL or empty path ejects.
+ *
+ * Starts a new series, unless the drive kept its previous disk.
+ *
+ * Beige: an .m3u playlist mounts its first image and becomes the drive's
+ * playlist (media_playlists), which the frontend goes on with. A "wp://"
+ * prefix of the playlist goes for that image.
  *
  * @param kind   Drive kind.
  * @param id     Drive number.
@@ -160,6 +182,80 @@ extern media_result_t media_eject(media_kind_t kind, int id);
  *         MEDIA_ERR_NO_DEVICE.
  */
 extern media_result_t media_reload(media_kind_t kind, int id);
+
+/**
+ * @brief Mounts the next or previous image of a drive's series.
+ *
+ * With the prefix and write protection the series was mounted with. Reads
+ * the directory again first (media_refresh_series()).
+ *
+ * The position in the series moves even if the image can't be mounted, so
+ * that the next call goes past it.
+ *
+ * @param kind   Drive kind.
+ * @param id     Drive number.
+ * @param dir    Positive for the next image, negative for the previous one.
+ * @param status As for media_mount().
+ * @return As for media_mount(), or MEDIA_ERR_NO_ADJACENT if there is no such
+ *         image.
+ */
+extern media_result_t media_step(media_kind_t kind, int id, int dir, media_status_t *status);
+
+/**
+ * @brief Copies the path of the image media_step() would mount.
+ *
+ * From the series as it was last read; media_refresh_series() reads it
+ * again.
+ *
+ * @param kind Drive kind.
+ * @param id   Drive number.
+ * @param dir  Positive for the next image, negative for the previous one.
+ * @param buf  Receives the path, without any prefix and always terminated;
+ *             empty if there is none.
+ * @param size Size of buf; MAX_IMAGE_PATH_LEN is always enough.
+ * @return Non-zero if there is one.
+ */
+extern int media_get_adjacent(media_kind_t kind, int id, int dir, char *buf, size_t size);
+
+/**
+ * @brief Reads the series of a drive again from the directory.
+ *
+ * Finds images that were added, removed or renamed. Only the series
+ * changes: nothing is mounted or announced. It stays as it is if the
+ * directory can't be read or the image at the current position is gone.
+ *
+ * @param kind Drive kind.
+ * @param id   Drive number.
+ */
+extern void media_refresh_series(media_kind_t kind, int id);
+
+/**
+ * @brief Finds the image to load for a path, before the drives are set up.
+ *
+ * For the command line: the caller puts the image into the drive's settings,
+ * from which the driver loads it later. A playlist becomes the drive's, as
+ * with media_mount(). Nothing is mounted or announced.
+ *
+ * @param kind Drive kind.
+ * @param id   Drive number.
+ * @param path Image or .m3u path, as for media_mount().
+ * @param buf  Receives the image path, with any prefix. May be the drive's own.
+ * @param size Size of buf.
+ * @return Non-zero if done; zero, without any change, if a playlist can't be
+ *         read or lists no images, or for an unknown kind or id.
+ */
+extern int media_prepare(media_kind_t kind, int id, const char *path, char *buf, size_t size);
+
+/**
+ * @brief Forgets the series of a drive.
+ *
+ * For when the image was replaced without media_mount(). The next use makes
+ * a new one from the image that is in the drive then.
+ *
+ * @param kind Drive kind.
+ * @param id   Drive number.
+ */
+extern void media_reset_series(media_kind_t kind, int id);
 
 /**
  * @brief Copies the path of the image in a drive.
@@ -208,18 +304,26 @@ extern int media_is_write_protected(media_kind_t kind, int id);
  */
 extern void media_changed(media_kind_t kind, int id);
 
+typedef struct {
+    uint32_t bits[MEDIA_CHANGE_WORDS];
+} media_changes_t;
+
 /**
  * @brief Takes the drives of a kind that changed since the last call.
  *
- * For frontends, on UI_NOTIFY_MEDIA. Reads and clears in one atomic step,
- * so a change made meanwhile is announced again.
+ * For frontends, on UI_NOTIFY_MEDIA. Each word is read and cleared
+ * atomically so concurrent changes are not lost.
  *
  * @param kind Drive kind.
- * @return A mask with bit n set if drive n changed.
+ * @return The set of drives to check with media_was_changed().
  */
-extern uint32_t media_take_changed(media_kind_t kind);
+extern media_changes_t media_take_changed(media_kind_t kind);
 
-#define MEDIA_DRIVES_MAX 32 /**< The most drives of one kind (a bit each in media_take_changed()). */
+static inline int
+media_was_changed(const media_changes_t *changes, int id)
+{
+    return (id >= 0) && (id < MEDIA_MAX_DRIVES) && (changes->bits[id / 32] & (1u << (id % 32)));
+}
 
 /**
  * @brief The playlist loaded for a drive.
@@ -232,7 +336,7 @@ typedef struct {
     int  pos;                      /**< The current image, from 0. */
 } media_playlist_t;
 
-extern media_playlist_t media_playlists[MEDIA_KIND_MAX][MEDIA_DRIVES_MAX];
+extern media_playlist_t media_playlists[MEDIA_KIND_MAX][MEDIA_MAX_DRIVES];
 
 /**
  * @brief What media.c needs from the driver of a kind of drive.

@@ -913,11 +913,9 @@ i8018x_pcb_write_word(struct i8018x_pcb_t *dev, uint16_t off, uint16_t val)
         if (!(val & I8018X_TMR_CON_INH))
             val = (uint16_t) ((val & ~I8018X_TMR_CON_EN) | (dev->regs[off / 2] & I8018X_TMR_CON_EN));
 
-        /* MC belongs to the counter: hardware sets it, and a control write
-           must carry the old bit through (270788-001 section 6.1). */
-        val = (uint16_t) ((val & ~I8018X_TMR_CON_MC) |
-                          (dev->regs[off / 2] & I8018X_TMR_CON_MC));
-
+        /* MC is writable: a control write with it clear is how software
+           acknowledges the maximum count, which hardware never clears
+           on its own (210451-002 page 25). */
         val &= (uint16_t) ~(I8018X_TMR_CON_INH | I8018X_TMR_CON_RIU);
         break;
     }

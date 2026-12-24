@@ -1055,8 +1055,9 @@ scat_out(uint16_t port, uint8_t val, void *priv)
                 case SCAT_POWER_MANAGEMENT:
                     /* 82C235: bit 7 sleep enable, bit 6 AUX parity disable, bits 3-2 run and
                        1-0 sleep PROCCLK divisors, the rest reserved (82C235 data book, p. 68).
-                       Stored only: the clock divisors and sleep mode aren't modelled. */
-                    val &= (dev->regs[SCAT_VERSION] & 0xf0) == 0 ? 0xcf : 0x60;
+                       The run divisor (off, 2, 4, 8) slows the CPU; sleep mode isn't modelled. */
+                    val &= (dev->regs[SCAT_VERSION] & 0xf0) == 0 ? 0xcf : 0x6c;
+                    cpu_set_clock_divider(1 << ((val & 0x0c) >> 2));
                     reg_valid = 1;
                     break;
 

@@ -43,7 +43,7 @@ typedef struct codegen_link_slot_t {
     uintptr_t    xlat;        /*(virt >> 12) * 8, the entry's offset in readlookup2, compared when paging is on*/
     uintptr_t    xlat_val;    /*readlookup2[virt >> 12], never (int)-1*/
     uint8_t    **mem_exec;    /*&_mem_exec[phys >> MEM_GRANULARITY_BITS]*/
-    uint32_t    *hash;        /*&codeblock_hash[HASH(phys)]*/
+    uint32_t    *hash;        /*&codeblock_hash[BLOCK_HASH(phys, status)]*/
 #if defined(__aarch64__) || defined(_M_ARM64)
     /*Fits 16 bits there (BLOCK_SIZE 0x10000); the arm64 routine loads it with
       the three fields after it as one word*/
@@ -122,8 +122,8 @@ extern uint16_t codegen_link_site_set[BLOCK_SIZE * CODEGEN_LINK_SLOTS];
   linked entry keeps the one it has, since the link routine's X0/RCX is the
   exit's slot, not &cpu_state + 128. The prologues check it.*/
 #if defined(__aarch64__) || defined(_M_ARM64)
-/*Six STPs and SUB X29, X0, #128*/
-#    define CODEGEN_LINK_ENTRY_OFFSET 28
+/*Ten register pair stores and SUB X29, X0, #128*/
+#    define CODEGEN_LINK_ENTRY_OFFSET 44
 #elif defined(_WIN64)
 /*Eight pushes, MOV RBP, RCX, the frame and the XMM6/XMM7 saves*/
 #    define CODEGEN_LINK_ENTRY_OFFSET 31

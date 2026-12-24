@@ -110,6 +110,7 @@ add_library(vid OBJECT
     vid_hercules_incolor.c
 
     # Other early CGA-era cards
+    vid_mindset.c
     vid_3270pc.c
     vid_genius.c
     vid_cyrix_gxm.c
@@ -121,7 +122,12 @@ add_library(vid OBJECT
     # NEC PC-9801 dual GDC / GRCG / EGC
     vid_upd7220.c
     vid_pc98_core.c
+    vid_pc98_cg.c
+    vid_egc.c
+    vid_pegc.c
+    vid_pc98_render.c
     vid_pc98.c
+    vid_ga1280a.c
     vid_pc98_wab.c
     vid_wy700.c
 
@@ -257,6 +263,10 @@ add_library(vid OBJECT
     vid_mga_rrg.c
     vid_zr36060.c
 
+    # NeoMagic
+    vid_neomagic.c
+    vid_dstn.c
+
     # NVidia core
     nv/nv_base.c
 
@@ -346,9 +356,12 @@ add_library(vid OBJECT
 
     # Generic
     vid_bochs_vbe.c
+    char_lcd.c
     vid_hd44780.c
     vid_tandy_vis.c
 )
+
+set_source_files_properties(vid_dstn.c PROPERTIES COMPILE_DEFINITIONS DSTN_THREADS)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
     target_include_directories(vid PRIVATE /usr/local/include)

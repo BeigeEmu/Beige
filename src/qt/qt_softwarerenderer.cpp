@@ -143,6 +143,21 @@ SoftwareRenderer::onBlit(int buf_idx, int x, int y, int w, int h)
                    .toAlignedRect());
     }
 
+    if (r_monitor->mon_screenshots || r_monitor->mon_screenshots_clipboard)
+        takeScreenshots();
+}
+
+void
+SoftwareRenderer::takeScreenshots()
+{
+    /* Render directly at device resolution. In an unscaled window the
+       picture can be a pixel or two smaller than the rounded widget. */
+    QImage image(unscaled ? destination.size() : output_size, QImage::Format_RGB32);
+    image.setDevicePixelRatio(pixelRatio);
+    image.fill(Qt::black);
+    RendererCommon::parentWidget->render(&image);
+    image.setDevicePixelRatio(1.0);
+
     if (r_monitor->mon_screenshots) {
         char path[1024];
         char fn[256];
@@ -162,30 +177,10 @@ SoftwareRenderer::onBlit(int buf_idx, int x, int y, int w, int h)
         plat_tempfile(fn, NULL, (char *) ".png");
         strcat(path, fn);
 
-        qreal win_scale = util::screenOfWidget(this)->devicePixelRatio();
-        QSize qs = RendererCommon::parentWidget->size();
-        QPixmap pixmap(RendererCommon::parentWidget->size());
-        RendererCommon::parentWidget->render(&pixmap);
-        QImage image;
-        if (win_scale == 1.0)
-            image = pixmap.toImage();
-        else
-            image = pixmap.toImage().scaled(qs * win_scale, Qt::IgnoreAspectRatio,
-                                            Qt::SmoothTransformation);
         image.save(path, "png");
         r_monitor->mon_screenshots--;
     }
     if (r_monitor->mon_screenshots_clipboard) {
-        qreal win_scale = util::screenOfWidget(this)->devicePixelRatio();
-        QSize qs = RendererCommon::parentWidget->size();
-        QPixmap pixmap(RendererCommon::parentWidget->size());
-        RendererCommon::parentWidget->render(&pixmap);
-        QImage image;
-        if (win_scale == 1.0)
-            image = pixmap.toImage();
-        else
-            image = pixmap.toImage().scaled(qs * win_scale, Qt::IgnoreAspectRatio,
-                                            Qt::SmoothTransformation);
         util::copyImageToClipboard(image);
         r_monitor->mon_screenshots_clipboard--;
     }

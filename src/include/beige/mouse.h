@@ -100,6 +100,7 @@ extern const device_t mouse_elo_device;
 /* The IBM 7690 optical touch panel at interface-adapter ports F300h-F303h. */
 extern const device_t mouse_ibm7690_touch_device;
 extern const device_t mouse_cga_lightpen_device;
+extern const device_t mouse_ega_lightpen_device;
 #endif
 
 extern int             mouse_both_enabled(void);
@@ -135,6 +136,7 @@ extern int             tablet_take_pressed(void);
 extern void            mouse_set_sample_rate(double new_rate);
 extern void            mouse_update_sample_rate(void);
 extern void            mouse_set_buttons(int buttons);
+extern void            tablet_set_buttons(int buttons);
 extern void            mouse_get_abs_coords(double *x_abs, double *y_abs);
 extern void            mouse_process(void);
 extern void            mouse_set_poll_ex(int (*poll_ex)(void*), void *arg);

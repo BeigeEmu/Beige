@@ -26,7 +26,6 @@ VMManagerClassicListViewDelegate::VMManagerClassicListViewDelegate(QObject *pare
     , m_ptr(new VMManagerClassicListViewDelegateStyle)
 {
     default_icon = QIcon(":/settings/qt/icons/Beige-gray.ico");
-    stop_icon    = QApplication::style()->standardIcon(QStyle::SP_MediaStop);
     running_icon = QIcon(":/menuicons/qt/icons/run.ico");
     stopped_icon = QIcon(":/menuicons/qt/icons/acpi_shutdown.ico");
     paused_icon  = QIcon(":/menuicons/qt/icons/pause.ico");

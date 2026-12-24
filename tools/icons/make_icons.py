@@ -61,6 +61,16 @@ def host_of(disc):
     return draw
 
 
+def playlist_of(dev):
+    """A list of disk images: the medium in front of a page of lines."""
+    def draw(c):
+        g.page(c, 12, 2, 18, 24)
+        for y in (9, 13, 17, 21):
+            c.rect(15.5, y, 11, 1.6, 0.6, fill=(P["blue"], P["blue_d"]), width=0)
+        dev(c.sub(0, 13, 0.58))
+    return draw
+
+
 def speaker_of(disc, muted):
     def draw(c):
         disc(c.sub(0, 0, 0.86))
@@ -126,6 +136,9 @@ ICON_SET = {
     # media
     "floppy_35": g.floppy_35, "floppy_525": g.floppy_525,
     "floppy_35_image": image_of(g.floppy_35), "floppy_525_image": image_of(g.floppy_525),
+    "floppy_35_folder": folder_of(g.floppy_35), "floppy_525_folder": folder_of(g.floppy_525),
+    "floppy_35_host": host_of(g.floppy_35), "floppy_525_host": host_of(g.floppy_525),
+    "floppy_35_playlist": playlist_of(g.floppy_35), "floppy_525_playlist": playlist_of(g.floppy_525),
     "floppy_disabled": disabled_of(g.floppy_35),
     "cdrom": g.cdrom, "cdrom_image": image_of(g.cdrom), "cdrom_disabled": disabled_of(g.cdrom),
     "cdrom_folder": folder_of(g.cdrom), "cdrom_host": host_of(g.cdrom),
@@ -133,11 +146,13 @@ ICON_SET = {
     "dvdrom": g.dvdrom, "dvdrom_image": image_of(g.dvdrom), "dvdrom_folder": folder_of(g.dvdrom),
     "dvdrom_host": host_of(g.dvdrom), "dvdrom_unmute": speaker_of(g.dvdrom, False),
     "hard_disk": g.hard_disk,
-    "zip": g.zip_disk, "zip_image": image_of(g.zip_disk),
-    "jaz": g.jaz, "jaz_image": image_of(g.jaz),
-    "syquest": g.syquest, "syquest_image": image_of(g.syquest),
+    "zip": g.zip_disk, "zip_image": image_of(g.zip_disk), "zip_folder": folder_of(g.zip_disk),
+    "jaz": g.jaz, "jaz_image": image_of(g.jaz), "jaz_folder": folder_of(g.jaz),
+    "syquest": g.syquest, "syquest_image": image_of(g.syquest), "syquest_folder": folder_of(g.syquest),
     "rdisk": g.rdisk, "rdisk_image": image_of(g.rdisk), "rdisk_disabled": disabled_of(g.rdisk),
+    "rdisk_folder": folder_of(g.rdisk),
     "mo": g.mo, "mo_image": image_of(g.mo), "mo_disabled": disabled_of(g.mo),
+    "mo_folder": folder_of(g.mo),
     "tape": g.tape, "tape_image": image_of(g.tape), "tape_disabled": disabled_of(g.tape),
     "cassette": g.cassette, "cassette_image": image_of(g.cassette),
     "cartridge": g.cartridge, "cartridge_image": image_of(g.cartridge),

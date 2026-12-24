@@ -156,6 +156,7 @@ enum {
 #define MACH64_FLAG_RAGELT  (1 << 25) /* Beige: Rage LT Pro, the mobile Rage Pro: LCD registers, shadow and second CRTC, power management */
 #define MACH64_FLAG_GD      (1 << 27) /* The Rage Pro's AGP 1x-only BGA package, PCI ID GD (4744h); upstream's bit 23 is Beige's RAGE2 */
 #define MACH64_FLAG_AIW     (1 << 28) /* Beige: an All-in-Wonder board, its tuner, decoder and capture (vid_ati_aiw.c) */
+#define MACH64_FLAG_INTJMP  (1 << 29) /* the board has a jumper for the PCI interrupt (upstream's bit 27 is Beige's GD) */
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
 /* Beige: the Rage LT Pro card's PLL reference, a 29.498928 MHz crystal (as
@@ -206,7 +207,7 @@ typedef struct mach64_t {
     int     isa_irq_raised;
 
     uint8_t on_board;
-    uint8_t no_int; /* Beige: MACH64_FLAG_NO_INT */
+    uint8_t no_int; /* no interrupt pin: MACH64_FLAG_NO_INT, or the jumper of MACH64_FLAG_INTJMP */
     uint8_t rage2c;  /* Rage IIC: shared bus master, without Pro setup/AGP textures */
     uint8_t ragepro; /* Beige: 3D Rage Pro identity, setup engine and bus master */
     uint8_t gd;      /* Rage Pro GD: the AGP 1x-only BGA part (4744h) */
@@ -744,6 +745,35 @@ static inline int
 mach64_has_busmaster(const mach64_t *mach64)
 {
     return mach64->rage2c || mach64->ragepro;
+}
+
+/* The 3D Rage II family: the GT-B core without the Rage Pro's setup engine
+   (the Rage II, II+, II+DVD and IIC). How it draws a pixel (blending,
+   dithering, alpha, saturation, texturing, scaling), its coordinate and
+   scissor fields and its register quirks are those measured on a real
+   RAGE II+DVD (1002:4755 rev 9Ah) and a PCI RAGE IIC (1002:4756 rev 7Ah)
+   (86Box issues #9951 and #10230). */
+static inline int
+mach64_rage2_family(const mach64_t *mach64)
+{
+    return (mach64->type == MACH64_GTB) && !mach64->ragepro;
+}
+
+/* Beige: whether the horizontal scissors are 13 bits signed: the Rage II, II+
+   and II+DVD. The IIC keeps 14 (see mach64_3d_sc_x_bits()). */
+static inline int
+mach64_sc_x_13bit(const mach64_t *mach64)
+{
+    return mach64_rage2_family(mach64) && !mach64->rage2c;
+}
+
+/* On a real II+DVD and PCI IIC DST_WIDTH and DST_HEIGHT read back what was
+   last written to DST_BRES_LNTH: the width its bits 14:0, the height its
+   bits 30:16. The DST_HEIGHT_WIDTH value a DST_BRES_LNTH write leaves. */
+static inline uint32_t
+mach64_rage2_bres_lnth_size(uint32_t lnth)
+{
+    return ((lnth & 0x7fff) << 16) | ((lnth >> 16) & 0x7fff);
 }
 
 /* The command FIFO's entries. The II+ has 48, the IIC has 128; the Pro's

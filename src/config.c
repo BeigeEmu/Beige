@@ -20,7 +20,8 @@
  *          Copyright 2017-2019 Fred N. van Kempen.
  *          Copyright 2018-2019 David Hrdlička.
  *          Copyright 2021      Andreas J. Reichel.
- *          Copyright 2021-2025 Jasmine Iwanek.
+ *          Copyright 2021-2026 Jasmine Iwanek.
+ *          Copyright 2026      Marcos Alves.
  *
  * NOTE:    Forcing config files to be in Unicode encoding breaks
  *          it on Windows XP, and possibly also Vista. Use the
@@ -525,6 +526,8 @@ load_monitor(ini_section_t section, monitor_settings_t *settings)
                &settings->mon_window_w, &settings->mon_window_h);
         settings->mon_window_maximized = !!ini_section_get_int(section, "window_maximized", 0);
     }
+    /* Whether a window is shown is not part of its remembered geometry. */
+    settings->mon_window_hidden = !!ini_section_get_int(section, "window_hidden", 0);
 }
 
 monitor_settings_t *
@@ -621,13 +624,18 @@ load_monitor_section(const char *name, ini_section_t section)
 }
 
 /* Load "Machine" section. */
+#define CONFIG_UNSUPPORTED_SHOWN 5
 /* What the configuration names that this build does not have: going on
    loads something else in its place (the first machine, or nothing for a
-   card), and saving the configuration then loses what it named. */
-#define CONFIG_UNSUPPORTED_SHOWN 5
+   card), and saving the configuration then loses what it named previously. */
 static ui_unsupported_hardware_t config_unsupported_list[CONFIG_UNSUPPORTED_SHOWN + 1];
-static int  config_unsupported_count   = 0;
 static int  config_unsupported_machine = 0;
+static int  config_unsupported_count   = 0;
+
+/* Keep the old machine name in the configuration until NVR migration succeeds. */
+static int  machine_migration_pending = 0;
+static int  machine_migration_target = -1;
+static char machine_migration_from[128];
 
 static void
 config_unsupported(int kind, const char *name)
@@ -665,15 +673,82 @@ config_ask_unsupported(void)
 static int  load_image_file(char *dest, char *p, uint8_t *ui_wp);
 static void save_image_file(char *cat, char *var, char *src);
 
+static int
+nvr_name_matches(const char *fn, const char *name)
+{
+    size_t len = strlen(name);
+
+    return !strncmp(fn, name, len) && ((fn[len] == '.') || (fn[len] == '_'));
+}
+
+static int
+nvr_name_matches_other_machine(const char *fn, const char *old_name)
+{
+    int i;
+
+    for (i = 0; i < machine_count(); i++) {
+        const char *name = machines[i].internal_name;
+
+        if ((name == NULL) || !strcmp(name, old_name))
+            continue;
+        if (nvr_name_matches(fn, name))
+            return 1;
+    }
+
+    return 0;
+}
+
+static int
+nvr_copy_file(char *old_fn, char *new_fn)
+{
+    size_t  n;
+    FILE    *f, *g;
+    int     ok = 1;
+    uint8_t buf[4096];
+
+    f = nvr_fopen(old_fn, "rb");
+    if (f == NULL)
+        return -1;
+
+    /* Overwrite any existing file with the new name. */
+    g = nvr_fopen(new_fn, "wb");
+    if (g == NULL) {
+        fclose(f);
+        return -1;
+    }
+
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (fwrite(buf, 1, n, g) != n) {
+            ok = 0;
+            break;
+        }
+    }
+    if (ferror(f))
+        ok = 0;
+
+    fclose(f);
+    if (fclose(g) != 0)
+        ok = 0;
+
+    if (!ok) {
+        remove(nvr_path(new_fn));
+        return -1;
+    }
+
+    /* Remove the legacy file after it has been copied successfully. */
+    remove(nvr_path(old_fn));
+
+    return 1;
+}
+
 static void
 load_machine(void)
 {
     ini_section_t cat = ini_find_section(config, "Machine");
-    const char   *p;
     const char   *migrate_from = NULL;
+    const char   *p;
     int           c;
     int           i;
-    int           j;
     int           speed;
     double        multi;
 
@@ -704,8 +779,11 @@ load_machine(void)
         { .old = "gw2kvenus", .new = "vs440fx", .new_bios = "gw2kvenus" },
         { .old = "lgibmx7g", .new = "ms6119", .new_bios = "lgibmx7g" },
         { .old = "apas3", .new = "vim863s", .new_bios = NULL },
+        { .old = "ibmps2_m80", .new = "ibmps2_m80_type2", .new_bios = NULL },
         { 0 }
     };
+
+    machine_migration_pending = 0;
 
     p = ini_section_get_string(cat, "machine", NULL);
     if (p != NULL) {
@@ -740,37 +818,43 @@ load_machine(void)
 
     /* Copy NVR files when migrating a machine to a new NVR name. */
     if (migrate_from && strcmp(migrate_from, machine_get_nvr_name())) {
-        char old_fn[256];
-        c = snprintf(old_fn, sizeof(old_fn), "%s.", migrate_from);
-        char new_fn[256];
-        i = snprintf(new_fn, sizeof(new_fn), "%s.", machine_get_nvr_name());
+        const char *new_nvr = machine_get_nvr_name();
+        size_t      old_len = strlen(migrate_from);
+        int         new_extends_old;
+        int         nvr_ok = 1;
+
+        /* If the new name extends the old one with a delimiter, files
+           already using the new name also match the old prefix. */
+        new_extends_old = !strncmp(new_nvr, migrate_from, old_len) &&
+                          ((new_nvr[old_len] == '.') || (new_nvr[old_len] == '_'));
 
         /* Iterate through NVR files. */
         DIR *dirp = opendir(nvr_path("."));
         if (dirp) {
             struct dirent *entry;
             while ((entry = readdir(dirp))) {
-                /* Check if this file corresponds to the old name. */
-                if (strncmp(entry->d_name, old_fn, c))
+                char new_fn[512];
+
+                /* Match both <name>.* (e.g. .nvr/.bin) and <name>_* (e.g.
+                   _sec.nvr, _apc.nvr, _eisa.nvr, _modem_0.nvr). */
+                if (!nvr_name_matches(entry->d_name, migrate_from))
+                    continue;
+                if (nvr_name_matches_other_machine(entry->d_name, migrate_from))
+                    continue;
+                if (new_extends_old && nvr_name_matches(entry->d_name, new_nvr))
                     continue;
 
-                /* Add extension to the new name. */
-                strcpy(&new_fn[i], &entry->d_name[c]);
-
-                /* Only copy if a file with the new name doesn't already exist. */
-                FILE *g = nvr_fopen(new_fn, "rb");
-                if (g == NULL) {
-                    FILE *f = nvr_fopen(entry->d_name, "rb");
-                    g       = nvr_fopen(new_fn, "wb");
-
-                    uint8_t buf[4096];
-                    while ((j = fread(buf, 1, sizeof(buf), f)))
-                        fwrite(buf, 1, j, g);
-
-                    fclose(f);
-                }
-                fclose(g);
+                snprintf(new_fn, sizeof(new_fn), "%s%s", new_nvr, &entry->d_name[old_len]);
+                if (nvr_copy_file(entry->d_name, new_fn) < 0)
+                    nvr_ok = 0;
             }
+            closedir(dirp);
+        }
+
+        if (!nvr_ok) {
+            machine_migration_pending = 1;
+            machine_migration_target  = machine;
+            snprintf(machine_migration_from, sizeof(machine_migration_from), "%s", migrate_from);
         }
     }
 
@@ -860,6 +944,9 @@ load_machine(void)
        1 MiB underflows its extended-memory mapping and Beige exits). */
     if (mem_size < machine_get_min_ram(machine))
         mem_size = machine_get_min_ram(machine);
+
+    mem_ecc      = machine_has_flags_64(machine, MACHINE_ECC) && ini_section_get_int(cat, "mem_ecc", 0);
+    mem_ecc_rate = ini_section_get_int(cat, "mem_ecc_rate", 0);
 
     cpu_use_dynarec = !!ini_section_get_int(cat, "cpu_use_dynarec", 0);
 
@@ -1113,6 +1200,10 @@ load_input_devices(void)
             keyboard_type = KEYBOARD_TYPE_PS55;
         else if (kbd == &keyboard_ax_device)
             keyboard_type = KEYBOARD_TYPE_AX;
+        else if (kbd == &keyboard_pc98_device)
+            keyboard_type = KEYBOARD_TYPE_INTERNAL;
+        else if (kbd == &keyboard_mindset_device)
+            keyboard_type = KEYBOARD_TYPE_INTERNAL;
         else if (machine_has_bus(machine, MACHINE_BUS_PS2_PORTS))
             keyboard_type = KEYBOARD_TYPE_PS2;
         else if (machine_has_bus(machine, MACHINE_BUS_ISA16) ||
@@ -1120,6 +1211,26 @@ load_input_devices(void)
             keyboard_type = KEYBOARD_TYPE_AT;
         else
             keyboard_type = KEYBOARD_TYPE_PC_XT;
+    }
+
+    /* PC-98 keyboard layout configurations from before the host
+       keyboard mapping moved to the keyboard device section. */
+    if (machine_get_kbd_device(machine) == &keyboard_pc98_device) {
+        const device_t *machine_dev = machine_get_device(machine);
+
+        if (machine_dev != NULL) {
+            const int val = config_get_int((char *) machine_dev->name,
+                                           "host_keyboard_layout", -1);
+
+            if (val >= 0) {
+                if (config_get_string((char *) keyboard_pc98_device.name,
+                                      "host_keyboard_layout", NULL) == NULL)
+                    config_set_int((char *) keyboard_pc98_device.name,
+                                   "host_keyboard_layout", val);
+                config_delete_var((char *) machine_dev->name,
+                                  "host_keyboard_layout");
+            }
+        }
     }
 
     p = ini_section_get_string(cat, "keyboard_repeat", NULL);
@@ -1195,14 +1306,28 @@ load_input_devices(void)
 
     uint8_t gp = 0;
 
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        sprintf(temp, "joystick_%i_creative_model", js);
+        p = ini_section_get_string(cat, temp, NULL);
+        joystick_state[gp][js].creative_pad_model = CREATIVE_PAD_COBRA;
+        if (p && !strcmp(p, "gamepad_i"))
+            joystick_state[gp][js].creative_pad_model = CREATIVE_PAD_GAMEPAD_I;
+        else if (p && strcmp(p, "cobra"))
+            pclog("Unknown Creative gamepad model '%s' for joystick %i; using Cobra\n", p, js);
+    }
+
     for (int js = 0; js < joystick_get_max_joysticks(joystick_type[joy_insn]); js++) {
         sprintf(temp, "joystick_%i_nr", js);
         joystick_state[gp][js].plat_joystick_nr = ini_section_get_int(cat, temp, 0);
 
+        joystick_state[gp][js].axis_mapping_unset = 0;
+        joystick_state[gp][js].axis_mapping_type  = joystick_type[joy_insn];
         if (joystick_state[gp][js].plat_joystick_nr) {
             // --- Load Axis Mappings ---
             for (int axis_nr = 0; axis_nr < joystick_get_axis_count(joystick_type[joy_insn]); axis_nr++) {
                 sprintf(temp, "joystick_%i_axis_%i", js, axis_nr);
+                if (ini_section_get_string(cat, temp, NULL) == NULL)
+                    joystick_state[gp][js].axis_mapping_unset |= 1u << axis_nr;
                 joystick_state[gp][js].axis_mapping[axis_nr] = ini_section_get_int(cat, temp, axis_nr);
             }
 
@@ -1575,25 +1700,6 @@ load_network(void)
     }
 }
 
-/* Whether a COM port is enabled when the config doesn't say.  COM1 and COM2
- * are, except on a PC-98, where COM2 is a channel of an optional PC-9861K
- * expansion board and stays off until it is enabled.  On the PC-9821Xe10,
- * COM4 is the 2nd CCU on the mainboard, which its firmware reports whatever
- * the setting (the ITF sets bit 3 of F800:0E91h in shadow RAM, and Windows
- * 95's detection reads it), so it is on unless switched off. */
-static int
-serial_default_enabled(int c)
-{
-    if (c == 0)
-        return 1;
-    if (c == 1)
-        return !machine_has_bus(machine, MACHINE_PC98);
-    if (c == 3)
-        return machine_has_bus(machine, MACHINE_PC98) && machine_pc98_com_available(machine, 3);
-
-    return 0;
-}
-
 /* Load "Ports" section. */
 static void
 load_ports(void)
@@ -1615,9 +1721,14 @@ load_ports(void)
         ini_section_delete_var(cat, "jumpered_internal_ecp_dma");
     }
 
+    const int defaults = serial_default_ports(machine);
+    int       enabled  = 0;
+
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        com_ports[c].enabled = !!ini_section_get_int(cat, temp, serial_default_enabled(c));
+        com_ports[c].enabled = !!ini_section_get_int(cat, temp, (defaults >> c) & 1);
+        if (com_ports[c].enabled)
+            enabled |= 1 << c;
 
         /* Get old serial passthrough enable. */
         sprintf(temp, "serial%d_passthrough_enabled", c + 1);
@@ -1673,6 +1784,39 @@ load_ports(void)
         else
             p = ini_section_get_string(cat, temp, "none");
         com_ports[c].device = config_known(char_get_from_internal_name(p, DEVICE_COM), STRING_UNSUPPORTED_SERIAL, p);
+    }
+
+    p                 = ini_section_get_string(cat, "serial_board", NULL);
+    serial_board_type = p ? serial_board_get_from_internal_name(p) : serial_board_get_default(machine, enabled);
+
+    /* Beige: PC-98 configurations from before the Serial Board option fitted
+       the PC-9861K whenever COM2 or COM3 was enabled, and kept its options
+       with the machine's (Beige 0.3.9 and older). */
+    if (machine_has_bus(machine, MACHINE_PC98)) {
+        const device_t *machine_dev = machine_get_device(machine);
+
+        if ((p == NULL) && (com_ports[1].enabled || com_ports[2].enabled))
+            serial_board_type = serial_board_get_from_internal_name("pc9861k");
+
+        if (machine_dev != NULL) {
+            static const char *const old_keys[] = {
+                "pc9861k_ch2_irq", "pc9861k_ch2_baud",
+                "pc9861k_ch3_irq", "pc9861k_ch3_baud"
+            };
+            static const char *const new_keys[] = {
+                "ch2_irq", "ch2_baud", "ch3_irq", "ch3_baud"
+            };
+
+            for (int i = 0; i < 4; i++) {
+                const int val = config_get_int((char *) machine_dev->name, (char *) old_keys[i], -1);
+
+                if (val >= 0) {
+                    if (config_get_string((char *) pc9861k_device.name, (char *) new_keys[i], NULL) == NULL)
+                        config_set_int((char *) pc9861k_device.name, (char *) new_keys[i], val);
+                    config_delete_var((char *) machine_dev->name, (char *) old_keys[i]);
+                }
+            }
+        }
     }
 
     for (int c = 0; c < PARALLEL_MAX; c++) {
@@ -1763,6 +1907,12 @@ load_image_file(char *dest, char *p, uint8_t *ui_wp)
         prefix = "wp://";
         if (ui_wp != NULL)
             *ui_wp = 1;
+    } else if (strstr(p, "hsf://") == p) {
+        p += 6;
+        prefix = "hsf://";
+    } else if (strstr(p, "udf://") == p) {
+        p += 6;
+        prefix = "udf://";
     } else if ((ui_wp != NULL) && *ui_wp)
         prefix = "wp://";
 
@@ -1940,14 +2090,14 @@ load_storage_controllers(void)
     /* Backwards compatibility for single HDC and standalone tertiary/quaternary IDE from v4.2 and older. */
     const char *legacy_cards[] = { NULL, "ide_ter", "ide_qua" };
     p = ini_section_get_string(cat, "hdc", NULL);
-    for (int i = !(p || machine_has_flags(machine, MACHINE_HDC)), j = 0; i < (sizeof(legacy_cards) / sizeof(legacy_cards[0])); i++) {
+    for (int i = !(p || machine_has_flags_64(machine, MACHINE_HDC)), j = 0; i < (sizeof(legacy_cards) / sizeof(legacy_cards[0])); i++) {
         if (!legacy_cards[i] || (ini_section_get_int(cat, legacy_cards[i], 0) == 1)) {
             /* Migrate to the first available HDC slot. */
             for (; j < (sizeof(hdc_current) / sizeof(hdc_current[0])); j++) {
                 if (hdc_current[j] == -1) {
                     if (!legacy_cards[i]) {
                         if (!p) {
-                            if ((j == 0) && machine_has_flags(machine, MACHINE_HDC))
+                            if ((j == 0) && machine_has_flags_64(machine, MACHINE_HDC))
                                 hdc_current[j] = 1;
                             else
                                 hdc_current[j] = 0;
@@ -1977,7 +2127,7 @@ load_storage_controllers(void)
     /* Apply the PC-98 card compatibility check after migrating legacy HDC keys. */
     for (int c = min; c < HDC_MAX; c++) {
         if (hdc_current[c] == -1) {
-            if ((c == 0) && machine_has_flags(machine, MACHINE_HDC))
+            if ((c == 0) && machine_has_flags_64(machine, MACHINE_HDC))
                 hdc_current[c] = 1;
             else
                 hdc_current[c] = 0;
@@ -2397,11 +2547,13 @@ load_floppy_and_cdrom_drives(void)
             d = fdd_get_from_internal_name("525_2hd");
         else if (!strcmp(p, "35_2hd_ps2"))
             d = fdd_get_from_internal_name("35_2hd");
+        else if (!strcmp(p, "35_2hd_nec"))
+            d = fdd_get_from_internal_name("35_2hd_3mode");
         else
             d = fdd_get_from_internal_name(p);
         fdd_set_type(&drives[c], d);
-        if (fdd_get_type(&drives[c]) > 13)
-            fdd_set_type(&drives[c], 13);
+        if (fdd_get_type(&drives[c]) > 12)
+            fdd_set_type(&drives[c], 12);
 
         sprintf(temp, "fdd_%02i_writeprot", c + 1);
         drv->read_only = !!ini_section_get_int(cat, temp, 0);
@@ -2534,7 +2686,12 @@ load_floppy_and_cdrom_drives(void)
         /* Default values, needed for proper operation of the Settings dialog. */
         cdrom[c].mke_channel = cdrom[c].ide_channel = cdrom[c].scsi_device_id = c & 3;
 
-        if (cdrom[c].bus_type == CDROM_BUS_SONY) {
+        if (cdrom[c].bus_type == CDROM_BUS_MITSUMI) {
+            /* Older configurations omitted the type and always reported D10. */
+            if (cdrom_drive_types[cdrom_get_type(c)].bus_type != BUS_TYPE_MITSUMI)
+                cdrom_set_type(c, cdrom_get_from_internal_name(CDROM_MITSUMI_DEFAULT));
+            cdrom[c].speed = cdrom_get_speed(cdrom_get_type(c));
+        } else if (cdrom[c].bus_type == CDROM_BUS_SONY) {
             if (cdrom_drive_types[cdrom_get_type(c)].bus_type != CDROM_BUS_SONY)
                 cdrom_set_type(c, cdrom_get_from_internal_name("sony_cdu31a"));
             cdrom[c].speed = cdrom_get_speed(cdrom_get_type(c));
@@ -3327,6 +3484,8 @@ load_other_peripherals(void)
         sprintf(temp, "mcamem%d_type", c);
 
         p              = ini_section_get_string(cat, temp, "none");
+        if (!strcmp(p, "ibm_xma_mca_2mb_device")) /* its name until 2026-12-24 */
+            p = "ibm_xma_mca_2mb";
         mcamem_type[c] = config_known(mcamem_get_from_internal_name(p), STRING_UNSUPPORTED_MEMORY, p);
 
         if (!strcmp(p, "none"))
@@ -3415,10 +3574,18 @@ load_other_peripherals(void)
     {
         ini_section_t pc = ini_find_section(config, "PCMCIA");
         /* controller = 1 is fitted; which one, controller_type (none:
-           the CL-PD6722, as before there was a choice). */
-        pcmcia_enabled   = PCMCIA_CONTROLLER_NONE;
-        if (ini_section_get_int(pc, "controller", 0))
+           the CL-PD6722, as before there was a choice). A machine with a
+           controller of its own has that one unless the setting says
+           otherwise; "internal" on a machine without one is none. */
+        const int has_int = machine_get_pcmcia_device(machine) != NULL;
+        const int fitted  = ini_section_get_int(pc, "controller", -1);
+        pcmcia_enabled    = PCMCIA_CONTROLLER_NONE;
+        if (fitted > 0)
             pcmcia_enabled = pcmcia_controller_get_from_internal_name(ini_section_get_string(pc, "controller_type", "pcic_pd6722"));
+        else if ((fitted < 0) && has_int)
+            pcmcia_enabled = PCMCIA_CONTROLLER_INTERNAL;
+        if ((pcmcia_enabled == PCMCIA_CONTROLLER_INTERNAL) && !has_int)
+            pcmcia_enabled = PCMCIA_CONTROLLER_NONE;
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
             char key[32];
             sprintf(key, "socket_%c", 'a' + s);
@@ -3674,10 +3841,10 @@ config_load(void)
 
         jumpered_internal_ecp_dma = -1;
 
-        com_ports[0].enabled = 1;
-        com_ports[1].enabled = 1;
-        for (i = 2; i < (SERIAL_MAX - 1); i++)
-            com_ports[i].enabled = 0;
+        const int defaults = serial_default_ports(machine);
+        serial_board_type  = serial_board_get_default(machine, defaults);
+        for (i = 0; i < (SERIAL_MAX - 1); i++)
+            com_ports[i].enabled = (defaults >> i) & 1;
 
         lpt_ports[0].enabled = 1;
 
@@ -3697,6 +3864,8 @@ config_load(void)
         /* Unmute the CD audio on the first CD-ROM drive. */
         cdrom[0].sound_on = 1;
         mem_size          = 64;
+        mem_ecc           = 0;
+        mem_ecc_rate      = 0;
         isartc_type       = 0;
         io_board_type     = IO_BOARD_NONE;
         modem_card_type   = MODEM_CARD_NONE;
@@ -4281,6 +4450,11 @@ save_monitor_section(const char *name, const monitor_settings_t *ms)
         ini_section_delete_var(cat, "window_maximized");
     }
 
+    if (ms->mon_window_hidden)
+        ini_section_set_int(cat, "window_hidden", 1);
+    else
+        ini_section_delete_var(cat, "window_hidden");
+
     ini_delete_section_if_empty(config, cat);
 }
 
@@ -4312,7 +4486,10 @@ save_machine(void)
     ini_section_t cat = ini_find_or_create_section(config, "Machine");
     const char   *p;
 
-    p = machine_get_internal_name();
+    if (machine_migration_pending && (machine == machine_migration_target))
+        p = machine_migration_from;
+    else
+        p = machine_get_internal_name();
     ini_section_set_string(cat, "machine", p);
 
     ini_section_set_string(cat, "cpu_family", cpu_f->internal_name);
@@ -4363,6 +4540,16 @@ save_machine(void)
     /* Write the mem_size explicitly to the setttings in order to help managers
        to display it without having the actual machine table. */
     ini_section_set_int(cat, "mem_size", mem_size);
+
+    if (mem_ecc == 0)
+        ini_section_delete_var(cat, "mem_ecc");
+    else
+        ini_section_set_int(cat, "mem_ecc", mem_ecc);
+
+    if (mem_ecc_rate == 0)
+        ini_section_delete_var(cat, "mem_ecc_rate");
+    else
+        ini_section_set_int(cat, "mem_ecc_rate", mem_ecc_rate);
 
     ini_section_set_int(cat, "cpu_use_dynarec", cpu_use_dynarec);
 
@@ -4543,6 +4730,15 @@ save_input_devices(void)
     ini_section_set_string(cat, "tablet_type", tablet_get_internal_name(tablet_type));
 
     uint8_t joy_insn = 0;
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        sprintf(temp, "joystick_%i_creative_model", js);
+        if ((joystick_type[joy_insn] == joystick_get_from_internal_name("creative_cobra")) &&
+            (joystick_state[0][js].creative_pad_model == CREATIVE_PAD_GAMEPAD_I))
+            ini_section_set_string(cat, temp, "gamepad_i");
+        else
+            ini_section_delete_var(cat, temp);
+    }
+
     if (!joystick_type[joy_insn]) {
         ini_section_delete_var(cat, "joystick_type");
 
@@ -4581,7 +4777,13 @@ save_input_devices(void)
                 // --- Save Axis Mappings ---
                 for (int axis_nr = 0; axis_nr < joystick_get_axis_count(joystick_type[joy_insn]); axis_nr++) {
                     sprintf(temp, "joystick_%i_axis_%i", js, axis_nr);
-                    ini_section_set_int(cat, temp, joystick_state[gp][js].axis_mapping[axis_nr]);
+                    /* A mapping not yet picked (this slot's host pad is not
+                       present) stays out of the file, so it is picked when
+                       the pad is. */
+                    if (joystick_state[gp][js].axis_mapping_unset & (1u << axis_nr))
+                        ini_section_delete_var(cat, temp);
+                    else
+                        ini_section_set_int(cat, temp, joystick_state[gp][js].axis_mapping[axis_nr]);
                 }
 
                 // --- Save Button Mappings ---
@@ -4846,9 +5048,16 @@ save_ports(void)
     } else
         ini_section_set_int(cat, "jumpered_internal_ecp_dma", jumpered_internal_ecp_dma);
 
+    if ((serial_board_type > 0) && (serial_board_type < serial_board_get_ndev()))
+        ini_section_set_string(cat, "serial_board", serial_board_get_internal_name(serial_board_type));
+    else
+        ini_section_set_string(cat, "serial_board", "none");
+
+    const int defaults = serial_default_ports(machine);
+
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        if (com_ports[c].enabled == serial_default_enabled(c))
+        if (com_ports[c].enabled == ((defaults >> c) & 1))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_int(cat, temp, com_ports[c].enabled);
@@ -4942,6 +5151,12 @@ save_image_file(char *cat, char *var, char *src)
     if (strstr(src, "wp://") == src) {
         src    += 5;
         prefix  = "wp://";
+    } else if (strstr(src, "hsf://") == src) {
+        src    += 6;
+        prefix  = "hsf://";
+    } else if (strstr(src, "udf://") == src) {
+        src    += 6;
+        prefix  = "udf://";
     }
 
     if (strstr(src, "ioctl://") == src)
@@ -5033,7 +5248,7 @@ save_storage_controllers(void)
     for (c = 0; c < HDC_MAX; c++) {
         sprintf(temp, "hdc_%d", c + 1);
 
-        if ((c == 0) && machine_has_flags(machine, MACHINE_HDC))
+        if ((c == 0) && machine_has_flags_64(machine, MACHINE_HDC))
             def_hdc = "internal";
         else
             def_hdc = "none";
@@ -5277,6 +5492,8 @@ save_other_peripherals(void)
         ini_section_t pc = ini_find_or_create_section(config, "PCMCIA");
         if (pcmcia_enabled)
             ini_section_set_int(pc, "controller", 1);
+        else if (machine_get_pcmcia_device(machine) != NULL)
+            ini_section_set_int(pc, "controller", 0); /* not the default here */
         else
             ini_section_delete_var(pc, "controller");
         if (pcmcia_enabled > PCMCIA_CONTROLLER_PD6722)
@@ -5516,9 +5733,10 @@ save_hard_disks(void)
 
         sprintf(temp, "hdd_%02i_speed", c + 1);
         if (!hdd_is_valid(c) ||
-            ((hdd[c].bus_type != HDD_BUS_MFM) && (hdd[c].bus_type != HDD_BUS_ESDI) &&
-            (hdd[c].bus_type != HDD_BUS_IDE) && (hdd[c].bus_type != HDD_BUS_SCSI) &&
-            (hdd[c].bus_type != HDD_BUS_ATAPI) && (hdd[c].bus_type != HDD_BUS_LPT)))
+            ((hdd[c].bus_type != HDD_BUS_MFM) && (hdd[c].bus_type != HDD_BUS_XTA) &&
+             (hdd[c].bus_type != HDD_BUS_ESDI) && (hdd[c].bus_type != HDD_BUS_IDE) &&
+             (hdd[c].bus_type != HDD_BUS_SCSI) && (hdd[c].bus_type != HDD_BUS_ATAPI) &&
+             (hdd[c].bus_type != HDD_BUS_LPT)))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp, hdd_preset_get_internal_name(hdd[c].speed_preset));
@@ -5579,9 +5797,7 @@ save_floppy_and_cdrom_drives(void)
                                    fdd_get_internal_name(fdd_get_type(&drives[c])));
 
         sprintf(temp, "fdd_%02i_fn", c + 1);
-        if (drv->folder_image)
-            ini_section_delete_var(cat, temp);
-        else if (strlen(drv->image_path) == 0 || strstr(drv->image_path, "ioctl://") != NULL) {
+        if (strlen(drv->image_path) == 0 || strstr(drv->image_path, "ioctl://") != NULL) {
             ini_section_delete_var(cat, temp);
 
             drv->read_only = 0;
@@ -5678,7 +5894,7 @@ save_floppy_and_cdrom_drives(void)
 
         sprintf(temp, "cdrom_%02i_type", c + 1);
         char *tn = cdrom_get_internal_name(cdrom_get_type(c));
-        if ((cdrom[c].bus_type == 0) || (cdrom[c].bus_type == CDROM_BUS_MITSUMI) || !strcmp(tn, "86cd"))
+        if ((cdrom[c].bus_type == 0) || !strcmp(tn, "86cd"))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp, tn);
@@ -5818,7 +6034,7 @@ save_other_removable_devices(void)
             ini_section_set_string(cat, temp, hdd_lpt_bridge_get_internal_name(rdisk_drives[c].lpt_bridge));
 
         sprintf(temp, "rdisk_%02i_image_path", c + 1);
-        if ((rdisk_drives[c].bus_type == 0) || (strlen(rdisk_drives[c].image_path) == 0) || rdisk_drives[c].folder_image)
+        if ((rdisk_drives[c].bus_type == 0) || (strlen(rdisk_drives[c].image_path) == 0))
             ini_section_delete_var(cat, temp);
         else
             save_image_file(cat, temp, rdisk_drives[c].image_path);
@@ -5867,7 +6083,7 @@ save_other_removable_devices(void)
         }
 
         sprintf(temp, "mo_%02i_image_path", c + 1);
-        if ((mo_drives[c].bus_type == 0) || (strlen(mo_drives[c].image_path) == 0) || mo_drives[c].folder_image)
+        if ((mo_drives[c].bus_type == 0) || (strlen(mo_drives[c].image_path) == 0))
             ini_section_delete_var(cat, temp);
         else
             save_image_file(cat, temp, mo_drives[c].image_path);

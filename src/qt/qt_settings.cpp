@@ -40,6 +40,7 @@ extern "C" {
 #include <beige/hdc.h>
 #include <beige/sound.h>
 #include <beige/scsi.h>
+#include <beige/cdrom_interface.h>
 #include <beige/pcmcia.h>
 #include <beige/scsi_device.h>
 #include <beige/hdc_ide.h>
@@ -51,6 +52,7 @@ extern "C" {
 #include <beige/fdc_ext.h>
 #include <beige/mem.h>
 #include <beige/usb.h>
+#include <beige/gameport.h>
 }
 
 #include <QStackedWidget>
@@ -115,13 +117,9 @@ Settings::Settings(QWidget *parent)
     : PagedDialog(tr("Settings"), QSize(720, 472), settingsPages, parent)
 {
     Settings::settings = this;
-    setFitCurrentPage(true);
 
     Harddrives::busTrackClass = new SettingsBusTracking;
 
-    /* Only the Machine page is built now. The others are built when first
-       shown, or all at once on OK, so opening the dialog does not build
-       every device list of every page. */
     machine            = new SettingsMachine(this);
     display            = nullptr;
     input              = nullptr;
@@ -143,6 +141,9 @@ Settings::Settings(QWidget *parent)
     connect(machine, &SettingsMachine::speedChanged, this, &Settings::updateSpeedLight);
     updateSpeedLight();
 
+    /* All pages are built before the dialog is shown, so that it opens at a
+       size that fits every one of them and does not change it between pages. */
+    ensureAllPages();
     showFirstPage();
 }
 
@@ -365,10 +366,6 @@ Settings::ensurePage(int index)
     }
 }
 
-/* OK builds every page not built yet before anything is checked or saved,
-   as when all were built on opening: each page sees the selected machine
-   and drops from its selection what that machine cannot take, and whatever
-   else it corrects in the saved configuration. */
 void
 Settings::ensureAllPages()
 {
@@ -402,6 +399,12 @@ int
 Settings::currentFdc() const
 {
     return (storageControllers != nullptr) ? storageControllers->fdcCard() : fdc_current[0];
+}
+
+int
+Settings::currentCDInterface() const
+{
+    return (storageControllers != nullptr) ? storageControllers->cdInterface() : cdrom_interface_current;
 }
 
 int
@@ -477,6 +480,14 @@ Settings::currentUsbMouse() const
     return mouse_get_device(mouse_type) == &mouse_usb_device;
 }
 
+int
+Settings::currentUsbGamepads() const
+{
+    if (input)
+        return input->usbGamepads();
+    return joystick_get_usb_device(joystick_type[0]) ? joystick_get_max_joysticks(joystick_type[0]) : 0;
+}
+
 bool
 Settings::currentUsbPortExists(int slot) const
 {
@@ -535,7 +546,7 @@ Settings::usbStateChanged()
 void
 Settings::save(int soft)
 {
-    ensureAllPages();
+    sound->listMidiDevices();
 
     machine->save(soft);
     display->save(soft);
@@ -555,7 +566,7 @@ Settings::accept()
 {
     int changed = 0;
 
-    ensureAllPages();
+    sound->listMidiDevices();
     /* A controller that cannot have the IDE channels it needs (two cards
        that can only use the legacy ports, say) will not work: ask. */
     ide_owner_t    owners[IDE_BUS_MAX];

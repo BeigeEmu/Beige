@@ -77,6 +77,17 @@ static const int16_t adpcm_step_table[89] = {
     15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
 };
 
+static void
+ad1848_irq(ad1848_t *ad1848, int level)
+{
+    if (ad1848->irq_update)
+        ad1848->irq_update(ad1848->irq_priv, level);
+    else if (level)
+        picint(1 << ad1848->irq);
+    else
+        picintc(1 << ad1848->irq);
+}
+
 void
 ad1848_setirq(ad1848_t *ad1848, int irq)
 {
@@ -98,6 +109,30 @@ ad1848_setdma2(ad1848_t *ad1848, int newdma)
     ad1848->dma2 = newdma;
 }
 
+/* On the CS4235, the internal FM goes into DAC2 (data sheet, X6/X7): it is
+   scaled by X19, muted by X6/X7 and set by DAC2's volume (I18/I19), with
+   11111 as mute. */
+static void
+ad1848_cs4235_fm_volume(ad1848_t *ad1848)
+{
+    /* X19 FMS2-FMS0; 000 and 001 are not defined, taken as 0 dB. */
+    static const double fms_db[8] = { 0.0, 0.0, 0.0, 6.0, -12.0, -6.0, 12.0, 18.0 };
+    const double        scale     = pow(10.0, fms_db[(ad1848->xregs[19] >> 4) & 0x07] / 20.0);
+
+    for (int channel = 0; channel < 2; channel++) {
+        const uint8_t dac2 = ad1848->regs[18 | channel];
+        int           vol  = 0;
+
+        if (!(ad1848->xregs[6 | channel] & 0x80) && !(dac2 & 0x80) && ((dac2 & 0x1f) != 0x1f))
+            vol = (int) (ad1848_vols_5bits_aux_gain[dac2 & 0x1f] * scale);
+
+        if (channel)
+            ad1848->fm_vol_r = vol;
+        else
+            ad1848->fm_vol_l = vol;
+    }
+}
+
 void
 ad1848_updatevolmask(ad1848_t *ad1848)
 {
@@ -106,6 +141,10 @@ ad1848_updatevolmask(ad1848_t *ad1848)
     else
         ad1848->wave_vol_mask = 0x3f;
     ad1848_log("AD1848: updatevolmask(%02X)\n", ad1848->wave_vol_mask);
+
+    /* The hardware configuration sets X6/X7 and X19 on the CS4235. */
+    if (ad1848->type == AD1848_TYPE_CS4235)
+        ad1848_cs4235_fm_volume(ad1848);
 }
 
 /* Beige: a DAC sample through the DAC attenuation (I6/I7). The CS4236B's 7-bit
@@ -619,6 +658,8 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
                         if (ad1848->type >= AD1848_TYPE_CS4235) {
                             if (ad1848->xregs[18] & 0x20)              /* AUX1 remapping */
                                 ad1848->regs[ad1848->index & 3] = val; /* also controls AUX1 on registers 2 and 3 */
+                            ad1848->regs[ad1848->index] = val;         /* DAC2 volume, with the FM in it */
+                            ad1848_cs4235_fm_volume(ad1848);
                         } else {
                             temp = 0;
                             if ((ad1848->xregs[4] & 0x14) == 0x14) {          /* FM remapping */
@@ -690,18 +731,21 @@ ad1848_write(uint16_t addr, uint8_t val, void *priv)
                                 }
                                 break;
 
-                            case 6:
-                                if (val & 0x80)
-                                    ad1848->fm_vol_l = 0;
-                                else
-                                    ad1848->fm_vol_l = ad1848_vols_7bits[val & 0x3f];
+                            case 6 ... 7:
+                                if (ad1848->type >= AD1848_TYPE_CS4235) {
+                                    /* FM mute only */
+                                    ad1848->xregs[ad1848->xindex] = val;
+                                    ad1848_cs4235_fm_volume(ad1848);
+                                } else
+                                    ad1848_set_fm_volume(ad1848, ad1848->xindex & 1, val, 1);
                                 break;
 
-                            case 7:
-                                if (val & 0x80)
-                                    ad1848->fm_vol_r = 0;
-                                else
-                                    ad1848->fm_vol_r = ad1848_vols_7bits[val & 0x3f];
+                            case 19:
+                                if (ad1848->type >= AD1848_TYPE_CS4235) {
+                                    /* FM volume scaling */
+                                    ad1848->xregs[19] = val;
+                                    ad1848_cs4235_fm_volume(ad1848);
+                                }
                                 break;
 
                             case 11:
@@ -758,7 +802,7 @@ readonly_x:
                     val = ad1848->regs[24] & ((val & 0x70) | 0x0f);
                     if (!(val & 0x70)) {
                         ad1848->status &= 0xfe;
-                        picintc(1 << ad1848->irq);
+                        ad1848_irq(ad1848, 0);
                     }
                     break;
 
@@ -821,7 +865,7 @@ readonly_i:
         case 2:
             /* A status write acknowledges the interrupt and deasserts INT. */
             if (ad1848->status & 0x01)
-                picintc(1 << ad1848->irq);
+                ad1848_irq(ad1848, 0);
             ad1848->status &= 0xfe;
             ad1848->regs[24] &= 0x0f;
             break;
@@ -1248,9 +1292,9 @@ ad1848_input_poll(void *priv)
                 ad1848->regs[24] |= 0x20;
             }
             if (ad1848->regs[10] & 2)
-                picint(1 << ad1848->irq);
+                ad1848_irq(ad1848, 1);
             else
-                picintc(1 << ad1848->irq);
+                ad1848_irq(ad1848, 0);
         }
 
         if (!(ad1848->adpcm_pos & 7)) { /* ADPCM counts down every 4 bytes */
@@ -1411,9 +1455,9 @@ ad1848_pio_poll(void *priv)
                     ad1848->regs[24] |= 0x10;
                 }
                 if (ad1848->regs[10] & 2)
-                    picint(1 << ad1848->irq);
+                    ad1848_irq(ad1848, 1);
                 else
-                    picintc(1 << ad1848->irq);
+                    ad1848_irq(ad1848, 0);
             }
         }
     } else {
@@ -1517,6 +1561,11 @@ ad1848_poll(void *priv)
         else
             ad1848->out_r = ad1848_dac_vol(ad1848->out_r, ad1848->regs[7] & ad1848->wave_vol_mask);
 
+        if (!(ad1848->adpcm_pos & 7)) { /* ADPCM counts down every 4 bytes */
+            if (ad1848->type != AD1848_TYPE_INTERWAVE || !ad1848->iw_mode3 || (ad1848->iw_mode3 && !(ad1848->regs[16] & 0x10)))
+                ad1848->count--;
+        }
+
         if (ad1848->count < 0) {
             ad1848->count     = ad1848->regs[15] | (ad1848->regs[14] << 8);
             ad1848->adpcm_pos = 0;
@@ -1525,14 +1574,9 @@ ad1848_poll(void *priv)
                 ad1848->regs[24] |= 0x10;
             }
             if (ad1848->regs[10] & 2)
-                picint(1 << ad1848->irq);
+                ad1848_irq(ad1848, 1);
             else
-                picintc(1 << ad1848->irq);
-        }
-
-        if (!(ad1848->adpcm_pos & 7)) { /* ADPCM counts down every 4 bytes */
-            if (ad1848->type != AD1848_TYPE_INTERWAVE || !ad1848->iw_mode3 || (ad1848->iw_mode3 && !(ad1848->regs[16] & 0x10)))
-                ad1848->count--;
+                ad1848_irq(ad1848, 0);
         }
     } else {
         ad1848->out_l = ad1848->out_r = 0;
@@ -1550,7 +1594,7 @@ cs4231a_irq_poll(void *priv)
 
     if (ad1848->irq_timer_count < 0) {
         ad1848_log("Firing timer IRQ\n");
-        picint(1 << ad1848->irq);
+        ad1848_irq(ad1848, 1);
         ad1848_log("Setting timer interrupt bit in I24\n");
         ad1848->regs[24] |= 0x40;
         ad1848_log("Setting global interrupt bit in Status\n");
@@ -1639,6 +1683,35 @@ ad1848_record_ain(const ad1848_t *ad1848, int input, const int16_t *eline, const
     return v;
 }
 
+/* Sets the FM volume of a Crystal chip from its other register set (the
+   SBPro mixer): as a write to I18/I19, the LINE input the external FM comes
+   in on (DAC2 on the CS4235), or with internal FM to X6/X7. channel: 0 = left,
+   1 = right. */
+void
+ad1848_set_fm_volume(ad1848_t *ad1848, int channel, uint8_t val, int internal)
+{
+    int vol;
+
+    if (ad1848->type == AD1848_TYPE_CS4235) {
+        ad1848->regs[18 | channel] = val;
+        ad1848_cs4235_fm_volume(ad1848);
+        return;
+    }
+
+    if (internal) {
+        ad1848->xregs[6 | channel] = val;
+        vol                        = (val & 0x80) ? 0 : ad1848_vols_7bits[val & 0x3f];
+    } else {
+        ad1848->regs[18 | channel] = val;
+        vol                        = (val & 0x80) ? 0 : (int) ad1848_vols_5bits_aux_gain[val & 0x1f];
+    }
+
+    if (channel)
+        ad1848->fm_vol_r = vol;
+    else
+        ad1848->fm_vol_l = vol;
+}
+
 void
 ad1848_filter_channel(void *priv, int channel, double *out_l, double *out_r)
 {
@@ -1658,6 +1731,93 @@ ad1848_filter_channel(void *priv, int channel, double *out_l, double *out_r)
         *out_r = 0.0;
     } else {
         *out_r = ((*out_r) * ad1848_vols_5bits_aux_gain[ad1848->regs[channel + 1] & 0x1f]) / 65536.0;
+    }
+}
+
+static void
+ad1848_record_aa_design(ad1848_t *ad1848, int out_rate, int in_rate)
+{
+    const double fc    = (0.9 * 0.5) * ((double) out_rate);
+    const double w0    = (2.0 * M_PI * fc) / ((double) in_rate);
+    const double cw    = cos(w0);
+    const double sw    = sin(w0);
+    const double alpha = sw / (2.0 * 0.70710678118654752);
+    const double a0    = 1.0 + alpha;
+
+    ad1848->record_aa_b0_mic = ((1.0 - cw) / 2.0) / a0;
+    ad1848->record_aa_b1_mic = (1.0 - cw) / a0;
+    ad1848->record_aa_b2_mic = ad1848->record_aa_b0_mic;
+    ad1848->record_aa_a1_mic = (-2.0 * cw) / a0;
+    ad1848->record_aa_a2_mic = (1.0 - alpha) / a0;
+}
+
+static double
+ad1848_record_aa_step(ad1848_t *ad1848, int ch, double x)
+{
+    const double y = (ad1848->record_aa_b0_mic * x) + ad1848->record_aa_z1_mic[ch];
+
+    ad1848->record_aa_z1_mic[ch] = (ad1848->record_aa_b1_mic * x) - (ad1848->record_aa_a1_mic * y)
+                                + ad1848->record_aa_z2_mic[ch];
+    ad1848->record_aa_z2_mic[ch] = (ad1848->record_aa_b2_mic * x) - (ad1848->record_aa_a2_mic * y);
+
+    return y;
+}
+
+/* WSS ADC input handling shared by board frontends. Uses the CS423x
+ * capture resampler and anti-alias filter, without requiring an SBPro DSP. */
+void
+ad1848_capture_split(ad1848_t *ad1848, const int16_t *host, const int16_t *line,
+                     int frames, int input_rate)
+{
+    int rate = ad1848->rec_freq > 0 ? ad1848->rec_freq : ad1848->freq;
+    if (rate <= 0 || input_rate <= 0 || frames <= 0)
+        return;
+    if (input_rate != ad1848->record_denom_mic || rate != ad1848->record_rate_mic) {
+        ad1848->record_denom_mic = input_rate;
+        ad1848->record_rate_mic = rate;
+        ad1848->record_phase_mic = 0;
+        ad1848->record_prev_valid_mic = 0;
+        memset(ad1848->record_aa_z1_mic, 0, sizeof(ad1848->record_aa_z1_mic));
+        memset(ad1848->record_aa_z2_mic, 0, sizeof(ad1848->record_aa_z2_mic));
+        ad1848->record_aa_active_mic = rate < input_rate;
+        if (ad1848->record_aa_active_mic)
+            ad1848_record_aa_design(ad1848, rate, input_rate);
+    }
+    double gain[2] = {
+        pow(10.0, 1.5 * (ad1848->regs[0] & 15) / 20.0),
+        pow(10.0, 1.5 * (ad1848->regs[1] & 15) / 20.0)
+    };
+    for (int frame = 0; frame < frames; frame++) {
+        int32_t in[2];
+        int32_t mic = host ? ((int32_t) host[2*frame] + host[2*frame+1]) / 2 : 0;
+        for (unsigned ch = 0; ch < 2; ch++) {
+            unsigned sel = ad1848->regs[ch] & 0xc0;
+            double value = sel == 0x80 ? mic : (sel == 0 && line ? line[2*frame+ch] : 0);
+            if (ad1848->record_aa_active_mic)
+                value = ad1848_record_aa_step(ad1848, ch, value);
+            value *= gain[ch];
+            in[ch] = value < -32768 ? -32768 : value > 32767 ? 32767 : (int32_t) value;
+        }
+        if (!ad1848->record_prev_valid_mic) {
+            ad1848->record_prev_l_mic = in[0];
+            ad1848->record_prev_r_mic = in[1];
+            ad1848->record_prev_valid_mic = 1;
+        }
+        ad1848->record_phase_mic += rate;
+        while (ad1848->record_phase_mic >= input_rate) {
+            ad1848->record_phase_mic -= input_rate;
+            int64_t num = rate - ad1848->record_phase_mic;
+            int32_t l = ad1848->record_prev_l_mic +
+                (in[0] - ad1848->record_prev_l_mic) * num / rate;
+            int32_t r = ad1848->record_prev_r_mic +
+                (in[1] - ad1848->record_prev_r_mic) * num / rate;
+            unsigned pos = ad1848->record_pos_write_mic;
+            ad1848->record_buffer[pos] = l;
+            ad1848->record_buffer[(pos + 1) & 0xffff] = r;
+            ad1848->record_pos_write_mic = (pos + 2) & 0xffff;
+        }
+        ad1848->record_prev_l_mic = in[0];
+        ad1848->record_prev_r_mic = in[1];
     }
 }
 
@@ -1716,7 +1876,10 @@ ad1848_init(ad1848_t *ad1848, uint8_t type)
         }
     } else if (type >= AD1848_TYPE_CS4232) {
         ad1848->regs[16] = ad1848->regs[17] = 0;
-        ad1848->regs[18] = ad1848->regs[19] = 0;
+        if (type == AD1848_TYPE_CS4235)
+            ad1848->regs[18] = ad1848->regs[19] = 0x07; /* DAC2 volume: +1.5 dB, not muted */
+        else
+            ad1848->regs[18] = ad1848->regs[19] = 0x88; /* LINE volume: 0 dB, muted */
         ad1848->regs[20] = ad1848->regs[21] = 0;
         ad1848->regs[22] = ad1848->regs[23] = 0;
         ad1848->regs[24]                    = 0;

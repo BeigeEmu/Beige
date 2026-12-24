@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QShortcut>
 #include <QIcon>
+#include <QPointer>
 
 #include <memory>
 #include <vector>
@@ -47,6 +48,8 @@ public:
     void         setSendKeyboardInput(bool enabled);
     void         reloadAllRenderers();
     bool         isMainWindowOrRendererActive() const;
+    /* Hide or show one secondary monitor window on its own, and remember it. */
+    void         setSecondaryWindowHidden(RendererStack *window, bool hidden);
     QShortcut   *windowedShortcut;
     class Toast *toast = nullptr;
     QKeySequence FindAcceleratorSeq(const char *name);
@@ -157,6 +160,7 @@ private slots:
     void on_actionSound_gain_triggered();
     void on_actionPreferences_triggered();
     void on_actionRenderer_options_triggered();
+    void on_actionTurbo_triggered(bool checked);
     void on_actionFast_forward_triggered();
 
     void refreshMediaMenu();
@@ -211,6 +215,10 @@ private:
     QActionGroup                  *mainMonitorActions = nullptr;
     // Blit workers read monitor-to-window bindings while the GUI can swap them.
     std::shared_mutex             monitorRoutingMutex;
+    // The window that holds the mouse capture: the main window's renderer or a
+    // secondary monitor window that accepts guest input.
+    QPointer<RendererStack>       captureRenderer;
+    RendererStack                *inputRendererForCapture() const;
     SoftKeyboardWindow            *softKeyboard = nullptr;
 
     bool hasKanaLock();
@@ -224,6 +232,9 @@ private:
     void refreshDisplayRatioActions();
     void releaseCentralWidget(const QSize &size);
     void updateMainMonitorMenu();
+    void updateSecondaryMonitorsMenu();
+    /* Show a secondary monitor window, restoring its geometry, or hide it. */
+    void showSecondaryWindow(RendererStack *window, bool shown);
     void setMainWindowMonitor(int id, int closingId = -1);
     void updateSecondaryInput(RendererStack *renderer);
     /* Fullscreen puts each monitor window on the host screen of its number. */

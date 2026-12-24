@@ -21,6 +21,7 @@ public:
     int hdcCard(int i) const;
     /* The floppy disk controller chosen on the page, FDC_*. */
     int fdcCard() const;
+    int cdInterface() const;
 
     void restore();
     void save(int soft);

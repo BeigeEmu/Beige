@@ -137,10 +137,12 @@
 #define WIN_SYQUEST_WRITE_PROTECT      0xc0 /* SyQuest; CFA ERASE elsewhere */
 #define WIN_INVALID                    0xff
 
+#define FEATURE_ENABLE_WRITE_CACHE     0x02
 #define FEATURE_SET_TRANSFER_MODE      0x03
 #define FEATURE_ENABLE_IRQ_OVERLAPPED  0x5d
 #define FEATURE_ENABLE_IRQ_SERVICE     0x5e
 #define FEATURE_DISABLE_REVERT         0x66
+#define FEATURE_DISABLE_WRITE_CACHE    0x82
 #define FEATURE_ENABLE_REVERT          0xcc
 #define FEATURE_DISABLE_IRQ_OVERLAPPED 0xdd
 #define FEATURE_DISABLE_IRQ_SERVICE    0xde
@@ -174,6 +176,7 @@ typedef struct ide_board_t {
     int        force_ata3;
     int        pdc20262_quirk;
     int        turbo_mapped;
+    uint32_t   hdd_load_flags;
 
     pc_timer_t timer;
 
@@ -430,8 +433,9 @@ ide_wait_for_async_reads(void)
     }
 }
 
-static void ide_atapi_callback(ide_t *ide);
 static void ide_callback(void *priv);
+static void ide_irq_timer(void *priv);
+static void ide_atapi_callback(ide_t *ide);
 static void ide_drive_setup(ide_t *dev);
 
 #ifdef ENABLE_IDE_LOG
@@ -643,8 +647,15 @@ ide_irq_update(ide_board_t *dev, UNUSED(int log))
         picint_common(1 << dev->irq, PIC_IRQ_EDGE, set, NULL);
 }
 
-void
-ide_irq(ide_t *ide, int set, int log)
+/* A command or data phase that the model finishes in no time at all should
+   still keep the device busy for a while: real hardware sets BSY, prepares
+   the block, and only then clears BSY, sets DRQ and asserts INTRQ (ATA-6
+   9.5, Figure 26). Without the window, the host's status poll clears the
+   request before the CPU can take it. */
+#define IDE_COMPLETION_DELAY_US 10
+
+static void
+ide_irq_do(ide_t *ide, int set, int log, int set_service)
 {
     if (ide_boards[ide->board] == NULL)
         return;
@@ -655,11 +666,58 @@ ide_irq(ide_t *ide, int set, int log)
 
     ide->irqstat = set;
 
-    if (set)
+    if (set && set_service)
         ide->service = 1;
 
     if (ide->selected)
         ide_irq_update(ide_boards[ide->board], log);
+}
+
+static void
+ide_irq_timer(void *priv)
+{
+    ide_t *ide = (ide_t *) priv;
+
+    if (!ide->irq_pending)
+        return;
+
+    /* The device has finished preparing the block: publish the status
+       that was held back (DRQ, error bits) and interrupt. */
+    ide->tf->atastat = ide->irq_status;
+    ide->irq_pending = 0;
+    ide_irq_do(ide, 1, 1, 0);
+}
+
+void
+ide_irq(ide_t *ide, int set, int log)
+{
+    if (ide_boards[ide->board] == NULL)
+        return;
+
+    if (set) {
+        if (!ide->irq_pending && !(ide->tf->atastat & BSY_STAT)) {
+            /* Keep the immediate service side effect of raising the IRQ so a
+               caller can still override it before the deferred signal. */
+            ide->service = 1;
+
+            /* Hold the completion: busy, no data available yet, no interrupt. */
+            ide->irq_status  = ide->tf->atastat;
+            ide->irq_pending = 1;
+            ide->tf->atastat = (ide->irq_status & ~DRQ_STAT) | BSY_STAT;
+            timer_set_delay_u64(&ide->irq_timer, IDE_COMPLETION_DELAY_US * TIMER_USEC);
+            return;
+        }
+
+        ide_irq_do(ide, set, log, 1);
+        return;
+    }
+
+    /* A Status read while this device is still busy must not cancel the
+       completion that has not been published yet. */
+    if (ide->irq_pending)
+        return;
+
+    ide_irq_do(ide, set, log, 0);
 }
 
 /**
@@ -953,8 +1011,11 @@ ide_identify(ide_t *ide)
 
     memset(ide->buffer, 0, 512);
 
-    if (ide->type == IDE_ATAPI)
+    if (ide->type == IDE_ATAPI) {
         ide->identify((const ide_t *) ide, !IDE_ATAPI_IS_EARLY && !ide_boards[ide->board]->force_ata3 && (bm != NULL));
+        if (ide->legacy_atapi)
+            return;
+    }
     else if (ide->type == IDE_HDD)
         ide_hd_identify(ide);
     else {
@@ -1221,7 +1282,10 @@ ide_next_sector(ide_t *ide)
 static void
 loadhd(ide_t *ide, int d, UNUSED(const char *fn))
 {
-    if (!hdd_image_load(d)) {
+    const ide_board_t *board      = ide_boards[ide->board];
+    const uint32_t     load_flags = board ? board->hdd_load_flags : 0;
+
+    if (!hdd_image_load_ex(d, load_flags)) {
         ide->type = IDE_NONE;
         return;
     }
@@ -1243,7 +1307,8 @@ ide_set_signature(ide_t *ide)
     ide->tf->sector   = 1;
     ide->tf->head     = 0;
     ide->tf->secount  = 1;
-    ide->tf->cylinder = ide_signatures[ide->type & ~IDE_SHADOW];
+    ide->tf->cylinder = (ide->legacy_atapi && (ide->type == IDE_ATAPI)) ?
+                        0x0000 : ide_signatures[ide->type & ~IDE_SHADOW];
 
     if (ide->type == IDE_HDD)
         ide->drive = 0;
@@ -1323,6 +1388,13 @@ ide_set_features(ide_t *ide)
             }
             break;
 
+        case FEATURE_ENABLE_WRITE_CACHE:
+        case FEATURE_DISABLE_WRITE_CACHE:
+            /* The disk images are written through, so there is no cache to toggle. */
+            ide_log("IDE %02X: Write cache %s\n", ide->channel,
+                    (features == FEATURE_ENABLE_WRITE_CACHE) ? "enabled" : "disabled");
+            return 1;
+
         case FEATURE_ENABLE_IRQ_OVERLAPPED:
         case FEATURE_ENABLE_IRQ_SERVICE:
         case FEATURE_DISABLE_IRQ_OVERLAPPED:
@@ -1383,6 +1455,7 @@ ide_zero(int d)
     dev->selected                      = !(d & 1);
     ide_boards[dev->board]->ide[d & 1] = dev;
     timer_add(&dev->timer, ide_callback, dev, 0);
+    timer_add(&dev->irq_timer, ide_irq_timer, dev, 0);
 }
 
 void
@@ -1549,7 +1622,7 @@ ide_atapi_callback(ide_t *ide)
             ide->tf->atastat = READY_STAT;
             if (ide->sc->packet_status == PHASE_ERROR)
                 ide->tf->atastat       |= ERR_STAT;
-            ide->tf->phase         = 3;
+            ide->tf->phase         = ide->legacy_atapi ? 0 : 3;
             ide->sc->packet_status = PHASE_NONE;
             ide_irq_raise(ide);
             break;
@@ -2082,10 +2155,16 @@ ide_reset_registers(ide_t *ide)
 {
     uint16_t ide_signatures[4] = { 0x7f7f, 0x0000, 0xeb14, 0x7f7f };
 
+    /* A reset drops a command that was still running. */
+    timer_stop(&ide->irq_timer);
+    ide->irq_pending = 0;
+    ide->irq_status  = 0;
+
     ide->tf->atastat  = DRDY_STAT | DSC_STAT;
     ide->tf->error    = 1;
     ide->tf->secount  = 1;
-    ide->tf->cylinder = ide_signatures[ide->type & ~IDE_SHADOW];
+    ide->tf->cylinder = (ide->legacy_atapi && (ide->type == IDE_ATAPI)) ?
+                        0x0000 : ide_signatures[ide->type & ~IDE_SHADOW];
     ide->tf->sector   = 1;
     ide->tf->head     = 0;
 
@@ -2336,6 +2415,9 @@ ide_writeb(uint16_t addr, uint8_t val, void *priv)
                 ide->tf->pos      = 0;
             }
 
+            /* A write while the device is busy is dropped: ATA-6 7.4.3 leaves
+               the result indeterminate, and dropping the command leaves the
+               completion that is still being deferred untouched. */
             if ((ide->tf->atastat & (BSY_STAT | DRQ_STAT)) &&
                 ((val != WIN_SRST) || (ide->type != IDE_ATAPI)) &&
                 ((val != WIN_VERIFY) || (prev != WIN_IDENTIFY)))
@@ -2673,8 +2755,16 @@ ide_read_data(ide_t *ide)
                     ui_sb_update_icon(SB_HDD | hdd[ide->hdd_num].bus_type, 0);
                     ide->command = WIN_INVALID;
                 }
-            } else
-                ide->command = WIN_INVALID;
+            } else {
+                /* A legacy drive treats IDENTIFY PACKET DEVICE as a packet command:
+                   a second interrupt signals completion. */
+                if ((ide->type == IDE_ATAPI) && ide->legacy_atapi && (ide->command == WIN_PIDENTIFY)) {
+                    ide->command   = WIN_INVALID;
+                    ide->tf->phase = 0;
+                    ide_irq_raise(ide);
+                } else
+                    ide->command = WIN_INVALID;
+            }
         }
     }
 
@@ -3201,7 +3291,6 @@ ide_callback(void *priv)
             else {
                 ui_sb_update_icon_write(SB_HDD | hdd[ide->hdd_num].bus_type, 1);
                 ret = hdd_image_write(ide->hdd_num, ide_get_sector(ide), 1, (uint8_t *) ide->buffer);
-                ide_irq_raise(ide);
                 if (ide_xfer_dec(ide)) {
                     ide->tf->atastat = DRQ_STAT | DRDY_STAT | DSC_STAT;
                     ide->tf->pos     = 0;
@@ -3213,6 +3302,8 @@ ide_callback(void *priv)
                 }
                 if (ret < 0)
                     err = UNC_ERR;
+                if (!err)
+                    ide_irq_raise(ide);
             }
             ide_log("Write: %02X, %i, %08X, %" PRIi64 "\n", err, ide->hdd_num, ide->lba_addr, sector);
             break;
@@ -3277,11 +3368,13 @@ ide_callback(void *priv)
                      (ide_get_last_sector(ide) > hdd_image_get_last_sector(ide->hdd_num)))
                 err = IDNF_ERR;
             else {
+                int raise_irq = 0;
+
                 ret = hdd_image_write(ide->hdd_num, ide_get_sector(ide), 1, (uint8_t *) ide->buffer);
                 ide->blockcount++;
                 if (ide->blockcount >= ide->blocksize || ide_xfer_count(ide) == 1) {
                     ide->blockcount = 0;
-                    ide_irq_raise(ide);
+                    raise_irq       = 1;
                 }
                 if (ide_xfer_dec(ide)) {
                     ide->tf->atastat = DRQ_STAT | DRDY_STAT | DSC_STAT;
@@ -3294,6 +3387,8 @@ ide_callback(void *priv)
                 }
                 if (ret < 0)
                     err = UNC_ERR;
+                if (raise_irq && !err)
+                    ide_irq_raise(ide);
             }
             break;
 
@@ -3649,6 +3744,10 @@ ide_board_close(int board)
         dev = ide_drives[c];
 
         if (dev != NULL) {
+            /* Beige: neither timer may stay queued in memory about to be freed. */
+            timer_stop(&dev->timer);
+            timer_stop(&dev->irq_timer);
+
             ide_async_read_close(dev);
 
             if ((dev->type == IDE_HDD) && (dev->hdd_num != -1))
@@ -3761,7 +3860,7 @@ ide_board_setup(const int board)
 }
 
 static void
-ide_board_init(int board, int irq, int base_main, int side_main, int type, int bus)
+ide_board_init_ex(int board, int irq, int base_main, int side_main, int type, int bus, uint32_t hdd_load_flags)
 {
     ide_log("ide_board_init(%i, %i, %04X, %04X, %i, %i)\n", board, irq, base_main, side_main, type, bus);
 
@@ -3773,8 +3872,9 @@ ide_board_init(int board, int irq, int base_main, int side_main, int type, int b
     if (ide_boards[board] == NULL)
         ide_boards[board] = (ide_board_t *) calloc(1, sizeof(ide_board_t));
 
-    ide_boards[board]->irq     = irq;
-    ide_boards[board]->cur_dev = board << 1;
+    ide_boards[board]->irq            = irq;
+    ide_boards[board]->cur_dev        = board << 1;
+    ide_boards[board]->hdd_load_flags = hdd_load_flags;
     if (type & 6)
         ide_boards[board]->bit32 = 1;
     ide_boards[board]->base[0] = base_main;
@@ -3788,6 +3888,12 @@ ide_board_init(int board, int irq, int base_main, int side_main, int type, int b
     ide_board_setup(board);
 
     ide_boards[board]->inited = 1;
+}
+
+static void
+ide_board_init(int board, int irq, int base_main, int side_main, int type, int bus)
+{
+    ide_board_init_ex(board, irq, base_main, side_main, type, bus, 0);
 }
 
 /* Needed for ESS ES1688/968 PnP. */
@@ -3999,25 +4105,27 @@ ide_xtide_close(void)
     ide_board_close(0);
 }
 
-/* A board of the NEC PC-98 onboard IDE interface (hdc_ide_pc9821ap.c): no I/O
+/* A board of the NEC PC-98 onboard IDE interface (hdc_ide_pc98.c): no I/O
    ports of its own (the interface decodes its banked task file and calls
    ide_readb() and the others) and no IRQ of its own (both banks share one
    line, which the interface drives from ide_board_set_intrq_callback()). The
    interface is PIO only, so force_ata3 only makes sure nothing reports DMA. */
 void *
-ide_pc98_init(int board)
+ide_pc98_init(int board, uint32_t flags)
 {
     if ((board < 0) || (board >= 2) || ide_board_claimed(board))
         return NULL;
 
-    ide_board_init(board, -1, 0, 0, 0, 0);
+    const uint32_t hdd_load_flags = (flags & IDE_PC98_256B_MODE) ? HDD_LOAD_PC98_IDE_256B : 0;
+
+    ide_board_init_ex(board, -1, 0, 0, 0, 0, hdd_load_flags);
     ide_board_set_force_ata3(board, 1);
 
     return ide_boards[board];
 }
 
 /* A hardware reset of a PC-98 onboard IDE bank's drives, at power-on or on a
-   restart (hdc_ide_pc9821ap.c): beyond ide_board_reset(), the drives post the
+   restart (hdc_ide_pc98.c): beyond ide_board_reset(), the drives post the
    power-on diagnostic code (error register 01h), which the IDE BIOS checks
    before it takes a drive, and drop the geometry and READ/WRITE MULTIPLE
    block size the last program set. */

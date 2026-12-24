@@ -14,6 +14,6 @@ mkdir -p "$out"
 /c/msys64/ucrt64/bin/clang --target=aarch64-w64-mingw32 -isystem C:/msys64/ucrt64/include \
     -DCMAKE -DUSE_DYNAREC -O1 -std=gnu11 -fno-strict-aliasing -fno-builtin -fno-stack-protector \
     -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-unused \
-    -I"$build/src/include" -I"$tree/src/include" -I"$tree/src/cpu" -I"$tree/src/codegen" \
+    -I"$here" -I"$build/src/include" -I"$tree/src/include" -I"$tree/src/cpu" -I"$tree/src/codegen" \
     -c "$here/harness.c" -o "$out/harness.o"
 python "$here/run_harness.py" "$out/harness.o" $2

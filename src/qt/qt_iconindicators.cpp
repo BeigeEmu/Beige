@@ -29,7 +29,7 @@ getIndicatorIcon(IconIndicator indicator)
         case Eject:
             return QIcon(":/settings/qt/icons/eject.ico");
         case Export:
-            return QIcon(":/settings/qt/icons/eject.ico");
+            return QIcon(":/settings/qt/icons/export.ico");
         default:
             return QIcon();
     }
@@ -76,4 +76,31 @@ getIconWithIndicator(const QIcon &icon, const QSize &size, QIcon::Mode iconMode,
     painter.end();
 
     return iconPixmap;
+}
+
+QIcon
+getMediaIcon(const QString &medium, MediaIcon icon)
+{
+    const char *suffix = "";
+
+    switch (icon) {
+        case MediaIcon::Drive:
+            break;
+        case MediaIcon::Image:
+            suffix = "_image";
+            break;
+        case MediaIcon::Folder:
+            suffix = "_folder";
+            break;
+        case MediaIcon::Host:
+            suffix = "_host";
+            break;
+        case MediaIcon::Playlist:
+            suffix = "_playlist";
+            break;
+        case MediaIcon::Unmute:
+            suffix = "_unmute";
+            break;
+    }
+    return QIcon(QStringLiteral(":/settings/qt/icons/%1%2.ico").arg(medium, QString::fromLatin1(suffix)));
 }

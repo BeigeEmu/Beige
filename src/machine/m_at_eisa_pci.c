@@ -1415,3 +1415,52 @@ machine_at_m5pe_init(const machine_t *model)
 
     return ret;
 }
+
+int
+machine_at_p6ndp_init(const machine_t *model)
+{
+    int ret;
+
+    ret = bios_load_linear("roms/machines/p6ndp/p6ndp103.rom",
+                           0x000e0000, 131072, 0);
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_common_init(model);
+
+    pci_init(PCI_CONFIG_TYPE_1);
+    pci_register_slot(0x00, PCI_CARD_NORTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x07, PCI_CARD_SOUTHBRIDGE, 0, 0, 0, 0);
+    pci_register_slot(0x08, PCI_CARD_SCSI,   2, 0, 0, 0); /* Onboard */
+    pci_register_slot(0x09, PCI_CARD_NORMAL, 2, 3, 4, 1); /* Slot 4 */
+    pci_register_slot(0x0a, PCI_CARD_NORMAL, 3, 4, 1, 2); /* Slot 3 */
+    pci_register_slot(0x0b, PCI_CARD_NORMAL, 4, 1, 2, 3); /* Slot 2 */
+    pci_register_slot(0x0c, PCI_CARD_NORMAL, 1, 2, 3, 4); /* Slot 1 */
+    pci_register_slot(0x0d, PCI_CARD_NORMAL, 1, 2, 3, 4); /* Slot 5 */
+
+    /* Four EISA slots. */
+    eisa_init(4);
+
+    device_add_params(machine_get_kbc_device(machine), (void *) model->kbc_params);
+
+    device_add(&i440fx_device);
+    device_add(&pceb_device);
+    device_add(&esc_device);
+    device_add(&fdc37c669_device);
+
+    /* Beige: the ESC's own I/O APIC, as on the other Pentium Pro EISA boards. */
+    esc_set_ioapic(device_add(&ioapic_esc_device));
+    esc_set_board_id("AIR", 0x1001, 0);
+    /* The Adaptec soldered to the board, as the firmware records it. */
+    esc_set_embedded_id("ADP", 0x7880, 0);
+
+    /* The Adaptec is not optional on this board: it is soldered to it,
+       and the system BIOS carries its option ROM. */
+    if ((scsi_card_current[0] == SCSI_CARD_INTERNAL) && machine_get_scsi_device(machine))
+        device_add(machine_get_scsi_device(machine));
+
+    device_add(&winbond_flash_w29c011a_device);
+
+    return ret;
+}

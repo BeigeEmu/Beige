@@ -198,7 +198,7 @@ public:
             const std::string name = settings_device_name(dev, cdrom_interface_get_internal_name(c), 1);
             if (name.empty())
                 break;
-            if (cdrom_interface_available(c) && device_is_valid(dev, m))
+            if (cdrom_interface_available(c) && (!cdrom_interface_hidden(c) || (c == cdif_cur)) && device_is_valid(dev, m))
                 cdif->Add(name.c_str(), c);
         }
         cdif->Select(cdif_cur);
@@ -216,7 +216,7 @@ public:
             if (!hdc_available(c) || !device_is_valid(dev, m))
                 continue;
             for (int i = 0; i < HDC_MAX; i++) {
-                if ((c == 1) && ((i > 0) || !machine_has_flags(m, MACHINE_HDC)))
+                if ((c == 1) && ((i > 0) || !machine_has_flags_64(m, MACHINE_HDC)))
                     continue;
                 hdc[i]->Add(name.c_str(), c);
             }

@@ -933,18 +933,15 @@ ROP_CVT(ropCVT_66_128, 0x66, FEAT_SSE2, CVT_SRC128, 0) /*66 0F 5A CVTPD2PS, 5B C
   every exception is masked). With a register operand uop_MMX_ENTER does both
   at once, which is the same; with memory the pending check comes first, the
   read next and the transition (CVT(T)Px2PI) last, so a read that faults
-  leaves the FPU as the handler leaves it*/
+  leaves the FPU as the handler leaves it. A softfloat FPU's are interpreted,
+  as every SSE form on MMX registers is there (codegen_sse_mmx_ops): its MMX
+  registers are the x87's own, whose sign and exponent a write sets too*/
 static void
 sse_mmx_pending(ir_data_t *ir)
 {
     if (codegen_mmx_entered) /*checked when the block entered MMX*/
         return;
-    if (fpu_softfloat) {
-        uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
-        uop_CALL_FUNC_RESULT(ir, IREG_temp0, codegen_mmx_fpu_pending);
-        codegen_exit_on_one(ir, IREG_temp0);
-    } else
-        codegen_fp_pending_check(ir);
+    codegen_fp_pending_check(ir);
 }
 
 static uint32_t
@@ -955,7 +952,7 @@ rop_cvt_mmx(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat
     const int mem = (fetchdat & 0xc0) != 0xc0;
     int       src;
 
-    if (!sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80))
+    if (fpu_softfloat || !sse_feat(dbl ? FEAT_SSE2 : FEAT_SSE) || !(codegen_sse_jit & 2) || ((cpu_sse.mxcsr & 0x1f80) != 0x1f80))
         return 0;
 
     sse_enter(ir);
@@ -1242,7 +1239,7 @@ rop_movq2dq(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc
     const int reg = (fetchdat >> 3) & 7;
     const int rm  = fetchdat & 7;
 
-    if (!sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 4) || ((fetchdat & 0xc0) != 0xc0))
+    if (fpu_softfloat || !sse_feat(FEAT_SSE2) || !(codegen_sse_jit & 4) || ((fetchdat & 0xc0) != 0xc0))
         return 0;
 
     sse_enter(ir);
@@ -1358,6 +1355,7 @@ rop0FAE(codeblock_t *block, ir_data_t *ir, UNUSED(uint8_t opcode), uint32_t fetc
             codegen_sse_class_dirty = 1;
             codegen_fpu_tag_valid   = 0;
             codegen_fpu_tag_empty   = 0;
+            codegen_fpu_sf_reset();
             if (sub == 1) /*TOP, the tags and MMX mode loaded*/
                 CPU_BLOCK_END();
             return op_pc + 1;
@@ -1438,9 +1436,16 @@ set(RecompOpFn *table, int opcode, RecompOpFn fn)
         table[opcode | 0x100] = fn;
 }
 
+/*The 0F opcodes whose compiled form is one of SSE's on MMX registers: with
+  the softfloat FPU they stay interpreted, where MMX's own are compiled
+  (codegen_mmx_sf_form)*/
+uint8_t codegen_sse_mmx_ops[256];
+
 static void
 set_0f(int opcode, RecompOpFn fn, int mmx)
 {
+    if (mmx)
+        codegen_sse_mmx_ops[opcode] = 1;
     set(recomp_opcodes_0f, opcode, fn);
     if (!mmx) /*the no-MMX table (a softfloat FPU) keeps MMX registers interpreted*/
         set(recomp_opcodes_0f_no_mmx, opcode, fn);
@@ -1576,6 +1581,8 @@ codegen_sse_tables_init(void)
 }
 
 #else
+uint8_t codegen_sse_mmx_ops[256];
+
 void
 codegen_sse_tables_init(void)
 {

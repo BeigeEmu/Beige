@@ -111,6 +111,11 @@ extern codeblock_t *codeblock;
 
 extern uint32_t *codeblock_hash;
 
+/*A block's entry in codeblock_hash[]. The FPU rounding and precision bits of
+  the status are part of it: the same code compiled under two control words
+  gets two entries, instead of the two replacing each other*/
+#define BLOCK_HASH(phys, status) (HASH(phys) ^ (((status) & (CPU_STATUS_FPU_PC24 | CPU_STATUS_FPU_RC_NZ)) << 10))
+
 extern uint8_t *block_write_data;
 
 extern int     codegen_timing_peek;
@@ -435,10 +440,14 @@ extern int codegen_fpu_entered;
   again although the block has entered the FPU*/
 extern int codegen_fpu_es_check;
 extern int codegen_mmx_entered;
+extern uint8_t codegen_sse_mmx_ops[256]; /*Beige: codegen_ops_sse.c*/
 extern int codegen_sse_entered; /*Beige: the block passed SSE_ENTER (codegen_ops_sse.c)*/
 extern int codegen_sse_jit; /*Beige: BEIGE_SSE_JIT (codegen_ops_sse.c)*/
 extern int codegen_sse_class_dirty; /*Beige: MXCSR's masks not checked yet (codegen_sse_math_class)*/
 void       codegen_sse_math_class(struct ir_data_t *ir);
+/*The first uop after the block's last instruction compiled in place of its
+  handler's call without the call beside it (codegen_mmx_sf)*/
+extern int codegen_in_place_end;
 
 extern int codegen_fpu_loaded_iq[8];
 extern int codegen_reg_loaded[8];
@@ -446,6 +455,7 @@ extern int codegen_reg_loaded[8];
 /* codegen_in_recompile is in cpu_state (cpu.h). */
 
 void codegen_generate_reset(void);
+extern void codegen_fpu_sf_reset(void);
 
 int  codegen_get_instruction_uop(codeblock_t *block, uint32_t pc, int *first_instruction, int *TOP);
 void codegen_get_instruction_entered(int ins, int *fpu_entered, int *fpu_es_check, int *mmx_entered);

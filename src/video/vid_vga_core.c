@@ -1691,6 +1691,20 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
                     px = (px & 0x0f) | ((svga->attrregs[0x14] & 0x0f) << 4);
                 out[i] = out[i + 1] = px;
             }
+        } else if (svga->ibm_vga && (x->mode == 1)) {
+            /* The 256-colour shift without AR10 bit 6: on IBM's VGA every dot
+               still sends the DAC two 4-bit values, the one before and its own
+               (measured on a PS/2 Model 30 286). A line starts with 0. */
+            uint8_t prev = 0;
+
+            if (k > 0)
+                prev = lut[(disp_planes(svga, c, crtc_maddr(svga, c, char_ma(c, x, k - 1), x->row)) >> 24) & 0xf] & 0x0f;
+            for (int i = 0; i < 8; i++) {
+                uint8_t cur = lut[(v >> (i << 3)) & 0xf] & 0x0f;
+
+                out[i] = (prev << 4) | cur;
+                prev   = cur;
+            }
         } else {
             for (int i = 0; i < 8; i++)
                 out[i] = lut[(v >> (i << 3)) & 0xf];
@@ -2505,6 +2519,68 @@ blit_frame(svga_t *svga)
 }
 
 /* ---------------------------------------------------------------------------
+   The EGA's light pen. The pen sees the dot under it as the beam draws it:
+   the address counter's value there goes to CR10/11 and Input Status 1 bit 1
+   comes on, until a program clears the latch (3?B). An access to 3?C sets the
+   latch by hand.
+   ------------------------------------------------------------------------- */
+
+/* At the end of a display line: is the pen on it? */
+static void
+pen_line(svga_t *svga, vgacore_t *c)
+{
+    const vgacore_priv_t *p   = core_priv(c);
+    int                   dpc = c->dots * c->dot_div;
+    double                fx;
+    double                fy;
+    int                   x;
+    int                   y;
+    int                   row;
+
+    if (c->pen_hit || c->lightpen_latched || svga->override || !c->line_active || (c->line_y < 0) || (dpc <= 0) ||
+        !c->pen_pos(svga, &fx, &fy))
+        return;
+    /* The window is what blit_frame() shows. */
+    x   = enable_overscan ? (int) (fx * (c->out_w - 1)) : (c->act_x + (int) (fx * (c->act_w - 1)));
+    y   = enable_overscan ? (int) (fy * (c->out_h - 1)) : (c->act_y + (int) (fy * (c->act_h - 1)));
+    row = c->line_y << p->vdouble;
+    if ((y < row) || (y > (row + p->vdouble)) || (x < c->act_x) || (x >= (c->act_x + c->act_w)))
+        return;
+    c->pen_hit = 1;
+    c->pen_x   = x;
+    c->pen_y   = y;
+    c->pen_ma  = vgacore_char_ma(svga, ((x - c->act_x) * c->out_div) / dpc) & 0xffff;
+}
+
+/* The frame is drawn: is there light under the pen? */
+static void
+pen_frame(svga_t *svga, vgacore_t *c)
+{
+    if (c->pen_hit && !c->lightpen_latched && c->pen_lit && c->pen_lit(svga, c->pen_x, c->pen_y)) {
+        c->lightpen_latched = 1;
+        c->lightpen         = c->pen_ma;
+    }
+    c->pen_hit = 0;
+}
+
+/* 3?B clears the latch, 3?C sets it where the beam is: reads and writes alike. */
+static void
+pen_port(svga_t *svga, vgacore_t *c, uint16_t addr)
+{
+    int k;
+
+    if ((addr & 0x0f) == 0x0b)
+        c->lightpen_latched = 0;
+    else if (!c->lightpen_latched) {
+        k = beam_hc(svga) - c->skew;
+        if (k > c->hdispend)
+            k = c->hdispend;
+        c->lightpen         = vgacore_char_ma(svga, (k < 0) ? 0 : k) & 0xffff;
+        c->lightpen_latched = 1;
+    }
+}
+
+/* ---------------------------------------------------------------------------
    The line and frame sequencing
    ------------------------------------------------------------------------- */
 
@@ -2619,6 +2695,9 @@ vgacore_poll(void *priv)
     p->line_ctr++;
     last_row = (c->line_y >= 0) && (c->line_y == (c->vis_lines - 1));
 
+    if (c->pen_pos)
+        pen_line(svga, c);
+
     /* The counters for the next line. */
     if (c->vc < c->vdispend)
         advance_rows(svga, c);
@@ -2652,8 +2731,11 @@ vgacore_poll(void *priv)
     if (c->vc >= c->vtotal)
         frame_start(svga, c);
 
-    if (last_row || (!c->vis_lines && (c->vc == 0)))
+    if (last_row || (!c->vis_lines && (c->vc == 0))) {
+        if (c->pen_pos)
+            pen_frame(svga, c);
         blit_frame(svga);
+    }
 
     /* Legacy mirrors. */
     svga->vc       = c->vc;
@@ -2825,7 +2907,7 @@ crtc_write(svga_t *svga, uint8_t val)
         if (idx < 7)
             return;
         if (idx == 7)
-            val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+            val = (svga->crtc[7] & ~(0x10 | c->cr07_open)) | (val & (0x10 | c->cr07_open));
     }
     old = svga->crtc[idx];
     if (old == val)
@@ -2975,6 +3057,11 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
         case 0x3da:
             /* Feature control: bits 0-1 drive the feature connector; nothing there. */
             c->feature_ctl = val;
+            break;
+        case 0x3bb ... 0x3bc:
+        case 0x3db ... 0x3dc:
+            if (ega)
+                pen_port(svga, c, addr);
             break;
 
         case 0x3c0:
@@ -3209,6 +3296,11 @@ vgacore_in(uint16_t addr, svga_t *svga)
                     ret |= 0x02;
             }
             break;
+        case 0x3bb ... 0x3bc:
+        case 0x3db ... 0x3dc:
+            if (ega)
+                pen_port(svga, c, addr);
+            break;
 
         case 0x3c0:
             if (!ega)
@@ -3441,14 +3533,29 @@ chain4_offset(svga_t *svga, uint32_t off)
     return p;
 }
 
+/* IBM's own VGA with the 128 KB window selected. Measured on a PS/2 Model 30
+   286 (doc: upstream 86Box #10017): there each plane is reached whole without
+   extended memory too, and A16 takes A0's place only with it (SR04 bit 1) and
+   GR06 bit 1 both set; else the window's upper half is its lower half again. */
+static inline int
+ibm_128k(const svga_t *svga)
+{
+    return svga->ibm_vga && !(svga->gdcreg[0x06] & 0x0c);
+}
+
 /* The plane offset of a CPU access outside chain 4: A0 is replaced when
    GR06 bit 1 (chain odd maps to even) is set -- the EGA's A0 multiplexer
    takes that bit, not the sequencer's -- and without extended memory
-   (SR04 bit 1 clear) only the first 16 KB of each plane is reached. */
+   (SR04 bit 1 clear) only the first 16 KB of each plane is reached. odd_even:
+   A0 picks the planes. */
 static inline uint32_t
-cpu_plane_offset(svga_t *svga, uint32_t off)
+cpu_plane_offset(svga_t *svga, uint32_t off, int odd_even)
 {
-    uint32_t poff = (svga->gdcreg[0x06] & 0x02) ? oddeven_offset(svga, off) : off;
+    uint32_t poff;
+
+    if (ibm_128k(svga) && !(svga->seqregs[4] & svga->gdcreg[0x06] & 0x02))
+        return off & (odd_even ? 0xfffe : 0xffff);
+    poff = (svga->gdcreg[0x06] & 0x02) ? oddeven_offset(svga, off) : off;
 
     if (CORE(svga)->ext.mem_org == VGACORE_ORG_IBM)
         poff &= 0xffff;
@@ -3572,9 +3679,9 @@ write_byte(svga_t *svga, uint32_t off, uint8_t val)
     } else if (!(svga->seqregs[4] & 0x04)) {
         /* Odd/even: A0 selects planes 0/2 or 1/3. */
         planes &= (off & 1) ? 0x0a : 0x05;
-        poff = cpu_plane_offset(svga, off);
+        poff = cpu_plane_offset(svga, off, 1);
     } else
-        poff = cpu_plane_offset(svga, off);
+        poff = cpu_plane_offset(svga, off, 0);
     if (ega && ((poff & 0xffff) > plane_mask(svga)))
         return; /* past the fitted memory: nothing there (see read_byte) */
     full = poff;
@@ -3650,10 +3757,10 @@ read_byte(svga_t *svga, uint32_t off)
     } else if (svga->gdcreg[0x05] & 0x10) {
         /* Odd/even read: A0 picks the plane of the pair GR04 bit 1 names. */
         plane = (svga->gdcreg[0x04] & 2) | (off & 1);
-        poff  = cpu_plane_offset(svga, off);
+        poff  = cpu_plane_offset(svga, off, 1);
     } else {
         plane = svga->gdcreg[0x04] & 3;
-        poff  = cpu_plane_offset(svga, off);
+        poff  = cpu_plane_offset(svga, off, 0);
     }
     if (ega && ((poff & 0xffff) > plane_mask(svga))) {
         /* EGA: a plane address (16 bits) past the fitted memory (64 KB:
@@ -3773,7 +3880,7 @@ path_build(svga_t *svga, vgacore_t *c, uint64_t gr64, uint64_t sr64)
 
     /* The address side. */
     t->raddr = PATH_SLOW;
-    if (ega || c->ext.mem_map) {
+    if (ega || c->ext.mem_map || (ibm_128k(svga) && !cpu_chain4(svga, c) && !(svga->seqregs[4] & 0x02))) {
         /* as write_byte() and read_byte() */
     } else if (cpu_chain4(svga, c))
         t->raddr = c->ext.mem_org ? PATH_C4O : (((c->flags & VGACORE_PACKED_C4) || c->ext.packed) ? PATH_C4P : (c->ext.c4_a16 ? PATH_C4O : (big_mem(svga) ? PATH_C4X : PATH_C4)));
@@ -3851,7 +3958,7 @@ path_poff(svga_t *svga, const vgacore_path_t *t, int kind, uint32_t off)
         case PATH_ODDEVEN:
             return ((off & ~1u) | ((t->page == 2) ? ((off >> 16) & 1) : t->page)) & t->pmask;
         default:
-            return cpu_plane_offset(svga, off) & t->pmask;
+            return cpu_plane_offset(svga, off, 0) & t->pmask; /* PATH_PLANAR_O: ext.mem_org, never IBM's own */
     }
 }
 

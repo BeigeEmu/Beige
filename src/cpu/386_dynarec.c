@@ -364,6 +364,9 @@ int32_t         cycles_main = 0;
 /* The block link routine does the loop-top stores itself. */
 #    else
 #    endif
+#    ifndef CPU_FX
+static int dynarec_executing; /* the emulation thread is in exec386_dynarec() */
+#    endif
 
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 /* Slot pair returned by the last compiled block, while the loop has run
@@ -411,22 +414,6 @@ codegen_mmx_unavailable(void)
     x86_int((cr0 & 0x4) ? 6 : 7);
 }
 
-/* Before the compiled MMX_ENTER: a pending x87 exception is taken ahead of
-   an MMX instruction (SDM 1999, 11.5.1). #UD and #NM come first, from
-   the MMX_ENTER uop. */
-int
-codegen_mmx_fpu_pending(void)
-{
-    if (cr0 & 0xc)
-        return 0;
-    if (fpu_softfloat) {
-        FPU_check_pending_exceptions();
-    } else
-        return x87_legacy_pending();
-    return 0;
-}
-
-
 int
 codegen_fp_enter(void)
 {
@@ -448,8 +435,11 @@ codegen_fp_pending(void)
    sf_FDIV_sti_st0, sf_FDIV/sf_FDIVR of the sf_FPU forms), on the legacy
    registers as x87_denormal_sf hands them over, so a compiled FDIV and an
    interpreted one agree. The memory operand is the double the block loaded,
-   from a single (kind 1), a double (2) or an integer (0). An empty register
-   operand is left to x87_legacy_divide's stack fault. */
+   from a single (kind 1), a double (2) or an integer (0). A single that
+   reads as a NaN is read again, from the address the block read it at: the
+   double has a signaling NaN quiet already, and its invalid operation would
+   be lost. An empty register operand is left to x87_legacy_divide's stack
+   fault. */
 static int
 x87_dyn_fdiv_denormal(uint32_t imm)
 {
@@ -477,8 +467,21 @@ x87_dyn_fdiv_denormal(uint32_t imm)
         float              f;
 
         if (kind == 1) {
-            f = (float) m;
-            memcpy(&m32, &f, sizeof(m32));
+            if (isnan(m)) {
+                /* The segment register's number from bit 14 (ES CS SS DS
+                   FS GS); the block has just read these four bytes, so
+                   this cannot fault, and has paid for them */
+                x86seg *const segs[6] = { &cpu_state.seg_es, &cpu_state.seg_cs, &cpu_state.seg_ss,
+                                          &cpu_state.seg_ds, &cpu_state.seg_fs, &cpu_state.seg_gs };
+                const uint32_t base    = segs[((imm >> 14) & 7) % 6]->base;
+                const int      cycs    = cycles;
+
+                m32    = readmeml(base, cpu_state.eaaddr);
+                cycles = cycs;
+            } else {
+                f = (float) m;
+                memcpy(&m32, &f, sizeof(m32));
+            }
             is_nan = FPU_handle_NaN32(r, m32, &result, &status);
             if (!is_nan)
                 mem = f32_to_extF80(m32, &status);
@@ -510,7 +513,8 @@ x87_dyn_fdiv_denormal(uint32_t imm)
    the destination, 3-5 the numerator, 6-8 the denominator (ST indices);
    bit 9: the numerator is the memory operand (cpu_state.x87_operand), bit
    10: the denominator is; bits 11-12: the memory operand was a single (1)
-   or a double (2), for its denormal check. Answers 1 on an unmasked
+   or a double (2), for its denormal check; bits 14-16: a single's segment
+   register (x87_dyn_fdiv_denormal). Answers 1 on an unmasked
    exception that suppresses the result, which leaves the destination, its
    tag and TOP alone: the block ends there, its PC past the instruction. An
    unmasked precision exception alone stores and tags the rounded result
@@ -908,8 +912,8 @@ exec386_dynarec_dyn(const int dbg)
     uint32_t fetchdat; /* this processor's own: see exec386_dynarec_int_common() */
     uint32_t start_pc  = 0;
     uint32_t phys_addr = get_phys(cs + cpu_state.pc);
-    int      hash      = HASH(phys_addr);
-    codeblock_t *block = &codeblock[codeblock_hash[hash]];
+    int      hash;
+    codeblock_t *block;
     int valid_block = 0;
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     /* Only a path that ends in compiled code sets it again. */
@@ -965,6 +969,8 @@ exec386_dynarec_dyn(const int dbg)
                 }
                 continue;
             }
+            hash  = BLOCK_HASH(phys_addr, cpu_cur_status);
+            block = &codeblock[codeblock_hash[hash]];
             if (!((block->pc == cs + cpu_state.pc) && (block->_cs == cs) && (block->phys == phys_addr) &&
                   !((block->status ^ cpu_cur_status) & CPU_STATUS_FLAGS) && ((block->status & cpu_cur_status & CPU_STATUS_MASK) == (cpu_cur_status & CPU_STATUS_MASK)))) {
                 const page_t *page        = &pages[phys_addr >> 12];
@@ -1058,6 +1064,9 @@ exec386_dynarec_dyn(const int dbg)
     /* Beige: the lookup, the checks and a compile are made under the code
        lock (cpu_lock.h), let go only while the block runs. */
     codegen_lock();
+
+    hash  = BLOCK_HASH(phys_addr, cpu_cur_status);
+    block = &codeblock[codeblock_hash[hash]];
 
     if (!cpu_state.abrt)
     {
@@ -2211,11 +2220,13 @@ void
 exec386_dynarec(int32_t cycs)
 {
 #    ifndef CPU_FX
+    dynarec_executing = 1;
     /* The emulation thread's processor is cpu_states[0]: the copy with it at
        a fixed address runs it (cpu_fx.c). */
     if (LIKELY(cpu_fx_on)) {
         cpu_fx_sync();
         exec386_dynarec_fx(cycs);
+        dynarec_executing = 0;
         return;
     }
 #    endif
@@ -2223,11 +2234,36 @@ exec386_dynarec(int32_t cycs)
         exec386_dynarec_dbg(cycs);
     else
         exec386_dynarec_common(cycs, 0);
+#    ifndef CPU_FX
+    dynarec_executing = 0;
+#    endif
 }
 #endif
 
 /* The rest is not hot enough for a second copy (cpu_fx.c). */
 #ifndef CPU_FX
+/* Memory handlers can run before the current block's cycles reach the TSC.
+   Sample those cycles without advancing timers inside a memory access.
+   Beige: with several processors the machine's TSC alone, as the running
+   one's may be its own. */
+unsigned int cpu_bus_timestamp_users;
+
+uint64_t
+cpu_bus_timestamp(void)
+{
+    if (timer_cb_active)
+        return (uint64_t) (timer_cb_ts >> 32);
+#ifdef USE_DYNAREC
+    if (dynarec_executing && (cpu_smp_count <= 1)) {
+        const int elapsed = cpu_state._cycles_old - cycles;
+
+        if (elapsed > 0 && (uint64_t) elapsed > tsc - cpu_state._tsc_old)
+            return cpu_state._tsc_old + elapsed;
+    }
+#endif
+    return tsc;
+}
+
 int
 is_dynarec_active(void)
 {
@@ -2451,6 +2487,7 @@ exec386_common(int32_t cycs, const int dbg)
     int32_t  oldcyc;
     int32_t  cycle_period;
     int32_t  ins_cycles;
+    uint64_t ins_tsc;
     uint32_t addr;
 
     cycles += cycs;
@@ -2481,6 +2518,7 @@ exec386_common(int32_t cycs, const int dbg)
             }
 
             ins_cycles = cycles;
+            ins_tsc    = tsc;
 
             oldcs  = CS;
             oldcpl = CPL;
@@ -2655,7 +2693,7 @@ block_ended:
             }
 
             ins_cycles -= cycles;
-            tsc += ins_cycles;
+            cpu_bus_retire(ins_cycles, ins_tsc);
 
             cycdiff = oldcyc - cycles;
 

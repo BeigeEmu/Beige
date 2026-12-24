@@ -220,6 +220,44 @@
 
 #define I82365_IDENT  0x82 /* memory and I/O cards, revision 0 (0010)  */
 
+#define PD6729_IDENT  0x82 /* memory and I/O cards, revision 2 (0010)  */
+#define PD6729_INFO   0x21 /* has the identification registers (34h-)  */
+
+/* The Vadem VG-469's own (pcic_vg469.c). */
+#define VG469_IDENT_B      0x83 /* 00h as the Intel B step, C step or Vadem's  */
+#define VG469_IDENT_C      0x84
+#define VG469_IDENT_VADEM  0x8d
+#define VG469_IDENT_RW     0x08
+#define REG_VG_VSENSE      0x1f /* card voltage sense                          */
+#define REG_VG_VSEL        0x2f /* card voltage select                         */
+#define REG_VG_UNIQUE      0x38 /* 38h-3Fh: locked after reset                 */
+#define REG_VG_MISC        0x3a /* one for the chip, as 3Ch                    */
+#define REG_VG_GPIO        0x3b
+#define REG_VG_EXTMODE     0x3c
+#define VG_MISC_VADEMREV   0x40
+#define VG_MISC_UNLOCK     0x80
+#define VG_EXTMODE_VSENSE  0x04
+#define VG_EXTMODE_CSTEP   0x10
+#define VG_VSEL_VCC        0x03
+#define VG_VSEL_RESERVED   0x02 /* VCC stays off                               */
+#define VG_VSEL_STICKY     0x0c /* voltage limits: until a card comes or goes  */
+#define VG_VSEL_BITS       0xaf
+
+/* The CL-PD6729's own (data sheet v2.0, chapters 7-10; pcic_pd6729.c). */
+#define INTCTL_NO_MGMT   0x10 /* Manage Int Enable: no management interrupts */
+#define CTL1_CARD_INV    0x08 /* the card IRQ output open-drain, active low  */
+#define CTL1_MGMT_INV    0x10 /* the same, management IRQ                    */
+#define CTL1_PULLUP_OFF  0x20 /* card detect and voltage sense pull-ups off  */
+#define EXT_MEM_UPPER    0x05 /* 05h-09h: memory windows 0-4, A31-A24        */
+#define EXT_MASK_REV     0x34
+#define EXT_PRODUCT      0x35
+#define EXT_CAP_A        0x36
+#define EXT_CAP_B        0x37
+#define EXT_IMPL_A       0x38 /* 38h-3Bh: Device Implementation, chip-wide   */
+#define EXT_IMPL_D       0x3b
+
+static const uint8_t pd6729_impl_reset[4] = { 0x09, 0x53, 0x04, 0x00 };
+
 /* The CL-PD67xx's internal clock from the 14.318 MHz CLK: x 7/4 through
    the synthesizer (Tcp 40 ns), the CLK itself bypassing it (data sheet
    15.3.6).  The timing sets' reset values (setup 01h, command 06h/0Fh,
@@ -258,15 +296,27 @@ typedef struct pcic_t {
     uint16_t      base;       /* index port; data at base + 1          */
     int           ports_on;
     int           mem_on;     /* the memory windows answer             */
+    int           io_on;      /* the I/O windows answer                */
+    int           isa_pins;   /* CL-PD6729: its IRQ pins are ISA IRQs  */
+    int           warned;     /* CL-PD6729: a wiring problem was logged */
+    uint8_t       impl[4];    /* CL-PD6729 extended 38h-3Bh            */
     uint8_t       route;      /* 82092AA PPIRR: to INTA# instead       */
     void        (*inta)(void *priv, int level);
     void         *inta_priv;
     int           inta_level;
     int           enh_timing; /* 82092AA PCICON bit 5                  */
-    uint8_t       gctrl;      /* 82092AA 1Eh and 2Eh, one for all      */
+    uint8_t       gctrl;      /* 82092AA 1Eh and 2Eh, one for all; VG-469 1Eh */
     uint8_t       gsctrl;
     uint8_t       misc2;      /* CL-PD67xx 1Eh, one for all            */
     uint8_t       index;
+    struct {                  /* the VG-469's own                      */
+        int     valid;        /* an index was written since reset      */
+        int     seq;          /* 0Eh was the last access               */
+        int     unlocked;     /* 38h-3Fh accessible                    */
+        uint8_t idrw;         /* 00h bit 3 as written while unlocked   */
+        uint8_t vsel[2];
+        uint8_t uniq[2][8];   /* 38h-3Fh, 78h-7Fh                      */
+    } vg;
     uint8_t       reg[PCIC_SOCKETS][0x40];
     uint8_t       ext[PCIC_SOCKETS][0x40];
     uint8_t       info_toggle;
@@ -332,6 +382,40 @@ pcic_irq_pin(const pcic_t *dev, int irq)
     return 1;
 }
 
+/* One CL-PD6729 interrupt output: the pin its level selects, active or not,
+   as an ISA IRQ (active high) or open-drain (active low) as Extension Control
+   1 says.  On ISA wiring an open-drain pin drives nothing here; on PCI wiring
+   IRQ3/INTA# is the only pin connected, and left active-high it holds INTA#
+   low while inactive. */
+static void
+pcic_pd6729_output(pcic_t *dev, int s, const char *what, int irq, int on, int inverted, uint16_t *want, int *inta)
+{
+    if (!pcic_irq_valid(irq))
+        return;
+
+    if (dev->isa_pins) {
+        if (!inverted)
+            *want |= on ? (1 << irq) : 0;
+        else if (!(dev->warned & 1)) {
+            dev->warned |= 1;
+            pclog("PCIC: CL-PD6729 socket %c %s IRQ %d is open-drain on an ISA line: not emulated\n", 'A' + s, what, irq);
+        }
+        return;
+    }
+
+    if (irq != 3)
+        return;
+    if (inverted)
+        *inta |= on;
+    else {
+        *inta |= !on;
+        if (!(dev->warned & 2)) {
+            dev->warned |= 2;
+            pclog("PCIC: CL-PD6729 socket %c %s IRQ on INTA# is active-high: INTA# held while inactive\n", 'A' + s, what);
+        }
+    }
+}
+
 /* Every IRQ line from everything that may drive one: each socket's status
    changes on its status change IRQ, each card's IREQ on the IRQ it is
    steered to -- or, where the 82092AA's PPIRR says so, on INTA#.  Only the
@@ -353,6 +437,16 @@ pcic_irq_refresh(pcic_t *dev)
         const int      cirq  = dev->reg[s][REG_CSCINT] >> 4;
         const int      csc   = sock->sw_irq || (dev->reg[s][REG_CSC] & dev->reg[s][REG_CSCINT] & CSC_EVENTS);
         const int      card  = sock->card && sock->live && sock->ireq && (ctl & INTCTL_IOCARD);
+
+        if (dev->chip == PCIC_CHIP_PD6729) {
+            const uint8_t ctl1 = dev->ext[s][EXT_CTL1];
+
+            pcic_pd6729_output(dev, s, "card", ctl & INTCTL_IRQ, card, ctl1 & CTL1_CARD_INV, &want, &inta);
+            pcic_pd6729_output(dev, s, "management", cirq, csc && !(ctl & INTCTL_NO_MGMT), ctl1 & CTL1_MGMT_INV, &want, &inta);
+            sock->csc_on  = csc;
+            sock->card_on = card;
+            continue;
+        }
 
         if (dev->route & (1 << (s << 1)))
             inta |= csc;
@@ -403,12 +497,15 @@ pcic_status_change(pcic_t *dev, int s, uint8_t bits)
 }
 
 /* VCC is on: Power Control bit 4 (5 V or 3.3 V); on the 82092AA also with
-   automatic power switching (bit 5, 3.2.1.3) and a card in the socket. */
+   automatic power switching (bit 5, 3.2.1.3) and a card in the socket; on
+   the VG-469 not with the reserved voltage selected. */
 static int
 pcic_vcc_on(const pcic_t *dev, int s)
 {
     const uint8_t power = dev->reg[s][REG_POWER];
 
+    if ((dev->chip == PCIC_CHIP_VG469) && ((dev->vg.vsel[s] & VG_VSEL_VCC) == VG_VSEL_RESERVED))
+        return 0;
     if (power & POWER_VCC)
         return 1;
     return (dev->chip == PCIC_CHIP_I82092AA) && (power & POWER_AUTO) && dev->sock[s].card;
@@ -502,7 +599,7 @@ pcic_wait_states(int n)
 
 /* --- I/O windows (continued) ---------------------------------------------- */
 
-/* The card's address for a host port: on the CL-PD6722 plus the window's
+/* The card's address for a host port: on the CL-PD67xx plus the window's
    offset, 36h-37h for window 0, 38h-39h for window 1, bit 0 always 0
    (CL-PD6710 data sheet 7.6, 7.7).  The 82092AA has no offsets (its I/O
    mapping registers are 07h-0Fh, 3.2.3), nor the 82365SL (36h-39h are
@@ -512,7 +609,7 @@ pcic_io_card_port(const pcic_socket_t *sock, uint16_t port)
 {
     const int w = pcic_io_win(sock, port);
 
-    if ((pcic_inst->chip != PCIC_CHIP_PD6722) || (w < 0))
+    if (((pcic_inst->chip != PCIC_CHIP_PD6722) && (pcic_inst->chip != PCIC_CHIP_PD6729)) || (w < 0))
         return port;
     const uint8_t *off = &pcic_inst->reg[sock->s][REG_IO_OFFSET + (w << 1)];
     return (uint16_t) (port + ((off[0] & 0xfe) | (off[1] << 8)));
@@ -646,7 +743,7 @@ pcic_io_remap(pcic_t *dev, int s, int w)
     const uint8_t *r     = &dev->reg[s][REG_IO_BASE + (w << 2)];
     const uint16_t start = r[0] | (r[1] << 8);
     const uint16_t stop  = r[2] | (r[3] << 8);
-    const int      on    = sock->card && (dev->reg[s][REG_WINEN] & (0x40 << w)) && (stop >= start);
+    const int      on    = sock->card && dev->io_on && (dev->reg[s][REG_WINEN] & (0x40 << w)) && (stop >= start);
 
     if (sock->io_len[w]) {
         io_removehandler(sock->io_base[w], sock->io_len[w],
@@ -798,13 +895,15 @@ pcic_mem_writew(uint32_t addr, uint16_t val, void *priv)
 
 /* A window from its start to its stop, 4 KB granules within a 16 MB page:
    ISA's on the CL-PD6722, the socket's Card Memory Page (26h, A31-A24) on
-   the 82092AA (3.2.1.9), which also needs memory space enabled. */
+   the 82092AA (3.2.1.9), the window's own extended register (05h-09h) on the
+   CL-PD6729; both also need memory space enabled. */
 static void
 pcic_mem_remap(pcic_t *dev, int s, int w)
 {
     pcic_socket_t *sock  = &dev->sock[s];
     const uint8_t *r     = &dev->reg[s][REG_MEM_BASE + (w << 3)];
-    const uint32_t page  = (dev->chip == PCIC_CHIP_I82092AA) ? ((uint32_t) dev->reg[s][REG_CPAGE] << 24) : 0;
+    const uint32_t page  = (dev->chip == PCIC_CHIP_I82092AA) ? ((uint32_t) dev->reg[s][REG_CPAGE] << 24)
+                         : ((dev->chip == PCIC_CHIP_PD6729) ? ((uint32_t) dev->ext[s][EXT_MEM_UPPER + w] << 24) : 0);
     const uint32_t start = page | ((uint32_t) (r[0] | ((r[1] & 0x0f) << 8)) << 12);
     const uint32_t stop  = page | ((uint32_t) (r[2] | ((r[3] & 0x0f) << 8)) << 12) | 0xfff;
 
@@ -831,12 +930,13 @@ static uint8_t
 pcic_status_read(const pcic_t *dev, int s)
 {
     const pcic_socket_t *sock = &dev->sock[s];
+    const uint8_t        set  = ((dev->chip == PCIC_CHIP_PD6729) || (dev->chip == PCIC_CHIP_VG469)) ? 0x80 : 0x00; /* bit 7 always reads 1 */
     uint8_t              ret;
 
     /* No card: both card-detect bits clear, no power, not ready. */
     if (!sock->card)
-        return 0x00;
-    ret = STATUS_CD | STATUS_BVD;
+        return set;
+    ret = set | STATUS_CD | STATUS_BVD;
     if (pcic_vcc_on(dev, s))
         ret |= STATUS_POWER;
     if (sock->live)
@@ -916,11 +1016,104 @@ pcic_ext_read(const pcic_t *dev, int s, int x)
     return dev->ext[s][x];
 }
 
+/* The CL-PD6729's (its index is 8 bits, 40h and up is not there): socket B's
+   External Data has the voltage sense pins, bits 3:2 its own and 1:0 socket
+   A's, high for a 5 V card or an empty socket unless the pull-ups are off. */
+static uint8_t
+pcic_ext_read_pd6729(const pcic_t *dev, int s, int x)
+{
+    uint8_t ret;
+
+    switch (x) {
+        case EXT_DATA:
+            if (s == 0)
+                break;
+            ret = dev->ext[1][EXT_DATA] & 0xf0;
+            if (!(dev->ext[0][EXT_CTL1] & CTL1_PULLUP_OFF))
+                ret |= 0x03;
+            if (!(dev->ext[1][EXT_CTL1] & CTL1_PULLUP_OFF))
+                ret |= 0x0c;
+            return ret;
+        case EXT_MASK_REV:
+            return PD6729_REVISION;
+        case EXT_PRODUCT:
+            return 0x20;
+        case EXT_CAP_A:
+            return 0x21;
+        case EXT_CAP_B:
+            return 0x00;
+        case EXT_IMPL_A ... EXT_IMPL_D:
+            return dev->impl[x - EXT_IMPL_A];
+        default:
+            if (x >= 0x40)
+                return 0xff;
+            break;
+    }
+    return dev->ext[s][x];
+}
+
+static void
+pcic_ext_write_pd6729(pcic_t *dev, int s, int x, uint8_t val)
+{
+    if ((x >= 0x40) || ((x >= EXT_MASK_REV) && (x <= EXT_CAP_B)))
+        return;
+    if ((x >= EXT_IMPL_A) && (x <= EXT_IMPL_D)) {
+        dev->impl[x - EXT_IMPL_A] = val;
+        return;
+    }
+    dev->ext[s][x] = val;
+    if (x == EXT_CTL1)
+        pcic_irq_refresh(dev);
+    else if ((x >= EXT_MEM_UPPER) && (x < (EXT_MEM_UPPER + PCIC_MEMWIN)))
+        pcic_mem_remap(dev, s, x - EXT_MEM_UPPER);
+}
+
+/* The VG-469's reads that are its own; -1 for the 82365SL's. */
+static int
+pcic_reg_read_vg469(const pcic_t *dev, int s, int r)
+{
+    const uint8_t misc = dev->vg.uniq[0][REG_VG_MISC - REG_VG_UNIQUE];
+    const uint8_t ext  = dev->vg.uniq[0][REG_VG_EXTMODE - REG_VG_UNIQUE];
+
+    switch (r) {
+        case REG_IDENT:
+            if (dev->vg.unlocked && (misc & VG_MISC_VADEMREV))
+                return VG469_IDENT_VADEM;
+            return ((ext & VG_EXTMODE_CSTEP) ? VG469_IDENT_C : VG469_IDENT_B) | (dev->vg.unlocked ? dev->vg.idrw : 0);
+
+        case REG_CSC: /* cleared by writing 1s instead */
+            return (dev->gctrl & GCTRL_EXPLICIT_ACK) ? dev->reg[s][r] : -1;
+
+        case REG_GCTRL:
+            return dev->gctrl;
+        case REG_VG_VSENSE:
+            return (ext & VG_EXTMODE_VSENSE) ? 0x0f : 0x00;
+        case REG_VG_VSEL:
+            return dev->vg.vsel[s];
+
+        case REG_STATUS:
+            return -1;
+
+        default:
+            if (r < REG_VG_UNIQUE)
+                return dev->reg[s][r];
+            if (!dev->vg.unlocked)
+                return 0xff;
+            return (r == REG_VG_MISC) ? (misc | VG_MISC_UNLOCK) : dev->vg.uniq[s][r - REG_VG_UNIQUE];
+    }
+}
+
 static uint8_t
 pcic_reg_read(pcic_t *dev, int s, int r)
 {
     uint8_t ret;
 
+    if (dev->chip == PCIC_CHIP_VG469) {
+        const int v = pcic_reg_read_vg469(dev, s, r);
+
+        if (v >= 0)
+            return v;
+    }
     if (dev->chip == PCIC_CHIP_I82092AA) {
         const int v = pcic_reg_read_i82092(dev, s, r);
 
@@ -931,9 +1124,13 @@ pcic_reg_read(pcic_t *dev, int s, int r)
 
     switch (r) {
         case REG_IDENT:
+            if (dev->chip == PCIC_CHIP_PD6729)
+                return PD6729_IDENT;
             return (dev->chip == PCIC_CHIP_I82365SL) ? I82365_IDENT : PD6722_IDENT;
 
         case REG_MISC1:
+            if (dev->chip == PCIC_CHIP_PD6729)
+                return dev->reg[s][r];
             return dev->reg[s][r] | MISC1_5V;
 
         case REG_FIFO:
@@ -953,11 +1150,13 @@ pcic_reg_read(pcic_t *dev, int s, int r)
             return ret;
 
         case REG_CHIP_INFO:
-            ret = (dev->info_toggle ? 0x00 : 0xc0) | PD6722_INFO;
+            ret = (dev->info_toggle ? 0x00 : 0xc0) | ((dev->chip == PCIC_CHIP_PD6729) ? PD6729_INFO : PD6722_INFO);
             dev->info_toggle ^= 1;
             return ret;
 
         case REG_EXT_DATA:
+            if (dev->chip == PCIC_CHIP_PD6729)
+                return pcic_ext_read_pd6729(dev, s, dev->reg[s][REG_EXT_INDEX]);
             return pcic_ext_read(dev, s, dev->reg[s][REG_EXT_INDEX] & 0x3f);
 
         default:
@@ -1034,7 +1233,7 @@ pcic_reg_write_i82092(pcic_t *dev, int s, int r, uint8_t val)
     }
 }
 
-/* The CL-PD6722's registers beyond the 82365SL's that do something when
+/* The CL-PD67xx's registers beyond the 82365SL's that do something when
    written (CL-PD6710/'22 data sheet chapters 9 and 10): 1 when done here. */
 static int
 pcic_reg_write_pd6722(pcic_t *dev, int s, int r, uint8_t val)
@@ -1066,14 +1265,65 @@ pcic_reg_write_pd6722(pcic_t *dev, int s, int r, uint8_t val)
     }
 }
 
+/* The VG-469's writes that are its own: 1 when done here. */
+static int
+pcic_reg_write_vg469(pcic_t *dev, int s, int r, uint8_t val)
+{
+    switch (r) {
+        case REG_IDENT:
+            if (dev->vg.unlocked)
+                dev->vg.idrw = val & VG469_IDENT_RW;
+            return 1;
+
+        case REG_CSC:
+            if (dev->gctrl & GCTRL_EXPLICIT_ACK) {
+                dev->reg[s][r] &= ~val;
+                if (!(dev->reg[s][r] & CSC_DETECT))
+                    dev->sock[s].sw_irq = 0;
+                pcic_irq_refresh(dev);
+            }
+            return 1;
+
+        case REG_GCTRL:
+            dev->gctrl = val & 0x0f;
+            return 1;
+        case REG_VG_VSENSE:
+            return 1;
+        case REG_VG_VSEL:
+            dev->vg.vsel[s] = (val & VG_VSEL_BITS) | (dev->vg.vsel[s] & VG_VSEL_STICKY);
+            pcic_card_power_update(dev, s);
+            return 1;
+
+        default:
+            if (r < REG_VG_UNIQUE)
+                return 0;
+            if (!dev->vg.unlocked)
+                return 1;
+            if (r == REG_VG_MISC) {
+                dev->vg.uniq[0][r - REG_VG_UNIQUE] = val;
+                if (!(val & VG_MISC_UNLOCK))
+                    dev->vg.unlocked = 0;
+            } else   /* 3Bh bit 0, Plug and Play: not there */
+                dev->vg.uniq[s][r - REG_VG_UNIQUE] = (r == REG_VG_GPIO) ? (val & 0xfe) : val;
+            return 1;
+    }
+}
+
 static void
 pcic_reg_write(pcic_t *dev, int s, int r, uint8_t val)
 {
+    if (dev->chip == PCIC_CHIP_VG469) {
+        if (pcic_reg_write_vg469(dev, s, r, val))
+            return;
+        /* The software card detect interrupt needs 05h to enable those. */
+        if ((r == REG_MISC1) && !(dev->reg[s][REG_CSCINT] & CSC_DETECT))
+            val &= ~MISC1_SW_IRQ;
+    }
     if ((dev->chip == PCIC_CHIP_I82092AA) && pcic_reg_write_i82092(dev, s, r, val))
         return;
     if ((dev->chip == PCIC_CHIP_I82365SL) && pcic_i82365_reserved(r))
         return;
-    if ((dev->chip == PCIC_CHIP_PD6722) && pcic_reg_write_pd6722(dev, s, r, val))
+    if (((dev->chip == PCIC_CHIP_PD6722) || (dev->chip == PCIC_CHIP_PD6729)) && pcic_reg_write_pd6722(dev, s, r, val))
         return;
 
     switch (r) {
@@ -1083,14 +1333,16 @@ pcic_reg_write(pcic_t *dev, int s, int r, uint8_t val)
             break;
 
         case REG_CHIP_INFO:
-            if (dev->chip == PCIC_CHIP_PD6722)
+            if ((dev->chip == PCIC_CHIP_PD6722) || (dev->chip == PCIC_CHIP_PD6729))
                 dev->info_toggle = 0;
             else
                 dev->reg[s][r] = val;
             break;
 
         case REG_EXT_DATA:
-            if (dev->chip == PCIC_CHIP_PD6722)
+            if (dev->chip == PCIC_CHIP_PD6729)
+                pcic_ext_write_pd6729(dev, s, dev->reg[s][REG_EXT_INDEX], val);
+            else if (dev->chip == PCIC_CHIP_PD6722)
                 dev->ext[s][dev->reg[s][REG_EXT_INDEX] & 0x3f] = val;
             else
                 dev->reg[s][r] = val;
@@ -1098,8 +1350,9 @@ pcic_reg_write(pcic_t *dev, int s, int r, uint8_t val)
 
         case REG_MISC1:
             /* The software interrupt fires once per write that sets it; the
-               bit does not stay set, so the next probe can fire it again. */
-            if (val & MISC1_SW_IRQ) {
+               bit does not stay set, so the next probe can fire it again.
+               On the CL-PD6729 the bit is scratchpad. */
+            if ((val & MISC1_SW_IRQ) && (dev->chip != PCIC_CHIP_PD6729)) {
                 val &= ~MISC1_SW_IRQ;
                 dev->reg[s][REG_CSC] |= CSC_DETECT;
                 dev->sock[s].sw_irq = 1;
@@ -1137,6 +1390,9 @@ pcic_read(uint16_t port, void *priv)
 {
     pcic_t *dev = (pcic_t *) priv;
 
+    dev->vg.seq = 0;
+    if ((dev->chip == PCIC_CHIP_VG469) && !dev->vg.valid)
+        return 0xff;
     if (!(port & 1))
         return dev->index;
     if ((dev->index >> 6) >= dev->nsock)
@@ -1150,9 +1406,17 @@ pcic_write(uint16_t port, uint8_t val, void *priv)
     pcic_t *dev = (pcic_t *) priv;
 
     if (!(port & 1)) {
-        dev->index = val;
+        /* The VG-469 unlocks 38h-3Fh at 0Eh and 37h in a row. */
+        if (dev->vg.seq && (val == 0x37))
+            dev->vg.unlocked = 1;
+        dev->vg.seq   = (val == 0x0e);
+        dev->vg.valid = 1;
+        dev->index    = val;
         return;
     }
+    dev->vg.seq = 0;
+    if ((dev->chip == PCIC_CHIP_VG469) && !dev->vg.valid)
+        return;
     if ((dev->index >> 6) < dev->nsock)
         pcic_reg_write(dev, dev->index >> 6, dev->index & 0x3f, val);
 }
@@ -1172,10 +1436,12 @@ pcic_socket_set(pcic_t *dev, int s)
     pcic_log("PCIC: socket %c %s\n", 'A' + s, card ? "card inserted" : "card removed");
     if (sock->live && sock->card && sock->card->reset)
         sock->card->reset(sock->card->priv);   /* power gone from the old one */
-    /* The CL-PD6722 clears VCC Power when a card is taken out, unless
+    /* The CL-PD67xx clears VCC Power when a card is taken out, unless
        Extension Control 1 bit 1 says not to (9.7.2). */
-    if ((dev->chip == PCIC_CHIP_PD6722) && sock->card && !card && !(dev->ext[s][EXT_CTL1] & CTL1_KEEP_VCC))
+    if (((dev->chip == PCIC_CHIP_PD6722) || (dev->chip == PCIC_CHIP_PD6729)) && sock->card && !card && !(dev->ext[s][EXT_CTL1] & CTL1_KEEP_VCC))
         dev->reg[s][REG_POWER] &= ~POWER_VCC;
+    if (dev->chip == PCIC_CHIP_VG469)
+        dev->vg.vsel[s] &= ~VG_VSEL_STICKY;
     sock->card = card;
     sock->live = 0;
     sock->ireq = 0;
@@ -1244,12 +1510,14 @@ pcic_regs_reset(pcic_t *dev)
 {
     memset(dev->reg, 0, sizeof(dev->reg));
     memset(dev->ext, 0, sizeof(dev->ext));
+    memset(&dev->vg, 0, sizeof(dev->vg));
     dev->index       = 0;
     dev->info_toggle = 0;
     dev->gctrl       = 0;
     dev->gsctrl      = 0;
     dev->misc2       = 0;
-    if (dev->chip == PCIC_CHIP_PD6722) {
+    memcpy(dev->impl, pd6729_impl_reset, sizeof(dev->impl));
+    if ((dev->chip == PCIC_CHIP_PD6722) || (dev->chip == PCIC_CHIP_PD6729)) {
         /* Low-power dynamic mode on, the timing sets an ISA bus cycle and
            one with a wait state more (data sheet 9.3, chapter 10). */
         dev->misc2 = MISC2_LOWPOWER;
@@ -1300,6 +1568,26 @@ pcic_set_mem_enable(pcic_t *dev, int on)
 }
 
 void
+pcic_set_io_enable(pcic_t *dev, int on)
+{
+    if (dev->io_on == !!on)
+        return;
+    dev->io_on = !!on;
+    for (int s = 0; s < dev->nsock; s++)
+        for (int w = 0; w < PCIC_IOWIN; w++)
+            pcic_io_remap(dev, s, w);
+}
+
+void
+pcic_set_pd6729_wiring(pcic_t *dev, int isa, void (*inta)(void *priv, int level), void *priv)
+{
+    dev->isa_pins  = isa;
+    dev->inta      = inta;
+    dev->inta_priv = priv;
+    pcic_irq_refresh(dev);
+}
+
+void
 pcic_set_pci_route(pcic_t *dev, uint8_t route, void (*inta)(void *priv, int level), void *priv)
 {
     dev->route     = route;
@@ -1325,6 +1613,7 @@ pcic_create(int chip, int sockets)
     dev->chip   = chip;
     dev->nsock  = (sockets < 1) ? 1 : ((sockets > PCIC_SOCKETS) ? PCIC_SOCKETS : sockets);
     dev->mem_on = 1;
+    dev->io_on  = 1;
 
     for (int s = 0; s < dev->nsock; s++) {
         /* A card fitted at power-on is simply there: no change to report. */
@@ -1358,7 +1647,9 @@ pcic_destroy(pcic_t *dev)
         /* Close the windows before the card goes away. */
         dev->sock[s].card   = NULL;
         dev->sock[s].sw_irq = 0;
-        dev->reg[s][REG_CSC] = 0;
+        dev->reg[s][REG_CSC]    = 0;
+        dev->reg[s][REG_CSCINT] = 0;
+        dev->reg[s][REG_INTCTL] = 0;
         pcic_remap_all(dev, s);
     }
     pcic_irq_refresh(dev);   /* every line down */

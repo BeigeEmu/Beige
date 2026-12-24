@@ -280,6 +280,32 @@ typedef struct sb_t {
        buffer frame c, interleaved) replaces the 3Dh/3Eh one. */
     int  (*record_mux)(void *priv, const int16_t *host, int c, int32_t *l, int32_t *r);
     void *record_mux_priv;
+
+    /* SB Pro interface of a Crystal CS4232 or later: it plays through the
+       codec's DAC and its filter, there is no SB Pro output filter. */
+    uint8_t crystal_dac;
+    double  crystal_dac_z[2][2];
+
+    /* Optional proprietary CD-ROM interface variants.  Only one of these
+       is populated, according to the card's selected board variant. */
+    void   *mke;
+    void   *sony;
+    void   *mitsumi;
+    void   *philips;
+
+    /* AIC-6360 child on the Sound Blaster 16 SCSI-2 (CT1770/CT1779). */
+    void   *aic6360;
+
+    /* The mixer is Creative's CT1335, CT1345 or CT1745, not a compatible one. */
+    uint8_t creative_mixer;
+
+    /* SB Pro input filter: its corner, the rate it is designed for, its
+       coefficients and its state per channel. */
+    int    input_lp_freq;
+    int    input_lp_rate;
+    double input_lp_b[3];
+    double input_lp_a[2];
+    double input_lp_z[2][2];
 } sb_t;
 
 typedef struct goldfinch_t {

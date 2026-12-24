@@ -167,3 +167,6 @@ STUB_FUNC(vgacore_take_cycles)
 STUB_FUNC(vgacore_write_at)
 STUB_FUNC(vgacore_writel_at)
 STUB_FUNC(vgacore_writew_at)
+
+/* The PCI clock of the bus, for the reads the STB Velocity 3D charges */
+double pci_timing;

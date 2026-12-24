@@ -18,6 +18,8 @@
 #ifndef VIDEO_EGA_H
 #define VIDEO_EGA_H
 
+#include <stdbool.h>
+
 #if defined(EMU_MEM_H) && defined(EMU_ROM_H)
 typedef struct ega_t {
     struct monitor_t *monitor;
@@ -55,6 +57,12 @@ typedef struct ega_t {
     uint8_t *vram;
 
     uint16_t light_pen;
+
+    /* Light pen: character cell found under the pen during this frame. */
+    uint32_t lp_latch_found_memaddr;
+    int      lp_latch_found_x;
+    int      lp_latch_found_y;
+    bool     lp_latch_found;
 
     int vidclock;
     int fast;
@@ -165,6 +173,14 @@ extern const device_t jvga_device;
 #endif
 
 extern int update_overscan;
+
+/* Set by the "EGA lightpen" mouse device while it is selected. */
+extern bool  ega_lightpen_enabled;
+extern float ega_luma_threshold;
+extern float ega_sample_luma(bitmap_t *buf, int x, int y);
+
+/* The switches of an IBM EGA beside an MDA or CGA primary (its flags: VIDEO_FLAG_TYPE_*). */
+extern int ega_secondary_switches(int primary_type, int monitor_type);
 
 #define DISPLAY_RGB          0
 #define DISPLAY_COMPOSITE    1

@@ -277,7 +277,12 @@ cpu_smp_cpu_capable(void)
     if ((cpu_f == NULL) || (cpu_s == NULL))
         return 0;
 
-    return cpu_smp_cpu_type_capable(cpu_f, (int) (cpu_s - cpu_f->cpus));
+    /* cpu_s may point at a copy of the entry (cpu_bus_switch(), cpu_select_clock()). */
+    for (int c = 0; cpu_f->cpus[c].cpu_type; c++) {
+        if (cpu_s == &cpu_f->cpus[c])
+            return cpu_smp_cpu_type_capable(cpu_f, c);
+    }
+    return cpu_smp_cpu_type_capable(cpu_f, cpu_effective);
 }
 
 int

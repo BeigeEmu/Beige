@@ -66,6 +66,18 @@ ddma_log(const char *fmt, ...)
 #define DDMA_REAL_SLAVES 4
 static uint16_t ddma_real_slave[DDMA_REAL_SLAVES];
 
+/* the chipset's DDMA master, if the machine has one. */
+static ddma_t *ddma_master = NULL;
+
+int
+ddma_channel_is_mapped(uint8_t ch, uint16_t base)
+{
+    if ((ddma_master == NULL) || (ch >= 8) || (base == 0x0000))
+        return 0;
+
+    return ddma_master->channels[ch].enable && (ddma_master->channels[ch].io_base == base);
+}
+
 void
 ddma_claim_slave(uint16_t base, int claim)
 {
@@ -137,6 +149,8 @@ ddma_slave_read(uint8_t ch, uint16_t addr)
         default:
             break;
     }
+
+    ddma_log("DDMA: [R] ch %i %04X = %02X\n", ch, addr, ret);
 
     return ret;
 }
@@ -234,6 +248,8 @@ ddma_update_io_mapping(ddma_t *dev, uint8_t ch, uint8_t base_l, uint8_t base_h, 
     dev->channels[ch].io_base = base_l | (base_h << 8);
     dev->channels[ch].enable  = enable;
 
+    ddma_log("DDMA: chipset channel %i -> slave %04X, %sabled\n", ch, dev->channels[ch].io_base, enable ? "en" : "dis");
+
     if (dev->channels[ch].enable && (dev->channels[ch].io_base != 0x0000))
         io_sethandler(dev->channels[ch].io_base, 0x10, ddma_reg_read, NULL, NULL, ddma_reg_write, NULL, NULL, &dev->channels[ch]);
 }
@@ -243,6 +259,8 @@ ddma_close(void *priv)
 {
     ddma_t *dev = (ddma_t *) priv;
 
+    if (ddma_master == dev)
+        ddma_master = NULL;
     free(dev);
 }
 
@@ -257,6 +275,8 @@ ddma_init(UNUSED(const device_t *info))
 
     for (uint8_t i = 0; i < 8; i++)
         dev->channels[i].channel = i;
+
+    ddma_master = dev;
 
     return dev;
 }

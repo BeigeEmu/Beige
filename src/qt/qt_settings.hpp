@@ -27,6 +27,7 @@ public:
     int currentMachine() const;
     int currentHdc(int i) const;
     int currentFdc() const;
+    int currentCDInterface() const;
     int currentSoundCard(int i) const;
     int currentScsiCard(int i) const;
     int currentNetCard(int i) const;
@@ -37,6 +38,7 @@ public:
     int     currentUsbHub() const;
     bool    currentUsbKeyboard() const;
     bool    currentUsbMouse() const;
+    int     currentUsbGamepads() const;   /* how many the joystick type can have */
     int     currentUsbAssigned(const char *what) const;   /* the slot, -1 */
     QString currentUsbAssignment(int slot) const;
     bool    currentUsbPortExists(int slot) const;

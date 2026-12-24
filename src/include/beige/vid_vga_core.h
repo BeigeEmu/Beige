@@ -187,11 +187,16 @@ typedef struct vgacore_t {
     /* Light pen (EGA). */
     uint16_t lightpen;
     int      lightpen_latched;
+    int      pen_hit;       /* the pen's character was drawn in this frame, */
+    int      pen_x;         /* ... at this dot of the screen buffer, */
+    int      pen_y;
+    uint16_t pen_ma;        /* ... from this address */
 
     /* Other registers and straps. */
     int      ega_switches;  /* EGA configuration switches (SW1-SW4, 1 = open) */
     uint8_t  feature_ctl;   /* Feature Control (3?A write) */
     uint8_t  vga_enable_3c3; /* 3C3 bit 0 */
+    uint8_t  cr07_open;      /* CR07 bits a card keeps writable under CR11 bit 7, besides bit 4 */
     uint8_t  gpos[2];       /* EGA graphics 1 and 2 position registers */
 
     /* An SVGA card's extensions. Set back to IBM's values at every
@@ -363,6 +368,11 @@ typedef struct vgacore_t {
     int      keep_idx;
     uint16_t line_idx[VGACORE_LINE_MAX];
     void   (*line_hook)(struct svga_t *svga, int y, int rows, int w);
+    /* EGA: a light pen. pen_pos: is the pen on the screen, and where (0.0 to 1.0 of the window)?
+       pen_lit: is there light enough at this dot of the screen buffer to trigger it? Called once
+       a frame at most, when the frame is drawn. */
+    int    (*pen_pos)(struct svga_t *svga, double *x, double *y);
+    int    (*pen_lit)(struct svga_t *svga, int x, int y);
     /* A card with its own text renderer (JEGA): called at the end of every
        visible line, after the core drew it and before it goes out; it draws
        over the display part through vgacore_char_cell(). The core then
