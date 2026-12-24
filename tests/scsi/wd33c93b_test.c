@@ -86,7 +86,6 @@ static void fixture_reset(uint32_t clock) {
     target_dev = &scsi_devices[0][3];
     target_dev->type = SCSI_FIXED_DISK;
     target_dev->sc = &target_sc;
-    target_dev->lun_mask = 1;
     target_dev->command = fake_command;
     target_dev->command_stop = fake_stop;
     memset(&wd, 0, sizeof(wd));

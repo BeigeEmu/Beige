@@ -25,8 +25,8 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
-#include <beige/machine.h>
 #include <beige/device.h>
+#include <beige/machine.h>
 #include <beige/keyboard.h>
 #include <beige/plat.h>
 #include <beige/guest_tools.h>
