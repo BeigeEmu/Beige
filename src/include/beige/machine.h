@@ -100,7 +100,7 @@
 #define MACHINE_UART_QUA          0x0000000000008000ULL /* sys has int qua UART */
 #define MACHINE_GAMEPORT          0x0000000000010000ULL /* sys has int game port */
 #define MACHINE_SOUND             0x0000000000020000ULL /* sys has int sound */
-#define MACHINE_SOUND_FIXED       0x0000002000000000ULL /* sound slot 1 is fixed onboard */
+#define MACHINE_SOUND_FIXED       0x0000010000000000ULL /* sound slot 1 is fixed onboard */
 #define MACHINE_NIC_PRI           0x0000000000040000ULL /* sys has int pri NIC */
 #define MACHINE_NIC_SEC           0x0000000400000000ULL /* sys has int sec NIC */
 /* Feature flags for advanced devices. */
@@ -110,7 +110,7 @@
 #define MACHINE_PCI_INTERNAL      0x0000000000200000ULL /* sys has only internal PCI */
 #define MACHINE_AGP_INTERNAL      0x0000000000400000ULL /* sys has only internal AGP */
 #define MACHINE_CARTRIDGE         0x0000000200000000ULL /* sys has cartridge bays */
-#define MACHINE_ECC               0x0000004000000000ULL /* sys takes ECC memory, emulated by its chipset */
+#define MACHINE_ECC               0x0000040000000000ULL /* sys takes ECC memory, emulated by its chipset */
 #define MACHINE_SBLINK            0x0000080000000000ULL /* sys has an SB-Link (PC/PCI DMA) header or its footprint */
 /* Feature flags for internal storage controllers. */
 #define MACHINE_MFM               0x0000000000800000ULL /* sys has int MFM/RLL */
@@ -128,7 +128,7 @@
 #define MACHINE_DUAL              0x0000002000000000ULL /* sys takes two processors */
 #define MACHINE_QUAD              0x0000004000000000ULL /* sys takes four processors */
 #define MACHINE_HEX               0x0000008000000000ULL /* sys takes six processors */
-#define MACHINE_JAPANESE          0x0000001000000000ULL /* sys is Japanese: its DOS uses code page 932 */
+#define MACHINE_JAPANESE          0x0000020000000000ULL /* sys is Japanese: its DOS uses code page 932 */
 /* Combined flags. */
 #define MACHINE_LPT               (MACHINE_LPT_PRI | MACHINE_LPT_SEC | MACHINE_LPT_TER)
 #define MACHINE_UART              (MACHINE_UART_PRI | MACHINE_UART_SEC | \

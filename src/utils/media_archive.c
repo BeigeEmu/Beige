@@ -210,7 +210,7 @@ media_codepage(void)
     plat_ui_language(lang, sizeof(lang));
     if (((lang[0] | 0x20) == 'j') && ((lang[1] | 0x20) == 'a') && ((lang[2] == '\0') || (lang[2] == '-') || (lang[2] == '_')))
         return 932;
-    if (machine_has_flags(machine, MACHINE_JAPANESE))
+    if (machine_has_flags_64(machine, MACHINE_JAPANESE))
         return 932;
 #ifdef _WIN32
     /* Not GetOEMCP(): the manifest makes this process's code pages UTF-8, so ask for the system's. */
