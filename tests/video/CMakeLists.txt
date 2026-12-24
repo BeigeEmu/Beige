@@ -719,27 +719,29 @@ if(BUILD_TESTING)
     # flips, tiled scanout, borders, blanking and the DAC, the pointer, interlace and double scan,
     # the raster registers, the engines' change marks, the palette and VGA mode. The rest of the
     # chip is stubbed in the test.
-    add_executable(rage128_core_tests
-        vid_ati_rage128_core_test.c
-        ../../src/video/vid_ati_rage128_display.c
-        ../../src/video/vid_ati_rage128_vga.c
-        ../../src/video/vid_ati_rage128_ov0.c
-        ../../src/video/vid_svga.c
-        ../../src/video/vid_svga_render.c
-        ../../src/video/vid_vga_core.c
-    )
-    target_include_directories(rage128_core_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_SOURCE_DIR}/src/cpu
-        ${PROJECT_SOURCE_DIR}/src/video
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    if(NOT MSVC)
-        target_link_libraries(rage128_core_tests PRIVATE m)
+    if(RAGE128_TESTS)
+        add_executable(rage128_core_tests
+            vid_ati_rage128_core_test.c
+            ../../src/video/vid_ati_rage128_display.c
+            ../../src/video/vid_ati_rage128_vga.c
+            ../../src/video/vid_ati_rage128_ov0.c
+            ../../src/video/vid_svga.c
+            ../../src/video/vid_svga_render.c
+            ../../src/video/vid_vga_core.c
+        )
+        target_include_directories(rage128_core_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/cpu
+            ${PROJECT_SOURCE_DIR}/src/video
+            ${PROJECT_BINARY_DIR}/src/include
+        )
+        if(NOT MSVC)
+            target_link_libraries(rage128_core_tests PRIVATE m)
+        endif()
+        add_test(NAME Rage128.Core COMMAND rage128_core_tests)
+        add_test(NAME Rage128.Core.OldCore COMMAND rage128_core_tests legacy)
+        set_tests_properties(Rage128.Core Rage128.Core.OldCore PROPERTIES TIMEOUT 120)
     endif()
-    add_test(NAME Rage128.Core COMMAND rage128_core_tests)
-    add_test(NAME Rage128.Core.OldCore COMMAND rage128_core_tests legacy)
-    set_tests_properties(Rage128.Core Rage128.Core.OldCore PROPERTIES TIMEOUT 120)
 
     # The ATI Mach8 and Mach32 cards on the new VGA core: banks, the 128 KB window, MEM_BNDRY, the
     # write protects, the line counter, the timing hook, the accelerator CRTC's timing, the interrupt.
@@ -1176,7 +1178,11 @@ if(BUILD_TESTING)
     add_test(NAME P9100.VgaCore.OldCore COMMAND p9100_vga_core_tests legacy)
     set_tests_properties(P9100.VgaCore P9100.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
-    add_subdirectory(rage128)
+    # Off by default: Rage128.JitHost runs for 20 minutes, and Rage128.GpuKernels
+    # takes all the memory of a host whose Vulkan driver is a software one.
+    if(RAGE128_TESTS)
+        add_subdirectory(rage128)
+    endif()
 endif()
 
 # It needs no benchmark library, so a test build can make it too, on request.
