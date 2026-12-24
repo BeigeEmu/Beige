@@ -627,6 +627,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   closes its OPL with `device_close_priv()`); MIDI out/in and the standalone MPU-401 on ISA
   (`mpu401_standalone_hotplug()`; MCA stays hard). Port enable/disable and the ECP DMA jumper
   stay hard (the UARTs/ports are made at the hard reset).
+  Joysticks (2026-12-24, branch `joystick-live`): the type, the host controllers and their mappings, the USB game
+  controllers' ports and the key repeat are `SETTINGS_LIVE` (qt_defs.hpp; Haiku: `ReopensDevices()` false): applied with
+  no reset and without re-opening the COM, LPT and MIDI devices. `gameport_joystick_changed()` (CPU parked) swaps the
+  type on the port, adds the standalone port if the machine has none, and plugs, pulls or moves only the USB pads that
+  differ. A joystick type's close must disable its timers. Cancel puts every mapping back (`SettingsInput::restore()`).
+  Test: Game.gameport_live.
 - Media playlists (2026-12-19, branch `media-playlists`; `src/qt/qt_mediaplaylist.cpp`, `qt_mediamenu.cpp`): every
   removable drive (floppy, CD-ROM, removable disk, MO, tape, MD DATA, cassette, cartridge) has New playlist (the
   creator, `PlaylistDialog`) and Existing playlist in its menu, which the status bar icon opens too, and while one is

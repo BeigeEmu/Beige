@@ -152,6 +152,7 @@ SettingsWindow::SettingsWindow(BWindow *owner)
     , owner(owner)
     , finished(false)
     , soft(false)
+    , devices(false)
 {
     /* Without an owner (settings-only mode, -S) it is an ordinary window
        and quits the application when closed. It gets that feel when it is
@@ -394,7 +395,10 @@ SettingsWindow::Accept()
 
     /* What the running machine takes as it is (a PC Card, say) needs no
        reset (Qt: save(1)). */
-    soft = !reset && (owner != nullptr);
+    soft    = !reset && (owner != nullptr);
+    devices = false;
+    for (SettingsPage *page : pages)
+        devices |= page->Changed() && page->ReopensDevices();
     settings_set_saving_soft(soft);
     for (SettingsPage *page : pages)
         page->Save();
@@ -436,6 +440,7 @@ SettingsWindow::Notify(bool apply)
         BMessage msg(MSG_SETTINGS_CLOSED);
         msg.AddBool("apply", apply);
         msg.AddBool("soft", soft);
+        msg.AddBool("devices", devices);
         owner->PostMessage(&msg);
     } else {
         /* Settings-only mode: save and leave, as Qt's main() does. */

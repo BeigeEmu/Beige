@@ -2284,8 +2284,7 @@ pc_reset_hard_init(void)
 #endif
 
     /* installs first game port if no device provides one, must be late */
-    if (joystick_type[0])
-        gameport_update_joystick_type(0);
+    gameport_update_joystick_type(0);
 
     ui_sb_update_panes();
 

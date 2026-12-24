@@ -297,13 +297,23 @@ SettingsPorts::changed()
         }
     }
 
-    /* What is on the USB ports, and the hub: plugged in at the hard reset. */
-    for (int p = 0; p < USBN_PORTS; p++)
-        has_changed |= (usbCfg[p] != QString(usbn_port_cfg[p]));
+    /* What is on the USB ports, and the hub: plugged in at the hard reset,
+       but for the game controllers, which can come, go and move at any time. */
+    int        live_changed = 0;
+    const auto pad_or_empty = [](const QString &cfg) { return cfg.isEmpty() || cfg.startsWith("gamepad"); };
+    for (int p = 0; p < USBN_PORTS; p++) {
+        const QString current(usbn_port_cfg[p]);
+        if (usbCfg[p] == current)
+            continue;
+        if (pad_or_empty(usbCfg[p]) && pad_or_empty(current))
+            live_changed = 1;
+        else
+            has_changed = 1;
+    }
     has_changed |= (usbHub() != usbn_hub_type);
 
     return has_changed ? (SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET) :
-                         (soft_changed ? SETTINGS_CHANGED : 0);
+                         ((soft_changed ? SETTINGS_CHANGED : 0) | (live_changed ? SETTINGS_LIVE : 0));
 }
 
 void
@@ -353,7 +363,8 @@ void
 SettingsPorts::buildUsbTab()
 {
     auto *layout = new QVBoxLayout();
-    auto *intro  = new QLabel(tr("What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page, the USB card on Other peripherals; host devices are connected from the USB menu while the machine runs."));
+    auto *intro  = new QLabel(tr("What is plugged into each USB port when the machine starts. The USB keyboard, mouse and game controllers are chosen on the Input devices page, the USB card on Other peripherals; host devices are connected from the USB menu while the machine runs.")
+                              + " " + tr("Game controllers can also be plugged in, moved or removed here while it runs, without a reset."));
 
     usbTab = new QWidget();
     usbTab->setLayout(layout);

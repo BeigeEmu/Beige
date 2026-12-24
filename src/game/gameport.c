@@ -29,6 +29,7 @@
 #include <beige/device.h>
 #include <beige/io.h>
 #include <beige/timer.h>
+#include <beige/usb_next.h>
 #include <beige/isapnp.h>
 #include <beige/gameport.h>
 #include <beige/plat_unused.h>
@@ -486,7 +487,7 @@ gameport_write(UNUSED(uint16_t addr), UNUSED(uint8_t val), void *priv)
     joystick_instance_t *joystick = dev->joystick;
 
     /* Respond only if a joystick is present and this port is at the top of the active ports list. */
-    if (!joystick || (active_gameports != dev))
+    if (!joystick || !joystick->intf || (active_gameports != dev))
         return;
 
     /* Read all axes. */
@@ -508,7 +509,7 @@ gameport_read(UNUSED(uint16_t addr), void *priv)
     joystick_instance_t *joystick = dev->joystick;
 
     /* Respond only if a joystick is present and this port is at the top of the active ports list. */
-    if (!joystick || (active_gameports != dev))
+    if (!joystick || !joystick->intf || (active_gameports != dev))
         return 0xff;
 
     /* Merge axis state with button state. */
@@ -538,7 +539,7 @@ gameport_snapshot(int us[4])
 
     for (uint8_t i = 0; i < 4; i++)
         us[i] = -1;
-    if (!joystick)
+    if (!joystick || !joystick->intf)
         return ret;
     ret = (joystick->intf->read(joystick->dat) & 0xf0) | 0x0f;
     for (uint8_t i = 0; i < 4; i++) {
@@ -567,26 +568,89 @@ timer_over(void *priv)
         axis->joystick->intf->a0_over(axis->joystick->dat);
 }
 
+/* Beige: the USB pads plugged in, one per pad of the joystick type. */
+static struct {
+    const device_t *device;
+    void           *priv;
+    int             port;
+} usb_pads[GAMEPORT_MAX][MAX_JOYSTICKS];
+
+/* Plugs in, pulls out or moves the USB pads that differ from the settings; a
+   pad that stays the same stays plugged in (it reads its mapping as it goes). */
+static void
+gameport_update_usb_pads(uint8_t gp)
+{
+    const joystick_t *intf = joysticks[joystick_type[gp]].joystick;
+    const device_t   *want[MAX_JOYSTICKS];
+    int               port[MAX_JOYSTICKS];
+
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        char name[16];
+
+        snprintf(name, sizeof(name), "gamepad%i", js + 1);
+        want[js] = ((js < intf->max_joysticks) && JOYSTICK_PRESENT(gp, js)) ? intf->usb_device[js] : NULL;
+        port[js] = want[js] ? usbn_assigned(name) : -1;
+    }
+
+    /* All out first: two pads may have traded ports. */
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        if (usb_pads[gp][js].device && ((usb_pads[gp][js].device != want[js]) || (usb_pads[gp][js].port != port[js]))) {
+            device_close_priv(usb_pads[gp][js].priv);
+            memset(&usb_pads[gp][js], 0, sizeof(usb_pads[gp][js]));
+        }
+    }
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        if (want[js] && !usb_pads[gp][js].device) {
+            usb_pads[gp][js].priv = device_add(want[js]);
+            if (usb_pads[gp][js].priv) {
+                usb_pads[gp][js].device = want[js];
+                usb_pads[gp][js].port   = port[js];
+            }
+        }
+    }
+}
+
+/* Puts the chosen joystick on the game port, or nothing. */
+static void
+gameport_set_interface(uint8_t gp)
+{
+    joystick_instance_t *joystick = joystick_instance[gp];
+    const joystick_t    *intf     = joystick_type[gp] ? joysticks[joystick_type[gp]].joystick : NULL;
+
+    if (!joystick || (joystick->intf == intf))
+        return;
+
+    for (uint8_t i = 0; i < 4; i++)
+        timer_disable(&joystick->axis[i].timer);
+    joystick->state = 0;
+
+    if (joystick->intf)
+        joystick->intf->close(joystick->dat);
+    joystick->dat  = intf ? intf->init(0) : NULL; // TODO: gameport instance ID
+    joystick->intf = intf;
+}
+
 void
-gameport_update_joystick_type(uint8_t gp)
+gameport_joystick_changed(uint8_t gp)
 {
     const joystick_t *intf = joysticks[joystick_type[gp]].joystick;
 
-    /* Add a standalone game port if a joystick is enabled but no other game ports exist.
-       A USB pad needs no port, only a device for each pad that is mapped. */
-    if (intf->usb_device[0] != NULL) {
-        for (int js = 0; js < intf->max_joysticks; js++)
-            if (JOYSTICK_PRESENT(gp, js))
-                device_add(intf->usb_device[js]);
-    } else if (standalone_gameport_type && !intf->md_buttons)
+    /* A USB pad needs no port, only a device for each pad that is mapped. */
+    gameport_update_usb_pads(gp);
+
+    /* Add a standalone game port if a joystick is enabled but no other game ports exist. */
+    if (joystick_type[gp] && (intf->usb_device[0] == NULL) && !intf->md_buttons && standalone_gameport_type)
         gameport_add(standalone_gameport_type);
 
-    /* Reset the joystick interface. */
-    if (joystick_instance[gp]) {
-        joystick_instance[gp]->intf->close(joystick_instance[gp]->dat);
-        joystick_instance[gp]->intf = joysticks[joystick_type[gp]].joystick;
-        joystick_instance[gp]->dat  = joystick_instance[gp]->intf->init(0); // TODO: gameport instance ID
-    }
+    gameport_set_interface(gp);
+}
+
+/* At the hard reset, which has closed every device. */
+void
+gameport_update_joystick_type(uint8_t gp)
+{
+    memset(usb_pads[gp], 0, sizeof(usb_pads[gp]));
+    gameport_joystick_changed(gp);
 }
 
 static void
@@ -726,8 +790,9 @@ gameport_init(const device_t *info)
     // TODO: Later we'll actually support more than one gameport
     uint8_t joy_insn = 0;
 
-    /* Allocate global instance. */
-    if (!joystick_instance[joy_insn] && joystick_type[joy_insn]) {
+    /* Allocate global instance. Beige: without a joystick too, as one can be
+       plugged in while the machine runs. */
+    if (!joystick_instance[joy_insn]) {
         joystick_instance[joy_insn] = calloc(1, sizeof(joystick_instance_t));
 
         // For each analog joystick axis
@@ -739,8 +804,7 @@ gameport_init(const device_t *info)
             timer_add(&joystick_instance[joy_insn]->axis[i].timer, timer_over, &joystick_instance[joy_insn]->axis[i], 0);
         }
 
-        joystick_instance[joy_insn]->intf = joysticks[joystick_type[joy_insn]].joystick;
-        joystick_instance[joy_insn]->dat  = joystick_instance[joy_insn]->intf->init(0); // TODO: gameport instance ID
+        gameport_set_interface(joy_insn);
     }
 
     dev->joystick = joystick_instance[joy_insn];
@@ -824,7 +888,8 @@ gameport_close(void *priv)
 
     /* Free the global instance here, if it wasn't already freed. */
     if (joystick_instance[joy_insn]) {
-        joystick_instance[joy_insn]->intf->close(joystick_instance[joy_insn]->dat);
+        if (joystick_instance[joy_insn]->intf)
+            joystick_instance[joy_insn]->intf->close(joystick_instance[joy_insn]->dat);
 
         free(joystick_instance[joy_insn]);
         joystick_instance[joy_insn] = NULL;

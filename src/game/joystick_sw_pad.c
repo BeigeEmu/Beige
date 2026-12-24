@@ -148,6 +148,9 @@ sw_close(void *priv)
 {
     sw_data *sw = (sw_data *) priv;
 
+    /* Beige: the joystick can change while the machine runs. */
+    timer_disable(&sw->poll_timer);
+    timer_disable(&sw->trigger_timer);
     free(sw);
 }
 

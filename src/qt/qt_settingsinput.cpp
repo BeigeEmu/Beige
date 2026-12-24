@@ -106,15 +106,7 @@ SettingsInput::SettingsInput(QWidget *parent)
 
 SettingsInput::~SettingsInput()
 {
-    /* A pad dialog accepted in a Settings dialog that was then not saved
-       must not leave its joystick type behind: the pad dialog would take
-       the slot's mapping for one of another type and show defaults. */
-    if (!joystickSaved) {
-        for (int i = 0; i < GAMEPORT_MAX; i++) {
-            for (int j = 0; j < MAX_JOYSTICKS; j++)
-                joystick_state[i][j].axis_mapping_type = org_joystick_state[i][j].axis_mapping_type;
-        }
-    }
+    restore();
 
     delete scJoystick0;
     delete scTablet;
@@ -167,21 +159,42 @@ SettingsInput::changed()
     has_changed |= (tablet_type   != ui->comboBoxTablet->currentData().toInt());
     has_changed |= tablet_config_changed;
 
-    has_changed |= (joystick_type[0] != ui->comboBoxJoystick0->currentData().toInt());
-
-    for (int i = 0; i < 4; i++)
-        has_changed |= has_joystick_state_changed(0, i);
-
     if (has_changed)
         return SETTINGS_CHANGED | SETTINGS_REQUIRE_HARD_RESET;
 
-    /* The key repeat applies at once, without a reset. */
-    return (keyboard_repeat_mode != ui->comboBoxKeyRepeat->currentData().toInt()) ? SETTINGS_CHANGED : 0;
+    /* The joysticks and the key repeat apply at once, without a reset. */
+    int live_changed = (joystick_type[0] != ui->comboBoxJoystick0->currentData().toInt());
+
+    for (int i = 0; i < MAX_JOYSTICKS; i++)
+        live_changed |= has_joystick_state_changed(0, i);
+    live_changed |= (keyboard_repeat_mode != ui->comboBoxKeyRepeat->currentData().toInt());
+
+    return live_changed ? SETTINGS_LIVE : 0;
 }
 
 void
 SettingsInput::restore()
 {
+    /* The pad dialogs write the mappings as they are accepted: a Settings
+       dialog that is not saved puts them back, joystick type included (the
+       pad dialog would take the slot's mapping for one of another type and
+       show defaults). */
+    if (joystickSaved)
+        return;
+    for (int i = 0; i < GAMEPORT_MAX; i++) {
+        for (int j = 0; j < MAX_JOYSTICKS; j++) {
+            joystick_state_t       *cur = &joystick_state[i][j];
+            const joystick_state_t *org = &org_joystick_state[i][j];
+
+            cur->plat_joystick_nr   = org->plat_joystick_nr;
+            cur->creative_pad_model = org->creative_pad_model;
+            memcpy(cur->axis_mapping, org->axis_mapping, sizeof(cur->axis_mapping));
+            cur->axis_mapping_unset = org->axis_mapping_unset;
+            cur->axis_mapping_type  = org->axis_mapping_type;
+            memcpy(cur->button_mapping, org->button_mapping, sizeof(cur->button_mapping));
+            memcpy(cur->pov_mapping, org->pov_mapping, sizeof(cur->pov_mapping));
+        }
+    }
 }
 
 void
@@ -189,12 +202,11 @@ SettingsInput::save(int soft)
 {
     keyboard_repeat_mode = ui->comboBoxKeyRepeat->currentData().toInt();
 
-    if (soft)
-        return;
-
-    keyboard_type = ui->comboBoxKeyboard->currentData().toInt();
-    mouse_type    = ui->comboBoxMouse->currentData().toInt();
-    tablet_type   = ui->comboBoxTablet->currentData().toInt();
+    if (!soft) {
+        keyboard_type = ui->comboBoxKeyboard->currentData().toInt();
+        mouse_type    = ui->comboBoxMouse->currentData().toInt();
+        tablet_type   = ui->comboBoxTablet->currentData().toInt();
+    }
 
     joystick_type[0] = ui->comboBoxJoystick0->currentData().toInt();
     joystickSaved    = true;

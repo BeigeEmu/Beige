@@ -25,5 +25,7 @@
 
 #define SETTINGS_CHANGED            1
 #define SETTINGS_REQUIRE_HARD_RESET 2
+/* Applied to the running machine without re-opening any of its other devices. */
+#define SETTINGS_LIVE               4
 
 #endif // QT_DEFS_HPP

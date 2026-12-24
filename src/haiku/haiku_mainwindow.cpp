@@ -84,6 +84,7 @@ extern "C" {
 #include <beige/acpi.h>
 #include <beige/config.h>
 #include <beige/cpu_events.h>
+#include <beige/gameport.h>
 #include <beige/keyboard.h>
 #include <beige/machine.h>
 #include <beige/midi.h>
@@ -1291,7 +1292,7 @@ MainWindow::OpenSettings()
 /* The window has written the new settings to the core: hard reset the
    machine with them, as Qt does, then resume. */
 void
-MainWindow::SettingsClosed(bool apply, bool soft)
+MainWindow::SettingsClosed(bool apply, bool soft, bool devices)
 {
     settings_window = nullptr;
 
@@ -1299,10 +1300,13 @@ MainWindow::SettingsClosed(bool apply, bool soft)
         config_changed = 2;
         if (soft) {
             /* As Qt's Settings::accept() for changes without a reset. */
-            lpt_devices_reset();
-            serial_devices_reset();
-            ui_sb_update_panes();
-            midi_config_changed();
+            gameport_joystick_changed(0);
+            if (devices) {
+                lpt_devices_reset();
+                serial_devices_reset();
+                ui_sb_update_panes();
+                midi_config_changed();
+            }
             video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;
         } else
             pc_reset_hard();
@@ -1832,7 +1836,7 @@ MainWindow::MessageReceived(BMessage *message)
             OpenSettings();
             break;
         case MSG_SETTINGS_CLOSED:
-            SettingsClosed(message->GetBool("apply", false), message->GetBool("soft", false));
+            SettingsClosed(message->GetBool("apply", false), message->GetBool("soft", false), message->GetBool("devices", true));
             break;
 
         default:

@@ -140,6 +140,9 @@ public:
     virtual void Save()    = 0;
     /* Whether what changed takes a hard reset (Qt: SETTINGS_REQUIRE_HARD_RESET). */
     virtual bool NeedsReset() { return Changed(); }
+    /* Whether what changed without a reset has the COM, LPT and MIDI devices
+       opened again (Qt: SETTINGS_CHANGED; false is SETTINGS_LIVE). */
+    virtual bool ReopensDevices() { return Changed(); }
     /* On Cancel: puts back what the page wrote before OK. */
     virtual void Restore() { }
     virtual void MachineChanged(int /* machine_id */) { }

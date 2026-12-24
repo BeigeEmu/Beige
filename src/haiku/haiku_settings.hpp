@@ -52,6 +52,7 @@ private:
     std::vector<SettingsPage *> pages;
     bool                        finished;
     bool                        soft; /* saved without needing a hard reset */
+    bool                        devices; /* ... but with the COM, LPT and MIDI devices opened again */
 };
 
 #endif

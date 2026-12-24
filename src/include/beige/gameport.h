@@ -230,6 +230,9 @@ extern int     joystick_usb_read_axis(void *priv, int axis);
 extern void    joystick_usb_a0_over(void *priv);
 
 extern void  gameport_update_joystick_type(uint8_t gp);
+/* Beige: takes the joystick type, the pads present and their USB ports as they
+   are now, with no reset.  Only while the CPU is parked (runctl_sync_pause()). */
+extern void  gameport_joystick_changed(uint8_t gp);
 extern void  gameport_remap(void *priv, uint16_t address);
 /* The first game port's joystick as a port-201h byte (buttons in 7:4, axis
    bits clear for the axes present) and each axis' one-shot time in us (-1:

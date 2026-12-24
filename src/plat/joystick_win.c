@@ -167,7 +167,7 @@ static const char *xinput_button_names[JOYSTICK_XINPUT_BUTTONS] = {
     "A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Left stick", "Right stick"
 };
 static const char *xinput_axis_names[JOYSTICK_XINPUT_AXES] = {
-    "X", "Y", "RX", "RY", "Left trigger", "Right trigger"
+    "X axis (analog)", "Y axis (analog)", "RX", "RY", "Left trigger", "Right trigger"
 };
 static const int xinput_axis_roles[JOYSTICK_XINPUT_AXES] = {
     JOY_AXIS_ROLE_LEFT_X, JOY_AXIS_ROLE_LEFT_Y, JOY_AXIS_ROLE_RIGHT_X, JOY_AXIS_ROLE_RIGHT_Y,
@@ -196,10 +196,10 @@ joystick_add_axis(raw_joystick_t *rawjoy, plat_joystick_state_t *joy, PHIDP_VALU
 
     switch (prop->Range.UsageMin) {
         case HID_USAGE_GENERIC_X:
-            sprintf(joy->axis[joy->nr_axes].name, "X");
+            sprintf(joy->axis[joy->nr_axes].name, "X axis (analog)");
             break;
         case HID_USAGE_GENERIC_Y:
-            sprintf(joy->axis[joy->nr_axes].name, "Y");
+            sprintf(joy->axis[joy->nr_axes].name, "Y axis (analog)");
             break;
         case HID_USAGE_GENERIC_Z:
             sprintf(joy->axis[joy->nr_axes].name, "Z");

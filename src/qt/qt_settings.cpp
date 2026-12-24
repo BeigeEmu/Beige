@@ -621,16 +621,22 @@ Settings::accept()
         save(1);
         config_changed = 2;
         main_window->emitVmmSignal();
-        lpt_devices_reset();
-        serial_devices_reset();
-        ui_sb_update_panes(); /* Beige: a modem attached or removed */
-        midi_config_changed();
+        if (changed & SETTINGS_LIVE)
+            gameport_joystick_changed(0);
+        if (changed & SETTINGS_CHANGED) {
+            lpt_devices_reset();
+            serial_devices_reset();
+            ui_sb_update_panes(); /* Beige: a modem attached or removed */
+            midi_config_changed();
 
-        video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;
+            video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;
+        }
         config_save();
-        reset_screen_size();
-        device_force_redraw();
-        video_monitor_for_each([](monitor_t *monitor, void *) { video_force_resize_set_monitor(1, monitor); }, nullptr);
+        if (changed & SETTINGS_CHANGED) {
+            reset_screen_size();
+            device_force_redraw();
+            video_monitor_for_each([](monitor_t *monitor, void *) { video_force_resize_set_monitor(1, monitor); }, nullptr);
+        }
 
         /* Reject so the main window does nothing. */
         QDialog::reject();
@@ -668,6 +674,7 @@ void
 Settings::reject()
 {
     machine->restore();
+    input->restore();
     if (plat_path_is_empty(usr_path))
         rmdir(usr_path);
 

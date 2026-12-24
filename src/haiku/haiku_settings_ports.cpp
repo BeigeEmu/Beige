@@ -366,9 +366,23 @@ public:
             reset |= PortNeedsReset(lpt[i], lpt_ports[i].enabled, LptEnabled(i), lpt_ports[i].device, lpt_ports[i].hotunplug);
         for (int i = 0; i < SERIAL_MAX_UI; i++)
             reset |= PortNeedsReset(com[i], com_ports[i].enabled, (com_requested >> i) & 1, com_ports[i].device, com_ports[i].hotunplug);
+        /* The USB game controllers can come, go and move at any time. */
         for (int p = 0; p < USBN_PORTS; p++)
-            reset |= (usb_cfg[p] != usbn_port_cfg[p]);
+            reset |= (usb_cfg[p] != usbn_port_cfg[p]) && !(PadOrEmpty(usb_cfg[p]) && PadOrEmpty(usbn_port_cfg[p]));
         return reset || (UsbHub() != usbn_hub_type);
+    }
+
+    bool ReopensDevices() override
+    {
+        for (int i = 0; i < PARALLEL_MAX; i++) {
+            if (lpt[i].changed || (lpt_ports[i].device != lpt[i].device->Value(lpt_ports[i].device)))
+                return true;
+        }
+        for (int i = 0; i < SERIAL_MAX_UI; i++) {
+            if (com[i].changed || (com_ports[i].device != com[i].device->Value(com_ports[i].device)))
+                return true;
+        }
+        return false;
     }
 
     void Save() override
@@ -479,6 +493,8 @@ private:
         if (!parallel)
             UpdateNote(i);
     }
+
+    static bool PadOrEmpty(const std::string &cfg) { return cfg.empty() || (cfg.compare(0, 7, "gamepad") == 0); }
 
     static bool PortNeedsReset(const Port &port, int enabled, int enable_now, int device, int hotunplug)
     {

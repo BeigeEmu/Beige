@@ -267,7 +267,19 @@ public:
     }
     bool UsbMouse() const { return mouse_get_device(mouse->Value(mouse_type)) == &mouse_usb_device; }
 
-    bool Changed() override { return NeedsReset() || (keyboard_repeat_mode != key_repeat->Value(keyboard_repeat_mode)); }
+    bool Changed() override
+    {
+        bool changed = NeedsReset() || (keyboard_repeat_mode != key_repeat->Value(keyboard_repeat_mode));
+
+        changed |= (joystick_type[0] != joystick->Value(joystick_type[0]));
+        for (int i = 0; i < MAX_JOYSTICKS; i++)
+            changed |= has_joystick_state_changed(0, i);
+
+        return changed;
+    }
+
+    /* The joysticks and the key repeat apply at once. */
+    bool ReopensDevices() override { return false; }
 
     bool NeedsReset() override
     {
@@ -276,9 +288,6 @@ public:
         changed |= (keyboard_type != keyboard->Value(keyboard_type)) || kbd_config_changed;
         changed |= (mouse_type != mouse->Value(mouse_type)) || mouse_config_changed;
         changed |= (tablet_type != tablet->Value(tablet_type)) || tablet_config_changed;
-        changed |= (joystick_type[0] != joystick->Value(joystick_type[0]));
-        for (int i = 0; i < MAX_JOYSTICKS; i++)
-            changed |= has_joystick_state_changed(0, i);
 
         return changed;
     }
@@ -286,13 +295,11 @@ public:
     void Save() override
     {
         keyboard_repeat_mode = key_repeat->Value(keyboard_repeat_mode);
-        if (settings_saving_soft()) {
-            saved = true;
-            return;
+        if (!settings_saving_soft()) {
+            keyboard_type = keyboard->Value(keyboard_type);
+            mouse_type    = mouse->Value(mouse_type);
+            tablet_type   = tablet->Value(tablet_type);
         }
-        keyboard_type    = keyboard->Value(keyboard_type);
-        mouse_type       = mouse->Value(mouse_type);
-        tablet_type      = tablet->Value(tablet_type);
         joystick_type[0] = joystick->Value(joystick_type[0]);
         saved            = true;
 

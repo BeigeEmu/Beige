@@ -78,7 +78,7 @@ private:
     void AcpiShutdown();
     bool ConfirmExit();
     void OpenSettings();
-    void SettingsClosed(bool apply, bool soft);
+    void SettingsClosed(bool apply, bool soft, bool devices);
     void ToggleFullscreen();
     void ToggleFullscreenUI();
     void SetResizable(bool resizable);
