@@ -1189,7 +1189,6 @@ uop_gen_reg_src3_imm_pointer(uint32_t uop_type, ir_data_t *ir, int src_reg_a, in
 
 extern int codegen_mmx_enter(void);
 extern int codegen_femms(void);
-extern int codegen_mmx_fpu_pending(void); /*Beige: sse_mmx_pending()*/
 extern int codegen_fp_enter(void);
 extern int codegen_fp_pending(void);
 /* A pending exception of the legacy FPU (ES set by an unmasked one) is
