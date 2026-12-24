@@ -4554,10 +4554,10 @@ v1aud-dos`, F8 ->
   needs two timers. Test: HostspeedEstimate. Report: `F:\Claude\Beige\Reports\Speed light in Settings 2026-12-20.md`.
 - Sega Teradrive / IBM Teradrive, the PC side (2026-12-24, branch `teradrive`; machine `teradrive`, 286 at 10 MHz; report
   `F:\Claude\Beige\Reports\Teradrive stage 1 - PC side 2026-12-24.md`, the plan for the rest in `Teradrive integration
-  feasibility 2026-12-24.md`). The Mega Drive is not emulated: `src/device/teradrive_bus.c` (the IBM 79F2661 bus switch,
-  ports 1160h-1167h, an 8 KB window at CE000h onto the 512 KB ROM or the 68000's address space) stands in for it: giving
-  the 68000 the bus returns at once, its address space reads as no cartridge and no pads, and the security unlock is
-  granted only when Sega's licence text is in PC memory (`tera_firmware()`). ROMs `machines/teradrive/bios-27c010.bin` (system and
+  feasibility 2026-12-24.md`). `src/device/teradrive_bus.c` is the IBM 79F2661 bus switch, ports 1160h-1167h, with an 8 KB
+  window at CE000h onto the 512 KB ROM or the 68000's address space. The two sides do not reach each other yet: giving
+  the 68000 the bus with its firmware at 0 returns at once, its address space reads as no cartridge and no pads, and the
+  security unlock is granted only when Sega's licence text is in PC memory (`tera_firmware()`). ROMs `machines/teradrive/bios-27c010.bin` (system and
   video BIOS) and `tru-27c800.bin` (font, ROM disk with the Sega menu). The KBC (8042, IBM 1513) is not dumped: generic.
   RAM is 512 KB on board (bank 0) plus a 128 KB, 512 KB or 2 MB card (bank 1): 512, 640, 1024 or 2560 KB; a size
   between is the lower one (`wd76c10_teradrive_banks()`), and a 2 MB card comes first in the address space.
@@ -4567,6 +4567,20 @@ v1aud-dos`, F8 ->
   SEGAEMS.SYS tells the chip by its bit 15 toggling and said "Not a WD76C10 system board"; an odd word access to
   RAM is two byte cycles. WD90C10 (`paradise_wd90c10_teradrive_device`): the WD90C11 without the name in CR31-CR37 (FFh) and
   with SR10 bit 2 fixed at 0.
+- The Teradrive's Mega Drive (2026-12-24, branch `teradrive-md`; report `F:\Claude\Beige\Reports\Teradrive stage 2 - Mega
+  Drive 2026-12-24.md`): BlastEm (GPL 3 or later, libretro/blastem b910633) in `src/device/blastem/`, used only through
+  `megadrive.h`. **Never add that folder to the include paths** (its `io.h` hides the system's); `names.h` is put before
+  each of its sources and renames every global, so a new global function there needs a line in it. `m68k_ops*.c`,
+  `m68k_table.c` and `z80.c` are generated: change `m68k.cpu`/`z80.cpu` and run `gen_m68k.py` (about 30 s; the same
+  output every time). Chips as in the machine: discrete YM3438, 315-5313, 128 KB of video RAM (BlastEm's 128 KB mode was
+  wrong and is corrected against Nuked-MD), 16 KB of Z80 RAM.
+  It starts when the BIOS writes 1164h bits 0 and 1 (07h), which it does with the front switch on Mega Drive (the
+  machine's Configure, `panel_switch = 0`, 1165h bit 0), and runs in 2 ms steps of Beige's timer (`tera_md_tick()`), 1 ms
+  ahead so that the sound never runs short. 1164h bit 2 gives it the monitor (`svga_set_override()`). One cartridge slot
+  (`machine_has_cartridge()` returns the number of slots; .md/.bin/.gen/.smd, up to 8 MB; a change is a hard reset);
+  battery RAM is `nvr\<cartridge>.srm`. Pads are the joystick types `megadrive_3button`/`megadrive_6button`
+  (`md_buttons`, no game port added); the keyboard is pad 1 too (`keyboard_pad`). Test cartridge, its generator and the
+  rig scripts: `F:\Claude\Beige\Test-Programs\Teradrive`.
 
 ## Layout and the staged rig
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
