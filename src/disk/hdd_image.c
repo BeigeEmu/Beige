@@ -25,7 +25,7 @@
 #include <time.h>
 #include <wchar.h>
 #include <errno.h>
-#if defined(__unix__) || defined(__APPLE__)
+#ifndef _WIN32 /* Haiku defines neither __unix__ nor __APPLE__ */
 #include <fcntl.h>
 #include <unistd.h>
 #endif
