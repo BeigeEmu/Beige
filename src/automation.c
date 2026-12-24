@@ -84,6 +84,7 @@ typedef int sock_t;
 #include <beige/thread.h>
 #include <beige/ui.h>
 #include <beige/video.h>
+#include <beige/rom.h>
 #include <beige/vid_8514a.h>
 #include <beige/vid_xga.h>
 #include <beige/version.h>
