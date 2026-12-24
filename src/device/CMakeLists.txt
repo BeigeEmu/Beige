@@ -207,3 +207,5 @@ if(LIBUSB_FOUND)
         target_link_libraries(Beige ${LIBUSB_LDFLAGS})
     endif()
 endif()
+
+add_subdirectory(blastem)
