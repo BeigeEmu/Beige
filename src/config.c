@@ -3484,6 +3484,8 @@ load_other_peripherals(void)
         sprintf(temp, "mcamem%d_type", c);
 
         p              = ini_section_get_string(cat, temp, "none");
+        if (!strcmp(p, "ibm_xma_mca_2mb_device")) /* its name until 2026-12-24 */
+            p = "ibm_xma_mca_2mb";
         mcamem_type[c] = config_known(mcamem_get_from_internal_name(p), STRING_UNSUPPORTED_MEMORY, p);
 
         if (!strcmp(p, "none"))

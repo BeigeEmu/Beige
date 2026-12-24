@@ -441,6 +441,19 @@ extern uint16_t ati8514_bios_rom_readw(uint32_t addr, void *priv);
 extern uint32_t ati8514_bios_rom_readl(uint32_t addr, void *priv);
 extern void     ati8514_mca_write(const uint16_t port, uint8_t val, void *priv);
 extern void     ati8514_pos_write(uint16_t port, uint8_t val, void *priv);
+/* A card that resets by copying back an image of itself taken at init: carry over to the image what a
+   separate 8514/A or XGA attached to this SVGA afterwards, or it is cut off at the first reset. */
+static inline void
+svga_reset_keep_attached(svga_t *image, const svga_t *svga)
+{
+    image->timer_8514    = svga->timer_8514;
+    image->timer_xga     = svga->timer_xga;
+    image->dev8514       = svga->dev8514;
+    image->ext8514       = svga->ext8514;
+    image->clock_gen8514 = svga->clock_gen8514;
+    image->xga           = svga->xga;
+}
+
 extern void     ati8514_init(svga_t *svga, void *ext8514, void *dev8514);
 
 extern void     xga_write_test(uint32_t addr, uint8_t val, void *priv);
