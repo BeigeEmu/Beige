@@ -903,6 +903,14 @@ private:
         if (skip != (config_get_int(const_cast<char *>(device->name), const_cast<char *>("skip_timer_checks"), 0) != 0))
             FillCpus();
         UpdateBiosNote();
+
+        /* The PB810's BIOS choice affects the video, and the IBM 5140's optional
+           serial/parallel adapter whether COM1 is present. */
+        const int m = SelectedMachine();
+        if (!strcmp(machine_get_internal_name_ex(m), "pb810") || (machines[m].init == machine_ibm5140_init)) {
+            if (auto *window = dynamic_cast<SettingsWindow *>(Window()))
+                window->MachineChanged(m);
+        }
     }
 
     void Search()
