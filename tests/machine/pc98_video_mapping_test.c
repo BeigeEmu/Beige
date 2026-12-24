@@ -6,6 +6,14 @@
 #include "../pc98_pic_stubs.h"
 
 #include "../pc98_video_bus.h"
+
+/* The Ap2's Sound BIOS: no test here maps it. */
+int
+rom_init_data(rom_t *rom, const uint8_t *data, uint32_t address, int size, int mask, uint32_t flags)
+{
+    (void) rom, (void) data, (void) address, (void) size, (void) mask, (void) flags;
+    return -1;
+}
 #include "pc98_config.inc"
 
 void *
