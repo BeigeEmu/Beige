@@ -24444,7 +24444,7 @@ const machine_t machines[] = {
             .max_multi   = 8.0
         },
         .bus_flags = MACHINE_PCIE | MACHINE_BUS_PS2,
-        .flags     = MACHINE_SCSI | MACHINE_APM,
+        .flags     = MACHINE_SCSI | MACHINE_APIC | MACHINE_DUAL,
         .ram       = {
             .min  = 2048,
             .max  = 1048576,
@@ -24462,7 +24462,7 @@ const machine_t machines[] = {
         .kbc_p1                   = 0x00000cf0,
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
-        .device                   = &validated_up_apic_board_device,
+        .device                   = NULL,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = NULL,
