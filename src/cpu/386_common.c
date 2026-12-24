@@ -1538,9 +1538,9 @@ smram_save_state_am486dxl(uint32_t *la, int in_hlt)
     la[0x20 / 4] = EDX;
     la[0x24 / 4] = ECX;
     la[0x28 / 4] = EAX;
-    la[0x2c / 4] = dr[6];
-    la[0x30 / 4] = dr[7];
-    la[0x34 / 4] = tr.seg;
+    la[0x2c / 4] = cpu_dr[6];
+    la[0x30 / 4] = cpu_dr[7];
+    la[0x34 / 4] = cpu_tr.seg;
     la[0x38 / 4] = ldt.seg;
     la[0x3c / 4] = cpu_state.seg_gs.seg;
     la[0x40 / 4] = cpu_state.seg_fs.seg;
@@ -1548,7 +1548,7 @@ smram_save_state_am486dxl(uint32_t *la, int in_hlt)
     la[0x48 / 4] = cpu_state.seg_ss.seg;
     la[0x4c / 4] = cpu_state.seg_cs.seg;
     la[0x50 / 4] = cpu_state.seg_es.seg;
-    smram_dump_desc_am486dxl(la, 0x54 / 4, &tr);
+    smram_dump_desc_am486dxl(la, 0x54 / 4, &cpu_tr);
     smram_dump_desc_am486dxl(la, 0x60 / 4, &idt);
     smram_dump_desc_am486dxl(la, 0x6c / 4, &gdt);
     smram_dump_desc_am486dxl(la, 0x78 / 4, &ldt);
