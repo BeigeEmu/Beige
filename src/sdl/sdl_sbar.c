@@ -228,7 +228,7 @@ sdl_sbar_rebuild(void)
         sdl_sbar_add(IND_CASSETTE, 0, SDL_ICON_cassette, SDL_SBAR_STYLE_EMPTY_ACTIVE, 0);
 
     if (machine_has_cartridge(machine)) {
-        for (int i = 0; i < CART_NUM; i++)
+        for (int i = 0; i < machine_has_cartridge(machine); i++)
             sdl_sbar_add(IND_CARTRIDGE, i, SDL_ICON_cartridge, SDL_SBAR_STYLE_EMPTY, 0);
     }
 

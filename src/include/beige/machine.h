@@ -679,6 +679,7 @@ extern int             machine_at_senor_scat286_init(const machine_t *);
 
 /* WD76C10LP */
 extern int             machine_at_teradrive_init(const machine_t *);
+extern int             machine_is_teradrive(int m);
 
 /* m_at_tandy_vis.c */
 #ifdef EMU_DEVICE_H

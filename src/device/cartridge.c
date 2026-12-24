@@ -6,7 +6,8 @@
  *
  *          This file is part of the Beige distribution.
  *
- *          Implementation of the PCjr cartridge emulation.
+ *          Implementation of the PCjr cartridge emulation, and the
+ *          Teradrive's slot for Mega Drive cartridges.
  *
  * Authors: Miran Grca, <mgrca8@gmail.com>
  *
@@ -172,6 +173,88 @@ fail:
     return 0;
 }
 
+/* The two halves of each 16 KB of an SMD file: odd bytes, then even ones */
+static void
+cart_md_deinterleave(uint8_t *buf, uint32_t size)
+{
+    uint8_t block[0x4000];
+
+    for (uint32_t i = 0; i < size; i += sizeof(block)) {
+        memcpy(block, &buf[i], sizeof(block));
+        for (uint32_t j = 0; j < (sizeof(block) / 2); j++) {
+            buf[i + (j * 2)]     = block[j + (sizeof(block) / 2)];
+            buf[i + (j * 2) + 1] = block[j];
+        }
+    }
+}
+
+/* A Mega Drive cartridge: the ROM as the 68000 sees it, or an SMD file. */
+static int
+cart_md_load(int drive, char *fn)
+{
+    uint8_t  header[512];
+    uint8_t *buf  = NULL;
+    FILE    *fp   = plat_fopen(fn, "rb");
+    long     size = -1;
+    int      smd  = 0;
+
+    cart_image_close(drive);
+
+    if ((fp != NULL) && !fseek(fp, 0, SEEK_END))
+        size = ftell(fp);
+    if ((size < 0x200) || (size > (CART_MD_MAX + (long) sizeof(header))) || fseek(fp, 0, SEEK_SET))
+        goto fail;
+
+    if ((size & 0x3fff) == sizeof(header)) {
+        if (fread(header, 1, sizeof(header), fp) != sizeof(header))
+            goto fail;
+        smd = (size > (long) sizeof(header)) && (header[8] == 0xaa) && (header[9] == 0xbb);
+        if (smd)
+            size -= sizeof(header);
+        else
+            rewind(fp);
+    }
+    if (size > CART_MD_MAX)
+        goto fail;
+
+    buf = malloc(size);
+    if ((buf == NULL) || (fread(buf, 1, size, fp) != (size_t) size))
+        goto fail;
+    fclose(fp);
+
+    if (smd)
+        cart_md_deinterleave(buf, (uint32_t) size);
+    carts[drive].buf  = buf;
+    carts[drive].size = (uint32_t) size;
+    return 1;
+
+fail:
+    if (fp != NULL)
+        fclose(fp);
+    free(buf);
+    cart_load_error(drive, fn);
+    return 0;
+}
+
+const uint8_t *
+cart_get_image(int drive, uint32_t *size)
+{
+    *size = carts[drive].size;
+
+    return carts[drive].buf;
+}
+
+/* Inserting or removing a cartridge resets the PCjr and the JX.  The Teradrive
+   takes one with the power off. */
+static void
+cart_changed(void)
+{
+    if (machine_is_teradrive(machine))
+        pc_reset_hard();
+    else
+        resetx86();
+}
+
 static void
 cart_load_common(int drive, char *fn, uint8_t hard_reset)
 {
@@ -183,12 +266,11 @@ cart_load_common(int drive, char *fn, uint8_t hard_reset)
     if (strlen(fn) >= sizeof(cart_fns[drive])) {
         cart_image_close(drive);
         cart_load_error(drive, fn);
-    } else if (cart_image_load(drive, fn))
+    } else if (machine_is_teradrive(machine) ? cart_md_load(drive, fn) : cart_image_load(drive, fn))
         memmove(cart_fns[drive], fn, strlen(fn) + 1);
 
-    /* Inserting or removing a cartridge resets both PCjr and JX. */
     if (!hard_reset)
-        resetx86();
+        cart_changed();
 }
 
 void
@@ -208,7 +290,7 @@ cart_close(int drive)
     cart_image_close(drive);
     cart_fns[drive][0] = 0;
     ui_sb_update_icon_state(SB_CARTRIDGE | drive, 1);
-    resetx86();
+    cart_changed();
 }
 
 int
@@ -249,9 +331,9 @@ cartridge_eject(const uint8_t id)
 }
 
 static int
-cartridge_media_is_present(UNUSED(const uint8_t id))
+cartridge_media_is_present(const uint8_t id)
 {
-    return machine_has_cartridge(machine) != 0;
+    return id < machine_has_cartridge(machine);
 }
 
 static int
@@ -288,7 +370,7 @@ cart_reset(void)
     if (!machine_has_cartridge(machine))
         return;
 
-    if (!machine_is_pcjx(machine)) {
+    if (!machine_is_pcjx(machine) && !machine_is_teradrive(machine)) {
         for (unsigned int i = 0; i < CART_NUM; i++) {
             mem_mapping_add(&cart_mappings[i], 0xd0000, 0x2000, cart_read, NULL, NULL,
                             NULL, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL, &carts[i]);
@@ -297,6 +379,6 @@ cart_reset(void)
         }
     }
 
-    for (int i = 0; i < CART_NUM; i++)
+    for (int i = 0; i < machine_has_cartridge(machine); i++)
         cart_load_common(i, cart_fns[i], 1);
 }

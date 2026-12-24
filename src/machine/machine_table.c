@@ -42,6 +42,8 @@
 #include <beige/sound.h>
 #include <beige/snd_ac97.h>
 #include <beige/video.h>
+#include <beige/cartridge.h>
+#include <beige/teradrive.h>
 #include <beige/vid_cga.h>
 #include <beige/vid_mcga.h>
 #include <beige/vid_pc98.h>
@@ -3991,7 +3993,7 @@ const machine_t machines[] = {
             .max_multi   = 0
         },
         .bus_flags = MACHINE_PS2,
-        .flags     = MACHINE_VIDEO | MACHINE_JAPANESE,
+        .flags     = MACHINE_VIDEO | MACHINE_CARTRIDGE | MACHINE_JAPANESE,
         .ram       = {
             .min  = 512,
             .max  = 2560,
@@ -4009,7 +4011,7 @@ const machine_t machines[] = {
         .kbc_p1                   = 0x000004f0,
         .gpio                     = 0xffffffff,
         .gpio_acpi                = 0xffffffff,
-        .device                   = NULL,
+        .device                   = &teradrive_bus_switch_device,
         .kbd_device               = NULL,
         .fdc_device               = NULL,
         .vid_device               = &paradise_wd90c10_teradrive_device,
@@ -30557,10 +30559,14 @@ machine_has_bus(int m, uintptr_t bus_flags)
     return ret;
 }
 
+/* How many cartridge slots it has */
 int
 machine_has_cartridge(int m)
 {
-    return (machine_has_flags_64(m, MACHINE_CARTRIDGE) ? 1 : 0);
+    if (!machine_has_flags_64(m, MACHINE_CARTRIDGE))
+        return 0;
+
+    return machine_is_teradrive(m) ? 1 : CART_NUM;
 }
 
 int

@@ -850,7 +850,8 @@ uint8_t io_data_read(io_port * port, uint32_t current_cycle)
 		}*/
 		if (th) {
 			if (port->device.pad.th_counter == 3) {
-				input = port->input[GAMEPAD_EXTRA];
+				//B and C are still there
+				input = port->input[GAMEPAD_EXTRA] | (port->input[GAMEPAD_TH1] & 0x30);
 			} else {
 				input = port->input[GAMEPAD_TH1];
 			}

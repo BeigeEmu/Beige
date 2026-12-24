@@ -21,6 +21,7 @@ extern "C" {
 
 #define CART_NUM              2
 #define CART_IMAGE_HISTORY    10
+#define CART_MD_MAX           0x800000 /* bytes, the Teradrive's */
 
 extern char cart_fns[CART_NUM][MAX_IMAGE_PATH_LEN];
 extern char *cart_image_history[CART_NUM][CART_IMAGE_HISTORY];
@@ -55,6 +56,8 @@ extern int  cartridge_mount(const uint8_t id, const char *path, int wp, int *lef
 extern void cartridge_eject(const uint8_t id);
 
 extern void cart_reset(void);
+/* What is in the slot, NULL if nothing; valid until it changes. */
+extern const uint8_t *cart_get_image(int drive, uint32_t *size);
 /* Return presence separately from the byte, including populated FF bytes. */
 extern int cart_read_resource(uint32_t address, uint8_t *value);
 
