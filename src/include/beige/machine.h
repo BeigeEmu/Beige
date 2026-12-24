@@ -677,6 +677,9 @@ extern int             machine_at_spc4216p_init(const machine_t *);
 extern int             machine_at_spc4620p_init(const machine_t *);
 extern int             machine_at_senor_scat286_init(const machine_t *);
 
+/* WD76C10LP */
+extern int             machine_at_teradrive_init(const machine_t *);
+
 /* m_at_tandy_vis.c */
 #ifdef EMU_DEVICE_H
 extern const device_t  tvis_device;

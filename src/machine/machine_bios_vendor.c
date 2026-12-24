@@ -100,6 +100,7 @@ static const machine_bios_vendor_t machine_bios_vendors[] = {
     { "mindset",             { "Mindset" } },
     { "tandy2000",           { "Tandy" } },
     { "ibmat",               { "IBM" } },
+    { "teradrive",           { "IBM" } },
     { "ibmps1es",            { "IBM" } },
     { "ibmps2_m30_286",      { "IBM" } },
     { "ibmxt286",            { "IBM" } },

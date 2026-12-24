@@ -51,6 +51,11 @@
 #define VAR_ROW0_MA13      (1 << 2)
 #define VAR_ROW1_MA14      (1 << 3)
 
+/* In a device's local, over the type: the WD90C10. It is the WD90C11 but for
+   the name in CR31-CR37, which it lacks, and SR10 bit 2, which stays 0
+   (VGADOC tells the two apart by it). */
+#define PARADISE_LOCAL_C10 0x100
+
 typedef struct paradise_t {
     svga_t svga;
 
@@ -87,6 +92,7 @@ typedef struct paradise_t {
     int        core;          /* on the VGA core (vid_vga_core.c) */
     int        clk_sel;       /* the clock selected, PR11 bit 2 may hold it */
     int        ics1394;       /* a WD90C11 with an ICS1394 clock chip */
+    int        c10;           /* WD90C11 stands for a WD90C10 */
     uint8_t    sr1;           /* as written, where PR11 holds the register */
     uint8_t    sr3;
     uint8_t    gr5;
@@ -261,6 +267,8 @@ paradise_out(uint16_t addr, uint8_t val, void *priv)
                     return;
                 if (paradise->type >= WD90C31 && svga->seqaddr > 0x15)
                     return;
+                if (paradise->c10 && (svga->seqaddr == 0x10))
+                    val &= ~0x04;
                 svga->seqregs[svga->seqaddr & 0x1f] = val;
                 if ((svga->seqaddr == 0x11) || ((paradise->type == WD90C33) && (svga->seqaddr == 0x14)))
                     paradise_remap(paradise);
@@ -1335,6 +1343,8 @@ paradise_core_out(uint16_t addr, uint8_t val, void *priv)
                     svga->seqregs[6] = val;
                     return;
                 }
+                if (dev->c10 && (svga->seqaddr == 0x10))
+                    val &= ~0x04;
                 if ((svga->seqregs[6] != 0x48) || (svga->seqaddr > ((dev->type >= WD90C30) ? 0x15 : 0x12)) ||
                     (svga->seqregs[svga->seqaddr] == val))
                     return;
@@ -1469,6 +1479,7 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
 
     paradise->memory       = memory;
     paradise->speedstar24x = speedstar24x;
+    paradise->c10          = !!(info->local & PARADISE_LOCAL_C10);
 
     switch (info->local & 0xff) {
         case PVGA1A:
@@ -1549,8 +1560,11 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
 
     /* Western Digital chipset identification (read-only CRTC registers).
        The WD90C20 has none: CRTC 31h-3Eh are its PR registers (PR18/19/1A/1B,
-       flat panel control, mapping RAM) instead of an identification string. */
-    if ((info->local & 0xff) != WD90C20) {
+       flat panel control, mapping RAM) instead of an identification string.
+       The WD90C10's are reserved: nothing answers there. */
+    if (paradise->c10)
+        memset(&svga->crtc[0x31], 0xff, 7);
+    else if ((info->local & 0xff) != WD90C20) {
         svga->crtc[0x31] = 'W';
         svga->crtc[0x32] = 'D';
         svga->crtc[0x33] = '9';
@@ -2052,6 +2066,28 @@ const device_t paradise_wd90c11_megapc_device = {
     .speed_changed = paradise_speed_changed,
     .force_redraw  = paradise_force_redraw,
     .machine       = "Amstrad MegaPC",
+    .config        = NULL
+};
+
+static void *
+paradise_wd90c10_teradrive_init(const device_t *info)
+{
+    /* Two 256K x 4 DRAMs. The video BIOS is in the system BIOS. */
+    return paradise_init(info, 256);
+}
+
+const device_t paradise_wd90c10_teradrive_device = {
+    .name          = "Paradise WD90C10 On-Board (Sega Teradrive)",
+    .internal_name = "wd90c10_teradrive",
+    .flags         = 0,
+    .local         = WD90C11 | PARADISE_LOCAL_C10,
+    .init          = paradise_wd90c10_teradrive_init,
+    .close         = paradise_close,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = paradise_speed_changed,
+    .force_redraw  = paradise_force_redraw,
+    .machine       = "Sega Teradrive",
     .config        = NULL
 };
 
