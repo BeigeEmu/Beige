@@ -287,7 +287,7 @@ SettingsInput::onCurrentMachineChanged(int machineId)
         if (machines[machineId].init == machine_at_p2bae_init) {
             const char *mouse_name = mouse_get_internal_name(i);
             if (strcmp(mouse_name, "none") && strcmp(mouse_name, "ps2") &&
-                strcmp(mouse_name, "usb_mouse") && !(dev->flags & DEVICE_COM))
+                (dev != &mouse_usb_device) && !(dev->flags & DEVICE_COM))
                 continue;
         }
 
