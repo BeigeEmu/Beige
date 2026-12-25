@@ -1159,7 +1159,7 @@ test_transfer(void)
             for (int y = 0; y < 2; y++)
                 for (int x = 0; x < 10; x++) {
                     uint32_t a = back ? (at - y * 640 - x) : (at + y * 640 + x);
-                    int      i = (back ? (3 - x) : x) & 3;
+                    int      i = (back ? -x : x) & 3; /* the source register: the first pixel */
 
                     CHECK(AT(a % 640, a / 640) == 0x11 * (i + 1) + 0x44 * y, "host pattern %d,%d: %02X", x, y, AT(a % 640, a / 640));
                 }

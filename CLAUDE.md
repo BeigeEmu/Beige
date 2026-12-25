@@ -4527,9 +4527,11 @@ v1aud-dos`, F8 ->
   MA0), `ext.ma_19` (the C33's second megabyte), and `ext.packed` with a WD organization (the C33's doublewords are linear).
   Both pointers are the core's `pointer` hook, latched per frame. PR18's bits lock with PR3/CR11, PR20 unlocks on X1X01XXX.
   PR11 bits 7-4 are straps: F0h on ISA, 70h on the local bus and on board (bit 7 low = local bus; the C33 BIOS then drives
-  2DF1h). With the ISA straps the C33 BIOS picks its 72 Hz tables where the old code gave 60/70 Hz. 512 KB sits on half the bus
-  (`paradise_core_half_bus()`: maps 2 and 3 empty on the 32-bit path; the BIOSes size memory by it), and a 256 KB C31 says so
-  in its BIOS's configuration byte (119h, patched at init). Tests: WD90C3x.VgaCore, WD90C3x.VgaCore.OldCore. Report:
+  2DF1h). With the ISA straps the C33 BIOS picks its 72 Hz tables where the old code gave 60/70 Hz. 512 KB on a C30/C31 sits on
+  half the bus (`paradise_core_half_bus()`: maps 2 and 3 empty on the 32-bit path; the BIOSes size memory by it); a 512 KB C33
+  fills the bus. A 256 KB C31 and a 512 KB C33 say so in their BIOS's configuration byte (119h, 146h, patched at init). PR11
+  bit 5 also makes WD's Windows drivers send colour patterns through the C31's data port, a doubleword a line.
+  Tests: WD90C3x.VgaCore, WD90C3x.VgaCore.OldCore. Report:
   `Reports\VGA core - WD90C31 and WD90C33 2026-12-25.md`.
   2026-12-23 (branch `vga-matrox`): the Matrox cards on the core. The Mystique family (Millennium 2064W, Mystique
   1064SG/220, Millennium II 2164W, G100, G200; `vid_mga_core.c`, included by `vid_mga.c`) and the DUBIC-less boards (Ultima,
