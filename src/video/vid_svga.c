@@ -2602,7 +2602,7 @@ svga_read_common(uint32_t addr, uint8_t linear, void *priv)
             readplane = (readplane & 2) | (addr & 1);
         addr = svga_planar_address(svga, addr, svga->chain2_read, linear);
         if (svga_ibm_128k(svga, linear) || (svga->chain2_read && (svga->adv_flags & FLAG_CHAIN2_LATCH)))
-            latch_addr = addr;
+            latch_addr = addr & svga->decode_mask;
     }
 
     addr &= svga->decode_mask;

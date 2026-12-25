@@ -517,6 +517,13 @@ neomagic_vram_write_timing(svga_t *svga, uint32_t addr, unsigned int width, int 
     return drain + cost - base_cost;
 }
 
+/* A linear address: byte addresses wrap at the 2 MB decoded, four bytes to a planar address. */
+static inline uint32_t
+neomagic_core_linear(const svga_t *svga, uint32_t addr)
+{
+    return addr & (svga->decode_mask >> (svga->chain4 ? 0 : 2));
+}
+
 /* The new core's side of the handlers below. An access costs what it costs on the old core: once where
    neomagic_fast(), else once a byte. */
 static int
@@ -528,10 +535,21 @@ neomagic_core_past(uint32_t off, unsigned int width, const svga_t *svga)
 static uint8_t
 neomagic_core_readb(svga_t *svga, uint32_t addr, int linear)
 {
-    if (!linear)
-        return vgacore_read(addr, svga);
-    addr &= svga->decode_mask;
-    return neomagic_core_past(addr, 1, svga) ? 0xff : vgacore_read_at(svga, addr);
+    if (!linear) {
+        const uint8_t value = vgacore_read(addr, svga);
+
+        /* Past the memory's end the latches get what the read gives, ones. */
+        if (svga->read_bank && !svga->chain4 && neomagic_core_past(neomagic_core_linear(svga, vgacore_cpu_offset(svga, addr, 0)), 1, svga))
+            svga->latch.d[0] = 0xffffffff;
+        return value;
+    }
+    addr = neomagic_core_linear(svga, addr);
+    if (neomagic_core_past(addr, 1, svga)) {
+        if (!svga->chain4)
+            svga->latch.d[0] = 0xffffffff;
+        return 0xff;
+    }
+    return vgacore_read_at(svga, addr);
 }
 
 static uint32_t
@@ -571,7 +589,7 @@ neomagic_core_read(svga_t *svga, uint32_t addr, unsigned int width, int linear)
     } else if (!linear)
         value = (width == 4) ? vgacore_readl(addr, svga) : vgacore_readw(addr, svga);
     else {
-        addr &= svga->decode_mask;
+        addr = neomagic_core_linear(svga, addr);
         if (neomagic_core_past(addr, width, svga)) {
             for (unsigned int i = 0; i < width; i++)
                 value |= (uint32_t) neomagic_core_readb(svga, addr + i, 1) << (i * 8);
@@ -597,11 +615,13 @@ neomagic_core_write(svga_t *svga, uint32_t addr, uint32_t val, unsigned int widt
         else
             vgacore_write(addr, val, svga);
     } else {
-        addr &= svga->decode_mask;
+        addr = neomagic_core_linear(svga, addr);
         if (neomagic_core_past(addr, width, svga)) {
             for (unsigned int i = 0; i < width; i++) {
-                if (!neomagic_core_past(addr + i, 1, svga))
-                    vgacore_write_at(svga, addr + i, val >> (i * 8));
+                const uint32_t a = neomagic_core_linear(svga, addr + i);
+
+                if (!neomagic_core_past(a, 1, svga))
+                    vgacore_write_at(svga, a, val >> (i * 8));
             }
         } else if (width == 4)
             vgacore_writel_at(svga, addr, val);
@@ -2318,11 +2338,12 @@ neomagic_core_timing(svga_t *svga)
         if (c->vtotal < c->vsync_start + 2)
             c->vtotal = c->vsync_start + 27;
         c->ext.spare_disp = 1;
-        hz = (double) c->htotal * c->dots * c->dot_div * c->vtotal * NM2093_LCD_FRAME_HZ;
-        if (hz < 1000000.0)
-            hz = 1000000.0;
-        c->dot_clock = hz;
-        svga->clock  = (cpuclock * (double) (1ULL << 32)) / hz;
+        /* neomagic_vclk()'s: the CRTC's frame lasts one of the panel's, once the clock is programmed. */
+        if (neomagic_pll(dev, svga) > 0.0) {
+            hz           = MAX((double) c->htotal * c->dots * c->dot_div * c->vtotal * NM2093_LCD_FRAME_HZ, 1000000.0);
+            c->dot_clock = hz;
+            svga->clock  = (cpuclock * (double) (1ULL << 32)) / hz;
+        }
     }
 
     /* 1152 KB of memory in the 2 MB the banks reach (the linear aperture's end is the handlers'). */
