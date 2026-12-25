@@ -1067,7 +1067,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the SGRAM's colour register and draws nothing (ATI's NT driver); the VGA retrace interrupt is ATI36 bit 5 on the
   GX, CRTC_INT_CNTL on the others. The Rage XL's Win98 driver shows a black DOS box from 720x480 only without ACPI
   (ATI2VXAE's own fault). GR05 bit 6 without AR10 bit 6 under VGA_XCRT_CNT_EN and VGA_ATI_LINEAR is a byte a dot
-  (the Rage II+DVD All-in-Wonder BIOS's logo). The All-in-Wonders' S-Video socket is the Bt829's MUX1 whatever its
+  (the Rage II+DVD All-in-Wonder BIOS's logo). CR12 is CRTC_V_DISP 7:0 on the Rage II+ too (`mach64_cr12_shared()`):
+  that BIOS checks it and otherwise stays in the VESA mode, its text clear landing in the registers at BFC00h. The All-in-Wonders' S-Video socket is the Bt829's MUX1 whatever its
   COMP bit says (ATI-TV 5.2's VfW driver leaves it clear). debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.

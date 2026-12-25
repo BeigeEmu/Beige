@@ -774,6 +774,15 @@ mach64_sc_x_13bit(const mach64_t *mach64)
     return mach64_rage2_family(mach64) && !mach64->rage2c;
 }
 
+/* Beige: the chips whose VGA CR12 is also CRTC_V_DISP 7:0, by the BIOSes that check it before a mode
+   set: the Rage II+DVD All-in-Wonder's (113-38603-101, 178Eh), the LT Pro's and the XL's. The Rage
+   IIC's and Pro's BIOSes do not check it: not known there. */
+static inline int
+mach64_cr12_shared(const mach64_t *mach64)
+{
+    return MACH64_LT_REGS(mach64) || (mach64_rage2_family(mach64) && !mach64->rage2c);
+}
+
 /* On a real II+DVD and PCI IIC DST_WIDTH and DST_HEIGHT read back what was
    last written to DST_BRES_LNTH: the width its bits 14:0, the height its
    bits 30:16. The DST_HEIGHT_WIDTH value a DST_BRES_LNTH write leaves. */

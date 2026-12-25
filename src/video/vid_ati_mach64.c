@@ -339,7 +339,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                    bit 7 out of the way for this one write. Past CR18 the card keeps them. */
                 const uint8_t cr11 = svga->crtc[0x11];
 
-                if (MACH64_LT_REGS(mach64) && (svga->crtcreg == 0x12))
+                if (mach64_cr12_shared(mach64) && (svga->crtcreg == 0x12))
                     mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
                 if (svga->crtcreg > 0x18) {
                     svga->crtc[svga->crtcreg] = val;
@@ -353,7 +353,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             }
             svga->crtc[svga->crtcreg] = val;
-            /* On the Rage LT Pro and Rage XL the VGA's vertical display
+            /* On the Rage II+, Rage LT Pro and Rage XL the VGA's vertical display
                end (CR12) is the accelerator's too, CRTC_V_DISP 7:0
                (CRTC_V_TOTAL_DISP 23:16): their BIOSes' mode set writes CR12
                and reads it back there to tell a working VGA, and only then
@@ -362,7 +362,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                at the next mode set (113-72301-101 at 16A6h, tested at 15E8h)
                -- without it, mode 3 after a Windows driver's mode stayed in
                the driver's mode (a full-screen DOS box stayed blank). */
-            if (MACH64_LT_REGS(mach64) && (svga->crtcreg == 0x12))
+            if (mach64_cr12_shared(mach64) && (svga->crtcreg == 0x12))
                 mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
 
             if (old != val) {

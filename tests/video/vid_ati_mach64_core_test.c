@@ -1306,6 +1306,27 @@ test_clock(void)
     BOTH(set_vga480());
 }
 
+/* The VGA's CR12 is CRTC_V_DISP 7:0 on the Rage II+, the LT Pro and the XL: their BIOSes write it
+   and read it back in CRTC_V_TOTAL_DISP, and leave the accelerator's mode only when it is there. */
+static void
+test_cr12(void)
+{
+    const int shared = !strcmp(card->name, "Rage2") || !strcmp(card->name, "AIW") || !strcmp(card->name, "RageXL") ||
+                       !strcmp(card->name, "RageLTPro");
+
+    for (int old = 0; old < 2; old++) {
+        if (old && !twin)
+            break;
+        use(old ? twin : main3);
+        set_crtc(2, 0, 80, 0);
+        crtc(0x12, 0xde);
+        CHECK(((reg_in(0x08) >> 16) & 0xff) == (shared ? 0xde : 0xdf), "%s: CRTC_V_DISP %02x after CR12 = DEh", old ? "old code" : "core",
+              (reg_in(0x08) >> 16) & 0xff);
+        crtc(0x12, 0xdf);
+    }
+    use(main3);
+}
+
 /* 640x480 in 256 colours on the VGA's CRTC, as the Rage II+DVD All-in-Wonder's BIOS sets it for
    its logo: GR05 bit 6 without AR10 bit 6, CR13 50h in byte mode, CRTC_GEN_CNTL's
    VGA_XCRT_CNT_EN and VGA_ATI_LINEAR: a byte a dot, 640 bytes a line. */
@@ -1379,6 +1400,7 @@ main(int argc, char **argv)
             test_irq();
             test_clock();
             test_vga_linear8();
+            test_cr12();
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
