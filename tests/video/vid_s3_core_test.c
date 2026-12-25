@@ -76,7 +76,16 @@ void fatal(const char *fmt, ...) { (void) fmt; abort(); }
 
 int       timer_cb_active = 0;
 uint128_t timer_cb_ts     = 0;
-void picint_common(uint16_t num, int level, int set, uint8_t *irq_state) { (void) num; (void) level; (void) set; (void) irq_state; }
+static uint16_t pic_lines; /* the ISA interrupt lines that are up */
+void picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
+{
+    (void) level;
+    (void) irq_state;
+    if (set)
+        pic_lines |= num;
+    else
+        pic_lines &= ~num;
+}
 
 #define MAX_TIMERS 64
 
@@ -156,14 +165,22 @@ uint32_t device_get_bios_local(const device_t *dev, const char *name) { (void) d
 uint64_t device_get_bios_flags(const device_t *dev, const char *name) { (void) dev; (void) name; abort(); }
 const char *device_get_config_string(const char *name) { (void) name; return ""; }
 static int config_memory;
-int device_get_config_int(const char *name) { return !strcmp(name, "memory") ? config_memory : (!strcmp(name, "colorkey") ? 1 : 0); }
+static int config_irq;
+int device_get_config_int(const char *name)
+{
+    if (!strcmp(name, "irq"))
+        return config_irq;
+    return !strcmp(name, "memory") ? config_memory : (!strcmp(name, "colorkey") ? 1 : 0);
+}
 void video_clamp_vram(uint64_t flags, int *size) { (void) flags; (void) size; }
 uint64_t plat_timer_read(void) { return 0; }
 
-/* The ELSA boards' serial EEPROM: nothing here reads it. */
+/* The ELSA and V7 Mirage boards' serial EEPROM: its pins. */
 const device_t nmc93cxx_device = { 0 };
-bool nmc93cxx_eeprom_read(nmc93cxx_eeprom_t *dev) { (void) dev; return 0; }
-void nmc93cxx_eeprom_write(nmc93cxx_eeprom_t *dev, bool eecs, bool eesk, bool eedi) { (void) dev; (void) eecs; (void) eesk; (void) eedi; }
+static int eeprom_do;
+static int eeprom_pins; /* CS, SK, DI as bits 2-0 */
+bool nmc93cxx_eeprom_read(nmc93cxx_eeprom_t *dev) { (void) dev; return eeprom_do; }
+void nmc93cxx_eeprom_write(nmc93cxx_eeprom_t *dev, bool eecs, bool eesk, bool eedi) { (void) dev; eeprom_pins = (eecs << 2) | (eesk << 1) | eedi; }
 
 /* The Trio64V+/V2's LPB video input, decoder and TV parts: none attached. */
 void *i2c_eeprom_init(void *i2c, uint8_t addr, uint8_t *data, uint32_t size, uint8_t writable) { (void) i2c; (void) addr; (void) data; (void) size; (void) writable; return NULL; }
@@ -1407,6 +1424,13 @@ test_cursor(void)
         run_frames(2);
         check_cursor("cursor at the lines' ends", 8, 1, 640, 200, 20, 0, 0, 0, fg, bg, rb, 1, 1);
         crtc(0x45, 0x01);
+    } else {
+        /* The 911/924 have no such bit: Diamond's 924 driver sets it with the pattern in one piece. */
+        cursor_pos(200, 20, 0, 0, base);
+        crtc(0x45, 0x11);
+        run_frames(2);
+        check_cursor("911/924 cursor, CR45 bit 4", 8, 1, 640, 200, 20, 0, 0, 0, fg, bg, base, 0, 1);
+        crtc(0x45, 0x01);
     }
 
     /* A position past the line: nothing of it. Then off. */
@@ -1862,6 +1886,133 @@ test_irq(void)
     CHECK(s3->irq_state == (s3->pci ? 1 : 0), "CR32 bit 4 set again: INTA %d", s3->irq_state);
     crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x20);
     crtc(0x32, 0x00);
+}
+
+/* The 911 to 805i's interrupt with the board's jumper closed: IRQ 9, from the retrace interrupt
+   (CR11, CR32 bit 4) and the drawing engine's (42E8h). */
+static void
+test_isa_irq(void)
+{
+    s3_t *was = s3;
+
+    if (s3->pci || (s3->chip == S3_86C928))
+        return;
+    CHECK(!pic_lines, "jumper open: lines %04x", pic_lines);
+    config_irq = 9;
+    use(make_card(card, legacy));
+    config_irq = 0;
+    if (!legacy) {
+        enh_on();
+        set_timing(40, 40, 0);
+        crtc(0x32, 0x10);
+        crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x10);
+        run_frames(2);
+        CHECK(pic_lines == (1 << 9), "retrace: lines %04x", pic_lines);
+        crtc(0x11, sv->crtc[0x11] & 0x0f);
+        CHECK(!pic_lines, "CR11 bit 4 clear left lines %04x", pic_lines);
+        crtc(0x32, 0x00);
+        crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x10);
+        run_frames(2);
+        CHECK(!pic_lines, "CR32 bit 4 clear: lines %04x", pic_lines);
+        crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x20);
+    }
+    s3_accel_out(0x42e8, 0x0f, s3);
+    s3_accel_out(0x42e9, 0x01, s3);
+    CHECK(!pic_lines, "42E8h cleared: lines %04x", pic_lines);
+    s3_vblank_start(sv);
+    CHECK(pic_lines == (1 << 9), "42E8h vertical sync: lines %04x", pic_lines);
+    s3_accel_out(0x42e8, 0x01, s3);
+    CHECK(!pic_lines, "42E8h vertical sync cleared: lines %04x", pic_lines);
+    s3_accel_out(0x42e9, 0x00, s3);
+    use(was);
+}
+
+/* The window at A0000h with Misc Output bit 1 clear: open with the enhanced mapping (CR31 bit 3),
+   as the old code has it always. */
+static void
+test_ram_enable(void)
+{
+    enh_on();
+    set_timing(40, 40, 0);
+    crtc(0x31, sv->crtc[0x31] | 0x08);
+    out(0x3c2, 0x23);
+    wr(0xa0100, 0x1234, 2);
+    out(0x3c2, 0x21);
+    wr(0xa0100, 0x5aa5, 2);
+    CHECK(rd(0xa0100, 2) == 0x5aa5, "CR31 bit 3, RAM enable clear: reads %04x", rd(0xa0100, 2));
+    crtc(0x31, sv->crtc[0x31] & ~0x08);
+    if (!legacy)
+        CHECK(rd(0xa0100, 2) == 0xffff, "VGA mapping, RAM enable clear: reads %04x", rd(0xa0100, 2));
+    out(0x3c2, 0x23);
+    crtc(0x31, sv->crtc[0x31] | 0x08);
+}
+
+/* The V7 Mirages' EEPROM: CR5C bits 7, 6 and 4 are clock, select and data in; 3C8h bit 0 is data
+   out, with CR55 bit 2 and CR40 bit 1 on the ISA card and CR5C bit 5 on the VL one (the board
+   BIOSes' own use). */
+static void
+test_mirage_eeprom(void)
+{
+    if ((s3->card_type != S3_SPEA_MIRAGE_86C801) && (s3->card_type != S3_PHOENIX_86C805))
+        return;
+    if (s3->card_type == S3_PHOENIX_86C805) {
+        s3->card_type = S3_SPEA_MIRAGE_86C805;
+        out(0x3c7, 0x20);
+        crtc(0x5c, 0x70);
+        CHECK(eeprom_pins == 5, "VL select: pins %d", eeprom_pins);
+        for (eeprom_do = 1; eeprom_do >= 0; eeprom_do--)
+            CHECK((in(0x3c8) & 1) == eeprom_do, "VL 3C8h reads %02x, data out %d", in(0x3c8), eeprom_do);
+        eeprom_do = 0;
+        crtc(0x5c, 0x00);
+        out(0x3c8, 0x05);
+        CHECK((in(0x3c8) & 0xfe) == 0x04, "VL: the DAC's 3C8h reads %02x", in(0x3c8));
+        s3->card_type = S3_PHOENIX_86C805;
+        return;
+    }
+    crtc(0x5c, 0x40);
+    CHECK(eeprom_pins == 4, "select: pins %d", eeprom_pins);
+    crtc(0x5c, 0x80);
+    CHECK(eeprom_pins == 2, "clock: pins %d", eeprom_pins);
+    crtc(0x5c, 0x10);
+    CHECK(eeprom_pins == 1, "data in: pins %d", eeprom_pins);
+    crtc(0x5c, 0x00);
+    out(0x3c7, 0x20);
+    crtc(0x55, sv->crtc[0x55] | 0x04);
+    crtc(0x40, sv->crtc[0x40] | 0x02);
+    for (eeprom_do = 1; eeprom_do >= 0; eeprom_do--)
+        CHECK((in(0x3c8) & 1) == eeprom_do, "3C8h reads %02x, data out %d", in(0x3c8), eeprom_do);
+    eeprom_do = 0;
+    crtc(0x55, sv->crtc[0x55] & ~0x04);
+    crtc(0x40, sv->crtc[0x40] & ~0x02);
+    out(0x3c8, 0x05);
+    CHECK((in(0x3c8) & 0xfe) == 0x04, "the DAC's 3C8h reads %02x", in(0x3c8));
+}
+
+/* The MU9C1880's key (data sheet): four reads of the mask in a row, the fourth giving the ID (8Eh);
+   the command register from then on, until a write or another register. */
+static void
+test_mu9c1880(void)
+{
+    void         *dac  = mu9c1880_ramdac_device.init(&mu9c1880_ramdac_device);
+    const uint8_t mask = sv->dac_mask;
+    uint8_t       v[6];
+
+    mu9c1880_ramdac_out(0x3c6, 0, 0xff, dac, sv);
+    for (int i = 0; i < 4; i++)
+        v[i] = mu9c1880_ramdac_in(0x3c6, 0, dac, sv);
+    CHECK((v[0] == 0xff) && (v[2] == 0xff) && (v[3] == 0x8e), "MU9C1880 key reads %02x %02x %02x %02x", v[0], v[1], v[2], v[3]);
+    mu9c1880_ramdac_out(0x3c6, 0, 0x20, dac, sv);
+    CHECK(sv->dac_mask == 0xff, "MU9C1880: the command written to the mask: %02x", sv->dac_mask);
+    CHECK(mu9c1880_ramdac_in(0x3c6, 0, dac, sv) == 0xff, "MU9C1880: the key outlives a write");
+    mu9c1880_ramdac_in(0x3c8, 0, dac, sv);
+    for (int i = 0; i < 6; i++)
+        v[i] = mu9c1880_ramdac_in(0x3c6, 0, dac, sv);
+    CHECK((v[4] == 0x20) && (v[5] == 0x20), "MU9C1880 command reads %02x %02x", v[4], v[5]);
+    mu9c1880_ramdac_in(0x3c8, 0, dac, sv);
+    mu9c1880_ramdac_out(0x3c6, 0, mask, dac, sv);
+    CHECK(sv->dac_mask == mask, "MU9C1880: the mask after another register: %02x", sv->dac_mask);
+    mu9c1880_ramdac_device.close(dac);
+    svga_recalctimings(sv);
 }
 
 /* ---- the Trio64V+/V2's streams processor ------------------------------- */
@@ -2423,6 +2574,10 @@ main(int argc, char **argv)
         test_locks();
         test_window();
         test_engine();
+        test_mirage_eeprom();
+        if (s3->chip == S3_86C924)
+            test_mu9c1880();
+        test_isa_irq();
         if (!legacy) {
             fill_vram();
             test_mode8();
@@ -2434,6 +2589,7 @@ main(int argc, char **argv)
             test_cursor();
             test_dac_cursor();
             test_irq();
+            test_ram_enable();
             test_streams();
             test_engine_yuv();
             test_vga();

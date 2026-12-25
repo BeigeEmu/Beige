@@ -1625,6 +1625,64 @@ test_xfer_across_11b(void)
         xfer_across(4, 1, 3);
 }
 
+/* Reading an image back (86C928 11.3.6 and 11.3.7, pp. 11-8 and 11-9), 13 pixels a line, with
+   RDT AVA (9AE8h bit 8: "read data is available") polled before every read: it stays set until the
+   last line is read. Across the plane a bit is 1 where all the planes RD_MASK enables are 1s, and a
+   line is padded to the bus width. The first pixel is taken as the top bit, as for the writes. */
+static void
+xfer_read(int unit, int across)
+{
+    memset(vram, 0x00, sizeof(vram));
+    for (int y = 0; y < XH; y++) {
+        for (int x = 0; x < 13; x++)
+            vram[(XY + y) * s3.width + XX + x] = across ? (((glyph[y][x / 8] >> (7 - (x % 8))) & 1) ? 0xf6 : 0xf4)
+                                                        : image_pixel(x, y);
+    }
+    port_w(0xbae8, 0x0047);
+    port_w(0xb6e8, 0x0047);
+    port_w(0xaee8, 0x0006); /* RD_MASK */
+    port_w(0xbee8, 0xa000);
+    xfer_start(13, 0x51b0 | (across ? CMD_PX_MD : 0) | ((unit / 2) << 9));
+    for (int y = 0; y < XH; y++) {
+        const int len = across ? 2 : ((13 + unit - 1) / unit * unit);
+
+        for (int i = 0; i < len; i += unit) {
+            uint32_t got;
+            uint32_t w    = 0;
+            uint32_t mask = 0;
+
+            check(io[0x9ae9].inb(0x9ae9, &s3) & 0x01, "read %d-bit%s: no data at line %d byte %d", unit * 8,
+                  across ? " across" : "", y, i);
+            got = (unit == 2) ? s3_accel_in_w(0xe2e8, &s3) : io[0xe2e8].inb(0xe2e8, &s3);
+            for (int b = 0; b < unit; b++) {
+                if (across) {
+                    w |= (uint32_t) glyph[y][i + b] << (b * 8);
+                    mask |= ((i + b) ? 0xf8u : 0xffu) << (b * 8); /* 13 pixels */
+                } else if ((i + b) < 13) {
+                    w |= image_pixel(i + b, y) << (b * 8);
+                    mask |= 0xffu << (b * 8);
+                }
+            }
+            check((got & mask) == (w & mask), "read %d-bit%s: line %d byte %d is %X, not %X", unit * 8,
+                  across ? " across" : "", y, i, got & mask, w & mask);
+        }
+    }
+    check(!(io[0x9ae9].inb(0x9ae9, &s3) & 0x01), "read %d-bit%s: data left after the image", unit * 8,
+          across ? " across" : "");
+    port_w(0xaee8, 0xffff);
+}
+
+static void
+test_xfer_read(void)
+{
+    if (cur_bpp != 8)
+        return;
+    for (int unit = 1; unit <= 2; unit++) {
+        xfer_read(unit, 0);
+        xfer_read(unit, 1);
+    }
+}
+
 static void
 test_pc98_host_data(void)
 {
@@ -4274,6 +4332,7 @@ main(int argc, char **argv)
     run("wrt_mask", test_wrt_mask, C_ALL);
     run("xfer_through", test_xfer_through, C_ALL);
     run("xfer_across", test_xfer_across, C_ALL);
+    run("xfer_read", test_xfer_read, C_911 | C_924 | C_801 | C_805 | C_805I | C_928 | C_928PCI);
     run("xfer_across_11b", test_xfer_across_11b, C_TRIO32 | C_868 | C_968 | C_TRIO64V | C_TRIO64V2);
     run("xfer_end_16", test_xfer_end_16, C_TRIO64V);
     run("xfer_end_10b", test_xfer_end_10b, C_TRIO32 | C_TRIO64 | C_868 | C_968 | C_TRIO64V | C_TRIO64V2);

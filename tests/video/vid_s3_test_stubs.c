@@ -90,6 +90,7 @@ int device_get_instance(void) { abort(); }
 /* Enough for s3_init() of a card with no ROM and no external RAMDAC (S3.Accel's init_io test):
    2 MB of VRAM, everything else off. */
 static event_t *dummy;
+void picint_common(uint16_t num, int level, int set, uint8_t *irq_state) { abort(); } /* no interrupt jumper */
 int device_get_config_int(const char *name) { return strcmp(name, "memory") ? 0 : 2; }
 void mem_mapping_add(mem_mapping_t *map, uint32_t base, uint32_t size,
                      uint8_t (*read_b)(uint32_t addr, void *priv),
