@@ -1182,6 +1182,16 @@ if(BUILD_TESTING)
     add_test(NAME I81x.VgaCore.OldCore COMMAND i81x_vga_core_tests legacy)
     set_tests_properties(I81x.VgaCore I81x.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Banshee/Voodoo3 2D engine's stretch, linear and tiled.
+    add_executable(banshee_blitter_tests vid_voodoo_banshee_blitter_test.c)
+    target_include_directories(banshee_blitter_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Banshee.Blitter COMMAND banshee_blitter_tests)
+
     # The Intel 810/815 3D engine's key instruction and mip levels.
     add_executable(i81x_3d_tests vid_intel_i81x_3d_test.c)
     target_include_directories(i81x_3d_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
