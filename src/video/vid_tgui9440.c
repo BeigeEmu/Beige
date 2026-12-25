@@ -1533,6 +1533,9 @@ tgui_core_timing(svga_t *svga)
     c->ext.row_hi = (cr[0x29] & 0x10) << 4;
     if (tgui->type >= TGUI_9660)
         c->ext.row_hi |= (cr[0x29] & 0x20) << 4;
+    /* An offset of 0 is 100h: STB's Windows 3.1 driver sets it for 1280x1024 in 16 colours. */
+    if (!(cr[0x13] | c->ext.row_hi))
+        c->ext.row_hi = 0x100;
 
     /* GR0F bit 1: 256 colours and up pan by single pixels in AR13 bits 0-1. */
     c->ext.pan_lo = !!(svga->gdcreg[0x0f] & 0x02);
@@ -1870,7 +1873,9 @@ tgui_core_lin_writel(svga_t *svga, uint32_t addr, uint32_t val)
 }
 
 /* The banks (TRIDENT.TXT): old mode 128 KB ones in SR0E bits 1-2; new mode SR0E for writing
-   and, with GR0F bit 0, GR0E for reading; with GR0F bit 2, 3D8h and 3D9h instead. */
+   and, with GR0F bit 0, GR0E for reading; with GR0F bit 2, 3D8h and 3D9h instead. SR0E and
+   GR0E reach the same banks then too, and the last write counts: the 9400CXi's BIOS leaves
+   bit 2 set after a 256 colour mode set and Windows 98's own driver banks through SR0E. */
 static void
 tgui_core_banks(tgui_t *tgui)
 {
@@ -1934,8 +1939,10 @@ tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui)
                         vgacore_catch_up(svga);
                         tgui->oldctrl1 = val;
                         svga_recalctimings(svga);
-                    } else
+                    } else {
                         svga->seqregs[0x0e] = val ^ 0x02;
+                        tgui->tgui_3d8      = svga->seqregs[0x0e] & 0x3f;
+                    }
                     tgui_core_banks(tgui);
                     return;
                 default:
@@ -1975,6 +1982,7 @@ tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui)
             switch (idx) {
                 case 0x0e:
                     svga->gdcreg[0x0e] = val ^ 0x02;
+                    tgui->tgui_3d9     = svga->gdcreg[0x0e] & 0x3f;
                     tgui_core_banks(tgui);
                     return;
                 case 0x0f:

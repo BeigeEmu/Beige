@@ -352,8 +352,7 @@ enum chip_flags {
 
 /* Beige: the chips (device local bits 15:8): the C+ (0, the original
    device), the 8139A, 8139B and 8139C. Their TCR HWVERID bits come from the
-   RTL8139C(L) data sheet's table (the C+'s from its own); all four read PCI
-   revision 10h. Only the C+ has the C+ command register and descriptor
+   RTL8139C(L) data sheet's table (the C+'s from its own). Only the C+ has the C+ command register and descriptor
    mode; only the 8139A has HltClk (Linux 8139too's HasHltClk). */
 enum {
     RTL8139_VAR_CPLUS = 0,
@@ -365,8 +364,11 @@ enum {
 #define RTL8139_PCI_REVID_8139      0x10
 #define RTL8139_PCI_REVID_8139CPLUS 0x20
 
-/* Return 0x10 - the RTL8139C+ datasheet and Windows 2000 driver both confirm this. */
-#define RTL8139_PCI_REVID           RTL8139_PCI_REVID_8139
+/* The C+ is revision 20h, the others 10h: Realtek's Netrts5.INF lists REV_10
+   and REV_20 apart, Linux's 8139cp wants 20h or more, and ArcaOS's MMRE.OS2
+   does not load with 10h. */
+#define RTL8139_PCI_REVID(s) \
+    (((s)->variant == RTL8139_VAR_CPLUS) ? RTL8139_PCI_REVID_8139CPLUS : RTL8139_PCI_REVID_8139)
 
 #pragma pack(push, 1)
 typedef struct RTL8139TallyCounters {
@@ -2905,7 +2907,7 @@ rtl8139_io_readb(uint32_t addr, void *priv)
             break;
 
         case PCIRevisionID:
-            ret = RTL8139_PCI_REVID;
+            ret = RTL8139_PCI_REVID(s);
             rtl8139_log("PCI Revision ID read 0x%x\n", ret);
             break;
 
@@ -3276,7 +3278,7 @@ rtl8139_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x05:
             return s->pci_conf[addr & 0xFF] & 1;
         case 0x08:
-            return RTL8139_PCI_REVID;
+            return RTL8139_PCI_REVID(s);
         case 0x09:
             return 0x0;
         case 0x0a:

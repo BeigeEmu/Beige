@@ -32,7 +32,8 @@
  *
  *          Savage3D video: the Local Peripheral Bus (Video 8 and
  *          VIP capture from vid_vinput.c, savage_lpb_*), mastered image
- *          transfers; motion compensation and the video scaling engine are
+ *          transfers; the video scaling engine for packed 4:2:2 (what S3's
+ *          Win9x driver shrinks an overlay with); motion compensation is
  *          registers that read idle, the TV encoder registers with no TV.
  *
  *          The Savage4 keeps the BCI, the streams processor and
@@ -1492,7 +1493,8 @@ savage_primary_raw(savage_t *dev, int x)
    else a dissolve), 5 secondary where the primary matches the key, 6
    secondary except where it matches the key, 7 reserved (no overlay). The
    Savage4's Kp/Ks are 3 bits (12:10, 4:2). Its MM8184 bit 28 (KC) 0 keys on
-   a KRGB-16 stream's key bit, bit 29 (CKI) on an 8 bpp primary's index. */
+   a KRGB-16 stream's key bit. MM8184 bit 29 (CKI) keys on an 8 bpp primary's
+   index on both (S3's Win98 drivers set it). */
 static void
 savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
 {
@@ -1507,7 +1509,7 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
     uint32_t lo    = SREG(dev, SS_CKEY_LOW);
     uint32_t hi    = SREG(dev, SS_CKEY_HI);
     int      kc    = !s4 || (lo & 0x10000000);
-    int      cki   = s4 && (lo & 0x20000000) && (svga->bpp == 8);
+    int      cki   = (lo & 0x20000000) && (svga->bpp == 8);
     int      pri4a = s4 && ((SREG(dev, 0x8180) & 0x07000000) == 0x01000000) && (svga->bpp == 32);
     uint32_t pmask = 0xffffff;
     int64_t  fy;
@@ -4564,10 +4566,86 @@ savage3d_mit(savage_t *dev)
     }
 }
 
+/* The video scaling engine, as far as S3's Win9x driver
+   uses it: it shrinks a packed 4:2:2 overlay surface into a second buffer
+   and shows that one, the streams processor only enlarging. Writing the
+   control register (6Fh) starts it. 66h the source (bit 0: system memory),
+   6Dh 15:3 its stride in QWords, 63h 26:16 its lines less one, 6Ah/6Bh 15:0
+   Ws/Wd and Hs/Hd (4.12 shrinking, 0.16 enlarging, 6Fh bits 20/19), 6Ch the
+   destination's size less one (the driver's values),
+   6Fh 14:8 and 6:0 the first position's fraction, 15 and 7 a start at -1.
+   The destination is the primary bitmap descriptor: no register of the
+   engine names one, and it is what the driver sets for it. Inferred too:
+   each result is the mean of the source it covers (the engine takes both
+   ratios, so it accumulates and divides). Not done: the other formats, the
+   DVD subpicture, tiled and field-mode sources, colour adjustment. */
+static uint8_t
+savage3d_vse_mean(savage_t *dev, int sys, uint32_t base, uint32_t stride, int step, int64_t x, int64_t y,
+                  uint32_t w, uint32_t h, int max_x, int max_y)
+{
+    uint64_t sum = 0;
+
+    for (int64_t q = y, qn; q < (y + h); q = qn) {
+        const int sl = (int) MAX(MIN(q >> 16, max_y), 0);
+
+        qn = MIN(((q >> 16) + 1) * 65536, y + h);
+        for (int64_t p = x, pn; p < (x + w); p = pn) {
+            const int sx = (int) MAX(MIN(p >> 16, max_x), 0);
+
+            pn = MIN(((p >> 16) + 1) * 65536, x + w);
+            sum += (uint64_t) (pn - p) * (uint64_t) (qn - q) *
+                   savage_3d_read(dev, sys, base + (uint32_t) sl * stride + (uint32_t) (sx * step), 1);
+        }
+    }
+    return (uint8_t) ((sum + (((uint64_t) w * h) >> 1)) / ((uint64_t) w * h));
+}
+
+static void
+savage3d_vse(savage_t *dev)
+{
+    const uint32_t *r      = dev->regs3d;
+    const uint32_t  ctrl   = r[0x6f];
+    const int       sys    = r[0x66] & 1;
+    const uint32_t  src    = sys ? (r[0x66] & ~7u) : (r[0x66] & 0x00fffff8);
+    const uint32_t  stride = r[0x6d] & 0xfff8;
+    const int       max_y  = (r[0x63] >> 16) & 0x7ff;
+    const int       dw     = (r[0x6c] & 0x7ff) + 1;
+    const int       dh     = ((r[0x6c] >> 16) & 0x7ff) + 1;
+    uint32_t        xs     = r[0x6a] & 0xffff;
+    uint32_t        ys     = r[0x6b] & 0xffff;
+    const int64_t   x0     = ((int64_t) ((ctrl >> 8) & 0x7f) << 9) - ((ctrl & 0x8000) ? 65536 : 0);
+    const int64_t   y0     = ((int64_t) (ctrl & 0x7f) << 9) - ((ctrl & 0x80) ? 65536 : 0);
+
+    if ((((ctrl >> 25) & 3) != 1) || (((ctrl >> 23) & 3) != 1) || (r[0x6d] & 5) || (stride < 4) || !xs || !ys) {
+        s3_savage_log("Savage3D: scaled image transfer %08x, stride %08x: not emulated\n", ctrl, r[0x6d]);
+        return;
+    }
+    if (!(ctrl & 0x00100000))
+        xs <<= 4;
+    if (!(ctrl & 0x00080000))
+        ys <<= 4;
+
+    savage_gpu_sync(dev);
+    for (int y = 0; y < dh; y++) {
+        const int64_t sy = y0 + (int64_t) y * ys;
+
+        for (int x = 0; x < dw; x++) {
+            const uint32_t d = savage_bd_addr(dev, &dev->pbd, x, y, 2);
+
+            dev->svga.vram[d] = savage3d_vse_mean(dev, sys, src, stride, 2, x0 + (int64_t) x * xs, sy, xs, ys,
+                                                  (int) (stride >> 1) - 1, max_y);
+            /* Cb over an even pixel, Cr over an odd one: the pair's span. */
+            dev->svga.vram[(d + 1) & dev->svga.vram_mask] =
+                savage3d_vse_mean(dev, sys, src + ((x & 1) ? 3 : 1), stride, 4, (x0 >> 1) + (int64_t) (x >> 1) * xs,
+                                  sy, xs, ys, (int) (stride >> 2) - 1, max_y);
+            dev->svga.changedvram[d >> 12] = dev->svga.monitor->mon_changeframecount;
+        }
+    }
+}
+
 /* A Savage3D register written by the BCI or through MMIO. Motion compensation
-   (40h-50h: a macroblock starts with 4Eh) and the video scaling engine
-   (60h-93h: a scaled image transfer starts with 6Fh) are registers only:
-   their engines are not emulated, and read idle in status word 0. */
+   (40h-50h: a macroblock starts with 4Eh) is registers only: its engine is
+   not emulated, and reads idle in status word 0. */
 static void
 savage3d_reg_written(savage_t *dev, int index, uint32_t val)
 {
@@ -4582,7 +4660,7 @@ savage3d_reg_written(savage_t *dev, int index, uint32_t val)
             s3_savage_log("Savage3D: macroblock %08x (motion compensation not emulated)\n", val);
             break;
         case 0x6f:
-            s3_savage_log("Savage3D: scaled image transfer %08x (scaling engine not emulated)\n", val);
+            savage3d_vse(dev);
             break;
         default:
             break;

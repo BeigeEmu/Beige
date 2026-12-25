@@ -589,6 +589,19 @@ test_formats(void)
         run_frames(2);
         picture(f->fmt, f->bytes, 0, pitch * 8, 320, 64, "offset past 8 bits");
 
+        /* An offset of 0 is 100h. */
+        set_timing(40, 0, 0);
+        run_frames(2);
+        picture(f->fmt, f->bytes, 0, 0x100 * 8, 320, 64, "offset 0");
+        /* The same with CR13 written alone, as STB's Windows 3.1 driver leaves it, and back. */
+        crtc(0x13, 0xc0);
+        run_frames(2);
+        picture(f->fmt, f->bytes, 0, 0xc0 * 8, 320, 64, "offset back from 0");
+        crtc(0x13, 0x00);
+        run_frames(2);
+        picture(f->fmt, f->bytes, 0, 0x100 * 8, 320, 64, "offset 0 written last");
+        set_timing(40, pitch, 0);
+
         /* The start address in doublewords: CR0C-0D, CR1E bit 5 (with bit 7) and CR27 bits 0-2. */
         start = 0x31234;
         crtc(0x0c, 0x12);
@@ -856,6 +869,18 @@ test_banks(void)
         wr(0xa0000 + off, v ^ 0xff, 1);
         CHECK(sv->vram[vaddr((rb << 16) + off)] == (uint8_t) (v ^ 0xff), "3D8h write bank %d", rb);
         CHECK(rd(0xa0000 + off, 1) == sv->vram[vaddr((wb << 16) + off)], "3D9h read bank %d", wb);
+
+        /* GR0F bit 2 still set: SR0E and GR0E bank too (Windows 98's own Trident driver). */
+        seq(0x0e, wb ^ 0x02);
+        gdc(0x0e, rb ^ 0x02);
+        wr(0xa0000 + off, v ^ 0x55, 1);
+        CHECK(sv->vram[vaddr((wb << 16) + off)] == (uint8_t) (v ^ 0x55), "SR0E write bank %d with GR0F bit 2", wb);
+        CHECK(rd(0xa0000 + off, 1) == sv->vram[vaddr((rb << 16) + off)], "GR0E read bank %d with GR0F bit 2", rb);
+        gdc(0x0f, 0x04);
+        seq(0x0e, rb ^ 0x02);
+        wr(0xa0000 + off, v ^ 0xaa, 1);
+        CHECK(sv->vram[vaddr((rb << 16) + off)] == (uint8_t) (v ^ 0xaa), "SR0E bank %d, single, with GR0F bit 2", rb);
+        CHECK(rd(0xa0000 + off, 1) == (uint8_t) (v ^ 0xaa), "SR0E read bank %d, single, with GR0F bit 2", rb);
     }
     gdc(0x0f, 0);
     seq(0x0e, 0x82);

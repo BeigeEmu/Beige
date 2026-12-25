@@ -501,7 +501,7 @@ sample_tex(int n, float u, float v, float lod_in, uint key, inout bool killed)
     if ((lod <= 0.0) || (S.tex[n].levels == 1)) {
         int f = (lod <= 0.0) ? S.tex[n].mag_f : S.tex[n].min_f;
 
-        return sample_level(n, 0, u, v, (f != 1) && (f != 3), key, killed, true);
+        return sample_level(n, 0, u, v, (f != 1) && (f != 3) && (f != 4), key, killed, true);
     }
     filt = S.tex[n].min_f;
     if ((filt == 3) || (filt == 5)) {

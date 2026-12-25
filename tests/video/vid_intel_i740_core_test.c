@@ -816,6 +816,123 @@ test_lfb(void)
     fill_vram();
 }
 
+/* The BLT engine through the 2D instructions Intel's drivers send. */
+#define BLT_AT   0x100000u
+#define BLT_PATT 0x0f0000u
+#define BLT_ROW  1024
+
+static void
+cmd2d(int op, int n, const uint32_t *v)
+{
+    uint32_t c[12];
+
+    c[0] = 0x60000000u | (uint32_t) (op << 16) | (uint32_t) (n - 1);
+    for (int i = 0; i < n; i++)
+        c[i + 1] = v[i];
+    i740_cmd_exec(m, c, n + 1, 0);
+}
+
+/* The bytes at BLT_AT that are not those of want (all lines, and the gaps between them). */
+static int
+blt_diff(const uint8_t *want, int len)
+{
+    int bad = 0;
+
+    for (int i = 0; i < len; i++)
+        bad += m->vram_base[BLT_AT + i] != want[i];
+    return bad;
+}
+
+static void
+blt_clear(void)
+{
+    memset(&m->vram_base[BLT_AT], 0x5a, 12 * BLT_ROW);
+}
+
+static void
+test_blt(void)
+{
+    static uint8_t       want[12 * BLT_ROW];
+    static const uint8_t mono[8] = { 0x81, 0x42, 0x24, 0x18, 0xf0, 0x0f, 0xcc, 0x01 };
+
+    /* 6003h (setup), then a 6004h for each line of a round shape: BR04 with
+       that line's row of the pattern, BR07 and BR08, for the three depths and
+       a colour and a mono pattern. */
+    for (int bpp = 1; bpp <= 3; bpp++) {
+        for (int kind = 0; kind < 2; kind++) {
+            const int      row = (bpp == 3) ? 32 : (8 * bpp);
+            const uint32_t ctl = 0x00800000u | ((uint32_t) (bpp - 1) << 24) | (kind ? 0x00040000u : 0) | 0xf0;
+            const uint32_t fg  = 0x00c3b2a1;
+            const uint32_t bg  = 0x00312213;
+
+            for (int i = 0; i < 256; i++)
+                m->vram_base[BLT_PATT + i] = kind ? mono[i & 7] : (uint8_t) (i * 7 + 3);
+            blt_clear();
+            memset(want, 0x5a, sizeof(want));
+            m->br[BR06] = 0x00123456;
+            cmd2d(3, 5, (uint32_t[]) { BLT_ROW << 16, bg, fg, ctl, BLT_PATT });
+            for (int y = 0; y < 12; y++) {
+                const int x0 = (y * 5) % 11;
+                const int w  = 9 + y;
+                const int pr = (y + 3) & 7;
+
+                cmd2d(4, 3, (uint32_t[]) { ctl | ((uint32_t) pr << 20), BLT_AT + y * BLT_ROW + x0 * bpp, 0x10000u | (uint32_t) (w * bpp) });
+                for (int x = x0; x < (x0 + w); x++) {
+                    for (int k = 0; k < bpp; k++) {
+                        const uint32_t col = ((mono[pr] >> (7 - (x & 7))) & 1) ? fg : bg;
+
+                        want[y * BLT_ROW + x * bpp + k] = kind ? (uint8_t) (col >> (k * 8))
+                                                               : (uint8_t) ((pr * row + (x & 7) * bpp + k) * 7 + 3);
+                    }
+                }
+            }
+            CHECK(blt_diff(want, sizeof(want)) == 0, "%d bpp, 6004h lines of a %s pattern: %d bytes wrong", bpp * 8,
+                  kind ? "mono" : "colour", blt_diff(want, sizeof(want)));
+            CHECK(m->br[BR06] == 0x00123456, "6004h changed BR06: %08X", m->br[BR06]);
+        }
+    }
+
+    /* 6000h, all the registers: a 24 bpp colour pattern has 32-byte rows,
+       8 sets of 3 bytes and 8 bytes that are not pixels. */
+    memset(&m->vram_base[BLT_PATT], 0xee, 256);
+    memset(want, 0x5a, sizeof(want));
+    for (int y = 0; y < 8; y++) {
+        for (int i = 0; i < 24; i++)
+            m->vram_base[BLT_PATT + y * 32 + i] = (uint8_t) (y * 24 + i);
+    }
+    blt_clear();
+    cmd2d(0, 11, (uint32_t[]) { BLT_ROW << 16, 0, 0, 0, 0x028000f0u | (3u << 20), BLT_PATT, 0, BLT_AT, 0, 0, (12u << 16) | (20 * 3) });
+    for (int y = 0; y < 12; y++) {
+        for (int i = 0; i < 60; i++)
+            want[y * BLT_ROW + i] = (uint8_t) (((y + 3) & 7) * 24 + (i % 24));
+    }
+    CHECK(blt_diff(want, sizeof(want)) == 0, "a 24 bpp colour pattern: %d bytes wrong", blt_diff(want, sizeof(want)));
+
+    /* A solid mono pattern is all 0s: BR01's colour, or nothing at all with
+       the pattern's write-masking on, whatever the ROP. */
+    for (int bpp = 1; bpp <= 3; bpp++) {
+        static const uint8_t rops[3] = { 0xf0, 0x5a, 0xcc };
+        const uint32_t       ctl     = 0x00800000u | ((uint32_t) (bpp - 1) << 24);
+
+        for (int r = 0; r < 3; r++) {
+            memset(want, 0x5a, sizeof(want));
+            blt_clear();
+            cmd2d(0, 11, (uint32_t[]) { BLT_ROW << 16, 0x00312213, 0x00c3b2a1, 0, ctl | 0x000e0000u | rops[r], BLT_PATT, 0, BLT_AT, 0, 0,
+                                        (4u << 16) | (uint32_t) (10 * bpp) });
+            CHECK(blt_diff(want, sizeof(want)) == 0, "%d bpp, solid + mono + write-masking, ROP %02X: %d bytes written", bpp * 8, rops[r],
+                  blt_diff(want, sizeof(want)));
+        }
+        cmd2d(0, 11, (uint32_t[]) { BLT_ROW << 16, 0x00312213, 0x00c3b2a1, 0, ctl | 0x000c00f0u, BLT_PATT, 0, BLT_AT, 0, 0,
+                                    (4u << 16) | (uint32_t) (10 * bpp) });
+        for (int y = 0; y < 4; y++) {
+            for (int i = 0; i < (10 * bpp); i++)
+                want[y * BLT_ROW + i] = (uint8_t) (0x00312213 >> ((i % bpp) * 8));
+        }
+        CHECK(blt_diff(want, sizeof(want)) == 0, "%d bpp, a solid fill: %d bytes wrong", bpp * 8, blt_diff(want, sizeof(want)));
+    }
+    fill_vram();
+}
+
 /* The GUI mode at every depth, against the old code and the memory. */
 static void
 test_depths(void)
@@ -1206,6 +1323,7 @@ test_status(void)
     vgacore_t *c = (vgacore_t *) sv->vgacore;
     int        seen = 0;
     int        ok   = 1;
+    int        cnt  = 1;
 
     BOTH(mode(640, 480, 8, 0));
     run_frames(1);
@@ -1218,9 +1336,15 @@ test_status(void)
         vgacore_beam(sv, &hc, &vc);
         if ((line != (vc & 0x3ff)) || (vbl != (vc >= 480)))
             ok = 0;
+        /* The line counter, read-only: written values don't stick. */
+        mr(0x43, 0xa5);
+        mr(0x44, 0xa5);
+        if ((mr_in(0x43) | (mr_in(0x44) << 8)) != vc)
+            cnt = 0;
         run_lines(7);
     }
     CHECK(ok, "MR1C/1D do not follow the beam");
+    CHECK(cnt, "MR43/44 do not follow the beam");
     crtc(0x11, 0x0c);
     crtc(0x11, 0x1c);
     for (int i = 0; i < c->vtotal + 2; i++) {
@@ -1271,6 +1395,7 @@ main(int argc, char **argv)
         test_regs();
         test_banks();
         test_lfb();
+        test_blt();
         if (!legacy) {
             test_depths();
             test_timing();

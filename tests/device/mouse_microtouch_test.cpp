@@ -147,7 +147,10 @@ protected:
 
     void SetUp() override
     {
-        nvr_dir = std::filesystem::temp_directory_path() / "beige_mtouch_test";
+        /* CTest runs the tests side by side, each in its own process. */
+        nvr_dir = std::filesystem::temp_directory_path()
+            / (std::string("beige_mtouch_test_")
+               + ::testing::UnitTest::GetInstance()->current_test_info()->name());
         std::filesystem::remove_all(nvr_dir);
         std::filesystem::create_directories(nvr_dir);
         open(3);

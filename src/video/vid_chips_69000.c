@@ -3490,6 +3490,13 @@ chips_69000_overlay_line(chips_69000_t *chips, uint32_t *p, uint32_t gfx_ma, int
                 c = chips_69000_overlay_mix(c, n, (mr[0x1f] & 0x40) ? 0x80 : v_frac);
             }
 
+            /* XR82 bit 2: the video goes through the palette (its gamma). */
+            if (chips->ext_regs[0x82] & 0x04) {
+                const uint32_t *pal = chips->svga.pallook;
+
+                c = (pal[(c >> 16) & 0xff] & 0xff0000) | (pal[(c >> 8) & 0xff] & 0x00ff00) | (pal[c & 0xff] & 0x0000ff);
+            }
+
             p[x] = c;
         }
     }
@@ -3621,17 +3628,16 @@ chips_69000_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp)
     uint32_t ret = 0x00000000;
 
     if (svga->lut_map) {
-        if (bpp == 15) {
-            uint8_t b = getcolr(svga->pallook[(color & 0x1f) << 3]);
-            uint8_t g = getcolg(svga->pallook[(color & 0x3e0) >> 2]);
-            uint8_t r = getcolb(svga->pallook[(color & 0x7c00) >> 7]);
-            ret = (video_15to32[color] & 0xFF000000) | makecol(r, g, b);
-        } else {
-            uint8_t b = getcolr(svga->pallook[(color & 0x1f) << 3]);
-            uint8_t g = getcolg(svga->pallook[(color & 0x7e0) >> 3]);
-            uint8_t r = getcolb(svga->pallook[(color & 0xf800) >> 8]);
-            ret = (video_16to32[color] & 0xFF000000) | makecol(r, g, b);
-        }
+        /* Each field indexes the palette widened by repeating its top bits,
+           as on the core (hicolor_lut in chips_core_timing()). */
+        const uint32_t *pal = svga->pallook;
+        const uint32_t  b5  = color & 0x1f;
+        const uint32_t  r5  = (color >> ((bpp == 15) ? 10 : 11)) & 0x1f;
+        const uint32_t  gi  = (bpp == 15) ? (((color >> 2) & 0xf8) | ((color >> 7) & 0x07)) :
+                                            (((color >> 3) & 0xfc) | ((color >> 9) & 0x03));
+
+        ret = (((bpp == 15) ? video_15to32[color] : video_16to32[color]) & 0xff000000) |
+              (pal[(r5 << 3) | (r5 >> 2)] & 0xff0000) | (pal[gi] & 0x00ff00) | (pal[(b5 << 3) | (b5 >> 2)] & 0x0000ff);
     } else
         ret = (bpp == 15) ? video_15to32[color] : video_16to32[color];
 
@@ -3802,7 +3808,12 @@ chips_core_timing(svga_t *svga)
             default:
                 break;
         }
-        c->ext.hicolor_lut = c->ext.hicolor && (xr[0x82] & 0x08);
+        /* XR82 bit 3: high colour through the palette. A 15/16 bpp field
+           indexes it widened by repeating its top bits, as the i740's: C&T's
+           Win98 driver 6.2.4 sets the bit and loads a 64-step ramp whose last
+           step is FCh-FFh, which F8h (white's red and blue as top bits
+           alone) falls short of. */
+        c->ext.hicolor_lut = (c->ext.hicolor && (xr[0x82] & 0x08)) ? 2 : 0;
 
         if (chips_core_panel(chips)) {
             const int w = (fr[0x20] | ((fr[0x25] & 0x0f) << 8)) + 1;

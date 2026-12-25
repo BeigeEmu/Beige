@@ -222,7 +222,6 @@ video_cards[] = {
     { .device = &mach64vt_device,                               .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach64vt2_device,                              .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &ati_xpert128_pci_device,                       .flags = VIDEO_FLAG_TYPE_SEC       },
-    { .device = &bochs_svga_device,                             .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &chips_65548_pci_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &chips_65550_pci_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &chips_65554_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },

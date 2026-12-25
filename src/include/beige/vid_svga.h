@@ -27,7 +27,7 @@
 #    define FLAG_ATI          128
 #    define FLAG_S3_911_16BIT 256
 #    define FLAG_512K_MASK    512
-#    define FLAG_NO_SHIFT3    1024 /* Needed for Bochs VBE. */
+#    define FLAG_NO_SHIFT3    1024 /* The start address needs no shift by 3. */
 #    define FLAG_PRECISETIME  2048 /* Needed for Copper demo if on dynarec. */
 #    define FLAG_PANNING_ATI  4096
 #    define FLAG_EXT_AR 8192
@@ -498,6 +498,7 @@ void    svga_out(uint16_t addr, uint8_t val, void *priv);
 uint8_t svga_in(uint16_t addr, void *priv);
 
 svga_t *svga_get_pri(void);
+void    svga_move_pri(const svga_t *from, svga_t *to);
 int     svga_text_mode(uint32_t *base);
 void    svga_set_override(svga_t *svga, int val);
 

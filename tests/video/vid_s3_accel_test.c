@@ -87,7 +87,7 @@ static const chip_t chips[] = {
 };
 
 #define NUM_CHIPS (sizeof(chips) / sizeof(chips[0]))
-#define MAX_TESTS 64
+#define MAX_TESTS 128
 
 double    cpuclock = 50000000.0;
 uint32_t *video_15to32, *video_16to32;
@@ -513,6 +513,10 @@ run(const char *name, void (*test)(void), int asserted_on)
 {
     static const int depths[] = { 8, 16, 32 };
 
+    if (num_tests >= MAX_TESTS) {
+        fprintf(stderr, "more than %d tests: raise MAX_TESTS\n", MAX_TESTS);
+        exit(1);
+    }
     test_names[num_tests] = name;
     for (size_t i = 0; i < NUM_CHIPS; i++) {
         char result = '-';
@@ -4170,6 +4174,64 @@ test_video_engine(void)
     }
 }
 
+/* The same engine fed by the CPU (808Ch bit 30): 4:2:2 pairs (bytes Y0 Cb Y1 Cr) to RGB 5-6-5 and
+   back. The colours are BT.601's bars; the green of a pair without colour stays its Y. */
+static void
+test_video_engine_host(void)
+{
+    static const struct {
+        const char *name;
+        int         yuv;
+        uint32_t    src;
+        uint16_t    rgb;
+    } px[] = {
+        { "YCbCr white", 0, 0x80eb80eb, 0xffff }, { "YCbCr black", 0, 0x80108010, 0x0000 },
+        { "YCbCr red", 0, 0xf0515a51, 0xf800 },   { "YCbCr green", 0, 0x22913691, 0x07e0 },
+        { "YCbCr blue", 0, 0x6e29f029, 0x001f },  { "YUV white", 1, 0x00ff00ff, 0xffff },
+        { "YUV red", 1, 0x7f4cd54c, 0xf800 },     { "YUV blue", 1, 0xeb1d7f1d, 0x001f },
+    };
+
+    if (cur_bpp != 16)
+        return;
+
+    crtc_w(0x53, 0x18); /* New MMIO */
+    for (size_t i = 0; i < sizeof(px) / sizeof(px[0]); i++) {
+        for (int back = 0; back < 2; back++) {
+            uint32_t got = 0;
+
+            memset(vram, 0, 0x100000);
+            port_w(0x9ae8, 0x0000);
+            drain();
+            /* idf 4, odf 7 with the conversion; back: idf 7, odf 4 */
+            ve_w(0x18088, (back ? 0x40740f7f : 0x40470f7f) | (px[i].yuv << 19));
+            ve_w(0x1808c, 0x504007c0);
+            ve_w(0x18090, 0x00080008);
+            ve_w(0x18094, 0x00000040);
+            ve_w(0x18098, 0x001000);
+            ve_w(0x1809c, 0x001000);
+            ve_w(0x10000, back ? (px[i].rgb * 0x10001u) : px[i].src);
+            drain();
+            for (uint32_t a = 0; (a < 0x100000) && !got; a++)
+                got = vram[a] ? ((a & 1) ? (vram[a] << 8) : (vram[a] | (vram[a + 1] << 8))) : 0;
+            if (back) {
+                /* The pair's first word: Y and Cb, or Y and U. */
+                const int dy = (int) (got & 0xff) - (int) (px[i].src & 0xff);
+                const int du = (int8_t) ((got >> 8) - ((px[i].src >> 8) & 0xff));
+
+                check((abs(dy) <= 1) && (abs(du) <= 2), "video engine host, %s from RGB: %04X, not %04X", px[i].name, got,
+                      px[i].src & 0xffff);
+            } else {
+                const int dr = (int) ((got >> 11) & 31) - (int) ((px[i].rgb >> 11) & 31);
+                const int dg = (int) ((got >> 5) & 63) - (int) ((px[i].rgb >> 5) & 63);
+                const int db = (int) (got & 31) - (int) (px[i].rgb & 31);
+
+                check((abs(dr) <= 1) && (abs(dg) <= 1) && (abs(db) <= 1), "video engine host, %s: %04X, not %04X",
+                      px[i].name, got, px[i].rgb);
+            }
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -4234,6 +4296,7 @@ main(int argc, char **argv)
     run("short_strokes", test_short_strokes, C_BOOK);
     run("line_textured", test_line_textured, C_BOOK);
     run("video_engine", test_video_engine, C_868 | C_968);
+    run("video_engine_host", test_video_engine_host, C_868 | C_968);
     run("line_pattern", test_line_pattern, C_928 | C_928PCI | C_TRIO64V);
     run("line_pattern_var", test_line_pattern_var, C_TRIO64V);
     run("line_draw_off", test_line_draw_off, C_BOOK);

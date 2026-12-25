@@ -855,6 +855,8 @@ laguna_recalctimings(svga_t *svga)
     }
 
     svga->interlace = graphics ? (svga->crtc[0x1a] & 0x01) : 0;
+    /* CR1A bits 3-2: static HSYNC, VSYNC (TRM65 4.2); either powers the DAC down. */
+    svga->dpms = !!(svga->crtc[0x1a] & 0x0c);
 
     svga->rowoffset = svga->crtc[0x13] | ((svga->crtc[0x1b] & 0x10) << 4) | ((svga->crtc[0x1d] & 0x01) << 9);
 
@@ -1044,6 +1046,9 @@ laguna_core_timing(svga_t *svga)
     const int      gfx  = (svga->gdcreg[6] & 1) || (svga->attrregs[0x10] & 1);
     const int      vmul = (cr[0x17] & 0x04) ? 2 : 1;
     uint32_t       start;
+
+    /* CR1A bits 3-2: static HSYNC, VSYNC (TRM65 4.2); either powers the DAC down. */
+    svga->dpms = !!(cr1a & 0x0c);
 
     /* CR1E: bit 8 of the horizontal counts (total 7, display end 6, blank
        start 5, sync start 4) and bit 10 of the vertical ones (total 3,

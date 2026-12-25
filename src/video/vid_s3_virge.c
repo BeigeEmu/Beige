@@ -898,6 +898,11 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
             break;
 
         case 0x3c5:
+            /* SR09 up take writes only with SR08 = x6h (ViRGE data book, section 17). What a
+               locked read returns is not known: here it returns the register. Nor is it known of the
+               Trio3D/2X, which is left without the lock. */
+            if ((svga->seqaddr >= 0x09) && ((svga->seqregs[0x08] & 0x0f) != 0x06) && (virge->chip != S3_TRIO3D2X))
+                return;
             if (virge->core && (svga->seqaddr > 4))
                 vgacore_catch_up(svga);
             if (svga->seqaddr >= 0x10) {
@@ -8449,7 +8454,8 @@ s3_virge_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             ret = 0x00;
             break;
         case 0x13:
-            ret = (virge->chip == S3_VIRGEVX || virge->chip == S3_TRIO3D2X) ? (svga->crtc[0x59] & 0xfe) : (svga->crtc[0x59] & 0xfc);
+            /* 64 MB: address bits 31-26 (ViRGE/VX DB025-A p. 25-5 too). The Trio3D/2X has no book. */
+            ret = svga->crtc[0x59] & ((virge->chip == S3_TRIO3D2X) ? 0xfe : 0xfc);
             break;
 
         case 0x2c:
@@ -8610,7 +8616,7 @@ s3_virge_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
             return;
 
         case 0x13:
-            if (virge->chip == S3_VIRGEVX || virge->chip == S3_TRIO3D2X)
+            if (virge->chip == S3_TRIO3D2X)
                 svga->crtc[0x59] = (svga->crtc[0x59] & 0x01) | (val & 0xfe);
             else
                 svga->crtc[0x59] = (svga->crtc[0x59] & 0x03) | (val & 0xfc);

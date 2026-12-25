@@ -1423,8 +1423,8 @@ test_video(void)
     BOTH(mm(0x81f4, ((640u - 1) << 16) | 480));
     run_frames(2);
     CHECK(core()->act_w == 640 && core()->act_h == 480, "MM81F4 640x480: %dx%d", core()->act_w, core()->act_h);
-    if (s4()) {
-        /* The Savage4's key on the primary's index (MM8184 bit 29, 8 bpp, compose mode 5): the
+    {
+        /* The key on the primary's index (MM8184 bit 29, 8 bpp, compose mode 5): the
            video only where the primary's own byte is the key. */
         const uint8_t key = sv->vram[(sy + 3) * 640 + sx + 5];
         int           shown = 0;
@@ -1454,6 +1454,68 @@ test_video(void)
     BOTH(crtc(0x67, 0x00));
     run_frames(2);
     CHECK(!core()->ext.no_border, "CR67 3:2 = 00 and CR33 bit 5 clear: no border");
+}
+
+/* The Savage3D's video scaling engine: a 4:2:2 picture shrunk as S3's Win9x driver has it done,
+   against the mean of the area each pixel covers, in floating point. */
+static double
+area(uint32_t base, uint32_t stride, int step, double x, double y, double w, double h, int mx, int my)
+{
+    double sum = 0;
+
+    for (int j = (int) y; j < y + h; j++)
+        for (int i = (int) x; i < x + w; i++) {
+            const double wx = MIN(x + w, i + 1.0) - MAX(x, (double) i);
+            const double wy = MIN(y + h, j + 1.0) - MAX(y, (double) j);
+
+            sum += wx * wy * sv->vram[base + (uint32_t) MIN(j, my) * stride + (uint32_t) (MIN(i, mx) * step)];
+        }
+    return sum / (w * h);
+}
+
+static void
+test_scaler(void)
+{
+    static const struct {
+        int sw, sh, dw, dh;
+    } t[] = {
+        { 320, 240, 200, 150 }, { 352, 240, 176, 120 }, { 320, 240, 320, 240 }, { 320, 240, 97, 31 }
+    };
+    const uint32_t src = 0x190000, dst = 0x1b5800;
+
+    if (s4())
+        return;
+    fill_vram();
+    for (unsigned n = 0; n < sizeof(t) / sizeof(t[0]); n++) {
+        const int      sw = t[n].sw, sh = t[n].sh, dw = t[n].dw, dh = t[n].dh;
+        const uint32_t stride = (uint32_t) sw * 2;
+        const uint32_t xs = (uint32_t) ((sw * 4096 + dw - 1) / dw), ys = (uint32_t) ((sh * 4096 + dh - 1) / dh);
+        const double   xr = xs / 4096.0, yr = ys / 4096.0;
+        int            bad = 0;
+
+        memset(&sv->vram[dst], 0xa5, 320 * 2 * 241);
+        BOTH(v->pbd.offset = dst; v->pbd.hi = 0x00100140);
+        BOTH(mm(0x48a0c, ((uint32_t) (sh - 1) << 16) | (uint32_t) (sw - 2)));
+        BOTH(mm(0x48a18, src));
+        BOTH(mm(0x48a28, ((uint32_t) (dw * 256 / sw) << 16) | xs));
+        BOTH(mm(0x48a2c, ((uint32_t) (dh * 256 / sh) << 16) | ys));
+        BOTH(mm(0x48a30, ((uint32_t) (dh - 1) << 16) | (uint32_t) (dw - 1)));
+        BOTH(mm(0x48a34, stride));
+        BOTH(mm(0x48a3c, 0x02800000));
+        for (int y = 0; y < dh; y++)
+            for (int x = 0; x < dw; x++) {
+                const uint32_t d  = dst + (uint32_t) (y * 640 + x * 2);
+                const double   ly = area(src, stride, 2, x * xr, y * yr, xr, yr, sw - 1, sh - 1);
+                const double   lc = area(src + ((x & 1) ? 3 : 1), stride, 4, (x >> 1) * xr, y * yr, xr, yr, sw / 2 - 1, sh - 1);
+
+                bad += (fabs(sv->vram[d] - ly) > 0.51) || (fabs(sv->vram[d + 1] - lc) > 0.51);
+            }
+        CHECK(!bad, "scaler %dx%d to %dx%d: %d pixels differ", sw, sh, dw, dh, bad);
+        if (dw < 320)
+            CHECK(sv->vram[dst + (uint32_t) dw * 2] == 0xa5, "scaler to %dx%d: wrote past the line", dw, dh);
+        CHECK(sv->vram[dst + (uint32_t) dh * 640] == 0xa5, "scaler to %dx%d: wrote past the end", dw, dh);
+    }
+    fill_vram();
 }
 
 /* ---- what the engines write behind the core's back ------------------------------ */
@@ -1997,6 +2059,7 @@ main(int argc, char **argv)
             test_cursor();
             fill_vram();
             test_video();
+            test_scaler();
             test_marks();
             test_irq();
             test_status2();

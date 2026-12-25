@@ -602,6 +602,7 @@ static uint8_t  s3_pci_read(int func, int addr, int len, void *priv);
 static void     s3_pci_write(int func, int addr, int len, uint8_t val, void *priv);
 static void     s3_visionx68_video_engine_op(uint32_t cpu_dat, s3_t *s3);
 static void     s3_visionx68_video_engine_line(s3_t *s3);
+static void     s3_visionx68_video_engine_csc(int yuv, const int *c, int *rgb);
 static void     s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_dat, void *priv);
 static void     s3_short_stroke_start(s3_t *s3, uint8_t ssv);
 
@@ -7175,7 +7176,9 @@ s3_core_dot(svga_t *svga, int d)
 
 /* The S3's pointer: 64 x 64 of two planes in 16-bit words, AND then XOR (CR55 bit 4: X11's
    logic). The 928 and earlier count X in the PA bus's bytes and stretch a pattern bit over 2 or
-   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels. */
+   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels. With CR43 bit 3 set
+   (high colour up to the 805i) the planes alternate by bytes: Windows 3.1's S3 drivers write
+   the pattern so. */
 static void
 s3_core_cursor(s3_t *s3, int row)
 {
@@ -7187,12 +7190,16 @@ s3_core_cursor(s3_t *s3, int row)
     const uint32_t  fg    = s3_core_cursor_rgb(s3, s3->shown.fg, svga->crtc[0x0e]);
     const uint32_t  bg    = s3_core_cursor_rgb(s3, s3->shown.bg, svga->crtc[0x0f]);
     const uint32_t  a     = s3->shown.addr + (uint32_t) row * 16;
+    const int       bytes = s3->color_16bit && ((s3->fmt.bpp == 15) || (s3->fmt.bpp == 16) || (s3->fmt.bpp == 24));
 
     for (int px = s3->shown.xoff; px < 64; px++) {
         const uint32_t q   = s3_core_cursor_addr(s3, a + ((px >> 4) << 2));
-        const int      sh  = 15 - (px & 15);
-        const int      and = (((svga->vram[q & s3->vram_mask] << 8) | svga->vram[(q + 1) & s3->vram_mask]) >> sh) & 1;
-        const int      xor = (((svga->vram[(q + 2) & s3->vram_mask] << 8) | svga->vram[(q + 3) & s3->vram_mask]) >> sh) & 1;
+        const uint32_t hi  = (px & 8) >> 3;
+        const uint32_t ao  = bytes ? (hi << 1) : hi;             /* the AND byte's place in the four */
+        const uint32_t xo  = bytes ? ((hi << 1) + 1) : (hi + 2); /* the XOR byte's */
+        const int      sh  = 7 - (px & 7);
+        const int      and = (svga->vram[(q + ao) & s3->vram_mask] >> sh) & 1;
+        const int      xor = (svga->vram[(q + xo) & s3->vram_mask] >> sh) & 1;
         const int      d0  = x0 + (px - s3->shown.xoff) * width;
 
         for (int i = 0; i < width; i++) {
@@ -10560,12 +10567,6 @@ convert_to_rgb32(const int idf, const int is_yuv, const uint32_t val,
     static double dR  = 0.0;
     static double dg  = 0.0;
     static double db  = 0.0;
-    static double dY1 = 0.0;
-    static double dCr = 0.0;
-    static double dY2 = 0.0;
-    static double dCb = 0.0;
-    static double dU  = 0.0;
-    static double dV  = 0.0;
 
     switch (idf) {
         case 0: /* 8 bpp, RGB 3-3-2 */
@@ -10581,37 +10582,21 @@ convert_to_rgb32(const int idf, const int is_yuv, const uint32_t val,
             dg = (double) ((val >> 8) & 0xff);
             db = (double) (val & 0xff);
             break;
-        case 4: /* YCbCr */
-            if (is_yuv) {
-                dU  = ((double) (val & 0xff)) - 128.0;
-                dY1 = (double) ((val >> 8) & 0xff);
-                dY1 = (298.0 * (dY1 - 16.0)) / 256.0;
-                dV  = ((double) ((val >> 16) & 0xff)) - 128.0;
-                dY2 = (double) ((val >> 24) & 0xff);
-                dY2 = (298.0 * (dY2 - 16.0)) / 256.0;
+        case 4: { /* 4:2:2, bytes Y0 Cb Y1 Cr: the conversion measured on a real Vision968 */
+            const int c1[3] = { val & 0xff, (val >> 8) & 0xff, (val >> 24) & 0xff };
+            const int c2[3] = { (val >> 16) & 0xff, c1[1], c1[2] };
+            int       rgb[3];
 
-                dR = (409.0 * dV) / 256.0;
-                dg = ((100.0 * dU) + (208.0 * dV)) / 256.0;
-                db = (516.0 * dU) / 256.0;
-            } else {
-                dY1 = (double) (val & 0xff);
-                dCr = ((double) ((val >> 8) & 0xff)) - 128.0;
-                dY2 = (double) ((val >> 16) & 0xff);
-                dCb = ((double) ((val >> 24) & 0xff)) - 128.0;
-
-                dR = (359.0 * dCr) / 256.0;
-                dg = ((88.0 * dCb) + (183.0 * dCr)) / 2560.0;
-                db = (453.0 * dCr) / 256.0;
-            }
-
-            *r = clamp_u8(dY1 + dR);
-            *g = clamp_u8(dY1 - dg);
-            *b = clamp_u8(dY1 + db);
-
-            *r2 = clamp_u8(dY2 + dR);
-            *g2 = clamp_u8(dY2 - dg);
-            *b2 = clamp_u8(dY2 + db);
+            s3_visionx68_video_engine_csc(is_yuv, c1, rgb);
+            *r = rgb[0];
+            *g = rgb[1];
+            *b = rgb[2];
+            s3_visionx68_video_engine_csc(is_yuv, c2, rgb);
+            *r2 = rgb[0];
+            *g2 = rgb[1];
+            *b2 = rgb[2];
             return;
+        }
         case 5: /* 16bpp, raw */
         case 7: /* 16bpp, RGB 5-6-5 */
             dR = (double) ((val >> 11) & 0x1f);
@@ -10647,13 +10632,8 @@ convert_from_rgb32(const int idf, const int odf, const int is_yuv, uint32_t *val
     static double dR  = 0.0;
     static double dg  = 0.0;
     static double db  = 0.0;
-    static double dr2 = 0.0;
-    static double dg2 = 0.0;
-    static double db2 = 0.0;
     static double dY1 = 0.0;
-    static double dCr = 0.0;
     static double dY2 = 0.0;
-    static double dCb = 0.0;
     static double dU  = 0.0;
     static double dV  = 0.0;
 
@@ -10692,27 +10672,27 @@ convert_from_rgb32(const int idf, const int odf, const int is_yuv, uint32_t *val
         case 3: /* 32bpp, RGB 8-8-8 */
             *val = (((uint32_t) round(dR)) << 16) + (((uint32_t) round(dg)) << 8) + ((uint32_t) round(db));
             break;
-        case 4: /* YCbCr */
-            dr2 = (double) r2;
-            dg2 = (double) g2;
-            db2 = (double) b2;
+        case 4: { /* 4:2:2, bytes Y0 Cb Y1 Cr: the inverse of s3_visionx68_video_engine_csc(), one
+                     chroma for the pair's mean (not measured) */
+            const double ra = (r + r2) / 2.0;
+            const double ga = (g + g2) / 2.0;
+            const double ba = (b + b2) / 2.0;
 
-            if (is_yuv) {
-                dU  = ((113046.0 * dg2) - (71552.0 * dr2) - (69488.0 * db2)) / 28509.0;
-                dV  = ((3328.0 * dr2) + (800.0 * db2) - (4128.0 * dg2)) / 663.0;
-                dY1 = dR - ((409.0 * dV) / 256.0);
-                dY2 = dr2 - ((409.0 * dV) / 256.0);
-
-                *val = ((uint32_t) round(dU)) + (((uint32_t) round(dY1)) << 8) + (((uint32_t) round(dV)) << 16) + (((uint32_t) round(dY2)) << 24);
-            } else {
-                dCr = ((128.0 * db2) - (128.0 * dr2)) / 47.0;
-                dCb = ((128.0 * dr2) - (128.0 * dg2) - (271.0 * dCr)) / 44.0;
-                dY1 = dR - ((359.0 * dCr) / 256.0);
-                dY2 = dr2 - ((359.0 * dCr) / 256.0);
-
-                *val = ((uint32_t) round(dY1)) + (((uint32_t) round(dCr)) << 8) + (((uint32_t) round(dY2)) << 16) + (((uint32_t) round(dCb)) << 24);
+            if (is_yuv) { /* full range, U and V signed */
+                dY1 = (0.2994 * r) + (0.5873 * g) + (0.1130 * b);
+                dY2 = (0.2994 * r2) + (0.5873 * g2) + (0.1130 * b2);
+                dU  = (ba - ((0.2994 * ra) + (0.5873 * ga) + (0.1130 * ba))) * (1024.0 / 1800.0);
+                dV  = (ra - ((0.2994 * ra) + (0.5873 * ga) + (0.1130 * ba))) * (1024.0 / 1422.0);
+            } else { /* BT.601, Y 16-235, Cb and Cr 16-240 */
+                dY1 = 16.0 + ((65.481 * r) + (128.553 * g) + (24.966 * b)) / 255.0;
+                dY2 = 16.0 + ((65.481 * r2) + (128.553 * g2) + (24.966 * b2)) / 255.0;
+                dU  = 128.0 + ((-37.797 * ra) - (74.203 * ga) + (112.0 * ba)) / 255.0;
+                dV  = 128.0 + ((112.0 * ra) - (93.786 * ga) - (18.214 * ba)) / 255.0;
             }
+            *val = ((uint32_t) clamp_u8(round(dY1))) | (((uint32_t) (lround(dU) & 0xff)) << 8) |
+                   (((uint32_t) clamp_u8(round(dY2))) << 16) | (((uint32_t) (lround(dV) & 0xff)) << 24);
             return;
+        }
         case 5: /* 16bpp, raw */
         case 7: /* 16bpp, RGB 5-6-5 */
             dR   = (dR / 255.0) * 31.0;
@@ -11139,9 +11119,17 @@ s3_visionx68_video_engine_op(uint32_t cpu_dat, s3_t *s3)
             READ(s3->videoengine.src + lround(s3->videoengine.cx * x_mul), src);
         }
 
-        convert_to_rgb32(idf, is_yuv, src, &r, &g, &b, &r2, &g2, &b2);
-
-        convert_from_rgb32(idf, odf, is_yuv, &dest, r, g, b, r2, g2, b2);
+        if ((idf == 4) && (odf == 4)) /* the same format in and out is copied */
+            dest = src;
+        else {
+            convert_to_rgb32(idf, is_yuv, src, &r, &g, &b, &r2, &g2, &b2);
+            if (idf != 4) { /* one pixel: the 4:2:2 pair's second is the same */
+                r2 = r;
+                g2 = g;
+                b2 = b;
+            }
+            convert_from_rgb32(idf, odf, is_yuv, &dest, r, g, b, r2, g2, b2);
+        }
 
         WRITE(s3->videoengine.dest + lround(s3->videoengine.dx * x_mul), dest);
 

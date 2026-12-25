@@ -302,6 +302,17 @@ static void fr(int i, int v) { out(0x3d0, i); out(0x3d1, v); }
 static void mr(int i, int v) { out(0x3d2, i); out(0x3d3, v); }
 
 static void
+load_pal(void)
+{
+    out(0x3c8, 0);
+    for (int i = 0; i < 256; i++) {
+        out(0x3c9, i & 63);
+        out(0x3c9, (i >> 2) & 63);
+        out(0x3c9, (i * 5) & 63);
+    }
+}
+
+static void
 start_card(int local)
 {
     static device_t d;
@@ -355,12 +366,7 @@ start_card(int local)
     attr(0x14, 0);
     in(0x3da);
     out(0x3c0, 0x20);
-    out(0x3c8, 0);
-    for (int i = 0; i < 256; i++) {
-        out(0x3c9, i & 63);
-        out(0x3c9, (i >> 2) & 63);
-        out(0x3c9, (i * 5) & 63);
-    }
+    load_pal();
     for (uint32_t i = 0; i < sv->vram_max; i++)
         sv->vram[i] = rnd(256);
     if (sv->vgacore)
@@ -786,7 +792,23 @@ test_formats(void)
     v = want(6, 0);
     w = (sv->pallook[(v >> 16) & 255] & 0xff0000) | (sv->pallook[(v >> 8) & 255] & 0xff00) | (sv->pallook[v & 255] & 0xff);
     CHECK(pixel(0, 0) == w, "gamma: %06x not %06x", pixel(0, 0), w);
+    /* At 16 bpp with the ramp C&T's Win98 driver loads (64 steps, the last at FCh-FFh): white is white. */
+    set_mode(5, 2, 0);
+    out(0x3c8, 0);
+    for (int i = 0; i < 256; i++)
+        for (int k = 0; k < 3; k++)
+            out(0x3c9, i >> 2);
+    sv->vram[0] = sv->vram[1] = 0xff;
+    sv->vram[2] = 0x00;
+    sv->vram[3] = 0x80; /* red 10h: 84h */
+    vgacore_mark(sv, 0);
+    xr(0x82, 8);
+    run_frames(2);
+    CHECK(pixel(0, 0) == (sv->pallook[0xff] & 0xffffff) && pixel(0, 0) == 0xffffff, "gamma, 16 bpp white: %06x", pixel(0, 0));
+    CHECK(pixel(1, 0) == (sv->pallook[0x84] & 0xff0000), "gamma, 16 bpp red 10h: %06x", pixel(1, 0));
     xr(0x82, 0);
+    load_pal();
+    set_mode(6, 3, 0);
 
     /* Sync off: the monitor sleeps, and wakes. */
     xr(0x61, 0x0a);
@@ -1005,6 +1027,33 @@ test_overlay(void)
             }
         checks++;
     }
+    /* XR82 bit 2: the video, and it alone, through the palette. */
+    out(0x3c8, 0);
+    for (int i = 0; i < 256; i++)
+        for (int k = 0; k < 3; k++)
+            out(0x3c9, 63 - (i >> 2));
+    xr(0x82, 4);
+    mr(0x3c, 1);
+    run_frames(2);
+    {
+        int bad = 0;
+
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 320; x++) {
+                uint32_t w = want(5, (y * 320 + x) * 2);
+
+                if ((x >= 50) && (x < 90) && (y >= 10) && (y < 30)) {
+                    w = want(5, at + ((y - 10) * 40 + x - 50) * 2);
+                    w = (sv->pallook[(w >> 16) & 255] & 0xff0000) | (sv->pallook[(w >> 8) & 255] & 0xff00) |
+                        (sv->pallook[w & 255] & 0xff);
+                }
+                bad += pixel(x, y) != w;
+            }
+        CHECK(!bad, "XR82 bit 2: %d pixels differ", bad);
+    }
+    xr(0x82, 0);
+    load_pal();
+
     mr(0x3c, 0x20);
     run_frames(2);
     CHECK((pixel(0, 0) | pixel(60, 20) | pixel(319, 63)) == 0, "blanked");
@@ -1106,6 +1155,29 @@ test_vga(void)
     CHECK((c->vtotal == 257) && !c->ext.chain4, "reset: %d lines", c->vtotal);
 }
 
+/* The old core's high colour through the palette (XR82 bit 3): each field
+   widened by repeating its top bits, and each from its own column. */
+static void
+test_conv(void)
+{
+    int bad = 0;
+
+    load_pal();
+    xr(0x82, 8);
+    for (uint32_t c = 0; c < 65536; c++) {
+        const uint32_t b = c & 31, r5 = (c >> 10) & 31, g5 = (c >> 5) & 31, r6 = c >> 11, g6 = (c >> 5) & 63;
+        const uint32_t w15 = (sv->pallook[(r5 << 3) | (r5 >> 2)] & 0xff0000) |
+                             (sv->pallook[(g5 << 3) | (g5 >> 2)] & 0x00ff00) | (sv->pallook[(b << 3) | (b >> 2)] & 0xff);
+        const uint32_t w16 = (sv->pallook[(r6 << 3) | (r6 >> 2)] & 0xff0000) |
+                             (sv->pallook[(g6 << 2) | (g6 >> 4)] & 0x00ff00) | (sv->pallook[(b << 3) | (b >> 2)] & 0xff);
+
+        bad += (sv->conv_16to32(sv, c & 0x7fff, 15) & 0xffffff) != w15;
+        bad += (sv->conv_16to32(sv, c, 16) & 0xffffff) != w16;
+    }
+    CHECK(!bad, "old core, high colour through the palette: %d colours differ", bad);
+    xr(0x82, 0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1139,7 +1211,8 @@ main(int argc, char **argv)
             test_border();
             test_overlay();
             test_vga();
-        }
+        } else
+            test_conv();
         chips_69000_close(ch);
         if (failures != before)
             printf("card %04x: %d failed\n", cards[i], failures - before);

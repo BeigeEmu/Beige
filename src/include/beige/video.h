@@ -479,9 +479,6 @@ extern const device_t ati28800k_spc4620p_device;
 extern const device_t ati28800k_spc6033p_device;
 extern const device_t ati28800_wonderxl24_device;
 
-/* Bochs */
-extern const device_t bochs_svga_device;
-
 /* Chips & Technologies */
 extern const device_t chips_65545_vlb_device;
 extern const device_t chips_65545_vlb_onboard_device;
