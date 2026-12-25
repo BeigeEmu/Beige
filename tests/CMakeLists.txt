@@ -103,7 +103,6 @@ if(BUILD_TESTING)
         machine_getname=pcjx_floppy_machine_getname
         machine_ps2_8086_init=pcjx_floppy_machine_ps2_8086_init
         machine_at_if386sx_init=pcjx_floppy_machine_at_if386sx_init
-        machine_ps1_m2121_init=pcjx_floppy_machine_ps1_m2121_init
         picint_common=pcjx_floppy_picint_common
         dma_set_drq=pcjx_floppy_dma_set_drq dma_get_drq=pcjx_floppy_dma_get_drq
         dma_channel_read=pcjx_floppy_dma_channel_read
@@ -151,14 +150,8 @@ if(BUILD_TESTING)
     # to the rest of the emulator. ELF ld drops them with --gc-sections
     # without a word; PE ld (MinGW) reports their undefined symbols first.
     # Link-time optimisation removes them before the final link, as the PC-98
-    # floppy harness does. Not with ELF ld: in a build with no optimisation level
-    # it puts the unused tables in with the used ones, and --gc-sections keeps both.
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        set(floppy_tests_ipo FALSE)
-    else()
-        set(floppy_tests_ipo TRUE)
-    endif()
-    set_property(TARGET pcjx_floppy_engine pcjx_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION ${floppy_tests_ipo})
+    # floppy harness does.
+    set_property(TARGET pcjx_floppy_engine pcjx_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     target_link_libraries(pcjx_tests PRIVATE GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(pcjx_tests)
@@ -182,7 +175,7 @@ if(BUILD_TESTING)
             $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
             $<$<AND:$<NOT:$<PLATFORM_ID:Darwin>>,$<CXX_COMPILER_ID:GNU,Clang>>:-Wl,--gc-sections>
         )
-        set_property(TARGET ${floppy_test}_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION ${floppy_tests_ipo})
+        set_property(TARGET ${floppy_test}_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
         target_link_libraries(${floppy_test}_tests PRIVATE GTest::gtest_main)
         gtest_discover_tests(${floppy_test}_tests)
     endforeach()

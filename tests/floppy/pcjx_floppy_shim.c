@@ -51,12 +51,6 @@ machine_at_if386sx_init(UNUSED(const machine_t *model))
     return 0;
 }
 
-int
-machine_ps1_m2121_init(UNUSED(const machine_t *model))
-{
-    return 0;
-}
-
 void
 ui_sb_update_icon(UNUSED(int tag), UNUSED(int active))
 {
