@@ -3452,7 +3452,8 @@ ide_callback(void *priv)
             break;
 
         case WIN_SET_MULTIPLE_MODE:
-            if ((ide->type == IDE_ATAPI) || (ide->tf->secount < 2) ||
+            /* A sector count of 0 turns READ/WRITE MULTIPLE off (ATA-2; from 86Box, commit b698fff577). */
+            if ((ide->type == IDE_ATAPI) || (ide->tf->secount == 1) ||
                  (ide->tf->secount > hdd[ide->hdd_num].max_multiple_block))
                 err = ABRT_ERR;
             else {
