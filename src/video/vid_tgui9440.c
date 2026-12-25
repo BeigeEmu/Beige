@@ -1533,6 +1533,9 @@ tgui_core_timing(svga_t *svga)
     c->ext.row_hi = (cr[0x29] & 0x10) << 4;
     if (tgui->type >= TGUI_9660)
         c->ext.row_hi |= (cr[0x29] & 0x20) << 4;
+    /* An offset of 0 is 100h: STB's Windows 3.1 driver sets it for 1280x1024 in 16 colours. */
+    if (!(cr[0x13] | c->ext.row_hi))
+        c->ext.row_hi = 0x100;
 
     /* GR0F bit 1: 256 colours and up pan by single pixels in AR13 bits 0-1. */
     c->ext.pan_lo = !!(svga->gdcreg[0x0f] & 0x02);

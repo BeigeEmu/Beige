@@ -1289,6 +1289,13 @@ cursor_bits(uint32_t base, int row, int px, int remap, int enh8, int *and, int *
     const uint32_t a  = cur_addr(base, row, px, remap, enh8);
     const int      sh = 15 - (px & 15);
 
+    /* CR43 bit 3 (high colour, up to the 805i): an AND byte, then its XOR byte, for 8 dots each. */
+    if (s3->color_16bit && (sv->bpp > 8)) {
+        *and = (sv->vram[a + ((px & 8) >> 2)] >> (sh & 7)) & 1;
+        *xor = (sv->vram[a + ((px & 8) >> 2) + 1] >> (sh & 7)) & 1;
+        return;
+    }
+
     *and = ((((sv->vram[a] << 8) | sv->vram[a + 1])) >> sh) & 1;
     *xor = ((((sv->vram[a + 2] << 8) | sv->vram[a + 3])) >> sh) & 1;
 }
@@ -1452,6 +1459,24 @@ test_cursor(void)
             CHECK(!bad, "stretched cursor: %d pixels without it", bad);
         }
         crtc(0x45, 0x00);
+        set_dac(8);
+    }
+
+    /* CR43 bit 3's byte order, dot for dot: a pattern bit over a pixel's two bytes. */
+    if ((s3->chip <= S3_86C805) && set_dac(15)) {
+        set_timing(80, 80, 0);
+        crtc(0x43, crtc_in(0x43) | 0x08);
+        cursor_colours(0x001f, 0x7c00);
+        cursor_pos(120, 5, 0, 0, base);
+        crtc(0x45, 0x05);
+        run_frames(2);
+        if ((sv->bpp == 15) && s3->color_16bit && (((vgacore_t *) sv->vgacore)->ext.dot_skip == 2)) {
+            check_cursor("cursor of bytes", 15, 2, 640, 60, 5, 0, 0, 0, s3_core_cursor_rgb(s3, s3->shown.fg, sv->crtc[0x0e]) & 0xffffff,
+                         s3_core_cursor_rgb(s3, s3->shown.bg, sv->crtc[0x0f]) & 0xffffff, base, 0, 1);
+            printf("%s: cursor of bytes checked\n", s3->chip <= S3_86C924 ? "911/924" : "928/80x");
+        }
+        crtc(0x45, 0x00);
+        crtc(0x43, crtc_in(0x43) & ~0x08);
         set_dac(8);
     }
 }

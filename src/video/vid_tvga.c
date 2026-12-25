@@ -471,6 +471,9 @@ tvga_core_timing(svga_t *svga)
         c->ext.pan_lo = !!(svga->gdcreg[0x0f] & 0x02);
     } else if (!page)
         c->ext.start_hi |= (uint32_t) (tvga->oldctrl1 & 0x01) << 17;
+    /* An offset of 0 is 100h, as on the TGUI (vid_tgui9440.c). */
+    if (!(svga->crtc[0x13] | c->ext.row_hi))
+        c->ext.row_hi = 0x100;
 
     /* Modes 6Bh (8900D) and 70h (9000) have a line total below the display's
        end, and write no register with a ninth bit. With 256 more, the line

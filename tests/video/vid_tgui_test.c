@@ -589,6 +589,12 @@ test_formats(void)
         run_frames(2);
         picture(f->fmt, f->bytes, 0, pitch * 8, 320, 64, "offset past 8 bits");
 
+        /* An offset of 0 is 100h. */
+        set_timing(40, 0, 0);
+        run_frames(2);
+        picture(f->fmt, f->bytes, 0, 0x100 * 8, 320, 64, "offset 0");
+        set_timing(40, pitch, 0);
+
         /* The start address in doublewords: CR0C-0D, CR1E bit 5 (with bit 7) and CR27 bits 0-2. */
         start = 0x31234;
         crtc(0x0c, 0x12);

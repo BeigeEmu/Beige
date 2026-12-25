@@ -7176,7 +7176,9 @@ s3_core_dot(svga_t *svga, int d)
 
 /* The S3's pointer: 64 x 64 of two planes in 16-bit words, AND then XOR (CR55 bit 4: X11's
    logic). The 928 and earlier count X in the PA bus's bytes and stretch a pattern bit over 2 or
-   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels. */
+   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels. With CR43 bit 3 set
+   (high colour up to the 805i) the planes alternate by bytes: Windows 3.1's S3 drivers write
+   the pattern so. */
 static void
 s3_core_cursor(s3_t *s3, int row)
 {
@@ -7188,12 +7190,16 @@ s3_core_cursor(s3_t *s3, int row)
     const uint32_t  fg    = s3_core_cursor_rgb(s3, s3->shown.fg, svga->crtc[0x0e]);
     const uint32_t  bg    = s3_core_cursor_rgb(s3, s3->shown.bg, svga->crtc[0x0f]);
     const uint32_t  a     = s3->shown.addr + (uint32_t) row * 16;
+    const int       bytes = s3->color_16bit && ((s3->fmt.bpp == 15) || (s3->fmt.bpp == 16) || (s3->fmt.bpp == 24));
 
     for (int px = s3->shown.xoff; px < 64; px++) {
         const uint32_t q   = s3_core_cursor_addr(s3, a + ((px >> 4) << 2));
-        const int      sh  = 15 - (px & 15);
-        const int      and = (((svga->vram[q & s3->vram_mask] << 8) | svga->vram[(q + 1) & s3->vram_mask]) >> sh) & 1;
-        const int      xor = (((svga->vram[(q + 2) & s3->vram_mask] << 8) | svga->vram[(q + 3) & s3->vram_mask]) >> sh) & 1;
+        const uint32_t hi  = (px & 8) >> 3;
+        const uint32_t ao  = bytes ? (hi << 1) : hi;             /* the AND byte's place in the four */
+        const uint32_t xo  = bytes ? ((hi << 1) + 1) : (hi + 2); /* the XOR byte's */
+        const int      sh  = 7 - (px & 7);
+        const int      and = (svga->vram[(q + ao) & s3->vram_mask] >> sh) & 1;
+        const int      xor = (svga->vram[(q + xo) & s3->vram_mask] >> sh) & 1;
         const int      d0  = x0 + (px - s3->shown.xoff) * width;
 
         for (int i = 0; i < width; i++) {
