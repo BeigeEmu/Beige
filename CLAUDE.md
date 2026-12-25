@@ -240,7 +240,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the card's section. Verified in Win98 (NET3C562.INF + MDMGATEW.INF, ping, ATI over ReadFile); caveat:
   Windows tends to give its modem COM4 at 2E8h, which the S3 cards' 8514/A register shadows
   (`vid_s3.c`, as on real hardware) -- reads come back 00h; move the modem's I/O in Device
-  Manager; see `Docs/Markdown/mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
+  Manager; see `F:\Claude\Beige\Docs\Markdown\mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
   data/fax modem, single function -- a detached 16550 with the modem engine on it
   (`char_modem_attach()`), COR/CCSR at 200h (index 0 memory-only, any other I/O; the UART decodes
   A2-A0), CIS (`pccard_cis_accura56k()`): FUNCID serial, COM1-COM4 on ten lines (indexes 1-4) or
@@ -1056,7 +1056,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
   it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). A full-screen DOS box under ATI's
   4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
-  the desktop into the VGA memory (traced, open: `Docs/Markdown/bugfix.md`). Not
+  the desktop into the VGA memory (traced, open: `F:\Claude\Beige\Docs\Markdown\bugfix.md`). Not
   exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
@@ -1901,7 +1901,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   COPYING) and writes `BUILD.txt` (build number, commit).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige v0.3". It is read from the environment on every build, so the next build without it
-  is a development build again. A release (owner, 2026-12-22; `Docs/Markdown/RELEASING.md` is the runbook, follow it
+  is a development build again. A release (owner, 2026-12-22; `F:\Claude\Beige\Docs\Markdown\RELEASING.md` is the runbook, follow it
   whenever the owner asks for a release): `tools/release.sh prepare|check|build|publish N`. It tags `release-N` and
   `v<version>` (what development builds count from), pushes them with `master` (only when the owner
   says so), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,

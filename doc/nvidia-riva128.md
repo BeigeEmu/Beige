@@ -415,7 +415,6 @@ DirectDraw tests.
   change resolution, run dxdiag, 3DMark, the OpenGL screensavers, the overlay test), helpers
   to disassemble the drivers, and `ovltest`, a small DirectDraw overlay test program for
   Windows 98.
-- `Docs/Markdown/handoffnvidia.md` is the working log: state, rules, open items.
 
 ## 14. The bugs that mattered
 

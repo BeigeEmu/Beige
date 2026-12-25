@@ -7,7 +7,7 @@
 #   macOS arm64   below (Homebrew, one ad-hoc signed .app)
 # The Haiku packages cannot be built here: tools/haiku-release.sh builds them in
 # the Haiku VM on the owner's server.  tools/release.sh runs both and puts the
-# release together (Docs/Markdown/RELEASING.md); by hand it is
+# release together (RELEASING.md in the owner's notes); by hand it is
 #   gh workflow run release.yml --ref release-N -f release=N -f build=B [-f publish=true]
 # on the commit to release.  `release` is the title bar's version (NEXT_RELEASE);
 # `build` is the last build number (.build-number), so every package shows

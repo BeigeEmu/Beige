@@ -125,3 +125,6 @@ beige.cfg
 # Python-generated caches
 __pycache__/
 *.py[cod]
+
+# Working notes live outside the repository (F:\Claude\Beige\Docs\Markdown)
+/Docs/Markdown/
