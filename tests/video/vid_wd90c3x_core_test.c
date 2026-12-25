@@ -1139,6 +1139,31 @@ test_transfer(void)
         ew(4, 0x8877);
         for (int x = 0; x < 8; x++)
             CHECK(AT(64 + x, 99) == 0x11 * (x + 1), "host data %d: %02X", x, AT(64 + x, 99));
+        /* A pattern from the host: a doubleword a line, whatever the width. */
+        for (int back = 0; back < 2; back++) {
+            uint32_t at = back ? (111 * 640 + 73) : (110 * 640 + 64);
+
+            ereg(1, 1, 0x010);
+            ereg(1, 4, at);
+            ereg(1, 5, at >> 12);
+            ereg(1, 6, 10);
+            ereg(1, 7, 2);
+            ereg(1, 0, back ? 0xd02 : 0x902);
+            for (int y = 0; y < 2; y++) {
+                ew(0, 0x1001);
+                CHECK(er(2) & 0x800, "the engine waits for line %d", y);
+                ew(4, 0x2211 + 0x4444 * y);
+                ew(4, 0x4433 + 0x4444 * y);
+            }
+            CHECK(!(er(2) & 0x800), "the pattern is done");
+            for (int y = 0; y < 2; y++)
+                for (int x = 0; x < 10; x++) {
+                    uint32_t a = back ? (at - y * 640 - x) : (at + y * 640 + x);
+                    int      i = (back ? (3 - x) : x) & 3;
+
+                    CHECK(AT(a % 640, a / 640) == 0x11 * (i + 1) + 0x44 * y, "host pattern %d,%d: %02X", x, y, AT(a % 640, a / 640));
+                }
+        }
         ereg(1, 1, 0x400);
         ereg(1, 0, 0x908);
         CHECK(irq9 == 1, "the engine's interrupt");

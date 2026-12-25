@@ -279,8 +279,14 @@ wd90c31_host_write(wd90c31_t *wd, uint16_t value)
         if (wd->host_words < 2)
             return;
     }
-    for (int i = first; i >= 0 && i < (int) count && wd->busy && wd->y == row; i += direction) {
+    /* A colour pattern from the host: a doubleword a line, repeated over the
+       line. MMWD480.DRV and PVGA600.DRV fill this way on an early WD90C31 with
+       PR11 bit 5 set, and send no more whatever the width. */
+    int pattern = !mono && ((r[BLT_CONTROL2] & 0x30) == 0x10);
+    for (int i = first; ((i >= 0 && i < (int) count) || pattern) && wd->busy && wd->y == row; i += direction) {
         uint8_t pixel = 0;
+        if (pattern)
+            i &= (int) count - 1;
         if (mono)
             pixel = (wd->host_data >> (count - 1 - i)) & 1;
         else if (packed)
