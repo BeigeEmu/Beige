@@ -2416,10 +2416,10 @@ rage128_recalctimings(svga_t *svga)
     svga->split     = 0xffffff;
 
     /* In interlaced modes CRTC_V_TOTAL_DISP and CRTC_V_SYNC_STRT_WID
-       hold whole-frame line counts. The guide does not say so; it is
-       what the Windows XP driver programs for an interlaced 800x600
-       mode at 36 MHz (total 703, display 600, sync start 611). The svga
-       core counts lines per field, so it gets half of each. */
+       hold whole-frame line counts. The card's BIOS (1024x768: total
+       819 at 44.9 MHz) programs them so, and so does the Windows XP
+       driver for 800x600 (total 703, display 600, sync start 611). The
+       svga core counts lines per field, so it gets half of each. */
     if (svga->interlace) {
         svga->vtotal     = (svga->vtotal + 1) >> 1;
         svga->dispend    = (svga->dispend + 1) >> 1;
