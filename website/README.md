@@ -2,8 +2,10 @@
 
 Static pages, no build step: open `index.html`, or serve this folder (`python -m http.server -d website`).
 
-- `assets/hardware.js` is generated from the device tables in `src/`. After adding machines or cards, run
-  `python tools/website-hardware.py`. The home page's card counts follow it.
+- `assets/hardware.js` lists what the latest release has, never what is only on `master`. It is generated from that
+  release's device tables: `python tools/website-hardware.py release-N`. While preparing a release, before its tag
+  exists, run it without the tag. The home page's card counts follow it; the numbers written in `index.html` are what
+  shows without JavaScript.
 - Release number: `tools/release.sh prepare N` writes it in `index.html` (two buttons and the "What's new" link). The
   links go to the latest release.
 - What's new: `whats-new.html` has one `<article class="rel" id="v<release>">` per release, newest first. Copy the
