@@ -31,6 +31,7 @@
 #include <beige/timer.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
+#include <beige/pic.h>
 #include <beige/rom.h>
 #include <beige/nmc93cxx.h>
 #include <beige/plat.h>
@@ -531,6 +532,8 @@ typedef struct s3_t {
     /* Beige: on the new VGA core (vid_vga_core.c). */
     int    core;
     int    core_vint; /* the core's vertical retrace interrupt is out */
+    int    isa_irq;        /* the 911 to 805i's interrupt jumper: 9, or 0 with it open */
+    int    isa_irq_raised;
     double core_dclk; /* the last clock the clock chip gave */
     /* The display's pixels, from the S3's registers and the DAC's (s3_core_format()). */
     struct {
@@ -739,8 +742,24 @@ s3_mark(s3_t *s3, uint32_t a, int n)
 static void
 s3_update_irqs(s3_t *s3)
 {
-    if (!s3->pci)
+    if (!s3->pci) {
+        int pending;
+
+        /* The ISA and VL-bus cards of the 911 to 805i: the chip's IRQ (SINTR on the local bus)
+           goes to IRQ 9 through the board's jumper, if closed. */
+        if (!s3->isa_irq)
+            return;
+        pending = ((s3->accel.subsys_cntl >> 8) & s3->subsys_stat & INT_MASK) || /* 42E8h bits 8-11 enable */
+                  ((s3->svga.crtc[0x32] & 0x10) && (s3->core ? s3->core_vint : svga_vert_int_active(&s3->svga)));
+        if (pending == s3->isa_irq_raised)
+            return;
+        s3->isa_irq_raised = pending;
+        if (pending)
+            picint(1 << s3->isa_irq);
+        else
+            picintc(1 << s3->isa_irq);
         return;
+    }
 
     if ((s3->subsys_cntl & s3->subsys_stat & INT_MASK) ||
         ((s3->svga.crtc[0x32] & 0x10) && (s3->core ? s3->core_vint : svga_vert_int_active(&s3->svga))) ||
@@ -7379,10 +7398,10 @@ s3_core_init(s3_t *s3)
     vgacore_t *c;
 
     /* The PCI chips' INTA is the vertical retrace interrupt (CR32 bit 4 with CR11) and the
-       drawing engine's; the old code drives no line on the others. */
-    vgacore_init(svga, VGACORE_PACKED_C4 | (s3->pci ? VGACORE_IRQ_LEVEL : VGACORE_NO_IRQ));
+       drawing engine's; on the others it needs the board's jumper (isa_irq). */
+    vgacore_init(svga, VGACORE_PACKED_C4 | (s3->pci ? VGACORE_IRQ_LEVEL : (s3->isa_irq ? 0 : VGACORE_NO_IRQ)));
     c = (vgacore_t *) svga->vgacore;
-    if (s3->pci)
+    if (s3->pci || s3->isa_irq)
         c->irq_hook = s3_core_irq;
     svga->ven_mem_enabled      = s3_core_mem_enabled;
     svga->ven_mem_enabled_priv = s3;
@@ -13224,6 +13243,8 @@ s3_reset(void *priv)
         s3->fifo_write_idx = 0;
         if (s3->pci)
             s3->reset_state->pci_slot = s3->pci_slot;
+        if (s3->isa_irq_raised)
+            picintc(1 << s3->isa_irq);
 
         *s3 = *s3->reset_state;
         s3_lpb_reset(s3); /* Beige: the LPB (outside the copy) to power-on */
@@ -14605,6 +14626,11 @@ s3_init(const device_t *info)
     s3->fifo_thread_run     = 1;
     s3->fifo_thread         = thread_create(mach64_fifo_thread, s3);
 
+    /* The boards' configurations with the interrupt jumper. */
+    if (!s3->pci &&
+        ((chip == S3_86C911) || (chip == S3_86C924) || (chip == S3_86C801) || (chip == S3_86C805) || (chip == S3_86C805I)))
+        s3->isa_irq = device_get_config_int("irq");
+
     if (s3->core)
         s3_core_init(s3);
 
@@ -15574,6 +15600,26 @@ const device_t s3_trio64v2dx_onboard_pci_device = {
 };
 
 // clang-format off
+/* The interrupt jumper of the ISA and VL-bus boards: open or IRQ 2/9 (Total Hardware 99: AIR
+   Optima VL-Bus and Everex AVIEW2V, 86C805, JP1 "IRQ 2/9"; ECS VI-911, 86C911, J6 "video
+   interrupt"). Left open: IRQ 9 is often another card's, and next to nothing needs it. */
+#define S3_IRQ_CONFIG                                       \
+    {                                                       \
+        .name           = "irq",                            \
+        .description    = "IRQ",                            \
+        .type           = CONFIG_SELECTION,                 \
+        .default_string = NULL,                             \
+        .default_int    = 0,                                \
+        .file_filter    = NULL,                             \
+        .spinner        = { 0 },                            \
+        .selection      = {                                 \
+            { .description = "Disabled",  .value = 0 },     \
+            { .description = "IRQ 2/9",   .value = 9 },     \
+            { .description = ""                      }      \
+        },                                                  \
+        .bios           = { { 0 } }                         \
+    }
+
 static const device_config_t s3_86c911_isa_config[] = {
     {
         .name           = "bios",
@@ -15622,6 +15668,7 @@ static const device_config_t s3_86c911_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -15673,6 +15720,7 @@ static const device_config_t s3_86c924_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -15891,6 +15939,7 @@ static const device_config_t s3_86c801_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -15932,6 +15981,7 @@ static const device_config_t s3_86c805_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -16023,6 +16073,7 @@ static const device_config_t s3_86c805_vlb_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
