@@ -2,8 +2,9 @@
 
 A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 
-- Its repository is `BeigeEmu/Beige` (remote `origin`, the only one; private). It and the ROM set's
-  `Beige-roms` moved from the owner's account (`Xeon3D/...`) to the BeigeEmu organization on 2026-11-04;
+- Its repository is `BeigeEmu/Beige` (remote `origin`; public since 2026-12-25, when it was
+  created anew: commit IDs in older notes may not exist in it). It and the working ROM set
+  `Beige-roms` (private) moved from the owner's account (`Xeon3D/...`) to the BeigeEmu organization on 2026-11-04;
   older notes and commits still say `Xeon3D/Beige`. The users' ROM set is `BeigeEmu/Beige-romset` (public).
 - Every "86Box" became "Beige" on 2026-10-30 -- names, paths (`src/include/beige/`), `beige.cfg`
   (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
@@ -1922,7 +1923,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   checkout as it is, uncommitted changes included (`git add` new files first). The code goes as a git bundle: nothing
   goes to GitHub. The server keeps a worktree per label (`Worktrees\srv-<label>`), so the next build is incremental;
   `-r` removes it, `-c` builds from nothing, `-g` uses the gate for parallel builds, `-l` names the build.
-  `tools/build-on-server-job.sh` is the server's half. BeigeEmu/Beige has no self-hosted runners since that day.
+  `tools/build-on-server-job.sh` is the server's half. No BeigeEmu repository uses self-hosted runners (Beige since that day, Beige ISP since 2026-12-25).
 - Datasheet "shared gaps" (2026-11-02; `F:\Claude\Beige\Info\Datasheet review - Beige.md`). New
   options, all off/old behaviour by default: `[Machine] cpu_pentium_f00f` (LOCK CMPXCHG8B reg hangs
   the bus, `cpu_bus_hung`; Intel Pentium/MMX/OverDrives only), the serial mice's "pnp" (PnP COM ID,
@@ -4635,6 +4636,8 @@ v1aud-dos`, F8 ->
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
 The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
 anything here. Beside the repository:
+- `Docs\` holds the working notes (`Markdown\`: NEXT-ADDITIONS, RELEASING, handoffs) and the hardware and
+  specification documents (`doc\`), which left the repository on 2026-12-25. Neither they nor ROMs go back into it.
 - `Rigs\` holds the owner's test rigs, one folder per machine; `Work-Rigs\` the rigs made for a
   piece of work under way (emptied after Release 0.2; test programs and test disks the work rigs
   held are kept in `Test-Programs\`, under their old `Work-Rigs\` paths). New rigs are made from `Source Images\` (disk images, a `Beige.cfg` and
