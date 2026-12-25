@@ -227,7 +227,7 @@ ac520_init(const device_t *info)
 
     bus = scsi_get_bus();
     if (bus == 0xff) {
-        free(ac->bios.rom);
+        rom_free(&ac->bios);
         free(ac);
         return NULL;
     }
@@ -236,7 +236,7 @@ ac520_init(const device_t *info)
     portb = (uint8_t) (0x14 | (ac->bios_addr ? 0x40 : 0));
     ac->aic = aic6360_chip_init(bus, porta, portb, ac520_irq_out, ac);
     if (ac->aic == NULL) {
-        free(ac->bios.rom);
+        rom_free(&ac->bios);
         free(ac);
         return NULL;
     }
@@ -246,7 +246,7 @@ ac520_init(const device_t *info)
     ac->gal = (gal16v8_t *) device_add_params(&gal16v8_device, &ac->gal_params);
     if (ac->gal == NULL) {
         aic6360_chip_close(ac->aic);
-        free(ac->bios.rom);
+        rom_free(&ac->bios);
         free(ac);
         return NULL;
     }
@@ -280,7 +280,7 @@ ac520_close(void *priv)
         mem_mapping_disable(&ac->rom_mapping);
 
     mem_mapping_disable(&ac->bios.mapping);
-    free(ac->bios.rom);
+    rom_free(&ac->bios);
 
     if (ac->irq_active)
         picintc(1 << ac->irq);
