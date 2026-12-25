@@ -303,6 +303,8 @@ void voodoo_gpu_init(voodoo_t *v) { (void) v; }
 void voodoo_queue_command(voodoo_t *v, uint32_t addr_type, uint32_t val) { (void) v; (void) addr_type; (void) val; }
 void voodoo_threshold_check(voodoo_t *v) { (void) v; }
 void voodoo_wake_fifo_thread(voodoo_t *v) { (void) v; }
+static int fifo_waits;
+void voodoo_wait_for_fifo_idle(voodoo_t *v) { v->fifo_read_idx = v->fifo_write_idx; v->cmdfifo_depth_rd = v->cmdfifo_depth_wr; fifo_waits++; }
 void voodoo_wake_fifo_threads(voodoo_set_t *set, voodoo_t *v) { (void) set; (void) v; }
 void flush_texture_cache(voodoo_t *v, uint32_t dirty_addr, int tmu) { (void) v; (void) dirty_addr; (void) tmu; }
 
@@ -969,6 +971,31 @@ test_status(void)
     CHECK((banshee_status(m) & 0x780) == 0x780, "status with a 2D command queued: %08X", banshee_status(m));
     m->voodoo->fifo_read_idx++;
     CHECK(!(banshee_status(m) & 0x780), "status with the FIFO empty: %08X", banshee_status(m));
+
+    /* A linear frame buffer read blocks until the card is done, whatever its size; nothing to
+       wait for, or a read of the command FIFO's own memory: it doesn't. */
+    for (int size = 1; size <= 4; size <<= 1) {
+        for (int kind = 0; kind < 4; kind++) {
+            fifo_waits = 0;
+            m->voodoo->cmdfifo_enabled = 1;
+            m->voodoo->cmdfifo_base    = 0x40000;
+            m->voodoo->cmdfifo_end     = 0x50000;
+            if (kind == 1)
+                m->voodoo->fifo_write_idx++;
+            else if (kind >= 2)
+                m->voodoo->cmdfifo_depth_wr++;
+            const uint32_t addr = (kind == 3) ? 0x40010 : 0x20010;
+            if (size == 1)
+                (void) banshee_read_linear(addr, m);
+            else if (size == 2)
+                (void) banshee_read_linear_w(addr, m);
+            else
+                (void) banshee_read_linear_l(addr, m);
+            CHECK(fifo_waits == ((kind == 1) || (kind == 2)), "a linear read of %d bytes, case %d: %d waits", size, kind, fifo_waits);
+            m->voodoo->cmdfifo_depth_rd = m->voodoo->cmdfifo_depth_wr;
+            m->voodoo->cmdfifo_enabled  = 0;
+        }
+    }
 }
 
 /* The overlay scaled with the bilinear filter: a dot exactly on a source pixel has all the weight on it, and
