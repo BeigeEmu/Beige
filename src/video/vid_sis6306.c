@@ -32,8 +32,7 @@
  *          address, the MMIO aperture selected by SR0B (A8000h, B8000h or
  *          BAR1), the overlay's colour/chroma keys and blending, and the PCI
  *          side (ROM BAR, AGP capability on the AGP parts).  Not emulated:
- *          the MPEG decoder, TV out, video capture and VMI (registers only),
- *          and the CPU-driven BitBlt source (no documented data port).
+ *          the MPEG decoder, TV out, video capture and VMI (registers only).
  *
  *          Beige: also the VGA integrated in the SiS 5597/5598 chipset
  *          (PCI ID 1039:0200, device 13h), from the chipset's data sheet
@@ -646,6 +645,14 @@ typedef struct sis6306_t {
     ATOMIC_INT            gpu_flush_req;
     ATOMIC_INT            gpu_pending;
 
+    /* The video window's start addresses (bytes) as this frame shows them
+       (sis6306_overlay_vsync()). */
+    uint32_t ov_y;
+    uint32_t ov_u;
+    uint32_t ov_v;
+    uint8_t  ov_partial; /* 6326: CR8A/CR8B written, CR89 not yet */
+    uint8_t  ov_held;    /* ... and a retrace passed so already */
+
     /* SiS extended screen-start / fast page-flip state. */
     uint32_t fast_page_start;
     uint32_t fast_page_flip_count;
@@ -660,6 +667,8 @@ typedef struct sis6306_t {
 } sis6306_t;
 
 static void sis6306_accel_sync(sis6306_t *dev);
+static inline int sis6326_cpu_blt_on(const sis6306_t *dev);
+static void sis6326_cpu_blt_write(sis6306_t *dev, uint32_t addr, uint32_t val, unsigned width);
 static void sis6306_update_mappings(sis6306_t *dev);
 static void sis6306_core_start(sis6306_t *dev);
 
@@ -822,6 +831,11 @@ sis6306_legacy_writeb_nosync(sis6306_t *dev, uint32_t addr, uint8_t val)
 
     if (vram_addr == 0xffffffff)
         return;
+
+    if (sis6326_cpu_blt_on(dev)) {
+        sis6326_cpu_blt_write(dev, vram_addr, val, 1);
+        return;
+    }
 
     dev->svga.vram[vram_addr] = val;
     dev->svga.changedvram[vram_addr >> 12] =
@@ -1035,7 +1049,7 @@ sis6306_legacy_writew(uint32_t addr, uint16_t val, void *priv)
         return;
     }
 
-    if (sis6306_enhanced_window_span(dev, addr, 1, 2, &vram_addr)) {
+    if (!sis6326_cpu_blt_on(dev) && sis6306_enhanced_window_span(dev, addr, 1, 2, &vram_addr)) {
         uint8_t *p = &dev->svga.vram[vram_addr];
         p[0] = (uint8_t) val;
         p[1] = (uint8_t) (val >> 8);
@@ -1069,7 +1083,7 @@ sis6306_legacy_writel(uint32_t addr, uint32_t val, void *priv)
         return;
     }
 
-    if (sis6306_enhanced_window_span(dev, addr, 1, 4, &vram_addr)) {
+    if (!sis6326_cpu_blt_on(dev) && sis6306_enhanced_window_span(dev, addr, 1, 4, &vram_addr)) {
         uint8_t *p = &dev->svga.vram[vram_addr];
         p[0] = (uint8_t) val;
         p[1] = (uint8_t) (val >> 8);
@@ -1408,6 +1422,39 @@ sis6306_overlay_uv_base(const uint8_t *cr, int v_plane)
     return dword_address << 2;
 }
 
+/* The start addresses the registers hold. CR89 D[7:3] is address bits 20:16
+   on the 6306, D[7:4] bits 19:16 on the 6326. */
+static void
+sis6306_overlay_load(sis6306_t *dev)
+{
+    const uint8_t *cr = dev->ext_crtc;
+
+    dev->ov_y = ((((uint32_t) cr[0x89] >> ((dev->chip == SIS_CHIP_6326) ? 4 : 3)) << 16) |
+                 ((uint32_t) cr[0x8b] << 8) | cr[0x8a]) << 2;
+    dev->ov_u       = sis6306_overlay_uv_base(cr, 0);
+    dev->ov_v       = sis6306_overlay_uv_base(cr, 1);
+    dev->ov_partial = dev->ov_held = 0;
+}
+
+/* The start of vertical retrace: the next frame takes the start addresses
+   ("tearing free double buffer swapping" in the 6326 datasheet's features,
+   which name no rule for it). The Win9x DirectDraw driver flips with three
+   port writes, CR8A, CR8B, CR89: read live, a line drawn between them came
+   from a mixed address (P44). Inferred: a retrace between them
+   keeps the old address for one more frame, as a mixed one would show for
+   all of it. */
+static void
+sis6306_overlay_vsync(svga_t *svga)
+{
+    sis6306_t *dev = (sis6306_t *) svga->priv;
+
+    if (dev->ov_partial && !dev->ov_held) {
+        dev->ov_held = 1;
+        return;
+    }
+    sis6306_overlay_load(dev);
+}
+
 /* The video's pixel as the DAC shows it: the old code's collected gamma
    ramp, or on the core the palette when it corrects high colour (SR07 D2). */
 static uint32_t
@@ -1439,9 +1486,7 @@ sis6306_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width)
     const int planar_yuv420 = !!((cr[0x98] & 0x40) && (cr[0xb6] & 0x04));
     const uint32_t uv_stride = (((uint32_t) cr[0xbc] |
                                 ((uint32_t) (cr[0xbd] & 15) << 8)) << 2);
-    /* CR89[7:3] contains address[20:16], not CR89[3:0]. */
-    const uint32_t fb_addr = ((((uint32_t) cr[0x89] >> 3) << 16) |
-                              ((uint32_t) cr[0x8b] << 8) | cr[0x8a]) << 2;
+    const uint32_t fb_addr = dev->ov_y;
     const int hfactor = ((int) (cr[0x94] & 15) << 6) | (cr[0x92] & 63);
     const int vfactor = (cr[0x93] & 63) ? (cr[0x93] & 63) : 64;
     const int format = (cr[0x93] >> 6) & 3;
@@ -1464,9 +1509,9 @@ sis6306_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width)
     const uint64_t base = (uint64_t) fb_addr + (uint64_t) src_y * stride;
     const uint64_t uv_row = (uint64_t) (src_y >> 1) * uv_stride;
     const uint64_t u_base = planar_yuv420 ?
-                            (uint64_t) sis6306_overlay_uv_base(cr, 0) + uv_row : 0;
+                            (uint64_t) dev->ov_u + uv_row : 0;
     const uint64_t v_base = planar_yuv420 ?
-                            (uint64_t) sis6306_overlay_uv_base(cr, 1) + uv_row : 0;
+                            (uint64_t) dev->ov_v + uv_row : 0;
 
     for (int x = left; x < right; x++) {
         const uint32_t src_x = (uint32_t) (((uint64_t) (x - xstart) * hfactor) >> 6);
@@ -1567,8 +1612,7 @@ sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t 
     const int ystart = (int) cr[0x84] | ((int) (cr[0x86] & 7) << 8);
     const int yend   = (int) cr[0x85] | ((int) ((cr[0x86] >> 4) & 7) << 8);
     const uint32_t stride = ((uint32_t) cr[0x8c] | ((uint32_t) (cr[0x8e] & 15) << 8)) << 2;
-    const uint32_t fb_addr = ((((uint32_t) cr[0x89] >> 4) << 16) |
-                              ((uint32_t) cr[0x8b] << 8) | cr[0x8a]) << 2;
+    const uint32_t fb_addr = dev->ov_y;
     const int hfactor = ((int) (cr[0x94] & 15) << 6) | (cr[0x92] & 63);
     const int vfactor = (cr[0x93] & 63) ? (cr[0x93] & 63) : 64;
     const int format = (cr[0x93] >> 6) & 3;
@@ -2549,7 +2593,17 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
                         if (dev->core)
                             vgacore_invalidate(svga); /* the video window moved */
                     }
+                    const int ov_was_on = dev->ext_crtc[0x98] & 2;
+
                     dev->ext_crtc[index] = val;
+                    if ((index == 0x98) && !ov_was_on && (val & 2))
+                        sis6306_overlay_load(dev); /* the window opens */
+                    else if (dev->chip == SIS_CHIP_6326) {
+                        if ((index == 0x8a) || (index == 0x8b))
+                            dev->ov_partial = 1;
+                        else if (index == 0x89)
+                            dev->ov_partial = dev->ov_held = 0;
+                    }
                 }
                 return;
             }
@@ -7595,8 +7649,11 @@ sis6306_d2_execute(sis6306_t *dev, uint32_t command)
  * mask 1 bit takes the FG ROP with the foreground as pattern and a 0 bit the
  * BG ROP with the background, the line style is used from D15 down, and
  * D_Rop is a truth table indexed by (source in key range) * 2 + (destination
- * in key range), a set bit writing the blended data.  The CPU-driven BitBlt
- * source has no documented data port: such commands do nothing.
+ * in key range), a set bit writing the blended data.  A CPU-driven BitBlt
+ * draws nothing by itself: with SR0B D0 set the CPU then writes the source
+ * straight to the destination in the frame buffer (4.1: "simply uses the
+ * move string instruction"), and each byte written goes through the ROP
+ * (sis6326_cpu_blt_write()).
  */
 typedef struct sis6326_blt_t {
     sis6306_t *dev;
@@ -7685,10 +7742,10 @@ sis6326_pattern_byte(const sis6326_blt_t *b, unsigned patsel, uint32_t addr,
             idx = ((dstreg & (1U << 24)) ? 64 : 0) + py * 8 + px;
             break;
         case 2:
-            /* 8287h D1 extends a high-colour pattern into 64-127. */
-            idx = (py * 8 + px) * 2 + bi;
-            if (!(dstreg & (1U << 25)))
-                idx &= 63;
+            /* 8287h D1: all 128 bytes, an 8x8 pattern. Clear, 64 bytes: four
+               pixels by eight lines, as SiS's Win9x driver loads them (it
+               draws an 8-pixel pattern in strips four pixels wide). */
+            idx = (dstreg & (1U << 25)) ? ((py * 8 + px) * 2 + bi) : ((py * 4 + (px & 3)) * 2 + bi);
             break;
         default:
             /* No true-colour pattern: the foreground stands in. */
@@ -7720,7 +7777,7 @@ sis6326_engine_bitblt(sis6326_blt_t *b, uint32_t cmd)
     const unsigned type   = (cmd >> 8) & 3;
 
     if (srcsel == 3)
-        return;
+        return; /* the CPU's writes draw it: sis6326_cpu_blt_write() */
 
     b->pitch = dpitch;
 
@@ -7988,24 +8045,34 @@ sis6326_engine_line(sis6326_blt_t *b, uint32_t cmd)
     }
 }
 
+/* The depth and the clipping of a command; 0 at a depth the engine lacks. */
+static int
+sis6326_blt_setup(sis6326_blt_t *b, sis6306_t *dev, uint32_t cmd)
+{
+    memset(b, 0, sizeof(*b));
+    b->dev   = dev;
+    b->depth = dev->accel_bpp;
+    b->bpp   = (b->depth + 7) >> 3;
+    if (!b->bpp || (b->bpp > 3))
+        return 0;
+    b->clip        = !!(cmd & 0x40);
+    b->clip_inside = !!(cmd & 0x80);
+    b->cl = sis6306_engine_reg16(dev, 0x82a0) & 0xfff;
+    b->ct = sis6306_engine_reg16(dev, 0x82a2) & 0xfff;
+    b->cr = sis6306_engine_reg16(dev, 0x82a4) & 0xfff;
+    b->cb = sis6306_engine_reg16(dev, 0x82a6) & 0xfff;
+    b->lo = 0xffffffffU;
+    b->hi = 0;
+    return 1;
+}
+
 static void
 sis6326_engine_execute(sis6306_t *dev, uint32_t cmd)
 {
-    sis6326_blt_t b = { 0 };
+    sis6326_blt_t b;
 
-    b.dev   = dev;
-    b.depth = dev->accel_bpp;
-    b.bpp   = (b.depth + 7) >> 3;
-    if (!b.bpp || (b.bpp > 3))
+    if (!sis6326_blt_setup(&b, dev, cmd))
         return;
-    b.clip        = !!(cmd & 0x40);
-    b.clip_inside = !!(cmd & 0x80);
-    b.cl = sis6306_engine_reg16(dev, 0x82a0) & 0xfff;
-    b.ct = sis6306_engine_reg16(dev, 0x82a2) & 0xfff;
-    b.cr = sis6306_engine_reg16(dev, 0x82a4) & 0xfff;
-    b.cb = sis6306_engine_reg16(dev, 0x82a6) & 0xfff;
-    b.lo = 0xffffffffU;
-    b.hi = 0;
 
     switch ((cmd >> 8) & 3) {
         case 0:
@@ -8025,6 +8092,51 @@ sis6326_engine_execute(sis6306_t *dev, uint32_t cmd)
             break;
     }
 
+    if (b.lo <= b.hi)
+        sis6306_engine_mark_changed(dev, b.lo, b.hi);
+}
+
+/* Is the CPU feeding a BitBlt (SR0B D0, the last command one with the CPU as
+   its source)? The accelerator is idle: the caller has synchronised. */
+static inline int
+sis6326_cpu_blt_on(const sis6306_t *dev)
+{
+    /* Command 1 D[1:0] 0: a plain BitBlt; pattern 3 is Direct Draw. */
+    return (dev->chip == SIS_CHIP_6326) && (dev->ext_seq[0x0b] & 1) &&
+           ((dev->accel_regs[SIS6326_2D_CMD] & 0x03) == 0x03) &&
+           ((dev->accel_regs[SIS6326_2D_CMD] & 0x0c) != 0x0c) &&
+           !(dev->accel_regs[SIS6326_2D_CMD + 1] & 0x03);
+}
+
+/* A CPU write of width bytes to the frame buffer at addr while it feeds a
+   BitBlt: the bytes are the source for the bytes they are written to. */
+static void
+sis6326_cpu_blt_write(sis6306_t *dev, uint32_t addr, uint32_t val, unsigned width)
+{
+    svga_t        *svga   = &dev->svga;
+    const uint32_t cmd    = dev->accel_regs[SIS6326_2D_CMD];
+    const uint32_t dstreg = sis6306_engine_reg32(dev, 0x8284);
+    const uint32_t fg     = sis6306_engine_reg32(dev, 0x8290) & 0xffffff;
+    const uint32_t bg     = sis6306_engine_reg32(dev, 0x8294) & 0xffffff;
+    const uint8_t  rop    = dev->accel_regs[0x8293];
+    sis6326_blt_t  b;
+
+    if (!sis6326_blt_setup(&b, dev, cmd))
+        return;
+    b.pitch = sis6306_engine_reg16(dev, 0x828a) & 0xfff;
+
+    for (unsigned i = 0; i < width; i++) {
+        const uint32_t a = (addr + i) & svga->decode_mask;
+
+        if ((a < svga->vram_max) && sis6326_clip_ok(&b, a)) {
+            const unsigned bi = (b.pitch ? (a % b.pitch) : a) % b.bpp;
+
+            sis6326_put(&b, a, (uint8_t) sis6306_engine_rop_pixel(
+                                   rop, sis6326_get(&b, a),
+                                   sis6326_pattern_byte(&b, (cmd >> 2) & 3, a, bi, dstreg, fg, bg),
+                                   (uint8_t) (val >> (i * 8)), 1));
+        }
+    }
     if (b.lo <= b.hi)
         sis6306_engine_mark_changed(dev, b.lo, b.hi);
 }
@@ -8430,7 +8542,11 @@ sis6306_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     sis6306_t *dev = (sis6306_t *) priv;
     sis6306_accel_sync(dev);
-    svga_writeb_linear(addr, val, &dev->svga);
+    if (sis6326_cpu_blt_on(dev)) {
+        cycles -= video_timing_get(&dev->svga.timing)->write_b;
+        sis6326_cpu_blt_write(dev, addr, val, 1);
+    } else
+        svga_writeb_linear(addr, val, &dev->svga);
     sis6306_cursor_track_lfb_write(dev, addr, 1);
 
 }
@@ -8440,7 +8556,11 @@ sis6306_lfb_writew(uint32_t addr, uint16_t val, void *priv)
 {
     sis6306_t *dev = (sis6306_t *) priv;
     sis6306_accel_sync(dev);
-    svga_writew_linear(addr, val, &dev->svga);
+    if (sis6326_cpu_blt_on(dev)) {
+        cycles -= video_timing_get(&dev->svga.timing)->write_w;
+        sis6326_cpu_blt_write(dev, addr, val, 2);
+    } else
+        svga_writew_linear(addr, val, &dev->svga);
     sis6306_cursor_track_lfb_write(dev, addr, 2);
 
 }
@@ -8450,7 +8570,11 @@ sis6306_lfb_writel(uint32_t addr, uint32_t val, void *priv)
 {
     sis6306_t *dev = (sis6306_t *) priv;
     sis6306_accel_sync(dev);
-    svga_writel_linear(addr, val, &dev->svga);
+    if (sis6326_cpu_blt_on(dev)) {
+        cycles -= video_timing_get(&dev->svga.timing)->write_l;
+        sis6326_cpu_blt_write(dev, addr, val, 4);
+    } else
+        svga_writel_linear(addr, val, &dev->svga);
     sis6306_cursor_track_lfb_write(dev, addr, 4);
 
 }
@@ -8963,6 +9087,8 @@ sis6306_init(const device_t *info)
 
     dev->svga.bpp     = 8;
     dev->svga.miscout = 1;
+
+    dev->svga.vsync_callback = sis6306_overlay_vsync;
 
     dev->pci_command = PCI_COMMAND_L_BM;
 
