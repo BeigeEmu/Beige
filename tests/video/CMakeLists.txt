@@ -913,6 +913,19 @@ if(BUILD_TESTING)
     add_test(NAME Verite.VgaCore.OldCore COMMAND verite_vga_core_tests legacy)
     set_tests_properties(Verite.VgaCore Verite.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Oak Spitfire's video windows and their colour keys (vid_oak_spitfire_video.c).
+    add_executable(spitfire_video_tests
+        vid_oak_spitfire_video_test.c
+        vid_oak_spitfire_video_stubs.c
+    )
+    target_include_directories(spitfire_video_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME OakSpitfire.VideoWindows COMMAND spitfire_video_tests)
+
     # The IGS CyberPro 2000/2010 on the new VGA core (vid_igs_cyberpro.c's core path); "legacy" puts them on the old.
     add_executable(cyberpro_vga_core_tests
         vid_igs_cyberpro_core_test.c
