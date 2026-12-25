@@ -1037,6 +1037,83 @@ test_shape(void)
     picture(8, 0, 640, 640, 480, 3, "awake again");
 }
 
+/* ---- split screen --------------------------------------------------------------- */
+
+/* CRTC18: from the line after the line compare the picture starts again at address 0, at every
+   depth, with the vertical zoom, interlaced, and past line 1023 (CRTCEXT2 bit 7). */
+static void
+set_linecomp(int l)
+{
+    crtc(0x18, l);
+    crtc(0x07, (crtc_in(0x07) & ~0x10) | ((l & 0x100) ? 0x10 : 0));
+    crtc(0x09, (crtc_in(0x09) & ~0x40) | ((l & 0x200) ? 0x40 : 0));
+    ext(2, (ext_in(2) & 0x7f) | ((l & 0x400) ? 0x80 : 0));
+}
+
+static void
+check_split(const char *what, int bpp, uint32_t start, uint32_t pitch, int w, int h, int first, int rep)
+{
+    int bad = 0;
+
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x += 7) {
+            const uint32_t b = (y < first) ? start + (uint32_t) (y / rep) * pitch : (uint32_t) ((y - first) / rep) * pitch;
+            const uint32_t e = want_at(bpp, b + (uint32_t) (x * bytes_of(bpp)));
+
+            if ((pixel(x, y) != e) && !bad++)
+                CHECK(0, "split, %s: %d,%d %06x not %06x", what, x, y, pixel(x, y), e);
+        }
+    checks++;
+}
+
+static void
+test_split(void)
+{
+    static const int bpps[] = { 8, 16, 24, 32 };
+    const uint32_t   u8     = start_unit(8);
+
+    for (unsigned j = 0; j < 4; j++) {
+        const int bpp = bpps[j];
+        const int off = pitch_units(&m640, bpp);
+        char      what[32];
+
+        snprintf(what, sizeof(what), "%d bpp", bpp);
+        set_mode(&m640, bpp, off, 0x2a120);
+        set_linecomp(199);
+        run_frames(3);
+        check_split(what, bpp, 0x2a120 * start_unit(bpp), (uint32_t) off * offset_unit(), 640, 480, 200, 1);
+    }
+    set_mode(&m640, 8, pitch_units(&m640, 8), 0x80000 / u8);
+    crtc(0x09, 0x42);
+    set_linecomp(300);
+    run_frames(3);
+    check_split("maxscan 2", 8, 0x80000, 640, 640, 480, 301, 3);
+    set_mode(&m1600, 8, pitch_units(&m1600, 8), 0x80000 / u8);
+    set_linecomp(1099);
+    run_frames(3);
+    check_split("line 1099", 8, 0x80000, 1600, 1600, 1200, 1100, 1);
+    {
+        static const tm_t mi  = { "640x480i", 80, 82, 94, 100, 240, 245, 246, 262, 12587500.0 };
+        const int         off = pitch_units(&m640, 8) * 2;
+
+        set_mode(&mi, 8, off, 0x80000 / u8);
+        ext(0, (ext_in(0) & 0x4f) | 0x80 | (((off >> 8) & 3) << 4));
+        set_linecomp(99);
+        run_frames(4);
+        check_split("interlaced", 8, 0x80000, 640, 640, 480, 200, 1);
+        ext(0, 0);
+    }
+    set_mode(&m640, 8, pitch_units(&m640, 8), 0x80000 / u8);
+    set_linecomp(0x7ff);
+    run_frames(3);
+    picture(8, 0x80000, 640, 640, 480, 3, "line compare past the frame");
+    /* Line compare 0 with a start address: the G100's Windows 9x driver's desktop, whole. */
+    set_linecomp(0);
+    run_frames(3);
+    picture(8, 0x80000, 640, 640, 480, 3, "line compare 0");
+    set_linecomp(0x7ff);
+}
+
 /* ---- the DAC ------------------------------------------------------------------ */
 
 static void
@@ -1386,7 +1463,7 @@ test_irq(void)
     run_to_line(491);
     CHECK((mm_in(REG_STATUS, 4) & STATUS_VSYNCPEN) && !card0->irq_state, "CRTC11 bit 5: pending, no INTA");
     crtc(0x11, 0x20);
-    /* VLINEPEN at LINECOMP; no split screen there. */
+    /* VLINEPEN at LINECOMP, where a split screen starts too: past the frame again for the pictures after. */
     mm(REG_IEN, STATUS_VLINEPEN, 4);
     crtc(0x18, 200);
     crtc(0x07, crtc_in(0x07) & ~0x10);
@@ -1402,7 +1479,8 @@ test_irq(void)
     CHECK(!card0->irq_state, "INTA after VLINEPEN's ICLEAR");
     mm(REG_IEN, 0, 4);
     run_frames(2);
-    picture(8, 0, 640, 640, 480, 3, "LINECOMP 200");
+    check_split("LINECOMP 200", 8, 0, 640, 640, 480, 201, 1);
+    set_linecomp(0x7ff);
 }
 
 /* ---- registers --------------------------------------------------------------------- */
@@ -2711,6 +2789,7 @@ main(int argc, char **argv)
             test_modes();
             test_start();
             test_shape();
+            test_split();
             test_dac();
             if (tvp())
                 test_cursor_tvp();

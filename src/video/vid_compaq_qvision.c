@@ -241,6 +241,112 @@ qvision_pixel_write(qvision_t *s, uint32_t address, uint8_t value, bool packed4)
     }
 }
 
+/*
+ * Beige: the AVGA's engine in the planar 16-colour modes (29h, 800x600). Its addresses, width and
+ * pitch count the 32-bit words of the memory (VGADOC: "dwords (256 colours) or bytes (16 colours)"),
+ * and in a planar mode such a word is eight dots, a byte of each plane. So 33C0h, 33C1h and 33C9h
+ * mask dots with all their eight bits, 33C8h turns every plane's byte by zero to seven dots, and
+ * the map mask picks the planes.
+ * Inferred from the 256-colour engine, which has the same data path: the pattern registers hold a
+ * byte for each plane, and the bit mask (GR8) has no part in it.
+ */
+static uint32_t
+qvision_planar_word(qvision_t *s, uint32_t address)
+{
+    uint32_t value;
+
+    memcpy(&value, &s->svga.vram[(address << 2) & (s->svga.vram_max - 1)], 4);
+    return value;
+}
+
+static uint32_t
+qvision_planar_turn(uint32_t value, unsigned rotate)
+{
+    const uint32_t low = 0x01010101U * (0xff >> rotate);
+
+    return ((value >> rotate) & low) | ((value << (8 - rotate)) & ~low);
+}
+
+static bool
+qvision_planar_blt(qvision_t *s, uint8_t command)
+{
+    svga_t  *svga   = &s->svga;
+    uint8_t  config = s->registers[0x33cf];
+    unsigned height = qvision_engine_reg(s, 0x23c4, 2);
+    uint32_t source = qvision_engine_reg(s, 0x23c0, 2) | ((height & 0xc000) << 2);
+    uint32_t delta  = qvision_engine_reg(s, 0x23cc, 2) | ((height & 0x3000) << 4);
+    int32_t  pitch  = qvision_engine_reg(s, 0x23ca, 2) | ((height & 0x0c00) << 6);
+    int      width  = s->registers[0x23c2] ? s->registers[0x23c2] : 256;
+    int      dir    = (command & 0x40) ? -1 : 1;
+    unsigned rotate = svga->gdcreg[3] & 7;
+    uint32_t planes = 0;
+    uint32_t pattern[2];
+
+    if (!qvision_vga_enabled(s) || qvision_packed(s) || !(svga->gdcreg[6] & 1) || (svga->gdcreg[5] & 0x70) ||
+        (svga->seqregs[4] & 8) || (svga->gdcreg[0x10] & 0x48) != 8 || (s->registers[0x63ca] & 7) ||
+        (config & 0xe0) != 0x20 || (config & 15) || (command & 0xa0))
+        return false;
+
+    if (pitch & 0x20000)
+        pitch -= 0x40000;
+    height &= 0x3ff;
+    for (unsigned p = 0; p < 4; p++) {
+        if (svga->seqregs[2] & (1 << p))
+            planes |= 0xffU << (p * 8);
+    }
+    memcpy(&pattern[0], &s->pattern[4], 4);
+    memcpy(&pattern[1], &s->pattern[0], 4);
+    source += (command & 2) ? dir : 0; /* PRELOAD, as in the 256-colour modes */
+    for (unsigned y = 0; y < height; y++) {
+        uint32_t row  = source + y * pitch;
+        uint32_t last = qvision_planar_turn(qvision_planar_word(s, row - dir), rotate);
+
+        for (int x = 0; x < width; x++) {
+            uint32_t src  = row + dir * x;
+            uint32_t dst  = ((src + delta) << 2) & (svga->vram_max - 1);
+            uint32_t cur  = qvision_planar_turn(qvision_planar_word(s, src), rotate);
+            uint32_t skew = 0x01010101U * s->registers[0x33c9];
+            uint32_t mask = planes;
+            uint32_t old;
+            uint32_t color;
+
+            if (!x)
+                mask &= 0x01010101U * s->registers[0x33c0];
+            else if (x == (width - 1))
+                mask &= 0x01010101U * s->registers[0x33c1];
+            color = (command & 8) ? qvision_planar_turn(pattern[x & 1], rotate) : ((last & skew) | (cur & ~skew));
+            last  = cur;
+            memcpy(&old, &svga->vram[dst], 4);
+            if (config & 0x10) {
+                const unsigned rop = s->registers[0x33c7];
+
+                color = ((rop & 1) ? ~color & ~old : 0) | ((rop & 2) ? ~color & old : 0) |
+                        ((rop & 4) ? color & ~old : 0) | ((rop & 8) ? color & old : 0);
+            } else if ((svga->gdcreg[3] & 0x18) == 0x08)
+                color &= old;
+            else if ((svga->gdcreg[3] & 0x18) == 0x10)
+                color |= old;
+            else if ((svga->gdcreg[3] & 0x18) == 0x18)
+                color ^= old;
+            color = (old & ~mask) | (color & mask);
+            memcpy(&svga->vram[dst], &color, 4);
+            if (((dst >> 10) + 1) != s->marked) {
+                s->marked = (dst >> 10) + 1;
+                qvision_dirty(s, dst, 4);
+            }
+        }
+    }
+    if (!(command & 8)) {
+        uint32_t next = (source - ((command & 2) ? dir : 0) + height * pitch) & 0x3ffff;
+
+        s->registers[0x23c0] = next;
+        s->registers[0x23c1] = next >> 8;
+        s->registers[0x23c5] = (s->registers[0x23c5] & 0x3f) | ((next >> 10) & 0xc0);
+    }
+    s->registers[0x33ce] &= ~1;
+    return true;
+}
+
 static bool
 qvision_legacy_blt(qvision_t *s, uint8_t command)
 {
@@ -679,8 +785,11 @@ qvision_in(uint16_t port, void *priv)
         const uint16_t orig = port; /* the core decodes the mono and colour ports itself */
 
         port = qvision_vga_port(s, port);
+        /* Locked, the index has the standard VGA's four bits. Windows 95 and 98 look for the card
+           by it: with GR0F = 0Fh, index 41h must follow GR1 (SYSDETMG.DLL, DetectQV; that it goes
+           for the other indexes too is inferred). */
         if (port == 0x3cf)
-            return svga->gdcreg[svga->gdcaddr];
+            return svga->gdcreg[((svga->gdcreg[0x0f] & 15) == 5) ? svga->gdcaddr : (svga->gdcaddr & 15)];
         if (s->core && ((port == 0x3d4) || (port == 0x3d5)))
             return (port == 0x3d4) ? svga->crtcreg : svga->crtc[svga->crtcreg];
         if (port == 0x3d4)
@@ -816,7 +925,7 @@ qvision_out(uint16_t port, uint8_t value, void *priv)
         }
         if (value & 1) {
             s->marked = 0;
-            if (!qvision_legacy_blt(s, value) && !qvision_host_start(s, value) && !qvision_pattern_blt(s, value) && !qvision_screen_blt(s, value) && !qvision_screen_mono_blt(s, value))
+            if (!qvision_legacy_blt(s, value) && !qvision_planar_blt(s, value) && !qvision_host_start(s, value) && !qvision_pattern_blt(s, value) && !qvision_screen_blt(s, value) && !qvision_screen_mono_blt(s, value))
                 pclog("QVision: unsupported BLT %02x ctl=%02x dp=%02x\n", value, s->registers[0x63ca], svga->gdcreg[0x5a]);
         }
     }

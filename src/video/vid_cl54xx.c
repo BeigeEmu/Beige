@@ -3392,6 +3392,17 @@ gd54xx_core_doubled(int n, int dac)
     return n >= (16 * ((dac <= 8) ? 1 : ((dac + 1) >> 3)));
 }
 
+/* Does the DAC show the 24 bit pixels' bytes one by one? SR07's "clock / 3" sends a byte a VCLK
+   (542x manual, SR7), 24 a character, and a DAC left in its palette mode takes each for a pixel.
+   It is so on the Imagine 128s with a GD5424 for their VGA, whose BIOS sets VESA mode 10Fh: the
+   picture passes through the TVP3025's or RGB526's 8 bit VGA port, which knows the palette only
+   (TVP3020 manual, 2.4.2), and the Hidden DAC register is out of the BIOS's reach. */
+static inline int
+gd54xx_core_bytes(int vclks, int dac)
+{
+    return (vclks == 24) && (dac >= 0) && (dac <= 8);
+}
+
 static inline int
 gd54xx_core_svga_mode(const svga_t *svga)
 {
@@ -3424,8 +3435,11 @@ gd54xx_core_clock(svga_t *svga, int sel)
         int       vclks;
         const int bytes = gd54xx_core_char(gd54xx, &vclks);
 
-        /* Eight pixels a character, or sixteen. */
-        hz = hz * (gd54xx_core_doubled(bytes, gd54xx_core_dac(gd54xx, bytes)) ? 16.0 : 8.0) / (double) vclks;
+        const int dac   = gd54xx_core_dac(gd54xx, bytes);
+
+        /* Eight pixels a character, or sixteen; or a VCLK each. */
+        if (!gd54xx_core_bytes(vclks, dac))
+            hz = hz * (gd54xx_core_doubled(bytes, dac) ? 16.0 : 8.0) / (double) vclks;
     }
     return hz;
 }
@@ -3549,7 +3563,24 @@ gd54xx_core_timing(svga_t *svga)
         /* Cirrus's Windows driver for the 5480 ends the blanking of 1600x1200 interlaced past the line
            (143 of 135 characters, CR1B bits 7 and 5 clear), which would cover the next line's start. */
         c->ext.spare_disp = 1;
-        if (gd54xx_core_doubled(bytes, dac))
+        if (gd54xx_core_bytes(vclks, dac)) {
+            /* Each character shown as three of eight dots. */
+            if (c->hblank_end_mask < 0x3ff) {
+                int end = (c->hblank_start & ~c->hblank_end_mask) | (c->hblank_end & c->hblank_end_mask);
+
+                if (end <= c->hblank_start)
+                    end += c->hblank_end_mask + 1;
+                c->hblank_end = (end >= c->htotal) ? (end - c->htotal) : end;
+            }
+            c->hblank_end_mask = 0xfff;
+            c->htotal *= 3;
+            c->hdispend *= 3;
+            c->hblank_start *= 3;
+            c->hblank_end *= 3;
+            c->hsync_start *= 3;
+            c->hsync_end *= 3;
+            c->skew *= 3;
+        } else if (gd54xx_core_doubled(bytes, dac))
             c->ext.hmul = 2;
         /* A pixel a dot, or where the DAC wants more than the sequencer sends in one, a byte. */
         c->ext.pix8    = (!dac || ((bytes >> 3) < wide)) ? 1 : 3;
