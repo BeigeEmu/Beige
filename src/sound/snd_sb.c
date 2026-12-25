@@ -194,7 +194,10 @@ static const uint8_t ess_4bit_xlat[] = {
   0x58, 0x18, 0x1e, 0x22, 0x26, 0x2a, 0x2e, 0x32, 0x36, 0x37, 0x38, 0x3a, 0x3b, 0x3d, 0x3e, 0x3f
 };
 
-/* ES1788+ master volume 60h/62h: 6 bits at 0.75 dB a unit, 3Fh = 0 dB (bit 6, mute, is handled by the caller). */
+/* ES1788+ master volume 60h/62h: 6 bits at 0.75 dB a unit, 3Fh = 0 dB (bit 6, mute, is handled by the caller).
+   Beige: 0.75 dB is the ES1869's ("one volume unit (.75 dB)"), ES1879's and ES1938's figure and fits the
+   SB Pro translation table, 4 units for each 3 dB step; the ES1878's and ES1879's register pages say 1.5 dB,
+   which does not. */
 static double
 ess_6bit_gain(const uint8_t value)
 {

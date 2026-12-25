@@ -233,6 +233,10 @@ cs423x_read(uint16_t addr, void *priv)
             break;
 
         case 4: /* Control Indirect Data Register (CS4236B+) / Control Data Register (CS4236) */
+            /* Beige: on the CS4236B to CS4238B, 1Bh and 1Dh are no volume: without
+               hardware volume (VCEN = 0, as the default configuration has it)
+               Crystal's Win95 driver keeps EFh there for unmuted and EEh for muted,
+               and with it the master is in the internal processor's RAM (41h/42h). */
             if (dev->ctrl_master) /* Beige: CS4235+ master output volume, I27 or I29 */
                 ret = dev->ad1848.regs[(dev->regs[3] == 0x0b) ? 27 : 29];
             else if (dev->type >= CRYSTAL_CS4236B)
