@@ -11097,7 +11097,7 @@ s3_visionx68_video_engine_line(s3_t *s3)
 
         for (int b = 0; b < bytes; b++)
             svga->vram[(addr + b) & s3->vram_mask] = out >> (8 * b);
-        svga->changedvram[(addr & s3->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
+        s3_mark(s3, addr, bytes);
     }
 
     s3->videoengine.dm_index = (s3->videoengine.dm_index + 1) & 7;

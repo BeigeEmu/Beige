@@ -1269,6 +1269,26 @@ test_engine(void)
         set_timing(40, 40, 0);
         run_frames(1);
     }
+    /* A line of the video engine (raw, 16 pixels of 2 bytes, one by one) shows in the next frame. */
+    if (!legacy && ((s3->chip == S3_VISION868) || (s3->chip == S3_VISION968))) {
+        const uint32_t from = 0x80000;
+        const uint32_t to   = 20 * 320 + 32;
+
+        for (int i = 0; i < 32; i++)
+            sv->vram[from + i] = 0x81 + i;
+        run_frames(2);
+        s3_accel_write_fifo_l(s3, 0x18088, 0x00550fef);
+        s3_accel_write_fifo_l(s3, 0x1808c, 0x00100000);
+        s3_accel_write_fifo_l(s3, 0x18090, 0x00080008);
+        s3_accel_write_fifo_l(s3, 0x18094, 16);
+        s3_accel_write_fifo_l(s3, 0x18098, from);
+        s3_accel_write_fifo_l(s3, 0x1809c, to);
+        /* The first source pixel is drawn twice with this starting value. */
+        CHECK((sv->vram[to] == 0x81) && (sv->vram[to + 31] == 0x9e), "video engine line: %02x %02x", sv->vram[to], sv->vram[to + 31]);
+        run_frames(1);
+        CHECK((pixel(32, 20) == pal(0x81)) && (pixel(63, 20) == pal(0x9e)), "video engine line: shows %06x %06x, not %06x %06x",
+              pixel(32, 20), pixel(63, 20), pal(0x81), pal(0x9e));
+    }
     s3_accel_write_pixel(s3, 10 * 320 + 20, 0x3c);
     CHECK(sv->vram[10 * 320 + 20] == 0x3c || s3_accel_packed4(s3), "engine pixel %02x", sv->vram[10 * 320 + 20]);
     if (!legacy) {
