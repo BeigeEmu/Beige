@@ -61,6 +61,8 @@
  *            comba  COMB_FCN_ALPHA: codes 0 to 7 and 14 as for comb.
  *            afac   ALPHA_FACTOR: 6 texel alpha, 7 one minus texel
  *                   alpha.
+ *            ifaca  INPUT_FACTOR_ALPHA: 2 interpolated alpha. Stage 1
+ *                   also has 4, the previous stage's alpha.
  *
  *          Disable outputs the texel and copy outputs COLOR_FACTOR; on
  *          the first stage the alpha codes work the same way with
