@@ -817,6 +817,11 @@ test_writes(void)
     run_frames(1);
     check_picture("after a window write", 640);
     CHECK(pixel(3, 50) == pal(0 ^ 0x5a), "window write at 3,50: %06X, expected %06X", pixel(3, 50), pal(0 ^ 0x5a));
+    for (int x = 0; x < 640; x += 7)
+        if (pixel(x, 60) != nat_want(x, 60)) {
+            CHECK(0, "write with the window shut reached the frame buffer at %d,60: %06X", x, pixel(x, 60));
+            break;
+        }
 }
 
 /* The Bt485's 32x32 pointer over the native picture. */
