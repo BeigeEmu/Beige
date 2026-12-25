@@ -3,7 +3,7 @@
 #
 # Every Beige.exe built here or staged by tools/stage-rig.sh is kept
 # (stripped) in Builds\<hash>\Beige.exe beside the repository
-# (F:\Claude\Beige\Builds; <hash> is the commit's 9 hex digits), so a commit
+# (<hash> is the commit's 9 hex digits), so a commit
 # that comes up again needs no build.  A commit not there is built in the
 # bisect worktree, Bisect\src (made on first use), in one persistent build
 # directory, Bisect\build, configured as build-static is -- so after the first

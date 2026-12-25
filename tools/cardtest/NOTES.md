@@ -1,6 +1,6 @@
 # CARDTEST — working notes
 
-Living notes for the CARDTEST CD (`F:\Claude\86Box-Next\cardtest`, not in a git repo yet).
+Living notes for the CARDTEST CD.
 
 > 2026-10-17 17:30: this file was accidentally truncated by the autogui session and rebuilt from
 > its last known content (the copy shown to that session at 13:22 plus its own AUTOGUI section).

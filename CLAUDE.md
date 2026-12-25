@@ -241,12 +241,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the card's section. Verified in Win98 (NET3C562.INF + MDMGATEW.INF, ping, ATI over ReadFile); caveat:
   Windows tends to give its modem COM4 at 2E8h, which the S3 cards' 8514/A register shadows
   (`vid_s3.c`, as on real hardware) -- reads come back 00h; move the modem's I/O in Device
-  Manager; see `F:\Claude\Beige\Docs\Markdown\mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
+  Manager; see `Docs\Markdown\mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
   data/fax modem, single function -- a detached 16550 with the modem engine on it
   (`char_modem_attach()`), COR/CCSR at 200h (index 0 memory-only, any other I/O; the UART decodes
   A2-A0), CIS (`pccard_cis_accura56k()`): FUNCID serial, COM1-COM4 on ten lines (indexes 1-4) or
   anywhere on three (5), matched to MDMHAY2.INF's `PCMCIA\Hayes-Accura_56K_PC_CARD-EBBB`; ATI
-  answers plausible, not dumped. Verified in Win98 SE (2026-12-10, branch `s3d-hayes`; report `F:\Claude\Beige\Reports\Savage3D GPU lane and Hayes Accura 56K 2026-12-10.md`):
+  answers plausible, not dumped. Verified in Win98 SE (2026-12-10, branch `s3d-hayes`; report `Reports\Savage3D GPU lane and Hayes Accura 56K 2026-12-10.md`):
   Windows installs it by itself (COM4, IRQ 3, 2E8h, NS 16550AN; no 8514 shadow on the Savage3D), More Info lists ATI1-ATI7,
   Unimodem dials line 1 (TCP) from HyperTerminal: CONNECT, bytes both ways. Fixed for it: `serial_reset()` reset no detached
   UART (and read `com_ports[0xff]`); the engine hunts for AT (Unimodem pads commands with NULs) and a model without voice
@@ -507,7 +507,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `+VSD`, `+VGT/+VGR/+VRA/+VRN`, `+VIP`; others accepted. `vset` says which set the DTE spoke last:
   V.253 answers OK where Rockwell says VCON, and reports silence as `q` after a voice, `s` before.
 - Beige ISP, the virtual ISP and telephone exchange the modems dial, is a separate project since
-  2026-11-11: BeigeEmu/Beige-ISP, checked out at `F:\Claude\Beige\Beige-ISP` (its own `CLAUDE.md`,
+  2026-11-11: BeigeEmu/Beige-ISP, checked out at `Beige-ISP` (its own `CLAUDE.md`,
   tests and releases). Beige neither builds, tests nor packages it, and no Beige test may need it.
   What the two share is only the wire: a modem's "Telephone network" line speaks the exchange's
   `BEIGE-EXCHANGE 1` protocol (REGISTER / DIAL / ANSWER, then RING/CANCEL, `CONNECT [VOICE]` and
@@ -550,7 +550,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   import script drops the line; look for such traps in his later commits. Verified on Win98 SE (AX59Pro): Creative's VxD
   driver (`Driver ISOs`, sblive2: EMU10K1.INF has the default CT4670's 0020) and WDM driver (SB0060, 8061) play wave
   audio and the startup sound. Report:
-  `F:\Claude\Beige\Reports\Sound Blaster Live! (EMU10K1) port 2026-12-14.md`.
+  `Reports\Sound Blaster Live! (EMU10K1) port 2026-12-14.md`.
 - Roland Sound Canvas MIDI out (`src/sound/midi_soundcanvas.c`, replacing upstream's CLAP-plugin
   device and `src/sound/clap/`, and MUNT's MT-32/CM-32L devices (removed with `src/sound/munt`,
   the MUNT options; `load_sound()` moves `mt32`/`mt32_new`/`cm32l`/`cm32ln` to `soundcanvas`
@@ -708,7 +708,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   it to WIN.INI `load=`; polls on a 55 ms timer and from the message loop (PeekMessage) for 1 s
   after a move. Tested in Windows 95, 98 SE, NT 4.0, 2000 and WfW 3.11 (pointer, clicks, both
   clipboard directions, autostart). A DOS agent was tried and shelved at the owner's request
-  (source kept outside the repo, `F:\Claude\86Box-Next\guest-tools-dos-wip`; notes: INT 33h
+  (source kept outside the repo, `guest-tools-dos-wip`; notes: INT 33h
   function 04h raises no motion event, so event-driven programs like EDIT need a real motion
   packet; a hook must `iret`, not `retf 2`, or the caller keeps interrupts off). debug_cmd
   `gt pointer x y` / `gt buttons mask` / `gt motion dx dy` / `gt clip text` (`|` = new line;
@@ -752,7 +752,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   which names the Tools menu item "Install Beige Guest Tools 1.1.N..." or, for an older agent,
   "Update Beige Guest Tools (old -> new)..." (`GuestTools::updateInstallAction()`); `gt state`
   logs it. Raise the minor version by hand for new features.
-- STB video cards from STB's own release BIOSes (in `F:\Claude\Roms`, untracked; not the 86Box ROM set):
+- STB video cards from STB's own release BIOSes (in `Roms`, untracked; not the 86Box ROM set):
   - S3 ViRGE/MX (86C260, 5333:8C01), STB Symmetry 3D (`vid_s3_virge.c`, `S3_VIRGEMX`: the GX2
     core, 4 MB SGRAM, ROM `video/s3virge/stb_symmetry3d_m5_17_14.rom`). Its paired
     CRTC registers (`s3_virge_mx_paired`) exist per controller: SR26 bit 3 blocks Controller 1
@@ -820,7 +820,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the guest loops at B00D4004h (`while (u < 0) u += 128.0`) on a NaN u, from the inbox driver's triangle setup
   (FDIVR at B00EE560h) dividing by a zero area -- two vertices clamped to screen (0,0) -- with no zero-area check.
   The guest's bug, not the lane's nor the x87's (both FPUs, interpreter and recompiler hang alike). Report:
-  `F:\Claude\Beige\Reports\Vulkan ports\virge.md`.
+  `Reports\Vulkan ports\virge.md`.
 - Aquarius VGA-22, an NCR 77C22E on 16-bit ISA (2026-12-02, `src/video/vid_ncr77c22.c`, `aquarius_vga22`;
   SC11483 RAMDAC, 512 KB/1 MB/2 MB, default 1 MB; BIOS NCR & Award N2.6, `roms/video/ncr/aquarius_vga22_ncr77c22e_n2.6.bin`).
   Registers from the BIOS and VGADOC's NCR.TXT (no datasheet): SR05 unlock, SR08 = 20h, host/display offsets
@@ -843,10 +843,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and 640x480/800x600x32K and the 1993 ones (N4600, N4768, N8480, N8600, N8768, with their HIGH_RES.SYS)
   (`Drivers\Video\NCR\77C22E`); NCR's OS/2 drivers: 1.3's 800x600x16/1024x768x16 (DDINSTAL, rig
   `Work-Rigs\ncr77c22\ncr-os213`) and 2.1's 32-bit 1024x768x16/256 with WIN-OS/2 and DOS full screen (rig `ncr-os221`). The 1280x1024 driver's black block at line 960 and VESA 104h's INT 10h pixels
-  stopping at line 512 are the guest software's (traced). Report: `F:\Claude\Beige\Reports\Aquarius VGA-22 (NCR 77C22E) 2026-12-02.md`.
+  stopping at line 512 are the guest software's (traced). Report: `Reports\Aquarius VGA-22 (NCR 77C22E) 2026-12-02.md`.
 - S3 Savage3D, the STB Nitro 3200 (`src/video/vid_s3_savage.c`, AGP and PCI, 5333:8A21, 8 MB;
-  BIOS `roms/video/s3savage/n32_110.rom` in `Roms`): ViRGE-style VGA
-  core, 128 MB BAR0 (LFB, MMIO at +16 MB with the VGA ports at 8000h + port, six tiled apertures at
+  BIOS `roms/video/s3savage/n32_110.rom`, in `Roms`): ViRGE-style VGA core,
+  128 MB BAR0 (LFB, MMIO at +16 MB with the VGA ports at 8000h + port, six tiled apertures at
   +32 MB), primary stream via MM81C0/81C8 with 16/32 bpp tiled scan-out (2 KB tiles of 8x8-pixel
   blocks, a block being two 4-pixel columns of 8 rows), and the BCI 2D engine (rectangles with ROP3, patterns, host and screen blits, text,
   lines, bitmap descriptors, shadow status in system memory; a dword with bits 31:30 set where a
@@ -891,7 +891,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   scaling destination undocumented); SR1B senses no TV; CRA0 an empty I2C bus. 3D bits fixed
   (DPF 29:28, scissor widths, alpha reference 5 MSBs, palette location; TexCtrl bit 17 and
   12/13 added). Verified: Win98 SE 4.11.01.4005 DxDiag DDraw/D3D7/D3D8 and overlay; NT4 OpenGL 3D Pipes.
-  GPU lane (2026-12-05; report `F:\Claude\Beige\Reports\Vulkan ports\savage.md`): option `gpu_raster`
+  GPU lane (2026-12-05; report `Reports\Vulkan ports\savage.md`): option `gpu_raster`
   ("Draw 3D on the host GPU (Vulkan)", off by default) draws triangles with a Vulkan compute kernel
   (`vid_s3_savage_gpu.comp`, embedded as `savage_gpu_spv.h`: rerun `scripts/regen-savage-gpu-spv.sh` after editing
   it) through the lane `vid_s3_savage_gpu.c` and Vulkan plumbing of its own (`vid_s3_savage_vk.c/.h`, a renamed copy
@@ -912,9 +912,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   differed; no triangle went to the CPU. The Savage3D's path (`savage3d_gpu_triangle()`), 2026-12-10 on the STB Nitro 3200 (Win98 SE, S3 4.11.01.4005,
   `SAVAGE_3D_VERIFY`): DxDiag's D3D7/D3D8 tests and a full 3DMark 99 Max run (1783 3DMarks), 12,358 batches, 19.1 M
   triangles, 0 bytes differed, none on the CPU.
-  2026-12-06 (branch `savage4-creative`, report `F:\Claude\Beige\Reports\Creative Savage4 and flash chips 2026-12-06.md`):
+  2026-12-06 (branch `savage4-creative`, report `Reports\Creative Savage4 and flash chips 2026-12-06.md`):
   the Creative 3D Blaster Savage4 (`savage4_creative_agp`, BIOS 1.02.4 default, 1.01.3, 1.01.3 sideband off, extracted
-  from Creative's DOS flashers with `F:\Claude\Beige\BIOS\_Tools\CreativeUnpack`; 32 MB default). Every Savage4 has an SST
+  from Creative's DOS flashers with `BIOS\_Tools\CreativeUnpack`; 32 MB default). Every Savage4 has an SST
   29EE010 flash (`savage4_flash_*`): CRA1-CRA3 the address (raised at each CRA4 access), CRA4 the data; writes only with
   CR36 bit 3 (BIOS programmable strap) and SR31 bit 0 clear; ID BFh/07h; page writes, chip erase, software data
   protection; reads through the ROM BAR, which wins over the MMIO window it overlaps (Creative's flasher maps it at
@@ -939,8 +939,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   reads memory as before. The GPU lane uploads the latched copy as a host buffer (`savage_gpu_use_t.sys_src`, keyed
   by `s4_pal_gen`). `SAVAGE_3D_VERIFY` on the Creative card with 3DMark 99 Max: 20,480 batches, 0 differed -- but
   nothing there draws paletted textures (no load logged; "Savage4: first texture palette load" marks the first).
-  2026-12-14 (branch `savage4-streams-9505`, upstream PR 9505 by hand, report `F:\Claude\Beige\Reports\Savage4 9505 port 2026-12-14.md`): status word 2 counts on the Savage4 too; the secondary stream registers reach the display through a shadow (`ss_work[]`, `SWREG()`) at VSYNC, held by CR66 bit 5 until CR51 bit 7 (ERL); the Savage4's MM81C0/81C4 the same (`pri_fb[]`, CR66 bit 4, MM81C0 bit 26 at once, a BCI flip loads them); MM8180 PSIDF gives the primary format with the streams processor on (after a driver wrote it), PSFC 1/2 the 2x stretch (`savage_render_pri_2x`); Savage4 overlay formats 0 = UYVY and 4 = 4:2:0 planar, KRGB key bit, LOI, HDM, tiled secondary, alpha compose mode 4; BCI C0h-C9h per chip (the Savage3D's C2h-C6h were mapped wrongly). Win98 SE, S3 8007: YUY2/UYVY overlays, colour key, WMP 6.4 MPEG overlay moved and clipped at the screen edge.
-  2026-12-07 (branch `savage4-render-modes`, report `F:\Claude\Beige\Reports\Savage4 render modes 2026-12-07.md`): the
+  2026-12-14 (branch `savage4-streams-9505`, upstream PR 9505 by hand, report `Reports\Savage4 9505 port 2026-12-14.md`): status word 2 counts on the Savage4 too; the secondary stream registers reach the display through a shadow (`ss_work[]`, `SWREG()`) at VSYNC, held by CR66 bit 5 until CR51 bit 7 (ERL); the Savage4's MM81C0/81C4 the same (`pri_fb[]`, CR66 bit 4, MM81C0 bit 26 at once, a BCI flip loads them); MM8180 PSIDF gives the primary format with the streams processor on (after a driver wrote it), PSFC 1/2 the 2x stretch (`savage_render_pri_2x`); Savage4 overlay formats 0 = UYVY and 4 = 4:2:0 planar, KRGB key bit, LOI, HDM, tiled secondary, alpha compose mode 4; BCI C0h-C9h per chip (the Savage3D's C2h-C6h were mapped wrongly). Win98 SE, S3 8007: YUY2/UYVY overlays, colour key, WMP 6.4 MPEG overlay moved and clipped at the screen edge.
+  2026-12-07 (branch `savage4-render-modes`, report `Reports\Savage4 render modes 2026-12-07.md`): the
   Savage4s' "3D rendering" option (`gpu_raster`, now a selection; 1 still the GPU lane, so older configs keep their
   meaning; the Savage3D keeps the on/off GPU option): One host core (0, default), Multiple host cores (2), Host GPU
   (Vulkan) (1). Multiple host cores is Beige's take on upstream's render threads: `savage4_tri_setup()` sets each
@@ -990,7 +990,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the 3D Rage II boards (Gateway Mailman, Sony PCV-90, Intel CU430HX) need `mach64_rage2_onboard`, the
   GT-B under the Rage II's own ID 4754h, as their BIOSes ignore 4755h; the Rage IIC AGP boards (TriGem
   Delhi-III and Como, Dell OptiPlex E1) `mach64_rage2c_agp_onboard`, the IIC under "GW" 4757h on AGP; the Fujitsu ErgoPro x365 shows
-  nothing with the chip on AGP or on PCI bus 0, though its BIOS holds a 4742h video BIOS: open). All BIOSes in `F:\Claude\Roms\video\mach64`
+  nothing with the chip on AGP or on PCI bus 0, though its BIOS holds a 4742h video BIOS: open). All BIOSes in `Roms\video\mach64`
   (untracked). The formats first came from
   X.Org's mach64 driver (atiregs.h, atimach64render.c), the DRI driver (Mesa mach64_tris.c/texstate.c,
   DRM mach64_dma.c), with ATI3DCIF's semantics. Setup engine
@@ -1057,7 +1057,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
   it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). A full-screen DOS box under ATI's
   4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
-  the desktop into the VGA memory (traced, open: `F:\Claude\Beige\Docs\Markdown\bugfix.md`). Not
+  the desktop into the VGA memory (traced, open: `Docs\Markdown\bugfix.md`). Not
   exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
@@ -1083,8 +1083,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   destination or Z; after a failed submit everything. The 3D Rage / Rage II trapezoid engine has no lane.
   `MACH64_3D_VERIFY=1` shades each batch on the GPU, draws it again serially on the CPU from the same memory,
   compares byte for byte ("Rage Pro 3D verify (GPU)" lines) and keeps the CPU's. Report:
-  `F:\Claude\Beige\Reports\Vulkan ports\mach64.md`.
-- Mixer volume steps (2026-12-08, branch `wss-volume`; `F:\Claude\Beige\Reports\WSS codec volume steps 2026-12-08.md`):
+  `Reports\Vulkan ports\mach64.md`.
+- Mixer volume steps (2026-12-08, branch `wss-volume`; `Reports\WSS codec volume steps 2026-12-08.md`):
   upstream's dB-to-gain tables were power (dB / 10), so every step was doubled; the WSS codecs (AD1848 family,
   CS423x, OPTi/YMF7xx/AZT front ends, the GUS's CS4231), ESS master 60h/62h (0.75 dB a unit, 63 = 0 dB) and record
   level, PAS16 bass/treble (boosts had cut) and the TEA6330T now use amplitude (dB / 20). Added: CS4235 master
@@ -1120,7 +1120,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Win98 driver: its WAVs were spliced every 62 ms because the chipset's DDMA stand-in slave answered at the
   Solo-1's DDMA base too, ANDing its count reads with the base count; `ddma_claim_slave()` keeps it off a
   device's own slave), VIA (Win98 SE VxD
-  at 48 kHz, Win2000 WDM 5.12, VRA rates from DOS), AdLib Gold, Sensation
+  at 48 kHz, Win2000 WDM 5.12, VRA rates from DOS), AdLib Gold (SDK RECORD.EXE, GSS.DRV), Sensation
   (TANDYMMA.DRV), PS/1 and Covox from DOS. IBM's Win 3.1 PS/1 driver cannot record on any hardware: PS1.DLL
   reads the ADC only in an IRQ 7 handler (offset 490h) whose install/unmask routines (349h/38Ch) nothing
   calls (no near call, no relocation), so IRQ 7 stays masked and Sound Recorder sits at 0.00 s; IBM's
@@ -1194,7 +1194,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   driver): Synthesizer 12h/13h 40h/20h = DAC1 via 04h/05h, Wave Record 14h/15h 04h = DAC2 via 02h/03h; Modem
   (14h/15h 01h, mono 0Ch) and TV Tuner (14h 10h/15h 08h, AuxA 0Ah/0Bh) have nothing cabled in Beige.
   Guest-verified (Win98 SE, Voodoo3 3500 TV, PT): CMI8738, Solo-1, CMI8330 Line/Mic/CD each alone; 2026-12-10 (branch
-  `rectest`, `F:\Claude\Beige\Reports\Recording - card tests 2026-12-10.md`) also Vortex2, PAS16, Mozart, AD1816 (from DOS; under Win98 SE with Analog Devices' own Win95 driver 15_16W95 since 2026-12-10: install, wave, OPL MIDI, mixer, every record source),
+  `rectest`, `Reports\Recording - card tests 2026-12-10.md`) also Vortex2, PAS16, Mozart, AD1816 (from DOS; under Win98 SE with Analog Devices' own Win95 driver 15_16W95 since 2026-12-10: install, wave, OPL MIDI, mixer, every record source),
   CS5530 and the ES1370's Synthesizer/Wave Record routes; the SoundScape's codec from DOS (Line, AUX1 = CD, mic, gains, playback). The SoundScape loads without its 2 MB sample ROM `ensoniq.2m` (socket FFh, logged; branch `sscape`), but Ensoniq's drivers then cannot start: their loader SCOPE.COD picks SNDSCAPE.CO<n> by the ROM's ID byte (12h). With the S-2000 ROM (86Box/roms `sound/ensoniq/soundscape/ensoniq.2m`, MD5 bd34e5abe3e4dd028194b902e811b8fb, ID FDh = CO0) Ensoniq's Win95 driver 4.00.38b loads and passes wave playback, MIDI wavetable and Sound Recorder takes from each "Recording Input Source": "CD/Aux" = LSS 01, "Mic/Line" = LSS 10, "Mixed Input" = LSS 00 (the line input here).
 - Icon (2026-10-31): a beige case with a slab-serif B, a drive slot and a power LED whose colour is the
   build kind (green release, yellow beta, red alpha/dev, gray branch). `tools/make-icons.py` (Pillow +
@@ -1207,7 +1207,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   of BSY with Monitor Busy interrupts. The BIOS uses only a disk with its parameter block in LBA 0 (ASC_MODE's F5,
   `Work-Rigs\asc88\asc88prep.py`) and is drive 80h alone; test it on an XT (GLaBIOS: rig `Work-Rigs\asc88\asc88-xt`).
   Its lost DOS utilities, rewritten: `tools/asc88-utils/` (ASC_MODE, SCSITEST + SCSI.HLP, SCSI_MAP; Open Watcom).
-  Everything: `F:\Claude\Beige\Reports\ASC-88 SCSI host adapter.md`.
+  Everything: `Reports\ASC-88 SCSI host adapter.md`.
 - libaaruformat built in (2026-12-10, branch `aaru-static`): Aaru images (`.aaruf`, `.aaruformat`, `.aif`) no
   longer need `libaaruformat.dll`. CMake option `AARU_STATIC` (on by default on Windows) builds the vendored
   copy in `src/cdrom/libaaruformat/` (aaru-dps/libaaruformat f092a0a6, trimmed; `src/cdrom/VENDORED-libaaruformat.md`
@@ -1253,7 +1253,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (before: "No APIC-table, disabling MPS", one CPU). Automation/debug_cmd `acpi tables` decodes a BIOS's tables
   into the log (any machine). The PIIX4/ICH2 RTC's register D date alarm (bits 5:0) is modelled. A datasheet
   review of every chip fixed GBL_RLS/BIOS_STS SMIs (ALi, SiS, SMC never fired), VIA's Global Control read,
-  the SMC block and others; open items in `F:\Claude\Beige\Reports\ACPI work 2026-11-12.md`.
+  the SMC block and others; open items in `Reports\ACPI work 2026-11-12.md`.
   Later the same day: `acpi.c` knows no machine. A board's wiring of the general-purpose pins (GPI defaults,
   GPO writes that reset the machine or switch onboard parts) is in `src/machine/machine_acpi.c`, called
   through `acpi_board_hooks` (set in `machine_init_ex()`; NULL in tests). `tests/acpi` (build-tests,
@@ -1267,7 +1267,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   PIIX4's BM_TRP_EN; ARB_DIS stays stored only. Waking from S3 (SUS_NVR) also resets the ISA/LPC devices
   but the RTC (`device_reset_all_but()`). S3 verified under Linux on the CUSL2-C (setup's Suspend-to-RAM
   Capability on; power button and RTC wake); the W83977/W83627HF UART power-down bits are CR22 4/5 (the
-  handler read 2/3, so a CR22 write took COM1 off). `F:\Claude\Beige\Reports\ACPI gaps and S3 2026-11-13.md`.
+  handler read 2/3, so a CR22 write took COM1 off). `Reports\ACPI gaps and S3 2026-11-13.md`.
   2026-11-14: VIA 596B/686: undecoded offsets from 40h up read 0 and ignore writes (the common code's 3Fh mask
   made them PM1_CNT again: the CUV4X-LS's S3 resume wrote FFFFh to 45h = SLP_EN with type 7, soft off); SLP_TYP 3
   (reserved there; Award's DSDTs use it, the P3V4X's _S1_, the CUV4X-LS's _S1_/_S3_) waits 20 us for the BIOS's
@@ -1277,7 +1277,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   table (mode 2 = SMM code DRAM, data PCI: the resume handler runs the VGA BIOS in SMM). The CUV4X-LS sets the processor's VID on its
   AS99127F (its POST stopped at "Hardware Monitor found an error"). The FDC's DSR software reset is self-clearing
   (82077AA 2.1.5): every write with bit 7 resets (Linux's floppy driver timed out after every S3 resume).
-  `F:\Claude\Beige\Reports\Open items fixes 2026-11-14.md`.
+  `Reports\Open items fixes 2026-11-14.md`.
   2026-12-11 (branch `vp6-smm`): on the VIA chips a P_LVL2/P_LVL3 read while the SMI lock holds SMI# low (SMIIG
   and INSMI set: inside the SMI handler) stops nothing (`acpi_enter_cx()`): SMI# is a break event, so STPCLK# is
   negated at once. The ABIT VP6's Award BIOS (YT) saves PM 00h-4Fh with byte reads in its ACPI-enable handler
@@ -1286,7 +1286,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   SMBus port 5004h for CPU 0's release byte AAh -- the BIOS's mailbox between the processors). ArcaOS 5.0's
   installer now reaches its Welcome page on the VP6 with one and two processors. `tests/acpi` (test_via_cx_in_smi).
   `Reports\ArcaOS SMP stall on Apple Silicon - arm64 review 2026-12-10.md`, last section.
-  Guests (2026-11-12, rigs in `F:\Claude\Beige\Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
+  Guests (2026-11-12, rigs in `Work-Rigs\acpi-os`): the PIIX4's IRQ9OUT# (the SCI in APIC
   mode, level) reaches the I/O APIC input a board names with `piix4_set_irq9out()` -- INTIN20 on the P2B-D/DS,
   P6DBE, P6DGU and Tiger 100, as their MADTs say (without it Windows 2000 Setup hung at "Installing Devices",
   and the power button's SCI never arrived). APMC (B2h) raises SMI# only
@@ -1417,7 +1417,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   no TLB flush). BEIGE_SMP_STATS logs each AP's turns every 2 s, every 5 s of host time both
   processors' positions and how many blocks the recompiler made, and each processor's SMM entries.
 - Processors on host threads (MTTCG phase 4, 2026-11-06, merged for Release 0.3; the full story, measurements
-  and how to test are in `F:\Claude\Beige\smp.md` and `Info\MTTCG plan - Beige.md`). `cpu_state` is
+  and how to test are in `smp.md` and `Info\MTTCG plan - Beige.md`). `cpu_state` is
   `(*cpu_cur)`: every processor's state lives in `cpu_states[]` (`CPU_SMP_MAX` 8 since 2026-11-07, below) and `cpu_cur` is per
   thread (Win64/GCC: TEB TLS slot 63, the offset into `cpu_states`, `cpu_cur_set(n)`; never in a function
   that uses `cpu_state`, as the asm is not volatile). Every former per-processor global is a `pc_*`/`_*`
@@ -1446,8 +1446,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   network card and a rare NT4 `win32k.sys` stop, both in the threaded modes and most likely the guests' own
   races. A halted AP's host thread sleeps on its event at once after its turn instead of spinning first (2026-11-14:
   an idle two-CPU Linux used 4.5 s of host CPU per 30 s instead of 5.2). Beige has no save states at all.
-- More than two processors (2026-11-07, Phase 0 of `F:\Claude\Beige\Info\Multi-CPU boards - feasibility
-  report.md`; details in `F:\Claude\Beige\smp.md` 5b): `CPU_SMP_MAX` 8, a board's maximum from its flags --
+- More than two processors (2026-11-07, Phase 0 of `Info\Multi-CPU boards - feasibility
+  report.md`; details in `smp.md` 5b): `CPU_SMP_MAX` 8, a board's maximum from its flags --
   `MACHINE_DUAL` 2, `MACHINE_QUAD` 4, `MACHINE_HEX` 6 (`machine_max_cpus()`; no board has QUAD/HEX yet) --
   and Settings > Machine > Processors / Advanced Search follow it (`cpu_smp_machine_max()`). Lab only:
   `BEIGE_SMP_ANY_MACHINE=1` lets any board that takes two run up to 8; the BIOS's MP table then gets the
@@ -1622,7 +1622,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (temporary). The P54NP4's BIOS has the same table, but that board's
   82378ZB SIO has no I/O APIC (it would need one: an 82489DX?), so it stays single.
 - Existing boards checked as dual (2026-11-09, branch `dual-check`; details and per-board results in
-  `F:\Claude\Beige\Reports\smp.md` 5e). Local APICs exist only through an I/O APIC device, so a board
+  `Reports\smp.md` 5e). Local APICs exist only through an I/O APIC device, so a board
   without one cannot start a second processor whatever its flags. Lab switch `BEIGE_SMP_LAB_DUAL=1`: any
   board takes two processors (`cpu_smp_lab_dual()`), the BIOS may start the second itself, `machine_init_ex()`
   adds a plain 82093AA where the board's init added no I/O APIC (`ioapic_present()`), and the MP table stays
@@ -1678,7 +1678,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`_Static_assert` in `codegen_reg.h`): add a new IR register at the end of the enum. c19fcefaf put
   `IREG_pause_count` before them and every compiled x87 access used the next slot (in release 0.3.1; the ArcaOS
   installer's texts came out empty), fixed in 60eb14db4.
-- Recompiler SSE/SSE2 (2026-11-14; plan and results in `F:\Claude\Beige\Reports\SSE recompiler plan 2026-11-14.md`,
+- Recompiler SSE/SSE2 (2026-11-14; plan and results in `Reports\SSE recompiler plan 2026-11-14.md`,
   `...\SSE recompiler Phase 0 2026-11-14.md`, `...\SSE recompiler arithmetic 2026-11-14.md`, `...\SSE recompiler
   SSE2 2026-11-14.md` and `...\SSE recompiler conversions and the rest 2026-11-14.md`, `...\SSE recompiler FXSAVE, SMP and AMD 2026-11-14.md`): x86-64 hosts compile all of SSE and SSE2 but the few listed below (`codegen_ops_sse.c`; the F3 0F, F2 0F and
   66 0F forms through recompiler tables of their own, `recomp_opcodes_0f_f3/_f2/_66`, filled with the SSE entries of
@@ -1723,8 +1723,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `tools/sse-jit/` (`sandra_time.py` times Sandra on `Work-Rigs\sse-jit\w98-p3`, P III, and `w98-p4`, P4B; `sandra_bench.py` on a running
   rig: `w2k-smp`, two P IIIs under Windows 2000, `w98-k62`, a K6-2 for MMX/3DNow!). A rig's `.stage-keep-images`
   may list an image's path absolute or relative (stage-rig compares both resolved against the rig folder, case ignored).
-- Recompiler speed work (2026-11-21; plan, profiles and results in `F:\Claude\Beige\Reports\Dynarec speed plan
-  2026-11-21.md`; rigs and scripts in `F:\Claude\Beige\Work-Rigs\dynarec-perf`). `BEIGE_JIT_STATS=1` (+ debug_cmd
+- Recompiler speed work (2026-11-21; plan, profiles and results in `Reports\Dynarec speed plan
+  2026-11-21.md`; rigs and scripts in `Work-Rigs\dynarec-perf`). `BEIGE_JIT_STATS=1` (+ debug_cmd
   `jitstats [reset]`, which logs before it clears) counts block runs from C and by link (the x86-64 link routine's
   hit path gets an INC only then), guest instructions per block, returns to C without a link, link misses by
   reason (`codegen_backend_link_miss_reason()`: the routine's checks again in C, in its order, as the block
@@ -1745,7 +1745,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   FROUND_S still clamps. Test: `Test-Programs-rc-rc.img` (counters at 7000h; the 12 RC x PC checksums
   must equal a `BEIGE_X87_RC_JIT=0` run's and the softfloat FPU's, 7034h must stay 0).
   Quake 1.01 timedemo on a P55C 233 (Win98): 260% -> 304% of real time.
-  Phase 2a-2d (reports `F:\Claude\Beige\Reports\Phase 2a DIV-IDIV`, `Phase 2b IN-OUT`, `Phase 2c-2d RCL-RCR
+  Phase 2a-2d (reports `Reports\Phase 2a DIV-IDIV`, `Phase 2b IN-OUT`, `Phase 2c-2d RCL-RCR
   CMOV 2026-11-21.md`), each with an environment switch that turns it off (`=0`): DIV/IDIV compiled on x86-64
   (`BEIGE_DIV_JIT`; uops DIV/IDIV/IDIV_OV, #DE tested before the host divide, the per-CPU flags of
   x86_ops_misc.h set at compile time); IN/OUT (E4-E7, EC-EF) call the interpreter's own handler from the block
@@ -1753,7 +1753,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   flush (`mem_map_gen`, bumped by every `flushmmucache*`), a changed `cpu_cur_status`/`cpu_s`/`cpu_trap`, or
   ports 22h/23h and F0h-FFh; RCL/RCR by imm/CL (`BEIGE_RCX_JIT`) and CMOVcc (`BEIGE_CMOV_JIT`) compiled. The
   interpreter's CMOVcc reads a memory source whatever the condition (it faults either way, as the chips do).
-  Phase 2 round 2 (reports `F:\Claude\Beige\Reports\Phase 2f RDTSC`, `Phase 2g MMX shifts 3DNow`, `Phase 1b-2h
+  Phase 2 round 2 (reports `Reports\Phase 2f RDTSC`, `Phase 2g MMX shifts 3DNow`, `Phase 1b-2h
   REP loops 2026-11-21.md`): RDTSC calls the interpreter's opRDTSC from the block as IN/OUT do
   (`BEIGE_RDTSC_JIT`, codegen_ops_io.c, `dynarec_rdtsc_call()`); the MMX shifts by register/m64 and PFACC,
   PMULHRW, PAVGUSB, PI2FW, PF2IW, PFNACC, PFPNACC, PSWAPD compiled on x86-64 (`BEIGE_MMXSHIFT_JIT`,
@@ -1765,12 +1765,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   loop inside one call up to the cycle budget (`BEIGE_REP_IO_LOOP`, x86_ops_rep_dyn.h; it stops on SMI, NMI,
   reset, STPCLK, a trap, a pending IRQ with IF, a timer event due, and 2b's I/O-change conditions) and REP
   CMPS/SCAS run as host loops over aligned single-page runs (`BEIGE_REP_CMP_JIT`, codegen_ops_rep.c).
-  Phase 2e (`F:\Claude\Beige\Reports\Phase 2e x87 2026-11-21.md`): FLDL2T/L2E/PI/LG2/LN2 inline; FXAM, FRNDINT,
+  Phase 2e (`Reports\Phase 2e x87 2026-11-21.md`): FLDL2T/L2E/PI/LG2/LN2 inline; FXAM, FRNDINT,
   FSIN, FCOS, FCMOVcc, F(U)COMI(P), FLD/FSTP m80 call the interpreter's own function from the CPU's table
   (`codegen_fpu_call_handler()`, x86-64 only) and the block goes on; an unmasked exception (ES set after the call)
   ends the block past the instruction. Test: `Test-Programs\p2e-x87\p2e-x87.img` (counters at 7000h, dynarec
   0 and 1 must agree, 702Ch must stay 0).
-  Phases 1c-1e and 3b (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 1c-1e 3b 2026-11-22.md`):
+  Phases 1c-1e and 3b (2026-11-22, `Reports\Dynarec Phase 1c-1e 3b 2026-11-22.md`):
   `codegen_link_patch()` returns at once when the slot already holds the same record (jitstats "link patches");
   `codegen_check_flush()` exchanges only dirty words that are nonzero (a plain load first); PREFETCH (0F 0D),
   FEMMS (0F 0E) and the hint NOPs 0F 19-1F compiled on every backend's tables, but only where the running
@@ -1780,12 +1780,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   condition CHECK_SEG_LIMITS skips the limits on; the `uop_gen_mem_*` builders and the backend's
   `codegen_mem_addr_reg/imm()` take a missing base; `BEIGE_FLAT_BASE_JIT=0`). Test:
   `Test-Programs\p1e-hint\p1e-hint.img` (rigs `Work-Rigs\p1e-hint`: P55C, P III, K6, K6-2 on the AX59Pro).
-  Phase 3a (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 3a cold exits 2026-11-22.md`): the branch over a
+  Phase 3a (2026-11-22, `Reports\Dynarec Phase 3a cold exits 2026-11-22.md`): the branch over a
   Jcc/LOOP/JCXZ exit (MOV_IMM pc + JMP exit) is a branch over a cold region (`jcc_cold()` in codegen_ops_branch.c:
   UOP_TYPE_COLD instead of the order barrier), so only the exit stores the dirty registers and the path that goes
   on keeps them; only the one-branch shape qualifies (the two-branch JBE/JNBE/LOOPE forms and the NO_IMMEDIATES
   exit stay full write-backs). x86-64 only, `BEIGE_COLD_JCC=0` turns it off; jitstats counts it. Quake +5%.
-  Phase 4d (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 4d longer blocks 2026-11-22.md`): a block goes on
+  Phase 4d (2026-11-22, `Reports\Dynarec Phase 4d longer blocks 2026-11-22.md`): a block goes on
   through a taken Jcc (the 12 with an unroll form, not JO/JNO/JP/JNP) or JMP rel8/16/32 whose target is forward
   (or the next instruction) on the block's first page, instead of ending there (`codegen_can_continue()` in
   codegen_ops_helpers.h, `codegen_continue_note()`; the recompile loop in 386_dynarec.c clears the interpreter's
@@ -1795,7 +1795,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   blocks; room for one more instruction. Timing: `codegen_accumulate_continue()` (ACC_CONTINUE, replayed by the
   unrolling) times what follows as a new block: a Jcc takes back the not-taken credit, a JMP charges a block end.
   All backends; `BEIGE_LONG_BLOCKS=0` turns it off; jitstats counts it. Quake +3.5%, 6.0 -> 8.7 ins per block.
-  Phase 4a (2026-11-22, `F:\Claude\Beige\Reports\Dynarec Phase 4a link misses 2026-11-22.md`): every entry to
+  Phase 4a (2026-11-22, `Reports\Dynarec Phase 4a link misses 2026-11-22.md`): every entry to
   ring 3 empties readlookup2 (`flushmmucache_ring3()`), which made the link routine's translation check miss on
   ~58% of returns to C. `mem_xlat_gen` (mem.c) counts real invalidations (`clear_read_lookup()`,
   `mem_tlb_reset()`, every `mem_tlb_select()`), not ring 3's flush nor ring evictions; a link slot keeps it in
@@ -1804,18 +1804,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   readlookup2 check. Any new path that changes translations must empty the read table or bump
   `mem_xlat_gen` (`mem_xlat_bump()`). `BEIGE_LINK_XLAT_GEN=0` turns it off. Returns to C halved in Quake.
   Round 2: a two-page target's second page too (slot `two_page` 3, x86-64).
-  FDIV fast path (2026-11-22, `F:\Claude\Beige\Reports\Dynarec FDIV directed rounding 2026-11-22.md`):
+  FDIV fast path (2026-11-22, `Reports\Dynarec FDIV directed rounding 2026-11-22.md`):
   `x87_divide_fast()` (x87.c) also takes chop/up/down at 24 and 53 bits (q truncated to the precision, one unit
   less when q is on the grid and |x| < |q| by r's sign, one unit away when inexact in the rounding's direction);
   Quake's divides are 24-bit chop/up. `BEIGE_X87_DIV_DIRECTED=0` turns it off; `BEIGE_X87_DIV_CHECK=1` checks every
   fast divide against the software one (`x87_divide_soft()`) after a random self-test, logging mismatches.
-  Block cap (2026-11-22, `F:\Claude\Beige\Reports\Dynarec block cap 2026-11-22.md`): a block holds up to
+  Block cap (2026-11-22, `Reports\Dynarec block cap 2026-11-22.md`): a block holds up to
   `codegen_block_max_ins` = 100 guest instructions (was 50; `BEIGE_BLOCK_INS=1..255`; MAX_INSTRUCTION_COUNT 255 is
   only the table bound). UOP_NR_MAX is 8192 and a block also ends at CODEGEN_UOP_BLOCK_END (5120) uops, which keeps
   room for one more instruction and an unrolled loop: before, only the instruction count kept the IR from the fatal
   "Exceeded uOP max". Profiling: `BEIGE_PROFILE` attributes generated-code samples to guest blocks and names the
   shared routines; `tools/jit-block-report.py` reports them (capstone).
-  Cheaper link hop (2026-11-22, `F:\Claude\Beige\Reports\Dynarec cheaper link hop 2026-11-22.md`; x86-64 routine): a
+  Cheaper link hop (2026-11-22, `Reports\Dynarec cheaper link hop 2026-11-22.md`; x86-64 routine): a
   key the slot's set holds is taken where it is -- RBX points at the set's entry, RAX stays the exit's slot, only the
   set's order byte is written -- instead of the two 104-byte records trading places; a miss from there returns with
   the slot and `codegen_link_patch()`'s `link_set_keep()` makes the trade in C. With processors at the same time the
@@ -1824,7 +1824,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   two_page in one compare, two redundant TESTs gone from the time checks, and `codeblock_t`'s `used`/`runs_left`
   moved beside `link_gen` (asserted) so a hop touches one line of its target. Upstream's f0ea2dd02 (`cpu_events.irq`)
   and 8a1b98ea6 are not taken: Beige's per-processor `cpu_events` has no irq flag.
-  x87 blocks (2026-11-22, `F:\Claude\Beige\Reports\Dynarec x87 block cost 2026-11-22.md`): a wide DS/SS
+  x87 blocks (2026-11-22, `Reports\Dynarec x87 block cost 2026-11-22.md`): a wide DS/SS
   (`cpu_wide_status()`) also has `limit_low` 0, so compiled accesses through one test no limit (DOS extenders and
   Win9x DOS boxes: a base with a 4 GB limit); an x87 MXCSR run spans memory accesses and cold branches
   (`BEIGE_X87_RUN_MEM=0`); FROUND_S casts first (`BEIGE_FROUND_CAST=0`); and a memory access through the inline
@@ -1834,7 +1834,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   reuses). With it the access also keeps the cycle count and a static-TOP block's tags in their callee-saved host
   registers (`codegen_lazy_list_t::ik`: stored before the call when dirty, the cycle count loaded back after, as the
   call charges its own cycles); no measurable gain, kept for the fewer instructions. The fault floppy
-  `F:\Claude\Beige\Test-Programs\x87-pf` checks all this against the interpreter. `BEIGE_LAZY_FP=0` writes them back
+  `Test-Programs\x87-pf` checks all this against the interpreter. `BEIGE_LAZY_FP=0` writes them back
   at every access, as before. x86-64 only.
   Phases 3c and 3e (2026-11-28, branch `dynarec-p3c-5`; reports in the coordinator's `Reports\Dynarec Phase 3c-3g`,
   `Phase 4c 4e`, `Phase 5` of 2026-11-28). 3c: R12 is the seventh integer host register (last in
@@ -1846,10 +1846,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   and those checks, left around the slow path's C call and in the check's stub (`codegen_mem_slow_sse_leave/enter()`,
   `BEIGE_SSE_RUN_MEM=0`). Any new exit from a site with a lazy list must store `fp`/`ik` entries whose `store` is
   set (`codegen_lazy_kept_stores()`). Tests `Test-Programs\sse-mem`, `sse-gp` (compiled = interpreted). Tried and
-  dropped (no measurable effect, patches in `F:\Claude\Beige\Work-Rigs\dynarec`): refilling readlookup2 in
+  dropped (no measurable effect, patches in `Work-Rigs\dynarec`): refilling readlookup2 in
   `codegen_link_patch()` when the target has no entry (the refused patches cost no links), and taking the exit
   slot's block before `codeblock_hash[]` in the dispatcher (the hash line's miss moves to the block's).
-- Open upstream PRs 8917/8829, dynarec group (2026-12-02, `F:\Claude\Beige\Reports\Upstream open PRs 2026-12-02 dynarec.md`):
+- Open upstream PRs 8917/8829, dynarec group (2026-12-02, `Reports\Upstream open PRs 2026-12-02 dynarec.md`):
   blocks are found in a chained hash keyed by physical and linear address (`codeblock_chain[]`; `codeblock_tree_*()`
   keep their names), walked by the lock-free lookup inside its mark as the page trees were; `mem_flush_write_page()`
   visits only used write slots and returns early for a page none of the processor's entries may point to (slot and page
@@ -1858,7 +1858,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   It gave a page whose last block went its tracked write entries back as direct ones, and then a later write to
   that page could go through a direct entry with no dirty bit, while a block compiled on it again went on running
   over the changed bytes. That broke Windows 9x's run-time blit code, a #GP at CS 0427 in Explorer and 3DMark 99
-  on the AT3D and the SiS 6326 (`F:\Claude\Beige\Reports\GPF 0427 (AT3D, SiS 6326).md`); a page now stays tracked
+  on the AT3D and the SiS 6326 (`Reports\GPF 0427 (AT3D, SiS 6326).md`); a page now stays tracked
   until it is flushed. #AC is raised (CR0.AM + EFLAGS.AC, CPL 3 or V86) in the
   word/dword/qword helpers, which every misaligned access reaches, and while AC is armed the loop interprets
   (`CPU_AC_ARMED()` in `CACHE_ON`); a PSE-36 4 MB PDE with bits 21:17 set faults with RSVD. Code memory hands out its
@@ -1883,7 +1883,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   before deleting the rig (if `unmount` hangs, end its `userlandfs_server sshfs`). beta6 can lose pages of a file
   while it is written (zeros, no error but "Resource busy" in the syslog): `haiku-vm-build.sh` watches for it and
   builds those files again. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
-  only on a Haiku rebuilt with `F:\Claude\Beige\Docs\doc\haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
+  only on a Haiku rebuilt with `Docs\doc\haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
   and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; releases: `tools/haiku-release.sh`); `tools/haiku-package.sh`
   runs inside it. Icon: `src/haiku/Beige.rdef`, traced from the 32x32 PNG by `src/haiku/png2hvif.py`.
@@ -1902,7 +1902,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   COPYING) and writes `BUILD.txt` (build number, commit).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige v0.3". It is read from the environment on every build, so the next build without it
-  is a development build again. A release (owner, 2026-12-22; `F:\Claude\Beige\Docs\Markdown\RELEASING.md` is the runbook, follow it
+  is a development build again. A release (owner, 2026-12-22; `Docs\Markdown\RELEASING.md` is the runbook, follow it
   whenever the owner asks for a release): `tools/release.sh prepare|check|build|publish N`. It tags `release-N` and
   `v<version>` (what development builds count from), pushes them with `master` (only when the owner
   says so), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,
@@ -1914,17 +1914,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `tools/haiku-release-job.sh` runs in its WSL and builds in the beta6 VM). All carry build number B+1. No self-hosted
   runner and no WarpBuild any more: a public repository must not have self-hosted runners. Up to 0.3 it also built
   Windows ARM64, Linux arm64, Intel macOS and Beige ISP; those jobs are in release.yml's history if wanted again.
-  Beige ISP has its own releases (BeigeEmu/Beige-ISP). `F:\Claude\Beige\Versions\Release-N` keeps the packages, notes
+  Beige ISP has its own releases (BeigeEmu/Beige-ISP). `Versions\Release-N` keeps the packages, notes
   and build number (never overwritten). The website's What's new page (`website/whats-new.html`) gets an article per release.
   `tools/make-release.sh N` still makes a local Windows-only release.
 - Building on the second PC (owner, 2026-12-22): `tools/build-on-server.sh [branch|commit]`, in any checkout, builds a
   static Windows development build on the server over ssh (host `server`) and brings back
-  `F:\Claude\Beige\Builds\server\<label>\src\Beige.exe`, with `BUILD.txt` beside it. Without an argument it takes the
+  `Builds\server\<label>\src\Beige.exe`, with `BUILD.txt` beside it. Without an argument it takes the
   checkout as it is, uncommitted changes included (`git add` new files first). The code goes as a git bundle: nothing
   goes to GitHub. The server keeps a worktree per label (`Worktrees\srv-<label>`), so the next build is incremental;
   `-r` removes it, `-c` builds from nothing, `-g` uses the gate for parallel builds, `-l` names the build.
   `tools/build-on-server-job.sh` is the server's half. No BeigeEmu repository uses self-hosted runners (Beige since that day, Beige ISP since 2026-12-25).
-- Datasheet "shared gaps" (2026-11-02; `F:\Claude\Beige\Info\Datasheet review - Beige.md`). New
+- Datasheet "shared gaps" (2026-11-02; `Info\Datasheet review - Beige.md`). New
   options, all off/old behaviour by default: `[Machine] cpu_pentium_f00f` (LOCK CMPXCHG8B reg hangs
   the bus, `cpu_bus_hung`; Intel Pentium/MMX/OverDrives only), the serial mice's "pnp" (PnP COM ID,
   DSR follows DTR; `beige/serial_pnp.h`, shared with `modem_pnp_string()`), the printers' IEEE 1284
@@ -2121,7 +2121,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     logs reads too. RIVA 128: RAMRO entries per envytools' rnndb (`nv1_pfifo.xml`, local zip in
     Specs\Video\NVIDIA), one reason each (0 FREE write, 5 reserved, then 1/2/3; the order is inferred,
     "caught lying" not modelled); reading an NV_USER method leaves an illegal-access read entry, returns 0.
-  - NVIDIA GeForce 256 (NV10, 2026-11-21; plan and phases in `F:\Claude\Beige\Reports\GeForce 256 (NV10) AGP
+  - NVIDIA GeForce 256 (NV10, 2026-11-21; plan and phases in `Reports\GeForce 256 (NV10) AGP
     emulation investigation 2026-11-21.md`): `NV4_CHIP_NV10` in the TNT code: the BIOS, DOS and NVIDIA's Windows
     2D/DirectDraw driver, its video overlay, (phase 3) pre-transformed Celsius 3D and the tile regions. Cards `nv10_geforce256_agp`
     (10DE:0100, SDR: Leadtek WinFast V03.02.2000 (default), ABIT Siluro, ELSA ERAZOR X 7.06 ASN/PSN -- the PSN
@@ -2383,7 +2383,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `vid_vinput.c`), chosen in Settings > Other peripherals > Capture (`capture_card` in `[Other
     peripherals]`, PCI, one per machine, `vid_capture.c`); Brooktree's 1998 VxD crashes on a shared IRQ;
     `ENABLE_BT848_LOG`.
-  - TV boards (2026-12-08, branch `tv-cards`; `F:\Claude\Beige\Reports\TV capture cards - PCTV Pro, WinTV PCI,
+  - TV boards (2026-12-08, branch `tv-cards`; `Reports\TV capture cards - PCTV Pro, WinTV PCI,
     WinTV-Celebrity plan.md`): Hauppauge WinTV-PCI 60124 (Bt848, FI1216, MSP 3400C, Hauppauge's tagged EEPROM),
     miro PCTV (Bt848, Temic 4002 FH5), Pinnacle PCTV Pro boards 4.0 (878A, FM1216/I) and 2.1 (878A, TSA5523 at
     C0h), both MSP 3451G and FM. Parts: `vid_tvtuner.c` (PLL tuners: divider/control/ports, POR/FL/AFC status),
@@ -2393,7 +2393,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `beige-input`; FM stations only in 87.5-108.0 MHz: one outside is placed in the band, unplaced ones go from 87.5 MHz in 0.4 MHz steps), `vid_vinput.c` sources (sources count their users) and `vid_vinput_media.c` (FFmpeg:
     files and folders broadcast by emulated time, streams and `dshow:`/`v4l2:` devices live, letterbox to 4:3,
     interlaced pictures scaled field by field, two audio tracks = bilingual; a sound-only source -- a radio
-    station -- runs on the sound's clock). FFmpeg is a minimal static build in `F:\Claude\Beige\Deps\ffmpeg-min`
+    station -- runs on the sound's clock). FFmpeg is a minimal static build in `Deps\ffmpeg-min`
     (`tools/build-ffmpeg-min.sh`, NASM from MSYS2), linked by full path with `-DFFMPEG_ROOT=...`; without it
     channels get the built-in sources. GPIO straps: Pinnacle's tuner code on GPIO 15:10 (`pctvReadTunerCode`).
     Audio-out (`bt_aout_*`): the MSP's loudspeaker output, the miro's 4052 (GPIO 3:0), the PCTV Pro's switch
@@ -2414,7 +2414,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     sound's clock (`vinput_media_picture_off()`), so the tuner's sound stays with a composite picture. PCTV
     Vision never changes MUXSEL (its Video input setting is saved, IFORM stays 53h). `BEIGE_TV_LOG=1..4`,
     `BEIGE_I2C_TRACE=<bus>`.
-    Prolink PixelView PlayTV Pro (2026-12-08, branch `tv-playtv`; `F:\Claude\Beige\Reports\TV capture - PixelView
+    Prolink PixelView PlayTV Pro (2026-12-08, branch `tv-playtv`; `Reports\TV capture - PixelView
     PlayTV 2026-12-08.md`): PV-BT878P+ rev. 9B-9D, 878A, subsystem 1554:4011 (bttv's PV_BT878P_9B), FM1216 at
     C2h, no MSP; a HEF4052 on GPIO 1:0 (0 the tuner's FM, 1 TV sound mono, 2 the stereo decoder, 3 audio-in),
     GPIO 3 its inhibit (mute), undriven = inhibited -- Prolink's TSCTVFM.INI (GPOE 3Fh, FM data 0, mute 8). The
@@ -2427,7 +2427,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (+-40 kHz), 3 / 4 with the tuner 40-125 / >125 kHz below it, 1 / 0 above it, 0 with no carrier -- as
     GRAPPLER's scan hill-climbs and PIXELFM's seek tables expect; the Pinnacle and Hauppauge scans only want
     2 on the channel's frequency (PCTV Radio's autoscan: 60 s per station, see above).
-    More Bt848/878 boards (2026-12-08/09, branch `bt8xx`; `F:\Claude\Beige\Reports\TV capture - Bt8xx boards
+    More Bt848/878 boards (2026-12-08/09, branch `bt8xx`; `Reports\TV capture - Bt8xx boards
     2026-12-08.md`, the board list with sources): `bt_boards[]` [6]-[18], each a capture card choice -- ATI TV
     Wonder (1002:0001, NTSC) and VE (1002:0003, PAL B/G), AVerMedia AVerTV98 (Bt848), AVerTV Stereo /
     TVCapture 98 (1461:0002), AVerTV Studio / TVPhone 98 (1461:0001, FM), Hauppauge WinCast/TV (Bt848, tagged
@@ -2459,7 +2459,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     The FM12x6's radio output is stereo on every Bt848 board (`tvtuner_fm_stereo_out()`), mono when the program sets
     ports bits 1:0 to 10 (PIXELFM 4.10's Mono writes A6h, Stereo A5h; `tvtuner_fm_mono()`, which bit counts is inferred).
     Test source `Work-Rigs\bt8xx\media\stereo-lr.wav` (440 Hz left, 880 Hz right).
-  - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `F:\Claude\Beige\Reports\WinTV-Celebrity
+  - Hauppauge WinTV-Celebrity (2026-12-08, branches `wintv-celebrity`, `celebrity-2`; `Reports\WinTV-Celebrity
     emulation 2026-12-08.md`, the VxP500 register map with confidence): ISA, I/O 51Ch (base-6/-5 the Bt812's
     parallel MPU port, base-2/-1 board latches and ID, base+0/+1 the VxP500 index/data), AuraVision VxP500
     window controller and VRAM frame buffer (no data book exists: registers recovered from PCVID32.DLL), Bt812
@@ -2478,7 +2478,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     detection, tuning, overlay, freeze, BMP save and load, sources, sound, zoom. prism383 (Win3.1) is for the
     SAA7191 boards, not this one. `vid_tvtuner.c`: dividers sent after CB/PB (Hauppauge's DLL tuning down)
     are taken.
-  - Hauppauge WinTV-Prism (2026-12-09, branches `prism`, `prism2`, `prism3`, `prism4`; `F:\Claude\Beige\Reports\WinTV-Prism 2026-12-08.md`):
+  - Hauppauge WinTV-Prism (2026-12-09, branches `prism`, `prism2`, `prism3`, `prism4`; `Reports\WinTV-Prism 2026-12-08.md`):
     in `vid_wintv_celebrity.c` (`wintv_prism`, `dev->prism`), ISA, AuraVision VxP202 with a 16-bit index at
     base+0/1 and data at base+2 (index 7FFFh the word port for host reads), SAA7151B decoder (0Ch bits 6:5
     the source mux, 0Eh bit 2 Y/C), SAA5246A teletext (I2C 22h, `prism_ttx_*`: R0-R11 from a subaddress with
@@ -2503,7 +2503,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (Europa-5/16/22/37) and shows the channels; nothing PAL-specific needed fixing. A copy while frozen is a
     new frame, as the DLL wants it: its capture (9:0000h) unfreezes (7:019Ch, 38h bit 3), reads, then
     freezes again. The old "Fenster X 5532" was C7h reading 0 (C7h - 4 = FFFCh = 65532, clipped).
-  - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `F:\Claude\Beige\Reports\FlyVideo 3000 and WinTV-Prism
+  - LifeView FlyVideo 3000 (2026-12-08, branch `tvnew`; `Reports\FlyVideo 3000 and WinTV-Prism
     2026-12-08.md`): Philips SAA7134 (`vid_saa7134.c`, `flyvideo3000`, PCI 1131:7134, subsystem 5168:0138 from
     its EEPROM), the register map from Linux's saa7134 driver (the data sheet has none). Scaler tasks A/B with
     the RGB/YUV/planar formats into page-tabled DMA, the I2C master, GPIO, tuner (FI1216MK2/FM1216/FI1236),
@@ -2540,7 +2540,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `dsprobe ntsc cc route=1`: 0 dropped, captions on the composite input, clean stops. PAL rechecked after it (2026-12-10, fly6): Teletext 1.3 shows the built-in pages and a .t42, two viewer start/stops and a clean shutdown, `dsprobe pal vbidump route=1` 0 dropped. Tuning: the WDM tuner never programs the
     tuner (no I2C to C2h), so dsprobe tests use the composite input (`route=1`) with `beige-captions` on it; the
     decoder runs NTSC only with the driver's Decoder `Preferred Video Standard` = 1 in the registry.
-  - ATI All-in-Wonder (2026-12-08, branch `aiw`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 2026-12-08.md`):
+  - ATI All-in-Wonder (2026-12-08, branch `aiw`; `Reports\ATI All-in-Wonder 2026-12-08.md`):
     `vid_ati_aiw.c`, two new cards, `mach64_rage2_aiw` (3D Rage II+DVD, PCI) and `mach64_ragepro_aiw` (Rage Pro
     PCI with a multimedia table patched into the Rage Pro BIOS, `ati_aiw_patch_bios()`); the other Mach64s are
     untouched. Bt829 (Pro: Bt829B) at 8Ah and the tuner at C6h on the DDC bus (FI1236 NTSC on the Rage II card,
@@ -2568,8 +2568,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     interleave; BM descriptors have no stride. So the half picture is ATI's driver with the Overlay Mixer's
     interleaved video port, on a real card too: the emulation is left as it is), and the
     SB16 records only the host's input, so the TV sound is not in the AVI. ATI-TV 5.2 refuses the 4.12 driver.
-  - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
-    `F:\Claude\Beige\Docs\doc\hardware\ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
+  - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `Reports\ATI All-in-Wonder 128 Pro.md`;
+    `Docs\doc\hardware\ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
     `rage128_t` (`board_read/write`, `board_xstrap` = CONFIG_XSTRAP bit 12, `board_irq`, `cap_flip_buf`,
     `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
     `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
@@ -2603,7 +2603,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     phase. The recorded lines are no longer black. Open: the recorded frame is the top half of the picture --
     the driver programs a 320x480 weave and copies 153600 bytes (320x240) of it. ATIDVCR.DLL exits when it finds a debugger (IsDebuggerPresent, SoftICE's BCHK
     int 3, VTUNE.EXE), so SoftICE cannot be used with MMC's TV.
-  - VBI data, teletext and captions (2026-12-09, branch `ttx`; `F:\Claude\Beige\Reports\Teletext and captions
+  - VBI data, teletext and captions (2026-12-09, branch `ttx`; `Reports\Teletext and captions
     2026-12-09.md`): `vid_vbi.c`/`vid_vbi.h`. Every source with a picture (`vinput_src_open()`: bars, test card,
     raw, FFmpeg; not blue/black/snow) carries a `vbi_svc_t`: on 625-line ports built-in World System Teletext
     (level 1, serial mode, pages 100-105 and 200, header with the channel name and host time; 12 packets a field
@@ -2651,7 +2651,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     for any kernel-mode consumer (the WST Codec, or MSTEE alone via dsprobe `teegrab`), although the pin is in RUN
     with 8 x 34000-byte framing. It writes no VBI register and polls no status bit. The same driver and emulation
     run kernel VBI on 525 lines (Tee -> CC Decoder) and 625-line VBI into user mode.
-  - Video-port decoders (2026-12-08, branch `tv-inputs`; `F:\Claude\Beige\Reports\TV inputs on video cards
+  - Video-port decoders (2026-12-08, branch `tv-inputs`; `Reports\TV inputs on video cards
     2026-12-08.md`): `vid_tv_i2c.c` models the Philips SAA7110A/7111/7111A/7113 (`saa711x_*`, option macro
     `SAA711X_DECODER_CONFIG`, key `vin_decoder`, default none) from their data sheets: status from the port's
     source (lock, field rate, CODE), MODE input callback, OEYC; with one, a card's port takes fields only while
@@ -2750,7 +2750,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     025h) and S-Video (026h + FP 020h 040h) lock, sound per station NICAM two-language / NICAM stereo / FM mono /
     none. Open: the same VPE INVALIDPARAMS; 3dfx's TV application not run; the NTSC board's MSP is probably a
     34x0G (3dfx writes STANDARD SELECT 0020h/0021h/0030h/0040h, codes the 34x5D does not have).
-  - Matrox Rainbow Runner G-series (2026-12-08, branch `rrg`; `F:\Claude\Beige\Reports\Matrox Rainbow Runner G
+  - Matrox Rainbow Runner G-series (2026-12-08, branch `rrg`; `Reports\Matrox Rainbow Runner G
     2026-12-08.md`): the G100/G200's video-in port and CODEC interface (`vid_mga_rrg.c`, `vid_mga_rrg.h`; MGABASE1
     3E00h-3E5Fh, hooked first in `mystique_ctrl_read_b/write_b`):
     VINCTL0/1 windows (vincap, vinpitch x 4 pixels, vinbypass = 4:2:2 as is, else RGB 565), VINADDR0/1, VINNEXTWIN,
@@ -2863,7 +2863,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     recompiler compiles a few SSE instructions (see "Recompiler SSE/SSE2" above) and calls the handlers for the rest,
     `opcode_0f_modrm_sse` in `codegen.c` decoding the ModR/M; serial number leaf 3 on the P III, off by BBL_CR_CTL bit 21). Checked bit for bit against the
     host with a 109-form test floppy, in Win98 SE and Win2000 (`Test-Programs\new-devices\pentium3\sse-test`).
-  - Pentium 4 (2026-11-14, branch `pentium4-845`; `F:\Claude\Beige\Reports\Pentium 4 and Intel 845 2026-11-14.md`):
+  - Pentium 4 (2026-11-14, branch `pentium4-845`; `Reports\Pentium 4 and Intel 845 2026-11-14.md`):
     `CPU_PENTIUM4`, the Willamette in the mPGA478 (`CPU_PKG_SOCKET478`, bit 31; D0 0F12h, 1.4-2.0 GHz, family
     `pentium4_willamette`; plus 0.6 and 0.8 GHz, 6x and 8x parts Intel never sold, added 2026-12-11 at the owner's
     request: the P4B's BIOS 1013 POSTs both and Linux 6.6 runs on them). CPUID: SSE2, CLFSH, DS, ACPI, SS, TM, brand index 8, leaf 2 665B5001h/007A7000h, the
@@ -2968,7 +2968,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     saved. Open: Win2000 (needs 8086:244B in CriticalDeviceDatabase), CUSL2-C sound (no ICH2 SoundMAX
     driver in the library), the J815EPDA's 800 MHz CPU shown as "533E MHz".
     ICH2 completed against its datasheet (290687-002) and spec update (2026-12-14, branch `ich2-complete`; report
-    `F:\Claude\Beige\Reports\ICH2 completion 2026-12-14.md`): revision 05h (B5); write masks and reserved
+    `Reports\ICH2 completion 2026-12-14.md`): revision 05h (B5); write masks and reserved
     offsets for every function (LPC, IDE, SMBus, both UHCIs, AC'97, the hub-to-PCI bridge); RTC 72h/76h always
     decoded, 74h/76h the standard bank or upper bank by RTC_CONF U128E (`nvr_at_set_upper_alias()`; also right on the
     PIIX4/ALi now); GPIO masks, defaults and resume-well bits kept across an S3 wake; BIOS_CNTL BLE gives TCO
@@ -2983,7 +2983,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     by the LPC decode, SB16/MSS, MIDI, AdLib, KBC), monitors 4-7 (C4h-CDh, base + 4-bit mask), DEVMON_STS and the
     bus trackers 4Ch-4Eh. The CUSL2-C's Award BIOS turns PERIODIC_EN on and DEVACT_STS fills (102Fh in DOS). Tests:
     `tests/acpi` (TCO causes, SWSMI rate, device traps, GPIs, PIRQ activity, soft off).
-    The rest (2026-12-15, branch `ich2-rest`; report `F:\Claude\Beige\Reports\ICH2 remaining items 2026-12-15.md`):
+    The rest (2026-12-15, branch `ich2-rest`; report `Reports\ICH2 remaining items 2026-12-15.md`):
     GPIs set GPE1_STS (high-active, GPI_INV inverts; only pins in GPIO mode with IO_SEL input; a status bit stays set
     while its input is active), routed by GPI_ROUT to SMI#/SCI; a board drives a pin with automation/debug_cmd
     `acpi gpi <n> <0|1>`. DEVACT_STS PIRQ bits 9:6 from `pci_pirq_activity_hook`. GEN_CNTL D1h: IRQ1LEN/IRQ12LEN
@@ -3004,7 +3004,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     through an edited INF: Code 10). Windows 2000 on the 815EP boards: neither BIOS builds a MADT, so a disk with the ACPI APIC HAL
     halts in early boot as a real board would; with `/HAL=halacpi.dll` (ACPI PIC) the P4B's disk boots to the
     desktop on the M6TSL.
-    Intel 810 (2026-12-15, branch `i810`; report `F:\Claude\Beige\Reports\i810 chipset 2026-12-15.md`; datasheets in
+    Intel 810 (2026-12-15, branch `i810`; report `Reports\i810 chipset 2026-12-15.md`; datasheets in
     `Info\Specs\Chipsets\Intel`: 290656/290659, 290676/290694, 290655/290677): the 82810, 82810-DC100 and 82810E GMCH
     in `intel_i815.c` (`GMCH_IS_810`; RID 03h, device 0 only, PAMR in 16 KB steps with the D8/CD holes, GMS below
     TSEG), the DC100's 4 MB display cache in `vid_intel_i81x.c` (`i810dc_gfx_device`: GTT type 01, the GR10 window,
@@ -3018,7 +3018,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     Boards: MSI MS-6178 (`ms6178`, 82810-DC100, Award 2.1) and Gainward 3IWM-E (`3iwme`, 82810E, Award V1.2/V1.1),
     W83627HF, on-board AC'97; slots from their `$PIR`. Verified: Win98 SE with Intel i81x 4.13 (1024x768, DxDiag
     D3D7/8/9 on the DC100), Win2000 SP4 with Intel 6.13 (ACPI HAL; power button to S5, Stand by enters S3).
-    S3 resume works on the 3IWM-E since 2026-12-18 (branch `s3-prefetch`; report `F:\Claude\Beige\Reports\S3 resume
+    S3 resume works on the 3IWM-E since 2026-12-18 (branch `s3-prefetch`; report `Reports\S3 resume
     prefetch line 2026-12-18.md`): Award's replay writes PAMR 51h from inside the routine it runs and relies on the
     P6 having prefetched the `ret` after the `out`, then on the code it returns to coming from shadow DRAM. The CPU
     core models that (`mem_prefetch_hold_*` in mem.c, armed by io.c's `outb/outw/outl` when the write recalculated
@@ -3052,11 +3052,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     runs. `BEIGE_PC87366_LOG=1` logs every access. The BIOS hides the ICH2's SMBus (FUNC_DIS F2h bit 3) with
     SMB_FOR_BIOS (F3h bit 0) and keeps using it at 5000h ("Verifying DMI Pool Data" polled it for ever):
     `intel_ich2.c` now keeps the SMBus I/O decoded in that case (`ich2_smbus_remap()`), as the datasheet has it.
-    Verified (rig `F:\Claude\Beige\Work-Rigs\i810\m6tsl`, Cirrus GD5446 PCI): Tiny Core 15 (COM1, LPT with `lp`
+    Verified (rig `Work-Rigs\i810\m6tsl`, Cirrus GD5446 PCI): Tiny Core 15 (COM1, LPT with `lp`
     loaded, floppy read/write, PS/2 wheel mouse, keyboard) and the "Windows 98 SE 2" image to its 1024x768
     desktop -- after its new-hardware wizards are let run (Next/Finish); cancelling them left the ICH2 IDE with
     PCICMD 0 and Windows polling 1F7h in the BIOS's INT 13h for ever. Report:
-    `F:\Claude\Beige\Reports\m6tsl board bring-up 2026-11-14.md`.
+    `Reports\m6tsl board bring-up 2026-11-14.md`.
   - Test guests: the "Windows 98 SE 2" source image already has six TCP/IP-bound adapters (a new NIC needs
     old ones removed); the MS-DOS and WfW 3.11 images use the US keyboard layout, not PT.
   - Intel 810/815 graphics (`vid_intel_i81x.c`, `vid_intel_i81x_3d.c`; devices `i815_gfx`, `i810_gfx`,
@@ -3112,7 +3112,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     `force_old_addr`, and Intel's driver leaves them clear (rows showed memory 32/64/96 KB lower).
     debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
     GFXBLOCK type (reserved). Rig `Work-Rigs\i810\m6tsl-gfx`;
-    report `F:\Claude\Beige\Reports\i815 graphics 2026-11-14.md`.
+    report `Reports\i815 graphics 2026-11-14.md`.
   - 3dfx Voodoo 3D on the host GPU (2026-12-04, branch `vk-voodoo`; `vid_voodoo_gpu.c`, `vid_voodoo_gpu.h`): option
     "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; `VOODOO_GPU=1`) on the Voodoo Graphics, Voodoo 2, Rush,
     Banshee and Voodoo3 configs (also the Alliance ProMotion + Rush). It forces one render thread and no odd/even
@@ -3144,7 +3144,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     2048+ batches, none on the CPU; Voodoo3 3000 873 K, none on the CPU; Rush (AT25, 640x480: 800x600 does not fit
     its 4 MB beside the desktop) 7.43 M, none on the CPU. The AGP Banshee's options were never read before
     1857702e9: upstream's migration renamed its section `[3dfx Voodoo Banshee]` (its own name) to `[3Dfx Voodoo
-    Banshee]` at every load; it goes the other way now. Report `F:\Claude\Beige\Reports\Vulkan ports\voodoo.md`.
+    Banshee]` at every load; it goes the other way now. Report `Reports\Vulkan ports\voodoo.md`.
 - **Intel 740** (`src/video/vid_intel_i740.c`, `intel_i740_agp`, "Intel 740", 2026-11-23, second stage; third and
   fourth stages 2026-11-28, branches `i740-stage3`/`i740-stage4`): the AGP
   card (8086:7800, revision 21h = A2, subsystem 8086:0100), 2/4/8 MB (default 8) in one DRAM row (8 MB = 16 Mbit
@@ -3307,8 +3307,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   The S220 BIOS shows its size as one digit (8 MB reads "0 MB"). debug_cmd `dev trace N` traces the
   RISC (fill and tri with their registers), `dev io N` logs host register writes. Rigs
   `Work-Rigs\verite-v2x00\w98-v2200` and `w98-v2100`; report
-  `F:\Claude\Beige\Reports\Verite V2x00 port 2026-11-20.md`.
-  2026-11-21 (`F:\Claude\Beige\Reports\Verite V2x00 tests 2026-11-21.md`): FFE00704h bit 0 (66 MHz) is the
+  `Reports\Verite V2x00 port 2026-11-20.md`.
+  2026-11-21 (`Reports\Verite V2x00 tests 2026-11-21.md`): FFE00704h bit 0 (66 MHz) is the
   board's register E4h and sets config status bit 5 (the QDI BIOS leaves it clear); the log names each `tri`
   type the first time it is drawn. Forsaken, Incoming, Final Reality (all tests, "Visual appearance 100%") and
   GLQuake through the driver's VERITEGL.DLL (as its opengl32.dll; the RISC's `tri` draws the world) run right;
@@ -3316,7 +3316,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   DOS: VBE 2.0 reports 8 MB, VIDSPEED sets and writes every VESA mode up to 1280x1024x16. The AGP card
   (rig `w98-v2200-agp`, bus 1 behind the MVP3's bridge) is found and installed by Windows and runs Direct3D
   as the PCI card does.
-  Video input (2026-11-21, later; `F:\Claude\Beige\Reports\Verite V2200 video input 2026-11-21.md`): the V2200
+  Video input (2026-11-21, later; `Reports\Verite V2200 video input 2026-11-21.md`): the V2200
   cards' option "Video capture decoder" = ITT VPX 3225D (`video_decoder` 1, with the `vid_vinput.c` options
   `vin_source`/`vin_standard`/`vin_file`) puts `src/video/vid_vpx3225.c` (Micronas VPX 3225D, data sheet
   6251-432-2PD, `Info\Specs\Need Sorting\vpx322xd.pdf`) on the DDC lines at 86h, as on the Hercules Thriller 3D,
@@ -3361,7 +3361,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   from the Have Disk dialog hangs, so no Rendition NT4 driver was installed (`Driver ISOs\Rendition Verite
   NT4 drivers (...).iso` holds S220 1381.0101, Thriller 3D 0.65.5127 and the 3D Blaster PCI's).
 - Creative 3D Blaster PCI, CT6240 (2026-12-14, branch `verite-ct6240`, upstream PR 9693 on Beige's own Verite;
-  `creative_ct6240`, 4 MB V1000, PCI 1163:0001 revision 3; report `F:\Claude\Beige\Reports\Creative 3D Blaster PCI CT6240
+  `creative_ct6240`, 4 MB V1000, PCI 1163:0001 revision 3; report `Reports\Creative 3D Blaster PCI CT6240
   port 2026-12-14.md`). ROM `video/creative_ct6240/ct6240-cgl-rev3.rom`, upstream's 128 KB paired image (SHA-256
   a382436e...), rebuilt byte for byte by `tools/rendition/creative_cgl/creative_cgl.py --option-rom` from Creative's
   1.10.03P3 rev >= 3 option ROM (`BIOS\VGA\Rendition\Verite V1000 (Creative 3D Blaster PCI)`): the x86 BIOS in its
@@ -3376,7 +3376,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 - IGS CyberPro 2000 (2026-11-22, `src/video/vid_igs_cyberpro.c`, `cyberpro2000_pci`, PCI 10EA:2000, 1/2/4 MB,
   default 2): ExpertColor BIOS 2.01 (`roms/video/igs/cyberpro2000_expertcolor_v201.vbi`). No CyberPro 2000
   datasheet exists; the registers come from the CyberPro2010 programmer's guide (the 2010 has a 2000 mode),
-  Linux cyber2000fb and the NetWinder XFree86/svgalib drivers (`F:\Claude\Beige\Info\Specs\Video\IGS`), and what the
+  Linux cyber2000fb and the NetWinder XFree86/svgalib drivers (`Info\Specs\Video\IGS`), and what the
   BIOS and drivers were seen to need. Extended registers are 3CE/3CF index 10h and up; 40h-4Fh are banked by
   FAh; B0h-B2h with BFh bit 0 are the "XB" page, B0h there the DDC port (bits 0/4 pull SCL/SDA low, 2/6 read
   them; the shared DDC monitor). Chip ID 91h-93h = A1/07/00 (2010: 08). The 16 MB BAR0 holds the frame buffer
@@ -3459,7 +3459,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   EFh bit 7 (undefined in the 2010 guide) is IGA2K.DRV's "video window in use" semaphore, plain storage: set when
   it hands out the overlay (segment 1, CC90h), cleared on release (D090h); neither the BIOS (cold or warm) nor
   Windows 95's CPU-only restart touches it, so a semaphore left set stays set until power-off, as on a real board.
-  Reports: `F:\Claude\Beige\Reports\CyberPro 2000 emulation 2026-11-22.md`, `...\CyberPro 2000 - second stage
+  Reports: `Reports\CyberPro 2000 emulation 2026-11-22.md`, `...\CyberPro 2000 - second stage
   2026-11-27.md`, `...\CyberPro 2000 depth change and overlay flag 2026-12-03.md`.
 - Cirrus Logic Laguna (2026-11-23, first stage; `src/video/vid_cl_gd546x.c`, not the 54xx code): CL-GD5464
   (`cl_gd5464_pci`, 1013:00D4; BIOSes CL 1.63a default, CL 1.45a 5934-1, DSystems Wizard 3D 1.44a) and CL-GD5465
@@ -3518,7 +3518,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   merged master DxDiag reports DirectDraw enabled from the start (the first stage's "Disabled" was most likely
   DxDiag's own bypass after an earlier hang); its test hung only because display lists did not run. Rig `Work-Rigs\laguna\lag-w98` (was `laguna-gd546x\laguna-w98`)
   (screenshots in `stage2-shots`). `BEIGE_LAGUNA_LOG=1..4`, debug_cmd `dev log N` / `dev state`. Reports:
-  `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - first stage 2026-11-23.md` and `... - second stage 2026-11-23.md`.
+  `Reports\Cirrus Laguna GD546x - first stage 2026-11-23.md` and `... - second stage 2026-11-23.md`.
   Third stage (2026-11-27, branch `laguna-stage3`): TLUT_LOAD 9Ch (index 31:24, RGB 23:0, as CLVMD3D.DLL
   writes it; B0h bit 3 toggled around loads, meaning unknown) and TX_CTL0 Texel_Lookup_En/offset; Fil_Tex_En
   (5464: the HRM's quarter-texel merge; 5465: bilinear -- its driver also sets TX_CTL0 bit 23 and TX_CTL2
@@ -3544,7 +3544,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   overlay CreateSurface gets DDERR_CURRENTLYNOTAVAIL (CLGDD32 b00bd7ba's window-in-use check). Not done: the
   overlay/video windows, mipmaps, the TextureJet levels, palettized textures in a guest (no TLUT user found),
   NT4. Rigs `Work-Rigs\laguna\lag-w98` (5465 AGP), `lag-w98-64` (5464 PCI), `lag-nt4`, `lag-post`; shots in
-  `Work-Rigs\laguna\stage3-shots`. Report: `F:\Claude\Beige\Reports\Cirrus Laguna GD546x - third stage 2026-11-27.md`.
+  `Work-Rigs\laguna\stage3-shots`. Report: `Reports\Cirrus Laguna GD546x - third stage 2026-11-27.md`.
   Fourth stage (2026-11-28, branch `laguna-stage4`): the 5465's register BAR is 64 KB (its NT4 miniport maps
   40 KB; with 32 KB its VideoPortVerifyAccessRanges failed and NT stayed on VGA) and MMIO 8000h-8FFFh holds the
   video windows (window n at 8000h + 100h n, CLGDD32.DLL's register use; meanings inferred from its UpdateOverlay
@@ -3607,7 +3607,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Solitaire, Clock, DOS box full screen/window and back); the TLUT, first used by a guest: Forsaken (HW exe,
   Select Texture Format: 8-bit palettized) draws its menus and levels through TX_CTL0 mode 2 with
   Texel_Lookup_En like its 5550 and software renderers. `dev state` counts TLUT loads and textured primitives
-  by texel mode. Report: `F:\Claude\Beige\Reports\Cirrus Laguna follow-up 2026-12-03.md`; shots in
+  by texel mode. Report: `Reports\Cirrus Laguna follow-up 2026-12-03.md`; shots in
   `Work-Rigs\laguna\followup-shots`.
   Shared edges (2026-12-03, branch `laguna-shared-edges`): WIDTH1/WIDTH2 count pixels, 1.0 being one (the SRM's
   sample code keeps WIDTH1_3D at 1.0, "reset initial width back to 1"): a span covers X .. X + W - 1, pixels
@@ -3616,7 +3616,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Edge Disable on every one, so each pixel is drawn once (Forsaken's 320x200 intro mesh and its level frames:
   64000 pixels, none twice, no holes). An edge disable drops a pixel, the interpolators still step through it.
   The old span, one pixel wider, drew every shared edge twice: the light lines in Forsaken's intro videos,
-  which it draws with fixed alpha 255/255 (additive). Report: `F:\Claude\Beige\Reports\Cirrus Laguna shared
+  which it draws with fixed alpha 255/255 (additive). Report: `Reports\Cirrus Laguna shared
   edges 2026-12-03.md`.
   GPU lane (2026-12-05, branch `vk-laguna3d`): device option `gpu_raster`, "Draw 3D on the host GPU (Vulkan)", off
   by default, on the 5464/5465 (`LAGUNA_GPU=1/0` overrides it). `laguna_3d_draw()` now only sets a primitive up into
@@ -3637,7 +3637,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Laguna.Gpu3D (`tests/video/laguna_3d_gpu_test.c`: random primitives on a CPU and a GPU card, compared at every
   flush). 3DMark 99 Max on the 5465 (Win98 SE, 800x600x16) with the lane and the verifier: 305836 batches on the
   GPU, none differed, 3131 3DMarks (3129 on the CPU). The lane is synchronous (one batch in flight, the drawn lines
-  read back each time): correct, not faster. Report: `F:\Claude\Beige\Reports\Vulkan ports\laguna3d.md`.
+  read back each time): correct, not faster. Report: `Reports\Vulkan ports\laguna3d.md`.
   Remaining items (2026-12-13, branch `laguna-1213`): auto-BitBLT headers per the 5465 TRM's table 14-5 -- the
   5462's is 56 bytes (14 dwords), LNCNTL first (bit 8 resize, bit 9 chain, 6:4 its one format), the 5464's layout
   without the chroma words; X values are converted by the resize formats only in a resize header, else by CONTROL's
@@ -3649,10 +3649,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   03000000 / 08000000 / 07000000 at 4 / 0 / 9). TX_CTL0 bit 23 UV_Precision: D2*/ *_ORTHO_ADD are s.7.24 only with it (5465), else s.9.16
   (always on the 5462/5464, HRM 9.1.27). V-Port DCLK mode 00b (feature connector) takes no field, no external
   VSYNC/IRQ; the external overlay (B4h 01b/10b) has no source in Beige (graphics shown). Signature generator: no
-  polynomial in any Cirrus manual; the CRC-16 stays (inferred). Report: `F:\Claude\Beige\Reports\Cirrus Laguna -
+  polynomial in any Cirrus manual; the CRC-16 stays (inferred). Report: `Reports\Cirrus Laguna -
   remaining items 2026-12-13.md`.
 - **Number Nine Revolution 3D and Revolution IV** (2026-11-23, `src/video/vid_n9_i128.c`, first to third stages;
-  reports `F:\Claude\Beige\Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
+  reports `Reports\Number Nine Revolution 3D and IV - first stage 2026-11-23.md`, `... - second
   stage 2026-11-23.md`, `... - third stage 2026-11-23.md` and `... - fourth stage 2026-11-27.md`): the Imagine 128 Series 3
   "Ticket to Ride" (`n9_revolution3d`, 105D:493D, PCI, 4/8 MB; BIOS 3.03.04 SGRAM default, 3.03.03 WRAM) and Series 4
   "SilverHammer" (`n9_revolution4_pci` / `n9_revolution4_agp`, 105D:5348, 8/16/32 MB SGRAM; BIOS 3.06.04 default,
@@ -3829,7 +3829,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   on both Series, a CPU context against a batching GPU context, byte for byte. Verified: 3DMark 99 Max under Win98 SE
   on the Revolution 3D (REV3D driver, 800x600x16, Z16, triple buffer) with the option and `N9_3D_VERIFY=1`: 20,004
   batches, all on the GPU, 21.96 M triangles, 0 differed.
-  Imagine 128 (2026-12-04, branch `n9-imagine128`; report `F:\Claude\Beige\Reports\Number Nine Imagine 128
+  Imagine 128 (2026-12-04, branch `n9-imagine128`; report `Reports\Number Nine Imagine 128
   2026-12-04.md`): the same file, `N9_I128` and `N9_I128_2` beside the T2R/T2R4, sharing their engine, windows and
   register blocks. Series 1 (`n9_imagine128`, 105D:2309, 4/8 MB, BIOS 1.02.04): its VGA is a CL-GD5424 on the board
   (512 KB; the VESA list VESATEST shows matches a real card's report exactly), `vid_cl54xx.c`'s companion
@@ -3893,7 +3893,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   change; the rig stays at 64 MB. NT setup from the ISO fails on the ISO9660 names
   (no Joliet: `#9I128V2.35` becomes `_9I128.35`): mount the driver folder as a floppy (`fdd load 0 wp://<folder>`).
 - **NVIDIA NV1 / SGS-Thomson STG2000** (2026-11-24, first stage; `src/video/nv/nv1/nv1_core.c`, standalone, not the
-  NV3/NV4 framework; report `F:\Claude\Beige\Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
+  NV3/NV4 framework; report `Reports\NV1 first stage 2026-11-24.md`): "NVIDIA NV1 (Diamond Edge 3D
   3400)" (`nv1`, 10DEh, 2/4 MB VRAM) and "SGS-Thomson STG2000 (Diamond Edge 3D 2200)" (`stg2000`, 104Ah, 1/2 MB),
   BIOSes `video/nvidia/nv1/Diamond Edge 3D 3000|2000 ... 1.00.bin`. Sources in `Info\Specs\Video\NVIDIA\NV1 (STG2000)`
   (STG2000 datasheets -- the 102-page early edition, VL-Bus and Sound Blaster emulation, also as `stg2000.pdf`; rev C
@@ -4036,7 +4036,7 @@ v1aud-dos`, F8 ->
   Command prompt only, RM.EXE + NVMIDISM.BNK from a floppy): MPU probe, scale/chord/drums, vibrato and pitch bend.
   debug_cmd `dev isa` dumps PRM's ISA state, `dev isa log N` logs the next N port accesses.
   Sound Blaster Pro and OPL2 in DOS (2026-11-25): NVIDIA's unsupported DOS TSR, the RM.EXE "FCS 2.00SB" in the
-  `DOS_SB` folder of Diamond's driver packages 2.21/2.30 and `nv1d3d.zip` (filed in `F:\Claude\Beige\Drivers\Video\
+  `DOS_SB` folder of Diamond's driver packages 2.21/2.30 and `nv1d3d.zip` (filed in `Drivers\Video\
   NVIDIA\NV1 (Diamond Edge 3D)\DOS`; it needs NV_FM.BNK and NVMIDISM.BNK in `\WINDOWS\CONFIG` and `BLASTER=A220 I5 D1
   T4 P330`), logs FM/SB writes and SB reads (IGNORE_1 3330022h). It sets what the ports read by writing their PRMIO
   addresses (BAR0 6D0000h + port) from the NV side (22Eh = FFh: data available; taken as RM_STATE 310h + port - 220h),
@@ -4089,7 +4089,7 @@ v1aud-dos`, F8 ->
   score is 1205 off, 1381 on: a frame's end of render is 7.6 ms of emulated time or,
   if the host is not done by then, held back until it is (`pcx_render_done()`), so the guest sees the host renderer's speed:
   the lane draws a frame in ~4-9 ms against ~17-19 ms on the default three CPU threads (captured frames). The host is not
-  faster because the raster never ran on the emulation thread; the lane frees the render threads' cores. Report: `F:\Claude\Beige\Reports\Vulkan ports\powervr.md`.
+  faster because the raster never ran on the emulation thread; the lane frees the render threads' cores. Report: `Reports\Vulkan ports\powervr.md`.
 - GPU lanes' Vulkan plumbing (owner, 2026-12-05): only the NVIDIA cards (NV1, RIVA 128, RIVA TNT/NV10) use
   `src/video/nv/nv_gpu_vk.c`. Every other card has its own renamed copy, `src/video/vid_<card>_vk.c` with
   `src/include/beige/vid_<card>_vk.h` (`<p>_vk_*` functions and types, `<P>_VK_*` constants and environment --
@@ -4163,9 +4163,9 @@ v1aud-dos`, F8 ->
   Win98 RV111 rig are the guest's 1024x768 interlaced 43 Hz mode (ER30h bit 7; "Default Monitor"): each field is
   drawn at its own time and the fields of two video frames interleave, as on a real interlaced screen.
   `BEIGE_SPITFIRE_LOG=1..4`, debug_cmd `dev`, `dev log N` (the log level while running). Report:
-  `F:\Claude\Beige\Reports\Oak RV111 and Warp 5 2026-12-08.md`.
+  `Reports\Oak RV111 and Warp 5 2026-12-08.md`.
 - New VGA core (2026-12-18, branch `vga-core`): `src/video/vid_vga_core.c` / `vid_vga_core.h`, written from IBM's EGA
-  and VGA manuals (`F:\Claude\Beige\Reports\VGA core - IBM EGA and VGA rules 2026-12-18.md`: every rule with its page,
+  and VGA manuals (`Reports\VGA core - IBM EGA and VGA rules 2026-12-18.md`: every rule with its page,
   and the choices made where they are unclear). It works on `svga_t`; a card opts in with `vgacore_init()`, which sets
   `svga->vgacore`, and `svga_recalctimings()`/`svga_set_poll()` hand over to it. The beam position comes from time
   (one timer event a line), drawing catches up to the beam before every register/DAC change (`vgacore_catch_up()`),
@@ -4173,7 +4173,7 @@ v1aud-dos`, F8 ->
   branch `vga-next`, below; the JVGA and TI CF62011 since `vga-next2`) and the IBM EGA (`ega_device` through `vid_ega_ibm.c`). Every other card is on the old
   code until it is moved. `BEIGE_VGA_LEGACY_CORE=1` puts both IBM cards back on the old code, for A/B tests. Tests:
   `tests/video/vga_core_test.c` (Video.VgaCore). Report:
-  `F:\Claude\Beige\Reports\VGA core - IBM EGA and VGA on the new core 2026-12-18.md`.
+  `Reports\VGA core - IBM EGA and VGA on the new core 2026-12-18.md`.
   2026-12-18, later (branch `ega-64k`): the IBM EGA now finds its memory (64/128/256 KB). `vgacore_init()` stops the
   svga timer so `vgacore_set_poll()` starts the sequencer (it never did: no catch-up within a line on real machines,
   and the line start a line ahead of the clock), each line event takes its own time as the next line's start, the
@@ -4182,7 +4182,7 @@ v1aud-dos`, F8 ->
   2026-12-18, branch `ega-clones`: every EGA clone of `vid_ega.c` (Compaq, Iskra, ET2000, C&T SuperEGA, ATI EGA
   Wonder 800+) runs on the core through `vid_ega_ibm.c` (`ega_core_t.card` = info->local), with card hooks in
   `vgacore_t` (`clock_hz`, `timing_hook`, `card`) and `VGACORE_BLANK_CLIP` (ATI). Report:
-  `F:\Claude\Beige\Reports\VGA core - EGA clones on the new core 2026-12-18.md` (also the clean speed run: new core
+  `Reports\VGA core - EGA clones on the new core 2026-12-18.md` (also the clean speed run: new core
   9-16% slower).
   2026-12-18, branch `vga-speed`: as fast as the old code (boot, text, modes 12h/13h within 2%; a screen redrawn every
   frame 2% slower). The serializer decodes its registers once a `draw_chars()` call (`ser_ctx_t`), looks the attribute
@@ -4198,13 +4198,13 @@ v1aud-dos`, F8 ->
   (`ati_eeprom_ega800p_monitor()`: BIOS word 1 = the part's word 8, bits 15-12 = 8), as ATI's missing ESETUP would; only
   a MultiSync gets modes 11h, 12h, 53h, 54h (800x600) and 6Ah. Its old "800 dots and wider: vertical values doubled"
   rule is gone from the core: the BIOS's modes use CR17 bit 2 (54h: 800x600; 132-column 23h: 1056x350, the old code
-  700). Reports: `F:\Claude\Beige\Reports\VGA core - speed and ATI MultiSync 2026-12-18.md`,
-  `F:\Claude\Beige\Reports\ATI EGA Wonder 800+ - MultiSync and the EEPROM 2026-12-18.md`.
+  700). Reports: `Reports\VGA core - speed and ATI MultiSync 2026-12-18.md`,
+  `Reports\ATI EGA Wonder 800+ - MultiSync and the EEPROM 2026-12-18.md`.
   53h and 6Ah verified too (same 800x600 as 54h), and the Monitor option through Settings. The ET2000's blank text on
   the MS-DOS rig is not a bug: its 1986 BIOS passes text and CGA-mode character output (modes 0-7, INT 10h 09h/0Ah/0Eh)
   to INT 42h, the motherboard's own CGA/MDA code at F000:F065, which the TC430HX's BIOS (like most 1990s BIOSes) has
   reduced to an IRET; on an IBM PC AT it shows text. Test it in a PC/XT/AT-class machine. Report:
-  `F:\Claude\Beige\Reports\ET2000 blank text and ATI MultiSync checks 2026-12-18.md`.
+  `Reports\ET2000 blank text and ATI MultiSync checks 2026-12-18.md`.
   2026-12-18, branch `vga-next`: the Amstrad PC1640's built-in EGA, the JEGA (AX cards and the OKI if386's on-board
   one) and the PS/2 P70 plasma VGA run on the core. PC1640 (`m_amstrad.c`): an `svga_t` in `amsvid_t` on the core with
   `VGACORE_EGA` beside the CGA it powers up as; port 3DBh swaps them (timers and memory mappings), the CGA sharing the
@@ -4220,7 +4220,7 @@ v1aud-dos`, F8 ->
   (SR01 bit 5) blanks the picture but Input Status 1 bits 4-5 still follow the attribute output (the P70 POST's
   E000:4FAB check blanks the screen, waits for them to toggle, else error 14901); the VGA's status MUX is 00 P2/P0,
   01 P5/P4, 10 P3/P1, 11 P7/P6 (the EGA keeps its own). Report:
-  `F:\Claude\Beige\Reports\VGA core - PC1640, JEGA and P70 plasma 2026-12-18.md`.
+  `Reports\VGA core - PC1640, JEGA and P70 plasma 2026-12-18.md`.
   2026-12-18, branch `vga-next2`: the OKI JVGA (`jvga`, the AX VGA card) and the TI CF62011 (the IBM PS/1 2121's
   on-board SVGA, `ibm_ps1_2121`) run on the core. JVGA (`vid_jega.c`, `jega_t.vga_core`): its own VGA on the core, the
   JEGA text plane through the same `jega_core_line()` (`jega_core_svga()` names the svga_t), coloured through its DAC.
@@ -4234,7 +4234,7 @@ v1aud-dos`, F8 ->
   same); it needs its Reference Diskette run once (`BIOS\Motherboard\IBM\PS2 Model P70 386 (8573)`) before its BIOS
   sees the ESDI disk, whose INT 13h geometry is 64 heads x 32 sectors
   (give the drive at most 16 heads in the config, e.g. 32, 16, 4000 for 1000 MB: more are cut to 16, with a log line).
-  Report: `F:\Claude\Beige\Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
+  Report: `Reports\VGA core - JVGA, TI CF62011 and SVGA banks 2026-12-18.md`.
   2026-12-18 (branch `vga-next3`): the Realtek RTG3105/3106, the ET3000AX and the ATI 18800s (Wonder, VGA88, Edge-16) run on
   the core. A card's `timing_hook` sets `c->ext` (reset to IBM's values before each call): `ma_mask`, `start_hi`,
   `cursor_hi`, `start_shift`, `row_mul`, `hmul` (16 dots a character), `ilace` (fields drawn into alternate rows), `pix8`,
@@ -4258,13 +4258,13 @@ v1aud-dos`, F8 ->
   `dot_skip`, `pan_lo`, `row_hi`, `pix2 == 2` (mode 60h on the 8900B and 9000: 16 pixels in a 16-clock character). Old mode
   registers show after a write to SR0B, new ones after a read. Only the 8900D family has the high colour DAC: the 8900B's
   BIOS never resets its command register. A line total below the display's end counts 256 more (modes 6Bh, 70h).
-  Report: `F:\Claude\Beige\Reports\VGA core - Trident TVGA8900 and 9000 2026-12-19.md`.
+  Report: `Reports\VGA core - Trident TVGA8900 and 9000 2026-12-19.md`.
   2026-12-19 (branch `vga-et4000`): Tseng ET4000AX and ATI 28800, all versions, on the core (`et4000_core_*`,
   `ati28800_core_*`). Korean text is a `line_render` hook in `vid_vga_ksc5601.c`. New `ext` fields: `hicolor` 32,
   `hicolor_rgb` (red first), `start_add`, `cursor_add`, `col8_ar14`, `mem_map` (memory set up as another size). The SC1148x,
   SC1502x and Bt481 DACs tell the core their format. ATI start address: B0h bit 6 is bit 16, A3h bit 4 is bit 17 (the old
   code has them swapped). `FAST_HI` draws unpanned high colour; `line_flags()` counts the cursor's blink in text only.
-  Report: `F:\Claude\Beige\Reports\VGA core - Tseng ET4000AX and ATI 28800 2026-12-19.md`.
+  Report: `Reports\VGA core - Tseng ET4000AX and ATI 28800 2026-12-19.md`.
   2026-12-19 (branch `vga-wd-oak`): Western Digital PVGA1A, WD90C11, WD90C20, WD90C30 (`paradise_core_*`) and Oak OTI-037C, 067,
   077, 087 ISA/VLB (`oti_core_*`), boards' on-board versions included, on the core. WD90C31/C33 and the Viper VLB have drawing
   engines and stay on the old code, so functions shared with them serve both. WD's memory organizations (PR1 bits 7-6, PR16) are
@@ -4272,7 +4272,7 @@ v1aud-dos`, F8 ->
   OEM BIOSes size memory through PR0A in that state. For every VGA on the core: CR15/CR16 hold the line minus 1 (EGA does not), and a
   frame shorter than 2 ms is not shown (a CRTC with all registers 0 made 300,000 a second). The OTI-087's clocks 0Ah/0Dh are 78/72 MHz
   and the VLB card's aperture is at 64 MB up too. The PVGA1A BIOS 003056-007 needs its ROM laid out with a 4 KB hole at C6000h.
-  Report: `F:\Claude\Beige\Reports\VGA core - Western Digital and Oak 2026-12-19.md`.
+  Report: `Reports\VGA core - Western Digital and Oak 2026-12-19.md`.
   2026-12-19 (branch `vga-ht-ncr`): all Headland/Video 7 cards (`ht216_core_*` in `vid_ht216.c`: GC205, HT208, HT209, HT216) and the
   NCR 77C22E (`ncr_core_*`) on the core. Headland addressing is `VGACORE_ORG_V7` with the `ext.org_v7` bits; `ma_wrap`/`ma_hi`,
   `split_hi` and `font_hi` hold its 64K display banks. New hooks: `card_write`/`mem_write`/`mem_read` (a chip's own drawing registers),
@@ -4281,41 +4281,41 @@ v1aud-dos`, F8 ->
   taken as interlace, clock selects 2 and 4 as 44.9 and 50.35 MHz (all inferred from its BIOS). The HT208 has Video 7's own clocks
   (VGADOC), not the CH9201's. NCR 256-colour modes ran at half their rate on the old code. Windows on a PS/2 rig without a
   reference diskette: `Work-Rigs\_results\vga-ht-ncr\pos.py` switches the ESDI card on during POST; start with `win /b`.
-  Report: `F:\Claude\Beige\Reports\VGA core - Headland and NCR 2026-12-19.md`.
+  Report: `Reports\VGA core - Headland and NCR 2026-12-19.md`.
   2026-12-19 (branch `vga-fill`): the CPU's path to memory is worked out once (`vgacore_path_t`, `path_build()`) and kept until one of its
   registers changes; `mark_write()` tracks 2^bucket_shift blocks, fonts and cursor apart. A line skipped as unchanged must be undone by
   everything that changes it in mid-line (`line_skip = 0`); `BEIGE_VGA_NO_SKIP=1` draws every line, and the unit test's random traffic
   compares the two. The VGA 1024i is revision 42h (V7VGA.EXE checks it) and has the CGA/Hercules emulation (`ht216_emu_*`).
-  Report: `F:\Claude\Beige\Reports\VGA core - Faster filling and Video 7 emulation 2026-12-19.md`.
+  Report: `Reports\VGA core - Faster filling and Video 7 emulation 2026-12-19.md`.
   2026-12-19 (branch `vga-ct`): C&T 82C450/451/452 (`chips_core_*` in `vid_chips_45x.c`) on the core. New `ext` fields: `row_step`,
   `font_rows` (the 82C452's text font by row), `pix2` 3 and 4 (CGA 640x200, Hercules), `win_b0_64k`. The 450's and 451's BIOS switches
   emulation with INT 10h AX=5F01h, BL=2 CGA, 3 MDA, 4 Hercules, 5 EGA, 6 VGA; the 452's does not. The PC5086 wants a one-byte sum
-  of CMOS 10h-31h at 37h and an XT keyboard. Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 82C45x 2026-12-19.md`.
+  of CMOS 10h-31h at 37h and an XT keyboard. Report: `Reports\VGA core - Chips and Technologies 82C45x 2026-12-19.md`.
   2026-12-19 (branch `vga-ct6554x`): C&T 65545/65548 (`chips_core_*` in `vid_chips_6554x.c`) on the core. `vgacore_writel`/`readl`
   (and `_at`) do 32 bits as one access. One bank over the whole window goes in `svga->read_bank`/`write_bank` with `cpu_bank` NULL
   (`chips_core_set_banks`); the hook is for the rest. Both BIOS dumps boot for a flat panel (1024x768 at 18 Hz):
   `chips_6554x_boot_crt` sets the image's OEM "CRT Boot" bits (card option `boot_crt`, default on; not on the OP47).
-  Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 65545-65548 2026-12-19.md`.
+  Report: `Reports\VGA core - Chips and Technologies 65545-65548 2026-12-19.md`.
   2026-12-19 (branch `vga-spitfire`): Oak Spitfire, RV111 (OTI-64111) and Warp 5 (OTI-64317), on the core. New `ext` values: `pix8` 3
   (a pixel a dot whatever its bytes: the way for accelerated cards), `pan_off`, `border_hi`; `vgacore_vretrace()`. Banks past the fitted
   memory read nothing. Both cores: the Warp 5's engine has a 24-bit format (map format 2: X in bytes, fg/bg as COLORREF, bitmaps blue
   first) and its video window's left edge is 3 too far at 24/32 bpp, as its driver compensates. A port handler that re-registers a port it
   has twice frees the node `outw()` goes to next: 3DEh did, and crashed DOS runs now and then; never register a port of 3C0h-3DFh again.
-  Report: `F:\Claude\Beige\Reports\VGA core - Oak Spitfire 2026-12-19.md`.
+  Report: `Reports\VGA core - Oak Spitfire 2026-12-19.md`.
   2026-12-19 (branch `vga-vis`): the Tandy VIS, on the core. `ext.col8` (a byte two dots, four an address, whatever GR05, AR10
   and CR14 say) is SR1F bit 4's mode, `ext.vdouble` shows a field's lines twice. Dot clock 14.318 MHz, 28.636 with SR1F bit 4
   (from the firmware's tables; the 16-colour modes ran at 120 Hz before), both paths. YUV goes through `line_render`.
-  Report: `F:\Claude\Beige\Reports\VGA core - Tandy VIS 2026-12-19.md`.
+  Report: `Reports\VGA core - Tandy VIS 2026-12-19.md`.
   2026-12-19 (branch `vga-qvision`): Compaq QVision 1024/I and /E, on the core. The Bt48x DACs serve cards on the core
   (`vgacore_pal_out/in()`, `bt48x_cursor_line()`, `bt48x_interlaced()`); `ext.pix4p` 2 is a DAC's packed 4-bit port. GR40 bit 0 with
   63CAh bits 0-2 picks the Bt484's pixel port, else the AVGA modes 29h/2Eh go through the VGA port; a synchronous reset clears GR42,
   GR51 and 63CAh. Clock 3 is 50.35 MHz (from mode 6Ah). Core fixes: the line record's cursor range takes in the character panning
   shows the start of, and blanked characters are blacked before a mid-line change of layout.
-  Report: `F:\Claude\Beige\Reports\VGA core - Compaq QVision 2026-12-19.md`.
+  Report: `Reports\VGA core - Compaq QVision 2026-12-19.md`.
   2026-12-20 (branch `vga-bochs`): `ext.fb` is a plain frame buffer by a card's own registers (1 packed pixels, 2 planes; `fb_start`
   any byte, latched at vertical retrace, `fb_step` a line): the CRTC's addresses and the sequencer's and graphics controller's modes
   have no part in it. It was made for the Bochs VBE adapter (`bochs_svga`), removed on 2026-12-25 (owner); accelerated cards use it.
-  Report: `F:\Claude\Beige\Reports\VGA core - Bochs VBE 2026-12-20.md`.
+  Report: `Reports\VGA core - Bochs VBE 2026-12-20.md`.
   2026-12-20 (branch `vga-et4000w32`): the Tseng ET4000/W32 family (W32, W32i, W32p; ISA, VL-bus, PCI), on the core, the first
   with an accelerator. `vid_et4000w32.c` has the core's path (`et4000w32_core_*`, `et4000w32_aper_*`, `et4000w32_decode()`) beside the
   old one; accelerator and MMU registers are shared, but the old core keeps its 5Ah pattern-row heuristic. The core maps 3B0h-3BBh and
@@ -4323,7 +4323,7 @@ v1aud-dos`, F8 ->
   clock is a byte to the RAMDAC, 16 bits with AR16 bit 5, so x counts 1, 2 or 3 a pixel; the plain W32 with EE = 2 reads four bits a
   pixel, the shape in the low byte of each word, and blanks one character after CR2 in 256 colours (both from its Windows driver;
   no W32 data book). The ATT49x, SDAC and STG170x DACs serve cards on the core. Test: ET4000W32, ET4000W32.OldCore.
-  Report: `F:\Claude\Beige\Reports\VGA core - Tseng ET4000-W32 2026-12-20.md`.
+  Report: `Reports\VGA core - Tseng ET4000-W32 2026-12-20.md`.
   2026-12-20 (branch `vga-chips69000`): the Chips and Technologies 65550 (PCI, VL-bus), 65554, 69000 and 69030, cards and on-board
   (NuPRO-592, AW-O671R, EM440), on the core (`chips_core_*` in `vid_chips_69000.c`). With any of XR0A bits 2:0 set the memory is
   packed whatever the sequencer says: the BIOSes draw with 01h, the Windows drivers with 02h. XR0E pages are never wrapped at 256 KB
@@ -4332,7 +4332,7 @@ v1aud-dos`, F8 ->
   border colour of its own (XR80 bit 1). Fixed on both cores: commit a92ccd5685 had moved `svga` from the start of
   `chips_69000_t`, so `priv` pointers were off by a member; BitBLT's 24 bpp mono pattern column, left clip on the first line, right
   clip (BR03 13:8) and addresses past 4 MB, which reached the registers. Packed 16-colour modes 22h/24h show nibbles on the 65550
-  too. Test: Chips69000, Chips69000.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Chips and Technologies 65550-69030 2026-12-20.md`.
+  too. Test: Chips69000, Chips69000.OldCore. Report: `Reports\VGA core - Chips and Technologies 65550-69030 2026-12-20.md`.
   2026-12-20 (branch `vga-cirrus54xx`): the Cirrus Logic GD54xx family (GD5401/5402 to GD5480; ISA, MCA, VL-bus, PCI, on-board) on
   the core (`gd54xx_core_*` in `vid_cl54xx.c`), and with it the GD5424 companion of the #9 Imagine 128 (`vid_n9_i128.c`). Memory map,
   banks and wraps follow the data books (SR07, GR0B, CR1B, chain-4 with A16/A17 at `ext.c4_a16`). The GD5401/5402 follow the Acumos
@@ -4344,7 +4344,7 @@ v1aud-dos`, F8 ->
   driver reads GR18); the fourth 4 MB aperture of the 5446/5480 (`gd54xx_video_ap_*`), CR5D, every window format and the 5480's YUV
   4:2:0 window. New core only: the 5480's gamma palette (SR12 bit 6, `gd54xx_core_dac_width()`). The 5480's doubled clock (GR18 bit 5)
   halving the window's zoom is inferred from its driver.
-  Test: CL54xx, CL54xx.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Cirrus Logic GD54xx 2026-12-20.md`.
+  Test: CL54xx, CL54xx.OldCore. Report: `Reports\VGA core - Cirrus Logic GD54xx 2026-12-20.md`.
   2026-12-20 (branch `vga-tgui`): the Trident TGUI cards (9400CXi VL-bus, 9440AGi VL-bus/PCI/on-board, 9660XGi, 9680XGi) on the
   core (`tgui_core_*` in `vid_tgui9440.c`). PCI INTA is the VGA retrace interrupt (CR11), level-triggered, through the core's
   new `irq_hook` (a card whose retrace interrupt is not ISA IRQ 2/9 gets 1 while it is out, 0 once not); the old code raised
@@ -4353,7 +4353,7 @@ v1aud-dos`, F8 ->
   GR05 bit 6, CR2A bit 6) keeps the full pixel clock despite 3DBh bit 5 and carries two pixels a clock (9660 mode 107h
   75 Hz; the old core garbles 1280x1024x256). 9440 high colour by CR29 bits 4/5; the 9400CXi's paging, DAC, old-mode 64 KB
   banks and VL-bus banks follow the books. Test: TGUI, TGUI.OldCore. Report:
-  `F:\Claude\Beige\Reports\VGA core - Trident TGUI 2026-12-20.md`.
+  `Reports\VGA core - Trident TGUI 2026-12-20.md`.
   2026-12-21 (branch `vga-virge`): the S3 ViRGE family (ViRGE, /VX, /DX, /GX, /GX2, /MX, /MX+, Trio3D and Trio3D/2X, the Ruby's
   and TC430HX's on-board chips) on the core (`s3_virge_core_*` in `vid_s3_virge.c`). `s3_virge_core_format()` gives the pixels a
   DCLK: 15/16 bpp on the ViRGE and DX (and the own primary stream but on the VX) is a byte a DCLK with the byte clock twice the
@@ -4362,7 +4362,7 @@ v1aud-dos`, F8 ->
   `ext.fb` (CR67 bit 2 alone on the GX2/MX, MM81C0/81C4 by CR67 bit 3); the overlay, colour key and cursor
   go through the `pointer` hook. The core cuts a line wider than its 2048-dot output by dropping border characters before picture
   (STB VX / Stealth 3D 4000 1600x1200, whose short blank leaves 66 characters of border). Test: S3.VirgeCore,
-  S3.VirgeCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 ViRGE 2026-12-21.md`.
+  S3.VirgeCore.OldCore. Report: `Reports\VGA core - S3 ViRGE 2026-12-21.md`.
   2026-12-21 (branch `vga-bank-limit`): a bank past the card's memory reaches nothing, as in the old core: with a bank
   (not 0) set, an offset whose byte address (times four outside chain 4) through `decode_mask` is at or above `vram_max`
   is a lost write and an FFh read (`past_mem()`, `vgacore_path_t.olimit`/`oshift`), logged once per card ("VGA core: ...
@@ -4371,7 +4371,7 @@ v1aud-dos`, F8 ->
   `decode_mask` is their memory (the C&T 65550/65554, whose BIOSes size it by the wrap) still wrap; EGA and the cards' own
   `ext.mem_org`/`ext.mem_map` are untouched. On master the wrap had S3 BIOSes (928 to Trio64V2, ViRGE) report too much
   memory in CR36 (34 boards); now as the old core. The TGUI's core register path applies every CR21 write (its 2 MB VLB card
-  starts with bit 4 set and `decode_mask` unset). Report: `F:\Claude\Beige\Reports\VGA core - missing BIOSes and bank limit 2026-12-21.md`.
+  starts with bit 4 set and `decode_mask` unset). Report: `Reports\VGA core - missing BIOSes and bank limit 2026-12-21.md`.
   2026-12-21 (branch `vga-verite`): the Rendition Verite (V1000, V2100, V2200, CT6240) on the core (`verite_core_*` in
   `vid_verite.c`). The native CRTC (CRTCCtl bit 12 outside VGA mode) is `ext.fb` with CRTCHorz's porches
   (14:9 back, 23:21 front); the RISC's big-endian pixels need the core's `ext.fb_swap` (display reads swap
@@ -4379,7 +4379,7 @@ v1aud-dos`, F8 ->
   the Bt485 / V2x00 pointer through the pointer hook. On the core 3B0h-3BFh stay installed (the old svga remaps them at
   each Misc write, the core decodes them itself; the AGP V2200's mode Fh lost its CRTC writes) and `VGACORE_BLANK_CLIP`
   (the V2x00 BIOS's mode Dh blanks at the display end with a skew of 1). Test: Verite.VgaCore, Verite.VgaCore.OldCore.
-  Report: `F:\Claude\Beige\Reports\VGA core - Rendition Verite 2026-12-21.md`.
+  Report: `Reports\VGA core - Rendition Verite 2026-12-21.md`.
   2026-12-22 (branch `vga-cyberpro`): the IGS CyberPro 2000 and 2010 on the core (`cyberpro_core_*` in
   `vid_igs_cyberpro.c`). The 3CE index keeps all eight bits (`cp->gr_idx`): 10h and up stay the card's extended registers.
   The timing hook gives 3CF/11's tenth vertical bits and interlace (`ext.ilace`), 3CF/10 the start address's 19:16, 3CF/15
@@ -4388,7 +4388,7 @@ v1aud-dos`, F8 ->
   sprite and video window come through the pointer hook, the VGA retrace interrupt through `irq_hook` to INTA. Old-core
   bugs found: Linux `cyber2000fb` at 8 bpp (3CF/77 = 01h with AR10 = 01h) runs its pixels through the attribute palette,
   and NT4's pointer is striped in interlaced modes. Test: CyberPro.VgaCore, CyberPro.VgaCore.OldCore.
-  Report: `F:\Claude\Beige\Reports\VGA core - IGS CyberPro 2026-12-22.md`.
+  Report: `Reports\VGA core - IGS CyberPro 2026-12-22.md`.
   2026-12-22 (branch `vga-rage128`): the ATI Rage 128 family (Xpert 128, Rage 128 Pro, All-in-Wonder 128 Pro, Rage Fury
   MAXX) on the core (`rage128_core_*` in `vid_ati_rage128_display.c`; `dev->core`). The extended CRTC is `ext.fb` (4-32 bpp,
   borders in OVR_CLR, the palette in the path at every depth, double scan, interlace as frame counts halved per field);
@@ -4399,7 +4399,7 @@ v1aud-dos`, F8 ->
   halved). 3B0h-3BFh stay installed on the core, which gets the port as it came. The A0000h window's handlers charge the
   card's bus time themselves before the core's `*_at()` helpers, which charge nothing (as the Mach64's): a new card that
   calls them must too. Tests: Rage128.Core, Rage128.Core.OldCore. The MAXX needs the `RAGE128_MAXX` CMake option.
-  Report: `F:\Claude\Beige\Reports\VGA core - ATI Rage 128 2026-12-22.md`.
+  Report: `Reports\VGA core - ATI Rage 128 2026-12-22.md`.
   2026-12-22 (branch `vga-savage`): the S3 Savage3D (STB Nitro 3200 PCI/AGP) and Savage4 (every board of `savage4_agp`) on
   the core (`savage_core_*` in `vid_s3_savage_core.c`, #included by `vid_s3_savage.c`; `dev->core`). Enhanced modes are
   the core's packed path; the primary stream (CR69 bit 7) is `ext.fb` with the start from MM81C0/81C4 by PBS (bit 23 on the
@@ -4414,7 +4414,7 @@ v1aud-dos`, F8 ->
   The core keeps AR index bit 5 (PAS) in `attraddr`: a card's "index above 14h" test must mask it (the ViRGE port had the
   same bug). The Savage4's BCI page flip (A0000000h) is taken at once on the core too, as the old code takes it (S3's
   Direct3D driver redraws the old front buffer right after: latched at VSYNC, the cube showed in bands); the line under
-  way keeps its frame start (`core_line_fb`). Tests: S3.SavageCore, S3.SavageCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - S3 Savage 2026-12-22.md`.
+  way keeps its frame start (`core_line_fb`). Tests: S3.SavageCore, S3.SavageCore.OldCore. Report: `Reports\VGA core - S3 Savage 2026-12-22.md`.
   2026-12-22 (branch `vga-i740`): the Intel i740 on the core (`i740_core_*` in `vid_intel_i740.c`; `dev->core`). The card
   keeps the CRTC index's eight bits (CR30-CR70 its own, with the old masks), the GR index's (GR10 and up), XR/MR and the
   extended palette. The timing hook gives, under XR09 bit 0, CR30-33's vertical bits 11:8, CR35/CR39's horizontal bits,
@@ -4424,7 +4424,7 @@ v1aud-dos`, F8 ->
   latches `fb_latch` just before calling it). The cursor and overlay come through the pointer hook; no VGA interrupt
   (`VGACORE_NO_IRQ`, the HiQV's "phantom" one). Old-core bugs found: VESA 121h garbled, Windows 2000's 1280x1024 split by
   a line compare the old code applied to the frame buffer, XR82 ignored. Tests: I740.VgaCore, I740.VgaCore.OldCore.
-  Report: `F:\Claude\Beige\Reports\VGA core - Intel i740 2026-12-22.md`.
+  Report: `Reports\VGA core - Intel i740 2026-12-22.md`.
   2026-12-22 (branch `vga-laguna`): the Cirrus Logic Laguna (GD5462, GD5464, GD5465 PCI/AGP) on the core (`laguna_core_*`
   in `vid_cl_gd546x.c`). With VS_CONTROL EXT_DISP, or a format above 8 bpp in the BIOS's banked VESA modes, the screen is
   `ext.fb` (start from the CRTC or the secondary start in KB, pitch from CR13/CR1B/CR1D or the tile pitch); cursor, YUV and
@@ -4433,7 +4433,7 @@ v1aud-dos`, F8 ->
   not: CR1E bit 4 HSS[8], CR1B bit 5 blanking by display enable, CR1B bit 1 clear a 16-bit character counter, the 5465's
   Format 15:14 a VCLK postscale (inferred to matter nowhere: its drivers write 0). 3B0h-3BFh stay installed on the core.
   The 2D/3D engines, host data, display lists, V-Port and the GPU lane's read-back mark or invalidate what they write.
-  Test: Laguna.VgaCore, Laguna.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Cirrus Laguna 2026-12-22.md`.
+  Test: Laguna.VgaCore, Laguna.VgaCore.OldCore. Report: `Reports\VGA core - Cirrus Laguna 2026-12-22.md`.
   2026-12-22 (branch `vga-sis6326`): the SiS 6326 (PCI, AGP, the M747's on-board), the 530/620's 6306 and the 5597/5598's
   VGA on the core (`sis6306_core_*` in `vid_sis6306.c`; `dev->core`). The timing hook takes SR0A/SR12's extended counts,
   SR06 D5 interlace (a write that changes it recomputes the timing), SR38 D2 (no line compare), CR02 = CR01 as `spare_disp`,
@@ -4444,7 +4444,7 @@ v1aud-dos`, F8 ->
   pointer hook (`sis6306_overlay_line()`/`sis6326_overlay_line()`, shared with the old code), the retrace interrupt to
   INTA. The card decodes 3A0h-3DFh by the PCI I/O enable alone, so 3B0h-3BFh needed nothing. Old-core bug found: VESA
   10Dh/10Fh (SR01 bit 3) shown as 640 single pixels. Text modes are 720 wide on the core (9-dot characters), 640 on the
-  old. Tests: SiS6326.VgaCore, SiS6326.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - SiS 6326 2026-12-22.md`.
+  old. Tests: SiS6326.VgaCore, SiS6326.VgaCore.OldCore. Report: `Reports\VGA core - SiS 6326 2026-12-22.md`.
   2026-12-22 (branch `vga-permedia2`): the 3Dlabs Permedia 2 (every BIOS of `glyder_max2_pci` and `glyder_max2_agp`) on the
   core (`p2_core_*` in `vid_permedia2.c`; `p2->core`). The VGA unit: SR05 bit 3 clear blanks the VGA's picture, bits 4/5 send
   3C6h-3C9h to the TVP4020's other groups, bit 2 the CR11 retrace interrupt (IntFlags bit 31 and INTA; the old code has none),
@@ -4454,7 +4454,7 @@ v1aud-dos`, F8 ->
   ScreenBase (64-bit units, latched at vblank), its raster from HbEnd/VbEnd as lengths (the drivers'), vsync VsStart + 1 lines
   past the display, no border; the TVP4020 cursor through the pointer hook. Every BIOS reports 512 KB and modes 100h/101h only
   to VBE on both cores (the BIOS's). Win2000's shadowed pointer (render 3040h: SyncOnHostData with Texel0 words) goes through the 3D units, the host texel in place of the texture read (branch `p2-host-texel`, both cores; it was a black square).
-  Tests: Permedia2.VgaCore, Permedia2.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Permedia 2 2026-12-22.md`.
+  Tests: Permedia2.VgaCore, Permedia2.VgaCore.OldCore. Report: `Reports\VGA core - Permedia 2 2026-12-22.md`.
   2026-12-23 (branch `vga-i128`): the Number Nine Imagine 128 family (Series 1, Series 2, Series 2 EXTVGA, Revolution 3D,
   Revolution IV PCI/AGP) on the core (`n9_core_*` in `vid_n9_i128.c`). The internal VGA's ports and memory go to the
   core (3B0h-3DFh all registered: the core decodes the mono CRTC itself; MODE MONO and VESA 10Fh were 320 wide without),
@@ -4465,7 +4465,7 @@ v1aud-dos`, F8 ->
   2 with ZIB/LIN (Number Nine's I2 writes 06h with an identity ramp: white 255); the Revolution IV is direct at 15/16
   bpp whatever 0Ch says (REV4 writes 06h but loads no ramp); both inferred. Memory windows, engines, DLP, host DMA and
   the 3D engine mark the core's buckets (the 3D context's `mark()` callback). Tests: N9I128.VgaCore, N9I128.VgaCore.OldCore.
-  Report: `F:\Claude\Beige\Reports\VGA core - Number Nine Imagine 128 2026-12-22.md`.
+  Report: `Reports\VGA core - Number Nine Imagine 128 2026-12-22.md`.
   2026-12-23 (branch `vga-banshee`): every card of `vid_voodoo_banshee.c` (Voodoo Banshee PCI/AGP, Voodoo3 1000-3000 PCI/AGP,
   the MS-6168's on-board one, the 3500 TV, Velocity 100/200) on the core (`banshee_core_*`; `banshee->core`). The desktop
   (vidProcCfg bit 0) is `ext.fb` from vidDesktopStartAddr, the stride 15 bits (x128 tiled, the 128-byte x 32-line tiles through
@@ -4476,7 +4476,7 @@ v1aud-dos`, F8 ->
   the old code - 64) and the overlay (the old code's drawing) through the pointer hook; vidCurrentLine from the
   beam; the retrace interrupt stays the card's (`VGACORE_NO_IRQ`); 3B0h-3BFh always installed. The old code swaps red and blue
   in 16 bpp through the CLUT. Tests: Banshee.VgaCore, Banshee.VgaCore.OldCore. Report:
-  `F:\Claude\Beige\Reports\VGA core - Voodoo Banshee 2026-12-22.md`.
+  `Reports\VGA core - Voodoo Banshee 2026-12-22.md`.
   2026-12-23 (branch `vga-i81x`): the Intel 810/815 graphics (`i815_gfx`, `i810_gfx`, `i810e_gfx`, `i810dc_gfx`, on-board) on the
   core (`i81x_core_*` in `vid_intel_i81x.c`; `dev->core`). The card keeps the CRTC and GR indexes' eight bits; CR80 bit 0 gives
   CR30-33/35/39/70 (vertical bits 11:8, total bit 8, blank end bit 6, interlace) and `spare_disp`, CR41 the offset's 11:8
@@ -4486,7 +4486,7 @@ v1aud-dos`, F8 ->
   GTT: the pointer hook gathers each display line into a shadow at draw 0, which the core reads through its new `fb_mem`
   (in place of `vram[]`; lines read from it are never skipped), then draws the overlay and cursor at draw 1.
   `VGACORE_NO_IRQ`, `VGACORE_PACKED_C4`. Black 32x32 pointer at 8 bpp under Win2000 on both cores (CURBASE physical, open).
-  Tests: I81x.VgaCore, I81x.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Intel i81x 2026-12-22.md`.
+  Tests: I81x.VgaCore, I81x.VgaCore.OldCore. Report: `Reports\VGA core - Intel i81x 2026-12-22.md`.
   2026-12-23 (branch `vga-nv`): the NVIDIA family on the core -- NV1/STG2000 (`nv1_core.c`), RIVA 128/128 ZX
   (`nv3_vga_core.c`), TNT/TNT2/Vanta/GeForce 256 (`nv4_vga_core.c`); `dev->core`. Their timing hooks give the extended
   CRTC (CR19 start and offset, CR25 vertical bits 10 and, with CR1A bit 2 clear, the blank end's bit 6, CR2D, CR41) and
@@ -4497,7 +4497,7 @@ v1aud-dos`, F8 ->
   The NV1's native scan-out is `ext.fb` with `no_pas` (no palette address source), 32 bpp D1X1R10G10B10; its VGA
   function has no bank register, so DOS VESA 100h/101h/103h show only the first 64 KB on both cores. Cursors and
   overlays through the pointer hook. Tests: NV.VgaCore, NV.VgaCore.OldCore, NV3.VgaCore, NV1.VgaCore. Report:
-  `F:\Claude\Beige\Reports\VGA core - NVIDIA 2026-12-22.md`.
+  `Reports\VGA core - NVIDIA 2026-12-22.md`.
   2026-12-23 (branch `vga-xga`): the IBM XGA (`vid_xga.c`: the MCA XGA, `[Video] xga = 1`, and the INMOS XGA ISA card) on the
   core. One `svga_t`, the VGA's (the host card's for the MCA XGA, its own for INMOS), with the XGA on `svga->xga`. The XGA
   takes the monitor from inside the VGA's timing (`svga_coproc_recalctimings()` -> `xga_recalctimings()`, its own poll on
@@ -4509,7 +4509,7 @@ v1aud-dos`, F8 ->
   `vgacore_init()`ed in `svga_xga_init()` and its ports go to `vgacore_out/in()`; the MCA XGA is on the core whenever its
   host card is. Display code unchanged. WfW 3.11 needs its own XGA.DRV/VDDXGA.386/V7VGA.3GR (Windows 3.1's VDD under WfW
   gives "Incorrect system version" at every DOS box). Test: XGA.VgaCore, XGA.VgaCore.OldCore. Report:
-  `F:\Claude\Beige\Reports\VGA core - IBM XGA 2026-12-23.md`.
+  `Reports\VGA core - IBM XGA 2026-12-23.md`.
   2026-12-22 (branch `vga-p9100`): the Weitek P9100 boards (Diamond Viper SE, DSystems Papilio) on the core (`p9100_core_*`
   in `vid_p9100.c`; `p9100->core`; the Power 9000 Viper VLB stays on the old code). The timing hook picks the display by
   CONFIG65 MODESELECT: the W5286 VGA (CR08 bit 7 a 128K-word wrap, SR05 bit 3 or RGB528 71h bit 5 interlace with the
@@ -4519,7 +4519,7 @@ v1aud-dos`, F8 ->
   cursor and the coprocessor's `changedvram` marks the pointer hook. 3A0h-3BFh stay installed on the core; RGB528 palette
   reads step the core's DAC address back and on again. Old-core bug: VESA 105h (1024x768 interlaced) black below line 512.
   Windows 98 SE with Weitek's p9x00 2.24 at 800x600x8/32 and 1024x768x16 the same on both cores. Tests: P9100.VgaCore,
-  P9100.VgaCore.OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Weitek P9100 2026-12-22.md`.
+  P9100.VgaCore.OldCore. Report: `Reports\VGA core - Weitek P9100 2026-12-22.md`.
   2026-12-23 (branch `vga-matrox`): the Matrox cards on the core. The Mystique family (Millennium 2064W, Mystique
   1064SG/220, Millennium II 2164W, G100, G200; `vid_mga_core.c`, included by `vid_mga.c`) and the DUBIC-less boards (Ultima,
   Ultima Plus = Atlas/Athena: `vid_mga_athena_core.c`; Impression Plus, PC-9821A-E11: `vid_mga_impression_core.c`; their
@@ -4539,12 +4539,12 @@ v1aud-dos`, F8 ->
   CR02 = CR01 keeps the last character, and outside the 256-colour modes the page register's bits 3:2 pick the 64 KB page
   (`mga_athena_vga_bank()`, both cores: 104h had no rows from 512 down). The old core draws 100h, 101h, 103h, 104h wrong.
   Tests: MGA.VgaCore, MGA.ImpressionCore and
-  their .OldCore. Report: `F:\Claude\Beige\Reports\VGA core - Matrox 2026-12-23.md`.
+  their .OldCore. Report: `Reports\VGA core - Matrox 2026-12-23.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
   `vgacore_legacy_forced()` at init.
-  Report: `F:\Claude\Beige\Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
+  Report: `Reports\VGA core - Realtek, ET3000AX and ATI 18800 2026-12-18.md`.
 - Speed light in Settings (2026-12-20, branch `speed-light`): green, orange or red at the bottom left for how likely the host is to
   keep the chosen machine at 100% (`qt_speedlight.cpp`, in the dialog's footer: `PagedDialog::setFooterWidget()`). The test is a hidden
   `Beige.exe --host-speed <file>` (`hostspeed.c`: a bare CPU and 16 MB, no ROMs or board; about 2 s; `--host-speed-check` compares the
@@ -4552,13 +4552,13 @@ v1aud-dos`, F8 ->
   `hostspeed_guest.h`), its Vulkan test `video/hostspeed_gpu.comp` (`scripts/regen-hostspeed-gpu-spv.sh`). The result is the host's, not a
   machine's, so it is kept in `host-speed.ini` in the per-user Beige folder, not in `beige.cfg`. The estimate and the video cards' figures are in `hostspeed_estimate.c`: add a
   card there when it has been timed (3DMark 99, `gpu_raster` off and on; the RIVAs, Rage 128, i81x and G100 on 2026-12-20, report
-  `F:\Claude\Beige\Reports\3D card timings for the speed light 2026-12-20.md`). The G200 stays unmeasured: its 3D needs the WARP
+  `Reports\3D card timings for the speed light 2026-12-20.md`). The G200 stays unmeasured: its 3D needs the WARP
   engine, which isn't emulated. A script that sets a card's option writes it to `[<card> #1]` (onboard: `[<card>]`): without the
   `#1` an add-in card ignores it once the numbered section exists. Changing the guest code, the shader or the recompiler's speed needs `HOSTSPEED_VERSION` raised and
   the `HOSTSPEED_REF_*` values measured again on the i7-12700K with no build running. The timer list may not go empty: a bare CPU
-  needs two timers. Test: HostspeedEstimate. Report: `F:\Claude\Beige\Reports\Speed light in Settings 2026-12-20.md`.
+  needs two timers. Test: HostspeedEstimate. Report: `Reports\Speed light in Settings 2026-12-20.md`.
 - Sega Teradrive / IBM Teradrive, the PC side (2026-12-24, branch `teradrive`; machine `teradrive`, 286 at 10 MHz; report
-  `F:\Claude\Beige\Reports\Teradrive stage 1 - PC side 2026-12-24.md`, the plan for the rest in `Teradrive integration
+  `Reports\Teradrive stage 1 - PC side 2026-12-24.md`, the plan for the rest in `Teradrive integration
   feasibility 2026-12-24.md`). `src/device/teradrive_bus.c` is the IBM 79F2661 bus switch, ports 1160h-1167h, with an 8 KB
   window at CE000h onto the 512 KB ROM or the 68000's address space (the bridge: below). ROMs `machines/teradrive/bios-27c010.bin` (system and
   video BIOS) and `tru-27c800.bin` (font, ROM disk with the Sega menu). The KBC (8042, IBM 1513) is not dumped: generic.
@@ -4570,7 +4570,7 @@ v1aud-dos`, F8 ->
   SEGAEMS.SYS tells the chip by its bit 15 toggling and said "Not a WD76C10 system board"; an odd word access to
   RAM is two byte cycles. WD90C10 (`paradise_wd90c10_teradrive_device`): the WD90C11 without the name in CR31-CR37 (FFh) and
   with SR10 bit 2 fixed at 0; its clock select is wired so that the IBM modes get 25.175 and 28.322 MHz (70.09 and 59.94 Hz).
-- The Teradrive's Mega Drive (2026-12-24, branch `teradrive-md`; report `F:\Claude\Beige\Reports\Teradrive stage 2 - Mega
+- The Teradrive's Mega Drive (2026-12-24, branch `teradrive-md`; report `Reports\Teradrive stage 2 - Mega
   Drive 2026-12-24.md`): BlastEm (GPL 3 or later, libretro/blastem b910633) in `src/device/blastem/`, used only through
   `megadrive.h`. **Never add that folder to the include paths** (its `io.h` hides the system's); `names.h` is put before
   each of its sources and renames every global, so a new global function there needs a line in it. `m68k_ops*.c`,
@@ -4583,8 +4583,8 @@ v1aud-dos`, F8 ->
   (`machine_has_cartridge()` returns the number of slots; .md/.bin/.gen/.smd, up to 8 MB; a change is a hard reset);
   battery RAM is `nvr\<cartridge>.srm`. Pads are the joystick types `megadrive_3button`/`megadrive_6button`
   (`md_buttons`, no game port added); the keyboard is pad 1 too (`keyboard_pad`). Test cartridge, its generator and the
-  rig scripts: `F:\Claude\Beige\Test-Programs\Teradrive`.
-- The Teradrive's bridge, one side at a time (2026-12-24, branch `teradrive-bridge`; report `F:\Claude\Beige\Reports\Teradrive
+  rig scripts: `Test-Programs\Teradrive`.
+- The Teradrive's bridge, one side at a time (2026-12-24, branch `teradrive-bridge`; report `Reports\Teradrive
   stage 3 - bridge 2026-12-24.md`). 1164h bit 0 stops the 286 (`cpu_hold`, looked at only by `exec386_2386()`: time goes on to
   the next timer) and lets the 68000 out of reset at 0, which is the ROM's page 21h (offset 43000h, Sega's own firmware: logo,
   licence check, unlock, reset) or, with bit 1, the cartridge; the 68000 gives the bus back by clearing it. While it is held
@@ -4599,7 +4599,7 @@ v1aud-dos`, F8 ->
   controller must be a card (the WD76C10LP leaves the IDE ports alone): `xtide_at` with XTIDE 2.x works from Sega's menu;
   `xtide_at_ps2` (1.1.5) hangs the menu's DOS, because the BIOS's ROM disk becomes drive 81h and that BIOS answers INT 13h
   AH=8 with its own count.
-- The Teradrive's 68000 in the PC (2026-12-24, branch `teradrive-68k`; report `F:\Claude\Beige\Reports\Teradrive stage 4 -
+- The Teradrive's 68000 in the PC (2026-12-24, branch `teradrive-68k`; report `Reports\Teradrive stage 4 -
   68000 in the PC 2026-12-24.md`). While the 68000 has the bus: PC ports at AF0000h, PC memory at B00000h (the 1 MB bank in
   AE0003h), or at 0 with AE0001h bit 7 and the cartridge hidden; words are byte-swapped; the VDP's DMA and the Z80's bank
   window reach it as well. Time: `cpu_hold_run()` (`tera_hold_run()`) lets the Mega Drive run up to 2 ms ahead of the held
@@ -4607,9 +4607,9 @@ v1aud-dos`, F8 ->
   interrupt requests are seen to the cycle; never go back to running it behind the PC. The waits (`HOST_DELAY`,
   `TERA_IO_WAIT`) are not measured on a machine, nor is DMA from PC memory without waits.
   Leaving `svga_set_override()` invalidates the VGA core's kept lines, or the other picture's stay on the screen.
-  Tests: `F:\Claude\Beige\Test-Programs\Teradrive\stage4`.
+  Tests: `Test-Programs\Teradrive\stage4`.
 - The Teradrive's both processors at once, TV and back switch (2026-12-24, branch `teradrive-both`; report
-  `F:\Claude\Beige\Reports\Teradrive stage 5 - both at once and the TV 2026-12-24.md`). 1164h bits 1 and 3 (8Ah: F2 held at
+  `Reports\Teradrive stage 5 - both at once and the TV 2026-12-24.md`). 1164h bits 1 and 3 (8Ah: F2 held at
   power-on with the back switch on RGB) run both, whatever bit 0 says; going between that and the 68000 alone resets nothing.
   The 68000 then reaches of the PC only AE0000h-AE0003h (AE0001h and 1163h: two handshake bits each way), the rest gives no
   DTACK and stops it; the 286's window times out. The 68000 runs at the 286's clock (`megadrive_dual()`, 10 MHz as Japanese
@@ -4621,7 +4621,7 @@ v1aud-dos`, F8 ->
   TV shows only the 15 kHz modes; the BIOS picks 200-line modes there). 1165h bit 2 is the switch. All three (front, back,
   TV) are controls, not device options: there is no "Start as". Automation `monshot <n> <path>` takes a second display's picture.
   RetroSwim's C "hello" cartridge puts the VGA back on the monitor by itself (1164h = 83h). Tests: `Test-Programs\Teradrive\stage5`.
-- The Teradrive's details (2026-12-24, branch `teradrive-details`; report `F:\Claude\Beige\Reports\Teradrive stage 6 - details
+- The Teradrive's details (2026-12-24, branch `teradrive-details`; report `Reports\Teradrive stage 6 - details
   2026-12-24.md`). An access of the 286's to the 68000's bus that nothing answers costs it `TERA_TIMEOUT_CLOCKS` (8.3 us, an
   assumption: no source has the length) and sets 1165h bit 3; so does the PC's own memory or ports through that bus (`pc_dead`,
   only for the PC's own address: the Z80's bank window may ask for PC memory during the same access). While the 286 has the bus
@@ -4633,8 +4633,9 @@ v1aud-dos`, F8 ->
   PS/2, so Teradrive rigs have `keyboard_ps2`, not the AT keyboard other rigs get. Tests: `Test-Programs\Teradrive\stage6`.
 
 ## Layout and the staged rig
-The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
-The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
+The workspace is the folder this repository is checked out in (as `Github\`). Paths in this file such as `Reports\...`,
+`Info\...` or `Work-Rigs\...` are in the workspace, not in the repository; `Beige-roms\` and `Roms\` are beside it.
+The owner's ground rules, `Instructions\ground-rules.md`, take precedence over
 anything here. Beside the repository:
 - `Docs\` holds the working notes (`Markdown\`: NEXT-ADDITIONS, RELEASING, handoffs) and the hardware and
   specification documents (`doc\`), which left the repository on 2026-12-25. Neither they nor ROMs go back into it.
@@ -4644,8 +4645,8 @@ anything here. Beside the repository:
   an `nvr\` folder per OS; the originals stay untouched): copy the disk image and its `nvr\`
   together, or the machine stops at boot with an invalid CMOS. New rigs get a 3-button mouse with a
   wheel where the machine and guest allow it.
-- A rig's `roms` is a directory junction to the shared ROM set, `F:\Claude\Beige-roms\GitHub\Roms`
-  (a clone of BeigeEmu/Beige-roms), never a copy: `mklink /J "<rig>\roms" "F:\Claude\Beige-roms\GitHub\Roms"`.
+- A rig's `roms` is a directory junction to the shared ROM set, `Beige-roms\GitHub\Roms`
+  (a clone of BeigeEmu/Beige-roms), never a copy: `mklink /J "<rig>\roms" "<full path of Beige-roms\GitHub\Roms>"`.
   New ROMs go into that set, never into a rig only.
 - `Versions\` keeps every released version; none is ever overwritten (`tools/make-release.sh N`
   writes its zip there).
@@ -4659,7 +4660,7 @@ there that is not a rig itself (`Work-Rigs\<work>\<rig>`) (`$BEIGE_RIGS` overrid
 rig's `.stage-branch` keeps it for that branch's builds), and
 gives every rig its `roms` junction (`$BEIGE_ROMS` overrides the set): a rig whose `roms` is still a
 real folder first copies the ROMs the shared set lacks into the clone (uncommitted, logged in
-`F:\Claude\Beige-roms\GitHub\new-roms.log`) and, only when every file is then there byte for byte,
+`Beige-roms\GitHub\new-roms.log`) and, only when every file is then there byte for byte,
 gives up the folder for the junction; a file that differs keeps the folder and is reported. When it
 copied ROMs, tell the Beige-roms session (ground rules). It drops a `uuid` line that isn't the
 rig's own folder's (v5 over the canonical path + '/', as `generateUuid()`; since 2026-11-28), so a
@@ -4720,7 +4721,7 @@ behind a regression, by hand or automatically. Beside the repository:
 ## Building (Windows)
 Static (the default, and what gets staged): MSYS2 UCRT64 with `qt6-static`, `libtiff`,
 `libwebp` and `libusb` installed:
-`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON -DFFMPEG_ROOT=F:/Claude/Beige/Deps/ffmpeg-min && cmake --build build-static`
+`MSYSTEM_PREFIX=C:/msys64/ucrt64 cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT=ON -DSTATIC_BUILD=ON -DAUTOMATION=ON -DFFMPEG_ROOT=<workspace>/Deps/ffmpeg-min && cmake --build build-static`
 (`FFMPEG_ROOT` is required: without it CMake finds MSYS2's FFmpeg, whose static link line wants `ggml`, `whisper`
 and `dl`, which have no static libraries, and `Beige.exe` fails to link; checked 2026-12-10).
 (`AUTOMATION` for the rigs' `Beige-Debug.bat`. release.yml's builds, Windows and macOS, have it on too since

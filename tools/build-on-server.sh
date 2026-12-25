@@ -6,10 +6,10 @@
 #
 # Git Bash on the main PC, in any checkout or worktree. The code goes over ssh as
 # a git bundle (nothing goes to GitHub, nothing is committed or staged here) into
-# a worktree of its own on the server, F:\Claude\Beige\Worktrees\srv-<label>;
+# a worktree of its own on the server, Worktrees\srv-<label> in the workspace;
 # it stays there, so the next build of the same label compiles only what changed.
 # The result is the static exe of a development build, stripped:
-#   F:\Claude\Beige\Builds\server\<label>\src\Beige.exe
+#   Builds\server\<label>\src\Beige.exe  (in the workspace here)
 # so `tools/stage-rig.sh <that folder without \src>` can stage it.
 #
 #   -l <label>   name of the build (default: the branch, or the commit)
@@ -45,12 +45,14 @@ fi
 label=$(tr -c 'A-Za-z0-9._\n-' - <<< "$label")
 [[ $label =~ ^[A-Za-z0-9] ]] || die "bad label $label"
 
-job=F:/Claude/Beige/Builds/server-jobs/$label
+# The workspace has the same path on both PCs ($BEIGE_SERVER_WS if not).
+ws=${BEIGE_SERVER_WS:-$(cygpath -m "$(cd "$main/.." && pwd)")}; ws=${ws%/}
+job=$ws/Builds/server-jobs/$label
 bash_there='"C:\Program Files\Git\bin\bash.exe"'
 remote hostname >/dev/null || die "cannot reach $SERVER over ssh"
 remote "if not exist ${job//\//\\} mkdir ${job//\//\\}"
 scp -q "${ssh_opts[@]}" "$here/build-on-server-job.sh" "$SERVER:/$job/job.sh"
-run() { remote "$bash_there /f/${job#F:/}/job.sh $*" < /dev/null; }
+run() { remote "$bash_there $(cygpath -u "$job")/job.sh $*" < /dev/null; }
 
 if [ $remove = 1 ]; then run remove "$label"; exit; fi
 

@@ -8,7 +8,7 @@
  *
  *          IGS (InteGraphics Systems) CyberPro 2000, PCI 10EA:2000.
  *
- *          Sources (F:\Claude\Beige\Info\IGS): the CyberPro2010 Software
+ *          Sources (Info\IGS): the CyberPro2010 Software
  *          Programmer's Guide to Register Definitions rev 1.1E (the 2010 has a
  *          CyberPro2000 mode), Linux cyber2000fb, the NetWinder XFree86 3.3.3.1
  *          and svgalib IGS drivers, Corel's NetWinder register notes.

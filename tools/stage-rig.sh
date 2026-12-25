@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stage the newest Beige build in the owner's rigs: every rig folder in
-# Rigs\ and Work-Rigs\ beside the repository (F:\Claude\Beige\Rigs,
-# F:\Claude\Beige\Work-Rigs; $BEIGE_RIGS, a ';'-separated list, overrides).
+# Rigs\ and Work-Rigs\ beside the repository
+# ($BEIGE_RIGS, a ';'-separated list, overrides).
 # A rig is a folder there with its own beige.cfg (or an old 86box.cfg), nvr/
 # and disk images, or a Beige.exe; a folder with none is searched one level
 # down for rigs (Work-Rigs\<work>\<rig>), and otherwise left alone.
@@ -11,20 +11,20 @@
 # cfg files, nvr/, disk images and whatever else is there are left alone.
 #
 # ROMs: no rig keeps a copy.  Every rig's roms is a directory junction to the
-# shared set, F:\Claude\Beige-roms\GitHub\Roms (the BeigeEmu/Beige-roms clone;
+# shared set, Beige-roms\GitHub\Roms beside the workspace (the BeigeEmu/Beige-roms clone;
 # $BEIGE_ROMS overrides).  A rig without roms gets the junction.  A rig whose
 # roms is still a real folder gives the shared set every file it lacks
 # (copied in, never committed: that repository's session does that), and,
 # once every file in it is in the shared set byte for byte, the folder is
 # replaced by the junction -- a file that differs from the shared set's
 # keeps the folder as it is, and is reported.  New ROMs are listed at the end
-# and in new-roms.log beside the clone (F:\Claude\Beige-roms\GitHub): tell the
+# and in new-roms.log beside the clone: tell the
 # Beige-roms session about them.
 #
 # Beige ISP is a project of its own (BeigeEmu/Beige-ISP): not staged here.
 #
 # Every build staged from a clean checkout is also kept in Builds\<hash>\
-# beside the repository (F:\Claude\Beige\Builds; $BEIGE_BUILDS overrides),
+# beside the repository ($BEIGE_BUILDS overrides),
 # where tools/bisect-build.sh finds it: a bisect over recent history then
 # needs no build.
 #
@@ -45,11 +45,11 @@
 #        BEIGE_ONLY_RIG=<rig folder> stages that one rig alone.
 set -e
 BUILD=${1:-build-static}
-# The workspace, F:\Claude\Beige: the main checkout's parent, also from a
+# The workspace: the main checkout's parent, also from a
 # git worktree (.claude\worktrees\<name>), whose own parent is not it.
 WS=$(cd "$(git rev-parse --git-common-dir)/../.." && pwd)
 RIG_ROOTS=${BEIGE_RIGS:-$WS/Rigs;$WS/Work-Rigs}
-ROMS=${BEIGE_ROMS:-/f/Claude/Beige-roms/GitHub/Roms}
+ROMS=${BEIGE_ROMS:-$(cd "$WS/.." && pwd)/Beige-roms/GitHub/Roms}
 NEW_LOG="$ROMS/../new-roms.log"  # beside the clone, not in it
 UCRT=/c/msys64/ucrt64
 EXE="$BUILD/src/Beige.exe"

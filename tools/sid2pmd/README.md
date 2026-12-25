@@ -57,7 +57,7 @@ score buffer with `/M40 /V0 /E0` and enough EMS pages for the PCM bank.
 The full Evolver example uses:
 
 ```powershell
-python tools/sid2pmd.py "C:/Users/Clara/Downloads/Evolver_6581.sid" converted/sid2pmd/EVOLVER.M --seconds 222 --warmup 0 --resolution 6
+python tools/sid2pmd.py "Evolver_6581.sid" converted/sid2pmd/EVOLVER.M --seconds 222 --warmup 0 --resolution 6
 ```
 
 `--song` selects a 1-based subtune. PAL/NTSC comes from the SID header unless
@@ -101,7 +101,7 @@ tests or playback verification, as requested.
 Package another score without post-build verification:
 
 ```powershell
-python tools/sid2pmd_hdi.py --sid "C:/Users/Clara/Downloads/Turbo_Outrun.sid" --score converted/sid2pmd/TURBO.M --output converted/sid2pmd/TURBO_BOOT.hdi --no-verify
+python tools/sid2pmd_hdi.py --sid "Turbo_Outrun.sid" --score converted/sid2pmd/TURBO.M --output converted/sid2pmd/TURBO_BOOT.hdi --no-verify
 ```
 
 The packager uses the existing SASI-compatible FreeDOS image and locally

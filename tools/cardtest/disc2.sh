@@ -10,7 +10,7 @@
 #   DCT53     WHQL Display Compatibility Test 5.3 (owner's MSDN 1846-4/5 discs), XP SP2 only
 #   DCT130    WHQL DCT 1.30.0.300 from HCT 9.5 (MSDN X05-44899): Win95/98/2000/NT4
 #   DCT135    WHQL DCT 1.35.0.350 from HCT 9.6 (MSDN X05-97897): Windows Me only
-# Sources: F:\Claude\86Box-Next\dl\cardtest-extra (archive.org, SourceForge).
+# Sources: $CARDTEST_DL/cardtest-extra (archive.org, SourceForge).
 set -e
 cd "$(dirname "$0")"
 here=$(pwd)
@@ -20,7 +20,7 @@ until mkdir "$here/out/.buildlock" 2>/dev/null; do echo "waiting for another bui
 trap 'rmdir "$here/out/.buildlock"' EXIT
 # --- end build lock
 wp() { local w; w=$(cygpath -m "$1"); echo "/mnt/$(echo "${w:0:1}" | tr A-Z a-z)${w:2}"; }
-src=$(wp /f/Claude/86Box-Next/dl/cardtest-extra)
+src=$(wp "${CARDTEST_DL:?set CARDTEST_DL}/cardtest-extra")
 out=$here/out/CD2
 mkdir -p "$out" && find "$out" -mindepth 1 -delete
 mkdir -p "$out"

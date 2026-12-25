@@ -49,9 +49,10 @@ python3 "$here/windows/mkicon.py" "$icon" "$obj/gtwin.ico" --win16
 cp "$here/win16/gtwin.rc" "$obj/"
 wcc -q -bt=windows -zW -ms -2 -os -s -wx -we -i="$proto" -fo="$obj/gtwin.obj" "$here/win16/gtwin.c"
 (cd "$obj" && wrc -q -r -bt=windows -i="$proto" -fo=gtwin.res gtwin.rc)
-wlink option quiet system windows name "$out/GTWIN.EXE" file "$obj/gtwin.obj" \
-    option resource="$obj/gtwin.res" option stack=8k option heapsize=4k \
-    segment class "'CODE'" preload fixed
+# In out/: the linker writes the name it is given, path and all, into the exe.
+(cd "$out" && wlink option quiet system windows name GTWIN.EXE file obj/gtwin.obj \
+    option resource=obj/gtwin.res option stack=8k option heapsize=4k \
+    segment class "'CODE'" preload fixed)
 
 # ---- Disk images ----
 # Dates and serial follow the version: the same files give the same images, so

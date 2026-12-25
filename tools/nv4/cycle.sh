@@ -6,7 +6,7 @@
 # TNT_DIR as in tnt.sh. Skips the shutdown when no VM runs.
 here=$(cd "$(dirname "$0")" && pwd)
 T="$here/tnt.sh"
-W=${TNT_DIR:-/f/Claude/86Box-Next/work-tnt}
+W=${TNT_DIR:?set TNT_DIR to the VM folder}
 if [ "$(bash "$T" running)" != "0" ]; then
     bash "$T" cmd "key 01,81"
     sleep 1

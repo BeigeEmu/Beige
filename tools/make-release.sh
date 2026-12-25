@@ -8,7 +8,7 @@
 #    "Beige v<version>" (VERSION in CMakeLists.txt).
 # 2. Packages the stripped Beige.exe with COPYING as
 #    Beige-Release-N-win64.zip in Versions\ beside the repository
-#    (F:\Claude\Beige\Versions) -- it keeps every release's zip; an
+#    -- it keeps every release's zip; an
 #    existing one is never overwritten.
 # 3. Stages that build in the rigs with tools/stage-rig.sh (Rigs\ and
 #    Work-Rigs\, ROMs linked to the shared set).

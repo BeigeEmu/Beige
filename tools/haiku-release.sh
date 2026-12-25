@@ -19,7 +19,10 @@ REF=${3:-release-$RELEASE}
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 OUT=${4:-$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")/../Versions/Release-$RELEASE}
 SERVER=${HAIKU_SERVER:-server}
-WINJOB=F:/Claude/Beige/Builds/haiku-release WSLJOB=/mnt/f/Claude/Beige/Builds/haiku-release
+# The workspace has the same path on both PCs ($BEIGE_SERVER_WS if not).
+WS=${BEIGE_SERVER_WS:-$(cygpath -m "$(cd "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/../.." && pwd)")}; WS=${WS%/}
+WINJOB=$WS/Builds/haiku-release
+drive=${WS%%:*}; WSLJOB=/mnt/${drive,,}${WINJOB#*:}
 export MSYS_NO_PATHCONV=1
 die() { echo "haiku-release: $*" >&2; exit 1; }
 remote() { ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR -o ServerAliveInterval=20 -o ServerAliveCountMax=15 "$SERVER" "$@"; }
@@ -33,7 +36,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 # LF endings, whatever this PC's checkout uses.
 git -C "$root" -c core.autocrlf=false -c core.eol=lf archive --format=tar "$commit" | gzip -1 > "$tmp/src.tar.gz"
 git -C "$root" show "$commit:tools/haiku-release-job.sh" > "$tmp/job.sh" || die "$REF has no tools/haiku-release-job.sh"
-jobs=${HAIKU_JOBS:-$(remote '"C:\Program Files\Git\bin\bash.exe" /f/Claude/Beige/Worktrees/_build-jobs.sh' | tr -dc 0-9)}
+jobs=${HAIKU_JOBS:-$(remote '"C:\Program Files\Git\bin\bash.exe" '"$(cygpath -u "$WS")/Worktrees/_build-jobs.sh" | tr -dc 0-9)}
 [ "${jobs:-0}" -ge 1 ] || jobs=3
 [ "$jobs" -le 6 ] || jobs=6   # the VM's processors
 cat > "$tmp/job.env" <<EOF
@@ -48,7 +51,7 @@ SETUP='${HAIKU_SETUP:-}'
 EOF
 
 echo "Sending $REF ($(du -h "$tmp/src.tar.gz" | cut -f1)) to $SERVER"
-remote "if not exist F:\\Claude\\Beige\\Builds\\haiku-release mkdir F:\\Claude\\Beige\\Builds\\haiku-release"
+remote "if not exist ${WINJOB//\//\\} mkdir ${WINJOB//\//\\}"
 (cd "$tmp" && scp -q -o BatchMode=yes -o LogLevel=ERROR src.tar.gz job.sh job.env "$SERVER:/$WINJOB/")
 remote "wsl -d Ubuntu -u root -- bash $WSLJOB/job.sh $WSLJOB" < /dev/null || die "the build on $SERVER failed (above)"
 
