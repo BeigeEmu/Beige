@@ -688,13 +688,14 @@ i740_mr_write(i740_t *dev, uint8_t val)
 /* MR1C/MR1D: the scan line and vertical blank, as gfxdd32.dll's
    GetScanLine (B00B2870h) and GetVerticalBlankStatus read them: MR1C bit 0
    in vertical blank, bits 7:1 the line's bits 6:0, MR1D bits 2:0 its bits
-   9:7. */
+   9:7. MR43 and MR44 bits 3:0 are the 12-bit line counter, as on the 69000:
+   Windows NT's GFX40.DLL and other gfxdd32.dll versions read those. */
 static uint8_t
 i740_mr_read(i740_t *dev)
 {
     svga_t *svga = &dev->svga;
 
-    if ((dev->mr_idx == 0x1c) || (dev->mr_idx == 0x1d)) {
+    if ((dev->mr_idx == 0x1c) || (dev->mr_idx == 0x1d) || (dev->mr_idx == 0x43) || (dev->mr_idx == 0x44)) {
         int line;
         int vbl;
 
@@ -707,6 +708,10 @@ i740_mr_read(i740_t *dev)
             line = svga->vc;
             vbl  = (svga->vc >= svga->dispend);
         }
+        if (dev->mr_idx == 0x43)
+            return line & 0xff;
+        if (dev->mr_idx == 0x44)
+            return (line >> 8) & 0x0f;
         line &= 0x3ff;
         if (dev->mr_idx == 0x1c)
             return ((line & 0x7f) << 1) | (vbl ? 1 : 0);
@@ -2149,6 +2154,11 @@ i740_blt_run(i740_t *dev)
     if ((w <= 0) || (h <= 0))
         return;
 
+    /* A solid mono pattern is all 0s: with its write-masking on, nothing is
+       written. The Windows 9x driver asks for it. */
+    if ((ctl & (BLT_SOLID_PAT | BLT_PAT_MONO | BLT_PAT_TRANSP)) == (BLT_SOLID_PAT | BLT_PAT_MONO | BLT_PAT_TRANSP))
+        return;
+
     /* R-to-L addresses are those of the rightmost pixel's last byte. */
     if (xdir) {
         dst -= bpp - 1;
@@ -2156,7 +2166,8 @@ i740_blt_run(i740_t *dev)
             src -= bpp - 1;
     }
 
-    /* The pattern: 8 mono bytes or 8x8 pixels at BR05. */
+    /* The pattern: 8 mono bytes or 8x8 pixels at BR05, a 24 bpp one in rows
+       of 32 bytes: 8 sets of 3, then 8 that are not pixels. */
     if (uses_pat && !(ctl & BLT_SOLID_PAT)) {
         const uint32_t pa = dev->br[BR05];
 
@@ -2166,7 +2177,7 @@ i740_blt_run(i740_t *dev)
         } else {
             for (int y = 0; y < 8; y++)
                 for (int x = 0; x < 8; x++)
-                    cpat[y][x] = i740_px_read(dev, pa + (y * 8 + x) * bpp, bpp);
+                    cpat[y][x] = i740_px_read(dev, pa + y * ((bpp == 3) ? 32 : (8 * bpp)) + x * bpp, bpp);
         }
     }
 
@@ -2820,7 +2831,7 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
             static const int full[11]   = { BR00, BR01, BR02, BR03, BR04, BR05, BR06, BR07, BR09, BR0A, BR08 };
             static const int src_dst[4] = { BR03, BR06, BR07, BR08 };     /* 6002xxxxh */
             static const int setup[5]   = { BR00, BR01, BR02, BR04, BR05 }; /* 6003xxxxh */
-            static const int copy[3]    = { BR06, BR07, BR08 };             /* 6004xxxxh */
+            static const int scan[3]    = { BR04, BR07, BR08 };             /* 6004xxxxh: a line of a pattern fill, BR04 with its row */
             const int        op         = (h >> 16) & 0xff;
             const int       *regs;
             int              nregs;
@@ -2839,7 +2850,7 @@ i740_cmd_exec(i740_t *dev, const uint32_t *c, int n, int depth)
                     nregs = 5;
                     break;
                 case 0x04:
-                    regs  = copy;
+                    regs  = scan;
                     nregs = 3;
                     break;
                 case 0x05:

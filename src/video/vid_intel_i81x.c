@@ -2255,6 +2255,11 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
     if ((b->w <= 0) || (b->h <= 0))
         return;
 
+    /* A solid mono pattern is all 0s: with its transparency on, nothing is
+       written (PRM 12.3, bits 31 and 28 of the control word). */
+    if (!b->pat_kind && b->pat_trans)
+        return;
+
     /* A solid fill (PATCOPY of the solid colour, BLACKNESS, WHITENESS): by
        contiguous spans, the destination unread. */
     if (!b->src_kind && !b->pat_kind && !b->clip && !(b->dst_trans & 1) && !b->xdir &&
@@ -2291,14 +2296,14 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
         return;
     }
 
-    /* A colour pattern: 8x8 pixels (24 bpp ones in 32-bit pixels). */
+    /* A colour pattern: 8x8 pixels, the rows one after the other. At 24 bpp
+       too: the PRM has rows of 24 bytes (BR07) and of 32 (BR15, figure 17),
+       and Intel's Windows 9x and Windows 2000 drivers write 24. */
     if (b->pat_kind == 1) {
-        const int pb = (b->bpp == 3) ? 4 : b->bpp;
-
         for (int y = 0; y < 8; y++) {
             for (int x = 0; x < 8; x++) {
                 for (int i = 0; i < 4; i++)
-                    cpat[y][x][i] = (i < pb) ? i81x_ga_readb(dev, (b->pat_addr & ~0x3f) + (y * 8 + x) * pb + i) : 0;
+                    cpat[y][x][i] = (i < b->bpp) ? i81x_ga_readb(dev, (b->pat_addr & ~0x3f) + (y * 8 + x) * b->bpp + i) : 0;
             }
         }
     }
@@ -2434,7 +2439,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
     switch (op) {
         case 0x00: /* SETUP_BLT */
         case 0x10: /* SETUP_MONO_PATTERN_SL_BLT */
-            if (n < 8)
+            if (n < ((op == 0x10) ? 9 : 8))
                 return;
             br[1] = c[1];  /* control, ROP, pitch */
             br[2] = c[2];  /* clip Y1 */
@@ -2442,12 +2447,12 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
             br[4] = c[4];  /* clip X2:X1 */
             br[5] = c[5];  /* background */
             br[6] = c[6];  /* foreground */
-            br[7] = c[7];  /* colour pattern address */
             br[30] = op;   /* the setup kind */
-            if ((op == 0x10) && (n >= 10)) {
-                br[20] = c[8];
-                br[21] = c[9];
-            }
+            if (op == 0x10) {
+                br[20] = c[7]; /* the mono pattern: this setup has no BR07 */
+                br[21] = c[8];
+            } else
+                br[7] = c[7]; /* colour pattern address */
             return;
 
         case 0x20: /* PIXEL_BLT */
