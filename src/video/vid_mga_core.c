@@ -144,6 +144,10 @@ mystique_core_timing(svga_t *svga)
     c->ext.gfx     = 1;
     c->ext.no_pas  = 1;
     c->ext.fb_rep  = (cr[0x09] & 0x1f) + 1;
+    /* "When the vertical counter reaches the line compare value, the memory address counter is reset to
+       0. ... This register is used to create a split screen", in VGA and MGA modes alike (CRTC18: 2064W,
+       1064SG, 2164W, G100, G200). */
+    c->ext.fb_split = 1;
     if (svga->bpp == 4) /* the TVP3026 before a driver has set its depth */
         c->ext.fb = 2;
     else {
@@ -555,8 +559,8 @@ mystique_core_pointer(svga_t *svga, int line, int draw)
     return 1;
 }
 
-/* The end of a line: VLINEPEN where the line counter meets LINECOMP (Power Graphic mode only, and
-   no split screen there, as the old code has it). */
+/* The end of a line: VLINEPEN where the line counter meets LINECOMP (Power Graphic mode only; the
+   split screen that starts there is the core's, ext.fb_split). */
 static void
 mystique_core_line(svga_t *svga)
 {

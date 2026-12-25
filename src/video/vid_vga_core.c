@@ -617,7 +617,7 @@ fb_addr(const vgacore_t *c)
 
         if (c->ext.ilace)
             return ((vc << 1) | (uint32_t) c->field) * c->ext.fb_step;
-        return (vc >> (c->dscan ? 1 : 0)) * c->ext.fb_step;
+        return ((vc >> (c->dscan ? 1 : 0)) / ((c->ext.fb_rep > 1) ? (uint32_t) c->ext.fb_rep : 1U)) * c->ext.fb_step;
     }
     return c->fb_latch + fb_row(c) * c->ext.fb_step;
 }

@@ -251,7 +251,8 @@ typedef struct vgacore_t {
                                  be changed at any time */
         uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
         int      fb_split;    /* ... and the line compare applies: the lines after it start again from address 0
-                                 (a card whose frame buffer is the VGA CRTC's, NVIDIA's packed modes) */
+                                 (a card whose frame buffer is the VGA CRTC's: NVIDIA's packed modes, the Matrox chips'
+                                 Power Graphic mode) */
         int      fb_half;     /* ... and each of its lines shows on two scanlines, as with dscan, whatever CR09 says (the
                                  Banshee's vidProcCfg half mode) */
         int      fb_rep;      /* ... and each shows on so many scanlines, on top of dscan or fb_half (0 and 1: one; the
