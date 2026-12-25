@@ -4359,6 +4359,41 @@ s3_vga_in(s3_t *s3, uint16_t addr)
     return vgacore_in(addr, svga);
 }
 
+/* Colour mode 12 of the Trio32 and Trio64V+: packed 24 bits a pixel over 3 DCLKs, with SRB bits 7-3 = 01111 and CR67
+   bits 7-4 = 0 (Trio64 book p.14-10, Trio64V+ book pp.8-3 and 16-11). ELSA's Winner 1000Trio/V BIOS uses it for
+   112h. */
+static int
+s3_trio_mode12(const s3_t *s3)
+{
+    return ((s3->chip == S3_TRIO32) || (s3->chip == S3_TRIO64V)) && ((s3->svga.seqregs[0x0b] & 0xf8) == 0x78) &&
+           !(s3->svga.crtc[0x67] & 0xf0);
+}
+
+/* The Trios' colour mode: CR67 bits 7-4, and SRB for mode 12. */
+static void
+s3_trio_bpp(s3_t *s3)
+{
+    svga_t *svga = &s3->svga;
+
+    switch (svga->crtc[0x67] >> 4) {
+        case 3:
+            svga->bpp = 15;
+            break;
+        case 5:
+            svga->bpp = 16;
+            break;
+        case 7:
+            svga->bpp = 24;
+            break;
+        case 13:
+            svga->bpp = 32;
+            break;
+        default:
+            svga->bpp = s3_trio_mode12(s3) ? 24 : 8;
+            break;
+    }
+}
+
 static void
 s3_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -4466,6 +4501,11 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
             } else if (s3->chip >= S3_VISION964) {
                 if (svga->seqaddr == 8) {
                     svga->seqregs[8] = val & 0x0f;
+                    return;
+                } else if ((svga->seqaddr == 0x0b) && (s3->chip >= S3_TRIO32)) {
+                    svga->seqregs[0x0b] = val;
+                    s3_trio_bpp(s3);
+                    svga_recalctimings(svga);
                     return;
                 } else if ((svga->seqaddr == 0xd) && (svga->seqregs[8] == 0x06)) {
                     svga->seqregs[0xd] = val;
@@ -4835,23 +4875,7 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x67:
                     if (s3->chip >= S3_TRIO32) {
-                        switch (val >> 4) {
-                            case 3:
-                                svga->bpp = 15;
-                                break;
-                            case 5:
-                                svga->bpp = 16;
-                                break;
-                            case 7:
-                                svga->bpp = 24;
-                                break;
-                            case 13:
-                                svga->bpp = 32;
-                                break;
-                            default:
-                                svga->bpp = 8;
-                                break;
-                        }
+                        s3_trio_bpp(s3);
                     } else if (s3->chip == S3_VISION864) {
                         switch (val >> 4) {
                             case 2:
@@ -6152,7 +6176,10 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                 case S3_TRIO64:
                 case S3_TRIO32:
                     svga->hdisp /= 3;
-                    svga->dots_per_clock /= 3;
+                    if (!s3_trio_mode12(s3))
+                        svga->dots_per_clock /= 3;
+                    else if (svga->crtc[0x43] & 0x80) /* a line still takes its character clocks of 8 or 16 DCLKs */
+                        svga->clock *= 2.0;
                     break;
 
                 default:
@@ -6329,7 +6356,7 @@ s3_recalctimings(svga_t *svga)
         /* Beige: CR43 bit 7 doubles the horizontal parameters here too (the ELSA 928's 800x600x16 and
            Windows' 1024x768x16); s3_enh_pixels() makes up for it itself in the enhanced modes. */
         if (!svga->scrblank && svga->attr_palette_enable && (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) &&
-            !((svga->crtc[0x3a] & 0x10) && !(svga->attrregs[0x10] & 0x40))) {
+            !(svga->crtc[0x3a] & 0x10)) {
             svga->dots_per_clock <<= 1;
             svga->hdisp <<= 1;
         }
@@ -6651,6 +6678,15 @@ s3_trio64v_recalctimings(svga_t *svga)
                     break;
                 case 24:
                     svga->render = svga_render_24bpp_highres;
+                    if (s3_trio_mode12(s3)) {
+                        /* Three DCLKs a pixel; CR43 bit 7 doubles the counts (ELSA's 112h). The
+                           line still takes its character clocks of 8 or 16 DCLKs. */
+                        svga->hdisp          = (svga->hdisp_time * ((svga->crtc[0x43] & 0x80) ? 16 : 8)) / 3;
+                        svga->dots_per_clock = (svga->crtc[0x43] & 0x80) ? 16 : 8;
+                        if (svga->crtc[0x43] & 0x80)
+                            svga->clock *= 2.0;
+                        break;
+                    }
                     svga->hdisp /= 3;
                     svga->dots_per_clock /= 3;
                     break;

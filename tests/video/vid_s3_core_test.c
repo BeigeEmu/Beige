@@ -332,6 +332,7 @@ static const card_t cards[] = {
     { "928", S3_METHEUS_86C928, DEVICE_VLB, 2 },
     { "928PCI", S3_SPEA_MERCURY_LITE_PCI, DEVICE_PCI, 2 },
     { "864", S3_PHOENIX_VISION864, DEVICE_PCI, 2 },
+    { "864STG", S3_DEC_VISION864, DEVICE_PCI, 2 },
     { "868", S3_PHOENIX_VISION868, DEVICE_PCI, 2 },
     { "964", S3_DIAMOND_STEALTH64_964, DEVICE_PCI, 4 },
     { "964RGB", S3_ELSAWIN2KPROX_964, DEVICE_PCI, 4 },
@@ -444,6 +445,20 @@ hdr(int v)
     for (int i = 0; i < 4; i++)
         in(0x3c6);
     out(0x3c6, v);
+}
+
+/* The STG1700's command register with its extended modes on, and mode m in index 3. */
+static void
+stg_mode(int m)
+{
+    hdr(0x18);
+    in(0x3c8);
+    for (int i = 0; i < 5; i++)
+        in(0x3c6);
+    out(0x3c6, 3);
+    out(0x3c6, 0);
+    out(0x3c6, m);
+    in(0x3c8);
 }
 
 static int
@@ -737,6 +752,14 @@ set_dac(int bpp)
                 hdr((bpp == 8) ? 0x00 : ((bpp == 15) ? 0x30 : ((bpp == 16) ? 0x50 : 0x70)));
             }
             return 1;
+        case STG170X:
+            /* As the DEC board's BIOS: CR67 and the DAC's extended mode; 4 is 24-bit colour in two
+               clocks of the 16-bit port. */
+            if (bpp == 24)
+                return 0;
+            crtc(0x67, (bpp == 8) ? 0x00 : ((bpp == 32) ? 0x70 : 0x50));
+            stg_mode((bpp == 8) ? 0 : ((bpp == 15) ? 2 : ((bpp == 16) ? 3 : 4)));
+            return 1;
         case SC1502X:
             /* Table 5's rising-edge modes: 15 and 16 bpp in 2 clocks (A0h, E0h), 24 bpp in 3
                (60h); 40h without the repack bit is not in the table. */
@@ -1020,6 +1043,33 @@ test_formats(void)
         picture(f->bpp, f->bytes, 0, 40 * f->bytes * 8, w, 64, "after a write");
     }
     BOTH(set_dac(8); enh_on());
+}
+
+/* The Trio32's and Trio64V+'s colour mode 12 (SRB = 78h, CR67 bits 7-4 = 0): packed 24 bits over 3 DCLKs a pixel, with
+   CR43 bit 7 as ELSA's Trio64V+ BIOS programs 112h. */
+static void
+test_mode12(void)
+{
+    const vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    if ((s3->chip != S3_TRIO32) && (s3->chip != S3_TRIO64V))
+        return;
+    BOTH(enh_on(); set_dac(8); set_timing(60, 120, 0); crtc(0x43, crtc_in(0x43) | 0x80); seq(0x0b, 0x78));
+    run_frames(2);
+    book_w    = 320;
+    book_dots = 80 * 16;
+    compare_old("mode 12");
+    book_w = book_dots = 0;
+    CHECK(twin->svga.hdisp == 320, "mode 12: the old code %d wide", twin->svga.hdisp);
+    CHECK(fabs(((double) twin->svga.dispontime + (double) twin->svga.dispofftime) / ((double) c->char_ticks * c->htotal) - 1.0) < 0.002, "mode 12: the old code's line period");
+    CHECK(sv->bpp == 24, "mode 12: bpp %d", sv->bpp);
+    picture(24, 3, 0, 960, 320, 64, "mode 12");
+    BOTH(crtc(0x67, 0x50));
+    CHECK(sv->bpp == 16, "mode 12 with CR67 = 50h: bpp %d", sv->bpp);
+    BOTH(crtc(0x67, 0x00); seq(0x0b, 0x00); crtc(0x43, crtc_in(0x43) & ~0x80));
+    CHECK(sv->bpp == 8, "mode 12 off: bpp %d", sv->bpp);
+    BOTH(set_timing(40, 40, 0));
+    run_frames(1);
 }
 
 /* The card's own write order, both ways round: the pixel format set before the enhanced path
@@ -1866,6 +1916,13 @@ test_vga_port(void)
         CHECK(c->act_w == 320, "CR43 bit 7 with CR33 bit 5: %d wide", c->act_w);
         if (s3->chip < S3_TRIO64V)
             CHECK(twin->svga.hdisp == 320, "CR43 bit 7 with CR33 bit 5: the old code %d wide", twin->svga.hdisp);
+        if (s3->ramdac_type == BT48X) {
+            /* S3FLAT's 640x480x256 on the ELSA 928: the table halves for itself, with AR10 bit 6 set too. */
+            BOTH(crtc(0x3a, a | 0x10); set_dac(8); attr(0x10, 0x41));
+            run_frames(2);
+            CHECK(twin->svga.hdisp == c->act_w, "CR43 bit 7 with CR33 bit 5, enhanced: %d wide, the old code %d", c->act_w, twin->svga.hdisp);
+            BOTH(attr(0x10, 0x01));
+        }
         CHECK(c->ext.no_border, "CR33 bit 5: a border");
         BOTH(crtc(0x43, crtc_in(0x43) & ~0x80); crtc(0x33, 0x00); crtc(0x3a, a); set_dac(8); set_timing(40, 40, 0));
         run_frames(1);
@@ -2673,6 +2730,7 @@ main(int argc, char **argv)
             test_mode8();
             test_formats();
             test_order();
+            test_mode12();
             test_dual_edge();
             test_crtc();
             test_ext();
