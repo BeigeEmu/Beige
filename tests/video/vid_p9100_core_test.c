@@ -3,7 +3,7 @@
  * Papilio) on the new VGA core.
  *
  * The card is included as C and built on the VGA core (vid_vga_core.c) with the real vid_svga.c and the
- * IBM RGB525/528 model; nothing here starts the drawing engine. With "legacy" as the first argument the card
+ * IBM RGB525/528 model; of the drawing engine only the oversized quads' outline is tested. With "legacy" as the first argument the card
  * runs on the old code and only the checks that hold for both run (the ports, the palette). On the core the
  * card also gets a twin on the old code with the same registers: width, height, line period, line count and
  * depth are compared with what the old code works out, and the picture with the memory as Reports\VGA core -
@@ -835,6 +835,53 @@ test_cursor(void)
     (void) c;
 }
 
+/* A line is a quad of two points in oversized mode (NT 4's driver draws them so). It covers one pixel for every
+   step along its longer axis, the nearest to the true line; the slopes here have no ties. */
+static void
+test_lines(void)
+{
+    p9100_t *p = main3;
+    int      n = 0;
+
+    p->sysconfig  = 6 << 20; /* 1024 bytes a line, 8 bpp */
+    p->p_w_min    = 0;
+    p->p_w_max    = 0x03ff01ff;
+    p->draw_mode  = 0;
+    p->pmask      = 0xffffffff;
+    p->color[0]   = 0;
+    p->color[1]   = 0x01010101;
+    p->raster     = RASTER_OVERSIZED | 0xcc;
+    p->prim       = PRIM_LINE;
+    for (int a = 0; a < 128; a++) {
+        const int k    = ((a & 31) - 16) & ~1;
+        const int far  = (a & 64) ? -100 : 100;
+        const int dx   = (a & 32) ? far : k * 6;
+        const int dy   = (a & 32) ? k * 6 : far;
+        int       bad  = 0;
+
+        for (int swap = 0; swap < 2; swap++) {
+            memset(p->fb, 0, 1024 * 256);
+            p->x[swap]     = 120;
+            p->y[swap]     = 120;
+            p->x[swap ^ 1] = 120 + dx;
+            p->y[swap ^ 1] = 120 + dy;
+            p9100_cmd_quad(p);
+            for (int y = 0; y < 256; y++) {
+                for (int x = 0; x < 256; x++) {
+                    const int major = (a & 32) ? (x - 120) : (y - 120);
+                    const int minor = (a & 32) ? (y - 120) : (x - 120);
+                    const int along = (far < 0) ? -major : major;
+                    const int want  = (along >= 0) && (along <= 100) && (abs((minor * 100) - (along * k * 6)) < 50);
+
+                    bad += p->fb[(y * 1024) + x] != want;
+                }
+            }
+        }
+        n += bad;
+    }
+    CHECK(!n, "oversized lines: %d pixels wrong", n);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -872,6 +919,7 @@ main(int argc, char **argv)
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
         test_ports();
+        test_lines();
         if (!legacy) {
             test_vga();
             test_interlace();

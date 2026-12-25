@@ -1551,11 +1551,15 @@ p9100_quad_outline(int *lo, int *hi, int ymin, int ymax, int x0, int y0, int x1,
         const int y_cond = (sy == 1) ? (y0 >= y1) : (y0 <= y1);
         if (x_cond && y_cond)
             break;
-        if ((2 * err) >= dy) {
+        /* Both tests take the error from before the step: a line then covers
+           the same pixels in either direction, and a quad's two coincident
+           edges (which is how NT 4's driver draws lines) don't thicken it. */
+        const int e2 = 2 * err;
+        if (e2 >= dy) {
             err += dy;
             x0 += sx;
         }
-        if ((2 * err) <= dx) {
+        if (e2 <= dx) {
             err += dx;
             y0 += sy;
         }
