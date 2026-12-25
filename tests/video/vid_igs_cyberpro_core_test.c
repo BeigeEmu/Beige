@@ -1245,6 +1245,55 @@ test_tiles(void)
     }
 }
 
+/* Text out as IGA2K.DRV draws an icon's mask over a wallpaper: 32 rows of 32 pixels as a
+   stream of dwords, the size registers still those of the last glyph (7x9). */
+static void
+test_text_out(void)
+{
+    const uint32_t lin = 0xe0000000;
+    uint8_t *const v   = sv->vram;
+    const int      x = 21, y = 2;
+    int            bad = 0;
+
+    memset(v, 0x11, 0x20000);
+    ext(0x33, BIU_LINEAREN | BIU_COPREN);
+    cop_w(0x11, 0, 1);
+    cop_w(0x1c, 1, 1);
+    cop_w(0x18, 1023, 2);
+    cop_w(0x218, 1023, 2);
+    cop_w(0x48, 0x0303, 2);
+    cop_w(0x4a, 0, 1);
+    cop_w(0x50, 0xffffffff, 4);
+    cop_w(0x58, 0x5a5a5a5a, 4);
+    cop_w(0x5c, 0xa5a5a5a5, 4);
+    cop_w(0x60, 6, 2);
+    cop_w(0x62, 8, 2);
+    cop_w(0x178, y * 1024 + x, 4);
+    cop_w(0x7c, 0x08001000, 4);
+    for (int r = 0; r < 32; r++) {
+        wr(lin, 0x040f0000 | (0x8001 + r), 4);
+        wr(lin, 0x040f0000 | (0x4002 + r), 4);
+        wr(lin, 0x08000000, 4);
+    }
+    wr(lin, 0x0f000000, 4);
+    CHECK(!main3->cop.host_dir, "the end command did not end the text");
+    for (int py = 0; py < 48; py++) {
+        for (int px = 0; px < 100; px++) {
+            const uint32_t a    = (py * 1024 + px) * 2;
+            const int      c    = px - x;
+            const int      r    = py - y;
+            int            want = 0x1111;
+
+            if ((c >= 0) && (c < 32) && (r >= 0) && (r < 32))
+                want = ((((c < 16) ? (0x8001 + r) : (0x4002 + r)) >> (15 - (c & 15))) & 1) ? 0x5a5a : 0xa5a5;
+            bad += (v[a] | (v[a + 1] << 8)) != want;
+        }
+    }
+    CHECK(!bad, "text out past the size registers: %d pixels wrong", bad);
+    ext(0x33, 0);
+    fill_vram();
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1285,6 +1334,7 @@ main(int argc, char **argv)
         test_banks();
         test_linear();
         test_tiles();
+        test_text_out();
         if (!legacy) {
             test_depths();
             test_timing();
