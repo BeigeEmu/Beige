@@ -55,7 +55,7 @@ Getting Beige
 
 Builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases): Windows x64, with Linux and macOS builds to follow. The Windows build is static: one `Beige.exe`, no DLLs.
 
-The ROMs are not included: get [Xeon3D/roms](https://github.com/Xeon3D/roms) and put it in a folder named `roms` next to the program.
+The ROMs are not included: get [the Beige ROM set](https://github.com/BeigeEmu/Beige-romset) and put it in a folder named `roms` next to the program.
 
 Building Beige
 --------------

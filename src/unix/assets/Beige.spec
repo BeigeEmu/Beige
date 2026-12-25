@@ -22,7 +22,7 @@ License:	GPLv2+
 URL:		https://beige.net
 
 Source0:	https://github.com/Xeon3D/Beige/archive/refs/tags/v%{version}.tar.gz
-Source1:	https://github.com/Xeon3D/roms/archive/refs/tags/v%{romver}.zip
+Source1:	https://github.com/BeigeEmu/Beige-romset/archive/refs/heads/main.zip
 
 BuildRequires: cmake
 BuildRequires: desktop-file-utils
@@ -87,7 +87,7 @@ Collection of ROMs for use with Beige.
 %cmake_install
 
 # install roms
-pushd roms-%{romver}
+pushd Beige-romset-main
   mkdir -p %{buildroot}%{_datadir}/%{name}/roms
   cp -a * %{buildroot}%{_datadir}/%{name}/roms/
 popd
@@ -103,7 +103,7 @@ popd
 
 # files part of the rom package
 %files roms
-%license  roms-%{romver}/LICENSE
+%license  Beige-romset-main/LICENSE
 %{_datadir}/%{name}/roms
 
 %changelog

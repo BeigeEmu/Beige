@@ -39,7 +39,7 @@ This works almost the same for on a Raspberry Pi
 	
 4) setup git and clone
 	git@github.com:Xeon3D/Beige.git
-	git@github.com:Xeon3D/roms.git
+	git@github.com:BeigeEmu/Beige-romset.git roms
 
 5) build (128 => super speed, too much for a 2GB machine)
 	cd Beige

@@ -4,7 +4,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 
 - Its repository is `BeigeEmu/Beige` (remote `origin`, the only one; private). It and the ROM set's
   `Beige-roms` moved from the owner's account (`Xeon3D/...`) to the BeigeEmu organization on 2026-11-04;
-  older notes and commits still say `Xeon3D/Beige`. The users' ROM set `Xeon3D/roms` did not move.
+  older notes and commits still say `Xeon3D/Beige`. The users' ROM set is `BeigeEmu/Beige-romset` (public).
 - Every "86Box" became "Beige" on 2026-10-30 -- names, paths (`src/include/beige/`), `beige.cfg`
   (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
   `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
