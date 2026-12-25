@@ -856,6 +856,18 @@ test_banks(void)
         wr(0xa0000 + off, v ^ 0xff, 1);
         CHECK(sv->vram[vaddr((rb << 16) + off)] == (uint8_t) (v ^ 0xff), "3D8h write bank %d", rb);
         CHECK(rd(0xa0000 + off, 1) == sv->vram[vaddr((wb << 16) + off)], "3D9h read bank %d", wb);
+
+        /* GR0F bit 2 still set: SR0E and GR0E bank too (Windows 98's own Trident driver). */
+        seq(0x0e, wb ^ 0x02);
+        gdc(0x0e, rb ^ 0x02);
+        wr(0xa0000 + off, v ^ 0x55, 1);
+        CHECK(sv->vram[vaddr((wb << 16) + off)] == (uint8_t) (v ^ 0x55), "SR0E write bank %d with GR0F bit 2", wb);
+        CHECK(rd(0xa0000 + off, 1) == sv->vram[vaddr((rb << 16) + off)], "GR0E read bank %d with GR0F bit 2", rb);
+        gdc(0x0f, 0x04);
+        seq(0x0e, rb ^ 0x02);
+        wr(0xa0000 + off, v ^ 0xaa, 1);
+        CHECK(sv->vram[vaddr((rb << 16) + off)] == (uint8_t) (v ^ 0xaa), "SR0E bank %d, single, with GR0F bit 2", rb);
+        CHECK(rd(0xa0000 + off, 1) == (uint8_t) (v ^ 0xaa), "SR0E read bank %d, single, with GR0F bit 2", rb);
     }
     gdc(0x0f, 0);
     seq(0x0e, 0x82);
