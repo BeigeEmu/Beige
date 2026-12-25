@@ -1084,6 +1084,49 @@ test_vga(void)
     vga_ctrl(0);
 }
 
+/* Beige: a glyph sent through the 2D cache: BUF_CTRL bits 9-8 = 3 selects it, on the Revolution IV bit 8 alone. */
+static void
+test_cache_glyph(void)
+{
+    n9_t          *n    = main3;
+    const uint32_t old[] = { n->dregs[DE_BUF_CTRL >> 2], n->dregs[DE_CMD_STY >> 2], n->dregs[DE_CMD_PAT >> 2],
+                             n->dregs[DE_CMD_CLP >> 2], n->dregs[DE_CMD_HDF >> 2], n->dregs[DE_CMD_ROP >> 2] };
+    int            bad  = 0;
+
+    memset(n->svga.vram, 0, 0x20000);
+    memset(&n->svga.vram[0x10000], 0xff, 0x100);
+    memset(n->cache2d, 0, sizeof(n->cache2d));
+    n->cache2d[0x40] = 0x05; /* row 0: pixels 0 and 2 */
+    n->cache2d[0x42] = 0x02; /* row 1 (2 bytes a row): pixel 1 */
+    n->dregs[DE_BUF_CTRL >> 2] = ((n->type == N9_T2R4) ? 0x100 : 0x300);
+    n->dregs[DE_CMD_STY >> 2]  = 0x0e;
+    n->dregs[DE_CMD_PAT >> 2] = n->dregs[DE_CMD_CLP >> 2] = n->dregs[DE_CMD_HDF >> 2] = 0;
+    n->dregs[DE_CMD_ROP >> 2] = 0x0c;
+    n->dregs[DE_SORG >> 2]    = 0x10000;
+    n->dregs[DE_DORG >> 2]    = 0;
+    n->dregs[DE_DPTCH >> 2] = n->dregs[DE_SPTCH >> 2] = 0x100;
+    n->dregs[DE_MASK >> 2]    = 0xffffffff;
+    n->dregs[DE_FORE >> 2]    = 0x5a5a5a5a;
+    n->dregs[DE_XY0 >> 2]     = 0x00400000;
+    n->dregs[DE_XY1 >> 2]     = 0x00080003;
+    n->dregs[DE_XY2 >> 2]     = 0x000c0002;
+    n->dregs[DE_XY3 >> 2]     = 0;
+    n9_bitblt(n);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 32; x++) {
+            const int on = ((y == 3) && ((x == 8) || (x == 10))) || ((y == 4) && (x == 9));
+
+            bad += n->svga.vram[(y * 0x100) + x] != (on ? 0x5a : 0);
+        }
+    CHECK(!bad, "glyph from the 2D cache: %d pixels wrong", bad);
+    n->dregs[DE_BUF_CTRL >> 2] = old[0];
+    n->dregs[DE_CMD_STY >> 2]  = old[1];
+    n->dregs[DE_CMD_PAT >> 2]  = old[2];
+    n->dregs[DE_CMD_CLP >> 2]  = old[3];
+    n->dregs[DE_CMD_HDF >> 2]  = old[4];
+    n->dregs[DE_CMD_ROP >> 2]  = old[5];
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1123,6 +1166,7 @@ main(int argc, char **argv)
             CHECK(!twin->core, "the twin is on the old code");
         test_regs();
         test_status();
+        test_cache_glyph();
         if (!legacy) {
             test_depths();
             test_indirect();

@@ -2027,6 +2027,17 @@ n9_de_src_pixel(n9_t *n9, int x, int y, int bpp)
     return n9_px_read(n9, addr, bpp);
 }
 
+/* Beige: the drawing engine reads its source from the 2D cache. BUF_CTRL SEN is
+   two bits (3 = cache), on the Revolution IV one (bit 8; 14-9 are reserved):
+   its NT driver sends large glyphs through the cache with 1. */
+static int
+n9_src_cache(const n9_t *n9)
+{
+    const int sen = (n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3;
+
+    return (n9->type == N9_T2R4) ? (sen & 1) : (sen == 3);
+}
+
 static void
 n9_bitblt(n9_t *n9)
 {
@@ -2058,7 +2069,7 @@ n9_bitblt(n9_t *n9)
     if ((apat || (style & 0x0c)) && (n9_do_log > 1))
         n9_log("N9: BITBLT pattern %i style %02X src %i,%i dst %i,%i %ix%i\n", apat, style, sx, sy, dx, dy, w, h);
 
-    if (!(style & 0x0d) && !apat && (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3)) {
+    if (!(style & 0x0d) && !apat && n9_src_cache(n9)) {
         /* Beige: a colour copy from the 2D cache (SEN 3), loaded through the
            XY window: XY0's x a byte offset into it, the rows packed one after
            another, w * bpp bytes each, bits swapped per byte with CMD_HDF bit 0
@@ -2143,7 +2154,7 @@ n9_bitblt(n9_t *n9)
                              (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
                 int      bit;
 
-                if (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3) {
+                if (n9_src_cache(n9)) {
                     /* From the 2D cache (SEN 3), loaded through the XY window
                        while no transfer runs: XY0's x is a byte offset, the
                        rows packed one after another, bits as CMD_HDF has them
