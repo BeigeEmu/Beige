@@ -73,7 +73,12 @@ void fatal(const char *fmt, ...) { (void) fmt; abort(); }
 
 int       timer_cb_active = 0;
 uint128_t timer_cb_ts     = 0;
-void picint_common(uint16_t num, int level, int set, uint8_t *irq_state) { (void) num; (void) level; (void) set; (void) irq_state; }
+static uint16_t isa_lines; /* the ISA interrupt lines raised */
+void picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
+{
+    (void) level; (void) irq_state;
+    isa_lines = set ? (isa_lines | num) : (isa_lines & ~num);
+}
 
 #define MAX_TIMERS 64
 
@@ -1180,6 +1185,87 @@ test_vga(void)
     BOTH(set_vga480());
 }
 
+/* The card's interrupt line: INTA# on PCI, the jumper's (IRQ 5 here) on ISA. */
+static int
+line(void)
+{
+    if (m->pci)
+        return m->irq_state;
+    return isa_lines == (1 << 5);
+}
+
+/* The VGA's vertical retrace interrupt: CR11 bit 4 low clears and holds it, bit 5 low lets it out;
+   the GX needs ATI36 bit 5 as well. The Rage XL's CRTC_VSYNC_INT: CRTC_GEN_CNTL 12 (enable) and 13
+   (status, cleared by writing 1). */
+static void
+test_irq(void)
+{
+    const int gx = (m->type == MACH64_GX);
+
+    BOTH(set_vga480());
+    BOTH(crtc(0x11, 0x20));
+    BOTH(regb(0x18, 0x00));
+    if (gx)
+        BOTH(ati(0x36, m->regs[0x36] & ~0x20));
+    m->isa_irq = 5;
+    crtc(0x11, 0x0c);
+    run_frames(2);
+    CHECK(!line() && !(in(0x3c2) & 0x80), "CR11 bit 4 low holds the interrupt cleared");
+    crtc(0x11, 0x3c);
+    run_frames(2);
+    CHECK(!line(), "CR11 bit 5 high: no interrupt");
+    CHECK(in(0x3c2) & 0x80, "but Input Status 0 bit 7 shows it");
+    crtc(0x11, 0x0c);
+    CHECK(!(in(0x3c2) & 0x80), "CR11 bit 4 low clears Input Status 0 bit 7");
+    crtc(0x11, 0x1c);
+    CHECK(!line(), "nothing before the retrace");
+    run_frames(2);
+    if (gx) {
+        CHECK(!line(), "a GX without ATI36 bit 5: no interrupt");
+        ati(0x36, m->regs[0x36] | 0x20);
+    }
+    CHECK(line(), "the vertical retrace interrupt");
+    /* CRTC_VBLANK_INT comes and goes without taking the VGA's request away. */
+    regb(0x18, 0x02);
+    CHECK(line(), "still raised with CRTC_VBLANK_INT's enable");
+    regb(0x18, 0x04);
+    CHECK(line(), "still raised after CRTC_VBLANK_INT's acknowledge");
+    if (gx) {
+        ati(0x36, m->regs[0x36] & ~0x20);
+        CHECK(!line(), "ATI36 bit 5 low takes it away");
+        ati(0x36, m->regs[0x36] | 0x20);
+        CHECK(line(), "ATI36 bit 5 high brings it back");
+    }
+    crtc(0x11, 0x0c);
+    CHECK(!line(), "CR11 bit 4 low clears it");
+    run_frames(1);
+    crtc(0x11, 0x1c);
+    run_frames(2);
+    CHECK(line(), "raised again");
+    crtc(0x11, 0x2c);
+    CHECK(!line(), "cleared and off");
+    if (gx)
+        ati(0x36, m->regs[0x36] & ~0x20);
+    if (m->ragexl) {
+        regb(0x1d, 0x20);
+        CHECK(!(m->crtc_gen_cntl & 0x3000), "CRTC_VSYNC_INT cleared by writing 1: %08x", m->crtc_gen_cntl);
+        run_frames(2);
+        CHECK((m->crtc_gen_cntl & 0x3000) == 0x2000, "CRTC_VSYNC_INT set by the sync: %08x", m->crtc_gen_cntl);
+        CHECK(!line(), "and not let out");
+        regb(0x1d, 0x10);
+        CHECK(line(), "CRTC_VSYNC_INT_EN lets it out");
+        regb(0x1c, 0x00);
+        CHECK(line(), "a write of another byte leaves it");
+        regb(0x1d, 0x30);
+        CHECK(!line() && ((m->crtc_gen_cntl & 0x3000) == 0x1000), "acknowledged, still enabled: %08x", m->crtc_gen_cntl);
+        run_frames(2);
+        CHECK(line(), "and again at the next sync");
+        regb(0x1d, 0x20);
+        CHECK(!line(), "off");
+    }
+    m->isa_irq = 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1228,6 +1314,7 @@ main(int argc, char **argv)
             test_counter();
             test_ports();
             test_vga();
+            test_irq();
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);

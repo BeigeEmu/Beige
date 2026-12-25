@@ -154,6 +154,7 @@ static double mach64_vga_clock(const mach64_t *mach64);
 static int mach64_core_beam(const mach64_t *mach64, int *field);
 static uint32_t mach64_core_border_rgb(const mach64_t *mach64, int bpp);
 static void mach64_core_init(mach64_t *mach64);
+static void mach64_core_irq(svga_t *svga, int out);
 static int mach64_core_vblank(const mach64_t *mach64);
 static uint8_t  mach64_core_vga_read(uint32_t addr, void *priv);
 static uint16_t mach64_core_vga_readw(uint32_t addr, void *priv);
@@ -1169,10 +1170,9 @@ mach64_core_init(mach64_t *mach64)
     svga_t    *svga = &mach64->svga;
     vgacore_t *c;
 
-    /* No VGA retrace interrupt: the old code wires none (the GX's ATI36 bit 5 and CRTC_INT_CNTL
-       raise the card's own). */
-    vgacore_init(svga, VGACORE_NO_IRQ);
+    vgacore_init(svga, 0);
     c              = (vgacore_t *) svga->vgacore;
+    c->irq_hook    = mach64_core_irq;
     c->clock_hz    = mach64_core_clock;
     c->timing_hook = mach64_core_timing;
     c->pointer     = mach64_core_pointer;
@@ -1536,11 +1536,23 @@ mach64_update_irqs(mach64_t *mach64)
     const uint32_t bus_en  = mach64->bus_cntl & 0x00500000;
     int            pending;
 
-    /* ATI36 bit 5 enables the vertical interrupt from the VGA side (VGA
-       Register Guide 5-21). */
-    if ((mach64->type == MACH64_GX) && (mach64->regs[0x36] & 0x20))
-        crtc_en |= 0x02;
+    if (!mach64->core) {
+        /* The old VGA core has no retrace interrupt here: ATI36 bit 5 stood
+           in for it with the accelerator CRTC's blank. */
+        if ((mach64->type == MACH64_GX) && (mach64->regs[0x36] & 0x20))
+            crtc_en |= 0x02;
+    }
     pending = !!((mach64->crtc_int_cntl & (crtc_en << 1)) || (mach64->bus_cntl & (bus_en << 1)));
+
+    /* Beige: the VGA's own vertical retrace interrupt, CR11 bits 4 and 5. On
+       the GX it also needs ATI36 bit 5, the vertical interrupt's enable;
+       the later chips have no ATI36, only V_INTR_CLR
+       and V_INTR_EN (CR11). It shares the card's one interrupt line. */
+    if (mach64->core_vint && ((mach64->type != MACH64_GX) || (mach64->regs[0x36] & 0x20)))
+        pending = 1;
+    /* The Rage XL's CRTC_VSYNC_INT, CRTC_GEN_CNTL 13, enabled by bit 12. */
+    if (mach64->ragexl && ((mach64->crtc_gen_cntl & 0x3000) == 0x3000))
+        pending = 1;
 
     if (mach64->pci) {
         if (mach64->no_int)
@@ -1578,6 +1590,27 @@ void
 mach64_aiw_irq(mach64_t *mach64, uint32_t status)
 {
     mach64->crtc_int_cntl |= status;
+    mach64_update_irqs(mach64);
+}
+
+/* Beige: the VGA core's vertical retrace interrupt, CR11 bits 4/5 applied. */
+static void
+mach64_core_irq(svga_t *svga, int out)
+{
+    mach64_t *mach64 = (mach64_t *) svga->priv;
+
+    mach64->core_vint = out;
+    mach64_update_irqs(mach64);
+}
+
+/* Beige: the Rage XL's CRTC_VSYNC_INT sets as the vertical sync starts, on
+   either CRTC, and stays set until cleared. */
+static void
+mach64_vsync(svga_t *svga)
+{
+    mach64_t *mach64 = (mach64_t *) svga->priv;
+
+    mach64->crtc_gen_cntl |= 1 << 13;
     mach64_update_irqs(mach64);
 }
 
@@ -3001,7 +3034,16 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                     break;
                 }
                 case 0x1c ... 0x1f:
+                {
+                    /* Beige: the Rage XL's CRTC_VSYNC_INT (13) is a status, cleared by writing 1. */
+                    const uint32_t vsync = mach64->ragexl ? (mach64->crtc_gen_cntl & (1 << 13)) : 0;
+
                     WRITE8(addr, mach64->crtc_gen_cntl, val);
+                    if (mach64->ragexl) {
+                        if ((addr & 3) == 1)
+                            mach64->crtc_gen_cntl = (mach64->crtc_gen_cntl & ~(1u << 13)) | ((val & 0x20) ? 0 : vsync);
+                        mach64_update_irqs(mach64);
+                    }
                     /* The CPU reaches memory linearly, without the VGA's planes,
                        under the accelerator CRTC (CRTC_EXT_DISP_EN and CRTC_EN,
                        bits 24 and 25) and, from the CT, under VGA_ATI_LINEAR (bit
@@ -3017,6 +3059,7 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                     svga_recalctimings(&mach64->svga);
                     svga->fullchange = svga->monitor->mon_changeframecount;
                     break;
+                }
                 case 0x20 ... 0x23:
                     WRITE8(addr, mach64->dsp_config, val);
                     break;
@@ -4641,6 +4684,7 @@ mach64_reset(void *priv)
         memset(dev->svga.changedvram, 0, (dev->svga.vram_max >> 12) + 1);
         if (dev->core) {
             dev->core_frame = -1;
+            ((vgacore_t *) dev->svga.vgacore)->retrace_irq = 0;
             vgacore_invalidate(&dev->svga);
         }
         dev->svga.dpms = 1;
@@ -5147,6 +5191,8 @@ mach64gtb_init(const device_t *info)
         mach64->idct = mach64_idct_init();
 
     svga->vblank_start = mach64_vblank_start;
+    if (mach64->ragexl)
+        svga->vsync_callback = mach64_vsync;
     svga->adv_flags   |= FLAG_PANNING_ATI;
 
     if (info->local & MACH64_FLAG_AIW) {

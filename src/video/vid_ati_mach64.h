@@ -199,6 +199,7 @@ typedef struct mach64_t {
     uint32_t core_fb;   /* the accelerator CRTC's start, bytes, and its line, */
     uint32_t core_pitch;
     int      core_bpp;  /* ... and bits a pixel (0: the VGA CRTC) */
+    int      core_vint; /* the VGA's retrace interrupt is out (CR11 bits 4/5) */
 
     uint8_t pci_slot;
     uint8_t irq_state;
