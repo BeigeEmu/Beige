@@ -41,9 +41,17 @@
 static void *freed[MAX_FREES];
 static int   n_freed;
 
+/* The card and its pointer to the VGA core's state: vgacore_close() clears
+   it, so one still set when the card is freed is a leak. */
+static void  *freed_card;
+static void **core_slot;
+static void  *core_left;
+
 static void
 tracked_free(void *p)
 {
+    if (p && (p == freed_card))
+        core_left = *core_slot;
     if (p && (n_freed < MAX_FREES))
         freed[n_freed++] = p;
     free(p);
@@ -1021,9 +1029,15 @@ row10_close(void)
 
     gb1024_gsp_write(gb, 0x060000c0 >> 4, 0x0005, 0xffff);
     CHECK(timer_is_enabled(&gb->line_timer), "line timer running before close");
+    CHECK(gb->vga.svga.vgacore != NULL, "the VGA is on the new core");
+    freed_card = gb;
+    core_slot  = (void **) &gb->vga.svga.vgacore;
+    core_left  = NULL;
     gb1024_device.close(card);
-    card = NULL;
-    gb   = NULL;
+    card       = NULL;
+    gb         = NULL;
+    freed_card = NULL;
+    CHECK(core_left == NULL, "the VGA core's state freed before the card");
     for (int i = 0; i < MAX_TIMERS; i++) {
         uintptr_t t = (uintptr_t) live_timers[i];
 
