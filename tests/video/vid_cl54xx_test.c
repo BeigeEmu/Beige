@@ -635,6 +635,40 @@ test_formats(void)
     hdr(0);
 }
 
+/* SR07's 24 bit pixels (a byte a VCLK) with the DAC in its palette mode: each byte is a pixel, as
+   the Imagine 128's DAC shows the GD5424's mode 10Fh. */
+static void
+test_bytes(void)
+{
+    const mode_rec_t m = { "8-8-8 bytes", 0x05, 0x00, 3, 3, 8 };
+    vgacore_t       *c = (vgacore_t *) sv->vgacore;
+
+    /* From the 5436 on VCLK is the pixel rate. */
+    if ((card_index() < m.from) || ((id >= CIRRUS_ID_CLGD5436) && (id != CIRRUS_ID_CLGD5440)))
+        return;
+    for (int border = 0; border < 2; border++) {
+        int      bad = 0;
+        uint64_t was;
+
+        set_mode(m.sr7, 0xc5, mode_pitch(&m), 0);
+        run_frames(2);
+        was = c->char_ticks * (uint64_t) c->htotal;
+        set_mode(m.sr7, m.dac, mode_pitch(&m), 0);
+        if (border)
+            crtc(0x1b, sv->crtc[0x1b] & ~0x20);
+        run_frames(2);
+        CHECK((c->hdispend == 120) && (c->htotal == 180) && (c->act_w == 960) && (c->act_h == 64), "timing %d %d, size %dx%d",
+              c->hdispend, c->htotal, c->act_w, c->act_h);
+        CHECK(llabs((long long) (c->char_ticks * (uint64_t) c->htotal - was)) <= c->htotal * 2, "the line's time changed");
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 960; x++)
+                if ((pixel(x, y) != pal(sv->vram[y * 960 + x])) && !bad++)
+                    CHECK(0, "at %d,%d: %06x not %06x", x, y, pixel(x, y), pal(sv->vram[y * 960 + x]));
+        checks++;
+    }
+    hdr(0);
+}
+
 /* CR1A bit 1: CR0C and the extensions wait for CR0D. */
 static void
 test_start(void)
@@ -1858,6 +1892,7 @@ main(int argc, char **argv)
         test_linear_mmio();
         if (cl->core) {
             test_formats();
+            test_bytes();
             test_start();
             test_blanking();
             test_cursor();
