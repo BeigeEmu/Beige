@@ -776,6 +776,28 @@ TEST_F(DvdRamTest, WritesAndReadsBack)
     }
 }
 
+/* Linux writes 128 KB at a time: over ATAPI, only the first 64 KB arrived. */
+TEST_F(DvdRamTest, WritesMoreThan64KBytesAtOnce)
+{
+    for (const int bus : { CDROM_BUS_SCSI, CDROM_BUS_ATAPI }) {
+        SCOPED_TRACE(bus);
+        ide.tf        = &tf;
+        ide_drives[0] = (bus == CDROM_BUS_ATAPI) ? &ide : nullptr;
+        attach("86dvdram", 1, bus);
+        insertRam();
+
+        std::vector<uint8_t> data(200 * 2048);
+        for (size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<uint8_t>((i * 3) + (i >> 11));
+
+        commandOut({ 0x2a, 0, 0, 0, 0, 5, 0, 0, 200, 0, 0, 0 }, data);
+        EXPECT_EQ(sense(), 0);
+        EXPECT_TRUE(std::equal(data.begin(), data.end(), ram.begin() + 5 * 2048));
+        EXPECT_EQ(ram[205 * 2048], 0);
+        ide_drives[0] = nullptr;
+    }
+}
+
 TEST_F(DvdRamTest, RefusesWritesItCanNotDo)
 {
     /* Write-protected: DATA PROTECT, write protected. */

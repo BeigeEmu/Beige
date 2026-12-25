@@ -4317,6 +4317,8 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
 
             len = (int) (num * COOKED_SECTOR_SIZE);
             scsi_cdrom_buf_alloc(dev, len);
+            /* ATAPI: the 64 KB limit below is for short replies, not for a disc's data. */
+            blen = len;
             scsi_cdrom_set_buf_len(dev, BufLen, &len);
 
             dev->total_length = len;
