@@ -1,5 +1,5 @@
 /* ASC-88 utilities: access to the card through its BIOS (INT 40h, AH >= 80h)
-   and its memory window. Layouts: F:\Claude\Beige\Reports\ASC-88 SCSI host adapter.md */
+   and its memory window. Layouts: Reports\ASC-88 SCSI host adapter.md */
 #ifndef ASC_H
 #define ASC_H
 

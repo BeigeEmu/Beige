@@ -36,7 +36,7 @@
  *          TOP_SWAP, second firmware hub range, XAPIC_EN, TRP_FWD_EN or ATA/100,
  *          two I/O monitors instead of the device traps, GPIOs of their own;
  *          the ICH0 also without ATA/66, parity, Alert On LAN or CPU_BIST_EN.
- *          F:\Claude\Beige\Reports\ICH vs ICH2 register diff 2026-12-15.md
+ *          Reports\ICH vs ICH2 register diff 2026-12-15.md
  *          lists every difference.
  *
  * Authors: Miran Grca, <mgrca8@gmail.com>

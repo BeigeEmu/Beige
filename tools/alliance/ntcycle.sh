@@ -2,10 +2,10 @@
 # ntcycle.sh -- shut a running NT 4 test VM down (Start > Shut Down), put the
 # freshly built exe in, start it, log on as Administrator (blank password)
 # and screenshot the desktop.
-#   PM_DIR=/f/Claude/86Box-Next/work-pmnt4 ntcycle.sh [SHOTNAME] [BOOT_SECONDS]
+#   PM_DIR=<VM folder> ntcycle.sh [SHOTNAME] [BOOT_SECONDS]
 D=$(cd "$(dirname "$0")" && pwd)
 P="bash $D/pm.sh"
-W=${PM_DIR:-/f/Claude/86Box-Next/work-pmnt4}
+W=${PM_DIR:?set PM_DIR to the VM folder}
 export PM_DIR=$W
 EXE="$D/../../build-static/src/Beige.exe"
 if [ "$($P running)" != "0" ]; then

@@ -8,9 +8,10 @@
 # Use run_in_background for long lists (never stop it midway: it sends keys).
 # VMRUN_KBD=pt: the guest has a Portuguese layout; : \ / are sent as
 # that layout's scancodes (the debug "type" command assumes US).
+here=$(cd "$(dirname "$0")" && pwd)
 vm=$(cd "$1" && pwd)
 shift
-P="bash /f/Claude/86Box-Next/wt-alliance/tools/alliance/pm.sh"
+P="bash $here/../../alliance/pm.sh"
 export PM_DIR=$vm
 # type text, mapping the characters the guest layout moves
 send_text() {

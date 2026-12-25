@@ -22,8 +22,9 @@ export PATH="$UCRT/bin:$PATH" MSYSTEM_PREFIX=C:/msys64/ucrt64
 
 # The TV channel sources' FFmpeg: the minimal static build of
 # tools/build-ffmpeg-min.sh (without it a fresh configure takes MSYS2's FFmpeg
-# and its many libraries). FFMPEG_ROOT overrides the place.
-FFMPEG_ROOT=${FFMPEG_ROOT:-F:/Claude/Beige/Deps/ffmpeg-min}
+# and its many libraries). The default is Deps/ffmpeg-min beside
+# the main checkout; FFMPEG_ROOT overrides it.
+FFMPEG_ROOT=${FFMPEG_ROOT:-$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")/Deps/ffmpeg-min}
 [ -f "$FFMPEG_ROOT/lib/pkgconfig/libavcodec.pc" ] || { echo "no minimal FFmpeg at $FFMPEG_ROOT (tools/build-ffmpeg-min.sh)" >&2; exit 1; }
 
 echo "$LAST" > .build-number

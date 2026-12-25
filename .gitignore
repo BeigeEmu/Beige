@@ -126,7 +126,7 @@ beige.cfg
 __pycache__/
 *.py[cod]
 
-# Notes, documents and ROMs live outside the repository (F:\Claude\Beige\Docs, Beige-romset)
+# Notes, documents and ROMs live outside the repository (Docs beside the checkout, Beige-romset)
 /Docs/Markdown/
 /doc/
 /roms/

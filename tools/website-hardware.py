@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Write website/assets/hardware.js from the emulator's own device tables.
 
-Usage: python tools/website-hardware.py        (from anywhere in the repository)
+Usage: python tools/website-hardware.py release-N   (from that release's sources)
+       python tools/website-hardware.py             (from src/ as it is now)
 
-Rerun it after machines or cards are added. It stops if a card's name can't be found.
+The website shows what the latest release has, so give the release's tag. Without one, run it only while preparing a
+release: src/ may have machines and cards that are not out yet. It stops if a card's name can't be found.
 """
+import io
 import json
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -112,7 +118,7 @@ def ram(kb):
 
 
 def machines():
-    text = read(SRC / "machine/machine_table.c")
+    text = no_comments(strip_conditionals(read(SRC / "machine/machine_table.c")))
     types = {v: k for k, v in re.findall(r'\{\s*"([^"]+)",\s*(MACHINE_TYPE_\w+)', text)}
     chips = {v: k for k, v in re.findall(r'\{\s*"([^"]+)",\s*(MACHINE_CHIPSET_\w+)', text)}
     body = text[text.index("const machine_t machines[]"):]
@@ -135,11 +141,20 @@ def machines():
 
 
 def cpus():
-    text = no_comments(read(SRC / "cpu/cpu_table.c"))
+    text = no_comments(strip_conditionals(read(SRC / "cpu/cpu_table.c")))
     rows = {}
     for maker, name in re.findall(r'\.manufacturer\s*=\s*"([^"]+)",\s*\.name\s*=\s*"([^"]+)"', text):
         rows.setdefault((name, maker), None)
     return [list(k) for k in rows]
+
+
+def use_release(tag, folder):
+    """Read the sources of a release instead of src/."""
+    global SRC
+    tar = subprocess.run(["git", "-C", str(ROOT), "archive", tag, "src"], check=True, stdout=subprocess.PIPE).stdout
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        t.extractall(folder, filter="data")
+    SRC = Path(folder) / "src"
 
 
 def main():
@@ -167,4 +182,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1:
+        with tempfile.TemporaryDirectory() as tmp:
+            use_release(sys.argv[1], tmp)
+            main()
+    else:
+        main()

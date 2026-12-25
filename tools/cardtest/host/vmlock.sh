@@ -4,10 +4,10 @@
 #   vmlock.sh acquire NAME VM [WAIT_SECONDS=3600]  blocks until the lock is free
 #   vmlock.sh release NAME
 #   vmlock.sh status
-# The lock is a directory (mkdir is atomic) in the shared notes folder holding
+# The lock is a directory (mkdir is atomic), $VM_LOCK or ~/.beige-vm-lock, holding
 # a file "owner" with "NAME VM since". A lock older than 45 minutes whose VM
 # is not running any more is considered stale and taken over.
-L="${VMLOCK_DIR:?set it to a folder every session can reach}/VM-LOCK"
+L=${VM_LOCK:-$HOME/.beige-vm-lock}
 running() { powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \"Name='Beige.exe'\" | Where-Object { \$_.CommandLine -like '*$1*' } | Measure-Object).Count" | tr -d '\r'; }
 case "$1" in
 acquire)

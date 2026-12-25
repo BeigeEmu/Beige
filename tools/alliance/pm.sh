@@ -6,10 +6,10 @@
 #   pm.sh shot NAME        screenshot to $PM_DIR/NAME.bmp, PNG copy in $PM_SHOTS
 #   pm.sh stop             kill the VM (last resort: Win98 then boots to Safe Mode)
 #   pm.sh running          print how many emulators run this VM (0 or 1)
-# PM_DIR: the VM folder (default F:/Claude/86Box-Next/work-pmdos), with
+# PM_DIR: the VM folder (must be set), with
 #   Beige.exe, beige.cfg and romsx/ (the Alliance ROMs, passed with -R).
 # PM_SHOTS: where PNGs go (default $PM_DIR/shots).
-W=${PM_DIR:-/f/Claude/86Box-Next/work-pmdos}
+W=${PM_DIR:?set PM_DIR to the VM folder}
 WW=$(cygpath -w "$W")
 SHOTS=${PM_SHOTS:-$W/shots}
 CMDF="$W/dbg.cmd"

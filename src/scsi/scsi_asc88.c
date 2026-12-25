@@ -26,7 +26,7 @@
  *          settings (host ID, boot target/LUN, IRQ, DMA channel, serial
  *          number) are read by the BIOS from the EEPROM; ASC_MODE.EXE wrote
  *          them. The memory map and EEPROM layout come from the BIOS:
- *          F:\Claude\Beige\Reports\ASC-88 SCSI host adapter.md.
+ *          Reports\ASC-88 SCSI host adapter.md.
  *
  * Authors: Beige contributors.
  *
