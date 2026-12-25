@@ -426,7 +426,7 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
                 case 1: {
                     /* Keep register readback immediate. Short Screen Off pulses
                        during palette uploads would blank whole rendered rows. */
-                    uint8_t screen_off = svga->dispon ? (svga->scrblank & 0x20) : (val & 0x20);
+                    uint8_t screen_off = svga->dispon ? (svga->scrblank & 0x20) : (svga->no_scroff ? 0 : (val & 0x20));
                     uint8_t blank      = (svga->scrblank & ~0x20) | screen_off;
                     if (svga->scrblank != blank)
                         svga->fullchange = 3;
@@ -2022,7 +2022,7 @@ svga_poll(void *priv)
             if (svga->fullchange)
                 svga->fullchange--;
 
-            uint8_t blank = (svga->scrblank & ~0x20) | (svga->seqregs[1] & 0x20);
+            uint8_t blank = (svga->scrblank & ~0x20) | (svga->no_scroff ? 0 : (svga->seqregs[1] & 0x20));
             if (svga->scrblank != blank) {
                 svga->scrblank   = blank;
                 svga->fullchange = 3;
@@ -2602,7 +2602,7 @@ svga_read_common(uint32_t addr, uint8_t linear, void *priv)
             readplane = (readplane & 2) | (addr & 1);
         addr = svga_planar_address(svga, addr, svga->chain2_read, linear);
         if (svga_ibm_128k(svga, linear) || (svga->chain2_read && (svga->adv_flags & FLAG_CHAIN2_LATCH)))
-            latch_addr = addr;
+            latch_addr = addr & svga->decode_mask;
     }
 
     addr &= svga->decode_mask;
