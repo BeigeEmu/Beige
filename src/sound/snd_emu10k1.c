@@ -1885,7 +1885,9 @@ emu10k1_update_irqs(emu10k1_t *dev)
     if (dev->mpu1_rx_irq)
         ipr |= (inte & 0x00010000) ? 0x08000000 : 0; /* INTE_A_MIDIRXENABLE2 -> IPR_A_MIDIRECVBUFEMPTY2 (a misnomer) */
 
-    /* Set forced interrupt flag. */
+    /* Forced interrupt flag. Beige: it follows the enable bit, not latched: Creative's
+       DOS driver ends the interrupt by clearing INTE_FORCEINT, without writing IPR. */
+    ipr &= ~0x00400000;
     ipr |= (inte & 0x00100000) ? 0x00400000 : 0; /* INTE_FORCEINT -> IPR_FORCEINT */
 
     /* Save new interrupt pending status. */
