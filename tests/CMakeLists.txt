@@ -103,6 +103,7 @@ if(BUILD_TESTING)
         machine_getname=pcjx_floppy_machine_getname
         machine_ps2_8086_init=pcjx_floppy_machine_ps2_8086_init
         machine_at_if386sx_init=pcjx_floppy_machine_at_if386sx_init
+        machine_ps1_m2121_init=pcjx_floppy_machine_ps1_m2121_init
         picint_common=pcjx_floppy_picint_common
         dma_set_drq=pcjx_floppy_dma_set_drq dma_get_drq=pcjx_floppy_dma_get_drq
         dma_channel_read=pcjx_floppy_dma_channel_read
