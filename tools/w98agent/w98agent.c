@@ -29,7 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define AGENT_VERSION "1.0"
+#define AGENT_VERSION "1.1"
 #define LINE_MAX_LEN  4096
 
 static char     g_token[256];
@@ -531,6 +531,168 @@ mask_get(DWORD px, int shift, int bits)
     return (BYTE) (bits >= 8 ? v >> (bits - 8) : (v << (8 - bits)) | (v >> (2 * bits - 8 > 0 ? 2 * bits - 8 : 0)));
 }
 
+/* A frame buffer (or a copy of one) as a 24-bit BMP. */
+static unsigned char *
+fb_to_bmp(const unsigned char *fb, int w, int h, long pitch, const DDPIXELFORMAT *pf, const PALETTEENTRY *pal, long *size)
+{
+    unsigned char *buf, *bits;
+    long           stride;
+    int            x, y, rs, rb, gs, gb, bs, bb;
+
+    buf = bmp_alloc(w, h, size, &bits, &stride);
+    if (!buf)
+        return NULL;
+    mask_shift(pf->dwRBitMask, &rs, &rb);
+    mask_shift(pf->dwGBitMask, &gs, &gb);
+    mask_shift(pf->dwBBitMask, &bs, &bb);
+    for (y = 0; y < h; y++) {
+        const unsigned char *src = fb + (long) y * pitch;
+        unsigned char       *dst = bits + (long) (h - 1 - y) * stride;
+        for (x = 0; x < w; x++) {
+            DWORD px;
+            switch (pf->dwRGBBitCount) {
+                case 8:
+                    dst[0] = pal[src[x]].peBlue;
+                    dst[1] = pal[src[x]].peGreen;
+                    dst[2] = pal[src[x]].peRed;
+                    dst += 3;
+                    continue;
+                case 16:
+                    px = ((const WORD *) src)[x];
+                    break;
+                case 24:
+                    px = src[x * 3] | (src[x * 3 + 1] << 8) | ((DWORD) src[x * 3 + 2] << 16);
+                    break;
+                default:
+                    px = ((const DWORD *) src)[x];
+                    break;
+            }
+            dst[0] = mask_get(px, bs, bb);
+            dst[1] = mask_get(px, gs, gb);
+            dst[2] = mask_get(px, rs, rb);
+            dst += 3;
+        }
+    }
+    return buf;
+}
+
+/* While a program holds DirectDraw exclusive mode, Windows 9x lets nobody else open
+   the primary surface.  But there its DDRAW.DLL keeps every object in memory that all
+   processes share, and the frame buffer is mapped at the same address for all of them:
+   the list of surfaces, reached from an object of our own, names the front buffer of
+   the program in charge (a flip swaps the addresses of the surfaces in its chain).
+   The offsets are those of ddrawi.h in the DirectX 5 and 6 DDKs; every pointer is checked,
+   and a layout that doesn't fit gives an error, not a crash.  Windows NT keeps none of this
+   in user memory. */
+#define DDI(p, off) (*(DWORD *) ((char *) (p) + (off)))
+
+#define DDI_INT_LCL          0x04  /* any interface: its local object */
+#define DDI_INT_LINK         0x08  /* the next interface in the list */
+#define DDI_LCL_GBL          0x04  /* any local object: its global one */
+#define DDI_DD_SURFACES      0x174 /* DDRAWI_DIRECTDRAW_GBL: dsList */
+#define DDI_DD_VMI_WIDTH     0x3ac /* vmiData.dwDisplayWidth, ... */
+#define DDI_DD_VMI_HEIGHT    0x3b0
+#define DDI_DD_VMI_PITCH     0x3b4
+#define DDI_DD_VMI_FORMAT    0x3b8
+#define DDI_DD_EXCLUSIVE     0x3f8 /* lpExclusiveOwner */
+#define DDI_DDLCL_PID        0x14  /* DDRAWI_DIRECTDRAW_LCL: dwProcessId */
+#define DDI_SURF_PID         0x18  /* DDRAWI_DDRAWSURFACE_LCL: dwProcessId */
+#define DDI_SURF_FLAGS       0x1c
+#define DDI_SURF_CAPS        0x20
+#define DDI_SURF_PALETTE     0x24
+#define DDI_SURFGBL_MEM      0x14  /* DDRAWI_DDRAWSURFACE_GBL: fpVidMem */
+#define DDI_PALGBL_COLOURS   0x10  /* DDRAWI_DDRAWPALETTE_GBL: lpColorTable */
+#define DDI_SURF_INVALID     0x10000000
+
+static int
+shared_ok(DWORD p, DWORD len)
+{
+    return (p >= 0x80000000UL) && (p + len > p) && !IsBadReadPtr((void *) p, len);
+}
+
+/* Returns the BMP, or NULL with the reason in *why. */
+static unsigned char *
+shot_exclusive(LPDIRECTDRAW dd, long *size, const char **why)
+{
+    DWORD          lcl, gbl, owner, pid, si, sl, sg = 0, pi, w, h, pitch, addr;
+    DDPIXELFORMAT  pf;
+    PALETTEENTRY   pal[256];
+    unsigned char *copy, *bmp = NULL;
+    HANDLE         proc = GetCurrentProcess(), thr = GetCurrentThread();
+    DWORD          cls = GetPriorityClass(proc);
+    int            prio = GetThreadPriority(thr), n = 0;
+
+    *why = "not Windows 9x";
+    if (!(GetVersion() & 0x80000000UL))
+        return NULL;
+    *why = "unknown DirectDraw layout";
+    lcl  = DDI(dd, DDI_INT_LCL);
+    if (!shared_ok(lcl, 0x20))
+        return NULL;
+    gbl = DDI(lcl, DDI_LCL_GBL);
+    if (!shared_ok(gbl, 0x400))
+        return NULL;
+    w     = DDI(gbl, DDI_DD_VMI_WIDTH);
+    h     = DDI(gbl, DDI_DD_VMI_HEIGHT);
+    pitch = DDI(gbl, DDI_DD_VMI_PITCH);
+    memcpy(&pf, (char *) gbl + DDI_DD_VMI_FORMAT, sizeof(pf));
+    if ((w != (DWORD) GetSystemMetrics(SM_CXSCREEN)) || (h != (DWORD) GetSystemMetrics(SM_CYSCREEN))
+        || (pf.dwSize != sizeof(pf)) || (pf.dwRGBBitCount < 8) || (pf.dwRGBBitCount > 32)
+        || (pitch < w * (pf.dwRGBBitCount / 8)) || (pitch > 0x10000))
+        return NULL;
+
+    copy = (unsigned char *) malloc(pitch * h);
+    if (!copy) {
+        *why = "out of memory";
+        return NULL;
+    }
+    memset(pal, 0, sizeof(pal));
+
+    /* From here to the end of the copy no ordinary thread runs (Windows 9x uses one CPU),
+       so the front buffer stays the front buffer: one whole frame. */
+    SetPriorityClass(proc, REALTIME_PRIORITY_CLASS);
+    SetThreadPriority(thr, THREAD_PRIORITY_TIME_CRITICAL);
+    *why  = "no exclusive owner";
+    owner = DDI(gbl, DDI_DD_EXCLUSIVE);
+    if (shared_ok(owner, 0x20)) {
+        *why = "no primary surface";
+        pid  = DDI(owner, DDI_DDLCL_PID);
+        for (si = DDI(gbl, DDI_DD_SURFACES); shared_ok(si, 0x10) && (n < 10000); si = DDI(si, DDI_INT_LINK), n++) {
+            sl = DDI(si, DDI_INT_LCL);
+            if (!shared_ok(sl, 0x28) || (DDI(sl, DDI_SURF_PID) != pid) || (DDI(sl, DDI_SURF_FLAGS) & DDI_SURF_INVALID)
+                || !(DDI(sl, DDI_SURF_CAPS) & DDSCAPS_PRIMARYSURFACE))
+                continue;
+            sg = DDI(sl, DDI_LCL_GBL);
+            if (!shared_ok(sg, 0x20))
+                continue;
+            addr = DDI(sg, DDI_SURFGBL_MEM);
+            if (!shared_ok(addr, pitch * h)) {
+                *why = "frame buffer not readable";
+                continue;
+            }
+            memcpy(copy, (void *) addr, pitch * h);
+            pi = DDI(sl, DDI_SURF_PALETTE);
+            if ((pf.dwRGBBitCount == 8) && shared_ok(pi, 0x10) && shared_ok(pi = DDI(pi, DDI_INT_LCL), 8)
+                && shared_ok(pi = DDI(pi, DDI_LCL_GBL), 0x14) && shared_ok(pi = DDI(pi, DDI_PALGBL_COLOURS), sizeof(pal)))
+                memcpy(pal, (void *) pi, sizeof(pal));
+            else if (pf.dwRGBBitCount == 8) {
+                HDC dc = GetDC(NULL);
+                GetSystemPaletteEntries(dc, 0, 256, pal);
+                ReleaseDC(NULL, dc);
+            }
+            *why = NULL;
+            break;
+        }
+    }
+    SetThreadPriority(thr, prio);
+    SetPriorityClass(proc, cls);
+
+    if (!*why && !(bmp = fb_to_bmp(copy, w, h, pitch, &pf, pal, size)))
+        *why = "out of memory";
+    free(copy);
+    return bmp;
+}
+
 typedef HRESULT(WINAPI *pfn_ddcreate)(GUID *, LPDIRECTDRAW *, IUnknown *);
 
 /* SHOTDD: lock the DirectDraw primary surface and read the frame buffer as it is.
@@ -544,9 +706,9 @@ cmd_shotdd(void)
     LPDIRECTDRAWSURFACE prim = NULL;
     DDSURFACEDESC       sd;
     HRESULT             hr;
-    unsigned char      *buf = NULL, *bits;
-    long                size, stride;
-    int                 x, y, rs, rb, gs, gb, bs, bb, bpp;
+    unsigned char      *buf = NULL;
+    long                size;
+    const char         *why;
     PALETTEENTRY        pal[256];
 
     if (!dll || !(create = (pfn_ddcreate) GetProcAddress(dll, "DirectDrawCreate"))) {
@@ -566,7 +728,12 @@ cmd_shotdd(void)
     sd.dwFlags        = DDSD_CAPS;
     sd.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
     if ((hr = IDirectDraw_CreateSurface(dd, &sd, &prim, NULL)) != DD_OK) {
-        reply("ERR CreateSurface %08lx", hr);
+        if (hr != DDERR_NOEXCLUSIVEMODE)
+            reply("ERR CreateSurface %08lx", hr);
+        else if ((buf = shot_exclusive(dd, &size, &why)) != NULL)
+            reply_data(buf, size);
+        else
+            reply("ERR CreateSurface %08lx (exclusive mode; %s)", hr, why);
         goto out;
     }
     memset(&sd, 0, sizeof(sd));
@@ -580,51 +747,17 @@ cmd_shotdd(void)
         reply("ERR Lock %08lx", hr);
         goto out;
     }
-    bpp = sd.ddpfPixelFormat.dwRGBBitCount;
-    buf = bmp_alloc(sd.dwWidth, sd.dwHeight, &size, &bits, &stride);
-    if (!buf) {
-        IDirectDrawSurface_Unlock(prim, NULL);
-        reply("ERR out of memory");
-        goto out;
-    }
-    if (bpp == 8) {
+    if (sd.ddpfPixelFormat.dwRGBBitCount == 8) {
         HDC dc = GetDC(NULL);
         GetSystemPaletteEntries(dc, 0, 256, pal);
         ReleaseDC(NULL, dc);
     }
-    mask_shift(sd.ddpfPixelFormat.dwRBitMask, &rs, &rb);
-    mask_shift(sd.ddpfPixelFormat.dwGBitMask, &gs, &gb);
-    mask_shift(sd.ddpfPixelFormat.dwBBitMask, &bs, &bb);
-    for (y = 0; y < (int) sd.dwHeight; y++) {
-        unsigned char *src = (unsigned char *) sd.lpSurface + (long) y * sd.lPitch;
-        unsigned char *dst = bits + (long) (sd.dwHeight - 1 - y) * stride;
-        for (x = 0; x < (int) sd.dwWidth; x++) {
-            DWORD px;
-            switch (bpp) {
-                case 8:
-                    dst[0] = pal[src[x]].peBlue;
-                    dst[1] = pal[src[x]].peGreen;
-                    dst[2] = pal[src[x]].peRed;
-                    dst += 3;
-                    continue;
-                case 16:
-                    px = ((WORD *) src)[x];
-                    break;
-                case 24:
-                    px = src[x * 3] | (src[x * 3 + 1] << 8) | ((DWORD) src[x * 3 + 2] << 16);
-                    break;
-                default:
-                    px = ((DWORD *) src)[x];
-                    break;
-            }
-            dst[0] = mask_get(px, bs, bb);
-            dst[1] = mask_get(px, gs, gb);
-            dst[2] = mask_get(px, rs, rb);
-            dst += 3;
-        }
-    }
+    buf = fb_to_bmp((unsigned char *) sd.lpSurface, sd.dwWidth, sd.dwHeight, sd.lPitch, &sd.ddpfPixelFormat, pal, &size);
     IDirectDrawSurface_Unlock(prim, NULL);
-    reply_data(buf, size);
+    if (buf)
+        reply_data(buf, size);
+    else
+        reply("ERR out of memory");
 out:
     free(buf);
     if (prim)
