@@ -746,6 +746,17 @@ nic_eeprom_init(eepro100_t *s)
     eeprom_contents[EEPROM_ID] |= 0x0001; /* RJ-45 connector */
     /* Primary PHY record: device type 7 (82555) in bits 13:8, MDI address 1. */
     eeprom_contents[EEPROM_PHY_ID] = s->info->ich2 ? 1 : 0x0701; /* Beige: the ICH2 has an 82562ET */
+    /* Beige: word Ah: a valid EEPROM, with the 1229h device ID (bit 7), whose
+       words Bh and Ch give the subsystem IDs, and Wake on LAN mode (bit 5),
+       which drivers look for before they offer it. The ICH2's is blank, and
+       the ER parts have no Wake on LAN. */
+    if (s->info->power_management && !s->info->ich2) {
+        eeprom_contents[0x0a] = EEPROM_ID_VALID | EEPROM_ID_ALT;
+        if ((s->device != i82559ER) && (s->device != i82551ER))
+            eeprom_contents[0x0a] |= EEPROM_ID_WOL;
+        eeprom_contents[0x0b] = s->info->subsystem_id;
+        eeprom_contents[0x0c] = s->info->subsystem_vendor_id;
+    }
     for (i = 0; i < EEPROM_SIZE - 1; i++) {
         sum += eeprom_contents[i];
     }
@@ -791,8 +802,13 @@ nic_reset(void *opaque)
 
     nic_selective_reset(s);
 
-    /* The IA reverts to the broadcast address and the hash table is cleared. */
+    /* The IA reverts to the broadcast address and the hash table is cleared.
+       Beige: in Wake on LAN mode (EEPROM word Ah bit 5) it is the EEPROM's
+       until an IA Setup command, so that a Magic Packet wakes the machine
+       without a driver (82559 data sheet, table 1). */
     memset(s->mac, 0xff, sizeof(s->mac));
+    if (s->info->power_management && ((s->eeprom->contents[0x0a] & (BITS(15, 14) | EEPROM_ID_WOL)) == (EEPROM_ID_VALID | EEPROM_ID_WOL)))
+        memcpy(s->mac, s->eeprom->contents, sizeof(s->mac));
     memset(&s->mult[0], 0, sizeof(s->mult));
 
     memcpy(s->configuration, eepro100_config_default, sizeof(s->configuration));

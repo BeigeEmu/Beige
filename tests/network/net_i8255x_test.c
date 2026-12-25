@@ -588,6 +588,13 @@ test_wake_and_pause(void)
 
     start(&i82558b_onboard_device);
     CHECK((nic->device == i82558B) && nic->info->power_management);
+    /* After a reset the EEPROM's address is used, as its Wake on LAN bit is set. */
+    CHECK((nic->eeprom->contents[0x0a] == 0x40a0) && (nic->eeprom->contents[0x0c] == 0x8086));
+    eepro100_write4(nic, SCBPort, PORT_SOFTWARE_RESET);
+    CHECK(!memcmp(nic->mac, nic->bia, 6));
+    nic->eeprom->contents[0x0a] &= ~0x0020;
+    eepro100_write4(nic, SCBPort, PORT_SOFTWARE_RESET);
+    CHECK(nic->mac[0] == 0xff);
     memcpy(nic->mac, mac, 6);
     CHECK(wake_bits(frame, 200) == 0x41); /* Magic Packet */
     nic->configuration[19] = BIT(1);      /* its wake-up disabled: only the indication */
