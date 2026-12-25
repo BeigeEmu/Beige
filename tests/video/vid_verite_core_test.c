@@ -671,7 +671,8 @@ picture_twin(int w, int h, const char *what)
           b);
 }
 
-/* The expected refresh: the V1000 runs 60 Hz until its clock chip is loaded (test_v1000_clock()); the V2x00's PLL gives 14.318 MHz * M / N / P,
+/* The expected refresh: the V1000 runs 60 Hz until its clock chip is loaded (test_v1000_clock());
+   the V2x00's PLL 14.318 MHz * M / N / P,
    halved by bit 21, doubled by bit 26, unless that is outside 40-200 Hz. */
 static double
 model_dot_clock(int total_pixels, int lines)

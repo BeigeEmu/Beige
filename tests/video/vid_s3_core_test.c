@@ -1269,6 +1269,26 @@ test_engine(void)
         set_timing(40, 40, 0);
         run_frames(1);
     }
+    /* A line of the video engine (raw, 16 pixels of 2 bytes, one by one) shows in the next frame. */
+    if (!legacy && ((s3->chip == S3_VISION868) || (s3->chip == S3_VISION968))) {
+        const uint32_t from = 0x80000;
+        const uint32_t to   = 20 * 320 + 32;
+
+        for (int i = 0; i < 32; i++)
+            sv->vram[from + i] = 0x81 + i;
+        run_frames(2);
+        s3_accel_write_fifo_l(s3, 0x18088, 0x00550fef);
+        s3_accel_write_fifo_l(s3, 0x1808c, 0x00100000);
+        s3_accel_write_fifo_l(s3, 0x18090, 0x00080008);
+        s3_accel_write_fifo_l(s3, 0x18094, 16);
+        s3_accel_write_fifo_l(s3, 0x18098, from);
+        s3_accel_write_fifo_l(s3, 0x1809c, to);
+        /* The first source pixel is drawn twice with this starting value. */
+        CHECK((sv->vram[to] == 0x81) && (sv->vram[to + 31] == 0x9e), "video engine line: %02x %02x", sv->vram[to], sv->vram[to + 31]);
+        run_frames(1);
+        CHECK((pixel(32, 20) == pal(0x81)) && (pixel(63, 20) == pal(0x9e)), "video engine line: shows %06x %06x, not %06x %06x",
+              pixel(32, 20), pixel(63, 20), pal(0x81), pal(0x9e));
+    }
     s3_accel_write_pixel(s3, 10 * 320 + 20, 0x3c);
     CHECK(sv->vram[10 * 320 + 20] == 0x3c || s3_accel_packed4(s3), "engine pixel %02x", sv->vram[10 * 320 + 20]);
     if (!legacy) {
@@ -2531,25 +2551,23 @@ test_engine_yuv(void)
             const int      y   = yuv_in[i][0];
             const int      cb  = yuv_in[i][1];
             const int      cr  = yuv_in[i][2];
-            const uint32_t src = y | (cb << 8) | (y << 16) | ((uint32_t) cr << 24);
-            uint8_t        r[2], g[2], b[2];
+            const int      c[3] = { y, cb, cr };
+            int            h[3];
 
-            convert_to_rgb32(4, yuv, src, &r[0], &g[0], &b[0], &r[1], &g[1], &b[1]);
-            for (int k = 0; k < 2; k++) {
-                const uint32_t got = (r[k] << 16) | (g[k] << 8) | b[k];
+            s3_visionx68_video_engine_csc(yuv, c, h);
 
-                if (yuv) {
-                    const double u = (int8_t) cb;
-                    const double v = (int8_t) cr;
-                    const double e[3] = { y + (1.402 * v), y - (0.344 * u) - (0.714 * v), y + (1.772 * u) };
-                    const int    h[3] = { r[k], g[k], b[k] };
+            const uint32_t got = (h[0] << 16) | (h[1] << 8) | h[2];
 
-                    for (int n = 0; n < 3; n++)
-                        CHECK(fabs(h[n] - fmin(fmax(e[n], 0.0), 255.0)) <= 3.0, "video engine, YUV %d %d %d: %06x", y, cb, cr, got);
-                } else
-                    CHECK(yuv_near(got, MIN(MAX(y, 16), 235), MIN(MAX(cb, 16), 240), MIN(MAX(cr, 16), 240), 2),
-                          "video engine, YCbCr %d %d %d: %06x", y, cb, cr, got);
-            }
+            if (yuv) {
+                const double u = (int8_t) cb;
+                const double v = (int8_t) cr;
+                const double e[3] = { y + (1.402 * v), y - (0.344 * u) - (0.714 * v), y + (1.772 * u) };
+
+                for (int n = 0; n < 3; n++)
+                    CHECK(fabs(h[n] - fmin(fmax(e[n], 0.0), 255.0)) <= 3.0, "video engine, YUV %d %d %d: %06x", y, cb, cr, got);
+            } else
+                CHECK(yuv_near(got, MIN(MAX(y, 16), 235), MIN(MAX(cb, 16), 240), MIN(MAX(cr, 16), 240), 2),
+                      "video engine, YCbCr %d %d %d: %06x", y, cb, cr, got);
         }
     }
 }

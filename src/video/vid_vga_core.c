@@ -531,7 +531,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     if (c->ext.ma_wrap == 2)
         a = (((cr17 & 0x40) || (svga->crtc[0x14] & 0x40)) ? c->ma_hi : (c->ma_hi << 1)) | (a & 0xffff);
 
-    return a & plane_mask(svga);
+    return (a + c->ext.disp_add) & plane_mask(svga);
 }
 
 static inline uint32_t
@@ -1496,6 +1496,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
             x->font_a = x->font_b = (uint32_t) (c->ext.font_sel - 1) << 13;
         x->font_a |= c->ext.font_hi;
         x->font_b |= c->ext.font_hi;
+        x->font_a += c->ext.disp_add; /* a multiple of 16 K where it is used, so the row and code still OR in */
+        x->font_b += c->ext.disp_add;
         x->blink_en  = ar[0x10] & 0x08;
         x->blink_off = !c->attr_blink_on;
         x->lg        = ar[0x10] & 0x04;
@@ -2739,8 +2741,10 @@ vgacore_poll(void *priv)
         c->start_latch += c->ext.start_add;
         c->fb_latch = c->ext.fb_start;
         c->frame++;
-        c->cursor_blink_on = !(c->frame & (c->ext.cur_slow ? 0x10 : 0x08));
-        c->attr_blink_on   = !(c->frame & 0x10);
+        c->cursor_blink_on = c->ext.blink_half ? !((c->frame / c->ext.blink_half) & 1) : !(c->frame & (c->ext.cur_slow ? 0x10 : 0x08));
+        c->attr_blink_on   = (c->ext.blink_chr && !(svga->gdcreg[0x06] & 0x01))
+                                 ? ((c->frame % c->ext.blink_chr) < c->ext.blink_chr_on)
+                                 : !(c->frame & 0x10);
         svga->memaddr_latch = c->start_latch;
         if (svga->vsync_callback)
             svga->vsync_callback(svga);

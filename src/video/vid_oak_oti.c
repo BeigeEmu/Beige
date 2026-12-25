@@ -11,7 +11,7 @@
  *          Beige: all but the Diamond Viper VLB run on the new VGA core
  *          (vid_vga_core.c; BEIGE_VGA_LEGACY_CORE=1: the old one).
  *
- *          Beige: also the Diamond Viper VLB, an OTI-087X VGA beside a
+ *          Beige: also the Diamond Viper VLB and PCI, an OTI-087X VGA beside a
  *          Weitek Power 9000 (vid_p9100.c).
  *
  * Authors: Sarah Walker, <https://pcem-emulator.co.uk/>
@@ -29,6 +29,7 @@
 #include <beige/timer.h>
 #include <beige/mem.h>
 #include <beige/rom.h>
+#include <beige/pci.h>
 #include <beige/device.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
@@ -59,7 +60,8 @@ enum {
     OTI_077_PB400    = 8,
     OTI_087_VLB      = 9,  /* Beige */
     OTI_087_ISA      = 10, /* Beige */
-    OTI_087_VIPER    = 11  /* Beige: Diamond Viper VLB */
+    OTI_087_VIPER    = 11, /* Beige: Diamond Viper VLB */
+    OTI_087_VIPER_PCI = 12 /* Beige: Diamond Viper PCI */
 };
 
 typedef struct {
@@ -92,10 +94,16 @@ typedef struct {
     mem_mapping_t linear_mapping;
     mem_mapping_t linear_mapping_vlb; /* the same, 64 MB up, on a local bus card */
 
-    /* Beige: Diamond Viper VLB */
-    void   *p9000;
-    uint8_t viper_ctl;
-    uint8_t viper_page;
+    /* Beige: Diamond Viper VLB and PCI */
+    void    *p9000;
+    uint8_t  viper_ctl;
+    uint8_t  viper_page;
+    uint8_t  viper_pci;
+    uint8_t  pci_map;
+    uint8_t  viper_aux[2];
+    uint8_t  pci_slot;
+    uint8_t  pci_regs[256];
+    uint16_t viper_io;
 } oti_t;
 
 static video_timings_t timing_oti = { .type = VIDEO_ISA, .write_b = 6, .write_w = 8, .write_l = 16, .read_b = 6, .read_w = 8, .read_l = 16 };
@@ -870,10 +878,37 @@ static uint8_t oti087_core_in(uint16_t addr, void *priv);
  * a 64 KB page of its space at A0000h over the VGA's memory: bits 5-0 are its address
  * bits 21-16, the BIOS using 10h (registers), 18h (coprocessor) and 20h-3Fh (frame
  * buffer); a page in the first megabyte, where the Power 9000 has nothing, leaves the VGA.
+ * 12h bit 2 opens that window: the BIOS sets it before its test of the Power 9000 and clears
+ * it after, but leaves 3CDh at 10h, so with the bit clear A0000h must be the VGA's.
  * The Bt485's RS2 and RS3 are I/O address bits 14 and 15 (43C6h-43C9h, 83C6h-83C9h,
  * C3C6h-C3C9h). The Power 9000's interrupt line is not connected.
  */
 #define BIOS_VIPER_VLB_PATH "roms/video/oti/Diamond VIPER VLB (OTI087X) 3.13.bin"
+
+/*
+ * Beige: Diamond Viper PCI (100Eh:9001h), the same chips behind PCI. What follows is from its
+ * BIOS 3.10 (which also drives the VLB card), XFree86's p9000viper.c and p9000Bt485.c, and
+ * VGADOC. Sequencer index 12h keeps bit 4 (show the Power 9000), but not the base, sync and
+ * bit 2: the BIOS tells the two boards apart by writing 45h and 22h there and reading back.
+ * Its bits 1-0 say what the ports below reach instead, the originals being out of PCI's reach:
+ *   0: 3C0h is 46E8h; 1: 3C2h is 102h while the chip is in setup mode (46E8h bit 4), as
+ *   it is whenever the BIOS uses this; 2: 3CEh/3CFh are 3DEh/3DFh; 3: nothing is moved.
+ * Diamond's Windows driver leaves 1 there and still sets the clock synthesizer through 3C2h.
+ * Base address register 0 places the Power 9000's 4 MB, register 1 4 KB of I/O ports:
+ *   +000h       the page at A0000h, bits 6-1 (3CDh's bits 5-0 on the VLB card)
+ *   +200h       bit 0 opens that window, as 12h bit 2 does on the VLB card
+ *   +300h       bit 2: the BIOS clears it where it sets 12h bit 7 on the VLB card (XFree86:
+ *               "enable W5186", the VGA); stored only
+ *   +400h-FFFh  the Bt485, address bits 11-10 its RS3-2 and 1-0 its RS1-0: the BIOS uses
+ *               +4C6h-4C9h, +8C6h-8C9h and +CC6h-CC9h, Diamond's Windows driver +400h-403h,
+ *               +800h-803h and +C00h-C03h (43C6h-43C9h, 83C6h-83C9h, C3C6h-C3C9h on VLB)
+ * Inferred: which bits of 12h read back beyond those the BIOS uses, and no interrupt pin (as
+ * on the VLB card).
+ */
+#define BIOS_VIPER_PCI_PATH "roms/video/oti/Diamond VIPER PCI (OTI087X) 3.10.vbi"
+#define VIPER_PCI_CTL_BITS  0x3b
+/* A Bt485 register of the PCI card's I/O block as the VLB card's port for it. */
+#define VIPER_PCI_DAC(addr) ((((addr) & 0xc00) << 4) | (((addr) & 0x002) ? 0x3c4 : 0x3c8) | ((addr) & 0x003))
 
 static const uint32_t viper_bases[4] = { 0x00000000, 0xa0000000, 0x20000000, 0x80000000 };
 
@@ -895,13 +930,32 @@ viper_bios_unscramble(rom_t *rom)
     free(raw);
 }
 
+/* The Power 9000's window at A0000h: the page register (VLB 3CDh, PCI +000h) picks 64 KB of its
+   space, and the gate (VLB 12h bit 2, PCI +200h bit 0) lets the window answer. Both BIOSes set
+   the gate around their Power 9000 test, clear it after, and leave the page set. */
+static void
+viper_set_window(oti_t *oti)
+{
+    uint32_t page = oti->viper_pci ? ((oti->viper_page >> 1) & 0x3f) : (oti->viper_page & 0x3f);
+    int      on   = oti->viper_pci ? ((oti->viper_aux[0] & 0x01) &&
+                                      (oti->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM))
+                                   : !!(oti->viper_ctl & 0x04);
+
+    p9000_core_set_window(oti->p9000, (on && (page & 0x30)) ? (page << 16) : 0);
+}
+
 static void
 viper_ctl_write(oti_t *oti, uint8_t val)
 {
     uint8_t old = oti->viper_ctl;
 
+    if (oti->viper_pci)
+        val &= VIPER_PCI_CTL_BITS;
     oti->viper_ctl = val;
-    p9000_core_set_base(oti->p9000, viper_bases[val & 0x03]);
+    if (!oti->viper_pci) {
+        p9000_core_set_base(oti->p9000, viper_bases[val & 0x03]);
+        viper_set_window(oti);
+    }
     if ((old ^ val) & 0x10) {
         p9000_core_set_shown(oti->p9000, !!(val & 0x10));
         oti->svga.fullchange = oti->svga.monitor->mon_changeframecount;
@@ -953,6 +1007,25 @@ static void
 oti087_update_io(oti_t *oti)
 {
     int on = (oti->pos & 0x08) && (oti->reg_102 & 0x01);
+
+    /* Beige: the Viper PCI's ports follow the PCI command register (viper_pci_update()),
+       its window both. */
+    if (oti->viper_pci) {
+        int map = on && (oti->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM);
+
+        oti->io_on = on;
+        if (map != oti->pci_map) {
+            if (map) {
+                if (oti->en_map)
+                    mem_mapping_enable(&oti->svga.mapping);
+            } else {
+                oti->en_map = oti->svga.mapping.enable;
+                mem_mapping_disable(&oti->svga.mapping);
+            }
+            oti->pci_map = map;
+        }
+        return;
+    }
 
     if (on == oti->io_on)
         return;
@@ -1201,7 +1274,7 @@ oti087_out(uint16_t addr, uint8_t val, void *priv)
                 break;
             case 0x3cd:
                 oti->viper_page = val;
-                p9000_core_set_window(oti->p9000, (val & 0x30) ? ((val & 0x3f) << 16) : 0);
+                viper_set_window(oti);
                 return;
             case 0x3c6:
             case 0x3c7:
@@ -1969,6 +2042,194 @@ oti087_readl_linear(uint32_t addr, void *priv)
     return oti087_readw_linear(addr, priv) | (oti087_readw_linear(addr + 2, priv) << 16);
 }
 
+/* Beige: Diamond Viper PCI board logic. */
+static void
+viper_pci_out(uint16_t addr, uint8_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if ((addr == 0x3c4) || ((addr == 0x3c5) && (oti->svga.seqaddr == 0x12))) {
+        oti087_out(addr, val, oti); /* the board's own decode, the chip on or off */
+        return;
+    }
+
+    switch (oti->viper_ctl & 0x03) {
+        case 0x00:
+            if (addr == 0x3c0) {
+                oti087_pos_out(0x46e8, val, oti);
+                return;
+            }
+            break;
+        case 0x01:
+            if ((addr == 0x3c2) && (oti->pos & 0x10)) {
+                oti087_pos_out(0x0102, val, oti);
+                return;
+            }
+            break;
+        case 0x02:
+            if ((addr & ~0x001) == 0x3ce) {
+                if (oti->io_on)
+                    oti087_out(addr + 0x10, val, oti);
+                return;
+            }
+            break;
+        default:
+            break;
+    }
+
+    if (oti->io_on && ((addr & ~0x001) != 0x3de) && (addr != 0x3cd))
+        oti087_out(addr, val, oti);
+}
+
+static uint8_t
+viper_pci_in(uint16_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    if ((addr == 0x3c4) || ((addr == 0x3c5) && (oti->svga.seqaddr == 0x12)))
+        return oti087_in(addr, oti);
+
+    switch (oti->viper_ctl & 0x03) {
+        case 0x01:
+            if ((addr == 0x3c2) && (oti->pos & 0x10))
+                return oti087_pos_in(0x0102, oti);
+            break;
+        case 0x02:
+            if ((addr & ~0x001) == 0x3ce)
+                return oti->io_on ? oti087_in(addr + 0x10, oti) : 0xff;
+            break;
+        default:
+            break;
+    }
+
+    if (!oti->io_on || ((addr & ~0x001) == 0x3de) || (addr == 0x3cd))
+        return 0xff;
+    return oti087_in(addr, oti);
+}
+
+static void
+viper_pci_io_out(uint16_t addr, uint8_t val, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    addr &= 0x0fff;
+    if (addr == 0x000) {
+        oti->viper_page = val;
+        viper_set_window(oti);
+    } else if (addr == 0x200) {
+        oti->viper_aux[0] = val;
+        viper_set_window(oti);
+    } else if (addr == 0x300)
+        oti->viper_aux[1] = val;
+    else if (addr & 0xc00)
+        viper_dac_out(VIPER_PCI_DAC(addr), val, oti);
+}
+
+static uint8_t
+viper_pci_io_in(uint16_t addr, void *priv)
+{
+    oti_t *oti = (oti_t *) priv;
+
+    addr &= 0x0fff;
+    if (addr == 0x000)
+        return oti->viper_page;
+    if (addr == 0x200)
+        return oti->viper_aux[0];
+    if (addr == 0x300)
+        return oti->viper_aux[1];
+    if (addr & 0xc00)
+        return viper_dac_in(VIPER_PCI_DAC(addr), oti);
+    return 0xff;
+}
+
+/* Everything the configuration space places or switches. */
+static void
+viper_pci_update(oti_t *oti)
+{
+    uint8_t  cmd = oti->pci_regs[PCI_REG_COMMAND];
+    uint32_t mem = ((uint32_t) oti->pci_regs[0x13] << 24) | ((oti->pci_regs[0x12] & 0xc0) << 16);
+    uint32_t rom = ((uint32_t) oti->pci_regs[0x33] << 24) | (oti->pci_regs[0x32] << 16) |
+                   ((oti->pci_regs[0x31] & 0x80) << 8);
+
+    io_removehandler(0x03a0, 64, viper_pci_in, NULL, NULL, viper_pci_out, NULL, NULL, oti);
+    if (oti->viper_io)
+        io_removehandler(oti->viper_io, 0x1000, viper_pci_io_in, NULL, NULL, viper_pci_io_out, NULL, NULL, oti);
+    oti->viper_io = 0;
+    if (cmd & PCI_COMMAND_IO) {
+        io_sethandler(0x03a0, 64, viper_pci_in, NULL, NULL, viper_pci_out, NULL, NULL, oti);
+        oti->viper_io = (oti->pci_regs[0x15] & 0xf0) << 8;
+        if (oti->viper_io)
+            io_sethandler(oti->viper_io, 0x1000, viper_pci_io_in, NULL, NULL, viper_pci_io_out, NULL, NULL, oti);
+    }
+
+    oti087_update_io(oti);
+
+    p9000_core_set_base(oti->p9000, (cmd & PCI_COMMAND_MEM) ? mem : 0);
+    viper_set_window(oti);
+
+    if ((cmd & PCI_COMMAND_MEM) && (oti->pci_regs[0x30] & 0x01) && rom)
+        mem_mapping_set_addr(&oti->bios_rom.mapping, rom, 0x8000);
+    else
+        mem_mapping_disable(&oti->bios_rom.mapping);
+}
+
+static uint8_t
+viper_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
+{
+    const oti_t *oti = (oti_t *) priv;
+
+    switch (addr) {
+        case 0x00:
+            return 0x0e; /* Weitek */
+        case 0x01:
+            return 0x10;
+        case 0x02:
+            return 0x01; /* Power 9001 */
+        case 0x03:
+            return 0x90;
+        case 0x07:
+            return 0x02; /* medium DEVSEL timing */
+        case 0x0b:
+            return 0x03; /* VGA compatible */
+        case PCI_REG_COMMAND:
+        case 0x12:
+        case 0x13:
+        case 0x15:
+        case 0x30:
+        case 0x31:
+        case 0x32:
+        case 0x33:
+        case 0x3c:
+            return oti->pci_regs[addr];
+        case 0x14:
+            return 0x01; /* I/O space */
+        default:
+            return 0x00;
+    }
+}
+
+static void
+viper_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
+{
+    static const struct {
+        uint8_t addr;
+        uint8_t mask;
+    } writable[] = {
+        { PCI_REG_COMMAND, 0x23 }, { 0x12, 0xc0 }, { 0x13, 0xff }, { 0x15, 0xf0 }, { 0x30, 0x01 },
+        { 0x31, 0x80 }, { 0x32, 0xff }, { 0x33, 0xff }, { 0x3c, 0xff }
+    };
+    oti_t *oti = (oti_t *) priv;
+
+    for (size_t i = 0; i < sizeof(writable) / sizeof(writable[0]); i++) {
+        if (writable[i].addr == addr) {
+            oti->pci_regs[addr] = val & writable[i].mask;
+            if (addr != 0x3c)
+                viper_pci_update(oti);
+            return;
+        }
+    }
+}
+
 static void
 oti087_init(oti_t *oti, const device_t *info)
 {
@@ -1977,14 +2238,17 @@ oti087_init(oti_t *oti, const device_t *info)
     oti->is_087    = 1;
     oti->vlb       = !!(info->flags & DEVICE_VLB);
     /* Beige: the Viper VLB's memory option is the Power 9000's VRAM. */
+    oti->viper_pci = oti->chip_id == OTI_087_VIPER_PCI;
+    if (oti->viper_pci)
+        oti->chip_id = OTI_087_VIPER;
     oti->vram_size = (oti->chip_id == OTI_087_VIPER) ? 256 : device_get_config_int("memory");
 
-    rom_init(&oti->bios_rom, (oti->chip_id == OTI_087_VIPER) ? BIOS_VIPER_VLB_PATH : BIOS_087_PATH,
+    rom_init(&oti->bios_rom, oti->viper_pci ? BIOS_VIPER_PCI_PATH : ((oti->chip_id == OTI_087_VIPER) ? BIOS_VIPER_VLB_PATH : BIOS_087_PATH),
              0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
-    if (oti->chip_id == OTI_087_VIPER)
+    if ((oti->chip_id == OTI_087_VIPER) && !oti->viper_pci)
         viper_bios_unscramble(&oti->bios_rom);
 
-    video_inform_card(&oti->svga.timing, oti->vlb ? &timing_oti087_vlb : &timing_oti087_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
+    video_inform_card(&oti->svga.timing, (oti->vlb || oti->viper_pci) ? &timing_oti087_vlb : &timing_oti087_isa, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
 
     /* The full 2 MB the chip addresses; vram_max is what is fitted. */
     svga_init(info, svga, oti, 0x200000,
@@ -2012,7 +2276,7 @@ oti087_init(oti_t *oti, const device_t *info)
         svga->vblank_start      = viper_vblank_start;
         oti->ramdac             = svga->ramdac;
         oti->p9000              = p9000_core_init(svga, device_get_config_int("memory") << 20);
-        for (int i = 1; i < 4; i++)
+        for (int i = 1; (i < 4) && !oti->viper_pci; i++)
             io_sethandler(0x03c6 | (i << 14), 4, viper_dac_in, NULL, NULL, viper_dac_out, NULL, NULL, oti);
     } else
         oti->ramdac = device_add(&sc1502x_ramdac_device);
@@ -2046,9 +2310,18 @@ oti087_init(oti_t *oti, const device_t *info)
     oti->pos     = 0x08;
     oti->reg_102 = 0x01;
     oti->en_map  = 1;
-    io_sethandler(0x46e8, 1, oti087_pos_in, NULL, NULL, oti087_pos_out, NULL, NULL, oti);
-    io_sethandler(0x0102, 1, oti087_pos_in, NULL, NULL, oti087_pos_out, NULL, NULL, oti);
+    if (!oti->viper_pci) {
+        io_sethandler(0x46e8, 1, oti087_pos_in, NULL, NULL, oti087_pos_out, NULL, NULL, oti);
+        io_sethandler(0x0102, 1, oti087_pos_in, NULL, NULL, oti087_pos_out, NULL, NULL, oti);
+    }
     oti087_update_io(oti);
+    if (oti->viper_pci) {
+        oti->viper_ctl                 = 0x03;
+        oti->pci_regs[PCI_REG_COMMAND] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
+        oti->pci_regs[0x32]            = 0x0c;
+        pci_add_card(PCI_ADD_NORMAL, viper_pci_read, viper_pci_write, oti, &oti->pci_slot);
+        viper_pci_update(oti);
+    }
 
     svga->miscout       = 1;
     svga->packed_chain4 = 1;
@@ -2063,7 +2336,7 @@ oti_init(const device_t *info)
     const char *romfn = NULL;
 
     oti->chip_id = info->local;
-    oti->core    = (oti->chip_id != OTI_087_VIPER) && !vgacore_legacy_forced();
+    oti->core    = (oti->chip_id != OTI_087_VIPER) && (oti->chip_id != OTI_087_VIPER_PCI) && !vgacore_legacy_forced();
 
     if (oti->chip_id >= OTI_087_VLB) {
         oti087_init(oti, info);
@@ -2547,6 +2820,27 @@ const device_t p9000_viper_vlb_device = {
     .close         = oti_close,
     .reset         = NULL,
     .available     = viper_vlb_available,
+    .speed_changed = oti_speed_changed,
+    .force_redraw  = oti_force_redraw,
+    .config        = viper_vlb_config
+};
+
+/* Beige: Diamond Viper PCI, BIOS 3.10. */
+static int
+viper_pci_available(void)
+{
+    return rom_present(BIOS_VIPER_PCI_PATH);
+}
+
+const device_t p9000_viper_pci_device = {
+    .name          = "Weitek Power 9000 (Diamond Viper PCI)",
+    .internal_name = "viper_pci",
+    .flags         = DEVICE_PCI,
+    .local         = OTI_087_VIPER_PCI,
+    .init          = oti_init,
+    .close         = oti_close,
+    .reset         = NULL,
+    .available     = viper_pci_available,
     .speed_changed = oti_speed_changed,
     .force_redraw  = oti_force_redraw,
     .config        = viper_vlb_config

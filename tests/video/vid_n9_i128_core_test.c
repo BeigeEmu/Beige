@@ -1084,6 +1084,168 @@ test_vga(void)
     vga_ctrl(0);
 }
 
+/* Beige: Series 1, CONFIG1 bit 0: 3C6h-3C9h reach the TVP3025 with it set; with it clear, and the GD5424's
+   extended palette open (SR12 bit 1), the GD5424's DAC, where the BIOS keeps the monitor's power state. */
+static void
+test_own_dac(void)
+{
+    const uint32_t c1 = m->config1;
+    const uint8_t  sr = cl_svga.seqregs[0x12];
+    int            n;
+
+    if (!s1())
+        return;
+    n9_s1_vga_out(0x3c6, 0xff, m);
+    for (int i = 0; i < 3; i++) {
+        n9_cfg_write(m, 0x1c, (i == 1) ? (c1 & ~1u) : (c1 | 1), 0xffffffff);
+        cl_svga.seqregs[0x12] = (i == 1) ? 0x02 : 0x00;
+        n = cl_outs;
+        n9_s1_vga_out(0x3c8, 1, m);
+        n9_s1_vga_out(0x3c9, 0x11 + i, m);
+        n9_s1_vga_out(0x3c9, 0x21 + i, m);
+        n9_s1_vga_out(0x3c9, 0x31 + i, m);
+        CHECK(cl_outs - n == ((i == 1) ? 4 : 0), "step %d: %d DAC writes reach the GD5424", i, cl_outs - n);
+        if (i == 1) {
+            n9_s1_vga_out(0x3c7, 1, m);
+            CHECK(n9_s1_vga_in(0x3c9, m) == 0xff, "the GD5424's palette is read");
+            n9_s1_vga_out(0x3c6, 0x43, m);
+            n9_cfg_write(m, 0x1c, c1 | 1, 0xffffffff);
+            CHECK(n9_s1_vga_in(0x3c6, m) == 0xff, "the TVP3025's pixel mask is left alone");
+        }
+        n9_s1_vga_out(0x3c7, 1, m);
+        CHECK(n9_s1_vga_in(0x3c9, m) == ((i == 2) ? 0x13 : 0x11), "step %d: the TVP3025's palette", i);
+    }
+    n9_cfg_write(m, 0x1c, c1, 0xffffffff);
+    cl_svga.seqregs[0x12] = sr;
+}
+
+static uint32_t
+vram_w(const n9_t *n, uint32_t a)
+{
+    return n->svga.vram[a] | (n->svga.vram[a + 1] << 8);
+}
+
+/* Beige: a glyph sent through the 2D cache: BUF_CTRL bits 9-8 = 3 selects it, on the Revolution IV bit 8 alone. */
+static void
+test_cache_glyph(void)
+{
+    n9_t          *n    = main3;
+    const uint32_t old[] = { n->dregs[DE_BUF_CTRL >> 2], n->dregs[DE_CMD_STY >> 2], n->dregs[DE_CMD_PAT >> 2],
+                             n->dregs[DE_CMD_CLP >> 2], n->dregs[DE_CMD_HDF >> 2], n->dregs[DE_CMD_ROP >> 2] };
+    int            bad  = 0;
+
+    memset(n->svga.vram, 0, 0x20000);
+    memset(&n->svga.vram[0x10000], 0xff, 0x100);
+    memset(n->cache2d, 0, sizeof(n->cache2d));
+    n->cache2d[0x40] = 0x05; /* row 0: pixels 0 and 2 */
+    n->cache2d[0x42] = 0x02; /* row 1 (2 bytes a row): pixel 1 */
+    n->dregs[DE_BUF_CTRL >> 2] = ((n->type == N9_T2R4) ? 0x100 : 0x300);
+    n->dregs[DE_CMD_STY >> 2]  = 0x0e;
+    n->dregs[DE_CMD_PAT >> 2] = n->dregs[DE_CMD_CLP >> 2] = n->dregs[DE_CMD_HDF >> 2] = 0;
+    n->dregs[DE_CMD_ROP >> 2] = 0x0c;
+    n->dregs[DE_SORG >> 2]    = 0x10000;
+    n->dregs[DE_DORG >> 2]    = 0;
+    n->dregs[DE_DPTCH >> 2] = n->dregs[DE_SPTCH >> 2] = 0x100;
+    n->dregs[DE_MASK >> 2]    = 0xffffffff;
+    n->dregs[DE_FORE >> 2]    = 0x5a5a5a5a;
+    n->dregs[DE_XY0 >> 2]     = 0x00400000;
+    n->dregs[DE_XY1 >> 2]     = 0x00080003;
+    n->dregs[DE_XY2 >> 2]     = 0x000c0002;
+    n->dregs[DE_XY3 >> 2]     = 0;
+    n9_bitblt(n);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 32; x++) {
+            const int on = ((y == 3) && ((x == 8) || (x == 10))) || ((y == 4) && (x == 9));
+
+            bad += n->svga.vram[(y * 0x100) + x] != (on ? 0x5a : 0);
+        }
+    CHECK(!bad, "glyph from the 2D cache: %d pixels wrong", bad);
+    n->dregs[DE_BUF_CTRL >> 2] = old[0];
+    n->dregs[DE_CMD_STY >> 2]  = old[1];
+    n->dregs[DE_CMD_PAT >> 2]  = old[2];
+    n->dregs[DE_CMD_CLP >> 2]  = old[3];
+    n->dregs[DE_CMD_HDF >> 2]  = old[4];
+    n->dregs[DE_CMD_ROP >> 2]  = old[5];
+}
+
+/* Beige: the Series 2's spans (op 08) as Windows 2000's OpenGL driver draws them: CMD bit 31 shaded, else FORE's
+   colour; 018h the Z test. */
+static void
+test_shading(void)
+{
+    n9_t        *n = main3;
+    uint32_t     save[0x200 / 4];
+
+    if (n->type != N9_I128_2)
+        return;
+    memcpy(save, n->dregs, sizeof(save));
+    memset(n->svga.vram, 0, 0x20000);
+    n->dregs[DE_DORG >> 2]    = 0;
+    n->dregs[DE_DPTCH >> 2] = n->dregs[DE_SPTCH >> 2] = 0x100;
+    n->dregs[DE_MASK >> 2]    = 0xffffffff;
+    n->dregs[DE_FORE >> 2]    = 0x7ae7;
+    n->dregs[DE_CMD_CLP >> 2] = n->dregs[DE_CMD_STY >> 2] = n->dregs[DE_CMD_PAT >> 2] = 0;
+    n->dregs[DE_CMD_ROP >> 2] = 0x0c;
+    /* 8 pixels a line, 4 lines at 4,4; Z buffer (7FFFh) at 10000h. */
+    for (int op = 0; op < 8; op++) {
+        for (int zv = 0; zv < 3; zv++) {
+            static const uint8_t pass[8] = { 0, 7, 1, 3, 2, 6, 4, 5 }; /* less, equal, greater */
+            const int            on      = (pass[op] >> zv) & 1;
+
+            memset(n->svga.vram, 0, 0x1000);
+            for (int i = 0; i < 0x1000; i += 2) {
+                n->svga.vram[0x10000 + i]     = 0xff;
+                n->svga.vram[0x10000 + i + 1] = 0x3f;
+            }
+            n9_de_write(n, DE_BUF_CTRL, 0x05000000, 0xffffffff);
+            n9_de_write(n, DE_SORG, 0x10000, 0xffffffff);
+            n9_de_write(n, 0x018, 0x91 | (op << 1), 0xffffffff);
+            n9_de_write(n, DE_CMD, 0x08000c08, 0xffffffff);
+            n9_de_write(n, 0x098, 0, 0xffffffff);
+            n9_de_write(n, 0x09c, 0, 0xffffffff);
+            n9_de_write(n, 0x0bc, 0, 0xffffffff);
+            n9_de_write(n, 0x0c4, 0, 0xffffffff);
+            n9_de_write(n, 0x0b4, 0x3ffe8000 + ((uint32_t) zv << 16), 0xffffffff);
+            n9_de_write(n, DE_XY2, 4 << 16, 0xffffffff);
+            n9_de_write(n, DE_XY3, 12 << 16, 0xffffffff);
+            n9_de_write(n, 0x0a0, 4, 0xffffffff);
+            n9_de_write(n, DE_XY1, 0x00040004, 0xffffffff);
+            CHECK(vram_w(n, 0x100 * 5 + 5 * 2) == (on ? 0x7ae7 : 0), "Z test %i, %i: %04X", op, zv, vram_w(n, 0x100 * 5 + 5 * 2));
+        }
+    }
+    n9_de_write(n, 0x018, 0, 0xffffffff);
+    n9_de_write(n, DE_CMD, 0x88000c08, 0xffffffff);
+    for (int k = 0; k < 3; k++) {
+        n9_de_write(n, 0x0cc + k * 12, (k == 1 ? 0x3e : 0x0f) << 16, 0xffffffff);
+        n9_de_write(n, 0x0d0 + k * 12, 0, 0xffffffff);
+        n9_de_write(n, 0x0d4 + k * 12, 0, 0xffffffff);
+    }
+    n9_de_write(n, DE_XY2, 4 << 16, 0xffffffff);
+    n9_de_write(n, DE_XY3, 12 << 16, 0xffffffff);
+    n9_de_write(n, DE_XY1, 0x00040004, 0xffffffff);
+    CHECK(vram_w(n, 0x100 * 5 + 5 * 2) != 0x7ae7, "shaded, not FORE");
+    CHECK(vram_w(n, 0x100 * 5 + 5 * 2) != 0, "drawn with the Z test off");
+    /* 32 bpp: a 32-bit Z buffer, the start value in two registers. */
+    for (int zv = 0; zv < 2; zv++) {
+        memset(n->svga.vram, 0, 0x1000);
+        for (int i = 0; i < 0x1000; i++)
+            n->svga.vram[0x10000 + i] = ((i & 3) == 3) ? 0x40 : 0; /* 40000000h */
+        n9_de_write(n, DE_BUF_CTRL, 0x02000000, 0xffffffff);
+        n9_de_write(n, 0x018, 0x95, 0xffffffff);
+        n9_de_write(n, DE_CMD, 0x08000c08, 0xffffffff);
+        n9_de_write(n, 0x0c0, 0, 0xffffffff);
+        n9_de_write(n, 0x0c8, 0, 0xffffffff);
+        n9_de_write(n, 0x0b4, zv ? 0 : 0xffff0000, 0xffffffff);
+        n9_de_write(n, 0x0b8, zv ? 0x4000 : 0x3fff, 0xffffffff);
+        n9_de_write(n, DE_XY2, 4 << 16, 0xffffffff);
+        n9_de_write(n, DE_XY3, 12 << 16, 0xffffffff);
+        n9_de_write(n, DE_XY1, 0x00040004, 0xffffffff);
+        CHECK(vram_w(n, 0x100 * 5 + 5 * 4) == (zv ? 0 : 0x7ae7), "32-bit Z, %i: %04X", zv, vram_w(n, 0x100 * 5 + 5 * 4));
+    }
+    memcpy(n->dregs, save, sizeof(save));
+    n->dregs[DE_CMD >> 2] = 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1123,6 +1285,9 @@ main(int argc, char **argv)
             CHECK(!twin->core, "the twin is on the old code");
         test_regs();
         test_status();
+        test_cache_glyph();
+        test_shading();
+        test_own_dac();
         if (!legacy) {
             test_depths();
             test_indirect();

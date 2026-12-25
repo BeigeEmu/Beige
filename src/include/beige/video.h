@@ -760,6 +760,7 @@ extern const device_t tgui9680_pci_device;
 
 /* Weitek Power 9000 (Beige: vid_oak_oti.c) */
 extern const device_t p9000_viper_vlb_device;
+extern const device_t p9000_viper_pci_device;
 
 /* Weitek Power 9100 */
 extern const device_t p9100_viper_se_vlb_device; /* Not yet ready */

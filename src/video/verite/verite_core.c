@@ -725,7 +725,7 @@ rop_reads(uint32_t code)
     return (((code >> 1) ^ code) & 5) != 0;
 }
 
-/* A raw pixel replicated across a word, as the chroma key compares texels. */
+/* A raw pixel replicated across a word, as the chroma key compares texels. */
 static inline uint32_t
 replicated(uint32_t raw, uint32_t bytes)
 {
@@ -1720,7 +1720,7 @@ peek(const verite_core *c, uint8_t field)
 }
 
 /* A vector source pair: the even and odd registers from `field`'s even one. The
-   FIFO as a pair pops one word, swapped in the even half and plain in the odd. */
+   FIFO as a pair pops one word, swapped in the even half and plain in the odd. */
 static void
 src_pair(verite_core *c, uint8_t field, uint32_t *even, uint32_t *odd)
 {

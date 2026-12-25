@@ -1721,13 +1721,14 @@ cop_text_dword(cyberpro_t *cp, uint32_t d)
         }
     }
 
-    /* Only the height bounds the text: the rows end with 8 (end of row) and IGA168X.DRV
-       leaves the width (+60h) as the operation before it set it (an opaque box, or any). */
+    /* The stream alone bounds the text: 8 ends a row, Fh all of it. The size registers are
+       left as the operation before set them: the width (+60h) by IGA168X.DRV, both by
+       IGA2K.DRV (Windows 95) when it draws an icon's mask over a wallpaper, 32 rows with
+       the height of the last glyph still in +62h. */
     cop_setup(cp, &o);
     o.cmd = cp->cop.host_cmd;
     for (int i = 0; i < n; i++, cp->cop.host_x++)
-        if (cp->cop.host_y < o.h)
-            cop_blit_px(cp, &o, cp->cop.host_x, cp->cop.host_y, (i < 16) ? ((d >> (15 - i)) & 1) : 0, -1);
+        cop_blit_px(cp, &o, cp->cop.host_x, cp->cop.host_y, (i < 16) ? ((d >> (15 - i)) & 1) : 0, -1);
 }
 
 static void
