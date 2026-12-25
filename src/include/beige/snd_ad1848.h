@@ -159,6 +159,7 @@ extern void ad1848_set_cd_audio_channel(void *priv, int channel);
 extern void ad1848_filter_cd_audio(int channel, double *buffer, void *priv);
 extern void ad1848_set_line_in_channel(void *priv, int channel);         /* Beige */
 extern void ad1848_filter_line_in(int channel, double *buffer, void *priv); /* Beige */
+extern int    ad1848_mic_boost(const ad1848_t *ad1848, int channel);     /* Beige */
 extern double ad1848_record_ain(const ad1848_t *ad1848, int input, const int16_t *eline, const int16_t *ecd, int c); /* Beige */
 extern void ad1848_filter_channel(void* priv, int channel, double* out_l, double* out_r);
 extern void ad1848_update_cd_vol(ad1848_t *ad1848);
