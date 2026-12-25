@@ -418,6 +418,8 @@ org_maddr(const svga_t *svga, int org, uint32_t ma)
         return ma;
     }
     if (svga->crtc[0x14] & 0x40) {
+        if (CORE(svga)->ext.packed && (org != VGACORE_ORG_IBM))
+            return ma;
         switch (org) {
             case VGACORE_ORG_IBM:
                 return ((ma << 2) & 0xfffc) | ((ma >> 12) & 3);
@@ -438,7 +440,7 @@ org_maddr(const svga_t *svga, int org, uint32_t ma)
             case VGACORE_ORG_WD512:
                 return ((ma << 1) & 0xfffe) | ((ma >> 15) & 1) | (ma & 0x10000);
             default:
-                return ((ma << 1) & 0x3fffe) | ((ma >> 17) & 1);
+                return ((ma << 1) & 0x3fffe) | ((ma >> (CORE(svga)->ext.org_a16 ? 15 : 17)) & 1);
         }
     }
     return (org == VGACORE_ORG_IBM) ? (ma & 0xffff) : ma;
@@ -447,6 +449,8 @@ org_maddr(const svga_t *svga, int org, uint32_t ma)
 static uint32_t
 org_chain4(const vgacore_t *c, uint32_t off)
 {
+    if (c->ext.packed && (c->ext.mem_org != VGACORE_ORG_IBM) && (c->ext.mem_org != VGACORE_ORG_V7))
+        return off >> 2;
     switch (c->ext.mem_org) {
         case VGACORE_ORG_V7:
             {
@@ -470,7 +474,7 @@ static uint32_t
 org_oddeven(const svga_t *svga, const vgacore_t *c, uint32_t off)
 {
     int      org = c->ext.mem_org;
-    uint32_t hi  = (org == VGACORE_ORG_WD1M) ? ((off >> 18) & 1) : ((off >> 16) & 1);
+    uint32_t hi  = ((org == VGACORE_ORG_WD1M) && !c->ext.org_a16) ? ((off >> 18) & 1) : ((off >> 16) & 1);
 
     if (org == VGACORE_ORG_V7) {
         uint32_t bank = (off >> 2) & 0x30000;
@@ -504,7 +508,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     if (c->ext.ma_wrap)
         ma = c->ma_hi | (ma & 0xffff);
     if (c->ext.ma_add)
-        ma = (ma + c->ext.ma_add) & 0x3ffff;
+        ma = (ma + c->ext.ma_add) & (c->ext.ma_19 ? 0x7ffff : 0x3ffff);
     if (c->ext.mem_org)
         a = org_maddr(svga, c->ext.mem_org, ma);
     else if (!IS_EGA(c) && ((svga->crtc[0x14] & 0x40) || c->ext.col8 || c->ext.dword)) {
@@ -4417,6 +4421,14 @@ uint32_t
 vgacore_chain4_addr(svga_t *svga, uint32_t off)
 {
     return ((chain4_offset(svga, off) & plane_mask(svga)) << 2) | (off & 3);
+}
+
+uint32_t
+vgacore_org_addr(svga_t *svga, uint32_t a)
+{
+    const vgacore_t *c = CORE(svga);
+
+    return ((org_maddr(svga, c->ext.mem_org, a >> 2) & plane_mask(svga)) << 2) | (a & 3);
 }
 
 int32_t
