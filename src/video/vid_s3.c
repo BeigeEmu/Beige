@@ -3183,6 +3183,11 @@ s3_lpb_close(s3_t *s3)
 static uint32_t
 s3_hwcursor_convert_addr(s3_t *s3, svga_t *svga)
 {
+    /* CR45 bit 4 is the 80x and 928's (VGADOC): Diamond's 1280x1024 driver for the 924 sets it
+       and has its pattern in one piece. */
+    if (s3->chip <= S3_86C924)
+        return svga->hwcursor_latch.addr;
+
     if ((svga->bpp >= 8) && (((svga->gdcreg[5] & 0x60) == 0x20) || (svga->crtc[0x3a] & 0x10) || s3_accel_packed4(s3)) && (svga->crtc[0x45] & 0x10)) {
         if (svga->crtc[0x3a] & 0x10)
             return ((svga->hwcursor_latch.addr & 0xfffff1ff) | ((svga->hwcursor_latch.addr & 0x200) << 2)) | 0x600;
@@ -7193,13 +7198,14 @@ s3_core_cursor_rgb(s3_t *s3, uint32_t stack, uint8_t idx)
     }
 }
 
-/* Where the pointer's pattern row starts in vram[] (CR45 bit 4: at the ends of the lines). */
+/* Where the pointer's pattern row starts in vram[] (CR45 bit 4: at the ends of the lines; not on
+   the 911/924, see s3_hwcursor_convert_addr()). */
 static uint32_t
 s3_core_cursor_addr(s3_t *s3, uint32_t a)
 {
     const svga_t *svga = &s3->svga;
 
-    if ((svga->crtc[0x45] & 0x10) && (((svga->gdcreg[5] & 0x60) == 0x20) || (svga->crtc[0x3a] & 0x10) || s3_accel_packed4(s3))) {
+    if ((s3->chip > S3_86C924) && (svga->crtc[0x45] & 0x10) && (((svga->gdcreg[5] & 0x60) == 0x20) || (svga->crtc[0x3a] & 0x10) || s3_accel_packed4(s3))) {
         if (svga->crtc[0x3a] & 0x10)
             return ((a & 0xfffff1ff) | ((a & 0x200) << 2)) | 0x600;
         return ((a & 0xfffff0ff) | ((a & 0x300) << 2)) | 0x300;
