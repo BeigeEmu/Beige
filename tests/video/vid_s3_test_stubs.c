@@ -51,7 +51,12 @@ void vgacore_writew_at(svga_t *svga, uint32_t off, uint16_t val) { abort(); }
 void vgacore_writel_at(svga_t *svga, uint32_t off, uint32_t val) { abort(); }
 uint32_t *vgacore_char_cell(svga_t *svga, int k) { abort(); }
 int vgacore_legacy_forced(void) { return 1; }
-void vgacore_init(svga_t *svga, uint32_t flags) { abort(); }
+/* As the core does: its window at A0000h is on. */
+void vgacore_init(svga_t *svga, uint32_t flags)
+{
+    svga->vgacore = calloc(1, sizeof(vgacore_t));
+    mem_mapping_set_addr(&svga->mapping, 0xa0000, 0x20000);
+}
 int bt48x_clock_doubled(const void *priv) { abort(); }
 int bt48x_port4(const void *priv) { abort(); }
 void bt48x_cursor_line(const svga_t *svga, int row, int x, uint32_t *p, int w) { abort(); }
