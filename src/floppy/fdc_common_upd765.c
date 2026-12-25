@@ -3299,7 +3299,7 @@ fdc_getdata(fdc_t *fdc, int last)
                                  (sector_write || (fdc->tfifo >= 1));
         if (sector_write) {
             /* A PC-9821V200 still requests data after missing a byte. */
-            const int resume = fdc->flags & FDC_FLAG_PC98;
+            const int resume = !!(fdc->flags & FDC_FLAG_PC98); /* bit 32: an int would lose it */
             const int empty  = use_fifo ? fifo_get_empty(fdc->fifo_p) : (fdc->stat & 0x80);
 
             if (empty || (fdc->error && !resume)) {
