@@ -1556,6 +1556,13 @@ test_dac_cursor(void)
                 CHECK(0, "DAC cursor: picture at %d,%d: %06x not %06x", x, y, p, e);
         }
     checks++;
+    /* The Bt485's pointer doesn't need the 928's CR55 bits 3 and 5 (S3's Windows driver in 16 colours). */
+    if ((s3->ramdac_type == BT48X) && (s3->chip == S3_86C928)) {
+        crtc(0x55, crtc_in(0x55) & ~0x28);
+        run_frames(2);
+        CHECK((pixel(x0, y0) == 0xff00ff) || (pixel(x0, y0) == 0x3f003f), "DAC cursor with CR55 bits 3 and 5 clear: %06x", pixel(x0, y0));
+        crtc(0x55, crtc_in(0x55) | 0x20);
+    }
     /* Off again. */
     if (s3->ramdac_type == BT48X)
         dac_rs(9, 0x20);

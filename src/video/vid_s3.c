@@ -4794,13 +4794,9 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                     s3_log("[%04X:%08X]: Write CRTC%02x=%02x.\n", CS, cpu_state.pc, svga->crtcreg, svga->crtc[svga->crtcreg]);
                     if (s3->chip == S3_86C928) {
                         if (s3->ramdac_type == BT48X) {
-                            if (val & 0x28) {
-                                svga->hwcursor_draw     = NULL;
-                                svga->dac_hwcursor_draw = bt48x_hwcursor_draw;
-                            } else {
-                                svga->hwcursor_draw     = s3_hwcursor_draw;
-                                svga->dac_hwcursor_draw = NULL;
-                            }
+                            /* Beige: the Bt485's own pointer goes by its CR2 bits 1-0 alone; CR55 bit 5 only sends
+                               the S3's to its pins. S3's Windows driver uses the DAC's in 16 colours with CR55 = 0. */
+                            svga->hwcursor_draw = (val & 0x28) ? NULL : s3_hwcursor_draw;
                         }
                     }
                     break;
@@ -14220,6 +14216,7 @@ s3_init(const device_t *info)
             svga->crtc[0x5a]  = 0x0a;
             svga->ramdac      = device_add(&bt485_ramdac_device);
             s3->ramdac_type   = BT48X;
+            svga->dac_hwcursor_draw = bt48x_hwcursor_draw;
             svga->clock_gen   = device_add(&ics9161_device);
             svga->getclock    = ics9161_getclock;
             s3->elsa_eeprom   = 1;
@@ -14237,6 +14234,7 @@ s3_init(const device_t *info)
             svga->crtc[0x5a]  = 0x0a;
             svga->ramdac      = device_add(&bt485_ramdac_device);
             s3->ramdac_type   = BT48X;
+            svga->dac_hwcursor_draw = bt48x_hwcursor_draw;
             svga->clock_gen   = device_add(&ics2494an_305_device);
             svga->getclock    = ics2494_getclock;
             break;
