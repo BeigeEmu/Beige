@@ -1178,6 +1178,33 @@ if(BUILD_TESTING)
     add_test(NAME P9100.VgaCore.OldCore COMMAND p9100_vga_core_tests legacy)
     set_tests_properties(P9100.VgaCore P9100.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Weitek Power 9000 (Diamond Viper VLB) on the new core.
+    add_executable(p9000_vga_core_tests
+        vid_p9000_core_test.c
+        ../../src/video/vid_p9100.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/ramdac/vid_ramdac_sc1148x.c
+        ../../src/video/ramdac/vid_ramdac_sc1502x.c
+        ../../src/video/ramdac/vid_ramdac_ibm_rgb528.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+    )
+    target_include_directories(p9000_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(p9000_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME P9000.VgaCore COMMAND p9000_vga_core_tests)
+    add_test(NAME P9000.VgaCore.OldCore COMMAND p9000_vga_core_tests legacy)
+    set_tests_properties(P9000.VgaCore P9000.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     # Off by default: Rage128.JitHost runs for 20 minutes, and Rage128.GpuKernels
     # takes all the memory of a host whose Vulkan driver is a software one.
     if(RAGE128_TESTS)

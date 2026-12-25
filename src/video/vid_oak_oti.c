@@ -96,6 +96,8 @@ typedef struct {
     void   *p9000;
     uint8_t viper_ctl;
     uint8_t viper_page;
+    int     viper_cur_frame; /* the core's frame the Bt485 cursor was latched in */
+    uint8_t viper_seq_idx;   /* the core keeps 3 bits of the sequencer index: the Viper needs 12h */
 } oti_t;
 
 static video_timings_t timing_oti = { .type = VIDEO_ISA, .write_b = 6, .write_w = 8, .write_l = 16, .read_b = 6, .read_w = 8, .read_l = 16 };
@@ -900,6 +902,8 @@ viper_ctl_write(oti_t *oti, uint8_t val)
 {
     uint8_t old = oti->viper_ctl;
 
+    if (oti->core)
+        vgacore_catch_up(&oti->svga);
     oti->viper_ctl = val;
     p9000_core_set_base(oti->p9000, viper_bases[val & 0x03]);
     if ((old ^ val) & 0x10) {
@@ -914,6 +918,8 @@ viper_dac_out(uint16_t addr, uint8_t val, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
+    if (oti->core)
+        vgacore_catch_up(&oti->svga);
     bt48x_ramdac_out(addr, !!(addr & 0x4000), !!(addr & 0x8000), val, oti->svga.ramdac, &oti->svga);
 }
 
@@ -1561,6 +1567,36 @@ oti087_core_out(uint16_t addr, uint8_t val, void *priv)
     oti_t  *oti  = (oti_t *) priv;
     svga_t *svga = &oti->svga;
 
+    if (oti->p9000) {
+        /* The Viper VLB's board logic, as in oti087_out(). */
+        switch (addr) {
+            case 0x3c4:
+                oti->viper_seq_idx = val;
+                break;
+            case 0x3c2:
+                vgacore_out(addr, val, svga);
+                icd2061_write(svga->clock_gen, (val >> 2) & 0x03);
+                svga_recalctimings(svga);
+                return;
+            case 0x3c5:
+                if (oti->viper_seq_idx == 0x12) {
+                    viper_ctl_write(oti, val);
+                    return;
+                }
+                break;
+            case 0x3cd:
+                oti->viper_page = val;
+                p9000_core_set_window(oti->p9000, (val & 0x30) ? ((val & 0x3f) << 16) : 0);
+                return;
+            case 0x3c6 ... 0x3c9:
+                vgacore_catch_up(svga);
+                bt48x_ramdac_out(addr, 0, 0, val, svga->ramdac, svga);
+                return;
+            default:
+                break;
+        }
+    }
+
     switch (addr) {
         case 0x3c6 ... 0x3c9:
             sc1502x_ramdac_out(addr, val, oti->ramdac, svga);
@@ -1590,6 +1626,23 @@ oti087_core_in(uint16_t addr, void *priv)
     oti_t  *oti  = (oti_t *) priv;
     svga_t *svga = &oti->svga;
 
+    if (oti->p9000) {
+        switch (addr) {
+            case 0x3c4:
+                return oti->viper_seq_idx;
+            case 0x3c5:
+                if (oti->viper_seq_idx == 0x12)
+                    return oti->viper_ctl;
+                break;
+            case 0x3cd:
+                return oti->viper_page;
+            case 0x3c6 ... 0x3c9:
+                return bt48x_ramdac_in(addr, 0, 0, svga->ramdac, svga);
+            default:
+                break;
+        }
+    }
+
     switch (addr) {
         case 0x3c6 ... 0x3c9:
             return sc1502x_ramdac_in(addr, oti->ramdac, svga);
@@ -1600,6 +1653,68 @@ oti087_core_in(uint16_t addr, void *priv)
         default:
             return vgacore_in(addr, svga);
     }
+}
+
+/* The Viper VLB on the core: the ICD2061A makes the dot clock, which the Bt485 may
+   double; the Power 9000 takes the screen over while it is shown. */
+static double
+viper_core_clock(svga_t *svga, int sel)
+{
+    double clk = icd2061_getclock(sel & 0x03, svga->clock_gen);
+
+    bt48x_recalctimings(svga->ramdac, svga);
+    if (svga->clock_multiplier)
+        clk *= 2.0;
+    return clk;
+}
+
+static void
+viper_core_timing(svga_t *svga)
+{
+    const oti_t *oti = (oti_t *) svga->priv;
+
+    if (p9000_core_vgacore_timing(oti->p9000, svga, viper_core_clock(svga, (svga->miscout >> 2) & 0x03)))
+        return;
+    oti087_core_timing(svga);
+}
+
+/* The Bt485's cursor over the finished line, in either picture. */
+static int
+viper_core_pointer(svga_t *svga, int line, int draw)
+{
+    oti_t     *oti = (oti_t *) svga->priv;
+    vgacore_t *c   = svga->vgacore;
+    const int  dpc = c->dots * c->dot_div;
+    const int  w   = c->hdispend * dpc;
+    uint32_t   buf[64];
+    int        x;
+    int        size;
+
+    if (!draw && (oti->viper_cur_frame != c->frame)) {
+        oti->viper_cur_frame     = c->frame;
+        svga->dac_hwcursor_latch = svga->dac_hwcursor;
+    }
+    size = svga->dac_hwcursor_latch.cur_ysize;
+    line -= svga->dac_hwcursor_latch.y;
+    if (!svga->dac_hwcursor_latch.ena || (line < 0) || (line >= size))
+        return 0;
+    if (!draw)
+        return 1;
+    x = svga->dac_hwcursor_latch.x;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < size; i++) {
+            int       d    = x + i;
+            uint32_t *cell = ((d >= 0) && (d < w)) ? vgacore_char_cell(svga, d / dpc) : NULL;
+
+            if (cell && pass)
+                cell[d % dpc] = buf[i];
+            else if (!pass)
+                buf[i] = cell ? cell[d % dpc] : 0;
+        }
+        if (!pass)
+            bt48x_cursor_line(svga, line, 0, buf, size);
+    }
+    return 1;
 }
 
 /*
@@ -2035,7 +2150,12 @@ oti087_init(oti_t *oti, const device_t *info)
     oti087_update_memsize(oti);
 
     if (oti->core) {
-        oti_core_init(oti, oti087_core_clock, oti087_core_timing);
+        if (oti->p9000) {
+            oti->viper_cur_frame = -1;
+            oti_core_init(oti, viper_core_clock, viper_core_timing);
+            ((vgacore_t *) svga->vgacore)->pointer = viper_core_pointer;
+        } else
+            oti_core_init(oti, oti087_core_clock, oti087_core_timing);
         /* The core's window handlers, behind the card's own. */
         mem_mapping_set_handler(&svga->mapping, oti087_read, oti087_readw, oti087_readl,
                                 oti087_write, oti087_writew, oti087_writel);
@@ -2063,7 +2183,7 @@ oti_init(const device_t *info)
     const char *romfn = NULL;
 
     oti->chip_id = info->local;
-    oti->core    = (oti->chip_id != OTI_087_VIPER) && !vgacore_legacy_forced();
+    oti->core    = !vgacore_legacy_forced();
 
     if (oti->chip_id >= OTI_087_VLB) {
         oti087_init(oti, info);
