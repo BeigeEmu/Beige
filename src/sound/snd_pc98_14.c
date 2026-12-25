@@ -345,7 +345,7 @@ pc98_14_close(void *priv)
     pc98_14_set_irq(dev, false);
     sound_source_remove(dev->source);
     /* Machine shutdown detaches memory mappings before closing devices. */
-    free(dev->bios.rom);
+    rom_free(&dev->bios);
     free(dev);
 }
 

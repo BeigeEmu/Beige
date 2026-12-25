@@ -654,7 +654,7 @@ pc98_sasi_dev_close(void *priv)
     mem_mapping_set_handler(&dev->bios->mapping, NULL, NULL, NULL, NULL, NULL, NULL);
     mem_mapping_set_exec(&dev->bios->mapping, NULL);
     mem_mapping_set_p(&dev->bios->mapping, NULL);
-    free(dev->bios->rom);
+    rom_free(dev->bios);
     dev->bios->rom = NULL;
 
     for (unsigned u = 0; u < PC98_SASI_MAX_UNITS; u++) {

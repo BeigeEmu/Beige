@@ -178,6 +178,13 @@ void
 mem_mapping_disable(mem_mapping_t *)
 {
 }
+void
+rom_free(rom_t *rom)
+{
+    free(rom->rom);
+    rom->rom = NULL;
+}
+
 int
 rom_init(rom_t *rom, const char *path, uint32_t addr, int size, int mask, int offset, uint32_t)
 {
