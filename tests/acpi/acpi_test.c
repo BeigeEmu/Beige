@@ -60,6 +60,7 @@ device_add(const device_t *d)
 void     device_reset_all(uint32_t f) { if ((f & DEVICE_PCI) && acpi_active) acpi_reset(acpi_active); }
 /* pause_on_sleep (upstream PR 9056) and the machine's power button (PR 9080). */
 int      pause_on_sleep;
+uint32_t net_wake_armed; /* Beige */
 int      dopause;
 void     plat_pause(UNUSED(int p)) { }
 void     runctl_pause(UNUSED(run_pause_t r)) { }
@@ -695,6 +696,30 @@ test_ich2_soft_off(void)
 }
 
 /* TCO_STS (SMI_STS bit 13) is the read-only OR of the TCO status. */
+/* Beige: pause_on_sleep pauses the emulator, but not while a network card waits
+   for a packet to wake the machine: PME# then does. */
+static void
+test_pause_on_sleep_network(void)
+{
+    for (int armed = 0; armed < 2; armed++) {
+        acpi_t *dev = make(&acpi_intel_ich2_device);
+
+        pause_on_sleep = 1;
+        net_wake_armed = armed;
+        wr(dev, 0x2b, 0x08); /* PME_EN */
+        wr(dev, 0x05, 0x24);
+        CHECK(dev->sleeping);
+        CHECK(atomic_load(&acpi_sleep_pause) == (armed ? 0 : ACPI_SLEEP_PAUSED));
+        acpi_gpe_event(ACPI_GPE_GPI);
+        CHECK(dev->wake_pending);
+        acpi_sleep_run(1000);
+        CHECK(!dev->sleeping);
+        pause_on_sleep = 0;
+        net_wake_armed = 0;
+        done(dev);
+    }
+}
+
 static void
 test_ich2_tco_sts(void)
 {
@@ -1033,6 +1058,7 @@ main(void)
     test_ich2_gpi();
     test_ich2_pirq_activity();
     test_ich2_soft_off();
+    test_pause_on_sleep_network();
     test_ich2_usb_legacy();
     test_ich2_tco_timer();
     test_ich2_tco_causes();

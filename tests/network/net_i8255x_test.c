@@ -5,6 +5,7 @@
 static uint8_t     guest_ram[0x20000];
 static int         irq_line;
 static int         frames_sent;
+static int         sent_len; /* Beige */
 static int         failures;
 static eepro100_t *nic;
 
@@ -41,8 +42,9 @@ pci_irq(UNUSED(uint8_t slot), UNUSED(uint8_t pci_int), UNUSED(int level), int se
 }
 
 void
-network_tx(UNUSED(netcard_t *c), UNUSED(uint8_t *buf), UNUSED(int len))
+network_tx(UNUSED(netcard_t *c), UNUSED(uint8_t *buf), int len)
 {
+    sent_len = len;
     frames_sent++;
 }
 
@@ -81,7 +83,12 @@ void mem_mapping_add(UNUSED(mem_mapping_t *m), UNUSED(uint32_t base), UNUSED(uin
 void mem_mapping_disable(UNUSED(mem_mapping_t *m)) { }
 void mem_mapping_enable(UNUSED(mem_mapping_t *m)) { }
 void mem_mapping_set_addr(UNUSED(mem_mapping_t *m), UNUSED(uint32_t base), UNUSED(uint32_t size)) { }
-void acpi_gpe_event(UNUSED(int source)) { } /* Beige: the ICH2 LAN's PME# */
+static int gpe_events;
+static int pause_quanta;
+void acpi_gpe_event(UNUSED(int source)) { gpe_events++; } /* Beige: PME# */
+static int wake_armed;
+void network_set_wake(UNUSED(netcard_t *c), int armed) { wake_armed = armed; }
+void network_tx_pause(UNUSED(netcard_t *c), int quanta) { pause_quanta = quanta; }
 uint8_t random_generate(void) { return 0; }
 int device_get_config_mac(UNUSED(const char *s), UNUSED(int def)) { return 0x123456; }
 void device_set_config_mac(UNUSED(const char *s), UNUSED(int val)) { }
@@ -517,6 +524,147 @@ test_phy_identification(const device_t *dev, uint8_t controller)
     stop();
 }
 
+/* Beige: an end of list in the extended TCB's own buffer descriptors: Intel's
+ * driver sets it with a descriptor count of 2 and leaves old ones in the array. */
+static void
+test_tbd_end_of_list(void)
+{
+    start(&i82558b_onboard_device);
+    CHECK(nic->has_extended_tcb_support);
+    nic->configuration[6] = 0x26; /* extended TCBs, as Intel's driver sets it */
+    for (int el = 0; el < 4; el++) {
+        put16(0x1000, 0);
+        put16(0x1002, COMMAND_EL | 0x000c); /* transmit, flexible mode */
+        put32(0x1004, 0);
+        put32(0x1008, 0x1100);
+        put32(0x100c, 0x03000000); /* three descriptors */
+        for (int i = 0; i < 3; i++) {
+            const uint32_t tbd = (i < 2) ? (0x1010 + (i * 8)) : 0x1100;
+
+            put32(tbd, 0x2000);
+            put32(tbd + 4, 100 | ((i == el) ? 0x8000 : 0));
+        }
+        put32(0x1108, 0x2000);
+        put32(0x110c, 100);
+        sent_len = 0;
+        command(CU_START, 0x1000);
+        CHECK(sent_len == ((el > 2) ? 300 : ((el + 1) * 100)));
+    }
+    stop();
+}
+
+/* Beige: wake on LAN and PAUSE frames of the 82558 and later. */
+static int
+wake_bits(uint8_t *frame, int len)
+{
+    int before = gpe_events;
+
+    nic->pmdr           = 0;
+    nic->pci_conf[0xe0] = 0x03; /* D3, PME_En */
+    nic->pci_conf[0xe1] = 0x01;
+    CHECK(eepro100_do_receive(nic, frame, len) == len);
+    CHECK((gpe_events != before) == ((nic->pmdr & 0x01) != 0));
+    CHECK((nic->pci_conf[0xe1] & 0x80) == ((nic->pmdr & 0x01) << 7));
+    nic->pci_conf[0xe0] = 0x00;
+    return nic->pmdr;
+}
+
+static void
+test_wake_and_pause(void)
+{
+    static const uint8_t mac[6]      = { 0x00, 0xaa, 0x00, 0x12, 0x34, 0x56 };
+    static const uint8_t pause_da[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x01 };
+    uint8_t              frame[200];
+
+    start(&i82557b_onboard_device); /* an 82557: no power management */
+    memset(frame, 0xff, sizeof(frame));
+    memcpy(nic->mac, mac, 6);
+    for (int i = 0; i < 16; i++)
+        memcpy(&frame[20 + (i * 6)], mac, 6);
+    CHECK(!nic->info->power_management);
+    eepro100_do_receive(nic, frame, 200);
+    CHECK((nic->pmdr == 0) && (gpe_events == 0));
+    stop();
+
+    start(&i82558b_onboard_device);
+    CHECK((nic->device == i82558B) && nic->info->power_management);
+    /* After a reset the EEPROM's address is used, as its Wake on LAN bit is set. */
+    CHECK((nic->eeprom->contents[0x0a] == 0x40a0) && (nic->eeprom->contents[0x0c] == 0x8086));
+    eepro100_write4(nic, SCBPort, PORT_SOFTWARE_RESET);
+    CHECK(!memcmp(nic->mac, nic->bia, 6));
+    nic->eeprom->contents[0x0a] &= ~0x0020;
+    eepro100_write4(nic, SCBPort, PORT_SOFTWARE_RESET);
+    CHECK(nic->mac[0] == 0xff);
+    memcpy(nic->mac, mac, 6);
+    CHECK(wake_bits(frame, 200) == 0x41); /* Magic Packet */
+    nic->configuration[19] = BIT(1);      /* its wake-up disabled: only the indication */
+    CHECK(wake_bits(frame, 200) == 0x40);
+    nic->configuration[19] = 0;
+
+    memset(frame, 0, sizeof(frame));
+    memcpy(frame, mac, 6);
+    CHECK(wake_bits(frame, 64) == 0);
+    nic->configuration[19] = BIT(0);
+    CHECK(wake_bits(frame, 64) == 0x21);
+
+    memset(frame, 0xff, 6); /* ARP request for x.x.7.9 */
+    frame[12] = 0x08;
+    frame[13] = 0x06;
+    frame[21] = 0x01;
+    frame[40] = 7;
+    frame[41] = 9;
+    nic->configuration[9]  = BIT(6);
+    nic->configuration[16] = 7;
+    nic->configuration[17] = 9;
+    CHECK(wake_bits(frame, 64) == 0x21);
+    frame[41] = 8;
+    CHECK(wake_bits(frame, 64) == 0);
+
+    memcpy(frame, pause_da, 6); /* a multicast, by the multicast-all bit */
+    nic->configuration[9]  = BIT(7);
+    nic->configuration[21] = BIT(3);
+    CHECK(wake_bits(frame, 64) == 0x21);
+
+    /* What keeps a sleeping machine running for the packet */
+    eepro100_pci_write(0, 0xe1, 1, 0x01, nic);
+    CHECK(!wake_armed);
+    eepro100_pci_write(0, 0xe0, 1, 0x03, nic);
+    CHECK(wake_armed);
+    eepro100_pci_write(0, 0xe1, 1, 0x00, nic);
+    CHECK(!wake_armed);
+    nic->pci_conf[0xe0] = 0x00;
+
+    /* The link: always flagged, a wake-up only if configured. */
+    nic->configuration[9] = 0;
+    nic->pmdr             = 0;
+    nic->pci_conf[0xe1]   = 0x01;
+    gpe_events            = 0;
+    eepro100_set_link_status(nic, NET_LINK_DOWN);
+    CHECK((nic->pmdr == 0x80) && !gpe_events);
+    nic->configuration[9] = BIT(5);
+    eepro100_set_link_status(nic, 0);
+    CHECK((nic->pmdr == 0x81) && (gpe_events == 1));
+
+    /* PAUSE */
+    frame[12] = 0x88;
+    frame[13] = 0x08;
+    frame[14] = 0x00;
+    frame[15] = 0x01;
+    frame[16] = 0x01;
+    frame[17] = 0x02;
+    pause_quanta           = -1;
+    nic->configuration[19] = BIT(5);
+    eepro100_do_receive(nic, frame, 64);
+    CHECK((pause_quanta == -1) && (nic->statistics.fc_rcv_pause == 1));
+    nic->configuration[19] = BIT(5) | BIT(4) | BIT(3);
+    eepro100_do_receive(nic, frame, 64);
+    CHECK((pause_quanta == 0x0102) && (nic->statistics.fc_rcv_pause == 2));
+    frame[15] = 0x05;
+    eepro100_do_receive(nic, frame, 64);
+    CHECK((nic->statistics.fc_rcv_unsupported == 1) && (nic->statistics.fc_rcv_pause == 2));
+    stop();
+}
+
 int
 main(void)
 {
@@ -534,6 +682,8 @@ main(void)
     test_dump();
     test_phy_identification(&i82557b_onboard_device, 0x01);
     test_phy_identification(&i82558b_onboard_device, 0x40);
+    test_wake_and_pause();
+    test_tbd_end_of_list();
 
     if (!failures)
         printf("All tests passed\n");

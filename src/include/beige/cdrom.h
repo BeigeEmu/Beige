@@ -80,6 +80,12 @@ struct _device_;
 
 #define DVD_LAYER_0_SECTORS      0x00210558ULL
 
+/* The user area of a 4.7 GB (ECMA-330) DVD-RAM side, in 2048-byte blocks. */
+#define DVDRAM_BLOCKS_4_7GB      2295104
+
+/* What ops->read_dvd_structure() returns to end the command with an error. */
+#define CDROM_DVD_STRUCTURE_ERROR(key, asc) (-0x1000000 + ((key) << 16) + ((asc) << 8))
+
 #define RAW_SECTOR_SIZE          2352
 #define COOKED_SECTOR_SIZE       2048
 
@@ -156,9 +162,13 @@ enum {
     CDROM_MEDIA_COUNT
 };
 
-/** @brief A drive's speed for one disc type: 0 if it does not read it, -1 if the user picks it. */
+/**
+ * @brief A drive's speeds for one disc type: 0 if it does not read (write) it,
+ *        -1 if the user picks the speed.
+ */
 typedef struct cdrom_media_speed_t {
     int8_t read;
+    int8_t write; /**< Only DVD-RAM discs can be written so far. */
 } cdrom_media_speed_t;
 
 /** @brief The drive models, in cdrom_table.c; the last one has an empty internal name. */
@@ -250,6 +260,10 @@ typedef struct cdrom_ops_t {
     int      (*get_cd_media_type)(const void *local);
     /** Optional: called once when cdrom_load() is complete. The backend may call the core only after this. */
     void     (*activate)(void *local);
+    /** DVD-RAM only: writes 2048-byte blocks; 0, or -1 on failure. */
+    int      (*write_blocks)(void *local, const uint8_t *buffer, const uint32_t lba, const uint32_t count);
+    /** DVD-RAM only: hands what was written to the host; 0, or -1 on failure. */
+    int      (*flush)(void *local);
 } cdrom_ops_t;
 
 typedef struct cdrom {
@@ -367,6 +381,9 @@ typedef struct cdrom {
     int               edc_missing;
 
     uint8_t           media_type;    /**< The disc's CDROM_MEDIA_*, valid while cd_status says a disc is in. */
+    uint8_t           dvd_ram;       /**< The disc is a DVD-RAM image (ops->write_blocks). */
+    uint8_t           dvd_ram_wp;    /**< It is write-protected, or its image is read-only. */
+    uint8_t           swapped;       /**< The disc took another one's place, see scsi_cdrom_swap_in_progress(). */
     double            dpm_angle;     /* DPM angle in turns under the head at dpm_time, < 0 = unknown. */
     double            dpm_time;      /* Emulated time in us of the last DPM seek. */
 
@@ -400,6 +417,8 @@ extern int             cdrom_is_early(const int type);
 extern int             cdrom_is_legacy_atapi(const int type);
 extern int             cdrom_reads_media(const int type, const int media);
 extern int             cdrom_is_dvd(const int type);
+extern int             cdrom_writes_dvdram(const int type);
+extern int             cdrom_get_dvdram_write_speed(const cdrom_t *dev);
 extern int             cdrom_is_bd(const int type);
 extern int             cdrom_is_hd_dvd(const int type);
 extern int             cdrom_is_generic(const int type);
@@ -475,6 +494,11 @@ extern int             cdrom_readsector_raw(cdrom_t *dev, uint8_t *buffer, const
                                             int *len, const uint8_t vendor_type);
 extern int             cdrom_read_dvd_structure(const cdrom_t *dev, const uint8_t layer, const uint8_t format,
                                                 uint8_t *buffer, uint32_t *info);
+extern int             cdrom_dvdram_writable(const cdrom_t *dev);
+extern int             cdrom_dvdram_write(cdrom_t *dev, const uint8_t *buffer, const uint32_t lba,
+                                          const uint32_t count);
+extern int             cdrom_dvdram_flush(const cdrom_t *dev);
+extern int             cdrom_dvdram_format_capacities(const cdrom_t *dev, uint8_t *b);
 extern void            cdrom_generate_scramble_lut(uint8_t *b);
 extern void            cdrom_read_disc_information(const cdrom_t *dev, uint8_t *buffer);
 extern int             cdrom_read_track_information(cdrom_t *dev, const uint8_t *cdb, uint8_t *buffer);
@@ -536,6 +560,24 @@ extern unsigned short  cdrom_crc16(unsigned short crc, const unsigned char *buf,
 extern int             cdrom_image_is_aaru(const char *fn);
 extern int             cdrom_image_is_chd(const char *fn);
 extern int             cdrom_image_is_ccd(const char *fn);
+/**
+ * @brief Whether an image is a DVD-RAM disc kept in a hard disk image format.
+ *
+ * Goes by the extension: .dvdram (raw), .vhd or .qcow2, also behind wp://
+ * (write-protected). A .iso is always a read-only disc.
+ */
+extern int             cdrom_image_is_dvdram(const char *fn);
+/**
+ * @brief Creates an empty DVD-RAM disc image.
+ *
+ * .vhd makes a dynamic VHD, .qcow2 a QCOW2 image, anything else a raw image
+ * of 2048-byte blocks.
+ *
+ * @param fn     The image to create; an existing file is overwritten.
+ * @param blocks Number of 2048-byte user blocks, 0 for a 4.7 GB disc.
+ * @return 0, or non-zero if the image could not be created.
+ */
+extern int             cdrom_create_dvdram(const char *fn, const uint32_t blocks);
 
 extern int             cdrom_assigned_letters;
 
