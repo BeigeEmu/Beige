@@ -133,8 +133,11 @@ enum {
 #define MISC_CRL 0x20 /* Extended register lock */
 
 /* pu_config straps: PCI bus, VGA mode at reset, VGA present, add-in board.
-   Bits 15-12 are read by the BIOS to tell the RAMDAC fitted, 8 = IBM RGB525. */
+   Bits 15-12 are read by the BIOS to tell the RAMDAC fitted, 8 = IBM RGB525.
+   Beige: bits 7-5 tell the drivers where the clocks come from: 0 = an ICD2061A
+   or ICS9161A (Papilio), 1 = the RGB525, off a 50 MHz reference (Viper SE). */
 #define PU_CONFIG_DEFAULT 0x44008001
+#define PU_CONFIG_SYNTH_DAC 0x00000020
 
 /* Raster register */
 #define RASTER_TRANSPARENT 0x20000 /* Clear 2-colour pattern bits leave the destination alone */
@@ -1052,6 +1055,17 @@ p9100_render_8bpp(svga_t *svga)
     }
 }
 
+/* Beige: mem_config bits 15-13 divide the video clock once more for the CRTC, by
+   1, 2, 4, 8 or 16. The drivers use it in the lower 8 and 16 bpp modes, where
+   they take the undivided DDOTCLK (bit 20 clear) and not the RAMDAC's SCLK. */
+static double
+p9100_crtc_div(const p9100_t *p9100)
+{
+    const int f = (p9100->vram_regs[0x01] >> 13) & 0x07;
+
+    return (f <= 4) ? (double) (1 << f) : 1.0;
+}
+
 /* Native video timing. The CRTC counts CRTC clocks, which the RAMDAC
    divides down from the pixel clock so that one CRTC clock carries one 64-bit
    frame buffer word; the display is blanked outside br to bf. */
@@ -1087,6 +1101,8 @@ p9100_native_timings(p9100_t *p9100)
            PLL output over DDOT DIV, which the drivers leave at /8. */
         freq *= 3.0;
     }
+    if (p9100->type != P9100_PAPILIO)
+        freq /= p9100_crtc_div(p9100);
 
     svga->hoverride      = 1;
     svga->clock          = (cpuclock * (double) (1ULL << 32)) / freq;
@@ -1462,7 +1478,8 @@ p9000_pattern(const p9100_t *p9100, int x, int y)
 /* Pattern colour at pixel (x, y), 0 if a transparent pattern leaves the
    pixel alone. Pattern register n holds row 2n in bits 23-16 and row
    2n + 1 in bits 7-0, the leftmost pixel in bit 7; plane 1 of a 4 colour
-   pattern is in the byte above each. */
+   pattern is in the byte above each. Beige: the origin is added to the pixel's
+   place (the NT driver loads the brush origin negated, on the P9000 as it is). */
 static int
 p9100_pattern(const p9100_t *p9100, int x, int y, uint32_t *col)
 {
@@ -1477,8 +1494,8 @@ p9100_pattern(const p9100_t *p9100, int x, int y, uint32_t *col)
         return 1;
     }
 
-    px  = (x - p9100->pat_originx) & 7;
-    py  = (y - p9100->pat_originy) & 7;
+    px  = (x + p9100->pat_originx) & 7;
+    py  = (y + p9100->pat_originy) & 7;
     reg = p9100->pattern[py >> 1];
     sh  = (py & 1) ? 0 : 16;
     idx = !!((reg >> sh) & (0x80 >> px));
@@ -1663,6 +1680,16 @@ p9100_cmd_quad(p9100_t *p9100)
     }
 
     p9100_draw_setup(p9100, &d, 0);
+    /* Beige: the byte window clips as well (NT's driver keeps the last pixel of a line back with it alone). */
+    if (!p9100->p9000) {
+        p9100_draw_t db;
+
+        p9100_draw_setup(p9100, &db, 1);
+        d.xmin = MAX(d.xmin, (db.xmin + d.bpp - 1) / d.bpp);
+        d.xmax = MIN(d.xmax, ((db.xmax + 1) / d.bpp) - 1);
+        d.ymin = MAX(d.ymin, db.ymin);
+        d.ymax = MIN(d.ymax, db.ymax);
+    }
     ymin = ymax = vy[0];
     for (int i = 1; i < 4; i++) {
         if (vy[i] < ymin)
@@ -2037,6 +2064,12 @@ p9100_draw_reg(p9100_t *p9100, int idx)
     }
 }
 
+static uint32_t
+p9100_pu_config(const p9100_t *p9100)
+{
+    return PU_CONFIG_DEFAULT | ((p9100->type == P9100_VIPER_SE) ? PU_CONFIG_SYNTH_DAC : 0);
+}
+
 /* Beige: the native timing generator drives the display. */
 static int
 p9100_native_shown(const p9100_t *p9100)
@@ -2126,7 +2159,7 @@ p9100_reg_read(p9100_t *p9100, uint32_t addr)
         ret = p9100_video_read(p9100, idx);
     } else if (addr < 0x0200) {
         if (idx == 0x06)
-            ret = PU_CONFIG_DEFAULT;
+            ret = p9100_pu_config(p9100);
         else
             ret = p9100->vram_regs[idx];
     } else if (addr < 0x0400) {
@@ -2239,6 +2272,9 @@ p9100_reg_write(p9100_t *p9100, uint32_t addr, uint32_t val, uint32_t mask)
     if ((addr >= 0x0180) && (addr < 0x0200)) {
         reg  = &p9100->vram_regs[idx];
         *reg = (*reg & ~mask) | (val & mask);
+        /* Beige: mem_config holds the CRTC clock divider. */
+        if ((idx == 0x01) && !p9100->p9000 && p9100_native_shown(p9100))
+            svga_recalctimings(svga);
         return;
     }
     if ((addr >= 0x0200) && (addr < 0x0400)) {
@@ -2402,7 +2438,7 @@ p9100_fb_readl(p9100_t *p9100, uint32_t addr)
 
     /* An empty bank leaves the bus to the power-up pull-ups. */
     if (off < 0)
-        val = p9100->p9000 ? 0xffffffff : PU_CONFIG_DEFAULT;
+        val = p9100->p9000 ? 0xffffffff : p9100_pu_config(p9100);
     else
         val = p9100_bswap(*(uint32_t *) &p9100->fb[off]);
     return p9100_swap(val, !!(p9100->sysconfig & 0x2000), !!(p9100->sysconfig & 0x1000), !!(p9100->sysconfig & 0x0800));
@@ -3077,6 +3113,8 @@ p9100_core_native(p9100_t *p9100, vgacore_t *c)
         word_hz = (word_hz * bytes) / 8.0;
     } else if (bytes == 3)
         word_hz *= 3.0;
+    if (p9100->type != P9100_PAPILIO)
+        word_hz /= p9100_crtc_div(p9100);
     p9100->core_tpc = (cpuclock * (double) (1ULL << 32)) / word_hz;
 
     if (!valid) {
