@@ -69,6 +69,12 @@ if(BUILD_TESTING)
     )
     add_test(NAME Media.Series COMMAND media_series_tests)
 
+    # Beige: the port handler lists of io.c, the file itself with stand-ins.
+    add_executable(io_handlers_tests io_handlers_test.c)
+    beige_test_cpu_shim(io_handlers_tests)
+    add_test(NAME Io.Handlers COMMAND io_handlers_tests)
+    set_tests_properties(Io.Handlers PROPERTIES TIMEOUT 60)
+
     add_executable(random_tests
         random_test.cpp
         ../../src/utils/random.c
