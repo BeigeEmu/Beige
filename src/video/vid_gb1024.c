@@ -42,6 +42,7 @@
 #include <beige/video.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_vga.h>
+#include <beige/vid_vga_core.h>
 #include <beige/vid_tms34010.h>
 #include <beige/plat_unused.h>
 #include "cpu.h"
@@ -933,6 +934,7 @@ gb1024_close(void *priv)
     free(gb->gsp);
     /* svga_close frees svga.vram, which points into the board array. */
     gb->vga.svga.vram = NULL;
+    vgacore_close(&gb->vga.svga);
     svga_close(&gb->vga.svga);
     free(gb->vram);
     free(gb->dram);
