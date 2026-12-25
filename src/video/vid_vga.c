@@ -245,9 +245,9 @@ vga_init(const device_t *info, vga_t *vga, int enabled)
 
     vga->svga.vga_enabled = enabled;
 
-    /* Beige: the IBM VGA runs on the VGA core (vid_vga_core.c), unless the
-       device asks for the old one (info->local & 1) or BEIGE_VGA_LEGACY_CORE=1. */
-    if (!(info->local & 1) && !vgacore_legacy_forced()) {
+    /* Beige: the IBM VGA runs on the VGA core (vid_vga_core.c), unless the old
+       one is chosen (Preferences > Cores, BEIGE_VGA_LEGACY_CORE). */
+    if (!vgacore_legacy_forced()) {
         vgacore_init(&vga->svga, (info->flags & DEVICE_MCA) ? VGACORE_IRQ_LEVEL : 0);
     }
 }
