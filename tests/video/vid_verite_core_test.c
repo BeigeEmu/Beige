@@ -605,7 +605,7 @@ set_native(native_t *n, int bpp, uint32_t ctl_extra, uint32_t frame, uint32_t of
     n->pitch  = model_pitch(n);
     if (!v2x00()) {
         /* The Bt485's pixel port as XFree86's driver sets it: CR1 bits 6:5 the depth, bit 3
-           5:6:5 (the V1000 sends 16-bit pixels as they are, the Bt485 decodes them). */
+           5:6:5. */
         dac(8, (bpp == 8) ? 0x40 : (bpp == 32) ? 0x00 : (0x20 | ((bpp == 16) ? 0x08 : 0x00)));
     }
     reg32(CRTC_HORZ, HORZ_640);
@@ -788,6 +788,16 @@ test_native(void)
         if (twin)
             printf("NOTE %s: 16 bpp at the odd base 3001h, %d pixels differ between the core and the old code (not checked)\n",
                    card->name, diff);
+    }
+    if (!v2x00()) {
+        /* CRTCCtl at 1555 with the Bt485 at 5:6:5 (Creative's CGL) shows 1555; the 15 bpp cases
+           above have them the other way round (Speedy3D). */
+        BOTH(set_native(&n, 15, 0, 0, 0); dac(8, 0x28); reg32(CRTC_CTL, 0x1006));
+        run_frames(2);
+        check_native(&n, "15 bpp, CRTCCtl 1555 with the Bt485 at 565");
+        BOTH(set_native(&n, 15, 0, 0, 0); reg32(CRTC_CTL, 0x1006));
+        run_frames(2);
+        check_native(&n, "15 bpp, CRTCCtl and the Bt485 at 1555");
     }
     if (v2x00()) {
         /* The 256-byte FIFO (CRTCCtl bit 23, V2x00). */

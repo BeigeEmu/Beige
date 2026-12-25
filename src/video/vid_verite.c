@@ -204,6 +204,20 @@ verite_hwcursor_draw(svga_t *svga, int displine)
     bt48x_hwcursor_draw(svga, displine);
 }
 
+/* Beige: the V1000's 16-bit pixels are 5:6:5 (16) only when both CRTCCtl (bpp)
+   and its Bt485 (command register 1 bit 3) say so, else 5:5:5 (15). XFree86
+   sets both alike, but two of the DOS libraries don't, and both draw 1555:
+   - Speedy3D (Scorched Planet): CRTCCtl at 565 (4), the Bt485 at 555;
+   - Creative's CGL (Battle Arena Toshinden): CRTCCtl at 1555 (6), the Bt485
+     at 565 through its palette, with the green loaded doubled to drop the
+     sixth bit.
+   Shown as 565, both came out pink and olive. */
+static int
+verite_v1000_bpp(verite_t *v, int bpp)
+{
+    return ((bpp == 16) && (bt48x_ramdac_in(0x3c8, 0, 1, v->ramdac, &v->vga.svga) & 0x08)) ? 16 : 15;
+}
+
 static void
 verite_recalctimings(svga_t *svga)
 {
@@ -239,12 +253,7 @@ verite_recalctimings(svga_t *svga)
             return;
     }
     if ((v->chip == VERITE_V1000) && ((bpp == 15) || (bpp == 16))) {
-        /* Beige: the V1000 sends 16-bit pixels to its Bt485 as they are, and
-           the Bt485 decodes them as 5:5:5 or 5:6:5 by its command register 1
-           bit 3 (XFree86's vramdac.c sets both to match). Scorched Planet's
-           Speedy3D build leaves CRTCCtl at 565 (4) with the Bt485 at 555 and
-           draws 1555: shown as 565 its colours were wrong (pink, olive). */
-        bpp = (bt48x_ramdac_in(0x3c8, 0, 1, v->ramdac, svga) & 0x08) ? 16 : 15;
+        bpp = verite_v1000_bpp(v, bpp);
     }
 
     uint32_t horz  = verite_reg(v, CRTC_HORZ);
@@ -337,7 +346,7 @@ verite_core_native(verite_t *v, vgacore_t *c, uint32_t ctl)
             return;
     }
     if ((v->chip == VERITE_V1000) && ((bpp == 15) || (bpp == 16)))
-        bpp = (bt48x_ramdac_in(0x3c8, 0, 1, v->ramdac, svga) & 0x08) ? 16 : 15;
+        bpp = verite_v1000_bpp(v, bpp);
 
     uint32_t horz  = verite_reg(v, CRTC_HORZ);
     uint32_t vert  = verite_reg(v, CRTC_VERT);
