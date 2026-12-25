@@ -512,6 +512,19 @@ bt48x_interlaced(const void *priv)
     return !!(((const bt48x_ramdac_t *) priv)->cmd_r2 & 0x08);
 }
 
+/* Beige: the pixel port takes eight 4-bit pixels a load clock (CR1 bits 6-5 = 11, CR2 bit 5; Table 4):
+   0 no, 1 bits 7-4 of each byte first, 2 (CR1 bit 7) bits 3-0 first. */
+int
+bt48x_port4(const void *priv)
+{
+    const bt48x_ramdac_t *ramdac = priv;
+
+    if (!ramdac->port_select || !(ramdac->cmd_r2 & 0x20) || ((ramdac->cmd_r1 & 0x60) != 0x60) ||
+        ((ramdac->type >= BT485A) && (ramdac->cmd_r3 & 0x60)))
+        return 0;
+    return (ramdac->cmd_r1 & 0x80) ? 2 : 1;
+}
+
 void
 bt48x_recalctimings(void *priv, svga_t *svga)
 {

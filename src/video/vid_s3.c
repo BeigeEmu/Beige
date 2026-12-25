@@ -539,6 +539,7 @@ typedef struct s3_t {
         int    den;
         int    hmul; /* the core's ext: dots a character clock / 8 */
         int    pix8;
+        int    pix4p; /* ext.pix4p: the DAC splits the bytes of its pixel port in two (the Bt485's 4 bpp) */
         int    skip; /* dots a pixel lasts (byte-a-dot paths) */
         int    rgb;  /* ext.hicolor_rgb */
         double mul;  /* the dot rate over the CRTC clock */
@@ -6292,6 +6293,13 @@ s3_recalctimings(svga_t *svga)
         /* In this mode, the dots per clock are always 8 or 16, never 9 or 18. */
         if (!svga->scrblank && svga->attr_palette_enable)
             svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
+        /* Beige: CR43 bit 7 doubles the horizontal parameters here too (the ELSA 928's 800x600x16 and
+           Windows' 1024x768x16); s3_enh_pixels() makes up for it itself in the enhanced modes. */
+        if (!svga->scrblank && svga->attr_palette_enable && (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) &&
+            !((svga->crtc[0x3a] & 0x10) && !(svga->attrregs[0x10] & 0x40))) {
+            svga->dots_per_clock <<= 1;
+            svga->hdisp <<= 1;
+        }
     } else {
         if (!svga->scrblank && svga->attr_palette_enable && (svga->crtc[0x43] & 0x80)) {
             /* TODO: In case of bug reports, disable 9-dots-wide character clocks in graphics modes. */
@@ -6410,6 +6418,10 @@ s3_recalctimings(svga_t *svga)
         svga->hblank_end_val = last_char;
 
     svga->packed_4bpp = s3_accel_packed4(s3);
+    /* Beige: packed 16 colours take the CPU's bytes in chain 4 whatever SR04 says, as the modes of
+       s3_enh_pixels() do: Windows' VDD leaves SR04 bit 3 clear after a DOS box. */
+    if (svga->packed_4bpp && (s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I))
+        svga->chain4 |= 0x08;
 
     if (enhanced_8bpp_modes) {
         s3_enh_pixels(s3, svga, clk_sel);
@@ -6751,10 +6763,13 @@ s3_core_format(s3_t *s3, double dclk, int clk_sel)
 {
     svga_t      *svga  = &s3->svga;
     const int    enh   = s3_core_enh(s3);
-    const int    dbl   = (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) && !(svga->crtc[0x33] & 0x20);
-    const int    base  = dbl ? 16 : 8;
     const int    mux   = (s3->chip == S3_VISION964) || (s3->chip == S3_VISION968) || (s3->ramdac_type == BT48X) ||
                          (s3->ramdac_type == IBM_RGB) || (s3->ramdac_type == TVP3026);
+    /* CR43 bit 7 doubles the horizontal counts; CR33 bit 5 only picks the blanking and has no part in
+       it (the books). s3_enh_pixels()'s table counts the ELSA 928's 640x480x256, which sets both,
+       without the doubling and makes up for it. */
+    const int    dbl   = (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) && !(enh && mux && (svga->crtc[0x33] & 0x20));
+    const int    base  = dbl ? 16 : 8;
     int          hd    = svga->crtc[0x01] + 1;
     const int    sv_hdisp = svga->hdisp;
     const int    sv_dpc   = svga->dots_per_clock;
@@ -6862,6 +6877,20 @@ s3_core_format(s3_t *s3, double dclk, int clk_sel)
             s3->fmt.mul = (s3->fmt.pix8 == 3) ? ((double) s3->fmt.hmul * 8.0 / (double) base) / k : 1.0 / k;
     }
 
+    if ((s3->ramdac_type == BT48X) && (enh || s3_accel_packed4(s3)) && ((n = bt48x_port4(svga->ramdac)) != 0)) {
+        /* The Bt485's 4 bits a pixel, 8:1: 32 bits a load clock and eight of those a character, as at
+           8 bpp 4:1, so 64 pixels; the pixel clock is the clock chip's, or twice that with the DAC's
+           doubler (the ELSA 928's 1024x768x256). No BIOS or driver found so far uses it: S3's Windows
+           driver leaves 16 colours on the VGA port. */
+        s3->fmt.bpp   = 8;
+        s3->fmt.pix8  = 0;
+        s3->fmt.pix4p = n + 1;
+        s3->fmt.skip  = 0;
+        s3->fmt.cut   = 0;
+        s3->fmt.hmul  = 8;
+        s3->fmt.mul   = bt48x_clock_doubled(svga->ramdac) ? 2.0 : 1.0;
+    }
+
     svga->hdisp          = sv_hdisp;
     svga->dots_per_clock = sv_dpc;
     svga->chain4         = sv_c4;
@@ -6929,6 +6958,8 @@ s3_core_timing(svga_t *svga)
             c->hblank_start += 0x100;
         if (cr[0x5d] & 0x10)
             c->hsync_start += 0x100;
+        /* CR5D bit 5 makes the sync pulse longer (32 DCLKs, or the end's bit 5 on the Trios): nothing
+           a program can read and nothing the picture shows, which the blanking places. */
         if ((s3->chip >= S3_TRIO32) && (cr[0x5d] & 0x08)) {
             /* The Trios: CR5D bit 3 is the blanking end's bit 6 (the Trio64V2 book: "End
                Horizontal Blank ... programmed in CR5D_3, CR5_7 and CR3_4-0"). */
@@ -6938,7 +6969,7 @@ s3_core_timing(svga_t *svga)
             /* The 864/868 and 964/968: "EHB+64", the BLANK pulse 64 DCLKs longer (864 and 964
                books p.17-9; there is no bit 6 of the end). A character is 8 DCLKs, 16 with
                CR43 bit 7. */
-            c->ext.hblank_more = ((cr[0x43] & 0x80) && !(cr[0x33] & 0x20)) ? 4 : 8;
+            c->ext.hblank_more = (cr[0x43] & 0x80) ? 4 : 8;
         }
         if (cr[0x5e] & 0x01)
             c->vtotal += 0x400 * vmul;
@@ -6961,13 +6992,19 @@ s3_core_timing(svga_t *svga)
 
     /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say. */
     c->ext.dword = !!(cr[0x31] & 0x08);
+    /* CR32 bit 6 in the VGA's own modes: past the end of the 256 KB the picture starts in, it goes on at
+       their beginning, as on IBM's VGA (Trio64 book p.15-4). Some BIOSes leave it set in high colour
+       modes of more than 256 KB. */
+    if ((cr[0x32] & 0x40) && !enh && !(cr[0x31] & 0x08))
+        c->ext.ma_wrap = 2;
 
     c->ext.ilace = s3->fmt.ilace;
     c->ext.hmul  = s3->fmt.hmul;
     /* svga->bpp stays the DAC's (or CR67's) own: a DAC tells it only when its mode changes. */
     if (enh) {
-        c->ext.pix8 = s3->fmt.pix8;
-        c->ext.gfx  = 1;
+        c->ext.pix8  = s3->fmt.pix8;
+        c->ext.pix4p = s3->fmt.pix4p;
+        c->ext.gfx   = 1;
         if (s3->fmt.bpp > 8)
             c->ext.hicolor = s3->fmt.bpp;
         c->ext.dot_skip = s3->fmt.skip;
@@ -6977,8 +7014,12 @@ s3_core_timing(svga_t *svga)
     } else if (s3_accel_packed4(s3)) {
         /* The accelerated 16-colour modes (Windows' 4 bpp drivers): two pixels a byte as the
            drawing engine packs them, the first in bits 4-7, to DAC entries 0-15. */
-        c->ext.pix4p = 2;
+        c->ext.pix4p = s3->fmt.pix4p ? s3->fmt.pix4p : 2;
         c->ext.gfx   = 1;
+        /* The CPU's bytes the same way as in the modes above: S3's Windows drivers write icons as
+           packed pixels through A0000h after a DOS box, where the VDD has left SR04 bit 3 clear. */
+        if ((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I))
+            c->ext.chain4 = 1;
     } else if ((s3->chip <= S3_86C924) && (cr[0x31] & 0x08) && (s3->accel.advfunc_cntl & 0x01) && (svga->gdcreg[0x06] & 0x01)) {
         /* The 911/924's enhanced display without CR3A bit 4: a byte a dot. */
         c->ext.pix8 = 1;

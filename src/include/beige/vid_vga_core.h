@@ -281,7 +281,8 @@ typedef struct vgacore_t {
         int      mem_org;     /* VGACORE_ORG_* */
         int      oe_page;     /* ... and Misc Output bit 5 picks the odd/even page, as on IBM's */
         int      org_v7;      /* VGACORE_V7_*, with VGACORE_ORG_V7 */
-        int      ma_wrap;     /* the address counter is 16 bits: it stays in the 64 K addresses it starts in */
+        int      ma_wrap;     /* the address counter is 16 bits: it stays in the 64 K addresses it starts in;
+                                 2: and so does the memory address made from it in word mode (S3's CR32 bit 6) */
         uint32_t split_hi;    /* address bits past 15 the line compare leaves in place */
         uint32_t font_hi;     /* plane address bits past 15 of the character maps */
         int      card_write;  /* CPU writes go through mem_write below */

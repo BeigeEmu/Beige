@@ -1712,10 +1712,12 @@ test_ext(void)
         const uint8_t a   = crtc_in(0x3a);
 
         crtc(0x3a, a & ~0x10);
+        aout_w(0x4ae8, 0x0000); /* else it is packed 4 bpp, in chain 4 too */
         seq(0x04, sr4 & ~0x08);
         crtc(0x35, 1);
         run_frames(1);
         CHECK(sv->write_bank == (1 << 14), "SR04 bit 3 clear, not enhanced: bank %x", sv->write_bank);
+        aout_w(0x4ae8, 0x0001);
         crtc(0x3a, a);
         run_frames(1);
         CHECK(c->ext.chain4 && (sv->write_bank == (1 << 16)), "SR04 bit 3 clear, enhanced: chain4 %d, bank %x", c->ext.chain4, sv->write_bank);
@@ -1795,9 +1797,9 @@ test_ext(void)
                 crtc(0x43, crtc_in(0x43) | 0x80);
                 run_frames(1);
                 CHECK(c->ext.hblank_more == 4, "CR5D bit 3 with CR43 bit 7: hblank_more %d", c->ext.hblank_more);
-                crtc(0x33, 0x20);
+                crtc(0x33, 0x20); /* the border select has no part in it */
                 run_frames(1);
-                CHECK(c->ext.hblank_more == 8, "CR5D bit 3 with CR43 bit 7 and CR33 bit 5: hblank_more %d", c->ext.hblank_more);
+                CHECK(c->ext.hblank_more == 4, "CR5D bit 3 with CR43 bit 7 and CR33 bit 5: hblank_more %d", c->ext.hblank_more);
                 crtc(0x33, 0x00);
                 crtc(0x43, crtc_in(0x43) & ~0x80);
             }
@@ -1835,6 +1837,124 @@ test_ext(void)
         BOTH(out(0x3c2, misc); crtc(0x67, cr67); crtc(0x5d, 0x00); set_timing(40, 40, 0));
         run_frames(2);
         CHECK(s3->fmt.cut == 0, "968: cut %d left after 800x600", s3->fmt.cut);
+    }
+}
+
+/* CR43 bit 7 with CR33 bit 5, packed 4 bpp and SR04, the Bt485's own 4 bpp and CR32 bit 6. */
+static void
+test_vga_port(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    BOTH(enh_on(); set_dac(8));
+    /* The ELSA Winner 928's 800x600x16 (BIOS 102h) and S3FLAT's 1024x768x16: CR43 bit 7 doubles the
+       horizontal counts with CR33 bit 5 set too, which only takes the border away. */
+    if (s3->chip >= S3_86C928) {
+        const uint8_t a = crtc_in(0x3a);
+
+        BOTH(set_timing(20, 40, 0); crtc(0x43, crtc_in(0x43) | 0x80); crtc(0x33, 0x20); crtc(0x3a, a & ~0x10));
+        if (s3->ramdac_type == BT48X)
+            BOTH(dac_rs(9, 0x12); dac_rs(8, 0x00)); /* the VGA port */
+        run_frames(2);
+        CHECK(c->act_w == 320, "CR43 bit 7 with CR33 bit 5: %d wide", c->act_w);
+        if (s3->chip < S3_TRIO64V)
+            CHECK(twin->svga.hdisp == 320, "CR43 bit 7 with CR33 bit 5: the old code %d wide", twin->svga.hdisp);
+        CHECK(c->ext.no_border, "CR33 bit 5: a border");
+        BOTH(crtc(0x43, crtc_in(0x43) & ~0x80); crtc(0x33, 0x00); crtc(0x3a, a); set_dac(8); set_timing(40, 40, 0));
+        run_frames(1);
+    }
+
+    /* Packed 4 bpp takes the CPU's bytes in chain 4 with SR04 bit 3 clear, on both cores. */
+    if ((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I)) {
+        const uint8_t a = crtc_in(0x3a);
+
+        BOTH(crtc(0x3a, a & ~0x10); seq(0x04, 0x06); crtc(0x35, 1));
+        for (int k = 0; k < 2; k++) {
+            use(k ? main3 : twin);
+            svga_recalctimings(sv);
+            crtc(0x35, 1);
+            wr(0xa0000 + 0x2345, 0x5a, 1);
+            CHECK(sv->vram[0x12345] == 0x5a, "packed 4 bpp, SR04 bit 3 clear (%s): %02x at 12345h", k ? "new core" : "old code", sv->vram[0x12345]);
+            sv->vram[0x12345] ^= 0xff;
+            CHECK(rd(0xa0000 + 0x2345, 1) == 0xa5, "packed 4 bpp, SR04 bit 3 clear (%s): reads %02x", k ? "new core" : "old code", rd(0xa0000 + 0x2345, 1));
+        }
+        BOTH(crtc(0x35, 0); seq(0x04, 0x0e); crtc(0x3a, a));
+        run_frames(1);
+    }
+
+    /* The Bt485's pixel port at 4 bits a pixel, 8:1: 64 pixels a character; CR1 bit 7 swaps the two of
+       a byte. The pixel clock is the clock chip's. */
+    if (s3->ramdac_type == BT48X) {
+        set_dac(8);
+        set_timing(10, 40, 0);
+        for (int swap = 0; swap < 2; swap++) {
+            int bad = 0;
+
+            dac_rs(8, swap ? 0xe0 : 0x60);
+            run_frames(2);
+            CHECK(c->act_w == 640, "Bt485 4 bpp: %d wide", c->act_w);
+            CHECK(fabs(c->dot_clock - 25175000.0) < 1.0, "Bt485 4 bpp: %.0f Hz, not the clock chip's 25175000", c->dot_clock);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 640; x++) {
+                    const uint8_t  b = sv->vram[y * 320 + (x >> 1)];
+                    const uint32_t e = pal(((x ^ swap) & 1) ? (b & 0x0f) : (b >> 4));
+
+                    if ((pixel(x, y) != e) && !bad++)
+                        CHECK(0, "Bt485 4 bpp, swap %d, at %d,%d: %06x not %06x", swap, x, y, pixel(x, y), e);
+                }
+            checks++;
+        }
+        set_dac(8);
+        set_timing(40, 40, 0);
+        run_frames(1);
+    }
+
+    /* CR32 bit 6 in the VGA's modes: the picture stays in the 256 KB it starts in, in doubleword, byte
+       and word mode; clear, it goes on past them. */
+    if (sv->vram_max >= (512 << 10)) {
+        const uint8_t a = crtc_in(0x3a);
+        const uint8_t r = crtc_in(0x31);
+
+        crtc(0x3a, a & ~0x10);
+        crtc(0x31, r & ~0x38);
+        attr(0x10, 0x41);
+        for (int page = 0; page < 2; page++) {
+            for (int m = 0; m < 3; m++) {
+                for (int on = 0; on < 2; on++) {
+                    uint32_t e;
+
+                    crtc(0x31, (r & ~0x38) | (page << 4));
+                    crtc(0x14, (m == 0) ? 0x40 : 0x00);
+                    crtc(0x17, (m == 2) ? 0xa3 : 0xe3);
+                    crtc(0x32, on ? 0x40 : 0x00);
+                    crtc(0x0c, (m == 2) ? 0x7f : 0xff);
+                    crtc(0x0d, 0xf0);
+                    /* The 16th character is the first past the end of the 64 K addresses (word mode
+                       counts them in twos, and has the counter's bit 15 in bit 0). */
+                    e = (((uint32_t) page << ((m == 2) ? 17 : 16)) + (on ? 0 : 0x10000) + (m == 2)) & ((sv->vram_max >> 2) - 1);
+                    memset(sv->vram, 0, sv->vram_max);
+                    memset(&sv->vram[e << 2], 0x3f, 4);
+                    vgacore_invalidate(sv);
+                    run_frames(2);
+                    CHECK((pixel(16 * 8, 0) == pal(0x3f)) && (pixel(15 * 8, 0) == pal(0)) && (pixel(18 * 8, 0) == pal(0)),
+                          "CR32 bit 6 = %d, page %d, mode %d: %06x %06x %06x", on, page, m, pixel(15 * 8, 0), pixel(16 * 8, 0), pixel(18 * 8, 0));
+                }
+            }
+        }
+        /* Not in the enhanced memory map, nor in the enhanced modes. */
+        crtc(0x32, 0x40);
+        crtc(0x31, r | 0x08);
+        run_frames(1);
+        CHECK(!c->ext.ma_wrap, "CR32 bit 6 with CR31 bit 3: wraps");
+        crtc(0x31, r & ~0x38);
+        crtc(0x3a, a);
+        run_frames(1);
+        CHECK(!c->ext.ma_wrap, "CR32 bit 6 with CR3A bit 4: wraps");
+        fill_vram();
+        enh_on();
+        crtc(0x31, r);
+        set_timing(40, 40, 0);
+        run_frames(1);
     }
 }
 
@@ -2431,6 +2551,7 @@ main(int argc, char **argv)
             test_dual_edge();
             test_crtc();
             test_ext();
+            test_vga_port();
             test_cursor();
             test_dac_cursor();
             test_irq();

@@ -8091,6 +8091,10 @@ s3_virge_core_timing(svga_t *svga)
 
     /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say. */
     c->ext.dword = !!(cr[0x31] & 0x08);
+    /* CR32 bit 6 in the VGA's own modes: the picture stays in the 256 KB it starts in (ViRGE book, VGA
+       FXPG), as on IBM's VGA. */
+    if ((cr[0x32] & 0x40) && !pix && !(cr[0x31] & 0x08))
+        c->ext.ma_wrap = 2;
     /* CR42 bit 5: interlaced. */
     c->ext.ilace = !!(cr[0x42] & 0x20);
     /* The linear aperture (CR58 bit 4, MM850C bit 4) is a plain array of bytes, as the old

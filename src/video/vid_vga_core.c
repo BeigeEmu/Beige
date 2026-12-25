@@ -523,6 +523,8 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
         a = (a & ~0x2000) | ((row & 1) << 13);
     if (!(cr17 & 0x02))
         a = (a & ~0x4000) | ((row & 2) << 13);
+    if (c->ext.ma_wrap == 2)
+        a = (((cr17 & 0x40) || (svga->crtc[0x14] & 0x40)) ? c->ma_hi : (c->ma_hi << 1)) | (a & 0xffff);
 
     return a & plane_mask(svga);
 }
