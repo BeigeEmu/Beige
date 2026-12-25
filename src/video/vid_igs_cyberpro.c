@@ -110,6 +110,9 @@ typedef struct cyberpro_t {
     void *ddc;
     void *i2c_vid; /* Beige: latch 2's I2C bus (B6h), the video decoder's */
 
+    uint8_t crtc_idx;        /* the new core's path: CRTC indexes 40h and up */
+    uint8_t crtc_ext[256];   /* (44h, 45h: the TV's line dropping) */
+
     uint8_t ramdac_ctrl;
     uint8_t cur_pal[2][3];
     int     cur_pal_w_idx;
@@ -514,6 +517,7 @@ cyberpro_ov_line(cyberpro_t *cp, uint32_t *p, int l, uint32_t memaddr, int width
     int            xs, xe, ys, ye;
     int            gbytes;
     uint32_t       key = 0;
+    uint32_t       mask = 0xffffffff;
     int            keyed;
     uint32_t       start, pitch, fetch;
     int            srcbpp, srcw, xphase;
@@ -572,7 +576,10 @@ cyberpro_ov_line(cyberpro_t *cp, uint32_t *p, int l, uint32_t memaddr, int width
         case 15:
         case 16:
             gbytes = 2;
-            key    = ((e[0xce] >> 3) << 11) | ((e[0xcf] >> 2) << 5) | (e[0xd0] >> 3);
+            /* Green's lowest bit is not compared: the Windows 95 capture driver sets the key
+               (0, 4, 0) and paints its window with that colour, which Windows makes 0000h. */
+            key  = ((e[0xce] >> 3) << 11) | ((e[0xcf] >> 3) << 6) | (e[0xd0] >> 3);
+            mask = 0xffdf;
             break;
         case 24:
             gbytes = 3;
@@ -597,7 +604,7 @@ cyberpro_ov_line(cyberpro_t *cp, uint32_t *p, int l, uint32_t memaddr, int width
 
             for (int i = 0; i < gbytes; i++)
                 g |= svga->vram[(ga + i) & svga->vram_display_mask] << (i * 8);
-            if (g != key)
+            if ((g ^ key) & mask)
                 continue;
         }
         if (hpos < 0)
@@ -684,7 +691,10 @@ cyberpro_vblank_start(svga_t *svga)
 
 /* The VAFC capture port, fed from the shared video input: each field is written to
    the capture buffer while E8h bit 0 (MCAPEN) is set and no freeze (E8h bits 2/3) holds.
-     60h-67h  the capture window in the source: first/last pixel and line
+     60h-67h  the capture window in the source: first/last pixel and line, the lines
+              from the vertical sync (the Windows 95 capture driver takes 12-254 for NTSC
+              and 16-306 for PAL); on the 8-bit bus (A4h bit 0) the first/last clock,
+              two clocks to a pixel
      68h-6Fh  the DDAs (scaling down): a pixel or line is kept each time the
               accumulator, started at the initial value and stepped by the increment,
               carries past 1000h (1000h keeps every one)
@@ -715,23 +725,33 @@ cyberpro_capture_field(cyberpro_t *cp)
     int            vinc   = e[0x6e] | ((e[0x6f] & 0x1f) << 8);
     int            inter  = !!(e[0xea] & 0x02);
     int            rgb    = (e[0xa6] & 0xc0) >> 6; /* 1 555, 2 565 */
+    /* The window's lines count from the vertical sync; the picture starts some lines later */
+    const int      first  = (lines > 240) ? 16 : 12;
     int            outw   = 0;
     int            outh   = 0;
     int            vacc;
     uint32_t       lineaddr;
 
+    /* On the 8-bit bus the window counts clocks, two to a pixel (seen with the Windows 95
+       capture driver: 0Fh-590h and a step of 1/4 for a line of 176 pixels) */
+    if (e[0xa4] & 0x01) {
+        hs >>= 1;
+        he >>= 1;
+    }
     if (!hinc || (hinc > 0x1000))
         hinc = 0x1000;
     if (!vinc || (vinc > 0x1000))
         vinc = 0x1000;
     if (he <= hs)
         he = width;
-    if (ve <= vs)
-        ve = lines;
+    if (ve <= vs) {
+        vs = first;
+        ve = first + lines;
+    }
     if (he > width)
         he = width;
-    if (ve > lines)
-        ve = lines;
+    if (ve > (first + lines + 2))
+        ve = first + lines + 2;
 
     /* the stored size, for the mirrors */
     for (int x = hs, acc = hini; x < he; x++) {
@@ -751,7 +771,8 @@ cyberpro_capture_field(cyberpro_t *cp)
 
     vacc = vini;
     for (int y = vs, oy = 0; y < ve; y++) {
-        const uint8_t *src = vinput_line(cp->vin, y);
+        const int      line = y - first; /* outside the picture: black */
+        const uint8_t *src  = ((line >= 0) && (line < lines)) ? vinput_line(cp->vin, line) : NULL;
         int            dy;
         int            hacc = hini;
         int            ox   = 0;
@@ -767,7 +788,8 @@ cyberpro_capture_field(cyberpro_t *cp)
         lineaddr = start + dy * pitch;
 
         for (int x = hs; x < he; x++) {
-            const uint8_t *px = &src[(x & ~1) * 2];
+            static const uint8_t black[4] = { 0x10, 0x80, 0x10, 0x80 };
+            const uint8_t *px = src ? &src[(x & ~1) * 2] : black;
             int            dx;
             uint32_t       a;
             int            yv = px[(x & 1) << 1];
@@ -818,9 +840,11 @@ cyberpro_vin_timer(void *priv)
     vinput_next_field(cp->vin);
     cp->cap_odd = (vinput_field(cp->vin) == 0);
 
-    if (cp->ext[0xe8] & 0x08) /* synchronous freeze, at the field's start */
+    /* synchronous freeze, at the field's start: E8h bit 3, or A5h bit 7
+       (EXT_CAP_MODE2_SYNCFREEZE) */
+    if ((cp->ext[0xe8] & 0x08) || (cp->ext[0xa5] & 0x80))
         cp->cap_frozen = 1;
-    if (!(cp->ext[0xe8] & 0x0c))
+    else if (!(cp->ext[0xe8] & 0x04))
         cp->cap_frozen = 0;
 
     /* with a decoder, only what it sends: locked and its outputs on */
@@ -2389,8 +2413,20 @@ cyberpro_ext_read_(cyberpro_t *cp, uint8_t idx)
 {
     svga_t *svga = &cp->svga;
 
-    if ((idx >= 0x40) && (idx <= 0x4f))
-        return cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f];
+    if ((idx >= 0x40) && (idx <= 0x4f)) {
+        uint8_t ret = cp->ext_bank[cp->ext[0xfa] & 7][idx & 0x0f];
+
+        /* Bank 3, 43h bit 7: the capture port's vertical sync: the Windows
+           capture drivers count ten of its pulses after they program the port, before
+           they let the capture run. High for the source's vertical blanking, 1/12 of a
+           field. */
+        if (((cp->ext[0xfa] & 7) == 3) && (idx == 0x43) && cp->vin) {
+            ret &= 0x7f;
+            if (timer_get_remaining_us(&cp->vin_timer) > (vinput_field_period(cp->vin) * 11.0 / 12.0))
+                ret |= 0x80;
+        }
+        return ret;
+    }
 
     if ((idx >= 0xb0) && (idx <= 0xb2) && (cp->ext[0xbf] & 0x01)) {
         uint8_t ret = cp->ext_xb[idx - 0xb0];
@@ -2559,7 +2595,7 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
         case 0xe8:
             if (val & 0x04) /* asynchronous freeze: at once */
                 cp->cap_frozen = 1;
-            else if (!(val & 0x08))
+            else if (!(val & 0x08) && !(cp->ext[0xa5] & 0x80))
                 cp->cap_frozen = 0;
             if ((val ^ old) && cp->log)
                 pclog("CyberPro: capture control E8 = %02X (E9 %02X EA %02X A4 %02X)\n", val, cp->ext[0xe9], cp->ext[0xea], cp->ext[0xa4]);
@@ -2602,6 +2638,13 @@ cyberpro_ext_write(cyberpro_t *cp, uint8_t idx, uint8_t val)
 /* ------------------------------------------------------------------------ */
 /* I/O                                                                      */
 /* ------------------------------------------------------------------------ */
+
+/* A CRTC port where the Misc Output register puts it. */
+static int
+cyberpro_crtc_port(const svga_t *svga, uint16_t addr, uint16_t port)
+{
+    return addr == ((svga->miscout & 1) ? port : (port ^ 0x60));
+}
 
 /* The ports on the new core: the VGA's go to the core (which decodes 3Bx/3Dx by the Misc
    Output register itself); the CyberPro's own are the old path's. */
@@ -2654,6 +2697,21 @@ cyberpro_core_out(cyberpro_t *cp, uint16_t addr, uint8_t val)
             }
             return;
 
+        case 0x3b4:
+        case 0x3d4:
+            /* The core keeps six index bits; the card's own registers from 40h are not
+               the VGA's again (the BIOS clears 44h and 45h). */
+            if (cyberpro_crtc_port(svga, addr, 0x3d4))
+                cp->crtc_idx = val;
+            break;
+        case 0x3b5:
+        case 0x3d5:
+            if ((cp->crtc_idx >= 0x40) && cyberpro_crtc_port(svga, addr, 0x3d5)) {
+                cp->crtc_ext[cp->crtc_idx] = val;
+                return;
+            }
+            break;
+
         case 0x3ce:
             /* The core keeps the VGA's four index bits; the extended registers
                need all eight. */
@@ -2702,6 +2760,17 @@ cyberpro_core_in(cyberpro_t *cp, uint16_t addr)
                 }
                 return ret;
             }
+            break;
+
+        case 0x3b4:
+        case 0x3d4:
+            if ((cp->crtc_idx >= 0x40) && cyberpro_crtc_port(svga, addr, 0x3d4))
+                return cp->crtc_idx;
+            break;
+        case 0x3b5:
+        case 0x3d5:
+            if ((cp->crtc_idx >= 0x40) && cyberpro_crtc_port(svga, addr, 0x3d5))
+                return cp->crtc_ext[cp->crtc_idx];
             break;
 
         case 0x3ce:
@@ -3176,6 +3245,12 @@ cyberpro_init(const device_t *info)
     if (cp->vin) {
         timer_add(&cp->vin_timer, cyberpro_vin_timer, cp, 0);
         timer_on_auto(&cp->vin_timer, vinput_field_period(cp->vin));
+
+        /* The memory clock jumpers (B6h bits 0-2, latched at power-up). The BIOS copies
+           them to 97h and sets MCLK by them: 0 is 60 MHz, 1 is 67 MHz, up to 100 MHz. The
+           Windows capture drivers do not start with 0, so a board with the capture port
+           has at least 1. */
+        cp->ext[0xb6] |= 0x01;
     }
     cp->decoder = saa711x_init_config(i2c_gpio_get_bus(cp->i2c_vid));
     saa711x_set_source(cp->decoder, cp->vin);
