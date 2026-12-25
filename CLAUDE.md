@@ -2075,7 +2075,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`oti087_vlb/isa` in `vid_oak_oti.c`; index 0 reads revision 2 for Oak's drivers; SC15025 DAC; true
     colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
     `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
-    A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`).
+    A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`) and Viper PCI (`viper_pci`,
+    100E:9001; Diamond's Win9x drivers refuse a memory base above A0000000h, so it needs a board whose BIOS
+    puts PCI memory there, e.g. `plato`). 12h bit 2 (PCI +200h bit 0) opens the A0000h page on both.
   - 3Dlabs Permedia 2 (report section 2): the video streams unit -- VSConfiguration
     modes (a ROM access drops it to mode 0), Stream A capture (VRef/HRef windows, double/triple buffers
     that never take the host's, 2:1-8:1 scaling, mirror, field discard/combine, line interrupt bit 9),
