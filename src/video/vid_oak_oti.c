@@ -897,6 +897,18 @@ viper_bios_unscramble(rom_t *rom)
     free(raw);
 }
 
+/* The board's A0000h window onto the P9000's space: 3CDh bits 5:0 pick the
+   64 KB page (none while bits 5:4 are clear) and sequencer 12h bit 2 opens it.
+   The BIOS opens it for its memory tests and closes it again with 3CDh still
+   at 10h (inferred from the BIOS: routines 65Fh/663h around 0A5Fh). */
+static void
+viper_window_update(oti_t *oti)
+{
+    uint8_t page = oti->viper_page;
+
+    p9000_core_set_window(oti->p9000, ((oti->viper_ctl & 0x04) && (page & 0x30)) ? ((page & 0x3f) << 16) : 0);
+}
+
 static void
 viper_ctl_write(oti_t *oti, uint8_t val)
 {
@@ -906,6 +918,8 @@ viper_ctl_write(oti_t *oti, uint8_t val)
         vgacore_catch_up(&oti->svga);
     oti->viper_ctl = val;
     p9000_core_set_base(oti->p9000, viper_bases[val & 0x03]);
+    if ((old ^ val) & 0x04)
+        viper_window_update(oti);
     if ((old ^ val) & 0x10) {
         p9000_core_set_shown(oti->p9000, !!(val & 0x10));
         oti->svga.fullchange = oti->svga.monitor->mon_changeframecount;
@@ -1207,7 +1221,7 @@ oti087_out(uint16_t addr, uint8_t val, void *priv)
                 break;
             case 0x3cd:
                 oti->viper_page = val;
-                p9000_core_set_window(oti->p9000, (val & 0x30) ? ((val & 0x3f) << 16) : 0);
+                viper_window_update(oti);
                 return;
             case 0x3c6:
             case 0x3c7:
@@ -1586,7 +1600,7 @@ oti087_core_out(uint16_t addr, uint8_t val, void *priv)
                 break;
             case 0x3cd:
                 oti->viper_page = val;
-                p9000_core_set_window(oti->p9000, (val & 0x30) ? ((val & 0x3f) << 16) : 0);
+                viper_window_update(oti);
                 return;
             case 0x3c6 ... 0x3c9:
                 vgacore_catch_up(svga);

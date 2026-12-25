@@ -798,14 +798,21 @@ test_writes(void)
     check_picture("after a native write", 640);
     CHECK(pixel(9, 200) == pal(0x82), "native write at 9,200: %06X, expected %06X", pixel(9, 200), pal(0x82));
 
-    /* 3CDh bits 5:4 set: the 64 KB at (3CDh & 3Fh) << 16 at A0000h; 20h is the frame buffer's first 64 KB. */
+    /* 3CDh bits 5:4 set but sequencer 12h bit 2 clear (as the BIOS leaves it): the window is shut and a write
+       to A0000h is the VGA's, not the frame buffer's. */
     out(0x3cd, 0x20);
+    for (int x = 0; x < 640; x++)
+        wr(0xa0000 + 60 * 640 + x, 0xee, 1);
+
+    /* Bit 2 set opens it: the 64 KB at (3CDh & 3Fh) << 16 at A0000h; 20h is the frame buffer's first 64 KB. */
+    seq(0x12, 0x15);
     for (int x = 0; x < 640; x++) {
         const uint32_t a = 50 * 640 + x;
 
         shadow[a ^ 3] = (uint8_t) (x ^ 0x5a); /* a byte lands at its address ^ 3 */
         wr(0xa0000 + a, (uint8_t) (x ^ 0x5a), 1);
     }
+    seq(0x12, 0x11);
     out(0x3cd, 0x00);
     run_frames(1);
     check_picture("after a window write", 640);
