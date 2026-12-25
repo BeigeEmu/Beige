@@ -648,13 +648,13 @@ nv1_vga_port_shift(const nv1_t *nv1)
 /* PDAC                                                                     */
 /* ------------------------------------------------------------------------ */
 
-/* The digital game port (datasheet 3.5, "8-channel digital game port"),
-   read through the DAC's indexed registers as NVRM.VXD 4.02.101 does
-   (C00594F3h, used by NVJOY.VXD): 3Eh a port-201h-style byte (buttons in 7:4
-   but active-high,
-   the axis one-shots in 3:0; all four set with 3Fh 0 means "no joystick"),
-   3Fh a second status byte, 40h-4Fh eight 16-bit axis counts, channels 0-3
-   the analog axes. Writes from 30Bh re-arm it (ignored: the counts are always
+/* The digital game port's eight channels, read through the DAC's indexed
+   registers as NVRM.VXD 4.02.101 does (C00594F3h, used by NVJOY.VXD): channels
+   0-3 the analog axes, 4-7 the buttons; a bit per channel in 3Eh and 3Fh and a
+   16-bit count in 40h-4Fh. The driver takes the count while the channel's 3Eh
+   bit is clear. With it set, a set 3Fh bit gives 0 (a button pressed), a clear
+   one FFFFh (nothing connected); 3Eh 3:0 all set with 3Fh 0 is "no joystick".
+   Writes from 30Bh re-arm it (ignored: the counts are always
    current). The count unit is not documented: microseconds of the 555
    one-shot, as the 201h port times them, which NVJOY calibrates against. */
 static uint8_t
@@ -666,7 +666,8 @@ nv1_dgp_read(uint16_t idx)
         return st ^ 0xf0; /* buttons active-high here, unlike 201h: NASCAR's
                              menus only take presses this way */
     if (idx == 0x3f)
-        return 0xff; /* the digital side idle (lines high); inferred */
+        return (st ^ 0xf0) & 0xf0; /* never an axis: with its bit set, NASCAR takes a
+                                      missing second stick for one held hard over */
     int ch = (idx - 0x40) >> 1;
     int v  = (ch < 4 && us[ch] >= 0) ? us[ch] : 0xffff; /* absent: never times out */
     return (idx & 1) ? (v >> 8) : (v & 0xff);
