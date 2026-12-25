@@ -2500,6 +2500,12 @@ blit_frame(svga_t *svga)
     x_start = enable_overscan ? 0 : c->act_x;
     y_start = enable_overscan ? 0 : c->act_y;
 
+    /* A flat panel's controller shows the active display its own way (the NeoMagic). */
+    if (svga->panel_blit && svga->panel_blit(svga, c->act_x, c->act_y, xs, ys)) {
+        p->blit_pending = 0;
+        return;
+    }
+
     if ((xs != m->mon_xsize) || (ys != m->mon_ysize) || video_force_resize_get_monitor(m)) {
         p->reg_gen++; /* a new screen buffer size: draw every line again */
         m->mon_xsize = xs;
