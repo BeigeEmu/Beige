@@ -524,7 +524,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     if (!(cr17 & 0x02))
         a = (a & ~0x4000) | ((row & 2) << 13);
 
-    return a & plane_mask(svga);
+    return (a + c->ext.disp_add) & plane_mask(svga);
 }
 
 static inline uint32_t
@@ -1480,6 +1480,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
             x->font_a = x->font_b = (uint32_t) (c->ext.font_sel - 1) << 13;
         x->font_a |= c->ext.font_hi;
         x->font_b |= c->ext.font_hi;
+        x->font_a += c->ext.disp_add; /* a multiple of 16 K where it is used, so the row and code still OR in */
+        x->font_b += c->ext.disp_add;
         x->blink_en  = ar[0x10] & 0x08;
         x->blink_off = !c->attr_blink_on;
         x->lg        = ar[0x10] & 0x04;

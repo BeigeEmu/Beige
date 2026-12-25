@@ -200,6 +200,7 @@ typedef struct banshee_t {
     uint8_t    vin_line[1024 * 2];
     /* Beige: the new VGA core (vid_vga_core.c), chosen at init; the old svga path otherwise */
     int core;
+    int vga_asleep; /* 3C3h bit 0 clear, with vgaInit0 bit 8 set: the VGA answers nothing but 3C3h */
     struct {
         int      frame; /* the core's frame these were latched for */
         int      cur_ena, cur_x, cur_y, cur_x11;
@@ -323,8 +324,24 @@ enum {
     Agp_agpMoveCMD         = 0x14,
 };
 
+#define VGAINIT0_VGA_DISABLE                (1 << 0)
 #define VGAINIT0_RAMDAC_8BIT                (1 << 2)
+#define VGAINIT0_EXTENSIONS                 (1 << 6)
+#define VGAINIT0_WAKEUP_3C3                 (1 << 8)
+#define VGAINIT0_LEGACY_OFF                 (1 << 9)
+#define VGAINIT0_ALT_READBACK               (1 << 10)
 #define VGAINIT0_EXTENDED_SHIFT_OUT         (1 << 12)
+#define VGAINIT0_VGA_BASE                   ((banshee->vgaInit0 >> 14) & 0xff) /* 64 KB units */
+
+#define VGAINIT1_PACKED_CHAIN4              (1 << 20)
+#define VGAINIT1_LOCK_HTIMING               (1 << 21) /* CR00-CR05, CR1A */
+#define VGAINIT1_LOCK_VTIMING               (1 << 22) /* CR06, CR07 bits 7, 5, 3, 2, 0, CR09, CR10, CR11 bits 3:0, CR15, CR16, CR1B */
+#define VGAINIT1_LOCK_H2                    (1 << 23) /* CR17 bit 2 */
+#define VGAINIT1_LOCK_VSYNC                 (1 << 24) /* Misc Output bit 7 */
+#define VGAINIT1_LOCK_HSYNC                 (1 << 25) /* Misc Output bit 6 */
+#define VGAINIT1_LOCK_CLOCK                 (1 << 26) /* Misc Output bits 3:2 */
+#define VGAINIT1_LOCK_RAM                   (1 << 27) /* Misc Output bit 1 */
+#define VGAINIT1_LOCK_CHAR                  (1 << 28) /* SR01 bit 0 */
 
 #define VIDPROCCFG_VIDPROC_ENABLE           (1 << 0)
 #define VIDPROCCFG_CURSOR_MODE              (1 << 1)
@@ -534,6 +551,7 @@ banshee_vin_log(const char *fmt, ...)
 }
 
 static uint32_t banshee_status(banshee_t *banshee);
+static uint8_t  banshee_pci_read(int func, int addr, int len, void *priv);
 
 static int
 banshee_vga_vsync_enabled(banshee_t *banshee)
@@ -602,11 +620,87 @@ banshee_vblank_start(svga_t *svga)
 /* Beige: the VGA ports on the new VGA core (vid_vga_core.c), which decodes 3Bxh/3Dxh by Misc
    Output bit 0 itself. CR19 and up are the Banshee's own (CR1A/CR1B the counts' high bits, CR1C
    and on stored): kept as written, the timing worked out again when they change. */
+/* vgaInit1's lock bits: the bits of a VGA register that a write leaves as they are,
+   so that a VGA program run in a window cannot change the timing. */
+static uint8_t
+banshee_core_locked(const banshee_t *banshee, uint16_t addr, int crtc_data)
+{
+    const uint32_t lock = banshee->vgaInit1;
+    uint8_t        mask = 0;
+
+    if (crtc_data) {
+        switch (banshee->svga.crtcreg & 0x3f) {
+            case 0x00 ... 0x05:
+            case 0x1a:
+                return (lock & VGAINIT1_LOCK_HTIMING) ? 0xff : 0;
+            case 0x06:
+            case 0x09:
+            case 0x10:
+            case 0x15:
+            case 0x16:
+            case 0x1b:
+                return (lock & VGAINIT1_LOCK_VTIMING) ? 0xff : 0;
+            case 0x07:
+                return (lock & VGAINIT1_LOCK_VTIMING) ? 0xad : 0;
+            case 0x11:
+                return (lock & VGAINIT1_LOCK_VTIMING) ? 0x0f : 0;
+            case 0x17:
+                return (lock & VGAINIT1_LOCK_H2) ? 0x04 : 0;
+            default:
+                return 0;
+        }
+    }
+    if (addr == 0x3c2) {
+        if (lock & VGAINIT1_LOCK_VSYNC)
+            mask |= 0x80;
+        if (lock & VGAINIT1_LOCK_HSYNC)
+            mask |= 0x40;
+        if (lock & VGAINIT1_LOCK_CLOCK)
+            mask |= 0x0c;
+        if (lock & VGAINIT1_LOCK_RAM)
+            mask |= 0x02;
+    } else if ((addr == 0x3c5) && (banshee->svga.seqaddr == 1) && (lock & VGAINIT1_LOCK_CHAR))
+        mask = 0x01;
+    return mask;
+}
+
+/* The VGA's memory window answers: not with the VGA disabled or its legacy decode off (vgaInit0
+   bits 0 and 9), nor while it sleeps (3C3h). The core maps the window at GR06 and Misc Output
+   writes whatever the card says, so this is asked after each. */
+static void
+banshee_core_window(banshee_t *banshee)
+{
+    if ((banshee->vgaInit0 & (VGAINIT0_VGA_DISABLE | VGAINIT0_LEGACY_OFF)) || banshee->vga_asleep ||
+        !(banshee->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM)) {
+        if (banshee->svga.mapping.enable)
+            mem_mapping_disable(&banshee->svga.mapping);
+    } else if (!banshee->svga.mapping.enable)
+        mem_mapping_enable(&banshee->svga.mapping);
+}
+
 static void
 banshee_core_out(banshee_t *banshee, uint16_t addr, uint8_t val)
 {
     svga_t   *svga = &banshee->svga;
     const int data = (addr == ((svga->miscout & 1) ? 0x3d5 : 0x3b5));
+    uint8_t   lock;
+
+    if (banshee->vgaInit0 & VGAINIT0_VGA_DISABLE)
+        return;
+    if (addr == 0x3c3) {
+        /* The motherboard VGA's enable, if vgaInit0 bit 8 picks it over 46E8h; no BIOS of
+           these cards writes 46E8h. */
+        banshee->vga_asleep = (banshee->vgaInit0 & VGAINIT0_WAKEUP_3C3) && !(val & 1);
+        banshee_core_window(banshee);
+    } else if (banshee->vga_asleep)
+        return;
+
+    lock = banshee_core_locked(banshee, addr, data);
+    if (lock) {
+        const uint8_t old = data ? svga->crtc[svga->crtcreg & 0x3f] : ((addr == 0x3c2) ? svga->miscout : svga->seqregs[1]);
+
+        val = (val & ~lock) | (old & lock);
+    }
 
     if (data && ((svga->crtcreg & 0x3f) > 0x18)) {
         const int idx = svga->crtcreg & 0x3f;
@@ -628,6 +722,8 @@ banshee_core_out(banshee_t *banshee, uint16_t addr, uint8_t val)
         banshee_update_irqs(banshee);
     }
     vgacore_out(addr, val, svga);
+    if ((addr == 0x3cf) || (addr == 0x3c2))
+        banshee_core_window(banshee);
 }
 
 static uint8_t
@@ -637,9 +733,14 @@ banshee_core_in(banshee_t *banshee, uint16_t addr)
     const int data = (addr == ((svga->miscout & 1) ? 0x3d5 : 0x3b5));
     uint8_t   ret;
 
+    if ((banshee->vgaInit0 & VGAINIT0_VGA_DISABLE) || (banshee->vga_asleep && (addr != 0x3c3)))
+        return 0xff;
     if (data) {
         const int idx = svga->crtcreg & 0x3f;
 
+        /* CR1C with the extensions off: the byte of the PCI configuration it names. */
+        if ((idx == 0x1c) && !(banshee->vgaInit0 & (VGAINIT0_EXTENSIONS | VGAINIT0_ALT_READBACK)))
+            return banshee_pci_read(0, svga->crtc[0x1c], 1, banshee);
         if ((idx > 0x18) && (idx != 0x22) && (idx != 0x24) && (idx != 0x26))
             return svga->crtc[idx];
     }
@@ -758,6 +859,25 @@ banshee_in(uint16_t addr, void *priv)
     return temp;
 }
 
+/* The VGA's ports at their PC addresses. The same registers at the I/O base + B0h-DFh stay when
+   vgaInit0 bit 9 turns these off. */
+static void
+banshee_legacy_out(uint16_t addr, uint8_t val, void *priv)
+{
+    const banshee_t *banshee = (const banshee_t *) priv;
+
+    if (!(banshee->vgaInit0 & VGAINIT0_LEGACY_OFF))
+        banshee_out(addr, val, priv);
+}
+
+static uint8_t
+banshee_legacy_in(uint16_t addr, void *priv)
+{
+    const banshee_t *banshee = (const banshee_t *) priv;
+
+    return (banshee->vgaInit0 & VGAINIT0_LEGACY_OFF) ? 0xff : banshee_in(addr, priv);
+}
+
 static void
 banshee_updatemapping(banshee_t *banshee)
 {
@@ -801,6 +921,8 @@ banshee_updatemapping(banshee_t *banshee)
         default:
             break;
     }
+    if (banshee->core)
+        banshee_core_window(banshee);
 
     banshee_log("Linear framebuffer %08X  ", banshee->memBaseAddr1);
     mem_mapping_set_addr(&banshee->linear_mapping, banshee->memBaseAddr1, 32 << 20);
@@ -1104,6 +1226,18 @@ banshee_core_fb_map(svga_t *svga, uint32_t ma)
     return banshee_core_tiled(c->fb_latch, banshee->core_stride, (ma << 2) - c->fb_latch) >> 2;
 }
 
+/* vgaInit0 bits 21:14: the VGA stands at this 64 KB page of the card's memory. Whether the
+   vgaInit1 apertures count from there or from the start of memory is not said; taken as part of the
+   VGA's address (inferred: 3dfx's drivers and BIOSes leave the base at 0). */
+static uint32_t
+banshee_core_mem_map(uint32_t a, void *priv)
+{
+    const svga_t    *svga    = (const svga_t *) priv;
+    const banshee_t *banshee = (const banshee_t *) svga->priv;
+
+    return (a + (VGAINIT0_VGA_BASE << 16)) & svga->vram_mask;
+}
+
 static void
 banshee_core_timing(svga_t *svga)
 {
@@ -1112,39 +1246,46 @@ banshee_core_timing(svga_t *svga)
     const uint8_t *cr      = svga->crtc;
     const int      vmul    = (cr[0x17] & 0x04) ? 2 : 1;
     const uint32_t cfg     = banshee->vidProcCfg;
+    /* CR1A and CR1B are "only active when VGAINIT0 bit 6 is 1". */
+    const uint8_t cr1a = (banshee->vgaInit0 & VGAINIT0_EXTENSIONS) ? cr[0x1a] : 0;
+    const uint8_t cr1b = (banshee->vgaInit0 & VGAINIT0_EXTENSIONS) ? cr[0x1b] : 0;
 
     banshee->core_fb    = 0;
     banshee->core_tiled = 0;
     svga->overlay.ena   = 0;
 
     /* CR1A: bit 8 of the horizontal total, display end, blank start and sync start (bits 0, 2,
-       4, 6); bit 5 the blank end's bit 6 (the old code takes it with vgaInit0 bit 6
-       only, the 7-bit compare). */
-    if (cr[0x1a] & 0x01)
+       4, 6); bit 5 the blank end's bit 6, a 7-bit compare. */
+    if (cr1a & 0x01)
         c->htotal += 0x100;
-    if (cr[0x1a] & 0x04)
+    if (cr1a & 0x04)
         c->hdispend += 0x100;
-    if (cr[0x1a] & 0x10)
+    if (cr1a & 0x10)
         c->hblank_start += 0x100;
-    if (cr[0x1a] & 0x40)
+    if (cr1a & 0x40)
         c->hsync_start += 0x100;
-    if (banshee->vgaInit0 & 0x40) {
-        c->hblank_end      = (c->hblank_end & 0x3f) | ((cr[0x1a] & 0x20) << 1);
+    if (banshee->vgaInit0 & VGAINIT0_EXTENSIONS) {
+        c->hblank_end      = (c->hblank_end & 0x3f) | ((cr1a & 0x20) << 1);
         c->hblank_end_mask = 0x7f;
     }
     /* CR1B: bit 10 of the vertical total, display end, blank start and retrace start. */
-    if (cr[0x1b] & 0x01)
+    if (cr1b & 0x01)
         c->vtotal += 0x400 * vmul;
-    if (cr[0x1b] & 0x04)
+    if (cr1b & 0x04)
         c->vdispend += 0x400 * vmul;
-    if (cr[0x1b] & 0x10)
+    if (cr1b & 0x10)
         c->vblank_start += 0x400 * vmul;
-    if (cr[0x1b] & 0x40)
+    if (cr1b & 0x40)
         c->vsync_start += 0x400 * vmul;
 
     /* vgaInit1 bit 20: chain 4 packed, byte A at offset A for the CPU and the CRTC alike (the old
        code's packed_chain4). */
-    c->ext.packed = !!(banshee->vgaInit1 & 0x00100000);
+    c->ext.packed = !!(banshee->vgaInit1 & VGAINIT1_PACKED_CHAIN4);
+
+    if (VGAINIT0_VGA_BASE) {
+        c->ext.disp_add = VGAINIT0_VGA_BASE << 14;
+        c->ext.mem_map  = banshee_core_mem_map;
+    }
 
     if (cfg & VIDPROCCFG_VIDPROC_ENABLE) {
         /* The video processor: the CPU sees the memory as a plain array of bytes (the old code's
@@ -1641,6 +1782,11 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
                 vgacore_set_ramdac_type(svga, (val & VGAINIT0_RAMDAC_8BIT ? RAMDAC_8BIT : RAMDAC_6BIT));
             else
                 svga_set_ramdac_type(svga, (val & VGAINIT0_RAMDAC_8BIT ? RAMDAC_8BIT : RAMDAC_6BIT));
+            if (banshee->core) {
+                if (!(val & VGAINIT0_WAKEUP_3C3))
+                    banshee->vga_asleep = 0;
+                banshee_core_window(banshee);
+            }
             svga_recalctimings(svga);
             break;
         case Init_vgaInit1:
@@ -4375,12 +4521,13 @@ banshee_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case PCI_REG_COMMAND:
             if (val & PCI_COMMAND_IO) {
                 io_removehandler(0x03a0, 0x0040, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+                io_removehandler(0x03b0, 0x0030, banshee_legacy_in, NULL, NULL, banshee_legacy_out, NULL, NULL, banshee);
                 if (banshee->ioBaseAddr)
                     io_removehandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
 
                 /* On the core 3B0h-3BFh stay installed: it decodes them by Misc Output bit 0. */
                 if (banshee->core)
-                    io_sethandler(0x03b0, 0x0030, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+                    io_sethandler(0x03b0, 0x0030, banshee_legacy_in, NULL, NULL, banshee_legacy_out, NULL, NULL, banshee);
                 else {
                     if (!(banshee->svga.miscout & 0x01))
                         io_sethandler(0x03a0, 0x0020, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
@@ -4390,6 +4537,7 @@ banshee_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                     io_sethandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
             } else {
                 io_removehandler(0x03a0, 0x0040, banshee_in, NULL, NULL, banshee_out, NULL, NULL, banshee);
+                io_removehandler(0x03b0, 0x0030, banshee_legacy_in, NULL, NULL, banshee_legacy_out, NULL, NULL, banshee);
                 io_removehandler(banshee->ioBaseAddr, 0x0100, banshee_ext_in, banshee_ext_inw, banshee_ext_inl, banshee_ext_out, banshee_ext_outw, banshee_ext_outl, banshee);
             }
             banshee->pci_regs[PCI_REG_COMMAND] = val & 0x27;
@@ -4922,6 +5070,14 @@ banshee_reset(void *priv)
     banshee->vidInFormat = 0;
     if (banshee->vblank_irq > 0)
         banshee->vblank_irq = 0;
+    if (banshee->core) {
+        /* vgaInit0 and vgaInit1 are 0 after a reset: an OS that turned the VGA's
+           legacy decode off would leave the next boot without a picture. */
+        banshee_ext_outl(Init_vgaInit0, 0, banshee);
+        banshee_ext_outl(Init_vgaInit1, 0, banshee);
+        banshee->vga_asleep = 0;
+        banshee_core_window(banshee);
+    }
     banshee_update_irqs(banshee);
 }
 

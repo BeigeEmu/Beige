@@ -676,7 +676,8 @@ check_picture(const char *what, int w, int h, uint32_t cfg, int xdiv, int ydiv)
 static void
 test_regs(void)
 {
-    /* CR19-CR3F are the card's own: they hold what is written. */
+    /* CR19-CR3F are the card's own: they hold what is written, once vgaInit0 bit 6 turns them on. */
+    ext(0x28, 0x40);
     for (int i = 0x19; i < 0x40; i++) {
         if ((i == 0x22) || (i == 0x24) || (i == 0x26))
             continue;
@@ -949,6 +950,229 @@ test_status(void)
     (void) c;
 }
 
+/* ---- vgaInit0 and vgaInit1 -------- */
+
+/* A VGA mode of 640x400 dots: 0 text, 1 16 colours in planes, 2 256 colours in chain 4. */
+static void
+vga_mode(int kind)
+{
+    ext(0x28, 0x40);
+    ext(0x5c, 0);
+    ext(0x2c, 0);
+    crtc_mode(640, 400);
+    crtc(0x13, 40);
+    crtc(0x0c, 0);
+    crtc(0x0d, 0);
+    seq(4, (kind == 2) ? 0x0e : ((kind == 1) ? 0x06 : 0x02));
+    gdc(5, (kind == 2) ? 0x40 : ((kind == 1) ? 0x00 : 0x10));
+    gdc(6, (kind == 2) ? 0x05 : ((kind == 1) ? 0x05 : 0x0e));
+    attr(0x10, (kind == 2) ? 0x41 : ((kind == 1) ? 0x01 : 0x04));
+    attr(0x12, 0x0f);
+    seq(3, 0x00);
+    if (kind == 2)
+        crtc(0x14, 0x40);
+    else if (kind == 0) {
+        crtc(0x09, 0x4f);
+        crtc(0x17, 0xa3);
+        crtc(0x0a, 0x20);
+    }
+    load_pal();
+}
+
+static uint32_t
+picture_sum(void)
+{
+    uint32_t h = 2166136261u;
+
+    for (int y = 0; y < 400; y++)
+        for (int x = 0; x < 640; x++)
+            h = (h ^ pixel(x, y)) * 16777619u;
+    return h;
+}
+
+static void
+test_vga_base(void)
+{
+    static const char *const names[] = { "text", "planar", "chain 4" };
+    static const uint32_t    bases[] = { 0x01, 0x40, 0xfc };
+
+    for (int kind = 0; kind < 3; kind++) {
+        const uint32_t win = kind ? 0xa0000 : 0xb8000;
+        uint32_t       at0;
+        uint32_t       plain;
+
+        fill_vram();
+        vga_mode(kind);
+        run_frames(2);
+        plain = picture_sum();
+        /* Where a write goes at base 0. */
+        memset(sv->vram, 0, 0x40000);
+        seq(2, 0x0f);
+        CHECK(wrb(win + 0x124, 0xa7), "%s: no window", names[kind]);
+        for (at0 = 0; (at0 < 0x40000) && !sv->vram[at0]; at0++) { }
+        CHECK(at0 < 0x40000, "%s: the write at base 0 went nowhere", names[kind]);
+        for (unsigned b = 0; b < sizeof(bases) / sizeof(bases[0]); b++) {
+            const uint32_t to = bases[b] << 16;
+
+            /* The same memory at the base, something else at 0. */
+            fill_vram();
+            memmove(&sv->vram[to], sv->vram, 0x40000);
+            memset(sv->vram, 0x11, (to < 0x40000) ? to : 0x40000);
+            vgacore_invalidate(sv);
+            ext(0x28, 0x40 | (bases[b] << 14));
+            CHECK(ext_in(0x28) == (0x40 | (bases[b] << 14)), "vgaInit0 reads %08x", ext_in(0x28));
+            run_frames(2);
+            CHECK(picture_sum() == plain, "%s, VGA base %02x: not the picture of base 0", names[kind], bases[b]);
+            sv->vram[to + at0] = 0;
+            wrb(win + 0x124, 0xa7);
+            CHECK(sv->vram[to + at0] == 0xa7, "%s, VGA base %02x: the write is not at %06x", names[kind], bases[b], to + at0);
+            CHECK(rdb(win + 0x124) == 0xa7, "%s, VGA base %02x: reads back %02x", names[kind], bases[b], rdb(win + 0x124));
+            /* A write shows at once. */
+            {
+                const uint32_t before = picture_sum();
+
+                for (int i = 0; i < 64; i++)
+                    wrb(win + 0x140 + i, 0x5a ^ i);
+                run_frames(1);
+                CHECK(picture_sum() != before, "%s, VGA base %02x: a write does not show", names[kind], bases[b]);
+            }
+        }
+        ext(0x28, 0x40);
+    }
+    fill_vram();
+}
+
+static void
+test_vga_locks(void)
+{
+    /* The lock bit, the register (CRTC index, 100h Misc Output, 101h SR01) and the bits it keeps. */
+    static const struct {
+        int     bit;
+        int     reg;
+        uint8_t keep;
+    } locks[] = {
+        { 21, 0x00, 0xff }, { 21, 0x01, 0xff }, { 21, 0x02, 0xff }, { 21, 0x03, 0xff }, { 21, 0x04, 0xff },
+        { 21, 0x05, 0xff }, { 21, 0x1a, 0xff }, { 22, 0x06, 0xff }, { 22, 0x07, 0xad }, { 22, 0x09, 0xff },
+        { 22, 0x10, 0xff }, { 22, 0x11, 0x0f }, { 22, 0x15, 0xff }, { 22, 0x16, 0xff }, { 22, 0x1b, 0xff },
+        { 23, 0x17, 0x04 }, { 24, 0x100, 0x80 }, { 25, 0x100, 0x40 }, { 26, 0x100, 0x0c }, { 27, 0x100, 0x02 },
+        { 28, 0x101, 0x01 },
+        /* not locked by anything */
+        { 0, 0x08, 0 }, { 0, 0x0a, 0 }, { 0, 0x0c, 0 }, { 0, 0x0e, 0 }, { 0, 0x12, 0 }, { 0, 0x13, 0 }, { 0, 0x14, 0 },
+        { 0, 0x18, 0 }, { 0, 0x1d, 0 }
+    };
+
+    for (unsigned i = 0; i < sizeof(locks) / sizeof(locks[0]); i++)
+        for (int bit = 21; bit <= 28; bit++) {
+            const int reg = locks[i].reg;
+            uint8_t   keep = 0;
+            uint8_t   old;
+            uint8_t   want;
+            uint8_t   got;
+
+            for (unsigned j = 0; j < sizeof(locks) / sizeof(locks[0]); j++)
+                if ((locks[j].reg == reg) && (locks[j].bit == bit))
+                    keep |= locks[j].keep;
+            vga_mode(1);
+            crtc(0x11, 0x0c); /* CR00-CR07 open */
+            ext(0x2c, 1u << bit);
+            if (reg == 0x100) {
+                old = in(0x3cc);
+                out(0x3c2, old ^ 0xce);
+                got  = in(0x3cc);
+                want = old ^ (0xce & ~keep);
+            } else if (reg == 0x101) {
+                out(0x3c4, 1);
+                old = in(0x3c5);
+                out(0x3c5, old ^ 0x0d);
+                got  = in(0x3c5);
+                want = old ^ (0x0d & ~keep);
+            } else {
+                old = crtc_in(reg);
+                crtc(reg, (uint8_t) ~old);
+                got  = crtc_in(reg);
+                want = (uint8_t) (~old & ~keep) | (old & keep);
+            }
+            CHECK(got == want, "lock bit %d, register %03x: %02x became %02x, expected %02x", bit, reg, old, got, want);
+            ext(0x2c, 0);
+            out(0x3c2, 0xef);
+        }
+    vga_mode(1);
+}
+
+static void
+test_vga_decode(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    vga_mode(1);
+    /* Bit 9: nothing at the PC's addresses; the ports at the I/O base stay. */
+    banshee_legacy_out(0x3ce, 0x08, m);
+    CHECK(banshee_legacy_in(0x3ce, m) == 0x08, "3CE reads %02x", banshee_legacy_in(0x3ce, m));
+    CHECK(find(0xa0000) != NULL, "no window at A0000h");
+    ext(0x28, 0x240);
+    CHECK(find(0xa0000) == NULL, "legacy decode off: the window is still there");
+    CHECK(banshee_legacy_in(0x3ce, m) == 0xff, "legacy decode off: 3CE reads %02x", banshee_legacy_in(0x3ce, m));
+    banshee_legacy_out(0x3ce, 0x05, m);
+    CHECK(banshee_ext_in(IOBASE + 0xce, m) == 0x08, "legacy decode off: a write to 3CE went through");
+    banshee_ext_out(IOBASE + 0xce, 0x06, m);
+    banshee_ext_out(IOBASE + 0xcf, 0x01, m);
+    CHECK(banshee_ext_in(IOBASE + 0xcf, m) == 0x01, "legacy decode off: GR06 through the I/O base reads %02x",
+          banshee_ext_in(IOBASE + 0xcf, m));
+    CHECK(find(0xa0000) == NULL, "legacy decode off: a GR06 write brought the window back");
+    ext(0x28, 0x40);
+    CHECK(find(0xa0000) != NULL, "legacy decode on again: no window");
+    gdc(6, 0x05);
+    /* Bit 0: the VGA is off everywhere. */
+    ext(0x28, 0x41);
+    CHECK(find(0xa0000) == NULL, "VGA disabled: the window is still there");
+    CHECK(banshee_ext_in(IOBASE + 0xcf, m) == 0xff, "VGA disabled: GR06 reads %02x", banshee_ext_in(IOBASE + 0xcf, m));
+    banshee_ext_out(IOBASE + 0xcf, 0x0d, m);
+    ext(0x28, 0x40);
+    CHECK(in(0x3cf) == 0x05, "VGA disabled: a write went through, GR06 reads %02x", in(0x3cf));
+    /* Bit 8: 3C3h bit 0 puts the VGA to sleep and wakes it. */
+    out(0x3c3, 0);
+    CHECK(find(0xa0000) != NULL, "3C3 without vgaInit0 bit 8 took the window away");
+    ext(0x28, 0x140);
+    out(0x3c3, 0);
+    CHECK(find(0xa0000) == NULL, "asleep: the window is still there");
+    CHECK(in(0x3cf) == 0xff, "asleep: GR06 reads %02x", in(0x3cf));
+    out(0x3cf, 0x0d);
+    out(0x3c3, 1);
+    CHECK(find(0xa0000) != NULL, "awake: no window");
+    CHECK(in(0x3cf) == 0x05, "awake: GR06 reads %02x", in(0x3cf));
+    /* Bits 6 and 10: CR1C reads the PCI configuration with both clear. */
+    ext(0x28, 0);
+    crtc(0x1c, 0x00);
+    CHECK(crtc_in(0x1c) == 0x1a, "CR1C, configuration byte 0: %02x", crtc_in(0x1c));
+    crtc(0x1c, 0x19);
+    CHECK(crtc_in(0x1c) == (IOBASE >> 8), "CR1C, configuration byte 19h: %02x", crtc_in(0x1c));
+    ext(0x28, 0x40);
+    CHECK(crtc_in(0x1c) == 0x19, "CR1C with the extensions on: %02x", crtc_in(0x1c));
+    ext(0x28, 0x400);
+    CHECK(crtc_in(0x1c) == 0x19, "CR1C with the read-back off: %02x", crtc_in(0x1c));
+    /* Bit 6: CR1A and CR1B count only with the extensions on. */
+    ext(0x28, 0x40);
+    crtc(0x1a, 0x01);
+    crtc(0x1b, 0x01);
+    {
+        const int ht = c->htotal;
+        const int vt = c->vtotal;
+
+        ext(0x28, 0x00);
+        CHECK(c->htotal == (ht - 0x100), "extensions off: total %d characters, %d with them", c->htotal, ht);
+        CHECK(c->vtotal == (vt - 0x400), "extensions off: total %d lines, %d with them", c->vtotal, vt);
+    }
+    /* PCI reset: both registers 0, the VGA answers. */
+    ext(0x28, 0x301);
+    ext(0x2c, 0x1fe00000);
+    banshee_reset(m);
+    CHECK(!ext_in(0x28) && !ext_in(0x2c), "after a reset vgaInit0 %08x, vgaInit1 %08x", ext_in(0x28), ext_in(0x2c));
+    CHECK(find(0xa0000) != NULL, "after a reset: no window");
+    ext(0x28, 0x40);
+    crtc(0x1a, 0);
+    crtc(0x1b, 0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -997,6 +1221,9 @@ main(int argc, char **argv)
             test_crtc_ext();
             test_cursor();
             test_status();
+            test_vga_base();
+            test_vga_locks();
+            test_vga_decode();
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
