@@ -582,9 +582,9 @@ compare_old(const char *what)
            clock; the old code's own line is longer (old-core bugs). */
         const double book = (double) o->htotal * 4.0 * o->clock;
 
-        CHECK(fabs(newline - book) <= (book * 0.002 + 2.0), "%s: line period %.0f, the book's %.0f", what, newline, book);
+        CHECK(fabs(newline - book) <= (book * 0.002 + 2.0), "%s: line period %.0f, expected %.0f", what, newline, book);
         if (fabs(newline - oldline) > (oldline * 0.002 + 2.0))
-            printf("note %s %s: the old code's line period is %.3f of the book's\n", card->name, what, oldline / book);
+            printf("note %s %s: the old code's line period is %.3f of the expected\n", card->name, what, oldline / book);
     } else
         CHECK(fabs(newline - oldline) <= (oldline * 0.002 + 2.0), "%s: line period %.0f, the old code %.0f (dot clock %.0f)", what, newline,
               oldline, c->dot_clock);
