@@ -920,6 +920,16 @@ s3_cpu_dest(s3_t *s3)
     return 1;
 }
 
+/* The V7 Mirage 801 and 805 keep the monitor settings in an EEPROM of 64 words, on the General
+   Output Port (CR5C bit 7 clock, bit 6 select, bit 4 data in) and a 3C8h read (bit 0 data out,
+   see s3_in()): how their BIOSes read word 0 at POST, for CR52 and CR41 bit 0. The BIOS sends the
+   93C46's 9-bit read command; the part's name is inferred from that. */
+static int
+s3_mirage_eeprom(const s3_t *s3)
+{
+    return (s3->card_type == S3_SPEA_MIRAGE_86C801) || (s3->card_type == S3_SPEA_MIRAGE_86C805);
+}
+
 static int
 s3_enable_fifo(s3_t *s3)
 {
@@ -4621,6 +4631,8 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                 case 0x5c:
                     if (s3->elsa_eeprom)
                         nmc93cxx_eeprom_write(s3->eeprom, !!(val & 0x80), !!(val & 0x40), !!(val & 0x10));
+                    else if (s3_mirage_eeprom(s3))
+                        nmc93cxx_eeprom_write(s3->eeprom, !!(val & 0x40), !!(val & 0x80), !!(val & 0x10));
 
                     if ((s3->card_type == S3_PHOENIX_VISION868) || (s3->card_type == S3_PHOENIX_VISION968) || (s3->card_type == S3_SPEA_MERCURY_P64V_RGB525)) {
                         /* The Phoenix Vision868/968 BIOSes, and the SPEA BIOS built on them,
@@ -4986,6 +4998,12 @@ s3_in(uint16_t addr, void *priv)
             /* CR55 bit 2 turns a 3C8h read into a General Input Port read, where
                the cards that drive DDC from the General Output Port read the lines
                back: SDA on bit 0, and SCL on bit 1 (miro) or bit 5 (Phoenix). */
+            if ((addr == 0x3c8) && (s3->card_type == S3_SPEA_MIRAGE_86C805) && (svga->crtc[0x5c] & 0x20)) {
+                /* The V7 Mirage VL: its settings EEPROM's data out. The BIOS reads it here with
+                   CR5C bit 5 set, and leaves CR55 and CR40 alone on the local bus (CR36 bit 1
+                   clear): the board's own select is inferred from that. */
+                return 0xfe | nmc93cxx_eeprom_read(s3->eeprom);
+            }
             if ((addr == 0x3c8) && (svga->crtc[0x55] & 0x04)) {
                 switch (s3->card_type) {
                     case S3_MIRO_TRIO64V:
@@ -4995,6 +5013,12 @@ s3_in(uint16_t addr, void *priv)
                     case S3_PHOENIX_VISION968:
                     case S3_SPEA_MERCURY_P64V_RGB525:
                         return 0xde | (i2c_gpio_get_scl(s3->i2c) << 5) | i2c_gpio_get_sda(s3->i2c);
+                    case S3_SPEA_MIRAGE_86C801:
+                        /* The settings EEPROM's data out (CR40 bit 1 enables the port with CR55's
+                           bit: 86C928 book 12.7). */
+                        if (svga->crtc[0x40] & 0x02)
+                            return 0xfe | nmc93cxx_eeprom_read(s3->eeprom);
+                        break;
                     default:
                         break;
                 }
@@ -14490,6 +14514,15 @@ s3_init(const device_t *info)
         params.type             = NMC_93C46_x16_64;
         params.default_content  = s3->eeprom_data;
         params.filename         = fn;
+        snprintf(fn, sizeof(fn), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name, s3->eeprom_inst);
+        s3->eeprom = device_add_inst_params(&nmc93cxx_device, s3->eeprom_inst, &params);
+    } else if (s3_mirage_eeprom(s3)) {
+        /* Blank: the BIOS then takes its default refresh rates. */
+        s3->eeprom_inst = device_get_instance();
+        memset(s3->eeprom_data, 0xff, sizeof(s3->eeprom_data));
+        params.type            = NMC_93C46_x16_64;
+        params.default_content = s3->eeprom_data;
+        params.filename        = fn;
         snprintf(fn, sizeof(fn), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name, s3->eeprom_inst);
         s3->eeprom = device_add_inst_params(&nmc93cxx_device, s3->eeprom_inst, &params);
     }
