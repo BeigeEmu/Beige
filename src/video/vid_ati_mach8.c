@@ -3814,7 +3814,7 @@ mach32_accel_timings(svga_t *svga)
         svga->clock_8514 /= 2.0;
     }
 
-    switch ((mach->shadow_set >> 8) & 0x03) { /*Per documentation*/
+    switch ((mach->shadow_set >> 8) & 0x03) {
         case 0x00:
             mach->accel.src_pitch = dev->pitch;
             mach->accel.dst_pitch = dev->pitch;
