@@ -639,6 +639,37 @@ test_underline(void)
     CHECK(px(c->act_x, c->act_y + 13) == px(c->act_x, c->act_y + 5), "row 1Fh of 16-row characters: no underline");
 }
 
+/* CR08: the preset row scan and the byte panning show from the next frame. */
+#define PRS_LIT(x, y) (px(c->act_x + (x), c->act_y + (y)) != makecol32(0, 0, 0))
+
+static void
+test_preset_row_scan(void)
+{
+    vgacore_t *c;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    set_dac(0x07, 42, 42, 42);
+    vgacore_write(0xb8000, 0x41, &sv);
+    vgacore_write(0xb8001, 0x07, &sv);
+    vgacore_write(0xb8002, 0x42, &sv);
+    vgacore_write(0xb8003, 0x07, &sv);
+    sv.vram[((0x41 * 32 + 5) << 2) | 2] = 0xff;
+    sv.vram[((0x42 * 32 + 7) << 2) | 2] = 0xff;
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x20);
+    run_frames(3);
+    CHECK(PRS_LIT(0, 5) && !PRS_LIT(0, 3) && PRS_LIT(9, 7), "text as set");
+    out(0x3d4, 0x08);
+    out(0x3d5, 0x02);
+    run_frames(2);
+    CHECK(PRS_LIT(0, 3) && !PRS_LIT(0, 5), "preset row scan 2");
+    out(0x3d5, 0x20);
+    run_frames(2);
+    CHECK(PRS_LIT(0, 7) && !PRS_LIT(0, 5), "byte panning 1");
+}
+
 /* The border colour other engines read from svga_t follows the DAC, its mask and its width. */
 static void
 test_overscan_colour(void)
@@ -3822,6 +3853,7 @@ main(void)
     test_status_and_irq();
     test_underline();
     test_overscan_colour();
+    test_preset_row_scan();
     test_retrace_end();
     test_catch_up();
     test_ega_mode10();
