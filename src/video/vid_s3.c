@@ -7299,6 +7299,17 @@ s3_core_irq(svga_t *svga, int out)
     s3_update_irqs(s3);
 }
 
+/* The CPU reaches the memory with Misc Output bit 1 (the VGA's RAM enable) clear when CR31 bit 3
+   maps it the enhanced way. Inferred from Orchid's 5.11 Windows driver for the 801: its 32K-colour
+   mode clears the bit and then writes the pointer's pattern through A0000h. */
+static int
+s3_core_mem_enabled(void *priv)
+{
+    const s3_t *s3 = (const s3_t *) priv;
+
+    return !!(s3->svga.crtc[0x31] & 0x08);
+}
+
 static void
 s3_core_init(s3_t *s3)
 {
@@ -7311,6 +7322,8 @@ s3_core_init(s3_t *s3)
     c = (vgacore_t *) svga->vgacore;
     if (s3->pci)
         c->irq_hook = s3_core_irq;
+    svga->ven_mem_enabled      = s3_core_mem_enabled;
+    svga->ven_mem_enabled_priv = s3;
     c->clock_hz    = s3_core_clock;
     c->timing_hook = s3_core_timing;
     c->pointer     = s3_core_pointer;
