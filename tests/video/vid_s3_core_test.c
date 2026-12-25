@@ -1909,10 +1909,18 @@ test_vga_port(void)
     if (s3->chip >= S3_86C928) {
         const uint8_t a = crtc_in(0x3a);
 
-        BOTH(set_timing(20, 40, 0); crtc(0x43, crtc_in(0x43) | 0x80); crtc(0x33, 0x20); crtc(0x3a, a & ~0x10));
+        double        line;
+
+        BOTH(set_timing(20, 40, 0); crtc(0x33, 0x20); crtc(0x3a, a & ~0x10));
         if (s3->ramdac_type == BT48X)
             BOTH(dac_rs(9, 0x12); dac_rs(8, 0x00)); /* the VGA port */
+        run_frames(1);
+        line = (double) (twin->svga.dispontime + twin->svga.dispofftime);
+        BOTH(crtc(0x43, crtc_in(0x43) | 0x80));
         run_frames(2);
+        if (s3->chip < S3_TRIO64V)
+            CHECK(fabs((double) (twin->svga.dispontime + twin->svga.dispofftime) / line - 2.0) < 0.01, "CR43 bit 7 with CR33 bit 5: the old code's line takes %.2f times as long, not 2",
+                  (double) (twin->svga.dispontime + twin->svga.dispofftime) / line);
         CHECK(c->act_w == 320, "CR43 bit 7 with CR33 bit 5: %d wide", c->act_w);
         if (s3->chip < S3_TRIO64V)
             CHECK(twin->svga.hdisp == 320, "CR43 bit 7 with CR33 bit 5: the old code %d wide", twin->svga.hdisp);

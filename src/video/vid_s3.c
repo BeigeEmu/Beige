@@ -6121,10 +6121,11 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                         case SC1502X: /*SC15025 RAMDAC*/
                             if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
                                 if (svga->dots_per_clock == 16) {
-                                    svga->dots_per_clock >>= 1;
-                                    svga->hdisp = (svga->hdisp << 1) / 3;
-                                    svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
-                                    svga->clock = (svga->clock * 4.0) / 3.0;
+                                    /* CR43 bit 7 has doubled the width already (ELSA's 112h on the
+                                       Winner 1000: 640 packed 24-bit pixels, 60 Hz). */
+                                    svga->hdisp /= 3;
+                                    svga->dots_per_clock /= 3;
+                                    svga->clock *= 2.0;
                                     if (svga->hdisp == 640)
                                         s3->width = 640;
                                 }
@@ -6346,6 +6347,7 @@ s3_recalctimings(svga_t *svga)
     s3_t *s3 = (s3_t *) svga->priv;
     int clk_sel = (svga->miscout >> 2) & 3;
     int enhanced_8bpp_modes = 0x00;
+    int twice               = 0;
 
     svga->hdisp = svga->hdisp_old;
 
@@ -6359,6 +6361,7 @@ s3_recalctimings(svga_t *svga)
             !(svga->crtc[0x3a] & 0x10)) {
             svga->dots_per_clock <<= 1;
             svga->hdisp <<= 1;
+            twice = 1;
         }
     } else {
         if (!svga->scrblank && svga->attr_palette_enable && (svga->crtc[0x43] & 0x80)) {
@@ -6436,6 +6439,8 @@ s3_recalctimings(svga_t *svga)
      * fallback while a mode change selects such an input. */
     if (dot_clock > 0.0)
         svga->clock = (cpuclock * (double) (1ULL << 32)) / dot_clock;
+    if (twice) /* 16 dots a character: the line takes twice as long */
+        svga->clock *= 2.0;
     if (s3_dclk_div2(s3))
         svga->clock *= 2.0;
 
