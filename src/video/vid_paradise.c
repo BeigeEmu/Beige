@@ -1022,9 +1022,10 @@ paradise_core_clock(svga_t *svga, int sel)
     return svga->getclock(dev->clk_sel ^ ((dev->type < WD90C30) ? 0x08 : 0x04), svga->clock_gen);
 }
 
-/* 512 KB on a WD90C30 is four 256K x 4 DRAMs, on the low half of its 32-bit
-   memory bus [Appendix B, figure 20]: with the 32-bit path (PR30 bit 5 clear)
-   maps 2 and 3 are not there. Its BIOS tells 512 KB from 1 MB by map 2. */
+/* 512 KB is one 256K x 16 memory (or four 256K x 4) on half the 32-bit memory
+   bus [WD90C30 Appendix B, figure 20; WD90C31A 3.2]: with the 32-bit path
+   (PR30 bit 5 clear) maps 2 and 3 are not there. The WD90C30, C31 and C33
+   BIOSes tell 512 KB from 1 MB by map 2. */
 static uint32_t
 paradise_core_half_bus(uint32_t a, void *priv)
 {
@@ -1065,7 +1066,7 @@ paradise_core_timing(svga_t *svga)
     c->ext.cursor_hi = c->ext.start_hi;
     c->ext.rows_x2   = (pr3 >> 2) & 1;
     c->ext.sload_ma  = 1;
-    if ((dev->type == WD90C30) && (dev->memory == 512) && !(svga->seqregs[0x10] & 0x20))
+    if ((dev->type >= WD90C30) && (dev->memory == 512) && !(svga->seqregs[0x10] & 0x20))
         c->ext.mem_map = paradise_core_half_bus;
 
     /* PR18: bit 10 of the vertical registers. */
@@ -2012,6 +2013,13 @@ paradise_wd90c31_standalone_init(const device_t *info)
     const char *rom       = device_get_bios_file(info, bios, 0);
 
     rom_init(&paradise->bios_rom, rom, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+
+    /* The BIOS's probe only tells 512 KB from 1 MB: a 256 KB board has its size
+       in the configuration byte the board's maker sets (119h bits 7-6, as PR1). */
+    if (paradise->core && !speedstar && (memory == 256) && (paradise->bios_rom.rom != NULL)) {
+        paradise->bios_rom.rom[0x0119] |= 0x40;
+        paradise->bios_rom.rom[0x7fff] -= 0x40; /* the checksum */
+    }
     return paradise;
 }
 

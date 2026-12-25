@@ -438,6 +438,8 @@ setup_regs(void)
     gdc(0x0f, 0x05);
     crtc(0x29, 0x85);
     seq(0x06, 0x48);
+    if (card->memory == 512)
+        seq(0x10, seq_in(0x10) | 0x20); /* PR30 bit 5: one 256K x 16 memory, a 16-bit path */
     gdc(0x0b, pr1_mem() | 0x04);
     gdc(0x0c, 0x02); /* VCLK2 */
     load_pal();
@@ -605,6 +607,17 @@ test_memory(void)
                                    0x8abcd, 0xc4321, 0xfffff, 0x100000, 0x12abcd, 0x1fffff };
 
     packed_regs();
+
+    /* The BIOSes' probe: with the 32-bit path (PR30 bit 5 clear) a 512 KB board has no maps 2 and 3. */
+    seq(0x10, seq_in(0x10) & ~0x20);
+    set_bank(0, 0);
+    wr(0xa0001, 0xaa, 1);
+    wr(0xa0002, 0x55, 1);
+    CHECK(rd(0xa0001) == 0xaa, "32-bit path, map 1: %02X", rd(0xa0001));
+    CHECK((rd(0xa0002) == 0x55) == (card->memory != 512), "32-bit path, map 2: %02X with %d KB", rd(0xa0002), card->memory);
+    if (card->memory == 512)
+        seq(0x10, seq_in(0x10) | 0x20);
+
     for (int k = 0; k < (int) (sizeof(at) / sizeof(at[0])); k++) {
         const uint32_t a = at[k];
 
