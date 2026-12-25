@@ -3490,6 +3490,13 @@ chips_69000_overlay_line(chips_69000_t *chips, uint32_t *p, uint32_t gfx_ma, int
                 c = chips_69000_overlay_mix(c, n, (mr[0x1f] & 0x40) ? 0x80 : v_frac);
             }
 
+            /* XR82 bit 2: the video goes through the palette (its gamma). */
+            if (chips->ext_regs[0x82] & 0x04) {
+                const uint32_t *pal = chips->svga.pallook;
+
+                c = (pal[(c >> 16) & 0xff] & 0xff0000) | (pal[(c >> 8) & 0xff] & 0x00ff00) | (pal[c & 0xff] & 0x0000ff);
+            }
+
             p[x] = c;
         }
     }
@@ -3802,7 +3809,12 @@ chips_core_timing(svga_t *svga)
             default:
                 break;
         }
-        c->ext.hicolor_lut = c->ext.hicolor && (xr[0x82] & 0x08);
+        /* XR82 bit 3: high colour through the palette. A 15/16 bpp field
+           indexes it widened by repeating its top bits, as the i740's: C&T's
+           Win98 driver 6.2.4 sets the bit and loads a 64-step ramp whose last
+           step is FCh-FFh, which F8h (white's red and blue as top bits
+           alone) falls short of. */
+        c->ext.hicolor_lut = (c->ext.hicolor && (xr[0x82] & 0x08)) ? 2 : 0;
 
         if (chips_core_panel(chips)) {
             const int w = (fr[0x20] | ((fr[0x25] & 0x0f) << 8)) + 1;
