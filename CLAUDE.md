@@ -4549,7 +4549,9 @@ v1aud-dos`, F8 ->
   3C8h names the next palette entry while one is read. `spare_disp` always: the VBIOS starts blanking at the last character
   of its 800x600 and 1024x768 modes. The panel path keeps its own frame, scaling, centring and DSTN simulation: the core
   draws the picture and `svga->panel_blit` (optional, in `blit_frame()`) puts it on the panel. The low resolution bits
-  (SR01 bit 3, AR10 bit 6) show doubled pixels, 640 wide. No vertical interrupt (`VGACORE_NO_IRQ`). Tests:
+  (SR01 bit 3, AR10 bit 6) show doubled pixels, 640 wide. No vertical interrupt (`VGACORE_NO_IRQ`). `ext.gfx_blink`: graphics
+  with AR10 bit 3 blink as on the old core (pixel bit 3 blinks where plane 3 is set or AR12 leaves it out), so mode Fh blinks;
+  only the NeoMagic sets it so far (the core's own way, on the other cards, makes plane 3 come and go: mode Fh stays still). Tests:
   NeoMagic.VgaCore, NeoMagic.VgaCore.OldCore. Report: `Reports\VGA core - NeoMagic 2026-12-25.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
