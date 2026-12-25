@@ -937,6 +937,21 @@ test_status(void)
         CHECK((ext_in(0x94) & 0x7ff) == ((uint32_t) vc & 0x7ff), "vidCurrentLine %u, the beam is on line %d", ext_in(0x94) & 0x7ff,
               vc);
     }
+    /* The status register's bit 6 (clear in the vertical retrace), with nobody reading 3DAh: Windows 2000's driver
+       waits for it. */
+    {
+        int in_vs = 0;
+        int bad   = 0;
+
+        for (int i = 0; i < c->vtotal; i++) {
+            const int vs = vgacore_vretrace(sv);
+
+            in_vs += vs;
+            bad += !(banshee_status(m) & 0x40) != vs;
+            run_lines(1);
+        }
+        CHECK((in_vs > 0) && !bad, "status bit 6 wrong on %d of %d lines (%d in the retrace)", bad, c->vtotal, in_vs);
+    }
     /* The vertical retrace interrupt: pciInit0 bit 18 with CR11 bit 5 clear; CR11 bit 4 clear acknowledges. */
     ext(0x04, ext_in(0x04) | (1 << 18));
     crtc(0x11, 0x1c);

@@ -2067,7 +2067,8 @@ banshee_status(banshee_t *banshee)
         ret |= (swap_count << 28);
     else
         ret |= (7 << 28);
-    if (!(svga->cgastat & 8))
+    /* The new core only works cgastat out when 3DAh is read. */
+    if (!(svga->vgacore ? vgacore_vretrace(&banshee->svga) : (svga->cgastat & 8)))
         ret |= 0x40;
 
     if (busy)
