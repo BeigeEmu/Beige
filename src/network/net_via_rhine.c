@@ -1710,23 +1710,23 @@ rhine_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
             rhine_mmio_update(dev);
             break;
         case 0x44:
-            if (dev->model->has_pm)
+            if (dev->model->has_pm) {
                 dev->pci_conf[0x44] = val & 0x03; /* power state */
-            else
+                network_set_wake(dev->nic, (dev->pci_conf[0x44] & 0x03) && (dev->pci_conf[0x45] & 0x01));
+            } else
                 dev->pci_conf[addr] = val;
             break;
         case 0x45:
-            if (dev->model->has_pm)
-            {
+            if (dev->model->has_pm) {
                 /* PME_En, and PME_Status, cleared by writing 1; enabling PME# with an
                    event still pending asserts it. */
                 const uint8_t old = dev->pci_conf[0x45];
 
                 dev->pci_conf[0x45] = (old & 0x80 & ~val) | (val & 0x01);
+                network_set_wake(dev->nic, (dev->pci_conf[0x44] & 0x03) && (dev->pci_conf[0x45] & 0x01));
                 if (!(old & 0x01) && (dev->pci_conf[0x45] == 0x81))
                     acpi_gpe_event(ACPI_GPE_GPI);
-            }
-            else
+            } else
                 dev->pci_conf[addr] = val;
             break;
         default:
@@ -1746,6 +1746,8 @@ rhine_pci_reset(rhine_t *dev)
 
     memset(dev->pci_conf, 0, sizeof(dev->pci_conf));
     dev->pci_conf[0x45] = pme;
+    if (dev->nic != NULL)
+        network_set_wake(dev->nic, 0);
     dev->pci_conf[0x00] = 0x06;
     dev->pci_conf[0x01] = 0x11;
     dev->pci_conf[0x02] = m->device_id & 0xFF;

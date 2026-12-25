@@ -2439,6 +2439,13 @@ eepro100_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
     }
 }
 
+/* Beige: in D1-D3 with PME_En, a packet can wake the machine. */
+static void
+eepro100_wake_armed(eepro100_t *s)
+{
+    network_set_wake(s->nic, s->info->power_management && (s->pci_conf[0xe0] & 0x03) && (s->pci_conf[0xe1] & 0x01));
+}
+
 static void
 eepro100_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -2525,6 +2532,10 @@ eepro100_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
         case 0x2e:
         case 0x2f:
             break;   /* Subsystem ID registers are read-only */
+        case 0xe0:
+            s->pci_conf[0xe0] = val;
+            eepro100_wake_armed(s);
+            break;
         case 0xe1:
             /* Beige: PMCSR bit 15, PME Status, clears on writing 1, and with
                it PMDR's; the rest is kept as written. */
@@ -2532,6 +2543,7 @@ eepro100_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
                 if (val & 0x80)
                     s->pmdr &= ~0x01;
                 s->pci_conf[0xe1] = (val & 0x7f) | (s->pci_conf[0xe1] & 0x80 & ~val);
+                eepro100_wake_armed(s);
             } else
                 s->pci_conf[addr & 0xFF] = val;
             break;
@@ -2691,6 +2703,7 @@ eepro100_reset(void *priv)
     nic_init_pci(s);
     e100_pci_reset(s, s->info);
     s->pci_conf[0xe1] |= pme;
+    eepro100_wake_armed(s);
 
     eepro100_phy_reset(s);
     eepro100_update_phy_link_status(s);

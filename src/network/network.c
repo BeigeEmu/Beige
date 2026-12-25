@@ -459,6 +459,17 @@ network_queue_clear(netqueue_t *queue)
     queue->tail = queue->head = 0;
 }
 
+uint32_t net_wake_armed;
+
+void
+network_set_wake(netcard_t *card, int armed)
+{
+    if (armed)
+        net_wake_armed |= 1u << card->card_num;
+    else
+        net_wake_armed &= ~(1u << card->card_num);
+}
+
 static void
 network_rx_queue(void *priv)
 {
@@ -646,6 +657,7 @@ network_attach(void *card_drv, uint8_t *mac, NETRXCB rx, NETSETLINKSTATE set_lin
 void
 netcard_close(netcard_t *card)
 {
+    network_set_wake(card, 0);
     timer_stop(&card->timer);
     card->host_drv.close(card->host_drv.priv);
 

@@ -37,8 +37,10 @@ wake_status(int len)
     rhine_write8(dev, 0xac, 0xff);
     rhine_write8(dev, 0xad, 0xff);
     cfg_w(0x44, 0x03);
+    CHECK(wake_armed);
     CHECK(rhine_receive(dev, frame, len) == 1);
     cfg_w(0x44, 0x00);
+    CHECK(!wake_armed);
     status = rhine_read8(dev, 0xa8) | (rhine_read8(dev, 0xa9) << 8);
     CHECK((gpe_events != before) == (status != 0));
     CHECK(((cfg(0x45) & 0x80) != 0) == (status != 0));

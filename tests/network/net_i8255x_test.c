@@ -86,6 +86,8 @@ void mem_mapping_set_addr(UNUSED(mem_mapping_t *m), UNUSED(uint32_t base), UNUSE
 static int gpe_events;
 static int pause_quanta;
 void acpi_gpe_event(UNUSED(int source)) { gpe_events++; } /* Beige: PME# */
+static int wake_armed;
+void network_set_wake(UNUSED(netcard_t *c), int armed) { wake_armed = armed; }
 void network_tx_pause(UNUSED(netcard_t *c), int quanta) { pause_quanta = quanta; }
 uint8_t random_generate(void) { return 0; }
 int device_get_config_mac(UNUSED(const char *s), UNUSED(int def)) { return 0x123456; }
@@ -615,6 +617,15 @@ test_wake_and_pause(void)
     nic->configuration[9]  = BIT(7);
     nic->configuration[21] = BIT(3);
     CHECK(wake_bits(frame, 64) == 0x21);
+
+    /* What keeps a sleeping machine running for the packet */
+    eepro100_pci_write(0, 0xe1, 1, 0x01, nic);
+    CHECK(!wake_armed);
+    eepro100_pci_write(0, 0xe0, 1, 0x03, nic);
+    CHECK(wake_armed);
+    eepro100_pci_write(0, 0xe1, 1, 0x00, nic);
+    CHECK(!wake_armed);
+    nic->pci_conf[0xe0] = 0x00;
 
     /* The link: always flagged, a wake-up only if configured. */
     nic->configuration[9] = 0;

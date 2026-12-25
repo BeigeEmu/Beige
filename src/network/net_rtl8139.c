@@ -3594,6 +3594,7 @@ rtl8139_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
         case 0x54:
             if (RTL8139_PM_ON(s)) {
                 s->pmcsr = (s->pmcsr & ~0x0003) | (val & 0x03);
+                network_set_wake(s->nic, (s->pmcsr & 0x0003) && (s->pmcsr & 0x0100));
                 /* The BARs open or close with the power state. */
                 rtl8139_pci_write(0, 0x04, 1, s->pci_conf[0x04], priv);
             }
@@ -3605,6 +3606,7 @@ rtl8139_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
                 if (val & 0x80)
                     s->pmcsr &= ~0x8000;
                 s->pmcsr = (s->pmcsr & ~0x0100) | ((val & 0x01) << 8);
+                network_set_wake(s->nic, (s->pmcsr & 0x0003) && (s->pmcsr & 0x0100));
                 /* Enabled with an event still pending: PME# is asserted now. */
                 if (!(old & 0x0100) && ((s->pmcsr & 0x8100) == 0x8100))
                     acpi_gpe_event(ACPI_GPE_GPI);
@@ -3627,6 +3629,7 @@ rtl8139_pci_reset(void *priv)
     /* Beige: back to D0. The PME bits have auxiliary power and stay, unless
        Config5 says that a PCI reset clears PME_Status. */
     s->pmcsr &= 0x8100;
+    network_set_wake(s->nic, 0);
     if (s->Config5 & Cfg5_PME_STS)
         s->pmcsr &= ~0x8000;
     memset(s->wake_regs, 0, sizeof(s->wake_regs));

@@ -42,6 +42,8 @@ void mem_mapping_set_addr(UNUSED(mem_mapping_t *m), UNUSED(uint32_t base), UNUSE
 void timer_enable(pc_timer_t *t) { t->flags |= TIMER_ENABLED; }
 void timer_disable(pc_timer_t *t) { t->flags &= ~TIMER_ENABLED; }
 void timer_add(pc_timer_t *t, void (*callback)(void *priv), void *priv, UNUSED(int start_timer)) { memset(t, 0, sizeof(*t)); t->callback = callback; t->priv = priv; }
+static int wake_armed;
+void network_set_wake(UNUSED(netcard_t *c), int armed) { wake_armed = armed; }
 int network_rx_put(UNUSED(netcard_t *c), UNUSED(uint8_t *buf), UNUSED(int len)) { return 1; }
 void timer_stop(pc_timer_t *t) { t->flags &= ~TIMER_ENABLED; }
 void timer_on_auto(UNUSED(pc_timer_t *t), UNUSED(double period)) { }

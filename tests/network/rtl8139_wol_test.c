@@ -125,6 +125,7 @@ test_capability(void)
     CHECK(io_mapped);
     cfg_w(0x54, 0x03);
     CHECK(cfg(0x54) == 0x03);
+    CHECK(wake_armed == (cfg(0x55) & 0x01));
     CHECK(!io_mapped); /* only configuration space in D3 */
     cfg_w(0x54, 0x00);
     CHECK(io_mapped);
