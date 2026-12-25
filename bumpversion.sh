@@ -28,7 +28,7 @@ shift
 
 if [ -z "${romversion}" ]; then
 	# Get the latest ROM release from the GitHub API.
-	romversion=$(curl --silent "https://api.github.com/repos/Xeon3D/roms/releases/latest" |
+	romversion=$(curl --silent "https://api.github.com/repos/BeigeEmu/Beige-romset/releases/latest" |
 		grep '"tag_name":' |
 		sed -E 's/.*"v([^"]+)".*/\1/')
 fi
@@ -67,7 +67,7 @@ patch_file() {
 patch_file VERSION 's/^(\s*VERSION ).+/\1'"$newversion"'/' CMakeLists.txt
 patch_file version-string 's/(^\s*"version-string"\s*:\s*")[^"]+/\1'"$newversion"'/' vcpkg.json
 patch_file Version 's/(Version:\s+)[0-9].+/\1'"$newversion"'/' src/unix/assets/*.spec
-patch_file '%global romver' 's/(^%global\ romver\s+)[^\s]+/\1'"$romversion"'/' src/unix/assets/*.spec
+[ -n "$romversion" ] && patch_file '%global romver' 's/(^%global\ romver\s+)[^\s]+/\1'"$romversion"'/' src/unix/assets/*.spec
 patch_file 'changelog version' 's/(^[*]\s.*>\s+)[0-9].+/\1'"$newversion"-1'/' src/unix/assets/*.spec
 patch_file 'changelog date' 's/(^[*]\s)[a-zA-Z]{3}\s[a-zA-Z]{3}\s[0-9]{2}\s[0-9]{4}/\1'"$(pretty_date)"'/' src/unix/assets/*.spec
 patch_file release 's/(<release version=")[^"]+(" date=")[^"]+/\1'"$newversion"'\2'"$(date +%Y-%m-%d)"'/' src/unix/assets/*.metainfo.xml

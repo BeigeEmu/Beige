@@ -2,9 +2,10 @@
 
 A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
 
-- Its repository is `BeigeEmu/Beige` (remote `origin`, the only one; private). It and the ROM set's
-  `Beige-roms` moved from the owner's account (`Xeon3D/...`) to the BeigeEmu organization on 2026-11-04;
-  older notes and commits still say `Xeon3D/Beige`. The users' ROM set `Xeon3D/roms` did not move.
+- Its repository is `BeigeEmu/Beige` (remote `origin`; public since 2026-12-25, when it was
+  created anew: commit IDs in older notes may not exist in it). It and the working ROM set
+  `Beige-roms` (private) moved from the owner's account (`Xeon3D/...`) to the BeigeEmu organization on 2026-11-04;
+  older notes and commits still say `Xeon3D/Beige`. The users' ROM set is `BeigeEmu/Beige-romset` (public).
 - Every "86Box" became "Beige" on 2026-10-30 -- names, paths (`src/include/beige/`), `beige.cfg`
   (an old `86box.cfg` is not read), guest-visible hardware IDs (`BEIGE` disks, CD-ROMs...), the exe
   `Beige.exe` -- but for copyright lines and credit to 86Box. Upstream is no longer merged
@@ -240,7 +241,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   the card's section. Verified in Win98 (NET3C562.INF + MDMGATEW.INF, ping, ATI over ReadFile); caveat:
   Windows tends to give its modem COM4 at 2E8h, which the S3 cards' 8514/A register shadows
   (`vid_s3.c`, as on real hardware) -- reads come back 00h; move the modem's I/O in Device
-  Manager; see `Docs/Markdown/mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
+  Manager; see `F:\Claude\Beige\Docs\Markdown\mfchandoff.md`. Hayes Accura 56K PC Card (`pccard_accura56k.c`): a V.90
   data/fax modem, single function -- a detached 16550 with the modem engine on it
   (`char_modem_attach()`), COR/CCSR at 200h (index 0 memory-only, any other I/O; the UART decodes
   A2-A0), CIS (`pccard_cis_accura56k()`): FUNCID serial, COM1-COM4 on ten lines (indexes 1-4) or
@@ -1059,7 +1060,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   it waits for SCL high). Win98 SE's fall back to VGA after ATI2DRAE.DRV's Enable no longer happens (2026-12-25, 4.13.1.2655 and
   the Rage XL's 4.12.2647). A full-screen DOS box under ATI's
   4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
-  the desktop into the VGA memory (traced, open: `Docs/Markdown/bugfix.md`). Not
+  the desktop into the VGA memory (traced, open: `F:\Claude\Beige\Docs\Markdown\bugfix.md`). Not
   exercised by any guest: the GUI/system bus master. Boards and clocks (2026-12-25): the Rage II+DVD All-in-Wonder's PLL runs from
   28.636 MHz (`AIW_PLL_REF_HZ`; its BIOS divides by 66, the others 14.318 by 33); from the CT on the VGA's clock
   select 0/1 is 25.175/28.322 MHz (`mach64_core_clock()`); the small apertures answer FFh past the memory
@@ -1894,7 +1895,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   before deleting the rig (if `unmount` hangs, end its `userlandfs_server sshfs`). beta6 can lose pages of a file
   while it is written (zeros, no error but "Resource busy" in the syslog): `haiku-vm-build.sh` watches for it and
   builds those files again. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
-  only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
+  only on a Haiku rebuilt with `F:\Claude\Beige\Docs\doc\haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
   and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; releases: `tools/haiku-release.sh`); `tools/haiku-package.sh`
   runs inside it. Icon: `src/haiku/Beige.rdef`, traced from the 32x32 PNG by `src/haiku/png2hvif.py`.
@@ -1913,7 +1914,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   COPYING) and writes `BUILD.txt` (build number, commit).
   A release build: `NEXT_RELEASE=1 cmake --build build-static` -- the title bar reads
   "Beige v0.3". It is read from the environment on every build, so the next build without it
-  is a development build again. A release (owner, 2026-12-22; `Docs/Markdown/RELEASING.md` is the runbook, follow it
+  is a development build again. A release (owner, 2026-12-22; `F:\Claude\Beige\Docs\Markdown\RELEASING.md` is the runbook, follow it
   whenever the owner asks for a release): `tools/release.sh prepare|check|build|publish N`. It tags `release-N` and
   `v<version>` (what development builds count from), pushes them with `master` (only when the owner
   says so), and builds side by side: `.github/workflows/release.yml` -- the only workflow, started by hand (owner,
@@ -1934,7 +1935,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   checkout as it is, uncommitted changes included (`git add` new files first). The code goes as a git bundle: nothing
   goes to GitHub. The server keeps a worktree per label (`Worktrees\srv-<label>`), so the next build is incremental;
   `-r` removes it, `-c` builds from nothing, `-g` uses the gate for parallel builds, `-l` names the build.
-  `tools/build-on-server-job.sh` is the server's half. BeigeEmu/Beige has no self-hosted runners since that day.
+  `tools/build-on-server-job.sh` is the server's half. No BeigeEmu repository uses self-hosted runners (Beige since that day, Beige ISP since 2026-12-25).
 - Datasheet "shared gaps" (2026-11-02; `F:\Claude\Beige\Info\Datasheet review - Beige.md`). New
   options, all off/old behaviour by default: `[Machine] cpu_pentium_f00f` (LOCK CMPXCHG8B reg hangs
   the bus, `cpu_bus_hung`; Intel Pentium/MMX/OverDrives only), the serial mice's "pnp" (PnP COM ID,
@@ -2580,7 +2581,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     interleaved video port, on a real card too: the emulation is left as it is), and the
     SB16 records only the host's input, so the TV sound is not in the AVI. ATI-TV 5.2 refuses the 4.12 driver.
   - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
-    `doc/hardware/ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
+    `F:\Claude\Beige\Docs\doc\hardware\ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
     `rage128_t` (`board_read/write`, `board_xstrap` = CONFIG_XSTRAP bit 12, `board_irq`, `cap_flip_buf`,
     `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
     `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
@@ -4647,6 +4648,8 @@ v1aud-dos`, F8 ->
 The workspace is `F:\Claude\Beige`; this repository is checked out in `F:\Claude\Beige\Github`.
 The owner's ground rules, `F:\Claude\Beige\Instructions\ground-rules.md`, take precedence over
 anything here. Beside the repository:
+- `Docs\` holds the working notes (`Markdown\`: NEXT-ADDITIONS, RELEASING, handoffs) and the hardware and
+  specification documents (`doc\`), which left the repository on 2026-12-25. Neither they nor ROMs go back into it.
 - `Rigs\` holds the owner's test rigs, one folder per machine; `Work-Rigs\` the rigs made for a
   piece of work under way (emptied after Release 0.2; test programs and test disks the work rigs
   held are kept in `Test-Programs\`, under their old `Work-Rigs\` paths). New rigs are made from `Source Images\` (disk images, a `Beige.cfg` and

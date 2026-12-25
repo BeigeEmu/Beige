@@ -48,14 +48,14 @@ What Beige has that 86Box doesn't
 | **Arcade** | funworld Photo Play, Merit Megatouch XL/MAXX and Midway Dolphin (TouchMaster II) I/O boards |
 | **Everything else** | Beige Guest Tools for Windows 3.x to 2000: mouse without capture, shared clipboard, files dragged both ways<br>Every setting in the machine's own `beige.cfg`, and a custom BIOS per machine<br>A debug command file to drive and inspect a running machine<br>BeigeBIOS, which identifies BIOS images and boots them |
 
-Each addition, with its status and known bugs, is listed in **[NEXT-ADDITIONS.md](Docs/Markdown/NEXT-ADDITIONS.md)**.
+What each release added is on the [What's new](https://beigeemu.github.io/whats-new.html) page.
 
 Getting Beige
 -------------
 
 Builds are on the [releases page](https://github.com/BeigeEmu/Beige/releases): Windows x64, with Linux and macOS builds to follow. The Windows build is static: one `Beige.exe`, no DLLs.
 
-The ROMs are not included: get [Xeon3D/roms](https://github.com/Xeon3D/roms) and put it in a folder named `roms` next to the program.
+The ROMs are not included: get [the Beige ROM set](https://github.com/BeigeEmu/Beige-romset) and put it in a folder named `roms` next to the program.
 
 Building Beige
 --------------

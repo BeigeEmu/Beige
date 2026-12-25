@@ -104,7 +104,7 @@ Beige $version for Haiku $arch, $ui
 Built from commit $commit (https://github.com/BeigeEmu/Beige).
 
 Beige needs its ROM set, which isn't included. Get it from
-https://github.com/Xeon3D/roms and put the files in
+https://github.com/BeigeEmu/Beige-romset and put the files in
 
     ~/config/non-packaged/data/Beige/roms
 

@@ -1,7 +1,6 @@
 name: Regression tests
 
-# Beige: started by hand only (Actions > Regression tests > Run workflow); the repository is
-# private and every run costs minutes.
+# Beige: started by hand only (Actions > Regression tests > Run workflow).
 on:
   workflow_dispatch:
 

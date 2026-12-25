@@ -7,7 +7,7 @@
 # The lock is a directory (mkdir is atomic) in the shared notes folder holding
 # a file "owner" with "NAME VM since". A lock older than 45 minutes whose VM
 # is not running any more is considered stale and taken over.
-L="C:/Users/owner/AppData/Roaming/Claude/side-session-notes/local_76d07661-93a5-449d-b186-1ce851f4f0b5/VM-LOCK"
+L="${VMLOCK_DIR:?set it to a folder every session can reach}/VM-LOCK"
 running() { powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \"Name='Beige.exe'\" | Where-Object { \$_.CommandLine -like '*$1*' } | Measure-Object).Count" | tr -d '\r'; }
 case "$1" in
 acquire)

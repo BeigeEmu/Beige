@@ -1,5 +1,5 @@
 #!/bin/bash
-# A Beige release, step by step (Docs/Markdown/RELEASING.md has the whole story).
+# A Beige release, step by step (the owner's RELEASING.md has the whole story).
 #
 #   tools/release.sh prepare N          write version N in CMakeLists.txt and the website
 #   tools/release.sh check N            what is still missing; changes nothing
@@ -24,6 +24,7 @@ tag=release-$N
 main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 dir=$main/../Versions/Release-$N
 notes=$dir/Release-notes-$N.md
+additions=$main/../Docs/Markdown/NEXT-ADDITIONS.md  # the owner's notes, outside the repository
 packages=(
     "Beige-Windows-64-Release-$N.zip"
     "Beige-Linux-x86_64-Release-$N.AppImage"
@@ -57,7 +58,7 @@ check() {
     [ "$(git branch --show-current)" = master ] && ok "on master" || miss "not on master"
     grep -q "id=\"v$N\"" website/whats-new.html && ok "What's new has $N" || miss "website/whats-new.html has no article for $N"
     grep -q "What's new in $N<" website/index.html && ok "the home page says $N" || miss "website/index.html does not say $N"
-    grep -q "Release $N" Docs/Markdown/NEXT-ADDITIONS.md && ok "NEXT-ADDITIONS.md has $N" || miss "Docs/Markdown/NEXT-ADDITIONS.md does not mention Release $N"
+    grep -q "Release $N" "$additions" && ok "NEXT-ADDITIONS.md has $N" || miss "$additions does not mention Release $N"
     [ -s "$notes" ] && ok "release notes" || miss "release notes: $notes"
     if [ "${1:-build}" = build ]; then
         [ "$(draft)" != false ] && ok "$tag is not published yet" || miss "$tag is published already"

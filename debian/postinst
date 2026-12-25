@@ -20,8 +20,8 @@ set -e
 
 case "$1" in
     configure)
-        echo You need ROM files in order to use Beige. These can be obtained from https://github.com/Xeon3D/roms
-        echo You can put the roms folder in, for example, /usr/share/Xeon3D/roms or \~/.local/share/Xeon3D/roms
+        echo You need ROM files in order to use Beige. These can be obtained from https://github.com/BeigeEmu/Beige-romset
+        echo You can put the roms folder in, for example, /usr/share/Beige/roms or \~/.local/share/Beige/roms
     ;;
 
     abort-upgrade|abort-remove|abort-deconfigure)

@@ -1361,7 +1361,7 @@ nv4_force_redraw(void *priv)
 /* One device per chip and bus, as the RIVA 128 has; the board is its
    "bios" option, whose values are the names the boards had as devices of
    their own (vid_table.c moves old configurations over). The BIOSes are
-   in roms/video/nvidia/nv4 (Xeon3D/roms). */
+   in roms/video/nvidia/nv4 (BeigeEmu/Beige-romset). */
 static const nv4_board_t board_nv4_erazor2_pci = { .name = "nv4_erazor2_pci", .rom_path = "roms/video/nvidia/nv4/elsa_erazor_ii_pci_2.03.01.rom", .device_id = NV4_PCI_DEVICE_TNT, .chip = NV4_CHIP_TNT, .revision = 0x04, .crystal_14m = 1 };
 static const nv4_board_t board_nv4_erazor2_agp_203 = { .name = "nv4_erazor2_agp_203", .rom_path = "roms/video/nvidia/nv4/ER220300.ATN", .device_id = NV4_PCI_DEVICE_TNT, .chip = NV4_CHIP_TNT, .revision = 0x04, .crystal_14m = 1, .sgram = 1 };
 static const nv4_board_t board_nv4_erazor2_agp = { .name = "nv4_erazor2_agp", .rom_path = "roms/video/nvidia/nv4/elsa_erazor_ii_agp_2.05.00.rom", .device_id = NV4_PCI_DEVICE_TNT, .chip = NV4_CHIP_TNT, .revision = 0x04, .crystal_14m = 1 };
