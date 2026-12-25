@@ -4266,8 +4266,8 @@ v1aud-dos`, F8 ->
   code has them swapped). `FAST_HI` draws unpanned high colour; `line_flags()` counts the cursor's blink in text only.
   Report: `Reports\VGA core - Tseng ET4000AX and ATI 28800 2026-12-19.md`.
   2026-12-19 (branch `vga-wd-oak`): Western Digital PVGA1A, WD90C11, WD90C20, WD90C30 (`paradise_core_*`) and Oak OTI-037C, 067,
-  077, 087 ISA/VLB (`oti_core_*`), boards' on-board versions included, on the core. WD90C31/C33 and the Viper VLB have drawing
-  engines and stay on the old code, so functions shared with them serve both. WD's memory organizations (PR1 bits 7-6, PR16) are
+  077, 087 ISA/VLB (`oti_core_*`), boards' on-board versions included, on the core. The WD90C31/C33 followed on 2026-12-25
+  (branch `vga-wd90c3x`). WD's memory organizations (PR1 bits 7-6, PR16) are
   `ext.mem_org` (`VGACORE_ORG_*`: `org_maddr()`, `org_chain4()`, `org_oddeven()`); with one, SR04 bit 1 clear drops A14-A15 only, as the
   OEM BIOSes size memory through PR0A in that state. For every VGA on the core: CR15/CR16 hold the line minus 1 (EGA does not), and a
   frame shorter than 2 ms is not shown (a CRTC with all registers 0 made 300,000 a second). The OTI-087's clocks 0Ah/0Dh are 78/72 MHz
@@ -4520,6 +4520,17 @@ v1aud-dos`, F8 ->
   reads step the core's DAC address back and on again. Old-core bug: VESA 105h (1024x768 interlaced) black below line 512.
   Windows 98 SE with Weitek's p9x00 2.24 at 800x600x8/32 and 1024x768x16 the same on both cores. Tests: P9100.VgaCore,
   P9100.VgaCore.OldCore. Report: `Reports\VGA core - Weitek P9100 2026-12-22.md`.
+  2026-12-25 (branch `vga-wd90c3x`): the Western Digital WD90C31 (with its SpeedStar 24X BIOS and the Sensation!'s on-board
+  one) and WD90C33 (ISA, VLB, the TriGem 486G's on-board one) on the core (`paradise_core_*`; the engines in `vid_wd90c31.c`,
+  `vid_wd90c33.c`). The display, the CPU and the drawing engine share one address rule, exported as `vgacore_org_addr()`; the
+  engines address memory through it and mark what they change with `vgacore_mark()`. New core options: `ext.org_a16` (word mode's A16 to
+  MA0), `ext.ma_19` (the C33's second megabyte), and `ext.packed` with a WD organization (the C33's doublewords are linear).
+  Both pointers are the core's `pointer` hook, latched per frame. PR18's bits lock with PR3/CR11, PR20 unlocks on X1X01XXX.
+  PR11 bits 7-4 are straps: F0h on ISA, 70h on the local bus and on board (bit 7 low = local bus; the C33 BIOS then drives
+  2DF1h). With the ISA straps the C33 BIOS picks its 72 Hz tables where the old code gave 60/70 Hz. 512 KB sits on half the bus
+  (`paradise_core_half_bus()`: maps 2 and 3 empty on the 32-bit path; the BIOSes size memory by it), and a 256 KB C31 says so
+  in its BIOS's configuration byte (119h, patched at init). Tests: WD90C3x.VgaCore, WD90C3x.VgaCore.OldCore. Report:
+  `Reports\VGA core - WD90C31 and WD90C33 2026-12-25.md`.
   2026-12-23 (branch `vga-matrox`): the Matrox cards on the core. The Mystique family (Millennium 2064W, Mystique
   1064SG/220, Millennium II 2164W, G100, G200; `vid_mga_core.c`, included by `vid_mga.c`) and the DUBIC-less boards (Ultima,
   Ultima Plus = Atlas/Athena: `vid_mga_athena_core.c`; Impression Plus, PC-9821A-E11: `vid_mga_impression_core.c`; their
