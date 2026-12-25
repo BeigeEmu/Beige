@@ -96,7 +96,8 @@ typedef struct i81x_t {
     mem_mapping_t mmio_mapping;
     mem_mapping_t lm_mapping; /* Beige: the A0000h window on the display cache */
     uint8_t      *lm;         /* the 82810-DC100's 4 MB display cache, else NULL */
-    int           lm_window;
+    mem_mapping_t reg_mapping; /* Beige: the A0000h window on the registers */
+    int           lm_window;   /* what A0000h shows: 0 the VGA buffer, 1 the display cache, 2 the registers */
 
     uint32_t gtt[I81X_GTT_N];
     uint8_t *gtt_ram; /* the enabled table in guest RAM (NULL: only the copy above) */
@@ -613,9 +614,63 @@ i81x_lm_writel(uint32_t addr, uint32_t val, void *priv)
     i81x_lm_writew(addr + 2, val >> 16, priv);
 }
 
+static uint8_t  i81x_mmio_readb(uint32_t addr, void *priv);
+static uint16_t i81x_mmio_readw(uint32_t addr, void *priv);
+static uint32_t i81x_mmio_readl(uint32_t addr, void *priv);
+static void     i81x_mmio_writeb(uint32_t addr, uint8_t val, void *priv);
+static void     i81x_mmio_writew(uint32_t addr, uint16_t val, void *priv);
+static void     i81x_mmio_writel(uint32_t addr, uint32_t val, void *priv);
+
+/* The memory-mapped registers through A0000h-AFFFFh (PRM 9.3.11 and 9.3.12):
+   paging (GR10 bit 0) with Memory Map selected (bit 3); GR11 picks the 64 KB
+   page. Intel's Windows 95 retail driver reaches every register this way
+   (GR10 = 09h). */
+static uint32_t
+i81x_reg_addr(const i81x_t *dev, uint32_t addr)
+{
+    return ((dev->svga.gdcreg[0x11] << 16) | (addr & 0xffff)) & (I81X_MMIO_SIZE - 1);
+}
+
+static uint8_t
+i81x_reg_readb(uint32_t addr, void *priv)
+{
+    return i81x_mmio_readb(i81x_reg_addr((i81x_t *) priv, addr), priv);
+}
+
+static uint16_t
+i81x_reg_readw(uint32_t addr, void *priv)
+{
+    return i81x_mmio_readw(i81x_reg_addr((i81x_t *) priv, addr), priv);
+}
+
+static uint32_t
+i81x_reg_readl(uint32_t addr, void *priv)
+{
+    return i81x_mmio_readl(i81x_reg_addr((i81x_t *) priv, addr), priv);
+}
+
+static void
+i81x_reg_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    i81x_mmio_writeb(i81x_reg_addr((i81x_t *) priv, addr), val, priv);
+}
+
+static void
+i81x_reg_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    i81x_mmio_writew(i81x_reg_addr((i81x_t *) priv, addr), val, priv);
+}
+
+static void
+i81x_reg_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    i81x_mmio_writel(i81x_reg_addr((i81x_t *) priv, addr), val, priv);
+}
+
 static void i81x_update_mappings(i81x_t *dev);
 
-/* Whether the window is open: DRT bit 0 set and GR10 mapping local memory.
+/* What the window shows. The registers: GR10 bits 0 and 3. The display cache:
+   DRT bit 0 set and GR10 mapping local memory.
    It opens whether or not a cache is fitted: the BIOS sets DP, then writes
    and reads the cache through it (290676 3.7), and on a board without one
    (the 82810E's is optional, 290676 1.5) that test must fail rather than
@@ -624,7 +679,8 @@ static void
 i81x_lm_window_update(i81x_t *dev)
 {
     const uint8_t gr10 = dev->svga.gdcreg[0x10];
-    const int     on   = (dev->drt & 0x01) && ((gr10 & 0x19) == 0x11) && (gr10 & 0x06);
+    const int     lm   = (dev->drt & 0x01) && ((gr10 & 0x19) == 0x11) && (gr10 & 0x06);
+    const int     on   = ((gr10 & 0x09) == 0x09) ? 2 : lm;
 
     if (on != dev->lm_window) {
         dev->lm_window = on;
@@ -3578,12 +3634,13 @@ i81x_update_mappings(i81x_t *dev)
         io_sethandler(0x03b0, 0x000c, i81x_in, NULL, NULL, i81x_out, NULL, NULL, dev);
     }
 
+    mem_mapping_disable(&dev->lm_mapping);
+    mem_mapping_disable(&dev->reg_mapping);
     if (on && (cmd & PCI_COMMAND_MEM) && dev->lm_window) {
-        /* The display cache's window takes A0000h-AFFFFh from the VGA. */
+        /* The window takes A0000h-AFFFFh from the VGA. */
         mem_mapping_disable(&svga->mapping);
-        mem_mapping_set_addr(&dev->lm_mapping, 0x000a0000, 0x00010000);
-    } else
-        mem_mapping_disable(&dev->lm_mapping);
+        mem_mapping_set_addr((dev->lm_window == 2) ? &dev->reg_mapping : &dev->lm_mapping, 0x000a0000, 0x00010000);
+    }
 
     if (on && (cmd & PCI_COMMAND_MEM)) {
         if (!dev->lm_window)
@@ -3869,6 +3926,9 @@ i81x_init(const device_t *info)
     mem_mapping_add(&dev->lm_mapping, 0, 0, i81x_lm_readb, i81x_lm_readw, i81x_lm_readl,
                     i81x_lm_writeb, i81x_lm_writew, i81x_lm_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
     mem_mapping_disable(&dev->lm_mapping);
+    mem_mapping_add(&dev->reg_mapping, 0, 0, i81x_reg_readb, i81x_reg_readw, i81x_reg_readl,
+                    i81x_reg_writeb, i81x_reg_writew, i81x_reg_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_disable(&dev->reg_mapping);
 
     dev->i2c = i2c_gpio_init("ddc_i81x");
     dev->ddc = ddc_init(i2c_gpio_get_bus(dev->i2c));

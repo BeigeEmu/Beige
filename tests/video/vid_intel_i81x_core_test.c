@@ -886,6 +886,23 @@ test_banks(void)
     seq(4, 0x0e);
     gdc(5, 0x40);
 
+    /* The registers' window (GR10 = 09h, GR11 the 64 KB page), as Intel's Windows 95 retail driver uses it. */
+    {
+        const uint32_t keep = mmio_in(0x70080);
+
+        gdc(0x11, 0x07);
+        gdc(0x10, 0x09);
+        wr(0xa0080, 0x00001010, 4);
+        CHECK(rd(0xa0080, 4) == 0x1010, "the registers' window reads %08X", rd(0xa0080, 4));
+        CHECK(mmio_in(0x70080) == 0x1010, "register 70080h is %08X after a write through A0000h", mmio_in(0x70080));
+        gdc(0x11, 0x00);
+        CHECK(rd(0xa2020, 4) == (GTT_BASE | 1), "page 0 reads PGTBL_CTL as %08X", rd(0xa2020, 4));
+        gdc(0x10, 0x00);
+        mmio(0x70080, keep);
+        wr(0xa0010, 0x3b, 1);
+        CHECK(ram[STOLEN + 0x10] == 0x3b, "the window back from the registers: %02X", ram[STOLEN + 0x10]);
+    }
+
     /* The display cache's window. */
     mmio(0x03000, 0x01);
     gdc(0x11, 0x02);
