@@ -6122,12 +6122,11 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                             if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
                                 if (svga->dots_per_clock == 16) {
                                     /* CR43 bit 7 has doubled the width already (ELSA's 112h on the
-                                       Winner 1000: 640 packed 24-bit pixels, 60 Hz). */
+                                       Winner 1000: 640 packed 24-bit pixels, 60 Hz, 2048 bytes a line, so
+                                       CR50's engine width stays). */
                                     svga->hdisp /= 3;
                                     svga->dots_per_clock /= 3;
                                     svga->clock *= 2.0;
-                                    if (svga->hdisp == 640)
-                                        s3->width = 640;
                                 }
                             } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
                                 svga->hdisp = (svga->hdisp << 1) / 3;
