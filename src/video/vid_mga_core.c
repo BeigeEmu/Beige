@@ -144,10 +144,12 @@ mystique_core_timing(svga_t *svga)
     c->ext.gfx     = 1;
     c->ext.no_pas  = 1;
     c->ext.fb_rep  = (cr[0x09] & 0x1f) + 1;
-    /* "When the vertical counter reaches the line compare value, the memory address counter is reset to
-       0. ... This register is used to create a split screen", in VGA and MGA modes alike (CRTC18: 2064W,
-       1064SG, 2164W, G100, G200). */
-    c->ext.fb_split = 1;
+    /* The memory address counter goes back to 0 when the vertical counter meets the line compare value,
+       for a split screen, in VGA and MGA modes alike (CRTC18: 2064W, 1064SG, 2164W, G100, G200). Not
+       with a line compare of 0: the Windows 9x driver 4.33 leaves it so on the G100 with a desktop that
+       starts at byte 512, all of which has to show. That the start address's load at the top of the frame
+       wins over the reset there is inferred from this. */
+    c->ext.fb_split = (c->line_compare != 0);
     if (svga->bpp == 4) /* the TVP3026 before a driver has set its depth */
         c->ext.fb = 2;
     else {

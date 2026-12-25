@@ -1107,6 +1107,11 @@ test_split(void)
     set_linecomp(0x7ff);
     run_frames(3);
     picture(8, 0x80000, 640, 640, 480, 3, "line compare past the frame");
+    /* Line compare 0 with a start address: the G100's Windows 9x driver's desktop, whole. */
+    set_linecomp(0);
+    run_frames(3);
+    picture(8, 0x80000, 640, 640, 480, 3, "line compare 0");
+    set_linecomp(0x7ff);
 }
 
 /* ---- the DAC ------------------------------------------------------------------ */
