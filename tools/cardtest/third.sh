@@ -1,10 +1,14 @@
 #!/bin/bash
 # third.sh CDTREE -- copy the third-party benchmarks (the owner's local
 # copies; nothing is downloaded) into CDTREE/THIRD.
+#   CARDTEST_DL    the downloads folder (games/, iso-extra/, dx81/, cardtest-extra/)
+#   CARDTEST_OLD   the old software library ("DOS Apps/...")
+#   CARDTEST_3DM99 an ISO with /3DMARK99/3dmark99max.exe
 set -e
 t=$1/THIRD
-dl=/f/Claude/86Box-Next/dl
-old="/g/Old OS"
+dl=${CARDTEST_DL:?set CARDTEST_DL}
+old=${CARDTEST_OLD:?set CARDTEST_OLD}
+iso=$(cygpath -m "${CARDTEST_3DM99:?set CARDTEST_3DM99}" | sed 's|^\(.\):|/mnt/\L\1|')
 rm -rf "$t"
 mkdir -p "$t"
 python3 - "$old/DOS Apps/System/Benchmarks/DOSBENCH/dosbench_v1.6.zip" "$t/DOSBENCH" <<'PY'
@@ -34,7 +38,7 @@ PY
 cp -r "$dl/iso-extra/VIDEO" "$t/VIDEO"
 # 3DMark 99 Max from the TNT test ISO (installer only, not Serial.txt)
 mkdir -p "$t/3DMARK99"
-MSYS_NO_PATHCONV=1 wsl -u root -- xorriso -osirrox on -indev /mnt/f/Claude/86Box-Next/work-tnt/nv4test.iso \
+MSYS_NO_PATHCONV=1 wsl -u root -- xorriso -osirrox on -indev "$iso" \
     -extract /3DMARK99/3dmark99max.exe "/mnt/$(cygpath -m "$t" | sed 's|^\(.\):|\L\1|')/3DMARK99/3DMARK99.EXE" 2>/dev/null
 # 3DMark 99's WinZip self-extractor unpacked, so AUTOGUI drives the plain InstallShield setup
 # (autogui session)

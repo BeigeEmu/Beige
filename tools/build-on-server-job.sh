@@ -5,8 +5,8 @@
 #   job.sh build <label> <commit> <last build> <gate> <clean>
 #   job.sh remove <label>
 set -euo pipefail
-ws=/f/Claude/Beige repo=/f/Claude/Beige/Github
-job=$(cd "$(dirname "$0")" && pwd)
+job=$(cd "$(dirname "$0")" && pwd)   # <workspace>/Builds/server-jobs/<label>
+ws=$(cd "$job/../../.." && pwd) repo=$ws/Github
 die() { echo "server: $*" >&2; exit 1; }
 [ -d "$repo/.git" ] || die "no checkout in $repo"
 cmd=$1; shift

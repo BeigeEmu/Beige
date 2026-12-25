@@ -1,11 +1,11 @@
 #!/bin/bash
 # cycle.sh -- shut a running Win9x test VM down cleanly (Start > Shut Down),
 # put the freshly built exe in, start it again and screenshot the desktop.
-#   PM_DIR=/f/Claude/86Box-Next/work-pmw98 cycle.sh [SHOTNAME] [WAIT_SECONDS]
+#   PM_DIR=<VM folder> cycle.sh [SHOTNAME] [WAIT_SECONDS]
 # A Windows killed without shutting down comes back in Safe Mode.
 D=$(cd "$(dirname "$0")" && pwd)
 P="bash $D/pm.sh"
-W=${PM_DIR:-/f/Claude/86Box-Next/work-pmw98}
+W=${PM_DIR:?set PM_DIR to the VM folder}
 EXE="$D/../../build-static/src/Beige.exe"
 if [ "$($P running)" != "0" ]; then
     $P cmd "key 1d,01,81,9d"; sleep 2      # Ctrl+Esc

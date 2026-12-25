@@ -3,7 +3,7 @@
 #   vbe.sh "0 1 1" SHOTNAME   (interactive tests, 8 bpp list, entry 1)
 D=$(dirname "$0")
 P="bash $D/pm.sh"
-W=${PM_DIR:-/f/Claude/86Box-Next/work-pmdos}
+W=${PM_DIR:?set PM_DIR to the VM folder}
 $P stop >/dev/null 2>&1
 $P start
 # DOS is at its prompt about 30 s after power-on

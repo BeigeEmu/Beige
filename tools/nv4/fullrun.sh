@@ -5,7 +5,7 @@
 # box), log "dev 3d" at the end, then shut Windows down.
 D=$(dirname "$0")
 T="$D/tnt.sh"
-W=${TNT_DIR:-/f/Claude/86Box-Next/work-tnt}
+W=${TNT_DIR:?set TNT_DIR to the VM folder}
 N=${3:-14}
 sed -i "s/^render_threads = .*/render_threads = $1/" "$W/beige.cfg"
 NV4_GPU=$2 bash "$T" start || exit 1

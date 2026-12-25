@@ -6,10 +6,10 @@
 #   tnt.sh shot NAME        screenshot to $TNT_DIR/NAME.bmp, PNG copy in $TNT_SHOTS
 #   tnt.sh stop             kill the VM (last resort: Win98 then boots to Safe Mode)
 #   tnt.sh running          print how many emulators run this VM (0 or 1)
-# TNT_DIR: the VM folder (default F:/Claude/86Box-Next/work-tnt), with
+# TNT_DIR: the VM folder (must be set), with
 #   Beige.exe, beige.cfg and romsx/ (the NV4 ROMs, passed with -R).
 # TNT_SHOTS: where PNGs go (default $TNT_DIR/shots).
-W=${TNT_DIR:-/f/Claude/86Box-Next/work-tnt}
+W=${TNT_DIR:?set TNT_DIR to the VM folder}
 WW=$(cygpath -w "$W")
 SHOTS=${TNT_SHOTS:-$W/shots}
 CMDF="$W/dbg.cmd"

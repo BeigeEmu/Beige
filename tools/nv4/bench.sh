@@ -7,7 +7,7 @@
 # Compare us per span between runs: 3DMark's own score is in guest time.
 D=$(dirname "$0")
 T="$D/tnt.sh"
-W=${TNT_DIR:-/f/Claude/86Box-Next/work-tnt}
+W=${TNT_DIR:?set TNT_DIR to the VM folder}
 CFG=$W/beige.cfg
 sed -i "s/^render_threads = .*/render_threads = $1/" "$CFG"
 NV4_GPU=$2 bash "$T" start || exit 1

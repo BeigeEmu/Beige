@@ -5,8 +5,8 @@
 #   Linux: shared libraries, which the AppImage takes along (TLS from OpenSSL).
 #
 # Usage: tools/build-ffmpeg-min.sh [tarball] [prefix] [-j N]
-#   tarball  default F:/Claude/Beige/Deps/src/ffmpeg-9.0.1.tar.xz
-#   prefix   default F:/Claude/Beige/Deps/ffmpeg-min  (include/, lib/, lib/pkgconfig)
+#   tarball  default Deps/src/ffmpeg-9.0.1.tar.xz beside the repository
+#   prefix   default Deps/ffmpeg-min beside the repository  (include/, lib/, lib/pkgconfig)
 #   -j N     parallel jobs, default 3
 #
 # The source is extracted next to the tarball (if not already) and built out of
@@ -28,8 +28,12 @@ while [ $# -gt 0 ]; do
             shift ;;
     esac
 done
-TARBALL="${TARBALL:-/f/Claude/Beige/Deps/src/ffmpeg-9.0.1.tar.xz}"
-PREFIX="${PREFIX:-/f/Claude/Beige/Deps/ffmpeg-min}"
+if [ -z "$TARBALL" ] || [ -z "$PREFIX" ]; then
+    # The workspace: the main checkout's parent, also from a worktree.
+    DEPS=$(cd "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/../.." && pwd)/Deps
+    TARBALL="${TARBALL:-$DEPS/src/ffmpeg-9.0.1.tar.xz}"
+    PREFIX="${PREFIX:-$DEPS/ffmpeg-min}"
+fi
 
 case "$(uname -s)" in
     Linux) HOST=linux ;;

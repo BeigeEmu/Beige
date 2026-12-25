@@ -13,7 +13,7 @@
 # scripts use (Bisect\rig); running this again for a rig already made only
 # selects it ($BISECT_RIG_FRESH=1 copies it again).
 #
-# Usage: tools/bisect-rig.sh <rig-name>   (a folder of F:\Claude\Beige\Rigs, or a path)
+# Usage: tools/bisect-rig.sh <rig-name>   (a folder of Rigs\ beside the repository, or a path)
 set -e
 . "$(dirname "$0")/bisect/common.sh"
 

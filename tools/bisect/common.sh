@@ -1,6 +1,6 @@
 # Shared by the tools/bisect-*.sh scripts (sourced, not run).
 #
-# The bisect lives beside the repository, in the workspace (F:\Claude\Beige):
+# The bisect lives beside the repository, in the workspace (the folder above it):
 #   Bisect\src      a git worktree of this repository: the commit under test
 #   Bisect\build    its one build directory, so every step builds incrementally
 #   Bisect\rig      the path of the bisect rig in use (written by bisect-rig.sh)
@@ -12,12 +12,12 @@
 TOOLS=$(cd "$(dirname "$0")" && pwd)       # this repository's tools/
 case "$TOOLS" in */tools/bisect) TOOLS=${TOOLS%/bisect} ;; esac
 REPO=$(cd "$TOOLS/.." && pwd)
-WS=$(cd "$REPO/.." && pwd)                 # F:\Claude\Beige
+WS=$(cd "$REPO/.." && pwd)                 # the workspace
 BISECT=${BEIGE_BISECT:-$WS/Bisect}
 SRC="$BISECT/src"
 BUILD="$BISECT/build"
 BUILDS=${BEIGE_BUILDS:-$WS/Builds}
-ROMS=${BEIGE_ROMS:-/f/Claude/Beige-roms/GitHub/Roms}
+ROMS=${BEIGE_ROMS:-$WS/../Beige-roms/GitHub/Roms}
 UCRT=/c/msys64/ucrt64
 
 die() { echo "$*" >&2; exit 1; }
