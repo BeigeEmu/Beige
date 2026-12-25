@@ -1251,6 +1251,14 @@ paradise_core_ega(const svga_t *svga)
     return (svga->gdcreg[0x0e] & 0x02) && !(svga->seqregs[0x12] & 0x02);
 }
 
+/* PR20: are the sequencer's extension registers open? The WD90C31A and C33
+   look at three of its bits. */
+static int
+paradise_core_sr_open(const paradise_t *dev)
+{
+    return (dev->svga.seqregs[6] & ((dev->type >= WD90C31) ? 0x58 : 0xff)) == 0x48;
+}
+
 static uint8_t
 paradise_core_in(uint16_t addr, void *priv)
 {
@@ -1283,7 +1291,7 @@ paradise_core_in(uint16_t addr, void *priv)
                     return 0xff;
                 if (svga->seqaddr == 6)
                     return svga->seqregs[6];
-                if ((svga->seqregs[6] != 0x48) || (svga->seqaddr > ((dev->type >= WD90C30) ? 0x15 : 0x12)))
+                if (!paradise_core_sr_open(dev) || (svga->seqaddr > ((dev->type >= WD90C30) ? 0x15 : 0x12)))
                     return 0xff;
                 if (svga->seqaddr == 7) /* PR21: what the mode is */
                     return (svga->seqregs[7] & 0xf0) | ((svga->miscout & 0x01) << 3) | ((svga->gdcreg[0x0c] >> 4) & 0x04) |
@@ -1374,7 +1382,7 @@ paradise_core_out(uint16_t addr, uint8_t val, void *priv)
             return;
 
         case 0x3c4:
-            svga->seqaddr = val & (((dev->type >= WD90C11) && (svga->seqregs[6] == 0x48)) ? 0x3f : 0x07);
+            svga->seqaddr = val & (((dev->type >= WD90C11) && paradise_core_sr_open(dev)) ? 0x3f : 0x07);
             return;
         case 0x3c5:
             if (svga->seqaddr >= 6) {
@@ -1386,7 +1394,7 @@ paradise_core_out(uint16_t addr, uint8_t val, void *priv)
                 }
                 if (dev->c10 && (svga->seqaddr == 0x10))
                     val &= ~0x04;
-                if ((svga->seqregs[6] != 0x48) || (svga->seqaddr > ((dev->type >= WD90C30) ? 0x15 : 0x12)) ||
+                if (!paradise_core_sr_open(dev) || (svga->seqaddr > ((dev->type >= WD90C30) ? 0x15 : 0x12)) ||
                     (svga->seqregs[svga->seqaddr] == val))
                     return;
                 vgacore_catch_up(svga);
@@ -1451,6 +1459,13 @@ paradise_core_out(uint16_t addr, uint8_t val, void *priv)
             if (!paradise_core_decoded(svga, addr) || ((dev->type == PVGA1A) && (svga->crtcreg & 0x20)))
                 return;
             if (idx >= 0x29) {
+                /* PR18's vertical bits are locked with the registers they extend. */
+                if ((dev->type >= WD90C31) && (idx == 0x3e)) {
+                    old = ((svga->gdcreg[0x0d] & 0x01) || (svga->crtc[0x11] & 0x80)) ? 0x0d : 0;
+                    if (!(svga->gdcreg[0x0d] & 0x02) && (svga->crtc[0x11] & 0x80))
+                        old |= 0x02;
+                    val = (val & ~old) | (svga->crtc[idx] & old);
+                }
                 if (!paradise_core_pr_open(dev, idx, 1) || (svga->crtc[idx] == val))
                     return;
                 if ((dev->type == WD90C20) && (idx == 0x31))
