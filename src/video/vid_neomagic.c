@@ -614,7 +614,8 @@ neomagic_core_read(svga_t *svga, uint32_t addr, unsigned int width, int linear)
     return value;
 }
 
-static void
+/* Inlined, so that the width and the aperture are constants: this is every write of the CPU. */
+static __attribute__((always_inline)) inline void
 neomagic_core_write(svga_t *svga, uint32_t addr, uint32_t val, unsigned int width, int linear)
 {
     const video_timing_t *timing = video_timing_get(&svga->timing);
