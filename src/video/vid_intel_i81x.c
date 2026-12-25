@@ -2296,15 +2296,14 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
         return;
     }
 
-    /* A colour pattern: 8x8 pixels, 24 bpp ones in rows of 32 bytes: 8 sets
-       of 3, then 8 that are not pixels (PRM 12.3, the pattern address). */
+    /* A colour pattern: 8x8 pixels, the rows one after the other. At 24 bpp
+       too: the PRM has rows of 24 bytes (BR07) and of 32 (BR15, figure 17),
+       and Intel's Windows 9x and Windows 2000 drivers write 24. */
     if (b->pat_kind == 1) {
-        const int row = (b->bpp == 3) ? 32 : (8 * b->bpp);
-
         for (int y = 0; y < 8; y++) {
             for (int x = 0; x < 8; x++) {
                 for (int i = 0; i < 4; i++)
-                    cpat[y][x][i] = (i < b->bpp) ? i81x_ga_readb(dev, (b->pat_addr & ~0x3f) + y * row + x * b->bpp + i) : 0;
+                    cpat[y][x][i] = (i < b->bpp) ? i81x_ga_readb(dev, (b->pat_addr & ~0x3f) + (y * 8 + x) * b->bpp + i) : 0;
             }
         }
     }
@@ -2440,7 +2439,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
     switch (op) {
         case 0x00: /* SETUP_BLT */
         case 0x10: /* SETUP_MONO_PATTERN_SL_BLT */
-            if (n < 8)
+            if (n < ((op == 0x10) ? 9 : 8))
                 return;
             br[1] = c[1];  /* control, ROP, pitch */
             br[2] = c[2];  /* clip Y1 */
@@ -2448,12 +2447,12 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
             br[4] = c[4];  /* clip X2:X1 */
             br[5] = c[5];  /* background */
             br[6] = c[6];  /* foreground */
-            br[7] = c[7];  /* colour pattern address */
             br[30] = op;   /* the setup kind */
-            if ((op == 0x10) && (n >= 10)) {
-                br[20] = c[8];
-                br[21] = c[9];
-            }
+            if (op == 0x10) {
+                br[20] = c[7]; /* the mono pattern: this setup has no BR07 */
+                br[21] = c[8];
+            } else
+                br[7] = c[7]; /* colour pattern address */
             return;
 
         case 0x20: /* PIXEL_BLT */

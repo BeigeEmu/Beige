@@ -941,12 +941,12 @@ test_blt(void)
 {
     static uint8_t want[12 * BLT_ROW];
 
-    /* A 24 bpp colour pattern has 32-byte rows: 8 sets of 3 bytes and 8 bytes
-       that are not pixels (PRM 12.3.8, 12.3.12). PAT_BLT, then SCANLINE_BLTs. */
-    for (int y = 0; y < 8; y++) {
-        for (int i = 0; i < 32; i++)
-            i81x_ga_writeb(m, BLT_PATT + y * 32 + i, (i < 24) ? (y * 24 + i) : 0xee);
-    }
+    static const uint8_t mono[8] = { 0x81, 0x42, 0x24, 0x18, 0xf0, 0x0f, 0xcc, 0x01 };
+
+    /* A 24 bpp colour pattern has rows of 24 bytes, as Intel's drivers write
+       them. PAT_BLT, then SCANLINE_BLTs. */
+    for (int i = 0; i < 256; i++)
+        i81x_ga_writeb(m, BLT_PATT + i, (i < 192) ? i : 0xee);
     memset(want, 0x5a, sizeof(want));
     for (int y = 0; y < 12; y++) {
         const uint32_t da = BLT_AT + y * BLT_ROW;
@@ -975,7 +975,7 @@ test_blt(void)
                     want[y * BLT_ROW + i] = (uint8_t) (0x00312213 >> ((i % bpp) * 8));
             }
             blt_clear();
-            i81x_2d(m, (uint32_t[]) { 0x44000007u, ctl, 0, 0x3ffffff, 0x0fff0000u, 0x00312213, 0x00c3b2a1, 0, 0xffffffff, 0xffffffff }, 10);
+            i81x_2d(m, (uint32_t[]) { 0x44000007u, ctl, 0, 0x3ffffff, 0x0fff0000u, 0x00312213, 0x00c3b2a1, 0xffffffff, 0xffffffff }, 9);
             for (int y = 0; y < 4; y++)
                 i81x_2d(m, (uint32_t[]) { 0x48400001u, 9u << 16, BLT_AT + y * BLT_ROW }, 3);
             CHECK(blt_diff(want) == 0, "%d bpp, a solid SCANLINE_BLT, transparency %d: %d bytes wrong", bpp * 8, trans, blt_diff(want));
@@ -984,6 +984,31 @@ test_blt(void)
                                       0x00c3b2a1, 0xffffffff, 0xffffffff }, 11);
             CHECK(blt_diff(want) == 0, "%d bpp, a solid FULL_MONO_PATTERN_BLT, transparency %d: %d bytes wrong", bpp * 8, trans,
                   blt_diff(want));
+        }
+    }
+
+    /* SETUP_MONO_PATTERN_SL_BLT is 9 DWords, the pattern right after the
+       foreground colour; a SCANLINE_BLT then has its row in bits 7:5. */
+    for (int bpp = 1; bpp <= 3; bpp++) {
+        for (int trans = 0; trans < 2; trans++) {
+            const uint32_t ctl = 0x04f00000u | (trans ? 0x10000000u : 0) | ((uint32_t) (bpp - 1) << 24) | BLT_ROW;
+
+            memset(want, 0x5a, sizeof(want));
+            blt_clear();
+            i81x_2d(m, (uint32_t[]) { 0x44000007u, ctl, 0, 0x3ffffff, 0x0fff0000u, 0x00312213, 0x00c3b2a1, 0x18244281, 0x01cc0ff0 }, 9);
+            for (int y = 0; y < 12; y++) {
+                const int      pr = (y + 3) & 7;
+                const uint32_t la = BLT_AT + y * BLT_ROW;
+
+                i81x_2d(m, (uint32_t[]) { 0x48400001u | ((uint32_t) pr << 5), 19u << 16, la }, 3);
+                for (int i = 0; i < (20 * bpp); i++) {
+                    const int on = (mono[pr] >> (7 - ((la / bpp + i / bpp) & 7))) & 1;
+
+                    if (on || !trans)
+                        want[y * BLT_ROW + i] = (uint8_t) ((on ? 0x00c3b2a1 : 0x00312213) >> ((i % bpp) * 8));
+                }
+            }
+            CHECK(blt_diff(want) == 0, "%d bpp, SCANLINE_BLT, a mono pattern, transparency %d: %d bytes wrong", bpp * 8, trans, blt_diff(want));
         }
     }
     fill_mem();
