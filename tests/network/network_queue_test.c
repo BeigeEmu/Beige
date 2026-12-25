@@ -228,9 +228,8 @@ main(void)
 
     /* Beige: a PAUSE frame of 100 quanta holds 100 Mbit/s transmission for
        512 us, so for two idle passes of 200 us and part of a third. */
-    for (unsigned i = 0; i < NET_QUEUE_COUNT; i++)
-        network_queue_clear(&card->queues[i]);
-    card->queued_pkt.len = 0;
+    while (network_queue_get_swap(host_tx, &out))
+        ;
     network_rx_queue(card);
     CHECK(scheduled_period == 200);
     network_tx_pause(card, 100);
