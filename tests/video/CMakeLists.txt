@@ -1178,6 +1178,28 @@ if(BUILD_TESTING)
     add_test(NAME P9100.VgaCore.OldCore COMMAND p9100_vga_core_tests legacy)
     set_tests_properties(P9100.VgaCore P9100.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The NeoMagic MagicGraph 128ZV on the new core.
+    add_executable(neomagic_vga_core_tests
+        vid_neomagic_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/vid_dstn.c
+    )
+    target_include_directories(neomagic_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(neomagic_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME NeoMagic.VgaCore COMMAND neomagic_vga_core_tests)
+    add_test(NAME NeoMagic.VgaCore.OldCore COMMAND neomagic_vga_core_tests legacy)
+    set_tests_properties(NeoMagic.VgaCore NeoMagic.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     # The Western Digital WD90C31A and WD90C33 on the new core.
     add_executable(wd90c3x_vga_core_tests
         vid_wd90c3x_core_test.c

@@ -345,19 +345,24 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
    Attribute controller
    ------------------------------------------------------------------------- */
 
-/* A 4-bit pixel value through the colour plane enable and the palette. */
+/* A 4-bit colour through the palette. */
 static inline uint8_t
-ac_lookup(svga_t *svga, vgacore_t *c, uint8_t v)
+ac_palette(svga_t *svga, vgacore_t *c, uint8_t v)
 {
-    uint8_t p;
+    uint8_t p = svga->attrregs[v & 0x0f] & 0x3f;
 
-    v &= svga->attrregs[0x12] & 0x0f;
-    p = svga->attrregs[v] & 0x3f;
     if (IS_EGA(c))
         return p;
     if (svga->attrregs[0x10] & 0x80)
         p = (p & 0x0f) | ((svga->attrregs[0x14] & 0x03) << 4);
     return p | ((svga->attrregs[0x14] & 0x0c) << 4);
+}
+
+/* A 4-bit pixel value through the colour plane enable and the palette. */
+static inline uint8_t
+ac_lookup(svga_t *svga, vgacore_t *c, uint8_t v)
+{
+    return ac_palette(svga, c, v & svga->attrregs[0x12]);
 }
 
 /* The border (overscan) colour: AR11 itself goes to the DAC (VGA) or the
@@ -1516,6 +1521,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     p->acg_plain = 1;
     for (int v = 0; v < 16; v++) {
         p->acg_lut[v] = p->ac_lut[v & vmask];
+        if (c->ext.gfx_blink && (ar[0x10] & 0x08))
+            p->acg_lut[v] = ac_palette(svga, c, (v & ar[0x12] & 7) | (((~v & ar[0x12] & 8) || c->attr_blink_on) ? 8 : 0));
         if ((p->acg_lut[v] & 0x0f) != v)
             p->acg_plain = 0;
     }
@@ -2503,6 +2510,12 @@ blit_frame(svga_t *svga)
         oy = 0;
     x_start = enable_overscan ? 0 : c->act_x;
     y_start = enable_overscan ? 0 : c->act_y;
+
+    /* A flat panel's controller shows the active display its own way (the NeoMagic). */
+    if (svga->panel_blit && svga->panel_blit(svga, c->act_x, c->act_y, xs, ys)) {
+        p->blit_pending = 0;
+        return;
+    }
 
     if ((xs != m->mon_xsize) || (ys != m->mon_ysize) || video_force_resize_get_monitor(m)) {
         p->reg_gen++; /* a new screen buffer size: draw every line again */

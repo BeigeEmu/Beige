@@ -4553,6 +4553,19 @@ v1aud-dos`, F8 ->
   (`mga_athena_vga_bank()`, both cores: 104h had no rows from 512 down). The old core draws 100h, 101h, 103h, 104h wrong.
   Tests: MGA.VgaCore, MGA.ImpressionCore and
   their .OldCore. Report: `Reports\VGA core - Matrox 2026-12-23.md`.
+  2026-12-25 (branch `vga-neomagic`): the NeoMagic MagicGraph 128ZV (NM2093; the add-in card and the on-board version, neither
+  in any card list or machine yet) on the core (`neomagic_core_*` in `vid_neomagic.c`; `dev->core`). GR90's packed modes are
+  chain 4 memory (`VGACORE_PACKED_C4`) with GR0E/GR0F start and pitch; CRTC bits past CR18 as neofb and XFree86 have them;
+  15/16 bpp fields are widened by their top bits. Memory: 1152 KB fitted, 2 MB decoded (`ext.vram_limit`); GR15 is the bank
+  in 16 KB units, and with GR11 bits 1:0 = 01 GR16 the write bank (both cores). The chip's planar reads: a wide one takes the
+  latches of one lane, and GR05 bit 4 alone drops A0 for the latches (`neomagic_core_planar()`; IBM's needs GR06 bit 1).
+  3C8h names the next palette entry while one is read. `spare_disp` always: the VBIOS starts blanking at the last character
+  of its 800x600 and 1024x768 modes. The panel path keeps its own frame, scaling, centring and DSTN simulation: the core
+  draws the picture and `svga->panel_blit` (optional, in `blit_frame()`) puts it on the panel. The low resolution bits
+  (SR01 bit 3, AR10 bit 6) show doubled pixels, 640 wide. No vertical interrupt (`VGACORE_NO_IRQ`). `ext.gfx_blink`: graphics
+  with AR10 bit 3 blink as on the old core (pixel bit 3 blinks where plane 3 is set or AR12 leaves it out), so mode Fh blinks;
+  only the NeoMagic sets it so far (the core's own way, on the other cards, makes plane 3 come and go: mode Fh stays still). Tests:
+  NeoMagic.VgaCore, NeoMagic.VgaCore.OldCore. Report: `Reports\VGA core - NeoMagic 2026-12-25.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

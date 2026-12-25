@@ -14,6 +14,14 @@ static bitmap_t source;
 static uint32_t white[16][16];
 static int waits, blits;
 
+/* Asked for on the new core alone; this panel is the old one's. */
+uint32_t
+vgacore_text_rgb(UNUSED(svga_t *svga), UNUSED(int colour))
+{
+    CHECK(0);
+    return 0;
+}
+
 bitmap_t *
 create_bitmap(int w, int h)
 {
