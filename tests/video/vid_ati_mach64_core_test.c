@@ -73,7 +73,12 @@ void fatal(const char *fmt, ...) { (void) fmt; abort(); }
 
 int       timer_cb_active = 0;
 uint128_t timer_cb_ts     = 0;
-void picint_common(uint16_t num, int level, int set, uint8_t *irq_state) { (void) num; (void) level; (void) set; (void) irq_state; }
+static uint16_t isa_lines; /* the ISA interrupt lines raised */
+void picint_common(uint16_t num, int level, int set, uint8_t *irq_state)
+{
+    (void) level; (void) irq_state;
+    isa_lines = set ? (isa_lines | num) : (isa_lines & ~num);
+}
 
 #define MAX_TIMERS 64
 
@@ -289,6 +294,7 @@ static const card_t cards[] = {
     { "VT2", &mach64vt2_device, 4 },
     { "GT", &mach64gt_device, 4 },
     { "Rage2", &mach64rage2_device, 4 },
+    { "AIW", &mach64aiw_device, 4 },
     { "RagePro", &mach64ragepro_pci_device, 4 },
     { "RageXL", &mach64ragexl_pci_device, 8 },
     { "RageLTPro", &mach64ragelt_agp_device, 8 },
@@ -995,6 +1001,16 @@ test_marks(void)
         CHECK(rd(0xa0000 + 2 * 1024 + 9, 1) == sv->vram[a], "small aperture: page 3 read back %02x, memory %02x", rd(0xa0000 + 2 * 1024 + 9, 1), sv->vram[a]);
         run_frames(1);
         CHECK(pixel(9 + 2 * 1024 % 1024, a / 1024) == pal(sv->vram[a]), "small aperture write alone in its frame: %06x, not %06x", pixel(9, a / 1024), pal(sv->vram[a]));
+        /* A page past the memory fitted holds nothing: the BIOSes size the memory by it. */
+        if (sv->vram_max < (8 << 20)) {
+            const uint8_t was = sv->vram[0x123];
+
+            reg(0xb4, sv->vram_max >> 15);
+            reg(0xb8, sv->vram_max >> 15);
+            BOTH(wr(0xa0123, was ^ 0x5a, 1));
+            CHECK(sv->vram[0x123] == was, "a write past the memory reached offset 123h");
+            CHECK(rd(0xa0123, 1) == 0xff, "past the memory: read %02x", rd(0xa0123, 1));
+        }
         cfg_cntl(cfg);
     }
     /* The accelerator CRTC is outside the VGA's attribute path: with the palette address source
@@ -1180,6 +1196,159 @@ test_vga(void)
     BOTH(set_vga480());
 }
 
+/* The card's interrupt line: INTA# on PCI, the jumper's (IRQ 5 here) on ISA. */
+static int
+line(void)
+{
+    if (m->pci)
+        return m->irq_state;
+    return isa_lines == (1 << 5);
+}
+
+/* The VGA's vertical retrace interrupt: CR11 bit 4 low clears and holds it, bit 5 low lets it out;
+   the GX needs ATI36 bit 5 as well. The Rage XL's CRTC_VSYNC_INT: CRTC_GEN_CNTL 12 (enable) and 13
+   (status, cleared by writing 1). */
+static void
+test_irq(void)
+{
+    const int gx = (m->type == MACH64_GX);
+
+    BOTH(set_vga480());
+    BOTH(crtc(0x11, 0x20));
+    BOTH(regb(0x18, 0x00));
+    if (gx)
+        BOTH(ati(0x36, m->regs[0x36] & ~0x20));
+    m->isa_irq = 5;
+    crtc(0x11, 0x0c);
+    run_frames(2);
+    CHECK(!line() && !(in(0x3c2) & 0x80), "CR11 bit 4 low holds the interrupt cleared");
+    crtc(0x11, 0x3c);
+    run_frames(2);
+    CHECK(!line(), "CR11 bit 5 high: no interrupt");
+    CHECK(in(0x3c2) & 0x80, "but Input Status 0 bit 7 shows it");
+    crtc(0x11, 0x0c);
+    CHECK(!(in(0x3c2) & 0x80), "CR11 bit 4 low clears Input Status 0 bit 7");
+    crtc(0x11, 0x1c);
+    CHECK(!line(), "nothing before the retrace");
+    run_frames(2);
+    if (gx) {
+        CHECK(!line(), "a GX without ATI36 bit 5: no interrupt");
+        ati(0x36, m->regs[0x36] | 0x20);
+    }
+    CHECK(line(), "the vertical retrace interrupt");
+    /* CRTC_VBLANK_INT comes and goes without taking the VGA's request away. */
+    regb(0x18, 0x02);
+    CHECK(line(), "still raised with CRTC_VBLANK_INT's enable");
+    regb(0x18, 0x04);
+    CHECK(line(), "still raised after CRTC_VBLANK_INT's acknowledge");
+    if (gx) {
+        ati(0x36, m->regs[0x36] & ~0x20);
+        CHECK(!line(), "ATI36 bit 5 low takes it away");
+        ati(0x36, m->regs[0x36] | 0x20);
+        CHECK(line(), "ATI36 bit 5 high brings it back");
+    }
+    crtc(0x11, 0x0c);
+    CHECK(!line(), "CR11 bit 4 low clears it");
+    run_frames(1);
+    crtc(0x11, 0x1c);
+    run_frames(2);
+    CHECK(line(), "raised again");
+    crtc(0x11, 0x2c);
+    CHECK(!line(), "cleared and off");
+    if (gx)
+        ati(0x36, m->regs[0x36] & ~0x20);
+    if (m->ragexl) {
+        regb(0x1d, 0x20);
+        CHECK(!(m->crtc_gen_cntl & 0x3000), "CRTC_VSYNC_INT cleared by writing 1: %08x", m->crtc_gen_cntl);
+        run_frames(2);
+        CHECK((m->crtc_gen_cntl & 0x3000) == 0x2000, "CRTC_VSYNC_INT set by the sync: %08x", m->crtc_gen_cntl);
+        CHECK(!line(), "and not let out");
+        regb(0x1d, 0x10);
+        CHECK(line(), "CRTC_VSYNC_INT_EN lets it out");
+        regb(0x1c, 0x00);
+        CHECK(line(), "a write of another byte leaves it");
+        regb(0x1d, 0x30);
+        CHECK(!line() && ((m->crtc_gen_cntl & 0x3000) == 0x1000), "acknowledged, still enabled: %08x", m->crtc_gen_cntl);
+        run_frames(2);
+        CHECK(line(), "and again at the next sync");
+        regb(0x1d, 0x20);
+        CHECK(!line(), "off");
+    }
+    m->isa_irq = 0;
+}
+
+/* From the CT, Misc Output bits 3:2 = 0 and 1 are the VGA's own 25.175 and 28.322 MHz, also after
+   VCLK2 was the clock. */
+static void
+test_clock(void)
+{
+    vgacore_t *c = (vgacore_t *) m->svga.vgacore;
+
+    if (m->type == MACH64_GX)
+        return;
+    BOTH(set_vga480());
+    CHECK(fabs(c->dot_clock - 25175000.0) < 1000.0, "clock 0: %.0f Hz", c->dot_clock);
+    out(0x3c2, 0x67);
+    CHECK(fabs(c->dot_clock - 28322000.0) < 1000.0, "clock 1: %.0f Hz", c->dot_clock);
+    out(0x3c2, 0x6b);
+    out(0x3c2, 0x63);
+    CHECK(fabs(c->dot_clock - 25175000.0) < 1000.0, "clock 0 after clock 2: %.0f Hz", c->dot_clock);
+    /* The VGA's 25.175 MHz as the Rage II BIOSes program it: 232 over a reference divider of 33 and
+       a post divider of 8, or of 66 on the All-in-Wonder's 28.6 MHz board. */
+    if ((m->type == MACH64_GTB) && !m->ragepro) {
+        const uint8_t regs[][2] = { { 2, strcmp(card->name, "AIW") ? 33 : 66 }, { 5, 3 }, { 6, 0x30 }, { 9, 232 }, { 11, 0 } };
+
+        for (unsigned i = 0; i < 5; i++)
+            reg(0x90, 2 | 0x200 | ((uint32_t) regs[i][0] << 10) | ((uint32_t) regs[i][1] << 16));
+        out(0x3c2, 0x6b);
+        CHECK(fabs(c->dot_clock - 25175000.0) < 20000.0, "VCLK2 at 25.175 MHz: %.0f Hz", c->dot_clock);
+    }
+    BOTH(set_vga480());
+}
+
+/* The VGA's CR12 is CRTC_V_DISP 7:0 on the Rage II+, the LT Pro and the XL: their BIOSes write it
+   and read it back in CRTC_V_TOTAL_DISP, and leave the accelerator's mode only when it is there. */
+static void
+test_cr12(void)
+{
+    const int shared = !strcmp(card->name, "Rage2") || !strcmp(card->name, "AIW") || !strcmp(card->name, "RageXL") ||
+                       !strcmp(card->name, "RageLTPro");
+
+    for (int old = 0; old < 2; old++) {
+        if (old && !twin)
+            break;
+        use(old ? twin : main3);
+        set_crtc(2, 0, 80, 0);
+        crtc(0x12, 0xde);
+        CHECK(((reg_in(0x08) >> 16) & 0xff) == (shared ? 0xde : 0xdf), "%s: CRTC_V_DISP %02x after CR12 = DEh", old ? "old code" : "core",
+              (reg_in(0x08) >> 16) & 0xff);
+        crtc(0x12, 0xdf);
+    }
+    use(main3);
+}
+
+/* 640x480 in 256 colours on the VGA's CRTC, as the Rage II+DVD All-in-Wonder's BIOS sets it for
+   its logo: GR05 bit 6 without AR10 bit 6, CR13 50h in byte mode, CRTC_GEN_CNTL's
+   VGA_XCRT_CNT_EN and VGA_ATI_LINEAR: a byte a dot, 640 bytes a line. */
+static void
+test_vga_linear8(void)
+{
+    if (m->type == MACH64_GX)
+        return;
+    BOTH(set_vga480());
+    BOTH(attr(0x10, 0x01));
+    BOTH(gdc(5, 0x40));
+    BOTH(gdc(6, 0x05));
+    BOTH(crtc(0x13, 0x50));
+    BOTH(crtc(0x14, 0x00));
+    BOTH(crtc(0x17, 0xe3));
+    BOTH(reg(0x1c, 0x4a000200));
+    run_frames(2);
+    picture(8, 0, 640, 640, 480, 0, 0, "256 colours on the VGA CRTC");
+    BOTH(attr(0x10, 0x41));
+    BOTH(set_vga480());
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1228,6 +1397,10 @@ main(int argc, char **argv)
             test_counter();
             test_ports();
             test_vga();
+            test_irq();
+            test_clock();
+            test_vga_linear8();
+            test_cr12();
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);

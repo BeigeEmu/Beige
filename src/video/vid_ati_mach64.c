@@ -154,6 +154,7 @@ static double mach64_vga_clock(const mach64_t *mach64);
 static int mach64_core_beam(const mach64_t *mach64, int *field);
 static uint32_t mach64_core_border_rgb(const mach64_t *mach64, int bpp);
 static void mach64_core_init(mach64_t *mach64);
+static void mach64_core_irq(svga_t *svga, int out);
 static int mach64_core_vblank(const mach64_t *mach64);
 static uint8_t  mach64_core_vga_read(uint32_t addr, void *priv);
 static uint16_t mach64_core_vga_readw(uint32_t addr, void *priv);
@@ -338,7 +339,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                    bit 7 out of the way for this one write. Past CR18 the card keeps them. */
                 const uint8_t cr11 = svga->crtc[0x11];
 
-                if (MACH64_LT_REGS(mach64) && (svga->crtcreg == 0x12))
+                if (mach64_cr12_shared(mach64) && (svga->crtcreg == 0x12))
                     mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
                 if (svga->crtcreg > 0x18) {
                     svga->crtc[svga->crtcreg] = val;
@@ -352,7 +353,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             }
             svga->crtc[svga->crtcreg] = val;
-            /* On the Rage LT Pro and Rage XL the VGA's vertical display
+            /* On the Rage II+, Rage LT Pro and Rage XL the VGA's vertical display
                end (CR12) is the accelerator's too, CRTC_V_DISP 7:0
                (CRTC_V_TOTAL_DISP 23:16): their BIOSes' mode set writes CR12
                and reads it back there to tell a working VGA, and only then
@@ -361,7 +362,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                at the next mode set (113-72301-101 at 16A6h, tested at 15E8h)
                -- without it, mode 3 after a Windows driver's mode stayed in
                the driver's mode (a full-screen DOS box stayed blank). */
-            if (MACH64_LT_REGS(mach64) && (svga->crtcreg == 0x12))
+            if (mach64_cr12_shared(mach64) && (svga->crtcreg == 0x12))
                 mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
 
             if (old != val) {
@@ -737,9 +738,11 @@ mach64_core_clock(svga_t *svga, int sel)
     mach64_t *mach64 = (mach64_t *) svga->priv;
     double    hz;
 
-    if (mach64->type != MACH64_GX)
+    if (mach64->type != MACH64_GX) {
         hz = mach64_vga_clock(mach64);
-    else {
+        if ((hz <= 0.0) && (sel < 2)) /* VCLK0 and 1 are the VGA's own (mach64_vga_clock) */
+            hz = sel ? 28322000.0 : 25175000.0;
+    } else {
         hz = ics2595_getclock_entry(svga->clock_gen, sel | ((mach64->regs[0x39] & 0x02) ? 4 : 0) | ((mach64->regs[0x3e] & 0x10) ? 8 : 0));
         if (mach64->regs[0x38] & 0x40)
             hz /= 2.0;
@@ -965,6 +968,12 @@ mach64_core_vga(mach64_t *mach64, vgacore_t *c)
         else
             c->ext.pix8 = 1;
     }
+    /* From the CT on, GR05's 256-colour shift without AR10 bit 6 (mode 13h's two dots a pixel)
+       under VGA_XCRT_CNT_EN and VGA_ATI_LINEAR is a byte a dot: the Rage II+DVD All-in-Wonder's
+       BIOS (113-38603-101) draws its logo so, 640x480 with 640 bytes a line. Without those two
+       bits the VGA's own nibbles stay. */
+    if (!gx && ((mach64->crtc_gen_cntl & 0x48000000) == 0x48000000) && (svga->gdcreg[5] & 0x40) && !(svga->attrregs[0x10] & 0x40))
+        c->ext.pix8 = 1;
     if (!gx)
         return;
     /* ATI35 bit 5: the cursor does not blink. */
@@ -1169,10 +1178,9 @@ mach64_core_init(mach64_t *mach64)
     svga_t    *svga = &mach64->svga;
     vgacore_t *c;
 
-    /* No VGA retrace interrupt: the old code wires none (the GX's ATI36 bit 5 and CRTC_INT_CNTL
-       raise the card's own). */
-    vgacore_init(svga, VGACORE_NO_IRQ);
+    vgacore_init(svga, 0);
     c              = (vgacore_t *) svga->vgacore;
+    c->irq_hook    = mach64_core_irq;
     c->clock_hz    = mach64_core_clock;
     c->timing_hook = mach64_core_timing;
     c->pointer     = mach64_core_pointer;
@@ -1536,11 +1544,23 @@ mach64_update_irqs(mach64_t *mach64)
     const uint32_t bus_en  = mach64->bus_cntl & 0x00500000;
     int            pending;
 
-    /* ATI36 bit 5 enables the vertical interrupt from the VGA side (VGA
-       Register Guide 5-21). */
-    if ((mach64->type == MACH64_GX) && (mach64->regs[0x36] & 0x20))
-        crtc_en |= 0x02;
+    if (!mach64->core) {
+        /* The old VGA core has no retrace interrupt here: ATI36 bit 5 stood
+           in for it with the accelerator CRTC's blank. */
+        if ((mach64->type == MACH64_GX) && (mach64->regs[0x36] & 0x20))
+            crtc_en |= 0x02;
+    }
     pending = !!((mach64->crtc_int_cntl & (crtc_en << 1)) || (mach64->bus_cntl & (bus_en << 1)));
+
+    /* Beige: the VGA's own vertical retrace interrupt, CR11 bits 4 and 5. On
+       the GX it also needs ATI36 bit 5, the vertical interrupt's enable;
+       the later chips have no ATI36, only V_INTR_CLR
+       and V_INTR_EN (CR11). It shares the card's one interrupt line. */
+    if (mach64->core_vint && ((mach64->type != MACH64_GX) || (mach64->regs[0x36] & 0x20)))
+        pending = 1;
+    /* The Rage XL's CRTC_VSYNC_INT, CRTC_GEN_CNTL 13, enabled by bit 12. */
+    if (mach64->ragexl && ((mach64->crtc_gen_cntl & 0x3000) == 0x3000))
+        pending = 1;
 
     if (mach64->pci) {
         if (mach64->no_int)
@@ -1578,6 +1598,27 @@ void
 mach64_aiw_irq(mach64_t *mach64, uint32_t status)
 {
     mach64->crtc_int_cntl |= status;
+    mach64_update_irqs(mach64);
+}
+
+/* Beige: the VGA core's vertical retrace interrupt, CR11 bits 4/5 applied. */
+static void
+mach64_core_irq(svga_t *svga, int out)
+{
+    mach64_t *mach64 = (mach64_t *) svga->priv;
+
+    mach64->core_vint = out;
+    mach64_update_irqs(mach64);
+}
+
+/* Beige: the Rage XL's CRTC_VSYNC_INT sets as the vertical sync starts, on
+   either CRTC, and stays set until cleared. */
+static void
+mach64_vsync(svga_t *svga)
+{
+    mach64_t *mach64 = (mach64_t *) svga->priv;
+
+    mach64->crtc_gen_cntl |= 1 << 13;
     mach64_update_irqs(mach64);
 }
 
@@ -1621,7 +1662,7 @@ mach64_pll_clock(const mach64_t *mach64, int c, int ext_vpll)
     int                  idx = (mach64->pll_regs[VCLK_POST_DIV] >> (c * 2)) & 3;
     double               m   = (double) mach64->pll_regs[PLL_REF_DIV];
     double               n   = (double) mach64->pll_regs[VCLK0_FB_DIV + c];
-    double               r   = mach64->ragelt ? RAGELT_PLL_REF_HZ : 14318184.0;
+    double               r   = mach64->ragelt ? RAGELT_PLL_REF_HZ : (mach64->ref_28m ? AIW_PLL_REF_HZ : 14318184.0);
     double               p;
 
     if (mach64->type >= MACH64_VT) {
@@ -3001,7 +3042,16 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                     break;
                 }
                 case 0x1c ... 0x1f:
+                {
+                    /* Beige: the Rage XL's CRTC_VSYNC_INT (13) is a status, cleared by writing 1. */
+                    const uint32_t vsync = mach64->ragexl ? (mach64->crtc_gen_cntl & (1 << 13)) : 0;
+
                     WRITE8(addr, mach64->crtc_gen_cntl, val);
+                    if (mach64->ragexl) {
+                        if ((addr & 3) == 1)
+                            mach64->crtc_gen_cntl = (mach64->crtc_gen_cntl & ~(1u << 13)) | ((val & 0x20) ? 0 : vsync);
+                        mach64_update_irqs(mach64);
+                    }
                     /* The CPU reaches memory linearly, without the VGA's planes,
                        under the accelerator CRTC (CRTC_EXT_DISP_EN and CRTC_EN,
                        bits 24 and 25) and, from the CT, under VGA_ATI_LINEAR (bit
@@ -3017,6 +3067,7 @@ mach64_ext_writeb_reg(uint32_t addr, uint8_t val, void *priv)
                     svga_recalctimings(&mach64->svga);
                     svga->fullchange = svga->monitor->mon_changeframecount;
                     break;
+                }
                 case 0x20 ... 0x23:
                     WRITE8(addr, mach64->dsp_config, val);
                     break;
@@ -3719,6 +3770,17 @@ mach64_core_past_bndry(const mach64_t *mach64, uint32_t off)
     return (((svga->fb_only || svga->chain4) ? off : (off << 2)) >= mach64_mem_bndry(mach64));
 }
 
+/* The small apertures reach 8 MB, and a page past the memory fitted holds nothing: the CT, VT and
+   3D Rage BIOSes size the memory by whether the last page of 4, then 2, then 1 MB keeps what is
+   written there (113-34003-101, C000:79CC and C000:797C). */
+static int
+mach64_core_past_end(const mach64_t *mach64, uint32_t off)
+{
+    const svga_t *svga = &mach64->svga;
+
+    return (((svga->fb_only || svga->chain4) ? off : (off << 2)) >= svga->vram_max) || mach64_core_past_bndry(mach64, off);
+}
+
 #define MACH64_CORE_VGA(suf, type, ff, rd, wr)                                              \
     static type mach64_core_vga_read##suf(uint32_t addr, void *priv)                        \
     {                                                                                       \
@@ -3743,14 +3805,14 @@ mach64_core_past_bndry(const mach64_t *mach64, uint32_t off)
     static type mach64_core_ap_read##suf(mach64_t *mach64, uint32_t off)                    \
     {                                                                                       \
         cycles -= video_timing_get(&mach64->svga.timing)->rd;                               \
-        if (mach64_core_past_bndry(mach64, off))                                            \
+        if (mach64_core_past_end(mach64, off))                                              \
             return (type) ff;                                                               \
         return vgacore_read##suf##_at(&mach64->svga, off);                                  \
     }                                                                                       \
     static void mach64_core_ap_write##suf(mach64_t *mach64, uint32_t off, type val)         \
     {                                                                                       \
         cycles -= video_timing_get(&mach64->svga.timing)->wr;                               \
-        if (!mach64_core_past_bndry(mach64, off))                                           \
+        if (!mach64_core_past_end(mach64, off))                                             \
             vgacore_write##suf##_at(&mach64->svga, off, val);                               \
     }
 
@@ -4641,6 +4703,7 @@ mach64_reset(void *priv)
         memset(dev->svga.changedvram, 0, (dev->svga.vram_max >> 12) + 1);
         if (dev->core) {
             dev->core_frame = -1;
+            ((vgacore_t *) dev->svga.vgacore)->retrace_irq = 0;
             vgacore_invalidate(&dev->svga);
         }
         dev->svga.dpms = 1;
@@ -5124,6 +5187,7 @@ mach64gtb_init(const device_t *info)
     } else if (info->local & MACH64_FLAG_AIW) {
         /* Beige: the All-in-Wonder's BIOS, 113-38603-101: 48K, 96 blocks by
            its PCI data structure, with the multimedia table ("MMEDIA"). */
+        mach64->ref_28m = 1;
         ati_eeprom_load(&mach64->eeprom, "mach64rage2_aiw.nvr", 1);
         rom_init(&mach64->bios_rom, BIOS_ROMAIW_PATH, 0xc0000, 0xc000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
     } else {
@@ -5147,6 +5211,8 @@ mach64gtb_init(const device_t *info)
         mach64->idct = mach64_idct_init();
 
     svga->vblank_start = mach64_vblank_start;
+    if (mach64->ragexl)
+        svga->vsync_callback = mach64_vsync;
     svga->adv_flags   |= FLAG_PANNING_ATI;
 
     if (info->local & MACH64_FLAG_AIW) {
