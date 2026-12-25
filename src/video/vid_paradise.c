@@ -178,6 +178,36 @@ paradise_update_decode_mask(paradise_t *paradise)
     }
 }
 
+/* The RAMDAC of a WD90C30, C31 or C33 board. */
+static uint8_t
+paradise_ramdac_in(paradise_t *paradise, uint16_t addr)
+{
+    svga_t *svga = &paradise->svga;
+
+    if (paradise->speedstar24x)
+        return mu9c1880_ramdac_in(addr, 0, svga->ramdac, svga);
+    if (paradise->att_dac)
+        return att49x_ramdac_in(addr, 0, svga->ramdac, svga);
+    if (paradise->type == WD90C33)
+        return sc1502x_ramdac_in(addr, svga->ramdac, svga);
+    return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
+}
+
+static void
+paradise_ramdac_out(paradise_t *paradise, uint16_t addr, uint8_t val)
+{
+    svga_t *svga = &paradise->svga;
+
+    if (paradise->speedstar24x)
+        mu9c1880_ramdac_out(addr, 0, val, svga->ramdac, svga);
+    else if (paradise->att_dac)
+        att49x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+    else if (paradise->type == WD90C33)
+        sc1502x_ramdac_out(addr, val, svga->ramdac, svga);
+    else
+        sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+}
+
 uint8_t
 paradise_in(uint16_t addr, void *priv)
 {
@@ -203,14 +233,8 @@ paradise_in(uint16_t addr, void *priv)
         case 0x3c7:
         case 0x3c8:
         case 0x3c9:
-            if (paradise->speedstar24x)
-                return mu9c1880_ramdac_in(addr, 0, svga->ramdac, svga);
-            if (paradise->att_dac)
-                return att49x_ramdac_in(addr, 0, svga->ramdac, svga);
-            if (paradise->type == WD90C33)
-                return sc1502x_ramdac_in(addr, svga->ramdac, svga);
             if (paradise->type >= WD90C30)
-                return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
+                return paradise_ramdac_in(paradise, addr);
             return svga_in(addr, svga);
 
         case 0x3cf:
@@ -283,14 +307,8 @@ paradise_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3c7:
         case 0x3c8:
         case 0x3c9:
-            if (paradise->speedstar24x)
-                mu9c1880_ramdac_out(addr, 0, val, svga->ramdac, svga);
-            else if (paradise->att_dac)
-                att49x_ramdac_out(addr, 0, val, svga->ramdac, svga);
-            else if (paradise->type == WD90C33)
-                sc1502x_ramdac_out(addr, val, svga->ramdac, svga);
-            else if (paradise->type >= WD90C30)
-                sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+            if (paradise->type >= WD90C30)
+                paradise_ramdac_out(paradise, addr, val);
             else
                 svga_out(addr, val, svga);
             return;
@@ -928,12 +946,14 @@ paradise_readw(uint32_t addr, void *priv)
 }
 
 /* ---------------------------------------------------------------------------
-   The PVGA1A, WD90C11, WD90C20 and WD90C30 on the VGA core (vid_vga_core.c).
+   The chips on the VGA core (vid_vga_core.c).
    The PR registers as the data books have them: PVGA1A (1991) chapter 8,
    WD90C11/11A (1992) 5.4, WD90C20/20A (1991) 5.10, WD90C30 (1993) 7.7:
    PR0A/PR0B-PR5 = GR09-GR0F, PR10-PR17 = CR29-CR30, PR18 = CR3E,
-   PR20 = SR06, PR21-PR32 = SR07-SR12. The WD90C31 and C33, which have a
-   drawing engine, stay on the code above.
+   PR20 = SR06, PR21-PR32 = SR07-SR12. The WD90C31A (1992) chapter 7 and the
+   WD90C33 (1993) chapter 7 add PR33-PR35 = SR13-SR15 and their drawing
+   engines and cursors (vid_wd90c31.c, vid_wd90c33.c), which go by the
+   CRTC's memory organization.
    ------------------------------------------------------------------------- */
 
 /* The panel gives the timing while it is on (PR19 bit 4). The BIOS of the
@@ -1031,6 +1051,17 @@ paradise_core_timing(svga_t *svga)
     c->ext.ma_mask   = (pr16 & 0x40) ? 0xffff : ((pr16 & 0x20) ? 0x1ffff : 0x3ffff);
     c->ext.ma_add    = (uint32_t) (pr16 & 0x18) << 13;
     c->ext.start_hi  = (uint32_t) (pr3 & 0x18) << 13;
+    c->ext.org_a16   = (dev->type >= WD90C31); /* C31A table 7-5, C33 tables 7-5 and 7-6 */
+    if (dev->type == WD90C33) {
+        c->ext.packed = 1; /* tables 7-3 to 7-6: a doubleword's address goes straight through */
+        /* PR18 bits 7 and 6: the second megabyte, start address bit 18. */
+        if ((svga->crtc[0x3e] & 0x80) && ((pr1 & 0xc0) == 0xc0)) {
+            c->ext.ma_19 = 1;
+            if (!(pr16 & 0x60))
+                c->ext.ma_mask = 0x7ffff;
+        }
+        c->ext.start_hi |= (uint32_t) (svga->crtc[0x3e] & 0x40) << 12;
+    }
     c->ext.cursor_hi = c->ext.start_hi;
     c->ext.rows_x2   = (pr3 >> 2) & 1;
     c->ext.sload_ma  = 1;
@@ -1038,9 +1069,11 @@ paradise_core_timing(svga_t *svga)
         c->ext.mem_map = paradise_core_half_bus;
 
     /* PR18: bit 10 of the vertical registers. */
-    if (dev->type == WD90C30) {
+    if (dev->type >= WD90C30) {
         uint8_t pr18 = svga->crtc[0x3e];
 
+        if ((dev->type == WD90C33) && (pr18 & 0x20))
+            c->htotal += 0x100;
         if (pr18 & 0x01)
             c->vtotal += 0x400 * mul;
         if (pr18 & 0x02)
@@ -1090,7 +1123,7 @@ paradise_core_timing(svga_t *svga)
             case 0x18:
                 if (dev->type == WD90C11)
                     c->dots = 6;
-                else if (dev->type == WD90C30)
+                else if (dev->type >= WD90C30)
                     c->dots = (svga->crtc[0x30] & 0x20) ? 10 : 6;
                 else
                     c->dots = 10;
@@ -1136,6 +1169,8 @@ paradise_core_bank(svga_t *svga, uint32_t a, int write)
         prob = write;
     else if (gr[0x0b] & 0x08)
         prob = !(a & (((gr[0x06] & 0x0c) == 0x00) ? 0x10000 : 0x8000));
+    if (((paradise_t *) svga->priv)->type >= WD90C31)
+        return paradise_bank_offset((paradise_t *) svga->priv, prob);
     /* Seven bits, but for the WD90C30's eight (1 MB). */
     return (uint32_t) (gr[prob ? 0x0a : 0x09] & ((((paradise_t *) svga->priv)->type >= WD90C30) ? 0xff : 0x7f)) << 12;
 }
@@ -1266,7 +1301,7 @@ paradise_core_in(uint16_t addr, void *priv)
 
         case 0x3c6 ... 0x3c9:
             if (dev->type >= WD90C30)
-                return sc1148x_ramdac_in(addr, 0, svga->ramdac, svga);
+                return paradise_ramdac_in(dev, addr);
             break;
 
         case 0x3cf:
@@ -1331,8 +1366,10 @@ paradise_core_out(uint16_t addr, uint8_t val, void *priv)
             old = svga->gdcreg[0x0d] & 0xc0;
             val = (val & ~old) | (svga->miscout & old);
             old = svga->miscout;
+            if (dev->speedstar24x)
+                icd2061_write(svga->clock_gen, (val >> 2) & 3);
             vgacore_out(addr, val, svga);
-            if ((old ^ val) & 0x80) /* PR14 bit 6 goes by it */
+            if (((old ^ val) & 0x80) || dev->speedstar24x) /* PR14 bit 6 goes by it; the clock chip may have a new one */
                 svga_recalctimings(svga);
             return;
 
@@ -1382,7 +1419,7 @@ paradise_core_out(uint16_t addr, uint8_t val, void *priv)
             if (svga->crtc[0x2f] & 0x01) /* PR16 bit 0 */
                 return;
             if (dev->type >= WD90C30) {
-                sc1148x_ramdac_out(addr, 0, val, svga->ramdac, svga);
+                paradise_ramdac_out(dev, addr, val);
                 return;
             }
             break;
@@ -1446,6 +1483,44 @@ paradise_core_out(uint16_t addr, uint8_t val, void *priv)
     vgacore_out(addr, val, svga);
 }
 
+static int
+paradise_core_pointer(svga_t *svga, int line, int draw)
+{
+    paradise_t *dev = (paradise_t *) svga->priv;
+
+    return dev->accel33 ? wd90c33_pointer(dev->accel33, line, draw) : wd90c31_pointer(dev->accel, line, draw);
+}
+
+/* Display memory writes on a WD90C33 may be a host transfer's data. */
+static void
+paradise_core_write(uint32_t addr, uint8_t val, void *priv)
+{
+    paradise_t *dev = (paradise_t *) priv;
+
+    if (!wd90c33_mem_write(dev->accel33, addr, val, 1))
+        vgacore_write(addr, val, &dev->svga);
+}
+
+static void
+paradise_core_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    paradise_t *dev = (paradise_t *) priv;
+
+    if (!wd90c33_mem_write(dev->accel33, addr, val, 2))
+        vgacore_writew(addr, val, &dev->svga);
+}
+
+static void
+paradise_core_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    paradise_t *dev = (paradise_t *) priv;
+
+    if (!wd90c33_mem_write(dev->accel33, addr, val, 2))
+        vgacore_writel(addr, val, &dev->svga);
+    else if (!wd90c33_mem_write(dev->accel33, addr + 2, val >> 16, 2))
+        vgacore_writew(addr + 2, val >> 16, &dev->svga);
+}
+
 static void
 paradise_core_init(paradise_t *dev)
 {
@@ -1458,6 +1533,15 @@ paradise_core_init(paradise_t *dev)
     c->timing_hook = paradise_core_timing;
     c->cpu_bank    = paradise_core_bank;
     c->card        = dev;
+    if (dev->type >= WD90C31)
+        c->pointer = paradise_core_pointer;
+    if (dev->type == WD90C33) {
+        svga->write  = paradise_core_write;
+        svga->writew = paradise_core_writew;
+        svga->writel = paradise_core_writel;
+        mem_mapping_set_handler(&svga->mapping, vgacore_read, vgacore_readw, vgacore_readl,
+                                paradise_core_write, paradise_core_writew, paradise_core_writel);
+    }
     if (dev->type == WD90C20)
         svga->crtc[0x34] = 0xa6; /* PR1B: the hardware reset leaves all open */
     else if (dev->type >= WD90C11)
@@ -1470,7 +1554,7 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
     paradise_t *paradise = calloc(1, sizeof(paradise_t));
     svga_t     *svga     = &paradise->svga;
 
-    paradise->core = ((info->local & 0xff) <= WD90C30) && !vgacore_legacy_forced();
+    paradise->core = !vgacore_legacy_forced();
 
     if (info->local == PVGA1A)
         video_inform_card(&svga->timing, &timing_paradise_pvga1a, VIDEO_FLAG_TYPE_SPECIAL, video_monitor_pending);
@@ -1976,6 +2060,7 @@ paradise_force_redraw(void *priv)
     paradise_t *paradise = (paradise_t *) priv;
 
     paradise->svga.fullchange = paradise->svga.monitor->mon_changeframecount;
+    vgacore_invalidate(&paradise->svga);
 }
 
 const device_t paradise_pvga1a_pc2086_device = {
