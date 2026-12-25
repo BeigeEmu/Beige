@@ -837,6 +837,11 @@ verite_port_write(uint16_t port, uint32_t value, uint8_t len, verite_t *v)
         verite_ext_write(v, reg, value, len);
     else {
         verite_core_write(v->core, reg, value, len, v->vga.svga.vram, v->vram_size, &board, v);
+        /* Beige: Debug (48h) bit 5 drives the reset pin of the devices outside the chip (XFree86's
+           SOFTXRESET), the V1000's Bt485. The BIOS pulses it in every VGA mode set: without it a
+           driver's 8-bit palette stayed on and the text came out a quarter as bright. */
+        if ((v->chip == VERITE_V1000) && (reg <= 0x48) && (reg + len > 0x48) && ((value >> (8 * (0x48 - reg))) & 0x20))
+            bt48x_reset(v->ramdac, &v->vga.svga);
         if (reg < 0x10)
             verite_run(v);
         if ((reg <= 0x48 && reg + len > 0x48) || (reg < 0x78 && reg + len > 0x72))

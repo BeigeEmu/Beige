@@ -174,6 +174,26 @@ bt48x_set_port_select(void *priv, int selected, svga_t *svga)
     }
 }
 
+/* Beige: the RESET* pin: every command register to zero, and so VGA mode with a 6-bit palette, no cursor and
+   no clock doubling. The palette, the pixel mask and the cursor's pattern stay. */
+void
+bt48x_reset(void *priv, svga_t *svga)
+{
+    bt48x_ramdac_t *ramdac = (bt48x_ramdac_t *) priv;
+
+    ramdac->cmd_r0 = ramdac->cmd_r1 = ramdac->cmd_r2 = ramdac->cmd_r3 = ramdac->cmd_r4 = 0;
+    if (svga->vgacore)
+        vgacore_set_ramdac_type(svga, RAMDAC_6BIT);
+    else
+        svga->ramdac_type = RAMDAC_6BIT;
+    svga->dac_addr &= 0xff;
+    svga->dac_hwcursor.ena       = 0;
+    svga->dac_hwcursor.cur_xsize = svga->dac_hwcursor.cur_ysize = 32;
+    svga->dac_hwcursor.x                                        = ramdac->hwc_x - 32;
+    svga->dac_hwcursor.y                                        = ramdac->hwc_y - 32;
+    bt48x_set_bpp(ramdac, svga);
+}
+
 void
 bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_t *svga)
 {

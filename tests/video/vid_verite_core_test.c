@@ -871,9 +871,9 @@ test_v1000_clock(void)
         if ((refresh < 40.0) || (refresh > 200.0))
             refresh = 60.0;
         BOTH(set_native(&n, 8, 0, 0, 0));
-        dac(6, 0x80); /* CR0 bit 7: CR3 behind the status register, at address 1 */
-        dac(0, 1);
-        dac(10, cases[i].x2 ? 0x08 : 0x00);
+        BOTH(dac(6, 0x80)); /* CR0 bit 7: CR3 behind the status register, at address 1 */
+        BOTH(dac(0, 1));
+        BOTH(dac(10, cases[i].x2 ? 0x08 : 0x00));
         for (int b = 19; b >= 0; b--)
             BOTH(verite_ext_write(v, PCLK_PLL, (cases[i].word >> b) & 1, 1));
         run_frames(1);
@@ -886,11 +886,41 @@ test_v1000_clock(void)
                   cases[i].x2 ? " doubled" : "", hz / total, refresh);
         }
     }
-    dac(0, 1);
-    dac(10, 0x00);
-    dac(6, 0x00);
+    BOTH(dac(0, 1));
+    BOTH(dac(10, 0x00));
+    BOTH(dac(6, 0x00));
     BOTH(v->v1k_pll = 0);
     BOTH(svga_recalctimings(&v->vga.svga));
+}
+
+/* Debug bit 5 resets the V1000's Bt485, as the BIOS does in every VGA mode set: a driver leaves it with an
+   8-bit palette, a pixel port mode, a cursor and the clock doubled. The V2x00's palette is in the chip. */
+static void
+test_dac_reset(void)
+{
+    static const uint8_t left[3][2] = { { 6, 0x82 }, { 8, 0x38 }, { 9, 0x22 } };
+    uint8_t              debug;
+
+    if (v2x00())
+        return;
+    BOTH(debug = verite_port_read(0x48, 1, v));
+    for (int i = 0; i < 3; i++)
+        BOTH(dac(left[i][0], left[i][1]));
+    BOTH(dac(0, 1));
+    BOTH(dac(10, 0x08));
+    CHECK(bt48x_clock_doubled(v->ramdac), "the clock is not doubled");
+    BOTH(reg8(0x48, (debug | 0x02) & ~0x20));
+    CHECK(bt48x_ramdac_in(0x3c6, 1, 0, v->ramdac, &v->vga.svga) == 0x82, "the DAC was reset without bit 5");
+    BOTH(reg8(0x48, debug | 0x22));
+    BOTH(reg8(0x48, debug));
+    for (int i = 0; i < 3; i++) {
+        const uint8_t got = verite_ext_read(v, RAMDAC + left[i][0], 1);
+
+        CHECK(got == 0, "command register %d is %02x after the reset", i, got);
+    }
+    CHECK(!bt48x_clock_doubled(v->ramdac), "the clock is still doubled");
+    CHECK(v->vga.svga.ramdac_type == RAMDAC_6BIT, "the palette is still 8 bits a colour");
+    CHECK(!v->vga.svga.dac_hwcursor.ena, "the cursor is still on");
 }
 
 /* ---- the cursor --------------------------------------------------------------- */
@@ -1532,6 +1562,7 @@ main(int argc, char **argv)
         fill_vram(1);
         test_pll();
         test_v1000_clock();
+        test_dac_reset();
         test_cursor();
         fill_vram(2);
         test_status();
