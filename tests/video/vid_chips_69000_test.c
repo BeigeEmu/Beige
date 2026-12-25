@@ -1155,6 +1155,29 @@ test_vga(void)
     CHECK((c->vtotal == 257) && !c->ext.chain4, "reset: %d lines", c->vtotal);
 }
 
+/* The old core's high colour through the palette (XR82 bit 3): each field
+   widened by repeating its top bits, and each from its own column. */
+static void
+test_conv(void)
+{
+    int bad = 0;
+
+    load_pal();
+    xr(0x82, 8);
+    for (uint32_t c = 0; c < 65536; c++) {
+        const uint32_t b = c & 31, r5 = (c >> 10) & 31, g5 = (c >> 5) & 31, r6 = c >> 11, g6 = (c >> 5) & 63;
+        const uint32_t w15 = (sv->pallook[(r5 << 3) | (r5 >> 2)] & 0xff0000) |
+                             (sv->pallook[(g5 << 3) | (g5 >> 2)] & 0x00ff00) | (sv->pallook[(b << 3) | (b >> 2)] & 0xff);
+        const uint32_t w16 = (sv->pallook[(r6 << 3) | (r6 >> 2)] & 0xff0000) |
+                             (sv->pallook[(g6 << 2) | (g6 >> 4)] & 0x00ff00) | (sv->pallook[(b << 3) | (b >> 2)] & 0xff);
+
+        bad += (sv->conv_16to32(sv, c & 0x7fff, 15) & 0xffffff) != w15;
+        bad += (sv->conv_16to32(sv, c, 16) & 0xffffff) != w16;
+    }
+    CHECK(!bad, "old core, high colour through the palette: %d colours differ", bad);
+    xr(0x82, 0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1188,7 +1211,8 @@ main(int argc, char **argv)
             test_border();
             test_overlay();
             test_vga();
-        }
+        } else
+            test_conv();
         chips_69000_close(ch);
         if (failures != before)
             printf("card %04x: %d failed\n", cards[i], failures - before);
