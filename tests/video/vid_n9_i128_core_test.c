@@ -1084,6 +1084,12 @@ test_vga(void)
     vga_ctrl(0);
 }
 
+static uint32_t
+vram_w(const n9_t *n, uint32_t a)
+{
+    return n->svga.vram[a] | (n->svga.vram[a + 1] << 8);
+}
+
 /* Beige: a glyph sent through the 2D cache: BUF_CTRL bits 9-8 = 3 selects it, on the Revolution IV bit 8 alone. */
 static void
 test_cache_glyph(void)
@@ -1127,6 +1133,67 @@ test_cache_glyph(void)
     n->dregs[DE_CMD_ROP >> 2]  = old[5];
 }
 
+/* Beige: the Series 2's spans (op 08) as Windows 2000's OpenGL driver draws them: CMD bit 31 shaded, else FORE's
+   colour; 018h the Z test. */
+static void
+test_shading(void)
+{
+    n9_t        *n = main3;
+    uint32_t     save[0x200 / 4];
+
+    if (n->type != N9_I128_2)
+        return;
+    memcpy(save, n->dregs, sizeof(save));
+    memset(n->svga.vram, 0, 0x20000);
+    n->dregs[DE_DORG >> 2]    = 0;
+    n->dregs[DE_DPTCH >> 2] = n->dregs[DE_SPTCH >> 2] = 0x100;
+    n->dregs[DE_MASK >> 2]    = 0xffffffff;
+    n->dregs[DE_FORE >> 2]    = 0x7ae7;
+    n->dregs[DE_CMD_CLP >> 2] = n->dregs[DE_CMD_STY >> 2] = n->dregs[DE_CMD_PAT >> 2] = 0;
+    n->dregs[DE_CMD_ROP >> 2] = 0x0c;
+    /* 8 pixels a line, 4 lines at 4,4; Z buffer (7FFFh) at 10000h. */
+    for (int op = 0; op < 8; op++) {
+        for (int zv = 0; zv < 3; zv++) {
+            static const uint8_t pass[8] = { 0, 7, 1, 3, 2, 6, 4, 5 }; /* less, equal, greater */
+            const int            on      = (pass[op] >> zv) & 1;
+
+            memset(n->svga.vram, 0, 0x1000);
+            for (int i = 0; i < 0x1000; i += 2) {
+                n->svga.vram[0x10000 + i]     = 0xff;
+                n->svga.vram[0x10000 + i + 1] = 0x3f;
+            }
+            n9_de_write(n, DE_BUF_CTRL, 0x05000000, 0xffffffff);
+            n9_de_write(n, DE_SORG, 0x10000, 0xffffffff);
+            n9_de_write(n, 0x018, 0x91 | (op << 1), 0xffffffff);
+            n9_de_write(n, DE_CMD, 0x08000c08, 0xffffffff);
+            n9_de_write(n, 0x098, 0, 0xffffffff);
+            n9_de_write(n, 0x09c, 0, 0xffffffff);
+            n9_de_write(n, 0x0bc, 0, 0xffffffff);
+            n9_de_write(n, 0x0c4, 0, 0xffffffff);
+            n9_de_write(n, 0x0b4, 0x3ffe8000 + ((uint32_t) zv << 16), 0xffffffff);
+            n9_de_write(n, DE_XY2, 4 << 16, 0xffffffff);
+            n9_de_write(n, DE_XY3, 12 << 16, 0xffffffff);
+            n9_de_write(n, 0x0a0, 4, 0xffffffff);
+            n9_de_write(n, DE_XY1, 0x00040004, 0xffffffff);
+            CHECK(vram_w(n, 0x100 * 5 + 5 * 2) == (on ? 0x7ae7 : 0), "Z test %i, %i: %04X", op, zv, vram_w(n, 0x100 * 5 + 5 * 2));
+        }
+    }
+    n9_de_write(n, 0x018, 0, 0xffffffff);
+    n9_de_write(n, DE_CMD, 0x88000c08, 0xffffffff);
+    for (int k = 0; k < 3; k++) {
+        n9_de_write(n, 0x0cc + k * 12, (k == 1 ? 0x3e : 0x0f) << 16, 0xffffffff);
+        n9_de_write(n, 0x0d0 + k * 12, 0, 0xffffffff);
+        n9_de_write(n, 0x0d4 + k * 12, 0, 0xffffffff);
+    }
+    n9_de_write(n, DE_XY2, 4 << 16, 0xffffffff);
+    n9_de_write(n, DE_XY3, 12 << 16, 0xffffffff);
+    n9_de_write(n, DE_XY1, 0x00040004, 0xffffffff);
+    CHECK(vram_w(n, 0x100 * 5 + 5 * 2) != 0x7ae7, "shaded, not FORE");
+    CHECK(vram_w(n, 0x100 * 5 + 5 * 2) != 0, "drawn with the Z test off");
+    memcpy(n->dregs, save, sizeof(save));
+    n->dregs[DE_CMD >> 2] = 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1167,6 +1234,7 @@ main(int argc, char **argv)
         test_regs();
         test_status();
         test_cache_glyph();
+        test_shading();
         if (!legacy) {
             test_depths();
             test_indirect();

@@ -2443,6 +2443,21 @@ n9_xfer_read(n9_t *n9)
     return n9_hdf_swap(n9, ret);
 }
 
+static int
+n9_s2_zcmp(int op, uint32_t a, uint32_t b)
+{
+    switch (op) {
+        case 0: return 0;
+        case 1: return 1;
+        case 2: return a < b;
+        case 3: return a <= b;
+        case 4: return a == b;
+        case 5: return a >= b;
+        case 6: return a > b;
+        default: return a != b;
+    }
+}
+
 /* Series 2 op 08, the shaded span command Number Nine's NT4 OpenGL driver
    (4.102.x) draws its triangles with at 16 bpp. No documentation: all of it
    is read from the driver's register writes (BEIGE_N9_LOG=3) and inferred.
@@ -2461,8 +2476,12 @@ n9_xfer_read(n9_t *n9)
    5:6:5 runs to 63): 0CCh red, 0D8h green, 0E4h blue (inferred: the order of
    red and blue cannot be told from the driver's values). Z: 16 bits in the
    source buffer (SORG, SPTCH; Number Nine puts it in the board's upper
-   4 MB), drawn where it is less than or equal to the stored value, which it
-   then replaces. Pixels at integer x from ceil(left) to before ceil(right). */
+   4 MB). Beige, from Windows 2000's own driver (GLCHK's tests):
+     018h       bit 0 Z on, 3:1 the comparison, numbered as the Series 3's ZOP
+                (2 less, 3 less or equal, 4 equal ... 7 not equal); 95h-9Fh
+                seen, 0 with the depth test off
+     CMD bit 31 shaded; without it the colour is FORE's
+   Pixels at integer x from ceil(left) to before ceil(right). */
 static void
 n9_s2_span(n9_t *n9)
 {
@@ -2475,7 +2494,9 @@ n9_s2_span(n9_t *n9)
     int64_t   dxr   = (int32_t) d[0x09c >> 2];
     int       lines = d[0x0a0 >> 2] & 0xffff;
     int       fmt15 = (n9->svga.bpp == 15);
-    int       zon   = (d[DE_SORG >> 2] != d[DE_DORG >> 2]);
+    int       zon   = d[0x018 >> 2] & 1;
+    int       zop   = (d[0x018 >> 2] >> 1) & 7;
+    int       flat  = !(d[DE_CMD >> 2] & 0x80000000);
     uint32_t  zpitch = d[DE_SPTCH >> 2] & 0xffff;
     static const int chan[3] = { 0x0cc, 0x0d8, 0x0e4 };
 
@@ -2506,9 +2527,13 @@ n9_s2_span(n9_t *n9)
 
                 zv += (int64_t) rx * (int32_t) d[0x0bc >> 2] + (int64_t) ry * (int32_t) d[0x0c4 >> 2];
                 z = (zv < 0) ? 0 : ((zv > 0xffffffffLL) ? 0xffff : (uint32_t) (zv >> 16));
-                if (z > n9_px_read(n9, zaddr, 2))
+                if (!n9_s2_zcmp(zop, z, n9_px_read(n9, zaddr, 2)))
                     continue;
                 n9_px_write(n9, zaddr, z, 2);
+            }
+            if (flat) {
+                n9_de_pixel(n9, x, y, d[DE_FORE >> 2], bpp);
+                continue;
             }
             for (int k = 0; k < 3; k++) {
                 int64_t v = (int32_t) d[chan[k] >> 2];
@@ -2676,7 +2701,8 @@ n9_de_read(n9_t *n9, uint32_t off)
         case DE_CMD2:
             return (n9->dregs[DE_CMD_OPC >> 2] & 0xff) | ((n9->dregs[DE_CMD_ROP >> 2] & 0xff) << 8) |
                    ((n9->dregs[DE_CMD_STY >> 2] & 0x1f) << 16) | ((n9->dregs[DE_CMD_CLP >> 2] & 7) << 21) |
-                   ((n9->dregs[DE_CMD_PAT >> 2] & 0xf) << 24) | ((n9->dregs[DE_CMD_HDF >> 2] & 7) << 28);
+                   ((n9->dregs[DE_CMD_PAT >> 2] & 0xf) << 24) | ((n9->dregs[DE_CMD_HDF >> 2] & 7) << 28) |
+                   (n9->dregs[DE_CMD >> 2] & 0x80000000);
         default:
             return n9->dregs[off >> 2];
     }
@@ -2946,6 +2972,8 @@ n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
             n9->dregs[DE_CMD_CLP >> 2] = (val >> 21) & 7;
             n9->dregs[DE_CMD_PAT >> 2] = (val >> 24) & 0xf;
             n9->dregs[DE_CMD_HDF >> 2] = (val >> 28) & 7;
+            /* Beige: bit 31, the Series 2's shaded spans. */
+            n9->dregs[DE_CMD >> 2] = (n9->type == N9_I128_2) ? (val & 0x80000000) : 0;
             return;
         case DE_XY1:
             n9->dregs[off >> 2] = val;
