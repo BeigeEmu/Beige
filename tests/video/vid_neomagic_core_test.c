@@ -678,6 +678,47 @@ test_memory(void)
     BOTH(gdc(6, 0x05); gdc(0, 0); gdc(1, 0); gdc(3, 0); gdc(8, 0xff); gdc(5, 0); gdc(0x15, 0); gdc(0x16, 0); gdc(0x11, 0xc0); seq(2, 15); fill_vram());
 }
 
+/* Graphics that blink (AR10 bit 3; the BIOS's mode Fh: planes 0 and 2 only): pixel bit 3 blinks where plane 3
+   is set or left out, and is 1 where it is clear. */
+static void
+test_graphics_blink(void)
+{
+    for (int planes = 0; planes < 16; planes++) {
+        int seen[2] = { 0, 0 };
+
+        BOTH(mode_640(0));
+        attr(0x12, planes);
+        attr(0x10, 0x09);
+        for (int i = 0; i < 16; i++)
+            attr(i, 0x30 | i);
+        for (int f = 0; f < 5; f++) {
+            const vgacore_t *c = (vgacore_t *) sv->vgacore;
+            int              on;
+
+            run_frames(8);
+            on = c->attr_blink_on;
+            seen[on]++;
+            for (int x = 0; x < 64; x++) {
+                const uint8_t *m   = sv->vram + (x >> 3) * 4;
+                int            v   = 0;
+                int            idx;
+
+                for (int p = 0; p < 4; p++)
+                    v |= ((m[p] >> (7 - (x & 7))) & 1) << p;
+                idx = v & planes & 7;
+                if ((planes & 8) && !(v & 8))
+                    idx |= 8;
+                else if (on)
+                    idx |= 8;
+                CHECK(pixel(x, 0) == pal(0x30 | idx), "blinking graphics, planes %X, value %X, blink %d: %06X, expected %06X", planes, v, on,
+                      pixel(x, 0), pal(0x30 | idx));
+            }
+        }
+        CHECK(seen[0] && seen[1], "both blink phases seen");
+    }
+    BOTH(attr(0x12, 0x0f); attr(0x10, 0x01); for (int i = 0; i < 16; i++) attr(i, i));
+}
+
 static void
 test_depths(void)
 {
@@ -958,6 +999,7 @@ main(int argc, char **argv)
         if (!legacy) {
             test_memory();
             test_depths();
+            test_graphics_blink();
             test_engine();
             test_cursor();
             test_overlay();

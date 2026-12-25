@@ -2475,6 +2475,7 @@ neomagic_core_init(neomagic_t *dev)
     c->clock_hz     = neomagic_core_clock;
     c->timing_hook  = neomagic_core_timing;
     c->pointer      = neomagic_core_pointer;
+    c->ext.gfx_blink = 1;
     dev->core_frame = -1;
 }
 
