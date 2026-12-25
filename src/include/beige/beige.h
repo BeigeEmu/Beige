@@ -204,7 +204,6 @@ extern int      window_remember;
 extern int      vid_resize;                 /* (C) allow resizing */
 extern int      invert_display;             /* (C) invert the display */
 extern int      disable_doubling;           /* (C) disable pixel and line doubling */
-extern int      suppress_overscan;          /* (C) suppress overscans */
 extern int      lang_id;                    /* (G) language id */
 extern int      scale;                      /* (C) screen scale factor */
 extern int      dpi_scale;                  /* (C) DPI scaling of the emulated screen */

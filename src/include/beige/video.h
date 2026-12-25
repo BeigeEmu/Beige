@@ -175,6 +175,7 @@ typedef struct monitor_t {
     bitmap_t                *target_buffer;
     int                      mon_overscan_x;
     int                      mon_overscan_y;
+    int                      mon_suppress_overscan; /* the mode leaves no room for its overscan */
     int                      mon_force_resize;
     int                      mon_fullchange;
     int                      mon_changeframecount;
