@@ -2368,6 +2368,10 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
             return;
 
         case 0x0c: /* INTE[7:0] */
+            /* Beige: enabling INTE_MIDITXENABLE interrupts at once, as the transmit buffer
+               is empty: Creative's Windows driver writes a message, enables it and waits. */
+            if (val & ~dev->io_regs[addr] & 0x02)
+                dev->io_regs[0x09] |= 0x01; /* IPR_MIDITRANSBUFEMPTY */
             dev->io_regs[addr] = val;
             emu10k1_update_irqs(dev);
             return;
@@ -2379,6 +2383,8 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
             return;
 
         case 0x0e: /* INTE[23:16] */
+            if ((dev->type != EMU10K1) && (val & ~dev->io_regs[addr] & 0x02)) /* Beige: INTE_A_MIDITXENABLE2, as above */
+                dev->io_regs[0x0b] |= 0x10;                                   /* IPR_A_MIDITRANSBUFEMPTY2 */
             dev->io_regs[addr] = (dev->type == EMU10K1) ? val : (val & 0xfb);
             emu10k1_update_irqs(dev);
             emu10k1_remap_traps(dev);
@@ -2930,6 +2936,7 @@ emu10k1_poll(void *priv)
 
     /* Process interrupts, starting with those coming from the DSP executor. */
     uint32_t ipr  = dev->temp_ipr;
+    dev->temp_ipr = 0; /* Beige: each half buffer interrupts once, not on every sample from then on */
     uint32_t inte = AS_U32(dev->io_regs[0x0c]);
 
     /* Process channel loop interrupts. */
