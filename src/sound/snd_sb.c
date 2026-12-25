@@ -6356,6 +6356,7 @@ sb_ct2720_close(void *priv)
     }
     dev->sb_irq_state = dev->opn_irq_state = 0;
     sb_ct2720_update_irq(dev);
+    dev->sb.mpu = NULL; /* part of dev: not sb_close()'s to free */
     sb_close(&dev->sb);
 }
 
@@ -8241,6 +8242,7 @@ sb_close(void *priv)
         sb->aic6360 = NULL;
     }
 
+    free(sb->mpu);
     free(sb);
 }
 

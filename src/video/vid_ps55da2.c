@@ -39,6 +39,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
 #include <beige/vid_vga.h>
+#include <beige/vid_vga_core.h>
 #include "cpu.h"
 
 /* Display Adapter II New (DA-2): the Japanese card carries its own font in the ROS, while the
@@ -3651,6 +3652,7 @@ da2_close(void *priv)
     free(da2->vram);
     free(da2->changedvram);
     if (da2->vga != NULL) {
+        vgacore_close(&da2->vga->svga);
         svga_close(&da2->vga->svga);
         free(da2->vga);
     }

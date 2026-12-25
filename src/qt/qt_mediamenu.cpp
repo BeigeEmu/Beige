@@ -493,7 +493,12 @@ MediaMenu::refresh(QMenu *parentMenu)
     }
     snapshotPaths();
 
+    /* clear() takes the drives' menus out but leaves them to the parent, icons and all. One of their
+       actions may have brought us here, so they go when the event loop is back. */
+    const auto oldMenus = parentMenu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly);
     parentMenu->clear();
+    for (auto *menu : oldMenus)
+        menu->deleteLater();
     cassetteMenu = nullptr;
     for (int k = 0; k < MEDIA_KIND_MAX; k++) {
         const auto kind = static_cast<media_kind_t>(k);

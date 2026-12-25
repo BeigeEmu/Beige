@@ -21,6 +21,7 @@ add_library(mem OBJECT
     catalyst_flash.c
     ecc.c
     i2c_eeprom.c
+    rom_images.c
     intel_flash.c
     intel_flash_e28f0xx.c
     mem.c

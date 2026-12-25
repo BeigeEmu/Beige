@@ -345,19 +345,24 @@ hicolor_rgb(const svga_t *svga, const vgacore_t *c, const uint8_t *b)
    Attribute controller
    ------------------------------------------------------------------------- */
 
-/* A 4-bit pixel value through the colour plane enable and the palette. */
+/* A 4-bit colour through the palette. */
 static inline uint8_t
-ac_lookup(svga_t *svga, vgacore_t *c, uint8_t v)
+ac_palette(svga_t *svga, vgacore_t *c, uint8_t v)
 {
-    uint8_t p;
+    uint8_t p = svga->attrregs[v & 0x0f] & 0x3f;
 
-    v &= svga->attrregs[0x12] & 0x0f;
-    p = svga->attrregs[v] & 0x3f;
     if (IS_EGA(c))
         return p;
     if (svga->attrregs[0x10] & 0x80)
         p = (p & 0x0f) | ((svga->attrregs[0x14] & 0x03) << 4);
     return p | ((svga->attrregs[0x14] & 0x0c) << 4);
+}
+
+/* A 4-bit pixel value through the colour plane enable and the palette. */
+static inline uint8_t
+ac_lookup(svga_t *svga, vgacore_t *c, uint8_t v)
+{
+    return ac_palette(svga, c, v & svga->attrregs[0x12]);
 }
 
 /* The border (overscan) colour: AR11 itself goes to the DAC (VGA) or the
@@ -413,6 +418,8 @@ org_maddr(const svga_t *svga, int org, uint32_t ma)
         return ma;
     }
     if (svga->crtc[0x14] & 0x40) {
+        if (CORE(svga)->ext.packed && (org != VGACORE_ORG_IBM))
+            return ma;
         switch (org) {
             case VGACORE_ORG_IBM:
                 return ((ma << 2) & 0xfffc) | ((ma >> 12) & 3);
@@ -433,7 +440,7 @@ org_maddr(const svga_t *svga, int org, uint32_t ma)
             case VGACORE_ORG_WD512:
                 return ((ma << 1) & 0xfffe) | ((ma >> 15) & 1) | (ma & 0x10000);
             default:
-                return ((ma << 1) & 0x3fffe) | ((ma >> 17) & 1);
+                return ((ma << 1) & 0x3fffe) | ((ma >> (CORE(svga)->ext.org_a16 ? 15 : 17)) & 1);
         }
     }
     return (org == VGACORE_ORG_IBM) ? (ma & 0xffff) : ma;
@@ -442,6 +449,8 @@ org_maddr(const svga_t *svga, int org, uint32_t ma)
 static uint32_t
 org_chain4(const vgacore_t *c, uint32_t off)
 {
+    if (c->ext.packed && (c->ext.mem_org != VGACORE_ORG_IBM) && (c->ext.mem_org != VGACORE_ORG_V7))
+        return off >> 2;
     switch (c->ext.mem_org) {
         case VGACORE_ORG_V7:
             {
@@ -465,7 +474,7 @@ static uint32_t
 org_oddeven(const svga_t *svga, const vgacore_t *c, uint32_t off)
 {
     int      org = c->ext.mem_org;
-    uint32_t hi  = (org == VGACORE_ORG_WD1M) ? ((off >> 18) & 1) : ((off >> 16) & 1);
+    uint32_t hi  = ((org == VGACORE_ORG_WD1M) && !c->ext.org_a16) ? ((off >> 18) & 1) : ((off >> 16) & 1);
 
     if (org == VGACORE_ORG_V7) {
         uint32_t bank = (off >> 2) & 0x30000;
@@ -499,7 +508,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     if (c->ext.ma_wrap)
         ma = c->ma_hi | (ma & 0xffff);
     if (c->ext.ma_add)
-        ma = (ma + c->ext.ma_add) & 0x3ffff;
+        ma = (ma + c->ext.ma_add) & (c->ext.ma_19 ? 0x7ffff : 0x3ffff);
     if (c->ext.mem_org)
         a = org_maddr(svga, c->ext.mem_org, ma);
     else if (!IS_EGA(c) && ((svga->crtc[0x14] & 0x40) || c->ext.col8 || c->ext.dword)) {
@@ -1512,6 +1521,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     p->acg_plain = 1;
     for (int v = 0; v < 16; v++) {
         p->acg_lut[v] = p->ac_lut[v & vmask];
+        if (c->ext.gfx_blink && (ar[0x10] & 0x08))
+            p->acg_lut[v] = ac_palette(svga, c, (v & ar[0x12] & 7) | (((~v & ar[0x12] & 8) || c->attr_blink_on) ? 8 : 0));
         if ((p->acg_lut[v] & 0x0f) != v)
             p->acg_plain = 0;
     }
@@ -2499,6 +2510,12 @@ blit_frame(svga_t *svga)
         oy = 0;
     x_start = enable_overscan ? 0 : c->act_x;
     y_start = enable_overscan ? 0 : c->act_y;
+
+    /* A flat panel's controller shows the active display its own way (the NeoMagic). */
+    if (svga->panel_blit && svga->panel_blit(svga, c->act_x, c->act_y, xs, ys)) {
+        p->blit_pending = 0;
+        return;
+    }
 
     if ((xs != m->mon_xsize) || (ys != m->mon_ysize) || video_force_resize_get_monitor(m)) {
         p->reg_gen++; /* a new screen buffer size: draw every line again */
@@ -4404,6 +4421,14 @@ uint32_t
 vgacore_chain4_addr(svga_t *svga, uint32_t off)
 {
     return ((chain4_offset(svga, off) & plane_mask(svga)) << 2) | (off & 3);
+}
+
+uint32_t
+vgacore_org_addr(svga_t *svga, uint32_t a)
+{
+    const vgacore_t *c = CORE(svga);
+
+    return ((org_maddr(svga, c->ext.mem_org, a >> 2) & plane_mask(svga)) << 2) | (a & 3);
 }
 
 int32_t

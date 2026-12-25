@@ -1178,6 +1178,55 @@ if(BUILD_TESTING)
     add_test(NAME P9100.VgaCore.OldCore COMMAND p9100_vga_core_tests legacy)
     set_tests_properties(P9100.VgaCore P9100.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The NeoMagic MagicGraph 128ZV on the new core.
+    add_executable(neomagic_vga_core_tests
+        vid_neomagic_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/vid_dstn.c
+    )
+    target_include_directories(neomagic_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(neomagic_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME NeoMagic.VgaCore COMMAND neomagic_vga_core_tests)
+    add_test(NAME NeoMagic.VgaCore.OldCore COMMAND neomagic_vga_core_tests legacy)
+    set_tests_properties(NeoMagic.VgaCore NeoMagic.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The Western Digital WD90C31A and WD90C33 on the new core.
+    add_executable(wd90c3x_vga_core_tests
+        vid_wd90c3x_core_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/ramdac/vid_ramdac_att20c49x.c
+        ../../src/video/ramdac/vid_ramdac_mu9c1880.c
+        ../../src/video/ramdac/vid_ramdac_sc1148x.c
+        ../../src/video/ramdac/vid_ramdac_sc1502x.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+        ../../src/video/clockgen/vid_clockgen_ics90c64a.c
+    )
+    target_include_directories(wd90c3x_vga_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(wd90c3x_vga_core_tests PRIVATE m)
+    endif()
+    add_test(NAME WD90C3x.VgaCore COMMAND wd90c3x_vga_core_tests)
+    add_test(NAME WD90C3x.VgaCore.OldCore COMMAND wd90c3x_vga_core_tests legacy)
+    set_tests_properties(WD90C3x.VgaCore WD90C3x.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
     # The Weitek Power 9000 (Diamond Viper VLB) on the new core.
     add_executable(p9000_vga_core_tests
         vid_p9000_core_test.c

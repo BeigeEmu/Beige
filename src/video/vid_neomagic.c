@@ -35,6 +35,7 @@
 #include <beige/vid_ddc.h>
 #include <beige/vid_svga.h>
 #include <beige/vid_svga_render.h>
+#include <beige/vid_vga_core.h>
 #include "cpu.h"
 #include "vid_dstn.h"
 
@@ -159,6 +160,8 @@ typedef struct neomagic_t {
     uint8_t       pci_command;
     uint8_t       int_line;
     uint8_t       onboard;
+    uint8_t       core;       /* it runs on the new VGA core (vid_vga_core.c) */
+    int           core_frame; /* ... whose frame the pointer and the overlay are latched for */
     uint32_t      fb_bar;
     uint32_t      rom_bar;
     /* Device reset clears everything from here to the end of the structure. */
@@ -244,14 +247,36 @@ neomagic_pci_cycles(int quarter_clocks)
 static int
 neomagic_planar_dword(svga_t *svga, uint32_t addr, unsigned int width, int linear)
 {
+    if (svga->vgacore)
+        return !linear && width == 4 && !(addr & 3) && (svga->gdcreg[6] & 1) && !svga->chain4 &&
+               (svga->seqregs[4] & 4) && !(svga->gdcreg[5] & 0x10);
+
     return !linear && width == 4 && !(addr & 3) && (svga->gdcreg[6] & 1) &&
            !svga->chain4 && !svga->fb_only && !svga->chain2_read && !svga->chain2_write;
+}
+
+/* The accesses the old core has as svga->fast, which the new core does not keep. */
+static inline int
+neomagic_fast(const svga_t *svga)
+{
+    if (!svga->vgacore)
+        return svga->fast;
+    return svga->chain4 && (svga->gdcreg[8] == 0xff) && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1];
+}
+
+/* The picture is off: SR01 bit 5, CR17 bit 7, or the palette address source. */
+static int
+neomagic_blanked(const svga_t *svga)
+{
+    if (!svga->vgacore)
+        return svga->scrblank;
+    return (svga->seqregs[1] & 0x20) || !(svga->crtc[0x17] & 0x80) || !(svga->attraddr & 0x20);
 }
 
 static int
 neomagic_scanout_active(const neomagic_t *dev, const svga_t *svga)
 {
-    if (!dev->scanout_enabled)
+    if (!dev->scanout_enabled || (svga->vgacore && neomagic_blanked(svga)))
         return 0;
     if (dev->scanout_total_lines > 0) {
         if (svga->vtotal <= 0)
@@ -360,7 +385,7 @@ neomagic_vram_read_timing(svga_t *svga, uint32_t addr, unsigned int width, int l
     const uint32_t prev     = dev->vram_read_addr;
     const uint32_t distance = addr > prev ? addr - prev : prev - addr;
     const uint64_t now      = cpu_bus_timestamp();
-    const int      aligned  = svga->fast && neomagic_linear_access(dev, addr, width, linear);
+    const int      aligned  = neomagic_fast(svga) && neomagic_linear_access(dev, addr, width, linear);
     const int      single   = dev->single_write;
     const int      pending  = neomagic_drain_writes(dev, now);
     int            wait     = pending;
@@ -374,7 +399,7 @@ neomagic_vram_read_timing(svga_t *svga, uint32_t addr, unsigned int width, int l
         dev->vram_read_stream = 0;
     }
 
-    if (svga->fast) {
+    if (neomagic_fast(svga)) {
         /* Turnaround starts when the last posted transfer completes. */
         const uint64_t ready = now + pending;
         if (dev->vram_write_deadline > ready) {
@@ -409,7 +434,7 @@ neomagic_vram_read_timing(svga_t *svga, uint32_t addr, unsigned int width, int l
             if (single && pending)
                 service += dev->turnaround_fp;
             wait += neomagic_service_cycles(dev, service);
-        } else if (dev->vram_read_stream >= 32 && (svga->fast || neomagic_planar_dword(svga, addr, width, linear)))
+        } else if (dev->vram_read_stream >= 32 && (neomagic_fast(svga) || neomagic_planar_dword(svga, addr, width, linear)))
             wait += neomagic_service_cycles(dev, dev->scanout_read_fp);
     }
     cycles -= wait;
@@ -428,13 +453,13 @@ neomagic_vram_write_timing(svga_t *svga, uint32_t addr, unsigned int width, int 
 {
     neomagic_t    *dev     = svga->priv;
     const uint64_t now     = cpu_bus_timestamp();
-    const int      aligned = svga->fast && neomagic_linear_access(dev, addr, width, linear);
+    const int      aligned = neomagic_fast(svga) && neomagic_linear_access(dev, addr, width, linear);
     const int      drain   = aligned ? 0 : neomagic_drain_writes(dev, now);
     int            cost    = base_cost;
 
     dev->read_done        = 0;
     dev->vram_read_stream = 0;
-    if (!svga->fast) {
+    if (!neomagic_fast(svga)) {
         dev->vram_write_deadline = 0;
         dev->vram_stream_count   = 0;
         if (neomagic_planar_dword(svga, addr, width, linear)) {
@@ -492,11 +517,143 @@ neomagic_vram_write_timing(svga_t *svga, uint32_t addr, unsigned int width, int 
     return drain + cost - base_cost;
 }
 
+/* A linear address: byte addresses wrap at the 2 MB decoded, four bytes to a planar address. */
+static inline uint32_t
+neomagic_core_linear(const svga_t *svga, uint32_t addr)
+{
+    return addr & (svga->decode_mask >> (svga->chain4 ? 0 : 2));
+}
+
+/* The new core's side of the handlers below. An access costs what it costs on the old core: once where
+   neomagic_fast(), else once a byte. */
+static int
+neomagic_core_past(uint32_t off, unsigned int width, const svga_t *svga)
+{
+    return ((off + width - 1) << (svga->chain4 ? 0 : 2)) >= NM2093_VRAM_SIZE;
+}
+
+/* A byte outside chain 4. An odd/even read (GR05 bit 4) loads the latches from the even address by itself on this
+   chip, in either read mode; the core follows IBM's VGA, where GR06 bit 1 is what replaces A0. */
+static uint8_t
+neomagic_core_planar(svga_t *svga, uint32_t addr, int linear)
+{
+    const int even = (svga->gdcreg[5] & 0x10) && !(svga->gdcreg[6] & 0x02);
+    uint8_t   value;
+
+    value = linear ? vgacore_read_at(svga, even ? (addr & ~1u) : addr) : vgacore_read(even ? (addr & ~1u) : addr, svga);
+    if (even && !(svga->gdcreg[5] & 0x08))
+        value = svga->latch.b[(svga->gdcreg[4] & 2) | (addr & 1)];
+    return value;
+}
+
+static uint8_t
+neomagic_core_readb(svga_t *svga, uint32_t addr, int linear)
+{
+    if (!linear) {
+        const uint8_t value = svga->chain4 ? vgacore_read(addr, svga) : neomagic_core_planar(svga, addr, 0);
+
+        /* Past the memory's end the latches get what the read gives, ones. */
+        if (svga->read_bank && !svga->chain4 && neomagic_core_past(neomagic_core_linear(svga, vgacore_cpu_offset(svga, addr, 0)), 1, svga))
+            svga->latch.d[0] = 0xffffffff;
+        return value;
+    }
+    addr = neomagic_core_linear(svga, addr);
+    if (neomagic_core_past(addr, 1, svga)) {
+        if (!svga->chain4)
+            svga->latch.d[0] = 0xffffffff;
+        return 0xff;
+    }
+    return svga->chain4 ? vgacore_read_at(svga, addr) : neomagic_core_planar(svga, addr, 1);
+}
+
+static uint32_t
+neomagic_core_read(svga_t *svga, uint32_t addr, unsigned int width, int linear)
+{
+    const video_timing_t *timing = video_timing_get(&svga->timing);
+    const int             fast   = neomagic_fast(svga);
+    int                   after;
+    uint32_t              value = 0;
+
+    after = cycles - (!fast ? (timing->read_b * (int) width) : ((width == 4) ? timing->read_l : ((width == 2) ? timing->read_w : timing->read_b)));
+    if (width == 1)
+        value = neomagic_core_readb(svga, addr, linear);
+    else if (!linear && !svga->chain4) {
+        /* Each part of a planar read within an aligned dword selects one latch group, as
+           svga_nm_read_planar() has it: a single byte its own, several the high byte of the last word.
+           The high part goes first, so the low one leaves the latches. */
+        while (width) {
+            const uint32_t last  = addr + width - 1;
+            const uint32_t first = MAX(last & ~3u, addr);
+            const uint32_t lane  = (first == last) ? last : (last | 1u);
+
+            if (svga->gdcreg[5] & 0x08) {
+                /* Colour compare is shared by the bytes of the part. */
+                const uint32_t compare = neomagic_core_planar(svga, lane, 0);
+
+                for (uint32_t i = first; i <= last; i++)
+                    value |= compare << ((i - addr) * 8);
+            } else {
+                for (uint32_t i = first; i <= last; i++)
+                    value |= (uint32_t) neomagic_core_planar(svga, i, 0) << ((i - addr) * 8);
+                if (lane != last)
+                    (void) neomagic_core_planar(svga, lane, 0);
+            }
+            width = first - addr;
+        }
+    } else if (!linear)
+        value = (width == 4) ? vgacore_readl(addr, svga) : vgacore_readw(addr, svga);
+    else {
+        addr = neomagic_core_linear(svga, addr);
+        if (neomagic_core_past(addr, width, svga) || (!svga->chain4 && (svga->gdcreg[5] & 0x10))) {
+            for (unsigned int i = 0; i < width; i++)
+                value |= (uint32_t) neomagic_core_readb(svga, addr + i, 1) << (i * 8);
+        } else
+            value = (width == 4) ? vgacore_readl_at(svga, addr) : vgacore_readw_at(svga, addr);
+    }
+    cycles = after;
+    return value;
+}
+
+static void
+neomagic_core_write(svga_t *svga, uint32_t addr, uint32_t val, unsigned int width, int linear)
+{
+    const video_timing_t *timing = video_timing_get(&svga->timing);
+    int                   after;
+
+    after = cycles - (!neomagic_fast(svga) ? (timing->write_b * (int) width) : ((width == 4) ? timing->write_l : ((width == 2) ? timing->write_w : timing->write_b)));
+    if (!linear) {
+        if (width == 4)
+            vgacore_writel(addr, val, svga);
+        else if (width == 2)
+            vgacore_writew(addr, val, svga);
+        else
+            vgacore_write(addr, val, svga);
+    } else {
+        addr = neomagic_core_linear(svga, addr);
+        if (neomagic_core_past(addr, width, svga)) {
+            for (unsigned int i = 0; i < width; i++) {
+                const uint32_t a = neomagic_core_linear(svga, addr + i);
+
+                if (!neomagic_core_past(a, 1, svga))
+                    vgacore_write_at(svga, a, val >> (i * 8));
+            }
+        } else if (width == 4)
+            vgacore_writel_at(svga, addr, val);
+        else if (width == 2)
+            vgacore_writew_at(svga, addr, val);
+        else
+            vgacore_write_at(svga, addr, val);
+    }
+    cycles = after;
+}
+
 #define NM_VRAM_HANDLERS(size, type, width, suffix, linear, lane)                    \
     static type                                                                    \
     neomagic_read##size##suffix(uint32_t addr, void *priv)                           \
     {                                                                              \
         neomagic_vram_read_timing(priv, addr, width, linear);                        \
+        if (((svga_t *) priv)->vgacore)                                              \
+            return neomagic_core_read(priv, addr, width, linear);                    \
         return svga_read##size##suffix(addr, priv);                                 \
     }                                                                              \
     static void                                                                    \
@@ -506,7 +663,10 @@ neomagic_vram_write_timing(svga_t *svga, uint32_t addr, unsigned int width, int 
         const int base_cost = video_timing_get(&svga->timing)->write_##lane;         \
                                                                                    \
         cycles -= neomagic_vram_write_timing(svga, addr, width, linear, base_cost);  \
-        svga_write##size##suffix(addr, val, priv);                                   \
+        if (svga->vgacore)                                                           \
+            neomagic_core_write(svga, addr, val, width, linear);                     \
+        else                                                                       \
+            svga_write##size##suffix(addr, val, priv);                               \
     }
 
 NM_VRAM_HANDLERS(, uint8_t, 1, , 0, b)
@@ -615,31 +775,43 @@ neomagic_cursor_color(uint32_t color)
     return ((color & 0xff) << 16) | (color & 0xff00) | ((color >> 16) & 0xff);
 }
 
+/* Row "address" of the pointer over a line of width pixels, each rep dots of line; pixels from
+   first (the border, on the old core) on. */
+static void
+neomagic_cursor_row(const neomagic_t *dev, uint32_t address, uint32_t *line, int first, int width, int rep)
+{
+    const svga_t  *svga = &dev->svga;
+    const uint32_t fg   = neomagic_cursor_color(neomagic_cursor_reg(dev, NM_CURSOR_FG));
+    const uint32_t bg   = neomagic_cursor_color(neomagic_cursor_reg(dev, NM_CURSOR_BG));
+
+    if (address + NM_CURSOR_ROW_BYTES > NM2093_VRAM_SIZE)
+        return;
+    for (unsigned x = 0; x < NM_CURSOR_SIZE; x++) {
+        int     dst    = svga->hwcursor_latch.x + x;
+        uint8_t bit    = 0x80 >> (x & 7);
+        int     source = !!(svga->vram[address + x / 8] & bit);
+        int     mask   = !!(svga->vram[address + 8 + x / 8] & bit);
+        if (dst < first || dst >= width)
+            continue;
+        for (int i = dst * rep; i < (dst + 1) * rep; i++) {
+            if (mask)
+                line[i] = source ? bg : fg;
+            else if (source)
+                line[i] ^= 0xffffff;
+        }
+    }
+}
+
 static void
 neomagic_cursor_draw(svga_t *svga, int displine)
 {
     neomagic_t *dev     = svga->priv;
     uint32_t    address = svga->hwcursor_latch.addr;
-    int         xbase   = svga->hwcursor_latch.x + svga->x_add;
 
     if (svga->interlace && svga->hwcursor_oddeven)
         address += NM_CURSOR_ROW_BYTES;
-    if (address + NM_CURSOR_ROW_BYTES <= NM2093_VRAM_SIZE && displine >= 0 && displine < 2048 && svga->monitor->target_buffer && svga->monitor->target_buffer->line[displine]) {
-        uint32_t fg = neomagic_cursor_color(neomagic_cursor_reg(dev, NM_CURSOR_FG));
-        uint32_t bg = neomagic_cursor_color(neomagic_cursor_reg(dev, NM_CURSOR_BG));
-        for (unsigned x = 0; x < NM_CURSOR_SIZE; x++) {
-            int     dst    = xbase + x;
-            uint8_t bit    = 0x80 >> (x & 7);
-            int     source = !!(svga->vram[address + x / 8] & bit);
-            int     mask   = !!(svga->vram[address + 8 + x / 8] & bit);
-            if (dst < 0 || dst >= 2048)
-                continue;
-            if (mask)
-                svga->monitor->target_buffer->line[displine][dst] = source ? bg : fg;
-            else if (source)
-                svga->monitor->target_buffer->line[displine][dst] ^= 0xffffff;
-        }
-    }
+    if (displine >= 0 && displine < 2048 && svga->monitor->target_buffer && svga->monitor->target_buffer->line[displine])
+        neomagic_cursor_row(dev, address, svga->monitor->target_buffer->line[displine] + svga->x_add, -svga->x_add, 2048 - svga->x_add, 1);
     svga->hwcursor_latch.addr += NM_CURSOR_ROW_BYTES * (svga->interlace ? 2 : 1);
 }
 
@@ -675,12 +847,11 @@ neomagic_overlay_update(neomagic_t *dev)
 }
 
 static int
-neomagic_overlay_key_match(const neomagic_t *dev, int x)
+neomagic_overlay_key_match(const neomagic_t *dev, uint32_t address, int x)
 {
     const svga_t  *svga    = &dev->svga;
     const uint8_t *gr      = dev->gr;
     uint32_t       mask    = svga->vram_display_mask;
-    uint32_t       address = svga->memaddr_backup;
     uint32_t       pixel;
 
     switch (gr[0x90] & 7) {
@@ -880,6 +1051,18 @@ neomagic_status(const neomagic_t *dev, uint8_t status)
     return (status & ~0x08) | ((cpu_bus_timestamp() < dev->panel_retrace_end) ? 0x08 : 0);
 }
 
+/* Where the text cell at the address counter's value ma is in memory, by the word, doubleword and byte
+   modes of CR17 and CR14: its attribute is the byte after. */
+static uint32_t
+neomagic_text_cell(const svga_t *svga, uint32_t ma)
+{
+    if (svga->crtc[0x14] & 0x40)
+        ma = (ma << 2) | ((ma >> 12) & 3);
+    else if (!(svga->crtc[0x17] & 0x40))
+        ma = (ma << 1) | ((ma >> ((svga->crtc[0x17] & 0x20) ? 15 : 13)) & 1);
+    return ma << 2;
+}
+
 /* Supply native panel pixels. Without expansion the LCD has black borders,
    with larger modes clipped at the right and bottom. */
 static void
@@ -887,7 +1070,7 @@ neomagic_panel_copy(svga_t *svga, bitmap_t *src_buf, bitmap_t *dst_buf,
                     int x_start, int y_start, int src_w, int src_h, int pw, int ph)
 {
     neomagic_t *dev = svga->priv;
-    int blank     = svga->dpms || svga->scrblank;
+    int blank     = svga->dpms || neomagic_blanked(svga);
     int oversized = src_w > pw || src_h > ph;
     int stretch   = dev->panel_scaling && !(dev->gr[0x30] & 0x10);
     int text_8dot = !(svga->gdcreg[6] & 1) && (svga->seqregs[1] & 1) && !(src_w & 7) && (src_w / 8 <= 160);
@@ -945,7 +1128,7 @@ neomagic_panel_copy(svga_t *svga, bitmap_t *src_buf, bitmap_t *dst_buf,
             if (sy < 0 || sy >= 2048 || !src_buf->line[sy] || !dst_buf->line[y])
                 continue;
             int      text_row = (cell_h > 0) ? (src_y / cell_h) : 0;
-            uint32_t row_base = svga->memaddr_latch + (uint32_t) text_row * (uint32_t) svga->rowoffset;
+            uint32_t row_base = svga->memaddr_latch + (uint32_t) text_row * ((svga->crtc[0x13] | ((dev->gr[0x0f] & 0x0f) << 8)) << 1);
 
             for (int c = 0; c < cols; c++) {
                 int       sx_base = x_start + c * 8;
@@ -954,10 +1137,10 @@ neomagic_panel_copy(svga_t *svga, bitmap_t *src_buf, bitmap_t *dst_buf,
                     int sx = sx_base + bit;
                     e[bit] = (sx >= 0 && sx < 2048) ? src_buf->line[sy][sx] : 0;
                 }
-                uint32_t attr_addr = ((row_base + (uint32_t) c) << 1) + 1;
+                uint32_t attr_addr = neomagic_text_cell(svga, row_base + (uint32_t) c) + 1;
                 uint8_t  attr      = svga->vram[attr_addr & svga->decode_mask];
                 uint8_t  bg        = (attr >> 4) & (blink ? 0x07 : 0x0f);
-                e[8]               = svga->pallook[svga->egapal[bg]];
+                e[8]               = svga->vgacore ? vgacore_text_rgb(svga, bg) : svga->pallook[svga->egapal[bg]];
             }
             uint32_t *dst = dst_buf->line[y];
             for (int x = 0; x < pw; x++)
@@ -1052,47 +1235,49 @@ neomagic_ceil_div(int64_t a, int64_t b)
    over the panel pixels that map to it, so sample the overlay at the first
    panel pixel and line of each desktop pixel. Same conditions as the copy. */
 static int
-neomagic_overlay_stretch(svga_t *svga, int *pw, int *ph, int *sw, int *sh)
+neomagic_overlay_stretch(svga_t *svga, int width, int height, int *pw, int *ph, int *sw, int *sh)
 {
     neomagic_t *dev = svga->priv;
 
-    if (!dev->panel_scaling || !(dev->gr[0x20] & 0x02) || (dev->gr[0x30] & 0x10) || svga->dpms || svga->scrblank)
+    if (!dev->panel_scaling || !(dev->gr[0x20] & 0x02) || (dev->gr[0x30] & 0x10) || svga->dpms || neomagic_blanked(svga))
         return 0;
     neomagic_panel_size(dev->panel_id, pw, ph);
-    *sw = svga->hdisp;
-    *sh = svga->vdisp;
+    *sw = width;
+    *sh = height;
     if (*sw <= 0 || *sh <= 0 || *sw > *pw || *sh > *ph || (*sw == *pw && *sh == *ph))
         return 0;
     return 1;
 }
 
+/* Line displine of a picture of width x height pixels: dst is its pixel 0, a pixel rep dots; from pixel
+   first up to last. key_address is the display memory the line starts at. */
 static void
-neomagic_overlay_draw(svga_t *svga, int displine)
+neomagic_overlay_row(svga_t *svga, int displine, uint32_t key_address, uint32_t *dst, int first, int width, int height, int last, int rep)
 {
     neomagic_t       *dev     = svga->priv;
     const uint8_t    *gr      = dev->gr;
     const hwcursor_t *overlay = &svga->overlay_latch;
     uint32_t          hstep   = (gr[0xc0] << 8) | gr[0xc1];
     uint32_t          vstep   = (gr[0xc2] << 8) | gr[0xc3];
-    int               line    = svga->displine - overlay->y;
+    int               line    = displine - overlay->y;
     int               start   = overlay->x;
     int               end     = overlay->x + overlay->cur_xsize;
     uint64_t          row;
     int               pw = 0, ph = 0, sw = 0, sh = 0;
-    int               stretch = neomagic_overlay_stretch(svga, &pw, &ph, &sw, &sh);
+    int               stretch = neomagic_overlay_stretch(svga, width, height, &pw, &ph, &sw, &sh);
     int64_t           pline   = line;
 
-    if (line < 0 || displine < 0 || displine >= 2048 || !svga->monitor->target_buffer || !svga->monitor->target_buffer->line[displine])
+    if (line < 0)
         return;
     if (stretch)
-        pline = neomagic_ceil_div((int64_t) svga->displine * ph, sh) - neomagic_ceil_div((int64_t) overlay->y * ph, sh);
+        pline = neomagic_ceil_div((int64_t) displine * ph, sh) - neomagic_ceil_div((int64_t) overlay->y * ph, sh);
     row = (uint64_t) overlay->addr + (((uint64_t) pline * vstep) >> 12) * overlay->pitch;
-    if (start < -svga->x_add)
-        start = -svga->x_add;
-    if (end > svga->hdisp)
-        end = svga->hdisp;
-    if (end > 2048 - svga->x_add)
-        end = 2048 - svga->x_add;
+    if (start < first)
+        start = first;
+    if (end > width)
+        end = width;
+    if (end > last)
+        end = last;
     if (row >= NM2093_VRAM_SIZE)
         return;
 
@@ -1115,13 +1300,23 @@ neomagic_overlay_draw(svga_t *svga, int displine)
         frac = pos & 0xfff;
         if (sx >= pixels)
             break;
-        if ((gr[0xb0] & NM_OVERLAY_KEYED) && !neomagic_overlay_key_match(dev, x))
+        if ((gr[0xb0] & NM_OVERLAY_KEYED) && !neomagic_overlay_key_match(dev, key_address, x))
             continue;
         colour = neomagic_overlay_pixel(&svga->vram[row], sx, rgb);
         if (hstep < 4096 && frac && sx + 1 < pixels)
             colour = neomagic_overlay_blend(colour, neomagic_overlay_pixel(&svga->vram[row], sx + 1, rgb), frac);
-        svga->monitor->target_buffer->line[displine][svga->x_add + x] = colour;
+        for (int i = x * rep; i < (x + 1) * rep; i++)
+            dst[i] = colour;
     }
+}
+
+static void
+neomagic_overlay_draw(svga_t *svga, int displine)
+{
+    if (displine < 0 || displine >= 2048 || !svga->monitor->target_buffer || !svga->monitor->target_buffer->line[displine])
+        return;
+    neomagic_overlay_row(svga, svga->displine, svga->memaddr_backup, svga->monitor->target_buffer->line[displine] + svga->x_add,
+                         -svga->x_add, svga->hdisp, svga->vdisp, 2048 - svga->x_add, 1);
 }
 
 static int
@@ -1906,20 +2101,30 @@ neomagic_mmio_writel(uint32_t addr, uint32_t val, void *priv)
  * clocks. Not measured on hardware.
  */
 static double
-neomagic_vclk(const neomagic_t *dev, svga_t *svga)
+neomagic_pll(const neomagic_t *dev, const svga_t *svga)
 {
     const unsigned select = (svga->miscout >> 2) & 3;
     const uint8_t  num    = dev->gr[0x98 + select];
     const uint8_t  den    = dev->gr[0x9c + select];
     double         freq;
 
-    /* Not programmed yet (before VBIOS POST): keep the VGA clock. */
     if (!num && !den)
-        return (cpuclock * (double) (1ULL << 32)) / svga->clock;
+        return 0.0;
 
     freq = 14318181.0 * ((num & 0x7f) + 1) / ((den & 0x1f) + 1);
     if (num & 0x80)
         freq /= 2.0;
+    return freq;
+}
+
+static double
+neomagic_vclk(const neomagic_t *dev, svga_t *svga)
+{
+    double freq = neomagic_pll(dev, svga);
+
+    /* Not programmed yet (before VBIOS POST): keep the VGA clock. */
+    if (freq <= 0.0)
+        return (cpuclock * (double) (1ULL << 32)) / svga->clock;
 
     /*
      * With the LCD on, the vertical retrace status follows the panel, not
@@ -1962,8 +2167,9 @@ neomagic_update_scanout_timing(neomagic_t *dev, svga_t *svga, double dot_freq)
     dev->scanout_write_fp    = 0;
     dev->scanout_read_fp     = 0;
 
-    if (svga->dpms || (svga->scrblank & 0x20) || !(svga->gdcreg[6] & 1) ||
-        svga->render == svga_render_blank || svga->dispend <= 0 || svga->vtotal <= 0 || svga->hdisp <= 0)
+    /* On the new core neomagic_scanout_active() asks for the blanking itself. */
+    if (svga->dpms || !(svga->gdcreg[6] & 1) ||
+        (!svga->vgacore && ((svga->scrblank & 0x20) || svga->render == svga_render_blank)) || svga->dispend <= 0 || svga->vtotal <= 0 || svga->hdisp <= 0)
         return;
 
     int scan_bytes;
@@ -2102,19 +2308,209 @@ neomagic_recalctimings(svga_t *svga)
     neomagic_update_scanout_timing(dev, svga, dot_freq);
 }
 
+/*
+ * The new VGA core (vid_vga_core.c): the card's timing, its packed modes, pointer, overlay and panel.
+ */
+static double
+neomagic_core_clock(svga_t *svga, int sel)
+{
+    const double hz = neomagic_pll(svga->priv, svga);
+
+    return (hz > 0.0) ? hz : ((sel == 1) ? 28322000.0 : 25175000.0);
+}
+
+/* The packed modes' start and line step: CR0C/0D with GR0E, CR13 with GR0F, in 4-byte units and
+   8-byte ones, and the byte and pixel panning. */
+static void
+neomagic_core_start(neomagic_t *dev)
+{
+    svga_t    *svga  = &dev->svga;
+    vgacore_t *c     = (vgacore_t *) svga->vgacore;
+    const int  depth = dev->gr[0x90] & 7;
+    uint32_t   start;
+
+    if (!c || !c->ext.fb)
+        return;
+    start = ((svga->crtc[0x0c] << 8) | svga->crtc[0x0d] | ((dev->gr[0x0e] & 0x0f) << 16)) + ((svga->crtc[0x08] & 0x60) >> 5);
+    c->ext.fb_start = (start << 2) + ((svga->attrregs[0x13] & 6) >> 1) * ((depth <= 1) ? 1 : ((depth == 4) ? 3 : 2));
+    c->ext.fb_step  = (svga->crtc[0x13] | ((dev->gr[0x0f] & 0x0f) << 8)) << 3;
+}
+
+static void
+neomagic_core_timing(svga_t *svga)
+{
+    neomagic_t *dev   = svga->priv;
+    vgacore_t  *c     = (vgacore_t *) svga->vgacore;
+    const int   depth = dev->gr[0x90] & 7;
+    const int   panel = !!(dev->gr[0x20] & 0x02);
+    double      hz    = c->dot_clock;
+
+    /* The VBIOS starts blanking at the last character shown in 102h-105h, 113h and 114h. */
+    c->ext.spare_disp = 1;
+    c->ext.gfx_blink  = 1;
+
+    if (panel) {
+        /* The panel keeps its own frame: see neomagic_recalctimings(). */
+        if (c->vsync_start < c->vdispend)
+            c->vsync_start = c->vdispend + 1;
+        if (c->vtotal < c->vsync_start + 2)
+            c->vtotal = c->vsync_start + 27;
+        /* neomagic_vclk()'s: the CRTC's frame lasts one of the panel's, once the clock is programmed. */
+        if (neomagic_pll(dev, svga) > 0.0) {
+            hz           = MAX((double) c->htotal * c->dots * c->dot_div * c->vtotal * NM2093_LCD_FRAME_HZ, 1000000.0);
+            c->dot_clock = hz;
+            svga->clock  = (cpuclock * (double) (1ULL << 32)) / hz;
+        }
+    }
+
+    /* 1152 KB of memory in the 2 MB the banks reach (the linear aperture's end is the handlers'). */
+    c->ext.vram_limit = NM2093_VRAM_SIZE;
+    c->ext.start_hi   = (dev->gr[0x0e] & 0x0f) << 16;
+    c->ext.row_hi     = (dev->gr[0x0f] & 0x0f) << 8;
+
+    /* The mirrors neomagic_update_scanout_timing() goes by, as the old core has them; the core sets its own after this. */
+    svga->htotal     = c->htotal;
+    svga->vtotal     = c->vtotal;
+    svga->dispend    = c->vdispend;
+    svga->vsyncstart = c->vsync_start;
+    svga->char_width = c->dots;
+    svga->lowres     = !!(svga->attrregs[0x10] & 0x40);
+    svga->hdisp      = c->hdispend * c->dots * c->dot_div;
+
+    if ((svga->gdcreg[6] & 1) && (depth >= 1) && (depth <= 4)) {
+        static const uint8_t bits[5] = { 0, 0, 15, 16, 24 };
+
+        if (c->dots != 8) {
+            svga->clock *= (double) c->dots / 8.0;
+            c->dots = 8;
+        }
+        svga->hdisp       = c->hdispend * 8;
+        c->ext.fb         = 1;
+        c->ext.fb_split   = 1;
+        c->ext.pix8       = 3;
+        c->ext.hicolor    = bits[depth];
+        c->ext.fb_rep     = (svga->crtc[0x09] & 0x1f) + 1;
+        svga->bpp         = (depth == 1) ? 8 : bits[depth];
+        neomagic_core_start(dev);
+        if (svga->lowres) {
+            /* Two dots a pixel: characters of 16 dots, half as many. */
+            const int total = c->htotal;
+
+            c->dot_div <<= 1;
+            c->htotal          = (c->htotal + 1) >> 1;
+            c->hdispend        = (c->hdispend + 1) >> 1;
+            c->hblank_start    = (c->hblank_start + 1) >> 1;
+            c->hblank_end      = c->hblank_end >> 1;
+            c->hblank_end_mask = c->hblank_end_mask >> 1;
+            c->hsync_start >>= 1;
+            c->hsync_end >>= 1;
+            c->skew      = 0;
+            svga->clock *= (double) total / (2.0 * c->htotal);
+        }
+    }
+    neomagic_update_scanout_timing(dev, svga, hz);
+}
+
+/* What the drawing engine wrote (changedvram) is marked for the core's redraw once a frame. */
+static void
+neomagic_core_dirty(svga_t *svga)
+{
+    for (uint32_t page = 0; page < (NM2093_VRAM_SIZE >> 12); page++) {
+        if (svga->changedvram[page]) {
+            svga->changedvram[page] = 0;
+            for (uint32_t a = page << 12; a < ((page + 1) << 12); a += 1024)
+                vgacore_mark(svga, a);
+        }
+    }
+}
+
+static int
+neomagic_core_pointer(svga_t *svga, int line, int draw)
+{
+    neomagic_t      *dev = svga->priv;
+    const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
+    const int        dpc = c->dots * c->dot_div;
+    const int        rep = c->ext.fb ? c->dot_div : 1; /* dots a pixel of the pointer's and the overlay's coordinates */
+    uint32_t        *dst;
+    int              row;
+    int              cursor;
+    int              overlay;
+    int              chars;
+
+    if (dev->core_frame != c->frame) {
+        dev->core_frame      = c->frame;
+        svga->hwcursor_latch = svga->hwcursor;
+        svga->overlay_latch  = svga->overlay;
+        neomagic_core_dirty(svga);
+    }
+    row     = line - svga->hwcursor_latch.y;
+    cursor  = svga->hwcursor_latch.ena && (row >= 0) && (row < (int) NM_CURSOR_SIZE);
+    overlay = svga->overlay_latch.ena && (line >= svga->overlay_latch.y) && (line < svga->overlay_latch.y + svga->overlay_latch.cur_ysize);
+    if (!draw || !(cursor || overlay))
+        return cursor || overlay;
+
+    /* The display part of the line is one run of dots. */
+    dst = vgacore_char_cell(svga, 0);
+    if (!dst)
+        return 1;
+    for (chars = c->hdispend; (chars > 1) && (vgacore_char_cell(svga, chars - 1) != (dst + (chars - 1) * dpc)); chars--) { }
+    if (overlay)
+        neomagic_overlay_row(svga, line, c->ma_line << 2, dst, 0, (chars * dpc) / rep, c->vdispend, (chars * dpc) / rep, rep);
+    if (cursor)
+        neomagic_cursor_row(dev, svga->hwcursor_latch.addr + row * NM_CURSOR_ROW_BYTES, dst, 0, (chars * dpc) / rep, rep);
+    return 1;
+}
+
+static void
+neomagic_core_init(neomagic_t *dev)
+{
+    svga_t    *svga = &dev->svga;
+    vgacore_t *c;
+
+    /* The core's plane masks need a power of two: the 2 MB decoded, cut at the memory's end by
+       ext.vram_limit and the linear handlers. The card raises no interrupt. */
+    svga->vram_max = 0x200000;
+    vgacore_init(svga, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
+    c               = (vgacore_t *) svga->vgacore;
+    c->card         = dev;
+    c->clock_hz     = neomagic_core_clock;
+    c->timing_hook  = neomagic_core_timing;
+    c->pointer      = neomagic_core_pointer;
+    dev->core_frame = -1;
+}
+
+static uint8_t
+neomagic_svga_in(neomagic_t *dev, uint16_t port, uint16_t addr)
+{
+    /* The core takes the port as it came: it decodes 3Bxh and 3Dxh by Misc Output itself. */
+    return dev->core ? vgacore_in(port, &dev->svga) : svga_in(addr, &dev->svga);
+}
+
+/* GR15 is the bank in 16 KB units; with GR11 bits 1:0 = 01 it is the read bank and GR16 the write bank
+   (XFree86 3.3.6's neo_bank.s). */
+static void
+neomagic_banks(neomagic_t *dev)
+{
+    neomagic_end_stream(dev);
+    dev->svga.read_bank  = (uint32_t) dev->gr[0x15] << 14;
+    dev->svga.write_bank = (uint32_t) dev->gr[((dev->gr[0x11] & 3) == 1) ? 0x16 : 0x15] << 14;
+}
+
 static uint8_t
 neomagic_in(uint16_t addr, void *priv)
 {
-    neomagic_t *dev  = priv;
-    svga_t     *svga = &dev->svga;
+    neomagic_t    *dev  = priv;
+    svga_t        *svga = &dev->svga;
+    const uint16_t port = addr;
 
     if (((addr & 0xfff0) == 0x3b0 || (addr & 0xfff0) == 0x3d0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
     /* The 380D reports the next index after green, but blue still comes
        from the current entry. Leave the shared DAC data cursor alone. */
-    if (addr == 0x3c8 && svga->dac_status == 3 && svga->dac_pos == 2)
-        return (svga->dac_addr + 1) & 0xff;
+    if (addr == 0x3c8 && svga->dac_status == 3)
+        /* The core keeps the entry being read, the old code the one after it. */
+        return (svga->dac_addr + dev->core + (svga->dac_pos == 2)) & 0xff;
 
     if (addr == 0x3c5 && svga->seqaddr > 4)
         return 0x00;
@@ -2126,7 +2522,7 @@ neomagic_in(uint16_t addr, void *priv)
          * a monochrome monitor or none. The 380D reads it set at 21h. The
          * exact trip level is not measured.
          */
-        const uint8_t value = svga_in(addr, svga) & ~0x10;
+        const uint8_t value = neomagic_svga_in(dev, port, addr) & ~0x10;
         const rgb_t  *rgb   = &svga->vgapal[0];
 
         if (dev->monitor && rgb->r < NM2093_SENSE_LEVEL && rgb->g < NM2093_SENSE_LEVEL && rgb->b < NM2093_SENSE_LEVEL)
@@ -2183,15 +2579,16 @@ neomagic_in(uint16_t addr, void *priv)
         return svga->crtc[svga->crtcreg];
     }
     if (addr == 0x3da)
-        return neomagic_status(dev, svga_in(addr, svga));
-    return svga_in(addr, svga);
+        return neomagic_status(dev, neomagic_svga_in(dev, port, addr));
+    return neomagic_svga_in(dev, port, addr);
 }
 
 static void
 neomagic_out(uint16_t addr, uint8_t val, void *priv)
 {
-    neomagic_t *dev  = priv;
-    svga_t     *svga = &dev->svga;
+    neomagic_t    *dev  = priv;
+    svga_t        *svga = &dev->svga;
+    const uint16_t port = addr;
 
     if (((addr & 0xfff0) == 0x3b0 || (addr & 0xfff0) == 0x3d0) && !(svga->miscout & 1))
         addr ^= 0x60;
@@ -2243,10 +2640,8 @@ neomagic_out(uint16_t addr, uint8_t val, void *priv)
                 neomagic_output_update(dev);
                 svga_recalctimings(svga);
             }
-            if (index == 0x15) {
-                neomagic_end_stream(dev);
-                svga->read_bank = svga->write_bank = (uint32_t) val << 14;
-            }
+            if (index == 0x11 || index == 0x15 || index == 0x16)
+                neomagic_banks(dev);
             if (index >= 0xb0 && index <= 0xc7) {
                 if (index == 0xb0 && (val & NM_OVERLAY_ENABLE) && !neomagic_overlay_supported(dev->gr))
                     neomagic_log("NM2093: unsupported overlay control %02x\n", val);
@@ -2263,6 +2658,29 @@ neomagic_out(uint16_t addr, uint8_t val, void *priv)
     }
     if (addr == 0x3d4) {
         svga->crtcreg = val;
+        return;
+    }
+    if (dev->core) {
+        if (addr == 0x3c4) {
+            /* The core keeps three bits: SR05h-07h would answer for SR0Dh. */
+            svga->seqaddr = val;
+            return;
+        }
+        if (addr == 0x3ce) {
+            svga->gdcaddr = val;
+            return;
+        }
+        if (addr == 0x3d5 && svga->crtcreg > 0x18) {
+            svga->crtc[svga->crtcreg] = val;
+            return;
+        }
+        vgacore_out(port, val, svga);
+        if ((addr == 0x3d5 && (svga->crtcreg == 0x08 || svga->crtcreg == 0x0c || svga->crtcreg == 0x0d || svga->crtcreg == 0x13)) ||
+            addr == 0x3c0)
+            neomagic_core_start(dev);
+        /* The core's window comes back with GR06 and Misc Output. */
+        if (((addr == 0x3cf && svga->gdcaddr == 6) || addr == 0x3c2) && !(dev->pci_command & PCI_COMMAND_MEM))
+            mem_mapping_disable(&svga->mapping);
         return;
     }
     if (addr == 0x3d5) {
@@ -2496,6 +2914,9 @@ neomagic_init(const device_t *info)
     dev->svga.adv_flags |= FLAG_CHAIN2_LATCH | FLAG_NM_WIDE_READ;
     dev->svga.packed_chain4      = 1;
     dev->svga.hwcursor.cur_xsize = dev->svga.hwcursor.cur_ysize = NM_CURSOR_SIZE;
+    dev->core = !vgacore_legacy_forced();
+    if (dev->core)
+        neomagic_core_init(dev);
     mem_mapping_set_handler(&dev->svga.mapping, neomagic_read, neomagic_readw, neomagic_readl,
                             neomagic_write, neomagic_writew, neomagic_writel);
     mem_mapping_add(&dev->linear_mapping, 0, 0, neomagic_read_linear, neomagic_readw_linear, neomagic_readl_linear,
@@ -2536,13 +2957,15 @@ neomagic_close(void *priv)
         neomagic_panel_register(dev, 0);
     timer_disable(&dev->gr_a1_timer);
     timer_disable(&dev->blt_timer);
+    if (dev->core)
+        vgacore_close(&dev->svga);
     ddc_close(dev->ddc);
     i2c_gpio_close(dev->i2c);
     dstn_destroy(dev->dstn);
     svga_close(&dev->svga);
     if (dev->panel_buf)
         destroy_bitmap(dev->panel_buf);
-    free(dev->rom.rom);
+    rom_free(&dev->rom);
     free(dev);
 }
 
@@ -2563,6 +2986,8 @@ neomagic_force_redraw(void *priv)
 {
     neomagic_t *dev      = priv;
     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
+    if (dev->core)
+        vgacore_invalidate(&dev->svga);
 }
 
 #define NEOMAGIC_CONFIG_COMMON \

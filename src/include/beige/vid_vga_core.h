@@ -279,6 +279,7 @@ typedef struct vgacore_t {
         int      expand;      /* chain 4 writes: bits 3-0 choose fg or bg for the 4 pixels at the address */
         int      col8_ar14;   /* 256 colours with AR10 bit 7 set: AR14 bits 0-3 take the place of DAC bits 4-7 */
         int      mem_org;     /* VGACORE_ORG_* */
+        int      org_a16;     /* ... WD1M: word mode's low address bit is A16 (CA15), as in 256 and 512 KB, not A18 (CA17) */
         int      oe_page;     /* ... and Misc Output bit 5 picks the odd/even page, as on IBM's */
         int      org_v7;      /* VGACORE_V7_*, with VGACORE_ORG_V7 */
         int      ma_wrap;     /* the address counter is 16 bits: it stays in the 64 K addresses it starts in */
@@ -286,11 +287,14 @@ typedef struct vgacore_t {
         uint32_t font_hi;     /* plane address bits past 15 of the character maps */
         int      card_write;  /* CPU writes go through mem_write below */
         uint32_t ma_add;      /* added to the address counter after ma_mask; 18 bits stay */
+        int      ma_19;       /* ... 19 bits do (2 MB) */
         int      font_plane;  /* text: plane 3 holds character map A (bit 0), B (bit 1) */
         int      font_sel;    /* ... both maps are the plane's 8 KB block font_sel - 1 (0: where SR03 says) */
         int      font_rows;   /* text: the map goes by row: row r of character n is byte r * 256 + n; one map */
         int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
         int      cur_steady;  /* the cursor does not blink */
+        int      gfx_blink;   /* graphics with AR10 bit 3: a pixel's bit 3 blinks where its plane 3 is set or left out by
+                                 AR12, and is 1 where it is clear, so mode Fh blinks (else: plane 3 comes and goes) */
         int      cur_xor;     /* ... and inverts the character's dots instead of filling them */
         int      xattr;       /* text: plane 3 holds a third byte for each character. 1: the dots it lights on the
                                  underline row, in place of the underline; 2: bit 7 underline, 6 reverse,
@@ -459,6 +463,9 @@ extern void     vgacore_mark(svga_t *svga, uint32_t a);
 extern void     vgacore_take_cycles(int n);
 /* Where in vram[] the byte at such an offset is in chain 4. */
 extern uint32_t vgacore_chain4_addr(svga_t *svga, uint32_t off);
+/* With ext.mem_org: the byte of vram[] at plane a & 3 of address counter value a >> 2, as the display would read
+   it without the row scan substitutions (a drawing engine that shares the CRTC's memory organization). */
+extern uint32_t vgacore_org_addr(svga_t *svga, uint32_t a);
 
 /* Timing and display. svga_recalctimings() and svga_set_poll() call these
    for a core card. */
