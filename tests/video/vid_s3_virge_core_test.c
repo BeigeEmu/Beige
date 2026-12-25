@@ -1671,11 +1671,28 @@ test_vga(void)
     /* The S3's sequencer registers past SR08 with SR08 = 06h. */
     seq(0x14, 0x5a);
     CHECK((in(0x3c5) == 0x5a), "SR14 back");
-    /* SR08 kept (SR05-SR07 read FFh and SR10 up take writes whatever SR08 says, on both cores:
-       an open item). */
+    /* SR08 kept; SR09 up are locked without its x6h. */
     seq(0x08, 0x00);
     out(0x3c4, 0x08);
     CHECK(in(0x3c5) == 0x00, "SR08 back: %02x", in(0x3c5));
+    if (v->chip != S3_TRIO3D2X) {
+        seq(0x14, 0xa5);
+        CHECK(in(0x3c5) == 0x5a, "SR14 written while locked: %02x", in(0x3c5));
+        seq(0x0d, 0x50);
+        CHECK(!sv->dpms, "SR0D written while locked");
+        seq(0x08, 0x36); /* the high half does not matter */
+        seq(0x14, 0xa5);
+        CHECK(in(0x3c5) == 0xa5, "SR14 with SR08 = x6h: %02x", in(0x3c5));
+    }
+    /* BAR 0 asks for 64 MB (bits 31-26). */
+    {
+        const uint8_t old = s3_virge_pci_read(0, 0x13, 1, v);
+
+        s3_virge_pci_write(0, 0x13, 1, 0xff, v);
+        CHECK(s3_virge_pci_read(0, 0x13, 1, v) == ((v->chip == S3_TRIO3D2X) ? 0xfe : 0xfc), "BAR 0 size: %02x",
+              s3_virge_pci_read(0, 0x13, 1, v));
+        s3_virge_pci_write(0, 0x13, 1, old, v);
+    }
     seq(0x08, 0x06);
     out(0x3c4, 0x08);
     CHECK(in(0x3c5) == 0x06, "SR08 back: %02x", in(0x3c5));
