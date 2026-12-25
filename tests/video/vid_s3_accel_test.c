@@ -554,6 +554,23 @@ print_matrix(void)
     printf("o = passes, F = fails, x = fails on a chip the test isn't asserted on\n");
 }
 
+/* The new core must leave A0000h to the PC-98's text memory. */
+static void
+test_pc98_s3_leaves_text_memory(void)
+{
+    static const int cards[] = { S3_PC9821AP2, S3_PC9801_85, S3_MELCO_WSN_V4 };
+
+    asserted = 1;
+    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+        card_setup(&chips[2], 8);
+        s3.card_type = cards[i];
+        s3_core_init(&s3);
+        check(!s3.svga.mapping.enable, "PC-98 card %d: the VGA window is on after the start", cards[i]);
+        free(s3.svga.vgacore);
+        s3.svga.vgacore = NULL;
+    }
+}
+
 static void
 test_pc98_wab_b_readback(void)
 {
@@ -4296,6 +4313,7 @@ main(int argc, char **argv)
     verbose = (argc > 1) && !strcmp(argv[1], "-v");
 
     test_init_io();
+    test_pc98_s3_leaves_text_memory();
     test_pc98_wab_b_readback();
     test_pc98_linear_window();
     test_pc98_host_data();

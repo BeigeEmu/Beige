@@ -7540,6 +7540,9 @@ s3_core_init(s3_t *s3)
     c->card        = s3;
     s3->shown.frame = -1;
     svga_recalctimings(svga);
+    /* The core turned its window at A0000h on, where a PC-98 has its text memory. */
+    if (s3_is_pc98(s3))
+        s3_updatemapping(s3);
 }
 
 static uint32_t
