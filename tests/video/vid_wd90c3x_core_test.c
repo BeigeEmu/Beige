@@ -418,6 +418,9 @@ pr1_mem(void)
     return (card->memory >= 1024) ? 0xc0 : ((card->memory == 512) ? 0x80 : 0x40);
 }
 
+/* One 256K x 16 memory, on half the data bus: the 512 KB WD90C31. */
+static int half_bus(void) { return (card->memory == 512) && !card->c33; }
+
 static void
 setup_regs(void)
 {
@@ -438,7 +441,7 @@ setup_regs(void)
     gdc(0x0f, 0x05);
     crtc(0x29, 0x85);
     seq(0x06, 0x48);
-    if (card->memory == 512)
+    if (half_bus())
         seq(0x10, seq_in(0x10) | 0x20); /* PR30 bit 5: one 256K x 16 memory, a 16-bit path */
     gdc(0x0b, pr1_mem() | 0x04);
     gdc(0x0c, 0x02); /* VCLK2 */
@@ -608,14 +611,15 @@ test_memory(void)
 
     packed_regs();
 
-    /* The BIOSes' probe: with the 32-bit path (PR30 bit 5 clear) a 512 KB board has no maps 2 and 3. */
+    /* The BIOSes' probe: with the 32-bit path (PR30 bit 5 clear) a 512 KB WD90C31 has no maps 2 and 3. A 512 KB
+       WD90C33 has them: its BIOS never sets the bit. */
     seq(0x10, seq_in(0x10) & ~0x20);
     set_bank(0, 0);
     wr(0xa0001, 0xaa, 1);
     wr(0xa0002, 0x55, 1);
     CHECK(rd(0xa0001) == 0xaa, "32-bit path, map 1: %02X", rd(0xa0001));
-    CHECK((rd(0xa0002) == 0x55) == (card->memory != 512), "32-bit path, map 2: %02X with %d KB", rd(0xa0002), card->memory);
-    if (card->memory == 512)
+    CHECK((rd(0xa0002) == 0x55) == !half_bus(), "32-bit path, map 2: %02X with %d KB", rd(0xa0002), card->memory);
+    if (half_bus())
         seq(0x10, seq_in(0x10) | 0x20);
 
     for (int k = 0; k < (int) (sizeof(at) / sizeof(at[0])); k++) {

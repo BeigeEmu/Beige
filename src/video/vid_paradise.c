@@ -1024,8 +1024,8 @@ paradise_core_clock(svga_t *svga, int sel)
 
 /* 512 KB is one 256K x 16 memory (or four 256K x 4) on half the 32-bit memory
    bus [WD90C30 Appendix B, figure 20; WD90C31A 3.2]: with the 32-bit path
-   (PR30 bit 5 clear) maps 2 and 3 are not there. The WD90C30, C31 and C33
-   BIOSes tell 512 KB from 1 MB by map 2. */
+   (PR30 bit 5 clear) maps 2 and 3 are not there. The WD90C30 and C31 BIOSes
+   tell 512 KB from 1 MB by map 2. */
 static uint32_t
 paradise_core_half_bus(uint32_t a, void *priv)
 {
@@ -1066,7 +1066,7 @@ paradise_core_timing(svga_t *svga)
     c->ext.cursor_hi = c->ext.start_hi;
     c->ext.rows_x2   = (pr3 >> 2) & 1;
     c->ext.sload_ma  = 1;
-    if ((dev->type >= WD90C30) && (dev->memory == 512) && !(svga->seqregs[0x10] & 0x20))
+    if (((dev->type == WD90C30) || (dev->type == WD90C31)) && (dev->memory == 512) && !(svga->seqregs[0x10] & 0x20))
         c->ext.mem_map = paradise_core_half_bus;
 
     /* PR18: bit 10 of the vertical registers. */
@@ -2023,6 +2023,19 @@ paradise_wd90c31_standalone_init(const device_t *info)
     return paradise;
 }
 
+/* 512 KB on a WD90C33 is four 64K x 16 memories on the whole 32-bit bus
+   [WD90C33 figure 3-7]. Its BIOS never uses the 16-bit path and its probe finds
+   1 MB there: the board's maker sets the size in the configuration byte at 146h
+   (bits 7-5, as PR1 bits 7-6 and the second megabyte). */
+static void
+paradise_wd90c33_bios_memory(paradise_t *paradise)
+{
+    if (paradise->core && (paradise->memory == 512) && (paradise->bios_rom.rom != NULL)) {
+        paradise->bios_rom.rom[0x0146] |= 0x80;
+        paradise->bios_rom.rom[0x7fff] -= 0x80; /* the checksum */
+    }
+}
+
 static void *
 paradise_wd90c33_init(const device_t *info)
 {
@@ -2031,6 +2044,7 @@ paradise_wd90c33_init(const device_t *info)
                                             !!device_get_bios_local(info, bios));
 
     rom_init(&paradise->bios_rom, device_get_bios_file(info, bios, 0), 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    paradise_wd90c33_bios_memory(paradise);
     return paradise;
 }
 
@@ -2042,6 +2056,7 @@ paradise_wd90c33_onboard_init(const device_t *info)
     paradise_t *paradise = paradise_init_ex(info, device_get_config_int("memory"), 0, 1);
 
     rom_init(&paradise->bios_rom, TG486G_ROM, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+    paradise_wd90c33_bios_memory(paradise);
     return paradise;
 }
 
