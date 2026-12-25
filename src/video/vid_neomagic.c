@@ -2507,8 +2507,9 @@ neomagic_in(uint16_t addr, void *priv)
 
     /* The 380D reports the next index after green, but blue still comes
        from the current entry. Leave the shared DAC data cursor alone. */
-    if (addr == 0x3c8 && svga->dac_status == 3 && svga->dac_pos == 2)
-        return (svga->dac_addr + 1) & 0xff;
+    if (addr == 0x3c8 && svga->dac_status == 3)
+        /* The core keeps the entry being read, the old code the one after it. */
+        return (svga->dac_addr + dev->core + (svga->dac_pos == 2)) & 0xff;
 
     if (addr == 0x3c5 && svga->seqaddr > 4)
         return 0x00;

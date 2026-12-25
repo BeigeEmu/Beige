@@ -562,6 +562,16 @@ test_ports(void)
     crtc(0x07, 0xff);
     CHECK((sv->crtc[0] == 0x5f) && (sv->crtc[7] == 0x10), "protected CR00 %02X CR07 %02X", sv->crtc[0], sv->crtc[7]);
     crtc(0x11, 0x00);
+    /* 3C8h while the palette is read: the next entry from the start, the one after it from green on. */
+    for (int first = 253; first < 256; first += 2) {
+        out(0x3c7, first);
+        for (int k = 0; k < 7; k++) {
+            const int at = in(0x3c8);
+
+            CHECK(at == ((first + 1 + k / 3 + (k % 3 == 2)) & 0xff), "3C8 after 3C7 = %d and %d reads: %d", first, k, at);
+            (void) in(0x3c9);
+        }
+    }
     /* The PCI command's memory bit shuts the window whatever GR06 and Misc say after. */
     neomagic_pci_write(0, 0x04, 1, 0x01, m);
     gdc(6, 0x01);
