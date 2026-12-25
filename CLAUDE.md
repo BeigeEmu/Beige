@@ -1882,7 +1882,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   before deleting the rig (if `unmount` hangs, end its `userlandfs_server sshfs`). beta6 can lose pages of a file
   while it is written (zeros, no error but "Resource busy" in the syslog): `haiku-vm-build.sh` watches for it and
   builds those files again. Keyboard grab: with the mouse captured, both call `BWindow::SetKeyboardGrab()` (looked up at run time;
-  only on a Haiku rebuilt with `doc/haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
+  only on a Haiku rebuilt with `F:\Claude\Beige\Docs\doc\haiku-keyboard-grab.patch`, see Xeon3D/Haiku-grab-patcher) so Haiku's own
   shortcuts reach the guest; the native UI otherwise unassigns the Command keys (Preferences > Input picks). Build
   and package with `tools/haiku-vm-build.sh` (a local Haiku VM, QEMU/KVM in WSL; releases: `tools/haiku-release.sh`); `tools/haiku-package.sh`
   runs inside it. Icon: `src/haiku/Beige.rdef`, traced from the 32x32 PNG by `src/haiku/png2hvif.py`.
@@ -2568,7 +2568,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     interleaved video port, on a real card too: the emulation is left as it is), and the
     SB16 records only the host's input, so the TV sound is not in the AVI. ATI-TV 5.2 refuses the 4.12 driver.
   - ATI All-in-Wonder 128 Pro (2026-12-09, branch `aiw128`; `F:\Claude\Beige\Reports\ATI All-in-Wonder 128 Pro.md`;
-    `doc/hardware/ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
+    `F:\Claude\Beige\Docs\doc\hardware\ati-rage128.md`): `ati_aiw128pro`, `vid_ati_rage128_aiw.c`, a Rage 128 Pro plus board hooks in
     `rage128_t` (`board_read/write`, `board_xstrap` = CONFIG_XSTRAP bit 12, `board_irq`, `cap_flip_buf`,
     `i2c_nack_halt`). Rage Theater register file over VIPH (BIOS) and MPP 1C8h/78h/7Ch (ATI's VxD), worked out from
     `theatre_reg.h` and the driver's accesses; tuner C6h and MSP 3410D 80h on the chip's I2C master. I2C master:
