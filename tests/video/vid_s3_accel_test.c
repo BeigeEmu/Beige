@@ -4249,8 +4249,30 @@ test_video_engine(void)
     }
 }
 
-/* The same engine fed by the CPU (808Ch bit 30): 4:2:2 pairs (bytes Y0 Cb Y1 Cr) to RGB 5-6-5 and
-   back. The colours are BT.601's bars; the green of a pair without colour stays its Y. */
+/* One line of the video engine from src, sent by the CPU or put in display memory at 100000h; steps of 8 but for
+   dst_step. The CPU's data starts at the byte 8098h bits 1-0 tell. */
+static void
+ve_line(int host, uint32_t cntl, uint32_t filt, uint32_t crop, uint32_t dst_step, uint32_t dst, const uint32_t *src,
+        int dwords, int skip)
+{
+    if (!host)
+        memcpy(&vram[0x100000], src, dwords * 4);
+    port_w(0x9ae8, 0x0000);
+    drain();
+    ve_w(0x18088, cntl);
+    ve_w(0x1808c, filt | (host ? 0x40000000 : 0));
+    ve_w(0x18090, dst_step | (dst_step << 16));
+    ve_w(0x18094, crop);
+    ve_w(0x18098, (host ? 0 : 0x100000) + skip);
+    ve_w(0x1809c, dst);
+    for (int i = 0; host && (i < dwords); i++)
+        ve_w(0x10000 + ((i * 4) & 0x7ffc), src[i]);
+    drain();
+}
+
+/* The same engine fed by the CPU (808Ch bit 30): single colours in 4:2:2 (bytes Y0 Cb Y1 Cr) to RGB 5-6-5, then the
+   two uses S3's Native MPEG driver for Windows 3.1 makes of it, with its register values. The lines must be those
+   the engine draws from display memory, which test_video_engine() checks against a real card. */
 static void
 test_video_engine_host(void)
 {
@@ -4265,45 +4287,55 @@ test_video_engine_host(void)
         { "YCbCr blue", 0, 0x6e29f029, 0x001f },  { "YUV white", 1, 0x00ff00ff, 0xffff },
         { "YUV red", 1, 0x7f4cd54c, 0xf800 },     { "YUV blue", 1, 0xeb1d7f1d, 0x001f },
     };
+    static uint32_t src[256];
+    static uint32_t line[256];
+    static uint16_t want[352];
 
     if (cur_bpp != 16)
         return;
 
     crtc_w(0x53, 0x18); /* New MMIO */
     for (size_t i = 0; i < sizeof(px) / sizeof(px[0]); i++) {
-        for (int back = 0; back < 2; back++) {
-            uint32_t got = 0;
+        int wrong = 0;
 
-            memset(vram, 0, 0x100000);
-            port_w(0x9ae8, 0x0000);
-            drain();
-            /* idf 4, odf 7 with the conversion; back: idf 7, odf 4 */
-            ve_w(0x18088, (back ? 0x40740f7f : 0x40470f7f) | (px[i].yuv << 19));
-            ve_w(0x1808c, 0x504007c0);
-            ve_w(0x18090, 0x00080008);
-            ve_w(0x18094, 0x00000040);
-            ve_w(0x18098, 0x001000);
-            ve_w(0x1809c, 0x001000);
-            ve_w(0x10000, back ? (px[i].rgb * 0x10001u) : px[i].src);
-            drain();
-            for (uint32_t a = 0; (a < 0x100000) && !got; a++)
-                got = vram[a] ? ((a & 1) ? (vram[a] << 8) : (vram[a] | (vram[a + 1] << 8))) : 0;
-            if (back) {
-                /* The pair's first word: Y and Cb, or Y and U. */
-                const int dy = (int) (got & 0xff) - (int) (px[i].src & 0xff);
-                const int du = (int8_t) ((got >> 8) - ((px[i].src >> 8) & 0xff));
+        for (int k = 0; k < 32; k++)
+            src[k] = px[i].src;
+        memset(&vram[0x180000], 0x55, 0x100);
+        ve_line(1, 0x40470f7f | (px[i].yuv << 19), 0x104007c0, 64, 8, 0x180000, src, 32, 0);
+        for (int k = 0; k < 64; k++)
+            wrong += *(uint16_t *) &vram[0x180000 + (k * 2)] != px[i].rgb;
+        check(!wrong, "video engine host, %s: %d of 64 pixels are not %04X, the first is %04X", px[i].name, wrong, px[i].rgb,
+              *(uint16_t *) &vram[0x180000]);
+        check(*(uint16_t *) &vram[0x180080] == 0x5555, "video engine host, %s: drawn past the line's end", px[i].name);
+    }
 
-                check((abs(dy) <= 1) && (abs(du) <= 2), "video engine host, %s from RGB: %04X, not %04X", px[i].name, got,
-                      px[i].src & 0xffff);
-            } else {
-                const int dr = (int) ((got >> 11) & 31) - (int) ((px[i].rgb >> 11) & 31);
-                const int dg = (int) ((got >> 5) & 63) - (int) ((px[i].rgb >> 5) & 63);
-                const int db = (int) (got & 31) - (int) (px[i].rgb & 31);
+    /* A line of 352 pixels, 4:2:2 to RGB 5-6-5 with the filter; then one byte into the first dword. */
+    for (int k = 0; k < 256; k++)
+        src[k] = ve_hash(k, 3, 0x1234);
+    for (int skip = 0; skip < 2; skip++) {
+        ve_line(0, 0xe0470ea0, 0x01600000, 352, 8, 0x180000, src, 177, skip);
+        memcpy(want, &vram[0x180000], sizeof(want));
+        memset(&vram[0x180000], 0, 0x400);
+        ve_line(1, 0xe0470ea0, 0x01600000, 352, 8, 0x180000, src, 177, skip);
+        check(!memcmp(want, &vram[0x180000], sizeof(want)), "video engine host: a line from byte %d differs from display memory's",
+              skip);
+    }
 
-                check((abs(dr) <= 1) && (abs(dg) <= 1) && (abs(db) <= 1), "video engine host, %s: %04X, not %04X",
-                      px[i].name, got, px[i].rgb);
-            }
+    /* Two columns of 240 pixels, 704 bytes apart, from the same pairs of 16-bit pixels: 8088h bit 27 takes the upper. */
+    for (int half = 0; half < 2; half++) {
+        int wrong = 0;
+
+        for (int k = 0; k < 240; k += 2)
+            line[k / 2] = ((src[k] >> (half * 16)) & 0xffff) | (((src[k + 1] >> (half * 16)) & 0xffff) << 16);
+        ve_line(0, 0x00550f10, 0x00f00000, 240, 8, 0x180000, line, 120, 0);
+        memcpy(want, &vram[0x180000], 480);
+        memset(&vram[0x180000], 0, 704 * 241);
+        ve_line(1, 0x00550f10 | (half << 27), 0x00f00000, 240, 704, 0x180000 + (half * 2), src, 240, 0);
+        for (int k = 0; k < 240; k++) {
+            wrong += *(uint16_t *) &vram[0x180000 + (k * 704) + (half * 2)] != want[k];
+            wrong += *(uint16_t *) &vram[0x180000 + (k * 704) + 2 - (half * 2)] != 0;
         }
+        check(!wrong, "video engine host: %d of 480 pixels wrong in a column from the %s halves", wrong, half ? "upper" : "lower");
     }
 }
 
