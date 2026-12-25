@@ -970,12 +970,22 @@ the_card(void)
     flush_out();
 }
 
+/* A write-protected disk gives our own message, not DOS's Abort, Retry, Fail. */
+static int __far
+disk_error(unsigned deverr, unsigned errcode, unsigned __far *devhdr)
+{
+    (void) deverr;
+    (void) errcode;
+    (void) devhdr;
+    return _HARDERR_FAIL;
+}
+
 static void
 usage(void)
 {
     printf("V1KPROBE %s - collects facts from a Rendition Verite V1000 card.\n\n"
            "  V1KPROBE        everything (about 2 minutes, a few questions)\n"
-           "  V1KPROBE /R     only BIOS screen modes and reading, no chip register is written\n"
+           "  V1KPROBE /R     only BIOS screen modes and reading, no chip register written\n"
            "  V1KPROBE /N     no questions\n\n"
            "The results go to V1KPROBE.TXT in the current directory.\n",
            VERSION);
@@ -1039,6 +1049,7 @@ main(int argc, char **argv)
         return 0;
     big = quiet || (ask("Can this monitor show 800x600? (Y/N)", "YN") == 'Y');
 
+    _harderr(disk_error);
     remove(out_name);
     put("V1KPROBE %s%s%s\n", VERSION, reads ? " /R" : "", quiet ? " /N" : "");
     if (!f) {
