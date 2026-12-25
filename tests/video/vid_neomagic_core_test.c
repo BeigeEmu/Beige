@@ -672,6 +672,8 @@ test_depths(void)
     BOTH(mode_640(0));
     run_frames(2);
     compare_old("640x480x16");
+    BOTH(crtc(0x11, 0x00); crtc(0x02, 0x4f));
+    compare_old("640x480x16, blanked from the last character");
     for (int depth = 1; depth <= 4; depth++) {
         const int      b     = bytes[depth];
         const uint32_t start = 0x10000 + 0x123; /* 4-byte units, past CR0C/0D */

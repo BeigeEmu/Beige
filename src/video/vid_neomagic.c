@@ -2331,13 +2331,15 @@ neomagic_core_timing(svga_t *svga)
     const int   panel = !!(dev->gr[0x20] & 0x02);
     double      hz    = c->dot_clock;
 
+    /* The VBIOS starts blanking at the last character shown in 102h-105h, 113h and 114h. */
+    c->ext.spare_disp = 1;
+
     if (panel) {
-        /* The panel keeps its own frame: see neomagic_recalctimings(). Nor does the CRT's blanking cut its picture. */
+        /* The panel keeps its own frame: see neomagic_recalctimings(). */
         if (c->vsync_start < c->vdispend)
             c->vsync_start = c->vdispend + 1;
         if (c->vtotal < c->vsync_start + 2)
             c->vtotal = c->vsync_start + 27;
-        c->ext.spare_disp = 1;
         /* neomagic_vclk()'s: the CRTC's frame lasts one of the panel's, once the clock is programmed. */
         if (neomagic_pll(dev, svga) > 0.0) {
             hz           = MAX((double) c->htotal * c->dots * c->dot_div * c->vtotal * NM2093_LCD_FRAME_HZ, 1000000.0);
