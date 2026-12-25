@@ -1475,8 +1475,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
            bits 2-3, 5) or map B (bits 0-1, 4). */
         int sa = ((svga->seqregs[3] >> 2) & 3) | (ega ? 0 : ((svga->seqregs[3] >> 3) & 4));
         int sb = (svga->seqregs[3] & 3) | (ega ? 0 : ((svga->seqregs[3] >> 2) & 4));
-        int cur_s = (cr[0x0a] & 0x1f) << c->ext.rows_x2;
-        int cur_e = ((cr[0x0b] & 0x1f) << c->ext.rows_x2) | c->ext.rows_x2;
+        int cur_s = ((cr[0x0a] & 0x1f) + c->ext.cur_add) << c->ext.rows_x2;
+        int cur_e = (((cr[0x0b] & 0x1f) + c->ext.cur_add) << c->ext.rows_x2) | c->ext.rows_x2;
 
         if (!ega && !(svga->seqregs[4] & 0x02)) {
             sa &= 3; /* without extended memory only 16K: map 0 */
@@ -2597,11 +2597,12 @@ pen_port(svga_t *svga, vgacore_t *c, uint16_t addr)
 static void
 step_row(svga_t *svga, vgacore_t *c)
 {
-    if (c->dscan && !c->dscan_ff) {
+    if ((c->ext.dscan34 ? (c->dscan_n < 3) : c->dscan) && !c->dscan_ff) {
         c->dscan_ff = 1;
         return;
     }
     c->dscan_ff = 0;
+    c->dscan_n  = (c->dscan_n + 1) & 3;
     if (c->row_scan >= (c->ext.rows_x2 ? (((svga->crtc[0x09] & 0x1f) << 1) | 1) : (svga->crtc[0x09] & 0x1f))) {
         c->row_scan = 0;
         c->ma_row += c->ext.row_step ? c->ext.row_step : ((uint32_t) (svga->crtc[0x13] | c->ext.row_hi) * c->ext.row_mul);
@@ -2622,6 +2623,7 @@ advance_rows(svga_t *svga, vgacore_t *c)
         c->ma_hi        = c->ext.split_hi;
         c->row_scan     = 0;
         c->dscan_ff     = 0;
+        c->dscan_n      = 0;
         c->line_cmp_hit = 1;
         if (c->field)
             step_row(svga, c);
@@ -2638,6 +2640,7 @@ frame_start(svga_t *svga, vgacore_t *c)
     c->vc           = 0;
     c->row_scan     = (svga->crtc[0x08] & 0x1f) << c->ext.rows_x2;
     c->dscan_ff     = 0;
+    c->dscan_n      = 0;
     c->ma_row       = c->start_latch;
     c->ma_hi        = c->start_latch & ~0xffffu;
     c->line_cmp_hit = 0;
@@ -2729,7 +2732,7 @@ vgacore_poll(void *priv)
         c->start_latch += c->ext.start_add;
         c->fb_latch = c->ext.fb_start;
         c->frame++;
-        c->cursor_blink_on = !(c->frame & 0x08);
+        c->cursor_blink_on = !(c->frame & (c->ext.cur_slow ? 0x10 : 0x08));
         c->attr_blink_on   = !(c->frame & 0x10);
         svga->memaddr_latch = c->start_latch;
         if (svga->vsync_callback)
