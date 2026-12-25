@@ -3764,6 +3764,17 @@ mach64_core_past_bndry(const mach64_t *mach64, uint32_t off)
     return (((svga->fb_only || svga->chain4) ? off : (off << 2)) >= mach64_mem_bndry(mach64));
 }
 
+/* The small apertures reach 8 MB, and a page past the memory fitted holds nothing: the CT, VT and
+   3D Rage BIOSes size the memory by whether the last page of 4, then 2, then 1 MB keeps what is
+   written there (113-34003-101, C000:79CC and C000:797C). */
+static int
+mach64_core_past_end(const mach64_t *mach64, uint32_t off)
+{
+    const svga_t *svga = &mach64->svga;
+
+    return (((svga->fb_only || svga->chain4) ? off : (off << 2)) >= svga->vram_max) || mach64_core_past_bndry(mach64, off);
+}
+
 #define MACH64_CORE_VGA(suf, type, ff, rd, wr)                                              \
     static type mach64_core_vga_read##suf(uint32_t addr, void *priv)                        \
     {                                                                                       \
@@ -3788,14 +3799,14 @@ mach64_core_past_bndry(const mach64_t *mach64, uint32_t off)
     static type mach64_core_ap_read##suf(mach64_t *mach64, uint32_t off)                    \
     {                                                                                       \
         cycles -= video_timing_get(&mach64->svga.timing)->rd;                               \
-        if (mach64_core_past_bndry(mach64, off))                                            \
+        if (mach64_core_past_end(mach64, off))                                              \
             return (type) ff;                                                               \
         return vgacore_read##suf##_at(&mach64->svga, off);                                  \
     }                                                                                       \
     static void mach64_core_ap_write##suf(mach64_t *mach64, uint32_t off, type val)         \
     {                                                                                       \
         cycles -= video_timing_get(&mach64->svga.timing)->wr;                               \
-        if (!mach64_core_past_bndry(mach64, off))                                           \
+        if (!mach64_core_past_end(mach64, off))                                             \
             vgacore_write##suf##_at(&mach64->svga, off, val);                               \
     }
 

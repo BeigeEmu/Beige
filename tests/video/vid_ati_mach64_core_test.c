@@ -1000,6 +1000,16 @@ test_marks(void)
         CHECK(rd(0xa0000 + 2 * 1024 + 9, 1) == sv->vram[a], "small aperture: page 3 read back %02x, memory %02x", rd(0xa0000 + 2 * 1024 + 9, 1), sv->vram[a]);
         run_frames(1);
         CHECK(pixel(9 + 2 * 1024 % 1024, a / 1024) == pal(sv->vram[a]), "small aperture write alone in its frame: %06x, not %06x", pixel(9, a / 1024), pal(sv->vram[a]));
+        /* A page past the memory fitted holds nothing: the BIOSes size the memory by it. */
+        if (sv->vram_max < (8 << 20)) {
+            const uint8_t was = sv->vram[0x123];
+
+            reg(0xb4, sv->vram_max >> 15);
+            reg(0xb8, sv->vram_max >> 15);
+            BOTH(wr(0xa0123, was ^ 0x5a, 1));
+            CHECK(sv->vram[0x123] == was, "a write past the memory reached offset 123h");
+            CHECK(rd(0xa0123, 1) == 0xff, "past the memory: read %02x", rd(0xa0123, 1));
+        }
         cfg_cntl(cfg);
     }
     /* The accelerator CRTC is outside the VGA's attribute path: with the palette address source
