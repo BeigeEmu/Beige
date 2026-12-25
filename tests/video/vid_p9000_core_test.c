@@ -838,6 +838,13 @@ test_cursor(void)
     CHECK(pixel(cx + 10, cy + 10) == 0xff0000, "pointer at %d,%d: %06X", cx + 10, cy + 10, pixel(cx + 10, cy + 10));
     CHECK(pixel(cx - 5, cy - 5) == nat_want(cx - 5, cy - 5), "outside the pointer: %06X", pixel(cx - 5, cy - 5));
     CHECK(pixel(cx + 40, cy + 10) == nat_want(cx + 40, cy + 10), "right of the pointer: %06X", pixel(cx + 40, cy + 10));
+    /* Its edges, to the pixel: 32x32 from (cx, cy). */
+    CHECK(pixel(cx, cy) == 0xff0000, "pointer's top left %d,%d: %06X", cx, cy, pixel(cx, cy));
+    CHECK(pixel(cx + 31, cy + 31) == 0xff0000, "pointer's bottom right: %06X", pixel(cx + 31, cy + 31));
+    CHECK(pixel(cx - 1, cy + 5) == nat_want(cx - 1, cy + 5), "left of the pointer: %06X", pixel(cx - 1, cy + 5));
+    CHECK(pixel(cx + 32, cy + 5) == nat_want(cx + 32, cy + 5), "just right of the pointer: %06X", pixel(cx + 32, cy + 5));
+    CHECK(pixel(cx + 5, cy - 1) == nat_want(cx + 5, cy - 1), "above the pointer: %06X", pixel(cx + 5, cy - 1));
+    CHECK(pixel(cx + 5, cy + 32) == nat_want(cx + 5, cy + 32), "below the pointer: %06X", pixel(cx + 5, cy + 32));
     out(0x83c9, 0x20);
     run_frames(2);
     CHECK(pixel(cx + 10, cy + 10) == nat_want(cx + 10, cy + 10), "pointer off: %06X", pixel(cx + 10, cy + 10));
