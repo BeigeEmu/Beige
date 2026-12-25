@@ -186,7 +186,8 @@ void xga_recalctimings(svga_t *svga) { (void) svga; abort(); }
 
 const char *machine_get_internal_name(void) { return "test"; }
 int rom_present(const char *fn) { (void) fn; return 1; }
-FILE *rom_fopen(const char *fn, char *mode) { (void) fn; (void) mode; return NULL; }
+static FILE *(*rom_file)(void); /* the ROM file a test makes; none otherwise */
+FILE *rom_fopen(const char *fn, char *mode) { (void) fn; (void) mode; return rom_file ? rom_file() : NULL; }
 void *device_add(const device_t *dev) { return dev->init ? dev->init(dev) : NULL; }
 void *device_add_inst_params(const device_t *dev, int inst, void *params) { (void) dev; (void) inst; (void) params; return NULL; }
 int device_get_instance(void) { return 0; }
@@ -1390,6 +1391,57 @@ start_card(const card_t *d)
     fill_vram(0);
 }
 
+/* The CT6240's flash image: the smallest one ct6240_load_image() takes, erased but for that. */
+static uint8_t flash[CT6240_FLASH];
+
+static FILE *
+flash_file(void)
+{
+    static const uint8_t head[] = { 0x55, 0xaa, ROM_SIZE / 512 };
+    static const uint8_t pcir[] = { 'P', 'C', 'I', 'R', 0x63, 0x11, 0x01, 0x00 };
+    FILE                *fp     = tmpfile();
+    unsigned             sum    = 0;
+
+    memcpy(flash, head, sizeof(head));
+    flash[0x18] = 0x20;
+    flash[0x19] = 0;
+    memcpy(flash + 0x20, pcir, sizeof(pcir));
+    memset(flash + CT6240_LOADER, 0, 4);
+    flash[ROM_SIZE - 1] = 0;
+    for (unsigned i = 0; i < ROM_SIZE; i++)
+        sum += flash[i];
+    flash[ROM_SIZE - 1] = (uint8_t) -sum;
+    if (fp) {
+        fwrite(flash, 1, sizeof(flash), fp);
+        rewind(fp);
+    }
+    return fp;
+}
+
+/* The board's signature as Creative's drivers read it, byte by byte: Windows 9x's the first
+   eight, Windows NT 4.0's all nine. An image with data there keeps it. */
+static void
+test_ct6240_signature(void)
+{
+    static const uint8_t at[9] = { 3, 2, 1, 0, 5, 6, 7, 4, 0xb };
+    uint8_t             *image;
+
+    rom_file = flash_file;
+    memset(flash, 0xff, sizeof(flash));
+    image = ct6240_load_image();
+    CHECK(image != NULL, "an image with no signature loads");
+    for (unsigned i = 0; image && (i < sizeof(at)); i++)
+        CHECK(image[CT6240_SIGNATURE + at[i]] == (uint8_t) "Kathakali"[i], "the CT6240's signature");
+    free(image);
+    flash[CT6240_SIGNATURE] = 0x12;
+    image                   = ct6240_load_image();
+    CHECK(image && (image[CT6240_SIGNATURE] == 0x12) && (image[CT6240_SIGNATURE + 1] == 0xff) &&
+              (image[CT6240_SIGNATURE + 0xb] == 0xff),
+          "an image with data there keeps it");
+    free(image);
+    rom_file = NULL;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1419,6 +1471,7 @@ main(int argc, char **argv)
     video_16to32 = t16;
     bitmap_make(&bmp_main, &mon_main);
     bitmap_make(&bmp_twin, &mon_twin);
+    test_ct6240_signature();
     for (unsigned i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         const int before = failures;
 
