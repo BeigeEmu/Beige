@@ -1,0 +1,197 @@
+T9400 1.0, chip 93
+BIOS: 32768 bytes, sum of its bytes 2800, text: U.@.I740007..**  RESERVED FOR IBM COMPATIBILITY **-.....12/17/93.. VL4.7      ....Copyright 1988-1991 TRIDENT MICROSYSTEMS INC......Copyright 1987-1990 Quadtel Corp...... 256.. 512.. 768..1024..2048..K  ..VGA..EGA..CGA..MDA.. MODE.... 8..16..32..Bit Bus DRAM  ....t...~..B.. t[...P$.<.r..............B.....BX.....t......t......B....zB..t.2...H.....$...........^B....XB..WS...P.).*....J.+...,...*...(...P.@.%:u..%ZJ.X..Xu$.............(.....u....P.5.X..u..U.[_........ ..................3..J. 8......B.......$....
+CR1F=8F: 32 banks of 64 KB
+
+What the BIOS says (mode: attributes, bytes a line, size, bits, memory model)
+  100h: 001F   640 640x400 8 4
+  101h: 001F   640 640x480 8 4
+  102h: 001F   100 800x600 4 3
+  103h: 001F   800 800x600 8 4
+  104h: 001F   128 1024x768 4 3
+  105h: 001F  1024 1024x768 8 4
+  106h: 001B   256 1280x1024 4 3
+  107h: 001B  2048 1280x1024 8 4
+  10Dh: 001B   640 320x200 16 6
+  10Eh: 001B   640 320x200 16 6
+  10Fh: 001B  1024 320x200 24 6
+  110h: 001B  1280 640x480 16 6
+  111h: 001B  1280 640x480 16 6
+  112h: 001B  2048 640x480 24 6
+  113h: 001B  1600 800x600 16 6
+  114h: 001B  1600 800x600 16 6
+  115h: 001B  2400 800x600 24 6
+  116h: 001B  2048 1024x768 16 6
+  117h: 001B  2048 1024x768 16 6
+
+Mode 003h (answer 0003)
+  timing: frame=17025 ticks, 180 lines=6826 ticks, lines shown=400 (1 tick = 0.8381 us)
+  = 70.0 Hz, 31.46 kHz
+  misc=67 id=93
+  CR 5F4F50825581BF1F 004F0D0E00000000 9C8E8F281F96B9A3 FF0000000000008F 38100000005A0000 04040103DD000000 0000000000000000 0000000000000000
+  SR new 03 00 03 00 03 00 00 00 00 00 00 93 C0 00 00 00
+  SR old 0D=20 0E=A8
+  GR 0000000000100E00 FF00000000000000 0000000000000000 0000000000000000
+  DAC command=00 3D8=00 3D9=00 3DB=01
+
+Mode 013h (answer 0013)
+  timing: frame=17025 ticks, 180 lines=6826 ticks, lines shown=400 (1 tick = 0.8381 us)
+  = 70.0 Hz, 31.46 kHz
+  misc=63 id=93
+  CR 5F4F50825480BF1F 0041000000000000 9C8E8F284096B9A3 FF0000000000008F 38100000005A0000 04040103DD000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 C0 00 00 00
+  SR old 0D=20 0E=A8
+  GR 000000000040050F FF00000000000000 0000000000000000 0000000000000000
+  DAC command=00 3D8=00 3D9=00 3DB=01
+
+Mode 100h (answer 004F)
+  timing: frame=17022 ticks, 180 lines=6826 ticks, lines shown=400 (1 tick = 0.8381 us)
+  = 70.0 Hz, 31.46 kHz
+  misc=63 id=93
+  CR 5F4F50825480BF1F 0040000000000000 9C8E8F284096B9A3 FF0000000000808F 39100008005A0000 0404C3032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 00 00 00
+  SR old 0D=30 0E=A8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=00 3D8=00 3D9=00 3DB=00
+
+Mode 101h (answer 004F)
+  timing: frame=19906 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+  misc=E3 id=93
+  CR 5F4F508254800B3E 0040000000000000 EA8CDF2840E704A3 FF0000000000808F 39100008005A0000 0404C3032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 00 00 00
+  SR old 0D=30 0E=A8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=00 3D8=00 3D9=00 3DB=00
+  Banks
+  marks written through the BIOS, read back: 80 81 82 83 84 85 86 87 88 89 8A 8B 8C 8D 8E 8F 90 91 92 93 94 95 96 97 98 99 9A 9B 9C 9D 9E 9F
+  GR0F=4, 3D8=0                                  reads 80
+  GR0F=4, 3D8=1                                  reads 81
+  GR0F=4, 3D8=2                                  reads 82
+  GR0F=4, 3D8=3                                  reads 83
+  GR0F=5, 3D8=1, 3D9=2                           reads 82
+  GR0F=0, SR0E=80 (register reads 82)            reads 82
+  GR0F=0, SR0E=81 (register reads 83)            reads 83
+  GR0F=0, SR0E=82 (register reads 80)            reads 80
+  GR0F=0, SR0E=83 (register reads 81)            reads 81
+  GR0F=0, SR0E=84 (register reads 86)            reads 86
+  GR0F=0, SR0E=85 (register reads 87)            reads 87
+  GR0F=0, SR0E=86 (register reads 84)            reads 84
+  GR0F=0, SR0E=87 (register reads 85)            reads 85
+  GR0F=0, SR0E=88 (register reads 8A)            reads 8A
+  GR0F=0, SR0E=89 (register reads 8B)            reads 8B
+  GR0F=0, SR0E=8A (register reads 88)            reads 88
+  GR0F=0, SR0E=8B (register reads 89)            reads 89
+  GR0F=0, SR0E=8C (register reads 8E)            reads 8E
+  GR0F=0, SR0E=8D (register reads 8F)            reads 8F
+  GR0F=0, SR0E=8E (register reads 8C)            reads 8C
+  GR0F=0, SR0E=8F (register reads 8D)            reads 8D
+  GR0F=1, SR0E=80, GR0E=03                       reads 81
+  GR0F=0, 3D8=1, then SR0E=81                    reads 83
+    then 3D8=1 again                             reads 83
+    then GR0F=4                                  reads 81
+    then SR0E=81                                 reads 83
+    then 3D8=1                                   reads 81
+    then GR0F=0                                  reads 83
+  old SR0E bank 0, 128 KB window                 reads 80 81
+  old SR0E bank 1, 128 KB window                 reads 82 83
+  old SR0E bank 2, 128 KB window                 reads 84 85
+  old SR0E bank 3, 128 KB window                 reads 86 87
+  where the two test writes went: 55 in bank 1 66 in bank 2
+  Afterwards (the same as above, or something was not put back)
+  misc=E3 id=93
+  CR 5F4F508254800B3E 0040000000000000 EA8CDF2840E704A3 FF0000000000808F 39100008005A0000 0404C3032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 00 00 00
+  SR old 0D=30 0E=A8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=00 3D8=00 3D9=00 3DB=00
+
+Mode 10Dh (answer 004F)
+  timing: frame=17024 ticks, 180 lines=6825 ticks, lines shown=400 (1 tick = 0.8381 us)
+  = 70.0 Hz, 31.46 kHz
+  misc=6B id=93
+  CR C39FA184A600BF1F 0041000000000000 9C8E8F504096B9A3 FF0000000000808F 39100008005A0000 048483032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 01 00 00
+  SR old 0D=20 0E=A8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=A0 3D8=00 3D9=00 3DB=06
+
+Mode 10Eh (answer 004F)
+  timing: frame=17024 ticks, 180 lines=6825 ticks, lines shown=400 (1 tick = 0.8381 us)
+  = 70.0 Hz, 31.46 kHz
+  misc=6B id=93
+  CR C39FA184A600BF1F 0041000000000000 9C8E8F504096B9A3 FF0000000000808F 39100008005A0000 048483032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 01 00 00
+  SR old 0D=20 0E=A8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=E0 3D8=00 3D9=00 3DB=06
+
+Mode 10Fh (answer 004F)
+  timing: frame=16972 ticks, 180 lines=6805 ticks, lines shown=400 (1 tick = 0.8381 us)
+  = 70.3 Hz, 31.56 kHz
+  misc=6F id=93
+  CR 24EFF285F595BF1F 0041000000000000 9C8E8F804096B9A3 FF0000000000808F 39100008005A0000 048483032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 01 00 00
+  SR old 0D=00 0E=B8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=C2 3D8=00 3D9=00 3DB=0F
+
+Mode 110h (answer 004F)
+  timing: frame=19907 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+  misc=EB id=93
+  CR C39FA185A71F0B3E 0040000000000000 EA8CDF5040E704A3 FF0000000000808F 39100008005A0000 0484C3032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 01 00 00
+  SR old 0D=30 0E=A8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=A0 3D8=00 3D9=00 3DB=06
+
+Mode 111h (answer 004F)
+  timing: frame=19902 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+  misc=EB id=93
+  CR C39FA185A71F0B3E 0040000000000000 EA8CDF5040E704A3 FF0000000000808F 39100008005A0000 0484C3032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 01 00 00
+  SR old 0D=30 0E=A8
+  GR 000000000040050F FF00000000000004 0000000000000000 0000000000000000
+  DAC command=E0 3D8=00 3D9=00 3DB=06
+
+Mode 112h (answer 004F)
+  timing: frame=19912 ticks, 180 lines=6826 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+  misc=EF id=93
+  CR 907779917B0D0B3E 0040000000000000 EA0CDF8040E704A3 FF0000000000808F 39100008005A0000 0484C3032D000000 0000000000000000 0000000000000000
+  SR new 03 01 0F 00 0E 00 00 00 00 00 00 93 E0 01 00 00
+  SR old 0D=10 0E=B8
+  GR 000000000040050F FF0000000000000C 0000000000000000 0000000000000000
+  DAC command=C2 3D8=00 3D9=00 3DB=0F
+
+Pictures, 1 upright, 2 leaning or broken, 3 double, - none
+  normal picture: CR13=28 CR29=04 CR1E=80, drawn with 640 bytes a line
+  timing: frame=19906 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+    seen: 1, white lines: 5
+  offset 0: CR13=00 CR29=04 CR1E=80, drawn with 4096 bytes a line
+  timing: frame=19907 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+    seen: 1, white lines: 5
+  offset 28h + CR29 bit 4: CR13=28 CR29=14 CR1E=80, drawn with 4736 bytes a line
+  timing: frame=19906 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+    seen: 1, white lines: 5
+  interlaced, offset 28h: CR13=28 CR29=04 CR1E=84, drawn with 640 bytes a line
+  timing: frame=19906 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+    seen: 3
+  interlaced, offset 50h: CR13=50 CR29=04 CR1E=84, drawn with 640 bytes a line
+  timing: frame=19906 ticks, 180 lines=6825 ticks, lines shown=480 (1 tick = 0.8381 us)
+  = 59.9 Hz, 31.46 kHz
+    seen: 1, white lines: 10
+
+Colours of 7C00h, 1 red, 2 olive, 3 cyan, 4 light blue, 5 black, 6 other, - none
+  DAC command 20 (the BIOS set E0, it reads back 20): seen: 3
+  DAC command 60 (the BIOS set E0, it reads back 60): seen: 4
+  DAC command 80 (the BIOS set E0, it reads back 80): seen: 1
+  DAC command A0 (the BIOS set E0, it reads back A0): seen: 1
+  DAC command E0 (the BIOS set E0, it reads back E0): seen: 2
+
+End
