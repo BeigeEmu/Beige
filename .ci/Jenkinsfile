@@ -302,7 +302,7 @@ pipeline {
 						def result = currentBuild.currentResult.toLowerCase()
 						discordSend webhookURL: DISCORD_WEBHOOK_URL,
 							    title: "${env.JOB_BASE_NAME} #${env.BUILD_NUMBER}",
-							    link: "https://beige.net/builds#${env.BUILD_NUMBER}",
+							    link: "https://github.com/BeigeEmu/Beige/releases",
 							    result: currentBuild.currentResult,
 							    description: "**Status:** ${result}\n\u2060", /* word joiner character forces a blank line */
 							    enableArtifactsList: false,

@@ -2884,9 +2884,21 @@ MainWindow::on_actionAbout_Beige_triggered()
 }
 
 void
-MainWindow::on_actionDocumentation_triggered()
+MainWindow::on_actionHomepage_triggered()
 {
-    QDesktopServices::openUrl(QUrl(EMU_DOCS_URL));
+    QDesktopServices::openUrl(QUrl(EMU_SITE_URL));
+}
+
+void
+MainWindow::on_actionDiscord_triggered()
+{
+    QDesktopServices::openUrl(QUrl(EMU_DISCORD_URL));
+}
+
+void
+MainWindow::on_actionBug_Report_triggered()
+{
+    QDesktopServices::openUrl(QUrl(EMU_ISSUES_URL));
 }
 
 void

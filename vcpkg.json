@@ -9,8 +9,8 @@
 	},
     "name": "beige",
     "version-string": "0.1",
-    "homepage": "https://beige.net/",
-    "documentation": "https://beige.readthedocs.io/",
+    "homepage": "https://beigeemu.github.io/",
+    "documentation": "https://beigeemu.github.io/",
     "license": "GPL-2.0-or-later",
     "dependencies": [
         "freetype",

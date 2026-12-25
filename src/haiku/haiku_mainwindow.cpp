@@ -143,7 +143,9 @@ enum : uint32 {
     MSG_MIDI_COMMAND        = 'mwmc', /* int32 "command" */
     MSG_OPEN_SCREENSHOTS    = 'mwos',
     MSG_OPEN_PRINTER_TRAY   = 'mwop',
-    MSG_DOCUMENTATION       = 'mwdc',
+    MSG_HOMEPAGE            = 'mwhp',
+    MSG_DISCORD             = 'mwdc',
+    MSG_BUG_REPORT          = 'mwbr',
     MSG_PREFERENCES         = 'mwpf',
     MSG_PLAYLIST_MANAGER    = 'mwpm',
     MSG_BUS_DEVICES         = 'mwbd',
@@ -636,7 +638,10 @@ MainWindow::BuildMenus()
 
     /* Help */
     BMenu *help = new BMenu("Help");
-    add_item(help, "Documentation" B_UTF8_ELLIPSIS, MSG_DOCUMENTATION);
+    add_item(help, "Homepage", MSG_HOMEPAGE);
+    add_item(help, "Discord", MSG_DISCORD);
+    add_item(help, "Bug Report", MSG_BUG_REPORT);
+    help->AddSeparatorItem();
     add_item(help, "About " EMU_NAME B_UTF8_ELLIPSIS, MSG_ABOUT);
     menu_bar->AddItem(help);
 
@@ -1718,8 +1723,14 @@ MainWindow::MessageReceived(BMessage *message)
                 haiku_open_folder(path);
                 break;
             }
-        case MSG_DOCUMENTATION:
-            haiku_open_url(EMU_DOCS_URL);
+        case MSG_HOMEPAGE:
+            haiku_open_url(EMU_SITE_URL);
+            break;
+        case MSG_DISCORD:
+            haiku_open_url(EMU_DISCORD_URL);
+            break;
+        case MSG_BUG_REPORT:
+            haiku_open_url(EMU_ISSUES_URL);
             break;
         case MSG_ABOUT:
             BeginDialog();

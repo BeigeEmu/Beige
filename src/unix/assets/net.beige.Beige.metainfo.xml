@@ -31,8 +31,8 @@
     </description>
     <screenshots>
       <screenshot type="default">
-        <image type="source">https://raw.githubusercontent.com/Xeon3D/Beige/master/src/unix/assets/screenshots/Beige.png</image>
+        <image type="source">https://raw.githubusercontent.com/BeigeEmu/Beige/master/src/unix/assets/screenshots/Beige.png</image>
       </screenshot>
     </screenshots>
-    <url type="homepage">https://beige.net</url>
+    <url type="homepage">https://beigeemu.github.io/</url>
 </component>
