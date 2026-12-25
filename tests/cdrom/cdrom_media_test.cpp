@@ -463,8 +463,8 @@ TEST_F(MediaTest, ProfilesFollowTheTable)
         { "86dvd", { 0x08, 0x10 } },
         { "86hddvd", { 0x08, 0x10, 0x50 } },
         { "86bd", { 0x08, 0x10, 0x40 } },
-        { "86ultra", { 0x08, 0x10, 0x50, 0x40 } },
-        { "hldtst_h10n", { 0x08, 0x10, 0x40 } },
+        { "86ultra", { 0x08, 0x10, 0x12, 0x50, 0x40 } },
+        { "hldtst_h10n", { 0x08, 0x10, 0x12, 0x40 } },
     };
 
     for (const auto &c : cases) {
@@ -664,6 +664,296 @@ TEST_F(MediaTest, ReadTocLengthIgnoresAllocationLength)
             }
         }
     }
+}
+
+/* A DVD-RAM disc in the stand-in backend, 1000 blocks. */
+std::vector<uint8_t> ram(1000 * 2048);
+int                  ram_fails;
+
+class DvdRamTest : public MediaTest {
+protected:
+    ide_t    ide{};
+    ide_tf_t tf{};
+
+    void insertRam(const int wp = 0)
+    {
+        static const Disc disc = { 1, 999, -1 };
+
+        ram.assign(ram.size(), 0x00);
+        ram_fails    = 0;
+        drv->dvd_ram = 1;
+        insert(disc);
+        drv->dvd_ram_wp     = wp;
+        drv->cdrom_capacity = 999;
+        ops.write_blocks    = [](void *, const uint8_t *buffer, const uint32_t lba, const uint32_t count) {
+            if (ram_fails)
+                return -1;
+            std::memcpy(&ram[lba * 2048], buffer, count * 2048);
+            return 0;
+        };
+        ops.read_sector = [](const void *, uint8_t *buffer, const uint32_t lba) {
+            std::memset(buffer, 0, 2448);
+            buffer[15] = 1;
+            std::memcpy(buffer + 16, &ram[lba * 2048], 2048);
+            return 2;
+        };
+    }
+
+    /* Sends a command until it gets past the UNIT ATTENTION of a new disc. */
+    void command(const std::vector<uint8_t> &bytes)
+    {
+        uint8_t cdb[16] = { 0 };
+
+        std::copy(bytes.begin(), bytes.end(), cdb);
+        for (int i = 0; i < 2; i++) {
+            scsi_devices[0][0].buffer_length = -1;
+            if (ide_drives[0] != nullptr) {
+                tf.request_length = 65534;
+                ide.packet_command(ide.sc, cdb);
+            } else
+                scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), cdb);
+            if ((dev->packet_status != PHASE_ERROR) || ((dev->tf->error >> 4) != SENSE_UNIT_ATTENTION))
+                break;
+        }
+    }
+
+    /* And its data, for a command that takes some. */
+    void commandOut(const std::vector<uint8_t> &bytes, const std::vector<uint8_t> &data)
+    {
+        command(bytes);
+        ASSERT_TRUE((dev->packet_status == PHASE_DATA_OUT) || (dev->packet_status == PHASE_DATA_OUT_DMA));
+        ASSERT_EQ(dev->packet_len ? dev->packet_len : scsi_devices[0][0].buffer_length, data.size());
+        std::memcpy(dev->buffer, data.data(), data.size());
+        if (ide_drives[0] != nullptr)
+            ide.phase_data_out(ide.sc);
+        else
+            scsi_devices[0][0].phase_data_out(reinterpret_cast<scsi_common_t *>(dev));
+    }
+
+    /* Sense key and additional sense code. */
+    int sense() const
+    {
+        return ((dev->sense[2] & 0x0f) << 8) | dev->sense[12];
+    }
+};
+
+const std::vector<uint8_t> kWrite2At5 = { 0x2a, 0, 0, 0, 0, 5, 0, 0, 2, 0, 0, 0 };
+
+TEST_F(DvdRamTest, WritesAndReadsBack)
+{
+    for (const int bus : { CDROM_BUS_SCSI, CDROM_BUS_ATAPI }) {
+        for (const uint8_t op : { 0x2a, 0x2e, 0xaa, 0xae }) {
+            SCOPED_TRACE(std::to_string(bus) + " " + std::to_string(op));
+            ide.tf        = &tf;
+            ide_drives[0] = (bus == CDROM_BUS_ATAPI) ? &ide : nullptr;
+            attach("86dvdram", 1, bus);
+            insertRam();
+
+            std::vector<uint8_t> cdb = kWrite2At5;
+            cdb[0]                   = op;
+            if (op >= 0xa0) {
+                cdb[8] = 0;
+                cdb[9] = 2;
+            }
+            std::vector<uint8_t> data(4096);
+            for (size_t i = 0; i < data.size(); i++)
+                data[i] = static_cast<uint8_t>(i * 3 + op);
+
+            /* A block in the read cache must not outlive the write. */
+            command({ 0x28, 0, 0, 0, 0, 5, 0, 0, 1, 0, 0, 0 });
+            commandOut(cdb, data);
+            EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+            EXPECT_EQ(sense(), 0);
+            EXPECT_TRUE(std::equal(data.begin(), data.end(), ram.begin() + 5 * 2048));
+            EXPECT_EQ(ram[5 * 2048 - 1], 0);
+            EXPECT_EQ(ram[7 * 2048], 0);
+
+            command({ 0x28, 0, 0, 0, 0, 5, 0, 0, 1, 0, 0, 0 });
+            ASSERT_NE(dev->buffer, nullptr);
+            EXPECT_EQ(std::memcmp(dev->buffer, data.data(), 2048), 0);
+            ide_drives[0] = nullptr;
+        }
+    }
+}
+
+TEST_F(DvdRamTest, RefusesWritesItCanNotDo)
+{
+    /* Write-protected: DATA PROTECT, write protected. */
+    attach("86dvdram");
+    insertRam(1);
+    command(kWrite2At5);
+    EXPECT_EQ(dev->packet_status, PHASE_ERROR);
+    EXPECT_EQ(sense(), 0x727);
+    command({ 0x04, 0 });
+    EXPECT_EQ(sense(), 0x727);
+
+    /* Past the end: ILLEGAL REQUEST, LBA out of range. */
+    insertRam();
+    command({ 0x2a, 0, 0, 0, 0x03, 0xe7, 0, 0, 2, 0 });
+    EXPECT_EQ(sense(), 0x521);
+    command({ 0x2f, 0, 0, 0, 0x03, 0xe7, 0, 0, 2, 0 });
+    EXPECT_EQ(sense(), 0x521);
+    command({ 0x2a, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 2, 0 });
+    EXPECT_EQ(sense(), 0x521);
+
+    /* No blocks at all is not an error, and a verify asks for no data. */
+    command({ 0x2a, 0, 0, 0, 0, 5, 0, 0, 0, 0 });
+    EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+    command({ 0x2f, 0, 0, 0, 0, 5, 0, 0, 2, 0 });
+    EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+    command({ 0x2f, 2, 0, 0, 0, 5, 0, 0, 2, 0 });
+    EXPECT_EQ(sense(), 0x524);
+
+    /* The host could not write: MEDIUM ERROR, write error. */
+    ram_fails = 1;
+    commandOut(kWrite2At5, std::vector<uint8_t>(4096));
+    EXPECT_EQ(dev->packet_status, PHASE_ERROR);
+    EXPECT_EQ(sense(), 0x30c);
+    EXPECT_EQ(dev->sense[6], 5);
+
+    /* Taken out while the data came. */
+    insertRam();
+    command(kWrite2At5);
+    ASSERT_EQ(dev->packet_status, PHASE_DATA_OUT_DMA);
+    drv->dvd_ram   = 0;
+    drv->ops       = nullptr;
+    drv->cd_status = CD_STATUS_EMPTY;
+    scsi_devices[0][0].phase_data_out(reinterpret_cast<scsi_common_t *>(dev));
+    EXPECT_EQ(sense(), 0x23a);
+
+    /* An ordinary DVD in the recorder. */
+    insert(kDvd);
+    command(kWrite2At5);
+    EXPECT_EQ(sense(), 0x530);
+}
+
+/* Drives that only read DVD-RAM, and all others, do not know the write commands. */
+TEST_F(DvdRamTest, OtherDrivesHaveNoWriteCommands)
+{
+    for (const char *name : { "86cd", "86dvd", "hitachi_7500", "pioneer_110d" }) {
+        SCOPED_TRACE(name);
+        attach(name);
+        insertRam();
+        for (const uint8_t op : { 0x04, 0x23, 0x2a, 0x2e, 0x2f, 0x35, 0xaa, 0xae, 0xaf }) {
+            command({ op, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0 });
+            EXPECT_EQ(sense(), 0x520) << static_cast<int>(op);
+        }
+        EXPECT_FALSE(hasFeature(0x20));
+    }
+}
+
+TEST_F(DvdRamTest, FormatUnitChecksItsParameters)
+{
+    attach("86dvdram");
+    insertRam();
+    ram[0] = 0x55;
+
+    /* What READ FORMAT CAPACITIES offers: the formatted size, and a full format to it. */
+    command({ 0x23, 0, 0, 0, 0, 0, 0, 0, 252, 0 });
+    ASSERT_EQ(scsi_devices[0][0].buffer_length, 20);
+    EXPECT_EQ(dev->buffer[3], 16);
+    EXPECT_EQ((dev->buffer[6] << 8) | dev->buffer[7], 1000);
+    EXPECT_EQ(dev->buffer[8], 0x02);
+    std::vector<uint8_t> list(12);
+    list[1] = 0x82;
+    list[3] = 8;
+    std::copy(dev->buffer + 12, dev->buffer + 20, list.begin() + 4);
+
+    commandOut({ 0x04, 0x11 }, list);
+    EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+    EXPECT_EQ(ram[0], 0x55);
+
+    list[7]++;
+    commandOut({ 0x04, 0x11 }, list);
+    EXPECT_EQ(sense(), 0x526);
+    list[7]--;
+    list[8] = 0x10 << 2; /* A CD-RW format. */
+    commandOut({ 0x04, 0x11 }, list);
+    EXPECT_EQ(sense(), 0x526);
+}
+
+TEST_F(DvdRamTest, SaysWhatItIs)
+{
+    attach("86dvdram");
+    insertRam();
+    EXPECT_EQ(drv->media_type, CDROM_MEDIA_DVD_RAM);
+    EXPECT_FALSE(rejected());
+    EXPECT_EQ(profiles(), (std::vector<int> { 0x08, 0x10, 0x12 }));
+    EXPECT_EQ(currentProfile(), 0x12);
+    EXPECT_TRUE(hasFeature(0x1f));
+    EXPECT_TRUE(hasFeature(0x20));
+    EXPECT_TRUE(hasFeature(0x23));
+    EXPECT_TRUE(hasFeature(0x24));
+
+    /* As Linux asks: from Random Writable on, room for that feature only. */
+    command({ 0x46, 0, 0, 0x20, 0, 0, 0, 0, 24, 0 });
+    ASSERT_EQ(scsi_devices[0][0].buffer_length, 24);
+    EXPECT_EQ((dev->buffer[8] << 8) | dev->buffer[9], 0x20);
+    EXPECT_EQ(dev->buffer[10] & 1, 1);
+    EXPECT_EQ((dev->buffer[14] << 8) | dev->buffer[15], 999);
+
+    /* One feature alone, there and not there. */
+    command({ 0x46, 2, 0, 0x03, 0, 0, 0, 0, 255, 0 });
+    EXPECT_EQ(scsi_devices[0][0].buffer_length, 16);
+    EXPECT_EQ(dev->buffer[9], 0x03);
+    command({ 0x46, 2, 0, 0x21, 0, 0, 0, 0, 255, 0 });
+    EXPECT_EQ(scsi_devices[0][0].buffer_length, 8);
+
+    /* Mode page 2Ah: reads and writes DVD-RAM. The write protection is in the header. */
+    for (const int wp : { 0, 1 }) {
+        insertRam(wp);
+        command({ 0x5a, 8, 0x2a, 0, 0, 0, 0, 0, 255, 0 });
+        EXPECT_EQ(dev->buffer[3], wp ? 0x80 : 0x00);
+        EXPECT_EQ(dev->buffer[8 + 2] & 0x28, 0x28);
+        EXPECT_EQ(dev->buffer[8 + 3] & 0x20, 0x20);
+    }
+}
+
+TEST_F(DvdRamTest, BlocksStay2048Bytes)
+{
+    attach("86dvdram");
+    insertRam();
+    std::vector<uint8_t> list(12);
+    list[3]  = 8;
+    list[10] = 0x02; /* 512 */
+    commandOut({ 0x15, 0x10, 0, 0, 12, 0 }, list);
+    EXPECT_EQ(dev->packet_status, PHASE_ERROR);
+    EXPECT_EQ(drv->sector_size, 2048u);
+    list[10] = 0x08;
+    commandOut({ 0x15, 0x10, 0, 0, 12, 0 }, list);
+    EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+}
+
+TEST_F(DvdRamTest, ASwappedDiscIsGoneForAWhile)
+{
+    const uint64_t usec = TIMER_USEC;
+    TIMER_USEC          = 100ULL << 32; /* 100 clocks a microsecond. */
+
+    attach("86dvdram");
+    insertRam();
+    command({ 0x00 });
+    EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+
+    drv->swapped = 1;
+    drv->insert(drv->priv);
+    const std::vector<uint8_t> event = { 0x4a, 1, 0, 0, 0x10, 0, 0, 0, 8, 0 };
+    command(event);
+    EXPECT_EQ(dev->buffer[4], MEC_MEDIA_REMOVAL);
+    command(kWrite2At5);
+    EXPECT_EQ(sense(), 0x23a);
+
+    tsc += 100ULL * 2100000;
+    command(event);
+    EXPECT_EQ(dev->buffer[4], MEC_NEW_MEDIA);
+    /* The first command after it is told of the new disc, and writes nothing. */
+    const uint8_t cdb[12] = { 0x2a, 0, 0, 0, 0, 5, 0, 0, 2 };
+    scsi_devices[0][0].buffer_length = -1;
+    scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), cdb);
+    EXPECT_EQ(dev->packet_status, PHASE_ERROR);
+    EXPECT_EQ(dev->tf->error >> 4, SENSE_UNIT_ATTENTION);
+
+    TIMER_USEC = usec;
+    tsc        = 0;
 }
 } // namespace
 
