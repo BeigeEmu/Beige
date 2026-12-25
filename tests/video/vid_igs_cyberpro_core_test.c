@@ -159,11 +159,26 @@ int vinput_field_lines(const vinput_t *vin) { (void) vin; return 240; }
 double vinput_field_period(const vinput_t *vin) { (void) vin; return 16683.0; }
 void vinput_next_field(vinput_t *vin) { (void) vin; }
 int vinput_field(const vinput_t *vin) { (void) vin; return 0; }
-const uint8_t *vinput_line(const vinput_t *vin, int line) { (void) vin; (void) line; return NULL; }
+static uint8_t vin_buf[1440];
+static int     vin_last = -1; /* the last picture line asked for, */
+static int     vin_bad;       /* and how many outside the picture */
+/* Line n: Y from the pixel, U and V from the line. */
+const uint8_t *
+vinput_line(const vinput_t *vin, int line)
+{
+    (void) vin;
+    vin_bad += (line < 0) || (line >= 240);
+    vin_last = line;
+    for (int x = 0; x < 720; x++) {
+        vin_buf[x * 2]     = 16 + (x >> 2);
+        vin_buf[x * 2 + 1] = (x & 1) ? 100 : line;
+    }
+    return vin_buf;
+}
 void *saa711x_init_config(void *i2c) { (void) i2c; return NULL; }
 void saa711x_close(void *priv) { (void) priv; }
 void saa711x_set_source(void *priv, vinput_t *src) { (void) priv; (void) src; }
-int saa711x_output_ready(void *priv) { (void) priv; return 0; }
+int saa711x_output_ready(void *priv) { (void) priv; return 1; }
 int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
 {
@@ -1100,6 +1115,35 @@ test_overlay(void)
     run_frames(2);
     CHECK(pixel(xs + 5, ys + 5) == expect(xs + 5, ys + 5, 0, 8), "window off still shown");
 
+    /* At 16 bits green's lowest bit is not compared: the key (0, 4, 0) matches 0000h. */
+    BOTH(mode(640, 480, 16, 0));
+    ext(0xce, 0x00);
+    ext(0xcf, 0x04);
+    ext(0xd0, 0x00);
+    for (int x = xs; x < xe; x++) {
+        static const uint16_t px[4] = { 0x0000, 0x0020, 0x0040, 0x0001 };
+
+        sv->vram[ys * mode_pitch + x * 2]     = px[x & 3] & 0xff;
+        sv->vram[ys * mode_pitch + x * 2 + 1] = px[x & 3] >> 8;
+    }
+    ext(0xdc, 0x80);
+    vgacore_invalidate(sv);
+    run_frames(2);
+    bad = 0;
+    for (int x = xs; x < xe; x++) {
+        const uint32_t va    = vstart + (x - xs) * 4;
+        const uint32_t video = (vram_at(va + 2) << 16) | (vram_at(va + 1) << 8) | vram_at(va);
+        const uint32_t want  = ((x & 3) < 2) ? video : expect(x, ys, 0, 16);
+
+        checks++;
+        if ((pixel(x, ys) != want) && (bad++ < 4))
+            CHECK(0, "16-bit key: %d is %06X, want %06X", x, pixel(x, ys), want);
+    }
+    ext(0xdc, 0x02);
+    ext(0xce, key);
+    ext(0xcf, 0);
+    BOTH(mode(640, 480, 8, 0));
+
     /* Interlaced: the window's lines are a field's, so each shows on two lines. */
     for (int y = ys; y < ye; y++)
         for (int x = xs; x < xe; x++)
@@ -1245,6 +1289,71 @@ test_tiles(void)
     }
 }
 
+/* The CRTC indexes from 40h are the card's, not the VGA's again. */
+static void
+test_crtc_ext(void)
+{
+    const uint8_t old4 = (out(0x3d4, 0x04), in(0x3d5));
+    const uint8_t old5 = (out(0x3d4, 0x05), in(0x3d5));
+
+    crtc(0x44, 0x59);
+    crtc(0x45, 0x90);
+    out(0x3d4, 0x44);
+    CHECK((in(0x3d4) == 0x44) && (in(0x3d5) == 0x59), "CR44");
+    out(0x3d4, 0x45);
+    CHECK(in(0x3d5) == 0x90, "CR45");
+    out(0x3d4, 0x04);
+    CHECK(in(0x3d5) == old4, "CR04 changed by CR44");
+    out(0x3d4, 0x05);
+    CHECK(in(0x3d5) == old5, "CR05 changed by CR45");
+    crtc(0x44, 0);
+    crtc(0x45, 0);
+}
+
+/* The capture port as the Windows 95 capture driver programs it: an NTSC line in 352 bytes
+   on the 8-bit bus, lines 12-254 from the vertical sync, and both synchronous freezes. */
+static void
+test_capture(void)
+{
+    static const uint8_t set[][2] = {
+        { 0xeb, 0x00 }, { 0xec, 0x40 }, { 0xed, 0x00 }, { 0xee, 0x2c }, { 0xea, 0x00 }, { 0xa4, 0x11 },
+        { 0xa5, 0x50 }, { 0xa6, 0x00 }, { 0x60, 0x0f }, { 0x61, 0x00 }, { 0x62, 0x90 }, { 0x63, 0x05 },
+        { 0x64, 0x0c }, { 0x65, 0x00 }, { 0x66, 0xfe }, { 0x67, 0x00 }, { 0x68, 0x00 }, { 0x69, 0x08 },
+        { 0x6a, 0x00 }, { 0x6b, 0x04 }, { 0x6c, 0x00 }, { 0x6d, 0x08 }, { 0x6e, 0x1e }, { 0x6f, 0x08 }
+    };
+    uint8_t *const v   = &sv->vram[0x10000];
+    int            bad = 0;
+
+    for (unsigned i = 0; i < sizeof(set) / sizeof(set[0]); i++)
+        ext(set[i][0], set[i][1]);
+    memset(v, 0xee, 0x10000);
+    main3->vin = (vinput_t *) &vin_buf;
+    ext(0xe8, 0x41);
+    cyberpro_vin_timer(main3);
+    for (int x = 1; x < 176; x++)
+        bad += (v[x * 2] < v[x * 2 - 2]) || (v[x * 2] > v[x * 2 - 2] + 1);
+    CHECK(!bad, "capture: %d steps wrong along a line", bad);
+    CHECK((v[0] >= 16) && (v[0] <= 19) && (v[350] >= 190) && (v[350] <= 194), "capture: line from %d to %d", v[0], v[350]);
+    CHECK(v[1] <= 2, "capture: the first line is picture line %d", v[1]);
+    CHECK((v[119 * 352] != 0xee) && (v[119 * 352 + 1] >= 232), "capture: line 119 is picture line %d", v[119 * 352 + 1]);
+    CHECK((vin_last == 239) && !vin_bad, "capture: ends at picture line %d, %d outside", vin_last, vin_bad);
+
+    /* A5h bit 7 freezes at the field's start, and E5h says so. */
+    ext(0xa5, 0xd0);
+    CHECK(!(ext_in(0xe5) & 0x02), "frozen before the field's start");
+    cyberpro_vin_timer(main3);
+    CHECK(ext_in(0xe5) & 0x02, "A5h bit 7 does not freeze");
+    v[0] = 0xee;
+    cyberpro_vin_timer(main3);
+    CHECK(v[0] == 0xee, "a frozen capture writes");
+    ext(0xa5, 0x50);
+    cyberpro_vin_timer(main3);
+    CHECK(!(ext_in(0xe5) & 0x02) && (v[0] != 0xee), "the freeze stays");
+    ext(0xe8, 0);
+    main3->vin = NULL;
+    fill_vram();
+}
+
 /* Text out as IGA2K.DRV draws an icon's mask over a wallpaper: 32 rows of 32 pixels as a
    stream of dwords, the size registers still those of the last glyph (7x9). */
 static void
@@ -1335,6 +1444,8 @@ main(int argc, char **argv)
         test_linear();
         test_tiles();
         test_text_out();
+        test_crtc_ext();
+        test_capture();
         if (!legacy) {
             test_depths();
             test_timing();

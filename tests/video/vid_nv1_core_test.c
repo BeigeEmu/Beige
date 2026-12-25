@@ -198,7 +198,15 @@ int  rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, 
 { (void) rom; (void) fn; (void) address; (void) size; (void) mask; (void) file_offset; (void) flags; return 0; }
 const device_t gameport_201_device = { .name = "gameport" };
 void   *gameport_add(const device_t *d) { (void) d; return NULL; }
-uint8_t gameport_snapshot(int us[4]) { for (int i = 0; i < 4; i++) us[i] = -1; return 0xff; }
+static int     stick_axes;    /* the axes there, */
+static uint8_t stick_pressed; /* and the buttons pressed (bits 7:4) */
+uint8_t
+gameport_snapshot(int us[4])
+{
+    for (int i = 0; i < 4; i++)
+        us[i] = (i < stick_axes) ? 578 + i : -1;
+    return (0xff << stick_axes & 0x0f) | (~stick_pressed & 0xf0);
+}
 uint8_t inb(uint16_t p) { (void) p; return 0xff; }
 void    outb(uint16_t p, uint8_t v) { (void) p; (void) v; }
 void    pci_add_card(uint8_t add_type, uint8_t (*read)(int func, int addr, int len, void *priv), void (*write)(int func, int addr, int len, uint8_t val, void *priv), void *priv, uint8_t *slot)
@@ -673,6 +681,37 @@ test_vbe(void)
     CHECK(!nv->native, "13h: native");
 }
 
+/* Channel n of the game port as the Windows driver makes it out of the DAC's registers. */
+static int
+game_channel(int n)
+{
+    const uint8_t open = nv1_dgp_read(0x3e);
+    const uint8_t low  = nv1_dgp_read(0x3f);
+
+    if (open & (1 << n))
+        return (low & (1 << n)) ? 0 : 0xffff;
+    return nv1_dgp_read(0x40 + n * 2) | (nv1_dgp_read(0x41 + n * 2) << 8);
+}
+
+static void
+test_game_port(void)
+{
+    for (stick_axes = 0; stick_axes <= 4; stick_axes++)
+        for (int b = 0; b < 16; b++) {
+            stick_pressed = b << 4;
+            for (int n = 0; n < 4; n++)
+                CHECK(game_channel(n) == ((n < stick_axes) ? 578 + n : 0xffff), "%d axes: axis %d reads %04X",
+                      stick_axes, n, game_channel(n));
+            for (int n = 0; n < 4; n++)
+                CHECK(game_channel(4 + n) == ((b & (1 << n)) ? 0 : 0xffff), "buttons %X: button %d reads %04X", b, n,
+                      game_channel(4 + n));
+        }
+    /* What the driver takes for "no joystick". */
+    stick_axes    = 0;
+    stick_pressed = 0;
+    CHECK(((nv1_dgp_read(0x3e) & 0x0f) == 0x0f) && !nv1_dgp_read(0x3f), "no joystick is not seen as such");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -703,6 +742,7 @@ main(int argc, char **argv)
         test_cursor();
         test_vga();
         test_vbe();
+        test_game_port();
     }
     printf("NV1 core: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
