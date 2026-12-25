@@ -35,6 +35,7 @@
 #include <beige/device.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/net_wol.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
 #include <beige/nvr.h>
@@ -303,10 +304,11 @@ eepro100_pmdr_set(eepro100_t *s, uint8_t bits)
     s->pmdr |= bits;
     if (bits & 0x01) {
         s->pci_conf[0xe1] |= 0x80;
-        /* The ICH2's LAN controller wakes through the ICH2's PME logic:
-           PME Status with PME_En (PMCSR bit 8) sets GPE0 PME_STS (ICH2
-           Table 5-42, "LAN: Will use PME#"). */
-        if ((s->info != NULL) && (s->info->device_id == 0x2449) && (s->pci_conf[0xe1] & 0x01))
+        /* PME# is asserted while PME_En (PMCSR bit 8) is set too. The ICH2's
+           LAN controller goes through the ICH2's PME logic (GPE0 PME_STS,
+           ICH2 Table 5-42, "LAN: Will use PME#"), a card's reaches the
+           board's ACPI as the PCnet's does. */
+        if ((s->info != NULL) && s->info->power_management && (s->pci_conf[0xe1] & 0x01))
             acpi_gpe_event(ACPI_GPE_GPI);
     }
 }
@@ -2047,29 +2049,35 @@ eepro100_mem_writel(uint32_t addr, uint32_t val, void *priv)
         eepro100_write4(s, addr & (PCI_MEM_SIZE - 1), val);
 }
 
-/* Beige: a Magic Packet: six FFh, then the station's address sixteen times,
-   anywhere in the frame. */
+/* Beige: the wake-up packets the hardware knows besides the Magic Packet, looked
+   for in D1-D3 (82558 data sheet 4.10; the bits are in the Configure command):
+   one to the station itself (byte 19 bit 0), a multicast that passes the
+   filter (byte 9 bit 7) and, on the 82558, an ARP request for the IP address
+   whose last two bytes are configuration bytes 16 and 17 (byte 9 bit 6). The
+   programmable filter (CU command 8) is not emulated. */
 static int
-eepro100_is_magic(const eepro100_t *s, const uint8_t *buf, int size)
+eepro100_is_wake_packet(const eepro100_t *s, const uint8_t *buf, int size)
 {
-    for (int i = 0; i + 102 <= size; i++) {
-        int ok = 1;
+    const uint8_t *cfg   = s->configuration;
+    const int      bcast = (buf[0] & buf[1] & buf[2] & buf[3] & buf[4] & buf[5]) == 0xff;
 
-        for (int j = 0; ok && (j < 6); j++)
-            ok = (buf[i + j] == 0xff);
-        for (int k = 0; ok && (k < 16); k++)
-            ok = !memcmp(&buf[i + 6 + (k * 6)], s->mac, 6);
-        if (ok)
+    if (size < 14)
+        return 0;
+    if ((cfg[19] & BIT(0)) && !memcmp(buf, s->mac, 6))
+        return 1;
+    if ((cfg[9] & BIT(7)) && (buf[0] & 0x01) && !bcast) {
+        const unsigned idx = (net_crc32(buf, 6) & BITS(7, 2)) >> 2;
+
+        if ((cfg[21] & BIT(3)) || (s->mult[idx >> 3] & (1 << (idx & 7))))
             return 1;
     }
-    return 0;
+    return (s->device == i82558B) && (cfg[9] & BIT(6)) && bcast && (size >= 42) && (buf[12] == 0x08) && (buf[13] == 0x06) &&
+           (buf[20] == 0x00) && (buf[21] == 0x01) && (buf[40] == cfg[16]) && (buf[41] == cfg[17]);
 }
 
 static int
 eepro100_do_receive(void *priv, uint8_t *buf, int size)
 {
-    /* Beige: interesting packets (bit 29) are not flagged: the wake-up
-       packet filters are not emulated. */
     eepro100_t *s = priv;
     uint16_t rfd_status = 0xa000;
     uint8_t min_buf[60];
@@ -2080,10 +2088,37 @@ eepro100_do_receive(void *priv, uint8_t *buf, int size)
     i8255x_log("received, len=%d\n", size);
 
     /* Beige: PMDR bit 30 (Magic Packet) is set whatever the configuration
-       says; a wake-up event, it also sets PME Status (bit 24, and PMCSR's
-       bit 15) (82559 data sheet 9.1.11, 5.3). */
-    if (s->info->power_management && eepro100_is_magic(s, buf, size))
-        eepro100_pmdr_set(s, 0x40 | 0x01);
+       says (82559 data sheet 9.1.11); it is a wake-up event, which also sets
+       PME Status (bit 24, and PMCSR's bit 15), unless configuration byte 19
+       bit 1 (Magic Packet wake-up disable) is set. In D1-D3 the other wake-up
+       packets count too (bit 29), and nothing goes to memory. */
+    if (s->info->power_management) {
+        if (net_is_magic_packet(buf, size, s->mac))
+            eepro100_pmdr_set(s, 0x40 | ((s->configuration[19] & BIT(1)) ? 0x00 : 0x01));
+        if (s->pci_conf[0xe0] & 0x03) {
+            if (eepro100_is_wake_packet(s, buf, size))
+                eepro100_pmdr_set(s, 0x20 | 0x01);
+            return size;
+        }
+    }
+
+    /* Beige: 802.3x flow control (82558 on): with receive flow control on
+       (byte 19 bits 3 and 4) a PAUSE frame stops the transmitter; bit 5 keeps
+       flow control frames out of memory. None is ever sent: it could stop the
+       host's own network, and frames without an RFD can wait in the queue. */
+    if (s->info->power_management) {
+        const int quanta = net_pause_time(buf, size, s->mac);
+
+        if (quanta == NET_MAC_CONTROL_OPCODE)
+            s->statistics.fc_rcv_unsupported++;
+        else if (quanta >= 0) {
+            s->statistics.fc_rcv_pause++;
+            if (s->configuration[19] & BITS(4, 3))
+                network_tx_pause(s->nic, quanta);
+        }
+        if ((quanta != NET_NOT_MAC_CONTROL) && (s->configuration[19] & BIT(5)))
+            return size;
+    }
 
     /* Pad to minimum Ethernet frame length */
     if (size < (int) sizeof(min_buf)) {
@@ -2265,8 +2300,11 @@ eepro100_set_link_status(void *priv, uint32_t link_state)
     eepro100_t *s = priv;
 
     /* Beige: PMDR bit 31, a link status change. */
-    if (s->info->power_management && ((s->link_state ^ link_state) & NET_LINK_DOWN))
-        eepro100_pmdr_set(s, 0x80);
+    if (s->info->power_management && ((s->link_state ^ link_state) & NET_LINK_DOWN)) {
+        /* A wake-up event with configuration byte 9 bit 5 (link status change
+           wake enable) set. */
+        eepro100_pmdr_set(s, 0x80 | ((s->configuration[9] & BIT(5)) ? 0x01 : 0x00));
+    }
 
     s->link_state = link_state;
 
@@ -2644,12 +2682,16 @@ eepro100_reset(void *priv)
     s->io_base  = 0;
     s->mem_base = 0;
 
+    /* Beige: PMDR and PMCSR's PME bits have auxiliary power: only ALTRST#
+       clears them (82559 data sheet 9.1.11). */
+    const uint8_t pme = s->info->power_management ? (s->pci_conf[0xe1] & 0x81) : 0x00;
+
     memset(s->pci_conf, 0, sizeof(s->pci_conf));
     nic_init_pci(s);
     e100_pci_reset(s, s->info);
+    s->pci_conf[0xe1] |= pme;
 
     eepro100_phy_reset(s);
-    s->pmdr = 0;
     eepro100_update_phy_link_status(s);
 
     nic_reset(s);
