@@ -3106,7 +3106,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     structures, single/halves/quadrants correction data; no guest has exercised it. On the CPU lane with 2+
     render threads a triangle's spans are found by the threads for their own rows (`defer`, `i3d_tedge_t`,
     span x0 = `I3D_DEFER`; `I81X_DEFER=0` turns it off), and every triangle's time is its area capped by its
-    clipped box. Beige has no 82810 chipset or 810 board, so the 810/810E devices are untested. 8 bpp GUI modes
+    clipped box. The 810 and 810E run on the 3IWM-E and the MS-6178 (2026-12-15). 8 bpp GUI modes
     render with `i81x_render_8bpp_gui`: svga's indexed renderer applies CR17 bits 0/1 even with
     `force_old_addr`, and Intel's driver leaves them clear (rows showed memory 32/64/96 KB lower).
     debug_cmd `dev ovl` logs the active overlay registers. Not done: YUV 4:1:1 overlay sources, the macroblock
@@ -3986,8 +3986,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   random TRI/TEXLIN/TEXQUAD(BETA) workloads with RECT/BLIT between, 8/16/32 bpp, double buffering, every operation
   class, lane on vs. off byte for byte). Virtua Fighter Remix under Windows 95 (rig made from `Work-Rigs\nv1\nv1-w95`,
   attract demo) 4407 batches and Panzer Dragoon (3D title flyover, title, first level) 13383, all on the GPU, none
-  different under `NV1_GPU_VERIFY=1`. Speed not measured; each
-  flush waits for the GPU (one slot, VRAM rows staged both ways), so expect no speed-up from it yet.
+  different under `NV1_GPU_VERIFY=1`. No speed change was measured (December 2026): each
+  flush waits for the GPU (one slot, VRAM rows staged both ways).
   The audio engine (PAUDIO, 2026-11-25, `nv1_audio.c`; report `Reports\NV1 audio 2026-11-25.md`), as Diamond's NVRM
   drives it -- read from the CD 2.00 NVRM.VXD, which carries Watcom symbols (`auInitXferOut_`, `auServicePlayLists_`,
   `auInitXferNote_`...): every codec frame it walks three lists of objects in RAMIN (instance n at n << 4), headed by
