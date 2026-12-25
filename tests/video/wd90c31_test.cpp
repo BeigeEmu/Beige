@@ -22,6 +22,11 @@ static int   irq_pending;
 extern "C" {
 uint32_t *video_15to32;
 uint32_t *video_16to32;
+/* The VGA core's side is tested by vid_wd90c3x_core_test.c; these tests run without it. */
+uint32_t  vgacore_org_addr(svga_t *, uint32_t a) { return a; }
+void      vgacore_mark(svga_t *, uint32_t) { }
+uint32_t *vgacore_char_cell(svga_t *, int) { return nullptr; }
+uint32_t  vgacore_idx_rgb(svga_t *, uint8_t) { return 0; }
 void
 picint_common(uint16_t mask, int, int set, uint8_t *)
 {
