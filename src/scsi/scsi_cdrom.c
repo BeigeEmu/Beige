@@ -520,6 +520,28 @@ scsi_cdrom_mode_sense_read(const scsi_cdrom_t *dev, const uint8_t pgctl,
     return ret;
 }
 
+/* What 1x is for the disc in the drive, in 1000 bytes/s. */
+static int
+scsi_cdrom_1x_kbs(const scsi_cdrom_t *dev)
+{
+    switch (dev->drv->cd_status) {
+        case CD_STATUS_DVD:
+            return 1385;
+        case CD_STATUS_HDDVD:
+        case CD_STATUS_BLURAY:
+            return 4500;
+        default:
+            return 176;
+    }
+}
+
+/* A speed as the capabilities page gives it, in 1000 bytes/s of the disc in the drive. */
+static int
+scsi_cdrom_kbs(const scsi_cdrom_t *dev, const int speed)
+{
+    return MIN(speed * scsi_cdrom_1x_kbs(dev), 0xffff);
+}
+
 static uint32_t
 scsi_cdrom_mode_sense(const scsi_cdrom_t *dev, uint8_t *buf, uint32_t pos,
                       uint8_t page, const uint8_t block_descriptor_len)
@@ -572,17 +594,13 @@ scsi_cdrom_mode_sense(const scsi_cdrom_t *dev, uint8_t *buf, uint32_t pos,
                             buf[pos++] |= (cdrom_is_caddy(dev->drv->type) ? 0x00 : 0x20);
                         } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j >= 6) &&
                                    (j <= 7)) {
-                            int max_sp = cdrom_get_active_speed(dev->drv);
-                            if (j & 1)
-                                buf[pos++] = ((max_sp * 176) & 0xff);
-                            else
-                                buf[pos++] = ((max_sp * 176) >> 8);
+                            const int max_kbs = scsi_cdrom_kbs(dev, cdrom_get_active_speed(dev->drv));
+                            buf[pos++]        = (j & 1) ? (max_kbs & 0xff) : (max_kbs >> 8);
                         } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j >= 12) &&
                                    (j <= 13)) {
-                            if (j & 1)
-                                buf[pos++] = ((dev->drv->cur_speed * 176) & 0xff);
-                            else
-                                buf[pos++] = ((dev->drv->cur_speed * 176) >> 8);
+                            const int cur_kbs = scsi_cdrom_kbs(dev, scsi_cdrom_1x_kbs(dev) == 176 ?
+                                                                    dev->drv->cur_speed : cdrom_get_active_speed(dev->drv));
+                            buf[pos++]        = (j & 1) ? (cur_kbs & 0xff) : (cur_kbs >> 8);
                         } else if (dev->drv->is_sony &&
                                    (i == GPMODE_CDROM_AUDIO_PAGE_SONY) &&
                                    (j >= 6) && (j <= 13))

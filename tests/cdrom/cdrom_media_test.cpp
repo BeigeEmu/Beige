@@ -961,6 +961,25 @@ TEST_F(DvdRamTest, CapabilitiesPageFollowsTheTable)
     EXPECT_GT(cd_only, 0);
 }
 
+/* Mode page 2Ah, bytes 8-9 and 14-15: the speeds, in 1000 bytes/s, count the 1x of the disc. */
+TEST_F(DvdRamTest, CapabilitiesPageSpeedsFollowTheDisc)
+{
+    const auto speeds = [this] {
+        command({ 0x5a, 8, 0x2a, 0, 0, 0, 0, 0, 255, 0 });
+        const uint8_t *page = &dev->buffer[8];
+        return std::make_pair((page[8] << 8) | page[9], (page[14] << 8) | page[15]);
+    };
+
+    attach("86dvdram"); /* 24x with a CD, 6x with a DVD. */
+    EXPECT_EQ(speeds(), std::make_pair(24 * 176, 24 * 176));
+    drv->cur_speed = 8;
+    EXPECT_EQ(speeds(), std::make_pair(24 * 176, 8 * 176));
+    insertRam();
+    const int dvd = cdrom_get_active_speed(drv) * 1385;
+    EXPECT_GE(dvd, 1385);
+    EXPECT_EQ(speeds(), std::make_pair(dvd, dvd));
+}
+
 TEST_F(DvdRamTest, BlocksStay2048Bytes)
 {
     attach("86dvdram");
