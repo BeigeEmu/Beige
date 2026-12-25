@@ -27642,8 +27642,8 @@ vectors_hostrow_1055(rage128_t *dev)
 /* 1056: a 0x94 mono block reads its rows by the DP_SRC_SOURCE of its
    own GMC: 3 packs w bits per row with no padding, 4 starts each row on
    a byte. The source-3 rows are large-font characters, sent one per
-   packet: a 4 x 8 'b' (32 bits, 1 dword), a 4 x 5 'O' (20 bits, 1
-   dword) and a 6 x 9 'y' (54 bits, 2 dwords). Each row lists the
+   packet: a 4 x 8 'h' (32 bits, 1 dword), a 4 x 5 'C' (20 bits, 1
+   dword) and a 6 x 9 'g' (54 bits, 2 dwords). Each row lists the
    expected bitmap MSB first. srcdt 0 paints clear bits with the
    background, srcdt 1 leaves them alone. On a mismatch the drawn grid
    is printed. */
@@ -27702,16 +27702,16 @@ hostdata1056_run(rage128_t *dev, const char *what, uint32_t src, uint32_t srcdt,
 static void
 vectors_hostdata_1056(rage128_t *dev)
 {
-    static const uint32_t    sdk_b[1]   = { 0x9e998e88u };
-    static const uint32_t    sdk_o[1]   = { 0x00609969u };
-    static const uint32_t    sdk_y[2]   = { 0x38ca1645u, 0x00c01843u };
-    static const uint32_t    byte_o[2]  = { 0x90909060u, 0x00000060u };
-    static const char *const rows_b[8]  = { "1000", "1000", "1000", "1110",
-                                            "1001", "1001", "1001", "1110" };
-    static const char *const rows_o[5]  = { "0110", "1001", "1001", "1001", "0110" };
-    static const char *const rows_y[9]  = { "010001", "010001", "011011",
-                                            "001010", "001110", "000100",
-                                            "001100", "011000", "110000" };
+    static const uint32_t    packed_h[1]   = { 0x99998e88u };
+    static const uint32_t    packed_c[1]   = { 0x00708878u };
+    static const uint32_t    packed_g[2]   = { 0xcd613877u, 0x007863d0u };
+    static const uint32_t    byte_c[2]  = { 0x80808070u, 0x00000070u };
+    static const char *const rows_h[8]  = { "1000", "1000", "1000", "1110",
+                                            "1001", "1001", "1001", "1001" };
+    static const char *const rows_c[5]  = { "0111", "1000", "1000", "1000", "0111" };
+    static const char *const rows_g[9]  = { "011101", "110011", "100001",
+                                            "100001", "110011", "011101",
+                                            "000001", "100011", "011110" };
     const char *what;
 
     flush_sync(dev);
@@ -27720,25 +27720,25 @@ vectors_hostdata_1056(rage128_t *dev)
     wr(dev, RAGE128_AUX_SC_CNTL, 0);
     wr(dev, RAGE128_CLR_CMP_CNTL, 0);
 
-    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 8 'b', packed rows";
-    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 8, sdk_b, 1, rows_b));
-    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 5 'O', packed rows";
-    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 5, sdk_o, 1, rows_o));
-    what = "2d 1056: 0x94 srcdt 0 source 3, 6 x 9 'y', packed rows in 2 dwords";
-    check_true(what, hostdata1056_run(dev, what, 3, 0, 6, 9, sdk_y, 2, rows_y));
-    what = "2d 1056: control: 0x94 srcdt 0 source 4, 4 x 5 'O', byte rows";
-    check_true(what, hostdata1056_run(dev, what, 4, 0, 4, 5, byte_o, 2, rows_o));
-    what = "2d 1056: control: 0x94 srcdt 1 source 3, 4 x 5 'O', packed rows";
-    check_true(what, hostdata1056_run(dev, what, 3, 1, 4, 5, sdk_o, 1, rows_o));
-    what = "2d 1056: control: 0x94 srcdt 1 source 4, 4 x 5 'O', byte rows";
-    check_true(what, hostdata1056_run(dev, what, 4, 1, 4, 5, byte_o, 2, rows_o));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 8 'h', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 8, packed_h, 1, rows_h));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 5 'C', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 5, packed_c, 1, rows_c));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 6 x 9 'g', packed rows in 2 dwords";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 6, 9, packed_g, 2, rows_g));
+    what = "2d 1056: control: 0x94 srcdt 0 source 4, 4 x 5 'C', byte rows";
+    check_true(what, hostdata1056_run(dev, what, 4, 0, 4, 5, byte_c, 2, rows_c));
+    what = "2d 1056: control: 0x94 srcdt 1 source 3, 4 x 5 'C', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 1, 4, 5, packed_c, 1, rows_c));
+    what = "2d 1056: control: 0x94 srcdt 1 source 4, 4 x 5 'C', byte rows";
+    check_true(what, hostdata1056_run(dev, what, 4, 1, 4, 5, byte_c, 2, rows_c));
 }
 
 /* A 0x94 mono stamp carries one data block per character after the
    color pair, each block its own position, size, dword count and rows.
-   The first row sends three large-font characters in one packet: 'b' 4
-   x 8, 'O' 4 x 5 and 'y' 6 x 9 under source 3. The second row sends two
-   byte-row 'O' blocks under source 4, the layout the Windows 98 display
+   The first row sends three large-font characters in one packet: 'h' 4
+   x 8, 'C' 4 x 5 and 'g' 6 x 9 under source 3. The second row sends two
+   byte-row 'C' blocks under source 4, the layout the Windows 98 display
    driver's stamps use. Every pixel of a 24 x 16 window is checked:
    inside a block a set bit is the foreground and a clear bit the
    background (srcdt 0), outside every block the prefill stays. On a
@@ -27809,24 +27809,24 @@ hostdata_multi_run(rage128_t *dev, const char *what, uint32_t src,
 static void
 vectors_hostdata_multi_char(rage128_t *dev)
 {
-    static const uint32_t    sdk_b[1]  = { 0x9e998e88u };
-    static const uint32_t    sdk_o[1]  = { 0x00609969u };
-    static const uint32_t    sdk_y[2]  = { 0x38ca1645u, 0x00c01843u };
-    static const uint32_t    byte_o[2] = { 0x90909060u, 0x00000060u };
-    static const char *const rows_b[8] = { "1000", "1000", "1000", "1110",
-                                           "1001", "1001", "1001", "1110" };
-    static const char *const rows_o[5] = { "0110", "1001", "1001", "1001", "0110" };
-    static const char *const rows_y[9] = { "010001", "010001", "011011",
-                                           "001010", "001110", "000100",
-                                           "001100", "011000", "110000" };
-    const hd_multi_char_t    sdk_text[3] = {
-        { 3, 2, 4, 8, 1, sdk_b, rows_b },
-        { 9, 5, 4, 5, 1, sdk_o, rows_o },
-        { 14, 5, 6, 9, 2, sdk_y, rows_y },
+    static const uint32_t    packed_h[1]  = { 0x99998e88u };
+    static const uint32_t    packed_c[1]  = { 0x00708878u };
+    static const uint32_t    packed_g[2]  = { 0xcd613877u, 0x007863d0u };
+    static const uint32_t    byte_c[2] = { 0x80808070u, 0x00000070u };
+    static const char *const rows_h[8] = { "1000", "1000", "1000", "1110",
+                                           "1001", "1001", "1001", "1001" };
+    static const char *const rows_c[5] = { "0111", "1000", "1000", "1000", "0111" };
+    static const char *const rows_g[9] = { "011101", "110011", "100001",
+                                           "100001", "110011", "011101",
+                                           "000001", "100011", "011110" };
+    const hd_multi_char_t    packed_text[3] = {
+        { 3, 2, 4, 8, 1, packed_h, rows_h },
+        { 9, 5, 4, 5, 1, packed_c, rows_c },
+        { 14, 5, 6, 9, 2, packed_g, rows_g },
     };
     const hd_multi_char_t byte_text[2] = {
-        { 3, 2, 4, 5, 2, byte_o, rows_o },
-        { 10, 6, 4, 5, 2, byte_o, rows_o },
+        { 3, 2, 4, 5, 2, byte_c, rows_c },
+        { 10, 6, 4, 5, 2, byte_c, rows_c },
     };
     const char *what;
 
@@ -27836,9 +27836,9 @@ vectors_hostdata_multi_char(rage128_t *dev)
     wr(dev, RAGE128_AUX_SC_CNTL, 0);
     wr(dev, RAGE128_CLR_CMP_CNTL, 0);
 
-    what = "2d: 0x94 srcdt 0 source 3, large-font 'b' 'O' 'y' in one packet, three blocks";
-    check_true(what, hostdata_multi_run(dev, what, 3, sdk_text, 3));
-    what = "2d: 0x94 srcdt 0 source 4, two byte-row 'O' blocks in one packet";
+    what = "2d: 0x94 srcdt 0 source 3, large-font 'h' 'C' 'g' in one packet, three blocks";
+    check_true(what, hostdata_multi_run(dev, what, 3, packed_text, 3));
+    what = "2d: 0x94 srcdt 0 source 4, two byte-row 'C' blocks in one packet";
     check_true(what, hostdata_multi_run(dev, what, 4, byte_text, 2));
 }
 
