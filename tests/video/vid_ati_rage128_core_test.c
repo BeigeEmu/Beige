@@ -1000,6 +1000,152 @@ test_vga(void)
     BOTH(out(0x3c2, 0x67));
 }
 
+/* The rules' small print: the retrace bit's length (8.2), the palette's one unit (8.3), the blink
+   rate (8.13), CRT22 (8.14), the monitor sense (8.17) and the extended overscan in VGA modes. */
+static void
+test_details(void)
+{
+    vgacore_t *c = (vgacore_t *) r->svga.vgacore;
+
+    use(r);
+    /* VGA_VSTATUS until vcount = vtotal, in both kinds of mode; until the blanking's end with bit 17. */
+    set_crtc(2, 0, 80, 0);
+    run_frames(1);
+    run_to_line(488);
+    CHECK(!(in(0x3da) & 8), "3DAh retrace before the sync");
+    run_to_line(490);
+    CHECK(in(0x3da) & 8, "3DAh retrace at the sync's start");
+    run_to_line(524);
+    CHECK(in(0x3da) & 8, "3DAh retrace on the last line (vtotal)");
+    run_to_line(0);
+    CHECK(!(in(0x3da) & 8), "3DAh retrace in the new frame");
+    set_crtc(2, 0, 80, 1u << 17);
+    reg(RAGE128_OVR_WID_TOP_BOTTOM, 10u << 16);
+    run_frames(1);
+    run_to_line(514);
+    CHECK(in(0x3da) & 8, "bit 17: 3DAh retrace on the blanking's last line");
+    run_to_line(516);
+    CHECK(!(in(0x3da) & 8), "bit 17: 3DAh retrace in the top border");
+    reg(RAGE128_OVR_WID_TOP_BOTTOM, 0);
+
+    /* The palette RAM holds 8 bits: DAC_8BIT_EN shifts what the host writes and reads, no more. */
+    set_crtc(2, 0, 80, 0);
+    memset(sv->vram, 0x55, 640 * 4);
+    vgacore_invalidate(sv);
+    reg(RAGE128_PALETTE_INDEX, 0x55);
+    reg(RAGE128_PALETTE_DATA, 0x123456);
+    reg(RAGE128_DAC_CNTL, r->dac_cntl & ~(uint32_t) RAGE128_DAC_8BIT_EN);
+    run_frames(1);
+    CHECK(pixel(8, 1) == 0x123456, "DAC_8BIT_EN cleared leaves the colours: %06x", pixel(8, 1));
+    out(0x3c7, 0x55);
+    {
+        const uint8_t cr = in(0x3c9), cg = in(0x3c9), cb = in(0x3c9);
+
+        CHECK(cr == 0x04 && cg == 0x0d && cb == 0x15, "3C9h in 6-bit mode: %02x %02x %02x", cr, cg, cb);
+    }
+    out(0x3c8, 0x55);
+    out(0x3c9, 0x3f);
+    out(0x3c9, 0x21);
+    out(0x3c9, 0xc1);
+    reg(RAGE128_PALETTE_INDEX, 0x55u << 16);
+    {
+        const uint32_t v = reg_in(RAGE128_PALETTE_DATA);
+
+        CHECK(v == 0x3f2101, "PALETTE_DATA reads a 3C9h entry in 6-bit mode: %06x", v);
+    }
+    run_frames(1);
+    CHECK(pixel(8, 1) == 0xfc8404, "a 6-bit 3C9h write shifts left by 2: %06x", pixel(8, 1));
+    reg(RAGE128_DAC_CNTL, r->dac_cntl | RAGE128_DAC_8BIT_EN);
+    reg(RAGE128_PALETTE_INDEX, 0x55u << 16);
+    {
+        const uint32_t v = reg_in(RAGE128_PALETTE_DATA);
+
+        CHECK(v == 0xfc8404, "... and reads back whole in 8-bit mode: %06x", v);
+    }
+
+    /* The comparators: 5Ah on every gun of an attached monitor reads 1 on the raster, white 0;
+       blanking is 0 V. */
+    reg(RAGE128_PALETTE_INDEX, 0x55);
+    reg(RAGE128_PALETTE_DATA, 0x5a5a5a);
+    memset(sv->vram, 0x55, 640 * 480);
+    vgacore_invalidate(sv);
+    run_frames(1);
+    run_to_line(100);
+    tsc += (uint64_t) ((c->char_ticks * 40) >> 32); /* the beam in the middle of the line */
+    CHECK(reg_in(RAGE128_DAC_CNTL) & RAGE128_DAC_CMP_OUTPUT, "comparators at 5Ah");
+    CHECK(in(0x3c2) & 0x10, "3C2h sense at 5Ah");
+    reg(RAGE128_PALETTE_INDEX, 0x55);
+    reg(RAGE128_PALETTE_DATA, 0x00ff00);
+    run_frames(1);
+    run_to_line(100);
+    tsc += (uint64_t) ((c->char_ticks * 40) >> 32);
+    CHECK(!(reg_in(RAGE128_DAC_CNTL) & RAGE128_DAC_CMP_OUTPUT), "comparators at full green");
+    CHECK(!(in(0x3c2) & 0x10), "3C2h sense at full green");
+    run_to_line(500);
+    CHECK(reg_in(RAGE128_DAC_CNTL) & RAGE128_DAC_CMP_OUTPUT, "comparators in the blanking");
+    reg(RAGE128_PALETTE_INDEX, 0x55);
+    reg(RAGE128_PALETTE_DATA, 0x555555);
+
+    /* VGA modes, mode 3 from test_vga: the blink rate, the latches, the overscan. */
+    reg(RAGE128_CRTC_GEN_CNTL, 0);
+    for (int rate = 0; rate < 4; rate++) {
+        int half = 0, runs = 0, last, n = 0;
+
+        reg(RAGE128_CRTC_EXT_CNTL, (uint32_t) rate << 1);
+        run_frames(1);
+        last = c->cursor_blink_on;
+        for (int f = 0; f < 200; f++) {
+            run_frames(0);
+            run_lines(c->vtotal);
+            n++;
+            if (c->cursor_blink_on != last) {
+                if (runs++)
+                    half = n;
+                n    = 0;
+                last = c->cursor_blink_on;
+            }
+        }
+        /* The cursor shows for half of its period of 16, 32, 48 or 64 frames. (run_frames(0) and
+           the lines after it make two frames when the counter stands at 0.) */
+        CHECK(half * 2 == 8 * (rate + 1), "blink rate %d: %d frames a half", rate, half * 2);
+    }
+    reg(RAGE128_CRTC_EXT_CNTL, 0);
+    crtc(0x11, 0x0e);
+    seq(4, 0x06);
+    gdc(5, 0);
+    gdc(6, 0x05);
+    rage128_updatemapping(r);
+    for (int i = 0; i < 4; i++)
+        sv->vram[0x400 + i] = (uint8_t) (0xa1 + i);
+    (void) sv->mapping.read_b(0xa0100, sv->mapping.priv);
+    for (int i = 0; i < 4; i++) {
+        gdc(4, i);
+        out(0x3d4, 0x22);
+        CHECK(in(0x3d5) == 0xa1 + i, "CRT22, byte %d: %02x", i, in(0x3d5));
+    }
+    gdc(4, 0);
+    run_frames(1);
+    {
+        const int w = c->act_w, h = c->act_h;
+
+        reg(RAGE128_OVR_CLR, 0x204060);
+        reg(RAGE128_OVR_WID_LEFT_RIGHT, 2u | (3u << 16));
+        reg(RAGE128_OVR_WID_TOP_BOTTOM, 4u | (5u << 16));
+        reg(RAGE128_CRTC_EXT_CNTL, RAGE128_CRTC_VGA_XOVERSCAN);
+        run_frames(2);
+        CHECK(c->act_w == w && c->act_h == h, "extended overscan leaves the picture %dx%d: %dx%d", w, h, c->act_w, c->act_h);
+        CHECK(pixel(-1, 10) == 0x204060 && pixel(-(3 * c->dots * c->dot_div) + 1, 10) == 0x204060, "left border: %06x %06x",
+              pixel(-1, 10), pixel(-(3 * c->dots * c->dot_div) + 1, 10));
+        CHECK(pixel(w, 10) == 0x204060 && pixel(w + 2 * c->dots * c->dot_div - 1, 10) == 0x204060, "right border: %06x", pixel(w, 10));
+        CHECK(pixel(10, -1) == 0x204060 && pixel(10, -5) == 0x204060, "top border: %06x %06x", pixel(10, -1), pixel(10, -5));
+        CHECK(pixel(10, h) == 0x204060 && pixel(10, h + 3) == 0x204060, "bottom border: %06x %06x", pixel(10, h), pixel(10, h + 3));
+        CHECK(c->vis_lines == h + 9, "%d lines shown, want %d", c->vis_lines, h + 9);
+        reg(RAGE128_CRTC_EXT_CNTL, 0);
+        reg(RAGE128_OVR_WID_LEFT_RIGHT, 0);
+        reg(RAGE128_OVR_WID_TOP_BOTTOM, 0);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1054,6 +1200,7 @@ main(int argc, char **argv)
         test_marks();
         fill_vram();
         test_vga();
+        test_details();
     } else {
         set_crtc(2, 0, 80, 0);
         CHECK(r->svga.bpp == 8 && r->svga.hdisp == 640, "the old code's mode: %d bpp %d wide", r->svga.bpp, r->svga.hdisp);

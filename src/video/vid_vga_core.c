@@ -958,6 +958,8 @@ vgacore_recalctimings(svga_t *svga)
        the counter (vc / vmul), ending where its low 4 bits equal CR11's. */
     p->vs_lo = c->vsync_start / vmul;
     p->vs_hi = (p->vs_lo == c->vsync_end) ? (p->vs_lo + 0x10) : end_after(p->vs_lo, c->vsync_end, 0x0f, 0);
+    if (c->ext.vstatus)
+        p->vs_hi = (c->vtotal + vmul - 1) / vmul; /* 2: brought down to the blanking's end below */
 
     /* The visible raster: what is not blanked. */
     blank_table(p->hvis, c->htotal, c->hblank_start, c->hblank_end, c->hblank_end_mask);
@@ -999,6 +1001,13 @@ vgacore_recalctimings(svga_t *svga)
         memcpy(last, p->vvis + c->vtotal - vmul, vmul);
         memmove(p->vvis + vmul, p->vvis, c->vtotal - vmul);
         memcpy(p->vvis, last, vmul);
+    }
+    if (c->ext.vstatus == 2) {
+        int v = p->vs_lo * vmul;
+
+        while ((v < c->vtotal) && !p->vvis[v])
+            v++;
+        p->vs_hi = (v + vmul - 1) / vmul;
     }
     if (c->ext.spare_disp) {
         for (int v = 0; (v < c->vdispend) && (v < c->vtotal); v++)

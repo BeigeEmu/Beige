@@ -320,6 +320,8 @@ typedef struct vgacore_t {
                                  modes 2 and 3 (they are 0) and read mode 1 too. The bit mask and write mode 1 stay */
         int      line_adj;    /* dots a scanline takes more (or less) than its character clocks */
         int      blank;       /* the card holds the picture blanked: black everywhere, border and pointer too */
+        int      vstatus;     /* how long Input Status 1 bit 3 stays set: 0 to CR11's retrace end, 1 to the frame's end,
+                                 2 to the end of vertical blanking (Rage 128, CRTC_GEN_CNTL bit 17) */
     } ext;
     int field;                  /* interlaced: the field being drawn (1: the odd rows) */
 
