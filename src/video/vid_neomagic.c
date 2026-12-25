@@ -532,11 +532,25 @@ neomagic_core_past(uint32_t off, unsigned int width, const svga_t *svga)
     return ((off + width - 1) << (svga->chain4 ? 0 : 2)) >= NM2093_VRAM_SIZE;
 }
 
+/* A byte outside chain 4. An odd/even read (GR05 bit 4) loads the latches from the even address by itself on this
+   chip, in either read mode; the core follows IBM's VGA, where GR06 bit 1 is what replaces A0. */
+static uint8_t
+neomagic_core_planar(svga_t *svga, uint32_t addr, int linear)
+{
+    const int even = (svga->gdcreg[5] & 0x10) && !(svga->gdcreg[6] & 0x02);
+    uint8_t   value;
+
+    value = linear ? vgacore_read_at(svga, even ? (addr & ~1u) : addr) : vgacore_read(even ? (addr & ~1u) : addr, svga);
+    if (even && !(svga->gdcreg[5] & 0x08))
+        value = svga->latch.b[(svga->gdcreg[4] & 2) | (addr & 1)];
+    return value;
+}
+
 static uint8_t
 neomagic_core_readb(svga_t *svga, uint32_t addr, int linear)
 {
     if (!linear) {
-        const uint8_t value = vgacore_read(addr, svga);
+        const uint8_t value = svga->chain4 ? vgacore_read(addr, svga) : neomagic_core_planar(svga, addr, 0);
 
         /* Past the memory's end the latches get what the read gives, ones. */
         if (svga->read_bank && !svga->chain4 && neomagic_core_past(neomagic_core_linear(svga, vgacore_cpu_offset(svga, addr, 0)), 1, svga))
@@ -549,7 +563,7 @@ neomagic_core_readb(svga_t *svga, uint32_t addr, int linear)
             svga->latch.d[0] = 0xffffffff;
         return 0xff;
     }
-    return vgacore_read_at(svga, addr);
+    return svga->chain4 ? vgacore_read_at(svga, addr) : neomagic_core_planar(svga, addr, 1);
 }
 
 static uint32_t
@@ -574,15 +588,15 @@ neomagic_core_read(svga_t *svga, uint32_t addr, unsigned int width, int linear)
 
             if (svga->gdcreg[5] & 0x08) {
                 /* Colour compare is shared by the bytes of the part. */
-                const uint32_t compare = vgacore_read(lane, svga);
+                const uint32_t compare = neomagic_core_planar(svga, lane, 0);
 
                 for (uint32_t i = first; i <= last; i++)
                     value |= compare << ((i - addr) * 8);
             } else {
                 for (uint32_t i = first; i <= last; i++)
-                    value |= (uint32_t) vgacore_read(i, svga) << ((i - addr) * 8);
+                    value |= (uint32_t) neomagic_core_planar(svga, i, 0) << ((i - addr) * 8);
                 if (lane != last)
-                    (void) vgacore_read(lane, svga);
+                    (void) neomagic_core_planar(svga, lane, 0);
             }
             width = first - addr;
         }
@@ -590,7 +604,7 @@ neomagic_core_read(svga_t *svga, uint32_t addr, unsigned int width, int linear)
         value = (width == 4) ? vgacore_readl(addr, svga) : vgacore_readw(addr, svga);
     else {
         addr = neomagic_core_linear(svga, addr);
-        if (neomagic_core_past(addr, width, svga)) {
+        if (neomagic_core_past(addr, width, svga) || (!svga->chain4 && (svga->gdcreg[5] & 0x10))) {
             for (unsigned int i = 0; i < width; i++)
                 value |= (uint32_t) neomagic_core_readb(svga, addr + i, 1) << (i * 8);
         } else

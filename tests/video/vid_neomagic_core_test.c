@@ -614,14 +614,18 @@ test_memory(void)
         const uint8_t bank = (rnd() & 3) ? (rnd() & 0x3f) : (0x44 + (rnd() & 7)), sr = rnd(), cc = rnd() & 15, cdc = rnd() & 15;
         const uint8_t wbank = rnd() & 0x4f, two = !(rnd() & 3);
         const int     oddeven = !packed_mode && !(rnd() & 3);
+        /* GR05 bit 4 alone: the reads drop A0, the writes don't. */
+        const int     oddread = !packed_mode && !(rnd() & 3);
 
         BOTH(seq(4, packed_mode ? 0x0e : (oddeven ? 0x02 : 0x06)); seq(2, map); gdc(0, sr & 15); gdc(1, gr1); gdc(2, cc); gdc(3, gr3);
-             gdc(4, rd); gdc(5, gr5 | (oddeven ? 0x10 : 0)); gdc(6, oddeven ? 0x07 : 0x05); gdc(7, cdc); gdc(8, gr8); gdc(0x15, bank); gdc(0x16, wbank);
+             gdc(4, rd); gdc(5, gr5 | ((oddeven || oddread) ? 0x10 : 0)); gdc(6, oddeven ? 0x07 : 0x05); gdc(7, cdc); gdc(8, gr8); gdc(0x15, bank); gdc(0x16, wbank);
              gdc(0x11, 0xc0 | two));
         /* The old code's word reads leave the latches alone in a packed mode. */
         main3->svga.latch = twin->svga.latch;
         for (int k = 0; k < 60; k++) {
-            const int      wr = rnd() & 1, linear = rnd() & 1, size = 1 << (rnd() % 3);
+            const int      wr = rnd() & 1, linear = rnd() & 1, any = 1 << (rnd() % 3);
+            /* In a packed mode the old code's word and dword writes passed over GR01, GR03 and GR08, its bytes didn't. */
+            const int      size = (packed_mode && (gr1 || gr3 || (gr8 != 0xff))) ? 1 : any;
             uint32_t       off = rnd() ^ (rnd() << 12), val = rnd() ^ (rnd() << 16);
             uint32_t       got[2] = { 0, 0 };
             int            cost[2] = { 0, 0 };
@@ -644,8 +648,8 @@ test_memory(void)
                nobody knows which the chip does. */
             if (packed_mode && !wr)
                 main3->svga.latch = twin->svga.latch;
-            CHECK(got[0] == got[1], "%s %s%d at %06X: %08X, the old code %08X (packed %d oddeven %d GR05 %02X bank %02X)",
-                  linear ? "linear" : "banked", "read", size * 8, off, got[1], got[0], packed_mode, oddeven, gr5, bank);
+            CHECK(got[0] == got[1], "%s %s%d at %06X: %08X, the old code %08X (packed %d oddeven %d/%d GR05 %02X bank %02X)",
+                  linear ? "linear" : "banked", "read", size * 8, off, got[1], got[0], packed_mode, oddeven, oddread, gr5, bank);
             CHECK(cost[0] == cost[1], "%s %s%d at %06X costs %d cycles, the old code %d (packed %d)", linear ? "linear" : "banked",
                   wr ? "write" : "read", size * 8, off, cost[1], cost[0], packed_mode);
         }
