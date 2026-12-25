@@ -20,7 +20,7 @@ Build-Depends: cmake (>= 3.21),
                qt6-base-private-dev,
                libserialport-dev
 Standards-Version: 4.6.0
-Homepage: https://beige.net/
+Homepage: https://beigeemu.github.io/
 #Vcs-Browser: https://salsa.debian.org/debian/beige
 #Vcs-Git: https://salsa.debian.org/debian/beige.git
 Rules-Requires-Root: no

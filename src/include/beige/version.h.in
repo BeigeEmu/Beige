@@ -58,15 +58,11 @@
 #define COPYRIGHT_YEAR "@EMU_COPYRIGHT_YEAR@"
 
 /* Web URL info. */
-#define EMU_SITE       "beige.net"
+#define EMU_SITE       "beigeemu.github.io"
 #define EMU_SITE_W     LSTR(EMU_SITE)
-#if defined(RELEASE_BUILD) || defined(BETA_BUILD)
-# define EMU_ROMS_URL  "https://github.com/BeigeEmu/Beige-romset"
-# define EMU_DOCS_URL  "https://beige.readthedocs.io/en/v@CMAKE_PROJECT_VERSION_MAJOR@.@CMAKE_PROJECT_VERSION_MINOR@/"
-#else
-# define EMU_ROMS_URL  "https://github.com/BeigeEmu/Beige-romset"
-# define EMU_DOCS_URL  "https://beige.readthedocs.io"
-#endif
+#define EMU_ROMS_URL   "https://github.com/BeigeEmu/Beige-romset"
+/* Beige has no manual yet: help is on its Discord (owner, 2026-12-25). */
+#define EMU_DOCS_URL   "https://discord.gg/e7uqnnZbdh"
 #define EMU_ROMS_URL_W LSTR(EMU_ROMS_URL)
 #define EMU_DOCS_URL_W LSTR(EMU_DOCS_URL)
 

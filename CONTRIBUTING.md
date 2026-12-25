@@ -13,7 +13,7 @@ The Beige project welcomes contributions from anyone, as long as some basic guid
 * Changes that would break configurations created by the previous stable version must include a migration to allow older configurations to be loaded.
 * Contributions that include changes to the user interface should include a visual demonstration of the change in the pull request description.
 * Contributed components must be functionally complete. Do not submit half-done code with no intention to finish it to production quality.
-* Introduction of new build-time dependencies must be accompanied with an update to the [project documentation](https://github.com/Beige/docs).
+* Introduction of new build-time dependencies must be explained in the pull request.
 
 For major additions, contributors are expected to maintain the contributed code within reason.
 

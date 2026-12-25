@@ -37,7 +37,7 @@ list(APPEND VCPKG_MANIFEST_FEATURES "openal")
 project(Beige
     VERSION 0.3.8
     DESCRIPTION "Emulator of x86-based systems"
-    HOMEPAGE_URL "https://beige.net"
+    HOMEPAGE_URL "https://beigeemu.github.io/"
     LANGUAGES C CXX)
 
 if (NOT (CMAKE_SIZEOF_VOID_P STREQUAL "8"))
