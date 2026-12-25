@@ -968,6 +968,12 @@ mach64_core_vga(mach64_t *mach64, vgacore_t *c)
         else
             c->ext.pix8 = 1;
     }
+    /* From the CT on, GR05's 256-colour shift without AR10 bit 6 (mode 13h's two dots a pixel)
+       under VGA_XCRT_CNT_EN and VGA_ATI_LINEAR is a byte a dot: the Rage II+DVD All-in-Wonder's
+       BIOS (113-38603-101) draws its logo so, 640x480 with 640 bytes a line. Without those two
+       bits the VGA's own nibbles stay. */
+    if (!gx && ((mach64->crtc_gen_cntl & 0x48000000) == 0x48000000) && (svga->gdcreg[5] & 0x40) && !(svga->attrregs[0x10] & 0x40))
+        c->ext.pix8 = 1;
     if (!gx)
         return;
     /* ATI35 bit 5: the cursor does not blink. */

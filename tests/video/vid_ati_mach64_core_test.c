@@ -1306,6 +1306,28 @@ test_clock(void)
     BOTH(set_vga480());
 }
 
+/* 640x480 in 256 colours on the VGA's CRTC, as the Rage II+DVD All-in-Wonder's BIOS sets it for
+   its logo: GR05 bit 6 without AR10 bit 6, CR13 50h in byte mode, CRTC_GEN_CNTL's
+   VGA_XCRT_CNT_EN and VGA_ATI_LINEAR: a byte a dot, 640 bytes a line. */
+static void
+test_vga_linear8(void)
+{
+    if (m->type == MACH64_GX)
+        return;
+    BOTH(set_vga480());
+    BOTH(attr(0x10, 0x01));
+    BOTH(gdc(5, 0x40));
+    BOTH(gdc(6, 0x05));
+    BOTH(crtc(0x13, 0x50));
+    BOTH(crtc(0x14, 0x00));
+    BOTH(crtc(0x17, 0xe3));
+    BOTH(reg(0x1c, 0x4a000200));
+    run_frames(2);
+    picture(8, 0, 640, 640, 480, 0, 0, "256 colours on the VGA CRTC");
+    BOTH(attr(0x10, 0x41));
+    BOTH(set_vga480());
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1356,6 +1378,7 @@ main(int argc, char **argv)
             test_vga();
             test_irq();
             test_clock();
+            test_vga_linear8();
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
