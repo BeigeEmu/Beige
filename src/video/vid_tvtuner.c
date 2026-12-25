@@ -66,6 +66,8 @@ struct tvtuner_t {
     uint8_t addr;
     int     type;
 
+    int     if_khz; /* picture IF */
+
     uint16_t divider;
     uint8_t  control;
     uint8_t  ports;
@@ -133,7 +135,14 @@ tvtuner_freq(const tvtuner_t *t)
     osc = ((int64_t) t->divider * tvtuner_step_hz(t)) / 1000; /* kHz */
     if (tvtuner_band(t) == TV_BAND_FM)
         return (int) (osc - FM_IF_KHZ);
-    return (int) (osc - tuner_info[t->type].if_khz);
+    return (int) (osc - t->if_khz);
+}
+
+void
+tvtuner_set_if(tvtuner_t *t, int khz)
+{
+    if (t)
+        t->if_khz = khz;
 }
 
 /* The AFC code with no station is the board's: with no IF the TDA9887's
@@ -351,6 +360,7 @@ tvtuner_init(void *i2c, uint8_t addr, int type)
     t->i2c  = i2c;
     t->addr = addr;
     t->type = type;
+    t->if_khz = tuner_info[type].if_khz;
     tvtuner_reset(t);
     i2c_sethandler(i2c, addr, 1, tvtuner_start, tvtuner_read, tvtuner_write, tvtuner_stop, t);
     return t;

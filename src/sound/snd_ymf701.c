@@ -254,10 +254,10 @@ ymf701_put_buffer(int16_t *buffer, int len, void *priv)
     gain_l = ymf701->ad1848.regs[0] & 0x0f;
     gain_r = ymf701->ad1848.regs[1] & 0x0f;
 
-    sel_l_mic   = (((ymf701->ad1848.regs[0] & 0xc0) == 0x80) ? 1 : 0);
+    sel_l_mic   = (((ymf701->ad1848.regs[0] & 0xc0) == 0x80) ? ad1848_mic_boost(&ymf701->ad1848, 0) : 0); /* Beige: +20 dB with LMGE/RMGE */
     sel_l_linel = (((ymf701->ad1848.regs[0] & 0xc0) == 0x00) ? 1 : 0);
 
-    sel_r_mic   = (((ymf701->ad1848.regs[1] & 0xc0) == 0x80) ? 1 : 0);
+    sel_r_mic   = (((ymf701->ad1848.regs[1] & 0xc0) == 0x80) ? ad1848_mic_boost(&ymf701->ad1848, 1) : 0); /* Beige: +20 dB with LMGE/RMGE */
     sel_r_liner = (((ymf701->ad1848.regs[1] & 0xc0) == 0x00) ? 1 : 0);
 
     /* Beige: the emulated line/CD inputs on the ADC input LSS selects: 00 the

@@ -26,9 +26,17 @@
  *          (auto-load of the MAC address, subsystem IDs and configuration
  *          registers, and direct programming through EECSR).
  *
- *          Not emulated: wake-on-LAN events (the registers are kept),
- *          flow control frames, early receive/transmit, the boot ROM and
- *          the MIB counters (they read zero).
+ *          Wake on LAN (Rhine II/III): link changes, Magic Packets, unicast
+ *          and the pattern filters, whose checksum (CRC-32, stored high byte
+ *          first) is the one in VIA's Linux driver. Flow control: a PAUSE
+ *          frame received stops the transmitter; none is ever sent, as it
+ *          could stop the host's own network, and frames without a receive
+ *          descriptor wait in the queue instead.
+ *
+ *          The error counters: the VT6105M's MIB counters and the missed
+ *          frame and CRC error counters only count what can happen here.
+ *
+ *          Not emulated: early receive/transmit and the boot ROM.
  *
  * Authors: Beige contributors.
  *
@@ -51,9 +59,12 @@
 #include <beige/random.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/net_wol.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
 #include <beige/nmc93cxx.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 
 #define RHINE_MAX_FRAME      2048
 #define RHINE_MAX_DESC_CHAIN 256
@@ -123,6 +134,9 @@ enum {
     REG_BPCMD   = 0x90,
     REG_CAMC    = 0x92,
     REG_CAMADD  = 0x93,
+    REG_MIBCR   = 0x94,
+    REG_MIBDAT  = 0x96,
+    REG_FLOWCR1 = 0x99,
     REG_TIMER0  = 0x9C,
     REG_TIMER1  = 0x9E,
     REG_WOLCR_S = 0xA0,
@@ -154,6 +168,7 @@ enum {
 #define ISR_PRX   0x0001
 #define ISR_PTX   0x0002
 #define ISR_RU    0x0020 /* receive descriptor unavailable */
+#define ISR_CNT   0x0080 /* counter past its threshold */
 #define ISR_NORBF 0x1000 /* no receive buffer */
 #define ISR_SRCI  0x4000 /* port state change */
 
@@ -273,6 +288,9 @@ typedef struct rhine_t {
     uint8_t  eecsr;
     uint8_t  wol[4];
     uint8_t  pwrcsr[2];
+    uint8_t  pat_page1[0x50]; /* B0h-FFh with WOLCFG's page bit: patterns 4 and 5 */
+    uint8_t  mib_ptr;
+    uint16_t mib[12];
 
     uint8_t  camc;
     uint8_t  camadd;
@@ -579,6 +597,8 @@ rhine_soft_reset(rhine_t *dev)
     dev->camc = 0;
     dev->regs[REG_TCR] = 0;
     dev->rx_stalled    = false;
+    dev->mib_ptr       = 0;
+    memset(dev->mib, 0, sizeof(dev->mib));
     for (int q = 0; q < RHINE_TX_QUEUES; q++) {
         dev->tx_len[q]      = 0;
         dev->tx_in_frame[q] = false;
@@ -602,8 +622,9 @@ rhine_hard_reset(rhine_t *dev)
     dev->miiad   = 0x01;
     dev->miidata = 0;
     dev->eecsr   = 0;
+    /* The WOL status has auxiliary power and stays, for the driver to read. */
     memset(dev->wol, 0, sizeof(dev->wol));
-    memset(dev->pwrcsr, 0, sizeof(dev->pwrcsr));
+    memset(dev->pat_page1, 0, sizeof(dev->pat_page1));
     dev->wol[1] = 0x10; /* PWCFG: WOL pin signalling = button */
     dev->mcam_mask = dev->vcam_mask = 0;
     dev->camadd    = 0;
@@ -647,6 +668,105 @@ rhine_crc32_be(const uint8_t *buf, uint32_t size)
     }
 
     return crc;
+}
+
+/* Wake on LAN ("Power Management", and the registers from A0h on). The event is
+   kept in the WOL status registers and sets PMCSR's PME_Status; PME# needs PME_En
+   too, or WOLCFG's PME_OVR, and reaches the board's ACPI as the PCnet's does. */
+#define WOLCFG_PME_OVR 0x80
+#define WOLCFG_PTNPAG  0x04
+#define RHINE_HAS_6_PATTERNS(dev) ((dev)->model->device_id != 0x3065)
+
+static void
+rhine_wake_event(rhine_t *dev, int reg, uint8_t bits)
+{
+    dev->pwrcsr[reg] |= bits;
+    dev->pci_conf[0x45] |= 0x80;
+    if ((dev->pci_conf[0x45] & 0x01) || (dev->wol[3] & WOLCFG_PME_OVR)) {
+        via_rhine_log("VIA Rhine: PME# (WOL status %02X %02X)\n", dev->pwrcsr[0], dev->pwrcsr[1]);
+        acpi_gpe_event(ACPI_GPE_GPI);
+    }
+}
+
+static bool
+rhine_wake_pattern(const rhine_t *dev, int n, const uint8_t *buf, int size)
+{
+    const uint8_t *regs = (n < 4) ? &dev->regs[0xB0] : dev->pat_page1;
+    const uint8_t *crc  = &regs[(n & 3) * 4];
+    const uint8_t *mask = &regs[0x10 + ((n & 3) * 16)];
+    uint8_t        bytes[128];
+    uint32_t       count = 0;
+    uint32_t       val;
+
+    for (int i = 0; i < 128; i++) {
+        if (!(mask[i >> 3] & (1 << (i & 7))))
+            continue;
+        if (i >= size)
+            return false;
+        bytes[count++] = buf[i];
+    }
+    if (!count)
+        return false;
+    val = rhine_crc32_le(bytes, count);
+    return val == (((uint32_t) crc[0] << 24) | (crc[1] << 16) | (crc[2] << 8) | crc[3]);
+}
+
+/* A frame that arrives in D1-D3: the enabled filters look at it. */
+static void
+rhine_wake_receive(rhine_t *dev, const uint8_t *buf, int size)
+{
+    const uint8_t en0 = dev->wol[0];
+    const uint8_t en1 = dev->wol[2];
+
+    if ((size < 14) || !dev->phy_link_up)
+        return;
+    if ((en0 & 0x20) && net_is_magic_packet(buf, size, &dev->regs[REG_PAR]))
+        rhine_wake_event(dev, 0, 0x20);
+    if ((en0 & 0x10) && !memcmp(buf, &dev->regs[REG_PAR], 6))
+        rhine_wake_event(dev, 0, 0x10);
+    for (int n = 0; n < 4; n++) {
+        if ((en0 & (1 << n)) && rhine_wake_pattern(dev, n, buf, size))
+            rhine_wake_event(dev, 0, 1 << n);
+    }
+    if (RHINE_HAS_6_PATTERNS(dev)) {
+        /* Bit 1 is pattern 4, bit 0 pattern 5. */
+        if ((en1 & 0x02) && rhine_wake_pattern(dev, 4, buf, size))
+            rhine_wake_event(dev, 1, 0x02);
+        if ((en1 & 0x01) && rhine_wake_pattern(dev, 5, buf, size))
+            rhine_wake_event(dev, 1, 0x01);
+    }
+}
+
+/* The VT6105M's twelve MIB counters. */
+#define MIB_RX_NO_BUF     0
+#define MIB_RX_ERROR      1
+#define MIB_RX_LONG       5
+#define MIB_RX_LENGTH     6
+#define MIB_RX_BAD_OPCODE 7
+#define MIB_RX_PAUSE      8
+
+static void
+rhine_mib_count(rhine_t *dev, int n)
+{
+    if (!dev->model->has_mgmt || !(dev->regs[REG_MIBCR] & 0x10))
+        return;
+    if (dev->mib[n] < 0xFFFF)
+        dev->mib[n]++;
+    if (dev->mib[n] == ((dev->regs[REG_MIBCR] & 0x20) ? 0x8000 : 0xC000)) {
+        dev->isr |= ISR_CNT;
+        rhine_update_irq(dev);
+    }
+}
+
+/* Whether receive flow control is on: FLOWCR1 on the Rhine III, MISC_CR0 before. */
+static bool
+rhine_rx_flow(const rhine_t *dev)
+{
+    if (!dev->full_duplex || !dev->model->has_pm)
+        return false;
+    if (dev->model->device_id == 0x3065)
+        return (dev->regs[REG_MISCCR0] & 0x08) != 0;
+    return (dev->regs[REG_FLOWCR1] & 0x02) != 0;
 }
 
 /* Returns the RSR bit the frame is accepted with, 0 if rejected. */
@@ -704,12 +824,31 @@ rhine_rx_frame(rhine_t *dev, const uint8_t *buf, int size, bool loopback)
     uint32_t off  = 0;
     uint16_t cls  = RSR_PHY;
 
+    if (!loopback && dev->model->has_pm && (dev->pci_conf[0x44] & 0x03)) {
+        rhine_wake_receive(dev, buf, size);
+        return 1;
+    }
     if (!rhine_rx_on(dev))
         return 1;
     if (!loopback && !dev->phy_link_up)
         return 1;
     if (size < 14)
         return 1;
+
+    if (!loopback) {
+        const int quanta = net_pause_time(buf, size, &dev->regs[REG_PAR]);
+
+        if (quanta == NET_MAC_CONTROL_OPCODE)
+            rhine_mib_count(dev, MIB_RX_BAD_OPCODE);
+        else if (quanta >= 0) {
+            rhine_mib_count(dev, MIB_RX_PAUSE);
+            if (rhine_rx_flow(dev)) {
+                if (dev->nic)
+                    network_tx_pause(dev->nic, quanta);
+                return 1;
+            }
+        }
+    }
 
     len = (uint32_t) size;
     if (len > RHINE_MAX_FRAME - 4)
@@ -727,6 +866,16 @@ rhine_rx_frame(rhine_t *dev, const uint8_t *buf, int size, bool loopback)
                       cls ? "accepted" : "rejected");
         if (!cls)
             return 1;
+        if (size > 1514) {
+            rhine_mib_count(dev, MIB_RX_LONG);
+            rhine_mib_count(dev, MIB_RX_ERROR);
+        } else {
+            /* A length that is not the frame's (padding is within its rights). */
+            const int length = (frame[12] << 8) | frame[13];
+
+            if ((length <= 1500) && ((length > (size - 14)) || ((length >= 46) && (length != (size - 14)))))
+                rhine_mib_count(dev, MIB_RX_LENGTH);
+        }
     }
 
     crc = cpu_to_le32(rhine_crc32_le(frame, len));
@@ -758,6 +907,7 @@ rhine_rx_frame(rhine_t *dev, const uint8_t *buf, int size, bool loopback)
         if (!dev->rx_stalled) {
             via_rhine_log("VIA Rhine: RX out of descriptors at %08X\n", dev->rx_ptr);
             dev->rx_stalled = true;
+            rhine_mib_count(dev, MIB_RX_NO_BUF); /* the VT6105M's: once for each time */
             dev->isr |= ISR_RU | ISR_NORBF;
             rhine_update_irq(dev);
         }
@@ -1114,6 +1264,24 @@ rhine_read8(rhine_t *dev, uint32_t off)
             return dev->model->has_mgmt ? dev->camc : 0x00;
         case REG_CAMADD:
             return dev->model->has_mgmt ? dev->camadd : 0x00;
+        case REG_MIBDAT:
+            return dev->model->has_mgmt ? (dev->mib[dev->mib_ptr] & 0xFF) : dev->regs[off];
+        case REG_MIBDAT + 1:
+            {
+                /* The high byte ends the read: the counter is cleared and the next one shown. */
+                uint8_t ret;
+
+                if (!dev->model->has_mgmt)
+                    return dev->regs[off];
+                ret                     = dev->mib[dev->mib_ptr] >> 8;
+                dev->mib[dev->mib_ptr] = 0;
+                dev->mib_ptr            = (dev->mib_ptr + 1) % 12;
+                return ret;
+            }
+        case 0xB0 ... 0xFF:
+            if ((dev->wol[3] & WOLCFG_PTNPAG) && RHINE_HAS_6_PATTERNS(dev))
+                return dev->pat_page1[off - 0xB0];
+            return dev->regs[off];
         case 0xA0 ... 0xA7:
             return dev->wol[off & 3];
         case 0xA8:
@@ -1304,6 +1472,21 @@ rhine_write8(rhine_t *dev, uint32_t off, uint8_t val)
         case REG_TIMER1:
         case REG_TIMER1 + 1:
             dev->regs[off] = val;
+            break;
+        case REG_MIBCR:
+            dev->regs[off] = val & (dev->model->has_mgmt ? 0x30 : 0xFF);
+            if (dev->model->has_mgmt) {
+                if (val & 0x40)
+                    dev->mib[(val & 0x0F) % 12]++;
+                if (val & 0x80)
+                    dev->mib_ptr = 0;
+            }
+            break;
+        case 0xB0 ... 0xFF:
+            if ((dev->wol[3] & WOLCFG_PTNPAG) && RHINE_HAS_6_PATTERNS(dev))
+                dev->pat_page1[off - 0xB0] = val;
+            else
+                dev->regs[off] = val;
             break;
         case 0xA0 ... 0xA3:
             dev->wol[off & 3] |= val;
@@ -1527,15 +1710,23 @@ rhine_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
             rhine_mmio_update(dev);
             break;
         case 0x44:
-            if (dev->model->has_pm)
+            if (dev->model->has_pm) {
                 dev->pci_conf[0x44] = val & 0x03; /* power state */
-            else
+                network_set_wake(dev->nic, (dev->pci_conf[0x44] & 0x03) && (dev->pci_conf[0x45] & 0x01));
+            } else
                 dev->pci_conf[addr] = val;
             break;
         case 0x45:
-            if (dev->model->has_pm)
-                dev->pci_conf[0x45] = val & 0x01; /* PME_En; PME_Status never set */
-            else
+            if (dev->model->has_pm) {
+                /* PME_En, and PME_Status, cleared by writing 1; enabling PME# with an
+                   event still pending asserts it. */
+                const uint8_t old = dev->pci_conf[0x45];
+
+                dev->pci_conf[0x45] = (old & 0x80 & ~val) | (val & 0x01);
+                network_set_wake(dev->nic, (dev->pci_conf[0x44] & 0x03) && (dev->pci_conf[0x45] & 0x01));
+                if (!(old & 0x01) && (dev->pci_conf[0x45] == 0x81))
+                    acpi_gpe_event(ACPI_GPE_GPI);
+            } else
                 dev->pci_conf[addr] = val;
             break;
         default:
@@ -1550,8 +1741,13 @@ static void
 rhine_pci_reset(rhine_t *dev)
 {
     const rhine_model_t *m = dev->model;
+    /* The PME bits have auxiliary power. */
+    const uint8_t pme = m->has_pm ? (dev->pci_conf[0x45] & 0x81) : 0x00;
 
     memset(dev->pci_conf, 0, sizeof(dev->pci_conf));
+    dev->pci_conf[0x45] = pme;
+    if (dev->nic != NULL)
+        network_set_wake(dev->nic, 0);
     dev->pci_conf[0x00] = 0x06;
     dev->pci_conf[0x01] = 0x11;
     dev->pci_conf[0x02] = m->device_id & 0xFF;
@@ -1577,8 +1773,16 @@ rhine_set_link_status(void *priv, uint32_t link_state)
 {
     rhine_t *dev = (rhine_t *) priv;
 
+    const bool was_up = dev->phy_link_up;
+
     dev->net_link_up = !(link_state & NET_LINK_DOWN);
     rhine_update_phy_state(dev, true);
+    if (dev->model->has_pm && (dev->pci_conf[0x44] & 0x03) && (dev->phy_link_up != was_up)) {
+        const uint8_t bit = dev->phy_link_up ? 0x40 : 0x80;
+
+        if (dev->wol[0] & bit)
+            rhine_wake_event(dev, 0, bit);
+    }
 
     return 0;
 }

@@ -113,3 +113,14 @@ if(BUILD_TESTING)
     include(GoogleTest)
     gtest_discover_tests(mouse_backlog_tests)
 endif()
+
+# Beige: the AT clock's alarm across a sync with the host's clock.
+if(BUILD_TESTING)
+    add_executable(nvr_alarm_tests nvr_alarm_test.c)
+    target_include_directories(nvr_alarm_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Nvr.Alarm COMMAND nvr_alarm_tests)
+endif()

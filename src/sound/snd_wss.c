@@ -168,10 +168,10 @@ wss_put_buffer(int16_t *buffer, int len, void *priv)
     gain_l = wss->ad1848.regs[0] & 0x0f;
     gain_r = wss->ad1848.regs[1] & 0x0f;
 
-    sel_l_mic   = (((wss->ad1848.regs[0] & 0xc0) == 0x80) ? 1 : 0);
+    sel_l_mic   = (((wss->ad1848.regs[0] & 0xc0) == 0x80) ? ad1848_mic_boost(&wss->ad1848, 0) : 0); /* Beige: +20 dB with LMGE/RMGE */
     sel_l_linel = (((wss->ad1848.regs[0] & 0xc0) == 0x40) ? 1 : 0);
 
-    sel_r_mic   = (((wss->ad1848.regs[1] & 0xc0) == 0x80) ? 1 : 0);
+    sel_r_mic   = (((wss->ad1848.regs[1] & 0xc0) == 0x80) ? ad1848_mic_boost(&wss->ad1848, 1) : 0); /* Beige: +20 dB with LMGE/RMGE */
     sel_r_liner = (((wss->ad1848.regs[1] & 0xc0) == 0x40) ? 1 : 0);
 
     /* Beige: the emulated line/CD inputs on the ADC input LSS selects: 00 the

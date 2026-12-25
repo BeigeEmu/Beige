@@ -227,9 +227,9 @@ mozart_put_buffer(int16_t *buffer, int len, void *priv)
     const int    filt   = ad1848->record_aa_active_mic;
     const double gain_l = mozart_input_gain_vols[ad1848->regs[0] & 0x0f];
     const double gain_r = mozart_input_gain_vols[ad1848->regs[1] & 0x0f];
-    const int    mic_l  = (ad1848->regs[0] & 0xc0) == 0x80;
+    const int    mic_l  = ((ad1848->regs[0] & 0xc0) == 0x80) ? ad1848_mic_boost(ad1848, 0) : 0;
     const int    line_l = (ad1848->regs[0] & 0xc0) == 0x00;
-    const int    mic_r  = (ad1848->regs[1] & 0xc0) == 0x80;
+    const int    mic_r  = ((ad1848->regs[1] & 0xc0) == 0x80) ? ad1848_mic_boost(ad1848, 1) : 0;
     const int    line_r = (ad1848->regs[1] & 0xc0) == 0x00;
 
     const int16_t *eline = sound_in_get_ain(SOUND_AIN_LINE);

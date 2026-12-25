@@ -20,6 +20,8 @@
 #ifndef SOUND_SND_SB_H
 #define SOUND_SND_SB_H
 
+#include <beige/snd_loopback.h>
+
 #include <beige/snd_cms.h>
 #include <beige/snd_emu8k.h>
 #include <beige/snd_mpu401.h>
@@ -306,6 +308,13 @@ typedef struct sb_t {
     double input_lp_b[3];
     double input_lp_a[2];
     double input_lp_z[2][2];
+
+    /* Beige: ESS chips with a record mixer: the FM and the second audio
+       channel, before their volumes, for the ADC; and the microphone at the
+       pins, for the output mixer (1Ah). */
+    snd_loopback_t ess_loop_fm;
+    snd_loopback_t ess_loop_dac2;
+    snd_loopback_t ess_loop_mic;
 } sb_t;
 
 typedef struct goldfinch_t {

@@ -1148,7 +1148,7 @@ test_pio_write_payload(void)
 }
 
 static void
-test_sector_results(uint32_t flags)
+test_sector_results(uint64_t flags)
 {
     /* Replay the V200 sector boundaries directly on the shared 765. */
     static const struct {
@@ -1223,7 +1223,7 @@ test_sector_results(uint32_t flags)
 }
 
 static void
-test_write_underrun(uint32_t flags, int fifo)
+test_write_underrun(uint64_t flags, int fifo)
 {
     pc98_mb_t b;
     fdc_t     f;
