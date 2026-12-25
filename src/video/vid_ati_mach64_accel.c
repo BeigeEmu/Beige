@@ -966,7 +966,7 @@ static mach64_timing_clocks_t
 mach64_timing_measure(const mach64_t *mach64)
 {
     mach64_timing_clocks_t clocks = mach64_timing_pll_clocks(mach64->pll_regs, (double) cpu_pci_speed,
-                                                             mach64->ragelt ? RAGELT_PLL_REF_HZ : PLL_REF_HZ);
+                                                             mach64->ragelt ? RAGELT_PLL_REF_HZ : (mach64->ref_28m ? AIW_PLL_REF_HZ : PLL_REF_HZ));
 
     if (mach64->crtc_gen_cntl & (1u << 24)) {
         double pixel_clock = mach64->pll_freq[mach64->clock_cntl & 3];

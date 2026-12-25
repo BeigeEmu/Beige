@@ -1656,7 +1656,7 @@ mach64_pll_clock(const mach64_t *mach64, int c, int ext_vpll)
     int                  idx = (mach64->pll_regs[VCLK_POST_DIV] >> (c * 2)) & 3;
     double               m   = (double) mach64->pll_regs[PLL_REF_DIV];
     double               n   = (double) mach64->pll_regs[VCLK0_FB_DIV + c];
-    double               r   = mach64->ragelt ? RAGELT_PLL_REF_HZ : 14318184.0;
+    double               r   = mach64->ragelt ? RAGELT_PLL_REF_HZ : (mach64->ref_28m ? AIW_PLL_REF_HZ : 14318184.0);
     double               p;
 
     if (mach64->type >= MACH64_VT) {
@@ -5181,6 +5181,7 @@ mach64gtb_init(const device_t *info)
     } else if (info->local & MACH64_FLAG_AIW) {
         /* Beige: the All-in-Wonder's BIOS, 113-38603-101: 48K, 96 blocks by
            its PCI data structure, with the multimedia table ("MMEDIA"). */
+        mach64->ref_28m = 1;
         ati_eeprom_load(&mach64->eeprom, "mach64rage2_aiw.nvr", 1);
         rom_init(&mach64->bios_rom, BIOS_ROMAIW_PATH, 0xc0000, 0xc000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
     } else {

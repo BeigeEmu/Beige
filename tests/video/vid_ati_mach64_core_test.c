@@ -294,6 +294,7 @@ static const card_t cards[] = {
     { "VT2", &mach64vt2_device, 4 },
     { "GT", &mach64gt_device, 4 },
     { "Rage2", &mach64rage2_device, 4 },
+    { "AIW", &mach64aiw_device, 4 },
     { "RagePro", &mach64ragepro_pci_device, 4 },
     { "RageXL", &mach64ragexl_pci_device, 8 },
     { "RageLTPro", &mach64ragelt_agp_device, 8 },
@@ -1292,6 +1293,16 @@ test_clock(void)
     out(0x3c2, 0x6b);
     out(0x3c2, 0x63);
     CHECK(fabs(c->dot_clock - 25175000.0) < 1000.0, "clock 0 after clock 2: %.0f Hz", c->dot_clock);
+    /* The VGA's 25.175 MHz as the Rage II BIOSes program it: 232 over a reference divider of 33 and
+       a post divider of 8, or of 66 on the All-in-Wonder's 28.6 MHz board. */
+    if ((m->type == MACH64_GTB) && !m->ragepro) {
+        const uint8_t regs[][2] = { { 2, strcmp(card->name, "AIW") ? 33 : 66 }, { 5, 3 }, { 6, 0x30 }, { 9, 232 }, { 11, 0 } };
+
+        for (unsigned i = 0; i < 5; i++)
+            reg(0x90, 2 | 0x200 | ((uint32_t) regs[i][0] << 10) | ((uint32_t) regs[i][1] << 16));
+        out(0x3c2, 0x6b);
+        CHECK(fabs(c->dot_clock - 25175000.0) < 20000.0, "VCLK2 at 25.175 MHz: %.0f Hz", c->dot_clock);
+    }
     BOTH(set_vga480());
 }
 

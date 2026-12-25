@@ -163,6 +163,10 @@ enum {
    on the LT Pro's notebooks): its BIOS programs the VGA's 25.175 and 28.322
    MHz as 218 and 246 over a reference divider of 64, which only that gives. */
 #define RAGELT_PLL_REF_HZ 29498928.0
+/* Beige: the All-in-Wonder (Rage II+DVD) runs from 28.636 MHz, twice the other boards' 14.318: its
+   BIOS's frequency table (113-38603-101, C000:0908) has reference 2863 (x 10 kHz) and divider 66,
+   theirs 1432 and 33. */
+#define AIW_PLL_REF_HZ 28636363.0
 
 /* Beige: the chips with the LT register block (LCD_INDEX/LCD_DATA, the extended VPLL). */
 #define MACH64_LT_REGS(m) ((m)->ragexl || (m)->ragelt)
@@ -214,6 +218,7 @@ typedef struct mach64_t {
     uint8_t gd;      /* Rage Pro GD: the AGP 1x-only BGA part (4744h) */
     uint8_t agp;     /* Beige: on the AGP: its capability and timings */
     uint8_t ragexl;  /* Beige: Rage XL: extended VPLL, LCD_INDEX/LCD_DATA, subsystem IDs */
+    uint8_t ref_28m; /* Beige: the PLL's reference is AIW_PLL_REF_HZ */
     uint8_t ragelt;  /* Beige: Rage LT Pro: the XL's LT registers plus shadow/second CRTC and power management */
 
     uint8_t pci_regs[256];
