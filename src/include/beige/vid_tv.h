@@ -90,6 +90,7 @@ extern void       tvtuner_close(tvtuner_t *t);
 extern void       tvtuner_reset(tvtuner_t *t);
 extern int        tvtuner_band(const tvtuner_t *t);     /* TV_BAND_TV or TV_BAND_FM */
 extern int        tvtuner_freq(const tvtuner_t *t);     /* kHz; 0 before it is programmed */
+extern void       tvtuner_set_if(tvtuner_t *t, int khz); /* the picture IF the board's software uses, if not the module's */
 extern void       tvtuner_set_afc(tvtuner_t *t, int off_khz, int locked);
 extern void       tvtuner_set_afc_idle(tvtuner_t *t, int code); /* ADC code with no station (0) */
 extern void       tvtuner_set_stereo(tvtuner_t *t, int stereo);  /* FM12x6: a stereo station (status bit 4) */

@@ -293,6 +293,11 @@ i3d_defaults(i3d_state_t *s)
     s->key_new   = 1;
     s->dr_xmax   = 2047;
     s->dr_ymax   = 2047;
+    /* Stage 0 passes the first map's texels (inferred: the manual gives no reset value; Intel's Windows driver
+       sets every other state for its DirectDraw stretches but never the stages, and draws a textured rectangle
+       with no vertex colour). */
+    s->c_op[0] = 1;
+    s->c_a1[0] = 6;
     for (int i = 0; i < 2; i++) {
         s->cs_norm[i] = 1;
         s->tex_cs[i]  = i;
@@ -1601,6 +1606,13 @@ i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
     rs->cy0 = s->dr_ymin;
     rs->cx1 = s->dr_xmax;
     rs->cy1 = s->dr_ymax;
+    /* An empty drawing rectangle, all four edges 0, does not clip (inferred: the manual only says a rectangle
+       must be wider and higher than 1 pixel. Intel's Windows driver writes the packet all zeros for its
+       DirectDraw stretches, which draw anywhere on the surface; clipped, they never showed). */
+    if (!(s->dr_xmin | s->dr_ymin | s->dr_xmax | s->dr_ymax)) {
+        rs->cx1 = 2047;
+        rs->cy1 = 2047;
+    }
     if (s->sc_en) {
         rs->cx0 = MAX(rs->cx0, s->dr_ox + s->sc_xmin);
         rs->cy0 = MAX(rs->cy0, s->dr_oy + s->sc_ymin);
