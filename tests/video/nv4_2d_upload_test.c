@@ -118,6 +118,24 @@ main(void)
                     return 1;
                 }
     }
+    /* A mono pattern color in A16R5G6B5: alpha 0 leaves the pixel alone,
+       00ffh does not (OpenGL's color mask at 32 bpp) */
+    {
+        nv4_draw_t d = { 0 };
+
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH1)   = 1 << 15; /* ROP3 */
+        NV4_GR(card, NV4_PGRAPH_ROP3)          = 0xca;
+        NV4_GR(card, NV4_PGRAPH_STORED_FMT)    = CF_A16R5G6B5 << 8;
+        NV4_GR(card, NV4_PGRAPH_PATT_COLOR0)   = 0;
+        NV4_GR(card, NV4_PGRAPH_PATT_COLOR1)   = 0x00ffffff;
+        NV4_GR(card, NV4_PGRAPH_BPIXEL)        = 0xaaaaaaaa;
+        for (int i = 0; i < 6; i++)
+            NV4_GR(card, NV4_PGRAPH_BLIMIT + i * 4) = 4095;
+        if (!nv4_draw_begin(card, &d, 0, 0) || !d.pat_t[0] || d.pat_t[1] || ((d.pat_c[1] & 0xffffff) != 0xffffff)) {
+            fprintf(stderr, "pattern alpha: %d %d %08x\n", d.pat_t[0], d.pat_t[1], d.pat_c[1]);
+            return 1;
+        }
+    }
     /* The triangle edge rule: whole coordinates, top-left. Two triangles
        that share a square's diagonal: each pixel of 0-3 x 0-3 is in
        exactly one of them, and no other pixel is in either. */

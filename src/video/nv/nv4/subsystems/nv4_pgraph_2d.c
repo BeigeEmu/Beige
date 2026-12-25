@@ -541,12 +541,16 @@ nv4_draw_begin_fill(nv4_t *nv4, nv4_draw_t *d, int oclip, int use_uclip, int fil
            alone: the display driver's transparent hatch brushes set
            color 0 to 0 and the opaque ones give it full alpha. Into an
            8-bit surface the alpha is bits 15:8 (the driver ORs 0xff00
-           into an index there). */
+           into an index there). A16R5G6B5 has all of 31:16: OpenGL's
+           mask of a 32-bit surface's colours, 0x00ffffff under ROP CAh,
+           is drawn (it writes the colour and keeps the alpha). */
         for (int i = 0; i < 2; i++) {
             uint32_t c = GR(NV4_PGRAPH_PATT_COLOR0 + i * 4);
 
             if (d->dst.fmt == 1)
                 d->pat_t[i] = !(c & 0xff00);
+            else if (pfmt == CF_A16R5G6B5)
+                d->pat_t[i] = !(c >> 16);
             else
                 d->pat_t[i] = !(nv4_color(c, pfmt).argb >> 24);
         }
