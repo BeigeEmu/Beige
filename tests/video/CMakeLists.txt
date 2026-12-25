@@ -1015,6 +1015,14 @@ if(BUILD_TESTING)
     add_test(NAME Banshee.VgaCore.OldCore COMMAND banshee_vga_core_tests legacy)
     set_tests_properties(Banshee.VgaCore Banshee.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The TV tuner module's frequencies (vid_tvtuner.c).
+    add_executable(tvtuner_tests vid_tvtuner_test.c)
+    target_include_directories(tvtuner_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME TvTuner.Frequencies COMMAND tvtuner_tests)
+
     # The IBM XGA with the new VGA core (vid_xga.c's INMOS card and its core path); "legacy" the old.
     add_executable(xga_vga_core_tests
         vid_xga_core_test.c

@@ -950,6 +950,49 @@ test_status(void)
     (void) c;
 }
 
+/* The overlay scaled with the bilinear filter: a dot exactly on a source pixel has all the weight on it, and
+   the window is as large whichever of its two corners is written last. */
+static void
+test_overlay_scaled(void)
+{
+    const int cx = 40, cy = 30, w = 64, h = 32;
+
+    desk_mode(640, 480, 16, 0, 0, 1280);
+    for (int i = 0; i < 0x10000; i += 2) {
+        sv->vram[0x200000 + i]     = 0x34;
+        sv->vram[0x200000 + i + 1] = 0xa6;
+    }
+    for (int last = 0; last < 2; last++) {
+        int bad = 0;
+
+        ext(last ? 0xa0 : 0x9c, last ? (((cy + h - 1) << 12) | (cx + w - 1)) : ((cy << 12) | cx));
+        ext(last ? 0x9c : 0xa0, last ? ((cy << 12) | cx) : (((cy + h - 1) << 12) | (cx + w - 1)));
+        ext(0xa4, 0x80000); /* twice as wide */
+        ext(0xa8, (w * 2) << 19);
+        ext(0xac, 0x80000);
+        ext(0xe0, 0);
+        ext(0xe8, 1280 | (1024 << 16));
+        ext(0x5c, VIDPROCCFG_VIDPROC_ENABLE | (1 << 18) | VIDPROCCFG_OVERLAY_ENABLE | (1 << 21) | VIDPROCCFG_H_SCALE_ENABLE |
+                  VIDPROCCFG_V_SCALE_ENABLE | VIDPROCCFG_FILTER_MODE_BILINEAR | VIDPROCCFG_OVERLAY_CLUT_BYPASS);
+        sv->overlay.addr = 0x200000;
+        run_frames(2);
+        CHECK((sv->overlay.cur_xsize == w) && (sv->overlay.cur_ysize == h), "overlay, corner %d last: %dx%d, want %dx%d", last,
+              sv->overlay.cur_xsize, sv->overlay.cur_ysize, w, h);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const uint32_t p  = pixel(cx + x, cy + y);
+                const int      dr = abs((int) ((p >> 16) & 0xff) - 0xa0);
+                const int      dg = abs((int) ((p >> 8) & 0xff) - 0xc4);
+                const int      db = abs((int) (p & 0xff) - 0xa0);
+
+                bad += (dr > 9) || (dg > 9) || (db > 9);
+            }
+        CHECK(bad == 0, "overlay scaled by 2, one colour A634h: %d of %d dots differ (the first %06X)", bad, w * h, pixel(cx, cy));
+    }
+    ext(0x5c, VIDPROCCFG_VIDPROC_ENABLE | (1 << 18));
+    fill_vram();
+}
+
 /* ---- vgaInit0 and vgaInit1 -------- */
 
 /* A VGA mode of 640x400 dots: 0 text, 1 16 colours in planes, 2 256 colours in chain 4. */
@@ -1221,6 +1264,7 @@ main(int argc, char **argv)
             test_crtc_ext();
             test_cursor();
             test_status();
+            test_overlay_scaled();
             test_vga_base();
             test_vga_locks();
             test_vga_decode();

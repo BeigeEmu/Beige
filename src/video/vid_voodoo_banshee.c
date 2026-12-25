@@ -1946,8 +1946,8 @@ banshee_ext_outl(uint16_t addr, uint32_t val, void *priv)
             voodoo->overlay.vidOverlayStartCoords = val;
             voodoo->overlay.start_x               = val & OVERLAY_START_X_MASK;
             voodoo->overlay.start_y               = (val & OVERLAY_START_Y_MASK) >> OVERLAY_START_Y_SHIFT;
-            voodoo->overlay.size_x                = voodoo->overlay.end_x - voodoo->overlay.start_x;
-            voodoo->overlay.size_y                = voodoo->overlay.end_y - voodoo->overlay.start_y;
+            voodoo->overlay.size_x                = (voodoo->overlay.end_x - voodoo->overlay.start_x) + 1;
+            voodoo->overlay.size_y                = (voodoo->overlay.end_y - voodoo->overlay.start_y) + 1;
             svga_recalctimings(svga);
             break;
         case Video_vidOverlayEndScreenCoords:
@@ -3813,7 +3813,9 @@ banshee_overlay_line(svga_t *svga, uint32_t *p, int ky, int skip_same)
                     for (x = 0; x < svga->overlay_latch.cur_xsize; x++) {
                         unsigned int x_coeff   = (src_x & 0xfffff) >> 4;
                         unsigned int coeffs[4] = {
-                            ((0x10000 - x_coeff) * (0x10000 - y_coeff)) >> 16,
+                            /* 10000h on a source pixel, 0 without the 64 bits: black dots in the picture
+                               (upstream 86Box, commit 291851ee38). */
+                            (unsigned int) (((uint64_t) (0x10000 - x_coeff) * (0x10000 - y_coeff)) >> 16),
                             (x_coeff * (0x10000 - y_coeff)) >> 16,
                             ((0x10000 - x_coeff) * y_coeff) >> 16,
                             (x_coeff * y_coeff) >> 16
@@ -4659,6 +4661,11 @@ banshee_tv_init(banshee_t *banshee, int type)
     banshee->tv    = tv_module_init("Voodoo3 3500 TV", banshee->vin, plan, device_get_config_string("tv_channels"),
                                     device_get_config_int("tv_audio_out"));
     tv_module_add_tuner(banshee->tv, bus, 0x60, tuner);
+    /* On a PAL D/K plan 3dfx's WDM driver puts the picture carrier at 40.125 MHz, not the FI1216's 38.9 MHz
+       of B/G (upstream 86Box, commit d7412896f4: divider 059Ah for DS-1's 49.5 MHz, 1FF6h for DS-13's
+       471.25 MHz, in steps of 62.5 kHz). */
+    if (board_pal && (plan == TV_PLAN_PAL_DK) && ((tuner == TUNER_PHILIPS_FI1216) || (tuner == TUNER_PHILIPS_FI1216MK2)))
+        tvtuner_set_if(tv_module_tuner(banshee->tv), 40125);
     /* Beige: the US board's MSP decodes BTSC: 3dfxV3TV.sys selects standard
        20h (BTSC stereo), VisualReality offers SAP, and the driver knows the
        34x0G family by product code (28h/32h); the 3405D has no BTSC. The PAL
