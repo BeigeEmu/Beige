@@ -285,8 +285,14 @@ msgstr "Acaba el rastreig"
 msgid "&Help"
 msgstr "Aj&uda"
 
-msgid "&Documentation…"
-msgstr "&Documentació…"
+msgid "&Homepage"
+msgstr "&Pàgina web"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Informe d'error"
 
 msgid "&About Beige…"
 msgstr "&Quant al Beige…"

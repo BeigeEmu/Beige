@@ -285,8 +285,14 @@ msgstr "Avsluta spårning"
 msgid "&Help"
 msgstr "&Hjälp"
 
-msgid "&Documentation…"
-msgstr "&Dokumentation…"
+msgid "&Homepage"
+msgstr "&Webbplats"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Rapportera ett fel"
 
 msgid "&About Beige…"
 msgstr "&Om Beige…"

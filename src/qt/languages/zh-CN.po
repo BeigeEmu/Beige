@@ -286,8 +286,14 @@ msgstr "结束追踪"
 msgid "&Help"
 msgstr "帮助(&H)"
 
-msgid "&Documentation…"
-msgstr "文档(&D)…"
+msgid "&Homepage"
+msgstr "主页(&H)"
+
+msgid "&Discord"
+msgstr "Discord(&D)"
+
+msgid "&Bug Report"
+msgstr "报告错误(&B)"
 
 msgid "&About Beige…"
 msgstr "关于 Beige(&A)…"

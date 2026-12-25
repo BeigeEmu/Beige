@@ -285,8 +285,14 @@ msgstr "Beëindig traceren"
 msgid "&Help"
 msgstr "&Help"
 
-msgid "&Documentation…"
-msgstr "&Documentatie…"
+msgid "&Homepage"
+msgstr "&Website"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Bug melden"
 
 msgid "&About Beige…"
 msgstr "&Over Beige…"

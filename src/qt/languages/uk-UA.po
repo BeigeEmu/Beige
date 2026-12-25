@@ -290,8 +290,14 @@ msgstr "Завершити трасування"
 msgid "&Help"
 msgstr "&Допомога"
 
-msgid "&Documentation…"
-msgstr "&Документація…"
+msgid "&Homepage"
+msgstr "&Домашня сторінка"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "Повідомити про п&омилку"
 
 msgid "&About Beige…"
 msgstr "&Про програму Beige…"

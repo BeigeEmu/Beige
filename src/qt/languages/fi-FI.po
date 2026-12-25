@@ -285,8 +285,14 @@ msgstr "Lopeta jäljitys"
 msgid "&Help"
 msgstr "&Ohje"
 
-msgid "&Documentation…"
-msgstr "&Ohjekirja…"
+msgid "&Homepage"
+msgstr "&Kotisivu"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Ilmoita virheestä"
 
 msgid "&About Beige…"
 msgstr "&Tietoja Beigeista…"

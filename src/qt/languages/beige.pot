@@ -282,7 +282,13 @@ msgstr ""
 msgid "&Help"
 msgstr ""
 
-msgid "&Documentation…"
+msgid "&Homepage"
+msgstr ""
+
+msgid "&Discord"
+msgstr ""
+
+msgid "&Bug Report"
 msgstr ""
 
 msgid "&About Beige…"

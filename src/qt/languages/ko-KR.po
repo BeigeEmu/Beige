@@ -285,8 +285,14 @@ msgstr "추적 끝내기"
 msgid "&Help"
 msgstr "도움말(&H)"
 
-msgid "&Documentation…"
-msgstr "문서(&D)…"
+msgid "&Homepage"
+msgstr "홈페이지(&H)"
+
+msgid "&Discord"
+msgstr "Discord(&D)"
+
+msgid "&Bug Report"
+msgstr "버그 신고(&B)"
 
 msgid "&About Beige…"
 msgstr "Beige 정보(&A)…"

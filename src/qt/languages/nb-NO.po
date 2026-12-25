@@ -286,8 +286,14 @@ msgstr "Stopp sporing"
 msgid "&Help"
 msgstr "&Hjelp"
 
-msgid "&Documentation…"
-msgstr "&Dokumentasjon…"
+msgid "&Homepage"
+msgstr "&Hjemmeside"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Rapporter en feil"
 
 msgid "&About Beige…"
 msgstr "&Om Beige…"

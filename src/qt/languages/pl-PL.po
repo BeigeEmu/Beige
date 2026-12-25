@@ -286,8 +286,14 @@ msgstr "Zakończ śledzenie"
 msgid "&Help"
 msgstr "Pomo&c"
 
-msgid "&Documentation…"
-msgstr "&Dokumentacja…"
+msgid "&Homepage"
+msgstr "&Strona domowa"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Zgłoś błąd"
 
 msgid "&About Beige…"
 msgstr "&O Beigeie…"

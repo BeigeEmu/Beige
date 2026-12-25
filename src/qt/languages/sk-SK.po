@@ -285,8 +285,14 @@ msgstr "Zastaviť trace"
 msgid "&Help"
 msgstr "&Pomoc"
 
-msgid "&Documentation…"
-msgstr "&Dokumentácia…"
+msgid "&Homepage"
+msgstr "Domovská &stránka"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Nahlásiť chybu"
 
 msgid "&About Beige…"
 msgstr "&O programu Beige…"

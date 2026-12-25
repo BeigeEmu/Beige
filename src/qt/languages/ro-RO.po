@@ -287,8 +287,14 @@ msgstr "Termină urmărirea"
 msgid "&Help"
 msgstr "&Ajutor"
 
-msgid "&Documentation…"
-msgstr "&Documentație…"
+msgid "&Homepage"
+msgstr "&Pagina principală"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Raportează o eroare"
 
 msgid "&About Beige…"
 msgstr "&Despre Beige…"

@@ -285,8 +285,14 @@ msgstr "Terminar traza"
 msgid "&Help"
 msgstr "Ay&uda"
 
-msgid "&Documentation…"
-msgstr "&Documentación…"
+msgid "&Homepage"
+msgstr "&Página web"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Informar de un error"
 
 msgid "&About Beige…"
 msgstr "&Acerca de Beige…"

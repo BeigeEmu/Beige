@@ -286,8 +286,14 @@ msgstr "Ngưng dò"
 msgid "&Help"
 msgstr "&Trợ giúp"
 
-msgid "&Documentation…"
-msgstr "&Trợ giúp…"
+msgid "&Homepage"
+msgstr "T&rang chủ"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Báo lỗi"
 
 msgid "&About Beige…"
 msgstr "&Về Beige…"

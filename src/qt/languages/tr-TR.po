@@ -288,8 +288,14 @@ msgstr "İzlemeyi bitir"
 msgid "&Help"
 msgstr "&Yardım"
 
-msgid "&Documentation…"
-msgstr "&Belgeler…"
+msgid "&Homepage"
+msgstr "&Ana sayfa"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Hata bildir"
 
 msgid "&About Beige…"
 msgstr "&Beige hakkında…"

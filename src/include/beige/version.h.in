@@ -58,12 +58,10 @@
 #define COPYRIGHT_YEAR "@EMU_COPYRIGHT_YEAR@"
 
 /* Web URL info. */
-#define EMU_SITE       "beigeemu.github.io"
-#define EMU_SITE_W     LSTR(EMU_SITE)
-#define EMU_ROMS_URL   "https://github.com/BeigeEmu/Beige-romset"
-/* Beige has no manual yet: help is on its Discord (owner, 2026-12-25). */
-#define EMU_DOCS_URL   "https://discord.gg/e7uqnnZbdh"
-#define EMU_ROMS_URL_W LSTR(EMU_ROMS_URL)
-#define EMU_DOCS_URL_W LSTR(EMU_DOCS_URL)
+#define EMU_SITE_URL    "https://beigeemu.github.io/"
+#define EMU_DISCORD_URL "https://discord.gg/e7uqnnZbdh"
+#define EMU_ISSUES_URL  "https://github.com/BeigeEmu/Beige/issues"
+#define EMU_ROMS_URL    "https://github.com/BeigeEmu/Beige-romset"
+#define EMU_ROMS_URL_W  LSTR(EMU_ROMS_URL)
 
 #endif /*EMU_VERSION_H*/

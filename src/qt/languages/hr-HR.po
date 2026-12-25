@@ -287,8 +287,14 @@ msgstr "&Svrši praćenje"
 msgid "&Help"
 msgstr "P&omoć"
 
-msgid "&Documentation…"
-msgstr "&Dokumentacija…"
+msgid "&Homepage"
+msgstr "&Početna stranica"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "P&rijavi grešku"
 
 msgid "&About Beige…"
 msgstr "&O programu Beige…"

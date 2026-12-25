@@ -287,8 +287,14 @@ msgstr "Fine traccia"
 msgid "&Help"
 msgstr "Ai&uto"
 
-msgid "&Documentation…"
-msgstr "&Documentazione…"
+msgid "&Homepage"
+msgstr "&Sito web"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "Segnala un &bug"
 
 msgid "&About Beige…"
 msgstr "&Informazioni su Beige…"

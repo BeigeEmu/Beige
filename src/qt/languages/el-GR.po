@@ -288,8 +288,14 @@ msgstr "Τέλος καταγραφής"
 msgid "&Help"
 msgstr "&Βοήθεια"
 
-msgid "&Documentation…"
-msgstr "&Εγχειρίδια…"
+msgid "&Homepage"
+msgstr "&Αρχική σελίδα"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "Αναφορά σ&φάλματος"
 
 msgid "&About Beige…"
 msgstr "&Σχετικά με το Beige…"

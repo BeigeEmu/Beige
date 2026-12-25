@@ -286,8 +286,14 @@ msgstr "Завершить трассировку"
 msgid "&Help"
 msgstr "&Справка"
 
-msgid "&Documentation…"
-msgstr "&Документация…"
+msgid "&Homepage"
+msgstr "&Домашняя страница"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Сообщить об ошибке"
 
 msgid "&About Beige…"
 msgstr "&О Beige…"

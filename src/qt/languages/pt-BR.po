@@ -289,8 +289,14 @@ msgstr "Finalizar rastreamento"
 msgid "&Help"
 msgstr "Aj&uda"
 
-msgid "&Documentation…"
-msgstr "&Documentação…"
+msgid "&Homepage"
+msgstr "&Página inicial"
+
+msgid "&Discord"
+msgstr "&Discord"
+
+msgid "&Bug Report"
+msgstr "&Relatar um erro"
 
 msgid "&About Beige…"
 msgstr "&Sobre o Beige…"

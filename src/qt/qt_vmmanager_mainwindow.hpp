@@ -82,7 +82,9 @@ private slots:
 #endif
 
     void on_actionExit_triggered();
-    void on_actionDocumentation_triggered();
+    void on_actionHomepage_triggered();
+    void on_actionDiscord_triggered();
+    void on_actionBug_Report_triggered();
     void on_actionAbout_Beige_triggered();
     void on_actionAbout_Qt_triggered();
 
