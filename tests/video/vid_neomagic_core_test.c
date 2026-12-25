@@ -119,8 +119,8 @@ void video_timing_update(video_timing_t *timing)
 void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int type, monitor_t *monitor)
 {
     if (timing) {
-        timing->desc       = desc;
-        timing->generation = video_timing_generation;
+        timing->desc = desc;
+        video_timing_update(timing);
     }
     (void) type;
     (void) monitor;
