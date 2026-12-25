@@ -557,32 +557,45 @@ fir_all_zero(int *zeros, const double NewSample)
 
 extern double low_fir_ad1848_coef[SB16_NCoef];
 
+/* Beige: the filter's history, for a card that keeps its own. */
+typedef struct fir_ad1848_t {
+    double x[2][SB16_NCoef + 1]; // input samples
+    int    zeros[2];
+    int    pos;
+} fir_ad1848_t;
+
 static inline double
-low_fir_ad1848(int i, double NewSample)
+low_fir_ad1848_st(fir_ad1848_t *st, int i, double NewSample)
 {
-    static double x[2][SB16_NCoef + 1]; // input samples
-    static int    zeros[2] = { SB16_NCoef + 1, SB16_NCoef + 1 };
-    static int    pos    = 0;
     double        out    = 0.0;
     int           n;
 
     /* Calculate the new output */
-    x[i][pos] = NewSample;
+    st->x[i][st->pos] = NewSample;
 
-    if (!fir_all_zero(&zeros[i], NewSample)) {
-        for (n = 0; n < ((SB16_NCoef + 1) - pos) && n < SB16_NCoef; n++)
-            out += low_fir_ad1848_coef[n] * x[i][n + pos];
+    if (!fir_all_zero(&st->zeros[i], NewSample)) {
+        for (n = 0; n < ((SB16_NCoef + 1) - st->pos) && n < SB16_NCoef; n++)
+            out += low_fir_ad1848_coef[n] * st->x[i][n + st->pos];
         for (; n < SB16_NCoef; n++)
-            out += low_fir_ad1848_coef[n] * x[i][(n + pos) - (SB16_NCoef + 1)];
+            out += low_fir_ad1848_coef[n] * st->x[i][(n + st->pos) - (SB16_NCoef + 1)];
     }
 
     if (i == 1) {
-        pos++;
-        if (pos > SB16_NCoef)
-            pos = 0;
+        st->pos++;
+        if (st->pos > SB16_NCoef)
+            st->pos = 0;
     }
 
     return out;
+}
+
+/* One history per source file: for the cards that can be there only once. */
+static inline double
+low_fir_ad1848(int i, double NewSample)
+{
+    static fir_ad1848_t st = { .zeros = { SB16_NCoef + 1, SB16_NCoef + 1 } };
+
+    return low_fir_ad1848_st(&st, i, NewSample);
 }
 
 #endif /*EMU_FILTERS_H*/
