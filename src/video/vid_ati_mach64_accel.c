@@ -1749,6 +1749,15 @@ mach64_accel_common(mach64_t *mach64)
 void
 mach64_start_fill(mach64_t *mach64)
 {
+    /* Beige: SRC_CNTL bits 14:13 = 01 (COLOR_REG_WRITE_EN): the rectangle
+       loads the SGRAM chips' colour register with the foreground colour for
+       the block writes that follow, and no pixel. ATI's Windows NT driver does
+       it at 0,0 before the wide fills of a Rage II+ with SGRAM. */
+    if ((mach64->type >= MACH64_VT) && ((mach64->src_cntl & (3 << 13)) == (1 << 13))) {
+        mach64->accel.busy = 0;
+        return;
+    }
+
     mach64_gpu_sync(mach64);
     mach64_accel_common(mach64);
 

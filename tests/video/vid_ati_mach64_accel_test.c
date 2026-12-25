@@ -1096,10 +1096,44 @@ xl_planar_overlay_test(void)
     card_close(m);
 }
 
+/* SRC_CNTL bits 14:13: 01 loads the SGRAM's colour register and draws nothing, 10 is a block write
+   that draws, as ATI's Windows NT driver fills on a Rage II+ with SGRAM. */
+static void
+color_reg_write_test(void)
+{
+    mach64_t *m = card_create();
+
+    memset(m->svga.vram, 0x11, 0x1000);
+    write_reg(m, 0x130, 3);                /* DST_CNTL */
+    write_reg(m, 0x2c8, 0xffffffff);       /* DP_WRITE_MASK */
+    write_reg(m, 0x2d0, 0x00020202);       /* DP_PIX_WIDTH: 8 bpp */
+    write_reg(m, 0x2a8, 639 << 16);        /* SC_LEFT_RIGHT */
+    write_reg(m, 0x2b4, 479 << 16);        /* SC_TOP_BOTTOM */
+    write_reg(m, 0x100, (640 / 8) << 22);  /* DST_OFF_PITCH */
+    write_reg(m, 0x2d8, 0x00000100);       /* DP_SRC: the foreground colour */
+    write_reg(m, 0x2d4, 0x00070007);       /* DP_MIX */
+    write_reg(m, 0x308, 0);                /* CLR_CMP_CNTL */
+    write_reg(m, 0x2c4, 0x55555555);       /* DP_FRGD_CLR */
+    write_reg(m, 0x1b4, 0x2040);           /* SRC_CNTL: the colour register */
+    write_reg(m, 0x10c, 0);                /* DST_Y_X */
+    write_reg(m, 0x118, (1 << 16) | 1);    /* DST_HEIGHT_WIDTH */
+    fifo_run(m);
+    CHECK(m->svga.vram[0] == 0x11, "a colour register write drew %02x at 0,0", m->svga.vram[0]);
+    CHECK(!m->accel.busy, "a colour register write left the engine busy");
+    write_reg(m, 0x1b4, 0x4040);           /* SRC_CNTL: the block write */
+    write_reg(m, 0x10c, (64 << 16) | 1);
+    write_reg(m, 0x118, (64 << 16) | 1);
+    fifo_run(m);
+    CHECK((m->svga.vram[640 + 64] == 0x55) && (m->svga.vram[640 + 127] == 0x55) && (m->svga.vram[640 + 63] == 0x11) && (m->svga.vram[640 + 128] == 0x11),
+          "the block write after it: %02x %02x %02x %02x", m->svga.vram[640 + 63], m->svga.vram[640 + 64], m->svga.vram[640 + 127], m->svga.vram[640 + 128]);
+    card_close(m);
+}
+
 int
 main(void)
 {
     key_tests();
+    color_reg_write_test();
     extended_raw_format_tests();
     xl_planar_overlay_test();
     gui_engine_tests();
