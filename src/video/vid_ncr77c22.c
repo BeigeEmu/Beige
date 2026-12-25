@@ -690,9 +690,10 @@ ncr_core_timing(svga_t *svga)
     if ((ncr->sr[0x1e] & 0x18) == 0x18)
         c->ext.start_add = c->ext.cursor_add = ((ncr->sr[0x1a] << 8) | ncr->sr[0x1b]) << 4;
 
-    /* The character clock. Where the dots past the ninth of a wider font come
-       from is not documented. */
-    if ((ncr->sr[0x1f] & 0x10) && ((w == 4) ? gfx : (w <= 9)))
+    /* The character clock. Where the dots past the eighth of a wider font (10
+       to 16 dots) come from is not documented: they are taken to be as the
+       ninth is, background but for the line graphics characters. */
+    if ((ncr->sr[0x1f] & 0x10) && ((w != 4) || gfx))
         c->dots = w;
 
     /* Extended chain 4 packs: the plane address is the CPU's divided by 4, and
@@ -707,7 +708,14 @@ ncr_core_timing(svga_t *svga)
 
     /* The 8-bit pixel path shows 256 colours whatever GR05 bit 6 says: NCR's
        Windows drivers write GR05 with the write mode alone. */
-    if (gfx && (ncr->sr[0x21] & 0x01)) {
+    if (gfx && (ncr->sr[0x21] & 0x02) && (c->dots == 8)) {
+        /* Packed nibbles: a byte is two 4-bit pixels, so the four bytes at an
+           address are the character's eight. NCR.TXT doesn't say which nibble
+           is shown first (taken: the upper one, as the colour expansion takes
+           its bits) nor whether the attribute palette is in the way (taken: no,
+           as on the 8-bit path); no software seen sets it. */
+        c->ext.pix4p = 2;
+    } else if (gfx && (ncr->sr[0x21] & 0x01)) {
         if (c->dots == 4)
             c->ext.pix8 = 2;
         else if ((c->dots == 8) && !(svga->attrregs[0x10] & 0x40))

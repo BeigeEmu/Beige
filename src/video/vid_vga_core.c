@@ -1637,8 +1637,8 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
         for (int i = 0; i < 8; i++)
             out[i] = (font & (0x80 >> i)) ? ofg : obg;
         if (x->dots9) {
-            out[8] = (on_all || (x->lg && ((ch & 0xe0) == 0xc0) && (font & 1))) ? ofg : obg;
-            out[9] = out[8];
+            /* The ninth dot, and those past it of a card's wider characters (up to 16). */
+            memset(&out[8], (on_all || (x->lg && ((ch & 0xe0) == 0xc0) && (font & 1))) ? ofg : obg, 8);
         }
         return;
     }
@@ -1710,7 +1710,7 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
                 out[i] = lut[(v >> (i << 3)) & 0xf];
         }
         if (x->dots9)
-            out[8] = out[9] = p->ac_lut[0];
+            memset(&out[8], p->ac_lut[0], 8);
     }
 }
 
