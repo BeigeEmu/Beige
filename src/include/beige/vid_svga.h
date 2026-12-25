@@ -299,6 +299,8 @@ typedef struct svga_t {
     uint8_t miscout;
     uint8_t cgastat;
     uint8_t scrblank;
+    /* Beige: SR01 bit 5 (screen off) blanks nothing: the card's own picture bypasses the VGA serializer. */
+    uint8_t no_scroff;
     uint8_t plane_mask;
     uint8_t writemask;
     uint8_t colourcompare;

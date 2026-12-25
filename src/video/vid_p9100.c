@@ -3796,6 +3796,134 @@ p9000_core_recalctimings(void *priv, svga_t *svga, double pixclock)
     return 1;
 }
 
+/* The same for the new VGA core: the Power 9000's raster in c, its frame buffer
+   (not the VGA's memory) the display's memory. pixclock is the RAMDAC's dot
+   clock; one CRTC clock is 32 bits, 4 / bytes pixels, so a character of 8
+   pixels is 2 x bytes CRTC clocks. Returns 0 while the VGA is shown. */
+int
+p9000_core_vgacore_timing(void *priv, svga_t *svga, double pixclock)
+{
+    p9100_t        *p9000 = (p9100_t *) priv;
+    vgacore_t      *c     = svga->vgacore;
+    const uint32_t *v     = p9000->video_regs;
+    const int       hrzt  = (int) (v[0x02] & 0xfff) + 1;
+    const int       hrzsr = (int) (v[0x03] & 0xfff);
+    const int       hrzbr = (int) (v[0x04] & 0xfff);
+    const int       hrzbf = (int) (v[0x05] & 0xfff);
+    const int       vrtt  = (int) (v[0x08] & 0xfff);
+    const int       vrtsr = (int) (v[0x09] & 0xfff);
+    const int       vrtbr = (int) (v[0x0a] & 0xfff);
+    const int       vrtbf = (int) (v[0x0b] & 0xfff);
+    int             valid = (hrzbf > hrzbr) && (vrtbf > vrtbr) && (vrtt > (vrtbf - vrtbr)) && (hrzt > (hrzbf - hrzbr));
+    int             bytes;
+    int             cpc;
+    int             htotal;
+    int             hdisp;
+    int             hss;
+    int             hsw;
+    int             vtotal;
+    int             vdisp;
+    int             vss;
+    double          tpc;
+    double          ticks;
+
+    if (!p9000->p9000_on || !c) {
+        if (c)
+            c->fb_mem = NULL;
+        return 0;
+    }
+
+    switch (svga->bpp) {
+        case 15:
+        case 16:
+            bytes = 2;
+            break;
+        case 32:
+            bytes = 4;
+            break;
+        default:
+            svga->bpp = 8;
+            bytes     = 1;
+            break;
+    }
+    cpc = bytes * 2;
+
+    if (pixclock < 1000000.0)
+        pixclock = 25175000.0;
+    /* Ticks of one CRTC clock. */
+    tpc = (cpuclock * (double) (1ULL << 32)) / ((pixclock * bytes) / 4.0);
+
+    if (!valid) {
+        /* Not programmed yet: a 640x480 raster keeps the timer sane, blanked. */
+        htotal = 100;
+        hdisp  = 80;
+        hss    = 82;
+        hsw    = 12;
+        vtotal = 525;
+        vdisp  = 480;
+        vss    = 490;
+        ticks  = (cpuclock * (double) (1ULL << 32)) / 25175000.0;
+    } else {
+        /* The line keeps its time in CRTC clocks exactly; the characters are rounded. */
+        htotal = (hrzt + (cpc >> 1)) / cpc;
+        hdisp  = (hrzbf - hrzbr) / cpc;
+        if (hdisp < 1)
+            hdisp = 1;
+        if (htotal <= hdisp)
+            htotal = hdisp + 1;
+        /* The counter's 0 is the fall of HSYNC; the display starts at hrzbr. */
+        hss    = (((hrzt - hrzbr) + (cpc >> 1)) / cpc) % htotal;
+        hsw    = (hrzsr + 1 + (cpc >> 1)) / cpc;
+        vtotal = vrtt;
+        vdisp  = vrtbf - vrtbr;
+        vss    = (vrtt - vrtbr) % vtotal;
+        ticks  = (tpc * (double) hrzt) / ((double) htotal * 8.0);
+    }
+
+    c->dot_clock = (cpuclock * (double) (1ULL << 32)) / ticks;
+    c->dots      = 8;
+    c->dot_div   = 1;
+    c->skew      = 0;
+    svga->clock  = ticks;
+
+    c->htotal          = htotal;
+    c->hdispend        = hdisp;
+    c->hblank_start    = hdisp;
+    c->hblank_end      = 0;
+    c->hblank_end_mask = 0xffff;
+    c->hsync_start     = hss;
+    c->hsync_end       = (hss + hsw) & 0x1f;
+    c->vtotal          = vtotal;
+    c->vdispend        = vdisp;
+    c->vblank_start    = vdisp - 1;
+    c->vblank_end      = vtotal - 1;
+    c->vblank_end_mask = 0xffff;
+    c->vsync_start     = vss;
+    c->vsync_end       = (vss + vrtsr) & 0x0f;
+    c->line_compare    = 0xffff;
+    c->dscan           = 0;
+
+    c->ext.fb          = 1;
+    c->ext.spare_disp  = 1;
+    c->ext.fb_start    = 0;
+    c->ext.fb_step     = p9100_pitch(p9000);
+    c->ext.fb_mask     = p9000->vram_mask >> 2;
+    c->ext.no_pas      = 1;
+    c->ext.own_border  = 1;
+    c->ext.border_rgb  = 0;
+    c->ext.pix8        = 3;
+    c->ext.hicolor     = (bytes > 1) ? svga->bpp : 0;
+    c->ext.hicolor_lut = 0;
+    c->ext.hicolor_rgb = 0;
+    c->ext.blank       = !valid || !(v[0x0e] & 0x20);
+    /* The Oak's serializer is not in the picture: its screen off (which the drivers set) blanks nothing. */
+    c->ext.no_scroff   = 1;
+    c->fb_mem          = p9000->fb;
+
+    svga->vram_display_mask = p9000->vram_mask;
+    return 1;
+}
+
 static const device_config_t p9100_config[] = {
     {
         .name           = "memory",
