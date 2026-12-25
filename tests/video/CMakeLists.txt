@@ -569,6 +569,25 @@ if(BUILD_TESTING)
     add_test(NAME Svga.Core.IBM COMMAND svga_core_tests --ibm-vga)
     set_tests_properties(Svga.Core.Render Svga.Core.Memory PROPERTIES TIMEOUT 120)
 
+    # The Compaq QVision's blitter in the planar mode 29h, against a model. Includes its source.
+    add_executable(qvision_tests
+        vid_compaq_qvision_test.c
+        vid_svga_core_stubs.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(qvision_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(qvision_tests PRIVATE m)
+    endif()
+    add_test(NAME QVision.PlanarBlt COMMAND qvision_tests)
+
     # The renderers of the IBM RGB528, in the same way. Includes its source.
     add_executable(rgb528_tests
         vid_ramdac_ibm_rgb528_test.c
