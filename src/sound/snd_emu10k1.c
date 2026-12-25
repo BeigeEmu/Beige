@@ -247,6 +247,7 @@ typedef struct _emu10k1_ {
 
     ac97_codec_t     *codec;
     mpu_t             mpu[2];
+    pc_timer_t        mpu_tx_timer[2]; /* Beige: the time a MIDI byte takes to leave */
     void             *gameport;
     uint16_t          gameport_off_base; /* game port held by HCFG_JOYENABLE = 0 */
     emu10k1_io_trap_t io_traps[TRAP_MAX];
@@ -1939,6 +1940,31 @@ emu10k1_mpu1_irq_pending(void *priv)
     return dev->io_regs[0x0b] & 0x08;
 }
 
+/* Beige: a MIDI byte has left (320 us at 31250 baud) and the transmit buffer is empty
+   again. The interrupt used to come with the write itself, so Linux's handler, which
+   writes the next byte and acknowledges afterwards, cleared it and waited for ever. */
+static void
+emu10k1_mpu0_tx_empty(void *priv)
+{
+    emu10k1_t *dev = (emu10k1_t *) priv;
+
+    if (dev->io_regs[0x0c] & 0x02) { /* INTE_MIDITXENABLE */
+        dev->io_regs[0x09] |= 0x01;  /* IPR_MIDITRANSBUFEMPTY */
+        emu10k1_update_irqs(dev);
+    }
+}
+
+static void
+emu10k1_mpu1_tx_empty(void *priv)
+{
+    emu10k1_t *dev = (emu10k1_t *) priv;
+
+    if (dev->io_regs[0x0e] & 0x02) { /* INTE_A_MIDITXENABLE2 */
+        dev->io_regs[0x0b] |= 0x10;  /* IPR_A_MIDITRANSBUFEMPTY2 */
+        emu10k1_update_irqs(dev);
+    }
+}
+
 static void
 emu10k1_io_trap(uint16_t size, uint16_t addr, uint8_t write, uint8_t val, void *priv)
 {
@@ -2336,14 +2362,8 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
                     if ((dev->type != EMU10K1) && !(addr & 3)) {
                         mpu401_write(reg, val, &dev->mpu[(reg & 2) >> 1]);
 
-                        /* We have no transmit buffer, so raise the transmit buffer empty interrupt after every data write. */
-                        if (!(reg & 1) && (dev->io_regs[!(reg & 2) ? 0x0c : 0x0e] & 0x02)) { /* INTE_MIDITXENABLE : IPR_MIDITRANSBUFEMPTY */
-                            if (!(reg & 2))
-                                dev->io_regs[0x09] |= 0x01; /* IPR_MIDITRANSBUFEMPTY */
-                            else
-                                dev->io_regs[0x0b] |= 0x10; /* IPR_A_MIDITRANSBUFEMPTY2 */
-                            emu10k1_update_irqs(dev);
-                        }
+                        if (!(reg & 1)) /* the transmit interrupt follows when the byte has left */
+                            timer_set_delay_u64(&dev->mpu_tx_timer[(reg & 2) >> 1], 320 * TIMER_USEC);
                     }
                     break;
 
@@ -2434,11 +2454,8 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
             if (dev->type == EMU10K1) {
                 mpu401_write(addr, val, &dev->mpu[0]);
 
-                /* We have no transmit buffer, so raise the transmit buffer empty interrupt after every data write. */
-                if (!(addr & 1) && (dev->io_regs[0x0c] & 0x02)) { /* IPR_MIDITRANSBUFEMPTY gated by INTE_MIDITXENABLE */
-                    dev->io_regs[0x09] |= 0x01;
-                    emu10k1_update_irqs(dev);
-                }
+                if (!(addr & 1)) /* the transmit interrupt follows when the byte has left */
+                    timer_set_delay_u64(&dev->mpu_tx_timer[0], 320 * TIMER_USEC);
                 return;
             } else if (addr & 1) {
                 return;
@@ -3252,6 +3269,8 @@ emu10k1_init(const device_t *info)
 
     /* Initialize playback timer. */
     timer_add(&dev->poll_timer, emu10k1_poll, dev, 0);
+    timer_add(&dev->mpu_tx_timer[0], emu10k1_mpu0_tx_empty, dev, 0);
+    timer_add(&dev->mpu_tx_timer[1], emu10k1_mpu1_tx_empty, dev, 0);
     emu10k1_speed_changed(dev);
     timer_advance_u64(&dev->poll_timer, dev->timer_latch);
 

@@ -1,6 +1,6 @@
 /* Beige: stubs for the EMU10K1 and AC'97 tests (see emu10k1/CMakeLists.txt): what
    the codec table's devices reach and link-time optimisation cannot drop. Only
-   pci_irq() and io_trap_remap() are called, by the interrupt test. */
+   pci_irq(), io_trap_remap() and mpu401_write() are called, by the interrupt test. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -67,4 +67,12 @@ io_trap_remap(void *handle, uint8_t enable, uint16_t port, uint16_t size)
     (void) enable;
     (void) port;
     (void) size;
+}
+
+void
+mpu401_write(uint16_t addr, uint8_t val, void *priv)
+{
+    (void) addr;
+    (void) val;
+    (void) priv;
 }

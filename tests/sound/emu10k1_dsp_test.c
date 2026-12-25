@@ -181,6 +181,18 @@ test_irq(void)
     emu10k1_writeb_io(0x09, 0x01, dev); /* acknowledged: not raised again while it stays enabled */
     emu10k1_writeb_io(0x0c, 0x02, dev);
     CHECK(AS_U32(dev->io_regs[0x08]) == 0);
+
+    /* Linux's handler writes the next byte, then acknowledges: the byte's own
+       interrupt comes once it has left, and only while enabled. */
+    emu10k1_writeb_io(0x18, 0x90, dev);
+    CHECK(AS_U32(dev->io_regs[0x08]) == 0);
+    emu10k1_writeb_io(0x09, 0x01, dev);
+    emu10k1_mpu0_tx_empty(dev);
+    CHECK(AS_U32(dev->io_regs[0x08]) == 0x00000100);
+    emu10k1_writeb_io(0x09, 0x01, dev);
+    emu10k1_writeb_io(0x0c, 0x00, dev);
+    emu10k1_mpu0_tx_empty(dev);
+    CHECK(AS_U32(dev->io_regs[0x08]) == 0);
     free(dev);
 }
 
