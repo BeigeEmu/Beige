@@ -525,6 +525,13 @@ nv4_draw_begin_fill(nv4_t *nv4, nv4_draw_t *d, int oclip, int use_uclip, int fil
         if (c.argb >> 24) {
             d->chroma     = 1;
             d->chroma_val = nv4_pack(c, d->dst.fmt) & d->cmask;
+        } else if ((d->dst.fmt == 0x1) && (GR(NV4_PGRAPH_CHROMA) & 0xff00)) {
+            /* On an 8 bpp surface the key is an index with its alpha in
+               bits 15:8. The NV4 key class has no format for that:
+               NVIDIA's drivers (5.32 to 45.23) set A8R8G8B8 and write
+               0000FFxxh for a key, 0 for none. */
+            d->chroma     = 1;
+            d->chroma_val = GR(NV4_PGRAPH_CHROMA) & 0xff;
         }
     }
 
