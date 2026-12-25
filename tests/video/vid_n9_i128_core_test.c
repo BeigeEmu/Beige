@@ -1084,6 +1084,41 @@ test_vga(void)
     vga_ctrl(0);
 }
 
+/* Beige: Series 1, CONFIG1 bit 0: 3C6h-3C9h reach the TVP3025 with it set; with it clear, and the GD5424's
+   extended palette open (SR12 bit 1), the GD5424's DAC, where the BIOS keeps the monitor's power state. */
+static void
+test_own_dac(void)
+{
+    const uint32_t c1 = m->config1;
+    const uint8_t  sr = cl_svga.seqregs[0x12];
+    int            n;
+
+    if (!s1())
+        return;
+    n9_s1_vga_out(0x3c6, 0xff, m);
+    for (int i = 0; i < 3; i++) {
+        n9_cfg_write(m, 0x1c, (i == 1) ? (c1 & ~1u) : (c1 | 1), 0xffffffff);
+        cl_svga.seqregs[0x12] = (i == 1) ? 0x02 : 0x00;
+        n = cl_outs;
+        n9_s1_vga_out(0x3c8, 1, m);
+        n9_s1_vga_out(0x3c9, 0x11 + i, m);
+        n9_s1_vga_out(0x3c9, 0x21 + i, m);
+        n9_s1_vga_out(0x3c9, 0x31 + i, m);
+        CHECK(cl_outs - n == ((i == 1) ? 4 : 0), "step %d: %d DAC writes reach the GD5424", i, cl_outs - n);
+        if (i == 1) {
+            n9_s1_vga_out(0x3c7, 1, m);
+            CHECK(n9_s1_vga_in(0x3c9, m) == 0xff, "the GD5424's palette is read");
+            n9_s1_vga_out(0x3c6, 0x43, m);
+            n9_cfg_write(m, 0x1c, c1 | 1, 0xffffffff);
+            CHECK(n9_s1_vga_in(0x3c6, m) == 0xff, "the TVP3025's pixel mask is left alone");
+        }
+        n9_s1_vga_out(0x3c7, 1, m);
+        CHECK(n9_s1_vga_in(0x3c9, m) == ((i == 2) ? 0x13 : 0x11), "step %d: the TVP3025's palette", i);
+    }
+    n9_cfg_write(m, 0x1c, c1, 0xffffffff);
+    cl_svga.seqregs[0x12] = sr;
+}
+
 static uint32_t
 vram_w(const n9_t *n, uint32_t a)
 {
@@ -1252,6 +1287,7 @@ main(int argc, char **argv)
         test_status();
         test_cache_glyph();
         test_shading();
+        test_own_dac();
         if (!legacy) {
             test_depths();
             test_indirect();

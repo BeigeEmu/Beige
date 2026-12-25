@@ -474,13 +474,26 @@ n9_tvp_read(n9_t *n9, int rs)
 /* Series 1: 3B0h-3DFh go to the CL-GD5424 but for the DAC's ports. Which
    RS2 the board drives for them is SOFT_SW bit 6: the BIOS sets it to reach
    the TVP3025's index (3C6h) and data (3C7h) registers (C000:0315, 2391h,
-   23A4h; inferred from the BIOS, no documentation). */
+   23A4h; inferred from the BIOS, no documentation).
+   With CONFIG1 bit 0 clear they stay with the CL-GD5424's own DAC: the BIOS
+   sets the bit around each access to the TVP3025 (C000:22D2) and clears it
+   around those to the GD5424's extended palette and hidden DAC register
+   (C000:226A, with SR12 bit 1 set), where it keeps the monitor's power state
+   and the registers to put back. Read from the TVP3025 instead, the desktop's
+   palette passed for that state: the VBE/PM "on" call the Windows 3.1x driver
+   makes as it leaves then copied it over the BIOS's stack. */
+static int
+n9_s1_own_dac(const n9_t *n9)
+{
+    return !(n9->config1 & 1) && n9->clsvga && (n9->clsvga->seqregs[0x12] & 0x02);
+}
+
 static void
 n9_s1_vga_out(uint16_t addr, uint8_t val, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
-    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+    if ((addr >= 0x3c6) && (addr <= 0x3c9) && !n9_s1_own_dac(n9)) {
         static const int rs[4] = { 2, 3, 0, 1 };
 
         n9_tvp_write(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0), val);
@@ -494,7 +507,7 @@ n9_s1_vga_in(uint16_t addr, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
-    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+    if ((addr >= 0x3c6) && (addr <= 0x3c9) && !n9_s1_own_dac(n9)) {
         static const int rs[4] = { 2, 3, 0, 1 };
 
         return n9_tvp_read(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0));
