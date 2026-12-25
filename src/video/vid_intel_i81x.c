@@ -806,6 +806,17 @@ i81x_core_in(i81x_t *dev, uint16_t addr)
                 return ret;
             }
             break;
+        /* PIXCONF bit 11, extended status read (PRM 20.3.1): DACMASK the red and DACWX the green value held for
+           the next palette write; DACSTATE the internal state machines in bits 7:2, which are not documented and
+           read 0 here. */
+        case 0x3c6:
+            if (dev->pixconf & 0x800)
+                return svga->dac_r;
+            break;
+        case 0x3c8:
+            if (dev->pixconf & 0x800)
+                return svga->dac_g;
+            break;
         case 0x3ce:
             return dev->gr_idx;
         case 0x3cf:
@@ -1434,8 +1445,16 @@ i81x_ovl_line(i81x_t *dev, int y, uint32_t *out, int w, int dispend, int sbpp, c
         if (blend) {
             /* pixel = alpha * primary + (1 - alpha) * overlay, alpha the
                constant's top 4 bits (FFh as 1). */
-            const uint32_t prim = out[x];
-            uint32_t       mix  = 0;
+            uint32_t prim = out[x];
+            uint32_t mix  = 0;
+
+            /* The mix goes through the palette after the blending (PIXCONF bit 26), so graphics that would go
+               through it too (bit 27) are taken as they are in memory. */
+            if (dev->core && (dev->pixconf & 0x04000000) && (dev->pixconf & 0x08000000) && (sbpp > 8)) {
+                const uint16_t v = pd[x * bpp] | (pd[x * bpp + 1] << 8);
+
+                prim = (sbpp == 15) ? video_15to32[v] : ((sbpp == 16) ? video_16to32[v] : (v | (pd[x * bpp + 2] << 16)));
+            }
 
             for (int i = 0; i < 3; i++) {
                 const int ca = (skm >> (16 - (i << 3))) & 0xff;
@@ -1446,6 +1465,10 @@ i81x_ovl_line(i81x_t *dev, int y, uint32_t *out, int w, int dispend, int sbpp, c
             }
             px = mix;
         }
+        /* PIXCONF bit 26: the overlay goes through the palette, after its own gamma and the blending (PRM 20.3.1). */
+        if (dev->core && (dev->pixconf & 0x04000000))
+            px = (dev->svga.pallook[(px >> 16) & 0xff] & 0xff0000) | (dev->svga.pallook[(px >> 8) & 0xff] & 0x00ff00) |
+                 (dev->svga.pallook[px & 0xff] & 0x0000ff);
         out[x] = px;
     }
 }
@@ -1859,6 +1882,13 @@ i81x_core_timing(svga_t *svga)
     /* GR10 bit 2: packed, chain 4 by itself (the card is VGACORE_PACKED_C4). */
     c->ext.chain4 = !!(svga->gdcreg[0x10] & 0x04);
     c->ext.row_hi = (cr[0x41] & 0x0f) << 8;
+
+    /* CR82 (PRM 9.6.41; in full as the 69000's FR19): bits 5:0 the cursor's blink period in VSYNCs over 2, less
+       1, half of it on; bits 7:6 the characters' duty: 0 the cursor's period, half on; else twice that period,
+       25%, 50% or 75% on. Blinking in graphics stays at 32 VSYNCs (FR19's note). */
+    c->ext.blink_half   = (cr[0x82] & 0x3f) + 1;
+    c->ext.blink_chr    = c->ext.blink_half * ((cr[0x82] & 0xc0) ? 4 : 2);
+    c->ext.blink_chr_on = c->ext.blink_half * ((cr[0x82] & 0xc0) ? (cr[0x82] >> 6) : 1);
 
     if (ext) {
         c->vtotal          = ((cr[0x06] | ((cr[0x30] & 0x0f) << 8)) + 2) * vmul;
@@ -2310,7 +2340,9 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
 
     for (int y = 0; y < b->h; y++) {
         const uint32_t dline = b->dst + y * b->dpitch;
-        const int      prow  = (b->pat_valign + y) & 7;
+        /* "The pattern direction follows the destination operand" (PRM 12.3): a negative pitch, bottom to
+           top, takes the pattern's rows backwards. */
+        const int      prow  = (b->pat_valign + ((b->dpitch < 0) ? -y : y)) & 7;
 
         if (b->clip && b->clip_y2 >= b->clip_y1) {
             const uint32_t laddr = b->line0 + y * b->dpitch;

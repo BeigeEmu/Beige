@@ -294,6 +294,9 @@ typedef struct vgacore_t {
         int      font_rows;   /* text: the map goes by row: row r of character n is byte r * 256 + n; one map */
         int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
         int      cur_steady;  /* the cursor does not blink */
+        int      blink_half;  /* VSYNCs the cursor is on, and then off (0: the VGA's 8) */
+        int      blink_chr;   /* text: characters blink every so many VSYNCs (0: the VGA's 32, half of them on) */
+        int      blink_chr_on; /* ... and show for this many of them */
         int      cur_xor;     /* ... and inverts the character's dots instead of filling them */
         int      xattr;       /* text: plane 3 holds a third byte for each character. 1: the dots it lights on the
                                  underline row, in place of the underline; 2: bit 7 underline, 6 reverse,

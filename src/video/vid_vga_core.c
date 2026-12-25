@@ -2722,8 +2722,10 @@ vgacore_poll(void *priv)
         c->start_latch += c->ext.start_add;
         c->fb_latch = c->ext.fb_start;
         c->frame++;
-        c->cursor_blink_on = !(c->frame & 0x08);
-        c->attr_blink_on   = !(c->frame & 0x10);
+        c->cursor_blink_on = c->ext.blink_half ? !((c->frame / c->ext.blink_half) & 1) : !(c->frame & 0x08);
+        c->attr_blink_on   = (c->ext.blink_chr && !(svga->gdcreg[0x06] & 0x01))
+                                 ? ((c->frame % c->ext.blink_chr) < c->ext.blink_chr_on)
+                                 : !(c->frame & 0x10);
         svga->memaddr_latch = c->start_latch;
         if (svga->vsync_callback)
             svga->vsync_callback(svga);

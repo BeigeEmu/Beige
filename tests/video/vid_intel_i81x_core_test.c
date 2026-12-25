@@ -1011,6 +1011,18 @@ test_blt(void)
             CHECK(blt_diff(want) == 0, "%d bpp, SCANLINE_BLT, a mono pattern, transparency %d: %d bytes wrong", bpp * 8, trans, blt_diff(want));
         }
     }
+
+    /* A negative destination pitch draws bottom to top and takes the pattern's rows backwards (PRM 12.3). */
+    for (int i = 0; i < 64; i++)
+        i81x_ga_writeb(m, BLT_PATT + i, i);
+    memset(want, 0x5a, sizeof(want));
+    for (int y = 0; y < 12; y++)
+        for (int i = 0; i < 20; i++)
+            want[(11 - y) * BLT_ROW + i] = (uint8_t) (((5 - y) & 7) * 8 + ((BLT_AT + (11 - y) * BLT_ROW + i) & 7));
+    blt_clear();
+    i81x_2d(m, (uint32_t[]) { 0x50400003u | (5u << 5), 0x00f00000u | ((uint32_t) -BLT_ROW & 0xffff), (12u << 16) | 20,
+                              BLT_AT + 11 * BLT_ROW, BLT_PATT }, 5);
+    CHECK(blt_diff(want) == 0, "PAT_BLT, a negative pitch: %d bytes wrong", blt_diff(want));
     fill_mem();
 }
 
@@ -1396,6 +1408,15 @@ ovl_px(int sx, int sy)
     return (m->ovl_gamma[0][r] << 16) | (m->ovl_gamma[1][g] << 8) | m->ovl_gamma[2][b];
 }
 
+/* The graphics' pixel at 5:6:5, not through the palette. */
+static uint32_t
+expect16_raw(int x, int y)
+{
+    const uint32_t ga = (uint32_t) (y * mode_pitch + x * 2);
+
+    return t16[ga_byte(ga) | (ga_byte(ga + 1) << 8)] & 0xffffff;
+}
+
 static void
 test_overlay(void)
 {
@@ -1435,6 +1456,43 @@ test_overlay(void)
     CHECK(pixel(wx + 7, wy + 9) == expect(wx + 7, wy + 9, 0, 16), "key FFFFFFh, no bits masked: %06X, the graphics %06X",
           pixel(wx + 7, wy + 9), expect(wx + 7, wy + 9, 0, 16));
 
+    /* PIXCONF bit 26: the overlay through the palette, the graphics not. A constant blend is made first; with
+       bit 27 its graphics side is taken from before the palette. */
+    ovl_reg(0x54, 0x80ffffff);
+    for (int blend = 0; blend < 2; blend++)
+        for (int gfx = 0; gfx < 2; gfx++) {
+            ovl_reg(0x54, blend ? 0xa0ffffff : 0x80ffffff);
+            ovl_reg(0x60, 0x808080);
+            ovl_reg(0x70, (wy << 16) | wx);
+            ovl_reg(0x74, (wh << 16) | ww);
+            mode_flags = 0x04008000 | (gfx ? 0x08000000 : 0);
+            BOTH(mode(640, 480, 16, 0));
+            load_pal(1);
+            mmio(0x30000, OVL_REGS);
+            run_frames(2);
+            bad = 0;
+            for (int y = 1; y < wh; y += 11)
+                for (int x = 1; x < ww; x += 13) {
+                    const uint32_t o = ovl_px(x, y);
+                    const uint32_t g = expect16_raw(wx + x, wy + y);
+                    uint32_t       v = 0;
+                    uint32_t       want;
+
+                    for (int sh = 0; sh < 24; sh += 8)
+                        v |= (blend ? ((8 * ((g >> sh) & 0xff) + 8 * ((o >> sh) & 0xff)) >> 4) : ((o >> sh) & 0xff)) << sh;
+                    want = (pal((v >> 16) & 0xff) & 0xff0000) | (pal((v >> 8) & 0xff) & 0x00ff00) | (pal(v & 0xff) & 0x0000ff);
+                    if ((pixel(wx + x, wy + y) != want) && (bad++ < 3))
+                        CHECK(0, "overlay through the palette, blend %d, graphics %d: %d,%d is %06X, want %06X", blend, gfx, x, y,
+                              pixel(wx + x, wy + y), want);
+                }
+            checks++;
+            if (!gfx)
+                CHECK(pixel(10, 10) == expect16_raw(10, 10), "bit 26 took the graphics through the palette: %06X", pixel(10, 10));
+        }
+    mode_flags = 0;
+    BOTH(mode(640, 480, 16, 0));
+    load_pal(0);
+
     /* Off. */
     ovl_reg(0x68, 3 << 10);
     mmio(0x30000, OVL_REGS);
@@ -1468,6 +1526,57 @@ test_status(void)
     }
     CHECK(!seen, "a VGA retrace interrupt reached INTA");
     crtc(0x11, 0x0c);
+}
+
+/* CR82: the cursor's and the characters' blink; PIXCONF bit 11: the palette's holding registers. */
+static void
+test_blink(void)
+{
+    static const struct {
+        uint8_t cr82;
+        int     half;
+        int     chr;
+        int     on;
+    } rates[] = { { 0x83, 4, 16, 8 }, { 0x88, 9, 36, 18 }, { 0x48, 9, 36, 9 }, { 0xc8, 9, 36, 27 }, { 0x08, 9, 18, 9 }, { 0x87, 8, 32, 16 } };
+    const vgacore_t *c = (const vgacore_t *) sv->vgacore;
+
+    BOTH(mode13());
+    for (unsigned i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
+        for (int gfx = 0; gfx < 2; gfx++) {
+            int cur = 0;
+            int chr = 0;
+            int turns = 0;
+            int last;
+            const int span = 2 * 32 * 36;
+
+            crtc(0x82, rates[i].cr82);
+            gdc(6, gfx ? 0x05 : 0x0e);
+            run_lines(c->vtotal);
+            last = c->cursor_blink_on;
+            for (int f = 0; f < span; f++) {
+                run_lines(c->vtotal);
+                cur += c->cursor_blink_on;
+                chr += c->attr_blink_on;
+                turns += (c->cursor_blink_on != last);
+                last = c->cursor_blink_on;
+            }
+            CHECK(turns == (span / rates[i].half), "CR82 %02X: the cursor turned %d times in %d frames, want %d", rates[i].cr82,
+                  turns, span, span / rates[i].half);
+            CHECK(cur == (span / 2), "CR82 %02X: the cursor on in %d frames of %d", rates[i].cr82, cur, span);
+            CHECK(chr == (gfx ? (span / 2) : (span / rates[i].chr * rates[i].on)), "CR82 %02X, graphics %d: characters on in %d frames of %d",
+                  rates[i].cr82, gfx, chr, span);
+        }
+    crtc(0x82, 0x83);
+
+    out(0x3c6, 0xff);
+    out(0x3c8, 0x21);
+    out(0x3c9, 0x15);
+    out(0x3c9, 0x2a);
+    mmio(0x70008, 0x800);
+    CHECK((in(0x3c6) == 0x15) && (in(0x3c8) == 0x2a), "PIXCONF bit 11: 3C6 %02X, 3C8 %02X", in(0x3c6), in(0x3c8));
+    mmio(0x70008, 0);
+    CHECK((in(0x3c6) == 0xff) && (in(0x3c8) == 0x21), "PIXCONF bit 11 clear: 3C6 %02X, 3C8 %02X", in(0x3c6), in(0x3c8));
+    out(0x3c9, 0x00);
 }
 
 int
@@ -1519,6 +1628,7 @@ main(int argc, char **argv)
             test_cursor();
             test_overlay();
             test_status();
+            test_blink();
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
