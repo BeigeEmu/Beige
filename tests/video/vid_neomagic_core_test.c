@@ -696,7 +696,7 @@ test_graphics_blink(void)
             int              on;
 
             run_frames(8);
-            on = c->attr_blink_on;
+            on = !((c->frame - 1) & 0x10); /* the frame shown was drawn before the last retrace */
             seen[on]++;
             for (int x = 0; x < 64; x++) {
                 const uint8_t *m   = sv->vram + (x >> 3) * 4;
