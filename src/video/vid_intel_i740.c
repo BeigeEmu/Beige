@@ -688,13 +688,14 @@ i740_mr_write(i740_t *dev, uint8_t val)
 /* MR1C/MR1D: the scan line and vertical blank, as gfxdd32.dll's
    GetScanLine (B00B2870h) and GetVerticalBlankStatus read them: MR1C bit 0
    in vertical blank, bits 7:1 the line's bits 6:0, MR1D bits 2:0 its bits
-   9:7. */
+   9:7. MR43 and MR44 bits 3:0 are the 12-bit line counter, as on the 69000:
+   Windows NT's GFX40.DLL and other gfxdd32.dll versions read those. */
 static uint8_t
 i740_mr_read(i740_t *dev)
 {
     svga_t *svga = &dev->svga;
 
-    if ((dev->mr_idx == 0x1c) || (dev->mr_idx == 0x1d)) {
+    if ((dev->mr_idx == 0x1c) || (dev->mr_idx == 0x1d) || (dev->mr_idx == 0x43) || (dev->mr_idx == 0x44)) {
         int line;
         int vbl;
 
@@ -707,6 +708,10 @@ i740_mr_read(i740_t *dev)
             line = svga->vc;
             vbl  = (svga->vc >= svga->dispend);
         }
+        if (dev->mr_idx == 0x43)
+            return line & 0xff;
+        if (dev->mr_idx == 0x44)
+            return (line >> 8) & 0x0f;
         line &= 0x3ff;
         if (dev->mr_idx == 0x1c)
             return ((line & 0x7f) << 1) | (vbl ? 1 : 0);

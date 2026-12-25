@@ -1323,6 +1323,7 @@ test_status(void)
     vgacore_t *c = (vgacore_t *) sv->vgacore;
     int        seen = 0;
     int        ok   = 1;
+    int        cnt  = 1;
 
     BOTH(mode(640, 480, 8, 0));
     run_frames(1);
@@ -1335,9 +1336,15 @@ test_status(void)
         vgacore_beam(sv, &hc, &vc);
         if ((line != (vc & 0x3ff)) || (vbl != (vc >= 480)))
             ok = 0;
+        /* The line counter, read-only: written values don't stick. */
+        mr(0x43, 0xa5);
+        mr(0x44, 0xa5);
+        if ((mr_in(0x43) | (mr_in(0x44) << 8)) != vc)
+            cnt = 0;
         run_lines(7);
     }
     CHECK(ok, "MR1C/1D do not follow the beam");
+    CHECK(cnt, "MR43/44 do not follow the beam");
     crtc(0x11, 0x0c);
     crtc(0x11, 0x1c);
     for (int i = 0; i < c->vtotal + 2; i++) {
