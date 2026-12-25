@@ -113,8 +113,7 @@ n9_rop(int rop, uint32_t s, uint32_t d)
 
 
 /* ------------------------------------------------------------------------ */
-/* 3D engine: TRIAN_3D and LINE_3D with full setup (        */
-/* appendix A.10-A.11, section 5.8.29-5.8.49, chapter 6.6-6.7).             */
+/* 3D engine: TRIAN_3D and LINE_3D with full setup.                         */
 #define DE_GLBLENDC  0x1e0
 
 typedef struct n9_vtx_t {
