@@ -249,6 +249,7 @@ reg_in(uint32_t off)
     rage128_display_reg_read(cur, off, &v);
     return v;
 }
+static void oreg(uint32_t off, uint32_t v) { rage128_ov0_reg_write(cur, off, v, 0xffffffffu); }
 static void    out(uint16_t p, uint8_t v) { rage128_vga_out(p, v, cur); }
 static uint8_t in(uint16_t p) { return rage128_vga_in(p, cur); }
 static void    crtc(int i, int v) { out(0x3d4, i); out(0x3d5, v); }
@@ -699,6 +700,51 @@ test_cursor(void)
     reg(RAGE128_CRTC_GEN_CNTL, r->crtc_gen_cntl & ~(uint32_t) (RAGE128_CRTC_CUR_EN | RAGE128_CRTC_DBL_SCAN_EN));
     run_frames(2);
     CHECK(pixel(100, 50) == want(32, 50 * 2560, 100, 0), "cursor off");
+}
+
+/* The video overlay: the window shows the source from its first line, whatever screen line the
+   window starts at. The source is 32 lines of one colour each, 32 bpp, at 1:1. */
+static void
+test_overlay(void)
+{
+    static const uint32_t gen[3] = { 0, RAGE128_CRTC_INTERLACE_EN, RAGE128_CRTC_DBL_SCAN_EN };
+    const uint32_t        va     = 0x300000;
+
+    for (int m = 0; m < 3; m++) {
+        set_crtc(6, 0, 80, gen[m]);
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 64; x++)
+                *(uint32_t *) &sv->vram[va + y * 256 + x * 4] = 0x400000 + (y * 4) * 0x000101;
+        oreg(RAGE128_OV0_Y_X_START, 100 | (50u << 16));
+        oreg(RAGE128_OV0_Y_X_END, 163 | (81u << 16));
+        oreg(RAGE128_OV0_V_INC, 0x100000);
+        oreg(RAGE128_OV0_P1_V_ACCUM_INIT, 0x200000);
+        oreg(RAGE128_OV0_FILTER_CNTL, 0xf); /* the hard-coded kernels */
+        oreg(RAGE128_OV0_P1_BLANK_LINES_AT_TOP, 0x0fff | (31u << 16));
+        oreg(RAGE128_OV0_VID_BUF0_BASE_ADRS, va);
+        oreg(RAGE128_OV0_VID_BUF_PITCH0_VALUE, 256);
+        oreg(RAGE128_OV0_AUTO_FLIP_CNTL, RAGE128_OV0_VID_PORT_SOFTWARE);
+        oreg(RAGE128_OV0_H_INC, 0x10001000);
+        oreg(RAGE128_OV0_STEP_BY, 0x101);
+        oreg(RAGE128_OV0_P1_H_ACCUM_INIT, 0x300000);
+        oreg(RAGE128_OV0_P1_X_START_END, 63);
+        oreg(RAGE128_OV0_COLOUR_CNTL, 0x101000);
+        oreg(RAGE128_OV0_KEY_CNTL, 1u << RAGE128_OV0_GRAPHIC_KEY_FN_SHIFT);
+        oreg(RAGE128_OV0_SCALE_CNTL, RAGE128_OV0_SCALER_ENABLE | (RAGE128_OV0_SCALER_SOURCE_32BPP << RAGE128_OV0_SCALER_FORMAT_SHIFT));
+        vgacore_invalidate(sv);
+        run_frames(4);
+        for (int y = 0; y < 32; y++) {
+            const int      row = (m == 1) ? (y >> 1) : y; /* the accumulator steps once a field line */
+            const uint32_t exp = 0x400000 + (row * 4) * 0x000101;
+
+            CHECK(pixel(130, 50 + y) == exp, "overlay, mode %d, line %d: %06x, want %06x", m, y, pixel(130, 50 + y), exp);
+        }
+        CHECK(pixel(130, 49) != 0x400000 && pixel(130, 82) != 0x407c7c, "overlay, mode %d: only in its window", m);
+        oreg(RAGE128_OV0_SCALE_CNTL, 0);
+        run_frames(2);
+    }
+    set_crtc(6, 0, 80, 0);
+    run_frames(2);
 }
 
 /* 320x200 double-scanned (VESA 10Dh-10Fh, 120h): each pixel twice, the line's time kept, and the
@@ -1193,6 +1239,8 @@ main(int argc, char **argv)
         test_border();
         test_blank();
         test_cursor();
+        fill_vram();
+        test_overlay();
         fill_vram();
         test_scan();
         test_hdbl();

@@ -3884,7 +3884,8 @@ rage128_core_overlay(rage128_t *dev, int line)
 
         buf[x] = o ? *o : 0;
     }
-    rage128_overlay_compose(svga, buf, line);
+    /* The overlay counts its lines from the window's top. */
+    rage128_overlay_compose(svga, buf, line - svga->overlay_latch.y);
     for (int x = 0; x < w; x++) {
         for (int j = 0; j < dd; j++) {
             uint32_t *o = rage128_core_dot(svga, x * dd + j);
