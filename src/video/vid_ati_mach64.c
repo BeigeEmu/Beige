@@ -5266,6 +5266,7 @@ mach64_close(void *priv)
         mach64_idct_close(mach64->idct);
     }
 
+    vgacore_close(&mach64->svga);
     svga_close(&mach64->svga);
 
     ati_aiw_close(mach64->aiw);

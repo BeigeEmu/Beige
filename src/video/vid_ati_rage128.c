@@ -2955,6 +2955,7 @@ rage128_chip_close(rage128_t *dev)
     ddc_close(dev->ddc);
     rage128_i2c_close(dev);
     i2c_gpio_close(dev->i2c);
+    vgacore_close(&dev->svga);
     svga_close(&dev->svga);
     free(dev);
 }

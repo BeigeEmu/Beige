@@ -1945,6 +1945,7 @@ nv1_close(void *priv)
     timer_disable(&nv1->alarm_timer);
     nv1_batch_close(nv1);
     nv1_audio_close(nv1);
+    vgacore_close(&nv1->svga);
     svga_close(&nv1->svga);
     free(nv1->bios.rom);
     free(nv1);
