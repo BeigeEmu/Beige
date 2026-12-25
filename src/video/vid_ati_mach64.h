@@ -584,6 +584,7 @@ enum {
 };
 
 enum {
+    DP_HOST_TRIPLE_EN = (1 << 13), /* Beige: Rage IIC, Rage Pro */
     DP_BYTE_PIX_ORDER = (1 << 24)
 };
 
