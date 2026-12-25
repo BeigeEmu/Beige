@@ -1019,6 +1019,12 @@ paradise_core_clock(svga_t *svga, int sel)
        which are the chip's 25.175 and 28.322 MHz then. */
     if (dev->c10)
         return svga->getclock(dev->clk_sel ^ 0x0c, svga->clock_gen);
+    /* The SpeedStar 24X: the ICD2061's two select pins are the Misc Output
+       bits alone. Its BIOS loads the third register for the modes that need
+       another clock and selects it with 11b; with USR0 or PR2 in it, text and
+       mode 5Fh ran on whatever was loaded last (184 Hz after 1024x768). */
+    if (dev->speedstar24x)
+        return svga->getclock(dev->clk_sel & 0x03, svga->clock_gen);
     return svga->getclock(dev->clk_sel ^ ((dev->type < WD90C30) ? 0x08 : 0x04), svga->clock_gen);
 }
 

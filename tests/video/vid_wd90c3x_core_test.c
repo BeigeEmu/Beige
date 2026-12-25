@@ -1353,6 +1353,24 @@ test_cursor(void)
     BOTH(set_depth(8); mode_640(8));
 }
 
+/* The SpeedStar 24X: the Misc Output bits alone pick the ICD2061's register. */
+static void
+test_clock(void)
+{
+    static const double hz[4] = { 25000000.0, 28000000.0, 77000000.0, 77000000.0 };
+
+    if (!main3->core || !card->local || card->c33)
+        return;
+    icd2061_set_clocks(sv->clock_gen, 14318184.0f, 25000000.0f, 28000000.0f, 77000000.0f);
+    for (int i = 0; i < 16; i++) {
+        gdc(0x0c, (i & 4) ? 0x02 : 0x00);
+        seq(0x12, (i & 8) ? 0x04 : 0x00);
+        CHECK(paradise_core_clock(sv, i & 3) == hz[i & 3], "clock %d, PR2 %d, USR0 %d: %f", i & 3, (i >> 2) & 1, i >> 3, paradise_core_clock(sv, i & 3));
+    }
+    gdc(0x0c, 0x02);
+    seq(0x12, 0x00);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1387,6 +1405,7 @@ main(int argc, char **argv)
             CHECK((main3->svga.crtc[0x2a] & 0xf0) == ((cards[i].dev->flags & DEVICE_VLB) ? 0x70 : 0xf0), "PR11 %02X", main3->svga.crtc[0x2a]);
         test_ports();
         test_dac();
+        test_clock();
         if (!legacy) {
             test_memory();
             test_pictures();
