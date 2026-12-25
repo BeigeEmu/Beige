@@ -2809,7 +2809,7 @@ s3_lpb_frame_end(s3_t *s3)
         lpb->r.pending_sel      = 0;
     } else if (s3->streams.buffer_ctrl & 0x40)
         s3->streams.buffer_ctrl ^= 0x10;
-    if ((svga->crtc[0x67] & 0x0c) == 0x0c)
+    if (svga->crtc[0x67] & 0x04) /* over a VGA mode (01b) or the primary stream (11b) */
         svga->overlay.addr = s3_sec_addr(s3);
     s3_fullchange(s3);
 
@@ -3608,6 +3608,38 @@ s3_trio64v_render_pri_stretch(svga_t *svga)
     s3_trio64v_pri_stretch_line(s3, &target->line[y][svga->x_add], addr, MIN(svga->hdisp, target->w - svga->x_add));
 }
 
+/* CR67 bits 3-2 = 01: the secondary stream over the VGA's (or the enhanced modes') own picture, which is the primary
+   stream then. From 86Box. */
+static int
+s3_trio64v_vga_bg(const s3_t *s3)
+{
+    return (s3->svga.crtc[0x67] & 0x0c) == 0x04;
+}
+
+/* Displayed lines a row of a VGA mode lasts (the double scan of modes 13h and the like). */
+static int
+s3_trio64v_vga_line_rep(const s3_t *s3)
+{
+    const svga_t *svga = &s3->svga;
+
+    return ((svga->crtc[9] & 0x80) ? 2 : 1) * ((svga->gdcreg[6] & 1) ? ((svga->crtc[9] & 0x1f) + 1) : 1);
+}
+
+/* Colour key against a VGA background pixel: the key is an RGB 8.8.8 value compared to the given number of bits. The
+   pixel is a 6-bit palette entry widened with zeros, as for an 8 bpp primary stream (measured on a Trio64V+, by 86Box),
+   so leave out the two bits the palette conversion filled in. */
+static bool
+s3_trio64v_colorkey_vga(const s3_t *s3, uint32_t pixel)
+{
+    const uint32_t key   = s3->streams.chroma_ctrl;
+    const uint32_t shift = ((key >> 24) & 7) ^ 7;
+    const uint32_t mask  = ((0xffu >> shift) << shift) * 0x010101u;
+
+    if (!s3->color_key_enabled || !(key & (1 << 28)))
+        return true;
+    return (((pixel & 0xfcfcfc) ^ key) & mask) == 0;
+}
+
 static bool
 s3_trio64v_colorkey(s3_t* s3, uint32_t x, uint32_t y)
 {
@@ -3842,9 +3874,11 @@ static void
 s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right)
 {
     s3_t     *s3 = (s3_t *) svga->priv;
+    /* Over a VGA mode the window counts from the picture's first pixel and line (1, 1). */
+    const int vga_bg = s3_trio64v_vga_bg(s3);
     /* Both start registers hold X + 1 (DB018 MM81F0/MM81F8), so their difference is the screen position. */
-    const int offset = s3->streams.sec_x - s3->streams.pri_x;
-    const int pri_w  = s3->streams.pri_w;
+    const int offset = s3->streams.sec_x - (vga_bg ? 1 : s3->streams.pri_x);
+    const int pri_w  = vga_bg ? (right - 1) : s3->streams.pri_w;
     const int mode   = (s3->streams.blend_ctrl >> 24) & 7;
     const int kp     = (s3->streams.blend_ctrl >> 10) & 7;
     const int ks     = (s3->streams.blend_ctrl >> 2) & 7;
@@ -3904,7 +3938,7 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right
                         line[pos] = sec;
                     break;
                 case 0b101: /* Colour key on the primary stream */
-                    if (s3_trio64v_colorkey(s3, pos, y))
+                    if (vga_bg ? s3_trio64v_colorkey_vga(s3, line[pos]) : s3_trio64v_colorkey(s3, pos, y))
                         line[pos] = sec;
                     break;
                 default: /* 000: opaque, the key is only compared in 101 and 110 (DB018 10.3.3) */
@@ -3914,11 +3948,14 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right
         }
     }
 
-    /* From the initial value -(H1-1): add 2 K1, then on >= 0 add 2 (K2 - K1) and go to the next source line. */
+    /* From the initial value -(H1-1): add 2 K1, then on >= 0 add 2 (K2 - K1) and go to the next source line. Over a VGA
+       mode a source line lasts until the end of a VGA row: a step on another scan line of the row is lost (measured on a
+       Trio64V+ in mode 13h, by 86Box). */
     svga->overlay_latch.v_acc += 2 * s3->streams.k1_vert_scale;
     if (svga->overlay_latch.v_acc >= 0) {
         svga->overlay_latch.v_acc += 2 * (s3->streams.k2_vert_scale - s3->streams.k1_vert_scale);
-        svga->overlay_latch.addr += s3->streams.sec_stride;
+        if (!vga_bg || (((y + 1) % s3_trio64v_vga_line_rep(s3)) == 0))
+            svga->overlay_latch.addr += s3->streams.sec_stride;
     }
 }
 
@@ -6705,6 +6742,17 @@ s3_trio64v_recalctimings(svga_t *svga)
         svga->render = svga_render_2bpp_s3_lowres;
     else if (svga->render == svga_render_2bpp_highres)
         svga->render = svga_render_2bpp_s3_highres;
+
+    if (s3_trio64v_vga_bg(s3)) {
+        svga->overlay.x         = s3->streams.sec_x - 1;
+        svga->overlay.y         = s3->streams.sec_y - 1;
+        svga->overlay.cur_ysize = s3->streams.sec_h;
+        svga->overlay.addr      = s3_sec_addr(s3);
+        svga->overlay.h_acc     = s3->streams.dda_horiz_accumulator;
+        svga->overlay.v_acc     = s3->streams.dda_vert_accumulator;
+        svga->overlay.ena       = (svga->overlay.x >= 0) && (svga->overlay.y >= 0) && s3_trio64v_secondary_shown(s3);
+    } else if ((svga->crtc[0x67] & 0x0c) != 0x0c)
+        svga->overlay.ena = 0;
 }
 
 /* ---------------------------------------------------------------------------
@@ -6721,6 +6769,7 @@ s3_trio64v_recalctimings(svga_t *svga)
 
 static void      s3_core_overlay_setup(s3_t *s3);
 static uint32_t *s3_core_dot(svga_t *svga, int d);
+static int       s3_core_dpp(const s3_t *s3);
 
 static int
 s3_core_bytes(int bpp)
@@ -7083,19 +7132,20 @@ s3_core_timing(svga_t *svga)
 static void
 s3_core_overlay_setup(s3_t *s3)
 {
-    svga_t *svga = &s3->svga;
+    svga_t   *svga = &s3->svga;
+    const int vga  = (s3->chip >= S3_TRIO64V) && s3_trio64v_vga_bg(s3);
 
-    if (!s3_core_streams(s3)) {
+    if (!s3_core_streams(s3) && !vga) {
         svga->overlay.ena = 0;
         return;
     }
-    svga->overlay.x         = s3->streams.sec_x - s3->streams.pri_x;
-    svga->overlay.y         = s3->streams.sec_y - s3->streams.pri_y;
+    svga->overlay.x         = s3->streams.sec_x - (vga ? 1 : s3->streams.pri_x);
+    svga->overlay.y         = s3->streams.sec_y - (vga ? 1 : s3->streams.pri_y);
     svga->overlay.cur_ysize = s3->streams.sec_h;
     svga->overlay.addr      = s3_sec_addr(s3);
     svga->overlay.h_acc     = s3->streams.dda_horiz_accumulator;
     svga->overlay.v_acc     = s3->streams.dda_vert_accumulator;
-    svga->overlay.ena       = (svga->overlay.x >= 0) && s3_trio64v_secondary_shown(s3);
+    svga->overlay.ena       = (svga->overlay.x >= 0) && (!vga || (svga->overlay.y >= 0)) && s3_trio64v_secondary_shown(s3);
 }
 
 /* Its line over the display (and a primary stream stretched by 2, which the core itself doesn't draw): on a line of its
@@ -7106,25 +7156,27 @@ s3_core_video(s3_t *s3, int line, int video)
     static uint32_t buf[2048 + 64];
     svga_t         *svga = &s3->svga;
     const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
-    const int       w    = s3->streams.pri_w + 1;
+    const int       vga  = !s3_core_streams(s3);
+    const int       dpp  = vga ? s3_core_dpp(s3) : 1; /* a VGA mode's window counts DCLKs, a high colour one's pixels */
+    const int       w    = vga ? ((c->act_w * c->out_div) / dpp) : (s3->streams.pri_w + 1);
     const int       n    = (w < 2048) ? w : 2048;
 
     s3->ck_base = c->ext.fb_start;
-    if (s3_trio64v_pri_stretch(s3))
+    if (!vga && s3_trio64v_pri_stretch(s3))
         s3_trio64v_pri_stretch_line(s3, buf, c->ext.fb_start + (uint32_t) ((line + 1) >> 1) * s3->streams.pri_stride, n);
     else
         for (int x = 0; x < n; x++) {
-            const uint32_t *o = s3_core_dot(svga, x);
+            const uint32_t *o = s3_core_dot(svga, x * dpp);
 
             buf[x] = o ? *o : 0;
         }
     if (video)
         s3_trio64v_overlay_line(svga, buf, line, 0, n);
-    for (int x = 0; x < n; x++) {
+    for (int x = 0; x < (n * dpp); x++) {
         uint32_t *o = s3_core_dot(svga, x);
 
         if (o)
-            *o = buf[x] & 0xffffff;
+            *o = buf[x / dpp] & 0xffffff;
     }
 }
 
@@ -7317,7 +7369,7 @@ s3_core_pointer(svga_t *svga, int line, int draw)
     cursor = s3->shown.ena && (line >= s3->shown.y) && (row < 64);
     drow   = line - svga->dac_hwcursor_latch.y;
     dac    = s3->fmt.dac && svga->dac_hwcursor_latch.ena && (drow >= 0) && (drow < svga->dac_hwcursor_latch.cur_ysize);
-    video  = s3_core_streams(s3) && svga->overlay_latch.ena && (line >= svga->overlay_latch.y) &&
+    video  = (s3_core_streams(s3) || s3_trio64v_vga_bg(s3)) && svga->overlay_latch.ena && (line >= svga->overlay_latch.y) &&
              (line < (svga->overlay_latch.y + svga->overlay_latch.cur_ysize)); /* MM81FC: the height in lines */
     stretch = s3_core_streams(s3) && s3_trio64v_pri_stretch(s3);
     if (draw) {

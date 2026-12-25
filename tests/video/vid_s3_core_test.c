@@ -2504,6 +2504,124 @@ test_regs(void)
     setup_regs(); /* the palette the pictures are drawn with */
 }
 
+/* The secondary stream over a VGA mode (CR67 bits 3-2 = 01), in mode 13h's shape: the window counts dots from the
+   picture's first (1, 1), its lines change at the end of a VGA row (measured on a Trio64V+ by 86Box), and the colour key
+   takes the 6-bit palette widened with zeros. On both cores: the old code's renderer doesn't run here, so its window is drawn line by line over the picture. */
+static uint32_t old_lines[32][320 + 8];
+static uint32_t new_lines[32][320];
+
+static uint32_t
+vga_bg_want(int x, int y)
+{
+    return sv->pallook[sv->vram[(y >> 1) * 320 + (x >> 1)]] & 0xffffff;
+}
+
+static void
+vga_bg_draw_old(void)
+{
+    svga_t   *o = &twin->svga;
+    bitmap_t *t = o->monitor->target_buffer;
+
+    /* The two share a bitmap: keep the new core's picture first. */
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 320; x++)
+            new_lines[y][x] = pixel(x, y);
+    o->overlay_latch = o->overlay;
+    for (int y = 0; y < 32; y++) {
+        uint32_t *l = (uint32_t *) t->line[y + o->y_add] + o->x_add;
+
+        for (int x = 0; x < 320; x++)
+            l[x] = vga_bg_want(x, y);
+        if (o->overlay.ena && (y >= o->overlay.y) && (y < (o->overlay.y + o->overlay.cur_ysize)))
+            s3_trio64v_overlay_draw(o, y + o->y_add);
+        memcpy(old_lines[y], l, 320 * 4);
+    }
+}
+
+static void
+test_streams_vga(void)
+{
+    const uint32_t ov = 0x100000;
+
+    if (s3->chip < S3_TRIO64V)
+        return;
+    BOTH(set_dac(8); crtc(0x3a, crtc_in(0x3a) & ~0x10); crtc(0x31, crtc_in(0x31) & ~0x38); seq(0x04, 0x0e);
+         set_timing(40, 40, 0); gdc(5, 0x40); gdc(6, 0x05); attr(0x10, 0x41); crtc(0x14, 0x40); crtc(0x17, 0xa3); crtc(0x09, 0x41);
+         crtc(0x67, 0x04);
+         streams_w(0x8190, 7u << 24); streams_w(0x8198, (16u << 16) | 16u);
+         streams_w(0x81cc, 0); streams_w(0x81d0, ov); streams_w(0x81d8, 256);
+         streams_w(0x81f0, (9u << 16) | 9u); /* the primary stream's place has no part in it */
+         streams_w(0x81f8, ((40u + 1) << 16) | (8u + 1)); streams_w(0x81fc, ((64u - 1) << 16) | 16u);
+         streams_w(0x8184, 0); streams_w(0x81a0, 0));
+    /* Scale 1 and 2 (K1 = 1, K2 = -1, from -3: a step on every second line), from an even and from an odd line. */
+    for (int k = 0; k < 4; k++) {
+        const int two = k & 1;
+        const int y0  = 8 + (k >> 1);
+
+        BOTH(streams_w(0x81f8, ((40u + 1) << 16) | (uint32_t) (y0 + 1));
+             streams_w(0x81e0, 1); streams_w(0x81e4, two ? 0x7ff : 1); streams_w(0x81e8, two ? 0xffd : 0));
+        run_frames(3);
+        memcpy(twin->svga.vram, sv->vram, sv->vram_max);
+        vga_bg_draw_old();
+        for (int old = 0; old < 2; old++) {
+            int bad  = 0;
+            int src  = 0;
+            int acc  = two ? -3 : 0;
+
+            CHECK((old ? &twin->svga : sv)->overlay.ena, "window over a VGA mode (old %d): off", old);
+            for (int y = 0; y < 32; y++) {
+                const int in = (y >= y0) && (y < (y0 + 16));
+
+                for (int x = 0; x < 320; x++) {
+                    const uint32_t e   = (in && (x >= 40) && (x < 104)) ? want(32, ov + src * 256 + (x - 40) * 4) : vga_bg_want(x, y);
+                    const uint32_t g   = old ? (old_lines[y][x] & 0xffffff) : new_lines[y][x];
+
+                    if ((g != e) && !bad++)
+                        CHECK(0, "window over mode 13h (old %d, scale %d, line %d) at %d,%d: %06x not %06x", old, two + 1, y0, x, y, g, e);
+                }
+                if (in) {
+                    acc += 2;
+                    if (acc >= 0) {
+                        acc += two ? -4 : 0;
+                        if (y & 1)
+                            src++;
+                    }
+                }
+            }
+            checks++;
+        }
+    }
+    /* The colour key (mode 101): only where the VGA's pixel is the key, a 6-bit palette entry widened with zeros. */
+    {
+        const uint8_t  kc  = sv->vram[(8 >> 1) * 320 + (44 >> 1)];
+        const uint32_t key = (sv->vgapal[kc].r << 18) | (sv->vgapal[kc].g << 10) | (sv->vgapal[kc].b << 2);
+
+        BOTH(streams_w(0x81f8, ((40u + 1) << 16) | (8u + 1)); streams_w(0x81e0, 1); streams_w(0x81e4, 1); streams_w(0x81e8, 0);
+             streams_w(0x8184, (1u << 28) | (7u << 24) | key); streams_w(0x81a0, 5u << 24));
+        run_frames(3);
+        vga_bg_draw_old();
+        for (int old = 0; old < 2; old++) {
+            int bad = 0;
+            int hit = 0;
+
+            for (int y = 8; y < 24; y++)
+                for (int x = 40; x < 104; x++) {
+                    const uint32_t v = vga_bg_want(x, y);
+                    const uint32_t e = (v == (sv->pallook[kc] & 0xffffff)) ? want(32, ov + ((y - 8) >> 1) * 256 + (x - 40) * 4) : v;
+                    const uint32_t g = old ? (old_lines[y][x] & 0xffffff) : new_lines[y][x];
+
+                    hit += (v == (sv->pallook[kc] & 0xffffff));
+                    if ((g != e) && !bad++)
+                        CHECK(0, "keyed window over mode 13h (old %d) at %d,%d: %06x not %06x", old, x, y, g, e);
+                }
+            CHECK(hit, "keyed window over mode 13h: no pixel of the key's colour");
+        }
+    }
+    BOTH(streams_w(0x8184, 0); streams_w(0x81a0, 0); crtc(0x67, 0x00));
+    run_frames(2);
+    CHECK(!sv->overlay.ena && !twin->svga.overlay.ena, "CR67 = 00: the window stays");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2556,6 +2674,7 @@ main(int argc, char **argv)
             test_dac_cursor();
             test_irq();
             test_streams();
+            test_streams_vga();
             test_engine_yuv();
             test_vga();
         }
