@@ -2087,6 +2087,7 @@ paradise_close(void *priv)
         io_removehandler(0x2df0, 0x0004, paradise_local_bus_in, NULL, NULL,
                          paradise_local_bus_out, NULL, NULL, paradise);
     }
+    vgacore_close(&paradise->svga);
     svga_close(&paradise->svga);
 
     free(paradise);

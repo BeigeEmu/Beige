@@ -22,10 +22,23 @@
 #define cursor_masks cursor_masks33
 #include "../../src/video/vid_wd90c33.c"
 #undef cursor_masks
+/* What paradise_close() frees: a card freed with its core's state still set is a leak. */
+static int  cores_left;
+static void card_free(void *p);
+#define free(p) card_free(p)
 #include "../../src/video/vid_paradise.c"
+#undef free
 #include "cpu.h"
 
 static int blits;
+
+static void
+card_free(void *p)
+{
+    if (((paradise_t *) p)->svga.vgacore)
+        cores_left++;
+    free(p);
+}
 
 static monitor_t test_monitor;
 monitor_t       *video_monitor_pending = &test_monitor;
@@ -1420,6 +1433,7 @@ main(int argc, char **argv)
         paradise_close(main3);
         if (twin)
             paradise_close(twin);
+        CHECK(!cores_left, "the VGA core's state was not freed");
     }
     printf("%s: %d checks, %d failures\n", legacy ? "old core" : "VGA core", checks, failures);
     return failures ? 1 : 0;
