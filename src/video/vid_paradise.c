@@ -1537,7 +1537,7 @@ paradise_core_writel(uint32_t addr, uint32_t val, void *priv)
 }
 
 static void
-paradise_core_init(paradise_t *dev)
+paradise_core_init(paradise_t *dev, const device_t *info)
 {
     svga_t    *svga = &dev->svga;
     vgacore_t *c;
@@ -1561,6 +1561,8 @@ paradise_core_init(paradise_t *dev)
         svga->crtc[0x34] = 0xa6; /* PR1B: the hardware reset leaves all open */
     else if (dev->type >= WD90C11)
         svga->crtc[0x2a] = 0xf0; /* PR11 bits 7-4, the EGA's switches: the chip pulls the pins up */
+    if ((dev->type == WD90C33) && (info->flags & DEVICE_VLB))
+        svga->crtc[0x2a] = 0x70; /* strapped low, bit 7 tells the BIOS it is on the local bus */
 }
 
 static void *
@@ -1703,7 +1705,7 @@ paradise_init_ex(const device_t *info, uint32_t memory, int speedstar24x, int at
     paradise->type = info->local & 0xff;
 
     if (paradise->core)
-        paradise_core_init(paradise);
+        paradise_core_init(paradise, info);
 
     return paradise;
 }

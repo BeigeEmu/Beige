@@ -306,6 +306,7 @@ static const card_t cards[] = {
     { "wd90c33-512", &paradise_wd90c33_device, 512, 0, 1 },
     { "wd90c33-1m", &paradise_wd90c33_device, 1024, 0, 1 },
     { "wd90c33-2m", &paradise_wd90c33_device, 2048, 0, 1 },
+    { "wd90c33-vlb", &paradise_wd90c33_vlb_device, 1024, 0, 1 },
     { "wd90c33zz-2m", &paradise_wd90c33_device, 2048, 1, 1 },
 };
 
@@ -1339,6 +1340,9 @@ main(int argc, char **argv)
             continue;
         start_card(&cards[i]);
         CHECK(!!main3->core == !legacy, "core %d", main3->core);
+        /* PR11 bits 7-4 latch the straps: open pins read 1; on the local bus the BIOS expects bit 7 low. */
+        if (!legacy)
+            CHECK((main3->svga.crtc[0x2a] & 0xf0) == ((cards[i].dev->flags & DEVICE_VLB) ? 0x70 : 0xf0), "PR11 %02X", main3->svga.crtc[0x2a]);
         test_ports();
         test_dac();
         if (!legacy) {
