@@ -31,6 +31,7 @@
 #include <beige/timer.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
+#include <beige/pic.h>
 #include <beige/rom.h>
 #include <beige/nmc93cxx.h>
 #include <beige/plat.h>
@@ -531,6 +532,8 @@ typedef struct s3_t {
     /* Beige: on the new VGA core (vid_vga_core.c). */
     int    core;
     int    core_vint; /* the core's vertical retrace interrupt is out */
+    int    isa_irq;        /* the 911 to 805i's interrupt jumper: 9, or 0 with it open */
+    int    isa_irq_raised;
     double core_dclk; /* the last clock the clock chip gave */
     /* The display's pixels, from the S3's registers and the DAC's (s3_core_format()). */
     struct {
@@ -739,8 +742,24 @@ s3_mark(s3_t *s3, uint32_t a, int n)
 static void
 s3_update_irqs(s3_t *s3)
 {
-    if (!s3->pci)
+    if (!s3->pci) {
+        int pending;
+
+        /* The ISA and VL-bus cards of the 911 to 805i: the chip's IRQ (SINTR on the local bus)
+           goes to IRQ 9 through the board's jumper, if closed. */
+        if (!s3->isa_irq)
+            return;
+        pending = ((s3->accel.subsys_cntl >> 8) & s3->subsys_stat & INT_MASK) || /* 42E8h bits 8-11 enable */
+                  ((s3->svga.crtc[0x32] & 0x10) && (s3->core ? s3->core_vint : svga_vert_int_active(&s3->svga)));
+        if (pending == s3->isa_irq_raised)
+            return;
+        s3->isa_irq_raised = pending;
+        if (pending)
+            picint(1 << s3->isa_irq);
+        else
+            picintc(1 << s3->isa_irq);
         return;
+    }
 
     if ((s3->subsys_cntl & s3->subsys_stat & INT_MASK) ||
         ((s3->svga.crtc[0x32] & 0x10) && (s3->core ? s3->core_vint : svga_vert_int_active(&s3->svga))) ||
@@ -918,6 +937,48 @@ s3_cpu_dest(s3_t *s3)
         return 0;
 
     return 1;
+}
+
+/* An image read across the plane (CMD bit 1 with the CPU reading): a bit a pixel, at 8 bits a pixel or less. */
+static int
+s3_read_across(s3_t *s3)
+{
+    return (s3->accel.cmd & 0x02) && (s3->bpp == 0) && s3_cpu_dest(s3);
+}
+
+/* Its next byte (8-bit bus size) or word (16-bit): 1 for a pixel with all the planes RD_MASK
+   enables set, the first pixel in the top bit, the word's bytes exchanged with CMD bit 12
+   (86C928 book 11.3.7). A line's end takes the rest of the byte or word. */
+static uint16_t
+s3_read_across_next(s3_t *s3)
+{
+    const int      n    = (s3->accel.cmd & 0x200) ? 16 : 8;
+    const int      dir  = (s3->accel.cmd & 0x20) ? 1 : -1;
+    const uint32_t mask = s3->accel.rd_mask & (s3_accel_packed4(s3) ? 0x0f : 0xff);
+    uint16_t       ret  = 0;
+
+    for (int i = 0; i < n; i++) {
+        const uint32_t x = (s3->accel.cx + (i * dir)) & 0xfff;
+
+        ret = (ret << 1) | ((s3_accel_read_pixel(s3, s3->accel.dest + x) & mask) == mask);
+    }
+    if (n == 8)
+        ret |= ret << 8;
+    else if (s3->accel.cmd & 0x1000)
+        ret = (ret >> 8) | (ret << 8);
+
+    s3->accel_start(n, 1, 0xffffffff, 0, s3);
+    return ret;
+}
+
+/* The V7 Mirage 801 and 805 keep the monitor settings in an EEPROM of 64 words, on the General
+   Output Port (CR5C bit 7 clock, bit 6 select, bit 4 data in) and a 3C8h read (bit 0 data out,
+   see s3_in()): how their BIOSes read word 0 at POST, for CR52 and CR41 bit 0. The BIOS sends the
+   93C46's 9-bit read command; the part's name is inferred from that. */
+static int
+s3_mirage_eeprom(const s3_t *s3)
+{
+    return (s3->card_type == S3_SPEA_MIRAGE_86C801) || (s3->card_type == S3_SPEA_MIRAGE_86C805);
 }
 
 static int
@@ -3141,6 +3202,11 @@ s3_lpb_close(s3_t *s3)
 static uint32_t
 s3_hwcursor_convert_addr(s3_t *s3, svga_t *svga)
 {
+    /* CR45 bit 4 is the 80x and 928's (VGADOC): Diamond's 1280x1024 driver for the 924 sets it
+       and has its pattern in one piece. */
+    if (s3->chip <= S3_86C924)
+        return svga->hwcursor_latch.addr;
+
     if ((svga->bpp >= 8) && (((svga->gdcreg[5] & 0x60) == 0x20) || (svga->crtc[0x3a] & 0x10) || s3_accel_packed4(s3)) && (svga->crtc[0x45] & 0x10)) {
         if (svga->crtc[0x3a] & 0x10)
             return ((svga->hwcursor_latch.addr & 0xfffff1ff) | ((svga->hwcursor_latch.addr & 0x200) << 2)) | 0x600;
@@ -4621,6 +4687,8 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                 case 0x5c:
                     if (s3->elsa_eeprom)
                         nmc93cxx_eeprom_write(s3->eeprom, !!(val & 0x80), !!(val & 0x40), !!(val & 0x10));
+                    else if (s3_mirage_eeprom(s3))
+                        nmc93cxx_eeprom_write(s3->eeprom, !!(val & 0x40), !!(val & 0x80), !!(val & 0x10));
 
                     if ((s3->card_type == S3_PHOENIX_VISION868) || (s3->card_type == S3_PHOENIX_VISION968) || (s3->card_type == S3_SPEA_MERCURY_P64V_RGB525)) {
                         /* The Phoenix Vision868/968 BIOSes, and the SPEA BIOS built on them,
@@ -4986,6 +5054,12 @@ s3_in(uint16_t addr, void *priv)
             /* CR55 bit 2 turns a 3C8h read into a General Input Port read, where
                the cards that drive DDC from the General Output Port read the lines
                back: SDA on bit 0, and SCL on bit 1 (miro) or bit 5 (Phoenix). */
+            if ((addr == 0x3c8) && (s3->card_type == S3_SPEA_MIRAGE_86C805) && (svga->crtc[0x5c] & 0x20)) {
+                /* The V7 Mirage VL: its settings EEPROM's data out. The BIOS reads it here with
+                   CR5C bit 5 set, and leaves CR55 and CR40 alone on the local bus (CR36 bit 1
+                   clear): the board's own select is inferred from that. */
+                return 0xfe | nmc93cxx_eeprom_read(s3->eeprom);
+            }
             if ((addr == 0x3c8) && (svga->crtc[0x55] & 0x04)) {
                 switch (s3->card_type) {
                     case S3_MIRO_TRIO64V:
@@ -4995,6 +5069,12 @@ s3_in(uint16_t addr, void *priv)
                     case S3_PHOENIX_VISION968:
                     case S3_SPEA_MERCURY_P64V_RGB525:
                         return 0xde | (i2c_gpio_get_scl(s3->i2c) << 5) | i2c_gpio_get_sda(s3->i2c);
+                    case S3_SPEA_MIRAGE_86C801:
+                        /* The settings EEPROM's data out (CR40 bit 1 enables the port with CR55's
+                           bit: 86C928 book 12.7). */
+                        if (svga->crtc[0x40] & 0x02)
+                            return 0xfe | nmc93cxx_eeprom_read(s3->eeprom);
+                        break;
                     default:
                         break;
                 }
@@ -7137,13 +7217,14 @@ s3_core_cursor_rgb(s3_t *s3, uint32_t stack, uint8_t idx)
     }
 }
 
-/* Where the pointer's pattern row starts in vram[] (CR45 bit 4: at the ends of the lines). */
+/* Where the pointer's pattern row starts in vram[] (CR45 bit 4: at the ends of the lines; not on
+   the 911/924, see s3_hwcursor_convert_addr()). */
 static uint32_t
 s3_core_cursor_addr(s3_t *s3, uint32_t a)
 {
     const svga_t *svga = &s3->svga;
 
-    if ((svga->crtc[0x45] & 0x10) && (((svga->gdcreg[5] & 0x60) == 0x20) || (svga->crtc[0x3a] & 0x10) || s3_accel_packed4(s3))) {
+    if ((s3->chip > S3_86C924) && (svga->crtc[0x45] & 0x10) && (((svga->gdcreg[5] & 0x60) == 0x20) || (svga->crtc[0x3a] & 0x10) || s3_accel_packed4(s3))) {
         if (svga->crtc[0x3a] & 0x10)
             return ((a & 0xfffff1ff) | ((a & 0x200) << 2)) | 0x600;
         return ((a & 0xfffff0ff) | ((a & 0x300) << 2)) | 0x300;
@@ -7299,6 +7380,17 @@ s3_core_irq(svga_t *svga, int out)
     s3_update_irqs(s3);
 }
 
+/* The CPU reaches the memory with Misc Output bit 1 (the VGA's RAM enable) clear when CR31 bit 3
+   maps it the enhanced way. Inferred from Orchid's 5.11 Windows driver for the 801: its 32K-colour
+   mode clears the bit and then writes the pointer's pattern through A0000h. */
+static int
+s3_core_mem_enabled(void *priv)
+{
+    const s3_t *s3 = (const s3_t *) priv;
+
+    return !!(s3->svga.crtc[0x31] & 0x08);
+}
+
 static void
 s3_core_init(s3_t *s3)
 {
@@ -7306,11 +7398,13 @@ s3_core_init(s3_t *s3)
     vgacore_t *c;
 
     /* The PCI chips' INTA is the vertical retrace interrupt (CR32 bit 4 with CR11) and the
-       drawing engine's; the old code drives no line on the others. */
-    vgacore_init(svga, VGACORE_PACKED_C4 | (s3->pci ? VGACORE_IRQ_LEVEL : VGACORE_NO_IRQ));
+       drawing engine's; on the others it needs the board's jumper (isa_irq). */
+    vgacore_init(svga, VGACORE_PACKED_C4 | (s3->pci ? VGACORE_IRQ_LEVEL : (s3->isa_irq ? 0 : VGACORE_NO_IRQ)));
     c = (vgacore_t *) svga->vgacore;
-    if (s3->pci)
+    if (s3->pci || s3->isa_irq)
         c->irq_hook = s3_core_irq;
+    svga->ven_mem_enabled      = s3_core_mem_enabled;
+    svga->ven_mem_enabled_priv = s3;
     c->clock_hz    = s3_core_clock;
     c->timing_hook = s3_core_timing;
     c->pointer     = s3_core_pointer;
@@ -7853,9 +7947,13 @@ s3_accel_in(uint16_t port, void *priv)
                 temp |= 0x02;
                 s3->force_busy = 0;
             }
+            /* RDT AVA stays set until the last of the image is read: a driver may poll it before
+               each read. */
             if (s3->data_available) {
-                temp |= 0x01;
-                s3->data_available = 0;
+                if (s3_cpu_dest(s3) && (s3->accel.sy >= 0))
+                    temp |= 0x01;
+                else
+                    s3->data_available = 0;
             }
             s3_log("Read port=%04x, val=%02x.\n", port, temp);
             return temp;
@@ -8645,6 +8743,13 @@ s3_accel_in(uint16_t port, void *priv)
         case 0xe2e8:
             if (!s3_cpu_dest(s3))
                 break;
+            if (s3_read_across(s3)) {
+                const uint16_t bits = s3_read_across_next(s3);
+
+                s3->accel.pix_trans[0] = bits & 0xff;
+                s3->accel.pix_trans[1] = bits >> 8;
+                return s3->accel.pix_trans[0];
+            }
             READ_PIXTRANS_BYTE_IO(0);
             if (s3->accel.cmd & 0x100) {
                 switch (s3->accel.cmd & 0x600) {
@@ -8677,6 +8782,12 @@ s3_accel_in(uint16_t port, void *priv)
         case 0xe2e9:
             if (!s3_cpu_dest(s3))
                 break;
+            if (s3_read_across(s3)) {
+                /* A 16-bit bus size: the word's other byte. */
+                if (!(s3->accel.cmd & 0x200))
+                    s3->accel.pix_trans[1] = s3_read_across_next(s3) & 0xff;
+                return s3->accel.pix_trans[1];
+            }
             READ_PIXTRANS_BYTE_IO(1);
             if (s3->accel.cmd & 0x100) {
                 switch (s3->accel.cmd & 0x600) {
@@ -8789,7 +8900,9 @@ s3_accel_in_w(uint16_t port, void *priv)
         return 0xffff;
 
     if (port_pixtrans) {
-        if (s3_cpu_dest(s3)) {
+        if (s3_read_across(s3))
+            temp = s3_read_across_next(s3);
+        else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_WORD
 
             s3_log("PIXTRANS WORD READ=%04x.\n", s3->accel.cmd);
@@ -8843,7 +8956,10 @@ s3_accel_in_l(UNUSED(uint16_t port), void *priv)
     if (!s3->enable_8514)
         return 0xffffffff;
 
-    if (s3_cpu_dest(s3)) {
+    if (s3_read_across(s3)) {
+        temp = s3_read_across_next(s3);
+        temp |= (uint32_t) s3_read_across_next(s3) << 16;
+    } else if (s3_cpu_dest(s3)) {
         READ_PIXTRANS_LONG
 
         s3_log("PIXTRANS LONG READ=%04x.\n", s3->accel.cmd);
@@ -9215,6 +9331,8 @@ s3_accel_read(uint32_t addr, void *priv)
     } else {
         if (addr & 0x8000) {
             temp = s3_accel_in(addr & 0xffff, priv);
+        } else if (s3_read_across(s3)) {
+            temp = s3_read_across_next(s3) & 0xff;
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_BYTE_MM
 
@@ -9289,6 +9407,8 @@ s3_accel_read_w(uint32_t addr, void *priv)
                 temp = s3_accel_read((addr & 0xfffe), priv);
                 temp |= s3_accel_read((addr & 0xfffe) + 1, priv) << 8;
             }
+        } else if (s3_read_across(s3)) {
+            temp = s3_read_across_next(s3);
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_WORD
 
@@ -9476,6 +9596,9 @@ s3_accel_read_l(uint32_t addr, void *priv)
             temp |= s3_accel_read((addr & 0xfffc) + 1, priv) << 8;
             temp |= s3_accel_read((addr & 0xfffc) + 2, priv) << 16;
             temp |= s3_accel_read((addr & 0xfffc) + 3, priv) << 24;
+        } else if (s3_read_across(s3)) {
+            temp = s3_read_across_next(s3);
+            temp |= (uint32_t) s3_read_across_next(s3) << 16;
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_LONG
 
@@ -11297,7 +11420,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     if ((s3->accel.cmd & 0x100) && (s3_cpu_src(s3) || (s3_cpu_dest(s3))) && (!cpu_input || (s3_enable_fifo(s3) == 0)))
         s3->force_busy = 1;
 
-    if (cpu_input && s3_accel_packed4(s3) &&
+    if (cpu_input && s3_accel_packed4(s3) && !s3_read_across(s3) &&
         ((((s3->accel.multifunc[0xa] & 0xc0) != 0x80) && !(s3->accel.cmd & 0x02)) ||
          (((s3->accel.frgd_mix & 0x60) == 0x40) && ((s3->accel.bkgd_mix & 0x60) == 0x40)))) {
         /* Expand up to eight nibbles for the byte-oriented drawing loops. */
@@ -13120,6 +13243,8 @@ s3_reset(void *priv)
         s3->fifo_write_idx = 0;
         if (s3->pci)
             s3->reset_state->pci_slot = s3->pci_slot;
+        if (s3->isa_irq_raised)
+            picintc(1 << s3->isa_irq);
 
         *s3 = *s3->reset_state;
         s3_lpb_reset(s3); /* Beige: the LPB (outside the copy) to power-on */
@@ -13923,6 +14048,9 @@ s3_init(const device_t *info)
             svga->ramdac    = device_add(&sc11483_ramdac_device);
             s3->ramdac_type = SC1148X;
             if (s3->card_type == S3_ORCHID_86C911) {
+                /* The board's monitor switches: Orchid's BIOS reads CR37 bits 5-6 (6D8Ah in it)
+                   and offers 1280x960 with types 0 and 1 only. */
+                svga->crtc[0x37] = 1 | (4 << 5);
                 svga->clock_gen = device_add(&ch9204_device);
                 svga->getclock  = ch9204_getclock;
             } else {
@@ -14479,6 +14607,15 @@ s3_init(const device_t *info)
         params.filename         = fn;
         snprintf(fn, sizeof(fn), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name, s3->eeprom_inst);
         s3->eeprom = device_add_inst_params(&nmc93cxx_device, s3->eeprom_inst, &params);
+    } else if (s3_mirage_eeprom(s3)) {
+        /* Blank: the BIOS then takes its default refresh rates. */
+        s3->eeprom_inst = device_get_instance();
+        memset(s3->eeprom_data, 0xff, sizeof(s3->eeprom_data));
+        params.type            = NMC_93C46_x16_64;
+        params.default_content = s3->eeprom_data;
+        params.filename        = fn;
+        snprintf(fn, sizeof(fn), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name, s3->eeprom_inst);
+        s3->eeprom = device_add_inst_params(&nmc93cxx_device, s3->eeprom_inst, &params);
     }
 
     s3->accel.multifunc[0xd] = 0xd000;
@@ -14488,6 +14625,11 @@ s3_init(const device_t *info)
     s3->fifo_not_full_event = thread_create_event();
     s3->fifo_thread_run     = 1;
     s3->fifo_thread         = thread_create(mach64_fifo_thread, s3);
+
+    /* The boards' configurations with the interrupt jumper. */
+    if (!s3->pci &&
+        ((chip == S3_86C911) || (chip == S3_86C924) || (chip == S3_86C801) || (chip == S3_86C805) || (chip == S3_86C805I)))
+        s3->isa_irq = device_get_config_int("irq");
 
     if (s3->core)
         s3_core_init(s3);
@@ -15458,6 +15600,26 @@ const device_t s3_trio64v2dx_onboard_pci_device = {
 };
 
 // clang-format off
+/* The interrupt jumper of the ISA and VL-bus boards: open or IRQ 2/9 (Total Hardware 99: AIR
+   Optima VL-Bus and Everex AVIEW2V, 86C805, JP1 "IRQ 2/9"; ECS VI-911, 86C911, J6 "video
+   interrupt"). Left open: IRQ 9 is often another card's, and next to nothing needs it. */
+#define S3_IRQ_CONFIG                                       \
+    {                                                       \
+        .name           = "irq",                            \
+        .description    = "IRQ",                            \
+        .type           = CONFIG_SELECTION,                 \
+        .default_string = NULL,                             \
+        .default_int    = 0,                                \
+        .file_filter    = NULL,                             \
+        .spinner        = { 0 },                            \
+        .selection      = {                                 \
+            { .description = "Disabled",  .value = 0 },     \
+            { .description = "IRQ 2/9",   .value = 9 },     \
+            { .description = ""                      }      \
+        },                                                  \
+        .bios           = { { 0 } }                         \
+    }
+
 static const device_config_t s3_86c911_isa_config[] = {
     {
         .name           = "bios",
@@ -15506,6 +15668,7 @@ static const device_config_t s3_86c911_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -15557,6 +15720,7 @@ static const device_config_t s3_86c924_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -15775,6 +15939,7 @@ static const device_config_t s3_86c801_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -15816,6 +15981,7 @@ static const device_config_t s3_86c805_isa_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -15907,6 +16073,7 @@ static const device_config_t s3_86c805_vlb_config[] = {
         },
         .bios           = { { 0 } }
     },
+    S3_IRQ_CONFIG,
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
