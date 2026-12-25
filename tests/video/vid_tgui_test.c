@@ -593,6 +593,13 @@ test_formats(void)
         set_timing(40, 0, 0);
         run_frames(2);
         picture(f->fmt, f->bytes, 0, 0x100 * 8, 320, 64, "offset 0");
+        /* The same with CR13 written alone, as STB's Windows 3.1 driver leaves it, and back. */
+        crtc(0x13, 0xc0);
+        run_frames(2);
+        picture(f->fmt, f->bytes, 0, 0xc0 * 8, 320, 64, "offset back from 0");
+        crtc(0x13, 0x00);
+        run_frames(2);
+        picture(f->fmt, f->bytes, 0, 0x100 * 8, 320, 64, "offset 0 written last");
         set_timing(40, pitch, 0);
 
         /* The start address in doublewords: CR0C-0D, CR1E bit 5 (with bit 7) and CR27 bits 0-2. */

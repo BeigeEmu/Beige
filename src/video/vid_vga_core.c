@@ -2925,8 +2925,12 @@ crtc_write(svga_t *svga, uint8_t val)
         case 0x0f:
         case 0x0a:
         case 0x0b:
-        case 0x13:
         case 0x14:
+            break;
+        case 0x13:
+            /* Several cards count an offset of 0 as 100h, in their timing hooks. */
+            if (!old || !val)
+                vgacore_recalctimings(svga);
             break;
         case 0x11:
             if (!(val & 0x10))
