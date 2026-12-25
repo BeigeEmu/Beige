@@ -564,6 +564,7 @@ extern uint8_t bt48x_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga
 extern void    bt48x_set_port_select(void *priv, int selected, svga_t *svga);
 extern void    bt48x_recalctimings(void *priv, svga_t *svga);
 extern int     bt48x_clock_doubled(const void *priv);
+extern void    bt48x_reset(void *priv, svga_t *svga); /* Beige: the RESET* pin */
 extern void    bt48x_hwcursor_draw(svga_t *svga, int displine);
 extern int     bt48x_interlaced(const void *priv); /* Beige */
 extern int     bt48x_port4(const void *priv); /* Beige */

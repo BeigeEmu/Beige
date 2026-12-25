@@ -51,7 +51,9 @@
 /* Beige: where Creative's Win9x driver (3DBPCI.DRV 1998-07) looks for the board's
    signature: it has the RISC load the bytes at FFF11000h one by one through the
    debug port and compares the first 8 with "htaKlaka" (its data at 039Eh), or
-   Windows reports the adapter type incorrect. Upstream's image leaves that area
+   Windows reports the adapter type incorrect. The NT 4 driver (3DBPCI.DLL
+   4.03.00.2101) also wants an "i" at FFF1100Bh, or it refuses every mode but
+   640x480 in 256 colours. Upstream's image leaves that area
    erased (the original flash is not dumped); the bytes are put there when it is. */
 #define CT6240_SIGNATURE 0x11000
 #define BAR_SIZE   0x1000000
@@ -105,6 +107,7 @@ typedef struct {
     uint64_t      io_log; /* debug_cmd "dev io N": host register writes left to log */
     void         *i2c, *ddc; /* the V2x00's DDC lines, CRTCCtl bits 7:5 */
     uint32_t      frame_flags;
+    uint32_t      v1k_shift, v1k_pll; /* Beige: the V1000's serial clock chip: the bits coming in, the latched word */
     /* The V2200's video input port, fed by a VPX 3225D on the DDC lines
        (the Hercules Thriller 3D's capture), and the source it decodes. */
     vinput_t     *vin;
@@ -218,6 +221,24 @@ verite_v1000_bpp(verite_t *v, int bpp)
     return ((bpp == 16) && (bt48x_ramdac_in(0x3c8, 0, 1, v->ramdac, &v->vga.svga) & 0x08)) ? 16 : 15;
 }
 
+/* Beige: the V1000's pixel clock, from the clock chip beside it. 20 bits go in one by one through
+   C0h, the highest first, and a read of C0h latches them: M - 2 in bits 17:10, P in 9:8, N - 2 in
+   6:0, for 14.318 MHz * 2 * M / N / 2^P (as XFree86's rendition driver has it); the Bt485's x2 doubles
+   it. A refresh rate outside 40-200 Hz, or no word yet, keeps 60 Hz. */
+static double
+verite_v1000_clock(const verite_t *v, double total)
+{
+    if (v->v1k_pll) {
+        double hz = 14318180.0 * 2.0 * (((v->v1k_pll >> 10) & 0xff) + 2) / ((v->v1k_pll & 0x7f) + 2) / (1 << ((v->v1k_pll >> 8) & 3));
+
+        if (bt48x_clock_doubled(v->ramdac))
+            hz *= 2.0;
+        if ((hz / total >= 40.0) && (hz / total <= 200.0))
+            return hz;
+    }
+    return 60.0 * total;
+}
+
 static void
 verite_recalctimings(svga_t *svga)
 {
@@ -284,7 +305,9 @@ verite_recalctimings(svga_t *svga)
     svga->vsyncstart                  = lines + front;
     svga->vtotal                      = lines + front + sync + back;
     svga->clock                       = (cpuclock * (double) (1ULL << 32)) / (60.0 * total * svga->vtotal);
-    if (v->chip != VERITE_V1000) {
+    if (v->chip == VERITE_V1000)
+        svga->clock = (cpuclock * (double) (1ULL << 32)) / verite_v1000_clock(v, (double) total * svga->vtotal);
+    else {
         /* Beige: the V2x00's pixel clock PLL: 14.318 MHz * M / N
            / P (M 8:0, P 12:9, N 18:13), halved by ExtraDiv2, doubled by
            DoubleClock; a refresh rate outside 40-200 Hz keeps 60 Hz. */
@@ -370,7 +393,9 @@ verite_core_native(verite_t *v, vgacore_t *c, uint32_t ctl)
     if (v->pitch < bytes)
         v->pitch = bytes;
 
-    if (v->chip != VERITE_V1000) {
+    if (v->chip == VERITE_V1000)
+        hz = verite_v1000_clock(v, (double) total * 8 * vtot);
+    else {
         /* The V2x00's pixel clock PLL, as verite_recalctimings(). */
         uint32_t pll = verite_reg(v, PCLK_PLL);
         unsigned m = pll & 0x1ff, p = (pll >> 9) & 15, n = (pll >> 13) & 63;
@@ -582,6 +607,11 @@ verite_ext_read(void *priv, uint8_t reg, uint8_t len)
         status |= ((uint32_t) (svga->dispend - svga->vc) & 0x7ff) << 11;
     }
 
+    if (v->chip == VERITE_V1000 && reg == PCLK_PLL && v->v1k_pll != v->v1k_shift) {
+        v->v1k_pll = v->v1k_shift;
+        svga_recalctimings(svga);
+    }
+
     uint32_t value = 0;
     for (unsigned i = 0; i < len; i++) {
         uint8_t r    = reg + i;
@@ -620,6 +650,8 @@ verite_ext_write(void *priv, uint8_t reg, uint32_t value, uint8_t len)
             v->regs[r] = byte;
         }
     }
+    if (v->chip == VERITE_V1000 && reg == PCLK_PLL)
+        v->v1k_shift = ((v->v1k_shift << 1) | (value & 1)) & 0xfffff;
     if (reg < FRAME_BASE + 4 && reg + len > FRAME_BASE)
         v->frame_flags &= ~0x44000;
     if ((reg < CRTC_STATUS && reg + len > CRTC_CTL) || (v->chip != VERITE_V1000 && reg < PCLK_PLL + 4 && reg + len > PCLK_PLL)) {
@@ -805,6 +837,11 @@ verite_port_write(uint16_t port, uint32_t value, uint8_t len, verite_t *v)
         verite_ext_write(v, reg, value, len);
     else {
         verite_core_write(v->core, reg, value, len, v->vga.svga.vram, v->vram_size, &board, v);
+        /* Beige: Debug (48h) bit 5 drives the reset pin of the devices outside the chip (XFree86's
+           SOFTXRESET), the V1000's Bt485. The BIOS pulses it in every VGA mode set: without it a
+           driver's 8-bit palette stayed on and the text came out a quarter as bright. */
+        if ((v->chip == VERITE_V1000) && (reg <= 0x48) && (reg + len > 0x48) && ((value >> (8 * (0x48 - reg))) & 0x20))
+            bt48x_reset(v->ramdac, &v->vga.svga);
         if (reg < 0x10)
             verite_run(v);
         if ((reg <= 0x48 && reg + len > 0x48) || (reg < 0x78 && reg + len > 0x72))
@@ -1141,6 +1178,7 @@ verite_reset(void *priv)
     v->rom_bar                                          = 0xc0001;
     v->frame_flags                                      = 0;
     v->mmio_base = v->subsystem = v->pci_66mhz = 0;
+    v->v1k_shift = v->v1k_pll = 0;
     if (v->chip != VERITE_V1000) {
         /* Beige: what the V2x00's reset straps leave:
            SGRAM (the Fill Engine's per bit write mask), a 3-cycle latency at
@@ -1240,6 +1278,8 @@ ct6240_load_image(void)
             erased &= image[CT6240_SIGNATURE + i] == 0xff;
         if (erased)
             memcpy(image + CT6240_SIGNATURE, sig, sizeof(sig));
+        if (erased && (image[CT6240_SIGNATURE + 0x0b] == 0xff))
+            image[CT6240_SIGNATURE + 0x0b] = 'i';
     }
     return image;
 }
