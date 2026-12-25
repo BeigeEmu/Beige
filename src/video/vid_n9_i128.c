@@ -2458,6 +2458,15 @@ n9_s2_zcmp(int op, uint32_t a, uint32_t b)
     }
 }
 
+/* A Z register: 16.16, or at 32 bpp 32.16 with the top half in the next one. */
+static int64_t
+n9_s2_z(const n9_t *n9, uint32_t off, int zb)
+{
+    const uint32_t lo = n9->dregs[off >> 2];
+
+    return (zb == 4) ? (int64_t) (((uint64_t) n9->dregs[(off + 4) >> 2] << 32) | lo) : (int32_t) lo;
+}
+
 /* Series 2 op 08, the shaded span command Number Nine's NT4 OpenGL driver
    (4.102.x) draws its triangles with at 16 bpp. No documentation: all of it
    is read from the driver's register writes (BEIGE_N9_LOG=3) and inferred.
@@ -2480,6 +2489,8 @@ n9_s2_zcmp(int op, uint32_t a, uint32_t b)
      018h       bit 0 Z on, 3:1 the comparison, numbered as the Series 3's ZOP
                 (2 less, 3 less or equal, 4 equal ... 7 not equal); 95h-9Fh
                 seen, 0 with the depth test off
+     0B8h, 0C0h, 0C8h  at 32 bpp the top halves of the Z values, for a 32-bit
+                Z buffer (cleared to 7FFFFFFFh; Z 0 starts at 4000:00000000h)
      CMD bit 31 shaded; without it the colour is FORE's
    Pixels at integer x from ceil(left) to before ceil(right). */
 static void
@@ -2521,15 +2532,17 @@ n9_s2_span(n9_t *n9)
             if ((x < 0) || (y < 0) || n9_clipped(n9, x, y))
                 continue;
             if (zon) {
-                int64_t  zv    = (int32_t) d[0x0b4 >> 2];
-                uint32_t zaddr = d[DE_SORG >> 2] + (uint32_t) y * zpitch + (uint32_t) x * 2;
+                int      zb    = (bpp == 4) ? 4 : 2;
+                int64_t  zv    = n9_s2_z(n9, 0x0b4, zb);
+                uint32_t zaddr = d[DE_SORG >> 2] + (uint32_t) y * zpitch + (uint32_t) x * zb;
+                uint32_t zmax  = (zb == 4) ? 0xffffffff : 0xffff;
                 uint32_t z;
 
-                zv += (int64_t) rx * (int32_t) d[0x0bc >> 2] + (int64_t) ry * (int32_t) d[0x0c4 >> 2];
-                z = (zv < 0) ? 0 : ((zv > 0xffffffffLL) ? 0xffff : (uint32_t) (zv >> 16));
-                if (!n9_s2_zcmp(zop, z, n9_px_read(n9, zaddr, 2)))
+                zv += rx * n9_s2_z(n9, 0x0bc, zb) + ry * n9_s2_z(n9, 0x0c4, zb);
+                z = (zv < 0) ? 0 : (((zv >> 16) > zmax) ? zmax : (uint32_t) (zv >> 16));
+                if (!n9_s2_zcmp(zop, z, n9_px_read(n9, zaddr, zb)))
                     continue;
-                n9_px_write(n9, zaddr, z, 2);
+                n9_px_write(n9, zaddr, z, zb);
             }
             if (flat) {
                 n9_de_pixel(n9, x, y, d[DE_FORE >> 2], bpp);

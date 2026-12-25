@@ -1190,6 +1190,23 @@ test_shading(void)
     n9_de_write(n, DE_XY1, 0x00040004, 0xffffffff);
     CHECK(vram_w(n, 0x100 * 5 + 5 * 2) != 0x7ae7, "shaded, not FORE");
     CHECK(vram_w(n, 0x100 * 5 + 5 * 2) != 0, "drawn with the Z test off");
+    /* 32 bpp: a 32-bit Z buffer, the start value in two registers. */
+    for (int zv = 0; zv < 2; zv++) {
+        memset(n->svga.vram, 0, 0x1000);
+        for (int i = 0; i < 0x1000; i++)
+            n->svga.vram[0x10000 + i] = ((i & 3) == 3) ? 0x40 : 0; /* 40000000h */
+        n9_de_write(n, DE_BUF_CTRL, 0x02000000, 0xffffffff);
+        n9_de_write(n, 0x018, 0x95, 0xffffffff);
+        n9_de_write(n, DE_CMD, 0x08000c08, 0xffffffff);
+        n9_de_write(n, 0x0c0, 0, 0xffffffff);
+        n9_de_write(n, 0x0c8, 0, 0xffffffff);
+        n9_de_write(n, 0x0b4, zv ? 0 : 0xffff0000, 0xffffffff);
+        n9_de_write(n, 0x0b8, zv ? 0x4000 : 0x3fff, 0xffffffff);
+        n9_de_write(n, DE_XY2, 4 << 16, 0xffffffff);
+        n9_de_write(n, DE_XY3, 12 << 16, 0xffffffff);
+        n9_de_write(n, DE_XY1, 0x00040004, 0xffffffff);
+        CHECK(vram_w(n, 0x100 * 5 + 5 * 4) == (zv ? 0 : 0x7ae7), "32-bit Z, %i: %04X", zv, vram_w(n, 0x100 * 5 + 5 * 4));
+    }
     memcpy(n->dregs, save, sizeof(save));
     n->dregs[DE_CMD >> 2] = 0;
 }
