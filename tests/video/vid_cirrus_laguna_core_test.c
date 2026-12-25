@@ -912,6 +912,19 @@ test_clock(void)
     }
 }
 
+/* CR1A bits 3-2: a static sync puts the monitor to sleep; both back, the picture is back. */
+static void
+test_static_sync(void)
+{
+    BOTH(set_mode13());
+    for (int s = 1; s < 4; s++) {
+        BOTH(crtc(0x1a, s << 2));
+        CHECK(sv->dpms, "CR1A = %02x: no DPMS", s << 2);
+        BOTH(crtc(0x1a, 0x00));
+        CHECK(!sv->dpms, "CR1A = 00h after %02x: still DPMS", s << 2);
+    }
+}
+
 /* CR1E: bit 8 of the horizontal counts and bit 10 of the vertical ones. The core only (bit 4,
    the sync start's, is the core's alone). */
 static void
@@ -1630,6 +1643,7 @@ main(int argc, char **argv)
         test_tiled();
         test_ssa();
         test_clock();
+        test_static_sync();
         test_cr1e();
         fill_vram(2);
         test_cursor();
