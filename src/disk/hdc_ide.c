@@ -3728,6 +3728,10 @@ ide_board_close(int board)
 
     ide_log("IDE: Closing board %i...\n", board);
 
+    /* Beige: off the ports first. A machine that closes a controller at its
+       start (the Acer Mate 600 P3's) left the freed board on 1F0h-1F7h. */
+    ide_handlers(board, 0);
+
     if (ide_boards[board]->inited) {
         timer_stop(&ide_boards[board]->timer);
 
