@@ -165,6 +165,7 @@ rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int f
     rom->sz  = size;
     return 0;
 }
+void rom_free(rom_t *rom) { free(rom->rom); rom->rom = NULL; }
 const char *device_get_bios_file(const device_t *dev, const char *name, unsigned int n) { (void) dev; (void) name; (void) n; return ""; }
 int device_get_config_hex16(const char *name) { (void) name; return 0; }
 
