@@ -2332,11 +2332,9 @@ vectors_vga_ppll_clock(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* VCLK_SRC_SEL 0, the reset value, clocks the extended CRTC from the  */
 /* PCICLK pin: the board's bus clock (the harness stubs model a 66 MHz */
-/* host bus, so 66.67 MHz AGP and 33.33 MHz PCI), not the reference   */
-/* oscillator. The selected    */
-/* set's post divider then divides the mux output whatever the source */
-/*. Write-through mode loads set  */
-/* 0 at once.                                                          */
+/* host bus, so 66.67 MHz AGP and 33.33 MHz PCI), not the reference    */
+/* oscillator. The selected set's post divider then divides the mux    */
+/* output whatever the source. Write-through mode loads set 0 at once. */
 /* ------------------------------------------------------------------ */
 static void
 vectors_vclk_pciclk(rage128_t *dev, const char *board, double bus_hz)
@@ -5433,13 +5431,12 @@ vectors_rptr_field_mask(rage128_t *dev)
 
 /* ------------------------------------------------------------------ */
 /* PM4_BUFFER_DL_WPTR is a 22:0 field with 30:23 reserved and bit 31    */
-/* the write-only PM4_BUFFER_DL_DONE                */
-/*: bits 31:23 of a write are dropped before the    */
-/* value is stored, read back or compared with the fetch pointer.       */
-/* Written with the CCE in the non-CCE mode, so no pump or backward-    */
-/* move test runs between the write and the readback. Full writes, a    */
-/* legal bit 22, and partial writes that must keep the legal untouched  */
-/* bits and clear the reserved ones.                                     */
+/* the write-only PM4_BUFFER_DL_DONE: bits 31:23 of a write are dropped */
+/* before the value is stored, read back or compared with the fetch     */
+/* pointer. Written with the CCE in the non-CCE mode, so no pump or     */
+/* backward- move test runs between the write and the readback. Full    */
+/* writes, a legal bit 22, and partial writes that must keep the legal  */
+/* untouched bits and clear the reserved ones.                          */
 /* ------------------------------------------------------------------ */
 static void
 vectors_wptr_field_mask(rage128_t *dev)
@@ -5772,10 +5769,9 @@ vectors_pio_mode_gate(rage128_t *dev)
 
 /* ------------------------------------------------------------------ */
 /* PM4_BUFFER_CNTL[5:0] is log2(ring dwords) - 1 for every encode  */
-/*. Encode 0 is a 2-dword  */
-/* ring; encode 21 a 2^22-dword ring. Each leg puts a PACKET0 scratch   */
-/* write across the wrap point and a decoy where a 2^18-dword ring      */
-/* would read instead.                                                  */
+/* (power of 2, min 2 dwords). Encode 0 is a 2-dword ring; encode 21 a  */
+/* 2^22-dword ring. Each leg puts a PACKET0 scratch write across the    */
+/* wrap point and a decoy where a 2^18-dword ring would read instead.   */
 /* ------------------------------------------------------------------ */
 #define RING_SIZE_HI_PHYS 0x00500000u /* ring dwords 0x3fc00-0x403ff */
 #define RING_SIZE_HDR     0x00000578u /* PACKET0(GUI_SCRATCH_REG0, 1 reg) */
@@ -5858,8 +5854,7 @@ vectors_ring_size_encode(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
-/* CCE PIO ingress   */
-/*. In a PIO mode (1/3/5/7/15) the host writes packets two      */
+/* CCE PIO ingress. In a PIO mode (1/3/5/7/15) the host writes packets two      */
 /* dwords at a time, PM4_FIFO_DATA_EVEN then PM4_FIFO_DATA_ODD, after */
 /* waiting for 2 free FIFO entries; an odd tail is padded with a      */
 /* type-2. The pair reaches the same parser the ring feeds. PM4_STAT  */
@@ -6939,10 +6934,9 @@ vectors_agp_base_packet(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
-/* PM4_STAT[11:0] outside the PIO modes is the free count of the  */
-/* mode's packet region too    */
-/* */
-/*: 192/128/64/64 in   */
+/* PM4_STAT[11:0] outside the PIO modes is the free count of the      */
+/* mode's packet region too (linux r128 DRM r128_cce.c                */
+/* r128_do_init_cce, which sets cce_fifo_size): 192/128/64/64 in      */
 /* BM modes 2/4/6/8, 0 in NONPM4. Work queued for the executor takes   */
 /* room, a starved executor holds none. Then the two shipped idioms:   */
 /* Linux r128_do_cce_idle and the W2K bit-31 drain spin.               */
@@ -9837,13 +9831,12 @@ vectors_offset_reserved_bits(rage128_t *dev)
 
 /* ------------------------------------------------------------------ */
 /* Texture lighting, TEX_CNTL_C TEX_LIGHT_FN [17:14] / ALPHA_LIGHT_FN  */
-/* [20:18]: a post-multitexture */
-/* combine whose COLOR_FACTOR is the texture-combine output and whose  */
-/* INPUT_FACTOR is the interpolated vertex color, bit 6 the SUBTRACT   */
-/* extension (Pro HAL). A uniform 2x2 ARGB8888 texture under a copy    */
-/* combine so the chain output is the texel; a uniform vertex diffuse  */
-/* with alpha 0x80. Expected pixels use float32 arithmetic and the    */
-/* SDK equations.                                                    */
+/* [20:18]: a post-multitexture combine whose COLOR_FACTOR is the      */
+/* texture-combine output and whose INPUT_FACTOR is the interpolated   */
+/* vertex color, bit 6 the SUBTRACT extension (Pro HAL). A uniform 2x2 */
+/* ARGB8888 texture under a copy combine so the chain output is the    */
+/* texel; a uniform vertex diffuse with alpha 0x80. Expected pixels    */
+/* use float32 arithmetic and the combine equations.                   */
 /* ------------------------------------------------------------------ */
 #define LT_TEX 0x004e8000u
 #define LT_PX(x, y) (*(uint32_t *) &dev->svga.vram[HZ_A + ((y) * 64 + (x)) * 4])
@@ -14055,9 +14048,8 @@ vectors_dac_pmi(rage128_t *dev)
 /* a fresh enable edge. Border pixels are captured, blank excludes     */
 /* every pixel, interlace takes one field at a time.                   */
 /* ------------------------------------------------------------------ */
-/* Independent oracle: a literal bit-by-bit transcription of the    */
-/* pseudocode, every right-hand side evaluated   */
-/* with the old accumulator values.                                     */
+/* Independent oracle: the recurrence worked out bit by bit, every     */
+/* right-hand side evaluated with the old accumulator values.          */
 static uint8_t crc_ref_b, crc_ref_g, crc_ref_r;
 
 static void
@@ -14889,11 +14881,10 @@ vectors_mpeg_gpu_order(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* NEXT_VERTEX_BUNDLE (type-3 0x2e): index continuation of a           */
 /* 3D_RNDR_GEN_INDX_PRIM whose VC_CNTL NUM exceeds the index dwords    */
-/* its own payload carries.     */
-/* Vertex buffer in guest RAM through the GART; 64-px 8888 target at   */
-/* 0x300000, diffuse only, no cull. A list split 4+2 draws both tris,  */
-/* a strip split 2+2 draws the joining tri, a bundle with nothing to   */
-/* continue draws nothing.                                             */
+/* its own payload carries. Vertex buffer in guest RAM through the     */
+/* GART; 64-px 8888 target at 0x300000, diffuse only, no cull. A list  */
+/* split 4+2 draws both tris, a strip split 2+2 draws the joining tri, */
+/* a bundle with nothing to continue draws nothing.                    */
 /* ------------------------------------------------------------------ */
 #define NVB_AGP_VB  0x02090000u /* card address, bit 25 = AGP half */
 #define NVB_PHYS_VB 0x00206000u
@@ -16193,13 +16184,12 @@ vectors_gui_reset_residue(rage128_t *dev)
 /* next dword. The residue vector above cannot see that: its witness   */
 /* is a separate packet, which the executor's test between packets     */
 /* protects on its own. Here the packet being executed is itself the   */
-/* witness: a type-1 packet, which carries two register writes         */
-/*: one to WAIT_UNTIL, then */
-/* one to GUI_SCRATCH_REG0. The executor stalls in the first           */
-/* write with the second write's dword queued, so the pulse lands      */
-/* between the two. An executor that ignores the pulse at the pop      */
-/* takes that dword once the pulse has ended the stall and writes the  */
-/* register before it parks. Type-2 fillers and a GUI_SCRATCH_REG1     */
+/* witness: a type-1 packet, which carries two register writes: one to */
+/* WAIT_UNTIL, then one to GUI_SCRATCH_REG0. The executor stalls in    */
+/* the first write with the second write's dword queued, so the pulse  */
+/* lands between the two. An executor that ignores the pulse at the    */
+/* pop takes that dword once the pulse has ended the stall and writes  */
+/* the register before it parks. Type-2 fillers and a GUI_SCRATCH_REG1 */
 /* write behind the packet are the residue. Same ring geometry as      */
 /* above.                                                              */
 /* ------------------------------------------------------------------ */
@@ -31061,14 +31051,11 @@ vectors_fill_rows_929(rage128_t *dev)
 /* frame-buffer traffic per cycle of the engine clock, two pixels per */
 /* cycle for the scaler. A register write that arrives meanwhile      */
 /* holds one of the 64 command FIFO entries until the engine gets to  */
-/* it. The 64 entries and the     */
-/* two waits are in the development guide                             */
-/*.  */
-/* The rows set the engine clock to 120 MHz; the harness clock counts */
-/* 10 cycles per microsecond and stands still unless a row moves it,  */
-/* so 12 engine clocks, 192 bytes, pass per harness cycle. A 64 x 48  */
-/* fill at 4 bytes per pixel is 12,288 bytes: 768 engine clocks, 64   */
-/* cycles.                                                            */
+/* it. The rows set the engine clock to 120 MHz; the harness clock    */
+/* counts 10 cycles per microsecond and stands still unless a row     */
+/* moves it, so 12 engine clocks, 192 bytes, pass per harness cycle.  */
+/* A 64 x 48 fill at 4 bytes per pixel is 12,288 bytes: 768 engine    */
+/* clocks, 64 cycles.                                                 */
 /* ------------------------------------------------------------------ */
 #define E918_DST 0x003e0000u
 #define E918_PX  64u
@@ -31357,18 +31344,16 @@ vectors_eng_time_918(rage128_t *dev)
 #undef MC906_DPX
 
 /* ------------------------------------------------------------------ */
-/* A PLL divider below its documented minimum stops operating: PPLL    */
-/* reference divider under 2, PPLL feedback divider under 4            */
-/*                              */
-/*, and the shared XPLL and MPLL   */
-/* reference divider or either feedback divider under 2                */
-/*. Every test mux tap fed */
-/* by a stopped PLL reads no clock. The consumers keep their modeled   */
-/* answers to a stopped clock: the extended CRTC runs at the reference */
-/* oscillator rate, VGA scanout keeps the core's clock, and a 2D op on */
-/* a stopped engine clock takes no time. In the reset state every      */
-/* divider is 0, so the PLLs are stopped, but every clock the device   */
-/* runs on selects PCICLK and none comes from them.                    */
+/* A PLL divider below its minimum stops operating: PPLL reference     */
+/* divider under 2, PPLL feedback divider under 4, and the shared XPLL */
+/* and MPLL reference divider or either feedback divider under 2.      */
+/* Every test mux tap fed by a stopped PLL reads no clock. The         */
+/* consumers keep their modeled answers to a stopped clock: the        */
+/* extended CRTC runs at the reference oscillator rate, VGA scanout    */
+/* keeps the core's clock, and a 2D op on a stopped engine clock takes */
+/* no time. In the reset state every divider is 0, so the PLLs are     */
+/* stopped, but every clock the device runs on selects PCICLK and none */
+/* comes from them.                                                    */
 /* ------------------------------------------------------------------ */
 static void
 pll_stop_tap(rage128_t *dev, int tap, const char *what, int nreads, double want_hz)

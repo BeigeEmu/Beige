@@ -992,10 +992,8 @@
 #define RAGE128_GMC_LD_BRUSH_Y_X     (1u << 31)
 
 /* ------------------------------------------------------------------ */
-/* PM4 / CCE command processor (vid_ati_rage128_pm4.c). In 0x700-0x7fc  */
-/* the documents only PM4_BUFFER_DL_WPTR_DELAY and the vertex       */
-/* controller debug registers; the others are in the   */
-/* and in linux r128 DRM r128_drv.h.                                    */
+/* PM4 / CCE command processor (vid_ati_rage128_pm4.c). Most of the     */
+/* registers in 0x700-0x7fc are also in linux r128 DRM r128_drv.h.      */
 /* ------------------------------------------------------------------ */
 #define RAGE128_PM4_BUFFER_OFFSET   0x0700 /* ring base in the 32 MB AGP/PCI address space */
 /* PM4_BUFFER_CNTL: PM4_BUFFER_CNTL_FIFO_MODE [31:28] picks how the CCE
@@ -1132,9 +1130,8 @@
 #define RAGE128_PM4_IW_INDSIZE_MASK 0x007fffffu
 
 /* ------------------------------------------------------------------ */
-/* 3D engine (vid_ati_rage128_3d.c). The _C registers at 0x1c80-0x1d44  */
-/* are in the ; a few also are known, cited where */
-/* used.                                                                */
+/* 3D engine (vid_ati_rage128_3d.c). The _C registers are at            */
+/* 0x1c80-0x1d44.                                                       */
 /* ------------------------------------------------------------------ */
 #define RAGE128_SCALE_3D_CNTL        0x1a00 /* dither, 3D function, blend factors, alpha
                                                test, fog */
