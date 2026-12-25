@@ -931,6 +931,36 @@ TEST_F(DvdRamTest, SaysWhatItIs)
     }
 }
 
+/* Mode page 2Ah, bytes 2 and 3: which DVDs the drive reads and writes. Linux
+   takes "Can read DVD" from them. */
+TEST_F(DvdRamTest, CapabilitiesPageFollowsTheTable)
+{
+    int cd_only = 0;
+
+    for (int type = 0; cdrom_drive_types[type].internal_name[0] != '\0'; type++) {
+        const auto &entry = cdrom_drive_types[type];
+
+        if (entry.bus_type == BUS_TYPE_NONE)
+            continue;
+        SCOPED_TRACE(entry.internal_name);
+        attach(entry.internal_name);
+        command({ 0x5a, 8, 0x2a, 0, 0, 0, 0, 0, 255, 0 });
+
+        const uint8_t *page = &dev->buffer[8];
+
+        ASSERT_EQ(page[0] & 0x3f, 0x2a);
+        EXPECT_EQ(page[2], 0x07 | (entry.media[CDROM_MEDIA_DVD_ROM].read ? 0x08 : 0) |
+                           (entry.media[CDROM_MEDIA_DVD_RAM].read ? 0x20 : 0));
+        EXPECT_EQ(page[3], entry.media[CDROM_MEDIA_DVD_RAM].write ? 0x20 : 0);
+        cd_only += (page[2] == 0x07);
+
+        /* Nothing in the page can be changed. */
+        command({ 0x5a, 8, 0x6a, 0, 0, 0, 0, 0, 255, 0 });
+        EXPECT_EQ(dev->buffer[8 + 2], 0x00);
+    }
+    EXPECT_GT(cd_only, 0);
+}
+
 TEST_F(DvdRamTest, BlocksStay2048Bytes)
 {
     attach("86dvdram");

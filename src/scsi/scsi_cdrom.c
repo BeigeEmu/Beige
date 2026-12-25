@@ -558,11 +558,15 @@ scsi_cdrom_mode_sense(const scsi_cdrom_t *dev, uint8_t *buf, uint32_t pos,
                     if (pgctl == 1)
                         buf[pos++] = scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j);
                     else {
-                        if ((i == GPMODE_CAPABILITIES_PAGE) && (j <= 1) &&
-                            cdrom_writes_dvdram(dev->drv->type)) {
-                            /* DVD-ROM and DVD-RAM read (byte 2), DVD-RAM write (byte 3). */
-                            buf[pos++] = scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j) |
-                                         ((j == 0) ? 0x28 : 0x20);
+                        if ((i == GPMODE_CAPABILITIES_PAGE) && (j == 0)) {
+                            /* DVD-ROM read (bit 3) and DVD-RAM read (bit 5), from the drive table. */
+                            buf[pos++] = (scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j) & ~0x28) |
+                                         (cdrom_is_dvd(dev->drv->type) ? 0x08 : 0x00) |
+                                         (cdrom_reads_media(dev->drv->type, CDROM_MEDIA_DVD_RAM) ? 0x20 : 0x00);
+                        } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j == 1)) {
+                            /* DVD-RAM write (bit 5). */
+                            buf[pos++] = (scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j) & ~0x20) |
+                                         (cdrom_writes_dvdram(dev->drv->type) ? 0x20 : 0x00);
                         } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j == 4)) {
                             buf[pos] = scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j) & 0x1f;
                             buf[pos++] |= (cdrom_is_caddy(dev->drv->type) ? 0x00 : 0x20);
