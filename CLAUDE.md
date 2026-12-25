@@ -3938,7 +3938,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   canvas and user clip). The VGA function's command register reads I/O and memory as enabled (with
   them clear Windows 95 marks the display "disabled in the hardware", Code 29). Verified (rig `Work-Rigs\nv1\nv1-w95`,
   P/I-P54TP4XE, the true Windows 95 disk `Source Images\Windows 95\Alternative\Windows 95 Hard Disk.vhd` -- the Source
-  Images' `vhd01.vhd` is a Windows 98 "Memphis" pre-release; US layout; logon password unknown, Cancel logs on): the
+  Images' old `vhd01.vhd` is a Windows 95 OSR2.1 pre-release (4.03.1132), not used for tests; US layout; logon password unknown, Cancel logs on): the
   Edge 3D sign-on with "4 MB VRAM Installed", DOS text, Windows 95's VGA desktop; Diamond's driver (Edge 3D CD 1.0
   `DRIVERS\WIN95`, display INF only: NV1MM.INF needs the 6 MB MIDI bank) installs through New Hardware Found > "Driver
   from disk"; at 256 colours NVRM.VXD starts (reads its register table from the ROM at PROM+1950h, turns PRM's VGA
