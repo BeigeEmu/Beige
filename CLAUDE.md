@@ -1054,10 +1054,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Win9x/ME driver (wme-j5-30-1-b02, ati2vxae/ati2drae 4.13.1.2655) needed the MPP registers (block 0
   ECh-FBh, the Rage Pro's block 1 C0h-CFh again: MPP_BUSY never set, data reads FFh; `mach64_mpp_*`)
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
-  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). A full-screen DOS box under ATI's
+  it waits for SCL high). Win98 SE's fall back to VGA after ATI2DRAE.DRV's Enable no longer happens (2026-12-25, 4.13.1.2655 and
+  the Rage XL's 4.12.2647). A full-screen DOS box under ATI's
   4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
   the desktop into the VGA memory (traced, open: `Docs/Markdown/bugfix.md`). Not
-  exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
+  exercised by any guest: the GUI/system bus master. Boards and clocks (2026-12-25): the Rage II+DVD All-in-Wonder's PLL runs from
+  28.636 MHz (`AIW_PLL_REF_HZ`; its BIOS divides by 66, the others 14.318 by 33); from the CT on the VGA's clock
+  select 0/1 is 25.175/28.322 MHz (`mach64_core_clock()`); the small apertures answer FFh past the memory
+  (`mach64_core_past_end()`: the 3D Rage's BIOS sizes the memory there); a 1x1 fill with SRC_CNTL 14:13 = 01 loads
+  the SGRAM's colour register and draws nothing (ATI's NT driver); the VGA retrace interrupt is ATI36 bit 5 on the
+  GX, CRTC_INT_CNTL on the others. The Rage XL's Win98 driver shows a black DOS box from 720x480 only without ACPI
+  (ATI2VXAE's own fault). debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB); `m=<hex>`
