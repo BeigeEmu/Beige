@@ -72,34 +72,27 @@ SettingsMachine::SettingsMachine(QWidget *parent)
 
     int         selectedMachineType = 0;
     auto       *machineTypesModel   = ui->comboBoxMachineType->model();
-    int         i                   = -1;
-    int         j                   = 0;
-    int         cur_j               = 0;
-    const void *miname;
     QSignalBlocker machineTypeSignals(ui->comboBoxMachineType);
     Models::Batch machineTypeRows(machineTypesModel);
-    do {
-        miname = machine_get_internal_name_ex(j);
 
-        if ((miname == nullptr) || (machine_get_type(j) != i)) {
-            if ((i != -1) && (cur_j != 0)) {
-                int row = machineTypeRows.add(tr(machine_types[i].name), machine_types[i].id);
-                if (machine_types[i].id == machine_get_type(machine))
-                    selectedMachineType = row;
-            }
-
-            i     = machine_get_type(j);
-            cur_j = 0;
+    /* Beige: each type with an available machine once, in the order of
+       machine_types[] (indexed by type): the machines of one type need not
+       be together in the machine table. */
+    bool typeUsed[MACHINE_TYPE_MAX] = { false };
+    for (int j = 0; j < machine_count(); j++) {
+        const int type = machine_get_type(j);
+        if (machine_available(j) && (type >= 0) && (type < MACHINE_TYPE_MAX)) {
+            sc->addMachine(type, j);
+            typeUsed[type] = true;
         }
-
-        if (machine_available(j)) {
-            sc->addMachine(i, j);
-
-            cur_j++;
+    }
+    for (int type = 0; type < MACHINE_TYPE_MAX; type++) {
+        if (typeUsed[type]) {
+            const int row = machineTypeRows.add(tr(machine_types[type].name), machine_types[type].id);
+            if (type == machine_get_type(machine))
+                selectedMachineType = row;
         }
-
-        j++;
-    } while (miname != nullptr);
+    }
     machineTypeRows.commit();
 
     auto warning_icon = QIcon(":/misc/qt/icons/warning.ico");
