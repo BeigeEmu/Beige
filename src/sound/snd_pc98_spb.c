@@ -213,7 +213,7 @@ pc98_spb_close(void *priv)
         mem_mapping_set_handler(&dev->bios->mapping, NULL, NULL, NULL, NULL, NULL, NULL);
         mem_mapping_set_exec(&dev->bios->mapping, NULL);
         mem_mapping_set_p(&dev->bios->mapping, NULL);
-        free(dev->bios->rom);
+        rom_free(dev->bios);
         dev->bios->rom = NULL;
     }
     free(dev);

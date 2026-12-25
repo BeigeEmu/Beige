@@ -2542,7 +2542,7 @@ neomagic_close(void *priv)
     svga_close(&dev->svga);
     if (dev->panel_buf)
         destroy_bitmap(dev->panel_buf);
-    free(dev->rom.rom);
+    rom_free(&dev->rom);
     free(dev);
 }
 

@@ -361,7 +361,7 @@ mind_hdc_close(void *priv)
             hdd_image_close((uint8_t) dev->unit_hdd[unit]);
     }
 
-    free(dev->rom.rom);
+    rom_free(&dev->rom);
     free(dev);
 }
 

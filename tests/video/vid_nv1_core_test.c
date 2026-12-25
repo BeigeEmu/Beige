@@ -194,6 +194,7 @@ void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), u
 /* The rest of the card. */
 int  rom_present(const char *fn) { (void) fn; return 1; }
 int  device_get_config_int(const char *name) { (void) name; return 0; }
+void rom_free(rom_t *rom) { free(rom->rom); }
 int  rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
 { (void) rom; (void) fn; (void) address; (void) size; (void) mask; (void) file_offset; (void) flags; return 0; }
 const device_t gameport_201_device = { .name = "gameport" };
