@@ -349,6 +349,7 @@ static const card_t cards[] = {
     { "928", S3_METHEUS_86C928, DEVICE_VLB, 2 },
     { "928PCI", S3_SPEA_MERCURY_LITE_PCI, DEVICE_PCI, 2 },
     { "864", S3_PHOENIX_VISION864, DEVICE_PCI, 2 },
+    { "864STG", S3_DEC_VISION864, DEVICE_PCI, 2 },
     { "868", S3_PHOENIX_VISION868, DEVICE_PCI, 2 },
     { "964", S3_DIAMOND_STEALTH64_964, DEVICE_PCI, 4 },
     { "964RGB", S3_ELSAWIN2KPROX_964, DEVICE_PCI, 4 },
@@ -461,6 +462,20 @@ hdr(int v)
     for (int i = 0; i < 4; i++)
         in(0x3c6);
     out(0x3c6, v);
+}
+
+/* The STG1700's command register with its extended modes on, and mode m in index 3. */
+static void
+stg_mode(int m)
+{
+    hdr(0x18);
+    in(0x3c8);
+    for (int i = 0; i < 5; i++)
+        in(0x3c6);
+    out(0x3c6, 3);
+    out(0x3c6, 0);
+    out(0x3c6, m);
+    in(0x3c8);
 }
 
 static int
@@ -754,6 +769,14 @@ set_dac(int bpp)
                 hdr((bpp == 8) ? 0x00 : ((bpp == 15) ? 0x30 : ((bpp == 16) ? 0x50 : 0x70)));
             }
             return 1;
+        case STG170X:
+            /* As the DEC board's BIOS: CR67 and the DAC's extended mode; 4 is 24-bit colour in two
+               clocks of the 16-bit port. */
+            if (bpp == 24)
+                return 0;
+            crtc(0x67, (bpp == 8) ? 0x00 : ((bpp == 32) ? 0x70 : 0x50));
+            stg_mode((bpp == 8) ? 0 : ((bpp == 15) ? 2 : ((bpp == 16) ? 3 : 4)));
+            return 1;
         case SC1502X:
             /* Table 5's rising-edge modes: 15 and 16 bpp in 2 clocks (A0h, E0h), 24 bpp in 3
                (60h); 40h without the repack bit is not in the table. */
@@ -1037,6 +1060,33 @@ test_formats(void)
         picture(f->bpp, f->bytes, 0, 40 * f->bytes * 8, w, 64, "after a write");
     }
     BOTH(set_dac(8); enh_on());
+}
+
+/* The Trio32's and Trio64V+'s colour mode 12 (SRB = 78h, CR67 bits 7-4 = 0): packed 24 bits over 3 DCLKs a pixel, with
+   CR43 bit 7 as ELSA's Trio64V+ BIOS programs 112h. */
+static void
+test_mode12(void)
+{
+    const vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    if ((s3->chip != S3_TRIO32) && (s3->chip != S3_TRIO64V))
+        return;
+    BOTH(enh_on(); set_dac(8); set_timing(60, 120, 0); crtc(0x43, crtc_in(0x43) | 0x80); seq(0x0b, 0x78));
+    run_frames(2);
+    book_w    = 320;
+    book_dots = 80 * 16;
+    compare_old("mode 12");
+    book_w = book_dots = 0;
+    CHECK(twin->svga.hdisp == 320, "mode 12: the old code %d wide", twin->svga.hdisp);
+    CHECK(fabs(((double) twin->svga.dispontime + (double) twin->svga.dispofftime) / ((double) c->char_ticks * c->htotal) - 1.0) < 0.002, "mode 12: the old code's line period");
+    CHECK(sv->bpp == 24, "mode 12: bpp %d", sv->bpp);
+    picture(24, 3, 0, 960, 320, 64, "mode 12");
+    BOTH(crtc(0x67, 0x50));
+    CHECK(sv->bpp == 16, "mode 12 with CR67 = 50h: bpp %d", sv->bpp);
+    BOTH(crtc(0x67, 0x00); seq(0x0b, 0x00); crtc(0x43, crtc_in(0x43) & ~0x80));
+    CHECK(sv->bpp == 8, "mode 12 off: bpp %d", sv->bpp);
+    BOTH(set_timing(40, 40, 0));
+    run_frames(1);
 }
 
 /* The card's own write order, both ways round: the pixel format set before the enhanced path
@@ -1580,6 +1630,13 @@ test_dac_cursor(void)
                 CHECK(0, "DAC cursor: picture at %d,%d: %06x not %06x", x, y, p, e);
         }
     checks++;
+    /* The Bt485's pointer doesn't need the 928's CR55 bits 3 and 5 (S3's Windows driver in 16 colours). */
+    if ((s3->ramdac_type == BT48X) && (s3->chip == S3_86C928)) {
+        crtc(0x55, crtc_in(0x55) & ~0x28);
+        run_frames(2);
+        CHECK((pixel(x0, y0) == 0xff00ff) || (pixel(x0, y0) == 0x3f003f), "DAC cursor with CR55 bits 3 and 5 clear: %06x", pixel(x0, y0));
+        crtc(0x55, crtc_in(0x55) | 0x20);
+    }
     /* Off again. */
     if (s3->ramdac_type == BT48X)
         dac_rs(9, 0x20);
@@ -1736,10 +1793,12 @@ test_ext(void)
         const uint8_t a   = crtc_in(0x3a);
 
         crtc(0x3a, a & ~0x10);
+        aout_w(0x4ae8, 0x0000); /* else it is packed 4 bpp, in chain 4 too */
         seq(0x04, sr4 & ~0x08);
         crtc(0x35, 1);
         run_frames(1);
         CHECK(sv->write_bank == (1 << 14), "SR04 bit 3 clear, not enhanced: bank %x", sv->write_bank);
+        aout_w(0x4ae8, 0x0001);
         crtc(0x3a, a);
         run_frames(1);
         CHECK(c->ext.chain4 && (sv->write_bank == (1 << 16)), "SR04 bit 3 clear, enhanced: chain4 %d, bank %x", c->ext.chain4, sv->write_bank);
@@ -1819,9 +1878,9 @@ test_ext(void)
                 crtc(0x43, crtc_in(0x43) | 0x80);
                 run_frames(1);
                 CHECK(c->ext.hblank_more == 4, "CR5D bit 3 with CR43 bit 7: hblank_more %d", c->ext.hblank_more);
-                crtc(0x33, 0x20);
+                crtc(0x33, 0x20); /* the border select has no part in it */
                 run_frames(1);
-                CHECK(c->ext.hblank_more == 8, "CR5D bit 3 with CR43 bit 7 and CR33 bit 5: hblank_more %d", c->ext.hblank_more);
+                CHECK(c->ext.hblank_more == 4, "CR5D bit 3 with CR43 bit 7 and CR33 bit 5: hblank_more %d", c->ext.hblank_more);
                 crtc(0x33, 0x00);
                 crtc(0x43, crtc_in(0x43) & ~0x80);
             }
@@ -1862,6 +1921,139 @@ test_ext(void)
     }
 }
 
+/* CR43 bit 7 with CR33 bit 5, packed 4 bpp and SR04, the Bt485's own 4 bpp and CR32 bit 6. */
+static void
+test_vga_port(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    BOTH(enh_on(); set_dac(8));
+    /* The ELSA Winner 928's 800x600x16 (BIOS 102h) and S3FLAT's 1024x768x16: CR43 bit 7 doubles the
+       horizontal counts with CR33 bit 5 set too, which only takes the border away. */
+    if (s3->chip >= S3_86C928) {
+        const uint8_t a = crtc_in(0x3a);
+
+        double        line;
+
+        BOTH(set_timing(20, 40, 0); crtc(0x33, 0x20); crtc(0x3a, a & ~0x10));
+        if (s3->ramdac_type == BT48X)
+            BOTH(dac_rs(9, 0x12); dac_rs(8, 0x00)); /* the VGA port */
+        run_frames(1);
+        line = (double) (twin->svga.dispontime + twin->svga.dispofftime);
+        BOTH(crtc(0x43, crtc_in(0x43) | 0x80));
+        run_frames(2);
+        if (s3->chip < S3_TRIO64V)
+            CHECK(fabs((double) (twin->svga.dispontime + twin->svga.dispofftime) / line - 2.0) < 0.01, "CR43 bit 7 with CR33 bit 5: the old code's line takes %.2f times as long, not 2",
+                  (double) (twin->svga.dispontime + twin->svga.dispofftime) / line);
+        CHECK(c->act_w == 320, "CR43 bit 7 with CR33 bit 5: %d wide", c->act_w);
+        if (s3->chip < S3_TRIO64V)
+            CHECK(twin->svga.hdisp == 320, "CR43 bit 7 with CR33 bit 5: the old code %d wide", twin->svga.hdisp);
+        if (s3->ramdac_type == BT48X) {
+            /* S3FLAT's 640x480x256 on the ELSA 928: the table halves for itself, with AR10 bit 6 set too. */
+            BOTH(crtc(0x3a, a | 0x10); set_dac(8); attr(0x10, 0x41));
+            run_frames(2);
+            CHECK(twin->svga.hdisp == c->act_w, "CR43 bit 7 with CR33 bit 5, enhanced: %d wide, the old code %d", c->act_w, twin->svga.hdisp);
+            BOTH(attr(0x10, 0x01));
+        }
+        CHECK(c->ext.no_border, "CR33 bit 5: a border");
+        BOTH(crtc(0x43, crtc_in(0x43) & ~0x80); crtc(0x33, 0x00); crtc(0x3a, a); set_dac(8); set_timing(40, 40, 0));
+        run_frames(1);
+    }
+
+    /* Packed 4 bpp takes the CPU's bytes in chain 4 with SR04 bit 3 clear, on both cores. */
+    if ((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I)) {
+        const uint8_t a = crtc_in(0x3a);
+
+        BOTH(crtc(0x3a, a & ~0x10); seq(0x04, 0x06); crtc(0x35, 1));
+        for (int k = 0; k < 2; k++) {
+            use(k ? main3 : twin);
+            svga_recalctimings(sv);
+            crtc(0x35, 1);
+            wr(0xa0000 + 0x2345, 0x5a, 1);
+            CHECK(sv->vram[0x12345] == 0x5a, "packed 4 bpp, SR04 bit 3 clear (%s): %02x at 12345h", k ? "new core" : "old code", sv->vram[0x12345]);
+            sv->vram[0x12345] ^= 0xff;
+            CHECK(rd(0xa0000 + 0x2345, 1) == 0xa5, "packed 4 bpp, SR04 bit 3 clear (%s): reads %02x", k ? "new core" : "old code", rd(0xa0000 + 0x2345, 1));
+        }
+        BOTH(crtc(0x35, 0); seq(0x04, 0x0e); crtc(0x3a, a));
+        run_frames(1);
+    }
+
+    /* The Bt485's pixel port at 4 bits a pixel, 8:1: 64 pixels a character; CR1 bit 7 swaps the two of
+       a byte. The pixel clock is the clock chip's. */
+    if (s3->ramdac_type == BT48X) {
+        set_dac(8);
+        set_timing(10, 40, 0);
+        for (int swap = 0; swap < 2; swap++) {
+            int bad = 0;
+
+            dac_rs(8, swap ? 0xe0 : 0x60);
+            run_frames(2);
+            CHECK(c->act_w == 640, "Bt485 4 bpp: %d wide", c->act_w);
+            CHECK(fabs(c->dot_clock - 25175000.0) < 1.0, "Bt485 4 bpp: %.0f Hz, not the clock chip's 25175000", c->dot_clock);
+            for (int y = 0; y < 64; y++)
+                for (int x = 0; x < 640; x++) {
+                    const uint8_t  b = sv->vram[y * 320 + (x >> 1)];
+                    const uint32_t e = pal(((x ^ swap) & 1) ? (b & 0x0f) : (b >> 4));
+
+                    if ((pixel(x, y) != e) && !bad++)
+                        CHECK(0, "Bt485 4 bpp, swap %d, at %d,%d: %06x not %06x", swap, x, y, pixel(x, y), e);
+                }
+            checks++;
+        }
+        set_dac(8);
+        set_timing(40, 40, 0);
+        run_frames(1);
+    }
+
+    /* CR32 bit 6 in the VGA's modes: the picture stays in the 256 KB it starts in, in doubleword, byte
+       and word mode; clear, it goes on past them. */
+    if (sv->vram_max >= (512 << 10)) {
+        const uint8_t a = crtc_in(0x3a);
+        const uint8_t r = crtc_in(0x31);
+
+        crtc(0x3a, a & ~0x10);
+        crtc(0x31, r & ~0x38);
+        attr(0x10, 0x41);
+        for (int page = 0; page < 2; page++) {
+            for (int m = 0; m < 3; m++) {
+                for (int on = 0; on < 2; on++) {
+                    uint32_t e;
+
+                    crtc(0x31, (r & ~0x38) | (page << 4));
+                    crtc(0x14, (m == 0) ? 0x40 : 0x00);
+                    crtc(0x17, (m == 2) ? 0xa3 : 0xe3);
+                    crtc(0x32, on ? 0x40 : 0x00);
+                    crtc(0x0c, (m == 2) ? 0x7f : 0xff);
+                    crtc(0x0d, 0xf0);
+                    /* The 16th character is the first past the end of the 64 K addresses (word mode
+                       counts them in twos, and has the counter's bit 15 in bit 0). */
+                    e = (((uint32_t) page << ((m == 2) ? 17 : 16)) + (on ? 0 : 0x10000) + (m == 2)) & ((sv->vram_max >> 2) - 1);
+                    memset(sv->vram, 0, sv->vram_max);
+                    memset(&sv->vram[e << 2], 0x3f, 4);
+                    vgacore_invalidate(sv);
+                    run_frames(2);
+                    CHECK((pixel(16 * 8, 0) == pal(0x3f)) && (pixel(15 * 8, 0) == pal(0)) && (pixel(18 * 8, 0) == pal(0)),
+                          "CR32 bit 6 = %d, page %d, mode %d: %06x %06x %06x", on, page, m, pixel(15 * 8, 0), pixel(16 * 8, 0), pixel(18 * 8, 0));
+                }
+            }
+        }
+        /* Not in the enhanced memory map, nor in the enhanced modes. */
+        crtc(0x32, 0x40);
+        crtc(0x31, r | 0x08);
+        run_frames(1);
+        CHECK(!c->ext.ma_wrap, "CR32 bit 6 with CR31 bit 3: wraps");
+        crtc(0x31, r & ~0x38);
+        crtc(0x3a, a);
+        run_frames(1);
+        CHECK(!c->ext.ma_wrap, "CR32 bit 6 with CR3A bit 4: wraps");
+        fill_vram();
+        enh_on();
+        crtc(0x31, r);
+        set_timing(40, 40, 0);
+        run_frames(1);
+    }
+}
+
 /* The vertical retrace interrupt on the PCI boards: CR32 bit 4 with CR11 bits 4-5. */
 static void
 test_irq(void)
@@ -1886,6 +2078,36 @@ test_irq(void)
     CHECK(s3->irq_state == (s3->pci ? 1 : 0), "CR32 bit 4 set again: INTA %d", s3->irq_state);
     crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x20);
     crtc(0x32, 0x00);
+
+    /* The enhanced mode's way: 42E8h bits 8-11 enable, a 1 in bits 0-3 clears (Vision864 book p. 18-2). MM8504 is
+       the same register: what one way enables, the other shows and disables. */
+    if (s3->pci) {
+        aout_w(0x42e8, 0x000f);
+        run_frames(2);
+        CHECK(!s3->irq_state, "42E8h, all disabled: INTA %d", s3->irq_state);
+        aout_w(0x42e8, 0x010f);
+        CHECK(!s3->irq_state, "42E8h, VSY enabled and cleared: INTA %d", s3->irq_state);
+        run_frames(2);
+        CHECK(s3->irq_state, "42E8h bit 8: no INTA at the retrace");
+        aout_w(0x42e8, 0x0101);
+        CHECK(!s3->irq_state, "42E8h bit 0 left INTA %d", s3->irq_state);
+        run_frames(2);
+        aout_w(0x42e8, 0x0000);
+        CHECK(!s3->irq_state, "42E8h bit 8 clear left INTA %d", s3->irq_state);
+        if (s3->chip >= S3_VISION964) {
+            const uint8_t cr53 = crtc_in(0x53);
+
+            crtc(0x53, cr53 | 0x08);
+            s3_accel_write_l(0x8504, 0x010f, s3);
+            CHECK(s3_accel_in(0x42e9, s3) == 0x01, "MM8504 enables, 42E9h reads %02x", s3_accel_in(0x42e9, s3));
+            aout_w(0x42e8, 0x000f);
+            CHECK(s3_accel_read(0x8505, s3) == 0x00, "42E8h disables, MM8505 reads %02x", s3_accel_read(0x8505, s3));
+            run_frames(2);
+            CHECK(!s3->irq_state, "MM8504 enabled, 42E8h disabled: INTA %d", s3->irq_state);
+            crtc(0x53, cr53);
+        }
+        aout_w(0x42e8, 0x000f);
+    }
 }
 
 /* The 911 to 805i's interrupt with the board's jumper closed: IRQ 9, from the retrace interrupt
@@ -2535,6 +2757,124 @@ test_regs(void)
     setup_regs(); /* the palette the pictures are drawn with */
 }
 
+/* The secondary stream over a VGA mode (CR67 bits 3-2 = 01), in mode 13h's shape: the window counts dots from the
+   picture's first (1, 1), its lines change at the end of a VGA row (measured on a Trio64V+ by 86Box), and the colour key
+   takes the 6-bit palette widened with zeros. On both cores: the old code's renderer doesn't run here, so its window is drawn line by line over the picture. */
+static uint32_t old_lines[32][320 + 8];
+static uint32_t new_lines[32][320];
+
+static uint32_t
+vga_bg_want(int x, int y)
+{
+    return sv->pallook[sv->vram[(y >> 1) * 320 + (x >> 1)]] & 0xffffff;
+}
+
+static void
+vga_bg_draw_old(void)
+{
+    svga_t   *o = &twin->svga;
+    bitmap_t *t = o->monitor->target_buffer;
+
+    /* The two share a bitmap: keep the new core's picture first. */
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 320; x++)
+            new_lines[y][x] = pixel(x, y);
+    o->overlay_latch = o->overlay;
+    for (int y = 0; y < 32; y++) {
+        uint32_t *l = (uint32_t *) t->line[y + o->y_add] + o->x_add;
+
+        for (int x = 0; x < 320; x++)
+            l[x] = vga_bg_want(x, y);
+        if (o->overlay.ena && (y >= o->overlay.y) && (y < (o->overlay.y + o->overlay.cur_ysize)))
+            s3_trio64v_overlay_draw(o, y + o->y_add);
+        memcpy(old_lines[y], l, 320 * 4);
+    }
+}
+
+static void
+test_streams_vga(void)
+{
+    const uint32_t ov = 0x100000;
+
+    if (s3->chip < S3_TRIO64V)
+        return;
+    BOTH(set_dac(8); crtc(0x3a, crtc_in(0x3a) & ~0x10); crtc(0x31, crtc_in(0x31) & ~0x38); seq(0x04, 0x0e);
+         set_timing(40, 40, 0); gdc(5, 0x40); gdc(6, 0x05); attr(0x10, 0x41); crtc(0x14, 0x40); crtc(0x17, 0xa3); crtc(0x09, 0x41);
+         crtc(0x67, 0x04);
+         streams_w(0x8190, 7u << 24); streams_w(0x8198, (16u << 16) | 16u);
+         streams_w(0x81cc, 0); streams_w(0x81d0, ov); streams_w(0x81d8, 256);
+         streams_w(0x81f0, (9u << 16) | 9u); /* the primary stream's place has no part in it */
+         streams_w(0x81f8, ((40u + 1) << 16) | (8u + 1)); streams_w(0x81fc, ((64u - 1) << 16) | 16u);
+         streams_w(0x8184, 0); streams_w(0x81a0, 0));
+    /* Scale 1 and 2 (K1 = 1, K2 = -1, from -3: a step on every second line), from an even and from an odd line. */
+    for (int k = 0; k < 4; k++) {
+        const int two = k & 1;
+        const int y0  = 8 + (k >> 1);
+
+        BOTH(streams_w(0x81f8, ((40u + 1) << 16) | (uint32_t) (y0 + 1));
+             streams_w(0x81e0, 1); streams_w(0x81e4, two ? 0x7ff : 1); streams_w(0x81e8, two ? 0xffd : 0));
+        run_frames(3);
+        memcpy(twin->svga.vram, sv->vram, sv->vram_max);
+        vga_bg_draw_old();
+        for (int old = 0; old < 2; old++) {
+            int bad  = 0;
+            int src  = 0;
+            int acc  = two ? -3 : 0;
+
+            CHECK((old ? &twin->svga : sv)->overlay.ena, "window over a VGA mode (old %d): off", old);
+            for (int y = 0; y < 32; y++) {
+                const int in = (y >= y0) && (y < (y0 + 16));
+
+                for (int x = 0; x < 320; x++) {
+                    const uint32_t e   = (in && (x >= 40) && (x < 104)) ? want(32, ov + src * 256 + (x - 40) * 4) : vga_bg_want(x, y);
+                    const uint32_t g   = old ? (old_lines[y][x] & 0xffffff) : new_lines[y][x];
+
+                    if ((g != e) && !bad++)
+                        CHECK(0, "window over mode 13h (old %d, scale %d, line %d) at %d,%d: %06x not %06x", old, two + 1, y0, x, y, g, e);
+                }
+                if (in) {
+                    acc += 2;
+                    if (acc >= 0) {
+                        acc += two ? -4 : 0;
+                        if (y & 1)
+                            src++;
+                    }
+                }
+            }
+            checks++;
+        }
+    }
+    /* The colour key (mode 101): only where the VGA's pixel is the key, a 6-bit palette entry widened with zeros. */
+    {
+        const uint8_t  kc  = sv->vram[(8 >> 1) * 320 + (44 >> 1)];
+        const uint32_t key = (sv->vgapal[kc].r << 18) | (sv->vgapal[kc].g << 10) | (sv->vgapal[kc].b << 2);
+
+        BOTH(streams_w(0x81f8, ((40u + 1) << 16) | (8u + 1)); streams_w(0x81e0, 1); streams_w(0x81e4, 1); streams_w(0x81e8, 0);
+             streams_w(0x8184, (1u << 28) | (7u << 24) | key); streams_w(0x81a0, 5u << 24));
+        run_frames(3);
+        vga_bg_draw_old();
+        for (int old = 0; old < 2; old++) {
+            int bad = 0;
+            int hit = 0;
+
+            for (int y = 8; y < 24; y++)
+                for (int x = 40; x < 104; x++) {
+                    const uint32_t v = vga_bg_want(x, y);
+                    const uint32_t e = (v == (sv->pallook[kc] & 0xffffff)) ? want(32, ov + ((y - 8) >> 1) * 256 + (x - 40) * 4) : v;
+                    const uint32_t g = old ? (old_lines[y][x] & 0xffffff) : new_lines[y][x];
+
+                    hit += (v == (sv->pallook[kc] & 0xffffff));
+                    if ((g != e) && !bad++)
+                        CHECK(0, "keyed window over mode 13h (old %d) at %d,%d: %06x not %06x", old, x, y, g, e);
+                }
+            CHECK(hit, "keyed window over mode 13h: no pixel of the key's colour");
+        }
+    }
+    BOTH(streams_w(0x8184, 0); streams_w(0x81a0, 0); crtc(0x67, 0x00));
+    run_frames(2);
+    CHECK(!sv->overlay.ena && !twin->svga.overlay.ena, "CR67 = 00: the window stays");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2583,14 +2923,17 @@ main(int argc, char **argv)
             test_mode8();
             test_formats();
             test_order();
+            test_mode12();
             test_dual_edge();
             test_crtc();
             test_ext();
+            test_vga_port();
             test_cursor();
             test_dac_cursor();
             test_irq();
             test_ram_enable();
             test_streams();
+            test_streams_vga();
             test_engine_yuv();
             test_vga();
         }

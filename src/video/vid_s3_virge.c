@@ -876,6 +876,23 @@ s3_virge_mx_paired(uint8_t reg)
     }
 }
 
+/* A non-zero CR6A selects the CPU bank and overrides the older CR35 bits 3-0 and
+   CR51 bits 3-2 fields. With CR6A at zero, the older fields are in effect. */
+static void
+s3_virge_update_bank(virge_t *virge, int chain4)
+{
+    svga_t *svga = &virge->svga;
+
+    virge->bank = svga->crtc[0x6a] & 0x7f;
+    if (!virge->bank)
+        virge->bank = (svga->crtc[0x35] & 0x0f) | ((svga->crtc[0x51] & 0x0c) << 2);
+
+    if (chain4)
+        svga->write_bank = svga->read_bank = virge->bank << 16;
+    else
+        svga->write_bank = svga->read_bank = virge->bank << 14;
+}
+
 static void
 s3_virge_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -915,10 +932,7 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             }
             if (svga->seqaddr == 4) { /*Chain-4 - update banking*/
-                if (val & 8)
-                    svga->write_bank = svga->read_bank = virge->bank << 16;
-                else
-                    svga->write_bank = svga->read_bank = virge->bank << 14;
+                s3_virge_update_bank(virge, val & 8);
             } else if (svga->seqaddr == 0x08) {
                 svga->seqregs[svga->seqaddr] = val & 0x0f;
                 return;
@@ -998,27 +1012,12 @@ s3_virge_out(uint16_t addr, uint8_t val, void *priv)
                     virge->ma_ext = val & 0x1f;
                     break;
 
-                case 0x35:
-                    virge->bank = (virge->bank & 0x70) | (val & 0xf);
-                    if (svga->chain4)
-                        svga->write_bank = svga->read_bank = virge->bank << 16;
-                    else
-                        svga->write_bank = svga->read_bank = virge->bank << 14;
-                    break;
                 case 0x51:
-                    virge->bank = (virge->bank & 0x4f) | ((val & 0xc) << 2);
-                    if (svga->chain4)
-                        svga->write_bank = svga->read_bank = virge->bank << 16;
-                    else
-                        svga->write_bank = svga->read_bank = virge->bank << 14;
                     virge->ma_ext = (virge->ma_ext & ~0xc) | ((val & 3) << 2);
-                    break;
+                    fallthrough;
+                case 0x35:
                 case 0x6a:
-                    virge->bank = val;
-                    if (svga->chain4)
-                        svga->write_bank = svga->read_bank = virge->bank << 16;
-                    else
-                        svga->write_bank = svga->read_bank = virge->bank << 14;
+                    s3_virge_update_bank(virge, svga->chain4);
                     break;
 
                 case 0x3a:
@@ -1271,15 +1270,12 @@ s3_virge_in(uint16_t addr, void *priv)
                 case 0x33:
                     ret = (svga->crtc[0x33] | 0x04);
                     break;
-                case 0x35:
-                    ret = (svga->crtc[0x35] & 0xf0) | (virge->bank & 0xf);
-                    break;
                 case 0x45:
                     virge->hwc_col_stack_pos = 0;
                     ret                      = svga->crtc[0x45];
                     break;
                 case 0x51:
-                    ret = (svga->crtc[0x51] & 0xf0) | ((virge->bank >> 2) & 0xc) | ((virge->ma_ext >> 2) & 3);
+                    ret = (svga->crtc[0x51] & 0xfc) | ((virge->ma_ext >> 2) & 3);
                     break;
                 case 0x5c: /* General Output Port Register */
                     ret = svga->crtc[svga->crtcreg] & 0xa0;
@@ -1296,9 +1292,6 @@ s3_virge_in(uint16_t addr, void *priv)
                     break;
                 case 0x69:
                     ret = virge->ma_ext;
-                    break;
-                case 0x6a:
-                    ret = virge->bank;
                     break;
 
                 case 0xaa: /* DDC */
@@ -8091,6 +8084,10 @@ s3_virge_core_timing(svga_t *svga)
 
     /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say. */
     c->ext.dword = !!(cr[0x31] & 0x08);
+    /* CR32 bit 6 in the VGA's own modes: the picture stays in the 256 KB it starts in (ViRGE book, VGA
+       FXPG), as on IBM's VGA. */
+    if ((cr[0x32] & 0x40) && !pix && !(cr[0x31] & 0x08))
+        c->ext.ma_wrap = 2;
     /* CR42 bit 5: interlaced. */
     c->ext.ilace = !!(cr[0x42] & 0x20);
     /* The linear aperture (CR58 bit 4, MM850C bit 4) is a plain array of bytes, as the old

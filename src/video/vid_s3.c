@@ -542,6 +542,7 @@ typedef struct s3_t {
         int    den;
         int    hmul; /* the core's ext: dots a character clock / 8 */
         int    pix8;
+        int    pix4p; /* ext.pix4p: the DAC splits the bytes of its pixel port in two (the Bt485's 4 bpp) */
         int    skip; /* dots a pixel lasts (byte-a-dot paths) */
         int    rgb;  /* ext.hicolor_rgb */
         double mul;  /* the dot rate over the CRTC clock */
@@ -2869,7 +2870,7 @@ s3_lpb_frame_end(s3_t *s3)
         lpb->r.pending_sel      = 0;
     } else if (s3->streams.buffer_ctrl & 0x40)
         s3->streams.buffer_ctrl ^= 0x10;
-    if ((svga->crtc[0x67] & 0x0c) == 0x0c)
+    if (svga->crtc[0x67] & 0x04) /* over a VGA mode (01b) or the primary stream (11b) */
         svga->overlay.addr = s3_sec_addr(s3);
     s3_fullchange(s3);
 
@@ -3673,6 +3674,38 @@ s3_trio64v_render_pri_stretch(svga_t *svga)
     s3_trio64v_pri_stretch_line(s3, &target->line[y][svga->x_add], addr, MIN(svga->hdisp, target->w - svga->x_add));
 }
 
+/* CR67 bits 3-2 = 01: the secondary stream over the VGA's (or the enhanced modes') own picture, which is the primary
+   stream then. From 86Box. */
+static int
+s3_trio64v_vga_bg(const s3_t *s3)
+{
+    return (s3->svga.crtc[0x67] & 0x0c) == 0x04;
+}
+
+/* Displayed lines a row of a VGA mode lasts (the double scan of modes 13h and the like). */
+static int
+s3_trio64v_vga_line_rep(const s3_t *s3)
+{
+    const svga_t *svga = &s3->svga;
+
+    return ((svga->crtc[9] & 0x80) ? 2 : 1) * ((svga->gdcreg[6] & 1) ? ((svga->crtc[9] & 0x1f) + 1) : 1);
+}
+
+/* Colour key against a VGA background pixel: the key is an RGB 8.8.8 value compared to the given number of bits. The
+   pixel is a 6-bit palette entry widened with zeros, as for an 8 bpp primary stream (measured on a Trio64V+, by 86Box),
+   so leave out the two bits the palette conversion filled in. */
+static bool
+s3_trio64v_colorkey_vga(const s3_t *s3, uint32_t pixel)
+{
+    const uint32_t key   = s3->streams.chroma_ctrl;
+    const uint32_t shift = ((key >> 24) & 7) ^ 7;
+    const uint32_t mask  = ((0xffu >> shift) << shift) * 0x010101u;
+
+    if (!s3->color_key_enabled || !(key & (1 << 28)))
+        return true;
+    return (((pixel & 0xfcfcfc) ^ key) & mask) == 0;
+}
+
 static bool
 s3_trio64v_colorkey(s3_t* s3, uint32_t x, uint32_t y)
 {
@@ -3907,9 +3940,11 @@ static void
 s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right)
 {
     s3_t     *s3 = (s3_t *) svga->priv;
+    /* Over a VGA mode the window counts from the picture's first pixel and line (1, 1). */
+    const int vga_bg = s3_trio64v_vga_bg(s3);
     /* Both start registers hold X + 1 (DB018 MM81F0/MM81F8), so their difference is the screen position. */
-    const int offset = s3->streams.sec_x - s3->streams.pri_x;
-    const int pri_w  = s3->streams.pri_w;
+    const int offset = s3->streams.sec_x - (vga_bg ? 1 : s3->streams.pri_x);
+    const int pri_w  = vga_bg ? (right - 1) : s3->streams.pri_w;
     const int mode   = (s3->streams.blend_ctrl >> 24) & 7;
     const int kp     = (s3->streams.blend_ctrl >> 10) & 7;
     const int ks     = (s3->streams.blend_ctrl >> 2) & 7;
@@ -3969,7 +4004,7 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right
                         line[pos] = sec;
                     break;
                 case 0b101: /* Colour key on the primary stream */
-                    if (s3_trio64v_colorkey(s3, pos, y))
+                    if (vga_bg ? s3_trio64v_colorkey_vga(s3, line[pos]) : s3_trio64v_colorkey(s3, pos, y))
                         line[pos] = sec;
                     break;
                 default: /* 000: opaque, the key is only compared in 101 and 110 (DB018 10.3.3) */
@@ -3979,11 +4014,14 @@ s3_trio64v_overlay_line(svga_t *svga, uint32_t *line, int y, int left, int right
         }
     }
 
-    /* From the initial value -(H1-1): add 2 K1, then on >= 0 add 2 (K2 - K1) and go to the next source line. */
+    /* From the initial value -(H1-1): add 2 K1, then on >= 0 add 2 (K2 - K1) and go to the next source line. Over a VGA
+       mode a source line lasts until the end of a VGA row: a step on another scan line of the row is lost (measured on a
+       Trio64V+ in mode 13h, by 86Box). */
     svga->overlay_latch.v_acc += 2 * s3->streams.k1_vert_scale;
     if (svga->overlay_latch.v_acc >= 0) {
         svga->overlay_latch.v_acc += 2 * (s3->streams.k2_vert_scale - s3->streams.k1_vert_scale);
-        svga->overlay_latch.addr += s3->streams.sec_stride;
+        if (!vga_bg || (((y + 1) % s3_trio64v_vga_line_rep(s3)) == 0))
+            svga->overlay_latch.addr += s3->streams.sec_stride;
     }
 }
 
@@ -4235,9 +4273,11 @@ s3_set_banks(s3_t *s3)
    computed here, in one place. On the chips with CR6A (Vision864/868/964/968 and
    the Trio family, everything >= S3_VISION964 in the enum) a non-zero CR6A field
    holds CPU base address bits and takes priority over the CR35 bits 3-0 / CR51
-   bits 3-2 fields: bits 6-0 (0x7F) on Vision964/968, bits 5-0 (0x3F) on
-   Vision864/868 and the Trios. CR31 bit 0 = 0 disables the bank registers on
-   these chips, in enhanced mode (CR31 bit 3) as well as in normal VGA mode. */
+   bits 3-2 fields: bits 6-0 (0x7F) on Visionx64/x68, bits 5-0 (0x3F) on
+   the Trios. CR31 bit 0 = 0 disables the bank registers on thse chips
+   in enhanced mode (CR31 bit 3) as well as in normal VGA mode. */
+/* The S3 Vision864 databook shows only bits 5-0 used for the CPU base address but
+   several drivers do make use of bit 6 when checking video memory on 864/868 */
 static void
 s3_update_bank(s3_t *s3)
 {
@@ -4252,11 +4292,9 @@ s3_update_bank(s3_t *s3)
                 bank = (svga->crtc[0x35] & 0x0f) | ((svga->crtc[0x51] & 0x0c) << 2);
         }
     } else if (s3->chip >= S3_VISION964) {
-        const uint8_t cr6a_mask = ((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868)) ? 0x3f : 0x7f;
-
         if (svga->crtc[0x31] & 0x01) {
-            if (svga->crtc[0x6a] & cr6a_mask)
-                bank = svga->crtc[0x6a] & cr6a_mask;
+            if (svga->crtc[0x6a] & 0x7f)
+                bank = svga->crtc[0x6a] & 0x7f;
             else
                 bank = (svga->crtc[0x35] & 0x0f) | ((svga->crtc[0x51] & 0x0c) << 2);
         }
@@ -4387,6 +4425,41 @@ s3_vga_in(s3_t *s3, uint16_t addr)
     return vgacore_in(addr, svga);
 }
 
+/* Colour mode 12 of the Trio32 and Trio64V+: packed 24 bits a pixel over 3 DCLKs, with SRB bits 7-3 = 01111 and CR67
+   bits 7-4 = 0 (Trio64 book p.14-10, Trio64V+ book pp.8-3 and 16-11). ELSA's Winner 1000Trio/V BIOS uses it for
+   112h. */
+static int
+s3_trio_mode12(const s3_t *s3)
+{
+    return ((s3->chip == S3_TRIO32) || (s3->chip == S3_TRIO64V)) && ((s3->svga.seqregs[0x0b] & 0xf8) == 0x78) &&
+           !(s3->svga.crtc[0x67] & 0xf0);
+}
+
+/* The Trios' colour mode: CR67 bits 7-4, and SRB for mode 12. */
+static void
+s3_trio_bpp(s3_t *s3)
+{
+    svga_t *svga = &s3->svga;
+
+    switch (svga->crtc[0x67] >> 4) {
+        case 3:
+            svga->bpp = 15;
+            break;
+        case 5:
+            svga->bpp = 16;
+            break;
+        case 7:
+            svga->bpp = 24;
+            break;
+        case 13:
+            svga->bpp = 32;
+            break;
+        default:
+            svga->bpp = s3_trio_mode12(s3) ? 24 : 8;
+            break;
+    }
+}
+
 static void
 s3_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -4494,6 +4567,11 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
             } else if (s3->chip >= S3_VISION964) {
                 if (svga->seqaddr == 8) {
                     svga->seqregs[8] = val & 0x0f;
+                    return;
+                } else if ((svga->seqaddr == 0x0b) && (s3->chip >= S3_TRIO32)) {
+                    svga->seqregs[0x0b] = val;
+                    s3_trio_bpp(s3);
+                    svga_recalctimings(svga);
                     return;
                 } else if ((svga->seqaddr == 0xd) && (svga->seqregs[8] == 0x06)) {
                     svga->seqregs[0xd] = val;
@@ -4824,13 +4902,9 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
                     s3_log("[%04X:%08X]: Write CRTC%02x=%02x.\n", CS, cpu_state.pc, svga->crtcreg, svga->crtc[svga->crtcreg]);
                     if (s3->chip == S3_86C928) {
                         if (s3->ramdac_type == BT48X) {
-                            if (val & 0x28) {
-                                svga->hwcursor_draw     = NULL;
-                                svga->dac_hwcursor_draw = bt48x_hwcursor_draw;
-                            } else {
-                                svga->hwcursor_draw     = s3_hwcursor_draw;
-                                svga->dac_hwcursor_draw = NULL;
-                            }
+                            /* Beige: the Bt485's own pointer goes by its CR2 bits 1-0 alone; CR55 bit 5 only sends
+                               the S3's to its pins. S3's Windows driver uses the DAC's in 16 colours with CR55 = 0. */
+                            svga->hwcursor_draw = (val & 0x28) ? NULL : s3_hwcursor_draw;
                         }
                     }
                     break;
@@ -4869,23 +4943,7 @@ s3_out(uint16_t addr, uint8_t val, void *priv)
 
                 case 0x67:
                     if (s3->chip >= S3_TRIO32) {
-                        switch (val >> 4) {
-                            case 3:
-                                svga->bpp = 15;
-                                break;
-                            case 5:
-                                svga->bpp = 16;
-                                break;
-                            case 7:
-                                svga->bpp = 24;
-                                break;
-                            case 13:
-                                svga->bpp = 32;
-                                break;
-                            default:
-                                svga->bpp = 8;
-                                break;
-                        }
+                        s3_trio_bpp(s3);
                     } else if (s3->chip == S3_VISION864) {
                         switch (val >> 4) {
                             case 2:
@@ -6143,12 +6201,12 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                         case SC1502X: /*SC15025 RAMDAC*/
                             if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
                                 if (svga->dots_per_clock == 16) {
-                                    svga->dots_per_clock >>= 1;
-                                    svga->hdisp = (svga->hdisp << 1) / 3;
-                                    svga->dots_per_clock = (svga->dots_per_clock << 1) / 3;
-                                    svga->clock = (svga->clock * 4.0) / 3.0;
-                                    if (svga->hdisp == 640)
-                                        s3->width = 640;
+                                    /* CR43 bit 7 has doubled the width already (ELSA's 112h on the
+                                       Winner 1000: 640 packed 24-bit pixels, 60 Hz, 2048 bytes a line, so
+                                       CR50's engine width stays). */
+                                    svga->hdisp /= 3;
+                                    svga->dots_per_clock /= 3;
+                                    svga->clock *= 2.0;
                                 }
                             } else if (svga->getclock == av9194_getclock) { /*AV9194 clock chip*/
                                 svga->hdisp = (svga->hdisp << 1) / 3;
@@ -6198,7 +6256,10 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                 case S3_TRIO64:
                 case S3_TRIO32:
                     svga->hdisp /= 3;
-                    svga->dots_per_clock /= 3;
+                    if (!s3_trio_mode12(s3))
+                        svga->dots_per_clock /= 3;
+                    else if (svga->crtc[0x43] & 0x80) /* a line still takes its character clocks of 8 or 16 DCLKs */
+                        svga->clock *= 2.0;
                     break;
 
                 default:
@@ -6365,6 +6426,7 @@ s3_recalctimings(svga_t *svga)
     s3_t *s3 = (s3_t *) svga->priv;
     int clk_sel = (svga->miscout >> 2) & 3;
     int enhanced_8bpp_modes = 0x00;
+    int twice               = 0;
 
     svga->hdisp = svga->hdisp_old;
 
@@ -6372,6 +6434,14 @@ s3_recalctimings(svga_t *svga)
         /* In this mode, the dots per clock are always 8 or 16, never 9 or 18. */
         if (!svga->scrblank && svga->attr_palette_enable)
             svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
+        /* Beige: CR43 bit 7 doubles the horizontal parameters here too (the ELSA 928's 800x600x16 and
+           Windows' 1024x768x16); s3_enh_pixels() makes up for it itself in the enhanced modes. */
+        if (!svga->scrblank && svga->attr_palette_enable && (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) &&
+            !(svga->crtc[0x3a] & 0x10)) {
+            svga->dots_per_clock <<= 1;
+            svga->hdisp <<= 1;
+            twice = 1;
+        }
     } else {
         if (!svga->scrblank && svga->attr_palette_enable && (svga->crtc[0x43] & 0x80)) {
             /* TODO: In case of bug reports, disable 9-dots-wide character clocks in graphics modes. */
@@ -6448,6 +6518,8 @@ s3_recalctimings(svga_t *svga)
      * fallback while a mode change selects such an input. */
     if (dot_clock > 0.0)
         svga->clock = (cpuclock * (double) (1ULL << 32)) / dot_clock;
+    if (twice) /* 16 dots a character: the line takes twice as long */
+        svga->clock *= 2.0;
     if (s3_dclk_div2(s3))
         svga->clock *= 2.0;
 
@@ -6490,6 +6562,10 @@ s3_recalctimings(svga_t *svga)
         svga->hblank_end_val = last_char;
 
     svga->packed_4bpp = s3_accel_packed4(s3);
+    /* Beige: packed 16 colours take the CPU's bytes in chain 4 whatever SR04 says, as the modes of
+       s3_enh_pixels() do: Windows' VDD leaves SR04 bit 3 clear after a DOS box. */
+    if (svga->packed_4bpp && (s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I))
+        svga->chain4 |= 0x08;
 
     if (enhanced_8bpp_modes) {
         s3_enh_pixels(s3, svga, clk_sel);
@@ -6686,6 +6762,15 @@ s3_trio64v_recalctimings(svga_t *svga)
                     break;
                 case 24:
                     svga->render = svga_render_24bpp_highres;
+                    if (s3_trio_mode12(s3)) {
+                        /* Three DCLKs a pixel; CR43 bit 7 doubles the counts (ELSA's 112h). The
+                           line still takes its character clocks of 8 or 16 DCLKs. */
+                        svga->hdisp          = (svga->hdisp_time * ((svga->crtc[0x43] & 0x80) ? 16 : 8)) / 3;
+                        svga->dots_per_clock = (svga->crtc[0x43] & 0x80) ? 16 : 8;
+                        if (svga->crtc[0x43] & 0x80)
+                            svga->clock *= 2.0;
+                        break;
+                    }
                     svga->hdisp /= 3;
                     svga->dots_per_clock /= 3;
                     break;
@@ -6773,6 +6858,17 @@ s3_trio64v_recalctimings(svga_t *svga)
         svga->render = svga_render_2bpp_s3_lowres;
     else if (svga->render == svga_render_2bpp_highres)
         svga->render = svga_render_2bpp_s3_highres;
+
+    if (s3_trio64v_vga_bg(s3)) {
+        svga->overlay.x         = s3->streams.sec_x - 1;
+        svga->overlay.y         = s3->streams.sec_y - 1;
+        svga->overlay.cur_ysize = s3->streams.sec_h;
+        svga->overlay.addr      = s3_sec_addr(s3);
+        svga->overlay.h_acc     = s3->streams.dda_horiz_accumulator;
+        svga->overlay.v_acc     = s3->streams.dda_vert_accumulator;
+        svga->overlay.ena       = (svga->overlay.x >= 0) && (svga->overlay.y >= 0) && s3_trio64v_secondary_shown(s3);
+    } else if ((svga->crtc[0x67] & 0x0c) != 0x0c)
+        svga->overlay.ena = 0;
 }
 
 /* ---------------------------------------------------------------------------
@@ -6789,6 +6885,7 @@ s3_trio64v_recalctimings(svga_t *svga)
 
 static void      s3_core_overlay_setup(s3_t *s3);
 static uint32_t *s3_core_dot(svga_t *svga, int d);
+static int       s3_core_dpp(const s3_t *s3);
 
 static int
 s3_core_bytes(int bpp)
@@ -6831,10 +6928,13 @@ s3_core_format(s3_t *s3, double dclk, int clk_sel)
 {
     svga_t      *svga  = &s3->svga;
     const int    enh   = s3_core_enh(s3);
-    const int    dbl   = (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) && !(svga->crtc[0x33] & 0x20);
-    const int    base  = dbl ? 16 : 8;
     const int    mux   = (s3->chip == S3_VISION964) || (s3->chip == S3_VISION968) || (s3->ramdac_type == BT48X) ||
                          (s3->ramdac_type == IBM_RGB) || (s3->ramdac_type == TVP3026);
+    /* CR43 bit 7 doubles the horizontal counts; CR33 bit 5 only picks the blanking and has no part in
+       it (the books). s3_enh_pixels()'s table counts the ELSA 928's 640x480x256, which sets both,
+       without the doubling and makes up for it. */
+    const int    dbl   = (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) && !(enh && mux && (svga->crtc[0x33] & 0x20));
+    const int    base  = dbl ? 16 : 8;
     int          hd    = svga->crtc[0x01] + 1;
     const int    sv_hdisp = svga->hdisp;
     const int    sv_dpc   = svga->dots_per_clock;
@@ -6942,6 +7042,20 @@ s3_core_format(s3_t *s3, double dclk, int clk_sel)
             s3->fmt.mul = (s3->fmt.pix8 == 3) ? ((double) s3->fmt.hmul * 8.0 / (double) base) / k : 1.0 / k;
     }
 
+    if ((s3->ramdac_type == BT48X) && (enh || s3_accel_packed4(s3)) && ((n = bt48x_port4(svga->ramdac)) != 0)) {
+        /* The Bt485's 4 bits a pixel, 8:1: 32 bits a load clock and eight of those a character, as at
+           8 bpp 4:1, so 64 pixels; the pixel clock is the clock chip's, or twice that with the DAC's
+           doubler (the ELSA 928's 1024x768x256). No BIOS or driver found so far uses it: S3's Windows
+           driver leaves 16 colours on the VGA port. */
+        s3->fmt.bpp   = 8;
+        s3->fmt.pix8  = 0;
+        s3->fmt.pix4p = n + 1;
+        s3->fmt.skip  = 0;
+        s3->fmt.cut   = 0;
+        s3->fmt.hmul  = 8;
+        s3->fmt.mul   = bt48x_clock_doubled(svga->ramdac) ? 2.0 : 1.0;
+    }
+
     svga->hdisp          = sv_hdisp;
     svga->dots_per_clock = sv_dpc;
     svga->chain4         = sv_c4;
@@ -7009,6 +7123,8 @@ s3_core_timing(svga_t *svga)
             c->hblank_start += 0x100;
         if (cr[0x5d] & 0x10)
             c->hsync_start += 0x100;
+        /* CR5D bit 5 makes the sync pulse longer (32 DCLKs, or the end's bit 5 on the Trios): nothing
+           a program can read and nothing the picture shows, which the blanking places. */
         if ((s3->chip >= S3_TRIO32) && (cr[0x5d] & 0x08)) {
             /* The Trios: CR5D bit 3 is the blanking end's bit 6 (the Trio64V2 book: "End
                Horizontal Blank ... programmed in CR5D_3, CR5_7 and CR3_4-0"). */
@@ -7018,7 +7134,7 @@ s3_core_timing(svga_t *svga)
             /* The 864/868 and 964/968: "EHB+64", the BLANK pulse 64 DCLKs longer (864 and 964
                books p.17-9; there is no bit 6 of the end). A character is 8 DCLKs, 16 with
                CR43 bit 7. */
-            c->ext.hblank_more = ((cr[0x43] & 0x80) && !(cr[0x33] & 0x20)) ? 4 : 8;
+            c->ext.hblank_more = (cr[0x43] & 0x80) ? 4 : 8;
         }
         if (cr[0x5e] & 0x01)
             c->vtotal += 0x400 * vmul;
@@ -7041,13 +7157,19 @@ s3_core_timing(svga_t *svga)
 
     /* CR31 bit 3: the enhanced memory map, doubleword addressing whatever CR14 and CR17 say. */
     c->ext.dword = !!(cr[0x31] & 0x08);
+    /* CR32 bit 6 in the VGA's own modes: past the end of the 256 KB the picture starts in, it goes on at
+       their beginning, as on IBM's VGA (Trio64 book p.15-4). Some BIOSes leave it set in high colour
+       modes of more than 256 KB. */
+    if ((cr[0x32] & 0x40) && !enh && !(cr[0x31] & 0x08))
+        c->ext.ma_wrap = 2;
 
     c->ext.ilace = s3->fmt.ilace;
     c->ext.hmul  = s3->fmt.hmul;
     /* svga->bpp stays the DAC's (or CR67's) own: a DAC tells it only when its mode changes. */
     if (enh) {
-        c->ext.pix8 = s3->fmt.pix8;
-        c->ext.gfx  = 1;
+        c->ext.pix8  = s3->fmt.pix8;
+        c->ext.pix4p = s3->fmt.pix4p;
+        c->ext.gfx   = 1;
         if (s3->fmt.bpp > 8)
             c->ext.hicolor = s3->fmt.bpp;
         c->ext.dot_skip = s3->fmt.skip;
@@ -7057,8 +7179,12 @@ s3_core_timing(svga_t *svga)
     } else if (s3_accel_packed4(s3)) {
         /* The accelerated 16-colour modes (Windows' 4 bpp drivers): two pixels a byte as the
            drawing engine packs them, the first in bits 4-7, to DAC entries 0-15. */
-        c->ext.pix4p = 2;
+        c->ext.pix4p = s3->fmt.pix4p ? s3->fmt.pix4p : 2;
         c->ext.gfx   = 1;
+        /* The CPU's bytes the same way as in the modes above: S3's Windows drivers write icons as
+           packed pixels through A0000h after a DOS box, where the VDD has left SR04 bit 3 clear. */
+        if ((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805I))
+            c->ext.chain4 = 1;
     } else if ((s3->chip <= S3_86C924) && (cr[0x31] & 0x08) && (s3->accel.advfunc_cntl & 0x01) && (svga->gdcreg[0x06] & 0x01)) {
         /* The 911/924's enhanced display without CR3A bit 4: a byte a dot. */
         c->ext.pix8 = 1;
@@ -7122,19 +7248,20 @@ s3_core_timing(svga_t *svga)
 static void
 s3_core_overlay_setup(s3_t *s3)
 {
-    svga_t *svga = &s3->svga;
+    svga_t   *svga = &s3->svga;
+    const int vga  = (s3->chip >= S3_TRIO64V) && s3_trio64v_vga_bg(s3);
 
-    if (!s3_core_streams(s3)) {
+    if (!s3_core_streams(s3) && !vga) {
         svga->overlay.ena = 0;
         return;
     }
-    svga->overlay.x         = s3->streams.sec_x - s3->streams.pri_x;
-    svga->overlay.y         = s3->streams.sec_y - s3->streams.pri_y;
+    svga->overlay.x         = s3->streams.sec_x - (vga ? 1 : s3->streams.pri_x);
+    svga->overlay.y         = s3->streams.sec_y - (vga ? 1 : s3->streams.pri_y);
     svga->overlay.cur_ysize = s3->streams.sec_h;
     svga->overlay.addr      = s3_sec_addr(s3);
     svga->overlay.h_acc     = s3->streams.dda_horiz_accumulator;
     svga->overlay.v_acc     = s3->streams.dda_vert_accumulator;
-    svga->overlay.ena       = (svga->overlay.x >= 0) && s3_trio64v_secondary_shown(s3);
+    svga->overlay.ena       = (svga->overlay.x >= 0) && (!vga || (svga->overlay.y >= 0)) && s3_trio64v_secondary_shown(s3);
 }
 
 /* Its line over the display (and a primary stream stretched by 2, which the core itself doesn't draw): on a line of its
@@ -7145,25 +7272,27 @@ s3_core_video(s3_t *s3, int line, int video)
     static uint32_t buf[2048 + 64];
     svga_t         *svga = &s3->svga;
     const vgacore_t *c   = (const vgacore_t *) svga->vgacore;
-    const int       w    = s3->streams.pri_w + 1;
+    const int       vga  = !s3_core_streams(s3);
+    const int       dpp  = vga ? s3_core_dpp(s3) : 1; /* a VGA mode's window counts DCLKs, a high colour one's pixels */
+    const int       w    = vga ? ((c->act_w * c->out_div) / dpp) : (s3->streams.pri_w + 1);
     const int       n    = (w < 2048) ? w : 2048;
 
     s3->ck_base = c->ext.fb_start;
-    if (s3_trio64v_pri_stretch(s3))
+    if (!vga && s3_trio64v_pri_stretch(s3))
         s3_trio64v_pri_stretch_line(s3, buf, c->ext.fb_start + (uint32_t) ((line + 1) >> 1) * s3->streams.pri_stride, n);
     else
         for (int x = 0; x < n; x++) {
-            const uint32_t *o = s3_core_dot(svga, x);
+            const uint32_t *o = s3_core_dot(svga, x * dpp);
 
             buf[x] = o ? *o : 0;
         }
     if (video)
         s3_trio64v_overlay_line(svga, buf, line, 0, n);
-    for (int x = 0; x < n; x++) {
+    for (int x = 0; x < (n * dpp); x++) {
         uint32_t *o = s3_core_dot(svga, x);
 
         if (o)
-            *o = buf[x] & 0xffffff;
+            *o = buf[x / dpp] & 0xffffff;
     }
 }
 
@@ -7357,7 +7486,7 @@ s3_core_pointer(svga_t *svga, int line, int draw)
     cursor = s3->shown.ena && (line >= s3->shown.y) && (row < 64);
     drow   = line - svga->dac_hwcursor_latch.y;
     dac    = s3->fmt.dac && svga->dac_hwcursor_latch.ena && (drow >= 0) && (drow < svga->dac_hwcursor_latch.cur_ysize);
-    video  = s3_core_streams(s3) && svga->overlay_latch.ena && (line >= svga->overlay_latch.y) &&
+    video  = (s3_core_streams(s3) || s3_trio64v_vga_bg(s3)) && svga->overlay_latch.ena && (line >= svga->overlay_latch.y) &&
              (line < (svga->overlay_latch.y + svga->overlay_latch.cur_ysize)); /* MM81FC: the height in lines */
     stretch = s3_core_streams(s3) && s3_trio64v_pri_stretch(s3);
     if (draw) {
@@ -7717,6 +7846,7 @@ s3_accel_out(uint16_t port, uint8_t val, void *priv)
             case 0x4149:
             case 0x42e9:
                 s3->accel.subsys_cntl = (s3->accel.subsys_cntl & 0xff) | (val << 8);
+                s3->subsys_cntl       = val; /* the same register as MM8505: bits 8-11 enable the interrupts */
                 if ((val & 0xc0) == 0x80) /* bits 15-14 = 10b: graphics engine reset */
                     s3_ge_reset(s3);
                 s3_update_irqs(s3);
@@ -9040,7 +9170,8 @@ s3_accel_write(uint32_t addr, uint8_t val, void *priv)
                     s3_update_irqs(s3);
                     break;
                 case 0x8505:
-                    s3->subsys_cntl = val;
+                    s3->subsys_cntl       = val;
+                    s3->accel.subsys_cntl = (s3->accel.subsys_cntl & 0xff) | (val << 8);
                     if ((val & 0xc0) == 0x80) /* bits 15-14 = 10b: graphics engine reset */
                         s3_ge_reset(s3);
                     s3_update_irqs(s3);
@@ -9267,7 +9398,8 @@ s3_accel_write_l(uint32_t addr, uint32_t val, void *priv)
 
                 case 0x8504:
                     s3->subsys_stat &= ~(val & 0xff);
-                    s3->subsys_cntl = (val >> 8);
+                    s3->subsys_cntl       = (val >> 8);
+                    s3->accel.subsys_cntl = val;
                     if ((val & 0xc000) == 0x8000) /* bits 15-14 = 10b: graphics engine reset */
                         s3_ge_reset(s3);
                     s3_update_irqs(s3);
@@ -14255,6 +14387,7 @@ s3_init(const device_t *info)
             svga->crtc[0x5a]  = 0x0a;
             svga->ramdac      = device_add(&bt485_ramdac_device);
             s3->ramdac_type   = BT48X;
+            svga->dac_hwcursor_draw = bt48x_hwcursor_draw;
             svga->clock_gen   = device_add(&ics9161_device);
             svga->getclock    = ics9161_getclock;
             s3->elsa_eeprom   = 1;
@@ -14272,6 +14405,7 @@ s3_init(const device_t *info)
             svga->crtc[0x5a]  = 0x0a;
             svga->ramdac      = device_add(&bt485_ramdac_device);
             s3->ramdac_type   = BT48X;
+            svga->dac_hwcursor_draw = bt48x_hwcursor_draw;
             svga->clock_gen   = device_add(&ics2494an_305_device);
             svga->getclock    = ics2494_getclock;
             break;
