@@ -895,6 +895,12 @@ test_banks(void)
         wr(0xa0080, 0x00001010, 4);
         CHECK(rd(0xa0080, 4) == 0x1010, "the registers' window reads %08X", rd(0xa0080, 4));
         CHECK(mmio_in(0x70080) == 0x1010, "register 70080h is %08X after a write through A0000h", mmio_in(0x70080));
+        wr(0xa0014, 0x44332211, 4);
+        wr(0xa0018, 0x88776655, 4);
+        CHECK(rd(0xa0015, 4) == 0x55443322, "a doubleword at 70015h reads %08X", rd(0xa0015, 4));
+        wr(0xa0015, 0xddccbbaa, 4);
+        CHECK((mmio_in(0x70014) == 0xccbbaa11) && (mmio_in(0x70018) == 0x887766dd),
+              "a doubleword written at 70015h gives %08X %08X", mmio_in(0x70014), mmio_in(0x70018));
         gdc(0x11, 0x00);
         CHECK(rd(0xa2020, 4) == (GTT_BASE | 1), "page 0 reads PGTBL_CTL as %08X", rd(0xa2020, 4));
         gdc(0x10, 0x00);

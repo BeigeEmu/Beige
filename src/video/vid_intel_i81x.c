@@ -3610,7 +3610,8 @@ i81x_mmio_readl(uint32_t addr, void *priv)
     i81x_t *dev = (i81x_t *) priv;
 
     addr &= I81X_MMIO_SIZE - 1;
-    if (addr < 0x1000)
+    /* Not aligned: the MS-6178 BIOS reads its mode number at 70015h so. */
+    if ((addr < 0x1000) || (addr & 3))
         return i81x_mmio_readw(addr, priv) | (i81x_mmio_readw(addr + 2, priv) << 16);
     return i81x_mmio_readl_int(dev, addr & ~3);
 }
@@ -3649,7 +3650,7 @@ i81x_mmio_writel(uint32_t addr, uint32_t val, void *priv)
     i81x_t *dev = (i81x_t *) priv;
 
     addr &= I81X_MMIO_SIZE - 1;
-    if (addr < 0x1000) {
+    if ((addr < 0x1000) || (addr & 3)) {
         i81x_mmio_writew(addr, val & 0xffff, priv);
         i81x_mmio_writew(addr + 2, val >> 16, priv);
         return;
