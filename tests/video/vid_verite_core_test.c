@@ -1426,6 +1426,7 @@ test_ct6240_signature(void)
     static const uint8_t at[9] = { 3, 2, 1, 0, 5, 6, 7, 4, 0xb };
     uint8_t             *image;
 
+    card     = &cards[0]; /* named in the failures */
     rom_file = flash_file;
     memset(flash, 0xff, sizeof(flash));
     image = ct6240_load_image();
