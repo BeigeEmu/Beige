@@ -118,6 +118,33 @@ main(void)
                     return 1;
                 }
     }
+    /* The triangle edge rule: whole coordinates, top-left. Two triangles
+       that share a square's diagonal: each pixel of 0-3 x 0-3 is in
+       exactly one of them, and no other pixel is in either. */
+    {
+        static const int32_t vx[2][3] = { { 0, 4, 4 }, { 0, 4, 0 } };
+        static const int32_t vy[2][3] = { { 0, 0, 4 }, { 0, 4, 4 } };
+
+        for (int y = -2; y < 7; y++)
+            for (int x = -2; x < 7; x++) {
+                int hits = 0;
+
+                for (int t = 0; t < 2; t++) {
+                    int in = 1;
+
+                    for (int k = 0; k < 3; k++) {
+                        int32_t ax = vx[t][k], ay = vy[t][k], bx = vx[t][(k + 1) % 3], by = vy[t][(k + 1) % 3];
+
+                        in &= nv4_edge(ax, ay, bx, by, x, y) >= !nv4_edge_top_left(ax, ay, bx, by);
+                    }
+                    hits += in;
+                }
+                if (hits != ((x >= 0) && (x < 4) && (y >= 0) && (y < 4))) {
+                    fprintf(stderr, "triangle edges: pixel %d,%d drawn %d times\n", x, y, hits);
+                    return 1;
+                }
+            }
+    }
     /* A progress marker in a large window must touch only its own bytes.
        An overlapping marker must still trigger the dependency check. */
     for (int off = 0; off <= 2048; off += 2048) {

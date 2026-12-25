@@ -1168,7 +1168,17 @@ nv4_edge(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t px, int32_t py)
     return (int64_t) (bx - ax) * (py - ay) - (int64_t) (by - ay) * (px - ax);
 }
 
-/* A flat triangle; pixel centers, top-left rule */
+/* Whether a pixel exactly on the edge a-b (inside on its right, y down)
+   is drawn: on a left or a top edge only */
+static int
+nv4_edge_top_left(int32_t ax, int32_t ay, int32_t bx, int32_t by)
+{
+    return (by < ay) || ((by == ay) && (bx > ax));
+}
+
+/* A flat triangle: a pixel is drawn when its whole coordinates are
+   inside, with the top-left rule. NVIDIA's Windows 2000 drivers (66.81
+   on) give GDI's polygons as they are, and GDI fills by that rule. */
 static void
 nv4_triangle(nv4_t *nv4, const int32_t *vx, const int32_t *vy, uint32_t color)
 {
@@ -1192,6 +1202,11 @@ nv4_triangle(nv4_t *nv4, const int32_t *vx, const int32_t *vy, uint32_t color)
         y1        = y2;
         y2        = t;
     }
+    /* the least edge value that is inside */
+    int m0 = !nv4_edge_top_left(x1, y1, x2, y2);
+    int m1 = !nv4_edge_top_left(x2, y2, x0, y0);
+    int m2 = !nv4_edge_top_left(x0, y0, x1, y1);
+
     sp   = nv4_obj_color(nv4, color);
     s    = nv4_pack(sp, d.dst.fmt);
     minx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
@@ -1208,14 +1223,11 @@ nv4_triangle(nv4_t *nv4, const int32_t *vx, const int32_t *vy, uint32_t color)
         maxy = d.cy1 - 1;
     for (int32_t y = miny; y <= maxy; y++) {
         for (int32_t x = minx; x <= maxx; x++) {
-            /* sample at the pixel center, in half pixels */
-            int32_t px = 2 * x + 1;
-            int32_t py = 2 * y + 1;
-            int64_t w0 = nv4_edge(2 * x1, 2 * y1, 2 * x2, 2 * y2, px, py);
-            int64_t w1 = nv4_edge(2 * x2, 2 * y2, 2 * x0, 2 * y0, px, py);
-            int64_t w2 = nv4_edge(2 * x0, 2 * y0, 2 * x1, 2 * y1, px, py);
+            int64_t w0 = nv4_edge(x1, y1, x2, y2, x, y);
+            int64_t w1 = nv4_edge(x2, y2, x0, y0, x, y);
+            int64_t w2 = nv4_edge(x0, y0, x1, y1, x, y);
 
-            if ((w0 >= 0) && (w1 >= 0) && (w2 >= 0))
+            if ((w0 >= m0) && (w1 >= m1) && (w2 >= m2))
                 nv4_put(&d, x, y, sp, s);
         }
     }
