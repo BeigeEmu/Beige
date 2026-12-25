@@ -2719,9 +2719,9 @@ svga_doblit(int wx, int wy, svga_t *svga)
                we suppress overscan starting from x 1984 and y 2016. */
             x_add             = 0;
             y_add             = 0;
-            suppress_overscan = 1;
+            svga->monitor->mon_suppress_overscan = 1;
         } else
-            suppress_overscan = 0;
+            svga->monitor->mon_suppress_overscan = 0;
 
         /* Block resolution changes while in DPMS mode to avoid getting a bogus
            screen width (320). We're already rendering a blank screen anyway. */

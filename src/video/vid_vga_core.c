@@ -181,6 +181,8 @@ vgacore_legacy_forced(void)
    Colours
    ------------------------------------------------------------------------- */
 
+static inline uint32_t border_out(svga_t *svga, vgacore_t *c);
+
 static void
 dac_update(svga_t *svga, int idx)
 {
@@ -199,12 +201,15 @@ dac_update(svga_t *svga, int idx)
 void
 vgacore_set_ramdac_type(svga_t *svga, int type)
 {
+    vgacore_t *c = CORE(svga);
+
     if (svga->ramdac_type == type)
         return;
     vgacore_catch_up(svga);
     svga->ramdac_type = type;
     for (int i = 0; i < 256; i++)
         dac_update(svga, i);
+    svga->overscan_color = border_out(svga, c);
     vgacore_invalidate(svga);
 }
 
@@ -2517,9 +2522,9 @@ blit_frame(svga_t *svga)
         m->mon_ysize = ys;
         if ((xs + ox > 2048) || (ys + oy > 2048)) {
             ox = oy = 0;
-            suppress_overscan = 1;
+            m->mon_suppress_overscan = 1;
         } else
-            suppress_overscan = 0;
+            m->mon_suppress_overscan = 0;
         set_screen_size_monitor(xs + ox, ys + oy, m);
         if (video_force_resize_get_monitor(m))
             video_force_resize_set_monitor(0, m);
@@ -3171,6 +3176,7 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
             if (!ega && (svga->dac_mask != val)) {
                 vgacore_catch_up(svga);
                 svga->dac_mask = val;
+                svga->overscan_color = border_out(svga, c);
             }
             break;
         case 0x3c7:
@@ -3205,7 +3211,7 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
                     svga->vgapal[svga->dac_addr & 0xff].g = svga->dac_g;
                     svga->vgapal[svga->dac_addr & 0xff].b = val & ((svga->ramdac_type == RAMDAC_8BIT) ? 0xff : 0x3f);
                     dac_update(svga, svga->dac_addr & 0xff);
-                    if ((svga->dac_addr & 0xff) == svga->attrregs[0x11])
+                    if ((svga->dac_addr & 0xff) == (svga->attrregs[0x11] & svga->dac_mask))
                         svga->overscan_color = border_out(svga, c);
                     svga->dac_addr = (svga->dac_addr + 1) & 0xff;
                     svga->dac_pos  = 0;
