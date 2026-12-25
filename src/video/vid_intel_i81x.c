@@ -2255,6 +2255,11 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
     if ((b->w <= 0) || (b->h <= 0))
         return;
 
+    /* A solid mono pattern is all 0s: with its transparency on, nothing is
+       written (PRM 12.3, bits 31 and 28 of the control word). */
+    if (!b->pat_kind && b->pat_trans)
+        return;
+
     /* A solid fill (PATCOPY of the solid colour, BLACKNESS, WHITENESS): by
        contiguous spans, the destination unread. */
     if (!b->src_kind && !b->pat_kind && !b->clip && !(b->dst_trans & 1) && !b->xdir &&
@@ -2291,14 +2296,15 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
         return;
     }
 
-    /* A colour pattern: 8x8 pixels (24 bpp ones in 32-bit pixels). */
+    /* A colour pattern: 8x8 pixels, 24 bpp ones in rows of 32 bytes: 8 sets
+       of 3, then 8 that are not pixels (PRM 12.3, the pattern address). */
     if (b->pat_kind == 1) {
-        const int pb = (b->bpp == 3) ? 4 : b->bpp;
+        const int row = (b->bpp == 3) ? 32 : (8 * b->bpp);
 
         for (int y = 0; y < 8; y++) {
             for (int x = 0; x < 8; x++) {
                 for (int i = 0; i < 4; i++)
-                    cpat[y][x][i] = (i < pb) ? i81x_ga_readb(dev, (b->pat_addr & ~0x3f) + (y * 8 + x) * pb + i) : 0;
+                    cpat[y][x][i] = (i < b->bpp) ? i81x_ga_readb(dev, (b->pat_addr & ~0x3f) + y * row + x * b->bpp + i) : 0;
             }
         }
     }

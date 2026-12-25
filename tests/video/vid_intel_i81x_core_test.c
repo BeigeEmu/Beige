@@ -914,6 +914,81 @@ test_aperture(void)
     fill_mem();
 }
 
+/* The BLT engine: 24 bpp colour patterns and transparent solid patterns. */
+#define BLT_AT   0x100000u
+#define BLT_PATT 0x0f0000u
+#define BLT_ROW  1024
+
+static void
+blt_clear(void)
+{
+    for (int i = 0; i < (12 * BLT_ROW); i++)
+        i81x_ga_writeb(m, BLT_AT + i, 0x5a);
+}
+
+static int
+blt_diff(const uint8_t *want)
+{
+    int bad = 0;
+
+    for (int i = 0; i < (12 * BLT_ROW); i++)
+        bad += i81x_ga_readb(m, BLT_AT + i) != want[i];
+    return bad;
+}
+
+static void
+test_blt(void)
+{
+    static uint8_t want[12 * BLT_ROW];
+
+    /* A 24 bpp colour pattern has 32-byte rows: 8 sets of 3 bytes and 8 bytes
+       that are not pixels (PRM 12.3.8, 12.3.12). PAT_BLT, then SCANLINE_BLTs. */
+    for (int y = 0; y < 8; y++) {
+        for (int i = 0; i < 32; i++)
+            i81x_ga_writeb(m, BLT_PATT + y * 32 + i, (i < 24) ? (y * 24 + i) : 0xee);
+    }
+    memset(want, 0x5a, sizeof(want));
+    for (int y = 0; y < 12; y++) {
+        const uint32_t da = BLT_AT + y * BLT_ROW;
+
+        for (int i = 0; i < 60; i++)
+            want[y * BLT_ROW + i] = (uint8_t) (((y + 3) & 7) * 24 + (((da / 3 + i / 3) & 7) * 3) + (i % 3));
+    }
+    blt_clear();
+    i81x_2d(m, (uint32_t[]) { 0x50400003u | (3u << 5), 0x06f00000u | BLT_ROW, (12u << 16) | 60, BLT_AT, BLT_PATT }, 5);
+    CHECK(blt_diff(want) == 0, "PAT_BLT, a 24 bpp pattern: %d bytes wrong", blt_diff(want));
+    blt_clear();
+    i81x_2d(m, (uint32_t[]) { 0x40000006u, 0x06f00000u | BLT_ROW, 0, 0x3ffffff, 0x0fff0000u, 0, 0, BLT_PATT }, 8);
+    for (int y = 0; y < 12; y++)
+        i81x_2d(m, (uint32_t[]) { 0x48400001u | (((uint32_t) (y + 3) & 7) << 5), 19u << 16, BLT_AT + y * BLT_ROW }, 3);
+    CHECK(blt_diff(want) == 0, "SCANLINE_BLT, a 24 bpp pattern: %d bytes wrong", blt_diff(want));
+
+    /* A solid mono pattern is all 0s: the background colour, or nothing
+       written with the pattern's transparency on. */
+    for (int bpp = 1; bpp <= 3; bpp++) {
+        for (int trans = 0; trans < 2; trans++) {
+            const uint32_t ctl = 0x84f00000u | (trans ? 0x10000000u : 0) | ((uint32_t) (bpp - 1) << 24) | BLT_ROW;
+
+            memset(want, 0x5a, sizeof(want));
+            for (int y = 0; (y < 4) && !trans; y++) {
+                for (int i = 0; i < (10 * bpp); i++)
+                    want[y * BLT_ROW + i] = (uint8_t) (0x00312213 >> ((i % bpp) * 8));
+            }
+            blt_clear();
+            i81x_2d(m, (uint32_t[]) { 0x44000007u, ctl, 0, 0x3ffffff, 0x0fff0000u, 0x00312213, 0x00c3b2a1, 0, 0xffffffff, 0xffffffff }, 10);
+            for (int y = 0; y < 4; y++)
+                i81x_2d(m, (uint32_t[]) { 0x48400001u, 9u << 16, BLT_AT + y * BLT_ROW }, 3);
+            CHECK(blt_diff(want) == 0, "%d bpp, a solid SCANLINE_BLT, transparency %d: %d bytes wrong", bpp * 8, trans, blt_diff(want));
+            blt_clear();
+            i81x_2d(m, (uint32_t[]) { 0x51c00009u, ctl, (4u << 16) | (uint32_t) (10 * bpp), BLT_AT, BLT_ROW, BLT_PATT, 0, 0x00312213,
+                                      0x00c3b2a1, 0xffffffff, 0xffffffff }, 11);
+            CHECK(blt_diff(want) == 0, "%d bpp, a solid FULL_MONO_PATTERN_BLT, transparency %d: %d bytes wrong", bpp * 8, trans,
+                  blt_diff(want));
+        }
+    }
+    fill_mem();
+}
+
 /* VGA mode 13h from the stolen block; the block moves (GMS) and the picture follows. */
 static void
 test_vga(void)
@@ -1411,6 +1486,7 @@ main(int argc, char **argv)
         test_regs();
         test_banks();
         test_aperture();
+        test_blt();
         if (!legacy) {
             test_vga();
             test_depths();
