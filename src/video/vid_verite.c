@@ -51,9 +51,7 @@
 /* Beige: where Creative's Win9x driver (3DBPCI.DRV 1998-07) looks for the board's
    signature: it has the RISC load the bytes at FFF11000h one by one through the
    debug port and compares the first 8 with "htaKlaka" (its data at 039Eh), or
-   Windows reports the adapter type incorrect. The NT 4 driver (3DBPCI.DLL
-   4.03.00.2101) also wants an "i" at FFF1100Bh, or it refuses every mode but
-   640x480 in 256 colours. Upstream's image leaves that area
+   Windows reports the adapter type incorrect. Upstream's image leaves that area
    erased (the original flash is not dumped); the bytes are put there when it is. */
 #define CT6240_SIGNATURE 0x11000
 #define BAR_SIZE   0x1000000
@@ -1233,8 +1231,6 @@ ct6240_load_image(void)
             erased &= image[CT6240_SIGNATURE + i] == 0xff;
         if (erased)
             memcpy(image + CT6240_SIGNATURE, sig, sizeof(sig));
-        if (erased && (image[CT6240_SIGNATURE + 0x0b] == 0xff))
-            image[CT6240_SIGNATURE + 0x0b] = 'i';
     }
     return image;
 }
