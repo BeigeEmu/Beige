@@ -922,6 +922,8 @@ viper_ctl_write(oti_t *oti, uint8_t val)
         viper_window_update(oti);
     if ((old ^ val) & 0x10) {
         p9000_core_set_shown(oti->p9000, !!(val & 0x10));
+        /* The old core: the Oak's screen off does not reach the Power 9000's picture (the new core: ext.no_scroff). */
+        oti->svga.no_scroff = !!(val & 0x10);
         oti->svga.fullchange = oti->svga.monitor->mon_changeframecount;
         svga_recalctimings(&oti->svga);
     }

@@ -771,7 +771,18 @@ test_native(void)
     BOTH(seq(0x01, 0x21));
     run_frames(2);
     check_picture("Oak screen off under the Power 9000", 640);
+    CHECK(!twin->svga.scrblank, "Oak screen off under the Power 9000: the old code blanks nothing either (%02X)", twin->svga.scrblank);
     BOTH(seq(0x01, 0x01));
+
+    /* Under the Oak's own picture screen off blanks again, on both. */
+    BOTH(seq(0x12, 0x01));
+    BOTH(seq(0x01, 0x21));
+    run_frames(2);
+    CHECK(twin->svga.scrblank & 0x20, "Oak screen off under the Oak: the old code blanks");
+    CHECK(pixel(100, 100) == 0, "Oak screen off under the Oak: blanked (%06X)", pixel(100, 100));
+    BOTH(seq(0x01, 0x01));
+    BOTH(seq(0x12, 0x11));
+    run_frames(2);
 
     /* Back to the Oak, and to the Power 9000 again. */
     BOTH(seq(0x12, 0x01));
