@@ -2431,10 +2431,16 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
     }
 }
 
+/* The blitter's colour depth: the instruction's (bits 25:24) with bit 26,
+   "must be one", set. Without it BLTCNTL's colour expansion mode (7000Ch bits
+   5:4), which the driver sets for the display mode. That bit 26 chooses
+   between the two is inferred: the manual calls the pair "dynamic color
+   enable" and "dynamic color depth" in 6.3.1, and OpenGL in Intel's
+   NT 4 driver sends its clears without it. */
 static int
-i81x_depth(uint32_t ctl)
+i81x_depth(const i81x_t *dev, uint32_t ctl)
 {
-    switch ((ctl >> 24) & 3) {
+    switch ((ctl & 0x04000000) ? ((ctl >> 24) & 3) : ((dev->bltcntl >> 4) & 3)) {
         case 0:
             return 1;
         case 1:
@@ -2492,7 +2498,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
         case 0x22: /* TEXT_BLT */
         case 0x30: /* TEXT_IMMEDIATE_BLT */
             b.rop       = (br[1] >> 16) & 0xff;
-            b.bpp       = i81x_depth(br[1]);
+            b.bpp       = i81x_depth(dev, br[1]);
             b.dpitch    = br[1] & 0x3fff;
             b.clip      = 1;
             b.clip_y1   = br[2] & 0x3ffffff;
@@ -2570,7 +2576,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
             br[14] = c[2];
             br[9]  = c[3];
             b.rop        = (c[1] >> 16) & 0xff;
-            b.bpp        = i81x_depth(c[1]);
+            b.bpp        = i81x_depth(dev, c[1]);
             b.dpitch     = i81x_pitch(c[1]);
             b.h          = (c[2] >> 16) & 0x1fff;
             b.w          = (c[2] & 0x1fff) / b.bpp;
@@ -3411,6 +3417,11 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
         case 0x70004:
             I81X_SET(dev->disp_slc);
             break;
+        case 0x7000c:
+            /* Bits 5:4, the colour expansion mode; bit 0 is the busy flag. */
+            I81X_SET(dev->bltcntl);
+            dev->bltcntl &= 0x30;
+            break;
         case 0x70008:
             if (dev->core) {
                 /* The GUI mode, its depth, the 8-bit DAC (bit 15). */
@@ -3699,6 +3710,7 @@ i81x_reset(void *priv)
     dev->ip_paused = 0;
     timer_stop(&dev->ip_timer);
     dev->curcntr = dev->curcntr_act = 0;
+    dev->bltcntl = 0;
     /* DRT, DRAMCL and DRAMCH defaults (290656 3.6.1-3: 00h, 17h, 08h). */
     dev->drt       = 0x00;
     dev->dramcl    = 0x17;

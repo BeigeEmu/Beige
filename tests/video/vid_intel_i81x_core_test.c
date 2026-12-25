@@ -987,6 +987,29 @@ test_blt(void)
         }
     }
 
+    /* A fill whose control has bit 26 clear takes its depth from BLTCNTL
+       (7000Ch bits 5:4), as the clears of OpenGL in Intel's NT 4 driver;
+       with it set, from bits 25:24. */
+    for (int bpp = 1; bpp <= 3; bpp++) {
+        for (int own = 0; own < 2; own++) {
+            const uint32_t ctl = 0x80f00000u | (own ? (0x04000000u | ((uint32_t) (bpp - 1) << 24)) : 0) | BLT_ROW;
+
+            i81x_mmio_writel(0x7000c, (uint32_t) (own ? (3 - bpp) : (bpp - 1)) << 4, m);
+            memset(want, 0x5a, sizeof(want));
+            for (int y = 0; y < 4; y++) {
+                for (int i = 0; i < (10 * bpp); i++)
+                    want[y * BLT_ROW + i] = (uint8_t) (0x007134c9 >> ((i % bpp) * 8));
+            }
+            blt_clear();
+            i81x_2d(m, (uint32_t[]) { 0x50000003u, ctl, (4u << 16) | (uint32_t) (10 * bpp), BLT_AT, 0x007134c9 }, 5);
+            CHECK(blt_diff(want) == 0, "%d bpp, COLOR_BLT with the depth of %s: %d bytes wrong", bpp * 8,
+                  own ? "its control" : "BLTCNTL", blt_diff(want));
+        }
+    }
+    i81x_mmio_writel(0x7000c, 0x31, m);
+    CHECK(i81x_mmio_readl(0x7000c, m) == 0x30, "BLTCNTL reads %08X", i81x_mmio_readl(0x7000c, m));
+    i81x_mmio_writel(0x7000c, 0, m);
+
     /* SETUP_MONO_PATTERN_SL_BLT is 9 DWords, the pattern right after the
        foreground colour; a SCANLINE_BLT then has its row in bits 7:5. */
     for (int bpp = 1; bpp <= 3; bpp++) {
