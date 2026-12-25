@@ -920,6 +920,38 @@ s3_cpu_dest(s3_t *s3)
     return 1;
 }
 
+/* An image read across the plane (CMD bit 1 with the CPU reading): a bit a pixel, at 8 bits a pixel or less. */
+static int
+s3_read_across(s3_t *s3)
+{
+    return (s3->accel.cmd & 0x02) && (s3->bpp == 0) && s3_cpu_dest(s3);
+}
+
+/* Its next byte (8-bit bus size) or word (16-bit): 1 for a pixel with all the planes RD_MASK
+   enables set, the first pixel in the top bit, the word's bytes exchanged with CMD bit 12
+   (86C928 book 11.3.7). A line's end takes the rest of the byte or word. */
+static uint16_t
+s3_read_across_next(s3_t *s3)
+{
+    const int      n    = (s3->accel.cmd & 0x200) ? 16 : 8;
+    const int      dir  = (s3->accel.cmd & 0x20) ? 1 : -1;
+    const uint32_t mask = s3->accel.rd_mask & (s3_accel_packed4(s3) ? 0x0f : 0xff);
+    uint16_t       ret  = 0;
+
+    for (int i = 0; i < n; i++) {
+        const uint32_t x = (s3->accel.cx + (i * dir)) & 0xfff;
+
+        ret = (ret << 1) | ((s3_accel_read_pixel(s3, s3->accel.dest + x) & mask) == mask);
+    }
+    if (n == 8)
+        ret |= ret << 8;
+    else if (s3->accel.cmd & 0x1000)
+        ret = (ret >> 8) | (ret << 8);
+
+    s3->accel_start(n, 1, 0xffffffff, 0, s3);
+    return ret;
+}
+
 /* The V7 Mirage 801 and 805 keep the monitor settings in an EEPROM of 64 words, on the General
    Output Port (CR5C bit 7 clock, bit 6 select, bit 4 data in) and a 3C8h read (bit 0 data out,
    see s3_in()): how their BIOSes read word 0 at POST, for CR52 and CR41 bit 0. The BIOS sends the
@@ -7890,9 +7922,13 @@ s3_accel_in(uint16_t port, void *priv)
                 temp |= 0x02;
                 s3->force_busy = 0;
             }
+            /* RDT AVA stays set until the last of the image is read: a driver may poll it before
+               each read. */
             if (s3->data_available) {
-                temp |= 0x01;
-                s3->data_available = 0;
+                if (s3_cpu_dest(s3) && (s3->accel.sy >= 0))
+                    temp |= 0x01;
+                else
+                    s3->data_available = 0;
             }
             s3_log("Read port=%04x, val=%02x.\n", port, temp);
             return temp;
@@ -8682,6 +8718,13 @@ s3_accel_in(uint16_t port, void *priv)
         case 0xe2e8:
             if (!s3_cpu_dest(s3))
                 break;
+            if (s3_read_across(s3)) {
+                const uint16_t bits = s3_read_across_next(s3);
+
+                s3->accel.pix_trans[0] = bits & 0xff;
+                s3->accel.pix_trans[1] = bits >> 8;
+                return s3->accel.pix_trans[0];
+            }
             READ_PIXTRANS_BYTE_IO(0);
             if (s3->accel.cmd & 0x100) {
                 switch (s3->accel.cmd & 0x600) {
@@ -8714,6 +8757,12 @@ s3_accel_in(uint16_t port, void *priv)
         case 0xe2e9:
             if (!s3_cpu_dest(s3))
                 break;
+            if (s3_read_across(s3)) {
+                /* A 16-bit bus size: the word's other byte. */
+                if (!(s3->accel.cmd & 0x200))
+                    s3->accel.pix_trans[1] = s3_read_across_next(s3) & 0xff;
+                return s3->accel.pix_trans[1];
+            }
             READ_PIXTRANS_BYTE_IO(1);
             if (s3->accel.cmd & 0x100) {
                 switch (s3->accel.cmd & 0x600) {
@@ -8826,7 +8875,9 @@ s3_accel_in_w(uint16_t port, void *priv)
         return 0xffff;
 
     if (port_pixtrans) {
-        if (s3_cpu_dest(s3)) {
+        if (s3_read_across(s3))
+            temp = s3_read_across_next(s3);
+        else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_WORD
 
             s3_log("PIXTRANS WORD READ=%04x.\n", s3->accel.cmd);
@@ -8880,7 +8931,10 @@ s3_accel_in_l(UNUSED(uint16_t port), void *priv)
     if (!s3->enable_8514)
         return 0xffffffff;
 
-    if (s3_cpu_dest(s3)) {
+    if (s3_read_across(s3)) {
+        temp = s3_read_across_next(s3);
+        temp |= (uint32_t) s3_read_across_next(s3) << 16;
+    } else if (s3_cpu_dest(s3)) {
         READ_PIXTRANS_LONG
 
         s3_log("PIXTRANS LONG READ=%04x.\n", s3->accel.cmd);
@@ -9252,6 +9306,8 @@ s3_accel_read(uint32_t addr, void *priv)
     } else {
         if (addr & 0x8000) {
             temp = s3_accel_in(addr & 0xffff, priv);
+        } else if (s3_read_across(s3)) {
+            temp = s3_read_across_next(s3) & 0xff;
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_BYTE_MM
 
@@ -9326,6 +9382,8 @@ s3_accel_read_w(uint32_t addr, void *priv)
                 temp = s3_accel_read((addr & 0xfffe), priv);
                 temp |= s3_accel_read((addr & 0xfffe) + 1, priv) << 8;
             }
+        } else if (s3_read_across(s3)) {
+            temp = s3_read_across_next(s3);
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_WORD
 
@@ -9513,6 +9571,9 @@ s3_accel_read_l(uint32_t addr, void *priv)
             temp |= s3_accel_read((addr & 0xfffc) + 1, priv) << 8;
             temp |= s3_accel_read((addr & 0xfffc) + 2, priv) << 16;
             temp |= s3_accel_read((addr & 0xfffc) + 3, priv) << 24;
+        } else if (s3_read_across(s3)) {
+            temp = s3_read_across_next(s3);
+            temp |= (uint32_t) s3_read_across_next(s3) << 16;
         } else if (s3_cpu_dest(s3)) {
             READ_PIXTRANS_LONG
 
@@ -11334,7 +11395,7 @@ s3_accel_start(int count, int cpu_input, uint32_t mix_dat, uint32_t cpu_data, vo
     if ((s3->accel.cmd & 0x100) && (s3_cpu_src(s3) || (s3_cpu_dest(s3))) && (!cpu_input || (s3_enable_fifo(s3) == 0)))
         s3->force_busy = 1;
 
-    if (cpu_input && s3_accel_packed4(s3) &&
+    if (cpu_input && s3_accel_packed4(s3) && !s3_read_across(s3) &&
         ((((s3->accel.multifunc[0xa] & 0xc0) != 0x80) && !(s3->accel.cmd & 0x02)) ||
          (((s3->accel.frgd_mix & 0x60) == 0x40) && ((s3->accel.bkgd_mix & 0x60) == 0x40)))) {
         /* Expand up to eight nibbles for the byte-oriented drawing loops. */
