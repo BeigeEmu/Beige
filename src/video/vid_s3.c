@@ -14484,6 +14484,7 @@ s3_close(void *priv)
 
     s3_lpb_close(s3); /* Beige */
 
+    vgacore_close(&s3->svga);
     svga_close(&s3->svga);
 
     ddc_close(s3->ddc);

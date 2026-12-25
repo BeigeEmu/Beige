@@ -206,6 +206,13 @@ int device_get_config_int(const char *name)
 void video_clamp_vram(uint64_t flags, int *size) { (void) flags; (void) size; }
 uint64_t plat_timer_read(void) { return 0; }
 
+void
+rom_free(rom_t *rom)
+{
+    free(rom->rom);
+    rom->rom = NULL;
+}
+
 int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
 {

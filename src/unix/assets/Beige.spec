@@ -19,7 +19,7 @@ Version:	0.1
 Release:	1%{?dist}
 Summary:	Classic PC emulator
 License:	GPLv2+
-URL:		https://beige.net
+URL:		https://beigeemu.github.io/
 
 Source0:	https://github.com/Xeon3D/Beige/archive/refs/tags/v%{version}.tar.gz
 Source1:	https://github.com/BeigeEmu/Beige-romset/archive/refs/heads/main.zip

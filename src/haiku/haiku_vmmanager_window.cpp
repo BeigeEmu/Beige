@@ -565,7 +565,10 @@ VmmWindow::BuildMenus()
     menu_bar->AddItem(tools);
 
     BMenu *help = new BMenu("Help");
-    add_item(help, "Documentation…", MSG_VMM_DOCS);
+    add_item(help, "Homepage", MSG_VMM_HOMEPAGE);
+    add_item(help, "Discord", MSG_VMM_DISCORD);
+    add_item(help, "Bug Report", MSG_VMM_BUG_REPORT);
+    help->AddSeparatorItem();
     add_item(help, "About Beige…", MSG_VMM_ABOUT);
     menu_bar->AddItem(help);
 }
@@ -1550,8 +1553,14 @@ VmmWindow::MessageReceived(BMessage *message)
         case MSG_VMM_GENERAL_PREFS:
             ShowPreferences(false);
             break;
-        case MSG_VMM_DOCS:
-            haiku_open_url(EMU_DOCS_URL);
+        case MSG_VMM_HOMEPAGE:
+            haiku_open_url(EMU_SITE_URL);
+            break;
+        case MSG_VMM_DISCORD:
+            haiku_open_url(EMU_DISCORD_URL);
+            break;
+        case MSG_VMM_BUG_REPORT:
+            haiku_open_url(EMU_ISSUES_URL);
             break;
         case MSG_VMM_ABOUT:
             haiku_about_dialog(this);

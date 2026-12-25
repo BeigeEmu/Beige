@@ -2123,6 +2123,9 @@ pc_reset_hard_close(void)
 
     cpu_close();
 
+    /* The devices are all closed: free the images of their ROMs. */
+    rom_close();
+
     serial_set_next_inst(0);
 
     lpt_set_3bc_used(0);

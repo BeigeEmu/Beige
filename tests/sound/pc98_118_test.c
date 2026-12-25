@@ -122,6 +122,13 @@ int rom_load_linear(const char *name, uint32_t addr, int size, int offset, uint8
     memset(data, 0x12, size);
     return 1;
 }
+void
+rom_free(rom_t *rom)
+{
+    free(rom->rom);
+    rom->rom = NULL;
+}
+
 int
 rom_init(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, int off, uint32_t flags)
 {

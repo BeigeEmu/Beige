@@ -181,6 +181,13 @@ rom_read(uint32_t addr, void *priv)
     return rom->rom[(addr - rom->mapping.base) & rom->mask];
 }
 
+void
+rom_free(rom_t *rom)
+{
+    free(rom->rom);
+    rom->rom = NULL;
+}
+
 int
 rom_init_data(rom_t *rom, const uint8_t *data, uint32_t addr, int sz, int mask, uint32_t flags)
 {

@@ -6,7 +6,7 @@
      src/qt/languages/*.po, where these exact strings are the message IDs. -->
 <policyconfig>
   <vendor>Beige</vendor>
-  <vendor_url>https://beige.net/</vendor_url>
+  <vendor_url>https://beigeemu.github.io/</vendor_url>
   <icon_name>net.beige.Beige</icon_name>
 
   <action id="net.beige.Beige.vfio-setup">

@@ -37,6 +37,7 @@
 
 /* The new VGA core: these tests build the cards on the old code (s3->core is 0). */
 // clang-format off
+void vgacore_close(svga_t *svga) { abort(); }
 void vgacore_catch_up(svga_t *svga) { abort(); }
 uint8_t vgacore_in(uint16_t addr, svga_t *svga) { abort(); }
 void vgacore_out(uint16_t addr, uint8_t val, svga_t *svga) { abort(); }

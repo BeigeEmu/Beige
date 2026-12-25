@@ -13,7 +13,7 @@ body:
       options:
         - label: I **have searched** the issue tracker and **was unable** to find an [open](https://github.com/BeigeEmu/Beige/issues?q=is%3Aissue+is%3Aopen) or [closed](https://github.com/BeigeEmu/Beige/issues?q=is%3Aissue+is%3Aclosed) issue matching what I'm seeing. 
           required: true
-        - label: I **have verified** that the issue is happening in the **[latest nightly build](https://ci.beige.net/job/Beige/lastSuccessfulBuild/artifact/)**, or the latest commit, if building from source.
+        - label: I **have verified** that the issue is happening in the **[latest release](https://github.com/BeigeEmu/Beige/releases/latest)**, or the latest commit, if building from source.
           required: true
   - type: textarea
     attributes:
@@ -39,7 +39,7 @@ body:
   - type: input
     attributes:
       label: Beige version
-      description: What version of Beige are you running? (Please ensure you have updated to the [latest build](https://ci.beige.net/job/Beige/lastSuccessfulBuild/artifact/) before reporting. Merely saying "Latest from Jenkins" is not helpful.)
+      description: What version of Beige are you running? (Please ensure you have updated to the [latest release](https://github.com/BeigeEmu/Beige/releases/latest) before reporting. Merely saying "latest" is not helpful.)
       placeholder: e.g. v4.0 build 5000
     validations:
       required: true

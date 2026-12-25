@@ -51,7 +51,10 @@
     <property name="title">
      <string>&amp;Help</string>
     </property>
-    <addaction name="actionDocumentation"/>
+    <addaction name="actionHomepage"/>
+    <addaction name="actionDiscord"/>
+    <addaction name="actionBug_Report"/>
+    <addaction name="separator"/>
     <addaction name="actionAbout_Beige"/>
     <addaction name="actionAbout_Qt"/>
    </widget>
@@ -234,9 +237,19 @@
     <enum>QAction::QuitRole</enum>
    </property>
   </action>
-  <action name="actionDocumentation">
+  <action name="actionHomepage">
    <property name="text">
-    <string>&amp;Documentation…</string>
+    <string>&amp;Homepage</string>
+   </property>
+  </action>
+  <action name="actionDiscord">
+   <property name="text">
+    <string>&amp;Discord</string>
+   </property>
+  </action>
+  <action name="actionBug_Report">
+   <property name="text">
+    <string>&amp;Bug Report</string>
    </property>
   </action>
   <action name="actionAbout_Beige">
