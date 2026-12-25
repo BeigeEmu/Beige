@@ -91,3 +91,24 @@ if(BUILD_TESTING)
     include(GoogleTest)
     gtest_discover_tests(ibm_pc700_power_tests)
 endif()
+
+if(BUILD_TESTING)
+    add_executable(mouse_backlog_tests
+        mouse_backlog_test.cpp
+        ../../src/device/mouse.c
+    )
+    target_include_directories(mouse_backlog_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(mouse_backlog_tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(mouse_backlog_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--gc-sections>
+    )
+    target_link_libraries(mouse_backlog_tests PRIVATE GTest::gtest_main)
+
+    include(GoogleTest)
+    gtest_discover_tests(mouse_backlog_tests)
+endif()

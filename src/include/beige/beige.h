@@ -136,8 +136,6 @@
     #define ATOMIC_ADD(var, val) (void)__atomic_add_fetch(&(var), (val), __ATOMIC_SEQ_CST)
     #define ATOMIC_SUB(var, val) (void)__atomic_sub_fetch(&(var), (val), __ATOMIC_SEQ_CST)
 #endif
-    /* Plain +=, not an atomic RMW on x86: cross-thread writers can lose updates. */
-    #define ATOMIC_DOUBLE_ADD(var, val) ((var) += (val))
 #else
     /* On ARM and other architectures, use proper atomics */
 #ifdef failing_code
@@ -163,7 +161,6 @@
     #define ATOMIC_DEC(var) (void)atomic_fetch_sub(&(var), 1)
     #define ATOMIC_ADD(var, val) (void)atomic_fetch_add(&(var), (val))
     #define ATOMIC_SUB(var, val) (void)atomic_fetch_sub(&(var), (val))
-    #define ATOMIC_DOUBLE_ADD(var, val) (void)atomic_double_add(&(var), (val))
 #endif
 
 #ifdef __cplusplus
