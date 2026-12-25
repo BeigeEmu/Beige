@@ -2243,12 +2243,18 @@ emu10k1_gameport_off_read(UNUSED(uint16_t addr), UNUSED(void *priv))
 }
 
 /* Map the game port function's I/O BAR. With HCFG_JOYENABLE clear, the port
-   still decodes but reads F0h at every offset and ignores writes. */
+   still decodes but reads F0h at every offset and ignores writes.
+   Beige: that was measured on an SB0220. The first cards (subsystem 0020h, and
+   0021h before revision 6) have no joystick port on the chip, by Linux's driver,
+   which leaves JOYENABLE clear for them, as Creative's Windows driver does; the
+   card's port is then taken to work whatever the bit says (inferred). */
 static void
 emu10k1_remap_gameport(emu10k1_t *dev)
 {
     uint16_t base    = (dev->pci_game_regs[0x04] & 0x01) ? ((dev->pci_game_regs[0x10] & 0xf8) | (dev->pci_game_regs[0x11] << 8)) : 0;
-    int      enabled = dev->io_regs[0x15] & 0x02; /* HCFG_JOYENABLE */
+    int      id      = emu10k1_models[dev->model].id;
+    int      enabled = (dev->io_regs[0x15] & 0x02) || /* HCFG_JOYENABLE */
+                       (id == SB_LIVE_CT4670) || ((id == SB_LIVE_CT4620) && (emu10k1_models[dev->model].rev[0] < 0x06));
 
     if (dev->gameport_off_base)
         io_removehandler(dev->gameport_off_base, 8, emu10k1_gameport_off_read, NULL, NULL, NULL, NULL, NULL, dev);
