@@ -2122,20 +2122,36 @@ test_streams(void)
     set_dac(8);
 }
 
-/* The 868's and 968's video engine: YUV (U Y0 V Y1) to RGB, each colour held to 0-255. */
+/* The 868's and 968's video engine fed by the CPU, 4:2:2 (bytes Y0 Cb Y1 Cr) to RGB as measured on a real Vision968
+   (s3_visionx68_video_engine_csc()): YCbCr is BT.601 with Cb and Cr held to 16-240, YUV is full range with signed
+   U and V. */
 static void
 test_engine_yuv(void)
 {
     for (unsigned i = 0; i < YUV_COLOURS; i++) {
-        const uint32_t src = yuv_in[i][1] | (yuv_in[i][0] << 8) | (yuv_in[i][2] << 16) | ((uint32_t) yuv_in[i][0] << 24);
-        uint8_t        r[2], g[2], b[2];
+        for (int yuv = 0; yuv < 2; yuv++) {
+            const int      y   = yuv_in[i][0];
+            const int      cb  = yuv_in[i][1];
+            const int      cr  = yuv_in[i][2];
+            const uint32_t src = y | (cb << 8) | (y << 16) | ((uint32_t) cr << 24);
+            uint8_t        r[2], g[2], b[2];
 
-        convert_to_rgb32(4, 1, src, &r[0], &g[0], &b[0], &r[1], &g[1], &b[1]);
-        for (int k = 0; k < 2; k++) {
-            const uint32_t got = (r[k] << 16) | (g[k] << 8) | b[k];
+            convert_to_rgb32(4, yuv, src, &r[0], &g[0], &b[0], &r[1], &g[1], &b[1]);
+            for (int k = 0; k < 2; k++) {
+                const uint32_t got = (r[k] << 16) | (g[k] << 8) | b[k];
 
-            CHECK(yuv_near(got, yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], 1), "video engine, Y %d U %d V %d: %06x",
-                  yuv_in[i][0], yuv_in[i][1], yuv_in[i][2], got);
+                if (yuv) {
+                    const double u = (int8_t) cb;
+                    const double v = (int8_t) cr;
+                    const double e[3] = { y + (1.402 * v), y - (0.344 * u) - (0.714 * v), y + (1.772 * u) };
+                    const int    h[3] = { r[k], g[k], b[k] };
+
+                    for (int n = 0; n < 3; n++)
+                        CHECK(fabs(h[n] - fmin(fmax(e[n], 0.0), 255.0)) <= 3.0, "video engine, YUV %d %d %d: %06x", y, cb, cr, got);
+                } else
+                    CHECK(yuv_near(got, MIN(MAX(y, 16), 235), MIN(MAX(cb, 16), 240), MIN(MAX(cr, 16), 240), 2),
+                          "video engine, YCbCr %d %d %d: %06x", y, cb, cr, got);
+            }
         }
     }
 }
