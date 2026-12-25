@@ -1162,6 +1162,89 @@ test_irq(void)
     crtc(0x11, 0x0c);
 }
 
+/* The 2D engine's 8x8 pattern tiles, programmed as the drivers do it (cop_tile_color()):
+   a tile sticks to the screen, whatever the source map's width says. */
+static void
+cop_w(int reg, uint32_t v, int bytes)
+{
+    for (int i = 0; i < bytes; i++)
+        cop_writeb(main3, reg + i, v >> (i * 8));
+}
+
+static void
+test_tiles(void)
+{
+    enum { IGA2K, IGS_NT, IGA168X };
+    static const char *const names[3] = { "IGA2K.DRV", "IGS.DLL", "IGA168X.DRV" };
+    static const uint8_t     mono[8]  = { 0x80, 0x41, 0x22, 0x14, 0x08, 0x17, 0x2f, 0x5e };
+    uint8_t *const           v        = sv->vram;
+    const int                w = 21, h = 19, tile = 0x30000;
+
+    for (int bpp = 1; bpp <= 4; bpp++) {
+        const int unit = (bpp == 3) ? 1 : bpp;
+        const int tpx  = tile / unit;
+
+        for (int drv = IGA2K; drv <= IGA168X; drv++) {
+            for (int kind = 0; kind < 3; kind++) { /* a colour tile, a mono one, a mono one with +150h = x */
+                for (int at = 0; at < 9; at++) {
+                    const int x = 40 + at, y = 24 + (at * 5) % 8;
+                    int       bad = 0;
+
+                    if ((bpp == 3) && (drv == IGS_NT)) /* it writes +7Ah = 0 there */
+                        continue;
+                    if ((drv != IGA2K) && (kind == 2))
+                        continue;
+                    memset(v, 0, 0x20000);
+                    for (int i = 0; i < 0x4000; i++)
+                        v[tile + i] = 0xee;
+                    for (int i = 0; i < 64 * bpp; i++)
+                        v[tile + i] = i * 3 + (i >> 6) + 1;
+                    if (kind)
+                        memcpy(v + tile, mono, 8);
+                    cop_w(0x11, 0, 1);
+                    cop_w(0x1c, bpp - 1, 1);
+                    cop_w(0x18, 328 - 1, 2); /* the last bitmap's */
+                    cop_w(0x218, 256 * (bpp / unit) - 1, 2);
+                    cop_w(0x48, 0x0303, 2);
+                    cop_w(0x4a, 0, 1);
+                    cop_w(0x50, 0xffffffff, 4);
+                    cop_w(0x58, 0x5a5a5a5a, 4);
+                    cop_w(0x5c, 0xa5a5a5a5, 4);
+                    cop_w(0x60, w - 1, 2);
+                    cop_w(0x62, h - 1, 2);
+                    cop_w(0x178, (y * 256 + x) * (bpp / unit), 4);
+                    cop_w(0x78, (bpp == 3) ? x : 0, 1);
+                    cop_w(0x150, (kind == 2) ? x : 0, 1);
+                    cop_w(0x7a, (drv == IGA168X) ? 3 : y, 1); /* IGA168X: left over */
+                    if ((bpp == 3) || kind)
+                        cop_w(0x7a, y & 7, 1);
+                    cop_w(0x170, (kind || (drv == IGS_NT)) ? tpx : (tpx + (y & 7) * 8 * (bpp / unit)), 4);
+                    if (drv == IGS_NT)
+                        cop_w(0x7a, y, 1);
+                    cop_w(0x7c, kind ? 0x08002000 : 0x28009000, 4);
+                    for (int py = 0; py < 64; py++) {
+                        for (int px = 0; px < 100; px++) {
+                            const int in = (px >= x) && (px < x + w) && (py >= y) && (py < y + h);
+
+                            for (int b = 0; b < bpp; b++) {
+                                int want = 0;
+
+                                if (in && kind)
+                                    want = (mono[py & 7] & (0x80 >> (px & 7))) ? 0x5a : 0xa5;
+                                else if (in)
+                                    want = v[tile + ((py & 7) * 8 + (px & 7)) * bpp + b];
+                                bad += v[(py * 256 + px) * bpp + b] != want;
+                            }
+                        }
+                    }
+                    CHECK(!bad, "%s, %s tile, %d bytes a pixel, at %d,%d: %d bytes wrong", names[drv],
+                          kind ? "mono" : "colour", bpp, x, y, bad);
+                }
+            }
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1201,6 +1284,7 @@ main(int argc, char **argv)
         test_regs();
         test_banks();
         test_linear();
+        test_tiles();
         if (!legacy) {
             test_depths();
             test_timing();

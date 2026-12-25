@@ -165,6 +165,7 @@ typedef struct cyberpro_t {
         uint32_t text_dword;
         uint8_t  text_mask; /* bytes of text_dword written so far */
         int      text_more; /* pixels still to come in continuation dwords */
+        int      tile_row;  /* the colour tile's first row (cop_tile_color()) */
     } cop;
 
     int log;
@@ -1409,6 +1410,43 @@ cop_setup(cyberpro_t *cp, cop_op_t *o)
     o->bgcol  = cop_reg32(cp, 0x5c);
 }
 
+/* The 8x8 pattern tiles: dx, dy count from the destination pointer's pixel. A tile
+   sticks to the screen: its column is the destination's x & 7, from the pointer itself,
+   or at 24 bpp (where a byte address does not give it) from +78h. IGA2K.DRV writes +78h
+   for a tile at 24 bpp only; +150h is 0 in its rectangle lists (segment 1, 1A71h, A0BFh)
+   and x in its single fills (267Eh) with one and the same tile, so it does not move it. */
+static int
+cop_tile_col(const cyberpro_t *cp, const cop_op_t *o, int dx)
+{
+    return ((o->bpp == 3) ? (cp->cop.regs[0x78] + dx) : (int) ((o->dst / o->bpp) + dx)) & 7;
+}
+
+/* A mono tile: a byte a row, bit 7 left, the row of the destination pointer in +7Ah.
+   Drawing right to left IGA2K.DRV points at the tile's 8th pixel (segment 1, AD84h). */
+static int
+cop_tile_mono(const cyberpro_t *cp, const cop_op_t *o, int dx, int dy)
+{
+    uint32_t base = o->src - ((o->xdec && ((cop_reg32(cp, 0x170) & 7) == 7)) ? (7 * o->unit) : 0);
+    uint8_t  b    = cp->svga.vram[(base + ((cp->cop.regs[0x7a] + dy) & 7)) & cp->vram_mask];
+
+    return !!(b & (0x80 >> cop_tile_col(cp, o, dx)));
+}
+
+/* A colour tile: 64 pixels one after the other, whatever the source map's width (+18h)
+   says -- IGA2K.DRV leaves the last bitmap's there. The first row comes from the
+   source pointer's bits 5:3 (IGA168X.DRV and the X driver write only that) or from +7Ah
+   (IGS.DLL on NT 4 points at the tile itself and writes +7Ah after it); IGA2K.DRV
+   writes both, the same. That the one written last counts is inferred from those four.
+   At 24 bpp the pointer is the first row's and +7Ah its number. */
+static uint32_t
+cop_tile_color(const cyberpro_t *cp, const cop_op_t *o, int dx, int dy)
+{
+    int      row  = (o->bpp == 3) ? (cp->cop.regs[0x7a] & 7) : cp->cop.tile_row;
+    uint32_t base = (o->bpp == 3) ? (o->src - row * 24) : (o->src & ~(64 * o->bpp - 1));
+
+    return cop_read_px(cp, base + (((row + dy) & 7) * 8 + cop_tile_col(cp, o, dx)) * o->bpp, o->bpp);
+}
+
 /* The ternary operation (step code Bh). Its ROP takes the source as the top bit of
    the index (S.4 + P.2 + D), not GDI's P.4 + S.2 + D: IGA2K.DRV draws Windows 95's
    Marlett menu arrows from a black-on-white bitmap with ACh, GDI's "S ? D : P" (B8h)
@@ -1422,8 +1460,6 @@ cop_ternary_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_
     int      dy    = o->ydec ? -y : y;
     uint32_t daddr = o->dst + (int32_t) (dx * o->bpp) + dy * o->dpitch;
     int      fg    = 1;
-    int      px    = cp->cop.regs[0x150] & 7;
-    int      py    = cp->cop.regs[0x7a] & 7;
     uint32_t s;
     uint32_t p;
     uint32_t d;
@@ -1441,8 +1477,7 @@ cop_ternary_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_
     switch (o->pat) {
         case 0x2:
         case 0x6: {
-            uint8_t b  = cp->svga.vram[(o->src + ((y + py) & 7)) & cp->vram_mask];
-            int     pb = !!(b & (0x80 >> ((x + px) & 7)));
+            int pb = cop_tile_mono(cp, o, dx, dy);
             if (!pb && (o->pat == 0x6))
                 return;
             p = pb ? o->fgcol : o->bgcol;
@@ -1450,7 +1485,7 @@ cop_ternary_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_
         }
         case 0x9:
         case 0xd:
-            p = cop_read_px(cp, o->src + ((y + py) & 7) * o->spitch + ((x + px) & 7) * o->bpp, o->bpp);
+            p = cop_tile_color(cp, o, dx, dy);
             break;
         case 0x8:
             /* the first map as a whole pixmap, as in a PxBlt: IGA168X.DRV's screen copies
@@ -1483,8 +1518,6 @@ cop_blit_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t h
     uint32_t sval  = 0;
     uint32_t pat   = o->fgcol;
     int      fg    = 1;
-    int      px    = cp->cop.regs[0x150] & 7;
-    int      py    = cp->cop.regs[0x7a] & 7;
 
     if (o->op == 0x0b) {
         cop_ternary_px(cp, o, x, y, mono, host_px);
@@ -1495,12 +1528,10 @@ cop_blit_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t h
         fg = mono;
     else {
         switch (o->pat) {
-            case 0x2: /* mono 8x8 pattern tile, MSB first */
-            case 0x6: {
-                uint8_t b = cp->svga.vram[(o->src + ((y + py) & 7)) & cp->vram_mask];
-                fg        = !!(b & (0x80 >> ((x + px) & 7)));
+            case 0x2: /* mono 8x8 pattern tile */
+            case 0x6:
+                fg = cop_tile_mono(cp, o, dx, dy);
                 break;
-            }
             case 0x1: /* text: a mono bitmap at the source */
             case 0x5: {
                 uint32_t rb = (o->w + 7) >> 3;
@@ -1510,7 +1541,7 @@ cop_blit_px(cyberpro_t *cp, const cop_op_t *o, int x, int y, int mono, int64_t h
             }
             case 0x9: /* colour 8x8 pattern tile from the source */
             case 0xd:
-                sval = cop_read_px(cp, o->src + ((y + py) & 7) * o->spitch + ((x + px) & 7) * o->bpp, o->bpp);
+                sval = cop_tile_color(cp, o, dx, dy);
                 pat  = sval;
                 break;
             default:
@@ -1951,6 +1982,10 @@ cop_writeb(cyberpro_t *cp, uint32_t reg, uint8_t val)
         pclog("CyberPro CoP: write %03X = %02X\n", reg, val);
     }
     cp->cop.regs[reg] = val;
+    if (reg == 0x170)
+        cp->cop.tile_row = (val >> 3) & 7;
+    else if (reg == 0x7a)
+        cp->cop.tile_row = val & 7;
     if (reg == 0x7f)
         cop_start(cp);
     else if ((reg == 0x2f) && ((((cp->cop.regs[0x7f] & 0x0f) == 0x2) || ((cp->cop.regs[0x7f] & 0x0f) == 0x4))))
