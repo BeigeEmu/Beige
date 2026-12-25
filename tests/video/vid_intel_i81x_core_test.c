@@ -1186,6 +1186,34 @@ test_depths(void)
     load_pal(0);
     run_frames(1);
 
+    /* A depth without the GUI mode (PIXCONF bit 0 clear), as the video BIOS's banked modes: the VGA buffer, CR13
+       in 16 bytes. */
+    for (unsigned i = 0; i < 3; i++) {
+        const int bpp   = depths[i];
+        const int bytes = (bpp + 7) >> 3;
+        int       bad   = 0;
+
+        BOTH(mode(640, 480, bpp, 0));
+        BOTH(mmio(0x70008, (mmio_in(0x70008) & ~1u) | 2));
+        BOTH(crtc(0x13, 40 * bytes));
+        load_pal(0);
+        run_frames(2);
+        sprintf(what, "640x480x%d in the VGA buffer", bpp);
+        compare_old(what);
+        for (int y = 0; y < 480; y += 53)
+            for (int x = 0; x < 640; x += 3) {
+                const uint8_t *q    = &ram[STOLEN + (uint32_t) (y * 640 + x) * bytes];
+                const uint16_t v    = q[0] | (q[bytes - 1] << 8);
+                const uint32_t want = (bpp == 8) ? pal(q[0]) : (((bpp == 15) ? t15[v] : t16[v]) & 0xffffff);
+
+                bad += pixel(x, y) != want;
+            }
+        CHECK(!bad, "%s: %d pixels wrong", what, bad);
+    }
+    BOTH(mode(800, 600, 8, 0));
+    load_pal(0);
+    run_frames(1);
+
     /* Memory written behind the core's back (the engines, the aperture: guest RAM) shows on the next frame. */
     for (int k = 0; k < 4096; k++)
         ram[page_phys(0) + k] ^= 0xff;

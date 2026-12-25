@@ -207,6 +207,7 @@ typedef struct i81x_t {
     uint8_t *shadow_chg; /* its changedvram */
     void   (*render_hi)(svga_t *svga);
     int      gui;
+    int      ext_vga; /* a PIXCONF depth from the VGA buffer, the GUI mode off (i81x_ext_vga) */
 
     void *i2c;
     void *ddc;
@@ -271,7 +272,7 @@ i81x_stolen_map(i81x_t *dev)
         svga->vram_max = 1 << 20;
     }
     svga->vram_mask = svga->vram_max - 1;
-    if (!dev->gui)
+    if (!dev->gui && !dev->ext_vga)
         svga->vram_display_mask = svga->vram_mask;
     svga->fullchange = svga->monitor->mon_changeframecount;
     if (dev->core && svga->vgacore) {
@@ -1544,6 +1545,40 @@ i81x_ovl_line(i81x_t *dev, int y, uint32_t *out, int w, int dispend, int sbpp, c
     }
 }
 
+/* The extended colour modes without the GUI mode: PIXCONF bits 19:16 choose a
+   packed depth while bit 0 is clear. So the video BIOS sets every one of its
+   banked modes (seen in MSI's MS-6178 BIOS, whose modes Intel's Windows 95
+   retail driver uses): packed pixels in the VGA buffer, no GTT. Its pitch is
+   the VGA's: CR41:CR13 counts two addresses, of 8 bytes here (the BIOS works
+   out its lines as CR13 x 16 bytes; x 2 in word mode, CR17 bit 6 clear, x 4
+   in doubleword mode, CR14 bit 6). Text (GR06 bit 0 clear) stays the VGA's:
+   inferred. */
+static int
+i81x_ext_vga(const i81x_t *dev)
+{
+    return !(dev->pixconf & 0x01) && (dev->pixconf & 0x000f0000) && (dev->svga.gdcreg[0x06] & 0x01);
+}
+
+static int
+i81x_ext_vga_shift(const i81x_t *dev)
+{
+    if (dev->svga.crtc[0x14] & 0x40)
+        return 6;
+    return (dev->svga.crtc[0x17] & 0x40) ? 4 : 5;
+}
+
+/* The bytes the display reads at ga: through the GTT, or the VGA buffer. */
+static const uint8_t *
+i81x_disp_span(i81x_t *dev, uint32_t ga, uint32_t *run)
+{
+    if (dev->ext_vga) {
+        ga &= dev->svga.vram_mask;
+        *run = dev->svga.vram_max - ga;
+        return dev->svga.vram + ga;
+    }
+    return i81x_ga_span(dev, ga, run);
+}
+
 /* 8 bpp in the GUI mode: linear bytes through the palette. svga's indexed
    renderer, even with force_old_addr, applies CR17 bits 0 and 1 (address
    bits 15 and 16 from the scan line, the CGA/Hercules compatibility), which
@@ -1583,7 +1618,7 @@ i81x_render_gui(svga_t *svga)
 
     while (left) {
         uint32_t       run;
-        const uint8_t *p = i81x_ga_span(dev, ga, &run);
+        const uint8_t *p = i81x_disp_span(dev, ga, &run);
         const uint32_t n = MIN(MIN(left, run), I81X_GA_SIZE - ga);
 
         if (p)
@@ -1637,8 +1672,11 @@ i81x_recalctimings(svga_t *svga)
         svga->interlace = !!(svga->crtc[0x70] & 0x80);
     }
 
-    dev->gui = !!(dev->pixconf & 0x01);
-    if (dev->gui) {
+    dev->gui     = !!(dev->pixconf & 0x01);
+    dev->ext_vga = i81x_ext_vga(dev);
+    if (dev->ext_vga)
+        svga->rowoffset <<= i81x_ext_vga_shift(dev) - 3;
+    if (dev->gui || dev->ext_vga) {
         svga->memaddr_latch = dev->start_act >> 2;
         svga->vram_display_mask = I81X_GA_SIZE - 1;
         switch ((dev->pixconf >> 16) & 0x0f) {
@@ -1721,7 +1759,7 @@ i81x_vsync(svga_t *svga)
         svga->crtc[0x40] &= ~0x80;
         if (dev->core)
             i81x_core_show(dev, -1);
-        else if (dev->gui) {
+        else if (dev->gui || dev->ext_vga) {
             svga->memaddr_latch = dev->start_act >> 2;
             i81x_start_now(svga);
         }
@@ -1917,7 +1955,7 @@ i81x_core_show(i81x_t *dev, int pitch)
 {
     vgacore_t *c = (vgacore_t *) dev->svga.vgacore;
 
-    if (!dev->gui)
+    if (!dev->gui && !dev->ext_vga)
         return;
     c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
     c->fb_latch     = c->ext.fb_start;
@@ -1976,8 +2014,9 @@ i81x_core_timing(svga_t *svga)
     }
     c->ext.ilace = ilace;
 
-    dev->gui = !!(dev->pixconf & 0x01);
-    if (dev->gui) {
+    dev->gui     = !!(dev->pixconf & 0x01);
+    dev->ext_vga = i81x_ext_vga(dev);
+    if (dev->gui || dev->ext_vga) {
         int bpp;
 
         switch ((dev->pixconf >> 16) & 0x0f) {
@@ -2003,7 +2042,7 @@ i81x_core_timing(svga_t *svga)
            controller is not in the path. */
         c->ext.fb       = 1;
         c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
-        c->ext.fb_step  = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << 3;
+        c->ext.fb_step  = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << (dev->ext_vga ? i81x_ext_vga_shift(dev) : 3);
         c->ext.fb_mask  = (I81X_GA_SIZE >> 2) - 1;
         c->ext.pix8     = 3;
         c->ext.hicolor  = (bpp > 8) ? bpp : 0;
@@ -2132,7 +2171,7 @@ i81x_core_pointer(svga_t *svga, int line, int draw)
 
         while (left) {
             uint32_t       run;
-            const uint8_t *p = i81x_ga_span(dev, ga, &run);
+            const uint8_t *p = i81x_disp_span(dev, ga, &run);
             const uint32_t n = MIN(MIN(left, run), I81X_GA_SIZE - ga);
 
             if (p)
