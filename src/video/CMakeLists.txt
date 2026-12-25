@@ -355,7 +355,6 @@ add_library(vid OBJECT
 
 
     # Generic
-    vid_bochs_vbe.c
     char_lcd.c
     vid_hd44780.c
     vid_tandy_vis.c

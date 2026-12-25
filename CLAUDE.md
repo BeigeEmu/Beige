@@ -4311,11 +4311,9 @@ v1aud-dos`, F8 ->
   GR51 and 63CAh. Clock 3 is 50.35 MHz (from mode 6Ah). Core fixes: the line record's cursor range takes in the character panning
   shows the start of, and blanked characters are blacked before a mid-line change of layout.
   Report: `F:\Claude\Beige\Reports\VGA core - Compaq QVision 2026-12-19.md`.
-  2026-12-20 (branch `vga-bochs`): the Bochs VBE adapter (`bochs_svga`), on the core. `ext.fb` is a plain frame buffer by a card's own
-  registers (1 packed pixels, 2 planes; `fb_start` any byte, latched at vertical retrace, `fb_step` a line): the CRTC's addresses and
-  the sequencer's and graphics controller's modes have no part in it, as guest drivers set the VBE registers alone; the next
-  accelerated cards can use it. Fixed on both cores: a bank number without the read/write bits sets both banks, the linear aperture
-  is mapped when the BIOS writes its address before enabling memory, ENABLE clears the screen only when it turns a mode on.
+  2026-12-20 (branch `vga-bochs`): `ext.fb` is a plain frame buffer by a card's own registers (1 packed pixels, 2 planes; `fb_start`
+  any byte, latched at vertical retrace, `fb_step` a line): the CRTC's addresses and the sequencer's and graphics controller's modes
+  have no part in it. It was made for the Bochs VBE adapter (`bochs_svga`), removed on 2026-12-25 (owner); accelerated cards use it.
   Report: `F:\Claude\Beige\Reports\VGA core - Bochs VBE 2026-12-20.md`.
   2026-12-20 (branch `vga-et4000w32`): the Tseng ET4000/W32 family (W32, W32i, W32p; ISA, VL-bus, PCI), on the core, the first
   with an accelerator. `vid_et4000w32.c` has the core's path (`et4000w32_core_*`, `et4000w32_aper_*`, `et4000w32_decode()`) beside the
