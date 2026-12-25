@@ -152,6 +152,7 @@ typedef struct vgacore_t {
     int row_scan;           /* row scan counter (0 .. CR09 max scan line) */
     int dscan;              /* double scan: lines shown twice (CR09 bit 7) */
     int dscan_ff;           /* which of the two */
+    int dscan_n;            /* ext.dscan34: the source line's place in its group of four */
     int vdisp_on;           /* vertical display enable */
     int line_cmp_hit;       /* the line compare has reset the address this frame */
     uint32_t ma_row;        /* start address of the current character row */
@@ -293,6 +294,9 @@ typedef struct vgacore_t {
         int      font_rows;   /* text: the map goes by row: row r of character n is byte r * 256 + n; one map */
         int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
         int      cur_steady;  /* the cursor does not blink */
+        int      cur_slow;    /* ... or blinks at half the rate */
+        int      cur_add;     /* added to the cursor's first and last row (ATI35 bit 6) */
+        int      dscan34;     /* three of every four source lines take two scanlines, the fourth one (ATI31) */
         int      cur_xor;     /* ... and inverts the character's dots instead of filling them */
         int      xattr;       /* text: plane 3 holds a third byte for each character. 1: the dots it lights on the
                                  underline row, in place of the underline; 2: bit 7 underline, 6 reverse,
@@ -322,6 +326,8 @@ typedef struct vgacore_t {
                                  modes 2 and 3 (they are 0) and read mode 1 too. The bit mask and write mode 1 stay */
         int      line_adj;    /* dots a scanline takes more (or less) than its character clocks */
         int      blank;       /* the card holds the picture blanked: black everywhere, border and pointer too */
+        int      vstatus;     /* how long Input Status 1 bit 3 stays set: 0 to CR11's retrace end, 1 to the frame's end,
+                                 2 to the end of vertical blanking (Rage 128, CRTC_GEN_CNTL bit 17) */
     } ext;
     int field;                  /* interlaced: the field being drawn (1: the odd rows) */
 
