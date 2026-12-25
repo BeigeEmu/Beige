@@ -904,12 +904,30 @@ ess_put_buffer(int16_t *buffer, int len, void *priv)
        record level (ES1879 data sheet, register B4h). */
     const double boost = sel_mic ? pow(10.0, 6.0 / 20.0) : 1.0;
 
+    /* Beige: the second audio channel and the FM into the record mixer (69h,
+       6Bh, the 7Ch and 36h curves) or, in the playback mix, at their playback
+       volumes. The first channel is the one recording. AuxB (6Ch) and MONO_IN
+       (6Fh) have nothing connected. */
+    const double a2v_l = recmix ? ess_4bit_gain(ESS_4BIT_AUDIO2, mixer->regs[0x69] >> 4) : (playmix ? mixer->dac2_l : 0.0);
+    const double a2v_r = recmix ? ess_4bit_gain(ESS_4BIT_AUDIO2, mixer->regs[0x69]) : (playmix ? mixer->dac2_r : 0.0);
+    const double fmv_l = recmix ? ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x6b] >> 4) : (playmix ? mixer->fm_l : 0.0);
+    const double fmv_r = recmix ? ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x6b]) : (playmix ? mixer->fm_r : 0.0);
+    /* 1Ch bit 4: "Mutes the input to the filters for recording" (ES1869). */
+    const double open  = ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) && (mixer->regs[0x1c] & 0x10)) ? 0.0 : 1.0;
+    /* 7Dh bit 3: the ES1869's +26 dB microphone preamplifier, on after a
+       hardware reset. The host's input is taken as the preamplified level. */
+    const double preamp = ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) && !(mixer->regs[0x7d] & 0x08)) ? pow(10.0, -26.0 / 20.0) : 1.0;
+
+    ess->ess_loop_mic.rate = denom;
+
     for (c = 0; c < len * 2; c += 2) {
         const int32_t cap_l = (int32_t) buffer[c];
         const int32_t cap_r = (int32_t) buffer[c + 1];
 
         /* mic is the mono sum of line-in. truncating division for dc symmetry */
-        const int32_t mic = (cap_l + cap_r) / 2;
+        const int32_t mic = (int32_t) (((cap_l + cap_r) / 2) * preamp);
+
+        snd_loopback_write(&ess->ess_loop_mic, mic, mic);
 
         const int32_t line_l = eline ? (int32_t) (eline[c] * lrv_l) : (newmix ? (int32_t) (cap_l * lrv_l) : cap_l);
         const int32_t line_r = eline ? (int32_t) (eline[c + 1] * lrv_r) : (newmix ? (int32_t) (cap_r * lrv_r) : cap_r);
@@ -921,9 +939,16 @@ ess_put_buffer(int16_t *buffer, int len, void *priv)
 
         /* the ES1869/ES1887 mixers take the microphone too, at its volume */
         if (newmix) {
-            mix_l += (int32_t) (mic * mrv_l);
-            mix_r += (int32_t) (mic * mrv_r);
+            double a2[2];
+            double fm[2];
+
+            snd_loopback_read(&ess->ess_loop_dac2, denom, &a2[0], &a2[1]);
+            snd_loopback_read(&ess->ess_loop_fm, denom, &fm[0], &fm[1]);
+            mix_l += (int32_t) ((mic * mrv_l) + (a2[0] * a2v_l) + (fm[0] * fmv_l));
+            mix_r += (int32_t) ((mic * mrv_r) + (a2[1] * a2v_r) + (fm[1] * fmv_r));
         }
+        mix_l = (int32_t) (mix_l * open);
+        mix_r = (int32_t) (mix_r * open);
         int32_t in_l;
         int32_t in_r;
 
@@ -1606,6 +1631,9 @@ sb_get_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
     sb_set_filter_rate((sb_t *) priv);
     sb_t              *ess   = (sb_t *) priv;
     const ess_mixer_t *mixer = &ess->mixer_ess;
+    const int          rate  = sound_source_get_rate(ess->src_snd);
+    const double       mic_l = mixer->mic_l;
+    const double       mic_r = mixer->mic_r;
 
     sb_dsp_update(&ess->dsp);
 
@@ -1617,7 +1645,16 @@ sb_get_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
         out_l += (ess->dsp.buffer[c] * mixer->voice_l) / 3.0;
         out_r += (ess->dsp.buffer[c + 1] * mixer->voice_r) / 3.0;
 
-        /* TODO: recording from the mixer. */
+        /* Beige: the microphone into the output mixer (1Ah; muted at reset). */
+        if ((mic_l > 0.0) || (mic_r > 0.0)) {
+            double m_l;
+            double m_r;
+
+            snd_loopback_read(&ess->ess_loop_mic, rate, &m_l, &m_r);
+            out_l += (m_l * mic_l) / 3.0;
+            out_r += (m_r * mic_r) / 3.0;
+        }
+
         out_l *= mixer->master_l;
         out_r *= mixer->master_r;
 
@@ -1639,11 +1676,13 @@ sb_get_buffer_ess_dac2(int32_t *buffer, uint16_t len, void *priv)
     const ess_mixer_t *mixer = &ess->mixer_ess;
 
     ess_dac2_update(ess);
+    ess->ess_loop_dac2.rate = sound_source_get_rate(ess->src_dac2);
     for (int c = 0; c < len * 2; c += 2) {
         double out_l = 0.0;
         double out_r = 0.0;
         out_l += (ess->ess_dac2_buffer[c] * mixer->dac2_l) / 3.0;
         out_r += (ess->ess_dac2_buffer[c + 1] * mixer->dac2_r) / 3.0;
+        snd_loopback_write(&ess->ess_loop_dac2, ess->ess_dac2_buffer[c], ess->ess_dac2_buffer[c + 1]);
         out_l *= mixer->master_l;
         out_r *= mixer->master_r;
         buffer[c] += (int32_t) out_l;
@@ -1662,6 +1701,7 @@ sb_get_music_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
     const int32_t     *opl_buf = NULL;
 
     opl_buf = ess->opl.update(ess->opl.priv);
+    ess->ess_loop_fm.rate = sound_source_get_rate(ess->src_music);
 
     for (uint16_t c = 0; c < len * 2; c += 2) {
         out_l = 0.0;
@@ -1672,7 +1712,10 @@ sb_get_music_buffer_ess(int32_t *buffer, uint16_t len, void *priv)
         if (ess->opl_mix && ess->opl_mixer)
             ess->opl_mix(ess->opl_mixer, &out_l, &out_r);
 
-        /* TODO: recording from the mixer. */
+        /* Beige: for the ADC, ahead of the volume, at the level the other
+           inputs have there (the playback side divides those by 3). */
+        snd_loopback_write(&ess->ess_loop_fm, opl_buf[c] * (0.7171630859375 * 3.0), opl_buf[c + 1] * (0.7171630859375 * 3.0));
+
         out_l *= mixer->master_l;
         out_r *= mixer->master_r;
 
@@ -2658,6 +2701,7 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
 
             /* Initialize ESS regs */
             mixer->regs[0x1a]                     = 0x00;
+            mixer->mic_l = mixer->mic_r           = 0.0; /* Beige */
             mixer->regs[0x14] = mixer->regs[0x32] = 0x88;
             mixer->regs[0x36]                     = 0x88;
             mixer->regs[0x38] = mixer->regs[0x3a] = 0x00;
@@ -2691,8 +2735,9 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
                 case 0x0A:
                     {
                         uint8_t mic_vol_2bit = (mixer->regs[0x0a] >> 1) & 0x3;
-                        mixer->mic_l = mixer->mic_r = sb_att_7dbstep_2bits[mic_vol_2bit] / 32767.0;
-                        mixer->regs[0x1A]           = mic_vol_2bit | (mic_vol_2bit << 2) | (mic_vol_2bit << 4) | (mic_vol_2bit << 6);
+                        mixer->regs[0x1A] = mic_vol_2bit | (mic_vol_2bit << 2) | (mic_vol_2bit << 4) | (mic_vol_2bit << 6);
+                        /* Beige: the gain of the 1Ah it stands for, so that 0 is mute. */
+                        mixer->mic_l = mixer->mic_r = ess_4bit_gain(ESS_4BIT_MUSIC, mixer->regs[0x1A]);
                         break;
                     }
 
@@ -2727,7 +2772,8 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
                     break;
 
                 case 0x1C:
-                    mixer->regs[mixer->index] = val & 0x2f;
+                    /* Beige: the ES1869 has the recording mute in bit 4. */
+                    mixer->regs[mixer->index] = val & ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) ? 0x3f : 0x2f);
                     if ((ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1869) || (ess->dsp.sb_subtype == SB_SUBTYPE_ESS_ES1887)) {
                         /* Beige: the ES1869/ES1879 register table: 000/100 mic, 010 CD,
                            110 line, 101 the record mixer, 111 the master volume inputs
@@ -2922,10 +2968,8 @@ ess_mixer_write(uint16_t addr, uint8_t val, void *priv)
                 case 0x72: /* DAC 2 Filter Clock Divider */
                     if (ess->dsp.sb_subtype >= SB_SUBTYPE_ESS_ES1888) {
                         mixer->regs[mixer->index] = val;
+                        /* Beige: the filter's clock only; the rate is 70h's. */
                         sb_log("ESS DAC2 filter reg write, val = %02X\n", val);
-                        const double dac2_freq = (7160000.0 / (256.0 - ((double) val))) * 41.0;
-                        const int    temp      = (int) dac2_freq;
-                        ess->ess_dac2_freq = temp;
                     }
                     break;
                 case 0x74: /* DAC 2 DMA Reload Counter low byte */
@@ -3292,7 +3336,9 @@ ess_mixer_read(uint16_t addr, void *priv)
 
             /* Bit 1 always set, bits 7-6 always clear on both the real ES688 and ES1688. */
             case 0x1c:
-                ret = mixer->regs[mixer->index] | 0x10;
+                ret = mixer->regs[mixer->index];
+                if (ess->dsp.sb_subtype != SB_SUBTYPE_ESS_ES1869) /* Beige: there bit 4 is the recording mute, read/write */
+                    ret |= 0x10;
                 break;
 
             /*
@@ -7614,6 +7660,7 @@ ess_186x_init(const device_t *info)
         sb_dsp_init(&ess->dsp, SBPRO_DSP_301, SB_SUBTYPE_ESS_ES1868, ess);
     sb_dsp_setdma16_supported(&ess->dsp, 0);
     ess_mixer_reset(ess);
+    ess->mixer_ess.regs[0x7d] = 0x08; /* Beige: the microphone preamplifier, on at hardware reset (not at mixer reset) */
 
     /* Filters are always enabled on ES1688 and higher */
     ess->mixer_ess.input_filter = 1;
@@ -7846,6 +7893,7 @@ ess_solo1_legacy_init(void)
     sb_dsp_setdma16_supported(&ess->dsp, 0);
     sb_dsp_irq_attach(&ess->dsp, ess_solo1_legacy_dsp_irq, ess);
     ess_solo1_mixer_reset(ess);
+    ess->mixer_ess.regs[0x7d] = 0x08; /* Beige */
 
     ess->mixer_ess.input_filter  = 1;
     ess->mixer_ess.output_filter = 1;
