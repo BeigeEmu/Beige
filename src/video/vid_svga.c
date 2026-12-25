@@ -83,6 +83,14 @@ svga_get_pri(void)
     return svga_pri;
 }
 
+/* A board with several SVGA chips on one connector: the chip it shows. Leaves another card's place alone. */
+void
+svga_move_pri(const svga_t *from, svga_t *to)
+{
+    if (svga_pri == from)
+        svga_pri = to;
+}
+
 /* Whether the primary SVGA, on the first monitor, shows text: Graphics
    Controller register 06h bit 0 and Attribute Controller register 10h bit 0
    both clear, as svga_recalctimings() decides. For text, *base is the start
