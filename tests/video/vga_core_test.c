@@ -71,7 +71,8 @@ void video_force_resize_set_monitor(uint8_t res, monitor_t *m) { (void) res; (vo
 uint8_t video_force_resize_get_monitor(monitor_t *m) { (void) m; return 0; }
 void set_screen_size_monitor(int x, int y, monitor_t *m) { (void) x; (void) y; (void) m; }
 void video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *m) { (void) x; (void) y; (void) w; (void) h; (void) m; blits++; }
-void video_wait_for_buffer_monitor(monitor_t *m) { (void) m; }
+static int buffer_waits;
+void video_wait_for_buffer_monitor(monitor_t *m) { (void) m; buffer_waits++; }
 int  svga_coproc_recalctimings(svga_t *svga) { (void) svga; return 0; }
 void pclog_ex(const char *fmt, va_list ap) { (void) fmt; (void) ap; }
 
@@ -1150,21 +1151,25 @@ test_line_skip(void)
         vgacore_t *c = CORE(&sv);
         int        n = 0;
 
+        buffer_waits = 0;
         for (int l = 0; l < c->vtotal; l++) {
             n += core_priv(c)->line_skip;
             run_lines(1);
         }
         CHECK(n == c->vis_lines, "still mode 13h: %d of %d visible lines skipped", n, c->vis_lines);
+        CHECK(buffer_waits == 0, "a still frame waits for no screen buffer (%d)", buffer_waits);
         /* A write into line 100's memory: that line alone is drawn again (and its block's neighbours). */
         vgacore_write(0xa0000 + 100 * 320 + 5, 0x42, &sv);
         n = 0;
         while (c->vc != 0)
             run_lines(1);
+        buffer_waits = 0;
         for (int l = 0; l < c->vtotal; l++) {
             n += core_priv(c)->line_skip;
             run_lines(1);
         }
         CHECK((n < c->vis_lines) && (n > c->vis_lines - 16), "after one write: %d of %d lines skipped", n, c->vis_lines);
+        CHECK(buffer_waits == 1, "a frame with a line to draw waits once (%d)", buffer_waits);
     }
 
     /* The text cursor's blink draws no graphics line again; graphics that

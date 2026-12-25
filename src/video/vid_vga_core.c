@@ -150,6 +150,7 @@ typedef struct vgacore_priv_t {
     int     vdouble;         /* EGA 200-line modes (and ext.vdouble): each line output twice (aspect) */
     int     frame_lines;     /* output rows of this frame drawn so far */
     int     blit_pending;
+    int     buf_waited;      /* this frame has waited for the screen buffer (see buffer_wait()) */
     uint64_t blit_time;      /* when the last frame was shown */
 } vgacore_priv_t;
 
@@ -2433,6 +2434,19 @@ vgacore_catch_up(svga_t *svga)
     }
 }
 
+/* Before the first write of a frame to the screen buffer: wait until the frame
+   shown last has been taken from it. A frame that changes nothing doesn't wait. */
+static void
+buffer_wait(svga_t *svga)
+{
+    vgacore_priv_t *p = core_priv(CORE(svga));
+
+    if (!p->buf_waited) {
+        video_wait_for_buffer_monitor(svga->monitor);
+        p->buf_waited = 1;
+    }
+}
+
 static void
 output_line(svga_t *svga)
 {
@@ -2446,10 +2460,9 @@ output_line(svga_t *svga)
         return;
 
     y = c->ext.ilace ? ((c->line_y << 1) | c->field) : (c->line_y << p->vdouble);
-    if (c->line_y == 0)
-        video_wait_for_buffer_monitor(m);
     if (y >= 2048)
         return;
+    buffer_wait(svga);
     if (w > m->target_buffer->w)
         w = m->target_buffer->w;
 
@@ -2493,6 +2506,7 @@ blit_frame(svga_t *svga)
     p->blit_time = timer_get_now_u64();
     if (svga->dpms) {
         /* A card's syncs are off: the monitor sleeps, its screen black. */
+        p->buf_waited = 0;
         if (!m->mon_dpms) {
             video_wait_for_buffer_monitor(m);
             if (m->target_buffer && m->target_buffer->dat)
@@ -2508,6 +2522,9 @@ blit_frame(svga_t *svga)
         p->reg_gen++; /* every line again */
     }
     if (c->frame_done) {
+        if (m->target_buffer)
+            buffer_wait(svga);
+        p->buf_waited = 0;
         c->frame_done(svga, c->frame_priv);
         p->blit_pending = 0;
         return;
@@ -2530,6 +2547,9 @@ blit_frame(svga_t *svga)
     y_start = enable_overscan ? 0 : c->act_y;
 
     /* A flat panel's controller shows the active display its own way (the NeoMagic). */
+    if (svga->panel_blit && m->target_buffer)
+        buffer_wait(svga);
+    p->buf_waited = 0;
     if (svga->panel_blit && svga->panel_blit(svga, c->act_x, c->act_y, xs, ys)) {
         p->blit_pending = 0;
         return;
@@ -2687,9 +2707,7 @@ vgacore_poll(void *priv)
     /* The end of line vc: finish it, unless it is what it was last time. */
     if (!svga->override) {
         if (p->line_skip) {
-            /* The screen buffer still holds it; wait for it at the top as output_line() does. */
-            if ((c->line_y == 0) && svga->monitor && svga->monitor->target_buffer)
-                video_wait_for_buffer_monitor(svga->monitor);
+            /* The screen buffer still holds it. */
             p->last_idx     = line_rec(c)->last_idx;
             p->blit_pending = 1;
         } else {
@@ -2729,7 +2747,8 @@ vgacore_poll(void *priv)
                 }
             }
         }
-    }
+    } else
+        p->buf_waited = 0; /* another part of the card shows its frames now */
     p->line_ctr++;
     last_row = (c->line_y >= 0) && (c->line_y == (c->vis_lines - 1));
 
