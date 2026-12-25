@@ -1021,6 +1021,210 @@ test_overlay(void)
     crtc(0x80, 0x00);
 }
 
+/* The video window's start address (CR8A, CR8B, CR89) is taken over at the vertical retrace: what
+   is written in the middle of a frame shows from the next one, and not half written. */
+static int
+overlay_wrong(uint32_t fb, int xs, int xe, int ys, int ye)
+{
+    int bad = 0;
+
+    for (int y = ys; y < ye; y++)
+        for (int x = xs; x < xe; x++) {
+            const uint32_t a = fb + (uint32_t) (y - ys) * 512 + (uint32_t) (x - xs) * 2;
+
+            bad += pixel(x, y) != (t16[vram_at(a) | (vram_at(a + 1) << 8)] & 0xffffff);
+        }
+    return bad;
+}
+
+static void
+test_overlay_flip(void)
+{
+    vgacore_t     *c  = (vgacore_t *) sv->vgacore;
+    const int      xs = 100, xe = 260, ys = 50, ye = 130;
+    const uint32_t f1 = 0x200000 & (m->vram_size - 1) & ~0x3fffu;
+    const uint32_t f2 = f1 + 0x40000 + 0x400 + 0x40; /* differs in all three registers */
+    const int      hi = (m->chip == SIS_CHIP_6326) ? 4 : 3;
+
+    mode(640, 480, 16);
+    run_frames(1);
+    crtc(0x80, 0x86);
+    crtc(0x81, xs);
+    crtc(0x82, xe & 0xff);
+    crtc(0x83, (xe >> 8) << 4);
+    crtc(0x84, ys);
+    crtc(0x85, ye);
+    crtc(0x86, 0);
+    crtc(0x8a, (f1 >> 2) & 0xff);
+    crtc(0x8b, (f1 >> 10) & 0xff);
+    crtc(0x89, (f1 >> 18) << hi);
+    crtc(0x8c, 512 >> 2);
+    crtc(0x8e, 0);
+    crtc(0x92, 0);
+    crtc(0x94, 1);
+    crtc(0x93, 0x40);
+    crtc(0xa7, 0);
+    crtc(0xa8, 0);
+    crtc(0xa9, 0x0f);
+    crtc(0x98, 0x02);
+    run_frames(2);
+    CHECK(!overlay_wrong(f1, xs, xe, ys, ye), "flip: the first buffer, %d pixels wrong", overlay_wrong(f1, xs, xe, ys, ye));
+    CHECK(overlay_wrong(f2, xs, xe, ys, ye), "flip: the two buffers look alike");
+    /* One register at a time, lines drawn in between. */
+    while (c->vc != 60)
+        run_lines(1);
+    crtc(0x8a, (f2 >> 2) & 0xff);
+    run_lines(20);
+    crtc(0x8b, (f2 >> 10) & 0xff);
+    run_lines(20);
+    crtc(0x89, (f2 >> 18) << hi);
+    while (c->vc != 200)
+        run_lines(1);
+    CHECK(!overlay_wrong(f1, xs, xe, ys, ye), "flip inside the window: %d pixels wrong in that frame", overlay_wrong(f1, xs, xe, ys, ye));
+    run_frames(2);
+    CHECK(!overlay_wrong(f2, xs, xe, ys, ye), "flip: the second buffer, %d pixels wrong", overlay_wrong(f2, xs, xe, ys, ye));
+    if (m->chip == SIS_CHIP_6326) {
+        /* A retrace between CR8A and CR89 keeps the old address for a frame. */
+        while (c->vc != 200)
+            run_lines(1);
+        crtc(0x8a, (f1 >> 2) & 0xff);
+        run_lines(2);
+        while (c->vc != 200)
+            run_lines(1);
+        CHECK(!overlay_wrong(f2, xs, xe, ys, ye), "half a flip over a retrace: %d pixels wrong", overlay_wrong(f2, xs, xe, ys, ye));
+        crtc(0x8b, (f1 >> 10) & 0xff);
+        crtc(0x89, (f1 >> 18) << hi);
+        run_frames(2);
+        CHECK(!overlay_wrong(f1, xs, xe, ys, ye), "the flip completed: %d pixels wrong", overlay_wrong(f1, xs, xe, ys, ye));
+        /* CR8A alone still arrives, a frame later. */
+        crtc(0x8a, (f2 >> 2) & 0xff);
+        run_frames(4);
+        CHECK(!overlay_wrong(f1 + 0x40, xs, xe, ys, ye), "CR8A alone never arrives");
+    }
+    crtc(0x98, 0x00);
+    crtc(0x80, 0x00);
+    run_frames(2);
+}
+
+/* The 6326's engine: a ternary ROP, bit by bit. */
+static uint8_t
+rop3(uint8_t rop, uint8_t p, uint8_t s, uint8_t d)
+{
+    uint8_t r = 0;
+
+    for (int i = 0; i < 8; i++)
+        r |= ((rop >> ((((p >> i) & 1) << 2) | (((s >> i) & 1) << 1) | ((d >> i) & 1))) & 1) << i;
+    return r;
+}
+
+/* A 16 bpp pattern: 8x8 from 128 bytes (8287h D1) or 4x8 from 64. */
+static void
+test_pattern(void)
+{
+    const uint32_t dst = 0x40000, pitch = 1280;
+
+    mode(640, 480, 16);
+    for (int i = 0; i < 128; i++)
+        m->accel_regs[SIS6326_2D_PATTERN + i] = (uint8_t) (i * 37 + 11);
+    for (int wide = 0; wide < 2; wide++) {
+        int            bad = 0;
+        const uint32_t da  = dst + 3 * pitch + 10; /* pixel 5 of a line that is not a pattern's first */
+        const uint32_t row = da / pitch, col = (da % pitch) / 2;
+
+        memset(&sv->vram[dst], 0, 32 * pitch);
+        m->accel_bpp = 16;
+        *(uint32_t *) &m->accel_regs[0x8284] = da | (wide ? (1u << 25) : 0);
+        *(uint16_t *) &m->accel_regs[0x828a] = pitch;
+        *(uint16_t *) &m->accel_regs[0x828c] = 2 * 21 - 1;
+        *(uint16_t *) &m->accel_regs[0x828e] = 17 - 1;
+        m->accel_regs[0x8293]                = 0xf0;
+        sis6326_engine_execute(m, 0x38); /* pattern registers, both directions up */
+        for (uint32_t y = 0; y < 17; y++)
+            for (uint32_t x = 0; x < 42; x++) {
+                const uint32_t px = col + x / 2, py = (row + y) & 7;
+                const uint32_t i  = wide ? ((py * 8 + (px & 7)) * 2 + (x & 1)) : ((py * 4 + (px & 3)) * 2 + (x & 1));
+
+                bad += sv->vram[da + y * pitch + x] != (uint8_t) (i * 37 + 11);
+            }
+        CHECK(!bad, "16 bpp pattern, %d pixels wide: %d bytes wrong", wide ? 8 : 4, bad);
+    }
+}
+
+/* SR0B D0: what the CPU writes to the frame buffer is the BitBlt's source. */
+static void
+test_cpu_blt(void)
+{
+    static const uint8_t rops[] = { 0x88, 0x66, 0xee, 0x33, 0xb8, 0xca, 0x5a, 0x00, 0xcc };
+    const uint8_t        sr0b   = seq_in(0x0b);
+    const uint32_t       fg = 0x3a5cc7, pitch = 1920;
+
+    for (int depth = 8; depth <= 24; depth += 8) {
+        const int bpp = depth / 8;
+
+        mode(640, 480, 8);
+        seq(0x06, 0x82); /* the linear frame buffer */
+        m->accel_bpp = depth;
+        for (unsigned k = 0; k < sizeof(rops); k++)
+            for (int n = 1; n <= 4; n <<= 1) {
+                const uint32_t a = 0x30000 / pitch * pitch + 12 * bpp;
+                uint8_t        old[24];
+                int            bad = 0;
+
+                for (int i = 0; i < 24; i++)
+                    old[i] = sv->vram[a + i] = (uint8_t) (i * 91 + k * 13 + 5);
+                *(uint32_t *) &m->accel_regs[0x8284] = 0;
+                *(uint32_t *) &m->accel_regs[0x8290] = fg;
+                *(uint16_t *) &m->accel_regs[0x828a] = pitch;
+                m->accel_regs[0x8293]                = rops[k];
+                m->accel_regs[0x82aa]                = 0x37; /* CPU source, foreground as pattern */
+                m->accel_regs[0x82ab]                = 0;
+                seq(0x0b, sr0b | 1);
+                for (int i = 0; i < 24; i += n)
+                    wr(LFB + a + i, 0x9d3e71c4u + i * 0x01030507u, n);
+                seq(0x0b, sr0b & ~1);
+                for (int i = 0; i < 24; i++) {
+                    const uint32_t v = 0x9d3e71c4u + (i / n * n) * 0x01030507u;
+                    const uint8_t  s = v >> ((i % n) * 8);
+
+                    bad += sv->vram[a + i] != rop3(rops[k], fg >> ((i % bpp) * 8), s, old[i]);
+                }
+                CHECK(!bad, "CPU BitBlt, %d bpp, ROP %02X, %d bytes a write: %d of 24 wrong", depth, rops[k], n, bad);
+            }
+        /* D0 clear again, or another source: plain writes. */
+        wr(LFB + 0x30000, 0x12345678, 4);
+        CHECK(*(uint32_t *) &sv->vram[0x30000] == 0x12345678, "SR0B D0 clear: a plain write");
+        m->accel_regs[0x82aa] = 0x36;
+        seq(0x0b, sr0b | 1);
+        wr(LFB + 0x30000, 0x9abcdef0, 4);
+        CHECK(*(uint32_t *) &sv->vram[0x30000] == 0x9abcdef0, "video memory source: a plain write");
+        /* Clipping: the inside, pixels 14-15 of the lines the write is on. */
+        if (bpp == 1) {
+            const uint32_t l = 0x30000 / pitch;
+
+            memset(&sv->vram[l * pitch], 0x55, 64);
+            *(uint16_t *) &m->accel_regs[0x82a0] = 14;
+            *(uint16_t *) &m->accel_regs[0x82a2] = l;
+            *(uint16_t *) &m->accel_regs[0x82a4] = 15;
+            *(uint16_t *) &m->accel_regs[0x82a6] = l;
+            m->accel_regs[0x8293]                = 0x33;
+            m->accel_regs[0x82aa]                = 0xf7;
+            wr(LFB + l * pitch + 12, 0x01020304, 4);
+            CHECK(*(uint32_t *) &sv->vram[l * pitch + 12] == 0xfefd5555, "clipped: %08X", *(uint32_t *) &sv->vram[l * pitch + 12]);
+            /* Through the segment at A0000h. */
+            m->accel_regs[0x82aa] = 0x37;
+            seq(0x06, 0x02);
+            out(0x3cd, 0x00);
+            sv->vram[700] = 0x0f;
+            wr(0xa0000 + 700, 0x35, 1);
+            CHECK(sv->vram[700] == 0xca, "through the segment: %02X", sv->vram[700]);
+        }
+        m->accel_regs[0x82aa] = 0;
+        seq(0x0b, sr0b);
+        seq(0x06, 0x02);
+    }
+    fill_vram();
+}
+
 /* CR11's vertical retrace interrupt: INTA# on the 6326 and 5597, nothing on the 530. */
 static void
 test_irq(void)
@@ -1080,6 +1284,10 @@ main(int argc, char **argv)
             CHECK(!twin->core, "the twin is on the old code");
         test_regs();
         test_banks();
+        if (m->chip == SIS_CHIP_6326) {
+            test_pattern();
+            test_cpu_blt();
+        }
         if (!legacy) {
             test_timing();
             test_hsync();
@@ -1090,6 +1298,7 @@ main(int argc, char **argv)
             test_writes();
             test_cursor();
             test_overlay();
+            test_overlay_flip();
             test_irq();
         }
         if (failures != before)
