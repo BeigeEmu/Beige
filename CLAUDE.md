@@ -1026,8 +1026,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   24 bpp OpenGL is software). On the AGP card NT4's miniport does not start on that RTM install: a card
   behind the AGP bridge needs a Service Pack HAL (see the Savage3D's NT4 and AGP note; not yet tried with
   SP6a on the Rage Pro). NT4 needed the 2D engine's packed
-  24 bpp mono host expansion fixed for every Mach64 (`mach64_blit()`: with DST_24_ROT_EN a mono host
-  bit is a whole 3-byte pixel; the miniport hung waiting for idle). Windows 2000 SP4 (a copy of the
+  24 bpp mono host expansion (`mach64_blit()`: the miniport hung waiting for idle): a mono host bit is one
+  byte of the 3-byte pixel (the host sends each bit three times), and a whole pixel only on the Rage Pro and
+  Rage IIC with DP_PIX_WIDTH's DP_HOST_TRIPLE_EN (bit 13), which the NT miniport sets; Windows 3.x's driver
+  (WfW 3.11, "16.7M") sends the tripled bits. Windows 2000 SP4 (a copy of the
   "Windows 2000" disk): inbox "ATI Technologies Inc. 3D RAGE PRO PCI" / "3D RAGE PRO AGP 2X" (atidrab.dll,
   atimpab.sys 5.00.2180.0001, chip "GT-C2U2"), 1024x768x24; DxDiag's DirectDraw and Direct3D tests pass
   on both cards: the PCI one on its P/I-P55TVP4, the AGP one on an AOpen AX6BC (440BX; the disk needed
@@ -1064,7 +1066,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   (`mach64_core_past_end()`: the 3D Rage's BIOS sizes the memory there); a 1x1 fill with SRC_CNTL 14:13 = 01 loads
   the SGRAM's colour register and draws nothing (ATI's NT driver); the VGA retrace interrupt is ATI36 bit 5 on the
   GX, CRTC_INT_CNTL on the others. The Rage XL's Win98 driver shows a black DOS box from 720x480 only without ACPI
-  (ATI2VXAE's own fault). debug_cmd "dev" dumps the bus master,
+  (ATI2VXAE's own fault). GR05 bit 6 without AR10 bit 6 under VGA_XCRT_CNT_EN and VGA_ATI_LINEAR is a byte a dot
+  (the Rage II+DVD All-in-Wonder BIOS's logo). The All-in-Wonders' S-Video socket is the Bt829's MUX1 whatever its
+  COMP bit says (ATI-TV 5.2's VfW driver leaves it clear). debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB); `m=<hex>`
