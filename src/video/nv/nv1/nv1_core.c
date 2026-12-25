@@ -1947,7 +1947,7 @@ nv1_close(void *priv)
     nv1_audio_close(nv1);
     vgacore_close(&nv1->svga);
     svga_close(&nv1->svga);
-    free(nv1->bios.rom);
+    rom_free(&nv1->bios);
     free(nv1);
 }
 

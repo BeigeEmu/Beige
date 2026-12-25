@@ -1375,7 +1375,7 @@ verite_close(void *priv)
     if (v->i2c)
         i2c_gpio_close(v->i2c);
     verite_core_free(v->core);
-    free(v->bios.rom);
+    rom_free(&v->bios);
     free(v);
 }
 

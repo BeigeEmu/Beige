@@ -85,6 +85,11 @@ extern int bios_load_quad(const char *fn1, const char *fn2, const char *fn3,
                           const char *fn4, uint32_t addr, int sz, int off);
 extern int bios_load_intel(const char *fn1, const char *fn2, int sz, int invert);
 
+/* The rom_init functions' images are freed after the devices at a hard reset. A device that frees
+   one before that does it with rom_free(). */
+extern uint8_t *rom_image_new(size_t sz);
+extern void rom_free(rom_t *rom);
+extern void rom_close(void);
 extern int rom_init(rom_t *rom, const char *fn, uint32_t address, int size,
                     int mask, int file_offset, uint32_t flags);
 extern int rom_init_data(rom_t *rom, const uint8_t *data, uint32_t address,
