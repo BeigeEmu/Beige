@@ -60,6 +60,7 @@ enum {
 #define PRM_INTR_EN     0x0140
 #define PRM_CONFIG_0    0x0200
 #define PRM_RM_FLAG     0x1e04 /* "GoNV"/"NoNV" (the BIOS's) */
+#define PRM_BANK        0x1e10 /* the VBE bank (the BIOS's; nv1_update_bank()) */
 #define PRM_RM_WINDOW   0x1e40 /* real-mode window: the NV address shown at B2000h */
 #define PRM_TRACE       0x1f00 /* ALOG_CONFIG */
 #define PRM_SIZE        0x8000
