@@ -106,7 +106,16 @@ void timer_add(pc_timer_t *timer, void (*callback)(void *priv), void *priv, int 
 }
 
 uint32_t video_timing_generation = 1;
-void video_timing_update(video_timing_t *timing) { timing->generation = video_timing_generation; }
+void video_timing_update(video_timing_t *timing)
+{
+    timing->generation = video_timing_generation;
+    timing->write_b = 3;
+    timing->write_w = 5;
+    timing->write_l = 9;
+    timing->read_b  = 13;
+    timing->read_w  = 17;
+    timing->read_l  = 29;
+}
 void video_inform_card(video_timing_t *timing, const video_timings_t *desc, int type, monitor_t *monitor)
 {
     if (timing) {
