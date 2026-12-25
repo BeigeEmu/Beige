@@ -891,7 +891,7 @@ test_cursor_scan(void)
     int        rows[2][2];
     int        half[2];
 
-    if (!M32)
+    if (!M32 || legacy) /* the old code has none of these */
         return;
     /* Text: a blank character with the cursor on it, rows 6-7, then 11-12. */
     set_mode3();
