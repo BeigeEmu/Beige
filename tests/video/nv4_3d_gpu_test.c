@@ -524,6 +524,67 @@ test_texture_cache(void)
     NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 0;
 }
 
+/* pseudo-random texture bytes from <lo> to <hi> (exclusive) */
+static void
+tex_bytes(uint32_t lo, uint32_t hi, uint32_t seed)
+{
+    uint32_t x = seed * 2654435761u + 1;
+
+    for (uint32_t a = lo; a < hi; a++) {
+        x                  = x * 1664525u + 1013904223u;
+        nv4->svga.vram[a] = (uint8_t) (x >> 24);
+    }
+}
+
+/* The TNT's minify codes: 4 bilinear in the nearest level, 5 point samples of two levels (as in
+   envytools). A 2x2 texture, left black, right white, and a white 1x1 level; then the same texture
+   without its second level. Drawn on the lane too, which the verifier compares. */
+static uint32_t
+min_sample(int code, int levels, float u)
+{
+    nv4_3d_tcache_t tc = NV4_TCACHE_INIT;
+    nv4_3d_tex_t    t;
+    int             killed = 0;
+
+    nv4_3d_tex_setup(nv4, &t, 1u | (2u << 6) | (7u << 8) | ((uint32_t) levels << 12) | (1u << 16) | (1u << 20) | (1u << 24) | (1u << 28),
+                     (2u << 28) | ((uint32_t) code << 24), 0x30000, 0);
+    return nv4_sample(nv4, &t, &tc, u, 0.25f, 0.25f, 0, &killed) & 0xff;
+}
+
+static void
+test_min_filters(void)
+{
+    static const uint32_t tex[5] = { 0xff000000, 0xffffffff, 0xff000000, 0xffffffff, 0xffffffff };
+    uint32_t              c;
+
+    fill_vram();
+    surfaces(0, 0, 0, 256, 0);
+    NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 1;
+    memcpy(nv4->svga.vram + 0x30000, tex, sizeof(tex));
+    c = min_sample(4, 2, 0.25f);
+    CHECK(c == 0x00);
+    c = min_sample(4, 2, 0.5f);
+    CHECK((c >= 0x7e) && (c <= 0x80));
+    c = min_sample(5, 2, 0.25f);
+    CHECK((c >= 0x3e) && (c <= 0x40));
+    c = min_sample(4, 1, 0.5f);
+    CHECK((c >= 0x7e) && (c <= 0x80));
+    c = min_sample(5, 1, 0.45f);
+    CHECK(c == 0x00);
+    tex_bytes(0x30000, 0x30000 + 0x1800, 5);
+    for (int i = 0; i < 12; i++) {
+        dx5_state(0, 0);
+        mthd(0x304, 0x30000);
+        mthd(0x308, 1u | (2u << 6) | (7u << 8) | ((i >= 6 ? 1u : 6u) << 12) | (5u << 16) | (5u << 20) | (1u << 24) | (1u << 28));
+        mthd(0x30c, (2u << 28) | ((uint32_t) (1 + (i % 6)) << 24) | ((uint32_t) 6 << 16));
+        mthd(0x310, 7);
+        tri((float) i * 5, 0, 64, 2, (float) i * 5, 32, 0.5f, 0xffffffff, 0xffffffff, 0xffffffff);
+    }
+    nv4_3d_flush(nv4);
+    check_gpu(1, "minify filters");
+    NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 0;
+}
+
 /* ---- GeForce 256 (NV10 Celsius) textures on the lane: RECT, DXT and
    cube maps, alone and with swizzled textures in one batch ---- */
 
@@ -539,18 +600,6 @@ static int         cel_states; /* states drawn by the NV10 tests */
 #define NV10_DXT1     0x0c
 #define NV10_DXT3     0x0e
 #define NV10_DXT5     0x0f
-
-/* pseudo-random texture bytes from <lo> to <hi> (exclusive) */
-static void
-tex_bytes(uint32_t lo, uint32_t hi, uint32_t seed)
-{
-    uint32_t x = seed * 2654435761u + 1;
-
-    for (uint32_t a = lo; a < hi; a++) {
-        x                  = x * 1664525u + 1013904223u;
-        nv4->svga.vram[a] = (uint8_t) (x >> 24);
-    }
-}
 
 /* the render target: A8R8G8B8 128 x 64 at COL_BASE (pitch 512), depth
    at Z_BASE when <zeta>; register combiners giving
@@ -998,6 +1047,7 @@ main(void)
     test_serial();
     test_adjacent_depth();
     test_texture_cache();
+    test_min_filters();
     test_deferred_gpu_copy(0);
     test_nv10();
     card_free();

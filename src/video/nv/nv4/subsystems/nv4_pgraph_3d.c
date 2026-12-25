@@ -183,6 +183,10 @@ nv4_3d_tex_setup(nv4_t *nv4, nv4_3d_tex_t *t, uint32_t fmt, uint32_t filt, uint3
     t->center   = ((fmt >> 6) & 3) != 1;
     t->ckey     = !dx6 && ((fmt >> 2) & 3) == 1;
     t->min      = (filt >> 24) & 7;
+    /* As in envytools: 4 is bilinear in the nearest level, 5 point samples of two levels; nv4_sample
+       has them the other way round */
+    if ((t->min == 4) || (t->min == 5))
+        t->min ^= 1;
     t->mag      = (filt >> 28) & 7;
     t->lod_bias = (float) (int8_t) (filt >> 16) / 8.0f;
     t->on       = t->dma != 0;
@@ -1466,8 +1470,10 @@ nv4_sample(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, float u, floa
     int filt;
 
     lod += t->lod_bias;
-    if (lod <= 0.0f || t->levels == 1)
-        return nv4_sample_level(nv4, t, tc, 0, u, v, (lod <= 0.0f ? t->mag : t->min) != 1 && (lod <= 0.0f ? t->mag : t->min) != 3, key, killed);
+    if (lod <= 0.0f || t->levels == 1) {
+        filt = (lod <= 0.0f) ? t->mag : t->min;
+        return nv4_sample_level(nv4, t, tc, 0, u, v, (filt != 1) && (filt != 3) && (filt != 4), key, killed);
+    }
 
     filt = t->min;
     switch (filt) {
