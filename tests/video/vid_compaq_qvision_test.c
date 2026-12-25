@@ -103,14 +103,17 @@ main(void)
 
     video_6to8 = six_to_8;
     stubs_init(1);
-    vga_legacy_core = 0;
-    s               = qvision_init(&compaq_qvision_1024i_device);
-    was             = malloc(1 << 20);
-    checks++;
-    if (windows_detect(s) != 1) {
-        failed++;
-        printf("FAIL: Windows doesn't find the card\n");
+    /* Both cores; the last, the new one, does the rest. */
+    for (vga_legacy_core = 1; vga_legacy_core >= 0; vga_legacy_core--) {
+        s = qvision_init(&compaq_qvision_1024i_device);
+        checks++;
+        if (windows_detect(s) != 1) {
+            failed++;
+            printf("FAIL: Windows doesn't find the card (%s core)\n", vga_legacy_core ? "old" : "new");
+        }
     }
+    vga_legacy_core = 0;
+    was             = malloc(1 << 20);
     qvision_out(0x3c2, 0xe3, s);
     qvision_out(0x3c4, 4, s);
     qvision_out(0x3c5, 6, s);
