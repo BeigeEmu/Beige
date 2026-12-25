@@ -784,11 +784,20 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
         s->z_on    = s->z_pitch || s->swz;
     }
 
-    /* the render target's rectangle and the first clip window */
+    /* the render target's rectangle and the first clip window. Bits 11
+       and 27 enable its left/top and right/bottom edges; ForceWare 71.x
+       fills with only the top edge set (2E0h = 800h) */
     s->cx0 = CR(0x200) & 0xffff;
     s->cx1 = s->cx0 + (int32_t) (CR(0x200) >> 16);
     s->cy0 = CR(0x204) & 0xffff;
     s->cy1 = s->cy0 + (int32_t) (CR(0x204) >> 16);
+    /* A size of 0 sets no limit: ForceWare 61.77 to 71.89's OpenGL in
+       Windows 2000 draws with 200h and 204h at 0 and only the clip
+       window set (inferred) */
+    if (!(CR(0x200) >> 16))
+        s->cx1 = 4096;
+    if (!(CR(0x204) >> 16))
+        s->cy1 = 4096;
     vx0    = (int32_t) (CR(0x2c0) & 0xfff) - 2048;
     vx1    = (int32_t) ((CR(0x2c0) >> 16) & 0xfff) - 2048 + 1;
     vy0    = (int32_t) (CR(0x2e0) & 0xfff) - 2048;
@@ -796,11 +805,11 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
     if (CR(0x2c0) || CR(0x2e0)) {
         if (vx0 > s->cx0)
             s->cx0 = vx0;
-        if (vx1 < s->cx1)
+        if ((CR(0x2c0) & (1u << 27)) && (vx1 < s->cx1))
             s->cx1 = vx1;
         if (vy0 > s->cy0)
             s->cy0 = vy0;
-        if (vy1 < s->cy1)
+        if ((CR(0x2e0) & (1u << 27)) && (vy1 < s->cy1))
             s->cy1 = vy1;
     }
     if (s->cx0 < 0)
@@ -822,6 +831,19 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
 
     nv10_cel_tex(nv4, c, 0, &s->tex[0]);
     nv10_cel_tex(nv4, c, 1, &s->tex[1]);
+
+    /* TEX_ENABLE 3:0 = 3: texels equal to the unit's key (2ACh, 2B0h) are
+       not drawn (Direct3D's COLORKEYENABLE; ForceWare 53.04). The state
+       has one key: with a key on both units, unit 1's counts only if it
+       is the same */
+    s->color_key = CR(0x2ac);
+    for (int i = 0; i < 2; i++) {
+        if (((CR(0x228 + i * 4) & 0xf) != 3) || s->tex[i].dxt)
+            continue;
+        if (!i || !s->tex[0].ckey)
+            s->color_key = CR(0x2ac + i * 4);
+        s->tex[i].ckey = (s->color_key == CR(0x2ac + i * 4));
+    }
 
     for (int i = 0; i < 2; i++) {
         s->rc_in_a[i]  = CR(0x260 + i * 4);

@@ -89,6 +89,35 @@ main(void)
             return 1;
         }
     }
+    /* Stretched image from CPU: DirectDraw's left-right mirror as
+       ForceWare 53.04 sends it (start 257.0, steps -(1 + 2^-20) and
+       1 + 2^-20): input pixel x, y lands on 15 - x, y here (start 17.0). */
+    {
+        nv4_draw_t    d  = { 0 };
+        nv4_gr_chan_t ch = { 0 };
+        d.nv4            = card;
+        d.plain          = 1;
+        d.dst.fmt        = 1;
+        d.dst.bpp        = nv4_surf_bpp(1);
+        d.dst.pitch      = 64;
+        d.dst.limit      = 4095;
+        d.cx1            = 16;
+        d.cy1            = 16;
+        ch.img_kind      = IMG_SIFC;
+        ch.in_w = ch.in_h = 16;
+        ch.img_fx        = 17 << 4;
+        ch.img_dx        = -0x100001;
+        ch.img_dy        = 0x100001;
+        memset(vram, 0xa5, sizeof(vram));
+        for (int i = 0; i < 256; i++)
+            nv4_img_pixel(&d, &ch, nv4_color(i, CF_Y8), 1);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                if (vram[y * 64 + 15 - x] != y * 16 + x) {
+                    fprintf(stderr, "SIFC mirror: input %d,%d\n", x, y);
+                    return 1;
+                }
+    }
     /* A progress marker in a large window must touch only its own bytes.
        An overlapping marker must still trigger the dependency check. */
     for (int off = 0; off <= 2048; off += 2048) {

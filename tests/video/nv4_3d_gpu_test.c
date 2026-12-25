@@ -753,6 +753,16 @@ test_nv10_rect(void)
                     cel_tex(1, tfmt(NV10_A8R8G8B8, 0, 1, 3, 3, 1, 2), 0x60000 + (uint32_t) k * 256, 1, 1, 0, 0, 0);
                 else
                     cel_tex(1, 0, 0, 0, 0, 0, 0, 0);
+                /* a colour key on unit 0 in a quarter of them: its first
+                   texel, which the clamped coordinates repeat */
+                CW(0x2ac, 0);
+                if ((k & 3) == 3) {
+                    uint32_t key = 0;
+
+                    memcpy(&key, &nv4->svga.vram[off], bpp[f]);
+                    CW(0x228, cel->r[0x228 >> 2] | 3);
+                    CW(0x2ac, key);
+                }
                 cel_quad(x, y, x + 16, y + 16, 1.0f, 0.4f, -2.3f, -1.7f, (float) rw + 3.1f, (float) rh + 2.6f, NULL,
                          0xff808080, 0xff20e040);
             }

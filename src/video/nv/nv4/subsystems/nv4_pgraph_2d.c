@@ -1388,10 +1388,14 @@ nv4_img_pixel(nv4_draw_t *d, nv4_gr_chan_t *ch, nv4_px_t sp, int draw)
             oy0       = oy1;
             oy1       = t;
         }
-        xa = (int32_t) ((ox0 + 0xfffff) >> 20);
-        xb = (int32_t) ((ox1 + 0xfffff) >> 20);
-        ya = (int32_t) ((oy0 + 0xfffff) >> 20);
-        yb = (int32_t) ((oy1 + 0xfffff) >> 20);
+        /* Edges round down: NVIDIA's drivers add 1 to the magnitude of an
+           exact step, and for DirectDraw's left-right mirror start at the
+           right edge + 1 with -(1.0 + 1), which gives each pixel its
+           place only this way (53.04, 45.23) */
+        xa = (int32_t) (ox0 >> 20);
+        xb = (int32_t) (ox1 >> 20);
+        ya = (int32_t) (oy0 >> 20);
+        yb = (int32_t) (oy1 >> 20);
         for (int32_t py = ya; py < yb; py++)
             for (int32_t px = xa; px < xb; px++)
                 nv4_put(d, px, py, sp, s);
