@@ -1,10 +1,12 @@
 /* What a flood of host movement leaves waiting in mouse.c: a guest must follow
    the pointer again shortly after it, not after minutes of old movement. */
 #include <gtest/gtest.h>
+#include <vector>
 
 extern "C" {
 #include <beige/beige.h>
 #include <beige/device.h>
+#include <beige/keyboard.h>
 #include <beige/mouse.h>
 #include <beige/timer.h>
 #include <beige/video.h>
@@ -28,7 +30,6 @@ extern const device_t mouse_mssystems_bus_device = {};
 extern const device_t mouse_msserial_device = {};
 extern const device_t mouse_msserial_ballpoint_device = {};
 extern const device_t mouse_ltserial_device = {};
-extern const device_t mouse_ps2_device = {};
 extern const device_t mouse_usb_device = {};
 extern const device_t mouse_mtouch_device = {};
 extern const device_t mouse_elo_device = {};
@@ -61,6 +62,66 @@ timer_stop(pc_timer_t *)
 
 void
 timer_on_auto(pc_timer_t *, double)
+{
+}
+}
+
+/* What mouse_ps2.c needs of the keyboard controller: here its bytes go to a list. */
+static std::vector<uint8_t> ps2_bytes;
+static atkbc_dev_t          ps2_dev;
+
+extern "C" {
+int debug_cmd_mouse;
+int video_fullscreen;
+int fullscreen_ui_visible;
+extern const device_t mouse_upc_standalone_device = {};
+
+int
+device_get_config_int(const char *)
+{
+    return 4;
+}
+
+void
+device_context(const device_t *)
+{
+}
+
+void
+device_context_restore(void)
+{
+}
+
+void
+kbc_at_dev_queue_reset(atkbc_dev_t *, uint8_t)
+{
+}
+
+uint8_t
+kbc_at_dev_queue_pos(atkbc_dev_t *, uint8_t)
+{
+    return 0;
+}
+
+void
+kbc_at_dev_queue_add(atkbc_dev_t *, uint8_t val, uint8_t)
+{
+    ps2_bytes.push_back(val);
+}
+
+void
+kbc_at_dev_reset(atkbc_dev_t *, int)
+{
+}
+
+atkbc_dev_t *
+kbc_at_dev_init(uint8_t)
+{
+    return &ps2_dev;
+}
+
+void
+kbc_at_dev_close(atkbc_dev_t *)
 {
 }
 }
@@ -141,4 +202,30 @@ TEST_F(MouseBacklog, OrdinaryMovementAddsUp)
     mouse_scale(-1500, 0);
     drain(&travel);
     EXPECT_EQ(travel, 2500);
+}
+
+/* A report that can't carry all of a movement is not one that lost some: with the
+   overflow bits set Windows 2000 throws the whole movement away. */
+TEST_F(MouseBacklog, Ps2ReportsOfABigMovementHaveNoOverflow)
+{
+    int x = 0;
+    int y = 0;
+
+    ASSERT_EQ(mouse_ps2_device.init(&mouse_ps2_device), &ps2_dev);
+    debug_cmd_mouse = 1; /* the mouse is the machine's */
+    mouse_scan      = 1; /* and streams */
+    mouse_clear_coords();
+    mouse_scale(600, -300);
+    for (int i = 0; i < 4; i++) {
+        ps2_bytes.clear();
+        mouse_process();
+        if (ps2_bytes.empty())
+            break;
+        ASSERT_EQ(ps2_bytes.size(), 3u);
+        EXPECT_EQ(ps2_bytes[0] & 0xc0, 0) << "report " << i;
+        x += ps2_bytes[1] - ((ps2_bytes[0] & 0x10) ? 256 : 0);
+        y += ps2_bytes[2] - ((ps2_bytes[0] & 0x20) ? 256 : 0);
+    }
+    EXPECT_EQ(x, 600);
+    EXPECT_EQ(y, 300); /* up is positive on the wire */
 }

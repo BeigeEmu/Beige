@@ -96,6 +96,7 @@ if(BUILD_TESTING)
     add_executable(mouse_backlog_tests
         mouse_backlog_test.cpp
         ../../src/device/mouse.c
+        ../../src/device/mouse_ps2.c
     )
     target_include_directories(mouse_backlog_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
