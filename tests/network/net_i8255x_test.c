@@ -5,6 +5,7 @@
 static uint8_t     guest_ram[0x20000];
 static int         irq_line;
 static int         frames_sent;
+static int         sent_len; /* Beige */
 static int         failures;
 static eepro100_t *nic;
 
@@ -41,8 +42,9 @@ pci_irq(UNUSED(uint8_t slot), UNUSED(uint8_t pci_int), UNUSED(int level), int se
 }
 
 void
-network_tx(UNUSED(netcard_t *c), UNUSED(uint8_t *buf), UNUSED(int len))
+network_tx(UNUSED(netcard_t *c), UNUSED(uint8_t *buf), int len)
 {
+    sent_len = len;
     frames_sent++;
 }
 
@@ -520,6 +522,35 @@ test_phy_identification(const device_t *dev, uint8_t controller)
     stop();
 }
 
+/* Beige: an end of list in the extended TCB's own buffer descriptors: Intel's
+ * driver sets it with a descriptor count of 2 and leaves old ones in the array. */
+static void
+test_tbd_end_of_list(void)
+{
+    start(&i82558b_onboard_device);
+    CHECK(nic->has_extended_tcb_support);
+    nic->configuration[6] = 0x26; /* extended TCBs, as Intel's driver sets it */
+    for (int el = 0; el < 4; el++) {
+        put16(0x1000, 0);
+        put16(0x1002, COMMAND_EL | 0x000c); /* transmit, flexible mode */
+        put32(0x1004, 0);
+        put32(0x1008, 0x1100);
+        put32(0x100c, 0x03000000); /* three descriptors */
+        for (int i = 0; i < 3; i++) {
+            const uint32_t tbd = (i < 2) ? (0x1010 + (i * 8)) : 0x1100;
+
+            put32(tbd, 0x2000);
+            put32(tbd + 4, 100 | ((i == el) ? 0x8000 : 0));
+        }
+        put32(0x1108, 0x2000);
+        put32(0x110c, 100);
+        sent_len = 0;
+        command(CU_START, 0x1000);
+        CHECK(sent_len == ((el > 2) ? 300 : ((el + 1) * 100)));
+    }
+    stop();
+}
+
 /* Beige: wake on LAN and PAUSE frames of the 82558 and later. */
 static int
 wake_bits(uint8_t *frame, int len)
@@ -634,6 +665,7 @@ main(void)
     test_phy_identification(&i82557b_onboard_device, 0x01);
     test_phy_identification(&i82558b_onboard_device, 0x40);
     test_wake_and_pause();
+    test_tbd_end_of_list();
 
     if (!failures)
         printf("All tests passed\n");
