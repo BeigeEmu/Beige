@@ -2054,6 +2054,36 @@ test_irq(void)
     CHECK(s3->irq_state == (s3->pci ? 1 : 0), "CR32 bit 4 set again: INTA %d", s3->irq_state);
     crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x20);
     crtc(0x32, 0x00);
+
+    /* The enhanced mode's way: 42E8h bits 8-11 enable, a 1 in bits 0-3 clears (Vision864 book p. 18-2). MM8504 is
+       the same register: what one way enables, the other shows and disables. */
+    if (s3->pci) {
+        aout_w(0x42e8, 0x000f);
+        run_frames(2);
+        CHECK(!s3->irq_state, "42E8h, all disabled: INTA %d", s3->irq_state);
+        aout_w(0x42e8, 0x010f);
+        CHECK(!s3->irq_state, "42E8h, VSY enabled and cleared: INTA %d", s3->irq_state);
+        run_frames(2);
+        CHECK(s3->irq_state, "42E8h bit 8: no INTA at the retrace");
+        aout_w(0x42e8, 0x0101);
+        CHECK(!s3->irq_state, "42E8h bit 0 left INTA %d", s3->irq_state);
+        run_frames(2);
+        aout_w(0x42e8, 0x0000);
+        CHECK(!s3->irq_state, "42E8h bit 8 clear left INTA %d", s3->irq_state);
+        if (s3->chip >= S3_VISION964) {
+            const uint8_t cr53 = crtc_in(0x53);
+
+            crtc(0x53, cr53 | 0x08);
+            s3_accel_write_l(0x8504, 0x010f, s3);
+            CHECK(s3_accel_in(0x42e9, s3) == 0x01, "MM8504 enables, 42E9h reads %02x", s3_accel_in(0x42e9, s3));
+            aout_w(0x42e8, 0x000f);
+            CHECK(s3_accel_read(0x8505, s3) == 0x00, "42E8h disables, MM8505 reads %02x", s3_accel_read(0x8505, s3));
+            run_frames(2);
+            CHECK(!s3->irq_state, "MM8504 enabled, 42E8h disabled: INTA %d", s3->irq_state);
+            crtc(0x53, cr53);
+        }
+        aout_w(0x42e8, 0x000f);
+    }
 }
 
 /* ---- the Trio64V+/V2's streams processor ------------------------------- */
