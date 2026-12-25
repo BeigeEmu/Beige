@@ -96,10 +96,12 @@
 
 /* The decoder's inputs on the board, as ATI's Video Player 5.2 selects them
    on the Rage II card: MUXSEL 10 (MUX0) the tuner, 01 (MUX2) composite, 11
-   (MUX1) S-video (with the chroma ADC on). Every input but the tuner is the
-   channel list's video input socket, composite or S-video by the decoder's
-   own setting. */
+   (MUX1) S-video (with the chroma ADC on). The sockets are wired to those
+   pins, so MUXSEL alone tells which one is seen: ATI's Video for Windows
+   driver leaves CONTROL's COMP bit clear for S-video, its WDM driver sets
+   it. */
 #define AIW_MUX_TUNER     0
+#define AIW_MUX_SVIDEO    1
 
 #define AIW_AOUT_LINE 0
 #define AIW_AOUT_CD   1
@@ -194,7 +196,7 @@ aiw_tv_update(ati_aiw_t *aiw)
             src = ch ? tv_chan_source(aiw->chans, ch) : aiw->snow;
         }
     } else {
-        ch  = tv_chanlist_input(aiw->chans, bt829_svideo(aiw->dec) ? TV_INPUT_SVIDEO : TV_INPUT_COMPOSITE);
+        ch  = tv_chanlist_input(aiw->chans, (mux == AIW_MUX_SVIDEO) ? TV_INPUT_SVIDEO : TV_INPUT_COMPOSITE);
         src = ch ? tv_chan_source(aiw->chans, ch) : NULL;
     }
 
