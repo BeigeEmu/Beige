@@ -767,6 +767,12 @@ test_native(void)
     run_frames(2);
     CHECK(!c->ext.blank, "display enable set again: shown");
 
+    /* The Oak's screen off (SR01 bit 5), which the Windows drivers set, blanks nothing here. */
+    BOTH(seq(0x01, 0x21));
+    run_frames(2);
+    check_picture("Oak screen off under the Power 9000", 640);
+    BOTH(seq(0x01, 0x01));
+
     /* Back to the Oak, and to the Power 9000 again. */
     BOTH(seq(0x12, 0x01));
     run_frames(2);

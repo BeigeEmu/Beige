@@ -2185,7 +2185,7 @@ draw_chars(svga_t *svga, int h0, int h1)
     int             dpc = c->dots * c->dot_div;
     int             ega = IS_EGA(c);
     /* Screen off (SR01 bit 5), the CRTC held (CR17 bit 7 clear) or a card's blanking (ext.blank): black. */
-    int             off = (!(svga->crtc[0x17] & 0x80) && !c->ext.fb) || (svga->seqregs[1] & 0x20) || c->ext.blank;
+    int             off = (!(svga->crtc[0x17] & 0x80) && !c->ext.fb) || ((svga->seqregs[1] & 0x20) && !c->ext.no_scroff) || c->ext.blank;
     int             pas = (svga->attraddr & 0x20) || c->ext.no_pas; /* palette address source: the display runs */
     int             pan;
     int             col;
@@ -2660,7 +2660,7 @@ vgacore_poll(void *priv)
             if (c->line_render && (c->line_y >= 0))
                 c->line_render(svga);
             /* Not over a blanked screen. */
-            if (p->ptr_line && ((svga->crtc[0x17] & 0x80) || c->ext.fb) && !(svga->seqregs[1] & 0x20) && !c->ext.blank)
+            if (p->ptr_line && ((svga->crtc[0x17] & 0x80) || c->ext.fb) && (!(svga->seqregs[1] & 0x20) || c->ext.no_scroff) && !c->ext.blank)
                 c->pointer(svga, pointer_line(c), 1);
             output_line(svga);
             if ((c->line_y >= 0) && (c->vc < VIS_MAX_V)) {

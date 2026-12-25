@@ -3916,6 +3916,8 @@ p9000_core_vgacore_timing(void *priv, svga_t *svga, double pixclock)
     c->ext.hicolor_lut = 0;
     c->ext.hicolor_rgb = 0;
     c->ext.blank       = !valid || !(v[0x0e] & 0x20);
+    /* The Oak's serializer is not in the picture: its screen off (which the drivers set) blanks nothing. */
+    c->ext.no_scroff   = 1;
     c->fb_mem          = p9000->fb;
 
     svga->vram_display_mask = p9000->vram_mask;
