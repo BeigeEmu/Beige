@@ -44,11 +44,52 @@ gr(qvision_t *s, uint8_t i, uint8_t v)
     qvision_out(0x3cf, v, s);
 }
 
+static uint8_t
+rd(qvision_t *s, uint8_t i)
+{
+    qvision_out(0x3ce, i, s);
+    return qvision_in(0x3cf, s);
+}
+
 /* One dot of one plane, x counted from the left of byte 0. */
 static int
 dot(const uint8_t *m, int64_t x, int p)
 {
     return (m[(((x >> 3) << 2) & 0xfffff) + p] >> (7 - (x & 7))) & 1;
+}
+
+/* What Windows 95 and 98 ask the card (SYSDETMG.DLL, DetectQV), after finding
+   "COMPAQ" 16h bytes before the ROM's end: 1 a QVision, 2 an AVGA, 0 neither. */
+static int
+windows_detect(qvision_t *s)
+{
+    uint8_t gr0;
+    uint8_t gr1;
+    uint8_t v;
+
+    gr0 = rd(s, 0);
+    gr1 = rd(s, 1);
+    gr(s, 0x0f, 0x05);
+    if ((rd(s, 0x10) & 15) == gr0) {
+        gr(s, 0, ~gr0);
+        if ((rd(s, 0x10) & 15) == (uint8_t) ~gr0)
+            return 0;
+    }
+    gr(s, 0x0f, 0x0f);
+    if (rd(s, 0x41) != gr1)
+        return 0;
+    v = ~rd(s, 1) & 15;
+    gr(s, 1, v);
+    if (rd(s, 0x41) != v)
+        return 0;
+    gr(s, 0x0f, 0x05);
+    v = rd(s, 0x0c);
+    gr(s, 1, gr1);
+    gr(s, 0, gr0);
+    if (v & 0x80)
+        return 0; /* the later chips: not this card */
+    v = (v >> 3) & 7;
+    return (v >= 6) ? 1 : ((v == 5) ? 2 : 0);
 }
 
 int
@@ -65,6 +106,11 @@ main(void)
     vga_legacy_core = 0;
     s               = qvision_init(&compaq_qvision_1024i_device);
     was             = malloc(1 << 20);
+    checks++;
+    if (windows_detect(s) != 1) {
+        failed++;
+        printf("FAIL: Windows doesn't find the card\n");
+    }
     qvision_out(0x3c2, 0xe3, s);
     qvision_out(0x3c4, 4, s);
     qvision_out(0x3c5, 6, s);

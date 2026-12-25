@@ -785,8 +785,11 @@ qvision_in(uint16_t port, void *priv)
         const uint16_t orig = port; /* the core decodes the mono and colour ports itself */
 
         port = qvision_vga_port(s, port);
+        /* Locked, the index has the standard VGA's four bits. Windows 95 and 98 look for the card
+           by it: with GR0F = 0Fh, index 41h must follow GR1 (SYSDETMG.DLL, DetectQV; that it goes
+           for the other indexes too is inferred). */
         if (port == 0x3cf)
-            return svga->gdcreg[svga->gdcaddr];
+            return svga->gdcreg[((svga->gdcreg[0x0f] & 15) == 5) ? svga->gdcaddr : (svga->gdcaddr & 15)];
         if (s->core && ((port == 0x3d4) || (port == 0x3d5)))
             return (port == 0x3d4) ? svga->crtcreg : svga->crtc[svga->crtcreg];
         if (port == 0x3d4)
