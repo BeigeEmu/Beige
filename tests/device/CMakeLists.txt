@@ -124,3 +124,13 @@ if(BUILD_TESTING)
     )
     add_test(NAME Nvr.Alarm COMMAND nvr_alarm_tests)
 endif()
+
+if(BUILD_TESTING)
+    # SDA of the GPIO I2C host as a master sees it (i2c_gpio.c).
+    add_executable(i2c_gpio_tests i2c_gpio_test.c)
+    target_include_directories(i2c_gpio_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME I2c.Gpio COMMAND i2c_gpio_tests)
+endif()
