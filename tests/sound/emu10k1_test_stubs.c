@@ -1,6 +1,6 @@
 /* Beige: stubs for the EMU10K1 and AC'97 tests (see emu10k1/CMakeLists.txt): what
-   the codec table's devices reach and link-time optimisation cannot drop. None
-   is called by the tests. */
+   the codec table's devices reach and link-time optimisation cannot drop. Only
+   pci_irq() and io_trap_remap() are called, by the interrupt test. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -48,4 +48,23 @@ fatal(const char *fmt, ...)
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     exit(2);
+}
+
+void
+pci_irq(uint8_t slot, uint8_t pci_int, int level, int set, uint8_t *irq_state)
+{
+    (void) slot;
+    (void) pci_int;
+    (void) level;
+    (void) set;
+    (void) irq_state;
+}
+
+void
+io_trap_remap(void *handle, uint8_t enable, uint16_t port, uint16_t size)
+{
+    (void) handle;
+    (void) enable;
+    (void) port;
+    (void) size;
 }

@@ -161,9 +161,31 @@ test_decode(void)
     free(dev);
 }
 
+/* Interrupt flags: a forced interrupt lasts as long as its enable bit, and enabling
+   the MIDI transmit interrupt raises it, as the transmit buffer is always empty. */
+static void
+test_irq(void)
+{
+    emu10k1_t *dev = calloc(1, sizeof(emu10k1_t));
+
+    dev->type = EMU10K1;
+    emu10k1_writeb_io(0x0e, 0x10, dev); /* INTE_FORCEINT */
+    CHECK(AS_U32(dev->io_regs[0x08]) == 0x00400000);
+    emu10k1_writeb_io(0x0e, 0x00, dev);
+    CHECK(AS_U32(dev->io_regs[0x08]) == 0);
+
+    emu10k1_writeb_io(0x0c, 0x02, dev); /* INTE_MIDITXENABLE */
+    CHECK(AS_U32(dev->io_regs[0x08]) == 0x00000100);
+    emu10k1_writeb_io(0x09, 0x01, dev); /* acknowledged: not raised again while it stays enabled */
+    emu10k1_writeb_io(0x0c, 0x02, dev);
+    CHECK(AS_U32(dev->io_regs[0x08]) == 0);
+    free(dev);
+}
+
 int
 main(void)
 {
+    test_irq();
     test_decode();
     test_mac();
     test_logexp();
