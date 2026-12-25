@@ -4083,8 +4083,12 @@ n9_reset_regs(n9_t *n9)
     n9->gintp    = 0;
     memset(n9->gregs, 0, sizeof(n9->gregs));
     memset(n9->dregs, 0, sizeof(n9->dregs));
-    n9->wregs[0x08 >> 2] = 0x0d; /* windows decode their whole BAR */
-    n9->wregs[0x30 >> 2] = 0x0d;
+    /* Beige: windows decode their whole BAR, no more: 32 MB, on the Series 1 4 or 8 MB. At 32 MB there they lay over
+       the XY windows and the registers when a BIOS put those above them. */
+    n9->wregs[0x08 >> 2] = 0;
+    while (n9->wregs[0x08 >> 2] < 0x0d && (0x1000u << n9->wregs[0x08 >> 2]) <= ~n9->bar_mask[0])
+        n9->wregs[0x08 >> 2]++;
+    n9->wregs[0x30 >> 2] = n9->wregs[0x08 >> 2];
     n9->wregs[0x24 >> 2] = 0xffffffff;
     n9->wregs[0x4c >> 2] = 0xffffffff;
     n9->dregs[DE_MASK >> 2] = 0xffffffff;

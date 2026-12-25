@@ -1084,6 +1084,15 @@ test_vga(void)
     vga_ctrl(0);
 }
 
+/* Beige: from a reset, a memory window decodes as much as its BAR asks for: at 32 MB the Series 1's 4 MB windows lay over
+   its register block where a BIOS put that above them. */
+static void
+test_window_size(void)
+{
+    for (int i = 0; i < 2; i++)
+        CHECK(n9_mw_size(m, i) == ~m->bar_mask[i] + 1, "window %d decodes %08X, its BAR asks for %08X", i, n9_mw_size(m, i), ~m->bar_mask[i] + 1);
+}
+
 /* Beige: Series 1, CONFIG1 bit 0: 3C6h-3C9h reach the TVP3025 with it set; with it clear, and the GD5424's
    extended palette open (SR12 bit 1), the GD5424's DAC, where the BIOS keeps the monitor's power state. */
 static void
@@ -1283,6 +1292,7 @@ main(int argc, char **argv)
         CHECK(main3->core == !legacy, "which core");
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        test_window_size();
         test_regs();
         test_status();
         test_cache_glyph();
