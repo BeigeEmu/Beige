@@ -738,9 +738,11 @@ mach64_core_clock(svga_t *svga, int sel)
     mach64_t *mach64 = (mach64_t *) svga->priv;
     double    hz;
 
-    if (mach64->type != MACH64_GX)
+    if (mach64->type != MACH64_GX) {
         hz = mach64_vga_clock(mach64);
-    else {
+        if ((hz <= 0.0) && (sel < 2)) /* VCLK0 and 1 are the VGA's own (mach64_vga_clock) */
+            hz = sel ? 28322000.0 : 25175000.0;
+    } else {
         hz = ics2595_getclock_entry(svga->clock_gen, sel | ((mach64->regs[0x39] & 0x02) ? 4 : 0) | ((mach64->regs[0x3e] & 0x10) ? 8 : 0));
         if (mach64->regs[0x38] & 0x40)
             hz /= 2.0;

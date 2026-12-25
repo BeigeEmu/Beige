@@ -1266,6 +1266,25 @@ test_irq(void)
     m->isa_irq = 0;
 }
 
+/* From the CT, Misc Output bits 3:2 = 0 and 1 are the VGA's own 25.175 and 28.322 MHz, also after
+   VCLK2 was the clock. */
+static void
+test_clock(void)
+{
+    vgacore_t *c = (vgacore_t *) m->svga.vgacore;
+
+    if (m->type == MACH64_GX)
+        return;
+    BOTH(set_vga480());
+    CHECK(fabs(c->dot_clock - 25175000.0) < 1000.0, "clock 0: %.0f Hz", c->dot_clock);
+    out(0x3c2, 0x67);
+    CHECK(fabs(c->dot_clock - 28322000.0) < 1000.0, "clock 1: %.0f Hz", c->dot_clock);
+    out(0x3c2, 0x6b);
+    out(0x3c2, 0x63);
+    CHECK(fabs(c->dot_clock - 25175000.0) < 1000.0, "clock 0 after clock 2: %.0f Hz", c->dot_clock);
+    BOTH(set_vga480());
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1315,6 +1334,7 @@ main(int argc, char **argv)
             test_ports();
             test_vga();
             test_irq();
+            test_clock();
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
