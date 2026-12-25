@@ -87,7 +87,7 @@ static const chip_t chips[] = {
 };
 
 #define NUM_CHIPS (sizeof(chips) / sizeof(chips[0]))
-#define MAX_TESTS 64
+#define MAX_TESTS 128
 
 double    cpuclock = 50000000.0;
 uint32_t *video_15to32, *video_16to32;
@@ -513,6 +513,10 @@ run(const char *name, void (*test)(void), int asserted_on)
 {
     static const int depths[] = { 8, 16, 32 };
 
+    if (num_tests >= MAX_TESTS) {
+        fprintf(stderr, "more than %d tests: raise MAX_TESTS\n", MAX_TESTS);
+        exit(1);
+    }
     test_names[num_tests] = name;
     for (size_t i = 0; i < NUM_CHIPS; i++) {
         char result = '-';
