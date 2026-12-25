@@ -359,7 +359,24 @@ use(neomagic_t *c)
     sv = &c->svga;
 }
 
-static void    out(uint16_t p, uint8_t v) { neomagic_out(p, v, m); }
+/* What the card keeps between register writes for its access timing agrees with the registers. */
+static void
+check_kept(const char *when)
+{
+    if (!sv->vgacore)
+        return;
+    CHECK(m->core_fast == (sv->chain4 && (sv->gdcreg[8] == 0xff) && !(sv->gdcreg[3] & 0x18) && !sv->gdcreg[1]), "%s: fast %d", when, m->core_fast);
+    CHECK(m->core_blanked == ((sv->seqregs[1] & 0x20) || !(sv->crtc[0x17] & 0x80) || !(sv->attraddr & 0x20)), "%s: blanked %d", when,
+          m->core_blanked);
+}
+
+static void
+out(uint16_t p, uint8_t v)
+{
+    neomagic_out(p, v, m);
+    check_kept("after a write");
+}
+
 static uint8_t in(uint16_t p) { return neomagic_in(p, m); }
 static void    crtc(int i, int v) { out(0x3d4, i); out(0x3d5, v); }
 static void    gdc(int i, int v) { out(0x3ce, i); out(0x3cf, v); }
@@ -580,6 +597,7 @@ test_ports(void)
     CHECK(!sv->mapping.enable, "the window is open with PCI memory off");
     neomagic_pci_write(0, 0x04, 1, 0x03, m);
     CHECK(sv->mapping.enable, "the window is shut with PCI memory on");
+    BOTH(neomagic_reset(m); check_kept("after a reset"); setup_card());
 }
 
 static uint32_t rnd_state = 1;
