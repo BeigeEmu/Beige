@@ -194,7 +194,7 @@ log2q(float x)
     uint           u = floatBitsToUint(x);
     precise float  e = float(int((u >> 23) & 0xffu) - 128);
     precise float  m = uintBitsToFloat((u & 0x007fffffu) | 0x3f800000u);
-    precise float  r = e + m * (-0.34484843 * m + 2.02466578) + 0.32512241;
+    precise float  r = e + m * (-0.34484843 * m + 2.02466578) - 0.67487759;
 
     return r;
 }
@@ -463,11 +463,7 @@ sample_tex(uint m, int cs, float u, float v, float lod)
         g_key = save;
         return lerp4(a, b, f);
     }
-    {
-        precise float lr = l + 0.5;
-
-        return sample_level(m, cs, f2i(lr), u, v, S.map[m].min_f != 0, true);
-    }
+    return sample_level(m, cs, f2i(l), u, v, S.map[m].min_f != 0, true); /* cut off, as in i3d_sample() */
 }
 
 /* ---- the blend stages ---- */

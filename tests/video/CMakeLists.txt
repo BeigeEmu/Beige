@@ -1182,6 +1182,14 @@ if(BUILD_TESTING)
     add_test(NAME I81x.VgaCore.OldCore COMMAND i81x_vga_core_tests legacy)
     set_tests_properties(I81x.VgaCore I81x.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Intel 810/815 3D engine's key instruction and mip levels.
+    add_executable(i81x_3d_tests vid_intel_i81x_3d_test.c)
+    target_include_directories(i81x_3d_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    if(NOT MSVC)
+        target_link_libraries(i81x_3d_tests PRIVATE m)
+    endif()
+    add_test(NAME I81x.3D COMMAND i81x_3d_tests)
+
     # The SiS 6326, 530 and 5597 VGA on the new core.
     add_executable(sis6326_vga_core_tests
         vid_sis6326_core_test.c
