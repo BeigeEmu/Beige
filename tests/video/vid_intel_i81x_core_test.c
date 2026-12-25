@@ -631,7 +631,7 @@ ga_byte(uint32_t ga)
 {
     uint32_t       run;
     const uint32_t t   = i81x_tile(m, ga & (I81X_GA_SIZE - 1), &run);
-    const uint32_t pte = m->gtt[t >> 12];
+    const uint32_t pte = i81x_pte(m, t >> 12);
 
     if (!(pte & 1))
         return 0;
@@ -911,6 +911,19 @@ test_aperture(void)
     wr(APERTURE + 0x12344, 0xdeadbeef, 4);
     CHECK(memcmp(&ram[page_phys(0x12) + 0x344], "\xef\xbe\xad\xde", 4) == 0, "an aperture write missed GA page 12h");
     CHECK(rd(APERTURE + 0x12344, 4) == 0xdeadbeef, "the aperture reads %08X", rd(APERTURE + 0x12344, 4));
+
+    /* An entry written straight into the table in memory, not through the alias at MMIO 10000h: Intel's
+       Windows 95 driver maps its pointer's page so. */
+    {
+        uint32_t *const pte  = (uint32_t *) &ram[GTT_BASE + (0x3fff << 2)];
+        const uint32_t  keep = *pte;
+
+        *pte = CURSOR | 1;
+        wr(APERTURE + 0x3fff010, 0x12345678, 4);
+        CHECK(memcmp(&ram[CURSOR + 0x10], "\x78\x56\x34\x12", 4) == 0, "a write missed the page mapped in memory");
+        CHECK(rd(MMIO + 0x1fffc, 4) == (CURSOR | 1), "the alias reads %08X", rd(MMIO + 0x1fffc, 4));
+        *pte = keep;
+    }
     fill_mem();
 }
 

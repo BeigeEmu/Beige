@@ -99,6 +99,7 @@ typedef struct i81x_t {
     int           lm_window;
 
     uint32_t gtt[I81X_GTT_N];
+    uint8_t *gtt_ram; /* the enabled table in guest RAM (NULL: only the copy above) */
     uint32_t pgtbl_ctl;
     uint32_t pgtbl_er;
     uint32_t fence[8];
@@ -332,6 +333,19 @@ i81x_tile(const i81x_t *dev, uint32_t ga, uint32_t *run)
     return start + (tile << 11) + (ty << 7) + tx;
 }
 
+/* A page's GTT entry, from the table in guest memory (PRM 4). The manual wants
+   entries written through the alias at MMIO 10000h, which also clears the
+   chip's caches of them, but
+   Intel's Windows 95 driver writes its hardware cursor's page straight into the
+   table; the chip then fetches it from there at its next miss. The caches
+   themselves are not modelled: every access sees the table as it is. */
+static inline uint32_t
+i81x_pte(const i81x_t *dev, uint32_t i)
+{
+    i &= I81X_GTT_N - 1;
+    return dev->gtt_ram ? ((const uint32_t *) dev->gtt_ram)[i] : dev->gtt[i];
+}
+
 /* A graphics address through the fences and the GTT; NULL for an invalid
    entry (T1T0 00 or V clear: the real chip raises a page table error) or
    local memory (01). *run (if given): the bytes contiguous from there. */
@@ -340,7 +354,7 @@ i81x_ga_span(i81x_t *dev, uint32_t ga, uint32_t *run)
 {
     uint32_t       r;
     const uint32_t t   = i81x_tile(dev, ga & (I81X_GA_SIZE - 1), &r);
-    const uint32_t pte = dev->gtt[(t >> 12) & (I81X_GTT_N - 1)];
+    const uint32_t pte = i81x_pte(dev, t >> 12);
     uint8_t       *p;
 
     if (run)
@@ -381,6 +395,7 @@ i81x_gtt_reload(i81x_t *dev)
 
     for (int i = 0; i < I81X_GTT_N; i++)
         dev->gtt[i] = (dev->pgtbl_ctl & 1) ? i81x_gtt_phys_read(dev, base + (i << 2)) : 0;
+    dev->gtt_ram = ((dev->pgtbl_ctl & 1) && i81x_phys_ptr(dev, base + (I81X_GTT_N << 2) - 1)) ? i81x_phys_ptr(dev, base) : NULL;
 }
 
 /* I81X_WATCH=<graphics address>: log every write that reaches its two bytes. */
@@ -1507,7 +1522,7 @@ i81x_render_gui(svga_t *svga)
 
     if (i81x_trace && (svga->displine == 100) && ((dbg_n++ % 120) == 0))
         pclog("i81x: render line 100: memaddr %08X ga %08X bytes %u pte %08X bpp %d hdisp %d rowoffset %X render_hi %p\n",
-              svga->memaddr, ga, bytes, dev->gtt[(ga >> 12) & (I81X_GTT_N - 1)], svga->bpp, svga->hdisp, svga->rowoffset,
+              svga->memaddr, ga, bytes, i81x_pte(dev, ga >> 12), svga->bpp, svga->hdisp, svga->rowoffset,
               (void *) dev->render_hi);
 
     while (left) {
@@ -3190,7 +3205,7 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             ret = dev->pwr_clkc;
             break;
         case 0x10000 ... 0x1ffff:
-            ret = dev->gtt[(addr - 0x10000) >> 2];
+            ret = i81x_pte(dev, (addr - 0x10000) >> 2);
             break;
         case 0x30008: /* DOV0STA */
             {
@@ -3395,6 +3410,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 
                 i81x_3d_sync(dev->r3d);
                 i81x_3d_dirty(dev->r3d, i << 12, (i + 1) << 12);
+                dev->gtt[i] = i81x_pte(dev, i);
                 I81X_SET(dev->gtt[i]);
                 if (p)
                     *(uint32_t *) p = dev->gtt[i];
@@ -3681,6 +3697,7 @@ i81x_reset(void *priv)
     i81x_t *dev = (i81x_t *) priv;
 
     memset(dev->gtt, 0, sizeof(dev->gtt));
+    dev->gtt_ram = NULL;
     memset(dev->fence, 0, sizeof(dev->fence));
     i81x_fence_update(dev);
     dev->pgtbl_ctl = 0;
