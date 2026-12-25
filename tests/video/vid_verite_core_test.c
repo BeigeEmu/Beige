@@ -671,7 +671,7 @@ picture_twin(int w, int h, const char *what)
           b);
 }
 
-/* The expected refresh: the V1000 runs 60 Hz; the V2x00's PLL 14.318 MHz * M / N / P,
+/* The expected refresh: the V1000 runs 60 Hz until its clock chip is loaded (test_v1000_clock()); the V2x00's PLL gives 14.318 MHz * M / N / P,
    halved by bit 21, doubled by bit 26, unless that is outside 40-200 Hz. */
 static double
 model_dot_clock(int total_pixels, int lines)
@@ -845,6 +845,52 @@ test_pll(void)
         }
     }
     BOTH(reg32(PCLK_PLL, 0x00380000 | (1 << 13) | (2 << 9) | 7));
+}
+
+/* The V1000's clock chip: 20 bits through C0h, the highest first, then a read to latch them. The words
+   and their frequencies are XFree86's table's. */
+static void
+test_v1000_clock(void)
+{
+    static const struct {
+        uint32_t word;
+        int      x2;
+        double   mhz; /* 0: 60 Hz */
+    } cases[] = {
+        { 0x02408, 0, 31.5 }, { 0x1583d, 0, 40.0 }, { 0x14823, 0, 65.0 }, { 0x14414, 0, 108.0 },
+        { 0x02408, 1, 63.0 }, { 0x02708, 0, 0.0 },
+    };
+    native_t n;
+
+    if (v2x00())
+        return;
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const double total   = HTOTAL * 8.0 * VTOTAL;
+        double       refresh = cases[i].mhz * 1e6 / total;
+
+        if ((refresh < 40.0) || (refresh > 200.0))
+            refresh = 60.0;
+        BOTH(set_native(&n, 8, 0, 0, 0));
+        dac(6, 0x80); /* CR0 bit 7: CR3 behind the status register, at address 1 */
+        dac(0, 1);
+        dac(10, cases[i].x2 ? 0x08 : 0x00);
+        for (int b = 19; b >= 0; b--)
+            BOTH(verite_ext_write(v, PCLK_PLL, (cases[i].word >> b) & 1, 1));
+        run_frames(1);
+        BOTH(verite_ext_read(v, PCLK_PLL, 1));
+        run_frames(1);
+        {
+            const double hz = (double) (cpuclock * (double) (1ULL << 32)) / main3->vga.svga.clock;
+
+            CHECK(fabs(hz / total - refresh) < refresh * 0.002, "clock word %05x%s: %.2f Hz, not %.2f", cases[i].word,
+                  cases[i].x2 ? " doubled" : "", hz / total, refresh);
+        }
+    }
+    dac(0, 1);
+    dac(10, 0x00);
+    dac(6, 0x00);
+    BOTH(v->v1k_pll = 0);
+    BOTH(svga_recalctimings(&v->vga.svga));
 }
 
 /* ---- the cursor --------------------------------------------------------------- */
@@ -1485,6 +1531,7 @@ main(int argc, char **argv)
         test_native();
         fill_vram(1);
         test_pll();
+        test_v1000_clock();
         test_cursor();
         fill_vram(2);
         test_status();
