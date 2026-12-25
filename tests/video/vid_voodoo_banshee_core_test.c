@@ -963,6 +963,12 @@ test_status(void)
     CHECK(!(in(0x3c2) & 0x80), "3C2 bit 7 still set after the acknowledge");
     crtc(0x11, 0x8c);
     (void) c;
+
+    /* What waits in the register FIFO is work to do, also before its thread wakes up. */
+    m->voodoo->fifo_write_idx++;
+    CHECK((banshee_status(m) & 0x780) == 0x780, "status with a 2D command queued: %08X", banshee_status(m));
+    m->voodoo->fifo_read_idx++;
+    CHECK(!(banshee_status(m) & 0x780), "status with the FIFO empty: %08X", banshee_status(m));
 }
 
 /* The overlay scaled with the bilinear filter: a dot exactly on a source pixel has all the weight on it, and
