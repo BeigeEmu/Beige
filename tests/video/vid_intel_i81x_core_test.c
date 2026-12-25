@@ -1209,6 +1209,26 @@ test_depths(void)
                 bad += pixel(x, y) != want;
             }
         CHECK(!bad, "%s: %d pixels wrong", what, bad);
+
+        /* The start counts 8 bytes too: line 16. */
+        BOTH(crtc(0x0c, (80 * bytes * 16) >> 8));
+        BOTH(crtc(0x0d, (80 * bytes * 16) & 0xff));
+        BOTH(crtc(0x40, 0x80));
+        run_frames(2);
+        strcat(what, ", from line 16");
+        compare_old(what);
+        for (int x = bad = 0; x < 640; x++) {
+            const uint8_t *q    = &ram[STOLEN + (uint32_t) (16 * 640 + x) * bytes];
+            const uint16_t v    = q[0] | (q[bytes - 1] << 8);
+            const uint32_t want = (bpp == 8) ? pal(q[0]) : (((bpp == 15) ? t15[v] : t16[v]) & 0xffffff);
+
+            bad += pixel(x, 0) != want;
+        }
+        CHECK(!bad, "%s: %d pixels wrong", what, bad);
+        BOTH(crtc(0x0c, 0));
+        BOTH(crtc(0x0d, 0));
+        BOTH(crtc(0x40, 0x80));
+        run_frames(1);
     }
     BOTH(mode(800, 600, 8, 0));
     load_pal(0);

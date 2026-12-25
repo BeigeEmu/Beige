@@ -1550,8 +1550,8 @@ i81x_ovl_line(i81x_t *dev, int y, uint32_t *out, int w, int dispend, int sbpp, c
    banked modes (seen in MSI's MS-6178 BIOS, whose modes Intel's Windows 95
    retail driver uses): packed pixels in the VGA buffer, no GTT. Its pitch is
    the VGA's: CR41:CR13 counts two addresses, of 8 bytes here (the BIOS works
-   out its lines as CR13 x 16 bytes; x 2 in word mode, CR17 bit 6 clear, x 4
-   in doubleword mode, CR14 bit 6). Text (GR06 bit 0 clear) stays the VGA's:
+   out its lines as CR13 x 16 bytes and its start as CR0C:CR0D x 8; x 2 in
+   word mode, CR17 bit 6 clear, x 4 in doubleword mode, CR14 bit 6). Text (GR06 bit 0 clear) stays the VGA's:
    inferred. */
 static int
 i81x_ext_vga(const i81x_t *dev)
@@ -1565,6 +1565,14 @@ i81x_ext_vga_shift(const i81x_t *dev)
     if (dev->svga.crtc[0x14] & 0x40)
         return 6;
     return (dev->svga.crtc[0x17] & 0x40) ? 4 : 5;
+}
+
+/* Where the frame shown starts, in bytes: start_act counts doublewords in the
+   GUI mode, the VGA's addresses in the extended colour modes without it. */
+static uint32_t
+i81x_disp_start(const i81x_t *dev)
+{
+    return dev->ext_vga ? (dev->start_act << (i81x_ext_vga_shift(dev) - 3)) : dev->start_act;
 }
 
 /* The bytes the display reads at ga: through the GTT, or the VGA buffer. */
@@ -1677,7 +1685,7 @@ i81x_recalctimings(svga_t *svga)
     if (dev->ext_vga)
         svga->rowoffset <<= i81x_ext_vga_shift(dev) - 3;
     if (dev->gui || dev->ext_vga) {
-        svga->memaddr_latch = dev->start_act >> 2;
+        svga->memaddr_latch = i81x_disp_start(dev) >> 2;
         svga->vram_display_mask = I81X_GA_SIZE - 1;
         switch ((dev->pixconf >> 16) & 0x0f) {
             default:
@@ -1760,7 +1768,7 @@ i81x_vsync(svga_t *svga)
         if (dev->core)
             i81x_core_show(dev, -1);
         else if (dev->gui || dev->ext_vga) {
-            svga->memaddr_latch = dev->start_act >> 2;
+            svga->memaddr_latch = i81x_disp_start(dev) >> 2;
             i81x_start_now(svga);
         }
     }
@@ -1812,7 +1820,7 @@ i81x_vsync(svga_t *svga)
             svga->rowoffset = dev->flip_pitch;
         }
         if (dev->gui && !dev->core) {
-            svga->memaddr_latch = dev->start_act >> 2;
+            svga->memaddr_latch = i81x_disp_start(dev) >> 2;
             i81x_start_now(svga);
         }
         if (i81x_trace && i81x_3d_trace_window(dev->r3d))
@@ -1957,7 +1965,7 @@ i81x_core_show(i81x_t *dev, int pitch)
 
     if (!dev->gui && !dev->ext_vga)
         return;
-    c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
+    c->ext.fb_start = i81x_disp_start(dev) & (I81X_GA_SIZE - 1);
     c->fb_latch     = c->ext.fb_start;
     if (pitch > 0)
         c->ext.fb_step = (uint32_t) pitch << 3;
@@ -2041,7 +2049,7 @@ i81x_core_timing(svga_t *svga)
            VSYNC took, CR13 and CR41 the pitch in QWords; the attribute
            controller is not in the path. */
         c->ext.fb       = 1;
-        c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
+        c->ext.fb_start = i81x_disp_start(dev) & (I81X_GA_SIZE - 1);
         c->ext.fb_step  = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << (dev->ext_vga ? i81x_ext_vga_shift(dev) : 3);
         c->ext.fb_mask  = (I81X_GA_SIZE >> 2) - 1;
         c->ext.pix8     = 3;
