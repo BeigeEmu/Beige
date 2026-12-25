@@ -162,8 +162,10 @@ test_decode(void)
 }
 
 /* Interrupt flags: a forced interrupt lasts as long as its enable bit, and enabling
-   the MIDI transmit interrupt raises it, as the transmit buffer is always empty. */
-static void
+   the MIDI transmit interrupt raises it, as the transmit buffer is always empty.
+   Flattened, so that the register write folds to these two registers and the rest
+   of the card need not be linked. */
+__attribute__((flatten)) static void
 test_irq(void)
 {
     emu10k1_t *dev = calloc(1, sizeof(emu10k1_t));
