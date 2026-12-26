@@ -74,6 +74,7 @@
 #include <beige/vid_svga.h>
 #include <beige/ui.h>
 #include <beige/vid_ati_rage128.h>
+#include <beige/vk_instance_keep.h>
 
 /* Backend selection. The per-VM config option is the user-facing
    off / on switch. Verify mode is reachable only through R128_GPU,
@@ -12736,7 +12737,7 @@ gpu_init_abort(rage128_t *dev, r128_gpu_t *g, int ifn_ok, const char *why)
                 vkDestroySemaphore(g->dev, g->tl_sem, NULL);
             vkDestroyDevice(g->dev, NULL);
         }
-        if (g->inst)
+        if (g->inst && !vk_keep_instance(g->inst))
             vkDestroyInstance(g->inst, NULL);
     }
     free(g->bk_cell);
@@ -13671,7 +13672,8 @@ gpu_close_vk(r128_gpu_t *g)
         vkFreeMemory(g->dev, g->zstage_mem, NULL);
     }
     vkDestroyDevice(g->dev, NULL);
-    vkDestroyInstance(g->inst, NULL);
+    if (!vk_keep_instance(g->inst)) /* the first one stays open: vk_instance_keep.h */
+        vkDestroyInstance(g->inst, NULL);
 }
 
 void
