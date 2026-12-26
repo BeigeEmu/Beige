@@ -7,7 +7,13 @@
  *          This file is part of the Beige distribution.
  *
  *          Emulation of the 3Com 3C90xB NIC used in the 3Com EtherLink XL and Fast EtherLink XL PCI
-
+ *
+ *          Beige: remote wake-up (3C905B-TX): Magic Packets, link changes and
+ *          the frame patterns the driver leaves in the transmit FIFO. The
+ *          3C900B has the power states but no remote wake-up, the 3C905
+ *          neither. Flow control (3C90xB): a PAUSE frame received stops the
+ *          transmitter; none is ever sent, as it could stop the host's own
+ *          network.
  *
  * Authors: NexGenDriven, <nxdcaptain@gmail.com>
  *
@@ -31,7 +37,10 @@
 #include <beige/timer.h>
 #include <beige/random.h>
 #include <beige/network.h>
+#include <beige/net_wol.h>
 #include <beige/plat_unused.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 
 #ifdef ENABLE_3C90X_LOG
 int tc90x_do_log = ENABLE_3C90X_LOG;
@@ -245,7 +254,20 @@ tc90x_log(const char *fmt, ...)
 
 #define MAC_FULL_DUPLEX   0x0020
 #define MAC_LARGE_PACKETS 0x0040
+#define MAC_FLOW_CONTROL  0x0100
 #define MAC_WRITABLE      0x03ff
+
+/* PowerMgmtEvent: the enable bits, and the events themselves four bits up. */
+#define PME_WAKEUP_PKT 0x0001
+#define PME_MAGIC_PKT  0x0002
+#define PME_LINK       0x0004
+#define PME_ENABLES    0x0007
+#define PME_EVENTS     0x0070
+
+/* PowerMgmtCtrl */
+#define PM_STATE       0x0003
+#define PM_PME_EN      0x0100
+#define PM_PME_STATUS  0x8000
 
 #define IC_DISABLE_BIOS_ROM 0x02000000
 
@@ -320,6 +342,7 @@ typedef struct tc90x_t {
     uint16_t     pm_ctrl;
     uint16_t     pm_cap;
     uint16_t     pme_event;
+    uint8_t      pme_link; /* link state when linkEventEnable was set */
     uint32_t     io_base;
     uint32_t     io_mapped;
     uint32_t     mem_base;
@@ -446,6 +469,7 @@ typedef struct tc90x_t {
 static void tc90x_remap(tc90x_t *dev);
 static void tc90x_kick(tc90x_t *dev);
 static void tc90x_update_irq(tc90x_t *dev);
+static int  tc90x_rx_accept(const tc90x_t *dev, const uint8_t *dst);
 
 static uint64_t
 tc90x_now(void)
@@ -708,7 +732,7 @@ tc90x_update_irq(tc90x_t *dev)
         dev->timer_start   = tc90x_now();
         dev->timer_running = 1;
     }
-    if (dev->latch)
+    if (dev->latch && (dev->power_state == 0))
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
     else
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
@@ -1222,6 +1246,153 @@ tc90x_mgmt_read(const tc90x_t *dev)
     return v;
 }
 
+/* Beige: remote wake-up. Only the 3C905B-TX has it (the 3C900B's and 3C905B-TX's
+   PowerMgmtCap look the same). The enables have no effect in D0. */
+
+static int
+tc90x_can_wake(const tc90x_t *dev)
+{
+    return dev->is_905b && !dev->is_900b;
+}
+
+static void
+tc90x_wake_armed(tc90x_t *dev)
+{
+    network_set_wake(dev->card, tc90x_can_wake(dev) && (dev->power_state != 0) &&
+                                (dev->pm_ctrl & PM_PME_EN) && (dev->pme_event & PME_ENABLES));
+}
+
+static int
+tc90x_wake_event(tc90x_t *dev, uint16_t enable)
+{
+    if (!tc90x_can_wake(dev) || (dev->power_state == 0) || !(dev->pme_event & enable))
+        return 0;
+    dev->pme_event |= (uint16_t) (enable << 4);
+    dev->pm_ctrl |= PM_PME_STATUS; /* whatever pmeEn says */
+    if (dev->pm_ctrl & PM_PME_EN) {
+        tc90x_log("3C90x: PME# (PowerMgmtEvent %04x)\n", dev->pme_event);
+        acpi_gpe_event(ACPI_GPE_GPI);
+    }
+    return 1;
+}
+
+/* The link differs from what it was when linkEventEnable was set. */
+static void
+tc90x_wake_link(tc90x_t *dev)
+{
+    if (dev->link_up != dev->pme_link)
+        tc90x_wake_event(dev, PME_LINK);
+}
+
+/* The wake-up frame patterns are one after the other in the pseudo packet at the
+   head of the transmit FIFO: bytes with the count to skip (high nibble) and to
+   check (low nibble; 15: the value is in a byte of its own, the skip count first),
+   a zero, and the Ethernet CRC of the checked bytes, low byte first. */
+static int
+tc90x_wake_pattern(const tc90x_t *dev, const uint8_t *buf, uint32_t len)
+{
+    const tc90x_txq_t *q = &dev->tx_q[dev->tx_q_head];
+    uint32_t           p = 0;
+
+    if (dev->tx_q_count == 0)
+        return 0;
+
+    while (p < q->len) {
+        uint8_t  bytes[TX_FIFO_SIZE];
+        uint32_t pos   = 0;
+        uint32_t count = 0;
+        uint32_t crc;
+        int      ok = 1;
+
+        while ((p < q->len) && (q->data[p] != 0)) {
+            uint32_t skip = q->data[p] >> 4;
+            uint32_t n    = q->data[p] & 0x0f;
+
+            p++;
+            if (skip == 15)
+                skip = (p < q->len) ? q->data[p++] : 0;
+            if (n == 15)
+                n = (p < q->len) ? q->data[p++] : 0;
+            for (pos += skip; n > 0; n--, pos++) {
+                /* Up to 60 bytes the frame was padded on the wire. */
+                if ((pos >= ((len < 60) ? 60 : len)) || (count >= sizeof(bytes)))
+                    ok = 0;
+                else
+                    bytes[count++] = (pos < len) ? buf[pos] : 0;
+            }
+        }
+        if ((p + 5) > q->len)
+            return 0;
+        crc = (uint32_t) q->data[p + 1] | ((uint32_t) q->data[p + 2] << 8) |
+              ((uint32_t) q->data[p + 3] << 16) | ((uint32_t) q->data[p + 4] << 24);
+        p += 5;
+        if (ok && (count > 0) && (tc90x_crc32(bytes, count) == crc))
+            return 1;
+    }
+    return 0;
+}
+
+/* A frame that passed the receive filter, in D1-D3. */
+static int
+tc90x_wake_frame(tc90x_t *dev, const uint8_t *buf, uint32_t len)
+{
+    int hit = 0;
+
+    if (net_is_magic_packet(buf, (int) len, dev->station_addr))
+        hit |= tc90x_wake_event(dev, PME_MAGIC_PKT);
+    if ((dev->pme_event & PME_WAKEUP_PKT) && tc90x_wake_pattern(dev, buf, len))
+        hit |= tc90x_wake_event(dev, PME_WAKEUP_PKT);
+    return hit;
+}
+
+/* PowerMgmtCtrl's powerState and pmeEn. In D1-D3 only configuration space
+   answers and there is no bus mastering. */
+static void
+tc90x_set_power(tc90x_t *dev, uint8_t state)
+{
+    const uint8_t old = dev->power_state;
+
+    dev->pm_ctrl     = (uint16_t) ((dev->pm_ctrl & ~PM_STATE) | state);
+    dev->power_state = state;
+
+    if ((old == 3) && (state == 0)) {
+        /* D3hot to D0 loses the PCI configuration, for the system to restore. */
+        dev->pci_command = 0;
+        dev->io_base     = 0;
+        dev->mem_base    = 0;
+        dev->rom_ctl     = 0;
+        dev->int_line    = 0;
+        dev->cache_line  = 0;
+        dev->latency     = 0;
+    }
+    tc90x_remap(dev);
+    tc90x_update_irq(dev);
+    tc90x_wake_armed(dev);
+
+    if ((old == 0) && (state != 0)) {
+        /* The packets still in the receive FIFO are looked at too. */
+        for (uint8_t i = 0; i < dev->rx_count; i++) {
+            const tc90x_frame_t *f = &dev->rx_q[(dev->rx_head + i) % RX_QUEUE];
+
+            tc90x_wake_frame(dev, f->data, f->len);
+        }
+        tc90x_wake_link(dev);
+    } else if ((state == 0) && tc90x_bus_master(dev))
+        tc90x_kick(dev);
+}
+
+static void
+tc90x_set_pme_en(tc90x_t *dev, int enable)
+{
+    const uint16_t old = dev->pm_ctrl;
+
+    dev->pm_ctrl = (uint16_t) ((old & ~PM_PME_EN) | (enable ? PM_PME_EN : 0));
+    tc90x_wake_armed(dev);
+    /* Enabled with an event still pending: PME# is asserted now. */
+    if (enable && !(old & PM_PME_EN) && (old & PM_PME_STATUS))
+        acpi_gpe_event(ACPI_GPE_GPI);
+}
+
 static int
 tc90x_set_link_state(void *priv, uint32_t link_state)
 {
@@ -1233,6 +1404,7 @@ tc90x_set_link_state(void *priv, uint32_t link_state)
         if (!up)
             dev->link_latch = 0;
         dev->an_done = up;
+        tc90x_wake_link(dev);
     }
     return 0;
 }
@@ -1275,6 +1447,10 @@ static void
 tc90x_tx_emit(tc90x_t *dev, uint8_t *data, uint16_t len, uint32_t fsh)
 {
     uint8_t status = TXS_COMPLETE;
+
+    /* Padded as it leaves, not in the FIFO, where it may be wake-up patterns. */
+    while (len < 60)
+        data[len++] = 0;
 
     dev->tx_pkt_id = (uint8_t) (fsh >> FSH_PKT_ID_SHIFT);
 
@@ -1431,9 +1607,6 @@ tc90x_dn_step(tc90x_t *dev)
 
         if (dev->is_905b && (fsh & (FSH_ADD_IP | FSH_ADD_TCP | FSH_ADD_UDP)))
             tc90x_tx_checksums(dev, dev->tx_buf, len, fsh);
-
-        while ((len < 60) && (len < TX_BUF_SIZE))
-            dev->tx_buf[len++] = 0; 
 
         if (!tc90x_tx_frame(dev, dev->tx_buf, (uint16_t) len, fsh))
             return STEP_POLL;
@@ -1596,7 +1769,29 @@ tc90x_rx_frame(tc90x_t *dev, const uint8_t *buf, uint32_t io_len, int mac)
 static int
 tc90x_rx(void *priv, uint8_t *buf, int io_len)
 {
-    return tc90x_rx_frame((tc90x_t *) priv, buf, (uint32_t) io_len, 1);
+    tc90x_t *dev = (tc90x_t *) priv;
+
+    if (dev->power_state != 0) {
+        /* Nothing is uploaded in D1-D3. The frame that wakes the machine stays in
+           the FIFO for the driver, the others are not kept. */
+        if (dev->rx_enabled && (io_len >= 14) && tc90x_rx_accept(dev, buf) &&
+            tc90x_wake_frame(dev, buf, (uint32_t) io_len))
+            tc90x_rx_frame(dev, buf, (uint32_t) io_len, 1);
+        return 1;
+    }
+
+    /* 802.3x flow control: MAC control frames to the multicast address go to
+       the transmitter instead of through the receive filter. */
+    if (dev->is_905b && dev->rx_enabled && (dev->mac_control & MAC_FLOW_CONTROL) && (buf[0] & 0x01)) {
+        const int quanta = net_pause_time(buf, io_len, dev->station_addr);
+
+        if (quanta >= 0)
+            network_tx_pause(dev->card, quanta);
+        if (quanta != NET_NOT_MAC_CONTROL)
+            return 1;
+    }
+
+    return tc90x_rx_frame(dev, buf, (uint32_t) io_len, 1);
 }
 
 static int
@@ -1980,8 +2175,11 @@ tc90x_reset(void *priv)
     dev->int_line    = 0;
     dev->cache_line  = 0;
     dev->latency     = 0;
+    /* No auxiliary power: PME_Status and PME_En do not outlive a PCI reset. */
     dev->power_state = 0;
     dev->pm_ctrl     = 0;
+    tc90x_wake_armed(dev);
+    tc90x_update_irq(dev);
     tc90x_remap(dev);
 }
 
@@ -2295,6 +2493,12 @@ tc90x_read_effects(tc90x_t *dev, uint8_t off, uint8_t size)
 {
 #define COVERS(a) ((off <= (a)) && ((uint32_t) off + size > (a)))
 
+    /* PowerMgmtEvent: reading it clears the events. */
+    if (dev->is_905b && (dev->window == 7) && COVERS(0x0c)) {
+        dev->pme_event &= (uint16_t) ~PME_EVENTS;
+        return;
+    }
+
     if (dev->is_905b && (off <= REG_INT_AUTO) && ((uint32_t) off + size > REG_INT_AUTO) && (off >= 0x10)) {
         dev->int_enable = 0;
         dev->int_status &= (uint16_t) ~(INT_DN_COMPLETE | INT_UP_COMPLETE | INT_RX_EARLY | INT_REQUESTED);
@@ -2494,8 +2698,14 @@ tc90x_dword_write(tc90x_t *dev, uint8_t off, uint32_t val, uint8_t bm)
                     dev->vlan_mask = MERGE16(dev->vlan_mask, dev->vlan_mask, val, bm, 0);
                 else if (off == 0x04)
                     dev->vlan_ethertype = MERGE16(dev->vlan_ethertype, dev->vlan_ethertype, val, bm, 0);
-                else if (off == 0x0c)
-                    dev->pme_event = (uint16_t) ((dev->pme_event & ~0x0007) | (MERGE16(dev->pme_event, dev->pme_event, val, bm, 0) & 0x0007));
+                else if ((off == 0x0c) && BYTE_W(bm, 0)) {
+                    /* An event without its enable is never shown. */
+                    dev->pme_event &= (uint16_t) ((val & PME_ENABLES) << 4);
+                    dev->pme_event |= (uint16_t) (val & PME_ENABLES);
+                    if (val & PME_LINK)
+                        dev->pme_link = dev->link_up;
+                    tc90x_wake_armed(dev);
+                }
                 break;
             default:
                 break;
@@ -2562,10 +2772,11 @@ tc90x_dword_write(tc90x_t *dev, uint8_t off, uint32_t val, uint8_t bm)
                 dev->up_max_burst = MERGE16(dev->up_max_burst, dev->up_max_burst, val >> 16, bm, 2) & 0x07e0;
             break;
         case 0x7c:
-            if (dev->is_905b && (BYTE_W(bm, 0) || BYTE_W(bm, 1))) {
-                dev->pm_ctrl = (uint16_t) ((dev->pm_ctrl & 0x80fc) | (val & 0x0003) | (val & 0x0100));
-                dev->power_state = (uint8_t) (dev->pm_ctrl & 3);
-                tc90x_remap(dev);
+            if (dev->is_905b) {
+                if (BYTE_W(bm, 1))
+                    tc90x_set_pme_en(dev, !!(val & PM_PME_EN));
+                if (BYTE_W(bm, 0))
+                    tc90x_set_power(dev, val & PM_STATE);
             }
             break;
         default:
@@ -2911,16 +3122,14 @@ tc90x_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0xe0:
             if (!dev->is_905b)
                 break;
-            dev->pm_ctrl     = (uint16_t) ((dev->pm_ctrl & 0xff00) | (val & 0x03));
-            dev->power_state = val & 0x03;
-            tc90x_remap(dev);
+            tc90x_set_power(dev, val & PM_STATE);
             break;
         case 0xe1:
             if (!dev->is_905b)
                 break;
-            dev->pm_ctrl = (uint16_t) ((dev->pm_ctrl & ~0x0100U) | ((val & 0x01) << 8));
-            if (val & 0x80) 
-                dev->pm_ctrl &= (uint16_t) ~0x8000;
+            if (val & 0x80)
+                dev->pm_ctrl &= (uint16_t) ~PM_PME_STATUS;
+            tc90x_set_pme_en(dev, val & 0x01);
             break;
         default:
             break;

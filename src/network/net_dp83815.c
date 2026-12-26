@@ -29,6 +29,9 @@
 #include <beige/random.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/net_wol.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
 #include <beige/nmc93cxx.h>
@@ -134,6 +137,7 @@ enum ChipConfig_bits {
 };
 #define CFG_RO_MASK    0xF8000000u /* LNKSTS, SPEED100, FDUP, POL, ANEG_DN */
 #define CFG_ANEG_SEL   (CfgAnegEnable | CfgAneg100 | CfgAnegFull)
+#define CFG_PAUSE_ADV  0x00010000u
 
 enum IntrStatus_bits {
     IntrRxDone      = 0x0001,
@@ -184,6 +188,12 @@ enum IntrStatus_bits {
 #define MII_ANAR_10FD         0x0040u
 #define MII_ANAR_10HD         0x0020u
 
+#define MII_PAUSE             0x0400u /* in ANAR and ANLPAR */
+#define MICR_INTEN            0x0002u
+#define MISR_MINT             0x8000u
+#define MISR_MSK_LINK         0x4000u
+#define MISR_MSK_ANC          0x0800u
+
 #define PHYSTS_LINK           0x0001u
 #define PHYSTS_SPEED10        0x0002u
 #define PHYSTS_DUPLEX         0x0004u
@@ -207,9 +217,45 @@ enum IntrStatus_bits {
 #define RFCR_AAM  0x20000000u
 #define RFCR_AAU  0x10000000u
 #define RFCR_APM  0x08000000u
+#define RFCR_APAT_SHIFT 23 /* four bits, pattern 0 first */
+#define RFCR_AARP 0x00400000u
 #define RFCR_MHEN 0x00200000u
 #define RFCR_UHEN 0x00100000u
+/* Beige: in the receive filter's RAM, by word: pattern counts, SecureOn password */
+#define RF_PCOUNT    0x03
+#define RF_SOPAS     0x05
 #define RFCR_DEFAULT 0xC8000000u /* RFEN | AAB | APM, as loaded from the EEPROM */
+
+/* Beige: wake command/status. The status bit of each of the enables 0-8 is 22
+   bits higher; a Magic Packet has its own pair. Reading clears the status. */
+#define WCSR_WKPHY        0x00000001u
+#define WCSR_WKUCP        0x00000002u
+#define WCSR_WKMCP        0x00000004u
+#define WCSR_WKBCP        0x00000008u
+#define WCSR_WKARP        0x00000010u
+#define WCSR_WKPAT_SHIFT  5
+#define WCSR_WKMAG        0x00000200u
+#define WCSR_MPSOE        0x00000400u
+#define WCSR_ENABLES      0x000003FFu
+#define WCSR_RW           0x000007FFu
+#define WCSR_STATUS_SHIFT 22
+#define WCSR_SOHACK       0x00100000u
+#define WCSR_MPR          0x80000000u
+
+/* Beige: pause control/status */
+#define PCR_PSEN     0x80000000u
+#define PCR_PS_MCAST 0x40000000u
+#define PCR_PS_DA    0x20000000u
+#define PCR_PS_ACT   0x00800000u
+#define PCR_PS_RCVD  0x00400000u
+#define PCR_PSNEG    0x00200000u
+#define PCR_MLD_EN   0x00010000u
+#define PCR_RW       (PCR_PSEN | PCR_PS_MCAST | PCR_PS_DA)
+
+/* Beige: PCI power management */
+#define PMCSR_STATE  0x0003u
+#define PMCSR_PMEEN  0x0100u
+#define PMCSR_PMESTS 0x8000u
 
 struct dp83815_desc {
     uint32_t next_desc;
@@ -249,6 +295,7 @@ typedef struct dp83815_t {
     uint32_t mib_ctrl;
     uint32_t rfcr;
     uint16_t rf_ram[0x200]; /* receive filter RAM, 16 bits per word, byte address >> 1 */
+    uint8_t  rf_mask[0x200]; /* Beige: two mask bits per word: set = byte not compared */
     uint32_t silicon_rev;
     uint16_t mii_regs[0x20];
 
@@ -261,6 +308,12 @@ typedef struct dp83815_t {
     bool rx_enabled;
     bool rx_active;
     bool rx_cur_done; /* "CRDD": current Rx descriptor is done, follow its link next */
+
+    uint16_t pmcsr;        /* Beige: PCI power management control/status */
+    bool     pause_rcvd;   /* Beige: the pause under way came from a frame */
+    uint32_t wake_len;     /* Beige: the packet that woke the machine, kept in the FIFO */
+    uint32_t wake_dest;
+    uint8_t  wake_pkt[DP83815_MAX_FRAME];
 
     bool net_link_up; /* what the Beige network layer says */
     bool phy_link_up; /* what the emulated PHY reports */
@@ -280,10 +333,49 @@ dp83815_update_irq(dp83815_t *dev)
     if (intr_status & 0x03FF0000) /* bits 16-25 set */
         intr_status |= IntrHighBitsErr;
 
-    if ((intr_status & dev->intr_mask) && (dev->intr_enable & 1))
+    /* Beige: no interrupts in D1-D3. */
+    if ((intr_status & dev->intr_mask) && (dev->intr_enable & 1) && !(dev->pmcsr & PMCSR_STATE))
         pci_set_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
     else
         pci_clear_irq(dev->pci_slot, PCI_INTA, &dev->irq_state);
+}
+
+/* Beige: wake on LAN (data sheet, "Power Management and Wake-On-LAN"). A wake-up
+   event sets PME Status and the ISR's PME bit in every power state; PME# is
+   asserted while PME Enable is set too, and reaches the board's ACPI as the
+   general-purpose input, as the other cards' does. */
+static void
+dp83815_pme_event(dp83815_t *dev, uint32_t wcsr_status)
+{
+    dev->wol_cmd |= wcsr_status;
+    dev->pmcsr |= PMCSR_PMESTS;
+    dev->intr_status |= IntrWOLPkt;
+    if (dev->pmcsr & PMCSR_PMEEN) {
+        dp83815_log("DP83815: PME#, WCSR %08X\n", dev->wol_cmd);
+        acpi_gpe_event(ACPI_GPE_GPI);
+    }
+}
+
+/* This chip wakes from D0 as well, if a wake-up condition is set. */
+static void
+dp83815_wake_armed(dp83815_t *dev)
+{
+    if (dev->nic)
+        network_set_wake(dev->nic, (dev->pmcsr & PMCSR_PMEEN) &&
+                                   ((dev->pmcsr & PMCSR_STATE) || (dev->wol_cmd & WCSR_ENABLES)));
+}
+
+/* PME Status (cleared by writing 1) and PME Enable, in PMCSR and in CCSR. */
+static void
+dp83815_pme_write(dp83815_t *dev, uint16_t val)
+{
+    const uint16_t old = dev->pmcsr;
+
+    dev->pmcsr = (old & ~(PMCSR_PMEEN | (val & PMCSR_PMESTS))) | (val & PMCSR_PMEEN);
+    dp83815_wake_armed(dev);
+    /* Enabled with an event still pending: PME# is asserted now. */
+    if (!(old & PMCSR_PMEEN) && ((dev->pmcsr & (PMCSR_PMEEN | PMCSR_PMESTS)) == (PMCSR_PMEEN | PMCSR_PMESTS)))
+        acpi_gpe_event(ACPI_GPE_GPI);
 }
 
 /* PHY */
@@ -358,8 +450,19 @@ dp83815_update_phy_state(dp83815_t *dev, bool notify)
     if (dev->phy_link_up != link) {
         dev->phy_link_up = link;
         dp83815_log("DP83815: link is now %s\n", link ? "UP" : "DOWN");
-        if (notify)
+        if (notify) {
+            uint16_t *misr = &dev->mii_regs[PHY_REG(MISR)];
+
             dev->intr_status |= IntrLinkChange;
+            /* Beige: the PHY's interrupt, for a link change or the end of the
+               auto-negotiation, can wake the machine. */
+            if ((dev->mii_regs[PHY_REG(MICR)] & MICR_INTEN) &&
+                (!(*misr & MISR_MSK_LINK) || (link && aneg && !(*misr & MISR_MSK_ANC)))) {
+                *misr |= MISR_MINT;
+                if ((dev->wol_cmd & WCSR_WKPHY) && (dev->rfcr & RFCR_RFEN))
+                    dp83815_pme_event(dev, WCSR_WKPHY << WCSR_STATUS_SHIFT);
+            }
+        }
     }
 
     if (dev->nic)
@@ -407,16 +510,16 @@ dp83815_encode_mac_word(uint16_t mac_word, uint16_t next_mac_word)
 }
 
 static void
-dp83815_eeprom_get_mac(const uint16_t *eeprom, uint8_t *mac)
+dp83815_eeprom_get_mac(const uint16_t *eeprom, int first, uint8_t *mac)
 {
-    uint64_t bits = (uint64_t) (eeprom[6] & 1);
+    uint64_t bits = (uint64_t) (eeprom[first] & 1);
 
     for (int j = 0; j < 16; j++) {
-        if (eeprom[7] & (1u << (15 - j)))
+        if (eeprom[first + 1] & (1u << (15 - j)))
             bits |= 1ULL << (1 + j);
-        if (eeprom[8] & (1u << (15 - j)))
+        if (eeprom[first + 2] & (1u << (15 - j)))
             bits |= 1ULL << (17 + j);
-        if ((j < 15) && (eeprom[9] & (1u << (15 - j))))
+        if ((j < 15) && (eeprom[first + 3] & (1u << (15 - j))))
             bits |= 1ULL << (33 + j);
     }
 
@@ -459,6 +562,26 @@ dp83815_build_eeprom(dp83815_t *dev)
     dev->eeprom_words[0x0B] = ((uint16_t) dp83815_eeprom_checksum(dev->eeprom_words) << 8) | 0x0055;
 }
 
+/* Beige: whether the EEPROM is there, with a good checksum. */
+static bool
+dp83815_eeprom_valid(const dp83815_t *dev)
+{
+    const uint16_t *eeprom = dev->eeprom ? nmc93cxx_eeprom_data(dev->eeprom) : NULL;
+
+    return eeprom && (eeprom[0x0B] == (((uint16_t) dp83815_eeprom_checksum(eeprom) << 8) | 0x0055));
+}
+
+/* Beige: count bits from bit top of the word down, the first one the lowest. */
+static uint32_t
+dp83815_eeprom_bits(uint16_t word, int top, int count)
+{
+    uint32_t ret = 0;
+
+    for (int i = 0; i < count; i++)
+        ret |= (uint32_t) ((word >> (top - i)) & 1) << i;
+    return ret;
+}
+
 /* Emulates the "EEPROM auto-load": PMATCH, RFCR defaults and CFG defaults */
 static void
 dp83815_eeprom_reload(dp83815_t *dev)
@@ -467,13 +590,32 @@ dp83815_eeprom_reload(dp83815_t *dev)
 
     memcpy(mac, dev->mac, 6);
     if (dev->eeprom)
-        dp83815_eeprom_get_mac(nmc93cxx_eeprom_data(dev->eeprom), mac);
+        dp83815_eeprom_get_mac(nmc93cxx_eeprom_data(dev->eeprom), 6, mac);
 
     for (int i = 0; i < 3; i++)
         dev->rf_ram[i] = dp83815_mac_word(mac, i * 2);
 
     dev->rfcr       = RFCR_DEFAULT;
-    dev->chipconfig = (dev->chipconfig & CFG_RO_MASK) | CFG_ANEG_SEL;
+    dev->chipconfig = (dev->chipconfig & CFG_RO_MASK) | CFG_ANEG_SEL | CFG_PAUSE_ADV;
+
+    /* Beige: the rest of the EEPROM map: CFG, the SecureOn password, the
+       wake-up conditions and RFCR. Each field has its lowest bit first. */
+    if (dp83815_eeprom_valid(dev)) {
+        const uint16_t *eeprom = nmc93cxx_eeprom_data(dev->eeprom);
+
+        dev->chipconfig = (dev->chipconfig & CFG_RO_MASK) |
+                          (dp83815_eeprom_bits(eeprom[3], 11, 4) << 13) |
+                          (dp83815_eeprom_bits(eeprom[3], 7, 6) << 18);
+        dev->wol_cmd = (eeprom[9] & 1) | (dp83815_eeprom_bits(eeprom[10], 15, 4) << 1) |
+                       (dp83815_eeprom_bits(eeprom[10], 11, 2) << 9);
+        dev->rfcr = (dp83815_eeprom_bits(eeprom[10], 9, 1) << 20) |
+                    (dp83815_eeprom_bits(eeprom[10], 8, 1) << 22) |
+                    (dp83815_eeprom_bits(eeprom[10], 7, 5) << 27);
+        /* The password is stored as the address is, three words before it. */
+        dp83815_eeprom_get_mac(eeprom, 3, mac);
+        for (int i = 0; i < 3; i++)
+            dev->rf_ram[RF_SOPAS + i] = dp83815_mac_word(mac, i * 2);
+    }
     dp83815_update_phy_state(dev, false);
 }
 
@@ -504,7 +646,12 @@ dp83815_soft_reset(dp83815_t *dev)
     dev->pause_cmd    = 0;
     dev->mib_ctrl     = 0;
     dev->rfcr         = RFCR_DEFAULT;
+    dev->pause_rcvd   = false;
+    dev->wake_len     = 0;
+    if (dev->nic)
+        network_tx_pause(dev->nic, 0);
 
+    dp83815_wake_armed(dev);
     dp83815_update_phy_state(dev, false);
     dp83815_update_irq(dev);
 }
@@ -513,10 +660,11 @@ static void
 dp83815_hard_reset(dp83815_t *dev)
 {
     memset(dev->rf_ram, 0, sizeof(dev->rf_ram));
+    memset(dev->rf_mask, 0, sizeof(dev->rf_mask));
     dev->chipconfig = CFG_ANEG_SEL;
     dp83815_phy_reset(dev);
-    dp83815_eeprom_reload(dev);
     dp83815_soft_reset(dev);
+    dp83815_eeprom_reload(dev);
 }
 
 /* Receive filter */
@@ -576,9 +724,37 @@ dp83815_hash_hit(const dp83815_t *dev, const uint8_t *da)
     return ((word >> (((baddr & 1) * 8) + (idx & 7))) & 1) != 0;
 }
 
+/* Beige: whether the frame's first bytes match pattern buffer n. Buffers 0 and 1
+   (64 bytes) and 2 and 3 (128 bytes) take turns, word by word. Whole words are
+   compared: Windows' driver writes one more than the number of bytes. */
+static bool
+dp83815_pattern_hit(const dp83815_t *dev, int n, const uint8_t *buf, int size)
+{
+    const int count = (dev->rf_ram[RF_PCOUNT + (n >> 1)] >> ((n & 1) * 8)) & 0xFE;
+    const int first = ((n < 2) ? 0x140 : 0x180) + (n & 1);
+
+    if ((count < 2) || (count > ((n < 2) ? 64 : 128)))
+        return false;
+    for (int i = 0; i < count; i++) {
+        const int word = first + ((i >> 1) * 2);
+
+        if (dev->rf_mask[word] & (1 << (i & 1)))
+            continue;
+        if ((i >= size) || (buf[i] != ((dev->rf_ram[word] >> ((i & 1) * 8)) & 0xFF)))
+            return false;
+    }
+    return true;
+}
+
+static bool
+dp83815_is_arp(const uint8_t *buf)
+{
+    return (buf[12] == 0x08) && (buf[13] == 0x06);
+}
+
 /* Returns the DEST class: 0 = rejected, 1 = unicast match, 2 = multicast, 3 = broadcast. */
 static uint32_t
-dp83815_rx_filter(const dp83815_t *dev, const uint8_t *da)
+dp83815_rx_filter_da(const dp83815_t *dev, const uint8_t *da)
 {
     uint32_t rfcr     = dev->rfcr;
     bool     is_bcast = (da[0] & da[1] & da[2] & da[3] & da[4] & da[5]) == 0xFF;
@@ -618,6 +794,127 @@ dp83815_rx_filter(const dp83815_t *dev, const uint8_t *da)
     return 0;
 }
 
+/* Beige: the whole frame: ARP and the pattern buffers accept any address. */
+static uint32_t
+dp83815_rx_filter(const dp83815_t *dev, const uint8_t *buf, int size)
+{
+    uint32_t dest = dp83815_rx_filter_da(dev, buf);
+    bool     hit  = false;
+
+    if (dest || !(dev->rfcr & RFCR_RFEN))
+        return dest;
+
+    if ((dev->rfcr & RFCR_AARP) && dp83815_is_arp(buf))
+        hit = true;
+    for (int n = 0; !hit && (n < 4); n++)
+        hit = ((dev->rfcr >> (RFCR_APAT_SHIFT + n)) & 1) && dp83815_pattern_hit(dev, n, buf, size);
+    if (!hit)
+        return 0;
+    return !(buf[0] & 1) ? 1 : ((buf[0] & buf[1] & buf[2] & buf[3] & buf[4] & buf[5]) == 0xFF) ? 3 : 2;
+}
+
+/* Beige: a frame that passed the receive filter: true if it is a wake-up event. */
+static bool
+dp83815_wake_frame(dp83815_t *dev, const uint8_t *buf, int size, uint32_t dest)
+{
+    uint32_t hit = (dest == 1) ? WCSR_WKUCP : (dest == 2) ? WCSR_WKMCP : WCSR_WKBCP;
+    uint32_t status;
+
+    if (dp83815_is_arp(buf))
+        hit |= WCSR_WKARP;
+    for (int n = 0; n < 4; n++) {
+        const uint32_t bit = 1u << (WCSR_WKPAT_SHIFT + n);
+
+        if ((dev->wol_cmd & bit) && dp83815_pattern_hit(dev, n, buf, size))
+            hit |= bit;
+    }
+    status = (hit & dev->wol_cmd) << WCSR_STATUS_SHIFT;
+
+    if (dev->wol_cmd & WCSR_WKMAG) {
+        uint8_t mac[6];
+        uint8_t password[6];
+        int     magic;
+
+        for (int i = 0; i < 6; i++) {
+            mac[i]      = dev->rf_ram[i >> 1] >> ((i & 1) * 8);
+            password[i] = dev->rf_ram[RF_SOPAS + (i >> 1)] >> ((i & 1) * 8);
+        }
+        magic = net_magic_packet_password(buf, size, mac, password);
+        if (magic && !(dev->wol_cmd & WCSR_MPSOE))
+            magic = NET_MAGIC_PASSWORD;
+        if (magic == NET_MAGIC_PASSWORD)
+            status |= WCSR_MPR;
+        else if (magic)
+            dev->wol_cmd |= WCSR_SOHACK; /* a wrong password does not wake */
+    }
+
+    if (!status)
+        return false;
+    dp83815_pme_event(dev, status);
+    dp83815_update_irq(dev);
+    return true;
+}
+
+/* Beige: 802.3x flow control: received PAUSE frames stop the transmitter. The
+   chip never sends any (it has no such function). */
+static bool
+dp83815_pause_negotiated(const dp83815_t *dev)
+{
+    return dev->phy_link_up && (dev->chipconfig & CFG_PAUSE_ADV) && (dev->chipconfig & CfgFullDuplex) &&
+           (dev->mii_regs[0] & MII_BMCR_AUTONEGEN) && (dev->mii_regs[4] & dev->mii_regs[5] & MII_PAUSE);
+}
+
+static bool
+dp83815_pause_frame(dp83815_t *dev, const uint8_t *buf, int size)
+{
+    uint8_t mac[6];
+    int     quanta;
+
+    if (!(dev->pause_cmd & PCR_PSEN) && !dp83815_pause_negotiated(dev))
+        return false;
+    if (!(dev->pause_cmd & ((buf[0] & 1) ? PCR_PS_MCAST : PCR_PS_DA)))
+        return false;
+    for (int i = 0; i < 6; i++)
+        mac[i] = dev->rf_ram[i >> 1] >> ((i & 1) * 8);
+    quanta = net_pause_time(buf, size, mac);
+    if (quanta < 0)
+        return false;
+    dev->pause_rcvd = quanta != 0;
+    if (dev->nic)
+        network_tx_pause(dev->nic, quanta);
+    return true;
+}
+
+static uint32_t
+dp83815_pause_read(const dp83815_t *dev)
+{
+    uint32_t ret = dev->pause_cmd;
+
+    if (dp83815_pause_negotiated(dev))
+        ret |= PCR_PSNEG;
+    if (dev->nic && (dev->nic->tx_pause > 0.0)) {
+        double count = dev->nic->tx_pause / (64.0 * dev->nic->byte_period);
+
+        ret |= PCR_PS_ACT | (dev->pause_rcvd ? PCR_PS_RCVD : 0);
+        ret |= (count >= 65535.0) ? 0xFFFF : (uint32_t) count;
+    }
+    return ret;
+}
+
+static void
+dp83815_pause_write(dp83815_t *dev, uint32_t val)
+{
+    const bool active = dev->nic && (dev->nic->tx_pause > 0.0);
+
+    if ((dev->pause_cmd & PCR_PSEN) && !(val & PCR_PSEN) && active)
+        network_tx_pause(dev->nic, 0);
+    else if ((val & PCR_MLD_EN) && !active && dev->nic) {
+        dev->pause_rcvd = false;
+        network_tx_pause(dev->nic, val & 0xFFFF);
+    }
+    dev->pause_cmd = val & PCR_RW;
+}
+
 /* Receive path */
 static void
 dp83815_rx_idle(dp83815_t *dev)
@@ -649,19 +946,16 @@ dp83815_rx_advance(dp83815_t *dev)
 }
 
 static int
-dp83815_rx_frame(dp83815_t *dev, const uint8_t *buf, int size, bool loopback)
+dp83815_rx_frame(dp83815_t *dev, const uint8_t *buf, int size, uint32_t dest, bool loopback)
 {
     uint8_t  frame[DP83815_MAX_FRAME + 8];
     uint32_t len;
     uint32_t total;
     uint32_t off   = 0;
-    uint32_t dest  = 1;
     uint32_t chain = 0;
     uint32_t crc;
 
     if (!dev->rx_enabled)
-        return 1;
-    if (!loopback && !dev->phy_link_up)
         return 1;
     if (size < 14)
         return 1;
@@ -674,15 +968,6 @@ dp83815_rx_frame(dp83815_t *dev, const uint8_t *buf, int size, bool loopback)
     if (len < 60) {
         memset(frame + len, 0, 60 - len);
         len = 60;
-    }
-
-    if (!loopback) {
-        dest = dp83815_rx_filter(dev, frame);
-        if (!dest) {
-            dp83815_log("DP83815: RX filter rejected %02X:%02X:%02X:%02X:%02X:%02X\n",
-                        frame[0], frame[1], frame[2], frame[3], frame[4], frame[5]);
-            return 1;
-        }
     }
 
     crc = cpu_to_le32(dp83815_crc32_fcs(frame, len));
@@ -768,8 +1053,40 @@ static int
 dp83815_receive(void *priv, uint8_t *buf, int size)
 {
     dp83815_t *dev = (dp83815_t *) priv;
+    uint32_t   dest;
 
-    return dp83815_rx_frame(dev, buf, size, false);
+    if (!dev->rx_enabled || !dev->phy_link_up || (size < 14))
+        return 1;
+    /* Beige: without PME the PHY is off in D3. */
+    if (((dev->pmcsr & PMCSR_STATE) == 3) && !(dev->pmcsr & PMCSR_PMEEN))
+        return 1;
+
+    if (!(dev->pmcsr & PMCSR_STATE) && dp83815_pause_frame(dev, buf, size))
+        return 1;
+
+    dest = dp83815_rx_filter(dev, buf, size);
+    if (!dest) {
+        dp83815_log("DP83815: RX filter rejected %02X:%02X:%02X:%02X:%02X:%02X\n",
+                    buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
+        return 1;
+    }
+
+    /* Beige: while PME is enabled, in D0 too, only wake-up packets get in. The
+       first one stays in the FIFO until the driver has set up the receiver:
+       there is no DMA in D1-D3, or while the descriptor pointer is null. */
+    if ((dev->pmcsr & (PMCSR_PMEEN | PMCSR_STATE)) || (dev->wol_cmd & WCSR_ENABLES)) {
+        const bool wake = dp83815_wake_frame(dev, buf, size, dest);
+
+        if (wake && !dev->wake_len && ((dev->pmcsr & PMCSR_STATE) || !dev->rx_ring_ptr)) {
+            dev->wake_len  = (size > DP83815_MAX_FRAME) ? DP83815_MAX_FRAME : size;
+            dev->wake_dest = dest;
+            memcpy(dev->wake_pkt, buf, dev->wake_len);
+        }
+        if ((dev->pmcsr & PMCSR_STATE) || (wake && !dev->rx_ring_ptr) || (!wake && (dev->pmcsr & PMCSR_PMEEN)))
+            return 1;
+    }
+
+    return dp83815_rx_frame(dev, buf, size, dest, false);
 }
 
 /* Transmit path */
@@ -784,7 +1101,7 @@ dp83815_tx_frame(dp83815_t *dev)
     }
 
     if ((dev->tx_config & TXCFG_MLB) || (dev->mii_regs[0] & MII_BMCR_LOOPBACK))
-        dp83815_rx_frame(dev, dev->tx_pkt, (int) len, true);
+        dp83815_rx_frame(dev, dev->tx_pkt, (int) len, 1, true);
     else if (dev->nic && dev->phy_link_up)
         network_tx(dev->nic, dev->tx_pkt, (int) len);
 }
@@ -905,16 +1222,22 @@ dp83815_reg_read_ex(dp83815_t *dev, uint32_t off, bool side_effects)
         case RxConfig:
             return dev->rx_config;
         case ClkRun:
-            return dev->clk_run;
+            return dev->clk_run | (dev->pmcsr & (PMCSR_PMESTS | PMCSR_PMEEN));
         case WOLCmd:
-            return dev->wol_cmd;
+            {
+                uint32_t ret = dev->wol_cmd;
+
+                if (side_effects)
+                    dev->wol_cmd &= WCSR_RW; /* reading clears the status */
+                return ret;
+            }
         case PauseCmd:
-            return dev->pause_cmd;
+            return dp83815_pause_read(dev);
         case RxFilterAddr:
             return dev->rfcr;
         case RxFilterData:
             /* RFADDR is a BYTE address; each data word covers two bytes. */
-            return dev->rf_ram[(dev->rfcr & 0x3FE) >> 1];
+            return dev->rf_ram[(dev->rfcr & 0x3FE) >> 1] | ((uint32_t) dev->rf_mask[(dev->rfcr & 0x3FE) >> 1] << 16);
         case BootRomAddr:
         case BootRomData:
             return 0;
@@ -925,8 +1248,13 @@ dp83815_reg_read_ex(dp83815_t *dev, uint32_t off, bool side_effects)
         default:
             if ((off >= 0x60) && (off < 0x80))
                 return 0; /* MIB counters */
-            if ((off >= 0x80) && (off < 0x100))
-                return dev->mii_regs[PHY_REG(off)];
+            if ((off >= 0x80) && (off < 0x100)) {
+                uint16_t ret = dev->mii_regs[PHY_REG(off)];
+
+                if ((off == MISR) && side_effects)
+                    dev->mii_regs[PHY_REG(off)] &= ~MISR_MINT; /* cleared by reading */
+                return ret;
+            }
             return 0;
     }
 }
@@ -942,11 +1270,7 @@ static int
 dp83815_set_link_status(void *priv, uint32_t link_state)
 {
     dp83815_t *dev = (dp83815_t *) priv;
-#ifdef NET_LINK_DOWN
-    bool up = !(link_state & NET_LINK_DOWN);
-#else
-    bool up = (link_state != 0);
-#endif
+    bool       up  = !(link_state & NET_LINK_DOWN);
 
     dp83815_log("DP83815: set_link_status(%08X) -> %s\n", link_state, up ? "up" : "down");
 
@@ -970,6 +1294,7 @@ dp83815_cmd_write(dp83815_t *dev, uint32_t val)
         dev->rx_enabled  = false;
         dev->rx_active   = false;
         dev->rx_cur_done = false;
+        dev->wake_len    = 0;
         dev->intr_status |= IntrRxIdle | IntrRxResetDone;
     }
     if (val & TxReset) {
@@ -987,6 +1312,13 @@ dp83815_cmd_write(dp83815_t *dev, uint32_t val)
     } else if (val & RxOn) {
         dev->rx_enabled = true;
         dev->rx_active  = true;
+        /* Beige: the wake-up packet that waits in the FIFO. */
+        if (dev->wake_len && dev->rx_ring_ptr) {
+            const int len = (int) dev->wake_len;
+
+            dev->wake_len = 0;
+            dp83815_rx_frame(dev, dev->wake_pkt, len, dev->wake_dest, false);
+        }
     }
 
     if (val & TxOff) {
@@ -1066,19 +1398,22 @@ dp83815_reg_write(dp83815_t *dev, uint32_t off, uint32_t val)
             dev->rx_config = val;
             break;
         case ClkRun:
-            dev->clk_run = val;
+            dev->clk_run = val & 1;
+            dp83815_pme_write(dev, (uint16_t) val);
             break;
         case WOLCmd:
-            dev->wol_cmd = val;
+            dev->wol_cmd = (dev->wol_cmd & ~WCSR_RW) | (val & WCSR_RW);
+            dp83815_wake_armed(dev);
             break;
         case PauseCmd:
-            dev->pause_cmd = val;
+            dp83815_pause_write(dev, val);
             break;
         case RxFilterAddr:
             dev->rfcr = val;
             break;
         case RxFilterData:
             dev->rf_ram[(dev->rfcr & 0x3FE) >> 1] = (uint16_t) val; /* no auto-increment */
+            dev->rf_mask[(dev->rfcr & 0x3FE) >> 1] = (val >> 16) & 3;
             break;
         case StatsCtrl:
             dev->mib_ctrl = val;
@@ -1100,6 +1435,9 @@ dp83815_reg_write(dp83815_t *dev, uint32_t off, uint32_t val)
         case ANER:
         case PHYSTS:
             break; /* read-only */
+        case MISR:
+            dev->mii_regs[PHY_REG(MISR)] = (dev->mii_regs[PHY_REG(MISR)] & MISR_MINT) | ((uint16_t) val & ~MISR_MINT);
+            break;
         case ANAR:
             dev->mii_regs[4] = (uint16_t) val;
             dp83815_update_phy_state(dev, true);
@@ -1269,7 +1607,8 @@ dp83815_io_update(dp83815_t *dev)
     }
 
     dev->io_base = dev->pci_bar[0].addr & DP83815_IO_BAR_MASK;
-    if ((dev->pci_conf[0x04] & PCI_COMMAND_IO) && dev->io_base &&
+    /* Beige: only configuration space answers in D1-D3. */
+    if ((dev->pci_conf[0x04] & PCI_COMMAND_IO) && !(dev->pmcsr & PMCSR_STATE) && dev->io_base &&
         (dev->io_base <= UINT16_MAX - DP83815_IO_SIZE + 1)) {
         io_sethandler((uint16_t) dev->io_base, DP83815_IO_SIZE,
                       dp83815_io_readb, dp83815_io_readw, dp83815_io_readl,
@@ -1284,8 +1623,50 @@ dp83815_mmio_update(dp83815_t *dev)
 {
     dev->mmio_base = dev->pci_bar[1].addr & DP83815_MMIO_BAR_MASK;
     mem_mapping_disable(&dev->mmio_mapping);
-    if ((dev->pci_conf[0x04] & PCI_COMMAND_MEM) && dev->mmio_base)
+    if ((dev->pci_conf[0x04] & PCI_COMMAND_MEM) && !(dev->pmcsr & PMCSR_STATE) && dev->mmio_base)
         mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, DP83815_MMIO_SIZE);
+}
+
+/* Beige: the power management capability, as the EEPROM's word 3 sets it up: its
+   top three bits are the capability list, PME# from D3cold and "device specific
+   initialization". */
+static uint16_t
+dp83815_pm_setup(const dp83815_t *dev)
+{
+    return dp83815_eeprom_valid(dev) ? nmc93cxx_eeprom_data(dev->eeprom)[3] : 0xC000;
+}
+
+static uint16_t
+dp83815_pmc(const dp83815_t *dev)
+{
+    const uint16_t setup = dp83815_pm_setup(dev);
+
+    /* Version 2, D1 and D2, PME# from every state; 320 mA with D3cold. */
+    return ((setup & 0x4000) ? 0xFF82 : 0x7E02) | ((setup & 0x2000) ? 0x0020 : 0);
+}
+
+/* A new power state. Leaving D3 resets the configuration registers, but not the
+   PME bits, and the whole chip if it was not waiting for a wake-up event. */
+static void
+dp83815_set_power_state(dp83815_t *dev, uint8_t state)
+{
+    const uint8_t old = dev->pmcsr & PMCSR_STATE;
+
+    dev->pmcsr = (dev->pmcsr & ~PMCSR_STATE) | state;
+    if ((old == 3) && (state == 0)) {
+        dev->pci_conf[0x04]  = 0x00;
+        dev->pci_conf[0x05]  = 0x00;
+        dev->pci_conf[0x0D]  = 0x00;
+        dev->pci_conf[0x3C]  = 0x00;
+        dev->pci_bar[0].addr = 0;
+        dev->pci_bar[1].addr = 0;
+        if (!(dev->pmcsr & PMCSR_PMEEN) || !(dev->wol_cmd & WCSR_ENABLES))
+            dp83815_hard_reset(dev);
+    }
+    dp83815_io_update(dev);
+    dp83815_mmio_update(dev);
+    dp83815_wake_armed(dev);
+    dp83815_update_irq(dev);
 }
 
 /* PCI configuration space */
@@ -1302,7 +1683,7 @@ dp83815_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x03: ret = DP83815_DEVICE_ID >> 8; break;
         case 0x04: ret = dev->pci_conf[0x04]; break;
         case 0x05: ret = dev->pci_conf[0x05]; break;
-        case 0x06: ret = 0x80; break; /* fast back-to-back capable */
+        case 0x06: ret = (dp83815_pm_setup(dev) & 0x8000) ? 0x90 : 0x80; break; /* fast back-to-back capable, capability list */
         case 0x07: ret = 0x02; break; /* DEVSEL timing = medium (datasheet: status 0x0290/0x0280) */
         case 0x08: ret = 0x01; break;
         case 0x09: ret = 0x00; break;
@@ -1330,7 +1711,17 @@ dp83815_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x2F:
             ret = dev->pci_conf[addr];
             break;
-        case 0x34: ret = 0x00; break; /* no capability list */
+        /* Beige: the power management capability. */
+        case 0x34: ret = (dp83815_pm_setup(dev) & 0x8000) ? 0x40 : 0x00; break;
+        case 0x40:
+        case 0x42:
+        case 0x43:
+        case 0x44:
+        case 0x45:
+            if (dp83815_pm_setup(dev) & 0x8000)
+                ret = (addr == 0x40) ? 0x01 : (addr == 0x42) ? (dp83815_pmc(dev) & 0xFF) :
+                      (addr == 0x43) ? (dp83815_pmc(dev) >> 8) : (addr == 0x44) ? (dev->pmcsr & 0xFF) : (dev->pmcsr >> 8);
+            break;
         case 0x3C: ret = dev->pci_conf[0x3C]; break;
         case 0x3D: ret = PCI_INTA; break;
         case 0x3E: ret = 0x0B; break; /* MIN_GNT = 11 */
@@ -1386,6 +1777,15 @@ dp83815_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
         case 0x3C:
             dev->pci_conf[0x3C] = val;
             break;
+        /* Beige: PMCSR */
+        case 0x44:
+            if (dp83815_pm_setup(dev) & 0x8000)
+                dp83815_set_power_state(dev, val & PMCSR_STATE);
+            break;
+        case 0x45:
+            if (dp83815_pm_setup(dev) & 0x8000)
+                dp83815_pme_write(dev, (uint16_t) (val << 8));
+            break;
         default:
             break;
     }
@@ -1394,9 +1794,18 @@ dp83815_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
 static void
 dp83815_reset(void *priv)
 {
-    dp83815_t *dev = (dp83815_t *) priv;
+    dp83815_t     *dev = (dp83815_t *) priv;
+    const uint32_t wol = dev->wol_cmd;
 
+    /* Beige: back to D0. The PME bits have auxiliary power and stay, and with
+       PME enabled so does what woke the machine. */
+    dev->pmcsr &= PMCSR_PMEEN | PMCSR_PMESTS;
     dp83815_hard_reset(dev);
+    if (dev->pmcsr & PMCSR_PMEEN)
+        dev->wol_cmd = wol;
+    dp83815_wake_armed(dev);
+    dp83815_io_update(dev);
+    dp83815_mmio_update(dev);
 }
 
 static void *
