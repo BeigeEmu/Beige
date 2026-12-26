@@ -116,7 +116,7 @@ uint32_t nv3_pfifo_read(uint32_t address)
             ret = (nv3->pfifo.cache0_settings.context_is_dirty) ? (1 << NV3_PFIFO_CACHE0_PULLER_CTX_STATE_DIRTY) : 0;
             break;
         case NV3_PFIFO_CACHE1_PULLER_CTX_STATE:
-            ret = (nv3->pfifo.cache0_settings.context_is_dirty) ? (1 << NV3_PFIFO_CACHE0_PULLER_CTX_STATE_DIRTY) : 0;
+            ret = (nv3->pfifo.cache1_settings.context_is_dirty) ? (1 << NV3_PFIFO_CACHE1_PULLER_CTX_STATE_DIRTY) : 0;
             break;
         /* Does this automatically push? */
         case NV3_PFIFO_CACHE0_PUSH_ENABLED:
