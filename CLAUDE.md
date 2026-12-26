@@ -4567,8 +4567,8 @@ v1aud-dos`, F8 ->
   (`mga_athena_vga_bank()`, both cores: 104h had no rows from 512 down). The old core draws 100h, 101h, 103h, 104h wrong.
   Tests: MGA.VgaCore, MGA.ImpressionCore and
   their .OldCore. Report: `Reports\VGA core - Matrox 2026-12-23.md`.
-  2026-12-25 (branch `vga-neomagic`): the NeoMagic MagicGraph 128ZV (NM2093; the add-in card and the on-board version, neither
-  in any card list or machine yet) on the core (`neomagic_core_*` in `vid_neomagic.c`; `dev->core`). GR90's packed modes are
+  2026-12-25 (branch `vga-neomagic`): the NeoMagic MagicGraph 128ZV (NM2093; the add-in card, in the card list since
+  2026-12-26, and the on-board version, in no machine yet) on the core (`neomagic_core_*` in `vid_neomagic.c`; `dev->core`). GR90's packed modes are
   chain 4 memory (`VGACORE_PACKED_C4`) with GR0E/GR0F start and pitch; CRTC bits past CR18 as neofb and XFree86 have them;
   15/16 bpp fields are widened by their top bits. Memory: 1152 KB fitted, 2 MB decoded (`ext.vram_limit`); GR15 is the bank
   in 16 KB units, and with GR11 bits 1:0 = 01 GR16 the write bank (both cores). The chip's planar reads: a wide one takes the

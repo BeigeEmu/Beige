@@ -244,6 +244,7 @@ video_cards[] = {
     { .device = &mga_impression_plus_pci_device,                .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &mga_ultima_pci_device,                         .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &mga_ultima_plus_pci_device,                    .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
+    { .device = &neomagic_nm2093_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &nv1_device_pci,                                .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &stg2000_device_pci,                            .flags = VIDEO_FLAG_TYPE_SPECIAL   },
     { .device = &nv3_device_pci,                                .flags = VIDEO_FLAG_TYPE_NONE      },

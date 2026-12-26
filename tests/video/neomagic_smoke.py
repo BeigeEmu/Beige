@@ -3683,10 +3683,12 @@ fdd_02_type = none
                 assert int(request(f"memr {mmio:#x} 1")["data"], 16) & 1 == 0
                 request("quit")
                 wait_for_emulator_exit(process, log)
-                if args.default_video_bios and args.video_bios == "cfm31" and not args.other_video_rom:
+                # The default VBIOS is cfm31: with only the other one present, that is selected and saved.
+                if (args.default_video_bios and args.video_bios == "380d" and not args.other_video_rom
+                        and not (args.system_roms / "video/neomagic/cfm31.rom").exists()):
                     saved_config = configparser.ConfigParser()
-                    saved_config.read(root / "86box.cfg")
-                    assert saved_config["NeoMagic MagicGraph 128ZV #1"]["bios"] == "cfm31"
+                    saved_config.read(root / "86box.cfg", encoding="utf-8-sig")
+                    assert saved_config["NeoMagic MagicGraph 128ZV #1"]["bios"] == "380d"
                 print("PASS: ROM POST, VGA, VESA, scanout, overlay, PCI, banking, GRa1, VRAM and MMIO blits")
             finally:
                 if client is not None:
