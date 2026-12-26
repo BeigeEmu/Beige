@@ -889,14 +889,18 @@ test_io_map(const device_t *dev, const char *name)
     oti_t  *c;
     uint8_t misc;
     uint8_t old;
+    const card_t id = { .name = name }; /* for the messages */
 
+    card            = &id;
     n_mappings      = 0;
     config_memory   = 512;
     vga_legacy_core = legacy;
     c               = device_add(dev);
     CHECK(c && (!!c->core == !legacy), "%s: which core", name);
-    if (!c)
+    if (!c) {
+        card = NULL;
         return;
+    }
 /* Only a change of bit 3 does anything: off first, so that each one maps the ports anew. */
 #define IO_CMD(v)                              \
     do {                                       \
@@ -918,6 +922,7 @@ test_io_map(const device_t *dev, const char *name)
     OTI_OUT(c)(0x3b5, old, c);
 #undef IO_CMD
 #undef IO_MISC
+    card = NULL;
     oti_close(c);
 }
 

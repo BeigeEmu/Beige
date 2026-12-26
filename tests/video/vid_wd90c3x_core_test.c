@@ -1396,14 +1396,18 @@ test_io_map(const device_t *dev, const char *name)
     paradise_t *c;
     uint8_t     misc;
     uint8_t     old;
+    const card_t id = { .name = name }; /* for the messages */
 
+    card            = &id;
     n_mappings      = 0;
     config_memory   = 512;
     vga_legacy_core = legacy;
     c               = device_add(dev);
     CHECK(c && (!!c->core == !legacy), "%s: which core", name);
-    if (!c)
+    if (!c) {
+        card = NULL;
         return;
+    }
 #define IO_CMD(v)                                        \
     do {                                                 \
         if (v)                                           \
@@ -1425,6 +1429,7 @@ test_io_map(const device_t *dev, const char *name)
     PARADISE_OUT(c)(0x3b5, old, c);
 #undef IO_CMD
 #undef IO_MISC
+    card = NULL;
     paradise_close(c);
 }
 
