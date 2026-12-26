@@ -189,9 +189,10 @@ nv4_3d_tex_setup(nv4_t *nv4, nv4_3d_tex_t *t, uint32_t fmt, uint32_t filt, uint3
         t->min ^= 1;
     t->mag      = (filt >> 28) & 7;
     t->lod_bias = (float) (int8_t) (filt >> 16) / 8.0f;
-    /* The nearest level is the whole part of the level of detail. The drivers do the rounding: the
-       Direct3D and OpenGL drivers (61.76) add a bias of half a level (04h) with the two filters that
-       take one level, and none with the two that mix levels. (Inferred from that.) */
+    /* The nearest level is the whole part of the level of detail; the rounding is left to the driver.
+       Inferred from the drivers: Direct3D (5.32, 21.83, 61.76) and OpenGL (61.76) add a bias of half
+       a level (04h) with the two filters that take one level, and none with the two that mix levels.
+       OpenGL in 5.32 and 21.83 sends no bias, so its levels change half a level late here. */
     t->mip_round = 0.0f;
     t->on       = t->dma != 0;
 }
