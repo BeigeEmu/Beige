@@ -1769,9 +1769,10 @@ nv4_sifm_draw(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t point)
     int        cfmt = nv4_src_fmt(nv4);
     int        center = ((ch->sifm_in_fmt >> 16) & 0xff) == 1;
     int        foh    = (ch->sifm_in_fmt >> 24) == 1;
-    /* the point is 12.4; positions are 12.20 */
-    int64_t    u0 = (int64_t) (point & 0xffff) << 16;
-    int64_t    v0 = (int64_t) (point >> 16) << 16;
+    /* the point is 12.4 and signed: the GeForce 256's Windows 2000 driver (5.32) starts a smoothed
+       DirectDraw stretch a fraction of a texel before the source. Positions are 12.20 */
+    int64_t    u0 = (int64_t) (int16_t) point * 65536;
+    int64_t    v0 = (int64_t) (int16_t) (point >> 16) * 65536;
 
     if (!dma || !nv4_draw_begin(nv4, &d, 1, 1))
         return;

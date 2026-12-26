@@ -137,6 +137,41 @@ main(void)
             return 1;
         }
     }
+    /* A scaled image (SIFM) that starts half a texel before its source:
+       the start point is signed, so the first pixels show texel 0 and
+       not the last one */
+    {
+        static const uint8_t want[16] = { 10, 10, 10, 10, 10, 10, 20, 20, 20, 20, 30, 30, 30, 30, 40, 40 };
+        nv4_gr_chan_t        ch       = { 0 };
+
+        memset(vram, 0, sizeof(vram));
+        for (int i = 0; i < 4; i++)
+            vram[1024 + 3 + i] = 10 * (i + 1); /* the DMA page is 3 bytes up */
+        dma_test_limit = 4095;
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH1)  = 1 << 15; /* ROP3 */
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH2)  = CF_Y8 << 8;
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH3)  = 1;
+        NV4_GR(card, NV4_PGRAPH_ROP3)         = 0x66;
+        NV4_GR(card, NV4_PGRAPH_BPIXEL)       = 0x11111111; /* 8 bpp */
+        NV4_GR(card, NV4_PGRAPH_BPITCH)       = 64;
+        NV4_GR(card, NV4_PGRAPH_UCLIPA_MAX)     = 64;
+        NV4_GR(card, NV4_PGRAPH_UCLIPA_MAX + 4) = 64;
+        ch.sifm_w       = 16;
+        ch.sifm_h       = 1;
+        ch.sifm_dudx    = 1 << 18;
+        ch.sifm_dvdy    = 1 << 20;
+        ch.sifm_in_size = 4 | (1 << 16);
+        ch.sifm_in_fmt  = 4 | (1 << 16);
+        ch.sifm_in_off  = 1024;
+        nv4_sifm_draw(card, &ch, 0x0000fff8);
+        if (memcmp(vram, want, sizeof(want))) {
+            fprintf(stderr, "scaled image, start -0.5:");
+            for (int i = 0; i < 16; i++)
+                fprintf(stderr, " %d", vram[i]);
+            fprintf(stderr, "\n");
+            return 1;
+        }
+    }
     /* The triangle edge rule: whole coordinates, top-left. Two triangles
        that share a square's diagonal: each pixel of 0-3 x 0-3 is in
        exactly one of them, and no other pixel is in either. */
