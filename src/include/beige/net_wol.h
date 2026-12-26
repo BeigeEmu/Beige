@@ -37,6 +37,26 @@ net_is_magic_packet(const uint8_t *buf, int size, const uint8_t *mac)
     return 0;
 }
 
+#define NET_MAGIC_PACKET   1
+#define NET_MAGIC_PASSWORD 2
+
+/* SecureOn: the station's password follows the sixteen addresses. 0: no Magic
+   Packet at all, or one of the above: one with another password, or the right one. */
+static inline int
+net_magic_packet_password(const uint8_t *buf, int size, const uint8_t *mac, const uint8_t *password)
+{
+    int ret = 0;
+
+    for (int i = 0; (i + 114) <= size; i++) {
+        if (!net_is_magic_packet(&buf[i], 114, mac))
+            continue;
+        if (((i + 120) <= size) && !memcmp(&buf[i + 114], password, 6))
+            return NET_MAGIC_PASSWORD;
+        ret = NET_MAGIC_PACKET;
+    }
+    return ret;
+}
+
 #define NET_NOT_MAC_CONTROL    (-1)
 #define NET_MAC_CONTROL_OPCODE (-2)
 
