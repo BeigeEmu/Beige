@@ -19,14 +19,26 @@
  *          register use of the Linux ymfpci driver, whose DSP and
  *          controller microcode is the one Yamaha's own Windows 9x driver
  *          (YDSXG.VXD) uploads too: the AC'97 command port, the digital
- *          mixer volumes, the 96 kHz timer and the bank-switched playback
- *          and capture engine. Playback voices play 8/16-bit mono/stereo
- *          PCM at any rate with their gains; the low-pass filter and the
- *          effect sends (and the effect banks) are not emulated. The REC
- *          capture slot records the native mix, the ADC slot silence.
+ *          mixer volumes, the 96 kHz timer and the bank-switched playback,
+ *          capture and effect engine. Playback voices play 8/16-bit
+ *          mono/stereo PCM at any rate, looped or once, with their gains,
+ *          low-pass filter and effect sends; the effect slots write the
+ *          sends to host memory, where the driver makes its reverb and
+ *          chorus. The REC capture slot records the digital loop mix, the
+ *          ADC slot the AC'97's ADC (the host's audio input).
  *
- * Authors: Beige contributors.
+ *          The one-shot voices, the filter, the effect slots, recording,
+ *          the rear pair, the S/PDIF paths, the SB Pro mixer's levels and
+ *          the SB DMA paths come from 86Box's YMF7xx emulation
+ *          (snd_ymf7xx.c) by dob205.
  *
+ *          Not emulated: the ZV port, GPIO, and the SB Pro and FM in the
+ *          digital loop mix (they play on sources of their own).
+ *
+ * Authors: dob205 (86Box's snd_ymf7xx.c),
+ *          Beige contributors.
+ *
+ *          Copyright 2026 dob205.
  *          Copyright 2026 Beige contributors.
  */
 #include <math.h>
@@ -45,6 +57,7 @@
 #include <beige/ddma.h>
 #include <beige/gameport.h>
 #include <beige/io.h>
+#include <beige/machine.h>
 #include <beige/mem.h>
 #include <beige/pci.h>
 #include <beige/pic.h>
@@ -89,14 +102,23 @@ enum {
 #define REG_GLOBALCTRL     0x0008
 #define REG_TIMERCTRL      0x0010
 #define REG_TIMERCOUNT     0x0012
+#define REG_SPDIFOUTCTRL   0x0018
+#define REG_SPDIFOUTSTATUS 0x001c
+#define REG_SPDIFINCTRL    0x0034
+#define REG_SPDIFINSTATUS  0x0038
 #define REG_AC97CMDDATA    0x0060
 #define REG_AC97CMDADR     0x0062
 #define REG_PRISTATUSDATA  0x0064
 #define REG_PRISTATUSADR   0x0066
 #define REG_SECSTATUSDATA  0x0068
 #define REG_SECSTATUSADR   0x006a
+#define REG_SECCONFIG      0x0070
 #define REG_LEGACYOUTVOL   0x0080
 #define REG_NATIVEDACOUTVOL 0x0084
+#define REG_NATIVEDACLOOPVOL 0x0098
+#define REG_PRIADCLOOPVOL  0x00a4
+#define REG_SPDIFOUTVOL    0x00b8
+#define REG_SPDIFLOOPVOL   0x00bc
 #define REG_ADCSLOTSR      0x00c0
 #define REG_RECSLOTSR      0x00c4
 #define REG_ADCFORMAT      0x00c8
@@ -111,16 +133,36 @@ enum {
 #define REG_RECCTRLSIZE    0x0144
 #define REG_EFFCTRLSIZE    0x0148
 #define REG_MAPOFREC       0x0150
+#define REG_MAPOFEFFECT    0x0154
 #define REG_PLAYCTRLBASE   0x0158
 #define REG_RECCTRLBASE    0x015c
+#define REG_EFFCTRLBASE    0x0160
+
+#define GLOBALCTRL_DRECSRC 0x0100 /* DS-1E: the ADC slot records the S/PDIF input or the ZV port */
+#define GLOBALCTRL_DRECZV  0x0200 /* ... the ZV port */
+#define SECCONFIG_4CHEN    0x0010 /* effect sends 2 and 3 are the rear pair */
+#define SPDIFOUT_ENABLE    0x0001 /* the digital mix */
+#define SPDIFOUT_EFFECT    0x0002 /* effect sends 2 and 3 instead */
+#define SPDIFOUT_NONAUDIO  0x0002 /* channel status: AC-3 data */
+#define SPDIFIN_ENABLE     0x0001
+#define SPDIFIN_RATE_MASK  0x0006
+#define SPDIFIN_RATE_48K   0x0002
+#define SPDIFIN_NO_LOCK    0x0004
+#define SPDIFIN_LOOP       0x0010 /* the input goes out as it came */
+#define SPDIFIN_GENERAL    0x0004 /* channel status of a consumer source, copying allowed */
 
 #define DS1_MMIO_SIZE      0x8000
 #define DS1_PLAY_VOICES    64
 #define DS1_PLAY_BANK_SIZE 30 /* dwords */
 #define DS1_REC_BANK_SIZE  4
 #define DS1_EFF_BANK_SIZE  4
+#define DS1_EFF_SLOTS      5
+#define DS1_EFF_BUSES      3
+#define DS1_RATE           48000
 #define DS1_FRAME_MAX      1024
 #define DS1_RING           8192 /* stereo frames */
+#define DS1_IN_RING        16384 /* input frames, a power of two */
+#define DS1_LPF_ONE        16384.0 /* the filter state in the bank: 18.14 */
 
 /* Playback bank dwords. */
 enum {
@@ -178,6 +220,13 @@ typedef struct ds1_t {
     uint16_t mpu_base;
     uint16_t joy_base;
     uint16_t ddma_base;
+    int      sb_dma_path;  /* DS1_SB_DMA_* */
+    int      sb_dma_state; /* the last answer logged, -1 none */
+    int (*sb_dma_readb)(void *priv);
+    int (*sb_dma_readw)(void *priv);
+    int (*sb_dma_writeb)(void *priv, uint8_t val);
+    int (*sb_dma_writew)(void *priv, uint16_t val);
+    void    *sb_dma_priv;
     int      sb_pending;
     int      mpu_pending;
     uint16_t isa_irqs; /* legacy IRQ lines driven */
@@ -192,6 +241,7 @@ typedef struct ds1_t {
     int           pcm_l, pcm_r;
     int           cd_l, cd_r;
     int           line_l, line_r; /* Beige: the codec's Line In (10h) */
+    int           rear_l, rear_r; /* the surround DAC (38h) */
 
     /* PCI Audio engine. */
     pc_timer_t frame_timer;
@@ -200,19 +250,44 @@ typedef struct ds1_t {
     uint32_t   status;
     uint32_t   bank;
     uint32_t   next_bank; /* where this frame's state goes */
+    uint32_t   play_table; /* the play control table in use */
     uint32_t   sample_count;
     int        frame_len;
     double     rec_pos[2];
-    int32_t    ring[DS1_RING * 2];
+    int32_t    ring[DS1_RING * 2]; /* the output, after its volumes */
     int        ring_rp;
     int        ring_level;
-    int32_t    mix[DS1_FRAME_MAX * 2];
+    int        ring_primed;
+    double     mix[DS1_FRAME_MAX * 2];
+    double     eff[DS1_EFF_BUSES][DS1_FRAME_MAX]; /* the effect sends */
+    double     adc[DS1_FRAME_MAX * 2];
+    double     spdif[DS1_FRAME_MAX * 2];
+
+    /* The host's input, as the codec's ADC inputs (AC97_IN_*). */
+    int16_t    in_ring[DS1_IN_RING * AC97_IN_CH];
+    uint32_t   in_wr;
+    uint32_t   in_rd;
+    double     in_frac;
+    int        in_rate;
+    int        in_started;
+    int        in_primed;
+
+    /* What is cabled to the S/PDIF jacks. No setting yet: 0. */
+    int        spdif_listen;  /* the output is heard in place of the codec's */
+    int        spdif_in_host; /* the input gets the host's audio input */
     int32_t    legacy_buf[SOUNDBUFLEN * 2];
 
-    void *src_snd; /* the native DAC's sound source, at the host rate */
+    void *src_snd; /* the native DAC's sound source, at 48 kHz */
 } ds1_t;
 
 static const uint8_t ds1_legacy_irqs[8] = { 5, 7, 9, 10, 11, 0, 0, 0 };
+
+/* How the SB Pro's DMA requests reach the 8237 (the "sb_dma" option). */
+enum {
+    DS1_SB_DMA_ALWAYS = 0,
+    DS1_SB_DMA_WIRED,
+    DS1_SB_DMA_NO_CABLE
+};
 
 static void ds1_engine_update(ds1_t *dev);
 
@@ -295,6 +370,53 @@ ds1_mpu_irq_pending(void *priv)
 
 /* --- Legacy Audio -------------------------------------------------------- */
 
+/* The chip has no SB mixer circuit: the SB Pro mixer's master, MIDI and voice
+   volumes make DSP coefficients. The data sheets' tables (2-2-2) are these
+   attenuations of the master's and the source's setting added up, 4 dB more
+   for the voice, as a 14-bit coefficient; setting 0 mutes. */
+static double
+ds1_sb_coef(uint8_t master, uint8_t source, double offset)
+{
+    static const double level_db[8] = { 0.0, -26.0, -16.0, -10.0, -6.0, -4.0, -2.0, 0.0 };
+
+    if (!master || !source)
+        return 0.0;
+
+    return (double) lrint(16383.0 * pow(10.0, (level_db[master] + level_db[source] + offset) / 20.0)) / 16383.0;
+}
+
+static void
+ds1_sb_mixer_apply(ds1_t *dev)
+{
+    sb_ct1345_mixer_t *mixer = &dev->sb->mixer_sbpro;
+    const uint8_t      ml    = (mixer->regs[0x22] >> 5) & 7;
+    const uint8_t      mr    = (mixer->regs[0x22] >> 1) & 7;
+
+    mixer->voice_l = ds1_sb_coef(ml, (mixer->regs[0x04] >> 5) & 7, -4.0);
+    mixer->voice_r = ds1_sb_coef(mr, (mixer->regs[0x04] >> 1) & 7, -4.0);
+    mixer->fm_l    = ds1_sb_coef(ml, (mixer->regs[0x26] >> 5) & 7, 0.0);
+    mixer->fm_r    = ds1_sb_coef(mr, (mixer->regs[0x26] >> 1) & 7, 0.0);
+
+    /* The master volume is in the levels above. */
+    mixer->master_l = mixer->master_r = 1.0;
+}
+
+/* The defaults: master, MIDI and voice at 4 (MIDI -12 dB, voice -16 dB). */
+static void
+ds1_sb_mixer_reset(ds1_t *dev)
+{
+    static const uint8_t regs[3] = { 0x04, 0x22, 0x26 };
+    const uint8_t        index   = dev->sb->mixer_sbpro.index;
+
+    sb_ct1345_mixer_reset(dev->sb);
+    for (int i = 0; i < 3; i++) {
+        sb_ct1345_mixer_write(4, regs[i], dev->sb);
+        sb_ct1345_mixer_write(5, 0x99, dev->sb);
+    }
+    sb_ct1345_mixer_write(4, index, dev->sb);
+    ds1_sb_mixer_apply(dev);
+}
+
 /* The SB Pro mixer, with the DS-1's suspend/resume (F0h, F1h) and interrupt
    flag (F8h) registers. The CD, line and mic controls exist but do nothing:
    those inputs are mixed in the AC'97. */
@@ -325,6 +447,15 @@ ds1_sb_mixer_read(uint16_t addr, void *priv)
                 break;
             case 0xf8:
                 return dev->sb->dsp.sb_irq8 ? 0x01 : 0x00;
+            case 0x04:
+            case 0x0a:
+            case 0x0c:
+            case 0x0e:
+            case 0x22:
+            case 0x26:
+            case 0x28:
+            case 0x2e: /* the bits that do not exist read 1 */
+                return sb_ct1345_mixer_read(addr, dev->sb) | 0x11;
             default:
                 break;
         }
@@ -359,6 +490,13 @@ ds1_sb_mixer_write(uint16_t addr, uint8_t val, void *priv)
     }
 
     sb_ct1345_mixer_write(addr, val, dev->sb);
+
+    if (addr & 1) {
+        if (mixer->index == 0x00)
+            ds1_sb_mixer_reset(dev);
+        else
+            ds1_sb_mixer_apply(dev);
+    }
 }
 
 /* The bits that exist in each FM register (data sheet 2-1-2; the rest read
@@ -444,6 +582,82 @@ ds1_ddma_write(uint16_t addr, uint8_t val, void *priv)
     const ds1_t *dev = (ds1_t *) priv;
 
     ddma_slave_write(dev->sb->dsp.sb_8_dmanum, addr, val);
+}
+
+/* Whether the SB Pro's DMA requests reach the 8237. The chip has neither a
+   DMA controller nor DRQ lines; SMOD (42h bits 12:11) picks how they cross
+   the PCI bus:
+   - 0, PC/PCI: over PCREQ# and PCGNT#, which the card gets from the board's
+     SB-Link header by a cable.
+   - 2, Distributed DMA: the chipset sends the channel to the slave at 4Ch.
+   Without a path the DSP waits for ever, as on the real card. The option's
+   default lets the requests through whatever the board has: most boards have
+   no header, and DOS programs would be left with FM alone. An on-board chip
+   is wired to its chipset. */
+static int
+ds1_sb_dma_connected(const ds1_t *dev)
+{
+    const int      smod = (dev->pci_regs[0x43] >> 3) & 3;
+    const uint16_t ddma = dev->pci_regs[0x4c] | (dev->pci_regs[0x4d] << 8);
+
+    if (dev->onboard || (dev->sb_dma_path == DS1_SB_DMA_ALWAYS))
+        return 1;
+
+    switch (smod) {
+        case 0:
+            return (dev->sb_dma_path == DS1_SB_DMA_WIRED) && machine_has_flags_64(machine, MACHINE_SBLINK);
+        case 2:
+            return (dev->type != DS1_YMF740) && (ddma & 0x0001) &&
+                   ddma_channel_is_mapped(dev->sb->dsp.sb_8_dmanum, ddma & 0xfff0);
+        default:
+            return 0;
+    }
+}
+
+static int
+ds1_sb_dma_gate(ds1_t *dev)
+{
+    const int connected = ds1_sb_dma_connected(dev);
+
+    if (connected != dev->sb_dma_state) {
+        dev->sb_dma_state = connected;
+        ds1_log("DS-1: SB DMA %s: channel %i, SMOD %i, 4Ch %02X%02X\n", connected ? "connected" : "NOT connected",
+                dev->sb->dsp.sb_8_dmanum, (dev->pci_regs[0x43] >> 3) & 3, dev->pci_regs[0x4d], dev->pci_regs[0x4c]);
+    }
+
+    return connected;
+}
+
+static int
+ds1_sb_dma_readb(void *priv)
+{
+    ds1_t *dev = (ds1_t *) priv;
+
+    return ds1_sb_dma_gate(dev) ? dev->sb_dma_readb(dev->sb_dma_priv) : DMA_NODATA;
+}
+
+static int
+ds1_sb_dma_readw(void *priv)
+{
+    ds1_t *dev = (ds1_t *) priv;
+
+    return ds1_sb_dma_gate(dev) ? dev->sb_dma_readw(dev->sb_dma_priv) : DMA_NODATA;
+}
+
+static int
+ds1_sb_dma_writeb(void *priv, uint8_t val)
+{
+    ds1_t *dev = (ds1_t *) priv;
+
+    return ds1_sb_dma_gate(dev) ? dev->sb_dma_writeb(dev->sb_dma_priv, val) : 1;
+}
+
+static int
+ds1_sb_dma_writew(void *priv, uint16_t val)
+{
+    ds1_t *dev = (ds1_t *) priv;
+
+    return ds1_sb_dma_gate(dev) ? dev->sb_dma_writew(dev->sb_dma_priv, val) : 1;
 }
 
 static void
@@ -575,7 +789,7 @@ ds1_update_volumes(ds1_t *dev)
 {
     if (dev->codec == NULL) {
         dev->master_l = dev->master_r = dev->pcm_l = dev->pcm_r = dev->cd_l = dev->cd_r = 0;
-        dev->line_l = dev->line_r = 0;
+        dev->line_l = dev->line_r = dev->rear_l = dev->rear_r = 0;
         return;
     }
 
@@ -583,6 +797,7 @@ ds1_update_volumes(ds1_t *dev)
     ac97_codec_getattn(dev->codec, 0x18, &dev->pcm_l, &dev->pcm_r);
     ac97_codec_getattn(dev->codec, 0x12, &dev->cd_l, &dev->cd_r);
     ac97_codec_getattn(dev->codec, 0x10, &dev->line_l, &dev->line_r);
+    ac97_codec_getattn(dev->codec, 0x38, &dev->rear_l, &dev->rear_r);
 }
 
 /* Beige: the codec's volumes changed by themselves (AD198x jacks). */
@@ -665,8 +880,27 @@ ds1_frame_len(const ds1_t *dev)
     return (int) n + 1;
 }
 
+/* A voice's samples come over the bus a line at a time. */
+typedef struct ds1_line_t {
+    uint32_t addr;
+    int      valid;
+    uint8_t  data[64];
+} ds1_line_t;
+
+static uint8_t
+ds1_fetch_byte(ds1_line_t *line, uint32_t addr)
+{
+    if (!line->valid || (line->addr != (addr & ~0x3f))) {
+        line->addr  = addr & ~0x3f;
+        line->valid = 1;
+        dma_bm_read(line->addr, line->data, sizeof(line->data), 4);
+    }
+
+    return line->data[addr & 0x3f];
+}
+
 static int16_t
-ds1_fetch(uint32_t base, uint32_t fmt, uint32_t idx)
+ds1_fetch(ds1_line_t *line, uint32_t base, uint32_t fmt, uint32_t idx)
 {
     uint32_t n = idx;
 
@@ -674,9 +908,26 @@ ds1_fetch(uint32_t base, uint32_t fmt, uint32_t idx)
         n = (idx << 1) | (fmt & 1);
 
     if (fmt & 0x80000000) /* 8-bit unsigned */
-        return (int16_t) ((mem_readb_phys(base + n) ^ 0x80) << 8);
+        return (int16_t) ((ds1_fetch_byte(line, base + n) ^ 0x80) << 8);
 
-    return (int16_t) mem_readw_phys(base + (n << 1));
+    n = base + (n << 1);
+
+    const uint8_t lo = ds1_fetch_byte(line, n);
+    return (int16_t) (lo | (ds1_fetch_byte(line, n + 1) << 8));
+}
+
+/* The bank's gains and filter coefficients: 40000000h is 1. */
+static inline double
+ds1_gain(uint32_t val)
+{
+    return (double) (int32_t) val / 1073741824.0;
+}
+
+static inline uint32_t
+ds1_lpf_store(double d)
+{
+    d *= DS1_LPF_ONE;
+    return (uint32_t) (int32_t) ((d > 2147483647.0) ? 2147483647.0 : ((d < -2147483648.0) ? -2147483648.0 : d));
 }
 
 static void
@@ -692,48 +943,112 @@ ds1_play_voice(ds1_t *dev, uint32_t bank_addr, int len)
     const uint32_t base       = b[PB_BASE];
     const uint32_t loop_start = b[PB_LOOP_START];
     const uint32_t loop_end   = b[PB_LOOP_END];
-    uint64_t       pos;
-    int64_t        delta = b[PB_DELTA];
-    int64_t        eg    = (int32_t) b[PB_EG_GAIN];
-    int64_t        gl    = (int32_t) b[PB_LEFT_GAIN];
-    int64_t        gr    = (int32_t) b[PB_RIGHT_GAIN];
-    const int64_t  d_delta = ((int64_t) b[PB_DELTA_END] - delta) / len;
-    const int64_t  d_eg    = ((int64_t) (int32_t) b[PB_EG_GAIN_END] - eg) / len;
-    const int64_t  d_gl    = ((int64_t) (int32_t) b[PB_LEFT_GAIN_END] - gl) / len;
-    const int64_t  d_gr    = ((int64_t) (int32_t) b[PB_RIGHT_GAIN_END] - gr) / len;
+    /* No loop at all marks a sample played once (Yamaha's XG synthesizer:
+       pianos, drums): it plays to loop_end and stays there, silent. */
+    const int      oneshot    = (loop_end == loop_start);
 
-    if (loop_end > loop_start) {
+    if ((loop_end >= loop_start) && (loop_end != 0) && (base != 0)) {
+        ds1_line_t    line    = { 0 };
+        uint64_t      pos;
+        int64_t       delta   = b[PB_DELTA];
+        const int64_t d_delta = ((int64_t) b[PB_DELTA_END] - delta) / len;
+        double        eg      = ds1_gain(b[PB_EG_GAIN]);
+        double        gl      = ds1_gain(b[PB_LEFT_GAIN]);
+        double        gr      = ds1_gain(b[PB_RIGHT_GAIN]);
+        double        k       = ds1_gain(b[PB_LPFK]);
+        double        d1      = (int32_t) b[PB_LPFD1] / DS1_LPF_ONE;
+        double        d2      = (int32_t) b[PB_LPFD2] / DS1_LPF_ONE;
+        double        ge[DS1_EFF_BUSES];
+        double        d_ge[DS1_EFF_BUSES];
+        const double  d_eg    = (ds1_gain(b[PB_EG_GAIN_END]) - eg) / len;
+        const double  d_gl    = (ds1_gain(b[PB_LEFT_GAIN_END]) - gl) / len;
+        const double  d_gr    = (ds1_gain(b[PB_RIGHT_GAIN_END]) - gr) / len;
+        const double  d_k     = (ds1_gain(b[PB_LPFK_END]) - k) / len;
+        const double  q       = ds1_gain(b[PB_LPFQ]);
+        /* Resonance: none at lpfQ 1.0, kept small enough to stay stable. */
+        double        res     = (q > 0.0) ? ((1.0 / q) - 1.0) : 0.0;
+        int           sends   = 0;
+
+        res = (res < 0.0) ? 0.0 : ((res > 0.5) ? 0.5 : res);
+
+        for (int e = 0; e < DS1_EFF_BUSES; e++) {
+            ge[e]   = ds1_gain(b[PB_EFF1_GAIN + e]);
+            d_ge[e] = (ds1_gain(b[PB_EFF1_GAIN_END + e]) - ge[e]) / len;
+            if (b[PB_EFF1_GAIN + e] || b[PB_EFF1_GAIN_END + e])
+                sends = 1;
+        }
+
         /* Position: sample index in the high bits, a 28-bit fraction (the
-           pitch delta is 4.28: 10000000h plays at 48 kHz). */
+           pitch delta is 4.28: 10000000h plays at 48 kHz). Nothing tells how
+           START_FRAC is aligned: the drivers only ever write 0 there. */
         pos = ((uint64_t) b[PB_START] << 28) | (b[PB_START_FRAC] >> 4);
-        if ((pos >> 28) >= loop_end)
+        if (!oneshot && ((pos >> 28) >= loop_end))
             pos = (uint64_t) loop_start << 28;
 
         for (int i = 0; i < len; i++) {
-            uint32_t idx  = (uint32_t) (pos >> 28);
-            uint32_t idx2 = (idx + 1 >= loop_end) ? loop_start : idx + 1;
-            int32_t  s0   = ds1_fetch(base, fmt, idx);
-            int32_t  s1   = ds1_fetch(base, fmt, idx2);
-            int32_t  frac = (int32_t) ((pos >> 12) & 0xffff);
-            int64_t  s    = s0 + (((s1 - s0) * frac) >> 16);
+            const uint32_t idx  = (uint32_t) (pos >> 28);
+            const double   frac = (double) (pos & 0x0fffffff) / 268435456.0;
+            double         s0   = 0.0;
+            double         s1   = 0.0;
+            double         s;
 
-            s = (s * (eg >> 15)) >> 15; /* gains: 40000000h is unity */
-            dev->mix[i * 2] += (int32_t) ((s * (gl >> 15)) >> 15);
-            dev->mix[i * 2 + 1] += (int32_t) ((s * (gr >> 15)) >> 15);
+            if (idx < loop_end) {
+                s0 = ds1_fetch(&line, base, fmt, idx);
+                if (idx + 1 < loop_end)
+                    s1 = ds1_fetch(&line, base, fmt, idx + 1);
+                else if (!oneshot)
+                    s1 = ds1_fetch(&line, base, fmt, loop_start);
+            }
+            s = s0 + ((s1 - s0) * frac);
 
-            pos += (uint64_t) delta;
-            while ((pos >> 28) >= loop_end) {
-                pos -= (uint64_t) (loop_end - loop_start) << 28;
-                b[PB_LOOP_COUNT]++;
+            /* The low-pass filter: lpfK is a one-pole coefficient (Linux's
+               table has 1 - exp(-2 pi fc / 48000) for half the voice's rate),
+               1.0 fully open. The filter's structure is not documented: two
+               such stages, lpfQ below 1.0 feeding some resonance back, are
+               an approximation. */
+            if ((k < 1.0) || (res > 0.0)) {
+                const double kc = (k > 1.0) ? 1.0 : ((k < 0.0) ? 0.0 : k);
+
+                d1 += kc * (s - d1 + (res * (d1 - d2)));
+                d2 += kc * (d1 - d2);
+                s = d2;
+            } else
+                d1 = d2 = s;
+
+            s *= eg;
+            dev->mix[i * 2] += s * gl;
+            dev->mix[i * 2 + 1] += s * gr;
+            if (sends) {
+                for (int e = 0; e < DS1_EFF_BUSES; e++) {
+                    dev->eff[e][i] += s * ge[e];
+                    ge[e] += d_ge[e];
+                }
+            }
+
+            if (!oneshot) {
+                pos += (uint64_t) delta;
+                while ((pos >> 28) >= loop_end) {
+                    pos -= (uint64_t) (loop_end - loop_start) << 28;
+                    b[PB_LOOP_COUNT]++;
+                }
+            } else if (idx < loop_end) {
+                pos += (uint64_t) delta;
+                if ((pos >> 28) >= loop_end) {
+                    pos = (uint64_t) loop_end << 28;
+                    b[PB_LOOP_COUNT]++;
+                }
             }
 
             delta += d_delta;
             eg += d_eg;
             gl += d_gl;
             gr += d_gr;
+            k += d_k;
         }
         b[PB_START]      = (uint32_t) (pos >> 28);
         b[PB_START_FRAC] = (uint32_t) ((pos & 0x0fffffff) << 4);
+        b[PB_LPFD1]      = ds1_lpf_store(d1);
+        b[PB_LPFD2]      = ds1_lpf_store(d2);
     }
 
     b[PB_NUM_OF_FRAMES]++;
@@ -751,9 +1066,157 @@ ds1_play_voice(ds1_t *dev, uint32_t bank_addr, int len)
                  (DS1_PLAY_BANK_SIZE - PB_STATUS) * 4, 4);
 }
 
-/* Capture slot 0 (REC) records the native mix, slot 1 (ADC) the AC'97 ADC,
-   silence here. Rate: 48000 * 4096 / (SLOTSR + 1); format bit 0 is 8-bit,
-   bit 1 stereo. The bank's start and loop_end are byte offsets. */
+/* A digital mixer volume, 14 bits a side, left in the low word. */
+static inline double
+ds1_mixvol(const ds1_t *dev, uint32_t reg, int right)
+{
+    return (double) ((ds1_reg32(dev, reg) >> (right ? 16 : 0)) & 0x3fff) / 16383.0;
+}
+
+static inline int16_t
+ds1_clip16(double v)
+{
+    return (int16_t) lrint((v > 32767.0) ? 32767.0 : ((v < -32768.0) ? -32768.0 : v));
+}
+
+/* --- Input --------------------------------------------------------------- */
+
+/* The receiver's lock and rate bits (34h bits 2:1). */
+static uint32_t
+ds1_spdif_in_rate(const ds1_t *dev)
+{
+    if (!dev->spdif_in_host)
+        return SPDIFIN_NO_LOCK;
+
+    return (dev->in_rate == DS1_RATE) ? SPDIFIN_RATE_48K : 0;
+}
+
+/* The host's input is open only while something takes it: a capture slot, or
+   the enabled S/PDIF input it is cabled to. */
+static void
+ds1_update_input(ds1_t *dev)
+{
+    const int on = dev->engine_on &&
+                   ((dev->mmio[REG_MAPOFREC] & 0x03) ||
+                    (dev->spdif_in_host && (dev->mmio[REG_SPDIFINCTRL] & SPDIFIN_ENABLE)));
+
+    if (on && !dev->in_started) {
+        dev->in_wr = dev->in_rd = 0;
+        dev->in_frac            = 0.0;
+        dev->in_primed          = 0;
+        sound_in_start_input();
+        dev->in_started = 1;
+    } else if (!on && dev->in_started) {
+        sound_in_stop_input();
+        dev->in_started = 0;
+    }
+}
+
+/* The host's input, as sound.c hands it over (interleaved stereo at the
+   capture rate). Kept within a quarter second of the ADC. */
+static void
+ds1_put_buffer(int16_t *buffer, int len, void *priv)
+{
+    ds1_t    *dev      = (ds1_t *) priv;
+    const int cap_rate = sound_backend_input_get_rate();
+    uint32_t  keep;
+
+    if (!dev->in_started)
+        return;
+
+    dev->in_rate = (cap_rate > 0) ? cap_rate : SOUND_FREQ;
+
+    for (int c = 0; c < len; c++) {
+        ac97_codec_record_input(&dev->in_ring[(dev->in_wr % DS1_IN_RING) * AC97_IN_CH], buffer, c);
+        dev->in_wr++;
+    }
+
+    keep = (uint32_t) (dev->in_rate / 4);
+    if (keep > (DS1_IN_RING / 2))
+        keep = DS1_IN_RING / 2;
+    if ((dev->in_wr - dev->in_rd) > keep) {
+        dev->in_rd   = dev->in_wr - (keep / 2);
+        dev->in_frac = 0.0;
+    }
+}
+
+/* One 48 kHz frame of the input, 0 while there is none. The host's blocks are
+   20 ms long: 40 ms in hand keep it from running dry between them. */
+static int
+ds1_input_frame(ds1_t *dev, int *in)
+{
+    const int16_t *p0    = &dev->in_ring[(dev->in_rd % DS1_IN_RING) * AC97_IN_CH];
+    const int16_t *p1    = &dev->in_ring[((dev->in_rd + 1) % DS1_IN_RING) * AC97_IN_CH];
+    const uint32_t avail = dev->in_wr - dev->in_rd;
+
+    if (!dev->in_primed && (avail >= (uint32_t) (dev->in_rate / 25)))
+        dev->in_primed = 1;
+    if (!dev->in_primed || (avail < 2)) {
+        dev->in_primed = 0;
+        memset(in, 0, AC97_IN_CH * sizeof(int));
+        return 0;
+    }
+
+    for (int ch = 0; ch < AC97_IN_CH; ch++)
+        in[ch] = (int) lrint(p0[ch] + ((p1[ch] - p0[ch]) * dev->in_frac));
+
+    dev->in_frac += (double) dev->in_rate / DS1_RATE;
+    while ((dev->in_frac >= 1.0) && ((dev->in_wr - dev->in_rd) > 1)) {
+        dev->in_frac -= 1.0;
+        dev->in_rd++;
+    }
+    if (dev->in_frac >= 1.0)
+        dev->in_frac = 0.0;
+
+    return 1;
+}
+
+/* This frame's inputs: the codec's ADC, which runs even with nothing coming
+   in from the host (its record select also has the codec's own mix), and the
+   S/PDIF receiver, whose rate converter makes 48 kHz of its input. */
+static void
+ds1_input(ds1_t *dev, int len)
+{
+    const int to_spdif = DS1_IS_1S(dev) && dev->spdif_in_host;
+    double    pcm_gl;
+    double    pcm_gr;
+
+    memset(dev->adc, 0, len * 2 * sizeof(double));
+    memset(dev->spdif, 0, len * 2 * sizeof(double));
+    if (!dev->in_started)
+        return;
+
+    pcm_gl = ds1_mixvol(dev, REG_NATIVEDACOUTVOL, 0) * dev->pcm_l / 32768.0;
+    pcm_gr = ds1_mixvol(dev, REG_NATIVEDACOUTVOL, 1) * dev->pcm_r / 32768.0;
+
+    for (int i = 0; i < len; i++) {
+        int in[AC97_IN_CH];
+        int pcm[2];
+        int l;
+        int r;
+
+        ds1_input_frame(dev, in);
+        if (to_spdif) {
+            if (dev->mmio[REG_SPDIFINCTRL] & SPDIFIN_ENABLE) {
+                dev->spdif[i * 2]     = in[AC97_IN_HOST];
+                dev->spdif[i * 2 + 1] = in[AC97_IN_HOST + 1];
+            }
+            in[AC97_IN_HOST] = in[AC97_IN_HOST + 1] = 0;
+        }
+
+        pcm[0] = ds1_clip16(dev->mix[i * 2] * pcm_gl);
+        pcm[1] = ds1_clip16(dev->mix[i * 2 + 1] * pcm_gr);
+        ac97_codec_record_frame(dev->codec, in, pcm, &l, &r);
+        dev->adc[i * 2]     = l;
+        dev->adc[i * 2 + 1] = r;
+    }
+}
+
+/* Capture slot 0 (REC) records the digital loop mix: the voices, the ADC and
+   the S/PDIF input, each at its loop volume. Slot 1 (ADC) records the AC'97's
+   ADC, or on the DS-1E, as GLOBALCTRL says, the S/PDIF input or the ZV port
+   (nothing there) directly. Rate: 48000 * 4096 / (SLOTSR + 1); format bit 0
+   is 8-bit, bit 1 stereo. The bank's start and loop_end are byte offsets. */
 static void
 ds1_capture(ds1_t *dev, int slot, int len)
 {
@@ -763,43 +1226,53 @@ ds1_capture(ds1_t *dev, int slot, int len)
     const uint32_t next  = table + ((slot * 2 + dev->next_bank) * DS1_REC_BANK_SIZE * 4);
     const uint32_t sr    = ds1_reg32(dev, slot ? REG_ADCSLOTSR : REG_RECSLOTSR) & 0xffff;
     const uint32_t fmt   = ds1_reg32(dev, slot ? REG_ADCFORMAT : REG_RECFORMAT);
+    const uint32_t gctrl = ds1_reg32(dev, REG_GLOBALCTRL);
     const double   step  = 4096.0 / (double) (sr + 1); /* captured frames per 48 kHz sample */
     const int      size  = ((fmt & 1) ? 1 : 2) * ((fmt & 2) ? 2 : 1);
+    double         vol[3][2];
 
     if (table == 0)
         return;
+
+    for (int ch = 0; ch < 2; ch++) {
+        if (slot == 0) {
+            vol[0][ch] = ds1_mixvol(dev, REG_NATIVEDACLOOPVOL, ch);
+            vol[1][ch] = ds1_mixvol(dev, REG_PRIADCLOOPVOL, ch);
+            vol[2][ch] = ds1_mixvol(dev, REG_SPDIFLOOPVOL, ch);
+        } else {
+            const int direct = (dev->type == DS1_YMF754) && (gctrl & GLOBALCTRL_DRECSRC);
+
+            vol[0][ch] = 0.0;
+            vol[1][ch] = direct ? 0.0 : 1.0;
+            vol[2][ch] = (direct && !(gctrl & GLOBALCTRL_DRECZV)) ? 1.0 : 0.0;
+        }
+    }
 
     dma_bm_read(cur, (uint8_t *) c, sizeof(c), 4);
 
     for (int i = 0; i < len; i++) {
         dev->rec_pos[slot] += step;
         while (dev->rec_pos[slot] >= 1.0) {
-            int32_t l = 0;
-            int32_t r = 0;
+            int32_t v[2];
             uint8_t buf[4];
 
             dev->rec_pos[slot] -= 1.0;
-            if (slot == 0) {
-                l = dev->mix[i * 2];
-                r = dev->mix[i * 2 + 1];
-                l = (l > 32767) ? 32767 : ((l < -32768) ? -32768 : l);
-                r = (r > 32767) ? 32767 : ((r < -32768) ? -32768 : r);
-            }
+            for (int ch = 0; ch < 2; ch++)
+                v[ch] = ds1_clip16((dev->mix[i * 2 + ch] * vol[0][ch]) + (dev->adc[i * 2 + ch] * vol[1][ch]) +
+                                   (dev->spdif[i * 2 + ch] * vol[2][ch]));
+            if (!(fmt & 2))
+                v[0] = (v[0] + v[1]) / 2;
             if (fmt & 1) {
-                buf[0] = ((uint16_t) (fmt & 2 ? l : (l + r) / 2) >> 8) ^ 0x80;
-                buf[1] = ((uint16_t) r >> 8) ^ 0x80;
-            } else if (fmt & 2) {
-                buf[0] = l & 0xff;
-                buf[1] = (l >> 8) & 0xff;
-                buf[2] = r & 0xff;
-                buf[3] = (r >> 8) & 0xff;
+                buf[0] = ((uint16_t) v[0] >> 8) ^ 0x80;
+                buf[1] = ((uint16_t) v[1] >> 8) ^ 0x80;
             } else {
-                int32_t m = (l + r) / 2;
-                buf[0] = m & 0xff;
-                buf[1] = (m >> 8) & 0xff;
+                buf[0] = v[0] & 0xff;
+                buf[1] = (v[0] >> 8) & 0xff;
+                buf[2] = v[1] & 0xff;
+                buf[3] = (v[1] >> 8) & 0xff;
             }
-            if (c[1] >= (uint32_t) size) {
-                if (c[2] + size > c[1])
+            if ((c[0] != 0) && (c[1] >= (uint32_t) size)) {
+                if ((c[2] > c[1]) || (size > (int64_t) c[1] - c[2]))
                     c[2] = 0;
                 dma_bm_write(c[0] + c[2], buf, size, size);
                 c[2] += size;
@@ -811,7 +1284,124 @@ ds1_capture(ds1_t *dev, int slot, int len)
         }
     }
 
-    dma_bm_write(next, (uint8_t *) c, sizeof(c), 4);
+    /* The state (start, number of loops) goes on in the next frame's bank;
+       the buffer there is the driver's. */
+    dma_bm_write(next + 8, (uint8_t *) &c[2], 8, 4);
+}
+
+/* The effect slots enabled in MAPOFEFFECT each write one of the voices' effect
+   sends to a ring in host memory, as 16-bit mono; the driver makes the effect
+   of it and plays the result on a voice. The banks are laid out as the capture
+   banks but count in samples (Linux's AC-3 set-up). Which slot takes which
+   send is assumed: 0-2 take sends 1-3, and 3-4, Linux's AC-3 slots, the pair
+   it sends there, 2 and 3. */
+static void
+ds1_effects(ds1_t *dev, int len)
+{
+    static const uint8_t slot_bus[DS1_EFF_SLOTS] = { 0, 1, 2, 1, 2 };
+    const uint32_t       map                     = ds1_reg32(dev, REG_MAPOFEFFECT);
+    const uint32_t       table                   = ds1_reg32(dev, REG_EFFCTRLBASE);
+
+    if (table == 0)
+        return;
+
+    for (int slot = 0; slot < DS1_EFF_SLOTS; slot++) {
+        uint32_t      c[DS1_EFF_BANK_SIZE];
+        uint8_t       buf[DS1_FRAME_MAX * 2];
+        const double *bus = dev->eff[slot_bus[slot]];
+
+        if (!(map & (1 << slot)))
+            continue;
+
+        dma_bm_read(table + ((slot * 2 + dev->bank) * DS1_EFF_BANK_SIZE * 4), (uint8_t *) c, sizeof(c), 4);
+        if ((c[0] == 0) || (c[1] == 0))
+            continue;
+        if (c[2] >= c[1])
+            c[2] = 0;
+
+        for (int done = 0; done < len;) {
+            int run = len - done;
+
+            if ((uint32_t) run > (c[1] - c[2]))
+                run = (int) (c[1] - c[2]);
+            for (int i = 0; i < run; i++) {
+                const int16_t v = ds1_clip16(bus[done + i]);
+
+                buf[i * 2]     = v & 0xff;
+                buf[i * 2 + 1] = (v >> 8) & 0xff;
+            }
+            dma_bm_write(c[0] + (c[2] * 2), buf, run * 2, 2);
+            done += run;
+            c[2] += run;
+            if (c[2] >= c[1])
+                c[2] = 0;
+        }
+
+        dma_bm_write(table + ((slot * 2 + dev->next_bank) * DS1_EFF_BANK_SIZE * 4) + 8, (uint8_t *) &c[2], 4, 4);
+    }
+}
+
+/* This frame into the ring the sound handler takes from: the digital mixer's
+   volumes, then the AC'97's. */
+static void
+ds1_output(ds1_t *dev, int len)
+{
+    const uint32_t spdif_out  = ds1_reg32(dev, REG_SPDIFOUTCTRL);
+    const int      spdif_loop = DS1_IS_1S(dev) && (dev->mmio[REG_SPDIFINCTRL] & SPDIFIN_LOOP);
+    /* The S/PDIF output: none on the DS-1L; a receiver without a decoder
+       plays nothing of an AC-3 stream. */
+    const int      spdif_on   = (dev->type != DS1_YMF740) && (spdif_out & (SPDIFOUT_ENABLE | SPDIFOUT_EFFECT)) &&
+                                !(dev->mmio[REG_SPDIFOUTSTATUS] & SPDIFOUT_NONAUDIO);
+    /* Four channels: effect sends 2 and 3 are the rear left and right, on the
+       codec's surround DAC. With no rear speakers they are folded into the
+       front, at half each so that the same sound on both does not clip. */
+    const int      rear       = !!(dev->mmio[REG_SECCONFIG] & SECCONFIG_4CHEN);
+    const int      master[2]  = { dev->master_l, dev->master_r };
+    const int      pcm[2]     = { dev->pcm_l, dev->pcm_r };
+    const int      surr[2]    = { dev->rear_l, dev->rear_r };
+    double         dac[2];
+    double         in[2];
+    double         codec[2];
+    double         back[2];
+
+    for (int ch = 0; ch < 2; ch++) {
+        dac[ch]   = ds1_mixvol(dev, REG_NATIVEDACOUTVOL, ch);
+        in[ch]    = ds1_mixvol(dev, REG_SPDIFOUTVOL, ch);
+        codec[ch] = ((double) pcm[ch] * master[ch]) / (32768.0 * 32768.0);
+        back[ch]  = rear ? ((dac[ch] * surr[ch] * master[ch]) / (32768.0 * 32768.0)) : 0.0;
+        if (back[ch] > 0.0) {
+            codec[ch] /= 2.0;
+            back[ch] /= 2.0;
+        }
+    }
+
+    for (int i = 0; i < len; i++) {
+        int wp;
+
+        if (dev->ring_level >= DS1_RING) { /* nobody takes it: drop the oldest */
+            dev->ring_rp = (dev->ring_rp + 1) % DS1_RING;
+            dev->ring_level--;
+        }
+        wp = (dev->ring_rp + dev->ring_level) % DS1_RING;
+
+        for (int ch = 0; ch < 2; ch++) {
+            const double digital = (dev->mix[i * 2 + ch] * dac[ch]) + (dev->spdif[i * 2 + ch] * in[ch]);
+            double       v;
+
+            if (!dev->spdif_listen)
+                v = (digital * codec[ch]) + (dev->eff[1 + ch][i] * back[ch]);
+            else if (spdif_loop)
+                v = dev->spdif[i * 2 + ch];
+            else if (!spdif_on)
+                v = 0.0;
+            else if (spdif_out & SPDIFOUT_EFFECT) /* left on send 3, right on 2 */
+                v = dev->eff[2 - ch][i];
+            else
+                v = digital;
+            dev->ring[wp * 2 + ch] = ds1_clip16(v);
+        }
+        dev->ring_level++;
+    }
 }
 
 static void
@@ -819,7 +1409,6 @@ ds1_frame(void *priv)
 {
     ds1_t   *dev = (ds1_t *) priv;
     int      len = dev->frame_len;
-    uint32_t table;
     uint32_t voices;
 
     if (!dev->engine_on)
@@ -827,51 +1416,47 @@ ds1_frame(void *priv)
 
     timer_advance_u64(&dev->frame_timer, (uint64_t) ((double) TIMER_USEC * (1000000.0 / 48000.0) * len));
 
-    memset(dev->mix, 0, len * 2 * sizeof(int32_t));
+    memset(dev->mix, 0, len * 2 * sizeof(double));
+    memset(dev->eff, 0, sizeof(dev->eff));
 
     /* MODE bit 1 asks for the end of this frame: the banks switch, the bit
        clears itself and the frame interrupt (STATUS bit 31) is raised. The
        frame plays the current bank and leaves its state in the other one,
        which the next frame plays; unasked, the state goes back in the current
        bank and nothing is raised. Every driver asks again in its interrupt
-       handler (Linux ORs bit 1 in, Yamaha's Windows driver and SETUPDS write
+       handler (Linux ORs bit 1 in, Yamaha's Windows drivers and SETUPDS write
        MODE whole), and the Windows driver waits for the bit to clear before
        it changes MAPOFEFFECT. */
     dev->next_bank = (dev->mmio[REG_MODE] & 0x02) ? (dev->bank ^ 1) : dev->bank;
 
-    table = ds1_reg32(dev, REG_PLAYCTRLBASE);
-    if (table != 0) {
-        voices = mem_readl_phys(table);
+    /* The play control table changes with the banks: a driver that builds the
+       next table while this one plays has filled only the bank that will play
+       then. */
+    if (dev->play_table == 0)
+        dev->play_table = ds1_reg32(dev, REG_PLAYCTRLBASE);
+    if (dev->play_table != 0) {
+        voices = mem_readl_phys(dev->play_table);
         if (voices > DS1_PLAY_VOICES)
             voices = DS1_PLAY_VOICES;
         for (uint32_t v = 0; v < voices; v++) {
-            uint32_t bank_addr = mem_readl_phys(table + 4 + (v << 2));
+            uint32_t bank_addr = mem_readl_phys(dev->play_table + 4 + (v << 2));
             if (bank_addr)
                 ds1_play_voice(dev, bank_addr, len);
         }
     }
 
+    ds1_effects(dev, len);
+    ds1_input(dev, len);
     for (int slot = 0; slot < 2; slot++) {
         if (ds1_reg32(dev, REG_MAPOFREC) & (1 << slot))
             ds1_capture(dev, slot, len);
     }
-
-    /* Into the ring the sound handler takes from. */
-    for (int i = 0; i < len; i++) {
-        int wp = (dev->ring_rp + dev->ring_level) % DS1_RING;
-        if (dev->ring_level >= DS1_RING) {
-            dev->ring_rp = (dev->ring_rp + 1) % DS1_RING;
-            dev->ring_level--;
-            wp = (dev->ring_rp + dev->ring_level) % DS1_RING;
-        }
-        dev->ring[wp * 2]     = dev->mix[i * 2];
-        dev->ring[wp * 2 + 1] = dev->mix[i * 2 + 1];
-        dev->ring_level++;
-    }
+    ds1_output(dev, len);
 
     dev->sample_count += len;
     if (dev->next_bank != dev->bank) {
-        dev->bank = dev->next_bank;
+        dev->bank       = dev->next_bank;
+        dev->play_table = ds1_reg32(dev, REG_PLAYCTRLBASE);
         dev->mmio[REG_MODE] &= ~0x02;
         dev->status |= 0x80000000;
         ds1_update_irqs(dev);
@@ -889,14 +1474,12 @@ ds1_engine_update(ds1_t *dev)
 
     dev->engine_on = on;
     if (on) {
-        dev->frame_len = ds1_frame_len(dev);
-        /* One frame of latency ahead of the sound handler. */
-        dev->ring_rp    = 0;
-        dev->ring_level = dev->frame_len;
-        memset(dev->ring, 0, dev->frame_len * 2 * sizeof(int32_t));
+        dev->frame_len  = ds1_frame_len(dev);
+        dev->play_table = ds1_reg32(dev, REG_PLAYCTRLBASE);
         timer_set_delay_u64(&dev->frame_timer, (uint64_t) ((double) TIMER_USEC * (1000000.0 / 48000.0) * dev->frame_len));
     } else
         timer_disable(&dev->frame_timer);
+    ds1_update_input(dev);
     ds1_log("DS-1: engine %s\n", on ? "on" : "off");
 }
 
@@ -936,9 +1519,11 @@ ds1_engine_reset(ds1_t *dev)
     dev->engine_on    = 0;
     dev->status       = 0;
     dev->bank         = 0;
+    dev->play_table   = 0;
     dev->sample_count = 0;
-    dev->ring_rp = dev->ring_level = 0;
+    dev->ring_rp = dev->ring_level = dev->ring_primed = 0;
     dev->rec_pos[0] = dev->rec_pos[1] = 0.0;
+    ds1_update_input(dev);
 }
 
 /* --- Memory space -------------------------------------------------------- */
@@ -960,6 +1545,14 @@ ds1_mmio_readb(uint32_t addr, void *priv)
             break;
         case REG_SAMPLECOUNT:
             val = dev->sample_count;
+            break;
+        case REG_SPDIFINCTRL:
+            val = ds1_reg32(dev, REG_SPDIFINCTRL);
+            if (DS1_IS_1S(dev))
+                val = (val & ~SPDIFIN_RATE_MASK) | ds1_spdif_in_rate(dev);
+            break;
+        case REG_SPDIFINSTATUS:
+            val = (DS1_IS_1S(dev) && (ds1_spdif_in_rate(dev) != SPDIFIN_NO_LOCK)) ? SPDIFIN_GENERAL : 0;
             break;
         case REG_PLAYCTRLSIZE:
             val = DS1_PLAY_BANK_SIZE;
@@ -997,6 +1590,7 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
     int engine  = 0;
     int timer   = 0;
     int irq     = 0;
+    int input   = 0;
 
     addr &= DS1_MMIO_SIZE - 1;
 
@@ -1041,7 +1635,16 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
             case REG_SECSTATUSDATA + 1:
             case REG_SECSTATUSADR:
             case REG_SECSTATUSADR + 1:
+            case REG_SPDIFINSTATUS:
+            case REG_SPDIFINSTATUS + 1:
+            case REG_SPDIFINSTATUS + 2:
+            case REG_SPDIFINSTATUS + 3:
                 break; /* read only */
+            case REG_MAPOFREC:
+            case REG_SPDIFINCTRL:
+                dev->mmio[a] = v;
+                input        = 1;
+                break;
             case REG_AC97CMDADR + 1:
                 dev->mmio[a] = v;
                 ac97 |= 1;
@@ -1090,6 +1693,8 @@ ds1_mmio_write(ds1_t *dev, uint32_t addr, uint32_t val, int n)
         ds1_hw_timer_update(dev);
     if (engine)
         ds1_engine_update(dev);
+    if (input)
+        ds1_update_input(dev);
     if (irq)
         ds1_update_irqs(dev);
 }
@@ -1131,36 +1736,40 @@ ds1_vol14(const ds1_t *dev, uint32_t reg, int right)
     return (dev->mmio[reg + (right ? 2 : 0)] | (dev->mmio[reg + (right ? 3 : 1)] << 8)) & 0x3fff;
 }
 
+/* The native DAC's frames are made at 48 kHz and taken at 48 kHz, but in
+   blocks of another length: one frame stays in hand. The first block of a
+   stream (and the first after a gap) starts late instead of breaking off. */
 static void
 ds1_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
-    ds1_t  *dev     = (ds1_t *) priv;
-    int32_t nat_l   = ds1_vol14(dev, REG_NATIVEDACOUTVOL, 0);
-    int32_t nat_r   = ds1_vol14(dev, REG_NATIVEDACOUTVOL, 1);
+    ds1_t *dev = (ds1_t *) priv;
+    int    c   = 0;
 
-    for (int c = 0; c < len; c++) {
-        int64_t l = 0;
-        int64_t r = 0;
+    if (!dev->ring_primed) {
+        const int avail = dev->ring_level - (dev->engine_on ? dev->frame_len : 0);
 
-        if (dev->ring_level > 0) {
-            l += ((int64_t) dev->ring[dev->ring_rp * 2] * nat_l) >> 14;
-            r += ((int64_t) dev->ring[dev->ring_rp * 2 + 1] * nat_r) >> 14;
-            dev->ring_rp = (dev->ring_rp + 1) % DS1_RING;
-            dev->ring_level--;
+        if (avail <= 0)
+            return;
+        dev->ring_primed = 1;
+        if (avail < len)
+            c = len - avail;
+    }
+
+    for (; c < len; c++) {
+        if (dev->ring_level <= 0) {
+            dev->ring_primed = 0;
+            break;
         }
-
-        /* Then the AC'97: PCM out, master. */
-        l = (((l * dev->pcm_l) >> 15) * dev->master_l) >> 15;
-        r = (((r * dev->pcm_r) >> 15) * dev->master_r) >> 15;
-
-        buffer[c * 2] += (int32_t) l;
-        buffer[c * 2 + 1] += (int32_t) r;
+        buffer[c * 2] += dev->ring[dev->ring_rp * 2];
+        buffer[c * 2 + 1] += dev->ring[dev->ring_rp * 2 + 1];
+        dev->ring_rp = (dev->ring_rp + 1) % DS1_RING;
+        dev->ring_level--;
     }
 }
 
 /* The SB Pro voice, through the SB Pro mixer, into the digital mixer, on a
    source of its own: the DSP runs it at the rate the guest programs
-   (snd_sb_dsp.c), while the native DAC's ring is read at the host's rate. */
+   (snd_sb_dsp.c), while the native DAC runs at 48 kHz. */
 static void
 ds1_get_legacy_buffer(int32_t *buffer, uint16_t len, void *priv)
 {
@@ -1470,6 +2079,7 @@ ds1_reset(void *priv)
     dev->scan_ctrl  = 0;
     dev->fm_index = dev->fm_array = 0;
     memset(dev->fm_regs, 0, sizeof(dev->fm_regs));
+    ds1_sb_mixer_reset(dev);
 
     if (dev->codec != NULL)
         ac97_codec_reset(dev->codec);
@@ -1509,8 +2119,17 @@ ds1_init(const device_t *info)
     dev->sb->opl_enabled = 1;
     sb_dsp_set_real_opl(&dev->sb->dsp, 1);
     sb_dsp_init(&dev->sb->dsp, SBPRO_DSP_301, SB_SUBTYPE_DEFAULT, dev);
-    sb_ct1345_mixer_reset(dev->sb);
     sb_dsp_irq_attach(&dev->sb->dsp, ds1_sb_irq_update, dev);
+    if (!dev->onboard)
+        dev->sb_dma_path = device_get_config_int("sb_dma");
+    dev->sb_dma_state  = -1;
+    dev->sb_dma_readb  = dev->sb->dsp.dma_readb;
+    dev->sb_dma_readw  = dev->sb->dsp.dma_readw;
+    dev->sb_dma_writeb = dev->sb->dsp.dma_writeb;
+    dev->sb_dma_writew = dev->sb->dsp.dma_writew;
+    dev->sb_dma_priv   = dev->sb->dsp.dma_priv;
+    sb_dsp_dma_attach(&dev->sb->dsp, ds1_sb_dma_readb, ds1_sb_dma_readw,
+                      ds1_sb_dma_writeb, ds1_sb_dma_writew, dev);
     fm_driver_get_cs(FM_YMF289B, &dev->sb->opl);
     dev->sb->opl_mixer = dev;
     dev->sb->opl_mix   = ds1_filter_opl;
@@ -1521,7 +2140,7 @@ ds1_init(const device_t *info)
 
     dev->gameport = gameport_add(&gameport_pnp_1io_device);
 
-    dev->src_snd = sound_source_add_stream(I_NORMAL, ds1_get_buffer, dev);
+    dev->src_snd = sound_source_add(DS1_RATE, DS1_RATE / 50, ds1_get_buffer, dev);
     sound_source_set_label(dev->src_snd, "PCM");
     dev->sb->src_snd = sound_source_add_stream(I_NORMAL, ds1_get_legacy_buffer, dev);
     sound_source_set_label(dev->sb->src_snd, "Sound Blaster");
@@ -1533,6 +2152,8 @@ ds1_init(const device_t *info)
     sound_set_cd_audio_filter(ds1_filter_cd_audio, dev);
     sound_set_line_in_filter(NULL, NULL);
     sound_set_line_in_filter(ds1_filter_line_in, dev);
+    dev->in_rate = SOUND_FREQ;
+    sound_in_add_handler_ex(ds1_put_buffer, dev, SOUND_IN_OWN_INPUTS);
 
     timer_add(&dev->frame_timer, ds1_frame, dev, 0);
     timer_add(&dev->hw_timer, ds1_hw_timer, dev, 0);
@@ -1563,6 +2184,9 @@ ds1_close(void *priv)
 {
     ds1_t *dev = (ds1_t *) priv;
 
+    if (dev->in_started)
+        sound_in_stop_input();
+    sound_in_remove_handler(ds1_put_buffer, dev);
     sound_source_remove(dev->src_snd);
     sound_source_remove(dev->sb->src_snd);
     sound_source_remove(dev->sb->src_music);
@@ -1610,6 +2234,22 @@ static const device_config_t ds1_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "sb_dma",
+        .description    = "Sound Blaster DMA",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = DS1_SB_DMA_ALWAYS,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "Works on every board",                 .value = DS1_SB_DMA_ALWAYS   },
+            { .description = "As wired, with the SB-Link cable",     .value = DS1_SB_DMA_WIRED    },
+            { .description = "As wired, without the SB-Link cable",  .value = DS1_SB_DMA_NO_CABLE },
+            { .description = ""                                                                   }
+        },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
     // clang-format on
 };
@@ -1635,7 +2275,7 @@ static const device_config_t ds1_onboard_config[] = {
     const device_t dev_name = {                              \
         .name          = full_name,                          \
         .internal_name = int_name,                           \
-        .flags         = DEVICE_PCI,                         \
+        .flags         = DEVICE_PCI | DEVICE_AUDIO_IN,       \
         .local         = (loc),                              \
         .init          = ds1_init,                           \
         .close         = ds1_close,                          \
