@@ -91,7 +91,6 @@ ct_open(const char *name)
     int            bpp;
 
     lstrcpyA(ct_name, name);
-    CreateDirectoryA("C:\\CTRES", NULL);
     /* /OUT=folder on the command line wins (start /w on Windows 9x may not
        hand a batch file's environment on), then CTRES, then C:\CTRES. */
     {
@@ -110,6 +109,10 @@ ct_open(const char *name)
     }
     if (!base[0] && (!GetEnvironmentVariableA("CTRES", base, sizeof(base)) || !base[0]))
         lstrcpyA(base, "C:\\CTRES");
+    /* C:\CTRES\8BPP needs its parent; any other folder leaves the disk's root alone. */
+    lstrcpynA(path, base, 9);
+    if (!lstrcmpiA(path, "C:\\CTRES"))
+        CreateDirectoryA(path, NULL);
     CreateDirectoryA(base, NULL);
     wsprintfA(ct_dir, "%s\\%s", base, name);
     CreateDirectoryA(ct_dir, NULL);

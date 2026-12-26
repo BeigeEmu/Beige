@@ -13,6 +13,11 @@
 #include <string.h>
 
 #define VERSION "1.0"
+#ifdef V2K /* V2KPROBE: the same program with the V2100's and V2200's own tests (v2k.h) */
+#    define PROG "V2KPROBE"
+#else
+#    define PROG "V1KPROBE"
+#endif
 #define PIT_HZ  1193182.0
 
 typedef unsigned char  u8;
@@ -45,7 +50,12 @@ static unsigned io;       /* the chip's I/O base */
 static u32      bar;      /* its memory */
 static int      v1000;    /* else a V2x00 */
 static u8       pbus, pdev;
-static const char *out_name = "V1KPROBE.TXT";
+static const char *out_name = PROG ".TXT";
+#ifdef V2K
+#    define NEEDS (300 * 1024UL) /* the text and three copies of the BIOS */
+#else
+#    define NEEDS (100 * 1024UL)
+#endif
 static u32      buf[512];
 static u8       vbe[512];
 static int      errors;
@@ -852,7 +862,11 @@ eyes(void)
 
     section("Seen by the person");
     bios_mode(3);
+#ifdef V2K
+    cprintf("Up to nine short looks at the screen. Each picture stays for 4 seconds.\r\n\r\n");
+#else
     cprintf("Three short looks at the screen. Each picture stays for 4 seconds.\r\n\r\n");
+#endif
     cprintf("Look 1: a blue screen with thin white lines at its LEFT and RIGHT edges.\r\n");
     ask("Watch both edges. Press the space bar.", " ");
     bios_mode(0x0d);
@@ -928,6 +942,10 @@ eyes(void)
     flush_out();
 }
 
+#ifdef V2K
+#    include "v2k.h"
+#endif
+
 /* ---- the card ---- */
 static u32 rom_sum;
 static void
@@ -983,12 +1001,18 @@ disk_error(unsigned deverr, unsigned errcode, unsigned __far *devhdr)
 static void
 usage(void)
 {
-    printf("V1KPROBE %s - collects facts from a Rendition Verite V1000 card.\n\n"
-           "  V1KPROBE        everything (about 2 minutes, a few questions)\n"
-           "  V1KPROBE /R     only BIOS screen modes and reading, no chip register written\n"
-           "  V1KPROBE /N     no questions\n\n"
-           "The results go to V1KPROBE.TXT in the current directory.\n",
+#ifdef V2K
+    printf("V2KPROBE %s - collects facts from a Rendition Verite V2100 or V2200 card.\n\n"
+           "  V2KPROBE        everything (about 4 minutes, a few questions)\n",
            VERSION);
+#else
+    printf("V1KPROBE %s - collects facts from a Rendition Verite V1000 card.\n\n"
+           "  V1KPROBE        everything (about 2 minutes, a few questions)\n",
+           VERSION);
+#endif
+    printf("  " PROG " /R     only BIOS screen modes and reading, no chip register written\n"
+           "  " PROG " /N     no questions\n\n"
+           "The results go to " PROG ".TXT in the current directory.\n");
 }
 
 int
@@ -998,6 +1022,7 @@ main(int argc, char **argv)
     unsigned  old;
     static u8 first[0x19], again;
     u32       n0[4], n1[4];
+    struct diskfree_t room;
     static const u8 nr[4] = { R_CTL, R_BANK, R_MODE - 2, 0x40 };
     static const u8 vm[]  = { 0x03, 0x0d, 0x12, 0x13 };
 
@@ -1011,12 +1036,16 @@ main(int argc, char **argv)
             return 2;
         }
     }
+#ifdef V2K
+    printf("V2KPROBE %s - Rendition Verite V2100 and V2200 fact finder\n\n", VERSION);
+#else
     printf("V1KPROBE %s - Rendition Verite V1000 fact finder\n\n", VERSION);
+#endif
     if (machine_sw() & 1) {
         printf("This computer is running Windows, EMM386 or another memory manager, which\n"
                "hides the card. Nothing was changed. Please start plain MS-DOS: press F5\n"
                "when \"Starting MS-DOS\" appears, or boot from a DOS floppy, and run\n"
-               "V1KPROBE again.\n");
+               PROG " again.\n");
         return 3;
     }
     if (!pci_bios()) {
@@ -1031,6 +1060,13 @@ main(int argc, char **argv)
                "for this program to do. Nothing was changed. Thank you for trying!\n");
         return 1;
     }
+#ifdef V2K
+    if (v1000) {
+        printf("This is a Verite V1000. This program is for the V2100 and V2200: please ask\n"
+               "for V1KPROBE instead, a V1000 is wanted even more. Nothing was changed.\n");
+        return 1;
+    }
+#endif
     bar = pci_rd(0x10) & 0xfffffff0UL;
     io  = (unsigned) pci_rd(0x14) & 0xfffc;
     if ((pci_rd(4) & 3) != 3 || !io || !bar || (rd(R_CTL) == 0xffffffffUL)) {
@@ -1039,21 +1075,29 @@ main(int argc, char **argv)
                "Nothing was changed.\n");
         return 1;
     }
+#ifdef V2K
+    printf("Found a Verite V2100 or V2200 card.\n\n");
+#else
     printf("Found a Verite %s card.\n%s\n", v1000 ? "V1000" : "V2100 or V2200",
            v1000 ? "" : "(A V1000 is wanted most, but this one helps too.)\n");
+#endif
     printf("The program will switch the screen through the card's own standard modes, up\n"
            "to 800x600, for about two minutes. The screen will flash and go black at\n"
            "times: that is normal. It writes nothing to the card's ROM and puts every\n"
-           "setting back. At the end the results are in V1KPROBE.TXT.\n\n");
+           "setting back. At the end the results are in " PROG ".TXT.\n\n");
     if (!quiet && (ask("Press Enter to start, or Esc to leave.", "\r\033") == 27))
         return 0;
     big = quiet || (ask("Can this monitor show 800x600? (Y/N)", "YN") == 'Y');
 
     _harderr(disk_error);
     remove(out_name);
-    put("V1KPROBE %s%s%s\n", VERSION, reads ? " /R" : "", quiet ? " /N" : "");
+    if (!_dos_getdiskfree(0, &room) && ((u32) room.avail_clusters * room.sectors_per_cluster * room.bytes_per_sector < NEEDS)) {
+        printf("\nThis disk is too full: " PROG " needs %lu KB free. Nothing was changed.\n", NEEDS / 1024);
+        return 4;
+    }
+    put(PROG " %s%s%s\n", VERSION, reads ? " /R" : "", quiet ? " /N" : "");
     if (!f) {
-        printf("\nCannot write V1KPROBE.TXT here. Run it from a disk that can be written to.\n");
+        printf("\nCannot write " PROG ".TXT here. Run it from a disk that can be written to.\n");
         return 4;
     }
     signal(SIGINT, SIG_IGN);
@@ -1061,6 +1105,9 @@ main(int argc, char **argv)
     pit_mode(2);
 
     the_card();
+#ifdef V2K
+    bios_shadow();
+#endif
     bios_mode(3);
     for (i = 0; i < 0x19; i++) {
         outp(0x3d4, i);
@@ -1081,10 +1128,18 @@ main(int argc, char **argv)
         if (set_vesa(find_mode(640, 480, 8, 8)) && is_native()) {
             exp_window();
             exp_crtc();
+#ifdef V2K
+            exp_v2k_crtc();
+            bios_window();
+#endif
         } else
             put("No native 640x480 mode of 256 colours: the register tests were not run.\n");
-        if (!quiet)
+        if (!quiet) {
             eyes();
+#ifdef V2K
+            v2k_eyes();
+#endif
+        }
     }
 
     section("At the end");
@@ -1120,8 +1175,13 @@ main(int argc, char **argv)
     pit_mode(3);
     if (old != 3)
         bios_mode((u8) old);
+#ifdef V2K
+    printf("Done. Please send V2KPROBE.TXT and the V2K*.BIN files, and the name printed on\n"
+           "the card if you know it. Thank you!\n");
+#else
     printf("Done. Please send the file V1KPROBE.TXT, and the name printed on the card if\n"
            "you know it. Thank you!\n");
+#endif
     if (errors && !reads)
         printf("(%d settings read back differently: please restart the computer.)\n", errors);
     return 0;

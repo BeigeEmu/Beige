@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds V1KPROBE.EXE (DOS, 386) with Open Watcom.
+# Builds V1KPROBE.EXE and V2KPROBE.EXE (DOS, 386) with Open Watcom.
 #   wsl -e sh tools/v1kprobe/build.sh      -> tools/v1kprobe/out/
 # WATCOM defaults to ~/ow.
 set -e
@@ -11,4 +11,5 @@ export INCLUDE="$WATCOM/h"
 mkdir -p out obj
 wasm -zq -fo=obj/low.obj low.asm
 wcl -zq -3 -os -s -ms -wx -we -bt=dos -bcl=dos -k4096 -fo=obj/ -fe=out/V1KPROBE.EXE v1kprobe.c obj/low.obj
+wcl -zq -3 -os -s -ms -wx -we -dV2K -bt=dos -bcl=dos -k4096 -fo=obj/ -fe=out/V2KPROBE.EXE v1kprobe.c obj/low.obj
 tr -d '\r' < README.TXT | sed 's/$/\r/' > out/README.TXT

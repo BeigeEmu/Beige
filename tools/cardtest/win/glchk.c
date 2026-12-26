@@ -540,6 +540,27 @@ release(int side, HDC dc, HGLRC rc)
     p_wglDeleteContext(rc);
 }
 
+/* A driver without a stencil buffer (Rendition's) loses to Microsoft's software formats in
+   ChoosePixelFormat: take its own double-buffered format with the deepest colour then. */
+static int
+prefer_icd(int pf)
+{
+    PIXELFORMATDESCRIPTOR pfd;
+    const DWORD           want = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    int                   n    = DescribePixelFormat(wdc, pf, sizeof(pfd), &pfd), i, color = 0;
+    if (!(pfd.dwFlags & PFD_GENERIC_FORMAT) || (pfd.dwFlags & PFD_GENERIC_ACCELERATED))
+        return pf;
+    for (i = 1; i <= n; i++) {
+        DescribePixelFormat(wdc, i, sizeof(pfd), &pfd);
+        if ((pfd.dwFlags & PFD_GENERIC_FORMAT) || ((pfd.dwFlags & want) != want) || (pfd.iPixelType != PFD_TYPE_RGBA)
+            || (pfd.cDepthBits < 16) || (pfd.cColorBits <= color))
+            continue;
+        color = pfd.cColorBits;
+        pf    = i;
+    }
+    return pf;
+}
+
 void __stdcall
 entry(void)
 {
@@ -575,6 +596,7 @@ entry(void)
     pfd.cDepthBits   = 16;
     pfd.cStencilBits = 8;
     pf               = ChoosePixelFormat(wdc, &pfd);
+    pf               = prefer_icd(pf);
     SetPixelFormat(wdc, pf, &pfd);
     DescribePixelFormat(wdc, pf, sizeof(pfd), &pfd);
     s1 = pfd.cStencilBits;
