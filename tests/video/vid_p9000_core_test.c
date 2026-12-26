@@ -888,6 +888,46 @@ test_writes(void)
         }
 }
 
+/* How the Vipers' BIOS sizes the memory: with the two bank layout it writes doublewords through the drawing
+   engine and reads them back in the frame buffer. The even ones must be there, or it tries again for ever; the
+   odd ones tell 2 MB from 1 MB. */
+static void
+test_memory_size(int mb)
+{
+    static const uint32_t set[][2] = {
+        { 0x0004, 0x00603000 }, { 0x0138, 0x000001e5 }, { 0x0184, 0x00000002 }, { 0x0188, 0x00000186 }, { 0x0190, 0x000000fa },
+        { 0x0108, 0x0000014b }, { 0x010c, 0x00000021 }, { 0x0110, 0x00000041 }, { 0x0114, 0x00000141 }, { 0x0118, 0x00000000 },
+        { 0x0120, 0x00000326 }, { 0x0124, 0x00000006 }, { 0x0128, 0x00000021 }, { 0x012c, 0x00000321 }, { 0x0130, 0x00000000 },
+        { 0x80208, 0x000000ff }, { 0x8020c, 0x0000000a }, { 0x8020c, 0x00000000 }, { 0x80190, 0x00000000 },
+        { 0x8018c, 0x00000000 }, { 0x80220, 0x00000000 }, { 0x80224, 0x0fff0fff }
+    };
+    const int n = 0x400;
+    int       missing = 0;
+
+    seq(0x12, 0x11);
+    for (unsigned i = 0; i < sizeof(set) / sizeof(set[0]); i++)
+        reg(set[i][0], set[i][1]);
+    for (int pass = 0; pass < 2; pass++) {
+        reg(0x80218, 0x0001cccc);
+        reg(0x81098, 0);
+        reg(0x810d8, 1);
+        reg(0x80014, 0x00000400);
+        for (int i = 0; i < (n - pass) * 2; i++)
+            reg(0x8000c, pass ? 0xaaaaaaaa : 0x55555555);
+    }
+    for (int i = 0; i < 4; i++) {
+        const uint32_t v    = rd(NATIVE + 0x200000 + (n - 2) * 8 + i * 4);
+        const uint32_t want = (i < 2) ? 0xaaaaaaaa : 0x55555555;
+
+        if (!(i & 1))
+            CHECK(v == want, "memory size: even doubleword %d reads %08x, expected %08x", i, v, want);
+        else
+            missing += (v != want);
+    }
+    CHECK((missing != 0) == (mb == 1), "memory size: %d of 2 odd doublewords missing with %d MB", missing, mb);
+    seq(0x12, 0x01);
+}
+
 /* The Bt485's 32x32 pointer over the native picture. */
 static void
 test_cursor(void)
@@ -1096,6 +1136,7 @@ main(int argc, char **argv)
             test_writes();
             test_cursor();
         }
+        BOTH(test_memory_size(cards[i].memory));
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
         twin = NULL;
