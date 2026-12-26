@@ -1189,6 +1189,26 @@ test_io_map(void)
 
     if (!ch->vlb)
         IO_COUNT_TEST(ch, IO_CMD, IO_MISC, misc, ch->core, CHECK);
+    /* The chip's own registers don't move with Misc Output bit 0; the CRTC does. */
+    for (int mono = 0; mono < 2; mono++) {
+        IO_MISC((misc & ~1) | !mono);
+        for (int i = 0; i < 2; i++) {
+            const uint16_t port = i ? 0x3d2 : 0x3d0;
+            const uint8_t  reg  = i ? 0x3c : 0x40;
+
+            out(port, reg);
+            out(port + 1, mono ? 0x05 : 0x04);
+            CHECK(in(port + 1) == (mono ? 0x05 : 0x04), "%03xh %02x with Misc bit 0 %s: %02x", port, reg, mono ? "clear" : "set", in(port + 1));
+            out(port - 0x20, reg);
+            out(port - 0x1f, 0x02);
+            CHECK(in(port + 1) == (mono ? 0x05 : 0x04), "%03xh written through %03xh", port + 1, port - 0x1f);
+            out(port + 1, 0);
+        }
+        out(mono ? 0x3b4 : 0x3d4, 0x0f);
+        out(mono ? 0x3b5 : 0x3d5, 0x5a + mono);
+        CHECK(sv->crtc[0x0f] == (0x5a + mono), "CR0F with Misc bit 0 %s: %02x", mono ? "clear" : "set", sv->crtc[0x0f]);
+        out(mono ? 0x3b5 : 0x3d5, 0);
+    }
     IO_MISC(misc);
 }
 
