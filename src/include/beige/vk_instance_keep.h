@@ -25,8 +25,9 @@
    on freed memory and the program crashes. While one instance is left the
    driver keeps the data, so a lane asks here before it destroys its
    instance: 1 for the first one, which then stays (and the Vulkan library
-   with it) until the program ends; 0 for every other. The device and all
-   that belongs to it are destroyed as always. */
+   with it) until the program ends; 0 for every other. Each file that
+   includes this counts for itself, so at most one a lane stays. The device
+   and all that belongs to it are destroyed as always. */
 static inline int
 vk_keep_instance(void *inst)
 {
