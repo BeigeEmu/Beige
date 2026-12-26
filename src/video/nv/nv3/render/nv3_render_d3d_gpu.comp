@@ -468,7 +468,7 @@ shade(int x, int y)
 
     uint test_alpha = color >> 24;
     if (src_color == 1u)
-        color = ~color;
+        color ^= 0x00ffffffu;
     else if (src_color == 2u)
         color ^= 0xff000000u;
     else if (src_color == 3u)

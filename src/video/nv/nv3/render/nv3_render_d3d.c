@@ -661,8 +661,10 @@ nv3_d3d_span(const nv3_d3d_batch_t *b, const nv3_d3d_span_t *sp)
            3DMark 99's opaque geometry has vertex alpha 0. */
         uint32_t test_alpha = color >> 24;
         switch (src_color) {
-            case 1: /* colour inverse */
-                color = ~color;
+            case 1: /* colour inverse: the alpha stays. NV3DD32 multiplies the destination by
+                       1 - source this way with X8R8G8B8 (alpha 1) and COLOR_WRITE_ALPHA, which
+                       would draw nothing if the alpha were inverted to 0 too */
+                color ^= 0x00FFFFFF;
                 break;
             case 2: /* alpha inverse */
                 color ^= 0xFF000000;

@@ -103,6 +103,28 @@ int main(void)
                 uint32_t c = nv3_d3d_sample(&s, ((float) x + 0.5f) / 16.0f, ((float) y + 0.5f) / 16.0f, 0);
                 CHECK(((c & 0xff) >> 3) == (y / 4) * 4 + x / 4);
             }
+    /* SRCCOLOR's colour inverse leaves the alpha alone: destination x (1 - source), written with
+       COLOR_WRITE_ALPHA and X8R8G8B8, as NV3DD32 programs D3DBLEND_ZERO / D3DBLEND_INVSRCCOLOR */
+    nv3_d3d_batch_t *ib = calloc(1, sizeof(*ib));
+    static monitor_t mon;
+    static uint8_t   changed[16];
+    nv3_d3d_span_t   sp = { 0, 0, 1, 0 };
+
+    card.nvbase.svga.monitor     = &mon;
+    card.nvbase.svga.changedvram = changed;
+    ib->states[0].bpp    = 2;
+    ib->states[0].buf_on = 1;
+    ib->states[0].config    = 0x61281450;
+    ib->states[0].alpha_ctl = 0x800;
+    ib->tris[0].c[D3_AT_A] = 0x80;
+    ib->tris[0].c[D3_AT_R] = 0xc0;
+    ib->tris[0].c[D3_AT_G] = 0x40;
+    ib->tris[0].c[D3_AT_B] = 0xa0;
+    ib->tris[0].c[D3_AT_Q] = 1.0f;
+    ((uint16_t *) vram)[0] = 0x7fff;
+    nv3_d3d_span(ib, &sp);
+    CHECK(((uint16_t *) vram)[0] == (((0x3f >> 3) << 10) | ((0xbf >> 3) << 5) | (0x5f >> 3)));
+    free(ib);
     puts("NV3 state reuse and texture mapping tests passed");
     return 0;
 }
