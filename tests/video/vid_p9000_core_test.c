@@ -582,6 +582,20 @@ vga_640(void)
     attr(0x10, 0x01);
 }
 
+/* 3C7h reads the VGA's DAC state; the Bt485's address register stays at 43C7h (RS 0111). */
+static void
+test_dac_state(void)
+{
+    for (int idx = 0; idx < 256; idx += 85) { /* even and odd */
+        BOTH(out(0x3c8, idx));
+        CHECK(in(0x3c7) == 0, "3C7h is %02x after the write index %02x", in(0x3c7), idx);
+        CHECK(in(0x3c8) == idx, "3C8h is %02x after the write index %02x", in(0x3c8), idx);
+        BOTH(out(0x3c7, idx));
+        CHECK(in(0x3c7) == 3, "3C7h is %02x after the read index %02x", in(0x3c7), idx);
+        CHECK(in(0x3c8) == ((idx + 1) & 0xff), "3C8h is %02x after the read index %02x", in(0x3c8), idx);
+    }
+}
+
 static void
 test_ports(void)
 {
@@ -963,6 +977,7 @@ main(int argc, char **argv)
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
         test_ports();
+        test_dac_state();
         if (!legacy) {
             test_vga();
             test_native();

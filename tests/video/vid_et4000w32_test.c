@@ -723,6 +723,40 @@ test_sprite(void)
     out(0x217a, 0xf7); out(0x217b, 0);
 }
 
+/* The old code's picture width, with the horizontal registers of a W32p BIOS's VESA modes.
+   A 24-bit pixel takes three byte clocks, so a character clock is 8/3 pixels (16/3 with AR16
+   bit 5), not 2 or 5: 112h was 486 wide and 115h 750. */
+static void
+test_old_widths(void)
+{
+    static const struct {
+        const char *name;
+        int         bpp, ar16, cr3f, width;
+        uint8_t     h[6]; /* CR0-CR5 */
+    } m[] = {
+        { "101h", 8, 0x00, 0x00, 640, { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0xa0 } },
+        { "111h", 16, 0x20, 0x00, 640, { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0xa0 } },
+        { "112h", 24, 0x00, 0x01, 640, { 0x25, 0xef, 0xf2, 0x86, 0xf7, 0xb7 } },
+        { "114h", 16, 0x20, 0x00, 800, { 0x7f, 0x63, 0x63, 0x83, 0x6b, 0x3b } },
+        { "115h", 24, 0x20, 0x80, 800, { 0xc1, 0x95, 0x95, 0x85, 0xa0, 0x38 } }
+    };
+
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        crtc(0x11, 0);
+        for (int r = 0; r < 6; r++)
+            crtc(r, m[i].h[r]);
+        crtc(0x17, 0xab);
+        crtc(0x3f, m[i].cr3f);
+        in(0x3da);
+        out(0x3c0, 0x36);
+        out(0x3c0, m[i].ar16);
+        sv->bpp = m[i].bpp;
+        svga_recalctimings(sv);
+        CHECK(sv->hdisp == m[i].width, "card %d, %s: %d wide, not %d", et->card_type, m[i].name, sv->hdisp, m[i].width);
+    }
+    sv->bpp = 8;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -751,6 +785,20 @@ main(int argc, char **argv)
             test_accelerator();
         }
         et4000w32p_close(et);
+    }
+    if (vga_legacy_core) {
+        static const struct { int type, pci; } all[] = {
+            { MACHSPEED_VGA_GUI_2400S, 0 }, { MACHSPEED_VGA_GUI_2400S | 0x100, 0 }, /* on-board */
+            { AXIS_MICRODEVICE_ET4W32_5, 0 }, { HERCULES_DYNAMITE_PRO_VLB, 0 },
+            { STB_LIGHTSPEED, 0 }, { VIDEOMAGIC_ETW32PVS, 0 }, { CARDEX_REVC, 1 }, { CARDEX_REVD, 1 },
+            { DIAMOND_STEALTH_32, 1 }, { GENERIC_REVD, 1 }
+        };
+
+        for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+            start_card(all[i].type, all[i].pci);
+            test_old_widths();
+            et4000w32p_close(et);
+        }
     }
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

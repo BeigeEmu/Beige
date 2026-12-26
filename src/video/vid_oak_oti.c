@@ -1389,7 +1389,12 @@ oti087_in(uint16_t addr, void *priv)
         case 0x3c7:
         case 0x3c8:
         case 0x3c9:
-            if (oti->p9000)
+            /* Beige: the Vipers' 3C7h reads the VGA's DAC state (0 after a write index, 3 after a read
+               one), not the Bt485's address. Inferred from their BIOSes, which save the byte and set
+               the index back through 3C7h when it isn't 0, else through 3C8h (INT 10h, 1C01h and 1C02h). */
+            if (oti->p9000 && (addr == 0x3c7))
+                temp = svga->dac_status;
+            else if (oti->p9000)
                 temp = bt48x_ramdac_in(addr, 0, 0, svga->ramdac, svga);
             else
                 temp = sc1502x_ramdac_in(addr, oti->ramdac, svga);
@@ -1712,7 +1717,11 @@ oti087_core_in(uint16_t addr, void *priv)
                 break;
             case 0x3cd:
                 return oti->viper_page;
-            case 0x3c6 ... 0x3c9:
+            case 0x3c7: /* the DAC state, as in oti087_in() */
+                return svga->dac_status;
+            case 0x3c6:
+            case 0x3c8:
+            case 0x3c9:
                 return bt48x_ramdac_in(addr, 0, 0, svga->ramdac, svga);
             default:
                 break;
