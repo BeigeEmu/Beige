@@ -978,6 +978,86 @@ TEST_F(DvdRamTest, CapabilitiesPageSpeedsFollowTheDisc)
     const int dvd = cdrom_get_active_speed(drv) * 1385;
     EXPECT_GE(dvd, 1385);
     EXPECT_EQ(speeds(), std::make_pair(dvd, dvd));
+
+    /* SET CD SPEED counts the same way: 2x with a DVD, and the CD speed stays. */
+    const auto set = [this](const int kbs) {
+        command({ 0xbb, 0, static_cast<uint8_t>(kbs >> 8), static_cast<uint8_t>(kbs), 0xff, 0xff, 0, 0, 0, 0, 0, 0 });
+        EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+    };
+    set(2 * 1385);
+    EXPECT_EQ(speeds(), std::make_pair(dvd, 2 * 1385));
+    EXPECT_EQ(cdrom_get_active_speed(drv), 2);
+    EXPECT_EQ(drv->cur_speed, 8);
+    set(176); /* less than 1x is 1x */
+    EXPECT_EQ(speeds(), std::make_pair(dvd, 1385));
+    set(0xffff); /* as fast as it goes */
+    EXPECT_EQ(speeds(), std::make_pair(dvd, dvd));
+}
+
+/* HD DVD and Blu-ray count 4500 kB/s as 1x, and a new disc runs at full speed again. */
+TEST_F(MediaTest, SetSpeedWithAnHdDisc)
+{
+    const uint8_t set[12]   = { 0xbb, 0, 4500 >> 8, 4500 & 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0 };
+    const uint8_t ready[12] = { 0 };
+
+    attach("86ultra"); /* 2x */
+    for (const Disc *disc : { &kHdDvd, &kBd }) {
+        insert(*disc);
+        cdrom_insert(drv->id);
+        drv->insert(drv->priv); /* the drive has taken it in */
+        EXPECT_EQ(cdrom_get_active_speed(drv), 2);
+        for (int i = 0; i < 4; i++) /* past the changed disc's UNIT ATTENTION */
+            scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), ready);
+        scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), set);
+        EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+        EXPECT_EQ(cdrom_get_active_speed(drv), 1);
+    }
+}
+
+/* A disc with timing data: a turn takes as long as the disc's own speed says, not the CD speed. */
+TEST_F(MediaTest, DpmTurnsAtTheSpeedOfTheDisc)
+{
+    const auto period = [this](const Disc &disc) {
+        insert(disc);
+        ops.get_dpm = [](const void *, uint32_t, double *angle, double *density) {
+            if (angle != nullptr)
+                *angle = 0.0;
+            *density = 0.01;
+            return 1;
+        };
+        drv->seek_pos  = 100;
+        drv->seek_diff = 0;
+        return cdrom_dpm_period(drv, 1);
+    };
+
+    attach("86dvd"); /* 24x with a CD, 6x with a DVD */
+    EXPECT_NEAR(period(kCd), 0.01 * 260000.0 / 24.0, 0.01);
+    EXPECT_NEAR(period(kDvd), 0.01 * 104000.0 / 6.0, 0.01);
+}
+
+/* With a CD, SET CD SPEED counts in CD speeds; the most the drive does with the disc stays as it is. */
+TEST_F(MediaTest, SetSpeedWithACd)
+{
+    attach("pioneer_110d");
+    insert(kCdRw); /* 32x, a pressed CD 40x */
+    const auto speeds = [this] {
+        const uint8_t cdb[12] = { 0x5a, 8, 0x2a, 0, 0, 0, 0, 0, 255, 0 };
+
+        for (int i = 0; i < 2; i++) { /* the second try is past UNIT ATTENTION */
+            scsi_devices[0][0].buffer_length = -1;
+            scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), cdb);
+            if (dev->packet_status != PHASE_ERROR)
+                break;
+        }
+        const uint8_t *page = &dev->buffer[8];
+        return std::make_pair((page[8] << 8) | page[9], (page[14] << 8) | page[15]);
+    };
+    const uint8_t set[12] = { 0xbb, 0, (8 * 176) >> 8, (8 * 176) & 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0 };
+
+    EXPECT_EQ(speeds(), std::make_pair(32 * 176, 32 * 176));
+    scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), set);
+    EXPECT_EQ(speeds(), std::make_pair(32 * 176, 8 * 176));
+    EXPECT_EQ(cdrom_get_active_speed(drv), 8);
 }
 
 TEST_F(DvdRamTest, BlocksStay2048Bytes)

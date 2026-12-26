@@ -344,6 +344,7 @@ scsi_cdrom_init(scsi_cdrom_t *dev)
         scsi_cdrom_info      = 0x00000000;
         dev->drv->cd_status &= ~CD_STATUS_TRANSITION;
         dev->drv->cur_speed  = dev->drv->real_speed;
+        dev->drv->disc_speed = 0;
         scsi_cdrom_mode_sense_load(dev);
 
         if ((dev->drv->bus_type == CDROM_BUS_SCSI) && dev->drv->is_pioneer)
@@ -594,12 +595,13 @@ scsi_cdrom_mode_sense(const scsi_cdrom_t *dev, uint8_t *buf, uint32_t pos,
                             buf[pos++] |= (cdrom_is_caddy(dev->drv->type) ? 0x00 : 0x20);
                         } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j >= 6) &&
                                    (j <= 7)) {
-                            const int max_kbs = scsi_cdrom_kbs(dev, cdrom_get_active_speed(dev->drv));
+                            const int max_kbs = scsi_cdrom_kbs(dev, cdrom_get_full_speed(dev->drv));
                             buf[pos++]        = (j & 1) ? (max_kbs & 0xff) : (max_kbs >> 8);
                         } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j >= 12) &&
                                    (j <= 13)) {
                             const int cur_kbs = scsi_cdrom_kbs(dev, scsi_cdrom_1x_kbs(dev) == 176 ?
-                                                                    dev->drv->cur_speed : cdrom_get_active_speed(dev->drv));
+                                                                    MIN(dev->drv->cur_speed, cdrom_get_full_speed(dev->drv)) :
+                                                                    cdrom_get_active_speed(dev->drv));
                             buf[pos++]        = (j & 1) ? (cur_kbs & 0xff) : (cur_kbs >> 8);
                         } else if (dev->drv->is_sony &&
                                    (i == GPMODE_CDROM_AUDIO_PAGE_SONY) &&
@@ -1821,11 +1823,14 @@ scsi_cdrom_set_speed(scsi_cdrom_t *dev, const uint8_t *cdb)
     /* Stop the audio playing. */
     cdrom_stop(dev->drv);
 
-    dev->drv->cur_speed = (cdb[3] | (cdb[2] << 8)) / 176;
-    if (dev->drv->cur_speed < 1)
-        dev->drv->cur_speed = 1;
-    else if (dev->drv->cur_speed > dev->drv->real_speed)
-        dev->drv->cur_speed = dev->drv->real_speed;
+    /* The read speed is in 1000 bytes/s: how many times 1x that is depends on the disc. */
+    const int base  = scsi_cdrom_1x_kbs(dev);
+    const int speed = MAX((cdb[3] | (cdb[2] << 8)) / base, 1);
+
+    if (base == 176)
+        dev->drv->cur_speed = MIN(speed, dev->drv->real_speed);
+    else
+        dev->drv->disc_speed = MIN(speed, cdrom_get_full_speed(dev->drv));
     scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
     scsi_cdrom_command_complete(dev);
 }
@@ -2027,7 +2032,7 @@ scsi_cdrom_command_dec_sony_texel(void *sc, const uint8_t *cdb, int32_t *BufLen)
             cmd_stat = 1;
             alloc_length = 2852;
 
-            if (dev->drv->cd_status <= CD_STATUS_DVD) {
+            if (!CD_STATUS_IS_AUDIO(dev->drv->cd_status)) {
                 scsi_cdrom_illegal_mode(dev);
                 break;
             }
@@ -2328,7 +2333,7 @@ scsi_cdrom_command_dec_sony_texel(void *sc, const uint8_t *cdb, int32_t *BufLen)
                 const int     pos = cdb[4];
 
                 if ((dev->drv->image_path[0] == 0x00) ||
-                    (dev->drv->cd_status <= CD_STATUS_DVD))
+                    !CD_STATUS_IS_AUDIO(dev->drv->cd_status))
                     scsi_cdrom_illegal_mode(dev);
                 else {
                     /* In this case, len is unused so just pass a fixed value of 1 intead. */
@@ -2588,7 +2593,7 @@ scsi_cdrom_command_nec(void *sc, const uint8_t *cdb, int32_t *BufLen)
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
             dev->was_cached = 0;
 
-            if ((dev->drv->image_path[0] == 0x00) || (dev->drv->cd_status <= CD_STATUS_DVD))
+            if ((dev->drv->image_path[0] == 0x00) || !CD_STATUS_IS_AUDIO(dev->drv->cd_status))
                 scsi_cdrom_illegal_mode(dev);
             else {
                 pos                 = (cdb[2] << 24) | (cdb[3] << 16) | (cdb[4] << 8) | cdb[5];
@@ -2607,7 +2612,7 @@ scsi_cdrom_command_nec(void *sc, const uint8_t *cdb, int32_t *BufLen)
 
         case GPCMD_PLAY_AUDIO_NEC:
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-            if ((dev->drv->image_path[0] == 0x00) || (dev->drv->cd_status <= CD_STATUS_DVD))
+            if ((dev->drv->image_path[0] == 0x00) || !CD_STATUS_IS_AUDIO(dev->drv->cd_status))
                 ret = 0;
             else {
                 pos = (cdb[2] << 24) | (cdb[3] << 16) | (cdb[4] << 8) | cdb[5];
@@ -2748,7 +2753,7 @@ scsi_cdrom_command_pioneer(void *sc, const uint8_t *cdb, int32_t *BufLen)
             cmd_stat = 1;
             alloc_length = 2852;
 
-            if (dev->drv->cd_status <= CD_STATUS_DVD) {
+            if (!CD_STATUS_IS_AUDIO(dev->drv->cd_status)) {
                 scsi_cdrom_illegal_mode(dev);
                 break;
             }
@@ -2949,7 +2954,7 @@ scsi_cdrom_command_pioneer(void *sc, const uint8_t *cdb, int32_t *BufLen)
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
             dev->was_cached = 0;
 
-            if ((dev->drv->image_path[0] == 0x00) || (dev->drv->cd_status <= CD_STATUS_DVD))
+            if ((dev->drv->image_path[0] == 0x00) || !CD_STATUS_IS_AUDIO(dev->drv->cd_status))
                 scsi_cdrom_illegal_mode(dev);
             else {
                 pos                 = (cdb[2] << 24) | (cdb[3] << 16) | (cdb[4] << 8) | cdb[5];
@@ -2968,7 +2973,7 @@ scsi_cdrom_command_pioneer(void *sc, const uint8_t *cdb, int32_t *BufLen)
 
         case GPCMD_PLAY_AUDIO_PIONEER:
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-            if ((dev->drv->image_path[0] == 0x00) || (dev->drv->cd_status <= CD_STATUS_DVD))
+            if ((dev->drv->image_path[0] == 0x00) || !CD_STATUS_IS_AUDIO(dev->drv->cd_status))
                 ret = 0;
             else {
                 pos = (cdb[2] << 24) | (cdb[3] << 16) | (cdb[4] << 8) | cdb[5];
@@ -3088,7 +3093,7 @@ scsi_cdrom_command_toshiba(void *sc, const uint8_t *cdb, int32_t *BufLen)
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
             dev->was_cached = 0;
 
-            if ((dev->drv->image_path[0] == 0x00) || (dev->drv->cd_status <= CD_STATUS_DVD)) {
+            if ((dev->drv->image_path[0] == 0x00) || !CD_STATUS_IS_AUDIO(dev->drv->cd_status)) {
                 scsi_cdrom_illegal_mode(dev);
                 break;
             }
@@ -3108,7 +3113,7 @@ scsi_cdrom_command_toshiba(void *sc, const uint8_t *cdb, int32_t *BufLen)
         case GPCMD_PLAY_AUDIO_TOSHIBA:
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
 
-            if ((dev->drv->image_path[0] == 0x00) || (dev->drv->cd_status <= CD_STATUS_DVD))
+            if ((dev->drv->image_path[0] == 0x00) || !CD_STATUS_IS_AUDIO(dev->drv->cd_status))
                 scsi_cdrom_illegal_mode(dev);
             else {
                 pos = (cdb[2] << 24) | (cdb[3] << 16) | (cdb[4] << 8) | cdb[5];
@@ -3336,7 +3341,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
             dev->was_cached = 0;
 
             if ((dev->drv->image_path[0] == 0x00) ||
-                (dev->drv->cd_status <= CD_STATUS_DVD)) {
+                !CD_STATUS_IS_AUDIO(dev->drv->cd_status)) {
                 scsi_cdrom_illegal_mode(dev);
                 break;
             }
@@ -4160,7 +4165,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
             }
 
             if (ret && (dev->drv->image_path[0] != 0x00) &&
-                (dev->drv->cd_status > CD_STATUS_DVD)) {
+                CD_STATUS_IS_AUDIO(dev->drv->cd_status)) {
                 ret                   = cdrom_audio_play(dev->drv, pos, len, msf);
 
                 dev->sector_pos       = dev->drv->seek_pos;
@@ -4638,7 +4643,7 @@ atapi_out:
         case GPCMD_STOP_PLAY_SCAN:
             scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
 
-            if (dev->drv->cd_status <= CD_STATUS_DVD) {
+            if (!CD_STATUS_IS_AUDIO(dev->drv->cd_status)) {
                 scsi_cdrom_illegal_mode(dev);
                 break;
             }

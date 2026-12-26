@@ -165,6 +165,34 @@ alu_operations_and_delay_slots(void)
     machine_free(&mc);
 }
 
+/* The multiplies drop the bits they shift out, and so the 2D microcode's line
+   slopes are a little low: over 507 pixels, 2 lines down is 258/65536 a pixel
+   (258.52 exactly) and the line steps down at the 128th pixel, not the 127th. */
+static void
+the_multiplies_truncate(void)
+{
+    const uint32_t program[] = {
+        a_imm16(0x77, 128, 2),      /* lui     %128, #2 */
+        a_imm16(0x77, 129, 0xFFFE), /* lui     %129, #-2 */
+        a_imm16(0x77, 130, 0),      /* lui     %130, #0 */
+        a_int(0x05, 130, 130, 0x81),
+        a_int(0x45, 130, 130, 8),   /* sl      %130, %130, #8 */
+        a_int(0x05, 130, 130, 0x43), /* 8143h: 2^24 / 507 */
+        a_int(0x1B, 131, 128, 130), /* mulsr24 %131, %128, %130 */
+        a_int(0x1B, 132, 129, 130), /* mulsr24 %132, %129, %130 */
+        HALT,
+    };
+    machine_t mc;
+    machine(&mc, program, COUNT(program), 0);
+    run(&mc);
+    CHECK_EQ(mc.core->reg[130], (1u << 24) / 507);
+    CHECK_EQ(mc.core->reg[131], 258);
+    CHECK_EQ(mc.core->reg[132], (uint32_t) -259);
+    CHECK_EQ((0x8000 + 127 * mc.core->reg[131]) >> 16, 0);
+    CHECK_EQ((0x8000 + 128 * mc.core->reg[131]) >> 16, 1);
+    machine_free(&mc);
+}
+
 static void
 vector_operations_work_on_register_pairs(void)
 {
@@ -905,6 +933,7 @@ int
 main(void)
 {
     alu_operations_and_delay_slots();
+    the_multiplies_truncate();
     vector_operations_work_on_register_pairs();
     links_point_past_the_delay_slot();
     memory_is_big_endian_to_the_risc();

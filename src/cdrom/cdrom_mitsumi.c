@@ -270,7 +270,7 @@ mitsumi_status(mcd_t *dev)
         status |= STAT_OPEN;
     if (mitsumi_cdrom_is_ready(dev) && (dev->change != 2)) {
         status |= STAT_READY | STAT_SERVO;
-        if (dev->cdrom_dev->cd_status & CD_STATUS_HAS_AUDIO) {
+        if (CD_STATUS_IS_AUDIO(dev->cdrom_dev->cd_status)) {
             if (!cdrom_has_data(dev->cdrom_dev))
                 status |= STAT_DISK_CDDA;
             else if ((dev->cdrom_dev != NULL) && (dev->cdrom_dev->ops != NULL) &&
