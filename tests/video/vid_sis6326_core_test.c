@@ -1106,6 +1106,98 @@ test_overlay_flip(void)
     run_frames(2);
 }
 
+/* The video window in an interlaced mode (SR06 D5) stands in lines of a field: SiS's Windows drivers and
+   the X.Org driver halve its top, bottom and height. Both fields show the same source row, so each one
+   takes two lines of the picture. RGB565 at 1:1 across; ys and ye are the registers' lines, vf CR93. */
+static void
+window_regs(uint32_t fb, int xs, int xe, int ys, int ye, uint32_t stride, int vf)
+{
+    crtc(0x80, 0x86);
+    crtc(0x98, 0x00);
+    crtc(0x81, xs & 0xff);
+    crtc(0x82, xe & 0xff);
+    crtc(0x83, ((xs >> 8) & 7) | (((xe >> 8) & 7) << 4));
+    crtc(0x84, ys & 0xff);
+    crtc(0x85, ye & 0xff);
+    crtc(0x86, ((ys >> 8) & 7) | (((ye >> 8) & 7) << 4));
+    crtc(0x8a, (fb >> 2) & 0xff);
+    crtc(0x8b, (fb >> 10) & 0xff);
+    crtc(0x89, (fb >> 18) << ((m->chip == SIS_CHIP_6326) ? 4 : 3));
+    crtc(0x8c, (stride >> 2) & 0xff);
+    crtc(0x8e, (stride >> 10) & 0x0f);
+    crtc(0x92, 0);
+    crtc(0x94, 1);
+    crtc(0x93, 0x40 | vf);
+    crtc(0xa7, 0);
+    crtc(0xa8, 0);
+    crtc(0xa9, 0x0f);
+    crtc(0x98, 0x02);
+}
+
+/* The whole old-code picture, each line drawn as svga_poll() would. */
+static void
+draw_old(int h)
+{
+    memset(bmp.dat, 0, 2048 * 2048 * 4);
+    test_monitor.mon_changeframecount = 2;
+    sv->x_add = sv->y_add = 0;
+    for (int y = 0; y < h; y += sv->interlace ? 2 : 1) {
+        sv->fullchange = 2;
+        sv->displine   = y;
+        sv->memaddr    = (uint32_t) y * mode_pitch;
+        sv->render(sv);
+    }
+}
+
+static void
+check_window(const char *what, int h, uint32_t fb, int xs, int xe, int ys, int ye, uint32_t stride, int vf)
+{
+    const int lace = !!(m->ext_seq[0x06] & 0x20);
+    int       bad  = 0;
+
+    window_regs(fb, xs, xe, ys, ye, stride, vf);
+    if (legacy)
+        draw_old(h);
+    else
+        run_frames(4);
+    for (int y = 0; y < h; y++)
+        for (int x = xs - 8; x < xe + 8; x++) {
+            const int      row  = lace ? (y >> 1) : y;
+            const int      in   = (x >= xs) && (x < xe) && (row >= ys) && (row < ye);
+            const uint32_t a    = fb + (uint32_t) (((row - ys) * (vf ? vf : 64)) >> 6) * stride + (uint32_t) (x - xs) * 2;
+            const uint32_t want = in ? (t16[vram_at(a) | (vram_at(a + 1) << 8)] & 0xffffff) : expect(x, y, 0);
+            const uint32_t got  = legacy ? (bmp.line[y][x] & 0xffffff) : pixel(x, y);
+
+            bad += got != want;
+        }
+    CHECK(!bad, "%s: %d of %d pixels wrong", what, bad, h * (xe - xs + 16));
+    crtc(0x98, 0x00);
+}
+
+static void
+test_overlay_interlaced(void)
+{
+    const uint32_t fb = 0x200000 & (m->vram_size - 1) & ~0x3fffu;
+
+    /* Progressive: the lines are the picture's. */
+    mode(1024, 768, 16);
+    check_window("window 295-535", 768, fb, 100, 260, 295, 535, 704, 0);
+    check_window("window 200-680, twice as high", 768, fb, 100, 260, 200, 680, 704, 31);
+    /* Interlaced: a field of 384 lines, the offset the two fields' stride. */
+    mode(1024, 384, 16);
+    crtc(0x13, (4096 >> 3) & 0xff);
+    seq(0x0a, (seq_in(0x0a) & 0x0f) | (((4096 >> 3) >> 8) << 4));
+    seq(0x06, 0x2a);
+    CHECK(sv->interlace, "not interlaced");
+    /* The registers as the Windows driver writes them for lines 295-535 of the picture: half the lines, twice the pitch. */
+    check_window("interlaced, window 295-535", 768, fb, 100, 260, 295 >> 1, (535 >> 1) + 1, 1408, 0);
+    check_window("interlaced, window 200-680, twice as high", 768, fb, 100, 260, 100, 340, 704, 63);
+    check_window("interlaced, window at the top", 768, fb, 100, 260, 0, 120, 1408, 0);
+    check_window("interlaced, window to the bottom", 768, fb, 100, 260, 264, 384, 1408, 0);
+    seq(0x06, 0x0a);
+    crtc(0x80, 0x00);
+}
+
 /* The 6326's engine: a ternary ROP, bit by bit. */
 static uint8_t
 rop3(uint8_t rop, uint8_t p, uint8_t s, uint8_t d)
@@ -1288,6 +1380,7 @@ main(int argc, char **argv)
             test_pattern();
             test_cpu_blt();
         }
+        test_overlay_interlaced();
         if (!legacy) {
             test_timing();
             test_hsync();
