@@ -4624,6 +4624,12 @@ v1aud-dos`, F8 ->
   Oak's screen off (SR01 bit 5, set by Diamond's Windows 3.1 driver) does not blank the Power 9000's picture (core
   `ext.no_scroff`, old code `svga_t.no_scroff`). Tests: P9000.VgaCore, P9000.VgaCore.OldCore. Report:
   `Reports\VGA core - Weitek Power 9000 2026-12-25.md`.
+  2026-12-26 (branch `sp-p273`): the Viper PCI on the core too, the same code; its ports go through `viper_pci_out/in()`, which
+  ask `viper_seqaddr()` for the sequencer index (the core's keeps 3 bits). Fixed on both cores: with memory off in PCI Command a
+  write to 3C2h or GR06 opened A0000h again. The same test runs both Vipers (`viper-pci-1mb/2mb`, `test_pci()`). Not Beige's:
+  in 16 colours Windows 9x's desktop is striped and 1280 wide after a full-screen DOS box, because Diamond's VIPERMIN.VXD puts
+  SR11's value back into the sequencer index, and vga.drv then writes its map mask into SR01. Report:
+  `Reports\Small points - P273 2026-12-26.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
