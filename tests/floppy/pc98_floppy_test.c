@@ -541,9 +541,9 @@ random_generate(void)
     return 0;
 }
 char *
-nvr_path(char *p)
+nvr_path(const char *p)
 {
-    return p;
+    return (char *) p;
 }
 
 /* The BX4 calendar ports share the motherboard's NVR clock. */
@@ -631,7 +631,7 @@ nvr_time_set(void *priv)
 static char rtc_nvr_request[64];
 static char sdip_test_file[64];
 FILE *
-nvr_fopen(char *p, char *mode)
+nvr_fopen(const char *p, const char *mode)
 {
     const size_t len = strlen(p);
     /* Every model's software-DIP image (pc9801.sdip, pc9801bx4.sdip, ...). */

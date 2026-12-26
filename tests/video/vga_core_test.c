@@ -1004,6 +1004,31 @@ test_ega_attr_3c1(void)
     CHECK(!sv.attrff, "flip-flop back on the address after the 3C1 write");
 }
 
+/* The VGA's attribute registers end at AR14. Driver software tells a Tseng
+   from other cards by whether AR16 keeps what is written, so only a card that
+   says it has more (FLAG_EXT_AR) stores them. */
+static void
+test_attr_past_14(void)
+{
+    for (int ext = 0; ext < 2; ext++) {
+        setup(0);
+        if (ext)
+            sv.adv_flags |= FLAG_EXT_AR;
+        for (int i = 0x15; i < 0x20; i++) {
+            in(0x3da);
+            out(0x3c0, 0x20 | i);
+            out(0x3c0, 0x5a);
+            CHECK(!sv.attrff, "AR%02x: flip-flop back on the address after the write", i);
+            CHECK(in(0x3c1) == (ext ? 0x5a : 0x00), "AR%02x reads %02x, extended registers %d", i, in(0x3c1), ext);
+        }
+        in(0x3da);
+        out(0x3c0, 0x34);
+        out(0x3c0, 0x05);
+        CHECK(in(0x3c1) == 0x05, "AR14 is there, extended registers %d", ext);
+        sv.adv_flags &= ~FLAG_EXT_AR;
+    }
+}
+
 /* An EGA with 64 KB (16 KB a plane): offsets past it are the absent
    expansion card's -- writes lost, reads float -- as IBM's BIOS sizing
    (C000:068F) needs; within it the memory is unchanged. */
@@ -4039,6 +4064,7 @@ main(void)
     test_ega_mode10_64k();
     test_ega_status_lines();
     test_ega_attr_3c1();
+    test_attr_past_14();
     test_ega_absent_memory();
     test_line_skip();
     test_graphics_blink();

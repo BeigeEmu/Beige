@@ -964,7 +964,7 @@ opWBINVD(UNUSED(uint32_t fetchdat))
        while from its STARTUP to report, with a WBINVD on the way, and at
        a flat 10000 cycles none made it in time ("1 Processor(s)"). */
     {
-        const uint64_t since = (cache_flush_tsc == CPU_CACHE_EMPTY) ? 0 : (cpu_tsc - cache_flush_tsc);
+        UNUSED(const uint64_t since) = (cache_flush_tsc == CPU_CACHE_EMPTY) ? 0 : (cpu_tsc - cache_flush_tsc);
 
         CLOCK_CYCLES((since < 10000) ? (int) since : 10000);
     }

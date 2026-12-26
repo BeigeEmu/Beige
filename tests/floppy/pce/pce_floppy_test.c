@@ -67,7 +67,7 @@ char *path_get_extension(char *p) { char *d = strrchr(p, '.'); return d ? d + 1 
 void (pclog)(const char *fmt, ...) { (void) fmt; }
 void (pclog_ex)(const char *fmt, va_list ap) { (void) fmt; (void) ap; }
 void fatal(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap); abort(); }
-char *nvr_path(char *p) { return p; }
+char *nvr_path(const char *p) { return (char *) p; }
 uint8_t random_generate(void) { pce_prng_state = pce_prng_state * 1664525u + 1013904223u; return (uint8_t) (pce_prng_state >> 24); }
 void picint_common(uint16_t mask, int level, int set, uint8_t *p) { (void) level; (void) p; if (set) asserted_irqs |= mask; else asserted_irqs &= ~mask; }
 void dma_set_drq(int ch, int set) { drq[ch] = set; }

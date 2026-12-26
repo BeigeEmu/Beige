@@ -1848,7 +1848,7 @@ genumb_init(const device_t *info)
     uint32_t  len[UMB_MAX_RANGES];
     uint32_t  total = 0;
     uint8_t  *ptr;
-    char      key[16];
+    char      key[24];
 
     dev->name  = info->name;
     dev->board = info->local;

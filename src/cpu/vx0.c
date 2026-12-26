@@ -732,6 +732,7 @@ seteaq(uint64_t val)
    complicates compiling. */
 #define FPU_8087
 #define FPU_NEC
+#undef cpu_tempc
 #define cpu_tempc tempc_fpu
 #include "x87_sf.h"
 #include "x87.h"
