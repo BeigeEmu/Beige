@@ -392,6 +392,7 @@ struct TULIPState {
     uint32_t wake_filter[8];  /* four byte masks, commands, offsets, two CRCs each */
     uint32_t csr2_pm;
     uint32_t link_state;
+    pc_timer_t aneg_timer;    /* running while the PHY negotiates */
 };
 
 typedef struct TULIPState TULIPState;
@@ -765,12 +766,30 @@ static const uint16_t tulip_mdi_default[] = {
 extern uint16_t l80225_mii_readw(uint16_t* regs, uint16_t addr);
 extern void l80225_mii_writew(uint16_t* regs, uint16_t addr, uint16_t val);
 
+/* Beige: on the 21143-PD's card, negotiation takes its time. Intel's Windows 2000
+   driver counts on it when it wakes: with the link up at once, it completes the
+   request to wake twice, and Windows stops with an error. */
+static void
+tulip_aneg_done(UNUSED(void *priv))
+{
+}
+
+static void
+tulip_aneg_start(TULIPState *s)
+{
+    if (s->has_pm)
+        timer_on_auto(&s->aneg_timer, 1500000.0);
+}
+
 static uint16_t
 tulip_mii_read(TULIPState *s, int phy, int reg)
 {
     uint16_t ret = 0;
     if (phy == 1) {
         ret = l80225_mii_readw(s->mii_regs, reg);
+        /* Beige: no link, and no negotiation completed */
+        if (s->has_pm && (reg == 1) && (timer_is_enabled(&s->aneg_timer) || (s->link_state & NET_LINK_DOWN)))
+            ret &= ~0x0024;
     }
     //pclog("MII read phy = %02x, regs = %x, reg = %x, ret = %04x.\n", phy, s->mii_regs, reg, ret);
     return ret;
@@ -783,7 +802,13 @@ tulip_mii_write(TULIPState *s, int phy, int reg, uint16_t data)
         return;
     }
 
-    return l80225_mii_writew(s->mii_regs, reg, data);
+    /* Beige: a reset and a new negotiation; both bits clear themselves. */
+    if (s->has_pm && (reg == 0) && (data & 0x8200)) {
+        tulip_aneg_start(s);
+        data &= ~0x8200;
+    }
+
+    l80225_mii_writew(s->mii_regs, reg, data);
 }
 
 static void
@@ -1608,6 +1633,7 @@ tulip_set_power_state(TULIPState *s, uint8_t state)
         s->MMIOBase              = 0;
         s->cwuc                  = 0;
         tulip_reset(s);
+        tulip_aneg_start(s); /* the card resets its PHY too */
     }
     /* The BARs open or close with the power state. */
     tulip_pci_write(0, 0x04, 1, s->pci_conf[0x04], s);
@@ -1780,6 +1806,7 @@ nic_init(const device_t *info)
 
     /* Beige */
     s->has_pm = (s->local == 0) && (device_get_config_int("revision") == 0x41);
+    timer_add(&s->aneg_timer, tulip_aneg_done, s, 0);
 
     if (s->local && (s->local != 3)) {
         s->bios_addr = 0xD0000;
@@ -2047,6 +2074,7 @@ nic_init(const device_t *info)
 static void
 nic_close(void *priv)
 {
+    timer_stop(&((TULIPState *) priv)->aneg_timer);
     free(priv);
 }
 

@@ -15,7 +15,7 @@ uint32_t device_get_bios_local(UNUSED(const device_t *dev), UNUSED(const char *n
 int rom_init(UNUSED(rom_t *rom), UNUSED(const char *fn), UNUSED(uint32_t addr), UNUSED(int sz), UNUSED(int mask), UNUSED(int off), UNUSED(uint32_t flags)) { return 0; }
 uint32_t mem_readl_phys(UNUSED(uint32_t addr)) { return 0; }
 void mem_writel_phys(UNUSED(uint32_t addr), UNUSED(uint32_t val)) { }
-uint16_t l80225_mii_readw(uint16_t *regs, uint16_t addr) { return regs[addr]; }
+uint16_t l80225_mii_readw(uint16_t *regs, uint16_t addr) { return (addr == 1) ? 0x782d : regs[addr]; }
 void l80225_mii_writew(uint16_t *regs, uint16_t addr, uint16_t val) { regs[addr] = val; }
 void pclog(UNUSED(const char *fmt), ...) { }
 /* clang-format on */
@@ -259,6 +259,28 @@ test_link(void)
     nic_close(dev);
 }
 
+/* The PHY: no link while it negotiates, or without a cable */
+static void
+test_phy(void)
+{
+    start(&dec_tulip_device, 0x41);
+    CHECK((tulip_mii_read(dev, 1, 1) & 0x0024) == 0x0024);
+    tulip_mii_write(dev, 1, 0, 0x9200);
+    CHECK(tulip_mii_read(dev, 1, 0) == 0x1000);
+    timer_enable(&dev->aneg_timer); /* the stub does not start it */
+    CHECK(!(tulip_mii_read(dev, 1, 1) & 0x0024));
+    timer_disable(&dev->aneg_timer);
+    CHECK((tulip_mii_read(dev, 1, 1) & 0x0024) == 0x0024);
+    tulip_set_link_status(dev, NET_LINK_DOWN);
+    CHECK(!(tulip_mii_read(dev, 1, 1) & 0x0024));
+    nic_close(dev);
+
+    start(&dec_tulip_device, 0x20);
+    tulip_mii_write(dev, 1, 0, 0x9200);
+    CHECK(tulip_mii_read(dev, 1, 0) == 0x9200);
+    nic_close(dev);
+}
+
 /* The chips without power management */
 static void
 test_others(const device_t *d, int var, uint8_t rev)
@@ -293,6 +315,7 @@ main(void)
     test_magic();
     test_filters();
     test_link();
+    test_phy();
     test_others(&dec_tulip_device, 0, 0x20);
     test_others(&dec_tulip_21140_device, 1, 0x20);
     test_others(&dec_tulip_21140_device, 2, 0x20);
