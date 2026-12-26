@@ -4567,7 +4567,8 @@ v1aud-dos`, F8 ->
   2026-12-25 (branch `vga-gfx-blink`): graphics with AR10 bit 3 blink on every card and the EGAs, as on the old core
   (`ser_ctx_build()`: pixel bit 3 blinks where plane 3 is set or AR12 leaves it out, and is 1 where it is clear), so mode Fh
   blinks; before, plane 3 only came and went, and mode Fh stood still. Not in a card's own frame buffer (`ext.fb`), in pixels
-  of two bits (`ext.pix2`) or in high colour. Matrox's VGA modes blink too (the old core never blinks them: `disable_blink`).
+  of two bits (`ext.pix2`) or in high colour. Matrox's VGA modes and Tseng's
+  16-colour modes blink too (the old core never blinks them: `disable_blink`, `svga_render_4bpp_tseng_highres()`).
   Test: `test_graphics_blink()` in `vga_core_test.c`. Report: `Reports\VGA core - graphics that blink 2026-12-25.md`.
   2026-12-25 (branch `vga-p9000`): the Diamond Viper VLB (Oak OTI-087 + Weitek Power 9000, ICD2061A, Bt485) on the core.
   The core's timing hook asks the Power 9000 first (`p9000_core_vgacore_timing()` in `vid_p9100.c`): while SR12 bit 4
