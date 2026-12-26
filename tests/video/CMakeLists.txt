@@ -8,6 +8,11 @@ if(BUILD_TESTING)
 
     add_subdirectory(pc98)
 
+    # Beige: the Plantronics card gets its monitor.
+    add_executable(colorplus_init_tests vid_colorplus_init_test.c)
+    beige_test_cpu_shim(colorplus_init_tests)
+    add_test(NAME Video.ColorplusInit COMMAND colorplus_init_tests)
+
     # Beige: the VGA/EGA core, compiled into the test with its own stand-ins.
     add_executable(vga_core_tests vga_core_test.c)
     target_include_directories(vga_core_tests PRIVATE
