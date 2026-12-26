@@ -1410,6 +1410,8 @@ p9100_picked(p9100_t *p9100)
     return 1;
 }
 
+static int32_t p9100_fb_offset(const p9100_t *p9100, uint32_t addr);
+
 static void
 p9100_write_byte(p9100_t *p9100, uint32_t addr, uint8_t p, uint8_t s, uint8_t pm)
 {
@@ -1447,13 +1449,18 @@ p9000_rop(uint16_t m, uint8_t f, uint8_t b, uint8_t s, uint8_t d)
 static void
 p9000_write_byte(p9100_t *p9100, uint32_t addr, uint8_t s)
 {
-    uint8_t pm = p9100->pmask;
+    int32_t off = p9100_fb_offset(p9100, addr);
+    uint8_t pm  = p9100->pmask;
     uint8_t d;
 
     if (p9100_picked(p9100))
         return;
 
-    addr &= p9100->vram_mask;
+    /* The engine's memory has the banks the host's has: with the two bank layout and one bank fitted the odd
+       doublewords go nowhere. The Vipers' BIOS sizes memory so (written through the engine, read by the host). */
+    if (off < 0)
+        return;
+    addr = off;
 
     d               = p9100->fb[addr];
     p9100->fb[addr] = (p9000_rop(p9100->raster, p9100->color[0], p9100->color[1], s, d) & pm) | (d & ~pm);
@@ -1811,7 +1818,9 @@ p9100_cmd_blit(p9100_t *p9100)
             if ((tx < d.xmin) || (tx > d.xmax))
                 continue;
             if (p9100->p9000) {
-                p9000_write_byte(p9100, addr, p9100->fb[src]);
+                const int32_t off = p9100_fb_offset(p9100, ((sy + row) * d.pitch) + sx + col);
+
+                p9000_write_byte(p9100, addr, (off < 0) ? 0xff : p9100->fb[off]);
                 continue;
             }
             if (pat && !p9100_pattern(p9100, tx / d.bpp, ty, &pcol))
