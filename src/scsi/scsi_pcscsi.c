@@ -228,9 +228,11 @@ typedef struct esp_t {
     uint8_t eeprom_data[128];
 
     nmc93cxx_eeprom_t *eeprom;
-} esp_t;
 
-static esp_t *reset_state = NULL;
+    /* Beige: the card as it started, which a reset puts back. One for each card:
+       with a shared one, a reset made every card a copy of the last. */
+    struct esp_t *reset_state;
+} esp_t;
 
 #define READ_FROM_DEVICE 1
 #define WRITE_TO_DEVICE  0
@@ -2217,16 +2219,16 @@ esp_pci_reset(void *priv)
 {
     esp_t *dev = (esp_t *) priv;
 
-    if (reset_state != NULL) {
+    if (dev->reset_state != NULL) {
         esp_io_remove(dev, dev->PCIBase, 0x80);
         esp_bios_disable(dev);
         timer_stop(&dev->timer);
 
-        reset_state->bios.mapping     = dev->bios.mapping;
-        reset_state->timer            = dev->timer;
-        reset_state->pci_slot         = dev->pci_slot;
+        dev->reset_state->bios.mapping = dev->bios.mapping;
+        dev->reset_state->timer        = dev->timer;
+        dev->reset_state->pci_slot     = dev->pci_slot;
 
-        *dev = *reset_state;
+        *dev = *dev->reset_state;
 
         esp_pci_soft_reset(dev);
         esp_log("PCI Reset.\n");
@@ -2238,7 +2240,7 @@ static void *
 dc390_init(const device_t *info)
 {
     esp_t *dev = calloc(1, sizeof(esp_t));
-    reset_state = calloc(1, sizeof(esp_t));
+    dev->reset_state = calloc(1, sizeof(esp_t));
     const char *bios_rev = NULL;
     uint32_t mask = 0;
     uint32_t size = 0x8000;
@@ -2329,6 +2331,7 @@ dc390_init(const device_t *info)
         snprintf(filename, sizeof(filename), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name, dev->eeprom_inst);
         dev->eeprom = device_add_inst_params(&nmc93cxx_device, dev->eeprom_inst, &params);
         if (dev->eeprom == NULL) {
+            free(dev->reset_state);
             free(dev);
             return NULL;
         }
@@ -2343,7 +2346,7 @@ dc390_init(const device_t *info)
 
     scsi_bus_set_speed(dev->bus, 10000000.0);
 
-    *reset_state = *dev;
+    *dev->reset_state = *dev;
 
     return dev;
 }
@@ -2539,10 +2542,7 @@ esp_close(void *priv)
         fifo8_destroy(&dev->fifo);
         fifo8_destroy(&dev->cmdfifo);
 
-        if (reset_state != NULL) {
-            free(reset_state);
-            reset_state = NULL;
-        }
+        free(dev->reset_state);
 
         free(dev);
         dev = NULL;
