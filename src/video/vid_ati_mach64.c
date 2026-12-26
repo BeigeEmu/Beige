@@ -4090,7 +4090,7 @@ mach64_io_map(mach64_t *mach64)
             return;
     }
 
-    if (!(mach64->svga.miscout & 0x01))
+    if (mach64->core || !(mach64->svga.miscout & 0x01)) /* the core decodes 3Bxh itself */
         io_sethandler(0x03a0, 0x0020, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
     io_sethandler(0x03c0, 0x0020, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
 

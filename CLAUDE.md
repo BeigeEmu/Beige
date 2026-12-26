@@ -4576,10 +4576,19 @@ v1aud-dos`, F8 ->
   3C8h names the next palette entry while one is read. `spare_disp` always: the VBIOS starts blanking at the last character
   of its 800x600 and 1024x768 modes. The panel path keeps its own frame, scaling, centring and DSTN simulation: the core
   draws the picture and `svga->panel_blit` (optional, in `blit_frame()`) puts it on the panel. The low resolution bits
-  (SR01 bit 3, AR10 bit 6) show doubled pixels, 640 wide. No vertical interrupt (`VGACORE_NO_IRQ`). `ext.gfx_blink`: graphics
-  with AR10 bit 3 blink as on the old core (pixel bit 3 blinks where plane 3 is set or AR12 leaves it out), so mode Fh blinks;
-  only the NeoMagic sets it so far (the core's own way, on the other cards, makes plane 3 come and go: mode Fh stays still). Tests:
+  (SR01 bit 3, AR10 bit 6) show doubled pixels, 640 wide. No vertical interrupt (`VGACORE_NO_IRQ`). Tests:
   NeoMagic.VgaCore, NeoMagic.VgaCore.OldCore. Report: `Reports\VGA core - NeoMagic 2026-12-25.md`.
+  2026-12-25 (branch `vga-gfx-blink`): graphics with AR10 bit 3 blink on every card and the EGAs, as on the old core
+  (`ser_ctx_build()`: pixel bit 3 blinks where plane 3 is set or AR12 leaves it out, and is 1 where it is clear), so mode Fh
+  blinks; before, plane 3 only came and went, and mode Fh stood still. Not in a card's own frame buffer (`ext.fb`), in pixels
+  of two bits (`ext.pix2`) or in high colour. Matrox's VGA modes and Tseng's
+  16-colour modes blink too (the old core never blinks them: `disable_blink`, `svga_render_4bpp_tseng_highres()`).
+  Test: `test_graphics_blink()` in `vga_core_test.c`. Report: `Reports\VGA core - graphics that blink 2026-12-25.md`.
+  2026-12-26 (branch `vga-mono-ports`): on the core a card keeps 3A0h-3BFh installed whatever Misc Output bit 0 says (the core
+  decodes 3Bxh and 3Dxh itself; the old core maps them again at each Misc write): Mach64, S3 (not the ViRGE) and C&T 65550-69030
+  now do. Still only while bit 0 is clear at a PCI Command write: ViRGE, Mach32. The C&T's own registers at 3D0h-3D3h don't move
+  with bit 0 (`chips_69000_mono_port()`): its BIOSes blank through them, and modes 7 and 0Fh stayed black on both cores.
+  Tests: `test_io_map()` with `tests/video/vid_io_count.h` (counts what a card installs) in Mach64.Core, S3.Core, Chips69000.
   2026-12-25 (branch `vga-p9000`): the Diamond Viper VLB (Oak OTI-087 + Weitek Power 9000, ICD2061A, Bt485) on the core.
   The core's timing hook asks the Power 9000 first (`p9000_core_vgacore_timing()` in `vid_p9100.c`): while SR12 bit 4
   shows it, its screen is `ext.fb` from HRZT/HRZBR/HRZSR and VRTT/VRTBR/VRTSR in 32-bit CRTC clocks (4/2/1 pixels at

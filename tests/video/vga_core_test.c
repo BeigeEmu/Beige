@@ -1119,6 +1119,7 @@ skip_session(uint64_t seed, int no_skip, int mode, int ega, uint64_t *hashes, in
 }
 
 static uint32_t dac_px(int i);
+static vgacore_t *ext_setup(int what, uint32_t flags, int mode13);
 
 static void
 test_line_skip(void)
@@ -1218,6 +1219,172 @@ test_line_skip(void)
             run_frames(1);
             CHECK(on != px(c->act_x, c->act_y) && on == dac_px(sv.attrregs[8]) && px(c->act_x, c->act_y) == dac_px(sv.attrregs[0]), "blinking graphics: colour 8 turns to 0 (%08x, %08x; %08x %08x)", on, px(c->act_x, c->act_y), dac_px(sv.attrregs[8]), dac_px(sv.attrregs[0]));
         }
+    }
+}
+
+/* Graphics that blink (AR10 bit 3): what the attribute controller makes of a
+   4-bit value. Bit 3 blinks where plane 3 is set or left out by AR12, and is 1
+   where it is clear. */
+static uint8_t
+blink_ar(int v, int on)
+{
+    const int planes = sv.attrregs[0x12] & 0x0f;
+    int       idx    = v & planes & 7;
+
+    if (on || ((planes & 8) && !(v & 8)))
+        idx |= 8;
+    return sv.attrregs[idx] & 0x3f;
+}
+
+/* A picture drawn in the given blink phase, by nothing but the frame counter. */
+static void
+blink_frame(int on)
+{
+    CORE(&sv)->frame = on ? 0x02 : 0x12;
+    run_frames(2);
+}
+
+static void
+test_graphics_blink(void)
+{
+    static const uint8_t bytes[2][4] = { { 0x55, 0x33, 0x0f, 0x00 }, { 0x55, 0x33, 0x0f, 0xff } }; /* planar: the 16 values */
+    /* The BIOS's mode Fh: black, video, blinking video and intensified video in planes 0 and 2. */
+    static const uint8_t modef_attr[21] = { 0x00, 0x08, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x08, 0x00,
+                                             0x00, 0x00, 0x18, 0x00, 0x00, 0x0b, 0x00, 0x05, 0x00, 0x00 };
+    /* The EGA's mode 10h on the Enhanced Color Display; its mode Fh differs in the attributes. */
+    static const uint8_t ega_crtc[25] = { 0x5b, 0x4f, 0x53, 0x37, 0x52, 0x00, 0x6c, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                           0x00, 0x00, 0x00, 0x5e, 0x2b, 0x5d, 0x28, 0x0f, 0x5f, 0x0a, 0xe3, 0xff };
+    static const char *const names[4] = { "planar", "interleaved", "256 colours", "planar, dots doubled" };
+
+    /* The EGA, then the VGA; each kind of shift register, short cuts and not. */
+    for (int t = 0; t < 14; t++) {
+        const int  ega  = t < 6;
+        const int  kind = ega ? ((t >> 1) == 2 ? 3 : (t >> 1)) : ((t - 6) >> 1);
+        vgacore_t *c;
+        int        bad = 0;
+
+        setup(ega ? VGACORE_EGA : 0);
+        c              = CORE(&sv);
+        c->ega_monitor = VGACORE_MON_ECD;
+        if (ega)
+            set_mode(0xa7, mode12_seq, ega_crtc, mode12_attr, mode12_gc);
+        else if (kind == 2)
+            set_mode(0x63, mode13_seq, mode13_crtc, mode13_attr, mode13_gc);
+        else
+            set_mode(0xe3, mode12_seq, mode12_crtc, mode12_attr, mode12_gc);
+        c->keep_idx = t & 1;
+        if (kind == 1) {
+            out(0x3ce, 5);
+            out(0x3cf, 0x20);
+        } else if (kind == 3) {
+            out(0x3c4, 1);
+            out(0x3c5, 0x09);
+        }
+        if (!ega) {
+            for (int i = 0; i < 256; i++)
+                set_dac(i, i & 0x3f, i >> 6, 0);
+        }
+        for (uint32_t i = 0; i < 80 * 16; i++)
+            sv.vram[i] = (i < 8) ? bytes[i >> 2][i & 3] : ((kind == 2) ? (i * 0x1d) : (i * 0x35));
+        for (int planes = 0; planes < 16; planes++) {
+            in(0x3da);
+            for (int i = 0; i < 16; i++) {
+                out(0x3c0, i);
+                out(0x3c0, 0x20 | i);
+            }
+            out(0x3c0, 0x12);
+            out(0x3c0, planes);
+            out(0x3c0, 0x30);
+            out(0x3c0, (kind == 2) ? 0x49 : 0x09);
+            for (int f = 0; f < 3; f++) { /* on, off, on: the registers stay as they are */
+                const int on = !(f & 1);
+
+                blink_frame(on);
+                for (int x = 0; (x < 128) && !bad; x++) {
+                    const int      px1 = (kind == 3) ? (x >> 1) : x;
+                    const uint8_t *m   = &sv.vram[(px1 >> 3) << 2];
+                    int            idx;
+
+                    if (kind == 2) {
+                        const uint8_t b = sv.vram[((x >> 3) << 4) + ((x >> 1) & 3)]; /* every fourth address */
+
+                        idx = ((blink_ar(b >> 4, on) & 0x0f) << 4) | (blink_ar(b & 0x0f, on) & 0x0f);
+                    } else if (kind == 1) {
+                        const int o = (px1 >> 2) & 1;
+                        const int s = 6 - ((px1 & 3) << 1);
+
+                        idx = blink_ar(((m[o] >> s) & 3) | (((m[o + 2] >> s) & 3) << 2), on);
+                    } else {
+                        int v = 0;
+
+                        for (int p = 0; p < 4; p++)
+                            v |= ((m[p] >> (7 - (px1 & 7))) & 1) << p;
+                        idx = blink_ar(v, on);
+                    }
+                    if (px(c->act_x + x, c->act_y) != vgacore_idx_rgb(&sv, idx)) {
+                        printf("%s, dot %d is %08x, not %08x\n", names[kind], x, px(c->act_x + x, c->act_y), vgacore_idx_rgb(&sv, idx));
+                        bad = 1;
+                    }
+                }
+                CHECK(!bad, "%s %s blinks, planes %X, phase %d, short cuts %d", ega ? "EGA" : "VGA", names[kind], planes, on, !(t & 1));
+            }
+        }
+    }
+
+    /* Mode Fh's four colours: only the third blinks. */
+    for (int ega = 0; ega < 2; ega++) {
+        static const uint8_t vals[4]    = { 0, 1, 4, 5 };
+        static const uint8_t want[2][4] = { { 0x00, 0x08, 0x18, 0x18 }, { 0x00, 0x08, 0x00, 0x18 } };
+        vgacore_t           *c;
+
+        setup(ega ? VGACORE_EGA : 0);
+        c              = CORE(&sv);
+        c->ega_monitor = VGACORE_MON_ECD;
+        set_mode(ega ? 0xa7 : 0xe3, mode12_seq, ega ? ega_crtc : mode12_crtc, modef_attr, mode12_gc);
+        for (int i = 0; !ega && (i < 256); i++)
+            set_dac(i, i & 0x3f, i >> 6, 0);
+        memcpy(sv.vram, bytes[0], 4);
+        for (int f = 0; f < 4; f++) {
+            blink_frame(!(f & 1));
+            for (int i = 0; i < 4; i++)
+                CHECK(px(c->act_x + vals[i], c->act_y) == vgacore_idx_rgb(&sv, want[!(f & 1)][i]), "%s mode Fh, colour %d, phase %d: %08x",
+                      ega ? "EGA" : "VGA", vals[i], !(f & 1), px(c->act_x + vals[i], c->act_y));
+        }
+    }
+
+    /* Pixels of two bits have no bit 3, and high colour is no colour of the palette's: the same
+       picture with AR10 bit 3 as without. */
+    for (int k = 0; k < 2; k++) {
+        vgacore_t *c = ext_setup(k ? 14 : 5, 0, k);
+        uint32_t   want[64];
+        int        same = 1;
+        int        seen = 0;
+
+        for (int i = 0; i < 80 * 16; i++)
+            sv.vram[i] = i * 0x35;
+        for (int i = 0; k && (i < 65536); i++)
+            hi_16[i] = makecol32(i >> 8, i & 0xff, 0);
+        in(0x3da);
+        for (int i = 0; i < 16; i++) {
+            out(0x3c0, i);
+            out(0x3c0, i);
+        }
+        out(0x3c0, 0x20);
+        vgacore_invalidate(&sv);
+        run_frames(2);
+        for (int x = 0; x < 64; x++) {
+            want[x] = px(c->act_x + x, c->act_y);
+            seen += (want[x] != want[0]);
+        }
+        in(0x3da);
+        out(0x3c0, 0x30);
+        out(0x3c0, k ? 0x49 : 0x09);
+        for (int f = 0; f < 2; f++) {
+            blink_frame(!f);
+            for (int x = 0; x < 64; x++)
+                same &= (want[x] == px(c->act_x + x, c->act_y));
+        }
+        CHECK(seen && same, "%s with AR10 bit 3: the same picture in both phases", k ? "high colour" : "4 colours");
     }
 }
 
@@ -3790,8 +3957,14 @@ test_frame_buffer(void)
         out(0x3cf, 0x23);
         out(0x3ce, 6);
         out(0x3cf, 4);
-        run_frames(3);
-        CHECK(c->act_w == 320 && c->act_h == 200 && fb_shown(c, bits, fb_at), "frame buffer %d: not by the VGA's registers", bits);
+        in(0x3da);
+        out(0x3c0, 0x30);
+        out(0x3c0, 0x09); /* no blink either */
+        for (int f = 0; f < 2; f++) {
+            blink_frame(!f);
+            CHECK(c->act_w == 320 && c->act_h == 200 && fb_shown(c, bits, fb_at), "frame buffer %d: not by the VGA's registers", bits);
+        }
+        run_frames(1);
 
         /* A write, marked, shows the next frame. */
         a = fb_at + fb_pitch * 100 + ((bits == 4) ? 80 : (20 * n));
@@ -3868,6 +4041,7 @@ main(void)
     test_ega_attr_3c1();
     test_ega_absent_memory();
     test_line_skip();
+    test_graphics_blink();
     test_mid_line();
     test_line_ends();
     test_frame_buffer();

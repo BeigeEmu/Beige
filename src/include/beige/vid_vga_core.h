@@ -305,8 +305,6 @@ typedef struct vgacore_t {
         int      blink_half;  /* VSYNCs the cursor is on, and then off (0: the VGA's 8) */
         int      blink_chr;   /* text: characters blink every so many VSYNCs (0: the VGA's 32, half of them on) */
         int      blink_chr_on; /* ... and show for this many of them */
-        int      gfx_blink;   /* graphics with AR10 bit 3: a pixel's bit 3 blinks where its plane 3 is set or left out by
-                                 AR12, and is 1 where it is clear, so mode Fh blinks (else: plane 3 comes and goes) */
         int      cur_xor;     /* ... and inverts the character's dots instead of filling them */
         int      xattr;       /* text: plane 3 holds a third byte for each character. 1: the dots it lights on the
                                  underline row, in place of the underline; 2: bit 7 underline, 6 reverse,
