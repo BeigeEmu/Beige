@@ -57,6 +57,13 @@ enum {
 
 #define FIFO_SIZE      16
 
+/* The self-test after a reset command, in device polls of 100 us: 300 ms, the
+   short end of the 300 to 500 ms that real mice and touch pads take between the
+   FAh and the AAh. The Compaq Presario 7100's BIOS counts on it: it resets the
+   mouse between unmasking the timer interrupt and checking that the timer has
+   ticked, and says "System timer error" when no tick (one every 55 ms) came. */
+#define BAT_POLLS      3000
+
 int mouse_scan = 0;
 
 #ifdef ENABLE_MOUSE_PS2_LOG
@@ -403,7 +410,7 @@ ps2_poll(void *priv)
     atkbc_dev_t *dev = (atkbc_dev_t *) priv;
     int packet_size = (dev->flags & FLAG_INTMODE) ? 4 : 3;
 
-    int cond = (mouse_live() || debug_cmd_mouse || (video_fullscreen && !fullscreen_ui_visible)) && mouse_scan &&
+    int cond = !kbc_at_dev_in_reset(dev) && (mouse_live() || debug_cmd_mouse || (video_fullscreen && !fullscreen_ui_visible)) && mouse_scan &&
                 ((dev->mode & MODE_MASK) == MODE_STREAM) && mouse_state_changed() &&
                 (kbc_at_dev_queue_pos(dev, 1) < (FIFO_SIZE - packet_size));
 
@@ -448,6 +455,7 @@ mouse_ps2_init(const device_t *info)
 
     dev->process_cmd = ps2_write;
     dev->execute_bat = ps2_bat;
+    dev->bat_polls   = BAT_POLLS;
 
     dev->scan        = &mouse_scan;
     dev->stream_while_waiting = 1;
