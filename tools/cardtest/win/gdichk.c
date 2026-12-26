@@ -33,6 +33,42 @@ static struct {
     } u;
 } fmt;
 
+/* The colour each reference palette entry really has (see unique_statics). */
+static DWORD real_col[256], ref_col[256];
+static int   ncol;
+
+/* The halftone palette of Windows NT and 2000 holds some of the 20 static
+   colours twice. For grey (128,128,128) the copy (A4h) comes before the static
+   entry (F8h): the screen always draws with F8h, but a DIB takes the first
+   match, A4h. That is the same colour until a raster operation (XOR, AND, OR,
+   NOT) works on the index. Make such copies one step of blue different in the
+   reference, so that it uses the static entries too; to32() undoes it. */
+static void
+unique_statics(int n)
+{
+    int i, j, copies = 0;
+
+    for (i = 0; i < n; i++)
+        real_col[i] = ref_col[i] = (fmt.u.pal[i].rgbRed << 16) | (fmt.u.pal[i].rgbGreen << 8) | fmt.u.pal[i].rgbBlue;
+    if (n != 256)
+        return;
+    for (i = 10; i < 246; i++) {
+        for (j = 0; j < 20; j++)
+            if (real_col[i] == real_col[j < 10 ? j : 236 + j])
+                break;
+        if (j == 20)
+            continue;
+        fmt.u.pal[i].rgbBlue ^= 1;
+        ref_col[i] ^= 1;
+        if (!copies++)
+            ct_log("INFO  palette entry %02x is a copy of static entry %02x (%06x)", i, j < 10 ? j : 236 + j,
+                   real_col[i]);
+    }
+    if (copies)
+        ct_log("INFO  %d copies of static colours kept apart in the reference", copies);
+    ncol = n;
+}
+
 /* The screen's pixel format as a DIB description. */
 static void
 screen_format(void)
@@ -76,6 +112,7 @@ screen_format(void)
             fmt.u.pal[i].rgbBlue  = pe[i].peBlue;
         }
         fmt.h.biClrUsed = 1 << bpp;
+        unique_statics(1 << bpp);
         ct_log("INFO  screen %d bpp (system palette)", bpp);
     } else
         ct_log("INFO  screen %d bpp", bpp);
@@ -96,6 +133,7 @@ static void
 to32(HBITMAP b, DWORD *out)
 {
     BITMAPINFOHEADER h;
+    int              i, j;
 
     memset(&h, 0, sizeof(h));
     h.biSize     = sizeof(h);
@@ -104,6 +142,18 @@ to32(HBITMAP b, DWORD *out)
     h.biPlanes   = 1;
     h.biBitCount = 32;
     GetDIBits(capdc, b, 0, H, out, (BITMAPINFO *) &h, DIB_RGB_COLORS);
+    for (i = 0; i < ncol; i++) {
+        if (ref_col[i] == real_col[i])
+            continue;
+        for (j = 0; j < i; j++) /* the same colour once only */
+            if (ref_col[j] == ref_col[i] && real_col[j] == real_col[i])
+                break;
+        if (j < i)
+            continue;
+        for (j = 0; j < W * H; j++)
+            if ((out[j] & 0xffffff) == ref_col[i])
+                out[j] = real_col[i];
+    }
 }
 
 static void
