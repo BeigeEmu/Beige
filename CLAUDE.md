@@ -1996,6 +1996,16 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     YMF724F/740C/744B/754 (`snd_ds1.c`; legacy SB Pro/OPL3/MPU/joystick with D-DMA and PC/PCI, the native
     engine switching banks only on MODE bit 1; PCI card, on-board YMF740C on the SE440BX-2 -- the MA30D's
     BIOS is the OTI-610 one, left alone).
+    2026-12-26 (branch `ds1-86box`), from 86Box's DS-1 (dob205) into `snd_ds1.c`: one-shot voices (loop end =
+    loop start), the voices' low-pass filter with its state, three effect sends into five slots, recording
+    (ADC and REC slots with the loop volumes, the YMF754's direct recording), the rear pair folded into the
+    front, S/PDIF registers without a user option, the play control table latched at the bank switch, the SB
+    Pro mixer's coefficients (voice 4 dB under the FM) and defaults (99h; also in `snd_ymf7xx.c`). Option
+    `sb_dma`: 0 (default) SB DMA works on every board, 1/2 only over the path SMOD selects (43h bits 4:3: 0
+    PC/PCI, on a `MACHINE_SBLINK` board and with 1 only; 2 D-DMA). The output is a 48 kHz source of its own
+    (`sound_source_add()`): as a stream source it was capped at the host's rate and ran 8% slow at 44.1 kHz.
+    Such sources are captured with the main stream now (`tap_cls` in `snd_source.c`). Yamaha's Win98 driver
+    4.07.1040 refuses the YMF754's ID 0012h by itself. Test: Sound.ds1_src.
   - Video: C&T 65545/65548 (`vid_chips_6554x.c`, not the HiQV 65554 code; `vid_chips.h` shares the XR15
     mask with the 82C45x; extended modes from XR28 bit 4 and XR06, the CRTC counts bytes; DR registers at
     83D0h, on PCI also at MBASE + 2 MB; on-board OP47 (BIOS in the system BIOS) and AR-B1476 (the
