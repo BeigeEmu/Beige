@@ -11,6 +11,7 @@
 
 #include "../../src/video/vid_compaq_qvision.c"
 #include "vid_svga_core_stubs.h"
+#include "vid_dac_ports.h"
 
 static int checks;
 static int failed;
@@ -111,6 +112,19 @@ main(void)
             failed++;
             printf("FAIL: Windows doesn't find the card (%s core)\n", vga_legacy_core ? "old" : "new");
         }
+#define DAC_OUT(p, v) qvision_out((p), (v), s)
+#define DAC_IN(p)     qvision_in((p), s)
+#define DAC_CHECK(cond, ...)                                                     \
+    do {                                                                         \
+        checks++;                                                                \
+        if (!(cond)) {                                                           \
+            failed++;                                                            \
+            printf("FAIL (%s core): ", vga_legacy_core ? "old" : "new");         \
+            printf(__VA_ARGS__);                                                 \
+            printf("\n");                                                        \
+        }                                                                        \
+    } while (0)
+        DAC_PORTS_TEST(DAC_OUT, DAC_IN, DAC_CHECK, 0);
         /* 3C7h reads the VGA's DAC state; the DAC's address register stays at 83C7h (RS 0111). */
         for (int idx = 0; idx < 256; idx += 85)
             for (int mode = 0; mode < 2; mode++) {

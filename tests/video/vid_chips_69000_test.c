@@ -210,6 +210,7 @@ void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { ma
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 static void *io_map[0x10000];
 #include "vid_io_count.h"
+#include "vid_dac_ports.h"
 void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
 { io_count(b, s, p, 1); (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; for (int i = 0; i < s; i++) io_map[b + i] = (void *) ib; }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
@@ -1237,6 +1238,7 @@ main(int argc, char **argv)
 
         start_card(cards[i]);
         CHECK(ch->core == !vga_legacy_core, "which core");
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_io_map();
         if (cards[i] != (CHIPS_65550 << 8)) /* the same engine as on the VL-Bus */
             test_blitter();
