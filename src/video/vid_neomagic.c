@@ -177,6 +177,8 @@ typedef struct neomagic_t {
     uint8_t  vram_read_stream;
     int      vram_cycle_rem;
     uint8_t  scanout_enabled;
+    uint8_t  core_fast;    /* neomagic_core_regs() */
+    uint8_t  core_blanked;
     int      scanout_total_lines;
     int      scanout_start_line;
     int      scanout_end_line;
@@ -261,7 +263,7 @@ neomagic_fast(const svga_t *svga)
 {
     if (!svga->vgacore)
         return svga->fast;
-    return svga->chain4 && (svga->gdcreg[8] == 0xff) && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1];
+    return ((const neomagic_t *) svga->priv)->core_fast;
 }
 
 /* The picture is off: SR01 bit 5, CR17 bit 7, or the palette address source. */
@@ -270,7 +272,17 @@ neomagic_blanked(const svga_t *svga)
 {
     if (!svga->vgacore)
         return svga->scrblank;
-    return (svga->seqregs[1] & 0x20) || !(svga->crtc[0x17] & 0x80) || !(svga->attraddr & 0x20);
+    return ((const neomagic_t *) svga->priv)->core_blanked;
+}
+
+/* Both of the above on the new core, kept from one register write to the next: every access asks. */
+static void
+neomagic_core_regs(neomagic_t *dev)
+{
+    const svga_t *svga = &dev->svga;
+
+    dev->core_fast    = svga->chain4 && (svga->gdcreg[8] == 0xff) && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1];
+    dev->core_blanked = (svga->seqregs[1] & 0x20) || !(svga->crtc[0x17] & 0x80) || !(svga->attraddr & 0x20);
 }
 
 static int
@@ -614,7 +626,8 @@ neomagic_core_read(svga_t *svga, uint32_t addr, unsigned int width, int linear)
     return value;
 }
 
-static void
+/* Inlined, so that the width and the aperture are constants: this is every write of the CPU. */
+static __attribute__((always_inline)) inline void
 neomagic_core_write(svga_t *svga, uint32_t addr, uint32_t val, unsigned int width, int linear)
 {
     const video_timing_t *timing = video_timing_get(&svga->timing);
@@ -2477,6 +2490,7 @@ neomagic_core_init(neomagic_t *dev)
     c->timing_hook  = neomagic_core_timing;
     c->pointer      = neomagic_core_pointer;
     dev->core_frame = -1;
+    neomagic_core_regs(dev);
 }
 
 static uint8_t
@@ -2675,6 +2689,7 @@ neomagic_out(uint16_t addr, uint8_t val, void *priv)
             return;
         }
         vgacore_out(port, val, svga);
+        neomagic_core_regs(dev);
         if ((addr == 0x3d5 && (svga->crtcreg == 0x08 || svga->crtcreg == 0x0c || svga->crtcreg == 0x0d || svga->crtcreg == 0x13)) ||
             addr == 0x3c0)
             neomagic_core_start(dev);
@@ -2876,6 +2891,8 @@ neomagic_reset(void *priv)
     neomagic_cursor_update(dev);
     neomagic_io(dev);
     neomagic_mapping(dev);
+    if (dev->core)
+        neomagic_core_regs(dev);
     svga_recalctimings(svga);
 }
 
