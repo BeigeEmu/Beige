@@ -928,6 +928,95 @@ test_memory_size(int mb)
     seq(0x12, 0x01);
 }
 
+/* The pixel the Power 9000 drew at x, y of a 640 bytes wide screen. */
+static int
+drawn(int x, int y)
+{
+    return (rd(NATIVE + 0x200000 + ((y * 640 + x) & ~3)) >> (24 - 8 * (x & 3))) & 0xff;
+}
+
+/* Quads: pixel centres lie at whole coordinates; one exactly on an edge is
+   drawn when the inside is to its right (or below, on a level edge). */
+static void
+test_quad_edges(void)
+{
+    static const int shape[3][4][2] = {
+        { { 100, 1 }, { 180, 151 }, { 1, 131 }, { 1, 131 } },   /* triangle */
+        { { 210, 11 }, { 309, 31 }, { 290, 140 }, { 200, 101 } }, /* quad */
+        { { 20, 200 }, { 90, 200 }, { 90, 240 }, { 20, 240 } }  /* rectangle */
+    };
+
+    native(8, 640, 640);
+    reg(0x80190, 0);
+    reg(0x80208, 0xff);
+    reg(0x80220, 0);
+    reg(0x80224, 0x1fff1fff);
+    for (int s = 0; s < 3; s++) {
+        int bad = 0;
+
+        reg(0x80218, 0x0ff00);
+        reg(0x80200, 0x11);
+        reg(0x81318, 0);
+        reg(0x81318, (320 << 16) | 256);
+        rd(NATIVE + 0x100000 + 0x80008);
+        reg(0x80200, 0x22);
+        for (int i = 0; i < 4; i++)
+            reg(0x812d8, ((uint32_t) shape[s][i][0] << 16) | shape[s][i][1]);
+        rd(NATIVE + 0x100000 + 0x80008);
+        for (int y = 0; y < 256; y++) {
+            for (int x = 0; x < 320; x++) {
+                int left = 0; /* edges at or to the left of the pixel */
+
+                for (int i = 0; i < 4; i++) {
+                    const int *a = shape[s][i];
+                    const int *b = shape[s][(i + 1) & 3];
+
+                    if ((y >= a[1]) == (y >= b[1]))
+                        continue;
+                    if (a[1] > b[1]) {
+                        const int *c = a;
+                        a            = b;
+                        b            = c;
+                    }
+                    left += ((x - a[0]) * (b[1] - a[1])) >= ((y - a[1]) * (b[0] - a[0]));
+                }
+                bad += drawn(x, y) != ((left & 1) ? 0x22 : 0x11);
+            }
+        }
+        CHECK(bad == 0, "quad %d: %d of 81920 pixels wrong", s, bad);
+    }
+}
+
+/* The quad pattern: bit 15 is the leftmost pixel, and a set bit is a source of
+   1. XFree86 fills 16 bpp rectangles with it (the low byte in the background
+   register, at even addresses); NT 4's driver takes the same sense. */
+static void
+test_quad_pattern(void)
+{
+    int bad = 0;
+
+    native(8, 640, 640);
+    reg(0x80190, 0);
+    reg(0x80208, 0xff);
+    reg(0x80220, 0);
+    reg(0x80224, 0x1fff1fff);
+    reg(0x80210, 0);
+    reg(0x80214, 0);
+    reg(0x80200, 0x12); /* foreground: the high byte */
+    reg(0x80204, 0x34); /* background: the low byte */
+    reg(0x80218, 0x2f3c0);
+    for (int i = 0; i < 32; i += 4)
+        reg(0x80280 + i, 0xaaaaaaaa);
+    reg(0x81318, (16 << 16) | 8);
+    reg(0x81318, (48 << 16) | 24);
+    rd(NATIVE + 0x100000 + 0x80008);
+    for (int y = 8; y < 24; y++) {
+        for (int x = 16; x < 48; x++)
+            bad += drawn(x, y) != ((x & 1) ? 0x12 : 0x34);
+    }
+    CHECK(bad == 0, "quad pattern: %d of 512 pixels wrong", bad);
+}
+
 /* The Bt485's 32x32 pointer over the native picture. */
 static void
 test_cursor(void)
@@ -1136,6 +1225,8 @@ main(int argc, char **argv)
             test_writes();
             test_cursor();
         }
+        BOTH(test_quad_edges());
+        BOTH(test_quad_pattern());
         BOTH(test_memory_size(cards[i].memory));
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
