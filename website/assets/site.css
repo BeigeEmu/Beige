@@ -116,6 +116,14 @@ code { font: .92em Consolas, "Cascadia Mono", Menlo, monospace; background: #fff
 .rel > header p { margin: 0; color: var(--soft); } .rel > header a { margin-left: 18px; }
 .rel .feat { margin-bottom: 60px; } .rel .feat h3 { font-size: 34px; }
 
+/* Help wanted: the cards we have questions about */
+.lead .row { margin-top: 30px; }
+.want { padding-top: 34px; border-top: 2px solid var(--lo); } .want h2 { font-size: clamp(28px, 3vw, 40px); }
+.want > p { color: var(--soft); max-width: 46em; margin: 14px 0 0; }
+.want .list { margin-bottom: 56px; }
+@media (min-width: 721px) { .want .list :is(th, td):first-child { width: 42%; padding-right: 28px; } }
+.want small { display: block; font-weight: 400; font-size: 15px; color: var(--soft); }
+
 /* Screenshots */
 .lead { padding: 40px 0 50px; max-width: 46em; }
 .lead p { font-size: 20px; color: var(--soft); margin: 20px 0 0; }
@@ -173,7 +181,7 @@ dialog .key { padding: 10px 18px; }
   .spec { grid-template-columns: 1fr 1fr; }
   .grid > *, .grid > .big { grid-column: span 6; } .grid > .wide { grid-column: span 12; }
 }
-@media (max-width: 900px) {
+@media (max-width: 1060px) {
   .top nav { gap: 2px; } .top nav a { width: 42px; padding: 0; justify-content: center; } .top nav a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .top nav .sep { margin: 0 4px; }
 }
 @media (max-width: 860px) {

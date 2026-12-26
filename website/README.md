@@ -11,6 +11,8 @@ Static pages, no build step: open `index.html`, or serve this folder (`python -m
 - What's new: `whats-new.html` has one `<article class="rel" id="v<release>">` per release, newest first. Copy the
   newest one and rewrite it: one or two `feat` blocks with a screenshot for what is worth seeing, then a `spec` grid of
   short items. Write for people who use Beige, from the release notes; no register names or commit lists.
+- Help wanted: `help-wanted.html` lists the cards with a question only a real one can answer. Take a card off when its
+  question is settled or when we own one. The e-mail address is encoded there against spam robots: never write it out.
 - "Coming in the next release" on the home page (`<div class="next">`): at a release, what it announces moves to What's
   new; put in what comes next, or remove the block.
 - Screenshots are WebP files in `assets/shots/`, listed in `screenshots.html`. From a PNG:

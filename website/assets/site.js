@@ -49,6 +49,21 @@
     if (!still) setInterval(() => { if (!off && !document.hidden && !mon.matches(":hover")) show(at + 1); }, 5000);
   }
 
+  /* Help wanted: the e-mail address is only put together when somebody asks for it */
+  const mail = $("#mail");
+  if (mail) {
+    mail.hidden = false;
+    mail.onclick = () => {
+      const to = [...atob(mail.dataset.m)].map((c, i) => String.fromCharCode(c.charCodeAt(0) ^ (37 + i))).reverse().join("");
+      const a = document.createElement("a");
+      a.className = "key";
+      a.href = "mailto:" + to;
+      a.textContent = to;
+      mail.replaceWith(a);
+      a.focus();
+    };
+  }
+
   /* Hardware list */
   const list = $("#hw");
   const DATA = window.BEIGE_HW;
