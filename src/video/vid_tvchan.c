@@ -324,7 +324,7 @@ tv_read_list(tv_chanlist_t *cl, const char *fn, int depth)
                 break;
             memset(ch, 0, sizeof(tv_chan_t));
             tv_resolve(base, p, ch->url, sizeof(ch->url));
-            snprintf(ch->name, sizeof(ch->name), "%s", (pend.have && pend.name[0]) ? pend.name : p);
+            snprintf(ch->name, sizeof(ch->name), "%.*s", (int) sizeof(ch->name) - 1, (pend.have && pend.name[0]) ? pend.name : p);
             if (pend.teletext[0])
                 tv_resolve(strcmp(pend.teletext, "none") ? base : "", pend.teletext, ch->teletext, sizeof(ch->teletext));
             if (pend.captions[0])

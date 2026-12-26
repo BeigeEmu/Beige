@@ -677,7 +677,7 @@ trim(char *str)
     if (str == NULL) {
         return NULL;
     }
-    if (str[0] == ' ') {
+    if (str[0] == '\0') {
         return str;
     }
 
@@ -692,16 +692,16 @@ trim(char *str)
     }
 
     if (frontp != str && endp == frontp)
-        *str = ' ';
+        *str = '\0';
     else if ((str + len - 1) != endp)
-        *(endp + 1) = ' ';
+        *(endp + 1) = '\0';
 
     endp = str;
     if (frontp != str) {
         while (*frontp) {
             *endp++ = *frontp++;
         }
-        *endp = ' ';
+        *endp = '\0';
     }
 
     return str;

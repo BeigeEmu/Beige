@@ -1381,20 +1381,6 @@ MediaMenu::floppyNewImage(int i)
     }
 }
 
-/* A folder floppy, removable disk or M.O. disk is built or torn down with the
-   CPU thread parked (runctl's sync hold). */
-static void
-floppy_sync_pause(void)
-{
-    runctl_sync_pause();
-}
-
-static void
-floppy_sync_resume(void)
-{
-    runctl_sync_resume();
-}
-
 void
 MediaMenu::floppySelectImage(int i, bool wp)
 {

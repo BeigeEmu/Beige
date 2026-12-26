@@ -48,7 +48,7 @@ device_add_inst_params(const device_t *dev, int inst, void *params)
 }
 
 /* Keep the EEPROM in memory. Reading it requires no programming timer. */
-FILE *nvr_fopen(UNUSED(char *name), UNUSED(char *mode)) { return NULL; }
+FILE *nvr_fopen(UNUSED(const char *name), UNUSED(const char *mode)) { return NULL; }
 void timer_on_auto(UNUSED(pc_timer_t *timer), UNUSED(double period)) { abort(); }
 
 void

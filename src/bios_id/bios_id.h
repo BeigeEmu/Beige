@@ -97,7 +97,7 @@ typedef struct bid_info_t {
     char     version[96]; /* vendor's version line (Award "v4.51PG", AMIBIOS core date, Phoenix release) */
     char     bios_id[128];/* Award / AMI BIOS ID line */
     char     chipset[48]; /* from the BIOS ID, when it says */
-    char     board_key[64];/* what "same board" matching compares */
+    char     board_key[96];/* what "same board" matching compares */
     char     chipset_family[96]; /* Beige machine chipset(s), '|'-separated */
     char     chipset_from[40];   /* "BIOS ID" or the text it was found from */
     int      part_hits[BID_PARTS_MAX];

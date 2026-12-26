@@ -394,7 +394,7 @@ usbn_migrate(int hub_fitted, int keyboard, int mouse)
     for (int i = 0; i < 6; i++) {
         const int p = (i < 2) ? (base + i) : (USBN_HUB_BASE + i - 2);
         if (usbn_legacy_cfg[i][0] && !usbn_port_cfg[p][0])
-            snprintf(usbn_port_cfg[p], sizeof(usbn_port_cfg[p]), "%s", usbn_legacy_cfg[i]);
+            snprintf(usbn_port_cfg[p], sizeof(usbn_port_cfg[p]), "%.*s", (int) sizeof(usbn_port_cfg[p]) - 1, usbn_legacy_cfg[i]);
         usbn_legacy_cfg[i][0] = '\0';
     }
     const char *what[3] = { hub_fitted ? "hub" : NULL, keyboard ? "keyboard" : NULL, mouse ? "mouse" : NULL };

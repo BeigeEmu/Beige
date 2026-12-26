@@ -1088,6 +1088,7 @@ seteaq(uint64_t val)
 /* Leave out the 686 stuff as it's not needed and
    complicates compiling. */
 #define FPU_8087
+#undef cpu_tempc
 #define cpu_tempc tempc_fpu
 #include "x87_sf.h"
 #include "x87.h"

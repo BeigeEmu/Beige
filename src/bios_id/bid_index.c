@@ -27,7 +27,7 @@ typedef struct idx_entry_t {
     uint32_t crc;
     uint32_t size;
     uint32_t pci;    /* vendor << 16 | device of the image's own option ROM, or 0 */
-    char     board_key[64];
+    char     board_key[96];
     char     chipset[48];
     int      is_system;
 } idx_entry_t;
@@ -59,8 +59,8 @@ add_entry(bid_index_t *x, const char *folder, const char *pieces, uint32_t crc, 
     e->crc    = crc;
     e->size   = size;
     e->pci    = pci;
-    strncpy(e->board_key, board_key, sizeof(e->board_key) - 1);
-    strncpy(e->chipset, chipset, sizeof(e->chipset) - 1);
+    snprintf(e->board_key, sizeof(e->board_key), "%.*s", (int) sizeof(e->board_key) - 1, board_key);
+    snprintf(e->chipset, sizeof(e->chipset), "%.*s", (int) sizeof(e->chipset) - 1, chipset);
     e->is_system = is_system;
 }
 
@@ -304,7 +304,9 @@ bid_index_count(const bid_index_t *x)
 static void
 append(char *dst, size_t max, const char *s)
 {
-    strncat(dst, s, max - strlen(dst) - 1);
+    const size_t len = strlen(dst);
+
+    snprintf(dst + len, max - len, "%.*s", (int) (max - len) - 1, s);
 }
 
 /* A set whose pieces are each a single file of one ROM folder: an exact match
@@ -358,7 +360,8 @@ pieces_match(const bid_index_t *x, bid_entry_t *e)
             all = found;
         }
         if (all) {
-            snprintf(e->match, sizeof(e->match), "%s", item);
+            e->match[0] = 0;
+            append(e->match, sizeof(e->match), item);
             e->match_level = BID_MATCH_EXACT;
             return 1;
         }
@@ -392,7 +395,7 @@ bid_index_match(const bid_index_t *x, bid_entry_t *e)
 
 levels:
     for (level = BID_MATCH_EXACT; level > BID_MATCH_NONE; level--) {
-        char seen[64][96];
+        char seen[64][600];
         int  nseen = 0;
 
         for (int i = 0; i < x->n; i++) {
