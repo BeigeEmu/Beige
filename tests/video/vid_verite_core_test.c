@@ -931,6 +931,23 @@ test_dac_reset(void)
     CHECK(!v->vga.svga.dac_hwcursor.ena, "the cursor is still on");
 }
 
+/* 3C7h reads the VGA's DAC state; the Bt485's address register stays in the chip's own registers. The
+   boards' BIOSes save the state by bit 0 (INT 10h, 1C01h): read mode, and they keep the index less one. */
+static void
+test_dac_state(void)
+{
+    for (int idx = 0; idx < 256; idx += 85) { /* even and odd */
+        BOTH(out(0x3c8, idx));
+        CHECK((in(0x3c7) & 3) == 0, "3C7h is %02x after the write index %02x", in(0x3c7), idx);
+        CHECK(in(0x3c8) == idx, "3C8h is %02x after the write index %02x", in(0x3c8), idx);
+        BOTH(out(0x3c7, idx));
+        CHECK((in(0x3c7) & 3) == 3, "3C7h is %02x after the read index %02x", in(0x3c7), idx);
+        CHECK(in(0x3c8) == ((idx + 1) & 0xff), "3C8h is %02x after the read index %02x", in(0x3c8), idx);
+        if (!v2x00())
+            CHECK(verite_ext_read(v, RAMDAC + 3, 1) == ((idx + 1) & 0xff), "the Bt485's address register");
+    }
+}
+
 /* ---- the cursor --------------------------------------------------------------- */
 
 static uint8_t cur_planes[2][64][8]; /* the cursor as the DAC sees it: plane, row (top first), byte */
@@ -1571,6 +1588,7 @@ main(int argc, char **argv)
         test_pll();
         test_v1000_clock();
         test_dac_reset();
+        test_dac_state();
         test_cursor();
         fill_vram(2);
         test_status();
