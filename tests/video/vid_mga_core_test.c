@@ -2210,6 +2210,23 @@ test_athena_idump(void)
 }
 #endif
 
+/* 3C7h reads the VGA's DAC state; the RAMDAC's address register stays in its window at 3C00h. */
+static void
+test_athena_dac_state(void)
+{
+    for (int idx = 0; idx < 256; idx += 85) { /* even and odd */
+        BOTH(out(0x3c8, idx));
+        CHECK(in(0x3c7) == 0, "3C7h is %02x after the write index %02x", in(0x3c7), idx);
+        CHECK(in(0x3c8) == idx, "3C8h is %02x after the write index %02x", in(0x3c8), idx);
+        BOTH(out(0x3c7, idx));
+        CHECK(in(0x3c7) == 3, "3C7h is %02x after the read index %02x", in(0x3c7), idx);
+        if (!has_3020()) { /* the TVP3020 has the VGA core's own index, which isn't kept one further on */
+            CHECK(in(0x3c8) == ((idx + 1) & 0xff), "3C8h is %02x after the read index %02x", in(0x3c8), idx);
+            CHECK(ar(0x3c0c, 1) == ((idx + 1) & 0xff), "RS 0011 is %02x after the read index %02x", ar(0x3c0c, 1), idx);
+        }
+    }
+}
+
 static void
 test_athena_regs(void)
 {
@@ -2637,6 +2654,8 @@ test_athena(const card_t *d)
     use(card0);
     CHECK(card0->core == !legacy, "which core");
     test_athena_memory();
+    if (has_vga())
+        test_athena_dac_state();
     if (!legacy) {
         fill_vram();
         test_athena_modes();

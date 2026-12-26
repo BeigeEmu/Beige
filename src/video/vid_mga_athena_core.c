@@ -119,8 +119,12 @@ mga_athena_core_in(mystique_t *mystique, uint16_t addr)
     switch (addr) {
         case 0x3c1:
             return ((svga->attraddr & 0x1f) >= 0x15) ? 0x00 : vgacore_in(port, svga);
-        case 0x3c6:
         case 0x3c7:
+            /* Beige: the VGA's DAC state (0 after a write index, 3 after a read one), not the
+               RAMDAC's address register, which stays in the RAMDAC's own window. The boards'
+               BIOSes save the DAC by its bit 0 (INT 10h, 1C01h). */
+            return svga->dac_status;
+        case 0x3c6:
         case 0x3c8:
         case 0x3c9:
             return mga_athena_ramdac_in(mystique, addr - 0x3c8 + ((addr < 0x3c8) ? 4 : 0));

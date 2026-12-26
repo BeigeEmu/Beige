@@ -5104,6 +5104,15 @@ s3_in(uint16_t addr, void *priv)
                 }
             }
 
+            /* Beige: with RS3 and RS2 at 0, 3C7h reads the DAC status register, which is in the S3
+               chip and not in the RAMDAC (86C928 book 6.7, Vision964 book 14.7: bits 1-0 = 00 after
+               a write index, 11 after a read one). The boards' BIOSes save the DAC by its bit 0. With
+               RS3 or RS2 set the RAMDAC answers (XFree86 reads the Ti and IBM ones' registers there).
+               That the Vision968 is the same is inferred from its BIOSes, which have the same code. */
+            if ((addr == 0x3c7) && !(svga->crtc[0x55] & 0x03) && !(svga->crtc[0x43] & 0x02) &&
+                ((s3->ramdac_type == BT48X) || (s3->ramdac_type == TVP3026) || (s3->ramdac_type == IBM_RGB)))
+                return svga->dac_status;
+
             rs2 = (svga->crtc[0x55] & 0x01) || !!(svga->crtc[0x43] & 2);
             switch (s3->ramdac_type) {
                 case BUILT_IN:

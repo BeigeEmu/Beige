@@ -172,8 +172,12 @@ athena_core_in(athena_t *athena, uint16_t addr)
         return 0xff;
 
     switch (addr) {
-        case 0x3c6:
         case 0x3c7:
+            /* Beige: the VGA's DAC state (0 after a write index, 3 after a read one), not the
+               RAMDAC's address register, which stays in the RAMDAC's own window. The boards'
+               BIOSes save the DAC by its bit 0 (INT 10h, 1C01h). */
+            return svga->dac_status;
+        case 0x3c6:
         case 0x3c8:
         case 0x3c9:
             return athena_ramdac_in(athena, addr, 0, 0);

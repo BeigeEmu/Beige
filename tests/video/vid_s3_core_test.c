@@ -2190,6 +2190,34 @@ test_ram_enable(void)
     crtc(0x31, sv->crtc[0x31] | 0x08);
 }
 
+/* 3C7h reads the chip's DAC status, not the RAMDAC's address; with RS2 set (CR55 bit 0) the RAMDAC answers. */
+static void
+test_dac_state(void)
+{
+    if ((s3->ramdac_type != BT48X) && (s3->ramdac_type != TVP3026) && (s3->ramdac_type != IBM_RGB))
+        return;
+    for (int idx = 0; idx < 256; idx += 85) { /* even and odd */
+        BOTH(out(0x3c8, idx));
+        CHECK(in(0x3c7) == 0, "3C7h is %02x after the write index %02x", in(0x3c7), idx);
+        CHECK(in(0x3c8) == idx, "3C8h is %02x after the write index %02x", in(0x3c8), idx);
+        BOTH(out(0x3c7, idx));
+        CHECK(in(0x3c7) == 3, "3C7h is %02x after the read index %02x", in(0x3c7), idx);
+        CHECK(in(0x3c8) == ((idx + 1) & 0xff), "3C8h is %02x after the read index %02x", in(0x3c8), idx);
+        if (s3->ramdac_type != IBM_RGB) {
+            crtc(0x55, sv->crtc[0x55] | 0x01);
+            CHECK(in(0x3c7) == ((idx + 1) & 0xff), "RS 0111 is %02x after the read index %02x", in(0x3c7), idx);
+            crtc(0x55, sv->crtc[0x55] & ~0x01);
+        }
+    }
+    if (s3->ramdac_type == IBM_RGB) { /* RS 111: the index control */
+        dac_rs(7, 0x01);
+        crtc(0x55, sv->crtc[0x55] | 0x01);
+        CHECK(in(0x3c7) == 0x01, "the RGB528's index control reads %02x", in(0x3c7));
+        crtc(0x55, sv->crtc[0x55] & ~0x01);
+        dac_rs(7, 0x00);
+    }
+}
+
 /* The V7 Mirages' EEPROM: CR5C bits 7, 6 and 4 are clock, select and data in; 3C8h bit 0 is data
    out, with CR55 bit 2 and CR40 bit 1 on the ISA card and CR5C bit 5 on the VL one (the board
    BIOSes' own use). */
@@ -2947,6 +2975,7 @@ main(int argc, char **argv)
         test_locks();
         test_window();
         test_engine();
+        test_dac_state();
         test_mirage_eeprom();
         if (s3->chip == S3_86C924)
             test_mu9c1880();
