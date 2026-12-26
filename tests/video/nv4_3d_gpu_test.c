@@ -524,6 +524,52 @@ test_texture_cache(void)
     NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 0;
 }
 
+/* Decal mask and modulate mask take the texel where its mask bit is set. A Y8 texture has none: all
+   of it is drawn, dark texels too (NVIDIA's OpenGL driver 21.83 with GLQuake's light maps) */
+static void
+test_mask_modes(void)
+{
+    static const struct {
+        int      fmt;
+        int      bytes; /* a texel's */
+        uint32_t tex;
+        int      mode;
+        uint32_t want;  /* over a diffuse color of ff00ff80h */
+    } c[] = {
+        { 1, 1, 0x40, 5, 0xff404040 },
+        { 1, 1, 0xc0, 5, 0xffc0c0c0 },
+        { 1, 1, 0x40, 6, 0xff004020 },
+        { 2, 2, 0x7fff, 5, 0xff00ff80 },
+        { 2, 2, 0xffff, 5, 0xffffffff },
+        { 2, 2, 0x7c00, 6, 0xff00ff80 },
+    };
+
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        uint32_t got;
+
+        fill_vram();
+        surfaces(0, 0, 0, 256, 0);
+        NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 1;
+        for (int a = 0; a < 4096; a++)
+            nv4->svga.vram[0x30000 + a] = (uint8_t) (c[i].tex >> ((a & (c[i].bytes - 1)) * 8));
+        dx5_state(0, 0);
+        mthd(0x304, 0x30000);
+        mthd(0x308, 1u | ((uint32_t) c[i].fmt << 8) | (1u << 12) | (5u << 16) | (5u << 20) | (1u << 24) | (1u << 28));
+        mthd(0x30c, (1u << 28) | (1u << 24));
+        mthd(0x310, (uint32_t) c[i].mode);
+        tri(0, 0, 64, 0, 0, 32, 0.5f, 0xff00ff80, 0xff00ff80, 0xff00ff80);
+        nv4_3d_flush(nv4);
+        check_gpu(1, "mask modes");
+        nv4_gpu_wait(nv4->batch3d->gpu, nv4);
+        memcpy(&got, nv4->svga.vram + COL_BASE + 5 * 256 + 5 * 4, 4);
+        if (got != c[i].want) {
+            fprintf(stderr, "  mask modes, case %d: %08x, want %08x\n", (int) i, got, c[i].want);
+            failures++;
+        }
+    }
+    NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 0;
+}
+
 /* pseudo-random texture bytes from <lo> to <hi> (exclusive) */
 static void
 tex_bytes(uint32_t lo, uint32_t hi, uint32_t seed)
@@ -1083,6 +1129,7 @@ main(void)
     test_adjacent_depth();
     test_texture_cache();
     test_min_filters();
+    test_mask_modes();
     test_deferred_gpu_copy(0);
     test_nv10();
     card_free();
