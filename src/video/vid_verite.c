@@ -885,6 +885,12 @@ static uint8_t
 verite_vga_in(uint16_t port, void *priv)
 {
     verite_t *v = priv;
+    /* Beige: 3C7h reads the VGA's DAC state (0 after a write index, 3 after a read
+       one), not the Bt485's address register, which the chip's own registers still
+       give. Inferred from the boards' BIOSes: their save state call (INT 10h, 1C01h)
+       takes bit 0 of 3C7h for the mode, and with it set saves the index less one. */
+    if (port == 0x3c7)
+        return v->vga.svga.dac_status;
     if (port >= 0x3c6 && port <= 0x3c9)
         return bt48x_ramdac_in(port, 0, 0, v->ramdac, &v->vga.svga);
     /* Beige: the V2x00's extended VGA registers: the
