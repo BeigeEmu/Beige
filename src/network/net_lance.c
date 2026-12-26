@@ -1136,7 +1136,7 @@ lance_vaxmate_close(void *priv)
     io_removehandler(LANCE_VAXMATE_NICSR, 0x0008,
                      NULL, NULL, NULL,
                      lance_vaxmate_nicsr_write, NULL, NULL, NULL);
-    device_close(&lance_device);
+    /* Beige: the LANCE is closed by now, as a device of its own (see ne2100_close()). */
     lance_vaxmate = NULL;
 }
 

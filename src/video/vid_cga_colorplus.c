@@ -374,6 +374,9 @@ colorplus_standalone_init(UNUSED(const device_t *info))
 
     colorplus_t *colorplus = calloc(1, sizeof(colorplus_t));
 
+    /* Beige: this init does not go through cga_init(), which sets it. */
+    colorplus->cga.monitor = video_monitor_pending;
+
     video_inform_card(NULL, &timing_colorplus, VIDEO_FLAG_TYPE_CGA, colorplus->cga.monitor);
 
     /* Copied from the CGA init. Ideally this would be done by

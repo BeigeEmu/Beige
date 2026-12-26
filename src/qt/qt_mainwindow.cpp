@@ -2528,8 +2528,10 @@ MainWindow::showMessage_(int flags, const QString &header, const QString &messag
         *done = true;
     }
     isShowMessage = false;
+    /* Beige: the machine was stopped behind the box. Only a fatal error is a bad
+       exit: quitting with a warning still open is not one. */
     if (cpu_thread_run == 0)
-        QApplication::exit(-1);
+        QApplication::exit((flags & MBX_FATAL) ? -1 : 0);
 }
 
 void
