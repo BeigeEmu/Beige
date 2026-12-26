@@ -641,7 +641,7 @@ et4000w32p_recalctimings(svga_t *svga)
                     break;
                 case 24:
                     svga->hdisp /= 3;
-                    svga->dots_per_clock /= 3;
+                    svga->clocks_per_dot = 3;
                     if (et4000->rev <= ET4000W32P_REVC) {
                         if (et4000->rev != ET4000W32P_REVB)
                             et4000->adjust_cursor = 2;
