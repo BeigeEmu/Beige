@@ -89,6 +89,80 @@ main(void)
             return 1;
         }
     }
+    /* Stretched image from CPU: DirectDraw's left-right mirror as
+       ForceWare 53.04 sends it (start 257.0, steps -(1 + 2^-20) and
+       1 + 2^-20): input pixel x, y lands on 15 - x, y here (start 17.0). */
+    {
+        nv4_draw_t    d  = { 0 };
+        nv4_gr_chan_t ch = { 0 };
+        d.nv4            = card;
+        d.plain          = 1;
+        d.dst.fmt        = 1;
+        d.dst.bpp        = nv4_surf_bpp(1);
+        d.dst.pitch      = 64;
+        d.dst.limit      = 4095;
+        d.cx1            = 16;
+        d.cy1            = 16;
+        ch.img_kind      = IMG_SIFC;
+        ch.in_w = ch.in_h = 16;
+        ch.img_fx        = 17 << 4;
+        ch.img_dx        = -0x100001;
+        ch.img_dy        = 0x100001;
+        memset(vram, 0xa5, sizeof(vram));
+        for (int i = 0; i < 256; i++)
+            nv4_img_pixel(&d, &ch, nv4_color(i, CF_Y8), 1);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                if (vram[y * 64 + 15 - x] != y * 16 + x) {
+                    fprintf(stderr, "SIFC mirror: input %d,%d\n", x, y);
+                    return 1;
+                }
+    }
+    /* A mono pattern color in A16R5G6B5: alpha 0 leaves the pixel alone,
+       00ffh does not (OpenGL's color mask at 32 bpp) */
+    {
+        nv4_draw_t d = { 0 };
+
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH1)   = 1 << 15; /* ROP3 */
+        NV4_GR(card, NV4_PGRAPH_ROP3)          = 0xca;
+        NV4_GR(card, NV4_PGRAPH_STORED_FMT)    = CF_A16R5G6B5 << 8;
+        NV4_GR(card, NV4_PGRAPH_PATT_COLOR0)   = 0;
+        NV4_GR(card, NV4_PGRAPH_PATT_COLOR1)   = 0x00ffffff;
+        NV4_GR(card, NV4_PGRAPH_BPIXEL)        = 0xaaaaaaaa;
+        for (int i = 0; i < 6; i++)
+            NV4_GR(card, NV4_PGRAPH_BLIMIT + i * 4) = 4095;
+        if (!nv4_draw_begin(card, &d, 0, 0) || !d.pat_t[0] || d.pat_t[1] || ((d.pat_c[1] & 0xffffff) != 0xffffff)) {
+            fprintf(stderr, "pattern alpha: %d %d %08x\n", d.pat_t[0], d.pat_t[1], d.pat_c[1]);
+            return 1;
+        }
+    }
+    /* The triangle edge rule: whole coordinates, top-left. Two triangles
+       that share a square's diagonal: each pixel of 0-3 x 0-3 is in
+       exactly one of them, and no other pixel is in either. */
+    {
+        static const int32_t vx[2][3] = { { 0, 4, 4 }, { 0, 4, 0 } };
+        static const int32_t vy[2][3] = { { 0, 0, 4 }, { 0, 4, 4 } };
+
+        for (int y = -2; y < 7; y++)
+            for (int x = -2; x < 7; x++) {
+                int hits = 0;
+
+                for (int t = 0; t < 2; t++) {
+                    int in = 1;
+
+                    for (int k = 0; k < 3; k++) {
+                        int32_t ax = vx[t][k], ay = vy[t][k], bx = vx[t][(k + 1) % 3], by = vy[t][(k + 1) % 3];
+
+                        in &= nv4_edge(ax, ay, bx, by, x, y) >= !nv4_edge_top_left(ax, ay, bx, by);
+                    }
+                    hits += in;
+                }
+                if (hits != ((x >= 0) && (x < 4) && (y >= 0) && (y < 4))) {
+                    fprintf(stderr, "triangle edges: pixel %d,%d drawn %d times\n", x, y, hits);
+                    return 1;
+                }
+            }
+    }
     /* A progress marker in a large window must touch only its own bytes.
        An overlapping marker must still trigger the dependency check. */
     for (int off = 0; off <= 2048; off += 2048) {

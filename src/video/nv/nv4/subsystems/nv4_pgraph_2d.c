@@ -548,12 +548,16 @@ nv4_draw_begin_fill(nv4_t *nv4, nv4_draw_t *d, int oclip, int use_uclip, int fil
            alone: the display driver's transparent hatch brushes set
            color 0 to 0 and the opaque ones give it full alpha. Into an
            8-bit surface the alpha is bits 15:8 (the driver ORs 0xff00
-           into an index there). */
+           into an index there). A16R5G6B5 has all of 31:16: OpenGL's
+           mask of a 32-bit surface's colours, 0x00ffffff under ROP CAh,
+           is drawn (it writes the colour and keeps the alpha). */
         for (int i = 0; i < 2; i++) {
             uint32_t c = GR(NV4_PGRAPH_PATT_COLOR0 + i * 4);
 
             if (d->dst.fmt == 1)
                 d->pat_t[i] = !(c & 0xff00);
+            else if (pfmt == CF_A16R5G6B5)
+                d->pat_t[i] = !(c >> 16);
             else
                 d->pat_t[i] = !(nv4_color(c, pfmt).argb >> 24);
         }
@@ -1175,7 +1179,17 @@ nv4_edge(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t px, int32_t py)
     return (int64_t) (bx - ax) * (py - ay) - (int64_t) (by - ay) * (px - ax);
 }
 
-/* A flat triangle; pixel centers, top-left rule */
+/* Whether a pixel exactly on the edge a-b (inside on its right, y down)
+   is drawn: on a left or a top edge only */
+static int
+nv4_edge_top_left(int32_t ax, int32_t ay, int32_t bx, int32_t by)
+{
+    return (by < ay) || ((by == ay) && (bx > ax));
+}
+
+/* A flat triangle: a pixel is drawn when its whole coordinates are
+   inside, with the top-left rule. NVIDIA's Windows 2000 drivers (66.81
+   on) give GDI's polygons as they are, and GDI fills by that rule. */
 static void
 nv4_triangle(nv4_t *nv4, const int32_t *vx, const int32_t *vy, uint32_t color)
 {
@@ -1199,6 +1213,11 @@ nv4_triangle(nv4_t *nv4, const int32_t *vx, const int32_t *vy, uint32_t color)
         y1        = y2;
         y2        = t;
     }
+    /* the least edge value that is inside */
+    int m0 = !nv4_edge_top_left(x1, y1, x2, y2);
+    int m1 = !nv4_edge_top_left(x2, y2, x0, y0);
+    int m2 = !nv4_edge_top_left(x0, y0, x1, y1);
+
     sp   = nv4_obj_color(nv4, color);
     s    = nv4_pack(sp, d.dst.fmt);
     minx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
@@ -1215,14 +1234,11 @@ nv4_triangle(nv4_t *nv4, const int32_t *vx, const int32_t *vy, uint32_t color)
         maxy = d.cy1 - 1;
     for (int32_t y = miny; y <= maxy; y++) {
         for (int32_t x = minx; x <= maxx; x++) {
-            /* sample at the pixel center, in half pixels */
-            int32_t px = 2 * x + 1;
-            int32_t py = 2 * y + 1;
-            int64_t w0 = nv4_edge(2 * x1, 2 * y1, 2 * x2, 2 * y2, px, py);
-            int64_t w1 = nv4_edge(2 * x2, 2 * y2, 2 * x0, 2 * y0, px, py);
-            int64_t w2 = nv4_edge(2 * x0, 2 * y0, 2 * x1, 2 * y1, px, py);
+            int64_t w0 = nv4_edge(x1, y1, x2, y2, x, y);
+            int64_t w1 = nv4_edge(x2, y2, x0, y0, x, y);
+            int64_t w2 = nv4_edge(x0, y0, x1, y1, x, y);
 
-            if ((w0 >= 0) && (w1 >= 0) && (w2 >= 0))
+            if ((w0 >= m0) && (w1 >= m1) && (w2 >= m2))
                 nv4_put(&d, x, y, sp, s);
         }
     }
@@ -1395,10 +1411,14 @@ nv4_img_pixel(nv4_draw_t *d, nv4_gr_chan_t *ch, nv4_px_t sp, int draw)
             oy0       = oy1;
             oy1       = t;
         }
-        xa = (int32_t) ((ox0 + 0xfffff) >> 20);
-        xb = (int32_t) ((ox1 + 0xfffff) >> 20);
-        ya = (int32_t) ((oy0 + 0xfffff) >> 20);
-        yb = (int32_t) ((oy1 + 0xfffff) >> 20);
+        /* Edges round down: NVIDIA's drivers add 1 to the magnitude of an
+           exact step, and for DirectDraw's left-right mirror start at the
+           right edge + 1 with -(1.0 + 1), which gives each pixel its
+           place only this way (53.04, 45.23) */
+        xa = (int32_t) (ox0 >> 20);
+        xb = (int32_t) (ox1 >> 20);
+        ya = (int32_t) (oy0 >> 20);
+        yb = (int32_t) (oy1 >> 20);
         for (int32_t py = ya; py < yb; py++)
             for (int32_t px = xa; px < xb; px++)
                 nv4_put(d, px, py, sp, s);
