@@ -111,6 +111,22 @@ main(void)
             failed++;
             printf("FAIL: Windows doesn't find the card (%s core)\n", vga_legacy_core ? "old" : "new");
         }
+        /* 3C7h reads the VGA's DAC state; the DAC's address register stays at 83C7h (RS 0111). */
+        for (int idx = 0; idx < 256; idx += 85)
+            for (int mode = 0; mode < 2; mode++) {
+                const uint16_t port = mode ? 0x3c7 : 0x3c8;
+                uint8_t        state;
+                uint8_t        addr;
+
+                qvision_out(port, idx, s);
+                state = qvision_in(0x3c7, s);
+                addr  = qvision_in(0x83c7, s);
+                checks++;
+                if ((state != (mode ? 3 : 0)) || (addr != ((idx + mode) & 0xff))) {
+                    failed++;
+                    printf("FAIL: index %02x at %03x: 3C7h reads %02x, 83C7h %02x (%s core)\n", idx, port, state, addr, vga_legacy_core ? "old" : "new");
+                }
+            }
     }
     vga_legacy_core = 0;
     was             = malloc(1 << 20);
