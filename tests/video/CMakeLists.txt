@@ -318,6 +318,33 @@ if(BUILD_TESTING)
         target_link_libraries(nv4_3d_gpu_tests PRIVATE m)
         add_test(NAME NV4.Gpu3D COMMAND nv4_3d_gpu_tests)
 
+        # Every lane closed while a thread of NVIDIA's driver has not run yet (skips itself without that driver)
+        if(WIN32)
+            add_executable(gpu_vk_late_thread_tests gpu_vk_late_thread_test.c
+                ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_alliance_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_ati_mach64_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_cl_gd546x_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_intel_i740_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_intel_i81x_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_n9_i128_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_permedia2_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_powervr_pcx_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_s3_savage_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_s3_virge_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_sis6306_vk.c
+                ${PROJECT_SOURCE_DIR}/src/video/vid_voodoo_vk.c)
+            target_include_directories(gpu_vk_late_thread_tests PRIVATE
+                ${PROJECT_SOURCE_DIR}/src/include
+                ${PROJECT_BINARY_DIR}/src/include
+                ${NV4_TEST_VK_INCLUDE_DIR}
+            )
+            target_link_libraries(gpu_vk_late_thread_tests PRIVATE m)
+            add_test(NAME Gpu.VkLateThread COMMAND gpu_vk_late_thread_tests)
+            set_tests_properties(Gpu.VkLateThread PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+
         # The NV1's GPU lane against its CPU renderer (skips itself without a Vulkan device)
         add_executable(nv1_gpu_tests nv1_gpu_test.c
             ${PROJECT_SOURCE_DIR}/src/video/nv/nv1/nv1_gpu.c
