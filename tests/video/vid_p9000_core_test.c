@@ -1,5 +1,5 @@
 /*
- * Beige: tests of the Weitek Power 9000 card (the Diamond Viper VLB: an Oak OTI-087 VGA beside a Power 9000
+ * Beige: tests of the Weitek Power 9000 cards (the Diamond Viper VLB and PCI: an Oak OTI-087 VGA beside a Power 9000
  * and a Bt485, src/video/vid_oak_oti.c with the Power 9000 core of src/video/vid_p9100.c) on the new VGA core.
  *
  * The Oak's code is included as C; the Power 9000 is linked. With "legacy" as the first argument the card
@@ -9,7 +9,8 @@
  * the Oak's VGA picture, the switch to the Power 9000 (sequencer 12h bit 4) and back, the native raster at
  * 8, 15, 16 and 32 bits a pixel through the Bt485, display enable (srtctl bit 5), the Bt485's pointer,
  * writes through the native space and the 64 KB window at A0000h (3CDh) seen on the next frame, and the
- * picture's pitch from sysconfig.
+ * picture's pitch from sysconfig. The Viper PCI is driven through its own PCI space, its ports at 3A0h-3DFh and
+ * its I/O block, and has tests of those (test_pci()).
  */
 #include <math.h>
 #include <stdint.h>
@@ -288,11 +289,14 @@ void mem_writel_phys(uint32_t addr, uint32_t val) { (void) addr; (void) val; }
 typedef struct {
     const char *name;
     int         memory; /* MB of Power 9000 memory */
+    int         pci;
 } card_t;
 
 static const card_t cards[] = {
     { "viper-1mb", 1 },
     { "viper-2mb", 2 },
+    { "viper-pci-1mb", 1, 1 },
+    { "viper-pci-2mb", 2, 1 },
 };
 
 static const card_t *card;
@@ -313,7 +317,8 @@ static uint32_t      t16[65536];
 static uint8_t      *shadow; /* what the test wrote to the Power 9000's frame buffer */
 static uint32_t      fb_size;
 
-#define NATIVE 0xa0000000u /* sequencer 12h bits 1:0 = 1 */
+#define NATIVE 0xa0000000u /* sequencer 12h bits 1:0 = 1, PCI base address 0 */
+#define PCI_IO 0xe000      /* PCI base address 1 */
 
 #define CHECK(cond, ...)                                                   \
     do {                                                                   \
@@ -372,7 +377,12 @@ rd(uint32_t a)
 static void
 out(uint16_t p, uint8_t v)
 {
-    if (p & 0xc000)
+    if (m->viper_pci) {
+        if (p & 0xc000) /* 43C6h is the I/O block's +4C6h, and so on */
+            viper_pci_io_out(PCI_IO | ((p >> 4) & 0xc00) | (p & 0xff), v, m);
+        else
+            viper_pci_out(p, v, m);
+    } else if (p & 0xc000)
         viper_dac_out(p, v, m);
     else
         OTI087_OUT(m)(p, v, m);
@@ -381,6 +391,8 @@ out(uint16_t p, uint8_t v)
 static uint8_t
 in(uint16_t p)
 {
+    if (m->viper_pci)
+        return (p & 0xc000) ? viper_pci_io_in(PCI_IO | ((p >> 4) & 0xc00) | (p & 0xff), m) : viper_pci_in(p, m);
     if (p & 0xc000)
         return viper_dac_in(p, m);
     return OTI087_IN(m)(p, m);
@@ -390,6 +402,19 @@ static void crtc(int i, int v) { out(0x3d4, i); out(0x3d5, v); }
 static void gdc(int i, int v) { out(0x3ce, i); out(0x3cf, v); }
 static void seq(int i, int v) { out(0x3c4, i); out(0x3c5, v); }
 static void attr(int i, int v) { in(0x3da); out(0x3c0, i); out(0x3c0, v); in(0x3da); out(0x3c0, 0x20); }
+
+/* The Power 9000's page at A0000h, and whether that window is open. */
+static void
+window(int page, int open)
+{
+    if (m->viper_pci) {
+        viper_pci_io_out(PCI_IO, page << 1, m);
+        viper_pci_io_out(PCI_IO + 0x200, open, m);
+    } else {
+        out(0x3cd, page);
+        seq(0x12, open ? 0x15 : 0x11);
+    }
+}
 
 /* A Power 9000 register (the register half of its space, no byte swaps). */
 static void reg(uint32_t off, uint32_t v) { wr(NATIVE + 0x100000 + off, v, 4); }
@@ -443,10 +468,15 @@ make_card(const card_t *d, int old)
 
     config_memory   = d->memory;
     vga_legacy_core = old;
-    c               = device_add(&p9000_viper_vlb_device);
+    c               = device_add(d->pci ? &p9000_viper_pci_device : &p9000_viper_vlb_device);
     if (!c)
         return NULL;
     use(c);
+    if (d->pci) {
+        viper_pci_write(0, 0x13, 1, NATIVE >> 24, c);
+        viper_pci_write(0, 0x15, 1, PCI_IO >> 8, c);
+        viper_pci_write(0, 0x04, 1, 0x03, c);
+    }
     setup_regs();
     return c;
 }
@@ -832,22 +862,22 @@ test_writes(void)
     check_picture("after a native write", 640);
     CHECK(pixel(9, 200) == pal(0x82), "native write at 9,200: %06X, expected %06X", pixel(9, 200), pal(0x82));
 
-    /* 3CDh bits 5:4 set but sequencer 12h bit 2 clear (as the BIOS leaves it): the window is shut and a write
+    /* A page set but the window's enable clear, as the BIOS leaves them (VLB 3CDh bits 5:4 and sequencer 12h bit 2,
+       PCI +000h bits 6:5 and +200h bit 0): the window is shut and a write
        to A0000h is the VGA's, not the frame buffer's. */
-    out(0x3cd, 0x20);
+    window(0x20, 0);
     for (int x = 0; x < 640; x++)
         wr(0xa0000 + 60 * 640 + x, 0xee, 1);
 
-    /* Bit 2 set opens it: the 64 KB at (3CDh & 3Fh) << 16 at A0000h; 20h is the frame buffer's first 64 KB. */
-    seq(0x12, 0x15);
+    /* The enable set opens it: the page's 64 KB at A0000h; 20h is the frame buffer's first 64 KB. */
+    window(0x20, 1);
     for (int x = 0; x < 640; x++) {
         const uint32_t a = 50 * 640 + x;
 
         shadow[a ^ 3] = (uint8_t) (x ^ 0x5a); /* a byte lands at its address ^ 3 */
         wr(0xa0000 + a, (uint8_t) (x ^ 0x5a), 1);
     }
-    seq(0x12, 0x11);
-    out(0x3cd, 0x00);
+    window(0x00, 0);
     run_frames(1);
     check_picture("after a window write", 640);
     CHECK(pixel(3, 50) == pal(0 ^ 0x5a), "window write at 3,50: %06X, expected %06X", pixel(3, 50), pal(0 ^ 0x5a));
@@ -894,6 +924,86 @@ test_cursor(void)
     out(0x83c9, 0x20);
     run_frames(2);
     CHECK(pixel(cx + 10, cy + 10) == nat_want(cx + 10, cy + 10), "pointer off: %06X", pixel(cx + 10, cy + 10));
+}
+
+/* The Viper PCI's own logic, on either core: its PCI space, what sequencer 12h bits 1:0 move, and memory and
+   ports switched by the command register. */
+static void
+test_pci(void)
+{
+    static const uint8_t id[4] = { 0x0e, 0x10, 0x01, 0x90 };
+    uint8_t              v;
+
+    for (int i = 0; i < 4; i++)
+        CHECK(viper_pci_read(0, i, 1, m) == id[i], "PCI %02x reads %02x", i, viper_pci_read(0, i, 1, m));
+
+    /* How the BIOS tells this board from the VLB one: 45h and 22h don't both read back. */
+    seq(0x12, 0x45);
+    v = in(0x3c5);
+    CHECK(v == 0x01, "sequencer 12h reads %02x after 45h", v);
+    seq(0x12, 0x22);
+    v = in(0x3c5);
+    CHECK(v == 0x22, "sequencer 12h reads %02x after 22h", v);
+    /* A VGA sequencer index is not 12h, whatever 3 bits it shares with it. */
+    seq(0x02, 0x0f);
+    seq(0x12, 0x03);
+    out(0x3c4, 0x02);
+    v = in(0x3c5);
+    CHECK(v == 0x0f, "sequencer 2 reads %02x", v);
+
+    /* 2: the Oak's index and data ports are at 3CEh and 3CFh; at 3DEh and 3DFh nothing answers. */
+    seq(0x12, 0x02);
+    out(0x3ce, 0x04);
+    v = in(0x3cf);
+    CHECK((v == 0x0f) && ((in(0x3ce) & 0x1f) == 0x04), "Oak index 4 through 3CFh reads %02x", v);
+    CHECK((in(0x3de) == 0xff) && (in(0x3df) == 0xff) && (in(0x3cd) == 0xff), "3DEh, 3DFh or 3CDh answers");
+    seq(0x12, 0x03);
+    out(0x3ce, 0x08);
+    CHECK(in(0x3cf) == 0xff, "graphics controller 8 reads %02x", in(0x3cf));
+
+    /* 0: 46E8h is at 3C0h. The chip off: no ports but the board's, no memory. Then on again. */
+    crtc(0x0f, 0x5a);
+    seq(0x12, 0x00);
+    out(0x3c0, 0x10); /* setup mode, off */
+    seq(0x12, 0x01);  /* 102h is at 3C2h */
+    out(0x3c2, 0x01);
+    CHECK(in(0x3c2) == 0xff, "102h reads %02x with bit 0 set", in(0x3c2));
+    out(0x3c2, 0x00);
+    CHECK(in(0x3c2) == 0xfe, "102h reads %02x with bit 0 clear", in(0x3c2));
+    out(0x3c2, 0x01);
+    CHECK(in(0x3d5) == 0xff, "the chip off: 3D5h reads %02x", in(0x3d5));
+    CHECK(!sv->mapping.enable, "the chip off: its memory answers");
+    out(0x3c4, 0x12);
+    CHECK(in(0x3c5) == 0x01, "the chip off: sequencer 12h reads %02x", in(0x3c5));
+    seq(0x12, 0x00);
+    out(0x3c0, 0x08);
+    seq(0x12, 0x01);
+    out(0x3d4, 0x0f);
+    CHECK(in(0x3d5) == 0x5a, "the chip on again: 3D5h reads %02x", in(0x3d5));
+    CHECK(sv->mapping.enable, "the chip on again: its memory doesn't answer");
+    crtc(0x0f, 0x00);
+
+    /* Memory off in the command register: nothing at A0000h or in the Power 9000's space, also once the
+       window is moved; on again, it is where it was moved to. */
+    viper_pci_write(0, 0x04, 1, 0x01, m);
+    CHECK(!find(0xa0000) && !find(NATIVE + 0x200000), "memory off: something answers");
+    gdc(6, 0x0e);
+    CHECK(!find(0xb8000), "memory off: B8000h answers once graphics controller 6 is written");
+    out(0x3c2, 0xe1);
+    out(0x3c2, 0xe3);
+    CHECK(!find(0xb8000), "memory off: B8000h answers once 3C2h is written");
+    viper_pci_write(0, 0x04, 1, 0x03, m);
+    CHECK(find(0xb8000) && !find(0xa0000), "memory on again: not at B8000h");
+    gdc(6, 0x05);
+    CHECK(find(0xa0000) && find(NATIVE + 0x200000), "memory on again: nothing at A0000h or in the Power 9000's space");
+
+    /* The ports follow the command register, in monochrome too (on the old core 3B0h-3BFh stay). */
+#define PCI_CMD(v)  viper_pci_write(0, 0x04, 1, (v), m)
+#define PCI_MISC(v) out(0x3c2, (v))
+    if (m->core)
+        IO_COUNT_TEST(m, PCI_CMD, PCI_MISC, 0xe3, 1, CHECK);
+#undef PCI_CMD
+#undef PCI_MISC
 }
 
 /* The VGA ports of the OTI-067 and 077 when port 46E8h turns them off and on again, and the CRTC behind them in monochrome. */
@@ -978,6 +1088,8 @@ main(int argc, char **argv)
             CHECK(!twin->core, "the twin is on the old code");
         test_ports();
         test_dac_state();
+        if (cards[i].pci)
+            BOTH(test_pci());
         if (!legacy) {
             test_vga();
             test_native();

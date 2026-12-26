@@ -8,7 +8,7 @@
  *
  *          Oak OTI037C/67/077/087 emulation.
  *
- *          Beige: all but the Diamond Viper VLB run on the new VGA core
+ *          Beige: all of them run on the new VGA core
  *          (vid_vga_core.c; BEIGE_VGA_LEGACY_CORE=1: the old one).
  *
  *          Beige: also the Diamond Viper VLB and PCI, an OTI-087X VGA beside a
@@ -1649,7 +1649,7 @@ oti087_core_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &oti->svga;
 
     if (oti->p9000) {
-        /* The Viper VLB's board logic, as in oti087_out(). */
+        /* The Vipers' board logic, as in oti087_out(). */
         switch (addr) {
             case 0x3c4:
                 oti->viper_seq_idx = val;
@@ -1740,7 +1740,7 @@ oti087_core_in(uint16_t addr, void *priv)
     }
 }
 
-/* The Viper VLB on the core: the ICD2061A makes the dot clock, which the Bt485 may
+/* The Vipers on the core: the ICD2061A makes the dot clock, which the Bt485 may
    double; the Power 9000 takes the screen over while it is shown. */
 static double
 viper_core_clock(svga_t *svga, int sel)
@@ -2170,13 +2170,20 @@ oti087_readl_linear(uint32_t addr, void *priv)
 }
 
 /* Beige: Diamond Viper PCI board logic. */
+/* The sequencer index as the board sees it: the core keeps only the VGA's bits of it. */
+static uint8_t
+viper_seqaddr(const oti_t *oti)
+{
+    return oti->core ? oti->viper_seq_idx : oti->svga.seqaddr;
+}
+
 static void
 viper_pci_out(uint16_t addr, uint8_t val, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    if ((addr == 0x3c4) || ((addr == 0x3c5) && (oti->svga.seqaddr == 0x12))) {
-        oti087_out(addr, val, oti); /* the board's own decode, the chip on or off */
+    if ((addr == 0x3c4) || ((addr == 0x3c5) && (viper_seqaddr(oti) == 0x12))) {
+        OTI087_OUT(oti)(addr, val, oti); /* the board's own decode, the chip on or off */
         return;
     }
 
@@ -2196,7 +2203,7 @@ viper_pci_out(uint16_t addr, uint8_t val, void *priv)
         case 0x02:
             if ((addr & ~0x001) == 0x3ce) {
                 if (oti->io_on)
-                    oti087_out(addr + 0x10, val, oti);
+                    OTI087_OUT(oti)(addr + 0x10, val, oti);
                 return;
             }
             break;
@@ -2204,8 +2211,15 @@ viper_pci_out(uint16_t addr, uint8_t val, void *priv)
             break;
     }
 
-    if (oti->io_on && ((addr & ~0x001) != 0x3de) && (addr != 0x3cd))
-        oti087_out(addr, val, oti);
+    if (oti->io_on && ((addr & ~0x001) != 0x3de) && (addr != 0x3cd)) {
+        OTI087_OUT(oti)(addr, val, oti);
+        /* Graphics controller index 6 (and, on the core, 3C2h) places the window anew and so opens it: it
+           stays shut while the PCI command register keeps memory off. */
+        if (!oti->pci_map && oti->svga.mapping.enable) {
+            oti->en_map = 1;
+            mem_mapping_disable(&oti->svga.mapping);
+        }
+    }
 }
 
 static uint8_t
@@ -2213,8 +2227,8 @@ viper_pci_in(uint16_t addr, void *priv)
 {
     oti_t *oti = (oti_t *) priv;
 
-    if ((addr == 0x3c4) || ((addr == 0x3c5) && (oti->svga.seqaddr == 0x12)))
-        return oti087_in(addr, oti);
+    if ((addr == 0x3c4) || ((addr == 0x3c5) && (viper_seqaddr(oti) == 0x12)))
+        return OTI087_IN(oti)(addr, oti);
 
     switch (oti->viper_ctl & 0x03) {
         case 0x01:
@@ -2223,7 +2237,7 @@ viper_pci_in(uint16_t addr, void *priv)
             break;
         case 0x02:
             if ((addr & ~0x001) == 0x3ce)
-                return oti->io_on ? oti087_in(addr + 0x10, oti) : 0xff;
+                return oti->io_on ? OTI087_IN(oti)(addr + 0x10, oti) : 0xff;
             break;
         default:
             break;
@@ -2231,7 +2245,7 @@ viper_pci_in(uint16_t addr, void *priv)
 
     if (!oti->io_on || ((addr & ~0x001) == 0x3de) || (addr == 0x3cd))
         return 0xff;
-    return oti087_in(addr, oti);
+    return OTI087_IN(oti)(addr, oti);
 }
 
 static void
@@ -2468,8 +2482,7 @@ oti_init(const device_t *info)
     const char *romfn = NULL;
 
     oti->chip_id = info->local;
-    /* The Viper PCI is still on the old core. */
-    oti->core    = (oti->chip_id != OTI_087_VIPER_PCI) && !vgacore_legacy_forced();
+    oti->core    = !vgacore_legacy_forced();
 
     if (oti->chip_id >= OTI_087_VLB) {
         oti087_init(oti, info);
