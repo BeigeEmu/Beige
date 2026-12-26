@@ -788,7 +788,8 @@ main(int argc, char **argv)
     }
     if (vga_legacy_core) {
         static const struct { int type, pci; } all[] = {
-            { MACHSPEED_VGA_GUI_2400S, 0 }, { AXIS_MICRODEVICE_ET4W32_5, 0 }, { HERCULES_DYNAMITE_PRO_VLB, 0 },
+            { MACHSPEED_VGA_GUI_2400S, 0 }, { MACHSPEED_VGA_GUI_2400S | 0x100, 0 }, /* on-board */
+            { AXIS_MICRODEVICE_ET4W32_5, 0 }, { HERCULES_DYNAMITE_PRO_VLB, 0 },
             { STB_LIGHTSPEED, 0 }, { VIDEOMAGIC_ETW32PVS, 0 }, { CARDEX_REVC, 1 }, { CARDEX_REVD, 1 },
             { DIAMOND_STEALTH_32, 1 }, { GENERIC_REVD, 1 }
         };
