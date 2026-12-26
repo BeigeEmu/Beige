@@ -37,6 +37,7 @@ machine_has_flags_ex(uintptr_t flags)
 CPU_LOCK_TLS int bql_depth;
 CPU_LOCK_TLS int cpu_lock_in_turn;
 int              cpu_cpurst_on_sr, is386, is486, keyboard_type, machine, mem_a20_alt, mem_a20_key;
+int              acpi_sleeping;
 const machine_t  machines[1];
 const device_t   keyboard_at_generic_device;
 void cpu_lock_report(int *r, const char *w, const char *f, int l) { }
@@ -246,6 +247,24 @@ main(void)
             CHECK(kbc_at_port_1_read(0x60, &dev) == 0x11);
         }
     }
+
+    /* A byte for an auxiliary port with nothing on it: the 8042 waits 15 ms for
+       the device's clock, then answers FEh with the timeout bit. BIOSes that
+       look for a mouse spend that time ("System timer error" on the Compaq Presario 7100 without it). */
+    setup(&dev, 32, 0);
+    dev.state    = STATE_KBC_PARAM;
+    dev.command  = 0xd4;
+    dev.wantdata = 1;
+    dev.ib       = 0xff;
+    dev.status   = STAT_IFULL;
+    int polls = 0;
+    while (!(dev.status & STAT_OFULL) && (polls < 1000)) {
+        kbc_at_poll_ps2(&dev);
+        polls++;
+    }
+    CHECK((polls >= 150) && (polls <= 160)); /* of 100 us */
+    CHECK((dev.status & (STAT_MFULL | STAT_RTIMEOUT)) == (STAT_MFULL | STAT_RTIMEOUT));
+    CHECK(kbc_at_port_1_read(0x60, &dev) == 0xfe);
     timer_close();
     puts("KBC delayed IRQ tests passed");
     return 0;
