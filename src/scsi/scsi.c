@@ -237,13 +237,17 @@ scsi_plan_buses(const device_t *dev, int inst, int is_card)
 {
     int buses = is_card;
 
-    if ((dev != NULL) && (dev->scsi_buses != NULL)) {
+    /* A device whose ROM is missing is not added: it takes no bus. */
+    if ((dev == NULL) || !device_available(dev))
+        return 0;
+
+    if (dev->scsi_buses != NULL) {
         device_context_inst(dev, inst);
         buses = (int) dev->scsi_buses(dev);
         device_context_restore();
     }
 
-    return (dev != NULL) ? buses : 0;
+    return buses;
 }
 
 static void
