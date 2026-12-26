@@ -473,8 +473,12 @@ nv4_pull_one(nv4_t *nv4, int chid, uint32_t *engines, uint32_t *pull0, uint32_t 
 
     /* NV10: method 50h sets the channel's reference counter, which the
        driver reads back (CACHE1_REF, the channel's control area at 48h)
-       to see how far the FIFO got; PFIFO takes it, no engine sees it */
+       to see how far the FIFO got; PFIFO takes it, no engine sees it.
+       A driver may reuse system memory once it reads the new value, so
+       queued 3D work that samples textures there is submitted first, as
+       for a notify. */
     if ((mthd == 0x50) && (nv4->chip == NV4_CHIP_NV10)) {
+        nv4_3d_notify(nv4);
         nv4->pfifo.c1_ref = data;
         return 1;
     }

@@ -238,6 +238,26 @@ if(BUILD_TESTING)
     target_link_libraries(nv10_tex_tests PRIVATE m)
     add_test(NAME NV10.Textures COMMAND nv10_tex_tests)
 
+    add_executable(nv10_raster_tests nv10_raster_test.c
+        ${PROJECT_SOURCE_DIR}/src/video/nv/nv4/subsystems/nv10_celsius.c
+        ${PROJECT_SOURCE_DIR}/src/video/nv/nv4/subsystems/nv10_xf.c
+    )
+    target_include_directories(nv10_raster_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(nv10_raster_tests PRIVATE m)
+    add_test(NAME NV10.Raster COMMAND nv10_raster_tests)
+
+    # The reference counter (PFIFO) waits for work that reads system memory.
+    add_executable(nv10_ref_tests nv10_ref_test.c)
+    target_include_directories(nv10_ref_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME NV10.ReferenceCounter COMMAND nv10_ref_tests)
+
     # The exact T&L engine against its frozen pre-speed-work copy
     add_executable(nv10_xf_tests nv10_xf_test.c nv10_xf_test_ref.c nv10_xf_test_new.c)
     target_include_directories(nv10_xf_tests PRIVATE

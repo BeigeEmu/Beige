@@ -302,9 +302,12 @@ nv4_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
 /* ------------------------------------------------------------------ */
 /* Surfaces.                                                           */
 /* ------------------------------------------------------------------ */
+/* The width of the surfaces' addresses: 16, 32 and 128 MB (envytools) */
 static uint32_t
 nv4_offset_mask(const nv4_t *nv4)
 {
+    if (nv4->chip == NV4_CHIP_NV10)
+        return 0x07ffffff;
     return (nv4->chip >= NV4_CHIP_TNT2) ? 0x01ffffff : 0x00ffffff;
 }
 

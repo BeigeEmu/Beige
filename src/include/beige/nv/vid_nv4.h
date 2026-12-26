@@ -453,6 +453,7 @@ typedef struct nv10_cvtx_s {
     int   pass;
     int   has_win;     /* win[] holds the engine's exact window position */
     float win[4];      /* x, y, z after the divide and viewport, 1/w */
+    int   edge;        /* the edge from it to the next vertex is a boundary (EDGEFLAG) */
 } nv10_cvtx_t;
 
 /* the current ("immediate") attributes: position, colours, two texture
@@ -519,6 +520,7 @@ typedef struct nv10_cel_s {
     nv10_cvtx_t first;     /* fans and polygons pivot on it */
     nv10_cvtx_t hist[4];   /* the last vertices, by index mod 4 */
     nv10_attr_t cur;
+    int         edge;      /* the current edge flag (EDGEFLAG) */
     int         state;     /* its draw state in the batch, -1: none */
     nv10_xf_t   xf;
 } nv10_cel_t;

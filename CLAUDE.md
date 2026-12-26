@@ -2241,7 +2241,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     NV10.TransformLightingScalar the same without SSE2. Any change to nv10_xf.c must keep both passing.
     Triangles go through the TNT batch (`nv4_3d_cel_triangle()`, cls 56h) with a draw state from
     `nv10_cel_make_state()`: render target from DMA_COLOR/ZETA + offsets, RT_PITCH, RT_FORMAT (1/2 X1R5G5B5,
-    3 R5G6B5, 4/5 X8R8G8B8 -- 21.83 renders D3D's X8R8G8B8 into 4 --, 8 A8R8G8B8), RT_HORIZ/VERT and viewport clip window 0 (window space biased by 2048; the
+    3 R5G6B5, 4/5 X8R8G8B8 -- 21.83 renders D3D's X8R8G8B8 into 4 --, 8 A8R8G8B8), RT_HORIZ/VERT and the eight viewport clip windows (window space biased by 2048; the
     driver's -2047.5 offset makes D3D pixel centres, origin 0); textures 0/1 (swizzled formats, NV10 format 3
     = X1R5G5B5 though rnndb lacks it; DXT, RECT and cube maps below); GL enums mapped to the TNT's D3D codes. Shading:
     `nv10_rc_shade()`, the register combiners (NV_register_combiners: 8 mappings, dot products, mux, scale
@@ -2273,6 +2273,19 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     for D3D's CAMERASPACEPOSITION under hardware T&L, eye-linear S/T/R with a texture matrix that makes r = 0 and
     q = eye z, always with TL_MODE's divide on). A vertex format with fewer than 4 coordinates keeps r; the exact
     path hands the undivided coordinates over in `nv10_xf_out_t.texraw`.
+    Raster state (2026-12-26, branch `gf256-six`): POLYGON_MODE_FRONT/BACK (38Ch/390h: 1B00h point, 1B01h line, 1B02h
+    fill) with EDGEFLAG (CECh; strips and fans draw every edge, a polygon's closing edge comes at its end) in
+    `window_polygon()`, after clipping; polygon offset (enables 330h point, 334h line, 338h fill, FACTOR 384h, UNITS 388h)
+    as OpenGL's factor * slope + units / (depth steps); CULL_FACE 408h drops both faces. BLEND_EQUATION (350h, `blend_eq`)
+    and BLEND_COLOR (34Ch) with the constant factors 8001h-8004h, in the CPU and the GPU kernel. Clip windows 0-7 (2C0h/2E0h,
+    CLIP_MODE 2B4h: 0 inside any, 1 outside all): `nv10_cel_windows()`; a write to window i also sets i+1..7; several
+    windows cut a row into runs (`nv10_win_runs()`), so the kernel sees plain spans. A colour key per texture unit (2ACh/2B0h).
+    `nv4_3d_notify()` (notifies and PFIFO's reference counter, method 50h) submits queued vertices and batches that read
+    system memory. PCRTC_START covers the card's whole memory (64 MB), and 2D surface
+    addresses are 27 bits wide (`nv4_offset_mask()`): the drivers clear the depth buffer, at the top of 64 MB, as a 2D surface.
+    NVIDIA's 21.83 and 71.84 offer no signed texture format for this
+    chip (Direct3D 7's list, Direct3D 9's checks) and no public source names one: none is emulated. Tests: NV10.Raster, NV10.ReferenceCounter;
+    in a guest `Test-Programs\nv10-raster` (the workspace).
     The GPU lane samples RECT and DXT too (2026-11-22, bit-exact): `texel()` in `nv4_pgraph_3d_gpu.comp` hands
     them to `texel10` (`wrap10` = `nv10_wrap` for any size, RECT's linear addressing, `dxt_texel` decoding the one
     texel per fetch in integers as `nv10_dxt_decode`, DXT1 three-colour mode and transparent black included); the

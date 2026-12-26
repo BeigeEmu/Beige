@@ -418,10 +418,9 @@ nv4_3d_place_state(nv4_t *nv4, nv4_3d_batch_t *b, nv4_3d_state_t *s)
                 b->serial = 1;
         }
     }
-    if (b->parallel) {
-        nv4_3d_tex_range(nv4, &s->tex[0], &b->tex_lo, &b->tex_hi, &b->bus_tex);
-        nv4_3d_tex_range(nv4, &s->tex[1], &b->tex_lo, &b->tex_hi, &b->bus_tex);
-    }
+    /* (on one thread too: a notify submits what reads system memory) */
+    nv4_3d_tex_range(nv4, &s->tex[0], &b->tex_lo, &b->tex_hi, &b->bus_tex);
+    nv4_3d_tex_range(nv4, &s->tex[1], &b->tex_lo, &b->tex_hi, &b->bus_tex);
     b->states[b->nstates] = *s;
     return b->nstates++;
 }
@@ -504,7 +503,24 @@ nv10_blend(uint32_t v)
         case 0x0306: return 9;
         case 0x0307: return 10;
         case 0x0308: return 11;
+        case 0x8001: return 12; /* CONSTANT_COLOR */
+        case 0x8002: return 13; /* ONE_MINUS_CONSTANT_COLOR */
+        case 0x8003: return 14; /* CONSTANT_ALPHA */
+        case 0x8004: return 15; /* ONE_MINUS_CONSTANT_ALPHA */
         default:     return 2;
+    }
+}
+
+/* BLEND_EQUATION, in OpenGL's codes */
+static int
+nv10_blend_eq(uint32_t v)
+{
+    switch (v) {
+        case 0x800a: return NV4_BLEND_SUB;
+        case 0x800b: return NV4_BLEND_REVSUB;
+        case 0x8007: return NV4_BLEND_MIN;
+        case 0x8008: return NV4_BLEND_MAX;
+        default:     return NV4_BLEND_ADD; /* 8006h */
     }
 }
 
@@ -718,9 +734,128 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
 static int nv4_3d_find_state(nv4_t *nv4, const nv4_3d_batch_t *b, const nv4_3d_state_t *s);
 static int nv4_3d_place_state(nv4_t *nv4, nv4_3d_batch_t *b, nv4_3d_state_t *s);
 
+/* The eight clip windows (HORIZ 2C0h, VERT 2E0h + 4 * i, in the window
+   space biased by 2048), against the target's rectangle already in cx/cy.
+   Bits 11 and 27 enable the left/top and right/bottom edges; ForceWare
+   71.x fills with only the top edge set (2E0h = 800h). CLIP_MODE (2B4h)
+   0 draws inside any of them, 1 outside all of them. A write to window i
+   sets the windows after it too (nv10_celsius_method), so a driver that
+   knows of one window has eight equal ones. */
+static void
+nv10_cel_windows(nv4_3d_state_t *s, const nv10_cel_t *c)
+{
+    int excl = CR(0x2b4) & 1;
+    int n    = 0;
+
+    for (int i = 0; i < 8; i++) {
+        uint32_t h  = CR(0x2c0 + i * 4), v = CR(0x2e0 + i * 4);
+        int32_t  x0 = (int32_t) (h & 0xfff) - 2048;
+        int32_t  y0 = (int32_t) (v & 0xfff) - 2048;
+        int32_t  x1 = (h & (1u << 27)) ? (int32_t) ((h >> 16) & 0xfff) - 2048 + 1 : s->cx1;
+        int32_t  y1 = (v & (1u << 27)) ? (int32_t) ((v >> 16) & 0xfff) - 2048 + 1 : s->cy1;
+        int      dup = 0;
+
+        /* a window never set has no edges: it leaves nothing out */
+        if (excl && !((h | v) & 0x08000800))
+            continue;
+        x0 = (x0 < s->cx0) ? s->cx0 : x0;
+        y0 = (y0 < s->cy0) ? s->cy0 : y0;
+        x1 = (x1 > s->cx1) ? s->cx1 : x1;
+        y1 = (y1 > s->cy1) ? s->cy1 : y1;
+        if ((x0 >= x1) || (y0 >= y1))
+            continue;
+        for (int k = 0; k < n; k++)
+            dup |= (s->win[k][0] == x0) && (s->win[k][1] == y0) && (s->win[k][2] == x1) && (s->win[k][3] == y1);
+        if (dup)
+            continue;
+        s->win[n][0] = (int16_t) x0;
+        s->win[n][1] = (int16_t) y0;
+        s->win[n][2] = (int16_t) x1;
+        s->win[n][3] = (int16_t) y1;
+        n++;
+    }
+    if (excl) {
+        s->nwin     = n;
+        s->win_excl = n > 0;
+        return;
+    }
+    if (!n) {
+        s->cx1 = s->cx0; /* nothing is inside */
+        s->cy1 = s->cy0;
+        return;
+    }
+    /* the windows' bounds; one window is just that */
+    s->cx0 = s->win[0][0];
+    s->cy0 = s->win[0][1];
+    s->cx1 = s->win[0][2];
+    s->cy1 = s->win[0][3];
+    for (int k = 1; k < n; k++) {
+        s->cx0 = (s->win[k][0] < s->cx0) ? s->win[k][0] : s->cx0;
+        s->cy0 = (s->win[k][1] < s->cy0) ? s->win[k][1] : s->cy0;
+        s->cx1 = (s->win[k][2] > s->cx1) ? s->win[k][2] : s->cx1;
+        s->cy1 = (s->win[k][3] > s->cy1) ? s->win[k][3] : s->cy1;
+    }
+    if (n > 1)
+        s->nwin = n;
+    else
+        memset(s->win, 0, sizeof(s->win));
+}
+
+/* The pixels lo..hi (hi exclusive) of row y the clip windows leave, as at
+   most nine separate runs in out, left to right: overlapping windows
+   draw a pixel once */
+static int
+nv10_win_runs(const nv4_3d_state_t *s, int y, int lo, int hi, int out[9][2])
+{
+    int iv[8][2], n = 0, m = 0, o = 0;
+
+    for (int k = 0; k < s->nwin; k++) {
+        int x0 = s->win[k][0], x1 = s->win[k][2], j;
+
+        if ((y < s->win[k][1]) || (y >= s->win[k][3]))
+            continue;
+        x0 = (x0 < lo) ? lo : x0;
+        x1 = (x1 > hi) ? hi : x1;
+        if (x0 >= x1)
+            continue;
+        for (j = n++; (j > 0) && (iv[j - 1][0] > x0); j--) {
+            iv[j][0] = iv[j - 1][0];
+            iv[j][1] = iv[j - 1][1];
+        }
+        iv[j][0] = x0;
+        iv[j][1] = x1;
+    }
+    for (int k = 0; k < n; k++) {
+        if (m && (iv[k][0] <= iv[m - 1][1])) {
+            if (iv[k][1] > iv[m - 1][1])
+                iv[m - 1][1] = iv[k][1];
+        } else {
+            iv[m][0]   = iv[k][0];
+            iv[m++][1] = iv[k][1];
+        }
+    }
+    if (!s->win_excl) {
+        for (int k = 0; k < m; k++) {
+            out[k][0] = iv[k][0];
+            out[k][1] = iv[k][1];
+        }
+        return m;
+    }
+    for (int k = 0; k <= m; k++) {
+        int x0 = k ? iv[k - 1][1] : lo;
+        int x1 = (k < m) ? iv[k][0] : hi;
+
+        if (x0 < x1) {
+            out[o][0]   = x0;
+            out[o++][1] = x1;
+        }
+    }
+    return o;
+}
+
 /* The draw state for a Celsius primitive, from its methods: the render
    target (DMA_COLOR/ZETA, offsets, RT_PITCH/FORMAT, RT_HORIZ/VERT and the
-   first viewport clip window, in the window space biased by 2048), the
+   viewport clip windows, in the window space biased by 2048), the
    two texture units, the register combiners and the fragment state. */
 static int
 nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
@@ -731,7 +866,6 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
     uint32_t        pitch = CR(0x20c);
     uint32_t        dma, base;
     int             tgt;
-    int32_t         vx0, vx1, vy0, vy1;
 
     if (!c)
         return -1;
@@ -792,9 +926,7 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
         s->z_on    = s->z_pitch || s->swz;
     }
 
-    /* the render target's rectangle and the first clip window. Bits 11
-       and 27 enable its left/top and right/bottom edges; ForceWare 71.x
-       fills with only the top edge set (2E0h = 800h) */
+    /* the render target's rectangle, then the clip windows */
     s->cx0 = CR(0x200) & 0xffff;
     s->cx1 = s->cx0 + (int32_t) (CR(0x200) >> 16);
     s->cy0 = CR(0x204) & 0xffff;
@@ -806,20 +938,6 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
         s->cx1 = 4096;
     if (!(CR(0x204) >> 16))
         s->cy1 = 4096;
-    vx0    = (int32_t) (CR(0x2c0) & 0xfff) - 2048;
-    vx1    = (int32_t) ((CR(0x2c0) >> 16) & 0xfff) - 2048 + 1;
-    vy0    = (int32_t) (CR(0x2e0) & 0xfff) - 2048;
-    vy1    = (int32_t) ((CR(0x2e0) >> 16) & 0xfff) - 2048 + 1;
-    if (CR(0x2c0) || CR(0x2e0)) {
-        if (vx0 > s->cx0)
-            s->cx0 = vx0;
-        if ((CR(0x2c0) & (1u << 27)) && (vx1 < s->cx1))
-            s->cx1 = vx1;
-        if (vy0 > s->cy0)
-            s->cy0 = vy0;
-        if ((CR(0x2e0) & (1u << 27)) && (vy1 < s->cy1))
-            s->cy1 = vy1;
-    }
     if (s->cx0 < 0)
         s->cx0 = 0;
     if (s->cy0 < 0)
@@ -835,22 +953,19 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
         s->cx1 = 4096;
     if (s->cy1 > 4096)
         s->cy1 = 4096;
+    nv10_cel_windows(s, c);
     s->origin = 0.0f; /* D3D pixel centres: the driver's window offset is 2048 - 0.5 */
 
     nv10_cel_tex(nv4, c, 0, &s->tex[0]);
     nv10_cel_tex(nv4, c, 1, &s->tex[1]);
 
     /* TEX_ENABLE 3:0 = 3: texels equal to the unit's key (2ACh, 2B0h) are
-       not drawn (Direct3D's COLORKEYENABLE; ForceWare 53.04). The state
-       has one key: with a key on both units, unit 1's counts only if it
-       is the same */
-    s->color_key = CR(0x2ac);
+       not drawn (Direct3D's COLORKEYENABLE; ForceWare 53.04) */
     for (int i = 0; i < 2; i++) {
         if (((CR(0x228 + i * 4) & 0xf) != 3) || s->tex[i].dxt)
             continue;
-        if (!i || !s->tex[0].ckey)
-            s->color_key = CR(0x2ac + i * 4);
-        s->tex[i].ckey = (s->color_key == CR(0x2ac + i * 4));
+        s->color_key[i] = CR(0x2ac + i * 4);
+        s->tex[i].ckey  = 1;
     }
 
     for (int i = 0; i < 2; i++) {
@@ -875,6 +990,10 @@ nv10_cel_make_state(nv4_t *nv4, nv4_3d_batch_t *b, const nv10_cel_t *c)
     s->ablend = !!CR(0x304);
     s->sblend = nv10_blend(CR(0x344));
     s->dblend = nv10_blend(CR(0x348));
+    if (s->ablend) {
+        s->blend_eq    = nv10_blend_eq(CR(0x350));
+        s->blend_color = CR(0x34c); /* A8R8G8B8 */
+    }
     s->atest  = !!CR(0x300);
     s->afunc  = nv10_cmp(CR(0x33c));
     s->aref   = CR(0x340) & 0xff;
@@ -995,7 +1114,7 @@ nv4_3d_make_state(nv4_t *nv4, nv4_3d_batch_t *b, int cls, const nv4_d3d_t *d)
         nv4_3d_tex_setup(nv4, &s->tex[0], d->format[0], d->filter[0], d->offset[0], 0);
         s->texblend = bl & 0xf;
     }
-    s->color_key = d->color_key;
+    s->color_key[0] = s->color_key[1] = d->color_key;
 
     s->flat      = ((bl >> 6) & 3) == 1;
     s->persp     = (bl >> 8) & 0xf;
@@ -1678,8 +1797,9 @@ nv4_cmp(int func, uint32_t a, uint32_t ref)
     }
 }
 
+/* <c>: the constant colour's channel, <ca> its alpha */
 static int
-nv4_blend_factor(int f, int c, int sa, int da, int sc, int dc, int is_alpha)
+nv4_blend_factor(int f, int c, int ca, int sa, int da, int sc, int dc, int is_alpha)
 {
     switch (f) {
         case 1:
@@ -1702,9 +1822,34 @@ nv4_blend_factor(int f, int c, int sa, int da, int sc, int dc, int is_alpha)
             return 255 - dc;
         case 11:
             return is_alpha ? 255 : ((sa < 255 - da) ? sa : 255 - da);
+        case 12:
+            return c;
+        case 13:
+            return 255 - c;
+        case 14:
+            return ca;
+        case 15:
+            return 255 - ca;
         default:
-            (void) c;
             return 255;
+    }
+}
+
+/* One channel through the blend equation */
+static int
+nv4_blend_channel(int eq, int s, int sf, int d, int df)
+{
+    switch (eq) {
+        case NV4_BLEND_SUB:
+            return clamp255(mul8(s, sf) - mul8(d, df));
+        case NV4_BLEND_REVSUB:
+            return clamp255(mul8(d, df) - mul8(s, sf));
+        case NV4_BLEND_MIN:
+            return (s < d) ? s : d;
+        case NV4_BLEND_MAX:
+            return (s > d) ? s : d;
+        default:
+            return clamp255(mul8(s, sf) + mul8(d, df));
     }
 }
 
@@ -2233,7 +2378,7 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
                 float v   = at[av] * iq;
                 float lod = nv4_lod(t, au, av, s->persp ? at[AT_Q] : 1.0f, at[au], at[av], tx->wlog, tx->hlog);
 
-                src[5 + n] = rgba(nv4_sample(nv4, tx, &tc[n], u, v, lod, s->color_key, &killed));
+                src[5 + n] = rgba(nv4_sample(nv4, tx, &tc[n], u, v, lod, s->color_key[n], &killed));
             }
         }
         if (killed)
@@ -2334,19 +2479,20 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
                 dst = nv4_unpack_color(s, old);
             }
             if (s->ablend) {
-                int sfr = nv4_blend_factor(s->sblend, 0, out.a, dst.a, out.r, dst.r, 0);
-                int sfg = nv4_blend_factor(s->sblend, 0, out.a, dst.a, out.g, dst.g, 0);
-                int sfb = nv4_blend_factor(s->sblend, 0, out.a, dst.a, out.b, dst.b, 0);
-                int sfa = nv4_blend_factor(s->sblend, 0, out.a, dst.a, out.a, dst.a, 1);
-                int dfr = nv4_blend_factor(s->dblend, 0, out.a, dst.a, out.r, dst.r, 0);
-                int dfg = nv4_blend_factor(s->dblend, 0, out.a, dst.a, out.g, dst.g, 0);
-                int dfb = nv4_blend_factor(s->dblend, 0, out.a, dst.a, out.b, dst.b, 0);
-                int dfa = nv4_blend_factor(s->dblend, 0, out.a, dst.a, out.a, dst.a, 1);
+                rgba_t k = rgba(s->blend_color);
+                int sfr = nv4_blend_factor(s->sblend, k.r, k.a, out.a, dst.a, out.r, dst.r, 0);
+                int sfg = nv4_blend_factor(s->sblend, k.g, k.a, out.a, dst.a, out.g, dst.g, 0);
+                int sfb = nv4_blend_factor(s->sblend, k.b, k.a, out.a, dst.a, out.b, dst.b, 0);
+                int sfa = nv4_blend_factor(s->sblend, k.a, k.a, out.a, dst.a, out.a, dst.a, 1);
+                int dfr = nv4_blend_factor(s->dblend, k.r, k.a, out.a, dst.a, out.r, dst.r, 0);
+                int dfg = nv4_blend_factor(s->dblend, k.g, k.a, out.a, dst.a, out.g, dst.g, 0);
+                int dfb = nv4_blend_factor(s->dblend, k.b, k.a, out.a, dst.a, out.b, dst.b, 0);
+                int dfa = nv4_blend_factor(s->dblend, k.a, k.a, out.a, dst.a, out.a, dst.a, 1);
 
-                out.r = clamp255(mul8(out.r, sfr) + mul8(dst.r, dfr));
-                out.g = clamp255(mul8(out.g, sfg) + mul8(dst.g, dfg));
-                out.b = clamp255(mul8(out.b, sfb) + mul8(dst.b, dfb));
-                out.a = clamp255(mul8(out.a, sfa) + mul8(dst.a, dfa));
+                out.r = nv4_blend_channel(s->blend_eq, out.r, sfr, dst.r, dfr);
+                out.g = nv4_blend_channel(s->blend_eq, out.g, sfg, dst.g, dfg);
+                out.b = nv4_blend_channel(s->blend_eq, out.b, sfb, dst.b, dfb);
+                out.a = nv4_blend_channel(s->blend_eq, out.a, sfa, dst.a, dfa);
             }
             if (!s->wr_r)
                 out.r = dst.r;
@@ -2942,6 +3088,9 @@ nv4_3d_gpu_wait(nv4_t *nv4, int cause, uint32_t lo, uint32_t hi)
 void
 nv4_3d_notify(nv4_t *nv4)
 {
+    /* vertices still queued for T&L may use such a texture too */
+    if (nv4->tlq)
+        nv10_tl_drain(nv4);
     if (nv4->batch3d && nv4->batch3d->bus_tex)
         nv4_3d_flush(nv4);
 }
@@ -3007,6 +3156,7 @@ nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2)
     int32_t              ymin, ymax;
     int                  off16;
     uint64_t             px = 0;
+    int                  runs[9][2], nruns;
     struct {
         int64_t k, c, dc, q, rem, dq, dr, den;
         int     lower;
@@ -3043,7 +3193,7 @@ nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2)
     if ((s->cull == 3) && (area < 0))
         return;
 
-    if ((b->ntris >= B3D_TRIS) || (b->nspans + 4096 > B3D_SPANS)) {
+    if ((b->ntris >= B3D_TRIS) || (b->nspans + 4096 * (s->nwin ? 9 : 1) > B3D_SPANS)) {
         /* the state must survive the flush */
         nv4_3d_flush(nv4);
         d->state = nv4_3d_make_state(nv4, b, cls, d);
@@ -3170,14 +3320,23 @@ nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2)
             hi = s->cx1 - 1;
         if (lo > hi)
             continue;
-        if (b->nspans >= B3D_SPANS)
+        nruns = 1;
+        if (s->nwin)
+            nruns = nv10_win_runs(s, y, (int) lo, (int) hi + 1, runs);
+        else {
+            runs[0][0] = (int) lo;
+            runs[0][1] = (int) hi + 1;
+        }
+        if (b->nspans + nruns > B3D_SPANS)
             break;
-        b->spans[b->nspans].y   = (int16_t) y;
-        b->spans[b->nspans].x0  = (int16_t) lo;
-        b->spans[b->nspans].x1  = (int16_t) (hi + 1);
-        b->spans[b->nspans].tri = (uint16_t) b->ntris;
-        b->nspans++;
-        px += (uint64_t) (hi + 1 - lo);
+        for (int k = 0; k < nruns; k++) {
+            b->spans[b->nspans].y   = (int16_t) y;
+            b->spans[b->nspans].x0  = (int16_t) runs[k][0];
+            b->spans[b->nspans].x1  = (int16_t) runs[k][1];
+            b->spans[b->nspans].tri = (uint16_t) b->ntris;
+            b->nspans++;
+            px += (uint64_t) (runs[k][1] - runs[k][0]);
+        }
     }
     /* engine time: the twin pipelines draw two single-textured pixels
        a clock, or work as one on a pixel with two textures (counted

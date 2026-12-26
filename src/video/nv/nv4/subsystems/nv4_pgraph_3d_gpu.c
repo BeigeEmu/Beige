@@ -147,10 +147,11 @@ typedef struct {
     uint32_t      col_base, z_base, col_pitch, z_pitch, col_lim, z_lim;
     int32_t       col_fmt, bpp, z_on, dx6;
     float         origin;
-    uint32_t      color_key;
+    uint32_t      color_key0, color_key1;
     int32_t       texblend;
     uint32_t      comb_a0, comb_a1, comb_c0, comb_c1, factor;
-    int32_t       flat, persp, spec, fog, ablend, sblend, dblend;
+    int32_t       flat, persp, spec, fog, ablend, sblend, dblend, blend_eq;
+    uint32_t      blend_color;
     uint32_t      fog_color;
     int32_t       atest, afunc, aref, zen, zfunc, zwrite, zfloat, dither;
     int32_t       wr_a, wr_r, wr_g, wr_b;
@@ -173,7 +174,7 @@ typedef struct {
 } nv4_gpu_row_t;
 
 _Static_assert(sizeof(nv4_gpu_tex_t) == 36 * 4, "nv4_gpu_tex_t layout");
-_Static_assert(sizeof(nv4_gpu_state_t) == 137 * 4, "nv4_gpu_state_t layout");
+_Static_assert(sizeof(nv4_gpu_state_t) == 140 * 4, "nv4_gpu_state_t layout");
 /* the kernel's triangle record: nv4_3d_tri_t's attributes, the NV10
    cube-map coordinates (AT_RT0/AT_RT1) included */
 typedef struct {
@@ -653,7 +654,8 @@ gpu_pack_state(nv4_gpu_state_t *o, const nv4_3d_state_t *s)
     o->z_on      = s->z_on;
     o->dx6       = s->dx6;
     o->origin    = s->origin;
-    o->color_key = s->color_key;
+    o->color_key0 = s->color_key[0];
+    o->color_key1 = s->color_key[1];
     o->texblend  = s->texblend;
     o->comb_a0   = s->comb_a[0];
     o->comb_a1   = s->comb_a[1];
@@ -667,6 +669,8 @@ gpu_pack_state(nv4_gpu_state_t *o, const nv4_3d_state_t *s)
     o->ablend    = s->ablend;
     o->sblend    = s->sblend;
     o->dblend    = s->dblend;
+    o->blend_eq    = s->blend_eq;
+    o->blend_color = s->blend_color;
     o->fog_color = s->fog_color;
     o->atest     = s->atest;
     o->afunc     = s->afunc;

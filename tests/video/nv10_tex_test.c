@@ -589,7 +589,12 @@ test_state(void)
     nv4_3d_state_t *s;
     int             i;
 
+#undef CW
 #define CW(m, v) (cel->r[(m) >> 2] = (v))
+/* a clip window's method sets the windows after it too */
+#define CWIN(m, v)                 \
+    for (int k = 0; k < 8; k++)    \
+    CW((m) + k * 4, (v))
     CW(0x184, 1);
     CW(0x188, 1);
     CW(0x194, 1);
@@ -598,22 +603,22 @@ test_state(void)
     CW(0x208, 0x103);
     CW(0x20c, 0x02000200);
     /* 71.84's DirectDraw fill: no bottom edge (bit 27 of 2E0h clear) */
-    CW(0x2c0, 0x08ff0800);
-    CW(0x2e0, 0x00000800);
+    CWIN(0x2c0, 0x08ff0800);
+    CWIN(0x2e0, 0x00000800);
     i = nv10_cel_make_state(nv4, b, cel);
     CHECK(i >= 0);
     s = &b->states[i];
     CHECK((s->cx0 == 0) && (s->cx1 == 256) && (s->cy0 == 0) && (s->cy1 == 256));
     /* an enabled edge still clips */
-    CW(0x2e0, 0x08630810);
+    CWIN(0x2e0, 0x08630810);
     s = &b->states[nv10_cel_make_state(nv4, b, cel)];
     CHECK((s->cy0 == 16) && (s->cy1 == 100));
     /* 71.89's OpenGL in Windows 2000: 200h and 204h 0, the clip window set */
     CW(0x200, 0);
     CW(0x204, 0);
     CW(0x20c, 0x06000600);
-    CW(0x2c0, 0x0a070800);
-    CW(0x2e0, 0x08ff0800);
+    CWIN(0x2c0, 0x0a070800);
+    CWIN(0x2e0, 0x08ff0800);
     s = &b->states[nv10_cel_make_state(nv4, b, cel)];
     CHECK((s->cx0 == 0) && (s->cx1 == 520) && (s->cy0 == 0) && (s->cy1 == 256));
     CHECK(!s->tex[0].ckey && !s->tex[1].ckey);
@@ -626,12 +631,12 @@ test_state(void)
     CW(0x2b0, 0x1234);
     s = &b->states[nv10_cel_make_state(nv4, b, cel)];
     CHECK(s->tex[0].ckey && !s->tex[1].ckey);
-    CHECK_EQ(s->color_key, 0xf81f);
+    CHECK_EQ(s->color_key[0], 0xf81f);
     CW(0x228, 0x40000000);
     CW(0x22c, 0x40000003);
     s = &b->states[nv10_cel_make_state(nv4, b, cel)];
     CHECK(!s->tex[0].ckey && s->tex[1].ckey);
-    CHECK_EQ(s->color_key, 0x1234);
+    CHECK_EQ(s->color_key[1], 0x1234);
 #undef CW
     free(cel);
 }

@@ -1097,6 +1097,68 @@ test_nv10_wbuf(void)
     }
 }
 
+/* Every blend equation with constant-colour factors, over each other;
+   overlapping clip windows, inclusive and exclusive; a different colour
+   key on each unit */
+static void
+test_nv10_raster(void)
+{
+    static const uint32_t eqs[5] = { 0x8006, 0x800a, 0x800b, 0x8007, 0x8008 };
+    static const uint32_t fac[6] = { 0x8001, 0x8002, 0x8003, 0x8004, 0x302, 1 };
+
+    fill_vram();
+    cel_setup(0);
+    CW(0x288, 0x04); /* the primary colour, its alpha */
+    CW(0x28c, 0x14 << 8);
+    CW(0x304, 1);
+    for (int i = 0; i < 30; i++) {
+        CW(0x350, eqs[i % 5]);
+        CW(0x344, fac[i % 6]);
+        CW(0x348, fac[(i / 5 + i) % 6]);
+        CW(0x34c, 0x80402010u * (uint32_t) (i * 2 + 1));
+        cel->state = -1;
+        cel_quad((float) (i * 3), (float) i, (float) (i * 3 + 40), (float) (i + 34), 1.0f, 0.7f, 0, 0, 1, 1, NULL,
+                 0x9f3377bbu * (uint32_t) (i * 2 + 1), 0x40e09020);
+    }
+    cel_flush("NV10 blend equations");
+
+    fill_vram();
+    cel_setup(0);
+    CW(0x288, 0x04);
+    CW(0x304, 1);
+    CW(0x344, 1);
+    CW(0x348, 1);
+    for (int excl = 0; excl < 2; excl++) {
+        CW(0x2b4, excl);
+        for (int i = 0; i < 8; i++) {
+            uint32_t x0 = 2048 + 5 + (uint32_t) i * 11, y0 = 2048 + (uint32_t) ((i * 23) % 40);
+
+            CW(0x2c0 + i * 4, ((x0 + 25) << 16) | x0);
+            CW(0x2e0 + i * 4, ((y0 + 17) << 16) | y0);
+        }
+        cel->state = -1;
+        cel_quad(0, 0, 128, 64, 1.0f, 1.0f, 0, 0, 1, 1, NULL, 0x20202020, 0x10203040);
+    }
+    cel_flush("NV10 clip windows");
+
+    fill_vram();
+    cel_setup(0);
+    for (uint32_t a = 0; a < 256; a += 4) {
+        uint32_t t0 = (a & 4) ? 0xff112233 : 0xffff00ff, t1 = (a & 8) ? 0x80445566 : 0xff00ff00;
+
+        memcpy(nv4->svga.vram + 0x40000 + a, &t0, 4);
+        memcpy(nv4->svga.vram + 0x41000 + a, &t1, 4);
+    }
+    cel_tex(0, tfmt(NV10_A8R8G8B8, 0, 1, 3, 3, 1, 1), 0x40000, 1, 1, 0, 0, 0);
+    cel_tex(1, tfmt(NV10_A8R8G8B8, 0, 1, 3, 3, 1, 1), 0x41000, 1, 1, 0, 0, 0);
+    CW(0x228, cel->r[0x228 >> 2] | 3);
+    CW(0x22c, cel->r[0x22c >> 2] | 3);
+    CW(0x2ac, 0xffff00ff);
+    CW(0x2b0, 0xff00ff00);
+    cel_quad(0, 0, 128, 64, 1.0f, 0.6f, 0, 0, 2, 2, NULL, 0xff808080, 0xffc0c0c0);
+    cel_flush("NV10 two colour keys");
+}
+
 static void
 test_nv10(void)
 {
@@ -1108,6 +1170,7 @@ test_nv10(void)
     test_nv10_cube_mixed();
     test_nv10_index8();
     test_nv10_wbuf();
+    test_nv10_raster();
     printf("NV10 textures on the lane: %d triangles' states drawn\n", cel_states);
     free(cel);
 }

@@ -38,8 +38,9 @@
  *          rational-function specular of MATERIAL_SHININESS), texgen and
  *          fog. Arithmetic is plain float, not the chip's reduced-precision
  *          lighting floats. Primitives are clipped against w, the near
- *          plane and a guard band. Points, lines, vertex blending
- *          (weights) and spot falloff are not done.
+ *          plane and a guard band. Polygons are filled, or drawn as lines
+ *          or points (POLYGON_MODE), with the polygon offset. Smoothed
+ *          points and lines and stipples are not done.
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
@@ -656,6 +657,7 @@ lerp_v(const nv10_cvtx_t *a, const nv10_cvtx_t *b, float t, nv10_cvtx_t *o)
             o->tex[u][i] = a->tex[u][i] + (b->tex[u][i] - a->tex[u][i]) * t;
     o->pass    = (a->pass == 2) ? 2 : 0;
     o->has_win = 0;
+    o->edge    = 1;
 }
 
 static uint32_t
@@ -805,76 +807,6 @@ flat_colours(nv10_cvtx_t *v, const nv10_cvtx_t *pv)
     memcpy(v->col1, pv->col1, sizeof(v->col1));
 }
 
-static void
-triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *d,
-         const nv10_cvtx_t *pv)
-{
-    nv10_cvtx_t   buf[2][16];
-    nv10_cvtx_t   fa, fb, fd;
-    int           n = 3, cur = 0;
-    nv4_d3d_vtx_t w0, w1, w2;
-
-    if (pv && flat_from(c)) {
-        fa = *a;
-        fb = *b;
-        fd = *d;
-        flat_colours(&fa, pv);
-        flat_colours(&fb, pv);
-        flat_colours(&fd, pv);
-        a = &fa;
-        b = &fb;
-        d = &fd;
-    }
-
-    if (a->pass || b->pass || d->pass) {
-        if (pass_inside(a) && pass_inside(b) && pass_inside(d)) {
-            to_window(c, a, &w0);
-            to_window(c, b, &w1);
-            to_window(c, d, &w2);
-            nv4_3d_cel_triangle(nv4, chid, c, &w0, &w1, &w2);
-            return;
-        }
-        /* the chip clips passed-through vertices too, in the space their
-           1/w gives them: behind the eye (1/w <= 0), z outside 0-1 */
-        pass_homogeneous(a, &buf[0][0]);
-        pass_homogeneous(b, &buf[0][1]);
-        pass_homogeneous(d, &buf[0][2]);
-    } else {
-        buf[0][0] = *a;
-        buf[0][1] = *b;
-        buf[0][2] = *d;
-    }
-    for (int p = 0; p < NCLIP; p++) {
-        int out = 0, m = 0;
-
-        for (int i = 0; i < n; i++)
-            out |= vtx_dist(c, &buf[cur][i], p) < 0.0f;
-        if (!out)
-            continue;
-        for (int i = 0; i < n; i++) {
-            const nv10_cvtx_t *v0 = &buf[cur][i];
-            const nv10_cvtx_t *v1 = &buf[cur][(i + 1) % n];
-            float              d0 = vtx_dist(c, v0, p);
-            float              d1 = vtx_dist(c, v1, p);
-
-            if ((d0 >= 0.0f) && (m < 16))
-                buf[cur ^ 1][m++] = *v0;
-            if (((d0 >= 0.0f) != (d1 >= 0.0f)) && (m < 16))
-                lerp_v(v0, v1, d0 / (d0 - d1), &buf[cur ^ 1][m++]);
-        }
-        cur ^= 1;
-        n = m;
-        if (n < 3)
-            return;
-    }
-    to_window(c, &buf[cur][0], &w0);
-    for (int i = 1; i + 1 < n; i++) {
-        to_window(c, &buf[cur][i], &w1);
-        to_window(c, &buf[cur][i + 1], &w2);
-        nv4_3d_cel_triangle(nv4, chid, c, &w0, &w1, &w2);
-    }
-}
-
 /* Points and lines, drawn as screen-aligned quads (POINT_SIZE 3ECh and
    LINE_WIDTH 380h in eighths of a pixel, as Mesa's driver writes them;
    smoothing and stipples are not done). Their quads are never culled:
@@ -904,38 +836,20 @@ cel_cull(const nv10_cel_t *c)
     return 0;
 }
 
-/* a point or line end behind the eye is dropped (no clipping) */
-static int
-cel_visible(const nv10_cel_t *c, const nv10_cvtx_t *v)
-{
-    return v->pass || ((v->c[3] > 1e-6f) && (plane_dist(c, v, 1) >= 0.0f));
-}
-
+/* a point (no <wb>) or line between window vertices */
 static void
-point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *pv)
+window_point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv4_d3d_vtx_t *wa, const nv4_d3d_vtx_t *wb)
 {
-    nv4_d3d_vtx_t wa, wb, q[4];
-    nv10_cvtx_t   fa, fb;
+    nv4_d3d_vtx_t q[4];
     float         hw, ox[4], oy[4];
+    int           cull = cel_cull(c);
 
-    if (pv && b && flat_from(c)) {
-        fa = *a;
-        fb = *b;
-        flat_colours(&fa, pv);
-        flat_colours(&fb, pv);
-        a = &fa;
-        b = &fb;
-    }
-
-    if (!cel_visible(c, a) || (b && !cel_visible(c, b)))
-        return;
-    to_window(c, a, &wa);
-    if (!b) {
+    if (!wb) {
         hw = (CR(0x3ec) & 0x1ff) / 16.0f;
         if (hw < 0.5f)
             hw = 0.5f;
         for (int i = 0; i < 4; i++)
-            q[i] = wa;
+            q[i] = *wa;
         ox[0] = -hw;
         oy[0] = -hw;
         ox[1] = hw;
@@ -947,21 +861,20 @@ point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10
     } else {
         float dx, dy, len, nx, ny;
 
-        to_window(c, b, &wb);
         hw = (CR(0x380) & 0x1ff) / 16.0f;
         if (hw < 0.5f)
             hw = 0.5f;
-        dx  = wb.sx - wa.sx;
-        dy  = wb.sy - wa.sy;
+        dx  = wb->sx - wa->sx;
+        dy  = wb->sy - wa->sy;
         len = sqrtf(dx * dx + dy * dy);
         if (len < 1e-6f)
             return;
         nx    = -dy / len * hw;
         ny    = dx / len * hw;
-        q[0]  = wa;
-        q[1]  = wb;
-        q[2]  = wb;
-        q[3]  = wa;
+        q[0]  = *wa;
+        q[1]  = *wb;
+        q[2]  = *wb;
+        q[3]  = *wa;
         ox[0] = nx;
         oy[0] = ny;
         ox[1] = nx;
@@ -975,17 +888,208 @@ point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10
         q[i].sx += ox[i];
         q[i].sy += oy[i];
     }
-    {
+    cel_tri_nocull(nv4, chid, c, cull, &q[0], &q[1], &q[2]);
+    cel_tri_nocull(nv4, chid, c, cull, &q[0], &q[2], &q[3]);
+}
+
+/* POLYGON_MODE_FRONT / BACK (38Ch, 390h): a face drawn as points (1B00h)
+   or lines (1B01h) rather than filled (1B02h) */
+static int
+mode_outlines(uint32_t m)
+{
+    return (m == 0x1b00) || (m == 0x1b01);
+}
+
+static int
+cel_outlines(const nv10_cel_t *c)
+{
+    return mode_outlines(CR(0x38c)) || mode_outlines(CR(0x390));
+}
+
+#define EDGE_LAST 8 /* triangle()'s <edges>: only the edge, never a fill */
+
+/* A clipped polygon in window coordinates, <n> vertices: filled, or its
+   boundary edges (<edge>: the edge from vertex i to the next is one) or
+   the vertices they start at, as its face's mode says. The polygon offset
+   (enables 330h point, 334h line, 338h fill; FACTOR 384h, UNITS 388h) is
+   OpenGL's: factor * m + units * r on every depth, m the larger of the
+   polygon's depth slopes in x and y, r one step of the depth buffer. */
+static void
+window_polygon(nv4_t *nv4, int chid, nv10_cel_t *c, nv4_d3d_vtx_t *w, const uint8_t *edge, int n, int fill)
+{
+    int   outlines = cel_outlines(c);
+    int   offsets  = CR(0x330) || CR(0x334) || CR(0x338);
+    float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+    int   mode = 0x1b02;
+
+    if (outlines || offsets) {
+        /* the plane's normal, the triangles' summed; nz is twice the
+           area, positive when clockwise on screen (y grows down) */
+        for (int i = 1; i + 1 < n; i++) {
+            float x1 = w[i].sx - w[0].sx, y1 = w[i].sy - w[0].sy, z1 = w[i].sz - w[0].sz;
+            float x2 = w[i + 1].sx - w[0].sx, y2 = w[i + 1].sy - w[0].sy, z2 = w[i + 1].sz - w[0].sz;
+
+            nx += y1 * z2 - z1 * y2;
+            ny += z1 * x2 - x1 * z2;
+            nz += x1 * y2 - x2 * y1;
+        }
+        if (outlines) {
+            int front = (CR(0x3a0) != 0x901) ? (nz > 0.0f) : (nz < 0.0f);
+
+            mode = CR(front ? 0x38c : 0x390);
+        }
+        if (CR((mode == 0x1b00) ? 0x330 : ((mode == 0x1b01) ? 0x334 : 0x338)) && (nz != 0.0f)) {
+            int   z16 = ((CR(0x208) & 0xf) >= 1) && ((CR(0x208) & 0xf) <= 3);
+            float mx = fabsf(nx / nz), my = fabsf(ny / nz);
+            float off = CF(0x384) * ((mx > my) ? mx : my) + CF(0x388) / (z16 ? 65535.0f : 16777215.0f);
+
+            for (int i = 0; i < n; i++)
+                w[i].sz += off;
+        }
+    }
+    if (mode_outlines(mode)) {
         int cull = cel_cull(c);
 
-        cel_tri_nocull(nv4, chid, c, cull, &q[0], &q[1], &q[2]);
-        cel_tri_nocull(nv4, chid, c, cull, &q[0], &q[2], &q[3]);
+        if (((cull == 2) && (nz > 0.0f)) || ((cull == 3) && (nz < 0.0f)))
+            return;
+        /* flat: the colours the filled polygon would have */
+        if (CR(0x37c) == 0x1d00)
+            for (int i = 1; i < n; i++) {
+                w[i].color    = w[0].color;
+                w[i].specular = (w[i].specular & 0xff000000) | (w[0].specular & 0xffffff);
+            }
+        for (int i = 0; i < n; i++)
+            if (edge[i])
+                window_point_line(nv4, chid, c, &w[i], (mode == 0x1b01) ? &w[(i + 1) % n] : NULL);
+        return;
     }
+    for (int i = 1; fill && (i + 1 < n); i++)
+        nv4_3d_cel_triangle(nv4, chid, c, &w[0], &w[i], &w[i + 1]);
+}
+
+/* A triangle of a primitive; <edges>: which of its edges a-b, b-d and
+   d-a (bits 0-2) are the primitive's own, not a quad's or a polygon's
+   inner ones */
+static void
+triangle(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *d,
+         const nv10_cvtx_t *pv, int edges)
+{
+    nv10_cvtx_t   buf[2][16];
+    nv10_cvtx_t   fa, fb, fd;
+    int           n = 3, cur = 0;
+    nv4_d3d_vtx_t w[16];
+    uint8_t       edge[16];
+
+    if (CR(0x308) && (CR(0x39c) == 0x408)) /* FRONT_AND_BACK culled */
+        return;
+
+    if (pv && flat_from(c)) {
+        fa = *a;
+        fb = *b;
+        fd = *d;
+        flat_colours(&fa, pv);
+        flat_colours(&fb, pv);
+        flat_colours(&fd, pv);
+        a = &fa;
+        b = &fb;
+        d = &fd;
+    }
+
+    if (a->pass || b->pass || d->pass) {
+        if (pass_inside(a) && pass_inside(b) && pass_inside(d)) {
+            to_window(c, a, &w[0]);
+            to_window(c, b, &w[1]);
+            to_window(c, d, &w[2]);
+            for (int i = 0; i < 3; i++)
+                edge[i] = (edges >> i) & 1;
+            window_polygon(nv4, chid, c, w, edge, 3, !(edges & EDGE_LAST));
+            return;
+        }
+        /* the chip clips passed-through vertices too, in the space their
+           1/w gives them: behind the eye (1/w <= 0), z outside 0-1 */
+        pass_homogeneous(a, &buf[0][0]);
+        pass_homogeneous(b, &buf[0][1]);
+        pass_homogeneous(d, &buf[0][2]);
+    } else {
+        buf[0][0] = *a;
+        buf[0][1] = *b;
+        buf[0][2] = *d;
+    }
+    for (int i = 0; i < 3; i++)
+        buf[0][i].edge = (edges >> i) & 1;
+    for (int p = 0; p < NCLIP; p++) {
+        int out = 0, m = 0;
+
+        for (int i = 0; i < n; i++)
+            out |= vtx_dist(c, &buf[cur][i], p) < 0.0f;
+        if (!out)
+            continue;
+        for (int i = 0; i < n; i++) {
+            const nv10_cvtx_t *v0 = &buf[cur][i];
+            const nv10_cvtx_t *v1 = &buf[cur][(i + 1) % n];
+            float              d0 = vtx_dist(c, v0, p);
+            float              d1 = vtx_dist(c, v1, p);
+
+            if ((d0 >= 0.0f) && (m < 16))
+                buf[cur ^ 1][m++] = *v0;
+            if (((d0 >= 0.0f) != (d1 >= 0.0f)) && (m < 16)) {
+                /* the edge along the clip plane is a boundary; coming
+                   back in, the rest of the edge is as it was */
+                lerp_v(v0, v1, d0 / (d0 - d1), &buf[cur ^ 1][m]);
+                if (d0 < 0.0f)
+                    buf[cur ^ 1][m].edge = v0->edge;
+                m++;
+            }
+        }
+        cur ^= 1;
+        n = m;
+        if (n < 3)
+            return;
+    }
+    for (int i = 0; i < n; i++) {
+        to_window(c, &buf[cur][i], &w[i]);
+        edge[i] = (uint8_t) buf[cur][i].edge;
+    }
+    window_polygon(nv4, chid, c, w, edge, n, !(edges & EDGE_LAST));
+}
+
+/* a point or line end behind the eye is dropped (no clipping) */
+static int
+cel_visible(const nv10_cel_t *c, const nv10_cvtx_t *v)
+{
+    return v->pass || ((v->c[3] > 1e-6f) && (plane_dist(c, v, 1) >= 0.0f));
+}
+
+static void
+point_line(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *a, const nv10_cvtx_t *b, const nv10_cvtx_t *pv)
+{
+    nv4_d3d_vtx_t wa, wb;
+    nv10_cvtx_t   fa, fb;
+
+    if (pv && b && flat_from(c)) {
+        fa = *a;
+        fb = *b;
+        flat_colours(&fa, pv);
+        flat_colours(&fb, pv);
+        a = &fa;
+        b = &fb;
+    }
+
+    if (!cel_visible(c, a) || (b && !cel_visible(c, b)))
+        return;
+    to_window(c, a, &wa);
+    if (b)
+        to_window(c, b, &wb);
+    window_point_line(nv4, chid, c, &wa, b ? &wb : NULL);
 }
 
 /* ------------------------------------------------------------------ */
 /* Primitive assembly.                                                 */
 /* ------------------------------------------------------------------ */
+/* a triangle's edges from the edge flags (separate triangles, quads and
+   polygons have them; strips and fans draw every edge) */
+#define EDGES(ab, bd, da) (((ab) ? 1 : 0) | ((bd) ? 2 : 0) | ((da) ? 4 : 0))
+
 /* Primitive assembly of one vertex out of the engine */
 static void
 assemble(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *vin)
@@ -1000,34 +1104,39 @@ assemble(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_cvtx_t *vin)
     switch (c->prim) {
         case PRIM_TRIANGLES:
             if ((n % 3) == 2)
-                triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v, &v);
+                triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v, &v,
+                         EDGES(c->hist[(n - 2) & 3].edge, c->hist[(n - 1) & 3].edge, v.edge));
             break;
         case PRIM_TRIANGLE_STRIP:
             if (n >= 2) {
                 if (n & 1)
-                    triangle(nv4, chid, c, &c->hist[(n - 1) & 3], &c->hist[(n - 2) & 3], &v, &v);
+                    triangle(nv4, chid, c, &c->hist[(n - 1) & 3], &c->hist[(n - 2) & 3], &v, &v, 7);
                 else
-                    triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v, &v);
+                    triangle(nv4, chid, c, &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v, &v, 7);
             }
             break;
         case PRIM_TRIANGLE_FAN:
             if (n >= 2)
-                triangle(nv4, chid, c, &c->first, &c->hist[(n - 1) & 3], &v, &v);
+                triangle(nv4, chid, c, &c->first, &c->hist[(n - 1) & 3], &v, &v, 7);
             break;
         case PRIM_POLYGON:
+            /* (its last edge: begin_end) */
             if (n >= 2)
-                triangle(nv4, chid, c, &c->first, &c->hist[(n - 1) & 3], &v, &c->first);
+                triangle(nv4, chid, c, &c->first, &c->hist[(n - 1) & 3], &v, &c->first,
+                         EDGES((n == 2) && c->first.edge, c->hist[(n - 1) & 3].edge, 0));
             break;
         case PRIM_QUADS:
             if ((n & 3) == 3) {
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v);
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 1) & 3], &v, &v);
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &c->hist[(n - 1) & 3], &v,
+                         EDGES(c->hist[(n - 3) & 3].edge, c->hist[(n - 2) & 3].edge, 0));
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 1) & 3], &v, &v,
+                         EDGES(0, c->hist[(n - 1) & 3].edge, v.edge));
             }
             break;
         case PRIM_QUAD_STRIP:
             if ((n >= 3) && (n & 1)) {
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &v, &v);
-                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &v, &c->hist[(n - 1) & 3], &v);
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &c->hist[(n - 2) & 3], &v, &v, 3);
+                triangle(nv4, chid, c, &c->hist[(n - 3) & 3], &v, &c->hist[(n - 1) & 3], &v, 6);
             }
             break;
         case PRIM_POINTS:
@@ -1075,6 +1184,7 @@ typedef struct {
     nv10_xf_out_t xo;
     int           kind; /* TLR_* */
     int           dup;  /* TLR_DUP: the earlier record with the same attributes */
+    int           edge; /* its edge flag */
 } nv10_tlr_t;
 
 typedef struct nv10_tlq_s {
@@ -1236,6 +1346,7 @@ nv10_tl_drain(nv4_t *nv4)
                 exact_out(c, &r->a, &r->xo, &v);
                 break;
         }
+        v.edge = r->edge;
         assemble(nv4, q->chid, c, &v);
     }
     q->n        = 0;
@@ -1274,6 +1385,7 @@ tlq_enqueue(nv10_tlq_t *q, int chid, nv10_cel_t *c, const nv10_attr_t *a)
     q->chid = chid;
     r       = &q->rec[q->n];
     r->a    = *a;
+    r->edge = c->edge;
     q->st_vertices++;
     if ((CR(0x3e8) & 1) || !nv10_exact_tl())
         r->kind = TLR_PROCESS;
@@ -1315,6 +1427,7 @@ emit_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, const nv10_attr_t *attr)
         return;
     }
     process(c, attr, &v);
+    v.edge = c->edge;
     assemble(nv4, chid, c, &v);
 }
 
@@ -1554,6 +1667,9 @@ immediate(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t mthd, uint32_t data)
         case 0xce4:
             a->wgt = f;
             break;
+        case 0xcec: /* EDGEFLAG */
+            c->edge = data & 1;
+            break;
         default:
             break;
     }
@@ -1565,6 +1681,10 @@ begin_end(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t data)
     /* the end of a line loop: its closing segment */
     if ((c->prim == PRIM_LINE_LOOP) && (c->nv >= 2))
         point_line(nv4, chid, c, &c->hist[(c->nv - 1) & 3], &c->first, &c->first);
+    /* the end of a polygon drawn as lines or points: its last edge */
+    if ((c->prim == PRIM_POLYGON) && (c->nv >= 3) && cel_outlines(c))
+        triangle(nv4, chid, c, &c->first, &c->hist[(c->nv - 2) & 3], &c->hist[(c->nv - 1) & 3], &c->first,
+                 EDGES(0, 0, c->hist[(c->nv - 1) & 3].edge) | EDGE_LAST);
     c->prim = (data <= PRIM_POLYGON) ? (int) data : PRIM_NONE;
     c->nv   = 0;
     c->nw   = 0;
@@ -1580,6 +1700,11 @@ nv10_celsius_method(nv4_t *nv4, int chid, uint32_t mthd, uint32_t data)
     c = &nv4->cel[chid];
     if (mthd < 0x2000)
         c->r[mthd >> 2] = data;
+    /* a clip window's write reaches the windows after it as well
+       (envytools' hardware tests) */
+    if ((mthd >= 0x2c0) && (mthd < 0x300))
+        for (uint32_t m = mthd + 4; m & 0x1c; m += 4)
+            c->r[m >> 2] = data;
 
     /* the state a draw state is made from: methods from 180h up to the
        vertex methods, and the vertex formats */
@@ -1639,6 +1764,7 @@ nv10_celsius_reset(nv4_t *nv4)
         for (int k = 0; k < 4; k++)
             c->cur.col0[k] = 1.0f;
         c->cur.pos[3]    = 1.0f;
+        c->edge          = 1;
         c->cur.nrm[2]    = 1.0f;
         c->cur.tex[0][3] = 1.0f;
         c->cur.tex[1][3] = 1.0f;
