@@ -4080,7 +4080,7 @@ s3_io_set(s3_t *s3)
         return;
     s3_io_remove(s3);
 
-    if (!(svga->miscout & 0x01))
+    if (s3->core || !(svga->miscout & 0x01)) /* the core decodes 3Bxh itself */
         io_sethandler(0x03a0, 0x0020, s3_in, NULL, NULL, s3_out, NULL, NULL, s3);
     io_sethandler(0x03c0, 0x0020, s3_in, NULL, NULL, s3_out, NULL, NULL, s3);
 

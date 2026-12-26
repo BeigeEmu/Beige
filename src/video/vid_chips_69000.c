@@ -2788,13 +2788,13 @@ chips_69000_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, 
     switch (addr) {
         case 0x04:
             chips->pci_conf_status = val;
-            io_removehandler(0x03b0, 0x0040, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
+            io_removehandler(0x03a0, 0x0040, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
             mem_mapping_disable(&chips->linear_mapping);
             mem_mapping_disable(&chips->svga.mapping);
             if (!chips->on_board)
                 mem_mapping_disable(&chips->bios_rom.mapping);
             if (val & PCI_COMMAND_IO) {
-                if (!(chips->svga.miscout & 0x01))
+                if (chips->core || !(chips->svga.miscout & 0x01)) /* the core decodes 3Bxh itself */
                     io_sethandler(0x03a0, 0x0020, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
                 io_sethandler(0x03c0, 0x0020, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
             }
