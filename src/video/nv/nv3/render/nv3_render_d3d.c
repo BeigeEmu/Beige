@@ -422,57 +422,100 @@ nv3_d3d_dump_texture(const nv3_d3d_dstate_t *st)
 
 /* ---- pixel output ---- */
 
-static uint32_t
-nv3_d3d_dither_8to5(uint32_t v, int32_t x, int32_t y, bool dither)
-{
-    static const uint8_t bayer[4][4] = {
-        { 0, 8, 2, 10 },
-        { 12, 4, 14, 6 },
-        { 3, 11, 1, 9 },
-        { 15, 7, 13, 5 },
-    };
+/* The hardware's ordered dither from 8 to 5 bits, the 2D engine's (nvhw nv01_pgraph_dither_8to5,
+   nv3_render_dither_10to5 here): bit x & 15 of [green][the 3 bits dropped][y & 15] says whether the
+   pixel takes the next value up */
+static const uint16_t nv3_d3d_dither_up[2][8][16] = {
+    {
+        { 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+          0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000 },
+        { 0x4114, 0x0000, 0x1441, 0x0000, 0x4144, 0x0000, 0x1411, 0x0000,
+          0x1144, 0x0000, 0x4411, 0x0000, 0x1111, 0x0000, 0x4444, 0x0000 },
+        { 0x0550, 0xA00A, 0x0550, 0xA00A, 0x0500, 0xA0AA, 0x0500, 0xA0AA,
+          0x5500, 0x00AA, 0x5500, 0x00AA, 0x5555, 0x0000, 0x5555, 0x0000 },
+        { 0x5555, 0x8228, 0x5555, 0x2882, 0x5555, 0x8288, 0x5555, 0x2822,
+          0x5555, 0x2288, 0x5555, 0x8822, 0x5555, 0x2222, 0x5555, 0x8888 },
+        { 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA,
+          0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA },
+        { 0xD77D, 0xAAAA, 0x7DD7, 0xAAAA, 0xD7DD, 0xAAAA, 0x7D77, 0xAAAA,
+          0x77DD, 0xAAAA, 0xDD77, 0xAAAA, 0x7777, 0xAAAA, 0xDDDD, 0xAAAA },
+        { 0x5FF5, 0xFAAF, 0x5FF5, 0xFAAF, 0x5F55, 0xFAFF, 0x5F55, 0xFAFF,
+          0xFF55, 0xAAFF, 0xFF55, 0xAAFF, 0xFFFF, 0xAAAA, 0xFFFF, 0xAAAA },
+        { 0xFFFF, 0xEBBE, 0xFFFF, 0xBEEB, 0xFFFF, 0xEBEE, 0xFFFF, 0xBEBB,
+          0xFFFF, 0xBBEE, 0xFFFF, 0xEEBB, 0xFFFF, 0xBBBB, 0xFFFF, 0xEEEE },
+    },
+    {
+        { 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+          0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000 },
+        { 0x1441, 0x0000, 0x4114, 0x0000, 0x1411, 0x0000, 0x4144, 0x0000,
+          0x4411, 0x0000, 0x1144, 0x0000, 0x4444, 0x0000, 0x1111, 0x0000 },
+        { 0x5005, 0x0AA0, 0x5005, 0x0AA0, 0x5055, 0x0A00, 0x5055, 0x0A00,
+          0x0055, 0xAA00, 0x0055, 0xAA00, 0x0000, 0xAAAA, 0x0000, 0xAAAA },
+        { 0x5555, 0x2882, 0x5555, 0x8228, 0x5555, 0x2822, 0x5555, 0x8288,
+          0x5555, 0x8822, 0x5555, 0x2288, 0x5555, 0x8888, 0x5555, 0x2222 },
+        { 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA,
+          0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA },
+        { 0x7DD7, 0xAAAA, 0xD77D, 0xAAAA, 0x7D77, 0xAAAA, 0xD7DD, 0xAAAA,
+          0xDD77, 0xAAAA, 0x77DD, 0xAAAA, 0xDDDD, 0xAAAA, 0x7777, 0xAAAA },
+        { 0xF55F, 0xAFFA, 0xF55F, 0xAFFA, 0xF5FF, 0xAFAA, 0xF5FF, 0xAFAA,
+          0x55FF, 0xFFAA, 0x55FF, 0xFFAA, 0x5555, 0xFFFF, 0x5555, 0xFFFF },
+        { 0xFFFF, 0xBEEB, 0xFFFF, 0xEBBE, 0xFFFF, 0xBEBB, 0xFFFF, 0xEBEE,
+          0xFFFF, 0xEEBB, 0xFFFF, 0xBBEE, 0xFFFF, 0xEEEE, 0xFFFF, 0xBBBB },
+    },
+};
 
-    if (dither) {
-        v += bayer[y & 3][x & 3] >> 1;
-        if (v > 0xFF)
-            v = 0xFF;
-    }
-    return v >> 3;
+static uint32_t
+nv3_d3d_dither_8to5(uint32_t v, int32_t x, int32_t y, int green)
+{
+    uint32_t res = v >> 3;
+
+    if (res < 0x1F)
+        res += (nv3_d3d_dither_up[green][v & 7][y & 15] >> (x & 15)) & 1;
+    return res;
 }
 
-/* Blend a source colour (A8R8G8B8) with the R5G5B5 pixel per D3D_CONFIG,
-   as the point class does it (nvhw nv03_pgraph_zpoint_rop), in 8 bits */
+/* dst and src mixed in 16ths */
+static uint32_t
+nv3_d3d_mix(uint32_t factor, uint32_t dst, uint32_t src)
+{
+    if (factor >= 15)
+        return src;
+    return (dst * (16 - factor) + src * factor) >> 4;
+}
+
+/* Blend a source colour (A8R8G8B8) with the R5G5B5 pixel per D3D_CONFIG, as the chip does it for
+   the point class (nvhw nv03_pgraph_zpoint_rop): the source is dithered to 5 bits first and the
+   blend works on 5-bit colours with a 4-bit factor, the alpha (always dithered) or the
+   destination's colour. The destination itself is never dithered, so what lies under a
+   transparent pixel stays as it is, however often it is drawn over. */
 static uint16_t
 nv3_d3d_blend(const nv3_d3d_dstate_t *st, uint32_t src, uint16_t dst, int32_t x, int32_t y)
 {
     uint32_t config = st->config;
-    bool     dither = st->dither;
-    uint32_t s[3], d[3], o[3];
-    uint32_t sa = src >> 24;
+    uint32_t alpha  = nv3_d3d_dither_8to5(src >> 24, x, y, 0) >> 1;
+    uint32_t res    = 0;
 
     for (int i = 0; i < 3; i++) {
-        uint32_t d5 = (dst >> (10 - i * 5)) & 0x1F;
-        s[i]        = (src >> (16 - i * 8)) & 0xFF;
-        d[i]        = (d5 << 3) | (d5 >> 2);
-    }
+        uint32_t s = (src >> (16 - i * 8)) & 0xFF;
+        uint32_t d = (dst >> (10 - i * 5)) & 0x1F;
 
-    if (!NV3_D3D_CONFIG_ADD(config)) {
-        for (int i = 0; i < 3; i++) {
-            uint32_t beta = NV3_D3D_CONFIG_BETA_DST(config) ? d[i] : sa;
-            uint32_t sv   = NV3_D3D_CONFIG_SRC_ZERO(config) ? 0 : s[i];
-            uint32_t dv   = NV3_D3D_CONFIG_DST_ZERO(config) ? 0 : d[i];
-            o[i]          = (dv * (255 - beta) + sv * beta + 127) / 255;
-        }
-    } else {
-        for (int i = 0; i < 3; i++) {
-            o[i] = s[i] + d[i];
-            if (o[i] > 0xFF)
-                o[i] = 0xFF;
-        }
-    }
+        s = st->dither ? nv3_d3d_dither_8to5(s, x, y, i == 1) : (s >> 3);
+        if (!NV3_D3D_CONFIG_ADD(config)) {
+            uint32_t factor = NV3_D3D_CONFIG_BETA_DST(config) ? (d >> 1) : alpha;
 
-    return (nv3_d3d_dither_8to5(o[0], x, y, dither) << 10) | (nv3_d3d_dither_8to5(o[1], x, y, dither) << 5)
-        | nv3_d3d_dither_8to5(o[2], x, y, dither);
+            if (NV3_D3D_CONFIG_SRC_ZERO(config))
+                s = 0;
+            if (NV3_D3D_CONFIG_DST_ZERO(config))
+                d = 0;
+            s = nv3_d3d_mix(factor, d, s);
+        } else {
+            s += d;
+            if (s > 0x1F)
+                s = 0x1F;
+        }
+        res = (res << 5) | s;
+    }
+    return res;
 }
 
 /* Debug: "dev nv3 d3d N" logs the next N triangles */
@@ -481,7 +524,7 @@ uint32_t nv3_d3d_trace_left;
 /* One fragment: clip rectangles, alpha and Z tests, write enables, blend, write. `test_alpha` is
    what the alpha test (CONTROL1) compares: the combined texture x vertex alpha, before SRCCOLOR.
    The "ALPHA" write conditions check the alpha that reaches the blender (in `color`) for non-zero
-   at the blender's 4-bit precision, and a failed alpha test writes neither colour nor zeta
+   at the blender's 4-bit precision (dithered, as there), and a failed alpha test writes neither colour nor zeta
    (envytools hwtest pgraph_rop.cc, class 0x18). NV3DD32 relies on the former: it says colour keys
    only work with a blend mode that does not force the alpha to 1. The canvas and user clip are
    the caller's. */
@@ -507,7 +550,7 @@ nv3_d3d_fragment(const nv3_d3d_dstate_t *st, int32_t x, int32_t y, uint32_t colo
     uint32_t zaddr = (st->boff[3] + (uint32_t) y * st->bpitch[3] + (uint32_t) x * 2) & mask;
     uint32_t zcur  = st->z_on ? *(uint16_t *) &vram[zaddr] : 0;
     bool     ztest = !st->z_on || nv3_d3d_cmp(NV3_D3D_CONFIG_ZFUNC(st->config), zeta, zcur);
-    bool     anz   = (color >> 28) != 0;
+    bool     anz   = (nv3_d3d_dither_8to5(color >> 24, x, y, 0) >> 1) != 0;
     if (nv3_d3d_wren(NV3_D3D_CONFIG_CWRITE(st->config), ztest, anz)) {
         for (uint32_t j = 0; j < 3; j++) { /* surface 3 is the zeta buffer */
             if (!((st->buf_on >> j) & 1))
