@@ -1370,14 +1370,16 @@ s3_virge_recalctimings(svga_t *svga)
     }
 
     if (!svga->scrblank) {
-        if (svga->crtc[0x43] & 0x80)
-            /* TODO: In case of bug reports, disable 9-dots-wide character clocks in graphics modes. */
-                svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
-
         if ((svga->crtc[0x33] & 0x20) || s3_virge_streams_on(virge))
             /* In this mode, the dots per clock are always 8 or 16, never 9 or 18. */
                 svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
+
+        /* Beige: CR43 bit 7 doubles the horizontal counts (see s3_virge_core_format()), on top of all that. */
+        if (svga->crtc[0x43] & 0x80)
+            svga->dots_per_clock <<= 1;
     }
+    if (svga->crtc[0x43] & 0x80)
+        svga->char_width <<= 1; /* the line's length in time */
 
     svga->htotal = svga->crtc[0] + ((svga->crtc[0x5d] & 0x01) ? 0x100 : 0);
     /* +5 has been verified by Sergi to be correct - +6 must have been an off by one error. */
@@ -7971,8 +7973,11 @@ s3_virge_core_pll(virge_t *virge)
     return virge->clock.freq;
 }
 
-/* The format of the display's pixels: virge->fmt. A character clock is 8 DCLKs (16 with CR43
-   bit 7); a DCLK carries a pixel, two (the GX2's and MX's SR18 bit 7 at 8 bpp) or half of one
+/* The format of the display's pixels: virge->fmt. A character clock is 8 DCLKs, 16 with CR43
+   bit 7, which doubles all the horizontal counts (CR00 to CR05) in every mode. Documented for the
+   ViRGE and the VX (DB019-B and DB025-A, table 14-1 and CR43): CR33 bit 5 only picks the blanking,
+   and neither it nor the streams processor is an exception. The DX/GX book's list of changes from
+   the ViRGE doesn't name CR43; inferred for the Trio3D/2X, the same for the GX2 and the MX. A DCLK carries a pixel, two (the GX2's and MX's SR18 bit 7 at 8 bpp) or half of one
    (15/16 bpp on the ViRGE and the DX: a byte a DCLK, as the old code halves their width). In that
    last case the byte clock is twice the PLL's: the BIOSes' 15/16 bpp modes (VESA 110h-111h, 640
    wide, 200 character clocks a line) give the PLL 25 MHz and run at 60 Hz on the real cards, as
@@ -7983,13 +7988,13 @@ s3_virge_core_format(virge_t *virge)
     static const int fmt_bpp[8] = { 8, 8, 8, 15, 8, 16, 24, 32 };
     const svga_t    *svga       = &virge->svga;
     const int        streams    = s3_virge_core_streams(virge);
-    const int        base       = ((svga->crtc[0x43] & 0x80) && !(svga->crtc[0x33] & 0x20) && !streams) ? 16 : 8;
+    const int        base       = (svga->crtc[0x43] & 0x80) ? 16 : 8;
     int              bpp;
     int              ppd2; /* pixels a DCLK, times 2 */
 
     memset(&virge->fmt, 0, sizeof(virge->fmt));
     virge->fmt.bpp  = 8;
-    virge->fmt.hmul = 1;
+    virge->fmt.hmul = base / 8;
     virge->fmt.mul  = 1.0;
     if (s3_virge_core_own_stream(virge)) {
         bpp  = fmt_bpp[(virge->streams.pri_ctrl >> 24) & 7];
@@ -8064,8 +8069,9 @@ s3_virge_core_timing(svga_t *svga)
     if (cr[0x5d] & 0x10)
         c->hsync_start += 0x100;
     if (cr[0x5d] & 0x08)
-        /* EHB+64: the BLANK pulse 64 DCLKs longer. */
-        c->ext.hblank_more = ((cr[0x43] & 0x80) && !(cr[0x33] & 0x20)) ? 4 : 8;
+        /* EHB+64: the BLANK pulse 64 DCLKs longer, 8 of the characters shown (ext.hmul has made two
+           of each with CR43 bit 7). */
+        c->ext.hblank_more = 8;
     if (cr[0x5e] & 0x01)
         c->vtotal += 0x400 * vmul;
     if (cr[0x5e] & 0x02)
@@ -8095,8 +8101,8 @@ s3_virge_core_timing(svga_t *svga)
     if ((cr[0x58] & 0x10) || (virge->advfunc_cntl & 0x10))
         c->ext.chain4 = 1;
 
+    c->ext.hmul = virge->fmt.hmul;
     if (pix) {
-        c->ext.hmul     = virge->fmt.hmul;
         c->ext.pix8     = virge->fmt.pix8;
         c->ext.gfx      = 1;
         c->ext.hicolor  = (virge->fmt.bpp > 8) ? virge->fmt.bpp : 0;
@@ -8112,8 +8118,18 @@ s3_virge_core_timing(svga_t *svga)
     virge->streams.pri_off = 0;
     if (s3_virge_core_own_stream(virge)) {
         /* The primary stream is a frame buffer of its own; the CRTC times it. */
-        const int dpp   = virge->fmt.skip ? virge->fmt.skip : 1; /* dots a pixel */
-        const int crtcw = (c->hdispend * 8 * virge->fmt.hmul) / dpp;  /* pixels the CRTC shows */
+        const int dpp = virge->fmt.skip ? virge->fmt.skip : 1; /* dots a pixel */
+        int       crtcw;                                       /* pixels the CRTC shows */
+
+        /* CR43 bit 7: the counts doubled here, for the window's width below is in 8 dots whatever it
+           says. (The blanking is worked out from the window.) */
+        c->htotal *= c->ext.hmul;
+        c->hdispend *= c->ext.hmul;
+        c->hsync_start *= c->ext.hmul;
+        c->hsync_end *= c->ext.hmul;
+        c->skew *= c->ext.hmul;
+        c->ext.hmul = 1;
+        crtcw       = (c->hdispend * 8) / dpp;
 
         c->ext.fb       = 1;
         c->ext.fb_start = (virge->streams.buffer_ctrl & 1) ? virge->streams.pri_fb1 : virge->streams.pri_fb0;
