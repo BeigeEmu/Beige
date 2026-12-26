@@ -1533,8 +1533,9 @@ chips_6554x_recalctimings(svga_t *svga)
 
         /* The CRTC counts bytes: two or three dot clocks a pixel. */
         if (svga->bpp == 24) {
+            /* 8/3 pixels a character clock: dots_per_clock alone would make it 2. */
             svga->hdisp /= 3;
-            svga->dots_per_clock /= 3;
+            svga->clocks_per_dot = 3;
         } else if (svga->bpp != 8) {
             svga->hdisp >>= 1;
             svga->dots_per_clock >>= 1;
