@@ -1,3 +1,7 @@
+# Console programs on Windows, so that a failed assert goes to stderr and ends the
+# test, instead of opening a window that waits for a click.
+set(CMAKE_WIN32_EXECUTABLE OFF)
+
 # Weak stand-ins for the big lock, the processors' shared flags and the other
 # machine-wide hooks production sources reach (common/cpu_lock_shim.c).
 function(beige_test_cpu_shim target)
