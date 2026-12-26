@@ -8593,7 +8593,7 @@ s3_virge_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, voi
         case PCI_REG_COMMAND:
             io_removehandler(0x03a0, 0x0040, s3_virge_in, NULL, NULL, s3_virge_out, NULL, NULL, virge);
             if (val & PCI_COMMAND_IO) {
-                if (!(svga->miscout & 0x01))
+                if (virge->core || !(svga->miscout & 0x01)) /* the core decodes 3Bxh itself */
                     io_sethandler(0x03a0, 0x0020, s3_virge_in, NULL, NULL, s3_virge_out, NULL, NULL, virge);
                 io_sethandler(0x03c0, 0x0020, s3_virge_in, NULL, NULL, s3_virge_out, NULL, NULL, virge);
                 if (!(svga->crtc[0x6f] & 0x04))

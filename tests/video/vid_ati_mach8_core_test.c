@@ -258,10 +258,11 @@ void mem_mapping_set_handler(mem_mapping_t *map,
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
 void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_ignore = mask; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
+#include "vid_io_count.h"
 void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
+{ io_count(b, s, p, 1); (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
+{ io_count(b, s, p, -1); (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
 
 /* What the Mach cards reach besides the display: the EISA and MCA slots, the logs, the 8514 side's
    own monitor (none: vid_8514a.c's standalone card is not made here). */
@@ -1132,6 +1133,29 @@ test_marks(void)
     accw(0x4ae8, 0x06);
 }
 
+/* The VGA ports when the PCI Command register maps them anew, and the CRTC behind them in monochrome. */
+static void
+test_io_map(void)
+{
+#define IO_CMD(v)  mach32_pci_write(0, 0x04, 1, (v), main3)
+#define IO_MISC(v) out(0x3c2, (v))
+    const uint8_t misc = sv->miscout;
+    uint8_t       old;
+
+    if (!main3->pci_bus)
+        return;
+    IO_COUNT_TEST(main3, IO_CMD, IO_MISC, misc, main3->core, CHECK);
+    IO_MISC(misc | 1);
+    IO_CMD(3);
+    IO_MISC(misc & ~1);
+    out(0x3b4, 0x0f);
+    old = in(0x3b5);
+    out(0x3b5, 0x5a);
+    CHECK(in(0x3b5) == 0x5a, "CR0F through 3B5h after a Command write in colour: %02x", in(0x3b5));
+    out(0x3b5, old);
+    IO_MISC(misc);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1172,6 +1196,7 @@ main(int argc, char **argv)
             continue;
         }
         CHECK(main3->core == !legacy, "which core");
+        test_io_map();
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
         test_banks();
