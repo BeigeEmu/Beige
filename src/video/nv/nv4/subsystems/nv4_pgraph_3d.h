@@ -128,6 +128,8 @@ typedef struct {
 
 typedef struct {
     int   state;
+    int   cpersp;            /* AT_R to AT_FOG are times q, as the texture
+                                coordinates (nv4_3d_colours_persp) */
     float x0, y0;            /* vertex 0, pixels */
     float c[AT_COUNT], dx[AT_COUNT], dy[AT_COUNT];
 } nv4_3d_tri_t;

@@ -2349,6 +2349,12 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
         sten = (s->bpp == 4) ? (zold & 0xff) : 0;
 
         /* colors */
+        if (t->cpersp) {
+            float cq = 1.0f / at[AT_Q];
+
+            for (int k = AT_R; k <= AT_FOG; k++)
+                at[k] *= cq;
+        }
         d.r    = clamp255(nv4_f2i(at[AT_R]));
         d.g    = clamp255(nv4_f2i(at[AT_G]));
         d.b    = clamp255(nv4_f2i(at[AT_B]));
@@ -3142,6 +3148,32 @@ nv4_plane(nv4_3d_tri_t *t, int at, float a0, float a1, float a2, float x10, floa
     t->dy[at] = ((a2 - a0) * x10 - (a1 - a0) * x20) * inv;
 }
 
+/* Are the colours, the specular colour and the fog factor interpolated
+   with perspective, as the texture coordinates are? On the GeForce 256
+   they are: NVIDIA's OpenGL drivers (5.32 to 71.89) give it a fogged
+   floor as two large triangles with a fog factor per vertex, which only
+   then comes out as the fog of each pixel's own distance. (That the
+   colours follow the fog is inferred: the RIVA 128's data sheet lists
+   both, and highlights, as perspective correct.) The TNT stays linear:
+   its drivers cut the floor up themselves and nothing seen decides it.
+   Linear too where it makes no difference (one 1/w or one colour), or
+   where the 1/w can't be divided by. */
+static int
+nv4_3d_colours_persp(const nv4_3d_state_t *s, const nv4_d3d_vtx_t *const *v)
+{
+    int same_q = (v[0]->rhw == v[1]->rhw) && (v[0]->rhw == v[2]->rhw);
+    int same_c = s->flat || ((v[0]->color == v[1]->color) && (v[0]->color == v[2]->color)
+                             && !(((v[0]->specular ^ v[1]->specular) | (v[0]->specular ^ v[2]->specular)) & 0xffffff));
+    int same_f = !(((v[0]->specular ^ v[1]->specular) | (v[0]->specular ^ v[2]->specular)) >> 24);
+
+    if (!s->celsius || !s->persp || same_q || (same_c && same_f))
+        return 0;
+    for (int i = 0; i < 3; i++)
+        if (!((v[i]->rhw > 1e-30f) && (v[i]->rhw < 1e30f)))
+            return 0;
+    return 1;
+}
+
 static void
 nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2)
 {
@@ -3202,15 +3234,16 @@ nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2)
         s = &b->states[d->state];
     }
 
-    t        = &b->tris[b->ntris];
-    t->state = d->state;
-    t->x0    = X[0] / 16.0f;
-    t->y0    = Y[0] / 16.0f;
-    x10      = (X[1] - X[0]) / 16.0f;
-    y10      = (Y[1] - Y[0]) / 16.0f;
-    x20      = (X[2] - X[0]) / 16.0f;
-    y20      = (Y[2] - Y[0]) / 16.0f;
-    inv      = 1.0f / (x10 * y20 - x20 * y10);
+    t         = &b->tris[b->ntris];
+    t->state  = d->state;
+    t->cpersp = nv4_3d_colours_persp(s, v);
+    t->x0     = X[0] / 16.0f;
+    t->y0     = Y[0] / 16.0f;
+    x10       = (X[1] - X[0]) / 16.0f;
+    y10       = (Y[1] - Y[0]) / 16.0f;
+    x20       = (X[2] - X[0]) / 16.0f;
+    y20       = (Y[2] - Y[0]) / 16.0f;
+    inv       = 1.0f / (x10 * y20 - x20 * y10);
 
     {
         float a[3][AT_COUNT];
@@ -3236,12 +3269,16 @@ nv4_3d_triangle(nv4_t *nv4, int chid, int cls, int i0, int i1, int i2)
             a[i][AT_FOG] = (float) (vx->specular >> 24);
             a[i][AT_RT0] = vx->tr[0] * q;
             a[i][AT_RT1] = vx->tr[1] * q;
+            if (t->cpersp)
+                for (int k = AT_R; k <= AT_FOG; k++)
+                    a[i][k] = (a[i][k] + 0.5f) * q;
         }
         for (int k = 0; k < AT_COUNT; k++)
             nv4_plane(t, k, a[0][k], a[1][k], a[2][k], x10, y10, x20, y20, inv);
         /* a half pixel more keeps rounding of colors to the nearest */
-        for (int k = AT_R; k <= AT_FOG; k++)
-            t->c[k] += 0.5f;
+        if (!t->cpersp)
+            for (int k = AT_R; k <= AT_FOG; k++)
+                t->c[k] += 0.5f;
     }
 
     /* Spans: a pixel is in when its sample point is inside all three

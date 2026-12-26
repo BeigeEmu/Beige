@@ -10,8 +10,9 @@
  *          through the class's methods and read back from video memory
  *          against what OpenGL specifies: polygon modes with edge flags,
  *          polygon offset, the blend equations and the constant colour,
- *          the eight clip windows, a colour key on each texture unit, and
- *          a texture in system memory changed after a notify.
+ *          the eight clip windows, a colour key on each texture unit, a
+ *          texture in system memory changed after a notify, and fog and
+ *          colours under perspective.
  *
  *          The 3D code is included as C; nv10_celsius.c and nv10_xf.c are
  *          linked. Everything runs twice: each vertex at once, and through
@@ -822,6 +823,50 @@ test_notify(void)
     CHECK_EQ(px(10, 10), 0xff336699);
 }
 
+/* Fog and both colours from full at the left to none at the right of a
+   quad whose 1/w goes from 1 to <qr>: each pixel has the value of its
+   own place on the surface, not of its place on the screen */
+static void
+test_perspective(void)
+{
+    /* the final combiner's RGB: the fog factor times the primary
+       colour (white), the primary, the secondary colour */
+    static const uint32_t f0[3] = { (0x13u << 24) | (0x04u << 16), 0x04, 0x05 };
+    static const float    qr[3] = { 1.0f, 0.25f, 0.1f };
+
+    for (int what = 0; what < 3; what++)
+        for (int i = 0; i < 3; i++) {
+            setup();
+            M(0xd04, 0x42); /* positions of four floats: 1/w is given */
+            M(0x288, f0[what]);
+            M(0xd3c, 0x12);  /* and a fog factor */
+            begin(8);
+            for (int k = 0; k < 4; k++) {
+                int right = (k == 1) || (k == 2);
+
+                colour((right && (what == 1)) ? 0xff000000 : 0xffffffff);
+                for (int n = 0; n < 3; n++)
+                    MF(0xc80 + n * 4, (right && (what == 2)) ? 0.0f : 1.0f);
+                MF(0xce0, (right && (what == 0)) ? 0.0f : 1.0f);
+                MF(0xc18, right ? W : 0.0f);
+                MF(0xc1c, (k >= 2) ? H : 0.0f);
+                MF(0xc20, 0.5f);
+                MF(0xc24, right ? qr[i] : 1.0f);
+            }
+            end();
+            for (int x = 4; x < W; x += 8) {
+                float t    = (float) x / W; /* sampled at whole coordinates */
+                float want = 255.0f * (1.0f - t) / (1.0f - t + t * qr[i]);
+                int   got  = (int) (px(x, H / 2) & 0xff);
+
+                if (fabsf((float) got - want) > 2.0f) {
+                    fprintf(stderr, "perspective %d, right 1/w %.2f, x %d: %d, expected %.0f\n", what, qr[i], x, got, want);
+                    failures++;
+                }
+            }
+        }
+}
+
 int
 main(void)
 {
@@ -846,6 +891,7 @@ main(void)
         test_windows();
         test_keys();
         test_notify();
+        test_perspective();
         CHECK(!queue == !nv4->tlq);
         if (failures) {
             fprintf(stderr, "%d failures (%s)\n", failures, queue ? "T&L queue" : "vertex by vertex");

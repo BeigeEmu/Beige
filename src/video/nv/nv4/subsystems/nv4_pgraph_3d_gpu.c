@@ -178,12 +178,12 @@ _Static_assert(sizeof(nv4_gpu_state_t) == 140 * 4, "nv4_gpu_state_t layout");
 /* the kernel's triangle record: nv4_3d_tri_t's attributes, the NV10
    cube-map coordinates (AT_RT0/AT_RT1) included */
 typedef struct {
-    int   state;
+    int   state, cpersp;
     float x0, y0;
     float c[AT_KERNEL], dx[AT_KERNEL], dy[AT_KERNEL];
 } nv4_gpu_tri_t;
 
-_Static_assert(sizeof(nv4_gpu_tri_t) == (3 + 3 * AT_KERNEL) * 4, "nv4_gpu_tri_t layout");
+_Static_assert(sizeof(nv4_gpu_tri_t) == (4 + 3 * AT_KERNEL) * 4, "nv4_gpu_tri_t layout");
 _Static_assert(AT_KERNEL == 16, "the kernel interpolates 16 attributes");
 
 /* The ranges of VRAM a batch reads and writes: its regions, or for rows
@@ -1243,9 +1243,10 @@ nv4_gpu_shade(struct nv4_gpu_s *g, nv4_t *nv4, const nv4_3d_batch_t *b)
         nv4_gpu_tri_t *gt = (nv4_gpu_tri_t *) sl->vk->rech[NV_GPU_R_TRIS].map;
 
         for (int i = 0; i < b->ntris; i++) {
-            gt[i].state = b->tris[i].state;
-            gt[i].x0    = b->tris[i].x0;
-            gt[i].y0    = b->tris[i].y0;
+            gt[i].state  = b->tris[i].state;
+            gt[i].cpersp = b->tris[i].cpersp;
+            gt[i].x0     = b->tris[i].x0;
+            gt[i].y0     = b->tris[i].y0;
             memcpy(gt[i].c, b->tris[i].c, sizeof(gt[i].c));
             memcpy(gt[i].dx, b->tris[i].dx, sizeof(gt[i].dx));
             memcpy(gt[i].dy, b->tris[i].dy, sizeof(gt[i].dy));

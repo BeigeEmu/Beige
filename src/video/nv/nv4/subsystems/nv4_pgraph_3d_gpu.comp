@@ -109,6 +109,7 @@ struct state_t {
 
 struct tri_t {
     int   state;
+    int   cpersp; /* AT_R to AT_FOG are times q (NV10) */
     float x0, y0;
     float c[16], dx[16], dy[16];
 };
@@ -1207,6 +1208,12 @@ shade(int x, int y)
     sten = (bpp == 4) ? int(zold & 0xffu) : 0;
 
     /* colors */
+    if ((V_DX6 != 0) && (T.cpersp != 0)) {
+        precise float cq = fdiv_cr(1.0, at[AT_Q]);
+
+        for (int i = AT_R; i <= AT_FOG; i++)
+            at[i] = at[i] * cq;
+    }
     d    = ivec4(clamp255(f2i(at[AT_R])), clamp255(f2i(at[AT_G])), clamp255(f2i(at[AT_B])), clamp255(f2i(at[AT_A])));
     spec = ivec4(clamp255(f2i(at[AT_SR])), clamp255(f2i(at[AT_SG])), clamp255(f2i(at[AT_SB])), clamp255(f2i(at[AT_FOG])));
 

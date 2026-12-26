@@ -1159,6 +1159,41 @@ test_nv10_raster(void)
     cel_flush("NV10 two colour keys");
 }
 
+/* Fog and both colours under perspective (the CPU and the lane must
+   divide alike), next to triangles that stay linear: one 1/w for all, and
+   a 1/w of 0 */
+static void
+test_nv10_perspective(void)
+{
+    static const float q[6][3] = { { 1.0f, 0.1f, 0.4f },  { 0.02f, 3.0f, 0.7f }, { 0.5f, 0.5f, 0.5f },
+                                   { 0.0f, 1.0f, 0.3f }, { 1e-6f, 1e-3f, 1.0f }, { 40.0f, 7.0f, 0.9f } };
+
+    fill_vram();
+    for (int f0 = 0; f0 < 3; f0++) {
+        cel_setup(0);
+        CW(0x288, (f0 == 0) ? 0x13040300u : ((f0 == 1) ? 0x04u : 0x05u)); /* fog over the primary; primary; secondary */
+        CW(0x28c, 0x14 << 8);
+        CW(0x2a8, 0xff30a0e0);
+        cel->state = -1;
+        for (int i = 0; i < 12; i++) {
+            nv4_d3d_vtx_t v[3];
+
+            memset(v, 0, sizeof(v));
+            for (int k = 0; k < 3; k++) {
+                v[k].sx       = (float) ((i * 9 + f0 * 5 + (k == 1) * 70 + (k == 2) * 20) % 127) + 0.3f;
+                v[k].sy       = (float) (i * 2 + (k == 2) * 38) + 0.6f;
+                v[k].sz       = 0.5f;
+                v[k].rhw      = q[i % 6][k];
+                v[k].color    = 0x9e3779b9u * (uint32_t) (i * 3 + k + 1);
+                v[k].specular = 0x7f4a7c15u * (uint32_t) (i * 3 + k + 5);
+            }
+            nv4_3d_cel_triangle(nv4, 0, cel, &v[0], &v[1], &v[2]);
+            cel_states++;
+        }
+        cel_flush("NV10 fog and colours under perspective");
+    }
+}
+
 static void
 test_nv10(void)
 {
@@ -1171,6 +1206,7 @@ test_nv10(void)
     test_nv10_index8();
     test_nv10_wbuf();
     test_nv10_raster();
+    test_nv10_perspective();
     printf("NV10 textures on the lane: %d triangles' states drawn\n", cel_states);
     free(cel);
 }
