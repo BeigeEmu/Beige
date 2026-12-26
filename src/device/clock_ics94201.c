@@ -250,7 +250,6 @@ static void
 ics94201_power_on(ics94201_t *dev)
 {
     uint32_t best = UINT32_MAX;
-    uint8_t  inv;
 
     /* The FS pins as the board straps them for its bus: the nearest setting
        (the first of equals). */

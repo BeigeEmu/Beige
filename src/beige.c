@@ -1535,7 +1535,7 @@ usage:
        so that file is the "global configuration file", and -O is ignored. */
     if (global != NULL)
         global_cfg_overridden = 0;
-    strncpy(global_cfg_path, cfg_path, sizeof(global_cfg_path) - 1);
+    snprintf(global_cfg_path, sizeof(global_cfg_path), "%s", cfg_path);
 
     /*
      * Get the current directory's name

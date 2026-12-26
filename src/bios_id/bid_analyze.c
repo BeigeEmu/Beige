@@ -244,7 +244,8 @@ find_award_id(bid_info_t *info, const uint8_t *buf, uint32_t size)
         for (int i = 0; i < ch_end; i++) {
             if (i)
                 strncat(info->chipset, "-", sizeof(info->chipset) - strlen(info->chipset) - 1);
-            strncat(info->chipset, fields[i], sizeof(info->chipset) - strlen(info->chipset) - 1);
+            const size_t len = strlen(info->chipset);
+            snprintf(info->chipset + len, sizeof(info->chipset) - len, "%.*s", (int) (sizeof(info->chipset) - len) - 1, fields[i]);
         }
         snprintf(info->board_key, sizeof(info->board_key), "AWD:%.*s",
                  (strlen(code) >= 9 && isdigit((uint8_t) code[0])) ? 8 : 24, code);

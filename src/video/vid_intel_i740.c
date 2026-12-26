@@ -2530,7 +2530,7 @@ i740_texdump(i740_t *dev)
     fprintf(f, "P6\n%d %d\n255\n", w, h);
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            uint8_t  t[4];
+            uint8_t  t[4] = { 0 };
             uint32_t raw;
 
             i740_3d_texel_live(dev->eng, &dev->r3d, 0, x, y, t, &raw);

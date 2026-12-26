@@ -28,7 +28,7 @@ int device_get_instance(void) { return 1; }
 void *log_open(const char *name) { (void) name; return NULL; }
 void log_close(void *priv) { (void) priv; }
 void log_warning(void *priv, const char *fmt, ...) { (void) priv; (void) fmt; warnings++; }
-FILE *nvr_fopen(char *name, char *mode) { (void) name; (void) mode; return NULL; }
+FILE *nvr_fopen(const char *name, const char *mode) { (void) name; (void) mode; return NULL; }
 
 void
 io_handler(uint8_t set, uint16_t base, uint16_t size,

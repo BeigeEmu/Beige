@@ -2925,7 +2925,7 @@ ht216_core_in(ht216_t *ht216, uint16_t addr, uint8_t *ret)
 
         case 0x3b5:
         case 0x3d5:
-            if ((svga->crtcreg == 0x1f) && (!(addr & 0x20) == (svga->miscout & 0x01))) {
+            if ((svga->crtcreg == 0x1f) && ((!(addr & 0x20)) == (svga->miscout & 0x01))) {
                 *ret = svga->crtc[0x0c] ^ 0xea;
                 return 1;
             }

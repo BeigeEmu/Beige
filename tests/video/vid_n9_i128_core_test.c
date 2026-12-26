@@ -166,7 +166,7 @@ void debug_cmd_set_device_hook(void (*hook)(const char *args)) { (void) hook; }
 void dma_bm_read(uint32_t a, uint8_t *d, uint32_t n, int t) { (void) a; (void) t; memset(d, 0, n); }
 void dma_bm_write(uint32_t a, const uint8_t *d, uint32_t n, int t) { (void) a; (void) d; (void) n; (void) t; }
 uint8_t log2i(uint32_t i) { uint8_t r = 0; while (i >>= 1) r++; return r; }
-FILE *nvr_fopen(char *str, char *mode) { (void) str; (void) mode; return NULL; }
+FILE *nvr_fopen(const char *str, const char *mode) { (void) str; (void) mode; return NULL; }
 uint8_t rom_read(uint32_t addr, void *priv) { (void) addr; (void) priv; return 0xff; }
 uint64_t timer_freq = 1000000;
 void set_screen_size_monitor(int x, int y, monitor_t *monitor) { (void) x; (void) y; (void) monitor; }
