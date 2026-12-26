@@ -639,6 +639,29 @@ test_dma(void)
     CHECK(ds1_sb_dma_readb(&dev) == 0x42);
 }
 
+/* Volumes between the ends: Yamaha's Windows driver never writes 3FFFh, it
+   leaves the DAC at 3FFEh. */
+static void
+test_volume(void)
+{
+    static const uint16_t vol[4] = { 0x3fff, 0x3ffe, 0x2000, 0x0001 };
+
+    setup(DS1_YMF754);
+    for (int i = 0; i < 100; i++)
+        put16(WAVE + i * 2, 20000);
+    run();
+    for (int v = 0; v < 4; v++) {
+        const int want = (int) lrint(20000.0 * vol[v] / 16383.0);
+        int       last;
+
+        reg(REG_NATIVEDACOUTVOL, vol[v] | (0x3fff << 16));
+        frame();
+        last = (dev.ring_rp + dev.ring_level - 1) % DS1_RING;
+        CHECK(abs(dev.ring[last * 2] - want) <= 1);
+        CHECK(abs(dev.ring[last * 2 + 1] - 20000) <= 1);
+    }
+}
+
 int
 main(void)
 {
@@ -649,6 +672,7 @@ main(void)
     test_effects();
     test_capture();
     test_output();
+    test_volume();
     test_table();
     test_mixer();
     test_dma();
