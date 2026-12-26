@@ -38,6 +38,7 @@ typedef struct sound_source_t {
     int16_t *              buf16;
 
     int                    cls;        /* Stream class + 1, 0 for none. */
+    uint8_t                tap_cls;    /* Beige: stream class + 1 it is recorded in; also set for a source of a fixed rate. */
     int                    pos;
     int                    gain;       /* Per-source gain in dB. */
     char                   key[64];    /* Configuration key of the gain. */
@@ -109,12 +110,12 @@ static void sound_source_identify(sound_source_t *src);
 static void sound_source_link(sound_source_t *src);
 
 static int
-sound_source_class_count(const int cls)
+sound_source_tap_count(const int cls)
 {
     int count = 0;
 
     for (const sound_source_t *src = first_sound_source; src != NULL; src = src->next)
-        count += (src->cls == cls);
+        count += (src->tap_cls == cls);
 
     return count;
 }
@@ -213,7 +214,7 @@ sound_source_class_taps(void)
         const uint64_t     rate = (uint64_t) sound_source_class_rate(stream);
         int                frames;
 
-        if (sound_source_class_count(stream + 1) == 0) {
+        if (sound_source_tap_count(stream + 1) == 0) {
             mix->periods = 0;
             continue;
         }
@@ -235,7 +236,7 @@ sound_source_class_taps(void)
         memset(mix->buf, 0x00, (size_t) frames * 2 * sizeof(int32_t));
 
         for (sound_source_t *src = first_sound_source; src != NULL; src = src->next) {
-            if ((src->cls != (stream + 1)) || (src->tap_frames == 0))
+            if ((src->tap_cls != (stream + 1)) || (src->tap_frames == 0))
                 continue;
 
             if ((src->tap_runs == 1) && (src->tap_frames == frames)) {
@@ -504,7 +505,7 @@ sound_source_block(sound_source_t *src, const int frames)
         src->in_block = 0;
     }
 
-    if (src->cls != 0)
+    if (src->tap_cls != 0)
         sound_source_tap_add(src, frames);
 
     const int    gained = (src->gain != 0);
@@ -827,12 +828,19 @@ sound_source_identify(sound_source_t *src)
     src->gain = config_get_int("Sound gains", src->key, 0);
 }
 
-/* The blocks follow the rate: a block period's worth. */
+/* The blocks follow the rate: a block period's worth.
+   Beige: a source of a fixed rate, which may be above the host's, has no part
+   in the main stream's clock but is recorded with it. */
 void *
 sound_source_add(const int sample_rate, UNUSED(const int frames),
                  void (*get_buffer)(int32_t *buffer, uint16_t len, void *priv), void *priv)
 {
-    return sound_source_add_unmerged(sample_rate, get_buffer, priv);
+    sound_source_t *src = (sound_source_t *) sound_source_add_unmerged(sample_rate, get_buffer, priv);
+
+    if (src != NULL)
+        src->tap_cls = I_NORMAL + 1;
+
+    return src;
 }
 
 static void *
@@ -884,7 +892,8 @@ sound_source_add_stream(const uint8_t stream,
     }
 
     if (src != NULL) {
-        src->cls = stream + 1;
+        src->cls     = stream + 1;
+        src->tap_cls = stream + 1;
 
         /* Take the samples of the class at the same instants. */
         if ((peer != NULL) && (peer != src) && timer_is_enabled(&peer->timer))
