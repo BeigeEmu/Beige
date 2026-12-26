@@ -994,6 +994,26 @@ TEST_F(DvdRamTest, CapabilitiesPageSpeedsFollowTheDisc)
     EXPECT_EQ(speeds(), std::make_pair(dvd, dvd));
 }
 
+/* HD DVD and Blu-ray count 4500 kB/s as 1x, and a new disc runs at full speed again. */
+TEST_F(MediaTest, SetSpeedWithAnHdDisc)
+{
+    const uint8_t set[12]   = { 0xbb, 0, 4500 >> 8, 4500 & 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0 };
+    const uint8_t ready[12] = { 0 };
+
+    attach("86ultra"); /* 2x */
+    for (const Disc *disc : { &kHdDvd, &kBd }) {
+        insert(*disc);
+        cdrom_insert(drv->id);
+        drv->insert(drv->priv); /* the drive has taken it in */
+        EXPECT_EQ(cdrom_get_active_speed(drv), 2);
+        for (int i = 0; i < 4; i++) /* past the changed disc's UNIT ATTENTION */
+            scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), ready);
+        scsi_devices[0][0].command(reinterpret_cast<scsi_common_t *>(dev), set);
+        EXPECT_EQ(dev->packet_status, PHASE_COMPLETE);
+        EXPECT_EQ(cdrom_get_active_speed(drv), 1);
+    }
+}
+
 /* A disc with timing data: a turn takes as long as the disc's own speed says, not the CD speed. */
 TEST_F(MediaTest, DpmTurnsAtTheSpeedOfTheDisc)
 {

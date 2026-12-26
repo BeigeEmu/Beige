@@ -42,8 +42,10 @@ struct _device_;
 #define CD_STATUS_HDDVD_REJECTED    16
 #define CD_STATUS_BLURAY_REJECTED   17
 #define CD_STATUS_DVD_REJECTED      18
-#define CD_STATUS_HAS_AUDIO         0xc
 #define CD_STATUS_MASK              0x1f
+/* A CD that has audio, playing or not: PAUSED to HOLD. */
+#define CD_STATUS_IS_AUDIO(status) (((status) & CD_STATUS_MASK) >= CD_STATUS_PAUSED && \
+                                    ((status) & CD_STATUS_MASK) <= CD_STATUS_HOLD)
 
 /* Approximate sector limits (2048-byte sectors) for capacity clamping and media heuristics. */
 #define CD_MAX_SECTORS      445500      /* 99-minute CD-R, largest practical CD */
