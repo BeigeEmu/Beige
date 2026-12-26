@@ -71,7 +71,8 @@ void video_force_resize_set_monitor(uint8_t res, monitor_t *m) { (void) res; (vo
 uint8_t video_force_resize_get_monitor(monitor_t *m) { (void) m; return 0; }
 void set_screen_size_monitor(int x, int y, monitor_t *m) { (void) x; (void) y; (void) m; }
 void video_blit_memtoscreen_monitor(int x, int y, int w, int h, monitor_t *m) { (void) x; (void) y; (void) w; (void) h; (void) m; blits++; }
-void video_wait_for_buffer_monitor(monitor_t *m) { (void) m; }
+static int buffer_waits;
+void video_wait_for_buffer_monitor(monitor_t *m) { (void) m; buffer_waits++; }
 int  svga_coproc_recalctimings(svga_t *svga) { (void) svga; return 0; }
 void pclog_ex(const char *fmt, va_list ap) { (void) fmt; (void) ap; }
 
@@ -595,6 +596,129 @@ test_status_and_irq(void)
     CHECK(!(in(0x3c2) & 0x80) && !irq_raised, "cleared by CR11 bit 4 = 0");
 }
 
+/* The underline: only for the attributes x000x001, on CR14's row, over the whole
+   cell, the ninth dot too, and not in the cursor's way. */
+static void
+test_underline(void)
+{
+    static const uint8_t at[] = { 0x01, 0x07, 0x09, 0x81, 0x11, 0x70 };
+    vgacore_t           *c;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    set_dac(0x01, 0, 0, 42);
+    set_dac(0x39, 21, 21, 63);
+    set_dac(0x07, 42, 42, 42);
+    in(0x3da);
+    out(0x3c0, 0x30);
+    out(0x3c0, 0x04); /* AR10: no blink, so 81h is 01h on grey */
+    out(0x3d4, 0x14);
+    out(0x3d5, 0x0d);
+    for (int i = 0; i < 6; i++) {
+        vgacore_write(0xb8000 + i * 2, 0x20, &sv);
+        vgacore_write(0xb8001 + i * 2, at[i], &sv);
+    }
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x20); /* no cursor */
+    run_frames(2);
+    for (int i = 0; i < 6; i++) {
+        const int want = (at[i] & 0x77) == 0x01;
+        int       n[3] = { 0, 0, 0 };
+
+        for (int r = 0; r < 3; r++) {
+            uint32_t bg = px(c->act_x + i * 9, c->act_y + 5);
+
+            for (int x = 0; x < 9; x++)
+                n[r] += px(c->act_x + i * 9 + x, c->act_y + 12 + r) != bg;
+        }
+        CHECK(!n[0] && (n[1] == (want ? 9 : 0)) && !n[2], "underline of attribute %02x: %d, %d, %d dots on rows 12-14", at[i], n[0], n[1], n[2]);
+    }
+    out(0x3d4, 0x14);
+    out(0x3d5, 0x1f);
+    run_frames(1);
+    CHECK(px(c->act_x, c->act_y + 13) == px(c->act_x, c->act_y + 5), "row 1Fh of 16-row characters: no underline");
+}
+
+/* CR08: the preset row scan and the byte panning show from the next frame. */
+#define PRS_LIT(x, y) (px(c->act_x + (x), c->act_y + (y)) != makecol32(0, 0, 0))
+
+static void
+test_preset_row_scan(void)
+{
+    vgacore_t *c;
+
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    c = CORE(&sv);
+    set_dac(0x07, 42, 42, 42);
+    vgacore_write(0xb8000, 0x41, &sv);
+    vgacore_write(0xb8001, 0x07, &sv);
+    vgacore_write(0xb8002, 0x42, &sv);
+    vgacore_write(0xb8003, 0x07, &sv);
+    sv.vram[((0x41 * 32 + 5) << 2) | 2] = 0xff;
+    sv.vram[((0x42 * 32 + 7) << 2) | 2] = 0xff;
+    out(0x3d4, 0x0a);
+    out(0x3d5, 0x20);
+    run_frames(3);
+    CHECK(PRS_LIT(0, 5) && !PRS_LIT(0, 3) && PRS_LIT(9, 7), "text as set");
+    out(0x3d4, 0x08);
+    out(0x3d5, 0x02);
+    run_frames(2);
+    CHECK(PRS_LIT(0, 3) && !PRS_LIT(0, 5), "preset row scan 2");
+    out(0x3d5, 0x20);
+    run_frames(2);
+    CHECK(PRS_LIT(0, 7) && !PRS_LIT(0, 5), "byte panning 1");
+}
+
+/* The border colour other engines read from svga_t follows the DAC, its mask and its width. */
+static void
+test_overscan_colour(void)
+{
+    setup(0);
+    set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+    in(0x3da);
+    out(0x3c0, 0x31);
+    out(0x3c0, 0x13);
+    set_dac(0x13, 63, 0, 0);
+    set_dac(0x03, 0, 42, 42);
+    CHECK(sv.overscan_color == makecol32(255, 0, 0), "border colour 13h: %08x", sv.overscan_color);
+    out(0x3c6, 0x0f);
+    CHECK(sv.overscan_color == makecol32(0, 170, 170), "masked to 03h: %08x", sv.overscan_color);
+    set_dac(0x03, 0, 0, 63);
+    CHECK(sv.overscan_color == makecol32(0, 0, 255), "a write to the masked entry: %08x", sv.overscan_color);
+    out(0x3c6, 0xff);
+    vgacore_set_ramdac_type(&sv, RAMDAC_8BIT);
+    CHECK(sv.overscan_color == makecol32(63, 0, 0), "8-bit DAC: %08x", sv.overscan_color);
+}
+
+/* The retrace ends where CR11's four bits meet the line counter, also when the
+   counter runs at half speed (CR17 bit 2). */
+static void
+test_retrace_end(void)
+{
+    for (int half = 0; half < 2; half++) {
+        vgacore_t *c;
+        int        lines = 0;
+
+        setup(0);
+        set_mode(0x67, mode3_seq, mode3_crtc, mode3_attr, mode3_gc);
+        c = CORE(&sv);
+        if (half) {
+            out(0x3d4, 0x17);
+            out(0x3d5, 0xa7);
+        }
+        run_frames(2);
+        for (int i = 0; i < c->vtotal; i++) {
+            tsc = (uint64_t) ((c->line_start_full + c->char_ticks * 10) >> 32);
+            if (in(0x3da) & 0x08)
+                lines++;
+            run_lines(1);
+        }
+        CHECK(lines == (half ? 4 : 2), "CR17 bit 2 = %d: retrace of %d lines", half, lines);
+    }
+}
+
 static void
 test_catch_up(void)
 {
@@ -1028,21 +1152,25 @@ test_line_skip(void)
         vgacore_t *c = CORE(&sv);
         int        n = 0;
 
+        buffer_waits = 0;
         for (int l = 0; l < c->vtotal; l++) {
             n += core_priv(c)->line_skip;
             run_lines(1);
         }
         CHECK(n == c->vis_lines, "still mode 13h: %d of %d visible lines skipped", n, c->vis_lines);
+        CHECK(buffer_waits == 0, "a still frame waits for no screen buffer (%d)", buffer_waits);
         /* A write into line 100's memory: that line alone is drawn again (and its block's neighbours). */
         vgacore_write(0xa0000 + 100 * 320 + 5, 0x42, &sv);
         n = 0;
         while (c->vc != 0)
             run_lines(1);
+        buffer_waits = 0;
         for (int l = 0; l < c->vtotal; l++) {
             n += core_priv(c)->line_skip;
             run_lines(1);
         }
         CHECK((n < c->vis_lines) && (n > c->vis_lines - 16), "after one write: %d of %d lines skipped", n, c->vis_lines);
+        CHECK(buffer_waits == 1, "a frame with a line to draw waits once (%d)", buffer_waits);
     }
 
     /* The text cursor's blink draws no graphics line again; graphics that
@@ -3901,6 +4029,10 @@ main(void)
     test_ibm_vga();
     test_line_compare();
     test_status_and_irq();
+    test_underline();
+    test_overscan_colour();
+    test_preset_row_scan();
+    test_retrace_end();
     test_catch_up();
     test_ega_mode10();
     test_ega_lightpen();

@@ -152,6 +152,7 @@ typedef struct vgacore_t {
     int row_scan;           /* row scan counter (0 .. CR09 max scan line) */
     int dscan;              /* double scan: lines shown twice (CR09 bit 7) */
     int dscan_ff;           /* which of the two */
+    int dscan_n;            /* ext.dscan34: the source line's place in its group of four */
     int vdisp_on;           /* vertical display enable */
     int line_cmp_hit;       /* the line compare has reset the address this frame */
     uint32_t ma_row;        /* start address of the current character row */
@@ -251,7 +252,8 @@ typedef struct vgacore_t {
                                  be changed at any time */
         uint32_t fb_step;     /* ... and the bytes a line moves on by; the same */
         int      fb_split;    /* ... and the line compare applies: the lines after it start again from address 0
-                                 (a card whose frame buffer is the VGA CRTC's, NVIDIA's packed modes) */
+                                 (a card whose frame buffer is the VGA CRTC's: NVIDIA's packed modes, the Matrox chips'
+                                 Power Graphic mode) */
         int      fb_half;     /* ... and each of its lines shows on two scanlines, as with dscan, whatever CR09 says (the
                                  Banshee's vidProcCfg half mode) */
         int      fb_rep;      /* ... and each shows on so many scanlines, on top of dscan or fb_half (0 and 1: one; the
@@ -282,17 +284,27 @@ typedef struct vgacore_t {
         int      org_a16;     /* ... WD1M: word mode's low address bit is A16 (CA15), as in 256 and 512 KB, not A18 (CA17) */
         int      oe_page;     /* ... and Misc Output bit 5 picks the odd/even page, as on IBM's */
         int      org_v7;      /* VGACORE_V7_*, with VGACORE_ORG_V7 */
-        int      ma_wrap;     /* the address counter is 16 bits: it stays in the 64 K addresses it starts in */
+        int      ma_wrap;     /* the address counter is 16 bits: it stays in the 64 K addresses it starts in;
+                                 2: and so does the memory address made from it in word mode (S3's CR32 bit 6) */
         uint32_t split_hi;    /* address bits past 15 the line compare leaves in place */
         uint32_t font_hi;     /* plane address bits past 15 of the character maps */
         int      card_write;  /* CPU writes go through mem_write below */
         uint32_t ma_add;      /* added to the address counter after ma_mask; 18 bits stay */
         int      ma_19;       /* ... 19 bits do (2 MB) */
+        uint32_t disp_add;    /* plane addresses added to what the display reads outside fb, the character maps too, once
+                                 the address is worked out: a VGA that stands elsewhere in the card's memory (the
+                                 Banshee's vgaInit0 base). The CPU's side is mem_map's */
         int      font_plane;  /* text: plane 3 holds character map A (bit 0), B (bit 1) */
         int      font_sel;    /* ... both maps are the plane's 8 KB block font_sel - 1 (0: where SR03 says) */
         int      font_rows;   /* text: the map goes by row: row r of character n is byte r * 256 + n; one map */
         int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
         int      cur_steady;  /* the cursor does not blink */
+        int      cur_slow;    /* ... or blinks at half the rate */
+        int      cur_add;     /* added to the cursor's first and last row (ATI35 bit 6) */
+        int      dscan34;     /* three of every four source lines take two scanlines, the fourth one (ATI31) */
+        int      blink_half;  /* VSYNCs the cursor is on, and then off (0: the VGA's 8) */
+        int      blink_chr;   /* text: characters blink every so many VSYNCs (0: the VGA's 32, half of them on) */
+        int      blink_chr_on; /* ... and show for this many of them */
         int      cur_xor;     /* ... and inverts the character's dots instead of filling them */
         int      xattr;       /* text: plane 3 holds a third byte for each character. 1: the dots it lights on the
                                  underline row, in place of the underline; 2: bit 7 underline, 6 reverse,
@@ -322,6 +334,8 @@ typedef struct vgacore_t {
                                  modes 2 and 3 (they are 0) and read mode 1 too. The bit mask and write mode 1 stay */
         int      line_adj;    /* dots a scanline takes more (or less) than its character clocks */
         int      blank;       /* the card holds the picture blanked: black everywhere, border and pointer too */
+        int      vstatus;     /* how long Input Status 1 bit 3 stays set: 0 to CR11's retrace end, 1 to the frame's end,
+                                 2 to the end of vertical blanking (Rage 128, CRTC_GEN_CNTL bit 17) */
         int      no_scroff;   /* SR01 bit 5 (screen off) does not blank: the card's own CRTC drives the picture */
     } ext;
     int field;                  /* interlaced: the field being drawn (1: the odd rows) */

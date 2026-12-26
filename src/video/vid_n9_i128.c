@@ -474,13 +474,26 @@ n9_tvp_read(n9_t *n9, int rs)
 /* Series 1: 3B0h-3DFh go to the CL-GD5424 but for the DAC's ports. Which
    RS2 the board drives for them is SOFT_SW bit 6: the BIOS sets it to reach
    the TVP3025's index (3C6h) and data (3C7h) registers (C000:0315, 2391h,
-   23A4h; inferred from the BIOS, no documentation). */
+   23A4h; inferred from the BIOS, no documentation).
+   With CONFIG1 bit 0 clear they stay with the CL-GD5424's own DAC: the BIOS
+   sets the bit around each access to the TVP3025 (C000:22D2) and clears it
+   around those to the GD5424's extended palette and hidden DAC register
+   (C000:226A, with SR12 bit 1 set), where it keeps the monitor's power state
+   and the registers to put back. Read from the TVP3025 instead, the desktop's
+   palette passed for that state: the VBE/PM "on" call the Windows 3.1x driver
+   makes as it leaves then copied it over the BIOS's stack. */
+static int
+n9_s1_own_dac(const n9_t *n9)
+{
+    return !(n9->config1 & 1) && n9->clsvga && (n9->clsvga->seqregs[0x12] & 0x02);
+}
+
 static void
 n9_s1_vga_out(uint16_t addr, uint8_t val, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
-    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+    if ((addr >= 0x3c6) && (addr <= 0x3c9) && !n9_s1_own_dac(n9)) {
         static const int rs[4] = { 2, 3, 0, 1 };
 
         n9_tvp_write(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0), val);
@@ -494,7 +507,7 @@ n9_s1_vga_in(uint16_t addr, void *priv)
 {
     n9_t *n9 = (n9_t *) priv;
 
-    if ((addr >= 0x3c6) && (addr <= 0x3c9)) {
+    if ((addr >= 0x3c6) && (addr <= 0x3c9) && !n9_s1_own_dac(n9)) {
         static const int rs[4] = { 2, 3, 0, 1 };
 
         return n9_tvp_read(n9, rs[addr - 0x3c6] | ((n9->soft_sw & 0x40) ? 4 : 0));
@@ -2027,6 +2040,17 @@ n9_de_src_pixel(n9_t *n9, int x, int y, int bpp)
     return n9_px_read(n9, addr, bpp);
 }
 
+/* Beige: the drawing engine reads its source from the 2D cache. BUF_CTRL SEN is
+   two bits (3 = cache), on the Revolution IV one (bit 8; 14-9 are reserved):
+   its NT driver sends large glyphs through the cache with 1. */
+static int
+n9_src_cache(const n9_t *n9)
+{
+    const int sen = (n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3;
+
+    return (n9->type == N9_T2R4) ? (sen & 1) : (sen == 3);
+}
+
 static void
 n9_bitblt(n9_t *n9)
 {
@@ -2058,7 +2082,7 @@ n9_bitblt(n9_t *n9)
     if ((apat || (style & 0x0c)) && (n9_do_log > 1))
         n9_log("N9: BITBLT pattern %i style %02X src %i,%i dst %i,%i %ix%i\n", apat, style, sx, sy, dx, dy, w, h);
 
-    if (!(style & 0x0d) && !apat && (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3)) {
+    if (!(style & 0x0d) && !apat && n9_src_cache(n9)) {
         /* Beige: a colour copy from the 2D cache (SEN 3), loaded through the
            XY window: XY0's x a byte offset into it, the rows packed one after
            another, w * bpp bytes each, bits swapped per byte with CMD_HDF bit 0
@@ -2143,7 +2167,7 @@ n9_bitblt(n9_t *n9)
                              (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
                 int      bit;
 
-                if (((n9->dregs[DE_BUF_CTRL >> 2] >> 8) & 3) == 3) {
+                if (n9_src_cache(n9)) {
                     /* From the 2D cache (SEN 3), loaded through the XY window
                        while no transfer runs: XY0's x is a byte offset, the
                        rows packed one after another, bits as CMD_HDF has them
@@ -2432,6 +2456,30 @@ n9_xfer_read(n9_t *n9)
     return n9_hdf_swap(n9, ret);
 }
 
+static int
+n9_s2_zcmp(int op, uint32_t a, uint32_t b)
+{
+    switch (op) {
+        case 0: return 0;
+        case 1: return 1;
+        case 2: return a < b;
+        case 3: return a <= b;
+        case 4: return a == b;
+        case 5: return a >= b;
+        case 6: return a > b;
+        default: return a != b;
+    }
+}
+
+/* A Z register: 16.16, or at 32 bpp 32.16 with the top half in the next one. */
+static int64_t
+n9_s2_z(const n9_t *n9, uint32_t off, int zb)
+{
+    const uint32_t lo = n9->dregs[off >> 2];
+
+    return (zb == 4) ? (int64_t) (((uint64_t) n9->dregs[(off + 4) >> 2] << 32) | lo) : (int32_t) lo;
+}
+
 /* Series 2 op 08, the shaded span command Number Nine's NT4 OpenGL driver
    (4.102.x) draws its triangles with at 16 bpp. No documentation: all of it
    is read from the driver's register writes (BEIGE_N9_LOG=3) and inferred.
@@ -2450,8 +2498,14 @@ n9_xfer_read(n9_t *n9)
    5:6:5 runs to 63): 0CCh red, 0D8h green, 0E4h blue (inferred: the order of
    red and blue cannot be told from the driver's values). Z: 16 bits in the
    source buffer (SORG, SPTCH; Number Nine puts it in the board's upper
-   4 MB), drawn where it is less than or equal to the stored value, which it
-   then replaces. Pixels at integer x from ceil(left) to before ceil(right). */
+   4 MB). Beige, from Windows 2000's own driver (GLCHK's tests):
+     018h       bit 0 Z on, 3:1 the comparison, numbered as the Series 3's ZOP
+                (2 less, 3 less or equal, 4 equal ... 7 not equal); 95h-9Fh
+                seen, 0 with the depth test off
+     0B8h, 0C0h, 0C8h  at 32 bpp the top halves of the Z values, for a 32-bit
+                Z buffer (cleared to 7FFFFFFFh; Z 0 starts at 4000:00000000h)
+     CMD bit 31 shaded; without it the colour is FORE's
+   Pixels at integer x from ceil(left) to before ceil(right). */
 static void
 n9_s2_span(n9_t *n9)
 {
@@ -2464,7 +2518,9 @@ n9_s2_span(n9_t *n9)
     int64_t   dxr   = (int32_t) d[0x09c >> 2];
     int       lines = d[0x0a0 >> 2] & 0xffff;
     int       fmt15 = (n9->svga.bpp == 15);
-    int       zon   = (d[DE_SORG >> 2] != d[DE_DORG >> 2]);
+    int       zon   = d[0x018 >> 2] & 1;
+    int       zop   = (d[0x018 >> 2] >> 1) & 7;
+    int       flat  = !(d[DE_CMD >> 2] & 0x80000000);
     uint32_t  zpitch = d[DE_SPTCH >> 2] & 0xffff;
     static const int chan[3] = { 0x0cc, 0x0d8, 0x0e4 };
 
@@ -2489,15 +2545,21 @@ n9_s2_span(n9_t *n9)
             if ((x < 0) || (y < 0) || n9_clipped(n9, x, y))
                 continue;
             if (zon) {
-                int64_t  zv    = (int32_t) d[0x0b4 >> 2];
-                uint32_t zaddr = d[DE_SORG >> 2] + (uint32_t) y * zpitch + (uint32_t) x * 2;
+                int      zb    = (bpp == 4) ? 4 : 2;
+                int64_t  zv    = n9_s2_z(n9, 0x0b4, zb);
+                uint32_t zaddr = d[DE_SORG >> 2] + (uint32_t) y * zpitch + (uint32_t) x * zb;
+                uint32_t zmax  = (zb == 4) ? 0xffffffff : 0xffff;
                 uint32_t z;
 
-                zv += (int64_t) rx * (int32_t) d[0x0bc >> 2] + (int64_t) ry * (int32_t) d[0x0c4 >> 2];
-                z = (zv < 0) ? 0 : ((zv > 0xffffffffLL) ? 0xffff : (uint32_t) (zv >> 16));
-                if (z > n9_px_read(n9, zaddr, 2))
+                zv += rx * n9_s2_z(n9, 0x0bc, zb) + ry * n9_s2_z(n9, 0x0c4, zb);
+                z = (zv < 0) ? 0 : (((zv >> 16) > zmax) ? zmax : (uint32_t) (zv >> 16));
+                if (!n9_s2_zcmp(zop, z, n9_px_read(n9, zaddr, zb)))
                     continue;
-                n9_px_write(n9, zaddr, z, 2);
+                n9_px_write(n9, zaddr, z, zb);
+            }
+            if (flat) {
+                n9_de_pixel(n9, x, y, d[DE_FORE >> 2], bpp);
+                continue;
             }
             for (int k = 0; k < 3; k++) {
                 int64_t v = (int32_t) d[chan[k] >> 2];
@@ -2665,7 +2727,8 @@ n9_de_read(n9_t *n9, uint32_t off)
         case DE_CMD2:
             return (n9->dregs[DE_CMD_OPC >> 2] & 0xff) | ((n9->dregs[DE_CMD_ROP >> 2] & 0xff) << 8) |
                    ((n9->dregs[DE_CMD_STY >> 2] & 0x1f) << 16) | ((n9->dregs[DE_CMD_CLP >> 2] & 7) << 21) |
-                   ((n9->dregs[DE_CMD_PAT >> 2] & 0xf) << 24) | ((n9->dregs[DE_CMD_HDF >> 2] & 7) << 28);
+                   ((n9->dregs[DE_CMD_PAT >> 2] & 0xf) << 24) | ((n9->dregs[DE_CMD_HDF >> 2] & 7) << 28) |
+                   (n9->dregs[DE_CMD >> 2] & 0x80000000);
         default:
             return n9->dregs[off >> 2];
     }
@@ -2935,6 +2998,8 @@ n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask)
             n9->dregs[DE_CMD_CLP >> 2] = (val >> 21) & 7;
             n9->dregs[DE_CMD_PAT >> 2] = (val >> 24) & 0xf;
             n9->dregs[DE_CMD_HDF >> 2] = (val >> 28) & 7;
+            /* Beige: bit 31, the Series 2's shaded spans. */
+            n9->dregs[DE_CMD >> 2] = (n9->type == N9_I128_2) ? (val & 0x80000000) : 0;
             return;
         case DE_XY1:
             n9->dregs[off >> 2] = val;
@@ -4018,8 +4083,12 @@ n9_reset_regs(n9_t *n9)
     n9->gintp    = 0;
     memset(n9->gregs, 0, sizeof(n9->gregs));
     memset(n9->dregs, 0, sizeof(n9->dregs));
-    n9->wregs[0x08 >> 2] = 0x0d; /* windows decode their whole BAR */
-    n9->wregs[0x30 >> 2] = 0x0d;
+    /* Beige: windows decode their whole BAR, no more: 32 MB, on the Series 1 4 or 8 MB. At 32 MB there they lay over
+       the XY windows and the registers when a BIOS put those above them. */
+    n9->wregs[0x08 >> 2] = 0;
+    while (n9->wregs[0x08 >> 2] < 0x0d && (0x1000u << n9->wregs[0x08 >> 2]) <= ~n9->bar_mask[0])
+        n9->wregs[0x08 >> 2]++;
+    n9->wregs[0x30 >> 2] = n9->wregs[0x08 >> 2];
     n9->wregs[0x24 >> 2] = 0xffffffff;
     n9->wregs[0x4c >> 2] = 0xffffffff;
     n9->dregs[DE_MASK >> 2] = 0xffffffff;

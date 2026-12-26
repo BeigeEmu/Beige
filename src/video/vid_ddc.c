@@ -304,8 +304,9 @@ ddc_init_with_custom_edid(char *edid_path, void *i2c)
    of EDID 1.0 to 1.2 decodes the same entry as 1920x1920. The ATI Windows
    2000 and XP drivers read EDID 1.0 to 1.3 and 2.0 (RE: ati2mtaa.sys
    @0x1ebbf), so 1.4 is out for them. The display layer of the ATI Windows
-   NT 4.0 4.3.40 and 4.3.73 drivers reads only EDID 1.0 to 1.2 and 2.0
-   (RE: ati2mpaa.sys 4.0.3.73 @0x22850); with this EDID it rejects every
+   NT 4.0 4.3.40, 4.3.73 and 4.3.81 drivers reads only EDID 1.0 to 1.2 and
+   2.0 (RE: ati2mpaa.sys 4.0.3.73 @0x22850, 4.3.81 @0x23440; the 4.3.81
+   driver ran once this EDID said 1.2); with this EDID it rejects every
    mode and Windows NT starts the VGA driver instead, as it does on a real
    card with any EDID 1.3 monitor. The other ATI Windows NT 4.0 drivers
    accept it.

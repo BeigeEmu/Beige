@@ -186,7 +186,8 @@ void xga_recalctimings(svga_t *svga) { (void) svga; abort(); }
 
 const char *machine_get_internal_name(void) { return "test"; }
 int rom_present(const char *fn) { (void) fn; return 1; }
-FILE *rom_fopen(const char *fn, char *mode) { (void) fn; (void) mode; return NULL; }
+static FILE *(*rom_file)(void); /* the ROM file a test makes; none otherwise */
+FILE *rom_fopen(const char *fn, char *mode) { (void) fn; (void) mode; return rom_file ? rom_file() : NULL; }
 void *device_add(const device_t *dev) { return dev->init ? dev->init(dev) : NULL; }
 void *device_add_inst_params(const device_t *dev, int inst, void *params) { (void) dev; (void) inst; (void) params; return NULL; }
 int device_get_instance(void) { return 0; }
@@ -612,7 +613,7 @@ set_native(native_t *n, int bpp, uint32_t ctl_extra, uint32_t frame, uint32_t of
     n->pitch  = model_pitch(n);
     if (!v2x00()) {
         /* The Bt485's pixel port as XFree86's driver sets it: CR1 bits 6:5 the depth, bit 3
-           5:6:5 (the V1000 sends 16-bit pixels as they are, the Bt485 decodes them). */
+           5:6:5. */
         dac(8, (bpp == 8) ? 0x40 : (bpp == 32) ? 0x00 : (0x20 | ((bpp == 16) ? 0x08 : 0x00)));
     }
     reg32(CRTC_HORZ, HORZ_640);
@@ -677,7 +678,8 @@ picture_twin(int w, int h, const char *what)
           b);
 }
 
-/* The expected refresh: the V1000 runs 60 Hz; the V2x00's PLL 14.318 MHz * M / N / P,
+/* The expected refresh: the V1000 runs 60 Hz until its clock chip is loaded (test_v1000_clock());
+   the V2x00's PLL 14.318 MHz * M / N / P,
    halved by bit 21, doubled by bit 26, unless that is outside 40-200 Hz. */
 static double
 model_dot_clock(int total_pixels, int lines)
@@ -796,6 +798,16 @@ test_native(void)
             printf("NOTE %s: 16 bpp at the odd base 3001h, %d pixels differ between the core and the old code (not checked)\n",
                    card->name, diff);
     }
+    if (!v2x00()) {
+        /* CRTCCtl at 1555 with the Bt485 at 5:6:5 (Creative's CGL) shows 1555; the 15 bpp cases
+           above have them the other way round (Speedy3D). */
+        BOTH(set_native(&n, 15, 0, 0, 0); dac(8, 0x28); reg32(CRTC_CTL, 0x1006));
+        run_frames(2);
+        check_native(&n, "15 bpp, CRTCCtl 1555 with the Bt485 at 565");
+        BOTH(set_native(&n, 15, 0, 0, 0); reg32(CRTC_CTL, 0x1006));
+        run_frames(2);
+        check_native(&n, "15 bpp, CRTCCtl and the Bt485 at 1555");
+    }
     if (v2x00()) {
         /* The 256-byte FIFO (CRTCCtl bit 23, V2x00). */
         BOTH(set_native(&n, 8, 0x800000, 0x1000, 0x20));
@@ -841,6 +853,82 @@ test_pll(void)
         }
     }
     BOTH(reg32(PCLK_PLL, 0x00380000 | (1 << 13) | (2 << 9) | 7));
+}
+
+/* The V1000's clock chip: 20 bits through C0h, the highest first, then a read to latch them. The words
+   and their frequencies are XFree86's table's. */
+static void
+test_v1000_clock(void)
+{
+    static const struct {
+        uint32_t word;
+        int      x2;
+        double   mhz; /* 0: 60 Hz */
+    } cases[] = {
+        { 0x02408, 0, 31.5 }, { 0x1583d, 0, 40.0 }, { 0x14823, 0, 65.0 }, { 0x14414, 0, 108.0 },
+        { 0x02408, 1, 63.0 }, { 0x02708, 0, 0.0 },
+    };
+    native_t n;
+
+    if (v2x00())
+        return;
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const double total   = HTOTAL * 8.0 * VTOTAL;
+        double       refresh = cases[i].mhz * 1e6 / total;
+
+        if ((refresh < 40.0) || (refresh > 200.0))
+            refresh = 60.0;
+        BOTH(set_native(&n, 8, 0, 0, 0));
+        BOTH(dac(6, 0x80)); /* CR0 bit 7: CR3 behind the status register, at address 1 */
+        BOTH(dac(0, 1));
+        BOTH(dac(10, cases[i].x2 ? 0x08 : 0x00));
+        for (int b = 19; b >= 0; b--)
+            BOTH(verite_ext_write(v, PCLK_PLL, (cases[i].word >> b) & 1, 1));
+        run_frames(1);
+        BOTH(verite_ext_read(v, PCLK_PLL, 1));
+        run_frames(1);
+        {
+            const double hz = (double) (cpuclock * (double) (1ULL << 32)) / main3->vga.svga.clock;
+
+            CHECK(fabs(hz / total - refresh) < refresh * 0.002, "clock word %05x%s: %.2f Hz, not %.2f", cases[i].word,
+                  cases[i].x2 ? " doubled" : "", hz / total, refresh);
+        }
+    }
+    BOTH(dac(0, 1));
+    BOTH(dac(10, 0x00));
+    BOTH(dac(6, 0x00));
+    BOTH(v->v1k_pll = 0);
+    BOTH(svga_recalctimings(&v->vga.svga));
+}
+
+/* Debug bit 5 resets the V1000's Bt485, as the BIOS does in every VGA mode set: a driver leaves it with an
+   8-bit palette, a pixel port mode, a cursor and the clock doubled. The V2x00's palette is in the chip. */
+static void
+test_dac_reset(void)
+{
+    static const uint8_t left[3][2] = { { 6, 0x82 }, { 8, 0x38 }, { 9, 0x22 } };
+    uint8_t              debug;
+
+    if (v2x00())
+        return;
+    BOTH(debug = verite_port_read(0x48, 1, v));
+    for (int i = 0; i < 3; i++)
+        BOTH(dac(left[i][0], left[i][1]));
+    BOTH(dac(0, 1));
+    BOTH(dac(10, 0x08));
+    CHECK(bt48x_clock_doubled(v->ramdac), "the clock is not doubled");
+    BOTH(reg8(0x48, (debug | 0x02) & ~0x20));
+    CHECK(bt48x_ramdac_in(0x3c6, 1, 0, v->ramdac, &v->vga.svga) == 0x82, "the DAC was reset without bit 5");
+    BOTH(reg8(0x48, debug | 0x22));
+    BOTH(reg8(0x48, debug));
+    for (int i = 0; i < 3; i++) {
+        const uint8_t got = verite_ext_read(v, RAMDAC + left[i][0], 1);
+
+        CHECK(got == 0, "command register %d is %02x after the reset", i, got);
+    }
+    CHECK(!bt48x_clock_doubled(v->ramdac), "the clock is still doubled");
+    CHECK(v->vga.svga.ramdac_type == RAMDAC_6BIT, "the palette is still 8 bits a colour");
+    CHECK(!v->vga.svga.dac_hwcursor.ena, "the cursor is still on");
 }
 
 /* ---- the cursor --------------------------------------------------------------- */
@@ -1387,6 +1475,58 @@ start_card(const card_t *d)
     fill_vram(0);
 }
 
+/* The CT6240's flash image: the smallest one ct6240_load_image() takes, erased but for that. */
+static uint8_t flash[CT6240_FLASH];
+
+static FILE *
+flash_file(void)
+{
+    static const uint8_t head[] = { 0x55, 0xaa, ROM_SIZE / 512 };
+    static const uint8_t pcir[] = { 'P', 'C', 'I', 'R', 0x63, 0x11, 0x01, 0x00 };
+    FILE                *fp     = tmpfile();
+    unsigned             sum    = 0;
+
+    memcpy(flash, head, sizeof(head));
+    flash[0x18] = 0x20;
+    flash[0x19] = 0;
+    memcpy(flash + 0x20, pcir, sizeof(pcir));
+    memset(flash + CT6240_LOADER, 0, 4);
+    flash[ROM_SIZE - 1] = 0;
+    for (unsigned i = 0; i < ROM_SIZE; i++)
+        sum += flash[i];
+    flash[ROM_SIZE - 1] = (uint8_t) -sum;
+    if (fp) {
+        fwrite(flash, 1, sizeof(flash), fp);
+        rewind(fp);
+    }
+    return fp;
+}
+
+/* The board's signature as Creative's drivers read it, byte by byte: Windows 9x's the first
+   eight, Windows NT 4.0's all nine. An image with data there keeps it. */
+static void
+test_ct6240_signature(void)
+{
+    static const uint8_t at[9] = { 3, 2, 1, 0, 5, 6, 7, 4, 0xb };
+    uint8_t             *image;
+
+    card     = &cards[0]; /* named in the failures */
+    rom_file = flash_file;
+    memset(flash, 0xff, sizeof(flash));
+    image = ct6240_load_image();
+    CHECK(image != NULL, "an image with no signature loads");
+    for (unsigned i = 0; image && (i < sizeof(at)); i++)
+        CHECK(image[CT6240_SIGNATURE + at[i]] == (uint8_t) "Kathakali"[i], "the CT6240's signature");
+    free(image);
+    flash[CT6240_SIGNATURE] = 0x12;
+    image                   = ct6240_load_image();
+    CHECK(image && (image[CT6240_SIGNATURE] == 0x12) && (image[CT6240_SIGNATURE + 1] == 0xff) &&
+              (image[CT6240_SIGNATURE + 0xb] == 0xff),
+          "an image with data there keeps it");
+    free(image);
+    rom_file = NULL;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1416,6 +1556,7 @@ main(int argc, char **argv)
     video_16to32 = t16;
     bitmap_make(&bmp_main, &mon_main);
     bitmap_make(&bmp_twin, &mon_twin);
+    test_ct6240_signature();
     for (unsigned i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         const int before = failures;
 
@@ -1428,6 +1569,8 @@ main(int argc, char **argv)
         test_native();
         fill_vram(1);
         test_pll();
+        test_v1000_clock();
+        test_dac_reset();
         test_cursor();
         fill_vram(2);
         test_status();

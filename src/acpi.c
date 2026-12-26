@@ -449,16 +449,21 @@ acpi_raise_smi(void *priv, int do_smi)
 
 /* Beige: whether the guest armed a timed wake, so that pause_on_sleep must
    not pause: the RTC alarm with RTC_EN and the alarm interrupt on in the RTC
-   needs emulated time to pass. Not the GPEs: guests arm them as a matter of
+   needs emulated time to pass, and so does a network card in D1-D3 with PME#
+   enabled, which waits for a packet. Not the GPEs: guests arm them as a matter of
    course (Linux sets the PIIX4's USB and GPI enables before every sleep), so
    checking them would keep a machine from ever pausing. A GPE event raised
    while the machine is paused (automation or debug_cmd "acpi gpe", or the
    power button) unpauses it and wakes it (acpi_sleep_unpause()); devices
    whose events need the machine running (a modem's ring, a USB remote
-   wakeup, a network wake packet) cannot raise one while it is paused. */
+   wakeup) cannot raise one while it is paused. */
+extern uint32_t net_wake_armed; /* network.c */
+
 static int
 acpi_wake_armed(const acpi_t *dev)
 {
+    if (net_wake_armed)
+        return 1;
     return (dev->regs.pmen & RTC_EN) && (dev->nvr != NULL) && (dev->nvr->regs[0x0b] & 0x20);
 }
 

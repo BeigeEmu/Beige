@@ -174,7 +174,6 @@ int      window_remember;
 int      vid_resize;                                              /* (C) allow resizing */
 int      invert_display                         = 0;              /* (C) invert the display */
 int      disable_doubling                       = 0;              /* (C) disable pixel and line doubling */
-int      suppress_overscan                      = 0;              /* (C) suppress overscans */
 int      lang_id                                = 0;              /* (G) language id */
 int      scale                                  = 0;              /* (C) screen scale factor */
 int      dpi_scale                              = 0;              /* (C) DPI scaling of the emulated
@@ -2083,7 +2082,8 @@ pc_reset_hard_close(void)
     /* Close all the memory mappings. */
     mem_close();
 
-    suppress_overscan = 0;
+    if (video_primary_monitor)
+        video_primary_monitor->mon_suppress_overscan = 0;
 
     /* Turn off timer processing to avoid potential segmentation faults. */
     timer_close();
@@ -2526,7 +2526,7 @@ set_screen_size_monitor(int x, int y, monitor_t *monitor)
     monitor->mon_unscaled_size_x = x;
     monitor->mon_efscrnsz_y      = y;
 
-    if (suppress_overscan)
+    if (monitor->mon_suppress_overscan)
         temp_overscan_x = temp_overscan_y = 0;
 
     if (force_43) {

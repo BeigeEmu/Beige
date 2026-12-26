@@ -989,8 +989,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `device_add(machine_get_vid_device(machine))` while the card is Internal, or there is no chip at all;
   the 3D Rage II boards (Gateway Mailman, Sony PCV-90, Intel CU430HX) need `mach64_rage2_onboard`, the
   GT-B under the Rage II's own ID 4754h, as their BIOSes ignore 4755h; the Rage IIC AGP boards (TriGem
-  Delhi-III and Como, Dell OptiPlex E1) `mach64_rage2c_agp_onboard`, the IIC under "GW" 4757h on AGP; the Fujitsu ErgoPro x365 shows
-  nothing with the chip on AGP or on PCI bus 0, though its BIOS holds a 4742h video BIOS: open). All BIOSes in `Roms\video\mach64`
+  Delhi-III and Como, Dell OptiPlex E1) `mach64_rage2c_agp_onboard`, the IIC under "GW" 4757h on AGP; the Fujitsu ErgoPro x365
+  (2026-12-25) has the Rage Pro on AGP too, and its BIOS copies the video BIOS from its flash only while PIIX4 GPI13 is low). All BIOSes in `Roms\video\mach64`
   (untracked). The formats first came from
   X.Org's mach64 driver (atiregs.h, atimach64render.c), the DRI driver (Mesa mach64_tris.c/texstate.c,
   DRM mach64_dma.c), with ATI3DCIF's semantics. Setup engine
@@ -1027,8 +1027,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   24 bpp OpenGL is software). On the AGP card NT4's miniport does not start on that RTM install: a card
   behind the AGP bridge needs a Service Pack HAL (see the Savage3D's NT4 and AGP note; not yet tried with
   SP6a on the Rage Pro). NT4 needed the 2D engine's packed
-  24 bpp mono host expansion fixed for every Mach64 (`mach64_blit()`: with DST_24_ROT_EN a mono host
-  bit is a whole 3-byte pixel; the miniport hung waiting for idle). Windows 2000 SP4 (a copy of the
+  24 bpp mono host expansion (`mach64_blit()`: the miniport hung waiting for idle): a mono host bit is one
+  byte of the 3-byte pixel (the host sends each bit three times), and a whole pixel only on the Rage Pro and
+  Rage IIC with DP_PIX_WIDTH's DP_HOST_TRIPLE_EN (bit 13), which the NT miniport sets; Windows 3.x's driver
+  (WfW 3.11, "16.7M") sends the tripled bits. Windows 2000 SP4 (a copy of the
   "Windows 2000" disk): inbox "ATI Technologies Inc. 3D RAGE PRO PCI" / "3D RAGE PRO AGP 2X" (atidrab.dll,
   atimpab.sys 5.00.2180.0001, chip "GT-C2U2"), 1024x768x24; DxDiag's DirectDraw and Direct3D tests pass
   on both cards: the PCI one on its P/I-P55TVP4, the AGP one on an AOpen AX6BC (440BX; the disk needed
@@ -1055,10 +1057,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Win9x/ME driver (wme-j5-30-1-b02, ati2vxae/ati2drae 4.13.1.2655) needed the MPP registers (block 0
   ECh-FBh, the Rage Pro's block 1 C0h-CFh again: MPP_BUSY never set, data reads FFh; `mach64_mpp_*`)
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
-  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). A full-screen DOS box under ATI's
+  it waits for SCL high). Win98 SE's fall back to VGA after ATI2DRAE.DRV's Enable no longer happens (2026-12-25, 4.13.1.2655 and
+  the Rage XL's 4.12.2647). A full-screen DOS box under ATI's
   4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
   the desktop into the VGA memory (traced, open: `Docs\Markdown\bugfix.md`). Not
-  exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
+  exercised by any guest: the GUI/system bus master. Boards and clocks (2026-12-25): the Rage II+DVD All-in-Wonder's PLL runs from
+  28.636 MHz (`AIW_PLL_REF_HZ`; its BIOS divides by 66, the others 14.318 by 33); from the CT on the VGA's clock
+  select 0/1 is 25.175/28.322 MHz (`mach64_core_clock()`); the small apertures answer FFh past the memory
+  (`mach64_core_past_end()`: the 3D Rage's BIOS sizes the memory there); a 1x1 fill with SRC_CNTL 14:13 = 01 loads
+  the SGRAM's colour register and draws nothing (ATI's NT driver); the VGA retrace interrupt is ATI36 bit 5 on the
+  GX, CRTC_INT_CNTL on the others. The Rage XL's Win98 driver shows a black DOS box from 720x480 only without ACPI
+  (ATI2VXAE's own fault). GR05 bit 6 without AR10 bit 6 under VGA_XCRT_CNT_EN and VGA_ATI_LINEAR is a byte a dot
+  (the Rage II+DVD All-in-Wonder BIOS's logo). CR12 is CRTC_V_DISP 7:0 on the Rage II+ too (`mach64_cr12_shared()`):
+  that BIOS checks it and otherwise stays in the VESA mode, its text clear landing in the registers at BFC00h. The All-in-Wonders' S-Video socket is the Bt829's MUX1 whatever its
+  COMP bit says (ATI-TV 5.2's VfW driver leaves it clear). debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB); `m=<hex>`
@@ -2076,7 +2088,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`oti087_vlb/isa` in `vid_oak_oti.c`; index 0 reads revision 2 for Oak's drivers; SC15025 DAC; true
     colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
     `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
-    A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`).
+    A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`) and Viper PCI (`viper_pci`,
+    100E:9001; Diamond's Win9x drivers refuse a memory base above A0000000h, so it needs a board whose BIOS
+    puts PCI memory there, e.g. `plato`). 12h bit 2 (PCI +200h bit 0) opens the A0000h page on both.
   - 3Dlabs Permedia 2 (report section 2): the video streams unit -- VSConfiguration
     modes (a ROM access drops it to mode 0), Stream A capture (VRef/HRef windows, double/triple buffers
     that never take the host's, 2:1-8:1 scaling, mirror, field discard/combine, line interrupt bit 9),
@@ -3924,7 +3938,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   canvas and user clip). The VGA function's command register reads I/O and memory as enabled (with
   them clear Windows 95 marks the display "disabled in the hardware", Code 29). Verified (rig `Work-Rigs\nv1\nv1-w95`,
   P/I-P54TP4XE, the true Windows 95 disk `Source Images\Windows 95\Alternative\Windows 95 Hard Disk.vhd` -- the Source
-  Images' `vhd01.vhd` is a Windows 98 "Memphis" pre-release; US layout; logon password unknown, Cancel logs on): the
+  Images' old `vhd01.vhd` is a Windows 95 OSR2.1 pre-release (4.03.1132), not used for tests; US layout; logon password unknown, Cancel logs on): the
   Edge 3D sign-on with "4 MB VRAM Installed", DOS text, Windows 95's VGA desktop; Diamond's driver (Edge 3D CD 1.0
   `DRIVERS\WIN95`, display INF only: NV1MM.INF needs the 6 MB MIDI bank) installs through New Hardware Found > "Driver
   from disk"; at 256 colours NVRM.VXD starts (reads its register table from the ROM at PROM+1950h, turns PRM's VGA

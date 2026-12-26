@@ -862,6 +862,21 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize,
     return 0;
 }
 
+/* Beige: only automation reads the primary SVGA, and the harness draws no
+   raster to catch up with. */
+void
+svga_move_pri(const svga_t *from, svga_t *to)
+{
+    (void) from;
+    (void) to;
+}
+
+void
+vgacore_catch_up(svga_t *svga)
+{
+    (void) svga;
+}
+
 /* The core's override: nothing renders or blits while set. Only the
    flag matters to the device (the poll timer is not modeled here). */
 void

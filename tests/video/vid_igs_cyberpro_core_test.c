@@ -159,11 +159,26 @@ int vinput_field_lines(const vinput_t *vin) { (void) vin; return 240; }
 double vinput_field_period(const vinput_t *vin) { (void) vin; return 16683.0; }
 void vinput_next_field(vinput_t *vin) { (void) vin; }
 int vinput_field(const vinput_t *vin) { (void) vin; return 0; }
-const uint8_t *vinput_line(const vinput_t *vin, int line) { (void) vin; (void) line; return NULL; }
+static uint8_t vin_buf[1440];
+static int     vin_last = -1; /* the last picture line asked for, */
+static int     vin_bad;       /* and how many outside the picture */
+/* Line n: Y from the pixel, U and V from the line. */
+const uint8_t *
+vinput_line(const vinput_t *vin, int line)
+{
+    (void) vin;
+    vin_bad += (line < 0) || (line >= 240);
+    vin_last = line;
+    for (int x = 0; x < 720; x++) {
+        vin_buf[x * 2]     = 16 + (x >> 2);
+        vin_buf[x * 2 + 1] = (x & 1) ? 100 : line;
+    }
+    return vin_buf;
+}
 void *saa711x_init_config(void *i2c) { (void) i2c; return NULL; }
 void saa711x_close(void *priv) { (void) priv; }
 void saa711x_set_source(void *priv, vinput_t *src) { (void) priv; (void) src; }
-int saa711x_output_ready(void *priv) { (void) priv; return 0; }
+int saa711x_output_ready(void *priv) { (void) priv; return 1; }
 int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
 {
@@ -1100,6 +1115,35 @@ test_overlay(void)
     run_frames(2);
     CHECK(pixel(xs + 5, ys + 5) == expect(xs + 5, ys + 5, 0, 8), "window off still shown");
 
+    /* At 16 bits green's lowest bit is not compared: the key (0, 4, 0) matches 0000h. */
+    BOTH(mode(640, 480, 16, 0));
+    ext(0xce, 0x00);
+    ext(0xcf, 0x04);
+    ext(0xd0, 0x00);
+    for (int x = xs; x < xe; x++) {
+        static const uint16_t px[4] = { 0x0000, 0x0020, 0x0040, 0x0001 };
+
+        sv->vram[ys * mode_pitch + x * 2]     = px[x & 3] & 0xff;
+        sv->vram[ys * mode_pitch + x * 2 + 1] = px[x & 3] >> 8;
+    }
+    ext(0xdc, 0x80);
+    vgacore_invalidate(sv);
+    run_frames(2);
+    bad = 0;
+    for (int x = xs; x < xe; x++) {
+        const uint32_t va    = vstart + (x - xs) * 4;
+        const uint32_t video = (vram_at(va + 2) << 16) | (vram_at(va + 1) << 8) | vram_at(va);
+        const uint32_t want  = ((x & 3) < 2) ? video : expect(x, ys, 0, 16);
+
+        checks++;
+        if ((pixel(x, ys) != want) && (bad++ < 4))
+            CHECK(0, "16-bit key: %d is %06X, want %06X", x, pixel(x, ys), want);
+    }
+    ext(0xdc, 0x02);
+    ext(0xce, key);
+    ext(0xcf, 0);
+    BOTH(mode(640, 480, 8, 0));
+
     /* Interlaced: the window's lines are a field's, so each shows on two lines. */
     for (int y = ys; y < ye; y++)
         for (int x = xs; x < xe; x++)
@@ -1162,6 +1206,203 @@ test_irq(void)
     crtc(0x11, 0x0c);
 }
 
+/* The 2D engine's 8x8 pattern tiles, programmed as the drivers do it (cop_tile_color()):
+   a tile sticks to the screen, whatever the source map's width says. */
+static void
+cop_w(int reg, uint32_t v, int bytes)
+{
+    for (int i = 0; i < bytes; i++)
+        cop_writeb(main3, reg + i, v >> (i * 8));
+}
+
+static void
+test_tiles(void)
+{
+    enum { IGA2K, IGS_NT, IGA168X };
+    static const char *const names[3] = { "IGA2K.DRV", "IGS.DLL", "IGA168X.DRV" };
+    static const uint8_t     mono[8]  = { 0x80, 0x41, 0x22, 0x14, 0x08, 0x17, 0x2f, 0x5e };
+    uint8_t *const           v        = sv->vram;
+    const int                w = 21, h = 19, tile = 0x30000;
+
+    for (int bpp = 1; bpp <= 4; bpp++) {
+        const int unit = (bpp == 3) ? 1 : bpp;
+        const int tpx  = tile / unit;
+
+        for (int drv = IGA2K; drv <= IGA168X; drv++) {
+            for (int kind = 0; kind < 3; kind++) { /* a colour tile, a mono one, a mono one with +150h = x */
+                for (int at = 0; at < 9; at++) {
+                    const int x = 40 + at, y = 24 + (at * 5) % 8;
+                    int       bad = 0;
+
+                    if ((bpp == 3) && (drv == IGS_NT)) /* it writes +7Ah = 0 there */
+                        continue;
+                    if ((drv != IGA2K) && (kind == 2))
+                        continue;
+                    memset(v, 0, 0x20000);
+                    for (int i = 0; i < 0x4000; i++)
+                        v[tile + i] = 0xee;
+                    for (int i = 0; i < 64 * bpp; i++)
+                        v[tile + i] = i * 3 + (i >> 6) + 1;
+                    if (kind)
+                        memcpy(v + tile, mono, 8);
+                    cop_w(0x11, 0, 1);
+                    cop_w(0x1c, bpp - 1, 1);
+                    cop_w(0x18, 328 - 1, 2); /* the last bitmap's */
+                    cop_w(0x218, 256 * (bpp / unit) - 1, 2);
+                    cop_w(0x48, 0x0303, 2);
+                    cop_w(0x4a, 0, 1);
+                    cop_w(0x50, 0xffffffff, 4);
+                    cop_w(0x58, 0x5a5a5a5a, 4);
+                    cop_w(0x5c, 0xa5a5a5a5, 4);
+                    cop_w(0x60, w - 1, 2);
+                    cop_w(0x62, h - 1, 2);
+                    cop_w(0x178, (y * 256 + x) * (bpp / unit), 4);
+                    cop_w(0x78, (bpp == 3) ? x : 0, 1);
+                    cop_w(0x150, (kind == 2) ? x : 0, 1);
+                    cop_w(0x7a, (drv == IGA168X) ? 3 : y, 1); /* IGA168X: left over */
+                    if ((bpp == 3) || kind)
+                        cop_w(0x7a, y & 7, 1);
+                    cop_w(0x170, (kind || (drv == IGS_NT)) ? tpx : (tpx + (y & 7) * 8 * (bpp / unit)), 4);
+                    if (drv == IGS_NT)
+                        cop_w(0x7a, y, 1);
+                    cop_w(0x7c, kind ? 0x08002000 : 0x28009000, 4);
+                    for (int py = 0; py < 64; py++) {
+                        for (int px = 0; px < 100; px++) {
+                            const int in = (px >= x) && (px < x + w) && (py >= y) && (py < y + h);
+
+                            for (int b = 0; b < bpp; b++) {
+                                int want = 0;
+
+                                if (in && kind)
+                                    want = (mono[py & 7] & (0x80 >> (px & 7))) ? 0x5a : 0xa5;
+                                else if (in)
+                                    want = v[tile + ((py & 7) * 8 + (px & 7)) * bpp + b];
+                                bad += v[(py * 256 + px) * bpp + b] != want;
+                            }
+                        }
+                    }
+                    CHECK(!bad, "%s, %s tile, %d bytes a pixel, at %d,%d: %d bytes wrong", names[drv],
+                          kind ? "mono" : "colour", bpp, x, y, bad);
+                }
+            }
+        }
+    }
+}
+
+/* The CRTC indexes from 40h are the card's, not the VGA's again. */
+static void
+test_crtc_ext(void)
+{
+    const uint8_t old4 = (out(0x3d4, 0x04), in(0x3d5));
+    const uint8_t old5 = (out(0x3d4, 0x05), in(0x3d5));
+
+    crtc(0x44, 0x59);
+    crtc(0x45, 0x90);
+    out(0x3d4, 0x44);
+    CHECK((in(0x3d4) == 0x44) && (in(0x3d5) == 0x59), "CR44");
+    out(0x3d4, 0x45);
+    CHECK(in(0x3d5) == 0x90, "CR45");
+    out(0x3d4, 0x04);
+    CHECK(in(0x3d5) == old4, "CR04 changed by CR44");
+    out(0x3d4, 0x05);
+    CHECK(in(0x3d5) == old5, "CR05 changed by CR45");
+    crtc(0x44, 0);
+    crtc(0x45, 0);
+}
+
+/* The capture port as the Windows 95 capture driver programs it: an NTSC line in 352 bytes
+   on the 8-bit bus, lines 12-254 from the vertical sync, and both synchronous freezes. */
+static void
+test_capture(void)
+{
+    static const uint8_t set[][2] = {
+        { 0xeb, 0x00 }, { 0xec, 0x40 }, { 0xed, 0x00 }, { 0xee, 0x2c }, { 0xea, 0x00 }, { 0xa4, 0x11 },
+        { 0xa5, 0x50 }, { 0xa6, 0x00 }, { 0x60, 0x0f }, { 0x61, 0x00 }, { 0x62, 0x90 }, { 0x63, 0x05 },
+        { 0x64, 0x0c }, { 0x65, 0x00 }, { 0x66, 0xfe }, { 0x67, 0x00 }, { 0x68, 0x00 }, { 0x69, 0x08 },
+        { 0x6a, 0x00 }, { 0x6b, 0x04 }, { 0x6c, 0x00 }, { 0x6d, 0x08 }, { 0x6e, 0x1e }, { 0x6f, 0x08 }
+    };
+    uint8_t *const v   = &sv->vram[0x10000];
+    int            bad = 0;
+
+    for (unsigned i = 0; i < sizeof(set) / sizeof(set[0]); i++)
+        ext(set[i][0], set[i][1]);
+    memset(v, 0xee, 0x10000);
+    main3->vin = (vinput_t *) &vin_buf;
+    ext(0xe8, 0x41);
+    cyberpro_vin_timer(main3);
+    for (int x = 1; x < 176; x++)
+        bad += (v[x * 2] < v[x * 2 - 2]) || (v[x * 2] > v[x * 2 - 2] + 1);
+    CHECK(!bad, "capture: %d steps wrong along a line", bad);
+    CHECK((v[0] >= 16) && (v[0] <= 19) && (v[350] >= 190) && (v[350] <= 194), "capture: line from %d to %d", v[0], v[350]);
+    CHECK(v[1] <= 2, "capture: the first line is picture line %d", v[1]);
+    CHECK((v[119 * 352] != 0xee) && (v[119 * 352 + 1] >= 232), "capture: line 119 is picture line %d", v[119 * 352 + 1]);
+    CHECK((vin_last == 239) && !vin_bad, "capture: ends at picture line %d, %d outside", vin_last, vin_bad);
+
+    /* A5h bit 7 freezes at the field's start, and E5h says so. */
+    ext(0xa5, 0xd0);
+    CHECK(!(ext_in(0xe5) & 0x02), "frozen before the field's start");
+    cyberpro_vin_timer(main3);
+    CHECK(ext_in(0xe5) & 0x02, "A5h bit 7 does not freeze");
+    v[0] = 0xee;
+    cyberpro_vin_timer(main3);
+    CHECK(v[0] == 0xee, "a frozen capture writes");
+    ext(0xa5, 0x50);
+    cyberpro_vin_timer(main3);
+    CHECK(!(ext_in(0xe5) & 0x02) && (v[0] != 0xee), "the freeze stays");
+    ext(0xe8, 0);
+    main3->vin = NULL;
+    fill_vram();
+}
+
+/* Text out as IGA2K.DRV draws an icon's mask over a wallpaper: 32 rows of 32 pixels as a
+   stream of dwords, the size registers still those of the last glyph (7x9). */
+static void
+test_text_out(void)
+{
+    const uint32_t lin = 0xe0000000;
+    uint8_t *const v   = sv->vram;
+    const int      x = 21, y = 2;
+    int            bad = 0;
+
+    memset(v, 0x11, 0x20000);
+    ext(0x33, BIU_LINEAREN | BIU_COPREN);
+    cop_w(0x11, 0, 1);
+    cop_w(0x1c, 1, 1);
+    cop_w(0x18, 1023, 2);
+    cop_w(0x218, 1023, 2);
+    cop_w(0x48, 0x0303, 2);
+    cop_w(0x4a, 0, 1);
+    cop_w(0x50, 0xffffffff, 4);
+    cop_w(0x58, 0x5a5a5a5a, 4);
+    cop_w(0x5c, 0xa5a5a5a5, 4);
+    cop_w(0x60, 6, 2);
+    cop_w(0x62, 8, 2);
+    cop_w(0x178, y * 1024 + x, 4);
+    cop_w(0x7c, 0x08001000, 4);
+    for (int r = 0; r < 32; r++) {
+        wr(lin, 0x040f0000 | (0x8001 + r), 4);
+        wr(lin, 0x040f0000 | (0x4002 + r), 4);
+        wr(lin, 0x08000000, 4);
+    }
+    wr(lin, 0x0f000000, 4);
+    CHECK(!main3->cop.host_dir, "the end command did not end the text");
+    for (int py = 0; py < 48; py++) {
+        for (int px = 0; px < 100; px++) {
+            const uint32_t a    = (py * 1024 + px) * 2;
+            const int      c    = px - x;
+            const int      r    = py - y;
+            int            want = 0x1111;
+
+            if ((c >= 0) && (c < 32) && (r >= 0) && (r < 32))
+                want = ((((c < 16) ? (0x8001 + r) : (0x4002 + r)) >> (15 - (c & 15))) & 1) ? 0x5a5a : 0xa5a5;
+            bad += (v[a] | (v[a + 1] << 8)) != want;
+        }
+    }
+    CHECK(!bad, "text out past the size registers: %d pixels wrong", bad);
+    ext(0x33, 0);
+    fill_vram();
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1201,6 +1442,10 @@ main(int argc, char **argv)
         test_regs();
         test_banks();
         test_linear();
+        test_tiles();
+        test_text_out();
+        test_crtc_ext();
+        test_capture();
         if (!legacy) {
             test_depths();
             test_timing();

@@ -199,7 +199,15 @@ int  rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, 
 { (void) rom; (void) fn; (void) address; (void) size; (void) mask; (void) file_offset; (void) flags; return 0; }
 const device_t gameport_201_device = { .name = "gameport" };
 void   *gameport_add(const device_t *d) { (void) d; return NULL; }
-uint8_t gameport_snapshot(int us[4]) { for (int i = 0; i < 4; i++) us[i] = -1; return 0xff; }
+static int     stick_axes;    /* the axes there, */
+static uint8_t stick_pressed; /* and the buttons pressed (bits 7:4) */
+uint8_t
+gameport_snapshot(int us[4])
+{
+    for (int i = 0; i < 4; i++)
+        us[i] = (i < stick_axes) ? 578 + i : -1;
+    return (0xff << stick_axes & 0x0f) | (~stick_pressed & 0xf0);
+}
 uint8_t inb(uint16_t p) { (void) p; return 0xff; }
 void    outb(uint16_t p, uint8_t v) { (void) p; (void) v; }
 void    pci_add_card(uint8_t add_type, uint8_t (*read)(int func, int addr, int len, void *priv), void (*write)(int func, int addr, int len, uint8_t val, void *priv), void *priv, uint8_t *slot)
@@ -313,7 +321,7 @@ start_card(const card_t *d)
     sv              = &nv->svga;
     sv->decode_mask = vram_size - 1;
     nv->core        = 1;
-    vgacore_init(sv, VGACORE_NO_IRQ);
+    vgacore_init(sv, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
     core()->timing_hook = nv1_core_timing;
     core()->pointer     = nv1_core_pointer;
     core()->card        = nv;
@@ -589,6 +597,122 @@ test_vga(void)
     check_picture("native again", 640, 480);
 }
 
+/* VESA 101h as the Edge 3D BIOS sets it (the registers read back in a DOS
+   guest): chain 4, 640x480 a byte a pixel, eight 64 KB banks through PRM 1E10h
+   bits 2:0, shown by PFB from START on (VBE 4F07h) with the access log on. */
+static uint8_t
+vbe_byte(uint32_t a)
+{
+    return (uint8_t) ((a * 40503u) >> 13);
+}
+
+static void
+check_vbe(const char *what, uint32_t start)
+{
+    int bad = 0;
+
+    run_frames(3);
+    CHECK((core()->act_w == 640) && (core()->act_h == 480), "%s: %dx%d", what, core()->act_w, core()->act_h);
+    for (int i = 0; i < 2000; i++) {
+        uint32_t x = (i * 7919u) % 640, y = (i * 104729u) % 480, a = start + y * 640 + x;
+        uint32_t e = sv->pallook[(a < 0x80000) ? vbe_byte(a) : 0] & 0xffffff;
+
+        if ((pixel(x, y) != e) && (bad++ < 3))
+            CHECK(0, "%s: (%u,%u) %06x, written %06x", what, x, y, pixel(x, y), e);
+    }
+    CHECK(!bad, "%s: %d of 2000 points wrong", what, bad);
+}
+
+static void
+test_vbe(void)
+{
+    static const uint8_t cr[25] = { 95, 79, 80, 130, 84, 128, 11, 62, 0, 64, 0, 0, 0, 0, 0, 0, 234, 140, 223, 80, 96, 231, 4, 171, 255 };
+    static const uint8_t ar[21] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x01, 0, 15, 0, 0 };
+    static const uint8_t sr[5]  = { 3, 1, 15, 0, 14 };
+    static const uint8_t gr[9]  = { 0, 0, 0, 0, 0, 64, 5, 15, 255 };
+
+    nv->r_prm[PRM_CONFIG_0 >> 2] &= ~1u;
+    nv->r_prm[PRM_TRACE >> 2] = 1;
+    set_vclk(25.175);
+    pfb(PFB_CONFIG_0, 0x130);
+    pfb(PFB_START, 0);
+    pfb(PFB_HOR_FRONT_PORCH, 16);
+    pfb(PFB_HOR_SYNC_WIDTH, 96);
+    pfb(PFB_HOR_BACK_PORCH, 48);
+    pfb(PFB_VER_FRONT_PORCH, 11);
+    pfb(PFB_VER_SYNC_WIDTH, 2);
+    pfb(PFB_VER_BACK_PORCH, 32);
+    pfb(PFB_HOR_DISP_WIDTH, 640);
+    pfb(PFB_VER_DISP_WIDTH, 480);
+    out(0x3c2, 0xe3);
+    for (int i = 0; i < 5; i++)
+        out(0x3c4, i), out(0x3c5, sr[i]);
+    out(0x3d4, 0x11), out(0x3d5, 0);
+    for (int i = 0; i < 25; i++)
+        out(0x3d4, i), out(0x3d5, cr[i]);
+    for (int i = 0; i < 9; i++)
+        out(0x3ce, i), out(0x3cf, gr[i]);
+    (void) nv1_vga_in(0x3da, nv);
+    for (int i = 0; i < 21; i++)
+        out(0x3c0, i), out(0x3c0, ar[i]);
+    out(0x3c0, 0x20);
+    svga_recalctimings(sv);
+    memset(sv->vram, 0, vram_size);
+
+    for (uint32_t bank = 0; bank < 8; bank++) {
+        nv1_reg_write(nv, NV1_PRM + PRM_BANK, bank);
+        CHECK(nv1_reg_read(nv, NV1_PRM + PRM_BANK) == bank, "bank %u reads back %08x", bank, nv1_reg_read(nv, NV1_PRM + PRM_BANK));
+        for (uint32_t a = 0; a < 0x10000; a++)
+            nv1_vmem_write(nv, 0xa0000 + a, vbe_byte((bank << 16) + a));
+    }
+    for (uint32_t bank = 0; bank < 8; bank += 3) {
+        nv1_reg_write(nv, NV1_PRM + PRM_BANK, bank);
+        CHECK(nv1_vmem_read(nv, 0xa1235) == vbe_byte((bank << 16) + 0x1235), "bank %u read", bank);
+    }
+    check_vbe("101h", 0);
+    pfb(PFB_START, 100 * 640 + 64);
+    check_vbe("101h, START (64,100)", 100 * 640 + 64);
+    CHECK(core()->vtotal == 525, "101h: %d lines", core()->vtotal);
+    CHECK(core()->htotal == 100, "101h: %d characters", core()->htotal);
+    nv1_reg_write(nv, NV1_PRM + PRM_BANK, 0x1000);
+    CHECK(nv1_vmem_read(nv, 0xa1235) == vbe_byte(0x1235), "1000h: bank 0");
+    /* 13h (320 doubled) stays with the VGA core */
+    pfb(PFB_START, 0);
+    pfb(PFB_CONFIG_0, 0x00100130);
+    CHECK(!nv->native, "13h: native");
+}
+
+/* Channel n of the game port as the Windows driver makes it out of the DAC's registers. */
+static int
+game_channel(int n)
+{
+    const uint8_t open = nv1_dgp_read(0x3e);
+    const uint8_t low  = nv1_dgp_read(0x3f);
+
+    if (open & (1 << n))
+        return (low & (1 << n)) ? 0 : 0xffff;
+    return nv1_dgp_read(0x40 + n * 2) | (nv1_dgp_read(0x41 + n * 2) << 8);
+}
+
+static void
+test_game_port(void)
+{
+    for (stick_axes = 0; stick_axes <= 4; stick_axes++)
+        for (int b = 0; b < 16; b++) {
+            stick_pressed = b << 4;
+            for (int n = 0; n < 4; n++)
+                CHECK(game_channel(n) == ((n < stick_axes) ? 578 + n : 0xffff), "%d axes: axis %d reads %04X",
+                      stick_axes, n, game_channel(n));
+            for (int n = 0; n < 4; n++)
+                CHECK(game_channel(4 + n) == ((b & (1 << n)) ? 0 : 0xffff), "buttons %X: button %d reads %04X", b, n,
+                      game_channel(4 + n));
+        }
+    /* What the driver takes for "no joystick". */
+    stick_axes    = 0;
+    stick_pressed = 0;
+    CHECK(((nv1_dgp_read(0x3e) & 0x0f) == 0x0f) && !nv1_dgp_read(0x3f), "no joystick is not seen as such");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -618,6 +742,8 @@ main(int argc, char **argv)
         test_changed();
         test_cursor();
         test_vga();
+        test_vbe();
+        test_game_port();
     }
     printf("NV1 core: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

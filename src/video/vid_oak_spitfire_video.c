@@ -75,6 +75,7 @@ typedef struct spitfire_win_t {
     int      fetch; /* source pixels a line */
     int      hstep, vstep;
     int      keymode; /* SPITFIRE_KEY_* */
+    int      srckey;  /* the key is on the video's pixels, not the graphics' */
     uint32_t key;
 } spitfire_win_t;
 
@@ -85,7 +86,11 @@ typedef struct spitfire_win_t {
    when the key's low and high values differ: D0h-D2h then hold the top four
    bits of each channel, the low key in bits 11:0 (R 11:8, G 7:4, B 3:0) and
    the high in 23:12. Bit 11 (BDh bit 3) goes with DDOVER_KEYSRCOVERRIDE, a key
-   on the video's own pixels (not emulated: such a window is shown unkeyed).
+   on the video's own pixels, together with bit 22 or 10 for the way it is
+   compared: the pixels that match are not shown. The key is then in RGB, for a
+   YUV window too: OAKDD32 converts the YUV key first (spitfire_yuv_key), so the
+   compare is taken to come after the chip's own conversion (inferred from the
+   driver; no book).
    With none of them the window is shown over whatever the graphics hold: MCI's
    Indeo playback on the 64111 sets only bit 23. Every UpdateOverlay rewrites
    bits 22:16 and clears them; Windows 3.1's OAKVGA.DRV always sets bit 22. */
@@ -127,9 +132,8 @@ spitfire_win_get(spitfire_t *spf, int n, spitfire_win_t *win)
     if (!win->vstep)
         win->vstep = 512;
     win->key = MM24(0xd0 + (n << 2));
-    if (ctl & 0x800)
-        win->keymode = SPITFIRE_KEY_NONE;
-    else if (ctl & 0x400)
+    win->srckey = !!(ctl & 0x800);
+    if (ctl & 0x400)
         win->keymode = SPITFIRE_KEY_RANGE;
     else if (ctl & 0x400000)
         win->keymode = SPITFIRE_KEY_EQUAL;
@@ -151,6 +155,30 @@ spitfire_key_range(uint32_t pix, uint32_t key)
             return 0;
     }
     return 1;
+}
+
+/* A YUV pixel as the source key sees it: OAKDD32's own sums for the key, so
+   that a pixel of the key's colour gives the key's exact value. */
+static uint32_t
+spitfire_yuv_key(int y, int u, int v)
+{
+    const int a = (149 * y) / 64;
+    int       r = (a + (51 * v) / 16 - 445) / 2;
+    int       g = (a - (25 * u) / 32 - (13 * v) / 8 + 271) / 2;
+    int       b = (a + (129 * u) / 32 - 553) / 2;
+
+    r = (r < 0) ? 0 : ((r > 255) ? 255 : r);
+    g = (g < 0) ? 0 : ((g > 255) ? 255 : g);
+    b = (b < 0) ? 0 : ((b > 255) ? 255 : b);
+    return (r << 16) | (g << 8) | b;
+}
+
+/* A 16-bit pixel as the source key sees it: OAKDD32 makes the key from 5:5:5,
+   the low three bits of each channel 0, on every chip. */
+static uint32_t
+spitfire_rgb_key(uint16_t c)
+{
+    return ((uint32_t) (c & 0x7c00) << 9) | ((uint32_t) (c & 0x03e0) << 6) | ((uint32_t) (c & 0x001f) << 3);
 }
 
 static void
@@ -324,7 +352,7 @@ spitfire_windows_on(spitfire_t *spf, int line, int *keyed)
         if (!win.ena || (line < win.y) || (line >= (win.y + win.h)))
             continue;
         on = 1;
-        if (win.keymode == SPITFIRE_KEY_EQUAL)
+        if ((win.keymode == SPITFIRE_KEY_EQUAL) && !win.srckey)
             *keyed = 1;
     }
     return on;
@@ -354,57 +382,75 @@ spitfire_windows_line(spitfire_t *spf, int line, uint32_t *p, const uint16_t *id
             const int x  = win.x + i;
             int       sx = (i * win.hstep) >> 9;
             uint32_t  a;
+            uint32_t  c;
+            uint32_t  k;
+            int       yy;
+            int       uu;
+            int       vv;
 
             if ((x < 0) || (x >= w))
                 continue;
-            if ((win.keymode == SPITFIRE_KEY_EQUAL) && (idx ? (idx[x] != (win.key & 0xff)) : ((p[x] & 0xffffff) != keyc)))
+            if (!win.srckey && (win.keymode == SPITFIRE_KEY_EQUAL) && (idx ? (idx[x] != (win.key & 0xff)) : ((p[x] & 0xffffff) != keyc)))
                 continue;
-            if ((win.keymode == SPITFIRE_KEY_RANGE) && !spitfire_key_range(p[x], win.key))
+            if (!win.srckey && (win.keymode == SPITFIRE_KEY_RANGE) && !spitfire_key_range(p[x], win.key))
                 continue;
             if (sx >= win.fetch)
                 sx = win.fetch - 1;
             if (sx < 0)
                 continue;
-            switch (fmt & 0xf8) {
-                case 0x20: /* 5:6:5; 5:5:5 on the 64317 (OAKDD32 gives its RGB
-                              overlay surfaces the 7C00h/3E0h/1Fh masks above chip
-                              112h, F800h/7E0h/1Fh up to it) */
-                    a    = addr + sx * 2;
-                    p[x] = (spf->chip == SPITFIRE_64317)
-                               ? video_15to32[(svga->vram[a & mask] | (svga->vram[(a + 1) & mask] << 8)) & 0x7fff]
-                               : video_16to32[svga->vram[a & mask] | (svga->vram[(a + 1) & mask] << 8)];
-                    break;
-                case 0x98: /* YUY2: Y0 U Y1 V */
-                    a    = addr + (sx >> 1) * 4;
-                    p[x] = yuv_rgb(svga->vram[(a + ((sx & 1) << 1)) & mask], svga->vram[(a + 1) & mask],
-                                   svga->vram[(a + 3) & mask]);
-                    break;
-                case 0xb0: /* YV12 */
-                    if (spf->chip == SPITFIRE_64317) {
-                        /* OAKDD32 (chips above 112h) puts the chroma planes'
-                           addresses in quadwords at 1B8h/1C8h: bits 31:16 the V
-                           plane's, 15:0 the U plane's, their bits 19:16 in
-                           1BCh/1CCh bits 7:4 (V) and 3:0 (U); the planes'
-                           pitch is half the luma's */
-                        const int      h  = 0xb8 + (n << 4);
-                        const uint32_t d0 = spf->mm_hi[h] | (spf->mm_hi[h + 1] << 8) | (spf->mm_hi[h + 2] << 16) |
-                                            ((uint32_t) spf->mm_hi[h + 3] << 24);
-                        const uint8_t  d1 = spf->mm_hi[h + 4];
-                        const uint32_t va = (((d0 >> 16) & 0xffff) | ((uint32_t) (d1 >> 4) << 16)) << 3;
-                        const uint32_t ua = ((d0 & 0xffff) | ((uint32_t) (d1 & 0x0f) << 16)) << 3;
-                        const uint32_t co = (uint32_t) (((row * win.vstep) >> 9) >> 1) * (win.pitch >> 1) + (sx >> 1);
+            if ((fmt & 0xf8) == 0x20) {
+                /* 5:6:5; 5:5:5 on the 64317 (OAKDD32 gives its RGB overlay
+                   surfaces the 7C00h/3E0h/1Fh masks above chip 112h,
+                   F800h/7E0h/1Fh up to it) */
+                a = addr + sx * 2;
+                a = svga->vram[a & mask] | (svga->vram[(a + 1) & mask] << 8);
+                c = (spf->chip == SPITFIRE_64317) ? video_15to32[a & 0x7fff] : video_16to32[a];
+                k = spitfire_rgb_key((uint16_t) a);
+            } else {
+                switch (fmt & 0xf8) {
+                    case 0x98: /* YUY2: Y0 U Y1 V */
+                        a  = addr + (sx >> 1) * 4;
+                        yy = svga->vram[(a + ((sx & 1) << 1)) & mask];
+                        uu = svga->vram[(a + 1) & mask];
+                        vv = svga->vram[(a + 3) & mask];
+                        break;
+                    case 0xb0: /* YV12 */
+                        yy = svga->vram[(addr + sx) & mask];
+                        if (spf->chip == SPITFIRE_64317) {
+                            /* OAKDD32 (chips above 112h) puts the chroma planes'
+                               addresses in quadwords at 1B8h/1C8h: bits 31:16 the V
+                               plane's, 15:0 the U plane's, their bits 19:16 in
+                               1BCh/1CCh bits 7:4 (V) and 3:0 (U); the planes'
+                               pitch is half the luma's */
+                            const int      h  = 0xb8 + (n << 4);
+                            const uint32_t d0 = spf->mm_hi[h] | (spf->mm_hi[h + 1] << 8) | (spf->mm_hi[h + 2] << 16) |
+                                                ((uint32_t) spf->mm_hi[h + 3] << 24);
+                            const uint8_t  d1 = spf->mm_hi[h + 4];
+                            const uint32_t va = (((d0 >> 16) & 0xffff) | ((uint32_t) (d1 >> 4) << 16)) << 3;
+                            const uint32_t ua = ((d0 & 0xffff) | ((uint32_t) (d1 & 0x0f) << 16)) << 3;
+                            const uint32_t co = (uint32_t) (((row * win.vstep) >> 9) >> 1) * (win.pitch >> 1) + (sx >> 1);
 
-                        p[x] = yuv_rgb(svga->vram[(addr + sx) & mask], svga->vram[(ua + co) & mask],
-                                       svga->vram[(va + co) & mask]);
-                    } else /* the 64111's planes' places are not known: luma only */
-                        p[x] = yuv_rgb(svga->vram[(addr + sx) & mask], 128, 128);
-                    break;
-                default: /* 90h, UYVY: U Y0 V Y1 */
-                    a    = addr + (sx >> 1) * 4;
-                    p[x] = yuv_rgb(svga->vram[(a + 1 + ((sx & 1) << 1)) & mask], svga->vram[a & mask],
-                                   svga->vram[(a + 2) & mask]);
-                    break;
+                            uu = svga->vram[(ua + co) & mask];
+                            vv = svga->vram[(va + co) & mask];
+                        } else { /* the 64111's planes' places are not known: luma only */
+                            uu = 128;
+                            vv = 128;
+                        }
+                        break;
+                    default: /* 90h, UYVY: U Y0 V Y1 */
+                        a  = addr + (sx >> 1) * 4;
+                        yy = svga->vram[(a + 1 + ((sx & 1) << 1)) & mask];
+                        uu = svga->vram[a & mask];
+                        vv = svga->vram[(a + 2) & mask];
+                        break;
+                }
+                c = yuv_rgb(yy, uu, vv);
+                k = win.srckey ? spitfire_yuv_key(yy, uu, vv) : 0;
             }
+            if (win.srckey && (((win.keymode == SPITFIRE_KEY_EQUAL) && (k == win.key)) ||
+                               ((win.keymode == SPITFIRE_KEY_RANGE) && spitfire_key_range(k, win.key))))
+                continue;
+            p[x] = c;
         }
     }
 }

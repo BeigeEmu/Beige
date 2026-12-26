@@ -538,6 +538,14 @@ rt_handler(pc87366_t *dev, int ld)
         io_removehandler(dev->io_base[ld], dev->io_size[ld],
                          pc87366_rt_read, NULL, NULL, pc87366_rt_write, NULL, NULL, dev);
         dev->io_size[ld] = 0;
+
+        /* Beige: BIOSes size and place one unit at the address of another
+           that is on (the Biostar M6TSL's, at 0800h): that one keeps its ports. */
+        for (int o = 0; o < LD_NUM; o++) {
+            if (dev->io_size[o])
+                io_sethandler(dev->io_base[o], dev->io_size[o],
+                              pc87366_rt_read, NULL, NULL, pc87366_rt_write, NULL, NULL, dev);
+        }
     }
 
     if (ld_active(dev, ld) && addr) {

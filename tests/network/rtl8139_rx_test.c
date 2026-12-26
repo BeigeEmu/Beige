@@ -44,6 +44,22 @@ dma_bm_write(uint32_t address, const uint8_t *buffer, uint32_t size, int transfe
     memcpy(guest_memory + address, buffer, size);
 }
 
+/* Beige: wake on LAN and PAUSE frames */
+void
+network_set_wake(netcard_t *card, int armed)
+{
+}
+
+void
+acpi_gpe_event(int source)
+{
+}
+
+void
+network_tx_pause(netcard_t *card, int quanta)
+{
+}
+
 static void
 give_descriptor(unsigned index, bool end_of_ring)
 {

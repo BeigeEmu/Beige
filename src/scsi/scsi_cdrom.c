@@ -66,6 +66,7 @@ uint8_t scsi_cdrom_command_flags[0x100] = {
     [0x00]          = IMPLEMENTED | CHECK_READY,
     [0x01]          = IMPLEMENTED | ALLOW_UA | SCSI_ONLY,
     [0x03]          = IMPLEMENTED | ALLOW_UA,
+    [0x04]          = IMPLEMENTED | CHECK_READY,
     [0x08]          = IMPLEMENTED | CHECK_READY,
     [0x0b]          = IMPLEMENTED | CHECK_READY,
     [0x0d]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
@@ -76,11 +77,14 @@ uint8_t scsi_cdrom_command_flags[0x100] = {
     [0x1b]          = IMPLEMENTED | CHECK_READY,
     [0x1e]          = IMPLEMENTED | CHECK_READY,
     [0x22]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
+    [0x23]          = IMPLEMENTED,
     [0x25]          = IMPLEMENTED | CHECK_READY,
     [0x26]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
     [0x28]          = IMPLEMENTED | CHECK_READY,
+    [0x2a]          = IMPLEMENTED | CHECK_READY,
     [0x2b]          = IMPLEMENTED | CHECK_READY,
-    [0x2f]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
+    [0x2e ... 0x2f] = IMPLEMENTED | CHECK_READY,
+    [0x35]          = IMPLEMENTED | CHECK_READY,
     [0x42]          = IMPLEMENTED | CHECK_READY,
     /*
        Read TOC/PMA/ATIP - can get through UNIT_ATTENTION, per VIDE-CDD.SYS.
@@ -101,8 +105,10 @@ uint8_t scsi_cdrom_command_flags[0x100] = {
     [0x5a]          = IMPLEMENTED,
     [0xa5]          = IMPLEMENTED | CHECK_READY,
     [0xa8 ... 0xa9] = IMPLEMENTED | CHECK_READY,
+    [0xaa]          = IMPLEMENTED | CHECK_READY,
     [0xad]          = IMPLEMENTED,
-    [0xaf]          = IMPLEMENTED | CHECK_READY | SCSI_ONLY,
+    [0xae]          = IMPLEMENTED | CHECK_READY,
+    [0xaf]          = IMPLEMENTED | CHECK_READY,
     [0xb4]          = IMPLEMENTED | CHECK_READY | ATAPI_ONLY,
     [0xb8]          = IMPLEMENTED | CHECK_READY | ATAPI_ONLY,
     [0xb9 ... 0xba] = IMPLEMENTED | CHECK_READY,
@@ -514,6 +520,28 @@ scsi_cdrom_mode_sense_read(const scsi_cdrom_t *dev, const uint8_t pgctl,
     return ret;
 }
 
+/* What 1x is for the disc in the drive, in 1000 bytes/s. */
+static int
+scsi_cdrom_1x_kbs(const scsi_cdrom_t *dev)
+{
+    switch (dev->drv->cd_status) {
+        case CD_STATUS_DVD:
+            return 1385;
+        case CD_STATUS_HDDVD:
+        case CD_STATUS_BLURAY:
+            return 4500;
+        default:
+            return 176;
+    }
+}
+
+/* A speed as the capabilities page gives it, in 1000 bytes/s of the disc in the drive. */
+static int
+scsi_cdrom_kbs(const scsi_cdrom_t *dev, const int speed)
+{
+    return MIN(speed * scsi_cdrom_1x_kbs(dev), 0xffff);
+}
+
 static uint32_t
 scsi_cdrom_mode_sense(const scsi_cdrom_t *dev, uint8_t *buf, uint32_t pos,
                       uint8_t page, const uint8_t block_descriptor_len)
@@ -552,22 +580,27 @@ scsi_cdrom_mode_sense(const scsi_cdrom_t *dev, uint8_t *buf, uint32_t pos,
                     if (pgctl == 1)
                         buf[pos++] = scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j);
                     else {
-                        if ((i == GPMODE_CAPABILITIES_PAGE) && (j == 4)) {
+                        if ((i == GPMODE_CAPABILITIES_PAGE) && (j == 0)) {
+                            /* DVD-ROM read (bit 3) and DVD-RAM read (bit 5), from the drive table. */
+                            buf[pos++] = (scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j) & ~0x28) |
+                                         (cdrom_is_dvd(dev->drv->type) ? 0x08 : 0x00) |
+                                         (cdrom_reads_media(dev->drv->type, CDROM_MEDIA_DVD_RAM) ? 0x20 : 0x00);
+                        } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j == 1)) {
+                            /* DVD-RAM write (bit 5). */
+                            buf[pos++] = (scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j) & ~0x20) |
+                                         (cdrom_writes_dvdram(dev->drv->type) ? 0x20 : 0x00);
+                        } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j == 4)) {
                             buf[pos] = scsi_cdrom_mode_sense_read(dev, pgctl, i, 2 + j) & 0x1f;
                             buf[pos++] |= (cdrom_is_caddy(dev->drv->type) ? 0x00 : 0x20);
                         } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j >= 6) &&
                                    (j <= 7)) {
-                            int max_sp = cdrom_get_active_speed(dev->drv);
-                            if (j & 1)
-                                buf[pos++] = ((max_sp * 176) & 0xff);
-                            else
-                                buf[pos++] = ((max_sp * 176) >> 8);
+                            const int max_kbs = scsi_cdrom_kbs(dev, cdrom_get_active_speed(dev->drv));
+                            buf[pos++]        = (j & 1) ? (max_kbs & 0xff) : (max_kbs >> 8);
                         } else if ((i == GPMODE_CAPABILITIES_PAGE) && (j >= 12) &&
                                    (j <= 13)) {
-                            if (j & 1)
-                                buf[pos++] = ((dev->drv->cur_speed * 176) & 0xff);
-                            else
-                                buf[pos++] = ((dev->drv->cur_speed * 176) >> 8);
+                            const int cur_kbs = scsi_cdrom_kbs(dev, scsi_cdrom_1x_kbs(dev) == 176 ?
+                                                                    dev->drv->cur_speed : cdrom_get_active_speed(dev->drv));
+                            buf[pos++]        = (j & 1) ? (cur_kbs & 0xff) : (cur_kbs >> 8);
                         } else if (dev->drv->is_sony &&
                                    (i == GPMODE_CDROM_AUDIO_PAGE_SONY) &&
                                    (j >= 6) && (j <= 13))
@@ -698,6 +731,42 @@ scsi_cdrom_bus_speed(scsi_cdrom_t *dev)
     return ret;
 }
 
+/* The commands only a DVD-RAM recorder has: any other drive here rejects them. */
+static int
+scsi_cdrom_is_recorder_command(const uint8_t opcode)
+{
+    switch (opcode) {
+        case GPCMD_FORMAT_UNIT:
+        case GPCMD_READ_FORMAT_CAPACITIES:
+        case GPCMD_WRITE_10:
+        case GPCMD_WRITE_AND_VERIFY_10:
+        case GPCMD_VERIFY_10:
+        case GPCMD_SYNCHRONIZE_CACHE:
+        case GPCMD_WRITE_12:
+        case GPCMD_WRITE_AND_VERIFY_12:
+        case GPCMD_VERIFY_12:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
+scsi_cdrom_is_write(const uint8_t opcode)
+{
+    return (opcode == GPCMD_WRITE_10) || (opcode == GPCMD_WRITE_AND_VERIFY_10) ||
+           (opcode == GPCMD_WRITE_12) || (opcode == GPCMD_WRITE_AND_VERIFY_12);
+}
+
+static int
+scsi_cdrom_active_speed(const scsi_cdrom_t *dev)
+{
+    if (dev->drv->dvd_ram && scsi_cdrom_is_write(dev->current_cdb[0]))
+        return cdrom_get_dvdram_write_speed(dev->drv);
+
+    return cdrom_get_active_speed(dev->drv);
+}
+
 static void
 scsi_cdrom_set_period(scsi_cdrom_t *dev)
 {
@@ -723,7 +792,7 @@ scsi_cdrom_set_period(scsi_cdrom_t *dev)
             }
         }
 
-        int active = cdrom_get_active_speed(dev->drv);
+        int active = scsi_cdrom_active_speed(dev);
             int turbo = 0;
             if (dev->drv->cd_status == CD_STATUS_DVD) turbo = (active >= 17);
             else if ((dev->drv->cd_status == CD_STATUS_HDDVD) || (dev->drv->cd_status == CD_STATUS_BLURAY)) turbo = (active >= 3);
@@ -758,7 +827,7 @@ scsi_cdrom_set_period(scsi_cdrom_t *dev)
                 base_rate = 1385000.0;
             else
                 base_rate = 176400.0;
-            int active = cdrom_get_active_speed(dev->drv);
+            int active = scsi_cdrom_active_speed(dev);
             bytes_per_second = base_rate * (double) active;
 
             period = 1000000.0 / bytes_per_second;
@@ -947,13 +1016,17 @@ static const uint8_t scsi_cdrom_media_pressed[CDROM_MEDIA_COUNT] = {
  * @brief Whether GET CONFIGURATION lists the profile of a disc type.
  *
  * A pressed type is listed if the drive reads it. A recordable one never is:
- * MMC has the write features go with those profiles, and no drive here records.
+ * MMC has the write features go with those profiles, and no drive here records;
+ * but DVD-RAM, which is written like a disk, is if the drive writes it.
  *
  * @param media The disc type, CDROM_MEDIA_*.
  */
 static int
 scsi_cdrom_has_profile(const scsi_cdrom_t *dev, const int media)
 {
+    if (media == CDROM_MEDIA_DVD_RAM)
+        return cdrom_writes_dvdram(dev->drv->type);
+
     return (scsi_cdrom_media_pressed[media] == media) && cdrom_reads_media(dev->drv->type, media);
 }
 
@@ -1033,6 +1106,21 @@ scsi_cdrom_circ_error(scsi_cdrom_t *dev)
                            ((dev->sector_pos >> 8)  << 16) |
                            ( dev->sector_pos        << 24);
     scsi_cdrom_cmd_error(dev);
+}
+
+static void
+scsi_cdrom_write_error(scsi_cdrom_t *dev)
+{
+    const uint32_t lba = dev->sector_pos;
+
+    scsi_cdrom_error_common(dev, SENSE_MEDIUM_ERROR, ASC_WRITE_ERROR, 0x00,
+                            (lba >> 24) | ((lba >> 8) & 0xff00) | ((lba << 8) & 0xff0000) | (lba << 24));
+}
+
+static void
+scsi_cdrom_write_protected(scsi_cdrom_t *dev)
+{
+    scsi_cdrom_error_common(dev, SENSE_DATA_PROTECT, ASC_WRITE_PROTECTED, 0x00, 0x00000000);
 }
 
 static void
@@ -1358,6 +1446,24 @@ scsi_cdrom_read_blocks(scsi_cdrom_t *dev)
     return ret;
 }
 
+/*
+   A DVD-RAM recorder whose disc was swapped for another stays without a
+   disc for as long as a tray takes to go out and back in, so that a guest
+   polling it sees the old disc go before the new one comes, and remounts
+   instead of writing through what it cached of the old disc.
+ */
+#define SCSI_CDROM_SWAP_US 2000000ULL
+
+static int
+scsi_cdrom_swap_in_progress(const scsi_cdrom_t *dev)
+{
+    if (!dev->swap_hold || !(dev->drv->cd_status & CD_STATUS_TRANSITION) ||
+        !cdrom_writes_dvdram(dev->drv->type))
+        return 0;
+
+    return ((tsc - dev->transition_start) < (((TIMER_USEC >> 16) * SCSI_CDROM_SWAP_US) >> 16));
+}
+
 static void
 scsi_cdrom_insert(void *priv)
 {
@@ -1378,12 +1484,16 @@ scsi_cdrom_insert(void *priv)
         scsi_cdrom_log(dev->log, "Media removal\n");
     } else if (dev->drv->cd_status & CD_STATUS_TRANSITION) {
         dev->unit_attention = 1;
+        dev->swap_hold      = 0;
         /* Turn off the medium changed status. */
         dev->drv->cd_status &= ~CD_STATUS_TRANSITION;
         scsi_cdrom_log(dev->log, "Media insert\n");
     } else {
         dev->unit_attention = 0;
         dev->drv->cd_status |= CD_STATUS_TRANSITION;
+        dev->transition_start = tsc;
+        dev->swap_hold        = dev->drv->swapped;
+        dev->drv->swapped     = 0;
         scsi_cdrom_log(dev->log, "Media transition\n");
     }
 }
@@ -1427,7 +1537,8 @@ scsi_cdrom_pre_execution_check(scsi_cdrom_t *dev, const uint8_t *cdb)
         return 0;
     }
 
-    if (!(scsi_cdrom_command_flags[cdb[0]] & IMPLEMENTED)) {
+    if (!(scsi_cdrom_command_flags[cdb[0]] & IMPLEMENTED) ||
+        (scsi_cdrom_is_recorder_command(cdb[0]) && !cdrom_writes_dvdram(dev->drv->type))) {
         scsi_cdrom_log(dev->log, "Attempting to execute unknown command %02X over %s\n",
                        cdb[0], (dev->drv->bus_type == CDROM_BUS_SCSI) ? "SCSI" : "ATAPI");
 
@@ -1458,7 +1569,8 @@ scsi_cdrom_pre_execution_check(scsi_cdrom_t *dev, const uint8_t *cdb)
     }
 
     if (dev->drv->cd_status & CD_STATUS_TRANSITION) {
-        if ((cdb[0] == GPCMD_TEST_UNIT_READY) || (cdb[0] == GPCMD_REQUEST_SENSE))
+        if ((cdb[0] == GPCMD_TEST_UNIT_READY) || (cdb[0] == GPCMD_REQUEST_SENSE) ||
+            scsi_cdrom_swap_in_progress(dev))
             ready = 0;
         else {
             if (!(scsi_cdrom_command_flags[cdb[0]] & ALLOW_UA))
@@ -1657,7 +1769,7 @@ scsi_cdrom_request_sense(scsi_cdrom_t *dev, uint8_t *buffer, uint8_t alloc_lengt
         dev->unit_attention = 0;
     }
 
-    if (dev->drv->cd_status & CD_STATUS_TRANSITION) {
+    if ((dev->drv->cd_status & CD_STATUS_TRANSITION) && !scsi_cdrom_swap_in_progress(dev)) {
         scsi_cdrom_log(dev->log, "CD_STATUS_TRANSITION: scsi_cdrom_insert()\n");
         scsi_cdrom_insert((void *) dev);
     }
@@ -3126,6 +3238,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
     int           alloc_length;
     int           size_idx;
     uint32_t      feature;
+    uint32_t      last_feature;
     unsigned      preamble_len;
     int           toc_format;
     int32_t      *BufLen;
@@ -3567,11 +3680,15 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                 else
                     max_len = 3; /* Audio or mixed-mode CD. */
 
+                /* The write protection of a DVD-RAM disc, in the device-specific parameter. */
+                const uint8_t dsp = (dev->drv->dvd_ram && !cdrom_dvdram_writable(dev->drv)) ? 0x80 : 0x00;
+
                 if (dev->current_cdb[0] == GPCMD_MODE_SENSE_6) {
                     len            = scsi_cdrom_mode_sense(dev, dev->buffer, 4, cdb[2], block_desc);
                     len            = MIN(len, alloc_length);
                     dev->buffer[0] = len - 1;
                     dev->buffer[1] = max_len;
+                    dev->buffer[2] = dsp;
                     if (block_desc)
                         dev->buffer[3] = 8;
                 } else {
@@ -3581,6 +3698,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     dev->buffer[0] = (len - 2) >> 8;
                     dev->buffer[1] = (len - 2) & 255;
                     dev->buffer[2] = max_len;
+                    dev->buffer[3] = dsp;
                     if (block_desc) {
                         dev->buffer[6] = 0;
                         dev->buffer[7] = 8;
@@ -3631,11 +3749,11 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
             feature = (cdb[2] << 8) | cdb[3];
             max_len = (cdb[7] << 8) | cdb[8];
 
-            /* Only feature 0 is supported */
-            if ((feature > 3) && (feature != 0x010) && (feature != 0x1d) && (feature != 0x01e) &&
-                (feature != 0x01f) && (feature != 0x40) && (feature != 0x50) &&
-                (feature != 0x103))
-                scsi_cdrom_invalid_field(dev, feature);
+            /* The features from the one asked for on, or (RT = 2) that one alone. */
+            last_feature = ((cdb[1] & 3) < 2) ? 0xffff : feature;
+
+            if ((cdb[1] & 3) > 2)
+                scsi_cdrom_invalid_field(dev, cdb[1]);
             else {
                 scsi_cdrom_buf_alloc(dev, 65536);
                 memset(dev->buffer, 0, max_len);
@@ -3683,7 +3801,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                 alloc_length = 8;
                 b += 8;
 
-                if ((feature == 0) || ((cdb[1] & 3) < 2)) {
+                if ((feature <= 0) && (last_feature >= 0)) {
                     /* Persistent and current. */
                     b[2] = (0 << 2) | 0x02 | 0x01;
                     b[3] = max_profiles * 4;
@@ -3702,7 +3820,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                         b += 4;
                     }
                 }
-                if ((feature == 1) || ((cdb[1] & 3) < 2)) {
+                if ((feature <= 1) && (last_feature >= 1)) {
                    /* Persistent and current. */
                     b[1] = 1;
                     b[2] = (2 << 2) | 0x02 | 0x01;
@@ -3717,7 +3835,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 12;
                     b += 12;
                 }
-                if ((feature == 2) || ((cdb[1] & 3) < 2)) {
+                if ((feature <= 2) && (last_feature >= 2)) {
                     b[1] = 2;
                     b[2] = (1 << 2) | 0x02 | 0x01; /* persistent and current */
                     b[3] = 4;
@@ -3726,8 +3844,8 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 8;
                     b += 8;
                 }
-                if ((feature == 3) || ((cdb[1] & 3) < 2)) {
-                    b[1] = 2;
+                if ((feature <= 3) && (last_feature >= 3)) {
+                    b[1] = 3;
                     /* Persistent and current. */
                     b[2] = (0 << 2) | 0x02 | 0x01;
                     b[3] = 4;
@@ -3736,7 +3854,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 8;
                     b += 8;
                 }
-                if ((feature == 0x10) || ((cdb[1] & 3) < 2)) {
+                if ((feature <= 0x10) && (last_feature >= 0x10)) {
                     b[1] = 0x10;
                     /* Persistent and current. */
                     b[2] = (0 << 2) | 0x02 | 0x01;
@@ -3748,7 +3866,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 12;
                     b += 12;
                 }
-                if ((feature == 0x1d) || ((cdb[1] & 3) < 2)) {
+                if ((feature <= 0x1d) && (last_feature >= 0x1d)) {
                     b[1] = 0x1d;
                     /* Persistent and current. */
                     b[2] = (0 << 2) | 0x02 | 0x01;
@@ -3757,7 +3875,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 4;
                     b += 4;
                 }
-                if ((feature == 0x1e) || ((cdb[1] & 3) < 2)) {
+                if ((feature <= 0x1e) && (last_feature >= 0x1e)) {
                     b[1] = 0x1e;
                     /* Persistent and current. */
                     b[2] = (2 << 2) | 0x02 | 0x01;
@@ -3767,7 +3885,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 8;
                     b += 8;
                 }
-                if (cdrom_is_dvd(dev->drv->type) && ((feature == 0x1f) || ((cdb[1] & 3) < 2))) {
+                if (cdrom_is_dvd(dev->drv->type) && ((feature <= 0x1f) && (last_feature >= 0x1f))) {
                     b[1] = 0x1f;
                     b[2] = (0 << 2) | 0x02 | 0x01; /* persistent and current */
                     b[3] = 0;
@@ -3775,12 +3893,52 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     alloc_length += 4;
                     b += 4;
                 }
+                if (cdrom_writes_dvdram(dev->drv->type)) {
+                    const int current = dev->drv->dvd_ram && (dev->drv->cd_status == CD_STATUS_DVD);
+
+                    if ((feature <= 0x20) && (last_feature >= 0x20)) {
+                        /* Random Writable. */
+                        const uint32_t last = current ? dev->drv->cdrom_capacity : 0;
+
+                        b[1]  = 0x20;
+                        b[2]  = (1 << 2) | ((current && !dev->drv->dvd_ram_wp) ? 0x01 : 0x00);
+                        b[3]  = 12;
+                        b[4]  = (last >> 24) & 0xff;
+                        b[5]  = (last >> 16) & 0xff;
+                        b[6]  = (last >> 8) & 0xff;
+                        b[7]  = last & 0xff;
+                        b[10] = 0x08;    /* 2048-byte blocks. */
+                        b[13] = 0x10;    /* Blocking: one ECC block. */
+                        b[14] = 0x01;    /* PP: the error recovery page is there. */
+
+                        alloc_length += 16;
+                        b += 16;
+                    }
+                    if ((feature <= 0x23) && (last_feature >= 0x23)) {
+                        /* Formattable. */
+                        b[1]  = 0x23;
+                        b[2]  = current ? 0x01 : 0x00;
+                        b[3]  = 0;
+
+                        alloc_length += 4;
+                        b += 4;
+                    }
+                    if ((feature <= 0x24) && (last_feature >= 0x24)) {
+                        /* Hardware Defect Management, no spare area information. */
+                        b[1]  = 0x24;
+                        b[2]  = (1 << 2) | (current ? 0x01 : 0x00);
+                        b[3]  = 4;
+
+                        alloc_length += 8;
+                        b += 8;
+                    }
+                }
                 /* BD Read (0x40) and HD DVD Read (0x50) features. */
                 {
                     int want_bd    = cdrom_is_bd(dev->drv->type);
                     int want_hddvd = cdrom_is_hd_dvd(dev->drv->type);
 
-                    if (want_bd && ((feature == 0x40) || ((cdb[1] & 3) < 2))) {
+                    if (want_bd && ((feature <= 0x40) && (last_feature >= 0x40))) {
                         b[0] = 0x00;
                         b[1] = 0x40;
                         b[2] = (0 << 2) | 0x02 | 0x01; /* persistent and current */
@@ -3789,7 +3947,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                         alloc_length += 8;
                         b += 8;
                     }
-                    if (want_hddvd && ((feature == 0x50) || ((cdb[1] & 3) < 2))) {
+                    if (want_hddvd && ((feature <= 0x50) && (last_feature >= 0x50))) {
                         b[0] = 0x00;
                         b[1] = 0x50;
                         b[2] = (0 << 2) | 0x02 | 0x01; /* persistent and current */
@@ -3799,12 +3957,12 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                         b += 8;
                     }
                 }
-                if ((feature == 0x103) || ((cdb[1] & 3) < 2)) {
+                if ((feature <= 0x103) && (last_feature >= 0x103)) {
                     b[0] = 1;
                     b[1] = 3;
                     /* Persistent and current. */
                     b[2] = (0 << 2) | 0x02 | 0x01;
-                    b[3] = 0;
+                    b[3] = 4;
                     b[4] = 7;
 
                     b[6] = 1;
@@ -3863,7 +4021,19 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                     /* Bits 7-4 = Reserved, Bits 4-1 = Media Status. */
                     if ((dev->drv->cd_status == CD_STATUS_EMPTY) || (dev->drv->cd_status == CD_STATUS_DVD_REJECTED) || (dev->drv->cd_status == CD_STATUS_HDDVD_REJECTED) || (dev->drv->cd_status == CD_STATUS_BLURAY_REJECTED))
                         dev->buffer[4] = MEC_MEDIA_REMOVAL;
-                    else
+                    else if (dev->drv->cd_status & CD_STATUS_TRANSITION) {
+                        /*
+                           One disc went for another without the drive being seen empty
+                           in between: the old one is gone, and then the new one is there
+                           (with a UNIT ATTENTION for the next command).
+                         */
+                        if (scsi_cdrom_swap_in_progress(dev))
+                            dev->buffer[4] = MEC_MEDIA_REMOVAL;
+                        else {
+                            scsi_cdrom_insert((void *) dev);
+                            dev->buffer[4] = MEC_NEW_MEDIA;
+                        }
+                    } else
                         dev->buffer[4] = dev->unit_attention ? MEC_NEW_MEDIA : MEC_NO_CHANGE;
                     /* Power Status (1 = Active). */
                     dev->buffer[5] = 1;
@@ -4081,7 +4251,8 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
             else {
                 memset(dev->buffer, 0, 65536);
 
-                if ((cdb[7] <= 0x7f) || (cdb[7] == 0xff)) {
+                if ((cdb[7] <= 0x7f) || (cdb[7] == 0xff) ||
+                    ((cdb[7] == 0xc0) && dev->drv->dvd_ram)) {
                     uint32_t info = 0x00000000;
 
                     if (cdb[1] == 0) {
@@ -4108,6 +4279,128 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                 } else
                     scsi_cdrom_invalid_field(dev, cdb[7]);
             }
+            break;
+
+        case GPCMD_WRITE_10:
+        case GPCMD_WRITE_AND_VERIFY_10:
+        case GPCMD_WRITE_12:
+        case GPCMD_WRITE_AND_VERIFY_12:
+        case GPCMD_VERIFY_10:
+        case GPCMD_VERIFY_12: {
+            const int      ten = (cdb[0] < 0xa0);
+            const uint32_t lba = ((uint32_t) cdb[2] << 24) | ((uint32_t) cdb[3] << 16) |
+                                 ((uint32_t) cdb[4] << 8) | cdb[5];
+            const uint32_t num = ten ? (((uint32_t) cdb[7] << 8) | cdb[8]) :
+                                       (((uint32_t) cdb[6] << 24) | ((uint32_t) cdb[7] << 16) |
+                                        ((uint32_t) cdb[8] << 8) | cdb[9]);
+
+            scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
+
+            /* A verify reads nothing back; comparing with the host's data (BYTCHK) is optional. */
+            if (!scsi_cdrom_is_write(cdb[0]) && (cdb[1] & 0x02)) {
+                scsi_cdrom_invalid_field(dev, cdb[1]);
+                break;
+            }
+
+            if (scsi_cdrom_is_write(cdb[0]) && !cdrom_dvdram_writable(dev->drv)) {
+                if (dev->drv->dvd_ram)
+                    scsi_cdrom_write_protected(dev);
+                else
+                    scsi_cdrom_incompatible_format(dev, dev->drv->media_type);
+                break;
+            }
+
+            if (((uint64_t) lba + num) > ((uint64_t) dev->drv->cdrom_capacity + 1)) {
+                dev->sector_pos = lba;
+                scsi_cdrom_lba_out_of_range(dev);
+                break;
+            }
+
+            if ((num == 0) || !scsi_cdrom_is_write(cdb[0])) {
+                scsi_cdrom_command_complete(dev);
+                break;
+            }
+
+            /* The whole transfer is buffered: no more than WRITE (10) can ask for. */
+            if (num > 0xffff) {
+                scsi_cdrom_invalid_field(dev, num);
+                break;
+            }
+
+            scsi_cdrom_set_phase(dev, SCSI_PHASE_DATA_OUT);
+
+            cdrom_stop(dev->drv);
+
+            dev->was_cached     = 0;
+            dev->sector_pos     = lba;
+            dev->sectors_num    = (int) num;
+            dev->drv->seek_diff = ABS((int) (pos - lba));
+            dev->drv->seek_pos  = lba;
+
+            len = (int) (num * COOKED_SECTOR_SIZE);
+            scsi_cdrom_buf_alloc(dev, len);
+            /* ATAPI: the 64 KB limit below is for short replies, not for a disc's data. */
+            blen = len;
+            scsi_cdrom_set_buf_len(dev, BufLen, &len);
+
+            dev->total_length = len;
+            dev->packet_len   = len;
+
+            scsi_cdrom_data_command_finish(dev, len, COOKED_SECTOR_SIZE, len, 1);
+
+            ui_sb_update_icon(SB_CDROM | dev->id, dev->packet_status != PHASE_COMPLETE);
+            break;
+        }
+
+        case GPCMD_SYNCHRONIZE_CACHE:
+            scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
+
+            if (cdrom_dvdram_flush(dev->drv) < 0)
+                scsi_cdrom_write_error(dev);
+            else
+                scsi_cdrom_command_complete(dev);
+            break;
+
+        case GPCMD_READ_FORMAT_CAPACITIES:
+            scsi_cdrom_set_phase(dev, SCSI_PHASE_DATA_IN);
+
+            scsi_cdrom_buf_alloc(dev, 32);
+
+            len = cdrom_dvdram_format_capacities(dev->drv, dev->buffer);
+            len = MIN(len, (cdb[7] << 8) | cdb[8]);
+
+            scsi_cdrom_set_buf_len(dev, BufLen, &len);
+            scsi_cdrom_data_command_finish(dev, len, len, len, 0);
+            break;
+
+        case GPCMD_FORMAT_UNIT:
+            scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
+
+            if (!cdrom_dvdram_writable(dev->drv)) {
+                if (dev->drv->dvd_ram)
+                    scsi_cdrom_write_protected(dev);
+                else
+                    scsi_cdrom_incompatible_format(dev, dev->drv->media_type);
+                break;
+            }
+
+            /* The disc comes formatted, and keeps its data: there is nothing to do by default. */
+            if (!(cdb[1] & 0x10)) {
+                scsi_cdrom_command_complete(dev);
+                break;
+            }
+
+            /* A list header and one format descriptor. */
+            scsi_cdrom_set_phase(dev, SCSI_PHASE_DATA_OUT);
+
+            len = 12;
+            scsi_cdrom_buf_alloc(dev, 256);
+            memset(dev->buffer, 0, len);
+            scsi_cdrom_set_buf_len(dev, BufLen, &len);
+
+            dev->total_length = len;
+
+            scsi_cdrom_data_command_finish(dev, len, len, len, 1);
             break;
 
         case GPCMD_START_STOP_UNIT:
@@ -4423,12 +4716,17 @@ scsi_cdrom_phase_data_out(scsi_common_t *sc)
             if (block_desc_len >= 8) {
                 pos = hdr_len + 5;
 
-                dev->drv->sector_size = (dev->drv->sector_size & 0x0000ffff) |
-                                        (dev->buffer[pos++] << 16);
-                dev->drv->sector_size = (dev->drv->sector_size & 0x00ff00ff) |
-                                        (dev->buffer[pos++] << 8);
-                dev->drv->sector_size = (dev->drv->sector_size & 0x00ffff00) |
-                                        (dev->buffer[pos]);
+                const uint32_t block_len = ((uint32_t) dev->buffer[pos] << 16) |
+                                           ((uint32_t) dev->buffer[pos + 1] << 8) | dev->buffer[pos + 2];
+
+                /* DVD-RAM has 2048-byte blocks only. */
+                if (dev->drv->dvd_ram && (block_len != COOKED_SECTOR_SIZE)) {
+                    scsi_cdrom_invalid_field_pl(dev, block_len);
+                    scsi_cdrom_buf_free(dev);
+                    return 0;
+                }
+
+                dev->drv->sector_size = block_len;
                 scsi_cdrom_log(dev->log, "Sector size now %i bytes\n",
                                dev->drv->sector_size);
 
@@ -4510,6 +4808,43 @@ scsi_cdrom_phase_data_out(scsi_common_t *sc)
                 return 0;
             }
             break;
+        case GPCMD_WRITE_10:
+        case GPCMD_WRITE_AND_VERIFY_10:
+        case GPCMD_WRITE_12:
+        case GPCMD_WRITE_AND_VERIFY_12:
+            ui_sb_update_icon(SB_CDROM | dev->id, 0);
+
+            /* The disc may have been taken out, or swapped, while the data came. */
+            if ((dev->drv->cd_status != CD_STATUS_DVD) || !cdrom_dvdram_writable(dev->drv)) {
+                scsi_cdrom_not_ready(dev);
+                scsi_cdrom_buf_free(dev);
+                return 0;
+            }
+
+            if (cdrom_dvdram_write(dev->drv, dev->buffer, dev->sector_pos,
+                                   dev->total_length / COOKED_SECTOR_SIZE) < 0) {
+                scsi_cdrom_write_error(dev);
+                scsi_cdrom_buf_free(dev);
+                return 0;
+            }
+            break;
+
+        case GPCMD_FORMAT_UNIT: {
+            const uint32_t blocks = ((uint32_t) dev->buffer[4] << 24) | ((uint32_t) dev->buffer[5] << 16) |
+                                    ((uint32_t) dev->buffer[6] << 8) | dev->buffer[7];
+            const uint8_t  type   = dev->buffer[8] >> 2;
+
+            /* A full format, or a spare area expansion: the disc stays as it is either way. */
+            if ((type > 0x01) || ((type == 0x00) && (blocks > (dev->drv->cdrom_capacity + 1)))) {
+                scsi_cdrom_invalid_field_pl(dev, (type > 0x01) ? type : blocks);
+                scsi_cdrom_buf_free(dev);
+                return 0;
+            }
+
+            dev->toc_cached = 0;
+            break;
+        }
+
         case 0xc9:
             if (dev->drv->is_sony) {
                 for (i = 0; i < 18; i++) {

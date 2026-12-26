@@ -98,14 +98,17 @@ TCP, one client at a time. Requests are text lines ending in `\n`. A reply is on
 
 ## Limits and caveats
 
-- **Full-screen Direct3D and screenshots.** While a program holds DirectDraw exclusive
-  mode, `SHOTDD` fails with `CreateSurface 887600e1` (DDERR_NOEXCLUSIVEMODE: Windows 9x
-  lets no other process open the primary surface then). Use `SHOT`: GDI reads the
-  frame buffer at the desktop's address, which under page flipping is one of the flip
-  buffers, so it may catch a frame still being drawn. Tested in 3DMark 99 Max: `SHOT`
-  showed the race scene, partly drawn. For exact frames from a real card, capture its
-  output (a VGA/HDMI capture device) or have the program save its own screenshots.
-  `SHOTDD` is for windowed or desktop DirectDraw.
+- **Full-screen Direct3D and screenshots.** Use `SHOTDD`. While a program holds
+  DirectDraw exclusive mode, Windows 9x lets no other process open the primary surface
+  (`CreateSurface` gives 887600e1, DDERR_NOEXCLUSIVEMODE); `SHOTDD` then finds the
+  program's front buffer through DDRAW.DLL's own objects, which Windows 9x keeps in
+  memory shared by all processes, and copies it while no other program runs: a whole,
+  finished frame with the program's own palette. Tested with DirectX 9 in 3DMark 99 Max
+  (800x600x16, triple buffer) and in a flipping 640x480x8 program. A DirectDraw whose
+  objects look different gives an error that says so. `SHOT` reads the frame buffer at the
+  desktop's address, under page flipping one of the flip buffers: it may be black, half
+  drawn or in the wrong colours. An overlay, a hardware cursor and a program on a second
+  card (Voodoo) are in neither.
 - **A hard freeze cannot be undone from the agent.** A real machine that locks up needs
   a power cycle from outside: a network-switched power socket (smart plug) and, for a
   reset without power-off, something on the reset header.

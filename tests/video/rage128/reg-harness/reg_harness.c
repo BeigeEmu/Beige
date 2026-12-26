@@ -2332,11 +2332,9 @@ vectors_vga_ppll_clock(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* VCLK_SRC_SEL 0, the reset value, clocks the extended CRTC from the  */
 /* PCICLK pin: the board's bus clock (the harness stubs model a 66 MHz */
-/* host bus, so 66.67 MHz AGP and 33.33 MHz PCI), not the reference   */
-/* oscillator. The selected    */
-/* set's post divider then divides the mux output whatever the source */
-/*. Write-through mode loads set  */
-/* 0 at once.                                                          */
+/* host bus, so 66.67 MHz AGP and 33.33 MHz PCI), not the reference    */
+/* oscillator. The selected set's post divider then divides the mux    */
+/* output whatever the source. Write-through mode loads set 0 at once. */
 /* ------------------------------------------------------------------ */
 static void
 vectors_vclk_pciclk(rage128_t *dev, const char *board, double bus_hz)
@@ -5433,13 +5431,12 @@ vectors_rptr_field_mask(rage128_t *dev)
 
 /* ------------------------------------------------------------------ */
 /* PM4_BUFFER_DL_WPTR is a 22:0 field with 30:23 reserved and bit 31    */
-/* the write-only PM4_BUFFER_DL_DONE                */
-/*: bits 31:23 of a write are dropped before the    */
-/* value is stored, read back or compared with the fetch pointer.       */
-/* Written with the CCE in the non-CCE mode, so no pump or backward-    */
-/* move test runs between the write and the readback. Full writes, a    */
-/* legal bit 22, and partial writes that must keep the legal untouched  */
-/* bits and clear the reserved ones.                                     */
+/* the write-only PM4_BUFFER_DL_DONE: bits 31:23 of a write are dropped */
+/* before the value is stored, read back or compared with the fetch     */
+/* pointer. Written with the CCE in the non-CCE mode, so no pump or     */
+/* backward- move test runs between the write and the readback. Full    */
+/* writes, a legal bit 22, and partial writes that must keep the legal  */
+/* untouched bits and clear the reserved ones.                          */
 /* ------------------------------------------------------------------ */
 static void
 vectors_wptr_field_mask(rage128_t *dev)
@@ -5772,10 +5769,9 @@ vectors_pio_mode_gate(rage128_t *dev)
 
 /* ------------------------------------------------------------------ */
 /* PM4_BUFFER_CNTL[5:0] is log2(ring dwords) - 1 for every encode  */
-/*. Encode 0 is a 2-dword  */
-/* ring; encode 21 a 2^22-dword ring. Each leg puts a PACKET0 scratch   */
-/* write across the wrap point and a decoy where a 2^18-dword ring      */
-/* would read instead.                                                  */
+/* (power of 2, min 2 dwords). Encode 0 is a 2-dword ring; encode 21 a  */
+/* 2^22-dword ring. Each leg puts a PACKET0 scratch write across the    */
+/* wrap point and a decoy where a 2^18-dword ring would read instead.   */
 /* ------------------------------------------------------------------ */
 #define RING_SIZE_HI_PHYS 0x00500000u /* ring dwords 0x3fc00-0x403ff */
 #define RING_SIZE_HDR     0x00000578u /* PACKET0(GUI_SCRATCH_REG0, 1 reg) */
@@ -5858,8 +5854,7 @@ vectors_ring_size_encode(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
-/* CCE PIO ingress   */
-/*. In a PIO mode (1/3/5/7/15) the host writes packets two      */
+/* CCE PIO ingress. In a PIO mode (1/3/5/7/15) the host writes packets two      */
 /* dwords at a time, PM4_FIFO_DATA_EVEN then PM4_FIFO_DATA_ODD, after */
 /* waiting for 2 free FIFO entries; an odd tail is padded with a      */
 /* type-2. The pair reaches the same parser the ring feeds. PM4_STAT  */
@@ -6939,10 +6934,9 @@ vectors_agp_base_packet(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
-/* PM4_STAT[11:0] outside the PIO modes is the free count of the  */
-/* mode's packet region too    */
-/* */
-/*: 192/128/64/64 in   */
+/* PM4_STAT[11:0] outside the PIO modes is the free count of the      */
+/* mode's packet region too (linux r128 DRM r128_cce.c                */
+/* r128_do_init_cce, which sets cce_fifo_size): 192/128/64/64 in      */
 /* BM modes 2/4/6/8, 0 in NONPM4. Work queued for the executor takes   */
 /* room, a starved executor holds none. Then the two shipped idioms:   */
 /* Linux r128_do_cce_idle and the W2K bit-31 drain spin.               */
@@ -9837,13 +9831,12 @@ vectors_offset_reserved_bits(rage128_t *dev)
 
 /* ------------------------------------------------------------------ */
 /* Texture lighting, TEX_CNTL_C TEX_LIGHT_FN [17:14] / ALPHA_LIGHT_FN  */
-/* [20:18]: a post-multitexture */
-/* combine whose COLOR_FACTOR is the texture-combine output and whose  */
-/* INPUT_FACTOR is the interpolated vertex color, bit 6 the SUBTRACT   */
-/* extension (Pro HAL). A uniform 2x2 ARGB8888 texture under a copy    */
-/* combine so the chain output is the texel; a uniform vertex diffuse  */
-/* with alpha 0x80. Expected pixels use float32 arithmetic and the    */
-/* SDK equations.                                                    */
+/* [20:18]: a post-multitexture combine whose COLOR_FACTOR is the      */
+/* texture-combine output and whose INPUT_FACTOR is the interpolated   */
+/* vertex color, bit 6 the SUBTRACT extension (Pro HAL). A uniform 2x2 */
+/* ARGB8888 texture under a copy combine so the chain output is the    */
+/* texel; a uniform vertex diffuse with alpha 0x80. Expected pixels    */
+/* use float32 arithmetic and the combine equations.                   */
 /* ------------------------------------------------------------------ */
 #define LT_TEX 0x004e8000u
 #define LT_PX(x, y) (*(uint32_t *) &dev->svga.vram[HZ_A + ((y) * 64 + (x)) * 4])
@@ -14055,9 +14048,8 @@ vectors_dac_pmi(rage128_t *dev)
 /* a fresh enable edge. Border pixels are captured, blank excludes     */
 /* every pixel, interlace takes one field at a time.                   */
 /* ------------------------------------------------------------------ */
-/* Independent oracle: a literal bit-by-bit transcription of the    */
-/* pseudocode, every right-hand side evaluated   */
-/* with the old accumulator values.                                     */
+/* Independent oracle: the recurrence worked out bit by bit, every     */
+/* right-hand side evaluated with the old accumulator values.          */
 static uint8_t crc_ref_b, crc_ref_g, crc_ref_r;
 
 static void
@@ -14889,11 +14881,10 @@ vectors_mpeg_gpu_order(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* NEXT_VERTEX_BUNDLE (type-3 0x2e): index continuation of a           */
 /* 3D_RNDR_GEN_INDX_PRIM whose VC_CNTL NUM exceeds the index dwords    */
-/* its own payload carries.     */
-/* Vertex buffer in guest RAM through the GART; 64-px 8888 target at   */
-/* 0x300000, diffuse only, no cull. A list split 4+2 draws both tris,  */
-/* a strip split 2+2 draws the joining tri, a bundle with nothing to   */
-/* continue draws nothing.                                             */
+/* its own payload carries. Vertex buffer in guest RAM through the     */
+/* GART; 64-px 8888 target at 0x300000, diffuse only, no cull. A list  */
+/* split 4+2 draws both tris, a strip split 2+2 draws the joining tri, */
+/* a bundle with nothing to continue draws nothing.                    */
 /* ------------------------------------------------------------------ */
 #define NVB_AGP_VB  0x02090000u /* card address, bit 25 = AGP half */
 #define NVB_PHYS_VB 0x00206000u
@@ -16193,13 +16184,12 @@ vectors_gui_reset_residue(rage128_t *dev)
 /* next dword. The residue vector above cannot see that: its witness   */
 /* is a separate packet, which the executor's test between packets     */
 /* protects on its own. Here the packet being executed is itself the   */
-/* witness: a type-1 packet, which carries two register writes         */
-/*: one to WAIT_UNTIL, then */
-/* one to GUI_SCRATCH_REG0. The executor stalls in the first           */
-/* write with the second write's dword queued, so the pulse lands      */
-/* between the two. An executor that ignores the pulse at the pop      */
-/* takes that dword once the pulse has ended the stall and writes the  */
-/* register before it parks. Type-2 fillers and a GUI_SCRATCH_REG1     */
+/* witness: a type-1 packet, which carries two register writes: one to */
+/* WAIT_UNTIL, then one to GUI_SCRATCH_REG0. The executor stalls in    */
+/* the first write with the second write's dword queued, so the pulse  */
+/* lands between the two. An executor that ignores the pulse at the    */
+/* pop takes that dword once the pulse has ended the stall and writes  */
+/* the register before it parks. Type-2 fillers and a GUI_SCRATCH_REG1 */
 /* write behind the packet are the residue. Same ring geometry as      */
 /* above.                                                              */
 /* ------------------------------------------------------------------ */
@@ -27652,8 +27642,8 @@ vectors_hostrow_1055(rage128_t *dev)
 /* 1056: a 0x94 mono block reads its rows by the DP_SRC_SOURCE of its
    own GMC: 3 packs w bits per row with no padding, 4 starts each row on
    a byte. The source-3 rows are large-font characters, sent one per
-   packet: a 4 x 8 'b' (32 bits, 1 dword), a 4 x 5 'O' (20 bits, 1
-   dword) and a 6 x 9 'y' (54 bits, 2 dwords). Each row lists the
+   packet: a 4 x 8 'h' (32 bits, 1 dword), a 4 x 5 'C' (20 bits, 1
+   dword) and a 6 x 9 'g' (54 bits, 2 dwords). Each row lists the
    expected bitmap MSB first. srcdt 0 paints clear bits with the
    background, srcdt 1 leaves them alone. On a mismatch the drawn grid
    is printed. */
@@ -27712,16 +27702,16 @@ hostdata1056_run(rage128_t *dev, const char *what, uint32_t src, uint32_t srcdt,
 static void
 vectors_hostdata_1056(rage128_t *dev)
 {
-    static const uint32_t    sdk_b[1]   = { 0x9e998e88u };
-    static const uint32_t    sdk_o[1]   = { 0x00609969u };
-    static const uint32_t    sdk_y[2]   = { 0x38ca1645u, 0x00c01843u };
-    static const uint32_t    byte_o[2]  = { 0x90909060u, 0x00000060u };
-    static const char *const rows_b[8]  = { "1000", "1000", "1000", "1110",
-                                            "1001", "1001", "1001", "1110" };
-    static const char *const rows_o[5]  = { "0110", "1001", "1001", "1001", "0110" };
-    static const char *const rows_y[9]  = { "010001", "010001", "011011",
-                                            "001010", "001110", "000100",
-                                            "001100", "011000", "110000" };
+    static const uint32_t    packed_h[1]   = { 0x99998e88u };
+    static const uint32_t    packed_c[1]   = { 0x00708878u };
+    static const uint32_t    packed_g[2]   = { 0xcd613877u, 0x007863d0u };
+    static const uint32_t    byte_c[2]  = { 0x80808070u, 0x00000070u };
+    static const char *const rows_h[8]  = { "1000", "1000", "1000", "1110",
+                                            "1001", "1001", "1001", "1001" };
+    static const char *const rows_c[5]  = { "0111", "1000", "1000", "1000", "0111" };
+    static const char *const rows_g[9]  = { "011101", "110011", "100001",
+                                            "100001", "110011", "011101",
+                                            "000001", "100011", "011110" };
     const char *what;
 
     flush_sync(dev);
@@ -27730,25 +27720,25 @@ vectors_hostdata_1056(rage128_t *dev)
     wr(dev, RAGE128_AUX_SC_CNTL, 0);
     wr(dev, RAGE128_CLR_CMP_CNTL, 0);
 
-    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 8 'b', packed rows";
-    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 8, sdk_b, 1, rows_b));
-    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 5 'O', packed rows";
-    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 5, sdk_o, 1, rows_o));
-    what = "2d 1056: 0x94 srcdt 0 source 3, 6 x 9 'y', packed rows in 2 dwords";
-    check_true(what, hostdata1056_run(dev, what, 3, 0, 6, 9, sdk_y, 2, rows_y));
-    what = "2d 1056: control: 0x94 srcdt 0 source 4, 4 x 5 'O', byte rows";
-    check_true(what, hostdata1056_run(dev, what, 4, 0, 4, 5, byte_o, 2, rows_o));
-    what = "2d 1056: control: 0x94 srcdt 1 source 3, 4 x 5 'O', packed rows";
-    check_true(what, hostdata1056_run(dev, what, 3, 1, 4, 5, sdk_o, 1, rows_o));
-    what = "2d 1056: control: 0x94 srcdt 1 source 4, 4 x 5 'O', byte rows";
-    check_true(what, hostdata1056_run(dev, what, 4, 1, 4, 5, byte_o, 2, rows_o));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 8 'h', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 8, packed_h, 1, rows_h));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 4 x 5 'C', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 4, 5, packed_c, 1, rows_c));
+    what = "2d 1056: 0x94 srcdt 0 source 3, 6 x 9 'g', packed rows in 2 dwords";
+    check_true(what, hostdata1056_run(dev, what, 3, 0, 6, 9, packed_g, 2, rows_g));
+    what = "2d 1056: control: 0x94 srcdt 0 source 4, 4 x 5 'C', byte rows";
+    check_true(what, hostdata1056_run(dev, what, 4, 0, 4, 5, byte_c, 2, rows_c));
+    what = "2d 1056: control: 0x94 srcdt 1 source 3, 4 x 5 'C', packed rows";
+    check_true(what, hostdata1056_run(dev, what, 3, 1, 4, 5, packed_c, 1, rows_c));
+    what = "2d 1056: control: 0x94 srcdt 1 source 4, 4 x 5 'C', byte rows";
+    check_true(what, hostdata1056_run(dev, what, 4, 1, 4, 5, byte_c, 2, rows_c));
 }
 
 /* A 0x94 mono stamp carries one data block per character after the
    color pair, each block its own position, size, dword count and rows.
-   The first row sends three large-font characters in one packet: 'b' 4
-   x 8, 'O' 4 x 5 and 'y' 6 x 9 under source 3. The second row sends two
-   byte-row 'O' blocks under source 4, the layout the Windows 98 display
+   The first row sends three large-font characters in one packet: 'h' 4
+   x 8, 'C' 4 x 5 and 'g' 6 x 9 under source 3. The second row sends two
+   byte-row 'C' blocks under source 4, the layout the Windows 98 display
    driver's stamps use. Every pixel of a 24 x 16 window is checked:
    inside a block a set bit is the foreground and a clear bit the
    background (srcdt 0), outside every block the prefill stays. On a
@@ -27819,24 +27809,24 @@ hostdata_multi_run(rage128_t *dev, const char *what, uint32_t src,
 static void
 vectors_hostdata_multi_char(rage128_t *dev)
 {
-    static const uint32_t    sdk_b[1]  = { 0x9e998e88u };
-    static const uint32_t    sdk_o[1]  = { 0x00609969u };
-    static const uint32_t    sdk_y[2]  = { 0x38ca1645u, 0x00c01843u };
-    static const uint32_t    byte_o[2] = { 0x90909060u, 0x00000060u };
-    static const char *const rows_b[8] = { "1000", "1000", "1000", "1110",
-                                           "1001", "1001", "1001", "1110" };
-    static const char *const rows_o[5] = { "0110", "1001", "1001", "1001", "0110" };
-    static const char *const rows_y[9] = { "010001", "010001", "011011",
-                                           "001010", "001110", "000100",
-                                           "001100", "011000", "110000" };
-    const hd_multi_char_t    sdk_text[3] = {
-        { 3, 2, 4, 8, 1, sdk_b, rows_b },
-        { 9, 5, 4, 5, 1, sdk_o, rows_o },
-        { 14, 5, 6, 9, 2, sdk_y, rows_y },
+    static const uint32_t    packed_h[1]  = { 0x99998e88u };
+    static const uint32_t    packed_c[1]  = { 0x00708878u };
+    static const uint32_t    packed_g[2]  = { 0xcd613877u, 0x007863d0u };
+    static const uint32_t    byte_c[2] = { 0x80808070u, 0x00000070u };
+    static const char *const rows_h[8] = { "1000", "1000", "1000", "1110",
+                                           "1001", "1001", "1001", "1001" };
+    static const char *const rows_c[5] = { "0111", "1000", "1000", "1000", "0111" };
+    static const char *const rows_g[9] = { "011101", "110011", "100001",
+                                           "100001", "110011", "011101",
+                                           "000001", "100011", "011110" };
+    const hd_multi_char_t    packed_text[3] = {
+        { 3, 2, 4, 8, 1, packed_h, rows_h },
+        { 9, 5, 4, 5, 1, packed_c, rows_c },
+        { 14, 5, 6, 9, 2, packed_g, rows_g },
     };
     const hd_multi_char_t byte_text[2] = {
-        { 3, 2, 4, 5, 2, byte_o, rows_o },
-        { 10, 6, 4, 5, 2, byte_o, rows_o },
+        { 3, 2, 4, 5, 2, byte_c, rows_c },
+        { 10, 6, 4, 5, 2, byte_c, rows_c },
     };
     const char *what;
 
@@ -27846,9 +27836,9 @@ vectors_hostdata_multi_char(rage128_t *dev)
     wr(dev, RAGE128_AUX_SC_CNTL, 0);
     wr(dev, RAGE128_CLR_CMP_CNTL, 0);
 
-    what = "2d: 0x94 srcdt 0 source 3, large-font 'b' 'O' 'y' in one packet, three blocks";
-    check_true(what, hostdata_multi_run(dev, what, 3, sdk_text, 3));
-    what = "2d: 0x94 srcdt 0 source 4, two byte-row 'O' blocks in one packet";
+    what = "2d: 0x94 srcdt 0 source 3, large-font 'h' 'C' 'g' in one packet, three blocks";
+    check_true(what, hostdata_multi_run(dev, what, 3, packed_text, 3));
+    what = "2d: 0x94 srcdt 0 source 4, two byte-row 'C' blocks in one packet";
     check_true(what, hostdata_multi_run(dev, what, 4, byte_text, 2));
 }
 
@@ -31061,14 +31051,11 @@ vectors_fill_rows_929(rage128_t *dev)
 /* frame-buffer traffic per cycle of the engine clock, two pixels per */
 /* cycle for the scaler. A register write that arrives meanwhile      */
 /* holds one of the 64 command FIFO entries until the engine gets to  */
-/* it. The 64 entries and the     */
-/* two waits are in the development guide                             */
-/*.  */
-/* The rows set the engine clock to 120 MHz; the harness clock counts */
-/* 10 cycles per microsecond and stands still unless a row moves it,  */
-/* so 12 engine clocks, 192 bytes, pass per harness cycle. A 64 x 48  */
-/* fill at 4 bytes per pixel is 12,288 bytes: 768 engine clocks, 64   */
-/* cycles.                                                            */
+/* it. The rows set the engine clock to 120 MHz; the harness clock    */
+/* counts 10 cycles per microsecond and stands still unless a row     */
+/* moves it, so 12 engine clocks, 192 bytes, pass per harness cycle.  */
+/* A 64 x 48 fill at 4 bytes per pixel is 12,288 bytes: 768 engine    */
+/* clocks, 64 cycles.                                                 */
 /* ------------------------------------------------------------------ */
 #define E918_DST 0x003e0000u
 #define E918_PX  64u
@@ -31357,18 +31344,16 @@ vectors_eng_time_918(rage128_t *dev)
 #undef MC906_DPX
 
 /* ------------------------------------------------------------------ */
-/* A PLL divider below its documented minimum stops operating: PPLL    */
-/* reference divider under 2, PPLL feedback divider under 4            */
-/*                              */
-/*, and the shared XPLL and MPLL   */
-/* reference divider or either feedback divider under 2                */
-/*. Every test mux tap fed */
-/* by a stopped PLL reads no clock. The consumers keep their modeled   */
-/* answers to a stopped clock: the extended CRTC runs at the reference */
-/* oscillator rate, VGA scanout keeps the core's clock, and a 2D op on */
-/* a stopped engine clock takes no time. In the reset state every      */
-/* divider is 0, so the PLLs are stopped, but every clock the device   */
-/* runs on selects PCICLK and none comes from them.                    */
+/* A PLL divider below its minimum stops operating: PPLL reference     */
+/* divider under 2, PPLL feedback divider under 4, and the shared XPLL */
+/* and MPLL reference divider or either feedback divider under 2.      */
+/* Every test mux tap fed by a stopped PLL reads no clock. The         */
+/* consumers keep their modeled answers to a stopped clock: the        */
+/* extended CRTC runs at the reference oscillator rate, VGA scanout    */
+/* keeps the core's clock, and a 2D op on a stopped engine clock takes */
+/* no time. In the reset state every divider is 0, so the PLLs are     */
+/* stopped, but every clock the device runs on selects PCICLK and none */
+/* comes from them.                                                    */
 /* ------------------------------------------------------------------ */
 static void
 pll_stop_tap(rage128_t *dev, int tap, const char *what, int nreads, double want_hz)

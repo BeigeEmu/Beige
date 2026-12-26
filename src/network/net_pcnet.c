@@ -3386,13 +3386,16 @@ pcnet_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
         /* Beige: PMCSR. PowerState and DATA_SEL are stored (the power state has no
            effect on the chip, per the data sheet); PME_STATUS is write-1-to-clear. */
         case 0x44:
-            if (pcnet_has_pm(dev))
+            if (pcnet_has_pm(dev)) {
                 dev->pmcsr = (dev->pmcsr & ~0x0003) | (val & 0x03);
+                network_set_wake(dev->netcard, (dev->pmcsr & 0x0003) && (dev->pmcsr & 0x0100));
+            }
             return;
         case 0x45:
             if (pcnet_has_pm(dev)) {
                 dev->pmcsr = (dev->pmcsr & ~0x1f00) | ((val << 8) & 0x1f00);
                 dev->pmcsr &= ~((val << 8) & 0x8000);
+                network_set_wake(dev->netcard, (dev->pmcsr & 0x0003) && (dev->pmcsr & 0x0100));
             }
             return;
 

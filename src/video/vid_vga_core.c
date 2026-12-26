@@ -150,6 +150,7 @@ typedef struct vgacore_priv_t {
     int     vdouble;         /* EGA 200-line modes (and ext.vdouble): each line output twice (aspect) */
     int     frame_lines;     /* output rows of this frame drawn so far */
     int     blit_pending;
+    int     buf_waited;      /* this frame has waited for the screen buffer (see buffer_wait()) */
     uint64_t blit_time;      /* when the last frame was shown */
 } vgacore_priv_t;
 
@@ -181,6 +182,8 @@ vgacore_legacy_forced(void)
    Colours
    ------------------------------------------------------------------------- */
 
+static inline uint32_t border_out(svga_t *svga, vgacore_t *c);
+
 static void
 dac_update(svga_t *svga, int idx)
 {
@@ -199,12 +202,15 @@ dac_update(svga_t *svga, int idx)
 void
 vgacore_set_ramdac_type(svga_t *svga, int type)
 {
+    vgacore_t *c = CORE(svga);
+
     if (svga->ramdac_type == type)
         return;
     vgacore_catch_up(svga);
     svga->ramdac_type = type;
     for (int i = 0; i < 256; i++)
         dac_update(svga, i);
+    svga->overscan_color = border_out(svga, c);
     vgacore_invalidate(svga);
 }
 
@@ -532,8 +538,10 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
         a = (a & ~0x2000) | ((row & 1) << 13);
     if (!(cr17 & 0x02))
         a = (a & ~0x4000) | ((row & 2) << 13);
+    if (c->ext.ma_wrap == 2)
+        a = (((cr17 & 0x40) || (svga->crtc[0x14] & 0x40)) ? c->ma_hi : (c->ma_hi << 1)) | (a & 0xffff);
 
-    return a & plane_mask(svga);
+    return (a + c->ext.disp_add) & plane_mask(svga);
 }
 
 static inline uint32_t
@@ -626,7 +634,7 @@ fb_addr(const vgacore_t *c)
 
         if (c->ext.ilace)
             return ((vc << 1) | (uint32_t) c->field) * c->ext.fb_step;
-        return (vc >> (c->dscan ? 1 : 0)) * c->ext.fb_step;
+        return ((vc >> (c->dscan ? 1 : 0)) / ((c->ext.fb_rep > 1) ? (uint32_t) c->ext.fb_rep : 1U)) * c->ext.fb_step;
     }
     return c->fb_latch + fb_row(c) * c->ext.fb_step;
 }
@@ -967,6 +975,8 @@ vgacore_recalctimings(svga_t *svga)
        the counter (vc / vmul), ending where its low 4 bits equal CR11's. */
     p->vs_lo = c->vsync_start / vmul;
     p->vs_hi = (p->vs_lo == c->vsync_end) ? (p->vs_lo + 0x10) : end_after(p->vs_lo, c->vsync_end, 0x0f, 0);
+    if (c->ext.vstatus)
+        p->vs_hi = (c->vtotal + vmul - 1) / vmul; /* 2: brought down to the blanking's end below */
 
     /* The visible raster: what is not blanked. */
     blank_table(p->hvis, c->htotal, c->hblank_start, c->hblank_end, c->hblank_end_mask);
@@ -1008,6 +1018,13 @@ vgacore_recalctimings(svga_t *svga)
         memcpy(last, p->vvis + c->vtotal - vmul, vmul);
         memmove(p->vvis + vmul, p->vvis, c->vtotal - vmul);
         memcpy(p->vvis, last, vmul);
+    }
+    if (c->ext.vstatus == 2) {
+        int v = p->vs_lo * vmul;
+
+        while ((v < c->vtotal) && !p->vvis[v])
+            v++;
+        p->vs_hi = (v + vmul - 1) / vmul;
     }
     if (c->ext.spare_disp) {
         for (int v = 0; (v < c->vdispend) && (v < c->vtotal); v++)
@@ -1475,8 +1492,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
            bits 2-3, 5) or map B (bits 0-1, 4). */
         int sa = ((svga->seqregs[3] >> 2) & 3) | (ega ? 0 : ((svga->seqregs[3] >> 3) & 4));
         int sb = (svga->seqregs[3] & 3) | (ega ? 0 : ((svga->seqregs[3] >> 2) & 4));
-        int cur_s = (cr[0x0a] & 0x1f) << c->ext.rows_x2;
-        int cur_e = ((cr[0x0b] & 0x1f) << c->ext.rows_x2) | c->ext.rows_x2;
+        int cur_s = ((cr[0x0a] & 0x1f) + c->ext.cur_add) << c->ext.rows_x2;
+        int cur_e = (((cr[0x0b] & 0x1f) + c->ext.cur_add) << c->ext.rows_x2) | c->ext.rows_x2;
 
         if (!ega && !(svga->seqregs[4] & 0x02)) {
             sa &= 3; /* without extended memory only 16K: map 0 */
@@ -1489,6 +1506,8 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
             x->font_a = x->font_b = (uint32_t) (c->ext.font_sel - 1) << 13;
         x->font_a |= c->ext.font_hi;
         x->font_b |= c->ext.font_hi;
+        x->font_a += c->ext.disp_add; /* a multiple of 16 K where it is used, so the row and code still OR in */
+        x->font_b += c->ext.disp_add;
         x->blink_en  = ar[0x10] & 0x08;
         x->blink_off = !c->attr_blink_on;
         x->lg        = ar[0x10] & 0x04;
@@ -1655,8 +1674,8 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
         for (int i = 0; i < 8; i++)
             out[i] = (font & (0x80 >> i)) ? ofg : obg;
         if (x->dots9) {
-            out[8] = (on_all || (x->lg && ((ch & 0xe0) == 0xc0) && (font & 1))) ? ofg : obg;
-            out[9] = out[8];
+            /* The ninth dot, and those past it of a card's wider characters (up to 16). */
+            memset(&out[8], (on_all || (x->lg && ((ch & 0xe0) == 0xc0) && (font & 1))) ? ofg : obg, 8);
         }
         return;
     }
@@ -1728,7 +1747,7 @@ serialize_char(svga_t *svga, vgacore_t *c, int k, uint8_t *out)
                 out[i] = lut[(v >> (i << 3)) & 0xf];
         }
         if (x->dots9)
-            out[8] = out[9] = p->ac_lut[0];
+            memset(&out[8], p->ac_lut[0], 8);
     }
 }
 
@@ -2422,6 +2441,19 @@ vgacore_catch_up(svga_t *svga)
     }
 }
 
+/* Before the first write of a frame to the screen buffer: wait until the frame
+   shown last has been taken from it. A frame that changes nothing doesn't wait. */
+static void
+buffer_wait(svga_t *svga)
+{
+    vgacore_priv_t *p = core_priv(CORE(svga));
+
+    if (!p->buf_waited) {
+        video_wait_for_buffer_monitor(svga->monitor);
+        p->buf_waited = 1;
+    }
+}
+
 static void
 output_line(svga_t *svga)
 {
@@ -2435,10 +2467,9 @@ output_line(svga_t *svga)
         return;
 
     y = c->ext.ilace ? ((c->line_y << 1) | c->field) : (c->line_y << p->vdouble);
-    if (c->line_y == 0)
-        video_wait_for_buffer_monitor(m);
     if (y >= 2048)
         return;
+    buffer_wait(svga);
     if (w > m->target_buffer->w)
         w = m->target_buffer->w;
 
@@ -2482,6 +2513,7 @@ blit_frame(svga_t *svga)
     p->blit_time = timer_get_now_u64();
     if (svga->dpms) {
         /* A card's syncs are off: the monitor sleeps, its screen black. */
+        p->buf_waited = 0;
         if (!m->mon_dpms) {
             video_wait_for_buffer_monitor(m);
             if (m->target_buffer && m->target_buffer->dat)
@@ -2497,6 +2529,9 @@ blit_frame(svga_t *svga)
         p->reg_gen++; /* every line again */
     }
     if (c->frame_done) {
+        if (m->target_buffer)
+            buffer_wait(svga);
+        p->buf_waited = 0;
         c->frame_done(svga, c->frame_priv);
         p->blit_pending = 0;
         return;
@@ -2519,6 +2554,9 @@ blit_frame(svga_t *svga)
     y_start = enable_overscan ? 0 : c->act_y;
 
     /* A flat panel's controller shows the active display its own way (the NeoMagic). */
+    if (svga->panel_blit && m->target_buffer)
+        buffer_wait(svga);
+    p->buf_waited = 0;
     if (svga->panel_blit && svga->panel_blit(svga, c->act_x, c->act_y, xs, ys)) {
         p->blit_pending = 0;
         return;
@@ -2530,9 +2568,9 @@ blit_frame(svga_t *svga)
         m->mon_ysize = ys;
         if ((xs + ox > 2048) || (ys + oy > 2048)) {
             ox = oy = 0;
-            suppress_overscan = 1;
+            m->mon_suppress_overscan = 1;
         } else
-            suppress_overscan = 0;
+            m->mon_suppress_overscan = 0;
         set_screen_size_monitor(xs + ox, ys + oy, m);
         if (video_force_resize_get_monitor(m))
             video_force_resize_set_monitor(0, m);
@@ -2612,11 +2650,12 @@ pen_port(svga_t *svga, vgacore_t *c, uint16_t addr)
 static void
 step_row(svga_t *svga, vgacore_t *c)
 {
-    if (c->dscan && !c->dscan_ff) {
+    if ((c->ext.dscan34 ? (c->dscan_n < 3) : c->dscan) && !c->dscan_ff) {
         c->dscan_ff = 1;
         return;
     }
     c->dscan_ff = 0;
+    c->dscan_n  = (c->dscan_n + 1) & 3;
     if (c->row_scan >= (c->ext.rows_x2 ? (((svga->crtc[0x09] & 0x1f) << 1) | 1) : (svga->crtc[0x09] & 0x1f))) {
         c->row_scan = 0;
         c->ma_row += c->ext.row_step ? c->ext.row_step : ((uint32_t) (svga->crtc[0x13] | c->ext.row_hi) * c->ext.row_mul);
@@ -2637,6 +2676,7 @@ advance_rows(svga_t *svga, vgacore_t *c)
         c->ma_hi        = c->ext.split_hi;
         c->row_scan     = 0;
         c->dscan_ff     = 0;
+        c->dscan_n      = 0;
         c->line_cmp_hit = 1;
         if (c->field)
             step_row(svga, c);
@@ -2653,6 +2693,7 @@ frame_start(svga_t *svga, vgacore_t *c)
     c->vc           = 0;
     c->row_scan     = (svga->crtc[0x08] & 0x1f) << c->ext.rows_x2;
     c->dscan_ff     = 0;
+    c->dscan_n      = 0;
     c->ma_row       = c->start_latch;
     c->ma_hi        = c->start_latch & ~0xffffu;
     c->line_cmp_hit = 0;
@@ -2673,9 +2714,7 @@ vgacore_poll(void *priv)
     /* The end of line vc: finish it, unless it is what it was last time. */
     if (!svga->override) {
         if (p->line_skip) {
-            /* The screen buffer still holds it; wait for it at the top as output_line() does. */
-            if ((c->line_y == 0) && svga->monitor && svga->monitor->target_buffer)
-                video_wait_for_buffer_monitor(svga->monitor);
+            /* The screen buffer still holds it. */
             p->last_idx     = line_rec(c)->last_idx;
             p->blit_pending = 1;
         } else {
@@ -2715,7 +2754,8 @@ vgacore_poll(void *priv)
                 }
             }
         }
-    }
+    } else
+        p->buf_waited = 0; /* another part of the card shows its frames now */
     p->line_ctr++;
     last_row = (c->line_y >= 0) && (c->line_y == (c->vis_lines - 1));
 
@@ -2744,8 +2784,10 @@ vgacore_poll(void *priv)
         c->start_latch += c->ext.start_add;
         c->fb_latch = c->ext.fb_start;
         c->frame++;
-        c->cursor_blink_on = !(c->frame & 0x08);
-        c->attr_blink_on   = !(c->frame & 0x10);
+        c->cursor_blink_on = c->ext.blink_half ? !((c->frame / c->ext.blink_half) & 1) : !(c->frame & (c->ext.cur_slow ? 0x10 : 0x08));
+        c->attr_blink_on   = (c->ext.blink_chr && !(svga->gdcreg[0x06] & 0x01))
+                                 ? ((c->frame % c->ext.blink_chr) < c->ext.blink_chr_on)
+                                 : !(c->frame & 0x10);
         svga->memaddr_latch = c->start_latch;
         if (svga->vsync_callback)
             svga->vsync_callback(svga);
@@ -3181,6 +3223,7 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
             if (!ega && (svga->dac_mask != val)) {
                 vgacore_catch_up(svga);
                 svga->dac_mask = val;
+                svga->overscan_color = border_out(svga, c);
             }
             break;
         case 0x3c7:
@@ -3215,7 +3258,7 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
                     svga->vgapal[svga->dac_addr & 0xff].g = svga->dac_g;
                     svga->vgapal[svga->dac_addr & 0xff].b = val & ((svga->ramdac_type == RAMDAC_8BIT) ? 0xff : 0x3f);
                     dac_update(svga, svga->dac_addr & 0xff);
-                    if ((svga->dac_addr & 0xff) == svga->attrregs[0x11])
+                    if ((svga->dac_addr & 0xff) == (svga->attrregs[0x11] & svga->dac_mask))
                         svga->overscan_color = border_out(svga, c);
                     svga->dac_addr = (svga->dac_addr + 1) & 0xff;
                     svga->dac_pos  = 0;

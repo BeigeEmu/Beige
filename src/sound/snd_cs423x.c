@@ -34,6 +34,7 @@
 #include <beige/rom.h>
 #include <beige/pic.h>
 #include <beige/sound.h>
+#include <beige/snd_loopback.h>
 #include <beige/snd_ad1848.h>
 #include <beige/snd_opl.h>
 #include <beige/snd_sb.h>
@@ -159,6 +160,12 @@ typedef struct cs423x_t {
     double   mic_rd;
     int      mic_rate;
 
+    fir_ad1848_t fir; /* Beige: the codec output's filter history, one per card */
+
+    /* Beige: the output mixer's DAC and FM, for its loopback to the ADC. */
+    snd_loopback_t loop_wss;
+    snd_loopback_t loop_fm;
+
     uint8_t                 pnp_enable : 1;
     uint8_t                 key_pos : 5;
     uint8_t                 slam_enable : 1;
@@ -226,6 +233,10 @@ cs423x_read(uint16_t addr, void *priv)
             break;
 
         case 4: /* Control Indirect Data Register (CS4236B+) / Control Data Register (CS4236) */
+            /* Beige: on the CS4236B to CS4238B, 1Bh and 1Dh are no volume: without
+               hardware volume (VCEN = 0, as the default configuration has it)
+               Crystal's Win95 driver keeps EFh there for unmuted and EEh for muted,
+               and with it the master is in the internal processor's RAM (41h/42h). */
             if (dev->ctrl_master) /* Beige: CS4235+ master output volume, I27 or I29 */
                 ret = dev->ad1848.regs[(dev->regs[3] == 0x0b) ? 27 : 29];
             else if (dev->type >= CRYSTAL_CS4236B)
@@ -727,6 +738,25 @@ cs423x_mic_gain(const cs423x_t *dev, int ch)
     return pow(10.0, (22.5 - (1.5 * g) + ((gain & 0x20) ? 20.0 : 0.0)) / 20.0);
 }
 
+/* Beige: what the ADC takes, CS4236B and later: the input mixer in MODE 3
+   (I12 CMS1,0 = 11), the input multiplexer of the CS4231A to CS4236 (I0/I1
+   LSS/RSS) in MODES 1 and 2. In MODE 3 LSS/RSS = 11 adds the output mixer. */
+static int
+cs423x_input_mixer(const cs423x_t *dev)
+{
+    return (dev->type >= CRYSTAL_CS4236B) && ((dev->ad1848.regs[12] & 0x60) == 0x60);
+}
+
+/* Beige: the gain of an analog input into the output mixer (I2-I5, I18/I19):
+   +12 to -34.5 dB in 1.5 dB steps, mute bit 7. */
+static double
+cs423x_aux_gain(const cs423x_t *dev, int reg)
+{
+    const uint8_t val = dev->ad1848.regs[reg];
+
+    return (val & 0x80) ? 0.0 : pow(10.0, (12.0 - (1.5 * (val & 0x1f))) / 20.0);
+}
+
 static void
 cs423x_put_buffer(int16_t *buffer, int len, void *priv)
 {
@@ -796,7 +826,7 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
 
         sel_r_mic   = sel_l_mic;
         sel_r_liner = (mixer->input_selector & INPUT_LINE_R) ? 1 : 0;
-    } else if (cs423x->type >= CRYSTAL_CS4236B) {
+    } else if (cs423x_input_mixer(cs423x)) {
         /* Beige: the mic through its gain stage (X2/X3, cs423x_mic_gain) and its
            own input-mixer mute (LMIM X2 bit 7, RMIM X3 bit 7); then the input
            mixer summer attenuator, LIS1:0 in X4 and RIS1:0 in X5 bits 6:5
@@ -812,10 +842,10 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
         sel_r_liner = ((cs423x->ad1848.regs[3] & 0x40) ? 0.0 : 1.0) * sum_r;
     } else {
         /* The line in jack is on AUX1 (select 01), LINE (00) carries the FM. */
-        sel_l_mic   = (((cs423x->ad1848.regs[0] & 0xc0) == 0x80) ? 1 : 0);
+        sel_l_mic   = (((cs423x->ad1848.regs[0] & 0xc0) == 0x80) ? ad1848_mic_boost(&cs423x->ad1848, 0) : 0); /* Beige: +20 dB with LMGE/RMGE */
         sel_l_linel = (((cs423x->ad1848.regs[0] & 0xc0) == 0x40) ? 1 : 0);
 
-        sel_r_mic   = (((cs423x->ad1848.regs[1] & 0xc0) == 0x80) ? 1 : 0);
+        sel_r_mic   = (((cs423x->ad1848.regs[1] & 0xc0) == 0x80) ? ad1848_mic_boost(&cs423x->ad1848, 1) : 0); /* Beige: +20 dB with LMGE/RMGE */
         sel_r_liner = (((cs423x->ad1848.regs[1] & 0xc0) == 0x40) ? 1 : 0);
     }
 
@@ -836,7 +866,7 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
         ain_r[0] = (sel & INPUT_LINE_R) ? 1.0 : 0.0;
         ain_l[1] = (sel & INPUT_CD_L) ? 1.0 : 0.0;
         ain_r[1] = (sel & INPUT_CD_R) ? 1.0 : 0.0;
-    } else if (cs423x->type >= CRYSTAL_CS4236B) {
+    } else if (cs423x_input_mixer(cs423x)) {
         static const double summer[4] = { 1.0, 0.501187234, 0.251188643, 0.125892541 };
 
         ain_l[0] = ((cs423x->ad1848.regs[18] & 0x40) ? 0.0 : 1.0) * summer[(cs423x->ad1848.xregs[4] >> 5) & 3];
@@ -851,6 +881,27 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
             ain_l[lss_l] = 1.0;
         if (lss_r < 2)
             ain_r[lss_r] = 1.0;
+    }
+
+    /* Beige: LSS/RSS = 11, the output mixer's loopback (ahead of the CS4235's
+       master volume): the multiplexer's fourth input in MODES 1 and 2, one more
+       input of the input mixer in MODE 3. It carries what is heard: the DAC,
+       the FM, the cabled line and CD inputs at their volumes and, on the
+       CS4236B and later, the microphone where X2/X3 bit 6 lets it through. */
+    const int wss_ctx = !!(cs423x->regs[7] & 0x80);
+    const int loop[2] = { wss_ctx && ((cs423x->ad1848.regs[0] & 0xc0) == 0xc0),
+                          wss_ctx && ((cs423x->ad1848.regs[1] & 0xc0) == 0xc0) };
+    double    lg[2]   = { 0.0, 0.0 }; /* loopback */
+    double    lmg[2]  = { 0.0, 0.0 }; /* microphone in it */
+    double    lag[2][2]; /* LINE and AUX1 pins, per channel */
+
+    for (int ch = 0; ch < 2; ch++) {
+        if (loop[ch])
+            lg[ch] = cs423x_input_mixer(cs423x) ? pow(10.0, (-6.0 * ((cs423x->ad1848.xregs[4 + ch] >> 5) & 3)) / 20.0) : 1.0;
+        if ((cs423x->type >= CRYSTAL_CS4236B) && !(cs423x->ad1848.xregs[2 + ch] & 0x40))
+            lmg[ch] = cs423x_mic_gain(cs423x, ch);
+        lag[0][ch] = (cs423x->ad1848.line_vol_reg >= 0) ? cs423x_aux_gain(cs423x, cs423x->ad1848.line_vol_reg + ch) : 0.0;
+        lag[1][ch] = cs423x_aux_gain(cs423x, cs423x->ad1848.cd_vol_reg + ch);
     }
 
     for (c = 0; c < len * 2; c += 2) {
@@ -868,6 +919,23 @@ cs423x_put_buffer(int16_t *buffer, int len, void *priv)
                 ev_l += ain_l[in] * ad1848_record_ain(&cs423x->ad1848, in, eline, ecd, c);
             if (ain_r[in] != 0.0)
                 ev_r += ain_r[in] * ad1848_record_ain(&cs423x->ad1848, in, eline, ecd, c + 1);
+        }
+
+        if (loop[0] || loop[1]) {
+            double w[2];
+            double f[2];
+
+            snd_loopback_read(&cs423x->loop_wss, denom, &w[0], &w[1]);
+            snd_loopback_read(&cs423x->loop_fm, denom, &f[0], &f[1]);
+            for (int ch = 0; ch < 2; ch++) {
+                w[ch] += f[ch] + (mic * lmg[ch]);
+                if (eline)
+                    w[ch] += eline[c + ch] * lag[0][ch];
+                if (ecd)
+                    w[ch] += ecd[c + ch] * lag[1][ch];
+            }
+            ev_l += w[0] * lg[0];
+            ev_r += w[1] * lg[1];
         }
 
         int32_t mix_l = (int32_t) lrint((mic * sel_l_mic) + (cap_l * sel_l_linel) + ev_l);
@@ -978,12 +1046,17 @@ cs423x_get_buffer(int32_t *buffer, uint16_t len, void *priv)
 
     /* Output audio from the WSS codec. */
     ad1848_update(&dev->ad1848);
+    dev->loop_wss.rate = sound_source_get_rate(dev->src_snd);
 
     /* Don't output anything if the analog section or DAC is powered down. */
     if (!(dev->regs[2] & 0xb4) && !(dev->indirect_regs[9] & 0x04)) {
         for (uint16_t c = 0; c < len * 2; c += 2) {
-            buffer[c] += (int32_t) (low_fir_ad1848(0, (double) dev->ad1848.buffer[c])) / 2;
-            buffer[c + 1] += (int32_t) (low_fir_ad1848(1, (double) dev->ad1848.buffer[c + 1])) / 2;
+            const double l = low_fir_ad1848_st(&dev->fir, 0, (double) dev->ad1848.buffer[c]);
+            const double r = low_fir_ad1848_st(&dev->fir, 1, (double) dev->ad1848.buffer[c + 1]);
+
+            buffer[c] += (int32_t) l / 2;
+            buffer[c + 1] += (int32_t) r / 2;
+            snd_loopback_write(&dev->loop_wss, l, r);
         }
     }
 
@@ -1007,12 +1080,17 @@ cs423x_get_music_buffer(int32_t *buffer, uint16_t len, void *priv)
     uint8_t bpd_mask = (dev->type >= CRYSTAL_CS4235) ? 0xb1 : 0xb5;
     if (cs423x_fm_present(dev) && !(dev->regs[2] & bpd_mask) && !(dev->indirect_regs[9] & 0x06)) {
         /* Beige: then the master digital volume (CS4236B+) and master output (CS4235). */
-        const double gl = (dev->ad1848.fm_vol_l / 65536.0) * ad1848_digital_master(&dev->ad1848, 0) * ad1848_output_gain(&dev->ad1848, 0);
-        const double gr = (dev->ad1848.fm_vol_r / 65536.0) * ad1848_digital_master(&dev->ad1848, 1) * ad1848_output_gain(&dev->ad1848, 1);
+        const double ml = (dev->ad1848.fm_vol_l / 65536.0) * ad1848_digital_master(&dev->ad1848, 0);
+        const double mr = (dev->ad1848.fm_vol_r / 65536.0) * ad1848_digital_master(&dev->ad1848, 1);
+        const double gl = ml * ad1848_output_gain(&dev->ad1848, 0);
+        const double gr = mr * ad1848_output_gain(&dev->ad1848, 1);
+
+        dev->loop_fm.rate = sound_source_get_rate(dev->src_music);
 
         for (int c = 0; c < (len * 2); c += 2) {
             buffer[c] += (int32_t) (opl_buf[c] * gl);
             buffer[c + 1] += (int32_t) (opl_buf[c + 1] * gr);
+            snd_loopback_write(&dev->loop_fm, opl_buf[c] * ml * 2.0, opl_buf[c + 1] * mr * 2.0);
         }
     }
 
@@ -1518,7 +1596,7 @@ cs423x_init(const device_t *info)
     dev->pnp_card = isapnp_add_card(NULL, 0, cs423x_pnp_config_changed, NULL, NULL, NULL, dev);
 
     /* Initialize SBPro codec. The WSS codec is initialized later by cs423x_reset */
-    dev->sb = device_add_inst(&sb_pro_compat_device, 1);
+    dev->sb = device_add_inst(&sb_pro_compat_device, -1); /* Beige: the next free instance: a second card with an SB Pro core got NULL */
     /* MPU-401 transmit FIFO: 64 bytes on the CS4232, 16 on the later parts. */
     dev->sb->mpu->tx_limit = (dev->type == CRYSTAL_CS4232) ? 64 : 16;
     dev->sb->crystal_dac   = 1;  /* SBPro audio plays through the codec's DAC */

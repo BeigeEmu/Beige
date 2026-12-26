@@ -1096,10 +1096,84 @@ xl_planar_overlay_test(void)
     card_close(m);
 }
 
+/* SRC_CNTL bits 14:13: 01 loads the SGRAM's colour register and draws nothing, 10 is a block write
+   that draws, as ATI's Windows NT driver fills on a Rage II+ with SGRAM. */
+static void
+color_reg_write_test(void)
+{
+    mach64_t *m = card_create();
+
+    memset(m->svga.vram, 0x11, 0x1000);
+    write_reg(m, 0x130, 3);                /* DST_CNTL */
+    write_reg(m, 0x2c8, 0xffffffff);       /* DP_WRITE_MASK */
+    write_reg(m, 0x2d0, 0x00020202);       /* DP_PIX_WIDTH: 8 bpp */
+    write_reg(m, 0x2a8, 639 << 16);        /* SC_LEFT_RIGHT */
+    write_reg(m, 0x2b4, 479 << 16);        /* SC_TOP_BOTTOM */
+    write_reg(m, 0x100, (640 / 8) << 22);  /* DST_OFF_PITCH */
+    write_reg(m, 0x2d8, 0x00000100);       /* DP_SRC: the foreground colour */
+    write_reg(m, 0x2d4, 0x00070007);       /* DP_MIX */
+    write_reg(m, 0x308, 0);                /* CLR_CMP_CNTL */
+    write_reg(m, 0x2c4, 0x55555555);       /* DP_FRGD_CLR */
+    write_reg(m, 0x1b4, 0x2040);           /* SRC_CNTL: the colour register */
+    write_reg(m, 0x10c, 0);                /* DST_Y_X */
+    write_reg(m, 0x118, (1 << 16) | 1);    /* DST_HEIGHT_WIDTH */
+    fifo_run(m);
+    CHECK(m->svga.vram[0] == 0x11, "a colour register write drew %02x at 0,0", m->svga.vram[0]);
+    CHECK(!m->accel.busy, "a colour register write left the engine busy");
+    write_reg(m, 0x1b4, 0x4040);           /* SRC_CNTL: the block write */
+    write_reg(m, 0x10c, (64 << 16) | 1);
+    write_reg(m, 0x118, (64 << 16) | 1);
+    fifo_run(m);
+    CHECK((m->svga.vram[640 + 64] == 0x55) && (m->svga.vram[640 + 127] == 0x55) && (m->svga.vram[640 + 63] == 0x11) && (m->svga.vram[640 + 128] == 0x11),
+          "the block write after it: %02x %02x %02x %02x", m->svga.vram[640 + 63], m->svga.vram[640 + 64], m->svga.vram[640 + 127], m->svga.vram[640 + 128]);
+    card_close(m);
+}
+
+/* Mono host data in packed 24 bpp: a bit is a byte, unless DP_HOST_TRIPLE_EN (DP_PIX_WIDTH bit 13)
+   is set on a Rage IIC or Rage Pro: then it is three. The same row of 8 pixels, the first of them
+   background, sent both ways. */
+static void
+host_triple_test(void)
+{
+    for (int c = 0; c < 4; c++) {
+        mach64_t *m      = card_create();
+        int       triple = c & 1;
+        int       pro    = c >> 1;
+        int       bad    = 0;
+
+        m->ragepro = pro;
+        memset(m->svga.vram, 0x11, 0x1000);
+        write_reg(m, 0x2c8, 0xffffffff);                          /* DP_WRITE_MASK */
+        write_reg(m, 0x2d0, 0x00000002 | (triple ? 0x2000 : 0)); /* DP_PIX_WIDTH: 8 bpp, mono host */
+        write_reg(m, 0x2a8, 1919 << 16);                          /* SC_LEFT_RIGHT */
+        write_reg(m, 0x2b4, 479 << 16);                           /* SC_TOP_BOTTOM */
+        write_reg(m, 0x100, (1920 / 8) << 22);                    /* DST_OFF_PITCH */
+        write_reg(m, 0x2d8, 0x00020100);                          /* DP_SRC: mono host, colours */
+        write_reg(m, 0x2d4, 0x00070007);                          /* DP_MIX */
+        write_reg(m, 0x308, 0);                                   /* CLR_CMP_CNTL */
+        write_reg(m, 0x2c0, 0x00000000);                          /* DP_BKGD_CLR */
+        write_reg(m, 0x2c4, 0x55555555);                          /* DP_FRGD_CLR */
+        write_reg(m, 0x240, 1);                                   /* HOST_CNTL: byte align */
+        write_reg(m, 0x130, 0x83);                                /* DST_CNTL: 24 bpp rotation */
+        write_reg(m, 0x10c, 0);                                   /* DST_Y_X */
+        write_reg(m, 0x118, (24 << 16) | 1);                      /* DST_HEIGHT_WIDTH */
+        write_reg(m, 0x200, (triple && pro) ? 0x0000007f : 0x00ffff1f); /* HOST_DATA0 */
+        fifo_run(m);
+        for (int i = 0; i < 24; i++)
+            bad += m->svga.vram[i] != ((i < 3) ? 0x00 : 0x55);
+        CHECK(!bad, "24 bpp mono host data, bit 13 %d, Rage Pro %d: %d bytes wrong", triple, pro, bad);
+        CHECK(!m->accel.busy, "24 bpp mono host data, bit 13 %d, Rage Pro %d: the engine still waits", triple, pro);
+        m->ragepro = 0;
+        card_close(m);
+    }
+}
+
 int
 main(void)
 {
+    host_triple_test();
     key_tests();
+    color_reg_write_test();
     extended_raw_format_tests();
     xl_planar_overlay_test();
     gui_engine_tests();

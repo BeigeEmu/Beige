@@ -882,6 +882,96 @@ test_timing(void)
     set_mode13();
 }
 
+/* What the cursor and the scan functions show (Mach32): ATI35 bit 6, ATI05 bit 7, ATI31's three of
+   four. */
+static void
+test_cursor_scan(void)
+{
+    vgacore_t *c = core();
+    int        rows[2][2];
+    int        half[2];
+
+    if (!M32 || legacy) /* the old code has none of these */
+        return;
+    /* Text: a blank character with the cursor on it, rows 6-7, then 11-12. */
+    set_mode3();
+    for (int i = 0; i < 80; i++) {
+        wr(0xb8000 + i * 2, 0x20, 1);
+        wr(0xb8001 + i * 2, 0x07, 1);
+    }
+    for (int i = 0; i < 32; i++)
+        sv->vram[((0x20 * 32 + i) << 2) | 2] = 0; /* the space's glyph */
+    crtc(0x0e, 0);
+    crtc(0x0f, 0);
+    crtc(0x0a, 6);
+    crtc(0x0b, 7);
+    vgacore_invalidate(sv);
+    for (int add = 0; add < 2; add++) {
+        int guard = 0;
+
+        ati(0xb5, add ? 0x40 : 0);
+        run_frames(1);
+        while (!c->cursor_blink_on && (guard++ < 64))
+            run_frames(1);
+        run_frames(1);
+        rows[add][0] = rows[add][1] = -1;
+        for (int y = 0; y < 16; y++)
+            if (pixel(2, y)) {
+                if (rows[add][0] < 0)
+                    rows[add][0] = y;
+                rows[add][1] = y;
+            }
+    }
+    CHECK(rows[0][0] == 6 && rows[0][1] == 7, "cursor rows %d-%d, want 6-7", rows[0][0], rows[0][1]);
+    CHECK(rows[1][0] == 11 && rows[1][1] == 12, "ATI35 bit 6: cursor rows %d-%d, want 11-12", rows[1][0], rows[1][1]);
+    ati(0xb5, 0);
+    /* The blink: frames from one change to the next. */
+    for (int slow = 0; slow < 2; slow++) {
+        int guard = 0, last, n = 0;
+
+        ati(0x85, slow ? 0x80 : 0);
+        for (int k = 0; k < 2; k++) {
+            last = c->cursor_blink_on;
+            for (n = 0; (c->cursor_blink_on == last) && (guard++ < 200); n++)
+                run_lines(c->vtotal);
+        }
+        half[slow] = n;
+    }
+    CHECK(half[0] == 8 && half[1] == 16, "ATI05 bit 7: cursor half periods %d and %d frames, want 8 and 16", half[0], half[1]);
+    ati(0x85, 0);
+    /* Three of four in text: 8-line rows take 14 scanlines. */
+    crtc(0x09, 0x07);
+    ati(0xb1, 0x30);
+    run_frames(1);
+    run_lines(14 - c->vc);
+    CHECK(c->row_scan == 0 && c->vc == 14, "ATI31 110: scanline 14 shows row %d (line %d)", c->row_scan, c->vc);
+    ati(0xb1, 0x10);
+    run_frames(1);
+    run_lines(8);
+    CHECK(c->row_scan == 0, "ATI31 010: not in text (row %d)", c->row_scan);
+    ati(0xb1, 0);
+    /* Graphics: 256-colour lines, one row each. */
+    set_mode13();
+    crtc(0x09, 0x40);
+    ati(0xb1, 0x10);
+    fill_vram();
+    run_frames(2);
+    {
+        static const int src[8] = { 0, 0, 1, 1, 2, 2, 3, 4 };
+
+        for (int y = 0; y < 8; y++) {
+            int bad = 0;
+
+            run_frames(0);
+            run_lines(c->vtotal + y - c->vc);
+            bad = (int) (c->ma_row - c->start_latch) != (src[y] * sv->crtc[0x13] * c->ext.row_mul);
+            CHECK(!bad, "ATI31 010: scanline %d at %x, want source line %d", y, c->ma_row - c->start_latch, src[y]);
+        }
+    }
+    ati(0xb1, 0);
+    set_mode13();
+}
+
 /* The accelerator's CRTC: the same geometry and line period as the old code works out. */
 static void
 set_8514(void)
@@ -1090,6 +1180,7 @@ main(int argc, char **argv)
         test_locks();
         test_counter();
         test_timing();
+        test_cursor_scan();
         test_accel();
         test_dac_read();
         test_irq();

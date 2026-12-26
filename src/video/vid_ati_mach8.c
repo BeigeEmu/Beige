@@ -3814,7 +3814,7 @@ mach32_accel_timings(svga_t *svga)
         svga->clock_8514 /= 2.0;
     }
 
-    switch ((mach->shadow_set >> 8) & 0x03) { /*Per documentation*/
+    switch ((mach->shadow_set >> 8) & 0x03) {
         case 0x00:
             mach->accel.src_pitch = dev->pitch;
             mach->accel.dst_pitch = dev->pitch;
@@ -4098,11 +4098,21 @@ mach_core_timing(svga_t *svga)
             c->skew += 2; /* ATI26 bit 0 */
         if (r[0xb5] & 0x20)
             c->ext.cur_steady = 1; /* ATI35 bit 5: cursor blinking off */
+        if (r[0xb5] & 0x40)
+            c->ext.cur_add = 5; /* ATI35 bit 6: 5 more on the cursor's start and end */
+        if (r[0x85] & 0x80)
+            c->ext.cur_slow = 1; /* ATI05 bit 7: half the normal blink rate */
         /* ATI31 bits 5-3: double scanning in place of CR09 bit 7, in graphics (001) or
-           text (101). 3 of 4 scanning (010, 110) is not modelled. */
+           text (101); three of four scanning (010, 110). ATI's
+           BIOSes use it to show 200-line CGA pictures on a 350-line raster (28800: 200-line
+           graphics on an EGA monitor; text: programs that set 8-line rows in a mode of 14-line
+           ones), which is 7 scanlines for 4 lines: three of the four doubled. That the single
+           one is the fourth is a guess. */
         scan = (r[0xb1] >> 3) & 7;
         if ((gfx && (scan == 1)) || (!gfx && (scan == 5)))
             c->dscan = 1;
+        else if ((gfx && (scan == 2)) || (!gfx && (scan == 6)))
+            c->ext.dscan34 = 1;
     } else if (r[0xad] & 0x08) {
         /* 28800-6: the horizontal registers' ninth bits. */
         if (r[0xad] & 0x01)
@@ -4266,6 +4276,7 @@ static int
 mach_core_timing_reg(int idx)
 {
     switch (idx) {
+        case 0x85:
         case 0xa3:
         case 0xa6:
         case 0xad:

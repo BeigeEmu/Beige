@@ -30,6 +30,7 @@
 #include <beige/mem.h>
 #include <beige/hwm.h>
 #include <beige/flash.h>
+#include <beige/video.h>
 #include "cpu.h"
 
 static int
@@ -71,6 +72,11 @@ machine_acpi_reset(acpi_t *dev)
        - Bit 6: OEM mode(?) - Hides Acer logo and copyright string in POST when cleared. */
     else if (is_board(machine_at_acerv65ma_init))
         dev->regs.gpireg[1] = 0xdf;
+    /* Fujitsu ErgoPro x365:
+       - Bit 5 (GPI13): on-board video populated when clear. The BIOS (E000:1CCA, for the device at
+                        bus 1, device 0) copies the video BIOS out of its flash only then. */
+    else if (is_board(machine_at_ergox365_init))
+        dev->regs.gpireg[1] = (gfxcard[0] == VID_INTERNAL) ? 0xdf : 0xff;
 
     /* A-Trend ATC7020BXII:
        - Bit 3: 80-conductor cable on secondary IDE channel (active low)

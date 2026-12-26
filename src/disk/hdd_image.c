@@ -2069,6 +2069,12 @@ hdd_image_get_sector_size(int id)
 }
 
 int
+hdd_image_is_loaded(int id)
+{
+    return hdd_images[id].loaded ? 1 : 0;
+}
+
+int
 hdd_image_is_read_only(int id)
 {
     return hdd_images[id].read_only ? 1 : 0;
@@ -2293,7 +2299,7 @@ hdd_image_flush(int id)
     const int durable = (id < HDD_NUM) && hdd[id].safe_writes;
     int       ret     = QCOW2_OK;
 
-    if ((id >= HDD_NUM) || !hdd_images[id].loaded || hdd_images[id].read_only)
+    if (HDD_IS_RDISK_SLOT(id) || !hdd_images[id].loaded || hdd_images[id].read_only)
         return 0;
 
     if (hdd_images[id].qcow2 != NULL)
@@ -2440,7 +2446,7 @@ void
 hdd_image_sync_all(void)
 {
     hdd_image_log("hdd_image_sync_all: syncing all disk images\n");
-    for (uint8_t i = 0; i < HDD_NUM; i++) {
+    for (int i = 0; i < HDD_SLOTS; i++) {
         if (hdd_images[i].loaded)
             hdd_image_sync(i);
     }

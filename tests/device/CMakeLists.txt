@@ -91,3 +91,46 @@ if(BUILD_TESTING)
     include(GoogleTest)
     gtest_discover_tests(ibm_pc700_power_tests)
 endif()
+
+if(BUILD_TESTING)
+    add_executable(mouse_backlog_tests
+        mouse_backlog_test.cpp
+        ../../src/device/mouse.c
+        ../../src/device/mouse_ps2.c
+    )
+    target_include_directories(mouse_backlog_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(mouse_backlog_tests PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(mouse_backlog_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--gc-sections>
+    )
+    target_link_libraries(mouse_backlog_tests PRIVATE GTest::gtest_main)
+
+    include(GoogleTest)
+    gtest_discover_tests(mouse_backlog_tests)
+endif()
+
+# Beige: the AT clock's alarm across a sync with the host's clock.
+if(BUILD_TESTING)
+    add_executable(nvr_alarm_tests nvr_alarm_test.c)
+    target_include_directories(nvr_alarm_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Nvr.Alarm COMMAND nvr_alarm_tests)
+endif()
+
+if(BUILD_TESTING)
+    # SDA of the GPIO I2C host as a master sees it (i2c_gpio.c).
+    add_executable(i2c_gpio_tests i2c_gpio_test.c)
+    target_include_directories(i2c_gpio_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME I2c.Gpio COMMAND i2c_gpio_tests)
+endif()

@@ -174,6 +174,26 @@ bt48x_set_port_select(void *priv, int selected, svga_t *svga)
     }
 }
 
+/* Beige: the RESET* pin: every command register to zero, and so VGA mode with a 6-bit palette, no cursor and
+   no clock doubling. The palette, the pixel mask and the cursor's pattern stay. */
+void
+bt48x_reset(void *priv, svga_t *svga)
+{
+    bt48x_ramdac_t *ramdac = (bt48x_ramdac_t *) priv;
+
+    ramdac->cmd_r0 = ramdac->cmd_r1 = ramdac->cmd_r2 = ramdac->cmd_r3 = ramdac->cmd_r4 = 0;
+    if (svga->vgacore)
+        vgacore_set_ramdac_type(svga, RAMDAC_6BIT);
+    else
+        svga->ramdac_type = RAMDAC_6BIT;
+    svga->dac_addr &= 0xff;
+    svga->dac_hwcursor.ena       = 0;
+    svga->dac_hwcursor.cur_xsize = svga->dac_hwcursor.cur_ysize = 32;
+    svga->dac_hwcursor.x                                        = ramdac->hwc_x - 32;
+    svga->dac_hwcursor.y                                        = ramdac->hwc_y - 32;
+    bt48x_set_bpp(ramdac, svga);
+}
+
 void
 bt48x_ramdac_out(uint16_t addr, int rs2, int rs3, uint8_t val, void *priv, svga_t *svga)
 {
@@ -510,6 +530,19 @@ int
 bt48x_interlaced(const void *priv)
 {
     return !!(((const bt48x_ramdac_t *) priv)->cmd_r2 & 0x08);
+}
+
+/* Beige: the pixel port takes eight 4-bit pixels a load clock (CR1 bits 6-5 = 11, CR2 bit 5; Table 4):
+   0 no, 1 bits 7-4 of each byte first, 2 (CR1 bit 7) bits 3-0 first. */
+int
+bt48x_port4(const void *priv)
+{
+    const bt48x_ramdac_t *ramdac = priv;
+
+    if (!ramdac->port_select || !(ramdac->cmd_r2 & 0x20) || ((ramdac->cmd_r1 & 0x60) != 0x60) ||
+        ((ramdac->type >= BT485A) && (ramdac->cmd_r3 & 0x60)))
+        return 0;
+    return (ramdac->cmd_r1 & 0x80) ? 2 : 1;
 }
 
 void

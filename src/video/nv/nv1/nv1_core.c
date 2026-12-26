@@ -89,6 +89,22 @@ nv1_pfb(const nv1_t *nv1, uint32_t reg)
     return nv1->r_pfb[reg >> 2];
 }
 
+/* VESA 100h, 101h and 103h (the BIOS's only modes past 64 KB): PFB shows the
+   VGA function's memory itself, a byte a pixel, from START on, although the
+   access log is on. The BIOS sets PFB up so for every chain-4 256-colour mode
+   (C000:08B0: START is four times the CRTC's start); 13h has CONFIG_0 bit 20
+   set (320 pixels doubled) and stays with the VGA core, which draws it the
+   same. */
+static int
+nv1_vbe256(const nv1_t *nv1)
+{
+    const svga_t  *svga = &nv1->svga;
+    const uint32_t cfg  = nv1_pfb(nv1, PFB_CONFIG_0);
+
+    return (svga->gdcreg[6] & 1) && (svga->gdcreg[5] & 0x40) && (svga->seqregs[4] & 0x08) && !(cfg & 0x00100000)
+        && (((cfg >> 8) & 3) == 1);
+}
+
 /* Which picture is shown: the native one unless the VGA is being emulated --
    PRM's text renderer on (CONFIG_0 bit 0) or its access log on (TRACE, ALOG
    bit 0: the BIOS's timer tick then replays VGA accesses and points PFB at a
@@ -102,7 +118,7 @@ nv1_native(const nv1_t *nv1)
         return nv1->view == 2;
     if (nv1->r_prm[PRM_CONFIG_0 >> 2] & 1)
         return 0;
-    if (nv1->r_prm[PRM_TRACE >> 2] & 1)
+    if ((nv1->r_prm[PRM_TRACE >> 2] & 1) && !nv1_vbe256(nv1))
         return 0;
     if (nv1_pfb(nv1, PFB_HOR_DISP_WIDTH) < 320 || nv1_pfb(nv1, PFB_VER_DISP_WIDTH) < 200)
         return 0;
@@ -207,6 +223,23 @@ nv1_render(svga_t *svga)
     nv1_cursor_draw(nv1, pixel, svga->displine, svga->hdisp);
 }
 
+/* PRM 1E10h, not in any document found; read out of the Edge 3D 3000 and
+   2000 BIOSes. VBE 4F05h (C000:5959, 0751h) writes the bank there as a whole
+   dword, "and dx,7", and reads it back (077Eh): bits 2:0 move the A0000h
+   window by 64 KB each. A mode set writes 1000h (06E4h): bit 12 is the BIOS's
+   own flag, for its timer tick (C000:1509) to point PFB START at four times
+   the CRTC's start address; a bank write clears it, and START then stays as
+   VBE 4F07h (081Ah) wrote it. */
+static void
+nv1_update_bank(nv1_t *nv1)
+{
+    uint32_t bank = (nv1->r_prm[PRM_BANK >> 2] & 7) << 16;
+
+    if (nv1->core && (nv1->svga.write_bank != bank))
+        vgacore_catch_up(&nv1->svga);
+    nv1->svga.read_bank = nv1->svga.write_bank = bank;
+}
+
 static void
 nv1_recalctimings(svga_t *svga)
 {
@@ -231,13 +264,16 @@ nv1_recalctimings(svga_t *svga)
             break;
     }
 
+    /* the drivers write the back porches 3 too long; the BIOS's widths add up
+       to the VGA's own totals (101h: 800 by 525) */
+    int over   = (nv1->r_prm[PRM_TRACE >> 2] & 1) ? 0 : 3;
     int hdisp  = nv1_pfb(nv1, PFB_HOR_DISP_WIDTH) & 0xfff;
     int vdisp  = nv1_pfb(nv1, PFB_VER_DISP_WIDTH) & 0xfff;
     /* XFree86's nv1driver.c: front = sync start - display + 1, sync = end -
        start + 1, back = total - sync end + 1. */
-    int htotal = hdisp + (nv1_pfb(nv1, PFB_HOR_FRONT_PORCH) & 0xfff) + (nv1_pfb(nv1, PFB_HOR_SYNC_WIDTH) & 0xfff) + (nv1_pfb(nv1, PFB_HOR_BACK_PORCH) & 0xfff) - 3;
+    int htotal = hdisp + (nv1_pfb(nv1, PFB_HOR_FRONT_PORCH) & 0xfff) + (nv1_pfb(nv1, PFB_HOR_SYNC_WIDTH) & 0xfff) + (nv1_pfb(nv1, PFB_HOR_BACK_PORCH) & 0xfff) - over;
     int vfront = nv1_pfb(nv1, PFB_VER_FRONT_PORCH) & 0xfff;
-    int vtotal = vdisp + vfront + (nv1_pfb(nv1, PFB_VER_SYNC_WIDTH) & 0xfff) + (nv1_pfb(nv1, PFB_VER_BACK_PORCH) & 0xfff) - 3;
+    int vtotal = vdisp + vfront + (nv1_pfb(nv1, PFB_VER_SYNC_WIDTH) & 0xfff) + (nv1_pfb(nv1, PFB_VER_BACK_PORCH) & 0xfff) - over;
     if (htotal <= hdisp)
         htotal = hdisp + 160;
     if (vtotal <= vdisp)
@@ -347,14 +383,17 @@ nv1_core_timing(svga_t *svga)
             break;
     }
 
+    /* the drivers write the back porches 3 too long; the BIOS's widths add up
+       to the VGA's own totals (101h: 800 by 525) */
+    int over   = (nv1->r_prm[PRM_TRACE >> 2] & 1) ? 0 : 3;
     int hdisp  = nv1_pfb(nv1, PFB_HOR_DISP_WIDTH) & 0xfff;
     int vdisp  = nv1_pfb(nv1, PFB_VER_DISP_WIDTH) & 0xfff;
     int hfront = nv1_pfb(nv1, PFB_HOR_FRONT_PORCH) & 0xfff;
     int hsync  = nv1_pfb(nv1, PFB_HOR_SYNC_WIDTH) & 0xfff;
-    int htotal = hdisp + hfront + hsync + (nv1_pfb(nv1, PFB_HOR_BACK_PORCH) & 0xfff) - 3;
+    int htotal = hdisp + hfront + hsync + (nv1_pfb(nv1, PFB_HOR_BACK_PORCH) & 0xfff) - over;
     int vfront = nv1_pfb(nv1, PFB_VER_FRONT_PORCH) & 0xfff;
     int vsyncw = nv1_pfb(nv1, PFB_VER_SYNC_WIDTH) & 0xfff;
-    int vtotal = vdisp + vfront + vsyncw + (nv1_pfb(nv1, PFB_VER_BACK_PORCH) & 0xfff) - 3;
+    int vtotal = vdisp + vfront + vsyncw + (nv1_pfb(nv1, PFB_VER_BACK_PORCH) & 0xfff) - over;
     if (htotal <= hdisp)
         htotal = hdisp + 160;
     if (vtotal <= vdisp)
@@ -609,13 +648,13 @@ nv1_vga_port_shift(const nv1_t *nv1)
 /* PDAC                                                                     */
 /* ------------------------------------------------------------------------ */
 
-/* The digital game port (datasheet 3.5, "8-channel digital game port"),
-   read through the DAC's indexed registers as NVRM.VXD 4.02.101 does
-   (C00594F3h, used by NVJOY.VXD): 3Eh a port-201h-style byte (buttons in 7:4
-   but active-high,
-   the axis one-shots in 3:0; all four set with 3Fh 0 means "no joystick"),
-   3Fh a second status byte, 40h-4Fh eight 16-bit axis counts, channels 0-3
-   the analog axes. Writes from 30Bh re-arm it (ignored: the counts are always
+/* The digital game port's eight channels, read through the DAC's indexed
+   registers as NVRM.VXD 4.02.101 does (C00594F3h, used by NVJOY.VXD): channels
+   0-3 the analog axes, 4-7 the buttons; a bit per channel in 3Eh and 3Fh and a
+   16-bit count in 40h-4Fh. The driver takes the count while the channel's 3Eh
+   bit is clear. With it set, a set 3Fh bit gives 0 (a button pressed), a clear
+   one FFFFh (nothing connected); 3Eh 3:0 all set with 3Fh 0 is "no joystick".
+   Writes from 30Bh re-arm it (ignored: the counts are always
    current). The count unit is not documented: microseconds of the 555
    one-shot, as the 201h port times them, which NVJOY calibrates against. */
 static uint8_t
@@ -627,7 +666,8 @@ nv1_dgp_read(uint16_t idx)
         return st ^ 0xf0; /* buttons active-high here, unlike 201h: NASCAR's
                              menus only take presses this way */
     if (idx == 0x3f)
-        return 0xff; /* the digital side idle (lines high); inferred */
+        return (st ^ 0xf0) & 0xf0; /* never an axis: with its bit set, NASCAR takes a
+                                      missing second stick for one held hard over */
     int ch = (idx - 0x40) >> 1;
     int v  = (ch < 4 && us[ch] >= 0) ? us[ch] : 0xffff; /* absent: never times out */
     return (idx & 1) ? (v >> 8) : (v & 0xff);
@@ -1146,6 +1186,8 @@ nv1_reg_write(nv1_t *nv1, uint32_t addr, uint32_t val)
     if (addr >= NV1_PRM && addr < NV1_PRM + PRM_SIZE) {
         off                  = addr - NV1_PRM;
         nv1->r_prm[off >> 2] = val;
+        if (off == PRM_BANK)
+            nv1_update_bank(nv1);
         if (off == PRM_CONFIG_0 || off == PRM_TRACE) {
             nv1_set_vga_shift(nv1, nv1_vga_port_shift(nv1));
             svga_recalctimings(&nv1->svga);
@@ -1806,6 +1848,7 @@ nv1_reset(void *priv)
     nv1->pmc_intr = 0;
     pci_clear_irq(nv1->pci_slot, PCI_INTA, &nv1->irq_state);
     nv1->rm_live     = 0;
+    nv1_update_bank(nv1);
 
     nv1->svga.ramdac_type = RAMDAC_6BIT;
     nv1_update_palette_mode(nv1);
@@ -1891,10 +1934,12 @@ nv1_init(const device_t *info)
     svga_init(info, &nv1->svga, nv1, nv1->vram_size, nv1_recalctimings, nv1_vga_in, nv1_vga_out, NULL, NULL);
     nv1->svga.decode_mask = nv1->vram_size - 1;
     nv1->core             = !vgacore_legacy_forced();
+    nv1->svga.packed_chain4 = 1; /* nv1_vbe256() */
     if (nv1->core) {
         vgacore_t *c;
 
-        vgacore_init(&nv1->svga, VGACORE_NO_IRQ);
+        /* Chain 4 is packed: the BIOS shows it through PFB (nv1_vbe256()). */
+        vgacore_init(&nv1->svga, VGACORE_NO_IRQ | VGACORE_PACKED_C4);
         c              = (vgacore_t *) nv1->svga.vgacore;
         c->timing_hook = nv1_core_timing;
         c->pointer     = nv1_core_pointer;

@@ -569,6 +569,25 @@ if(BUILD_TESTING)
     add_test(NAME Svga.Core.IBM COMMAND svga_core_tests --ibm-vga)
     set_tests_properties(Svga.Core.Render Svga.Core.Memory PROPERTIES TIMEOUT 120)
 
+    # The Compaq QVision's blitter in the planar mode 29h, against a model. Includes its source.
+    add_executable(qvision_tests
+        vid_compaq_qvision_test.c
+        vid_svga_core_stubs.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(qvision_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(qvision_tests PRIVATE m)
+    endif()
+    add_test(NAME QVision.PlanarBlt COMMAND qvision_tests)
+
     # The renderers of the IBM RGB528, in the same way. Includes its source.
     add_executable(rgb528_tests
         vid_ramdac_ibm_rgb528_test.c
@@ -913,6 +932,19 @@ if(BUILD_TESTING)
     add_test(NAME Verite.VgaCore.OldCore COMMAND verite_vga_core_tests legacy)
     set_tests_properties(Verite.VgaCore Verite.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The Oak Spitfire's video windows and their colour keys (vid_oak_spitfire_video.c).
+    add_executable(spitfire_video_tests
+        vid_oak_spitfire_video_test.c
+        vid_oak_spitfire_video_stubs.c
+    )
+    target_include_directories(spitfire_video_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME OakSpitfire.VideoWindows COMMAND spitfire_video_tests)
+
     # The IGS CyberPro 2000/2010 on the new VGA core (vid_igs_cyberpro.c's core path); "legacy" puts them on the old.
     add_executable(cyberpro_vga_core_tests
         vid_igs_cyberpro_core_test.c
@@ -1015,6 +1047,22 @@ if(BUILD_TESTING)
     add_test(NAME Banshee.VgaCore.OldCore COMMAND banshee_vga_core_tests legacy)
     set_tests_properties(Banshee.VgaCore Banshee.VgaCore.OldCore PROPERTIES TIMEOUT 300)
 
+    # The TV tuner module's frequencies (vid_tvtuner.c).
+    add_executable(tvtuner_tests vid_tvtuner_test.c)
+    target_include_directories(tvtuner_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME TvTuner.Frequencies COMMAND tvtuner_tests)
+
+    # The VPX 3225D's output lines (vid_vpx3225.c).
+    add_executable(vpx3225_tests vid_vpx3225_test.c)
+    target_include_directories(vpx3225_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Vpx3225.Lines COMMAND vpx3225_tests)
+
     # The IBM XGA with the new VGA core (vid_xga.c's INMOS card and its core path); "legacy" the old.
     add_executable(xga_vga_core_tests
         vid_xga_core_test.c
@@ -1114,6 +1162,15 @@ if(BUILD_TESTING)
     add_test(NAME NV1.VgaCore COMMAND nv1_vga_core_tests)
     set_tests_properties(NV1.VgaCore PROPERTIES TIMEOUT 300)
 
+    # The NV1's Saturn controller ports (nv1_saturn.c): the hat as the pad's directions.
+    add_executable(nv1_saturn_tests nv1_saturn_test.c)
+    target_include_directories(nv1_saturn_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME NV1.Saturn COMMAND nv1_saturn_tests)
+
     # The Intel 810/815 graphics on the new VGA core (vid_intel_i81x.c's core path); "legacy" puts it on the old.
     add_executable(i81x_vga_core_tests
         vid_intel_i81x_core_test.c
@@ -1133,6 +1190,24 @@ if(BUILD_TESTING)
     add_test(NAME I81x.VgaCore COMMAND i81x_vga_core_tests)
     add_test(NAME I81x.VgaCore.OldCore COMMAND i81x_vga_core_tests legacy)
     set_tests_properties(I81x.VgaCore I81x.VgaCore.OldCore PROPERTIES TIMEOUT 300)
+
+    # The Banshee/Voodoo3 2D engine's stretch, linear and tiled.
+    add_executable(banshee_blitter_tests vid_voodoo_banshee_blitter_test.c)
+    target_include_directories(banshee_blitter_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Banshee.Blitter COMMAND banshee_blitter_tests)
+
+    # The Intel 810/815 3D engine's key instruction and mip levels.
+    add_executable(i81x_3d_tests vid_intel_i81x_3d_test.c)
+    target_include_directories(i81x_3d_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    if(NOT MSVC)
+        target_link_libraries(i81x_3d_tests PRIVATE m)
+    endif()
+    add_test(NAME I81x.3D COMMAND i81x_3d_tests)
 
     # The SiS 6326, 530 and 5597 VGA on the new core.
     add_executable(sis6326_vga_core_tests

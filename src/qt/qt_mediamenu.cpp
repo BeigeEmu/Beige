@@ -193,7 +193,7 @@ imageFilter(media_kind_t kind)
                 MediaMenu::tr("All files") %
                 util::DlgFilter({ "*" }, true);
         case MEDIA_CDROM:
-            return MediaMenu::tr("CD-ROM images") % util::DlgFilter(QStringList({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })) % MediaMenu::tr("Archives") % util::DlgFilter(archive_extensions) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
+            return MediaMenu::tr("CD-ROM images") % util::DlgFilter(QStringList({ "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" })) % MediaMenu::tr("DVD-RAM images") % util::DlgFilter({ "dvdram", "vhd", "qcow2" }) % MediaMenu::tr("Archives") % util::DlgFilter(archive_extensions) % MediaMenu::tr("All files") % util::DlgFilter({ "*" }, true);
         case MEDIA_RDISK:
             return MediaMenu::tr("All images") % util::DlgFilter(QStringList({ "im?", "rdi", "sdi", "zdi" }) + archive_extensions) %
                 MediaMenu::tr("Removable disk images") % util::DlgFilter({ "im?", "rdi", "sdi", "zdi" }) %
@@ -613,6 +613,8 @@ MediaMenu::refresh(QMenu *parentMenu)
         cdromMutePos[i] = menu->children().count();
         menu->addAction(QIcon(":/settings/qt/icons/cdrom_mute.ico"), tr("&Mute"), [this, i]() { cdromMute(i); })->setCheckable(true);
         menu->addSeparator();
+        if (cdrom_writes_dvdram(t))
+            menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, New), tr("New &DVD-RAM image…"), [this, i]() { cdromNewDvdRam(i); })->setCheckable(false);
         menu->addAction(getIconWithIndicator(img_icon, pixmap_size, QIcon::Normal, Browse), tr("&Image…"), [this, i]() { cdromMount(i, 0, nullptr); })->setCheckable(false);
         menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("&Folder…"), [this, i]() { cdromMount(i, 1, nullptr); })->setCheckable(false);
         menu->addAction(getIconWithIndicator(folder_icon, pixmap_size, QIcon::Normal, Browse), tr("Folder (&High Sierra)…"), [this, i]() { cdromMount(i, 3, nullptr); })->setCheckable(false);
@@ -1529,6 +1531,51 @@ MediaMenu::cdromMount(int i, int dir, const QString &arg)
 
     if (filename.isEmpty())
         return;
+
+    cdromMount(i, filename);
+}
+
+void
+MediaMenu::cdromNewDvdRam(int i)
+{
+    QFileDialog::Options options;
+#ifdef Q_OS_LINUX
+    options |= QFileDialog::DontUseNativeDialog;
+#endif
+    const QString vhd_filter   = tr("Dynamic VHD images") % util::DlgFilter({ "vhd" });
+    const QString qcow2_filter = tr("QCOW2 images") % util::DlgFilter({ "qcow2" });
+    const QString raw_filter   = tr("Raw DVD-RAM images") % util::DlgFilter({ "dvdram" }, true);
+    QString       selected;
+
+    /* A blank 4.7 GB disc, in a hard disk image format. */
+    QString filename = QFileDialog::getSaveFileName(parentWidget, tr("New DVD-RAM image"), getMediaOpenDirectory(),
+                                                    vhd_filter % qcow2_filter % raw_filter, &selected, options);
+    if (filename.isEmpty())
+        return;
+
+    if (!cdrom_image_is_dvdram(filename.toUtf8().constData())) {
+        if (selected.contains(QStringLiteral("*.qcow2")))
+            filename += QStringLiteral(".qcow2");
+        else if (selected.contains(QStringLiteral("*.dvdram")))
+            filename += QStringLiteral(".dvdram");
+        else
+            filename += QStringLiteral(".vhd");
+    }
+
+    /* The image in the drive may be the one to be overwritten. */
+    if ((cdrom[i].image_path[0] != 0x00) &&
+        (QFileInfo(QString::fromUtf8(cdrom[i].image_path)) == QFileInfo(filename)))
+        cdromEject(i);
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const int ret = cdrom_create_dvdram(filename.toUtf8().constData(), 0);
+    QApplication::restoreOverrideCursor();
+
+    if (ret) {
+        QMessageBox::critical(parentWidget, tr("Unable to create image"),
+                              tr("The DVD-RAM image could not be created:\n%1").arg(filename));
+        return;
+    }
 
     cdromMount(i, filename);
 }

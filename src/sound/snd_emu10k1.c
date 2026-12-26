@@ -247,6 +247,7 @@ typedef struct _emu10k1_ {
 
     ac97_codec_t     *codec;
     mpu_t             mpu[2];
+    pc_timer_t        mpu_tx_timer[2]; /* Beige: the time a MIDI byte takes to leave */
     void             *gameport;
     uint16_t          gameport_off_base; /* game port held by HCFG_JOYENABLE = 0 */
     emu10k1_io_trap_t io_traps[TRAP_MAX];
@@ -1885,7 +1886,9 @@ emu10k1_update_irqs(emu10k1_t *dev)
     if (dev->mpu1_rx_irq)
         ipr |= (inte & 0x00010000) ? 0x08000000 : 0; /* INTE_A_MIDIRXENABLE2 -> IPR_A_MIDIRECVBUFEMPTY2 (a misnomer) */
 
-    /* Set forced interrupt flag. */
+    /* Forced interrupt flag. Beige: it follows the enable bit, not latched: Creative's
+       DOS driver ends the interrupt by clearing INTE_FORCEINT, without writing IPR. */
+    ipr &= ~0x00400000;
     ipr |= (inte & 0x00100000) ? 0x00400000 : 0; /* INTE_FORCEINT -> IPR_FORCEINT */
 
     /* Save new interrupt pending status. */
@@ -1935,6 +1938,31 @@ emu10k1_mpu1_irq_pending(void *priv)
     const emu10k1_t *dev = (emu10k1_t *) priv;
 
     return dev->io_regs[0x0b] & 0x08;
+}
+
+/* Beige: a MIDI byte has left (320 us at 31250 baud) and the transmit buffer is empty
+   again. The interrupt used to come with the write itself, so Linux's handler, which
+   writes the next byte and acknowledges afterwards, cleared it and waited for ever. */
+static void
+emu10k1_mpu0_tx_empty(void *priv)
+{
+    emu10k1_t *dev = (emu10k1_t *) priv;
+
+    if (dev->io_regs[0x0c] & 0x02) { /* INTE_MIDITXENABLE */
+        dev->io_regs[0x09] |= 0x01;  /* IPR_MIDITRANSBUFEMPTY */
+        emu10k1_update_irqs(dev);
+    }
+}
+
+static void
+emu10k1_mpu1_tx_empty(void *priv)
+{
+    emu10k1_t *dev = (emu10k1_t *) priv;
+
+    if (dev->io_regs[0x0e] & 0x02) { /* INTE_A_MIDITXENABLE2 */
+        dev->io_regs[0x0b] |= 0x10;  /* IPR_A_MIDITRANSBUFEMPTY2 */
+        emu10k1_update_irqs(dev);
+    }
 }
 
 static void
@@ -2243,12 +2271,18 @@ emu10k1_gameport_off_read(UNUSED(uint16_t addr), UNUSED(void *priv))
 }
 
 /* Map the game port function's I/O BAR. With HCFG_JOYENABLE clear, the port
-   still decodes but reads F0h at every offset and ignores writes. */
+   still decodes but reads F0h at every offset and ignores writes.
+   Beige: that was measured on an SB0220. The first cards (subsystem 0020h, and
+   0021h before revision 6) have no joystick port on the chip, by Linux's driver,
+   which leaves JOYENABLE clear for them, as Creative's Windows driver does; the
+   card's port is then taken to work whatever the bit says (inferred). */
 static void
 emu10k1_remap_gameport(emu10k1_t *dev)
 {
     uint16_t base    = (dev->pci_game_regs[0x04] & 0x01) ? ((dev->pci_game_regs[0x10] & 0xf8) | (dev->pci_game_regs[0x11] << 8)) : 0;
-    int      enabled = dev->io_regs[0x15] & 0x02; /* HCFG_JOYENABLE */
+    int      id      = emu10k1_models[dev->model].id;
+    int      enabled = (dev->io_regs[0x15] & 0x02) || /* HCFG_JOYENABLE */
+                       (id == SB_LIVE_CT4670) || ((id == SB_LIVE_CT4620) && (emu10k1_models[dev->model].rev[0] < 0x06));
 
     if (dev->gameport_off_base)
         io_removehandler(dev->gameport_off_base, 8, emu10k1_gameport_off_read, NULL, NULL, NULL, NULL, NULL, dev);
@@ -2328,14 +2362,8 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
                     if ((dev->type != EMU10K1) && !(addr & 3)) {
                         mpu401_write(reg, val, &dev->mpu[(reg & 2) >> 1]);
 
-                        /* We have no transmit buffer, so raise the transmit buffer empty interrupt after every data write. */
-                        if (!(reg & 1) && (dev->io_regs[!(reg & 2) ? 0x0c : 0x0e] & 0x02)) { /* INTE_MIDITXENABLE : IPR_MIDITRANSBUFEMPTY */
-                            if (!(reg & 2))
-                                dev->io_regs[0x09] |= 0x01; /* IPR_MIDITRANSBUFEMPTY */
-                            else
-                                dev->io_regs[0x0b] |= 0x10; /* IPR_A_MIDITRANSBUFEMPTY2 */
-                            emu10k1_update_irqs(dev);
-                        }
+                        if (!(reg & 1)) /* the transmit interrupt follows when the byte has left */
+                            timer_set_delay_u64(&dev->mpu_tx_timer[(reg & 2) >> 1], 320 * TIMER_USEC);
                     }
                     break;
 
@@ -2368,6 +2396,10 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
             return;
 
         case 0x0c: /* INTE[7:0] */
+            /* Beige: enabling INTE_MIDITXENABLE interrupts at once, as the transmit buffer
+               is empty: Creative's Windows driver writes a message, enables it and waits. */
+            if (val & ~dev->io_regs[addr] & 0x02)
+                dev->io_regs[0x09] |= 0x01; /* IPR_MIDITRANSBUFEMPTY */
             dev->io_regs[addr] = val;
             emu10k1_update_irqs(dev);
             return;
@@ -2379,6 +2411,8 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
             return;
 
         case 0x0e: /* INTE[23:16] */
+            if ((dev->type != EMU10K1) && (val & ~dev->io_regs[addr] & 0x02)) /* Beige: INTE_A_MIDITXENABLE2, as above */
+                dev->io_regs[0x0b] |= 0x10;                                   /* IPR_A_MIDITRANSBUFEMPTY2 */
             dev->io_regs[addr] = (dev->type == EMU10K1) ? val : (val & 0xfb);
             emu10k1_update_irqs(dev);
             emu10k1_remap_traps(dev);
@@ -2420,11 +2454,8 @@ emu10k1_writeb_io(uint16_t addr, uint8_t val, void *priv)
             if (dev->type == EMU10K1) {
                 mpu401_write(addr, val, &dev->mpu[0]);
 
-                /* We have no transmit buffer, so raise the transmit buffer empty interrupt after every data write. */
-                if (!(addr & 1) && (dev->io_regs[0x0c] & 0x02)) { /* IPR_MIDITRANSBUFEMPTY gated by INTE_MIDITXENABLE */
-                    dev->io_regs[0x09] |= 0x01;
-                    emu10k1_update_irqs(dev);
-                }
+                if (!(addr & 1)) /* the transmit interrupt follows when the byte has left */
+                    timer_set_delay_u64(&dev->mpu_tx_timer[0], 320 * TIMER_USEC);
                 return;
             } else if (addr & 1) {
                 return;
@@ -2930,6 +2961,7 @@ emu10k1_poll(void *priv)
 
     /* Process interrupts, starting with those coming from the DSP executor. */
     uint32_t ipr  = dev->temp_ipr;
+    dev->temp_ipr = 0; /* Beige: each half buffer interrupts once, not on every sample from then on */
     uint32_t inte = AS_U32(dev->io_regs[0x0c]);
 
     /* Process channel loop interrupts. */
@@ -3237,6 +3269,8 @@ emu10k1_init(const device_t *info)
 
     /* Initialize playback timer. */
     timer_add(&dev->poll_timer, emu10k1_poll, dev, 0);
+    timer_add(&dev->mpu_tx_timer[0], emu10k1_mpu0_tx_empty, dev, 0);
+    timer_add(&dev->mpu_tx_timer[1], emu10k1_mpu1_tx_empty, dev, 0);
     emu10k1_speed_changed(dev);
     timer_advance_u64(&dev->poll_timer, dev->timer_latch);
 

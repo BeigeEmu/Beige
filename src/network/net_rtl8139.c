@@ -43,8 +43,10 @@
 #include <beige/device.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/net_wol.h>
 #include <beige/nmc93cxx.h>
 #include <beige/nvr.h>
+#include <beige/acpi.h>
 #include "cpu.h"
 #include <beige/plat_unused.h>
 #include <beige/bswap.h>
@@ -120,6 +122,10 @@ enum RTL8139_registers {
     CSCR    = 0x74, /* Chip Status and Configuration Register. */
     PARA78  = 0x78,
     PARA7c  = 0x7c, /* Magic transceiver parameter register. */
+    /* Beige: wake-up frames (RTL8139B/C data sheets, "Power Management"). */
+    WakeCrc0    = 0x84, /* checksums of frames 0-7 */
+    WakeMask0   = 0x8C, /* byte masks, 64 bits each */
+    WakeLsbCrc0 = 0xCC, /* last masked bytes, or checksum high bytes */
     Config5 = 0xD8, /* absent on RTL-8139A */
     /* C+ mode */
     TxPoll       = 0xD9, /* Tell chip to check Tx descriptors for work */
@@ -265,6 +271,7 @@ enum Config3Bits {
 /* Bits in Config4 */
 enum Config4Bits {
     LWPTN = (1 << 2), /* not on 8139, 8139A */
+    Cfg4_LongWF = (1 << 5), /* frames 2+3, 4+5 and 6+7 are three long ones */
 };
 
 /* Bits in Config5 */
@@ -361,6 +368,13 @@ enum {
     RTL8139_VAR_C
 };
 
+/* Beige: PCI power management at 50h, in the B, C and C+. PMC is the data
+   sheets' "RT 9346 default value" (C2 F7): version 2, D1 and D2, PME# from D1,
+   D2, D3hot and D3cold, but not from D0. */
+#define RTL8139_PMC        0xf7c2
+#define RTL8139_HAS_PM(s)  ((s)->variant != RTL8139_VAR_A)
+#define RTL8139_PM_ON(s)   (RTL8139_HAS_PM(s) && ((s)->Config1 & Cfg1_PM_Enable))
+
 #define RTL8139_PCI_REVID_8139      0x10
 #define RTL8139_PCI_REVID_8139CPLUS 0x20
 
@@ -427,6 +441,9 @@ struct RTL8139State {
     uint8_t Config3;
     uint8_t Config4;
     uint8_t Config5;
+
+    uint8_t  wake_regs[0x50]; /* Beige: 84h-D3h, the wake-up frames */
+    uint16_t pmcsr;           /* Beige: power management control/status */
 
     uint8_t clock_enabled;
     uint8_t bChipCmdState;
@@ -762,6 +779,129 @@ net_crc32_le(const uint8_t *p, int len)
     return ~crc;
 }
 
+/* Beige: wake on LAN (RTL8139B(L) and RTL8139C(L) data sheets, "PCI Power
+   Management Functions"). An event sets PME_Status; PME# is asserted while
+   PME_En is set too, and reaches the board's ACPI as the general-purpose
+   input, as the PCnet's does. */
+static void
+rtl8139_pme_event(RTL8139State *s)
+{
+    s->pmcsr |= 0x8000;
+    if (s->pmcsr & 0x0100) {
+        rtl8139_log("PME#\n");
+        acpi_gpe_event(ACPI_GPE_GPI);
+    }
+}
+
+/* PME# is possible: power management on, and one of D1-D3 (PMC has no D0). */
+static int
+rtl8139_can_wake(const RTL8139State *s)
+{
+    return RTL8139_PM_ON(s) && (s->pmcsr & 0x0003);
+}
+
+/* The 8-bit checksum takes a nibble at a time; from Realtek's Windows 2000
+   driver (RTL8139.SYS, NETRTS5.INF), as the data sheets don't give it. */
+static uint8_t
+rtl8139_wake_crc8(uint8_t crc, uint8_t nibble)
+{
+    return ((((crc & 0x78) ^ (crc >> 1)) >> 3) ^ nibble) | (crc << 4);
+}
+
+/* The 16-bit one of the long frames: x16+x12+x5+1, bit 0 of each byte first. */
+static uint16_t
+rtl8139_wake_crc16(uint16_t crc, uint8_t byte, int bits)
+{
+    for (int i = 0; i < bits; i++)
+        crc = (crc << 1) ^ ((((crc >> 15) ^ (byte >> i)) & 1) ? 0x1021 : 0);
+    return crc;
+}
+
+/* Whether a frame matches wake-up frame n. The masks cover size bytes from
+   offset first. The drivers leave the high nibble of the pattern's very last
+   byte out of the checksum (the newer ones no longer do for long frames);
+   the chip can't know where the pattern ends, so both are taken. */
+static int
+rtl8139_wake_frame(const RTL8139State *s, int n, const uint8_t *buf, int len, int first, int size, int crc16)
+{
+    const uint8_t *mask = &s->wake_regs[(WakeMask0 - WakeCrc0) + (n * 8)];
+    const uint8_t  crc  = s->wake_regs[n];
+    const uint8_t  lsb  = s->wake_regs[(WakeLsbCrc0 - WakeCrc0) + n];
+    uint8_t        c8 = 0xff, c8_part = 0xff, last = 0;
+    uint16_t       c16 = 0xffff, c16_part = 0xffff;
+    int            any = 0;
+
+    for (int i = 0; i < size; i++) {
+        uint8_t b;
+
+        if (!(mask[i >> 3] & (1 << (i & 7))))
+            continue;
+        if ((first + i) >= len)
+            return 0;
+        b        = buf[first + i];
+        any      = 1;
+        last     = b;
+        c8_part  = rtl8139_wake_crc8(c8, b & 0x0f);
+        c8       = rtl8139_wake_crc8(c8_part, b >> 4);
+        c16_part = rtl8139_wake_crc16(c16, b, 4);
+        c16      = rtl8139_wake_crc16(c16_part, b >> 4, 4);
+    }
+    if (!any)
+        return 0;
+    if (crc16) {
+        const uint16_t want = crc | (lsb << 8);
+
+        return (c16 == want) || (c16_part == want);
+    }
+    return (last == lsb) && ((c8 == crc) || (c8_part == crc));
+}
+
+/* Look at a frame that arrives in D1-D3. */
+static void
+rtl8139_wake_receive(RTL8139State *s, const uint8_t *buf, int len)
+{
+    static const uint8_t broadcast_macaddr[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    int                  wake = 0;
+    int                  long_wf;
+    int                  first;
+
+    /* The destination address must pass the receive filter. */
+    if (!memcmp(buf, broadcast_macaddr, 6)) {
+        if (!(s->RxConfig & (AcceptAllPhys | AcceptBroadcast)))
+            return;
+        wake = !!(s->Config5 & Cfg5_BWF);
+    } else if (buf[0] & 0x01) {
+        const int idx = net_crc32(buf, 6) >> 26;
+
+        if (!(s->RxConfig & AcceptAllPhys) &&
+            (!(s->RxConfig & AcceptMulticast) || !(s->mult[idx >> 3] & (1 << (idx & 7)))))
+            return;
+        wake = !!(s->Config5 & Cfg5_MWF);
+    } else if (!memcmp(buf, s->phys, 6))
+        wake = !!(s->Config5 & Cfg5_UWF);
+    else if (!(s->RxConfig & AcceptAllPhys))
+        return;
+
+    if ((s->Config3 & Cfg3_Magic) && net_is_magic_packet(buf, len, s->phys))
+        wake = 1;
+
+    /* Eight frames of 64 bytes from offset 12, or two and three of 128. The
+       8139B's long ones keep the offset and the 8-bit checksum; the 8139C's
+       start at 0, with a 16-bit checksum for all five. */
+    long_wf = !!(s->Config4 & Cfg4_LongWF);
+    first   = (long_wf && (s->variant != RTL8139_VAR_B)) ? 0 : 12;
+    for (int n = 0; !wake && (n < 8); n++) {
+        const int pair = long_wf && (n >= 2);
+
+        if (pair && (n & 1))
+            continue;
+        wake = rtl8139_wake_frame(s, n, buf, len, first, pair ? 128 : 64, first == 0);
+    }
+
+    if (wake)
+        rtl8139_pme_event(s);
+}
+
 #define ETH_ALEN 6
 static int
 rtl8139_do_receive(void *priv, uint8_t *buf, int size_)
@@ -778,6 +918,13 @@ rtl8139_do_receive(void *priv, uint8_t *buf, int size_)
 
     rtl8139_log(">>> received len=%u\n", (uint32_t) size);
 
+    /* Beige: in D1-D3 the receiver only looks for wake-up events. */
+    if (s->pmcsr & 0x0003) {
+        if (rtl8139_can_wake(s) && (size_ >= 14))
+            rtl8139_wake_receive(s, buf, size_);
+        return size_;
+    }
+
     if (!rtl8139_can_receive(s))
         return 0;
 
@@ -792,6 +939,18 @@ rtl8139_do_receive(void *priv, uint8_t *buf, int size_)
     if (!rtl8139_receiver_enabled(s)) {
         rtl8139_log("receiver disabled ================\n");
         return -1;
+    }
+
+    /* Beige: a PAUSE frame stops the transmitter and goes no further (MSR
+       reads RXFCE set, below). None is ever sent: it could stop the host's
+       own network, and frames without room in the ring wait in the queue. */
+    if (s->nic && RTL8139_HAS_PM(s)) {
+        const int quanta = net_pause_time(buf, size_, s->phys);
+
+        if (quanta >= 0) {
+            network_tx_pause(s->nic, quanta);
+            return size_;
+        }
     }
 
     /* XXX: check this */
@@ -1207,6 +1366,8 @@ rtl8139_reset(void *priv)
     /* set initial state data */
     s->Config0 = 0x0; /* No boot ROM */
     s->Config1 = 0xC; /* IO mapped and MEM mapped registers available */
+    if (RTL8139_HAS_PM(s))
+        s->Config1 |= Cfg1_PM_Enable; /* Beige: from the EEPROM, as cards come */
     s->Config3 = 0x1; /* fast back-to-back compatible */
     s->Config5 = 0x0;
 
@@ -1269,10 +1430,18 @@ rtl8139_ChipCmd_write(RTL8139State *s, uint32_t val)
            RBSTART alone: the OS/2 RTSND driver programs RBSTART first and
            only then resets the chip. */
         uint32_t rxbuf = s->RxBuf;
+        /* Beige: nor the configuration registers, which come from the EEPROM
+           at a PCI reset, with the wake-up events among them. */
+        uint8_t config1 = s->Config1;
+        uint8_t config3 = s->Config3;
+        uint8_t config5 = s->Config5;
 
         rtl8139_log("ChipCmd reset\n");
         rtl8139_reset(s);
-        s->RxBuf = rxbuf;
+        s->RxBuf   = rxbuf;
+        s->Config1 = config1;
+        s->Config3 = config3;
+        s->Config5 = config5;
     }
     if (val & CmdRxEnb) {
         rtl8139_log("ChipCmd enable receiver\n");
@@ -2687,6 +2856,10 @@ rtl8139_io_writeb(uint32_t addr, uint8_t val, void *priv)
         case Config5:
             rtl8139_Config5_write(s, val);
             break;
+        case WakeCrc0 ... WakeLsbCrc0 + 7: /* Beige */
+            if (RTL8139_HAS_PM(s))
+                s->wake_regs[addr - WakeCrc0] = val;
+            break;
         case MediaStatus:
             /* ignore */
             rtl8139_log("not implemented write(b) to MediaStatus val=0x%02x\n", val);
@@ -2895,6 +3068,9 @@ rtl8139_io_readb(uint32_t addr, void *priv)
             ret = rtl8139_Config5_read(s);
             break;
 
+        case WakeCrc0 ... WakeLsbCrc0 + 7: /* Beige */
+            ret = RTL8139_HAS_PM(s) ? s->wake_regs[addr - WakeCrc0] : 0;
+            break;
         case MediaStatus:
             /* The LinkDown bit of MediaStatus is inverse with link status */
             ret = 0xd0 | (~s->BasicModeStatus & 0x04);
@@ -3238,8 +3414,15 @@ rtl8139_set_link_status(void *priv, uint32_t link_state)
     if (link_state & NET_LINK_DOWN) {
         s->BasicModeStatus &= ~0x04;
     } else {
+        /* Beige: the link is re-established: a wake-up event. */
+        if (!(s->BasicModeStatus & 0x04) && rtl8139_can_wake(s) && (s->Config3 & Cfg3_LinkUp))
+            rtl8139_pme_event(s);
         s->BasicModeStatus |= 0x04;
     }
+
+    /* Beige: ISR shows nothing in D1-D3. */
+    if (s->pmcsr & 0x0003)
+        return 0;
 
     s->IntrStatus |= RxUnderrun;
     rtl8139_update_irq(s);
@@ -3274,7 +3457,7 @@ rtl8139_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x07:
             return 0x02;
         case 0x06:
-            return 0x80;
+            return RTL8139_PM_ON(s) ? 0x90 : 0x80; /* Beige: capability list */
         case 0x05:
             return s->pci_conf[addr & 0xFF] & 1;
         case 0x08:
@@ -3305,8 +3488,19 @@ rtl8139_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             return 0x39;
         case 0x2f:
             return 0x81;
+        /* Beige: the power management capability, there while PMEn is set. */
         case 0x34:
-            return 0xdc;
+            return RTL8139_PM_ON(s) ? 0x50 : 0x00;
+        case 0x50:
+            return RTL8139_PM_ON(s) ? 0x01 : 0x00;
+        case 0x52:
+            return RTL8139_PM_ON(s) ? (RTL8139_PMC & 0xff) : 0x00;
+        case 0x53:
+            return RTL8139_PM_ON(s) ? (RTL8139_PMC >> 8) : 0x00;
+        case 0x54:
+            return RTL8139_PM_ON(s) ? (s->pmcsr & 0xff) : 0x00;
+        case 0x55:
+            return RTL8139_PM_ON(s) ? (s->pmcsr >> 8) : 0x00;
         case 0x3d:
             return PCI_INTA;
     }
@@ -3333,7 +3527,8 @@ rtl8139_mem_update(RTL8139State *s)
 
     rtl8139_log("Memory BAR: base %08X, command %02X\n", s->mem_base, s->pci_conf[0x04]);
 
-    if ((s->pci_conf[0x04] & PCI_COMMAND_MEM) && (s->mem_base != 0x00000000))
+    /* Beige: only configuration space answers in D1-D3. */
+    if ((s->pci_conf[0x04] & PCI_COMMAND_MEM) && !(s->pmcsr & 0x0003) && (s->mem_base != 0x00000000))
 #ifdef USE_256_BYTE_BAR
         mem_mapping_set_addr(&s->bar_mem, s->mem_base, 256);
 #else
@@ -3353,7 +3548,7 @@ rtl8139_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
                              rtl8139_io_writeb_ioport, rtl8139_io_writew_ioport, rtl8139_io_writel_ioport,
                              priv);
             s->pci_conf[addr & 0xFF] = val;
-            if (val & PCI_COMMAND_IO)
+            if ((val & PCI_COMMAND_IO) && !(s->pmcsr & 0x0003))
                 io_sethandler((s->pci_conf[0x11] << 8), 256,
                               rtl8139_io_readb_ioport, rtl8139_io_readw_ioport, rtl8139_io_readl_ioport,
                               rtl8139_io_writeb_ioport, rtl8139_io_writew_ioport, rtl8139_io_writel_ioport,
@@ -3377,7 +3572,7 @@ rtl8139_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
                              priv);
             s->pci_conf[addr & 0xFF] = val;
             rtl8139_log("New I/O base: %04X\n", s->pci_conf[0x11] << 8);
-            if (s->pci_conf[0x4] & PCI_COMMAND_IO)
+            if ((s->pci_conf[0x4] & PCI_COMMAND_IO) && !(s->pmcsr & 0x0003))
                 io_sethandler((s->pci_conf[0x11] << 8), 256,
                               rtl8139_io_readb_ioport, rtl8139_io_readw_ioport, rtl8139_io_readl_ioport,
                               rtl8139_io_writeb_ioport, rtl8139_io_writew_ioport, rtl8139_io_writel_ioport,
@@ -3395,6 +3590,28 @@ rtl8139_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void
         case 0x3c:
             s->pci_conf[addr & 0xFF] = val;
             break;
+        /* Beige: PMCSR: PowerState, PME_En, and PME_Status, cleared by writing 1. */
+        case 0x54:
+            if (RTL8139_PM_ON(s)) {
+                s->pmcsr = (s->pmcsr & ~0x0003) | (val & 0x03);
+                network_set_wake(s->nic, (s->pmcsr & 0x0003) && (s->pmcsr & 0x0100));
+                /* The BARs open or close with the power state. */
+                rtl8139_pci_write(0, 0x04, 1, s->pci_conf[0x04], priv);
+            }
+            break;
+        case 0x55:
+            if (RTL8139_PM_ON(s)) {
+                const uint16_t old = s->pmcsr;
+
+                if (val & 0x80)
+                    s->pmcsr &= ~0x8000;
+                s->pmcsr = (s->pmcsr & ~0x0100) | ((val & 0x01) << 8);
+                network_set_wake(s->nic, (s->pmcsr & 0x0003) && (s->pmcsr & 0x0100));
+                /* Enabled with an event still pending: PME# is asserted now. */
+                if (!(old & 0x0100) && ((s->pmcsr & 0x8100) == 0x8100))
+                    acpi_gpe_event(ACPI_GPE_GPI);
+            }
+            break;
     }
 }
 
@@ -3408,6 +3625,14 @@ static void
 rtl8139_pci_reset(void *priv)
 {
     RTL8139State *s = (RTL8139State *) priv;
+
+    /* Beige: back to D0. The PME bits have auxiliary power and stay, unless
+       Config5 says that a PCI reset clears PME_Status. */
+    s->pmcsr &= 0x8100;
+    network_set_wake(s->nic, 0);
+    if (s->Config5 & Cfg5_PME_STS)
+        s->pmcsr &= ~0x8000;
+    memset(s->wake_regs, 0, sizeof(s->wake_regs));
 
     rtl8139_pci_write(0, 0x04, 1, 0x00, priv);
     rtl8139_pci_write(0, 0x05, 1, 0x00, priv);
