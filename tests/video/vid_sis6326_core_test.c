@@ -1200,7 +1200,7 @@ test_overlay_interlaced(void)
 
 /* The video window's keys, on all three chips: the colour key (the picture's memory against CR95-97 and CRA1-A3, 8 bpp
    the first byte, 15 and 16 bpp the first two, by component), the chroma key (the video against CR9A-9C and CRA4-A6)
-   and the sixteen operations of CRA9, on RGB565, packed YUV and (530) planar YUV video. */
+   and the sixteen operations of CRA9, on RGB565, packed YUV and planar YUV video. */
 #define KX 100
 #define KY 40
 #define KW 144
@@ -1369,11 +1369,163 @@ test_overlay_keys(void)
         check_keys(bpps[i], VID_RGB, 0, 0);
         check_keys(bpps[i], VID_YUV, 0, 0);
         check_keys(bpps[i], VID_YUV, 1, 0);
-        if (m->chip == SIS_CHIP_530)
-            check_keys(bpps[i], VID_PLANAR, 1, 0);
+        check_keys(bpps[i], VID_PLANAR, 1, 0);
     }
     check_keys(16, VID_YUV, 0, 1);
     seq(0x0b, 0x00);
+}
+
+/* Planar video (CRB6 D2): Y, U and V each from their own address, U and V with their own offset and at half the size
+   both ways.  The window is 160x100 of 1:1 video at 80,30. */
+static void
+plane_regs(uint32_t up, uint32_t vp)
+{
+    crtc(0xb7, (up >> 2) & 0xff);
+    crtc(0xb8, (up >> 10) & 0xff);
+    crtc(0xba, (vp >> 2) & 0xff);
+    crtc(0xbb, (vp >> 10) & 0xff);
+    crtc(0xb9, ((up >> 18) & 0x0f) | (((vp >> 18) & 0x0f) << 4));
+}
+
+static void
+y_regs(uint32_t fb)
+{
+    crtc(0x8a, (fb >> 2) & 0xff);
+    crtc(0x8b, (fb >> 10) & 0xff);
+    crtc(0x89, (fb >> 18) << ((m->chip == SIS_CHIP_6326) ? 4 : 3));
+}
+
+static int
+planes_wrong(uint32_t fb, uint32_t up, uint32_t vp, uint32_t stride, uint32_t uvs, int packed, int twos)
+{
+    int bad = 0;
+
+    for (int y = 0; y < 100; y++)
+        for (int x = 0; x < 160; x++) {
+            const uint32_t got = legacy ? (bmp.line[30 + y][80 + x] & 0xffffff) : pixel(80 + x, 30 + y);
+            const uint32_t p   = fb + y * stride + (x >> 1) * 4;
+            uint8_t        yy  = packed ? vram_at(p + (x & 1) * 2) : vram_at(fb + y * stride + x);
+            uint8_t        uu  = packed ? vram_at(p + 1) : vram_at(up + (y >> 1) * uvs + (x >> 1));
+            uint8_t        vv  = packed ? vram_at(p + 3) : vram_at(vp + (y >> 1) * uvs + (x >> 1));
+
+            bad += got != sis6306_overlay_yuv_to_rgb(yy, uu ^ (twos ? 0x80 : 0), vv ^ (twos ? 0x80 : 0));
+        }
+    return bad;
+}
+
+static void
+planes_show(int frames)
+{
+    if (legacy) {
+        for (int i = 0; i < frames; i++)
+            sis6306_overlay_vsync(sv);
+        draw_old(480);
+    } else
+        run_frames(frames);
+}
+
+static void
+test_overlay_planes(void)
+{
+    static const struct {
+        const char *what;
+        uint32_t    y, u, v; /* the planes, above 1.5 MB */
+        uint32_t    stride, uvs;
+        int         twos;
+    } t[] = {
+        { "YV12 (V before U)", 0x00000, 0x18000, 0x14000, 512, 256, 0 },
+        { "I420 (U before V)", 0x00000, 0x14000, 0x18000, 512, 256, 0 },
+        { "U and V in other 256 KB parts", 0x00000, 0xc1234, 0x85678, 512, 256, 0 },
+        { "an offset of its own for U and V", 0x04000, 0x44004, 0x80008, 768, 1020, 0 },
+        { "two's complement U and V", 0x00000, 0x18000, 0x14000, 512, 256, 1 },
+    };
+    const uint32_t org = 0x180000;
+    int            bad;
+
+    mode(640, 480, 16);
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        window_regs(org + t[i].y, 80, 240, 30, 130, t[i].stride, 0);
+        crtc(0x98, 0x00);
+        crtc(0x93, 0x80);
+        crtc(0xb6, 0x05); /* the drivers' value */
+        crtc(0x9d, t[i].twos ? 0x02 : 0x00);
+        crtc(0xa8, 0xf8);
+        plane_regs(org + t[i].u, org + t[i].v);
+        crtc(0xbc, (t[i].uvs >> 2) & 0xff);
+        /* CRBD is no register of the 5597's, CRBE's address bits only the 530's. */
+        crtc(0xbd, m->sis5597 ? 0x0f : 0x00);
+        crtc(0xbe, (m->chip == SIS_CHIP_530) ? 0x00 : 0x06);
+        crtc(0x98, 0x42);
+        planes_show(2);
+        bad = planes_wrong(org + t[i].y, org + t[i].u, org + t[i].v, t[i].stride, t[i].uvs, 0, t[i].twos);
+        CHECK(!bad, "planar, %s: %d of 16000 pixels wrong", t[i].what, bad);
+        /* D2 off: the same Y registers, packed. */
+        crtc(0xb6, 0x01);
+        planes_show(2);
+        bad = planes_wrong(org + t[i].y, 0, 0, t[i].stride, 0, 1, t[i].twos);
+        CHECK(!bad, "packed after planar, %s: %d of 16000 pixels wrong", t[i].what, bad);
+        crtc(0x98, 0x00);
+    }
+    if (!m->sis5597) {
+        /* CRBD: the offset's bits 8 and up. */
+        window_regs(org, 80, 240, 30, 130, 512, 0);
+        crtc(0x98, 0x00);
+        crtc(0x93, 0x80);
+        crtc(0x9d, 0x00);
+        crtc(0xb6, 0x05);
+        plane_regs(org + 0x20000, org + 0x40000);
+        crtc(0xbc, 0x20);
+        crtc(0xbd, 0x01);
+        crtc(0xbe, 0x00);
+        crtc(0x98, 0x42);
+        planes_show(2);
+        bad = planes_wrong(org, org + 0x20000, org + 0x40000, 512, 0x480, 0, 0);
+        CHECK(!bad, "planar, CRBD: %d of 16000 pixels wrong", bad);
+        crtc(0x98, 0x00);
+    }
+    if (m->chip == SIS_CHIP_6326) {
+        /* The driver's flip writes U and V, then Y; X.Org's Y, then U and V.  A retrace in the middle shows no mixed
+           picture, and a program that flips in every frame still gets its pictures. */
+        const uint32_t f1 = org, f2 = org + 0x30000;
+
+        window_regs(f1, 80, 240, 30, 130, 512, 0);
+        crtc(0x98, 0x00);
+        crtc(0x93, 0x80);
+        crtc(0x9d, 0x00);
+        crtc(0xbd, 0x00);
+        crtc(0xbe, 0x00);
+        crtc(0xbc, 256 >> 2);
+        crtc(0xb6, 0x05);
+        plane_regs(f1 + 0x18000, f1 + 0x14000);
+        crtc(0x98, 0x42);
+        planes_show(2);
+        bad = planes_wrong(f1, f1 + 0x18000, f1 + 0x14000, 512, 256, 0, 0);
+        CHECK(!bad, "planar flip, first buffer: %d of 16000 pixels wrong", bad);
+        plane_regs(f2 + 0x18000, f2 + 0x14000);
+        planes_show(1);
+        bad = planes_wrong(f1, f1 + 0x18000, f1 + 0x14000, 512, 256, 0, 0);
+        CHECK(!bad, "half a planar flip over a retrace: %d of 16000 pixels wrong", bad);
+        y_regs(f2);
+        planes_show(2);
+        bad = planes_wrong(f2, f2 + 0x18000, f2 + 0x14000, 512, 256, 0, 0);
+        CHECK(!bad, "planar flip, second buffer: %d of 16000 pixels wrong", bad);
+        for (int i = 0; i < 6; i++) {
+            const uint32_t f = (i & 1) ? f2 : f1;
+
+            y_regs(f);
+            plane_regs(f + 0x18000, f + 0x14000);
+            sis6306_overlay_vsync(sv);
+        }
+        CHECK(m->ov_y == f2, "Y before U and V, a flip in every frame: %06X shown, not %06X", m->ov_y, f2);
+        crtc(0x98, 0x00);
+    }
+    crtc(0xb6, 0);
+    crtc(0x9d, 0);
+    crtc(0xa8, 0);
+    crtc(0xbc, 0);
+    crtc(0xbd, 0);
+    crtc(0xbe, 0);
+    crtc(0x80, 0x00);
 }
 
 /* The 6326's engine: a ternary ROP, bit by bit. */
@@ -1560,6 +1712,7 @@ main(int argc, char **argv)
         }
         test_overlay_interlaced();
         test_overlay_keys();
+        test_overlay_planes();
         if (!legacy) {
             test_timing();
             test_hsync();
