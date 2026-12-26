@@ -2907,6 +2907,11 @@ et4000w32_core_timing(svga_t *svga)
             c->ext.hicolor = svga->bpp;
             if (svga->bpp >= 24)
                 c->ext.dot_skip = svga->bpp >> 3;
+            else if (c->dot_div == 2)
+                /* Modes 10Dh and 10Eh on the W32p: 16 bytes a character clock (AR16 bit 5) at half
+                   the dot clock (SR01 bit 3), so each of the 320 pixels takes four dots; it is
+                   shown twice, as its lines are, or once with the doubling turned off. */
+                c->ext.dot_skip = disable_doubling ? 4 : 2;
         }
     }
 
