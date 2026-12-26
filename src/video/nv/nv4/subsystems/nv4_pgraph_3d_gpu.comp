@@ -73,10 +73,11 @@ struct state_t {
     uint  col_base, z_base, col_pitch, z_pitch, col_lim, z_lim;
     int   col_fmt, bpp, z_on, dx6;
     float origin;
-    uint  color_key;
+    uint  color_key0, color_key1; /* per texture unit */
     int   texblend;
     uint  comb_a0, comb_a1, comb_c0, comb_c1, factor;
-    int   flat_, persp, spec, fog, ablend, sblend, dblend;
+    int   flat_, persp, spec, fog, ablend, sblend, dblend, blend_eq;
+    uint  blend_color;
     uint  fog_color;
     int   atest, afunc, aref, zen, zfunc, zwrite, zfloat, dither;
     int   wr_a, wr_r, wr_g, wr_b;
@@ -862,7 +863,7 @@ cmpf(int func, uint a, uint ref)
 }
 
 int
-blend_factor(int f, int sa, int da, int sc, int dc, bool is_alpha)
+blend_factor(int f, int k, int ka, int sa, int da, int sc, int dc, bool is_alpha)
 {
     switch (f) {
         case 1:
@@ -885,8 +886,34 @@ blend_factor(int f, int sa, int da, int sc, int dc, bool is_alpha)
             return 255 - dc;
         case 11:
             return is_alpha ? 255 : ((sa < 255 - da) ? sa : 255 - da);
+        case 12: /* the constant colour's channel, its alpha */
+            return k;
+        case 13:
+            return 255 - k;
+        case 14:
+            return ka;
+        case 15:
+            return 255 - ka;
         default:
             return 255;
+    }
+}
+
+/* nv4_blend_channel: the blend equations (NV4_BLEND_*) */
+int
+blend_channel(int s, int sf, int d, int df)
+{
+    switch (S.blend_eq) {
+        case 1:
+            return clamp255(mul8(s, sf) - mul8(d, df));
+        case 2:
+            return clamp255(mul8(d, df) - mul8(s, sf));
+        case 3:
+            return min(s, d);
+        case 4:
+            return max(s, d);
+        default:
+            return clamp255(mul8(s, sf) + mul8(d, df));
     }
 }
 
@@ -1095,7 +1122,7 @@ tex_stage(int n, int au, int av, float q, float iq, float uq, float vq, inout bo
         v   = pv;
         lod = lod_of(au, av, (S.persp != 0) ? q : 1.0, iq, uq, vq, S.tex[n].wlog, S.tex[n].hlog);
     }
-    c      = sample_tex(n, u, v, lod, S.color_key, killed);
+    c      = sample_tex(n, u, v, lod, (n != 0) ? S.color_key1 : S.color_key0, killed);
     g_face = 0u;
     return rgba(c);
 }
@@ -1285,19 +1312,20 @@ shade(int x, int y)
         if ((V_DST != 0) && ((S.ablend != 0) || !((S.wr_r != 0) && (S.wr_g != 0) && (S.wr_b != 0) && (S.wr_a != 0))))
             dst = unpack_color(vread(ca, bpp));
         if ((V_DST != 0) && (S.ablend != 0)) {
-            int sfr = blend_factor(S.sblend, outc.a, dst.a, outc.r, dst.r, false);
-            int sfg = blend_factor(S.sblend, outc.a, dst.a, outc.g, dst.g, false);
-            int sfb = blend_factor(S.sblend, outc.a, dst.a, outc.b, dst.b, false);
-            int sfa = blend_factor(S.sblend, outc.a, dst.a, outc.a, dst.a, true);
-            int dfr = blend_factor(S.dblend, outc.a, dst.a, outc.r, dst.r, false);
-            int dfg = blend_factor(S.dblend, outc.a, dst.a, outc.g, dst.g, false);
-            int dfb = blend_factor(S.dblend, outc.a, dst.a, outc.b, dst.b, false);
-            int dfa = blend_factor(S.dblend, outc.a, dst.a, outc.a, dst.a, true);
+            ivec4 k = rgba(S.blend_color);
+            int sfr = blend_factor(S.sblend, k.r, k.a, outc.a, dst.a, outc.r, dst.r, false);
+            int sfg = blend_factor(S.sblend, k.g, k.a, outc.a, dst.a, outc.g, dst.g, false);
+            int sfb = blend_factor(S.sblend, k.b, k.a, outc.a, dst.a, outc.b, dst.b, false);
+            int sfa = blend_factor(S.sblend, k.a, k.a, outc.a, dst.a, outc.a, dst.a, true);
+            int dfr = blend_factor(S.dblend, k.r, k.a, outc.a, dst.a, outc.r, dst.r, false);
+            int dfg = blend_factor(S.dblend, k.g, k.a, outc.a, dst.a, outc.g, dst.g, false);
+            int dfb = blend_factor(S.dblend, k.b, k.a, outc.a, dst.a, outc.b, dst.b, false);
+            int dfa = blend_factor(S.dblend, k.a, k.a, outc.a, dst.a, outc.a, dst.a, true);
 
-            outc.r = clamp255(mul8(outc.r, sfr) + mul8(dst.r, dfr));
-            outc.g = clamp255(mul8(outc.g, sfg) + mul8(dst.g, dfg));
-            outc.b = clamp255(mul8(outc.b, sfb) + mul8(dst.b, dfb));
-            outc.a = clamp255(mul8(outc.a, sfa) + mul8(dst.a, dfa));
+            outc.r = blend_channel(outc.r, sfr, dst.r, dfr);
+            outc.g = blend_channel(outc.g, sfg, dst.g, dfg);
+            outc.b = blend_channel(outc.b, sfb, dst.b, dfb);
+            outc.a = blend_channel(outc.a, sfa, dst.a, dfa);
         }
         if (V_DST != 0) {
             if (S.wr_r == 0)

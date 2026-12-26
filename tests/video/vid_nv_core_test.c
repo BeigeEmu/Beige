@@ -777,6 +777,26 @@ test_flip(void)
     check_picture("flip, the next frame", 640, 480, -1);
 }
 
+/* PCRTC_START reaches all of a 64 MB GeForce 256's memory, and as far as before on the others. */
+static void
+test_start_reach(void)
+{
+    const int      chip = m->chip;
+    const uint32_t mask = m->vram_mask, old = m->pcrtc_start;
+
+    /* (the register alone: the start goes back before a line is drawn) */
+    m->chip      = NV4_CHIP_NV10;
+    m->vram_mask = 0x03ffffff;
+    nv4_pcrtc_write(m, NV4_PCRTC_START_ADDR, 0xff456787);
+    CHECK(nv4_pcrtc_read(m, NV4_PCRTC_START_ADDR) == 0x03456784, "64 MB start %08x", m->pcrtc_start);
+    m->vram_mask = 0x01ffffff;
+    nv4_pcrtc_write(m, NV4_PCRTC_START_ADDR, 0xff456787);
+    CHECK(nv4_pcrtc_read(m, NV4_PCRTC_START_ADDR) == 0x01456784, "32 MB start %08x", m->pcrtc_start);
+    m->chip      = chip;
+    m->vram_mask = mask;
+    nv4_pcrtc_write(m, NV4_PCRTC_START_ADDR, old);
+}
+
 /* CR19 4:0 and CR2D bit 5: the start's high bits, through the CRTC start registers. */
 static void
 test_crtc_start(void)
@@ -1018,7 +1038,8 @@ main(int argc, char **argv)
         test_regs();
         test_modes();
         test_line_compare();
-        test_crtc_start();
+        test_start_reach();
+    test_crtc_start();
         test_flip();
         test_cursor();
         test_cursor_nv10();

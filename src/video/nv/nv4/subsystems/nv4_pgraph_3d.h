@@ -95,13 +95,20 @@ typedef struct {
     int32_t  cx0, cy0, cx1, cy1;
     float    origin;               /* 0: D3D pixel centers, 0.5: corner */
     nv4_3d_tex_t tex[2];
-    uint32_t color_key;
+    uint32_t color_key[2];         /* per texture unit */
+    /* NV10: several clip windows (x0, y0, x1, y1, ends exclusive), cx/cy
+       their bounds: only pixels in one of them are drawn, or (win_excl)
+       only pixels in none; 0: cx/cy are the whole clip */
+    int      nwin, win_excl;
+    int16_t  win[8][4];
     /* DX5 */
     int      texblend;
     /* DX6 */
     uint32_t comb_a[2], comb_c[2], factor;
     /* both */
     int      flat, persp, spec, fog, ablend, sblend, dblend;
+    int      blend_eq;             /* NV10: NV4_BLEND_*; 0 (add) on the TNT */
+    uint32_t blend_color;          /* NV10: A8R8G8B8 */
     uint32_t fog_color;
     int      atest, afunc, aref;
     int      zen, zfunc, zwrite, zfloat;
@@ -129,6 +136,13 @@ typedef struct {
     int16_t  y, x0, x1;      /* x1 exclusive */
     uint16_t tri;
 } nv4_3d_span_t;
+
+/* The blend equations (state blend_eq) */
+#define NV4_BLEND_ADD    0
+#define NV4_BLEND_SUB    1 /* source - destination */
+#define NV4_BLEND_REVSUB 2 /* destination - source */
+#define NV4_BLEND_MIN    3 /* min and max take no factors */
+#define NV4_BLEND_MAX    4
 
 /* A 2D fill's triangle (state fill): c[NV4_FILL_KIND] says what it does,
    c[0] the value to store, or the words of nv4_3d_fill_rop */

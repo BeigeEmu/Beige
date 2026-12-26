@@ -138,6 +138,16 @@ nv4_pcrtc_read(nv4_t *nv4, uint32_t addr)
     }
 }
 
+/* PCRTC_START's address bits: 32 MB, the most a TNT or TNT2 has, or all
+   of the GeForce 256's memory (up to 64 MB) */
+static uint32_t
+nv4_pcrtc_start_mask(const nv4_t *nv4)
+{
+    if ((nv4->chip == NV4_CHIP_NV10) && (nv4->vram_mask > 0x01ffffff))
+        return nv4->vram_mask & ~3u;
+    return 0x01fffffc;
+}
+
 void
 nv4_pcrtc_write(nv4_t *nv4, uint32_t addr, uint32_t val)
 {
@@ -153,9 +163,10 @@ nv4_pcrtc_write(nv4_t *nv4, uint32_t addr, uint32_t val)
         case NV4_PCRTC_START_ADDR:
             /* a flip: the buffer now shown was drawn frames ago, so the
                frame must be redrawn whole, not just its changed rows */
-            if ((val & 0x01fffffc) != nv4->pcrtc_start)
-                nv4_flip(nv4, val & 0x01fffffc);
-            nv4->pcrtc_start     = val & 0x01fffffc;
+            val &= nv4_pcrtc_start_mask(nv4);
+            if (val != nv4->pcrtc_start)
+                nv4_flip(nv4, val);
+            nv4->pcrtc_start     = val;
             nv4->pcrtc_start_vga = 0;
             svga_recalctimings(&nv4->svga);
             break;
