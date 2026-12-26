@@ -114,6 +114,12 @@ kbc_at_dev_reset(atkbc_dev_t *, int)
 {
 }
 
+int
+kbc_at_dev_in_reset(const atkbc_dev_t *)
+{
+    return 0;
+}
+
 atkbc_dev_t *
 kbc_at_dev_init(uint8_t)
 {
