@@ -169,6 +169,8 @@ test_wake(void)
         CHECK(wake_status(0x1e0 & ~(0x020 << n), all, 3, 128) == 0);
         /* the receive filter takes the frame for the pattern alone */
         CHECK(wake_status(0x020 << n, 0x80000000u | (0x00800000u << n), 3, 128) == (0x08000000u << n));
+        filter_ram(0x006 + ((n >> 1) * 2), 0x0f0f); /* the odd byte does not count */
+        CHECK(wake_status(0x020 << n, all, 3, 128) == (0x08000000u << n));
         frame[6] ^= 0xff;
         CHECK(wake_status(0x020 << n, all, 3, 128) == (0x08000000u << n));
         frame[7] ^= 0xff;

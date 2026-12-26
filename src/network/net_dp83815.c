@@ -725,11 +725,12 @@ dp83815_hash_hit(const dp83815_t *dev, const uint8_t *da)
 }
 
 /* Beige: whether the frame's first bytes match pattern buffer n. Buffers 0 and 1
-   (64 bytes) and 2 and 3 (128 bytes) take turns, word by word. */
+   (64 bytes) and 2 and 3 (128 bytes) take turns, word by word. Whole words are
+   compared: Windows' driver writes one more than the number of bytes. */
 static bool
 dp83815_pattern_hit(const dp83815_t *dev, int n, const uint8_t *buf, int size)
 {
-    const int count = (dev->rf_ram[RF_PCOUNT + (n >> 1)] >> ((n & 1) * 8)) & 0xFF;
+    const int count = (dev->rf_ram[RF_PCOUNT + (n >> 1)] >> ((n & 1) * 8)) & 0xFE;
     const int first = ((n < 2) ? 0x140 : 0x180) + (n & 1);
 
     if ((count < 2) || (count > ((n < 2) ? 64 : 128)))
