@@ -3152,6 +3152,13 @@ vgacore_out(uint16_t addr, uint8_t val, svga_t *svga)
                     svga->attrff ^= 1;
                     break;
                 }
+                /* A VGA has no attribute registers past AR14. The Windows
+                   3.0 driver of the C&T cards writes AR16, and takes a card
+                   that keeps it for another maker's. */
+                if ((i > 0x14) && !(svga->adv_flags & FLAG_EXT_AR) && !ega) {
+                    svga->attrff ^= 1;
+                    break;
+                }
                 old = svga->attrregs[i];
                 if (old != val) {
                     vgacore_catch_up(svga);
