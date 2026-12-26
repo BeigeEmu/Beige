@@ -2728,13 +2728,17 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                     READ8(addr, mach64->clr_cmp_cntl);
                     break;
                 case 0x310 ... 0x311:
-                    /* FIFO_STAT: a bit set for each filled entry of the 16-deep
-                       command FIFO. */
-                    if (!mach64->blitter_busy)
-                        mach64_wake_fifo_thread(mach64);
+                    /* FIFO_STAT: a bit set for each filled entry of the command
+                       FIFO's last 16, all the GX has. */
                     {
-                        int      n    = FIFO_ENTRIES;
-                        uint32_t bits = (n >= 16) ? 0xffff : ((1u << n) - 1);
+                        const uint32_t spare = mach64_fifo_depth(mach64) - 16;
+                        uint32_t       n     = 0;
+                        int            busy  = 0;
+                        uint32_t       bits;
+
+                        mach64_timing_status(mach64, &n, &busy);
+                        n    = (n > spare) ? (n - spare) : 0;
+                        bits = (n >= 16) ? 0xffff : ((1u << n) - 1);
 
                         ret = (addr & 1) ? (bits >> 8) : (bits & 0xff);
                     }
@@ -2767,10 +2771,15 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                     break;
                 case 0x338:
                     /* GUI_ACTIVE: the FIFO, or an operation still running --
-                       one waiting on host data included. */
-                    if (!mach64->blitter_busy)
-                        mach64_wake_fifo_thread(mach64);
-                    ret = (!FIFO_EMPTY || mach64->blitter_busy || mach64->accel.busy) ? 1 : 0;
+                       one waiting on host data included. In emulated time: see
+                       the timing model in vid_ati_mach64_accel.c. */
+                    {
+                        uint32_t used = 0;
+                        int      busy = 0;
+
+                        mach64_timing_status(mach64, &used, &busy);
+                        ret = (busy || mach64->accel.busy) ? 1 : 0;
+                    }
                     break;
                 case 0x339: {
                     /* DSTX/DSTY against the scissors, bits 8-11. */
@@ -2788,7 +2797,15 @@ mach64_ext_readb_reg(uint32_t addr, void *priv)
                 }
                 case 0x33a:
                     /* The CT's FIFO count; nothing there on the GX. */
-                    ret = (mach64->type >= MACH64_CT) ? (FIFO_EMPTY ? 32 : 31) : 0;
+                    ret = 0;
+                    if (mach64->type >= MACH64_CT) {
+                        const uint32_t depth = mach64_fifo_depth(mach64);
+                        uint32_t       used  = 0;
+                        int            busy  = 0;
+
+                        mach64_timing_status(mach64, &used, &busy);
+                        ret = (used >= depth) ? 0 : (depth - used);
+                    }
                     break;
                 default:
                     ret = 0;
@@ -4697,6 +4714,7 @@ mach64_reset(void *priv)
         dev->reset_state->pci_slot = dev->pci_slot;
 
         *dev = *dev->reset_state;
+        mach64_timing_reset(dev->timing);
         mach64_idct_reset(dev);
         mach64_io_map(dev);
         memset(dev->svga.vram, 0, dev->svga.vram_max);
@@ -4807,6 +4825,7 @@ mach64_common_init(const device_t *info)
 
     mach64->dst_cntl = 3;
 
+    mach64->timing     = mach64_timing_init();
     mach64->thread_run = 1;
     mach64->wake_fifo_thread = thread_create_event();
     mach64->fifo_mutex = thread_create_mutex();
@@ -5206,7 +5225,6 @@ mach64gtb_init(const device_t *info)
     mach64->render_threads = device_get_config_int("render_threads");
     mach64->gpu_raster     = mach64->ragepro ? device_get_config_int("gpu_raster") : 0;
     mach64->gt3d           = mach64_3d_init(mach64);
-    mach64->timing         = mach64_timing_init();
     if (mach64->ragexl)
         mach64->idct = mach64_idct_init();
 
@@ -5328,9 +5346,9 @@ mach64_close(void *priv)
         io_removehandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
         io_removehandler(0x46e8, 0x0001, mach64_gtb_genena_in, NULL, NULL, mach64_gtb_genena_out, NULL, NULL, mach64);
         mach64_3d_close(mach64->gt3d);
-        mach64_timing_close(mach64->timing);
         mach64_idct_close(mach64->idct);
     }
+    mach64_timing_close(mach64->timing);
 
     vgacore_close(&mach64->svga);
     svga_close(&mach64->svga);

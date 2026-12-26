@@ -64,7 +64,6 @@ static const uint8_t pe2_strobe_bit[16] = {
 typedef struct pe2_t {
     void      *log;
     void      *lpt;
-    netcard_t *card;
     dp8390_t  *dp8390;
 
     uint8_t  mac[6];
@@ -855,8 +854,7 @@ pe2_init(const device_t *info)
     dp8390_set_defaults(dev->dp8390, DP8390_FLAG_CHECK_CR | DP8390_FLAG_CLEAR_IRQ);
     dp8390_mem_alloc(dev->dp8390, 0x2000, 0x8000); /* memory test walks 2000 onwards */
 
-    dev->card         = network_attach(dev->dp8390, dev->mac, dp8390_rx, NULL);
-    dev->dp8390->card = dev->card;
+    dev->dp8390->card = network_attach(dev->dp8390, dev->mac, dp8390_rx, NULL);
 
     pe2_reset(dev);
 
@@ -870,8 +868,8 @@ pe2_close(void *priv)
 
     pe2_log(dev->log, "close()\n");
 
-    if (dev->card)
-        netcard_close(dev->card);
+    /* Beige: the network link belongs to the DP8390, a device of its own that
+       has closed it by now: closing it here too would free it twice. */
 
     log_close(dev->log);
 

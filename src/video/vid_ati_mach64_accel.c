@@ -635,7 +635,7 @@ mach64_fifo_thread(void *param)
 }
 
 /*
- * The 3D Rage II+'s draw engine in emulated time.
+ * The draw engine in emulated time, worked out for the 3D Rage II+.
  *
  * The engine above draws an operation as soon as it is queued, in no
  * emulated time at all. Software that measures the engine, or keeps it
@@ -648,13 +648,21 @@ mach64_fifo_thread(void *param)
  * write to a full FIFO makes the CPU wait, as a PCI retry does on the card.
  * The pixels are still drawn at once; only time is modeled.
  *
+ * Beige: the GX, CT and VTs have it too, with their own FIFO depths. Without
+ * it GUI_STAT and FIFO_STAT were busy for as long as the host took to draw:
+ * a DirectDraw driver, which flips only once they are idle, then lost
+ * several refreshes at each flip whenever the machine ran faster than real
+ * time (12 to 17 flips a second at 75 Hz).
+ *
  * Memory costs are taken as the RAGE II+'s: 64-bit memory, one cycle per
  * access to an open page and seven for a page change, pages of 512 qwords, one
  * access per qword for a write-only operation and two for a read-modify-write
  * one, screen to screen blits changing page at every load of the 32x32-bit
  * source FIFO, and the display taking its share of the bandwidth. No figures
  * are known for the 3D engine, which takes the same memory rule and a pixel
- * per engine clock.
+ * per engine clock. The older chips are taken to have the same memory; the GX,
+ * whose clocks come from another chip, runs at the 60 MHz of an unprogrammed
+ * PLL.
  */
 #define TIMING_RING       256 /* Beige: room for the Rage Pro's 192 entries */
 #define TIMING_RING_MASK  (TIMING_RING - 1)
@@ -965,8 +973,14 @@ mach64_timing_now(mach64_timing_t *timing)
 static mach64_timing_clocks_t
 mach64_timing_measure(const mach64_t *mach64)
 {
-    mach64_timing_clocks_t clocks = mach64_timing_pll_clocks(mach64->pll_regs, (double) cpu_pci_speed,
-                                                             mach64->ragelt ? RAGELT_PLL_REF_HZ : (mach64->ref_28m ? AIW_PLL_REF_HZ : PLL_REF_HZ));
+    mach64_timing_clocks_t clocks;
+    uint8_t                pll_regs[12];
+
+    memcpy(pll_regs, mach64->pll_regs, sizeof(pll_regs));
+    if (mach64->type < MACH64_GT)
+        pll_regs[11] = 0; /* no XCLK divider before the 3D Rage: one clock */
+    clocks = mach64_timing_pll_clocks(pll_regs, (double) cpu_pci_speed,
+                                      mach64->ragelt ? RAGELT_PLL_REF_HZ : (mach64->ref_28m ? AIW_PLL_REF_HZ : PLL_REF_HZ));
 
     if (mach64->crtc_gen_cntl & (1u << 24)) {
         double pixel_clock = mach64->pll_freq[mach64->clock_cntl & 3];
@@ -1244,6 +1258,15 @@ mach64_timing_t *
 mach64_timing_init(void)
 {
     return calloc(1, sizeof(mach64_timing_t));
+}
+
+/* The card was reset, its queue emptied unrun: no entry is left, and none
+   waits for one the engine thread will never run. */
+void
+mach64_timing_reset(mach64_timing_t *timing)
+{
+    if (timing)
+        memset(timing, 0, sizeof(mach64_timing_t));
 }
 
 void

@@ -77,4 +77,9 @@ if(BUILD_TESTING)
         beige_test_cpu_shim(${card}_wol_tests)
         add_test(NAME ${card}_wol COMMAND ${card}_wol_tests)
     endforeach()
+
+    # Beige: a pocket network card closes its network link once
+    add_executable(net_pe2_close_tests net_pe2_close_test.c ../../src/network/net_dp8390.c)
+    beige_test_cpu_shim(net_pe2_close_tests)
+    add_test(NAME net_pe2_close COMMAND net_pe2_close_tests)
 endif()

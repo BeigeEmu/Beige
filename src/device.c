@@ -46,6 +46,7 @@
 #include <wchar.h>
 #define HAVE_STDARG_H
 #include <beige/beige.h>
+#include <beige/automation.h>
 #include <beige/ini.h>
 #include <beige/config.h>
 #include <beige/device.h>
@@ -378,9 +379,15 @@ device_add_common(const device_t *dev, void *p, void *params, int inst)
         snprintf(temp, sizeof(temp),
                  plat_get_string(STRING_HW_NOT_AVAILABLE_DEVICE),
                  dev->name);
-        ui_msgbox_header(MBX_WARNING,
-                         plat_get_string(STRING_HW_NOT_AVAILABLE_TITLE),
-                         temp);
+        /* Beige: log it, and as warning() does, show no box under automation: nobody
+           may be there to close it, and a hard reset waits for that. */
+        pclog("DEVICE: %s\n", temp);
+#ifdef USE_AUTOMATION
+        if (automation_path[0] == '\0')
+#endif
+            ui_msgbox_header(MBX_WARNING,
+                             plat_get_string(STRING_HW_NOT_AVAILABLE_TITLE),
+                             temp);
         return ((void *) dev->name);
     }
 

@@ -254,7 +254,12 @@ buslogic_log(const char *fmt, ...)
 #    define buslogic_log(fmt, ...)
 #endif
 
-static x54x_t reset_state = { 0 };
+/* Beige: the card as it started, which a reset puts back. One for each card:
+   with a shared one, a reset made every card a copy of the last. */
+typedef struct buslogic_card_t {
+    buslogic_data_t data; /* first: ven_data points here */
+    x54x_t          reset_state;
+} buslogic_card_t;
 
 static char *
 BuslogicGetNVRFileName(buslogic_data_t *bl)
@@ -1532,6 +1537,7 @@ buslogic_reset(void *priv)
 {
     x54x_t          *dev = (x54x_t *) priv;
     buslogic_data_t *bl  = (buslogic_data_t *) dev->ven_data;
+    x54x_t          *rst = &((buslogic_card_t *) dev->ven_data)->reset_state;
 
     x54x_io_remove(dev, dev->Base, 4);
 
@@ -1543,17 +1549,17 @@ buslogic_reset(void *priv)
     timer_disable(&dev->timer);
     timer_disable(&dev->ResetCB);
 
-    reset_state.mmio_mapping     = dev->mmio_mapping;
+    rst->mmio_mapping            = dev->mmio_mapping;
 
-    reset_state.bios.mapping     = dev->bios.mapping;
-    reset_state.uppersck.mapping = dev->uppersck.mapping;
+    rst->bios.mapping            = dev->bios.mapping;
+    rst->uppersck.mapping        = dev->uppersck.mapping;
 
-    reset_state.timer            = dev->timer;
-    reset_state.ResetCB          = dev->ResetCB;
+    rst->timer                   = dev->timer;
+    rst->ResetCB                 = dev->ResetCB;
 
-    reset_state.pci_slot         = dev->pci_slot;
+    rst->pci_slot                = dev->pci_slot;
 
-    memcpy(dev, &reset_state, sizeof(x54x_t));
+    memcpy(dev, rst, sizeof(x54x_t));
 
     dev->timer.period            = 10.0;
     timer_set_delay_u64(&dev->timer, (uint64_t) (dev->timer.period * ((double) TIMER_USEC)));
@@ -1583,7 +1589,7 @@ buslogic_init(const device_t *info)
     dev      = x54x_init(info);
     dev->bus = scsi_get_bus();
 
-    dev->ven_data = calloc(1, sizeof(buslogic_data_t));
+    dev->ven_data = calloc(1, sizeof(buslogic_card_t));
 
     bl = (buslogic_data_t *) dev->ven_data;
 
@@ -1811,7 +1817,7 @@ buslogic_init(const device_t *info)
         BuslogicInitializeAutoSCSIRam(dev);
     }
 
-    memcpy(&reset_state, dev, sizeof(x54x_t));
+    memcpy(&((buslogic_card_t *) dev->ven_data)->reset_state, dev, sizeof(x54x_t));
 
     return dev;
 }
