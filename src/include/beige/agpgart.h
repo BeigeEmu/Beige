@@ -39,6 +39,9 @@ typedef struct agpgart_s {
 
 extern void agpgart_set_aperture(agpgart_t *dev, uint32_t base, uint32_t size, int enable);
 extern void agpgart_set_gart(agpgart_t *dev, uint32_t base);
+/* Flush the graphics TLB: the cached table pointer is dropped, so the
+   next access re-derives it and re-reads entries (82845 GTLBEN). */
+extern void agpgart_flush_gtlb(agpgart_t *dev);
 /* The system memory address behind an address in an enabled AGP
    aperture, for devices that read guest memory in bulk: 1 and
    *ram_addr set, or 0 when <addr> is not in an aperture. */
