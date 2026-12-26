@@ -236,9 +236,10 @@ void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { ma
 void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_ignore = mask; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 /* Which ports each card has installed (counted per port, as io.c's list would hold them). */
+#include "vid_io_count.h"
 #define MAX_IO 16
 static void   *io_owner[MAX_IO];
-static uint8_t io_count[MAX_IO][0x400];
+static uint8_t io_installed[MAX_IO][0x400];
 
 static int
 io_slot(void *p)
@@ -258,18 +259,20 @@ void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint
 {
     const int k = io_slot(p);
 
+    io_count(b, s, p, 1);
     (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol;
     for (int i = b; (i < (b + s)) && (i < 0x400); i++)
-        io_count[k][i]++;
+        io_installed[k][i]++;
 }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
 {
     const int k = io_slot(p);
 
+    io_count(b, s, p, -1);
     (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol;
     for (int i = b; (i < (b + s)) && (i < 0x400); i++)
-        if (io_count[k][i])
-            io_count[k][i]--;
+        if (io_installed[k][i])
+            io_installed[k][i]--;
 }
 
 
@@ -879,6 +882,50 @@ test_cursor(void)
     CHECK(pixel(cx + 10, cy + 10) == nat_want(cx + 10, cy + 10), "pointer off: %06X", pixel(cx + 10, cy + 10));
 }
 
+/* The VGA ports of the OTI-067 and 077 when port 46E8h turns them off and on again, and the CRTC behind them in monochrome. */
+static void
+test_io_map(const device_t *dev, const char *name)
+{
+    oti_t  *c;
+    uint8_t misc;
+    uint8_t old;
+    const card_t id = { .name = name }; /* for the messages */
+
+    card            = &id;
+    n_mappings      = 0;
+    config_memory   = 512;
+    vga_legacy_core = legacy;
+    c               = device_add(dev);
+    CHECK(c && (!!c->core == !legacy), "%s: which core", name);
+    if (!c) {
+        card = NULL;
+        return;
+    }
+/* Only a change of bit 3 does anything: off first, so that each one maps the ports anew. */
+#define IO_CMD(v)                              \
+    do {                                       \
+        oti_pos_out(0x46e8, 0, c);             \
+        oti_pos_out(0x46e8, (v) ? 8 : 0, c);   \
+        oti_pos_out(0x46e8, (v) ? 8 : 0, c);   \
+    } while (0)
+#define IO_MISC(v) OTI_OUT(c)(0x3c2, (v), c)
+    misc = c->svga.miscout | 2; /* the RAM stays on */
+    IO_CMD(3);
+    IO_COUNT_TEST(c, IO_CMD, IO_MISC, misc, c->core, CHECK);
+    IO_MISC(misc | 1);
+    IO_CMD(3);
+    IO_MISC(misc & ~1);
+    OTI_OUT(c)(0x3b4, 0x0f, c);
+    old = OTI_IN(c)(0x3b5, c);
+    OTI_OUT(c)(0x3b5, 0x5a, c);
+    CHECK(OTI_IN(c)(0x3b5, c) == 0x5a, "%s: CR0F through 3B5h: %02x", name, OTI_IN(c)(0x3b5, c));
+    OTI_OUT(c)(0x3b5, old, c);
+#undef IO_CMD
+#undef IO_MISC
+    card = NULL;
+    oti_close(c);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -926,6 +973,13 @@ main(int argc, char **argv)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
         twin = NULL;
     }
+    test_io_map(&oti067_device, "oti067");
+    test_io_map(&oti067_ama932j_device, "oti067_ama932j");
+    test_io_map(&oti067_m300_device, "oti067_m300");
+    test_io_map(&oti077_device, "oti077");
+    test_io_map(&oti077_acer100t_device, "oti077_acer100t");
+    test_io_map(&oti077_pcs44c_device, "oti077_pcs44c");
+    test_io_map(&oti077_pb400_device, "oti077_pb400");
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

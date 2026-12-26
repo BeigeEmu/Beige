@@ -1924,7 +1924,7 @@ paradise_wd90c20_vga_enable(void *priv, uint16_t port)
        does not install the same I/O handlers twice. */
     io_removehandler(0x03a0, 0x0040, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
     io_sethandler(0x03c0, 0x0020, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
-    if (!(svga->miscout & 1))
+    if (paradise->core || !(svga->miscout & 1)) /* the core decodes 3Bxh itself */
         io_sethandler(0x03a0, 0x0020, PARADISE_IN(paradise), NULL, NULL, PARADISE_OUT(paradise), NULL, NULL, paradise);
 
     mem_mapping_enable(&svga->mapping);

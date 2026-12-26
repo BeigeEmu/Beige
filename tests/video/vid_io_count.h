@@ -30,7 +30,8 @@ io_count_not(int first, int last, int want)
     return -1;
 }
 
-/* CMD(v) writes the PCI Command register, MISC(v) Misc Output. */
+/* CMD(v) writes the PCI Command register, or what else turns the card's I/O off (0) and on (3) and maps it anew;
+   MISC(v) writes Misc Output. */
 #define IO_COUNT_TEST(card, CMD, MISC, MISC_VAL, on_core, CHECK)                                                  \
     do {                                                                                                          \
         int bad_;                                                                                                 \

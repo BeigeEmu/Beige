@@ -252,9 +252,10 @@ void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { ma
 void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_ignore = mask; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 /* Which ports each card has installed (counted per port, as io.c's list would hold them). */
+#include "vid_io_count.h"
 #define MAX_IO 16
 static void   *io_owner[MAX_IO];
-static uint8_t io_count[MAX_IO][0x400];
+static uint8_t io_installed[MAX_IO][0x400];
 
 static int
 io_slot(void *p)
@@ -274,18 +275,20 @@ void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint
 {
     const int k = io_slot(p);
 
+    io_count(b, s, p, 1);
     (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol;
     for (int i = b; (i < (b + s)) && (i < 0x400); i++)
-        io_count[k][i]++;
+        io_installed[k][i]++;
 }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
 {
     const int k = io_slot(p);
 
+    io_count(b, s, p, -1);
     (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol;
     for (int i = b; (i < (b + s)) && (i < 0x400); i++)
-        if (io_count[k][i])
-            io_count[k][i]--;
+        if (io_installed[k][i])
+            io_installed[k][i]--;
 }
 
 
@@ -497,7 +500,7 @@ start_card(const card_t *d)
     }
     n_mappings = 0;
     memset(io_owner, 0, sizeof(io_owner));
-    memset(io_count, 0, sizeof(io_count));
+    memset(io_installed, 0, sizeof(io_installed));
     twin  = legacy ? NULL : make_card(d, 1);
     main3 = make_card(d, legacy);
     BOTH(fill_vram());
@@ -922,13 +925,13 @@ test_ports(void)
     const int k = io_slot(m);
     uint8_t   v;
 
-    CHECK(io_count[k][0x3c0] && io_count[k][0x3da], "3C0h and 3DAh are installed");
+    CHECK(io_installed[k][0x3c0] && io_installed[k][0x3da], "3C0h and 3DAh are installed");
     if (main3->core)
-        CHECK(io_count[k][0x3ba], "the core decodes 3BAh: it is installed");
+        CHECK(io_installed[k][0x3ba], "the core decodes 3BAh: it is installed");
     out(0x3c2, 0xe2);
     v = in(0x3ba);
     CHECK(v != 0xff, "mono status read %02X", v);
-    CHECK(io_count[k][0x3ba] == 1, "3BAh stays installed");
+    CHECK(io_installed[k][0x3ba] == 1, "3BAh stays installed");
     out(0x3c2, 0xe3);
 
     out(0x3c7, 0x41);
@@ -1386,6 +1389,50 @@ test_clock(void)
     seq(0x12, 0x00);
 }
 
+/* The VGA ports of the WD90C20 when the PS/55's port 3C3h turns them off and on again, and the CRTC behind them in monochrome. */
+static void
+test_io_map(const device_t *dev, const char *name)
+{
+    paradise_t *c;
+    uint8_t     misc;
+    uint8_t     old;
+    const card_t id = { .name = name }; /* for the messages */
+
+    card            = &id;
+    n_mappings      = 0;
+    config_memory   = 512;
+    vga_legacy_core = legacy;
+    c               = device_add(dev);
+    CHECK(c && (!!c->core == !legacy), "%s: which core", name);
+    if (!c) {
+        card = NULL;
+        return;
+    }
+#define IO_CMD(v)                                        \
+    do {                                                 \
+        if (v)                                           \
+            paradise_wd90c20_vga_enable(c, 0x03c3);      \
+        else                                             \
+            paradise_wd90c20_vga_disable(c, 0x03c3);     \
+    } while (0)
+#define IO_MISC(v) PARADISE_OUT(c)(0x3c2, (v), c)
+    misc = c->svga.miscout | 2; /* the RAM stays on */
+    IO_CMD(3);
+    IO_COUNT_TEST(c, IO_CMD, IO_MISC, misc, c->core, CHECK);
+    IO_MISC(misc | 1);
+    IO_CMD(3);
+    IO_MISC(misc & ~1);
+    PARADISE_OUT(c)(0x3b4, 0x0f, c);
+    old = PARADISE_IN(c)(0x3b5, c);
+    PARADISE_OUT(c)(0x3b5, 0x5a, c);
+    CHECK(PARADISE_IN(c)(0x3b5, c) == 0x5a, "%s: CR0F through 3B5h: %02x", name, PARADISE_IN(c)(0x3b5, c));
+    PARADISE_OUT(c)(0x3b5, old, c);
+#undef IO_CMD
+#undef IO_MISC
+    card = NULL;
+    paradise_close(c);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1435,6 +1482,7 @@ main(int argc, char **argv)
             paradise_close(twin);
         CHECK(!cores_left, "the VGA core's state was not freed");
     }
+    test_io_map(&paradise_wd90c20_5535s_device, "wd90c20_5535s");
     printf("%s: %d checks, %d failures\n", legacy ? "old core" : "VGA core", checks, failures);
     return failures ? 1 : 0;
 }

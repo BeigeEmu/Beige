@@ -1431,6 +1431,14 @@ buffer_vertex(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t idx)
     emit_vertex(nv4, chid, c, &at);
 }
 
+/* Two texture coordinates packed as signed 16-bit integers */
+static void
+tex_2i(float *t, uint32_t data)
+{
+    t[0] = (float) (int16_t) data;
+    t[1] = (float) (int16_t) (data >> 16);
+}
+
 /* Immediate mode: the attribute methods set the current values; the
    position's last component sends the vertex */
 static void
@@ -1464,6 +1472,13 @@ immediate(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t mthd, uint32_t data)
         case 0xc34:
         case 0xc38:
             a->nrm[(mthd - 0xc30) >> 2] = f;
+            break;
+        case 0xc40: /* NRM_3I: 16-bit normalized x, y; z */
+            a->nrm[0] = (float) (int16_t) data / 32767.0f;
+            a->nrm[1] = (float) (int16_t) (data >> 16) / 32767.0f;
+            break;
+        case 0xc44:
+            a->nrm[2] = (float) (int16_t) data / 32767.0f;
             break;
         case 0xc50:
         case 0xc54:
@@ -1515,6 +1530,23 @@ immediate(nv4_t *nv4, int chid, nv10_cel_t *c, uint32_t mthd, uint32_t data)
         case 0xcd0:
         case 0xcd4:
             a->tex[1][(mthd - 0xcc8) >> 2] = f;
+            break;
+        /* TX0/TX1_2I, 4I: 16-bit integers, not normalized (ForceWare
+           53.04 to 66.94 draw a zoomed glDrawPixels with TX0_2I, in
+           texels of a RECT texture) */
+        case 0xc98:
+        case 0xcc0:
+            tex_2i(a->tex[mthd == 0xcc0], data);
+            a->tex[mthd == 0xcc0][2] = 0.0f;
+            a->tex[mthd == 0xcc0][3] = 1.0f;
+            break;
+        case 0xcb0:
+        case 0xcb4:
+            tex_2i(&a->tex[0][(mthd - 0xcb0) >> 1], data);
+            break;
+        case 0xcd8:
+        case 0xcdc:
+            tex_2i(&a->tex[1][(mthd - 0xcd8) >> 1], data);
             break;
         case 0xce0:
             a->fog = f;
