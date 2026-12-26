@@ -35,10 +35,19 @@ typedef struct agpgart_s {
        changed; the same value under every generation of one machine. */
     _Atomic(const uint8_t *) gart_end;
     mem_mapping_t aperture_mapping;
+    /* Beige: called when an aperture access walks an invalid GART
+       entry (valid bit clear, or pointing back into the aperture), for
+       chipsets that record it (the 82845's ERRSTS ITTEF). NULL: the
+       access simply reads all ones and drops writes, as before. */
+    void (*error_cb)(void *priv);
+    void *error_priv;
 } agpgart_t;
 
 extern void agpgart_set_aperture(agpgart_t *dev, uint32_t base, uint32_t size, int enable);
 extern void agpgart_set_gart(agpgart_t *dev, uint32_t base);
+/* Flush the graphics TLB: the cached table pointer is dropped, so the
+   next access re-derives it and re-reads entries (82845 GTLBEN). */
+extern void agpgart_flush_gtlb(agpgart_t *dev);
 /* The system memory address behind an address in an enabled AGP
    aperture, for devices that read guest memory in bulk: 1 and
    *ram_addr set, or 0 when <addr> is not in an aperture. */

@@ -15,7 +15,13 @@
  *          Row Boundary/Attribute, timing and controller mode registers are
  *          stored, the BIOS sizes the DIMMs from their SPD EEPROMs, and the
  *          special SDRAM command modes (DRC SMS) do not change what the
- *          processor reads.
+ *          processor reads. Of the error conditions, only an invalid
+ *          GART entry is detected (ERRSTS ITTEF, with PCISTS SSE when
+ *          ERRCMD and PCICMD SERRE enable it); there is no ECC, so the
+ *          ECC flags and ESMRAMC's E_SMERR never set. The memory-mapped
+ *          register space (3.4) is stored behind its BAR (14h), which
+ *          reads 0 until software programs it, as the datasheet's
+ *          invisible-by-default BAR does.
  *
  * Authors: Beige contributors.
  *
@@ -46,6 +52,9 @@ typedef struct i845_t {
     uint8_t    svid_lck;
     uint8_t    regs[256];
     uint8_t    mem_state[256];
+    uint8_t    mmio[0x40];    /* memory-mapped registers (3.4) */
+    uint32_t   mmio_base;
+    mem_mapping_t mmio_mapping;
     smram_t   *smram_low;  /* the A and B segments */
     smram_t   *smram_tseg; /* TSEG, at the top of memory */
     smram_t   *smram_hseg; /* the A and B segments at FEDA0000h */
@@ -171,9 +180,13 @@ i845_aperture_size(const i845_t *dev)
 {
     uint32_t size = 0x00400000;
 
+    /* APSIZE (3.5.29): only 111111b down to 000000b in steps are allowed,
+       4 MB to 256 MB; the size follows the run of 0 bits from bit 0, so an
+       unlisted combination still gives an aperture APBASE can align to. */
     for (int i = 0; i < 6; i++) {
-        if (!(dev->regs[0xb4] & (1 << i)))
-            size <<= 1;
+        if (dev->regs[0xb4] & (1 << i))
+            break;
+        size <<= 1;
     }
 
     return size;
@@ -211,6 +224,104 @@ i845_hole(uint8_t old_val, uint8_t new_val)
         mem_set_mem_state_both(0x00f00000, 0x00100000, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
 }
 
+/* Reserved configuration registers (3.1) read 0 here and ignore
+   writes. The datasheet says reads return a random value, but the
+   value; 0 is the stable choice software can rely on. */
+
+/* An invalid GART entry (ERRSTS ITTEF, 3.5.35): the flag sets regardless
+   of enables; PCISTS SSE (bit 14) records the SERR message when ERRCMD
+   ITTEF_SERR and PCICMD SERRE both enable it. There is no hub-interface
+   SERR message path to the ICH2 here, so SSE is the record of it. */
+static void
+i845_gart_error(void *priv)
+{
+    i845_t *dev = (i845_t *) priv;
+
+    if (!(dev->regs[0xc8] & 0x04)) {
+        dev->regs[0xc8] |= 0x04;
+        if ((dev->regs[0xca] & 0x04) && (dev->regs[0x05] & 0x01))
+            dev->regs[0x07] |= 0x40;
+        i845_log("i845: invalid GART entry, ERRSTS=%02X%02X\n", dev->regs[0xc9], dev->regs[0xc8]);
+    }
+}
+
+/* MDAP (MCHCFG bit 5, 3.5.34/4.1.1): with it set, the MDA memory range
+   B0000h-B7FFFh goes to the hub interface instead of AGP, and the MDA
+   I/O ports follow. Both targets are external in this bus model and
+   the adapter that owns the range decodes it either way, so MDAP is
+   stored and read back but changes no routing here. Forcing the range
+   external with mem_set_mem_state_both() was tried and disturbed the
+   VGA text display on the P4B, whose BIOS sets MDAP in normal
+   operation. */
+static void
+i845_mda(i845_t *dev)
+{
+    (void) dev;
+}
+
+/* The memory-mapped register space (3.4): DRAMWIDTH (2Ch) and the drive
+   strength registers (30h-34h), stored with their masks. Everything
+   else in the space is reserved and reads 0. */
+static uint8_t
+i845_mmio_readb(uint32_t addr, void *priv)
+{
+    const i845_t *dev = (i845_t *) priv;
+    const uint32_t off = addr & 0x0fff;
+
+    return (off < sizeof(dev->mmio)) ? dev->mmio[off] : 0x00;
+}
+
+static uint16_t
+i845_mmio_readw(uint32_t addr, void *priv)
+{
+    return i845_mmio_readb(addr, priv) | (i845_mmio_readb(addr + 1, priv) << 8);
+}
+
+static uint32_t
+i845_mmio_readl(uint32_t addr, void *priv)
+{
+    return i845_mmio_readw(addr, priv) | ((uint32_t) i845_mmio_readw(addr + 2, priv) << 16);
+}
+
+static void
+i845_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    i845_t        *dev = (i845_t *) priv;
+    const uint32_t off = addr & 0x0fff;
+
+    if (off == 0x2c)
+        dev->mmio[off] = val & 0x3f; /* DRAMWIDTH: rows 5:0 (3.4.1) */
+    else if ((off >= 0x30) && (off <= 0x33))
+        dev->mmio[off] = val & 0x77; /* strength: x16 and x8 fields (3.4.2-3.4.5) */
+    else if (off == 0x34)
+        dev->mmio[off] = val & 0x07; /* RCVENSTR (3.4.6) */
+}
+
+static void
+i845_mmio_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    i845_mmio_writeb(addr, val & 0xff, priv);
+    i845_mmio_writeb(addr + 1, val >> 8, priv);
+}
+
+static void
+i845_mmio_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    i845_mmio_writew(addr, val & 0xffff, priv);
+    i845_mmio_writew(addr + 2, val >> 16, priv);
+}
+
+static void
+i845_mmio_bar(i845_t *dev)
+{
+    dev->mmio_base &= 0xfffff000;
+    if (dev->mmio_base) {
+        mem_mapping_set_addr(&dev->mmio_mapping, dev->mmio_base, 0x1000);
+        mem_mapping_enable(&dev->mmio_mapping);
+    } else
+        mem_mapping_disable(&dev->mmio_mapping);
+}
+
 static void
 i845_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 {
@@ -227,7 +338,7 @@ i845_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             /* PCICMD: memory and bus master enables read 1; nothing else. */
             break;
         case 0x05:
-            regs[0x05] = val & 0x03; /* SERR enable, fast back-to-back (stored) */
+            regs[0x05] = val & 0x01; /* PCICMD: SERR enable (8) alone is writable (3.5.3) */
             break;
         case 0x07:
             /* PCISTS: SERR signalled (14), master abort (13), target abort
@@ -242,30 +353,75 @@ i845_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             regs[0x13] = val;
             i845_aperture(dev);
             break;
+        case 0x14:
+        case 0x15:
+        case 0x16:
+        case 0x17:
+            /* The memory-mapped register BAR (3.4) is invisible by
+               default: read-only 0, as on the board, so BIOS resource
+               allocation never sees it. Programming it is the strap
+               that makes it visible, emulated here by the SKPD magic
+               4D45h ('ME'); without it writes are ignored. Bits 11:0
+               read 0, a 4 KB space. */
+            if ((regs[0xde] != 0x45) || (regs[0xdf] != 0x4d))
+                break;
+            dev->mmio_base = (dev->mmio_base & ~(0xffu << ((addr - 0x14) * 8))) |
+                             ((uint32_t) val << ((addr - 0x14) * 8));
+            i845_mmio_bar(dev);
+            break;
         case 0x2c:
         case 0x2d:
         case 0x2e:
         case 0x2f:
-            /* SVID/SID: write once. */
-            if (!(dev->svid_lck & 0x80))
+            /* SVID/SID (3.5.11/12): each field is write-once on its own;
+               the lock lands with the field's high byte, so a dword write
+               to 2Ch still gets all four bytes in. */
+            if (!(dev->svid_lck & (addr < 0x2e ? 0x01 : 0x02)))
                 regs[addr] = val;
-            if (addr == 0x2f)
-                dev->svid_lck |= 0x80;
+            if (addr == 0x2d)
+                dev->svid_lck |= 0x01;
+            else if (addr == 0x2f)
+                dev->svid_lck |= 0x02;
             break;
         case 0x51:
             regs[0x51] = val & 0x02;
             i845_aperture(dev);
             break;
-        case 0x60 ... 0x67: /* DRB0-7 */
-        case 0x78 ... 0x7b: /* DRT */
-        case 0x7c ... 0x7e: /* DRC */
+        case 0x60 ... 0x65: /* DRB0-5 */
             regs[addr] = val;
+            if (addr == 0x65)
+                regs[0x66] = regs[0x67] = val; /* DRB6/7 must equal DRB5 (3.5.15) */
             break;
-        case 0x70 ... 0x73: /* DRA: two 3-bit fields */
+        case 0x66:
+        case 0x67:
+            break; /* DRB6/7 follow DRB5 */
+        case 0x70 ... 0x72: /* DRA0-2: two 3-bit fields */
             regs[addr] = val & 0x77;
             break;
+        case 0x73:
+            break; /* DRA3 must read 0000h (3.5.16) */
+        case 0x78: /* DRT (3.5.17): tRP, tRCD, tCL */
+            regs[0x78] = val & 0x35;
+            break;
+        case 0x79: /* DRT: tRAS */
+            regs[0x79] = val & 0x06;
+            break;
+        case 0x7a: /* DRT: idle timer */
+            regs[0x7a] = val & 0x07;
+            break;
+        case 0x7b: /* DRT: reserved */
+            break;
+        case 0x7c: /* DRC (3.5.18): SMS, RMS; DRAM type (1:0) is read-only 00, SDR */
+            regs[0x7c] = val & 0x70;
+            break;
+        case 0x7d: /* DRC: RMS */
+            regs[0x7d] = val & 0x07;
+            break;
+        case 0x7e: /* DRC: DDIM (active rows 27:24 must read 0000) */
+            regs[0x7e] = val & 0x30;
+            break;
         case 0x7f:
-            regs[0x7f] = val & 0x3f; /* DRC 31:30: revision 00 */
+            regs[0x7f] = val & 0x3f; /* DRC: active rows, dynamic powerdown, IC; revision 00 */
             break;
         case 0x90 ... 0x96:
             i845_pam(dev, addr, val);
@@ -283,6 +439,10 @@ i845_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 regs[0x9d] = (val & 0x78) | 0x02;
                 if (val & 0x10)
                     regs[0x9d] &= ~0x40;
+                /* D_OPEN and D_CLS together are forbidden and undefined
+                   (3.5.23); D_OPEN wins and D_CLS reads back 0. */
+                if (regs[0x9d] & 0x40)
+                    regs[0x9d] &= ~0x20;
             }
             i845_smram_phase1(dev);
             break;
@@ -301,7 +461,12 @@ i845_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             regs[0xa9] = val & 0x03;
             break;
         case 0xb0:
-            regs[0xb0] = val & 0x80; /* AGPCTRL: GTLB enable */
+            /* GTLBEN 1->0 flushes the GTLB (3.5.28). */
+            if ((regs[0xb0] & 0x80) && !(val & 0x80) && (dev->agpgart != NULL))
+                agpgart_flush_gtlb(dev->agpgart);
+            regs[0xb0] = val & 0x81; /* AGPCTRL (3.5.28): GTLB enable, 4x override */
+            /* The override makes AGPSTAT RATE read 001 (1x only). */
+            regs[0xa4] = (regs[0xa4] & ~0x07) | ((val & 0x01) ? 0x01 : 0x07);
             break;
         case 0xb4:
             regs[0xb4] = val & 0x3f;
@@ -325,26 +490,34 @@ i845_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             regs[0xc4] = val & 0xf0; /* TOM (stored: memory is decoded as fitted) */
             break;
         case 0xc5:
-            regs[0xc5] = val;
+            /* TOM (3.5.33) must be 0100h or more. */
+            regs[0xc5] = val ? val : 0x01;
             break;
         case 0xc6:
-            regs[0xc6] = val & 0x20; /* MCHCFG: MDA present (5) */
+            /* MCHCFG (3.5.34): MDA present (5), APICDIS (1); IOQD (2) is
+               read-only and reads 1, HA7# undriven for a 12-deep queue. */
+            regs[0xc6] = (val & 0x22) | 0x04;
+            i845_mda(dev);
             break;
         case 0xc7:
-            regs[0xc7] = val & 0x04; /* MCHCFG: system memory frequency (10) */
+            regs[0xc7] = val & 0x08; /* MCHCFG: system memory frequency (11) */
             break;
         case 0xc8:
         case 0xc9:
             regs[addr] &= ~val; /* ERRSTS: write 1 to clear */
             break;
-        case 0xca:
-        case 0xcb:
-        case 0xcc:
+        case 0xca: /* ERRCMD (3.5.36): bits 6:0 */
+            regs[0xca] = val & 0x7f;
+            break;
+        case 0xcb: /* ERRCMD: LCKERR (9) */
+            regs[0xcb] = val & 0x02;
+            break;
+        case 0xcc: /* SMICMD (3.5.37): ECC error enables */
+        case 0xce: /* SCICMD (3.5.38) */
+            regs[addr] = val & 0x03;
+            break;
         case 0xcd:
-        case 0xce:
         case 0xcf:
-            /* ERRCMD, SMICMD, SCICMD: stored (no errors are ever detected) */
-            regs[addr] = val;
             break;
         case 0xde:
         case 0xdf:
@@ -358,10 +531,16 @@ i845_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 static uint8_t
 i845_read(int func, int addr, UNUSED(int len), void *priv)
 {
-    const i845_t *dev = (i845_t *) priv;
+    i845_t *dev = (i845_t *) priv;
 
     if (func > 0)
         return 0xff;
+
+    if ((addr >= 0x14) && (addr <= 0x17)) {
+        if ((dev->regs[0xde] != 0x45) || (dev->regs[0xdf] != 0x4d))
+            return 0x00; /* BAR invisible without the SKPD magic */
+        return (dev->mmio_base >> ((addr - 0x14) * 8)) & 0xff;
+    }
 
     return dev->regs[addr];
 }
@@ -378,9 +557,17 @@ i845_reset(void *priv)
     dev->regs[0x97] = 0x00;
 
     i845_smram_phase0(dev);
-    dev->regs[0x9d] = 0x02;
+    /* D_LCK (3.5.23) is cleared by a full reset alone, and a full reset
+       rebuilds the device; this reset keeps the lock. */
+    dev->regs[0x9d] = 0x02 | (dev->regs[0x9d] & 0x10);
     dev->regs[0x9e] = 0x38;
     i845_smram_phase1(dev);
+
+    dev->regs[0x05] = 0x00; /* PCICMD SERR enable */
+    dev->regs[0x07] = 0x00; /* PCISTS error bits */
+    memset(&dev->regs[0x2c], 0x00, 4); /* SVID/SID and their locks */
+    dev->svid_lck = 0x00;
+    dev->regs[0xde] = dev->regs[0xdf] = 0x00; /* SKPD */
 
     memset(&dev->regs[0x60], 0x00, 8);
     memset(&dev->regs[0x70], 0x00, 4);
@@ -388,6 +575,7 @@ i845_reset(void *priv)
     dev->regs[0x79] = dev->regs[0x7a] = dev->regs[0x7b] = 0x00;
     memset(&dev->regs[0x7c], 0x00, 4);
     dev->regs[0x51] = 0x00;
+    dev->regs[0xa4] = 0x17; /* AGPSTAT RATE back to 1x/2x/4x */
     dev->regs[0xa8] = dev->regs[0xa9] = 0x00;
     dev->regs[0xb0] = 0x00;
     dev->regs[0xb4] = 0x00;
@@ -395,11 +583,16 @@ i845_reset(void *priv)
     dev->regs[0xbc] = dev->regs[0xbd] = 0x00;
     dev->regs[0xc4] = 0x00;
     dev->regs[0xc5] = 0x01; /* TOM 0100h: 16 MB */
-    dev->regs[0xc6] = dev->regs[0xc7] = 0x00;
+    dev->regs[0xc6] = 0x04; /* MCHCFG IOQD reads 1 */
+    dev->regs[0xc7] = 0x00;
     memset(&dev->regs[0xc8], 0x00, 8);
     dev->regs[0x10] = 0x08;
     dev->regs[0x11] = dev->regs[0x12] = dev->regs[0x13] = 0x00;
     i845_aperture(dev);
+    dev->mmio_base = 0x00000000; /* BAR invisible again (3.4) */
+    memset(dev->mmio, 0x00, sizeof(dev->mmio));
+    i845_mmio_bar(dev);
+    i845_mda(dev);
 }
 
 static void
@@ -433,7 +626,7 @@ i845_init(UNUSED(const device_t *info))
     regs[0x08] = 0x03; /* A3 stepping */
     regs[0x0b] = 0x06;
     regs[0x10] = 0x08;
-    regs[0x34] = 0xe4;
+    regs[0x34] = 0xe4; /* CAPPTR: 3.5.13 says E4h (CAPID); Table 8's A0h is a misprint */
     /* AGP capability: AGP 2.0, 1x/2x/4x, fast writes, sideband, 32 requests. */
     regs[0xa0] = 0x02;
     regs[0xa2] = 0x20;
@@ -454,10 +647,20 @@ i845_init(UNUSED(const device_t *info))
     cpu_cache_ext_enabled = 1;
     cpu_update_waitstates();
 
+    mem_mapping_add(&dev->mmio_mapping, 0, 0,
+                    i845_mmio_readb, i845_mmio_readw, i845_mmio_readl,
+                    i845_mmio_writeb, i845_mmio_writew, i845_mmio_writel,
+                    NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_disable(&dev->mmio_mapping);
+
     pci_add_card(PCI_ADD_NORTHBRIDGE, i845_read, i845_write, dev, &dev->pci_slot);
 
     device_add(&i845_agp_device);
     dev->agpgart = device_add(&agpgart_device);
+    if (dev->agpgart != NULL) {
+        dev->agpgart->error_cb   = i845_gart_error;
+        dev->agpgart->error_priv = dev;
+    }
 
     memset(dev->mem_state, 0xff, sizeof(dev->mem_state));
     for (uint8_t i = 0x90; i <= 0x96; i++)

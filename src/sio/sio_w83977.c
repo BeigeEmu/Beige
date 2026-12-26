@@ -881,16 +881,27 @@ w83977_write(uint16_t port, uint8_t val, void *priv)
                             }
                             if (valxor & 0x0c) {
                                 fdc_clear_flags(dev->fdc, FDC_FLAG_PS2 | FDC_FLAG_PS2_MCA);
-                                switch (val & 0x0c) {
-                                    default:
-                                        break;
-                                    case 0x00:
+                                /* W83627HF datasheet (Rev 2.0, p. 80): CRF0
+                                   bits 3-2 are 11 = AT, 01 = PS/2,
+                                   00 = Model 30 (DIR bit 7 keeps the AT
+                                   meaning), 10 = reserved. The ASUS P4B
+                                   BIOS writes 00h here, so mapping 00 to
+                                   PS/2 inverted the disk-change bit and
+                                   the BIOS never read the floppy. */
+                                if (dev->type == W83627HF) {
+                                    if ((val & 0x0c) == 0x04)
                                         fdc_set_flags(dev->fdc, FDC_FLAG_PS2);
-                                        break;
-                                    case 0x04:
-                                        fdc_set_flags(dev->fdc, FDC_FLAG_PS2_MCA);
-                                        break;
-                                }
+                                } else
+                                    switch (val & 0x0c) {
+                                        default:
+                                            break;
+                                        case 0x00:
+                                            fdc_set_flags(dev->fdc, FDC_FLAG_PS2);
+                                            break;
+                                        case 0x04:
+                                            fdc_set_flags(dev->fdc, FDC_FLAG_PS2_MCA);
+                                            break;
+                                    }
                             }
                             if (valxor & 0x10)
                                 fdc_set_swap(dev->fdc, (val & 0x10) >> 4);

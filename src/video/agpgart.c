@@ -89,6 +89,13 @@ agpgart_set_gart(agpgart_t *dev, uint32_t base)
     agpgart_gart_invalidate(dev);
 }
 
+void
+agpgart_flush_gtlb(agpgart_t *dev)
+{
+    agpgart_log("AGP GART: flush_gtlb()\n");
+    agpgart_gart_invalidate(dev);
+}
+
 /* Entries are re-read on every access, so a table the guest rewrites
    needs no flush here; only the memory map can move it. The table is
    taken only where every granule of it is the RAM array at that granule's
@@ -161,6 +168,14 @@ agpgart_remap(const agpgart_t *dev, uint32_t entry, uint32_t addr)
 }
 
 static uint32_t
+agpgart_translate_entry(agpgart_t *dev, uint32_t entry, uint32_t addr)
+{
+    if ((!(entry & 0x01)) && (dev->error_cb != NULL))
+        dev->error_cb(dev->error_priv);
+    return agpgart_remap(dev, entry, addr);
+}
+
+static uint32_t
 agpgart_translate(uint32_t addr, agpgart_t *dev)
 {
     const uint8_t *p;
@@ -183,19 +198,19 @@ agpgart_translate(uint32_t addr, agpgart_t *dev)
         p = atomic_load_explicit(&dev->gart_ptr, memory_order_relaxed);
         if ((p != NULL) && (((uintptr_t) p + off + 4) <= (uintptr_t) atomic_load_explicit(&dev->gart_end, memory_order_relaxed))) {
             entry = *(const uint32_t *) &(p[off]);
-            return agpgart_remap(dev, entry, addr);
+            return agpgart_translate_entry(dev, entry, addr);
         }
     } else if (is_cpu_thread) {
         agpgart_gart_recalc(dev);
         p = atomic_load_explicit(&dev->gart_ptr, memory_order_relaxed);
         if ((p != NULL) && (((uintptr_t) p + off + 4) <= (uintptr_t) atomic_load_explicit(&dev->gart_end, memory_order_relaxed))) {
             entry = *(const uint32_t *) &(p[off]);
-            return agpgart_remap(dev, entry, addr);
+            return agpgart_translate_entry(dev, entry, addr);
         }
     }
 
     entry = mem_readl_phys(dev->gart_base + off);
-    return agpgart_remap(dev, entry, addr);
+    return agpgart_translate_entry(dev, entry, addr);
 }
 
 /* Host pointer for len bytes at bus address addr, all inside one 4 KB page,
