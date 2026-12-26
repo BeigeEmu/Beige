@@ -1730,6 +1730,17 @@ sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t 
     }
 }
 
+/* The video window counts the lines the CRTC scans: in an interlaced mode
+   those of a field, half the picture's. SiS's Win9x drivers and the X.Org
+   driver halve the window's top, bottom and height there. Inferred: both
+   fields show the same video row, as none of them programs a second start
+   address or a step between the fields. */
+static int
+sis6306_overlay_row(const svga_t *svga, int y)
+{
+    return svga->interlace ? (y >> 1) : y;
+}
+
 /* The video window over a displayed line y: pixels are its width display
    pixels, line_addr the memory they come from. */
 static void
@@ -1737,6 +1748,7 @@ sis6306_overlay(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t line_
 {
     const sis6306_t *dev = (const sis6306_t *) svga->priv;
 
+    y = sis6306_overlay_row(svga, y);
     if (dev->chip == SIS_CHIP_6326)
         sis6326_overlay_line(svga, y, pixels, width, line_addr);
     else if (svga->bpp >= 15 ||
@@ -1753,6 +1765,7 @@ sis6306_overlay_on(const sis6306_t *dev, int y)
     const int ystart = (int) cr[0x84] | ((int) (cr[0x86] & 7) << 8);
     const int yend   = (int) cr[0x85] | ((int) ((cr[0x86] >> 4) & 7) << 8);
 
+    y = sis6306_overlay_row(&dev->svga, y);
     if (!(cr[0x98] & 2) || (y < ystart) || (y >= yend))
         return 0;
     return (dev->chip == SIS_CHIP_6326) ? !!(cr[0xa9] & 15) : ((cr[0xa9] & 15) == 15);
