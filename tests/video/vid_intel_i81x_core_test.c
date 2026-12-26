@@ -1286,6 +1286,64 @@ test_depths(void)
     }
 }
 
+/* A register written as the Biostar M6TSL's video BIOS does it: read and changed through A0000h (GR06 = 05h, GR11
+   the page, GR10 = 09h), then GR06, GR10 and GR11 put back. */
+static void
+bios_reg(uint32_t r, uint32_t v, uint32_t mask)
+{
+    const uint8_t  gr6  = gdc_in(0x06);
+    const uint8_t  gr10 = gdc_in(0x10);
+    const uint8_t  gr11 = gdc_in(0x11);
+    const uint32_t a    = 0xa0000 | (r & 0xffff);
+
+    gdc(0x06, 0x05);
+    gdc(0x11, r >> 16);
+    gdc(0x10, 0x09);
+    wr(a, (rd(a, 4) & ~mask) | v, 4);
+    gdc(0x06, gr6);
+    gdc(0x10, gr10);
+    gdc(0x11, gr11);
+}
+
+/* VESA mode 103h (800x600, 256 colours) as that BIOS leaves it: a VGA 16-colour mode by GR05 and AR10, the depth
+   in PIXCONF 19:16 alone, 50 x 16 bytes a line, GR10 = 05h and GR11 the 64 KB bank the program draws through.
+   Tiny Core Linux's X server showed stripes here while the A0000h window did not reach the registers. */
+static void
+test_bios_103(void)
+{
+    char what[80];
+    int  bad = 0;
+
+    BOTH(mode(800, 600, 8, 0));
+    BOTH(mmio(0x70008, 0));
+    BOTH(gdc(0x05, 0x00));
+    BOTH(attr(0x10, 0x01));
+    BOTH(crtc(0x13, 50));
+    BOTH(gdc(0x10, 0x05));
+    BOTH(bios_reg(0x70008, 0x00020000, 0x000f0000));
+    CHECK(mmio_in(0x70008) == 0x00020000, "PIXCONF is %08X", mmio_in(0x70008));
+    CHECK(gdc_in(0x10) == 0x05, "GR10 is %02X", gdc_in(0x10));
+    load_pal(0);
+    for (uint32_t i = 0; i < (800 * 600); i++) {
+        if (!(i & 0xffff))
+            BOTH(gdc(0x11, i >> 16));
+        wr(0xa0000 + (i & 0xffff), (uint8_t) ((i % 800) + (i / 800) * 7), 1);
+    }
+    run_frames(2);
+    strcpy(what, "VESA mode 103h as the BIOS sets it");
+    compare_old(what);
+    for (int y = 0; y < 600; y++)
+        for (int x = 0; x < 800; x++)
+            bad += pixel(x, y) != pal((uint8_t) (x + y * 7));
+    CHECK(!bad, "%s: %d pixels wrong", what, bad);
+    BOTH(gdc(0x10, 0x00));
+    BOTH(gdc(0x11, 0x00));
+    BOTH(gdc(0x05, 0x40));
+    BOTH(attr(0x10, 0x41));
+    BOTH(mode(800, 600, 8, 0));
+    run_frames(1);
+}
+
 /* The start and the timing. */
 static void
 test_timing(void)
@@ -1731,6 +1789,7 @@ main(int argc, char **argv)
         if (!legacy) {
             test_vga();
             test_depths();
+            test_bios_103();
             test_timing();
             test_cursor();
             test_overlay();
