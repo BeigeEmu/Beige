@@ -1421,6 +1421,7 @@ cdrom_drive_reset(cdrom_t *dev)
         dev->real_speed  = dev->speed;
     else
         dev->real_speed  = cdrom_get_speed(dev->type);
+    dev->disc_speed = 0; /* a new disc runs as fast as it goes */
 }
 
 static void
@@ -1834,10 +1835,9 @@ cdrom_dvdram_format_capacities(const cdrom_t *dev, uint8_t *b)
     return 20;
 }
 
-/* Returns the speed that should be used for transfer-rate calculations
-   given the currently inserted media. */
+/* The most the drive does with the disc in it, counted in that disc's own 1x. */
 int
-cdrom_get_active_speed(const cdrom_t *dev)
+cdrom_get_full_speed(const cdrom_t *dev)
 {
     const int speed = cdrom_get_disc_read_speed(dev);
 
@@ -1863,7 +1863,7 @@ cdrom_get_active_speed(const cdrom_t *dev)
         case CD_STATUS_HOLD:
             /* A CD-R or CD-RW the drive reads slower than a pressed CD. */
             if ((speed > 0) && (speed < cdrom_get_speed(dev->type)))
-                return MIN(dev->cur_speed, speed);
+                return speed;
             break;
         default:
             break;
@@ -1871,6 +1871,27 @@ cdrom_get_active_speed(const cdrom_t *dev)
     if (cdrom_get_speed(dev->type) == -1)
         return dev->speed;
     return cdrom_get_speed(dev->type);
+}
+
+/* Returns the speed that should be used for transfer-rate calculations
+   given the currently inserted media. */
+int
+cdrom_get_active_speed(const cdrom_t *dev)
+{
+    const int full = cdrom_get_full_speed(dev);
+
+    switch (dev->cd_status) {
+        case CD_STATUS_DVD:
+        case CD_STATUS_HDDVD:
+        case CD_STATUS_BLURAY:
+            return (dev->disc_speed > 0) ? MIN(dev->disc_speed, full) : full;
+        default:
+            break;
+    }
+
+    /* A CD-R or CD-RW the drive reads slower than a pressed CD. */
+    const int cd = (cdrom_get_speed(dev->type) == -1) ? dev->speed : cdrom_get_speed(dev->type);
+    return (full < cd) ? MIN(dev->cur_speed, full) : full;
 }
 
 int
@@ -2122,15 +2143,18 @@ cdrom_dpm_period(cdrom_t *dev, const int num)
 
     const double now  = cdrom_now_us();
     double       turn_us_1x;
+    int          speed = cdrom_get_active_speed(dev);
 
     if ((dev->cd_status == CD_STATUS_HDDVD) || (dev->cd_status == CD_STATUS_BLURAY))
         turn_us_1x = 74700.0;
     else if (dev->cd_status == CD_STATUS_DVD)
         turn_us_1x = 104000.0;
-    else
+    else {
         turn_us_1x = 260000.0;
+        speed      = dev->cur_speed;
+    }
 
-    const double turn_us = turn_us_1x / (double) dev->cur_speed;
+    const double turn_us = turn_us_1x / (double) MAX(speed, 1);
 
     /* Rotational latency (in us) to reach seek_lba from current head angle, plus extra turns for long seeks. */
     double seek = 0.0;

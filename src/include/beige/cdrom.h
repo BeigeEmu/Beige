@@ -288,7 +288,9 @@ typedef struct cdrom {
     uint8_t            dvd_speed;   /* user-selected DVD speed for generic 86B_DVD */
     uint8_t            hd_speed;    /* user-selected HD (HD DVD/BD) speed for generics */
     uint8_t            restricted_capacity; /* 1 = enforce media size limits (default) */
-    uint8_t            cur_speed;
+    uint8_t            cur_speed;   /* in CD speeds */
+    uint8_t            disc_speed;  /* the speed the host set for the DVD, HD DVD or Blu-ray disc in
+                                       the drive, counted in that disc's own 1x; 0 = as fast as it goes */
 
     void              *priv;
 
@@ -426,6 +428,7 @@ extern int             cdrom_is_caddy(const int type);
 extern int             cdrom_get_speed(const int type);
 extern int             cdrom_get_dvd_speed(const int type);
 extern int             cdrom_get_hd_speed(const int type);
+extern int             cdrom_get_full_speed(const cdrom_t *dev);
 extern int             cdrom_get_active_speed(const cdrom_t *dev);
 extern int             cdrom_get_inquiry_len(const int type);
 extern int             cdrom_has_dma(const int type);
