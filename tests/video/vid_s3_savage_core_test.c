@@ -148,7 +148,7 @@ rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int f
     rom->sz  = size;
     return 0;
 }
-FILE *nvr_fopen(char *str, char *mode) { (void) str; (void) mode; return NULL; }
+FILE *nvr_fopen(const char *str, const char *mode) { (void) str; (void) mode; return NULL; }
 FILE *plat_fopen(const char *path, const char *mode) { (void) path; (void) mode; return NULL; }
 
 /* PCI: INTA as the card raises and clears it. */

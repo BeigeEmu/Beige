@@ -1118,7 +1118,7 @@ scsi_device_t scsi_devices[SCSI_BUS_MAX][SCSI_ID_MAX];
 static char nvr_name[1024];
 
 char *
-nvr_path(char *str)
+nvr_path(const char *str)
 {
     /* Nowhere, so that no saved mode pages are read. */
     std::snprintf(nvr_name, sizeof(nvr_name), "86box-no-such-dir/%s", str);

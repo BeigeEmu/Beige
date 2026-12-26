@@ -38,6 +38,7 @@ extern "C" {
 #include <beige/machine.h>
 }
 
+#include "qt_defs.hpp"
 #include "qt_deviceconfig.hpp"
 
 static QString
@@ -191,7 +192,7 @@ MachineSearchDialog::MachineSearchDialog(QWidget *parent)
     for (auto *cb : { comboBoxType, comboBoxChipset, comboBoxProcessors, comboBoxVideo, comboBoxSound, comboBoxNet, comboBoxSCSI })
         connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MachineSearchDialog::updateResults);
     for (const auto &f : flagFilters)
-        connect(f.checkBox, &QCheckBox::stateChanged, this, &MachineSearchDialog::updateResults);
+        connect(f.checkBox, &QCheckBox::CHECK_STATE_CHANGED, this, &MachineSearchDialog::updateResults);
 
     resize(1280, 640);
 }

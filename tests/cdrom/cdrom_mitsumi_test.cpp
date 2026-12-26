@@ -461,7 +461,7 @@ void warning(const char *, ...) {}
 void fatal(const char *, ...) { std::abort(); }
 void pclog(const char *, ...) {}
 char *plat_get_string(int) { static char text[] = "image error"; return text; }
-char *nvr_path(char *path) { return path; }
+char *nvr_path(const char *path) { return const_cast<char *>(path); }
 FILE *plat_fopen(const char *path, const char *mode) { return std::fopen(path, mode); }
 FILE *plat_fopen64(const char *path, const char *mode) { return std::fopen(path, mode); }
 FILE *rom_fopen(const char *path, char *mode) { return std::fopen(path, mode); }

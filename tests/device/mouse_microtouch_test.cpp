@@ -76,7 +76,7 @@ device_get_config_int(const char *name)
 }
 
 FILE *
-nvr_fopen(char *str, char *mode)
+nvr_fopen(const char *str, const char *mode)
 {
     return fopen((nvr_dir / str).string().c_str(), mode);
 }

@@ -67,6 +67,7 @@
 #define EMU10K1_E8K_DEBUG_REGISTERS
 #endif
 
+#ifdef EMU10K1_E8K_DEBUG_REGISTERS
 static char *PORT_NAMES[][8] = {
     /* Data 0 ( 0x620/0x622) */
     {
@@ -129,6 +130,7 @@ static char *PORT_NAMES[][8] = {
         0,
     },
 };
+#endif
 
 enum {
     ENV_STOPPED = 0,
@@ -678,7 +680,8 @@ emu10k1_e8k_rv_set_preset(emu10k1_e8k_t *emu8k, int preset)
     }
 }
 
-static void
+/* Kept from the EMU8000 (snd_emu8k.c), whose init calls it; the EMU10K1 does not. */
+static UNUSED(void)
 emu10k1_e8k_rv_init(emu10k1_e8k_t *emu8k)
 {
     static const int comb[8]    = { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
@@ -3553,7 +3556,8 @@ emu10k1_e8k_update_chunk(emu10k1_e8k_t *emu8k, const int target)
  *   O <frame> <voice> addr loop_start loop_end cpf_pitch lfo1 lfo2 lfo1_delay lfo2_delay vol_l vol_r
  *   F <frame> <voice> q att oct_target oct_curr lp bp
  * Voice lines only for voices that sound or run their envelopes. */
-static void
+/* Kept from the EMU8000 (snd_emu8k.c), whose init calls it; the EMU10K1 does not. */
+static UNUSED(void)
 emu10k1_e8k_state_dump_open(emu10k1_e8k_t *emu8k)
 {
     const char *path = getenv("EMU10K1_E8K_STATE_DUMP");

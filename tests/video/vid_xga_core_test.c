@@ -176,7 +176,7 @@ uint8_t i2c_read(void *bus_handle, uint8_t addr) { (void) bus_handle; (void) add
 uint8_t i2c_write(void *bus_handle, uint8_t addr, uint8_t data) { (void) bus_handle; (void) addr; (void) data; return 0; }
 void i2c_stop(void *bus_handle, uint8_t addr) { (void) bus_handle; (void) addr; }
 uint8_t log2i(uint32_t i) { uint8_t r = 0; while (i >>= 1) r++; return r; }
-FILE *nvr_fopen(char *str, char *mode) { (void) str; (void) mode; return NULL; }
+FILE *nvr_fopen(const char *str, const char *mode) { (void) str; (void) mode; return NULL; }
 uint8_t rom_read(uint32_t addr, void *priv) { (void) addr; (void) priv; return 0xff; }
 uint64_t timer_freq = 1000000;
 void set_screen_size_monitor(int x, int y, monitor_t *monitor) { (void) x; (void) y; (void) monitor; }

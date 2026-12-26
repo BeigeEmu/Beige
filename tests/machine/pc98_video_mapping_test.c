@@ -160,7 +160,7 @@ rom_fopen(const char *path, char *mode)
     return f;
 }
 FILE *
-nvr_fopen(char *name, char *mode)
+nvr_fopen(const char *name, const char *mode)
 {
     (void) name;
     return mode[0] == 'w' ? tmpfile() : NULL;
