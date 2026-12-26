@@ -2360,7 +2360,6 @@ neomagic_core_timing(svga_t *svga)
 
     /* The VBIOS starts blanking at the last character shown in 102h-105h, 113h and 114h. */
     c->ext.spare_disp = 1;
-    c->ext.gfx_blink  = 1;
 
     if (panel) {
         /* The panel keeps its own frame: see neomagic_recalctimings(). */

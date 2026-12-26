@@ -293,8 +293,6 @@ typedef struct vgacore_t {
         int      font_rows;   /* text: the map goes by row: row r of character n is byte r * 256 + n; one map */
         int      ul_odd;      /* text: every odd colour is underlined and attribute bit 3 only picks the map */
         int      cur_steady;  /* the cursor does not blink */
-        int      gfx_blink;   /* graphics with AR10 bit 3: a pixel's bit 3 blinks where its plane 3 is set or left out by
-                                 AR12, and is 1 where it is clear, so mode Fh blinks (else: plane 3 comes and goes) */
         int      cur_xor;     /* ... and inverts the character's dots instead of filling them */
         int      xattr;       /* text: plane 3 holds a third byte for each character. 1: the dots it lights on the
                                  underline row, in place of the underline; 2: bit 7 underline, 6 reverse,

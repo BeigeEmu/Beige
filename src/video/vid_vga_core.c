@@ -137,7 +137,7 @@ typedef struct vgacore_priv_t {
     int        pair_ok;
     ser_ctx_t sx;
     uint8_t   ac_lut[16]; /* ac_lookup() of each 4-bit value */
-    uint8_t   acg_lut[16]; /* ... for graphics, after the attribute blink mask */
+    uint8_t   acg_lut[16]; /* ... for graphics, which may blink */
     int       acg_plain;   /* ... its low nibbles are the values themselves */
     int       vs_lo;      /* vertical retrace, in counter units (CR17 bit 2) */
     int       vs_hi;
@@ -1450,7 +1450,7 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
     const uint8_t *cr  = svga->crtc;
     int            ega = IS_EGA(c);
     int            row = c->row_scan;
-    uint8_t        vmask;
+    int            blink;
 
     x->row    = row;
     x->cshift = c->ext.dword ? 0 : (((cr[0x17] & 0x08) ? 1 : 0) + ((!ega && (cr[0x14] & 0x20)) ? 1 : 0));
@@ -1517,12 +1517,19 @@ ser_ctx_build(svga_t *svga, vgacore_t *c, vgacore_priv_t *p)
         x->mode = 2; /* interleaved (CGA 4-colour) */
     else
         x->mode = 3; /* planar */
-    vmask = ((ar[0x10] & 0x08) && !c->attr_blink_on) ? 7 : 15;
+    /* Graphics that blink (AR10 bit 3): a pixel's bit 3 blinks where its plane 3
+       is set or left out by AR12, and is 1 where it is clear. So the monochrome
+       mode Fh, which shows planes 0 and 2 only, blinks. As the old core, from
+       QBASIC's SCREEN 10 and the WYSIWYG add-on of Lotus 1-2-3 2.3; the same on
+       the EGA. A frame buffer of the card's own is past it, pixels of two bits
+       have no bit 3, and high colour doesn't blink (as the old core). */
+    blink        = (ar[0x10] & 0x08) && !c->ext.fb && !c->ext.pix2 && !c->ext.hicolor;
     p->acg_plain = 1;
     for (int v = 0; v < 16; v++) {
-        p->acg_lut[v] = p->ac_lut[v & vmask];
-        if (c->ext.gfx_blink && (ar[0x10] & 0x08))
+        if (blink)
             p->acg_lut[v] = ac_palette(svga, c, (v & ar[0x12] & 7) | (((~v & ar[0x12] & 8) || c->attr_blink_on) ? 8 : 0));
+        else
+            p->acg_lut[v] = p->ac_lut[v];
         if ((p->acg_lut[v] & 0x0f) != v)
             p->acg_plain = 0;
     }
