@@ -189,6 +189,11 @@ nv4_3d_tex_setup(nv4_t *nv4, nv4_3d_tex_t *t, uint32_t fmt, uint32_t filt, uint3
         t->min ^= 1;
     t->mag      = (filt >> 28) & 7;
     t->lod_bias = (float) (int8_t) (filt >> 16) / 8.0f;
+    /* The nearest level is the whole part of the level of detail; the rounding is left to the driver.
+       Inferred from the drivers: Direct3D (5.32, 21.83, 61.76) and OpenGL (61.76) add a bias of half
+       a level (04h) with the two filters that take one level, and none with the two that mix levels.
+       OpenGL in 5.32 and 21.83 sends no bias, so its levels change half a level late here. */
+    t->mip_round = 0.0f;
     t->on       = t->dma != 0;
 }
 
@@ -610,6 +615,9 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
        nearest level and 4 as point samples of two levels */
     if ((t->min == 4) || (t->min == 5))
         t->min ^= 1;
+    /* The GeForce's drivers send no bias with any filter, so the chip rounds to the nearest level
+       itself; the TNT does not (nv4_3d_tex_setup) */
+    t->mip_round = 0.5f;
     t->center = 1;
 
     if (t->layout == 1) {
@@ -1502,7 +1510,7 @@ nv4_sample(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, float u, floa
         case 3: /* mip nearest */
         case 5: /* linear, mip nearest */
             {
-                int l = nv4_f2i(lod + 0.5f);
+                int l = nv4_f2i(lod + t->mip_round);
 
                 if (l >= t->levels)
                     l = t->levels - 1;
@@ -1539,9 +1547,10 @@ rgba(uint32_t c)
     return r;
 }
 
-/* DX5 texture blend, as Direct3D defines it */
+/* DX5 texture blend, as Direct3D defines it. <mask>: the texel's mask bit,
+   for the two mask modes */
 static rgba_t
-nv4_texblend(int mode, rgba_t t, rgba_t d, int tex_alpha)
+nv4_texblend(int mode, rgba_t t, rgba_t d, int tex_alpha, int mask)
 {
     rgba_t o = d;
 
@@ -1569,14 +1578,14 @@ nv4_texblend(int mode, rgba_t t, rgba_t d, int tex_alpha)
             o.a = mul8(t.a, d.a);
             break;
         case 5: /* decal mask */
-            if (t.a & 0x80) {
+            if (mask) {
                 o.r = t.r;
                 o.g = t.g;
                 o.b = t.b;
             }
             break;
         case 6: /* modulate mask */
-            if (t.a & 0x80) {
+            if (mask) {
                 o.r = mul8(t.r, d.r);
                 o.g = mul8(t.g, d.g);
                 o.b = mul8(t.b, d.b);
@@ -2251,7 +2260,10 @@ nv4_3d_span(nv4_t *nv4, const nv4_3d_state_t *states, const nv4_3d_tri_t *tris, 
             }
             out = input;
         } else if (s->tex[0].on)
-            out = nv4_texblend(s->texblend, src[5], d, s->tex[0].fmt == 2 || s->tex[0].fmt == 4 || s->tex[0].fmt == 6 || s->tex[0].fmt == 1);
+            /* Y8 has no mask bit: NVIDIA's OpenGL driver (21.83) draws GLQuake's Y8 light maps with
+               decal mask, and expects every texel of them */
+            out = nv4_texblend(s->texblend, src[5], d, s->tex[0].fmt == 2 || s->tex[0].fmt == 4 || s->tex[0].fmt == 6 || s->tex[0].fmt == 1,
+                               (s->tex[0].fmt == 1) || (src[5].a & 0x80));
         else
             out = d;
 

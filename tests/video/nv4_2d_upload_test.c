@@ -118,21 +118,72 @@ main(void)
                     return 1;
                 }
     }
-    /* A mono pattern color in A16R5G6B5: alpha 0 leaves the pixel alone,
-       00ffh does not (OpenGL's color mask at 32 bpp) */
+    /* Mono pattern colors and their alpha. OpenGL's color mask at 32 bpp,
+       00ffffffh, is drawn: as A16R5G6B5 (the GeForce, alpha 00ffh) and, into
+       plain 32-bit words, as A8R8G8B8 (the TNT). The display driver's
+       transparent dashes have a background color without alpha, which
+       leaves the pixel alone. */
     {
-        nv4_draw_t d = { 0 };
+        static const struct {
+            int      pfmt, sfmt;
+            uint32_t c;
+            int      t;
+        } pc[] = {
+            { CF_A16R5G6B5, 0xa, 0x00ffffff, 0 }, { CF_A8R8G8B8, 0xd, 0x00ffffff, 0 }, { CF_A8R8G8B8, 0xd, 0x00000000, 1 },
+            { CF_A16R5G6B5, 0x5, 0x0000ffe0, 1 }, { CF_A16R5G6B5, 0x5, 0xffffffe0, 0 }, { CF_A8R8G8B8, 0x7, 0x00ffff00, 1 },
+            { CF_A8R8G8B8, 0x7, 0xffffff00, 0 },  { CF_A8R8G8B8, 0x1, 0x0000ff0b, 0 },  { CF_A8R8G8B8, 0x1, 0x0000000b, 1 },
+        };
 
-        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH1)   = 1 << 15; /* ROP3 */
-        NV4_GR(card, NV4_PGRAPH_ROP3)          = 0xca;
-        NV4_GR(card, NV4_PGRAPH_STORED_FMT)    = CF_A16R5G6B5 << 8;
-        NV4_GR(card, NV4_PGRAPH_PATT_COLOR0)   = 0;
-        NV4_GR(card, NV4_PGRAPH_PATT_COLOR1)   = 0x00ffffff;
-        NV4_GR(card, NV4_PGRAPH_BPIXEL)        = 0xaaaaaaaa;
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH1) = 1 << 15; /* ROP3 */
+        NV4_GR(card, NV4_PGRAPH_ROP3)        = 0xca;
         for (int i = 0; i < 6; i++)
             NV4_GR(card, NV4_PGRAPH_BLIMIT + i * 4) = 4095;
-        if (!nv4_draw_begin(card, &d, 0, 0) || !d.pat_t[0] || d.pat_t[1] || ((d.pat_c[1] & 0xffffff) != 0xffffff)) {
-            fprintf(stderr, "pattern alpha: %d %d %08x\n", d.pat_t[0], d.pat_t[1], d.pat_c[1]);
+        for (int k = 0; k < (int) (sizeof(pc) / sizeof(pc[0])); k++) {
+            nv4_draw_t d = { 0 };
+
+            NV4_GR(card, NV4_PGRAPH_STORED_FMT)  = pc[k].pfmt << 8;
+            NV4_GR(card, NV4_PGRAPH_BPIXEL)      = pc[k].sfmt * 0x111111;
+            NV4_GR(card, NV4_PGRAPH_PATT_COLOR0) = 0;
+            NV4_GR(card, NV4_PGRAPH_PATT_COLOR1) = pc[k].c;
+            if (!nv4_draw_begin(card, &d, 0, 0) || !d.pat_t[0] || (d.pat_t[1] != pc[k].t)
+                || ((pc[k].c == 0x00ffffff) && ((d.pat_c[1] & 0xffffff) != 0xffffff))) {
+                fprintf(stderr, "pattern alpha, case %d: %d %d %08x\n", k, d.pat_t[0], d.pat_t[1], d.pat_c[1]);
+                return 1;
+            }
+        }
+    }
+    /* A scaled image (SIFM) that starts half a texel before its source:
+       the start point is signed, so the first pixels show texel 0 and
+       not the last one */
+    {
+        static const uint8_t want[16] = { 10, 10, 10, 10, 10, 10, 20, 20, 20, 20, 30, 30, 30, 30, 40, 40 };
+        nv4_gr_chan_t        ch       = { 0 };
+
+        memset(vram, 0, sizeof(vram));
+        for (int i = 0; i < 4; i++)
+            vram[1024 + 3 + i] = 10 * (i + 1); /* the DMA page is 3 bytes up */
+        dma_test_limit = 4095;
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH1)  = 1 << 15; /* ROP3 */
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH2)  = CF_Y8 << 8;
+        NV4_GR(card, NV4_PGRAPH_CTX_SWITCH3)  = 1;
+        NV4_GR(card, NV4_PGRAPH_ROP3)         = 0x66;
+        NV4_GR(card, NV4_PGRAPH_BPIXEL)       = 0x11111111; /* 8 bpp */
+        NV4_GR(card, NV4_PGRAPH_BPITCH)       = 64;
+        NV4_GR(card, NV4_PGRAPH_UCLIPA_MAX)     = 64;
+        NV4_GR(card, NV4_PGRAPH_UCLIPA_MAX + 4) = 64;
+        ch.sifm_w       = 16;
+        ch.sifm_h       = 1;
+        ch.sifm_dudx    = 1 << 18;
+        ch.sifm_dvdy    = 1 << 20;
+        ch.sifm_in_size = 4 | (1 << 16);
+        ch.sifm_in_fmt  = 4 | (1 << 16);
+        ch.sifm_in_off  = 1024;
+        nv4_sifm_draw(card, &ch, 0x0000fff8);
+        if (memcmp(vram, want, sizeof(want))) {
+            fprintf(stderr, "scaled image, start -0.5:");
+            for (int i = 0; i < 16; i++)
+                fprintf(stderr, " %d", vram[i]);
+            fprintf(stderr, "\n");
             return 1;
         }
     }

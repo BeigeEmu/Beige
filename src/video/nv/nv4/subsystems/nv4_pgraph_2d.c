@@ -546,16 +546,21 @@ nv4_draw_begin_fill(nv4_t *nv4, nv4_draw_t *d, int oclip, int use_uclip, int fil
         d->pat_c[1]    = nv4_pack(nv4_color(GR(NV4_PGRAPH_PATT_COLOR1), pfmt), d->dst.fmt);
         /* A mono pattern color whose alpha is zero leaves its pixels
            alone: the display driver's transparent hatch brushes set
-           color 0 to 0 and the opaque ones give it full alpha. Into an
-           8-bit surface the alpha is bits 15:8 (the driver ORs 0xff00
-           into an index there). A16R5G6B5 has all of 31:16: OpenGL's
-           mask of a 32-bit surface's colours, 0x00ffffff under ROP CAh,
-           is drawn (it writes the colour and keeps the alpha). */
+           color 0 to 0, its transparent dashed lines to the background
+           color without alpha, and the opaque ones give it full alpha.
+           Into an 8-bit surface the alpha is bits 15:8 (the driver ORs
+           0xff00 into an index there). A16R5G6B5 has all of 31:16.
+           A surface of plain 32-bit words has no alpha: OpenGL's mask of
+           a 32-bit surface's colors, 0x00ffffff under ROP CAh, is drawn
+           there (it writes the color and keeps the alpha). 61.76 sends it
+           to such a surface on the TNT, as A8R8G8B8. */
         for (int i = 0; i < 2; i++) {
             uint32_t c = GR(NV4_PGRAPH_PATT_COLOR0 + i * 4);
 
-            if (d->dst.fmt == 1)
+            if (d->dst.fmt == 0x1)
                 d->pat_t[i] = !(c & 0xff00);
+            else if (d->dst.fmt == 0xd)
+                d->pat_t[i] = !c;
             else if (pfmt == CF_A16R5G6B5)
                 d->pat_t[i] = !(c >> 16);
             else
@@ -1773,9 +1778,10 @@ nv4_sifm_draw(nv4_t *nv4, nv4_gr_chan_t *ch, uint32_t point)
     int        cfmt = nv4_src_fmt(nv4);
     int        center = ((ch->sifm_in_fmt >> 16) & 0xff) == 1;
     int        foh    = (ch->sifm_in_fmt >> 24) == 1;
-    /* the point is 12.4; positions are 12.20 */
-    int64_t    u0 = (int64_t) (point & 0xffff) << 16;
-    int64_t    v0 = (int64_t) (point >> 16) << 16;
+    /* the point is 12.4 and signed: the GeForce 256's Windows 2000 driver (5.32) starts a smoothed
+       DirectDraw stretch a fraction of a texel before the source. Positions are 12.20 */
+    int64_t    u0 = (int64_t) (int16_t) point * 65536;
+    int64_t    v0 = (int64_t) (int16_t) (point >> 16) * 65536;
 
     if (!dma || !nv4_draw_begin(nv4, &d, 1, 1))
         return;

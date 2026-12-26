@@ -39,6 +39,7 @@
     X(void, glFogfv, (GLenum, const GLfloat *))                                                    \
     X(void, glGenTextures, (GLsizei, GLuint *))                                                    \
     X(void, glBindTexture, (GLenum, GLuint))                                                       \
+    X(void, glDeleteTextures, (GLsizei, const GLuint *))                                           \
     X(void, glTexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const GLvoid *)) \
     X(void, glTexParameteri, (GLenum, GLenum, GLint))                                              \
     X(void, glTexEnvi, (GLenum, GLenum, GLint))                                                    \
@@ -71,7 +72,7 @@ GLFUNCS
 
 static HDC     wdc, mdc;
 static HGLRC   rc_icd, rc_ref;
-static GLuint  tex[2][4];
+static GLuint  tex[2][4], simple[2];
 static DWORD  *buf_r;
 static BYTE   *raw;
 static int     quick, cur, stencil_ok;
@@ -258,10 +259,9 @@ g_texsimple(const char **why)
         255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 255, 255, 255, 0, 255, 0, 0, 0,
         128, 0, 0, 0, 128, 0, 0, 0, 128, 128, 128, 128, 64, 32, 16, 16, 32, 64, 200, 100, 50, 50, 100, 200
     };
-    GLuint id;
 
-    p_glGenTextures(1, &id);
-    p_glBindTexture(GL_TEXTURE_2D, id);
+    p_glGenTextures(1, &simple[cur]);
+    p_glBindTexture(GL_TEXTURE_2D, simple[cur]);
     p_glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 4, 4, 0, GL_RGB, GL_UNSIGNED_BYTE, t);
     p_glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -523,6 +523,23 @@ log_formats(void)
     }
 }
 
+/* Delete the side's textures and its context. NVIDIA's RIVA 128 driver 3.37 hangs at the
+   program's end when textures are left and the card has no AGP memory: it frees them with its
+   heap's lock held, and freeing takes that lock again. */
+static void
+release(int side, HDC dc, HGLRC rc)
+{
+    if (!rc)
+        return;
+    if (p_wglMakeCurrent(dc, rc)) {
+        p_glDeleteTextures(4, tex[side]);
+        p_glDeleteTextures(1, &simple[side]);
+        p_glFinish();
+    }
+    p_wglMakeCurrent(NULL, NULL);
+    p_wglDeleteContext(rc);
+}
+
 void __stdcall
 entry(void)
 {
@@ -647,5 +664,7 @@ entry(void)
 done:
     p_wglMakeCurrent(NULL, NULL);
     ct_close();
+    release(0, wdc, rc_icd);
+    release(1, mdc, rc_ref);
     ExitProcess(ct_nfail ? 1 : 0);
 }
