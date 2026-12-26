@@ -6233,8 +6233,6 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                     svga->hdisp /= 3;
                     if (!s3_trio_mode12(s3))
                         svga->dots_per_clock /= 3;
-                    else if (svga->crtc[0x43] & 0x80) /* a line still takes its character clocks of 8 or 16 DCLKs */
-                        svga->clock *= 2.0;
                     break;
 
                 default:
@@ -6325,19 +6323,19 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                     svga->dots_per_clock >>= 2;
                     break;
                 case S3_VISION868:
-                    /* HCTR x2 (CR43 bit 7) has already doubled dots_per_clock but not
-                       hdisp, so undo that doubling too, or the blanking (and overscan)
-                       widths come out twice as large as the active display. */
+                    /* Two bytes a DCLK, as at 15/16 bpp. */
                     switch (s3->ramdac_type) {
                         case ATT498: /*AT&T 498 RAMDAC*/
                             if (svga->getclock == icd2061_getclock) { /*ICD2061 clock chip*/
                                 svga->hdisp >>= 2;
-                                svga->dots_per_clock >>= (svga->dots_per_clock == 16) ? 2 : 1;
+                                svga->dots_per_clock >>= 2;
+                                svga->clock /= 2.0;
                             }
                             break;
                         case S3_SDAC: /*S3 SDAC/GENDAC RAMDAC with its clock chip*/
                             svga->hdisp >>= 2;
-                            svga->dots_per_clock >>= (svga->dots_per_clock == 16) ? 2 : 1;
+                            svga->dots_per_clock >>= 2;
+                            svga->clock /= 2.0;
                             break;
                         default:
                             break;
@@ -6395,13 +6393,46 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
     }
 }
 
+/* CR43 bit 7 doubles the horizontal counts (CR00 to CR05) on the 928, the 801/805 and later, in every
+   mode: a character clock is 16 DCLKs instead of 8. CR33 bit 5 only picks the blanking, and the streams
+   processor is no exception (documented for the 928, 864, 964, Trio32/64 and Trio64V+; the 868, 968 and
+   Trio64V2 are described by their changes from those, and this is not among them). */
+static int
+s3_hctr_x2(const s3_t *s3)
+{
+    return (s3->chip >= S3_86C928) && (s3->svga.crtc[0x43] & 0x80);
+}
+
+/* The 928 with a Bt485: s3_enh_pixels()'s table already counts the modes of ELSA's BIOS that set CR43 bit 7
+   and CR33 bit 5 (101h, 103h, 112h) with the doubling. */
+static int
+s3_bt485_928(const s3_t *s3)
+{
+    return (s3->chip == S3_86C928) && (s3->ramdac_type == BT48X);
+}
+
+/* The enhanced modes that BIOSes run with CR43 bit 7 (mostly 112h), where s3_enh_pixels() gives the
+   doubled line its time itself. */
+static int
+s3_enh_x2_timed(const s3_t *s3)
+{
+    const int bpp = s3->svga.bpp;
+
+    if (s3_bt485_928(s3))
+        return 1;
+    if (s3->chip > S3_86C805I)
+        return 0;
+    if (bpp == 24) /* not the PC-9821Ap2's 928, nor the 928 PCI boards with an AV9194 */
+        return (s3->chip >= S3_86C801) || ((s3->chip == S3_86C928PCI) && (s3->svga.getclock == icd2061_getclock));
+    return (bpp > 8) && (s3->chip != S3_86C805I);
+}
+
 static void
 s3_recalctimings(svga_t *svga)
 {
     s3_t *s3 = (s3_t *) svga->priv;
     int clk_sel = (svga->miscout >> 2) & 3;
     int enhanced_8bpp_modes = 0x00;
-    int twice               = 0;
 
     svga->hdisp = svga->hdisp_old;
 
@@ -6409,21 +6440,17 @@ s3_recalctimings(svga_t *svga)
         /* In this mode, the dots per clock are always 8 or 16, never 9 or 18. */
         if (!svga->scrblank && svga->attr_palette_enable)
             svga->dots_per_clock = (svga->seqregs[1] & 8) ? 16 : 8;
-        /* Beige: CR43 bit 7 doubles the horizontal parameters here too (the ELSA 928's 800x600x16 and
-           Windows' 1024x768x16); s3_enh_pixels() makes up for it itself in the enhanced modes. */
-        if (!svga->scrblank && svga->attr_palette_enable && (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) &&
-            !(svga->crtc[0x3a] & 0x10)) {
+    }
+    /* Beige: CR43 bit 7, the line's length in time too (the dot clock stays the clock chip's). */
+    if (s3_hctr_x2(s3)) {
+        const int enh = svga->crtc[0x3a] & 0x10;
+
+        if (!(enh && s3_bt485_928(s3) && (svga->crtc[0x33] & 0x20))) {
             svga->dots_per_clock <<= 1;
             svga->hdisp <<= 1;
-            twice = 1;
         }
-    } else {
-        if (!svga->scrblank && svga->attr_palette_enable && (svga->crtc[0x43] & 0x80)) {
-            /* TODO: In case of bug reports, disable 9-dots-wide character clocks in graphics modes. */
-            svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
-            /* CR43 bit 7 doubles all the horizontal parameters, the display width too. */
-            svga->hdisp <<= 1;
-        }
+        if (!(enh && s3_enh_x2_timed(s3)))
+            svga->char_width <<= 1;
     }
 
     svga->memaddr_latch |= (s3_ma_ext(s3) << 16);
@@ -6493,8 +6520,6 @@ s3_recalctimings(svga_t *svga)
      * fallback while a mode change selects such an input. */
     if (dot_clock > 0.0)
         svga->clock = (cpuclock * (double) (1ULL << 32)) / dot_clock;
-    if (twice) /* 16 dots a character: the line takes twice as long */
-        svga->clock *= 2.0;
     if (s3_dclk_div2(s3))
         svga->clock *= 2.0;
 
@@ -6608,11 +6633,6 @@ s3_trio64v_recalctimings(svga_t *svga)
     int   clk_sel             = (svga->miscout >> 2) & 3;
     int   enhanced_8bpp_modes = 0;
 
-    if (!svga->scrblank && svga->attr_palette_enable && (svga->crtc[0x43] & 0x80)) {
-        /* TODO: In case of bug reports, disable 9-dots-wide character clocks in graphics modes. */
-        svga->dots_per_clock = ((svga->seqregs[1] & 1) ? 16 : 18);
-    }
-
     if ((svga->crtc[0x33] & 0x20) ||((svga->crtc[0x67] & 0xc) == 0xc)) {
         /* In this mode, the dots per clock are always 8 or 16, never 9 or 18. */
         if (!svga->scrblank && svga->attr_palette_enable)
@@ -6620,6 +6640,12 @@ s3_trio64v_recalctimings(svga_t *svga)
     }
 
     svga->hdisp = svga->hdisp_old;
+    if (s3_hctr_x2(s3)) {
+        /* Beige: CR43 bit 7, the line's length in time too. */
+        svga->dots_per_clock <<= 1;
+        svga->hdisp <<= 1;
+        svga->char_width <<= 1;
+    }
     if (svga->crtc[0x5d] & 0x01)
         svga->htotal |= 0x100;
     if (svga->crtc[0x5d] & 0x02) {
@@ -6738,12 +6764,9 @@ s3_trio64v_recalctimings(svga_t *svga)
                 case 24:
                     svga->render = svga_render_24bpp_highres;
                     if (s3_trio_mode12(s3)) {
-                        /* Three DCLKs a pixel; CR43 bit 7 doubles the counts (ELSA's 112h). The
-                           line still takes its character clocks of 8 or 16 DCLKs. */
+                        /* Three DCLKs a pixel; CR43 bit 7 doubles the counts (ELSA's 112h). */
                         svga->hdisp          = (svga->hdisp_time * ((svga->crtc[0x43] & 0x80) ? 16 : 8)) / 3;
                         svga->dots_per_clock = (svga->crtc[0x43] & 0x80) ? 16 : 8;
-                        if (svga->crtc[0x43] & 0x80)
-                            svga->clock *= 2.0;
                         break;
                     }
                     svga->hdisp /= 3;
@@ -6908,7 +6931,7 @@ s3_core_format(s3_t *s3, double dclk, int clk_sel)
     /* CR43 bit 7 doubles the horizontal counts; CR33 bit 5 only picks the blanking and has no part in
        it (the books). s3_enh_pixels()'s table counts the ELSA 928's 640x480x256, which sets both,
        without the doubling and makes up for it. */
-    const int    dbl   = (s3->chip >= S3_86C928) && (svga->crtc[0x43] & 0x80) && !(enh && mux && (svga->crtc[0x33] & 0x20));
+    const int    dbl   = s3_hctr_x2(s3) && !(enh && s3_bt485_928(s3) && (svga->crtc[0x33] & 0x20));
     const int    base  = dbl ? 16 : 8;
     int          hd    = svga->crtc[0x01] + 1;
     const int    sv_hdisp = svga->hdisp;
@@ -6941,10 +6964,11 @@ s3_core_format(s3_t *s3, double dclk, int clk_sel)
            a pixel); a period, like k below. */
         double kdac = (svga->clock > 0.0) ? svga->clock : 1.0;
 
-        /* The 868 at 15/16 bpp: two pixels' bytes a DCLK, as the old code's s3_enh_pixels()
+        /* The 868 at 15/16 and 32 bpp: two bytes a DCLK, as the old code's s3_enh_pixels()
            (SDAC, and the ATT498 with the ICD2061) has it; s3_dac_and_width() knows only the 864's
-           CR67. */
-        if ((s3->chip == S3_VISION868) && ((svga->bpp == 15) || (svga->bpp == 16)))
+           CR67. (Its BIOSes run 110h at 16 bpp and 112h at 32 bpp with the same counts, CR43 bit 7 set
+           for the second and the clock doubled: both are 60 Hz only this way.) */
+        if ((s3->chip == S3_VISION868) && ((svga->bpp == 15) || (svga->bpp == 16) || (svga->bpp == 32)))
             kdac /= 2.0;
 
         svga->hdisp          = hd * base;
@@ -6956,6 +6980,8 @@ s3_core_format(s3_t *s3, double dclk, int clk_sel)
                code's table. */
             p = (double) svga->hdisp / (double) hd; /* pixels a character clock */
             k = svga->clock;                        /* the pixel's period in DCLKs */
+            if (dbl && !s3_bt485_928(s3))
+                k *= 2.0; /* CR43 bit 7: the character lasts twice as long */
             /* The table cuts 800x600's 832 dots to 800 on the 968 with the RGB528 and TVP3026
                (the BIOS's two extra characters): keep the dots a character, display two fewer. */
             if (!s3_core_pow2(p / 8.0) && (svga->dots_per_clock >= 8) && s3_core_pow2(svga->dots_per_clock / 8.0) &&
@@ -7107,9 +7133,9 @@ s3_core_timing(svga_t *svga)
             c->hblank_end_mask = 0x7f;
         } else if ((s3->chip >= S3_VISION964) && (cr[0x5d] & 0x08)) {
             /* The 864/868 and 964/968: "EHB+64", the BLANK pulse 64 DCLKs longer (864 and 964
-               books p.17-9; there is no bit 6 of the end). A character is 8 DCLKs, 16 with
-               CR43 bit 7. */
-            c->ext.hblank_more = (cr[0x43] & 0x80) ? 4 : 8;
+               books p.17-9; there is no bit 6 of the end). A character clock is 8 DCLKs, 16 with
+               CR43 bit 7, and is shown as hmul characters. */
+            c->ext.hblank_more = ((cr[0x43] & 0x80) ? 4 : 8) * s3->fmt.hmul;
         }
         if (cr[0x5e] & 0x01)
             c->vtotal += 0x400 * vmul;
@@ -7177,6 +7203,14 @@ s3_core_timing(svga_t *svga)
         c->dots         = 8;
         svga->bpp       = s3->fmt.bpp;
         c->hdispend     = (s3->streams.pri_w + 8) >> 3;
+        if (s3_hctr_x2(s3)) {
+            /* CR43 bit 7: the raster's counts doubled here, for the window's width is in pixels whatever
+               it says. (The blanking is worked out from the window.) */
+            c->htotal <<= 1;
+            c->hsync_start <<= 1;
+            c->hsync_end <<= 1;
+            c->skew <<= 1;
+        }
         if ((s3->streams.pri_h > 0) && (s3->streams.pri_h < c->vdispend))
             c->vdispend = s3->streams.pri_h;
     }

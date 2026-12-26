@@ -2007,6 +2007,94 @@ test_reset(void)
     }
 }
 
+/* CR43 bit 7 doubles the horizontal counts in every mode: the raster and the picture are those of the plain mode with
+   counts twice as large. */
+static void
+test_double(void)
+{
+    static const tm_t half = { "640x480 halved", 40, 41, 47, 50, 480, 490, 492, 525, 25175000.0 };
+    static const tm_t low  = { "320x480 halved", 20, 21, 23, 25, 480, 490, 492, 525, 25175000.0 };
+    static const tm_t low1 = { "320x480", 40, 42, 46, 50, 480, 490, 492, 525, 25175000.0 };
+    vgacore_t        *c    = core();
+    int               m = 0, n = 0, r = 0;
+    char              what[96];
+
+#define LINE    line_ticks()
+#define OLDLINE ((double) twin->svga.dispontime + (double) twin->svga.dispofftime)
+    pll_for(m640.hz, &m, &n, &r);
+    for (int b = 0; b < 2; b++) {
+        BOTH(crtc(0x33, b << 5));
+        /* The enhanced modes; the last with the streams processor on and a window as wide as the screen. */
+        for (int i = 0; i < 5; i++) {
+            static const int cr67[5] = { 0x00, 0x50, 0xd0, 0x20, 0xdc };
+            static const int bpps[5] = { 8, 16, 32, 15, 32 };
+            const int        k       = (i == 3) ? 2 : 1;
+            const int        off     = 640 * bytes_of(bpps[i]) / 8;
+
+            if ((i == 3) && s4())
+                continue;
+            snprintf(what, sizeof(what), "CR43 bit 7, CR33 = %02x, CR67 = %02x", b << 5, cr67[i]);
+            BOTH(set_mode(&half, k, cr67[i], off, 0));
+            BOTH(crtc(0x43, 0x80));
+            if (i == 4)
+                BOTH(mm(0x81f4, (639u << 16) | 480));
+            run_frames(2);
+            compare_old(what, book_line(800, pll_hz(m, n, r)));
+            CHECK(c->act_w == 640, "%s: %d wide", what, c->act_w);
+            picture(bpps[i], 0, (uint32_t) off * 8, 640, 480, 1, what);
+            BOTH(crtc(0x67, 0x00));
+        }
+        /* The VGA's own modes: 256 colours at two dots a pixel (as mode 13h), 16 colours, those at half the dot clock
+           (SR01 bit 3), and text at 8 and 9 dots. A character clock is 16, 16, 32, 16 and 18 dots. */
+        for (int m = 0; m < 5; m++) {
+            static const char *const name[5] = { "256 colours", "16 colours", "16 colours, SR01 bit 3", "text, 8 dots", "text, 9 dots" };
+            const int                div     = (m == 2) ? 2 : 1;
+            const int                dots    = (m == 4) ? 9 : 8;
+            const int                w       = 80 * dots;
+            uint32_t                *ref     = malloc((size_t) w * 480 * 4);
+            double                   line    = 0.0;
+
+            for (int dbl = 0; dbl < 2; dbl++) {
+                int bad = 0;
+
+                snprintf(what, sizeof(what), "%s, CR33 = %02x, CR43 = %02x", name[m], b << 5, dbl << 7);
+                BOTH(set_mode((m == 2) ? (dbl ? &low : &low1) : (dbl ? &half : &m640), 1, 0x00, 40 / div, 0));
+                BOTH(crtc(0x43, dbl << 7));
+                BOTH(crtc(0x3a, 0x00));
+                BOTH(crtc(0x31, 0x00));
+                BOTH(seq(1, ((m == 4) ? 0x00 : 0x01) | ((m == 2) ? 0x08 : 0x00)));
+                BOTH(gdc(5, (m == 0) ? 0x40 : ((m >= 3) ? 0x10 : 0x00)));
+                BOTH(gdc(6, (m >= 3) ? 0x0e : 0x05));
+                BOTH(attr(0x10, (m == 0) ? 0x41 : ((m >= 3) ? 0x00 : 0x01)));
+                BOTH(crtc(0x09, (m >= 3) ? 0x4f : 0x40));
+                BOTH(crtc(0x14, (m == 0) ? 0x40 : 0x00));
+                BOTH(crtc(0x17, (m >= 3) ? 0xa3 : 0xe3));
+                BOTH(crtc(0x0a, 0x20));
+                run_frames(2);
+                CHECK(c->act_w == w, "%s: %d wide, not %d", what, c->act_w, w);
+                CHECK(twin->svga.hdisp == w, "%s: the old code %d wide, not %d", what, twin->svga.hdisp, w);
+                if (!dbl)
+                    line = LINE;
+                CHECK(fabs(LINE - line) <= (line * 0.002), "%s: line period %.0f, not %.0f", what, LINE, line);
+                CHECK(fabs(OLDLINE - line) <= (line * 0.002), "%s: the old code's line period is %.3f of it", what, OLDLINE / line);
+                for (int y = 0; y < 480; y++)
+                    for (int x = 0; x < w; x++) {
+                        if (!dbl)
+                            ref[y * w + x] = pixel(x, y);
+                        else if ((pixel(x, y) != ref[y * w + x]) && !bad++)
+                            CHECK(0, "%s at %d,%d: %06x not %06x", what, x, y, pixel(x, y), ref[y * w + x]);
+                    }
+                checks++;
+            }
+            free(ref);
+        }
+        BOTH(seq(1, 0x01); gdc(5, 0x40); gdc(6, 0x05); attr(0x10, 0x41); crtc(0x0a, 0x00));
+    }
+#undef LINE
+#undef OLDLINE
+    BOTH(crtc(0x33, 0x00); crtc(0x43, 0x00));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2048,6 +2136,7 @@ main(int argc, char **argv)
             fill_vram();
             test_bios_modes();
             test_two_clocks();
+            test_double();
             test_psidf();
             test_start();
             test_overflow();
