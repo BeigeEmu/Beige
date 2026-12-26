@@ -464,7 +464,7 @@ asc88_init(const device_t *info)
     params.default_content = dev->eeprom_default;
     params.filename        = filename;
     snprintf(filename, sizeof(filename), "asc88_%05X.nvr", dev->base >> 4);
-    dev->eeprom = device_add_inst_params(&nmc93cxx_device, 1, &params);
+    dev->eeprom = device_add_inst_params(&nmc93cxx_device, device_get_instance(), &params);
 
     ncr->irq                       = -1;
     ncr->priv                      = dev;
