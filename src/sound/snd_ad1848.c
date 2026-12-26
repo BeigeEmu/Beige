@@ -1663,6 +1663,21 @@ ad1848_filter_line_in(int channel, double *buffer, void *priv)
         *buffer = (((*buffer) * ad1848_vols_5bits_aux_gain[reg & 0x1f]) / 65536.0) * ad1848_output_gain(ad1848, channel);
 }
 
+/* Beige: the microphone's gain ahead of the ADC's input selector: 20 dB (10x)
+   with LMGE/RMGE (I0/I1 bit 5) set, else 0 dB. AD1848K, CS4231A, CS4232 and
+   CS4236 data sheets, and the YMF715E's registers alike. The
+   CS4236B and later have it in MODES 1 and 2 only ("no function in MODE 3");
+   AMD's InterWave has a plain read/write bit there. */
+int
+ad1848_mic_boost(const ad1848_t *ad1848, int channel)
+{
+    if (ad1848->type == AD1848_TYPE_INTERWAVE)
+        return 1;
+    if ((ad1848->type >= AD1848_TYPE_CS4236B) && ((ad1848->regs[12] & 0x60) == 0x60))
+        return 1;
+    return (ad1848->regs[channel ? 1 : 0] & 0x20) ? 10 : 1;
+}
+
 /* Beige: what the emulated line/CD inputs (sound_in_get_ain()) put on an ADC
    input -- 0 the LINE pins (LSS 00, and I18/I19's input-mixer path), 1 AUX1
    (LSS 01) -- for sample c of their blocks (c even left, odd right). A card
@@ -1792,7 +1807,7 @@ ad1848_capture_split(ad1848_t *ad1848, const int16_t *host, const int16_t *line,
         int32_t mic = host ? ((int32_t) host[2*frame] + host[2*frame+1]) / 2 : 0;
         for (unsigned ch = 0; ch < 2; ch++) {
             unsigned sel = ad1848->regs[ch] & 0xc0;
-            double value = sel == 0x80 ? mic : (sel == 0 && line ? line[2*frame+ch] : 0);
+            double value = sel == 0x80 ? mic * ad1848_mic_boost(ad1848, ch) : (sel == 0 && line ? line[2*frame+ch] : 0);
             if (ad1848->record_aa_active_mic)
                 value = ad1848_record_aa_step(ad1848, ch, value);
             value *= gain[ch];

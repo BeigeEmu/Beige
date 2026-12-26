@@ -553,23 +553,28 @@ ac97_ich_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     po->pos = 0;
 }
 
+/* Beige: the CD input: the codec's CD volume (12h), then the master volume (02h):
+   in the AC'97 mixer every analog input is summed ahead of the master. */
 static void
 ac97_ich_filter_cd_audio(int channel, double *buffer, void *priv)
 {
     const ac97_ich_t *dev    = (ac97_ich_t *) priv;
     const double      volume = channel ? dev->cd_vol_r : dev->cd_vol_l;
+    const double      master = channel ? dev->master_vol_r : dev->master_vol_l;
 
-    *buffer = ((*buffer) * volume) / 65536.0;
+    *buffer = (((*buffer) * volume) / 65536.0) * (master / 32767.0);
 }
 
-/* Beige: the line input, as the CD input: the codec's Line In volume (10h). */
+/* Beige: the line input, as the CD input: the codec's Line In volume (10h),
+   then the master volume. */
 static void
 ac97_ich_filter_line_in(int channel, double *buffer, void *priv)
 {
     const ac97_ich_t *dev    = (ac97_ich_t *) priv;
     const double      volume = channel ? dev->line_vol_r : dev->line_vol_l;
+    const double      master = channel ? dev->master_vol_r : dev->master_vol_l;
 
-    *buffer = ((*buffer) * volume) / 65536.0;
+    *buffer = (((*buffer) * volume) / 65536.0) * (master / 32767.0);
 }
 
 /* Volumes and rates from the codec's registers. */

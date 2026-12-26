@@ -63,8 +63,11 @@ stg_ramdac_set_bpp(svga_t *svga, stg_ramdac_t *ramdac)
             case 6:
                 svga->bpp = 16;
                 break;
-            case 4:
-            case 9:
+            case 4: /* Beige: 24-bit colour, a pixel every two clocks of the 16-bit port (STG1703 datasheet, index 3:
+                       110 MHz in, 55 MHz out), so four bytes a pixel */
+                svga->bpp = 32;
+                break;
+            case 9: /* double 24-bit: two pixels in three clocks */
                 svga->bpp = 24;
                 break;
         }

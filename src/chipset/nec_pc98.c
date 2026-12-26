@@ -1296,7 +1296,7 @@ nec_pc98_close(void *priv)
 {
     nec_pc98_t *d = (nec_pc98_t *) priv;
 
-    free(d->sound_bios.rom);
+    rom_free(&d->sound_bios);
     free(d->ipl);
     free(d->firmware_banks);
     free(d->shadow_ram);

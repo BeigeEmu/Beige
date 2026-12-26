@@ -1030,7 +1030,9 @@ wd76c10_ser_par_cs_recalc(wd76c10_t *dev)
             dev->lpt_base = LPT2_ADDR;
             break;
     }
-    io_sethandler(dev->lpt_base, 0x0008, wd76c30_read, NULL, NULL, wd76c30_write, NULL, NULL, dev);
+    /* Beige: with the parallel port off, not on 0000h-0007h, the DMA controller's. */
+    if (dev->lpt_base != 0x0000)
+        io_sethandler(dev->lpt_base, 0x0008, wd76c30_read, NULL, NULL, wd76c30_write, NULL, NULL, dev);
     lpt_port_setup(dev->lpt, dev->lpt_base);
     lpt_port_irq(dev->lpt, LPT1_IRQ);
 }

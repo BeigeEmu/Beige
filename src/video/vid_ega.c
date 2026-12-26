@@ -1284,9 +1284,9 @@ ega_doblit(int wx, int wy, ega_t *ega)
                we suppress overscan starting from x 1984 and y 2016. */
             x_add             = 0;
             y_add             = 0;
-            suppress_overscan = 1;
+            ega->monitor->mon_suppress_overscan = 1;
         } else
-            suppress_overscan = 0;
+            ega->monitor->mon_suppress_overscan = 0;
 
         set_screen_size_monitor(ega->monitor->mon_xsize + x_add, ega->monitor->mon_ysize + y_add, ega->monitor);
 

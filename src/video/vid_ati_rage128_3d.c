@@ -267,8 +267,7 @@ rage128_3d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
 }
 
 /* ------------------------------------------------------------------ */
-/* Rasterizer. Register fields are decoded from the   */
-/* and the SDK's 3D chapter; where the two disagree or are silent, the */
+/* Rasterizer. Where the meaning of a register field is in doubt, the  */
 /* comment at the decode says which reading the model takes.           */
 /* ------------------------------------------------------------------ */
 

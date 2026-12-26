@@ -523,8 +523,11 @@ rage128_ramdac_apply(rage128_t *dev)
 {
     const int type = (dev->dac_cntl & RAGE128_DAC_8BIT_EN) ? RAMDAC_8BIT : RAMDAC_6BIT;
 
+    /* The palette RAM is 8 bits a gun whatever DAC_8BIT_EN says: the bit only shifts what the host
+       writes and reads. rage128_vga_in and _out do that at 3C9h, so the entries stay in one unit for
+       PALETTE_DATA, and changing the bit changes no colour. */
     if (dev->core)
-        vgacore_set_ramdac_type(&dev->svga, type);
+        vgacore_set_ramdac_type(&dev->svga, RAMDAC_8BIT);
     else
         svga_set_ramdac_type(&dev->svga, type);
 }
@@ -1442,7 +1445,8 @@ rage128_overscan_apply(rage128_t *dev, svga_t *svga)
 static void
 rage128_overscan_touch(rage128_t *dev, svga_t *svga)
 {
-    if (!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN))
+    /* VGA modes show it only with CRTC_VGA_XOVERSCAN, on the core. */
+    if (!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN) && !(dev->core && (dev->crtc_ext_cntl & RAGE128_CRTC_VGA_XOVERSCAN)))
         return;
     if (dev->core) {
         rage128_recalctimings_apply(dev);
@@ -2743,13 +2747,13 @@ rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
             *val = dev->crtc_ext_cntl;
             return 1;
         case RAGE128_DAC_CNTL:
-            /* DAC_MASK [31:24] is "a mirror of the VGA DAC_MASK
-               register" at port 3C6, so both read one stored value. DAC_CMP_OUTPUT [7] is the read-only
-               monitor-sense comparator; it reads 1, the value the guide
-               gives for terminated lines, since the emulated monitor is
-               always attached. */
+            /* DAC_MASK [31:24] mirrors the VGA's DAC mask at port 3C6,
+               so both read one stored value. DAC_CMP_OUTPUT [7] is the
+               read-only monitor-sense comparator
+               (rage128_core_dac_sense). The old core has no beam to
+               ask: always 1, terminated lines at a test level. */
             *val = (dev->dac_cntl & 0x00ffff7f)
-                | RAGE128_DAC_CMP_OUTPUT
+                | ((!dev->core || rage128_core_dac_sense(dev)) ? RAGE128_DAC_CMP_OUTPUT : 0)
                 | ((uint32_t) dev->dac_mask_prog << 24);
             return 1;
         case RAGE128_CRTC_STATUS:
@@ -3455,6 +3459,75 @@ rage128_core_dac(rage128_t *dev, vgacore_t *c, int blanked)
     }
 }
 
+/* DAC_CMP_OUTPUT, the monitor sense comparators: 1 while all three guns are below about 0.373 V.
+   The monitor is always attached, so a gun's full scale is 0.7 V (37.5 ohms: a test level of 5Ah
+   then reads 1), and 0.373 V is level 136 of 255. The voltage is the beam's: 0 while blanked, else
+   the dot now shown or the forced data. The border counts as blank (modeled). */
+int
+rage128_core_dac_sense(rage128_t *dev)
+{
+    svga_t          *svga   = &dev->svga;
+    const vgacore_t *c      = (const vgacore_t *) svga->vgacore;
+    const int        forced = !!(dev->dac_ext_cntl & RAGE128_DAC_FORCE_DATA_EN);
+    int              hc;
+    int              vc;
+    int              active;
+    uint32_t         rgb = 0;
+
+    if (rage128_dac_off(dev->dac_cntl, dev->pci_regs[0x60]))
+        return 1;
+    vgacore_beam(svga, &hc, &vc);
+    hc -= c->skew;
+    active = (vc < c->vdispend) && (hc > 0) && (hc <= c->hdispend) && !c->ext.blank;
+    if (forced && (active || (dev->dac_ext_cntl & RAGE128_DAC_FORCE_BLANK_OFF_EN)))
+        rgb = rage128_dac_forced_color(dev);
+    else if (active && !forced) {
+        const uint32_t *cell;
+
+        vgacore_catch_up(svga);
+        cell = vgacore_char_cell(svga, hc - 1); /* the last character drawn */
+        if (cell)
+            rgb = cell[0];
+    }
+    return (getcolr(rgb) < 136) && (getcolg(rgb) < 136) && (getcolb(rgb) < 136);
+}
+
+/* Extended overscan in a VGA mode (CRTC_EXT_CNTL.CRTC_VGA_XOVERSCAN): the borders are OVR_WID_*
+   wide, as in the extended modes, in place of what the VGA's blanking registers leave, and have
+   OVR_CLR's colour. The widths count the VGA's own characters and scan lines, and a border
+   stops at the sync (both modeled). */
+static void
+rage128_core_vga_overscan(rage128_t *dev, vgacore_t *c)
+{
+    const int right  = (int) (dev->ovr_wid_left_right & 0x3f);
+    const int left   = (int) ((dev->ovr_wid_left_right >> 16) & 0x3f);
+    const int bottom = (int) (dev->ovr_wid_top_bottom & 0x1ff);
+    const int top    = (int) ((dev->ovr_wid_top_bottom >> 16) & 0x1ff);
+    int       hbs    = c->hdispend + right;
+    int       vbs    = c->vdispend + bottom;
+    int       hbe    = c->htotal - left;
+    int       vbe    = c->vtotal - top;
+
+    if ((c->hsync_start >= c->hdispend) && (hbs > c->hsync_start))
+        hbs = c->hsync_start;
+    if ((c->vsync_start >= c->vdispend) && (vbs > c->vsync_start))
+        vbs = c->vsync_start;
+    if (hbe <= c->hsync_start)
+        hbe = c->hsync_start + 1;
+    if (vbe <= c->vsync_start)
+        vbe = c->vsync_start + 1;
+    c->hblank_start    = hbs;
+    c->hblank_end      = (hbe < c->htotal) ? hbe : 0;
+    c->hblank_end_mask = 0xffff;
+    /* The core's vertical blanking registers count "minus 1". */
+    c->vblank_start    = vbs - 1;
+    c->vblank_end      = (vbe < c->vtotal) ? (vbe - 1) : (c->vtotal - 1);
+    c->vblank_end_mask = 0xffff;
+    c->ext.own_border  = 1;
+    c->ext.border_rgb  = makecol32((dev->ovr_clr >> 16) & 0xff, (dev->ovr_clr >> 8) & 0xff, dev->ovr_clr & 0xff);
+    dev->core_vbs      = vbs;
+}
+
 /* VGA mode (CRTC_EXT_DISP_EN clear). */
 static void
 rage128_core_vga(rage128_t *dev, vgacore_t *c)
@@ -3476,6 +3549,8 @@ rage128_core_vga(rage128_t *dev, vgacore_t *c)
     /* HTOTAL_CNTL's line slip, VGA form: whole pixels, two a step with SEQ_PCLKBY2. The line is
        that much longer: the dot clock is slowed by the ratio, which keeps fractions. */
     svga->clock *= rage128_htotal_multiplier(dev, c->htotal * c->dots * c->dot_div, 1, !!(svga->seqregs[1] & 0x08));
+    if (dev->crtc_ext_cntl & RAGE128_CRTC_VGA_XOVERSCAN)
+        rage128_core_vga_overscan(dev, c);
     rage128_core_dac(dev, c, c->ext.blank);
 }
 
@@ -3673,6 +3748,9 @@ rage128_core_timing(svga_t *svga)
         c->ext.chain4 = 1;
         c->ext.packed = 1;
     }
+    /* VGA_VSTATUS (3DAh bit 3) lasts from vertical sync to vcount = vtotal, or with bit 17 to the end
+       of vertical blanking, not for CR11's lines. */
+    c->ext.vstatus = (dev->crtc_gen_cntl & (1u << 17)) ? 2 : 1;
     if (dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN)
         rage128_core_crtc(dev, c);
     else
@@ -3806,7 +3884,8 @@ rage128_core_overlay(rage128_t *dev, int line)
 
         buf[x] = o ? *o : 0;
     }
-    rage128_overlay_compose(svga, buf, line);
+    /* The overlay counts its lines from the window's top. */
+    rage128_overlay_compose(svga, buf, line - svga->overlay_latch.y);
     for (int x = 0; x < w; x++) {
         for (int j = 0; j < dd; j++) {
             uint32_t *o = rage128_core_dot(svga, x * dd + j);
@@ -3932,6 +4011,9 @@ rage128_core_vsync(rage128_t *dev)
     }
 
     if (!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN)) {
+        /* VGA_BLINK_RATE: the core's blinking at the rate rage128_vblank_start counts. */
+        c->cursor_blink_on = !(dev->vga_blink_step & 0x08);
+        c->attr_blink_on   = !(dev->vga_blink_step & 0x10);
         dev->scanout_tiled = 0;
         /* VGA mode: only the core's own writes mark its blocks; what the engines or the linear
            aperture wrote is drawn again in full. */

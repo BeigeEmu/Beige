@@ -28,6 +28,7 @@ add_library(cdrom OBJECT
     cdrom_table.c
     cdrom_aaru.c
     cdrom_image.c
+    cdrom_image_dvdram.c
     cdrom_image_viso.c
     cdrom_mitsumi.c
     cdrom_mke.c

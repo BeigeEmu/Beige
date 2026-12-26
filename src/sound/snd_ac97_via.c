@@ -1108,25 +1108,30 @@ ac97_via_get_buffer(int32_t *buffer, uint16_t len, void *priv)
     dev->sgd[0].pos = dev->sgd[2].pos = dev->sgd[4].pos = 0;
 }
 
+/* Beige: the CD input: the codec's CD volume (12h), then the master volume (02h):
+   in the AC'97 mixer every analog input is summed ahead of the master. */
 static void
 ac97_via_filter_cd_audio(int channel, double *buffer, void *priv)
 {
     const ac97_via_t *dev = (ac97_via_t *) priv;
     double            c;
     double            volume = channel ? dev->cd_vol_r : dev->cd_vol_l;
+    double            master = channel ? dev->master_vol_r : dev->master_vol_l;
 
-    c       = ((*buffer) * volume) / 65536.0;
+    c       = (((*buffer) * volume) / 65536.0) * (master / 32767.0);
     *buffer = c;
 }
 
-/* Beige: the line input, as the CD input: the codec's Line In volume (10h). */
+/* Beige: the line input, as the CD input: the codec's Line In volume (10h),
+   then the master volume. */
 static void
 ac97_via_filter_line_in(int channel, double *buffer, void *priv)
 {
     const ac97_via_t *dev    = (ac97_via_t *) priv;
     const double      volume = channel ? dev->line_vol_r : dev->line_vol_l;
+    const double      master = channel ? dev->master_vol_r : dev->master_vol_l;
 
-    *buffer = ((*buffer) * volume) / 65536.0;
+    *buffer = (((*buffer) * volume) / 65536.0) * (master / 32767.0);
 }
 
 static void

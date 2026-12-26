@@ -95,7 +95,7 @@ acerv10_close(void *priv)
 {
     acerv10_t *dev = (acerv10_t *) priv;
 
-    free(dev->scsi_rom.rom);
+    rom_free(&dev->scsi_rom);
     free(dev);
 }
 

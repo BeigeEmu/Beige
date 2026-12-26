@@ -226,6 +226,35 @@ main(void)
     network_rx_queue(card);
     CHECK(notified == notifications_before);
 
+    /* Beige: a PAUSE frame of 100 quanta holds 100 Mbit/s transmission for
+       512 us, so for two idle passes of 200 us and part of a third. */
+    while (network_queue_get_swap(host_tx, &out))
+        ;
+    network_rx_queue(card);
+    CHECK(scheduled_period == 200);
+    network_tx_pause(card, 100);
+    enqueue(tx, 1);
+    for (unsigned i = 0; i < 3; i++) {
+        network_rx_queue(card);
+        CHECK(network_queue_empty(host_tx));
+    }
+    network_rx_queue(card);
+    expect_packet(host_tx, &out, 1);
+    /* Quanta of 0 let it go on at once. */
+    network_tx_pause(card, 0xffff);
+    enqueue(tx, 2);
+    network_rx_queue(card);
+    CHECK(network_queue_empty(host_tx));
+    network_tx_pause(card, 0);
+    network_rx_queue(card);
+    expect_packet(host_tx, &out, 2);
+    /* The guest's queue does not overflow because of a pause. */
+    network_tx_pause(card, 0xffff);
+    for (unsigned i = 0; i < NET_QUEUE_LEN / 2; i++)
+        enqueue(tx, i);
+    network_rx_queue(card);
+    CHECK(!network_queue_empty(host_tx));
+
     for (unsigned i = 0; i < SLIRP_PKT_BATCH; i++)
         free(slirp.pkt_tx_v[i].data);
     free(slirp.pkt.data);

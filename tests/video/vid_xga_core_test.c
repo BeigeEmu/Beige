@@ -710,6 +710,84 @@ test_xga_takes_monitor(void)
     }
 }
 
+static uint8_t
+ext_in(int r)
+{
+    return xga_ext_inb(0x2110 + r, sv);
+}
+
+/* The XGA's poll (two half lines a line) until the line counter comes to line l. */
+static void
+to_line(int l)
+{
+    int guard = 0;
+
+    do {
+        timer_cb_active = 1;
+        xga_poll(sv);
+        timer_cb_active = 0;
+    } while (((X()->vc != l) || X()->linepos) && (guard++ < 4000));
+}
+
+/* The Interrupt Status register, 21x5 (XGA Function, 3-40): the events, whatever 21x4 enables; a 1 written clears
+   its bit, a 0 does nothing. */
+static void
+test_int_status(void)
+{
+    phase = "int";
+    BOTH({
+        set_mode(1);
+        xga_mode(1);
+        ext(4, 0x00);
+        to_line(10);
+        ext(5, 0xff);
+        CHECK(ext_in(5) == 0x00, "cleared: %02x", ext_in(5));
+        to_line(479);
+        CHECK(ext_in(5) == 0x00, "in the picture: %02x", ext_in(5));
+        to_line(480);
+        CHECK(ext_in(5) == 0x01, "start of blanking: %02x", ext_in(5));
+        ext(5, 0x00);
+        CHECK(ext_in(5) == 0x01, "a 0 clears: %02x", ext_in(5));
+        to_line(0);
+        CHECK(ext_in(5) == 0x03, "start of picture: %02x", ext_in(5));
+        ext(5, 0x01);
+        CHECK(ext_in(5) == 0x02, "bit 0 alone cleared: %02x", ext_in(5));
+        ext(5, 0x02);
+        CHECK(ext_in(5) == 0x00, "both cleared: %02x", ext_in(5));
+        /* A sprite of 64 lines at line 100, then one the bottom edge cuts off. */
+        xreg16(0x33, 100);
+        xreg(0x35, 0);
+        xreg(0x36, 0x01);
+        to_line(0);
+        ext(5, 0xff);
+        to_line(163);
+        CHECK(ext_in(5) == 0x00, "inside the sprite: %02x", ext_in(5));
+        to_line(164);
+        CHECK(ext_in(5) == 0x04, "past the sprite's last line: %02x", ext_in(5));
+        xreg16(0x33, 460);
+        to_line(0);
+        ext(5, 0xff);
+        to_line(479);
+        CHECK(ext_in(5) == 0x00, "inside the cut sprite: %02x", ext_in(5));
+        to_line(480);
+        CHECK(ext_in(5) == 0x05, "past the cut sprite: %02x", ext_in(5));
+        xreg(0x36, 0x00);
+        to_line(0);
+        /* A coprocessor operation (short stroke vectors, no pixels) by its last byte, and a terminated one. */
+        ext(5, 0xff);
+        xga_mem_write(0x7c7c + (X()->instance << 7), 0, X(), sv, 1);
+        CHECK(ext_in(5) == 0x00, "the operation's first byte: %02x", ext_in(5));
+        xga_mem_write(0x7c7f + (X()->instance << 7), 0x04, X(), sv, 1);
+        CHECK(ext_in(5) == 0x80, "operation complete: %02x", ext_in(5));
+        ext(5, 0x80);
+        xga_mem_write(0x7c11 + (X()->instance << 7), 0x20, X(), sv, 1);
+        CHECK(ext_in(5) == 0x80, "operation terminated: %02x", ext_in(5));
+        CHECK(!(xga_mem_read(0x7c11 + (X()->instance << 7), X(), sv) & 0x20), "Terminate Operation stays set");
+        xreg(0x51, 0x00);
+        ext(0, 0x01);
+    });
+}
+
 /* The core's 3DAh: the XGA's MCA delay only on an MCA XGA (none here); the
    retrace bits come from the core. */
 static void
@@ -761,6 +839,7 @@ main(int argc, char **argv)
     test_cycles();
     test_3c3_gr06();
     test_xga_takes_monitor();
+    test_int_status();
     test_status();
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

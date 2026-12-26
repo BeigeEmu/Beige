@@ -17,6 +17,7 @@
 #include <beige/timer.h>
 #include <beige/video.h>
 #include <beige/vid_svga.h>
+#include <beige/vid_vga_core.h>
 #include "vid_wd90c31.h"
 
 enum {
@@ -50,6 +51,7 @@ struct wd90c31_t {
     uint16_t cursor_origin;
     uint32_t cursor_address;
     int      busy, irq;
+    int      cursor_frame; /* on the VGA core: the frame hwcursor_latch is of */
 };
 
 static const uint16_t blt_masks[16] = {
@@ -69,6 +71,9 @@ static const uint16_t cursor_masks[16] = {
 static uint32_t
 wd90c31_vram_address(svga_t *svga, uint32_t address)
 {
+    if (svga->vgacore)
+        return vgacore_org_addr(svga, address);
+
     uint32_t plane  = address & 3;
     uint32_t mapped = address & ~3u;
 
@@ -79,6 +84,16 @@ wd90c31_vram_address(svga_t *svga, uint32_t address)
         mapped         = ((mapped << 1) & 0x1fff8) | ((mapped >> shift) & 4) | (mapped & ~0x1ffffu);
     }
     return (mapped | plane) & svga->vram_mask;
+}
+
+/* The byte of vram[] at a was written: the display must look at it again. */
+static inline void
+wd90c31_dirty(svga_t *svga, uint32_t a)
+{
+    if (svga->vgacore)
+        vgacore_mark(svga, a);
+    else
+        svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
 }
 
 static uint8_t
@@ -102,21 +117,21 @@ wd90c31_pixel_write(wd90c31_t *wd, uint32_t address, uint8_t pixel)
     uint8_t mask = wd->active[BLT_MASK];
 
     if (wd->active[BLT_CONTROL1] & 0x100) {
-        address                          = wd90c31_vram_address(svga, address);
-        svga->vram[address]              = (svga->vram[address] & ~mask) | (pixel & mask);
-        svga->changedvram[address >> 12] = svga->monitor->mon_changeframecount;
+        address             = wd90c31_vram_address(svga, address);
+        svga->vram[address] = (svga->vram[address] & ~mask) | (pixel & mask);
+        wd90c31_dirty(svga, address);
     } else {
         uint8_t bit = 0x80 >> (address & 7);
         address     = (address >> 3) << 2;
         for (unsigned plane = 0; plane < 4; plane++) {
             if (mask & (1 << plane)) {
-                uint32_t a                 = wd90c31_vram_address(svga, address + plane);
-                svga->vram[a]              = (svga->vram[a] & ~bit) | ((pixel & (1 << plane)) ? bit : 0);
-                svga->changedvram[a >> 12] = svga->monitor->mon_changeframecount;
+                uint32_t a    = wd90c31_vram_address(svga, address + plane);
+                svga->vram[a] = (svga->vram[a] & ~bit) | ((pixel & (1 << plane)) ? bit : 0);
+                wd90c31_dirty(svga, a);
             }
         }
     }
-    if (!(svga->gdcreg[6] & 1))
+    if (!svga->vgacore && !(svga->gdcreg[6] & 1))
         svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
@@ -264,8 +279,14 @@ wd90c31_host_write(wd90c31_t *wd, uint16_t value)
         if (wd->host_words < 2)
             return;
     }
-    for (int i = first; i >= 0 && i < (int) count && wd->busy && wd->y == row; i += direction) {
+    /* A colour pattern from the host: a doubleword a line, repeated over the
+       line. MMWD480.DRV and PVGA600.DRV fill this way on an early WD90C31 with
+       PR11 bit 5 set, and send no more whatever the width. */
+    int pattern = !mono && ((r[BLT_CONTROL2] & 0x30) == 0x10);
+    for (int i = first; ((i >= 0 && i < (int) count) || pattern) && wd->busy && wd->y == row; i += direction) {
         uint8_t pixel = 0;
+        if (pattern)
+            i &= (int) count - 1;
         if (mono)
             pixel = (wd->host_data >> (count - 1 - i)) & 1;
         else if (packed)
@@ -328,7 +349,8 @@ wd90c31_cursor_update(wd90c31_t *wd)
     /* These fields are copied with the cursor at vertical retrace. */
     svga->hwcursor.h_acc = wd->cursor[0];
     svga->hwcursor.v_acc = wd->cursor[3] | (wd->cursor[4] << 8) | (wd->cursor[8] << 16);
-    svga->fullchange     = svga->monitor->mon_changeframecount;
+    if (!svga->vgacore)
+        svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
 static uint16_t
@@ -505,6 +527,103 @@ wd90c31_hwcursor_draw(wd90c31_t *wd, int displine)
         }
     }
     cursor->addr += cursor->pitch * (svga->interlace ? 2 : 1);
+}
+
+/* The cursor on the VGA core (vgacore_t.pointer). A dot of the line is a byte
+   the DAC takes, so a column of the pattern is a dot at every depth. */
+int
+wd90c31_pointer(wd90c31_t *wd, int line, int draw)
+{
+    svga_t     *svga   = wd->svga;
+    vgacore_t  *c      = (vgacore_t *) svga->vgacore;
+    hwcursor_t *cursor = &svga->hwcursor_latch;
+    int         bytes  = c->ext.hicolor ? ((c->ext.hicolor + 7) >> 3) : 1;
+    int         dpc    = c->dots * c->dot_div;
+    int         row;
+    uint8_t     mask;
+
+    if (!draw && (wd->cursor_frame != c->frame)) {
+        wd->cursor_frame = c->frame;
+        *cursor          = svga->hwcursor;
+    }
+    row         = line - cursor->y;
+    c->keep_idx = 0;
+    if (!cursor->ena || (row < 0) || (row >= (cursor->cur_ysize - cursor->yoff)))
+        return 0;
+    c->keep_idx = !c->ext.hicolor;
+    if (!draw)
+        return 1;
+
+    unsigned mode      = (cursor->h_acc >> 5) & 7;
+    uint8_t  primary   = cursor->v_acc;
+    uint8_t  secondary = cursor->v_acc >> 8;
+    uint8_t  auxiliary = cursor->v_acc >> 16;
+    uint32_t address   = cursor->addr + row * cursor->pitch;
+    int      first     = cursor->x - (((cursor->x % bytes) + bytes) % bytes);
+
+    mask = (svga->attrregs[0x10] & 0x80) ? 0xf0 : 0xc0;
+    for (int dot = first; dot < (cursor->x + cursor->cur_xsize); dot += bytes) {
+        uint32_t *cell[4];
+        uint32_t  pixel;
+        int       changed = 0;
+
+        if (dot < 0)
+            continue;
+        for (int i = 0; i < bytes; i++) {
+            cell[i] = vgacore_char_cell(svga, (dot + i) / dpc);
+            if (cell[i] != NULL)
+                cell[i] += (dot + i) % dpc;
+        }
+        if (cell[0] == NULL)
+            continue;
+        pixel = *cell[0];
+        if (!c->ext.hicolor)
+            pixel = c->line_idx[cell[0] - c->line_buf] & 0xff;
+        else if (c->ext.hicolor == 15)
+            pixel = ((pixel >> 9) & 0x7c00) | ((pixel >> 6) & 0x3e0) | ((pixel >> 3) & 0x1f);
+        else if (c->ext.hicolor == 16)
+            pixel = ((pixel >> 8) & 0xf800) | ((pixel >> 5) & 0x7e0) | ((pixel >> 3) & 0x1f);
+        for (int i = 0; i < bytes; i++) {
+            int      column = dot + i - cursor->x;
+            uint8_t  color  = pixel >> (i * 8);
+            uint32_t a;
+            unsigned bit;
+            unsigned code;
+
+            if ((column < 0) || (column >= cursor->cur_xsize))
+                continue;
+            a    = address + (column >> 3) * 2;
+            bit  = 7 - (column & 7);
+            code = (((svga->vram[wd90c31_vram_address(svga, a)] >> bit) & 1) << 1) | ((svga->vram[wd90c31_vram_address(svga, a + 1)] >> bit) & 1);
+            if (code == 2)
+                continue;
+            if (code == 0)
+                color = mode ? secondary : 0;
+            else if (code == 1)
+                color = mode ? primary : 0xff;
+            else if (mode == 3)
+                color = auxiliary;
+            else
+                color = ~(color ^ ((mode == 2) ? auxiliary : 0));
+            if ((cursor->h_acc & 0x100) && !c->ext.hicolor && ((mode == 0) || ((mode == 1) && (code == 3))))
+                color = (color & ~mask) | (auxiliary & mask);
+            pixel   = (pixel & ~(0xffu << (i * 8))) | ((uint32_t) color << (i * 8));
+            changed = 1;
+        }
+        if (!changed)
+            continue;
+        if (!c->ext.hicolor)
+            pixel = vgacore_idx_rgb(svga, pixel);
+        else if (c->ext.hicolor == 15)
+            pixel = video_15to32[pixel & 0xffff];
+        else if (c->ext.hicolor == 16)
+            pixel = video_16to32[pixel & 0xffff];
+        for (int i = 0; i < bytes; i++) {
+            if (cell[i] != NULL)
+                *cell[i] = pixel;
+        }
+    }
+    return 1;
 }
 
 wd90c31_t *

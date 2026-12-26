@@ -7,5 +7,6 @@ typedef struct wd90c31_t wd90c31_t;
 wd90c31_t *wd90c31_init(svga_t *svga);
 void       wd90c31_close(wd90c31_t *wd);
 void       wd90c31_hwcursor_draw(wd90c31_t *wd, int displine);
+int        wd90c31_pointer(wd90c31_t *wd, int line, int draw);
 
 #endif

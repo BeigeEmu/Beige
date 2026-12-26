@@ -426,7 +426,7 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
                 case 1: {
                     /* Keep register readback immediate. Short Screen Off pulses
                        during palette uploads would blank whole rendered rows. */
-                    uint8_t screen_off = svga->dispon ? (svga->scrblank & 0x20) : (val & 0x20);
+                    uint8_t screen_off = svga->dispon ? (svga->scrblank & 0x20) : (svga->no_scroff ? 0 : (val & 0x20));
                     uint8_t blank      = (svga->scrblank & ~0x20) | screen_off;
                     if (svga->scrblank != blank)
                         svga->fullchange = 3;
@@ -2022,7 +2022,7 @@ svga_poll(void *priv)
             if (svga->fullchange)
                 svga->fullchange--;
 
-            uint8_t blank = (svga->scrblank & ~0x20) | (svga->seqregs[1] & 0x20);
+            uint8_t blank = (svga->scrblank & ~0x20) | (svga->no_scroff ? 0 : (svga->seqregs[1] & 0x20));
             if (svga->scrblank != blank) {
                 svga->scrblank   = blank;
                 svga->fullchange = 3;
@@ -2602,7 +2602,7 @@ svga_read_common(uint32_t addr, uint8_t linear, void *priv)
             readplane = (readplane & 2) | (addr & 1);
         addr = svga_planar_address(svga, addr, svga->chain2_read, linear);
         if (svga_ibm_128k(svga, linear) || (svga->chain2_read && (svga->adv_flags & FLAG_CHAIN2_LATCH)))
-            latch_addr = addr;
+            latch_addr = addr & svga->decode_mask;
     }
 
     addr &= svga->decode_mask;
@@ -2719,9 +2719,9 @@ svga_doblit(int wx, int wy, svga_t *svga)
                we suppress overscan starting from x 1984 and y 2016. */
             x_add             = 0;
             y_add             = 0;
-            suppress_overscan = 1;
+            svga->monitor->mon_suppress_overscan = 1;
         } else
-            suppress_overscan = 0;
+            svga->monitor->mon_suppress_overscan = 0;
 
         /* Block resolution changes while in DPMS mode to avoid getting a bogus
            screen width (320). We're already rendering a blank screen anyway. */

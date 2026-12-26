@@ -275,6 +275,7 @@ video_cards[] = {
     { .device = &tgui9660_pci_device,                           .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &tgui9680_pci_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &et4000w32p_pci_device,                         .flags = VIDEO_FLAG_TYPE_NONE      },
+    { .device = &p9000_viper_pci_device,                        .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */
     { .device = &p9100_viper_se_pci_device,                     .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &p9100_papilio_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      },
     { .device = &n9_imagine128_pci_device,                      .flags = VIDEO_FLAG_TYPE_NONE      }, /* Beige */

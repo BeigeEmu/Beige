@@ -862,6 +862,21 @@ svga_init(const device_t *info, svga_t *svga, void *priv, int memsize,
     return 0;
 }
 
+/* Beige: only automation reads the primary SVGA, and the harness draws no
+   raster to catch up with. */
+void
+svga_move_pri(const svga_t *from, svga_t *to)
+{
+    (void) from;
+    (void) to;
+}
+
+void
+vgacore_catch_up(svga_t *svga)
+{
+    (void) svga;
+}
+
 /* The core's override: nothing renders or blits while set. Only the
    flag matters to the device (the poll timer is not modeled here). */
 void
@@ -1086,6 +1101,7 @@ svga_render_32bpp_highres(svga_t *svga)
 int vgacore_legacy_forced(void) { return 1; }
 #define VGACORE_UNREACHED abort()
 void vgacore_init(svga_t *svga, uint32_t flags) { (void) svga; (void) flags; VGACORE_UNREACHED; }
+void vgacore_close(svga_t *svga) { (void) svga; } /* called on the old code too, where it does nothing */
 void vgacore_out(uint16_t addr, uint8_t val, svga_t *svga) { (void) addr; (void) val; (void) svga; VGACORE_UNREACHED; }
 uint8_t vgacore_in(uint16_t addr, svga_t *svga) { (void) addr; (void) svga; VGACORE_UNREACHED; return 0xff; }
 uint8_t vgacore_read(uint32_t addr, void *priv) { (void) addr; (void) priv; VGACORE_UNREACHED; return 0xff; }

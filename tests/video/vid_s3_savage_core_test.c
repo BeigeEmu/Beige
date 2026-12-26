@@ -666,7 +666,7 @@ compare_old(const char *what, double book)
     CHECK(fabs(newline - oldline) <= (oldline * 0.002 + 2.0), "%s: line period %.0f, the old code %.0f (dot clock %.0f)", what, newline, oldline,
           c->dot_clock);
     if (book > 0.0)
-        CHECK(fabs(newline - book) <= (book * 0.002 + 2.0), "%s: line period %.0f, the book's %.0f", what, newline, book);
+        CHECK(fabs(newline - book) <= (book * 0.002 + 2.0), "%s: line period %.0f, expected %.0f", what, newline, book);
     CHECK(c->vtotal == o->vtotal, "%s: %d lines, the old code %d", what, c->vtotal, o->vtotal);
     if (getenv("SAVAGE_DBG"))
         printf("  [%s] old htotal %d hdisp %d cw %d clock %f; new htotal %d hdispend %d dots %d div %d clk %f pix8 %d skip %d\n", what,

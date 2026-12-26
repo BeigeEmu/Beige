@@ -15,8 +15,9 @@
  *          (asr, vcnt, nlpf), the two capture windows, the control word's
  *          latches, the formatter. The picture is vid_vinput.c's source,
  *          cut and scaled as the active window says, with brightness,
- *          contrast and the chroma order applied; the analogue front end,
- *          filters, slicer and VBI windows are registers only.
+ *          contrast and the chroma order applied. The VBI window's lines
+ *          come out with no data in them; the analogue front end, filters
+ *          and slicer are registers only.
  *
  *          The older VPX 3220A (Diamond DTV 1100, on the Stealth64 Video
  *          2001's LPB) is the same I2C/FP design with other addresses: no
@@ -113,6 +114,19 @@ enum {
     W_REGS
 };
 
+/* The VBI window's load table, FP 134h-138h. */
+enum {
+    V_START_EVEN = 0,
+    V_END_EVEN,
+    V_START_ODD,
+    V_END_ODD,
+    V_CONTROL, /* bit 0 enabled, 1 sliced (0 raw), 2 VACT suppressed */
+    V_REGS
+};
+#define FP_VBI       0x134
+#define FP_SLSIZE    0x139
+#define LINE_VBI     2 /* line[].w: a line of the VBI window */
+
 struct vpx3225_t {
     void    *i2c;
     uint8_t  addr;
@@ -127,13 +141,14 @@ struct vpx3225_t {
     uint16_t fp_rd, fp_wr;
     uint16_t fp_data; /* the FP word being read */
     uint16_t win[2][W_REGS]; /* the latched windows */
+    uint16_t vbi[V_REGS];    /* the latched VBI window */
     uint16_t win3220[6];     /* VPX 3220A: window 1 (088h-08Dh) as latched by 0F0h bit 5 */
 
     vinput_t *src;
     int       field; /* 0 odd, 1 even */
     int       nlines;
     struct {
-        uint8_t  w;   /* window */
+        uint8_t  w;   /* window, or LINE_VBI */
         uint16_t src; /* field line (counted from the field's start) */
     } line[1024];
 };
@@ -271,10 +286,12 @@ vpx3225_fp_write(vpx3225_t *dev, uint16_t addr, uint16_t value)
             /* The latch bits clear themselves. */
             dev->fp[addr] = value & ~0xc60;
             break;
-        case 0x138:
+        case FP_VBI + V_CONTROL:
             /* vbicontrol: vbilatch (bit 11) clears once the VBI window is
                taken over; drivers poll for it. */
             dev->fp[addr] = value & ~0x800;
+            if (value & 0x800)
+                memcpy(dev->vbi, &dev->fp[FP_VBI], sizeof(dev->vbi));
             break;
         case FP_ASR:
         case FP_NLPF:
@@ -416,19 +433,62 @@ vpx3225_line_row(vpx3225_t *dev, int line)
     return dev->line[line].src - vpx3225_first_line(dev);
 }
 
-/* Lays out the field's output lines: each enabled window's, in the order
-   they come in the field. */
+/* The VBI window's lines come out ahead of the picture's with VACT active
+   (2.13; unless vbicontrol bit 2 blanks them), so a capture port stores them
+   too: 3dfx's VfW driver sets 16 (7-22) and starts the picture 16 lines into
+   its buffer. The even field's are counted through the frame: 320 is line 7
+   in PAL, 272 line 10 in NTSC (the data sheet's defaults). A window running
+   into the picture ends at it (not documented: the data sheet asks for two
+   lines between them). */
+static void
+vpx3225_layout_vbi(vpx3225_t *dev, int video, int total)
+{
+    int first = dev->field ? dev->vbi[V_START_EVEN] : dev->vbi[V_START_ODD];
+    int last  = dev->field ? dev->vbi[V_END_EVEN] : dev->vbi[V_END_ODD];
+
+    if ((dev->chip == VPX_3220A) || ((dev->vbi[V_CONTROL] & 5) != 1))
+        return;
+    if (dev->field) {
+        const int odd = vpx3225_pal(dev) ? 313 : 262;
+
+        first -= odd;
+        last -= odd;
+    }
+    if (first < 3)
+        first = 3;
+    if (last > total)
+        last = total;
+    for (int l = first; (l <= last) && (l < video); l++) {
+        dev->line[dev->nlines].w   = LINE_VBI;
+        dev->line[dev->nlines].src = (uint16_t) l;
+        dev->nlines++;
+    }
+}
+
+/* Lays out the field's output lines: the VBI window's, then each enabled
+   window's, in the order they come in the field. */
 static void
 vpx3225_layout(vpx3225_t *dev)
 {
     int order[2] = { 0, 1 };
     int total    = vpx3225_pal(dev) ? 312 : 262;
+    int video    = total + 1; /* the picture's first line */
 
     if ((dev->win[1][W_VBEG] & 0x1ff) < (dev->win[0][W_VBEG] & 0x1ff)) {
         order[0] = 1;
         order[1] = 0;
     }
     dev->nlines = 0;
+    for (int k = 0; k < 2; k++) {
+        const uint16_t *w     = dev->win[order[k]];
+        const int       off   = (w[W_VLINEI] >> 10) & 3;
+
+        if ((off != 3) && !((off == 2) && dev->field) && !((off == 1) && !dev->field) && (w[W_VLINEO] & 0x1ff)) {
+            video = w[W_VBEG] & 0x1ff;
+            break;
+        }
+    }
+    vpx3225_layout_vbi(dev, video, total);
     for (int k = 0; k < 2; k++) {
         const uint16_t *w     = dev->win[order[k]];
         int             vbeg  = w[W_VBEG] & 0x1ff;
@@ -450,6 +510,25 @@ vpx3225_layout(vpx3225_t *dev)
     }
 }
 
+/* A VBI line as the port sends it: 570 pixels of raw samples, or the slicer's
+   packet (64 pixels, or FP 139h's). The source's teletext and captions aren't
+   put in: raw samples are blank and the packet's bytes 0, each nibble sent
+   twice with the lowest bit inverted (2.13.2). What the chip fills an empty
+   packet with isn't documented. */
+static int
+vpx3225_vbi_line(const vpx3225_t *dev, uint8_t *dst)
+{
+    int     n = 570;
+    uint8_t v = 16;
+
+    if (dev->vbi[V_CONTROL] & 2) {
+        n = dev->fp[FP_SLSIZE] ? (dev->fp[FP_SLSIZE] & 0x7e) : 64;
+        v = 0x01;
+    }
+    memset(dst, v, n * 2);
+    return n * 2;
+}
+
 static inline uint8_t
 vpx3225_clamp(int v, int lo, int hi)
 {
@@ -465,6 +544,8 @@ vpx3225_line(vpx3225_t *dev, int line, uint8_t *dst)
 
     if ((line < 0) || (line >= dev->nlines))
         return 0;
+    if (dev->line[line].w == LINE_VBI)
+        return vpx3225_vbi_line(dev, dst);
     w    = dev->win[dev->line[line].w];
     npix = w[W_NPIX] & 0x7fe;
     if (npix < 32)

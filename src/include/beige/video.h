@@ -175,6 +175,7 @@ typedef struct monitor_t {
     bitmap_t                *target_buffer;
     int                      mon_overscan_x;
     int                      mon_overscan_y;
+    int                      mon_suppress_overscan; /* the mode leaves no room for its overscan */
     int                      mon_force_resize;
     int                      mon_fullchange;
     int                      mon_changeframecount;
@@ -759,6 +760,7 @@ extern const device_t tgui9680_pci_device;
 
 /* Weitek Power 9000 (Beige: vid_oak_oti.c) */
 extern const device_t p9000_viper_vlb_device;
+extern const device_t p9000_viper_pci_device;
 
 /* Weitek Power 9100 */
 extern const device_t p9100_viper_se_vlb_device; /* Not yet ready */

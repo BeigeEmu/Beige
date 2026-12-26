@@ -4311,6 +4311,7 @@ pas16_close(void *priv)
     sound_source_remove(pas16->src_sb);
     sound_source_remove(pas16->src_music);
 
+    free(pas16->mpu);
     free(pas16);
 
     pas16_next = 0;

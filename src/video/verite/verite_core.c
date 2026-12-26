@@ -99,6 +99,9 @@ int verite_core_do_log = ENABLE_VERITE_CORE_LOG;
 /* The board register reads that end a run (polls). */
 #define POLLS     64
 #define MOST_OWED 200000
+/* How long a host's write to a full FIFO waits for the RISC, in runs of 20000
+   clocks: enough for a draw over a 1600x1200 screen at 32 bpp. */
+#define FULL_WAIT 200
 
 /* ---- The ROM ---- */
 
@@ -722,7 +725,7 @@ rop_reads(uint32_t code)
     return (((code >> 1) ^ code) & 5) != 0;
 }
 
-/* A raw pixel replicated across a word, as the chroma key compares texels. */
+/* A raw pixel replicated across a word, as the chroma key compares texels. */
 static inline uint32_t
 replicated(uint32_t raw, uint32_t bytes)
 {
@@ -1717,7 +1720,7 @@ peek(const verite_core *c, uint8_t field)
 }
 
 /* A vector source pair: the even and odd registers from `field`'s even one. The
-   FIFO as a pair pops one word, swapped in the even half and plain in the odd. */
+   FIFO as a pair pops one word, swapped in the even half and plain in the odd. */
 static void
 src_pair(verite_core *c, uint8_t field, uint32_t *even, uint32_t *odd)
 {
@@ -3834,9 +3837,19 @@ fifo_write(verite_core *c, uint8_t reg, uint32_t value, uint8_t len, vram_t *m, 
     if (c->partial_mask != 0xFFFFFFFF)
         return;
     c->partial_mask = 0;
-    /* A full FIFO gets the RISC's attention before the word is lost. */
-    if (c->in_fifo.len >= IN_FIFO)
-        c->credit -= (int64_t) core_run(c, m, board, 20000);
+    /* A write to a full FIFO waits until the RISC takes a word. That the
+       bus holds the write is inferred from what drivers do:
+       Rendition's Win9x DirectDraw drivers (V1000 2.1b2, V2x00 4.10.01.3581 and
+       3.0), which queue blits without reading FIFOInFree: with a word lost behind
+       a large blit the microcode left its command loop and the driver hung. The
+       RISC runs ahead of its time for it, which it then owes. A RISC that is held,
+       halted or polling takes no word however long it runs: the word is lost. */
+    for (int k = 0; (k < FULL_WAIT) && (c->in_fifo.len >= IN_FIFO); k++) {
+        uint64_t used = core_run(c, m, board, 20000);
+        c->credit -= (int64_t) used;
+        if (!used || (c->polls >= POLLS))
+            break;
+    }
     push_input(c, verite_swap(c->partial, (reg >> 2) & 3));
 }
 

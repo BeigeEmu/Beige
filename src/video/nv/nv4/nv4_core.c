@@ -1332,6 +1332,7 @@ nv4_close(void *priv)
     nv10_tl_close(nv4); /* (its last vertices into the batch before it goes) */
     nv4_3d_close(nv4);
     free(nv4->cel);
+    vgacore_close(&nv4->svga);
     svga_close(&nv4->svga);
     if (nv4->flash_loading)
         nv4_flash_commit(nv4);

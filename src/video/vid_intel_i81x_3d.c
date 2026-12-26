@@ -293,6 +293,11 @@ i3d_defaults(i3d_state_t *s)
     s->key_new   = 1;
     s->dr_xmax   = 2047;
     s->dr_ymax   = 2047;
+    /* Stage 0 passes the first map's texels (inferred: the manual gives no reset value; Intel's Windows driver
+       sets every other state for its DirectDraw stretches but never the stages, and draws a textured rectangle
+       with no vertex colour). */
+    s->c_op[0] = 1;
+    s->c_a1[0] = 6;
     for (int i = 0; i < 2; i++) {
         s->cs_norm[i] = 1;
         s->tex_cs[i]  = i;
@@ -483,15 +488,18 @@ i3d_state(i81x_3d_t *r, i3d_state_t *s, const uint32_t *c, int n)
                     if (n >= 2)
                         s->factor = c[1];
                     break;
-                case 0x02: /* COLOR_CHROMA_KEY */
+                case 0x02: /* COLOR_CHROMA_KEY: the PRM (13.15) says 02h, */
+                case 0x84: /* Intel's Windows driver sends 84h */
+                    /* Bit 31 of the first DWord is the reserved one: the driver
+                       sets a key with 1Fh in 31:24 (kill, index, low, high). */
                     if (n >= 3) {
-                        UPD(s->key_new, c[1], 31, 30, 1);
-                        UPD(s->kill, c[1], 29, 28, 1);
-                        if (c[1] & (1 << 27))
-                            s->cidx = c[2] >> 24;
+                        UPD(s->key_new, c[1], 30, 29, 1);
+                        UPD(s->kill, c[1], 28, 27, 1);
                         if (c[1] & (1 << 26))
-                            s->chroma_lo = c[1] & 0xffffff;
+                            s->cidx = c[2] >> 24;
                         if (c[1] & (1 << 25))
+                            s->chroma_lo = c[1] & 0xffffff;
+                        if (c[1] & (1 << 24))
                             s->chroma_hi = c[2] & 0xffffff;
                     }
                     break;
@@ -938,7 +946,9 @@ i3d_sample(i3d_ctx_t *r, const i3d_state_t *s, const i3d_map_t *mp, int m, int c
             return a;
         return i3d_lerp4(a, i3d_sample_level(r, s, mp, cs, l1, u, v, !!s->min[m], 0, &k1), f);
     }
-    return i3d_sample_level(r, s, mp, cs, i3d_f2i(l + 0.5f), u, v, !!s->min[m], use_key, key);
+    /* The level is the LOD's integer part. Intel's drivers bias every map by +0.5 (8/16 or 9/16), which makes that the
+       nearest level, and the dither of 0 to 15/16 the chip can add (PRM 13.10) only fits a LOD that is cut off. */
+    return i3d_sample_level(r, s, mp, cs, i3d_f2i(l), u, v, !!s->min[m], use_key, key);
 }
 
 /* -------------------------------------------------------------- the pixel */
@@ -1472,7 +1482,7 @@ i3d_log2f(float x)
     e   = (float) ((int) ((u.i >> 23) & 0xff) - 128);
     u.i = (u.i & 0x007fffff) | 0x3f800000;
     m   = u.f;
-    return e + m * (-0.34484843f * m + 2.02466578f) + 0.32512241f;
+    return e + m * (-0.34484843f * m + 2.02466578f) - 0.67487759f;
 }
 
 static inline int
@@ -1601,6 +1611,13 @@ i3d_setup(i81x_3d_t *r, i3d_raster_t *rs)
     rs->cy0 = s->dr_ymin;
     rs->cx1 = s->dr_xmax;
     rs->cy1 = s->dr_ymax;
+    /* An empty drawing rectangle, all four edges 0, does not clip (inferred: the manual only says a rectangle
+       must be wider and higher than 1 pixel. Intel's Windows driver writes the packet all zeros for its
+       DirectDraw stretches, which draw anywhere on the surface; clipped, they never showed). */
+    if (!(s->dr_xmin | s->dr_ymin | s->dr_xmax | s->dr_ymax)) {
+        rs->cx1 = 2047;
+        rs->cy1 = 2047;
+    }
     if (s->sc_en) {
         rs->cx0 = MAX(rs->cx0, s->dr_ox + s->sc_xmin);
         rs->cy0 = MAX(rs->cy0, s->dr_oy + s->sc_ymin);
@@ -2545,6 +2562,13 @@ i3d_primitive(i81x_3d_t *r, const uint32_t *c, int n)
               (nv > 1) ? v[1].x : 0.0f, (nv > 1) ? v[1].y : 0.0f, (nv > 2) ? v[2].x : 0.0f, (nv > 2) ? v[2].y : 0.0f, v[0].tc[0][0],
               v[0].tc[0][1], (nv > 1) ? v[1].tc[0][0] : 0.0f, (nv > 1) ? v[1].tc[0][1] : 0.0f, (nv > 2) ? v[2].tc[0][0] : 0.0f,
               (nv > 2) ? v[2].tc[0][1] : 0.0f);
+        pclog("i81x 3D:   filter %d/%d/%d factor %08X spec %d (v0 %08X) fog %d %06X; ckey %d %02X chroma %d %06X-%06X new %d "
+              "kill %d\n",
+              s->mip[0], s->mag[0], s->min[0], s->factor, s->spec_en, v[0].spec, s->fog_en, s->fog_color, s->ckey_en, s->cidx,
+              s->chroma_en, s->chroma_lo, s->chroma_hi, s->key_new, s->kill);
+        for (int st = 0; (st < 3) && s->c_op[st]; st++)
+            pclog("i81x 3D:   stage %d: colour op %02X (%d, %d), alpha op %02X (%d, %d)\n", st, s->c_op[st], s->c_a1[st],
+                  s->c_a2[st], s->a_op[st], s->a_a1[st], s->a_a2[st]);
     }
     i3d_primitive_draw(r, type, nv);
 }

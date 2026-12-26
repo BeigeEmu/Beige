@@ -40,11 +40,9 @@
  *          The HAL, the authentication DLL and the display driver ship in
  *          ATI's Rage 128 Windows 98 driver package.
  *
- *          [2] ATI Technologies, "RAGE 128 VR / RAGE 128 GL Graphics
- *              
- *              1998 (the IDCT engine overview). 
+ *          Relevant literature:
  *
- *          [3] ISO/IEC 13818-2:1996, "Information technology -- Generic
+ *          [1] ISO/IEC 13818-2:1996, "Information technology -- Generic
  *              coding of moving pictures and associated audio information:
  *              Video", first edition, May 1996 (MPEG-2 video). Cited as
  *              "ISO/IEC 13818-2, <clause>".

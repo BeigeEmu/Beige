@@ -146,6 +146,13 @@ rom_present(const char *path)
         return (rom_variants & 2) != 0;
     return 0;
 }
+void
+rom_free(rom_t *rom)
+{
+    free(rom->rom);
+    rom->rom = NULL;
+}
+
 int
 rom_init(rom_t *r, const char *fn, uint32_t addr, int size, int mask, int offset, uint32_t flags)
 {

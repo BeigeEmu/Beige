@@ -2372,6 +2372,14 @@ chips_69000_write_ext_reg(chips_69000_t* chips, uint8_t val)
         chips_core_cursor_write(chips, chips->ext_index);
 }
 
+/* The ports that move between 3Bxh and 3Dxh with Misc Output bit 0. The chip's own registers at 3D0h-3D3h (flat panel and
+   multimedia) stay there: the BIOSes blank the screen through 3D2h/3D3h while they set a mode, monochrome ones too. */
+static __inline int
+chips_69000_mono_port(uint16_t addr)
+{
+    return (((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && (addr & 0x0c);
+}
+
 static void
 chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -2379,7 +2387,7 @@ chips_69000_vga_out(uint16_t addr, uint8_t val, void *priv)
     svga_t *svga = &chips->svga;
     uint8_t old, index;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+    if (chips_69000_mono_port(addr) && !(svga->miscout & 1))
         addr ^= 0x60;
 
     switch (addr) {
@@ -2495,7 +2503,7 @@ chips_69000_vga_in(uint16_t addr, void *priv)
     svga_t *svga = &chips->svga;
     uint8_t temp = 0, index;
 
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
+    if (chips_69000_mono_port(addr) && !(svga->miscout & 1))
         addr ^= 0x60;
 
     switch (addr) {
@@ -2629,7 +2637,7 @@ chips_69030_swap_index(chips_69000_t *chips)
 static uint16_t
 chips_69030_port(chips_69000_t *chips, uint16_t addr)
 {
-    if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(chips->svga.miscout & 1))
+    if (chips_69000_mono_port(addr) && !(chips->svga.miscout & 1))
         addr ^= 0x60;
     if ((addr == 0x3b6) || (addr == 0x3b7))
         addr += 0x20;
@@ -2788,13 +2796,13 @@ chips_69000_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, 
     switch (addr) {
         case 0x04:
             chips->pci_conf_status = val;
-            io_removehandler(0x03b0, 0x0040, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
+            io_removehandler(0x03a0, 0x0040, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
             mem_mapping_disable(&chips->linear_mapping);
             mem_mapping_disable(&chips->svga.mapping);
             if (!chips->on_board)
                 mem_mapping_disable(&chips->bios_rom.mapping);
             if (val & PCI_COMMAND_IO) {
-                if (!(chips->svga.miscout & 0x01))
+                if (chips->core || !(chips->svga.miscout & 0x01)) /* the core decodes 3Bxh itself */
                     io_sethandler(0x03a0, 0x0020, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
                 io_sethandler(0x03c0, 0x0020, chips_69000_in, NULL, NULL, chips_69000_out, NULL, NULL, chips);
             }
@@ -3662,7 +3670,7 @@ chips_69000_line_compare(svga_t* svga)
 static inline uint16_t
 chips_core_port(const chips_69000_t *chips, uint16_t addr)
 {
-    if ((((addr & 0xfff0) == 0x3d0) || ((addr & 0xfff0) == 0x3b0)) && !(chips->svga.miscout & 1))
+    if (chips_69000_mono_port(addr) && !(chips->svga.miscout & 1))
         addr ^= 0x60;
     return addr;
 }

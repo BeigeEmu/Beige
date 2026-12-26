@@ -35,6 +35,7 @@
 #include <beige/hdd.h>
 #include <beige/cdrom.h>
 #include <beige/cdrom_image.h>
+#include <beige/cdrom_image_dvdram.h>
 #include <beige/cdrom_interface.h>
 #include <beige/cdrom_mitsumi.h>
 #include <beige/cdrom_hitachi.h>
@@ -1446,6 +1447,8 @@ cdrom_unload(cdrom_t *dev)
 
     dev->ops         = NULL;
     dev->media_type  = CDROM_MEDIA_CD_ROM;
+    dev->dvd_ram     = 0;
+    dev->dvd_ram_wp  = 0;
 }
 
 #ifdef ENABLE_CDROM_LOG
@@ -1745,6 +1748,90 @@ cdrom_get_disc_read_speed(const cdrom_t *dev)
     }
 
     return speed;
+}
+
+/** @brief Whether a drive type writes DVD-RAM discs, not only reads them. */
+int
+cdrom_writes_dvdram(const int type)
+{
+    return cdrom_drive_types[type].media[CDROM_MEDIA_DVD_RAM].write != 0;
+}
+
+/** @brief The speed a drive writes a DVD-RAM disc at. */
+int
+cdrom_get_dvdram_write_speed(const cdrom_t *dev)
+{
+    const int speed = cdrom_drive_types[dev->type].media[CDROM_MEDIA_DVD_RAM].write;
+
+    /* With the speed left to the user, as reading, but no faster than 5x discs take. */
+    return (speed > 0) ? speed : MIN(cdrom_get_active_speed(dev), 5);
+}
+
+/** @brief Whether the disc in the drive is a DVD-RAM the drive can write to. */
+int
+cdrom_dvdram_writable(const cdrom_t *dev)
+{
+    return dev->dvd_ram && !dev->dvd_ram_wp && cdrom_writes_dvdram(dev->type) &&
+           (dev->ops != NULL) && (dev->ops->write_blocks != NULL);
+}
+
+/** @brief Writes 2048-byte blocks to a DVD-RAM disc; 0, or -1 on failure. */
+int
+cdrom_dvdram_write(cdrom_t *dev, const uint8_t *buffer, const uint32_t lba, const uint32_t count)
+{
+    /* The drive may hold one of them in its read cache. */
+    dev->cached_sector = -1;
+
+    if (!cdrom_dvdram_writable(dev))
+        return -1;
+
+    return dev->ops->write_blocks(dev->local, buffer, lba, count);
+}
+
+/** @brief SYNCHRONIZE CACHE for a DVD-RAM disc; 0, or -1 on failure. */
+int
+cdrom_dvdram_flush(const cdrom_t *dev)
+{
+    if (!cdrom_dvdram_writable(dev) || (dev->ops->flush == NULL))
+        return 0;
+
+    return dev->ops->flush(dev->local);
+}
+
+static void
+cdrom_put_be32(uint8_t *b, const uint32_t val)
+{
+    b[0] = (val >> 24) & 0xff;
+    b[1] = (val >> 16) & 0xff;
+    b[2] = (val >> 8) & 0xff;
+    b[3] = val & 0xff;
+}
+
+/**
+ * @brief The READ FORMAT CAPACITIES data of a DVD-RAM recorder.
+ * @return Its length in bytes.
+ */
+int
+cdrom_dvdram_format_capacities(const cdrom_t *dev, uint8_t *b)
+{
+    const uint32_t blocks = dev->dvd_ram ? (dev->cdrom_capacity + 1) : DVDRAM_BLOCKS_4_7GB;
+
+    memset(b, 0x00, 20);
+
+    /* Formatted disc, or the largest there is without one the drive can format. */
+    b[3]  = dev->dvd_ram ? 16 : 8;
+    cdrom_put_be32(&(b[4]), blocks);
+    b[8]  = dev->dvd_ram ? 0x02 : 0x03;
+    b[10] = COOKED_SECTOR_SIZE >> 8;
+
+    if (!dev->dvd_ram)
+        return 12;
+
+    /* Full format (type 00h) to the same size. */
+    cdrom_put_be32(&(b[12]), blocks);
+    b[18] = COOKED_SECTOR_SIZE >> 8;
+
+    return 20;
 }
 
 /* Returns the speed that should be used for transfer-rate calculations
@@ -3619,13 +3706,21 @@ cdrom_read_dvd_structure(const cdrom_t *dev, const uint8_t layer, const uint8_t 
     int      ret             = 0;
     uint64_t total_sectors;
 
+    /* DVD-RAM has structures of its own, the write protection one (C0h) among them. */
+    if (dev->dvd_ram && (dev->cd_status == CD_STATUS_DVD) &&
+        (dev->ops != NULL) && (dev->ops->read_dvd_structure != NULL)) {
+        ret = dev->ops->read_dvd_structure(dev->local, layer, format, buffer, info);
+        if (ret != 0)
+            return ret;
+    }
+
     if (format < 0xc0) {
         if (dev->cd_status != CD_STATUS_DVD) {
             *info = format;
 #ifdef IS_TEST
             ret   = -1;
 #else
-            ret   = -(SENSE_ILLEGAL_REQUEST << 16) | (ASC_INCOMPATIBLE_FORMAT << 8);
+            ret   = CDROM_DVD_STRUCTURE_ERROR(SENSE_ILLEGAL_REQUEST, ASC_INCOMPATIBLE_FORMAT);
 #endif
         } else if ((dev->ops != NULL) && (dev->ops->read_dvd_structure != NULL))
             ret   = dev->ops->read_dvd_structure(dev->local, layer, format, buffer, info);
@@ -3643,7 +3738,7 @@ cdrom_read_dvd_structure(const cdrom_t *dev, const uint8_t layer, const uint8_t 
 #ifdef IS_TEST
                 ret   = -1;
 #else
-                ret   = -(SENSE_ILLEGAL_REQUEST << 16) | (ASC_INV_FIELD_IN_CMD_PACKET << 8);
+                ret   = CDROM_DVD_STRUCTURE_ERROR(SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET);
 #endif
             } else {
                 if (total_sectors == 0) {
@@ -3651,7 +3746,7 @@ cdrom_read_dvd_structure(const cdrom_t *dev, const uint8_t layer, const uint8_t 
 #ifdef IS_TEST
                     ret   = -1;
 #else
-                    ret   = -(SENSE_NOT_READY << 16) | (ASC_MEDIUM_NOT_PRESENT << 8);
+                    ret   = CDROM_DVD_STRUCTURE_ERROR(SENSE_NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 #endif
                 } else {
                     buffer[4] = 0x01;    /* DVD-ROM, part version 1. */
@@ -3748,7 +3843,7 @@ cdrom_read_dvd_structure(const cdrom_t *dev, const uint8_t layer, const uint8_t 
 #ifdef IS_TEST
             ret   = -1;
 #else
-            ret   = -(SENSE_ILLEGAL_REQUEST << 16) | (ASC_INV_FIELD_IN_CMD_PACKET << 8);
+            ret   = CDROM_DVD_STRUCTURE_ERROR(SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET);
 #endif
             break;
     }
@@ -3798,7 +3893,10 @@ cdrom_read_disc_information(const cdrom_t *dev, uint8_t *buffer)
 
     buffer[ 0] = 0x00;        /* Disc Information Length (MSB) */
     buffer[ 1] = 0x20;        /* Disc Information Lenght (LSB) */
-    buffer[ 2] = 0x0e;        /* Last session complete, disc finalized */
+    if (dev->dvd_ram)
+        buffer[ 2] = 0x1f;    /* Erasable, last session complete, random-writable disc */
+    else
+        buffer[ 2] = 0x0e;    /* Last session complete, disc finalized */
     buffer[ 3] = first;       /* Number of First Track on Disc */
     buffer[ 4] = sessions;    /* Number of Sessions (LSB) */
     buffer[ 5] = ls_first;    /* First Track Number in Last Session (LSB) */
@@ -4022,7 +4120,7 @@ cdrom_detect_media_type(const cdrom_t *dev, const int media)
 {
     switch (media) {
         case 1:
-            return CDROM_MEDIA_DVD_ROM;
+            return dev->dvd_ram ? CDROM_MEDIA_DVD_RAM : CDROM_MEDIA_DVD_ROM;
         case 2:
             return CDROM_MEDIA_HDDVD_ROM;
         case 3:
@@ -4149,6 +4247,8 @@ cdrom_load(cdrom_t *dev, const char *fn, const int skip_insert)
     if ((strlen(dev->image_path) != 0) &&
         (strstr(dev->image_path, "ioctl://") == dev->image_path))
         dev->local = ioctl_open(dev, dev->image_path);
+    else if (cdrom_image_is_dvdram(dev->image_path))
+        dev->local = dvdram_image_open(dev, dev->image_path);
     else if ((strstr(dev->image_path, "hsf://") == dev->image_path) ||
              (strstr(dev->image_path, "udf://") == dev->image_path))
         dev->local = image_open(dev, dev->image_path);
@@ -4532,6 +4632,8 @@ cdrom_mount(const uint8_t id, const char *path, UNUSED(int wp), int *left_out)
 #endif
 
     cdrom_load(dev, dev->image_path, 1);
+
+    dev->swapped = !was_empty;
 
     /* Signal media change to the emulated machine. */
     if (dev->insert) {

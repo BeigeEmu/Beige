@@ -143,6 +143,13 @@ rom_load_linear(const char *fn, uint32_t addr, int sz, int off, uint8_t *ptr)
     (void) ptr;
     return 0;
 }
+void
+rom_free(rom_t *rom)
+{
+    free(rom->rom);
+    rom->rom = NULL;
+}
+
 int
 rom_init(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, int off, uint32_t flags)
 {

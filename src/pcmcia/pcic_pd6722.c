@@ -749,6 +749,10 @@ pcic_io_remap(pcic_t *dev, int s, int w)
         io_removehandler(sock->io_base[w], sock->io_len[w],
                          pcic_io_readb, pcic_io_readw, NULL, pcic_io_writeb, pcic_io_writew, NULL, sock);
         sock->io_len[w] = 0;
+        /* The other window keeps the ports the two shared. */
+        if (sock->io_len[w ^ 1])
+            io_sethandler(sock->io_base[w ^ 1], sock->io_len[w ^ 1],
+                          pcic_io_readb, pcic_io_readw, NULL, pcic_io_writeb, pcic_io_writew, NULL, sock);
     }
     if (on) {
         sock->io_base[w] = start;

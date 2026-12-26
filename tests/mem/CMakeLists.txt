@@ -7,6 +7,14 @@ if(BUILD_TESTING)
     )
     add_test(NAME bios_override_test COMMAND bios_override_test)
 
+    add_executable(rom_images_test rom_images_test.c)
+    target_include_directories(rom_images_test PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME rom_images_test COMMAND rom_images_test)
+
     add_executable(remap_top_test remap_top_test.c)
     set_property(TARGET remap_top_test PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     beige_test_cpu_shim(remap_top_test)

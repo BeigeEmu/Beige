@@ -43,7 +43,9 @@
  *          rage128_chip_init. On a single card nothing is attached to the
  *          pads: amcgpio_in stays 0 and amcgpio_notify is not set.
  *
- *          [3] NXP Semiconductors, "PCF8591 8-bit A/D and D/A converter",
+ *          Relevant literature:
+ *
+ *          [1] NXP Semiconductors, "PCF8591 8-bit A/D and D/A converter",
  *              product data sheet, Rev. 7, 27 June 2013. Cited as
  *              "PCF8591 data sheet, <section, table or figure>".
  *

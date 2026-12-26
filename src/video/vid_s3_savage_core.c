@@ -165,6 +165,10 @@ savage_core_timing(svga_t *svga)
        132-column text modes (109h, 10Ah), which show only if the text is fetched as in VGA (an
        inference; the old code never let CR31 address the display, force_old_addr). */
     c->ext.dword = (cr[0x31] & 0x08) && (svga->gdcreg[6] & 0x01);
+    /* CR32 bit 6 in the VGA's own modes: the picture stays in the 256 KB it starts in, as on IBM's
+       VGA. */
+    if ((cr[0x32] & 0x40) && !enh && !(cr[0x31] & 0x08))
+        c->ext.ma_wrap = 2;
     /* CR42 bit 5: interlaced. */
     c->ext.ilace = !!(cr[0x42] & 0x20);
     /* CR58 bit 4: the linear aperture alone, a plain array of bytes (the old code's fb_only). */

@@ -38,23 +38,26 @@
  * instead of CDROM_SPEEDS_CD().
  * @{
  */
-#define CDROM_SPEEDS_CD(r)     [CDROM_MEDIA_CD_ROM]    = (r), \
-                               [CDROM_MEDIA_CD_R]      = (r), \
-                               [CDROM_MEDIA_CD_RW]     = (r)
-#define CDROM_SPEEDS_DVD(r)    [CDROM_MEDIA_DVD_ROM]   = (r)
-#define CDROM_SPEEDS_DVDRAM(r) [CDROM_MEDIA_DVD_RAM]   = (r)
-#define CDROM_SPEEDS_HDDVD(r)  [CDROM_MEDIA_HDDVD_ROM] = (r)
-#define CDROM_SPEEDS_BD(r)     [CDROM_MEDIA_BD_ROM]    = (r)
-#define CDROM_SPEED(m, r)      [CDROM_MEDIA_##m]       = (r)
+#define CDROM_SPEEDS_CD(r)     [CDROM_MEDIA_CD_ROM]    = { (r), 0 }, \
+                               [CDROM_MEDIA_CD_R]      = { (r), 0 }, \
+                               [CDROM_MEDIA_CD_RW]     = { (r), 0 }
+#define CDROM_SPEEDS_DVD(r)    [CDROM_MEDIA_DVD_ROM]   = { (r), 0 }
+#define CDROM_SPEEDS_DVDRAM(r) [CDROM_MEDIA_DVD_RAM]   = { (r), 0 }
+/* A drive that also writes them, at w. */
+#define CDROM_SPEEDS_DVDRAM_RW(r, w) [CDROM_MEDIA_DVD_RAM] = { (r), (w) }
+#define CDROM_SPEEDS_HDDVD(r)  [CDROM_MEDIA_HDDVD_ROM] = { (r), 0 }
+#define CDROM_SPEEDS_BD(r)     [CDROM_MEDIA_BD_ROM]    = { (r), 0 }
+#define CDROM_SPEED(m, r)      [CDROM_MEDIA_##m]       = { (r), 0 }
 /** @} */
 
 const struct cdrom_drive_types_s cdrom_drive_types[] = {
     { EMU_NAME,            "CD",                 CDV,     "",           "86cd",              BUS_TYPE_BOTH,     2, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1) } },
     { EMU_NAME,            "CD",                 "1.00",  "",           "86cd100",           BUS_TYPE_BOTH,     1, 36, 1, {  0, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1) } }, /* SCSI-1 / early ATAPI generic - second on purpose so the later variant is the default. */
     { EMU_NAME,            "DVD",                "5.00",  "",           "86dvd",             BUS_TYPE_BOTH,     2, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1), CDROM_SPEEDS_DVD(-1), CDROM_SPEEDS_DVDRAM(-1) } },
+    { EMU_NAME,            "DVDRAM",             "1.00",  "",           "86dvdram",          BUS_TYPE_BOTH,     2, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1), CDROM_SPEEDS_DVD(-1), CDROM_SPEEDS_DVDRAM_RW(-1, -1) } }, /* Also writes DVD-RAM. */
     { EMU_NAME,            "HDDVD",              "1.00",  "",           "86hddvd",           BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1), CDROM_SPEEDS_DVD(-1), CDROM_SPEEDS_DVDRAM(-1), CDROM_SPEEDS_HDDVD(-1) } }, /* CD/DVD/HD DVD only;user-selectable speed */
     { EMU_NAME,            "BD",                 "1.00",  "",           "86bd",              BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1), CDROM_SPEEDS_DVD(-1), CDROM_SPEEDS_DVDRAM(-1), CDROM_SPEEDS_BD(-1) } }, /* CD/DVD/Blu-ray only;user-selectable speed */
-    { EMU_NAME,            "ULTRA",              "1.00",  "",           "86ultra",           BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1), CDROM_SPEEDS_DVD(-1), CDROM_SPEEDS_DVDRAM(-1), CDROM_SPEEDS_HDDVD(-1), CDROM_SPEEDS_BD(-1) } }, /* all four media types; size > DL-DVD => Blu-ray */
+    { EMU_NAME,            "ULTRA",              "1.00",  "",           "86ultra",           BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(-1), CDROM_SPEEDS_DVD(-1), CDROM_SPEEDS_DVDRAM_RW(-1, -1), CDROM_SPEEDS_HDDVD(-1), CDROM_SPEEDS_BD(-1) } }, /* all four media types; size > DL-DVD => Blu-ray */
     { "ACER",              "656A",               "8.4D",  "656A 043",   "acer_656a",         BUS_TYPE_IDE,      0, 36, 0, {  3,  2,  2,  3 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 8) } },
     { "ACER",              "8432IA",             "5.AX",  "",           "acer_8432ia",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(32) } }, /* TODO: to find the real dump of this CD-ROM model. */
     { "AOpen",             "CD-924E",            "A205",  "",           "aopen_924e",        BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(24) } },
@@ -105,11 +108,11 @@ const struct cdrom_drive_types_s cdrom_drive_types[] = {
     { "HITACHI",           "DVD-ROM GD-2500",    "0101",  "",           "hitachi_2500",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  2 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(24), CDROM_SPEEDS_DVD( 4), CDROM_SPEEDS_DVDRAM( 4) } },
     { "HITACHI",           "GD-7500",            "A1  ",  "",           "hitachi_7500",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(40), CDROM_SPEEDS_DVD(12), CDROM_SPEEDS_DVDRAM( 2) } },
     { "HL-DT-ST",          "CD-ROM GCR-8526B",   "1.01",  "",           "hldtst_8526b",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(52) } },
-    { "HL-DT-ST",          "DVDRAM GSA-4160B",   "A302",  "",           "hldtst_4160",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  5 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(40), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM( 5) } },
-    { "HL-DT-ST",          "DVDRAM GSA-H42L",    "SL01",  "",           "hldtst_h42l",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(48), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM(16) } },
+    { "HL-DT-ST",          "DVDRAM GSA-4160B",   "A302",  "",           "hldtst_4160",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  5 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(40), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM_RW( 5, 5) } },
+    { "HL-DT-ST",          "DVDRAM GSA-H42L",    "SL01",  "",           "hldtst_h42l",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  6 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(48), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM_RW(16, 12) } },
     { "HL-DT-ST",          "DVDROM GDR-8082N",   "0002",  "",           "hldtst_8082",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(24), CDROM_SPEEDS_DVD( 8), CDROM_SPEEDS_DVDRAM( 8) } },
     { "HL-DT-ST",          "DVDROM GDR-8163B",   "0L23",  "",           "hldtst_8163",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(52), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM(16) } },
-    { "HL-DT-ST",          "BD-RE  GBW-H10N",    "GL02",  "",           "hldtst_h10n",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(40), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM(16), CDROM_SPEEDS_BD( 4) } },
+    { "HL-DT-ST",          "BD-RE  GBW-H10N",    "GL02",  "",           "hldtst_h10n",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(40), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM_RW(16, 5), CDROM_SPEEDS_BD( 4) } },
     { "HP",                "7200e",              "1.34",  "",           "hp_7200",           BUS_TYPE_IDE,      0, 36, 0, {  3,  1,  1,  3 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 6) } },
     { "HP",                "DVD1040i",           "4H13",  "",           "hp_1040i",          BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(48), CDROM_SPEEDS_DVD(16) } },
     { "KENWOOD",           "CD-ROM UCR-421",     "208E",  "",           "kenwood_421",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(72) } },
@@ -233,7 +236,7 @@ const struct cdrom_drive_types_s cdrom_drive_types[] = {
     { "PLEXTOR",           "CD-ROM PX-40TS",     "1.14",  "",           "plextor_40ts",      BUS_TYPE_SCSI,     2, 36, 0, { -1, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(40) } },
     { "PLEXTOR",           "CD-ROM PX-43CH",     "0204",  "",           "plextor_43ch",      BUS_TYPE_SCSI,     2, 36, 1, { -1, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 4) } }, /* Caddy. */
     { "PLEXTOR",           "CD-ROM PX-83CS",     "1.01",  "",           "plextor_83cs",      BUS_TYPE_SCSI,     2, 36, 1, { -1, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 8) } }, /* Caddy. */
-    { "PLEXTOR",           "DVD-ROM PX-800A",    "81HA",  "",           "pioneer_800a",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2, 4 },    NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(48), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM(16) } },
+    { "PLEXTOR",           "DVD-ROM PX-800A",    "81HA",  "",           "pioneer_800a",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2, 4 },    NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(48), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM_RW(16, 12) } },
     { "PLEXTOR",           "BD-R PX-B900A",      "1.00",  "",           "plextor_b900a",     BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(32), CDROM_SPEEDS_DVD(16), CDROM_SPEEDS_DVDRAM( 8), CDROM_SPEEDS_BD( 2) } },
     { "RICOH",             "MP7040A",            "1.60",  "",           "ricoh_7040",        BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(20) } },
     { "SAMSUNG",           "CD-ROM SC-140",      "BS14",  "",           "samsung_140",       BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(40) } },
@@ -249,7 +252,7 @@ const struct cdrom_drive_types_s cdrom_drive_types[] = {
     { "SANYO",             "CRD-254SH",          "1.05",  "",           "sanyo_crd254sh",    BUS_TYPE_SCSI,     2, 36, 0, { -1, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 4) } },
     { "SANYO",             "CRD-820P",           "1.04",  "",           "sanyo_crd820p",     BUS_TYPE_IDE,      0, 36, 0, {  3,  2,  2, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(20) } },
     { "SONY",              "BC-5500A",           "1.00",  "",           "sony_bc5500a",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(24), CDROM_SPEEDS_DVD( 8), CDROM_SPEEDS_DVDRAM( 8), CDROM_SPEEDS_BD( 2) } }, /* Optiarc PATA Blu-ray */
-    { "SONY",              "BWU-100A",           "1.00",  "",           "sony_bwu100a",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(32), CDROM_SPEEDS_DVD( 8), CDROM_SPEEDS_DVDRAM( 8), CDROM_SPEEDS_BD( 2) } }, /* early PATA Blu-ray writer */
+    { "SONY",              "BWU-100A",           "1.00",  "",           "sony_bwu100a",      BUS_TYPE_IDE,      0, 36, 0, {  4,  2,  2,  4 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD(32), CDROM_SPEEDS_DVD( 8), CDROM_SPEEDS_DVDRAM_RW( 8, 5), CDROM_SPEEDS_BD( 2) } }, /* early PATA Blu-ray writer */
     { "SONY",              "CD-ROM CDU-541",     "1.0i",  "",           "sony_541",          BUS_TYPE_SCSI,     1, 36, 1, { -1, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 1) } },
     { "SONY",              "CD-ROM CDU-561",     "1.9a",  "",           "sony_561",          BUS_TYPE_SCSI,     2, 36, 1, { -1, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 2) } }, /* Also known as AppleCD 300 */
     { "SONY",              "CD-ROM CDU-76S",     "1.00",  "",           "sony_76s",          BUS_TYPE_SCSI,     2, 36, 0, { -1, -1, -1, -1 },   NULL,                       NULL,        NULL,                 { CDROM_SPEEDS_CD( 4) } },

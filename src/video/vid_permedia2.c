@@ -4108,8 +4108,7 @@ p2_texture_color(p2_t *p2, int *raw)
 
 /* ------------------------------------------------------------------------- */
 /* 3D units: texture address/read, texture application, fog, stencil/depth  */
-/* (localbuffer) and alpha blending (      */
-/* Manual, chapter 5, and its register reference).                         */
+/* (localbuffer) and alpha blending.                                        */
 /* ------------------------------------------------------------------------- */
 
 static uint32_t

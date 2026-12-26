@@ -275,10 +275,6 @@ tex_sample(float u, float v, int level)
     precise float fv     = v * float(size);
 
     if ((config & 3u) != 2u) {
-        if ((config & 3u) == 0u) {
-            fu = fu + 0.5;
-            fv = fv + 0.5;
-        }
         int s = wrap(f2i(floor(fu)), size, wu);
         int t = wrap(f2i(floor(fv)), size, wv);
         return texel(offset, s, t);

@@ -66,6 +66,11 @@ static struct tm intclk;
 static nvr_t    *saved_nvr = NULL;
 static int       fixed_year_host = 0; /* host year a fixed year counts from */
 
+/* Beige: the time before a sync with the host moved the clock, until the RTC
+   has looked for alarms in between (nvr_time_skipped()). */
+static struct tm skip_from;
+static int       skip_pending = 0;
+
 #ifdef ENABLE_NVR_LOG
 int nvr_do_log = ENABLE_NVR_LOG;
 
@@ -112,6 +117,18 @@ nvr_get_days(int month, int year)
     return ret;
 }
 
+static void
+clock_next_day(void)
+{
+    if (++intclk.tm_mday == (nvr_get_days(intclk.tm_mon, intclk.tm_year) + 1)) {
+        intclk.tm_mday = 1;
+        if (++intclk.tm_mon == 13) {
+            intclk.tm_mon = 1;
+            intclk.tm_year++;
+        }
+    }
+}
+
 /* One more second has passed, update the internal clock. */
 void
 rtc_tick(void)
@@ -123,13 +140,7 @@ rtc_tick(void)
             intclk.tm_min = 0;
             if (++intclk.tm_hour == 24) {
                 intclk.tm_hour = 0;
-                if (++intclk.tm_mday == (nvr_get_days(intclk.tm_mon, intclk.tm_year) + 1)) {
-                    intclk.tm_mday = 1;
-                    if (++intclk.tm_mon == 13) {
-                        intclk.tm_mon = 1;
-                        intclk.tm_year++;
-                    }
-                }
+                clock_next_day();
             }
         }
     }
@@ -179,6 +190,7 @@ nvr_init(nvr_t *nvr)
     intclk.tm_year = 1980;
     if (time_sync & TIME_SYNC_ENABLED)
         nvr_time_sync();
+    skip_pending = 0; /* nothing was running before */
 
     /* Set up our timer. */
     timer_add(&nvr->onesec_time, onesec_timer, nvr, 1);
@@ -348,12 +360,64 @@ nvr_close(void)
     saved_nvr = NULL;
 }
 
+/* Beige: seconds since 1970, for differences between two clock times. */
+static int64_t
+clock_seconds(const struct tm *t)
+{
+    /* Days before the first of the month, the year starting in March. */
+    const int     y    = t->tm_year - (t->tm_mon <= 2);
+    const int     m    = (t->tm_mon + 9) % 12;
+    const int64_t days = 365LL * y + (y / 4) - (y / 100) + (y / 400) + (((153 * m) + 2) / 5) + t->tm_mday - 719469;
+
+    return (((days * 24) + t->tm_hour) * 60 + t->tm_min) * 60 + t->tm_sec;
+}
+
+/*
+   Beige: the last sync with the host may have moved the clock forward, past the
+   time of an armed alarm. An RTC with alarms calls this at its next update, on
+   the CPU thread: matches() is called with the internal clock at each second the
+   sync left out (and the one it moved to), until it returns nonzero. Returns
+   whether it did. A clock that ran through those seconds would have given the
+   alarm; a clock moved back gives none.
+ */
+int
+nvr_time_skipped(int (*matches)(void *priv), void *priv)
+{
+    const struct tm now = intclk;
+    int64_t         left;
+    int             ret = 0;
+
+    if (!skip_pending)
+        return 0;
+    skip_pending = 0;
+
+    left = clock_seconds(&now) - clock_seconds(&skip_from);
+    if (left <= 0)
+        return 0;
+
+    intclk = skip_from;
+    /* An alarm on a day of the month comes within 31 days, any other within
+       one: looking further back would only take host time. */
+    if (left > (31 * 86400)) {
+        for (; left > (31 * 86400); left -= 86400)
+            clock_next_day();
+    }
+    for (; (left > 0) && !ret; left--) {
+        rtc_tick();
+        ret = matches(priv);
+    }
+    intclk = now;
+
+    return ret;
+}
+
 void
 nvr_time_sync(void)
 {
-    struct tm tm;
-    time_t    now;
-    int       offset;
+    const struct tm from = skip_pending ? skip_from : intclk;
+    struct tm       tm;
+    time_t          now;
+    int             offset;
 
     /* Get the current time of day, and convert to local time. */
     (void) time(&now);
@@ -395,6 +459,9 @@ nvr_time_sync(void)
     }
 
     nvr_time_set(&tm);
+
+    skip_from    = from;
+    skip_pending = 1;
 }
 
 /* Get current time from internal clock. */
@@ -437,6 +504,8 @@ nvr_time_set(void *priv)
     intclk.tm_mday = tm->tm_mday;
     intclk.tm_mon  = (tm->tm_mon + 1);
     intclk.tm_year = (tm->tm_year + 1900);
+
+    skip_pending = 0; /* a clock that is set gives no alarm for the time in between */
 }
 
 /* Set only the internal clock's date, keeping its time of day. Used when time

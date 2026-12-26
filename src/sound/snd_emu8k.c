@@ -3333,4 +3333,5 @@ emu8k_close(emu8k_t *emu8k)
         free(emu8k->rom);
     if (emu8k->ram)
         free(emu8k->ram);
+    free(emu8k->empty);
 }

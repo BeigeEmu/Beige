@@ -330,7 +330,8 @@ image_patterns(int type)
                          "psi", "raw", "scp", "td0", "*fd?", "mfm", "xdf" };
             break;
         case HAIKU_MEDIA_CDROM:
-            patterns = { "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd" };
+            patterns = { "iso", "cue", "toc", "ccd", "mds", "mdx", "b5t", "b6t", "nrg", "aaruf", "aaruformat", "aif", "chd",
+                         "dvdram", "vhd", "qcow2" };
             break;
         case HAIKU_MEDIA_RDISK:
             patterns = { "im?", "rdi", "sdi", "zdi" };

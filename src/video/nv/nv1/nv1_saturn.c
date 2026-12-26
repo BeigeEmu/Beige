@@ -92,15 +92,14 @@ sat_sample(nv1_saturn_t *p)
             btn &= ~SAT_UP;
         if (ay != AXIS_NOT_PRESENT && ay > 10922)
             btn &= ~SAT_DOWN;
-        if (pov >= 0 && pov != 0xffff && pov <= 36000) {
-            if (pov > 27000 || pov < 9000)
-                btn &= ~SAT_UP;
-            if (pov > 0 && pov < 18000)
-                btn &= ~SAT_RIGHT;
-            if (pov > 9000 && pov < 27000)
-                btn &= ~SAT_DOWN;
-            if (pov > 18000)
-                btn &= ~SAT_LEFT;
+        if (pov >= 0 && pov <= 360) {
+            /* Whole degrees clockwise from up, -1 centred: the nearest of
+               the pad's eight directions. */
+            static const uint16_t hat[8] = {
+                SAT_UP, SAT_UP | SAT_RIGHT, SAT_RIGHT, SAT_DOWN | SAT_RIGHT,
+                SAT_DOWN, SAT_DOWN | SAT_LEFT, SAT_LEFT, SAT_UP | SAT_LEFT
+            };
+            btn &= ~hat[((pov * 2 + 45) / 90) & 7];
         }
     }
     /* The Arcade Racer has no L/R, and its wheel gives Left/Right past a

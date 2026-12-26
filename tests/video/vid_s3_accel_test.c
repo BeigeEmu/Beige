@@ -554,6 +554,23 @@ print_matrix(void)
     printf("o = passes, F = fails, x = fails on a chip the test isn't asserted on\n");
 }
 
+/* The new core must leave A0000h to the PC-98's text memory. */
+static void
+test_pc98_s3_leaves_text_memory(void)
+{
+    static const int cards[] = { S3_PC9821AP2, S3_PC9801_85, S3_MELCO_WSN_V4 };
+
+    asserted = 1;
+    for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
+        card_setup(&chips[2], 8);
+        s3.card_type = cards[i];
+        s3_core_init(&s3);
+        check(!s3.svga.mapping.enable, "PC-98 card %d: the VGA window is on after the start", cards[i]);
+        free(s3.svga.vgacore);
+        s3.svga.vgacore = NULL;
+    }
+}
+
 static void
 test_pc98_wab_b_readback(void)
 {
@@ -806,7 +823,7 @@ test_bank_readback(void)
     check_bank(0x25, "readback fallback");
 }
 
-/* Vision964/968 use CR6A bits 6-0. Vision864/868 and the Trios use bits 5-0;
+/* Visionx64/x68 use CR6A bits 6-0. The Trios use bits 5-0;
    a bit outside that field does not take priority over the old bank fields. */
 static void
 test_bank_masks(void)
@@ -816,7 +833,7 @@ test_bank_masks(void)
     if (cur_chip->chip < S3_VISION964)
         return;
 
-    wide = (cur_chip->chip == S3_VISION964) || (cur_chip->chip == S3_VISION968);
+    wide = (cur_chip->chip == S3_VISION864) || (cur_chip->chip == S3_VISION868) || (cur_chip->chip == S3_VISION964) || (cur_chip->chip == S3_VISION968);
     bank_setup(0);
     crtc_w(0x35, 0x05);
     crtc_w(0x51, 0x00);
@@ -1623,6 +1640,64 @@ test_xfer_across_11b(void)
     xfer_across(4, 0, 3);
     if (cur_chip->bit & C_MMIO)
         xfer_across(4, 1, 3);
+}
+
+/* Reading an image back (86C928 11.3.6 and 11.3.7, pp. 11-8 and 11-9), 13 pixels a line, with
+   RDT AVA (9AE8h bit 8: "read data is available") polled before every read: it stays set until the
+   last line is read. Across the plane a bit is 1 where all the planes RD_MASK enables are 1s, and a
+   line is padded to the bus width. The first pixel is taken as the top bit, as for the writes. */
+static void
+xfer_read(int unit, int across)
+{
+    memset(vram, 0x00, sizeof(vram));
+    for (int y = 0; y < XH; y++) {
+        for (int x = 0; x < 13; x++)
+            vram[(XY + y) * s3.width + XX + x] = across ? (((glyph[y][x / 8] >> (7 - (x % 8))) & 1) ? 0xf6 : 0xf4)
+                                                        : image_pixel(x, y);
+    }
+    port_w(0xbae8, 0x0047);
+    port_w(0xb6e8, 0x0047);
+    port_w(0xaee8, 0x0006); /* RD_MASK */
+    port_w(0xbee8, 0xa000);
+    xfer_start(13, 0x51b0 | (across ? CMD_PX_MD : 0) | ((unit / 2) << 9));
+    for (int y = 0; y < XH; y++) {
+        const int len = across ? 2 : ((13 + unit - 1) / unit * unit);
+
+        for (int i = 0; i < len; i += unit) {
+            uint32_t got;
+            uint32_t w    = 0;
+            uint32_t mask = 0;
+
+            check(io[0x9ae9].inb(0x9ae9, &s3) & 0x01, "read %d-bit%s: no data at line %d byte %d", unit * 8,
+                  across ? " across" : "", y, i);
+            got = (unit == 2) ? s3_accel_in_w(0xe2e8, &s3) : io[0xe2e8].inb(0xe2e8, &s3);
+            for (int b = 0; b < unit; b++) {
+                if (across) {
+                    w |= (uint32_t) glyph[y][i + b] << (b * 8);
+                    mask |= ((i + b) ? 0xf8u : 0xffu) << (b * 8); /* 13 pixels */
+                } else if ((i + b) < 13) {
+                    w |= image_pixel(i + b, y) << (b * 8);
+                    mask |= 0xffu << (b * 8);
+                }
+            }
+            check((got & mask) == (w & mask), "read %d-bit%s: line %d byte %d is %X, not %X", unit * 8,
+                  across ? " across" : "", y, i, got & mask, w & mask);
+        }
+    }
+    check(!(io[0x9ae9].inb(0x9ae9, &s3) & 0x01), "read %d-bit%s: data left after the image", unit * 8,
+          across ? " across" : "");
+    port_w(0xaee8, 0xffff);
+}
+
+static void
+test_xfer_read(void)
+{
+    if (cur_bpp != 8)
+        return;
+    for (int unit = 1; unit <= 2; unit++) {
+        xfer_read(unit, 0);
+        xfer_read(unit, 1);
+    }
 }
 
 static void
@@ -4174,8 +4249,30 @@ test_video_engine(void)
     }
 }
 
-/* The same engine fed by the CPU (808Ch bit 30): 4:2:2 pairs (bytes Y0 Cb Y1 Cr) to RGB 5-6-5 and
-   back. The colours are BT.601's bars; the green of a pair without colour stays its Y. */
+/* One line of the video engine from src, sent by the CPU or put in display memory at 100000h; steps of 8 but for
+   dst_step. The CPU's data starts at the byte 8098h bits 1-0 tell. */
+static void
+ve_line(int host, uint32_t cntl, uint32_t filt, uint32_t crop, uint32_t dst_step, uint32_t dst, const uint32_t *src,
+        int dwords, int skip)
+{
+    if (!host)
+        memcpy(&vram[0x100000], src, dwords * 4);
+    port_w(0x9ae8, 0x0000);
+    drain();
+    ve_w(0x18088, cntl);
+    ve_w(0x1808c, filt | (host ? 0x40000000 : 0));
+    ve_w(0x18090, dst_step | (dst_step << 16));
+    ve_w(0x18094, crop);
+    ve_w(0x18098, (host ? 0 : 0x100000) + skip);
+    ve_w(0x1809c, dst);
+    for (int i = 0; host && (i < dwords); i++)
+        ve_w(0x10000 + ((i * 4) & 0x7ffc), src[i]);
+    drain();
+}
+
+/* The same engine fed by the CPU (808Ch bit 30): single colours in 4:2:2 (bytes Y0 Cb Y1 Cr) to RGB 5-6-5, then the
+   two uses S3's Native MPEG driver for Windows 3.1 makes of it, with its register values. The lines must be those
+   the engine draws from display memory, which test_video_engine() checks against a real card. */
 static void
 test_video_engine_host(void)
 {
@@ -4190,45 +4287,55 @@ test_video_engine_host(void)
         { "YCbCr blue", 0, 0x6e29f029, 0x001f },  { "YUV white", 1, 0x00ff00ff, 0xffff },
         { "YUV red", 1, 0x7f4cd54c, 0xf800 },     { "YUV blue", 1, 0xeb1d7f1d, 0x001f },
     };
+    static uint32_t src[256];
+    static uint32_t line[256];
+    static uint16_t want[352];
 
     if (cur_bpp != 16)
         return;
 
     crtc_w(0x53, 0x18); /* New MMIO */
     for (size_t i = 0; i < sizeof(px) / sizeof(px[0]); i++) {
-        for (int back = 0; back < 2; back++) {
-            uint32_t got = 0;
+        int wrong = 0;
 
-            memset(vram, 0, 0x100000);
-            port_w(0x9ae8, 0x0000);
-            drain();
-            /* idf 4, odf 7 with the conversion; back: idf 7, odf 4 */
-            ve_w(0x18088, (back ? 0x40740f7f : 0x40470f7f) | (px[i].yuv << 19));
-            ve_w(0x1808c, 0x504007c0);
-            ve_w(0x18090, 0x00080008);
-            ve_w(0x18094, 0x00000040);
-            ve_w(0x18098, 0x001000);
-            ve_w(0x1809c, 0x001000);
-            ve_w(0x10000, back ? (px[i].rgb * 0x10001u) : px[i].src);
-            drain();
-            for (uint32_t a = 0; (a < 0x100000) && !got; a++)
-                got = vram[a] ? ((a & 1) ? (vram[a] << 8) : (vram[a] | (vram[a + 1] << 8))) : 0;
-            if (back) {
-                /* The pair's first word: Y and Cb, or Y and U. */
-                const int dy = (int) (got & 0xff) - (int) (px[i].src & 0xff);
-                const int du = (int8_t) ((got >> 8) - ((px[i].src >> 8) & 0xff));
+        for (int k = 0; k < 32; k++)
+            src[k] = px[i].src;
+        memset(&vram[0x180000], 0x55, 0x100);
+        ve_line(1, 0x40470f7f | (px[i].yuv << 19), 0x104007c0, 64, 8, 0x180000, src, 32, 0);
+        for (int k = 0; k < 64; k++)
+            wrong += *(uint16_t *) &vram[0x180000 + (k * 2)] != px[i].rgb;
+        check(!wrong, "video engine host, %s: %d of 64 pixels are not %04X, the first is %04X", px[i].name, wrong, px[i].rgb,
+              *(uint16_t *) &vram[0x180000]);
+        check(*(uint16_t *) &vram[0x180080] == 0x5555, "video engine host, %s: drawn past the line's end", px[i].name);
+    }
 
-                check((abs(dy) <= 1) && (abs(du) <= 2), "video engine host, %s from RGB: %04X, not %04X", px[i].name, got,
-                      px[i].src & 0xffff);
-            } else {
-                const int dr = (int) ((got >> 11) & 31) - (int) ((px[i].rgb >> 11) & 31);
-                const int dg = (int) ((got >> 5) & 63) - (int) ((px[i].rgb >> 5) & 63);
-                const int db = (int) (got & 31) - (int) (px[i].rgb & 31);
+    /* A line of 352 pixels, 4:2:2 to RGB 5-6-5 with the filter; then one byte into the first dword. */
+    for (int k = 0; k < 256; k++)
+        src[k] = ve_hash(k, 3, 0x1234);
+    for (int skip = 0; skip < 2; skip++) {
+        ve_line(0, 0xe0470ea0, 0x01600000, 352, 8, 0x180000, src, 177, skip);
+        memcpy(want, &vram[0x180000], sizeof(want));
+        memset(&vram[0x180000], 0, 0x400);
+        ve_line(1, 0xe0470ea0, 0x01600000, 352, 8, 0x180000, src, 177, skip);
+        check(!memcmp(want, &vram[0x180000], sizeof(want)), "video engine host: a line from byte %d differs from display memory's",
+              skip);
+    }
 
-                check((abs(dr) <= 1) && (abs(dg) <= 1) && (abs(db) <= 1), "video engine host, %s: %04X, not %04X",
-                      px[i].name, got, px[i].rgb);
-            }
+    /* Two columns of 240 pixels, 704 bytes apart, from the same pairs of 16-bit pixels: 8088h bit 27 takes the upper. */
+    for (int half = 0; half < 2; half++) {
+        int wrong = 0;
+
+        for (int k = 0; k < 240; k += 2)
+            line[k / 2] = ((src[k] >> (half * 16)) & 0xffff) | (((src[k + 1] >> (half * 16)) & 0xffff) << 16);
+        ve_line(0, 0x00550f10, 0x00f00000, 240, 8, 0x180000, line, 120, 0);
+        memcpy(want, &vram[0x180000], 480);
+        memset(&vram[0x180000], 0, 704 * 241);
+        ve_line(1, 0x00550f10 | (half << 27), 0x00f00000, 240, 704, 0x180000 + (half * 2), src, 240, 0);
+        for (int k = 0; k < 240; k++) {
+            wrong += *(uint16_t *) &vram[0x180000 + (k * 704) + (half * 2)] != want[k];
+            wrong += *(uint16_t *) &vram[0x180000 + (k * 704) + 2 - (half * 2)] != 0;
         }
+        check(!wrong, "video engine host: %d of 480 pixels wrong in a column from the %s halves", wrong, half ? "upper" : "lower");
     }
 }
 
@@ -4238,6 +4345,7 @@ main(int argc, char **argv)
     verbose = (argc > 1) && !strcmp(argv[1], "-v");
 
     test_init_io();
+    test_pc98_s3_leaves_text_memory();
     test_pc98_wab_b_readback();
     test_pc98_linear_window();
     test_pc98_host_data();
@@ -4274,6 +4382,7 @@ main(int argc, char **argv)
     run("wrt_mask", test_wrt_mask, C_ALL);
     run("xfer_through", test_xfer_through, C_ALL);
     run("xfer_across", test_xfer_across, C_ALL);
+    run("xfer_read", test_xfer_read, C_911 | C_924 | C_801 | C_805 | C_805I | C_928 | C_928PCI);
     run("xfer_across_11b", test_xfer_across_11b, C_TRIO32 | C_868 | C_968 | C_TRIO64V | C_TRIO64V2);
     run("xfer_end_16", test_xfer_end_16, C_TRIO64V);
     run("xfer_end_10b", test_xfer_end_10b, C_TRIO32 | C_TRIO64 | C_868 | C_968 | C_TRIO64V | C_TRIO64V2);

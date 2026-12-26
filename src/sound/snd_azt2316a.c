@@ -1550,10 +1550,10 @@ azt2316a_put_buffer(int16_t *buffer, int len, void *priv)
         gain_l = azt2316a->ad1848.regs[0] & 0x0f;
         gain_r = azt2316a->ad1848.regs[1] & 0x0f;
 
-        sel_l_mic   = (((azt2316a->ad1848.regs[0] & 0xc0) == 0x80) ? 1 : 0);
+        sel_l_mic   = (((azt2316a->ad1848.regs[0] & 0xc0) == 0x80) ? ad1848_mic_boost(&azt2316a->ad1848, 0) : 0); /* Beige: +20 dB with LMGE/RMGE */
         sel_l_linel = (((azt2316a->ad1848.regs[0] & 0xc0) == 0x40) ? 1 : 0);
 
-        sel_r_mic   = (((azt2316a->ad1848.regs[1] & 0xc0) == 0x80) ? 1 : 0);
+        sel_r_mic   = (((azt2316a->ad1848.regs[1] & 0xc0) == 0x80) ? ad1848_mic_boost(&azt2316a->ad1848, 1) : 0); /* Beige: +20 dB with LMGE/RMGE */
         sel_r_liner = (((azt2316a->ad1848.regs[1] & 0xc0) == 0x40) ? 1 : 0);
     }
 

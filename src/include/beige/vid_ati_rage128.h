@@ -2465,6 +2465,7 @@ extern void rage128_overlay_draw(svga_t *svga, int displine);
 extern void rage128_overlay_compose(svga_t *svga, uint32_t *line, int out_row);
 extern void     rage128_core_init(rage128_t *dev);
 extern uint32_t rage128_core_raster(rage128_t *dev, uint32_t *hcount);
+extern int      rage128_core_dac_sense(rage128_t *dev);
 extern uint32_t rage128_core_scan_byte(const rage128_t *dev, uint32_t a);
 extern uint32_t rage128_raster_line(rage128_t *dev);
 extern void     rage128_redraw(rage128_t *dev);

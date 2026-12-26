@@ -352,6 +352,16 @@ test_io_window(void)
     CHECK(inw(0x310) == 0x5a5a, "window 1's size bit is not window 0's");
     setreg(0, 0x07, 0x00);
 
+    /* Window 1 over part of window 0, closed again: window 0 keeps its ports. */
+    setreg(0, 0x0c, 0x10);
+    setreg(0, 0x0d, 0x03);
+    setreg(0, 0x0e, 0x2f);
+    setreg(0, 0x0f, 0x03);
+    setreg(0, 0x06, 0xc1);
+    CHECK((inb(0x305) == 0x5a) && (inb(0x315) == 0x5a) && (inb(0x325) == 0x5a), "two windows over 0x310-0x31F");
+    setreg(0, 0x06, 0x41);
+    CHECK((inb(0x315) == 0x5a) && (inb(0x325) == 0xff), "closing one leaves the other whole (%02X %02X)", inb(0x315), inb(0x325));
+
     setreg(0, 0x06, 0x01);
     CHECK(inb(0x310) == 0xff, "closing the window unmaps the ports");
     setreg(0, 0x06, 0x41);

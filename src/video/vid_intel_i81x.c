@@ -96,9 +96,11 @@ typedef struct i81x_t {
     mem_mapping_t mmio_mapping;
     mem_mapping_t lm_mapping; /* Beige: the A0000h window on the display cache */
     uint8_t      *lm;         /* the 82810-DC100's 4 MB display cache, else NULL */
-    int           lm_window;
+    mem_mapping_t reg_mapping; /* Beige: the A0000h window on the registers */
+    int           lm_window;   /* what A0000h shows: 0 the VGA buffer, 1 the display cache, 2 the registers */
 
     uint32_t gtt[I81X_GTT_N];
+    uint8_t *gtt_ram; /* the enabled table in guest RAM (NULL: only the copy above) */
     uint32_t pgtbl_ctl;
     uint32_t pgtbl_er;
     uint32_t fence[8];
@@ -205,6 +207,7 @@ typedef struct i81x_t {
     uint8_t *shadow_chg; /* its changedvram */
     void   (*render_hi)(svga_t *svga);
     int      gui;
+    int      ext_vga; /* a PIXCONF depth from the VGA buffer, the GUI mode off (i81x_ext_vga) */
 
     void *i2c;
     void *ddc;
@@ -269,7 +272,7 @@ i81x_stolen_map(i81x_t *dev)
         svga->vram_max = 1 << 20;
     }
     svga->vram_mask = svga->vram_max - 1;
-    if (!dev->gui)
+    if (!dev->gui && !dev->ext_vga)
         svga->vram_display_mask = svga->vram_mask;
     svga->fullchange = svga->monitor->mon_changeframecount;
     if (dev->core && svga->vgacore) {
@@ -332,6 +335,19 @@ i81x_tile(const i81x_t *dev, uint32_t ga, uint32_t *run)
     return start + (tile << 11) + (ty << 7) + tx;
 }
 
+/* A page's GTT entry, from the table in guest memory (PRM 4). The manual wants
+   entries written through the alias at MMIO 10000h, which also clears the
+   chip's caches of them, but
+   Intel's Windows 95 driver writes its hardware cursor's page straight into the
+   table; the chip then fetches it from there at its next miss. The caches
+   themselves are not modelled: every access sees the table as it is. */
+static inline uint32_t
+i81x_pte(const i81x_t *dev, uint32_t i)
+{
+    i &= I81X_GTT_N - 1;
+    return dev->gtt_ram ? ((const uint32_t *) dev->gtt_ram)[i] : dev->gtt[i];
+}
+
 /* A graphics address through the fences and the GTT; NULL for an invalid
    entry (T1T0 00 or V clear: the real chip raises a page table error) or
    local memory (01). *run (if given): the bytes contiguous from there. */
@@ -340,7 +356,7 @@ i81x_ga_span(i81x_t *dev, uint32_t ga, uint32_t *run)
 {
     uint32_t       r;
     const uint32_t t   = i81x_tile(dev, ga & (I81X_GA_SIZE - 1), &r);
-    const uint32_t pte = dev->gtt[(t >> 12) & (I81X_GTT_N - 1)];
+    const uint32_t pte = i81x_pte(dev, t >> 12);
     uint8_t       *p;
 
     if (run)
@@ -381,6 +397,7 @@ i81x_gtt_reload(i81x_t *dev)
 
     for (int i = 0; i < I81X_GTT_N; i++)
         dev->gtt[i] = (dev->pgtbl_ctl & 1) ? i81x_gtt_phys_read(dev, base + (i << 2)) : 0;
+    dev->gtt_ram = ((dev->pgtbl_ctl & 1) && i81x_phys_ptr(dev, base + (I81X_GTT_N << 2) - 1)) ? i81x_phys_ptr(dev, base) : NULL;
 }
 
 /* I81X_WATCH=<graphics address>: log every write that reaches its two bytes. */
@@ -598,9 +615,63 @@ i81x_lm_writel(uint32_t addr, uint32_t val, void *priv)
     i81x_lm_writew(addr + 2, val >> 16, priv);
 }
 
+static uint8_t  i81x_mmio_readb(uint32_t addr, void *priv);
+static uint16_t i81x_mmio_readw(uint32_t addr, void *priv);
+static uint32_t i81x_mmio_readl(uint32_t addr, void *priv);
+static void     i81x_mmio_writeb(uint32_t addr, uint8_t val, void *priv);
+static void     i81x_mmio_writew(uint32_t addr, uint16_t val, void *priv);
+static void     i81x_mmio_writel(uint32_t addr, uint32_t val, void *priv);
+
+/* The memory-mapped registers through A0000h-AFFFFh (PRM 9.3.11 and 9.3.12):
+   paging (GR10 bit 0) with Memory Map selected (bit 3); GR11 picks the 64 KB
+   page. Intel's Windows 95 retail driver reaches every register this way
+   (GR10 = 09h). */
+static uint32_t
+i81x_reg_addr(const i81x_t *dev, uint32_t addr)
+{
+    return ((dev->svga.gdcreg[0x11] << 16) | (addr & 0xffff)) & (I81X_MMIO_SIZE - 1);
+}
+
+static uint8_t
+i81x_reg_readb(uint32_t addr, void *priv)
+{
+    return i81x_mmio_readb(i81x_reg_addr((i81x_t *) priv, addr), priv);
+}
+
+static uint16_t
+i81x_reg_readw(uint32_t addr, void *priv)
+{
+    return i81x_mmio_readw(i81x_reg_addr((i81x_t *) priv, addr), priv);
+}
+
+static uint32_t
+i81x_reg_readl(uint32_t addr, void *priv)
+{
+    return i81x_mmio_readl(i81x_reg_addr((i81x_t *) priv, addr), priv);
+}
+
+static void
+i81x_reg_writeb(uint32_t addr, uint8_t val, void *priv)
+{
+    i81x_mmio_writeb(i81x_reg_addr((i81x_t *) priv, addr), val, priv);
+}
+
+static void
+i81x_reg_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    i81x_mmio_writew(i81x_reg_addr((i81x_t *) priv, addr), val, priv);
+}
+
+static void
+i81x_reg_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    i81x_mmio_writel(i81x_reg_addr((i81x_t *) priv, addr), val, priv);
+}
+
 static void i81x_update_mappings(i81x_t *dev);
 
-/* Whether the window is open: DRT bit 0 set and GR10 mapping local memory.
+/* What the window shows. The registers: GR10 bits 0 and 3. The display cache:
+   DRT bit 0 set and GR10 mapping local memory.
    It opens whether or not a cache is fitted: the BIOS sets DP, then writes
    and reads the cache through it (290676 3.7), and on a board without one
    (the 82810E's is optional, 290676 1.5) that test must fail rather than
@@ -609,7 +680,8 @@ static void
 i81x_lm_window_update(i81x_t *dev)
 {
     const uint8_t gr10 = dev->svga.gdcreg[0x10];
-    const int     on   = (dev->drt & 0x01) && ((gr10 & 0x19) == 0x11) && (gr10 & 0x06);
+    const int     lm   = (dev->drt & 0x01) && ((gr10 & 0x19) == 0x11) && (gr10 & 0x06);
+    const int     on   = ((gr10 & 0x09) == 0x09) ? 2 : lm;
 
     if (on != dev->lm_window) {
         dev->lm_window = on;
@@ -805,6 +877,17 @@ i81x_core_in(i81x_t *dev, uint16_t addr)
                 dev->ext_pal_idx = (dev->ext_pal_idx + 1) % 24;
                 return ret;
             }
+            break;
+        /* PIXCONF bit 11, extended status read (PRM 20.3.1): DACMASK the red and DACWX the green value held for
+           the next palette write; DACSTATE the internal state machines in bits 7:2, which are not documented and
+           read 0 here. */
+        case 0x3c6:
+            if (dev->pixconf & 0x800)
+                return svga->dac_r;
+            break;
+        case 0x3c8:
+            if (dev->pixconf & 0x800)
+                return svga->dac_g;
             break;
         case 0x3ce:
             return dev->gr_idx;
@@ -1434,8 +1517,16 @@ i81x_ovl_line(i81x_t *dev, int y, uint32_t *out, int w, int dispend, int sbpp, c
         if (blend) {
             /* pixel = alpha * primary + (1 - alpha) * overlay, alpha the
                constant's top 4 bits (FFh as 1). */
-            const uint32_t prim = out[x];
-            uint32_t       mix  = 0;
+            uint32_t prim = out[x];
+            uint32_t mix  = 0;
+
+            /* The mix goes through the palette after the blending (PIXCONF bit 26), so graphics that would go
+               through it too (bit 27) are taken as they are in memory. */
+            if (dev->core && (dev->pixconf & 0x04000000) && (dev->pixconf & 0x08000000) && (sbpp > 8)) {
+                const uint16_t v = pd[x * bpp] | (pd[x * bpp + 1] << 8);
+
+                prim = (sbpp == 15) ? video_15to32[v] : ((sbpp == 16) ? video_16to32[v] : (v | (pd[x * bpp + 2] << 16)));
+            }
 
             for (int i = 0; i < 3; i++) {
                 const int ca = (skm >> (16 - (i << 3))) & 0xff;
@@ -1446,8 +1537,54 @@ i81x_ovl_line(i81x_t *dev, int y, uint32_t *out, int w, int dispend, int sbpp, c
             }
             px = mix;
         }
+        /* PIXCONF bit 26: the overlay goes through the palette, after its own gamma and the blending (PRM 20.3.1). */
+        if (dev->core && (dev->pixconf & 0x04000000))
+            px = (dev->svga.pallook[(px >> 16) & 0xff] & 0xff0000) | (dev->svga.pallook[(px >> 8) & 0xff] & 0x00ff00) |
+                 (dev->svga.pallook[px & 0xff] & 0x0000ff);
         out[x] = px;
     }
+}
+
+/* The extended colour modes without the GUI mode: PIXCONF bits 19:16 choose a
+   packed depth while bit 0 is clear. So the video BIOS sets every one of its
+   banked modes (seen in MSI's MS-6178 BIOS, whose modes Intel's Windows 95
+   retail driver uses): packed pixels in the VGA buffer, no GTT. Its pitch is
+   the VGA's: CR41:CR13 counts two addresses, of 8 bytes here (the BIOS works
+   out its lines as CR13 x 16 bytes and its start as CR0C:CR0D x 8; x 2 in
+   word mode, CR17 bit 6 clear, x 4 in doubleword mode, CR14 bit 6). Text (GR06 bit 0 clear) stays the VGA's:
+   inferred. */
+static int
+i81x_ext_vga(const i81x_t *dev)
+{
+    return !(dev->pixconf & 0x01) && (dev->pixconf & 0x000f0000) && (dev->svga.gdcreg[0x06] & 0x01);
+}
+
+static int
+i81x_ext_vga_shift(const i81x_t *dev)
+{
+    if (dev->svga.crtc[0x14] & 0x40)
+        return 6;
+    return (dev->svga.crtc[0x17] & 0x40) ? 4 : 5;
+}
+
+/* Where the frame shown starts, in bytes: start_act counts doublewords in the
+   GUI mode, the VGA's addresses in the extended colour modes without it. */
+static uint32_t
+i81x_disp_start(const i81x_t *dev)
+{
+    return dev->ext_vga ? (dev->start_act << (i81x_ext_vga_shift(dev) - 3)) : dev->start_act;
+}
+
+/* The bytes the display reads at ga: through the GTT, or the VGA buffer. */
+static const uint8_t *
+i81x_disp_span(i81x_t *dev, uint32_t ga, uint32_t *run)
+{
+    if (dev->ext_vga) {
+        ga &= dev->svga.vram_mask;
+        *run = dev->svga.vram_max - ga;
+        return dev->svga.vram + ga;
+    }
+    return i81x_ga_span(dev, ga, run);
 }
 
 /* 8 bpp in the GUI mode: linear bytes through the palette. svga's indexed
@@ -1484,12 +1621,12 @@ i81x_render_gui(svga_t *svga)
 
     if (i81x_trace && (svga->displine == 100) && ((dbg_n++ % 120) == 0))
         pclog("i81x: render line 100: memaddr %08X ga %08X bytes %u pte %08X bpp %d hdisp %d rowoffset %X render_hi %p\n",
-              svga->memaddr, ga, bytes, dev->gtt[(ga >> 12) & (I81X_GTT_N - 1)], svga->bpp, svga->hdisp, svga->rowoffset,
+              svga->memaddr, ga, bytes, i81x_pte(dev, ga >> 12), svga->bpp, svga->hdisp, svga->rowoffset,
               (void *) dev->render_hi);
 
     while (left) {
         uint32_t       run;
-        const uint8_t *p = i81x_ga_span(dev, ga, &run);
+        const uint8_t *p = i81x_disp_span(dev, ga, &run);
         const uint32_t n = MIN(MIN(left, run), I81X_GA_SIZE - ga);
 
         if (p)
@@ -1543,9 +1680,12 @@ i81x_recalctimings(svga_t *svga)
         svga->interlace = !!(svga->crtc[0x70] & 0x80);
     }
 
-    dev->gui = !!(dev->pixconf & 0x01);
-    if (dev->gui) {
-        svga->memaddr_latch = dev->start_act >> 2;
+    dev->gui     = !!(dev->pixconf & 0x01);
+    dev->ext_vga = i81x_ext_vga(dev);
+    if (dev->ext_vga)
+        svga->rowoffset <<= i81x_ext_vga_shift(dev) - 3;
+    if (dev->gui || dev->ext_vga) {
+        svga->memaddr_latch = i81x_disp_start(dev) >> 2;
         svga->vram_display_mask = I81X_GA_SIZE - 1;
         switch ((dev->pixconf >> 16) & 0x0f) {
             default:
@@ -1627,8 +1767,8 @@ i81x_vsync(svga_t *svga)
         svga->crtc[0x40] &= ~0x80;
         if (dev->core)
             i81x_core_show(dev, -1);
-        else if (dev->gui) {
-            svga->memaddr_latch = dev->start_act >> 2;
+        else if (dev->gui || dev->ext_vga) {
+            svga->memaddr_latch = i81x_disp_start(dev) >> 2;
             i81x_start_now(svga);
         }
     }
@@ -1680,7 +1820,7 @@ i81x_vsync(svga_t *svga)
             svga->rowoffset = dev->flip_pitch;
         }
         if (dev->gui && !dev->core) {
-            svga->memaddr_latch = dev->start_act >> 2;
+            svga->memaddr_latch = i81x_disp_start(dev) >> 2;
             i81x_start_now(svga);
         }
         if (i81x_trace && i81x_3d_trace_window(dev->r3d))
@@ -1823,9 +1963,9 @@ i81x_core_show(i81x_t *dev, int pitch)
 {
     vgacore_t *c = (vgacore_t *) dev->svga.vgacore;
 
-    if (!dev->gui)
+    if (!dev->gui && !dev->ext_vga)
         return;
-    c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
+    c->ext.fb_start = i81x_disp_start(dev) & (I81X_GA_SIZE - 1);
     c->fb_latch     = c->ext.fb_start;
     if (pitch > 0)
         c->ext.fb_step = (uint32_t) pitch << 3;
@@ -1860,6 +2000,13 @@ i81x_core_timing(svga_t *svga)
     c->ext.chain4 = !!(svga->gdcreg[0x10] & 0x04);
     c->ext.row_hi = (cr[0x41] & 0x0f) << 8;
 
+    /* CR82 (PRM 9.6.41; in full as the 69000's FR19): bits 5:0 the cursor's blink period in VSYNCs over 2, less
+       1, half of it on; bits 7:6 the characters' duty: 0 the cursor's period, half on; else twice that period,
+       25%, 50% or 75% on. Blinking in graphics stays at 32 VSYNCs (FR19's note). */
+    c->ext.blink_half   = (cr[0x82] & 0x3f) + 1;
+    c->ext.blink_chr    = c->ext.blink_half * ((cr[0x82] & 0xc0) ? 4 : 2);
+    c->ext.blink_chr_on = c->ext.blink_half * ((cr[0x82] & 0xc0) ? (cr[0x82] >> 6) : 1);
+
     if (ext) {
         c->vtotal          = ((cr[0x06] | ((cr[0x30] & 0x0f) << 8)) + 2) * vmul;
         c->vdispend        = ((cr[0x12] | ((cr[0x31] & 0x0f) << 8)) + 1) * vmul;
@@ -1875,8 +2022,9 @@ i81x_core_timing(svga_t *svga)
     }
     c->ext.ilace = ilace;
 
-    dev->gui = !!(dev->pixconf & 0x01);
-    if (dev->gui) {
+    dev->gui     = !!(dev->pixconf & 0x01);
+    dev->ext_vga = i81x_ext_vga(dev);
+    if (dev->gui || dev->ext_vga) {
         int bpp;
 
         switch ((dev->pixconf >> 16) & 0x0f) {
@@ -1901,8 +2049,8 @@ i81x_core_timing(svga_t *svga)
            VSYNC took, CR13 and CR41 the pitch in QWords; the attribute
            controller is not in the path. */
         c->ext.fb       = 1;
-        c->ext.fb_start = dev->start_act & (I81X_GA_SIZE - 1);
-        c->ext.fb_step  = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << 3;
+        c->ext.fb_start = i81x_disp_start(dev) & (I81X_GA_SIZE - 1);
+        c->ext.fb_step  = ((uint32_t) cr[0x13] | (uint32_t) c->ext.row_hi) << (dev->ext_vga ? i81x_ext_vga_shift(dev) : 3);
         c->ext.fb_mask  = (I81X_GA_SIZE >> 2) - 1;
         c->ext.pix8     = 3;
         c->ext.hicolor  = (bpp > 8) ? bpp : 0;
@@ -2031,7 +2179,7 @@ i81x_core_pointer(svga_t *svga, int line, int draw)
 
         while (left) {
             uint32_t       run;
-            const uint8_t *p = i81x_ga_span(dev, ga, &run);
+            const uint8_t *p = i81x_disp_span(dev, ga, &run);
             const uint32_t n = MIN(MIN(left, run), I81X_GA_SIZE - ga);
 
             if (p)
@@ -2310,7 +2458,9 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
 
     for (int y = 0; y < b->h; y++) {
         const uint32_t dline = b->dst + y * b->dpitch;
-        const int      prow  = (b->pat_valign + y) & 7;
+        /* "The pattern direction follows the destination operand" (PRM 12.3): a negative pitch, bottom to
+           top, takes the pattern's rows backwards. */
+        const int      prow  = (b->pat_valign + ((b->dpitch < 0) ? -y : y)) & 7;
 
         if (b->clip && b->clip_y2 >= b->clip_y1) {
             const uint32_t laddr = b->line0 + y * b->dpitch;
@@ -2399,10 +2549,16 @@ i81x_blt_run(i81x_t *dev, const i81x_blt_t *b)
     }
 }
 
+/* The blitter's colour depth: the instruction's (bits 25:24) with bit 26,
+   "must be one", set. Without it BLTCNTL's colour expansion mode (7000Ch bits
+   5:4), which the driver sets for the display mode. That bit 26 chooses
+   between the two is inferred: the manual calls the pair "dynamic color
+   enable" and "dynamic color depth" in 6.3.1, and OpenGL in Intel's
+   NT 4 driver sends its clears without it. */
 static int
-i81x_depth(uint32_t ctl)
+i81x_depth(const i81x_t *dev, uint32_t ctl)
 {
-    switch ((ctl >> 24) & 3) {
+    switch ((ctl & 0x04000000) ? ((ctl >> 24) & 3) : ((dev->bltcntl >> 4) & 3)) {
         case 0:
             return 1;
         case 1:
@@ -2460,7 +2616,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
         case 0x22: /* TEXT_BLT */
         case 0x30: /* TEXT_IMMEDIATE_BLT */
             b.rop       = (br[1] >> 16) & 0xff;
-            b.bpp       = i81x_depth(br[1]);
+            b.bpp       = i81x_depth(dev, br[1]);
             b.dpitch    = br[1] & 0x3fff;
             b.clip      = 1;
             b.clip_y1   = br[2] & 0x3ffffff;
@@ -2538,7 +2694,7 @@ i81x_2d(i81x_t *dev, const uint32_t *c, int n)
             br[14] = c[2];
             br[9]  = c[3];
             b.rop        = (c[1] >> 16) & 0xff;
-            b.bpp        = i81x_depth(c[1]);
+            b.bpp        = i81x_depth(dev, c[1]);
             b.dpitch     = i81x_pitch(c[1]);
             b.h          = (c[2] >> 16) & 0x1fff;
             b.w          = (c[2] & 0x1fff) / b.bpp;
@@ -3152,7 +3308,7 @@ i81x_mmio_readl_int(i81x_t *dev, uint32_t addr)
             ret = dev->pwr_clkc;
             break;
         case 0x10000 ... 0x1ffff:
-            ret = dev->gtt[(addr - 0x10000) >> 2];
+            ret = i81x_pte(dev, (addr - 0x10000) >> 2);
             break;
         case 0x30008: /* DOV0STA */
             {
@@ -3357,6 +3513,7 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
 
                 i81x_3d_sync(dev->r3d);
                 i81x_3d_dirty(dev->r3d, i << 12, (i + 1) << 12);
+                dev->gtt[i] = i81x_pte(dev, i);
                 I81X_SET(dev->gtt[i]);
                 if (p)
                     *(uint32_t *) p = dev->gtt[i];
@@ -3378,6 +3535,11 @@ i81x_mmio_writel_int(i81x_t *dev, uint32_t addr, uint32_t val, uint32_t mask)
             break;
         case 0x70004:
             I81X_SET(dev->disp_slc);
+            break;
+        case 0x7000c:
+            /* Bits 5:4, the colour expansion mode; bit 0 is the busy flag. */
+            I81X_SET(dev->bltcntl);
+            dev->bltcntl &= 0x30;
             break;
         case 0x70008:
             if (dev->core) {
@@ -3448,7 +3610,8 @@ i81x_mmio_readl(uint32_t addr, void *priv)
     i81x_t *dev = (i81x_t *) priv;
 
     addr &= I81X_MMIO_SIZE - 1;
-    if (addr < 0x1000)
+    /* Not aligned: the MS-6178 BIOS reads its mode number at 70015h so. */
+    if ((addr < 0x1000) || (addr & 3))
         return i81x_mmio_readw(addr, priv) | (i81x_mmio_readw(addr + 2, priv) << 16);
     return i81x_mmio_readl_int(dev, addr & ~3);
 }
@@ -3487,7 +3650,7 @@ i81x_mmio_writel(uint32_t addr, uint32_t val, void *priv)
     i81x_t *dev = (i81x_t *) priv;
 
     addr &= I81X_MMIO_SIZE - 1;
-    if (addr < 0x1000) {
+    if ((addr < 0x1000) || (addr & 3)) {
         i81x_mmio_writew(addr, val & 0xffff, priv);
         i81x_mmio_writew(addr + 2, val >> 16, priv);
         return;
@@ -3519,12 +3682,13 @@ i81x_update_mappings(i81x_t *dev)
         io_sethandler(0x03b0, 0x000c, i81x_in, NULL, NULL, i81x_out, NULL, NULL, dev);
     }
 
+    mem_mapping_disable(&dev->lm_mapping);
+    mem_mapping_disable(&dev->reg_mapping);
     if (on && (cmd & PCI_COMMAND_MEM) && dev->lm_window) {
-        /* The display cache's window takes A0000h-AFFFFh from the VGA. */
+        /* The window takes A0000h-AFFFFh from the VGA. */
         mem_mapping_disable(&svga->mapping);
-        mem_mapping_set_addr(&dev->lm_mapping, 0x000a0000, 0x00010000);
-    } else
-        mem_mapping_disable(&dev->lm_mapping);
+        mem_mapping_set_addr((dev->lm_window == 2) ? &dev->reg_mapping : &dev->lm_mapping, 0x000a0000, 0x00010000);
+    }
 
     if (on && (cmd & PCI_COMMAND_MEM)) {
         if (!dev->lm_window)
@@ -3638,6 +3802,7 @@ i81x_reset(void *priv)
     i81x_t *dev = (i81x_t *) priv;
 
     memset(dev->gtt, 0, sizeof(dev->gtt));
+    dev->gtt_ram = NULL;
     memset(dev->fence, 0, sizeof(dev->fence));
     i81x_fence_update(dev);
     dev->pgtbl_ctl = 0;
@@ -3667,6 +3832,7 @@ i81x_reset(void *priv)
     dev->ip_paused = 0;
     timer_stop(&dev->ip_timer);
     dev->curcntr = dev->curcntr_act = 0;
+    dev->bltcntl = 0;
     /* DRT, DRAMCL and DRAMCH defaults (290656 3.6.1-3: 00h, 17h, 08h). */
     dev->drt       = 0x00;
     dev->dramcl    = 0x17;
@@ -3808,6 +3974,9 @@ i81x_init(const device_t *info)
     mem_mapping_add(&dev->lm_mapping, 0, 0, i81x_lm_readb, i81x_lm_readw, i81x_lm_readl,
                     i81x_lm_writeb, i81x_lm_writew, i81x_lm_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
     mem_mapping_disable(&dev->lm_mapping);
+    mem_mapping_add(&dev->reg_mapping, 0, 0, i81x_reg_readb, i81x_reg_readw, i81x_reg_readl,
+                    i81x_reg_writeb, i81x_reg_writew, i81x_reg_writel, NULL, MEM_MAPPING_EXTERNAL, dev);
+    mem_mapping_disable(&dev->reg_mapping);
 
     dev->i2c = i2c_gpio_init("ddc_i81x");
     dev->ddc = ddc_init(i2c_gpio_get_bus(dev->i2c));

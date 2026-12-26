@@ -325,15 +325,11 @@ nv3_d3d_sample(const nv3_d3d_dstate_t *st, float u, float v, int level)
     float   fu    = u * (float) size;
     float   fv    = v * (float) size;
 
-    /* The kernels are centred on each texel's origin, its upper-left corner (ZOH a box, FOH a
-       tent); ZOH_MS moves the origin to the texel centre. NV3DD32 picks ZOH for point-sampled
-       textures and, for FOH, takes 0.4375 texel off u and v itself -- so no half-texel shift
-       here. */
+    /* ZOH and ZOH_MS take the texel that (u, v) falls in. ZOH is not half a texel off, although its
+       name suggests a box around the texel's origin: NVIDIA's Direct3D and OpenGL drivers both pick
+       it for point-sampled textures and leave u and v as they are. For FOH (a tent around the
+       origin) NV3DD32 takes 0.4375 texel off u and v itself, so there is no shift here either. */
     if (NV3_D3D_CONFIG_INTERP(st->config) != 2) {
-        if (NV3_D3D_CONFIG_INTERP(st->config) == 0) {
-            fu += 0.5f;
-            fv += 0.5f;
-        }
         int32_t s = nv3_d3d_wrap(nv3_f2i(floorf(fu)), size, wu);
         int32_t t = nv3_d3d_wrap(nv3_f2i(floorf(fv)), size, wv);
         return nv3_d3d_texel(st, offset, s, t);

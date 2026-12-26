@@ -1483,15 +1483,52 @@ main(void)
     CHECK(!(pic.irr & (1u << 4)));
     close_serial(bx4.serial);
 
+    /* The Tandy VIS has two controllers but no slots, so no bus flag says AT:
+     * a reset must not leave the second one, where its hand controllers are, unconnected. */
+    cascade = 1; /* as pic_init() leaves it */
+    machine = 1;
+    pic_reset();
+    CHECK(pic.slaves[2] == &pic2 && pic.at && pic2.at);
+    machine = 0;
+    pic_reset();
+
     printf("PC98 keyboard/mouse/printer: %u checks, %u failures\n", checks, failures);
     return failures ? 1 : 0;
 }
 
-const machine_t machines[] = { { .bus_flags = MACHINE_PC98 } };
+const machine_t machines[] = { { .bus_flags = MACHINE_PC98 }, { .init = machine_at_tandy_vis_init } };
 
 int
 machine_at_tandy_vis_init(const machine_t *model)
 {
     (void) model;
     abort();
+}
+
+int
+machine_xt_xi8088_init(const machine_t *model)
+{
+    (void) model;
+    abort();
+}
+
+uintptr_t
+machine_has_flags_64(int m, uintptr_t flags)
+{
+    (void) m;
+    (void) flags;
+    return 0;
+}
+
+void
+ioapic_pic_intr(int active)
+{
+    (void) active;
+}
+
+void
+timer_on_auto(pc_timer_t *timer, double period)
+{
+    (void) timer;
+    (void) period;
 }

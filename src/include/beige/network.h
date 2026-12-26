@@ -171,6 +171,8 @@ struct _netcard_t {
     uint32_t        led_timer;
     uint32_t        led_state;
     uint32_t        link_state;
+    double          tx_pause;    /* Beige: us the transmitter still waits (802.3x PAUSE) */
+    double          rx_period;   /* Beige: us from the last timer call to the next */
 };
 
 typedef struct {
@@ -208,6 +210,12 @@ extern void       network_close(void);
 extern void       network_reset(void);
 extern int        network_available(void);
 extern void       network_tx(netcard_t *card, uint8_t *, int);
+/* Beige: a PAUSE frame arrived: hold transmission for quanta of 512 bit times (0: go on). */
+extern void       network_tx_pause(netcard_t *card, int quanta);
+/* Beige: the cards (one bit each) that are asleep with PME# enabled: a sleeping
+   machine must keep running for them (pause_on_sleep). */
+extern uint32_t   net_wake_armed;
+extern void       network_set_wake(netcard_t *card, int armed);
 
 extern int net_pcap_prepare(netdev_t *);
 extern int net_vde_prepare(void);

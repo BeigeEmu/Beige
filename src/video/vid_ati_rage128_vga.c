@@ -324,9 +324,22 @@ rage128_vga_in(uint16_t addr, void *priv)
                display path forces fully open (rage128_dac_mask_apply);
                3C6 must still read back what software programmed. */
             return dev->dac_mask_prog;
+        case 0x3c2:
+            /* GENS0: SENSE_SWITCH (bit 4) is DAC_CMP_OUTPUT. */
+            if (!dev->core)
+                return svga_in(addr, svga);
+            return (vgacore_in(port, svga) & ~0x10) | (rage128_core_dac_sense(dev) ? 0x10 : 0x00);
+        case 0x3c9:
+            /* 6-bit mode: the palette's 8 bits right by 2. */
+            if (dev->core && !(dev->dac_cntl & RAGE128_DAC_8BIT_EN))
+                return vgacore_in(port, svga) >> 2;
+            return dev->core ? vgacore_in(port, svga) : svga_in(addr, svga);
         case 0x3d4:
             return svga->crtcreg;
         case 0x3d5:
+            /* CRT22: the CPU latches, the byte GRA04 bits 1:0 choose. */
+            if (dev->core && (svga->crtcreg == 0x22))
+                return svga->latch.b[svga->gdcreg[4] & 3];
             if (svga->crtcreg > 0x20)
                 return 0xff;
             return svga->crtc[svga->crtcreg];
@@ -370,9 +383,12 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
                both rebuilt from the new entries. */
             dev->lut_dirty = 1;
             atomic_store(&dev->conv_stale, 1);
-            if (dev->core)
+            if (dev->core) {
+                /* 6-bit mode: left by 2 into the 8-bit palette. */
+                if (!(dev->dac_cntl & RAGE128_DAC_8BIT_EN))
+                    val = (uint8_t) ((val & 0x3f) << 2);
                 vgacore_out(port, val, svga);
-            else
+            } else
                 svga_out(addr, val, svga);
             return;
         case 0x3cf:

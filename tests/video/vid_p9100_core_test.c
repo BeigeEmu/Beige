@@ -3,7 +3,7 @@
  * Papilio) on the new VGA core.
  *
  * The card is included as C and built on the VGA core (vid_vga_core.c) with the real vid_svga.c and the
- * IBM RGB525/528 model; nothing here starts the drawing engine. With "legacy" as the first argument the card
+ * IBM RGB525/528 model; of the drawing engine only the oversized quads' outline is tested. With "legacy" as the first argument the card
  * runs on the old code and only the checks that hold for both run (the ports, the palette). On the core the
  * card also gets a twin on the old code with the same registers: width, height, line period, line count and
  * depth are compared with what the old code works out, and the picture with the memory as Reports\VGA core -
@@ -835,6 +835,135 @@ test_cursor(void)
     (void) c;
 }
 
+/* A line is a quad of two points in oversized mode (NT 4's driver draws them so). It covers one pixel for every
+   step along its longer axis, the nearest to the true line; the slopes here have no ties. */
+static void
+test_lines(void)
+{
+    p9100_t *p = main3;
+    int      n = 0;
+
+    p->sysconfig  = 6 << 20; /* 1024 bytes a line, 8 bpp */
+    p->p_w_min    = 0;
+    p->p_w_max    = 0x03ff01ff;
+    p->draw_mode  = 0;
+    p->pmask      = 0xffffffff;
+    p->color[0]   = 0;
+    p->color[1]   = 0x01010101;
+    p->raster     = RASTER_OVERSIZED | 0xcc;
+    p->prim       = PRIM_LINE;
+    for (int a = 0; a < 128; a++) {
+        const int k    = ((a & 31) - 16) & ~1;
+        const int far  = (a & 64) ? -100 : 100;
+        const int dx   = (a & 32) ? far : k * 6;
+        const int dy   = (a & 32) ? k * 6 : far;
+        int       bad  = 0;
+
+        for (int swap = 0; swap < 2; swap++) {
+            memset(p->fb, 0, 1024 * 256);
+            p->x[swap]     = 120;
+            p->y[swap]     = 120;
+            p->x[swap ^ 1] = 120 + dx;
+            p->y[swap ^ 1] = 120 + dy;
+            p9100_cmd_quad(p);
+            for (int y = 0; y < 256; y++) {
+                for (int x = 0; x < 256; x++) {
+                    const int major = (a & 32) ? (x - 120) : (y - 120);
+                    const int minor = (a & 32) ? (y - 120) : (x - 120);
+                    const int along = (far < 0) ? -major : major;
+                    const int want  = (along >= 0) && (along <= 100) && (abs((minor * 100) - (along * k * 6)) < 50);
+
+                    bad += p->fb[(y * 1024) + x] != want;
+                }
+            }
+        }
+        n += bad;
+    }
+    CHECK(!n, "oversized lines: %d pixels wrong", n);
+}
+
+/* Beige: a quad is clipped to the byte window as well as to the pixel window. */
+static void
+test_byte_window(void)
+{
+    p9100_t *p   = main3;
+    int      bad = 0;
+
+    p->sysconfig = (3 << 26) | (6 << 20); /* 1024 bytes a line, 16 bpp */
+    p->p_w_min   = 0;
+    p->p_w_max   = 0x01ff01ff;
+    p->b_w_min   = 0x00140003; /* pixels 10 to 19, lines 3 to 8 */
+    p->b_w_max   = 0x00270008;
+    p->draw_mode = 0;
+    p->pmask     = 0xffffffff;
+    p->color[0]  = 0xffffffff;
+    p->raster    = RASTER_OVERSIZED | 0xf0;
+    p->prim      = PRIM_RECT;
+    p->x[0] = p->y[0] = 0;
+    p->x[1] = p->y[1] = 30;
+    memset(p->fb, 0, 1024 * 40);
+    p9100_cmd_quad(p);
+    for (int y = 0; y < 40; y++)
+        for (int x = 0; x < 40; x++) {
+            const int want = (x >= 10) && (x <= 19) && (y >= 3) && (y <= 8);
+
+            bad += (p->fb[(y * 1024) + (x * 2)] != (want ? 0xff : 0)) || (p->fb[(y * 1024) + (x * 2) + 1] != (want ? 0xff : 0));
+        }
+    CHECK(!bad, "quad in the byte window: %d pixels wrong", bad);
+    p->b_w_min = 0;
+    p->b_w_max = 0x1fff1fff;
+}
+
+/* Beige: a two-colour pattern's origin is added to the pixel's place: NT 4's driver loads the brush origin negated. */
+static void
+test_pattern_origin(void)
+{
+    p9100_t *p   = main3;
+    int      bad = 0;
+
+    p->pat_originx = (uint32_t) -9;
+    p->pat_originy = (uint32_t) -3;
+    p->raster      = RASTER_PAT_ENABLE | 0xf0;
+    p->color[0]    = 0;
+    p->color[1]    = 1;
+    for (int i = 0; i < 4; i++)
+        p->pattern[i] = i ? 0 : 0x00800000; /* only the pixel at 0, 0 */
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            uint32_t col = 0;
+
+            p9100_pattern(p, x, y, &col);
+            bad += col != (uint32_t) (((x & 7) == (9 & 7)) && ((y & 7) == 3));
+        }
+    CHECK(!bad, "pattern origin 9, 3: %d pixels wrong", bad);
+    p->pat_originx = p->pat_originy = 0;
+}
+
+/* Beige: mem_config bits 15-13 divide the Viper SE's CRTC clock; the Papilio's is the RAMDAC's SCLK. The straps say
+   which chip makes the clocks. */
+static void
+test_crtc_clock(void)
+{
+    p9100_t       *p       = main3;
+    const uint32_t cfg     = p->vram_regs[1];
+    const int      papilio = p->type == P9100_PAPILIO;
+    double         tpc;
+
+    CHECK(((p9100_reg_read(p, 0x198) >> 5) & 7) == (papilio ? 0u : 1u), "clock strap: %08X", p9100_reg_read(p, 0x198));
+    BOTH(native(1, 0, 0));
+    p9100_reg_write(p, 0x184, cfg & ~0xe000, 0xffffffff);
+    tpc = p->core_tpc;
+    for (int f = 1; f <= 4; f++) {
+        const double want = papilio ? tpc : (tpc * (1 << f));
+
+        p9100_reg_write(p, 0x184, (cfg & ~0xe000) | (f << 13), 0xffffffff);
+        CHECK(fabs(p->core_tpc - want) < (want * 0.001), "mem_config clock divider %d: %.0f, expected %.0f", f,
+              p->core_tpc, want);
+    }
+    p9100_reg_write(p, 0x184, cfg, 0xffffffff);
+    BOTH(p9100_pci_write(0, 0x41, 1, CFG65_MODESELECT, m));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -872,10 +1001,14 @@ main(int argc, char **argv)
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
         test_ports();
+        test_lines();
+        test_byte_window();
+        test_pattern_origin();
         if (!legacy) {
             test_vga();
             test_interlace();
             test_native();
+            test_crtc_clock();
             test_cursor();
         }
         if (failures != before)

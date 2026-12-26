@@ -30,5 +30,6 @@ extern void p9000_core_vblank(void *priv);
 /* From the VGA chip's recalctimings: puts the Power 9000's timing and scan-out in
    place while it is shown (returns 1), pixclock being the RAMDAC's dot clock. */
 extern int p9000_core_recalctimings(void *priv, svga_t *svga, double pixclock);
+extern int p9000_core_vgacore_timing(void *priv, svga_t *svga, double pixclock);
 
 #endif /*VIDEO_P9000_H*/

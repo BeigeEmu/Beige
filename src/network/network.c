@@ -459,6 +459,17 @@ network_queue_clear(netqueue_t *queue)
     queue->tail = queue->head = 0;
 }
 
+uint32_t net_wake_armed;
+
+void
+network_set_wake(netcard_t *card, int armed)
+{
+    if (armed)
+        net_wake_armed |= 1u << card->card_num;
+    else
+        net_wake_armed &= ~(1u << card->card_num);
+}
+
 static void
 network_rx_queue(void *priv)
 {
@@ -494,7 +505,16 @@ network_rx_queue(void *priv)
     /* Transmission. */
     uint32_t tx_bytes = 0;
     thread_wait_mutex(card->tx_mutex);
-    for (int i = 0; i < NET_QUEUE_LEN; i++) {
+    /* Beige: none while a PAUSE frame holds the transmitter, unless the queue
+       is half full: the cards do not look at it, and would lose frames. */
+    if (card->tx_pause > 0.0) {
+        const netqueue_t *q = &card->queues[NET_QUEUE_TX_VM];
+
+        card->tx_pause -= card->rx_period;
+        if (((q->head - q->tail) & NET_QUEUE_MASK) >= (NET_QUEUE_LEN / 2))
+            card->tx_pause = 0.0;
+    }
+    for (int i = 0; (i < NET_QUEUE_LEN) && (card->tx_pause <= 0.0); i++) {
         uint32_t bytes = network_queue_move(&card->queues[NET_QUEUE_TX_HOST], &card->queues[NET_QUEUE_TX_VM]);
         if (!bytes)
             break;
@@ -512,6 +532,7 @@ network_rx_queue(void *priv)
         timer_period = 200;
 
     timer_on_auto(&card->timer, timer_period);
+    card->rx_period = timer_period;
 
     bool activity = rx_bytes || tx_bytes;
     bool led_on   = card->led_timer & 0x80000000;
@@ -636,6 +657,7 @@ network_attach(void *card_drv, uint8_t *mac, NETRXCB rx, NETSETLINKSTATE set_lin
 void
 netcard_close(netcard_t *card)
 {
+    network_set_wake(card, 0);
     timer_stop(&card->timer);
     card->host_drv.close(card->host_drv.priv);
 
@@ -696,6 +718,15 @@ void
 network_tx(netcard_t *card, uint8_t *bufp, int len)
 {
     network_queue_put(&card->queues[NET_QUEUE_TX_VM], bufp, len);
+}
+
+/* Beige: IEEE 802.3x flow control. Called from the card's receive function,
+   so on the same thread as network_rx_queue(). */
+void
+network_tx_pause(netcard_t *card, int quanta)
+{
+    /* The timer call this comes from takes one period off at once. */
+    card->tx_pause = quanta ? ((quanta * 64 * card->byte_period) + card->rx_period) : 0.0;
 }
 
 int

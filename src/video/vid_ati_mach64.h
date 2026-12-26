@@ -163,6 +163,10 @@ enum {
    on the LT Pro's notebooks): its BIOS programs the VGA's 25.175 and 28.322
    MHz as 218 and 246 over a reference divider of 64, which only that gives. */
 #define RAGELT_PLL_REF_HZ 29498928.0
+/* Beige: the All-in-Wonder (Rage II+DVD) runs from 28.636 MHz, twice the other boards' 14.318: its
+   BIOS's frequency table (113-38603-101, C000:0908) has reference 2863 (x 10 kHz) and divider 66,
+   theirs 1432 and 33. */
+#define AIW_PLL_REF_HZ 28636363.0
 
 /* Beige: the chips with the LT register block (LCD_INDEX/LCD_DATA, the extended VPLL). */
 #define MACH64_LT_REGS(m) ((m)->ragexl || (m)->ragelt)
@@ -199,6 +203,7 @@ typedef struct mach64_t {
     uint32_t core_fb;   /* the accelerator CRTC's start, bytes, and its line, */
     uint32_t core_pitch;
     int      core_bpp;  /* ... and bits a pixel (0: the VGA CRTC) */
+    int      core_vint; /* the VGA's retrace interrupt is out (CR11 bits 4/5) */
 
     uint8_t pci_slot;
     uint8_t irq_state;
@@ -213,6 +218,7 @@ typedef struct mach64_t {
     uint8_t gd;      /* Rage Pro GD: the AGP 1x-only BGA part (4744h) */
     uint8_t agp;     /* Beige: on the AGP: its capability and timings */
     uint8_t ragexl;  /* Beige: Rage XL: extended VPLL, LCD_INDEX/LCD_DATA, subsystem IDs */
+    uint8_t ref_28m; /* Beige: the PLL's reference is AIW_PLL_REF_HZ */
     uint8_t ragelt;  /* Beige: Rage LT Pro: the XL's LT registers plus shadow/second CRTC and power management */
 
     uint8_t pci_regs[256];
@@ -578,6 +584,7 @@ enum {
 };
 
 enum {
+    DP_HOST_TRIPLE_EN = (1 << 13), /* Beige: Rage IIC, Rage Pro */
     DP_BYTE_PIX_ORDER = (1 << 24)
 };
 
@@ -765,6 +772,15 @@ static inline int
 mach64_sc_x_13bit(const mach64_t *mach64)
 {
     return mach64_rage2_family(mach64) && !mach64->rage2c;
+}
+
+/* Beige: the chips whose VGA CR12 is also CRTC_V_DISP 7:0, by the BIOSes that check it before a mode
+   set: the Rage II+DVD All-in-Wonder's (113-38603-101, 178Eh), the LT Pro's and the XL's. The Rage
+   IIC's and Pro's BIOSes do not check it: not known there. */
+static inline int
+mach64_cr12_shared(const mach64_t *mach64)
+{
+    return MACH64_LT_REGS(mach64) || (mach64_rage2_family(mach64) && !mach64->rage2c);
 }
 
 /* On a real II+DVD and PCI IIC DST_WIDTH and DST_HEIGHT read back what was

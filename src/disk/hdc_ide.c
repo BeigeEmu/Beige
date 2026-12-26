@@ -3452,7 +3452,8 @@ ide_callback(void *priv)
             break;
 
         case WIN_SET_MULTIPLE_MODE:
-            if ((ide->type == IDE_ATAPI) || (ide->tf->secount < 2) ||
+            /* A sector count of 0 turns READ/WRITE MULTIPLE off (ATA-2; from 86Box, commit b698fff577). */
+            if ((ide->type == IDE_ATAPI) || (ide->tf->secount == 1) ||
                  (ide->tf->secount > hdd[ide->hdd_num].max_multiple_block))
                 err = ABRT_ERR;
             else {
@@ -3727,6 +3728,10 @@ ide_board_close(int board)
         return;
 
     ide_log("IDE: Closing board %i...\n", board);
+
+    /* Beige: off the ports first. A machine that closes a controller at its
+       start (the Acer Mate 600 P3's) left the freed board on 1F0h-1F7h. */
+    ide_handlers(board, 0);
 
     if (ide_boards[board]->inited) {
         timer_stop(&ide_boards[board]->timer);

@@ -113,8 +113,7 @@ n9_rop(int rop, uint32_t s, uint32_t d)
 
 
 /* ------------------------------------------------------------------------ */
-/* 3D engine: TRIAN_3D and LINE_3D with full setup (        */
-/* appendix A.10-A.11, section 5.8.29-5.8.49, chapter 6.6-6.7).             */
+/* 3D engine: TRIAN_3D and LINE_3D with full setup.                         */
 #define DE_GLBLENDC  0x1e0
 
 typedef struct n9_vtx_t {
@@ -747,6 +746,7 @@ typedef struct n9_3d_t {
     int      uvs;
     uint32_t fore;
     uint32_t back;
+    int      ssize; /* source colour format, as DSIZE */
     uint32_t fog;
     uint32_t alpha;
     int      rop;
@@ -769,6 +769,23 @@ typedef struct n9_3d_t {
     int      clp; /* CMD_CLP 1:0 */
     int      tlx, tly, brx, bry;
 } n9_3d_t;
+
+/* Beige: vertices' colours to 0-255: FORE's without Gouraud shading (the
+   pixel's colour), else from the source format's units. */
+static void
+n9_3d_colours(const n9_3d_t *s, n9_vtx_t *v, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (!(s->c3d & 0x1000000)) {
+            for (int k = 0; k < 4; k++)
+                v[i].c[k] = (float) ((s->fore >> (24 - k * 8)) & 0xff);
+        } else if (s->ssize & 1) {
+            v[i].c[1] *= 255.0f / 31.0f;
+            v[i].c[2] *= (s->ssize == 3) ? (255.0f / 63.0f) : (255.0f / 31.0f);
+            v[i].c[3] *= 255.0f / 31.0f;
+        }
+    }
+}
 
 static void
 n9_3d_init(n9_3d_ctx_t *n9, n9_3d_t *s)
@@ -802,6 +819,15 @@ n9_3d_init(n9_3d_ctx_t *n9, n9_3d_t *s)
     s->uvs   = !!(s->tc & 0x80000000);
     s->fore  = n9_dreg(n9, DE_FORE);
     s->back  = n9_dreg(n9, DE_BACK);
+    /* Beige: BUF_CTRL SSIZE (27:26) is the source colour format of the 3D
+       operations on the Series 3 (reserved on the Series 4,
+       always 8888). Windows 2000's OpenGL driver sets 565: FORE is then a 565
+       pixel and the vertex colours run to 31, 63, 31; Direct3D sets 8888. */
+    s->ssize = (n9->type == N9_T2R4) ? 2 : ((n9_dreg(n9, DE_BUF_CTRL) >> 26) & 3);
+    if (s->ssize & 1) {
+        s->fore = n9_unpack(s->fore, s->ssize);
+        s->back = n9_unpack(s->back, s->ssize);
+    }
     s->fog   = n9_dreg(n9, DE_FOG_COL);
     s->alpha = n9_dreg(n9, DE_ALPHA);
     s->rop   = n9_dreg(n9, DE_CMD_ROP) & 0x0f;
@@ -1131,6 +1157,7 @@ n9_tri_setup(n9_3d_ctx_t *n9, const n9_3d_t *ps, n9_tri_t *t)
     n9_3d_vtx(n9, 9, &v[1]);
     n9_3d_vtx(n9, 17, &v[2]);
     n9_3d_log_state(n9, ps, v);
+    n9_3d_colours(ps, v, 3);
 
     area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
     if (!(area != 0.0f) || (fabsf(area) > 1e12f))
@@ -1164,7 +1191,7 @@ n9_tri_setup(n9_3d_ctx_t *n9, const n9_3d_t *ps, n9_tri_t *t)
         n9_plane(&t->ps[i], &v[0], &v[1], &v[2], v[0].s[i], v[1].s[i], v[2].s[i], area);
     }
     if (!(ps->c3d & 0x1000000)) {
-        /* Flat: vertex 0's colour. */
+        /* Flat: one colour. */
         for (int i = 0; i < 4; i++) {
             t->pc[i].a = t->pc[i].b = 0.0f;
             t->pc[i].c = v[0].c[i];
@@ -1394,13 +1421,13 @@ n9_line3d(n9_3d_ctx_t *n9)
         n9_log("N9: LINE_3D c3d %08X (%.2f,%.2f,%.4f,%08X) (%.2f,%.2f,%.4f,%08X)\n", s.c3d,
                a.x, a.y, a.z, n9_dreg(n9, DE_CP0 + 13 * 4), b.x, b.y, b.z, n9_dreg(n9, DE_CP0 + 21 * 4));
 
+    n9_3d_colours(&s, &a, 1);
+    n9_3d_colours(&s, &b, 1);
     dx = b.x - a.x;
     dy = b.y - a.y;
     n  = (int) ceilf(fmaxf(fabsf(dx), fabsf(dy)));
     if (n > 8192)
         return;
-    if (!(s.c3d & 0x1000000))
-        b = (n9_vtx_t) { b.x, b.y, b.z, b.w, b.u, b.v, { a.c[0], a.c[1], a.c[2], a.c[3] }, { b.s[0], b.s[1], b.s[2], b.s[3] } };
     for (int i = 0; i <= n; i++) {
         float t = n ? ((float) i / (float) n) : 0.0f;
         float col[4], spec[4];

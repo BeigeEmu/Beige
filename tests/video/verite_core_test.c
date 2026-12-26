@@ -868,6 +868,39 @@ the_ct6240_flash_is_the_risc_rom(void)
     free(flash);
 }
 
+/* The host's write to a full FIFO waits until the RISC takes a word, however long it is busy (a 256x256 blit
+   at 16 bpp is 32768 clocks): no word may be lost. */
+static void
+a_write_to_a_full_fifo_waits_for_the_risc(void)
+{
+    enum { BUSY = 40000, WORDS = 40 };
+    uint32_t *program = calloc(BUSY + WORDS + 1, 4);
+    machine_t mc;
+
+    for (int k = 0; k < WORDS; k++)
+        program[BUSY + k] = a_int(0x10, (uint8_t) (128 + k), 33, 0);
+    program[BUSY + WORDS] = HALT;
+    machine(&mc, program, BUSY + WORDS + 1, 0x1000);
+    for (uint32_t k = 0; k < WORDS; k++)
+        io_write(mc.core, IO_FIFO, 0x100 + k, 4, &mc.m, &mc.board);
+    CHECK_EQ(mc.core->intr & INTR_FIFO_ERROR, 0);
+    for (int k = 0; k < 8; k++)
+        run(&mc);
+    CHECK(mc.core->halted);
+    for (uint32_t k = 0; k < WORDS; k++)
+        CHECK_EQ(mc.core->reg[128 + k], 0x100 + k);
+    machine_free(&mc);
+    /* A RISC that is held never takes one: the word is lost, with the error bit. */
+    machine(&mc, program, BUSY + WORDS + 1, 0x1000);
+    mc.core->regs[IO_DEBUG] = DEBUG_HOLD;
+    for (uint32_t k = 0; k < IN_FIFO + 1; k++)
+        io_write(mc.core, IO_FIFO, k, 4, &mc.m, &mc.board);
+    CHECK_EQ(mc.core->in_fifo.len, IN_FIFO);
+    CHECK(mc.core->intr & INTR_FIFO_ERROR);
+    machine_free(&mc);
+    free(program);
+}
+
 int
 main(void)
 {
@@ -876,6 +909,7 @@ main(void)
     links_point_past_the_delay_slot();
     memory_is_big_endian_to_the_risc();
     the_fifo_stalls_the_risc_until_the_host_writes();
+    a_write_to_a_full_fifo_waits_for_the_risc();
     the_host_forces_instructions_through_the_debug_registers();
     the_seed_gives_reciprocals();
     dma_feeds_the_fifo_from_a_command_list();

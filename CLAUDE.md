@@ -989,8 +989,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   `device_add(machine_get_vid_device(machine))` while the card is Internal, or there is no chip at all;
   the 3D Rage II boards (Gateway Mailman, Sony PCV-90, Intel CU430HX) need `mach64_rage2_onboard`, the
   GT-B under the Rage II's own ID 4754h, as their BIOSes ignore 4755h; the Rage IIC AGP boards (TriGem
-  Delhi-III and Como, Dell OptiPlex E1) `mach64_rage2c_agp_onboard`, the IIC under "GW" 4757h on AGP; the Fujitsu ErgoPro x365 shows
-  nothing with the chip on AGP or on PCI bus 0, though its BIOS holds a 4742h video BIOS: open). All BIOSes in `Roms\video\mach64`
+  Delhi-III and Como, Dell OptiPlex E1) `mach64_rage2c_agp_onboard`, the IIC under "GW" 4757h on AGP; the Fujitsu ErgoPro x365
+  (2026-12-25) has the Rage Pro on AGP too, and its BIOS copies the video BIOS from its flash only while PIIX4 GPI13 is low). All BIOSes in `Roms\video\mach64`
   (untracked). The formats first came from
   X.Org's mach64 driver (atiregs.h, atimach64render.c), the DRI driver (Mesa mach64_tris.c/texstate.c,
   DRM mach64_dma.c), with ATI3DCIF's semantics. Setup engine
@@ -1027,8 +1027,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   24 bpp OpenGL is software). On the AGP card NT4's miniport does not start on that RTM install: a card
   behind the AGP bridge needs a Service Pack HAL (see the Savage3D's NT4 and AGP note; not yet tried with
   SP6a on the Rage Pro). NT4 needed the 2D engine's packed
-  24 bpp mono host expansion fixed for every Mach64 (`mach64_blit()`: with DST_24_ROT_EN a mono host
-  bit is a whole 3-byte pixel; the miniport hung waiting for idle). Windows 2000 SP4 (a copy of the
+  24 bpp mono host expansion (`mach64_blit()`: the miniport hung waiting for idle): a mono host bit is one
+  byte of the 3-byte pixel (the host sends each bit three times), and a whole pixel only on the Rage Pro and
+  Rage IIC with DP_PIX_WIDTH's DP_HOST_TRIPLE_EN (bit 13), which the NT miniport sets; Windows 3.x's driver
+  (WfW 3.11, "16.7M") sends the tripled bits. Windows 2000 SP4 (a copy of the
   "Windows 2000" disk): inbox "ATI Technologies Inc. 3D RAGE PRO PCI" / "3D RAGE PRO AGP 2X" (atidrab.dll,
   atimpab.sys 5.00.2180.0001, chip "GT-C2U2"), 1024x768x24; DxDiag's DirectDraw and Direct3D tests pass
   on both cards: the PCI one on its P/I-P55TVP4, the AGP one on an AOpen AX6BC (440BX; the disk needed
@@ -1055,10 +1057,20 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   Win9x/ME driver (wme-j5-30-1-b02, ati2vxae/ati2drae 4.13.1.2655) needed the MPP registers (block 0
   ECh-FBh, the Rage Pro's block 1 C0h-CFh again: MPP_BUSY never set, data reads FFh; `mach64_mpp_*`)
   and the Rage Pro's DDC pins (its BIOS's VBE 4F15h: SCL GP_IO_D, SDA GP_IO_C, not the GT-B's A/B + 4/C;
-  it waits for SCL high); Win98 SE still falls back to VGA after ATI2DRAE.DRV's Enable (open). A full-screen DOS box under ATI's
+  it waits for SCL high). Win98 SE's fall back to VGA after ATI2DRAE.DRV's Enable no longer happens (2026-12-25, 4.13.1.2655 and
+  the Rage XL's 4.12.2647). A full-screen DOS box under ATI's
   4.11.2628 is garbled: its BitBlt's busy path clears the BUSY bit VDD.VXD set for the switch, so DIBENG paints
   the desktop into the VGA memory (traced, open: `Docs\Markdown\bugfix.md`). Not
-  exercised by any guest: the GUI/system bus master. debug_cmd "dev" dumps the bus master,
+  exercised by any guest: the GUI/system bus master. Boards and clocks (2026-12-25): the Rage II+DVD All-in-Wonder's PLL runs from
+  28.636 MHz (`AIW_PLL_REF_HZ`; its BIOS divides by 66, the others 14.318 by 33); from the CT on the VGA's clock
+  select 0/1 is 25.175/28.322 MHz (`mach64_core_clock()`); the small apertures answer FFh past the memory
+  (`mach64_core_past_end()`: the 3D Rage's BIOS sizes the memory there); a 1x1 fill with SRC_CNTL 14:13 = 01 loads
+  the SGRAM's colour register and draws nothing (ATI's NT driver); the VGA retrace interrupt is ATI36 bit 5 on the
+  GX, CRTC_INT_CNTL on the others. The Rage XL's Win98 driver shows a black DOS box from 720x480 only without ACPI
+  (ATI2VXAE's own fault). GR05 bit 6 without AR10 bit 6 under VGA_XCRT_CNT_EN and VGA_ATI_LINEAR is a byte a dot
+  (the Rage II+DVD All-in-Wonder BIOS's logo). CR12 is CRTC_V_DISP 7:0 on the Rage II+ too (`mach64_cr12_shared()`):
+  that BIOS checks it and otherwise stays in the VESA mode, its text clear landing in the registers at BFC00h. The All-in-Wonders' S-Video socket is the Bt829's MUX1 whatever its
+  COMP bit says (ATI-TV 5.2's VfW driver leaves it clear). debug_cmd "dev" dumps the bus master,
   2D, timing and setup state; "dev tris N" logs the next N triangles, "dev wlog N" the next N GUI
   register writes, "dev alog N" the next N register byte accesses (any card of the family) with CS:EIP.
   debug_cmd `bps sel:off [n]` breaks at a selector:offset (sel 0: any protected-mode CS above 64 KB); `m=<hex>`
@@ -2076,7 +2088,9 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     (`oti087_vlb/isa` in `vid_oak_oti.c`; index 0 reads revision 2 for Oak's drivers; SC15025 DAC; true
     colour stored G,R,B; cursor not drawn) and on it the Weitek Power 9000 Diamond Viper VLB (`viper_vlb`;
     `p9000_core_*` in `vid_p9100.c`; sequencer 12h shows the P9000, 3CDh pages it at A0000h; the BIOS image's
-    A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`).
+    A7-A9 unscrambled; the Win3.1 drivers take every mode from `C:\VIPER\VIPER.INI`) and Viper PCI (`viper_pci`,
+    100E:9001; Diamond's Win9x drivers refuse a memory base above A0000000h, so it needs a board whose BIOS
+    puts PCI memory there, e.g. `plato`). 12h bit 2 (PCI +200h bit 0) opens the A0000h page on both.
   - 3Dlabs Permedia 2 (report section 2): the video streams unit -- VSConfiguration
     modes (a ROM access drops it to mode 0), Stream A capture (VRef/HRef windows, double/triple buffers
     that never take the host's, 2:1-8:1 scaling, mirror, field discard/combine, line interrupt bit 9),
@@ -3924,7 +3938,7 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   canvas and user clip). The VGA function's command register reads I/O and memory as enabled (with
   them clear Windows 95 marks the display "disabled in the hardware", Code 29). Verified (rig `Work-Rigs\nv1\nv1-w95`,
   P/I-P54TP4XE, the true Windows 95 disk `Source Images\Windows 95\Alternative\Windows 95 Hard Disk.vhd` -- the Source
-  Images' `vhd01.vhd` is a Windows 98 "Memphis" pre-release; US layout; logon password unknown, Cancel logs on): the
+  Images' old `vhd01.vhd` is a Windows 95 OSR2.1 pre-release (4.03.1132), not used for tests; US layout; logon password unknown, Cancel logs on): the
   Edge 3D sign-on with "4 MB VRAM Installed", DOS text, Windows 95's VGA desktop; Diamond's driver (Edge 3D CD 1.0
   `DRIVERS\WIN95`, display INF only: NV1MM.INF needs the 6 MB MIDI bank) installs through New Hardware Found > "Driver
   from disk"; at 256 colours NVRM.VXD starts (reads its register table from the ROM at PROM+1950h, turns PRM's VGA
@@ -4266,8 +4280,8 @@ v1aud-dos`, F8 ->
   code has them swapped). `FAST_HI` draws unpanned high colour; `line_flags()` counts the cursor's blink in text only.
   Report: `Reports\VGA core - Tseng ET4000AX and ATI 28800 2026-12-19.md`.
   2026-12-19 (branch `vga-wd-oak`): Western Digital PVGA1A, WD90C11, WD90C20, WD90C30 (`paradise_core_*`) and Oak OTI-037C, 067,
-  077, 087 ISA/VLB (`oti_core_*`), boards' on-board versions included, on the core. WD90C31/C33 and the Viper VLB have drawing
-  engines and stay on the old code, so functions shared with them serve both. WD's memory organizations (PR1 bits 7-6, PR16) are
+  077, 087 ISA/VLB (`oti_core_*`), boards' on-board versions included, on the core. The WD90C31/C33 followed on 2026-12-25
+  (branch `vga-wd90c3x`). WD's memory organizations (PR1 bits 7-6, PR16) are
   `ext.mem_org` (`VGACORE_ORG_*`: `org_maddr()`, `org_chain4()`, `org_oddeven()`); with one, SR04 bit 1 clear drops A14-A15 only, as the
   OEM BIOSes size memory through PR0A in that state. For every VGA on the core: CR15/CR16 hold the line minus 1 (EGA does not), and a
   frame shorter than 2 ms is not shown (a CRTC with all registers 0 made 300,000 a second). The OTI-087's clocks 0Ah/0Dh are 78/72 MHz
@@ -4520,6 +4534,19 @@ v1aud-dos`, F8 ->
   reads step the core's DAC address back and on again. Old-core bug: VESA 105h (1024x768 interlaced) black below line 512.
   Windows 98 SE with Weitek's p9x00 2.24 at 800x600x8/32 and 1024x768x16 the same on both cores. Tests: P9100.VgaCore,
   P9100.VgaCore.OldCore. Report: `Reports\VGA core - Weitek P9100 2026-12-22.md`.
+  2026-12-25 (branch `vga-wd90c3x`): the Western Digital WD90C31 (with its SpeedStar 24X BIOS and the Sensation!'s on-board
+  one) and WD90C33 (ISA, VLB, the TriGem 486G's on-board one) on the core (`paradise_core_*`; the engines in `vid_wd90c31.c`,
+  `vid_wd90c33.c`). The display, the CPU and the drawing engine share one address rule, exported as `vgacore_org_addr()`; the
+  engines address memory through it and mark what they change with `vgacore_mark()`. New core options: `ext.org_a16` (word mode's A16 to
+  MA0), `ext.ma_19` (the C33's second megabyte), and `ext.packed` with a WD organization (the C33's doublewords are linear).
+  Both pointers are the core's `pointer` hook, latched per frame. PR18's bits lock with PR3/CR11, PR20 unlocks on X1X01XXX.
+  PR11 bits 7-4 are straps: F0h on ISA, 70h on the local bus and on board (bit 7 low = local bus; the C33 BIOS then drives
+  2DF1h). With the ISA straps the C33 BIOS picks its 72 Hz tables where the old code gave 60/70 Hz. 512 KB on a C30/C31 sits on
+  half the bus (`paradise_core_half_bus()`: maps 2 and 3 empty on the 32-bit path; the BIOSes size memory by it); a 512 KB C33
+  fills the bus. A 256 KB C31 and a 512 KB C33 say so in their BIOS's configuration byte (119h, 146h, patched at init). PR11
+  bit 5 also makes WD's Windows drivers send colour patterns through the C31's data port, a doubleword a line.
+  Tests: WD90C3x.VgaCore, WD90C3x.VgaCore.OldCore. Report:
+  `Reports\VGA core - WD90C31 and WD90C33 2026-12-25.md`.
   2026-12-23 (branch `vga-matrox`): the Matrox cards on the core. The Mystique family (Millennium 2064W, Mystique
   1064SG/220, Millennium II 2164W, G100, G200; `vid_mga_core.c`, included by `vid_mga.c`) and the DUBIC-less boards (Ultima,
   Ultima Plus = Atlas/Athena: `vid_mga_athena_core.c`; Impression Plus, PC-9821A-E11: `vid_mga_impression_core.c`; their
@@ -4540,6 +4567,40 @@ v1aud-dos`, F8 ->
   (`mga_athena_vga_bank()`, both cores: 104h had no rows from 512 down). The old core draws 100h, 101h, 103h, 104h wrong.
   Tests: MGA.VgaCore, MGA.ImpressionCore and
   their .OldCore. Report: `Reports\VGA core - Matrox 2026-12-23.md`.
+  2026-12-25 (branch `vga-neomagic`): the NeoMagic MagicGraph 128ZV (NM2093; the add-in card and the on-board version, neither
+  in any card list or machine yet) on the core (`neomagic_core_*` in `vid_neomagic.c`; `dev->core`). GR90's packed modes are
+  chain 4 memory (`VGACORE_PACKED_C4`) with GR0E/GR0F start and pitch; CRTC bits past CR18 as neofb and XFree86 have them;
+  15/16 bpp fields are widened by their top bits. Memory: 1152 KB fitted, 2 MB decoded (`ext.vram_limit`); GR15 is the bank
+  in 16 KB units, and with GR11 bits 1:0 = 01 GR16 the write bank (both cores). The chip's planar reads: a wide one takes the
+  latches of one lane, and GR05 bit 4 alone drops A0 for the latches (`neomagic_core_planar()`; IBM's needs GR06 bit 1).
+  3C8h names the next palette entry while one is read. `spare_disp` always: the VBIOS starts blanking at the last character
+  of its 800x600 and 1024x768 modes. The panel path keeps its own frame, scaling, centring and DSTN simulation: the core
+  draws the picture and `svga->panel_blit` (optional, in `blit_frame()`) puts it on the panel. The low resolution bits
+  (SR01 bit 3, AR10 bit 6) show doubled pixels, 640 wide. No vertical interrupt (`VGACORE_NO_IRQ`). Tests:
+  NeoMagic.VgaCore, NeoMagic.VgaCore.OldCore. Report: `Reports\VGA core - NeoMagic 2026-12-25.md`.
+  2026-12-25 (branch `vga-gfx-blink`): graphics with AR10 bit 3 blink on every card and the EGAs, as on the old core
+  (`ser_ctx_build()`: pixel bit 3 blinks where plane 3 is set or AR12 leaves it out, and is 1 where it is clear), so mode Fh
+  blinks; before, plane 3 only came and went, and mode Fh stood still. Not in a card's own frame buffer (`ext.fb`), in pixels
+  of two bits (`ext.pix2`) or in high colour. Matrox's VGA modes and Tseng's
+  16-colour modes blink too (the old core never blinks them: `disable_blink`, `svga_render_4bpp_tseng_highres()`).
+  Test: `test_graphics_blink()` in `vga_core_test.c`. Report: `Reports\VGA core - graphics that blink 2026-12-25.md`.
+  2026-12-26 (branch `vga-mono-ports`): on the core a card keeps 3A0h-3BFh installed whatever Misc Output bit 0 says (the core
+  decodes 3Bxh and 3Dxh itself; the old core maps them again at each Misc write): Mach64, S3, ViRGE, Mach32 PCI and C&T
+  65550-69030 now do (the NV4 maps its own again when bit 0 changes). The C&T's own registers at 3D0h-3D3h don't move
+  with bit 0 (`chips_69000_mono_port()`): its BIOSes blank through them, and modes 7 and 0Fh stayed black on both cores.
+  Tests: `test_io_map()` with `tests/video/vid_io_count.h` (counts what a card installs) in the tests of these cards.
+  2026-12-25 (branch `vga-p9000`): the Diamond Viper VLB (Oak OTI-087 + Weitek Power 9000, ICD2061A, Bt485) on the core.
+  The core's timing hook asks the Power 9000 first (`p9000_core_vgacore_timing()` in `vid_p9100.c`): while SR12 bit 4
+  shows it, its screen is `ext.fb` from HRZT/HRZBR/HRZSR and VRTT/VRTBR/VRTSR in 32-bit CRTC clocks (4/2/1 pixels at
+  8/16/32 bpp by the Bt485's depth), the pitch from SYSCONFIG, `c->fb_mem` its own frame buffer (so the drawing
+  engine's writes need no marking: lines from `fb_mem` are never skipped), blanked while SRTCTL bit 5 is clear;
+  otherwise the OTI-087's timing. The dot clock is the ICD2061A's by Misc bits 3:2, doubled by the Bt485; the
+  Bt485's cursor through the pointer hook in either picture. The Viper keeps its own sequencer index for SR12 (the
+  core's is 3 bits). Fixed on both cores: the 3CDh window at A0000h opens only while SR12 bit 2 is set (the BIOS
+  leaves 3CDh = 10h and closes the window with that bit: DOS 12h/13h and Windows 95 Safe Mode were garbled), and the
+  Oak's screen off (SR01 bit 5, set by Diamond's Windows 3.1 driver) does not blank the Power 9000's picture (core
+  `ext.no_scroff`, old code `svga_t.no_scroff`). Tests: P9000.VgaCore, P9000.VgaCore.OldCore. Report:
+  `Reports\VGA core - Weitek Power 9000 2026-12-25.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask

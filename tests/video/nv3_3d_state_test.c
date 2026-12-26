@@ -85,6 +85,24 @@ int main(void)
             nv3_d3d_map_texture(sizes[i]);
             CHECK(resolves == pages);
         }
+    /* Point sampling (both kinds) takes the texel that (u, v) falls in, not one half a texel on */
+    static uint8_t vram[0x1000];
+    memset(&card, 0, sizeof(card));
+    card.nvbase.svga.vram      = vram;
+    card.nvbase.svga.vram_mask = sizeof(vram) - 1;
+    memset(&s, 0, sizeof(s));
+    s.tex_vram   = 1;
+    s.tex_size   = 32;
+    s.tex_format = 0x22100000; /* 4x4, X1R5G5B5 */
+    for (uint32_t t = 0; t < 4; t++)
+        for (uint32_t x = 0; x < 4; x++)
+            ((uint16_t *) vram)[nv3_d3d_swizzle(x, t)] = (uint16_t) (t * 4 + x);
+    for (s.config = 0; s.config < 2; s.config++)
+        for (uint32_t y = 0; y < 16; y++)
+            for (uint32_t x = 0; x < 16; x++) {
+                uint32_t c = nv3_d3d_sample(&s, ((float) x + 0.5f) / 16.0f, ((float) y + 0.5f) / 16.0f, 0);
+                CHECK(((c & 0xff) >> 3) == (y / 4) * 4 + x / 4);
+            }
     puts("NV3 state reuse and texture mapping tests passed");
     return 0;
 }

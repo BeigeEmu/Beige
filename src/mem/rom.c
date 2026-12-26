@@ -876,8 +876,7 @@ rom_init_video_override(rom_t *rom, uint32_t addr, int sz, int mask, uint32_t fl
             mask = newsz - 1;
     }
 
-    rom->rom = calloc(1, newsz);
-    memset(rom->rom, 0xff, newsz);
+    rom->rom = rom_image_new(newsz);
     memcpy(rom->rom, vid_bios_override.data, vid_bios_override.size);
 
     rom->sz   = newsz;
@@ -1274,14 +1273,12 @@ rom_init(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, int off, u
         return 0;
 
     /* Allocate a buffer for the image. */
-    rom->rom = calloc(1, sz);
-    memset(rom->rom, 0xff, sz);
+    rom->rom = rom_image_new(sz);
 
     /* Load the image file into the buffer. */
     if (!rom_load_linear(fn, addr, sz, off, rom->rom)) {
         /* Nope.. clean up. */
-        free(rom->rom);
-        rom->rom = NULL;
+        rom_free(rom);
         return (-1);
     }
 
@@ -1304,9 +1301,7 @@ rom_init_data(rom_t *rom, const uint8_t *data, uint32_t addr, int sz, int mask, 
 		return (-1);
 
 	/* Copy the caller's image instead of loading a file. */
-	rom->rom = calloc(1, sz);
-	if (rom->rom == NULL)
-		return (-1);
+	rom->rom = rom_image_new(sz);
 	memcpy(rom->rom, data, sz);
 
 	rom->sz   = sz;
@@ -1330,14 +1325,12 @@ rom_init_oddeven(rom_t *rom, const char *fn, uint32_t addr, int sz, int mask, in
         return 0;
 
     /* Allocate a buffer for the image. */
-    rom->rom = calloc(1, sz);
-    memset(rom->rom, 0xff, sz);
+    rom->rom = rom_image_new(sz);
 
     /* Load the image file into the buffer. */
     if (!rom_load_linear_oddeven(fn, addr, sz, off, rom->rom)) {
         /* Nope.. clean up. */
-        free(rom->rom);
-        rom->rom = NULL;
+        rom_free(rom);
         return (-1);
     }
 
@@ -1360,14 +1353,12 @@ rom_init_interleaved(rom_t *rom, const char *fnl, const char *fnh, uint32_t addr
         return 0;
 
     /* Allocate a buffer for the image. */
-    rom->rom = calloc(1, sz);
-    memset(rom->rom, 0xff, sz);
+    rom->rom = rom_image_new(sz);
 
     /* Load the image file into the buffer. */
     if (!rom_load_interleaved(fnl, fnh, addr, sz, off, rom->rom)) {
         /* Nope.. clean up. */
-        free(rom->rom);
-        rom->rom = NULL;
+        rom_free(rom);
         return (-1);
     }
 

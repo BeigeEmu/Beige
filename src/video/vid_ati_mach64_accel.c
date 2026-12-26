@@ -966,7 +966,7 @@ static mach64_timing_clocks_t
 mach64_timing_measure(const mach64_t *mach64)
 {
     mach64_timing_clocks_t clocks = mach64_timing_pll_clocks(mach64->pll_regs, (double) cpu_pci_speed,
-                                                             mach64->ragelt ? RAGELT_PLL_REF_HZ : PLL_REF_HZ);
+                                                             mach64->ragelt ? RAGELT_PLL_REF_HZ : (mach64->ref_28m ? AIW_PLL_REF_HZ : PLL_REF_HZ));
 
     if (mach64->crtc_gen_cntl & (1u << 24)) {
         double pixel_clock = mach64->pll_freq[mach64->clock_cntl & 3];
@@ -1749,6 +1749,15 @@ mach64_accel_common(mach64_t *mach64)
 void
 mach64_start_fill(mach64_t *mach64)
 {
+    /* Beige: SRC_CNTL bits 14:13 = 01 (COLOR_REG_WRITE_EN): the rectangle
+       loads the SGRAM chips' colour register with the foreground colour for
+       the block writes that follow, and no pixel. ATI's Windows NT driver does
+       it at 0,0 before the wide fills of a Rage II+ with SGRAM. */
+    if ((mach64->type >= MACH64_VT) && ((mach64->src_cntl & (3 << 13)) == (1 << 13))) {
+        mach64->accel.busy = 0;
+        return;
+    }
+
     mach64_gpu_sync(mach64);
     mach64_accel_common(mach64);
 
@@ -2213,11 +2222,15 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
                 }
             }
         }
-        /* Beige: in packed 24 bpp (DST_24_ROT_EN) a mono host bit is a
-           whole pixel, its three bytes, as the pattern's bits are.
-           ATI's NT 4.0 miniport sends 32 bits for a 96-byte-wide glyph row and
-           then waits for the engine. */
-        if ((mach64->accel.source_mix == MONO_SRC_HOST) && (mach64->dst_cntl & DST_24_ROT_EN) && (mach64->accel.op == OP_RECT)) {
+        /* Beige: in packed 24 bpp a mono host bit is one byte: the rotation
+           only affects the colours, the write mask and the 8x8 patterns, and
+           ATI's Windows 3.1 driver sends each bit three times. The Rage IIC
+           and Rage Pro can do that themselves, DP_HOST_TRIPLE_EN (DP_PIX_WIDTH
+           bit 13; "GT2c/VT4" in X.Org's atiregs.h): ATI's NT 4.0 miniport
+           sends them 32 bits for a 96-byte-wide glyph row and then waits for
+           the engine. */
+        if ((mach64->accel.source_mix == MONO_SRC_HOST) && (mach64->ragepro || mach64->rage2c) &&
+            (mach64->dp_pix_width & DP_HOST_TRIPLE_EN) && (mach64->accel.op == OP_RECT)) {
             for (int k = 0; (k < 3) && mach64->accel.busy; k++)
                 mach64_pixel(mach64, pix[i]);
         } else

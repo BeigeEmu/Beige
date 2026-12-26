@@ -397,14 +397,65 @@ run(int type, int rounds, int per, uint32_t seed)
     return 1;
 }
 
+/* Beige: the Series 3's colours as Windows 2000's OpenGL driver gives them: BUF_CTRL SSIZE 565, so FORE is a 565 pixel
+   and the vertex colours run to 31, 63, 31; without Gouraud shading FORE's colour. On the CPU, no Vulkan needed. */
+static void
+test_colours(void)
+{
+    static const float xy[3][2] = { { 0.0f, 0.0f }, { 40.0f, 0.0f }, { 0.0f, 40.0f } };
+    static const struct {
+        uint32_t    c3d, buf, col, want;
+        const char *what;
+    } t[] = {
+        { 0x00000940, 0x0fc00000, 0x001e3e0f, 0x7ae7, "flat, 565" },
+        { 0x01000940, 0x0fc00000, 0x001e3e0f, 0xf7cf, "shaded, 565 units" },
+        { 0x01000940, 0x0bc00000, 0x00f0f878, 0xf7cf, "shaded, 8888" },
+    };
+    static uint32_t     r[0x400 / 4];
+    static uint8_t      vram[0x10000];
+    static n9_3d_ctx_t  c;
+
+    c.type      = N9_T2R;
+    c.dregs     = r;
+    c.vram      = vram;
+    c.vram_mask = sizeof(vram) - 1;
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        uint32_t got;
+
+        memset(vram, 0, sizeof(vram));
+        memset(r, 0, sizeof(r));
+        r[DE_CMD_ROP >> 2]  = 0x0c;
+        r[DE_MASK >> 2]     = 0xffffffff;
+        r[DE_DPTCH >> 2]    = 0x100;
+        r[DE_FORE >> 2]     = 0x7ae7;
+        r[DE_BUF_CTRL >> 2] = t[i].buf;
+        r[DE_3DCNTRL >> 2]  = t[i].c3d;
+        for (int v = 0; v < 3; v++) {
+            const float    f[4] = { xy[v][0], xy[v][1], 1.0f, 1.0f };
+            const uint32_t cp   = (DE_CP0 >> 2) + 1 + v * 8;
+
+            memcpy(&r[cp], f, sizeof(f));
+            r[cp + 4] = t[i].col;
+        }
+        n9_3d_trian(&c);
+        got = vram[0x408] | (vram[0x409] << 8);
+        if (got != t[i].want) {
+            printf("FAIL colours, %s: %04X, not %04X\n", t[i].what, got, t[i].want);
+            failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
     int rounds = (argc > 1) ? atoi(argv[1]) : 20;
 
+    test_colours();
+
     if (!run(N9_T2R4, rounds, 300, 0x12345678)) {
         printf("no Vulkan device: skipped\n");
-        return 0;
+        return failures ? 1 : 0;
     }
     run(N9_T2R, rounds, 300, 0x9abcdef1);
     printf("%s\n", failures ? "FAILED" : "passed");

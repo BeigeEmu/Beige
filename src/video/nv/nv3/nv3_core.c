@@ -2032,6 +2032,7 @@ void nv3_close(UNUSED(void* priv))
     rivatimer_destroy(nv3->nvbase.memory_clock_timer);
     
     // Shut down SVGA
+    vgacore_close(&nv3->nvbase.svga);
     svga_close(&nv3->nvbase.svga);
     free(nv3);
     nv3 = NULL;

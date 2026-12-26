@@ -12,6 +12,11 @@
      key=dest                   the magenta hole, keyed with DDOVER_KEYDEST (the key set
                                 on the primary with SetColorKey(DDCKEY_DESTOVERLAY))
 
+     key=src                    keyed on the video itself: DDOVER_KEYSRCOVERRIDE, the key the
+                                green bar's YUV value as Y<<16 | U<<8 | V (4:2:2 only), over
+                                a magenta fill, which shows where the green bar was
+     key=range                  the same with a low and a high key, 16 either side of it
+
    Pattern, 320x240 source:
      rows   0-119  eight 75% colour bars, 40 pixels each: white, yellow, cyan, green,
                    magenta, red, blue, black (BT.601 YUV values)
@@ -24,7 +29,8 @@
    Expected colours: BT.601, Y 16-235 (the R, G, B of each band follow from the YUV
    values above). Oak's GM6431 OAKDD32 (Warp 5) offers YV12 only when its overlay
    width limit is above 400 (not at 1024x768x16), and takes the destination key from
-   the primary's DDCKEY_DESTOVERLAY even with DDOVER_KEYDESTOVERRIDE: use key=dest. */
+   the primary's DDCKEY_DESTOVERLAY even with DDOVER_KEYDESTOVERRIDE: use key=dest.
+   It offers source keys on chips above 112h only (not the 64111). */
 #include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -168,6 +174,10 @@ WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show_cmd)
             key = 0;
         else if (!stricmp(a, "key=dest"))
             key = 2;
+        else if (!stricmp(a, "key=src"))
+            key = 3;
+        else if (!stricmp(a, "key=range"))
+            key = 4;
     }
     if (scale < 1)
         scale = 1;
@@ -253,12 +263,23 @@ WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show_cmd)
         IDirectDrawSurface_Blt(prim, &dr, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &bfx);
         ofx.dckDestColorkey.dwColorSpaceLowValue  = k;
         ofx.dckDestColorkey.dwColorSpaceHighValue = k;
+        if (key >= 3) {
+            DWORD w = (key == 4) ? 0x101010 : 0;
+            DWORD c = ((DWORD) bars[3][0] << 16) | ((DWORD) bars[3][1] << 8) | bars[3][2];
+
+            ofx.dckSrcColorkey.dwColorSpaceLowValue  = c - w;
+            ofx.dckSrcColorkey.dwColorSpaceHighValue = c + w;
+            /* Oak's driver takes it from the overlay surface */
+            hr = IDirectDrawSurface_SetColorKey(ovl, DDCKEY_SRCOVERLAY | ((key == 4) ? DDCKEY_COLORSPACE : 0), &ofx.dckSrcColorkey);
+            if (hr != DD_OK)
+                say("SetColorKey SRCOVERLAY %08lx", hr);
+        }
         /* also as the primary's overlay key, for DDOVER_KEYDEST (key=dest) */
         IDirectDrawSurface_SetColorKey(prim, DDCKEY_DESTOVERLAY, &ofx.dckDestColorkey);
     }
     hr = IDirectDrawSurface_UpdateOverlay(ovl, NULL, prim, &dr,
-                                          DDOVER_SHOW | (key ? ((key == 2) ? DDOVER_KEYDEST : DDOVER_KEYDESTOVERRIDE) : 0), &ofx);
-    say("UpdateOverlay %d,%d %dx%d %s: %08lx", ox, oy, 320 * scale, 240 * scale, key ? ((key == 2) ? "KEYDEST magenta" : "KEYDESTOVERRIDE magenta") : "no key", hr);
+                                          DDOVER_SHOW | (key ? ((key >= 3) ? DDOVER_KEYSRCOVERRIDE : ((key == 2) ? DDOVER_KEYDEST : DDOVER_KEYDESTOVERRIDE)) : 0), &ofx);
+    say("UpdateOverlay %d,%d %dx%d %s: %08lx", ox, oy, 320 * scale, 240 * scale, (key >= 3) ? "KEYSRCOVERRIDE green" : (key ? ((key == 2) ? "KEYDEST magenta" : "KEYDESTOVERRIDE magenta") : "no key"), hr);
     show();
     Sleep(secs * 1000);
     IDirectDrawSurface_UpdateOverlay(ovl, NULL, prim, NULL, DDOVER_HIDE, NULL);
