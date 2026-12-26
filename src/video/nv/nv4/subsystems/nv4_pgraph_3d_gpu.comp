@@ -57,7 +57,7 @@ layout(constant_id = 4) const int V_SERIAL = 0; /* one workgroup, every span in 
    nv4_pgraph_3d_gpu.c, every field 4 bytes, same order. */
 struct tex_t {
     int   on, fmt, bpp, wlog, hlog, levels, wrap_u, wrap_v, min_f, mag_f;
-    float lod_bias;
+    float lod_bias, mip_round;
     int   center, ckey;
     uint  base;
     uint  level_off[12];
@@ -505,7 +505,7 @@ sample_tex(int n, float u, float v, float lod_in, uint key, inout bool killed)
     }
     filt = S.tex[n].min_f;
     if ((filt == 3) || (filt == 5)) {
-        precise float lh = lod + 0.5;
+        precise float lh = lod + S.tex[n].mip_round;
         int           l  = f2i(lh);
 
         if (l >= S.tex[n].levels)

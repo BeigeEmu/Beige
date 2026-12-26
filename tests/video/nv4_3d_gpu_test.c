@@ -540,15 +540,21 @@ tex_bytes(uint32_t lo, uint32_t hi, uint32_t seed)
    envytools). A 2x2 texture, left black, right white, and a white 1x1 level; then the same texture
    without its second level. Drawn on the lane too, which the verifier compares. */
 static uint32_t
-min_sample(int code, int levels, float u)
+min_sample_lod(int code, int levels, float u, int bias, float lod)
 {
     nv4_3d_tcache_t tc = NV4_TCACHE_INIT;
     nv4_3d_tex_t    t;
     int             killed = 0;
 
     nv4_3d_tex_setup(nv4, &t, 1u | (2u << 6) | (7u << 8) | ((uint32_t) levels << 12) | (1u << 16) | (1u << 20) | (1u << 24) | (1u << 28),
-                     (2u << 28) | ((uint32_t) code << 24), 0x30000, 0);
-    return nv4_sample(nv4, &t, &tc, u, 0.25f, 0.25f, 0, &killed) & 0xff;
+                     (2u << 28) | ((uint32_t) code << 24) | ((uint32_t) bias << 16), 0x30000, 0);
+    return nv4_sample(nv4, &t, &tc, u, 0.25f, lod, 0, &killed) & 0xff;
+}
+
+static uint32_t
+min_sample(int code, int levels, float u)
+{
+    return min_sample_lod(code, levels, u, 0, 0.25f);
 }
 
 static void
@@ -571,6 +577,14 @@ test_min_filters(void)
     CHECK((c >= 0x7e) && (c <= 0x80));
     c = min_sample(5, 1, 0.45f);
     CHECK(c == 0x00);
+    /* one level: the whole part of the level of detail and its bias. The drivers' half a level (04h)
+       makes that the nearest one */
+    for (int code = 3; code <= 4; code++) {
+        CHECK(min_sample_lod(code, 2, 0.25f, 0, 0.9f) == 0x00);
+        CHECK(min_sample_lod(code, 2, 0.25f, 0, 1.1f) == 0xff);
+        CHECK(min_sample_lod(code, 2, 0.25f, 4, 0.4f) == 0x00);
+        CHECK(min_sample_lod(code, 2, 0.25f, 4, 0.6f) == 0xff);
+    }
     tex_bytes(0x30000, 0x30000 + 0x1800, 5);
     for (int i = 0; i < 12; i++) {
         dx5_state(0, 0);
@@ -582,6 +596,17 @@ test_min_filters(void)
     }
     nv4_3d_flush(nv4);
     check_gpu(1, "minify filters");
+    /* and with the drivers' bias, at levels of detail from 0.1 to 1.2 */
+    for (int i = 0; i < 24; i++) {
+        dx5_state(0, 0);
+        mthd(0x304, 0x30000);
+        mthd(0x308, 1u | (2u << 6) | (7u << 8) | (6u << 12) | (5u << 16) | (5u << 20) | (1u << 24) | (1u << 28));
+        mthd(0x30c, (2u << 28) | ((uint32_t) (3 + (i & 1)) << 24) | (4u << 16));
+        mthd(0x310, 7);
+        tri((float) i * 5, 0, 64, 2, (float) i * 5, 32, 0.5f, 0xffffffff, 0xffffffff, 0xffffffff);
+    }
+    nv4_3d_flush(nv4);
+    check_gpu(1, "one mip level, half a level of bias");
     NV4_GR(nv4, NV4_PGRAPH_CTX_SWITCH3) = 0;
 }
 

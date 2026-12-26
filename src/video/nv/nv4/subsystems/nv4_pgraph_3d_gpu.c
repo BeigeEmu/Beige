@@ -128,7 +128,7 @@ nv4_gpu_copy(UNUSED(struct nv4_gpu_s *g), UNUSED(nv4_t *nv4), UNUSED(uint32_t sr
 /* Records as the kernel reads them (std430, every field 4 bytes). */
 typedef struct {
     int32_t  on, fmt, bpp, wlog, hlog, levels, wrap_u, wrap_v, min, mag;
-    float    lod_bias;
+    float    lod_bias, mip_round;
     int32_t  center, ckey;
     uint32_t base; /* level 0 in the texture arena */
     uint32_t level_off[12];
@@ -172,8 +172,8 @@ typedef struct {
     uint32_t first, count;
 } nv4_gpu_row_t;
 
-_Static_assert(sizeof(nv4_gpu_tex_t) == 35 * 4, "nv4_gpu_tex_t layout");
-_Static_assert(sizeof(nv4_gpu_state_t) == 135 * 4, "nv4_gpu_state_t layout");
+_Static_assert(sizeof(nv4_gpu_tex_t) == 36 * 4, "nv4_gpu_tex_t layout");
+_Static_assert(sizeof(nv4_gpu_state_t) == 137 * 4, "nv4_gpu_state_t layout");
 /* the kernel's triangle record: nv4_3d_tri_t's attributes, the NV10
    cube-map coordinates (AT_RT0/AT_RT1) included */
 typedef struct {
@@ -622,6 +622,7 @@ gpu_pack_tex(nv4_gpu_tex_t *o, const nv4_3d_tex_t *t, uint32_t base)
     o->min      = t->min;
     o->mag      = t->mag;
     o->lod_bias = t->lod_bias;
+    o->mip_round = t->mip_round;
     o->center   = t->center;
     o->ckey     = t->ckey;
     o->base     = base;
