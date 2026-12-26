@@ -31,6 +31,9 @@
 #include <beige/device.h>
 #include <beige/thread.h>
 #include <beige/network.h>
+#include <beige/net_wol.h>
+#include <beige/nvr.h>
+#include <beige/acpi.h>
 #include <beige/nmc93cxx.h>
 #include <beige/plat_fallthrough.h>
 #include <beige/plat_unused.h>
@@ -58,6 +61,7 @@
 #define CSR1_TPD                     0x01
 #define CSR0_RLE                     BIT(23)
 #define CSR0_WIE                     BIT(24)
+#define CSR0_ONNOW                   BIT(26) /* Beige: CSR1 and CSR2 are CSR1-PM and CSR2-PM */
 
 #define CSR2_RPD                     0x01
 
@@ -229,6 +233,41 @@
 #define CSR15_FRL                    BIT(13)
 #define CSR15_LE2                    BIT(14)
 #define CSR15_LV2                    BIT(15)
+#define CSR15_RMP                    BIT(14) /* Beige: 21143: Magic Packet received, */
+#define CSR15_HCKR                   BIT(15) /* and 16 of them with a wrong password */
+
+/* Beige: CSR2-PM, wake-up events control and status (21143-PD) */
+#define CSR2PM_LCE                   BIT(0) /* link change enable */
+#define CSR2PM_MPE                   BIT(1) /* Magic Packet enable */
+#define CSR2PM_WUFE                  BIT(2) /* wake-up frame enable */
+#define CSR2PM_LCD                   BIT(4) /* the same three, detected */
+#define CSR2PM_MPR                   BIT(5)
+#define CSR2PM_WUFR                  BIT(6)
+#define CSR2PM_GU                    BIT(9)  /* global unicast */
+#define CSR2PM_VLAN                  BIT(11) /* VLAN enable, its type in bits 31-16 */
+#define CSR2PM_STATUS                0x00000070
+#define CSR2PM_RW                    0xffff0a07
+
+/* Beige: the commands of the four wake-up frame filters */
+#define WAKE_FILTER_ENABLE           BIT(0)
+#define WAKE_FILTER_INVERSE          BIT(1)
+#define WAKE_FILTER_ADD_PREVIOUS     BIT(2)
+#define WAKE_FILTER_MULTICAST        BIT(3)
+
+/* Beige: configuration wake-up command register */
+#define CWUC_SECUREON                0x0002
+#define CWUC_LOCK                    0x0100
+#define CWUC_RW                      0x01fa
+
+/* Beige: PMCSR (the manual's CPMC) */
+#define PMCSR_STATE                  0x0003
+#define PMCSR_PME_ENABLE             0x0100
+#define PMCSR_PME_STATUS             0x8000
+
+/* Beige: Func0_HwOptions in the serial ROM's ID block */
+#define SROM_FUNC0_HWOPTIONS         17
+#define HWOPT_PME_ENABLE             0x08
+#define HWOPT_D3COLD                 0x40
 
 #define RDES0_OF                     BIT(0)
 #define RDES0_CE                     BIT(1)
@@ -340,6 +379,19 @@ struct TULIPState {
     uint32_t local;
 
     bar_t    tulip_pci_bar[3];
+
+    /* Beige: PCI power management and wake on LAN, in the 21143-PD only */
+    int      has_pm;
+    uint16_t pmcsr;
+    uint16_t cwuc;
+    uint8_t  wake_mac[6];
+    uint8_t  wake_password[6];
+    uint8_t  wake_attacks;    /* Magic Packets with a wrong password */
+    int      onnow;           /* CSR0<26>, as last written */
+    int      wake_filter_pos; /* the next longword for CSR1-PM */
+    uint32_t wake_filter[8];  /* four byte masks, commands, offsets, two CRCs each */
+    uint32_t csr2_pm;
+    uint32_t link_state;
 };
 
 typedef struct TULIPState TULIPState;
@@ -395,6 +447,8 @@ tulip_update_int(TULIPState *s)
     }
 
     assert = s->csr[5] & s->csr[7] & (CSR5_AIS | CSR5_NIS);
+    if (s->pmcsr & PMCSR_STATE) /* Beige: no interrupts in D1-D3 */
+        assert = false;
     if (!assert)
         pci_clear_irq(s->pci_slot, PCI_INTA, &s->irq_state);
     else
@@ -485,12 +539,135 @@ tulip_filter_address(TULIPState *s, const uint8_t *addr)
     return ret;
 }
 
+/* Beige: wake on LAN in the 21143-PD, after Intel's 21143 hardware reference
+   manual. An event sets PME_Status; PME# is asserted while PME_Enable is set too,
+   and reaches the board's ACPI as the general-purpose input, as the other cards'. */
+static void
+tulip_pme_event(TULIPState *s, uint32_t event)
+{
+    s->csr2_pm |= event;
+    s->pmcsr |= PMCSR_PME_STATUS;
+    if (s->pmcsr & PMCSR_PME_ENABLE)
+        acpi_gpe_event(ACPI_GPE_GPI);
+}
+
+/* CRC-16 with x16 + x15 + x2 + 1, bit 0 of each byte first, preset to ones (the
+   preset and the order from the manual's own examples). */
+static uint16_t
+tulip_wake_crc16(uint16_t crc, uint8_t val)
+{
+    crc ^= val;
+    for (int i = 0; i < 8; i++)
+        crc = (crc >> 1) ^ ((crc & 1) ? 0xa001 : 0);
+    return crc;
+}
+
+/* The matching signal of wake-up filter n: 31 bytes from its offset, those that
+   its mask selects. */
+static bool
+tulip_wake_filter(const TULIPState *s, int n, const uint8_t *buf, int size, int vlan)
+{
+    const int      offset = ((s->wake_filter[5] >> (n * 8)) & 0xff) + vlan;
+    const uint32_t mask   = s->wake_filter[n] & 0x7fffffff;
+    const uint16_t want   = s->wake_filter[6 + (n >> 1)] >> ((n & 1) * 16);
+    uint16_t       crc    = 0xffff;
+    bool           fits   = true;
+
+    for (int i = 0; i < 31; i++) {
+        if (!(mask & (1u << i)))
+            continue;
+        if ((offset + i) >= size) {
+            fits = false;
+            break;
+        }
+        crc = tulip_wake_crc16(crc, buf[offset + i]);
+    }
+    return (fits && (crc == want)) != !!((s->wake_filter[4] >> (n * 8)) & WAKE_FILTER_INVERSE);
+}
+
+static bool
+tulip_wake_frame(const TULIPState *s, const uint8_t *buf, int size)
+{
+    const bool multicast = buf[0] & 1;
+    const int  vlan      = ((s->csr2_pm & CSR2PM_VLAN) &&
+                       (((buf[12] << 8) | buf[13]) == (s->csr2_pm >> 16))) ? 4 : 0;
+    /* The global unicast filter comes before filter 0. */
+    bool       signal    = (s->csr2_pm & CSR2PM_GU) && !multicast;
+    bool       wake      = false;
+
+    for (int n = 0; n < 4; n++) {
+        const uint8_t add     = WAKE_FILTER_ENABLE | WAKE_FILTER_ADD_PREVIOUS;
+        const uint8_t cmd     = s->wake_filter[4] >> (n * 8);
+        const uint8_t next    = (n < 3) ? (s->wake_filter[4] >> ((n + 1) * 8)) : 0;
+        const bool    chained = (cmd & add) == add;
+
+        /* A filter that the next one adds to is only a part of a longer pattern,
+           and that pattern's last filter gives the address type: in the manual's
+           example the parts have different types. */
+        if (!chained)
+            wake |= signal;
+        signal = (cmd & WAKE_FILTER_ENABLE) && (!chained || signal) && tulip_wake_filter(s, n, buf, size, vlan);
+        if (((next & add) != add) && (!!(cmd & WAKE_FILTER_MULTICAST) != multicast))
+            signal = false;
+    }
+    return wake || signal;
+}
+
+/* A frame that arrives in D1-D3. */
+static void
+tulip_wake_receive(TULIPState *s, const uint8_t *data, int size)
+{
+    static const uint8_t broadcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    uint8_t              buf[2048];
+
+    if ((size < 14) || (size > (int) sizeof(buf)) || !tulip_filter_address(s, data))
+        return;
+    memset(buf, 0x00, 60);
+    memcpy(buf, data, size);
+    if (size < 60)
+        size = 60;
+
+    if ((s->csr2_pm & CSR2PM_MPE) && (!(buf[0] & 1) || !memcmp(buf, broadcast, 6))) {
+        int magic = net_magic_packet_password(buf, size, s->wake_mac, s->wake_password);
+
+        if (magic && !(s->cwuc & CWUC_SECUREON))
+            magic = NET_MAGIC_PASSWORD;
+        if (magic == NET_MAGIC_PASSWORD) {
+            s->csr[15] |= CSR15_RMP;
+            tulip_pme_event(s, CSR2PM_MPR);
+        } else if (magic && (s->wake_attacks < 16) && (++s->wake_attacks == 16))
+            s->csr[15] |= CSR15_HCKR;
+    }
+    if ((s->csr2_pm & CSR2PM_WUFE) && tulip_wake_frame(s, buf, size))
+        tulip_pme_event(s, CSR2PM_WUFR);
+}
+
+/* Only for the 21143-PD: from D1 and D2 every change wakes, from D3 link up. */
+static int
+tulip_set_link_status(void *priv, uint32_t link_state)
+{
+    TULIPState *s     = (TULIPState *) priv;
+    const int   state = s->pmcsr & PMCSR_STATE;
+    const bool  down  = link_state & NET_LINK_DOWN;
+
+    if ((down != !!(s->link_state & NET_LINK_DOWN)) && state && (s->csr2_pm & CSR2PM_LCE) && !((state == 3) && down))
+        tulip_pme_event(s, CSR2PM_LCD);
+    s->link_state = link_state;
+    return 0;
+}
+
 static int
 tulip_receive(void *priv, uint8_t *buf, int size)
 {
     struct tulip_descriptor desc;
     TULIPState             *s = (TULIPState *) priv;
     int                     first = 1;
+
+    /* Beige: in D1-D3 the receiver only looks for wake-up events. */
+    if (s->pmcsr & PMCSR_STATE) {
+        tulip_wake_receive(s, buf, size);
+        return 1;
+    }
 
     if (size < 14 || size > sizeof(s->rx_frame) - 4
         || s->rx_frame_len || tulip_rx_stopped(s))
@@ -718,6 +895,10 @@ tulip_read(uint32_t addr, void *opaque)
             data = 5 << CSR12_ANS_SHIFT;
             break;
 
+        case CSR(2): /* Beige */
+            data = s->onnow ? s->csr2_pm : s->csr[2];
+            break;
+
         default:
             if (!(addr & 7))
                 data = s->csr[addr >> 3];
@@ -910,7 +1091,7 @@ tulip_reset(void *priv)
     s->csr[12]                  = 0xfffffec6;
     s->csr[13]                  = 0xffff0000;
     s->csr[14]                  = 0xffffffff;
-    s->csr[15]                  = 0x8ff00000;
+    s->csr[15]                  = 0x8ff00000 | (s->has_pm ? (s->csr[15] & CSR15_RMP) : 0);
     if (s->local != 3) {
         const uint16_t *eeprom_data = nmc93cxx_eeprom_data(s->eeprom);
 
@@ -918,6 +1099,12 @@ tulip_reset(void *priv)
         s->subsys_ven_id            = eeprom_data[0];
     }
     s->nic->byte_period         = NET_PERIOD_10M;
+
+    /* Beige: the filters' commands and the VLAN bits are cleared, and with them
+       the enables, which the manual calls undefined; the events' status stays. */
+    s->onnow          = 0;
+    s->wake_filter[4] = 0;
+    s->csr2_pm &= CSR2PM_STATUS;
 }
 
 static void
@@ -930,6 +1117,9 @@ tulip_write(uint32_t addr, uint32_t data, void *opaque)
     switch (addr) {
         case CSR(0):
             s->csr[0] = data;
+            /* Beige: the first write to CSR1-PM after this one is for filter 0. */
+            s->onnow           = s->has_pm && (data & CSR0_ONNOW);
+            s->wake_filter_pos = 0;
             if (data & CSR0_SWR) {
                 tulip_reset(s);
                 tulip_update_int(s);
@@ -937,10 +1127,18 @@ tulip_write(uint32_t addr, uint32_t data, void *opaque)
             break;
 
         case CSR(1):
+            if (s->onnow) {
+                /* Beige: the wake-up frame filters, eight longwords */
+                s->wake_filter[s->wake_filter_pos] = data;
+                s->wake_filter_pos                 = (s->wake_filter_pos + 1) & 7;
+                break;
+            }
             tulip_xmit_list_update(s);
             break;
 
         case CSR(2):
+            if (s->onnow) /* Beige: the status bits are cleared by writing 1 */
+                s->csr2_pm = (s->csr2_pm & CSR2PM_STATUS & ~data) | (data & CSR2PM_RW);
             break;
 
         case CSR(3):
@@ -1034,6 +1232,8 @@ tulip_write(uint32_t addr, uint32_t data, void *opaque)
             break;
 
         case CSR(15):
+            if (s->has_pm) /* Beige: the Magic Packet bits are cleared by writing 1 */
+                data ^= (data ^ (s->csr[15] & ~data)) & (CSR15_RMP | CSR15_HCKR);
             s->csr[15] = data;
             break;
 
@@ -1194,6 +1394,15 @@ tulip_srom_crc(uint8_t *eeprom)
     return (flippedcrc ^ 0xffffffff) & 0xffff;
 }
 
+/* Beige: the 21143-PD shows its power management if the serial ROM says so. */
+static uint8_t
+tulip_pm_options(const TULIPState *s)
+{
+    const uint8_t options = s->has_pm ? ((const uint8_t *) nmc93cxx_eeprom_data(s->eeprom))[SROM_FUNC0_HWOPTIONS] : 0;
+
+    return (options & HWOPT_PME_ENABLE) ? options : 0;
+}
+
 static uint8_t
 tulip_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 {
@@ -1225,13 +1434,13 @@ tulip_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             ret = s->pci_conf[0x05];
             break;
         case 0x06:
-            ret = 0x80;
+            ret = tulip_pm_options(s) ? 0x90 : 0x80; /* Beige: capability list */
             break;
         case 0x07:
             ret = 0x02;
             break;
         case 0x08:
-            ret = 0x20;
+            ret = s->has_pm ? 0x41 : 0x20; /* Beige: the 21143-PD's */
             break;
         case 0x09:
             ret = 0x00;
@@ -1296,6 +1505,31 @@ tulip_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case 0x33:
             ret = s->tulip_pci_bar[2].addr_regs[3];
             break;
+        /* Beige: the wake-up address and password, 44h-51h, can't be read; CWUC
+           reads all ones when it is locked. */
+        case 0x34:
+            ret = tulip_pm_options(s) ? 0xdc : 0x00;
+            break;
+        case 0x54:
+        case 0x55:
+            if (s->has_pm)
+                ret = (s->cwuc & CWUC_LOCK) ? 0xff : (s->cwuc >> ((addr & 1) * 8));
+            break;
+        /* Version 1, D1 and D2, PME# from D1, D2, D3hot and D3cold */
+        case 0xDC:
+        case 0xDE:
+            ret = tulip_pm_options(s) ? 0x01 : 0x00;
+            break;
+        case 0xDF:
+            if (tulip_pm_options(s))
+                ret = (tulip_pm_options(s) & HWOPT_D3COLD) ? 0xf6 : 0x76;
+            break;
+        case 0xE0:
+            ret = s->pmcsr & 0xff;
+            break;
+        case 0xE1:
+            ret = s->pmcsr >> 8;
+            break;
         case 0x3C:
             ret = s->pci_conf[0x3C];
             break;
@@ -1338,12 +1572,47 @@ tulip_mmio_update(TULIPState *s)
 {
     mem_mapping_disable(&s->memory);
 
-    if ((s->pci_conf[0x04] & PCI_COMMAND_MEM) && (s->MMIOBase != 0x00000000))
+    /* Beige: only configuration space answers in D1-D3. */
+    if ((s->pci_conf[0x04] & PCI_COMMAND_MEM) && !(s->pmcsr & PMCSR_STATE) && (s->MMIOBase != 0x00000000))
 #ifdef USE_128_BYTE_BAR
         mem_mapping_set_addr(&s->memory, s->MMIOBase, 128);
 #else
         mem_mapping_set_addr(&s->memory, s->MMIOBase, 4096);
 #endif
+}
+
+static void tulip_pci_write(int func, int addr, int len, uint8_t val, void *priv);
+
+/* Beige: the 21143-PD's power state. */
+static void
+tulip_set_power_state(TULIPState *s, uint8_t state)
+{
+    const uint8_t old = s->pmcsr & PMCSR_STATE;
+
+    s->pmcsr = (s->pmcsr & ~PMCSR_STATE) | state;
+    /* Leaving D0, the chip reads the serial ROM's Magic block: the wake-up address,
+       password and command. Its layout is not known here, and Beige's serial ROM has
+       none: the station's address is taken, with no password. */
+    if (!old && state && !(s->cwuc & CWUC_LOCK)) {
+        memcpy(s->wake_mac, (const uint8_t *) nmc93cxx_eeprom_data(s->eeprom) + 20, 6);
+        memset(s->wake_password, 0, sizeof(s->wake_password));
+        s->cwuc = 0;
+    }
+    /* Leaving D3 is a hardware reset, which only the PME bits outlive. */
+    if ((old == 3) && !state) {
+        tulip_pci_write(0, 0x04, 1, 0x00, s); /* also takes the I/O ports away */
+        s->pci_conf[0x05]        = 0x00;
+        s->tulip_pci_bar[0].addr = 1;
+        s->tulip_pci_bar[1].addr = 0;
+        s->PCIBase               = 0;
+        s->MMIOBase              = 0;
+        s->cwuc                  = 0;
+        tulip_reset(s);
+    }
+    /* The BARs open or close with the power state. */
+    tulip_pci_write(0, 0x04, 1, s->pci_conf[0x04], s);
+    network_set_wake(s->nic, state && (s->pmcsr & PMCSR_PME_ENABLE));
+    tulip_update_int(s);
 }
 
 static void
@@ -1360,7 +1629,7 @@ tulip_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
                          tulip_readb_io, tulip_readw_io, tulip_readl_io,
                          tulip_writeb_io, tulip_writew_io, tulip_writel_io,
                          priv);
-            if ((s->PCIBase != 0) && (val & PCI_COMMAND_IO))
+            if ((s->PCIBase != 0) && (val & PCI_COMMAND_IO) && !(s->pmcsr & PMCSR_STATE))
                 io_sethandler(s->PCIBase, 128,
                          tulip_readb_io, tulip_readw_io, tulip_readl_io,
                          tulip_writeb_io, tulip_writew_io, tulip_writel_io,
@@ -1384,7 +1653,7 @@ tulip_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
             s->PCIBase = s->tulip_pci_bar[0].addr;
             if (s->pci_conf[0x4] & PCI_COMMAND_IO) {
                 //pclog("PCI write=%02x, base=%04x, io?=%x.\n", addr, s->PCIBase, s->pci_conf[0x4] & PCI_COMMAND_IO);
-                if (s->PCIBase != 0)
+                if ((s->PCIBase != 0) && !(s->pmcsr & PMCSR_STATE))
                     io_sethandler(s->PCIBase, 128,
                              tulip_readb_io, tulip_readw_io, tulip_readl_io,
                              tulip_writeb_io, tulip_writew_io, tulip_writel_io,
@@ -1430,7 +1699,67 @@ tulip_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *
         case 0x41:
             s->pci_conf[addr & 0xff] = val;
             return;
+        /* Beige: wake-up address, SecureON password and command. */
+        case 0x44 ... 0x49:
+            if (s->has_pm && !(s->cwuc & CWUC_LOCK))
+                s->wake_mac[addr - 0x44] = val;
+            return;
+        case 0x4C ... 0x51:
+            if (s->has_pm && !(s->cwuc & CWUC_LOCK))
+                s->wake_password[addr - 0x4c] = val;
+            return;
+        case 0x54:
+        case 0x55:
+            if (s->has_pm && !(s->cwuc & CWUC_LOCK)) {
+                const int shift = (addr & 1) * 8;
+
+                s->cwuc = ((s->cwuc & ~(0xff << shift)) | (val << shift)) & CWUC_RW;
+            }
+            return;
+        case 0xE0:
+            if (tulip_pm_options(s))
+                tulip_set_power_state(s, val & PMCSR_STATE);
+            return;
+        case 0xE1:
+            if (tulip_pm_options(s)) {
+                const uint16_t old = s->pmcsr;
+
+                s->pmcsr = (old & ~(PMCSR_PME_ENABLE | ((val << 8) & PMCSR_PME_STATUS))) | ((val << 8) & PMCSR_PME_ENABLE);
+                network_set_wake(s->nic, (s->pmcsr & PMCSR_STATE) && (s->pmcsr & PMCSR_PME_ENABLE));
+                /* Enabled with an event still pending: PME# is asserted now. */
+                if (!(old & PMCSR_PME_ENABLE) && ((s->pmcsr & 0x8100) == 0x8100))
+                    acpi_gpe_event(ACPI_GPE_GPI);
+            }
+            return;
     }
+}
+
+/* Beige: a PCI reset: back to D0. The PME bits have auxiliary power and stay. */
+static void
+tulip_pci_reset(void *priv)
+{
+    TULIPState *s = (TULIPState *) priv;
+
+    if (s->pmcsr & PMCSR_STATE) {
+        s->pmcsr &= ~PMCSR_STATE;
+        tulip_pci_write(0, 0x04, 1, s->pci_conf[0x04], s);
+    }
+    s->cwuc = 0;
+    network_set_wake(s->nic, 0);
+    tulip_reset(s);
+}
+
+/* Beige: a serial ROM made for a chip without power management gets the options
+   that turn it on, PME_Enable and OnNowD3ColdCap, and new checksums. */
+static void
+tulip_srom_enable_pm(uint8_t *srom)
+{
+    if (srom[SROM_FUNC0_HWOPTIONS] & HWOPT_PME_ENABLE)
+        return;
+    srom[SROM_FUNC0_HWOPTIONS] |= HWOPT_PME_ENABLE | HWOPT_D3COLD;
+    tulip_idblock_crc((uint16_t *) srom);
+    srom[126] = tulip_srom_crc(srom) & 0xff;
+    srom[127] = tulip_srom_crc(srom) >> 8;
 }
 
 static void *
@@ -1448,6 +1777,9 @@ nic_init(const device_t *info)
 
     if (!s)
         return NULL;
+
+    /* Beige */
+    s->has_pm = (s->local == 0) && (device_get_config_int("revision") == 0x41);
 
     if (s->local && (s->local != 3)) {
         s->bios_addr = 0xD0000;
@@ -1685,6 +2017,8 @@ nic_init(const device_t *info)
         int inst               = device_get_instance();
         snprintf(filename, sizeof(filename), "nmc93cxx_eeprom_%s_%d.nvr", info->internal_name, inst);
         s->eeprom = device_add_inst_params(&nmc93cxx_device, inst, &params);
+        if (s->has_pm)
+            tulip_srom_enable_pm((uint8_t *) (uintptr_t) nmc93cxx_eeprom_data(s->eeprom));
     }
 
     s->tulip_pci_bar[0].addr_regs[0] = 1;
@@ -1703,7 +2037,8 @@ nic_init(const device_t *info)
 
     //pclog("EEPROM Data Format=%02x, Count=%02x, MAC=%02x:%02x:%02x:%02x:%02x:%02x.\n", eeprom_data[0x12], eeprom_data[0x13], eeprom_data[0x14], eeprom_data[0x15], eeprom_data[0x16], eeprom_data[0x17], eeprom_data[0x18], eeprom_data[0x19]);
     memcpy(s->mii_regs, tulip_mdi_default, sizeof(tulip_mdi_default));
-    s->nic = network_attach(s, &eeprom_data[(s->local == 3) ? 0 : 20], tulip_receive, NULL);
+    s->nic = network_attach(s, &eeprom_data[(s->local == 3) ? 0 : 20], tulip_receive, s->has_pm ? tulip_set_link_status : NULL);
+    s->link_state = net_cards_conf[s->nic->card_num].link_state;
     pci_add_card(PCI_ADD_NORMAL, tulip_pci_read, tulip_pci_write, s, &s->pci_slot);
     tulip_reset(s);
     return s;
@@ -1716,7 +2051,46 @@ nic_close(void *priv)
 }
 
 // clang-format off
+static const device_config_t dec_tulip_21040_config[] = {
+    {
+        .name           = "mac",
+        .description    = "MAC Address",
+        .type           = CONFIG_MAC,
+        .default_string = NULL,
+        .default_int    = -1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+/* Beige: only the 21143-PD and -TD (revision 4.1) have power management. Drivers
+   look at the revision, and Windows takes another one for a new card, so the
+   machines that exist keep theirs. */
 static const device_config_t dec_tulip_21143_config[] = {
+    {
+        .name           = "revision",
+        .description    = "Chip revision",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0x20,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            {
+                .description = "2.0 (no wake on LAN)",
+                .value       = 0x20
+            },
+            {
+                .description = "4.1 (21143-PD, wake on LAN)",
+                .value       = 0x41
+            },
+            { .description = "" }
+        },
+        .bios           = { { 0 } }
+    },
     {
         .name           = "mac",
         .description    = "MAC Address",
@@ -1796,7 +2170,7 @@ const device_t dec_tulip_device = {
     .local         = 0,
     .init          = nic_init,
     .close         = nic_close,
-    .reset         = tulip_reset,
+    .reset         = tulip_pci_reset,
     .available     = NULL,
     .speed_changed = NULL,
     .force_redraw  = NULL,
@@ -1831,5 +2205,5 @@ const device_t dec_tulip_21040_device = {
     .speed_changed = NULL,
     .force_redraw  = NULL,
     .alias         = "DEC DE-435 EtherWorks Turbo",
-    .config        = dec_tulip_21143_config
+    .config        = dec_tulip_21040_config
 };
