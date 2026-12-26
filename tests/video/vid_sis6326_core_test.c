@@ -1198,6 +1198,184 @@ test_overlay_interlaced(void)
     crtc(0x80, 0x00);
 }
 
+/* The video window's keys, on all three chips: the colour key (the picture's memory against CR95-97 and CRA1-A3, 8 bpp
+   the first byte, 15 and 16 bpp the first two, by component), the chroma key (the video against CR9A-9C and CRA4-A6)
+   and the sixteen operations of CRA9, on RGB565, packed YUV and (530) planar YUV video. */
+#define KX 100
+#define KY 40
+#define KW 144
+#define KH 48
+
+enum { VID_RGB = 0, VID_YUV, VID_PLANAR };
+
+/* What stands at a place: nine graphics values around the key's range in turn, each in or out of it. */
+static int
+key_place(int x, int y)
+{
+    return ((x / 3) + y) % 9;
+}
+
+static void
+check_keys(int bpp, int vid, int yuv_key, int blend)
+{
+    /* The fields of a pixel, blue first, and the key's range in each. */
+    static const int w15[] = { 5, 5, 5 }, w16[] = { 5, 6, 5 }, w24[] = { 8, 8, 8 }, w8[] = { 8, 0, 0 };
+    static const int flo[] = { 9, 17, 6 }, fhi[] = { 14, 21, 19 };
+    const int       *fw   = (bpp == 8) ? w8 : (bpp == 15) ? w15 : (bpp == 16) ? w16 : w24;
+    const int        n    = (bpp == 8) ? 1 : 3;
+    const int        bytes = (bpp + 7) / 8;
+    const uint32_t   fb   = 0x180000;
+    const uint32_t   up   = fb + 0x20000;
+    const uint32_t   vp   = fb + 0x30000;
+    const uint32_t   stride = 512;
+    static const uint8_t vk_lo[2][3] = { { 0x20, 0x18, 0x30 }, { 0x40, 0x50, 0x48 } };
+    static const uint8_t vk_hi[2][3] = { { 0xd0, 0xe0, 0xf0 }, { 0xc0, 0xd0, 0xb8 } };
+    uint32_t         lo   = 0;
+    uint32_t         hi   = 0;
+
+    mode(640, 480, bpp);
+    for (int i = 0, sh = 0; i < n; sh += fw[i++]) {
+        lo |= (uint32_t) flo[i] << sh;
+        hi |= (uint32_t) fhi[i] << sh;
+    }
+    for (int y = 0; y < KH; y++)
+        for (int x = 0; x < KW; x++) {
+            const int k = key_place(x, y);
+            uint32_t  v = 0;
+
+            /* 0: low end, 1: high end, 2: between, 3-8: one field just out. */
+            for (int i = 0, sh = 0; i < n; sh += fw[i++]) {
+                int f = (k == 0) ? flo[i] : (k == 1) ? fhi[i] : (flo[i] + fhi[i]) / 2;
+
+                if ((k >= 3) && (((k - 3) / 2) % n == i))
+                    f = ((k - 3) & 1) ? (fhi[i] + 1) : (flo[i] - 1);
+                v |= (uint32_t) f << sh;
+            }
+            if (bpp == 15)
+                v |= (uint32_t) (x & 1) << 15; /* no part of the colour */
+            if (bpp == 32)
+                v |= 0xa5000000u;
+            for (int i = 0; i < bytes; i++)
+                sv->vram[(KY + y) * mode_pitch + (KX + x) * bytes + i] = v >> (i * 8);
+        }
+    window_regs(fb, KX, KX + KW, KY, KY + KH, stride, 0);
+    crtc(0x98, 0x00);
+    if (vid != VID_RGB)
+        crtc(0x93, 0x80); /* YUYV */
+    crtc(0xb6, (vid == VID_PLANAR) ? 0x04 : 0x00);
+    crtc(0xb7, (up >> 2) & 0xff);
+    crtc(0xb8, (up >> 10) & 0xff);
+    crtc(0xba, (vp >> 2) & 0xff);
+    crtc(0xbb, (vp >> 10) & 0xff);
+    crtc(0xb9, ((up >> 18) & 0x0f) | (((vp >> 18) & 0x0f) << 4));
+    crtc(0xbe, ((up >> 22) & 1) << 1 | ((vp >> 22) & 1) << 2);
+    crtc(0xbc, (stride / 2) >> 2);
+    crtc(0xbd, 0);
+    /* The bytes a depth has no use for are set so that they would match nothing. */
+    crtc(0x95, lo & 0xff);
+    crtc(0x96, (bytes > 1) ? ((lo >> 8) & 0xff) : 0xff);
+    crtc(0x97, (bytes > 2) ? ((lo >> 16) & 0xff) : 0xff);
+    crtc(0xa1, hi & 0xff);
+    crtc(0xa2, (bytes > 1) ? ((hi >> 8) & 0xff) : 0x00);
+    crtc(0xa3, (bytes > 2) ? ((hi >> 16) & 0xff) : 0x00);
+    for (int i = 0; i < 3; i++) {
+        crtc(0x9a + i, vk_lo[yuv_key][i]);
+        crtc(0xa4 + i, vk_hi[yuv_key][i]);
+    }
+    crtc(0x9d, yuv_key ? 0x04 : 0x00);
+    crtc(0xa7, blend ? 0x70 : 0x00);
+    crtc(0xa8, blend ? 0x80 : 0xf8); /* the driver's "video alone" */
+    crtc(0x98, (vid == VID_RGB) ? 0x02 : 0x42);
+    for (int op = 0; op < 16; op++) {
+        int bad = 0, shown = 0;
+
+        crtc(0xa9, op);
+        if (legacy)
+            draw_old(480);
+        else
+            run_frames(2);
+        for (int y = -2; y < KH + 2; y++)
+            for (int x = -2; x < KW + 2; x++) {
+                const int      in  = (x >= 0) && (x < KW) && (y >= 0) && (y < KH);
+                const uint32_t g   = expect(KX + x, KY + y, 0);
+                const uint32_t got = legacy ? (bmp.line[KY + y][KX + x] & 0xffffff) : pixel(KX + x, KY + y);
+                uint32_t       want = g;
+
+                if (in) {
+                    const int ck = key_place(x, y) < 3;
+                    int       chk = 1;
+                    uint32_t  v, a;
+                    uint8_t   c[3];
+
+                    if (vid == VID_RGB) {
+                        a = fb + y * stride + x * 2;
+                        v = t16[vram_at(a) | (vram_at(a + 1) << 8)] & 0xffffff;
+                    } else {
+                        if (vid == VID_YUV) {
+                            a    = fb + y * stride + (x >> 1) * 4;
+                            c[0] = vram_at(a + (x & 1) * 2);
+                            c[1] = vram_at(a + 1);
+                            c[2] = vram_at(a + 3);
+                        } else {
+                            c[0] = vram_at(fb + y * stride + x);
+                            c[1] = vram_at(up + (y >> 1) * (stride / 2) + (x >> 1));
+                            c[2] = vram_at(vp + (y >> 1) * (stride / 2) + (x >> 1));
+                        }
+                        v = sis6306_overlay_yuv_to_rgb(c[0], c[1], c[2]);
+                    }
+                    if (!yuv_key) {
+                        c[0] = v;
+                        c[1] = v >> 8;
+                        c[2] = v >> 16;
+                    }
+                    for (int i = 0; i < 3; i++)
+                        chk &= (c[i] >= vk_lo[yuv_key][i]) && (c[i] <= vk_hi[yuv_key][i]);
+                    if (blend) {
+                        uint32_t o = 0;
+
+                        for (int i = 0; i < 24; i += 8)
+                            o |= ((((g >> i) & 0xff) * 7 + ((v >> i) & 0xff) * 8) / 15) << i;
+                        v = o;
+                    }
+                    if ((op & 1 && ck && chk) || (op & 2 && ck && !chk) || (op & 4 && !ck && chk) || (op & 8 && !ck && !chk)) {
+                        want = v;
+                        shown++;
+                    }
+                }
+                bad += got != want;
+            }
+        CHECK(!bad, "%d bpp, %s video, %s chroma key%s, CRA9 %Xh: %d of %d pixels wrong", bpp,
+              (vid == VID_RGB) ? "RGB" : (vid == VID_YUV) ? "YUV" : "planar", yuv_key ? "YUV" : "RGB", blend ? ", blended" : "",
+              op, bad, (KW + 4) * (KH + 4));
+        CHECK(op ? ((shown > 0) || bad) : !shown, "CRA9 %Xh: %d pixels of video", op, shown);
+    }
+    crtc(0x98, 0x00);
+    crtc(0xa7, 0);
+    crtc(0xa8, 0);
+    crtc(0x9d, 0);
+    crtc(0xb6, 0);
+    crtc(0x80, 0x00);
+}
+
+static void
+test_overlay_keys(void)
+{
+    static const int bpps[] = { 8, 15, 16, 24, 32 };
+
+    seq(0x0b, 0x80); /* true colour as blue, green, red */
+    for (unsigned i = 0; i < sizeof(bpps) / sizeof(bpps[0]); i++) {
+        if ((bpps[i] == 32) && (m->chip == SIS_CHIP_6326))
+            continue;
+        check_keys(bpps[i], VID_RGB, 0, 0);
+        check_keys(bpps[i], VID_YUV, 0, 0);
+        check_keys(bpps[i], VID_YUV, 1, 0);
+        if (m->chip == SIS_CHIP_530)
+            check_keys(bpps[i], VID_PLANAR, 1, 0);
+    }
+    check_keys(16, VID_YUV, 0, 1);
+    seq(0x0b, 0x00);
+}
+
 /* The 6326's engine: a ternary ROP, bit by bit. */
 static uint8_t
 rop3(uint8_t rop, uint8_t p, uint8_t s, uint8_t d)
@@ -1381,6 +1559,7 @@ main(int argc, char **argv)
             test_cpu_blt();
         }
         test_overlay_interlaced();
+        test_overlay_keys();
         if (!legacy) {
             test_timing();
             test_hsync();

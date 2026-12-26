@@ -30,9 +30,9 @@
  *          mask, colour/font expansion, Bresenham lines, Direct Draw), 1-4 MB,
  *          24-bpp true colour with the SR0B RGB order, the SR38/SR1E cursor
  *          address, the MMIO aperture selected by SR0B (A8000h, B8000h or
- *          BAR1), the overlay's colour/chroma keys and blending, and the PCI
- *          side (ROM BAR, AGP capability on the AGP parts).  Not emulated:
- *          the MPEG decoder, TV out, video capture and VMI (registers only).
+ *          BAR1), and the PCI side (ROM BAR, AGP capability on the AGP
+ *          parts).  Not emulated: the MPEG decoder, TV out, video capture
+ *          and VMI (registers only).
  *
  *          Beige: also the VGA integrated in the SiS 5597/5598 chipset
  *          (PCI ID 1039:0200, device 13h), from the chipset's data sheet
@@ -1471,122 +1471,22 @@ sis6306_overlay_gamma(const sis6306_t *dev, uint32_t rgb)
     return dev->gamma_active ? sis6306_gamma_rgb(dev, rgb) : rgb;
 }
 
-static void
-sis6306_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width)
-{
-    sis6306_t *dev = (sis6306_t *) svga->priv;
-    const uint8_t *cr = dev->ext_crtc;
-    const int xstart = (int) cr[0x81] | ((int) (cr[0x83] & 7) << 8);
-    const int xend   = (int) cr[0x82] | ((int) ((cr[0x83] >> 4) & 7) << 8);
-    const int ystart = (int) cr[0x84] | ((int) (cr[0x86] & 7) << 8);
-    const int yend   = (int) cr[0x85] | ((int) ((cr[0x86] >> 4) & 7) << 8);
-    /* CR8C/CR8E specify scanline pitch in 32-bit doublewords. */
-    const uint32_t stride_dwords = (uint32_t) cr[0x8c] | ((uint32_t) (cr[0x8e] & 15) << 8);
-    const uint32_t stride = stride_dwords << 2;
-    const int planar_yuv420 = !!((cr[0x98] & 0x40) && (cr[0xb6] & 0x04));
-    const uint32_t uv_stride = (((uint32_t) cr[0xbc] |
-                                ((uint32_t) (cr[0xbd] & 15) << 8)) << 2);
-    const uint32_t fb_addr = dev->ov_y;
-    const int hfactor = ((int) (cr[0x94] & 15) << 6) | (cr[0x92] & 63);
-    const int vfactor = (cr[0x93] & 63) ? (cr[0x93] & 63) : 64;
-    const int format = (cr[0x93] >> 6) & 3;
-    int left, right;
-
-    if (!(cr[0x98] & 2) || ((cr[0xa9] & 15) != 15) || !pixels ||
-        !svga->vram || !stride || (planar_yuv420 && !uv_stride) ||
-        !hfactor || xend <= xstart ||
-        yend <= ystart || y < ystart || y >= yend)
-        return;
-
-    left  = (xstart > 0) ? xstart : 0;
-    right = (xend < width) ? xend : width;
-    if (left >= right)
-        return;
-
-    /* CR93[5:0] is a six-bit (1/64) vertical scale factor. Advance in
-     * whole source rows; fractional byte offsets skew packed YUV pairs. */
-    const uint32_t src_y = (uint32_t) (((uint64_t) (y - ystart) * vfactor) >> 6);
-    const uint64_t base = (uint64_t) fb_addr + (uint64_t) src_y * stride;
-    const uint64_t uv_row = (uint64_t) (src_y >> 1) * uv_stride;
-    const uint64_t u_base = planar_yuv420 ?
-                            (uint64_t) dev->ov_u + uv_row : 0;
-    const uint64_t v_base = planar_yuv420 ?
-                            (uint64_t) dev->ov_v + uv_row : 0;
-
-    for (int x = left; x < right; x++) {
-        const uint32_t src_x = (uint32_t) (((uint64_t) (x - xstart) * hfactor) >> 6);
-        uint32_t rgb;
-
-        if (planar_yuv420) {
-            const uint32_t luma_x = (src_x < stride) ? src_x : (stride - 1);
-            const uint32_t chroma_x = ((luma_x >> 1) < uv_stride) ?
-                                      (luma_x >> 1) : (uv_stride - 1);
-            const uint64_t y_addr = base + luma_x;
-            const uint64_t u_addr = u_base + chroma_x;
-            const uint64_t v_addr = v_base + chroma_x;
-
-            if (y_addr >= svga->vram_max || u_addr >= svga->vram_max ||
-                v_addr >= svga->vram_max)
-                continue;
-
-            rgb = sis6306_overlay_yuv_to_rgb(svga->vram[(size_t) y_addr],
-                                             svga->vram[(size_t) u_addr],
-                                             svga->vram[(size_t) v_addr]);
-        } else if (cr[0x98] & 0x40) {
-            /* Four consecutive bytes encode two packed YUV422 pixels. */
-            const uint32_t src_x_clamped = (stride > 3) ?
-                                           ((src_x < (stride >> 1)) ? src_x : ((stride >> 1) - 1)) : 0;
-            const uint64_t addr = base + ((uint64_t) (src_x_clamped >> 1) << 2);
-            if (addr + 3 >= svga->vram_max)
-                continue;
-            const uint8_t *sample = svga->vram + (size_t) addr;
-            uint8_t yy, uu, vv;
-            switch (format) {
-                case 0: /* UYVY */
-                    uu = sample[0]; vv = sample[2];
-                    yy = sample[(src_x_clamped & 1) ? 3 : 1];
-                    break;
-                case 1: /* VYUY */
-                    vv = sample[0]; uu = sample[2];
-                    yy = sample[(src_x_clamped & 1) ? 3 : 1];
-                    break;
-                case 2: /* YUYV -- observed during Win98 MPEG playback */
-                    yy = sample[(src_x_clamped & 1) ? 2 : 0];
-                    uu = sample[1]; vv = sample[3];
-                    break;
-                default: /* YVYU */
-                    yy = sample[(src_x_clamped & 1) ? 2 : 0];
-                    vv = sample[1]; uu = sample[3];
-                    break;
-            }
-            rgb = sis6306_overlay_yuv_to_rgb(yy, uu, vv);
-        } else {
-            /* RGB555/RGB565 overlay surfaces use two bytes per pixel. */
-            const uint32_t src_x_clamped = (stride > 1) ?
-                                           ((src_x < (stride >> 1)) ? src_x : ((stride >> 1) - 1)) : 0;
-            const uint64_t addr = base + (uint64_t) src_x_clamped * 2;
-            if (addr + 1 >= svga->vram_max)
-                continue;
-            const uint16_t colour = (uint16_t) (svga->vram[addr] |
-                                                 ((uint16_t) svga->vram[addr + 1] << 8));
-            rgb = (format & 1) ? video_16to32[colour] : video_15to32[colour & 0x7fff];
-        }
-        pixels[x] = sis6306_overlay_gamma(dev, rgb);
-    }
-}
-
 /*
- * Beige: SiS 6326 video playback (datasheet 4.8, 7.9).  The window, frame
- * buffer, offset and scaling registers are the 6306's, but the display
- * address is CR8A/CR8B with CR89 D[7:4] as bits 19:16 (dwords), and the
- * window is overlaid through the colour key (graphics data against
+ * Beige: video playback of the 6326 (datasheet 4.8, 7.9), the 5597/5598 and
+ * the 530: the same registers on all three, as their data sheets and SiS's
+ * Win9x drivers show, except the display address's bits in CR89 (see
+ * sis6306_overlay_load()) and the 530's separate Y, U and V planes (CRB6 D2).
+ * The window is overlaid through the colour key (graphics data against
  * CR95-97/CRA1-A3), the chroma key (video data against CR9A-9C/CRA4-A6, RGB
  * or YUV by CR9D D2) and the key operation mode in CRA9: a truth table with
  * bit 0 for colour key and chroma key, bit 1 colour key only, bit 2 chroma
- * key only and bit 3 neither.  Selected pixels show the blended data:
- * graphics times CRA7 D[7:4] plus video times CRA8 D[7:4], 15 being the
+ * key only and bit 3 neither.  The drivers use 3 (destination key), Ah
+ * (source key), 2 (both) and Fh (no key).  Selected pixels show the blended
+ * data: graphics times CRA7 D[7:4] plus video times CRA8 D[7:4], 15 being the
  * whole (the Win9x driver's overlay sets F8h for the video and 00h for the
- * graphics); with both zero the video is shown as it is.
+ * graphics); with both zero the video is shown as it is.  The 530's data
+ * sheet calls CRA7/CRA8 reserved, but names blending among the features, and
+ * SiS's driver and X.Org's set them there as on the 6326.
  */
 static int
 sis6326_key_range(uint32_t v, uint32_t lo, uint32_t hi,
@@ -1602,7 +1502,7 @@ sis6326_key_range(uint32_t v, uint32_t lo, uint32_t hi,
 }
 
 static void
-sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t line_addr)
+sis6306_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t line_addr)
 {
     sis6306_t *dev = (sis6306_t *) svga->priv;
     const uint8_t *cr = dev->ext_crtc;
@@ -1618,6 +1518,8 @@ sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t 
     const int format = (cr[0x93] >> 6) & 3;
     const int yuv = !!(cr[0x98] & 0x40);
     const int yuv_key = !!(cr[0x9d] & 0x04);
+    const int planar  = (dev->chip == SIS_CHIP_530) && yuv && (cr[0xb6] & 0x04);
+    const uint32_t uv_stride = ((uint32_t) cr[0xbc] | ((uint32_t) (cr[0xbd] & 15) << 8)) << 2;
     const uint32_t ck_lo = cr[0x95] | ((uint32_t) cr[0x96] << 8) | ((uint32_t) cr[0x97] << 16);
     const uint32_t ck_hi = cr[0xa1] | ((uint32_t) cr[0xa2] << 8) | ((uint32_t) cr[0xa3] << 16);
     const uint32_t ch_lo = cr[0x9a] | ((uint32_t) cr[0x9b] << 8) | ((uint32_t) cr[0x9c] << 16);
@@ -1628,8 +1530,8 @@ sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t 
     int left, right;
 
     if (!(cr[0x98] & 2) || !mode || !pixels || !svga->vram ||
-        !stride || !hfactor || xend <= xstart || yend <= ystart ||
-        y < ystart || y >= yend)
+        !stride || (planar && !uv_stride) || !hfactor || xend <= xstart ||
+        yend <= ystart || y < ystart || y >= yend)
         return;
 
     left  = (xstart > 0) ? xstart : 0;
@@ -1637,8 +1539,11 @@ sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t 
     if (left >= right)
         return;
 
+    /* CR93[5:0] is a six-bit (1/64) vertical scale factor. Advance in
+     * whole source rows; fractional byte offsets skew packed YUV pairs. */
     const uint32_t src_y = (uint32_t) (((uint64_t) (y - ystart) * vfactor) >> 6);
     const uint64_t base = (uint64_t) fb_addr + (uint64_t) src_y * stride;
+    const uint64_t uv_row = (uint64_t) (src_y >> 1) * uv_stride;
 
     for (int x = left; x < right; x++) {
         const uint32_t src_x = (uint32_t) (((uint64_t) (x - xstart) * hfactor) >> 6);
@@ -1653,29 +1558,46 @@ sis6326_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t 
             graw |= (uint32_t) svga->vram[(gaddr + 2) & svga->vram_display_mask] << 16;
 
         if (yuv) {
-            const uint32_t sx = (stride > 3) ? ((src_x < (stride >> 1)) ? src_x : ((stride >> 1) - 1)) : 0;
-            const uint64_t addr = base + ((uint64_t) (sx >> 1) << 2);
-            if (addr + 3 >= svga->vram_max)
-                continue;
-            const uint8_t *sample = svga->vram + (size_t) addr;
             uint8_t yy, uu, vv;
-            switch (format) {
-                case 0: /* UYVY */
-                    uu = sample[0]; vv = sample[2];
-                    yy = sample[(sx & 1) ? 3 : 1];
-                    break;
-                case 1: /* VYUY */
-                    vv = sample[0]; uu = sample[2];
-                    yy = sample[(sx & 1) ? 3 : 1];
-                    break;
-                case 2: /* YUYV */
-                    yy = sample[(sx & 1) ? 2 : 0];
-                    uu = sample[1]; vv = sample[3];
-                    break;
-                default: /* YVYU */
-                    yy = sample[(sx & 1) ? 2 : 0];
-                    vv = sample[1]; uu = sample[3];
-                    break;
+
+            if (planar) {
+                const uint32_t sx = (src_x < stride) ? src_x : (stride - 1);
+                const uint32_t cx = ((sx >> 1) < uv_stride) ? (sx >> 1) : (uv_stride - 1);
+                const uint64_t y_addr = base + sx;
+                const uint64_t u_addr = dev->ov_u + uv_row + cx;
+                const uint64_t v_addr = dev->ov_v + uv_row + cx;
+
+                if (y_addr >= svga->vram_max || u_addr >= svga->vram_max ||
+                    v_addr >= svga->vram_max)
+                    continue;
+                yy = svga->vram[(size_t) y_addr];
+                uu = svga->vram[(size_t) u_addr];
+                vv = svga->vram[(size_t) v_addr];
+            } else {
+                /* Four consecutive bytes encode two packed YUV422 pixels. */
+                const uint32_t sx = (stride > 3) ? ((src_x < (stride >> 1)) ? src_x : ((stride >> 1) - 1)) : 0;
+                const uint64_t addr = base + ((uint64_t) (sx >> 1) << 2);
+                if (addr + 3 >= svga->vram_max)
+                    continue;
+                const uint8_t *sample = svga->vram + (size_t) addr;
+                switch (format) {
+                    case 0: /* UYVY */
+                        uu = sample[0]; vv = sample[2];
+                        yy = sample[(sx & 1) ? 3 : 1];
+                        break;
+                    case 1: /* VYUY */
+                        vv = sample[0]; uu = sample[2];
+                        yy = sample[(sx & 1) ? 3 : 1];
+                        break;
+                    case 2: /* YUYV -- observed during Win98 MPEG playback */
+                        yy = sample[(sx & 1) ? 2 : 0];
+                        uu = sample[1]; vv = sample[3];
+                        break;
+                    default: /* YVYU */
+                        yy = sample[(sx & 1) ? 2 : 0];
+                        vv = sample[1]; uu = sample[3];
+                        break;
+                }
             }
             if (cr[0x9d] & 0x02) {
                 /* CR9D D1: two's complement U/V. */
@@ -1748,13 +1670,8 @@ sis6306_overlay(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t line_
 {
     const sis6306_t *dev = (const sis6306_t *) svga->priv;
 
-    y = sis6306_overlay_row(svga, y);
-    if (dev->chip == SIS_CHIP_6326)
-        sis6326_overlay_line(svga, y, pixels, width, line_addr);
-    else if (svga->bpp >= 15 ||
-             (svga->bpp == 8 && (dev->ext_crtc[0xb6] & 0x04) &&
-              (dev->ext_crtc[0x98] & 0x40)))
-        sis6306_overlay_line(svga, y, pixels, width);
+    if ((dev->chip == SIS_CHIP_6326) || (svga->bpp >= 8))
+        sis6306_overlay_line(svga, sis6306_overlay_row(svga, y), pixels, width, line_addr);
 }
 
 /* Is line y in the video window? */
@@ -1766,9 +1683,7 @@ sis6306_overlay_on(const sis6306_t *dev, int y)
     const int yend   = (int) cr[0x85] | ((int) ((cr[0x86] >> 4) & 7) << 8);
 
     y = sis6306_overlay_row(&dev->svga, y);
-    if (!(cr[0x98] & 2) || (y < ystart) || (y >= yend))
-        return 0;
-    return (dev->chip == SIS_CHIP_6326) ? !!(cr[0xa9] & 15) : ((cr[0xa9] & 15) == 15);
+    return (cr[0x98] & 2) && (cr[0xa9] & 15) && (y >= ystart) && (y < yend);
 }
 
 static void
