@@ -116,7 +116,7 @@ uint32_t nv3_pfifo_read(uint32_t address)
             ret = (nv3->pfifo.cache0_settings.context_is_dirty) ? (1 << NV3_PFIFO_CACHE0_PULLER_CTX_STATE_DIRTY) : 0;
             break;
         case NV3_PFIFO_CACHE1_PULLER_CTX_STATE:
-            ret = (nv3->pfifo.cache0_settings.context_is_dirty) ? (1 << NV3_PFIFO_CACHE0_PULLER_CTX_STATE_DIRTY) : 0;
+            ret = (nv3->pfifo.cache1_settings.context_is_dirty) ? (1 << NV3_PFIFO_CACHE1_PULLER_CTX_STATE_DIRTY) : 0;
             break;
         /* Does this automatically push? */
         case NV3_PFIFO_CACHE0_PUSH_ENABLED:
@@ -310,6 +310,9 @@ void nv3_pfifo_cache1_drain(void)
 
 /* Debug: log the next N push buffer headers ("dev nv3 push N") */
 uint32_t nv3_push_trace_left;
+/* Debug: log the next N transfers the DMA pusher is started on ("dev nv3 kick N"): the channel,
+   the buffer's page and the code that started it */
+uint32_t nv3_kick_trace_left;
 
 void nv3_pfifo_trigger_dma_if_required(void)
 {
@@ -563,6 +566,14 @@ void nv3_pfifo_write(uint32_t address, uint32_t val)
         // DMA configuration
         case NV3_PFIFO_CACHE1_DMA_CONFIG_0:
             nv3->pfifo.cache1_settings.dma_state = val;
+            if ((val & 1) && nv3_kick_trace_left) {
+                nv3_pfifo_cache_t *c1 = &nv3->pfifo.cache1_settings;
+
+                nv3_kick_trace_left--;
+                always_log("nv3: kick chan %d get %08x len %x pt %08x pte %08x (cs:eip %04x:%08x)\n", c1->channel, c1->dma_address,
+                           c1->dma_length, c1->dma_tlb_pt_base, nv3_ramin_read32(c1->dma_tlb_pt_base + ((c1->dma_address >> 12) << 2), nv3),
+                           CS, cpu_state.pc);
+            }
             break; 
         case NV3_PFIFO_CACHE1_DMA_CONFIG_1:
             nv3->pfifo.cache1_settings.dma_length = val;

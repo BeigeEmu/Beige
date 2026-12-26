@@ -204,6 +204,15 @@ if(BUILD_TESTING)
     )
     add_test(NAME NV3.Image COMMAND nv3_image_tests)
 
+    # The PFIFO test includes the source it tests.
+    add_executable(nv3_pfifo_tests nv3_pfifo_test.c)
+    target_include_directories(nv3_pfifo_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME NV3.Pfifo COMMAND nv3_pfifo_tests)
+
     add_executable(nv4_2d_upload_tests nv4_2d_upload_test.c)
     target_include_directories(nv4_2d_upload_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

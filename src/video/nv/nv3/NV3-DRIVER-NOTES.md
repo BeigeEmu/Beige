@@ -144,6 +144,24 @@ Disassemble with tools/nv3/pedis.py (VA) or search with tools/nv3/xref.py.
 - Depth: the driver passes D3DCMP values straight into CONFIG 19:16, with sz
   as given (0 near); the zeta buffer must hold z * 0xFFFF for LESSEQUAL to work.
 
+## OpenGL driver (NV3OGL.DLL 3.37, AGP): stale push buffer
+
+Image base 0x69500000. Incoming started at 640x480x16 over a minimised Quake II at 640x480x16
+hangs on a black screen; the fault is the driver's, so do not look for a missing notifier.
+
+- The push buffer is a DirectDraw surface in AGP memory (0x6958C1E0: CreateSurface, Lock, keep the
+  address in +0x160, Unlock). The driver never asks whether the surface was lost.
+- Its only guard: before each kick (0x6958DADC) and buffer check it compares a mode counter in the
+  shared driver data ([+0x130], shared data +0x14) with its copy ([+0x134]) and drops the buffer
+  when they differ. The counter moves only when the display mode really changes.
+- A second program that takes the screen in the *same* mode makes DirectDraw free the surface
+  without the counter moving. NV3DD32 then gets the same pages (first 32 bytes set to 0xFF at
+  0xB00D33E6, later its own push buffer), and both programs kick the same pages: channel 2 runs
+  Direct3D's data as methods, channel 1 runs OpenGL's vertices. Cache errors, runouts and a
+  Direct3D fence (shared data [+0x51C]) that never completes follow.
+- With a mode change in between (Quake II at 800x600, or Forsaken's film) both programs run.
+- `dev nv3 kick N` shows it: the same PTE for channel 1 and channel 2.
+
 ## Video overlay (PVIDEO, 0x680200-0x6802FF)
 
 Programmed by NV3RM.VXD (init 0x5696A, UpdateOverlay 0x56AFB, interrupt handler 0x57719,
