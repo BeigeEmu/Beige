@@ -216,7 +216,8 @@ ne2100_close(void *priv)
     if (dev == NULL)
         return;
 
-    device_close(&lance_device);
+    /* Beige: the LANCE is a device of its own, closed by now. Closing "the" LANCE
+       here closed another card's, with two of them. */
 
     free(dev);
 }
