@@ -12,10 +12,11 @@
  *          raster loop and pixel pipeline (savage_3d_triangle/_pixel,
  *          savage4_triangle/_pixel and their helpers in vid_s3_savage.c)
  *          ported operation for operation, so the bytes it writes are the
- *          CPU's. Binary64 is software (vid_s3_savage_gpu_math.h), floats
- *          are `precise` (no contraction; vid_s3_savage.c is built with
- *          -ffp-contract=off), the float divides are the correctly rounded
- *          fdiv_cr, float-to-integer conversions are x86's (sg_f2i,
+ *          CPU's. Binary64 is the device's (shaderFloat64), each divide
+ *          checked and corrected (vid_s3_savage_gpu_math.h), floats and
+ *          doubles are `precise` (no contraction; vid_s3_savage.c is built
+ *          with -ffp-contract=off), the float divides are the correctly
+ *          rounded fdiv_cr, float-to-integer conversions are x86's (sg_f2i,
  *          sg_f2u), and log2f is the series plus the host's exceptions.
  *
  *          Memory: binding 0 mirrors VRAM, binding 1 is the arena (the

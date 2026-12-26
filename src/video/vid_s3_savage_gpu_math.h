@@ -14,12 +14,16 @@
  *          The CPU renderer (vid_s3_savage.c) works its edge functions,
  *          barycentrics, Z and perspective texture coordinates in C
  *          doubles, and takes each pixel's level of detail from the host
- *          C library's log2f. The kernel must give the same bits, and
- *          Vulkan has no dependable binary64 (no rounding guarantee for
- *          divides, devices without it), so binary64 is done here in
- *          software on uint64 words: add, subtract, multiply, divide and
- *          the conversions, each the IEEE round-to-nearest-even result
- *          (SoftFloat 3e's algorithms; the divide is long division).
+ *          C library's log2f. The kernel must give the same bits. It uses
+ *          the device's binary64 (SAVAGE_GPU_GLSL_F64, shaderFloat64),
+ *          whose divide Vulkan promises no rounding: sg_ddiv() checks and
+ *          corrects it. A device without shaderFloat64 doesn't get the
+ *          lane.
+ *
+ *          The software binary64 on uint64 words came first and is kept
+ *          for the unit test: add, subtract, multiply, divide and the
+ *          conversions, each the IEEE round-to-nearest-even result
+ *          (SoftFloat 3e's algorithms; the divide is long division). Its
  *          NaN results are a quiet NaN with the operand's payload where
  *          x86 keeps one, x86's default NaN otherwise.
  *
@@ -30,12 +34,13 @@
  *          exceptions table, cached on disk) and the kernel looks them up.
  *
  *          The dialect: types and casts through the SG_* macros, no
- *          pointers, no overloading, functions SG_FN. Under GLSL
- *          (SAVAGE_GPU_GLSL defined) `dbl` is a uint64 bit pattern and the
- *          D* operations are the software ones; under C `dbl` is a double
- *          and they are the hardware's (the same results: the unit test
- *          checks the software ones against the hardware). The C users
- *          must build with -ffp-contract=off.
+ *          pointers, no overloading, functions SG_FN. `dbl` is a double
+ *          and the D* operations are the hardware's, in the kernel and in
+ *          C. With SAVAGE_GPU_SOFT64 in C, or in GLSL without
+ *          SAVAGE_GPU_GLSL_F64, `dbl` is a uint64 bit pattern and they are
+ *          the software ones (the same results: the unit test checks them
+ *          against the hardware). The C users must build with
+ *          -ffp-contract=off.
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
