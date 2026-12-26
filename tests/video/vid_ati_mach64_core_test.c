@@ -295,6 +295,7 @@ static const card_t cards[] = {
     { "CT", &mach64ct_device, 2 },
     { "VT", &mach64vt_device, 2 },
     { "VT2", &mach64vt2_device, 4 },
+    { "VT3", &mach64vt3_onboard_device, 2 },
     { "GT", &mach64gt_device, 4 },
     { "Rage2", &mach64rage2_device, 4 },
     { "AIW", &mach64aiw_device, 4 },
@@ -1438,7 +1439,7 @@ test_engine_time(void)
     gui  = reg_in(0x338);
     fifo = reg_in(0x310);
     CHECK(gui & 1, "GUI_STAT %08X 10 us after a 640x480x16 fill", gui);
-    if (m->type < MACH64_GT) {
+    if (!m->gt3d) {
         /* The GX's FIFO is 16 deep, a bit an entry; the CT's and VT's 32, counted in GUI_STAT. */
         CHECK(fifo == ((m->type == MACH64_GX) ? 7 : 0), "FIFO_STAT %08X with three writes waiting", fifo);
         CHECK((gui >> 16) == ((m->type == MACH64_GX) ? 0 : 29), "GUI_STAT %08X with three writes waiting", gui);

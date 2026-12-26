@@ -648,7 +648,7 @@ mach64_fifo_thread(void *param)
  * write to a full FIFO makes the CPU wait, as a PCI retry does on the card.
  * The pixels are still drawn at once; only time is modeled.
  *
- * Beige: the GX, CT and VT have it too, with their own FIFO depths. Without
+ * Beige: the GX, CT and VTs have it too, with their own FIFO depths. Without
  * it GUI_STAT and FIFO_STAT were busy for as long as the host took to draw:
  * a DirectDraw driver, which flips only once they are idle, then lost
  * several refreshes at each flip whenever the machine ran faster than real
