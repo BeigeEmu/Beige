@@ -28,6 +28,20 @@ int agpgart_resolve(uint32_t addr, uint32_t *ram_addr)
     return 1;
 }
 
+/* The chip's 8 to 5 bit ordered dither written out as logic, to check the renderer's table */
+static uint32_t dither_ref(uint32_t v, int x, int y, int green)
+{
+    static const uint8_t tab[4][4] = {{0, 1, 1, 0}, {0, 0, 1, 0}, {0, 0, 1, 1}, {1, 1, 1, 1}};
+    int step = v & 7, tx = x & 1, ty = y & 1, same = tx == ty;
+    int z = tab[(y >> 2) & 3][(x >> 2) & 3] ^ green;
+    if (step & 1)
+        z ^= ((x ^ y) >> 1) & 1;
+    const int up[8] = {0, !tx && !ty && z, same && (tx ^ z), same && (!tx || z), same,
+                       same || (tx && !ty && z), same || (ty ^ z), tx || !ty || z};
+    v >>= 3;
+    return (v < 31) ? v + up[step] : v;
+}
+
 int main(void)
 {
     nv3_d3d_batch_t *b = calloc(1, sizeof(*b));
@@ -102,6 +116,53 @@ int main(void)
             for (uint32_t x = 0; x < 16; x++) {
                 uint32_t c = nv3_d3d_sample(&s, ((float) x + 0.5f) / 16.0f, ((float) y + 0.5f) / 16.0f, 0);
                 CHECK(((c & 0xff) >> 3) == (y / 4) * 4 + x / 4);
+            }
+    /* SRCCOLOR's colour inverse leaves the alpha alone: destination x (1 - source), written with
+       COLOR_WRITE_ALPHA and X8R8G8B8, as NV3DD32 programs D3DBLEND_ZERO / D3DBLEND_INVSRCCOLOR */
+    nv3_d3d_batch_t *ib = calloc(1, sizeof(*ib));
+    static monitor_t mon;
+    static uint8_t   changed[16];
+    nv3_d3d_span_t   sp = { 0, 0, 1, 0 };
+
+    card.nvbase.svga.monitor     = &mon;
+    card.nvbase.svga.changedvram = changed;
+    ib->states[0].bpp    = 2;
+    ib->states[0].buf_on = 1;
+    ib->states[0].config    = 0x61281450;
+    ib->states[0].alpha_ctl = 0x800;
+    ib->tris[0].c[D3_AT_A] = 0x80;
+    ib->tris[0].c[D3_AT_R] = 0xc0;
+    ib->tris[0].c[D3_AT_G] = 0x40;
+    ib->tris[0].c[D3_AT_B] = 0xa0;
+    ib->tris[0].c[D3_AT_Q] = 1.0f;
+    ((uint16_t *) vram)[0] = 0x7fff;
+    nv3_d3d_span(ib, &sp);
+    CHECK(((uint16_t *) vram)[0] == (((0x3f >> 3) << 10) | ((0xbf >> 3) << 5) | (0x5f >> 3)));
+    free(ib);
+
+    for (int g = 0; g < 2; g++)
+        for (uint32_t v = 0; v < 256; v++)
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++)
+                    CHECK(nv3_d3d_dither_8to5(v, x, y, g) == dither_ref(v, x, y, g));
+    /* Blending: 5-bit colours, a 4-bit factor, and only the source is dithered */
+    memset(&s, 0, sizeof(s));
+    for (s.dither = 0; s.dither < 2; s.dither++)
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                for (uint32_t d = 0; d < 32; d++) {
+                    uint16_t dst = (uint16_t) ((d << 10) | ((31 - d) << 5) | d);
+
+                    s.config = 0; /* a transparent pixel leaves what lies under it */
+                    CHECK(nv3_d3d_blend(&s, 0x00ffffff, dst, x, y) == dst);
+                    s.config = 0x10000000; /* so does adding black */
+                    CHECK(nv3_d3d_blend(&s, 0xff000000, dst, x, y) == dst);
+                }
+                s.config = 0; /* half of white over black: 31 x 8 / 16 */
+                CHECK(nv3_d3d_blend(&s, 0x80ffffff, 0, x, y) == ((15 << 10) | (15 << 5) | 15));
+                CHECK(nv3_d3d_blend(&s, 0xffffffff, 0, x, y) == 0x7fff);
+                s.config = 0x60000000; /* source x destination, half intensity destination */
+                CHECK(nv3_d3d_blend(&s, 0xffffffff, (16 << 10) | (16 << 5) | 16, x, y) == ((15 << 10) | (15 << 5) | 15));
             }
     puts("NV3 state reuse and texture mapping tests passed");
     return 0;

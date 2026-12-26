@@ -301,44 +301,71 @@ tex_sample(float u, float v, int level)
 }
 
 /* ---- pixel output ---- */
-const uint bayer[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
+/* nv3_d3d_dither_up: rows y and y + 1 in one word */
+const uint dither_up[128] = uint[128](
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00004114u, 0x00001441u, 0x00004144u, 0x00001411u, 0x00001144u, 0x00004411u, 0x00001111u, 0x00004444u,
+    0xA00A0550u, 0xA00A0550u, 0xA0AA0500u, 0xA0AA0500u, 0x00AA5500u, 0x00AA5500u, 0x00005555u, 0x00005555u,
+    0x82285555u, 0x28825555u, 0x82885555u, 0x28225555u, 0x22885555u, 0x88225555u, 0x22225555u, 0x88885555u,
+    0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u,
+    0xAAAAD77Du, 0xAAAA7DD7u, 0xAAAAD7DDu, 0xAAAA7D77u, 0xAAAA77DDu, 0xAAAADD77u, 0xAAAA7777u, 0xAAAADDDDu,
+    0xFAAF5FF5u, 0xFAAF5FF5u, 0xFAFF5F55u, 0xFAFF5F55u, 0xAAFFFF55u, 0xAAFFFF55u, 0xAAAAFFFFu, 0xAAAAFFFFu,
+    0xEBBEFFFFu, 0xBEEBFFFFu, 0xEBEEFFFFu, 0xBEBBFFFFu, 0xBBEEFFFFu, 0xEEBBFFFFu, 0xBBBBFFFFu, 0xEEEEFFFFu,
+    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+    0x00001441u, 0x00004114u, 0x00001411u, 0x00004144u, 0x00004411u, 0x00001144u, 0x00004444u, 0x00001111u,
+    0x0AA05005u, 0x0AA05005u, 0x0A005055u, 0x0A005055u, 0xAA000055u, 0xAA000055u, 0xAAAA0000u, 0xAAAA0000u,
+    0x28825555u, 0x82285555u, 0x28225555u, 0x82885555u, 0x88225555u, 0x22885555u, 0x88885555u, 0x22225555u,
+    0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u, 0xAAAA5555u,
+    0xAAAA7DD7u, 0xAAAAD77Du, 0xAAAA7D77u, 0xAAAAD7DDu, 0xAAAADD77u, 0xAAAA77DDu, 0xAAAADDDDu, 0xAAAA7777u,
+    0xAFFAF55Fu, 0xAFFAF55Fu, 0xAFAAF5FFu, 0xAFAAF5FFu, 0xFFAA55FFu, 0xFFAA55FFu, 0xFFFF5555u, 0xFFFF5555u,
+    0xBEEBFFFFu, 0xEBBEFFFFu, 0xBEBBFFFFu, 0xEBEEFFFFu, 0xEEBBFFFFu, 0xBBEEFFFFu, 0xEEEEFFFFu, 0xBBBBFFFFu);
 
 uint
-dither_8to5(uint v, int x, int y, bool dither)
+dither_8to5(uint v, int x, int y, uint green)
 {
-    if (dither) {
-        v += bayer[(y & 3) * 4 + (x & 3)] >> 1;
-        if (v > 0xffu)
-            v = 0xffu;
-    }
-    return v >> 3;
+    uint res = v >> 3;
+
+    if (res < 0x1fu)
+        res += (dither_up[green * 64u + (v & 7u) * 8u + (uint(y & 15) >> 1)] >> (uint(y & 1) * 16u + uint(x & 15))) & 1u;
+    return res;
+}
+
+uint
+mix16(uint factor, uint dst, uint src)
+{
+    if (factor >= 15u)
+        return src;
+    return (dst * (16u - factor) + src * factor) >> 4;
 }
 
 uint
 blend(uint src, uint dst, int x, int y)
 {
     uint config = S.config;
-    bool dither = S.dither != 0;
-    uint sa     = src >> 24;
-    uint o[3];
+    uint alpha  = dither_8to5(src >> 24, x, y, 0u) >> 1;
+    uint res    = 0u;
 
     for (int i = 0; i < 3; i++) {
-        uint d5 = (dst >> (10 - i * 5)) & 0x1fu;
-        uint s  = (src >> (16 - i * 8)) & 0xffu;
-        uint d  = (d5 << 3) | (d5 >> 2);
+        uint s = (src >> (16 - i * 8)) & 0xffu;
+        uint d = (dst >> (10 - i * 5)) & 0x1fu;
 
+        s = (S.dither != 0) ? dither_8to5(s, x, y, (i == 1) ? 1u : 0u) : (s >> 3);
         if (((config >> 28) & 1u) == 0u) {
-            uint beta = (((config >> 29) & 1u) != 0u) ? d : sa;
-            uint sv   = (((config >> 31) & 1u) != 0u) ? 0u : s;
-            uint dv   = (((config >> 30) & 1u) != 0u) ? 0u : d;
-            o[i]      = (dv * (255u - beta) + sv * beta + 127u) / 255u;
+            uint factor = (((config >> 29) & 1u) != 0u) ? (d >> 1) : alpha;
+
+            if (((config >> 31) & 1u) != 0u)
+                s = 0u;
+            if (((config >> 30) & 1u) != 0u)
+                d = 0u;
+            s = mix16(factor, d, s);
         } else {
-            o[i] = s + d;
-            if (o[i] > 0xffu)
-                o[i] = 0xffu;
+            s += d;
+            if (s > 0x1fu)
+                s = 0x1fu;
         }
+        res = (res << 5) | s;
     }
-    return (dither_8to5(o[0], x, y, dither) << 10) | (dither_8to5(o[1], x, y, dither) << 5) | dither_8to5(o[2], x, y, dither);
+    return res;
 }
 
 void
@@ -360,7 +387,7 @@ fragment(int x, int y, uint color, uint test_alpha, uint zeta)
     uint zaddr = S.boff[3] + uint(y) * S.bpitch[3] + uint(x) * 2u;
     uint zcur  = (S.z_on != 0) ? vread16(zaddr) : 0u;
     bool ztest = (S.z_on == 0) || cmp((S.config >> 16) & 0xfu, zeta, zcur);
-    bool anz   = (color >> 28) != 0u;
+    bool anz   = (dither_8to5(color >> 24, x, y, 0u) >> 1) != 0u;
 
     if (wren((S.config >> 24) & 7u, ztest, anz))
         for (int j = 0; j < 3; j++) {
@@ -468,7 +495,7 @@ shade(int x, int y)
 
     uint test_alpha = color >> 24;
     if (src_color == 1u)
-        color = ~color;
+        color ^= 0x00ffffffu;
     else if (src_color == 2u)
         color ^= 0xff000000u;
     else if (src_color == 3u)
