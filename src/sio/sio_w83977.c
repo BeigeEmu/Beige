@@ -883,14 +883,20 @@ w83977_write(uint16_t port, uint8_t val, void *priv)
                                 fdc_clear_flags(dev->fdc, FDC_FLAG_PS2 | FDC_FLAG_PS2_MCA);
                                 /* W83627HF datasheet (Rev 2.0, p. 80): CRF0
                                    bits 3-2 are 11 = AT, 01 = PS/2,
-                                   00 = Model 30 (DIR bit 7 keeps the AT
-                                   meaning), 10 = reserved. The ASUS P4B
-                                   BIOS writes 00h here, so mapping 00 to
-                                   PS/2 inverted the disk-change bit and
-                                   the BIOS never read the floppy. */
+                                   00 = Model 30, 10 = reserved. In this
+                                   FDC code FDC_FLAG_PS2 is the Model 30
+                                   layout and FDC_FLAG_PS2_MCA the PS/2
+                                   one, so 01 sets the latter. For 00 the
+                                   datasheet does not state the DIR bit 7
+                                   meaning, and the 82077AA datasheet
+                                   describes it as inverted in Model 30
+                                   mode; that it keeps the AT meaning here
+                                   is inferred from the ASUS P4B BIOS,
+                                   which writes 00h and then requires the
+                                   AT meaning to read the floppy at all. */
                                 if (dev->type == W83627HF) {
                                     if ((val & 0x0c) == 0x04)
-                                        fdc_set_flags(dev->fdc, FDC_FLAG_PS2);
+                                        fdc_set_flags(dev->fdc, FDC_FLAG_PS2_MCA);
                                 } else
                                     switch (val & 0x0c) {
                                         default:

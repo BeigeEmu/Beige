@@ -35,12 +35,6 @@ typedef struct agpgart_s {
        changed; the same value under every generation of one machine. */
     _Atomic(const uint8_t *) gart_end;
     mem_mapping_t aperture_mapping;
-    /* Beige: called when an aperture access walks an invalid GART
-       entry (valid bit clear, or pointing back into the aperture), for
-       chipsets that record it (the 82845's ERRSTS ITTEF). NULL: the
-       access simply reads all ones and drops writes, as before. */
-    void (*error_cb)(void *priv);
-    void *error_priv;
 } agpgart_t;
 
 extern void agpgart_set_aperture(agpgart_t *dev, uint32_t base, uint32_t size, int enable);
