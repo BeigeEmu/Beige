@@ -67,7 +67,7 @@ if(BUILD_TESTING)
     add_test(NAME net_i8255x COMMAND net_i8255x_tests)
 
     # Beige: wake on LAN and flow control
-    foreach(card rtl8139 via_rhine)
+    foreach(card rtl8139 via_rhine dp83815)
         add_executable(${card}_wol_tests ${card}_wol_test.c)
         target_include_directories(${card}_wol_tests PRIVATE
             ${PROJECT_SOURCE_DIR}/src/include
