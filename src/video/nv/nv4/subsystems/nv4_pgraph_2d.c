@@ -451,7 +451,7 @@ typedef struct {
     int        pat_color;
     uint32_t   pat_mono[2];
     uint32_t   pat_c[2];
-    int        pat_t[2]; /* a mono pattern color with zero alpha: not drawn */
+    int        pat_t[2]; /* a mono pattern color of 0: not drawn */
     uint32_t   pat_ram[64];
     uint32_t   beta;
     uint32_t   beta4;
@@ -544,22 +544,18 @@ nv4_draw_begin_fill(nv4_t *nv4, nv4_draw_t *d, int oclip, int use_uclip, int fil
         d->pat_mono[1] = GR(NV4_PGRAPH_PATTERN + 4);
         d->pat_c[0]    = nv4_pack(nv4_color(GR(NV4_PGRAPH_PATT_COLOR0), pfmt), d->dst.fmt);
         d->pat_c[1]    = nv4_pack(nv4_color(GR(NV4_PGRAPH_PATT_COLOR1), pfmt), d->dst.fmt);
-        /* A mono pattern color whose alpha is zero leaves its pixels
-           alone: the display driver's transparent hatch brushes set
-           color 0 to 0 and the opaque ones give it full alpha. Into an
-           8-bit surface the alpha is bits 15:8 (the driver ORs 0xff00
-           into an index there). A16R5G6B5 has all of 31:16: OpenGL's
-           mask of a 32-bit surface's colours, 0x00ffffff under ROP CAh,
-           is drawn (it writes the colour and keeps the alpha). */
+        /* A mono pattern color of 0 leaves its pixels alone: the display
+           driver's transparent hatch brushes set color 0 to 0, and its
+           opaque ones give it full alpha. Into an 8-bit surface it is
+           bits 15:8 that say so (the driver ORs 0xff00 into an index
+           there). Elsewhere the alpha alone does not decide: OpenGL's
+           mask of a 32-bit surface's colors, 0x00ffffff under ROP CAh, is
+           drawn (it writes the color and keeps the alpha), and 61.76 sends
+           it as A8R8G8B8 on the TNT and as A16R5G6B5 on the GeForce. */
         for (int i = 0; i < 2; i++) {
             uint32_t c = GR(NV4_PGRAPH_PATT_COLOR0 + i * 4);
 
-            if (d->dst.fmt == 1)
-                d->pat_t[i] = !(c & 0xff00);
-            else if (pfmt == CF_A16R5G6B5)
-                d->pat_t[i] = !(c >> 16);
-            else
-                d->pat_t[i] = !(nv4_color(c, pfmt).argb >> 24);
+            d->pat_t[i] = !((d->dst.fmt == 1) ? (c & 0xff00) : c);
         }
         if (d->pat_color) {
             for (int i = 0; i < 64; i++) {
