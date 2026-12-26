@@ -2908,10 +2908,15 @@ neomagic_init(const device_t *info)
 
     device_set_context(&context, info, device_get_instance());
     bios = device_get_config_bios("bios");
-    if (!config_get_string(context.name, "bios", NULL) && !rom_present(NM2093_380D_ROM) && rom_present(NM2093_CFM31_ROM)) {
-        bios = "cfm31";
-        device_set_config_string("bios", bios);
-        neomagic_log("NeoMagic: selected Panasonic CF-M31 VBIOS (ThinkPad 380D VBIOS not present)\n");
+    /* Take the other VBIOS when the selected one is not in the ROM set. */
+    rom_path = device_get_bios_file(info, bios, 0);
+    if (!rom_path || !rom_present(rom_path)) {
+        const char *other = rom_present(NM2093_CFM31_ROM) ? "cfm31" : (rom_present(NM2093_380D_ROM) ? "380d" : NULL);
+        if (other) {
+            neomagic_log("NeoMagic: VBIOS %s not present, using %s\n", bios, other);
+            bios = other;
+            device_set_config_string("bios", bios);
+        }
     }
     rom_path = device_get_bios_file(info, bios, 0);
     if (!rom_path || rom_init(&dev->rom, rom_path, 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL) != 0) {
@@ -3010,7 +3015,7 @@ neomagic_force_redraw(void *priv)
     { .name           = "bios", \
      .description    = "BIOS", \
      .type           = CONFIG_BIOS, \
-     .default_string = "380d", \
+     .default_string = "cfm31", \
      .bios           = { \
           { .name          = "ThinkPad 380D 1.14 VBIOS", \
                       .internal_name = "380d", \
