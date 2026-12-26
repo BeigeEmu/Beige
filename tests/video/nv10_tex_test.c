@@ -495,6 +495,10 @@ test_lod_clamp(void)
     CHECK_EQ(t.levels, 4);
     CHECK_EQ(sample(&t, 0.3f, 0.6f, 0.0f), 0xff0000f0);
     CHECK_EQ(sample(&t, 0.3f, 0.6f, 2.1f), 0xff0000f2);
+    /* the chip rounds to the nearest level (the TNT leaves that to the driver's bias) */
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 0.4f), 0xff0000f0);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 0.6f), 0xff0000f1);
+    CHECK_EQ(sample(&t, 0.3f, 0.6f, 1.4f), 0xff0000f1);
 
     /* min = max = 2: level 2 whatever the LOD */
     CW(0x228, (1u << 30) | (2u << 26) | (2u << 14));

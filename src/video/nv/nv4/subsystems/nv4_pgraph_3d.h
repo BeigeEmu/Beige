@@ -64,6 +64,7 @@ typedef struct {
     int      wrap_u, wrap_v;
     int      min, mag;
     float    lod_bias;
+    float    mip_round; /* added to the level of detail before the nearest level is taken */
     int      center;   /* texel centers at +0.5 */
     int      ckey;
     uint32_t size;     /* bytes of all levels (and cube faces) */

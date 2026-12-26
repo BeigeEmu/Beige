@@ -189,6 +189,10 @@ nv4_3d_tex_setup(nv4_t *nv4, nv4_3d_tex_t *t, uint32_t fmt, uint32_t filt, uint3
         t->min ^= 1;
     t->mag      = (filt >> 28) & 7;
     t->lod_bias = (float) (int8_t) (filt >> 16) / 8.0f;
+    /* The nearest level is the whole part of the level of detail. The drivers do the rounding: the
+       Direct3D and OpenGL drivers (61.76) add a bias of half a level (04h) with the two filters that
+       take one level, and none with the two that mix levels. (Inferred from that.) */
+    t->mip_round = 0.0f;
     t->on       = t->dma != 0;
 }
 
@@ -610,6 +614,9 @@ nv10_cel_tex(nv4_t *nv4, const nv10_cel_t *c, int n, nv4_3d_tex_t *t)
        nearest level and 4 as point samples of two levels */
     if ((t->min == 4) || (t->min == 5))
         t->min ^= 1;
+    /* The GeForce's drivers send no bias with any filter, so the chip rounds to the nearest level
+       itself; the TNT does not (nv4_3d_tex_setup) */
+    t->mip_round = 0.5f;
     t->center = 1;
 
     if (t->layout == 1) {
@@ -1502,7 +1509,7 @@ nv4_sample(nv4_t *nv4, const nv4_3d_tex_t *t, nv4_3d_tcache_t *tc, float u, floa
         case 3: /* mip nearest */
         case 5: /* linear, mip nearest */
             {
-                int l = nv4_f2i(lod + 0.5f);
+                int l = nv4_f2i(lod + t->mip_round);
 
                 if (l >= t->levels)
                     l = t->levels - 1;
