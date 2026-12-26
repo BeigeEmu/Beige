@@ -20,8 +20,8 @@
 #endif
 
 /* NVIDIA's Windows driver (seen with 610.47) starts a worker thread with
-   the first device and frees that thread's data when the last instance
-   goes, even if the thread has not run yet. On a busy host it then starts
+   the first device and can free that thread's data when the last instance
+   goes, though the thread has not run yet. On a busy host it then starts
    on freed memory and the program crashes. While one instance is left the
    driver keeps the data, so a lane asks here before it destroys its
    instance: 1 for the first one, which then stays (and the Vulkan library
