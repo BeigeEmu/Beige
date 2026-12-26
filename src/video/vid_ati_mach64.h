@@ -804,7 +804,7 @@ mach64_fifo_depth(const mach64_t *mach64)
         return 128;
     if (mach64->type == MACH64_GX)
         return 16;
-    if ((mach64->type < MACH64_GT) || (mach64->type == MACH64_VT3))
+    if (mach64->type < MACH64_GT)
         return 32; /* the free count GUI_STAT gives when idle */
     if (!mach64->ragepro)
         return 48;
