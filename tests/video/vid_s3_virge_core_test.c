@@ -1085,6 +1085,133 @@ test_streams_crtc(void)
     BOTH(crtc(0x67, 0x00));
 }
 
+/* CR43 bit 7 doubles the horizontal counts in every mode, with CR33 bit 5 (no border) and with the streams
+   processor too: the raster and the picture are those of the plain mode with counts twice as large. */
+static double
+line_period(const virge_t *g)
+{
+    const vgacore_t *c = (const vgacore_t *) g->svga.vgacore;
+
+    return (double) c->char_ticks * (double) c->htotal + (double) c->line_extra;
+}
+
+static void
+test_double(void)
+{
+    char what[64];
+
+    for (int b = 0; b < 2; b++) {
+        BOTH(crtc(0x33, b ? 0x20 : 0x00));
+        /* The enhanced modes. */
+        for (unsigned f = 0; f < sizeof(fmts) / sizeof(fmts[0]); f++) {
+            const int bpp = ((fmts[f].bpp == 32) && (v->chip == S3_VIRGEVX)) ? 24 : fmts[f].bpp;
+            const int k   = byte_dclk(bpp) ? 2 : 1;
+            const int own = (bpp == 24) && ((v->chip == S3_VIRGE) || (v->chip == S3_VIRGEDX)); /* CR13 x 3/4 */
+            const int off = (640 * (own ? 4 : bytes_of(bpp)) + 64) / 8;
+
+            snprintf(what, sizeof(what), "CR43 bit 7, CR33 = %02x, %d bpp", b << 5, bpp);
+            BOTH(pll(40, 3, 1));
+            BOTH(set_mode(k, off, 0x100, fmts[f].cr67, 1));
+            run_frames(2);
+            compare_old(what, book_line(50 * k, 16, pll_hz(40, 3, 1) * k));
+            CHECK(((vgacore_t *) main3->svga.vgacore)->act_w == 640, "%s: %d wide, not 640", what, ((vgacore_t *) main3->svga.vgacore)->act_w);
+            CHECK(twin->svga.hdisp == 640, "%s: the old code %d wide, not 640", what, twin->svga.hdisp);
+            picture(bpp, 0x400, own ? (((uint32_t) off * 2 * 3 >> 2) * 4) : ((uint32_t) off * 8), 640, 480, what);
+        }
+        /* The VGA's own modes: 256 colours at two dots a pixel (as mode 13h, 480 lines), 16 colours, those at half the
+           dot clock (SR01 bit 3), and text at 8 and 9 dots. A character clock is 16, 16, 32, 16 and 18 dots. */
+        for (int m = 0; m < 5; m++) {
+            static const char *const name[5] = { "256 colours", "16 colours", "16 colours, SR01 bit 3", "text, 8 dots", "text, 9 dots" };
+            const int                div     = (m == 2) ? 2 : 1;
+            const int                dots    = ((m == 4) && !b) ? 9 : 8;
+            const int                w       = 80 * dots;
+            uint32_t                *ref     = malloc((size_t) w * 480 * 4);
+            double                   line    = 0.0;
+
+            for (int dbl = 0; dbl < 2; dbl++) {
+                const vgacore_t *c   = (vgacore_t *) main3->svga.vgacore;
+                int              bad = 0;
+
+                snprintf(what, sizeof(what), "%s, CR33 = %02x, CR43 = %02x", name[m], b << 5, dbl << 7);
+                BOTH(set_mode(1, 80, 0, 0x00, 0));
+                BOTH(crtc(0x11, 0x00));
+                BOTH(crtc(0x00, 100 / div / (dbl + 1) - 5));
+                BOTH(crtc(0x01, 80 / div / (dbl + 1) - 1));
+                BOTH(crtc(0x02, 80 / div / (dbl + 1)));
+                BOTH(crtc(0x03, 0x80 | ((98 / div / (dbl + 1)) & 0x1f)));
+                BOTH(crtc(0x04, 84 / div / (dbl + 1)));
+                BOTH(crtc(0x05, ((98 / div / (dbl + 1)) & 0x20) << 2));
+                BOTH(crtc(0x13, 40 / div));
+                BOTH(crtc(0x3a, 0x00));
+                BOTH(crtc(0x31, 0x00));
+                BOTH(crtc(0x43, dbl << 7));
+                BOTH(seq(1, ((m == 4) ? 0x00 : 0x01) | ((m == 2) ? 0x08 : 0x00)));
+                BOTH(gdc(5, (m == 0) ? 0x40 : ((m >= 3) ? 0x10 : 0x00)));
+                BOTH(gdc(6, (m >= 3) ? 0x0e : 0x05));
+                BOTH(attr(0x10, (m == 0) ? 0x41 : ((m >= 3) ? 0x00 : 0x01)));
+                BOTH(crtc(0x09, (m >= 3) ? 0x4f : 0x40));
+                BOTH(crtc(0x14, (m == 0) ? 0x40 : 0x00));
+                BOTH(crtc(0x17, (m >= 3) ? 0xa3 : 0xe3));
+                BOTH(crtc(0x0a, 0x20));
+                run_frames(2);
+                CHECK(c->act_w == w, "%s: %d wide, not %d", what, c->act_w, w);
+                CHECK((twin->svga.hdisp == w), "%s: the old code %d wide, not %d", what, twin->svga.hdisp, w);
+                if (!dbl)
+                    line = line_period(main3);
+                CHECK(fabs(line_period(main3) - line) <= (line * 0.002), "%s: line period %.0f, not %.0f", what, line_period(main3), line);
+                /* (The old code times CR33 bit 5's characters of 8 dots as 9 when SR01 bit 0 is clear.) */
+                CHECK(fabs((double) twin->svga.dispontime + (double) twin->svga.dispofftime - line * ((b && (m == 4)) ? 1.125 : 1.0)) <= (line * 0.002),
+                      "%s: the old code's line period is %.3f of it", what, ((double) twin->svga.dispontime + (double) twin->svga.dispofftime) / line);
+                for (int y = 0; y < 480; y++)
+                    for (int x = 0; x < w; x++) {
+                        if (!dbl)
+                            ref[y * w + x] = pixel(x, y);
+                        else if ((pixel(x, y) != ref[y * w + x]) && !bad++)
+                            CHECK(0, "%s at %d,%d: %06x not %06x", what, x, y, pixel(x, y), ref[y * w + x]);
+                    }
+                checks++;
+            }
+            free(ref);
+        }
+        BOTH(seq(1, 0x01));
+        BOTH(gdc(5, 0x40));
+        BOTH(gdc(6, 0x05));
+        /* The streams processor: the window's size stays its own, the raster doubles. */
+        for (unsigned f = 0; f < sizeof(sfmts) / sizeof(sfmts[0]); f++) {
+            const int      bpp  = sfmts[f].bpp;
+            const int      own  = !gx2core() && (v->chip != S3_TRIO3D2X);
+            const int      k    = (own && ((bpp == 15) || (bpp == 16)) && (v->chip != S3_VIRGEVX)) ? 2 : 1;
+            const int      off  = (640 * bytes_of(bpp) + 64) / 8;
+            const uint32_t from = own ? 0x1000 : 0x400;
+
+            for (int w = 640; w >= 632; w -= 8) { /* (632: an odd number of characters) */
+                if (!own && (w != 640))
+                    break;
+                snprintf(what, sizeof(what), "CR43 bit 7, CR33 = %02x, streams %d bpp, %d wide", b << 5, bpp, w);
+                BOTH(pll(40, 3, 1));
+                BOTH(set_mode(k, off, 0x100, 0x00, 1));
+                BOTH(streams_on(sfmts[f].pfmt, 0x1000, 0x80000, (uint32_t) off * 8, 0, 0, w, 480));
+                BOTH(mm(0x81a0, 0x2000));
+                BOTH(crtc(0x67, own ? 0x0c : ((sfmts[f].cr67 & 0xf0) | (VIRGE_IS_GX2_CORE(v) ? 0x04 : 0x0c))));
+                run_frames(2);
+                compare_old(what, book_line(50 * k, 16, pll_hz(40, 3, 1) * k));
+                CHECK(((vgacore_t *) main3->svga.vgacore)->act_w == w, "%s: %d wide", what, ((vgacore_t *) main3->svga.vgacore)->act_w);
+                picture(bpp, from, (uint32_t) off * 8, w, 480, what);
+            }
+            BOTH(crtc(0x67, 0x00));
+        }
+    }
+    BOTH(crtc(0x33, 0x00));
+    /* CR5D bit 3: the blank 64 DCLKs longer, 8 characters of 8 as shown. */
+    BOTH(set_mode(1, 80, 0, 0x00, 1));
+    BOTH(crtc(0x5d, crtc_in(0x5d) | 0x08));
+    run_frames(1);
+    CHECK(((vgacore_t *) main3->svga.vgacore)->ext.hblank_more == 8, "CR5D bit 3 with CR43 bit 7: %d more",
+          ((vgacore_t *) main3->svga.vgacore)->ext.hblank_more);
+    BOTH(crtc(0x5d, 0x00));
+    BOTH(crtc(0x43, 0x00));
+}
+
 /* The video window (the secondary stream): RGB555 at 1:1 over the primary stream. */
 #define TOL 1.01
 /* The YUV formats' colours, worked out in floating point from BT.601: studio (Y 16-235, Cb and Cr around 128) or full
@@ -1851,6 +1978,7 @@ main(int argc, char **argv)
             test_offset_zero();
             test_streams();
             test_streams_crtc();
+            test_double();
             fill_vram();
             test_video();
             test_cursor();
