@@ -2,9 +2,10 @@
  * Beige: tests of the Chips & Technologies 65545/65548 BitBLT engine
  * (src/video/vid_chips_6554x.c): the solid patterns.
  *
- * A solid mono pattern is drawn in the background colour, whatever the
- * foreground colour is; a solid colour pattern repeats the pattern's first line;
- * a mono pattern takes its bits' two colours.
+ * A solid pattern repeats the pattern's first line, colour or mono; a mono pattern,
+ * solid or not, takes its bits' two colours. Two drivers show the solid mono case:
+ * with the same control word, Windows 95's keeps zeroes in the pattern and wants the
+ * background colour, OS/2's 3.2.3 keeps ones and wants the foreground colour.
  */
 #include <stdio.h>
 #include "../../src/video/vid_chips_6554x.c"
@@ -80,18 +81,27 @@ main(void)
 
     /* Windows 95: the grey background of a menu's black text. */
     setup(0x55);
+    memset(&vram[PATTERN], 0x00, 8);
     fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | 0xf0, dst, 497, 3, 0x0000, 0x0707);
     check_box(dst, 497, 3, 0x07, 0x55);
 
-    /* The pattern's first line doesn't matter to it. */
-    fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | (4 << 16) | 0xf0, dst, 497, 3, 0xffff, 0x4242);
+    /* OS/2, driver 3.2.3: a window's grey frame. */
+    setup(0x55);
+    memset(&vram[PATTERN], 0xff, 8);
+    fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | 0xf0, dst, 497, 3, 0x0808, 0x0000);
+    check_box(dst, 497, 3, 0x08, 0x55);
+
+    /* The first line counts, whichever line the control word starts at. */
+    memset(&vram[PATTERN + 1], 0x00, 7);
+    fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | (4 << 16) | 0xf0, dst, 497, 3, 0x4242, 0xffff);
     check_box(dst, 497, 3, 0x42, 0x55);
 
-    /* An inversion: two of them restore the picture. */
+    /* The same driver's inversion: two of them restore the picture. */
     setup(0x35);
-    fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | 0x5a, dst, 20, 5, 0x0000, 0xffff);
+    memset(&vram[PATTERN], 0xff, 8);
+    fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | 0x5a, dst, 20, 5, 0xffff, 0x0000);
     check_box(dst, 20, 5, 0xca, 0x35);
-    fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | 0x5a, dst, 20, 5, 0x0000, 0xffff);
+    fill(INC | BLT_PAT_SOLID | BLT_PAT_MONO | 0x5a, dst, 20, 5, 0xffff, 0x0000);
     check_box(dst, 20, 5, 0x35, 0x35);
 
     /* A solid colour pattern: the first line of the pattern on every line. */

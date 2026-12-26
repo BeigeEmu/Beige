@@ -567,17 +567,13 @@ chips_6554x_blt_pattern(const chips_6554x_t *chips, uint32_t dst, int row, int *
 
     *mono = 1;
 
-    /* A solid colour pattern repeats the pattern's first line: the Windows drivers
-       store one line of the brush colour there (8 pixels) and leave DR02/DR03
-       alone. A solid mono pattern is all background (DR02): Windows 95's text
-       backgrounds have their colour there and the text's in DR03. The OS/2 driver
-       3.2.3 puts its window frames' colour in DR03 and gets black ones; the later
-       OS/2 drivers fill them with a pattern of ones instead. */
-    if (ctrl & BLT_PAT_SOLID) {
-        if (ctrl & BLT_PAT_MONO)
-            return chips_6554x_blt_color(chips, 2, lane);
+    /* A solid pattern repeats the pattern's first line. The Windows drivers store one
+       line of the brush colour there (8 pixels) and leave DR02/DR03 alone. A mono line
+       still picks its colour by its bits: the OS/2 driver 3.2.3 keeps ones there and
+       has its colour in DR03, Windows 95's keeps zeros and has a text's background in
+       DR02. */
+    if (ctrl & BLT_PAT_SOLID)
         row = 0;
-    }
 
     if (ctrl & BLT_PAT_MONO) {
         base  = chips->dr[1] & ~7;
