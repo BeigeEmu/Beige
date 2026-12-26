@@ -1761,6 +1761,12 @@ static void nv3_debug_hook(const char *args)
         extern uint32_t nv3_m2mf_trace_left;
         nv3_m2mf_trace_left = strtoul(m2mf_arg + 5, NULL, 0);
     }
+    /* "dev nv3 kick <count>": log the next <count> starts of the DMA pusher */
+    const char *kick_arg = args ? strstr(args, "kick ") : NULL;
+    if (kick_arg) {
+        extern uint32_t nv3_kick_trace_left;
+        nv3_kick_trace_left = strtoul(kick_arg + 5, NULL, 0);
+    }
     if (args && strstr(args, "methods")) {
         extern void nv3_pgraph_dump_methods(void);
         nv3_pgraph_dump_methods();
