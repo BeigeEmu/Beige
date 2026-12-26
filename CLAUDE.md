@@ -4585,8 +4585,8 @@ v1aud-dos`, F8 ->
   16-colour modes blink too (the old core never blinks them: `disable_blink`, `svga_render_4bpp_tseng_highres()`).
   Test: `test_graphics_blink()` in `vga_core_test.c`. Report: `Reports\VGA core - graphics that blink 2026-12-25.md`.
   2026-12-26 (branch `vga-mono-ports`): on the core a card keeps 3A0h-3BFh installed whatever Misc Output bit 0 says (the core
-  decodes 3Bxh and 3Dxh itself; the old core maps them again at each Misc write): Mach64, S3, ViRGE, Mach32 PCI and C&T
-  65550-69030 now do (the NV4 maps its own again when bit 0 changes). The C&T's own registers at 3D0h-3D3h don't move
+  decodes 3Bxh and 3Dxh itself; the old core maps them again at each Misc write): Mach64, S3, ViRGE, Mach32 PCI, C&T
+  65550-69030, OTI-067/077 (46E8h) and WD90C20 (3C3h) now do (the NV4 maps its own again when bit 0 changes). The C&T's own registers at 3D0h-3D3h don't move
   with bit 0 (`chips_69000_mono_port()`): its BIOSes blank through them, and modes 7 and 0Fh stayed black on both cores.
   Tests: `test_io_map()` with `tests/video/vid_io_count.h` (counts what a card installs) in the tests of these cards.
   2026-12-25 (branch `vga-p9000`): the Diamond Viper VLB (Oak OTI-087 + Weitek Power 9000, ICD2061A, Bt485) on the core.

@@ -718,7 +718,7 @@ oti_pos_out(UNUSED(uint16_t addr), uint8_t val, void *priv)
 
     if ((val ^ oti->pos) & 8) {
         if (val & 8) {
-            if (!(oti->svga.miscout & 0x01))
+            if (oti->core || !(oti->svga.miscout & 0x01)) /* the core decodes 3Bxh itself */
                 io_sethandler(0x03a0, 32, OTI_IN(oti), NULL, NULL,
                               OTI_OUT(oti), NULL, NULL, oti);
             io_sethandler(0x03c0, 32, OTI_IN(oti), NULL, NULL,
