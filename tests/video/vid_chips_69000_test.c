@@ -209,10 +209,11 @@ void mem_mapping_set_handler(mem_mapping_t *map,
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 static void *io_map[0x10000];
+#include "vid_io_count.h"
 void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; for (int i = 0; i < s; i++) io_map[b + i] = (void *) ib; }
+{ io_count(b, s, p, 1); (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; for (int i = 0; i < s; i++) io_map[b + i] = (void *) ib; }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
-{ (void) iw; (void) il; (void) ib; (void) ob; (void) ow; (void) ol; (void) p; for (int i = 0; i < s; i++) io_map[b + i] = NULL; }
+{ io_count(b, s, p, -1); (void) iw; (void) il; (void) ib; (void) ob; (void) ow; (void) ol; (void) p; for (int i = 0; i < s; i++) io_map[b + i] = NULL; }
 
 /* The last mapping added that has the address. */
 static mem_mapping_t *
@@ -1178,6 +1179,39 @@ test_conv(void)
     xr(0x82, 0);
 }
 
+/* The VGA ports when the PCI Command register maps them anew. */
+static void
+test_io_map(void)
+{
+#define IO_CMD(v)  chips_69000_pci_write(0, 0x04, 1, (v), ch)
+#define IO_MISC(v) out(0x3c2, (v))
+    const uint8_t misc = sv->miscout;
+
+    if (!ch->vlb)
+        IO_COUNT_TEST(ch, IO_CMD, IO_MISC, misc, ch->core, CHECK);
+    /* The chip's own registers don't move with Misc Output bit 0; the CRTC does. */
+    for (int mono = 0; mono < 2; mono++) {
+        IO_MISC((misc & ~1) | !mono);
+        for (int i = 0; i < 2; i++) {
+            const uint16_t port = i ? 0x3d2 : 0x3d0;
+            const uint8_t  reg  = i ? 0x3c : 0x40;
+
+            out(port, reg);
+            out(port + 1, mono ? 0x05 : 0x04);
+            CHECK(in(port + 1) == (mono ? 0x05 : 0x04), "%03xh %02x with Misc bit 0 %s: %02x", port, reg, mono ? "clear" : "set", in(port + 1));
+            out(port - 0x20, reg);
+            out(port - 0x1f, 0x02);
+            CHECK(in(port + 1) == (mono ? 0x05 : 0x04), "%03xh written through %03xh", port + 1, port - 0x1f);
+            out(port + 1, 0);
+        }
+        out(mono ? 0x3b4 : 0x3d4, 0x0f);
+        out(mono ? 0x3b5 : 0x3d5, 0x5a + mono);
+        CHECK(sv->crtc[0x0f] == (0x5a + mono), "CR0F with Misc bit 0 %s: %02x", mono ? "clear" : "set", sv->crtc[0x0f]);
+        out(mono ? 0x3b5 : 0x3d5, 0);
+    }
+    IO_MISC(misc);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1203,6 +1237,7 @@ main(int argc, char **argv)
 
         start_card(cards[i]);
         CHECK(ch->core == !vga_legacy_core, "which core");
+        test_io_map();
         if (cards[i] != (CHIPS_65550 << 8)) /* the same engine as on the VL-Bus */
             test_blitter();
         if (ch->core) {
