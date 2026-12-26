@@ -1112,6 +1112,59 @@ test_irq(void)
     crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x20);
 }
 
+/* The old code's picture width: the whole display, also where the blanking starts right after
+   it. The 9400CXi's 24-bit pixels take three byte clocks, so a character clock is 8/3 of them
+   (16/3 with GR0F bit 3), not 2 or 5: 640x480 was 484 or 610 wide. The left border is the four
+   characters between the blanking's end and the line's: with GR0F bit 3 the line total was
+   doubled for it, and 1280x1024 ran off the buffer and showed 368 columns. */
+static void
+test_old_widths(void)
+{
+    if (tg->type == TGUI_9400CXI) {
+        static const struct {
+            int dac, bpp, bytes;
+        } d[] = { { 0x00, 8, 1 }, { 0xa0, 15, 2 }, { 0xe0, 16, 2 }, { 0xc0, 24, 3 } };
+
+        old_sr0d(0x10);
+        for (unsigned i = 0; i < sizeof(d) / sizeof(d[0]); i++)
+            for (int wide = 0; wide < 2; wide++) {
+                const int chars = (80 * d[i].bytes) >> wide;
+
+                hdr(d[i].dac);
+                gdc(0x0f, wide ? 0x08 : 0x00);
+                set_timing(chars, 80 * d[i].bytes, 0);
+                CHECK(sv->bpp == d[i].bpp, "svga bpp %d not %d", sv->bpp, d[i].bpp);
+                CHECK(sv->hdisp == 640, "%d bpp, %d characters: %d wide", d[i].bpp, chars, sv->hdisp);
+                CHECK(sv->left_overscan == ((32 << wide) / d[i].bytes), "%d bpp, %d characters: the left border %d", d[i].bpp, chars, sv->left_overscan);
+            }
+        old_sr0d(0);
+        gdc(0x0f, 0);
+
+        /* Modes 10Eh and 10Fh, without paging: 320 pixels, each drawn twice. 10Fh's line total
+           is taken as nine bits. */
+        hdr(0xe0);
+        set_timing(160, 80, 0);
+        CHECK(sv->hdisp == 640, "10Eh: %d wide", sv->hdisp);
+        hdr(0xc0);
+        set_timing(240, 120, 0);
+        crtc(0x11, 0);
+        crtc(0x00, 0x24);
+        CHECK((sv->hdisp == 640) && (sv->htotal == 0x24 + 5 + 256), "10Fh: %d wide, line total %d", sv->hdisp, sv->htotal);
+    } else
+        for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+            if (tg->type < fmts[i].from)
+                continue;
+            crtc(0x2a, 0x40);
+            crtc(0x38, (tg->type >= TGUI_9660) ? fmts[i].cr38 : (fmts[i].cr38 | 0x10));
+            gdc(0x0f, fmts[i].gr0f);
+            hdr(fmts[i].dac);
+            set_timing(80, 80 * fmts[i].bytes, 0);
+            CHECK(sv->hdisp == 640, "%s: %d wide", fmts[i].name, sv->hdisp);
+        }
+    hdr(0);
+    gdc(0x0f, 0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1150,6 +1203,7 @@ main(int argc, char **argv)
             out(0x43c8, 0x5a);
             out(0x43c9, 0x13);
             CHECK((in(0x43c8) == 0x5a) && (in(0x43c9) == 0x13), "43C8h reads %02x%02x", in(0x43c9), in(0x43c8));
+            test_old_widths();
         } else {
             test_formats();
             test_pixbus();

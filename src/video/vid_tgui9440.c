@@ -930,8 +930,15 @@ tgui_recalctimings(svga_t *svga)
                 break;
         }
 
+        /* Mode 10Fh's line total is below the display's end and no register holds a ninth bit;
+           it is taken as a nine-bit counter, as on the 8900D. */
+        if (svga->htotal <= (svga->crtc[1] + 1))
+            svga->htotal += 256;
+
         if (svga->gdcreg[0xf] & 0x08) {
-            svga->htotal <<= 1;
+            /* 16 dots a character clock: the line lasts twice as long, but its count of
+               characters stays, as the blanking is compared with it. */
+            svga->multiplier *= 2.0;
             svga->hdisp <<= 1;
             svga->hdisp_time <<= 1;
             svga->dots_per_clock <<= 1;
@@ -1006,7 +1013,7 @@ tgui_recalctimings(svga_t *svga)
                 svga->render = svga_render_24bpp_highres;
                 if (tgui->type < TGUI_9440) {
                     svga->hdisp /= 3;
-                    svga->dots_per_clock /= 3;
+                    svga->clocks_per_dot = 3;
                 }
                 break;
             case 32:
@@ -1019,6 +1026,11 @@ tgui_recalctimings(svga_t *svga)
             default:
                 break;
         }
+    } else if ((tgui->type < TGUI_9440) && (svga->gdcreg[5] & 0x40) && (svga->bpp > 8)) {
+        /* The 9400CXi's 320x200 modes (10Dh-10Fh) without paging: a pixel takes the DAC's two
+           or three clocks here too. */
+        svga->clocks_per_dot = (svga->bpp == 24) ? 3 : 2;
+        svga->hdisp /= svga->clocks_per_dot;
     }
 
     if (tgui->type == TGUI_9680)
