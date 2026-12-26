@@ -172,7 +172,9 @@ rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int f
 const char *device_get_bios_file(const device_t *dev, const char *name, unsigned int n) { (void) dev; (void) name; (void) n; return ""; }
 int device_get_config_hex16(const char *name) { (void) name; return 0; }
 
-/* The drawing engine's FIFO thread: nothing runs it; the test empties the FIFO itself. */
+/* The drawing engine's FIFO thread: nothing runs it; the test empties the FIFO itself. In
+   test_engine_time() it is behind: it gets its work done once the card waits for it. */
+static void engine_event(void);
 static int n_events;
 event_t *thread_create_event(void) { return (event_t *) (intptr_t) (0x1000 + 16 * ++n_events); }
 thread_t *thread_create_named(void (*f)(void *param), void *param, const char *name) { (void) f; (void) param; (void) name; return (thread_t *) &dummy_handle; }
@@ -184,7 +186,7 @@ void thread_destroy_event(event_t *e) { (void) e; }
 int thread_wait(thread_t *t) { (void) t; return 0; }
 void thread_reset_event(event_t *e) { (void) e; }
 int thread_wait_event(event_t *e, int timeout) { (void) e; (void) timeout; return 0; }
-void thread_set_event(event_t *e) { (void) e; }
+void thread_set_event(event_t *e) { (void) e; engine_event(); }
 
 /* What the card reaches outside the display, none of it used here: the All-in-Wonder's capture
    (vid_ati_aiw.c), the bus master's memory, the I2C bus, the EEPROM's file. */
@@ -293,6 +295,7 @@ static const card_t cards[] = {
     { "CT", &mach64ct_device, 2 },
     { "VT", &mach64vt_device, 2 },
     { "VT2", &mach64vt2_device, 4 },
+    { "VT3", &mach64vt3_onboard_device, 2 },
     { "GT", &mach64gt_device, 4 },
     { "Rage2", &mach64rage2_device, 4 },
     { "AIW", &mach64aiw_device, 4 },
@@ -1363,6 +1366,95 @@ test_io_map(void)
     IO_MISC(misc);
 }
 
+static int engine_late; /* the FIFO thread is behind */
+
+static void
+engine_event(void)
+{
+    if (engine_late) {
+        engine_late = 0;
+        engine_run();
+        m->blitter_busy = 0;
+    }
+}
+
+static void
+engine_fill(void)
+{
+    static const uint32_t setup[][2] = {
+        { 0x130, 0x00000003 }, /* DST_CNTL: left to right, top to bottom */
+        { 0x100, 80u << 22 },  /* DST_OFF_PITCH: 640 pixels */
+        { 0x2a8, 639u << 16 }, /* SC_LEFT_RIGHT */
+        { 0x2b4, 479u << 16 }, /* SC_TOP_BOTTOM */
+        { 0x2c4, 0x00001234 }, /* DP_FRGD_CLR */
+        { 0x2c8, 0xffffffff }, /* DP_WRITE_MASK */
+        { 0x2d0, 0x00040404 }, /* DP_PIX_WIDTH: 565 */
+        { 0x2d4, 0x00070003 }, /* DP_MIX: the source */
+        { 0x2d8, 0x00000100 }, /* DP_SRC: the foreground colour */
+        { 0x308, 0x00000000 }, /* CLR_CMP_CNTL */
+        { 0x10c, 0x00000000 }, /* DST_Y_X */
+    };
+
+    for (unsigned i = 0; i < sizeof(setup) / sizeof(setup[0]); i++)
+        reg(setup[i][0], setup[i][1]);
+    engine_run();
+    tsc += (uint64_t) (cpuclock / 1000.0);
+    reg_in(0x338);                  /* the set-up has left the FIFO */
+    reg(0x118, (640 << 16) | 480);  /* DST_HEIGHT_WIDTH: the fill */
+}
+
+/* The draw engine takes emulated time, whatever the host's thread takes. DirectDraw drivers hold a
+   page flip until FIFO_STAT and GUI_STAT say the engine is idle: in host time a full screen fill
+   lasted several emulated refreshes when the machine ran faster than real time. */
+static void
+test_engine_time(void)
+{
+    const uint64_t ms = (uint64_t) (cpuclock / 1000.0);
+    uint32_t       fifo;
+    uint32_t       gui;
+
+    use(main3);
+
+    /* A host thread that takes longer than the engine would: the engine is done all the same. */
+    engine_fill();
+    m->blitter_busy = 1;
+    atomic_store(&m->fifo_wake_pending, 0);
+    engine_late = 1;
+    tsc += 10 * ms;
+    gui = reg_in(0x338);
+    CHECK(!(gui & 1), "GUI_STAT %08X 10 ms after a 640x480x16 fill", gui);
+    fifo = reg_in(0x310);
+    CHECK(!fifo, "FIFO_STAT %08X 10 ms after a 640x480x16 fill", fifo);
+    engine_late     = 0;
+    m->blitter_busy = 0;
+    engine_run();
+    CHECK((sv->vram[0] == 0x34) && (sv->vram[640 * 480 * 2 - 1] == 0x12), "the fill is not there");
+
+    /* One that takes no time: the engine is busy all the same, with what follows in its FIFO. */
+    engine_fill();
+    for (int i = 0; i < 3; i++)
+        reg(0x2c4, i);
+    engine_run();
+    tsc += ms / 100;
+    gui  = reg_in(0x338);
+    fifo = reg_in(0x310);
+    CHECK(gui & 1, "GUI_STAT %08X 10 us after a 640x480x16 fill", gui);
+    if (!m->gt3d) {
+        /* The GX's FIFO is 16 deep, a bit an entry; the CT's and VT's 32, counted in GUI_STAT. */
+        CHECK(fifo == ((m->type == MACH64_GX) ? 7 : 0), "FIFO_STAT %08X with three writes waiting", fifo);
+        CHECK((gui >> 16) == ((m->type == MACH64_GX) ? 0 : 29), "GUI_STAT %08X with three writes waiting", gui);
+    }
+    tsc += 10 * ms;
+    gui = reg_in(0x338);
+    CHECK(!(gui & 1), "GUI_STAT %08X 10 ms after the second fill", gui);
+
+    /* A reset of the card forgets what its engine had to do. */
+    engine_fill();
+    mach64_reset(m);
+    gui = reg_in(0x338);
+    CHECK(!(gui & 1), "GUI_STAT %08X after a reset", gui);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1417,6 +1509,7 @@ main(int argc, char **argv)
             test_vga_linear8();
             test_cr12();
         }
+        test_engine_time();
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
         twin = NULL;
