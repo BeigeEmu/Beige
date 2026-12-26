@@ -36,6 +36,17 @@ main(void)
     card->svga.changedvram = dirty;
     card->svga.monitor = &mon;
     mon.mon_changeframecount = 3;
+    /* A surface's address: 16 MB on the TNT, 32 MB on the TNT2, all of
+       the GeForce 256's 64 MB. */
+    for (int i = 0; i < 3; i++) {
+        static const int      chips[3] = { NV4_CHIP_TNT, NV4_CHIP_TNT2, NV4_CHIP_NV10 };
+        static const uint32_t want[3]  = { 0x00456780, 0x01456780, 0x03456780 };
+
+        card->chip = chips[i];
+        if ((0x03456780 & nv4_offset_mask(card)) != want[i])
+            abort();
+    }
+    card->chip = 0;
     /* A progress marker in a large window must touch only its own bytes.
        An overlapping marker must still trigger the dependency check. */
     for (int off = 0; off <= 2048; off += 2048) {
