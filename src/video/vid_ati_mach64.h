@@ -730,6 +730,7 @@ mach64_gpu_touch(mach64_t *mach64, uint32_t addr, uint32_t len)
 }
 mach64_timing_t *mach64_timing_init(void);
 void             mach64_timing_close(mach64_timing_t *timing);
+void             mach64_timing_reset(mach64_timing_t *timing);
 void             mach64_timing_3d(mach64_t *mach64, const mach64_3d_work_t *work);
 int              mach64_timing_status(mach64_t *mach64, uint32_t *used, int *busy);
 
@@ -801,6 +802,10 @@ mach64_fifo_depth(const mach64_t *mach64)
 {
     if (mach64->rage2c)
         return 128;
+    if (mach64->type == MACH64_GX)
+        return 16;
+    if ((mach64->type < MACH64_GT) || (mach64->type == MACH64_VT3))
+        return 32; /* the free count GUI_STAT gives when idle */
     if (!mach64->ragepro)
         return 48;
     switch (mach64->rp.gui_cntl & 3) {
