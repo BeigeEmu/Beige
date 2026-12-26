@@ -1085,6 +1085,105 @@ test_blt(void)
     fill_mem();
 }
 
+/* Every instruction with an 8x8 pattern, at 8, 16 and 24 bpp, from each of the pattern's rows. The row in the header is the one of the
+   first line written; the rows then follow the destination: forwards with a positive pitch, backwards with a negative one, which the
+   four instructions with a source and a pattern allow (PRM 12.2.8, 12.2.9, 12.3). */
+#define BLT_SRC 0x0e0000u
+
+static void
+test_blt_pattern_rows(void)
+{
+    enum { ROWS = 12, X0 = 3, W = 20 };
+    static uint8_t       want[ROWS * BLT_ROW];
+    static const uint8_t ops[]   = { 0x41, 0x42, 0x45, 0x46, 0x47, 0x48 };
+    static const uint8_t mono[8] = { 0x81, 0x42, 0x2c, 0x18, 0xf0, 0x0f, 0xcd, 0x01 };
+    const uint32_t       m0      = mono[0] | (mono[1] << 8) | (mono[2] << 16) | ((uint32_t) mono[3] << 24);
+    const uint32_t       m1      = mono[4] | (mono[5] << 8) | (mono[6] << 16) | ((uint32_t) mono[7] << 24);
+    const uint32_t       pbg = 0x00312213, pfg = 0x00c3b2a1, sbg = 0x00172639, sfg = 0x00e4d58b;
+
+    for (int i = 0; i < 256; i++)
+        i81x_ga_writeb(m, BLT_PATT + i, (uint8_t) (i * 7 + (i >> 3)));
+    for (int i = 0; i < (ROWS * BLT_ROW); i++)
+        i81x_ga_writeb(m, BLT_SRC + i, (uint8_t) (i * 13 + (i >> 5)));
+
+    for (int k = 0; k < (int) sizeof(ops); k++) {
+        const int op       = ops[k];
+        const int src      = (op == 0x45 || op == 0x47) ? 1 : ((op == 0x46 || op == 0x48) ? 2 : 0);
+        const int mono_pat = (op == 0x42 || op == 0x47 || op == 0x48);
+
+        for (int bpp = 1; bpp <= 3; bpp++) {
+            /* The variants: bit 0 a negative pitch, bit 1 right to left, bit 2 a transparent mono pattern. */
+            for (int v = 0; v < 8; v++) {
+                const int up    = v & 1;
+                const int left  = !!(v & 2);
+                const int trans = !!(v & 4);
+                int       bad   = 0;
+
+                if ((up && !src) || (left && (src != 1)) || (trans && !mono_pat))
+                    continue;
+                for (int row = 0; row < 8; row++) {
+                    const int      first = up ? (ROWS - 1) : 0;
+                    const uint32_t pitch = (uint32_t) (up ? -BLT_ROW : BLT_ROW) & 0xffff;
+                    const uint32_t ctl   = 0x04000000u | ((uint32_t) (bpp - 1) << 24) | ((src ? 0x96u : 0x5au) << 16) | pitch |
+                        (left ? 0x40000000u : 0) | (trans ? 0x10000000u : 0);
+                    const uint32_t off   = (uint32_t) (first * BLT_ROW + (left ? ((X0 + W) * bpp - 1) : (X0 * bpp)));
+                    uint32_t       c[12] = { 0, ctl, (ROWS << 16) | (W * bpp), BLT_AT + off };
+                    int            n     = 4;
+
+                    if (src) {
+                        c[n++] = pitch;
+                        c[n++] = BLT_SRC + ((src == 1) ? off : 0);
+                        c[n++] = (src == 1) ? 0 : sbg;
+                        if (src == 2)
+                            c[n++] = sfg;
+                    }
+                    if (mono_pat) {
+                        c[n++] = pbg;
+                        c[n++] = pfg;
+                        c[n++] = m0;
+                        c[n++] = m1;
+                    } else
+                        c[n++] = BLT_PATT;
+                    c[0] = 0x40000000u | ((uint32_t) op << 22) | ((uint32_t) row << 5) | (uint32_t) (n - 2);
+
+                    memset(want, 0x5a, sizeof(want));
+                    for (int y = 0; y < ROWS; y++) { /* the lines as they lie on the screen */
+                        const int pr   = (row + y - first) & 7;
+                        const int line = up ? (first - y) : y;
+
+                        for (int x = X0; x < (X0 + W); x++) {
+                            const int      at  = y * BLT_ROW + x * bpp;
+                            const int      px  = (int) (((BLT_AT + (uint32_t) at) / bpp) & 7);
+                            const int      on  = (mono[pr] >> (7 - px)) & 1;
+                            const int      bit = x - X0;
+                            const uint32_t s   = ((i81x_ga_readb(m, BLT_SRC + line * 4 + (bit >> 3)) >> (7 - (bit & 7))) & 1) ? sfg : sbg;
+
+                            if (mono_pat && trans && !on)
+                                continue;
+                            for (int i = 0; i < bpp; i++) {
+                                uint8_t b = mono_pat ? (uint8_t) ((on ? pfg : pbg) >> (i * 8)) :
+                                                       i81x_ga_readb(m, BLT_PATT + (pr * 8 + px) * bpp + i);
+
+                                if (src == 1)
+                                    b ^= i81x_ga_readb(m, BLT_SRC + at + i);
+                                else if (src == 2)
+                                    b ^= (uint8_t) (s >> (i * 8));
+                                want[at + i] = b ^ 0x5a;
+                            }
+                        }
+                    }
+                    blt_clear();
+                    i81x_2d(m, c, n);
+                    bad += blt_diff(want);
+                }
+                CHECK(bad == 0, "instruction %02X, %d bpp, pitch %s, %s%s: %d bytes wrong over the 8 first rows", op, bpp * 8,
+                      up ? "negative" : "positive", left ? "right to left" : "left to right", trans ? ", transparent" : "", bad);
+            }
+        }
+    }
+    fill_mem();
+}
+
 /* VGA mode 13h from the stolen block; the block moves (GMS) and the picture follows. */
 static void
 test_vga(void)
@@ -1786,6 +1885,7 @@ main(int argc, char **argv)
         test_banks();
         test_aperture();
         test_blt();
+        test_blt_pattern_rows();
         if (!legacy) {
             test_vga();
             test_depths();

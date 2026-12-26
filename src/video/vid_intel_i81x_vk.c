@@ -28,6 +28,7 @@
 #include <beige/plat.h>
 #include <beige/version.h>
 #include <beige/vid_intel_i81x_vk.h>
+#include <beige/vk_instance_keep.h>
 #ifdef _WIN32
 #    include <windows.h>
 #else
@@ -720,10 +721,13 @@ i81x_vk_close(i81x_vk_t *vk)
             gpu_buf_free(vk, &vk->b[i]);
         vk->vkDestroyDevice(vk->dev, NULL);
     }
-    if (vk->inst && vk->vkDestroyInstance)
-        vk->vkDestroyInstance(vk->inst, NULL);
-    if (vk->lib)
-        gpu_dl_close(vk->lib);
+    /* the first instance stays open, and the library with it: vk_instance_keep.h */
+    if (!vk_keep_instance(vk->inst)) {
+        if (vk->inst && vk->vkDestroyInstance)
+            vk->vkDestroyInstance(vk->inst, NULL);
+        if (vk->lib)
+            gpu_dl_close(vk->lib);
+    }
     /* svga.vram back in a block svga_close can free() */
     if (vk->vram_block) {
         uint8_t *v = calloc(vk->vram_alloc, 1);
