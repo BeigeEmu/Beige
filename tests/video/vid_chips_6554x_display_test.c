@@ -2,7 +2,8 @@
  * Beige: the Chips & Technologies 65545/65548 (src/video/vid_chips_6554x.c) on the
  * old VGA core: the width of a 640x480 picture in 8, 16 and 24 bits a pixel. The
  * CRTC counts bytes, so a character clock is 8, 4 or 8/3 pixels; the blanking, which
- * vid_svga.c works out in character clocks, must not cut the picture.
+ * vid_svga.c works out in character clocks, must not cut the picture. And the
+ * hardware pointer's lines, which an interlaced display shows field by field.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -80,6 +81,46 @@ width(chips_6554x_t *chips, int bytes, uint8_t xr06)
     return chips->svga.hdisp;
 }
 
+/* How many lines of a 32x32 pointer are wrong: each line holds its number in its first five
+   pixels. A frame, or both its fields. */
+static int
+pointer_errors(chips_6554x_t *chips, int interlace)
+{
+    static uint32_t  row[64];
+    static bitmap_t  bmp;
+    svga_t          *svga  = &chips->svga;
+    const uint32_t   at    = 0x40000;
+    int              wrong = 0;
+
+    for (int y = 0; y < 2048; y++)
+        bmp.line[y] = row;
+    svga->monitor->target_buffer = &bmp;
+    svga->interlace              = interlace;
+    svga->hdisp                  = 32;
+    svga->x_add                  = 0;
+    chips->dr[8]                 = 1;
+    chips->cursor_col[0]         = 0;
+    chips->cursor_col[1]         = 1;
+    for (int y = 0; y < 32; y++) {
+        memset(&svga->vram[at + (y * 8)], 0, 8);
+        svga->vram[at + (y * 8) + 1] = y << 3;
+    }
+    for (int field = 0; field <= interlace; field++) {
+        svga->hwcursor_latch.addr = at;
+        svga->hwcursor_latch.x    = 0;
+        svga->hwcursor_oddeven    = field;
+        for (int y = field; y < 32; y += 1 + interlace) {
+            int n = 0;
+
+            chips_6554x_hwcursor_draw(svga, y);
+            for (int x = 0; x < 5; x++)
+                n = (n << 1) | (row[x] & 1);
+            wrong += (n != y);
+        }
+    }
+    return wrong;
+}
+
 int
 main(void)
 {
@@ -110,6 +151,14 @@ main(void)
             failed++;
         }
     }
-    printf("C&T 6554x widths on the old core: %d failed\n", failed);
+    for (int i = 0; i < 2; i++) {
+        const int wrong = pointer_errors(chips, i);
+
+        if (wrong) {
+            printf("%s pointer: %d of 32 lines wrong\n", i ? "interlaced" : "progressive", wrong);
+            failed++;
+        }
+    }
+    printf("C&T 6554x display on the old core: %d failed\n", failed);
     return failed != 0;
 }

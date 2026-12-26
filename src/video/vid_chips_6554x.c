@@ -820,7 +820,7 @@ chips_6554x_hwcursor_draw(svga_t *svga, int displine)
     chips_6554x_t *chips = (chips_6554x_t *) svga->priv;
     const int      type  = chips->dr[8] & 3;
     const int      zoom  = ((type == 2) && (chips->dr[8] & 0x200) && !svga->interlace) ? 2 : 1;
-    const uint8_t *src   = &svga->vram[svga->hwcursor_latch.addr & svga->vram_mask];
+    const uint8_t *src;
     uint32_t      *line  = svga->monitor->target_buffer->line[displine & 2047];
     int            width;
     int            height;
@@ -828,6 +828,11 @@ chips_6554x_hwcursor_draw(svga_t *svga, int displine)
     int            two_bpp;
 
     chips_6554x_cursor_geometry(chips, &width, &height, &pitch, &two_bpp);
+
+    /* Interlaced, a field has every second line of the pattern. */
+    if (svga->interlace && svga->hwcursor_oddeven)
+        svga->hwcursor_latch.addr += pitch;
+    src = &svga->vram[svga->hwcursor_latch.addr & svga->vram_mask];
 
     for (int px = 0; px < width; px++) {
         int idx;
@@ -861,6 +866,8 @@ chips_6554x_hwcursor_draw(svga_t *svga, int displine)
     }
 
     svga->hwcursor_latch.addr += pitch;
+    if (svga->interlace && !svga->hwcursor_oddeven)
+        svga->hwcursor_latch.addr += pitch;
 }
 
 /* ---- 32-bit (DR) registers ------------------------------------------------------- */
