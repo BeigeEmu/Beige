@@ -1030,6 +1030,7 @@ tgui_recalctimings(svga_t *svga)
             /* Its own 512x480 (70h, 71h) and 640x400 (72h, 73h): not double-scanned, so a pixel is
                not drawn twice across either. */
             svga->hdisp >>= 1;
+            svga->dots_per_clock >>= 1;
             if (svga->bpp == 24)
                 svga->render = svga_render_24bpp_highres;
             else
