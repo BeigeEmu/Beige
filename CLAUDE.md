@@ -2034,8 +2034,10 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). `BEIGE_MGA_WARP_LOG=<file>`
     (branch `g200-warp`, 2026-12-27) logs what a guest gives WARP: drawing registers, program starts, vertices, and
     each different program as `<file>.<n>.bin` (`BEIGE_MGA_WARP_LOG_MAX` lines, 400000): under Windows 98 the
-    drivers 4.33 and 5.55 send the same 8-dword vertices (X, Y, Z, 1/W, colour, specular + fog, U, V) by secondary
-    vertex DMA. 1E74h bits 1 and 3 (busy; `REG_WBUSY`) read 0, or 4.33 waits for ever after 3D.
+    drivers 4.33 and 5.55 send the same 8-dword vertices (X, Y, Z, 1/W, colour, specular + fog, U, V): on a VIA
+    board by secondary vertex DMA, 5.55 on a 440BX through the CPU's pseudo-DMA window (`VERTEX window` lines), and
+    5.55's OpenGL also by setup lists. A program loaded through WIMEMDATA goes in at once while its WIADDR start
+    waits in the FIFO, so a late start can find the next program half loaded. 1E74h bits 1 and 3 (busy; `REG_WBUSY`) read 0, or 4.33 waits for ever after 3D.
     `Reports\3D and Vulkan\Matrox WARP - can it be emulated 2026-12-27.md`. Matrox Mystique/Mystique 220,
     Millennium II, G100 and G200 option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; 2026-12-05):
     TRAP with ATYPE I/ZI/RPL/RSTR/BLK and TEXTURE_TRAP with I/ZI go to a compute lane (`vid_mga_gpu.c/.h`, kernel
