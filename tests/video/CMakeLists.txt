@@ -29,7 +29,9 @@ if(BUILD_TESTING)
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
         add_executable(neomagic_panel_tests vid_neomagic_panel_test.c ../../src/video/vid_dstn.c)
         add_executable(neomagic_timing_tests vid_neomagic_timing_test.c)
-        foreach(target neomagic_panel_tests neomagic_timing_tests)
+        # Beige: the C&T 65545/65548 BitBLT engine, built the same way.
+        add_executable(chips6554x_blt_tests vid_chips_6554x_blt_test.c)
+        foreach(target neomagic_panel_tests neomagic_timing_tests chips6554x_blt_tests)
             target_include_directories(${target} PRIVATE
                 ${PROJECT_SOURCE_DIR}/src/include
                 ${PROJECT_SOURCE_DIR}/src/cpu
@@ -42,6 +44,7 @@ if(BUILD_TESTING)
         endforeach()
         add_test(NAME Video.NeoMagicTiming COMMAND neomagic_timing_tests)
         add_test(NAME Video.NeoMagicPanel COMMAND neomagic_panel_tests)
+        add_test(NAME Video.Chips6554xBlt COMMAND chips6554x_blt_tests)
 
         add_executable(ega_secondary_tests vid_ega_secondary_test.c)
         target_include_directories(ega_secondary_tests PRIVATE
@@ -668,6 +671,26 @@ if(BUILD_TESTING)
     add_test(NAME Svga.Rgb528 COMMAND rgb528_tests)
     set_tests_properties(Svga.Rgb528 PROPERTIES TIMEOUT 120)
 
+
+    # The Chips & Technologies 82C450, 82C451 and 82C452 on both VGA cores: the CPU's packed
+    # chain 4 and the picture, which it leaves alone.
+    add_executable(chips45x_tests
+        vid_chips_45x_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+    )
+    target_include_directories(chips45x_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(chips45x_tests PRIVATE m)
+    endif()
+    add_test(NAME Chips45x COMMAND chips45x_tests)
+    add_test(NAME Chips45x.OldCore COMMAND chips45x_tests legacy)
+    set_tests_properties(Chips45x Chips45x.OldCore PROPERTIES TIMEOUT 120)
 
     # The same for the Chips & Technologies 65550, 65554, 69000 and 69030.
     add_executable(chips69000_tests

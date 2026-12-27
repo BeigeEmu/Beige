@@ -151,3 +151,31 @@ if(BUILD_TESTING)
     set_property(TARGET device_context_tests PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     add_test(NAME Device.Context COMMAND device_context_tests)
 endif()
+
+# The PS/2 mouse's reset command and its self-test (mouse_ps2.c, kbc_at_dev.c).
+if(BUILD_TESTING)
+    add_executable(mouse_ps2_reset_tests mouse_ps2_reset_test.c)
+    target_include_directories(mouse_ps2_reset_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Mouse.PS2Reset COMMAND mouse_ps2_reset_tests)
+endif()
+
+# The keyboard controller's delayed interrupts, D2h/D3h, and its answer for an
+# auxiliary port with nothing on it (kbc_at_ctrl.c).
+if(BUILD_TESTING)
+    add_executable(kbc_irq_tests kbc_irq_test.c ../../src/timer.c)
+    target_include_directories(kbc_irq_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_compile_options(kbc_irq_tests PRIVATE -O2 -ffunction-sections -fdata-sections)
+    target_link_options(kbc_irq_tests PRIVATE
+        $<$<PLATFORM_ID:Darwin>:-Wl,-dead_strip>
+        $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--gc-sections>
+    )
+    add_test(NAME Kbc.Irq COMMAND kbc_irq_tests)
+endif()

@@ -232,6 +232,33 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         return;
     }
 
+    /* Beige: the 82845's AGP bridge (datasheet Table 10): only the
+       registers below are writable; reserved ones (09h, 0Ch, 0F-17h,
+       18h, 28-3Dh, 3Fh, 41-4Fh, 60-FFh) ignore writes and read 0. */
+    if (dev->local == AGP_BRIDGE_INTEL_845) {
+        switch (addr) {
+            case 0x04:
+            case 0x05:
+            case 0x07:
+            case 0x0d:
+            case 0x19:
+            case 0x1a:
+            case 0x1b:
+            case 0x1c:
+            case 0x1d:
+            case 0x1f:
+            case 0x20 ... 0x27:
+            case 0x3c: /* INT_LINE: reserved in Table 10, but BIOS writes
+                          and reads it back for IRQ routing */
+            case 0x3e:
+            case 0x40:
+            case 0x50 ... 0x5f:
+                break;
+            default:
+                return;
+        }
+    }
+
     switch (addr) {
         case 0x00:
         case 0x01:
@@ -265,8 +292,10 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
         case 0x04:
             if (AGP_BRIDGE_INTEL(dev->local)) {
                 /* Beige: the 440GX's PCICMD1 is the 440BX's (82443GX datasheet). */
-                if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX) ||
-                    (dev->local == AGP_BRIDGE_INTEL_I815) || (dev->local == AGP_BRIDGE_INTEL_845))
+                if (dev->local == AGP_BRIDGE_INTEL_845)
+                    val &= 0x07; /* Beige: 82845 datasheet 3.6.3, IOE/MSE/BME alone */
+                else if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX) ||
+                         (dev->local == AGP_BRIDGE_INTEL_I815))
                     val &= 0x1f;
             } else if (dev->local == AGP_BRIDGE_ALI_M5243)
                 val |= 0x02;
@@ -300,6 +329,8 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 dev->regs[addr] &= ~(val & 0xf8);
             else if (dev->local == AGP_BRIDGE_ALI_M5247)
                 dev->regs[addr] &= ~(val & 0xc0);
+            else if (dev->local == AGP_BRIDGE_INTEL_845)
+                dev->regs[addr] &= ~(val & 0x40); /* Beige: PCISTS1 SSE1, R/WC (3.6.4) */
             return;
 
         case 0x0c:
@@ -318,6 +349,12 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 val &= 0xf8;
             break;
 
+        case 0x1b:
+            /* Beige: the 82845's SMLT1 counter is bits 7:3 (3.6.13). */
+            if (dev->local == AGP_BRIDGE_INTEL_845)
+                val &= 0xf8;
+            break;
+
         case 0x19:
             /* Set our bus number. */
             pci_bridge_log("PCI Bridge %d: remapping from bus %02X to %02X\n", dev->bus_index, dev->regs[addr], val);
@@ -330,6 +367,8 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                     dev->regs[addr] &= ~(val & 0xf1);
                 else if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX))
                     dev->regs[addr] &= ~(val & 0xf0);
+                else if (dev->local == AGP_BRIDGE_INTEL_845)
+                    dev->regs[addr] &= ~(val & 0xb0); /* Beige: SSTS1 bits 15, 13, 12 R/WC (3.6.16) */
             } else if (AGP_BRIDGE_ALI(dev->local))
                 dev->regs[addr] &= ~(val & 0xf0);
             return;
@@ -383,6 +422,8 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                    (fast back-to-back) is hardwired to 1 (82443BX/GX datasheets, BCTRL). */
                 if ((dev->local == AGP_BRIDGE_INTEL_440BX) || (dev->local == AGP_BRIDGE_INTEL_440GX))
                     val = (val & 0x0d) | 0x80;
+                else if (dev->local == AGP_BRIDGE_INTEL_845)
+                    val &= 0x0d; /* Beige: BCTRL1 VGA_EN1/ISA_EN/PER_EN (3.6.21) */
                 else
                     val &= 0x0f;
             } else if (dev->local == PCI_BRIDGE_DEC_21150)
@@ -404,7 +445,9 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             break;
 
         case 0x40:
-            if (dev->local == PCI_BRIDGE_DEC_21150)
+            if (dev->local == AGP_BRIDGE_INTEL_845)
+                val &= 0x01; /* Beige: ERRCMD1 SERTA alone (3.6.22) */
+            else if (dev->local == PCI_BRIDGE_DEC_21150)
                 val &= 0x32;
             else if (dev->local == PCI_BRIDGE_DEC_21152)
                 val &= 0x12;
@@ -427,6 +470,18 @@ pci_bridge_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
             if ((dev->local == PCI_BRIDGE_DEC_21150) || 
                 (dev->local == PCI_BRIDGE_DEC_21152))
                 val &= 0x03;
+            break;
+
+        case 0x50 ... 0x5f:
+            /* Beige: the 82845's DWTC/DRTC (3.6.23/24) hold bits 40:0 of
+               each 64-bit register; the rest is reserved. The thermal
+               management itself does nothing here. */
+            if (dev->local == AGP_BRIDGE_INTEL_845) {
+                if ((addr == 0x55) || (addr == 0x5d))
+                    val &= 0x01;
+                else if ((addr == 0x56) || (addr == 0x57) || (addr == 0x5e) || (addr == 0x5f))
+                    return;
+            }
             break;
 
         case 0x64:

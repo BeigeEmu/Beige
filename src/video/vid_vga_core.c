@@ -518,7 +518,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     if (c->ext.mem_org)
         a = org_maddr(svga, c->ext.mem_org, ma);
     else if (!IS_EGA(c) && ((svga->crtc[0x14] & 0x40) || c->ext.col8 || c->ext.dword)) {
-        if ((c->flags & VGACORE_PACKED_C4) || c->ext.packed)
+        if ((c->flags & VGACORE_PACKED_C4) || (c->ext.packed == 1))
             a = ma; /* as chain 4 stores it: chain4_offset() */
         else {
             a = (ma << 2) | ((ma >> 12) & 3);

@@ -45,6 +45,10 @@
 #define BIOS_PC5086_PATH "roms/machines/pc5086/c000.bin"
 #define BIOS_PC5286_PATH "roms/machines/pc5286/c000.bin"
 
+/* 256 colours: a line of more dots than this is an extended mode's, at two dots a pixel (the
+   BIOSes have 1280). VGA modes have 640, and up to 800 when a program sets its own. */
+#define CHIPS_45X_VGA_DOTS 800
+
 enum {
     CHIPS_82C450 = 0,
     CHIPS_82C451,
@@ -344,12 +348,11 @@ chips_45x_update_mapping(chips_45x_t *chips)
         }
     }
 
+    /* The CPU's side alone: the picture stays as it is. */
     if (svga->packed_chain4 != packed) {
         svga->packed_chain4 = packed;
         svga->fast          = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) &&
                               ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only);
-        svga->fullchange    = svga->monitor->mon_changeframecount;
-        svga_recalctimings(svga);
     }
 }
 
@@ -612,7 +615,7 @@ chips_45x_hwcursor_draw(svga_t *svga, int displine)
     }
 }
 
-static int chips_core_maps(chips_45x_t *chips);
+static void chips_core_maps(chips_45x_t *chips);
 
 static void
 chips_45x_xr_write(chips_45x_t *chips, uint8_t val)
@@ -658,7 +661,7 @@ chips_45x_xr_write(chips_45x_t *chips, uint8_t val)
     if (chips->core && (idx != 0x14) && (idx != 0x7e)) {
         if (old == val)
             return;
-        if ((idx == 0x10) || (idx == 0x11)) { /* a bank: nothing on the screen changes */
+        if ((idx == 0x0b) || (idx == 0x10) || (idx == 0x11)) { /* the CPU's maps: nothing on the screen changes */
             chips_core_maps(chips);
             return;
         }
@@ -1296,12 +1299,17 @@ chips_45x_recalctimings(svga_t *svga)
 
     svga->interlace = graphics && (chips->xr[0x28] & 0x20);
 
+    /* Doubleword mode is CR14's alone: the packed chain 4 is only the CPU's. */
+    svga->force_dword_mode = !!(svga->crtc[0x14] & 0x40);
+
     /*
        The extended 256-color modes keep the VGA timing of two dot clocks per
-       pixel but run a byte-mode CRTC over packed memory; render them at their
-       real width.
+       pixel: 640 pixels are 1280 dots. Render them at their real width. The
+       packed chain 4 (XR0B bit 2, the 82C451's XR04 bit 2) doesn't tell them
+       apart: it is the CPU's side, and the Windows 3.1 driver of the 82C452
+       turns it off and on while it draws.
     */
-    if (svga->packed_chain4 && (svga->render == svga_render_8bpp_lowres)) {
+    if ((svga->hdisp > CHIPS_45X_VGA_DOTS) && (svga->render == svga_render_8bpp_lowres)) {
         svga->render = svga_render_8bpp_highres;
         svga->hdisp >>= 1;
         svga->dots_per_clock >>= 1;
@@ -1354,11 +1362,13 @@ chips_core_set_banks(chips_45x_t *chips)
     }
 }
 
-/* The CPU's maps: 1 for packed chain 4. */
-static int
+/* The CPU's maps, and its packed chain 4. None of it reaches the picture. */
+static void
 chips_core_maps(chips_45x_t *chips)
 {
-    const uint8_t *xr = chips->xr;
+    svga_t        *svga = &chips->svga;
+    vgacore_t     *c    = (vgacore_t *) svga->vgacore;
+    const uint8_t *xr   = chips->xr;
     int            packed;
 
     chips->dual_map = 0;
@@ -1380,7 +1390,11 @@ chips_core_maps(chips_45x_t *chips)
         chips->dual_map = !!(xr[0x0b] & 0x02);
     }
     chips_core_set_banks(chips);
-    return packed;
+    packed <<= 1; /* the CPU's alone */
+    if (c->ext.packed != packed) {
+        c->ext.packed = packed;
+        vgacore_path_changed(svga);
+    }
 }
 
 static double
@@ -1556,12 +1570,8 @@ chips_core_timing(svga_t *svga)
     const int      gfx   = svga->gdcreg[6] & 0x01;
     const int      alt   = chips_core_alt(chips);
     const int      hires = (emu == EMU_CGA) && ((chips->cga_mode & 0x12) == 0x12); /* 640x200 */
-    const int      packed = chips_core_maps(chips); /* the CPU's */
 
-    if (packed)
-        c->flags |= VGACORE_PACKED_C4;
-    else
-        c->flags &= ~VGACORE_PACKED_C4;
+    chips_core_maps(chips);
 
     /* Addresses past 64 K a plane. */
     c->ext.ma_mask = ((chips->type != CHIPS_82C451) && (xr[0x04] & 0x04)) ? 0xffffffff : 0xffff;
@@ -1601,8 +1611,9 @@ chips_core_timing(svga_t *svga)
 
     c->ext.ilace = (gfx || (svga->attrregs[0x10] & 0x01)) && (xr[0x28] & 0x20);
 
-    /* The extended 256-colour modes: a fast clock and two dots a pixel. */
-    if (packed && (svga->gdcreg[5] & 0x40) && !(svga->seqregs[1] & 0x08))
+    /* The extended 256-colour modes: a fast clock and two dots a pixel, 1280 for 640. Not told by the
+       packed chain 4, which is the CPU's: the 82C452's Windows driver turns it off and on while it draws. */
+    if (gfx && (svga->gdcreg[5] & 0x40) && !(svga->seqregs[1] & 0x08) && ((c->hdispend * c->dots) > CHIPS_45X_VGA_DOTS))
         c->ext.half_dots = 1;
 }
 

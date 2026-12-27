@@ -90,6 +90,10 @@ kbc_at_picint_common(uint16_t mask, int level, int set, uint8_t *irq_state)
    buffer before a command the host issues right after the enabling one. */
 #define AUX_ENABLE_DELAY   10
 
+/* With no auxiliary device to clock a byte out, the controller waits 15 ms
+   before it gives up and reports the timeout (in 100 us polls). */
+#define AUX_TIMEOUT_DELAY  150
+
 enum {
     STATE_RESET = 0,       /* KBC reset state, only accepts command AA. */
     STATE_KBC_DELAY_OUT,   /* KBC is sending one single byte. */
@@ -130,6 +134,7 @@ typedef struct atkbc_t {
     uint8_t irq_state;
     uint8_t do_irq;
     uint8_t aux_delay;
+    uint8_t reply_delay;
     uint8_t is_asic;
     uint8_t is_green;
     uint8_t kblock_switch;
@@ -463,6 +468,7 @@ kbc_delay_to_ob(atkbc_t *dev, uint8_t val, uint8_t channel, uint8_t stat_hi)
     dev->channel = channel;
     dev->stat_hi = stat_hi;
     dev->pending = 1;
+    dev->reply_delay = 0;
     dev->state = STATE_KBC_DELAY_OUT;
 
     if (dev->is_asic && (channel == 0) && (dev->status & STAT_OFULL)) {
@@ -810,6 +816,10 @@ kbc_at_poll_ps2(atkbc_t *dev)
                 dev->state = STATE_MAIN_AUX;
             break;
         case STATE_KBC_DELAY_OUT:
+            if (dev->reply_delay > 0) {
+                dev->reply_delay--;
+                break;
+            }
             /* Keyboard controller command want to output a single byte. */
             kbc_at_log("ATkbc: %02X coming from channel %i with high status %02X\n", dev->val, dev->channel, dev->stat_hi);
             kbc_send_to_ob(dev, dev->val, dev->channel, dev->stat_hi);
@@ -2791,8 +2801,10 @@ kbc_at_process_cmd(void *priv)
                         dev->ports[1]->wantcmd = 1;
                         dev->ports[1]->dat = dev->ib;
                         dev->state         = STATE_SEND_AUX;
-                    } else
+                    } else {
                         kbc_delay_to_ob(dev, 0xfe, 2, 0x40);
+                        dev->reply_delay = AUX_TIMEOUT_DELAY;
+                    }
                 }
                 break;
         }
