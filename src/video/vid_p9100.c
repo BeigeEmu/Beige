@@ -980,8 +980,11 @@ p9100_in(uint16_t addr, void *priv)
             }
             break;
 
-        case 0x3c6:
         case 0x3c7:
+            /* The VGA's DAC state (0 after a write index, 3 after a read one), not the RAMDAC's address. Inferred from the
+               boards' BIOSes, whose save state call (INT 10h, 1C01h) takes bit 0 of it for the mode. */
+            return svga->dac_status;
+        case 0x3c6:
         case 0x3c8:
         case 0x3c9:
             return ibm_rgb528_ramdac_in(addr, 0, svga->ramdac, svga);
