@@ -113,6 +113,7 @@ savage_core_timing(svga_t *svga)
     vgacore_t     *c    = (vgacore_t *) svga->vgacore;
     const uint8_t *cr   = svga->crtc;
     const int      vmul = (cr[0x17] & 0x04) ? 2 : 1;
+    const int      x2   = (cr[0x43] & 0x80) ? 2 : 1;
     const int      enh  = savage_core_enh(dev);
     const int      bpp  = dev->core_bpp;
     int            pix_w;
@@ -144,6 +145,18 @@ savage_core_timing(svga_t *svga)
     c->hsync_start += ((cr[0x5f] >> 6) & 0x03) << 9;
     c->hblank_end      = (c->hblank_end & 0x3f) | ((cr[0x5d] & 0x08) << 3);
     c->hblank_end_mask = 0x7f;
+    /* CR43 bit 7 doubles the horizontal counts in every mode, as on the other S3s: a character clock of 16
+       dots, here two characters of 8 (not ext.hmul: the stream's window below is in pixels whatever it says). */
+    if (x2 > 1) {
+        c->htotal *= x2;
+        c->hdispend *= x2;
+        c->hblank_start *= x2;
+        c->hblank_end *= x2;
+        c->hblank_end_mask = ((c->hblank_end_mask + 1) * x2) - 1;
+        c->hsync_start *= x2;
+        c->hsync_end *= x2;
+        c->skew *= x2;
+    }
     if (cr[0x5e] & 0x01)
         c->vtotal += 0x400 * vmul;
     if (cr[0x5e] & 0x02)
@@ -260,8 +273,8 @@ savage_core_timing(svga_t *svga)
        CR01) and end the vertical blank with CR16 = 0; the raster keeps every display line and
        character. */
     c->ext.spare_disp = 1;
-    if (c->hblank_start == (c->hdispend - 1))
-        c->hblank_start++;
+    if (c->hblank_start == (c->hdispend - x2))
+        c->hblank_start += x2;
 
     if ((cr[0x33] & 0x20) || (enh && (cr[0x67] & 0x0c))) {
         /* CR33 bit 5 (and the streams processor): blanking is the display enable's inverse, no

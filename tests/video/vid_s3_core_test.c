@@ -1527,6 +1527,22 @@ test_cursor(void)
         set_dac(8);
     }
 
+    /* 32 bits a pixel on the 864 and 868: X counts the pixel bus's transfers, two a pixel (the
+       Trios count pixels). */
+    if (((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868) || (s3->chip >= S3_TRIO32)) && set_dac(32)) {
+        const int two = (s3->chip < S3_TRIO32) ? 2 : 1;
+
+        put_cursor(base, 0, 1);
+        set_timing(80, 160, 0);
+        cursor_colours(0x123456, 0xfedcba);
+        cursor_pos(50 * two, 5, 0, 0, base);
+        crtc(0x45, 0x01);
+        run_frames(2);
+        check_cursor("32 bpp cursor", 32, 4, 1280, 50, 5, 0, 0, 0, 0x123456, 0xfedcba, base, 0, 1);
+        crtc(0x45, 0x00);
+        set_dac(8);
+    }
+
     /* The 928 and 80x count X in the pixel bus's bytes and stretch a pattern bit over 2 of them
        with CR45 bit 2, for 16 bits a pixel (a byte a dot, two a pixel). */
     if ((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805) && (s3->chip != S3_86C928PCI) && set_dac(16)) {
@@ -1867,12 +1883,12 @@ test_ext(void)
         run_frames(1);
     }
 
-    /* CR5D bit 3: the Trios' blanking end bit 6; the 864/868/964/968's EHB+64 (blanking held 8
-       characters past its end's match, 4 with CR43 bit 7); nothing before. A line of 80
+    /* CR5D bit 3: the Trios' blanking end bit 6; the 864/868/964/968's EHB+64 (blanking held 64
+       DCLKs, 8 character clocks, past its end's match, 4 with CR43 bit 7); nothing before. A line of 80
        characters, 40 shown, blanking from 41 to 50: 30 characters of border before the next
        line's display. */
     if (s3->chip >= S3_86C928) {
-        const int ehb   = (s3->chip >= S3_TRIO32) ? 0 : ((s3->chip >= S3_VISION964) ? 8 : 0);
+        const int ehb   = (s3->chip >= S3_TRIO32) ? 0 : ((s3->chip >= S3_VISION964) ? (8 * c->ext.hmul) : 0); /* as shown */
         int       h0, n0;
 
         crtc(0x11, 0);
@@ -1899,10 +1915,10 @@ test_ext(void)
             if (ehb && !mux_board()) {
                 crtc(0x43, crtc_in(0x43) | 0x80);
                 run_frames(1);
-                CHECK(c->ext.hblank_more == 4, "CR5D bit 3 with CR43 bit 7: hblank_more %d", c->ext.hblank_more);
+                CHECK(c->ext.hblank_more == 8, "CR5D bit 3 with CR43 bit 7: hblank_more %d", c->ext.hblank_more);
                 crtc(0x33, 0x20); /* the border select has no part in it */
                 run_frames(1);
-                CHECK(c->ext.hblank_more == 4, "CR5D bit 3 with CR43 bit 7 and CR33 bit 5: hblank_more %d", c->ext.hblank_more);
+                CHECK(c->ext.hblank_more == 8, "CR5D bit 3 with CR43 bit 7 and CR33 bit 5: hblank_more %d", c->ext.hblank_more);
                 crtc(0x33, 0x00);
                 crtc(0x43, crtc_in(0x43) & ~0x80);
             }
@@ -2936,6 +2952,203 @@ test_io_map(void)
     IO_MISC(misc);
 }
 
+/* The horizontal counts of a line of 100 x n characters, 80 x n shown, written halved with CR43 bit 7. */
+static void
+x2_counts(int n, int dbl)
+{
+    const int k  = dbl ? 2 : 1;
+    const int ht = 100 * n / k - 5;
+    const int hd = 80 * n / k - 1;
+    const int bs = 82 * n / k;
+    const int be = bs + 16 / k;
+    const int hs = 84 * n / k;
+
+    crtc(0x11, 0);
+    crtc(0x00, ht & 0xff);
+    crtc(0x01, hd & 0xff);
+    crtc(0x02, bs & 0xff);
+    crtc(0x03, 0x80 | (be & 0x1f));
+    crtc(0x04, hs & 0xff);
+    crtc(0x05, ((be & 0x20) << 2) | ((hs + 8 / k) & 0x1f));
+    crtc(0x5d, ((ht >> 8) & 1) | ((hd >> 7) & 2) | ((bs >> 6) & 4) | ((hs >> 4) & 0x10));
+    crtc(0x11, 4);
+    crtc(0x43, (crtc_in(0x43) & 0x7f) | (dbl << 7));
+}
+
+/* The same line at half the dot clock (SR01 bit 3): half as many characters. */
+static void
+x2_low(int dbl)
+{
+    const int k = dbl ? 4 : 2;
+
+    crtc(0x11, 0);
+    crtc(0x00, 100 / k - 5);
+    crtc(0x01, 80 / k - 1);
+    crtc(0x02, 80 / k);
+    crtc(0x03, 0x80 | ((96 / k) & 0x1f));
+    crtc(0x04, 84 / k);
+    crtc(0x05, ((96 / k) & 0x20) << 2);
+    crtc(0x11, 4);
+}
+
+/* CR43 bit 7 doubles the horizontal counts in every mode, with CR33 bit 5 (no border) and with the streams processor
+   too: the raster and the picture are those of the plain mode with counts twice as large. */
+static void
+test_double(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+    char       what[96];
+
+    if (s3->chip < S3_86C928)
+        return;
+#define LINE    ((double) c->char_ticks * (double) c->htotal + (double) c->line_extra)
+#define OLDLINE ((double) twin->svga.dispontime + (double) twin->svga.dispofftime)
+    for (int b = 0; b < 2; b++) {
+        /* The enhanced modes. The 928 with a Bt485 has ELSA's modes of its own (test_vga_port()). */
+        for (unsigned f = 0; f < sizeof(fmts) / sizeof(fmts[0]); f++) {
+            const int bpp = fmts[f].bpp;
+            const int n   = (mux_board() || (bpp == 8) || ((s3->ramdac_type == BUILT_IN) && (bpp == 32))) ? 1 : ((fmts[f].bytes == 4) ? 2 : fmts[f].bytes);
+            double    line = 0.0;
+            int       w    = 0;
+            int       wo   = 0; /* the old code's */
+            int       ok   = 1;
+
+            if (s3->ramdac_type == BT48X && (s3->chip == S3_86C928))
+                break;
+            for (int dbl = 0; dbl < 2; dbl++) {
+                BOTH(enh_on(); ok = set_dac(bpp));
+                if (!ok)
+                    break;
+                snprintf(what, sizeof(what), "%d bpp, CR33 = %02x, CR43 bit 7 = %d", bpp, b << 5, dbl);
+                BOTH(set_timing(40, 160, 0); x2_counts(n, dbl); crtc(0x33, b << 5));
+                run_frames(2);
+                if (!dbl) {
+                    line = LINE;
+                    w    = c->act_w;
+                    /* (The 928PCI's old table is twice as wide at 24 bpp with the AV9194.) */
+                    wo   = ((s3->chip == S3_86C928PCI) && (bpp == 24)) ? twin->svga.hdisp : w;
+                }
+                CHECK(c->act_w == w, "%s: %d wide, not %d", what, c->act_w, w);
+                CHECK(fabs(LINE - line) <= (line * 0.002), "%s: line period %.3f of the plain mode's", what, LINE / line);
+                if (dbl) {
+                    CHECK(twin->svga.hdisp == wo, "%s: the old code %d wide, not %d", what, twin->svga.hdisp, wo);
+                    CHECK(fabs(OLDLINE - line) <= (line * 0.002), "%s: the old code's line period is %.3f of the plain mode's", what, OLDLINE / line);
+                }
+                picture(bpp, fmts[f].bytes, 0, 1280, w > 1280 / fmts[f].bytes ? 1280 / fmts[f].bytes : w, 64, what);
+            }
+        }
+        BOTH(enh_on(); set_dac(8));
+        if (s3->ramdac_type == BT48X)
+            BOTH(dac_rs(9, 0x12); dac_rs(8, 0x00)); /* the VGA port */
+        BOTH(aout_w(0x4ae8, 0x0000); crtc(0x33, b << 5));
+        /* The VGA's own modes: 256 colours at two dots a pixel (as mode 13h), 16 colours, those at half the dot clock
+           (SR01 bit 3), and text at 8 and 9 dots. A character clock is 16, 16, 32, 16 and 18 dots. */
+        for (int m = 0; m < 5; m++) {
+            static const char *const name[5] = { "256 colours", "16 colours", "16 colours, SR01 bit 3", "text, 8 dots", "text, 9 dots" };
+            const int                div     = (m == 2) ? 2 : 1;
+            const int                dots    = ((m == 4) && !b) ? 9 : 8;
+            const int                w       = 80 * dots;
+            uint32_t                *ref     = malloc((size_t) w * 64 * 4);
+            double                   line    = 0.0;
+
+            for (int dbl = 0; dbl < 2; dbl++) {
+                int bad = 0;
+
+                snprintf(what, sizeof(what), "%s, CR33 = %02x, CR43 = %02x", name[m], b << 5, dbl << 7);
+                BOTH(set_timing(40, 40 / div, 0); x2_counts(1, dbl));
+                if (div == 2)
+                    BOTH(x2_low(dbl));
+                BOTH(crtc(0x3a, 0x00));
+                BOTH(crtc(0x31, 0x00));
+                BOTH(seq(1, ((m == 4) ? 0x00 : 0x01) | ((m == 2) ? 0x08 : 0x00)));
+                BOTH(gdc(5, (m == 0) ? 0x40 : ((m >= 3) ? 0x10 : 0x00)));
+                BOTH(gdc(6, (m >= 3) ? 0x0e : 0x05));
+                BOTH(attr(0x10, (m == 0) ? 0x41 : ((m >= 3) ? 0x00 : 0x01)));
+                BOTH(crtc(0x09, (m >= 3) ? 0x4f : 0x40));
+                BOTH(crtc(0x14, (m == 0) ? 0x40 : 0x00));
+                BOTH(crtc(0x17, (m >= 3) ? 0xa3 : 0xe3));
+                BOTH(crtc(0x0a, 0x20));
+                run_frames(2);
+                CHECK(c->act_w == w, "%s: %d wide, not %d", what, c->act_w, w);
+                CHECK(twin->svga.hdisp == w, "%s: the old code %d wide, not %d", what, twin->svga.hdisp, w);
+                if (!dbl)
+                    line = LINE;
+                CHECK(fabs(LINE - line) <= (line * 0.002), "%s: line period %.0f, not %.0f", what, LINE, line);
+                /* (The old code times CR33 bit 5's characters of 8 dots as 9 when SR01 bit 0 is clear.) */
+                CHECK(fabs(OLDLINE - line * ((b && (m == 4)) ? 1.125 : 1.0)) <= (line * 0.002), "%s: the old code's line period is %.3f of it", what, OLDLINE / line);
+                for (int y = 0; y < 64; y++)
+                    for (int x = 0; x < w; x++) {
+                        if (!dbl)
+                            ref[y * w + x] = pixel(x, y);
+                        else if ((pixel(x, y) != ref[y * w + x]) && !bad++)
+                            CHECK(0, "%s at %d,%d: %06x not %06x", what, x, y, pixel(x, y), ref[y * w + x]);
+                    }
+                checks++;
+            }
+            free(ref);
+        }
+        BOTH(seq(1, 0x01); gdc(5, 0x40); gdc(6, 0x05); attr(0x10, 0x41); crtc(0x0a, 0x00));
+        BOTH(set_dac(8));
+        /* The streams processor: the window's size stays its own, the raster doubles. */
+        if (s3->chip >= S3_TRIO64V) {
+            double line = 0.0;
+
+            for (int dbl = 0; dbl < 2; dbl++) {
+                snprintf(what, sizeof(what), "streams, CR33 = %02x, CR43 bit 7 = %d", b << 5, dbl);
+                BOTH(enh_on(); set_dac(32); set_timing(40, 80, 0); x2_counts(1, dbl); crtc(0x33, b << 5); crtc(0x67, 0xd0 | 0x0c);
+                     streams_w(0x8180, 7u << 24); streams_w(0x81c0, 0x100000); streams_w(0x81c8, 2560); streams_w(0x81cc, 0);
+                     streams_w(0x81f0, (1u << 16) | 1u); streams_w(0x81f4, ((640u - 1) << 16) | 64u); streams_w(0x81a0, 0);
+                     streams_w(0x81f8, (0x7ffu << 16) | 0x7ffu); streams_w(0x81fc, 0));
+                run_frames(2);
+                if (!dbl)
+                    line = LINE;
+                CHECK((c->act_w == 640) && (twin->svga.hdisp == 640), "%s: %d wide, the old code %d", what, c->act_w, twin->svga.hdisp);
+                CHECK(fabs(LINE - line) <= (line * 0.002), "%s: line period %.3f of the plain mode's", what, LINE / line);
+                CHECK(fabs(OLDLINE - line) <= (line * 0.002), "%s: the old code's line period is %.3f of the plain mode's", what, OLDLINE / line);
+                picture(32, 4, 0x100000, 2560, 640, 64, what);
+            }
+            BOTH(crtc(0x67, 0x00); set_dac(8));
+        }
+    }
+    BOTH(crtc(0x33, 0x00); crtc(0x43, crtc_in(0x43) & ~0x80); enh_on(); set_dac(8));
+    /* The Vision868's BIOSes give 110h (16 bpp) and 112h (32 bpp, CR43 bit 7) the same counts, and 112h twice the clock:
+       60 Hz both. So at the same clock 112h's line takes twice as long. */
+    if (s3->chip == S3_VISION868) {
+        double line;
+
+        BOTH(set_dac(16); set_timing(40, 160, 0); x2_counts(2, 0));
+        run_frames(1);
+        line = LINE;
+        CHECK((c->act_w == 640) && (twin->svga.hdisp == 640), "868, 110h: %d wide, the old code %d", c->act_w, twin->svga.hdisp);
+        BOTH(set_dac(32); crtc(0x43, crtc_in(0x43) | 0x80));
+        run_frames(1);
+        CHECK((c->act_w == 640) && (twin->svga.hdisp == 640), "868, 112h: %d wide, the old code %d", c->act_w, twin->svga.hdisp);
+        CHECK(fabs(LINE - line * 2.0) <= (line * 0.002), "868, 112h: line period %.3f of 110h's", LINE / line);
+        CHECK(fabs(OLDLINE - line * 2.0) <= (line * 0.002), "868, 112h: the old code's line period is %.3f of 110h's", OLDLINE / line);
+        /* Windows' 32 bpp modes: more than 512 characters of 8 a line once doubled, 1056 and 1272 pixels in time. */
+        for (int m = 0; m < 2; m++) {
+            const int ht = m ? 318 : 264;
+            const int hd = m ? 256 : 200;
+
+            BOTH(crtc(0x43, crtc_in(0x43) & ~0x80); crtc(0x11, 0x00); crtc(0x00, (ht - 5) & 0xff); crtc(0x01, hd - 1);
+                 crtc(0x02, hd & 0xff); crtc(0x5d, m ? 0x75 : 0x01));
+            run_frames(1);
+            line = LINE;
+            BOTH(crtc(0x43, crtc_in(0x43) | 0x80));
+            run_frames(1);
+            CHECK(c->act_w == (hd * 4), "868, %dx32: %d wide", hd * 4, c->act_w);
+            CHECK(fabs(LINE - line * 2.0) <= (line * 0.002), "868, %dx32: line period %.3f of the undoubled one", hd * 4, LINE / line);
+            CHECK(fabs(OLDLINE - LINE) <= (line * 0.002), "868, %dx32: the old code's line period is %.3f of the core's", hd * 4, OLDLINE / LINE);
+        }
+        BOTH(crtc(0x5d, 0x00); set_timing(40, 80, 0));
+        BOTH(crtc(0x43, crtc_in(0x43) & ~0x80); set_dac(8));
+    }
+#undef LINE
+#undef OLDLINE
+    BOTH(enh_on(); set_timing(40, 40, 0));
+    run_frames(1);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2991,6 +3204,7 @@ main(int argc, char **argv)
             test_dual_edge();
             test_crtc();
             test_ext();
+            test_double();
             test_vga_port();
             test_cursor();
             test_dac_cursor();
