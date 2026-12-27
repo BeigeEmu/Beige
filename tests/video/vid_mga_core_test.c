@@ -42,6 +42,7 @@ typedef athena_t mystique_t;
 #    include "../../src/video/vid_mga.c"
 #endif
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 /* ---- Beige services ---------------------------------------------------- */
 
@@ -2220,8 +2221,8 @@ test_athena_dac_state(void)
         CHECK(in(0x3c8) == idx, "3C8h is %02x after the write index %02x", in(0x3c8), idx);
         BOTH(out(0x3c7, idx));
         CHECK(in(0x3c7) == 3, "3C7h is %02x after the read index %02x", in(0x3c7), idx);
-        if (!has_3020()) { /* the TVP3020 has the VGA core's own index, which isn't kept one further on */
-            CHECK(in(0x3c8) == ((idx + 1) & 0xff), "3C8h is %02x after the read index %02x", in(0x3c8), idx);
+        CHECK(in(0x3c8) == ((idx + 1) & 0xff), "3C8h is %02x after the read index %02x", in(0x3c8), idx);
+        if (!has_3020()) {
             CHECK(ar(0x3c0c, 1) == ((idx + 1) & 0xff), "RS 0011 is %02x after the read index %02x", ar(0x3c0c, 1), idx);
         }
     }
@@ -2654,8 +2655,10 @@ test_athena(const card_t *d)
     use(card0);
     CHECK(card0->core == !legacy, "which core");
     test_athena_memory();
-    if (has_vga())
+    if (has_vga()) {
+        BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
         test_athena_dac_state();
+    }
     if (!legacy) {
         fill_vram();
         test_athena_modes();
@@ -2800,6 +2803,7 @@ main(int argc, char **argv)
         CHECK(card0->core == !legacy, "which core");
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
         test_memory();
         if (!mga_is_athena(v))
             test_yuv();

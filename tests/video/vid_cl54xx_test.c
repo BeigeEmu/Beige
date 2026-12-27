@@ -17,6 +17,7 @@
 #include <beige/beige.h>
 #include <beige/machine.h>
 #include "../../src/video/vid_cl54xx.c"
+#include "vid_dac_ports.h"
 
 static monitor_t test_monitor;
 monitor_t       *video_monitor_pending = &test_monitor;
@@ -1888,6 +1889,7 @@ main(int argc, char **argv)
         n_mappings = 0;
         start_card(&cards[i], legacy);
         CHECK(cl->core == !legacy, "which core");
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_linear();
         test_linear_mmio();
         if (cl->core) {

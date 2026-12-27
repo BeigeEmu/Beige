@@ -253,6 +253,7 @@ void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 /* Which ports each card has installed (counted per port, as io.c's list would hold them). */
 #include "vid_io_count.h"
+#include "vid_dac_ports.h"
 #define MAX_IO 16
 static void   *io_owner[MAX_IO];
 static uint8_t io_installed[MAX_IO][0x400];
@@ -1429,6 +1430,11 @@ test_io_map(const device_t *dev, const char *name)
     PARADISE_OUT(c)(0x3b5, old, c);
 #undef IO_CMD
 #undef IO_MISC
+#define DAC_OUT(p, v) PARADISE_OUT(c)((p), (v), c)
+#define DAC_IN(p)     PARADISE_IN(c)((p), c)
+    DAC_PORTS_TEST(DAC_OUT, DAC_IN, CHECK, 0);
+#undef DAC_OUT
+#undef DAC_IN
     card = NULL;
     paradise_close(c);
 }
@@ -1465,6 +1471,7 @@ main(int argc, char **argv)
         /* PR11 bits 7-4 latch the straps: open pins read 1; on the local bus the BIOS expects bit 7 low. */
         if (!legacy)
             CHECK((main3->svga.crtc[0x2a] & 0xf0) == ((cards[i].dev->flags & DEVICE_VLB) ? 0x70 : 0xf0), "PR11 %02X", main3->svga.crtc[0x2a]);
+        BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
         test_ports();
         test_dac();
         test_clock();

@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "../../src/video/vid_et4000w32.c"
+#include "vid_dac_ports.h"
 
 static monitor_t test_monitor;
 monitor_t       *video_monitor_pending = &test_monitor;
@@ -852,6 +853,8 @@ main(int argc, char **argv)
     for (unsigned i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         start_card(cards[i].type, cards[i].pci);
         CHECK(et->core == !vga_legacy_core, "which core");
+        crtc(0x31, sv->crtc[0x31] & ~0x40); /* RS2 low: the palette */
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_accelerator();
         if (et->rev < ET4000W32P_REVB)
             test_implicit();

@@ -30,6 +30,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_verite.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 /* ---- the RISC: a stand-in ------------------------------------------------ */
 
@@ -1583,6 +1584,7 @@ main(int argc, char **argv)
         CHECK(main3->on_core == !legacy, "which core");
         if (twin)
             CHECK(!twin->on_core, "the twin is on the old code");
+        BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
         test_native();
         fill_vram(1);
         test_pll();

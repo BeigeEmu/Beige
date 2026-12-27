@@ -23,6 +23,7 @@
 #include "../../src/video/nv/nv3/nv3_vga_core.c"
 #include "../../src/video/nv/nv3/subsystems/nv3_pramdac.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 static int blits;
 
@@ -788,6 +789,7 @@ main(int argc, char **argv)
 
     for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         start_card(&cards[i]);
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_regs();
         test_modes();
         test_blank();
