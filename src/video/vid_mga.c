@@ -201,6 +201,7 @@
 #define REG_WIMEMADDR    0x1e68
 #define REG_WCODEADDR    0x1e6c
 #define REG_WMISC        0x1e70
+#define REG_WBUSY        0x1e74 /* Beige: no known name */
 #define REG_WIMEMDATA    0x2000
 #define REG_BESA1ORG     0x3d00
 #define REG_BESA1CORG    0x3d10
@@ -2067,6 +2068,137 @@ mystique_g200_org_undo(mystique_t *mystique)
     mystique->g200.org_applied = 0;
 }
 
+/* Beige: BEIGE_MGA_WARP_LOG=<file> writes down what a guest gives the G200's WARP engine:
+   the drawing registers as they are written, each start of a program and the vertices sent
+   to it. Every different program is saved beside it as <file>.<n>.bin (2 KB from its start,
+   the instruction memory's size). BEIGE_MGA_WARP_LOG_MAX is the most lines to write
+   (default 400000). Off, it costs one test per register write. */
+static FILE *mystique_warp_log_f    = NULL;
+static int   mystique_warp_log_on   = -1;
+static int   mystique_warp_log_left = 0;
+
+static int
+mystique_warp_log_enabled(void)
+{
+    if (mystique_warp_log_on < 0) {
+        const char *name = getenv("BEIGE_MGA_WARP_LOG");
+        const char *max  = getenv("BEIGE_MGA_WARP_LOG_MAX");
+
+        mystique_warp_log_left = max ? atoi(max) : 400000;
+        if (name && *name)
+            mystique_warp_log_f = fopen(name, "w");
+        mystique_warp_log_on = (mystique_warp_log_f != NULL);
+    }
+    return mystique_warp_log_on && (mystique_warp_log_left > 0);
+}
+
+static void
+mystique_warp_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    va_start(ap, fmt);
+    vfprintf(mystique_warp_log_f, fmt, ap);
+    va_end(ap);
+    if ((--mystique_warp_log_left == 0) || !(mystique_warp_log_left & 0xff))
+        fflush(mystique_warp_log_f);
+}
+
+/* WIADDR written: which program starts, by its contents. */
+static void
+mystique_warp_log_start(mystique_t *mystique)
+{
+    static uint32_t seen[256];
+    static int      seen_count = 0;
+    static const char *const mode[4] = { "suspend", "resume", "jump", "start" };
+    uint32_t        code[512];
+    uint32_t        hash = 2166136261u;
+    int             n;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    if (!(mystique->g200.wiaddr & 2)) {
+        mystique_warp_log("WARP %s\n", mode[mystique->g200.wiaddr & 3]);
+        return;
+    }
+
+    if (mystique->g200.wmisc & 1) /* wucodecache: fetched from system memory */
+        dma_bm_read(mystique->g200.wiaddr & ~7, (uint8_t *) code, sizeof(code), 4);
+    else
+        for (int i = 0; i < 512; i++)
+            code[i] = mystique->g200.wimem[((mystique->g200.wiaddr >> 3) + (i >> 1)) & 0xff][i & 1];
+    /* The shortest known program has 712 bytes; what follows a program may change. */
+    for (int i = 0; i < (712 / 4); i++)
+        hash = (hash ^ code[i]) * 16777619u;
+
+    for (n = 0; n < seen_count; n++) {
+        if (seen[n] == hash)
+            break;
+    }
+    if ((n == seen_count) && (seen_count < 256)) {
+        char  name[1024];
+        FILE *f;
+
+        seen[seen_count++] = hash;
+        snprintf(name, sizeof(name), "%s.%d.bin", getenv("BEIGE_MGA_WARP_LOG"), n);
+        f = fopen(name, "wb");
+        if (f) {
+            fwrite(code, 1, sizeof(code), f);
+            fclose(f);
+        }
+    }
+    mystique_warp_log("WARP %s program %d (hash %08X) wiaddr %08X wmisc %X wvrtxsz %X wflag %08X wgetmsb %X\n",
+                      mode[mystique->g200.wiaddr & 3], n, hash, mystique->g200.wiaddr, mystique->g200.wmisc,
+                      mystique->g200.wvrtxsz, mystique->g200.wflag, mystique->g200.wgetmsb);
+}
+
+/* Vertex data from start to end (bytes) in system memory, a vertex a line. */
+static void
+mystique_warp_log_vertices(mystique_t *mystique, const char *channel, uint32_t start, uint32_t end)
+{
+    int size = (mystique->g200.wvrtxsz & 0x3f) + 1;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    start &= DMA_ADDR_MASK;
+    end &= DMA_ADDR_MASK;
+    mystique_warp_log("VERTICES %s %08X-%08X, %u dwords, %d a vertex\n", channel, start, end,
+                      (end - start) >> 2, size);
+    for (uint32_t a = start; (a < end) && ((a - start) < 0x10000);) {
+        char line[64 * 9 + 8];
+        int  len = 0;
+
+        for (int i = 0; (i < size) && (a < end); i++, a += 4) {
+            uint32_t val;
+
+            dma_bm_read(a, (uint8_t *) &val, 4, 4);
+            len += snprintf(&line[len], sizeof(line) - len, " %08X", val);
+        }
+        mystique_warp_log("V%s\n", line);
+    }
+}
+
+/* A setup list: each entry points at one vertex of WVRTXSZ + 1 dwords. */
+static void
+mystique_warp_log_setup(mystique_t *mystique)
+{
+    uint32_t start = mystique->g200.setupaddress & DMA_ADDR_MASK;
+    uint32_t end   = mystique->g200.setupend & DMA_ADDR_MASK;
+    uint32_t bytes = ((mystique->g200.wvrtxsz & 0x3f) + 1) << 2;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    mystique_warp_log("SETUP LIST %08X-%08X, mode %u\n", start, end, mystique->g200.setupaddress & 3);
+    for (uint32_t a = start; (a < end) && ((a - start) < 0x4000); a += 4) {
+        uint32_t ptr;
+
+        dma_bm_read(a, (uint8_t *) &ptr, 4, 4);
+        mystique_warp_log_vertices(mystique, "setup", ptr, (ptr & DMA_ADDR_MASK) + bytes);
+    }
+}
+
 /* The drawing registers the G200 adds, reached through the BFIFO (or DMA). Returns 1 when
    addr is one of them. */
 static int
@@ -2086,6 +2218,8 @@ mystique_g200_accel_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
         case REG_WIADDR:
             /* Start/jump/resume/suspend: with no WARP engine, nothing runs and wbusy stays 0. */
             WRITE8(addr, mystique->g200.wiaddr, val);
+            if ((addr & 3) == 3)
+                mystique_warp_log_start(mystique);
             return 1;
         case REG_WFLAG:
             WRITE8(addr, mystique->g200.wflag, val);
@@ -2123,6 +2257,7 @@ mystique_g200_accel_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
                 /* The setup channel feeds vertices to the WARP engine, which is not
                    emulated: the list is taken as read at once, so the channel is empty and
                    the primary DMA goes on. */
+                mystique_warp_log_setup(mystique);
                 mystique->g200.setupaddress = (mystique->g200.setupend & ~3) | (mystique->g200.setupaddress & 3);
                 mystique_g200_primptr_write(mystique, PRIMPTR_PRIMPTREN0);
             }
@@ -2278,6 +2413,8 @@ mystique_g200_ctrl_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
         case REG_WIADDRNB + 2:
         case REG_WIADDRNB + 3:
             WRITE8(addr, mystique->g200.wiaddr, val);
+            if ((addr & 3) == 3)
+                mystique_warp_log_start(mystique);
             return 1;
         case REG_WFLAGNB:
         case REG_WFLAGNB + 1:
@@ -2423,6 +2560,16 @@ mystique_g200_ctrl_read_b(mystique_t *mystique, uint32_t addr, uint8_t *out)
         case REG_CURPOSY:
         case REG_CURPOSY + 1:
             READ8(addr & 1, mystique->cursor.pos_y);
+            break;
+
+        /* Not in the register table. The Windows 9x driver 4.33 waits here, before it draws in
+           2D after 3D, until bits 1 and 3 are clear, so they say that something is busy: with
+           no WARP engine nothing is. As FFh the driver waited for ever. */
+        case REG_WBUSY:
+        case REG_WBUSY + 1:
+        case REG_WBUSY + 2:
+        case REG_WBUSY + 3:
+            ret = 0;
             break;
 
         case REG_BESCTL:
@@ -3631,6 +3778,9 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
         }
     }
 
+    if (mystique->type == MGA_G200)
+        mystique_warp_log("R %04X %08X\n", addr & 0x3fff, val);
+
     if (mystique_g200_warp_reg(mystique, addr)) {
         for (int i = 0; i < 4; i++)
             mystique_g200_accel_write_b(mystique, addr + i, (val >> (i << 3)) & 0xff);
@@ -4359,6 +4509,7 @@ run_dma(mystique_t *mystique)
                         if (mystique->type == MGA_G200) {
                             /* Beige: vertices for the WARP setup engine, which is not
                                emulated: the list is read to its end and dropped. */
+                            mystique_warp_log_vertices(mystique, "primary", mystique->dma.primaddress, mystique->dma.primend);
                             mystique->dma.primaddress     = (mystique->dma.primend & DMA_ADDR_MASK) | (mystique->dma.primaddress & DMA_MODE_MASK);
                             mystique->endprdmasts_pending = 1;
                             mystique->dma.state           = MGA_DMA_STATE_IDLE;
@@ -4487,6 +4638,8 @@ run_dma(mystique_t *mystique)
                            cannot supply a secondary payload (upstream PR 9124). Either
                            way the list is skipped to its end and the primary channel
                            goes on. */
+                        if (mystique->type == MGA_G200)
+                            mystique_warp_log_vertices(mystique, "secondary", mystique->dma.secaddress, mystique->dma.secend);
                         mystique->dma.secaddress = (mystique->dma.secend & DMA_ADDR_MASK) | (mystique->dma.secaddress & DMA_MODE_MASK);
                         if ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK)) {
                             mystique->endprdmasts_pending = 1;
