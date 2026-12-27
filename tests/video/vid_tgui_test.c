@@ -1341,6 +1341,19 @@ test_bios_modes(void)
         CHECK(width == m[i].width, "mode %s: %d wide, not %d", m[i].name, width, m[i].width);
         CHECK(fabs(khz - m[i].khz) < 0.05, "mode %s: %.2f kHz, not %.2f", m[i].name, khz, m[i].khz);
         CHECK(fabs(hz - m[i].hz) < 0.1, "mode %s: %.2f Hz, not %.2f", m[i].name, hz, m[i].hz);
+        if (!strcmp(m[i].name, "72h")) {
+            /* The picture starts at the first pixel. */
+            int bad = 0;
+
+            if (!c)
+                sv->fullchange = sv->monitor->mon_changeframecount = 3;
+            for (int x = 0; x < width; x++)
+                wr(0xa0000 + x * 2, (x * 257 + 1) & 0x7fff, 2);
+            run_frames(2);
+            for (int x = 0; x < width; x++)
+                bad += pixel(x, 0) != (t15[(x * 257 + 1) & 0x7fff] & 0xffffff);
+            CHECK(!bad, "mode %s: %d wrong pixels in the first line", m[i].name, bad);
+        }
     }
     out(0x3db, 0);
     out(0x3c2, 0x23);
