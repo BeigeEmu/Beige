@@ -51,7 +51,9 @@ protected:
                 directory = candidate;
                 break;
             }
-            ASSERT_TRUE(!error || error == std::errc::file_exists) << error.message();
+            // Windows refuses a name whose folder another test is just deleting: take the next.
+            ASSERT_TRUE(!error || error == std::errc::file_exists || error == std::errc::permission_denied)
+                << error.message();
         }
         ASSERT_FALSE(directory.empty()) << "No available QCOW2 test directory";
     }
