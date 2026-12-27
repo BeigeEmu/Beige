@@ -2169,6 +2169,42 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
 static void n9_3d_batch_add(n9_3d_ctx_t *n9, const n9_3d_t *s, const n9_tri_t *t);
 static int  n9_3d_batch_takes(n9_3d_ctx_t *n9, const n9_3d_t *s, const n9_tri_t *t);
 
+/* A triangle's time on a Series 3 card, in us, as measured for 86Box PR 10505:
+   by its rows and pixels inside the clip rectangle, hidden ones too. The
+   texture is not read where the depth test is "never". */
+static double
+n9_tri_us(const n9_3d_t *s, const n9_tri_t *t)
+{
+    const int    zen    = s->c3d & 1;
+    const int    tex    = (s->tc & 1) && (!zen || (s->c3d & 0xe0));
+    const double row    = tex ? 0.635 : (zen ? (0.219 + 0.077) : 0.219);
+    const double px     = tex ? (((s->dsize == 2) && (s->ac & 0x400)) ? (0.0355 + 0.004) : 0.0355) : 0.03125;
+    int          rows   = 0;
+    int          pixels = 0;
+
+    for (int y = t->miny; y <= t->maxy; y++) {
+        int xs, xe;
+
+        if (((s->clp == 2) && ((y < s->tly) || (y > s->bry))) || !n9_tri_ends(t, y, &xs, &xe))
+            continue;
+        if (xs < t->minx)
+            xs = t->minx;
+        if (xe > t->maxx)
+            xe = t->maxx;
+        if (s->clp == 2) {
+            if (xs < s->tlx)
+                xs = s->tlx;
+            if (xe > s->brx)
+                xe = s->brx;
+        }
+        if (xe < xs)
+            continue;
+        rows++;
+        pixels += xe - xs + 1;
+    }
+    return rows * row + pixels * px;
+}
+
 static void
 n9_trian3d(n9_3d_ctx_t *n9)
 {
@@ -2178,8 +2214,12 @@ n9_trian3d(n9_3d_ctx_t *n9)
     if (n9->b)
         memset(&s, 0, sizeof(s)); /* compared whole when batched */
     n9_3d_init(n9, &s);
+    if (n9->timing)
+        n9->us += 1.0; /* any triangle */
     if (!n9_tri_setup(n9, &s, &t))
         return;
+    if (n9->timing)
+        n9->us += n9_tri_us(&s, &t);
     if (n9_tri_clipped(&s, &t))
         n9->clipped = 1;
     if (n9->b && n9_3d_batch_takes(n9, &s, &t)) {

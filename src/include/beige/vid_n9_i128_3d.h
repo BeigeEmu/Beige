@@ -96,6 +96,8 @@ struct n9_3d_batch_t;
 typedef struct n9_3d_ctx_t {
     int       type;        /* N9_T2R, N9_T2R4 */
     int       authentic;   /* Series 3: filter, dither and blend as the card does (set before n9_3d_gpu_open()) */
+    int       timing;      /* Series 3: add each triangle's time on a real card to us */
+    double    us;          /* the time of what was drawn since the card last took it, in us */
     uint32_t *dregs;       /* the drawing engine's registers */
     uint8_t  *vram;        /* the frame buffer (svga.vram: refreshed before every call, it can move) */
     uint32_t  vram_size;
