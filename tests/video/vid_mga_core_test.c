@@ -1522,6 +1522,7 @@ test_regs(void)
             CHECK(0, "CRTCEXT%d reads %02x through the aperture", i, mm_in(REG_CRTCEXT_DATA, 1));
     }
     if (v->type == MGA_G200) {
+        CHECK((mm_in(REG_WBUSY, 4) & 0x0a) == 0, "1E74h: nothing is busy (driver 4.33 waits for it)");
         /* The bits there are: the BIOS refuses its VESA modes if CRTCEXT7 keeps A0h. */
         for (int t = 0; t < 2; t++) {
             use(t ? twin : card0);
