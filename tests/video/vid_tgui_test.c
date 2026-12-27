@@ -19,6 +19,7 @@
 #include <beige/beige.h>
 #include <beige/machine.h>
 #include "../../src/video/vid_tgui9440.c"
+#include "vid_dac_ports.h"
 
 static int blits;
 
@@ -1287,6 +1288,7 @@ main(int argc, char **argv)
         n_mappings = 0;
         start_card(&cards[i], legacy);
         CHECK(tg->core == !legacy, "which core");
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_linear();
         test_banks();
         test_blitter();

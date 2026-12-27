@@ -24,6 +24,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_n9_i128.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 static int blits;
 
@@ -1255,6 +1256,39 @@ test_shading(void)
     n->dregs[DE_CMD >> 2] = 0;
 }
 
+/* The RGB5xx's own choice (Miscellaneous Control 1 bit 5): 3C7h gives the palette address, or the VGA's DAC state. */
+static void
+test_dac_ports(void)
+{
+    uint8_t misc1;
+
+    if (s1()) { /* the TVP3025, through the board's own handler */
+        const uint32_t c1 = m->config1;
+
+        n9_cfg_write(m, 0x1c, c1 | 1, 0xffffffff);
+#define DAC_OUT(p, v) n9_s1_vga_out((p), (v), m)
+#define DAC_IN(p)     n9_s1_vga_in((p), m)
+        DAC_PORTS_TEST(DAC_OUT, DAC_IN, CHECK, 0);
+#undef DAC_OUT
+#undef DAC_IN
+        n9_cfg_write(m, 0x1c, c1, 0xffffffff);
+        return;
+    }
+    vga_ctrl(VC_VGA_EN | VC_MEM_EN | VC_VID_MUX | VC_MEM_MUX | VC_VDE);
+    misc1 = ibm_rgb528_ramdac_get_indexed(sv->ramdac, 0x70);
+
+    for (int state = 0; state < 2; state++) {
+        ibm_rgb528_ramdac_out(0x3c9, 1, 0x00, sv->ramdac, sv);
+        ibm_rgb528_ramdac_out(0x3c8, 1, 0x70, sv->ramdac, sv);
+        ibm_rgb528_ramdac_out(0x3c6, 1, (misc1 & ~0x20) | (state ? 0x20 : 0x00), sv->ramdac, sv);
+        DAC_PORTS_TEST(out, in, CHECK, state ? 0 : DAC_PORTS_ADDRESS);
+    }
+    ibm_rgb528_ramdac_out(0x3c9, 1, 0x00, sv->ramdac, sv);
+    ibm_rgb528_ramdac_out(0x3c8, 1, 0x70, sv->ramdac, sv);
+    ibm_rgb528_ramdac_out(0x3c6, 1, misc1, sv->ramdac, sv);
+    vga_ctrl(0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1292,6 +1326,7 @@ main(int argc, char **argv)
         CHECK(main3->core == !legacy, "which core");
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        BOTH(test_dac_ports());
         test_window_size();
         test_regs();
         test_status();

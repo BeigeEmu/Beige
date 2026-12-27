@@ -16,6 +16,7 @@
 
 #include "../../src/video/vid_vga_core.c"
 #include "../../src/video/vid_vga_ksc5601.c"
+#include "vid_dac_ports.h"
 
 /* ---- stand-ins -------------------------------------------------------- */
 
@@ -237,6 +238,13 @@ px(int x, int y)
 }
 
 /* ---- tests ------------------------------------------------------------ */
+
+static void
+test_dac_ports(void)
+{
+    setup(0);
+    DAC_PORTS_TEST(out, in, CHECK, 0);
+}
 
 static void
 test_mode3_geometry(void)
@@ -4044,6 +4052,7 @@ main(void)
     test_ext4();
     test_ct();
     test_ksc5601();
+    test_dac_ports();
     test_mode3_geometry();
     test_mode3_text();
     test_ninth_dot();

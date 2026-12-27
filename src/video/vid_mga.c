@@ -1075,8 +1075,13 @@ mystique_in(uint16_t addr, void *priv)
                 temp = svga->attrregs[svga->attraddr];
             break;
 
-        case 0x3c6:
         case 0x3c7:
+            /* 3C7h reads the VGA's DAC state (0 after a write index, 3 after a read one), not the TVP3026's
+               address, which its window at 3C00h still gives. Inferred from the boards' BIOSes, whose save
+               state call (INT 10h, 1C01h) takes bit 0 of 3C7h for the mode. */
+            temp = svga->dac_status;
+            break;
+        case 0x3c6:
         case 0x3c8:
         case 0x3c9:
             if (mystique->type == MGA_2064W || mystique->type == MGA_2164W)

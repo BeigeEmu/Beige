@@ -71,6 +71,7 @@ was_freed(const void *p)
 #include "../../src/video/vid_gb1024.c"
 #undef free
 #include "../../src/video/ramdac/vid_ramdac_bt473.c"
+#include "vid_dac_ports.h"
 
 /* ------------------------------------------------------------------------
    Host services the card calls
@@ -824,6 +825,7 @@ row5_bt473(void)
     CHECK(dac_gsp_r(1) == 0x3f, "6-bit read");
 
     /* Host 3C7 read is the 82706's DAC state; GSP RS 011 is the address. */
+    DAC_PORTS_TEST(bus_outb, bus_inb, CHECK, 0);
     bus_outb(0x3c7, 0x20);
     CHECK(bus_inb(0x3c7) == 0x03, "host 3C7 read = DAC state after a read-mode load");
     CHECK(dac_gsp_r(3) == 0x21, "GSP RS 011 = address register");
