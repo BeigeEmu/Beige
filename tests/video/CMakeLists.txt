@@ -309,6 +309,18 @@ if(BUILD_TESTING)
         target_link_libraries(nv3_3d_snapshot_tests PRIVATE m)
         add_test(NAME NV3.SealedTextures COMMAND nv3_3d_snapshot_tests)
 
+        add_executable(nv3_3d_gpu_tests nv3_3d_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv3/render/nv3_render_d3d_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+        target_compile_definitions(nv3_3d_gpu_tests PRIVATE NV3_GPU_HAVE_VULKAN)
+        target_include_directories(nv3_3d_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(nv3_3d_gpu_tests PRIVATE m)
+        add_test(NAME NV3.Gpu3D COMMAND nv3_3d_gpu_tests)
+
         add_executable(nv4_3d_gpu_tests nv4_3d_gpu_test.c
             ${PROJECT_SOURCE_DIR}/src/video/nv/nv4/subsystems/nv4_pgraph_3d_gpu.c
             ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
