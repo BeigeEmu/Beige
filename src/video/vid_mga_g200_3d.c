@@ -525,6 +525,7 @@ g200_3d_span(g200_3d_t *g, const g200_3d_span_t *s)
     const int      zmode   = ZMODE(g->dwgctl);
     const int      zwrite  = (ATYPE(g->dwgctl) == ATYPE_ZI);
     const int      dit555  = g->dither & 2;
+    const int      bop     = (g->dwgctl >> 16) & 0xf; /* the raster operation, on shaded pixels, too */
     const int      dy      = s->y & 1;
     const uint32_t zrow    = s->lin * g->zbytes + g->zorg;
     const int      atref   = (ac >> 16) & 0xff;
@@ -626,15 +627,15 @@ g200_3d_span(g200_3d_t *g, const g200_3d_span_t *s)
             if (g->texctl & TC_TMODULATE) {
                 for (int i = 0; i < 3; i++)
                     p.c[i] = div255(p.c[i] * t.c[i]);
-            } else if (g->texctl2 & TC2_DECALDIS) {
-                p.c[0] = t.c[0];
-                p.c[1] = t.c[1];
-                p.c[2] = t.c[2];
-            } else if (g->texctl2 & TC2_DECALBLEND) {
+            } else if (g->texctl2 & TC2_DECALBLEND) { /* before DECALDIS: Matrox's OpenGL sets both for GL_DECAL */
                 const int ta = (g->texctl2 & TC2_IDECAL) ? (255 - t.c[3]) : t.c[3];
 
                 for (int i = 0; i < 3; i++)
                     p.c[i] = div255(t.c[i] * ta + p.c[i] * (255 - ta));
+            } else if (g->texctl2 & TC2_DECALDIS) {
+                p.c[0] = t.c[0];
+                p.c[1] = t.c[1];
+                p.c[2] = t.c[2];
             } else if (!(tr ^ !!(g->texctl2 & TC2_IDECAL))) {
                 p.c[0] = t.c[0];
                 p.c[1] = t.c[1];
@@ -740,6 +741,8 @@ g200_3d_span(g200_3d_t *g, const g200_3d_span_t *s)
                     break;
             }
         }
+        if (bop != 0xc)
+            pix = ((bop & 8) ? (pix & old) : 0) | ((bop & 4) ? (pix & ~old) : 0) | ((bop & 2) ? (~pix & old) : 0) | ((bop & 1) ? (~pix & ~old) : 0);
         ow = (pix & g->plnwt) | (old & ~g->plnwt);
         if (g->bpp == 4)
             memcpy(dp, &ow, 4);
@@ -790,9 +793,10 @@ to_fixed(double v, double lim)
 }
 
 int
-g200_3d_triangle(g200_3d_t *g, const g200_3d_vertex_t in[3])
+g200_3d_triangle(g200_3d_t *g, const g200_3d_vertex_t vertex[3])
 {
     enum { Z = 0, COL = 1, ST = 9, COUNT = 12 };
+    g200_3d_vertex_t        in[3] = { vertex[0], vertex[1], vertex[2] };
     const g200_3d_vertex_t *v[3] = { &in[0], &in[1], &in[2] };
     double         a[3][COUNT];
     double         dx[COUNT];
@@ -807,6 +811,8 @@ g200_3d_triangle(g200_3d_t *g, const g200_3d_vertex_t in[3])
     if (!g->ready)
         return 0;
     for (int i = 0; i < 3; i++) {
+        in[i].x -= g->sample;
+        in[i].y -= g->sample;
         if (!(fabsf(in[i].x) < 32768.0f) || !(fabsf(in[i].y) < 32768.0f))
             return 0;
     }

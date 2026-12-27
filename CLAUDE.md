@@ -2045,6 +2045,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     guest polls PRIMADDRESS or STATUS without progress. PRIMEND written equal to PRIMADDRESS ends a stopped list (Windows 98 hung without it);
     its bit 0 does not restart the channel while a soft trap is pending. D3DCHK: 15 pass, 1 warn (MIPMAP), 0 fail with 4.33 and 5.55 on
     VIA and 440BX. 5.55 on a VIA or SiS chipset can still crash in its own soft-trap code (a wrong address sum in `G200.vxd`): not Beige's.
+    Lines (branch `g200-lines`, 2026-12-27): Matrox's OpenGL has two programs for them, told apart by DWGCTL's opcode: AUTOLINE = pairs of
+    8-dword vertices, LINE = strips of 4-dword vertices with their count in front, each drawn as two Bresenham lines that share the alpha.
+    `mystique_g200_warp_line()` writes the drawing registers, and `mystique_g200_line_3d()` draws all shaded lines on the G200. A line started
+    from the vertices must be counted in `blitter_submit_dma_refcount`, or the engine stays busy. WR60 is where pixels are sampled: FFFFh whole
+    coordinates (Direct3D), 7FFFh centres (OpenGL). Test: `tools/cardtest` GLCHK (PERSP fails for the reference's fault, TEXWRAP as the
+    driver never sets the clamp bits, LINESMST as the two smooth lines differently).
     `Reports\3D and Vulkan\Matrox WARP - can it be emulated 2026-12-27.md`. Matrox Mystique/Mystique 220,
     Millennium II, G100 and G200 option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; 2026-12-05):
     TRAP with ATYPE I/ZI/RPL/RSTR/BLK and TEXTURE_TRAP with I/ZI go to a compute lane (`vid_mga_gpu.c/.h`, kernel

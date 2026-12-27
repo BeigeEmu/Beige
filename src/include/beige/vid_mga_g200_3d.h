@@ -52,8 +52,9 @@ typedef struct {
     /* the texture's size: log2, and the last texel */
     int log2_w, log2_h, mask_w, mask_h;
 
-    /* triangle setup: a pixel is drawn when its whole coordinate is inside, or on a left or top edge */
+    /* triangle setup: a pixel is drawn when its sample is inside, or on a left or top edge */
     double zscale; /* what a Z of 1.0 is */
+    float  sample; /* where in a pixel its sample is, from its whole coordinate: 0 to below 1 */
     int    cull;   /* 0: none, 1: triangles that turn clockwise on the screen, -1: the others */
 
     const int8_t (*dither5)[2][2];
