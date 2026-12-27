@@ -271,7 +271,7 @@ typedef struct n9_t {
 
     int line_last_x;
     int line_last_y;
-    int pat_ptr; /* line pattern position, in pattern bits * scale */
+    int vb_fields; /* Series 3: vertical blanks since the last VB_INT */
 
     /* Series 2 shaded span command (op 08): the point the colour and Z
        start values refer to, taken at the first command after one of them
@@ -1536,7 +1536,13 @@ n9_vblank_start(svga_t *svga)
         }
     }
 
-    n9->gintp |= 0x01; /* VB_INT */
+    /* VB_INT; on the Series 3 once every INT_VCNT + 1 blanks. */
+    if ((n9->type == N9_T2R) && (n9->vb_fields < (int) (n9->gregs[G_INT_VCNT >> 2] & 0xff)))
+        n9->vb_fields++;
+    else {
+        n9->vb_fields = 0;
+        n9->gintp |= 0x01;
+    }
     n9_update_irq(n9);
     n9_bm_update(n9, n9_bm_status(n9, N9_BM_VBLANK, 0));
 
@@ -1806,13 +1812,63 @@ n9_yuv_rgb(int y, int u, int v, int full)
     return (n9_clamp8(r) << 16) | (n9_clamp8(g) << 8) | n9_clamp8(b);
 }
 
+/* The Series 3's conversion: luma as it is, whatever bit 22 says, and four
+   products the chip shows in its YUV table registers (58h/5Ch), red and blue
+   in halves of a step, green's two parts in quarters. The formulas give
+   all 1024 entries as 86Box PR 10505 read them from a card. */
+static inline int
+n9_s3_yuv_rv(int v)
+{
+    return ((v - 128) * 11231 + 2048) >> 12;
+}
+
+static inline int
+n9_s3_yuv_gv(int v)
+{
+    return ((v - 128) * 2859 + 512) >> 10;
+}
+
+static inline int
+n9_s3_yuv_bu(int u)
+{
+    return ((u - 128) * 14197 + 2048) >> 12;
+}
+
+static inline int
+n9_s3_yuv_gu(int u)
+{
+    return ((u - 128) * 22086 + 8192) >> 14;
+}
+
+static uint32_t
+n9_s3_yuv_rgb(int y, int u, int v)
+{
+    int r = (y * 2 + 1 + n9_s3_yuv_rv(v)) >> 1;
+    int g = y - ((n9_s3_yuv_gv(v) + n9_s3_yuv_gu(u)) >> 2);
+    int b = (y * 2 + 1 + n9_s3_yuv_bu(u)) >> 1;
+
+    return (n9_clamp8(r) << 16) | (n9_clamp8(g) << 8) | n9_clamp8(b);
+}
+
+static uint32_t
+n9_s3_yuv_table(uint32_t li)
+{
+    int i = li & 0xff;
+
+    if (li & 0x200)
+        return ((uint32_t) (n9_s3_yuv_gu(i) & 0x3ff) << 16) | (n9_s3_yuv_bu(i) & 0x3ff);
+    return ((uint32_t) (n9_s3_yuv_gv(i) & 0x3ff) << 16) | (n9_s3_yuv_rv(i) & 0x3ff);
+}
+
+static uint32_t n9_hdf_swap_by(uint32_t hdf, uint32_t val);
+
 static void
 n9_mw_csc_write(n9_mw_t *mw, uint32_t addr, uint32_t val)
 {
     n9_t    *n9   = mw->n9;
     uint32_t ctrl = n9->wregs[(mw->idx ? 0x28 : 0x00) >> 2];
     int      psz  = (ctrl >> 26) & 3;
-    int      obpp = (psz == 2) ? 4 : ((psz == 1) ? 2 : 1);
+    int      obpp = (psz == 2) ? 4 : ((psz == 1) ? 2 : ((n9->type == N9_T2R) ? 4 : 1));
     int      full = !!(ctrl & 0x400000);
     uint32_t px[2];
     int      n;
@@ -1824,7 +1880,20 @@ n9_mw_csc_write(n9_mw_t *mw, uint32_t addr, uint32_t val)
         n9_log("N9: MW%i YUV conversion, ctrl %08X\n", mw->idx, ctrl);
     }
 
-    if (ctrl & 0x800000) { /* 4:4:4, taken as V Y U in the low three bytes */
+    if (n9->type == N9_T2R) {
+        /* The host data format first (17: YUY2 from the driver), then U Y0 V Y1,
+           or U Y V for 4:4:4. MWC_FCNT (50h) bit 16: U and V have a sign. */
+        int sign = (n9->wregs[0x50 >> 2] & 0x10000) ? 0x80 : 0;
+        int u, v;
+
+        val   = n9_hdf_swap_by((ctrl >> 16) & 7, val);
+        u     = (val & 0xff) ^ sign;
+        v     = ((val >> 16) & 0xff) ^ sign;
+        px[0] = n9_s3_yuv_rgb((val >> 8) & 0xff, u, v);
+        px[1] = n9_s3_yuv_rgb(val >> 24, u, v);
+        n     = (ctrl & 0x800000) ? 1 : 2;
+        base  = (addr >> 2) * n * obpp;
+    } else if (ctrl & 0x800000) { /* 4:4:4, taken as V Y U in the low three bytes */
         px[0] = n9_yuv_rgb((val >> 8) & 0xff, val & 0xff, (val >> 16) & 0xff, full);
         n     = 1;
         base  = (addr >> 2) * obpp;
@@ -1997,13 +2066,23 @@ n9_de_pixel(n9_t *n9, int x, int y, uint32_t src, int bpp)
     int      rop  = n9->dregs[DE_CMD_ROP >> 2] & 0x0f;
     int      kc   = n9->dregs[DE_BUF_CTRL >> 2] & 7;
 
-    if (n9_clipped(n9, x, y))
+    if (n9_clipped(n9, x, y)) {
+        n9->e3d.clipped = 1;
         return;
+    }
     if ((x < 0) || (y < 0))
         return;
 
     addr = n9->dregs[DE_DORG >> 2] + (uint32_t) y * (n9->dregs[DE_DPTCH >> 2] & 0xffff) + (uint32_t) x * bpp;
     dst  = n9_px_read(n9, addr, bpp);
+
+    /* The Series 3's blender is behind every drawing command. */
+    if ((n9->type == N9_T2R) && (n9->dregs[DE_ACNTRL >> 2] & 0x400)) {
+        int fmt = (n9->dregs[DE_BUF_CTRL >> 2] >> 24) & 3;
+
+        src = n9_3d_pack(n9_3d_blend(n9->dregs[DE_ACNTRL >> 2], n9->dregs[DE_ALPHA >> 2], n9_3d_unpack(src, fmt),
+                                     n9_3d_unpack(dst, fmt)), fmt);
+    }
 
     switch (kc) {
         /* KY_CTRL, taken as the same on the Series 3 and 4: 0xx none. */
@@ -2069,6 +2148,7 @@ n9_bitblt(n9_t *n9)
     int      apat  = n9->dregs[DE_CMD_PAT >> 2] & 3;
     int      xs    = (dir & 2) ? -1 : 1;
     int      ys    = (dir & 1) ? -1 : 1;
+    int      s3    = (n9->type == N9_T2R);
     uint32_t fore  = n9->dregs[DE_FORE >> 2];
     uint32_t back  = n9->dregs[DE_BACK >> 2];
 
@@ -2137,7 +2217,9 @@ n9_bitblt(n9_t *n9)
             int      xx = sx + i * xs;
             uint32_t src;
 
-            if (style & 0x01)
+            /* A stipple goes before SOLID on the Series 3, which only makes
+               its 0 bits FORE too where they are drawn. */
+            if ((style & 0x01) && (!s3 || !(style & 0x0c)))
                 src = fore;
             else if (style & 0x0c) {
                 /* Packed stipple from the frame buffer: one bit per pixel,
@@ -2161,10 +2243,12 @@ n9_bitblt(n9_t *n9)
                 /* Beige: the Series 1 too (Number Nine's OS/2 2.15b driver
                    loads each glyph at a 32-pixel slot of its 8 bpp cache line
                    and gives XY0 that pixel x). */
-                int      pxs   = !size && ((n9->type == N9_I128_2) || (n9->type == N9_I128));
+                /* Beige: and the Series 3, area patterns included (measured on
+                   a card for 86Box PR 10505). */
+                int      pxs   = s3 || (!size && ((n9->type == N9_I128_2) || (n9->type == N9_I128)));
                 uint32_t bitn  = ((size || pxs) ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
-                             (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
+                             (pxs ? (uint32_t) (sx * bpp) : (size ? 0 : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
                 int      bit;
 
                 if (n9_src_cache(n9)) {
@@ -2184,7 +2268,7 @@ n9_bitblt(n9_t *n9)
 
                 if (!bit && (style & 0x02))
                     continue;
-                src = bit ? fore : back;
+                src = (bit || (style & 0x01)) ? fore : back;
             } else if (apat) {
                 int size = (apat == 1) ? 8 : 32;
 
@@ -2207,20 +2291,64 @@ n9_bitblt(n9_t *n9)
     }
 }
 
-static int
+static inline int
 n9_line_pattern_bit(n9_t *n9)
 {
-    uint32_t pctrl = n9->dregs[DE_PCTRL >> 2];
-    int      plen  = pctrl & 0x1f;
-    int      pscl  = ((pctrl >> 5) & 7) + 1;
-    int      sptr  = (pctrl >> 8) & 0x1f;
-    int      bit;
+    return n9_3d_line_pattern_bit(&n9->e3d);
+}
 
-    if (!plen)
-        plen = 32;
-    bit = ((n9->pat_ptr / pscl) + sptr) % plen;
-    n9->pat_ptr++;
-    return (n9->dregs[DE_LPAT >> 2] >> bit) & 1;
+/* The Series 3's lines: on an exact tie the step across comes when drawing to
+   the right only. ELINE brings its own error terms: XY2's x the start, XY3
+   the major axis' (x) and the minor's (y). Both as measured on a card, or
+   taken, for 86Box PR 10505. But for ELINE's tie: it goes by the major axis,
+   stepping when that one runs right or down (inferred: Windows 2000's driver
+   starts at -n - 1, -n or -n + 1 by direction, which gives the pixels Windows
+   asks for, a tie to the left or upper one, in all eight directions only so;
+   for flat lines the two rules are the same). */
+static void
+n9_s3_line(n9_t *n9, int eline, int x, int y, int x1, int y1)
+{
+    int      bpp   = n9_de_bpp(n9);
+    int      style = n9->dregs[DE_CMD_STY >> 2];
+    int      adx   = abs(x1 - x);
+    int      ady   = abs(y1 - y);
+    int      sx    = (x1 >= x) ? 1 : -1;
+    int      sy    = (y1 >= y) ? 1 : -1;
+    int      steep = ady > adx;
+    int      major = steep ? ady : adx;
+    int      n     = major + ((n9->dregs[DE_CMD_PAT >> 2] & 0x04) ? 0 : 1);
+    int      err   = -major;
+    int      imaj  = major * 2;
+    int      imin  = (steep ? adx : ady) * 2;
+    int      tie   = ((eline && steep) ? sy : sx) > 0;
+
+    if (eline) {
+        err  = (int16_t) (n9->dregs[DE_XY2 >> 2] >> 16);
+        imaj = (int16_t) (n9->dregs[DE_XY3 >> 2] >> 16);
+        imin = (int16_t) (n9->dregs[DE_XY3 >> 2] & 0xffff);
+    }
+    if (n9->dregs[DE_CMD_PAT >> 2] & 0x08)
+        n9_3d_line_pattern_reset(&n9->e3d);
+    for (int i = 0; i < n; i++) {
+        if ((style & 0x01) || n9_line_pattern_bit(n9))
+            n9_de_pixel(n9, x, y, n9->dregs[DE_FORE >> 2], bpp);
+        else if (!(style & 0x02))
+            n9_de_pixel(n9, x, y, n9->dregs[DE_BACK >> 2], bpp);
+        err += imin;
+        if ((err > 0) || (!err && tie)) {
+            err -= imaj;
+            if (steep)
+                x += sx;
+            else
+                y += sy;
+        }
+        if (steep)
+            y += sy;
+        else
+            x += sx;
+    }
+    n9->line_last_x = x1;
+    n9->line_last_y = y1;
 }
 
 static void
@@ -2240,8 +2368,12 @@ n9_line(n9_t *n9, int x0, int y0, int x1, int y1)
     int      y     = y0;
     int      err;
 
+    if (n9->type == N9_T2R) {
+        n9_s3_line(n9, (n9->dregs[DE_CMD_OPC >> 2] & 0xff) == OP_ELINE, x0, y0, x1, y1);
+        return;
+    }
     if (n9->dregs[DE_CMD_PAT >> 2] & 0x08)
-        n9->pat_ptr = 0;
+        n9_3d_line_pattern_reset(&n9->e3d);
     if (nlst)
         n--;
 
@@ -2311,6 +2443,15 @@ n9_xfer_start(n9_t *n9, int read)
            n9->dregs[DE_CMD_HDF >> 2], n9->dregs[DE_CMD_ROP >> 2], n9_de_bpp(n9));
 }
 
+/* A command has ended: DD_INT, and on the Series 3 CLP_INT when the clip
+   rectangle took any of it. */
+static void
+n9_de_done(n9_t *n9)
+{
+    n9->dregs[DE_INTP >> 2] |= ((n9->type == N9_T2R) && n9->e3d.clipped) ? 3 : 1;
+    n9_update_irq(n9);
+}
+
 static void
 n9_xfer_next_line(n9_t *n9)
 {
@@ -2318,16 +2459,17 @@ n9_xfer_next_line(n9_t *n9)
     n9->xfer.first = 1;
     if (++n9->xfer.cy >= n9->xfer.h) {
         n9->xfer.active = 0;
-        n9->dregs[DE_INTP >> 2] |= 1;
-        n9_update_irq(n9);
+        if (n9->type == N9_T2R) { /* where a PLINE would start */
+            n9->line_last_x = n9->xfer.x;
+            n9->line_last_y = n9->xfer.y;
+        }
+        n9_de_done(n9);
     }
 }
 
 static uint32_t
-n9_hdf_swap(n9_t *n9, uint32_t val)
+n9_hdf_swap_by(uint32_t hdf, uint32_t val)
 {
-    uint32_t hdf = n9->dregs[DE_CMD_HDF >> 2];
-
     if (hdf & 4)
         val = (val >> 16) | (val << 16);
     if (hdf & 2)
@@ -2338,6 +2480,12 @@ n9_hdf_swap(n9_t *n9, uint32_t val)
         val = ((val >> 4) & 0x0f0f0f0f) | ((val << 4) & 0xf0f0f0f0);
     }
     return val;
+}
+
+static uint32_t
+n9_hdf_swap(n9_t *n9, uint32_t val)
+{
+    return n9_hdf_swap_by(n9->dregs[DE_CMD_HDF >> 2], val);
 }
 
 /* Host data for a write transfer: a dword, or (Series 1 byte and word
@@ -2370,6 +2518,7 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
         uint32_t fore = n9->dregs[DE_FORE >> 2];
         uint32_t back = n9->dregs[DE_BACK >> 2];
         int      trn  = n9->dregs[DE_CMD_STY >> 2] & 0x02;
+        int      sol  = (n9->type == N9_T2R) && (n9->dregs[DE_CMD_STY >> 2] & 0x01);
         int      b    = n9->xfer.first ? n9->xfer.offset : 0;
 
         n9->xfer.first = 0;
@@ -2380,7 +2529,7 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
             if (bit)
                 n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, fore, bpp);
             else if (!trn)
-                n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, back, bpp);
+                n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, sol ? fore : back, bpp);
 
             if (++n9->xfer.cx >= n9->xfer.w) {
                 n9_xfer_next_line(n9);
@@ -2400,6 +2549,8 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
         for (; (bytes == 4) ? (b < 4) : ((b + bpp) <= bytes); b += bpp) {
             uint32_t px = (bpp == 1) ? ((val >> (b * 8)) & 0xff) : ((bpp == 2) ? ((val >> (b * 8)) & 0xffff) : val);
 
+            if ((n9->type == N9_T2R) && (n9->dregs[DE_CMD_STY >> 2] & 0x01))
+                px = n9->dregs[DE_FORE >> 2];
             n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, px, bpp);
             if (++n9->xfer.cx >= n9->xfer.w) {
                 n9_xfer_next_line(n9);
@@ -2627,6 +2778,7 @@ n9_de_execute_cmd(n9_t *n9)
     }
 
     n9->xfer.active = 0;
+    n9->e3d.clipped = 0;
 
     /* The 2D engine reads and writes the frame buffer anywhere: the 3D
        batch first. */
@@ -2638,6 +2790,10 @@ n9_de_execute_cmd(n9_t *n9)
             break;
         case OP_BITBLT:
             n9_bitblt(n9);
+            if (n9->type == N9_T2R) { /* where a PLINE would start */
+                n9->line_last_x = (int16_t) (xy1 >> 16);
+                n9->line_last_y = (int16_t) (xy1 & 0xffff);
+            }
             break;
         case OP_LINE:
         case OP_ELINE:
@@ -2671,8 +2827,7 @@ n9_de_execute_cmd(n9_t *n9)
             break;
     }
 
-    n9->dregs[DE_INTP >> 2] |= 1;
-    n9_update_irq(n9);
+    n9_de_done(n9);
 }
 
 /* A drawing command, a busy pulse for the Series 4 bus master. */
@@ -2705,7 +2860,9 @@ n9_de_read(n9_t *n9, uint32_t off)
                for FLOW bits 1:0 to clear before it starts one and reads it. */
             if (n9->xfer.active && (n9->type == N9_I128))
                 return (n9->xfer.read ? 0x00 : 0x01) | (n9->dl_qn ? 0x01 : 0x00);
-            return (n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00) | (n9->dl_qn ? 0x01 : 0x00);
+            /* CLP (2) on the Series 3: the last command was clipped. */
+            return (n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00) | (n9->dl_qn ? 0x01 : 0x00) |
+                   (((n9->type == N9_T2R) && n9->e3d.clipped) ? 0x04 : 0x00);
         case DE_BUSY:
             return 0;
         case DE_DL_ADR:
@@ -3599,6 +3756,8 @@ n9_w_read(n9_t *n9, uint32_t off)
             return n9->wregs[0x38 >> 2];
         case 0x54:
             return 0;
+        case 0x5c:
+            return (n9->type == N9_T2R) ? n9_s3_yuv_table(n9->wregs[0x58 >> 2]) : n9->wregs[0x5c >> 2];
         default:
             return n9->wregs[off >> 2];
     }

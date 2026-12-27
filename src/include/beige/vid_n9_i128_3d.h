@@ -89,6 +89,7 @@
 #define DE_TEXCNTRL  0x174
 #define DE_CP0       0x178
 #define DE_GLBLENDC  0x1e0
+#define DE_CP25      0x1e4 /* Series 3, 32-bit Z: start, step in x, step in y, 32.12 in two words each */
 
 struct n9_3d_batch_t;
 
@@ -102,6 +103,12 @@ typedef struct n9_3d_ctx_t {
     int       framecount;  /* the value a changed page gets */
     void     *core;        /* the svga_t, when it is on the new VGA core: changes go to mark() */
     void    (*mark)(void *core, uint32_t addr);
+    int       pat_ptr;     /* line pattern position, in pattern bits * scale */
+    uint32_t  s3_lpat;     /* Series 3: LPAT and PCTRL as the last PRST found them */
+    uint32_t  s3_pctrl;
+    int       s3_pos;      /* its place in the pattern, and in the repeats of a bit */
+    int       s3_rep;
+    int       clipped;     /* Series 3: a pixel of the command fell to the clip rectangle */
     int       pending;     /* a batch is being gathered or is in flight */
     struct n9_3d_batch_t *b; /* the batch and the GPU lane, NULL: everything at once on the CPU */
 } n9_3d_ctx_t;
@@ -114,6 +121,16 @@ extern void n9_log(const char *fmt, ...);
 extern void n9_3d_trian(n9_3d_ctx_t *c);
 extern void n9_3d_line(n9_3d_ctx_t *c);
 extern void n9_3d_fp_colour(n9_3d_ctx_t *c, uint32_t off, uint32_t val);
+
+/* The line pattern (LPAT, PCTRL): from its start (PRST), and its next bit */
+extern void n9_3d_line_pattern_reset(n9_3d_ctx_t *c);
+extern int  n9_3d_line_pattern_bit(n9_3d_ctx_t *c);
+
+/* The blender (ACNTRL 10): src and dst ARGB 8888; the Series 3 puts its 2D
+   commands through it too. */
+extern uint32_t n9_3d_unpack(uint32_t p, int dsize);
+extern uint32_t n9_3d_pack(uint32_t argb, int dsize);
+extern uint32_t n9_3d_blend(uint32_t ac, uint32_t alpha, uint32_t src, uint32_t dst);
 
 /* The batch: shade what is gathered (wait: and wait for it, else it may
    stay in flight), or wait only where [lo, hi) of the frame buffer meets

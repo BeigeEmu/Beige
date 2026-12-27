@@ -3866,6 +3866,18 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   on both Series, a CPU context against a batching GPU context, byte for byte. Verified: 3DMark 99 Max under Win98 SE
   on the Revolution 3D (REV3D driver, 800x600x16, Z16, triple buffer) with the option and `N9_3D_VERIFY=1`: 20,004
   batches, all on the GPU, 21.96 M triangles, 0 differed.
+  2026-12-27 (branch `t2r-pr10505`, report `Reports\86Box and upstream\Number Nine Revolution 3D - 86Box PR 10505 compared
+  2026-12-27.md`): Series 3 (`N9_T2R`) only, rules 86Box PR 10505 measured on an 8 MB PCI card (its author's claim, not
+  checked on a card here); where they disagree with the text above, these hold. INT_VCNT; YUV windows: the window's swap,
+  then U Y V Y, the card's tables, never stretched; a stipple in video memory starts at XY0's x in pixels, area patterns
+  too, and applies before SOLID; 2D blending (ACNTRL bit 10); FLOW bit 2 / INTP bit 1 after a clipped command; TEX_CTRL
+  bit 11 flips every copy left-right (`mirror_u = 2`), bit 10 nothing, bit 3 the 50/50 second
+  trilinear pass (`fade`); 3D_CTRL bit 26 set = alpha not fogged; 32-bit Z at 32 bpp without 3D_CTRL bit 2 (drawn on the
+  CPU, `N9FB_Z32`; Number Nine's driver always sets the bit); line patterns in LINE_3D. Lines (`n9_s3_line()`): a tie
+  steps across when drawing right; ELINE has its own terms (XY2/XY3) and its tie goes by the major axis (right or down) --
+  not the PR's rule: Windows 2000's driver draws its lines with it, and only so do steep lines get the pixels GDI asks for
+  (Mystify replayed from the log against video memory: 0 pixels off). Not ported: the PR's picture rules ("authentic
+  rendering": factors at 16 bpp, texel expansion, bilinear steps, dither) and its command times.
   Imagine 128 (2026-12-04, branch `n9-imagine128`; report `Reports\Number Nine Imagine 128
   2026-12-04.md`): the same file, `N9_I128` and `N9_I128_2` beside the T2R/T2R4, sharing their engine, windows and
   register blocks. Series 1 (`n9_imagine128`, 105D:2309, 4/8 MB, BIOS 1.02.04): its VGA is a CL-GD5424 on the board
