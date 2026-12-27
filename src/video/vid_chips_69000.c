@@ -2514,7 +2514,8 @@ chips_69000_vga_in(uint16_t addr, void *priv)
                 temp = chips_vga_port_in(chips, addr);
                 break;
             }
-            index = (svga->dac_addr - 1) & 7;
+            /* The VGA core keeps the entry itself; the old code is one ahead of it when reading. */
+            index = (svga->dac_addr - (chips->core ? 0 : 1)) & 7;
             switch (svga->dac_pos) {
                 case 0:
                     svga->dac_pos++;

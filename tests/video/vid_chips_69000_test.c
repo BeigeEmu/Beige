@@ -1239,6 +1239,21 @@ main(int argc, char **argv)
         start_card(cards[i]);
         CHECK(ch->core == !vga_legacy_core, "which core");
         DAC_PORTS_TEST(out, in, CHECK, 0);
+        { /* the cursor's own eight colours, behind the same ports while XR80 bit 0 is set */
+            const uint8_t xr80 = ch->ext_regs[0x80];
+
+            ch->ext_regs[0x80] = xr80 | 1;
+            out(0x3c8, 0);
+            for (int n = 0; n < 24; n++)
+                out(0x3c9, n + 1);
+            out(0x3c7, 2);
+            for (int n = 6; n < 12; n++) {
+                const uint8_t v = in(0x3c9);
+
+                CHECK(v == n + 1, "cursor colour %d byte %d reads %02x, not %02x", n / 3, n % 3, v, n + 1);
+            }
+            ch->ext_regs[0x80] = xr80;
+        }
         test_io_map();
         if (cards[i] != (CHIPS_65550 << 8)) /* the same engine as on the VL-Bus */
             test_blitter();
