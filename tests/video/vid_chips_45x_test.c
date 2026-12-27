@@ -133,14 +133,27 @@ uint8_t xga_read_test(uint32_t addr, void *priv) { (void) addr; (void) priv; ret
 void xga_set_poll(svga_t *svga) { (void) svga; abort(); }
 void xga_recalctimings(svga_t *svga) { (void) svga; abort(); }
 
-int rom_present(const char *fn) { (void) fn; return 1; }
+static const char *rom_missing[3]; /* parts of the names of files the ROM set lacks */
+static char        rom_loaded[256];
+static const char *card_bios = "v102";
+
+int
+rom_present(const char *fn)
+{
+    for (int i = 0; i < 3; i++)
+        if (rom_missing[i] && strstr(fn, rom_missing[i]))
+            return 0;
+    return 1;
+}
+const char *device_get_config_bios(const char *name) { return strcmp(name, "bios") ? "" : card_bios; }
 static int card_memory = 512;
 int device_get_config_int(const char *name) { return strcmp(name, "memory") ? 0 : card_memory; }
 
 int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
 {
-    (void) fn; (void) address; (void) mask; (void) file_offset; (void) flags;
+    (void) address; (void) mask; (void) file_offset; (void) flags;
+    snprintf(rom_loaded, sizeof(rom_loaded), "%s", fn);
     rom->rom = calloc(1, size);
     rom->sz  = size;
     return 0;
@@ -335,6 +348,7 @@ start_card(int n, int legacy)
     vga_legacy_core = legacy;
     dev.local       = cards[n].type;
     dev.flags       = DEVICE_ISA16;
+    dev.config      = (n == 0) ? chips_82c450_config : NULL;
     if (!bmp.dat) {
         bmp.w = bmp.h = 2048;
         bmp.dat       = calloc(2048 * 2048, 4);
@@ -490,6 +504,43 @@ test_small(void)
         }
 }
 
+/* The 82C450 loads the BIOS chosen, or the first of its list that the ROM set has. */
+static void
+test_bios(int legacy)
+{
+    static const char *const v102 = "82C450 1.0.2.vbi";
+    static const char *const beta = "ct82c450.bin";
+    static const char *const qp   = "QP-VGA4";
+    const struct {
+        const char *chosen;
+        const char *missing[3];
+        const char *loaded;
+    } t[] = {
+        { "v102", { NULL }, v102 },
+        { "v102beta", { NULL }, beta },
+        { "qpvga4", { NULL }, qp },
+        { "v102", { v102, qp }, beta }, /* only the file that Beige used to ask for */
+        { "qpvga4", { v102, qp }, beta },
+        { "v102", { v102, beta }, qp },
+        { "v102beta", { beta }, v102 },
+        { "unknown", { NULL }, v102 },
+        { "v102", { v102, beta, qp }, v102 }, /* none: the default, as ever */
+    };
+
+    CHECK(!strcmp(chips_82c450_config[0].default_string, "v102"), "the default is %s", chips_82c450_config[0].default_string);
+    CHECK((chips_82c450_config[0].type == CONFIG_BIOS) && (chips_82c450_device.available == NULL), "device_available() looks for the BIOSes");
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        card_bios = t[i].chosen;
+        memcpy(rom_missing, t[i].missing, sizeof(rom_missing));
+        rom_loaded[0] = 0;
+        start_card(0, legacy);
+        CHECK(strstr(rom_loaded, t[i].loaded) != NULL, "%s chosen, case %u: loaded %s, not %s", t[i].chosen, i, rom_loaded, t[i].loaded);
+        chips_45x_close(ct);
+    }
+    card_bios = "v102";
+    memset(rom_missing, 0, sizeof(rom_missing));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -510,6 +561,7 @@ main(int argc, char **argv)
         printf("%s: %s\n", card, (failures == before) ? "ok" : "FAILED");
         chips_45x_close(ct);
     }
+    test_bios(legacy);
     card_memory = 256;
     start_card(0, legacy);
     test_wrap();
