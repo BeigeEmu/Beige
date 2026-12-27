@@ -203,6 +203,7 @@ uint32_t plat_get_ticks(void) { return 0; }
 void bt481_render_24bpp_highres(svga_t *svga) { (void) svga; abort(); }
 void bt481_render_24bpp_lowres(svga_t *svga) { (void) svga; abort(); }
 #include "cpu_table.h"
+#include "vid_dac_ports.h"
 cpu_family_t *cpu_f;
 CPU          *cpu_s;
 int cpu_pci_speed = 33333333;
@@ -1230,6 +1231,7 @@ main(int argc, char **argv)
     CHECK(r->core == !legacy, "which core");
     if (twin)
         CHECK(!twin->core, "the twin is on the old code");
+    BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
     if (!legacy) {
         fill_vram();
         test_formats();

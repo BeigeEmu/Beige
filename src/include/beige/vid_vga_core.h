@@ -274,7 +274,8 @@ typedef struct vgacore_t {
                                  attribute controller, CR3A bit 4: Windows' VDD leaves GR06 at 04h after a DOS box) */
         int      chain4;      /* chain 4 whatever SR04 bit 3 says */
         int      packed;      /* chain 4 and doubleword mode pack, as VGACORE_PACKED_C4 (a card that reaches memory
-                                 linearly in some modes only) */
+                                 linearly in some modes only); 2: only the CPU's chain 4, not the display's
+                                 doubleword mode */
         int      direct;      /* ... and the CPU's window is that memory's bytes: the map mask, the bit mask, the write and
                                  read modes, set/reset, rotation and logic functions have no part in it (with chain4 and
                                  packed: the Matrox chips' Power Graphic mode) */

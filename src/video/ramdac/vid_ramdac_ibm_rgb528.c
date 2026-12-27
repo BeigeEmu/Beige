@@ -841,6 +841,8 @@ ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
 
     switch (rs) {
         case 0x00: /* Palette Write Index Register (RS value = 0000) */
+            temp = svga->dac_addr & 0xff; /* not through the VGA core, which keeps its index differently */
+            break;
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
             if (svga->vgacore && (rs == 0x01)) {
@@ -854,8 +856,10 @@ ibm_rgb528_ramdac_in(uint16_t addr, int rs2, void *priv, svga_t *svga)
             break;
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
             temp = svga->dac_addr & 0xff;
+            /* Miscellaneous Control 1 bit 5: the VGA's DAC state instead, 00h after a write index and 03h
+               after a read one (RGB524 to RGB528A data sheets, "Palette Access Status"). */
             if (ramdac->indexed_data[0x070] & 0x20)
-                temp = (temp & 0xfc) | svga->dac_status;
+                temp = svga->dac_status;
             break;
         case 0x04:
             temp = ramdac->index & 0xff;

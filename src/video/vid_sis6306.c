@@ -650,7 +650,7 @@ typedef struct sis6306_t {
     uint32_t ov_y;
     uint32_t ov_u;
     uint32_t ov_v;
-    uint8_t  ov_partial; /* 6326: CR8A/CR8B written, CR89 not yet */
+    uint8_t  ov_partial; /* 6326: CR8A/CR8B (planar: CRB7-BB) written, CR89 not yet */
     uint8_t  ov_held;    /* ... and a retrace passed so already */
 
     /* SiS extended screen-start / fast page-flip state. */
@@ -1408,16 +1408,19 @@ sis6306_overlay_yuv_to_rgb(uint8_t y, uint8_t u, uint8_t v)
     return (r << 16) | (g << 8) | b;
 }
 
+/* The U or V plane's start: 20 bits of dwords, on the 530 a 21st in CRBE. */
 static uint32_t
-sis6306_overlay_uv_base(const uint8_t *cr, int v_plane)
+sis6306_overlay_uv_base(const sis6306_t *dev, int v_plane)
 {
+    const uint8_t *cr            = dev->ext_crtc;
+    const uint8_t  hi            = (dev->chip == SIS_CHIP_530) ? cr[0xbe] : 0;
     const uint32_t dword_address = v_plane ?
         ((uint32_t) cr[0xba] | ((uint32_t) cr[0xbb] << 8) |
          ((uint32_t) (cr[0xb9] >> 4) << 16) |
-         ((uint32_t) (cr[0xbe] & 0x04) << 18)) :
+         ((uint32_t) (hi & 0x04) << 18)) :
         ((uint32_t) cr[0xb7] | ((uint32_t) cr[0xb8] << 8) |
          ((uint32_t) (cr[0xb9] & 0x0f) << 16) |
-         ((uint32_t) (cr[0xbe] & 0x02) << 19));
+         ((uint32_t) (hi & 0x02) << 19));
 
     return dword_address << 2;
 }
@@ -1431,8 +1434,8 @@ sis6306_overlay_load(sis6306_t *dev)
 
     dev->ov_y = ((((uint32_t) cr[0x89] >> ((dev->chip == SIS_CHIP_6326) ? 4 : 3)) << 16) |
                  ((uint32_t) cr[0x8b] << 8) | cr[0x8a]) << 2;
-    dev->ov_u       = sis6306_overlay_uv_base(cr, 0);
-    dev->ov_v       = sis6306_overlay_uv_base(cr, 1);
+    dev->ov_u       = sis6306_overlay_uv_base(dev, 0);
+    dev->ov_v       = sis6306_overlay_uv_base(dev, 1);
     dev->ov_partial = dev->ov_held = 0;
 }
 
@@ -1442,7 +1445,8 @@ sis6306_overlay_load(sis6306_t *dev)
    port writes, CR8A, CR8B, CR89: read live, a line drawn between them came
    from a mixed address (P44). Inferred: a retrace between them
    keeps the old address for one more frame, as a mixed one would show for
-   all of it. */
+   all of it. With planar video the driver writes the U and V addresses
+   first (CRB7, B8, BA, BB, B9): they count as the flip's start there. */
 static void
 sis6306_overlay_vsync(svga_t *svga)
 {
@@ -1475,7 +1479,10 @@ sis6306_overlay_gamma(const sis6306_t *dev, uint32_t rgb)
  * Beige: video playback of the 6326 (datasheet 4.8, 7.9), the 5597/5598 and
  * the 530: the same registers on all three, as their data sheets and SiS's
  * Win9x drivers show, except the display address's bits in CR89 (see
- * sis6306_overlay_load()) and the 530's separate Y, U and V planes (CRB6 D2).
+ * sis6306_overlay_load()), the 530's extra U and V address bits in CRBE and
+ * the 5597/5598's shorter U/V offset, CRBC alone.  CRB6 D2 selects separate
+ * Y, U and V planes (4:2:0) on all of them; U and V have their own addresses,
+ * so YV12 and I420 differ only in what the driver writes there.
  * The window is overlaid through the colour key (graphics data against
  * CR95-97/CRA1-A3), the chroma key (video data against CR9A-9C/CRA4-A6, RGB
  * or YUV by CR9D D2) and the key operation mode in CRA9: a truth table with
@@ -1518,8 +1525,9 @@ sis6306_overlay_line(svga_t *svga, int y, uint32_t *pixels, int width, uint32_t 
     const int format = (cr[0x93] >> 6) & 3;
     const int yuv = !!(cr[0x98] & 0x40);
     const int yuv_key = !!(cr[0x9d] & 0x04);
-    const int planar  = (dev->chip == SIS_CHIP_530) && yuv && (cr[0xb6] & 0x04);
-    const uint32_t uv_stride = ((uint32_t) cr[0xbc] | ((uint32_t) (cr[0xbd] & 15) << 8)) << 2;
+    const int planar  = yuv && (cr[0xb6] & 0x04);
+    const uint32_t uv_stride = ((uint32_t) cr[0xbc] |
+                                (dev->sis5597 ? 0 : ((uint32_t) (cr[0xbd] & 15) << 8))) << 2;
     const uint32_t ck_lo = cr[0x95] | ((uint32_t) cr[0x96] << 8) | ((uint32_t) cr[0x97] << 16);
     const uint32_t ck_hi = cr[0xa1] | ((uint32_t) cr[0xa2] << 8) | ((uint32_t) cr[0xa3] << 16);
     const uint32_t ch_lo = cr[0x9a] | ((uint32_t) cr[0x9b] << 8) | ((uint32_t) cr[0x9c] << 16);
@@ -2527,10 +2535,18 @@ sis6306_out(uint16_t addr, uint8_t val, void *priv)
                     if ((index == 0x98) && !ov_was_on && (val & 2))
                         sis6306_overlay_load(dev); /* the window opens */
                     else if (dev->chip == SIS_CHIP_6326) {
-                        if ((index == 0x8a) || (index == 0x8b))
+                        const int planar = dev->ext_crtc[0xb6] & 0x04;
+
+                        if ((index == 0x8a) || (index == 0x8b) ||
+                            (planar && (index >= 0xb7) && (index <= 0xbb)))
                             dev->ov_partial = 1;
-                        else if (index == 0x89)
-                            dev->ov_partial = dev->ov_held = 0;
+                        else if (index == 0x89) {
+                            /* X.Org writes U and V after CR89: a frame held
+                               already isn't held again. */
+                            dev->ov_partial = 0;
+                            if (!planar)
+                                dev->ov_held = 0;
+                        }
                     }
                 }
                 return;

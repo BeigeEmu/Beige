@@ -518,7 +518,7 @@ crtc_maddr(svga_t *svga, vgacore_t *c, uint32_t ma, int row)
     if (c->ext.mem_org)
         a = org_maddr(svga, c->ext.mem_org, ma);
     else if (!IS_EGA(c) && ((svga->crtc[0x14] & 0x40) || c->ext.col8 || c->ext.dword)) {
-        if ((c->flags & VGACORE_PACKED_C4) || c->ext.packed)
+        if ((c->flags & VGACORE_PACKED_C4) || (c->ext.packed == 1))
             a = ma; /* as chain 4 stores it: chain4_offset() */
         else {
             a = (ma << 2) | ((ma >> 12) & 3);
@@ -3418,8 +3418,11 @@ vgacore_in(uint16_t addr, svga_t *svga)
                 ret = svga->dac_status;
             break;
         case 0x3c8:
+            /* dac_addr is the entry being read or written. The DAC's one address register moves on as
+               soon as a read index is written (it fetches that colour), so after one it reads as the
+               entry after: the BIOSes' save state call (INT 10h, 1C01h) takes 1 off when 3C7h is 3. */
             if (!ega)
-                ret = svga->dac_addr;
+                ret = (svga->dac_addr + (svga->dac_status & 1)) & 0xff;
             break;
         case 0x3c9:
             if (ega)

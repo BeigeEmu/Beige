@@ -23,6 +23,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_voodoo_banshee.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 static int blits;
 
@@ -1300,6 +1301,7 @@ main(int argc, char **argv)
         CHECK(main3->core == !legacy, "which core");
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
         test_regs();
         test_banks();
         if (!legacy) {

@@ -459,10 +459,8 @@ tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
     rs |= (!!rs3 << 3);
 
     switch (rs) {
-        case 0x00: /* Palette Write Index Register (RS value = 0000) */
         case 0x01: /* Palette Data Register (RS value = 0001) */
         case 0x02: /* Pixel Read Mask Register (RS value = 0010) */
-        case 0x04: /* Ext Palette Write Index Register (RS value = 0100) */
             if (svga->vgacore && (rs == 0x01)) {
                 /* Beige: the address is kept one further on (below), and the core reads
                    at the address itself. */
@@ -472,8 +470,11 @@ tvp3026_ramdac_in(uint16_t addr, int rs2, int rs3, void *priv, svga_t *svga)
             } else
                 temp = vgacore_pal_in(addr, svga);
             break;
+        case 0x00: /* Palette Write Index Register (RS value = 0000) */
         case 0x03: /* Palette Read Index Register (RS value = 0011) */
+        case 0x04: /* Ext Palette Write Index Register (RS value = 0100) */
         case 0x07: /* Ext Palette Read Index Register (RS value = 0111) */
+            /* One address register behind the four; not through the VGA core, which keeps its index differently. */
             temp = svga->dac_addr & 0xff;
             break;
         case 0x05: /* Ext Palette Data Register (RS value = 0101) */

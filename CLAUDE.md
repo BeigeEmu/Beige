@@ -4630,6 +4630,12 @@ v1aud-dos`, F8 ->
   in 16 colours Windows 9x's desktop is striped and 1280 wide after a full-screen DOS box, because Diamond's VIPERMIN.VXD puts
   SR11's value back into the sequencer index, and vga.drv then writes its map mask into SR01. Report:
   `Reports\Small points - P273 2026-12-26.md`.
+  2026-12-26 (branch `sp-p302`): `p9100_cmd_quad()` takes pixel centres at whole coordinates (it took y + 0.5 and x + 0.5, so
+  slanted edges were a pixel off: NT 4's driver draws polygons with quads). A set bit of the Power 9000's quad pattern is a
+  source of 1 (`test_quad_pattern`): NT's driver and XFree86 agree. Diamond's Windows 9x driver 2.15 loads the two colour
+  registers the Power 9100's way round for it, so its opaque hatch and mono pattern brushes have swapped colours on a
+  Power 9000 at 8 bpp: not Beige's. `VPRMODE SVESA` wants `memconfig=2` in its VIPER.INI; it doesn't ask the card. Report:
+  `Reports\Small points - P302-P304 2026-12-26.md`.
   The choice of core is the user's: Preferences > Cores (`qt_preferencescores.cpp`; `vga_legacy_core` in `[Emulator]`, default 0 =
   new), read through `vgacore_legacy_forced()` when a card is made, so at the next hard reset. `BEIGE_VGA_LEGACY_CORE` (1 old, 0 new)
   wins over it. The page is not in the VM manager's window. A card moved to the core must keep its old path and ask
