@@ -108,6 +108,7 @@ caps89(const char *dll, const char *fn, int ver, int slot)
     void *(WINAPI * create)(UINT);
     HRESULT(WINAPI * get)(void *, UINT, UINT, DWORD *);
     static DWORD caps[128];
+    int          i;
     void        *o;
     HRESULT      hr;
 
@@ -119,6 +120,9 @@ caps89(const char *dll, const char *fn, int ver, int slot)
     }
     get = (HRESULT(WINAPI *)(void *, UINT, UINT, DWORD *)) (*(void ***) o)[slot];
     hr  = get(o, 0, 1, caps);
+    for (i = 0; !hr && (i < ((ver == 120) ? 53 : 76)); i += 8) /* all of them: a driver of an older DirectX leaves some out */
+        ct_log("CAPS  %s %02d: %08x %08x %08x %08x %08x %08x %08x %08x", dll, i, caps[i], caps[i + 1], caps[i + 2], caps[i + 3],
+               caps[i + 4], caps[i + 5], caps[i + 6], caps[i + 7]);
     ct_log("INFO  %s HAL hr=%08x raster=%08x (colour perspective %d) shade=%08x", dll, hr, caps[9], (caps[9] >> 22) & 1,
            caps[14]);
     memset(caps, 0, sizeof(caps));
