@@ -1150,6 +1150,38 @@ test_overlay(void)
                 CHECK(0, "keyed window at %d,%d: %06x not %06x", x, y, pixel(x, y), e);
         }
     checks++;
+
+    /* The keyed window on a 320x200 picture: twice as wide, like the picture. */
+    crtc(0x11, 0);
+    crtc(0x06, 0xbf);
+    crtc(0x07, 0x1f);
+    crtc(0x09, 0x41);
+    crtc(0x10, 0x9c);
+    crtc(0x12, 0x8f);
+    crtc(0x15, 0x96);
+    crtc(0x16, 0xb9);
+    run_frames(2);
+    wx = tg->ovl.x;
+    wy = tg->ovl.y;
+    CHECK((c->act_w == 640) && (wx == 40) && (wy >= 0) && (tg->ovl.w == 64) && (tg->ovl.h == 32), "320x200: %d wide, the window %dx%d at %d,%d", c->act_w, tg->ovl.w, tg->ovl.h, wx, wy);
+    bad = 0;
+    for (int y = 0; y < 400; y++)
+        for (int x = 0; x < 640; x++) {
+            const int     px = x >> 1;
+            const uint8_t p  = sv->vram[(y >> 1) * 320 + px];
+            uint32_t      e  = pal(p);
+
+            if ((pal(p) == pal(0x33)) && (px >= wx) && (px < wx + 64) && (y >= wy) && (y < wy + 32)) {
+                const uint32_t q = src + (y - wy) * 128 + (px - wx) * 2;
+                const uint16_t w = sv->vram[q] | (sv->vram[q + 1] << 8);
+
+                e = ((((w >> 11) & 0x1f) << 3) << 16) | ((((w >> 5) & 0x3f) << 2) << 8) | ((w & 0x1f) << 3);
+            }
+            if ((pixel(x, y) != e) && !bad++)
+                CHECK(0, "320x200, the window at %d,%d: %06x not %06x", x, y, pixel(x, y), e);
+        }
+    checks++;
+    set_timing(40, 40, 0);
     out(0x83c6, 0);
     crtc(0x8e, 0);
     run_frames(2);
