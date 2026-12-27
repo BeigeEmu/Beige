@@ -2028,8 +2028,8 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     DxDiag's D3D7 cube and 3DMark 99 Max (707591 triangles, 14742 batches, 0 bytes differ; 70 batches to
     the CPU for LOD; report `Reports\Vulkan ports\sis6326.md`)) and the SiS 5597/5598 VGA (the 6326 minus
     3D/MPEG/TV/AGP, 1039:0200) with its chipset (`MACHINE_CHIPSET_SIS_5597` on `sis_5581*.c`, frame buffer
-    carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
-    stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
+    carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP: below;
+    DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
     `mystique_g200_sysmem_blit`; BES through `svga->overlay` and `mystique_g200_render`; card BIOS taken
     from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). `BEIGE_MGA_WARP_LOG=<file>`
     (branch `g200-warp`, 2026-12-27) logs what a guest gives WARP: drawing registers, program starts, vertices, and
@@ -2038,6 +2038,13 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     board by secondary vertex DMA, 5.55 on a 440BX through the CPU's pseudo-DMA window (`VERTEX window` lines), and
     5.55's OpenGL also by setup lists. A program loaded through WIMEMDATA goes in at once while its WIADDR start
     waits in the FIFO, so a late start can find the next program half loaded. 1E74h bits 1 and 3 (busy; `REG_WBUSY`) read 0, or 4.33 waits for ever after 3D.
+    Since 2026-12-27 (branch `g200-warp-draw`) the triangles are drawn, on the CPU (`vid_mga_g200_3d.c`: `g200_3d_begin/triangle/span/flush`):
+    WARP's program is kept but never run, as every known one does the same work; vertices come by secondary DMA, setup lists
+    and the pseudo-DMA window. The drivers poll the list DMA with counted loops, so a list the host's thread reads late changed
+    what they did (5.55 on a 440BX gave up list DMA and OpenGL, at random): `mystique_dma_poll()` waits for the thread when a
+    guest polls PRIMADDRESS or STATUS without progress. PRIMEND written equal to PRIMADDRESS ends a stopped list (Windows 98 hung without it);
+    its bit 0 does not restart the channel while a soft trap is pending. D3DCHK: 15 pass, 1 warn (MIPMAP), 0 fail with 4.33 and 5.55 on
+    VIA and 440BX. 5.55 on a VIA or SiS chipset can still crash in its own soft-trap code (a wrong address sum in `G200.vxd`): not Beige's.
     `Reports\3D and Vulkan\Matrox WARP - can it be emulated 2026-12-27.md`. Matrox Mystique/Mystique 220,
     Millennium II, G100 and G200 option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; 2026-12-05):
     TRAP with ATYPE I/ZI/RPL/RSTR/BLK and TEXTURE_TRAP with I/ZI go to a compute lane (`vid_mga_gpu.c/.h`, kernel
@@ -4675,8 +4682,8 @@ v1aud-dos`, F8 ->
   `hostspeed_guest.h`), its Vulkan test `video/hostspeed_gpu.comp` (`scripts/regen-hostspeed-gpu-spv.sh`). The result is the host's, not a
   machine's, so it is kept in `host-speed.ini` in the per-user Beige folder, not in `beige.cfg`. The estimate and the video cards' figures are in `hostspeed_estimate.c`: add a
   card there when it has been timed (3DMark 99, `gpu_raster` off and on; the RIVAs, Rage 128, i81x and G100 on 2026-12-20, report
-  `Reports\3D card timings for the speed light 2026-12-20.md`). The G200 stays unmeasured: its 3D needs the WARP
-  engine, which isn't emulated. A script that sets a card's option writes it to `[<card> #1]` (onboard: `[<card>]`): without the
+  `Reports\3D card timings for the speed light 2026-12-20.md`). The G200 stays unmeasured: its 3D is drawn
+  since 2026-12-27 (GLQuake 640x480 at about a fifth of real time on the i7-12700K) but was not timed with 3DMark 99. A script that sets a card's option writes it to `[<card> #1]` (onboard: `[<card>]`): without the
   `#1` an add-in card ignores it once the numbered section exists. Changing the guest code, the shader or the recompiler's speed needs `HOSTSPEED_VERSION` raised and
   the `HOSTSPEED_REF_*` values measured again on the i7-12700K with no build running. The timer list may not go empty: a bare CPU
   needs two timers. Test: HostspeedEstimate. Report: `Reports\Speed light in Settings 2026-12-20.md`.

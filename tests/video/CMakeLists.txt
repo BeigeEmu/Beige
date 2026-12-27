@@ -471,6 +471,7 @@ if(BUILD_TESTING)
     # (its own Vulkan plumbing, vid_mga_gpu_vk.c; skips itself without a device)
     if(NV4_TEST_VK_INCLUDE_DIR)
         add_executable(mga_gpu_tests mga_gpu_test.c mga_gpu_test_stubs.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_g200_3d.c
             ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu.c
             ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu_vk.c)
         target_compile_definitions(mga_gpu_tests PRIVATE MGA_GPU_HAVE_VULKAN)
