@@ -3108,6 +3108,22 @@ test_double(void)
         CHECK((c->act_w == 640) && (twin->svga.hdisp == 640), "868, 112h: %d wide, the old code %d", c->act_w, twin->svga.hdisp);
         CHECK(fabs(LINE - line * 2.0) <= (line * 0.002), "868, 112h: line period %.3f of 110h's", LINE / line);
         CHECK(fabs(OLDLINE - line * 2.0) <= (line * 0.002), "868, 112h: the old code's line period is %.3f of 110h's", OLDLINE / line);
+        /* Windows' 32 bpp modes: more than 512 characters of 8 a line once doubled, 1056 and 1272 pixels in time. */
+        for (int m = 0; m < 2; m++) {
+            const int ht = m ? 318 : 264;
+            const int hd = m ? 256 : 200;
+
+            BOTH(crtc(0x43, crtc_in(0x43) & ~0x80); crtc(0x11, 0x00); crtc(0x00, (ht - 5) & 0xff); crtc(0x01, hd - 1);
+                 crtc(0x02, hd & 0xff); crtc(0x5d, m ? 0x75 : 0x01));
+            run_frames(1);
+            line = LINE;
+            BOTH(crtc(0x43, crtc_in(0x43) | 0x80));
+            run_frames(1);
+            CHECK(c->act_w == (hd * 4), "868, %dx32: %d wide", hd * 4, c->act_w);
+            CHECK(fabs(LINE - line * 2.0) <= (line * 0.002), "868, %dx32: line period %.3f of the undoubled one", hd * 4, LINE / line);
+            CHECK(fabs(OLDLINE - LINE) <= (line * 0.002), "868, %dx32: the old code's line period is %.3f of the core's", hd * 4, OLDLINE / LINE);
+        }
+        BOTH(crtc(0x5d, 0x00); set_timing(40, 80, 0));
         BOTH(crtc(0x43, crtc_in(0x43) & ~0x80); set_dac(8));
     }
 #undef LINE

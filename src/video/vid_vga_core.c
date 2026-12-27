@@ -62,7 +62,7 @@ vgacore_log(const char *fmt, ...)
 #define CORE(s)   ((vgacore_t *) (s)->vgacore)
 #define IS_EGA(c) ((c)->flags & VGACORE_EGA)
 
-#define VIS_MAX_H 512  /* characters per line the visibility tables hold */
+#define VIS_MAX_H 4096 /* characters per line the visibility tables hold: 9-bit counts, widened by ext.hmul */
 #define VIS_MAX_V 4096 /* lines per frame */
 
 /* What the serializer needs that does not change within one draw_chars()
