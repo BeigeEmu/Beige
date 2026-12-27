@@ -258,6 +258,7 @@ add_library(vid OBJECT
 
     # Matrox
     vid_mga.c
+    vid_mga_g200_3d.c
     vid_mga_gpu.c
     vid_mga_impression.c
     vid_mga_rrg.c

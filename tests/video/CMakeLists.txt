@@ -944,6 +944,7 @@ if(BUILD_TESTING)
     # line compare, the VRAM window, the Bt485's and TVP3020's cursors).
     add_executable(mga_core_tests
         vid_mga_core_test.c
+        ../../src/video/vid_mga_g200_3d.c
         ../../src/video/clockgen/vid_clockgen_icd2061.c
         ../../src/video/ramdac/vid_ramdac_bt48x.c
         ../../src/video/ramdac/vid_ramdac_tvp3020.c
