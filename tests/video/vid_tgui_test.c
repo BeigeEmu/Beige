@@ -461,6 +461,11 @@ run_frames(int n)
 {
     vgacore_t *c = (vgacore_t *) sv->vgacore;
 
+    if (!c) { /* the old code: two calls a line */
+        for (int i = 0; i < 2 * sv->vtotal * (n + 1); i++)
+            svga_poll(sv);
+        return;
+    }
     do
         run_lines(1);
     while (c->vc != 0);
@@ -472,6 +477,8 @@ pixel(int x, int y)
 {
     const vgacore_t *c = (vgacore_t *) sv->vgacore;
 
+    if (!c)
+        return bmp.line[(sv->y_add + y) & 2047][sv->x_add + x] & 0xffffff;
     return bmp.line[(c->act_y + y) & 2047][c->act_x + x] & 0xffffff;
 }
 
@@ -783,6 +790,8 @@ test_320(void)
             continue;
         for (int off = 0; off < 2; off++) {
             const int wide = !off;
+            int       width;
+            int       height;
             uint64_t  line;
             int       bad = 0;
 
@@ -792,7 +801,7 @@ test_320(void)
             gdc(0x0f, f->gr0f);
             hdr(f->dac);
             set_timing(40, 40 * f->bytes, 0);
-            line = c->char_ticks * c->htotal;
+            line = c ? (c->char_ticks * c->htotal) : 0;
             /* 449 lines, 400 shown */
             crtc(0x11, 0);
             crtc(0x06, 0xbf);
@@ -819,10 +828,17 @@ test_320(void)
             crtc(0x4d, 0);
             crtc(0x4e, 0);
             crtc(0x50, 0x80); /* 32 pixels, AND and XOR planes */
-            vgacore_invalidate(sv);
+            if (c)
+                vgacore_invalidate(sv);
+            else if (off) /* only one line of each pair is drawn, and so half of the pointer's */
+                continue;
+            else
+                sv->fullchange = sv->monitor->mon_changeframecount = 3;
             run_frames(2);
-            CHECK((c->act_w == (320 << wide)) && (c->act_h == 400), "%s, 320x200, doubling %s: %dx%d", f->name, off ? "off" : "on", c->act_w, c->act_h);
-            CHECK(llabs((long long) (c->char_ticks * c->htotal) - (long long) line) < c->htotal, "%s, 320x200: the line's time changed", f->name);
+            width  = c ? c->act_w : sv->hdisp;
+            height = c ? c->act_h : sv->dispend;
+            CHECK((width == (320 << wide)) && (height == 400), "%s, 320x200, doubling %s: %dx%d", f->name, off ? "off" : "on", width, height);
+            CHECK(!c || llabs((long long) (c->char_ticks * c->htotal) - (long long) line) < c->htotal, "%s, 320x200: the line's time changed", f->name);
             for (int y = 0; y < 400; y++)
                 for (int x = 0; x < (320 << wide); x++) {
                     const int px = (x >> wide) - 300;
@@ -835,7 +851,7 @@ test_320(void)
                         const int      p1 = (sv->vram[q + 4] >> (7 - (px & 7))) & 1;
 
                         if (!p0) {
-                            if (tg->type >= TGUI_9660) {
+                            if (c && (tg->type >= TGUI_9660)) { /* the old code's is black and white */
                                 const int v = p1 ? 0x21 : 0x87;
 
                                 e = (f->fmt == 8) ? pal(v) : ((f->fmt == 15) ? t15[v] : ((f->fmt == 16) ? t16[v] : (uint32_t) v)) & 0xffffff;
@@ -1325,6 +1341,19 @@ test_bios_modes(void)
         CHECK(width == m[i].width, "mode %s: %d wide, not %d", m[i].name, width, m[i].width);
         CHECK(fabs(khz - m[i].khz) < 0.05, "mode %s: %.2f kHz, not %.2f", m[i].name, khz, m[i].khz);
         CHECK(fabs(hz - m[i].hz) < 0.1, "mode %s: %.2f Hz, not %.2f", m[i].name, hz, m[i].hz);
+        if (!strcmp(m[i].name, "72h")) {
+            /* The picture starts at the first pixel. */
+            int bad = 0;
+
+            if (!c)
+                sv->fullchange = sv->monitor->mon_changeframecount = 3;
+            for (int x = 0; x < width; x++)
+                wr(0xa0000 + x * 2, (x * 257 + 1) & 0x7fff, 2);
+            run_frames(2);
+            for (int x = 0; x < width; x++)
+                bad += pixel(x, 0) != (t15[(x * 257 + 1) & 0x7fff] & 0xffffff);
+            CHECK(!bad, "mode %s: %d wrong pixels in the first line", m[i].name, bad);
+        }
     }
     out(0x3db, 0);
     out(0x3c2, 0x23);
@@ -1436,6 +1465,7 @@ main(int argc, char **argv)
             CHECK((in(0x43c8) == 0x5a) && (in(0x43c9) == 0x13), "43C8h reads %02x%02x", in(0x43c9), in(0x43c8));
             test_old_widths();
             test_bios_modes();
+            test_320();
         } else {
             test_formats();
             test_pixbus();

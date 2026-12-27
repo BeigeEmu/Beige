@@ -1035,6 +1035,14 @@ tgui_recalctimings(svga_t *svga)
                 svga->render = svga_render_24bpp_highres;
             else
                 svga->render = (svga->bpp == 16) ? svga_render_16bpp_highres : svga_render_15bpp_highres;
+
+            /* 640x400 blanks from the last character to the first one's start. The shared code
+               counts one character on at both ends: it hid the first character, not the last, and
+               started the picture two pixels late. End the blanking with the line instead. */
+            if ((svga->hblankstart == svga->crtc[1]) && !(svga->hblank_end_val & 0x3f)) {
+                svga->hdisp -= svga->dots_per_clock / svga->clocks_per_dot;
+                svga->hblank_end_val = (svga->htotal - 1) & 0x3f;
+            }
         }
     }
 
