@@ -19,6 +19,7 @@
 #include <beige/beige.h>
 #include <beige/machine.h>
 #include "../../src/video/vid_tgui9440.c"
+#include "vid_dac_ports.h"
 
 static int blits;
 
@@ -766,6 +767,96 @@ test_clock(void)
 
 /* The cursor: 32 or 64 pixels square, two planes a row (four bytes each for 32 pixels), Windows
    (AND, XOR) or X11 style; the 96xx's colours in CR48-CR4F; CR46-CR47 the first pixel shown. */
+/* The 9440 and later, 320x200 scanned twice (the 9440 BIOS's 10Dh-10Fh): 640x400, each pixel drawn
+   twice across as each line is, the cursor's too; with the doubling option off 320 wide, and 320x64
+   as it is. */
+static void
+test_320(void)
+{
+    vgacore_t     *c    = (vgacore_t *) sv->vgacore;
+    const uint32_t addr = 0x30000;
+
+    for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+        const fmt_t *f = &fmts[i];
+
+        if (tg->type < f->from)
+            continue;
+        for (int off = 0; off < 2; off++) {
+            const int wide = !off;
+            uint64_t  line;
+            int       bad = 0;
+
+            disable_doubling = off;
+            crtc(0x2a, 0x40);
+            crtc(0x38, (tg->type >= TGUI_9660) ? f->cr38 : (f->cr38 | 0x10));
+            gdc(0x0f, f->gr0f);
+            hdr(f->dac);
+            set_timing(40, 40 * f->bytes, 0);
+            line = c->char_ticks * c->htotal;
+            /* 449 lines, 400 shown */
+            crtc(0x11, 0);
+            crtc(0x06, 0xbf);
+            crtc(0x07, 0x1f);
+            crtc(0x09, 0x41);
+            crtc(0x10, 0x9c);
+            crtc(0x12, 0x8f);
+            crtc(0x15, 0x96);
+            crtc(0x16, 0xb9);
+            for (int k = 0; k < 256; k++)
+                sv->vram[addr + k] = rnd(256);
+            crtc(0x40, 300 & 0xff);
+            crtc(0x41, 300 >> 8);
+            crtc(0x42, 20);
+            crtc(0x43, 0);
+            crtc(0x44, addr >> 10);
+            crtc(0x45, 0);
+            crtc(0x46, 0);
+            crtc(0x47, 0);
+            crtc(0x48, 0x21);
+            crtc(0x4c, 0x87);
+            crtc(0x49, 0);
+            crtc(0x4a, 0);
+            crtc(0x4d, 0);
+            crtc(0x4e, 0);
+            crtc(0x50, 0x80); /* 32 pixels, AND and XOR planes */
+            vgacore_invalidate(sv);
+            run_frames(2);
+            CHECK((c->act_w == (320 << wide)) && (c->act_h == 400), "%s, 320x200, doubling %s: %dx%d", f->name, off ? "off" : "on", c->act_w, c->act_h);
+            CHECK(llabs((long long) (c->char_ticks * c->htotal) - (long long) line) < c->htotal, "%s, 320x200: the line's time changed", f->name);
+            for (int y = 0; y < 400; y++)
+                for (int x = 0; x < (320 << wide); x++) {
+                    const int px = (x >> wide) - 300;
+                    const int cy = y - 20;
+                    uint32_t  e  = want(f->fmt, (uint32_t) ((y >> 1) * 320 + (x >> wide)) * f->bytes);
+
+                    if ((px >= 0) && (px < 32) && (cy >= 0) && (cy < 32)) {
+                        const uint32_t q  = addr + cy * 8 + (px >> 3);
+                        const int      p0 = (sv->vram[q] >> (7 - (px & 7))) & 1;
+                        const int      p1 = (sv->vram[q + 4] >> (7 - (px & 7))) & 1;
+
+                        if (!p0) {
+                            if (tg->type >= TGUI_9660) {
+                                const int v = p1 ? 0x21 : 0x87;
+
+                                e = (f->fmt == 8) ? pal(v) : ((f->fmt == 15) ? t15[v] : ((f->fmt == 16) ? t16[v] : (uint32_t) v)) & 0xffffff;
+                            } else
+                                e = p1 ? 0xffffff : 0x000000;
+                        } else if (p1)
+                            e ^= 0xffffff;
+                    }
+                    if ((pixel(x, y) != e) && !bad++)
+                        CHECK(0, "%s, 320x200, doubling %s, at %d,%d: %06x not %06x", f->name, off ? "off" : "on", x, y, pixel(x, y), e);
+                }
+            checks++;
+            crtc(0x50, 0);
+        }
+    }
+    disable_doubling = 0;
+    hdr(0);
+    gdc(0x0f, 0);
+    crtc(0x38, (tg->type >= TGUI_9660) ? 0 : 0x10);
+}
+
 static void
 test_cursor(void)
 {
@@ -1060,6 +1151,38 @@ test_overlay(void)
                 CHECK(0, "keyed window at %d,%d: %06x not %06x", x, y, pixel(x, y), e);
         }
     checks++;
+
+    /* The keyed window on a 320x200 picture: twice as wide, like the picture. */
+    crtc(0x11, 0);
+    crtc(0x06, 0xbf);
+    crtc(0x07, 0x1f);
+    crtc(0x09, 0x41);
+    crtc(0x10, 0x9c);
+    crtc(0x12, 0x8f);
+    crtc(0x15, 0x96);
+    crtc(0x16, 0xb9);
+    run_frames(2);
+    wx = tg->ovl.x;
+    wy = tg->ovl.y;
+    CHECK((c->act_w == 640) && (wx == 40) && (wy >= 0) && (tg->ovl.w == 64) && (tg->ovl.h == 32), "320x200: %d wide, the window %dx%d at %d,%d", c->act_w, tg->ovl.w, tg->ovl.h, wx, wy);
+    bad = 0;
+    for (int y = 0; y < 400; y++)
+        for (int x = 0; x < 640; x++) {
+            const int     px = x >> 1;
+            const uint8_t p  = sv->vram[(y >> 1) * 320 + px];
+            uint32_t      e  = pal(p);
+
+            if ((pal(p) == pal(0x33)) && (px >= wx) && (px < wx + 64) && (y >= wy) && (y < wy + 32)) {
+                const uint32_t q = src + (y - wy) * 128 + (px - wx) * 2;
+                const uint16_t w = sv->vram[q] | (sv->vram[q + 1] << 8);
+
+                e = ((((w >> 11) & 0x1f) << 3) << 16) | ((((w >> 5) & 0x3f) << 2) << 8) | ((w & 0x1f) << 3);
+            }
+            if ((pixel(x, y) != e) && !bad++)
+                CHECK(0, "320x200, the window at %d,%d: %06x not %06x", x, y, pixel(x, y), e);
+        }
+    checks++;
+    set_timing(40, 40, 0);
     out(0x83c6, 0);
     crtc(0x8e, 0);
     run_frames(2);
@@ -1112,6 +1235,111 @@ test_irq(void)
     crtc(0x11, (sv->crtc[0x11] & 0x0f) | 0x20);
 }
 
+/* The registers the BIOSes set for some modes, and what the card then shows: the line rate (kHz), the
+   field rate (Hz), and the picture's width. On both cores. */
+static void
+test_bios_modes(void)
+{
+    static const struct {
+        const char *name;
+        int         type; /* the card; the 9660's are the 9680's too */
+        uint8_t     cr[25];
+        uint8_t     misc, r3db, gr5, gr0f, cr1e, cr2a, cr38, hdr, sr0d, ar10;
+        uint16_t    pll;
+        int         width;
+        double      khz, hz;
+    } m[] = {
+        /* 16 colours, 75 MHz, interlaced */
+        { "106h", TGUI_9400CXI, { 0x62, 0x4f, 0x53, 0x04, 0x53, 0x81, 0x19, 0x1d, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x8a, 0xff, 0x00, 0x00, 0x03, 0x14, 0xe7, 0xff },
+          0x2f, 0x0f, 0x00, 0x0c, 0x84, 0x00, 0x00, 0x00, 0x00, 0x01, 0, 1280, 45.51, 80.41 },
+        /* 320x200, 50.35 MHz */
+        { "10Dh", TGUI_9400CXI, { 0xc3, 0x9f, 0xa1, 0x84, 0xa6, 0x00, 0xbf, 0x1f, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9c, 0x8e, 0x8f, 0x50, 0x40, 0x96, 0xb9, 0xa3, 0xff },
+          0x2f, 0x06, 0x40, 0x04, 0x80, 0x00, 0x00, 0xa0, 0x00, 0x41, 0, 640, 31.47, 70.09 },
+        /* 320x200, 75 MHz */
+        { "10Fh", TGUI_9400CXI, { 0x24, 0xef, 0xf2, 0x85, 0xf5, 0x95, 0xbf, 0x1f, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9c, 0x8e, 0x8f, 0x80, 0x40, 0x96, 0xb9, 0xa3, 0xff },
+          0x6f, 0x0f, 0x40, 0x04, 0x80, 0x00, 0x00, 0xc0, 0x00, 0x41, 0, 640, 31.57, 70.30 },
+        /* 72 MHz */
+        { "113h", TGUI_9400CXI, { 0xfb, 0xc7, 0xc9, 0x9d, 0xd1, 0x83, 0x6f, 0xf0, 0x00, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x58, 0x8a, 0x57, 0x64, 0x40, 0x58, 0x6f, 0xa3, 0xff },
+          0x2f, 0x0c, 0x40, 0x04, 0x80, 0x00, 0x00, 0xa0, 0x10, 0x41, 0, 800, 35.16, 56.25 },
+        /* 88 MHz, interlaced */
+        { "115h", TGUI_9400CXI, { 0xb4, 0x95, 0x97, 0x96, 0x9d, 0x92, 0x4a, 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x81, 0x2b, 0x2c, 0x40, 0x2f, 0x47, 0xa3, 0xff },
+          0xa3, 0x08, 0x40, 0x0c, 0x84, 0x00, 0x00, 0xc0, 0x10, 0x41, 0, 800, 29.73, 89.55 },
+        /* 16 colours, 135 MHz */
+        { "106h", TGUI_9660, { 0x65, 0x4f, 0x50, 0x88, 0x52, 0xbb, 0x13, 0xb2, 0x00, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x82, 0xff, 0x50, 0x00, 0x00, 0x13, 0xe7, 0xff },
+          0x2b, 0x00, 0x00, 0x0c, 0x80, 0x00, 0x10, 0x00, 0x00, 0x01, 0x02ba, 1280, 79.60, 74.67 },
+        /* 135 MHz, two pixels a clock */
+        { "107h", TGUI_9660, { 0x65, 0x4f, 0x50, 0x88, 0x51, 0xba, 0x13, 0xb2, 0x00, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x82, 0xff, 0xa0, 0x40, 0x00, 0x13, 0xa7, 0xff },
+          0x2b, 0x20, 0x40, 0x06, 0x80, 0x40, 0x01, 0x00, 0x00, 0x41, 0x02ba, 1280, 79.60, 74.67 },
+        /* 512x480 in 16 bits, 77 MHz: a pixel is four dots, not drawn twice */
+        { "70h", TGUI_9400CXI, { 0x95, 0x7f, 0x82, 0x97, 0x81, 0x14, 0x0b, 0x3e, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xea, 0x8c, 0xdf, 0x80, 0x40, 0xe7, 0x03, 0xa3, 0xff },
+          0xe7, 0x0d, 0x40, 0x0c, 0x80, 0x00, 0x00, 0xa0, 0x00, 0x41, 0x0000, 512, 31.25, 59.52 },
+        /* 640x400 in 16 bits, 88 MHz; the blanking starts at the last character */
+        { "72h", TGUI_9400CXI, { 0xb2, 0x9f, 0x9f, 0x80, 0x9f, 0x10, 0xbf, 0x1f, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x9f, 0x9c, 0x0e, 0x8f, 0xa0, 0x40, 0x96, 0xb9, 0xa3, 0xff },
+          0x63, 0x08, 0x40, 0x0c, 0x80, 0x00, 0x00, 0xa0, 0x00, 0x41, 0x0000, 636, 30.05, 66.94 },
+        /* 320x200 on lines scanned twice, 25.2 MHz halved */
+        { "10Dh", TGUI_9440, { 0x2d, 0x27, 0x28, 0x90, 0x2a, 0x80, 0xbf, 0x1f, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9c, 0x8e, 0x8f, 0x50, 0x40, 0x96, 0xb9, 0xa3, 0xff },
+          0x6b, 0x00, 0x40, 0x0e, 0x80, 0x40, 0x14, 0x10, 0x00, 0x41, 0x19c2, 640, 31.53, 70.23 },
+        /* the same in 24 bits, 40 MHz in three */
+        { "10Fh", TGUI_9440, { 0x30, 0x27, 0x28, 0x93, 0x2b, 0x90, 0xbf, 0x1f, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9c, 0x8e, 0x8f, 0x80, 0x40, 0x96, 0xb9, 0xa3, 0xff },
+          0x6b, 0x00, 0x40, 0x46, 0x80, 0x40, 0x18, 0xd0, 0x00, 0x41, 0x1430, 640, 31.52, 70.20 }
+    };
+
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        const vgacore_t *c = (vgacore_t *) sv->vgacore;
+        double           khz;
+        double           hz;
+        int              width;
+
+        if ((m[i].type == TGUI_9660) ? (tg->type < TGUI_9660) : (tg->type != m[i].type))
+            continue;
+        crtc(0x11, 0);
+        for (int r = 0; r < 25; r++)
+            if (r != 0x11)
+                crtc(r, m[i].cr[r]);
+        crtc(0x1e, m[i].cr1e);
+        gdc(5, m[i].gr5);
+        gdc(0x0f, m[i].gr0f);
+        if (tg->type != TGUI_9400CXI) {
+            crtc(0x2a, m[i].cr2a);
+            crtc(0x38, m[i].cr38);
+            out(0x43c8, m[i].pll & 0xff);
+            out(0x43c9, m[i].pll >> 8);
+        } else
+            old_sr0d(m[i].sr0d);
+        hdr(m[i].hdr);
+        out(0x3c2, m[i].misc);
+        out(0x3db, m[i].r3db);
+        attr(0x10, m[i].ar10);
+        in(0x3da);
+        out(0x3c0, 0x20);
+        if (tg->core) {
+            run_frames(2);
+            width = c->act_w;
+            khz   = cpuclock * 4294967296.0 / ((double) c->char_ticks * c->htotal + (double) c->line_extra) / 1000.0;
+            hz    = khz * 1000.0 / c->vtotal;
+        } else {
+            width = sv->hdisp;
+            khz   = cpuclock * 4294967296.0 / ((double) sv->dispontime + (double) sv->dispofftime) / 1000.0;
+            hz    = khz * 1000.0 / (sv->vtotal * ((sv->crtc[0x17] & 0x04) ? 2 : 1));
+        }
+        CHECK(width == m[i].width, "mode %s: %d wide, not %d", m[i].name, width, m[i].width);
+        CHECK(fabs(khz - m[i].khz) < 0.05, "mode %s: %.2f kHz, not %.2f", m[i].name, khz, m[i].khz);
+        CHECK(fabs(hz - m[i].hz) < 0.1, "mode %s: %.2f Hz, not %.2f", m[i].name, hz, m[i].hz);
+    }
+    out(0x3db, 0);
+    out(0x3c2, 0x23);
+    crtc(0x1e, 0x80);
+    crtc(0x38, 0);
+    hdr(0);
+    gdc(5, 0x40);
+    gdc(0x0f, 0);
+    attr(0x10, 0x41);
+    in(0x3da);
+    out(0x3c0, 0x20);
+    if (tg->type == TGUI_9400CXI)
+        old_sr0d(0);
+}
+
 /* The old code's picture width: the whole display, also where the blanking starts right after
    it. The 9400CXi's 24-bit pixels take three byte clocks, so a character clock is 8/3 of them
    (16/3 with GR0F bit 3), not 2 or 5: 640x480 was 484 or 610 wide. The left border is the four
@@ -1140,13 +1368,15 @@ test_old_widths(void)
         old_sr0d(0);
         gdc(0x0f, 0);
 
-        /* Modes 10Eh and 10Fh, without paging: 320 pixels, each drawn twice. 10Fh's line total
-           is taken as nine bits. */
+        /* Modes 10Eh and 10Fh, without paging: 320 pixels on lines scanned twice, each drawn twice
+           across too. 10Fh's line total is taken as nine bits. */
         hdr(0xe0);
         set_timing(160, 80, 0);
+        crtc(0x09, 0x41);
         CHECK(sv->hdisp == 640, "10Eh: %d wide", sv->hdisp);
         hdr(0xc0);
         set_timing(240, 120, 0);
+        crtc(0x09, 0x41);
         crtc(0x11, 0);
         crtc(0x00, 0x24);
         CHECK((sv->hdisp == 640) && (sv->htotal == 0x24 + 5 + 256), "10Fh: %d wide, line total %d", sv->hdisp, sv->htotal);
@@ -1195,6 +1425,7 @@ main(int argc, char **argv)
         n_mappings = 0;
         start_card(&cards[i], legacy);
         CHECK(tg->core == !legacy, "which core");
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_linear();
         test_banks();
         test_blitter();
@@ -1204,12 +1435,15 @@ main(int argc, char **argv)
             out(0x43c9, 0x13);
             CHECK((in(0x43c8) == 0x5a) && (in(0x43c9) == 0x13), "43C8h reads %02x%02x", in(0x43c9), in(0x43c8));
             test_old_widths();
+            test_bios_modes();
         } else {
             test_formats();
             test_pixbus();
             test_9400();
             test_clock();
+            test_bios_modes();
             test_cursor();
+            test_320();
             test_overlay();
             test_vga();
             test_irq();

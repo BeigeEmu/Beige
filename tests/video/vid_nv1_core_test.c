@@ -18,6 +18,7 @@
 #include <beige/machine.h>
 #include "../../src/video/nv/nv1/nv1_core.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 static int blits;
 
@@ -275,6 +276,7 @@ static uint32_t      vram_size;
         }                                                                  \
     } while (0)
 
+static uint8_t in(uint16_t p) { return nv1_vga_in(p, nv); }
 static void    out(uint16_t p, uint8_t v) { nv1_vga_out(p, v, nv); }
 static vgacore_t *core(void) { return (vgacore_t *) sv->vgacore; }
 static void    pfb(uint32_t off, uint32_t v) { nv1_reg_write(nv, NV1_PFB + off, v); }
@@ -737,6 +739,7 @@ main(int argc, char **argv)
 
     for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         start_card(&cards[i]);
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_modes();
         test_start();
         test_changed();

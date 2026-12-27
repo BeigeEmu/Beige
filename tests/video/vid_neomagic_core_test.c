@@ -18,6 +18,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_neomagic.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 
 
@@ -1013,6 +1014,7 @@ main(int argc, char **argv)
         twin     = legacy ? NULL : make_card(devs[i], 1);
         main3    = make_card(devs[i], legacy);
         CHECK(main3->core == !legacy, "which core");
+        BOTH(DAC_PORTS_TEST(out, in, CHECK, DAC_PORTS_GREEN));
         test_ports();
         if (!legacy) {
             test_memory();

@@ -24,6 +24,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_xga.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 int xga_standalone_enabled;
 static int blits;
@@ -834,6 +835,7 @@ main(int argc, char **argv)
     video_15to32 = t15;
     video_16to32 = t16;
     start();
+    BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
     test_ports();
     test_vga_modes();
     test_cycles();
