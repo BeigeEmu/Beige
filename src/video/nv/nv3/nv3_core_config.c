@@ -122,6 +122,21 @@ const device_config_t nv3_config[] =
         .type = CONFIG_BINARY,
         .default_int = 0,
     },
+    // Chip revision: production cards are Rev B (PCI revision 10h); Rev A
+    // (00h) is the engineering sample. nv3_init() reads this as
+    // "chip_revision"; the RIVA 128 ZX is always Rev C and has no choice.
+    {
+        .name = "chip_revision",
+        .description = "Chip Revision",
+        .type = CONFIG_SELECTION,
+        .default_int = NV3_PCI_CFG_REVISION_B00,
+        .selection =
+        {
+            { .description = "A00 (engineering sample)", .value = NV3_PCI_CFG_REVISION_A00 },
+            { .description = "B00", .value = NV3_PCI_CFG_REVISION_B00 },
+            { .description = "" }
+        },
+    },
 #ifndef RELEASE_BUILD
     {
         .name = "nv_debug_fulllog",

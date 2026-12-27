@@ -343,12 +343,15 @@ uint8_t nv3_pci_read(int32_t func, int32_t addr, UNUSED(int32_t len), UNUSED(voi
 
         // device id
 
-        /* device id: the RIVA 128 ZX (revision C) is 0x0019 -- NVIDIA's manufacturing test calls
-           0x0018 with revision C an unknown chip */
+        /* device id: 0x0018 on both the RIVA 128 and the RIVA 128 ZX (revision C).
+           The ZX datasheet makes 0x0019 conditional on the ACPI strap (strap bit 3),
+           together with the PCI power-management registers; that form is not modelled
+           yet, and real ZX cards and onboard parts report 0x0018, which is also the
+           only ID the Windows, rivafb and X.Org drivers match. */
         case NV3_PCI_CFG_DEVICE_ID:
         case NV3_PCI_CFG_DEVICE_ID + 1:
         {
-            uint16_t id = (nv3->nvbase.gpu_revision == NV3_PCI_CFG_REVISION_C00) ? NV_PCI_DEVICE_NV3T : NV_PCI_DEVICE_NV3;
+            uint16_t id = NV_PCI_DEVICE_NV3;
             ret = (addr == NV3_PCI_CFG_DEVICE_ID) ? (id & 0xFF) : (id >> 8);
             break;
         }
@@ -411,8 +414,14 @@ uint8_t nv3_pci_read(int32_t func, int32_t addr, UNUSED(int32_t len), UNUSED(voi
             ret = 0x00;
             break;
 
-        // BARs are marked as prefetchable per the datasheet
+        /* BAR0 (registers/FIFO) is non-prefetchable and BAR1 (framebuffer) is
+           prefetchable, per the programming reference manual and real hardware;
+           the datasheets mark both prefetchable, which their own BAR0 text
+           contradicts (the register/FIFO space must not be write-combined). */
         case NV3_PCI_CFG_BAR0_L:
+            ret = 0x00;
+            break;
+
         case NV3_PCI_CFG_BAR1_L:
             // only bit that matters is bit 3 (prefetch bit)
             ret = (NV3_PCI_CFG_BAR_PREFETCHABLE_ENABLED << NV3_PCI_CFG_BAR_PREFETCHABLE);

@@ -216,6 +216,21 @@ if(BUILD_TESTING)
     )
     add_test(NAME NV3.Pfifo COMMAND nv3_pfifo_tests)
 
+    # The PCI config test includes the card source it tests.
+    add_executable(nv3_pci_config_tests
+        nv3_pci_config_test.c
+        nv3_pci_config_stubs.c
+    )
+    target_include_directories(nv3_pci_config_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(nv3_pci_config_tests PRIVATE m)
+    endif()
+    add_test(NAME NV3.PciConfig COMMAND nv3_pci_config_tests)
+
     add_executable(nv4_2d_upload_tests nv4_2d_upload_test.c)
     target_include_directories(nv4_2d_upload_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

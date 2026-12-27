@@ -69,7 +69,7 @@ extern int nv_do_log;
 #define NV_PCI_DEVICE_NV1_VGA   0x0009  // Nvidia NV1 VGA core
 #define NV_PCI_DEVICE_NV2       0x0010  // Nvidia NV2 / Mutara V08 (cancelled)
 #define NV_PCI_DEVICE_NV3       0x0018  // Nvidia NV3 (Riva 128)
-#define NV_PCI_DEVICE_NV3T      0x0019  // Nvidia NV3T (Riva 128 ZX)
+#define NV_PCI_DEVICE_NV3T      0x0019  // Nvidia NV3T (Riva 128 ZX), ACPI-strap form only; normal form is 0x0018
 #define NV_PCI_DEVICE_NV4       0x0020  // Nvidia NV4 (RIVA TNT)
 
 #define NV_CHIP_REVISION_NV1_A0 0x0000  // 1994
