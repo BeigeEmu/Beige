@@ -287,6 +287,8 @@ device_set_context(device_context_t *ctx, const device_t *dev, int inst)
         { .old = "PC/XT XTIDE", .new = "PC/XT XTIDE Rev 1" },
         { .old = "ATI-18800", .new = "ATI VGA Wonder 16" },
         { .old = "ATI-28800 (VGA Wonder XL24)", .new = "ATI 28800-6 (VGA Wonder XL24)" },
+        { .old = "Rendition Vérité V2200 (QDI Vision-1)", .new = "Rendition Vérité V2200" },
+        { .old = "Rendition Vérité V2200 (QDI Vision-1 AGP)", .new = "Rendition Vérité V2200" },
         { .old = "ATI Mach8 (ATI Graphics Ultra) (ISA)", .new = "ATI Mach8 (ISA)" },
         { .old = "Tseng Labs ET4000AX (ISA)", .new = "Tseng Labs ET4000AX" },
         { .old = "Tseng Labs ET4000AX (MCA)", .new = "Tseng Labs ET4000AX" },
