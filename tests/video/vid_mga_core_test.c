@@ -3039,7 +3039,7 @@ test_g200_3d(void)
     CHECK(!wrong(0, 0, 0, 0, 0, 0), "not-a-number drew");
 
     /* The three ways in give the same picture. */
-    for (int route = 0; route < 3; route++) {
+    for (int route = 0; route < 4; route++) {
         setup_3d();
         quad(d, 3.3f, 2.2f, 50.5f, 61.7f, 0, 0xff10f080, 0xffe02040);
         memcpy(guest, d, sizeof(d));
@@ -3061,16 +3061,26 @@ test_g200_3d(void)
             r3d(REG_SETUPEND, GUEST + 0x400 + 6 * 4);
         } else {
             /* a primary list whose one block sets SECADDRESS and SECEND */
-            const uint32_t list[5] = { ((uint32_t) 0x90 << 0) | ((uint32_t) 0x91 << 8) | (0x15u << 16) | (0x15u << 24), GUEST | DMA_MODE_VERTEX, GUEST + sizeof(d), 0, 0 };
+            /* or, as Matrox's OpenGL driver does, SETUPADDRESS and SETUPEND; either way the
+               dword after them is the next block's indexes */
+            const uint32_t list[8] = { (route == 2) ? 0x15159190 : 0x1515b5b4, (route == 2) ? (GUEST | DMA_MODE_VERTEX) : (GUEST + 0x400),
+                                       (route == 2) ? (GUEST + sizeof(d)) : (GUEST + 0x400 + 6 * 4), 0x15151509, 0x12345678, 0, 0, 0 };
 
             memcpy(&guest[0x800], list, sizeof(list));
+            for (uint32_t i = 0; i < 6; i++) {
+                const uint32_t p = GUEST + i * 32;
+
+                memcpy(&guest[0x400 + i * 4], &p, 4);
+            }
             card0->dma.primaddress = (GUEST + 0x800) | DMA_MODE_REG;
             card0->dma.primend     = GUEST + 0x800 + sizeof(list);
             card0->dma.state       = MGA_DMA_STATE_PRI;
             card0->dma.pri_state   = 0;
+            card0->endprdmasts_pending = 0;
             for (int i = 0; (i < 16) && (card0->dma.state != MGA_DMA_STATE_IDLE); i++)
                 run_dma(card0);
             CHECK(card0->dma.state == MGA_DMA_STATE_IDLE, "the DMA does not end");
+            CHECK(card0->dwgreg.fcol == 0x12345678, "route %d: the block after the list: FCOL %08x", route, card0->dwgreg.fcol);
         }
         CHECK(!memcmp(keep, sv->vram, sizeof(keep)), "route %d draws another picture", route);
     }

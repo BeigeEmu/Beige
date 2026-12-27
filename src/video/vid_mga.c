@@ -4582,6 +4582,7 @@ run_dma(mystique_t *mystique)
                             break;
                         }
 
+                        uint32_t reg_addr_done;
                         {
                             uint32_t val;
                             uint32_t reg_addr;
@@ -4604,6 +4605,7 @@ run_dma(mystique_t *mystique)
                                 mystique->dma.primaddress += 4;
                                 break;
                             }
+                            reg_addr_done = reg_addr;
                         }
 
                         if (mystique->dma.words_expected)
@@ -4612,6 +4614,15 @@ run_dma(mystique_t *mystique)
 
                         mystique->dma.pri_header >>= 8;
                         mystique->dma.pri_state = (mystique->dma.pri_state + 1) & 3;
+
+                        /* Beige: after a setup list, as after a secondary one, the dword that
+                           follows is a new block's four register indexes: Matrox's OpenGL
+                           driver writes SETUPADDRESS and SETUPEND first in a block and sends
+                           nothing for its other two. */
+                        if ((mystique->type == MGA_G200) && (reg_addr_done == REG_SETUPEND)) {
+                            mystique->dma.pri_state      = 0;
+                            mystique->dma.words_expected = 0;
+                        }
 
                         if (mystique->dma.state == MGA_DMA_STATE_SEC) {
                             mystique->dma.sec_state = 0;
