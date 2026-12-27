@@ -2180,6 +2180,27 @@ mystique_warp_log_vertices(mystique_t *mystique, const char *channel, uint32_t s
     }
 }
 
+/* A dword of vertex data the CPU writes through the pseudo-DMA window: a line when a vertex is whole. */
+static void
+mystique_warp_log_window(mystique_t *mystique, uint32_t val)
+{
+    static uint32_t vertex[64];
+    static int      count = 0;
+    int             size  = (mystique->g200.wvrtxsz & 0x3f) + 1;
+    char            line[64 * 9 + 8];
+    int             len = 0;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    vertex[count++] = val;
+    if (count < size)
+        return;
+    for (int i = 0; i < count; i++)
+        len += snprintf(&line[len], sizeof(line) - len, " %08X", vertex[i]);
+    mystique_warp_log("VERTEX window%s\n", line);
+    count = 0;
+}
+
 /* A setup list: each entry points at one vertex of WVRTXSZ + 1 dwords. */
 static void
 mystique_warp_log_setup(mystique_t *mystique)
@@ -4258,6 +4279,11 @@ mystique_accel_iload_write_l(UNUSED(uint32_t addr), uint32_t val, void *priv)
         case DMA_MODE_BLIT:
             if (mystique->busy)
                 blit_iload_write(mystique, val, 32);
+            break;
+
+        case DMA_MODE_VERTEX: /* Beige: with no WARP engine they go nowhere */
+            if (mystique->type == MGA_G200)
+                mystique_warp_log_window(mystique, val);
             break;
 
         default:
