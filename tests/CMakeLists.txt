@@ -163,7 +163,7 @@ if(BUILD_TESTING)
 
     # The FDC Read ID and IMG track tests drive the same engine through a
     # PC/XT and a PC/AT controller (floppy/floppy_engine.h has the renames).
-    foreach(floppy_test fdc_read_id img_track)
+    foreach(floppy_test fdc_read_id img_track fdc_three)
         add_executable(${floppy_test}_tests
             floppy/${floppy_test}_test.cpp
             $<TARGET_OBJECTS:pcjx_floppy_engine>
