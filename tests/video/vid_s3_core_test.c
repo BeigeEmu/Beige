@@ -1526,6 +1526,22 @@ test_cursor(void)
         set_dac(8);
     }
 
+    /* 32 bits a pixel on the 864 and 868: X counts the pixel bus's transfers, two a pixel (the
+       Trios count pixels). */
+    if (((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868) || (s3->chip >= S3_TRIO32)) && set_dac(32)) {
+        const int two = (s3->chip < S3_TRIO32) ? 2 : 1;
+
+        put_cursor(base, 0, 1);
+        set_timing(80, 160, 0);
+        cursor_colours(0x123456, 0xfedcba);
+        cursor_pos(50 * two, 5, 0, 0, base);
+        crtc(0x45, 0x01);
+        run_frames(2);
+        check_cursor("32 bpp cursor", 32, 4, 1280, 50, 5, 0, 0, 0, 0x123456, 0xfedcba, base, 0, 1);
+        crtc(0x45, 0x00);
+        set_dac(8);
+    }
+
     /* The 928 and 80x count X in the pixel bus's bytes and stretch a pattern bit over 2 of them
        with CR45 bit 2, for 16 bits a pixel (a byte a dot, two a pixel). */
     if ((s3->chip >= S3_86C928) && (s3->chip <= S3_86C805) && (s3->chip != S3_86C928PCI) && set_dac(16)) {
