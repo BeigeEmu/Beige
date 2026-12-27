@@ -766,6 +766,96 @@ test_clock(void)
 
 /* The cursor: 32 or 64 pixels square, two planes a row (four bytes each for 32 pixels), Windows
    (AND, XOR) or X11 style; the 96xx's colours in CR48-CR4F; CR46-CR47 the first pixel shown. */
+/* The 9440 and later, 320x200 scanned twice (the 9440 BIOS's 10Dh-10Fh): 640x400, each pixel drawn
+   twice across as each line is, the cursor's too; with the doubling option off 320 wide, and 320x64
+   as it is. */
+static void
+test_320(void)
+{
+    vgacore_t     *c    = (vgacore_t *) sv->vgacore;
+    const uint32_t addr = 0x30000;
+
+    for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++) {
+        const fmt_t *f = &fmts[i];
+
+        if (tg->type < f->from)
+            continue;
+        for (int off = 0; off < 2; off++) {
+            const int wide = !off;
+            uint64_t  line;
+            int       bad = 0;
+
+            disable_doubling = off;
+            crtc(0x2a, 0x40);
+            crtc(0x38, (tg->type >= TGUI_9660) ? f->cr38 : (f->cr38 | 0x10));
+            gdc(0x0f, f->gr0f);
+            hdr(f->dac);
+            set_timing(40, 40 * f->bytes, 0);
+            line = c->char_ticks * c->htotal;
+            /* 449 lines, 400 shown */
+            crtc(0x11, 0);
+            crtc(0x06, 0xbf);
+            crtc(0x07, 0x1f);
+            crtc(0x09, 0x41);
+            crtc(0x10, 0x9c);
+            crtc(0x12, 0x8f);
+            crtc(0x15, 0x96);
+            crtc(0x16, 0xb9);
+            for (int k = 0; k < 256; k++)
+                sv->vram[addr + k] = rnd(256);
+            crtc(0x40, 300 & 0xff);
+            crtc(0x41, 300 >> 8);
+            crtc(0x42, 20);
+            crtc(0x43, 0);
+            crtc(0x44, addr >> 10);
+            crtc(0x45, 0);
+            crtc(0x46, 0);
+            crtc(0x47, 0);
+            crtc(0x48, 0x21);
+            crtc(0x4c, 0x87);
+            crtc(0x49, 0);
+            crtc(0x4a, 0);
+            crtc(0x4d, 0);
+            crtc(0x4e, 0);
+            crtc(0x50, 0x80); /* 32 pixels, AND and XOR planes */
+            vgacore_invalidate(sv);
+            run_frames(2);
+            CHECK((c->act_w == (320 << wide)) && (c->act_h == 400), "%s, 320x200, doubling %s: %dx%d", f->name, off ? "off" : "on", c->act_w, c->act_h);
+            CHECK(llabs((long long) (c->char_ticks * c->htotal) - (long long) line) < c->htotal, "%s, 320x200: the line's time changed", f->name);
+            for (int y = 0; y < 400; y++)
+                for (int x = 0; x < (320 << wide); x++) {
+                    const int px = (x >> wide) - 300;
+                    const int cy = y - 20;
+                    uint32_t  e  = want(f->fmt, (uint32_t) ((y >> 1) * 320 + (x >> wide)) * f->bytes);
+
+                    if ((px >= 0) && (px < 32) && (cy >= 0) && (cy < 32)) {
+                        const uint32_t q  = addr + cy * 8 + (px >> 3);
+                        const int      p0 = (sv->vram[q] >> (7 - (px & 7))) & 1;
+                        const int      p1 = (sv->vram[q + 4] >> (7 - (px & 7))) & 1;
+
+                        if (!p0) {
+                            if (tg->type >= TGUI_9660) {
+                                const int v = p1 ? 0x21 : 0x87;
+
+                                e = (f->fmt == 8) ? pal(v) : ((f->fmt == 15) ? t15[v] : ((f->fmt == 16) ? t16[v] : (uint32_t) v)) & 0xffffff;
+                            } else
+                                e = p1 ? 0xffffff : 0x000000;
+                        } else if (p1)
+                            e ^= 0xffffff;
+                    }
+                    if ((pixel(x, y) != e) && !bad++)
+                        CHECK(0, "%s, 320x200, doubling %s, at %d,%d: %06x not %06x", f->name, off ? "off" : "on", x, y, pixel(x, y), e);
+                }
+            checks++;
+            crtc(0x50, 0);
+        }
+    }
+    disable_doubling = 0;
+    hdr(0);
+    gdc(0x0f, 0);
+    crtc(0x38, (tg->type >= TGUI_9660) ? 0 : 0x10);
+}
+
 static void
 test_cursor(void)
 {
@@ -1232,13 +1322,15 @@ test_old_widths(void)
         old_sr0d(0);
         gdc(0x0f, 0);
 
-        /* Modes 10Eh and 10Fh, without paging: 320 pixels, each drawn twice. 10Fh's line total
-           is taken as nine bits. */
+        /* Modes 10Eh and 10Fh, without paging: 320 pixels on lines scanned twice, each drawn twice
+           across too. 10Fh's line total is taken as nine bits. */
         hdr(0xe0);
         set_timing(160, 80, 0);
+        crtc(0x09, 0x41);
         CHECK(sv->hdisp == 640, "10Eh: %d wide", sv->hdisp);
         hdr(0xc0);
         set_timing(240, 120, 0);
+        crtc(0x09, 0x41);
         crtc(0x11, 0);
         crtc(0x00, 0x24);
         CHECK((sv->hdisp == 640) && (sv->htotal == 0x24 + 5 + 256), "10Fh: %d wide, line total %d", sv->hdisp, sv->htotal);
@@ -1304,6 +1396,7 @@ main(int argc, char **argv)
             test_clock();
             test_bios_modes();
             test_cursor();
+            test_320();
             test_overlay();
             test_vga();
             test_irq();

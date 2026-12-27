@@ -185,6 +185,7 @@ typedef struct tgui_t {
     /* On the VGA core: the whole index registers, and what the cursor and the video
        window show this frame. */
     int     core;
+    int     core_wide; /* the core draws each pixel twice: 320x200 at 640x400 */
     uint8_t sr_idx, gr_idx, cr_idx;
     struct {
         int        frame, size, x, y, xoff, yoff, mode, ov_ena;
@@ -1025,6 +1026,15 @@ tgui_recalctimings(svga_t *svga)
            or three clocks here too. */
         svga->clocks_per_dot = (svga->bpp == 24) ? 3 : 2;
         svga->hdisp /= svga->clocks_per_dot;
+        if (!(svga->crtc[9] & 0x9f)) {
+            /* Its own 512x480 (70h, 71h) and 640x400 (72h, 73h): not double-scanned, so a pixel is
+               not drawn twice across either. */
+            svga->hdisp >>= 1;
+            if (svga->bpp == 24)
+                svga->render = svga_render_24bpp_highres;
+            else
+                svga->render = (svga->bpp == 16) ? svga_render_16bpp_highres : svga_render_15bpp_highres;
+        }
     }
 
     if (tgui->type == TGUI_9680)
@@ -1604,6 +1614,19 @@ tgui_core_timing(svga_t *svga)
         } else if (tgui_core_bus16(tgui))
             c->ext.hmul = 2; /* the 16-bit pixel bus: 16 pixels a character clock */
     }
+
+    /* A double-scanned mode of 320 pixels on 400 or more lines (the 9440's 10Dh-10Fh), or 400 on 600,
+       shows each pixel twice, as mode 13h does and as the old code does here; the line keeps its
+       time. */
+    tgui->core_wide = 0;
+    if (c->ext.pix8 && !disable_doubling && !svga->override && (c->dot_div == 1) && (c->ext.hmul < 2) &&
+        (((c->hdispend == 40) && (c->vdispend >= 400)) ||
+         ((c->hdispend == 50) && (c->vdispend >= 600) && (((cr[0x09] & 0x1f) == 1) || (cr[0x09] & 0x80))))) {
+        tgui->core_wide = 1;
+        c->dot_div      = 2;
+        c->dot_clock *= 2.0;
+        svga->clock /= 2.0;
+    }
 }
 
 /* The cursor and the video window take their registers over once a frame. */
@@ -1673,7 +1696,7 @@ tgui_core_cursor(tgui_t *tgui, int row)
         const int      sh  = 7 - (px & 7);
         const int      p0  = (svga->vram[q & tgui->vram_mask] >> sh) & 1;
         const int      p1  = (svga->vram[(q + 4) & tgui->vram_mask] >> sh) & 1;
-        const int      x   = tgui->shown.x + px - tgui->shown.xoff;
+        const int      x   = (tgui->shown.x + px - tgui->shown.xoff) << tgui->core_wide;
         uint32_t      *o;
 
         if (x >= total)
@@ -1690,6 +1713,8 @@ tgui_core_cursor(tgui_t *tgui, int row)
             *o = p1 ? fg : bg;
         else if (p1)
             *o ^= 0xffffff;
+        if (tgui->core_wide)
+            o[1] = o[0];
     }
 }
 
@@ -1715,8 +1740,8 @@ tgui_core_overlay(tgui_t *tgui, int line)
     int              col[3];
     int              nxt[3];
 
-    if (xend > total)
-        xend = total;
+    if (xend > (total >> tgui->core_wide))
+        xend = total >> tgui->core_wide;
     for (int x = tgui->shown.ov.x; x < xend; x++, hacc += tgui->shown.ov.hstep) {
         const uint32_t sx = hacc >> 16;
         const int      fx = hfilt ? ((hacc >> 8) & 0xff) : 0;
@@ -1724,10 +1749,10 @@ tgui_core_overlay(tgui_t *tgui, int line)
 
         if (x < 0)
             continue;
-        o = vgacore_char_cell(svga, x / dpc);
+        o = vgacore_char_cell(svga, (x << tgui->core_wide) / dpc);
         if (o == NULL)
             continue;
-        o += x % dpc;
+        o += (x << tgui->core_wide) % dpc;
         if (!tgui_overlay_key(tgui, *o))
             continue;
         tgui_overlay_fetch_h(svga, addr, sx, sxmax, fx, rgb, col);
@@ -1748,6 +1773,8 @@ tgui_core_overlay(tgui_t *tgui, int line)
 
             *o = (CLAMP(r) << 16) | (CLAMP(g) << 8) | CLAMP(b);
         }
+        if (tgui->core_wide)
+            o[1] = o[0];
     }
 }
 
