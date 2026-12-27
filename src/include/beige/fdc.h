@@ -164,7 +164,7 @@ typedef struct fdc_t {
     uint8_t dsr;
 
     uint8_t media_id;
-    uint8_t bus;
+    uint8_t bus;        /* Beige: the first drive's number; FDD_NUM = no_drives */
 
     uint8_t find_index;
 
@@ -218,6 +218,7 @@ typedef struct fdc_t {
     pc_timer_t ready_poll_timer;
 
     void *fdd[4];
+    struct fdd_drive_t *no_drives; /* Beige: its own four empty select lines, when the drive table was full */
 
     const fdc_host_t *host;
     void             *host_priv;
