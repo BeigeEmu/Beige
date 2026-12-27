@@ -1091,6 +1091,7 @@ if(BUILD_TESTING)
     # The Number Nine Imagine 128 family on the new VGA core (vid_n9_i128.c's core path); "legacy" puts it on the old.
     add_executable(n9_i128_vga_core_tests
         vid_n9_i128_core_test.c
+        ../../src/video/vid_n9_i128_3d.c
         ../../src/video/vid_svga.c
         ../../src/video/vid_svga_render.c
         ../../src/video/vid_vga_core.c
@@ -1105,6 +1106,7 @@ if(BUILD_TESTING)
     )
     if(NOT MSVC)
         target_link_libraries(n9_i128_vga_core_tests PRIVATE m)
+        target_compile_options(n9_i128_vga_core_tests PRIVATE -ffp-contract=off)
     endif()
     add_test(NAME N9I128.VgaCore COMMAND n9_i128_vga_core_tests)
     add_test(NAME N9I128.VgaCore.OldCore COMMAND n9_i128_vga_core_tests legacy)

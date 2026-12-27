@@ -279,7 +279,7 @@ typedef struct n9_tex_t {
     int      border_sel;
     int      near_mag;
     int      near_min;
-    int      mirror_u;
+    int      mirror_u; /* 1 every other copy, 2 (Series 3) every copy */
     int      mirror_v;
     int      key_on;
     int      key_out;
@@ -363,11 +363,12 @@ n9_3d_tex_setup(n9_3d_ctx_t *n9, n9_tex_t *t)
         t->near_mag   = !!(tc & 0x04);
         t->near_min   = !!(tc & 0x10);
     } else {
-        /* Series 3: one nearest bit (4), mirror in x/y (10/11), number of
-           mipmaps 15:13, format 28:24, no clamp. */
+        /* Series 3: one nearest bit (4), number of mipmaps 15:13, format
+           28:24, no clamp. Bit 11 turns every copy of the texture round from
+           left to right, bit 10 does nothing (as measured on a card for
+           86Box PR 10505; the bits were meant as mirroring in x and y). */
         t->near_mag = t->near_min = !!(tc & 0x10);
-        t->mirror_u = !!(tc & 0x400);
-        t->mirror_v = !!(tc & 0x800);
+        t->mirror_u = (tc & 0x800) ? 2 : 0;
         t->tsize    = (tc >> 24) & 0x1f;
         n9_tex_format(t->tsize, &t->bits, &t->fmt, &t->pal);
         t->lods     = (tc & 2) ? (((tc >> 13) & 7) + 1) : 1;
@@ -450,7 +451,7 @@ n9_texel(n9_3d_ctx_t *n9, n9_tex_t *t, int lod, int u, int v, int *keyed)
     uint32_t raw;
     uint32_t c;
 
-    if (t->mirror_u && (u & w))
+    if ((t->mirror_u == 2) || (t->mirror_u && (u & w)))
         u = ~u;
     if (t->mirror_v && (v & h))
         v = ~v;
@@ -592,7 +593,7 @@ n9_tex_sample(n9_3d_ctx_t *n9, n9_tex_t *t, int lod, float u, float v, int neare
             if (k)
                 *keyed = 1;
         }
-        if ((t->bits == 16) && !t->pal && (t->fmt <= 4) && (x0 >= 0) && (y0 >= 0) &&
+        if ((t->bits == 16) && !t->pal && (t->fmt <= 4) && (t->mirror_u != 2) && (x0 >= 0) && (y0 >= 0) &&
             ((x0 + 1) < (1 << ((t->lw2 > lod) ? (t->lw2 - lod) : 0))) &&
             ((y0 + 1) < (1 << ((t->lh2 > lod) ? (t->lh2 - lod) : 0)))) {
             /* The 2x2 block inside the map, 16-bit texels: what n9_texel()
@@ -710,6 +711,38 @@ n9_blend_factor(int f, int src, int chan, uint32_t s, uint32_t d, int as, int ad
     }
 }
 
+/* A pixel of BUF_CTRL's DSIZE to and from ARGB 8888, for the 2D engine */
+uint32_t
+n9_3d_unpack(uint32_t p, int dsize)
+{
+    return n9_unpack(p, dsize);
+}
+
+uint32_t
+n9_3d_pack(uint32_t argb, int dsize)
+{
+    return n9_pack(argb, dsize);
+}
+
+uint32_t
+n9_3d_blend(uint32_t ac, uint32_t alpha, uint32_t src, uint32_t dst)
+{
+    int      as = (ac & 0x100) ? (int) (alpha & 0xf8) : (int) (src >> 24);
+    int      ad = (ac & 0x200) ? (int) ((alpha >> 8) & 0xf8) : (int) (dst >> 24);
+    uint32_t o  = 0;
+
+    for (int ch = 0; ch < 32; ch += 8) {
+        int sf = n9_blend_factor(ac & 0x0f, 1, ch, src, dst, as, ad);
+        int df = n9_blend_factor((ac >> 4) & 0x0f, 0, ch, src, dst, as, ad);
+        int v  = (((src >> ch) & 0xff) * sf + ((dst >> ch) & 0xff) * df) / 255;
+
+        if (v > 255)
+            v = 255;
+        o |= (uint32_t) v << ch;
+    }
+    return o;
+}
+
 typedef struct n9_plane_t {
     float a, b, c; /* value = a * x + b * y + c */
 } n9_plane_t;
@@ -752,7 +785,10 @@ typedef struct n9_3d_t {
     int      rop;
     int      solid;
     int      dmask; /* ordered dither: 0 off, 1 2x2, 3 4x4, 7 8x8 */
-    int      afog;  /* Series 3 AMSK: alpha fogged too */
+    int      afog;  /* Series 3: alpha fogged too */
+    int      fade;  /* Series 3: the second pass of a trilinear triangle */
+    int      z32;   /* Series 3: 32-bit Z, from CP25 on */
+    int64_t  z64;   /* its value at the pixel, 32.12 */
     int      pat;   /* area pattern size (8, 32) or 0 */
     int      stpl;  /* stipple: the pattern is 1 bpp, a screen door */
     int      trnsp; /* stipple 0 bits leave the destination */
@@ -799,12 +835,12 @@ n9_3d_init(n9_3d_ctx_t *n9, n9_3d_t *s)
            17:16 DOP, dither 0 off / 1 2x2 / 2 4x4 / 3 8x8 (the Series 4 has DOP
            16 and ABS, alpha blend select, at 17 -- REV3DD32 sets 30000h with
            D3D's dithering, which as ABS inverted every alpha-tested texel);
-           21 reserved (SSC on the Series 4), 26 AMSK, alpha fogged (RSC on
-           the Series 4); 15:14 3D keying, taken in n9_3d_tex_setup(). */
+           21 reserved (SSC on the Series 4), 26 AMSK, alpha kept from the fog
+           (RSC on the Series 4), fogged at 32 bpp without it; 15:14 3D keying, taken in n9_3d_tex_setup(). */
         static const int dm[4] = { 0, 1, 3, 7 };
 
         s->dmask = dm[(s->c3d >> 16) & 3];
-        s->afog  = !!(s->c3d & 0x4000000);
+        s->afog  = !(s->c3d & 0x4000000) && (n9_de_bpp(n9) == 4);
         s->c3d &= ~(0x30000 | 0x200000 | 0x4000000);
         if (s->dmask)
             s->c3d |= 0x10000;
@@ -814,6 +850,11 @@ n9_3d_init(n9_3d_ctx_t *n9, n9_3d_t *s)
     s->dsize = (n9_dreg(n9, DE_BUF_CTRL) >> 24) & 3;
     s->bpp   = n9_de_bpp(n9);
     s->zbytes = (s->bpp == 4) ? 4 : 2;
+    s->fade  = (n9->type == N9_T2R) && (s->tc & 0x08);
+    /* Series 3 at 32 bpp: Z has 32 bits, stepped by the driver's own
+       numbers, unless 3D_CTRL bit 2 (ZLO) makes it 24. */
+    s->z32   = (n9->type == N9_T2R) && (s->bpp == 4) && ((s->c3d & 5) == 1);
+    s->z64   = 0;
     s->zscale = (s->c3d & 0x40000000) ? ((s->zbytes == 4) ? 16777215.0f : 65535.0f) : 1.0f;
     s->persp = !!(s->tc & 0x40);
     s->uvs   = !!(s->tc & 0x80000000);
@@ -893,7 +934,11 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
     uint32_t mask = s->mask;
     uint32_t pm   = (s->bpp == 1) ? 0xff : ((s->bpp == 2) ? 0xffff : 0xffffffff);
 
-    if (n9_3d_clipped(s, x, y) || (x < 0) || (y < 0))
+    if (n9_3d_clipped(s, x, y)) {
+        n9->clipped = 1;
+        return;
+    }
+    if ((x < 0) || (y < 0))
         return;
 
     if (s->pat) {
@@ -994,7 +1039,7 @@ shaded:
         /* Fog, or with mipmap linear the texture composite weight. */
         int f;
 
-        if (s->tc & 0x08)
+        if ((s->tc & 0x08) && !s->fade)
             f = comp_w * 255 / 256;
         else
             f = (int) (spec[0] + 0.5f);
@@ -1020,13 +1065,18 @@ shaded:
     if (c3d & 1) {
         uint32_t zaddr = s->zorg + (uint32_t) y * s->zptch + (uint32_t) x * s->zbytes;
         float    zf    = z * s->zscale;
-        uint32_t zmax  = (s->zbytes == 4) ? 0xffffff : 0xffff;
+        uint32_t zmax  = (s->zbytes == 4) ? (s->z32 ? 0xffffffff : 0xffffff) : 0xffff;
         uint32_t zi;
         uint32_t zold;
 
         if (zf < 0.0f)
             zf = 0.0f;
         zi = (zf >= (float) zmax) ? zmax : (uint32_t) zf;
+        if (s->z32) {
+            int64_t z64 = s->z64 >> 12;
+
+            zi = (z64 < 0) ? 0 : ((z64 > 0xffffffffLL) ? 0xffffffff : (uint32_t) z64);
+        }
         zold = n9_px_read(n9, zaddr, s->zbytes) & zmax;
         if (!n9_cmp((c3d >> 5) & 7, zi, zold))
             return;
@@ -1042,23 +1092,15 @@ shaded:
     res = ((uint32_t) a << 24) | ((uint32_t) r << 16) | ((uint32_t) g << 8) | (uint32_t) b;
 
     /* Blending. */
-    if (s->ac & 0x400) {
-        uint32_t d  = n9_unpack(dst, s->dsize);
-        int      as = (s->ac & 0x100) ? (int) (s->alpha & 0xf8) : a;
-        int      ad = (s->ac & 0x200) ? (int) ((s->alpha >> 8) & 0xf8) : (int) (d >> 24);
-        uint32_t o  = 0;
+    if (s->fade) {
+        /* The Series 3's second trilinear pass: half of it and half of what
+           the first pass left, whatever the distance, in place of the
+           blending (measured on a card for 86Box PR 10505). */
+        uint32_t d = n9_unpack(dst, s->dsize);
 
-        for (int ch = 0; ch < 32; ch += 8) {
-            int sf = n9_blend_factor(s->ac & 0x0f, 1, ch, res, d, as, ad);
-            int df = n9_blend_factor((s->ac >> 4) & 0x0f, 0, ch, res, d, as, ad);
-            int v  = (((res >> ch) & 0xff) * sf + ((d >> ch) & 0xff) * df) / 255;
-
-            if (v > 255)
-                v = 255;
-            o |= (uint32_t) v << ch;
-        }
-        res = o;
-    }
+        res = (res & d) + (((res ^ d) & 0xfefefefe) >> 1);
+    } else if (s->ac & 0x400)
+        res = n9_3d_blend(s->ac, s->alpha, res, n9_unpack(dst, s->dsize));
 
     if ((c3d & 0x20000000) && have_tex && (s->bpp == 1))
         res = texel & 0xff; /* 8-bit index mode: the index straight to the DAC */
@@ -1105,6 +1147,7 @@ typedef struct n9_tri_t {
     float      area;
     int        rect; /* rectangle mode (3D_CNTRL 28) */
     int        minx, maxx, miny, maxy;
+    int        zy; /* the first row, before clipping */
     float      ctr;
     n9_plane_t pz, pc[4], ps[4], pu, pv, pw;
     float      edx[3], edy[3];
@@ -1219,6 +1262,7 @@ n9_tri_setup(n9_3d_ctx_t *n9, const n9_3d_t *ps, n9_tri_t *t)
         t->miny = (int) ceilf(fminy - t->ctr);
         t->maxy = (int) ceilf(fmaxy - t->ctr) - 1;
     }
+    t->zy = t->miny;
     if (t->minx < 0) t->minx = 0;
     if (t->miny < 0) t->miny = 0;
     if (t->maxx > 4095) t->maxx = 4095;
@@ -1286,6 +1330,92 @@ n9_tri_span(const n9_tri_t *t, int y, int *pxl, int *pxr)
     *pxr = xr;
 }
 
+/* The first and last pixel of row y that are inside, before any clipping
+   (the frame's left edge included); 0 for none. */
+static int
+n9_tri_ends(const n9_tri_t *t, int y, int *pxs, int *pxe)
+{
+    double py = (double) y + t->ctr;
+    double l = -1.0e9, r = 1.0e9;
+    int    lin = 1, rin = 0;
+
+    if (t->rect) {
+        l = t->rx0;
+        r = t->rx1;
+        if ((py < t->vy[0]) || (py >= t->vy[2]))
+            return 0;
+    } else {
+        double sg = (t->area < 0.0f) ? -1.0 : 1.0;
+
+        for (int e = 0; e < 3; e++) {
+            double d = -(double) t->edy[e] * sg;
+            double c = ((double) t->edx[e] * (py - t->vy[e]) + (double) t->edy[e] * t->vx[e]) * sg;
+
+            if (d > 0.0) {
+                double x = -c / d;
+
+                if ((x > l) || ((x == l) && !t->etl[e])) {
+                    l   = x;
+                    lin = t->etl[e];
+                }
+            } else if (d < 0.0) {
+                double x = -c / d;
+
+                if ((x < r) || ((x == r) && !t->etl[e])) {
+                    r   = x;
+                    rin = t->etl[e];
+                }
+            } else if ((c < 0.0) || ((c == 0.0) && !t->etl[e]))
+                return 0;
+        }
+    }
+    l -= t->ctr;
+    r -= t->ctr;
+    if ((r < l) || (l < -1.0e6) || (r > 1.0e6))
+        return 0;
+    *pxs = (int) ceil(l);
+    if (((double) *pxs == l) && !lin)
+        (*pxs)++;
+    *pxe = (int) floor(r);
+    if (((double) *pxe == r) && !rin)
+        (*pxe)--;
+    return *pxe >= *pxs;
+}
+
+/* Whether the clip rectangle takes any pixel of the triangle (known here, as
+   the pixels may be drawn later). */
+static int
+n9_tri_clipped(const n9_3d_t *s, const n9_tri_t *t)
+{
+    if (s->clp < 2)
+        return 0;
+    if ((s->clp == 2) && (t->minx >= s->tlx) && (t->maxx <= s->brx) && (t->miny >= s->tly) && (t->maxy <= s->bry))
+        return 0;
+    for (int y = t->miny; y <= t->maxy; y++) {
+        const int in = (y >= s->tly) && (y <= s->bry);
+        int       xs, xe;
+
+        if (!n9_tri_ends(t, y, &xs, &xe))
+            continue;
+        if (s->clp == 2) {
+            if (!in || (xs < s->tlx) || (xe > s->brx))
+                return 1;
+        } else if (in && (xs <= s->brx) && (xe >= s->tlx) && (s->tlx <= s->brx))
+            return 1;
+    }
+    return 0;
+}
+
+/* Series 3, 32-bit Z: CP25 + n, a signed 32.12 number in two words. */
+static int64_t
+n9_3d_z64(n9_3d_ctx_t *n9, int n)
+{
+    uint64_t lo = n9_dreg(n9, DE_CP25 + n * 4);
+    uint64_t hi = n9_dreg(n9, DE_CP25 + (n + 1) * 4) & 0xfff;
+
+    return ((int64_t) ((hi << 52) | (lo << 20))) >> 20;
+}
+
 /* Shades row y's pixels xl..xr that are inside. */
 static void
 n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int xr)
@@ -1293,9 +1423,19 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
     n9_3d_t *const s = ps;
     float          py = (float) y + t->ctr;
     float          erow[3];
+    int64_t        zrow = 0, zdx = 0; /* 32-bit Z: the row's first pixel (zx), the step */
+    int            zx   = 0;
 
     for (int e = 0; e < 3; e++)
         erow[e] = t->edx[e] * (py - t->vy[e]);
+    if (s->z32) {
+        int xe;
+
+        if (!n9_tri_ends(t, y, &zx, &xe))
+            return;
+        zrow = n9_3d_z64(n9, 0) + n9_3d_z64(n9, 4) * (y - t->zy);
+        zdx  = n9_3d_z64(n9, 2);
+    }
 
     for (int x = xl; x <= xr; x++) {
         float px = (float) x + t->ctr;
@@ -1321,6 +1461,8 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
         }
         if (!inside)
             continue;
+        if (s->z32)
+            s->z64 = zrow + zdx * (x - zx);
 
         /* Only what the pixel uses: no colour planes under SOLID, no
            specular/fog planes when neither is on. */
@@ -1358,7 +1500,12 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
                 float sc  = s->uvs ? 1.0f : 1.0f;
 
                 lod = n9_3d_lod(s, (u1 - u) * sc, (v1 - vv) * sc, (u2 - u) * sc, (v2 - vv) * sc, &frac);
-                if (s->tc & 0x08) {
+                if (s->fade) {
+                    /* Series 3: the bit alone is the second pass, which adds
+                       the next level. */
+                    if (lod < (s->tex.lods - 1))
+                        lod++;
+                } else if ((s->tc & 0x08) && (n9->type != N9_T2R)) {
                     /* Mipmap linear: pass 1 the nearer level weighted (1 - f),
                        pass 2 the next weighted f (added by the blender). */
                     if (s->tc & 0x400) {
@@ -1392,6 +1539,8 @@ n9_trian3d(n9_3d_ctx_t *n9)
     n9_3d_init(n9, &s);
     if (!n9_tri_setup(n9, &s, &t))
         return;
+    if (n9_tri_clipped(&s, &t))
+        n9->clipped = 1;
     if (n9->b && n9_3d_batch_takes(n9, &s, &t)) {
         n9_3d_batch_add(n9, &s, &t);
         return;
@@ -1402,6 +1551,46 @@ n9_trian3d(n9_3d_ctx_t *n9)
         n9_tri_span(&t, y, &xl, &xr);
         n9_tri_row(n9, &s, &t, y, xl, xr);
     }
+}
+
+/* The Series 3 takes over the pattern and its settings only here: without PRST a
+   line goes on with the ones before, wherever they stopped (measured on a card
+   for 86Box PR 10505). */
+void
+n9_3d_line_pattern_reset(n9_3d_ctx_t *c)
+{
+    c->pat_ptr  = 0;
+    c->s3_lpat  = n9_dreg(c, DE_LPAT);
+    c->s3_pctrl = n9_dreg(c, DE_PCTRL);
+    c->s3_pos   = (c->s3_pctrl >> 8) & 0x1f;
+    c->s3_rep   = (c->s3_pctrl >> 13) & 7;
+}
+
+int
+n9_3d_line_pattern_bit(n9_3d_ctx_t *c)
+{
+    uint32_t pctrl = n9_dreg(c, DE_PCTRL);
+    int      plen  = pctrl & 0x1f;
+    int      pscl  = ((pctrl >> 5) & 7) + 1;
+    int      sptr  = (pctrl >> 8) & 0x1f;
+    int      bit;
+
+    if (c->type == N9_T2R) {
+        bit = (c->s3_lpat >> c->s3_pos) & 1;
+        if (c->s3_rep == (int) ((c->s3_pctrl >> 5) & 7)) {
+            c->s3_rep = 0;
+            c->s3_pos = (c->s3_pos + 1) & 0x1f;
+            if (c->s3_pos == (int) (c->s3_pctrl & 0x1f))
+                c->s3_pos = 0;
+        } else
+            c->s3_rep = (c->s3_rep + 1) & 7;
+        return bit;
+    }
+    if (!plen)
+        plen = 32;
+    bit = ((c->pat_ptr / pscl) + sptr) % plen;
+    c->pat_ptr++;
+    return (n9_dreg(c, DE_LPAT) >> bit) & 1;
 }
 
 static void
@@ -1423,6 +1612,18 @@ n9_line3d(n9_3d_ctx_t *n9)
 
     n9_3d_colours(&s, &a, 1);
     n9_3d_colours(&s, &b, 1);
+    if (n9->type == N9_T2R) {
+        /* Drawn from the top down, which shows in the pattern. */
+        if (b.y < a.y) {
+            n9_vtx_t c = a;
+
+            a = b;
+            b = c;
+        }
+        if (n9_dreg(n9, DE_CMD_PAT) & 8)
+            n9_3d_line_pattern_reset(n9);
+        s.z64  = n9_3d_z64(n9, 0);
+    }
     dx = b.x - a.x;
     dy = b.y - a.y;
     n  = (int) ceilf(fmaxf(fabsf(dx), fabsf(dy)));
@@ -1431,14 +1632,21 @@ n9_line3d(n9_3d_ctx_t *n9)
     for (int i = 0; i <= n; i++) {
         float t = n ? ((float) i / (float) n) : 0.0f;
         float col[4], spec[4];
+        int   on = 1; /* the line pattern: a 0 bit is BACK, or nothing (TRNSP) */
 
         if ((i == n) && n && (n9_dreg(n9, DE_CMD_PAT) & 4))
             break; /* no last pixel */
+        if ((n9->type == N9_T2R) && !s.solid)
+            on = n9_3d_line_pattern_bit(n9);
         for (int k = 0; k < 4; k++) {
             col[k]  = a.c[k] + (b.c[k] - a.c[k]) * t;
             spec[k] = a.s[k] + (b.s[k] - a.s[k]) * t;
         }
-        n9_3d_pixel(&s, (int) floorf(a.x + dx * t + 0.5f), (int) floorf(a.y + dy * t + 0.5f), a.z + (b.z - a.z) * t, col, spec, 0, 0, 256);
+        if (on || !s.trnsp)
+            n9_3d_pixel(&s, (int) floorf(a.x + dx * t + 0.5f), (int) floorf(a.y + dy * t + 0.5f), a.z + (b.z - a.z) * t,
+                        on ? col : NULL, spec, 0, 0, 256);
+        if (s.z32)
+            s.z64 += n9_3d_z64(n9, (fabsf(dx) >= fabsf(dy)) ? 2 : 4);
     }
 }
 
@@ -1577,12 +1785,13 @@ enum {
     N9FB_ALIGN,    /* a colour or Z buffer not aligned to its pixel size */
     N9FB_PITCH,    /* rows that overlap (a pitch below the width drawn) */
     N9FB_SELF,     /* its colour meets its Z, or its texture its own output */
+    N9FB_Z32,      /* the Series 3's 32-bit Z */
     N9FB_SUBMIT,   /* vkQueueSubmit failed */
     N9FB_COUNT
 };
 static const char *const n9fb_name[N9FB_COUNT] = {
     "area pattern or stipple", "a buffer or texture past the end of the frame buffer", "a buffer not aligned to its pixel size",
-    "rows that overlap (pitch below the width)", "colour meets Z, or the texture is its own output", "vkQueueSubmit failed"
+    "rows that overlap (pitch below the width)", "colour meets Z, or the texture is its own output", "32-bit Z", "vkQueueSubmit failed"
 };
 
 typedef struct n9_rng_t {
@@ -1611,6 +1820,7 @@ typedef struct n9g_state_t {
     int32_t  t_clamp_u, t_clamp_v, t_border_sel, t_near_mag, t_near_min, t_mirror_u, t_mirror_v, t_key_on, t_key_out;
     uint32_t t_key_lo, t_key_hi;
     int32_t  uvs;
+    int32_t  s3, fade;
     uint32_t pal[256];
 } n9g_state_t;
 
@@ -1623,7 +1833,7 @@ typedef struct n9g_tri_t {
     float   pl[36];
 } n9g_tri_t;
 
-_Static_assert(sizeof(n9g_state_t) == (68 + 256) * 4, "n9g_state_t layout");
+_Static_assert(sizeof(n9g_state_t) == (70 + 256) * 4, "n9g_state_t layout");
 _Static_assert(sizeof(n9g_tri_t) == 59 * 4, "n9g_tri_t layout");
 
 typedef struct n9_3d_batch_t {
@@ -1700,6 +1910,10 @@ n9_tri_ranges(n9_3d_ctx_t *c, const n9_3d_t *s, const n9_tri_t *t, n9_rng_t *r, 
     *nr = 0;
     if (s->pat) {
         *why = N9FB_PATTERN;
+        return 0;
+    }
+    if (s->z32) {
+        *why = N9FB_Z32;
         return 0;
     }
     if ((t->minx > t->maxx) || (t->miny > t->maxy))
@@ -1912,7 +2126,7 @@ n9_batch_cpu(n9_3d_ctx_t *c)
 }
 
 static void
-n9_gpu_pack_state(n9g_state_t *o, const n9_3d_t *s)
+n9_gpu_pack_state(n9g_state_t *o, const n9_3d_t *s, int s3)
 {
     memset(o, 0, sizeof(*o));
     o->c3d    = s->c3d;
@@ -1967,6 +2181,8 @@ n9_gpu_pack_state(n9g_state_t *o, const n9_3d_t *s)
     o->t_key_lo     = s->tex.key_lo;
     o->t_key_hi     = s->tex.key_hi;
     o->uvs          = s->uvs;
+    o->s3           = s3;
+    o->fade         = s->fade;
     if (s->tex.on && s->tex.pal)
         memcpy(o->pal, s->tex.palette, sizeof(o->pal));
 }
@@ -2050,7 +2266,7 @@ n9_gpu_submit(n9_3d_ctx_t *c)
 
     n9_gpu_wait(c);
     for (int i = 0; i < b->nst; i++)
-        n9_gpu_pack_state(&gs[i], &b->st[i]);
+        n9_gpu_pack_state(&gs[i], &b->st[i], c->type == N9_T2R);
     for (int i = 0; i < b->ntri; i++)
         n9_gpu_pack_tri(&gt[i], &b->tri[i], b->tri_st[i]);
 

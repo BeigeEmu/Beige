@@ -2,7 +2,8 @@
  * Beige: tests of the Number Nine Imagine 128 family (src/video/vid_n9_i128.c) on the new VGA core.
  *
  * The card is included as C and built on the VGA core (vid_vga_core.c) with the real vid_svga.c and the
- * real IBM RGB52x and TI TVP3025 models; its 3D engine and the Series 1's CL-GD5424 companion are stubbed.
+ * real IBM RGB52x and TI TVP3025 models; the Series 1's CL-GD5424 companion is stubbed
+ * and its 3D engine is the real one, drawing on the CPU.
  * With "legacy" as the first argument the cards run on the old code and only the checks that hold for both
  * run (the VGA ports, the DAC's ports behind VGA_CTRL VDE, the status bits). On the core, each card also
  * gets a twin on the old code with the same registers: width, height, line period, line count and depth
@@ -245,16 +246,8 @@ void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), u
         vga_io_lo = vga_io_hi = -1;
 }
 
-/* The I128's own outside world: the 3D engine, and the Series 1's CL-GD5424 (a bare svga_t: which
+/* The I128's own outside world: the Series 1's CL-GD5424 (a bare svga_t: which
    picture shows is its override). */
-void n9_3d_trian(n9_3d_ctx_t *c) { (void) c; }
-void n9_3d_line(n9_3d_ctx_t *c) { (void) c; }
-void n9_3d_fp_colour(n9_3d_ctx_t *c, uint32_t off, uint32_t val) { (void) c; (void) off; (void) val; }
-void n9_3d_flush(n9_3d_ctx_t *c, int wait) { (void) c; (void) wait; }
-void n9_3d_sync(n9_3d_ctx_t *c, uint32_t lo, uint32_t hi, int write) { (void) c; (void) lo; (void) hi; (void) write; }
-int  n9_3d_gpu_open(n9_3d_ctx_t *c, int gpu, uint8_t **vram, size_t vram_alloc) { (void) c; (void) gpu; (void) vram; (void) vram_alloc; return 0; }
-void n9_3d_gpu_close(n9_3d_ctx_t *c) { (void) c; }
-
 static svga_t cl_svga;
 static int    cl_outs;
 void   *gd5424_companion_add(int vram_kb) { (void) vram_kb; memset(&cl_svga, 0, sizeof(cl_svga)); cl_svga.monitor = &test_monitor; return &cl_svga; }
@@ -1256,6 +1249,400 @@ test_shading(void)
     n->dregs[DE_CMD >> 2] = 0;
 }
 
+/* ---- the Series 3's own rules (86Box PR 10505, measured on a Revolution 3D there) ---- */
+static void     de(uint32_t off, uint32_t v) { n9_de_write(main3, off, v, 0xffffffff); }
+static uint32_t rd32(uint32_t a) { return vram_w(main3, a) | (vram_w(main3, a + 2) << 16); }
+static uint32_t at(int x, int y) { return rd32((uint32_t) y * 0x400 + (uint32_t) x * 4); }
+static void     wr32(uint32_t a, uint32_t v) { for (int i = 0; i < 4; i++) main3->svga.vram[a + i] = v >> (i * 8); }
+static const uint32_t s3_tex = 0x14330011; /* an 8x8 texture, 8888, nearest */
+static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+#define XY(x, y) (((uint32_t) (x) << 16) | ((y) & 0xffff))
+
+
+/* 32 bpp, 256 pixels a row, the source at 80000h, no clipping, copy. */
+static void
+s3_state(void)
+{
+    memset(main3->svga.vram, 0, 0x40000);
+    de(DE_BUF_CTRL, 0x02000000);
+    de(DE_DORG, 0);
+    de(DE_DPTCH, 0x400);
+    de(DE_SORG, 0x80000);
+    de(DE_SPTCH, 0x400);
+    de(DE_MASK, 0xffffffff);
+    de(DE_FORE, 0xff102030);
+    de(DE_BACK, 0xff405060);
+    de(DE_ACNTRL, 0);
+    de(DE_CMD_CLP, 0);
+    de(DE_CMD_HDF, 0);
+    de(DE_CMD_ROP, 0x0c);
+    de(DE_CMD_PAT, 0);
+    de(DE_CMD_STY, 1);
+    de(DE_XY3, 0);
+    de(DE_XY0, 0);
+}
+
+static void
+s3_vertex(int v, float x, float y, float z, uint32_t col, float tu, float tv)
+{
+    const uint32_t cp = DE_CP0 + (1 + v * 8) * 4;
+
+    main3->dregs[(cp >> 2) + 0] = fbits(x);
+    main3->dregs[(cp >> 2) + 1] = fbits(y);
+    main3->dregs[(cp >> 2) + 2] = fbits(z);
+    main3->dregs[(cp >> 2) + 3] = fbits(1.0f);
+    main3->dregs[(cp >> 2) + 4] = col;
+    main3->dregs[(cp >> 2) + 5] = 0; /* fog factor 0: all fog */
+    main3->dregs[(cp >> 2) + 6] = fbits(tu);
+    main3->dregs[(cp >> 2) + 7] = fbits(tv);
+}
+
+static void
+s3_op(int op)
+{
+    main3->dregs[DE_CMD_OPC >> 2] = op;
+    n9_de_execute(main3);
+}
+
+static void
+test_s3_2d(void)
+{
+    const int s3 = (main3->type == N9_T2R);
+    uint32_t  g0;
+    int       ys[5];
+
+    s3_state();
+    /* a line's ties: across when drawing to the right only (0,0)-(4,2) and back */
+    for (int back = 0; back < 2; back++) {
+        static const int want[2][5] = { { 0, 1, 1, 2, 2 }, { 0, 0, 1, 1, 2 } };
+
+        memset(main3->svga.vram, 0, 0x2000);
+        de(DE_XY0, back ? XY(4, 2) : XY(0, 0));
+        main3->dregs[DE_XY1 >> 2] = back ? XY(0, 0) : XY(4, 2);
+        s3_op(OP_LINE);
+        for (int x = 0; x < 5; x++) {
+            ys[x] = -1;
+            for (int y = 0; y < 4; y++)
+                if (at(x, y))
+                    ys[x] = y;
+        }
+        if (s3)
+            CHECK(!memcmp(ys, want[0], sizeof(ys)) || (back && (ys[0] == 0) && (ys[4] == 2)), "line %i: %i %i %i %i %i", back, ys[0], ys[1], ys[2], ys[3], ys[4]);
+        else
+            CHECK((ys[0] == 0) && (ys[4] == 2), "line ends");
+        if (s3 && back)
+            CHECK(ys[3] == 2 && ys[1] == 1, "a line to the left goes across late: %i %i", ys[1], ys[3]);
+    }
+    if (s3) {
+        /* ELINE: its own error terms; here never across, whatever the end's y */
+        memset(main3->svga.vram, 0, 0x2000);
+        de(DE_XY0, XY(0, 0));
+        de(DE_XY2, XY(-100, 0));
+        de(DE_XY3, XY(8, 1));
+        main3->dregs[DE_XY1 >> 2] = XY(4, 2);
+        s3_op(OP_ELINE);
+        CHECK(at(4, 0) && !at(4, 2) && !at(2, 1), "ELINE's terms");
+        /* with the start terms Windows 2000's driver gives (-n - 1 right and
+           down, -n + 1 left and up, else -n) a tie goes to the left or upper
+           pixel in all eight directions */
+        for (int o = 0; o < 8; o++) {
+            const int steep = o & 1;
+            const int sx    = (o & 2) ? -1 : 1;
+            const int sy    = (o & 4) ? -1 : 1;
+            int       bad   = 0;
+
+            memset(main3->svga.vram, 0, 0x4000);
+            main3->dregs[DE_XY0 >> 2] = XY(10, 10);
+            de(DE_XY2, XY(-8 - ((sx + sy) / 2), 0));
+            de(DE_XY3, XY(16, 8));
+            main3->dregs[DE_XY1 >> 2] = XY(10 + sx * (steep ? 4 : 8), 10 + sy * (steep ? 8 : 4));
+            s3_op(OP_ELINE);
+            for (int k = 0; k <= 8; k++) {
+                int m = ((steep ? sx : sy) > 0) ? (k >> 1) : -((k + 1) >> 1);
+
+                if (!at(10 + (steep ? m : sx * k), 10 + (steep ? sy * k : m)))
+                    bad++;
+            }
+            CHECK(!bad, "ELINE ties, direction %i: %i off", o, bad);
+        }
+        de(DE_XY3, 0);
+        /* PLINE goes on from the last blit's place */
+        memset(main3->svga.vram, 0, 0x4000);
+        de(DE_XY2, XY(1, 1));
+        main3->dregs[DE_XY1 >> 2] = XY(10, 5);
+        s3_op(OP_BITBLT);
+        main3->dregs[DE_XY1 >> 2] = XY(13, 5);
+        s3_op(OP_PLINE);
+        CHECK(at(10, 5) && at(12, 5) && at(13, 5) && !at(5, 3), "PLINE after a blit");
+        /* the line pattern: taken over with PRST only */
+        memset(main3->svga.vram, 0, 0x4000);
+        de(DE_CMD_STY, 2);
+        de(DE_CMD_PAT, 8);
+        de(DE_LPAT, 0x5);
+        de(DE_PCTRL, 4);
+        de(DE_XY0, XY(0, 0));
+        main3->dregs[DE_XY1 >> 2] = XY(5, 0);
+        s3_op(OP_LINE);
+        CHECK(at(0, 0) && !at(1, 0) && at(2, 0) && !at(3, 0) && at(4, 0) && !at(5, 0), "line pattern");
+        de(DE_CMD_PAT, 0);
+        de(DE_LPAT, 0);
+        de(DE_XY0, XY(0, 1));
+        main3->dregs[DE_XY1 >> 2] = XY(3, 1);
+        s3_op(OP_LINE);
+        CHECK(at(0, 1) && !at(1, 1) && at(2, 1), "line pattern without PRST goes on");
+    }
+
+    /* a stipple in the frame buffer: XY0's x in pixels, and SOLID beside it */
+    s3_state();
+    main3->svga.vram[0x80000 + 2 * 4] = 0x05;
+    main3->svga.vram[0x80000 + (2 >> 3)] = 0x00;
+    de(DE_XY0, XY(2, 0));
+    de(DE_XY2, XY(8, 1));
+    for (int solid = 0; solid < 2; solid++) {
+        for (int trn = 0; trn < 2; trn++) {
+            uint32_t zero;
+
+            memset(main3->svga.vram, 0, 0x1000);
+            de(DE_CMD_STY, 0x0c | solid | (trn << 1));
+            main3->dregs[DE_XY1 >> 2] = XY(0, 0);
+            s3_op(OP_BITBLT);
+            zero = trn ? 0 : (solid ? 0xff102030 : 0xff405060);
+            if (s3)
+                CHECK((at(0, 0) == 0xff102030) && (at(1, 0) == zero) && (at(2, 0) == 0xff102030) && (at(3, 0) == zero),
+                      "stipple solid %i transparent %i: %08X %08X", solid, trn, at(0, 0), at(1, 0));
+            else if (solid)
+                CHECK(at(1, 0) == 0xff102030, "Series 4: SOLID first");
+        }
+    }
+    main3->svga.vram[0x80000 + 2 * 4] = 0;
+    if (s3) {
+        /* the same from the host */
+        s3_state();
+        de(DE_CMD_STY, 0x0f);
+        de(DE_XY2, XY(8, 1));
+        main3->dregs[DE_XY1 >> 2] = XY(0, 0);
+        s3_op(OP_WXFER);
+        n9_xfer_write(main3, 0x05);
+        CHECK(at(0, 0) && !at(1, 0) && at(2, 0) && !main3->xfer.active, "stipple transfer, SOLID and TRNSP");
+    }
+
+    /* the blender behind a fill: half and half by the source alpha */
+    s3_state();
+    de(DE_FORE, 0x80ff0000);
+    de(DE_ACNTRL, 0x400 | 0x54); /* as, 1 - as */
+    de(DE_XY2, XY(2, 1));
+    wr32(0, 0x000000ff);
+    main3->dregs[DE_XY1 >> 2] = XY(0, 0);
+    s3_op(OP_BITBLT);
+    g0 = at(0, 0) & 0xffffff;
+    CHECK(g0 == (s3 ? 0x80007f : 0xff0000), "2D blending: %06X", g0);
+
+    /* CLP and CLP_INT after a clipped command, and gone with the next */
+    s3_state();
+    main3->dregs[DE_INTP >> 2] = 0;
+    de(DE_CMD_CLP, 2);
+    de(DE_CLPTL, XY(0, 0));
+    de(DE_CLPBR, XY(3, 3));
+    de(DE_XY2, XY(8, 1));
+    main3->dregs[DE_XY1 >> 2] = XY(0, 0);
+    s3_op(OP_BITBLT);
+    CHECK(!!(n9_de_read(main3, DE_FLOW) & 4) == s3, "FLOW after a clipped fill");
+    CHECK((main3->dregs[DE_INTP >> 2] & 3) == (s3 ? 3u : 1u), "INTP after a clipped fill");
+    de(DE_XY2, XY(2, 1));
+    s3_op(OP_BITBLT);
+    CHECK(!(n9_de_read(main3, DE_FLOW) & 4), "FLOW after one inside");
+    main3->dregs[DE_INTP >> 2] = 0;
+    s3_state();
+}
+
+static void
+test_s3_3d(void)
+{
+    const int s3 = (main3->type == N9_T2R);
+
+    if (!s3)
+        return;
+    /* fog and alpha: fogged unless AMSK (26) */
+    for (int amsk = 0; amsk < 2; amsk++) {
+        s3_state();
+        de(DE_CMD_STY, 0);
+        main3->dregs[DE_3DCNTRL >> 2]  = 0x09000000 | (amsk ? 0x04000000 : 0);
+        main3->dregs[DE_TEXCNTRL >> 2] = 0;
+        main3->dregs[DE_FOG_COL >> 2]  = 0x20304050;
+        main3->dregs[DE_ACNTRL >> 2]   = 0x01000000;
+        s3_vertex(0, 0, 0, 0, 0xc0ffffff, 0, 0);
+        s3_vertex(1, 16, 0, 0, 0xc0ffffff, 0, 0);
+        s3_vertex(2, 0, 16, 0, 0xc0ffffff, 0, 0);
+        s3_op(OP_TRIAN3D);
+        CHECK(at(2, 2) == (amsk ? 0xc0304050 : 0x20304050), "fog, AMSK %i: %08X", amsk, at(2, 2));
+    }
+    /* clipping is told at once */
+    de(DE_CMD_CLP, 2);
+    de(DE_CLPTL, XY(0, 0));
+    de(DE_CLPBR, XY(255, 255));
+    s3_op(OP_TRIAN3D);
+    CHECK(!(n9_de_read(main3, DE_FLOW) & 4), "a triangle inside");
+    de(DE_CLPBR, XY(7, 255));
+    s3_op(OP_TRIAN3D);
+    CHECK(!!(n9_de_read(main3, DE_FLOW) & 4), "a clipped triangle");
+    de(DE_CMD_CLP, 3);
+    de(DE_CLPTL, XY(100, 100));
+    de(DE_CLPBR, XY(120, 120));
+    s3_op(OP_TRIAN3D);
+    CHECK(!(n9_de_read(main3, DE_FLOW) & 4), "nothing of it in the excluded part");
+    de(DE_CLPTL, XY(2, 2));
+    s3_op(OP_TRIAN3D);
+    CHECK(!!(n9_de_read(main3, DE_FLOW) & 4), "part of it excluded");
+    de(DE_CMD_CLP, 0);
+
+    /* 32-bit Z from CP25: what 24 bits could not tell apart */
+    for (int zlo = 0; zlo < 2; zlo++) {
+        s3_state();
+        de(DE_CMD_STY, 0);
+        main3->dregs[DE_ZORG >> 2]     = 0x20000;
+        main3->dregs[DE_ZPTCH >> 2]    = 0x400;
+        main3->dregs[DE_3DCNTRL >> 2]  = 0x01000001 | (2 << 5) | (zlo ? 4 : 0);
+        main3->dregs[DE_TEXCNTRL >> 2] = 0;
+        main3->dregs[DE_ACNTRL >> 2]   = 0x01000000;
+        for (int i = 0; i < 0x4000; i += 4)
+            wr32(0x20000 + i, 0x70000010);
+        for (int i = 0; i < 6; i++)
+            main3->dregs[(DE_CP25 >> 2) + i] = 0;
+        main3->dregs[(DE_CP25 >> 2) + 0] = 0x0000c000; /* 7000000Ch, 32.12 */
+        main3->dregs[(DE_CP25 >> 2) + 1] = 0x00000700;
+        main3->dregs[(DE_CP25 >> 2) + 2] = 0x00001000; /* 1 a pixel */
+        main3->dregs[(DE_CP25 >> 2) + 4] = 0x00001000; /* 1 a row */
+        s3_vertex(0, 0, 0, 0.9f, 0xffffffff, 0, 0);
+        s3_vertex(1, 32, 0, 0.9f, 0xffffffff, 0, 0);
+        s3_vertex(2, 0, 32, 0.9f, 0xffffffff, 0, 0);
+        s3_op(OP_TRIAN3D);
+        if (!zlo) {
+            CHECK(at(3, 0) && !at(4, 0), "32-bit Z along the row: %08X %08X", at(3, 0), at(4, 0));
+            CHECK(at(2, 1) && !at(3, 1), "32-bit Z down a row");
+            CHECK(rd32(0x20000 + 3 * 4) == 0x7000000f, "32-bit Z stored: %08X", rd32(0x20000 + 3 * 4));
+        }
+    }
+    s3_state();
+
+    /* mirroring (bit 11: every copy turned round, 10: nothing), the second trilinear pass (3) */
+    for (int m2 = 0; m2 < 4; m2++) {
+        uint32_t l, r;
+
+        s3_state();
+        de(DE_CMD_STY, 0);
+        for (int i = 0; i < 64; i++)
+            wr32(0x30000 + i * 4, (i & 7) < 4 ? 0xffff0000 : 0xff0000ff);
+        main3->dregs[DE_LOD0_T2R >> 2] = 0x30000;
+        main3->dregs[DE_SPTCH >> 2]    = 32;
+        main3->dregs[DE_3DCNTRL >> 2]  = 0x01000000;
+        main3->dregs[DE_ACNTRL >> 2]   = 0x01000000;
+        main3->dregs[DE_TEXCNTRL >> 2] = s3_tex | (m2 << 10);
+        s3_vertex(0, 0, 0, 0, 0xffffffff, 0, 0);
+        s3_vertex(1, 8, 0, 0, 0xffffffff, 8, 0);
+        s3_vertex(2, 0, 8, 0, 0xffffffff, 0, 8);
+        s3_op(OP_TRIAN3D);
+        l = at(1, 1);
+        r = at(5, 1);
+        CHECK((l == ((m2 & 2) ? 0xff0000ffu : 0xffff0000u)) && (r == ((m2 & 2) ? 0xffff0000u : 0xff0000ffu)),
+              "mirror bits %i: %08X %08X", m2, l, r);
+    }
+    for (int i = 0; i < 8; i++)
+        for (int x = 0; x < 8; x++)
+            wr32((uint32_t) i * 0x400 + x * 4, 0xff00ff00);
+    main3->dregs[DE_TEXCNTRL >> 2] = s3_tex | 8;
+    s3_op(OP_TRIAN3D);
+    CHECK(at(1, 1) == 0xff7f7f00, "second trilinear pass, half and half: %08X", at(1, 1));
+
+    /* LINE_3D: the pattern from the top down */
+    s3_state();
+    de(DE_CMD_STY, 2);
+    de(DE_CMD_PAT, 8);
+    de(DE_LPAT, 1);
+    de(DE_PCTRL, 8);
+    main3->dregs[DE_3DCNTRL >> 2]  = 0x01000000;
+    main3->dregs[DE_TEXCNTRL >> 2] = 0;
+    main3->dregs[DE_ACNTRL >> 2]   = 0x01000000;
+    s3_vertex(1, 3, 6, 0, 0xffffffff, 0, 0);
+    s3_vertex(2, 3, 0, 0, 0xffffffff, 0, 0);
+    s3_op(OP_LINE3D);
+    CHECK(at(3, 0) && !at(3, 1) && !at(3, 6), "3D line pattern: %08X %08X %08X", at(3, 0), at(3, 1), at(3, 6));
+    s3_state();
+}
+
+static void
+test_s3_yuv(void)
+{
+    n9_mw_t *w = &main3->mw[0];
+    uint32_t c;
+
+    if (main3->type != N9_T2R)
+        return;
+    s3_state();
+    main3->wregs[0x04 >> 2] = main3->wregs[0x04 >> 2];
+    main3->wregs[0x50 >> 2] = 0;
+    for (int i = 0; i < 2; i++) {
+        /* U Y0 V Y1 as they are, then YUY2 with the byte swap (HDF 2) */
+        const uint32_t ctrl = 0x08100000 | (i ? 0x20000 : 0);
+        const uint32_t a    = n9_mw_addr(w, 0);
+
+        main3->wregs[0] = ctrl;
+        n9_mw_csc_write(w, 0, i ? 0x80eb8010 : 0xeb801080);
+        c = rd32(a) & 0xffffff;
+        CHECK(c == 0x101010, "YUV luma 16, order %i: %06X", i, c);
+        c = rd32(a + 4) & 0xffffff;
+        CHECK(c == 0xebebeb, "YUV luma 235, order %i: %06X", i, c);
+        CHECK(n9_mw_addr(w, 0) == a, "the window stays");
+    }
+    main3->wregs[0x50 >> 2] = 0x10000; /* U and V with a sign: 0 is grey */
+    main3->wregs[0]         = 0x08100000;
+    n9_mw_csc_write(w, 0, 0x80008000);
+    CHECK((rd32(n9_mw_addr(w, 0)) & 0xffffff) == 0x808080, "signed U and V");
+    main3->wregs[0x50 >> 2] = 0;
+    main3->wregs[0]         = 0;
+    CHECK(n9_s3_yuv_table(0) == ((((uint32_t) -357 & 0x3ff) << 16) | ((uint32_t) -351 & 0x3ff)), "table V 0: %08X", n9_s3_yuv_table(0));
+    CHECK(n9_s3_yuv_table(0x2ff) == ((171u << 16) | 440u), "table U 255: %08X", n9_s3_yuv_table(0x2ff));
+    CHECK(n9_s3_yuv_table(0x203) == ((((uint32_t) -169 & 0x3ff) << 16) | ((uint32_t) -433 & 0x3ff)), "table U 3: %08X", n9_s3_yuv_table(0x203));
+    s3_state();
+}
+
+/* INT_VCNT: a vertical blank interrupt every n + 1 blanks on the Series 3. */
+static void
+test_s3_vcnt(void)
+{
+    const uint32_t old = main3->gregs[G_INT_VCNT >> 2];
+    int            n   = 0;
+
+    main3->gregs[G_INT_VCNT >> 2] = 2;
+    main3->vb_fields              = 0;
+    for (int i = 0; i < 9; i++) {
+        main3->gintp = 0;
+        n9_vblank_start(sv);
+        n += main3->gintp & 1;
+    }
+    CHECK(n == ((main3->type == N9_T2R) ? 3 : 9), "INT_VCNT 2: %i of 9", n);
+    main3->gregs[G_INT_VCNT >> 2] = old;
+    main3->vb_fields              = 0;
+    main3->gintp                  = 0;
+}
+
+static void
+test_series3(void)
+{
+    uint32_t save[0x200 / 4];
+
+    if ((main3->type != N9_T2R) && (main3->type != N9_T2R4))
+        return;
+    memcpy(save, main3->dregs, sizeof(save));
+    test_s3_2d();
+    test_s3_3d();
+    test_s3_yuv();
+    test_s3_vcnt();
+    memcpy(main3->dregs, save, sizeof(save));
+    main3->e3d.clipped = 0;
+    fill_vram();
+}
+
 /* The RGB5xx's own choice (Miscellaneous Control 1 bit 5): 3C7h gives the palette address, or the VGA's DAC state. */
 static void
 test_dac_ports(void)
@@ -1332,6 +1719,7 @@ main(int argc, char **argv)
         test_status();
         test_cache_glyph();
         test_shading();
+        test_series3();
         test_own_dac();
         if (!legacy) {
             test_depths();

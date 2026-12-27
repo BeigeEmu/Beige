@@ -59,6 +59,7 @@ struct state_t {
     int   t_clamp_u, t_clamp_v, t_border_sel, t_near_mag, t_near_min, t_mirror_u, t_mirror_v, t_key_on, t_key_out;
     uint  t_key_lo, t_key_hi;
     int   uvs;
+    int   s3, fade; /* a Series 3; the second pass of its trilinear triangles */
     uint  pal[256];
 };
 
@@ -206,7 +207,7 @@ texel(int lod, int u, int v, bool want_key)
     uint addr, raw, c;
     int  bits = S.t_bits;
 
-    if ((S.t_mirror_u != 0) && ((u & w) != 0))
+    if ((S.t_mirror_u == 2) || ((S.t_mirror_u != 0) && ((u & w) != 0)))
         u = ~u;
     if ((S.t_mirror_v != 0) && ((v & h) != 0))
         v = ~v;
@@ -506,7 +507,7 @@ pixel(int x, int y, float z, float col[4], float spec[4], bool have_tex, uint tx
         /* Fog, or with mipmap linear the texture composite weight. */
         int f;
 
-        if ((S.tc & 0x08u) != 0u)
+        if (((S.tc & 0x08u) != 0u) && (S.fade == 0))
             f = comp_w * 255 / 256;
         else {
             precise float sf = spec[0] + 0.5;
@@ -557,7 +558,11 @@ pixel(int x, int y, float z, float col[4], float spec[4], bool have_tex, uint tx
     res = (uint(a) << 24) | (uint(r) << 16) | (uint(g) << 8) | uint(b);
 
     /* Blending. */
-    if ((S.ac & 0x400u) != 0u) {
+    if (S.fade != 0) {
+        uint d = unpack(dst, S.dsize);
+
+        res = (res & d) + (((res ^ d) & 0xfefefefeu) >> 1);
+    } else if ((S.ac & 0x400u) != 0u) {
         uint d  = unpack(dst, S.dsize);
         int  as_ = ((S.ac & 0x100u) != 0u) ? int(S.alpha & 0xf8u) : a;
         int  ad = ((S.ac & 0x200u) != 0u) ? int((S.alpha >> 8) & 0xf8u) : int(d >> 24);
@@ -702,7 +707,10 @@ shade(int x, int y)
             precise float d3  = v2 - vv;
 
             lod = lod_of(d0, d1, d2, d3, frac);
-            if ((S.tc & 0x08u) != 0u) {
+            if (S.fade != 0) {
+                if (lod < (S.t_lods - 1))
+                    lod++;
+            } else if (((S.tc & 0x08u) != 0u) && (S.s3 == 0)) {
                 /* Mipmap linear: pass 1 the nearer level weighted (1 - f),
                    pass 2 the next weighted f (added by the blender). */
                 if ((S.tc & 0x400u) != 0u) {
