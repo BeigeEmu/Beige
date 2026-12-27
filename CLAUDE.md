@@ -3876,8 +3876,12 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   CPU, `N9FB_Z32`; Number Nine's driver always sets the bit); line patterns in LINE_3D. Lines (`n9_s3_line()`): a tie
   steps across when drawing right; ELINE has its own terms (XY2/XY3) and its tie goes by the major axis (right or down) --
   not the PR's rule: Windows 2000's driver draws its lines with it, and only so do steep lines get the pixels GDI asks for
-  (Mystify replayed from the log against video memory: 0 pixels off). Not ported: the PR's picture rules ("authentic
-  rendering": factors at 16 bpp, texel expansion, bilinear steps, dither) and its command times.
+  (Mystify replayed from the log against video memory: 0 pixels off). Its picture rules are the option
+  `authentic` ("Authentic rendering (as on a real card)", off; same day, branch `t2r-authentic`): `n9_auth_*` in
+  `vid_n9_i128_3d.c`, `auth_*` in the kernel, in integers modulo 2^32 so both give the same bytes; exact spans. At 16 bpp a
+  colour used as a blend factor is not scaled, so multiplied passes are almost black (3DMark 99's walls and sky; a real
+  card's Half-Life shot shows it): not a bug. Fog takes alpha along at 32 bpp only -- not the PR's rule: a real card's Turok
+  keeps its cut-outs' holes at 16 bpp. The dither matches real-card shots. Not ported: its command times.
   Imagine 128 (2026-12-04, branch `n9-imagine128`; report `Reports\Number Nine Imagine 128
   2026-12-04.md`): the same file, `N9_I128` and `N9_I128_2` beside the T2R/T2R4, sharing their engine, windows and
   register blocks. Series 1 (`n9_imagine128`, 105D:2309, 4/8 MB, BIOS 1.02.04): its VGA is a CL-GD5424 on the board
