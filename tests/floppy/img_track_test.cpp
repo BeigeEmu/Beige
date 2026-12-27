@@ -299,6 +299,53 @@ TEST_F(ImgTrack, MissingSectorCannotAliasFirstSectorOrModifyBackingImage)
     expect_success();
 }
 
+// A Super I/O chip's drive swap: the guest's drive B: is the first drive, and the
+// second, which isn't there, has no say in what the first can read or format.
+TEST_F(ImgTrack, SwappedDriveGoesByItsOwnTypeNotTheOtherDrives)
+{
+    mount("35_2dd", false);
+    fdc_set_swap(controller, 1);
+    fdc_write(0x3f2, 0x2d, controller);
+    fdc_write(0x3f7, 2, controller);
+    command(0x46, { 1, 0, 0, 3, 2, 3, 0x2a, 0xff });
+    EXPECT_EQ(transfer(), std::vector<uint8_t>(512, pattern(0, 0, 3)));
+    expect_success();
+
+    std::vector<uint8_t> ids;
+    for (uint8_t sector = 1; sector <= 9; ++sector)
+        ids.insert(ids.end(), { 0, 0, sector, 2 });
+    command(0x4d, { 1, 2, 9, 0x50, 0xa5 });
+    transfer(ids);
+    expect_success();
+    EXPECT_EQ(file_contents()[0], 0xa5);
+}
+
+int gap2_unit;
+
+// The second controller's drives are 4 to 7 here, and 0 to 3 to the controller.
+TEST_F(ImgTrack, SecondControllerAsksForGapTwoByItsOwnUnitNumber)
+{
+    fdc_t *first = controller;
+    controller   = static_cast<fdc_t *>(fdc_at_device.init(&fdc_at_device));
+    drv          = &drives[4];
+    drv->id      = 4;
+    mount("35_2dd", false);
+    const auto *ctrl = drv->ctrl;
+    fdd_ctrl_t  spy  = *ctrl;
+    spy.get_gap2   = [](void *, int drive) { gap2_unit = drive; return 22; };
+    drv->ctrl      = &spy;
+    gap2_unit      = -1;
+    std::vector<uint8_t> ids;
+    for (uint8_t sector = 1; sector <= 9; ++sector)
+        ids.insert(ids.end(), { 0, 0, sector, 2 });
+    command(0x4d, { 0, 2, 9, 0x50, 0xa5 });
+    transfer(ids);
+    expect_success();
+    drv->ctrl = ctrl;
+    EXPECT_EQ(gap2_unit, 0);
+    fdc_at_device.close(first);
+}
+
 } // namespace
 
 // Host adapters: deterministic clock, DMA from and to the test's buffers, no I/O bus.
