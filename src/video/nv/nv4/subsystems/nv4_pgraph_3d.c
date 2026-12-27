@@ -3152,12 +3152,13 @@ nv4_plane(nv4_3d_tri_t *t, int at, float a0, float a1, float a2, float x10, floa
    with perspective, as the texture coordinates are? On the GeForce 256
    they are: NVIDIA's OpenGL drivers (5.32 to 71.89) give it a fogged
    floor as two large triangles with a fog factor per vertex, which only
-   then comes out as the fog of each pixel's own distance. (That the
-   colours follow the fog is inferred: the RIVA 128's data sheet lists
-   both, and highlights, as perspective correct.) The TNT stays linear:
-   its drivers cut the floor up themselves and nothing seen decides it.
-   Linear too where it makes no difference (one 1/w or one colour), or
-   where the 1/w can't be divided by. */
+   then comes out as the fog of each pixel's own distance. The TNT family
+   does the same by NVIDIA's product overviews of the TNT and the Vanta
+   (fog and light are listed as perspective correct per pixel), and
+   NVIDIA's open OpenGL driver hands its triangles over with 1/w at every
+   vertex, textured or not, and colours and fog as they are. No picture
+   of a real card has confirmed it. Linear where it makes no difference
+   (one 1/w or one colour), or where the 1/w can't be divided by. */
 static int
 nv4_3d_colours_persp(const nv4_3d_state_t *s, const nv4_d3d_vtx_t *const *v)
 {
@@ -3166,7 +3167,7 @@ nv4_3d_colours_persp(const nv4_3d_state_t *s, const nv4_d3d_vtx_t *const *v)
                              && !(((v[0]->specular ^ v[1]->specular) | (v[0]->specular ^ v[2]->specular)) & 0xffffff));
     int same_f = !(((v[0]->specular ^ v[1]->specular) | (v[0]->specular ^ v[2]->specular)) >> 24);
 
-    if (!s->celsius || !s->persp || same_q || (same_c && same_f))
+    if (!s->persp || same_q || (same_c && same_f))
         return 0;
     for (int i = 0; i < 3; i++)
         if (!((v[i]->rhw > 1e-30f) && (v[i]->rhw < 1e30f)))

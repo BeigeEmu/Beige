@@ -667,6 +667,12 @@ nv3_d3d_span(const nv3_d3d_batch_t *b, const nv3_d3d_span_t *sp)
 
         for (int i = 0; i < D3_AT_COUNT; i++)
             at[i] = t->c[i] + t->dx[i] * fx + t->dy[i] * fy;
+        if (t->cpersp) {
+            float cq = 1.0f / ((at[D3_AT_Q] > 0.0f) ? at[D3_AT_Q] : 1e-6f);
+
+            for (int i = D3_AT_A; i <= D3_AT_FOG; i++)
+                at[i] *= cq;
+        }
 
         uint32_t color = ((uint32_t) nv3_d3d_byte(at[D3_AT_A]) << 24) | ((uint32_t) nv3_d3d_byte(at[D3_AT_R]) << 16)
             | ((uint32_t) nv3_d3d_byte(at[D3_AT_G]) << 8) | (uint32_t) nv3_d3d_byte(at[D3_AT_B]);
@@ -1807,6 +1813,24 @@ nv3_d3d_plane(nv3_d3d_tri_t *t, int at, const double f[3], const nv3_d3d_vertex_
     t->dy[at] = (float) ((df2 * ((double) b->x - a->x) - df1 * ((double) c->x - a->x)) / darea);
 }
 
+/* Are the vertex colour and the fog factor interpolated with perspective, as u and v are? The
+   RIVA 128 does so by its data sheet and product overview ("perspective correct" Gouraud lighting,
+   highlights and per-pixel fog), and NVIDIA's own OpenGL driver for it hands over both as they
+   are, with 1/w at every vertex, textured or not. Linear, with the same result, where one 1/w or
+   one colour and one fog factor make no difference, and where 1/w can't be divided by. */
+static int
+nv3_d3d_colours_persp(const nv3_d3d_vertex_t *const *v)
+{
+    if ((v[0]->rhw == v[1]->rhw) && (v[0]->rhw == v[2]->rhw))
+        return 0;
+    if ((v[0]->color == v[1]->color) && (v[0]->color == v[2]->color) && (v[0]->fog == v[1]->fog) && (v[0]->fog == v[2]->fog))
+        return 0;
+    for (int i = 0; i < 3; i++)
+        if (!((v[i]->rhw > 1e-30f) && (v[i]->rhw < 1e30f)))
+            return 0;
+    return 1;
+}
+
 static void
 nv3_d3d_triangle(nv3_grobj_t grobj, const nv3_d3d_vertex_t *a_in, const nv3_d3d_vertex_t *b_in, const nv3_d3d_vertex_t *c_in)
 {
@@ -1871,7 +1895,7 @@ nv3_d3d_triangle(nv3_grobj_t grobj, const nv3_d3d_vertex_t *a_in, const nv3_d3d_
     t->y0            = a->y;
 
     /* the attributes: depth, q = 1/w (perspective-correct texture coordinates u*q, v*q and q are
-       linear in screen space), the vertex colour and fog */
+       linear in screen space), the vertex colour and fog, times q too where that counts */
     bool   persp = (a->rhw > 0.0f) && isfinite(a->rhw) && (b->rhw > 0.0f) && isfinite(b->rhw) && (c->rhw > 0.0f) && isfinite(c->rhw);
     double f[3];
 
@@ -1887,13 +1911,14 @@ nv3_d3d_triangle(nv3_grobj_t grobj, const nv3_d3d_vertex_t *a_in, const nv3_d3d_
     for (int i = 0; i < 3; i++)
         f[i] = (double) v[i]->v * (persp ? v[i]->rhw : 1.0);
     nv3_d3d_plane(t, D3_AT_VQ, f, a, b, c, darea);
+    t->cpersp = nv3_d3d_colours_persp(v);
     for (int ch = 0; ch < 4; ch++) {
         for (int i = 0; i < 3; i++)
-            f[i] = (v[i]->color >> (24 - 8 * ch)) & 0xFF;
+            f[i] = (double) ((v[i]->color >> (24 - 8 * ch)) & 0xFF) * (t->cpersp ? v[i]->rhw : 1.0);
         nv3_d3d_plane(t, D3_AT_A + ch, f, a, b, c, darea);
     }
     for (int i = 0; i < 3; i++)
-        f[i] = v[i]->fog;
+        f[i] = (double) v[i]->fog * (t->cpersp ? v[i]->rhw : 1.0);
     nv3_d3d_plane(t, D3_AT_FOG, f, a, b, c, darea);
 
     /* a span per row */
