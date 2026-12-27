@@ -1059,6 +1059,15 @@ scsi_cdrom_buf_free(scsi_cdrom_t *dev)
     }
 }
 
+/* The sense information field with the current block in it: high byte first. */
+static uint32_t
+scsi_cdrom_info_lba(const scsi_cdrom_t *dev)
+{
+    const uint32_t pos = dev->sector_pos;
+
+    return (pos >> 24) | ((pos >> 8) & 0x0000ff00) | ((pos << 8) & 0x00ff0000) | (pos << 24);
+}
+
 static void
 scsi_cdrom_bus_master_error(scsi_common_t *sc)
 {
@@ -1067,10 +1076,7 @@ scsi_cdrom_bus_master_error(scsi_common_t *sc)
     scsi_cdrom_log(dev->log, "Bus master error\n");
     scsi_cdrom_buf_free(dev);
     scsi_cdrom_sense_key = scsi_cdrom_asc = scsi_cdrom_ascq = 0;
-    scsi_cdrom_info      =  (dev->sector_pos >> 24)        |
-                           ((dev->sector_pos >> 16) <<  8) |
-                           ((dev->sector_pos >> 8)  << 16) |
-                           ( dev->sector_pos        << 24);
+    scsi_cdrom_info      = scsi_cdrom_info_lba(dev);
     scsi_cdrom_cmd_error(dev);
 }
 
@@ -1103,10 +1109,7 @@ scsi_cdrom_circ_error(scsi_cdrom_t *dev)
     scsi_cdrom_sense_key = SENSE_MEDIUM_ERROR;
     scsi_cdrom_asc       = ASC_UNRECOVERED_READ_ERROR;
     scsi_cdrom_ascq      = ASCQ_CIRC_UNRECOVERED_ERROR;
-    scsi_cdrom_info      =  (dev->sector_pos >> 24)        |
-                           ((dev->sector_pos >> 16) <<  8) |
-                           ((dev->sector_pos >> 8)  << 16) |
-                           ( dev->sector_pos        << 24);
+    scsi_cdrom_info      = scsi_cdrom_info_lba(dev);
     scsi_cdrom_cmd_error(dev);
 }
 
@@ -1154,10 +1157,7 @@ scsi_cdrom_lba_out_of_range(scsi_cdrom_t *dev)
     scsi_cdrom_sense_key = SENSE_ILLEGAL_REQUEST;
     scsi_cdrom_asc       = ASC_LBA_OUT_OF_RANGE;
     scsi_cdrom_ascq      = 0;
-    scsi_cdrom_info      =  (dev->sector_pos >> 24)        |
-                           ((dev->sector_pos >> 16) <<  8) |
-                           ((dev->sector_pos >> 8)  << 16) |
-                           ( dev->sector_pos        << 24);
+    scsi_cdrom_info      = scsi_cdrom_info_lba(dev);
     scsi_cdrom_cmd_error(dev);
 }
 
@@ -1226,11 +1226,50 @@ scsi_cdrom_illegal_mode(scsi_cdrom_t *dev)
     scsi_cdrom_sense_key = SENSE_ILLEGAL_REQUEST;
     scsi_cdrom_asc       = ASC_ILLEGAL_MODE_FOR_THIS_TRACK;
     scsi_cdrom_ascq      = 0;
-    scsi_cdrom_info      =  (dev->sector_pos >> 24)        |
-                           ((dev->sector_pos >> 16) <<  8) |
-                           ((dev->sector_pos >> 8)  << 16) |
-                           ( dev->sector_pos        << 24);
+    scsi_cdrom_info      = scsi_cdrom_info_lba(dev);
     scsi_cdrom_cmd_error(dev);
+}
+
+/*
+   Ends a command whose read failed. The sense data is already set, and the
+   command always ends with an error: ended as complete over ATAPI, the host
+   takes the data it did not get for good.
+ */
+static void
+scsi_cdrom_read_failed(scsi_cdrom_t *dev)
+{
+    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
+    dev->packet_status = PHASE_ERROR;
+    dev->callback      = 20.0 * CDROM_TIME;
+    scsi_cdrom_set_callback(dev);
+}
+
+/*
+   Whether the sectors still to read are all on the disc. If not, the command
+   fails as a whole, before any data: Windows 9x reads 8 KB at a time, also
+   across the end of the disc, and then reads the last sectors one by one.
+ */
+static int
+scsi_cdrom_check_range(scsi_cdrom_t *dev, const int type, const int vendor_type)
+{
+    /* Blocks smaller than a sector: the upper 4 bits are the divisor. */
+    const uint32_t mult   = ((type & 0x0f) >= 0x08) ? (type >> 4) : 1;
+    const uint64_t blocks = ((uint64_t) dev->drv->cdrom_capacity + 1) * mult;
+    uint64_t       end    = (uint64_t) dev->sector_pos + 1;
+
+    /* With a vendor type, the position is not a block number. */
+    if ((vendor_type == 0x00) && (dev->sector_len > 0))
+        end = (uint64_t) dev->sector_pos + (uint32_t) dev->sector_len;
+
+    if (end <= blocks)
+        return 1;
+
+    /* The sense information is the first block that is not there. */
+    if (dev->sector_pos < blocks)
+        dev->sector_pos = (uint32_t) blocks;
+
+    scsi_cdrom_lba_out_of_range(dev);
+    return 0;
 }
 
 static int
@@ -1246,10 +1285,9 @@ scsi_cdrom_read_data(scsi_cdrom_t *dev, const int msf, const int type, const int
 
     if ((dev->drv->cd_status == CD_STATUS_EMPTY) || (dev->drv->cd_status == CD_STATUS_DVD_REJECTED) || (dev->drv->cd_status == CD_STATUS_HDDVD_REJECTED) || (dev->drv->cd_status == CD_STATUS_BLURAY_REJECTED))
         scsi_cdrom_not_ready(dev);
-    else if (dev->sector_pos > dev->drv->cdrom_capacity) {
-        scsi_cdrom_lba_out_of_range(dev);
+    else if (!scsi_cdrom_check_range(dev, type, vendor_type))
         ret = -1;
-    } else {
+    else {
         ret = 1;
         for (int i = 0; (i < num) && (ret > 0) && (dev->sector_len > 0); i++) {
             ret = cdrom_readsector_raw(dev->drv, dev->buffer + dev->buffer_pos,
@@ -1905,10 +1943,7 @@ scsi_cdrom_command_plextor(void *sc, const uint8_t *cdb, UNUSED(int32_t *BufLen)
                     else
                         ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -1984,13 +2019,10 @@ scsi_cdrom_one_sector_seek(scsi_cdrom_t *dev)
 }
 
 static void
-scsi_cdrom_media_access_complete(scsi_cdrom_t *dev, const int ret)
+scsi_cdrom_media_access_failed(scsi_cdrom_t *dev)
 {
     ui_sb_update_icon(SB_CDROM | dev->id, 0);
-    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-    dev->callback      = 20.0 * CDROM_TIME;
-    scsi_cdrom_set_callback(dev);
+    scsi_cdrom_read_failed(dev);
 }
 
 static void
@@ -2009,7 +2041,7 @@ scsi_cdrom_read(scsi_common_t *sc)
         ui_sb_update_icon(SB_CDROM | dev->id,
                           (dev->packet_status != PHASE_COMPLETE));
     } else
-        scsi_cdrom_media_access_complete(dev, ret);
+        scsi_cdrom_media_access_failed(dev);
 }
 
 static uint8_t
@@ -2075,10 +2107,7 @@ scsi_cdrom_command_dec_sony_texel(void *sc, const uint8_t *cdb, int32_t *BufLen)
                     else
                         ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -2150,10 +2179,7 @@ scsi_cdrom_command_dec_sony_texel(void *sc, const uint8_t *cdb, int32_t *BufLen)
                     else
                         ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -2271,10 +2297,7 @@ scsi_cdrom_command_dec_sony_texel(void *sc, const uint8_t *cdb, int32_t *BufLen)
 
                     ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -2563,10 +2586,7 @@ scsi_cdrom_command_nec(void *sc, const uint8_t *cdb, int32_t *BufLen)
                     else
                         ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -2796,10 +2816,7 @@ scsi_cdrom_command_pioneer(void *sc, const uint8_t *cdb, int32_t *BufLen)
                     else
                         ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -2873,10 +2890,7 @@ scsi_cdrom_command_pioneer(void *sc, const uint8_t *cdb, int32_t *BufLen)
                     else
                         ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -3554,10 +3568,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
                         else
                             ui_sb_update_icon(SB_CDROM | dev->id, 0);
                     } else {
-                        scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                        dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                        dev->callback      = 20.0 * CDROM_TIME;
-                        scsi_cdrom_set_callback(dev);
+                        scsi_cdrom_read_failed(dev);
                     }
                 } else {
                     scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
@@ -3631,10 +3642,7 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
 
                     ui_sb_update_icon(SB_CDROM | dev->id, 0);
                 } else {
-                    scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
-                    dev->packet_status = (ret < 0) ? PHASE_ERROR : PHASE_COMPLETE;
-                    dev->callback      = 20.0 * CDROM_TIME;
-                    scsi_cdrom_set_callback(dev);
+                    scsi_cdrom_read_failed(dev);
                 }
             } else {
                 scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
