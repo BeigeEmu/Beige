@@ -960,12 +960,11 @@ test_overflow(void)
         CHECK(core()->hblank_end_mask == 0x7f, "hblank end mask %x", core()->hblank_end_mask);
         /* CR5F: bits 10:9 of the horizontal total (1:0), display end (3:2), blank start (5:4),
            sync start (7:6), each by itself. */
-        /* (the core holds lines of up to 512 characters: htotal stops there) */
         crtc(0x5f, 0x01);
-        CHECK(core()->htotal == MIN(ht + 0x200, 512), "CR5F 1:0: htotal %x, was %x", core()->htotal, ht);
+        CHECK(core()->htotal == (ht + 0x200), "CR5F 1:0: htotal %x, was %x", core()->htotal, ht);
         CHECK(core()->hdispend == hd, "CR5F 1:0: hdispend %x", core()->hdispend);
         crtc(0x5f, 0x02);
-        CHECK(core()->htotal == MIN(ht + 0x400, 512), "CR5F 1:0 = 2: htotal %x, was %x", core()->htotal, ht);
+        CHECK(core()->htotal == (ht + 0x400), "CR5F 1:0 = 2: htotal %x, was %x", core()->htotal, ht);
         crtc(0x5f, 0x04);
         CHECK(core()->hdispend == hd + 0x200, "CR5F 3:2: hdispend %x, was %x", core()->hdispend, hd);
         CHECK(core()->htotal == ht, "CR5F 3:2: htotal %x", core()->htotal);
