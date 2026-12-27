@@ -365,6 +365,21 @@ chips_45x_update_enable(chips_45x_t *chips)
         mem_mapping_disable(&chips->svga.mapping);
 }
 
+/* What a CPU address (in units of 1 << shift to a plane address) keeps: it wraps round the
+   memory, and drivers rely on it when they copy bottom-up, where a base goes "negative".
+   Not so on an 82C450 with 256 KB while XR04 bit 0 says 512 KB: the second pair of chips
+   the 82C450 then goes to is not there. Its BIOS sizes the memory by that, and has the
+   modes 72h (1024x768) and 79h (640x480 in 256 colours) only when it finds them. */
+static uint32_t
+chips_45x_wrap(const chips_45x_t *chips, uint32_t addr, int shift)
+{
+    uint32_t mask = chips->svga.vram_mask;
+
+    if ((chips->type == CHIPS_82C450) && (chips->vram_size == 256) && (chips->xr[0x04] & 0x01))
+        mask = 0x7ffff;
+    return addr & (mask >> (2 - shift));
+}
+
 static uint32_t
 chips_45x_decode(chips_45x_t *chips, uint32_t addr)
 {
@@ -402,9 +417,8 @@ chips_45x_decode(chips_45x_t *chips, uint32_t addr)
     else
         addr += chips->bank[0] << shift;
 
-    /* Display memory addresses wrap around at the installed size; drivers rely on
-       this when copying bottom-up, where a map base goes "negative". */
-    return addr & (svga->vram_mask >> (2 - shift));
+    addr = chips_45x_wrap(chips, addr, shift);
+    return (addr > (svga->vram_mask >> (2 - shift))) ? 0xffffffff : addr;
 }
 
 static void
@@ -1322,7 +1336,7 @@ chips_45x_recalctimings(svga_t *svga)
  */
 
 /* What the CPU window adds to an offset: the base registers are plane addresses, four
-   times that in chain 4, and the sum wraps round the memory. */
+   times that in chain 4, and the sum wraps round the memory (chips_45x_wrap()). */
 static uint32_t
 chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
 {
@@ -1340,7 +1354,7 @@ chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
         to = (off - half) + (chips->bank[1] << shift);
     else
         to = off + (chips->bank[0] << shift);
-    return (to & (svga->vram_mask >> (2 - shift))) - off;
+    return chips_45x_wrap(chips, to, shift) - off;
 }
 
 /* One bank over all of the A0000h window is the core's own (svga->read_bank and

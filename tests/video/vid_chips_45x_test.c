@@ -134,7 +134,8 @@ void xga_set_poll(svga_t *svga) { (void) svga; abort(); }
 void xga_recalctimings(svga_t *svga) { (void) svga; abort(); }
 
 int rom_present(const char *fn) { (void) fn; return 1; }
-int device_get_config_int(const char *name) { return strcmp(name, "memory") ? 0 : 512; }
+static int card_memory = 512;
+int device_get_config_int(const char *name) { return strcmp(name, "memory") ? 0 : card_memory; }
 
 int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
@@ -462,6 +463,33 @@ test_wrap(void)
     gdc(5, 0x40);
 }
 
+/* An 82C450 with 256 KB: two of the four chips. With XR04 bit 0 (512 KB) the addresses past
+   64K of a plane find nothing, which is how its BIOS sizes the memory; without it they wrap. */
+static void
+test_small(void)
+{
+    seq(4, 0x06);
+    gdc(5, 0x00);
+    for (int two = 0; two < 2; two++)
+        for (int n = 0; n < 2; n++) {
+            xr(0x0b, two ? 0x03 : 0x01);
+            xr(0x04, n ? 0x21 : 0x20);
+            xr(0x10, 0x40);
+            memset(sv->vram, 0x11, sv->vram_max);
+            for (int a = 0; a < 16; a++)
+                window->write_b(0xa0000 + a, 0x80 + a, window->priv);
+            for (int a = 0; a < 16; a++) {
+                const uint8_t r = window->read_b(0xa0000 + a, window->priv);
+
+                CHECK((r == (0x80 + a)) == !n, "XR04 bit 0 %d: plane address %05x reads %02x", n, 0x10000 + a, r);
+                CHECK(sv->vram[a << 2] == (n ? 0x11 : (0x80 + a)), "XR04 bit 0 %d: the byte at %02x is %02x", n, a, sv->vram[a << 2]);
+            }
+            xr(0x10, 0x3f); /* the last 1K there is */
+            window->write_b(0xa0005, 0x77, window->priv);
+            CHECK(window->read_b(0xa0005, window->priv) == 0x77, "XR04 bit 0 %d: the last 1K", n);
+        }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -482,6 +510,11 @@ main(int argc, char **argv)
         printf("%s: %s\n", card, (failures == before) ? "ok" : "FAILED");
         chips_45x_close(ct);
     }
+    card_memory = 256;
+    start_card(0, legacy);
+    test_wrap();
+    test_small();
+    chips_45x_close(ct);
     printf("%d checks, %d failed\n", checks, failures);
     return !!failures;
 }
