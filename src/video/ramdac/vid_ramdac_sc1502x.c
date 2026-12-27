@@ -217,7 +217,9 @@ sc1502x_ramdac_in(uint16_t addr, void *priv, svga_t *svga)
 
     switch (addr) {
         case 0x3C6:
-            if (ramdac->state == 4) {
+            /* Command bit 4 opens the extended registers, and the command register in the
+               pixel mask's place, to reads as to writes (SC15025 data sheet). */
+            if ((ramdac->state == 4) || (ramdac->ctrl & 0x10)) {
                 temp = ramdac->ctrl;
                 break;
             }

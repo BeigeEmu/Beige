@@ -1746,14 +1746,16 @@ ramin_rd(nv1_t *nv1, uint32_t addr)
    offset into the first page, bit 16 PRESENT), LIMIT, then one entry per
    4 KB page (bit 0 PRESENT, bit 1 WRITE_OK, 31:12 the address). The
    instance is its RAMIN address >> 4 (nv1ref.h's GR_INSTANCE_ID). 1 and the
-   physical address if the byte is reachable. */
+   physical address if the byte is reachable: nothing is while BUS_MASTER in
+   the PCI command is clear, the chip generates no PCI accesses then
+   (STG2000 data sheet, configuration register 04h). */
 static int
 dma_xlat(nv1_t *nv1, uint32_t inst, uint32_t off, int write, uint32_t *phys)
 {
     uint32_t base  = (inst & 0xffff) << 4;
     uint32_t flags = ramin_rd(nv1, base);
     uint32_t limit = ramin_rd(nv1, base + 4);
-    if (!(flags & 0x10000) || off > limit)
+    if (!nv1_bus_master(nv1) || !(flags & 0x10000) || off > limit)
         return 0;
     off += flags & 0xfff;
     uint32_t pte = ramin_rd(nv1, base + 8 + (off >> 12) * 4);

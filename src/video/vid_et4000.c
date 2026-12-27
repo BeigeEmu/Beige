@@ -114,7 +114,9 @@ static const uint8_t crtc_mask[0x40] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0xff,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    /* 3Fh, the horizontal ninth bits: the BIOS's 24-bit modes set bit 0, their lines are
+       longer than 256 characters. */
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x95
 };
 
 static video_timings_t timing_et4000_isa = { .type = VIDEO_ISA, .write_b = 3, .write_w = 3, .write_l = 6, .read_b = 5, .read_w = 5, .read_l = 10 };
@@ -746,7 +748,7 @@ et4000_recalctimings(svga_t *svga)
 
         case 24:
             svga->hdisp /= 3;
-            svga->dots_per_clock /= 3;
+            svga->clocks_per_dot = 3;
             break;
 
         default:
