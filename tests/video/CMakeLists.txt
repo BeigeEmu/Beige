@@ -1246,6 +1246,19 @@ if(BUILD_TESTING)
     add_test(NAME NV1.VgaCore COMMAND nv1_vga_core_tests)
     set_tests_properties(NV1.VgaCore PROPERTIES TIMEOUT 300)
 
+    # The NV1's DMA against the bus master bit of its PCI command (nv1_engine.c, nv1_audio.c).
+    add_executable(nv1_busmaster_tests nv1_busmaster_test.c)
+    target_include_directories(nv1_busmaster_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video/nv/nv1
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(nv1_busmaster_tests PRIVATE m)
+    endif()
+    add_test(NAME NV1.BusMaster COMMAND nv1_busmaster_tests)
+
     # The NV1's Saturn controller ports (nv1_saturn.c): the hat as the pad's directions.
     add_executable(nv1_saturn_tests nv1_saturn_test.c)
     target_include_directories(nv1_saturn_tests PRIVATE
