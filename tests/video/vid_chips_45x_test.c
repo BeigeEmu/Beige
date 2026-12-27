@@ -418,6 +418,50 @@ test_cpu(void)
     }
 }
 
+/* The base registers reach further than the memory does, and the address wraps round it: the
+   82C450's mode 72h (1024x768 in 16 colours) and drivers that copy from the bottom up go there. */
+static void
+test_wrap(void)
+{
+    /* sequencer mode, XR0B, shift from a plane address to the CPU's */
+    static const int m[][3] = {
+        { 0x06, 0x01, 0 }, /* planes, a single map */
+        { 0x0e, 0x05, 2 }, /* packed pixels, a single map */
+        { 0x06, 0x03, 0 }, /* planes, two maps */
+        { 0x0e, 0x07, 2 }, /* packed pixels, two maps */
+    };
+    const int unit = (ct->type == CHIPS_82C452) ? 12 : 10;
+    const int last = (ct->type == CHIPS_82C452) ? 0x3f : 0xff;
+
+    if (ct->type == CHIPS_82C451)
+        return; /* its four pages are its memory */
+    mode(160, 0);
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        const uint32_t size = sv->vram_max >> (2 - m[i][2]);
+
+        seq(4, m[i][0]);
+        gdc(5, m[i][2] ? 0x40 : 0x00);
+        xr(0x0b, m[i][1]);
+        for (int b = 0; b <= last; b++) {
+            for (uint32_t a = 0x123; a < 0x8000; a += 0x3a00) {
+                const uint32_t to  = (a + ((uint32_t) b << (unit + m[i][2]))) & (size - 1);
+                const uint32_t at  = m[i][2] ? to : (to << 2);
+                const uint8_t  val = (uint8_t) (0x35 + b + (a >> 8));
+
+                xr(0x10, b);
+                sv->vram[at] = (uint8_t) ~val;
+                window->write_b(0xa0000 + a, val, window->priv);
+                CHECK(sv->vram[at] == val, "SR04 %02x XR0B %02x: base %02x, %04x is not written at %05x", m[i][0], m[i][1], b, a, at);
+                CHECK(window->read_b(0xa0000 + a, window->priv) == val, "SR04 %02x XR0B %02x: base %02x, %04x reads %02x, not %02x",
+                      m[i][0], m[i][1], b, a, window->read_b(0xa0000 + a, window->priv), val);
+            }
+        }
+    }
+    xr(0x10, 0);
+    seq(4, 0x0e);
+    gdc(5, 0x40);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -434,6 +478,7 @@ main(int argc, char **argv)
         CHECK(ct->core == !legacy, "which core");
         test_picture();
         test_cpu();
+        test_wrap();
         printf("%s: %s\n", card, (failures == before) ? "ok" : "FAILED");
         chips_45x_close(ct);
     }

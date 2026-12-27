@@ -1344,18 +1344,21 @@ chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
 }
 
 /* One bank over all of the A0000h window is the core's own (svga->read_bank and
-   write_bank); chips_core_bank() is for two, and for a bank in the B0000h windows. */
+   write_bank); chips_core_bank() is for two, for a bank in the B0000h windows, and for
+   one that reaches past the memory's end: the core drops what lies there, these chips wrap. */
 static void
 chips_core_set_banks(chips_45x_t *chips)
 {
-    svga_t    *svga  = &chips->svga;
-    vgacore_t *c     = (vgacore_t *) svga->vgacore;
-    const int  own   = chips->ext_map && (chips->dual_map || (svga->gdcreg[6] & 0x08));
-    const int  shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+    svga_t        *svga  = &chips->svga;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const int      shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+    const uint32_t bank  = chips->ext_map ? (chips->bank[0] << shift) : 0;
+    const uint32_t end   = bank + ((svga->gdcreg[6] & 0x0c) ? 0x10000 : 0x20000);
+    const int      own   = chips->ext_map && (chips->dual_map || (svga->gdcreg[6] & 0x08) || (end > ((svga->vram_mask >> (2 - shift)) + 1)));
 
     if (!c)
         return;
-    svga->read_bank = svga->write_bank = chips->ext_map ? (chips->bank[0] << shift) : 0;
+    svga->read_bank = svga->write_bank = bank;
     if ((c->cpu_bank != NULL) != own) {
         c->cpu_bank = own ? chips_core_bank : NULL;
         vgacore_path_changed(svga);
