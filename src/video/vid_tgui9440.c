@@ -328,6 +328,31 @@ tgui_set_io(tgui_t *tgui)
     }
 }
 
+/* The 9400CXi's clock, Hz. Trident's clock chip, as on the 8900D: Misc Output bits 2-3 (sel),
+   then SR0D (new) bit 0 and SR0E (old) bit 4, which 3DBh writes all at once; SR0D (new) bits
+   1-2 divide. */
+static double
+tgui_9400_clock(const tgui_t *tgui, int sel)
+{
+    static const double mhz[16] = { 25.175, 28.322, 44.9, 36.0, 57.272, 65.0, 50.35, 40.0, 88.0, 98.0, 118.8, 108.0, 72.0, 77.0, 80.0, 75.0 };
+    static const double div[4]  = { 1.0, 2.0, 4.0, 1.5 };
+
+    sel |= ((tgui->newctrl2 & 0x01) << 2) | ((tgui->oldctrl1 & 0x10) >> 1);
+    return mhz[sel & 15] * 1000000.0 / div[(tgui->newctrl2 >> 1) & 3];
+}
+
+/* The 9400CXi's 3DBh: the clock select, in Misc Output bits 2-3, SR0D (new) bit 0 and SR0E (old)
+   bit 4 at once (the BIOS sets every VESA mode's clock here). */
+static void
+tgui_9400_clock_select(tgui_t *tgui, uint8_t val)
+{
+    svga_t *svga = &tgui->svga;
+
+    svga->miscout  = (svga->miscout & ~0x0c) | ((val & 3) << 2);
+    tgui->newctrl2 = (tgui->newctrl2 & ~0x01) | ((val & 4) >> 2);
+    tgui->oldctrl1 = (tgui->oldctrl1 & ~0x10) | ((val & 8) << 1);
+}
+
 static void
 tgui_out(uint16_t addr, uint8_t val, void *priv)
 {
@@ -357,17 +382,21 @@ tgui_out(uint16_t addr, uint8_t val, void *priv)
                         tgui->oldctrl2 = val;
                     else
                         tgui->newctrl2 = val;
+                    if (tgui->type == TGUI_9400CXI)
+                        svga_recalctimings(svga);
                     break;
                 case 0xE:
                     if (tgui->oldmode) {
                         tgui->oldctrl1 = val;
-                        svga->write_bank = (tgui->oldctrl1) * 65536;
+                        svga->write_bank = (tgui->oldctrl1 & ~0x10) * 65536;
                     } else {
                         svga->seqregs[0xe] = val ^ 2;
                         svga->write_bank   = (svga->seqregs[0xe]) * 65536;
                     }
                     if (!(svga->gdcreg[0xf] & 1))
                         svga->read_bank = svga->write_bank;
+                    if (tgui->type == TGUI_9400CXI)
+                        svga_recalctimings(svga);
                     return;
 
                 case 0x5a:
@@ -445,13 +474,13 @@ tgui_out(uint16_t addr, uint8_t val, void *priv)
                         svga->read_bank = (svga->gdcreg[0xe]) * 65536;
                     else {
                         if (tgui->oldmode)
-                            svga->read_bank = (tgui->oldctrl1) * 65536;
+                            svga->read_bank = (tgui->oldctrl1 & ~0x10) * 65536;
                         else
                             svga->read_bank = (svga->seqregs[0xe]) * 65536;
                     }
 
                     if (tgui->oldmode)
-                        svga->write_bank = (tgui->oldctrl1) * 65536;
+                        svga->write_bank = (tgui->oldctrl1 & ~0x10) * 65536;
                     else
                         svga->write_bank = (svga->seqregs[0xe]) * 65536;
                     break;
@@ -617,6 +646,8 @@ tgui_out(uint16_t addr, uint8_t val, void *priv)
 
         case 0x3DB:
             tgui->alt_clock = val;
+            if (tgui->type == TGUI_9400CXI)
+                tgui_9400_clock_select(tgui, val);
             svga_recalctimings(svga);
             return;
 
@@ -765,13 +796,20 @@ tgui_in(uint16_t addr, void *priv)
     return svga_in(addr, svga);
 }
 
+/* GR0F bit 3 in 16 colours: a character clock is 16 pixels, as on the 9400CXi. The 9660's and
+   9680's BIOSes set 1280x1024 (mode 106h) so: 80 characters, 160 bytes a line, 135 MHz. */
+static int
+tgui_wide16(const svga_t *svga)
+{
+    return (svga->gdcreg[0x06] & 0x01) && !(svga->gdcreg[0x05] & 0x40) && (svga->gdcreg[0x0f] & 0x08);
+}
+
 void
 tgui_recalctimings(svga_t *svga)
 {
     const tgui_t *tgui       = (tgui_t *) svga->priv;
     uint8_t       ger22lower = (tgui->accel.ger22 & 0xff);
     uint8_t       ger22upper = (tgui->accel.ger22 >> 8);
-    int           std_vga_clock = 1;
     int           bus16;
     int           m = 0;
     int           n = 0;
@@ -856,6 +894,12 @@ tgui_recalctimings(svga_t *svga)
 
     svga->lowres = !(svga->crtc[0x2a] & 0x40);
 
+    if ((tgui->type >= TGUI_9440) && tgui_wide16(svga)) {
+        /* 16 pixels a character clock; GR0F bit 3 doubles its length below. */
+        svga->hdisp <<= 1;
+        svga->dots_per_clock <<= 1;
+    }
+
     if (tgui->type >= TGUI_9440) {
         // Bits 0-6: M
         // Bits 7-11: N
@@ -880,55 +924,7 @@ tgui_recalctimings(svga_t *svga)
 
         // pclog("GDCREGF=%02x, miscout=%02x.\n", svga->gdcreg[0xf] & 0x48, svga->miscout & 0x0c);
     } else {
-        //pclog("TGUI9400CXi: Clock double=%d.\n", (((svga->miscout >> 2) & 3) | ((tgui->newctrl2 << 2) & 4) | ((tgui->newctrl2 >> 3) & 8)));
-        switch (((svga->miscout >> 2) & 3) | ((tgui->newctrl2 << 2) & 4) | ((tgui->newctrl2 >> 3) & 8)) {
-            case 0x02:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 44900000.0;
-                break;
-            case 0x03:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 36000000.0;
-                break;
-            case 0x04:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 57272000.0;
-                break;
-            case 0x05:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 65000000.0;
-                break;
-            case 0x06:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 50350000.0;
-                break;
-            case 0x07:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 40000000.0;
-                break;
-            case 0x08:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 88000000.0;
-                break;
-            case 0x09:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 98000000.0;
-                break;
-            case 0x0a:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 118800000.0;
-                break;
-            case 0x0b:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 108000000.0;
-                break;
-            case 0x0c:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 72000000.0;
-                break;
-            case 0x0d:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 77000000.0;
-                break;
-            case 0x0e:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 80000000.0;
-                break;
-            case 0x0f:
-                svga->clock = (cpuclock * (double) (1ULL << 32)) / 75000000.0;
-                break;
-
-            default:
-                std_vga_clock = 0;
-                break;
-        }
+        svga->clock = (cpuclock * (double) (1ULL << 32)) / tgui_9400_clock(tgui, (svga->miscout >> 2) & 3);
 
         /* Mode 10Fh's line total is below the display's end and no register holds a ninth bit;
            it is taken as a nine-bit counter, as on the 8900D. */
@@ -942,8 +938,6 @@ tgui_recalctimings(svga_t *svga)
             svga->hdisp <<= 1;
             svga->hdisp_time <<= 1;
             svga->dots_per_clock <<= 1;
-            if (std_vga_clock)
-                svga->clock /= 2.0;
         }
     }
 
@@ -1466,15 +1460,8 @@ tgui_core_clock(svga_t *svga, int sel)
     const tgui_t *tgui = (tgui_t *) svga->priv;
     double        hz;
 
-    if (tgui->type == TGUI_9400CXI) {
-        /* Trident's clock chip, as on the 8900D: Misc Output bits 2-3, then SR0D (new) bit 0 and
-           SR0E (old) bit 4, which 3DBh writes all at once; SR0D (new) bits 1-2 divide. */
-        static const double mhz[16] = { 25.175, 28.322, 44.9, 36.0, 57.272, 65.0, 50.35, 40.0, 88.0, 98.0, 118.8, 108.0, 72.0, 77.0, 80.0, 75.0 };
-        static const double div[4]  = { 1.0, 2.0, 4.0, 1.5 };
-
-        sel |= ((tgui->newctrl2 & 0x01) << 2) | ((tgui->oldctrl1 & 0x10) >> 1);
-        return mhz[sel & 15] * 1000000.0 / div[(tgui->newctrl2 >> 1) & 3];
-    }
+    if (tgui->type == TGUI_9400CXI)
+        return tgui_9400_clock(tgui, sel);
 
     if (sel >= 2) {
         /* The PLL at 43C8h-43C9h: N in bits 0-6, M in 7-11, K in 12 (trident_pll.c). */
@@ -1487,10 +1474,11 @@ tgui_core_clock(svga_t *svga, int sel)
         hz = sel ? 28322000.0 : 25175000.0;
 
     /* GR0F bit 3 (and 3DBh bit 5) divide the clock by two, bit 6 by three: the DAC takes a
-       pixel's bytes at the full rate. With the 16-bit pixel bus in 256 colours (CR38 bit 0, the
-       96xx's 1280x1024) the DAC takes two pixels a clock instead, and 3DBh bit 5 halves only that
-       clock: the BIOS's mode 107h comes out at 76 Hz, 81 kHz, not 38 Hz. */
-    if ((svga->gdcreg[0x0f] & 0x08) || ((tgui->alt_clock & 0x20) && !tgui_core_bus16(tgui)))
+       pixel's bytes at the full rate (in 16 colours bit 3 widens the characters instead). With
+       the 16-bit pixel bus in 256 colours (CR38 bit 0, the 96xx's 1280x1024) the DAC takes two
+       pixels a clock instead, and 3DBh bit 5 halves only that clock: the BIOS's mode 107h comes
+       out at 76 Hz, 81 kHz, not 38 Hz. */
+    if (((svga->gdcreg[0x0f] & 0x08) && !tgui_wide16(svga)) || ((tgui->alt_clock & 0x20) && !tgui_core_bus16(tgui)))
         hz /= 2.0;
     else if (svga->gdcreg[0x0f] & 0x40)
         hz /= 3.0;
@@ -1599,6 +1587,9 @@ tgui_core_timing(svga_t *svga)
        whole picture (the BIOSes' 1024x768 and 1280x1024). */
     if (cr[0x1e] & 0x04)
         c->ext.ilace = 1;
+
+    if (tgui_wide16(svga))
+        c->ext.hmul = 2;
 
     /* CR2A bit 6: the 256-colour and deeper modes go a byte a dot, not mode 13h's two. */
     if (c256 && (cr[0x2a] & 0x40)) {
@@ -2098,13 +2089,8 @@ tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui)
                 return;
             vgacore_catch_up(svga);
             tgui->alt_clock = val;
-            if (tgui->type == TGUI_9400CXI) {
-                /* The 8900D's clock select: Misc Output bits 2-3, SR0D (new) bit 0, SR0E (old) bit 4
-                   at once (the BIOS sets every VESA mode's clock here). */
-                svga->miscout  = (svga->miscout & ~0x0c) | ((val & 3) << 2);
-                tgui->newctrl2 = (tgui->newctrl2 & ~0x01) | ((val & 4) >> 2);
-                tgui->oldctrl1 = (tgui->oldctrl1 & ~0x10) | ((val & 8) << 1);
-            }
+            if (tgui->type == TGUI_9400CXI)
+                tgui_9400_clock_select(tgui, val);
             svga_recalctimings(svga);
             return;
 
