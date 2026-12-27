@@ -1635,6 +1635,222 @@ test_s3_vcnt(void)
     main3->gintp                  = 0;
 }
 
+/* The command times: how long the engine shows itself busy after each, in us. */
+static double
+s3_us(void)
+{
+    return (main3->busy_until > tsc) ? (double) (main3->busy_until - tsc) * 4294967296.0 / (double) TIMER_USEC : 0.0;
+}
+
+static void
+s3_idle(void)
+{
+    tsc              = main3->busy_until + 1000;
+    main3->spin      = 0;
+    main3->list_start = 0;
+}
+
+#define DE_CPU(r)       n9_de_read_cpu(main3, (r))
+#define TIME(want, what) CHECK(fabs(s3_us() - (want)) < 0.05, "%s: %.3f us, not %.3f", what, s3_us(), (double) (want))
+
+static void
+test_s3_time(void)
+{
+    const uint64_t old_tsc = tsc;
+    const uint32_t cp      = DE_CP0 + 4;
+    int            c0;
+
+    if (main3->type != N9_T2R)
+        return;
+    s3_state();
+    tsc = 1000000;
+    de(DE_XY2, XY(100, 50));
+    de(DE_CMD_OPC, OP_BITBLT);
+    de(DE_XY1, XY(0, 0));
+    CHECK((s3_us() == 0.0) && !(DE_CPU(DE_FLOW) & 0x1b), "option off: busy %f", s3_us());
+
+    main3->e3d.timing = 1;
+    /* a fill of 400 bytes a row: between the points at 384 and 512 bytes */
+    de(DE_XY1, XY(0, 0));
+    TIME(0.31 + 50 * (0.5329 + 16.0 * (0.6658 - 0.5329) / 128.0), "fill");
+    CHECK((DE_CPU(DE_FLOW) & 0x1b) == 0x1b, "FLOW while drawing");
+    CHECK(!DE_CPU(DE_BUSY) && !(DE_CPU(DE_DL_ADR) & 0x40000000), "ready for the next command");
+    CHECK(!(DE_CPU(DE_DL_CNTRL) & 0x80000400), "DL_CNTRL while drawing");
+    CHECK(at(99, 49) == 0xff102030, "drawn at once");
+    /* a second one waits for it */
+    {
+        const double one = s3_us();
+
+        de(DE_XY1, XY(0, 0));
+        TIME(2 * one, "two fills");
+    }
+    tsc = main3->busy_until;
+    CHECK(!(DE_CPU(DE_FLOW) & 0x1b) && ((DE_CPU(DE_DL_CNTRL) & 0x80000400) == 0x80000400), "idle at the end");
+
+    s3_idle();
+    de(DE_BUF_CTRL, 0x02800000);
+    de(DE_XY1, XY(0, 0));
+    TIME(0.40 + 50 * (0.2209 + 400.0 * (0.2241 - 0.2209) / 1024.0), "block fill");
+    de(DE_BUF_CTRL, 0x02000000);
+    s3_idle();
+    de(DE_CMD_ROP, 0x06);
+    de(DE_XY1, XY(0, 0));
+    TIME(0.31 + 50 * (1.272 + 12.0 * (1.307 - 1.272) / 44.0), "inverting fill");
+    s3_idle();
+    de(DE_CMD_STY, 0);
+    de(DE_XY1, XY(0, 0));
+    TIME(0.34 + 50 * (2.296 + 44.0 * (2.303 - 2.296) / 76.0), "inverting copy");
+    s3_idle();
+    de(DE_CMD_ROP, 0x0c);
+    de(DE_XY1, XY(0, 0));
+    TIME(0.34 + 50 * (1.779 + 44.0 * (1.78 - 1.779) / 92.0), "copy");
+    s3_idle();
+    de(DE_CMD_STY, 0x08);
+    de(DE_XY1, XY(0, 0));
+    TIME(0.47 + 50 * (0.544 + 144.0 * (0.881 - 0.544) / 256.0), "stipple");
+    s3_idle();
+    de(DE_CMD_STY, 0x01);
+    de(DE_XY2, XY(2000, 1)); /* past the last points */
+    de(DE_XY1, XY(0, 0));
+    TIME(0.31 + 1.649 + (8000.0 - 1280.0) * (5.283 - 1.649) / (4096.0 - 1280.0), "wide fill");
+    s3_idle();
+    de(DE_XY2, XY(0, 5));
+    de(DE_XY1, XY(0, 0));
+    TIME(0.0, "empty fill");
+
+    /* a line: 21 pixels over 10 rows */
+    s3_idle();
+    de(DE_CMD_OPC, OP_LINE);
+    de(DE_XY0, XY(10, 10));
+    de(DE_XY1, XY(30, 20));
+    TIME(0.39 + 21 * 0.03125 + 10 * 0.0293, "line");
+
+    /* a triangle, 32 rows and 528 or 496 pixels by its edges' rule */
+    s3_idle();
+    memset(&main3->dregs[cp >> 2], 0, 24 * 4);
+    de(DE_TEXCNTRL, 0);
+    de(DE_3DCNTRL, 0);
+    s3_vertex(0, 0.0f, 0.0f, 0.0f, 0xffffffff, 0.0f, 0.0f);
+    s3_vertex(1, 32.0f, 0.0f, 0.0f, 0xffffffff, 8.0f, 0.0f);
+    s3_vertex(2, 0.0f, 32.0f, 0.0f, 0xffffffff, 0.0f, 8.0f);
+    memset(main3->svga.vram, 0, 0x10000);
+    s3_op(OP_TRIAN3D);
+    {
+        int pixels = 0, rows = 0;
+
+        for (int y = 0; y < 40; y++) {
+            int n = 0;
+
+            for (int x = 0; x < 40; x++)
+                n += at(x, y) != 0;
+            pixels += n;
+            rows += n > 0;
+        }
+        CHECK(pixels > 400, "the triangle: %i pixels", pixels);
+        TIME(1.0 + rows * 0.219 + pixels * 0.03125, "triangle");
+        s3_idle();
+        de(DE_3DCNTRL, 0x21);
+        s3_op(OP_TRIAN3D);
+        TIME(1.0 + rows * 0.296 + pixels * 0.03125, "triangle with Z");
+        s3_idle();
+        de(DE_TEXCNTRL, s3_tex);
+        s3_op(OP_TRIAN3D);
+        TIME(1.0 + rows * 0.635 + pixels * 0.0355, "textured triangle");
+        s3_idle();
+        de(DE_ACNTRL, 0x400);
+        s3_op(OP_TRIAN3D);
+        TIME(1.0 + rows * 0.635 + pixels * 0.0395, "blended textured triangle");
+        de(DE_ACNTRL, 0);
+        s3_idle();
+        de(DE_3DCNTRL, 0x01); /* Z never */
+        s3_op(OP_TRIAN3D);
+        TIME(1.0 + rows * 0.296 + pixels * 0.03125, "never drawn triangle");
+    }
+    de(DE_TEXCNTRL, 0);
+    de(DE_3DCNTRL, 0);
+    s3_idle();
+    de(DE_CMD_CLP, 2);
+    de(DE_CLPTL, XY(4, 4));
+    de(DE_CLPBR, XY(7, 5));
+    s3_op(OP_TRIAN3D);
+    TIME(1.0 + 2 * 0.219 + 8 * 0.03125, "clipped triangle");
+    de(DE_CMD_CLP, 0);
+
+    /* A list: three registers, then two fills of 1 row (0.31 + 0.2501 us and more), each with one register. */
+    s3_idle();
+    de(DE_CMD_OPC, OP_BITBLT);
+    de(DE_CMD_STY, 1);
+    wr32(0x90000, 0x0c000000 | DE_XY2 | (DE_FORE << 8) | (DE_BACK << 16));
+    wr32(0x90004, XY(4, 1));
+    wr32(0x90008, 0x11223344);
+    wr32(0x9000c, 0);
+    wr32(0x90010, 0x04000000 | DE_XY1);
+    wr32(0x90014, XY(0, 60));
+    wr32(0x90020, 0x04000000 | DE_XY1);
+    wr32(0x90024, XY(8, 60));
+    de(DE_DL_ADR, 0x90000);
+    de(DE_DL_CNTRL, 0x90030);
+    {
+        const double fill = 0.31 + 0.2501 + 16.0 * 0.001 / 160.0;
+        const double regs = (0.245 + 3 * 0.095) + (0.245 + 0.095);
+
+        TIME(regs + 2 * fill, "list");
+        CHECK(at(8, 60) == 0x11223344, "the list's fill");
+        CHECK(!DE_CPU(DE_BUSY) && !(DE_CPU(DE_DL_ADR) & 0x40000000), "one list runs, none waits");
+        de(DE_DL_ADR, 0x90000);
+        de(DE_DL_CNTRL, 0x90030);
+        TIME(2 * (regs + 2 * fill), "two lists");
+        CHECK(DE_CPU(DE_BUSY) && (DE_CPU(DE_DL_ADR) & 0x40000000), "one list waits");
+        tsc = main3->list_start;
+        CHECK(!DE_CPU(DE_BUSY) && ((DE_CPU(DE_FLOW) & 0x1b) == 0x1b), "the second list runs");
+    }
+
+    /* A list that waits for vertical blank takes its time from there. */
+    s3_idle();
+    wr32(0x90010, 0x84000000 | DE_XY1);
+    de(DE_DL_ADR, 0x90000);
+    de(DE_DL_CNTRL, 0x90030);
+    tsc += 5000000;
+    CHECK((DE_CPU(DE_FLOW) & 1) && (s3_us() == 0.0), "waiting for vertical blank");
+    n9_vblank_start(sv);
+    CHECK((s3_us() > 1.0) && (s3_us() < 2.0) && ((DE_CPU(DE_FLOW) & 0x1b) == 0x1b), "after vertical blank: %f us", s3_us());
+
+    /* A host transfer takes data while the engine's time runs. */
+    de(DE_XY2, XY(2, 1));
+    de(DE_CMD_OPC, OP_WXFER);
+    de(DE_XY1, XY(0, 0));
+    CHECK((DE_CPU(DE_FLOW) & 0x1b) == 0x09, "FLOW in a transfer: %X", DE_CPU(DE_FLOW));
+    main3->xfer.active = 0;
+
+    /* A waiting loop is moved on after three reads, never past the end. */
+    s3_idle();
+    main3->busy_until = tsc + 40;
+    c0                = cycles;
+    for (int i = 0; i < 3; i++)
+        DE_CPU(DE_FLOW);
+    CHECK(cycles == c0, "three reads cost nothing");
+    DE_CPU(DE_FLOW);
+    CHECK(cycles == c0 - 40, "the fourth: %i", c0 - cycles);
+    DE_CPU(DE_FLOW);
+    CHECK(cycles == c0 - 40, "once per time");
+    main3->busy_until = tsc + 1000000;
+    tsc++;
+    c0 = cycles;
+    DE_CPU(DE_FLOW);
+    CHECK(abs(c0 - cycles - (int) (cpuclock * 5.0e-6)) <= 1, "5 us at most: %i", c0 - cycles);
+
+    /* A part of DL_CNTRL written while busy does not start a list. */
+    main3->dregs[DE_DL_CNTRL >> 2] = 0x80000000;
+    n9_de_write(main3, DE_DL_CNTRL, 0x1230, 0xffff);
+    CHECK(!main3->dl_qn, "a word of DL_CNTRL while busy");
+
+    main3->e3d.timing = 0;
+    main3->busy_until = main3->list_start = 0;
+    main3->gintp      = 0;
+    main3->e3d.us     = 0.0;
+    tsc               = old_tsc;
+}
+
 static void
 test_series3(void)
 {
@@ -1647,6 +1863,7 @@ test_series3(void)
     test_s3_3d();
     test_s3_yuv();
     test_s3_vcnt();
+    test_s3_time();
     memcpy(main3->dregs, save, sizeof(save));
     main3->e3d.clipped = 0;
     fill_vram();
