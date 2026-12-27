@@ -711,6 +711,7 @@ typedef struct mystique_t {
         int      warp_strip;       /* antialiased lines: vertices still to come in this strip */
         int      warp_joined;      /* the line starts where the one before it ended */
         uint32_t warp_vertex[3 * 64];
+        int        unlocked; /* lists end as soon as the host has drawn them */
         atomic_int draw_ns; /* what the chip still has to draw of the list, in its own time */
 
         /* Threads that help draw triangles, each some bands of rows (mystique_g200_draw()). */
@@ -9163,7 +9164,7 @@ mystique_g200_draw(mystique_t *mystique, const g200_3d_vertex_t *v, int triangle
             g200_3d_triangle(g, &v[i * 3]);
         pixels = g->pixels;
     }
-    if (atomic_load(&mystique->g200.draw_ns) < 1000000000)
+    if (!mystique->g200.unlocked && (atomic_load(&mystique->g200.draw_ns) < 1000000000))
         atomic_fetch_add(&mystique->g200.draw_ns, (int) MIN(g200_3d_time(g, pixels, triangles), 100000000));
 }
 
@@ -11570,6 +11571,7 @@ mystique_init(const device_t *info)
         mystique->g200.wvrtxsz     = 0x3f;
         mystique->g200.draw3d      = calloc(1, sizeof(g200_3d_t));
         mystique->g200.pool.helpers = -1;
+        mystique->g200.unlocked     = device_get_config_int("unlocked_3d");
         mystique->g200.draw3d->read = mystique_g200_tex_read;
         mystique->dwgreg.alphactrl = 1;
         mystique->g200.xkeyopmode  = XKEYOPMODE_COLKEYEN0;
@@ -11972,6 +11974,17 @@ static const device_config_t g200_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "unlocked_3d",
+        .description    = "Unlocked 3D speed (faster than a real card)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
   // clang-format on
 };
@@ -12066,6 +12079,17 @@ static const device_config_t g200_agp_config[] = {
             { .description = "None",                           .value = MGA_RRG_AOUT_NONE },
             { .description = ""                                                          }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "unlocked_3d",
+        .description    = "Unlocked 3D speed (faster than a real card)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
