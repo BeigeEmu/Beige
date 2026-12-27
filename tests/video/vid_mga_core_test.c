@@ -2881,6 +2881,152 @@ wrong(int x0, int y0, int x1, int y1, uint32_t in_c, uint32_t out_c)
     return n;
 }
 
+/* Without the alpha a 32-bit pixel holds */
+static uint32_t
+rgb3d(int x, int y)
+{
+    return px3d(x, y) & 0xffffff;
+}
+
+/* The pixels that are not black */
+static int
+lit(void)
+{
+    int n = 0;
+
+    for (int y = 0; y < W3D; y++) {
+        for (int x = 0; x < W3D; x++)
+            n += !!(px3d(x, y) & 0xffffff);
+    }
+    return n;
+}
+
+/* Commands submitted and not completed: STATUS says busy while there are any. */
+static int
+open_blits(void)
+{
+    return card0->blitter_submit_refcount + card0->blitter_submit_dma_refcount - card0->blitter_complete_refcount;
+}
+
+/* A shaded line by register: red 16 a major step and 48 on a diagonal, from 32 */
+static void
+shaded_line(uint32_t op, uint32_t atype)
+{
+    r3d(REG_DWGCTL, op | atype | (0xc << 16));
+    r3d(REG_DR0, 0);
+    r3d(REG_DR2, 0);
+    r3d(REG_DR3, 0);
+    r3d(REG_DR4, 32 << 15);
+    r3d(REG_DR6, 16 << 15);
+    r3d(REG_DR7, 48 << 15);
+    for (uint32_t i = REG_DR8; i <= REG_DR15; i += 4)
+        r3d(i, 0);
+    r3d(REG_XYEND, (12 << 16) | 14);
+    r3d(REG_XYSTRT | 0x100, (10 << 16) | 10);
+}
+
+static void
+test_g200_lines(void)
+{
+    uint32_t d[48];
+    int      open;
+
+    /* 4 across and 2 down: the steps are diagonal, across, diagonal, across. */
+    for (int closed = 0; closed < 2; closed++) {
+        setup_3d();
+        shaded_line(closed ? DWGCTRL_OPCODE_AUTOLINE_CLOSE : DWGCTRL_OPCODE_AUTOLINE_OPEN, DWGCTRL_ATYPE_I);
+        CHECK(rgb3d(10, 10) == 0x200000, "line, first pixel %08x", rgb3d(10, 10));
+        CHECK(rgb3d(11, 11) == 0x500000, "line, after a diagonal step %08x", rgb3d(11, 11));
+        CHECK(rgb3d(12, 11) == 0x600000, "line, after a step across %08x", rgb3d(12, 11));
+        CHECK(rgb3d(13, 12) == 0x900000, "line, second diagonal %08x", rgb3d(13, 12));
+        CHECK(rgb3d(14, 12) == (closed ? 0xa00000 : 0), "line, last pixel (%d) %08x", closed, rgb3d(14, 12));
+        CHECK(lit() == 4 + closed, "line: %d pixels", lit());
+    }
+
+    /* WARP, plain: pairs of vertices, whole parts, the last pixel left out */
+    setup_3d();
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_AUTOLINE_OPEN | DWGCTRL_ATYPE_I | (0xc << 16));
+    vtx(d, 10.5f, 5.499f, 0, 0xff000000, 0, 0);
+    vtx(d + 8, 26.5f, 5.499f, 0, 0xff80f010, 0, 0);
+    vtx(d + 16, 40.5f, 30.499f, 0, 0xffffffff, 0, 0);
+    vtx(d + 24, 40.5f, 20.499f, 0, 0xffffffff, 0, 0);
+    vtx(d + 32, 50.5f, 50.499f, 0, 0xffffffff, 0, 0); /* of no length */
+    vtx(d + 40, 50.5f, 50.499f, 0, 0xffffffff, 0, 0);
+    open = open_blits();
+    draw3d(d, 13); /* in pieces, as DMA brings them */
+    draw3d(d + 13, 35);
+    CHECK(open_blits() == open, "plain lines leave the engine busy: %d", open_blits() - open);
+    CHECK(rgb3d(11, 5) == 0x080f01, "plain line, second pixel %08x", rgb3d(11, 5));
+    CHECK(rgb3d(25, 5) == 0x78e10f, "plain line, last pixel %08x", rgb3d(25, 5));
+    CHECK(!rgb3d(26, 5), "plain line, its end is drawn");
+    CHECK(rgb3d(40, 30) && rgb3d(40, 21) && !rgb3d(40, 20), "plain line upwards");
+    CHECK(lit() == 25, "plain lines: %d pixels", lit());
+
+    /* with Z, and clipped */
+    setup_3d();
+    memset(&sv->vram[Z3D], 0x40, W3D * W3D * 2);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_AUTOLINE_OPEN | DWGCTRL_ATYPE_ZI | DWGCTRL_ZMODE_ZLT | (0xc << 16));
+    r3d(REG_CXBNDRY, 4 | (60 << 16));
+    vtx(d, 0.5f, 5.499f, 0, 0xffffffff, 0, 0);
+    vtx(d + 8, 64.5f, 5.499f, 1.0f, 0xffffffff, 0, 0);
+    draw3d(d, 16);
+    CHECK(!rgb3d(3, 5) && rgb3d(4, 5) && rgb3d(16, 5) && !rgb3d(17, 5), "Z along a line: %d pixels", lit());
+    CHECK((sv->vram[Z3D + (W3D * 5 + 8) * 2 + 1] == 0x20) && (sv->vram[Z3D + (W3D * 5 + 20) * 2 + 1] == 0x40), "Z of a line in memory");
+
+    /* fog */
+    setup_3d();
+    r3d(REG_MACCESS, 0x04000002);
+    r3d(REG_FOGCOL, 0x0000ff00);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_AUTOLINE_OPEN | DWGCTRL_ATYPE_I | (0xc << 16));
+    vtx(d, 0.5f, 5.499f, 0, 0xffff0000, 0, 0);
+    vtx(d + 8, 16.5f, 5.499f, 0, 0xffff0000, 0, 0);
+    d[5] = d[13] = 0x40000000;
+    draw3d(d, 16);
+    CHECK(rgb3d(3, 5) == 0x40bf00, "fog on a line: %08x", rgb3d(3, 5));
+
+    /* WARP, antialiased: a strip of 3 vertices, then one of 2, blended by alpha. The two
+       pixels side by side always add up to the whole line. */
+    for (int up = 0; up < 2; up++) {
+        const float yb = up ? 0.499f : 16.499f;
+        uint32_t    n  = 0;
+
+        setup_3d();
+        r3d(REG_DWGCTL, DWGCTRL_OPCODE_LINE_OPEN | DWGCTRL_ATYPE_I | (0xc << 16));
+        r3d(REG_WVRTXSZ, 3);
+        r3d(REG_ALPHACTRL, 0x01000154);
+        d[n++] = 3;
+        for (int i = 0; i < 5; i++) {
+            static const float x[5] = { 4, 36, 60, 10, 14 };
+            const float        y[5] = { 8.499f, yb, yb, 40.499f, 56.499f };
+
+            if (i == 3)
+                d[n++] = 2;
+            d[n++] = fl(x[i] + 0.5f);
+            d[n++] = fl(y[i]);
+            d[n++] = 0;
+            d[n++] = 0xffffffff;
+        }
+        open = open_blits();
+        draw3d(d, 6);
+        draw3d(d + 6, (int) n - 6);
+        CHECK(open_blits() == open, "smooth lines leave the engine busy: %d", open_blits() - open);
+        CHECK((rgb3d(4, 8) == 0xffffff) && !rgb3d(4, 9) && !rgb3d(4, 7), "smooth line, start %08x", rgb3d(4, 8));
+        CHECK(rgb3d(8, up ? 7 : 9) == 0xffffff, "smooth line, a whole pixel down %08x", rgb3d(8, up ? 7 : 9));
+        for (int x = 4; x < 36; x++) {
+            int sum = 0;
+
+            for (int y = 0; y < 32; y++)
+                sum += rgb3d(x, y) & 0xff;
+            CHECK((sum >= 253) && (sum <= 257), "smooth line at %d: %d", x, sum);
+        }
+        CHECK((rgb3d(6, 8) & 0xff) >= 126 && (rgb3d(6, 8) & 0xff) <= 129, "smooth line, halfway %08x", rgb3d(6, 8));
+        CHECK(rgb3d(50, (int) yb) == 0xffffff, "smooth strip, second line %08x", rgb3d(50, (int) yb));
+        CHECK(!rgb3d(60, (int) yb) && !rgb3d(20, 30), "strips are joined");
+        CHECK(rgb3d(11, 44) == 0xffffff, "smooth line, steep %08x", rgb3d(11, 44));
+        CHECK(((rgb3d(10, 42) & 0xff) + (rgb3d(11, 42) & 0xff)) / 4 == 63, "steep, halfway %08x %08x", rgb3d(10, 42), rgb3d(11, 42));
+    }
+}
+
 /* The host's thread, started at the third wait. */
 static int late_reads;
 
@@ -2917,6 +3063,20 @@ test_g200_3d(void)
     quad(d, 8.25f, 8.25f, 39.75f, 39.75f, 0, 0xff102030, 0xff102030);
     draw3d(d, 48);
     CHECK(!wrong(9, 9, 40, 40, 0x102030, 0), "rectangle at fractions: %d pixels wrong", wrong(9, 9, 40, 40, 0x102030, 0));
+
+    /* WR60 of 7FFFh, as OpenGL has it: pixels are sampled at their centres. Its points are
+       triangles that hold one centre. */
+    setup_3d();
+    r3d(0x2d00 + 60 * 4, 0x7fff);
+    quad(d, 8.25f, 8.5f, 39.75f, 39.5f, 0, 0xff102030, 0xff102030);
+    draw3d(d, 48);
+    CHECK(!wrong(8, 8, 40, 39, 0x102030, 0), "rectangle by centres: %d pixels wrong", wrong(8, 8, 40, 39, 0x102030, 0));
+    vtx(d, 50, 21, 0, 0xffffffff, 0, 0);
+    vtx(d + 8, 50, 20, 0, 0xffffffff, 0, 0);
+    vtx(d + 16, 52, 21, 0, 0xffffffff, 0, 0);
+    memset(sv->vram, 0, 0x4000);
+    draw3d(d, 24);
+    CHECK((rgb3d(50, 20) == 0xffffff) && (lit() == 1), "a point: %08x, %d pixels", px3d(50, 20), lit());
 
     /* A fan with added colours: every pixel once, none missed on the shared edges. */
     setup_3d();
@@ -3017,6 +3177,36 @@ test_g200_3d(void)
         CHECK(!bad, "texture (%d): %d pixels wrong", m, bad);
     }
 
+    /* The raster operation is for shaded pixels, too: exclusive or, and invert */
+    setup_3d();
+    quad(d, 0, 0, 64, 64, 0, 0xff30c050, 0xff30c050);
+    draw3d(d, 48);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TRAP | DWGCTRL_ATYPE_I | (0x6 << 16));
+    quad(d, 0, 0, 32, 64, 0, 0xffff00ff, 0xffff00ff);
+    draw3d(d, 48);
+    CHECK(rgb3d(3, 3) == 0xcfc0af, "exclusive or: %08x", px3d(3, 3));
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TRAP | DWGCTRL_ATYPE_I | (0x5 << 16));
+    draw3d(d, 48);
+    CHECK(rgb3d(3, 3) == 0x303f50, "invert: %08x", px3d(3, 3));
+    CHECK(rgb3d(40, 3) == 0x30c050, "beside them: %08x", px3d(40, 3));
+
+    /* GL_DECAL: the texture over the colour by its alpha, a quarter here */
+    setup_3d();
+    for (int i = 0; i < 16; i++) {
+        const uint32_t c = 0x40ff00ff;
+
+        memcpy(&sv->vram[T3D + i * 4], &c, 4);
+    }
+    r3d(REG_TEXORG, T3D);
+    r3d(REG_TEXCTL, 0x100 | (4 << 9) | 6);
+    r3d(REG_TEXCTL2, 0x35);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TEXTURE_TRAP | DWGCTRL_ATYPE_I | (0xc << 16));
+    r3d(0x2d00 + 24 * 4, (3 << 18) | (28 + 2));
+    r3d(0x2d00 + 34 * 4, (3 << 18) | (28 + 2));
+    quad(d, 0, 0, 64, 64, 0, 0xff00ff00, 0xff00ff00);
+    draw3d(d, 48);
+    CHECK(rgb3d(9, 9) == 0x40bf40, "decal: %08x", px3d(9, 9));
+
     /* Blending, the alpha test and fog */
     setup_3d();
     quad(d, 0, 0, 64, 64, 0, 0xff0000ff, 0xff0000ff);
@@ -3040,6 +3230,8 @@ test_g200_3d(void)
         d[i * 8 + 5] = 0x40000000;
     draw3d(d, 48);
     CHECK((px3d(3, 3) & 0xffffff) == 0x40bf00, "fog: %08x", px3d(3, 3));
+
+    test_g200_lines();
 
     /* Rubbish coordinates draw nothing and end. */
     setup_3d();

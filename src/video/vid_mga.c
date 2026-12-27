@@ -703,7 +703,9 @@ typedef struct mystique_t {
         int      warp_on;          /* a program has been started */
         int      warp_short;       /* one of the short programs, by the registers it is given */
         int      warp_new_list;    /* SECEND written: a vertex list begins */
-        int      warp_dwords;      /* in warp_vertex[]: the triangle being collected */
+        int      warp_dwords;      /* in warp_vertex[]: the triangle or line being collected */
+        int      warp_strip;       /* antialiased lines: vertices still to come in this strip */
+        int      warp_joined;      /* the line starts where the one before it ended */
         uint32_t warp_vertex[3 * 64];
         g200_3d_t *draw3d;
 
@@ -2252,13 +2254,22 @@ mystique_g200_tex_read(uint32_t addr, uint8_t *data, uint32_t len)
 
 static void mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int count);
 
+/* The next vertex starts a triangle or a line. */
+static void
+mystique_g200_warp_reset(mystique_t *mystique)
+{
+    mystique->g200.warp_dwords = 0;
+    mystique->g200.warp_strip  = 0;
+    mystique->g200.warp_joined = 0;
+}
+
 /* WIADDR written. */
 static void
 mystique_g200_warp_start(mystique_t *mystique)
 {
     if (mystique->g200.wiaddr & 2) { /* jump or start, not suspend or resume */
-        mystique->g200.warp_on     = 1;
-        mystique->g200.warp_dwords = 0;
+        mystique->g200.warp_on = 1;
+        mystique_g200_warp_reset(mystique);
     }
 }
 
@@ -2274,7 +2285,7 @@ mystique_g200_warp_setup_list(mystique_t *mystique)
         mystique_unsupported("G200 setup list mode %u\n", mystique->g200.setupaddress & 3);
         return;
     }
-    mystique->g200.warp_dwords = 0;
+    mystique_g200_warp_reset(mystique);
     g200_3d_flush(mystique->g200.draw3d);
     for (uint32_t a = start; (a < end) && ((a - start) < 0x40000); a += 4) {
         uint32_t ptr;
@@ -4813,7 +4824,7 @@ run_dma(mystique_t *mystique)
 
                             if (mystique->g200.warp_new_list) {
                                 mystique->g200.warp_new_list = 0;
-                                mystique->g200.warp_dwords   = 0;
+                                mystique_g200_warp_reset(mystique);
                                 g200_3d_flush(mystique->g200.draw3d);
                                 mystique_warp_log_vertices(mystique, "secondary", addr, end);
                             }
@@ -6535,7 +6546,9 @@ blit_line(mystique_t *mystique, int closed, int autoline)
         case DWGCTRL_ATYPE_I:
         case DWGCTRL_ATYPE_ZI:
             z_write = ((mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK) == DWGCTRL_ATYPE_ZI);
-            while (mystique->dwgreg.length > 0) {
+            for (int left = mystique->dwgreg.length + (closed ? 1 : 0); left > 0; left--) {
+                const int diagonal = (mystique->dwgreg.err >= 0);
+
                 if (x >= mystique->dwgreg.cxleft && x <= mystique->dwgreg.cxright && mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop && mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot) {
                     bool z_check_pass = false;
                     if (mystique->maccess_running & MACCESS_ZWIDTH) {
@@ -6626,40 +6639,30 @@ blit_line(mystique_t *mystique, int closed, int autoline)
                 else
                     mystique->dwgreg.ydst_lin += (mystique->dwgreg.sgn.sdy ? -(mystique->dwgreg.pitch & PITCH_MASK) : (mystique->dwgreg.pitch & PITCH_MASK));
 
-                if (mystique->maccess_running & MACCESS_ZWIDTH) {
-                    mystique->dwgreg.extended_dr[0] += mystique->dwgreg.extended_dr[2];
-                    mystique->dwgreg.dr[0] = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
-                } else {
-                    mystique->dwgreg.dr[0] += mystique->dwgreg.dr[2];
-                    mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t)mystique->dwgreg.dr[0] << 16ull);
-                }
-                mystique->dwgreg.dr[4] += mystique->dwgreg.dr[6];
-                mystique->dwgreg.dr[8] += mystique->dwgreg.dr[10];
-                mystique->dwgreg.dr[12] += mystique->dwgreg.dr[14];
-
-                if (mystique->dwgreg.err >= 0) {
+                if (diagonal) {
                     mystique->dwgreg.err += mystique->dwgreg.k2;
 
                     if (mystique->dwgreg.sgn.sdydxl)
                         mystique->dwgreg.ydst_lin += (mystique->dwgreg.sgn.sdy ? -(mystique->dwgreg.pitch & PITCH_MASK) : (mystique->dwgreg.pitch & PITCH_MASK));
                     else
                         x += (mystique->dwgreg.sgn.sdxl ? -1 : 1);
-
-                    if (mystique->maccess_running & MACCESS_ZWIDTH) {
-                        mystique->dwgreg.extended_dr[0] += mystique->dwgreg.extended_dr[3];
-                        mystique->dwgreg.dr[0] = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
-                    } else {
-                        mystique->dwgreg.dr[0] += mystique->dwgreg.dr[3];
-                        mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t)mystique->dwgreg.dr[0] << 16ull);
-                    }
-                    mystique->dwgreg.dr[4] += mystique->dwgreg.dr[7];
-                    mystique->dwgreg.dr[8] += mystique->dwgreg.dr[11];
-                    mystique->dwgreg.dr[12] += mystique->dwgreg.dr[15];
                 } else
                     mystique->dwgreg.err += mystique->dwgreg.k1;
 
-                mystique->dwgreg.length--;
+                /* Beige: a diagonal step has increments of its own (DR3, 7, 11 and 15), which
+                   take the place of the major axis's. */
+                if (mystique->maccess_running & MACCESS_ZWIDTH) {
+                    mystique->dwgreg.extended_dr[0] += mystique->dwgreg.extended_dr[diagonal ? 3 : 2];
+                    mystique->dwgreg.dr[0] = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
+                } else {
+                    mystique->dwgreg.dr[0] += mystique->dwgreg.dr[diagonal ? 3 : 2];
+                    mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t)mystique->dwgreg.dr[0] << 16ull);
+                }
+                mystique->dwgreg.dr[4] += mystique->dwgreg.dr[diagonal ? 7 : 6];
+                mystique->dwgreg.dr[8] += mystique->dwgreg.dr[diagonal ? 11 : 10];
+                mystique->dwgreg.dr[12] += mystique->dwgreg.dr[diagonal ? 15 : 14];
             }
+            mystique->dwgreg.length = 0;
             break;
 
         default:
@@ -6672,9 +6675,13 @@ blit_line(mystique_t *mystique, int closed, int autoline)
     mystique->blitter_complete_refcount++;
 }
 
+static void mystique_g200_line_3d(mystique_t *mystique, int closed);
+
 static void
 blit_line_start(mystique_t *mystique, int closed, int autoline)
 {
+    const uint32_t atype = mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK;
+
     int start_x = (int32_t) mystique->dwgreg.ar[5];
     int start_y = (int32_t) mystique->dwgreg.ar[6];
     int end_x   = (int32_t) mystique->dwgreg.ar[0];
@@ -6704,7 +6711,10 @@ blit_line_start(mystique_t *mystique, int closed, int autoline)
         mystique->dwgreg.k2  = (int32_t) mystique->dwgreg.ar[2];
     }
 
-    blit_line(mystique, closed, autoline);
+    if ((mystique->type == MGA_G200) && ((atype == DWGCTRL_ATYPE_I) || (atype == DWGCTRL_ATYPE_ZI)))
+        mystique_g200_line_3d(mystique, closed);
+    else
+        blit_line(mystique, closed, autoline);
 
     if (autoline) {
         mystique->dwgreg.ar[5]    = end_x;
@@ -8815,9 +8825,10 @@ mystique_g200_3d_state(mystique_t *mystique, uint32_t dwgctl, uint32_t maccess, 
 /* What the WARP programs read from the registers the driver gives them. The long ones (the
    Linux driver has them too): WR24 and WR34 the texture's width and height as for TEXWIDTH
    and TEXHEIGHT but with 28 added to the log2; a Z of 1.0 is 65536. The short ones: WR26 and
-   WR27 the texture's size, WR25 what Z is multiplied by. Both round edges up (the drivers give
-   the long ones FFFFh to add before the fraction goes), so pixels are sampled at whole
-   coordinates. */
+   WR27 the texture's size, WR25 what Z is multiplied by.
+   Both round edges up. The long ones add WR60 before the fraction goes: with FFFFh (Direct3D,
+   Linux) pixels are sampled at whole coordinates, with 7FFFh (Matrox's OpenGL) at their
+   centres. */
 static int
 mystique_g200_warp_state(mystique_t *mystique)
 {
@@ -8836,8 +8847,11 @@ mystique_g200_warp_state(mystique_t *mystique)
 
         memcpy(&scale, &wr[25], 4);
         g->zscale = scale;
-    } else
+        g->sample = 0.0f;
+    } else {
         g->zscale = 65536.0;
+        g->sample = (float) (0xffff - (wr[60] & 0xffff)) / 65536.0f;
+    }
     if (mystique->maccess & MACCESS_ZWIDTH) /* DR0 is the upper part of a 32-bit Z */
         g->zscale *= 65536.0;
 
@@ -8846,14 +8860,159 @@ mystique_g200_warp_state(mystique_t *mystique)
     return 1;
 }
 
-/* Vertex data for the WARP engine, however it came: three vertices are a triangle. */
+/* A drawing register the WARP program writes: a value with n bits of fraction. */
+static void
+mystique_g200_warp_out(mystique_t *mystique, uint32_t reg, double val, int n)
+{
+    val = floor(val * (double) (1u << n) + 0.5);
+    if (!(val > -2147483648.0))
+        val = -2147483648.0;
+    if (val > 2147483647.0)
+        val = 2147483647.0;
+    mystique_accel_ctrl_write_l(reg, (uint32_t) (int32_t) val, mystique);
+}
+
+/* One line. The programs for lines set up the drawing engine's own lines, from the whole
+   parts of the coordinates; the values are spread evenly over the longer axis.
+   Plain: an AUTOLINE, its vertices as a triangle's.
+   Antialiased: X, Y, Z and the colour only, and two Bresenham lines side by side, which share
+   the first vertex's alpha by how far the ideal line is from each. */
+static void
+mystique_g200_warp_line(mystique_t *mystique, const uint32_t *a, const uint32_t *b, int smooth)
+{
+    static const struct {
+        uint16_t start, xinc, yinc;
+        uint8_t  shift;
+    } reg[5] = {
+        { REG_DR4, REG_DR6, REG_DR7, 16 },
+        { REG_DR8, REG_DR10, REG_DR11, 8 },
+        { REG_DR12, REG_DR14, REG_DR15, 0 },
+        { REG_ALPHASTART, REG_ALPHAXINC, REG_ALPHAYINC, 24 },
+        { REG_FOGSTART, REG_FOGXINC, REG_FOGYINC, 24 }
+    };
+    const int col = smooth ? 3 : 4;
+    float     p[2][3];
+    int       x0, y0, dx, dy, major, minor;
+
+    memcpy(p[0], a, sizeof(p[0]));
+    memcpy(p[1], b, sizeof(p[1]));
+    for (int i = 0; i < 2; i++) {
+        if (!(fabsf(p[i][0]) < 32768.0f) || !(fabsf(p[i][1]) < 32768.0f))
+            return;
+    }
+    x0    = (int) floorf(p[0][0]);
+    y0    = (int) floorf(p[0][1]);
+    dx    = (int) floorf(p[1][0]) - x0;
+    dy    = (int) floorf(p[1][1]) - y0;
+    major = MAX(ABS(dx), ABS(dy));
+    minor = MIN(ABS(dx), ABS(dy));
+    if (!major)
+        return;
+
+    /* A primitive still waiting for data gives way, before its registers are written. */
+    if (mystique->busy) {
+        mystique->busy = 0;
+        mystique->blitter_complete_refcount++;
+    }
+    mystique_g200_org_undo(mystique);
+
+    for (int pass = 0; pass <= smooth; pass++) {
+        const double z    = p[0][2];
+        const double zinc = ((double) p[1][2] - z) / major;
+
+        mystique_g200_warp_out(mystique, REG_DR0, z, 31);
+        mystique_g200_warp_out(mystique, REG_DR2, zinc, 31);
+        mystique_g200_warp_out(mystique, REG_DR3, zinc, 31);
+        for (int i = 0; i < (smooth ? 4 : 5); i++) {
+            const int c = (i == 4) ? 5 : col;
+            double    v = (a[c] >> reg[i].shift) & 0xff;
+            double    s = ((double) ((b[c] >> reg[i].shift) & 0xff) - v) / major;
+            double    d = s;
+
+            if (smooth && (i == 3)) {
+                s = -v * minor / major;
+                d = v + s;
+                if (pass) {
+                    v = 0.0;
+                    s = -s;
+                    d = -d;
+                }
+            }
+            mystique_g200_warp_out(mystique, reg[i].start, v, 15);
+            mystique_g200_warp_out(mystique, reg[i].xinc, s, 15);
+            mystique_g200_warp_out(mystique, reg[i].yinc, d, 15);
+        }
+
+        mystique->blitter_submit_dma_refcount++; /* or the engine would seem busy for ever */
+        if (smooth) {
+            const int flat = (ABS(dx) >= ABS(dy)); /* the longer axis is X */
+
+            mystique_accel_ctrl_write_l(REG_SGN, flat | ((dx < 0) ? 2 : 0) | ((dy < 0) ? 4 : 0), mystique);
+            mystique_accel_ctrl_write_l(REG_XDST, (uint32_t) (x0 + ((pass && !flat) ? ((dx < 0) ? -1 : 1) : 0)), mystique);
+            mystique_accel_ctrl_write_l(REG_YDST, (uint32_t) (y0 + ((pass && flat) ? ((dy < 0) ? -1 : 1) : 0)), mystique);
+            mystique_accel_ctrl_write_l(REG_AR0, minor, mystique);
+            mystique_accel_ctrl_write_l(REG_AR1, minor - major, mystique);
+            mystique_accel_ctrl_write_l(REG_AR2, minor - major, mystique);
+            mystique_accel_ctrl_write_l(REG_LEN | 0x100, major, mystique);
+        } else {
+            mystique_accel_ctrl_write_l(REG_XYEND, ((uint32_t) (y0 + dy) << 16) | ((x0 + dx) & 0xffff), mystique);
+            mystique_accel_ctrl_write_l(REG_XYSTRT | 0x100, ((uint32_t) y0 << 16) | (x0 & 0xffff), mystique);
+        }
+    }
+}
+
+/* Vertices for lines: plain ones in pairs, antialiased ones in strips, each with the number
+   of its vertices before it. */
+static void
+mystique_g200_warp_line_data(mystique_t *mystique, const uint32_t *data, int count, int smooth, int size)
+{
+    uint32_t *v = mystique->g200.warp_vertex;
+
+    for (int i = 0; i < count; i++) {
+        if (smooth && (mystique->g200.warp_strip <= 0)) {
+            mystique->g200.warp_strip  = (int) (data[i] & 0xffff);
+            mystique->g200.warp_joined = 0;
+            mystique->g200.warp_dwords = 0;
+            continue;
+        }
+        v[(mystique->g200.warp_joined ? size : 0) + mystique->g200.warp_dwords++] = data[i];
+        if (mystique->g200.warp_dwords < size)
+            continue;
+        mystique->g200.warp_dwords = 0;
+        if (mystique->g200.warp_joined) {
+            mystique_g200_warp_line(mystique, v, &v[size], smooth);
+            memcpy(v, &v[size], size * 4);
+        }
+        mystique->g200.warp_joined = smooth || !mystique->g200.warp_joined;
+        if (smooth)
+            mystique->g200.warp_strip--;
+    }
+}
+
+/* Vertex data for the WARP engine, however it came: three vertices are a triangle, unless
+   the drawing command is a line's. */
 static void
 mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int count)
 {
     const int size  = (mystique->g200.wvrtxsz & 0x3f) + 1;
     int       ready = -1;
 
-    if (!mystique->g200.warp_on || (size < 8))
+    if (!mystique->g200.warp_on)
+        return;
+    switch (mystique->dwgreg.dwgctrl & DWGCTRL_OPCODE_MASK) {
+        case DWGCTRL_OPCODE_LINE_OPEN:
+        case DWGCTRL_OPCODE_LINE_CLOSE:
+            mystique_g200_warp_line_data(mystique, data, count, 1, 4);
+            return;
+        case DWGCTRL_OPCODE_AUTOLINE_OPEN:
+        case DWGCTRL_OPCODE_AUTOLINE_CLOSE:
+            if (size >= 8)
+                mystique_g200_warp_line_data(mystique, data, count, 0, size);
+            return;
+        default:
+            break;
+    }
+    if (size < 8)
         return;
 
     for (int i = 0; i < count; i++) {
@@ -9007,6 +9166,77 @@ mystique_g200_trap_3d(mystique_t *mystique, int tex)
     mystique->blitter_complete_refcount++;
 }
 
+/* A shaded line on the G200, with its pixels as mystique_g200_trap_3d()'s. Each step adds the
+   values' increments for the major axis or those for the diagonal. */
+static void
+mystique_g200_line_3d(mystique_t *mystique, int closed)
+{
+    __typeof__(mystique->dwgreg) *r     = &mystique->dwgreg;
+    const int                     z32   = !!(mystique->maccess_running & MACCESS_ZWIDTH);
+    const int                     sx    = r->sgn.sdxl ? -1 : 1;
+    const int                     sy    = r->sgn.sdy ? -1 : 1;
+    const int32_t                 pitch = r->pitch & PITCH_MASK;
+    const int                     ready = mystique_g200_3d_state(mystique, r->dwgctrl_running, mystique->maccess_running, r->texwidth, r->texheight);
+    uint32_t                      v[8], inc[2][8]; /* red, green, blue, alpha, fog, specular r g b */
+    int64_t                       z = z32 ? (int64_t) r->extended_dr[0] : ((int64_t) (int32_t) r->dr[0] << 16);
+    int64_t                       zinc[2];
+    int                           x = (int16_t) r->xdst;
+    g200_3d_span_t                s = { 0 };
+
+    for (int d = 0; d < 2; d++) {
+        zinc[d] = z32 ? ((int64_t) (r->extended_dr[2 + d] << 16) >> 16) : ((int64_t) (int32_t) r->dr[2 + d] << 16);
+        for (int i = 0; i < 3; i++) {
+            inc[d][i]     = r->dr[6 + 4 * i + d];
+            inc[d][5 + i] = r->spec[3 * i + 1 + d];
+        }
+        inc[d][3] = d ? r->alphayinc : r->alphaxinc;
+        inc[d][4] = d ? r->fogyinc : r->fogxinc;
+    }
+    for (int i = 0; i < 3; i++) {
+        v[i]     = r->dr[4 + 4 * i];
+        v[5 + i] = r->spec[3 * i];
+    }
+    v[3] = r->alphastart;
+    v[4] = r->fogstart;
+
+    for (int left = r->length + (closed ? 1 : 0); left > 0; left--) {
+        const int d = (r->err >= 0);
+
+        if (ready) {
+            s.x0  = x;
+            s.x1  = x + 1;
+            s.y   = r->selline;
+            s.lin = r->ydst_lin;
+            s.z   = z32 ? (((int64_t) ((uint64_t) z << 16) >> 16) * 512) : ((int64_t) (int32_t) (z >> 16) * 512);
+            for (int i = 0; i < 8; i++)
+                s.c[i] = mystique_sext24(v[i]);
+            g200_3d_span(mystique->g200.draw3d, &s);
+        }
+
+        if (d || r->sgn.sdydxl)
+            x += sx;
+        if (d || !r->sgn.sdydxl) {
+            r->ydst_lin += sy * pitch;
+            r->selline = (r->selline + sy) & 7;
+        }
+        r->err += d ? r->k2 : r->k1;
+        z += zinc[d];
+        for (int i = 0; i < 8; i++)
+            v[i] += inc[d][i];
+    }
+    r->length = 0;
+
+    r->dr[0]          = (uint32_t) (z >> 16);
+    r->extended_dr[0] = z32 ? (uint64_t) z : ((uint64_t) r->dr[0] << 16);
+    for (int i = 0; i < 3; i++) {
+        r->dr[4 + 4 * i] = v[i];
+        r->spec[3 * i]   = v[5 + i];
+    }
+    r->alphastart = v[3];
+    r->fogstart   = v[4];
+    mystique->blitter_complete_refcount++;
+}
+
 /* Whether a trapezoid is mystique_g200_trap_3d()'s. The GPU lane draws the G100's pixels, so
    it keeps only the plain shaded ones. */
 static int
@@ -9017,7 +9247,7 @@ mystique_g200_takes_trap(const mystique_t *mystique, int tex)
     if ((mystique->type != MGA_G200) || ((atype != DWGCTRL_ATYPE_I) && (atype != DWGCTRL_ATYPE_ZI)))
         return 0;
     return tex || !mystique->gpu || (mystique->maccess_running & MACCESS_FOGEN) || (mystique->dwgreg.texctl2 & 0x40)
-        || ((mystique->dwgreg.alphactrl & 0xfbff) != 1);
+        || ((mystique->dwgreg.alphactrl & 0xfbff) != 1) || ((mystique->dwgreg.dwgctrl_running & DWGCTRL_BOP_MASK) != (0xc << 16));
 }
 
 /* Every batch done: before the CPU draws or the display reads */
