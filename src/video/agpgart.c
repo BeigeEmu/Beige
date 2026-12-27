@@ -89,6 +89,13 @@ agpgart_set_gart(agpgart_t *dev, uint32_t base)
     agpgart_gart_invalidate(dev);
 }
 
+void
+agpgart_flush_gtlb(agpgart_t *dev)
+{
+    agpgart_log("AGP GART: flush_gtlb()\n");
+    agpgart_gart_invalidate(dev);
+}
+
 /* Entries are re-read on every access, so a table the guest rewrites
    needs no flush here; only the memory map can move it. The table is
    taken only where every granule of it is the RAM array at that granule's
