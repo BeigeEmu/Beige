@@ -3085,6 +3085,18 @@ test_g200_3d(void)
         CHECK(!memcmp(keep, sv->vram, sizeof(keep)), "route %d draws another picture", route);
     }
 
+    /* A list stopped by new addresses before it ran has ended, too (driver 5.55 waits for it). */
+    card0->status &= ~STATUS_ENDPRDMASTS;
+    card0->endprdmasts_pending = 0;
+    card0->dma.state           = MGA_DMA_STATE_IDLE;
+    mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, GUEST + 32, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_PRI, "PRIMEND starts no list");
+    mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+    mystique_softrap_pending_timer(card0);
+    CHECK(card0->status & STATUS_ENDPRDMASTS, "a stopped list never ends");
+
     /* The same row from registers: a trapezoid with blending */
     setup_3d();
     memset(sv->vram, 0x40, W3D * W3D * 4);
