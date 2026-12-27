@@ -2051,6 +2051,11 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     from the vertices must be counted in `blitter_submit_dma_refcount`, or the engine stays busy. WR60 is where pixels are sampled: FFFFh whole
     coordinates (Direct3D), 7FFFh centres (OpenGL). Test: `tools/cardtest` GLCHK (PERSP fails for the reference's fault, TEXWRAP as the
     driver never sets the clamp bits, LINESMST as the two smooth lines differently).
+    Speed (branch `g200-speed`, 2026-12-27): pixels go in batches of up to 64 through separate loops (`vid_mga_g200_3d_kernel.h`, compiled for
+    any processor and for AVX2; `g200_3d_no_avx2` = 1 forces the first), and up to 3 helper threads (`g200.pool` in `vid_mga.c`) share the rows of large
+    triangles; `g200_3d_area()` returns -1, so one thread draws, when a texture, the Z and the colours overlap. A list's end
+    (ENDPRDMASTS, soft trap) waits until the real chip would have drawn it (`g200.draw_ns`: 10 ns a pixel, more if its memory is the limit,
+    667 ns a triangle), and a STATUS read costs the guest 1/4 us of bus time, or 5.55's waiting loop eats the host. Test: `test_g200_3d_same()`.
     `Reports\3D and Vulkan\Matrox WARP - can it be emulated 2026-12-27.md`. Matrox Mystique/Mystique 220,
     Millennium II, G100 and G200 option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; 2026-12-05):
     TRAP with ATYPE I/ZI/RPL/RSTR/BLK and TEXTURE_TRAP with I/ZI go to a compute lane (`vid_mga_gpu.c/.h`, kernel

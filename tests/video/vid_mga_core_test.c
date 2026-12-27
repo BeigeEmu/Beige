@@ -3045,6 +3045,154 @@ late_reader(int timeout)
         run_dma(card0);
 }
 
+/* Random registers and triangles: the code for any processor, the one for AVX2 and rows drawn
+   in parts must give the same picture. */
+#define G3_VRAM 0x80000
+
+static uint32_t
+g3_random(void)
+{
+    static uint64_t x = 0x9e3779b97f4a7c15ull;
+
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return (uint32_t) (x >> 16);
+}
+
+static void
+g3_read(uint32_t addr, uint8_t *data, uint32_t len)
+{
+    for (uint32_t i = 0; i < len; i++)
+        data[i] = (uint8_t) (((addr + i) * 2654435761u) >> 21);
+}
+
+static void
+test_g200_3d_same(void)
+{
+    static const int      formats[7] = { 0, 1, 2, 3, 4, 6, 10 };
+    static const int      filters[7] = { 0, 2, 3, 8, 9, 10, 12 };
+    static uint8_t        vram[3][G3_VRAM + 64];
+    static uint8_t        changed[3][G3_VRAM >> 12];
+    static uint8_t        lut[768];
+    static uint8_t        trans[16];
+    static int8_t         d5[256][2][2];
+    static int8_t         d6[256][2][2];
+    static const uint8_t  bias[2][2] = { { 0, 6 }, { 4, 2 } };
+    static g200_3d_t      g[3];
+    static g200_3d_t      part;
+    g200_3d_vertex_t      v[4 * 3];
+    int                   differ[2] = { 0, 0 };
+    int                   drawn     = 0;
+    int                   row0      = 0;
+    int                   row1      = 0;
+
+    for (int i = 0; i < 1024; i++) {
+        const int y = (i >> 9) & 1;
+        const int x = (i >> 8) & 1;
+
+        d5[i & 255][y][x] = (int8_t) MIN(((i & 255) + bias[y][x]) >> 3, 31);
+        d6[i & 255][y][x] = (int8_t) MIN(((i & 255) + (bias[y][x] >> 1)) >> 2, 63);
+    }
+    for (int n = 0; n < 1500; n++) {
+        const uint32_t r    = g3_random();
+        const uint32_t s    = g3_random();
+        const int      door = (r & 7) ? 0 : (int) ((r >> 3) & 15);
+        g200_3d_t     *a    = &g[0];
+
+        for (int i = 0; i < G3_VRAM; i += 4) {
+            const uint32_t w = (i >= 0x20000) && (i < 0x40000) ? 0x60006000u : g3_random();
+
+            memcpy(&vram[0][i], &w, 4);
+        }
+        for (int i = 0; i < 768; i++)
+            lut[i] = (uint8_t) g3_random();
+        for (int i = 0; i < 16; i++)
+            trans[i] = !door || (g3_random() & 1);
+        memset(g, 0, sizeof(g));
+        memset(changed, 0, sizeof(changed));
+        a->vram_mask   = G3_VRAM - 1;
+        a->changed_val = 1;
+        a->dither5     = d5;
+        a->dither6     = d6;
+        a->trans       = trans;
+        a->lut         = lut;
+        a->read        = g3_read;
+        a->dwgctl      = ((r & 0x300) ? 6 : 4) | ((r & 0x400) ? 0x30 : 0x70) | (((r >> 11) & 7) << 8) | (((r & 0xc000) ? 0xc : ((r >> 16) & 15)) << 16) | ((uint32_t) door << 20);
+        a->maccess     = (1 + ((r >> 20) & 1)) | ((r & 0x600000) ? 0 : 8) | ((r & 0x1800000) ? 0 : (1u << 26)) | (((r >> 25) & 3) << 30);
+        a->dither      = (int) (a->maccess >> 30);
+        a->plnwt       = (r & 0x18000000) ? 0xffffffff : g3_random();
+        a->fcol        = g3_random();
+        a->fogcol      = g3_random();
+        a->alphactrl   = (s % 10) | (((s >> 4) % 10) << 4) | (g3_random() & 0x03ff0300) | (((s >> 28) & 3) ? 0 : (1 << 12)) | (((s >> 26) & 3) ? 0 : (((s >> 20) & 7) << 13));
+        a->log2_w      = (int) (g3_random() % 7);
+        a->log2_h      = (int) (g3_random() % 7);
+        a->mask_w      = (1 << a->log2_w) - 1;
+        a->mask_h      = (1 << a->log2_h) - 1;
+        a->texctl      = formats[g3_random() % 7] | (g3_random() & 0xffe000f0) | ((g3_random() & 1) ? 0x10000 * (g3_random() & 3) : (0x100 | (16 << 9)));
+        a->texctl2     = g3_random() & 0x77;
+        a->textrans    = (r & 1) ? 0x0000ffff : (g3_random() & 0x000f000f);
+        a->textranshigh = 0x0000ffff;
+        a->texfilter   = filters[g3_random() % 7] | (filters[g3_random() % 7] << 4) | (g3_random() & 0xfff80000);
+        a->texbordercol = g3_random();
+        for (int i = 0; i < 5; i++)
+            a->texorg[i] = ((g3_random() & 1) ? ((g3_random() & 0xffe0) | 1) : (0x40000 + (g3_random() & 0x1ffe0)));
+        a->pitch   = 96;
+        a->zorg    = 0x20000;
+        a->ytop    = 8 * 96;
+        a->ybot    = 80 * 96;
+        a->cxleft  = 5;
+        a->cxright = 90;
+        a->zscale  = 65536.0 * ((a->maccess & 8) ? 65536.0 : 1.0);
+        a->sample  = (s & 0x80000000) ? 0.5f : 0.0f;
+        for (int i = 0; i < 12; i++) {
+            v[i].x        = (float) (g3_random() % 2000) / 16.0f - 12.0f;
+            v[i].y        = (float) (g3_random() % 2000) / 16.0f - 12.0f;
+            v[i].z        = (float) (g3_random() % 1100) / 1000.0f;
+            v[i].rhw      = 0.05f + (float) (g3_random() % 1000) / 1000.0f;
+            v[i].color    = g3_random();
+            v[i].specular = g3_random();
+            v[i].u        = (float) (g3_random() % 4000) / 500.0f - 2.0f;
+            v[i].v        = (float) (g3_random() % 4000) / 500.0f - 2.0f;
+        }
+        for (int k = 0; k < 3; k++) {
+            if (k) {
+                memcpy(&g[k], a, offsetof(g200_3d_t, ready));
+                memcpy(vram[k], vram[0], G3_VRAM);
+            }
+            g[k].vram    = vram[k];
+            g[k].changed = changed[k];
+        }
+        for (int k = 0; k < 3; k++) {
+            g200_3d_no_avx2 = !k;
+            g200_3d_begin(&g[k]);
+            if (k < 2) {
+                for (int i = 0; i < 4; i++)
+                    g200_3d_triangle(&g[k], &v[i * 3]);
+                continue;
+            }
+            CHECK(g200_3d_area(&g[k], v, 4, &row0, &row1) >= 0, "case %d: the memory overlaps", n);
+            for (int j = 4; j >= 0; j--) {
+                g200_3d_share(&part, &g[k]);
+                part.row0 = row0 + (((row1 - row0) * j) / 5);
+                part.row1 = row0 + (((row1 - row0) * (j + 1)) / 5);
+                for (int i = 0; i < 4; i++)
+                    g200_3d_triangle(&part, &v[i * 3]);
+            }
+        }
+        for (int k = 1; k < 3; k++)
+            differ[k - 1] += (memcmp(vram[0], vram[k], G3_VRAM) != 0) || (memcmp(changed[0], changed[k], sizeof(changed[0])) != 0);
+        drawn += memchr(changed[0], 1, sizeof(changed[0])) != NULL;
+    }
+    CHECK(drawn > 1000, "only %d of 1500 cases draw", drawn);
+    CHECK(!differ[0], "AVX2 draws %d of 1500 cases differently", differ[0]);
+    CHECK(!differ[1], "rows drawn in parts: %d of 1500 cases differ", differ[1]);
+
+    /* Memory that rows read and others write must not be shared: the Z over the colours. */
+    g[0].zorg = g[0].pitch;
+    CHECK(((g[0].dwgctl = 0x00000436) != 0) && (g200_3d_area(&g[0], v, 4, &row0, &row1) < 0), "Z over the colours is shared");
+}
+
 static void
 test_g200_3d(void)
 {
@@ -3304,8 +3452,24 @@ test_g200_3d(void)
     CHECK(card0->dma.state == MGA_DMA_STATE_PRI, "PRIMEND starts no list");
     mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
     mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+    atomic_store(&card0->g200.draw_ns, 0); /* what the lists above drew */
     mystique_softrap_pending_timer(card0);
     CHECK(card0->status & STATUS_ENDPRDMASTS, "a stopped list never ends");
+
+    /* The end of a list waits until the chip would have drawn it: 4 x 64 x 64 pixels at 100
+       million a second are two ticks of the timer. */
+    setup_3d();
+    quad(d, 0.0f, 0.0f, 128.0f, 128.0f, 0, 0xffffffff, 0xffffffff);
+    for (int i = 0; i < 4; i++)
+        draw3d(d, 48);
+    CHECK((atomic_load(&card0->g200.draw_ns) >= 160000) && (atomic_load(&card0->g200.draw_ns) < 180000), "the chip's time: %d ns",
+          atomic_load(&card0->g200.draw_ns));
+    card0->status &= ~STATUS_ENDPRDMASTS;
+    card0->endprdmasts_pending = 1;
+    mystique_softrap_pending_timer(card0);
+    CHECK(!(card0->status & STATUS_ENDPRDMASTS), "a list ends before it is drawn");
+    mystique_softrap_pending_timer(card0);
+    CHECK(card0->status & STATUS_ENDPRDMASTS, "a list ends too late");
 
     /* A list the host's thread is late to read: the guest's reads of PRIMADDRESS wait for it,
        but only once a millisecond of the guest's time has passed, or 2000 reads. */
@@ -3441,6 +3605,7 @@ main(int argc, char **argv)
             fill_vram();
             if (card0->type == MGA_G200)
                 test_g200_3d();
+                test_g200_3d_same();
             test_vga();
         }
         mystique_close(card0);

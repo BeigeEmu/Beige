@@ -544,6 +544,10 @@ typedef struct {
     uint32_t val;
 } fifo_entry_t;
 
+#define G200_HELPERS   3  /* threads that help draw the G200's triangles */
+#define G200_BANDS     8  /* parts of a picture they share; a power of 2 */
+#define G200_TRIANGLES 32 /* drawn at once */
+
 typedef struct mystique_t {
     svga_t svga;
 
@@ -707,6 +711,22 @@ typedef struct mystique_t {
         int      warp_strip;       /* antialiased lines: vertices still to come in this strip */
         int      warp_joined;      /* the line starts where the one before it ended */
         uint32_t warp_vertex[3 * 64];
+        atomic_int draw_ns; /* what the chip still has to draw of the list, in its own time */
+
+        /* Threads that help draw triangles, each some bands of rows (mystique_g200_draw()). */
+        struct {
+            int                     helpers;    /* threads; -1: not started yet */
+            thread_t               *thread[G200_HELPERS];
+            event_t                *wake[G200_HELPERS];
+            atomic_int              asleep[G200_HELPERS];
+            g200_3d_t              *draw3d[G200_HELPERS];
+            atomic_int              quit;
+            atomic_uint             next;       /* the job's number << 8, and the next band of it to draw */
+            atomic_int              done;       /* bands drawn */
+            atomic_llong            pixels;
+            const g200_3d_vertex_t *vertex;
+            int                     triangles, row0, rows;
+        } pool;
         g200_3d_t *draw3d;
 
         uint8_t  xkeyopmode, xcolmsk0[3], xcolkey0[3];
@@ -871,6 +891,7 @@ static void mystique_update_irqs(mystique_t *mystique);
 
 static void wake_fifo_thread(mystique_t *mystique);
 static void mystique_dma_poll(mystique_t *mystique);
+static void mystique_g200_pool_close(mystique_t *mystique);
 static void wait_fifo_idle(mystique_t *mystique);
 static void mystique_queue(mystique_t *mystique, uint32_t addr, uint32_t val, uint32_t type);
 
@@ -2249,7 +2270,12 @@ mystique_warp_log_setup(mystique_t *mystique)
 static void
 mystique_g200_tex_read(uint32_t addr, uint8_t *data, uint32_t len)
 {
+    static atomic_flag lock = ATOMIC_FLAG_INIT; /* several threads draw */
+
+    while (atomic_flag_test_and_set_explicit(&lock, memory_order_acquire))
+        thread_pause();
     dma_bm_read(addr, data, len, 4);
+    atomic_flag_clear_explicit(&lock, memory_order_release);
 }
 
 static void mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int count);
@@ -2287,13 +2313,16 @@ mystique_g200_warp_setup_list(mystique_t *mystique)
     }
     mystique_g200_warp_reset(mystique);
     g200_3d_flush(mystique->g200.draw3d);
-    for (uint32_t a = start; (a < end) && ((a - start) < 0x40000); a += 4) {
-        uint32_t ptr;
-        uint32_t vertex[64];
+    for (uint32_t a = start; (a < end) && ((a - start) < 0x40000);) {
+        uint32_t ptr[96];
+        uint32_t vertex[96 * 64];
+        uint32_t n = MIN((end - a + 3) >> 2, 96);
 
-        dma_bm_read(a, (uint8_t *) &ptr, 4, 4);
-        dma_bm_read(ptr & DMA_ADDR_MASK, (uint8_t *) vertex, size * 4, 4);
-        mystique_g200_warp_vertices(mystique, vertex, size);
+        dma_bm_read(a, (uint8_t *) ptr, n * 4, 4);
+        for (uint32_t i = 0; i < n; i++)
+            dma_bm_read(ptr[i] & DMA_ADDR_MASK, (uint8_t *) &vertex[i * size], size * 4, 4);
+        mystique_g200_warp_vertices(mystique, vertex, n * size);
+        a += n * 4;
     }
 }
 
@@ -4818,7 +4847,7 @@ run_dma(mystique_t *mystique)
                            supply a secondary payload (upstream PR 9124): the list is
                            skipped to its end. Then the primary channel goes on. */
                         if (mystique->type == MGA_G200) {
-                            uint32_t       data[24];
+                            uint32_t       data[24 * 32];
                             const uint32_t addr = mystique->dma.secaddress & DMA_ADDR_MASK;
                             const uint32_t end  = mystique->dma.secend & DMA_ADDR_MASK;
 
@@ -4947,6 +4976,12 @@ wake_fifo_thread(mystique_t *mystique)
 static void
 mystique_dma_poll(mystique_t *mystique)
 {
+    /* The read crosses the bus, some quarter of a microsecond. Not charged, Matrox's OpenGL read
+       STATUS 180 million times a second while it waited for a list, and the host was busy
+       with little else. */
+    if (mystique->type == MGA_G200)
+        cycles -= (int) (TIMER_USEC >> 34);
+
     if (mystique->dma.state == MGA_DMA_STATE_IDLE)
         return;
     if (mystique->dma_progress != mystique->dma_poll_progress) {
@@ -5006,6 +5041,21 @@ mystique_softrap_pending_timer(void *priv)
     mystique_t *mystique = (mystique_t *) priv;
 
     timer_advance_u64(&mystique->softrap_pending_timer, TIMER_USEC * 100);
+
+    /* The G200's triangles take the time they took the chip: without it a guest drew at
+       several times the rate of a card, and the host could not keep up. The guest hears
+       of the end of a list, or of a soft trap, when they would have been drawn. The time the
+       host's thread took for the list counts (draw_ns goes below 0 meanwhile). */
+    if (mystique->type == MGA_G200) {
+        if (mystique->endprdmasts_pending || mystique->softrap_pending) {
+            if (atomic_fetch_sub(&mystique->g200.draw_ns, 100000) > 100000)
+                return;
+            atomic_store(&mystique->g200.draw_ns, 0);
+        } else if (mystique->dma.state == MGA_DMA_STATE_IDLE)
+            atomic_store(&mystique->g200.draw_ns, 0);
+        else if (atomic_load(&mystique->g200.draw_ns) > -100000000)
+            atomic_fetch_sub(&mystique->g200.draw_ns, 100000);
+    }
 
     if (mystique->endprdmasts_pending) {
         mystique->endprdmasts_pending = 0;
@@ -8989,6 +9039,134 @@ mystique_g200_warp_line_data(mystique_t *mystique, const uint32_t *data, int cou
     }
 }
 
+/* Takes bands of the job that is on until none is left, and draws them. */
+static void
+mystique_g200_draw_bands(mystique_t *mystique, g200_3d_t *g)
+{
+    const g200_3d_t *from = mystique->g200.draw3d;
+    unsigned         have = 0;
+
+    while (1) {
+        const unsigned claim = atomic_fetch_add(&mystique->g200.pool.next, 1);
+
+        if ((claim & 0xff) >= G200_BANDS)
+            return;
+        if ((g != from) && (!have || (have != (claim | 0xff)))) {
+            g200_3d_share(g, from);
+            have = claim | 0xff;
+        }
+        g->row0   = mystique->g200.pool.row0 + ((mystique->g200.pool.rows * (int) (claim & 0xff)) / G200_BANDS);
+        g->row1   = mystique->g200.pool.row0 + ((mystique->g200.pool.rows * (int) ((claim & 0xff) + 1)) / G200_BANDS);
+        g->pixels = 0;
+        for (int i = 0; i < mystique->g200.pool.triangles; i++)
+            g200_3d_triangle(g, &mystique->g200.pool.vertex[i * 3]);
+        atomic_fetch_add(&mystique->g200.pool.pixels, g->pixels);
+        atomic_fetch_add(&mystique->g200.pool.done, 1);
+    }
+}
+
+typedef struct {
+    mystique_t *mystique;
+    int         n;
+} g200_helper_t;
+
+static void
+mystique_g200_helper(void *priv)
+{
+    g200_helper_t *const h        = (g200_helper_t *) priv;
+    mystique_t *const    mystique = h->mystique;
+    const int            n        = h->n;
+
+    free(h);
+    while (!atomic_load(&mystique->g200.pool.quit)) {
+        int i;
+
+        /* The next job mostly comes at once: look for it for some 50 us before sleeping. */
+        for (i = 0; (i < 1500) && ((atomic_load(&mystique->g200.pool.next) & 0xff) >= G200_BANDS); i++)
+            thread_pause();
+        if (i == 1500) {
+            thread_reset_event(mystique->g200.pool.wake[n]);
+            atomic_store(&mystique->g200.pool.asleep[n], 1);
+            if (((atomic_load(&mystique->g200.pool.next) & 0xff) >= G200_BANDS) && !atomic_load(&mystique->g200.pool.quit))
+                thread_wait_event(mystique->g200.pool.wake[n], -1);
+            atomic_store(&mystique->g200.pool.asleep[n], 0);
+            continue;
+        }
+        mystique_g200_draw_bands(mystique, mystique->g200.pool.draw3d[n]);
+    }
+}
+
+static void
+mystique_g200_pool_start(mystique_t *mystique)
+{
+    mystique->g200.pool.helpers = MIN(MAX(g200_3d_host_threads() / 4, 0), G200_HELPERS);
+    atomic_store(&mystique->g200.pool.next, 0xff);
+    for (int i = 0; i < mystique->g200.pool.helpers; i++) {
+        g200_helper_t *h = (g200_helper_t *) calloc(1, sizeof(g200_helper_t));
+
+        h->mystique                    = mystique;
+        h->n                           = i;
+        mystique->g200.pool.draw3d[i]  = (g200_3d_t *) calloc(1, sizeof(g200_3d_t));
+        mystique->g200.pool.wake[i]    = thread_create_event();
+        mystique->g200.pool.thread[i]  = thread_create(mystique_g200_helper, h);
+    }
+}
+
+static void
+mystique_g200_pool_close(mystique_t *mystique)
+{
+    atomic_store(&mystique->g200.pool.quit, 1);
+    for (int i = 0; i < mystique->g200.pool.helpers; i++) {
+        thread_set_event(mystique->g200.pool.wake[i]);
+        thread_wait(mystique->g200.pool.thread[i]);
+        thread_destroy_event(mystique->g200.pool.wake[i]);
+        free(mystique->g200.pool.draw3d[i]);
+    }
+    mystique->g200.pool.helpers = 0;
+}
+
+/* Draws triangles with the state that g200_3d_begin() has seen. Large ones are shared with the
+   helpers: each takes bands of rows (neighbours, that share texels), so every pixel sees the
+   triangles in their order. This thread draws what no helper has taken, and waits only for
+   bands that are being drawn. */
+static void
+mystique_g200_draw(mystique_t *mystique, const g200_3d_vertex_t *v, int triangles)
+{
+    g200_3d_t *g = mystique->g200.draw3d;
+    int64_t    pixels;
+    int        row0;
+    int        row1;
+
+    if (mystique->g200.pool.helpers < 0)
+        mystique_g200_pool_start(mystique);
+    if (mystique->g200.pool.helpers && (g200_3d_area(g, v, triangles, &row0, &row1) >= 1500)) {
+        mystique->g200.pool.vertex    = v;
+        mystique->g200.pool.triangles = triangles;
+        mystique->g200.pool.row0      = row0;
+        mystique->g200.pool.rows      = MAX(row1 - row0, 0);
+        atomic_store(&mystique->g200.pool.pixels, 0);
+        atomic_store(&mystique->g200.pool.done, 0);
+        atomic_store(&mystique->g200.pool.next, (atomic_load(&mystique->g200.pool.next) | 0xff) + 1);
+        for (int i = 0; i < mystique->g200.pool.helpers; i++) {
+            if (atomic_load(&mystique->g200.pool.asleep[i]))
+                thread_set_event(mystique->g200.pool.wake[i]);
+        }
+        mystique_g200_draw_bands(mystique, g);
+        while (atomic_load(&mystique->g200.pool.done) < G200_BANDS)
+            thread_pause();
+        pixels = atomic_load(&mystique->g200.pool.pixels);
+    } else {
+        g->row0   = 0;
+        g->row1   = 0x7fffffff;
+        g->pixels = 0;
+        for (int i = 0; i < triangles; i++)
+            g200_3d_triangle(g, &v[i * 3]);
+        pixels = g->pixels;
+    }
+    if (atomic_load(&mystique->g200.draw_ns) < 1000000000)
+        atomic_fetch_add(&mystique->g200.draw_ns, (int) MIN(g200_3d_time(g, pixels, triangles), 100000000));
+}
+
 /* Vertex data for the WARP engine, however it came: three vertices are a triangle, unless
    the drawing command is a line's. */
 static void
@@ -8996,6 +9174,8 @@ mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int coun
 {
     const int size  = (mystique->g200.wvrtxsz & 0x3f) + 1;
     int       ready = -1;
+    int       waiting = 0; /* triangles in tri[] */
+    g200_3d_vertex_t tri[G200_TRIANGLES * 3];
 
     if (!mystique->g200.warp_on)
         return;
@@ -9016,8 +9196,6 @@ mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int coun
         return;
 
     for (int i = 0; i < count; i++) {
-        g200_3d_vertex_t v[3];
-
         mystique->g200.warp_vertex[mystique->g200.warp_dwords++] = data[i];
         if (mystique->g200.warp_dwords < (size * 3))
             continue;
@@ -9045,9 +9223,14 @@ mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int coun
         if (!ready)
             continue;
         for (int n = 0; n < 3; n++)
-            memcpy(&v[n], &mystique->g200.warp_vertex[n * size], sizeof(g200_3d_vertex_t));
-        g200_3d_triangle(mystique->g200.draw3d, v);
+            memcpy(&tri[waiting * 3 + n], &mystique->g200.warp_vertex[n * size], sizeof(g200_3d_vertex_t));
+        if (++waiting == G200_TRIANGLES) {
+            mystique_g200_draw(mystique, tri, waiting);
+            waiting = 0;
+        }
     }
+    if (waiting)
+        mystique_g200_draw(mystique, tri, waiting);
 }
 
 static inline int32_t
@@ -11386,6 +11569,7 @@ mystique_init(const device_t *info)
         mystique->g200.memrdbk     = 0x108;
         mystique->g200.wvrtxsz     = 0x3f;
         mystique->g200.draw3d      = calloc(1, sizeof(g200_3d_t));
+        mystique->g200.pool.helpers = -1;
         mystique->g200.draw3d->read = mystique_g200_tex_read;
         mystique->dwgreg.alphactrl = 1;
         mystique->g200.xkeyopmode  = XKEYOPMODE_COLKEYEN0;
@@ -11504,6 +11688,7 @@ mystique_close(void *priv)
     i2c_gpio_close(mystique->i2c_ddc);
     i2c_gpio_close(mystique->i2c);
 
+    mystique_g200_pool_close(mystique);
     free(mystique->g200.draw3d);
     free(mystique);
 }
