@@ -4,7 +4,7 @@
  * A 24-bit pixel takes three byte clocks, so a character clock is 8/3 or 16/3 pixels. The cards'
  * old code rounded that down (2 or 5) and the blanking then cut the picture. Here the cards are
  * included as C, built on the real vid_svga.c, and given the horizontal registers of their BIOSes'
- * modes: ET4000AX, OTI-087 and ATI's VGA Wonder XL24. The ET4000/W32 and the Trident 9400CXi are
+ * modes: ET4000AX, OTI-087, TVGA8900D and ATI's VGA Wonder XL24. The ET4000/W32 and the Trident 9400CXi are
  * checked in their own tests. "legacy" as the first argument puts the cards on the old core;
  * without it only the register checks that hold for both cores run.
  */
@@ -20,6 +20,9 @@
 #undef BIOS_ROM_PATH
 #include "../../src/video/vid_oak_oti.c"
 #include "../../src/video/vid_ati28800.c"
+#define crtc_mask tvga_crtc_mask
+#include "../../src/video/vid_tvga.c"
+#undef crtc_mask
 #include "cpu.h"
 
 static monitor_t test_monitor;
@@ -287,7 +290,7 @@ dac_command(uint8_t val)
     out(0x3c6, val);
 }
 
-enum { ET4000, OAK, ATI };
+enum { ET4000, OAK, ATI, TVGA };
 
 typedef struct {
     const char    *name;
@@ -303,7 +306,8 @@ static const card_t cards[] = {
     { "ET4000AX, Kasan", ET4000, &et4000_isa_device, ET4000_TYPE_KASAN },
     { "OTI-087 ISA", OAK, &oti087_isa_device, 0 },
     { "OTI-087 VLB", OAK, &oti087_vlb_device, 0 },
-    { "VGA Wonder XL24", ATI, &ati28800_wonderxl24_device, 0 }
+    { "VGA Wonder XL24", ATI, &ati28800_wonderxl24_device, 0 },
+    { "TVGA8900D", TVGA, &tvga8900d_onboard_device, 0 }
 };
 
 typedef struct {
@@ -311,7 +315,7 @@ typedef struct {
     int         kind;
     int         bpp;
     uint8_t     dac;    /* the DAC's command */
-    uint8_t     ext;    /* ET4000: CR3F; OTI-087: 21h; ATI: ADh */
+    uint8_t     ext;    /* ET4000: CR3F; OTI-087: 21h; ATI: ADh; Trident: graphics 0Fh, bit 4 for the paging mode */
     uint8_t     seq1;
     int         width;
     uint8_t     h[6]; /* CR0-CR5 */
@@ -330,6 +334,13 @@ static const walk_t walk[] = {
     /* The XL24's 75h, which was right all along: the ATI cards leave the blanking out of it. */
     { "62h", ATI, 8, 0x00, 0x00, 0x01, 640, { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80 } },
     { "75h", ATI, 24, 0xf0, 0x01, 0x01, 640, { 0x25, 0xef, 0xf5, 0x83, 0xf9, 0x98 } },
+    /* The 8900D's 320x200 modes don't page: a byte lasts two clocks and a pixel shows twice.
+       6Bh's line total is below its display's end. */
+    { "5Dh", TVGA, 8, 0x00, 0x14, 0x01, 640, { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80 } },
+    { "13h", TVGA, 8, 0x00, 0x00, 0x01, 640, { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80 } },
+    { "6Bh", TVGA, 24, 0xc0, 0x04, 0x01, 640, { 0x24, 0xef, 0xf2, 0x85, 0xf5, 0x95 } },
+    { "6Ch", TVGA, 24, 0xc0, 0x1c, 0x01, 640, { 0x90, 0x77, 0x79, 0x91, 0x7b, 0x0d } },
+    { "7Eh", TVGA, 15, 0xa0, 0x04, 0x01, 640, { 0xc3, 0x9f, 0xa1, 0x85, 0xa6, 0x1f } },
 };
 
 static void
@@ -345,7 +356,7 @@ set_mode(const walk_t *w)
     idx(0x3ce, 0x06, 0x05);
     in(0x3da);
     out(0x3c0, 0x10);
-    out(0x3c0, 0x01);
+    out(0x3c0, ((w->kind == TVGA) && !(w->ext & 0x10)) ? 0x41 : 0x01);
     out(0x3c0, 0x20);
     switch (w->kind) {
         case ET4000:
@@ -353,6 +364,10 @@ set_mode(const walk_t *w)
             break;
         case OAK:
             idx(0x3de, 0x21, w->ext);
+            break;
+        case TVGA:
+            idx(0x3ce, 0x0f, w->ext & 0x0f);
+            ((tvga_t *) sv->priv)->oldctrl2 = w->ext & 0x10;
             break;
         default:
             ((ati28800_t *) sv->priv)->regs[0xad] = w->ext;
@@ -381,12 +396,13 @@ main(int argc, char **argv)
 
         bios_local = card->local;
         priv       = card->dev->init(card->dev);
-        sv         = (card->kind == ET4000) ? &((et4000_t *) priv)->svga : ((card->kind == OAK) ? &((oti_t *) priv)->svga : &((ati28800_t *) priv)->svga);
+        sv         = (card->kind == ET4000) ? &((et4000_t *) priv)->svga : ((card->kind == OAK) ? &((oti_t *) priv)->svga :
+                     ((card->kind == TVGA) ? &((tvga_t *) priv)->svga : &((ati28800_t *) priv)->svga));
         out(0x3c2, 0x23);
         out(0x3bf, 0x03); /* the ET4000's key */
         out(0x3d8, 0xa0);
 
-        if (card->kind != ATI) {
+        if ((card->kind == ET4000) || (card->kind == OAK)) {
             /* The SC15025's command register: after four reads of the pixel mask, and in its
                place while its bit 4 is set (the ET4000's BIOS knows the DAC by that). */
             out(0x3c6, 0xef);
@@ -409,7 +425,7 @@ main(int argc, char **argv)
                 set_mode(&walk[i]);
                 CHECK(sv->bpp == walk[i].bpp, "%s, %s: %d bits a pixel", card->name, walk[i].name, sv->bpp);
                 CHECK(sv->hdisp == walk[i].width, "%s, %s: %d wide, not %d", card->name, walk[i].name, sv->hdisp, walk[i].width);
-                CHECK((sv->htotal * 8) > (walk[i].width * ((walk[i].ext & 2) ? 1 : (walk[i].bpp >> 3))), "%s, %s: a line of %d characters is too short", card->name, walk[i].name, sv->htotal);
+                CHECK((sv->htotal * 8) > (walk[i].width * (((walk[i].kind == OAK) && (walk[i].ext & 2)) ? 1 : (walk[i].bpp >> 3))), "%s, %s: a line of %d characters is too short", card->name, walk[i].name, sv->htotal);
             }
         }
         card->dev->close(priv);

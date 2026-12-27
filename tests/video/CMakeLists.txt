@@ -623,6 +623,7 @@ if(BUILD_TESTING)
         ../../src/video/ramdac/vid_ramdac_ibm_rgb528.c
         ../../src/video/ramdac/vid_ramdac_sc1148x.c
         ../../src/video/ramdac/vid_ramdac_sc1502x.c
+        ../../src/video/ramdac/vid_ramdac_tkd8001.c
         ../../src/video/clockgen/vid_clockgen_icd2061.c
         ../../src/video/clockgen/vid_clockgen_ics2494.c
     )
