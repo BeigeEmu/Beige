@@ -461,9 +461,10 @@ endif()
 # MoltenVK/loader environment is staged), so the binary carries no Vulkan
 # link and runs unchanged on hosts without it. Without headers the
 # backend compiles to stubs and the CPU renderer is untouched.
-# The Matrox's CPU trapezoids must round as its GPU kernel does (vid_mga_gpu.comp).
+# The Matrox's CPU trapezoids must round as its GPU kernel does (vid_mga_gpu.comp), and the
+# G200's triangles alike on every processor.
 if(NOT MSVC)
-    set_source_files_properties(vid_mga.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(vid_mga.c vid_mga_g200_3d.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 find_package(Vulkan QUIET)
