@@ -133,13 +133,27 @@ uint8_t xga_read_test(uint32_t addr, void *priv) { (void) addr; (void) priv; ret
 void xga_set_poll(svga_t *svga) { (void) svga; abort(); }
 void xga_recalctimings(svga_t *svga) { (void) svga; abort(); }
 
-int rom_present(const char *fn) { (void) fn; return 1; }
-int device_get_config_int(const char *name) { return strcmp(name, "memory") ? 0 : 512; }
+static const char *rom_missing[3]; /* parts of the names of files the ROM set lacks */
+static char        rom_loaded[256];
+static const char *card_bios = "v102";
+
+int
+rom_present(const char *fn)
+{
+    for (int i = 0; i < 3; i++)
+        if (rom_missing[i] && strstr(fn, rom_missing[i]))
+            return 0;
+    return 1;
+}
+const char *device_get_config_bios(const char *name) { return strcmp(name, "bios") ? "" : card_bios; }
+static int card_memory = 512;
+int device_get_config_int(const char *name) { return strcmp(name, "memory") ? 0 : card_memory; }
 
 int
 rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags)
 {
-    (void) fn; (void) address; (void) mask; (void) file_offset; (void) flags;
+    (void) address; (void) mask; (void) file_offset; (void) flags;
+    snprintf(rom_loaded, sizeof(rom_loaded), "%s", fn);
     rom->rom = calloc(1, size);
     rom->sz  = size;
     return 0;
@@ -334,6 +348,7 @@ start_card(int n, int legacy)
     vga_legacy_core = legacy;
     dev.local       = cards[n].type;
     dev.flags       = DEVICE_ISA16;
+    dev.config      = (n == 0) ? chips_82c450_config : NULL;
     if (!bmp.dat) {
         bmp.w = bmp.h = 2048;
         bmp.dat       = calloc(2048 * 2048, 4);
@@ -418,6 +433,114 @@ test_cpu(void)
     }
 }
 
+/* The base registers reach further than the memory does, and the address wraps round it: the
+   82C450's mode 72h (1024x768 in 16 colours) and drivers that copy from the bottom up go there. */
+static void
+test_wrap(void)
+{
+    /* sequencer mode, XR0B, shift from a plane address to the CPU's */
+    static const int m[][3] = {
+        { 0x06, 0x01, 0 }, /* planes, a single map */
+        { 0x0e, 0x05, 2 }, /* packed pixels, a single map */
+        { 0x06, 0x03, 0 }, /* planes, two maps */
+        { 0x0e, 0x07, 2 }, /* packed pixels, two maps */
+    };
+    const int unit = (ct->type == CHIPS_82C452) ? 12 : 10;
+    const int last = (ct->type == CHIPS_82C452) ? 0x3f : 0xff;
+
+    if (ct->type == CHIPS_82C451)
+        return; /* its four pages are its memory */
+    mode(160, 0);
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        const uint32_t size = sv->vram_max >> (2 - m[i][2]);
+
+        seq(4, m[i][0]);
+        gdc(5, m[i][2] ? 0x40 : 0x00);
+        xr(0x0b, m[i][1]);
+        for (int b = 0; b <= last; b++) {
+            for (uint32_t a = 0x123; a < 0x8000; a += 0x3a00) {
+                const uint32_t to  = (a + ((uint32_t) b << (unit + m[i][2]))) & (size - 1);
+                const uint32_t at  = m[i][2] ? to : (to << 2);
+                const uint8_t  val = (uint8_t) (0x35 + b + (a >> 8));
+
+                xr(0x10, b);
+                sv->vram[at] = (uint8_t) ~val;
+                window->write_b(0xa0000 + a, val, window->priv);
+                CHECK(sv->vram[at] == val, "SR04 %02x XR0B %02x: base %02x, %04x is not written at %05x", m[i][0], m[i][1], b, a, at);
+                CHECK(window->read_b(0xa0000 + a, window->priv) == val, "SR04 %02x XR0B %02x: base %02x, %04x reads %02x, not %02x",
+                      m[i][0], m[i][1], b, a, window->read_b(0xa0000 + a, window->priv), val);
+            }
+        }
+    }
+    xr(0x10, 0);
+    seq(4, 0x0e);
+    gdc(5, 0x40);
+}
+
+/* An 82C450 with 256 KB: two of the four chips. With XR04 bit 0 (512 KB) the addresses past
+   64K of a plane find nothing, which is how its BIOS sizes the memory; without it they wrap. */
+static void
+test_small(void)
+{
+    seq(4, 0x06);
+    gdc(5, 0x00);
+    for (int two = 0; two < 2; two++)
+        for (int n = 0; n < 2; n++) {
+            xr(0x0b, two ? 0x03 : 0x01);
+            xr(0x04, n ? 0x21 : 0x20);
+            xr(0x10, 0x40);
+            memset(sv->vram, 0x11, sv->vram_max);
+            for (int a = 0; a < 16; a++)
+                window->write_b(0xa0000 + a, 0x80 + a, window->priv);
+            for (int a = 0; a < 16; a++) {
+                const uint8_t r = window->read_b(0xa0000 + a, window->priv);
+
+                CHECK((r == (0x80 + a)) == !n, "XR04 bit 0 %d: plane address %05x reads %02x", n, 0x10000 + a, r);
+                CHECK(sv->vram[a << 2] == (n ? 0x11 : (0x80 + a)), "XR04 bit 0 %d: the byte at %02x is %02x", n, a, sv->vram[a << 2]);
+            }
+            xr(0x10, 0x3f); /* the last 1K there is */
+            window->write_b(0xa0005, 0x77, window->priv);
+            CHECK(window->read_b(0xa0005, window->priv) == 0x77, "XR04 bit 0 %d: the last 1K", n);
+        }
+}
+
+/* The 82C450 loads the BIOS chosen, or the first of its list that the ROM set has. */
+static void
+test_bios(int legacy)
+{
+    static const char *const v102 = "82C450 1.0.2.vbi";
+    static const char *const beta = "ct82c450.bin";
+    static const char *const qp   = "QP-VGA4";
+    const struct {
+        const char *chosen;
+        const char *missing[3];
+        const char *loaded;
+    } t[] = {
+        { "v102", { NULL }, v102 },
+        { "v102beta", { NULL }, beta },
+        { "qpvga4", { NULL }, qp },
+        { "v102", { v102, qp }, beta }, /* only the file that Beige used to ask for */
+        { "qpvga4", { v102, qp }, beta },
+        { "v102", { v102, beta }, qp },
+        { "v102beta", { beta }, v102 },
+        { "unknown", { NULL }, v102 },
+        { "v102", { v102, beta, qp }, v102 }, /* none: the default, as ever */
+    };
+
+    CHECK(!strcmp(chips_82c450_config[0].default_string, "v102"), "the default is %s", chips_82c450_config[0].default_string);
+    CHECK((chips_82c450_config[0].type == CONFIG_BIOS) && (chips_82c450_device.available == NULL), "device_available() looks for the BIOSes");
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        card_bios = t[i].chosen;
+        memcpy(rom_missing, t[i].missing, sizeof(rom_missing));
+        rom_loaded[0] = 0;
+        start_card(0, legacy);
+        CHECK(strstr(rom_loaded, t[i].loaded) != NULL, "%s chosen, case %u: loaded %s, not %s", t[i].chosen, i, rom_loaded, t[i].loaded);
+        chips_45x_close(ct);
+    }
+    card_bios = "v102";
+    memset(rom_missing, 0, sizeof(rom_missing));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -434,9 +557,16 @@ main(int argc, char **argv)
         CHECK(ct->core == !legacy, "which core");
         test_picture();
         test_cpu();
+        test_wrap();
         printf("%s: %s\n", card, (failures == before) ? "ok" : "FAILED");
         chips_45x_close(ct);
     }
+    test_bios(legacy);
+    card_memory = 256;
+    start_card(0, legacy);
+    test_wrap();
+    test_small();
+    chips_45x_close(ct);
     printf("%d checks, %d failed\n", checks, failures);
     return !!failures;
 }
