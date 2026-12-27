@@ -589,6 +589,12 @@ typedef struct mystique_t {
     atomic_uint status;
     atomic_bool softrap_status_read;
 
+    /* Beige: how far the list reader has come, for mystique_dma_poll(). */
+    atomic_uint dma_progress;
+    uint32_t    dma_poll_progress;
+    uint32_t    dma_polls;
+    uint64_t    dma_poll_tsc;
+
     uint64_t blitter_time, status_time;
 
     pc_timer_t softrap_pending_timer, wake_timer;
@@ -862,6 +868,7 @@ static void mystique_start_blit(mystique_t *mystique);
 static void mystique_update_irqs(mystique_t *mystique);
 
 static void wake_fifo_thread(mystique_t *mystique);
+static void mystique_dma_poll(mystique_t *mystique);
 static void wait_fifo_idle(mystique_t *mystique);
 static void mystique_queue(mystique_t *mystique, uint32_t addr, uint32_t val, uint32_t type);
 
@@ -3068,6 +3075,7 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
                 ret = (mystique->status >> 8) & 0xff;
                 break;
             case REG_STATUS + 2:
+                mystique_dma_poll(mystique);
                 ret = (mystique->status >> 16) & 0xff;
                 if (mystique->busy || ((mystique->blitter_submit_refcount + mystique->blitter_submit_dma_refcount) != mystique->blitter_complete_refcount) || !FIFO_EMPTY
                 || mystique->dma.state != MGA_DMA_STATE_IDLE || mystique->softrap_pending || mystique->endprdmasts_pending)
@@ -3100,6 +3108,8 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
                 break;
 
             case REG_PRIMADDRESS:
+                mystique_dma_poll(mystique);
+                fallthrough;
             case REG_PRIMADDRESS + 1:
             case REG_PRIMADDRESS + 2:
             case REG_PRIMADDRESS + 3:
@@ -4227,12 +4237,28 @@ mystique_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
         case REG_PRIMEND:
             thread_wait_mutex(mystique->dma.lock);
             mystique->dma.primend = val;
+            if (mystique->type == MGA_G200)
+                mystique_warp_log("PRIMARY %08X-%08X, state %d, softrap %d/%d, end %d, words %d\n", mystique->dma.primaddress, val,
+                                  (int) mystique->dma.state, (int) mystique->softrap_pending, (int) mystique->softrap_status_read,
+                                  (int) mystique->endprdmasts_pending, (int) mystique->dma.words_expected);
             //pclog("PRIMADDRESS = 0x%08X, PRIMEND = 0x%08X\n", mystique->dma.primaddress, mystique->dma.primend);
+            /* Beige: on the G200, bit 0 set keeps the channel stopped while a soft trap waits for
+               its interrupt routine, which sets the next PRIMADDRESS. Driver 5.55 adds to its
+               next list meanwhile; restarted, the channel read on after the trap, through memory
+               that is no list. */
+            if ((mystique->type == MGA_G200) && (val & 1) && (mystique->dma.state == MGA_DMA_STATE_IDLE)
+                && (mystique->softrap_pending || (mystique->status & STATUS_SOFTRAPEN))) {
+                thread_release_mutex(mystique->dma.lock);
+                break;
+            }
             if (mystique->dma.state == MGA_DMA_STATE_IDLE && (mystique->dma.primaddress & DMA_ADDR_MASK) != (mystique->dma.primend & DMA_ADDR_MASK)) {
                 mystique->endprdmasts_pending = 0;
                 mystique->status &= ~STATUS_ENDPRDMASTS;
 
                 mystique->dma.state     = MGA_DMA_STATE_PRI;
+                mystique->dma_poll_progress = mystique->dma_progress;
+                mystique->dma_poll_tsc      = tsc;
+                mystique->dma_polls         = 0;
                 //mystique->dma.pri_state = 0;
                 wake_fifo_thread(mystique);
             } else if (((mystique->dma.state == MGA_DMA_STATE_PRI) || ((mystique->dma.state == MGA_DMA_STATE_IDLE) && !(mystique->status & STATUS_ENDPRDMASTS)))
@@ -4561,6 +4587,7 @@ run_dma(mystique_t *mystique)
     }
 
     while (words_transferred < DMA_MAX_WORDS && mystique->dma.state != MGA_DMA_STATE_IDLE) {
+        mystique->dma_progress++;
         switch (atomic_load(&mystique->dma.state)) {
             case MGA_DMA_STATE_PRI:
                 switch (mystique->dma.primaddress & DMA_MODE_MASK) {
@@ -4895,6 +4922,43 @@ wake_fifo_thread(mystique_t *mystique)
            emulation writes more data so we have more batched-up work. */
         timer_set_delay_u64(&mystique->wake_timer, WAKE_DELAY);
     }
+}
+
+/* Beige: the guest reads how far the lists have come. The chip reads them at once; here a
+   host thread does, which the host may start late: by a good part of a millisecond, and with
+   fast forward that is many milliseconds of the guest's time. The drivers count their reads
+   and give up: Matrox's 5.55 tries bus mastering with a list of five dwords as Windows starts,
+   and went without it, and so without OpenGL, when they had not been read in time. So when the
+   reader has not moved for a millisecond of the guest's time, wait until it has. A read
+   over the bus takes some quarter of a microsecond, which the emulated CPU is not charged
+   for, so 2000 reads count as the same (the driver makes 10000, in a tenth of a millisecond
+   on a 600 MHz Pentium III here). */
+static void
+mystique_dma_poll(mystique_t *mystique)
+{
+    if (mystique->dma.state == MGA_DMA_STATE_IDLE)
+        return;
+    if (mystique->dma_progress != mystique->dma_poll_progress) {
+        mystique->dma_poll_progress = mystique->dma_progress;
+        mystique->dma_poll_tsc      = tsc;
+        mystique->dma_polls         = 0;
+        return;
+    }
+    if ((++mystique->dma_polls < 2000) && ((tsc - mystique->dma_poll_tsc) < ((TIMER_USEC * 1000) >> 32)))
+        return;
+
+    for (int i = 0; i < 50; i++) { /* about 50 ms of the host's at most */
+        /* The lists rest until the timer has reported a soft trap or an end. */
+        if ((mystique->dma.state == MGA_DMA_STATE_IDLE) || (mystique->dma_progress != mystique->dma_poll_progress)
+            || mystique->softrap_pending || mystique->endprdmasts_pending || !mystique->softrap_status_read)
+            break;
+        thread_reset_event(mystique->fifo_not_full_event);
+        thread_set_event(mystique->wake_fifo_thread);
+        thread_wait_event(mystique->fifo_not_full_event, 1);
+    }
+    mystique->dma_poll_progress = mystique->dma_progress;
+    mystique->dma_poll_tsc      = tsc;
+    mystique->dma_polls         = 0;
 }
 
 static void

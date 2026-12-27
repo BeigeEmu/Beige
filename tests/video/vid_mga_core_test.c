@@ -2881,6 +2881,17 @@ wrong(int x0, int y0, int x1, int y1, uint32_t in_c, uint32_t out_c)
     return n;
 }
 
+/* The host's thread, started at the third wait. */
+static int late_reads;
+
+static void
+late_reader(int timeout)
+{
+    (void) timeout;
+    if (++late_reads == 3)
+        run_dma(card0);
+}
+
 static void
 test_g200_3d(void)
 {
@@ -3096,6 +3107,57 @@ test_g200_3d(void)
     mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
     mystique_softrap_pending_timer(card0);
     CHECK(card0->status & STATUS_ENDPRDMASTS, "a stopped list never ends");
+
+    /* A list the host's thread is late to read: the guest's reads of PRIMADDRESS wait for it,
+       but only once a millisecond of the guest's time has passed, or 2000 reads. */
+    {
+        void (*pump)(int) = fifo_pump;
+        const uint64_t was = tsc;
+
+        for (int i = 0; i < 5; i++)
+            guest[i] = i ? 0 : 0x15151515; /* the shift register, four times */
+        fifo_pump = late_reader;
+        late_reads = 0;
+        mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, GUEST + 20, card0);
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST, "a new list is waited for at once");
+        CHECK(late_reads == 0, "a new list is waited for at once (%d)", late_reads);
+        tsc += ((TIMER_USEC * 1100) >> 32);
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 20, "a late list is not waited for");
+        CHECK(late_reads == 3, "the wait ends when the list has been read (%d)", late_reads);
+        mystique_softrap_pending_timer(card0);
+
+        /* The same after 2000 reads in no time at all. */
+        late_reads = 0;
+        mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, GUEST + 20, card0);
+        for (int i = 0; i < 1999; i++)
+            mystique_ctrl_read_l(REG_PRIMADDRESS, card0);
+        CHECK(late_reads == 0, "the wait comes after fewer than 2000 reads");
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 20, "2000 reads do not wait for a late list");
+        fifo_pump = pump;
+        tsc       = was;
+        mystique_softrap_pending_timer(card0);
+        mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+        mystique_softrap_pending_timer(card0);
+    }
+
+    /* While a soft trap is pending, PRIMEND with bit 0 set does not restart the list; without
+       bit 0, or once the trap has been cleared, it does. */
+    mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+    card0->status |= STATUS_SOFTRAPEN;
+    mystique_ctrl_write_l(REG_PRIMEND, (GUEST + 32) | 1, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_IDLE, "PRIMEND bit 0 restarts the list at a soft trap");
+    mystique_ctrl_write_l(REG_PRIMEND, GUEST + 32, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_PRI, "PRIMEND without bit 0 does not restart the list");
+    mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+    mystique_ctrl_write_l(REG_ICLEAR, 1, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, (GUEST + 32) | 1, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_PRI, "PRIMEND bit 0 starts no list without a soft trap");
+    mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+    mystique_softrap_pending_timer(card0);
 
     /* The same row from registers: a trapezoid with blending */
     setup_3d();
