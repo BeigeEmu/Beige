@@ -60,6 +60,9 @@ struct state_t {
     uint  t_key_lo, t_key_hi;
     int   uvs;
     int   s3, fade; /* a Series 3; the second pass of its trilinear triangles */
+    int   auth, ssize; /* authentic rendering */
+    uint  amask;
+    int   afogc;
     uint  pal[256];
 };
 
@@ -78,18 +81,22 @@ struct tri_t {
     int   etl[3];
     float rx0, rx1;
     float pl[36];
+    int   narrow; /* authentic rendering */
+    uint  d[11];
 };
 
 layout(std430, binding = 0) buffer Mem { uint mem[]; };
 layout(std430, binding = 1) readonly buffer Lod { uint lodt[]; }; /* the LOD table */
 layout(std430, binding = 2) readonly buffer States { state_t st[]; };
 layout(std430, binding = 3) readonly buffer Tris { tri_t tris[]; };
-layout(std430, binding = 4) readonly buffer Spans { ivec4 spans[]; }; /* y, xl, xr (inclusive), tri */
+layout(std430, binding = 4) readonly buffer Spans { ivec4 spans[]; }; /* y, xl, xr (inclusive), tri; authentic rendering: the
+   triangle's low 13 bits, above them its record (three each, after the spans) */
 layout(std430, binding = 5) readonly buffer Rows { uvec2 rows[]; };   /* first span, count */
 
 layout(push_constant) uniform PC {
     uint nrows; /* rows of this dispatch */
     uint mask;  /* the frame buffer's byte mask */
+    uint nsp;   /* spans of this dispatch */
 } pc;
 
 uint g_si; /* the state of the span being shaded */
@@ -429,6 +436,68 @@ clipped(int x, int y)
     return (S.clp == 2) ? !inr : inr;
 }
 
+/* n9_3d_blend() */
+uint
+blend(uint res, uint d)
+{
+    int  as_ = ((S.ac & 0x100u) != 0u) ? int(S.alpha & 0xf8u) : int(res >> 24);
+    int  ad = ((S.ac & 0x200u) != 0u) ? int((S.alpha >> 8) & 0xf8u) : int(d >> 24);
+    uint o  = 0u;
+
+    for (uint ch = 0u; ch < 32u; ch += 8u) {
+        int sf = blend_factor(int(S.ac & 0x0fu), true, ch, res, d, as_, ad);
+        int df = blend_factor(int((S.ac >> 4) & 0x0fu), false, ch, res, d, as_, ad);
+        int v  = (int((res >> ch) & 0xffu) * sf + int((d >> ch) & 0xffu) * df) / 255;
+
+        if (v > 255)
+            v = 255;
+        o |= uint(v) << ch;
+    }
+    return o;
+}
+
+uint
+rop(uint res, uint dst)
+{
+    int  op = S.rop;
+    uint rr = 0u;
+
+    if ((op & 8) != 0) rr |= res & dst;
+    if ((op & 4) != 0) rr |= res & ~dst;
+    if ((op & 2) != 0) rr |= ~res & dst;
+    if ((op & 1) != 0) rr |= ~res & ~dst;
+    return rr;
+}
+
+/* n9_3d_ztest() */
+bool
+ztest(int x, int y, float z)
+{
+    uint c3d = S.c3d;
+
+    if ((c3d & 1u) != 0u) {
+        uint          zaddr = S.zorg + uint(y) * S.zptch + uint(x) * uint(S.zbytes);
+        precise float zf    = z * S.zscale;
+        uint          zmax  = (S.zbytes == 4) ? 0xffffffu : 0xffffu;
+        uint          zi;
+        uint          zold;
+
+        if (zf < 0.0)
+            zf = 0.0;
+        zi   = (zf >= float(zmax)) ? zmax : uint(zf);
+        zold = px_read(zaddr, S.zbytes) & zmax;
+        if (!cmp(int((c3d >> 5) & 7u), zi, zold))
+            return false;
+        if ((((c3d >> 8) & 7u) != 0u) && !cmp(int((c3d >> 8) & 7u), zi, S.yon & zmax))
+            return false;
+        if ((((c3d >> 11) & 7u) != 0u) && !cmp(int((c3d >> 11) & 7u), zi, S.hith & zmax))
+            return false;
+        if ((c3d & 2u) == 0u)
+            px_write(zaddr, (px_read(zaddr, S.zbytes) & ~zmax) | zi, S.zbytes);
+    }
+    return true;
+}
+
 void
 pixel(int x, int y, float z, float col[4], float spec[4], bool have_tex, uint tx, int comp_w)
 {
@@ -532,27 +601,8 @@ pixel(int x, int y, float z, float col[4], float spec[4], bool have_tex, uint tx
 
     addr = S.dorg + uint(y) * S.dptch + uint(x) * uint(S.bpp);
 
-    /* Z. */
-    if ((c3d & 1u) != 0u) {
-        uint          zaddr = S.zorg + uint(y) * S.zptch + uint(x) * uint(S.zbytes);
-        precise float zf    = z * S.zscale;
-        uint          zmax  = (S.zbytes == 4) ? 0xffffffu : 0xffffu;
-        uint          zi;
-        uint          zold;
-
-        if (zf < 0.0)
-            zf = 0.0;
-        zi   = (zf >= float(zmax)) ? zmax : uint(zf);
-        zold = px_read(zaddr, S.zbytes) & zmax;
-        if (!cmp(int((c3d >> 5) & 7u), zi, zold))
-            return;
-        if ((((c3d >> 8) & 7u) != 0u) && !cmp(int((c3d >> 8) & 7u), zi, S.yon & zmax))
-            return;
-        if ((((c3d >> 11) & 7u) != 0u) && !cmp(int((c3d >> 11) & 7u), zi, S.hith & zmax))
-            return;
-        if ((c3d & 2u) == 0u)
-            px_write(zaddr, (px_read(zaddr, S.zbytes) & ~zmax) | zi, S.zbytes);
-    }
+    if (!ztest(x, y, z))
+        return;
 
     dst = px_read(addr, S.bpp);
     res = (uint(a) << 24) | (uint(r) << 16) | (uint(g) << 8) | uint(b);
@@ -562,23 +612,8 @@ pixel(int x, int y, float z, float col[4], float spec[4], bool have_tex, uint tx
         uint d = unpack(dst, S.dsize);
 
         res = (res & d) + (((res ^ d) & 0xfefefefeu) >> 1);
-    } else if ((S.ac & 0x400u) != 0u) {
-        uint d  = unpack(dst, S.dsize);
-        int  as_ = ((S.ac & 0x100u) != 0u) ? int(S.alpha & 0xf8u) : a;
-        int  ad = ((S.ac & 0x200u) != 0u) ? int((S.alpha >> 8) & 0xf8u) : int(d >> 24);
-        uint o  = 0u;
-
-        for (uint ch = 0u; ch < 32u; ch += 8u) {
-            int sf = blend_factor(int(S.ac & 0x0fu), true, ch, res, d, as_, ad);
-            int df = blend_factor(int((S.ac >> 4) & 0x0fu), false, ch, res, d, as_, ad);
-            int v  = (int((res >> ch) & 0xffu) * sf + int((d >> ch) & 0xffu) * df) / 255;
-
-            if (v > 255)
-                v = 255;
-            o |= uint(v) << ch;
-        }
-        res = o;
-    }
+    } else if ((S.ac & 0x400u) != 0u)
+        res = blend(res, unpack(dst, S.dsize));
 
     if (((c3d & 0x20000000u) != 0u) && have_tex && (S.bpp == 1))
         res = tx & 0xffu; /* 8-bit index mode: the index straight to the DAC */
@@ -588,16 +623,326 @@ pixel(int x, int y, float z, float col[4], float spec[4], bool have_tex, uint tx
         res = pack(res, S.dsize);
     }
 
-    {
-        int  rop = S.rop;
-        uint rr  = 0u;
+    res = rop(res, dst);
+    res = (dst & ~S.mask) | (res & S.mask);
+    px_write(addr, res & pm, S.bpp);
+}
 
-        if ((rop & 8) != 0) rr |= res & dst;
-        if ((rop & 4) != 0) rr |= res & ~dst;
-        if ((rop & 2) != 0) rr |= ~res & dst;
-        if ((rop & 1) != 0) rr |= ~res & ~dst;
-        res = rr;
+/* ---- authentic rendering (n9_auth_*() in vid_n9_i128_3d.c: all integers) ---- */
+#define AV_W  0
+#define AV_U  1
+#define AV_V  2
+#define AV_A  3
+#define AV_R  4
+#define AV_G  5
+#define AV_B  6
+#define AV_F  7
+#define AV_SR 8
+#define NAV   11
+#define AV_CFRAC 21
+#define AV_CONE  (1 << AV_CFRAC)
+
+uint g_v[NAV]; /* the pixel's values */
+
+uint
+auth_factor(uint f, uint other, uint as_, uint ad)
+{
+    uint k = (f >> 1) & 3u;
+    uint v = (k == 0u) ? 0u : ((k == 1u) ? other : ((k == 2u) ? as_ : ad));
+
+    if ((f & 1u) != 0u)
+        v ^= 0xffu;
+    v >>= 3;
+    return v + ((v == 31u) ? 1u : 0u);
+}
+
+uint
+auth_blend(uint src, uint dst)
+{
+    int  dsize = S.dsize;
+    uint as_   = src >> 24;
+    uint ad    = dst >> 24;
+    uint o     = (dsize == 2) ? 0u : (src & 0xff000000u);
+
+    if (dsize == 3) {
+        as_ = ((src & 0x00800000u) != 0u) ? 0xffu : 0u;
+        ad  = ((dst & 0x00800000u) != 0u) ? 0xffu : 0u;
+    } else if (dsize == 1)
+        as_ = ((as_ & 0x80u) != 0u) ? 0xffu : 0u;
+    if ((S.ac & 0x100u) != 0u)
+        as_ = S.alpha & 0xffu;
+    if ((S.ac & 0x200u) != 0u)
+        ad = (S.alpha >> 8) & 0xffu;
+    for (int i = 0; i < ((dsize == 2) ? 4 : 3); i++) {
+        uint n = (dsize == 2) ? 0u : (((dsize == 3) && (i == 1)) ? 2u : 3u);
+        uint s = ((src >> uint(i * 8)) & 0xffu) >> n;
+        uint d = ((dst >> uint(i * 8)) & 0xffu) >> n;
+        uint v = (((s * auth_factor(S.ac, d, as_, ad)) >> 4) + ((d * auth_factor(S.ac >> 4, s, as_, ad)) >> 4)) >> 1;
+
+        o |= min(v, 0xffu >> n) << (n + uint(i * 8));
     }
+    return o;
+}
+
+/* floor(u * 2^sh): the low word, and the high one in g_hi */
+uint g_hi;
+
+uint
+auth_coord(uint c, uint w, int sh)
+{
+    int  k, e;
+    uint m, p;
+
+    if ((S.tc & 0x40u) == 0u) {
+        int r = int(c) >> (15 - sh);
+
+        g_hi = (r < 0) ? 0xffffffffu : 0u;
+        return uint(r);
+    }
+    g_hi = 0u;
+    w &= 0xffffffu;
+    if ((w == 0u) || (c == 0u))
+        return 0u;
+    k = findMSB(w);
+    m = (k > 15) ? (w >> uint(k - 15)) : (w << uint(15 - k));
+    e = findMSB(c);
+    e = (e > 15) ? (e - 15) : 0;
+    p = (c >> uint(e)) * (0x80000000u / m);
+    e += sh - 15 - k;
+    if (e > 0) {
+        g_hi = p >> uint(32 - e);
+        return p << uint(e);
+    }
+    return (e > -32) ? (p >> uint(-e)) : 0u;
+}
+
+/* |step to the right| of value i in sixteenths of a texel, 0xffffffff at most */
+uint
+auth_step(int i)
+{
+    uint a  = auth_coord(g_v[i], g_v[AV_W], 4);
+    uint ah = g_hi;
+    uint b  = auth_coord(g_v[i] + T.d[i], g_v[AV_W] + T.d[AV_W], 4);
+    uint bh = g_hi;
+    uint borrow, lo, hi;
+
+    lo = usubBorrow(b, a, borrow);
+    hi = bh - ah - borrow;
+    if ((hi & 0x80000000u) != 0u) {
+        lo = ~lo + 1u;
+        hi = ~hi + ((lo == 0u) ? 1u : 0u);
+    }
+    return (hi != 0u) ? 0xffffffffu : lo;
+}
+
+int
+auth_lod(bool last)
+{
+    int  lod  = 0;
+    uint step = 0u;
+
+    if ((S.tc & 2u) == 0u)
+        return 0;
+    if (!last)
+        step = max(auth_step(AV_U), auth_step(AV_V));
+    while ((lod < (S.t_lods - 1)) && (step >= (32u << uint(lod))))
+        lod++;
+    if ((S.fade != 0) && (lod < (S.t_lods - 1)))
+        lod++;
+    return lod;
+}
+
+uint
+auth_sample(int lod, bool nearest)
+{
+    if (nearest) {
+        int iu = int(auth_coord(g_v[AV_U], g_v[AV_W], 1 - lod) + 1u) >> 1;
+        int iv = int(auth_coord(g_v[AV_V], g_v[AV_W], 1 - lod) + 1u) >> 1;
+
+        return texel(lod, iu, iv, true) & S.amask;
+    } else {
+        int  u  = int(auth_coord(g_v[AV_U], g_v[AV_W], 8 - lod));
+        int  w  = int(auth_coord(g_v[AV_V], g_v[AV_W], 8 - lod));
+        int  iu = u >> 8, iv = w >> 8;
+        uint fu = uint(u) & 0xe0u, fv = uint(w) & 0xe0u;
+        uint c0, c1, c2, c3, r;
+
+        if (S.t_key_on != 0)
+            texel(lod, iu + ((fu >= 128u) ? 1 : 0), iv + ((fv >= 128u) ? 1 : 0), true);
+        c0 = texel(lod, iu, iv, false) & S.amask;
+        c1 = texel(lod, iu + 1, iv, false) & S.amask;
+        c2 = texel(lod, iu, iv + 1, false) & S.amask;
+        c3 = texel(lod, iu + 1, iv + 1, false) & S.amask;
+        r  = c0 & 0xff000000u;
+        for (uint i = 0u; i < 24u; i += 8u) {
+            uint top = ((c0 >> i) & 0xffu) * (256u - fu) + ((c1 >> i) & 0xffu) * fu;
+            uint bot = ((c2 >> i) & 0xffu) * (256u - fu) + ((c3 >> i) & 0xffu) * fu;
+
+            r |= ((top * (256u - fv) + bot * fv) >> 16) << i;
+        }
+        return r;
+    }
+}
+
+int
+auth_narrow(int c, int d, int k, bool last)
+{
+    int up = ((k == AV_A) || (k == AV_F)) ? 0 : (((S.ssize == 3) && ((k == AV_G) || (k == (AV_SR + 1)))) ? 2 : 3);
+    int n  = (up == 2) ? 64 : 32;
+    int i;
+
+    if ((S.ssize & 1) == 0)
+        up = 0;
+    c = clamp(c, 0, 255 * AV_CONE);
+    i = (c + (AV_CONE >> 10)) >> AV_CFRAC;
+    if (((i & (n - 1)) == (n - 1)) && ((up != 0) || (i != 255)) && (d != 0))
+        return ((c + (last ? -d : d)) >= ((i + 1) * AV_CONE)) ? 0 : (255 * AV_CONE);
+    if ((k == AV_A) && (S.ssize == 3))
+        return 0;
+    return (up != 0) ? ((c - (i & ~(n - 1)) * AV_CONE) * (1 << up)) : c;
+}
+
+uint
+auth_c8(int v)
+{
+    return uint(clamp((v + (AV_CONE >> 10)) >> AV_CFRAC, 0, 255));
+}
+
+uint
+auth_frac(int v)
+{
+    return (v <= 0) ? 0u : ((v >= 256 * AV_CONE) ? 0xffu : (uint(v >> (AV_CFRAC - 8)) & 0xffu));
+}
+
+uint
+auth_dither(uint c, uint frac, int x, int y)
+{
+    uint th = bayer8[(y & S.dmask) * 8 + ((x << 1) & S.dmask)];
+    uint o  = c & 0xff000000u;
+
+    for (uint i = 0u; i < 24u; i += 8u) {
+        uint v = (((c >> i) & 0xffu) << 8) | ((frac >> i) & 0xffu);
+
+        if (S.dsize == 0)
+            v += (th >> 3) << ((i != 0u) ? 10u : 11u);
+        else
+            v += th << (((i == 8u) && (S.dsize == 1)) ? 4u : 5u);
+        o |= (min(v, 0xffffu) >> 8) << i;
+    }
+    return o;
+}
+
+/* n9_auth_pixel() */
+void
+auth_pixel(int x, int y, bool last)
+{
+    uint c     = S.fore;
+    uint alpha = S.fore >> 24;
+    uint frac  = 0u;
+    bool index = false;
+    int  cv[NAV];
+    uint addr, dst, res;
+    uint pm = (S.bpp == 1) ? 0xffu : ((S.bpp == 2) ? 0xffffu : 0xffffffffu);
+
+    if (clipped(x, y) || (x < 0) || (y < 0))
+        return;
+
+    for (int k = AV_A; k < NAV; k++)
+        cv[k] = (T.narrow != 0) ? auth_narrow(int(g_v[k]), int(T.d[k]), k, last) : int(g_v[k]);
+    if (((S.c3d & 0x1000000u) != 0u) && (S.solid == 0)) {
+        c     = (auth_c8(cv[AV_R]) << 16) | (auth_c8(cv[AV_G]) << 8) | auth_c8(cv[AV_B]);
+        alpha = auth_c8(cv[AV_A]);
+        frac  = (auth_frac(cv[AV_R]) << 16) | (auth_frac(cv[AV_G]) << 8) | auth_frac(cv[AV_B]);
+    }
+
+    if (S.t_on != 0) {
+        uint t;
+
+        index   = ((S.c3d & 0x20000000u) != 0u) && (S.bpp == 1) && (S.t_pal == 0) && (S.t_fmt == 0x0d);
+        g_keyed = false;
+        t       = auth_sample(index ? 0 : auth_lod(last), index || (S.t_near_mag != 0));
+        if (g_keyed)
+            return;
+        if (index) {
+            c     = pack(t, 0);
+            alpha = 0xffu;
+        } else {
+            uint ta = t >> 24;
+
+            if ((S.ac & 0x1000000u) == 0u)
+                alpha = ((S.ac & 0x2000000u) != 0u) ? ((ta * alpha) >> 8) : ta;
+            else if ((S.ac & 0x2000000u) != 0u)
+                alpha = 0u;
+            if ((S.tc & 0x20u) != 0u) {
+                uint r = ((t >> 16) & 0xffu) * ((c >> 16) & 0xffu);
+                uint g = ((t >> 8) & 0xffu) * ((c >> 8) & 0xffu);
+                uint b = (t & 0xffu) * (c & 0xffu);
+
+                frac = ((r & 0xffu) << 16) | ((g & 0xffu) << 8) | (b & 0xffu);
+                c    = ((r >> 8) << 16) | (g & 0xff00u) | (b >> 8);
+            } else {
+                frac = 0u;
+                if ((S.ac & 0x4000000u) != 0u) {
+                    uint o = 0u;
+
+                    if (ta != 0u)
+                        for (uint i = 0u; i < 24u; i += 8u) {
+                            int cc = int((c >> i) & 0xffu);
+
+                            o |= uint(cc + (((int((t >> i) & 0xffu) - cc) * int(ta)) >> 8)) << i;
+                        }
+                    c = o;
+                } else
+                    c = t;
+            }
+        }
+    } else if ((S.ac & 0x3000000u) == 0x3000000u)
+        alpha = 0u;
+    c = (c & 0xffffffu) | (alpha << 24);
+
+    if (((S.c3d & 0x2000000u) != 0u) && !index) {
+        uint o = c & 0xff000000u;
+
+        for (int i = 0; i < 3; i++) {
+            uint sh = uint(16 - i * 8);
+
+            o |= min(((c >> sh) & 0xffu) + auth_c8(cv[AV_SR + i]), 255u) << sh;
+        }
+        c = o;
+    }
+    if (((S.c3d & 0x8000000u) != 0u) && !index) {
+        uint f = auth_c8(cv[AV_F]);
+        uint o = (S.afogc != 0) ? 0u : (c & 0xff000000u);
+
+        for (uint i = 0u; i < ((S.afogc != 0) ? 32u : 24u); i += 8u) {
+            uint a = (c >> i) & 0xffu, b = (S.fog >> i) & 0xffu;
+
+            o |= ((a >= b) ? (b + (((a - b) * f) >> 8)) : (b - (((b - a) * f) >> 8))) << i;
+        }
+        c = o;
+    }
+
+    if (((S.ac & 0x80000u) != 0u) && !cmp(int((S.ac >> 16) & 7u), c >> 24, (S.alpha >> 16) & 0xffu))
+        return;
+    if (!ztest(x, y, pl(PL_Z, float(x), float(y))))
+        return;
+
+    addr = S.dorg + uint(y) * S.dptch + uint(x) * uint(S.bpp);
+    dst  = px_read(addr, S.bpp);
+    if (index)
+        res = c & 0xffu;
+    else {
+        if ((S.dmask != 0) && (S.dsize != 2))
+            c = auth_dither(c, frac, x, y);
+        if (S.fade != 0) {
+            uint q = unpack(dst, S.dsize);
+
+            c = (c & q) + (((c ^ q) & 0xfefefefeu) >> 1);
+        } else if ((S.ac & 0x400u) != 0u)
+            c = (S.dsize != 0) ? auth_blend(c, unpack(dst, S.dsize)) : blend(c, unpack(dst, 0));
+        res = pack(c, S.dsize);
+    }
+    res = rop(res, dst);
     res = (dst & ~S.mask) | (res & S.mask);
     px_write(addr, res & pm, S.bpp);
 }
@@ -745,8 +1090,17 @@ main()
 
         if ((px < sp.y) || (px > sp.z))
             continue;
-        g_ti = uint(sp.w);
+        g_ti = uint(sp.w) & 0x1fffu;
         g_si = uint(T.st);
-        shade(px, sp.x);
+        if (S.auth != 0) {
+            uint  at = pc.nsp + (uint(sp.w) >> 13) * 3u;
+            ivec4 a  = spans[at], b = spans[at + 1u], c = spans[at + 2u];
+            int   o[12] = int[12](a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w);
+
+            for (int k = 0; k < NAV; k++)
+                g_v[k] = uint(o[k]) + T.d[k] * uint(px - sp.y);
+            auth_pixel(px, sp.x, px == o[11]);
+        } else
+            shade(px, sp.x);
     }
 }

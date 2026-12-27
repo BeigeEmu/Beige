@@ -1437,6 +1437,15 @@ test_s3_2d(void)
     s3_op(OP_BITBLT);
     g0 = at(0, 0) & 0xffffff;
     CHECK(g0 == (s3 ? 0x80007f : 0xff0000), "2D blending: %06X", g0);
+    if (s3) {
+        /* authentic rendering: factors of five bits, 80h 16/32 and its inverse 15/32 */
+        main3->e3d.authentic = 1;
+        wr32(0, 0x000000ff);
+        s3_op(OP_BITBLT);
+        g0 = at(0, 0) & 0xffffff;
+        CHECK(g0 == 0x7f0077, "2D blending, authentic: %06X", g0);
+        main3->e3d.authentic = 0;
+    }
 
     /* CLP and CLP_INT after a clipped command, and gone with the next */
     s3_state();

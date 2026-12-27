@@ -2080,8 +2080,8 @@ n9_de_pixel(n9_t *n9, int x, int y, uint32_t src, int bpp)
     if ((n9->type == N9_T2R) && (n9->dregs[DE_ACNTRL >> 2] & 0x400)) {
         int fmt = (n9->dregs[DE_BUF_CTRL >> 2] >> 24) & 3;
 
-        src = n9_3d_pack(n9_3d_blend(n9->dregs[DE_ACNTRL >> 2], n9->dregs[DE_ALPHA >> 2], n9_3d_unpack(src, fmt),
-                                     n9_3d_unpack(dst, fmt)), fmt);
+        src = n9_3d_pack(n9_3d_blend_px(&n9->e3d, n9->dregs[DE_ACNTRL >> 2], n9->dregs[DE_ALPHA >> 2],
+                                        n9_3d_unpack(src, fmt), n9_3d_unpack(dst, fmt), fmt), fmt);
     }
 
     switch (kc) {
@@ -4350,6 +4350,7 @@ n9_init(const device_t *info)
     n9->e3d.dregs     = n9->dregs;
     n9->e3d.vram_size = n9->vram_size;
     n9->e3d.vram_mask = n9->vram_mask;
+    n9->e3d.authentic = (n9->type == N9_T2R) && device_get_config_int("authentic");
     n9_3d_gpu_open(n9_3d(n9), device_get_config_int("gpu_raster"), &n9->svga.vram, n9->vram_size + 4096 /* svga_init's */);
 
     for (int i = 0; i < 5; i++) {
@@ -4789,6 +4790,18 @@ static const device_config_t n9_t2r_config[] = {
             { .description = "8 MB", .value = 8 },
             { .description = ""                 }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        /* Beige: how the card filters, dithers and blends as measured for 86Box PR 10505, its faults included. */
+        .name           = "authentic",
+        .description    = "Authentic rendering (as on a real card)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     {

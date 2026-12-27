@@ -95,6 +95,7 @@ struct n9_3d_batch_t;
 
 typedef struct n9_3d_ctx_t {
     int       type;        /* N9_T2R, N9_T2R4 */
+    int       authentic;   /* Series 3: filter, dither and blend as the card does (set before n9_3d_gpu_open()) */
     uint32_t *dregs;       /* the drawing engine's registers */
     uint8_t  *vram;        /* the frame buffer (svga.vram: refreshed before every call, it can move) */
     uint32_t  vram_size;
@@ -131,6 +132,7 @@ extern int  n9_3d_line_pattern_bit(n9_3d_ctx_t *c);
 extern uint32_t n9_3d_unpack(uint32_t p, int dsize);
 extern uint32_t n9_3d_pack(uint32_t argb, int dsize);
 extern uint32_t n9_3d_blend(uint32_t ac, uint32_t alpha, uint32_t src, uint32_t dst);
+extern uint32_t n9_3d_blend_px(const n9_3d_ctx_t *c, uint32_t ac, uint32_t alpha, uint32_t src, uint32_t dst, int dsize);
 
 /* The batch: shade what is gathered (wait: and wait for it, else it may
    stay in flight), or wait only where [lo, hi) of the frame buffer meets
