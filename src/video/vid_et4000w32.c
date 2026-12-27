@@ -3944,9 +3944,12 @@ et4000w32p_init(const device_t *info)
             rom_init(&et4000->bios_rom, BIOS_ROM_PATH_W32P_REVB_STB, 0xc0000, 0x8000, 0x7fff, 0,
                      MEM_MAPPING_EXTERNAL);
 
+            /* The STG1702 makes no clocks, and the BIOS never programs one: it only selects them, with
+               the miscellaneous output register, CR34 bit 1 and CR31 bit 6. Each of its modes comes out
+               at its standard rate with the ICS2494A-304's sixteen (1024x768: number 13, 44.9 MHz). */
             et4000->svga.ramdac    = device_add(&stg1702_ramdac_device);
-            et4000->svga.clock_gen = et4000->svga.ramdac;
-            et4000->svga.getclock  = stg_getclock;
+            et4000->svga.clock_gen = device_add(&ics2494an_304_device);
+            et4000->svga.getclock  = ics2494_getclock;
             break;
 
         case VIDEOMAGIC_ETW32PVS:
@@ -4001,7 +4004,7 @@ et4000w32p_init(const device_t *info)
             et4000->svga.ramdac    = device_add(&stg1702_ramdac_device);
             et4000->svga.clock_gen = device_add(&icd2061_device);
             et4000->svga.getclock  = icd2061_getclock;
-            icd2061_set_clocks(et4000->svga.ramdac, 14318184.0f, 25175000.0f, 28322000.0f, 28322000.0f);
+            icd2061_set_clocks(et4000->svga.clock_gen, 14318184.0f, 25175000.0f, 28322000.0f, 28322000.0f);
             svga_recalctimings(&et4000->svga);
             break;
 

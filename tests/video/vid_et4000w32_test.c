@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "../../src/video/vid_et4000w32.c"
 #include "vid_dac_ports.h"
@@ -833,6 +834,57 @@ test_old_widths(void)
     sv->bpp = 8;
 }
 
+/* The STB Lightspeed's modes, with the registers its BIOS sets: the line and the field rate. Its
+   clocks come from a chip beside the RAMDAC; they stayed at 14.318 MHz but for the first two. */
+static void
+test_stb_clocks(void)
+{
+    static const struct {
+        const char *name;
+        uint8_t     cr[8]; /* CR0-CR7 */
+        uint8_t     misc, cr31, cr34, cr35, cr3f, sr7, ar16;
+        double      khz, hz;
+    } m[] = {
+        { "101h", { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0xa0, 0x0b, 0x3e }, 0xe3, 0x00, 0x88, 0x00, 0x00, 0xfc, 0x80, 31.47, 59.94 },
+        { "102h", { 0x7f, 0x63, 0x64, 0x02, 0x6a, 0x3d, 0x77, 0xf0 }, 0xe3, 0x00, 0x8a, 0x00, 0x00, 0xfc, 0x00, 37.88, 59.84 },
+        { "104h", { 0x99, 0x7f, 0x7f, 0x1d, 0x83, 0x37, 0x2f, 0xf5 }, 0x27, 0x40, 0x8a, 0x80, 0x00, 0xbc, 0x00, 35.52, 86.96 },
+        { "106h", { 0xcb, 0x9f, 0xa0, 0x8e, 0xa9, 0x24, 0x4f, 0x52 }, 0x23, 0x00, 0x8a, 0x9b, 0x00, 0xbc, 0x00, 48.08, 87.02 },
+        { "110h", { 0xc3, 0x9f, 0xa1, 0x85, 0xa7, 0x1f, 0x0b, 0x3e }, 0xe3, 0x00, 0x88, 0x00, 0x00, 0xbc, 0x80, 31.47, 59.94 },
+        { "112h", { 0x25, 0xef, 0xf2, 0x86, 0xf7, 0x97, 0x0b, 0x3e }, 0xef, 0x00, 0x8a, 0x00, 0x01, 0xbc, 0x80, 31.46, 59.92 },
+        { "115h", { 0xca, 0x95, 0x95, 0x8e, 0xa3, 0x1c, 0x77, 0xf0 }, 0xeb, 0x00, 0x8a, 0x00, 0x80, 0xbc, 0xa0, 38.04, 60.10 }
+    };
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    seq(0, 3);
+    seq(1, 1);
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        double khz, hz;
+
+        crtc(0x11, 0);
+        for (int r = 0; r < 8; r++)
+            crtc(r, m[i].cr[r]);
+        crtc(0x17, 0xe3);
+        crtc(0x31, m[i].cr31);
+        crtc(0x34, m[i].cr34);
+        crtc(0x35, m[i].cr35);
+        crtc(0x3f, m[i].cr3f);
+        seq(7, m[i].sr7);
+        out(0x3c2, m[i].misc);
+        in(0x3da);
+        out(0x3c0, 0x36);
+        out(0x3c0, m[i].ar16);
+        svga_recalctimings(sv);
+        if (c)
+            khz = cpuclock * 4294967296.0 / ((double) c->char_ticks * c->htotal + (double) c->line_extra) / 1000.0;
+        else
+            khz = cpuclock * 4294967296.0 / ((double) sv->dispontime + (double) sv->dispofftime) / 1000.0;
+        /* A field of an interlaced mode is half a line longer than the count of whole ones. */
+        hz = khz * 1000.0 / ((c ? c->vtotal : sv->vtotal) + ((m[i].cr35 & 0x80) ? 0.5 : 0.0));
+        CHECK(fabs(khz - m[i].khz) < 0.05, "mode %s: %.2f kHz, not %.2f", m[i].name, khz, m[i].khz);
+        CHECK(fabs(hz - m[i].hz) < 0.1, "mode %s: %.2f Hz, not %.2f", m[i].name, hz, m[i].hz);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -870,6 +922,13 @@ main(int argc, char **argv)
         }
         et4000w32p_close(et);
     }
+    start_card(STB_LIGHTSPEED, 0);
+    test_stb_clocks();
+    et4000w32p_close(et);
+    /* The Stealth 32's clock chip is set up, not its RAMDAC (which was overwritten). */
+    start_card(DIAMOND_STEALTH_32, 1);
+    CHECK(!((const int *) sv->ramdac)[1], "the RAMDAC's index is %08x", ((const int *) sv->ramdac)[1]);
+    et4000w32p_close(et);
     if (vga_legacy_core) {
         static const struct { int type, pci; } all[] = {
             { MACHSPEED_VGA_GUI_2400S, 0 }, { MACHSPEED_VGA_GUI_2400S | 0x100, 0 }, /* on-board */
