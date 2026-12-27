@@ -2931,10 +2931,17 @@ test_g200_lines(void)
     uint32_t d[48];
     int      open;
 
-    /* 4 across and 2 down: the steps are diagonal, across, diagonal, across. */
-    for (int closed = 0; closed < 2; closed++) {
+    /* 4 across and 2 down: the steps are diagonal, across, diagonal, across. The second two
+       rounds are the engine of the cards before the G200. */
+    for (int round = 0; round < 4; round++) {
+        const int closed = round & 1;
+        const int type   = card0->type;
+
         setup_3d();
+        if (round & 2)
+            card0->type = MGA_G100;
         shaded_line(closed ? DWGCTRL_OPCODE_AUTOLINE_CLOSE : DWGCTRL_OPCODE_AUTOLINE_OPEN, DWGCTRL_ATYPE_I);
+        card0->type = type;
         CHECK(rgb3d(10, 10) == 0x200000, "line, first pixel %08x", rgb3d(10, 10));
         CHECK(rgb3d(11, 11) == 0x500000, "line, after a diagonal step %08x", rgb3d(11, 11));
         CHECK(rgb3d(12, 11) == 0x600000, "line, after a step across %08x", rgb3d(12, 11));
