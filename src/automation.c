@@ -638,6 +638,7 @@ cmd_timing(void)
     xga_t     *xga;
     double     dot_clock, line_ticks, line_khz, frame_hz;
     int        dots_per_clock, hblankstart, hblankend, vdisp, vblankend;
+    int        vmul;
 
     if (svga == NULL) {
         respond_error("no SVGA card on the primary monitor");
@@ -683,7 +684,10 @@ cmd_timing(void)
         vdisp          = c->vdispend;
         vblankend      = c->vblank_end;
     }
-    frame_hz   = ((svga->vtotal > 0) && (line_khz > 0.0)) ? line_khz * 1000.0 / svga->vtotal : 0.0;
+    /* CR17 bit 2: the vertical counter counts every other line. The VGA core's total is in lines
+       already. */
+    vmul       = ((svga->vgacore == NULL) && (svga->crtc[0x17] & 0x04)) ? 2 : 1;
+    frame_hz   = ((svga->vtotal > 0) && (line_khz > 0.0)) ? line_khz * 1000.0 / (svga->vtotal * vmul) : 0.0;
 
     resp.len = 0;
     sb_printf(&resp, "{\"ok\":true,\"clock_hz\":%.3f,\"line_khz\":%.3f,\"frame_hz\":%.3f,"

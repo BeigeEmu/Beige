@@ -31,4 +31,14 @@ if(BUILD_TESTING)
         ${PROJECT_BINARY_DIR}/src/include
     )
     add_test(NAME Intel810.ICH COMMAND intel_ich_tests)
+
+    # Beige: port CF9h of pci.c (included by the test), on the usual chipsets
+    # and on the SiS 5581/5597.
+    add_executable(pci_reset_tests pci_reset_test.c)
+    target_include_directories(pci_reset_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME PCI.ResetControl COMMAND pci_reset_tests)
 endif()

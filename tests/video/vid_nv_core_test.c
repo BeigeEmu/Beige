@@ -26,6 +26,7 @@
 #include "../../src/video/nv/nv4/subsystems/nv4_pramdac.c"
 #include "../../src/video/nv/nv4/subsystems/nv4_pvideo.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 static int blits;
 
@@ -1035,6 +1036,7 @@ main(int argc, char **argv)
 
     for (size_t i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         start_card(&cards[i]);
+        BOTH(DAC_PORTS_TEST(out, in, CHECK, 0));
         test_regs();
         test_modes();
         test_line_compare();

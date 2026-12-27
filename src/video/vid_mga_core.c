@@ -373,8 +373,9 @@ mystique_core_reg_in(mystique_t *mystique, uint16_t addr)
             /* INSTS0 bit 7 is the pending vertical interrupt, which is STATUS's. */
             return (vgacore_in(addr, svga) & 0x7f) | ((mystique->status & STATUS_VSYNCPEN) ? 0x80 : 0);
 
+        case 0x3c7: /* the DAC state, as in mystique_in(), whatever the RAMDAC */
+            return svga->dac_status;
         case 0x3c6:
-        case 0x3c7:
         case 0x3c8:
         case 0x3c9:
             if (mystique_has_tvp(mystique))

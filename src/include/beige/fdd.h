@@ -383,6 +383,8 @@ typedef struct fdd_drive_t {
 
 extern fdd_drive_t drives[FDD_NUM];
 
+extern fdd_drive_t *fdd_no_drives_init(void);
+
 /* Merge the handlers a format provides into the drive's table;
    NULL members leave the existing entry alone. */
 extern void fdd_format_set(fdd_drive_t *drv, const fdd_format_t *fmt);

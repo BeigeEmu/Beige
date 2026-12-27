@@ -12,8 +12,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "../../src/video/vid_et4000w32.c"
+#include "vid_dac_ports.h"
 
 static monitor_t test_monitor;
 monitor_t       *video_monitor_pending = &test_monitor;
@@ -696,6 +698,20 @@ test_interrupts(void)
     memcpy(ref, sv->vram, 2 << 20);
 }
 
+static void
+run_lines(int n)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    for (int i = 0; i < n; i++) {
+        timer_cb_active = 1;
+        timer_cb_ts     = c->line_start_full + (uint128_t) c->char_ticks * (uint128_t) c->htotal + (uint128_t) (int128_t) c->line_extra;
+        vgacore_poll(sv);
+        timer_cb_active = 0;
+        tsc             = (uint64_t) (c->line_start_full >> 32);
+    }
+}
+
 /* The sprite on a line of a 256-colour mode, and the CRTCB window. */
 static void
 test_sprite(void)
@@ -721,6 +737,67 @@ test_sprite(void)
     out(0x217a, 0xec);
     CHECK((in(0x217b) >> 4) == et->rev, "the revision");
     out(0x217a, 0xf7); out(0x217b, 0);
+}
+
+/* The VESA modes 10Dh and 10Eh, 320x200 in high colour: each pixel is shown twice, as its lines are,
+   on the W32p (40 characters of 16 bytes at half the dot clock) as on the W32i (80 of 8 bytes).
+   The W32p's was 1280 wide. With the doubling turned off a W32p's pixel is shown once. */
+static void
+test_320(void)
+{
+    static const uint8_t h[2][6] = { { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80 }, { 0x2d, 0x27, 0x28, 0x90, 0x2b, 0xa0 } };
+    static const uint8_t v[][2]  = { { 0x06, 0xbf }, { 0x07, 0x1f }, { 0x08, 0 }, { 0x09, 0x41 }, { 0x0c, 0 }, { 0x0d, 0 }, { 0x10, 0x9c }, { 0x12, 0x8f },
+                                     { 0x13, 0x50 }, { 0x14, 0x40 }, { 0x15, 0x96 }, { 0x16, 0xb9 }, { 0x17, 0xab }, { 0x18, 0xff }, { 0x11, 0x8e } };
+    vgacore_t           *c       = (vgacore_t *) sv->vgacore;
+    const int            p       = et->rev >= ET4000W32P_REVB;
+    int                  bad;
+
+    seq(0, 3);
+    seq(1, p ? 0x09 : 0x01);
+    crtc(0x11, 0);
+    for (int r = 0; r < 6; r++)
+        crtc(r, h[p][r]);
+    for (unsigned r = 0; r < sizeof(v) / sizeof(v[0]); r++)
+        crtc(v[r][0], v[r][1]);
+    crtc(0x33, 0);
+    crtc(0x35, 0);
+    crtc(0x3f, 0);
+    in(0x3da);
+    out(0x3c0, 0x12);
+    out(0x3c0, 0x0f);
+    out(0x3c0, 0x36);
+    out(0x3c0, p ? 0x20 : 0x00);
+    for (int bpp = 15; bpp <= 16; bpp++) {
+        sv->bpp = bpp;
+        svga_recalctimings(sv);
+        do
+            run_lines(1);
+        while (c->vc != 0);
+        run_lines(c->vtotal * 2);
+        bad = 0;
+        CHECK((c->act_w == 640) && (c->act_h == 400), "320x200 in %d bits: %dx%d", bpp, c->act_w, c->act_h);
+        for (int y = 0; y < c->act_h; y++)
+            for (int x = 0; x < c->act_w; x++) {
+                const uint8_t *a = &sv->vram[(y >> 1) * 640 + (x >> 1) * 2];
+                const uint32_t w = a[0] | (a[1] << 8);
+                const uint32_t e = ((bpp == 15) ? video_15to32[w] : video_16to32[w]) & 0xffffff;
+
+                bad += (bmp.line[(c->act_y + y) & 2047][c->act_x + x] & 0xffffff) != e;
+            }
+        CHECK(!bad, "320x200 in %d bits: %d wrong pixels", bpp, bad);
+    }
+    if (p) {
+        disable_doubling = 1;
+        svga_recalctimings(sv);
+        CHECK(c->act_w == 320, "320x200 with the doubling off: %d wide", c->act_w);
+        disable_doubling = 0;
+    }
+    seq(1, 1);
+    in(0x3da);
+    out(0x3c0, 0x36);
+    out(0x3c0, 0);
+    sv->bpp = 8;
+    svga_recalctimings(sv);
 }
 
 /* The old code's picture width, with the horizontal registers of a W32p BIOS's VESA modes.
@@ -757,6 +834,57 @@ test_old_widths(void)
     sv->bpp = 8;
 }
 
+/* The STB Lightspeed's modes, with the registers its BIOS sets: the line and the field rate. Its
+   clocks come from a chip beside the RAMDAC; they stayed at 14.318 MHz but for the first two. */
+static void
+test_stb_clocks(void)
+{
+    static const struct {
+        const char *name;
+        uint8_t     cr[8]; /* CR0-CR7 */
+        uint8_t     misc, cr31, cr34, cr35, cr3f, sr7, ar16;
+        double      khz, hz;
+    } m[] = {
+        { "101h", { 0x5f, 0x4f, 0x50, 0x82, 0x54, 0xa0, 0x0b, 0x3e }, 0xe3, 0x00, 0x88, 0x00, 0x00, 0xfc, 0x80, 31.47, 59.94 },
+        { "102h", { 0x7f, 0x63, 0x64, 0x02, 0x6a, 0x3d, 0x77, 0xf0 }, 0xe3, 0x00, 0x8a, 0x00, 0x00, 0xfc, 0x00, 37.88, 59.84 },
+        { "104h", { 0x99, 0x7f, 0x7f, 0x1d, 0x83, 0x37, 0x2f, 0xf5 }, 0x27, 0x40, 0x8a, 0x80, 0x00, 0xbc, 0x00, 35.52, 86.96 },
+        { "106h", { 0xcb, 0x9f, 0xa0, 0x8e, 0xa9, 0x24, 0x4f, 0x52 }, 0x23, 0x00, 0x8a, 0x9b, 0x00, 0xbc, 0x00, 48.08, 87.02 },
+        { "110h", { 0xc3, 0x9f, 0xa1, 0x85, 0xa7, 0x1f, 0x0b, 0x3e }, 0xe3, 0x00, 0x88, 0x00, 0x00, 0xbc, 0x80, 31.47, 59.94 },
+        { "112h", { 0x25, 0xef, 0xf2, 0x86, 0xf7, 0x97, 0x0b, 0x3e }, 0xef, 0x00, 0x8a, 0x00, 0x01, 0xbc, 0x80, 31.46, 59.92 },
+        { "115h", { 0xca, 0x95, 0x95, 0x8e, 0xa3, 0x1c, 0x77, 0xf0 }, 0xeb, 0x00, 0x8a, 0x00, 0x80, 0xbc, 0xa0, 38.04, 60.10 }
+    };
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    seq(0, 3);
+    seq(1, 1);
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        double khz, hz;
+
+        crtc(0x11, 0);
+        for (int r = 0; r < 8; r++)
+            crtc(r, m[i].cr[r]);
+        crtc(0x17, 0xe3);
+        crtc(0x31, m[i].cr31);
+        crtc(0x34, m[i].cr34);
+        crtc(0x35, m[i].cr35);
+        crtc(0x3f, m[i].cr3f);
+        seq(7, m[i].sr7);
+        out(0x3c2, m[i].misc);
+        in(0x3da);
+        out(0x3c0, 0x36);
+        out(0x3c0, m[i].ar16);
+        svga_recalctimings(sv);
+        if (c)
+            khz = cpuclock * 4294967296.0 / ((double) c->char_ticks * c->htotal + (double) c->line_extra) / 1000.0;
+        else
+            khz = cpuclock * 4294967296.0 / ((double) sv->dispontime + (double) sv->dispofftime) / 1000.0;
+        /* A field of an interlaced mode is half a line longer than the count of whole ones. */
+        hz = khz * 1000.0 / ((c ? c->vtotal : sv->vtotal) + ((m[i].cr35 & 0x80) ? 0.5 : 0.0));
+        CHECK(fabs(khz - m[i].khz) < 0.05, "mode %s: %.2f kHz, not %.2f", m[i].name, khz, m[i].khz);
+        CHECK(fabs(hz - m[i].hz) < 0.1, "mode %s: %.2f Hz, not %.2f", m[i].name, hz, m[i].hz);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -764,14 +892,21 @@ main(int argc, char **argv)
         { MACHSPEED_VGA_GUI_2400S, 0 }, { HERCULES_DYNAMITE_PRO_VLB, 0 }, { VIDEOMAGIC_ETW32PVS, 0 },
         { STB_LIGHTSPEED, 1 }, { CARDEX_REVC, 1 }, { GENERIC_REVD, 1 }
     };
-    static uint32_t t6[256], t16[65536];
+    static uint32_t t6[256], t15[65536], t16[65536];
 
     vga_legacy_core = (argc > 1) && !strcmp(argv[1], "legacy");
     video_6to8 = video_8togs = video_8to32 = t6;
-    video_15to32 = video_16to32 = t16;
+    video_15to32 = t15;
+    video_16to32 = t16;
+    for (int i = 0; i < 65536; i++) { /* any tables that keep the values apart */
+        t15[i] = (i & 0x7fff) * 499;
+        t16[i] = i * 251;
+    }
     for (unsigned i = 0; i < sizeof(cards) / sizeof(cards[0]); i++) {
         start_card(cards[i].type, cards[i].pci);
         CHECK(et->core == !vga_legacy_core, "which core");
+        crtc(0x31, sv->crtc[0x31] & ~0x40); /* RS2 low: the palette */
+        DAC_PORTS_TEST(out, in, CHECK, 0);
         test_accelerator();
         if (et->rev < ET4000W32P_REVB)
             test_implicit();
@@ -782,10 +917,18 @@ main(int argc, char **argv)
             test_memory();
             test_interrupts();
             test_sprite();
+            test_320();
             test_accelerator();
         }
         et4000w32p_close(et);
     }
+    start_card(STB_LIGHTSPEED, 0);
+    test_stb_clocks();
+    et4000w32p_close(et);
+    /* The Stealth 32's clock chip is set up, not its RAMDAC (which was overwritten). */
+    start_card(DIAMOND_STEALTH_32, 1);
+    CHECK(!((const int *) sv->ramdac)[1], "the RAMDAC's index is %08x", ((const int *) sv->ramdac)[1]);
+    et4000w32p_close(et);
     if (vga_legacy_core) {
         static const struct { int type, pci; } all[] = {
             { MACHSPEED_VGA_GUI_2400S, 0 }, { MACHSPEED_VGA_GUI_2400S | 0x100, 0 }, /* on-board */

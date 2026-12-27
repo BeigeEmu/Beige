@@ -22,6 +22,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_p9100.c"
 #include "cpu.h"
+#include "vid_dac_ports.h"
 
 
 
@@ -964,6 +965,26 @@ test_crtc_clock(void)
     BOTH(p9100_pci_write(0, 0x41, 1, CFG65_MODESELECT, m));
 }
 
+/* The VGA's 3C7h is the DAC state, whatever the RGB5xx's own choice (Miscellaneous Control 1 bit 5) between that and
+   its palette address, which its registers in the memory aperture follow. */
+static void
+test_dac_ports(void)
+{
+    const uint8_t misc1 = ibm_rgb528_ramdac_get_indexed(sv->ramdac, 0x70);
+
+    for (int state = 0; state < 2; state++) {
+        ibm_rgb528_ramdac_out(0x3c9, 1, 0x00, sv->ramdac, sv);
+        ibm_rgb528_ramdac_out(0x3c8, 1, 0x70, sv->ramdac, sv);
+        ibm_rgb528_ramdac_out(0x3c6, 1, (misc1 & ~0x20) | (state ? 0x20 : 0x00), sv->ramdac, sv);
+        DAC_PORTS_TEST(out, in, CHECK, 0);
+        out(0x3c7, 0x54);
+        CHECK(ibm_rgb528_ramdac_in(0x3c7, 0, sv->ramdac, sv) == (state ? 0x03 : 0x55), "the RAMDAC's own read index, format %d", state);
+    }
+    ibm_rgb528_ramdac_out(0x3c9, 1, 0x00, sv->ramdac, sv);
+    ibm_rgb528_ramdac_out(0x3c8, 1, 0x70, sv->ramdac, sv);
+    ibm_rgb528_ramdac_out(0x3c6, 1, misc1, sv->ramdac, sv);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1000,6 +1021,7 @@ main(int argc, char **argv)
         CHECK(main3->core == !legacy, "which core");
         if (twin)
             CHECK(!twin->core, "the twin is on the old code");
+        BOTH(test_dac_ports());
         test_ports();
         test_lines();
         test_byte_window();
