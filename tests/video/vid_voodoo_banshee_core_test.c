@@ -24,6 +24,7 @@
 #include "../../src/video/vid_voodoo_banshee.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static int blits;
 
@@ -768,6 +769,7 @@ test_depths(void)
 
             snprintf(what, sizeof(what), "%dx%dx%d cfg %x", w, h, bpps[b], cfgs[k]);
             BOTH(desk_mode(w, h, bpps[b], cfgs[k], start, stride));
+            WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
             run_frames(2);
             compare_old(what);
             check_picture(what, w, h, cfgs[k], 1, 1);

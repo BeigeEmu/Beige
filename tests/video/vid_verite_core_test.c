@@ -31,6 +31,7 @@
 #include "../../src/video/vid_verite.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 /* ---- the RISC: a stand-in ------------------------------------------------ */
 
@@ -779,6 +780,7 @@ test_native(void)
 
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         BOTH(set_native(&n, cases[i].bpp, cases[i].ctl, cases[i].frame, cases[i].offset));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         check_native(&n, cases[i].what);
     }

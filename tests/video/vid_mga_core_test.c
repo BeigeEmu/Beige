@@ -43,6 +43,7 @@ typedef athena_t mystique_t;
 #endif
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 /* ---- Beige services ---------------------------------------------------- */
 
@@ -836,6 +837,7 @@ test_modes(void)
 
             snprintf(what, sizeof(what), "%s x %d", t->name, bpp);
             BOTH(set_mode(t, bpp, off, 0));
+            WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
             run_frames(2);
             compare_old(what, 0.0);
             CHECK(core()->act_w == t->hd * 8, "%s: %d wide", what, core()->act_w);
@@ -1944,6 +1946,7 @@ test_athena_modes(void)
 
             snprintf(what, sizeof(what), "%s x %d", t->name, bpp);
             BOTH(athena_mode(t, bpp, off, 0));
+            WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
             run_frames(2);
             compare_old(what, book_line(t->ht * 8, 25175000.0));
             CHECK((core()->act_w == t->hd * 8) && (core()->act_h == t->vd) && (core()->vtotal == t->vt), "%s: %dx%d, %d lines", what, core()->act_w, core()->act_h, core()->vtotal);

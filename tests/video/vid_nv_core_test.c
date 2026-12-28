@@ -27,6 +27,7 @@
 #include "../../src/video/nv/nv4/subsystems/nv4_pvideo.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static int blits;
 
@@ -640,6 +641,7 @@ test_modes(void)
         use(main3);
         if (legacy)
             continue;
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         compare_old(what);
         CHECK(((vgacore_t *) sv->vgacore)->act_w == modes[i].w, "%s: %d wide", what, ((vgacore_t *) sv->vgacore)->act_w);

@@ -25,6 +25,7 @@
 #include "../../src/video/vid_n9_i128.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static int blits;
 
@@ -753,6 +754,7 @@ test_depths(void)
             BOTH(mode(modes[i].w, modes[i].h, modes[i].bpp));
             BOTH(load_pal(0));
             compare_old(what);
+            WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
             run_frames(2);
             check_picture(what, 7);
         }

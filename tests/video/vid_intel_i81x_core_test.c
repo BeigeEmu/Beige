@@ -24,6 +24,7 @@
 #include "../../src/video/vid_intel_i81x.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 
 
@@ -1242,6 +1243,7 @@ test_depths(void)
         const int bpp = depths[i];
 
         BOTH(mode(640, 480, bpp, 0));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         sprintf(what, "640x480x%d", bpp);
         compare_old(what);

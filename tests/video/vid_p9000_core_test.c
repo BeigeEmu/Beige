@@ -239,6 +239,7 @@ void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 /* Which ports each card has installed (counted per port, as io.c's list would hold them). */
 #include "vid_io_count.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 #define MAX_IO 16
 static void   *io_owner[MAX_IO];
 static uint8_t io_installed[MAX_IO][0x400];
@@ -798,6 +799,7 @@ test_native(void)
         if ((uint32_t) (t[i].pitch * 480) > fb_size)
             continue;
         BOTH(native(t[i].bpp, t[i].w, t[i].pitch));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         CHECK(c->ext.fb, "%s: on the frame buffer", t[i].what);
         compare_old(t[i].what);

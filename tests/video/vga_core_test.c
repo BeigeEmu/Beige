@@ -231,10 +231,11 @@ run_frames(int n)
     run_lines(c->vtotal * n);
 }
 
+/* What the screen buffer has for one of the core's output pixels (two each, where it widens a 320-pixel mode). */
 static uint32_t
 px(int x, int y)
 {
-    return pix[y * 2048 + x];
+    return pix[y * 2048 + x * CORE(&sv)->out_rep];
 }
 
 /* ---- tests ------------------------------------------------------------ */
@@ -4039,6 +4040,121 @@ test_core_choice(void)
     putenv("BEIGE_VGA_LEGACY_CORE=");
 }
 
+/* A card's 320 pixels on 400 lines or more, or 400 on 600 scanned twice: out twice as wide, the pointer too. */
+static struct {
+    int chars, lines, twice, pix8, hicolor, hmul, skip;
+} wide_mode;
+
+static void
+wide_mode_hook(svga_t *svga)
+{
+    vgacore_t *c = CORE(svga);
+
+    c->htotal       = wide_mode.chars * 5 / 4;
+    c->hdispend     = wide_mode.chars;
+    c->hblank_start = wide_mode.chars + 1;
+    c->hblank_end   = (c->htotal - 2) & c->hblank_end_mask;
+    c->vdispend     = wide_mode.lines;
+    c->vtotal       = wide_mode.lines + 40;
+    c->vsync_start  = wide_mode.lines + 10;
+    c->vblank_start = wide_mode.lines;
+    c->vblank_end   = (wide_mode.lines + 38) & c->vblank_end_mask;
+    c->dscan        = wide_mode.twice;
+    c->ext.pix8     = wide_mode.pix8;
+    c->ext.hicolor  = wide_mode.hicolor;
+    c->ext.hmul     = wide_mode.hmul;
+    c->ext.dot_skip = wide_mode.skip;
+}
+
+static int
+wide_mode_pointer(svga_t *svga, int line, int draw)
+{
+    const vgacore_t *c = CORE(svga);
+
+    if (line != 100)
+        return 0;
+    if (draw) {
+        uint32_t *o = vgacore_char_cell(svga, 80 / (c->dots * c->dot_div));
+
+        if (o != NULL)
+            *o = 0x123456; /* dot 80 */
+    }
+    return 1;
+}
+
+static void
+test_wide_lowres(void)
+{
+    static const struct {
+        const char *what;
+        int         chars, lines, twice, pix8, hicolor, hmul, skip;
+        int         w, shown;
+    } m[] = {
+        { "320x480, 8 bpp", 40, 480, 1, 1, 0, 1, 0, 320, 640 },
+        { "320x400, 8 bpp, 16 pixels a character", 20, 400, 1, 1, 0, 2, 0, 320, 640 },
+        { "320x480, 16 bpp", 40, 480, 1, 3, 16, 1, 0, 320, 640 },
+        { "320x480, 16 bpp, a byte a dot", 80, 480, 1, 1, 16, 1, 2, 320, 640 },
+        { "320x480, 24 bpp, not scanned twice", 40, 480, 0, 3, 24, 1, 0, 320, 640 },
+        { "400x600, 8 bpp, scanned twice", 50, 600, 1, 1, 0, 1, 0, 400, 800 },
+        { "400x600, 8 bpp, not scanned twice", 50, 600, 0, 1, 0, 1, 0, 400, 400 },
+        { "320x384, 8 bpp", 40, 384, 1, 1, 0, 1, 0, 320, 320 },
+        { "640x480, 8 bpp", 80, 480, 0, 1, 0, 1, 0, 640, 640 },
+        { "512x480, 8 bpp", 64, 480, 0, 1, 0, 1, 0, 512, 512 },
+        { "320x480, 16 colours", 40, 480, 1, 0, 0, 1, 0, 320, 320 },
+    };
+    static uint32_t one[1024 * 2];
+
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        vgacore_t *c = ext_setup(0, 0, 0);
+        uint64_t   line;
+        int        at;
+
+        wide_mode.chars   = m[i].chars;
+        wide_mode.lines   = m[i].lines;
+        wide_mode.twice   = m[i].twice;
+        wide_mode.pix8    = m[i].pix8;
+        wide_mode.hicolor = m[i].hicolor;
+        wide_mode.hmul    = m[i].hmul;
+        wide_mode.skip    = m[i].skip;
+        c->timing_hook    = wide_mode_hook;
+        c->pointer        = wide_mode_pointer;
+        for (uint32_t k = 0; k < sv.vram_max; k++)
+            sv.vram[k] = (uint8_t) ((k * 2654435761u) >> 24);
+
+        disable_doubling = 1;
+        vgacore_recalctimings(&sv);
+        vgacore_invalidate(&sv);
+        run_frames(2);
+        line = c->char_ticks * c->htotal;
+        CHECK((c->act_w == m[i].w) && (mon.mon_xsize == m[i].w) && (mon.mon_ysize == m[i].lines), "%s, doubling off: %d, %dx%d", m[i].what,
+              c->act_w, mon.mon_xsize, mon.mon_ysize);
+        for (int x = 0; x < m[i].w; x++) {
+            one[x]        = px(c->act_x + x, c->act_y + 100);
+            one[1024 + x] = px(c->act_x + x, c->act_y + 51);
+        }
+        at = 80 / (m[i].skip ? m[i].skip : 1);
+        CHECK(one[at] == 0x123456, "%s: the pointer: %06x", m[i].what, one[at]);
+
+        disable_doubling = 0;
+        vgacore_recalctimings(&sv);
+        vgacore_invalidate(&sv);
+        run_frames(2);
+        CHECK((mon.mon_xsize == m[i].shown) && (mon.mon_ysize == m[i].lines), "%s: %dx%d", m[i].what, mon.mon_xsize, mon.mon_ysize);
+        CHECK(mon.mon_overscan_x == ((c->out_w - m[i].w) * (m[i].shown / m[i].w)), "%s: a border of %d", m[i].what, mon.mon_overscan_x);
+        CHECK(line == (c->char_ticks * c->htotal), "%s: the line's time changed", m[i].what);
+        if (mon.mon_xsize == m[i].shown) {
+            const int n   = m[i].shown / m[i].w;
+            int       bad = 0;
+
+            for (int x = 0; x < m[i].shown; x++) {
+                bad += pix[(c->act_y + 100) * 2048 + c->act_x * n + x] != one[x / n];
+                bad += pix[(c->act_y + 51) * 2048 + c->act_x * n + x] != one[1024 + x / n];
+            }
+            CHECK(!bad, "%s: %d pixels wrong", m[i].what, bad);
+        }
+    }
+}
+
 int
 main(void)
 {
@@ -4050,6 +4166,7 @@ main(void)
     test_ext2();
     test_ext3();
     test_ext4();
+    test_wide_lowres();
     test_ct();
     test_ksc5601();
     test_dac_ports();

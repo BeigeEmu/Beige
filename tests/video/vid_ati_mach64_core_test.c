@@ -277,6 +277,7 @@ void mem_mapping_set_base_ignore(mem_mapping_t *map, uint32_t mask) { map->base_
 void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 #include "vid_io_count.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
 { io_count(b, s, p, 1); (void) b; (void) s; (void) ib; (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
@@ -689,6 +690,7 @@ test_formats(void)
         if (m->type == MACH64_GX)
             BOTH(dac_mode(fmts[f].gxdac));
         BOTH(set_crtc(fmts[f].pw, 0x100, pitch, 0));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         compare_old(what);
         picture(fmts[f].bpp, 0x800, (uint32_t) pitch * bits, 640, 480, fmts[f].rgb, 0, what);
