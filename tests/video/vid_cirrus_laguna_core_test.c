@@ -34,6 +34,7 @@
 #include "../../src/video/vid_cl_gd546x.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static int blits;
 
@@ -794,6 +795,7 @@ test_native(void)
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         snprintf(what, sizeof(what), "%d bpp, pitch %u, start %05x", cases[i].bpp, cases[i].pitch, cases[i].start);
         BOTH(set_native(&n, cases[i].bpp, cases[i].pitch, cases[i].start));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         check_native(&n, what);
     }
     /* The 8 bit DAC (format bit 8): the palette's values are taken whole. */

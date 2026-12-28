@@ -211,6 +211,7 @@ void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 static void *io_map[0x10000];
 #include "vid_io_count.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 void io_sethandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
 { io_count(b, s, p, 1); (void) iw; (void) il; (void) ob; (void) ow; (void) ol; (void) p; for (int i = 0; i < s; i++) io_map[b + i] = (void *) ib; }
 void io_removehandler(uint16_t b, uint16_t s, uint8_t (*ib)(uint16_t, void *), uint16_t (*iw)(uint16_t, void *), uint32_t (*il)(uint16_t, void *), void (*ob)(uint16_t, uint8_t, void *), void (*ow)(uint16_t, uint16_t, void *), void (*ol)(uint16_t, uint32_t, void *), void *p)
@@ -731,6 +732,7 @@ test_formats(void)
         const int n   = f[i].bytes;
 
         set_mode(fmt, n, 0);
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         CHECK((c->hdispend == 40) && (c->htotal == 60) && (c->vdispend == 64) && (c->vtotal == 320) && (c->vsync_start == 290),
               "timing %d %d %d %d", c->hdispend, c->htotal, c->vdispend, c->vtotal);

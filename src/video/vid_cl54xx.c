@@ -2764,7 +2764,6 @@ gd54xx_recalctimings(svga_t *svga)
     const gd54xx_t *gd54xx = (gd54xx_t *) svga->priv;
     uint8_t         clocksel;
     uint8_t         rdmask;
-    uint8_t         linedbl = svga->dispend * 9 / 10 >= svga->hdisp;
     uint8_t         m = 0;
     int             d = 0;
     int             n = 0;
@@ -2825,11 +2824,13 @@ gd54xx_recalctimings(svga_t *svga)
         float   freq = (14318184.0F * ((float) n / ((float) d * m)));
         if (gd54xx_is_5422(svga)) {
             switch (svga->seqregs[0x07] & (gd54xx_is_5434(svga) ? 0xe : 6)) {
+                /* VCLK is the byte rate here; from the 5436 on, always the pixel rate. */
                 case 2:
-                    freq /= 2.0F;
+                    if (svga->crtc[0x27] < CIRRUS_ID_CLGD5436)
+                        freq /= 2.0F;
                     break;
                 case 4:
-                    if (!gd54xx_is_5434(svga))
+                    if (svga->crtc[0x27] < CIRRUS_ID_CLGD5436)
                         freq /= 3.0F;
                     break;
                 default:
@@ -2839,13 +2840,11 @@ gd54xx_recalctimings(svga_t *svga)
         svga->clock = (cpuclock * (double) (1ULL << 32)) / freq;
     }
 
+    /* A 320-pixel mode on 400 lines or more is made twice as wide by svga_recalctimings(). */
     svga->bpp = 8;
     svga->map8 = svga->pallook;
     if (svga->seqregs[0x07] & CIRRUS_SR7_BPP_SVGA) {
-        if (linedbl)
-            svga->render = svga_render_8bpp_lowres;
-        else
-            svga->render = svga_render_8bpp_highres;
+        svga->render = svga_render_8bpp_highres;
     } else if (svga->gdcreg[5] & 0x40)
         svga->render = svga_render_8bpp_lowres;
 
@@ -2871,62 +2870,40 @@ gd54xx_recalctimings(svga_t *svga)
             switch (gd54xx->ramdac.ctrl & rdmask) {
                 case 0:
                     svga->bpp = 15;
-                    if (linedbl) {
-                        if (gd54xx->ramdac.ctrl & 0x10)
-                            svga->render = svga_render_15bpp_mix_lowres;
-                        else
-                            svga->render = svga_render_15bpp_lowres;
-                    } else {
-                        if (gd54xx->ramdac.ctrl & 0x10)
-                            svga->render = svga_render_15bpp_mix_highres;
-                        else
-                            svga->render = svga_render_15bpp_highres;
-                    }
+                    if (gd54xx->ramdac.ctrl & 0x10)
+                        svga->render = svga_render_15bpp_mix_highres;
+                    else
+                        svga->render = svga_render_15bpp_highres;
                     break;
 
                 case 1:
                     svga->bpp = 16;
-                    if (linedbl)
-                        svga->render = svga_render_16bpp_lowres;
-                    else
-                        svga->render = svga_render_16bpp_highres;
+                    svga->render = svga_render_16bpp_highres;
                     break;
 
                 case 5:
                     if (gd54xx_is_5434(svga) && (svga->seqregs[0x07] & CIRRUS_SR7_BPP_32)) {
                         svga->bpp = 32;
-                        if (linedbl)
-                            svga->render = svga_render_32bpp_lowres;
-                        else
-                            svga->render = svga_render_32bpp_highres;
+                        svga->render = svga_render_32bpp_highres;
                         if (svga->crtc[0x27] < CIRRUS_ID_CLGD5436) {
                             svga->rowoffset *= 2;
                         }
                     } else {
                         svga->bpp = 24;
-                        if (linedbl)
-                            svga->render = svga_render_24bpp_lowres;
-                        else
-                            svga->render = svga_render_24bpp_highres;
+                        svga->render = svga_render_24bpp_highres;
                     }
                     break;
 
                 case 8:
                     svga->bpp  = 8;
                     svga->map8 = video_8togs;
-                    if (linedbl)
-                        svga->render = svga_render_8bpp_lowres;
-                    else
-                        svga->render = svga_render_8bpp_highres;
+                    svga->render = svga_render_8bpp_highres;
                     break;
 
                 case 9:
                     svga->bpp  = 8;
                     svga->map8 = video_8to32;
-                    if (linedbl)
-                        svga->render = svga_render_8bpp_lowres;
-                    else
-                        svga->render = svga_render_8bpp_highres;
+                    svga->render = svga_render_8bpp_highres;
                     break;
 
                 case 0xf:
@@ -2934,48 +2911,32 @@ gd54xx_recalctimings(svga_t *svga)
                         case CIRRUS_SR7_BPP_32:
                             if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5430) {
                                 svga->bpp = 32;
-                                if (linedbl)
-                                    svga->render = svga_render_32bpp_lowres;
-                                else
-                                    svga->render = svga_render_32bpp_highres;
+                                svga->render = svga_render_32bpp_highres;
                                 svga->rowoffset *= 2;
                             }
                             break;
 
                         case CIRRUS_SR7_BPP_24:
                             svga->bpp = 24;
-                            if (linedbl)
-                                svga->render = svga_render_24bpp_lowres;
-                            else
-                                svga->render = svga_render_24bpp_highres;
+                            svga->render = svga_render_24bpp_highres;
                             break;
 
                         case CIRRUS_SR7_BPP_16:
                             if ((svga->crtc[0x27] >= CIRRUS_ID_CLGD5428) ||
                                 (svga->crtc[0x27] == CIRRUS_ID_CLGD5426)) {
                                 svga->bpp = 16;
-                                if (linedbl)
-                                    svga->render = svga_render_16bpp_lowres;
-                                else
-                                    svga->render = svga_render_16bpp_highres;
+                                svga->render = svga_render_16bpp_highres;
                             }
                             break;
 
                         case CIRRUS_SR7_BPP_16_DOUBLEVCLK:
                             svga->bpp = 16;
-                            if (linedbl)
-                                svga->render = svga_render_16bpp_lowres;
-                            else
-                                svga->render = svga_render_16bpp_highres;
+                            svga->render = svga_render_16bpp_highres;
                             break;
 
                         case CIRRUS_SR7_BPP_8:
                             svga->bpp = 8;
-                            if (linedbl)
-                                svga->render = svga_render_8bpp_lowres;
-                            else {
-                                svga->render = svga_render_8bpp_highres;
-                            }
+                            svga->render = svga_render_8bpp_highres;
                             break;
 
                         default:
@@ -2988,17 +2949,10 @@ gd54xx_recalctimings(svga_t *svga)
             }
         } else {
             svga->bpp = 15;
-            if (linedbl) {
-                if (gd54xx->ramdac.ctrl & 0x10)
-                    svga->render = svga_render_15bpp_mix_lowres;
-                else
-                    svga->render = svga_render_15bpp_lowres;
-            } else {
-                if (gd54xx->ramdac.ctrl & 0x10)
-                    svga->render = svga_render_15bpp_mix_highres;
-                else
-                    svga->render = svga_render_15bpp_highres;
-            }
+            if (gd54xx->ramdac.ctrl & 0x10)
+                svga->render = svga_render_15bpp_mix_highres;
+            else
+                svga->render = svga_render_15bpp_highres;
         }
     }
 
@@ -3062,9 +3016,6 @@ gd54xx_hwcursor_draw(svga_t *svga, int displine)
     int             pitch   = (svga->hwcursor.cur_xsize == 64) ? 16 : 4;
     uint32_t        bgcol   = gd54xx->extpallook[0x00];
     uint32_t        fgcol   = gd54xx->extpallook[0x0f];
-    uint8_t         linedbl = (svga->dispend * 9 / 10 >= svga->hdisp) && !disable_doubling;
-
-    offset <<= linedbl;
 
     if (svga->interlace && svga->hwcursor_oddeven)
         svga->hwcursor_latch.addr += pitch;

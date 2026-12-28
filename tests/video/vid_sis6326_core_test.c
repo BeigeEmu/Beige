@@ -23,6 +23,7 @@
 #include "../../src/video/vid_sis6306.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 
 
@@ -804,6 +805,7 @@ test_depths(void)
                 seq(0x0b, order ? 0x80 : 0x00);
                 seq(0x07, lut ? 0x04 : 0x00);
                 load_pal(lut);
+                WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
                 run_frames(2);
                 snprintf(what, sizeof(what), "%d bpp%s%s", bpps[i], order ? " BGR" : "", lut ? " palette" : "");
                 check_picture(what, 640, 480, 0);

@@ -23,6 +23,7 @@
 #include "../../src/video/vid_intel_i740.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 
 
@@ -943,6 +944,7 @@ test_depths(void)
 
     for (unsigned i = 0; i < sizeof(bpps) / sizeof(bpps[0]); i++) {
         BOTH(mode(640, 480, bpps[i], 0));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         snprintf(what, sizeof(what), "640x480x%d", bpps[i]);
         compare_old(what);

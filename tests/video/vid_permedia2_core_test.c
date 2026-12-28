@@ -24,6 +24,7 @@
 #include "../../src/video/vid_permedia2.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 
 
@@ -900,6 +901,7 @@ test_vtg(void)
         if (bpp == 24)
             continue; /* No 64-bit unit holds whole 24-bit pixels: checked below with 32-bit units. */
         BOTH(vtg_mode(w, h, bpp, 0, 0x2000, 0));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         snprintf(what, sizeof(what), "VTG %dx%dx%d", w, h, bpp);
         compare_old(what);

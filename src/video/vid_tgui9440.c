@@ -342,6 +342,34 @@ tgui_9400_clock(const tgui_t *tgui, int sel)
     return mhz[sel & 15] * 1000000.0 / div[(tgui->newctrl2 >> 1) & 3];
 }
 
+/* The pixel clock's divider from the 9440 on: SR0D (new) bits 1-2, which are 3DBh bits 5-6 as well.
+   A write of either shows in the other: the Windows drivers set 320 to 512 pixels a line on the BIOS's
+   640 to 1024-pixel mode with SR0D alone (1 on a mode the BIOS leaves undivided, 2 on one it divides
+   by two) and never undo it; the BIOS's next mode does, writing 3DBh and keeping SR0D's bits. */
+static void
+tgui_clock_divider(tgui_t *tgui, int from_sr0d)
+{
+    if (tgui->type < TGUI_9440)
+        return;
+    if (from_sr0d)
+        tgui->alt_clock = (tgui->alt_clock & ~0x60) | ((tgui->newctrl2 & 0x06) << 4);
+    else
+        tgui->newctrl2 = (tgui->newctrl2 & ~0x06) | ((tgui->alt_clock & 0x60) >> 4);
+}
+
+/* What GR0F and the divider make of the clock for a pixel, but for the 16-bit pixel bus. */
+static double
+tgui_clock_div(const tgui_t *tgui, int gr0f_half, int bus16)
+{
+    static const double div[4] = { 1.0, 2.0, 4.0, 1.5 };
+
+    if (gr0f_half)
+        return 2.0;
+    if ((tgui->alt_clock & 0x60) && !bus16)
+        return div[(tgui->alt_clock >> 5) & 3];
+    return (tgui->svga.gdcreg[0x0f] & 0x40) ? 3.0 : 1.0;
+}
+
 /* The 9400CXi's 3DBh: the clock select, in Misc Output bits 2-3, SR0D (new) bit 0 and SR0E (old)
    bit 4 at once (the BIOS sets every VESA mode's clock here). */
 static void
@@ -383,8 +411,8 @@ tgui_out(uint16_t addr, uint8_t val, void *priv)
                         tgui->oldctrl2 = val;
                     else
                         tgui->newctrl2 = val;
-                    if (tgui->type == TGUI_9400CXI)
-                        svga_recalctimings(svga);
+                    tgui_clock_divider(tgui, 1);
+                    svga_recalctimings(svga);
                     break;
                 case 0xE:
                     if (tgui->oldmode) {
@@ -647,6 +675,7 @@ tgui_out(uint16_t addr, uint8_t val, void *priv)
 
         case 0x3DB:
             tgui->alt_clock = val;
+            tgui_clock_divider(tgui, 0);
             if (tgui->type == TGUI_9400CXI)
                 tgui_9400_clock_select(tgui, val);
             svga_recalctimings(svga);
@@ -913,11 +942,8 @@ tgui_recalctimings(svga_t *svga)
             svga->clock = (cpuclock * (double) (1ULL << 32)) / (((m + 8) * 14318180.0) / ((n + 2) * (1 << k)));
         }
 
-        /* 3DBh bit 5 does not halve the pixel clock with the 16-bit pixel bus. */
-        if ((svga->gdcreg[0xf] & 0x08) || ((tgui->alt_clock & 0x20) && !bus16))
-            svga->clock *= 2.0;
-        else if (svga->gdcreg[0xf] & 0x40)
-            svga->clock *= 3.0;
+        /* 3DBh's divider does not slow the pixels with the 16-bit pixel bus. */
+        svga->clock *= tgui_clock_div(tgui, !!(svga->gdcreg[0xf] & 0x08), bus16);
 
         /* svga->clock is per pixel; with the 16-bit bus a character clock is 16 of them. */
         if (bus16)
@@ -1492,15 +1518,12 @@ tgui_core_clock(svga_t *svga, int sel)
     } else
         hz = sel ? 28322000.0 : 25175000.0;
 
-    /* GR0F bit 3 (and 3DBh bit 5) divide the clock by two, bit 6 by three: the DAC takes a
+    /* GR0F bit 3 (and 3DBh bits 5-6) divide the clock by two, bit 6 by three: the DAC takes a
        pixel's bytes at the full rate (in 16 colours bit 3 widens the characters instead). With
        the 16-bit pixel bus in 256 colours (CR38 bit 0, the 96xx's 1280x1024) the DAC takes two
        pixels a clock instead, and 3DBh bit 5 halves only that clock: the BIOS's mode 107h comes
        out at 76 Hz, 81 kHz, not 38 Hz. */
-    if (((svga->gdcreg[0x0f] & 0x08) && !tgui_wide16(svga)) || ((tgui->alt_clock & 0x20) && !tgui_core_bus16(tgui)))
-        hz /= 2.0;
-    else if (svga->gdcreg[0x0f] & 0x40)
-        hz /= 3.0;
+    hz /= tgui_clock_div(tgui, (svga->gdcreg[0x0f] & 0x08) && !tgui_wide16(svga), tgui_core_bus16(tgui));
     return (hz > 0.0) ? hz : 25175000.0;
 }
 
@@ -1971,6 +1994,7 @@ tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui)
                         tgui->oldctrl2 = val;
                     else
                         tgui->newctrl2 = val;
+                    tgui_clock_divider(tgui, 1);
                     svga_recalctimings(svga);
                     return;
                 case 0x0e:
@@ -2125,6 +2149,7 @@ tgui_core_out(uint16_t addr, uint8_t val, tgui_t *tgui)
                 return;
             vgacore_catch_up(svga);
             tgui->alt_clock = val;
+            tgui_clock_divider(tgui, 0);
             if (tgui->type == TGUI_9400CXI)
                 tgui_9400_clock_select(tgui, val);
             svga_recalctimings(svga);

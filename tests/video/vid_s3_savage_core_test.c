@@ -29,6 +29,7 @@
 #include "../../src/video/vid_s3_savage.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 /* ---- Beige services ---------------------------------------------------- */
 
@@ -774,6 +775,7 @@ test_bios_modes(void)
 
         snprintf(what, sizeof(what), "%s x %d", t->name, bpp);
         BOTH(set_mode(t, 1, modes[i].cr67, off, 0));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         pll_for(t->hz, &m, &n, &r);
         compare_old(what, book_line(t->ht * 8, pll_hz(m, n, r)));

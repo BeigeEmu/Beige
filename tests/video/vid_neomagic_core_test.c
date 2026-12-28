@@ -19,6 +19,7 @@
 #include "../../src/video/vid_neomagic.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 
 
@@ -754,6 +755,16 @@ test_depths(void)
         const uint32_t start = 0x10000 + 0x123; /* 4-byte units, past CR0C/0D */
 
         BOTH(mode_640(depth));
+        {
+            const uint8_t dpms = sv->dpms; /* neither the panel nor a monitor is on here */
+
+            sv->dpms = 0;
+            WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
+            sv->dpms = dpms;
+            svga_recalctimings(sv);
+            run_frames(2); /* the monitor goes back to sleep, its screen black */
+            vgacore_invalidate(sv);
+        }
         run_frames(2);
         snprintf(what, sizeof(what), "640x480 depth %d", depth);
         compare_old(what);
