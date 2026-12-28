@@ -2023,7 +2023,7 @@ esp_pci_read(UNUSED(int func), int addr, int len, void *priv)
     switch (addr) {
         case 0x00:
             // esp_log("ESP PCI: Read DO line = %02x\n", dev->eeprom.out);
-            if (!dev->has_bios || dev->local) {
+            if (dev->local) { /* the DC-390 has its EEPROM with the BIOS off too */
                 esp_log("Local=%d.\n", dev->local);
                 return 0x22;
             } else {
