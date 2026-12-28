@@ -146,7 +146,7 @@ typedef struct {
 } nv3_gpu_row_t;
 
 _Static_assert(sizeof(nv3_gpu_state_t) == 29 * 4, "nv3_gpu_state_t layout");
-_Static_assert(sizeof(nv3_d3d_tri_t) == (3 + 3 * D3_AT_COUNT) * 4, "nv3_d3d_tri_t layout");
+_Static_assert(sizeof(nv3_d3d_tri_t) == (4 + 3 * D3_AT_COUNT) * 4, "nv3_d3d_tri_t layout");
 _Static_assert(D3_AT_COUNT == 9, "the kernel interpolates 9 attributes");
 
 /* Batches in flight (nv_gpu_vk_t.nslots): each has its own records, command buffer and fence

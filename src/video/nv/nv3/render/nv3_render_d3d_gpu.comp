@@ -65,6 +65,7 @@ struct state_t {
 
 struct tri_t {
     int   state;
+    int   cpersp; /* AT_A to AT_FOG are times q */
     float x0, y0;
     float c[9], dx[9], dy[9];
 };
@@ -426,7 +427,7 @@ byte_of(float c)
 void
 fill_pixel(int x, int y)
 {
-    uint v   = trisw[g_ti * 30u + 3u]; /* c[0]: after state, x0, y0 */
+    uint v   = trisw[g_ti * 31u + 4u]; /* c[0]: after state, cpersp, x0, y0 */
     int  cpp = S.fill;
 
     for (int j = 0; j < 4; j++) {
@@ -463,6 +464,12 @@ shade(int x, int y)
 
     for (int i = 0; i < 9; i++)
         at[i] = (T.c[i] + T.dx[i] * fx) + T.dy[i] * fy;
+    if (T.cpersp != 0) {
+        precise float cq = fdiv_cr(1.0, (at[AT_Q] > 0.0) ? at[AT_Q] : 1e-6);
+
+        for (int i = AT_A; i <= AT_FOG; i++)
+            at[i] = at[i] * cq;
+    }
 
     uint          color = (byte_of(at[AT_A]) << 24) | (byte_of(at[AT_R]) << 16) | (byte_of(at[AT_G]) << 8) | byte_of(at[AT_B]);
     precise float q     = at[AT_Q];
