@@ -1303,6 +1303,11 @@ main(int argc, char **argv)
 
         start_card(cards[i]);
         CHECK(ch->core == !vga_legacy_core, "which core");
+        if (ch->chip == CHIPS_65550) { /* a real one's revision, in the PCI registers and in XR04 */
+            out(0x3d6, 0x04);
+            CHECK(in(0x3d7) == 0x05, "XR04 %02x", in(0x3d7));
+            CHECK(ch->vlb || (chips_69000_pci_read(0, 0x08, 1, ch) == 0x05), "PCI revision %02x", chips_69000_pci_read(0, 0x08, 1, ch));
+        }
         DAC_PORTS_TEST(out, in, CHECK, 0);
         { /* the cursor's own eight colours, behind the same ports while XR80 bit 0 is set */
             const uint8_t xr80 = ch->ext_regs[0x80];

@@ -4237,10 +4237,10 @@ chips_69000_init(const device_t *info)
         chips->rev       = 0x00;
     } else if (chips->chip == CHIPS_65550) {
         /* External DRAM on a 32-bit bus, 1 or 2 MB, sized by the BIOS the same way.
-           The data sheet leaves the revision open ("??h"). */
+           Revision 05h: a real card's PCI listing. */
         vram_size        = device_get_config_int("memory") << 20;
         chips->device_id = 0x00e0;
-        chips->rev       = 0x00;
+        chips->rev       = 0x05;
         chips->vlb       = !!(info->local & CHIPS_LOCAL_VLB);
     } else if (chips->chip == CHIPS_69030) {
         vram_size        = 1 << 22; /* 4 MB embedded */
