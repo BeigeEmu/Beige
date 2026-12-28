@@ -1273,6 +1273,23 @@ chips_69000_do_rop_24bpp_patterned(uint32_t *dst, uint32_t pattern, uint32_t src
     *dst |= orig_dst;
 }
 
+static float chips_69000_getclock(int clock, void *priv);
+
+/* The 65550's BIOS here is a notebook's: it runs the panel's display engine (FR01 bit 1), whose own totals and
+   clock (FR23, FR33, FR03) every mode then has. The CRT's picture is shown; a frame of it lasts one of the panel's
+   (1344x806 at 63 MHz, 58 Hz). Given the dots of the CRT's frame, their clock; 0 without the panel. */
+static double
+chips_65550_panel_clock(const chips_69000_t *chips, double dots)
+{
+    const uint8_t *fr = chips->flat_panel_regs;
+    const int      h  = ((fr[0x23] | ((fr[0x26] & 0x0f) << 8)) + 5) << 3;
+    const int      v  = (fr[0x33] | ((fr[0x36] & 0x0f) << 8)) + 2;
+
+    if ((chips->chip != CHIPS_65550) || ((fr[0x01] & 0x03) != 0x02) || (h < 640) || (v < 200))
+        return 0.0;
+    return chips_69000_getclock((fr[0x03] >> 2) & 3, (void *) chips) * dots / ((double) h * (double) v);
+}
+
 void
 chips_69000_recalctimings(svga_t *svga)
 {
@@ -1409,6 +1426,14 @@ chips_69000_recalctimings(svga_t *svga)
         svga->render = svga_render_blank;
 
     chips_69000_update_overlay(chips);
+
+    {
+        const double dots = (double) (svga->htotal & 0x7fff) * svga->char_width * ((svga->seqregs[1] & 8) ? 2.0 : 1.0) * svga->vtotal;
+        const double hz   = chips_65550_panel_clock(chips, dots);
+
+        if (hz > 0.0)
+            svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
+    }
 }
 
 void
@@ -3841,6 +3866,12 @@ chips_core_timing(svga_t *svga)
                     c->vblank_start = h - 1;
             }
         }
+    }
+    {
+        const double hz = chips_65550_panel_clock(chips, (double) c->htotal * (c->dots * c->dot_div) * c->vtotal);
+
+        if (hz > 0.0)
+            svga->clock = (cpuclock * (double) (1ULL << 32)) / hz;
     }
     if (mode)
         c->line_compare = 0xffff; /* the VGA's split screen is not in the extended pipeline */

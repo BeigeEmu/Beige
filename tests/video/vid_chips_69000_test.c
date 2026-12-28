@@ -9,6 +9,7 @@
  * cuts, and the display: the extended timing, the start address' hand-over, every
  * pixel format, both cursors in every mode, the video window, the address wrap.
  */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1215,6 +1216,68 @@ test_io_map(void)
     IO_MISC(misc);
 }
 
+/* The 65550 with its BIOS's panel on: 1344x806 at 63 MHz, whatever the CRT's registers say. With the CRT on, their own
+   rate at the clock 3C2h chooses. */
+static double
+frame_hz(void)
+{
+    const vgacore_t *c = (vgacore_t *) sv->vgacore;
+    const double     t = c ? ((double) c->char_ticks * c->htotal * c->vtotal) :
+                             (sv->clock * sv->char_width * ((sv->seqregs[1] & 8) ? 2.0 : 1.0) * sv->htotal * sv->vtotal);
+
+    return cpuclock * 4294967296.0 / t;
+}
+
+static void
+test_panel_rate(void)
+{
+    static const struct {
+        uint8_t r0, r6, r7, s1;
+        double  dots;
+    } m[] = {
+        { 0x5f, 0x0b, 0x3e, 0x01, 800.0 * 525.0 },
+        { 0x7f, 0x72, 0xf0, 0x01, 1056.0 * 628.0 },
+        { 0x2d, 0xbf, 0x1f, 0x09, 800.0 * 449.0 },
+    };
+
+    if (ch->chip != CHIPS_65550)
+        return;
+    out(0x3c4, 0x01);
+    xr(0xc8, 0x09);
+    xr(0xc9, 0x03);
+    xr(0xcb, 0x11);
+    fr(0x03, 0x08);
+    fr(0x23, 0xa3);
+    fr(0x26, 0x00);
+    fr(0x33, 0x24);
+    fr(0x36, 0x03);
+    xr(0x09, 0x00);
+    xr(0x81, 0x00);
+    out(0x3c2, 0x23);
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        out(0x3d4, 0x11);
+        out(0x3d5, 0x00);
+        out(0x3d4, 0x00);
+        out(0x3d5, m[i].r0);
+        out(0x3d4, 0x06);
+        out(0x3d5, m[i].r6);
+        out(0x3d4, 0x07);
+        out(0x3d5, m[i].r7);
+        out(0x3c4, 0x01);
+        out(0x3c5, m[i].s1);
+        for (int panel = 0; panel < 2; panel++) {
+            const double want = panel ? (63000000.0 / (1344.0 * 806.0)) : (25175000.0 / m[i].dots);
+
+            fr(0x01, 1 + panel);
+            svga_recalctimings(sv);
+            CHECK(fabs((frame_hz() / want) - 1.0) < 0.001, "%s, CRT mode %u: %.2f Hz, not %.2f", panel ? "panel" : "CRT", i, frame_hz(), want);
+        }
+    }
+    fr(0x01, 0x01);
+    out(0x3c4, 0x01);
+    out(0x3c5, 0x01);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1267,6 +1330,7 @@ main(int argc, char **argv)
             test_vga();
         } else
             test_conv();
+        test_panel_rate();
         chips_69000_close(ch);
         if (failures != before)
             printf("card %04x: %d failed\n", cards[i], failures - before);
