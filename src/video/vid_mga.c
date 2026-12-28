@@ -713,6 +713,7 @@ typedef struct mystique_t {
         uint32_t warp_vertex[3 * 64];
         int        unlocked; /* lists end as soon as the host has drawn them */
         atomic_int draw_ns; /* what the chip still has to draw of the list, in its own time */
+        atomic_uint draw_pos; /* PRIMADDRESS at what it draws: mystique_g200_primaddress() */
 
         /* Threads that help draw triangles, each some bands of rows (mystique_g200_draw()). */
         struct {
@@ -1544,6 +1545,24 @@ mystique_update_irqs(mystique_t *mystique)
         pci_set_irq(mystique->pci_slot, PCI_INTA, &mystique->irq_state);
     else
         pci_clear_irq(mystique->pci_slot, PCI_INTA, &mystique->irq_state);
+}
+
+/* Beige: how far the G200 has come with the primary list, for the guest. The host reads a list
+   faster than the chip draws it, and a soft trap waits for the chip's time
+   (mystique_softrap_pending_timer()), so until then the position is that of what is being drawn.
+   Driver 5.55 keeps its lists in a ring with a trap at the end, whose interrupt goes back to the
+   start: told that the trap had been read, while the interrupt was still to come, it filled the
+   ring once more over lists not yet run, and then waited for ever for one of them (Turok's
+   Direct3D). The position never goes back: what the guest was told is kept in draw_pos. */
+static uint32_t
+mystique_g200_primaddress(mystique_t *mystique)
+{
+    const uint32_t pos = atomic_load(&mystique->dma.primaddress); /* before softrap_pending */
+
+    if (mystique->softrap_pending || (atomic_load(&mystique->g200.draw_ns) > 0))
+        return atomic_load(&mystique->g200.draw_pos);
+    atomic_store(&mystique->g200.draw_pos, pos);
+    return pos;
 }
 
 #define READ8(addr, var)                \
@@ -3154,7 +3173,11 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
             case REG_PRIMADDRESS + 1:
             case REG_PRIMADDRESS + 2:
             case REG_PRIMADDRESS + 3:
-                READ8(addr, mystique->dma.primaddress);
+                if (mystique->type == MGA_G200) {
+                    READ8(addr, mystique_g200_primaddress(mystique));
+                } else {
+                    READ8(addr, mystique->dma.primaddress);
+                }
                 break;
             case REG_PRIMEND:
             case REG_PRIMEND + 1:
@@ -3770,6 +3793,7 @@ mystique_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
                 mystique->dma.words_expected = 0;
             }
             mystique->dma.state = MGA_DMA_STATE_IDLE;
+            atomic_store(&mystique->g200.draw_pos, atomic_load(&mystique->dma.primaddress));
             thread_release_mutex(mystique->dma.lock);
             break;
 
@@ -3908,6 +3932,12 @@ mystique_ctrl_read_l(uint32_t addr, void *priv)
 
     if ((addr & 0x3fff) < 0x1c00)
         return mystique_iload_read_l(addr, priv);
+
+    /* Beige: in one go, as the list's reader moves it meanwhile. */
+    if ((((mystique_t *) priv)->type == MGA_G200) && ((addr & 0x3fff) == REG_PRIMADDRESS)) {
+        mystique_dma_poll((mystique_t *) priv);
+        return mystique_g200_primaddress((mystique_t *) priv);
+    }
 
     ret = mystique_ctrl_read_b(addr, priv);
     ret |= mystique_ctrl_read_b(addr + 1, priv) << 8;
@@ -4296,6 +4326,7 @@ mystique_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
                 mystique->endprdmasts_pending = 0;
                 mystique->status &= ~STATUS_ENDPRDMASTS;
 
+                atomic_store(&mystique->g200.draw_pos, atomic_load(&mystique->dma.primaddress));
                 mystique->dma.state     = MGA_DMA_STATE_PRI;
                 mystique->dma_poll_progress = mystique->dma_progress;
                 mystique->dma_poll_tsc      = tsc;
@@ -9166,6 +9197,7 @@ mystique_g200_draw(mystique_t *mystique, const g200_3d_vertex_t *v, int triangle
     }
     if (!mystique->g200.unlocked && (atomic_load(&mystique->g200.draw_ns) < 1000000000))
         atomic_fetch_add(&mystique->g200.draw_ns, (int) MIN(g200_3d_time(g, pixels, triangles), 100000000));
+    atomic_store(&mystique->g200.draw_pos, atomic_load(&mystique->dma.primaddress));
 }
 
 /* Vertex data for the WARP engine, however it came: three vertices are a triangle, unless
