@@ -3471,6 +3471,16 @@ test_g200_3d(void)
     mystique_softrap_pending_timer(card0);
     CHECK(card0->status & STATUS_ENDPRDMASTS, "a list ends too late");
 
+    /* With the speed unlocked it does not wait. */
+    card0->g200.unlocked = 1;
+    atomic_store(&card0->g200.draw_ns, 0);
+    draw3d(d, 48);
+    card0->status &= ~STATUS_ENDPRDMASTS;
+    card0->endprdmasts_pending = 1;
+    mystique_softrap_pending_timer(card0);
+    CHECK(card0->status & STATUS_ENDPRDMASTS, "an unlocked list waits");
+    card0->g200.unlocked = 0;
+
     /* A list the host's thread is late to read: the guest's reads of PRIMADDRESS wait for it,
        but only once a millisecond of the guest's time has passed, or 2000 reads. */
     {
