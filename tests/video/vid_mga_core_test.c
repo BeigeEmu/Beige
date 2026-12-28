@@ -11,6 +11,7 @@
  * width, height, line period and line count the core's must match; the picture is checked against
  * the memory as the chips lay it out.
  */
+#include <stddef.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>

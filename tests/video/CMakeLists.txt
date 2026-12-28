@@ -309,6 +309,18 @@ if(BUILD_TESTING)
         target_link_libraries(nv3_3d_snapshot_tests PRIVATE m)
         add_test(NAME NV3.SealedTextures COMMAND nv3_3d_snapshot_tests)
 
+        add_executable(nv3_3d_gpu_tests nv3_3d_gpu_test.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv3/render/nv3_render_d3d_gpu.c
+            ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
+        target_compile_definitions(nv3_3d_gpu_tests PRIVATE NV3_GPU_HAVE_VULKAN)
+        target_include_directories(nv3_3d_gpu_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_BINARY_DIR}/src/include
+            ${NV4_TEST_VK_INCLUDE_DIR}
+        )
+        target_link_libraries(nv3_3d_gpu_tests PRIVATE m)
+        add_test(NAME NV3.Gpu3D COMMAND nv3_3d_gpu_tests)
+
         add_executable(nv4_3d_gpu_tests nv4_3d_gpu_test.c
             ${PROJECT_SOURCE_DIR}/src/video/nv/nv4/subsystems/nv4_pgraph_3d_gpu.c
             ${PROJECT_SOURCE_DIR}/src/video/nv/nv_gpu_vk.c)
@@ -610,6 +622,37 @@ if(BUILD_TESTING)
     add_test(NAME ET4000W32 COMMAND et4000w32_tests)
     add_test(NAME ET4000W32.OldCore COMMAND et4000w32_tests legacy)
     set_tests_properties(ET4000W32 ET4000W32.OldCore PROPERTIES TIMEOUT 120)
+
+    # The width of 24-bit pictures on the old core, card by card.
+    add_executable(width24_tests
+        vid_width24_test.c
+        ../../src/video/vid_svga.c
+        ../../src/video/vid_svga_render.c
+        ../../src/video/vid_vga_core.c
+        ../../src/video/vid_vga_ksc5601.c
+        ../../src/video/vid_p9100.c
+        ../../src/video/ramdac/vid_ramdac_bt481.c
+        ../../src/video/ramdac/vid_ramdac_bt48x.c
+        ../../src/video/ramdac/vid_ramdac_ibm_rgb528.c
+        ../../src/video/ramdac/vid_ramdac_sc1148x.c
+        ../../src/video/ramdac/vid_ramdac_sc1502x.c
+        ../../src/video/ramdac/vid_ramdac_tkd8001.c
+        ../../src/video/clockgen/vid_clockgen_icd2061.c
+        ../../src/video/clockgen/vid_clockgen_ics2494.c
+    )
+    target_compile_definitions(width24_tests PRIVATE USE_XL24)
+    target_include_directories(width24_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(width24_tests PRIVATE m)
+    endif()
+    add_test(NAME Svga.Width24 COMMAND width24_tests)
+    add_test(NAME Svga.Width24.OldCore COMMAND width24_tests legacy)
+    set_tests_properties(Svga.Width24 Svga.Width24.OldCore PROPERTIES TIMEOUT 120)
 
     # The shared SVGA core against reference copies of itself.
     add_executable(svga_core_tests
@@ -1281,6 +1324,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME NV1.VgaCore COMMAND nv1_vga_core_tests)
     set_tests_properties(NV1.VgaCore PROPERTIES TIMEOUT 300)
+
+    # The NV1's DMA against the bus master bit of its PCI command (nv1_engine.c, nv1_audio.c).
+    add_executable(nv1_busmaster_tests nv1_busmaster_test.c)
+    target_include_directories(nv1_busmaster_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video/nv/nv1
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(nv1_busmaster_tests PRIVATE m)
+    endif()
+    add_test(NAME NV1.BusMaster COMMAND nv1_busmaster_tests)
 
     # The NV1's Saturn controller ports (nv1_saturn.c): the hat as the pad's directions.
     add_executable(nv1_saturn_tests nv1_saturn_test.c)

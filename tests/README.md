@@ -107,10 +107,12 @@ These are IR-generation checks, not generated-code execution tests.
 # MMU page translation
 
 Build `mmu_translation_tests` with `BUILD_TESTING=ON`, then run
-`ctest --test-dir build -R '^PagingModes/MmuTranslationTest\.' --output-on-failure`.
+`ctest --test-dir build -R 'MmuTranslationTest|CodePageStoreTest' --output-on-failure`.
 The tests link the production memory implementation and exercise ordinary and
 PAE page walks, accessed/dirty updates, missing entries, supervisor write
 protection, user permissions, large pages and preservation of prior aborts.
+`CodePageStoreTest` checks which stores to a page holding code mark it dirty: a
+changed value always, an unchanged one only while a block is being compiled.
 These are translation/state checks, not host-performance measurements.
 
 # Network packet buffering

@@ -42,6 +42,66 @@ static uint32_t dither_ref(uint32_t v, int x, int y, int green)
     return (v < 31) ? v + up[step] : v;
 }
 
+/* Colour, alpha (over black) and fog from full at the left to none at the
+   right of a quad whose 1/w goes from 1 to <qr>: each pixel has the value of its own place on
+   the surface, not of its place on the screen */
+static void test_perspective(void)
+{
+    static const float qr[3] = { 1.0f, 0.25f, 0.1f };
+    static uint8_t     vram[0x10000], changed[16];
+    static monitor_t   mon;
+    int                wrong = 0;
+
+    memset(&card, 0, sizeof(card));
+    card.nvbase.svga.vram        = vram;
+    card.nvbase.svga.vram_max    = sizeof(vram);
+    card.nvbase.svga.vram_mask   = sizeof(vram) - 1;
+    card.nvbase.svga.monitor     = &mon;
+    card.nvbase.svga.changedvram = changed;
+    card.pgraph.bpitch[0]        = 512;
+    card.pgraph.dst_canvas_max   = (64 << 16) | 256;
+    card.pgraph.prim.d3d.tex_mapped = true;
+    nv3_d3d_init(1, 0);
+    for (int what = 0; what < 3; what++)
+        for (int i = 0; i < 3; i++) {
+            nv3_d3d_vertex_t v[4] = { 0 };
+            nv3_grobj_t      obj  = { 0 };
+
+            obj.grobj_0            = 1u << NV3_PGRAPH_CTX_SWITCH_DST_BUFFER0_ENABLED;
+            card.pgraph.d3d_config = 0x01081150; /* A8R8G8B8, no culling, source alpha blending, colour always written */
+            card.pgraph.d3d_alpha  = 0x800;
+            memset(vram, 0, sizeof(vram));
+            for (int k = 0; k < 4; k++) {
+                int right = k & 1;
+
+                v[k].x     = right ? 200.0f : 0.0f;
+                v[k].y     = (k & 2) ? 32.0f : 0.0f;
+                v[k].z     = 0.5f;
+                v[k].rhw   = right ? qr[i] : 1.0f;
+                v[k].color = !right ? 0xffffffff : ((what == 0) ? 0xff000000 : ((what == 1) ? 0x00ffffff : 0xffffffff));
+                v[k].fog   = ((what == 2) && right) ? 255 : 0; /* the amount of fog, black here */
+            }
+            nv3_d3d_triangle(obj, &v[0], &v[1], &v[2]);
+            nv3_d3d_triangle(obj, &v[1], &v[3], &v[2]);
+            nv3_d3d_flush();
+            for (int x = 0; x < 200; x++) {
+                float t    = (float) x / 200.0f;
+                float want = 31.0f * (1.0f - t) / (1.0f - t + t * qr[i]);
+                int   got  = ((uint16_t *) vram)[16 * 256 + x] & 31;
+
+                if (fabsf((float) got - want) > ((what == 1) ? 3.2f : 2.1f)) { /* 5-bit colours, a 4-bit alpha */
+                    if (!wrong)
+                        fprintf(stderr, "perspective %d, right 1/w %.2f, x %d: %d of 31, expected %.1f\n", what, qr[i], x, got, want);
+                    wrong++;
+                }
+            }
+        }
+    nv3_d3d_close();
+    if (wrong)
+        fprintf(stderr, "%d values wrong\n", wrong);
+    CHECK(wrong == 0);
+}
+
 int main(void)
 {
     nv3_d3d_batch_t *b = calloc(1, sizeof(*b));
@@ -164,6 +224,7 @@ int main(void)
                 s.config = 0x60000000; /* source x destination, half intensity destination */
                 CHECK(nv3_d3d_blend(&s, 0xffffffff, (16 << 10) | (16 << 5) | 16, x, y) == ((15 << 10) | (15 << 5) | 15));
             }
+    test_perspective();
     puts("NV3 state reuse and texture mapping tests passed");
     return 0;
 }

@@ -1534,7 +1534,7 @@ oti087_recalctimings(svga_t *svga)
             else {
                 svga->render = svga_render_24bpp_highres;
                 svga->hdisp /= 3;
-                svga->dots_per_clock /= 3;
+                svga->clocks_per_dot = 3;
             }
             break;
         case 32:

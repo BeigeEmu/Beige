@@ -501,6 +501,55 @@ test_pitch(void)
     card_free();
 }
 
+/* Colour, highlight and fog from full at the left to none at the right of
+   a quad whose 1/w goes from 1 to <qr>: each pixel has the value of its
+   own place on the surface. Without perspective (blend bit 8 clear) the
+   colour goes in a straight line across the screen. */
+static void
+test_perspective(void)
+{
+    static const uint32_t blend[4] = { 1u << 8, (1u << 8) | (1u << 12), (1u << 8) | (1u << 16), 0 };
+    static const float    qr[3]    = { 1.0f, 0.25f, 0.1f };
+    const int             w        = 200;
+
+    for (int what = 0; what < 4; what++)
+        for (int i = 0; i < 3; i++) {
+            int bad = 0;
+
+            card_new();
+            surfaces(0, 0, 0, 1024, 0);
+            dx5_state(0);
+            mthd(0x310, blend[what]);
+            mthd(0x318, 0); /* the fog's colour: black */
+            for (int k = 0; k < 4; k++) {
+                int      right = (k == 1) || (k == 2);
+                uint32_t full  = right ? 0xff000000 : 0xffffffff;
+
+                vertex(k, right ? (float) w : 0.0f, (k >= 2) ? 32.0f : 0.0f, 0.5f,
+                       (what == 1) ? 0xff000000 : ((what == 2) ? 0xffffffff : full));
+                mthd(0x40c + k * 0x20, fbits(right ? qr[i] : 1.0f));
+                mthd(0x414 + k * 0x20, (what == 1) ? full : (((what == 2) && right) ? 0 : 0xff000000));
+            }
+            mthd(0x600, 0x320210);
+            nv4_3d_flush(nv4);
+            for (int x = 0; x < w; x++) {
+                float t    = (float) x / (float) w;
+                float q    = (what == 3) ? 1.0f : qr[i];
+                float want = 255.0f * (1.0f - t) / (1.0f - t + t * q);
+                int   got  = (int) (rd32(COL_BASE + 16 * 1024 + x * 4) & 0xff);
+
+                if (fabsf((float) got - want) > 2.0f) {
+                    if (bad++ == 0)
+                        fprintf(stderr, "  perspective %d, right 1/w %.2f, x %d: %d, expected %.0f\n", what, qr[i], x, got, want);
+                }
+            }
+            if (bad)
+                fprintf(stderr, "  perspective %d, right 1/w %.2f: %d of %d pixels wrong\n", what, qr[i], bad, w);
+            CHECK(bad == 0);
+            card_free();
+        }
+}
+
 /* With rows shaded apart (as with threads or the GPU), a swizzled state
    takes no row regions and makes its batch serial, and the batch is cut
    where the target switches between the two layouts. */
@@ -711,6 +760,7 @@ main(void)
     test_wide_clipped();
     test_depth();
     test_pitch();
+    test_perspective();
     test_batch_split();
     test_adjacent_depth();
     test_notify_batch();

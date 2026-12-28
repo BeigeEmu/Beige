@@ -929,7 +929,9 @@ pci_write(uint16_t port, uint8_t val, UNUSED(void *priv))
             break;
         case 0xcf9:
             if (pci_flags & FLAG_TRC_CONTROLS_CPURST)
-                cpu_cpurst_on_sr = !(val & 0x10);
+                /* What a keyboard reset drives. D4 = 1 is INIT on the SiS 501, 551x
+                   and 5571, and CPURST on the 5581/5582 and 5597/5598. */
+                cpu_cpurst_on_sr = (pci_flags & FLAG_TRC_D4_CPURST) ? !!(val & 0x10) : !(val & 0x10);
 
             /* The SiS 5581/5582 and 5597/5598 have no D1: 11 written to D[3:2] is
                their software reset, and it needs no edge. The ASUS SP97-XV's
