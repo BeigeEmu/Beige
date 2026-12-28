@@ -143,3 +143,62 @@ TEST_P(MmuTranslationTest, PriorAbortDoesNotWalkOrOverwriteFaultState)
 }
 
 INSTANTIATE_TEST_SUITE_P(PagingModes, MmuTranslationTest, testing::Bool());
+
+/* The dispatcher enters a compiled block without looking again when none of its
+   bytes is marked dirty. */
+class CodePageStoreTest : public testing::Test {
+protected:
+    alignas(8) std::array<uint8_t, 0x1000> bytes{};
+    std::array<uint64_t, 64> byte_dirty{};
+    std::array<uint64_t, 64> byte_present{};
+    page_t page{};
+
+    void SetUp() override
+    {
+        cpu_state = {};
+        page.mem                    = bytes.data();
+        page.byte_dirty_mask        = byte_dirty.data();
+        page.byte_code_present_mask = byte_present.data();
+        bytes[0x48] = 0xcd; /* INT 16h, its number at 49h */
+        bytes[0x49] = 0x16;
+    }
+};
+
+TEST_F(CodePageStoreTest, UnchangedValueLeavesCodeClean)
+{
+    mem_write_ramb_page(0x49, 0x16, &page);
+    mem_write_ramw_page(0x48, 0x16cd, &page);
+    mem_write_raml_page(0x48, 0x000016cd, &page);
+    EXPECT_EQ(page.dirty_mask, 0u);
+    EXPECT_EQ(byte_dirty[1], 0u);
+}
+
+TEST_F(CodePageStoreTest, ChangedValueMarksCode)
+{
+    mem_write_ramb_page(0x49, 0x10, &page);
+    EXPECT_EQ(bytes[0x49], 0x10);
+    EXPECT_NE(page.dirty_mask, 0u);
+    EXPECT_EQ(byte_dirty[1], 0x200u);
+}
+
+/* A block that writes the number of its own INT n, run with the same number a
+   few times and then with another one: the compile pass must leave it marked,
+   or the last run finds it clean and takes the old INT. */
+TEST_F(CodePageStoreTest, UnchangedValueMarksCodeWhileCompiling)
+{
+    codegen_in_recompile = 1;
+    mem_write_ramb_page(0x49, 0x16, &page);
+    EXPECT_NE(page.dirty_mask, 0u);
+    EXPECT_EQ(byte_dirty[1], 0x200u);
+
+    page.dirty_mask = byte_dirty[1] = 0;
+    mem_write_ramw_page(0x48, 0x16cd, &page);
+    EXPECT_NE(page.dirty_mask, 0u);
+    EXPECT_EQ(byte_dirty[1], 0x300u);
+
+    page.dirty_mask = byte_dirty[1] = 0;
+    mem_write_raml_page(0x48, 0x000016cd, &page);
+    EXPECT_NE(page.dirty_mask, 0u);
+    EXPECT_EQ(byte_dirty[1], 0xf00u);
+    codegen_in_recompile = 0;
+}

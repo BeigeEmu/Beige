@@ -5,6 +5,7 @@
  *          What the setup does was read from the logs of Matrox's Windows 9x drivers 4.33 and
  *          5.55 (BEIGE_MGA_WARP_LOG) and from what the programs write to the drawing engine.
  */
+#include <stddef.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>

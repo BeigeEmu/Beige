@@ -307,4 +307,12 @@ extern void     nv1_raise(nv1_t *nv1, uint32_t intr_reg, uint32_t bits);
 extern uint32_t nv1_ramin_to_vram(const nv1_t *nv1, uint32_t addr);
 extern uint64_t nv1_ptimer_ns(nv1_t *nv1);
 
+/* BUS_MASTER in the NV function's PCI command: without it the chip generates
+   no PCI accesses, so none of its DMA objects can be read or written. */
+static inline int
+nv1_bus_master(const nv1_t *nv1)
+{
+    return (nv1->command[1] & 0x04) != 0;
+}
+
 #endif

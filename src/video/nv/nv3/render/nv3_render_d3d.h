@@ -71,6 +71,7 @@ typedef struct {
 
 typedef struct {
     int   state;
+    int   cpersp; /* D3_AT_A to D3_AT_FOG are times q, as u and v (nv3_d3d_colours_persp) */
     float x0, y0; /* vertex a: the planes' origin */
     float c[D3_AT_COUNT], dx[D3_AT_COUNT], dy[D3_AT_COUNT];
 } nv3_d3d_tri_t;

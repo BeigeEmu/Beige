@@ -299,6 +299,10 @@ tvga_recalctimings(svga_t *svga)
     if (svga->bpp == 24)
         svga->hdisp = (svga->crtc[1] + 1) * 8;
 
+    /* Modes 6Bh (8900D) and 70h (9000): a line total below the display's end, see tvga_core_timing. */
+    if (svga->htotal <= svga->crtc[1])
+        svga->htotal += 256;
+
     if ((svga->crtc[0x1e] & 0xA0) == 0xA0)
         svga->memaddr_latch |= 0x10000;
     if ((svga->crtc[0x27] & 0x01) == 0x01)
@@ -410,6 +414,10 @@ tvga_recalctimings(svga_t *svga)
                 break;
         }
         svga->lowres = 0;
+    } else if ((tvga->card_id == TVGA8900CLD_ID) && svga->lowres && (svga->bpp > 8)) {
+        /* The 320x200 modes 6Bh, 7Eh and 7Fh, without paging: a byte lasts two clocks,
+           and the lowres renderers show each pixel twice. */
+        svga->hdisp /= (svga->bpp == 24) ? 3 : 2;
     }
 }
 

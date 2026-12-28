@@ -1194,6 +1194,60 @@ test_nv10_perspective(void)
     }
 }
 
+/* The TNT's two triangle classes: colours, highlights and fog under
+   perspective, as test_nv10_perspective has them for the GeForce */
+static void
+test_perspective(void)
+{
+    static const float q[6][3] = { { 1.0f, 0.1f, 0.4f },  { 0.02f, 3.0f, 0.7f }, { 0.5f, 0.5f, 0.5f },
+                                   { 0.0f, 1.0f, 0.3f }, { 1e-6f, 1e-3f, 1.0f }, { 40.0f, 7.0f, 0.9f } };
+
+    for (int cls = 0x54; cls <= 0x55; cls++) {
+        int      dx6 = cls == 0x55;
+        uint32_t vt  = 0x400, size = dx6 ? 0x28 : 0x20;
+
+        fill_vram();
+        surfaces(0, 0, 0, 256, 0);
+        for (int i = 0; i < 24; i++) {
+            uint32_t bl = (1u << 8) | ((i & 1) << 12) | (((i >> 1) & 1) << 16);
+
+            if (dx6) {
+                CHECK(nv4_pgraph_3d_method(nv4, 0, cls, 0x308, 0) == NV4_GR_OK);
+                CHECK(nv4_pgraph_3d_method(nv4, 0, cls, 0x30c, 0) == NV4_GR_OK);
+                CHECK(nv4_pgraph_3d_method(nv4, 0, cls, 0x338, bl) == NV4_GR_OK);
+                CHECK(nv4_pgraph_3d_method(nv4, 0, cls, 0x33c, 0xfu << 26) == NV4_GR_OK);
+            } else {
+                mthd(0x308, 0);
+                mthd(0x310, bl);
+                mthd(0x314, 0);
+                mthd(0x318, 0x30a0e0);
+            }
+            for (int k = 0; k < 3; k++) {
+                uint32_t v[6];
+
+                v[0] = fbits((float) ((i * 9 + (k == 1) * 60 + (k == 2) * 20) % 63) + 0.3f);
+                v[1] = fbits((float) (i / 2 + (k == 2) * 19) + 0.6f);
+                v[2] = fbits(0.5f);
+                v[3] = fbits(q[i % 6][k]);
+                v[4] = 0x9e3779b9u * (uint32_t) (i * 3 + k + 1);
+                v[5] = 0x7f4a7c15u * (uint32_t) (i * 3 + k + 5);
+                for (int n = 0; n < 6; n++)
+                    CHECK(nv4_pgraph_3d_method(nv4, 0, cls, vt + (uint32_t) k * size + (uint32_t) n * 4, v[n]) == NV4_GR_OK);
+            }
+            CHECK(nv4_pgraph_3d_method(nv4, 0, cls, dx6 ? 0x540 : 0x600, 0x210) == NV4_GR_OK);
+        }
+        if (cls == 0x54) { /* some of them must take the divided path */
+            int n = 0;
+
+            for (int i = 0; i < nv4->batch3d->ntris; i++)
+                n += nv4->batch3d->tris[i].cpersp;
+            CHECK(n > 0);
+        }
+        nv4_3d_flush(nv4);
+        check_gpu(1, dx6 ? "DX6 colours under perspective" : "DX5 colours under perspective");
+    }
+}
+
 static void
 test_nv10(void)
 {
@@ -1229,6 +1283,7 @@ main(void)
     test_texture_cache();
     test_min_filters();
     test_mask_modes();
+    test_perspective();
     test_deferred_gpu_copy(0);
     test_nv10();
     card_free();

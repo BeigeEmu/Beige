@@ -22,7 +22,7 @@ for src in win/*.c; do
     libs="-luser32 -lgdi32 -lkernel32 -ladvapi32 -lshell32"
     sub=-mwindows
     case $exe in
-        DDCHK.EXE|D3DCHK.EXE) libs="-ldxguid $libs" ;;
+        DDCHK.EXE|D3DCHK.EXE|SLANT.EXE) libs="-ldxguid $libs" ;;
         DEPTH.EXE|CTRUN.EXE) sub=-mconsole ;; # RUNALL.BAT's helpers: command.com waits for them
     esac
     wsl_ i686-w64-mingw32-gcc -Os -s -march=i586 -ffreestanding -fno-builtin -fno-stack-protector \

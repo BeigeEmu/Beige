@@ -183,13 +183,14 @@ ri_wr(nv1_t *nv1, uint32_t addr, uint32_t val)
 #define OWW(inst, off, v)  ri_wr(nv1, ((inst) << 4) + (off), (v))
 
 /* A DMA object as PDMA reads it (rnndb nv1_pdma): FLAGS (11:0 the offset
-   into the first page, bit 16 present), LIMIT, then a word per page. */
+   into the first page, bit 16 present), LIMIT, then a word per page. Out of
+   reach while BUS_MASTER in the PCI command is clear. */
 static int
 au_dma_xlat(nv1_t *nv1, uint32_t inst, uint32_t off, uint32_t *phys)
 {
     uint32_t base  = (inst & 0xffff) << 4;
     uint32_t flags = ri_rd(nv1, base);
-    if (!(flags & 0x10000) || off > ri_rd(nv1, base + 4))
+    if (!nv1_bus_master(nv1) || !(flags & 0x10000) || off > ri_rd(nv1, base + 4))
         return 0;
     off += flags & 0xfff;
     uint32_t pte = ri_rd(nv1, base + 8 + (off >> 12) * 4);

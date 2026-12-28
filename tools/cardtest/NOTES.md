@@ -11,6 +11,9 @@ Living notes for the CARDTEST CD.
   `vgachk.asm`, `vbechk.asm`.
 - `win/` freestanding Win32 C (no CRT, `-march=i586`, DirectDraw/OpenGL loaded at run time):
   `ct.h` (log, BMP, grading), `gdichk.c`, `ddchk.c`, `d3dchk.c`, `glchk.c`, `autogui.c` (AUTOGUI below).
+  `slant.c` (SLANT.EXE, run by hand): a wall going away to the right with colour, alpha, highlight or fog from
+  full to none across it, in Direct3D and OpenGL; its log compares each row with the exact values, with and
+  without perspective, because the software renderers it draws beside the card aren't exact either.
 - `cd/` files copied to the CD root (README.TXT, RUNDOS.BAT, RUNWIN.BAT, CARDTEST.TAG).
 - `third.sh` copies the owner's local benchmarks into `THIRD/` and forces CRLF on the root text files.
 - `build.sh` builds everything into `out/CD` and `out/CARDTEST.ISO`; `--tools-only` skips the ISO.
