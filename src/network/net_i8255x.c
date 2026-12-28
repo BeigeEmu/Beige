@@ -428,16 +428,17 @@ static const e100_device_info_t eepro100_devices[] = {
         /* Beige: the ICH2's integrated LAN controller (B1:D8:F0 behind its
            hub bridge, with an 82562ET/EM PHY): an 82559-compatible MAC,
            8086:2449 (ICH2 datasheet 290687-002, Table 7-1), revision 03h
-           on the B2-B5 steppings (specification update 298242, Table 1);
-           its subsystem IDs 0000h with EEPROM word Ah bits 15:14 = 11b
-           (Table 7-2). */
+           on the B2-B5 steppings (specification update 298242, Table 1).
+           The subsystem IDs come from the board's EEPROM (Table 7-2): Intel's
+           own for an on-board 82562ET (PRO/100 VE Network Connection), one
+           of those its Windows 9x drivers look for. */
         .name = "ich2_lan",
         .desc = "Intel 82801BA (ICH2) LAN Controller",
         .device = i82559C,
         .device_id = 0x2449,
         .revision = 0x03,
-        .subsystem_vendor_id = 0x0000,
-        .subsystem_id = 0x0000,
+        .subsystem_vendor_id = 0x8086,
+        .subsystem_id = 0x3013,
         .stats_size = 80,
         .has_extended_tcb_support = true,
         .power_management = true,
@@ -748,11 +749,13 @@ nic_eeprom_init(eepro100_t *s)
     eeprom_contents[EEPROM_PHY_ID] = s->info->ich2 ? 1 : 0x0701; /* Beige: the ICH2 has an 82562ET */
     /* Beige: word Ah: a valid EEPROM, with the 1229h device ID (bit 7), whose
        words Bh and Ch give the subsystem IDs, and Wake on LAN mode (bit 5),
-       which drivers look for before they offer it. The ICH2's is blank, and
-       the ER parts have no Wake on LAN. */
-    if (s->info->power_management && !s->info->ich2) {
-        eeprom_contents[0x0a] = EEPROM_ID_VALID | EEPROM_ID_ALT;
-        if ((s->device != i82559ER) && (s->device != i82551ER))
+       which drivers look for before they offer it. The ER parts have no Wake
+       on LAN; the ICH2's keeps its own device ID, so only the signature. */
+    if (s->info->power_management) {
+        eeprom_contents[0x0a] = EEPROM_ID_VALID;
+        if (!s->info->ich2)
+            eeprom_contents[0x0a] |= EEPROM_ID_ALT;
+        if (!s->info->ich2 && (s->device != i82559ER) && (s->device != i82551ER))
             eeprom_contents[0x0a] |= EEPROM_ID_WOL;
         eeprom_contents[0x0b] = s->info->subsystem_id;
         eeprom_contents[0x0c] = s->info->subsystem_vendor_id;
