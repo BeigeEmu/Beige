@@ -54,6 +54,8 @@ long long pci_add_card(void) { return 0; }
 long long pci_irq(void) { return 0; }
 long long pci_set_irq_routing(void) { return 0; }
 long long picint_common(void) { return 0; }
+int (*pcpci_route_hook)(void *priv, unsigned char ch);
+void *pcpci_route_priv;
 char port_92_pci_device[512];
 char sff8038i_device[512];
 long long sff_bus_master_handler(void) { return 0; }

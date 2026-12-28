@@ -2937,7 +2937,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     FFBFh; bit-exact against the host, 227 forms, `Test-Programs\new-devices\pentium4\sse2-test`). Intel 845 SDR
     (`intel_i845.c`, 82845 MCH: PAM 90h-96h, SMRAM 9Dh/ESMRAMC 9Eh with high SMRAM at FEDA0000h, aperture
     APSIZE/ATTBASE, AGP bridge 8086:1A31) with the ICH2 on the ASUS P4B (`p4b`, BIOS 1013 Beta 004, W83627HF +
-    AS99127F, ALC100 for its ALC201A; `machine_at_ich2_common_init()` serves it and the 815EP boards). The 845
+    AS99127F, ALC100 for its ALC201A; `machine_at_ich2_common_init()` serves it and the 815EP boards). The QDI
+    PlatiniX 2I (`p6i845p2i`, 2026-12-28, BIOS V2.0SLCP or V1.1SLCP; no I/O APIC, as its BIOS has no table for one) adds
+    an ISA slot behind an ITE IT8888F (`ite_it8888.c`, bus 2 device 6: configuration registers only, ISA cycles reach the
+    cards as on every board). ICH2 D3h bit 0 (HIDE_ISA) hides that device: `it8888_set_hidden_hook()`. Its SB-Link header
+    is `MACHINE_SBLINK`, and on ICH chipsets a PC/PCI request arrives only on a channel that 90h/91h give to PC/PCI and
+    whose REQ/GNT pair is not a GPIO (`pcpci_channel_is_routed()` in `ddma.c`; true where no chipset sets the hook).
+    V1.1 skips a DIMM whose SPD offers more than CAS 3 (`spd.c`), and both BIOSes read a Willamette's ratio from MSR 2Ah
+    bits 11:8. Tests: ITE.IT8888, Intel810.ICH, Sound.ds1_src; `Reports\Boards and chipsets\QDI PlatiniX 2I 2026-12-28.md`. The 845
     takes 64 Mbit and larger SDRAM only (POST EEh otherwise): `spd_register_ex()` gives it 128 MB modules up, and
     (2026-12-11, branch `p4b-ram`) real row geometries past 128 MB a row (`max_row_bits` 13: 256 MB rows 13 x 10, 512 MB
     13 x 11, as its table 14) and 1 GB modules, so the P4B takes its manual's 3 GB. The generic SPD kept 9 column bits
