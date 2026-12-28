@@ -56,6 +56,7 @@
     X(void, glStencilOp, (GLenum, GLenum, GLenum))                                                 \
     X(void, glClearStencil, (GLint))                                                               \
     X(void, glLineWidth, (GLfloat))                                                                \
+    X(void, glLineStipple, (GLint, GLushort))                                                      \
     X(void, glPointSize, (GLfloat))                                                                \
     X(void, glLogicOp, (GLenum))                                                                   \
     X(void, glColorMask, (GLboolean, GLboolean, GLboolean, GLboolean))                             \
@@ -151,6 +152,9 @@ reset_state(void)
     p_glDisable(GL_STENCIL_TEST);
     p_glDisable(GL_LOGIC_OP);
     p_glDisable(GL_CULL_FACE);
+    p_glDisable(GL_LINE_SMOOTH);
+    p_glDisable(GL_LINE_STIPPLE);
+    p_glLineWidth(1);
     p_glShadeModel(GL_SMOOTH);
     p_glDepthFunc(GL_LESS);
     p_glColorMask(1, 1, 1, 1);
@@ -409,6 +413,155 @@ g_lines(const char **why)
     return 1;
 }
 
+/* Lines to 48 points on a square round (cx, cy), of two colours each. */
+static void
+star(float cx, float cy, float rad, float z0, float z1, BYTE a0, BYTE a1)
+{
+    int i;
+
+    p_glBegin(GL_LINES);
+    for (i = 0; i < 48; i++) {
+        const float t = (float) (i % 12) * rad / 6 - rad;
+
+        p_glColor4ub(255, 32, 0, a0);
+        p_glVertex3f(cx, cy, z0);
+        p_glColor4ub(0, 32, 255, a1);
+        p_glVertex3f(cx + (i < 12 ? rad : i < 24 ? -t : i < 36 ? -rad : t), cy + (i < 12 ? t : i < 24 ? rad : i < 36 ? -t : -rad), z1);
+    }
+    p_glEnd();
+}
+
+static int
+g_lineshade(const char **why)
+{
+    star(128.5f, 128.5f, 120, 0, 0, 255, 255);
+    return 1;
+}
+
+/* Strips, loops, and lines of no and of one pixel's length */
+static int
+g_linestrip(const char **why)
+{
+    int i;
+
+    p_glBegin(GL_LINE_STRIP);
+    for (i = 0; i < 32; i++) {
+        p_glColor4ub((GLubyte) (i * 8), 255, (GLubyte) (255 - i * 8), 255);
+        p_glVertex3f(8.5f + i * 7, (i & 1) ? 20.5f + i : 100.5f - i, 0);
+    }
+    p_glEnd();
+    for (i = 0; i < 10; i++) {
+        p_glColor4ub(255, (GLubyte) (i * 25), 64, 255);
+        p_glBegin(GL_LINE_LOOP);
+        p_glVertex3f(20.5f + i * 5, 120.5f + i * 5, 0);
+        p_glVertex3f(236.5f - i * 5, 130.5f + i * 5, 0);
+        p_glVertex3f(200.5f - i * 5, 246.5f - i * 5, 0);
+        p_glVertex3f(40.5f + i * 5, 236.5f - i * 5, 0);
+        p_glEnd();
+    }
+    p_glBegin(GL_LINES);
+    for (i = 0; i < 20; i++) {
+        p_glVertex3f(10.5f + i * 12, 4.5f, 0);
+        p_glVertex3f(10.5f + i * 12 + (i % 3), 4.5f + (i % 4), 0);
+    }
+    p_glEnd();
+    return 1;
+}
+
+static int
+g_linedepth(const char **why)
+{
+    p_glEnable(GL_DEPTH_TEST);
+    p_glDepthFunc(GL_LESS);
+    quad(60, 60, 200, 200, 0, 0xff404040, 0, 0, 0, 0);
+    star(128.5f, 128.5f, 120, 0.9f, -0.9f, 255, 255);
+    star(100.5f, 140.5f, 80, -0.9f, 0.9f, 255, 255);
+    return 1;
+}
+
+static int
+g_lineblend(const char **why)
+{
+    quad(0, 0, 256, 128, 0, 0xff30c030, 0, 0, 0, 0);
+    p_glEnable(GL_BLEND);
+    p_glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    star(128.5f, 128.5f, 120, 0, 0, 255, 0);
+    return 1;
+}
+
+static int
+g_linefog(const char **why)
+{
+    static const GLfloat fc[4] = { 0.1f, 0.9f, 0.3f, 1 };
+    int                  i;
+
+    p_glEnable(GL_FOG);
+    p_glFogi(GL_FOG_MODE, GL_LINEAR);
+    p_glFogf(GL_FOG_START, 1);
+    p_glFogf(GL_FOG_END, 20);
+    p_glFogfv(GL_FOG_COLOR, fc);
+    p_glMatrixMode(GL_PROJECTION);
+    p_glLoadIdentity();
+    p_glFrustum(-1, 1, -1, 1, 1, 50);
+    p_glMatrixMode(GL_MODELVIEW);
+    p_glLoadIdentity();
+    p_glColor4ub(255, 80, 40, 255);
+    p_glBegin(GL_LINES);
+    for (i = -10; i <= 10; i++) {
+        p_glVertex3f((float) i * 0.6f, -1, -1.2f);
+        p_glVertex3f((float) i * 0.6f, -1, -19);
+        p_glVertex3f((float) i * 0.6f, 1, -1.2f);
+        p_glVertex3f((float) i * 2, 1, -19);
+    }
+    p_glEnd();
+    return 1;
+}
+
+static int
+g_linesmooth(const char **why)
+{
+    quad(0, 128, 256, 256, 0, 0xff30c030, 0, 0, 0, 0);
+    p_glEnable(GL_LINE_SMOOTH);
+    p_glEnable(GL_BLEND);
+    p_glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    star(128.5f, 128.5f, 120, 0, 0, 255, 255);
+    return 1;
+}
+
+static int
+g_linesmstrip(const char **why)
+{
+    int i;
+
+    p_glEnable(GL_LINE_SMOOTH);
+    p_glEnable(GL_BLEND);
+    p_glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    p_glBegin(GL_LINE_STRIP);
+    for (i = 0; i < 80; i++) {
+        p_glColor4ub((GLubyte) (i * 3), 255, (GLubyte) (255 - i * 3), 255);
+        p_glVertex3f(8.5f + i * 3, (i & 1) ? 20.5f + i : 220.5f - i, 0);
+    }
+    p_glEnd();
+    return 1;
+}
+
+static int
+g_linewide(const char **why)
+{
+    p_glLineWidth(5);
+    star(128.5f, 128.5f, 110, 0, 0, 255, 255);
+    return 1;
+}
+
+static int
+g_linestipple(const char **why)
+{
+    p_glEnable(GL_LINE_STIPPLE);
+    p_glLineStipple(2, 0x0f35);
+    star(128.5f, 128.5f, 120, 0, 0, 255, 255);
+    return 1;
+}
+
 static int
 g_stencil(const char **why)
 {
@@ -486,6 +639,11 @@ static const struct {
     { "PERSP", g_persp, 40, 2, 10, 50 },        { "ALPHATST", g_alphatest, 24, 1, 5, 30 },
     { "FOG", g_fog, 40, 2, 10, 50 },            { "MIPMAP", g_mipmap, 40, 2, 20, 100 },
     { "TRILIN", g_trilinear, 48, 2, 20, 100 },  { "TEXWRAP", g_texwrap, 24, 1, 5, 30 },
+    { "LINESHAD", g_lineshade, 24, 1, 10, 50 }, { "LINESTRP", g_linestrip, 24, 1, 10, 50 },
+    { "LINEZ", g_linedepth, 24, 1, 10, 50 },    { "LINEBLND", g_lineblend, 24, 1, 10, 50 },
+    { "LINEFOG", g_linefog, 40, 1, 10, 50 },    { "LINESMTH", g_linesmooth, 64, 1, 20, 100 },
+    { "LINESMST", g_linesmstrip, 64, 1, 20, 100 }, { "LINEWIDE", g_linewide, 24, 1, 10, 50 },
+    { "LINESTIP", g_linestipple, 24, 1, 10, 50 },
     { "TEXENV", g_texenv, 24, 1, 5, 30 },       { "STENCIL", g_stencil, 24, 1, 5, 30 },
     /* last: a 48-byte RGB upload with 1-byte row alignment */
     { "TEXSMPL", g_texsimple, 16, 1, 5, 30 },
@@ -681,6 +839,15 @@ entry(void)
         BitBlt(wdc, TW + 8, 0, TW, TH, mdc, 0, 0, SRCCOPY);
         ct_grade_r(cases[i].name, store[i], buf_r, TW, TH, cases[i].tol, cases[i].radius, cases[i].warn,
                    cases[i].fail, "");
+        /* The other way round too: a line that is missing passes the first check, as the
+           reference has background within the slack. */
+        if (!memcmp(cases[i].name, "LINE", 4)) {
+            char name[16];
+
+            wsprintfA(name, "%s-M", cases[i].name);
+            ct_grade_r(name, buf_r, store[i], TW, TH, cases[i].tol, cases[i].radius, cases[i].warn, cases[i].fail,
+                       "(missing pixels)");
+        }
         ct_pump(quick ? 50 : 400);
     }
 done:

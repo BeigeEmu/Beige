@@ -978,6 +978,7 @@ extern int             machine_at_acerv10_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  win471t_device;
 extern const device_t  p4b_device;
+extern const device_t  p6i845p2i_device;
 extern const device_t  cusl2c_device;
 extern const device_t  cuv4xls_device;
 extern const device_t  p3v4x_device;
@@ -1863,6 +1864,7 @@ extern int             machine_at_cuv4xls_init(const machine_t *);
 extern void            machine_asus_jen(void *hwm, void *clock, int flags);
 extern int             machine_at_cusl2c_init(const machine_t *);
 extern int             machine_at_p4b_init(const machine_t *);
+extern int             machine_at_p6i845p2i_init(const machine_t *);
 extern int             machine_at_j815epda_init(const machine_t *);
 extern int             machine_at_6a815epq_init(const machine_t *);
 #ifdef EMU_DEVICE_H

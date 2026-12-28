@@ -626,6 +626,7 @@ static const machine_bios_vendor_t machine_bios_vendors[] = {
     { "ms6318",              { "Award" } },
     { "m790mr",              { "AMI" } },
     { "p4b",                 { "Award" } },
+    { "p6i845p2i",           { "Award" } },
     { "vpc2007",             { "AMI" } },
 };
 

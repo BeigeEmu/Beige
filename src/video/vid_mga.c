@@ -39,6 +39,7 @@
 #include <beige/vid_svga.h>
 #include <beige/vid_vga_core.h>
 #include <beige/vid_mga_gpu.h>
+#include <beige/vid_mga_g200_3d.h> /* Beige: the G200's 3D pixels and triangle setup */
 #include <beige/vid_tv.h>
 #include <beige/vid_mga_rrg.h> /* Beige: VIN port, CODEC interface, Rainbow Runner G */
 #include <beige/vid_svga_render.h>
@@ -165,6 +166,12 @@
 #define REG_CACHEFLUSH   0x1fff
 
 /*Mystique only*/
+#define REG_TEXTRANSHIGH 0x2c38 /* Beige: G200, as the five below */
+#define REG_TEXCTL2      0x2c3c
+#define REG_TEXBORDERCOL 0x2c5c
+#define REG_SPECRSTART   0x2c80 /* ... to SPECBYINC, 2CA0h */
+#define REG_TEXORG1      0x2ca4 /* ... to TEXORG4, 2CB0h */
+
 #define REG_TMR0       0x2c00
 #define REG_TMR1       0x2c04
 #define REG_TMR2       0x2c08
@@ -201,6 +208,7 @@
 #define REG_WIMEMADDR    0x1e68
 #define REG_WCODEADDR    0x1e6c
 #define REG_WMISC        0x1e70
+#define REG_WBUSY        0x1e74 /* Beige: no known name */
 #define REG_WIMEMDATA    0x2000
 #define REG_BESA1ORG     0x3d00
 #define REG_BESA1CORG    0x3d10
@@ -536,6 +544,10 @@ typedef struct {
     uint32_t val;
 } fifo_entry_t;
 
+#define G200_HELPERS   3  /* threads that help draw the G200's triangles */
+#define G200_BANDS     8  /* parts of a picture they share; a power of 2 */
+#define G200_TRIANGLES 32 /* drawn at once */
+
 typedef struct mystique_t {
     svga_t svga;
 
@@ -581,6 +593,12 @@ typedef struct mystique_t {
     atomic_uint status;
     atomic_bool softrap_status_read;
 
+    /* Beige: how far the list reader has come, for mystique_dma_poll(). */
+    atomic_uint dma_progress;
+    uint32_t    dma_poll_progress;
+    uint32_t    dma_polls;
+    uint64_t    dma_poll_tsc;
+
     uint64_t blitter_time, status_time;
 
     pc_timer_t softrap_pending_timer, wake_timer;
@@ -621,6 +639,9 @@ typedef struct mystique_t {
             fogcol, fogxinc : 24, fogyinc : 24, fogstart : 24,
             alphactrl, alphaxinc : 24, alphayinc : 24, alphastart : 24,
             texfilter;
+
+        /* Beige: G200. spec: red, green and blue, each its start, x and y increments */
+        uint32_t texorg_map[4], texctl2, textranshigh, texbordercol, spec[9];
 
         uint32_t src[4], ar[7],
             dr[16], tmr[9];
@@ -676,13 +697,39 @@ typedef struct mystique_t {
         uint16_t save_cxleft, save_cxright;
         uint32_t save_ytop, save_ybot;
 
-        /* The WARP setup engine is not emulated: its registers are kept and read back, its
-           instruction memory too, and it is never busy. */
+        /* The WARP setup engine: its program is kept but not run, as g200_3d_triangle() does
+           what every known one does (vid_mga_g200_3d.c); it is never busy. */
         uint32_t wiaddr, wflag, wgetmsb, wvrtxsz,
             wmisc, wimemaddr, wimem_dw,
             setupaddress, setupend;
         uint32_t wimem[256][2];
         uint32_t wr[64];
+        int      warp_on;          /* a program has been started */
+        int      warp_short;       /* one of the short programs, by the registers it is given */
+        int      warp_new_list;    /* SECEND written: a vertex list begins */
+        int      warp_dwords;      /* in warp_vertex[]: the triangle or line being collected */
+        int      warp_strip;       /* antialiased lines: vertices still to come in this strip */
+        int      warp_joined;      /* the line starts where the one before it ended */
+        uint32_t warp_vertex[3 * 64];
+        int        unlocked; /* lists end as soon as the host has drawn them */
+        atomic_int draw_ns; /* what the chip still has to draw of the list, in its own time */
+        atomic_uint draw_pos; /* PRIMADDRESS at what it draws: mystique_g200_primaddress() */
+
+        /* Threads that help draw triangles, each some bands of rows (mystique_g200_draw()). */
+        struct {
+            int                     helpers;    /* threads; -1: not started yet */
+            thread_t               *thread[G200_HELPERS];
+            event_t                *wake[G200_HELPERS];
+            atomic_int              asleep[G200_HELPERS];
+            g200_3d_t              *draw3d[G200_HELPERS];
+            atomic_int              quit;
+            atomic_uint             next;       /* the job's number << 8, and the next band of it to draw */
+            atomic_int              done;       /* bands drawn */
+            atomic_llong            pixels;
+            const g200_3d_vertex_t *vertex;
+            int                     triangles, row0, rows;
+        } pool;
+        g200_3d_t *draw3d;
 
         uint8_t  xkeyopmode, xcolmsk0[3], xcolkey0[3];
         uint32_t curcol[16];
@@ -845,6 +892,8 @@ static void mystique_start_blit(mystique_t *mystique);
 static void mystique_update_irqs(mystique_t *mystique);
 
 static void wake_fifo_thread(mystique_t *mystique);
+static void mystique_dma_poll(mystique_t *mystique);
+static void mystique_g200_pool_close(mystique_t *mystique);
 static void wait_fifo_idle(mystique_t *mystique);
 static void mystique_queue(mystique_t *mystique, uint32_t addr, uint32_t val, uint32_t type);
 
@@ -1498,6 +1547,24 @@ mystique_update_irqs(mystique_t *mystique)
         pci_clear_irq(mystique->pci_slot, PCI_INTA, &mystique->irq_state);
 }
 
+/* Beige: how far the G200 has come with the primary list, for the guest. The host reads a list
+   faster than the chip draws it, and a soft trap waits for the chip's time
+   (mystique_softrap_pending_timer()), so until then the position is that of what is being drawn.
+   Driver 5.55 keeps its lists in a ring with a trap at the end, whose interrupt goes back to the
+   start: told that the trap had been read, while the interrupt was still to come, it filled the
+   ring once more over lists not yet run, and then waited for ever for one of them (Turok's
+   Direct3D). The position never goes back: what the guest was told is kept in draw_pos. */
+static uint32_t
+mystique_g200_primaddress(mystique_t *mystique)
+{
+    const uint32_t pos = atomic_load(&mystique->dma.primaddress); /* before softrap_pending */
+
+    if (mystique->softrap_pending || (atomic_load(&mystique->g200.draw_ns) > 0))
+        return atomic_load(&mystique->g200.draw_pos);
+    atomic_store(&mystique->g200.draw_pos, pos);
+    return pos;
+}
+
 #define READ8(addr, var)                \
     switch ((addr) &3) {                \
         case 0:                         \
@@ -2067,6 +2134,218 @@ mystique_g200_org_undo(mystique_t *mystique)
     mystique->g200.org_applied = 0;
 }
 
+/* Beige: BEIGE_MGA_WARP_LOG=<file> writes down what a guest gives the G200's WARP engine:
+   the drawing registers as they are written, each start of a program and the vertices sent
+   to it. Every different program is saved beside it as <file>.<n>.bin (2 KB from its start,
+   the instruction memory's size). BEIGE_MGA_WARP_LOG_MAX is the most lines to write
+   (default 400000). Off, it costs one test per register write. */
+static FILE *mystique_warp_log_f    = NULL;
+static int   mystique_warp_log_on   = -1;
+static int   mystique_warp_log_left = 0;
+
+static int
+mystique_warp_log_enabled(void)
+{
+    if (mystique_warp_log_on < 0) {
+        const char *name = getenv("BEIGE_MGA_WARP_LOG");
+        const char *max  = getenv("BEIGE_MGA_WARP_LOG_MAX");
+
+        mystique_warp_log_left = max ? atoi(max) : 400000;
+        if (name && *name)
+            mystique_warp_log_f = fopen(name, "w");
+        mystique_warp_log_on = (mystique_warp_log_f != NULL);
+    }
+    return mystique_warp_log_on && (mystique_warp_log_left > 0);
+}
+
+static void
+mystique_warp_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    va_start(ap, fmt);
+    vfprintf(mystique_warp_log_f, fmt, ap);
+    va_end(ap);
+    if ((--mystique_warp_log_left == 0) || !(mystique_warp_log_left & 0xff))
+        fflush(mystique_warp_log_f);
+}
+
+/* WIADDR written: which program starts, by its contents. */
+static void
+mystique_warp_log_start(mystique_t *mystique)
+{
+    static uint32_t seen[256];
+    static int      seen_count = 0;
+    static const char *const mode[4] = { "suspend", "resume", "jump", "start" };
+    uint32_t        code[512];
+    uint32_t        hash = 2166136261u;
+    int             n;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    if (!(mystique->g200.wiaddr & 2)) {
+        mystique_warp_log("WARP %s\n", mode[mystique->g200.wiaddr & 3]);
+        return;
+    }
+
+    if (mystique->g200.wmisc & 1) /* wucodecache: fetched from system memory */
+        dma_bm_read(mystique->g200.wiaddr & ~7, (uint8_t *) code, sizeof(code), 4);
+    else
+        for (int i = 0; i < 512; i++)
+            code[i] = mystique->g200.wimem[((mystique->g200.wiaddr >> 3) + (i >> 1)) & 0xff][i & 1];
+    /* The shortest known program has 712 bytes; what follows a program may change. */
+    for (int i = 0; i < (712 / 4); i++)
+        hash = (hash ^ code[i]) * 16777619u;
+
+    for (n = 0; n < seen_count; n++) {
+        if (seen[n] == hash)
+            break;
+    }
+    if ((n == seen_count) && (seen_count < 256)) {
+        char  name[1024];
+        FILE *f;
+
+        seen[seen_count++] = hash;
+        snprintf(name, sizeof(name), "%s.%d.bin", getenv("BEIGE_MGA_WARP_LOG"), n);
+        f = fopen(name, "wb");
+        if (f) {
+            fwrite(code, 1, sizeof(code), f);
+            fclose(f);
+        }
+    }
+    mystique_warp_log("WARP %s program %d (hash %08X) wiaddr %08X wmisc %X wvrtxsz %X wflag %08X wgetmsb %X\n",
+                      mode[mystique->g200.wiaddr & 3], n, hash, mystique->g200.wiaddr, mystique->g200.wmisc,
+                      mystique->g200.wvrtxsz, mystique->g200.wflag, mystique->g200.wgetmsb);
+}
+
+/* Vertex data from start to end (bytes) in system memory, a vertex a line. */
+static void
+mystique_warp_log_vertices(mystique_t *mystique, const char *channel, uint32_t start, uint32_t end)
+{
+    int size = (mystique->g200.wvrtxsz & 0x3f) + 1;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    start &= DMA_ADDR_MASK;
+    end &= DMA_ADDR_MASK;
+    mystique_warp_log("VERTICES %s %08X-%08X, %u dwords, %d a vertex\n", channel, start, end,
+                      (end - start) >> 2, size);
+    for (uint32_t a = start; (a < end) && ((a - start) < 0x10000);) {
+        char line[64 * 9 + 8];
+        int  len = 0;
+
+        for (int i = 0; (i < size) && (a < end); i++, a += 4) {
+            uint32_t val;
+
+            dma_bm_read(a, (uint8_t *) &val, 4, 4);
+            len += snprintf(&line[len], sizeof(line) - len, " %08X", val);
+        }
+        mystique_warp_log("V%s\n", line);
+    }
+}
+
+/* A dword of vertex data the CPU writes through the pseudo-DMA window: a line when a vertex is whole. */
+static void
+mystique_warp_log_window(mystique_t *mystique, uint32_t val)
+{
+    static uint32_t vertex[64];
+    static int      count = 0;
+    int             size  = (mystique->g200.wvrtxsz & 0x3f) + 1;
+    char            line[64 * 9 + 8];
+    int             len = 0;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    vertex[count++] = val;
+    if (count < size)
+        return;
+    for (int i = 0; i < count; i++)
+        len += snprintf(&line[len], sizeof(line) - len, " %08X", vertex[i]);
+    mystique_warp_log("VERTEX window%s\n", line);
+    count = 0;
+}
+
+/* A setup list: each entry points at one vertex of WVRTXSZ + 1 dwords. */
+static void
+mystique_warp_log_setup(mystique_t *mystique)
+{
+    uint32_t start = mystique->g200.setupaddress & DMA_ADDR_MASK;
+    uint32_t end   = mystique->g200.setupend & DMA_ADDR_MASK;
+    uint32_t bytes = ((mystique->g200.wvrtxsz & 0x3f) + 1) << 2;
+
+    if (!mystique_warp_log_enabled())
+        return;
+    mystique_warp_log("SETUP LIST %08X-%08X, mode %u\n", start, end, mystique->g200.setupaddress & 3);
+    for (uint32_t a = start; (a < end) && ((a - start) < 0x4000); a += 4) {
+        uint32_t ptr;
+
+        dma_bm_read(a, (uint8_t *) &ptr, 4, 4);
+        mystique_warp_log_vertices(mystique, "setup", ptr, (ptr & DMA_ADDR_MASK) + bytes);
+    }
+}
+
+/* Textures in system memory */
+static void
+mystique_g200_tex_read(uint32_t addr, uint8_t *data, uint32_t len)
+{
+    static atomic_flag lock = ATOMIC_FLAG_INIT; /* several threads draw */
+
+    while (atomic_flag_test_and_set_explicit(&lock, memory_order_acquire))
+        thread_pause();
+    dma_bm_read(addr, data, len, 4);
+    atomic_flag_clear_explicit(&lock, memory_order_release);
+}
+
+static void mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int count);
+
+/* The next vertex starts a triangle or a line. */
+static void
+mystique_g200_warp_reset(mystique_t *mystique)
+{
+    mystique->g200.warp_dwords = 0;
+    mystique->g200.warp_strip  = 0;
+    mystique->g200.warp_joined = 0;
+}
+
+/* WIADDR written. */
+static void
+mystique_g200_warp_start(mystique_t *mystique)
+{
+    if (mystique->g200.wiaddr & 2) { /* jump or start, not suspend or resume */
+        mystique->g200.warp_on = 1;
+        mystique_g200_warp_reset(mystique);
+    }
+}
+
+/* A setup list: each entry points at one vertex of WVRTXSZ + 1 dwords, three to a triangle. */
+static void
+mystique_g200_warp_setup_list(mystique_t *mystique)
+{
+    const uint32_t start = mystique->g200.setupaddress & DMA_ADDR_MASK;
+    const uint32_t end   = mystique->g200.setupend & DMA_ADDR_MASK;
+    const int      size  = (mystique->g200.wvrtxsz & 0x3f) + 1;
+
+    if (mystique->g200.setupaddress & 3) {
+        mystique_unsupported("G200 setup list mode %u\n", mystique->g200.setupaddress & 3);
+        return;
+    }
+    mystique_g200_warp_reset(mystique);
+    g200_3d_flush(mystique->g200.draw3d);
+    for (uint32_t a = start; (a < end) && ((a - start) < 0x40000);) {
+        uint32_t ptr[96];
+        uint32_t vertex[96 * 64];
+        uint32_t n = MIN((end - a + 3) >> 2, 96);
+
+        dma_bm_read(a, (uint8_t *) ptr, n * 4, 4);
+        for (uint32_t i = 0; i < n; i++)
+            dma_bm_read(ptr[i] & DMA_ADDR_MASK, (uint8_t *) &vertex[i * size], size * 4, 4);
+        mystique_g200_warp_vertices(mystique, vertex, n * size);
+        a += n * 4;
+    }
+}
+
 /* The drawing registers the G200 adds, reached through the BFIFO (or DMA). Returns 1 when
    addr is one of them. */
 static int
@@ -2077,15 +2356,25 @@ mystique_g200_accel_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
 
     addr &= 0x3fff;
     if ((addr & 0x3f00) == 0x2d00) {
-        /* WR0-WR63: kept for nothing to read; the WARP engine that uses them is not emulated. */
-        WRITE8(addr, mystique->g200.wr[(addr >> 2) & 0x3f], val);
+        const int reg = (addr >> 2) & 0x3f;
+
+        WRITE8(addr, mystique->g200.wr[reg], val);
+        /* The two families of programs take the texture's size and the rest in different
+           registers (mystique_g200_warp_state()). */
+        if ((reg == 26) || (reg == 27))
+            mystique->g200.warp_short = 1;
+        else if ((reg == 34) || (reg == 60))
+            mystique->g200.warp_short = 0;
         return 1;
     }
 
     switch (addr & ~3) {
         case REG_WIADDR:
-            /* Start/jump/resume/suspend: with no WARP engine, nothing runs and wbusy stays 0. */
             WRITE8(addr, mystique->g200.wiaddr, val);
+            if ((addr & 3) == 3) {
+                mystique_warp_log_start(mystique);
+                mystique_g200_warp_start(mystique);
+            }
             return 1;
         case REG_WFLAG:
             WRITE8(addr, mystique->g200.wflag, val);
@@ -2120,9 +2409,10 @@ mystique_g200_accel_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
         case REG_SETUPEND:
             WRITE8(addr, mystique->g200.setupend, val);
             if ((addr & 3) == 3) {
-                /* The setup channel feeds vertices to the WARP engine, which is not
-                   emulated: the list is taken as read at once, so the channel is empty and
-                   the primary DMA goes on. */
+                /* The setup channel feeds vertices to the WARP engine. The list is read at
+                   once, so the channel is empty and the primary DMA goes on. */
+                mystique_warp_log_setup(mystique);
+                mystique_g200_warp_setup_list(mystique);
                 mystique->g200.setupaddress = (mystique->g200.setupend & ~3) | (mystique->g200.setupaddress & 3);
                 mystique_g200_primptr_write(mystique, PRIMPTR_PRIMPTREN0);
             }
@@ -2278,6 +2568,10 @@ mystique_g200_ctrl_write_b(mystique_t *mystique, uint32_t addr, uint8_t val)
         case REG_WIADDRNB + 2:
         case REG_WIADDRNB + 3:
             WRITE8(addr, mystique->g200.wiaddr, val);
+            if ((addr & 3) == 3) {
+                mystique_warp_log_start(mystique);
+                mystique_g200_warp_start(mystique);
+            }
             return 1;
         case REG_WFLAGNB:
         case REG_WFLAGNB + 1:
@@ -2423,6 +2717,16 @@ mystique_g200_ctrl_read_b(mystique_t *mystique, uint32_t addr, uint8_t *out)
         case REG_CURPOSY:
         case REG_CURPOSY + 1:
             READ8(addr & 1, mystique->cursor.pos_y);
+            break;
+
+        /* Not in the register table. The Windows 9x driver 4.33 waits here, before it draws in
+           2D after 3D, until bits 1 and 3 are clear, so they say that something is busy: here
+           nothing is. As FFh the driver waited for ever. */
+        case REG_WBUSY:
+        case REG_WBUSY + 1:
+        case REG_WBUSY + 2:
+        case REG_WBUSY + 3:
+            ret = 0;
             break;
 
         case REG_BESCTL:
@@ -2831,6 +3135,7 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
                 ret = (mystique->status >> 8) & 0xff;
                 break;
             case REG_STATUS + 2:
+                mystique_dma_poll(mystique);
                 ret = (mystique->status >> 16) & 0xff;
                 if (mystique->busy || ((mystique->blitter_submit_refcount + mystique->blitter_submit_dma_refcount) != mystique->blitter_complete_refcount) || !FIFO_EMPTY
                 || mystique->dma.state != MGA_DMA_STATE_IDLE || mystique->softrap_pending || mystique->endprdmasts_pending)
@@ -2863,10 +3168,16 @@ mystique_ctrl_read_b(uint32_t addr, void *priv)
                 break;
 
             case REG_PRIMADDRESS:
+                mystique_dma_poll(mystique);
+                fallthrough;
             case REG_PRIMADDRESS + 1:
             case REG_PRIMADDRESS + 2:
             case REG_PRIMADDRESS + 3:
-                READ8(addr, mystique->dma.primaddress);
+                if (mystique->type == MGA_G200) {
+                    READ8(addr, mystique_g200_primaddress(mystique));
+                } else {
+                    READ8(addr, mystique->dma.primaddress);
+                }
                 break;
             case REG_PRIMEND:
             case REG_PRIMEND + 1:
@@ -3014,6 +3325,25 @@ mystique_accel_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
     if ((addr & 0x300) == 0x100) {
         addr &= ~0x100;
         start_blit = 1;
+    }
+
+    /* Beige: the G200's texture and specular registers */
+    if (mystique->type == MGA_G200) {
+        const uint32_t reg = addr & 0x3ffc;
+        uint32_t      *var = NULL;
+
+        if (reg == REG_TEXTRANSHIGH)
+            var = &mystique->dwgreg.textranshigh;
+        else if (reg == REG_TEXCTL2)
+            var = &mystique->dwgreg.texctl2;
+        else if (reg == REG_TEXBORDERCOL)
+            var = &mystique->dwgreg.texbordercol;
+        else if ((reg >= REG_TEXORG1) && (reg < (REG_TEXORG1 + 16)))
+            var = &mystique->dwgreg.texorg_map[(reg - REG_TEXORG1) >> 2];
+        else if ((reg >= REG_SPECRSTART) && (reg < REG_TEXORG1))
+            var = &mystique->dwgreg.spec[(reg - REG_SPECRSTART) >> 2];
+        if (var)
+            WRITE8(addr, *var, val);
     }
 
     switch (addr & 0x3fff) {
@@ -3463,6 +3793,7 @@ mystique_ctrl_write_b(uint32_t addr, uint8_t val, void *priv)
                 mystique->dma.words_expected = 0;
             }
             mystique->dma.state = MGA_DMA_STATE_IDLE;
+            atomic_store(&mystique->g200.draw_pos, atomic_load(&mystique->dma.primaddress));
             thread_release_mutex(mystique->dma.lock);
             break;
 
@@ -3602,6 +3933,12 @@ mystique_ctrl_read_l(uint32_t addr, void *priv)
     if ((addr & 0x3fff) < 0x1c00)
         return mystique_iload_read_l(addr, priv);
 
+    /* Beige: in one go, as the list's reader moves it meanwhile. */
+    if ((((mystique_t *) priv)->type == MGA_G200) && ((addr & 0x3fff) == REG_PRIMADDRESS)) {
+        mystique_dma_poll((mystique_t *) priv);
+        return mystique_g200_primaddress((mystique_t *) priv);
+    }
+
     ret = mystique_ctrl_read_b(addr, priv);
     ret |= mystique_ctrl_read_b(addr + 1, priv) << 8;
     ret |= mystique_ctrl_read_b(addr + 2, priv) << 16;
@@ -3630,6 +3967,9 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
             pclog("MGA reg: %04X = %08X%s\n", addr & 0x3fff, val, mystique->busy ? " (busy)" : "");
         }
     }
+
+    if (mystique->type == MGA_G200)
+        mystique_warp_log("R %04X %08X\n", addr & 0x3fff, val);
 
     if (mystique_g200_warp_reg(mystique, addr)) {
         for (int i = 0; i < 4; i++)
@@ -3882,6 +4222,7 @@ mystique_accel_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
             mystique->dma.secend = val;
             if (mystique->dma.state != MGA_DMA_STATE_SEC && (mystique->dma.secaddress & DMA_ADDR_MASK) != (mystique->dma.secend & DMA_ADDR_MASK))
                 mystique->dma.state = MGA_DMA_STATE_SEC;
+            mystique->g200.warp_new_list = 1;
             if (mystique->type == MGA_G200)
                 mystique_g200_primptr_write(mystique, PRIMPTR_PRIMPTREN0);
             break;
@@ -3967,22 +4308,41 @@ mystique_ctrl_write_l(uint32_t addr, uint32_t val, void *priv)
         case REG_PRIMEND:
             thread_wait_mutex(mystique->dma.lock);
             mystique->dma.primend = val;
+            if (mystique->type == MGA_G200)
+                mystique_warp_log("PRIMARY %08X-%08X, state %d, softrap %d/%d, end %d, words %d\n", mystique->dma.primaddress, val,
+                                  (int) mystique->dma.state, (int) mystique->softrap_pending, (int) mystique->softrap_status_read,
+                                  (int) mystique->endprdmasts_pending, (int) mystique->dma.words_expected);
             //pclog("PRIMADDRESS = 0x%08X, PRIMEND = 0x%08X\n", mystique->dma.primaddress, mystique->dma.primend);
+            /* Beige: on the G200, bit 0 set keeps the channel stopped while a soft trap waits for
+               its interrupt routine, which sets the next PRIMADDRESS. Driver 5.55 adds to its
+               next list meanwhile; restarted, the channel read on after the trap, through memory
+               that is no list. */
+            if ((mystique->type == MGA_G200) && (val & 1) && (mystique->dma.state == MGA_DMA_STATE_IDLE)
+                && (mystique->softrap_pending || (mystique->status & STATUS_SOFTRAPEN))) {
+                thread_release_mutex(mystique->dma.lock);
+                break;
+            }
             if (mystique->dma.state == MGA_DMA_STATE_IDLE && (mystique->dma.primaddress & DMA_ADDR_MASK) != (mystique->dma.primend & DMA_ADDR_MASK)) {
                 mystique->endprdmasts_pending = 0;
                 mystique->status &= ~STATUS_ENDPRDMASTS;
 
+                atomic_store(&mystique->g200.draw_pos, atomic_load(&mystique->dma.primaddress));
                 mystique->dma.state     = MGA_DMA_STATE_PRI;
+                mystique->dma_poll_progress = mystique->dma_progress;
+                mystique->dma_poll_tsc      = tsc;
+                mystique->dma_polls         = 0;
                 //mystique->dma.pri_state = 0;
                 wake_fifo_thread(mystique);
-            } else if ((mystique->dma.state == MGA_DMA_STATE_PRI) && ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK))) {
+            } else if (((mystique->dma.state == MGA_DMA_STATE_PRI) || ((mystique->dma.state == MGA_DMA_STATE_IDLE) && !(mystique->status & STATUS_ENDPRDMASTS)))
+                       && ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK))) {
                 /* Beige: the channel is empty once PRIMADDRESS equals PRIMEND, and ENDPRDMASTS
                    is set whenever it is. Matrox's Win98 driver
                    5.55 starts a list at start-up, then stops it by writing PRIMEND = PRIMADDRESS
                    and waits for ENDPRDMASTS. On the chip the list has run by then; here the FIFO
                    thread runs it later (wake timer, host scheduling), and when it had not yet, the
                    list stayed pending, was dropped by the next PRIMADDRESS write with no end
-                   status, and the driver waited for ever (busy or single-core host). */
+                   status, and the driver waited for ever (busy or single-core host). It writes
+                   PRIMADDRESS too, which has already stopped the channel then. */
                 mystique->dma.state           = MGA_DMA_STATE_IDLE;
                 mystique->dma.pri_state       = 0;
                 mystique->dma.words_expected  = 0;
@@ -4108,6 +4468,13 @@ mystique_accel_iload_write_l(UNUSED(uint32_t addr), uint32_t val, void *priv)
         case DMA_MODE_BLIT:
             if (mystique->busy)
                 blit_iload_write(mystique, val, 32);
+            break;
+
+        case DMA_MODE_VERTEX: /* Beige: vertices for the WARP engine */
+            if (mystique->type == MGA_G200) {
+                mystique_warp_log_window(mystique, val);
+                mystique_g200_warp_vertices(mystique, &val, 1);
+            }
             break;
 
         default:
@@ -4292,6 +4659,7 @@ run_dma(mystique_t *mystique)
     }
 
     while (words_transferred < DMA_MAX_WORDS && mystique->dma.state != MGA_DMA_STATE_IDLE) {
+        mystique->dma_progress++;
         switch (atomic_load(&mystique->dma.state)) {
             case MGA_DMA_STATE_PRI:
                 switch (mystique->dma.primaddress & DMA_MODE_MASK) {
@@ -4315,6 +4683,7 @@ run_dma(mystique_t *mystique)
                             break;
                         }
 
+                        uint32_t reg_addr_done;
                         {
                             uint32_t val;
                             uint32_t reg_addr;
@@ -4337,6 +4706,7 @@ run_dma(mystique_t *mystique)
                                 mystique->dma.primaddress += 4;
                                 break;
                             }
+                            reg_addr_done = reg_addr;
                         }
 
                         if (mystique->dma.words_expected)
@@ -4345,6 +4715,15 @@ run_dma(mystique_t *mystique)
 
                         mystique->dma.pri_header >>= 8;
                         mystique->dma.pri_state = (mystique->dma.pri_state + 1) & 3;
+
+                        /* Beige: after a setup list, as after a secondary one, the dword that
+                           follows is a new block's four register indexes: Matrox's OpenGL
+                           driver writes SETUPADDRESS and SETUPEND first in a block and sends
+                           nothing for its other two. */
+                        if ((mystique->type == MGA_G200) && (reg_addr_done == REG_SETUPEND)) {
+                            mystique->dma.pri_state      = 0;
+                            mystique->dma.words_expected = 0;
+                        }
 
                         if (mystique->dma.state == MGA_DMA_STATE_SEC) {
                             mystique->dma.sec_state = 0;
@@ -4357,11 +4736,24 @@ run_dma(mystique_t *mystique)
 
                     case DMA_MODE_VERTEX:
                         if (mystique->type == MGA_G200) {
-                            /* Beige: vertices for the WARP setup engine, which is not
-                               emulated: the list is read to its end and dropped. */
-                            mystique->dma.primaddress     = (mystique->dma.primend & DMA_ADDR_MASK) | (mystique->dma.primaddress & DMA_MODE_MASK);
-                            mystique->endprdmasts_pending = 1;
-                            mystique->dma.state           = MGA_DMA_STATE_IDLE;
+                            /* Beige: vertices for the WARP setup engine (no driver seen
+                               sends them this way). */
+                            uint32_t data[24];
+                            uint32_t addr = mystique->dma.primaddress & DMA_ADDR_MASK;
+                            uint32_t left = (mystique->dma.primend & DMA_ADDR_MASK) - addr;
+
+                            if (left > sizeof(data)) /* more than PRIMEND before PRIMADDRESS, too */
+                                left = ((mystique->dma.primend & DMA_ADDR_MASK) > addr) ? sizeof(data) : 0;
+                            if (left) {
+                                dma_bm_read(addr, (uint8_t *) data, left, 4);
+                                mystique_g200_warp_vertices(mystique, data, left >> 2);
+                                mystique->dma.primaddress += left;
+                                words_transferred += left >> 2;
+                            } else {
+                                mystique->dma.primaddress     = (mystique->dma.primend & DMA_ADDR_MASK) | DMA_MODE_VERTEX;
+                                mystique->endprdmasts_pending = 1;
+                                mystique->dma.state           = MGA_DMA_STATE_IDLE;
+                            }
                             break;
                         }
                         fallthrough;
@@ -4482,11 +4874,32 @@ run_dma(mystique_t *mystique)
                         break;
 
                     case DMA_MODE_VERTEX:
-                        /* Beige: on the G200, vertices for the WARP setup engine, which
-                           is not emulated; on the earlier chips the mode is reserved and
-                           cannot supply a secondary payload (upstream PR 9124). Either
-                           way the list is skipped to its end and the primary channel
-                           goes on. */
+                        /* Beige: on the G200, vertices for the WARP setup engine, some at
+                           a time; on the earlier chips the mode is reserved and cannot
+                           supply a secondary payload (upstream PR 9124): the list is
+                           skipped to its end. Then the primary channel goes on. */
+                        if (mystique->type == MGA_G200) {
+                            uint32_t       data[24 * 32];
+                            const uint32_t addr = mystique->dma.secaddress & DMA_ADDR_MASK;
+                            const uint32_t end  = mystique->dma.secend & DMA_ADDR_MASK;
+
+                            if (mystique->g200.warp_new_list) {
+                                mystique->g200.warp_new_list = 0;
+                                mystique_g200_warp_reset(mystique);
+                                g200_3d_flush(mystique->g200.draw3d);
+                                mystique_warp_log_vertices(mystique, "secondary", addr, end);
+                            }
+                            if (addr < end) {
+                                const uint32_t len = MIN(end - addr, (uint32_t) sizeof(data));
+
+                                dma_bm_read(addr, (uint8_t *) data, len, 4);
+                                mystique_g200_warp_vertices(mystique, data, len >> 2);
+                                mystique->dma.secaddress += len;
+                                words_transferred += len >> 2;
+                                if ((addr + len) < end)
+                                    break;
+                            }
+                        }
                         mystique->dma.secaddress = (mystique->dma.secend & DMA_ADDR_MASK) | (mystique->dma.secaddress & DMA_MODE_MASK);
                         if ((mystique->dma.primaddress & DMA_ADDR_MASK) == (mystique->dma.primend & DMA_ADDR_MASK)) {
                             mystique->endprdmasts_pending = 1;
@@ -4583,6 +4996,49 @@ wake_fifo_thread(mystique_t *mystique)
     }
 }
 
+/* Beige: the guest reads how far the lists have come. The chip reads them at once; here a
+   host thread does, which the host may start late: by a good part of a millisecond, and with
+   fast forward that is many milliseconds of the guest's time. The drivers count their reads
+   and give up: Matrox's 5.55 tries bus mastering with a list of five dwords as Windows starts,
+   and went without it, and so without OpenGL, when they had not been read in time. So when the
+   reader has not moved for a millisecond of the guest's time, wait until it has. A read
+   over the bus takes some quarter of a microsecond, which the emulated CPU is not charged
+   for, so 2000 reads count as the same (the driver makes 10000, in a tenth of a millisecond
+   on a 600 MHz Pentium III here). */
+static void
+mystique_dma_poll(mystique_t *mystique)
+{
+    /* The read crosses the bus, some quarter of a microsecond. Not charged, Matrox's OpenGL read
+       STATUS 180 million times a second while it waited for a list, and the host was busy
+       with little else. */
+    if (mystique->type == MGA_G200)
+        cycles -= (int) (TIMER_USEC >> 34);
+
+    if (mystique->dma.state == MGA_DMA_STATE_IDLE)
+        return;
+    if (mystique->dma_progress != mystique->dma_poll_progress) {
+        mystique->dma_poll_progress = mystique->dma_progress;
+        mystique->dma_poll_tsc      = tsc;
+        mystique->dma_polls         = 0;
+        return;
+    }
+    if ((++mystique->dma_polls < 2000) && ((tsc - mystique->dma_poll_tsc) < ((TIMER_USEC * 1000) >> 32)))
+        return;
+
+    for (int i = 0; i < 50; i++) { /* about 50 ms of the host's at most */
+        /* The lists rest until the timer has reported a soft trap or an end. */
+        if ((mystique->dma.state == MGA_DMA_STATE_IDLE) || (mystique->dma_progress != mystique->dma_poll_progress)
+            || mystique->softrap_pending || mystique->endprdmasts_pending || !mystique->softrap_status_read)
+            break;
+        thread_reset_event(mystique->fifo_not_full_event);
+        thread_set_event(mystique->wake_fifo_thread);
+        thread_wait_event(mystique->fifo_not_full_event, 1);
+    }
+    mystique->dma_poll_progress = mystique->dma_progress;
+    mystique->dma_poll_tsc      = tsc;
+    mystique->dma_polls         = 0;
+}
+
 static void
 wake_fifo_thread_now(mystique_t *mystique)
 {
@@ -4617,6 +5073,21 @@ mystique_softrap_pending_timer(void *priv)
     mystique_t *mystique = (mystique_t *) priv;
 
     timer_advance_u64(&mystique->softrap_pending_timer, TIMER_USEC * 100);
+
+    /* The G200's triangles take the time they took the chip: without it a guest drew at
+       several times the rate of a card, and the host could not keep up. The guest hears
+       of the end of a list, or of a soft trap, when they would have been drawn. The time the
+       host's thread took for the list counts (draw_ns goes below 0 meanwhile). */
+    if (mystique->type == MGA_G200) {
+        if (mystique->endprdmasts_pending || mystique->softrap_pending) {
+            if (atomic_fetch_sub(&mystique->g200.draw_ns, 100000) > 100000)
+                return;
+            atomic_store(&mystique->g200.draw_ns, 0);
+        } else if (mystique->dma.state == MGA_DMA_STATE_IDLE)
+            atomic_store(&mystique->g200.draw_ns, 0);
+        else if (atomic_load(&mystique->g200.draw_ns) > -100000000)
+            atomic_fetch_sub(&mystique->g200.draw_ns, 100000);
+    }
 
     if (mystique->endprdmasts_pending) {
         mystique->endprdmasts_pending = 0;
@@ -6157,7 +6628,9 @@ blit_line(mystique_t *mystique, int closed, int autoline)
         case DWGCTRL_ATYPE_I:
         case DWGCTRL_ATYPE_ZI:
             z_write = ((mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK) == DWGCTRL_ATYPE_ZI);
-            while (mystique->dwgreg.length > 0) {
+            for (int left = mystique->dwgreg.length + (closed ? 1 : 0); left > 0; left--) {
+                const int diagonal = (mystique->dwgreg.err >= 0);
+
                 if (x >= mystique->dwgreg.cxleft && x <= mystique->dwgreg.cxright && mystique->dwgreg.ydst_lin >= mystique->dwgreg.ytop && mystique->dwgreg.ydst_lin <= mystique->dwgreg.ybot) {
                     bool z_check_pass = false;
                     if (mystique->maccess_running & MACCESS_ZWIDTH) {
@@ -6248,40 +6721,30 @@ blit_line(mystique_t *mystique, int closed, int autoline)
                 else
                     mystique->dwgreg.ydst_lin += (mystique->dwgreg.sgn.sdy ? -(mystique->dwgreg.pitch & PITCH_MASK) : (mystique->dwgreg.pitch & PITCH_MASK));
 
-                if (mystique->maccess_running & MACCESS_ZWIDTH) {
-                    mystique->dwgreg.extended_dr[0] += mystique->dwgreg.extended_dr[2];
-                    mystique->dwgreg.dr[0] = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
-                } else {
-                    mystique->dwgreg.dr[0] += mystique->dwgreg.dr[2];
-                    mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t)mystique->dwgreg.dr[0] << 16ull);
-                }
-                mystique->dwgreg.dr[4] += mystique->dwgreg.dr[6];
-                mystique->dwgreg.dr[8] += mystique->dwgreg.dr[10];
-                mystique->dwgreg.dr[12] += mystique->dwgreg.dr[14];
-
-                if (mystique->dwgreg.err >= 0) {
+                if (diagonal) {
                     mystique->dwgreg.err += mystique->dwgreg.k2;
 
                     if (mystique->dwgreg.sgn.sdydxl)
                         mystique->dwgreg.ydst_lin += (mystique->dwgreg.sgn.sdy ? -(mystique->dwgreg.pitch & PITCH_MASK) : (mystique->dwgreg.pitch & PITCH_MASK));
                     else
                         x += (mystique->dwgreg.sgn.sdxl ? -1 : 1);
-
-                    if (mystique->maccess_running & MACCESS_ZWIDTH) {
-                        mystique->dwgreg.extended_dr[0] += mystique->dwgreg.extended_dr[3];
-                        mystique->dwgreg.dr[0] = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
-                    } else {
-                        mystique->dwgreg.dr[0] += mystique->dwgreg.dr[3];
-                        mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t)mystique->dwgreg.dr[0] << 16ull);
-                    }
-                    mystique->dwgreg.dr[4] += mystique->dwgreg.dr[7];
-                    mystique->dwgreg.dr[8] += mystique->dwgreg.dr[11];
-                    mystique->dwgreg.dr[12] += mystique->dwgreg.dr[15];
                 } else
                     mystique->dwgreg.err += mystique->dwgreg.k1;
 
-                mystique->dwgreg.length--;
+                /* Beige: a diagonal step has increments of its own (DR3, 7, 11 and 15), which
+                   take the place of the major axis's. */
+                if (mystique->maccess_running & MACCESS_ZWIDTH) {
+                    mystique->dwgreg.extended_dr[0] += mystique->dwgreg.extended_dr[diagonal ? 3 : 2];
+                    mystique->dwgreg.dr[0] = (mystique->dwgreg.extended_dr[0] >> 16) & 0xFFFFFFFF;
+                } else {
+                    mystique->dwgreg.dr[0] += mystique->dwgreg.dr[diagonal ? 3 : 2];
+                    mystique->dwgreg.extended_dr[0] = (mystique->dwgreg.extended_dr[0] & ~0xFFFFull) | ((uint64_t)mystique->dwgreg.dr[0] << 16ull);
+                }
+                mystique->dwgreg.dr[4] += mystique->dwgreg.dr[diagonal ? 7 : 6];
+                mystique->dwgreg.dr[8] += mystique->dwgreg.dr[diagonal ? 11 : 10];
+                mystique->dwgreg.dr[12] += mystique->dwgreg.dr[diagonal ? 15 : 14];
             }
+            mystique->dwgreg.length = 0;
             break;
 
         default:
@@ -6294,9 +6757,13 @@ blit_line(mystique_t *mystique, int closed, int autoline)
     mystique->blitter_complete_refcount++;
 }
 
+static void mystique_g200_line_3d(mystique_t *mystique, int closed);
+
 static void
 blit_line_start(mystique_t *mystique, int closed, int autoline)
 {
+    const uint32_t atype = mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK;
+
     int start_x = (int32_t) mystique->dwgreg.ar[5];
     int start_y = (int32_t) mystique->dwgreg.ar[6];
     int end_x   = (int32_t) mystique->dwgreg.ar[0];
@@ -6326,7 +6793,10 @@ blit_line_start(mystique_t *mystique, int closed, int autoline)
         mystique->dwgreg.k2  = (int32_t) mystique->dwgreg.ar[2];
     }
 
-    blit_line(mystique, closed, autoline);
+    if ((mystique->type == MGA_G200) && ((atype == DWGCTRL_ATYPE_I) || (atype == DWGCTRL_ATYPE_ZI)))
+        mystique_g200_line_3d(mystique, closed);
+    else
+        blit_line(mystique, closed, autoline);
 
     if (autoline) {
         mystique->dwgreg.ar[5]    = end_x;
@@ -8382,6 +8852,620 @@ mga_gpu_trap(mystique_t *mystique, int tex)
     return 0;
 }
 
+/* The G200's 3D state for g200_3d_begin(), from the drawing registers. dst_off: DSTORG in
+   pixels, where mystique_g200_org_apply() has not added it to them already. */
+static int
+mystique_g200_3d_state(mystique_t *mystique, uint32_t dwgctl, uint32_t maccess, uint32_t texwidth, uint32_t texheight)
+{
+    g200_3d_t     *g       = mystique->g200.draw3d;
+    svga_t        *svga    = &mystique->svga;
+    const uint32_t dst_off = mystique->g200.org_applied ? 0 : ((mystique->g200.dstorg & ~7) / (((maccess & MACCESS_PWIDTH_MASK) == MACCESS_PWIDTH_32) ? 4 : 2));
+
+    g->vram         = svga->vram;
+    g->changed      = svga->changedvram;
+    g->vram_mask    = mystique->vram_mask;
+    g->changed_val  = svga->monitor->mon_changeframecount;
+    g->dwgctl       = dwgctl;
+    g->maccess      = maccess;
+    g->plnwt        = mystique->dwgreg.plnwt;
+    g->fcol         = mystique->dwgreg.fcol;
+    g->fogcol       = mystique->dwgreg.fogcol;
+    g->alphactrl    = mystique->dwgreg.alphactrl;
+    g->texorg[0]    = mystique->dwgreg.texorg;
+    for (int i = 0; i < 4; i++)
+        g->texorg[i + 1] = mystique->dwgreg.texorg_map[i];
+    g->texctl       = mystique->dwgreg.texctl;
+    g->texctl2      = mystique->dwgreg.texctl2;
+    g->textrans     = mystique->dwgreg.textrans;
+    g->textranshigh = mystique->dwgreg.textranshigh;
+    g->texfilter    = mystique->dwgreg.texfilter;
+    g->texbordercol = mystique->dwgreg.texbordercol;
+    g->dither       = maccess >> 30;
+    g->org          = mystique->dwgreg.ydstorg + dst_off;
+    g->pitch        = mystique->dwgreg.pitch & PITCH_MASK;
+    g->zorg         = mystique->dwgreg.zorg - dst_off * ((maccess & MACCESS_ZWIDTH) ? 4 : 2);
+    if (dwgctl & DWGCTRL_CLIPDIS) {
+        g->ytop    = 0;
+        g->ybot    = 0xffffffff;
+        g->cxleft  = 0;
+        g->cxright = 0xffff;
+    } else {
+        g->ytop    = mystique->dwgreg.ytop + dst_off;
+        g->ybot    = mystique->dwgreg.ybot + dst_off;
+        g->cxleft  = mystique->dwgreg.cxleft;
+        g->cxright = mystique->dwgreg.cxright;
+    }
+    g->mask_w  = (texwidth & TEXWIDTH_TWMASK_MASK) >> TEXWIDTH_TWMASK_SHIFT;
+    g->mask_h  = (texheight & TEXHEIGHT_THMASK_MASK) >> TEXHEIGHT_THMASK_SHIFT;
+    g->dither5 = (const int8_t(*)[2][2]) dither5;
+    g->dither6 = (const int8_t(*)[2][2]) dither6;
+    g->trans   = trans_masks[(dwgctl & DWGCTRL_TRANS_MASK) >> DWGCTRL_TRANS_SHIFT];
+    g->lut     = &mystique->lut[0].r;
+    return g200_3d_begin(g);
+}
+
+/* What the WARP programs read from the registers the driver gives them. The long ones (the
+   Linux driver has them too): WR24 and WR34 the texture's width and height as for TEXWIDTH
+   and TEXHEIGHT but with 28 added to the log2; a Z of 1.0 is 65536. The short ones: WR26 and
+   WR27 the texture's size, WR25 what Z is multiplied by.
+   Both round edges up. The long ones add WR60 before the fraction goes: with FFFFh (Direct3D,
+   Linux) pixels are sampled at whole coordinates, with 7FFFh (Matrox's OpenGL) at their
+   centres. */
+static int
+mystique_g200_warp_state(mystique_t *mystique)
+{
+    g200_3d_t      *g    = mystique->g200.draw3d;
+    const uint32_t *wr   = mystique->g200.wr;
+    const uint32_t  tw   = mystique->g200.warp_short ? wr[26] : wr[24];
+    const uint32_t  th   = mystique->g200.warp_short ? wr[27] : wr[34];
+    const uint32_t  flag = mystique->g200.wflag;
+
+    if (!mystique_g200_3d_state(mystique, mystique->dwgreg.dwgctrl, mystique->maccess, tw, th))
+        return 0;
+    g->log2_w = MIN(MAX((int) (tw & TEXWIDTH_TW_MASK) - 28, 0), 11);
+    g->log2_h = MIN(MAX((int) (th & TEXHEIGHT_TH_MASK) - 28, 0), 11);
+    if (mystique->g200.warp_short) {
+        float scale;
+
+        memcpy(&scale, &wr[25], 4);
+        g->zscale = scale;
+        g->sample = 0.0f;
+    } else {
+        g->zscale = 65536.0;
+        g->sample = (float) (0xffff - (wr[60] & 0xffff)) / 65536.0f;
+    }
+    if (mystique->maccess & MACCESS_ZWIDTH) /* DR0 is the upper part of a 32-bit Z */
+        g->zscale *= 65536.0;
+
+    /* bit 11 enables culling, bit 5 inverts the sign it goes by */
+    g->cull = (flag & (1 << 11)) ? ((flag & (1 << 5)) ? 1 : -1) : 0;
+    return 1;
+}
+
+/* A drawing register the WARP program writes: a value with n bits of fraction. */
+static void
+mystique_g200_warp_out(mystique_t *mystique, uint32_t reg, double val, int n)
+{
+    val = floor(val * (double) (1u << n) + 0.5);
+    if (!(val > -2147483648.0))
+        val = -2147483648.0;
+    if (val > 2147483647.0)
+        val = 2147483647.0;
+    mystique_accel_ctrl_write_l(reg, (uint32_t) (int32_t) val, mystique);
+}
+
+/* One line. The programs for lines set up the drawing engine's own lines, from the whole
+   parts of the coordinates; the values are spread evenly over the longer axis.
+   Plain: an AUTOLINE, its vertices as a triangle's.
+   Antialiased: X, Y, Z and the colour only, and two Bresenham lines side by side, which share
+   the first vertex's alpha by how far the ideal line is from each. */
+static void
+mystique_g200_warp_line(mystique_t *mystique, const uint32_t *a, const uint32_t *b, int smooth)
+{
+    static const struct {
+        uint16_t start, xinc, yinc;
+        uint8_t  shift;
+    } reg[5] = {
+        { REG_DR4, REG_DR6, REG_DR7, 16 },
+        { REG_DR8, REG_DR10, REG_DR11, 8 },
+        { REG_DR12, REG_DR14, REG_DR15, 0 },
+        { REG_ALPHASTART, REG_ALPHAXINC, REG_ALPHAYINC, 24 },
+        { REG_FOGSTART, REG_FOGXINC, REG_FOGYINC, 24 }
+    };
+    const int col = smooth ? 3 : 4;
+    float     p[2][3];
+    int       x0, y0, dx, dy, major, minor;
+
+    memcpy(p[0], a, sizeof(p[0]));
+    memcpy(p[1], b, sizeof(p[1]));
+    for (int i = 0; i < 2; i++) {
+        if (!(fabsf(p[i][0]) < 32768.0f) || !(fabsf(p[i][1]) < 32768.0f))
+            return;
+    }
+    x0    = (int) floorf(p[0][0]);
+    y0    = (int) floorf(p[0][1]);
+    dx    = (int) floorf(p[1][0]) - x0;
+    dy    = (int) floorf(p[1][1]) - y0;
+    major = MAX(ABS(dx), ABS(dy));
+    minor = MIN(ABS(dx), ABS(dy));
+    if (!major)
+        return;
+
+    /* A primitive still waiting for data gives way, before its registers are written. */
+    if (mystique->busy) {
+        mystique->busy = 0;
+        mystique->blitter_complete_refcount++;
+    }
+    mystique_g200_org_undo(mystique);
+
+    for (int pass = 0; pass <= smooth; pass++) {
+        const double z    = p[0][2];
+        const double zinc = ((double) p[1][2] - z) / major;
+
+        mystique_g200_warp_out(mystique, REG_DR0, z, 31);
+        mystique_g200_warp_out(mystique, REG_DR2, zinc, 31);
+        mystique_g200_warp_out(mystique, REG_DR3, zinc, 31);
+        for (int i = 0; i < (smooth ? 4 : 5); i++) {
+            const int c = (i == 4) ? 5 : col;
+            double    v = (a[c] >> reg[i].shift) & 0xff;
+            double    s = ((double) ((b[c] >> reg[i].shift) & 0xff) - v) / major;
+            double    d = s;
+
+            if (smooth && (i == 3)) {
+                s = -v * minor / major;
+                d = v + s;
+                if (pass) {
+                    v = 0.0;
+                    s = -s;
+                    d = -d;
+                }
+            }
+            mystique_g200_warp_out(mystique, reg[i].start, v, 15);
+            mystique_g200_warp_out(mystique, reg[i].xinc, s, 15);
+            mystique_g200_warp_out(mystique, reg[i].yinc, d, 15);
+        }
+
+        mystique->blitter_submit_dma_refcount++; /* or the engine would seem busy for ever */
+        if (smooth) {
+            const int flat = (ABS(dx) >= ABS(dy)); /* the longer axis is X */
+
+            mystique_accel_ctrl_write_l(REG_SGN, flat | ((dx < 0) ? 2 : 0) | ((dy < 0) ? 4 : 0), mystique);
+            mystique_accel_ctrl_write_l(REG_XDST, (uint32_t) (x0 + ((pass && !flat) ? ((dx < 0) ? -1 : 1) : 0)), mystique);
+            mystique_accel_ctrl_write_l(REG_YDST, (uint32_t) (y0 + ((pass && flat) ? ((dy < 0) ? -1 : 1) : 0)), mystique);
+            mystique_accel_ctrl_write_l(REG_AR0, minor, mystique);
+            mystique_accel_ctrl_write_l(REG_AR1, minor - major, mystique);
+            mystique_accel_ctrl_write_l(REG_AR2, minor - major, mystique);
+            mystique_accel_ctrl_write_l(REG_LEN | 0x100, major, mystique);
+        } else {
+            mystique_accel_ctrl_write_l(REG_XYEND, ((uint32_t) (y0 + dy) << 16) | ((x0 + dx) & 0xffff), mystique);
+            mystique_accel_ctrl_write_l(REG_XYSTRT | 0x100, ((uint32_t) y0 << 16) | (x0 & 0xffff), mystique);
+        }
+    }
+}
+
+/* Vertices for lines: plain ones in pairs, antialiased ones in strips, each with the number
+   of its vertices before it. */
+static void
+mystique_g200_warp_line_data(mystique_t *mystique, const uint32_t *data, int count, int smooth, int size)
+{
+    uint32_t *v = mystique->g200.warp_vertex;
+
+    for (int i = 0; i < count; i++) {
+        if (smooth && (mystique->g200.warp_strip <= 0)) {
+            mystique->g200.warp_strip  = (int) (data[i] & 0xffff);
+            mystique->g200.warp_joined = 0;
+            mystique->g200.warp_dwords = 0;
+            continue;
+        }
+        v[(mystique->g200.warp_joined ? size : 0) + mystique->g200.warp_dwords++] = data[i];
+        if (mystique->g200.warp_dwords < size)
+            continue;
+        mystique->g200.warp_dwords = 0;
+        if (mystique->g200.warp_joined) {
+            mystique_g200_warp_line(mystique, v, &v[size], smooth);
+            memcpy(v, &v[size], size * 4);
+        }
+        mystique->g200.warp_joined = smooth || !mystique->g200.warp_joined;
+        if (smooth)
+            mystique->g200.warp_strip--;
+    }
+}
+
+/* Takes bands of the job that is on until none is left, and draws them. */
+static void
+mystique_g200_draw_bands(mystique_t *mystique, g200_3d_t *g)
+{
+    const g200_3d_t *from = mystique->g200.draw3d;
+    unsigned         have = 0;
+
+    while (1) {
+        const unsigned claim = atomic_fetch_add(&mystique->g200.pool.next, 1);
+
+        if ((claim & 0xff) >= G200_BANDS)
+            return;
+        if ((g != from) && (!have || (have != (claim | 0xff)))) {
+            g200_3d_share(g, from);
+            have = claim | 0xff;
+        }
+        g->row0   = mystique->g200.pool.row0 + ((mystique->g200.pool.rows * (int) (claim & 0xff)) / G200_BANDS);
+        g->row1   = mystique->g200.pool.row0 + ((mystique->g200.pool.rows * (int) ((claim & 0xff) + 1)) / G200_BANDS);
+        g->pixels = 0;
+        for (int i = 0; i < mystique->g200.pool.triangles; i++)
+            g200_3d_triangle(g, &mystique->g200.pool.vertex[i * 3]);
+        atomic_fetch_add(&mystique->g200.pool.pixels, g->pixels);
+        atomic_fetch_add(&mystique->g200.pool.done, 1);
+    }
+}
+
+typedef struct {
+    mystique_t *mystique;
+    int         n;
+} g200_helper_t;
+
+static void
+mystique_g200_helper(void *priv)
+{
+    g200_helper_t *const h        = (g200_helper_t *) priv;
+    mystique_t *const    mystique = h->mystique;
+    const int            n        = h->n;
+
+    free(h);
+    while (!atomic_load(&mystique->g200.pool.quit)) {
+        int i;
+
+        /* The next job mostly comes at once: look for it for some 50 us before sleeping. */
+        for (i = 0; (i < 1500) && ((atomic_load(&mystique->g200.pool.next) & 0xff) >= G200_BANDS); i++)
+            thread_pause();
+        if (i == 1500) {
+            thread_reset_event(mystique->g200.pool.wake[n]);
+            atomic_store(&mystique->g200.pool.asleep[n], 1);
+            if (((atomic_load(&mystique->g200.pool.next) & 0xff) >= G200_BANDS) && !atomic_load(&mystique->g200.pool.quit))
+                thread_wait_event(mystique->g200.pool.wake[n], -1);
+            atomic_store(&mystique->g200.pool.asleep[n], 0);
+            continue;
+        }
+        mystique_g200_draw_bands(mystique, mystique->g200.pool.draw3d[n]);
+    }
+}
+
+static void
+mystique_g200_pool_start(mystique_t *mystique)
+{
+    mystique->g200.pool.helpers = MIN(MAX(g200_3d_host_threads() / 4, 0), G200_HELPERS);
+    atomic_store(&mystique->g200.pool.next, 0xff);
+    for (int i = 0; i < mystique->g200.pool.helpers; i++) {
+        g200_helper_t *h = (g200_helper_t *) calloc(1, sizeof(g200_helper_t));
+
+        h->mystique                    = mystique;
+        h->n                           = i;
+        mystique->g200.pool.draw3d[i]  = (g200_3d_t *) calloc(1, sizeof(g200_3d_t));
+        mystique->g200.pool.wake[i]    = thread_create_event();
+        mystique->g200.pool.thread[i]  = thread_create(mystique_g200_helper, h);
+    }
+}
+
+static void
+mystique_g200_pool_close(mystique_t *mystique)
+{
+    atomic_store(&mystique->g200.pool.quit, 1);
+    for (int i = 0; i < mystique->g200.pool.helpers; i++) {
+        thread_set_event(mystique->g200.pool.wake[i]);
+        thread_wait(mystique->g200.pool.thread[i]);
+        thread_destroy_event(mystique->g200.pool.wake[i]);
+        free(mystique->g200.pool.draw3d[i]);
+    }
+    mystique->g200.pool.helpers = 0;
+}
+
+/* Draws triangles with the state that g200_3d_begin() has seen. Large ones are shared with the
+   helpers: each takes bands of rows (neighbours, that share texels), so every pixel sees the
+   triangles in their order. This thread draws what no helper has taken, and waits only for
+   bands that are being drawn. */
+static void
+mystique_g200_draw(mystique_t *mystique, const g200_3d_vertex_t *v, int triangles)
+{
+    g200_3d_t *g = mystique->g200.draw3d;
+    int64_t    pixels;
+    int        row0;
+    int        row1;
+
+    if (mystique->g200.pool.helpers < 0)
+        mystique_g200_pool_start(mystique);
+    if (mystique->g200.pool.helpers && (g200_3d_area(g, v, triangles, &row0, &row1) >= 1500)) {
+        mystique->g200.pool.vertex    = v;
+        mystique->g200.pool.triangles = triangles;
+        mystique->g200.pool.row0      = row0;
+        mystique->g200.pool.rows      = MAX(row1 - row0, 0);
+        atomic_store(&mystique->g200.pool.pixels, 0);
+        atomic_store(&mystique->g200.pool.done, 0);
+        atomic_store(&mystique->g200.pool.next, (atomic_load(&mystique->g200.pool.next) | 0xff) + 1);
+        for (int i = 0; i < mystique->g200.pool.helpers; i++) {
+            if (atomic_load(&mystique->g200.pool.asleep[i]))
+                thread_set_event(mystique->g200.pool.wake[i]);
+        }
+        mystique_g200_draw_bands(mystique, g);
+        while (atomic_load(&mystique->g200.pool.done) < G200_BANDS)
+            thread_pause();
+        pixels = atomic_load(&mystique->g200.pool.pixels);
+    } else {
+        g->row0   = 0;
+        g->row1   = 0x7fffffff;
+        g->pixels = 0;
+        for (int i = 0; i < triangles; i++)
+            g200_3d_triangle(g, &v[i * 3]);
+        pixels = g->pixels;
+    }
+    if (!mystique->g200.unlocked && (atomic_load(&mystique->g200.draw_ns) < 1000000000))
+        atomic_fetch_add(&mystique->g200.draw_ns, (int) MIN(g200_3d_time(g, pixels, triangles), 100000000));
+    atomic_store(&mystique->g200.draw_pos, atomic_load(&mystique->dma.primaddress));
+}
+
+/* Vertex data for the WARP engine, however it came: three vertices are a triangle, unless
+   the drawing command is a line's. */
+static void
+mystique_g200_warp_vertices(mystique_t *mystique, const uint32_t *data, int count)
+{
+    const int size  = (mystique->g200.wvrtxsz & 0x3f) + 1;
+    int       ready = -1;
+    int       waiting = 0; /* triangles in tri[] */
+    g200_3d_vertex_t tri[G200_TRIANGLES * 3];
+
+    if (!mystique->g200.warp_on)
+        return;
+    switch (mystique->dwgreg.dwgctrl & DWGCTRL_OPCODE_MASK) {
+        case DWGCTRL_OPCODE_LINE_OPEN:
+        case DWGCTRL_OPCODE_LINE_CLOSE:
+            mystique_g200_warp_line_data(mystique, data, count, 1, 4);
+            return;
+        case DWGCTRL_OPCODE_AUTOLINE_OPEN:
+        case DWGCTRL_OPCODE_AUTOLINE_CLOSE:
+            if (size >= 8)
+                mystique_g200_warp_line_data(mystique, data, count, 0, size);
+            return;
+        default:
+            break;
+    }
+    if (size < 8)
+        return;
+
+    for (int i = 0; i < count; i++) {
+        mystique->g200.warp_vertex[mystique->g200.warp_dwords++] = data[i];
+        if (mystique->g200.warp_dwords < (size * 3))
+            continue;
+        mystique->g200.warp_dwords = 0;
+
+        if (ready < 0) {
+            const uint32_t op    = mystique->dwgreg.dwgctrl & DWGCTRL_OPCODE_MASK;
+            const uint32_t atype = mystique->dwgreg.dwgctrl & DWGCTRL_ATYPE_MASK;
+
+            /* A primitive still waiting for data gives way, as in mystique_start_blit(). */
+            if (mystique->busy) {
+                mystique->busy = 0;
+                mystique->blitter_complete_refcount++;
+            }
+            mystique_g200_org_undo(mystique);
+            if (mystique->gpu)
+                mga_gpu_sync_all(mystique->gpu);
+            ready = ((op == DWGCTRL_OPCODE_TRAP) || (op == DWGCTRL_OPCODE_TEXTURE_TRAP))
+                && ((atype == DWGCTRL_ATYPE_I) || (atype == DWGCTRL_ATYPE_ZI)) && !(mystique->g200.dstorg & 1)
+                && mystique_g200_warp_state(mystique);
+            if (!ready)
+                mystique_unsupported("G200 WARP triangle with DWGCTL %08x MACCESS %08x TEXCTL %08x DSTORG %08x\n", mystique->dwgreg.dwgctrl,
+                                     mystique->maccess, mystique->dwgreg.texctl, mystique->g200.dstorg);
+        }
+        if (!ready)
+            continue;
+        for (int n = 0; n < 3; n++)
+            memcpy(&tri[waiting * 3 + n], &mystique->g200.warp_vertex[n * size], sizeof(g200_3d_vertex_t));
+        if (++waiting == G200_TRIANGLES) {
+            mystique_g200_draw(mystique, tri, waiting);
+            waiting = 0;
+        }
+    }
+    if (waiting)
+        mystique_g200_draw(mystique, tri, waiting);
+}
+
+static inline int32_t
+mystique_sext24(uint32_t v)
+{
+    return (int32_t) (v << 8) >> 8;
+}
+
+/* A TRAP or TEXTURE_TRAP with ATYPE I or ZI on the G200, programmed by register: walked as
+   blit_texture_trap() walks it, with the G200's pixels (blending, the alpha test, specular,
+   fog, mip-mapping, its texture formats). */
+static void
+mystique_g200_trap_3d(mystique_t *mystique, int tex)
+{
+    __typeof__(mystique->dwgreg) *r     = &mystique->dwgreg;
+    const int                     z32   = !!(mystique->maccess_running & MACCESS_ZWIDTH);
+    /* 2^(tw - 4) texels for an S/Q of 1, tw being signed */
+    const double   scale_s = ldexp(1.0, (int) (((r->texwidth & TEXWIDTH_TW_MASK) ^ 0x20) - 0x20) - 4);
+    const double   scale_t = ldexp(1.0, (int) (((r->texheight & TEXHEIGHT_TH_MASK) ^ 0x20) - 0x20) - 4);
+    uint32_t       v[15], xinc[15], yinc[15]; /* red, green, blue, alpha, fog, specular r g b, s, t, q */
+    int64_t        z     = z32 ? (int64_t) r->extended_dr[0] : ((int64_t) (int32_t) r->dr[0] << 16);
+    const int64_t  zxinc = z32 ? ((int64_t) (r->extended_dr[2] << 16) >> 16) : ((int64_t) (int32_t) r->dr[2] << 16);
+    const int64_t  zyinc = z32 ? ((int64_t) (r->extended_dr[3] << 16) >> 16) : ((int64_t) (int32_t) r->dr[3] << 16);
+    g200_3d_span_t s;
+    int            ready;
+
+    ready = mystique_g200_3d_state(mystique, r->dwgctrl_running, mystique->maccess_running, r->texwidth, r->texheight);
+    g200_3d_flush(mystique->g200.draw3d);
+
+    for (int i = 0; i < 3; i++) {
+        v[i]    = r->dr[4 + 4 * i];
+        xinc[i] = r->dr[6 + 4 * i];
+        yinc[i] = r->dr[7 + 4 * i];
+        for (int j = 0; j < 3; j++)
+            (j ? ((j == 1) ? xinc : yinc) : v)[5 + i] = r->spec[3 * i + j];
+        v[8 + i]    = r->tmr[6 + i];
+        xinc[8 + i] = r->tmr[2 * i];
+        yinc[8 + i] = r->tmr[2 * i + 1];
+    }
+    if (r->texctl & TEXCTL_NPCEN) { /* no perspective: a Q of 1 */
+        v[10]    = 65536;
+        xinc[10] = yinc[10] = 0;
+    }
+    v[3]    = r->alphastart;
+    xinc[3] = r->alphaxinc;
+    yinc[3] = r->alphayinc;
+    v[4]    = r->fogstart;
+    xinc[4] = r->fogxinc;
+    yinc[4] = r->fogyinc;
+
+    s.dz = z32 ? (zxinc * 512) : (zxinc >> 7); /* 15 and 31 bits of fraction to 24 */
+    for (int i = 0; i < 8; i++)
+        s.dc[i] = mystique_sext24(xinc[i]);
+    for (int i = 0; i < 3; i++) {
+        const double scale = (i == 0) ? scale_s : ((i == 1) ? scale_t : 1.0);
+
+        s.dx[i] = tex ? ((double) (int32_t) xinc[8 + i] * scale) : 0.0;
+        s.dy[i] = tex ? ((double) (int32_t) yinc[8 + i] * scale) : 0.0;
+    }
+
+    for (int y = 0; y < r->length; y++) {
+        const int16_t x_l = r->fxleft;
+        const int16_t x_r = r->fxright;
+        int           dx;
+
+        if (ready && (x_l < x_r)) {
+            s.x0  = x_l;
+            s.x1  = x_r;
+            s.y   = r->selline;
+            s.lin = r->ydst_lin;
+            s.z   = z32 ? (((int64_t) ((uint64_t) z << 16) >> 16) * 512) : ((int64_t) (int32_t) (z >> 16) * 512);
+            for (int i = 0; i < 8; i++)
+                s.c[i] = mystique_sext24(v[i]);
+            s.st[0] = tex ? ((double) (int32_t) v[8] * scale_s) : 0.0;
+            s.st[1] = tex ? ((double) (int32_t) v[9] * scale_t) : 0.0;
+            s.st[2] = tex ? (double) (int32_t) v[10] : 0.0;
+            g200_3d_span(mystique->g200.draw3d, &s);
+        }
+
+        while (((int32_t) r->ar[1] < 0) && r->ar[0]) {
+            r->ar[1] += r->ar[0];
+            r->fxleft += (r->sgn.sdxl ? -1 : 1);
+        }
+        r->ar[1] += r->ar[2];
+        while (((int32_t) r->ar[4] < 0) && r->ar[6]) {
+            r->ar[4] += r->ar[6];
+            r->fxright += (r->sgn.sdxr ? -1 : 1);
+        }
+        r->ar[4] += r->ar[5];
+
+        dx = (int16_t) (r->fxleft - x_l);
+        z += zyinc + dx * zxinc;
+        for (int i = 0; i < 11; i++)
+            v[i] += yinc[i] + (uint32_t) dx * xinc[i];
+
+        r->ydst     = (r->ydst + 1) & 0x7fffff;
+        r->ydst_lin += r->pitch & PITCH_MASK;
+        r->selline  = (r->selline + 1) & 7;
+    }
+
+    if (z32) {
+        r->extended_dr[0] = (uint64_t) z;
+        r->dr[0]          = (uint32_t) (z >> 16);
+    } else {
+        r->dr[0]          = (uint32_t) (z >> 16);
+        r->extended_dr[0] = (uint64_t) r->dr[0] << 16;
+    }
+    for (int i = 0; i < 3; i++) {
+        r->dr[4 + 4 * i] = v[i];
+        r->spec[3 * i]   = v[5 + i];
+        if (tex && ((i < 2) || !(r->texctl & TEXCTL_NPCEN)))
+            r->tmr[6 + i] = v[8 + i];
+    }
+    r->alphastart = v[3];
+    r->fogstart   = v[4];
+    mystique->blitter_complete_refcount++;
+}
+
+/* A shaded line on the G200, with its pixels as mystique_g200_trap_3d()'s. Each step adds the
+   values' increments for the major axis or those for the diagonal. */
+static void
+mystique_g200_line_3d(mystique_t *mystique, int closed)
+{
+    __typeof__(mystique->dwgreg) *r     = &mystique->dwgreg;
+    const int                     z32   = !!(mystique->maccess_running & MACCESS_ZWIDTH);
+    const int                     sx    = r->sgn.sdxl ? -1 : 1;
+    const int                     sy    = r->sgn.sdy ? -1 : 1;
+    const int32_t                 pitch = r->pitch & PITCH_MASK;
+    const int                     ready = mystique_g200_3d_state(mystique, r->dwgctrl_running, mystique->maccess_running, r->texwidth, r->texheight);
+    uint32_t                      v[8], inc[2][8]; /* red, green, blue, alpha, fog, specular r g b */
+    int64_t                       z = z32 ? (int64_t) r->extended_dr[0] : ((int64_t) (int32_t) r->dr[0] << 16);
+    int64_t                       zinc[2];
+    int                           x = (int16_t) r->xdst;
+    g200_3d_span_t                s = { 0 };
+
+    for (int d = 0; d < 2; d++) {
+        zinc[d] = z32 ? ((int64_t) (r->extended_dr[2 + d] << 16) >> 16) : ((int64_t) (int32_t) r->dr[2 + d] << 16);
+        for (int i = 0; i < 3; i++) {
+            inc[d][i]     = r->dr[6 + 4 * i + d];
+            inc[d][5 + i] = r->spec[3 * i + 1 + d];
+        }
+        inc[d][3] = d ? r->alphayinc : r->alphaxinc;
+        inc[d][4] = d ? r->fogyinc : r->fogxinc;
+    }
+    for (int i = 0; i < 3; i++) {
+        v[i]     = r->dr[4 + 4 * i];
+        v[5 + i] = r->spec[3 * i];
+    }
+    v[3] = r->alphastart;
+    v[4] = r->fogstart;
+
+    for (int left = r->length + (closed ? 1 : 0); left > 0; left--) {
+        const int d = (r->err >= 0);
+
+        if (ready) {
+            s.x0  = x;
+            s.x1  = x + 1;
+            s.y   = r->selline;
+            s.lin = r->ydst_lin;
+            s.z   = z32 ? (((int64_t) ((uint64_t) z << 16) >> 16) * 512) : ((int64_t) (int32_t) (z >> 16) * 512);
+            for (int i = 0; i < 8; i++)
+                s.c[i] = mystique_sext24(v[i]);
+            g200_3d_span(mystique->g200.draw3d, &s);
+        }
+
+        if (d || r->sgn.sdydxl)
+            x += sx;
+        if (d || !r->sgn.sdydxl) {
+            r->ydst_lin += sy * pitch;
+            r->selline = (r->selline + sy) & 7;
+        }
+        r->err += d ? r->k2 : r->k1;
+        z += zinc[d];
+        for (int i = 0; i < 8; i++)
+            v[i] += inc[d][i];
+    }
+    r->length = 0;
+
+    r->dr[0]          = (uint32_t) (z >> 16);
+    r->extended_dr[0] = z32 ? (uint64_t) z : ((uint64_t) r->dr[0] << 16);
+    for (int i = 0; i < 3; i++) {
+        r->dr[4 + 4 * i] = v[i];
+        r->spec[3 * i]   = v[5 + i];
+    }
+    r->alphastart = v[3];
+    r->fogstart   = v[4];
+    mystique->blitter_complete_refcount++;
+}
+
+/* Whether a trapezoid is mystique_g200_trap_3d()'s. The GPU lane draws the G100's pixels, so
+   it keeps only the plain shaded ones. */
+static int
+mystique_g200_takes_trap(const mystique_t *mystique, int tex)
+{
+    const uint32_t atype = mystique->dwgreg.dwgctrl_running & DWGCTRL_ATYPE_MASK;
+
+    if ((mystique->type != MGA_G200) || ((atype != DWGCTRL_ATYPE_I) && (atype != DWGCTRL_ATYPE_ZI)))
+        return 0;
+    return tex || !mystique->gpu || (mystique->maccess_running & MACCESS_FOGEN) || (mystique->dwgreg.texctl2 & 0x40)
+        || ((mystique->dwgreg.alphactrl & 0xfbff) != 1) || ((mystique->dwgreg.dwgctrl_running & DWGCTRL_BOP_MASK) != (0xc << 16));
+}
+
 /* Every batch done: before the CPU draws or the display reads */
 static inline void
 mga_gpu_sync(mystique_t *mystique)
@@ -8469,12 +9553,18 @@ mystique_start_blit(mystique_t *mystique)
             break;
 
         case DWGCTRL_OPCODE_TRAP:
-            if (!mystique->gpu || !mga_gpu_trap(mystique, 0))
+            if (mystique_g200_takes_trap(mystique, 0)) {
+                mga_gpu_sync(mystique);
+                mystique_g200_trap_3d(mystique, 0);
+            } else if (!mystique->gpu || !mga_gpu_trap(mystique, 0))
                 blit_trap(mystique);
             break;
 
         case DWGCTRL_OPCODE_TEXTURE_TRAP:
-            if (!mystique->gpu || !mga_gpu_trap(mystique, 1))
+            if (mystique_g200_takes_trap(mystique, 1)) {
+                mga_gpu_sync(mystique);
+                mystique_g200_trap_3d(mystique, 1);
+            } else if (!mystique->gpu || !mga_gpu_trap(mystique, 1))
                 blit_texture_trap(mystique);
             break;
 
@@ -10511,6 +11601,11 @@ mystique_init(const device_t *info)
         mystique->pci_regs[0x51]   = 0xb0; /* OPTION2 */
         mystique->g200.memrdbk     = 0x108;
         mystique->g200.wvrtxsz     = 0x3f;
+        mystique->g200.draw3d      = calloc(1, sizeof(g200_3d_t));
+        mystique->g200.pool.helpers = -1;
+        mystique->g200.unlocked     = device_get_config_int("unlocked_3d");
+        mystique->g200.draw3d->read = mystique_g200_tex_read;
+        mystique->dwgreg.alphactrl = 1;
         mystique->g200.xkeyopmode  = XKEYOPMODE_COLKEYEN0;
     }
 
@@ -10627,6 +11722,8 @@ mystique_close(void *priv)
     i2c_gpio_close(mystique->i2c_ddc);
     i2c_gpio_close(mystique->i2c);
 
+    mystique_g200_pool_close(mystique);
+    free(mystique->g200.draw3d);
     free(mystique);
 }
 
@@ -10909,6 +12006,17 @@ static const device_config_t g200_config[] = {
         .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
+    {
+        .name           = "unlocked_3d",
+        .description    = "Unlocked 3D speed (faster than a real card)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
   // clang-format on
 };
@@ -11003,6 +12111,17 @@ static const device_config_t g200_agp_config[] = {
             { .description = "None",                           .value = MGA_RRG_AOUT_NONE },
             { .description = ""                                                          }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "unlocked_3d",
+        .description    = "Unlocked 3D speed (faster than a real card)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }

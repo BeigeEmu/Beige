@@ -58,6 +58,7 @@ add_library(chipset OBJECT
     intel_sio.c
     intel_piix.c
     isa486c.c
+    ite_it8888.c
     nec_pc98.c
     pc9821_cache.c
     # Board/chipset targets reference APIC devices, but the source lives one level up.

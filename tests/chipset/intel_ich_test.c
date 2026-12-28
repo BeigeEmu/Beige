@@ -222,6 +222,41 @@ test_gpio(void)
     }
 }
 
+/* PC/PCI DMA routing (90h-91h) with its pins, and HIDE_ISA. */
+static void
+test_pcpci(void)
+{
+    for (int t = 0; t < 3; t++) {
+        static const char *names[3] = { "ICH2", "ICH", "ICH0" };
+        const char        *name     = names[t];
+        ich2_t            *dev      = make(t);
+
+        CHECK(pcpci_route_priv == dev);
+        for (int i = 0; i < 4; i++)
+            ich2_gpio_write(i, 0x00, dev);
+        CHECK(!pcpci_route_hook(dev, 1)); /* 00b: reserved, nothing routed */
+        wr(dev, 0, 0x90, 0x55);
+        wr(dev, 0, 0x91, 0x54);
+        CHECK(pcpci_route_hook(dev, 0) && pcpci_route_hook(dev, 1) && pcpci_route_hook(dev, 7));
+        CHECK(!pcpci_route_hook(dev, 4));
+        wr(dev, 0, 0x90, 0x5d); /* channel 1 to LPC */
+        CHECK(!pcpci_route_hook(dev, 1) && pcpci_route_hook(dev, 3));
+        wr(dev, 0, 0x90, 0x55);
+        ich2_gpio_write(0, 0x01, dev); /* REQ[A]# is GPI0 */
+        wr(dev, 0, 0xd3, 0x00);
+        CHECK(pcpci_route_hook(dev, 1) == (t == 2)); /* the ICH0's bit 25 reads 1 */
+        wr(dev, 0, 0xd3, 0x02);
+        CHECK(pcpci_route_hook(dev, 1));
+        ich2_gpio_write(0, 0x03, dev);
+        CHECK(!pcpci_route_hook(dev, 1));
+        CHECK(!ich2_isa_bridge_hidden(dev));
+        wr(dev, 0, 0xd3, 0x01);
+        CHECK(ich2_isa_bridge_hidden(dev));
+        ich2_close(dev);
+        CHECK(pcpci_route_hook == NULL);
+    }
+}
+
 int
 main(void)
 {
@@ -229,6 +264,7 @@ main(void)
     test_lpc_masks();
     test_ide_smbus();
     test_gpio();
+    test_pcpci();
     printf("ich: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -69,7 +69,7 @@ static const struct {
         .min_rate    = 7000,
         .max_rate    = 48000,
         .misc_flags  = AC97_AUDIO | AC97_MASTER_6B | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK | AC97_AD_SRG,
-        .reset_flags = (1 << AC97_3D_SHIFT), /* datasheet contradicts itself on AC97_HPOUT */
+        .reset_flags = AC97_HPOUT | (1 << AC97_3D_SHIFT), /* Beige: 0410h with no register 04h: the SoundMAX driver's check of an AD1881(A) */
         .extid_flags = AC97_VRA,
         .pcsr_mask   = 0xbf,
         .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x74, 0x0000, 0xff07}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}
@@ -88,7 +88,7 @@ static const struct {
         .min_rate    = 7000,
         .max_rate    = 48000,
         .misc_flags  = AC97_AUDIO | AC97_MASTER_6B | AC97_MONOOUT | AC97_PCBEEP | AC97_PHONE | AC97_VIDEO | AC97_AUXIN | AC97_POP | AC97_MS | AC97_LPBK | AC97_AD_SRG,
-        .reset_flags = (1 << AC97_3D_SHIFT), /* reads 0410h, but has no 04h: as the AD1881 */
+        .reset_flags = AC97_HPOUT | (1 << AC97_3D_SHIFT), /* 0410h, though 04h is reserved (reads 0000h) */
         .extid_flags = AC97_VRA,
         .pcsr_mask   = 0xbf,
         .vendor_regs = (const ac97_vendor_reg_t[]) {{0, 0x74, 0x0000, 0xff07}, {0, 0x76, 0x0404, 0xdde5}, {0, 0x78, 48000, 0xffff}, {0, 0x7a, 48000, 0xffff}, {0}}

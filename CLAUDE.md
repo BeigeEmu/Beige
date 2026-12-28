@@ -2028,10 +2028,35 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     DxDiag's D3D7 cube and 3DMark 99 Max (707591 triangles, 14742 batches, 0 bytes differ; 70 batches to
     the CPU for LOD; report `Reports\Vulkan ports\sis6326.md`)) and the SiS 5597/5598 VGA (the 6326 minus
     3D/MPEG/TV/AGP, 1039:0200) with its chipset (`MACHINE_CHIPSET_SIS_5597` on `sis_5581*.c`, frame buffer
-    carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP is an idle
-    stand-in that drops setup/vertex DMA; DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
+    carved from the top of RAM; the ASUS SP97-XV). Matrox G200 (`vid_mga.c` G100 path; WARP: below;
+    DSTORG/SRCORG folded in by `mystique_g200_org_apply/undo`;
     `mystique_g200_sysmem_blit`; BES through `svga->overlay` and `mystique_g200_render`; card BIOS taken
-    from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). Matrox Mystique/Mystique 220,
+    from the MiTAC 6110Zu (`vei8`) system BIOS, which now has it on board). `BEIGE_MGA_WARP_LOG=<file>`
+    (branch `g200-warp`, 2026-12-27) logs what a guest gives WARP: drawing registers, program starts, vertices, and
+    each different program as `<file>.<n>.bin` (`BEIGE_MGA_WARP_LOG_MAX` lines, 400000): under Windows 98 the
+    drivers 4.33 and 5.55 send the same 8-dword vertices (X, Y, Z, 1/W, colour, specular + fog, U, V): on a VIA
+    board by secondary vertex DMA, 5.55 on a 440BX through the CPU's pseudo-DMA window (`VERTEX window` lines), and
+    5.55's OpenGL also by setup lists. A program loaded through WIMEMDATA goes in at once while its WIADDR start
+    waits in the FIFO, so a late start can find the next program half loaded. 1E74h bits 1 and 3 (busy; `REG_WBUSY`) read 0, or 4.33 waits for ever after 3D.
+    Since 2026-12-27 (branch `g200-warp-draw`) the triangles are drawn, on the CPU (`vid_mga_g200_3d.c`: `g200_3d_begin/triangle/span/flush`):
+    WARP's program is kept but never run, as every known one does the same work; vertices come by secondary DMA, setup lists
+    and the pseudo-DMA window. The drivers poll the list DMA with counted loops, so a list the host's thread reads late changed
+    what they did (5.55 on a 440BX gave up list DMA and OpenGL, at random): `mystique_dma_poll()` waits for the thread when a
+    guest polls PRIMADDRESS or STATUS without progress. PRIMEND written equal to PRIMADDRESS ends a stopped list (Windows 98 hung without it);
+    its bit 0 does not restart the channel while a soft trap is pending. D3DCHK: 15 pass, 1 warn (MIPMAP), 0 fail with 4.33 and 5.55 on
+    VIA and 440BX. 5.55 on a VIA or SiS chipset can still crash in its own soft-trap code (a wrong address sum in `G200.vxd`): not Beige's.
+    Lines (branch `g200-lines`, 2026-12-27): Matrox's OpenGL has two programs for them, told apart by DWGCTL's opcode: AUTOLINE = pairs of
+    8-dword vertices, LINE = strips of 4-dword vertices with their count in front, each drawn as two Bresenham lines that share the alpha.
+    `mystique_g200_warp_line()` writes the drawing registers, and `mystique_g200_line_3d()` draws all shaded lines on the G200. A line started
+    from the vertices must be counted in `blitter_submit_dma_refcount`, or the engine stays busy. WR60 is where pixels are sampled: FFFFh whole
+    coordinates (Direct3D), 7FFFh centres (OpenGL). Test: `tools/cardtest` GLCHK (PERSP fails for the reference's fault, TEXWRAP as the
+    driver never sets the clamp bits, LINESMST as the two smooth lines differently).
+    Speed (branch `g200-speed`, 2026-12-27): pixels go in batches of up to 64 through separate loops (`vid_mga_g200_3d_kernel.h`, compiled for
+    any processor and for AVX2; `g200_3d_no_avx2` = 1 forces the first), and up to 3 helper threads (`g200.pool` in `vid_mga.c`) share the rows of large
+    triangles; `g200_3d_area()` returns -1, so one thread draws, when a texture, the Z and the colours overlap. A list's end
+    (ENDPRDMASTS, soft trap) waits until the real chip would have drawn it (`g200.draw_ns`: 10 ns a pixel, more if its memory is the limit,
+    667 ns a triangle; not with the setting `unlocked_3d`, off by default), and a STATUS read costs the guest 1/4 us of bus time, or 5.55's waiting loop eats the host. Test: `test_g200_3d_same()`.
+    `Reports\3D and Vulkan\Matrox WARP - can it be emulated 2026-12-27.md`. Matrox Mystique/Mystique 220,
     Millennium II, G100 and G200 option "Draw 3D on the host GPU (Vulkan)" (`gpu_raster`, off; 2026-12-05):
     TRAP with ATYPE I/ZI/RPL/RSTR/BLK and TEXTURE_TRAP with I/ZI go to a compute lane (`vid_mga_gpu.c/.h`, kernel
     `vid_mga_gpu.comp`, SPIR-V `mga_gpu_spv.h`). The CPU walks each trapezoid's rows as `blit_trap` /
@@ -2912,7 +2937,14 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
     FFBFh; bit-exact against the host, 227 forms, `Test-Programs\new-devices\pentium4\sse2-test`). Intel 845 SDR
     (`intel_i845.c`, 82845 MCH: PAM 90h-96h, SMRAM 9Dh/ESMRAMC 9Eh with high SMRAM at FEDA0000h, aperture
     APSIZE/ATTBASE, AGP bridge 8086:1A31) with the ICH2 on the ASUS P4B (`p4b`, BIOS 1013 Beta 004, W83627HF +
-    AS99127F, ALC100 for its ALC201A; `machine_at_ich2_common_init()` serves it and the 815EP boards). The 845
+    AS99127F, ALC100 for its ALC201A; `machine_at_ich2_common_init()` serves it and the 815EP boards). The QDI
+    PlatiniX 2I (`p6i845p2i`, 2026-12-28, BIOS V2.0SLCP or V1.1SLCP; no I/O APIC, as its BIOS has no table for one) adds
+    an ISA slot behind an ITE IT8888F (`ite_it8888.c`, bus 2 device 6: configuration registers only, ISA cycles reach the
+    cards as on every board). ICH2 D3h bit 0 (HIDE_ISA) hides that device: `it8888_set_hidden_hook()`. Its SB-Link header
+    is `MACHINE_SBLINK`, and on ICH chipsets a PC/PCI request arrives only on a channel that 90h/91h give to PC/PCI and
+    whose REQ/GNT pair is not a GPIO (`pcpci_channel_is_routed()` in `ddma.c`; true where no chipset sets the hook).
+    V1.1 skips a DIMM whose SPD offers more than CAS 3 (`spd.c`), and both BIOSes read a Willamette's ratio from MSR 2Ah
+    bits 11:8. Tests: ITE.IT8888, Intel810.ICH, Sound.ds1_src; `Reports\Boards and chipsets\QDI PlatiniX 2I 2026-12-28.md`. The 845
     takes 64 Mbit and larger SDRAM only (POST EEh otherwise): `spd_register_ex()` gives it 128 MB modules up, and
     (2026-12-11, branch `p4b-ram`) real row geometries past 128 MB a row (`max_row_bits` 13: 256 MB rows 13 x 10, 512 MB
     13 x 11, as its table 14) and 1 GB modules, so the P4B takes its manual's 3 GB. The generic SPD kept 9 column bits
@@ -3866,6 +3898,26 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   on both Series, a CPU context against a batching GPU context, byte for byte. Verified: 3DMark 99 Max under Win98 SE
   on the Revolution 3D (REV3D driver, 800x600x16, Z16, triple buffer) with the option and `N9_3D_VERIFY=1`: 20,004
   batches, all on the GPU, 21.96 M triangles, 0 differed.
+  2026-12-27 (branch `t2r-pr10505`, report `Reports\86Box and upstream\Number Nine Revolution 3D - 86Box PR 10505 compared
+  2026-12-27.md`): Series 3 (`N9_T2R`) only, rules 86Box PR 10505 measured on an 8 MB PCI card (its author's claim, not
+  checked on a card here); where they disagree with the text above, these hold. INT_VCNT; YUV windows: the window's swap,
+  then U Y V Y, the card's tables, never stretched; a stipple in video memory starts at XY0's x in pixels, area patterns
+  too, and applies before SOLID; 2D blending (ACNTRL bit 10); FLOW bit 2 / INTP bit 1 after a clipped command; TEX_CTRL
+  bit 11 flips every copy left-right (`mirror_u = 2`), bit 10 nothing, bit 3 the 50/50 second
+  trilinear pass (`fade`); 3D_CTRL bit 26 set = alpha not fogged; 32-bit Z at 32 bpp without 3D_CTRL bit 2 (drawn on the
+  CPU, `N9FB_Z32`; Number Nine's driver always sets the bit); line patterns in LINE_3D. Lines (`n9_s3_line()`): a tie
+  steps across when drawing right; ELINE has its own terms (XY2/XY3) and its tie goes by the major axis (right or down) --
+  not the PR's rule: Windows 2000's driver draws its lines with it, and only so do steep lines get the pixels GDI asks for
+  (Mystify replayed from the log against video memory: 0 pixels off). Its picture rules are the option
+  `authentic` ("Authentic rendering (as on a real card)", off; same day, branch `t2r-authentic`): `n9_auth_*` in
+  `vid_n9_i128_3d.c`, `auth_*` in the kernel, in integers modulo 2^32 so both give the same bytes; exact spans. At 16 bpp a
+  colour used as a blend factor is not scaled, so multiplied passes are almost black (3DMark 99's walls and sky; a real
+  card's Half-Life shot shows it): not a bug. Fog takes alpha along at 32 bpp only -- not the PR's rule: a real card's Turok
+  keeps its cut-outs' holes at 16 bpp. The dither matches real-card shots. Its command times are the option `timing`
+  ("Drawing speed of a real card", off; same day, branch `t2r-timing`): everything is still drawn at once, only the status
+  registers show the engine busy (FLOW, BUSY, DL_ADR 30, DL_CNTRL's STOP bits) until `busy_until`, and only to the processor
+  (`n9_de_read_cpu()`): `n9_de_write()` merges partial writes with `n9_de_read()`, where a cleared STOP bit would start a list.
+  DD_INT still comes at once; host transfers and 3D lines take no time (not measured).
   Imagine 128 (2026-12-04, branch `n9-imagine128`; report `Reports\Number Nine Imagine 128
   2026-12-04.md`): the same file, `N9_I128` and `N9_I128_2` beside the T2R/T2R4, sharing their engine, windows and
   register blocks. Series 1 (`n9_imagine128`, 105D:2309, 4/8 MB, BIOS 1.02.04): its VGA is a CL-GD5424 on the board
@@ -4176,14 +4228,21 @@ v1aud-dos`, F8 ->
   pixel operation (7Ch; its top byte starts it) -- through which the driver (chip ID above 217h) sends its glyph
   cache's TextBlts (pattern map C at Y=1F0h); emulated as aliases. Menus, title bars, a DOS box (window and full
   screen) and 1024x768x16 / 800x600x8 draw right. Its other text path, TextBlt from host data (map format 88h, bit
-  7 = system memory, glyphs written to the LFB), is not emulated and was not seen used. The 64317 scan has no
-  register pages, so no 3D engine: that would need Oak's register book or a trace of OAK3D.VXD/OAKDD32's D3D HAL.
+  7 = system memory, glyphs written to the start of the LFB with ER22h bit 1 set), is used while Direct3D is open and is
+  emulated since 2026-12-28 (`spitfire_cop_host_write`).
+  3D engine (2026-12-28, branch `warp5-3d`, `vid_oak_spitfire_3d.c`), from what Oak's 1998 Windows driver does: registers at BAR 0
+  + 1000h, 8 KB BAR, revision 1. The driver sends edge lists (a byte stream over two buffers, by bus mastering; it ends at a
+  header without edges) and a 64-byte plane record a polygon, in system memory pages listed in video memory. No Z buffer:
+  the nearest polygon is found a scan line at a time, with 8 parts a pixel. A picture starts at 124h bit 0 (windows; ER33h
+  bit 5 set) or at a page flip (bit 5 clear): the list finished when CR0C/0D is written is that flip's picture, and the next one
+  may be read before it (`other`). Co-processor copies with pixel operation bits 31 and 29 wait for the picture (`held`).
+  It is drawn at once by 4 threads in 8-line strips; timers raise the interrupts. Tests: `OakSpitfire.Engine3D`.
   DirectDraw on the Warp 5 (2026-12-10, branch `oak5`): ER17h bit 0 is the display start latch, set at the
   vertical retrace and cleared by writing CR0C/0D or ER31h (OAKDD32's flip status for chips above 112h waits for it;
   DxDiag's full-screen test hung on DDERR_WASSTILLDRAWING); in packed-pixel modes the display start counts 8 bytes
   like the row offset (Flip writes the surface offset >> 3; a CR0C/0D write now recomputes it with ER31h's bits);
   co-processor colour compare 4Ah condition 2 is "equal" and bit 3 compares the source (OAKDD32's source
-  colour-keyed blits, 4Ah = 0Ah, key in 4Ch). The 64317's BAR 0 is 4 KB: MMIO 100h-1FFh is stored (`mm_hi`; the YV12
+  colour-keyed blits, 4Ah = 0Ah, key in 4Ch). The 64317's MMIO 100h-1FFh is stored (`mm_hi`; the YV12
   chroma addresses at 1B8h/1BCh, 1C8h/1CCh: V/U low 16 bits, then bits 19:16 in 7:4/3:0); its RGB overlay (D3h =
   20h) is 5:5:5, YV12 (B0h) reads its chroma planes (untested: nothing produced YV12). DxDiag's DirectDraw tests
   1-3 pass, the DX8.1 SDK's WindowedMode, FullScreenMode and SpriteAnimate run, Media Player 6 plays through the
@@ -4648,8 +4707,8 @@ v1aud-dos`, F8 ->
   `hostspeed_guest.h`), its Vulkan test `video/hostspeed_gpu.comp` (`scripts/regen-hostspeed-gpu-spv.sh`). The result is the host's, not a
   machine's, so it is kept in `host-speed.ini` in the per-user Beige folder, not in `beige.cfg`. The estimate and the video cards' figures are in `hostspeed_estimate.c`: add a
   card there when it has been timed (3DMark 99, `gpu_raster` off and on; the RIVAs, Rage 128, i81x and G100 on 2026-12-20, report
-  `Reports\3D card timings for the speed light 2026-12-20.md`). The G200 stays unmeasured: its 3D needs the WARP
-  engine, which isn't emulated. A script that sets a card's option writes it to `[<card> #1]` (onboard: `[<card>]`): without the
+  `Reports\3D card timings for the speed light 2026-12-20.md`). The G200 stays unmeasured: its 3D is drawn
+  since 2026-12-27 (GLQuake 640x480 at about a fifth of real time on the i7-12700K) but was not timed with 3DMark 99. A script that sets a card's option writes it to `[<card> #1]` (onboard: `[<card>]`): without the
   `#1` an add-in card ignores it once the numbered section exists. Changing the guest code, the shader or the recompiler's speed needs `HOSTSPEED_VERSION` raised and
   the `HOSTSPEED_REF_*` values measured again on the i7-12700K with no build running. The timer list may not go empty: a bare CPU
   needs two timers. Test: HostspeedEstimate. Report: `Reports\Speed light in Settings 2026-12-20.md`.

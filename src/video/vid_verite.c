@@ -1687,7 +1687,7 @@ const device_t verite_v2100_device = {
 };
 
 const device_t verite_v2200_device = {
-    .name          = "Rendition Vérité V2200 (QDI Vision-1)",
+    .name          = "Rendition Vérité V2200",
     .internal_name = "verite_v2200",
     .flags         = DEVICE_PCI,
     .local         = VERITE_V2200,
@@ -1701,7 +1701,7 @@ const device_t verite_v2200_device = {
 };
 
 const device_t verite_v2200_agp_device = {
-    .name          = "Rendition Vérité V2200 (QDI Vision-1 AGP)",
+    .name          = "Rendition Vérité V2200",
     .internal_name = "verite_v2200_agp",
     .flags         = DEVICE_AGP,
     .local         = VERITE_V2200,

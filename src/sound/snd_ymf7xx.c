@@ -602,8 +602,9 @@ ymf_mpu_irq_pending(void *priv)
    chip has no DMA controller of its own and no ISA DRQ lines; SMOD picks
    how the request crosses the PCI bus (YMF744B manual, PCI 42h):
    - PC/PCI: over PCREQ#/PCGNT#, which only reach a chipset that speaks
-     PC/PCI through the SB-Link cable, so the board needs the header and
-     the cable must be plugged in.
+     PC/PCI through the SB-Link cable, so the board needs the header, the
+     cable must be plugged in and the chipset must take the channel from
+     PC/PCI (pcpci_channel_is_routed()).
    - Distributed DMA: the card is a DDMA slave at the base in 4Ch, and the
      chipset's DDMA master must send the SB channel there.
    Anything else (the reserved values, or a path that is missing) leaves
@@ -617,7 +618,8 @@ ymf_sb_dma_connected(ymf7xx_t *dev)
 
     switch ((elegacy & ELEGACY_SMOD) >> 11) {
         case SMOD_PCPCI:
-            return dev->sblink && machine_has_flags_64(machine, MACHINE_SBLINK);
+            return dev->sblink && machine_has_flags_64(machine, MACHINE_SBLINK) &&
+                   pcpci_channel_is_routed(dmas[(legacy & LEGACY_SDMA) >> 6]);
         case SMOD_DDMA:
             return !YMF_IS_DS1L_C(dev) && (ddma & DDMA_CE) &&
                    ddma_channel_is_mapped(dmas[(legacy & LEGACY_SDMA) >> 6], ddma & DDMA_BASE);

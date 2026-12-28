@@ -471,6 +471,7 @@ if(BUILD_TESTING)
     # (its own Vulkan plumbing, vid_mga_gpu_vk.c; skips itself without a device)
     if(NV4_TEST_VK_INCLUDE_DIR)
         add_executable(mga_gpu_tests mga_gpu_test.c mga_gpu_test_stubs.c
+            ${PROJECT_SOURCE_DIR}/src/video/vid_mga_g200_3d.c
             ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu.c
             ${PROJECT_SOURCE_DIR}/src/video/vid_mga_gpu_vk.c)
         target_compile_definitions(mga_gpu_tests PRIVATE MGA_GPU_HAVE_VULKAN)
@@ -975,6 +976,7 @@ if(BUILD_TESTING)
     # line compare, the VRAM window, the Bt485's and TVP3020's cursors).
     add_executable(mga_core_tests
         vid_mga_core_test.c
+        ../../src/video/vid_mga_g200_3d.c
         ../../src/video/clockgen/vid_clockgen_icd2061.c
         ../../src/video/ramdac/vid_ramdac_bt48x.c
         ../../src/video/ramdac/vid_ramdac_tvp3020.c
@@ -1079,6 +1081,19 @@ if(BUILD_TESTING)
     )
     add_test(NAME OakSpitfire.VideoWindows COMMAND spitfire_video_tests)
 
+    # The Oak Warp 5's 3D engine (vid_oak_spitfire_3d.c), with an edge list of its driver's.
+    add_executable(spitfire_3d_tests
+        vid_oak_spitfire_3d_test.c
+        ${PROJECT_SOURCE_DIR}/src/video/vid_oak_spitfire_3d.c
+    )
+    target_include_directories(spitfire_3d_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME OakSpitfire.Engine3D COMMAND spitfire_3d_tests)
+
     # The IGS CyberPro 2000/2010 on the new VGA core (vid_igs_cyberpro.c's core path); "legacy" puts them on the old.
     add_executable(cyberpro_vga_core_tests
         vid_igs_cyberpro_core_test.c
@@ -1122,6 +1137,7 @@ if(BUILD_TESTING)
     # The Number Nine Imagine 128 family on the new VGA core (vid_n9_i128.c's core path); "legacy" puts it on the old.
     add_executable(n9_i128_vga_core_tests
         vid_n9_i128_core_test.c
+        ../../src/video/vid_n9_i128_3d.c
         ../../src/video/vid_svga.c
         ../../src/video/vid_svga_render.c
         ../../src/video/vid_vga_core.c
@@ -1136,6 +1152,7 @@ if(BUILD_TESTING)
     )
     if(NOT MSVC)
         target_link_libraries(n9_i128_vga_core_tests PRIVATE m)
+        target_compile_options(n9_i128_vga_core_tests PRIVATE -ffp-contract=off)
     endif()
     add_test(NAME N9I128.VgaCore COMMAND n9_i128_vga_core_tests)
     add_test(NAME N9I128.VgaCore.OldCore COMMAND n9_i128_vga_core_tests legacy)
