@@ -1393,10 +1393,10 @@ static const nv4_board_t board_nv5_vanta_lt_sparkle = { .name = "nv5_vanta_lt_sp
 /* GeForce 256 (NV10): PCI revision 10h (mask B), 14.318 MHz crystal. */
 static const nv4_board_t board_nv10_winfast_gf256 = { .name = "nv10_winfast_gf256", .rom_path = "roms/video/nvidia/nv10/2820-742.rom", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
 static const nv4_board_t board_nv10_siluro_gf256 = { .name = "nv10_siluro_gf256", .rom_path = "roms/video/nvidia/nv10/abit256.bin", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
-static const nv4_board_t board_nv10_erazor_x = { .name = "nv10_erazor_x", .rom_path = "roms/video/nvidia/nv10/ES170600.ASN", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
-static const nv4_board_t board_nv10_erazor_x_psn = { .name = "nv10_erazor_x_psn", .rom_path = "roms/video/nvidia/nv10/ES170600.PSN", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1 };
-static const nv4_board_t board_nv10_erazor_x2_702 = { .name = "nv10_erazor_x2_702", .rom_path = "roms/video/nvidia/nv10/elsa-68c076dff1361896972312.rom", .device_id = NV4_PCI_DEVICE_GF256_DDR, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .ddr = 1 };
-static const nv4_board_t board_nv10_erazor_x2 = { .name = "nv10_erazor_x2", .rom_path = "roms/video/nvidia/nv10/erazorx2-66ccaf01dfe46640392391.vbi", .device_id = NV4_PCI_DEVICE_GF256_DDR, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .ddr = 1 };
+static const nv4_board_t board_nv10_erazor_x = { .name = "nv10_erazor_x", .rom_path = "roms/video/nvidia/nv10/ES170600.ASN", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .tv_pal = 1 };
+static const nv4_board_t board_nv10_erazor_x_psn = { .name = "nv10_erazor_x_psn", .rom_path = "roms/video/nvidia/nv10/ES170600.PSN", .device_id = NV4_PCI_DEVICE_GF256, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .tv_pal = 1 };
+static const nv4_board_t board_nv10_erazor_x2_702 = { .name = "nv10_erazor_x2_702", .rom_path = "roms/video/nvidia/nv10/elsa-68c076dff1361896972312.rom", .device_id = NV4_PCI_DEVICE_GF256_DDR, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .ddr = 1, .tv_pal = 1 };
+static const nv4_board_t board_nv10_erazor_x2 = { .name = "nv10_erazor_x2", .rom_path = "roms/video/nvidia/nv10/erazorx2-66ccaf01dfe46640392391.vbi", .device_id = NV4_PCI_DEVICE_GF256_DDR, .chip = NV4_CHIP_NV10, .revision = 0x10, .crystal_14m = 1, .ddr = 1, .tv_pal = 1 };
 
 static const nv4_board_t *const nv4_boards[] = {
     &board_nv4_erazor2_pci,
