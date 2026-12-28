@@ -1,7 +1,8 @@
 /*
  * Port CF9h, the reset control register: which writes reset what, on the usual register (D1 full or INIT only, D2 the
  * trigger, by its rising edge) and on the SiS 5581/5582's and 5597/5598's (11 in D[3:2], no edge needed).  pci.c is the
- * real one, included here; the resets it calls are counted.
+ * real one, included here; the resets it calls are counted.  D4 chooses what a keyboard reset drives: 1 is INIT on the SiS
+ * 501, 551x and 5571, CPURST on the 5581/5582 and 5597/5598; other chipsets have no such bit.
  */
 #include "../../src/pci.c"
 
@@ -58,6 +59,19 @@ wr(const char *board, uint8_t val, int want_full, int want_soft)
     }
 }
 
+/* One write that resets nothing, and what a keyboard reset drives after it: 1 = CPURST, 0 = INIT. */
+static void
+d4(const char *board, uint8_t val, int want)
+{
+    wr(board, val, 0, 0);
+    checks++;
+    if (cpu_cpurst_on_sr != want) {
+        failures++;
+        printf("FAIL %s, CF9h = %02X: a keyboard reset drives %s, not %s\n", board, val,
+               cpu_cpurst_on_sr ? "CPURST" : "INIT", want ? "CPURST" : "INIT");
+    }
+}
+
 int
 main(void)
 {
@@ -76,8 +90,13 @@ main(void)
         wr(name, 0x1c, 0, 0);
         wr(name, 0x00, 0, 0);
         wr(name, 0x1c, 0, 1);
+        cpu_cpurst_on_sr = 0;
+        d4(name, 0x00, i); /* the PIIX has no D4: always INIT */
+        d4(name, 0x10, 0);
+        d4(name, 0x01, i);
+        d4(name, 0x11, 0);
     }
-    pci_init(PCI_CONFIG_TYPE_1 | FLAG_TRC_CONTROLS_CPURST | FLAG_TRC_D3_D2_RESETS);
+    pci_init(PCI_CONFIG_TYPE_1 | FLAG_TRC_CONTROLS_CPURST | FLAG_TRC_D3_D2_RESETS | FLAG_TRC_D4_CPURST);
     wr("SiS 5597", 0x10, 0, 0); /* the SP97-XV's BIOS early in its start */
     wr("SiS 5597", 0x1c, 1, 0); /* ... and to leave its setup */
     wr("SiS 5597", 0x1c, 1, 0);
@@ -86,6 +105,10 @@ main(void)
     wr("SiS 5597", 0x18, 0, 0);
     wr("SiS 5597", 0x02, 0, 0); /* Beige's own full reset */
     wr("SiS 5597", 0x06, 1, 0);
+    d4("SiS 5597", 0x00, 0); /* the SQ-578's BIOS before a keyboard reset */
+    d4("SiS 5597", 0x10, 1); /* both boards' BIOSes in their start */
+    d4("SiS 5597", 0x01, 0);
+    d4("SiS 5597", 0x18, 1);
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
