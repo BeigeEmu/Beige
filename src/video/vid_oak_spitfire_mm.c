@@ -121,6 +121,10 @@ cop_read_pixel(spitfire_t *spf, const spitfire_cop_map_t *m, int x, int y)
     const uint32_t mask = svga->vram_mask;
     uint32_t       addr;
 
+    if ((m->format & 0x80) && spf->host.ready) {
+        addr = (uint32_t) y * map_pitch(m) + (x >> 3);
+        return (addr < sizeof(spf->host.data)) ? ((spf->host.data[addr] >> (7 - (x & 7))) & 1) : 0;
+    }
     if (m->format & 0x80) {
         static int logged;
         if (!logged++)
@@ -516,10 +520,116 @@ cop_step(spitfire_t *spf)
     spf->mm[0x7b] = (y >> 8) & 0x1f;
 }
 
+static void cop_start(spitfire_t *spf);
+
+/* The glyph is complete, or the next command came first. */
+static void
+cop_host_run(spitfire_t *spf)
+{
+    spitfire_cop_map_t      *m     = &spf->maps[(MM32(0x7c) >> 12) & 3];
+    const spitfire_cop_map_t keep  = *m;
+    const int                first = 7 - (MM16(0x74) & 7);
+    const int                pitch = (first + (MM16(0x60) & 0xfff) + 8) >> 3;
+    uint8_t                  ptr[4];
+
+    if (spf->host.got < spf->host.need)
+        memset(&spf->host.data[spf->host.got], 0x00, spf->host.need - spf->host.got);
+    memcpy(ptr, &spf->mm[0x74], 4);
+    m->width        = pitch * 8 - 1;
+    m->height       = MM16(0x62) & 0xfff;
+    spf->mm[0x74]   = first;
+    spf->mm[0x75]   = spf->mm[0x76] = spf->mm[0x77] = 0;
+    spf->host.need  = 0;
+    spf->host.ready = 1;
+    cop_start(spf);
+    spf->host.ready = 0;
+    *m              = keep;
+    memcpy(&spf->mm[0x74], ptr, 4);
+}
+
+/* The 64317's second way to draw text, which Oak's Windows 9x driver takes while a
+   Direct3D program has the off-screen memory: with ER22h bit 1 set, a TextBlt whose
+   pattern map has format bit 7 waits for the glyph, which the CPU writes to the
+   start of the frame buffer aperture. Seen: whole bytes a row, bit 7 first (the
+   pattern pointer holds 7), the lot filled up to a multiple of 8 bytes. */
+static int
+cop_host_begin(spitfire_t *spf, int func)
+{
+    const spitfire_cop_map_t *m     = &spf->maps[(MM32(0x7c) >> 12) & 3];
+    const uint32_t            pitch = (7 - (MM16(0x74) & 7) + (MM16(0x60) & 0xfff) + 8) >> 3;
+    const uint32_t            bytes = (pitch * ((MM16(0x62) & 0xfff) + 1) + 7) & ~7u;
+
+    if (spf->host.ready || (func != 0x0b) || (spf->chip != SPITFIRE_64317) || !(spf->regs[0x22] & 0x02) ||
+        !(m->format & 0x80) || (map_bpp(m) != 1) || (bytes > sizeof(spf->host.data)))
+        return 0;
+    spf->host.need = bytes;
+    spf->host.got  = 0;
+    return 1;
+}
+
+void
+spitfire_cop_host_write(spitfire_t *spf, uint32_t val, int bytes)
+{
+    if (!spf->host.need) {
+        spitfire_log(1, "Spitfire: %d bytes for no TextBlt (%x)\n", bytes, val);
+        return;
+    }
+    for (int i = 0; (i < bytes) && (spf->host.got < spf->host.need); i++)
+        spf->host.data[spf->host.got++] = val >> (i * 8);
+    if (spf->host.got == spf->host.need)
+        cop_host_run(spf);
+}
+
+/* Runs the copies that waited for a picture, in order. */
+void
+spitfire_cop_release(spitfire_t *spf)
+{
+    spitfire_cop_map_t maps[4];
+    uint8_t            mm[0x70];
+    const int          n = spf->num_held;
+
+    if (!n)
+        return;
+    memcpy(maps, spf->maps, sizeof(maps));
+    memcpy(mm, &spf->mm[0x10], sizeof(mm));
+    spf->num_held = 0;
+    for (int i = 0; i < n; i++) {
+        memcpy(spf->maps, spf->held[i].maps, sizeof(maps));
+        memcpy(&spf->mm[0x10], spf->held[i].mm, sizeof(mm));
+        cop_pxblt(spf, 8);
+    }
+    memcpy(spf->maps, maps, sizeof(maps));
+    memcpy(&spf->mm[0x10], mm, sizeof(mm));
+    spf->mm[0x11] |= 0x10;
+}
+
+/* Bits 31 and 29 of the pixel operation make a copy wait for the 3D engine: Oak's
+   DirectDraw driver sends the copy of a picture to the screen when its polygon list
+   has been read, and only then starts the picture. Without a list waiting (it sets
+   the bits in every DirectDraw copy) there is nothing to wait for. */
+static int
+cop_hold(spitfire_t *spf, int func)
+{
+    if ((func == 8) && ((MM32(0x7c) & 0xa0000000) == 0xa0000000) && spitfire_3d_waiting(spf) &&
+        (spf->num_held < SPITFIRE_HELD)) {
+        memcpy(spf->held[spf->num_held].maps, spf->maps, sizeof(spf->maps));
+        memcpy(spf->held[spf->num_held].mm, &spf->mm[0x10], sizeof(spf->held[0].mm));
+        spf->num_held++;
+        return 1;
+    }
+    spitfire_cop_release(spf); /* the engine works in order */
+    return 0;
+}
+
 static void
 cop_start(spitfire_t *spf)
 {
     const int func = (MM32(0x7c) >> 24) & 0x0f;
+
+    if (cop_host_begin(spf, func))
+        return;
+    if (cop_hold(spf, func))
+        return;
 
     spf->cop_ops++;
     switch (func) {
@@ -691,6 +801,13 @@ spitfire_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val)
     spitfire_cop_map_t *m = &spf->maps[spf->mm[0x12] & 3];
 
     spitfire_log(addr >= 0x80 ? 3 : 4, "Spitfire: MM%02x <- %02x\n", addr, val);
+
+    /* a new command with a glyph still short: draw what there is before the
+       registers change */
+    if (spf->host.need && (((addr >= 0x30) && (addr < 0x40)) || ((addr >= 0x60) && (addr < 0x80)))) {
+        spitfire_log(1, "Spitfire: TextBlt got %u of %u bytes\n", spf->host.got, spf->host.need);
+        cop_host_run(spf);
+    }
 
     /* 64317: 30h-3Fh is a short command block, read out of Oak's Win9x driver
        (OAKVGA.DRV of the GM6431 package, for chips above 217h): 30h the pattern
