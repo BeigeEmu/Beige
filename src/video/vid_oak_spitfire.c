@@ -598,9 +598,9 @@ spitfire_xio_read(uint16_t addr, void *priv)
 
 /* ---- Memory-mapped registers (PCI BAR 0) ---------------------------------- */
 
-/* The 64111's BAR 0 is 256 bytes. The 64317's is taken as 4 KB: Oak's GM6431
-   OAKDD32.DLL writes the video windows' YV12 chroma addresses at 1B8h/1C8h
-   and its 3D engine's registers from 100h up. 100h-1FFh is a store. */
+/* The 64111's BAR 0 is 256 bytes. The 64317's is 8 KB: OAKDD32.DLL writes the
+   video windows' YV12 chroma addresses at 1B8h/1C8h (100h-1FFh is a store) and
+   the 3D engine's registers are at 1000h-1FFFh. */
 static uint8_t
 spitfire_mmio_readb(uint32_t addr, void *priv)
 {
