@@ -258,8 +258,10 @@ spitfire_update_banks(spitfire_t *spf)
 static void
 spitfire_start_written(spitfire_t *spf)
 {
-    if (spf->chip == SPITFIRE_64317)
+    if (spf->chip == SPITFIRE_64317) {
         spf->regs[0x17] &= ~0x01;
+        spitfire_3d_flip_asked(spf);
+    }
 }
 
 static void
@@ -292,6 +294,15 @@ spitfire_ext_write(spitfire_t *spf, uint8_t idx, uint8_t val)
         case 0x0c: /* I2C */
             spf->regs[idx] = val & 0x0f;
             i2c_gpio_set(spf->i2c, val & 1, (val >> 1) & 1);
+            return;
+        case 0x04: /* bit 5: the 64317's 3D interrupts */
+            spf->regs[idx] = val;
+            spitfire_update_irq(spf);
+            return;
+        case 0x13: /* 64317: bit 5 low resets the 3D engine */
+            spf->regs[idx] = val;
+            if (!(val & 0x20))
+                spitfire_3d_reset(spf);
             return;
         case 0x11: /* compatible segment: images of 23/24 bits 3:0 */
             spf->regs[0x11] = val;
@@ -595,7 +606,9 @@ spitfire_mmio_readb(uint32_t addr, void *priv)
 {
     spitfire_t *spf = (spitfire_t *) priv;
 
-    addr &= (spf->chip == SPITFIRE_64317) ? 0xfff : 0xff;
+    addr &= (spf->chip == SPITFIRE_64317) ? 0x1fff : 0xff;
+    if (addr >= 0x1000)
+        return spitfire_3d_read(spf, addr & 0xfff) >> ((addr & 3) * 8);
     if (addr >= 0x200)
         return 0xff;
     if (addr >= 0x100) {
@@ -614,6 +627,10 @@ spitfire_mmio_readw(uint32_t addr, void *priv)
 static uint32_t
 spitfire_mmio_readl(uint32_t addr, void *priv)
 {
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    if ((spf->chip == SPITFIRE_64317) && ((addr & 0x1003) == 0x1000))
+        return spitfire_3d_read(spf, addr & 0xfff);
     return spitfire_mmio_readw(addr, priv) | (spitfire_mmio_readw(addr + 2, priv) << 16);
 }
 
@@ -622,7 +639,11 @@ spitfire_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     spitfire_t *spf = (spitfire_t *) priv;
 
-    addr &= (spf->chip == SPITFIRE_64317) ? 0xfff : 0xff;
+    addr &= (spf->chip == SPITFIRE_64317) ? 0x1fff : 0xff;
+    if (addr >= 0x1000) {
+        spitfire_3d_write(spf, addr & 0xfff, (uint32_t) val << ((addr & 3) * 8), 0xffu << ((addr & 3) * 8));
+        return;
+    }
     if (addr >= 0x200)
         return;
     if (addr >= 0x100) {
@@ -636,6 +657,12 @@ spitfire_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
 static void
 spitfire_mmio_writew(uint32_t addr, uint16_t val, void *priv)
 {
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    if ((spf->chip == SPITFIRE_64317) && ((addr & 0x1001) == 0x1000)) {
+        spitfire_3d_write(spf, addr & 0xfff, (uint32_t) val << ((addr & 2) * 8), 0xffffu << ((addr & 2) * 8));
+        return;
+    }
     spitfire_mmio_writeb(addr, val & 0xff, priv);
     spitfire_mmio_writeb(addr + 1, val >> 8, priv);
 }
@@ -643,6 +670,12 @@ spitfire_mmio_writew(uint32_t addr, uint16_t val, void *priv)
 static void
 spitfire_mmio_writel(uint32_t addr, uint32_t val, void *priv)
 {
+    spitfire_t *spf = (spitfire_t *) priv;
+
+    if ((spf->chip == SPITFIRE_64317) && ((addr & 0x1003) == 0x1000)) {
+        spitfire_3d_write(spf, addr & 0xfff, val, 0xffffffff);
+        return;
+    }
     spitfire_mmio_writew(addr, val & 0xffff, priv);
     spitfire_mmio_writew(addr + 2, val >> 16, priv);
 }
@@ -653,7 +686,13 @@ spitfire_mmio_writel(uint32_t addr, uint32_t val, void *priv)
 static void
 spitfire_lin_writeb(uint32_t addr, uint8_t val, void *priv)
 {
-    svga_t *svga = (svga_t *) priv;
+    svga_t     *svga = (svga_t *) priv;
+    spitfire_t *spf  = (spitfire_t *) svga->priv;
+
+    if ((spf->regs[0x22] & 0x02) && (spf->chip == SPITFIRE_64317)) {
+        spitfire_cop_host_write(spf, val, 1);
+        return;
+    }
 
     cycles -= video_timing_get(&svga->timing)->write_b;
     addr &= svga->decode_mask;
@@ -664,7 +703,13 @@ spitfire_lin_writeb(uint32_t addr, uint8_t val, void *priv)
 static void
 spitfire_lin_writew(uint32_t addr, uint16_t val, void *priv)
 {
-    svga_t *svga = (svga_t *) priv;
+    svga_t     *svga = (svga_t *) priv;
+    spitfire_t *spf  = (spitfire_t *) svga->priv;
+
+    if ((spf->regs[0x22] & 0x02) && (spf->chip == SPITFIRE_64317)) {
+        spitfire_cop_host_write(spf, val, 2);
+        return;
+    }
 
     cycles -= video_timing_get(&svga->timing)->write_w;
     addr &= svga->decode_mask;
@@ -675,7 +720,13 @@ spitfire_lin_writew(uint32_t addr, uint16_t val, void *priv)
 static void
 spitfire_lin_writel(uint32_t addr, uint32_t val, void *priv)
 {
-    svga_t *svga = (svga_t *) priv;
+    svga_t     *svga = (svga_t *) priv;
+    spitfire_t *spf  = (spitfire_t *) svga->priv;
+
+    if ((spf->regs[0x22] & 0x02) && (spf->chip == SPITFIRE_64317)) {
+        spitfire_cop_host_write(spf, val, 4);
+        return;
+    }
 
     cycles -= video_timing_get(&svga->timing)->write_l;
     addr &= svga->decode_mask;
@@ -984,9 +1035,9 @@ spitfire_update_mem(spitfire_t *spf)
         mem_mapping_set_addr(&spf->linear_mapping, base, 0x800000);
 
     base = (spf->pci_regs[0x13] << 24) | (spf->pci_regs[0x12] << 16) |
-           ((spf->pci_regs[0x11] & ((spf->chip == SPITFIRE_64317) ? 0xf0 : 0xff)) << 8);
+           ((spf->pci_regs[0x11] & ((spf->chip == SPITFIRE_64317) ? 0xe0 : 0xff)) << 8);
     if (base && (spf->regs[0x15] & 0x80))
-        mem_mapping_set_addr(&spf->mmio_mapping, base, (spf->chip == SPITFIRE_64317) ? 0x1000 : 0x100);
+        mem_mapping_set_addr(&spf->mmio_mapping, base, (spf->chip == SPITFIRE_64317) ? 0x2000 : 0x100);
 }
 
 static uint8_t
@@ -1033,11 +1084,11 @@ spitfire_pci_read(int func, int addr, UNUSED(int len), void *priv)
         case 0x0b:
             ret = 0x03;
             break;
-        case 0x10: /* BAR 0: memory-mapped registers, 256 bytes (64317: 4 KB) */
+        case 0x10: /* BAR 0: memory-mapped registers, 256 bytes (64317: 8 KB, the 3D engine in the upper half) */
             ret = 0x00;
             break;
         case 0x11:
-            ret = spf->pci_regs[0x11] & ((spf->chip == SPITFIRE_64317) ? 0xf0 : 0xff);
+            ret = spf->pci_regs[0x11] & ((spf->chip == SPITFIRE_64317) ? 0xe0 : 0xff);
             break;
         case 0x12:
         case 0x13:
@@ -1153,7 +1204,8 @@ spitfire_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 }
 
 /* INTA is the OR of the co-processor's (MM 11h bit 4 with bit 0), the video port's
-   on extended I/O A0h and the 64111's video interrupt on ER0Ah/0Bh. */
+   on extended I/O A0h, the 64111's video interrupt on ER0Ah/0Bh and the 64317's
+   3D engine (ER04h bit 5 lets it through). */
 void
 spitfire_update_irq(spitfire_t *spf)
 {
@@ -1161,7 +1213,7 @@ spitfire_update_irq(spitfire_t *spf)
     const int xio = (spf->xio_raw[0xa0] & 0x20) && (spf->xio_raw[0xa0] & 0x18);
     const int er  = (spf->chip == SPITFIRE_64111) && (spf->regs[0x0a] & 0x58) && (spf->regs[0x0b] & 0x22);
 
-    if (cop || xio || er)
+    if (cop || xio || er || spitfire_3d_irq(spf))
         pci_set_irq(spf->slot, PCI_INTA, &spf->irq_state);
     else
         pci_clear_irq(spf->slot, PCI_INTA, &spf->irq_state);
@@ -1232,9 +1284,10 @@ spitfire_init(const device_t *info)
        OAKI2C.DLL tell it from the older Spitfires so (the I2C lines then sit at
        extended I/O 90h). */
     /* 3DF index 0: 6 the 64111, 9 the 64217, 0Ah the 64217's successor, 0Bh
-       the 64317 (GM6431 OAKVGA.DRV; index 1 bits 7:4 0 = OTI64317) */
+       the 64317. Index 1 bits 7:4 are the revision: Oak's driver has Direct3D
+       only from revision 1 on. Which one the boards had is not known. */
     spf->regs[0x00] = (spf->chip == SPITFIRE_64317) ? 0x0b : 0x06;
-    spf->regs[0x01] = 0x00;
+    spf->regs[0x01] = (spf->chip == SPITFIRE_64317) ? 0x10 : 0x00;
     spf->regs[0x02] = 0x0a;
     spf->regs[0x07] = 0x30;
     spf->regs[0x08] = 0x84;
@@ -1259,6 +1312,8 @@ spitfire_init(const device_t *info)
 
     spitfire_cop_init(spf);
     spitfire_video_init(spf);
+    if (spf->chip == SPITFIRE_64317)
+        spitfire_3d_init(spf);
 
     pci_add_card(PCI_ADD_NORMAL, spitfire_pci_read, spitfire_pci_write, spf, &spf->slot);
 
@@ -1271,6 +1326,7 @@ spitfire_close(void *priv)
     spitfire_t *spf = (spitfire_t *) priv;
 
     spitfire_video_close(spf);
+    spitfire_3d_close(spf);
     vgacore_close(&spf->svga);
     svga_close(&spf->svga);
     i2c_gpio_close(spf->i2c);

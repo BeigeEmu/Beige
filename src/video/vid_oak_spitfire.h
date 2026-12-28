@@ -7,8 +7,9 @@
  *          This file is part of the Beige distribution.
  *
  *          Oak Spitfire family (OTI-64111, OTI-64317): shared state of
- *          vid_oak_spitfire.c (VGA core, PCI) and vid_oak_spitfire_mm.c
- *          (memory-mapped registers: co-processor, cursor, video).
+ *          vid_oak_spitfire.c (VGA core, PCI), vid_oak_spitfire_mm.c
+ *          (memory-mapped registers: co-processor, cursor, video) and
+ *          vid_oak_spitfire_3d.c (the 64317's 3D engine).
  *
  *          Copyright 2026 Beige contributors.
  */
@@ -17,6 +18,8 @@
 
 #define SPITFIRE_64111 0
 #define SPITFIRE_64317 1
+
+#define SPITFIRE_HELD  16
 
 struct vinput_t;
 struct tv_module_t;
@@ -59,9 +62,11 @@ typedef struct spitfire_t {
     uint16_t vx_ridx;
 
     uint8_t mm[256];
-    /* 64317: MMIO 100h-1FFh (the 3D engine's registers and the video
-       windows' YV12 chroma addresses at 1B8h/1C8h), a store */
+    /* 64317: MMIO 100h-1FFh (the video windows' YV12 chroma addresses at
+       1B8h/1C8h), a store */
     uint8_t mm_hi[256];
+    /* 64317: the 3D engine, at MMIO 1000h (vid_oak_spitfire_3d.c) */
+    struct w5_t *w5;
 
     void *i2c;
 
@@ -69,6 +74,21 @@ typedef struct spitfire_t {
     spitfire_cop_map_t maps[4];
     int                cop_busy;
     uint32_t           cop_ops;
+
+    /* A TextBlt whose glyph the CPU writes to the frame buffer aperture. */
+    struct {
+        uint8_t  data[8192];
+        uint32_t need;  /* bytes it waits for, 0 = none */
+        uint32_t got;
+        int      ready; /* data[] is being drawn */
+    } host;
+
+    /* 64317: copies waiting for the 3D engine's next picture. */
+    struct {
+        spitfire_cop_map_t maps[4];
+        uint8_t            mm[0x70]; /* 10h-7Fh */
+    } held[SPITFIRE_HELD];
+    int num_held;
 
     /* Video: the media bus capture and the video window. */
     void               *decoder;  /* the SAA711x */
@@ -96,6 +116,11 @@ extern void    spitfire_xr_write(spitfire_t *spf, uint8_t idx, uint8_t val);
 extern uint8_t spitfire_xr_read(spitfire_t *spf, uint8_t idx);
 extern uint8_t spitfire_mm_read(spitfire_t *spf, uint8_t addr);
 extern void    spitfire_mm_write(spitfire_t *spf, uint8_t addr, uint8_t val);
+extern void    spitfire_cop_release(spitfire_t *spf);
+extern int     spitfire_3d_waiting(spitfire_t *spf);
+extern void    spitfire_3d_flip_asked(spitfire_t *spf);
+extern void    spitfire_3d_flipped(spitfire_t *spf);
+extern void    spitfire_cop_host_write(spitfire_t *spf, uint32_t val, int bytes);
 extern void    spitfire_hwcursor_draw(svga_t *svga, int displine);
 extern void    spitfire_overlay_draw(svga_t *svga, int displine);
 /* On the VGA core: the cursor and the video windows on line line of the picture,
@@ -114,6 +139,13 @@ extern void    spitfire_cursor_update(spitfire_t *spf);
 extern void    spitfire_vx_write(spitfire_t *spf, uint16_t idx, uint16_t val);
 extern uint16_t spitfire_vx_read(spitfire_t *spf, uint16_t idx);
 extern void    spitfire_video_xio_a0_write(spitfire_t *spf, uint8_t val);
+/* The 64317's 3D engine: whole registers, mask the bits written. */
+extern void     spitfire_3d_init(spitfire_t *spf);
+extern void     spitfire_3d_close(spitfire_t *spf);
+extern void     spitfire_3d_reset(spitfire_t *spf);
+extern int      spitfire_3d_irq(const spitfire_t *spf);
+extern uint32_t spitfire_3d_read(spitfire_t *spf, uint32_t addr);
+extern void     spitfire_3d_write(spitfire_t *spf, uint32_t addr, uint32_t val, uint32_t mask);
 
 /* The TV part's options (RV111 and Warp 5): channel list and the rest. */
 #define SPITFIRE_TV_CONFIG                                                                 \

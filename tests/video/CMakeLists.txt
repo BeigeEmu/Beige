@@ -1050,6 +1050,19 @@ if(BUILD_TESTING)
     )
     add_test(NAME OakSpitfire.VideoWindows COMMAND spitfire_video_tests)
 
+    # The Oak Warp 5's 3D engine (vid_oak_spitfire_3d.c), with an edge list of its driver's.
+    add_executable(spitfire_3d_tests
+        vid_oak_spitfire_3d_test.c
+        ${PROJECT_SOURCE_DIR}/src/video/vid_oak_spitfire_3d.c
+    )
+    target_include_directories(spitfire_3d_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_SOURCE_DIR}/src/video
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME OakSpitfire.Engine3D COMMAND spitfire_3d_tests)
+
     # The IGS CyberPro 2000/2010 on the new VGA core (vid_igs_cyberpro.c's core path); "legacy" puts them on the old.
     add_executable(cyberpro_vga_core_tests
         vid_igs_cyberpro_core_test.c
