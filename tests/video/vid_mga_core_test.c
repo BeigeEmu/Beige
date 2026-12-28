@@ -3532,6 +3532,37 @@ test_g200_3d(void)
     mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
     mystique_softrap_pending_timer(card0);
 
+    /* Until a soft trap's interrupt comes, PRIMADDRESS stays at what the chip is drawing. */
+    {
+        /* SETUPADDRESS and SETUPEND, then SOFTRAP */
+        const uint32_t list[5] = { 0x15159190, GUEST | DMA_MODE_VERTEX, GUEST + sizeof(d), 0x15151592, 0x1234 };
+
+        setup_3d();
+        quad(d, 0.0f, 0.0f, 128.0f, 128.0f, 0, 0xffffffff, 0xffffffff);
+        memcpy(guest, d, sizeof(d));
+        memcpy(&guest[0x800], list, sizeof(list));
+        card0->status &= ~STATUS_SOFTRAPEN;
+        atomic_store(&card0->g200.draw_ns, 0);
+        mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST + 0x800, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, GUEST + 0x800 + sizeof(list), card0);
+        for (int i = 0; (i < 16) && (card0->dma.state != MGA_DMA_STATE_IDLE); i++)
+            run_dma(card0);
+        CHECK(card0->softrap_pending == 1, "the list has no soft trap");
+        CHECK(card0->dma.primaddress == GUEST + 0x800 + sizeof(list), "the list was not read");
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 0x80c, "PRIMADDRESS is ahead of the drawing: %08x",
+              mystique_ctrl_read_l(REG_PRIMADDRESS, card0));
+        atomic_store(&card0->g200.draw_ns, 0);
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 0x80c, "PRIMADDRESS is ahead of the interrupt");
+        mystique_softrap_pending_timer(card0);
+        CHECK(card0->status & STATUS_SOFTRAPEN, "the soft trap never comes");
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 0x800 + sizeof(list), "PRIMADDRESS stays behind after the interrupt");
+        mystique_ctrl_read_l(REG_STATUS, card0);
+        mystique_ctrl_write_l(REG_ICLEAR, 1, card0);
+        mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+        mystique_softrap_pending_timer(card0);
+    }
+
     /* The same row from registers: a trapezoid with blending */
     setup_3d();
     memset(sv->vram, 0x40, W3D * W3D * 4);
