@@ -23,7 +23,7 @@ static uint8_t mem[MEM_SIZE];
 static int     inputs_open;
 static int     input_rate = 48000;
 static int     attn_pcm = 32768, attn_master = 32768, attn_rear = 32768;
-static int     board_sblink, ddma_mapped;
+static int     board_sblink, ddma_mapped, pcpci_routed = 1;
 static int     dma_calls;
 static ds1_t   dev;
 static sb_t    sb;
@@ -40,6 +40,7 @@ void timer_disable(pc_timer_t *t) { t->flags &= ~TIMER_ENABLED; }
 void sound_in_start_input(void) { inputs_open++; }
 void sound_in_stop_input(void) { inputs_open--; }
 int  sound_backend_input_get_rate(void) { return input_rate; }
+int  pcpci_channel_is_routed(uint8_t ch) { return pcpci_routed && (ch == 1); }
 int  ddma_channel_is_mapped(uint8_t ch, uint16_t base) { return ddma_mapped && (ch == 1) && (base == 0x0f00); }
 uintptr_t machine_has_flags_64(int m, uintptr_t f) { (void) m; return board_sblink && (f == MACHINE_SBLINK); }
 void picint_common(uint16_t n, int l, int s, uint8_t *i) { (void) n; (void) l; (void) s; (void) i; }
@@ -625,6 +626,9 @@ test_dma(void)
     CHECK(dma_calls == 1);
     board_sblink = 1;
     CHECK(ds1_sb_dma_readb(&dev) == 0x42);
+    pcpci_routed = 0; /* the chipset gives the channel to something else */
+    CHECK(ds1_sb_dma_readb(&dev) == DMA_NODATA);
+    pcpci_routed = 1;
     dev.sb_dma_path = DS1_SB_DMA_NO_CABLE;
     CHECK(ds1_sb_dma_readb(&dev) == DMA_NODATA);
     dev.pci_regs[0x43] = 2 << 3; /* D-DMA */

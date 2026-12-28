@@ -147,9 +147,14 @@ extern const device_t ich2_device;
 extern const device_t ich_device;  /* Beige: 82801AA, intel_ich2.c */
 extern const device_t ich0_device; /* Beige: 82801AB */
 extern void           ich2_set_ioapic(void *priv, void *ioapic);
+extern int            ich2_isa_bridge_hidden(void *priv); /* GEN_CNTL's HIDE_ISA */
 extern const device_t ich2_hub_bridge_device; /* pci_bridge.c */
 extern const device_t ich_hub_bridge_device;  /* pci_bridge.c */
 extern const device_t ich0_hub_bridge_device; /* pci_bridge.c */
+
+/* ITE IT8888F PCI-to-ISA bridge */
+extern const device_t it8888_device;
+extern void           it8888_set_hidden_hook(void *priv, int (*hidden)(void *priv), void *hidden_priv);
 
 /* APIC devices are board-wiring entry points; chip/LAPIC internals stay opaque. */
 extern const device_t ioapic_device;

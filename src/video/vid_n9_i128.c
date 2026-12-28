@@ -271,7 +271,14 @@ typedef struct n9_t {
 
     int line_last_x;
     int line_last_y;
-    int pat_ptr; /* line pattern position, in pattern bits * scale */
+    int vb_fields; /* Series 3: vertical blanks since the last VB_INT */
+
+    /* Beige: the Series 3's command times (e3d.timing), in tsc. */
+    uint64_t busy_until; /* the end of all that was started */
+    uint64_t list_start; /* the last display list's turn */
+    int      dl_running; /* a list is running: it books its time as a whole */
+    int      spin;       /* status reads in a row that found it busy */
+    uint64_t spin_tsc;
 
     /* Series 2 shaded span command (op 08): the point the colour and Z
        start values refer to, taken at the first command after one of them
@@ -1536,7 +1543,13 @@ n9_vblank_start(svga_t *svga)
         }
     }
 
-    n9->gintp |= 0x01; /* VB_INT */
+    /* VB_INT; on the Series 3 once every INT_VCNT + 1 blanks. */
+    if ((n9->type == N9_T2R) && (n9->vb_fields < (int) (n9->gregs[G_INT_VCNT >> 2] & 0xff)))
+        n9->vb_fields++;
+    else {
+        n9->vb_fields = 0;
+        n9->gintp |= 0x01;
+    }
     n9_update_irq(n9);
     n9_bm_update(n9, n9_bm_status(n9, N9_BM_VBLANK, 0));
 
@@ -1806,13 +1819,63 @@ n9_yuv_rgb(int y, int u, int v, int full)
     return (n9_clamp8(r) << 16) | (n9_clamp8(g) << 8) | n9_clamp8(b);
 }
 
+/* The Series 3's conversion: luma as it is, whatever bit 22 says, and four
+   products the chip shows in its YUV table registers (58h/5Ch), red and blue
+   in halves of a step, green's two parts in quarters. The formulas give
+   all 1024 entries as 86Box PR 10505 read them from a card. */
+static inline int
+n9_s3_yuv_rv(int v)
+{
+    return ((v - 128) * 11231 + 2048) >> 12;
+}
+
+static inline int
+n9_s3_yuv_gv(int v)
+{
+    return ((v - 128) * 2859 + 512) >> 10;
+}
+
+static inline int
+n9_s3_yuv_bu(int u)
+{
+    return ((u - 128) * 14197 + 2048) >> 12;
+}
+
+static inline int
+n9_s3_yuv_gu(int u)
+{
+    return ((u - 128) * 22086 + 8192) >> 14;
+}
+
+static uint32_t
+n9_s3_yuv_rgb(int y, int u, int v)
+{
+    int r = (y * 2 + 1 + n9_s3_yuv_rv(v)) >> 1;
+    int g = y - ((n9_s3_yuv_gv(v) + n9_s3_yuv_gu(u)) >> 2);
+    int b = (y * 2 + 1 + n9_s3_yuv_bu(u)) >> 1;
+
+    return (n9_clamp8(r) << 16) | (n9_clamp8(g) << 8) | n9_clamp8(b);
+}
+
+static uint32_t
+n9_s3_yuv_table(uint32_t li)
+{
+    int i = li & 0xff;
+
+    if (li & 0x200)
+        return ((uint32_t) (n9_s3_yuv_gu(i) & 0x3ff) << 16) | (n9_s3_yuv_bu(i) & 0x3ff);
+    return ((uint32_t) (n9_s3_yuv_gv(i) & 0x3ff) << 16) | (n9_s3_yuv_rv(i) & 0x3ff);
+}
+
+static uint32_t n9_hdf_swap_by(uint32_t hdf, uint32_t val);
+
 static void
 n9_mw_csc_write(n9_mw_t *mw, uint32_t addr, uint32_t val)
 {
     n9_t    *n9   = mw->n9;
     uint32_t ctrl = n9->wregs[(mw->idx ? 0x28 : 0x00) >> 2];
     int      psz  = (ctrl >> 26) & 3;
-    int      obpp = (psz == 2) ? 4 : ((psz == 1) ? 2 : 1);
+    int      obpp = (psz == 2) ? 4 : ((psz == 1) ? 2 : ((n9->type == N9_T2R) ? 4 : 1));
     int      full = !!(ctrl & 0x400000);
     uint32_t px[2];
     int      n;
@@ -1824,7 +1887,20 @@ n9_mw_csc_write(n9_mw_t *mw, uint32_t addr, uint32_t val)
         n9_log("N9: MW%i YUV conversion, ctrl %08X\n", mw->idx, ctrl);
     }
 
-    if (ctrl & 0x800000) { /* 4:4:4, taken as V Y U in the low three bytes */
+    if (n9->type == N9_T2R) {
+        /* The host data format first (17: YUY2 from the driver), then U Y0 V Y1,
+           or U Y V for 4:4:4. MWC_FCNT (50h) bit 16: U and V have a sign. */
+        int sign = (n9->wregs[0x50 >> 2] & 0x10000) ? 0x80 : 0;
+        int u, v;
+
+        val   = n9_hdf_swap_by((ctrl >> 16) & 7, val);
+        u     = (val & 0xff) ^ sign;
+        v     = ((val >> 16) & 0xff) ^ sign;
+        px[0] = n9_s3_yuv_rgb((val >> 8) & 0xff, u, v);
+        px[1] = n9_s3_yuv_rgb(val >> 24, u, v);
+        n     = (ctrl & 0x800000) ? 1 : 2;
+        base  = (addr >> 2) * n * obpp;
+    } else if (ctrl & 0x800000) { /* 4:4:4, taken as V Y U in the low three bytes */
         px[0] = n9_yuv_rgb((val >> 8) & 0xff, val & 0xff, (val >> 16) & 0xff, full);
         n     = 1;
         base  = (addr >> 2) * obpp;
@@ -1997,13 +2073,23 @@ n9_de_pixel(n9_t *n9, int x, int y, uint32_t src, int bpp)
     int      rop  = n9->dregs[DE_CMD_ROP >> 2] & 0x0f;
     int      kc   = n9->dregs[DE_BUF_CTRL >> 2] & 7;
 
-    if (n9_clipped(n9, x, y))
+    if (n9_clipped(n9, x, y)) {
+        n9->e3d.clipped = 1;
         return;
+    }
     if ((x < 0) || (y < 0))
         return;
 
     addr = n9->dregs[DE_DORG >> 2] + (uint32_t) y * (n9->dregs[DE_DPTCH >> 2] & 0xffff) + (uint32_t) x * bpp;
     dst  = n9_px_read(n9, addr, bpp);
+
+    /* The Series 3's blender is behind every drawing command. */
+    if ((n9->type == N9_T2R) && (n9->dregs[DE_ACNTRL >> 2] & 0x400)) {
+        int fmt = (n9->dregs[DE_BUF_CTRL >> 2] >> 24) & 3;
+
+        src = n9_3d_pack(n9_3d_blend_px(&n9->e3d, n9->dregs[DE_ACNTRL >> 2], n9->dregs[DE_ALPHA >> 2],
+                                        n9_3d_unpack(src, fmt), n9_3d_unpack(dst, fmt), fmt), fmt);
+    }
 
     switch (kc) {
         /* KY_CTRL, taken as the same on the Series 3 and 4: 0xx none. */
@@ -2069,6 +2155,7 @@ n9_bitblt(n9_t *n9)
     int      apat  = n9->dregs[DE_CMD_PAT >> 2] & 3;
     int      xs    = (dir & 2) ? -1 : 1;
     int      ys    = (dir & 1) ? -1 : 1;
+    int      s3    = (n9->type == N9_T2R);
     uint32_t fore  = n9->dregs[DE_FORE >> 2];
     uint32_t back  = n9->dregs[DE_BACK >> 2];
 
@@ -2137,7 +2224,9 @@ n9_bitblt(n9_t *n9)
             int      xx = sx + i * xs;
             uint32_t src;
 
-            if (style & 0x01)
+            /* A stipple goes before SOLID on the Series 3, which only makes
+               its 0 bits FORE too where they are drawn. */
+            if ((style & 0x01) && (!s3 || !(style & 0x0c)))
                 src = fore;
             else if (style & 0x0c) {
                 /* Packed stipple from the frame buffer: one bit per pixel,
@@ -2161,10 +2250,12 @@ n9_bitblt(n9_t *n9)
                 /* Beige: the Series 1 too (Number Nine's OS/2 2.15b driver
                    loads each glyph at a 32-pixel slot of its 8 bpp cache line
                    and gives XY0 that pixel x). */
-                int      pxs   = !size && ((n9->type == N9_I128_2) || (n9->type == N9_I128));
+                /* Beige: and the Series 3, area patterns included (measured on
+                   a card for 86Box PR 10505). */
+                int      pxs   = s3 || (!size && ((n9->type == N9_I128_2) || (n9->type == N9_I128)));
                 uint32_t bitn  = ((size || pxs) ? 0 : (sx & 7)) + col;
                 uint32_t a     = n9->dregs[DE_SORG >> 2] + (uint32_t) sy * (n9->dregs[DE_SPTCH >> 2] & 0xffff) +
-                             (size ? 0 : (pxs ? (uint32_t) sx * bpp : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
+                             (pxs ? (uint32_t) (sx * bpp) : (size ? 0 : (uint32_t) (sx >> 3))) + row * rowb + (bitn >> 3);
                 int      bit;
 
                 if (n9_src_cache(n9)) {
@@ -2184,7 +2275,7 @@ n9_bitblt(n9_t *n9)
 
                 if (!bit && (style & 0x02))
                     continue;
-                src = bit ? fore : back;
+                src = (bit || (style & 0x01)) ? fore : back;
             } else if (apat) {
                 int size = (apat == 1) ? 8 : 32;
 
@@ -2207,20 +2298,193 @@ n9_bitblt(n9_t *n9)
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* Beige: the Series 3's command times (option "timing"), as measured on an  */
+/* 8 MB PCI card for 86Box PR 10505. A command is still drawn at once; the   */
+/* engine only says it is busy for as long as the card would be. Host        */
+/* transfers and 3D lines were not measured and take no time.                */
+/* ------------------------------------------------------------------------ */
+#define N9_US_LINE     0.39    /* a 2D line, */
+#define N9_US_LINE_PX  0.03125 /* each pixel, */
+#define N9_US_LINE_Y   0.016   /* each row further, */
+#define N9_US_LINE_Y32 0.0293  /* and at 32 bpp */
+#define N9_US_LIST     0.245   /* a display list's instruction, */
+#define N9_US_LIST_REG 0.095   /* and each register it writes */
+#define N9_US_SPIN     5.0     /* the step a waiting loop is moved on by (not the card's) */
+
+enum { N9_2D_FILL = 0, N9_2D_BLOCK, N9_2D_FILL_DST, N9_2D_COPY, N9_2D_COPY_DST, N9_2D_STIPPLE };
+
+/* 2D areas: a start, and for each row a time by its bytes, straight between
+   the points measured. */
+typedef struct {
+    int    bytes;
+    double us;
+} n9_row_us_t;
+
+static const double n9_2d_start_us[6] = { 0.31, 0.40, 0.31, 0.34, 0.34, 0.47 };
+
+static const n9_row_us_t n9_2d_row_us[6][35] = {
+    { /* fill */
+      { 0, 0.2501 }, { 160, 0.2511 }, { 176, 0.259 }, { 256, 0.3344 }, { 260, 0.4923 }, { 336, 0.5002 }, { 384, 0.5329 }, { 512, 0.6658 },
+      { 516, 0.8127 }, { 592, 0.8228 }, { 768, 0.9955 }, { 832, 1.153 }, { 1024, 1.321 }, { 1152, 1.525 }, { 1280, 1.649 }, { 4096, 5.283 } },
+    { /* block fill */
+      { 0, 0.2209 }, { 1024, 0.2241 }, { 1152, 0.2299 }, { 2048, 0.3359 }, { 4096, 0.6668 } },
+    { /* fill that reads the destination */
+      { 0, 0.2503 }, { 64, 0.2532 }, { 68, 0.2821 }, { 80, 0.2821 }, { 84, 0.3124 }, { 96, 0.3124 }, { 128, 0.3765 }, { 132, 0.5354 },
+      { 144, 0.5354 }, { 176, 0.5777 }, { 256, 0.7423 }, { 260, 0.9108 }, { 288, 0.9197 }, { 384, 1.105 }, { 388, 1.272 }, { 432, 1.307 },
+      { 512, 1.47 }, { 516, 1.64 }, { 560, 1.673 }, { 640, 1.836 }, { 704, 2.07 }, { 768, 2.203 }, { 832, 2.436 }, { 896, 2.565 },
+      { 960, 2.801 }, { 1024, 2.931 }, { 4096, 11.69 } },
+    { /* copy */
+      { 0, 0.5197 }, { 112, 0.5217 }, { 116, 0.7423 }, { 128, 0.7423 }, { 132, 0.9402 }, { 224, 0.9396 }, { 228, 1.158 }, { 240, 1.158 },
+      { 244, 1.37 }, { 336, 1.371 }, { 340, 1.569 }, { 352, 1.569 }, { 356, 1.779 }, { 448, 1.78 }, { 452, 1.98 }, { 464, 1.98 },
+      { 468, 2.194 }, { 560, 2.198 }, { 592, 2.608 }, { 640, 2.611 }, { 704, 3.02 }, { 768, 3.022 }, { 832, 3.442 }, { 896, 3.445 },
+      { 960, 3.851 }, { 1024, 4.057 }, { 1152, 4.685 }, { 1792, 6.76 }, { 2048, 8.015 }, { 4096, 15.48 } },
+    { /* copy that reads the destination */
+      { 0, 0.5195 }, { 80, 0.519 }, { 96, 0.5335 }, { 112, 0.5825 }, { 116, 0.743 }, { 128, 0.743 }, { 132, 1.129 }, { 208, 1.13 },
+      { 224, 1.172 }, { 228, 1.33 }, { 240, 1.33 }, { 244, 1.714 }, { 320, 1.719 }, { 336, 1.76 }, { 352, 1.92 }, { 356, 2.296 },
+      { 432, 2.303 }, { 448, 2.35 }, { 464, 2.509 }, { 468, 2.886 }, { 560, 2.936 }, { 576, 3.101 }, { 580, 3.476 }, { 640, 3.479 },
+      { 704, 4.059 }, { 768, 4.069 }, { 832, 4.651 }, { 896, 4.704 }, { 960, 5.248 }, { 1024, 5.447 }, { 1152, 6.414 }, { 1792, 9.412 },
+      { 2048, 11.13 }, { 4096, 21.72 } },
+    { /* stipple */
+      { 0, 0.524 }, { 256, 0.544 }, { 512, 0.881 }, { 960, 1.546 }, { 1920, 2.862 }, { 2560, 3.54 }, { 4000, 5.52 } }
+};
+
+static double
+n9_2d_us(int kind, int bytes, int rows)
+{
+    const n9_row_us_t *p = n9_2d_row_us[kind];
+
+    while (p[2].bytes && (bytes > p[1].bytes))
+        p++;
+    return n9_2d_start_us[kind] + rows * (p[0].us + (double) (bytes - p[0].bytes) * (p[1].us - p[0].us) / (p[1].bytes - p[0].bytes));
+}
+
+/* BITBLT's time, whatever the clip rectangle leaves of it. */
+static void
+n9_bitblt_time(n9_t *n9)
+{
+    int w     = (int16_t) (n9->dregs[DE_XY2 >> 2] >> 16);
+    int h     = (int16_t) (n9->dregs[DE_XY2 >> 2] & 0xffff);
+    int style = n9->dregs[DE_CMD_STY >> 2];
+    int rop   = n9->dregs[DE_CMD_ROP >> 2] & 0x0f;
+    int rsrc  = !(style & 0x0d) && (((rop >> 2) ^ rop) & 3);
+    int rdst  = (((rop >> 1) ^ rop) & 5) || (n9->dregs[DE_BUF_CTRL >> 2] & 0x04); /* a colour key reads it too */
+    int kind;
+
+    if (!n9->e3d.timing || (w <= 0) || (h <= 0))
+        return;
+    if (style & 0x0c)
+        kind = N9_2D_STIPPLE;
+    else if (rsrc)
+        kind = rdst ? N9_2D_COPY_DST : N9_2D_COPY;
+    else if (rdst)
+        kind = N9_2D_FILL_DST;
+    else
+        kind = (n9->dregs[DE_BUF_CTRL >> 2] & 0x00800000) ? N9_2D_BLOCK : N9_2D_FILL;
+    n9->e3d.us += n9_2d_us(kind, w * n9_de_bpp(n9), h);
+}
+
+static uint64_t
+n9_us_ticks(double us)
+{
+    return (uint64_t) (us * (double) TIMER_USEC / 4294967296.0);
+}
+
+/* What was drawn since the last call takes its time, after what the engine
+   still has to do. */
+static void
+n9_take_time(n9_t *n9, int list)
+{
+    if (n9->e3d.timing) {
+        uint64_t start = (n9->busy_until > tsc) ? n9->busy_until : tsc;
+
+        if (list)
+            n9->list_start = start;
+        n9->busy_until = start + n9_us_ticks(n9->e3d.us);
+    }
+    n9->e3d.us = 0.0;
+}
+
+/* A status read: busy until then? A program that only asks again gets the
+   same answer until then, so after a few reads its time passes in larger
+   steps, which spares the host. */
 static int
+n9_busy(n9_t *n9, uint64_t until)
+{
+    if (!n9->e3d.timing || (tsc >= until)) {
+        n9->spin = 0;
+        return 0;
+    }
+    if ((++n9->spin > 3) && (tsc != n9->spin_tsc)) {
+        uint64_t left = until - tsc;
+        uint64_t most = n9_us_ticks(N9_US_SPIN);
+
+        cycles -= (int) ((left < most) ? left : most);
+        n9->spin_tsc = tsc;
+    }
+    return 1;
+}
+
+static inline int
 n9_line_pattern_bit(n9_t *n9)
 {
-    uint32_t pctrl = n9->dregs[DE_PCTRL >> 2];
-    int      plen  = pctrl & 0x1f;
-    int      pscl  = ((pctrl >> 5) & 7) + 1;
-    int      sptr  = (pctrl >> 8) & 0x1f;
-    int      bit;
+    return n9_3d_line_pattern_bit(&n9->e3d);
+}
 
-    if (!plen)
-        plen = 32;
-    bit = ((n9->pat_ptr / pscl) + sptr) % plen;
-    n9->pat_ptr++;
-    return (n9->dregs[DE_LPAT >> 2] >> bit) & 1;
+/* The Series 3's lines: on an exact tie the step across comes when drawing to
+   the right only. ELINE brings its own error terms: XY2's x the start, XY3
+   the major axis' (x) and the minor's (y). Both as measured on a card, or
+   taken, for 86Box PR 10505. But for ELINE's tie: it goes by the major axis,
+   stepping when that one runs right or down (inferred: Windows 2000's driver
+   starts at -n - 1, -n or -n + 1 by direction, which gives the pixels Windows
+   asks for, a tie to the left or upper one, in all eight directions only so;
+   for flat lines the two rules are the same). */
+static void
+n9_s3_line(n9_t *n9, int eline, int x, int y, int x1, int y1)
+{
+    int      bpp   = n9_de_bpp(n9);
+    int      style = n9->dregs[DE_CMD_STY >> 2];
+    int      adx   = abs(x1 - x);
+    int      ady   = abs(y1 - y);
+    int      sx    = (x1 >= x) ? 1 : -1;
+    int      sy    = (y1 >= y) ? 1 : -1;
+    int      steep = ady > adx;
+    int      major = steep ? ady : adx;
+    int      n     = major + ((n9->dregs[DE_CMD_PAT >> 2] & 0x04) ? 0 : 1);
+    int      err   = -major;
+    int      imaj  = major * 2;
+    int      imin  = (steep ? adx : ady) * 2;
+    int      tie   = ((eline && steep) ? sy : sx) > 0;
+
+    if (eline) {
+        err  = (int16_t) (n9->dregs[DE_XY2 >> 2] >> 16);
+        imaj = (int16_t) (n9->dregs[DE_XY3 >> 2] >> 16);
+        imin = (int16_t) (n9->dregs[DE_XY3 >> 2] & 0xffff);
+    }
+    if (n9->e3d.timing)
+        n9->e3d.us += N9_US_LINE + n * N9_US_LINE_PX + ady * ((bpp == 4) ? N9_US_LINE_Y32 : N9_US_LINE_Y);
+    if (n9->dregs[DE_CMD_PAT >> 2] & 0x08)
+        n9_3d_line_pattern_reset(&n9->e3d);
+    for (int i = 0; i < n; i++) {
+        if ((style & 0x01) || n9_line_pattern_bit(n9))
+            n9_de_pixel(n9, x, y, n9->dregs[DE_FORE >> 2], bpp);
+        else if (!(style & 0x02))
+            n9_de_pixel(n9, x, y, n9->dregs[DE_BACK >> 2], bpp);
+        err += imin;
+        if ((err > 0) || (!err && tie)) {
+            err -= imaj;
+            if (steep)
+                x += sx;
+            else
+                y += sy;
+        }
+        if (steep)
+            y += sy;
+        else
+            x += sx;
+    }
+    n9->line_last_x = x1;
+    n9->line_last_y = y1;
 }
 
 static void
@@ -2240,8 +2504,12 @@ n9_line(n9_t *n9, int x0, int y0, int x1, int y1)
     int      y     = y0;
     int      err;
 
+    if (n9->type == N9_T2R) {
+        n9_s3_line(n9, (n9->dregs[DE_CMD_OPC >> 2] & 0xff) == OP_ELINE, x0, y0, x1, y1);
+        return;
+    }
     if (n9->dregs[DE_CMD_PAT >> 2] & 0x08)
-        n9->pat_ptr = 0;
+        n9_3d_line_pattern_reset(&n9->e3d);
     if (nlst)
         n--;
 
@@ -2311,6 +2579,17 @@ n9_xfer_start(n9_t *n9, int read)
            n9->dregs[DE_CMD_HDF >> 2], n9->dregs[DE_CMD_ROP >> 2], n9_de_bpp(n9));
 }
 
+/* A command has ended: DD_INT, and on the Series 3 CLP_INT when the clip
+   rectangle took any of it. */
+static void
+n9_de_done(n9_t *n9)
+{
+    if (!n9->dl_running)
+        n9_take_time(n9, 0);
+    n9->dregs[DE_INTP >> 2] |= ((n9->type == N9_T2R) && n9->e3d.clipped) ? 3 : 1;
+    n9_update_irq(n9);
+}
+
 static void
 n9_xfer_next_line(n9_t *n9)
 {
@@ -2318,16 +2597,17 @@ n9_xfer_next_line(n9_t *n9)
     n9->xfer.first = 1;
     if (++n9->xfer.cy >= n9->xfer.h) {
         n9->xfer.active = 0;
-        n9->dregs[DE_INTP >> 2] |= 1;
-        n9_update_irq(n9);
+        if (n9->type == N9_T2R) { /* where a PLINE would start */
+            n9->line_last_x = n9->xfer.x;
+            n9->line_last_y = n9->xfer.y;
+        }
+        n9_de_done(n9);
     }
 }
 
 static uint32_t
-n9_hdf_swap(n9_t *n9, uint32_t val)
+n9_hdf_swap_by(uint32_t hdf, uint32_t val)
 {
-    uint32_t hdf = n9->dregs[DE_CMD_HDF >> 2];
-
     if (hdf & 4)
         val = (val >> 16) | (val << 16);
     if (hdf & 2)
@@ -2338,6 +2618,12 @@ n9_hdf_swap(n9_t *n9, uint32_t val)
         val = ((val >> 4) & 0x0f0f0f0f) | ((val << 4) & 0xf0f0f0f0);
     }
     return val;
+}
+
+static uint32_t
+n9_hdf_swap(n9_t *n9, uint32_t val)
+{
+    return n9_hdf_swap_by(n9->dregs[DE_CMD_HDF >> 2], val);
 }
 
 /* Host data for a write transfer: a dword, or (Series 1 byte and word
@@ -2370,6 +2656,7 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
         uint32_t fore = n9->dregs[DE_FORE >> 2];
         uint32_t back = n9->dregs[DE_BACK >> 2];
         int      trn  = n9->dregs[DE_CMD_STY >> 2] & 0x02;
+        int      sol  = (n9->type == N9_T2R) && (n9->dregs[DE_CMD_STY >> 2] & 0x01);
         int      b    = n9->xfer.first ? n9->xfer.offset : 0;
 
         n9->xfer.first = 0;
@@ -2380,7 +2667,7 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
             if (bit)
                 n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, fore, bpp);
             else if (!trn)
-                n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, back, bpp);
+                n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, sol ? fore : back, bpp);
 
             if (++n9->xfer.cx >= n9->xfer.w) {
                 n9_xfer_next_line(n9);
@@ -2400,6 +2687,8 @@ n9_xfer_write_n(n9_t *n9, uint32_t val, int bytes)
         for (; (bytes == 4) ? (b < 4) : ((b + bpp) <= bytes); b += bpp) {
             uint32_t px = (bpp == 1) ? ((val >> (b * 8)) & 0xff) : ((bpp == 2) ? ((val >> (b * 8)) & 0xffff) : val);
 
+            if ((n9->type == N9_T2R) && (n9->dregs[DE_CMD_STY >> 2] & 0x01))
+                px = n9->dregs[DE_FORE >> 2];
             n9_de_pixel(n9, n9->xfer.x + n9->xfer.cx, n9->xfer.y + n9->xfer.cy, px, bpp);
             if (++n9->xfer.cx >= n9->xfer.w) {
                 n9_xfer_next_line(n9);
@@ -2627,6 +2916,7 @@ n9_de_execute_cmd(n9_t *n9)
     }
 
     n9->xfer.active = 0;
+    n9->e3d.clipped = 0;
 
     /* The 2D engine reads and writes the frame buffer anywhere: the 3D
        batch first. */
@@ -2638,6 +2928,11 @@ n9_de_execute_cmd(n9_t *n9)
             break;
         case OP_BITBLT:
             n9_bitblt(n9);
+            n9_bitblt_time(n9);
+            if (n9->type == N9_T2R) { /* where a PLINE would start */
+                n9->line_last_x = (int16_t) (xy1 >> 16);
+                n9->line_last_y = (int16_t) (xy1 & 0xffff);
+            }
             break;
         case OP_LINE:
         case OP_ELINE:
@@ -2671,8 +2966,7 @@ n9_de_execute_cmd(n9_t *n9)
             break;
     }
 
-    n9->dregs[DE_INTP >> 2] |= 1;
-    n9_update_irq(n9);
+    n9_de_done(n9);
 }
 
 /* A drawing command, a busy pulse for the Series 4 bus master. */
@@ -2705,7 +2999,9 @@ n9_de_read(n9_t *n9, uint32_t off)
                for FLOW bits 1:0 to clear before it starts one and reads it. */
             if (n9->xfer.active && (n9->type == N9_I128))
                 return (n9->xfer.read ? 0x00 : 0x01) | (n9->dl_qn ? 0x01 : 0x00);
-            return (n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00) | (n9->dl_qn ? 0x01 : 0x00);
+            /* CLP (2) on the Series 3: the last command was clipped. */
+            return (n9->xfer.active ? (n9->xfer.read ? 0x01 : 0x09) : 0x00) | (n9->dl_qn ? 0x01 : 0x00) |
+                   (((n9->type == N9_T2R) && n9->e3d.clipped) ? 0x04 : 0x00);
         case DE_BUSY:
             return 0;
         case DE_DL_ADR:
@@ -2734,6 +3030,41 @@ n9_de_read(n9_t *n9, uint32_t off)
     }
 }
 
+/* Beige: the processor's read of a register: with the Series 3's command times
+   the engine shows itself busy (DEB, MCB, PRV and RPB; not during a host
+   transfer), a second list waiting (BUSY, DL_ADR 30) and the lists not yet at
+   their end (DL_CNTRL's STOP bits clear). */
+static uint32_t
+n9_de_read_cpu(n9_t *n9, uint32_t off)
+{
+    uint32_t v = n9_de_read(n9, off);
+
+    if (!n9->e3d.timing)
+        return v;
+    switch (off & 0x1fc) {
+        case DE_FLOW:
+            if (!n9->xfer.active && n9_busy(n9, n9->busy_until))
+                v |= 0x1b;
+            break;
+        case DE_BUSY:
+            v |= n9_busy(n9, n9->list_start);
+            break;
+        case DE_DL_ADR:
+        case DE_DL_ADR + 0x100:
+            if (n9_busy(n9, n9->list_start))
+                v |= 0x40000000;
+            break;
+        case DE_DL_CNTRL:
+        case DE_DL_CNTRL + 0x100:
+            if (n9_busy(n9, n9->busy_until))
+                v &= ~0x80000400;
+            break;
+        default:
+            break;
+    }
+    return v;
+}
+
 static void n9_de_write(n9_t *n9, uint32_t off, uint32_t val, uint32_t bmask);
 static void n9_dma_reg_write(n9_t *n9, uint32_t off, uint32_t val);
 
@@ -2744,6 +3075,23 @@ n9_vram_l(n9_t *n9, uint32_t addr)
     return n9_px_read(n9, addr, 4);
 }
 
+/* Beige: a list's instruction that wrote regs registers (-1: none yet): the
+   next command is read while the engine draws, but waits for it. list and eng
+   are when the list processor and the engine are done, in us. */
+static void
+n9_dlp_time(n9_t *n9, int regs, double *list, double *eng)
+{
+    if (!n9->e3d.timing || (regs < 0))
+        return;
+    *list += N9_US_LIST + regs * N9_US_LIST_REG;
+    if (n9->e3d.us > 0.0) {
+        if (*list < *eng)
+            *list = *eng;
+        *eng       = *list + n9->e3d.us;
+        n9->e3d.us = 0.0;
+    }
+}
+
 /* Display list processor: runs a list from its current address to its end
    address at once, but for an instruction with WV (bit 31, wait for vertical
    blank): there it stops until the next vertical blank, and lists given in
@@ -2751,15 +3099,20 @@ n9_vram_l(n9_t *n9, uint32_t addr)
    DB_ADR, then puts a WV instruction before the next frame's commands, which
    draw into the buffer shown until then. Returns 0 when it stopped. */
 static int
-n9_dlp_exec(n9_t *n9, uint32_t end, int fmt1)
+n9_dlp_exec_run(n9_t *n9, uint32_t end, int fmt1, double *list, double *eng)
 {
     int count = 0;
+    int regs  = -1; /* registers the instruction before wrote */
 
     if (n9_do_log > 1)
         n9_log("N9: DLP %06X-%06X fmt %i\n", n9->dl_ptr, end, fmt1);
 
     while ((n9->dl_ptr != end) && (count++ < 0x100000)) {
         uint32_t a  = n9->dl_ptr;
+
+        n9_dlp_time(n9, regs, list, eng);
+        regs = -1;
+
         uint32_t w0 = n9_vram_l(n9, a);
         uint32_t w1 = n9_vram_l(n9, a + 4);
         uint32_t w2 = n9_vram_l(n9, a + 8);
@@ -2770,6 +3123,7 @@ n9_dlp_exec(n9_t *n9, uint32_t end, int fmt1)
             return 0;
         }
         n9->dl_vb  = 0;
+        regs       = 4;
         n9->dl_ptr = (n9->dl_ptr + 16) & n9->vram_mask & ~15;
 
         if (fmt1) {
@@ -2825,6 +3179,8 @@ n9_dlp_exec(n9_t *n9, uint32_t end, int fmt1)
             int      n    = words[(w0 >> 26) & 3];
             uint32_t data[3] = { w1, w2, w3 };
 
+            regs = n;
+
             for (int i = 0; i < n; i++) {
                 uint32_t reg = ((w0 >> (i * 8)) & 0xfc) | (((w0 >> (28 + i)) & 1) << 8);
 
@@ -2832,7 +3188,26 @@ n9_dlp_exec(n9_t *n9, uint32_t end, int fmt1)
             }
         }
     }
+    n9_dlp_time(n9, regs, list, eng);
     return 1;
+}
+
+static int
+n9_dlp_exec(n9_t *n9, uint32_t end, int fmt1)
+{
+    double list = 0.0;
+    double eng  = 0.0;
+    int    outer = n9->dl_running;
+    int    ret;
+
+    n9->dl_running = 1;
+    ret            = n9_dlp_exec_run(n9, end, fmt1, &list, &eng);
+    n9->dl_running = outer;
+    if (list > 0.0) {
+        n9->e3d.us = (list > eng) ? list : eng;
+        n9_take_time(n9, 1);
+    }
+    return ret;
 }
 
 /* Runs the waiting lists in order until one stops again. */
@@ -3599,6 +3974,8 @@ n9_w_read(n9_t *n9, uint32_t off)
             return n9->wregs[0x38 >> 2];
         case 0x54:
             return 0;
+        case 0x5c:
+            return (n9->type == N9_T2R) ? n9_s3_yuv_table(n9->wregs[0x58 >> 2]) : n9->wregs[0x5c >> 2];
         default:
             return n9->wregs[off >> 2];
     }
@@ -3717,7 +4094,7 @@ n9_blk_readl_int(n9_t *n9, uint32_t addr, int *hit)
         case 1:
             return n9_w_read(n9, off);
         case 2:
-            return n9_de_read(n9, off);
+            return n9_de_read_cpu(n9, off);
         case 3:
             return 0; /* RBASE_C: nothing known behind it */
         default:
@@ -4093,6 +4470,9 @@ n9_reset_regs(n9_t *n9)
     n9->wregs[0x4c >> 2] = 0xffffffff;
     n9->dregs[DE_MASK >> 2] = 0xffffffff;
     n9->xfer.active = 0;
+    n9->busy_until  = 0;
+    n9->list_start  = 0;
+    n9->e3d.us      = 0.0;
     if (n9->type == N9_T2R4) {
         n9->dma_regs[(0xe4 - 0xd0) >> 2] = 0x1fffff; /* bus master: every trigger masked */
         n9->dma_regs[(0xe0 - 0xd0) >> 2] = 0;
@@ -4191,6 +4571,8 @@ n9_init(const device_t *info)
     n9->e3d.dregs     = n9->dregs;
     n9->e3d.vram_size = n9->vram_size;
     n9->e3d.vram_mask = n9->vram_mask;
+    n9->e3d.authentic = (n9->type == N9_T2R) && device_get_config_int("authentic");
+    n9->e3d.timing    = (n9->type == N9_T2R) && device_get_config_int("timing");
     n9_3d_gpu_open(n9_3d(n9), device_get_config_int("gpu_raster"), &n9->svga.vram, n9->vram_size + 4096 /* svga_init's */);
 
     for (int i = 0; i < 5; i++) {
@@ -4630,6 +5012,30 @@ static const device_config_t n9_t2r_config[] = {
             { .description = "8 MB", .value = 8 },
             { .description = ""                 }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        /* Beige: how the card filters, dithers and blends as measured for 86Box PR 10505, its faults included. */
+        .name           = "authentic",
+        .description    = "Authentic rendering (as on a real card)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        /* Beige: commands keep the engine busy as long as measured for 86Box PR 10505 (else no time). */
+        .name           = "timing",
+        .description    = "Drawing speed of a real card",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     {

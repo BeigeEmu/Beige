@@ -4442,10 +4442,14 @@ p4_rdmsr(uint64_t *val)
         case 0x17: /* IA32_PLATFORM_ID */
             *val = (uint64_t) p4_platform_id() << 50;
             return 1;
-        case 0x2a: { /* MSR_EBC_HARD_POWERON: the straps; cluster 6:5, agent 13:12 */
+        case 0x2a: { /* MSR_EBC_HARD_POWERON: the straps; cluster 6:5, agent 13:12,
+                        the ratio's low four bits in 11:8 (8x-15x as they are,
+                        0-7 for 16x-23x), where the Award BIOS of the QDI
+                        PlatiniX 2I reads a Willamette's */
             const uint8_t id = (cpu_smp_count > 1) ? cpu_smp_apic_id(cpu_smp_current) : 0;
 
-            *val = ((uint64_t) (id & 3) << 12) | ((uint64_t) ((id >> 2) & 3) << 5);
+            *val = ((uint64_t) (id & 3) << 12) | ((uint64_t) ((id >> 2) & 3) << 5)
+                | ((uint64_t) ((uint32_t) cpu_dmulti & 0x0f) << 8);
             return 1;
         }
         case 0x2b: /* MSR_EBC_SOFT_POWERON */

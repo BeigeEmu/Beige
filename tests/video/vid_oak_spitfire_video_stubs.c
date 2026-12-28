@@ -51,3 +51,9 @@ STUB(vinput_line)
 STUB(vinput_next_field)
 STUB(vinput_set_source)
 STUB(vinput_width)
+
+/* The Warp 5's 3D engine, which a page flip can start: reached, with nothing to do. */
+void
+spitfire_3d_flipped(void)
+{
+}
