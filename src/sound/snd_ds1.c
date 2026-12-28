@@ -588,7 +588,7 @@ ds1_ddma_write(uint16_t addr, uint8_t val, void *priv)
    DMA controller nor DRQ lines; SMOD (42h bits 12:11) picks how they cross
    the PCI bus:
    - 0, PC/PCI: over PCREQ# and PCGNT#, which the card gets from the board's
-     SB-Link header by a cable.
+     SB-Link header by a cable, for a channel the chipset takes from there.
    - 2, Distributed DMA: the chipset sends the channel to the slave at 4Ch.
    Without a path the DSP waits for ever, as on the real card. The option's
    default lets the requests through whatever the board has: most boards have
@@ -605,7 +605,8 @@ ds1_sb_dma_connected(const ds1_t *dev)
 
     switch (smod) {
         case 0:
-            return (dev->sb_dma_path == DS1_SB_DMA_WIRED) && machine_has_flags_64(machine, MACHINE_SBLINK);
+            return (dev->sb_dma_path == DS1_SB_DMA_WIRED) && machine_has_flags_64(machine, MACHINE_SBLINK) &&
+                   pcpci_channel_is_routed(dev->sb->dsp.sb_8_dmanum);
         case 2:
             return (dev->type != DS1_YMF740) && (ddma & 0x0001) &&
                    ddma_channel_is_mapped(dev->sb->dsp.sb_8_dmanum, ddma & 0xfff0);

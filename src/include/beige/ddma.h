@@ -44,6 +44,13 @@ extern void    ddma_slave_write(uint8_t ch, uint16_t addr, uint8_t val);
    slave at base: what a DDMA slave needs to receive its channel's
    transfers. */
 extern int  ddma_channel_is_mapped(uint8_t ch, uint16_t base);
+/* PC/PCI, the other way for a PCI device's request to reach the 8237 (the
+   SB-Link header carries its PCREQ#/PCGNT# pair): whether the chipset takes
+   the given legacy channel from it. A chipset that models the routing sets
+   the hook (the ICH family); without one every channel is routed. */
+extern int (*pcpci_route_hook)(void *priv, uint8_t ch);
+extern void *pcpci_route_priv;
+extern int   pcpci_channel_is_routed(uint8_t ch);
 
 #ifdef __cplusplus
 }

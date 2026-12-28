@@ -1619,6 +1619,107 @@ machine_at_6a815epq_init(const machine_t *model)
     return ret;
 }
 
+/* Beige: the QDI P6I845/P2I (PlatiniX 2I), Intel 845 (SDR) + ICH2, Socket
+   478: Winbond W83627HF Super I/O with its hardware monitor, AD1881A codec,
+   the ICH2's LAN controller, an SB-Link header and one ISA slot behind an
+   ITE IT8888F PCI-to-ISA bridge (device 06h on the hub bridge's bus). The
+   BIOS clears the ICH2's HIDE_ISA, turns the bridge's subtractive decode on
+   and hides it again; it routes every DMA channel to PC/PCI (PCI_DMA_CFG
+   5455h), for the bridge and the header. It describes no I/O APIC. */
+static const device_config_t p6i845p2i_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "BIOS Version",
+        .type           = CONFIG_BIOS,
+        .default_string = "p2i_v20",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = {
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision V2.0SLCP",
+                .internal_name = "p2i_v20",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6i845p2i/P2i_v20.bin", "" }
+            },
+            {
+                .name          = "Award Modular BIOS v6.00PG - Revision V1.1SLCP",
+                .internal_name = "p2i_v11",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 262144,
+                .files         = { "roms/machines/p6i845p2i/P2i_v11.bin", "" }
+            },
+            { .files_no = 0 }
+        },
+    },
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t p6i845p2i_device = {
+    .name          = "QDI P6I845/P2I (PlatiniX 2I)",
+    .internal_name = "p6i845p2i",
+    .flags         = 0,
+    .local         = 0,
+    .init          = NULL,
+    .close         = NULL,
+    .reset         = NULL,
+    .available     = NULL,
+    .speed_changed = NULL,
+    .force_redraw  = NULL,
+    .config        = p6i845p2i_config
+};
+
+int
+machine_at_p6i845p2i_init(const machine_t *model)
+{
+    static const uint8_t slots[5][5] = {
+        { 0x09, 6, 7, 8, 5 }, { 0x0a, 7, 8, 5, 6 }, { 0x0b, 8, 5, 6, 7 },
+        { 0x0c, 5, 6, 7, 8 }, { 0x0d, 6, 7, 8, 5 }
+    };
+    int         ret = 0;
+    const char *fn;
+    void       *isa;
+
+    /* No ROMs available */
+    if (!device_available(model->device))
+        return ret;
+
+    device_context(model->device);
+    fn  = device_get_bios_file(machine_get_device(machine), device_get_config_bios("bios"), 0);
+    ret = bios_load_linear(fn, 0x000c0000, 262144, 0);
+    device_context_restore();
+
+    if (bios_only || !ret)
+        return ret;
+
+    machine_at_ich2_common_init(model, &i845_device, slots, 5);
+
+    pci_register_bus_slot(ich2_hub_bus, 0x06, PCI_CARD_BRIDGE, 0, 0, 0, 0);
+    isa = device_add(&it8888_device);
+    it8888_set_hidden_hook(isa, ich2_isa_bridge_hidden, ich2_sb);
+
+    /* The ICH2's LAN controller: device 08h, INTA# on PIRQE. */
+    pci_register_bus_slot(ich2_hub_bus, 0x08, PCI_CARD_NETWORK, 5, 6, 7, 8);
+    if ((net_cards_conf[0].device_num == NET_INTERNAL) && machine_get_net_device(machine))
+        device_add(machine_get_net_device(machine));
+
+    /* Its hardware monitor is at the Super I/O's logical device Bh. */
+    device_add_params(&w83977_device, (void *) (W83627HF | W83977_AMI | W83977_NO_NVR));
+
+    if (sound_card_current[0] == SOUND_INTERNAL)
+        device_add(machine_get_snd_device(machine));
+
+    return ret;
+}
+
 static const device_config_t m6tsl_config[] = {
     // clang-format off
     {

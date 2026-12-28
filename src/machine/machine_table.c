@@ -30015,6 +30015,58 @@ const machine_t machines[] = {
         .aliases                  = { "" }
     },
 
+    /* Has the Intel 82845 MCH (SDR) and 82801BA (ICH2), a Winbond W83627HF
+       Super I/O with its hardware monitor, an ITE IT8888F PCI-to-ISA bridge
+       for its ISA slot, an SB-Link header, the ICH2's LAN and an AD1881A
+       codec. */
+    {
+        .name              = "[Intel 845] QDI P6I845/P2I (PlatiniX 2I)",
+        .internal_name     = "p6i845p2i",
+        .type              = MACHINE_TYPE_SOCKET478,
+        .chipset           = MACHINE_CHIPSET_INTEL_845,
+        .init              = machine_at_p6i845p2i_init,
+        .p1_handler        = machine_generic_p1_handler,
+        .gpio_handler      = NULL,
+        .available_flag    = MACHINE_AVAILABLE,
+        .gpio_acpi_handler = NULL,
+        .cpu               = {
+            .package     = CPU_PKG_SOCKET478,
+            .block       = CPU_BLOCK_NONE,
+            .min_bus     = 100000000,
+            .max_bus     = 100000000,
+            .min_voltage = 1100,
+            .max_voltage = 1850,
+            .min_multi   = MACHINE_MULTIPLIER_FIXED,
+            .max_multi   = MACHINE_MULTIPLIER_FIXED
+        },
+        .bus_flags = MACHINE_PS2_A97 | MACHINE_BUS_USB,
+        .flags     = MACHINE_IDE_DUAL | MACHINE_SOUND | MACHINE_NIC | MACHINE_ACPI | MACHINE_USB | MACHINE_SBLINK | MACHINE_UART_DUAL,
+        .ram       = {
+            .min  = 131072,
+            .max  = 3145728,
+            .step = 131072
+        },
+        .nvrmask                  = 255,
+        .jumpered_ecp_dma         = 0,
+        .default_jumpered_ecp_dma = -1,
+        .kbc_device               = NULL,
+        .kbc_params               = 0x00000000,
+        .nvr_device               = NULL,
+        .nvr_params               = 0x00000000,
+        .sio_device               = NULL,
+        .sio_params               = 0x00000000,
+        .kbc_p1                   = 0x00000cf0,
+        .gpio                     = 0xffffffff,
+        .gpio_acpi                = 0xffffffff,
+        .device                   = &p6i845p2i_device,
+        .kbd_device               = NULL,
+        .fdc_device               = NULL,
+        .vid_device               = NULL,
+        .snd_device               = &ad1881a_device,
+        .net_device               = &ich2_lan_onboard_device,
+        .aliases                  = { "" }
+    },
+
     /* Miscellaneous/Fake/Hypervisor machines */
     /* Has a Winbond W83977F Super I/O chip with on-chip KBC with AMIKey-2 KBC
        firmware. */
