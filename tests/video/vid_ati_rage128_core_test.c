@@ -204,6 +204,7 @@ void bt481_render_24bpp_highres(svga_t *svga) { (void) svga; abort(); }
 void bt481_render_24bpp_lowres(svga_t *svga) { (void) svga; abort(); }
 #include "cpu_table.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 cpu_family_t *cpu_f;
 CPU          *cpu_s;
 int cpu_pci_speed = 33333333;
@@ -460,6 +461,7 @@ test_formats(void)
             snprintf(what, sizeof(what), "%d bpp%s", bpp, order ? " low first" : "");
             BOTH(reg(RAGE128_DAC_CNTL, (cur->dac_cntl & ~(uint32_t) RAGE128_DAC_4BPP_PIX_ORDER) | (order ? RAGE128_DAC_4BPP_PIX_ORDER : 0)));
             BOTH(set_crtc(pw, 0x2000, pitch, 0));
+            WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
             run_frames(2);
             compare_old(what);
             CHECK(r->svga.bpp == ((bpp == 4) ? 8 : bpp), "%s: bpp %d", what, r->svga.bpp);

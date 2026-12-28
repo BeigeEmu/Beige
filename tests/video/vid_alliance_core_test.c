@@ -28,6 +28,7 @@
 #include "../../src/video/vid_alliance_promotion.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static int blits;
 
@@ -687,6 +688,7 @@ test_formats(void)
             continue; /* not known on the 6422: only the AT3D's formats */
         sprintf(what, "%d bpp", bpp);
         BOTH(set_mode(bpp, offset, 0x100));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         if ((bpp != 9) && (bpp != 4))
             compare_old(what);

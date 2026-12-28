@@ -23,6 +23,7 @@
 #include "../../src/video/vid_igs_cyberpro.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 
 
@@ -820,6 +821,7 @@ test_depths(void)
                 continue;
             snprintf(what, sizeof(what), "%dx%dx%d ctl %02X", w, h, bpp, ctl);
             BOTH(mode(w, h, bpp, 0); ramdac(ctl); load_pal(0));
+            WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
             run_frames(2);
             check_picture(what, w, h, 0, bpp);
             if (twin)

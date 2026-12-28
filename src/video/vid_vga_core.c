@@ -1139,6 +1139,16 @@ vgacore_recalctimings(svga_t *svga)
     if (c->act_y + c->act_h > c->out_h)
         c->act_h = c->out_h - c->act_y;
 
+    /* A low resolution mode of a card's own on twice its lines (320 pixels on 400 or more, or 400 on 600
+       scanned twice: VESA's and DirectDraw's 320x200, 320x240 and 400x300) goes out twice as wide,
+       as mode 13h does and as the old code has it, pointer, video window and border with it. A card that
+       draws its pixels twice itself has 640 here already. */
+    c->out_rep = (!disable_doubling && !svga->override && !ega && !c->ext.pix4p && (c->ext.fb != 2) &&
+                  (c->ext.pix8 || c->ext.hicolor || c->ext.fb) && (c->out_w <= 1024) &&
+                  (((c->act_w == 320) && (c->vdispend >= 400)) ||
+                   ((c->act_w == 400) && (c->vdispend >= 600) &&
+                    (c->dscan || ((cr[0x09] & 0x1f) == 1) || c->ext.fb_half || (c->ext.fb_rep == 2))))) ? 2 : 1;
+
     if (ega)
         ega_build_pal(svga);
 
@@ -1163,7 +1173,7 @@ vgacore_recalctimings(svga_t *svga)
     svga->dispontime       = (uint64_t) c->hdispend * c->char_ticks;
     svga->dispofftime      = (uint64_t) ((c->htotal > c->hdispend) ? (c->htotal - c->hdispend) : 1) * c->char_ticks;
     svga->overscan_color   = border_out(svga, c);
-    svga->monitor->mon_overscan_x = c->out_w - c->act_w;
+    svga->monitor->mon_overscan_x = (c->out_w - c->act_w) * c->out_rep;
     svga->monitor->mon_overscan_y = c->out_h - c->act_h;
     svga->monitor->mon_interlace  = c->ext.ilace;
 
@@ -2461,7 +2471,7 @@ output_line(svga_t *svga)
     vgacore_priv_t *p = core_priv(c);
     monitor_t      *m = svga->monitor;
     int             y;
-    int             w = c->out_w;
+    int             w = c->out_w * c->out_rep;
 
     if ((c->line_y < 0) || svga->override || !m || !m->target_buffer)
         return;
@@ -2476,7 +2486,10 @@ output_line(svga_t *svga)
     for (int r = 0; r <= p->vdouble; r++) {
         uint32_t *dst = &m->target_buffer->line[(y + r) & 0x7ff][0];
 
-        if (c->out_div == 2) {
+        if (c->out_rep == 2) {
+            for (int x = 0; x < w; x++)
+                dst[x] = c->line_buf[(x >> 1) * c->out_div + c->out_ph];
+        } else if (c->out_div == 2) {
             for (int x = 0; x < w; x++)
                 dst[x] = c->line_buf[(x << 1) + c->out_ph];
         } else if (c->out_div > 2) {
@@ -2537,27 +2550,27 @@ blit_frame(svga_t *svga)
         return;
     }
 
-    xs = c->act_w;
+    xs = c->act_w * c->out_rep;
     ys = c->act_h;
     if ((xs < 64) || (ys < 32)) {
         /* No usable display (CRTC not set up): show the whole raster. */
-        xs = (c->out_w >= 64) ? c->out_w : 640;
+        xs = (c->out_w >= 64) ? (c->out_w * c->out_rep) : 640;
         ys = (c->out_h >= 32) ? c->out_h : 200;
     }
-    ox = enable_overscan ? (c->out_w - xs) : 0;
+    ox = enable_overscan ? (c->out_w * c->out_rep - xs) : 0;
     oy = enable_overscan ? (c->out_h - ys) : 0;
     if (ox < 0)
         ox = 0;
     if (oy < 0)
         oy = 0;
-    x_start = enable_overscan ? 0 : c->act_x;
+    x_start = enable_overscan ? 0 : (c->act_x * c->out_rep);
     y_start = enable_overscan ? 0 : c->act_y;
 
     /* A flat panel's controller shows the active display its own way (the NeoMagic). */
     if (svga->panel_blit && m->target_buffer)
         buffer_wait(svga);
     p->buf_waited = 0;
-    if (svga->panel_blit && svga->panel_blit(svga, c->act_x, c->act_y, xs, ys)) {
+    if (svga->panel_blit && svga->panel_blit(svga, c->act_x * c->out_rep, c->act_y, xs, ys)) {
         p->blit_pending = 0;
         return;
     }

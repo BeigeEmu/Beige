@@ -146,6 +146,9 @@ typedef struct vgacore_t {
     int half_out;           /* output every other dot (disable_doubling with a halved dot clock) */
     int out_div;            /* dots an output pixel takes: 1, 2 (half_out) or ext.dot_skip */
     int out_ph;             /* the first one shown, so that they start with the display */
+    int out_rep;            /* screen buffer pixels each of the output pixels above goes to: 2 for a
+                               double-scanned 320-pixel mode, to keep its shape. Nothing else here, nor
+                               svga->hdisp, has it in: a card's pointer and video window needn't know */
 
     /* Vertical state. */
     int vc;                 /* vertical counter: the line the beam is on */
@@ -380,7 +383,7 @@ typedef struct vgacore_t {
        set, line_idx holds every dot's attribute controller output (DAC
        index, or VGACORE_IDX_BLACK) beside line_buf; line_hook is called after
        a line went out, with its first output row, its row count (doubled
-       lines) and its width in output pixels. A line the core skips as
+       lines) and its width in the screen buffer. A line the core skips as
        unchanged is neither drawn nor passed to the hook: a card that changes
        its mapping calls vgacore_invalidate(). */
     int      keep_idx;

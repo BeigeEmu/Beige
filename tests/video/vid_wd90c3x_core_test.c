@@ -254,6 +254,7 @@ void mem_mapping_set_p(mem_mapping_t *map, void *priv) { map->priv = priv; }
 /* Which ports each card has installed (counted per port, as io.c's list would hold them). */
 #include "vid_io_count.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 #define MAX_IO 16
 static void   *io_owner[MAX_IO];
 static uint8_t io_installed[MAX_IO][0x400];
@@ -817,6 +818,7 @@ test_pictures(void)
             continue;
         snprintf(name, sizeof(name), "640x480x%d", bpp);
         BOTH(set_depth(bpp); mode_640(bpp));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         compare_old(name);
         CHECK(((vgacore_t *) sv->vgacore)->act_w == 640, "%s: %d dots wide", name, ((vgacore_t *) sv->vgacore)->act_w);

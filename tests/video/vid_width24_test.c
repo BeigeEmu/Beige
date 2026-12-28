@@ -319,6 +319,8 @@ typedef struct {
     uint8_t     seq1;
     int         width;
     uint8_t     h[6]; /* CR0-CR5 */
+    uint8_t     planar;
+    double      khz;  /* the line rate, on both cores, where the mode is here for it */
 } walk_t;
 
 static const walk_t walk[] = {
@@ -328,7 +330,7 @@ static const walk_t walk[] = {
     { "2Eh, 24 bits", ET4000, 24, 0x60, 0x01, 0x01, 640, { 0x27, 0xef, 0xf2, 0x88, 0xf8, 0x98 } },
     /* The OTI-087's own true colour (5Fh), and pixels the DAC makes from bytes. */
     { "53h", OAK, 8, 0x00, 0x04, 0x01, 640, { 0x63, 0x4f, 0x50, 0x86, 0x58, 0x81 } },
-    { "5Fh", OAK, 24, 0x60, 0x06, 0x01, 640, { 0x62, 0x4e, 0x50, 0x85, 0x54, 0x80 } },
+    { "5Fh", OAK, 24, 0x60, 0x06, 0x01, 640, { 0x62, 0x4e, 0x50, 0x85, 0x54, 0x80 }, 0, 78000.0 / 3.0 / 824.0 },
     { "320 pixels, 24 bits", OAK, 24, 0x60, 0x04, 0x01, 320, { 0x8f, 0x77, 0x78, 0x92, 0x7c, 0x10 } },
     { "320 pixels, 16 bits", OAK, 16, 0xc0, 0x04, 0x01, 320, { 0x63, 0x4f, 0x50, 0x86, 0x58, 0x81 } },
     /* The XL24's 75h, which was right all along: the ATI cards leave the blanking out of it. */
@@ -341,6 +343,10 @@ static const walk_t walk[] = {
     { "6Bh", TVGA, 24, 0xc0, 0x04, 0x01, 640, { 0x24, 0xef, 0xf2, 0x85, 0xf5, 0x95 } },
     { "6Ch", TVGA, 24, 0xc0, 0x1c, 0x01, 640, { 0x90, 0x77, 0x79, 0x91, 0x7b, 0x0d } },
     { "7Eh", TVGA, 15, 0xa0, 0x04, 0x01, 640, { 0xc3, 0x9f, 0xa1, 0x84, 0xa6, 0x00 } },
+    /* Characters of 16 dots, the blanking's too; 70h and 71h don't double their lines, nor their pixels. */
+    { "63h", TVGA, 8, 0x00, 0x0c, 0x01, 1280, { 0x62, 0x4f, 0x53, 0x04, 0x53, 0x81 }, 1 },
+    { "70h", TVGA, 15, 0xa0, 0x0c, 0x01, 512, { 0x95, 0x7f, 0x82, 0x97, 0x81, 0x14 } },
+    { "71h", TVGA, 16, 0xe0, 0x0c, 0x01, 512, { 0x95, 0x7f, 0x82, 0x97, 0x81, 0x14 } },
 };
 
 static void
@@ -349,14 +355,15 @@ set_mode(const walk_t *w)
     idx(0x3d4, 0x11, 0x00);
     for (int r = 0; r < 6; r++)
         idx(0x3d4, r, w->h[r]);
+    idx(0x3d4, 0x09, ((w->kind == TVGA) && !(w->ext & 0x08)) ? 0x41 : 0x40);
     idx(0x3d4, 0x12, 0xdf);
     idx(0x3d4, 0x17, 0xc3);
     idx(0x3c4, 0x01, w->seq1);
-    idx(0x3ce, 0x05, 0x40);
+    idx(0x3ce, 0x05, w->planar ? 0x00 : 0x40);
     idx(0x3ce, 0x06, 0x05);
     in(0x3da);
     out(0x3c0, 0x10);
-    out(0x3c0, ((w->kind == TVGA) && !(w->ext & 0x10)) ? 0x41 : 0x01);
+    out(0x3c0, ((w->kind == TVGA) && !(w->ext & 0x10) && !w->planar) ? 0x41 : 0x01);
     out(0x3c0, 0x20);
     switch (w->kind) {
         case ET4000:
@@ -375,6 +382,9 @@ set_mode(const walk_t *w)
             break;
     }
     dac_command(w->dac);
+    if (w->kind == OAK) /* clock 0Ah: 78 MHz for 5Fh */
+        idx(0x3de, 0x06, 0x08);
+    out(0x3c2, (w->khz > 0.0) ? 0x2b : 0x23);
     svga_recalctimings(sv);
 }
 
@@ -425,8 +435,19 @@ main(int argc, char **argv)
                 set_mode(&walk[i]);
                 CHECK(sv->bpp == walk[i].bpp, "%s, %s: %d bits a pixel", card->name, walk[i].name, sv->bpp);
                 CHECK(sv->hdisp == walk[i].width, "%s, %s: %d wide, not %d", card->name, walk[i].name, sv->hdisp, walk[i].width);
-                CHECK((sv->htotal * 8) > (walk[i].width * (((walk[i].kind == OAK) && (walk[i].ext & 2)) ? 1 : (walk[i].bpp >> 3))), "%s, %s: a line of %d characters is too short", card->name, walk[i].name, sv->htotal);
+                CHECK((sv->htotal * sv->char_width) > (walk[i].width * (((walk[i].kind == OAK) && (walk[i].ext & 2)) ? 1 : (walk[i].bpp >> 3))), "%s, %s: a line of %d characters is too short", card->name, walk[i].name, sv->htotal);
             }
+        }
+        for (unsigned i = 0; i < sizeof(walk) / sizeof(walk[0]); i++) {
+            const vgacore_t *c = (vgacore_t *) sv->vgacore;
+            double           line;
+
+            if ((walk[i].kind != card->kind) || (walk[i].khz == 0.0))
+                continue;
+            set_mode(&walk[i]);
+            line = c ? ((double) c->char_ticks * c->htotal) : (sv->clock * sv->char_width * sv->htotal);
+            line = cpuclock * 4294967.296 / line;
+            CHECK(fabs((line / walk[i].khz) - 1.0) < 0.001, "%s, %s: %.2f kHz, not %.2f", card->name, walk[i].name, line, walk[i].khz);
         }
         card->dev->close(priv);
     }

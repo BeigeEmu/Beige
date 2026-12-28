@@ -315,10 +315,10 @@ tvga_recalctimings(svga_t *svga)
         svga->memaddr_latch <<= 1;
     }
 
-    if (svga->gdcreg[0xf] & 0x08) {
-        svga->htotal *= 2;
+    if (svga->gdcreg[0xf] & 0x08) { /* 16 dots a character clock, the blanking's too */
         svga->hdisp *= 2;
-        svga->hdisp_time *= 2;
+        svga->char_width *= 2;
+        svga->dots_per_clock *= 2;
     }
 
     svga->interlace = (svga->crtc[0x1e] & 4);
@@ -415,9 +415,16 @@ tvga_recalctimings(svga_t *svga)
         }
         svga->lowres = 0;
     } else if ((tvga->card_id == TVGA8900CLD_ID) && svga->lowres && (svga->bpp > 8)) {
-        /* The 320x200 modes 6Bh, 7Eh and 7Fh, without paging: a byte lasts two clocks,
-           and the lowres renderers show each pixel twice. */
-        svga->hdisp /= (svga->bpp == 24) ? 3 : 2;
+        /* The modes without paging: a byte lasts two clocks. 6Bh, 7Eh and 7Fh (320x200) double
+           their lines, and the lowres renderers show each pixel twice; 70h and 71h (512x480)
+           don't, and show it once. */
+        svga->clocks_per_dot = (svga->bpp == 24) ? 3 : 2;
+        if (!(svga->crtc[9] & 0x9f)) {
+            svga->clocks_per_dot *= 2;
+            svga->lowres = 0;
+            svga->render = (svga->bpp == 24) ? svga_render_24bpp_highres : ((svga->bpp == 16) ? svga_render_16bpp_highres : svga_render_15bpp_highres);
+        }
+        svga->hdisp /= svga->clocks_per_dot;
     }
 }
 

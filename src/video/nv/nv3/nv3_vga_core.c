@@ -315,12 +315,12 @@ nv3_core_checksum_geometry(int *width, int *left, int *height, int *top, int *st
 {
     const vgacore_t *c = CORE3();
 
-    *width   = c->out_w;
-    *left    = c->act_x;
+    *width   = c->out_w * c->out_rep;
+    *left    = c->act_x * c->out_rep;
     *height  = c->out_h;
     *top     = c->act_y;
-    *step    = c->dot_div;
-    *hdisp   = c->act_w;
+    *step    = c->dot_div * c->out_rep;
+    *hdisp   = c->act_w * c->out_rep;
     *dispend = c->act_h;
 }
 

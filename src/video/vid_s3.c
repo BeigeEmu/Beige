@@ -6167,6 +6167,10 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                          * Sierra DAC's packed 24-bit mode. */
                         svga->hdisp /= 3;
                         svga->dots_per_clock /= 3;
+                    } else if (s3->ramdac_type == SC1502X) {
+                        /* The ELSA Winner 1000's 112h: three clocks a pixel. */
+                        svga->hdisp /= 3;
+                        svga->clocks_per_dot = 3;
                     }
                     break;
                 case S3_86C928PCI: /*Technically the 928 cards don't support 24bpp.*/
@@ -7101,6 +7105,17 @@ s3_core_clock(svga_t *svga, int sel)
     return s3_core_format(s3, hz, clk_sel);
 }
 
+/* The characters of a line that its horizontal blank leaves open; 0 if the blank lasts to the line's end. */
+static int
+s3_core_open_chars(const vgacore_t *c)
+{
+    int h = c->hblank_start + 1;
+
+    while ((h < c->htotal) && ((h & c->hblank_end_mask) != (c->hblank_end & c->hblank_end_mask)))
+        h++;
+    return (h < c->htotal) ? (c->hblank_start + c->htotal - h) : 0;
+}
+
 static void
 s3_core_timing(svga_t *svga)
 {
@@ -7229,6 +7244,20 @@ s3_core_timing(svga_t *svga)
         c->hblank_start++;
     if (enh && (s3->fmt.cut > 0) && (s3->fmt.cut < c->hdispend))
         c->hdispend -= s3->fmt.cut;
+    else if (enh && ((s3->chip == S3_VISION964) || (s3->chip == S3_VISION968)) && !(cr[0x33] & 0x20) &&
+             !(cr[0x5d] & 0x08)) {
+        /* The 964 and 968 give the DAC BLANK, not the display enable, and the DAC shows what BLANK
+           leaves open. Every board's 1600x1200 has 101 characters of display and a blank of all but
+           100 of the line's 130 to 135. */
+        const int open = s3_core_open_chars(c);
+
+        if ((open > 0) && (open < c->hdispend)) {
+            c->hdispend        = open;
+            c->hblank_start    = open;
+            c->hblank_end      = 0;
+            c->hblank_end_mask = 0xffff;
+        }
+    }
 
     if ((cr[0x33] & 0x20) || s3_core_streams(s3)) {
         /* CR33 bit 5 (and the streams processor): blanking is the display enable's inverse, no
@@ -7395,9 +7424,9 @@ s3_core_dot(svga_t *svga, int d)
 
 /* The S3's pointer: 64 x 64 of two planes in 16-bit words, AND then XOR (CR55 bit 4: X11's
    logic). The 928 and earlier count X in the PA bus's bytes and stretch a pattern bit over 2 or
-   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels, but the 864 and 868 the
-   pixel bus's two transfers of a 32 bpp pixel (Windows 98's driver writes twice the position
-   then; the pattern stays a bit a pixel). With CR43 bit 3 set
+   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels, but the 805i, 864 and
+   868 the pixel bus's two transfers of a 32 bpp pixel (Windows 98's driver and XFree86's write
+   twice the position then; the pattern stays a bit a pixel). With CR43 bit 3 set
    (high colour up to the 805i) the planes alternate by bytes: Windows 3.1's S3 drivers write
    the pattern so. */
 static void
@@ -7407,7 +7436,7 @@ s3_core_cursor(s3_t *s3, int row)
     const int       dpp   = s3_core_dpp(s3);
     const int       pix   = (s3->chip == S3_86C805I) || (s3->chip >= S3_VISION964);
     const int       width = pix ? dpp : ((svga->crtc[0x45] & 0x08) ? 3 : ((svga->crtc[0x45] & 0x04) ? 2 : 1));
-    const int       two   = ((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868)) && (s3->fmt.bpp == 32);
+    const int       two   = ((s3->chip == S3_86C805I) || (s3->chip == S3_VISION864) || (s3->chip == S3_VISION868)) && (s3->fmt.bpp == 32);
     const int       x0    = pix ? ((s3->shown.x >> two) * dpp) : s3->shown.x;
     const uint32_t  fg    = s3_core_cursor_rgb(s3, s3->shown.fg, svga->crtc[0x0e]);
     const uint32_t  bg    = s3_core_cursor_rgb(s3, s3->shown.bg, svga->crtc[0x0f]);
@@ -13956,7 +13985,6 @@ s3_init(const device_t *info)
             }
             break;
 
-        case S3_MIROCRYSTAL8S_805:
         case S3_MIROCRYSTAL10SD_805:
             svga->decode_mask = (2 << 20) - 1;
             stepping          = 0xa0; /*86C801/86C805*/
@@ -13974,12 +14002,14 @@ s3_init(const device_t *info)
             svga_recalctimings(svga);
             break;
 
+        case S3_MIROCRYSTAL8S_805: /* an ATT20C491, and a clock chip whose clocks 11 and 15 (31.5 and
+                                      94.5 MHz) its BIOS takes for 640x480 at 72.8 Hz */
         case S3_DIGITAL_86C805:
         case S3_ORCHID_86C805:
         case S3_SPEA_MIRAGE_86C801:
         case S3_SPEA_MIRAGE_86C805:
             svga->decode_mask = (2 << 20) - 1;
-            stepping          = 0xa2; /*86C801/86C805*/
+            stepping          = (s3->card_type == S3_MIROCRYSTAL8S_805) ? 0xa0 : 0xa2; /*86C801/86C805*/
             s3->id            = stepping;
             s3->id_ext        = stepping;
             s3->id_ext_pci    = 0;

@@ -1511,7 +1511,10 @@ oti087_recalctimings(svga_t *svga)
 
     /* Hi-colour and true colour (21h bits 0/1) multiply the horizontal timings by 2 or 3
        inside the chip, so the CRTC is programmed in pixels; without them the CRTC counts
-       bytes and the DAC (the SC15025's own mode) makes the pixels. */
+       bytes and the DAC (the SC15025's own mode) makes the pixels. The clock is the bytes'
+       all the same: the chip divides it by 2 or 3 for the DAC (5Fh: 78 MHz, 60 Hz). */
+    if (oti->regs[0x21] & 0x03)
+        svga->clock *= (oti->regs[0x21] & 0x02) ? 3.0 : 2.0;
     switch (svga->bpp) {
         case 15:
         case 16:
@@ -1614,7 +1617,8 @@ oti087_core_timing(svga_t *svga)
 
     if (n > 1) {
         /* Hi-colour and true colour (21h bits 0 and 1): the CRTC is programmed in
-           pixels, and "all horizontal CRT parameters are multiplied" by 2 or 3. */
+           pixels, and "all horizontal CRT parameters are multiplied" by 2 or 3. The
+           clock is the bytes' (5Fh: 78 MHz, 60 Hz). */
         int end = c->hblank_start + 1;
 
         while (((end ^ c->hblank_end) & c->hblank_end_mask) != 0)
@@ -1638,7 +1642,6 @@ oti087_core_timing(svga_t *svga)
         c->hsync_start *= n;
         c->hsync_end *= n;
         c->skew *= n;
-        svga->clock /= (double) n;
     }
 }
 

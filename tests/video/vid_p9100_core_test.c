@@ -23,6 +23,7 @@
 #include "../../src/video/vid_p9100.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 
 
@@ -778,6 +779,7 @@ test_native(void)
         if ((t[i].bytes * 640 * 480) > (int) m->vram_size)
             continue;
         BOTH(native(t[i].bytes, t[i].port, t[i].swap));
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         CHECK(c->ext.fb, "%s: on the frame buffer", t[i].what);
         compare_old(t[i].what);

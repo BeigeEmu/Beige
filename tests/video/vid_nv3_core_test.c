@@ -24,6 +24,7 @@
 #include "../../src/video/nv/nv3/subsystems/nv3_pramdac.c"
 #include "cpu.h"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static int blits;
 
@@ -539,6 +540,7 @@ test_modes(void)
             continue;
         snprintf(what, sizeof(what), "%dx%dx%d", m[i].w, m[i].h, m[i].bpp);
         mode_x(m[i].w, m[i].h, m[i].bpp, 1, 0x3ff, m[i].mhz);
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         check_geometry(what, m[i].w, m[i].h);
         check_picture(what, m[i].w, m[i].h, -1);
