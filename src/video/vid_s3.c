@@ -7101,6 +7101,17 @@ s3_core_clock(svga_t *svga, int sel)
     return s3_core_format(s3, hz, clk_sel);
 }
 
+/* The characters of a line that its horizontal blank leaves open; 0 if the blank lasts to the line's end. */
+static int
+s3_core_open_chars(const vgacore_t *c)
+{
+    int h = c->hblank_start + 1;
+
+    while ((h < c->htotal) && ((h & c->hblank_end_mask) != (c->hblank_end & c->hblank_end_mask)))
+        h++;
+    return (h < c->htotal) ? (c->hblank_start + c->htotal - h) : 0;
+}
+
 static void
 s3_core_timing(svga_t *svga)
 {
@@ -7229,6 +7240,20 @@ s3_core_timing(svga_t *svga)
         c->hblank_start++;
     if (enh && (s3->fmt.cut > 0) && (s3->fmt.cut < c->hdispend))
         c->hdispend -= s3->fmt.cut;
+    else if (enh && ((s3->chip == S3_VISION964) || (s3->chip == S3_VISION968)) && !(cr[0x33] & 0x20) &&
+             !(cr[0x5d] & 0x08)) {
+        /* The 964 and 968 give the DAC BLANK, not the display enable, and the DAC shows what BLANK
+           leaves open. Every board's 1600x1200 has 101 characters of display and a blank of all but
+           100 of the line's 130 to 135. */
+        const int open = s3_core_open_chars(c);
+
+        if ((open > 0) && (open < c->hdispend)) {
+            c->hdispend        = open;
+            c->hblank_start    = open;
+            c->hblank_end      = 0;
+            c->hblank_end_mask = 0xffff;
+        }
+    }
 
     if ((cr[0x33] & 0x20) || s3_core_streams(s3)) {
         /* CR33 bit 5 (and the streams processor): blanking is the display enable's inverse, no
@@ -13956,7 +13981,6 @@ s3_init(const device_t *info)
             }
             break;
 
-        case S3_MIROCRYSTAL8S_805:
         case S3_MIROCRYSTAL10SD_805:
             svga->decode_mask = (2 << 20) - 1;
             stepping          = 0xa0; /*86C801/86C805*/
@@ -13974,12 +13998,14 @@ s3_init(const device_t *info)
             svga_recalctimings(svga);
             break;
 
+        case S3_MIROCRYSTAL8S_805: /* an ATT20C491, and a clock chip whose clocks 11 and 15 (31.5 and
+                                      94.5 MHz) its BIOS takes for 640x480 at 72.8 Hz */
         case S3_DIGITAL_86C805:
         case S3_ORCHID_86C805:
         case S3_SPEA_MIRAGE_86C801:
         case S3_SPEA_MIRAGE_86C805:
             svga->decode_mask = (2 << 20) - 1;
-            stepping          = 0xa2; /*86C801/86C805*/
+            stepping          = (s3->card_type == S3_MIROCRYSTAL8S_805) ? 0xa0 : 0xa2; /*86C801/86C805*/
             s3->id            = stepping;
             s3->id_ext        = stepping;
             s3->id_ext_pci    = 0;

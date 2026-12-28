@@ -348,6 +348,7 @@ static const card_t cards[] = {
     { "924", S3_AMI_86C924, DEVICE_ISA, 1 },
     { "801", S3_SPEA_MIRAGE_86C801, DEVICE_ISA, 2 },
     { "805", S3_PHOENIX_86C805, DEVICE_VLB, 2 },
+    { "805miro8S", S3_MIROCRYSTAL8S_805, DEVICE_VLB, 2 },
     { "928", S3_METHEUS_86C928, DEVICE_VLB, 2 },
     { "928PCI", S3_SPEA_MERCURY_LITE_PCI, DEVICE_PCI, 2 },
     { "864", S3_PHOENIX_VISION864, DEVICE_PCI, 2 },
@@ -807,6 +808,67 @@ set_dac(int bpp)
             return 1;
         default:
             return (bpp == 8);
+    }
+}
+
+/* The line's blanking on the 964 and 968, whose DACs show what BLANK leaves open: 1600x1200 in 256
+   colours as Windows' driver sets it on a Stealth 64 Video 3000 (CR00 to CR05), and a Velocity 64's
+   1024x768. CR33 bit 5 makes the blanking the display enable's inverse. */
+static void
+test_mux_blank(void)
+{
+    static const struct {
+        uint8_t cr[6];
+        int     chars;
+    } m[] = {
+        { { 0x7f, 0x64, 0x62, 0x02, 0x68, 0x12 }, 100 },
+        { { 0x7e, 0x64, 0x62, 0x01, 0x67, 0x11 }, 100 },
+        { { 0x82, 0x64, 0x62, 0x05, 0x68, 0x14 }, 100 },
+        { { 0x4f, 0x3f, 0x3e, 0x12, 0x42, 0x0b }, 64 },
+        { { 0x5e, 0x4c, 0x4a, 0x00, 0x4f, 0x1b }, 77 }, /* a blank that lasts to the line's end */
+    };
+    const vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    if ((s3->chip != S3_VISION964) && (s3->chip != S3_VISION968))
+        return;
+    enh_on();
+    set_dac(8);
+    for (unsigned i = 0; i < (sizeof(m) / sizeof(m[0])); i++) {
+        for (int b = 0; b < 2; b++) {
+            const int chars = b ? (m[i].cr[1] + 1) : m[i].chars;
+            int       dpc;
+
+            set_timing(100, 0x100, 0);
+            for (int r = 0; r < 6; r++)
+                crtc(r, m[i].cr[r]);
+            crtc(0x5d, 0);
+            crtc(0x33, b << 5);
+            run_frames(2);
+            dpc = c->dots * c->dot_div;
+            CHECK(c->hdispend == (chars * c->ext.hmul), "blanking %u, CR33 = %02x: %d characters shown, not %d",
+                  i, b << 5, c->hdispend / c->ext.hmul, chars);
+            CHECK(c->act_w == ((chars * c->ext.hmul * dpc) / c->out_div), "blanking %u, CR33 = %02x: %d wide", i, b << 5, c->act_w);
+        }
+    }
+    crtc(0x33, 0x00);
+}
+
+/* The miroCRYSTAL 8S's clocks for its BIOS's modes 101h and 112h. */
+static void
+test_miro8s_clocks(void)
+{
+    static const struct {
+        int    sel;
+        double hz;
+    } k[] = { { 0x0b, 31500000.0 }, { 0x0f, 94500000.0 }, { 0x02, 40000000.0 }, { 0x07, 44900000.0 } };
+
+    if (s3->card_type != S3_MIROCRYSTAL8S_805)
+        return;
+    CHECK(s3->ramdac_type == ATT49X, "miroCRYSTAL 8S: DAC %d", s3->ramdac_type);
+    for (unsigned i = 0; i < (sizeof(k) / sizeof(k[0])); i++) {
+        const double hz = sv->getclock(k[i].sel, sv->clock_gen);
+
+        CHECK(fabs(hz - k[i].hz) < 1000.0, "miroCRYSTAL 8S: clock %d is %.0f Hz", k[i].sel, hz);
     }
 }
 
@@ -3192,6 +3254,7 @@ main(int argc, char **argv)
         test_engine();
         test_dac_state();
         test_mirage_eeprom();
+        test_miro8s_clocks();
         if (s3->chip == S3_86C924)
             test_mu9c1880();
         test_isa_irq();
@@ -3203,6 +3266,7 @@ main(int argc, char **argv)
             test_mode12();
             test_dual_edge();
             test_crtc();
+            test_mux_blank();
             test_ext();
             test_double();
             test_vga_port();
