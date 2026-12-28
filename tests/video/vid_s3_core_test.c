@@ -348,6 +348,7 @@ static const card_t cards[] = {
     { "924", S3_AMI_86C924, DEVICE_ISA, 1 },
     { "801", S3_SPEA_MIRAGE_86C801, DEVICE_ISA, 2 },
     { "805", S3_PHOENIX_86C805, DEVICE_VLB, 2 },
+    { "805i", S3_WINNER1000_805, DEVICE_ISA, 2 },
     { "805miro8S", S3_MIROCRYSTAL8S_805, DEVICE_VLB, 2 },
     { "928", S3_METHEUS_86C928, DEVICE_VLB, 2 },
     { "928PCI", S3_SPEA_MERCURY_LITE_PCI, DEVICE_PCI, 2 },
@@ -870,6 +871,38 @@ test_miro8s_clocks(void)
 
         CHECK(fabs(hz - k[i].hz) < 1000.0, "miroCRYSTAL 8S: clock %d is %.0f Hz", k[i].sel, hz);
     }
+}
+
+/* The ELSA Winner 1000 VLB's mode 112h, as its BIOS sets it: 640x480, three clocks a pixel, 60 Hz. */
+static void
+test_elsa_112h(void)
+{
+    static const card_t  elsa = { "928ELSA", S3_ELSAWIN1K_86C928, DEVICE_VLB, 2 };
+    static const uint8_t cr[] = { 0x90, 0x77, 0x78, 0x91, 0x7b, 0x0d, 0x0b, 0x3e, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                  0xe8, 0x0a, 0xdf, 0x00, 0x60, 0xe7, 0x03, 0xab, 0xff };
+    static const uint8_t x[][2] = { { 0x31, 0x8f }, { 0x32, 0x00 }, { 0x33, 0x00 }, { 0x34, 0x10 }, { 0x3a, 0x95 }, { 0x3b, 0x82 }, { 0x3c, 0x40 },
+                                    { 0x40, 0x50 }, { 0x42, 0x02 }, { 0x43, 0x80 }, { 0x50, 0x00 }, { 0x51, 0x10 }, { 0x54, 0x18 }, { 0x58, 0x18 },
+                                    { 0x5c, 0x02 }, { 0x5d, 0x00 }, { 0x5e, 0x00 } };
+    int                  w;
+
+    start_card(&elsa);
+    enh_on();
+    out(0x3c2, 0xef);
+    for (unsigned i = 0; i < sizeof(x) / sizeof(x[0]); i++)
+        crtc(x[i][0], x[i][1]);
+    crtc(0x11, 0x00);
+    for (unsigned i = 0; i < sizeof(cr); i++)
+        crtc(i, cr[i]);
+    in(0x3c8);
+    for (int i = 0; i < 4; i++)
+        in(0x3c6);
+    out(0x3c6, 0x60);
+    svga_recalctimings(sv);
+    if (!legacy)
+        run_frames(2);
+    w = legacy ? sv->hdisp : ((vgacore_t *) sv->vgacore)->act_w;
+    CHECK(sv->bpp == 24, "ELSA 112h: %d bits", sv->bpp);
+    CHECK(w == 640, "ELSA 112h: %d pixels wide", w);
 }
 
 static uint32_t
@@ -1589,9 +1622,13 @@ test_cursor(void)
         set_dac(8);
     }
 
-    /* 32 bits a pixel on the 864 and 868: X counts the pixel bus's transfers, two a pixel (the
+    /* 32 bits a pixel on the 805i, 864 and 868: X counts the pixel bus's transfers, two a pixel (the
        Trios count pixels). */
-    if (((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868) || (s3->chip >= S3_TRIO32)) && set_dac(32)) {
+    if (s3->chip == S3_86C805I) { /* its SDAC as the 864's */
+        crtc(0x67, 0x70);
+        hdr(0x70);
+    }
+    if ((s3->chip == S3_86C805I) || (((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868) || (s3->chip >= S3_TRIO32)) && set_dac(32))) {
         const int two = (s3->chip < S3_TRIO32) ? 2 : 1;
 
         put_cursor(base, 0, 1);
@@ -1602,6 +1639,8 @@ test_cursor(void)
         run_frames(2);
         check_cursor("32 bpp cursor", 32, 4, 1280, 50, 5, 0, 0, 0, 0x123456, 0xfedcba, base, 0, 1);
         crtc(0x45, 0x00);
+        if (s3->chip == S3_86C805I)
+            crtc(0x67, 0x00);
         set_dac(8);
     }
 
@@ -1817,10 +1856,11 @@ test_crtc(void)
         run_frames(1);
         CHECK(c->vsync_start >= 1024, "CR5E bit 4: sync from %d", c->vsync_start);
         BOTH(crtc(0x5e, 0x00));
-        BOTH(set_timing(150, 150, 0); crtc(0x01, 0x10); crtc(0x5d, crtc_in(0x5d) | 0x02));
+        /* (the 964 and 968 show what BLANK leaves open: CR33 bit 5 ties it to the display) */
+        BOTH(set_timing(150, 150, 0); crtc(0x33, 0x20); crtc(0x01, 0x10); crtc(0x5d, crtc_in(0x5d) | 0x02));
         run_frames(1);
         CHECK(c->hdispend == 0x111 * c->ext.hmul, "CR5D bit 1: display to %d (x%d)", c->hdispend, c->ext.hmul);
-        BOTH(crtc(0x5d, crtc_in(0x5d) & ~0x02); crtc(0x02, 0x10); crtc(0x5d, crtc_in(0x5d) | 0x04));
+        BOTH(crtc(0x33, 0x00); crtc(0x5d, crtc_in(0x5d) & ~0x02); crtc(0x02, 0x10); crtc(0x5d, crtc_in(0x5d) | 0x04));
         run_frames(1);
         CHECK((c->hblank_start >= 0x110 * c->ext.hmul) && (c->hblank_start <= 0x111 * c->ext.hmul), "CR5D bit 2: blanking from %d (x%d)", c->hblank_start, c->ext.hmul);
         BOTH(crtc(0x5d, crtc_in(0x5d) & ~0x04); crtc(0x04, 0x20); crtc(0x5d, crtc_in(0x5d) | 0x10));
@@ -3281,6 +3321,10 @@ main(int argc, char **argv)
         }
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
+        twin = NULL;
+    }
+    if (!only) {
+        test_elsa_112h();
         twin = NULL;
     }
     printf("%d checks, %d failed\n", checks, failures);

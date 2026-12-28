@@ -6167,6 +6167,10 @@ s3_enh_pixels(s3_t *s3, svga_t *svga, int clk_sel)
                          * Sierra DAC's packed 24-bit mode. */
                         svga->hdisp /= 3;
                         svga->dots_per_clock /= 3;
+                    } else if (s3->ramdac_type == SC1502X) {
+                        /* The ELSA Winner 1000's 112h: three clocks a pixel. */
+                        svga->hdisp /= 3;
+                        svga->clocks_per_dot = 3;
                     }
                     break;
                 case S3_86C928PCI: /*Technically the 928 cards don't support 24bpp.*/
@@ -7420,9 +7424,9 @@ s3_core_dot(svga_t *svga, int d)
 
 /* The S3's pointer: 64 x 64 of two planes in 16-bit words, AND then XOR (CR55 bit 4: X11's
    logic). The 928 and earlier count X in the PA bus's bytes and stretch a pattern bit over 2 or
-   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels, but the 864 and 868 the
-   pixel bus's two transfers of a 32 bpp pixel (Windows 98's driver writes twice the position
-   then; the pattern stays a bit a pixel). With CR43 bit 3 set
+   3 of them with CR45 bits 2-3; the 805i, 864 and later count pixels, but the 805i, 864 and
+   868 the pixel bus's two transfers of a 32 bpp pixel (Windows 98's driver and XFree86's write
+   twice the position then; the pattern stays a bit a pixel). With CR43 bit 3 set
    (high colour up to the 805i) the planes alternate by bytes: Windows 3.1's S3 drivers write
    the pattern so. */
 static void
@@ -7432,7 +7436,7 @@ s3_core_cursor(s3_t *s3, int row)
     const int       dpp   = s3_core_dpp(s3);
     const int       pix   = (s3->chip == S3_86C805I) || (s3->chip >= S3_VISION964);
     const int       width = pix ? dpp : ((svga->crtc[0x45] & 0x08) ? 3 : ((svga->crtc[0x45] & 0x04) ? 2 : 1));
-    const int       two   = ((s3->chip == S3_VISION864) || (s3->chip == S3_VISION868)) && (s3->fmt.bpp == 32);
+    const int       two   = ((s3->chip == S3_86C805I) || (s3->chip == S3_VISION864) || (s3->chip == S3_VISION868)) && (s3->fmt.bpp == 32);
     const int       x0    = pix ? ((s3->shown.x >> two) * dpp) : s3->shown.x;
     const uint32_t  fg    = s3_core_cursor_rgb(s3, s3->shown.fg, svga->crtc[0x0e]);
     const uint32_t  bg    = s3_core_cursor_rgb(s3, s3->shown.bg, svga->crtc[0x0f]);
