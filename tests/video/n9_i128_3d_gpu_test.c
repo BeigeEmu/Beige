@@ -148,7 +148,7 @@ random_state(int type, int self)
 
     if (bsel == 1 && (rnd() & 1))
         bsel = 3; /* the other 16-bit layout */
-    wr(DE_BUF_CTRL, (uint32_t) bsel << 24);
+    wr(DE_BUF_CTRL, ((uint32_t) bsel << 24) | ((rnd() & 1) ? 0 : ((rnd() & 3) << 26)));
     wr(DE_DORG, COL_BASE);
     wr(DE_DPTCH, dptch * bpp);
     wr(DE_ZORG, Z_BASE);
@@ -201,6 +201,8 @@ random_state(int type, int self)
 static void
 random_tri(void)
 {
+    uint32_t cm = (rnd() & 1) ? 0xffffffff : 0xff1e1e1e; /* colours below a 5-bit format's highest step */
+
     for (int v = 0; v < 3; v++) {
         int   cp = 1 + v * 8;
         float x  = frnd(-30.0f, 360.0f), y = frnd(-30.0f, 360.0f);
@@ -213,8 +215,8 @@ random_tri(void)
         wr(DE_CP0 + (cp + 1) * 4, fb(y));
         wr(DE_CP0 + (cp + 2) * 4, fb(frnd(-0.1f, 1.1f)));
         wr(DE_CP0 + (cp + 3) * 4, fb(frnd(0.05f, 3.0f)));
-        wr(DE_CP0 + (cp + 4) * 4, rnd());
-        wr(DE_CP0 + (cp + 5) * 4, rnd());
+        wr(DE_CP0 + (cp + 4) * 4, rnd() & cm);
+        wr(DE_CP0 + (cp + 5) * 4, rnd() & cm);
         wr(DE_CP0 + (cp + 6) * 4, fb(frnd(-2.0f, 3.0f)));
         wr(DE_CP0 + (cp + 7) * 4, fb(frnd(-2.0f, 3.0f)));
     }
@@ -266,8 +268,9 @@ compare(const char *what)
 /* <n> rounds of <per> triangles, a new state every few; returns 0 when
    there is no GPU */
 static int
-run(int type, int rounds, int per, uint32_t seed)
+run(int type, int auth, int rounds, int per, uint32_t seed)
 {
+    const char *name = (type == N9_T2R4) ? "Series 4" : (auth ? "Series 3, authentic" : "Series 3");
     uint8_t *ch1 = calloc(1, VRAM_SIZE >> 12), *ch2 = calloc(1, VRAM_SIZE >> 12);
     char     what[64];
 
@@ -279,6 +282,7 @@ run(int type, int rounds, int per, uint32_t seed)
     memcpy(vgpu, vcpu, VRAM_SIZE);
     ctx_init(&ccpu, cdregs, vcpu, ch1, type);
     ctx_init(&cgpu, gdregs, vgpu, ch2, type);
+    ccpu.authentic = cgpu.authentic = auth;
     if (!n9_3d_gpu_open(&cgpu, 1, &vgpu, VRAM_SIZE + 4096)) {
         free(vcpu);
         free(vgpu);
@@ -323,14 +327,14 @@ run(int type, int rounds, int per, uint32_t seed)
                             if (shown++ < 6) {
                                 fprintf(stderr, "  %06X CPU %02X GPU %02X:", a, ccpu.vram[a], cgpu.vram[a]);
                                 for (int i = 0; i < nsp; i++) {
-                                    const n9_3d_t *s = &st[tst[sp[i].tri]];
+                                    const n9_3d_t *s = &st[tst[sp[i].tri & (N9B_TRIS - 1)]];
                                     uint32_t       ca = s->dorg + sp[i].y * s->dptch;
                                     uint32_t       za = s->zorg + sp[i].y * s->zptch;
 
                                     if ((a >= ca + sp[i].xl * s->bpp) && (a < ca + (sp[i].xr + 1) * s->bpp))
-                                        fprintf(stderr, " C tri %d st %d (x %d y %d)", sp[i].tri, tst[sp[i].tri], (a - ca) / s->bpp, sp[i].y);
+                                        fprintf(stderr, " C tri %d st %d (x %d y %d)", sp[i].tri, tst[sp[i].tri & (N9B_TRIS - 1)], (a - ca) / s->bpp, sp[i].y);
                                     if ((s->c3d & 1) && (a >= za + sp[i].xl * s->zbytes) && (a < za + (sp[i].xr + 1) * s->zbytes))
-                                        fprintf(stderr, " Z tri %d st %d (x %d y %d)", sp[i].tri, tst[sp[i].tri], (a - za) / s->zbytes, sp[i].y);
+                                        fprintf(stderr, " Z tri %d st %d (x %d y %d)", sp[i].tri, tst[sp[i].tri & (N9B_TRIS - 1)], (a - za) / s->zbytes, sp[i].y);
                                 }
                                 fprintf(stderr, "\n");
                             }
@@ -372,17 +376,17 @@ run(int type, int rounds, int per, uint32_t seed)
         }
         n9_3d_flush(&cgpu, (r & 1));
         n9_3d_flush(&cgpu, 1);
-        snprintf(what, sizeof(what), "%s round %d", (type == N9_T2R4) ? "Series 4" : "Series 3", r);
+        snprintf(what, sizeof(what), "%s round %d", name, r);
         if (!compare(what))
             break;
     }
     if (cgpu.b->v_bad) {
-        fprintf(stderr, "  %s: %llu of %llu verified flushes differ\n", (type == N9_T2R4) ? "Series 4" : "Series 3",
+        fprintf(stderr, "  %s: %llu of %llu verified flushes differ\n", name,
                 (unsigned long long) cgpu.b->v_bad, (unsigned long long) cgpu.b->v_flushes);
         failures++;
     }
     printf("%s: %llu GPU batches, %llu on the CPU, %llu triangles batched, %llu at once on the CPU, %llu flushes verified\n",
-           (type == N9_T2R4) ? "Series 4" : "Series 3", (unsigned long long) cgpu.b->batches,
+           name, (unsigned long long) cgpu.b->batches,
            (unsigned long long) cgpu.b->cpu_batches, (unsigned long long) cgpu.b->tris, (unsigned long long) cgpu.b->cpu_tris,
            (unsigned long long) cgpu.b->v_flushes);
     if (!cgpu.b->batches) {
@@ -446,18 +450,156 @@ test_colours(void)
     }
 }
 
+/* What enters the card's divider: 16 significant bits. */
+static double
+cut16(double v)
+{
+    uint64_t i;
+
+    memcpy(&i, &v, 8);
+    i &= ~((1ULL << 37) - 1);
+    memcpy(&v, &i, 8);
+    return v;
+}
+
+static void
+expect(const char *what, uint32_t got, uint32_t want)
+{
+    if (got != want) {
+        printf("FAIL authentic, %s: %08X, not %08X\n", what, got, want);
+        failures++;
+    }
+}
+
+/* Beige: authentic rendering. The integer coordinates against the same rules in binary64, then single pixels worked out
+   by hand. On the CPU, no Vulkan needed. */
+static void
+test_authentic(void)
+{
+    static uint32_t    r[0x400 / 4];
+    static uint8_t     vram[0x20000];
+    static n9_3d_ctx_t c;
+
+    for (int i = 0; i < 2000000; i++) {
+        uint32_t uw  = rnd() >> (rnd() & 31), w = (rnd() & 0xffffff) >> (rnd() % 24);
+        int      sh  = (int) (rnd() % 13) - 4;
+        double   q   = w ? cut16(65536.0 / cut16((double) w)) : 0.0;
+        double   u   = cut16((double) uw) / 32768.0 * q;
+        uint64_t ref = (uint64_t) floor(u * ldexp(1.0, sh));
+        uint64_t got = n9_auth_coord(uw, w, 1, sh);
+        int64_t  aff = (int64_t) n9_auth_coord(uw, w, 0, sh);
+
+        if ((got != ref) || (aff != (int64_t) floor((double) (int32_t) uw / 32768.0 * ldexp(1.0, sh)))) {
+            printf("FAIL authentic, coordinate %08X / %06X * 2^%d: %llX, not %llX\n", uw, w, sh, (unsigned long long) got,
+                   (unsigned long long) ref);
+            failures++;
+            break;
+        }
+    }
+
+    c.type      = N9_T2R;
+    c.dregs     = r;
+    c.vram      = vram;
+    c.vram_mask = sizeof(vram) - 1;
+    for (int auth = 0; auth < 2; auth++) {
+        static const float xy[3][2] = { { 0.0f, 0.0f }, { 40.0f, 0.0f }, { 0.0f, 40.0f } };
+        uint32_t           px[10];
+
+        c.authentic = auth;
+        for (int t = 0; t < 10; t++) {
+            /* 0 white x white, 1 dither 565, 2 dither 1555, 3 bilinear 1555 alpha, 4 modulation, 5 32 bpp blend, 6 decal
+               with alpha 0, 7 the highest step of a 5-bit colour, 8 and 9 a clear
+               texel in full fog under an alpha test at 16 and 32 bpp */
+            const int      d32 = (t == 3) || (t == 5) || (t == 6) || (t == 9);
+            const uint32_t fmt = d32 ? 2 : ((t == 2) ? 1 : 3);
+
+            memset(vram, 0, sizeof(vram));
+            memset(r, 0, sizeof(r));
+            r[DE_CMD_ROP >> 2]  = 0x0c;
+            r[DE_MASK >> 2]     = 0xffffffff;
+            r[DE_DPTCH >> 2]    = 0x100;
+            r[DE_BUF_CTRL >> 2] = (fmt << 24) | (((t == 7) ? 1u : 2u) << 26);
+            r[DE_3DCNTRL >> 2]  = 0x01000940;
+            r[DE_LOD0_T2R >> 2] = 0x10000;
+            r[DE_SPTCH >> 2]    = 8;
+            for (int v = 0; v < 3; v++) {
+                const float    f[4] = { xy[v][0], xy[v][1], 1.0f, 1.0f };
+                const uint32_t cp   = (DE_CP0 >> 2) + 1 + v * 8;
+
+                memcpy(&r[cp], f, sizeof(f));
+                r[cp + 4] = (t == 7) ? (v == 1 ? 0xff00001f : 0xff1f1f1f) : ((t == 0) ? 0xffffffff : 0xff808080);
+            }
+            if (t == 0) { /* source times destination */
+                r[DE_ACNTRL >> 2] = 0x402;
+                memset(vram, 0xff, 0x8000);
+            }
+            if ((t == 1) || (t == 2))
+                r[DE_3DCNTRL >> 2] |= 0x30000;
+            if (t >= 8) { /* greater than 1, opaque white fog */
+                r[DE_3DCNTRL >> 2] |= 0x8000000;
+                r[DE_ACNTRL >> 2]  = 0xd0000;
+                r[DE_ALPHA >> 2]   = 0x10000;
+                r[DE_FOG_COL >> 2] = 0xffffffff;
+            }
+            if ((t == 3) || (t == 4) || (t == 6) || (t >= 8)) {
+                /* 4x4, 1555, all white and opaque (6, 8, 9: clear) */
+                r[DE_TEXCNTRL >> 2] = 0x11220001 | ((t == 4) ? 0x20 : 0);
+                if (t == 6)
+                    r[DE_ACNTRL >> 2] = 0x4000000;
+                for (int i = 0; i < 16; i++)
+                    n9_px_write(&c, 0x10000 + i * 2, ((t == 6) || (t >= 8)) ? 0x7fff : 0xffff, 2);
+            }
+            if (t == 5) { /* half and half by the constant alpha */
+                r[DE_ACNTRL >> 2] = 0x554;
+                r[DE_ALPHA >> 2]  = 0x80;
+                for (int i = 0; i < 0x2000; i++)
+                    n9_px_write(&c, i * 4, 0x40404040, 4);
+            }
+            n9_3d_trian(&c);
+            px[t] = d32 ? n9_px_read(&c, 4 * 0x100 + 4 * 4, 4) : n9_px_read(&c, 5 * 0x100 + 4 * 2, 2);
+            if ((t == 1) || (t == 2)) {
+                /* 80h: rows 0-3, columns 0-3; every other column of the matrix is lost */
+                for (int y = 0; (y < 4) && auth; y++)
+                    for (int x = 0; x < 4; x++) {
+                        const uint32_t th = n9_bayer8[y][(x * 2) & 7];
+                        const uint32_t rb = (0x8000 + (th << 5)) >> 11;
+                        const uint32_t g  = (t == 1) ? ((0x8000 + (th << 5)) >> 10) : ((0x8000 + (th << 4)) >> 11);
+
+                        expect("dither", n9_px_read(&c, y * 0x100 + x * 2, 2),
+                               (t == 1) ? ((rb << 11) | (g << 5) | rb) : (0x8000 | (rb << 10) | (g << 5) | rb));
+                    }
+            }
+        }
+        if (auth) {
+            expect("white x white at 565", px[0], (2 << 11) | (13 << 5) | 2);
+            expect("1555 texel at 32 bpp", px[3], 0x80f8f8f8);
+            expect("modulation", px[4], 0x7bef);
+            expect("32 bpp blend", px[5], 0x9d5e5e5e);
+            expect("decal, alpha 0", px[6], 0);
+            expect("1555 vertex colours", px[7], 0xdeff);
+            expect("fogged hole at 16 bpp", px[8], 0);
+            expect("fogged hole at 32 bpp", px[9], 0xffffffff);
+        } else {
+            expect("off: white x white at 565", px[0], 0xffff);
+            expect("off: 1555 texel at 32 bpp", px[3], 0xffffffff);
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
     int rounds = (argc > 1) ? atoi(argv[1]) : 20;
 
     test_colours();
+    test_authentic();
 
-    if (!run(N9_T2R4, rounds, 300, 0x12345678)) {
+    if (!run(N9_T2R4, 0, rounds, 300, 0x12345678)) {
         printf("no Vulkan device: skipped\n");
         return failures ? 1 : 0;
     }
-    run(N9_T2R, rounds, 300, 0x9abcdef1);
+    run(N9_T2R, 0, rounds, 300, 0x9abcdef1);
+    run(N9_T2R, 1, rounds, 300, 0x9abcdef1);
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;
 }

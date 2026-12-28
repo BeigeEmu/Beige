@@ -78,6 +78,18 @@ ddma_channel_is_mapped(uint8_t ch, uint16_t base)
     return ddma_master->channels[ch].enable && (ddma_master->channels[ch].io_base == base);
 }
 
+int (*pcpci_route_hook)(void *priv, uint8_t ch) = NULL;
+void *pcpci_route_priv                          = NULL;
+
+int
+pcpci_channel_is_routed(uint8_t ch)
+{
+    if (ch >= 8)
+        return 0;
+
+    return (pcpci_route_hook == NULL) || pcpci_route_hook(pcpci_route_priv, ch);
+}
+
 void
 ddma_claim_slave(uint16_t base, int claim)
 {

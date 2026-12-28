@@ -760,6 +760,13 @@ pic_read(uint16_t addr, void *priv)
 {
     pic_t *dev = (pic_t *) priv;
 
+    /* The 8259s sit behind the south bridge and take ISA bus time to answer.
+       DOS programs use reads of port 21h as a delay (Yamaha's DS-1 setup gives
+       an SB DMA transfer 8192 of them), which a fast CPU ran through in no
+       time at all. Older CPUs are close enough without. */
+    if (is586)
+        cycles -= ISA_CYCLES(4);
+
     if (shadow) {
         /* VIA PIC shadow read */
         if (addr & 0x0001)

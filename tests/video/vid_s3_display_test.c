@@ -515,9 +515,13 @@ test_pc98_24bpp(void)
     assert(svga->hdisp == 640);
     assert(svga->rowoffset * 8 == 2048);
 
+    /* CR43 bit 7 leaves the dot clock alone and makes a character 16 DCLKs long: at three DCLKs a pixel
+       and 77 MHz, 640x480's line of 150 characters is 31.2 us (60 Hz). */
     svga->crtc[0x42] = 5;
+    svga->char_width = 8;
     s3_recalctimings(svga);
     assert(svga->clock == cpuclock * (double) (1ULL << 32) / 77000000.0);
+    assert(svga->char_width == 16);
 }
 
 int

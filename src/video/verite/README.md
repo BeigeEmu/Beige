@@ -23,9 +23,9 @@ Traces, for looking into microcode: `BEIGE_VERITE_RISC_TRACE=count` (or
 
 **Rendition Vérité V2100 (Diamond Stealth II S220)** needs
 `video/verite/v2100_s220_136a.rom` (Stealth II S220 BIOS 1.36, 128 KB) and
-**Rendition Vérité V2200 (QDI Vision-1)** `video/verite/v2200_qdi_144.rom`
+**Rendition Vérité V2200** (a QDI Vision-1 by default) `video/verite/v2200_qdi_144.rom`
 (V2200 BIOS 1.44, 64 KB). Both are PCI cards with 4 or 8 MB (the V2200 also
-16 MB). **Rendition Vérité V2200 (QDI Vision-1 AGP)** is the same board on the
+16 MB). The AGP **Rendition Vérité V2200** is the same board on the
 AGP bus (the chip is a 66 MHz PCI device with no AGP capability). The BIOS is also the RISC's ROM, and `verite_core_set_v2x00()` adds
 the Triangle Engine (`tri`) and Fill Engine (E7h-EFh) the V2x00 drivers'
 microcode uses. Windows 9x: the QDI or Rendition reference V2x00 driver.

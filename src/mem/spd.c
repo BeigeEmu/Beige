@@ -350,9 +350,11 @@ spd_register_ex(uint8_t ram_type, uint8_t slot_mask, uint16_t min_size, uint16_t
                 sdram_data->ca_hold = sdram_data->data_hold = 0x08;
 
                 if ((machines[machine].init == machine_at_rc440bx_init) ||
-                    (machines[machine].init == machine_at_borapro_init)) {
-                    /* The P08 (Gateway) BIOS only accepts modules whose highest
-                       CAS latency is 3, as on real PC100/PC133 modules. */
+                    (machines[machine].init == machine_at_borapro_init) ||
+                    (machines[machine].init == machine_at_p6i845p2i_init)) {
+                    /* The P08 (Gateway) BIOS and the PlatiniX 2I's V1.1 only accept
+                       modules whose highest CAS latency is 3, as on real
+                       PC100/PC133 modules. */
                     sdram_data->cas   = 0x06; /* CAS 3/2 supported */
                     sdram_data->tclk3 = sdram_data->tac3 = 0x00;
                 } else if (machines[machine].init == machine_at_acerm21a_init) {

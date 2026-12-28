@@ -36,7 +36,9 @@
 #include <beige/plat_unused.h>
 #include "cpu.h"
 
-#define BIOS_82C450_PATH "roms/video/chips/ct82c450.bin"
+#define BIOS_82C450_PATH      "roms/video/chips/Chips and Technologies 82C450 1.0.2.vbi"
+#define BIOS_82C450_BETA_PATH "roms/video/chips/ct82c450.bin"
+#define BIOS_82C450_QP_PATH   "roms/video/chips/Chips and Technologies QP-VGA4 eval (82C450).bin"
 #define BIOS_82C451_PATH "roms/video/chips/evga16.vbi"
 #define BIOS_82C452_PATH "roms/video/chips/wvga16s.bin"
 
@@ -365,6 +367,21 @@ chips_45x_update_enable(chips_45x_t *chips)
         mem_mapping_disable(&chips->svga.mapping);
 }
 
+/* What a CPU address (in units of 1 << shift to a plane address) keeps: it wraps round the
+   memory, and drivers rely on it when they copy bottom-up, where a base goes "negative".
+   Not so on an 82C450 with 256 KB while XR04 bit 0 says 512 KB: the second pair of chips
+   the 82C450 then goes to is not there. Its BIOS sizes the memory by that, and has the
+   modes 72h (1024x768) and 79h (640x480 in 256 colours) only when it finds them. */
+static uint32_t
+chips_45x_wrap(const chips_45x_t *chips, uint32_t addr, int shift)
+{
+    uint32_t mask = chips->svga.vram_mask;
+
+    if ((chips->type == CHIPS_82C450) && (chips->vram_size == 256) && (chips->xr[0x04] & 0x01))
+        mask = 0x7ffff;
+    return addr & (mask >> (2 - shift));
+}
+
 static uint32_t
 chips_45x_decode(chips_45x_t *chips, uint32_t addr)
 {
@@ -402,9 +419,8 @@ chips_45x_decode(chips_45x_t *chips, uint32_t addr)
     else
         addr += chips->bank[0] << shift;
 
-    /* Display memory addresses wrap around at the installed size; drivers rely on
-       this when copying bottom-up, where a map base goes "negative". */
-    return addr & (svga->vram_mask >> (2 - shift));
+    addr = chips_45x_wrap(chips, addr, shift);
+    return (addr > (svga->vram_mask >> (2 - shift))) ? 0xffffffff : addr;
 }
 
 static void
@@ -1322,7 +1338,7 @@ chips_45x_recalctimings(svga_t *svga)
  */
 
 /* What the CPU window adds to an offset: the base registers are plane addresses, four
-   times that in chain 4, and the sum wraps round the memory. */
+   times that in chain 4, and the sum wraps round the memory (chips_45x_wrap()). */
 static uint32_t
 chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
 {
@@ -1340,22 +1356,25 @@ chips_core_bank(svga_t *svga, uint32_t a, UNUSED(int write))
         to = (off - half) + (chips->bank[1] << shift);
     else
         to = off + (chips->bank[0] << shift);
-    return (to & (svga->vram_mask >> (2 - shift))) - off;
+    return chips_45x_wrap(chips, to, shift) - off;
 }
 
 /* One bank over all of the A0000h window is the core's own (svga->read_bank and
-   write_bank); chips_core_bank() is for two, and for a bank in the B0000h windows. */
+   write_bank); chips_core_bank() is for two, for a bank in the B0000h windows, and for
+   one that reaches past the memory's end: the core drops what lies there, these chips wrap. */
 static void
 chips_core_set_banks(chips_45x_t *chips)
 {
-    svga_t    *svga  = &chips->svga;
-    vgacore_t *c     = (vgacore_t *) svga->vgacore;
-    const int  own   = chips->ext_map && (chips->dual_map || (svga->gdcreg[6] & 0x08));
-    const int  shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+    svga_t        *svga  = &chips->svga;
+    vgacore_t     *c     = (vgacore_t *) svga->vgacore;
+    const int      shift = (svga->seqregs[4] & 0x08) ? 2 : 0;
+    const uint32_t bank  = chips->ext_map ? (chips->bank[0] << shift) : 0;
+    const uint32_t end   = bank + ((svga->gdcreg[6] & 0x0c) ? 0x10000 : 0x20000);
+    const int      own   = chips->ext_map && (chips->dual_map || (svga->gdcreg[6] & 0x08) || (end > ((svga->vram_mask >> (2 - shift)) + 1)));
 
     if (!c)
         return;
-    svga->read_bank = svga->write_bank = chips->ext_map ? (chips->bank[0] << shift) : 0;
+    svga->read_bank = svga->write_bank = bank;
     if ((c->cpu_bank != NULL) != own) {
         c->cpu_bank = own ? chips_core_bank : NULL;
         vgacore_path_changed(svga);
@@ -1849,6 +1868,26 @@ chips_core_init(chips_45x_t *chips)
     svga_recalctimings(svga);
 }
 
+/* The BIOS chosen in the card's settings; when its file is missing, the first one of the list
+   that is there, which is also the one the settings then show. */
+static const char *
+chips_45x_bios(const device_t *info, const char *name)
+{
+    const device_config_bios_t *bios  = info->config->bios;
+    const char                 *first = NULL;
+
+    for (const device_config_bios_t *b = bios; b->files_no != 0; b++) {
+        if (!rom_present(b->files[0]))
+            continue;
+        if (!strcmp(b->internal_name, name))
+            return b->files[0];
+        if (first == NULL)
+            first = b->files[0];
+    }
+
+    return (first != NULL) ? first : bios->files[0];
+}
+
 static void *
 chips_45x_init(const device_t *info)
 {
@@ -1862,7 +1901,7 @@ chips_45x_init(const device_t *info)
     switch (chips->type) {
         default:
         case CHIPS_82C450:
-            romfn            = BIOS_82C450_PATH;
+            romfn            = chips_45x_bios(info, device_get_config_bios("bios"));
             chips->vram_size = device_get_config_int("memory");
             break;
         case CHIPS_82C451:
@@ -1914,12 +1953,6 @@ chips_45x_init(const device_t *info)
 }
 
 static int
-chips_82c450_available(void)
-{
-    return rom_present(BIOS_82C450_PATH);
-}
-
-static int
 chips_82c451_available(void)
 {
     return rom_present(BIOS_82C451_PATH);
@@ -1961,6 +1994,46 @@ chips_45x_force_redraw(void *priv)
 
 // clang-format off
 static const device_config_t chips_82c450_config[] = {
+    {
+        .name           = "bios",
+        .description    = "BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "v102",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "Chips and Technologies 1.0.2",
+                .internal_name = "v102",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { BIOS_82C450_PATH, "" }
+            },
+            {
+                /* Its pixel functions (INT 10h, AH=0Ch) crash in modes 72h, 78h and 79h. */
+                .name          = "Chips and Technologies 1.0.2 BETA",
+                .internal_name = "v102beta",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { BIOS_82C450_BETA_PATH, "" }
+            },
+            {
+                .name          = "Chips and Technologies QP-VGA4 1.0.2 (evaluation board)",
+                .internal_name = "qpvga4",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 32768,
+                .files         = { BIOS_82C450_QP_PATH, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
     {
         .name           = "memory",
         .description    = "Memory size",
@@ -2008,7 +2081,7 @@ const device_t chips_82c450_device = {
     .init          = chips_45x_init,
     .close         = chips_45x_close,
     .reset         = NULL,
-    .available     = chips_82c450_available,
+    .available     = NULL, /* any BIOS of the list */
     .speed_changed = chips_45x_speed_changed,
     .force_redraw  = chips_45x_force_redraw,
     .config        = chips_82c450_config

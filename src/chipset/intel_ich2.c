@@ -56,6 +56,7 @@
 #include <beige/dma.h>
 #include <beige/io.h>
 #include <beige/device.h>
+#include <beige/ddma.h>
 #include <beige/apm.h>
 #include <beige/keyboard.h>
 #include <beige/machine.h>
@@ -821,6 +822,31 @@ ich2_float_hook(uint16_t port, uint8_t write, uint8_t val, void *priv)
     return 1;
 }
 
+/* GEN_CNTL's HIDE_ISA (D3h bit 0): AD22, the IDSEL of a PCI-to-ISA bridge
+   behind the hub bridge, is not driven. */
+int
+ich2_isa_bridge_hidden(void *priv)
+{
+    const ich2_t *dev = (ich2_t *) priv;
+
+    return !!(dev->regs[0][0xd3] & 0x01);
+}
+
+/* PC/PCI DMA: PCI_DMA_CFG (90h-91h, 9.1.21) gives each channel two bits,
+   01b PC/PCI and 11b LPC. The request comes on REQ[A]#, or on REQ[B]# with
+   PCPCIB_SEL (D3h bit 1); GPIO_USE_SEL bits 0 and 1 turn those pins into
+   GPIs instead. Which pair a board's header has is not asked. */
+static int
+ich2_pcpci_routed(void *priv, uint8_t ch)
+{
+    const ich2_t  *dev    = (ich2_t *) priv;
+    const uint16_t cfg    = dev->regs[0][0x90] | (dev->regs[0][0x91] << 8);
+    const int      pair_a = !(dev->gpio[0x00] & 0x01);
+    const int      pair_b = !(dev->gpio[0x00] & 0x02) && (dev->regs[0][0xd3] & 0x02);
+
+    return (ch < 8) && (ch != 4) && (((cfg >> (ch << 1)) & 0x03) == 0x01) && (pair_a || pair_b);
+}
+
 void
 ich2_set_ioapic(void *priv, void *ioapic)
 {
@@ -1008,6 +1034,7 @@ ich2_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
                 fregs[0x90] = val;
                 break;
             case 0x91:
+                /* PCI_DMA_CFG (ich2_pcpci_routed()). */
                 fregs[0x91] = val & 0xfc; /* channel 4 (9:8) reserved */
                 break;
             case 0xa0:
@@ -1501,6 +1528,10 @@ ich2_close(void *priv)
         pci_pirq_activity_hook = NULL;
         pci_pirq_activity_priv = NULL;
     }
+    if (pcpci_route_priv == dev) {
+        pcpci_route_hook = NULL;
+        pcpci_route_priv = NULL;
+    }
 
     if (flash_bios_write_gate_priv == dev) {
         flash_bios_write_gate      = NULL;
@@ -1575,6 +1606,8 @@ ich2_init(const device_t *info)
     io_set_float_hook(ich2_float_hook, dev);
     pci_pirq_activity_hook = ich2_pirq_activity;
     pci_pirq_activity_priv = dev;
+    pcpci_route_hook       = ich2_pcpci_routed;
+    pcpci_route_priv       = dev;
 
     /* AC'97: the audio and modem controllers on INTB. */
     dev->ac97 = device_add(&ac97_ich_device);

@@ -279,7 +279,7 @@ typedef struct n9_tex_t {
     int      border_sel;
     int      near_mag;
     int      near_min;
-    int      mirror_u;
+    int      mirror_u; /* 1 every other copy, 2 (Series 3) every copy */
     int      mirror_v;
     int      key_on;
     int      key_out;
@@ -363,11 +363,12 @@ n9_3d_tex_setup(n9_3d_ctx_t *n9, n9_tex_t *t)
         t->near_mag   = !!(tc & 0x04);
         t->near_min   = !!(tc & 0x10);
     } else {
-        /* Series 3: one nearest bit (4), mirror in x/y (10/11), number of
-           mipmaps 15:13, format 28:24, no clamp. */
+        /* Series 3: one nearest bit (4), number of mipmaps 15:13, format
+           28:24, no clamp. Bit 11 turns every copy of the texture round from
+           left to right, bit 10 does nothing (as measured on a card for
+           86Box PR 10505; the bits were meant as mirroring in x and y). */
         t->near_mag = t->near_min = !!(tc & 0x10);
-        t->mirror_u = !!(tc & 0x400);
-        t->mirror_v = !!(tc & 0x800);
+        t->mirror_u = (tc & 0x800) ? 2 : 0;
         t->tsize    = (tc >> 24) & 0x1f;
         n9_tex_format(t->tsize, &t->bits, &t->fmt, &t->pal);
         t->lods     = (tc & 2) ? (((tc >> 13) & 7) + 1) : 1;
@@ -450,7 +451,7 @@ n9_texel(n9_3d_ctx_t *n9, n9_tex_t *t, int lod, int u, int v, int *keyed)
     uint32_t raw;
     uint32_t c;
 
-    if (t->mirror_u && (u & w))
+    if ((t->mirror_u == 2) || (t->mirror_u && (u & w)))
         u = ~u;
     if (t->mirror_v && (v & h))
         v = ~v;
@@ -592,7 +593,7 @@ n9_tex_sample(n9_3d_ctx_t *n9, n9_tex_t *t, int lod, float u, float v, int neare
             if (k)
                 *keyed = 1;
         }
-        if ((t->bits == 16) && !t->pal && (t->fmt <= 4) && (x0 >= 0) && (y0 >= 0) &&
+        if ((t->bits == 16) && !t->pal && (t->fmt <= 4) && (t->mirror_u != 2) && (x0 >= 0) && (y0 >= 0) &&
             ((x0 + 1) < (1 << ((t->lw2 > lod) ? (t->lw2 - lod) : 0))) &&
             ((y0 + 1) < (1 << ((t->lh2 > lod) ? (t->lh2 - lod) : 0)))) {
             /* The 2x2 block inside the map, 16-bit texels: what n9_texel()
@@ -710,6 +711,136 @@ n9_blend_factor(int f, int src, int chan, uint32_t s, uint32_t d, int as, int ad
     }
 }
 
+/* A pixel of BUF_CTRL's DSIZE to and from ARGB 8888, for the 2D engine */
+uint32_t
+n9_3d_unpack(uint32_t p, int dsize)
+{
+    return n9_unpack(p, dsize);
+}
+
+uint32_t
+n9_3d_pack(uint32_t argb, int dsize)
+{
+    return n9_pack(argb, dsize);
+}
+
+uint32_t
+n9_3d_blend(uint32_t ac, uint32_t alpha, uint32_t src, uint32_t dst)
+{
+    int      as = (ac & 0x100) ? (int) (alpha & 0xf8) : (int) (src >> 24);
+    int      ad = (ac & 0x200) ? (int) ((alpha >> 8) & 0xf8) : (int) (dst >> 24);
+    uint32_t o  = 0;
+
+    for (int ch = 0; ch < 32; ch += 8) {
+        int sf = n9_blend_factor(ac & 0x0f, 1, ch, src, dst, as, ad);
+        int df = n9_blend_factor((ac >> 4) & 0x0f, 0, ch, src, dst, as, ad);
+        int v  = (((src >> ch) & 0xff) * sf + ((dst >> ch) & 0xff) * df) / 255;
+
+        if (v > 255)
+            v = 255;
+        o |= (uint32_t) v << ch;
+    }
+    return o;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Beige: "Authentic rendering" (n9_3d_ctx_t.authentic, Series 3 only, an    */
+/* option): how the Revolution 3D filters, dithers and blends as measured on */
+/* a card for 86Box PR 10505. What is fixed point on the card is integer     */
+/* here, so the GPU lane's kernel gives the same bytes.                      */
+/* ------------------------------------------------------------------------ */
+
+/* The bits of n9_expand()'s texel that are there: the card only shifts short
+   components up. 1555's alpha bit is a half, 565 has none. */
+static uint32_t
+n9_auth_texmask(int fmt)
+{
+    switch (fmt) {
+        case 0:
+            return 0x80f8f8f8;
+        case 1:
+            return 0x00f8fcf8;
+        case 2:
+            return 0xf0f0f0f0;
+        case 4:
+            return 0xffe0e0c0;
+        case 0x0c:
+            return 0x80c0e0c0;
+        case 0x0d:
+            return 0x00e0e0c0;
+        default:
+            return 0xffffffff;
+    }
+}
+
+/* A blend factor in 1/32; 31 counts as one. other: the other colour's
+   component, not widened at 16 bpp, so that white is 31 or 63 of 255. */
+static inline uint32_t
+n9_auth_factor(uint32_t f, uint32_t other, uint32_t as, uint32_t ad)
+{
+    uint32_t v;
+
+    switch ((f >> 1) & 3) {
+        case 0:
+            v = 0;
+            break;
+        case 1:
+            v = other;
+            break;
+        case 2:
+            v = as;
+            break;
+        default:
+            v = ad;
+            break;
+    }
+    if (f & 1)
+        v ^= 0xff;
+    v >>= 3;
+    return v + (v == 31);
+}
+
+/* dsize 1-3. Alpha is the pixel's top bit at 16 bpp, at 565 too, where it is
+   red's. */
+static uint32_t
+n9_auth_blend(uint32_t ac, uint32_t alpha, uint32_t src, uint32_t dst, int dsize)
+{
+    static const uint8_t lost[4][4] = { { 6, 5, 5, 0 }, { 3, 3, 3, 0 }, { 0, 0, 0, 0 }, { 3, 2, 3, 0 } }; /* b g r a */
+    uint32_t as  = src >> 24;
+    uint32_t ad  = dst >> 24;
+    uint32_t out = (dsize == 2) ? 0 : (src & 0xff000000);
+
+    if (dsize == 3) {
+        as = (src & 0x00800000) ? 0xff : 0;
+        ad = (dst & 0x00800000) ? 0xff : 0;
+    } else if (dsize == 1)
+        as = (as & 0x80) ? 0xff : 0;
+    if (ac & 0x100)
+        as = alpha & 0xff;
+    if (ac & 0x200)
+        ad = (alpha >> 8) & 0xff;
+    for (int i = 0; i < ((dsize == 2) ? 4 : 3); i++) {
+        int      n = lost[dsize][i];
+        uint32_t s = ((src >> (i * 8)) & 0xff) >> n;
+        uint32_t d = ((dst >> (i * 8)) & 0xff) >> n;
+        uint32_t v = (((s * n9_auth_factor(ac, d, as, ad)) >> 4) + ((d * n9_auth_factor(ac >> 4, s, as, ad)) >> 4)) >> 1;
+
+        if (v > (0xffu >> n))
+            v = 0xffu >> n;
+        out |= v << (n + i * 8);
+    }
+    return out;
+}
+
+/* The blender for a pixel of format dsize, by the context's option */
+uint32_t
+n9_3d_blend_px(const n9_3d_ctx_t *c, uint32_t ac, uint32_t alpha, uint32_t src, uint32_t dst, int dsize)
+{
+    if (c->authentic && dsize)
+        return n9_auth_blend(ac, alpha, src, dst, dsize);
+    return n9_3d_blend(ac, alpha, src, dst);
+}
+
 typedef struct n9_plane_t {
     float a, b, c; /* value = a * x + b * y + c */
 } n9_plane_t;
@@ -752,7 +883,10 @@ typedef struct n9_3d_t {
     int      rop;
     int      solid;
     int      dmask; /* ordered dither: 0 off, 1 2x2, 3 4x4, 7 8x8 */
-    int      afog;  /* Series 3 AMSK: alpha fogged too */
+    int      afog;  /* Series 3: alpha fogged too */
+    int      fade;  /* Series 3: the second pass of a trilinear triangle */
+    int      z32;   /* Series 3: 32-bit Z, from CP25 on */
+    int64_t  z64;   /* its value at the pixel, 32.12 */
     int      pat;   /* area pattern size (8, 32) or 0 */
     int      stpl;  /* stipple: the pattern is 1 bpp, a screen door */
     int      trnsp; /* stipple 0 bits leave the destination */
@@ -768,6 +902,9 @@ typedef struct n9_3d_t {
     uint32_t glbc;
     int      clp; /* CMD_CLP 1:0 */
     int      tlx, tly, brx, bry;
+    int      auth;  /* authentic rendering */
+    int      afogc; /* its fog takes alpha too */
+    uint32_t amask; /* its bits of a texel */
 } n9_3d_t;
 
 /* Beige: vertices' colours to 0-255: FORE's without Gouraud shading (the
@@ -799,12 +936,12 @@ n9_3d_init(n9_3d_ctx_t *n9, n9_3d_t *s)
            17:16 DOP, dither 0 off / 1 2x2 / 2 4x4 / 3 8x8 (the Series 4 has DOP
            16 and ABS, alpha blend select, at 17 -- REV3DD32 sets 30000h with
            D3D's dithering, which as ABS inverted every alpha-tested texel);
-           21 reserved (SSC on the Series 4), 26 AMSK, alpha fogged (RSC on
-           the Series 4); 15:14 3D keying, taken in n9_3d_tex_setup(). */
+           21 reserved (SSC on the Series 4), 26 AMSK, alpha kept from the fog
+           (RSC on the Series 4), fogged at 32 bpp without it; 15:14 3D keying, taken in n9_3d_tex_setup(). */
         static const int dm[4] = { 0, 1, 3, 7 };
 
         s->dmask = dm[(s->c3d >> 16) & 3];
-        s->afog  = !!(s->c3d & 0x4000000);
+        s->afog  = !(s->c3d & 0x4000000) && (n9_de_bpp(n9) == 4);
         s->c3d &= ~(0x30000 | 0x200000 | 0x4000000);
         if (s->dmask)
             s->c3d |= 0x10000;
@@ -814,6 +951,11 @@ n9_3d_init(n9_3d_ctx_t *n9, n9_3d_t *s)
     s->dsize = (n9_dreg(n9, DE_BUF_CTRL) >> 24) & 3;
     s->bpp   = n9_de_bpp(n9);
     s->zbytes = (s->bpp == 4) ? 4 : 2;
+    s->fade  = (n9->type == N9_T2R) && (s->tc & 0x08);
+    /* Series 3 at 32 bpp: Z has 32 bits, stepped by the driver's own
+       numbers, unless 3D_CTRL bit 2 (ZLO) makes it 24. */
+    s->z32   = (n9->type == N9_T2R) && (s->bpp == 4) && ((s->c3d & 5) == 1);
+    s->z64   = 0;
     s->zscale = (s->c3d & 0x40000000) ? ((s->zbytes == 4) ? 16777215.0f : 65535.0f) : 1.0f;
     s->persp = !!(s->tc & 0x40);
     s->uvs   = !!(s->tc & 0x80000000);
@@ -864,6 +1006,11 @@ n9_3d_init(n9_3d_ctx_t *n9, n9_3d_t *s)
     s->bry   = (int16_t) (n9_dreg(n9, DE_CLPBR) & 0xffff);
     memset(&s->tex, 0, sizeof(s->tex));
     n9_3d_tex_setup(n9, &s->tex);
+    s->auth  = n9->authentic && (n9->type == N9_T2R);
+    s->amask = n9_auth_texmask(s->tex.fmt);
+    /* Fog takes alpha along at 32 bpp only: at 16 bpp a real card's fogged cut-outs keep their holes
+       (Turok's status bar), which a fogged alpha would carry past the alpha test. */
+    s->afogc = (s->dsize == 2) && !(n9_dreg(n9, DE_3DCNTRL) & 0x4000000);
 }
 
 /* As vid_n9_i128.c's n9_clipped(), on the command's registers. */
@@ -876,6 +1023,41 @@ n9_3d_clipped(const n9_3d_t *s, int x, int y)
         return 0;
     in = (x >= s->tlx) && (x <= s->brx) && (y >= s->tly) && (y <= s->bry);
     return (s->clp == 2) ? !in : in;
+}
+
+/* The Z and plane tests, and the Z write; 0: hidden. */
+static int
+n9_3d_ztest(n9_3d_t *s, int x, int y, float z)
+{
+    n9_3d_ctx_t *n9  = s->n9;
+    uint32_t     c3d = s->c3d;
+
+    if (c3d & 1) {
+        uint32_t zaddr = s->zorg + (uint32_t) y * s->zptch + (uint32_t) x * s->zbytes;
+        float    zf    = z * s->zscale;
+        uint32_t zmax  = (s->zbytes == 4) ? (s->z32 ? 0xffffffff : 0xffffff) : 0xffff;
+        uint32_t zi;
+        uint32_t zold;
+
+        if (zf < 0.0f)
+            zf = 0.0f;
+        zi = (zf >= (float) zmax) ? zmax : (uint32_t) zf;
+        if (s->z32) {
+            int64_t z64 = s->z64 >> 12;
+
+            zi = (z64 < 0) ? 0 : ((z64 > 0xffffffffLL) ? 0xffffffff : (uint32_t) z64);
+        }
+        zold = n9_px_read(n9, zaddr, s->zbytes) & zmax;
+        if (!n9_cmp((c3d >> 5) & 7, zi, zold))
+            return 0;
+        if (((c3d >> 8) & 7) && !n9_cmp((c3d >> 8) & 7, zi, s->yon & zmax))
+            return 0;
+        if (((c3d >> 11) & 7) && !n9_cmp((c3d >> 11) & 7, zi, s->hith & zmax))
+            return 0;
+        if (!(c3d & 2))
+            n9_px_write(n9, zaddr, (n9_px_read(n9, zaddr, s->zbytes) & ~zmax) | zi, s->zbytes);
+    }
+    return 1;
 }
 
 /* Shades, tests and writes one pixel. col/spec ARGB/FRGB as floats 0-255;
@@ -893,7 +1075,11 @@ n9_3d_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *sp
     uint32_t mask = s->mask;
     uint32_t pm   = (s->bpp == 1) ? 0xff : ((s->bpp == 2) ? 0xffff : 0xffffffff);
 
-    if (n9_3d_clipped(s, x, y) || (x < 0) || (y < 0))
+    if (n9_3d_clipped(s, x, y)) {
+        n9->clipped = 1;
+        return;
+    }
+    if ((x < 0) || (y < 0))
         return;
 
     if (s->pat) {
@@ -994,7 +1180,7 @@ shaded:
         /* Fog, or with mipmap linear the texture composite weight. */
         int f;
 
-        if (s->tc & 0x08)
+        if ((s->tc & 0x08) && !s->fade)
             f = comp_w * 255 / 256;
         else
             f = (int) (spec[0] + 0.5f);
@@ -1016,49 +1202,22 @@ shaded:
 
     addr = s->dorg + (uint32_t) y * s->dptch + (uint32_t) x * s->bpp;
 
-    /* Z. */
-    if (c3d & 1) {
-        uint32_t zaddr = s->zorg + (uint32_t) y * s->zptch + (uint32_t) x * s->zbytes;
-        float    zf    = z * s->zscale;
-        uint32_t zmax  = (s->zbytes == 4) ? 0xffffff : 0xffff;
-        uint32_t zi;
-        uint32_t zold;
-
-        if (zf < 0.0f)
-            zf = 0.0f;
-        zi = (zf >= (float) zmax) ? zmax : (uint32_t) zf;
-        zold = n9_px_read(n9, zaddr, s->zbytes) & zmax;
-        if (!n9_cmp((c3d >> 5) & 7, zi, zold))
-            return;
-        if (((c3d >> 8) & 7) && !n9_cmp((c3d >> 8) & 7, zi, s->yon & zmax))
-            return;
-        if (((c3d >> 11) & 7) && !n9_cmp((c3d >> 11) & 7, zi, s->hith & zmax))
-            return;
-        if (!(c3d & 2))
-            n9_px_write(n9, zaddr, (n9_px_read(n9, zaddr, s->zbytes) & ~zmax) | zi, s->zbytes);
-    }
+    if (!n9_3d_ztest(s, x, y, z))
+        return;
 
     dst = n9_px_read(n9, addr, s->bpp);
     res = ((uint32_t) a << 24) | ((uint32_t) r << 16) | ((uint32_t) g << 8) | (uint32_t) b;
 
     /* Blending. */
-    if (s->ac & 0x400) {
-        uint32_t d  = n9_unpack(dst, s->dsize);
-        int      as = (s->ac & 0x100) ? (int) (s->alpha & 0xf8) : a;
-        int      ad = (s->ac & 0x200) ? (int) ((s->alpha >> 8) & 0xf8) : (int) (d >> 24);
-        uint32_t o  = 0;
+    if (s->fade) {
+        /* The Series 3's second trilinear pass: half of it and half of what
+           the first pass left, whatever the distance, in place of the
+           blending (measured on a card for 86Box PR 10505). */
+        uint32_t d = n9_unpack(dst, s->dsize);
 
-        for (int ch = 0; ch < 32; ch += 8) {
-            int sf = n9_blend_factor(s->ac & 0x0f, 1, ch, res, d, as, ad);
-            int df = n9_blend_factor((s->ac >> 4) & 0x0f, 0, ch, res, d, as, ad);
-            int v  = (((res >> ch) & 0xff) * sf + ((d >> ch) & 0xff) * df) / 255;
-
-            if (v > 255)
-                v = 255;
-            o |= (uint32_t) v << ch;
-        }
-        res = o;
-    }
+        res = (res & d) + (((res ^ d) & 0xfefefefe) >> 1);
+    } else if (s->ac & 0x400)
+        res = n9_3d_blend(s->ac, s->alpha, res, n9_unpack(dst, s->dsize));
 
     if ((c3d & 0x20000000) && have_tex && (s->bpp == 1))
         res = texel & 0xff; /* 8-bit index mode: the index straight to the DAC */
@@ -1099,18 +1258,463 @@ n9_3d_lod(n9_3d_t *s, float dudx, float dvdx, float dudy, float dvdy, int *frac)
     return li;
 }
 
+/* Authentic rendering: the values a triangle carries, modulo 2^32: W with 16
+   bits after the point (the low 24 count), W times U and V with 15, and the
+   colours with 21. */
+enum { AV_W, AV_U, AV_V, AV_A, AV_R, AV_G, AV_B, AV_F, AV_SR, AV_SG, AV_SB, NAV };
+#define AV_CFRAC 21
+#define AV_CONE  (1 << AV_CFRAC)
+
+typedef struct n9_atri_t {
+    int      on;
+    int      rect;
+    int      narrow; /* the colours are still in steps of the source format */
+    uint32_t d[NAV]; /* the step to the right */
+    double   a[NAV], b[NAV], c[NAV];
+    /* down the longest edge: its line's first pixel, the values there, the two steps to the next line */
+    double   x0, y0, slope;
+    int64_t  n, ex, ey;
+    uint32_t ev[3], step[2][3];
+} n9_atri_t;
+
+/* What a span starts with (three of its GPU records) */
+typedef struct n9_aspan_t {
+    uint32_t v[NAV];
+    int32_t  xe; /* the line's last pixel, before clipping */
+} n9_aspan_t;
+
+static inline uint32_t
+n9_auth_d2u(double v)
+{
+    return (fabs(v) < 4.0e18) ? (uint32_t) (int64_t) v : 0;
+}
+
+/* A colour, within what (dx) steps over the pixels of a triangle can reach */
+static inline int32_t
+n9_auth_cfix(double v, double lim)
+{
+    if (!(v > -lim))
+        v = -lim;
+    if (v > lim)
+        v = lim;
+    return (int32_t) floor(v * (double) AV_CONE + 0.5);
+}
+
+/* Vertex colours count in the steps of the source format; alpha and fog have
+   eight bits. k: AV_A on */
+static inline int
+n9_auth_shift(int ssize, int k)
+{
+    if (!(ssize & 1) || (k == AV_A) || (k == AV_F))
+        return 0;
+    return ((ssize == 3) && ((k == AV_G) || (k == AV_SG))) ? 2 : 3;
+}
+
+static void
+n9_auth_setup(const n9_3d_t *s, n9_atri_t *t, const n9_vtx_t *vin)
+{
+    static const double one[3] = { 65536.0, 32768.0, 32768.0 };
+    double              v[3][NAV], x[3], y[3], area;
+    const int           spe = !!(s->c3d & 0x2000000), fog = !!(s->c3d & 0x8000000);
+    const int           col = (s->c3d & 0x1000000) && !s->solid;
+    int                 o[3] = { 0, 1, 2 };
+
+    memset(t, 0, sizeof(*t));
+    t->on   = 1;
+    t->rect = !!(s->c3d & 0x10000000);
+    for (int i = 0; i < 3; i++) {
+        const double w = isfinite(vin[i].w) ? vin[i].w : 0.0;
+
+        x[i]        = vin[i].x;
+        y[i]        = vin[i].y;
+        v[i][AV_W]  = w;
+        v[i][AV_U]  = (isfinite(vin[i].u) ? vin[i].u : 0.0) * (s->uvs ? (double) (1 << s->tex.lw2) : 1.0) * (s->persp ? w : 1.0);
+        v[i][AV_V]  = (isfinite(vin[i].v) ? vin[i].v : 0.0) * (s->uvs ? (double) (1 << s->tex.lh2) : 1.0) * (s->persp ? w : 1.0);
+        for (int k = 0; k < 4; k++) {
+            v[i][AV_A + k] = col ? vin[i].c[k] : 0.0;
+            v[i][AV_F + k] = (k ? spe : fog) ? vin[i].s[k] : 0.0;
+        }
+    }
+    if (s->ssize & 1) {
+        /* Where no colour reaches the highest step they can be widened here. */
+        t->narrow = fog;
+        for (int i = 0; i < 3; i++)
+            for (int k = AV_A; k < NAV; k++)
+                if ((k != AV_F) && (v[i][k] > ((n9_auth_shift(s->ssize, k) == 2) ? 62.0 : 30.0)))
+                    t->narrow = 1;
+        for (int i = 0; (i < 3) && !t->narrow; i++) {
+            for (int k = AV_A; k < NAV; k++)
+                v[i][k] *= (double) (1 << n9_auth_shift(s->ssize, k));
+            if (s->ssize == 3)
+                v[i][AV_A] = 0.0;
+        }
+    }
+
+    area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+    if (area == 0.0) /* only in single precision was it not */
+        area = 1.0;
+    for (int k = 0; k < NAV; k++) {
+        const double d1 = v[1][k] - v[0][k], d2 = v[2][k] - v[0][k];
+
+        t->a[k] = (d1 * (y[2] - y[0]) - d2 * (y[1] - y[0])) / area;
+        t->b[k] = (d2 * (x[1] - x[0]) - d1 * (x[2] - x[0])) / area;
+        t->c[k] = v[0][k] - t->a[k] * x[0] - t->b[k] * y[0];
+        if (k >= AV_A) {
+            t->d[k] = (uint32_t) n9_auth_cfix(t->a[k], 767.0);
+            if (!t->d[k] && (t->a[k] != 0.0)) /* a changing colour */
+                t->d[k] = (t->a[k] < 0.0) ? 0xffffffff : 1;
+        }
+    }
+
+    /* The card goes down the longest edge and from there along each line, in
+       fixed point. Of corners at the same height the later comes first. */
+    for (int i = 0; i < 3; i++) {
+        const int k = (i == 1);
+
+        if ((y[o[k + 1]] < y[o[k]]) || ((y[o[k + 1]] == y[o[k]]) && (o[k + 1] > o[k]))) {
+            const int c = o[k];
+
+            o[k]     = o[k + 1];
+            o[k + 1] = c;
+        }
+    }
+    t->x0    = x[o[0]];
+    t->y0    = y[o[0]];
+    t->slope = (y[o[2]] > y[o[0]]) ? ((x[o[2]] - x[o[0]]) / (y[o[2]] - y[o[0]])) : 0.0;
+    if (!(fabs(t->slope) < 1.0e9))
+        t->slope = 0.0;
+    t->n  = (int64_t) floor(t->slope);
+    t->ey = (int64_t) ceil(t->y0);
+    t->ex = (int64_t) ceil(t->x0 + t->slope * ((double) t->ey - t->y0));
+    for (int k = 0; k < 3; k++) {
+        t->ev[k]      = n9_auth_d2u(floor((v[o[0]][k] + t->a[k] * ((double) t->ex - t->x0) + t->b[k] * ((double) t->ey - t->y0)) * one[k]));
+        t->step[0][k] = n9_auth_d2u((t->b[k] + t->a[k] * (double) t->n) * one[k]);
+        t->step[1][k] = n9_auth_d2u((t->b[k] + t->a[k] * (double) (t->n + 1)) * one[k]);
+        t->d[k]       = n9_auth_d2u(t->a[k] * one[k]);
+    }
+}
+
+/* floor(u * 2^sh), modulo 2^32: u the coordinate of a pixel, its value c over
+   (persp) or just (not) W. The card cuts what enters its divider and the
+   reciprocal to 16 significant bits; none of it has a sign, so coordinates
+   below zero wrap to the top of the range. */
+static uint64_t
+n9_auth_coord(uint32_t c, uint32_t w, int persp, int sh)
+{
+    int      k, e;
+    uint32_t m, p;
+
+    if (!persp)
+        return (uint64_t) (int64_t) ((int32_t) c >> (15 - sh));
+    w &= 0xffffff;
+    if (!w || !c)
+        return 0;
+    k = 31 - __builtin_clz(w);
+    m = (k > 15) ? (w >> (k - 15)) : (w << (15 - k));
+    e = 31 - __builtin_clz(c);
+    e = (e > 15) ? (e - 15) : 0;
+    p = (c >> e) * (0x80000000u / m); /* times 2^(e - 15 - k) */
+    e += sh - 15 - k;
+    if (e >= 0)
+        return (uint64_t) p << e;
+    return (e > -32) ? (p >> -e) : 0;
+}
+
+/* The map: only the step to the pixel on the right counts, in whole
+   sixteenths of a texel; the last pixel of a line gets the largest map. */
+static int
+n9_auth_lod(const n9_3d_t *s, const uint32_t *v, const uint32_t *d, int last)
+{
+    int      lod  = 0;
+    uint32_t step = 0;
+
+    if (!(s->tc & 2))
+        return 0;
+    for (int i = AV_U; (i <= AV_V) && !last; i++) {
+        int64_t n = (int64_t) (n9_auth_coord(v[i] + d[i], v[AV_W] + d[AV_W], s->persp, 4) - n9_auth_coord(v[i], v[AV_W], s->persp, 4));
+
+        if (n < 0)
+            n = -n;
+        if (n > 0xffffffffLL)
+            n = 0xffffffffLL;
+        if ((uint32_t) n > step)
+            step = (uint32_t) n;
+    }
+    while ((lod < (s->tex.lods - 1)) && (step >= (32u << lod)))
+        lod++;
+    if (s->fade && (lod < (s->tex.lods - 1))) /* the second trilinear pass */
+        lod++;
+    return lod;
+}
+
+/* Bilinear in eight steps; alpha is the first texel's, not filtered. */
+static uint32_t
+n9_auth_sample(n9_3d_t *s, const uint32_t *v, int lod, int nearest, int *keyed)
+{
+    n9_3d_ctx_t *n9 = s->n9;
+    n9_tex_t    *t  = &s->tex;
+
+    if (nearest) {
+        const int iu = (int32_t) ((uint32_t) n9_auth_coord(v[AV_U], v[AV_W], s->persp, 1 - lod) + 1) >> 1;
+        const int iv = (int32_t) ((uint32_t) n9_auth_coord(v[AV_V], v[AV_W], s->persp, 1 - lod) + 1) >> 1;
+
+        return n9_texel(n9, t, lod, iu, iv, keyed) & s->amask;
+    } else {
+        const int32_t  u  = (int32_t) (uint32_t) n9_auth_coord(v[AV_U], v[AV_W], s->persp, 8 - lod);
+        const int32_t  w  = (int32_t) (uint32_t) n9_auth_coord(v[AV_V], v[AV_W], s->persp, 8 - lod);
+        const int      iu = u >> 8, iv = w >> 8;
+        const uint32_t fu = u & 0xe0, fv = w & 0xe0;
+        uint32_t       c[4], r;
+
+        if (t->key_on) /* keying acts on the nearest texel */
+            n9_texel(n9, t, lod, iu + (fu >= 128), iv + (fv >= 128), keyed);
+        c[0] = n9_texel(n9, t, lod, iu, iv, NULL) & s->amask;
+        c[1] = n9_texel(n9, t, lod, iu + 1, iv, NULL) & s->amask;
+        c[2] = n9_texel(n9, t, lod, iu, iv + 1, NULL) & s->amask;
+        c[3] = n9_texel(n9, t, lod, iu + 1, iv + 1, NULL) & s->amask;
+        r    = c[0] & 0xff000000;
+        for (int i = 0; i < 24; i += 8) {
+            const uint32_t top = ((c[0] >> i) & 0xff) * (256 - fu) + ((c[1] >> i) & 0xff) * fu;
+            const uint32_t bot = ((c[2] >> i) & 0xff) * (256 - fu) + ((c[3] >> i) & 0xff) * fu;
+
+            r |= ((top * (256 - fv) + bot * fv) >> 16) << i;
+        }
+        return r;
+    }
+}
+
+/* Only the low five (or six) bits of a step count. In a changing colour the
+   highest step gives full colour, but none if the next pixel (at the end of a
+   line: the one before) is past it. */
+static int32_t
+n9_auth_narrow(int ssize, int32_t c, int32_t d, int k, int last)
+{
+    const int up = n9_auth_shift(ssize, k);
+    const int n  = (up == 2) ? 64 : 32;
+    int       i;
+
+    if (c < 0)
+        c = 0;
+    if (c > 255 * AV_CONE)
+        c = 255 * AV_CONE;
+    i = (c + (AV_CONE >> 10)) >> AV_CFRAC;
+    if (((i & (n - 1)) == (n - 1)) && (up || (i != 255)) && d)
+        return ((c + (last ? -d : d)) >= ((i + 1) * AV_CONE)) ? 0 : (255 * AV_CONE);
+    if ((k == AV_A) && (ssize == 3))
+        return 0;
+    return up ? ((c - (i & ~(n - 1)) * AV_CONE) * (1 << up)) : c;
+}
+
+static inline uint32_t
+n9_auth_c8(int32_t v)
+{
+    v = (v + (AV_CONE >> 10)) >> AV_CFRAC;
+    return (v < 0) ? 0 : ((v > 255) ? 255 : (uint32_t) v);
+}
+
+/* The fraction of a colour in 1/256, for the dither */
+static inline uint32_t
+n9_auth_frac(int32_t v)
+{
+    return (v <= 0) ? 0 : ((v >= 256 * AV_CONE) ? 0xff : (uint32_t) ((v >> (AV_CFRAC - 8)) & 0xff));
+}
+
+/* Before the blender. The matrix loses every other column; green gets twice
+   the offset it should at 565 and half the others' at 1555. */
+static uint32_t
+n9_auth_dither(uint32_t c, uint32_t frac, int dsize, int m, int x, int y)
+{
+    const uint32_t th = n9_bayer8[y & m][(x << 1) & m];
+    uint32_t       o  = c & 0xff000000;
+
+    for (int i = 0; i < 24; i += 8) {
+        uint32_t v = (((c >> i) & 0xff) << 8) | ((frac >> i) & 0xff);
+
+        if (dsize == 0) /* 8 bpp was not measured */
+            v += (th >> 3) << (i ? 10 : 11);
+        else
+            v += th << (((i == 8) && (dsize == 1)) ? 4 : 5);
+        if (v > 0xffff)
+            v = 0xffff;
+        o |= (v >> 8) << i;
+    }
+    return o;
+}
+
+/* One pixel. v: its values, d: their steps to the right (both as above), base:
+   the colour without shading. shade: v's colours take its place. */
+static void
+n9_auth_pixel(n9_3d_t *s, int x, int y, float z, const uint32_t *v, const uint32_t *d, int narrow, int last, uint32_t base,
+              int shade, int tex)
+{
+    n9_3d_ctx_t *n9    = s->n9;
+    uint32_t     c     = base;
+    uint32_t     alpha = base >> 24;
+    uint32_t     frac  = 0;
+    int          index = 0;
+    int32_t      cv[NAV];
+    uint32_t     addr, dst, res;
+    uint32_t     pm = (s->bpp == 1) ? 0xff : ((s->bpp == 2) ? 0xffff : 0xffffffff);
+
+    if (n9_3d_clipped(s, x, y)) {
+        n9->clipped = 1;
+        return;
+    }
+    if ((x < 0) || (y < 0))
+        return;
+
+    for (int k = AV_A; k < NAV; k++)
+        cv[k] = narrow ? n9_auth_narrow(s->ssize, (int32_t) v[k], (int32_t) d[k], k, last) : (int32_t) v[k];
+    if (shade) {
+        c     = (n9_auth_c8(cv[AV_R]) << 16) | (n9_auth_c8(cv[AV_G]) << 8) | n9_auth_c8(cv[AV_B]);
+        alpha = n9_auth_c8(cv[AV_A]);
+        frac  = (n9_auth_frac(cv[AV_R]) << 16) | (n9_auth_frac(cv[AV_G]) << 8) | n9_auth_frac(cv[AV_B]);
+    }
+
+    if (tex) {
+        int      keyed = 0;
+        uint32_t t;
+
+        index = (s->c3d & 0x20000000) && (s->bpp == 1) && !s->tex.pal && (s->tex.fmt == 0x0d);
+        t     = n9_auth_sample(s, v, index ? 0 : n9_auth_lod(s, v, d, last), index || s->tex.near_mag, &keyed);
+        if (keyed)
+            return;
+        if (index) { /* the index straight to the DAC */
+            c     = n9_pack(t, 0);
+            alpha = 0xff;
+        } else {
+            const uint32_t ta = t >> 24;
+
+            if (!(s->ac & 0x1000000))
+                alpha = (s->ac & 0x2000000) ? ((ta * alpha) >> 8) : ta;
+            else if (s->ac & 0x2000000)
+                alpha = 0;
+            if (s->tc & 0x20) { /* modulation, before decal */
+                const uint32_t r = ((t >> 16) & 0xff) * ((c >> 16) & 0xff);
+                const uint32_t g = ((t >> 8) & 0xff) * ((c >> 8) & 0xff);
+                const uint32_t b = (t & 0xff) * (c & 0xff);
+
+                frac = ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff);
+                c    = ((r >> 8) << 16) | (g & 0xff00) | (b >> 8);
+            } else {
+                frac = 0;
+                if (s->ac & 0x4000000) { /* decal: black where the texel's alpha is 0 */
+                    uint32_t o = 0;
+
+                    for (int i = 0; (i < 24) && ta; i += 8) {
+                        const int cc = (c >> i) & 0xff;
+
+                        o |= (uint32_t) (cc + ((((int) ((t >> i) & 0xff) - cc) * (int) ta) >> 8)) << i;
+                    }
+                    c = o;
+                } else
+                    c = t;
+            }
+        }
+    } else if ((s->ac & 0x3000000) == 0x3000000)
+        alpha = 0;
+    c = (c & 0xffffff) | (alpha << 24);
+
+    if ((s->c3d & 0x2000000) && !index) { /* specular */
+        uint32_t o = c & 0xff000000;
+
+        for (int i = 0; i < 3; i++) {
+            uint32_t q = ((c >> (16 - i * 8)) & 0xff) + n9_auth_c8(cv[AV_SR + i]);
+
+            o |= ((q > 255) ? 255 : q) << (16 - i * 8);
+        }
+        c = o;
+    }
+    if ((s->c3d & 0x8000000) && !index) {
+        const uint32_t f = n9_auth_c8(cv[AV_F]);
+        uint32_t       o = s->afogc ? 0 : (c & 0xff000000);
+
+        for (int i = 0; i < (s->afogc ? 32 : 24); i += 8) {
+            const uint32_t a = (c >> i) & 0xff, b = (s->fog >> i) & 0xff;
+
+            o |= ((a >= b) ? (b + (((a - b) * f) >> 8)) : (b - (((b - a) * f) >> 8))) << i;
+        }
+        c = o;
+    }
+
+    if ((s->ac & 0x80000) && !n9_cmp((s->ac >> 16) & 7, c >> 24, (s->alpha >> 16) & 0xff))
+        return;
+    if (!n9_3d_ztest(s, x, y, z))
+        return;
+
+    addr = s->dorg + (uint32_t) y * s->dptch + (uint32_t) x * s->bpp;
+    dst  = n9_px_read(n9, addr, s->bpp);
+    if (index)
+        res = c & 0xff;
+    else {
+        if (s->dmask && (s->dsize != 2))
+            c = n9_auth_dither(c, frac, s->dsize, s->dmask, x, y);
+        if (s->fade) {
+            const uint32_t q = n9_unpack(dst, s->dsize);
+
+            c = (c & q) + (((c ^ q) & 0xfefefefe) >> 1);
+        } else if (s->ac & 0x400)
+            c = n9_3d_blend_px(n9, s->ac, s->alpha, c, n9_unpack(dst, s->dsize), s->dsize);
+        res = n9_pack(c, s->dsize);
+    }
+    res = n9_rop(s->rop, res, dst);
+    res = (dst & ~s->mask) | (res & s->mask);
+    n9_px_write(n9, addr, res & pm, s->bpp);
+}
+
+/* The area pattern's part at (x, y): 0 nothing to draw, 1 no pattern or a set
+   bit, 2 a colour of its own (*c): BACK's, or a tile's. */
+static int
+n9_auth_pattern(const n9_3d_t *s, int x, int y, uint32_t *c)
+{
+    n9_3d_ctx_t *n9 = s->n9;
+    const int    px = x & (s->pat - 1);
+    const int    py = y & (s->pat - 1);
+
+    if (!s->pat)
+        return 1;
+    if (s->stpl) {
+        if ((n9->vram[(s->sorg + (uint32_t) py * (s->pat >> 3) + (px >> 3)) & n9->vram_mask] >> (px & 7)) & 1)
+            return 1;
+        *c = s->back;
+        return s->trnsp ? 0 : 2;
+    }
+    *c = n9_unpack(n9_px_read(n9, s->sorg + (uint32_t) (py * s->pat + px) * s->bpp, s->bpp), s->dsize) | ((s->bpp == 4) ? 0 : 0xff000000);
+    return 2;
+}
+
+static void
+n9_auth_line_pixel(n9_3d_t *s, int x, int y, float z, const float *col, const float *spec, int on)
+{
+    static const uint32_t d[NAV]; /* a line's colours have no step */
+    uint32_t              v[NAV] = { 0 };
+    uint32_t              c      = s->fore;
+    const int             p      = on ? n9_auth_pattern(s, x, y, &c) : 2;
+
+    if (!on)
+        c = s->back;
+    for (int k = 0; k < 4; k++) {
+        v[AV_A + k] = (uint32_t) n9_auth_cfix(col[k], 255.0);
+        v[AV_F + k] = (uint32_t) n9_auth_cfix(spec[k], 255.0);
+    }
+    if (p)
+        n9_auth_pixel(s, x, y, z, v, d, s->ssize & 1, 1, c, (p == 1) && (s->c3d & 0x1000000) && !s->solid, 0);
+}
+
 /* A triangle set up: what its rows need. */
 typedef struct n9_tri_t {
     float      vx[3], vy[3]; /* the vertices */
     float      area;
     int        rect; /* rectangle mode (3D_CNTRL 28) */
     int        minx, maxx, miny, maxy;
+    int        zy; /* the first row, before clipping */
     float      ctr;
     n9_plane_t pz, pc[4], ps[4], pu, pv, pw;
     float      edx[3], edy[3];
     int        etl[3];
     int        need_col, need_spec;
     float      rx0, rx1; /* rectangle mode's x bounds */
+    n9_atri_t  au;       /* authentic rendering */
 } n9_tri_t;
 
 static void
@@ -1150,6 +1754,7 @@ static int
 n9_tri_setup(n9_3d_ctx_t *n9, const n9_3d_t *ps, n9_tri_t *t)
 {
     n9_vtx_t      v[3];
+    n9_vtx_t      raw[3];
     float         area;
     float         tw, th;
 
@@ -1157,6 +1762,8 @@ n9_tri_setup(n9_3d_ctx_t *n9, const n9_3d_t *ps, n9_tri_t *t)
     n9_3d_vtx(n9, 9, &v[1]);
     n9_3d_vtx(n9, 17, &v[2]);
     n9_3d_log_state(n9, ps, v);
+    if (ps->auth)
+        memcpy(raw, v, sizeof(raw));
     n9_3d_colours(ps, v, 3);
 
     area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
@@ -1219,6 +1826,7 @@ n9_tri_setup(n9_3d_ctx_t *n9, const n9_3d_t *ps, n9_tri_t *t)
         t->miny = (int) ceilf(fminy - t->ctr);
         t->maxy = (int) ceilf(fmaxy - t->ctr) - 1;
     }
+    t->zy = t->miny;
     if (t->minx < 0) t->minx = 0;
     if (t->miny < 0) t->miny = 0;
     if (t->maxx > 4095) t->maxx = 4095;
@@ -1244,7 +1852,61 @@ n9_tri_setup(n9_3d_ctx_t *n9, const n9_3d_t *ps, n9_tri_t *t)
     t->need_spec = (ps->c3d & 0x2000000) || ((ps->c3d & 0x8000000) && !(ps->tc & 0x08));
     t->rx0       = fminf(v[0].x, v[1].x);
     t->rx1       = fmaxf(v[0].x, v[1].x);
+    if (ps->auth)
+        n9_auth_setup(ps, &t->au, raw);
     return 1;
+}
+
+/* The first and last pixel of row y that are inside, before any clipping
+   (the frame's left edge included); 0 for none. */
+static int
+n9_tri_ends(const n9_tri_t *t, int y, int *pxs, int *pxe)
+{
+    double py = (double) y + t->ctr;
+    double l = -1.0e9, r = 1.0e9;
+    int    lin = 1, rin = 0;
+
+    if (t->rect) {
+        l = t->rx0;
+        r = t->rx1;
+        if ((py < t->vy[0]) || (py >= t->vy[2]))
+            return 0;
+    } else {
+        double sg = (t->area < 0.0f) ? -1.0 : 1.0;
+
+        for (int e = 0; e < 3; e++) {
+            double d = -(double) t->edy[e] * sg;
+            double c = ((double) t->edx[e] * (py - t->vy[e]) + (double) t->edy[e] * t->vx[e]) * sg;
+
+            if (d > 0.0) {
+                double x = -c / d;
+
+                if ((x > l) || ((x == l) && !t->etl[e])) {
+                    l   = x;
+                    lin = t->etl[e];
+                }
+            } else if (d < 0.0) {
+                double x = -c / d;
+
+                if ((x < r) || ((x == r) && !t->etl[e])) {
+                    r   = x;
+                    rin = t->etl[e];
+                }
+            } else if ((c < 0.0) || ((c == 0.0) && !t->etl[e]))
+                return 0;
+        }
+    }
+    l -= t->ctr;
+    r -= t->ctr;
+    if ((r < l) || (l < -1.0e6) || (r > 1.0e6))
+        return 0;
+    *pxs = (int) ceil(l);
+    if (((double) *pxs == l) && !lin)
+        (*pxs)++;
+    *pxe = (int) floor(r);
+    if (((double) *pxe == r) && !rin)
+        (*pxe)--;
+    return *pxe >= *pxs;
 }
 
 /* Row y's pixels to test, [*xl, *xr]: the span the edges allow, a pixel of
@@ -1256,6 +1918,18 @@ n9_tri_span(const n9_tri_t *t, int y, int *pxl, int *pxr)
     int   xl = t->minx;
     int   xr = t->maxx;
 
+    if (t->au.on) { /* exact, from the ends */
+        int xs, xe;
+
+        if (!n9_tri_ends(t, y, &xs, &xe)) {
+            *pxl = 0;
+            *pxr = -1;
+            return;
+        }
+        *pxl = (xs > xl) ? xs : xl;
+        *pxr = (xe < xr) ? xe : xr;
+        return;
+    }
     if (!t->rect) {
         float sg = (t->area < 0.0f) ? -1.0f : 1.0f;
 
@@ -1286,6 +1960,99 @@ n9_tri_span(const n9_tri_t *t, int y, int *pxl, int *pxr)
     *pxr = xr;
 }
 
+/* Whether the clip rectangle takes any pixel of the triangle (known here, as
+   the pixels may be drawn later). */
+static int
+n9_tri_clipped(const n9_3d_t *s, const n9_tri_t *t)
+{
+    if (s->clp < 2)
+        return 0;
+    if ((s->clp == 2) && (t->minx >= s->tlx) && (t->maxx <= s->brx) && (t->miny >= s->tly) && (t->maxy <= s->bry))
+        return 0;
+    for (int y = t->miny; y <= t->maxy; y++) {
+        const int in = (y >= s->tly) && (y <= s->bry);
+        int       xs, xe;
+
+        if (!n9_tri_ends(t, y, &xs, &xe))
+            continue;
+        if (s->clp == 2) {
+            if (!in || (xs < s->tlx) || (xe > s->brx))
+                return 1;
+        } else if (in && (xs <= s->brx) && (xe >= s->tlx) && (s->tlx <= s->brx))
+            return 1;
+    }
+    return 0;
+}
+
+/* Series 3, 32-bit Z: CP25 + n, a signed 32.12 number in two words. */
+static int64_t
+n9_3d_z64(n9_3d_ctx_t *n9, int n)
+{
+    uint64_t lo = n9_dreg(n9, DE_CP25 + n * 4);
+    uint64_t hi = n9_dreg(n9, DE_CP25 + (n + 1) * 4) & 0xfff;
+
+    return ((int64_t) ((hi << 52) | (lo << 20))) >> 20;
+}
+
+/* Authentic rendering: row y's values at pixel x */
+static void
+n9_auth_span(const n9_tri_t *t, int y, int x, n9_aspan_t *o)
+{
+    const n9_atri_t *a = &t->au;
+    int              xs;
+
+    if (!n9_tri_ends(t, y, &xs, &o->xe))
+        o->xe = x;
+    if (a->rect) {
+        static const double one[3] = { 65536.0, 32768.0, 32768.0 };
+
+        for (int k = 0; k < 3; k++)
+            o->v[k] = n9_auth_d2u(floor((a->a[k] * x + a->b[k] * y + a->c[k]) * one[k]));
+    } else {
+        /* The steps down the edge, some of them with the pixel more. */
+        const int64_t rows = y - a->ey;
+        const int64_t ex   = (int64_t) ceil(a->x0 + a->slope * ((double) y - a->y0));
+        const int64_t more = ex - a->ex - a->n * rows;
+
+        for (int k = 0; k < 3; k++)
+            o->v[k] = a->ev[k] + a->step[0][k] * (uint32_t) (rows - more) + a->step[1][k] * (uint32_t) more +
+                      a->d[k] * (uint32_t) (x - ex);
+    }
+    for (int k = AV_A; k < NAV; k++)
+        o->v[k] = (uint32_t) n9_auth_cfix(a->a[k] * x + a->b[k] * y + a->c[k], 1000.0);
+}
+
+/* Its pixels xl..xr, all of them inside */
+static void
+n9_auth_row(n9_3d_t *s, const n9_tri_t *t, int y, int xl, int xr)
+{
+    n9_aspan_t sp;
+    int        xs = xl, xe;
+    int64_t    zrow = 0, zdx = 0;
+
+    if (xl > xr)
+        return;
+    n9_auth_span(t, y, xl, &sp);
+    if (s->z32) {
+        if (!n9_tri_ends(t, y, &xs, &xe))
+            return;
+        zrow = n9_3d_z64(s->n9, 0) + n9_3d_z64(s->n9, 4) * (y - t->zy);
+        zdx  = n9_3d_z64(s->n9, 2);
+    }
+    for (int x = xl; x <= xr; x++) {
+        uint32_t  c = s->fore;
+        const int p = n9_auth_pattern(s, x, y, &c);
+
+        if (s->z32)
+            s->z64 = zrow + zdx * (x - xs);
+        if (p)
+            n9_auth_pixel(s, x, y, n9_pl(&t->pz, (float) x, (float) y), sp.v, t->au.d, t->au.narrow, x == sp.xe, c,
+                          (p == 1) && (s->c3d & 0x1000000) && !s->solid, (p == 1) && s->tex.on);
+        for (int k = 0; k < NAV; k++)
+            sp.v[k] += t->au.d[k];
+    }
+}
+
 /* Shades row y's pixels xl..xr that are inside. */
 static void
 n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int xr)
@@ -1293,9 +2060,23 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
     n9_3d_t *const s = ps;
     float          py = (float) y + t->ctr;
     float          erow[3];
+    int64_t        zrow = 0, zdx = 0; /* 32-bit Z: the row's first pixel (zx), the step */
+    int            zx   = 0;
 
+    if (s->auth) {
+        n9_auth_row(s, t, y, xl, xr);
+        return;
+    }
     for (int e = 0; e < 3; e++)
         erow[e] = t->edx[e] * (py - t->vy[e]);
+    if (s->z32) {
+        int xe;
+
+        if (!n9_tri_ends(t, y, &zx, &xe))
+            return;
+        zrow = n9_3d_z64(n9, 0) + n9_3d_z64(n9, 4) * (y - t->zy);
+        zdx  = n9_3d_z64(n9, 2);
+    }
 
     for (int x = xl; x <= xr; x++) {
         float px = (float) x + t->ctr;
@@ -1321,6 +2102,8 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
         }
         if (!inside)
             continue;
+        if (s->z32)
+            s->z64 = zrow + zdx * (x - zx);
 
         /* Only what the pixel uses: no colour planes under SOLID, no
            specular/fog planes when neither is on. */
@@ -1358,7 +2141,12 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
                 float sc  = s->uvs ? 1.0f : 1.0f;
 
                 lod = n9_3d_lod(s, (u1 - u) * sc, (v1 - vv) * sc, (u2 - u) * sc, (v2 - vv) * sc, &frac);
-                if (s->tc & 0x08) {
+                if (s->fade) {
+                    /* Series 3: the bit alone is the second pass, which adds
+                       the next level. */
+                    if (lod < (s->tex.lods - 1))
+                        lod++;
+                } else if ((s->tc & 0x08) && (n9->type != N9_T2R)) {
                     /* Mipmap linear: pass 1 the nearer level weighted (1 - f),
                        pass 2 the next weighted f (added by the blender). */
                     if (s->tc & 0x400) {
@@ -1381,6 +2169,42 @@ n9_tri_row(n9_3d_ctx_t *n9, n9_3d_t *ps, const n9_tri_t *t, int y, int xl, int x
 static void n9_3d_batch_add(n9_3d_ctx_t *n9, const n9_3d_t *s, const n9_tri_t *t);
 static int  n9_3d_batch_takes(n9_3d_ctx_t *n9, const n9_3d_t *s, const n9_tri_t *t);
 
+/* A triangle's time on a Series 3 card, in us, as measured for 86Box PR 10505:
+   by its rows and pixels inside the clip rectangle, hidden ones too. The
+   texture is not read where the depth test is "never". */
+static double
+n9_tri_us(const n9_3d_t *s, const n9_tri_t *t)
+{
+    const int    zen    = s->c3d & 1;
+    const int    tex    = (s->tc & 1) && (!zen || (s->c3d & 0xe0));
+    const double row    = tex ? 0.635 : (zen ? (0.219 + 0.077) : 0.219);
+    const double px     = tex ? (((s->dsize == 2) && (s->ac & 0x400)) ? (0.0355 + 0.004) : 0.0355) : 0.03125;
+    int          rows   = 0;
+    int          pixels = 0;
+
+    for (int y = t->miny; y <= t->maxy; y++) {
+        int xs, xe;
+
+        if (((s->clp == 2) && ((y < s->tly) || (y > s->bry))) || !n9_tri_ends(t, y, &xs, &xe))
+            continue;
+        if (xs < t->minx)
+            xs = t->minx;
+        if (xe > t->maxx)
+            xe = t->maxx;
+        if (s->clp == 2) {
+            if (xs < s->tlx)
+                xs = s->tlx;
+            if (xe > s->brx)
+                xe = s->brx;
+        }
+        if (xe < xs)
+            continue;
+        rows++;
+        pixels += xe - xs + 1;
+    }
+    return rows * row + pixels * px;
+}
+
 static void
 n9_trian3d(n9_3d_ctx_t *n9)
 {
@@ -1390,8 +2214,14 @@ n9_trian3d(n9_3d_ctx_t *n9)
     if (n9->b)
         memset(&s, 0, sizeof(s)); /* compared whole when batched */
     n9_3d_init(n9, &s);
+    if (n9->timing)
+        n9->us += 1.0; /* any triangle */
     if (!n9_tri_setup(n9, &s, &t))
         return;
+    if (n9->timing)
+        n9->us += n9_tri_us(&s, &t);
+    if (n9_tri_clipped(&s, &t))
+        n9->clipped = 1;
     if (n9->b && n9_3d_batch_takes(n9, &s, &t)) {
         n9_3d_batch_add(n9, &s, &t);
         return;
@@ -1402,6 +2232,46 @@ n9_trian3d(n9_3d_ctx_t *n9)
         n9_tri_span(&t, y, &xl, &xr);
         n9_tri_row(n9, &s, &t, y, xl, xr);
     }
+}
+
+/* The Series 3 takes over the pattern and its settings only here: without PRST a
+   line goes on with the ones before, wherever they stopped (measured on a card
+   for 86Box PR 10505). */
+void
+n9_3d_line_pattern_reset(n9_3d_ctx_t *c)
+{
+    c->pat_ptr  = 0;
+    c->s3_lpat  = n9_dreg(c, DE_LPAT);
+    c->s3_pctrl = n9_dreg(c, DE_PCTRL);
+    c->s3_pos   = (c->s3_pctrl >> 8) & 0x1f;
+    c->s3_rep   = (c->s3_pctrl >> 13) & 7;
+}
+
+int
+n9_3d_line_pattern_bit(n9_3d_ctx_t *c)
+{
+    uint32_t pctrl = n9_dreg(c, DE_PCTRL);
+    int      plen  = pctrl & 0x1f;
+    int      pscl  = ((pctrl >> 5) & 7) + 1;
+    int      sptr  = (pctrl >> 8) & 0x1f;
+    int      bit;
+
+    if (c->type == N9_T2R) {
+        bit = (c->s3_lpat >> c->s3_pos) & 1;
+        if (c->s3_rep == (int) ((c->s3_pctrl >> 5) & 7)) {
+            c->s3_rep = 0;
+            c->s3_pos = (c->s3_pos + 1) & 0x1f;
+            if (c->s3_pos == (int) (c->s3_pctrl & 0x1f))
+                c->s3_pos = 0;
+        } else
+            c->s3_rep = (c->s3_rep + 1) & 7;
+        return bit;
+    }
+    if (!plen)
+        plen = 32;
+    bit = ((c->pat_ptr / pscl) + sptr) % plen;
+    c->pat_ptr++;
+    return (n9_dreg(c, DE_LPAT) >> bit) & 1;
 }
 
 static void
@@ -1421,8 +2291,22 @@ n9_line3d(n9_3d_ctx_t *n9)
         n9_log("N9: LINE_3D c3d %08X (%.2f,%.2f,%.4f,%08X) (%.2f,%.2f,%.4f,%08X)\n", s.c3d,
                a.x, a.y, a.z, n9_dreg(n9, DE_CP0 + 13 * 4), b.x, b.y, b.z, n9_dreg(n9, DE_CP0 + 21 * 4));
 
-    n9_3d_colours(&s, &a, 1);
-    n9_3d_colours(&s, &b, 1);
+    if (!s.auth) { /* else as the source format has them */
+        n9_3d_colours(&s, &a, 1);
+        n9_3d_colours(&s, &b, 1);
+    }
+    if (n9->type == N9_T2R) {
+        /* Drawn from the top down, which shows in the pattern. */
+        if (b.y < a.y) {
+            n9_vtx_t c = a;
+
+            a = b;
+            b = c;
+        }
+        if (n9_dreg(n9, DE_CMD_PAT) & 8)
+            n9_3d_line_pattern_reset(n9);
+        s.z64  = n9_3d_z64(n9, 0);
+    }
     dx = b.x - a.x;
     dy = b.y - a.y;
     n  = (int) ceilf(fmaxf(fabsf(dx), fabsf(dy)));
@@ -1431,14 +2315,25 @@ n9_line3d(n9_3d_ctx_t *n9)
     for (int i = 0; i <= n; i++) {
         float t = n ? ((float) i / (float) n) : 0.0f;
         float col[4], spec[4];
+        int   on = 1; /* the line pattern: a 0 bit is BACK, or nothing (TRNSP) */
 
         if ((i == n) && n && (n9_dreg(n9, DE_CMD_PAT) & 4))
             break; /* no last pixel */
+        if ((n9->type == N9_T2R) && !s.solid)
+            on = n9_3d_line_pattern_bit(n9);
         for (int k = 0; k < 4; k++) {
             col[k]  = a.c[k] + (b.c[k] - a.c[k]) * t;
             spec[k] = a.s[k] + (b.s[k] - a.s[k]) * t;
         }
-        n9_3d_pixel(&s, (int) floorf(a.x + dx * t + 0.5f), (int) floorf(a.y + dy * t + 0.5f), a.z + (b.z - a.z) * t, col, spec, 0, 0, 256);
+        if (s.auth) {
+            if (on || !s.trnsp)
+                n9_auth_line_pixel(&s, (int) floorf(a.x + dx * t + 0.5f), (int) floorf(a.y + dy * t + 0.5f), a.z + (b.z - a.z) * t, col,
+                                   spec, on);
+        } else if (on || !s.trnsp)
+            n9_3d_pixel(&s, (int) floorf(a.x + dx * t + 0.5f), (int) floorf(a.y + dy * t + 0.5f), a.z + (b.z - a.z) * t,
+                        on ? col : NULL, spec, 0, 0, 256);
+        if (s.z32)
+            s.z64 += n9_3d_z64(n9, (fabsf(dx) >= fabsf(dy)) ? 2 : 4);
     }
 }
 
@@ -1562,7 +2457,8 @@ n9_3d_batch_takes(n9_3d_ctx_t *n9, const n9_3d_t *s, const n9_tri_t *t)
 #    include <beige/n9_i128_gpu_spv.h>
 
 #    define N9B_STATES 128
-#    define N9B_TRIS   8192
+#    define N9B_TRI_BITS 13
+#    define N9B_TRIS   (1 << N9B_TRI_BITS)
 #    define N9B_SPANS  (1 << 19)
 #    define N9B_RNG    64
 #    define N9B_ROWS   4096
@@ -1577,12 +2473,13 @@ enum {
     N9FB_ALIGN,    /* a colour or Z buffer not aligned to its pixel size */
     N9FB_PITCH,    /* rows that overlap (a pitch below the width drawn) */
     N9FB_SELF,     /* its colour meets its Z, or its texture its own output */
+    N9FB_Z32,      /* the Series 3's 32-bit Z */
     N9FB_SUBMIT,   /* vkQueueSubmit failed */
     N9FB_COUNT
 };
 static const char *const n9fb_name[N9FB_COUNT] = {
     "area pattern or stipple", "a buffer or texture past the end of the frame buffer", "a buffer not aligned to its pixel size",
-    "rows that overlap (pitch below the width)", "colour meets Z, or the texture is its own output", "vkQueueSubmit failed"
+    "rows that overlap (pitch below the width)", "colour meets Z, or the texture is its own output", "32-bit Z", "vkQueueSubmit failed"
 };
 
 typedef struct n9_rng_t {
@@ -1611,6 +2508,10 @@ typedef struct n9g_state_t {
     int32_t  t_clamp_u, t_clamp_v, t_border_sel, t_near_mag, t_near_min, t_mirror_u, t_mirror_v, t_key_on, t_key_out;
     uint32_t t_key_lo, t_key_hi;
     int32_t  uvs;
+    int32_t  s3, fade;
+    int32_t  auth, ssize;
+    uint32_t amask;
+    int32_t  afogc;
     uint32_t pal[256];
 } n9g_state_t;
 
@@ -1621,10 +2522,12 @@ typedef struct n9g_tri_t {
     int32_t etl[3];
     float   rx0, rx1;
     float   pl[36];
+    int32_t  narrow; /* authentic rendering: n9_atri_t's */
+    uint32_t d[NAV];
 } n9g_tri_t;
 
-_Static_assert(sizeof(n9g_state_t) == (68 + 256) * 4, "n9g_state_t layout");
-_Static_assert(sizeof(n9g_tri_t) == 59 * 4, "n9g_tri_t layout");
+_Static_assert(sizeof(n9g_state_t) == (74 + 256) * 4, "n9g_state_t layout");
+_Static_assert(sizeof(n9g_tri_t) == 71 * 4, "n9g_tri_t layout");
 
 typedef struct n9_3d_batch_t {
     /* gathering */
@@ -1635,6 +2538,8 @@ typedef struct n9_3d_batch_t {
     int        ntri;
     n9_span_t *sp;
     int        nsp;
+    n9_aspan_t *ex; /* authentic rendering: what a span starts with */
+    int        nex;
     n9_rng_t   rng[N9B_RNG];
     int        nrng;
     /* in flight */
@@ -1700,6 +2605,10 @@ n9_tri_ranges(n9_3d_ctx_t *c, const n9_3d_t *s, const n9_tri_t *t, n9_rng_t *r, 
     *nr = 0;
     if (s->pat) {
         *why = N9FB_PATTERN;
+        return 0;
+    }
+    if (s->z32) {
+        *why = N9FB_Z32;
         return 0;
     }
     if ((t->minx > t->maxx) || (t->miny > t->maxy))
@@ -1855,7 +2764,7 @@ n9_3d_batch_takes(n9_3d_ctx_t *c, const n9_3d_t *s, const n9_tri_t *t)
             break;
         }
     }
-    if (b->ntri && (((b->nst + 1) > N9B_STATES) || ((b->ntri + 1) > N9B_TRIS) || ((b->nsp + rows) > N9B_SPANS) ||
+    if (b->ntri && (((b->nst + 1) > N9B_STATES) || ((b->ntri + 1) > N9B_TRIS) || ((b->nsp + b->nex * 3 + rows * (s->auth ? 4 : 1)) > N9B_SPANS) ||
                     ((b->nrng + nr) > N9B_RNG)))
         n9_3d_flush(c, 0);
     /* a batch in flight using what the triangle reads or writes: done first
@@ -1891,7 +2800,13 @@ n9_3d_batch_add(n9_3d_ctx_t *c, const n9_3d_t *s, const n9_tri_t *t)
         int xl, xr;
 
         n9_tri_span(t, y, &xl, &xr);
-        if (xl <= xr)
+        if (xl > xr)
+            continue;
+        if (s->auth) {
+            /* its start values' place above the triangle's number */
+            n9_auth_span(t, y, xl, &b->ex[b->nex]);
+            b->sp[b->nsp++] = (n9_span_t) { y, xl, xr, (int32_t) ((uint32_t) ti | ((uint32_t) b->nex++ << N9B_TRI_BITS)) };
+        } else
             b->sp[b->nsp++] = (n9_span_t) { y, xl, xr, ti };
     }
     b->tris++;
@@ -1907,12 +2822,14 @@ n9_batch_cpu(n9_3d_ctx_t *c)
     for (int i = 0; i < b->nsp; i++) {
         const n9_span_t *sp = &b->sp[i];
 
-        n9_tri_row(c, &b->st[b->tri_st[sp->tri]], &b->tri[sp->tri], sp->y, sp->xl, sp->xr);
+        const int        ti = sp->tri & (N9B_TRIS - 1);
+
+        n9_tri_row(c, &b->st[b->tri_st[ti]], &b->tri[ti], sp->y, sp->xl, sp->xr);
     }
 }
 
 static void
-n9_gpu_pack_state(n9g_state_t *o, const n9_3d_t *s)
+n9_gpu_pack_state(n9g_state_t *o, const n9_3d_t *s, int s3)
 {
     memset(o, 0, sizeof(*o));
     o->c3d    = s->c3d;
@@ -1967,6 +2884,12 @@ n9_gpu_pack_state(n9g_state_t *o, const n9_3d_t *s)
     o->t_key_lo     = s->tex.key_lo;
     o->t_key_hi     = s->tex.key_hi;
     o->uvs          = s->uvs;
+    o->s3           = s3;
+    o->fade         = s->fade;
+    o->auth         = s->auth;
+    o->ssize        = s->ssize;
+    o->amask        = s->amask;
+    o->afogc        = s->afogc;
     if (s->tex.on && s->tex.pal)
         memcpy(o->pal, s->tex.palette, sizeof(o->pal));
 }
@@ -1997,6 +2920,8 @@ n9_gpu_pack_tri(n9g_tri_t *o, const n9_tri_t *t, int st)
         o->pl[i * 3 + 1] = p[i]->b;
         o->pl[i * 3 + 2] = p[i]->c;
     }
+    o->narrow = t->au.narrow;
+    memcpy(o->d, t->au.d, sizeof(o->d));
 }
 
 /* The batch in flight done: its bytes back in the frame buffer. */
@@ -2045,12 +2970,12 @@ n9_gpu_submit(n9_3d_ctx_t *c)
     uint32_t         *gr  = (uint32_t *) sl->rech[N9_VK_R_ROWS].map;
     uint8_t          *stage = (uint8_t *) b->vk.b[N9_VK_B_VSTAGE].map;
     VkCommandBuffer   cb  = sl->cb;
-    uint32_t          nrows = 0, at = 0, pc[2];
+    uint32_t          nrows = 0, at = 0, pc[3];
     int               xmax = 0, chunks, nup = 0, ndown = 0;
 
     n9_gpu_wait(c);
     for (int i = 0; i < b->nst; i++)
-        n9_gpu_pack_state(&gs[i], &b->st[i]);
+        n9_gpu_pack_state(&gs[i], &b->st[i], c->type == N9_T2R);
     for (int i = 0; i < b->ntri; i++)
         n9_gpu_pack_tri(&gt[i], &b->tri[i], b->tri_st[i]);
 
@@ -2072,6 +2997,8 @@ n9_gpu_submit(n9_3d_ctx_t *c)
         if ((b->sp[i].xr + 1) > xmax)
             xmax = b->sp[i].xr + 1;
     }
+    if (b->nex)
+        memcpy(&gsp[b->nsp], b->ex, sizeof(n9_aspan_t) * b->nex); /* after the spans */
     chunks = (xmax + 63) / 64;
     if (!nrows || (chunks <= 0))
         return 0;
@@ -2097,7 +3024,7 @@ n9_gpu_submit(n9_3d_ctx_t *c)
         VkBufferCopy             rc[4] = {
             { 0, 0, sizeof(n9g_state_t) * b->nst },
             { 0, 0, sizeof(n9g_tri_t) * b->ntri },
-            { 0, 0, sizeof(n9_span_t) * b->nsp },
+            { 0, 0, sizeof(n9_span_t) * b->nsp + sizeof(n9_aspan_t) * b->nex },
             { 0, 0, sizeof(uint32_t) * 2 * nrows }
         };
 
@@ -2116,6 +3043,7 @@ n9_gpu_submit(n9_3d_ctx_t *c)
         b->vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, b->vk.pipe);
         pc[0] = nrows;
         pc[1] = c->vram_mask;
+        pc[2] = (uint32_t) b->nsp;
         b->vk.vkCmdPushConstants(cb, b->vk.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
         b->vk.vkCmdDispatch(cb, nrows, (uint32_t) chunks, 1);
         n9_vk_barrier(&b->vk, cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -2241,7 +3169,7 @@ n9_3d_flush(n9_3d_ctx_t *c, int wait)
             b->cpu_batches++;
             n9_batch_cpu(c);
         }
-        b->nst = b->ntri = b->nsp = b->nrng = 0;
+        b->nst = b->ntri = b->nsp = b->nex = b->nrng = 0;
     }
     if (wait)
         n9_gpu_wait(c);
@@ -2292,7 +3220,9 @@ n9_3d_gpu_open(n9_3d_ctx_t *c, int gpu, uint8_t **vram, size_t vram_alloc)
     b->tri    = (n9_tri_t *) calloc(N9B_TRIS, sizeof(n9_tri_t));
     b->tri_st = (int *) calloc(N9B_TRIS, sizeof(int));
     b->sp     = (n9_span_t *) calloc(N9B_SPANS, sizeof(n9_span_t));
-    if (b->st && b->tri && b->tri_st && b->sp) {
+    if (c->authentic)
+        b->ex = (n9_aspan_t *) calloc(N9B_SPANS / 4, sizeof(n9_aspan_t));
+    if (b->st && b->tri && b->tri_st && b->sp && (b->ex || !c->authentic)) {
         const n9_vk_desc_t d = {
             .tag        = "N9 GPU",
             .app_name   = "Beige Number Nine Imagine 128",
@@ -2304,7 +3234,7 @@ n9_3d_gpu_open(n9_3d_ctx_t *c, int gpu, uint8_t **vram, size_t vram_alloc)
             .spv_size   = sizeof(n9_gpu_spv),
             .queries    = 0,
             .slots      = 1,
-            .push_size  = 8,
+            .push_size  = 12,
             .vram       = vram,
             .vram_alloc = vram_alloc
         };
@@ -2324,6 +3254,7 @@ n9_3d_gpu_open(n9_3d_ctx_t *c, int gpu, uint8_t **vram, size_t vram_alloc)
     free(b->tri);
     free(b->tri_st);
     free(b->sp);
+    free(b->ex);
     free(b);
     return 0;
 }
@@ -2354,6 +3285,7 @@ n9_3d_gpu_close(n9_3d_ctx_t *c)
     free(b->tri);
     free(b->tri_st);
     free(b->sp);
+    free(b->ex);
     free(b);
 }
 

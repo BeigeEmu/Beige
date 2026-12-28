@@ -168,7 +168,16 @@ rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int f
 }
 void pci_irq(uint8_t slot, uint8_t pin, int irq, int set, uint8_t *state) { (void) slot; (void) pin; (void) irq; *state = set; }
 void pci_add_card(uint8_t type, uint8_t (*r)(int, int, int, void *), void (*w)(int, int, int, uint8_t, void *), void *priv, uint8_t *slot) { (void) type; (void) r; (void) w; (void) priv; *slot = 0; }
-void dma_bm_read(uint32_t a, uint8_t *d, uint32_t n, int t) { (void) a; (void) t; memset(d, 0xff, n); }
+/* Guest memory: 64 KB at GUEST, FFh elsewhere. */
+#define GUEST 0x100000u
+static uint8_t guest[65536];
+void
+dma_bm_read(uint32_t a, uint8_t *d, uint32_t n, int t)
+{
+    (void) t;
+    for (uint32_t i = 0; i < n; i++)
+        d[i] = ((a + i) - GUEST < sizeof(guest)) ? guest[a + i - GUEST] : 0xff;
+}
 void dma_bm_write(uint32_t a, const uint8_t *d, uint32_t n, int t) { (void) a; (void) d; (void) n; (void) t; }
 
 #ifndef MGA_TEST_IMPRESSION
@@ -1524,6 +1533,7 @@ test_regs(void)
             CHECK(0, "CRTCEXT%d reads %02x through the aperture", i, mm_in(REG_CRTCEXT_DATA, 1));
     }
     if (v->type == MGA_G200) {
+        CHECK((mm_in(REG_WBUSY, 4) & 0x0a) == 0, "1E74h: nothing is busy (driver 4.33 waits for it)");
         /* The bits there are: the BIOS refuses its VESA modes if CRTCEXT7 keeps A0h. */
         for (int t = 0; t < 2; t++) {
             use(t ? twin : card0);
@@ -2769,6 +2779,818 @@ test_yuv(void)
 }
 #endif
 
+#ifndef MGA_TEST_IMPRESSION
+/* ---- the G200's triangles (vid_mga_g200_3d.c) ---- */
+
+#define W3D 64 /* the surface's pixels a row, and its rows */
+#define Z3D 0x40000u
+#define T3D 0x60000u
+
+static void
+r3d(uint32_t reg, uint32_t val)
+{
+    mystique_accel_ctrl_write_l(reg, val, card0);
+}
+
+static uint32_t
+fl(float f)
+{
+    uint32_t u;
+
+    memcpy(&u, &f, 4);
+    return u;
+}
+
+/* 32 bits a pixel, 16-bit Z, no Z test, no texture, the long programs' registers */
+static void
+setup_3d(void)
+{
+    memset(sv->vram, 0, 0x80000);
+    r3d(REG_MACCESS, 0x00000002);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TRAP | DWGCTRL_ATYPE_I | (0xc << 16));
+    r3d(REG_PITCH, W3D);
+    r3d(REG_YDSTORG, 0);
+    r3d(REG_DSTORG, 0);
+    r3d(REG_ZORG, Z3D);
+    r3d(REG_CXBNDRY, (W3D - 1) << 16);
+    r3d(REG_YTOP, 0);
+    r3d(REG_YBOT, W3D * (W3D - 1));
+    r3d(REG_PLNWT, 0xffffffff);
+    r3d(REG_FCOL, 0);
+    r3d(REG_ALPHACTRL, 0x01000101);
+    r3d(REG_TEXCTL2, 0);
+    r3d(REG_TEXTRANS, 0x0000ffff);
+    r3d(REG_TEXTRANSHIGH, 0x0000ffff);
+    r3d(REG_TEXFILTER, 0x02000000);
+    r3d(REG_WVRTXSZ, 7);
+    r3d(REG_WFLAG, 0);
+    r3d(0x2d00 + 24 * 4, 0x1c);
+    r3d(0x2d00 + 34 * 4, 0x1c);
+    r3d(0x2d00 + 42 * 4, 0xffff);
+    r3d(0x2d00 + 60 * 4, 0xffff);
+    r3d(REG_WIADDR, 3);
+}
+
+static uint32_t
+px3d(int x, int y)
+{
+    uint32_t p;
+
+    memcpy(&p, &sv->vram[(y * W3D + x) * 4], 4);
+    return p;
+}
+
+static void
+vtx(uint32_t *d, float x, float y, float z, uint32_t color, float u, float vv)
+{
+    d[0] = fl(x);
+    d[1] = fl(y);
+    d[2] = fl(z);
+    d[3] = fl(1.0f);
+    d[4] = color;
+    d[5] = 0xff000000;
+    d[6] = fl(u);
+    d[7] = fl(vv);
+}
+
+/* A rectangle of one colour a corner's row, as two triangles (48 dwords), clockwise. */
+static void
+quad(uint32_t *d, float x0, float y0, float x1, float y1, float z, uint32_t top, uint32_t bottom)
+{
+    vtx(d, x0, y0, z, top, 0, 0);
+    vtx(d + 8, x1, y0, z, top, 1, 0);
+    vtx(d + 16, x1, y1, z, bottom, 1, 1);
+    vtx(d + 24, x0, y0, z, top, 0, 0);
+    vtx(d + 32, x1, y1, z, bottom, 1, 1);
+    vtx(d + 40, x0, y1, z, bottom, 0, 1);
+}
+
+static void
+draw3d(const uint32_t *d, int dwords)
+{
+    mystique_g200_warp_vertices(card0, d, dwords);
+}
+
+/* How many pixels differ from: <in> in [x0, x1) x [y0, y1), <out> elsewhere. */
+static int
+wrong(int x0, int y0, int x1, int y1, uint32_t in_c, uint32_t out_c)
+{
+    int n = 0;
+
+    for (int y = 0; y < W3D; y++) {
+        for (int x = 0; x < W3D; x++)
+            n += (px3d(x, y) & 0xffffff) != (((x >= x0) && (x < x1) && (y >= y0) && (y < y1)) ? in_c : out_c);
+    }
+    return n;
+}
+
+/* Without the alpha a 32-bit pixel holds */
+static uint32_t
+rgb3d(int x, int y)
+{
+    return px3d(x, y) & 0xffffff;
+}
+
+/* The pixels that are not black */
+static int
+lit(void)
+{
+    int n = 0;
+
+    for (int y = 0; y < W3D; y++) {
+        for (int x = 0; x < W3D; x++)
+            n += !!(px3d(x, y) & 0xffffff);
+    }
+    return n;
+}
+
+/* Commands submitted and not completed: STATUS says busy while there are any. */
+static int
+open_blits(void)
+{
+    return card0->blitter_submit_refcount + card0->blitter_submit_dma_refcount - card0->blitter_complete_refcount;
+}
+
+/* A shaded line by register: red 16 a major step and 48 on a diagonal, from 32 */
+static void
+shaded_line(uint32_t op, uint32_t atype)
+{
+    r3d(REG_DWGCTL, op | atype | (0xc << 16));
+    r3d(REG_DR0, 0);
+    r3d(REG_DR2, 0);
+    r3d(REG_DR3, 0);
+    r3d(REG_DR4, 32 << 15);
+    r3d(REG_DR6, 16 << 15);
+    r3d(REG_DR7, 48 << 15);
+    for (uint32_t i = REG_DR8; i <= REG_DR15; i += 4)
+        r3d(i, 0);
+    r3d(REG_XYEND, (12 << 16) | 14);
+    r3d(REG_XYSTRT | 0x100, (10 << 16) | 10);
+}
+
+static void
+test_g200_lines(void)
+{
+    uint32_t d[48];
+    int      open;
+
+    /* 4 across and 2 down: the steps are diagonal, across, diagonal, across. The second two
+       rounds are the engine of the cards before the G200. */
+    for (int round = 0; round < 4; round++) {
+        const int closed = round & 1;
+        const int type   = card0->type;
+
+        setup_3d();
+        if (round & 2)
+            card0->type = MGA_G100;
+        shaded_line(closed ? DWGCTRL_OPCODE_AUTOLINE_CLOSE : DWGCTRL_OPCODE_AUTOLINE_OPEN, DWGCTRL_ATYPE_I);
+        card0->type = type;
+        CHECK(rgb3d(10, 10) == 0x200000, "line, first pixel %08x", rgb3d(10, 10));
+        CHECK(rgb3d(11, 11) == 0x500000, "line, after a diagonal step %08x", rgb3d(11, 11));
+        CHECK(rgb3d(12, 11) == 0x600000, "line, after a step across %08x", rgb3d(12, 11));
+        CHECK(rgb3d(13, 12) == 0x900000, "line, second diagonal %08x", rgb3d(13, 12));
+        CHECK(rgb3d(14, 12) == (closed ? 0xa00000 : 0), "line, last pixel (%d) %08x", closed, rgb3d(14, 12));
+        CHECK(lit() == 4 + closed, "line: %d pixels", lit());
+    }
+
+    /* WARP, plain: pairs of vertices, whole parts, the last pixel left out */
+    setup_3d();
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_AUTOLINE_OPEN | DWGCTRL_ATYPE_I | (0xc << 16));
+    vtx(d, 10.5f, 5.499f, 0, 0xff000000, 0, 0);
+    vtx(d + 8, 26.5f, 5.499f, 0, 0xff80f010, 0, 0);
+    vtx(d + 16, 40.5f, 30.499f, 0, 0xffffffff, 0, 0);
+    vtx(d + 24, 40.5f, 20.499f, 0, 0xffffffff, 0, 0);
+    vtx(d + 32, 50.5f, 50.499f, 0, 0xffffffff, 0, 0); /* of no length */
+    vtx(d + 40, 50.5f, 50.499f, 0, 0xffffffff, 0, 0);
+    open = open_blits();
+    draw3d(d, 13); /* in pieces, as DMA brings them */
+    draw3d(d + 13, 35);
+    CHECK(open_blits() == open, "plain lines leave the engine busy: %d", open_blits() - open);
+    CHECK(rgb3d(11, 5) == 0x080f01, "plain line, second pixel %08x", rgb3d(11, 5));
+    CHECK(rgb3d(25, 5) == 0x78e10f, "plain line, last pixel %08x", rgb3d(25, 5));
+    CHECK(!rgb3d(26, 5), "plain line, its end is drawn");
+    CHECK(rgb3d(40, 30) && rgb3d(40, 21) && !rgb3d(40, 20), "plain line upwards");
+    CHECK(lit() == 25, "plain lines: %d pixels", lit());
+
+    /* with Z, and clipped */
+    setup_3d();
+    memset(&sv->vram[Z3D], 0x40, W3D * W3D * 2);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_AUTOLINE_OPEN | DWGCTRL_ATYPE_ZI | DWGCTRL_ZMODE_ZLT | (0xc << 16));
+    r3d(REG_CXBNDRY, 4 | (60 << 16));
+    vtx(d, 0.5f, 5.499f, 0, 0xffffffff, 0, 0);
+    vtx(d + 8, 64.5f, 5.499f, 1.0f, 0xffffffff, 0, 0);
+    draw3d(d, 16);
+    CHECK(!rgb3d(3, 5) && rgb3d(4, 5) && rgb3d(16, 5) && !rgb3d(17, 5), "Z along a line: %d pixels", lit());
+    CHECK((sv->vram[Z3D + (W3D * 5 + 8) * 2 + 1] == 0x20) && (sv->vram[Z3D + (W3D * 5 + 20) * 2 + 1] == 0x40), "Z of a line in memory");
+
+    /* fog */
+    setup_3d();
+    r3d(REG_MACCESS, 0x04000002);
+    r3d(REG_FOGCOL, 0x0000ff00);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_AUTOLINE_OPEN | DWGCTRL_ATYPE_I | (0xc << 16));
+    vtx(d, 0.5f, 5.499f, 0, 0xffff0000, 0, 0);
+    vtx(d + 8, 16.5f, 5.499f, 0, 0xffff0000, 0, 0);
+    d[5] = d[13] = 0x40000000;
+    draw3d(d, 16);
+    CHECK(rgb3d(3, 5) == 0x40bf00, "fog on a line: %08x", rgb3d(3, 5));
+
+    /* WARP, antialiased: a strip of 3 vertices, then one of 2, blended by alpha. The two
+       pixels side by side always add up to the whole line. */
+    for (int up = 0; up < 2; up++) {
+        const float yb = up ? 0.499f : 16.499f;
+        uint32_t    n  = 0;
+
+        setup_3d();
+        r3d(REG_DWGCTL, DWGCTRL_OPCODE_LINE_OPEN | DWGCTRL_ATYPE_I | (0xc << 16));
+        r3d(REG_WVRTXSZ, 3);
+        r3d(REG_ALPHACTRL, 0x01000154);
+        d[n++] = 3;
+        for (int i = 0; i < 5; i++) {
+            static const float x[5] = { 4, 36, 60, 10, 14 };
+            const float        y[5] = { 8.499f, yb, yb, 40.499f, 56.499f };
+
+            if (i == 3)
+                d[n++] = 2;
+            d[n++] = fl(x[i] + 0.5f);
+            d[n++] = fl(y[i]);
+            d[n++] = 0;
+            d[n++] = 0xffffffff;
+        }
+        open = open_blits();
+        draw3d(d, 6);
+        draw3d(d + 6, (int) n - 6);
+        CHECK(open_blits() == open, "smooth lines leave the engine busy: %d", open_blits() - open);
+        CHECK((rgb3d(4, 8) == 0xffffff) && !rgb3d(4, 9) && !rgb3d(4, 7), "smooth line, start %08x", rgb3d(4, 8));
+        CHECK(rgb3d(8, up ? 7 : 9) == 0xffffff, "smooth line, a whole pixel down %08x", rgb3d(8, up ? 7 : 9));
+        for (int x = 4; x < 36; x++) {
+            int sum = 0;
+
+            for (int y = 0; y < 32; y++)
+                sum += rgb3d(x, y) & 0xff;
+            CHECK((sum >= 253) && (sum <= 257), "smooth line at %d: %d", x, sum);
+        }
+        CHECK((rgb3d(6, 8) & 0xff) >= 126 && (rgb3d(6, 8) & 0xff) <= 129, "smooth line, halfway %08x", rgb3d(6, 8));
+        CHECK(rgb3d(50, (int) yb) == 0xffffff, "smooth strip, second line %08x", rgb3d(50, (int) yb));
+        CHECK(!rgb3d(60, (int) yb) && !rgb3d(20, 30), "strips are joined");
+        CHECK(rgb3d(11, 44) == 0xffffff, "smooth line, steep %08x", rgb3d(11, 44));
+        CHECK(((rgb3d(10, 42) & 0xff) + (rgb3d(11, 42) & 0xff)) / 4 == 63, "steep, halfway %08x %08x", rgb3d(10, 42), rgb3d(11, 42));
+    }
+}
+
+/* The host's thread, started at the third wait. */
+static int late_reads;
+
+static void
+late_reader(int timeout)
+{
+    (void) timeout;
+    if (++late_reads == 3)
+        run_dma(card0);
+}
+
+/* Random registers and triangles: the code for any processor, the one for AVX2 and rows drawn
+   in parts must give the same picture. */
+#define G3_VRAM 0x80000
+
+static uint32_t
+g3_random(void)
+{
+    static uint64_t x = 0x9e3779b97f4a7c15ull;
+
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return (uint32_t) (x >> 16);
+}
+
+static void
+g3_read(uint32_t addr, uint8_t *data, uint32_t len)
+{
+    for (uint32_t i = 0; i < len; i++)
+        data[i] = (uint8_t) (((addr + i) * 2654435761u) >> 21);
+}
+
+static void
+test_g200_3d_same(void)
+{
+    static const int      formats[7] = { 0, 1, 2, 3, 4, 6, 10 };
+    static const int      filters[7] = { 0, 2, 3, 8, 9, 10, 12 };
+    static uint8_t        vram[3][G3_VRAM + 64];
+    static uint8_t        changed[3][G3_VRAM >> 12];
+    static uint8_t        lut[768];
+    static uint8_t        trans[16];
+    static int8_t         d5[256][2][2];
+    static int8_t         d6[256][2][2];
+    static const uint8_t  bias[2][2] = { { 0, 6 }, { 4, 2 } };
+    static g200_3d_t      g[3];
+    static g200_3d_t      part;
+    g200_3d_vertex_t      v[4 * 3];
+    int                   differ[2] = { 0, 0 };
+    int                   drawn     = 0;
+    int                   row0      = 0;
+    int                   row1      = 0;
+
+    for (int i = 0; i < 1024; i++) {
+        const int y = (i >> 9) & 1;
+        const int x = (i >> 8) & 1;
+
+        d5[i & 255][y][x] = (int8_t) MIN(((i & 255) + bias[y][x]) >> 3, 31);
+        d6[i & 255][y][x] = (int8_t) MIN(((i & 255) + (bias[y][x] >> 1)) >> 2, 63);
+    }
+    for (int n = 0; n < 1500; n++) {
+        const uint32_t r    = g3_random();
+        const uint32_t s    = g3_random();
+        const int      door = (r & 7) ? 0 : (int) ((r >> 3) & 15);
+        g200_3d_t     *a    = &g[0];
+
+        for (int i = 0; i < G3_VRAM; i += 4) {
+            const uint32_t w = (i >= 0x20000) && (i < 0x40000) ? 0x60006000u : g3_random();
+
+            memcpy(&vram[0][i], &w, 4);
+        }
+        for (int i = 0; i < 768; i++)
+            lut[i] = (uint8_t) g3_random();
+        for (int i = 0; i < 16; i++)
+            trans[i] = !door || (g3_random() & 1);
+        memset(g, 0, sizeof(g));
+        memset(changed, 0, sizeof(changed));
+        a->vram_mask   = G3_VRAM - 1;
+        a->changed_val = 1;
+        a->dither5     = d5;
+        a->dither6     = d6;
+        a->trans       = trans;
+        a->lut         = lut;
+        a->read        = g3_read;
+        a->dwgctl      = ((r & 0x300) ? 6 : 4) | ((r & 0x400) ? 0x30 : 0x70) | (((r >> 11) & 7) << 8) | (((r & 0xc000) ? 0xc : ((r >> 16) & 15)) << 16) | ((uint32_t) door << 20);
+        a->maccess     = (1 + ((r >> 20) & 1)) | ((r & 0x600000) ? 0 : 8) | ((r & 0x1800000) ? 0 : (1u << 26)) | (((r >> 25) & 3) << 30);
+        a->dither      = (int) (a->maccess >> 30);
+        a->plnwt       = (r & 0x18000000) ? 0xffffffff : g3_random();
+        a->fcol        = g3_random();
+        a->fogcol      = g3_random();
+        a->alphactrl   = (s % 10) | (((s >> 4) % 10) << 4) | (g3_random() & 0x03ff0300) | (((s >> 28) & 3) ? 0 : (1 << 12)) | (((s >> 26) & 3) ? 0 : (((s >> 20) & 7) << 13));
+        a->log2_w      = (int) (g3_random() % 7);
+        a->log2_h      = (int) (g3_random() % 7);
+        a->mask_w      = (1 << a->log2_w) - 1;
+        a->mask_h      = (1 << a->log2_h) - 1;
+        a->texctl      = formats[g3_random() % 7] | (g3_random() & 0xffe000f0) | ((g3_random() & 1) ? 0x10000 * (g3_random() & 3) : (0x100 | (16 << 9)));
+        a->texctl2     = g3_random() & 0x77;
+        a->textrans    = (r & 1) ? 0x0000ffff : (g3_random() & 0x000f000f);
+        a->textranshigh = 0x0000ffff;
+        a->texfilter   = filters[g3_random() % 7] | (filters[g3_random() % 7] << 4) | (g3_random() & 0xfff80000);
+        a->texbordercol = g3_random();
+        for (int i = 0; i < 5; i++)
+            a->texorg[i] = ((g3_random() & 1) ? ((g3_random() & 0xffe0) | 1) : (0x40000 + (g3_random() & 0x1ffe0)));
+        a->pitch   = 96;
+        a->zorg    = 0x20000;
+        a->ytop    = 8 * 96;
+        a->ybot    = 80 * 96;
+        a->cxleft  = 5;
+        a->cxright = 90;
+        a->zscale  = 65536.0 * ((a->maccess & 8) ? 65536.0 : 1.0);
+        a->sample  = (s & 0x80000000) ? 0.5f : 0.0f;
+        for (int i = 0; i < 12; i++) {
+            v[i].x        = (float) (g3_random() % 2000) / 16.0f - 12.0f;
+            v[i].y        = (float) (g3_random() % 2000) / 16.0f - 12.0f;
+            v[i].z        = (float) (g3_random() % 1100) / 1000.0f;
+            v[i].rhw      = 0.05f + (float) (g3_random() % 1000) / 1000.0f;
+            v[i].color    = g3_random();
+            v[i].specular = g3_random();
+            v[i].u        = (float) (g3_random() % 4000) / 500.0f - 2.0f;
+            v[i].v        = (float) (g3_random() % 4000) / 500.0f - 2.0f;
+        }
+        for (int k = 0; k < 3; k++) {
+            if (k) {
+                memcpy(&g[k], a, offsetof(g200_3d_t, ready));
+                memcpy(vram[k], vram[0], G3_VRAM);
+            }
+            g[k].vram    = vram[k];
+            g[k].changed = changed[k];
+        }
+        for (int k = 0; k < 3; k++) {
+            g200_3d_no_avx2 = !k;
+            g200_3d_begin(&g[k]);
+            if (k < 2) {
+                for (int i = 0; i < 4; i++)
+                    g200_3d_triangle(&g[k], &v[i * 3]);
+                continue;
+            }
+            CHECK(g200_3d_area(&g[k], v, 4, &row0, &row1) >= 0, "case %d: the memory overlaps", n);
+            for (int j = 4; j >= 0; j--) {
+                g200_3d_share(&part, &g[k]);
+                part.row0 = row0 + (((row1 - row0) * j) / 5);
+                part.row1 = row0 + (((row1 - row0) * (j + 1)) / 5);
+                for (int i = 0; i < 4; i++)
+                    g200_3d_triangle(&part, &v[i * 3]);
+            }
+        }
+        for (int k = 1; k < 3; k++)
+            differ[k - 1] += (memcmp(vram[0], vram[k], G3_VRAM) != 0) || (memcmp(changed[0], changed[k], sizeof(changed[0])) != 0);
+        drawn += memchr(changed[0], 1, sizeof(changed[0])) != NULL;
+    }
+    CHECK(drawn > 1000, "only %d of 1500 cases draw", drawn);
+    CHECK(!differ[0], "AVX2 draws %d of 1500 cases differently", differ[0]);
+    CHECK(!differ[1], "rows drawn in parts: %d of 1500 cases differ", differ[1]);
+
+    /* Memory that rows read and others write must not be shared: the Z over the colours. */
+    g[0].zorg = g[0].pitch;
+    CHECK(((g[0].dwgctl = 0x00000436) != 0) && (g200_3d_area(&g[0], v, 4, &row0, &row1) < 0), "Z over the colours is shared");
+}
+
+static void
+test_g200_3d(void)
+{
+    static uint8_t keep[W3D * W3D * 4];
+    uint32_t       d[48];
+    int            bad;
+
+    use(card0);
+    BOTH(set_mode(&m640, 8, pitch_units(&m640, 8), 0));
+
+    /* Nothing is drawn before a program is started. */
+    setup_3d();
+    card0->g200.warp_on = 0;
+    quad(d, 8, 8, 40, 40, 0, 0xffffffff, 0xffffffff);
+    draw3d(d, 48);
+    CHECK(wrong(0, 0, 0, 0, 0, 0) == 0, "vertices before a program draw");
+
+    /* Whole coordinates are where pixels are: left and top edges in, right and bottom out. */
+    setup_3d();
+    draw3d(d, 48);
+    CHECK(!wrong(8, 8, 40, 40, 0xffffff, 0), "rectangle: %d pixels wrong", wrong(8, 8, 40, 40, 0xffffff, 0));
+    setup_3d();
+    quad(d, 8.25f, 8.25f, 39.75f, 39.75f, 0, 0xff102030, 0xff102030);
+    draw3d(d, 48);
+    CHECK(!wrong(9, 9, 40, 40, 0x102030, 0), "rectangle at fractions: %d pixels wrong", wrong(9, 9, 40, 40, 0x102030, 0));
+
+    /* WR60 of 7FFFh, as OpenGL has it: pixels are sampled at their centres. Its points are
+       triangles that hold one centre. */
+    setup_3d();
+    r3d(0x2d00 + 60 * 4, 0x7fff);
+    quad(d, 8.25f, 8.5f, 39.75f, 39.5f, 0, 0xff102030, 0xff102030);
+    draw3d(d, 48);
+    CHECK(!wrong(8, 8, 40, 39, 0x102030, 0), "rectangle by centres: %d pixels wrong", wrong(8, 8, 40, 39, 0x102030, 0));
+    vtx(d, 50, 21, 0, 0xffffffff, 0, 0);
+    vtx(d + 8, 50, 20, 0, 0xffffffff, 0, 0);
+    vtx(d + 16, 52, 21, 0, 0xffffffff, 0, 0);
+    memset(sv->vram, 0, 0x4000);
+    draw3d(d, 24);
+    CHECK((rgb3d(50, 20) == 0xffffff) && (lit() == 1), "a point: %08x, %d pixels", px3d(50, 20), lit());
+
+    /* A fan with added colours: every pixel once, none missed on the shared edges. */
+    setup_3d();
+    r3d(REG_ALPHACTRL, 0x01000111);
+    for (int i = 0; i < 16; i++) {
+        static const float ex[17] = { 4, 17.3f, 32.1f, 47, 60, 60, 60, 60, 60, 45, 30.6f, 15.2f, 4, 4, 4, 4, 4 };
+        static const float ey[17] = { 4, 4, 4, 4, 4, 19.7f, 31, 44.4f, 60, 60, 60, 60, 60, 44.9f, 30, 14.1f, 4 };
+
+        vtx(d, 31.37f, 29.81f, 0, 0xff404040, 0, 0);
+        vtx(d + 8, ex[i], ey[i], 0, 0xff404040, 0, 0);
+        vtx(d + 16, ex[i + 1], ey[i + 1], 0, 0xff404040, 0, 0);
+        draw3d(d, 24);
+    }
+    CHECK(!wrong(4, 4, 60, 60, 0x404040, 0), "fan: %d pixels wrong", wrong(4, 4, 60, 60, 0x404040, 0));
+
+    /* Shading, clipping and the plane mask */
+    setup_3d();
+    r3d(REG_CXBNDRY, 10 | (20 << 16));
+    r3d(REG_YTOP, W3D * 4);
+    r3d(REG_YBOT, W3D * 30);
+    r3d(REG_PLNWT, 0x00ff00ff);
+    quad(d, 0, 0, 64, 64, 0, 0xff000000, 0xff404040);
+    draw3d(d, 48);
+    bad = 0;
+    for (int y = 0; y < W3D; y++) {
+        for (int x = 0; x < W3D; x++)
+            bad += px3d(x, y) != (((x >= 10) && (x <= 20) && (y >= 4) && (y <= 30)) ? (uint32_t) (y * 0x010001) : 0);
+    }
+    CHECK(!bad, "shaded, clipped: %d pixels wrong", bad);
+
+    /* Z: ZI with ZLT, 16 and 32 bits; 1.0 is the largest */
+    for (int z32 = 0; z32 < 2; z32++) {
+        setup_3d();
+        memset(&sv->vram[Z3D], 0xff, W3D * W3D * 4);
+        r3d(REG_MACCESS, 0x00000002 | (z32 << 3));
+        r3d(REG_DWGCTL, DWGCTRL_OPCODE_TRAP | DWGCTRL_ATYPE_ZI | DWGCTRL_ZMODE_ZLT | (0xc << 16));
+        quad(d, 0, 0, 64, 64, 1.0f, 0xff111111, 0xff111111);
+        draw3d(d, 48);
+        CHECK(!wrong(0, 0, 0, 0, 0, 0), "a Z of 1.0 is below the farthest (%d)", z32);
+        quad(d, 0, 0, 32, 64, 0.25f, 0xff222222, 0xff222222);
+        draw3d(d, 48);
+        quad(d, 0, 0, 64, 64, 0.5f, 0xff333333, 0xff333333);
+        draw3d(d, 48);
+        CHECK((px3d(31, 5) & 0xffffff) == 0x222222, "the nearer stays: %08x", px3d(31, 5));
+        CHECK((px3d(32, 5) & 0xffffff) == 0x333333, "the farther is seen beside it: %08x", px3d(32, 5));
+        CHECK(sv->vram[Z3D + (z32 ? 3 : 1)] == 0x40, "Z in memory: %02x", sv->vram[Z3D + (z32 ? 3 : 1)]);
+    }
+
+    /* Culling */
+    for (int f = 0; f < 3; f++) {
+        static const uint32_t flag[3] = { 0, 0x0800, 0x10820 };
+
+        for (int ccw = 0; ccw < 2; ccw++) {
+            const int seen = (f == 0) || ((f == 1) && !ccw) || ((f == 2) && ccw);
+
+            setup_3d();
+            r3d(REG_WFLAG, flag[f]);
+            vtx(d, 0, 0, 0, 0xffffffff, 0, 0);
+            vtx(d + (ccw ? 16 : 8), 60, 0, 0, 0xffffffff, 0, 0);
+            vtx(d + (ccw ? 8 : 16), 0, 60, 0, 0xffffffff, 0, 0);
+            draw3d(d, 24);
+            CHECK(!!(px3d(5, 5) & 0xffffff) == seen, "WFLAG %05x, %s", flag[f], ccw ? "counter-clockwise" : "clockwise");
+        }
+    }
+
+    /* Textures: 4 x 4 of 5:6:5, in the frame buffer and in system memory, repeated twice; the
+       two families' registers for its size */
+    for (int m = 0; m < 4; m++) {
+        setup_3d();
+        for (int i = 0; i < 16; i++) {
+            const uint16_t c = (uint16_t) ((i << 11) | (i << 5) | (15 - i));
+
+            memcpy((m & 1) ? &guest[i * 2] : &sv->vram[T3D + i * 2], &c, 2);
+        }
+        r3d(REG_TEXORG, (m & 1) ? (GUEST | 1) : T3D);
+        r3d(REG_TEXCTL, 0x100 | (4 << 9) | 3);
+        r3d(REG_DWGCTL, DWGCTRL_OPCODE_TEXTURE_TRAP | DWGCTRL_ATYPE_I | (0xc << 16));
+        r3d(0x2d00 + ((m & 2) ? 26 : 24) * 4, (3 << 18) | (28 + 2));
+        r3d(0x2d00 + ((m & 2) ? 27 : 34) * 4, (3 << 18) | (28 + 2));
+        if (m & 2)
+            r3d(0x2d00 + 25 * 4, fl(65535.0f));
+        quad(d, 0, 0, 64, 64, 0, 0xffffffff, 0xffffffff);
+        for (int i = 0; i < 6; i++) {
+            d[i * 8 + 6] = fl((d[i * 8] ? 2.0f : 0.0f) + 1.0f / 256);
+            d[i * 8 + 7] = fl((d[i * 8 + 1] ? 2.0f : 0.0f) + 1.0f / 256);
+            /* the same picture, with a perspective division that cancels out */
+            d[i * 8 + 3] = fl(0.125f);
+        }
+        draw3d(d, 48);
+        bad = 0;
+        for (int y = 0; y < W3D; y++) {
+            for (int x = 0; x < W3D; x++) {
+                const int i = ((y >> 3) & 3) * 4 + ((x >> 3) & 3);
+
+                bad += (px3d(x, y) & 0xffffff) != (uint32_t) ((((i << 3) | (i >> 2)) << 16) | (((i << 2) | (i >> 4)) << 8) | (((15 - i) << 3) | ((15 - i) >> 2)));
+            }
+        }
+        CHECK(!bad, "texture (%d): %d pixels wrong", m, bad);
+    }
+
+    /* The raster operation is for shaded pixels, too: exclusive or, and invert */
+    setup_3d();
+    quad(d, 0, 0, 64, 64, 0, 0xff30c050, 0xff30c050);
+    draw3d(d, 48);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TRAP | DWGCTRL_ATYPE_I | (0x6 << 16));
+    quad(d, 0, 0, 32, 64, 0, 0xffff00ff, 0xffff00ff);
+    draw3d(d, 48);
+    CHECK(rgb3d(3, 3) == 0xcfc0af, "exclusive or: %08x", px3d(3, 3));
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TRAP | DWGCTRL_ATYPE_I | (0x5 << 16));
+    draw3d(d, 48);
+    CHECK(rgb3d(3, 3) == 0x303f50, "invert: %08x", px3d(3, 3));
+    CHECK(rgb3d(40, 3) == 0x30c050, "beside them: %08x", px3d(40, 3));
+
+    /* GL_DECAL: the texture over the colour by its alpha, a quarter here */
+    setup_3d();
+    for (int i = 0; i < 16; i++) {
+        const uint32_t c = 0x40ff00ff;
+
+        memcpy(&sv->vram[T3D + i * 4], &c, 4);
+    }
+    r3d(REG_TEXORG, T3D);
+    r3d(REG_TEXCTL, 0x100 | (4 << 9) | 6);
+    r3d(REG_TEXCTL2, 0x35);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TEXTURE_TRAP | DWGCTRL_ATYPE_I | (0xc << 16));
+    r3d(0x2d00 + 24 * 4, (3 << 18) | (28 + 2));
+    r3d(0x2d00 + 34 * 4, (3 << 18) | (28 + 2));
+    quad(d, 0, 0, 64, 64, 0, 0xff00ff00, 0xff00ff00);
+    draw3d(d, 48);
+    CHECK(rgb3d(9, 9) == 0x40bf40, "decal: %08x", px3d(9, 9));
+
+    /* Blending, the alpha test and fog */
+    setup_3d();
+    quad(d, 0, 0, 64, 64, 0, 0xff0000ff, 0xff0000ff);
+    draw3d(d, 48);
+    r3d(REG_ALPHACTRL, 0x01000154);
+    quad(d, 0, 0, 32, 64, 0, 0x80ff0000, 0x80ff0000);
+    draw3d(d, 48);
+    CHECK((px3d(3, 3) & 0xffffff) == 0x80007f, "blended: %08x", px3d(3, 3));
+    r3d(REG_ALPHACTRL, 0x01000101 | (0x80 << 16) | (6 << 13));
+    quad(d, 32, 0, 64, 32, 0, 0x80ffffff, 0x80ffffff);
+    draw3d(d, 48);
+    CHECK((px3d(40, 3) & 0xffffff) == 0x0000ff, "an alpha of 80h is not above 80h: %08x", px3d(40, 3));
+    quad(d, 32, 0, 64, 32, 0, 0x81ffffff, 0x81ffffff);
+    draw3d(d, 48);
+    CHECK((px3d(40, 3) & 0xffffff) == 0xffffff, "81h is: %08x", px3d(40, 3));
+    r3d(REG_ALPHACTRL, 0x01000101);
+    r3d(REG_MACCESS, 0x04000002);
+    r3d(REG_FOGCOL, 0x0000ff00);
+    quad(d, 0, 0, 64, 64, 0, 0xffff0000, 0xffff0000);
+    for (int i = 0; i < 6; i++)
+        d[i * 8 + 5] = 0x40000000;
+    draw3d(d, 48);
+    CHECK((px3d(3, 3) & 0xffffff) == 0x40bf00, "fog: %08x", px3d(3, 3));
+
+    test_g200_lines();
+
+    /* Rubbish coordinates draw nothing and end. */
+    setup_3d();
+    quad(d, 0, 0, 64, 64, 0, 0xffffffff, 0xffffffff);
+    d[0] = 0x7fc00000;
+    d[24] = 0x7f800000;
+    draw3d(d, 48);
+    CHECK(!wrong(0, 0, 0, 0, 0, 0), "not-a-number drew");
+
+    /* The three ways in give the same picture. */
+    for (int route = 0; route < 4; route++) {
+        setup_3d();
+        quad(d, 3.3f, 2.2f, 50.5f, 61.7f, 0, 0xff10f080, 0xffe02040);
+        memcpy(guest, d, sizeof(d));
+        if (route == 0) {
+            card0->dma.pri_state = 0;
+            r3d(REG_OPMODE, DMA_MODE_VERTEX << 2);
+            for (int i = 0; i < 48; i++)
+                mystique_accel_iload_write_l(0, d[i], card0);
+            r3d(REG_OPMODE, 0);
+            memcpy(keep, sv->vram, sizeof(keep));
+            CHECK((px3d(20, 20) & 0xffffff) != 0, "the window draws nothing");
+        } else if (route == 1) {
+            for (uint32_t i = 0; i < 6; i++) {
+                const uint32_t p = GUEST + i * 32;
+
+                memcpy(&guest[0x400 + i * 4], &p, 4);
+            }
+            r3d(REG_SETUPADDRESS, GUEST + 0x400);
+            r3d(REG_SETUPEND, GUEST + 0x400 + 6 * 4);
+        } else {
+            /* a primary list whose one block sets SECADDRESS and SECEND */
+            /* or, as Matrox's OpenGL driver does, SETUPADDRESS and SETUPEND; either way the
+               dword after them is the next block's indexes */
+            const uint32_t list[8] = { (route == 2) ? 0x15159190 : 0x1515b5b4, (route == 2) ? (GUEST | DMA_MODE_VERTEX) : (GUEST + 0x400),
+                                       (route == 2) ? (GUEST + sizeof(d)) : (GUEST + 0x400 + 6 * 4), 0x15151509, 0x12345678, 0, 0, 0 };
+
+            memcpy(&guest[0x800], list, sizeof(list));
+            for (uint32_t i = 0; i < 6; i++) {
+                const uint32_t p = GUEST + i * 32;
+
+                memcpy(&guest[0x400 + i * 4], &p, 4);
+            }
+            card0->dma.primaddress = (GUEST + 0x800) | DMA_MODE_REG;
+            card0->dma.primend     = GUEST + 0x800 + sizeof(list);
+            card0->dma.state       = MGA_DMA_STATE_PRI;
+            card0->dma.pri_state   = 0;
+            card0->endprdmasts_pending = 0;
+            for (int i = 0; (i < 16) && (card0->dma.state != MGA_DMA_STATE_IDLE); i++)
+                run_dma(card0);
+            CHECK(card0->dma.state == MGA_DMA_STATE_IDLE, "the DMA does not end");
+            CHECK(card0->dwgreg.fcol == 0x12345678, "route %d: the block after the list: FCOL %08x", route, card0->dwgreg.fcol);
+        }
+        CHECK(!memcmp(keep, sv->vram, sizeof(keep)), "route %d draws another picture", route);
+    }
+
+    /* A list stopped by new addresses before it ran has ended, too (driver 5.55 waits for it). */
+    card0->status &= ~STATUS_ENDPRDMASTS;
+    card0->endprdmasts_pending = 0;
+    card0->dma.state           = MGA_DMA_STATE_IDLE;
+    mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, GUEST + 32, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_PRI, "PRIMEND starts no list");
+    mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+    atomic_store(&card0->g200.draw_ns, 0); /* what the lists above drew */
+    mystique_softrap_pending_timer(card0);
+    CHECK(card0->status & STATUS_ENDPRDMASTS, "a stopped list never ends");
+
+    /* The end of a list waits until the chip would have drawn it: 4 x 64 x 64 pixels at 100
+       million a second are two ticks of the timer. */
+    setup_3d();
+    quad(d, 0.0f, 0.0f, 128.0f, 128.0f, 0, 0xffffffff, 0xffffffff);
+    for (int i = 0; i < 4; i++)
+        draw3d(d, 48);
+    CHECK((atomic_load(&card0->g200.draw_ns) >= 160000) && (atomic_load(&card0->g200.draw_ns) < 180000), "the chip's time: %d ns",
+          atomic_load(&card0->g200.draw_ns));
+    card0->status &= ~STATUS_ENDPRDMASTS;
+    card0->endprdmasts_pending = 1;
+    mystique_softrap_pending_timer(card0);
+    CHECK(!(card0->status & STATUS_ENDPRDMASTS), "a list ends before it is drawn");
+    mystique_softrap_pending_timer(card0);
+    CHECK(card0->status & STATUS_ENDPRDMASTS, "a list ends too late");
+
+    /* With the speed unlocked it does not wait. */
+    card0->g200.unlocked = 1;
+    atomic_store(&card0->g200.draw_ns, 0);
+    draw3d(d, 48);
+    card0->status &= ~STATUS_ENDPRDMASTS;
+    card0->endprdmasts_pending = 1;
+    mystique_softrap_pending_timer(card0);
+    CHECK(card0->status & STATUS_ENDPRDMASTS, "an unlocked list waits");
+    card0->g200.unlocked = 0;
+
+    /* A list the host's thread is late to read: the guest's reads of PRIMADDRESS wait for it,
+       but only once a millisecond of the guest's time has passed, or 2000 reads. */
+    {
+        void (*pump)(int) = fifo_pump;
+        const uint64_t was = tsc;
+
+        for (int i = 0; i < 5; i++)
+            guest[i] = i ? 0 : 0x15151515; /* the shift register, four times */
+        fifo_pump = late_reader;
+        late_reads = 0;
+        mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, GUEST + 20, card0);
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST, "a new list is waited for at once");
+        CHECK(late_reads == 0, "a new list is waited for at once (%d)", late_reads);
+        tsc += ((TIMER_USEC * 1100) >> 32);
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 20, "a late list is not waited for");
+        CHECK(late_reads == 3, "the wait ends when the list has been read (%d)", late_reads);
+        mystique_softrap_pending_timer(card0);
+
+        /* The same after 2000 reads in no time at all. */
+        late_reads = 0;
+        mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, GUEST + 20, card0);
+        for (int i = 0; i < 1999; i++)
+            mystique_ctrl_read_l(REG_PRIMADDRESS, card0);
+        CHECK(late_reads == 0, "the wait comes after fewer than 2000 reads");
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 20, "2000 reads do not wait for a late list");
+        fifo_pump = pump;
+        tsc       = was;
+        mystique_softrap_pending_timer(card0);
+        mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+        mystique_softrap_pending_timer(card0);
+    }
+
+    /* While a soft trap is pending, PRIMEND with bit 0 set does not restart the list; without
+       bit 0, or once the trap has been cleared, it does. */
+    mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+    card0->status |= STATUS_SOFTRAPEN;
+    mystique_ctrl_write_l(REG_PRIMEND, (GUEST + 32) | 1, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_IDLE, "PRIMEND bit 0 restarts the list at a soft trap");
+    mystique_ctrl_write_l(REG_PRIMEND, GUEST + 32, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_PRI, "PRIMEND without bit 0 does not restart the list");
+    mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST, card0);
+    mystique_ctrl_write_l(REG_ICLEAR, 1, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, (GUEST + 32) | 1, card0);
+    CHECK(card0->dma.state == MGA_DMA_STATE_PRI, "PRIMEND bit 0 starts no list without a soft trap");
+    mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+    mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+    mystique_softrap_pending_timer(card0);
+
+    /* Until a soft trap's interrupt comes, PRIMADDRESS stays at what the chip is drawing. */
+    {
+        /* SETUPADDRESS and SETUPEND, then SOFTRAP */
+        const uint32_t list[5] = { 0x15159190, GUEST | DMA_MODE_VERTEX, GUEST + sizeof(d), 0x15151592, 0x1234 };
+
+        setup_3d();
+        quad(d, 0.0f, 0.0f, 128.0f, 128.0f, 0, 0xffffffff, 0xffffffff);
+        memcpy(guest, d, sizeof(d));
+        memcpy(&guest[0x800], list, sizeof(list));
+        card0->status &= ~STATUS_SOFTRAPEN;
+        atomic_store(&card0->g200.draw_ns, 0);
+        mystique_ctrl_write_l(REG_PRIMADDRESS, GUEST + 0x800, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, GUEST + 0x800 + sizeof(list), card0);
+        for (int i = 0; (i < 16) && (card0->dma.state != MGA_DMA_STATE_IDLE); i++)
+            run_dma(card0);
+        CHECK(card0->softrap_pending == 1, "the list has no soft trap");
+        CHECK(card0->dma.primaddress == GUEST + 0x800 + sizeof(list), "the list was not read");
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 0x80c, "PRIMADDRESS is ahead of the drawing: %08x",
+              mystique_ctrl_read_l(REG_PRIMADDRESS, card0));
+        atomic_store(&card0->g200.draw_ns, 0);
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 0x80c, "PRIMADDRESS is ahead of the interrupt");
+        mystique_softrap_pending_timer(card0);
+        CHECK(card0->status & STATUS_SOFTRAPEN, "the soft trap never comes");
+        CHECK(mystique_ctrl_read_l(REG_PRIMADDRESS, card0) == GUEST + 0x800 + sizeof(list), "PRIMADDRESS stays behind after the interrupt");
+        mystique_ctrl_read_l(REG_STATUS, card0);
+        mystique_ctrl_write_l(REG_ICLEAR, 1, card0);
+        mystique_ctrl_write_l(REG_PRIMADDRESS, 0, card0);
+        mystique_ctrl_write_l(REG_PRIMEND, 0, card0);
+        mystique_softrap_pending_timer(card0);
+    }
+
+    /* The same row from registers: a trapezoid with blending */
+    setup_3d();
+    memset(sv->vram, 0x40, W3D * W3D * 4);
+    r3d(REG_ALPHACTRL, 0x01000111);
+    r3d(REG_DWGCTL, DWGCTRL_OPCODE_TRAP | DWGCTRL_ATYPE_I | (0xc << 16));
+    for (int i = 0; i < 3; i++) {
+        r3d(REG_DR4 + i * 16, 0x20 << 15);
+        r3d(REG_DR6 + i * 16, 0);
+        r3d(REG_DR7 + i * 16, 0);
+    }
+    for (int i = 0; i < 7; i++)
+        r3d(REG_AR0 + i * 4, 0);
+    r3d(REG_SGN, 0);
+    r3d(REG_FXBNDRY, 8 | (24 << 16));
+    r3d(REG_YDSTLEN + 0x100, (10 << 16) | 6);
+    CHECK(!wrong(8, 10, 24, 16, 0x606060, 0x404040), "trapezoid by register: %d pixels wrong", wrong(8, 10, 24, 16, 0x606060, 0x404040));
+
+    r3d(REG_WIADDR, 0);
+    r3d(REG_ALPHACTRL, 1);
+    r3d(REG_MACCESS, 0);
+    memset(guest, 0xff, sizeof(guest));
+    fill_vram();
+}
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -2825,6 +3647,9 @@ main(int argc, char **argv)
             test_irq();
             test_regs();
             fill_vram();
+            if (card0->type == MGA_G200)
+                test_g200_3d();
+                test_g200_3d_same();
             test_vga();
         }
         mystique_close(card0);

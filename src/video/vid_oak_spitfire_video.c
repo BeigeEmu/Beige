@@ -468,8 +468,13 @@ void
 spitfire_video_vblank(spitfire_t *spf)
 {
     /* 64317: ER17h bit 0, the flip latch (see spitfire_ext_read()) */
-    if (spf->chip == SPITFIRE_64317)
+    if (spf->chip == SPITFIRE_64317) {
+        const int flipped = !(spf->regs[0x17] & 0x01);
+
         spf->regs[0x17] |= 0x01;
+        if (flipped)
+            spitfire_3d_flipped(spf);
+    }
 }
 
 static void
