@@ -538,6 +538,7 @@ typedef struct nv4_board_s {
     uint8_t     sgram;        /* SGRAM rather than SDRAM */
     uint8_t     crystal_14m;  /* 14.318 MHz crystal rather than 13.5 MHz */
     uint8_t     ddr;          /* DDR memory (NV10) */
+    uint8_t     tv_pal;       /* TV mode strapped to PAL rather than disabled (NV10) */
 } nv4_board_t;
 
 /* ------------------------------------------------------------------ */

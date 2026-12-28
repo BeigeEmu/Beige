@@ -84,8 +84,16 @@ nv4_straps(const nv4_t *nv4)
        disabled), 9 AGP 4x, 10 sideband and 11 fast writes -- each
        DISABLED when set --, 13:12 the low device id bits, 14 the AGP
        bus, 15 the flat panel interface, 17:16 the framebuffer aperture
-       (01: 128 MB). */
+       (01: 128 MB).
+
+       ELSA's boards strap the TV mode to PAL (2), and their video BIOSes
+       take it as the mark of an ELSA board: with any other value they
+       show a "COMPATIBILITY ERROR" (or "Then you should buy one!") and
+       wait before going on. On a match they write the TV mode they want
+       through OVERWRITE. */
     if (nv4->chip == NV4_CHIP_NV10) {
+        if (nv4->board->tv_pal)
+            straps = (straps & ~(3u << 7)) | (2u << 7);
         straps |= 0x01 | (1u << 16);
         if (nv4->board->crystal_14m)
             straps |= 0x40;
