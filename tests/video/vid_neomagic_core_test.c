@@ -761,6 +761,9 @@ test_depths(void)
             sv->dpms = 0;
             WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
             sv->dpms = dpms;
+            svga_recalctimings(sv);
+            run_frames(2); /* the monitor goes back to sleep, its screen black */
+            vgacore_invalidate(sv);
         }
         run_frames(2);
         snprintf(what, sizeof(what), "640x480 depth %d", depth);
