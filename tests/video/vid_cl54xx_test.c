@@ -371,6 +371,41 @@ hdr(int v)
     out(0x3c6, v);
 }
 
+/* The hidden DAC register at 3C6h: four reads open it. A read of it shuts it again, but not on
+   the 5428, nor on the 5430 to 5446 as long as no other port is used. */
+static void
+test_hdr_reads(void)
+{
+    const int alpine = (id >= CIRRUS_ID_CLGD5430) && (id <= CIRRUS_ID_CLGD5446);
+    const int open   = alpine || (id == CIRRUS_ID_CLGD5428);
+
+    if (id < CIRRUS_ID_CLGD5422)
+        return;
+    hdr(0);
+    out(0x3c6, 0xff);
+    CHECK(in(0x3c6) == 0xff, "the pixel mask");
+    for (int i = 0; i < 4; i++)
+        in(0x3c6);
+    out(0x3c6, 0xc5);
+    CHECK((cl->ramdac.ctrl == 0xc5) == open, "HDR written after five reads: %02x", cl->ramdac.ctrl);
+    in(0x3c8);
+    out(0x3c6, 0xff);
+    hdr(0xe1);
+    CHECK(cl->ramdac.ctrl == 0xe1, "HDR written after four reads: %02x", cl->ramdac.ctrl);
+    for (int i = 0; i < 4; i++)
+        in(0x3c6);
+    CHECK(in(0x3c6) == 0xe1, "HDR read");
+    if (alpine) {
+        in(0x3c4);
+        out(0x3c6, 0xff);
+        CHECK(cl->ramdac.ctrl == 0xe1, "HDR shut by another port: %02x", cl->ramdac.ctrl);
+    }
+    in(0x3c8);
+    out(0x3c6, 0xff);
+    CHECK(in(0x3c6) == 0xff, "the pixel mask again");
+    hdr(0);
+}
+
 static void
 start_card(const card_t *d, int legacy)
 {
@@ -1986,6 +2021,7 @@ main(int argc, char **argv)
         start_card(&cards[i], legacy);
         CHECK(cl->core == !legacy, "which core");
         DAC_PORTS_TEST(out, in, CHECK, 0);
+        test_hdr_reads();
         test_linear();
         test_linear_mmio();
         test_320();
