@@ -20,6 +20,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_tgui9440.c"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static int blits;
 
@@ -586,6 +587,7 @@ test_formats(void)
         hdr(f->dac);
         CHECK(hdr_in() == f->dac, "%s: the DAC command reads back %02x", f->name, hdr_in());
         set_timing(40, 40 * f->bytes, 0);
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         CHECK((c->hdispend == 40) && (c->vdispend == 64) && (c->act_w == 320) && (c->act_h == 64), "%s: %d chars, %dx%d", f->name, c->hdispend, c->act_w, c->act_h);
         CHECK(sv->bpp == f->fmt, "%s: svga bpp %d", f->name, sv->bpp);
@@ -769,6 +771,52 @@ test_clock(void)
             out(0x3db, 0);
         }
     }
+    out(0x3c2, 0x23);
+}
+
+static double
+pixel_clock(void)
+{
+    const vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    return c ? c->dot_clock : (cpuclock * 4294967296.0 / sv->clock);
+}
+
+/* The divider of the 9440 and later is one, in SR0D (new) bits 1-2 and in 3DBh bits 5-6: how the Windows
+   98 driver halves the clock for 320x240 (31.5 kHz, 60 Hz), and how the BIOS's next mode undoes it. */
+static void
+test_divider(void)
+{
+    static const double div[4] = { 1.0, 2.0, 4.0, 1.5 };
+    const double        hz     = 14318180.0 * (0x42 + 8) / (0x13 + 2) / 2.0; /* 25.2 MHz */
+
+    if (tg->type < TGUI_9440)
+        return;
+    gdc(0x0f, 0);
+    gdc(5, 0x40);
+    crtc(0x38, (tg->type >= TGUI_9660) ? 0 : 0x10);
+    out(0x43c8, 0xc2);
+    out(0x43c9, 0x19);
+    out(0x3c2, 0xeb);
+    for (int was = 0; was < 4; was++)
+        for (int k = 0; k < 4; k++) {
+            out(0x3db, 0x03 | (was << 5));
+            CHECK(fabs((pixel_clock() / (hz / div[was])) - 1.0) < 0.0001, "3DBh divides by %.1f: %.0f Hz", div[was], pixel_clock());
+            seq_in(0x0b);
+            CHECK((seq_in(0x0d) & 0x06) == (was << 1), "3DBh %02x: SR0D %02x", 0x03 | (was << 5), seq_in(0x0d));
+
+            /* the driver, on the mode the BIOS has set */
+            seq(0x0d, (seq_in(0x0d) & ~0x06) | 0x30 | (k << 1));
+            CHECK(fabs((pixel_clock() / (hz / div[k])) - 1.0) < 0.0001, "SR0D divides by %.1f: %.0f Hz", div[k], pixel_clock());
+            CHECK(in(0x3db) == (0x03 | (k << 5)), "SR0D %02x: 3DBh %02x", 0x30 | (k << 1), in(0x3db));
+
+            /* the BIOS, setting the next: 3DBh, then SR0D but for bits 1-2 */
+            out(0x3db, in(0x3db) & 0x1f);
+            seq(0x0d, (seq_in(0x0d) & 0xcf) | 0x30);
+            CHECK(fabs((pixel_clock() / hz) - 1.0) < 0.0001, "the BIOS's next mode: %.0f Hz not %.0f", pixel_clock(), hz);
+        }
+    out(0x3db, 0);
+    seq(0x0d, 0);
     out(0x3c2, 0x23);
 }
 
@@ -1464,6 +1512,7 @@ main(int argc, char **argv)
             out(0x43c9, 0x13);
             CHECK((in(0x43c8) == 0x5a) && (in(0x43c9) == 0x13), "43C8h reads %02x%02x", in(0x43c9), in(0x43c8));
             test_old_widths();
+            test_divider();
             test_bios_modes();
             test_320();
         } else {
@@ -1471,6 +1520,7 @@ main(int argc, char **argv)
             test_pixbus();
             test_9400();
             test_clock();
+            test_divider();
             test_bios_modes();
             test_cursor();
             test_320();
