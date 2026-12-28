@@ -18,6 +18,7 @@
 #include <beige/machine.h>
 #include "../../src/video/vid_cl54xx.c"
 #include "vid_dac_ports.h"
+#include "vid_wide_lowres.h"
 
 static monitor_t test_monitor;
 monitor_t       *video_monitor_pending = &test_monitor;
@@ -458,6 +459,11 @@ run_frames(int n)
 {
     vgacore_t *c = (vgacore_t *) sv->vgacore;
 
+    if (!c) { /* the old code: two calls a line */
+        for (int i = 0; i < 2 * sv->vtotal * (n + 1); i++)
+            svga_poll(sv);
+        return;
+    }
     do
         run_lines(1);
     while (c->vc != 0);
@@ -600,6 +606,7 @@ test_formats(void)
         if (!has_mode(m))
             continue;
         set_mode(m->sr7, m->dac, mode_pitch(m), 0);
+        WIDE_LOWRES_TEST(sv, run_frames, CHECK, "320 pixels");
         run_frames(2);
         CHECK((c->hdispend == 40) && (c->htotal == 60) && (c->vdispend == 64) && (c->vtotal == 320),
               "%s: timing %d %d %d %d", m->name, c->hdispend, c->htotal, c->vdispend, c->vtotal);
@@ -871,6 +878,95 @@ test_cursor(void)
     seq(0x12, 0);
     hdr(0);
     run_frames(2);
+}
+
+/* 320 pixels on 400 lines (VESA's and DirectDraw's 320x200) in every format, on both cores: the whole picture at the
+   format's own rate, shown twice as wide, the pointer too; with doubling off as it is. The clock is held against
+   gd54xx_core_clock()'s, which test_clock() checks. */
+static void
+test_320(void)
+{
+    vgacore_t *c = (vgacore_t *) sv->vgacore;
+
+    seq(0x12, 0x02);
+    out(0x3c8, 0);
+    out(0x3c9, 40);
+    out(0x3c9, 50);
+    out(0x3c9, 60);
+    out(0x3c8, 15);
+    out(0x3c9, 10);
+    out(0x3c9, 20);
+    out(0x3c9, 30);
+    out(0x3c2, 0x2f); /* VCLK3 */
+    seq(0x0e, 0x4a);
+    seq(0x1e, 0x2b);
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        const mode_rec_t *m = &modes[i];
+
+        if (!has_mode(m))
+            continue;
+        for (int off = 0; off < 2; off++) {
+            const int      wide = !off;
+            const int      ptr  = id >= CIRRUS_ID_CLGD5420;
+            const int      cx   = 299;
+            const int      cy   = 20;
+            const uint32_t base = sv->vram_max - 0x4000 + (5 << 8);
+            int            bad  = 0;
+            int            w;
+            int            h;
+            double         hz;
+
+            disable_doubling = off;
+            set_mode(m->sr7, m->dac, mode_pitch(m), 0);
+            /* 449 lines, 400 shown, each twice */
+            crtc(0x11, 0);
+            crtc(0x06, 0xbf);
+            crtc(0x07, 0x1f);
+            crtc(0x09, 0x41);
+            crtc(0x10, 0x9c);
+            crtc(0x12, 0x8f);
+            crtc(0x15, 0x96);
+            crtc(0x16, 0xb9);
+            if (ptr) {
+                seq(0x12, 0x01);
+                seq(0x13, 5);
+                out(0x3c4, 0x10 | ((cx & 7) << 5));
+                out(0x3c5, cx >> 3);
+                out(0x3c4, 0x11 | ((cy & 7) << 5));
+                out(0x3c5, cy >> 3);
+            }
+            svga_recalctimings(sv);
+            hz = (cpuclock * 4294967296.0) / sv->clock;
+            if (id != CIRRUS_ID_CLGD5401) /* its four clocks are fixed */
+                CHECK(fabs((hz / gd54xx_core_clock(sv, 3)) - 1.0) < 0.0001, "%s, 320x200: %.0f Hz, not %.0f", m->name, hz, gd54xx_core_clock(sv, 3));
+            if (c)
+                vgacore_invalidate(sv);
+            else if (off) /* only one line of each pair is drawn */
+                continue;
+            else
+                sv->fullchange = sv->monitor->mon_changeframecount = 3;
+            run_frames(3);
+            w = c ? (c->act_w * c->out_rep) : sv->hdisp;
+            h = c ? c->act_h : sv->dispend;
+            CHECK((w == (320 << wide)) && (h == 400), "%s, 320x200, doubling %s: %dx%d", m->name, off ? "off" : "on", w, h);
+            for (int y = 0; y < 400; y++)
+                for (int x = 0; x < (320 << wide); x++) {
+                    const int      px = x >> wide;
+                    const uint32_t at = c ? bmp.line[(c->act_y + y) & 2047][(c->act_x << wide) + x] : bmp.line[(sv->y_add + y) & 2047][sv->x_add + x];
+                    uint32_t       e  = want(m->fmt, (uint32_t) ((y >> 1) * 320 + px) * m->bytes);
+
+                    if (ptr && (px >= cx) && (px < (cx + 32)) && (y >= cy) && (y < (cy + 32)))
+                        e = cursor_want(px - cx, y - cy, e, 32, base);
+                    if (((at & 0xffffff) != e) && !bad++)
+                        CHECK(0, "%s, 320x200, doubling %s, at %d,%d: %06x not %06x", m->name, off ? "off" : "on", x, y, at & 0xffffff, e);
+                }
+            checks++;
+        }
+    }
+    disable_doubling = 0;
+    seq(0x12, 0);
+    hdr(0);
+    out(0x3c2, 0x23);
 }
 
 static void
@@ -1892,6 +1988,7 @@ main(int argc, char **argv)
         DAC_PORTS_TEST(out, in, CHECK, 0);
         test_linear();
         test_linear_mmio();
+        test_320();
         if (cl->core) {
             test_formats();
             test_bytes();
