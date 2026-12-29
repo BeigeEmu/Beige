@@ -414,6 +414,7 @@ typedef struct savage_t {
     int       flip_pending;
     uint32_t *bci_queue;
     uint32_t  bci_q_size, bci_q_head, bci_q_count;
+    uint32_t  bci_dma_left; /* Savage2000: how many of the queue's first dwords are the rest of a command DMA */
 
     /* BCI / memory port interface. */
     uint32_t write_mask;
@@ -2006,6 +2007,10 @@ s3_savage_vblank_start(svga_t *svga)
     dev->vretrace_count++;
     savage_streams_vsync(dev);
     savage2000_flip_taken(dev);
+    if ((dev->chip == SAVAGE_2000) && dev->bci_stall) { /* a flip held behind this one */
+        dev->bci_stall = 0;
+        savage_bci_drain(dev);
+    }
     dev->subsys_stat |= SUBSYS_VSY;
     s3_savage_update_irq(dev);
 
@@ -3619,6 +3624,14 @@ savage_status0(const savage_t *dev)
     return ret;
 }
 
+/* Savage2000: MM48C60, the commands waiting (19:0, in four dwords) and two busy flags (20, 23), 0 when
+   idle. They only ever wait behind a page flip here. */
+static uint32_t
+savage2000_status(const savage_t *dev)
+{
+    return dev->bci_q_count ? (0x00900000 | MIN((dev->bci_q_count + 3) >> 2, 0xfffff)) : 0;
+}
+
 static void
 s3_savage_update_shadow(savage_t *dev)
 {
@@ -3630,7 +3643,7 @@ s3_savage_update_shadow(savage_t *dev)
         addr = dev->s2k_shadow & 0xfffffff0;
         if (!(dev->bci_ctrl & 0x00100000) || !addr)
             return;
-        mem_writel_phys(addr, 0);
+        mem_writel_phys(addr, savage2000_status(dev));
         mem_writel_phys(addr + 4, savage_status2(dev));
         mem_writel_phys(addr + 8, dev->event_tag);
         mem_writel_phys(addr + 12, dev->flip_tag);
@@ -3685,6 +3698,8 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
         /* The alternate status words. The Savage2000's: the overflow buffer's fill (19:0, in four
            dwords) and busy flags (20, 23), all 0 when idle; the scan line; the event tags. */
         case 0x48c60:
+            if (dev->chip == SAVAGE_2000)
+                return savage2000_status(dev);
             return (dev->chip == SAVAGE_4) ? S4_ALT_STATUS0_IDLE : 0;
         case 0x48c64:
             if (dev->chip == SAVAGE_2000)
@@ -8255,18 +8270,74 @@ savage_bci_exec(savage_t *dev, uint32_t val)
     }
 }
 
-/* Savage3D: run queued commands until a wait holds them again. */
+static void savage2000_command_dma(savage_t *dev, uint32_t cmd);
+
+/* Room for n more dwords in the queue. */
+static void
+savage_bci_queue_grow(savage_t *dev, uint32_t n)
+{
+    uint32_t  size = dev->bci_q_size ? dev->bci_q_size : 4096;
+    uint32_t *q;
+
+    if ((dev->bci_q_count + n) <= dev->bci_q_size)
+        return;
+    while (size < (dev->bci_q_count + n))
+        size <<= 1;
+    q = (uint32_t *) malloc(size * sizeof(uint32_t));
+    for (uint32_t i = 0; i < dev->bci_q_count; i++)
+        q[i] = dev->bci_queue[(dev->bci_q_head + i) & (dev->bci_q_size - 1)];
+    free(dev->bci_queue);
+    dev->bci_queue  = q;
+    dev->bci_q_size = size;
+    dev->bci_q_head = 0;
+}
+
+/* Savage2000: whether the next dword is a new start address that has to wait until the display has
+   taken the one before. So it is with three buffers, which S3's Direct3D driver tells the chip by
+   numbering them in bits 29:28 of MM81C4: it leaves this order to the chip, and without it draws in
+   the buffer on the screen. */
+static int
+savage2000_flip_held(savage_t *dev)
+{
+    return (dev->chip == SAVAGE_2000) && (dev->bci.state == BCI_SETREG) && (dev->bci.setreg_index == 0x5070)
+        && (SREG(dev, 0x81c4) & 0x30000000) && dev->pri_dirty && (dev->pri_fb[0] != SREG(dev, 0x81c0));
+}
+
+/* The next dword from the CPU. */
+static void
+savage_bci_next(savage_t *dev, uint32_t val)
+{
+    if (dev->s2k_dma_open) {
+        dev->s2k_dma_open = 0;
+        if (((val >> 27) == 0x15) || ((val >> 27) == 0x1d)) {
+            savage2000_command_dma(dev, val);
+            return;
+        }
+    }
+    savage_bci_exec(dev, val);
+}
+
+/* Run queued commands until a wait (Savage3D) or a page flip (Savage2000) holds them again. */
 static void
 savage_bci_drain(savage_t *dev)
 {
     while (!dev->bci_stall && dev->bci_q_count) {
         uint32_t val = dev->bci_queue[dev->bci_q_head];
 
+        if (savage2000_flip_held(dev)) {
+            dev->bci_stall = 1;
+            break;
+        }
         dev->bci_q_head = (dev->bci_q_head + 1) & (dev->bci_q_size - 1);
         dev->bci_q_count--;
-        savage_bci_exec(dev, val);
+        if (dev->bci_dma_left) {
+            savage_bci_exec(dev, val);
+            if (!--dev->bci_dma_left)
+                dev->s2k_dma_open = (dev->bci.state != BCI_IDLE);
+        } else
+            savage_bci_next(dev, val);
     }
-    if (!dev->bci_q_count && (dev->shadow_ctrl & 1))
+    if (!dev->bci_q_count && ((dev->shadow_ctrl & 1) || (dev->chip == SAVAGE_2000)))
         s3_savage_update_shadow(dev);
 }
 
@@ -8276,39 +8347,31 @@ savage_bci_drain(savage_t *dev)
 static void
 s3_savage_bci_write(savage_t *dev, uint32_t val)
 {
-    if (dev->s2k_dma_open) {
-        dev->s2k_dma_open = 0;
-        if (((val >> 27) == 0x15) || ((val >> 27) == 0x1d)) {
-            savage2000_command_dma(dev, val);
-            return;
-        }
-    }
+    int held = 0;
 
     if (!dev->bci_stall && !dev->bci_q_count) {
-        savage_bci_exec(dev, val);
-        return;
-    }
-
-    if (dev->bci_q_count == dev->bci_q_size) {
-        uint32_t  size = dev->bci_q_size ? (dev->bci_q_size << 1) : 4096;
-        uint32_t *q;
-
-        if (size > (4u << 20)) {
-            dev->bci_stall = 0;
-            savage_bci_drain(dev);
-            savage_bci_exec(dev, val);
+        held = savage2000_flip_held(dev);
+        if (!held) {
+            savage_bci_next(dev, val);
             return;
         }
-        q = (uint32_t *) malloc(size * sizeof(uint32_t));
-        for (uint32_t i = 0; i < dev->bci_q_count; i++)
-            q[i] = dev->bci_queue[(dev->bci_q_head + i) & (dev->bci_q_size - 1)];
-        free(dev->bci_queue);
-        dev->bci_queue  = q;
-        dev->bci_q_size = size;
-        dev->bci_q_head = 0;
+        dev->bci_stall = 1;
     }
+
+    if (dev->bci_q_count >= (4u << 20)) {
+        while (dev->bci_q_count) {
+            dev->bci_stall = 0;
+            dev->pri_fb[0] = SREG(dev, 0x81c0);
+            savage_bci_drain(dev);
+        }
+        savage_bci_next(dev, val);
+        return;
+    }
+    savage_bci_queue_grow(dev, 1);
     dev->bci_queue[(dev->bci_q_head + dev->bci_q_count) & (dev->bci_q_size - 1)] = val;
     dev->bci_q_count++;
+    if (held)
+        s3_savage_update_shadow(dev); /* no longer idle */
 }
 
 /* Savage4 command DMA: the BCI reads the commands from video or system
@@ -8346,11 +8409,26 @@ savage2000_command_dma(savage_t *dev, uint32_t cmd)
     uint32_t   addr = (cmd & 0x07ffff80) << 5;
     uint32_t   n    = ((cmd & 0x7f) + 1) << ((cmd & 0x40000000) ? 10 : 3);
 
-    if (depth)
+    if (depth || dev->bci_dma_left)
         return;
     depth++;
-    for (uint32_t i = 0; i < n; i++)
+    for (uint32_t i = 0; i < n; i++) {
+        if (savage2000_flip_held(dev)) {
+            /* The rest waits, ahead of what is queued already. */
+            n -= i;
+            savage_bci_queue_grow(dev, n);
+            dev->bci_q_head = (dev->bci_q_head - n) & (dev->bci_q_size - 1);
+            for (uint32_t j = 0; j < n; j++)
+                dev->bci_queue[(dev->bci_q_head + j) & (dev->bci_q_size - 1)] = savage_3d_read(dev, 1, addr + ((i + j) << 2), 4);
+            dev->bci_q_count += n;
+            dev->bci_dma_left = n;
+            dev->bci_stall    = 1;
+            depth--;
+            s3_savage_update_shadow(dev);
+            return;
+        }
         savage_bci_exec(dev, savage_3d_read(dev, 1, addr + (i << 2), 4));
+    }
     depth--;
     dev->s2k_dma_open = (dev->bci.state != BCI_IDLE);
 }
@@ -8666,6 +8744,7 @@ s3_savage_reset_regs(savage_t *dev)
     dev->cob_cntl    = 0;
     dev->bci_stall    = 0;
     dev->bci_q_count  = 0;
+    dev->bci_dma_left = 0;
     dev->flip_pending = 0;
     dev->tex_tag     = 0;
     dev->vretrace_count = 0;

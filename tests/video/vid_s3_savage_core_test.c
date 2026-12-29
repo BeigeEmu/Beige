@@ -3381,6 +3381,36 @@ test_savage2000_flip(void)
     s3_savage_bci_write(v, 0xb0600000u);
     CHECK(mm_in(0x48c6c) == 0x12, "a flip's tag after a flip at once: %08x", mm_in(0x48c6c));
     CHECK((mm_in(0x48c68) & 0xffff) == 0x42, "event tag 0 after a flip's tag: %08x", mm_in(0x48c68));
+    /* Three buffers, numbered in 5071h: a start address waits until the one before it is shown, and
+       everything behind it too, from the CPU or in the middle of a command DMA. */
+    for (int dma = 0; dma < 2; dma++) {
+        s3d_reg(0x5071, 0x10096000);
+        s3d_reg(0x5070, 0x0a0000);
+        s3_savage_bci_write(v, 0x98000050u);
+        CHECK(!mm_in(0x48c60) && ((mm_in(0x48c68) & 0xffff) == 0x50), "the first of three buffers waits: %08x", mm_in(0x48c60));
+        if (dma) {
+            uint32_t *p = &pc_ram[0x1000 / 4];
+
+            for (int i = 0; i < 8; i++)
+                p[i] = 0xc0000000u;
+            p[0] = 0x96005070u;
+            p[1] = 0x142000;
+            p[2] = 0x98000051u;
+            s3_savage_bci_write(v, 0xa8000000u | (0x00101000u >> 5));
+        } else {
+            s3d_reg(0x5070, 0x142000);
+            s3_savage_bci_write(v, 0x98000051u);
+        }
+        s3_savage_bci_write(v, 0x99000052u);
+        CHECK((mm_in(0x48c68) & 0xffff) == 0x50, "a tag behind a held flip shows: %08x (%d)", mm_in(0x48c68), dma);
+        CHECK(mm_in(0x48c60) & 0xfffff, "idle behind a held flip (%d)", dma);
+        s3_savage_vblank_start(&v->svga);
+        CHECK(savage_primary_start(v) == 0x0a0000, "the first of three buffers is skipped: %06x (%d)", savage_primary_start(v), dma);
+        CHECK(!mm_in(0x48c60) && (mm_in(0x48c68) == 0x00520051), "after the retrace: %08x, tags %08x (%d)", mm_in(0x48c60), mm_in(0x48c68), dma);
+        s3_savage_vblank_start(&v->svga);
+        CHECK(savage_primary_start(v) == 0x142000, "the second of three buffers: %06x (%d)", savage_primary_start(v), dma);
+    }
+    s3d_reg(0x5071, 0);
     s3d_reg(0x5070, 0);
     s3_savage_bci_write(v, 0xb0600000u);
 }
