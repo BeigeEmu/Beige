@@ -27,6 +27,7 @@
 
 #define HAVE_STDARG_H
 #include <beige/beige.h>
+#include "cpu.h"
 #include <beige/device.h>
 #include <beige/timer.h>
 #include <beige/dma.h>
@@ -237,6 +238,7 @@ typedef struct sonicvibes_t {
     uint8_t       wt_count;
     uint8_t       midi_out;
     uint8_t       reverb_ram;
+    uint8_t       tx_sysex; /* for the log */
     uint8_t       wt_failed;
 } sonicvibes_t;
 
@@ -476,6 +478,10 @@ sv_midi_tx(void *priv, uint8_t val)
 
     if (!sv_midi_tx_ready(dev))
         return;
+    if ((val >= 0xf0) || (dev->tx_sysex && (val < 0x80))) {
+        sv_log("SonicVibes: MIDI %02X\n", val);
+        dev->tx_sysex = (val == 0xf0) || (dev->tx_sysex && (val != 0xf7));
+    }
     if (sv_midi_to_txd(dev))
         midi_tx_write(&dev->mpu->tx, val);
     if (dev->regs[CX_UART] & UART_TO_SYNTH)
@@ -1681,10 +1687,53 @@ sv_bar(const sonicvibes_t *dev, int reg, uint16_t mask)
     return (dev->pci_regs[reg] | (dev->pci_regs[reg + 1] << 8)) & mask;
 }
 
+/* Every access is a cycle on the PCI bus. S3's MIDI driver counts on it: it
+   asks 1,800 times whether the transmitter has room and then drops the byte,
+   which has to last longer than a byte on the wire (320 us). */
+static uint8_t
+sv_bus_read(UNUSED(uint16_t addr), UNUSED(void *priv))
+{
+    cycles -= pci_nonburst_time + pci_burst_time;
+
+    return 0xff;
+}
+
+static void
+sv_bus_write(UNUSED(uint16_t addr), UNUSED(uint8_t val), UNUSED(void *priv))
+{
+    cycles -= pci_nonburst_time;
+}
+
+static void
+sv_bus_wait(sonicvibes_t *dev, int set, uint16_t base, int size)
+{
+    if (!base)
+        return;
+
+    if (set)
+        io_sethandler(base, size, sv_bus_read, NULL, NULL, sv_bus_write, NULL, NULL, dev);
+    else
+        io_removehandler(base, size, sv_bus_read, NULL, NULL, sv_bus_write, NULL, NULL, dev);
+}
+
+static void
+sv_bus_waits(sonicvibes_t *dev, int set)
+{
+    sv_bus_wait(dev, set, dev->sb_base, 16);
+    sv_bus_wait(dev, set, dev->enh_base, 16);
+    sv_bus_wait(dev, set, dev->fm_base, 4);
+    sv_bus_wait(dev, set, dev->midi_base, 2);
+    sv_bus_wait(dev, set, dev->joy_base, 8);
+    sv_bus_wait(dev, set, dev->dma_a.io_base, 16);
+    sv_bus_wait(dev, set, dev->dma_c.io_base, 16);
+}
+
 static void
 sv_unmap(sonicvibes_t *dev)
 {
     sv_dma_t *dmas[2] = { &dev->dma_a, &dev->dma_c };
+
+    sv_bus_waits(dev, 0);
 
     if (dev->sb_base) {
         sb_dsp_setaddr(&dev->sb->dsp, 0);
@@ -1756,6 +1805,8 @@ sv_remap(sonicvibes_t *dev)
             ddma_claim_slave(base, 1);
         }
     }
+
+    sv_bus_waits(dev, 1);
 
     sv_log("SonicVibes: SB %04X enhanced %04X FM %04X MIDI %04X joystick %04X DMA %04X %04X\n",
            dev->sb_base, dev->enh_base, dev->fm_base, dev->midi_base, dev->joy_base,
