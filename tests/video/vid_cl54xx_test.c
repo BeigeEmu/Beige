@@ -168,7 +168,8 @@ const char *device_get_config_bios(const char *name) { (void) name; return ""; }
 uint32_t device_get_bios_local(const device_t *dev, const char *name) { (void) dev; (void) name; abort(); }
 uint64_t device_get_bios_flags(const device_t *dev, const char *name) { (void) dev; (void) name; abort(); }
 static int config_memory;
-int device_get_config_int(const char *name) { return strcmp(name, "memory") ? 0 : config_memory; }
+static int config_revision;
+int device_get_config_int(const char *name) { return !strcmp(name, "memory") ? config_memory : (!strcmp(name, "revision") ? config_revision : 0); }
 void video_clamp_vram(uint64_t flags, int *size) { (void) flags; (void) size; }
 
 int
@@ -259,6 +260,7 @@ typedef struct {
     int         local;
     int         flags;
     int         memory; /* the option: KB, from the 5429 up MB */
+    int         rev_b;  /* the 5446's option */
 } card_t;
 
 static const card_t cards[] = {
@@ -275,6 +277,7 @@ static const card_t cards[] = {
     { "5436", CIRRUS_ID_CLGD5436, DEVICE_PCI, 4 },
     { "5440", CIRRUS_ID_CLGD5440 | 0x400, DEVICE_PCI, 2 },
     { "5446", CIRRUS_ID_CLGD5446, DEVICE_PCI, 4 },
+    { "5446B", CIRRUS_ID_CLGD5446, DEVICE_PCI, 4, 1 },
     { "5480", CIRRUS_ID_CLGD5480, DEVICE_PCI, 4 },
 };
 
@@ -414,6 +417,7 @@ start_card(const card_t *d, int legacy)
     memset(&dev, 0, sizeof(dev));
     card            = d;
     config_memory   = d->memory;
+    config_revision = d->rev_b;
     vga_legacy_core = legacy;
     dev.local       = d->local;
     dev.flags       = d->flags;
@@ -1990,6 +1994,118 @@ test_linear_mmio(void)
     seq(7, 0x01);
 }
 
+/* A blit of 64x4 bytes to 8000h whose data come from the CPU, in GR31's way. */
+static void
+cpu_blit(int gr31)
+{
+    static const uint8_t v[] = { 63, 0, 3, 0, 64, 0, 64, 0, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0, 0x04, 0, 0x0d };
+
+    memset(&sv->vram[0x8000], 0, 0x200);
+    for (unsigned i = 0; i < sizeof(v); i++)
+        if (i != 0x11)
+            gdc(0x20 + i, v[i]);
+    gdc(0x33, 0);
+    gdc(0x31, gr31 | 2);
+}
+
+/* What the 5446's revisions tell apart: the PCI memory they claim, the registers in it, the subsystem
+   numbers, and where a blit takes the CPU's data. */
+static void
+test_revision(void)
+{
+    const int     b    = card->rev_b;
+    const uint8_t sr17 = sv->seqregs[0x17];
+    int           bad  = 0;
+
+    if (id != CIRRUS_ID_CLGD5446)
+        return;
+    out(0x3c2, 0x23); /* bit 1: the memory answers */
+    /* Plain writes, whatever the tests before left. */
+    seq(4, 0x0e);
+    gdc(1, 0);
+    gdc(3, 0);
+    gdc(5, 0x40);
+    gdc(6, 0x05);
+    gdc(8, 0xff);
+    gdc(0x0b, 0);
+    CHECK(cl_pci_read(0, 0x08, 1, cl) == (b ? 0x45 : 0), "revision %02x", cl_pci_read(0, 0x08, 1, cl));
+    for (int i = 0; i < 4; i++)
+        cl_pci_write(0, 0x14 + i, 1, 0xff, cl);
+    CHECK(cl_pci_read(0, 0x14, 1, cl) == 0, "14h: %02x", cl_pci_read(0, 0x14, 1, cl));
+    CHECK(cl_pci_read(0, 0x15, 1, cl) == (b ? 0xf0 : 0), "15h: %02x", cl_pci_read(0, 0x15, 1, cl));
+    CHECK(cl_pci_read(0, 0x17, 1, cl) == (b ? 0xff : 0), "17h: %02x", cl_pci_read(0, 0x17, 1, cl));
+    for (int i = 0; i < 4; i++)
+        cl_pci_write(0, 0x18 + i, 1, 0xff, cl);
+    CHECK(!cl_pci_read(0, 0x18, 1, cl) && !cl_pci_read(0, 0x1b, 1, cl), "18h");
+    cl_pci_write(0, 0x13, 1, 0xff, cl);
+    CHECK(cl_pci_read(0, 0x13, 1, cl) == (b ? 0xfe : 0xff), "13h: %02x", cl_pci_read(0, 0x13, 1, cl));
+    cl_pci_write(0, 0x13, 1, LIN >> 24, cl);
+
+    /* The subsystem numbers: from the ROM, written only with SR17 bit 3. */
+    for (int i = 0; i < 3; i++)
+        cl->bios_rom.rom[0x7ffc + i] = 0x31 + i;
+    cl_pci_load_subsystem(cl);
+    for (int i = 0; i < 4; i++) {
+        cl_pci_write(0, 0x2c + i, 1, 0xa0 + i, cl);
+        CHECK(cl_pci_read(0, 0x2c + i, 1, cl) == ((b && (i < 3)) ? (0x31 + i) : 0), "%02xh: %02x", 0x2c + i, cl_pci_read(0, 0x2c + i, 1, cl));
+    }
+    seq(0x17, sr17 | 0x08);
+    for (int i = 0; i < 4; i++) {
+        cl_pci_write(0, 0x2c + i, 1, 0xa0 + i, cl);
+        CHECK(cl_pci_read(0, 0x2c + i, 1, cl) == (b ? (0xa0 + i) : 0), "%02xh written: %02x", 0x2c + i, cl_pci_read(0, 0x2c + i, 1, cl));
+    }
+    seq(0x17, sr17 & ~0x44);
+
+    /* The registers in 4 KB of memory, whatever SR17 says. */
+    for (int i = 0; i < 4; i++)
+        cl_pci_write(0, 0x14 + i, 1, (LIN - 0x10000000) >> (i * 8), cl);
+    CHECK((find(LIN - 0x10000000) != NULL) == b, "the registers' memory");
+    seq(2, 0x0f);
+    wr(LIN - 0x10000000 + 4, 0x0302, 2);
+    CHECK(sv->seqregs[2] == (b ? 3 : 0x0f), "SR2 through memory: %02x", sv->seqregs[2]);
+    seq(2, 0x0f);
+    cl->blt.bg_col = 0;
+    wr(LIN - 0x10000000 + 0x100, 0x12345678, 4);
+    CHECK(cl->blt.bg_col == (b ? 0x12345678 : 0), "background through memory: %08x", cl->blt.bg_col);
+
+    /* The CPU's data. */
+    seq(7, 0xe1);
+    CHECK((find(LIN + 0x1000000) != NULL) == b, "the second 16 MB");
+    cpu_blit(0);
+    for (int i = 0; i < 64; i++)
+        wr(LIN + 0x100, 0x01010101u * (i + 1), 4);
+    CHECK(!cl->countminusone, "data through the first window");
+    for (int i = 0; i < 256; i++)
+        bad += sv->vram[0x8000 + i] != (i / 4 + 1);
+    CHECK(!bad, "first window: %d wrong", bad);
+    if (b) {
+        /* GR31 bit 6: through the second window, with the first one free for the memory. */
+        bad = 0;
+        cpu_blit(0x40);
+        for (int i = 0; i < 64; i++) {
+            wr(LIN + 0x1000100, 0x01010101u * (i + 1), 4);
+            wr(LIN + 0x20000 + i * 4, 0x02020202u * (i + 1), 4);
+        }
+        CHECK(!cl->countminusone, "data through the second window");
+        for (int i = 0; i < 256; i++)
+            bad += (sv->vram[0x8000 + i] != (i / 4 + 1)) + (sv->vram[0x20000 + i] != ((2 * (i / 4 + 1)) & 0xff));
+        CHECK(!bad, "second window: %d wrong", bad);
+        /* With no blit waiting, dropped. */
+        sv->vram[0x100] = 0x5a;
+        wr(LIN + 0x1000100, 0x77777777, 4);
+        CHECK(sv->vram[0x100] == 0x5a, "written with no blit: %02x", sv->vram[0x100]);
+        /* An expansion there too, and not at BC000h. */
+        cpu_blit(0x40);
+        gdc(0x30, 0x84);
+        CHECK(!find(0xbc000) && find(LIN + 0x1000000) && (find(LIN + 0x1000000)->size == 0x1000000), "an expansion's window");
+    }
+    gdc(0x31, 4);
+    gdc(0x31, 0);
+    gdc(0x30, 0);
+    seq(7, 0x01);
+    seq(0x17, sr17);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2045,6 +2161,7 @@ main(int argc, char **argv)
             test_blitter();
             test_vga();
         }
+        test_revision();
         gd54xx_close(cl);
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);

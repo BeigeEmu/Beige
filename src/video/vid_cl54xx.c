@@ -376,6 +376,7 @@ typedef struct gd54xx_t {
     int companion; /* Beige: the VGA half of another card (gd5424_companion_add()) */
 
     int id;
+    int rev_b; /* Beige: a GD5446 of revision B, the PC 97 one (cl_pci_read()) */
 
     uint8_t pci_slot;
     uint8_t irq_state;
@@ -449,6 +450,8 @@ gd54xx_recalc_banking(gd54xx_t *gd54xx);
 
 static void
 gd543x_recalc_mapping(gd54xx_t *gd54xx);
+static int
+gd54xx_aperture2_enabled(gd54xx_t *gd54xx);
 
 static void
 gd54xx_reset_blit(gd54xx_t *gd54xx);
@@ -2623,6 +2626,14 @@ pc98_wab_window_base(uint8_t window)
     }
 }
 
+/* Beige: the 5480 and revision B of the 5446 claim 32 MB of PCI memory, the second 16 MB for the
+   CPU's data of a blit, and 4 KB more for the VGA and BitBLT registers. */
+static int
+gd54xx_has_32m(const gd54xx_t *gd54xx)
+{
+    return (gd54xx->svga.crtc[0x27] == CIRRUS_ID_CLGD5480) || gd54xx->rev_b;
+}
+
 static void
 gd543x_recalc_mapping(gd54xx_t *gd54xx)
 {
@@ -2728,7 +2739,7 @@ gd543x_recalc_mapping(gd54xx_t *gd54xx)
             gd54xx->linear_mask = size - 1;
         } else if (gd54xx->pci) {
             base = gd54xx->lfb_base;
-            if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+            if (gd54xx_has_32m(gd54xx))
                 size = 32 * 1024 * 1024;
             else if (svga->crtc[0x27] >= CIRRUS_ID_CLGD5436)
                 size = 16 * 1024 * 1024;
@@ -2762,7 +2773,12 @@ gd543x_recalc_mapping(gd54xx_t *gd54xx)
         } else
             mem_mapping_disable(&gd54xx->mmio_mapping);
 
-        if ((svga->crtc[0x27] >= CIRRUS_ID_CLGD5436) &&
+        if (gd54xx->rev_b) {
+            if (gd54xx_aperture2_enabled(gd54xx))
+                mem_mapping_set_addr(&gd54xx->aperture2_mapping, base + 0x1000000, 0x1000000);
+            else
+                mem_mapping_disable(&gd54xx->aperture2_mapping);
+        } else if ((svga->crtc[0x27] >= CIRRUS_ID_CLGD5436) &&
             (gd54xx->blt.status & CIRRUS_BLT_APERTURE2) &&
             ((gd54xx->blt.mode & (CIRRUS_BLTMODE_COLOREXPAND | CIRRUS_BLTMODE_MEMSYSSRC)) ==
              (CIRRUS_BLTMODE_COLOREXPAND | CIRRUS_BLTMODE_MEMSYSSRC))) {
@@ -4187,6 +4203,11 @@ gd54xx_aperture2_enabled(gd54xx_t *gd54xx)
 
     if (svga->crtc[0x27] < CIRRUS_ID_CLGD5436)
         return 0;
+
+    /* Beige: revision B of the 5446 takes the data of every blit from the CPU there, not only of the
+       expanding ones, and what comes with no blit waiting for it is dropped. */
+    if (gd54xx->rev_b)
+        return (gd54xx->blt.status & CIRRUS_BLT_APERTURE2) && !(gd54xx->blt.mode & CIRRUS_BLTMODE_MEMSYSDEST);
 
     if (!(gd54xx->blt.mode & CIRRUS_BLTMODE_COLOREXPAND))
         return 0;
@@ -6596,7 +6617,7 @@ cl_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 break;
             case 0x13:
                 ret = gd54xx->lfb_base >> 24;
-                if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+                if (gd54xx_has_32m(gd54xx))
                     ret &= 0xfe;
                 break;
 
@@ -6604,23 +6625,26 @@ cl_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 ret = 0x00; /*PCI VGA/BitBLT Register Base Address*/
                 break;
             case 0x15:
-                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? ((gd54xx->vgablt_base >> 8) & 0xf0) : 0x00;
+                ret = gd54xx_has_32m(gd54xx) ? ((gd54xx->vgablt_base >> 8) & 0xf0) : 0x00;
                 break;
             case 0x16:
-                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? ((gd54xx->vgablt_base >> 16) & 0xff) : 0x00;
+                ret = gd54xx_has_32m(gd54xx) ? ((gd54xx->vgablt_base >> 16) & 0xff) : 0x00;
                 break;
             case 0x17:
-                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? ((gd54xx->vgablt_base >> 24) & 0xff) : 0x00;
+                ret = gd54xx_has_32m(gd54xx) ? ((gd54xx->vgablt_base >> 24) & 0xff) : 0x00;
                 break;
 
             case 0x2c:
-                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? gd54xx->bios_rom.rom[0x7ffc] : 0x00;
+                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? gd54xx->bios_rom.rom[0x7ffc] : gd54xx->pci_regs[addr];
                 break;
             case 0x2d:
-                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? gd54xx->bios_rom.rom[0x7ffd] : 0x00;
+                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? gd54xx->bios_rom.rom[0x7ffd] : gd54xx->pci_regs[addr];
                 break;
             case 0x2e:
-                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? gd54xx->bios_rom.rom[0x7ffe] : 0x00;
+                ret = (svga->crtc[0x27] == CIRRUS_ID_CLGD5480) ? gd54xx->bios_rom.rom[0x7ffe] : gd54xx->pci_regs[addr];
+                break;
+            case 0x2f:
+                ret = gd54xx->pci_regs[addr];
                 break;
 
             case 0x30:
@@ -6648,6 +6672,14 @@ cl_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
     }
 
     return ret;
+}
+
+/* Beige: revision B of the 5446 takes its subsystem numbers from the ROM at the reset. */
+static void
+cl_pci_load_subsystem(gd54xx_t *gd54xx)
+{
+    if (gd54xx->rev_b && gd54xx->has_bios)
+        memcpy(&gd54xx->pci_regs[0x2c], &gd54xx->bios_rom.rom[0x7ffc], 3);
 }
 
 static void
@@ -6686,7 +6718,7 @@ cl_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *pri
                5480, like 5446 rev. B, has a 32 MB aperture, with the second set used for
                BitBLT transfers.
              */
-            if (svga->crtc[0x27] == CIRRUS_ID_CLGD5480)
+            if (gd54xx_has_32m(gd54xx))
                 val &= 0xfe;
 
             gd54xx->lfb_base = val << 24;
@@ -6696,7 +6728,7 @@ cl_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *pri
         case 0x15:
         case 0x16:
         case 0x17:
-            if (svga->crtc[0x27] != CIRRUS_ID_CLGD5480)
+            if (!gd54xx_has_32m(gd54xx))
                 return;
             byte = (addr & 3) << 3;
             gd54xx->vgablt_base &= ~(0xff << byte);
@@ -6707,6 +6739,15 @@ cl_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void *pri
             if ((gd54xx->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_MEM) &&
                 (gd54xx->vgablt_base != 0x00000000) && (gd54xx->vgablt_base < 0xfff00000))
                 mem_mapping_set_addr(&gd54xx->vgablt_mapping, gd54xx->vgablt_base, 0x1000);
+            break;
+
+        case 0x2c:
+        case 0x2d:
+        case 0x2e:
+        case 0x2f:
+            /* Beige: SR17 bit 3 lets a motherboard's BIOS write its own numbers. */
+            if (gd54xx->rev_b && (svga->seqregs[0x17] & 0x08))
+                gd54xx->pci_regs[addr] = val;
             break;
 
         case 0x30:
@@ -6800,6 +6841,7 @@ gd54xx_reset(void *priv)
         mem_mapping_disable(&gd54xx->bios_rom.mapping);
 
     memset(gd54xx->pci_regs, 0x00, 256);
+    cl_pci_load_subsystem(gd54xx);
 
     mem_mapping_disable(&gd54xx->mmio_mapping);
     mem_mapping_disable(&gd54xx->linear_mapping);
@@ -7130,6 +7172,10 @@ gd54xx_init(const device_t *info)
                 romfn = BIOS_GD5446_STB_PATH;
             else
                 romfn = BIOS_GD5446_PATH;
+            /* Beige: a card that reports revision 45h claims 32 MB: that is revision B. */
+            gd54xx->rev_b = gd54xx->pci && device_get_config_int("revision");
+            if (gd54xx->rev_b)
+                gd54xx->rev = 0x45;
             break;
 
         case CIRRUS_ID_CLGD5480:
@@ -7276,6 +7322,7 @@ gd54xx_init(const device_t *info)
         else
             pci_add_card(PCI_ADD_NORMAL, cl_pci_read, cl_pci_write, gd54xx, &gd54xx->pci_slot);
         mem_mapping_disable(&gd54xx->bios_rom.mapping);
+        cl_pci_load_subsystem(gd54xx);
     }
 
     if (!gd54xx->pc98.present && ((id <= CIRRUS_ID_CLGD5429) || (!gd54xx->pci && !gd54xx->vlb)))
@@ -8676,6 +8723,21 @@ static const device_config_t gd5446_pci_config[] = {
             { .description = "2 MB", .value = 2 },
             { .description = "4 MB", .value = 4 },
             { .description = ""                 }
+        },
+        .bios           = { { 0 } }
+    },
+    { /* Beige */
+        .name           = "revision",
+        .description    = "Chip revision",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "A",         .value = 0 },
+            { .description = "B (PC 97)", .value = 1 },
+            { .description = ""                      }
         },
         .bios           = { { 0 } }
     },
