@@ -137,8 +137,10 @@ enum {
 #define S4_BCI             0x07000000
 #define S4_BCI_SIZE        0x00020000
 
-/* Savage2000: BARs 1-4 are 64 MB each (S3's NT miniport maps them so). */
+/* Savage2000: BARs 1-4 are 64 MB each (S3's NT miniport maps them so). BAR 2 is the first two
+   tiled surfaces, 32 MB each. */
 #define S2K_LFB_SIZE       0x04000000
+#define S2K_APERTURE_SIZE  0x04000000
 
 #define BAR0_SIZE          0x08000000
 #define BAR0_MMIO          0x01000000
@@ -345,6 +347,8 @@ typedef struct savage_t {
         uint32_t cb, cr, cbcr_stride; /* Savage4 4:2:0 planar chroma */
         int      loi;                /* luma-only vertical interpolation */
         int      tiled, tile_bpp, tile_w; /* Savage4: MM81D8 bit 31 */
+        int      sx0, sy0;           /* Savage2000: where the source starts in a tiled surface */
+        int      k[8];               /* Savage2000: the colour matrix, K1-K7 and the offset */
     } ov;
 
     /* MM8504: interrupt status 7:0 (bit 0 vertical sync), enables 14:8;
@@ -375,7 +379,9 @@ typedef struct savage_t {
     uint32_t shadow_ctrl;  /* MM48C0C */
     uint32_t buf_thresh;   /* MM48C10 */
     uint32_t cob;          /* MM48C14 */
-    uint32_t event_tag;    /* tag 0 15:0, the Savage4's tag 1 31:16 */
+    uint32_t event_tag;    /* tag 0 15:0, the Savage4's and Savage2000's tag 1 31:16 */
+    uint32_t s2k_shadow;   /* Savage2000: MM48A30, the shadow status address */
+    uint32_t s2k_regs[0x8000]; /* Savage2000: what the BCI's set-register commands wrote, by register number */
     uint32_t tiled_surf[6];
     uint32_t advfunc_cntl; /* MM850C: bit 15 the MS-1 tile mode (Savage4 apertures) */
     uint32_t regs3d[256];
@@ -603,6 +609,7 @@ static int     savage_io_log; /* "dev iolog N": the next N register accesses thr
 static int     savage_ap_log; /* "dev aplog N": the next N writes through the tiled apertures */
 static void    s3_savage_bci_write(savage_t *dev, uint32_t val);
 static void    savage4_command_dma(savage_t *dev, uint32_t qwords_m1);
+static void    savage2000_command_dma(savage_t *dev, uint32_t cmd);
 static void    savage3d_reg_written(savage_t *dev, int index, uint32_t val);
 static void    savage4_reg_written(savage_t *dev, int index, uint32_t val);
 static inline uint32_t savage_3d_read(savage_t *dev, int sys, uint32_t addr, int bytes);
@@ -651,6 +658,46 @@ savage_tiled_addr(uint32_t base, int tiles_per_row, uint32_t xb, uint32_t y, int
     uint32_t blk   = (((y & ((1 << ths) - 1)) >> 3) << (tws - 3)) + ((px & ((1 << tws) - 1)) >> 3);
 
     return base + (tile << 11) + blk * (bytespp << 6) + savage_block_off(bytespp, px, y) + (xb & (bytespp - 1));
+}
+
+/* The Savage2000's tiles are 4 KB: 128 bytes by 32 lines at every depth. The order inside one is
+   taken to be the other chips' (8x8-pixel blocks of two columns); the 2D engine, the apertures and
+   the display agree whatever it is. */
+static inline uint32_t
+savage2000_tiled_addr(uint32_t base, int tiles_per_row, uint32_t xb, uint32_t y, int bytespp)
+{
+    int      shift = (bytespp == 4) ? 2 : (bytespp - 1);
+    uint32_t px    = xb >> shift;
+    int      tws   = 7 - shift;
+    uint32_t tile  = (y >> 5) * tiles_per_row + (px >> tws);
+    uint32_t blk   = (((y & 31) >> 3) << (tws - 3)) + ((px & ((1 << tws) - 1)) >> 3);
+
+    return base + (tile << 12) + blk * (bytespp << 6) + savage_block_off(bytespp, px, y) + (xb & (bytespp - 1));
+}
+
+/* savage_tiled_addr() in this chip's tiles. */
+static inline uint32_t
+savage_dev_tiled_addr(const savage_t *dev, uint32_t base, int tiles_per_row, uint32_t xb, uint32_t y, int bytespp)
+{
+    if (dev->chip == SAVAGE_2000)
+        return savage2000_tiled_addr(base, tiles_per_row, xb, y, bytespp);
+    return savage_tiled_addr(base, tiles_per_row, xb, y, bytespp);
+}
+
+/* Savage2000 tiled surface registers (MM48C40-48C54): offset in 16-byte units 22:0, width in tiles
+   28:23, the aperture's pitch 30:29 (1 = 1024 pixels, 2 = 2048), 32 bpp 31 (else 16). A surface
+   takes 32 MB of BAR 2. */
+static uint32_t
+savage2000_aperture_addr(savage_t *dev, uint32_t addr)
+{
+    uint32_t surf  = addr >> 25;
+    uint32_t reg   = (surf < 6) ? dev->tiled_surf[surf] : 0;
+    int      tiles = (reg >> 23) & 0x3f;
+    int      shift = 9 + ((reg >> 29) & 3) + ((reg & 0x80000000) ? 2 : 1);
+
+    addr &= 0x1ffffff;
+    return savage2000_tiled_addr((reg & 0x7fffff) << 4, tiles ? tiles : 64, addr & ((1 << shift) - 1), addr >> shift,
+                                 (reg & 0x80000000) ? 4 : 2) & dev->svga.vram_mask;
 }
 
 /* Savage4 tiled surface registers (MM48C40-48C50, apertures 0-4): offset in
@@ -722,6 +769,8 @@ savage_aperture_addr(savage_t *dev, uint32_t addr)
 
     if (dev->chip == SAVAGE_4)
         return savage4_aperture_addr(dev, addr);
+    if (dev->chip == SAVAGE_2000)
+        return savage2000_aperture_addr(dev, addr);
 
     if (!tiles)
         tiles = 1;
@@ -806,16 +855,43 @@ s3_savage_aperture_writel(uint32_t addr, uint32_t val, void *priv)
 /* Display                                                                  */
 /* ------------------------------------------------------------------------ */
 
+/* The primary stream's start and stride come from MM81C0-81C8: CR69 bit 7, on the Savage2000 CR67
+   bit 3. */
 static int
 savage_primary_mmio(savage_t *dev)
 {
+    if (dev->chip == SAVAGE_2000)
+        return !!(dev->svga.crtc[0x67] & 0x08);
     return !!(dev->svga.crtc[0x69] & 0x80);
 }
 
+/* The stride in bytes, the bits of savage_primary_stride(). */
+static uint32_t
+savage_stride_mask(const savage_t *dev)
+{
+    return (dev->chip == SAVAGE_2000) ? 0x3fff : 0x1fff;
+}
+
+/* MM81C8, as the Savage3D and Savage4 have it. The Savage2000's has the width in tiles in 9:4 of a
+   tiled surface (bit 31), and the low 11 bits of the stride in bytes in 14:4 of a linear one: S3's
+   drivers and X.Org write them so for longer lines too, where the CRTC's offset has the rest. */
 static uint32_t
 savage_primary_stride(savage_t *dev)
 {
-    return dev->streams[(0x81c8 - 0x8180) >> 2];
+    uint32_t val = dev->streams[(0x81c8 - 0x8180) >> 2];
+
+    if (dev->chip == SAVAGE_2000) {
+        const uint8_t *cr = dev->svga.crtc;
+        uint32_t       n  = (val >> 4) & 0x7ff;
+        uint32_t       of = (uint32_t) (cr[0x13] | ((cr[0x51] & 0x30) << 4)) << 3;
+
+        if (val & 0x80000000) {
+            n = (n & 0x3f) ? (n & 0x3f) : 64;
+            return 0x80000000 | ((n & 0x3f) << 24) | (n << 7);
+        }
+        return (!n || ((of & 0x7ff) == n)) ? of : n;
+    }
+    return val;
 }
 
 /* The primary stream's start: buffer 0 or 1 (MM81C0/81C4), chosen by MM81C0's
@@ -824,6 +900,8 @@ savage_primary_stride(savage_t *dev)
 static uint32_t
 savage_primary_start(savage_t *dev)
 {
+    if (dev->chip == SAVAGE_2000) /* addresses 25:0; no second buffer is known */
+        return dev->pri_fb[0] & 0x3fffff8;
     if (dev->chip >= SAVAGE_4)
         return dev->pri_fb[(dev->pri_fb[0] & 0x02000000) ? 1 : 0] & 0x1fffff8;
 
@@ -853,7 +931,7 @@ savage_display_tiling(savage_t *dev, uint32_t stride, uint32_t start)
     if (stride & 0x80000000) {
         dev->disp_tiles = (stride >> 24) & 0x3f;
         if (!dev->disp_tiles)
-            dev->disp_tiles = ((stride & 0x1fff) + 0x7f) >> 7;
+            dev->disp_tiles = ((stride & savage_stride_mask(dev)) + 0x7f) >> 7;
         if (!dev->disp_tiles)
             dev->disp_tiles = 1;
         return 1;
@@ -929,7 +1007,7 @@ savage_render_tiled(svga_t *svga, int bytespp)
     svga->lastline_draw = svga->displine;
 
     for (int x = 0; x <= xend; x++) {
-        uint32_t va = savage_tiled_addr(base, tiles, x * bytespp, y, bytespp) & svga->vram_mask;
+        uint32_t va = savage_dev_tiled_addr(dev, base, tiles, x * bytespp, y, bytespp) & svga->vram_mask;
 
         /* Past the tile row's end the next tile row would show; past the
            display width, the padding beyond it. */
@@ -973,7 +1051,7 @@ savage_pri_2x_pixel(svga_t *svga, savage_t *dev, uint32_t base, uint32_t pitch, 
     uint32_t a;
 
     if (dev->pri2x_tiled && ((bpp == 2) || (bpp == 4)))
-        a = savage_tiled_addr(base, dev->disp_tiles, (uint32_t) x * bpp, y, bpp);
+        a = savage_dev_tiled_addr(dev, base, dev->disp_tiles, (uint32_t) x * bpp, y, bpp);
     else
         a = base + (uint32_t) y * pitch + (uint32_t) x * bpp;
     a &= svga->vram_mask;
@@ -1146,7 +1224,8 @@ savage_streams_vsync(savage_t *dev)
     } else
         SWREG(dev, SS_BLEND) = (SWREG(dev, SS_BLEND) & ~0x07000000) | (SREG(dev, SS_BLEND) & 0x07000000);
 
-    if ((dev->chip >= SAVAGE_4) && dev->pri_dirty && (!(svga->crtc[0x66] & 0x10) || dev->erl_pri)) {
+    if ((dev->chip >= SAVAGE_4) && dev->pri_dirty &&
+        ((dev->chip == SAVAGE_2000) || !(svga->crtc[0x66] & 0x10) || dev->erl_pri)) {
         dev->pri_fb[0]  = SREG(dev, 0x81c0);
         dev->pri_fb[1]  = SREG(dev, 0x81c4);
         dev->pri_dirty  = 0;
@@ -1166,6 +1245,101 @@ savage_ss_work_addr(savage_t *dev)
     return SWREG(dev, savage_ss_addr_regs[savage_ss_buffer_index(dev)]);
 }
 
+/* The Savage2000's secondary stream: other registers than the Savage4's at the same addresses, as
+   S3's Windows 2000 driver and X.Org program them. */
+#define S2K_SS_SRC_START 0x818c /* tiled: x 26:16, y 10:0 */
+#define S2K_SS_CONTROL   0x8190 /* format 26:24, U first 27, tiled 4:2:0 28, tiled 29, shrink 2^n 18:16 */
+#define S2K_SS_MATRIX0   0x8198 /* K1 8:0, K2 24:16 */
+#define S2K_SS_MATRIX1   0x819c /* K3, K4 */
+#define S2K_SS_HSCALE    0x81a0 /* source / destination in 16.16; flag 24 when shrinking */
+#define S2K_SS_SRC_SIZE  0x81a8 /* width 27:16, height 11:0 */
+#define S2K_SS_ADDR_Y    0x81d0
+#define S2K_SS_ADDR_CB   0x81d4
+#define S2K_SS_STRIDE    0x81d8 /* bytes 12:0 (tiled: tiles 9:4), chroma's 28:16 */
+#define S2K_SS_MATRIX2   0x81e0 /* K5, K6 */
+#define S2K_SS_MATRIX3   0x81e4 /* K7 8:0, offset 31:16 */
+#define S2K_SS_VSCALE    0x81e8 /* 17:0 as the horizontal one; flag 18 on lines over 2 KB */
+#define S2K_SS_ADDR_CR   0x81ec
+
+static int
+savage_sext9(uint32_t v)
+{
+    return (int) ((v & 0x1ff) ^ 0x100) - 0x100;
+}
+
+static void
+savage2000_overlay_latch(savage_t *dev)
+{
+    uint32_t xy   = SREG(dev, SS_XY);
+    uint32_t wh   = SREG(dev, SS_WH);
+    uint32_t ctrl = SREG(dev, S2K_SS_CONTROL);
+    uint32_t size = SREG(dev, S2K_SS_SRC_SIZE);
+    uint32_t st   = SREG(dev, S2K_SS_STRIDE);
+    uint32_t key  = SREG(dev, SS_CKEY_LOW);
+    uint32_t vs   = SREG(dev, S2K_SS_VSCALE);
+    int      hdm  = (ctrl >> 16) & 7;
+    int      mode = 0;
+
+    memset(&dev->ov, 0, sizeof(dev->ov));
+    if (!(dev->svga.crtc[0x67] & 0x04))
+        return;
+
+    dev->ov.x     = (int) ((xy >> 16) & 0x7ff);
+    dev->ov.y     = (int) (xy & 0x7ff);
+    dev->ov.w     = (int) ((wh >> 16) & 0x7ff);
+    dev->ov.h     = (int) (wh & 0x7ff);
+    dev->ov.src_w = (int) ((size >> 16) & 0xfff);
+    dev->ov.lines = (int) (size & 0xfff);
+    dev->ov.fmt   = (ctrl >> 24) & 7;
+    if ((dev->ov.fmt == 1) && (ctrl & 0x08000000))
+        dev->ov.fmt = 0; /* UYVY, the Savage4's format 0 */
+    dev->ov.hfilter     = 1;
+    dev->ov.vfilter     = !(vs & 0x00040000);
+    dev->ov.hstep       = (SREG(dev, S2K_SS_HSCALE) & 0xffffff) >> 1;
+    dev->ov.vstep       = (vs & 0x3ffff) >> 1;
+    dev->ov.base        = SREG(dev, S2K_SS_ADDR_Y) & dev->svga.vram_mask & ~7;
+    dev->ov.cb          = SREG(dev, S2K_SS_ADDR_CB) & dev->svga.vram_mask & ~7;
+    dev->ov.cr          = SREG(dev, S2K_SS_ADDR_CR) & dev->svga.vram_mask & ~7;
+    dev->ov.stride      = st & 0x1fff;
+    dev->ov.cbcr_stride = (st >> 16) & 0x1fff;
+    if ((ctrl & 0x20000000) || ((ctrl & 0x10000000) && (dev->ov.fmt == 4))) {
+        dev->ov.tiled    = 1;
+        dev->ov.tile_bpp = (dev->ov.fmt == 7) ? 4 : 2;
+        dev->ov.tile_w   = (st >> 4) & 0x3f;
+        if (!dev->ov.tile_w)
+            dev->ov.tile_w = 64;
+        dev->ov.sx0 = (int) ((SREG(dev, S2K_SS_SRC_START) >> 16) & 0x7ff);
+        dev->ov.sy0 = (int) (SREG(dev, S2K_SS_SRC_START) & 0x7ff);
+    }
+
+    /* MM8184 31:30: 1 the primary's colour key, 3 the secondary's own, else none. */
+    if ((key >> 30) == 1)
+        mode = 5;
+    else if ((key >> 30) == 3)
+        mode = 6;
+    dev->ov.blend = ((uint32_t) mode << 24) | (8 << 2);
+
+    dev->ov.k[1] = savage_sext9(SREG(dev, S2K_SS_MATRIX0));
+    dev->ov.k[2] = savage_sext9(SREG(dev, S2K_SS_MATRIX0) >> 16);
+    dev->ov.k[3] = savage_sext9(SREG(dev, S2K_SS_MATRIX1));
+    dev->ov.k[4] = savage_sext9(SREG(dev, S2K_SS_MATRIX1) >> 16);
+    dev->ov.k[5] = savage_sext9(SREG(dev, S2K_SS_MATRIX2));
+    dev->ov.k[6] = savage_sext9(SREG(dev, S2K_SS_MATRIX2) >> 16);
+    dev->ov.k[7] = savage_sext9(SREG(dev, S2K_SS_MATRIX3));
+    dev->ov.k[0] = (int16_t) (SREG(dev, S2K_SS_MATRIX3) >> 16);
+
+    if (!dev->ov.src_w)
+        dev->ov.src_w = dev->ov.w;
+    if (!dev->ov.lines)
+        dev->ov.lines = 2048;
+    if (!dev->ov.hstep)
+        dev->ov.hstep = 0x8000;
+    if (!dev->ov.vstep)
+        dev->ov.vstep = 0x8000;
+    if ((hdm >= 2) && (hdm <= 6))
+        dev->ov.hstep <<= hdm;
+}
+
 /* Take the overlay registers for the frame about to be shown. */
 static void
 savage_overlay_latch(savage_t *dev)
@@ -1173,6 +1347,11 @@ savage_overlay_latch(savage_t *dev)
     uint32_t xy   = SREG(dev, SS_XY);
     uint32_t wh   = SREG(dev, SS_WH);
     uint32_t ctrl = SWREG(dev, SS_CONTROL);
+
+    if (dev->chip == SAVAGE_2000) {
+        savage2000_overlay_latch(dev);
+        return;
+    }
 
     dev->ov.x       = (int) ((xy >> 16) & 0x7ff) - 1;
     dev->ov.y       = (int) (xy & 0x7ff) - 1;
@@ -1265,13 +1444,13 @@ typedef struct savage_ovpx_t {
     int kbit;
 } savage_ovpx_t;
 
-/* Byte xb of source line sl: linear, or (Savage4, MM81D8 bit 31) in the
-   2 KB tiles the primary stream uses. */
+/* Byte xb of source line sl: linear, or (Savage4, MM81D8 bit 31; Savage2000,
+   MM8190 bits 29:28) in the tiles the primary stream uses. */
 static inline uint8_t
 savage_ov_rd(savage_t *dev, int sl, uint32_t xb)
 {
     if (dev->ov.tiled)
-        return savage_ov_byte(dev, savage_tiled_addr(dev->ov.base, dev->ov.tile_w, xb, sl, dev->ov.tile_bpp));
+        return savage_ov_byte(dev, savage_dev_tiled_addr(dev, dev->ov.base, dev->ov.tile_w, xb, sl, dev->ov.tile_bpp));
     return savage_ov_byte(dev, dev->ov.base + (uint32_t) sl * dev->ov.stride + xb);
 }
 
@@ -1286,6 +1465,8 @@ savage_ov_fetch(savage_t *dev, int sl, int x, savage_ovpx_t *px)
     uint32_t c;
     int      s4 = (dev->chip >= SAVAGE_4);
 
+    sl += dev->ov.sy0;
+    x += dev->ov.sx0;
     px->yuv  = 0;
     px->kbit = 1;
     switch (dev->ov.fmt) {
@@ -1324,6 +1505,14 @@ savage_ov_fetch(savage_t *dev, int sl, int x, savage_ovpx_t *px)
                 uint32_t co = (uint32_t) (sl >> 1) * dev->ov.cbcr_stride + (uint32_t) (x >> 1);
 
                 px->c[0] = savage_ov_rd(dev, sl, x);
+                if (dev->ov.tiled && (dev->chip == SAVAGE_2000)) {
+                    /* The chroma planes in tiles too, half as many a row (not seen in use). */
+                    int tiles = (dev->ov.tile_w + 1) >> 1;
+
+                    px->c[1] = savage_ov_byte(dev, savage2000_tiled_addr(dev->ov.cb, tiles, x >> 1, sl >> 1, 2));
+                    px->c[2] = savage_ov_byte(dev, savage2000_tiled_addr(dev->ov.cr, tiles, x >> 1, sl >> 1, 2));
+                    return;
+                }
                 px->c[1] = savage_ov_byte(dev, dev->ov.cb + co);
                 px->c[2] = savage_ov_byte(dev, dev->ov.cr + co);
             } else { /* Y211: Y0 U Y2 V for four pixels */
@@ -1392,6 +1581,21 @@ savage_ov_convert(savage_t *dev, const savage_ovpx_t *px, uint32_t *key)
     y = px->c[0];
     u = px->c[1];
     v = px->c[2];
+
+    /* The Savage2000 has the whole matrix in registers: K1, K4, K5 and the offset in 1/128, K2, K3,
+       K6 and K7 in 1/64. */
+    if (dev->chip == SAVAGE_2000) {
+        const int *k = dev->ov.k;
+
+        *key = (y << 16) | (u << 8) | v;
+        u -= 128;
+        v -= 128;
+        y = y * k[1] + k[0] + 64;
+        r = (y + ((k[2] * v + k[3] * u) << 1)) >> 7;
+        g = (y + k[4] * v + k[5] * u) >> 7;
+        b = (y + ((k[6] * v + k[7] * u) << 1)) >> 7;
+        return (savage_clamp8(r) << 16) | (savage_clamp8(g) << 8) | savage_clamp8(b);
+    }
 
     /* Colour adjustment (MM819C): Y' = Y * contrast + brightness; U/V
        rotated and scaled by the hue/saturation factors (8 = unity). */
@@ -1469,7 +1673,7 @@ static uint32_t
 savage_core_raw_addr(const savage_t *dev, int x, int bpp)
 {
     if (dev->core_tiled)
-        return savage_tiled_addr(dev->core_base, dev->disp_tiles ? dev->disp_tiles : 1, (uint32_t) x * bpp, (uint32_t) dev->core_y, bpp);
+        return savage_dev_tiled_addr(dev, dev->core_base, dev->disp_tiles ? dev->disp_tiles : 1, (uint32_t) x * bpp, (uint32_t) dev->core_y, bpp);
     return dev->core_lin + (uint32_t) x * bpp;
 }
 
@@ -1489,7 +1693,7 @@ savage_primary_raw(savage_t *dev, int x)
         uint32_t pitch = svga->rowoffset << 3;
         int      y     = pitch ? (int) (((svga->memaddr_backup - dev->disp_row0) & svga->vram_display_mask) / pitch) : 0;
 
-        a = savage_tiled_addr(dev->disp_base, dev->disp_tiles ? dev->disp_tiles : 1, (uint32_t) x * bpp, y, bpp);
+        a = savage_dev_tiled_addr(dev, dev->disp_base, dev->disp_tiles ? dev->disp_tiles : 1, (uint32_t) x * bpp, y, bpp);
     } else
         a = svga->memaddr_backup + (uint32_t) x * bpp;
     a &= svga->vram_mask;
@@ -1529,9 +1733,11 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
     int      ks    = MIN((blend >> 2) & kmask, 8);
     uint32_t lo    = SREG(dev, SS_CKEY_LOW);
     uint32_t hi    = SREG(dev, SS_CKEY_HI);
-    int      kc    = !s4 || (lo & 0x10000000);
-    int      cki   = (lo & 0x20000000) && (svga->bpp == 8);
-    int      pri4a = s4 && ((SREG(dev, 0x8180) & 0x07000000) == 0x01000000) && (svga->bpp == 32);
+    int      s2k   = (dev->chip == SAVAGE_2000);
+    int      kc    = !s4 || s2k || (lo & 0x10000000);
+    /* The Savage2000's drivers write either an 8 bpp key's index or its colour, with no flag. */
+    int      cki   = (s2k ? !(lo & 0xffff00) : !!(lo & 0x20000000)) && (svga->bpp == 8);
+    int      pri4a = s4 && !s2k && ((SREG(dev, 0x8180) & 0x07000000) == 0x01000000) && (svga->bpp == 32);
     uint32_t pmask = 0xffffff;
     int64_t  fy;
     int      sl, vf, x0, x1;
@@ -1621,7 +1827,7 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
                 } else if (cki) {
                     if ((savage_primary_raw(dev, x) & 0xff) != (lo & 0xff))
                         continue;
-                } else if (!savage_key_match(pc & pmask, lo, s4 ? lo : hi, 0))
+                } else if (!savage_key_match(pc & pmask, lo, (s4 && !s2k) ? lo : hi, 0))
                     continue; /* the Savage4's colour key is MM8184 alone */
                 break;
             case 6:
@@ -1633,7 +1839,7 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
                 /* A YUV source keys on the range MM8184..MM8194; on the
                    Savage4 an RGB one on the colour MM8184. */
                 savage_ov_convert(dev, &kpx, &key);
-                if (savage_key_match(key, lo, (s4 && !kpx.yuv) ? lo : hi, kpx.yuv))
+                if (savage_key_match(key, lo, (s4 && !s2k && !kpx.yuv) ? lo : hi, kpx.yuv))
                     continue;
                 break;
             default:
@@ -2316,7 +2522,7 @@ s3_savage_recalctimings(svga_t *svga)
         /* Beige (86Box PR 9505): with the Savage4's streams processor on
            (CR67 3:2 = 01 or 11) the primary stream's format is MM8180 26:24
            (PSIDF), not CR67 7:4, once a driver has set it. */
-        if ((dev->chip >= SAVAGE_4) && (svga->crtc[0x67] & 0x04) && dev->ps_ctrl_set) {
+        if ((dev->chip == SAVAGE_4) && (svga->crtc[0x67] & 0x04) && dev->ps_ctrl_set) {
             static const int psidf_bpp[8] = { 8, 32, 8, 15, 8, 16, 24, 32 };
 
             svga->bpp = psidf_bpp[(SREG(dev, 0x8180) >> 24) & 7];
@@ -2327,8 +2533,8 @@ s3_savage_recalctimings(svga_t *svga)
             uint32_t start  = savage_primary_start(dev);
 
             svga->memaddr_latch = start >> 2;
-            if (stride & 0x1fff)
-                svga->rowoffset = (stride & 0x1fff) >> 3;
+            if (stride & savage_stride_mask(dev))
+                svga->rowoffset = (stride & savage_stride_mask(dev)) >> 3;
             tiled = savage_display_tiling(dev, stride, start);
         }
 
@@ -2369,8 +2575,9 @@ s3_savage_recalctimings(svga_t *svga)
            MM81F4 width - 1 26:16, height 10:0), as on the ViRGE. Drivers lengthen
            CR01 by a few characters in this mode for the streams pipeline (S3's
            Win2000 Savage4 drivers: 1024 wide becomes CR01 81h, 1040 pixels),
-           which the screen does not show. */
-        if ((svga->crtc[0x67] & 0x0c) == 0x0c) {
+           which the screen does not show. The Savage2000 has no such window: its bit 3 is the
+           primary stream's address and stride, bit 2 the secondary stream. */
+        if (((svga->crtc[0x67] & 0x0c) == 0x0c) && (dev->chip != SAVAGE_2000)) {
             int pri_w = ((dev->streams[(0x81f4 - 0x8180) >> 2] >> 16) & 0x7ff) + 1;
             int pri_h = dev->streams[(0x81f4 - 0x8180) >> 2] & 0x7ff;
 
@@ -2382,7 +2589,7 @@ s3_savage_recalctimings(svga_t *svga)
 
         /* Beige (86Box PR 9505): MM8180 30:28 (PSFC) 1/2, the primary stream
            stretched 2x. */
-        if ((dev->chip >= SAVAGE_4) && ((svga->crtc[0x67] & 0x0c) == 0x0c) &&
+        if ((dev->chip == SAVAGE_4) && ((svga->crtc[0x67] & 0x0c) == 0x0c) &&
             ((((SREG(dev, 0x8180) >> 28) & 7) == 1) || (((SREG(dev, 0x8180) >> 28) & 7) == 2))) {
             dev->pri2x_tiled = tiled;
             svga->render     = savage_render_pri_2x;
@@ -3209,16 +3416,24 @@ s3_savage_updatemapping(savage_t *dev)
     /* The PCI aperture is always decoded; CR58 bit 4 only turns the A0000 window off. */
     if (dev->chip >= SAVAGE_4) {
         /* Address map 0: BAR 0 the MMIO registers, BAR 1 the frame buffer,
-           the tiled apertures and the BCI (Savage2000: the frame buffer alone). */
+           the tiled apertures and the BCI (Savage2000: the frame buffer alone, with the
+           tiled apertures in BAR 2). */
         dev->mmio_base     = dev->bar0;
-        dev->aperture_base = dev->bar1 + S4_APERTURE; /* the Savage2000's is not mapped yet */
+        dev->aperture_base = (dev->chip == SAVAGE_2000) ? ((uint32_t) dev->bar_hi[0] << 24) : (dev->bar1 + S4_APERTURE);
         if (dev->bar0)
             mem_mapping_set_addr(&dev->mmio_mapping, dev->bar0, S4_BAR0_SIZE);
         else
             mem_mapping_disable(&dev->mmio_mapping);
-        if (dev->bar1 && (dev->chip == SAVAGE_2000))
-            mem_mapping_set_addr(&dev->linear_mapping, dev->bar1, S2K_LFB_SIZE);
-        else if (dev->bar1) {
+        if (dev->chip == SAVAGE_2000) {
+            if (dev->bar1)
+                mem_mapping_set_addr(&dev->linear_mapping, dev->bar1, S2K_LFB_SIZE);
+            else
+                mem_mapping_disable(&dev->linear_mapping);
+            if (dev->bar_hi[0]) /* BAR 2 */
+                mem_mapping_set_addr(&dev->aperture_mapping, dev->aperture_base, S2K_APERTURE_SIZE);
+            else
+                mem_mapping_disable(&dev->aperture_mapping);
+        } else if (dev->bar1) {
             mem_mapping_set_addr(&dev->linear_mapping, dev->bar1, S4_LFB_SIZE);
             mem_mapping_set_addr(&dev->aperture_mapping, dev->bar1 + S4_APERTURE, S4_APERTURE_SIZE);
             mem_mapping_set_addr(&dev->bci_mapping, dev->bar1 + S4_BCI, S4_BCI_SIZE);
@@ -3329,6 +3544,17 @@ s3_savage_update_shadow(savage_t *dev)
 {
     uint32_t addr = dev->shadow_ctrl & 0xfffffff8;
 
+    /* The Savage2000 writes the words of MM48C60-48C68: status, scan line, event tags. */
+    if (dev->chip == SAVAGE_2000) {
+        addr = dev->s2k_shadow & 0xfffffff0;
+        if (!(dev->bci_ctrl & 0x00100000) || !addr)
+            return;
+        mem_writel_phys(addr, 0);
+        mem_writel_phys(addr + 4, savage_status2(dev));
+        mem_writel_phys(addr + 8, dev->event_tag);
+        return;
+    }
+
     if (!(dev->shadow_ctrl & 1) || !addr)
         return;
 
@@ -3361,10 +3587,16 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
 
         case 0x48c00:
             return savage_status0(dev);
-        case 0x48c60: /* Savage4: alternate status words */
+        /* The alternate status words. The Savage2000's: the overflow buffer's fill (19:0, in four
+           dwords) and busy flags (20, 23), all 0 when idle; the scan line; the event tags. */
+        case 0x48c60:
             return (dev->chip == SAVAGE_4) ? S4_ALT_STATUS0_IDLE : 0;
         case 0x48c64:
+            if (dev->chip == SAVAGE_2000)
+                return savage_status2(dev);
             return (dev->chip == SAVAGE_4) ? (dev->event_tag & 0xffff) : 0;
+        case 0x48c68:
+            return (dev->chip == SAVAGE_2000) ? dev->event_tag : 0;
         case 0x48c20:
             return dev->regs3d[0x3e];
         case 0x48c04:
@@ -3405,6 +3637,8 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
                     return dev->regs3d[idx];
                 break;
             }
+            if ((dev->chip == SAVAGE_2000) && (addr == 0x48a30))
+                return dev->s2k_shadow;
             /* Savage4: the 3D registers, BCI 1Eh-39h at MM48584-485F0. */
             if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0))
                 return dev->regs3d[(addr - 0x4850c) >> 2];
@@ -3434,13 +3668,13 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             dev->ps_ctrl_set = 1;
         if ((dev->chip >= SAVAGE_4) && ((addr == 0x81c0) || (addr == 0x81c4))) {
             dev->pri_dirty = 1;
-            if (SREG(dev, 0x81c0) & 0x04000000) { /* VS: VSYNC off, at once */
+            if ((dev->chip == SAVAGE_4) && (SREG(dev, 0x81c0) & 0x04000000)) { /* VS: VSYNC off, at once */
                 dev->pri_fb[0] = SREG(dev, 0x81c0);
                 dev->pri_fb[1] = SREG(dev, 0x81c4);
                 dev->pri_dirty = 0;
             }
         }
-        if (addr == SS_DBL_BUF)
+        if ((addr == SS_DBL_BUF) && (dev->chip != SAVAGE_2000))
             savage_lpb_select(dev, val);
         if ((dev->chip == SAVAGE_3D) && ((addr == 0x81c0) || (addr == 0x81c4) || (addr == SS_DBL_BUF)))
             dev->flip_pending = (savage_primary_start(dev) != dev->disp_base);
@@ -3495,6 +3729,9 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             break;
         case 0x48c18:
             dev->bci_ctrl = (dev->chip == SAVAGE_3D) ? (val & 0x0c) : val;
+            /* Savage2000: overflow buffer 21, shadow status 20, BCI 19 on, the buffer's place below. */
+            if (dev->chip == SAVAGE_2000)
+                s3_savage_update_shadow(dev);
             break;
         case 0x48c40:
         case 0x48c44:
@@ -3505,7 +3742,7 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             if (dev->tiled_surf[(addr - 0x48c40) >> 2] != val) {
                 dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
                 /* The Savage4 may scan out a tiled surface (Windows 2000). */
-                if ((dev->chip >= SAVAGE_4) && savage_primary_mmio(dev) && !(savage_primary_stride(dev) & 0x80000000)) {
+                if ((dev->chip == SAVAGE_4) && savage_primary_mmio(dev) && !(savage_primary_stride(dev) & 0x80000000)) {
                     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
                     svga_recalctimings(&dev->svga);
                 }
@@ -3530,6 +3767,11 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
                     break;
                 }
                 s3_savage_log("MMIO write %05x = %08x\n", addr, val);
+                break;
+            }
+            if ((dev->chip == SAVAGE_2000) && (addr == 0x48a30)) {
+                dev->s2k_shadow = val;
+                s3_savage_update_shadow(dev);
                 break;
             }
             if ((dev->chip == SAVAGE_4) && (addr >= 0x48584) && (addr <= 0x485f0)) {
@@ -3827,7 +4069,11 @@ savage_bd_addr(const savage_t *dev, const savage_bd_t *bd, int x, int y, int byt
     uint32_t stride = bd->hi & 0xffff;
     uint32_t tile   = (bd->hi >> 24) & 3;
 
-    if (tile >= 2) {
+    if (dev->chip == SAVAGE_2000) { /* format 1 is tiled; a tile is 128 bytes wide */
+        if (tile)
+            return savage2000_tiled_addr(bd->offset, (int) ((stride * bytespp + 127) >> 7), x * bytespp, y, bytespp) &
+                dev->svga.vram_mask;
+    } else if (tile >= 2) {
         int tiles = (int) ((stride + savage_tile_w(bytespp) - 1) / savage_tile_w(bytespp));
 
         return savage_tiled_addr(bd->offset, tiles, x * bytespp, y, bytespp) & dev->svga.vram_mask;
@@ -4477,7 +4723,7 @@ savage_text_dword(savage_t *dev, uint32_t val)
             break;
 
         case BCI_TEXT_HEADER:
-            if ((dev->chip == SAVAGE_4) && (dev->bci.cmd & BCI_TEXT_WIDE_HDR)) {
+            if ((dev->chip >= SAVAGE_4) && (dev->bci.cmd & BCI_TEXT_WIDE_HDR)) {
                 /* Savage4, command bit 26 (67h, 6Ch): a four-dword glyph
                    header, x offset and y offset (signed; the glyph's top-left
                    pixel is the origin plus the offsets), width and height.
@@ -4589,6 +4835,21 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
     }
 
     s3_savage_mmio_writel_reg(dev, addr, val);
+}
+
+/* Savage2000: the registers have 16-bit numbers, the unit in 15:12 and the register's offset in the
+   unit's page, in dwords, below. Unit 5 is the streams processor's page (5070h is MM81C0), 4 the 3D
+   engine; the others are in the page of the control registers (0308h is MM48C20, 1280h MM48A00). */
+static void
+savage2000_set_register(savage_t *dev, uint32_t index, uint32_t val)
+{
+    uint32_t off = (index & 0xfff) << 2;
+
+    dev->s2k_regs[index & 0x7fff] = val;
+    if ((index >> 12) == 5)
+        s3_savage_mmio_writel_reg(dev, 0x8000 + off, val);
+    else if ((index >> 12) != 4)
+        s3_savage_mmio_writel_reg(dev, 0x48000 + off, val);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -7669,7 +7930,10 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             break;
 
         case BCI_SETREG:
-            savage_set_register(dev, dev->bci.setreg_index++, val);
+            if (dev->chip == SAVAGE_2000)
+                savage2000_set_register(dev, dev->bci.setreg_index++, val);
+            else
+                savage_set_register(dev, dev->bci.setreg_index++, val);
             if (--dev->bci.setreg_count <= 0)
                 dev->bci.state = BCI_IDLE;
             return;
@@ -7704,6 +7968,16 @@ savage_bci_exec(savage_t *dev, uint32_t val)
 
     dev->bci.state = BCI_IDLE;
 
+    /* The Savage2000's 3D commands are its own, and not done yet. */
+    if ((dev->chip == SAVAGE_2000) && (((val >> 27) == 0x10) || ((val >> 27) == 0x11))) {
+        static int told;
+
+        if (!told++)
+            pclog("Savage2000: 3D is not emulated yet, its commands are ignored (first: %08x)\n", val);
+        dev->bci.state = BCI_SKIP;
+        return;
+    }
+
     switch (val >> 27) {
         case 0x08 ... 0x0f: /* 2D */
             savage_start_command(dev, val);
@@ -7720,6 +7994,10 @@ savage_bci_exec(savage_t *dev, uint32_t val)
         case 0x12: /* set registers */
             dev->bci.setreg_index = val & 0xff;
             dev->bci.setreg_count = (val >> 16) & 0xff;
+            if (dev->chip == SAVAGE_2000) { /* the count less one, 16-bit register numbers */
+                dev->bci.setreg_index = val & 0xffff;
+                dev->bci.setreg_count++;
+            }
             if (dev->bci.setreg_count)
                 dev->bci.state = BCI_SETREG;
             break;
@@ -7728,7 +8006,9 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             /* The Savage4 has two (status word 1 15:0 and 31:16); bit 22
                picks tag 1, which its Direct3D driver uses to know which
                of its command DMA buffers the engine is done with. */
-            if ((dev->chip == SAVAGE_4) && (val & 0x400000))
+            /* The Savage2000's bit 24 picks it too: its Windows NT and 2000 drivers
+               number their command DMA pages there. */
+            if (((dev->chip >= SAVAGE_4) && (val & 0x400000)) || ((dev->chip == SAVAGE_2000) && (val & 0x1000000)))
                 dev->event_tag = (dev->event_tag & 0xffff) | ((val & 0xffff) << 16);
             else
                 dev->event_tag = (dev->event_tag & 0xffff0000) | (val & 0xffff);
@@ -7739,6 +8019,10 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                       commands from the source address register (51h) */
             if (dev->chip == SAVAGE_4) {
                 savage4_command_dma(dev, val & 0x1fffff);
+                break;
+            }
+            if (dev->chip == SAVAGE_2000) {
+                savage2000_command_dma(dev, val);
                 break;
             }
             s3_savage_log("BCI unknown command %08x\n", val);
@@ -7813,16 +8097,6 @@ savage_bci_drain(savage_t *dev)
 static void
 s3_savage_bci_write(savage_t *dev, uint32_t val)
 {
-    /* The Savage2000's commands are not the Savage4's in every bit: none is
-       run until they are done as its own. */
-    if (dev->chip == SAVAGE_2000) {
-        if (!dev->bci_hist_pos)
-            pclog("Savage2000: the BCI is not emulated yet, its commands are ignored (first: %08x)\n", val);
-        dev->bci_hist_state[dev->bci_hist_pos & 255] = 0;
-        dev->bci_hist[dev->bci_hist_pos++ & 255]     = val;
-        return;
-    }
-
     if (!dev->bci_stall && !dev->bci_q_count) {
         savage_bci_exec(dev, val);
         return;
@@ -7870,6 +8144,24 @@ savage4_command_dma(savage_t *dev, uint32_t qwords_m1)
     depth++;
     for (uint32_t i = 0; i < n; i++)
         s3_savage_bci_write(dev, savage_3d_read(dev, src & 1, addr + (i << 2), 4));
+    depth--;
+}
+
+/* Savage2000 command DMA: the command itself has the 4 KB page of system memory (address bits 31:12
+   in 26:7) and the length in 32 bytes less one (6:0), as S3's Windows NT and 2000 drivers send their
+   drawing. */
+static void
+savage2000_command_dma(savage_t *dev, uint32_t cmd)
+{
+    static int depth;
+    uint32_t   addr = (cmd & 0x07ffff80) << 5;
+    uint32_t   n    = ((cmd & 0x7f) + 1) << 3;
+
+    if (depth)
+        return;
+    depth++;
+    for (uint32_t i = 0; i < n; i++)
+        s3_savage_bci_write(dev, savage_3d_read(dev, 1, addr + (i << 2), 4));
     depth--;
 }
 
@@ -8088,8 +8380,10 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
         case 0x1b: /* Savage2000: BARs 2-4, 64 MB each */
         case 0x1f:
         case 0x23:
-            if (dev->chip == SAVAGE_2000)
+            if (dev->chip == SAVAGE_2000) {
                 dev->bar_hi[(addr - 0x1b) >> 2] = val & 0xfc;
+                s3_savage_updatemapping(dev);
+            }
             break;
         case 0x40:
             if (dev->chip >= SAVAGE_4)
@@ -8168,6 +8462,8 @@ s3_savage_reset_regs(savage_t *dev)
     dev->read_mask   = 0xffffffff;
     dev->bci_ctrl    = 0;
     dev->shadow_ctrl = 0;
+    dev->s2k_shadow  = 0;
+    memset(dev->s2k_regs, 0, sizeof(dev->s2k_regs));
     dev->event_tag   = 0;
     dev->bank        = 0;
     dev->ma_ext      = 0;
@@ -8323,6 +8619,11 @@ s3_savage_debug_hook(const char *args)
           dev->ov.stride, dev->ov.hstep, dev->ov.vstep, dev->ov.hfilter, dev->ov.vfilter, SREG(dev, SS_BLEND),
           SREG(dev, SS_CKEY_LOW), SREG(dev, SS_CKEY_HI), SREG(dev, SS_COLOR_ADJ), dev->subsys_stat, dev->subsys_cntl,
           dev->svga.crtc[0x32], dev->pci_regs[0x3c]);
+    if (dev->chip == SAVAGE_2000)
+        pclog("Savage2000: BCI ctrl %08x shadow %08x tags %08x; primary %08x stride %08x CR67 %02x; tiled surfaces %08x %08x %08x %08x %08x %08x; overlay control %08x stride %08x tiled %d\n",
+              dev->bci_ctrl, dev->s2k_shadow, dev->event_tag, SREG(dev, 0x81c0), SREG(dev, 0x81c8), dev->svga.crtc[0x67],
+              dev->tiled_surf[0], dev->tiled_surf[1], dev->tiled_surf[2], dev->tiled_surf[3], dev->tiled_surf[4],
+              dev->tiled_surf[5], SREG(dev, S2K_SS_CONTROL), SREG(dev, S2K_SS_STRIDE), dev->ov.tiled);
     if (dev->chip == SAVAGE_3D) {
         pclog("Savage3D status: tag %04x tex tag %04x retraces %u COB %08x BCI ctrl %08x; MIT %08x %08x %08x; MC MB %08x data %08x blocks %08x; VSE ctrl %08x\n",
               dev->event_tag & 0xffff, dev->tex_tag, dev->vretrace_count, dev->cob, dev->bci_ctrl,

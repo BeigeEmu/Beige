@@ -37,7 +37,7 @@ savage_core_format(savage_t *dev)
 {
     svga_t *svga = &dev->svga;
 
-    if (dev->ps_ctrl_set && ((dev->chip >= SAVAGE_4) ? (svga->crtc[0x67] & 0x04) : ((svga->crtc[0x67] & 0x0c) == 0x0c))) {
+    if (dev->ps_ctrl_set && (dev->chip != SAVAGE_2000) && ((dev->chip == SAVAGE_4) ? (svga->crtc[0x67] & 0x04) : ((svga->crtc[0x67] & 0x0c) == 0x0c))) {
         static const int psidf_bpp[8] = { 8, 32, 8, 15, 8, 16, 24, 32 };
 
         svga->bpp = psidf_bpp[(SREG(dev, 0x8180) >> 24) & 7];
@@ -74,7 +74,7 @@ savage_core_fb_map(svga_t *svga, uint32_t ma)
     const uint32_t   y     = delta / dev->core_step;
     const uint32_t   xb    = delta - y * dev->core_step;
 
-    return savage_tiled_addr(dev->core_line_fb, dev->disp_tiles ? dev->disp_tiles : 1, xb, y, dev->core_bytespp) >> 2;
+    return savage_dev_tiled_addr(dev, dev->core_line_fb, dev->disp_tiles ? dev->disp_tiles : 1, xb, y, dev->core_bytespp) >> 2;
 }
 
 /* The dots a pixel of the display takes in the core's line: two at two clocks a pixel, twice
@@ -205,13 +205,14 @@ savage_core_timing(svga_t *svga)
         dev->core_step    = (uint32_t) ((cr[0x13] | c->ext.row_hi) ? (cr[0x13] | c->ext.row_hi) : 0x100) << 3;
 
         if (savage_primary_mmio(dev)) {
-            /* CR69 bit 7: the primary stream's start and stride from MM81C0-81C8, tiled or not. */
+            /* CR69 bit 7 (Savage2000: CR67 bit 3): the primary stream's start and stride from
+               MM81C0-81C8, tiled or not. */
             const uint32_t stride = savage_primary_stride(dev);
             const uint32_t start  = savage_primary_start(dev);
             int            tiled;
 
-            if (stride & 0x1fff)
-                dev->core_step = stride & 0x1ff8;
+            if (stride & savage_stride_mask(dev))
+                dev->core_step = stride & savage_stride_mask(dev) & ~7u;
             tiled = savage_display_tiling(dev, stride, start) && ((bpp == 15) || (bpp == 16) || (bpp == 32));
             if (tiled && !dev->core_step)
                 dev->core_step = (uint32_t) (dev->disp_tiles * savage_tile_w(dev->core_bytespp) * dev->core_bytespp);
@@ -230,8 +231,9 @@ savage_core_timing(svga_t *svga)
         }
 
         /* CR67 3:2 = 11: what is shown is the primary stream's window (MM81F4 width - 1 26:16,
-           height 10:0); drivers lengthen CR01 by a few characters for the streams pipeline. */
-        if ((cr[0x67] & 0x0c) == 0x0c) {
+           height 10:0); drivers lengthen CR01 by a few characters for the streams pipeline. Not on
+           the Savage2000, whose bits 3 and 2 turn on the two streams' registers. */
+        if (((cr[0x67] & 0x0c) == 0x0c) && (dev->chip != SAVAGE_2000)) {
             const int dpp   = c->ext.dot_skip ? c->ext.dot_skip : 1;
             const int pri_w = ((SREG(dev, 0x81f4) >> 16) & 0x7ff) + 1;
             const int pri_h = SREG(dev, 0x81f4) & 0x7ff;
@@ -300,10 +302,11 @@ savage_core_changed(savage_t *dev, const vgacore_t *c)
         return 0;
     if (dev->core_tiled) {
         const uint32_t tiles = (uint32_t) (dev->disp_tiles ? dev->disp_tiles : 1);
-        const int      ths   = (dev->core_bytespp == 1) ? 5 : 4;
+        const int      s2k   = dev->chip == SAVAGE_2000; /* 4 KB tiles of 32 lines */
+        const int      ths   = (s2k || (dev->core_bytespp == 1)) ? 5 : 4;
 
-        base = dev->core_line_fb + ((((uint32_t) dev->core_y >> ths) * tiles) << 11);
-        len  = tiles << 11;
+        base = dev->core_line_fb + ((((uint32_t) dev->core_y >> ths) * tiles) << (11 + s2k));
+        len  = tiles << (11 + s2k);
     } else {
         base = dev->core_lin;
         len  = dev->core_lbytes + 64;

@@ -160,8 +160,10 @@ void pci_add_card(uint8_t type, uint8_t (*r)(int, int, int, void *), void (*w)(i
 /* Bus mastering (the BCI's shadow status, image transfers): not reached. */
 uint8_t mem_readb_phys(uint32_t addr) { (void) addr; return 0xff; }
 uint16_t mem_readw_phys(uint32_t addr) { (void) addr; return 0xffff; }
-uint32_t mem_readl_phys(uint32_t addr) { (void) addr; return 0xffffffff; }
-void mem_writel_phys(uint32_t addr, uint32_t val) { (void) addr; (void) val; }
+/* 64 KB of the PC's memory at 1 MB, for the shadow status and command DMA. */
+static uint32_t pc_ram[0x4000];
+uint32_t mem_readl_phys(uint32_t addr) { return ((addr >> 16) == 0x10) ? pc_ram[(addr & 0xffff) >> 2] : 0xffffffff; }
+void mem_writel_phys(uint32_t addr, uint32_t val) { if ((addr >> 16) == 0x10) pc_ram[(addr & 0xffff) >> 2] = val; }
 
 /* The engines' threads: never started. */
 event_t *thread_create_event(void) { return (event_t *) &dummy_handle; }
@@ -735,6 +737,8 @@ picture(int bpp, uint32_t start, uint32_t pitch, int w, int h, int step, const c
 }
 
 /* The picture against a tiled surface (2 KB tiles of 8x8 blocks), by savage_tiled_addr(). */
+static uint32_t s2k_tiled(uint32_t base, int tiles, int x, int y, int b);
+
 static int
 picture_tiled(int bpp, uint32_t start, int tiles, int w, int h, int step, const char *what)
 {
@@ -846,6 +850,8 @@ test_two_clocks(void)
 static void
 test_psidf(void)
 {
+    if (v->chip == SAVAGE_2000) /* no primary format of its own */
+        return;
     BOTH(set_mode(&m640, 1, 0x00, 80, 0));
     BOTH(mm(0x8180, 5u << 24));
     BOTH(crtc(0x67, 0x04));
@@ -1078,6 +1084,8 @@ test_primary(void)
     const uint32_t s0 = 0x200000;
     const uint32_t s1 = 0x400000;
 
+    if (v->chip == SAVAGE_2000) /* test_savage2000_streams() */
+        return;
     /* Linear, 16 bpp, a stride of its own (CR13 says something else). */
     BOTH(set_mode(&m640, 1, 0x50, 0x50, 0));
     BOTH(crtc(0x69, 0x80));
@@ -1121,9 +1129,8 @@ test_primary(void)
     CHECK(main3->core_tiled && core()->ext.fb_mapped, "MM81C8 bit 31: tiled %d mapped %d", main3->core_tiled, core()->ext.fb_mapped);
     picture_tiled(16, s0, 10, 640, 480, 1, "tiled 16 bpp");
     /* The Savage4's BCI page flip (S3's Direct3D driver) is taken at once, as the old code
-       takes it: the driver clears the old front buffer right after it. The Savage2000's BCI
-       takes no commands yet. */
-    if (s4() && (v->chip != SAVAGE_2000)) {
+       takes it: the driver clears the old front buffer right after it. */
+    if (s4()) {
         int bad = 0;
 
         mm(0x81c0, s1);
@@ -1384,6 +1391,8 @@ test_video(void)
     const uint32_t sfb = 0x300000;
     int            bad;
 
+    if (v->chip == SAVAGE_2000) /* test_savage2000_overlay() */
+        return;
     BOTH(set_mode(&m640, 1, 0x04, 80, 0));
     BOTH(mm(0x8190, (5u << 24) | (uint32_t) w)); /* RGB 565, w pixels a line */
     BOTH(mm(0x8198, 0));
@@ -1591,17 +1600,23 @@ test_marks(void)
     BOTH(crtc(0x69, 0x80));
     BOTH(pri_start(0x200000, 0x200000, 0));
     BOTH(mm(0x81c8, 0x80000000u | (10u << 24) | 1280));
+    if (v->chip == SAVAGE_2000) {
+        BOTH(crtc(0x67, 0x58));
+        BOTH(mm(0x81c8, 0x80000000u | (10u << 4)));
+    }
     run_frames(3);
     {
-        /* Line 40, pixel 300: tile row 2 (16 lines each), tile 4. */
-        const uint32_t t  = savage_tiled_addr(0x200000, 10, 300 * 2, 40, 2);
+        /* Line 40, pixel 300: tile row 2 (16 lines each; the Savage2000's row 1 of 32), tile 4. */
+        const int      s2k  = v->chip == SAVAGE_2000;
+        const uint32_t last = s2k ? ((1 * 10 + 9) * 4096) : ((2 * 10 + 9) * 2048);
+        const uint32_t t    = s2k ? s2k_tiled(0x200000, 10, 300, 40, 2) : savage_tiled_addr(0x200000, 10, 300 * 2, 40, 2);
         const uint32_t e0 = want_at(16, t);
 
         sv->vram[t] ^= 0xff;
         run_frames(1);
         CHECK(pixel(300, 40) == e0, "unmarked tiled write drawn");
         /* The mark on the tile row's last page. */
-        sv->changedvram[(0x200000 + 2 * 10 * 2048 + 9 * 2048) >> 12] = 2;
+        sv->changedvram[(0x200000 + last) >> 12] = 2;
         run_frames(1);
         CHECK(pixel(300, 40) == want_at(16, t), "marked tiled row not drawn: %06x, want %06x", pixel(300, 40), want_at(16, t));
         sv->vram[t] ^= 0xff;
@@ -2139,6 +2154,331 @@ test_savage2000(void)
     CHECK(v->bank == 0, "bank %x: back to 0", v->bank);
 }
 
+/* A byte of a Savage2000 tiled surface: 4 KB tiles, 128 bytes by 32 lines, of 8x8-pixel blocks in
+   rows; a block is two columns of 4 pixels, each 8 rows top to bottom. */
+static uint32_t
+s2k_tiled(uint32_t base, int tiles, int x, int y, int b)
+{
+    const int tw = 128 / b;
+    uint32_t  a  = base + (uint32_t) ((y / 32) * tiles + x / tw) * 4096;
+
+    x %= tw;
+    y %= 32;
+    a += (uint32_t) (((y / 8) * (tw / 8) + x / 8) * 64 * b);
+    return a + (uint32_t) ((((x % 8) / 4) * 32 + (y % 8) * 4 + (x % 4)) * b);
+}
+
+static void
+s2k_picture(int bpp, uint32_t base, int tiles, int w, int h, const char *what)
+{
+    int bad = 0;
+
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint32_t e = want_at(bpp, s2k_tiled(base, tiles, x, y, bpp / 8));
+
+            if ((pixel(x, y) != e) && !bad++)
+                CHECK(0, "%s at %d,%d: %06x not %06x", what, x, y, pixel(x, y), e);
+        }
+    checks++;
+}
+
+static void
+test_savage2000_streams(void)
+{
+    const uint32_t s0 = 0x200000, s1 = 0x400000;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    BOTH(set_mode(&m640, 1, 0x50, 160, 0));
+    BOTH(crtc(0x69, 0x80)); /* the Savage4's switch: nothing here */
+    BOTH(mm(0x81c0, s0));
+    BOTH(mm(0x81c8, 1280 << 4));
+    run_frames(2);
+    picture(16, 0, 1280, 640, 480, 3, "CR69 bit 7 selects nothing");
+    BOTH(crtc(0x69, 0x00));
+    BOTH(crtc(0x67, 0x58));
+    run_frames(2);
+    picture(16, s0, 1280, 640, 480, 1, "CR67 bit 3, linear");
+    BOTH(mm(0x81c0, s1 | 0x04000000)); /* bit 26 is no address bit */
+    run_frames(2);
+    picture(16, s1, 1280, 640, 480, 3, "a flip at the next frame");
+    BOTH(mm(0x81c0, s0));
+    BOTH(mm(0x81c8, 1536 << 4)); /* a stride of its own */
+    run_frames(2);
+    picture(16, s0, 1536, 640, 480, 3, "MM81C8's stride");
+    /* A longer line: the register has 11 bits of 2560 bytes, the CRTC the rest. */
+    BOTH(crtc(0x67, 0xd8));
+    BOTH(crtc(0x13, 320 & 0xff));
+    BOTH(crtc(0x51, 0x10));
+    BOTH(mm(0x81c8, (2560 & 0x7ff) << 4));
+    run_frames(2);
+    picture(32, s0, 2560, 640, 480, 3, "a 2560-byte line");
+    BOTH(crtc(0x51, 0x00));
+    /* Tiled. */
+    BOTH(mm(0x81c8, 0x80000000u | (20 << 4)));
+    run_frames(2);
+    s2k_picture(32, s0, 20, 640, 480, "tiled 32 bpp");
+    BOTH(crtc(0x67, 0x58));
+    BOTH(mm(0x81c8, 0x80000000u | (10 << 4)));
+    run_frames(2);
+    s2k_picture(16, s0, 10, 640, 480, "tiled 16 bpp");
+    BOTH(mm(0x81c8, 0x80000000u)); /* 0: 64 tiles */
+    run_frames(2);
+    s2k_picture(16, s0, 64, 640, 480, "tiled 16 bpp, 64 tiles a row");
+    if (!legacy) {
+        /* A pixel drawn in a tiled picture shows: the dirty pages are the tile's. */
+        const uint32_t a = s2k_tiled(s0, 64, 333, 222, 2);
+
+        BOTH(v->svga.vram[a] ^= 0xff; v->svga.changedvram[a >> 12] = v->svga.monitor->mon_changeframecount);
+        run_frames(2);
+        CHECK(pixel(333, 222) == want_at(16, a), "a changed pixel of a tiled picture");
+    }
+    /* Bits 2 and 3 together: no Savage4 primary window (MM81F4). */
+    BOTH(crtc(0x67, 0x5c));
+    BOTH(mm(0x81f4, ((512u - 1) << 16) | 400));
+    BOTH(mm(0x81fc, 0));
+    run_frames(2);
+    CHECK(core()->act_w == 640 && core()->act_h == 480, "MM81F4 taken as a window: %dx%d", core()->act_w, core()->act_h);
+    BOTH(mm(0x81f4, 0));
+    BOTH(mm(0x81c0, 0));
+    BOTH(mm(0x81c8, 0));
+    BOTH(crtc(0x67, 0x00));
+}
+
+/* BAR 2: 32 MB for each of the first two tiled surfaces. */
+static void
+test_savage2000_aperture(void)
+{
+    const uint32_t ap = 0xd0000000u, s0 = 0x200000;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    s3_savage_pci_write(0, 0x1b, 1, ap >> 24, v);
+    CHECK(v->aperture_base == ap, "BAR 2 at %08x", v->aperture_base);
+    mm(0x48c40, (1u << 29) | (16u << 23) | (s0 >> 4));                   /* 16 bpp, pitch 1024 pixels */
+    mm(0x48c44, 0x80000000u | (2u << 29) | (0u << 23) | (0x400000 >> 4)); /* 32 bpp, pitch 2048, 64 tiles */
+    for (int i = 0; i < 400; i++) {
+        const int      x = (i * 37) % 1024, y = (i * 91) % 700, x2 = (i * 53) % 2048, y2 = (i * 17) % 300;
+        const uint32_t a = s2k_tiled(s0, 16, x, y, 2), a2 = s2k_tiled(0x400000, 64, x2, y2, 4);
+
+        wr(ap + (uint32_t) y * 2048 + (uint32_t) x * 2, 0x1234u + (uint32_t) i, 2);
+        CHECK(*(uint16_t *) &sv->vram[a] == 0x1234 + i, "surface 0 at %d,%d", x, y);
+        wr(ap + 0x2000000u + (uint32_t) y2 * 8192 + (uint32_t) x2 * 4, 0xabcd0000u + (uint32_t) i, 4);
+        CHECK(*(uint32_t *) &sv->vram[a2] == 0xabcd0000u + (uint32_t) i, "surface 1 at %d,%d", x2, y2);
+        CHECK(rd(ap + 0x2000000u + (uint32_t) y2 * 8192 + (uint32_t) x2 * 4, 4) == 0xabcd0000u + (uint32_t) i, "surface 1 read back");
+    }
+    mm(0x48c40, 0);
+    mm(0x48c44, 0);
+    s3_savage_pci_write(0, 0x1b, 1, 0, v);
+    CHECK(!find(ap), "BAR 2 off");
+}
+
+/* The command port: set registers, the event tags, the shadow status, a fill, command DMA. */
+static void
+test_savage2000_bci(void)
+{
+    if (v->chip != SAVAGE_2000)
+        return;
+    CHECK(mm_in(0x48c60) == 0, "MM48C60 idle: %08x", mm_in(0x48c60));
+    /* Two registers of unit 5: MM81D0, 81D4. The count is one less. */
+    s3_savage_bci_write(v, 0x96015074u);
+    s3_savage_bci_write(v, 0x00123450u);
+    s3_savage_bci_write(v, 0x00234560u);
+    CHECK(SREG(v, 0x81d0) == 0x123450 && SREG(v, 0x81d4) == 0x234560, "5074h, 5075h: %08x %08x", SREG(v, 0x81d0), SREG(v, 0x81d4));
+    s3_savage_bci_write(v, 0x98000123u);
+    s3_savage_bci_write(v, 0x99000456u);
+    CHECK(mm_in(0x48c68) == 0x04560123u, "event tags: %08x", mm_in(0x48c68));
+    s3_savage_bci_write(v, 0x98400001u);
+    CHECK(mm_in(0x48c68) == 0x00010123u, "event tag 1 by bit 22: %08x", mm_in(0x48c68));
+    /* The shadow status. */
+    memset(pc_ram, 0xee, sizeof(pc_ram));
+    mm(0x48a30, 0x00100000u);
+    s3_savage_bci_write(v, 0x98000200u);
+    CHECK(pc_ram[0] == 0xeeeeeeeeu, "shadow status written while off");
+    mm(0x48c18, 0x00380000u);
+    s3_savage_bci_write(v, 0x98000201u);
+    CHECK(pc_ram[0] == 0 && pc_ram[2] == 0x00010201u, "shadow: %08x %08x %08x", pc_ram[0], pc_ram[1], pc_ram[2]);
+    CHECK(mm_in(0x48c18) == 0x00380000u && mm_in(0x48a30) == 0x00100000u, "MM48C18, 48A30 read back");
+    /* Solid fills through the global bitmap, linear and tiled, at 8, 16 and 32 bpp, from command DMA. */
+    for (int k = 0; k < 6; k++) {
+        const int      b    = 1 << (k >> 1), tiled = k & 1, st = 1024;
+        const uint32_t base = 0x300000, col = 0xa5c3b796u & (0xffffffffu >> (32 - 8 * b));
+        uint32_t      *p    = &pc_ram[0x1000 / 4];
+        int            bad  = 0;
+
+        memset(&sv->vram[base], 0, 0x400000);
+        mm(0x8168, base);
+        mm(0x816c, ((uint32_t) (8 * b) << 16) | (uint32_t) st | (tiled ? 0x01000000u : 0) | 0x9u);
+        for (int i = 0; i < 8; i++)
+            p[i] = 0xc0000000u;
+        p[0] = 0x4bcc8000u; /* rectangle, left to right and down, solid source, ROP CCh, a colour */
+        p[1] = col;
+        p[2] = (45u << 16) | 71u;
+        p[3] = (90u << 16) | 333u;
+        s3_savage_bci_write(v, 0xa8000000u | (0x00101000u >> 5) | 0);
+        for (int y = 0; y < 200; y++)
+            for (int x = 0; x < 600; x++) {
+                const uint32_t a = tiled ? s2k_tiled(base, st * b / 128, x, y, b) : (base + (uint32_t) ((y * st + x) * b));
+                uint32_t       g = 0;
+
+                memcpy(&g, &sv->vram[a], (size_t) b);
+                bad += g != (((x >= 71) && (x < 71 + 333) && (y >= 45) && (y < 45 + 90)) ? col : 0);
+            }
+        CHECK(!bad, "fill at %d bpp, %s: %d pixels wrong", 8 * b, tiled ? "tiled" : "linear", bad);
+    }
+    /* A 3D command and its data are passed over; the next command runs. */
+    s3_savage_bci_write(v, 0x80000003u);
+    s3_savage_bci_write(v, 0x3f800000u);
+    s3_savage_bci_write(v, 0x98000777u);
+    CHECK((mm_in(0x48c68) & 0xffff) == 0x777, "after a 3D command: tag %08x", mm_in(0x48c68));
+    mm(0x48c18, 0);
+    mm(0x48a30, 0);
+}
+
+static uint32_t
+s2k_yuv(int y, int u, int w)
+{
+    /* The drivers' values, in floating point. */
+    const double l = y * 146.0 / 128 - 1846.0 / 128;
+    const double r = l + (w - 128) * 100.0 / 64;
+    const double g = l + (w - 128) * -102.0 / 128 + (u - 128) * -49.0 / 128;
+    const double b = l + (u - 128) * 126.0 / 64;
+    const double c[3] = { r, g, b };
+    uint32_t     o = 0;
+
+    for (int i = 0; i < 3; i++)
+        o = (o << 8) | (uint32_t) (c[i] < 0 ? 0 : c[i] > 255 ? 255 : floor(c[i] + 0.5));
+    return o;
+}
+
+static int
+s2k_near(uint32_t a, uint32_t b)
+{
+    for (int i = 0; i < 24; i += 8)
+        if (abs((int) ((a >> i) & 255) - (int) ((b >> i) & 255)) > 1)
+            return 0;
+    return 1;
+}
+
+static void
+test_savage2000_overlay(void)
+{
+    const int      sx = 100, sy = 50, w = 64, h = 40;
+    const uint32_t sfb = 0x300000, cb = 0x310000, cr = 0x320000;
+    int            bad;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    BOTH(set_mode(&m640, 1, 0x04, 80, 0));
+    BOTH(mm(0x8190, 5u << 24)); /* 565 */
+    BOTH(mm(0x8184, 0));
+    BOTH(mm(0x8194, 0));
+    BOTH(mm(0x81a8, ((uint32_t) w << 16) | (uint32_t) h));
+    BOTH(mm(0x81a0, 0x10000));
+    BOTH(mm(0x81e8, 0x10000));
+    BOTH(mm(0x81d0, sfb));
+    BOTH(mm(0x81d4, cb));
+    BOTH(mm(0x81ec, cr));
+    BOTH(mm(0x81d8, (uint32_t) w * 2));
+    BOTH(mm(0x81f8, ((uint32_t) sx << 16) | (uint32_t) sy));
+    BOTH(mm(0x81fc, ((uint32_t) w << 16) | (uint32_t) h));
+    BOTH(mm(0x8198, 0x00640092));
+    BOTH(mm(0x819c, 0x019a0000));
+    BOTH(mm(0x81e0, 0x000001cf));
+    BOTH(mm(0x81e4, 0xf8ca007e));
+    run_frames(3);
+    bad = video_shown(sx, sy, w, h, sfb);
+    CHECK(!bad, "565 overlay: %d pixels differ", bad);
+    CHECK(pixel(sx - 1, sy) == pal(sv->vram[sy * 640 + sx - 1]), "left of the window: %06x", pixel(sx - 1, sy));
+    CHECK(pixel(sx + w, sy) == pal(sv->vram[sy * 640 + sx + w]), "right of the window: %06x", pixel(sx + w, sy));
+    CHECK(pixel(sx, sy + h) == pal(sv->vram[(sy + h) * 640 + sx]), "below the window: %06x", pixel(sx, sy + h));
+    CHECK(pixel(sx, sy - 1) == pal(sv->vram[(sy - 1) * 640 + sx]), "above the window: %06x", pixel(sx, sy - 1));
+    /* Doubled: every other pixel is a source pixel. */
+    BOTH(mm(0x81a0, 0x8000));
+    BOTH(mm(0x81e8, 0x8000));
+    BOTH(mm(0x81fc, ((uint32_t) (2 * w) << 16) | (uint32_t) (2 * h)));
+    run_frames(3);
+    bad = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint32_t a = sfb + (uint32_t) (y * w * 2 + x * 2);
+
+            bad += pixel(sx + 2 * x, sy + 2 * y) != rgb565(sv->vram[a] | (sv->vram[a + 1] << 8));
+        }
+    CHECK(!bad, "565 overlay doubled: %d source pixels differ", bad);
+    BOTH(mm(0x81a0, 0x10000));
+    BOTH(mm(0x81e8, 0x10000));
+    BOTH(mm(0x81fc, ((uint32_t) w << 16) | (uint32_t) h));
+    /* YUY2, UYVY, YV12: at even pixels, where the chroma is the sample's own. */
+    for (int k = 0; k < 3; k++) {
+        static const uint32_t ctl[3] = { 1u << 24, 9u << 24, 4u << 24 };
+
+        BOTH(mm(0x8190, ctl[k]));
+        BOTH(mm(0x81d8, (k == 2) ? ((uint32_t) (w / 2) << 16 | (uint32_t) w) : (uint32_t) (w * 2)));
+        run_frames(3);
+        bad = 0;
+        for (int y = 0; y < h; y += (k == 2) ? 2 : 1)
+            for (int x = 0; x < w; x += 2) {
+                const uint8_t *q = &sv->vram[sfb + (uint32_t) (y * w * 2 + x * 2)];
+                uint32_t       e;
+
+                if (k == 0)
+                    e = s2k_yuv(q[0], q[1], q[3]);
+                else if (k == 1)
+                    e = s2k_yuv(q[1], q[0], q[2]);
+                else
+                    e = s2k_yuv(sv->vram[sfb + (uint32_t) (y * w + x)], sv->vram[cb + (uint32_t) (y / 2 * w / 2 + x / 2)],
+                                sv->vram[cr + (uint32_t) (y / 2 * w / 2 + x / 2)]);
+                if (!s2k_near(pixel(sx + x, sy + y), e) && !bad++)
+                    CHECK(0, "YUV format %d at %d,%d: %06x not %06x", k, x, y, pixel(sx + x, sy + y), e);
+            }
+        checks++;
+    }
+    /* A tiled 16 bpp source, from 32,8 in it. */
+    BOTH(mm(0x8190, 0x20000000u | (5u << 24)));
+    BOTH(mm(0x81d8, 4u << 4));
+    BOTH(mm(0x818c, (32u << 16) | 8u));
+    run_frames(3);
+    bad = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint32_t a = s2k_tiled(sfb, 4, x + 32, y + 8, 2);
+
+            bad += pixel(sx + x, sy + y) != rgb565(sv->vram[a] | (sv->vram[a + 1] << 8));
+        }
+    CHECK(!bad, "tiled overlay: %d pixels differ", bad);
+    BOTH(mm(0x8190, 5u << 24));
+    BOTH(mm(0x81d8, (uint32_t) w * 2));
+    BOTH(mm(0x818c, 0));
+    /* The destination key: the video only where the desktop has the key's index. */
+    {
+        const uint8_t key   = sv->vram[(sy + 3) * 640 + sx + 5];
+        int           shown = 0;
+
+        BOTH(mm(0x8184, 0x47000000u | key));
+        BOTH(mm(0x8194, key));
+        run_frames(3);
+        bad = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const uint8_t  pr = sv->vram[(sy + y) * 640 + sx + x];
+                const uint32_t a  = sfb + (uint32_t) (y * w * 2 + x * 2);
+                const uint32_t e  = (pr == key) ? rgb565(sv->vram[a] | (sv->vram[a + 1] << 8)) : pal(pr);
+
+                shown += (pr == key);
+                bad += (pixel(sx + x, sy + y) != e);
+            }
+        CHECK(shown && !bad, "destination key: %d pixels differ (%d keyed)", bad, shown);
+        BOTH(mm(0x8184, 0));
+        BOTH(mm(0x8194, 0));
+    }
+    BOTH(crtc(0x67, 0x00));
+    run_frames(2);
+    picture(8, 0, 640, 640, 480, 1, "CR67 bit 2 off: no overlay");
+    BOTH(mm(0x81fc, 0));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2205,6 +2545,14 @@ main(int argc, char **argv)
             test_latches();
         }
         test_savage2000();
+        test_savage2000_aperture();
+        test_savage2000_bci();
+        if (!legacy) {
+            fill_vram();
+            test_savage2000_streams();
+            fill_vram();
+            test_savage2000_overlay();
+        }
         test_reset();
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);
