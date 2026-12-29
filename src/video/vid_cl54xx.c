@@ -1288,6 +1288,16 @@ gd54xx_has_transp(svga_t *svga, int mask)
 }
 
 /* Returns 1 if the card is a 5434, 5436/46, or 5480. */
+/* The hidden DAC register is behind port 3C6h after four reads of it (ramdac.state 4). A read of
+   the register shuts it again on the CL-GD542x, but for the 5428, and on the 5480. SciTech's
+   driver for the 5434 and 5446 reads the pixel mask, then does the four reads, then writes: five
+   reads, so there it stays open (state 5) until another port of the card is used. */
+static int
+gd54xx_hdr_stays_open(const svga_t *svga)
+{
+    return (svga->crtc[0x27] >= CIRRUS_ID_CLGD5430) && (svga->crtc[0x27] <= CIRRUS_ID_CLGD5446);
+}
+
 static int
 gd54xx_is_5434(svga_t *svga)
 {
@@ -1339,6 +1349,9 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
 
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
+
+    if ((gd54xx->ramdac.state == 5) && (addr != 0x3c6))
+        gd54xx->ramdac.state = 0;
 
     switch (addr) {
         case 0x3c0:
@@ -1535,7 +1548,7 @@ gd54xx_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3c6:
             if (!gd54xx->unlocked)
                 break;
-            if (gd54xx->ramdac.state == 4) {
+            if (gd54xx->ramdac.state >= 4) {
                 gd54xx->ramdac.state = 0;
                 gd54xx_core_catch_up(gd54xx);
                 gd54xx->ramdac.ctrl  = val;
@@ -2100,6 +2113,9 @@ gd54xx_in(uint16_t addr, void *priv)
     if (((addr & 0xfff0) == 0x3d0 || (addr & 0xfff0) == 0x3b0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
+    if ((gd54xx->ramdac.state == 5) && (addr != 0x3c6))
+        gd54xx->ramdac.state = 0;
+
     switch (addr) {
         case 0x3c2:
             ret = gd54xx_vga_in(gd54xx, addr);
@@ -2259,9 +2275,11 @@ gd54xx_in(uint16_t addr, void *priv)
         case 0x3c6:
             if (!gd54xx->unlocked)
                 ret = gd54xx_vga_in(gd54xx, addr);
-            else if (gd54xx->ramdac.state == 4) {
+            else if (gd54xx->ramdac.state >= 4) {
                 /* CL-GD 5428 does not lock the register when it's read. */
-                if (svga->crtc[0x27] != CIRRUS_ID_CLGD5428)
+                if (gd54xx_hdr_stays_open(svga))
+                    gd54xx->ramdac.state = 5;
+                else if (svga->crtc[0x27] != CIRRUS_ID_CLGD5428)
                     gd54xx->ramdac.state = 0;
                 ret = gd54xx->ramdac.ctrl;
             } else {

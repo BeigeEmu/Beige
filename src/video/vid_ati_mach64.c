@@ -517,6 +517,7 @@ mach64_recalctimings(svga_t *svga)
     mach64_t *mach64 = (mach64_t *) svga->priv;
 
     svga->adv_flags &= ~FLAG_NO_SHIFT3;
+    svga->no_scroff = ((mach64->crtc_gen_cntl >> 24) & 3) == 3; /* SR01 bit 5 blanks the VGA's picture only */
 
     if (((mach64->crtc_gen_cntl >> 24) & 3) == 3) {
         /* CRTC_INTERLACE_EN (CRTC_GEN_CNTL bit 1): the vertical registers
@@ -1012,6 +1013,9 @@ mach64_core_timing(svga_t *svga)
     }
     /* CRTC_DISPLAY_DIS (bit 6) holds the blanking signal active, whichever CRTC runs. */
     c->ext.blank = !!(mach64->crtc_gen_cntl & 0x40);
+    /* The VGA's own screen off (SR01 bit 5) does not reach the accelerator CRTC's picture:
+       SciTech's OS/2 driver sets the bit for the mode set and leaves it set. */
+    c->ext.no_scroff = ((mach64->crtc_gen_cntl >> 24) & 3) == 3;
     if (((mach64->crtc_gen_cntl >> 24) & 3) == 3)
         mach64_core_crtc(mach64, c);
     else

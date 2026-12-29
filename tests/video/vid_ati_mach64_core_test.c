@@ -809,6 +809,19 @@ test_border(void)
         CHECK(pixel(-2 * 8, 10) == bc, "4-bit left width: %06x", pixel(-2 * 8, 10));
         CHECK(pixel(-2 * 8 - 1, 10) == 0, "4-bit left width (bit 4 is not the width): %06x", pixel(-2 * 8 - 1, 10));
     }
+    /* The VGA's screen off (SR01 bit 5) does not reach the accelerator CRTC's picture. */
+    BOTH(set_crtc(2, 0, 80, 0));
+    run_frames(2);
+    {
+        const uint32_t on = pixel(100, 100);
+
+        BOTH(seq(1, 0x21));
+        memset(bmp.dat, 0, 2048 * 2048 * 4);
+        m->svga.fullchange = 3;
+        run_frames(3);
+        CHECK(on && (pixel(100, 100) == on), "SR01 screen off under the accelerator CRTC: %06x, not %06x", pixel(100, 100), on);
+        BOTH(seq(1, 0x01));
+    }
     /* CRTC_DISPLAY_DIS (bit 6). */
     BOTH(set_crtc(2, 0, 80, 0x40));
     BOTH(reg(0x44, 2 | (3 << 16)));
