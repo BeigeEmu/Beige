@@ -2249,7 +2249,7 @@ test_savage2000_streams(void)
     BOTH(crtc(0x67, 0x00));
 }
 
-/* BAR 2: 32 MB for each of the first two tiled surfaces. */
+/* BARs 2 to 4: 32 MB for each of the six tiled surfaces. */
 static void
 test_savage2000_aperture(void)
 {
@@ -2271,6 +2271,20 @@ test_savage2000_aperture(void)
         CHECK(*(uint32_t *) &sv->vram[a2] == 0xabcd0000u + (uint32_t) i, "surface 1 at %d,%d", x2, y2);
         CHECK(rd(ap + 0x2000000u + (uint32_t) y2 * 8192 + (uint32_t) x2 * 4, 4) == 0xabcd0000u + (uint32_t) i, "surface 1 read back");
     }
+    /* Surfaces 2 (BAR 3) and 5 (the second half of BAR 4). */
+    s3_savage_pci_write(0, 0x1f, 1, 0xd8, v);
+    s3_savage_pci_write(0, 0x23, 1, 0xc0, v);
+    mm(0x48c48, (1u << 29) | (16u << 23) | (s0 >> 4));
+    mm(0x48c54, (1u << 29) | (16u << 23) | (0x500000 >> 4));
+    wr(0xd8000000u + 70 * 2048 + 300 * 2, 0x5a5a, 2);
+    wr(0xc2000000u + 70 * 2048 + 300 * 2, 0xa5a5, 2);
+    CHECK(*(uint16_t *) &sv->vram[s2k_tiled(s0, 16, 300, 70, 2)] == 0x5a5a, "surface 2 in BAR 3");
+    CHECK(*(uint16_t *) &sv->vram[s2k_tiled(0x500000, 16, 300, 70, 2)] == 0xa5a5, "surface 5 in BAR 4");
+    s3_savage_pci_write(0, 0x1f, 1, 0, v);
+    s3_savage_pci_write(0, 0x23, 1, 0, v);
+    CHECK(!find(0xd8000000u) && !find(0xc0000000u), "BARs 3 and 4 off");
+    mm(0x48c48, 0);
+    mm(0x48c54, 0);
     mm(0x48c40, 0);
     mm(0x48c44, 0);
     s3_savage_pci_write(0, 0x1b, 1, 0, v);

@@ -254,6 +254,7 @@ typedef struct savage_t {
     mem_mapping_t linear_mapping;
     mem_mapping_t mmio_mapping;
     mem_mapping_t aperture_mapping;
+    mem_mapping_t s2k_aperture_mapping[2]; /* Savage2000: BARs 3 and 4 */
     mem_mapping_t old_mmio_mapping;
 
     uint8_t  pci_regs[256];
@@ -688,7 +689,8 @@ savage_dev_tiled_addr(const savage_t *dev, uint32_t base, int tiles_per_row, uin
 
 /* Savage2000 tiled surface registers (MM48C40-48C54): offset in 16-byte units 22:0, width in tiles
    28:23, the aperture's pitch 30:29 (1 = 1024 pixels, 2 = 2048), 32 bpp 31 (else 16). A surface
-   takes 32 MB of BAR 2. */
+   takes 32 MB: 0 and 1 in BAR 2, 2 and 3 in BAR 3, 4 and 5 in BAR 4. (S3's Windows 9x driver
+   copies pictures from the system's memory through surface 2.) */
 static uint32_t
 savage2000_aperture_addr(savage_t *dev, uint32_t addr)
 {
@@ -780,6 +782,20 @@ savage_aperture_addr(savage_t *dev, uint32_t addr)
     return savage_tiled_addr(reg & 0xffffff, tiles, xb, y, bpp[reg >> 30]) & dev->svga.vram_mask;
 }
 
+/* An address in the tiled apertures as an offset from the first one. */
+static inline uint32_t
+savage_aperture_off(const savage_t *dev, uint32_t addr)
+{
+    if (dev->chip == SAVAGE_2000) {
+        for (uint32_t i = 1; i < 3; i++) {
+            if (dev->bar_hi[i] && ((addr & ~(S2K_APERTURE_SIZE - 1)) == ((uint32_t) dev->bar_hi[i] << 24)))
+                return (i * S2K_APERTURE_SIZE) + (addr & (S2K_APERTURE_SIZE - 1));
+        }
+    }
+
+    return addr - dev->aperture_base;
+}
+
 static uint8_t
 s3_savage_aperture_read(uint32_t addr, void *priv)
 {
@@ -787,7 +803,7 @@ s3_savage_aperture_read(uint32_t addr, void *priv)
 
     savage_gpu_sync(dev);
 
-    return dev->svga.vram[savage_aperture_addr(dev, (addr - dev->aperture_base))];
+    return dev->svga.vram[savage_aperture_addr(dev, savage_aperture_off(dev, addr))];
 }
 
 static uint16_t
@@ -800,7 +816,7 @@ static uint32_t
 s3_savage_aperture_readl(uint32_t addr, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
-    uint32_t  off = addr - dev->aperture_base;
+    uint32_t  off = savage_aperture_off(dev, addr);
 
     savage_gpu_sync(dev);
     if ((off & 3) == 0)
@@ -813,12 +829,12 @@ static void
 s3_savage_aperture_write(uint32_t addr, uint8_t val, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
-    uint32_t  va  = savage_aperture_addr(dev, addr - dev->aperture_base);
+    uint32_t  va  = savage_aperture_addr(dev, savage_aperture_off(dev, addr));
 
     savage_gpu_sync(dev);
     if (savage_ap_log > 0) {
         savage_ap_log--;
-        pclog("Savage aperture b %08x -> %06x = %02x\n", addr - dev->aperture_base, va, val);
+        pclog("Savage aperture b %08x -> %06x = %02x\n", savage_aperture_off(dev, addr), va, val);
     }
     dev->svga.vram[va]                = val;
     dev->svga.changedvram[va >> 12] = dev->svga.monitor->mon_changeframecount;
@@ -835,7 +851,7 @@ static void
 s3_savage_aperture_writel(uint32_t addr, uint32_t val, void *priv)
 {
     savage_t *dev = (savage_t *) priv;
-    uint32_t  off = addr - dev->aperture_base;
+    uint32_t  off = savage_aperture_off(dev, addr);
 
     savage_gpu_sync(dev);
     if ((off & 3) == 0) {
@@ -3384,6 +3400,8 @@ s3_savage_updatemapping(savage_t *dev)
         mem_mapping_disable(&dev->linear_mapping);
         mem_mapping_disable(&dev->mmio_mapping);
         mem_mapping_disable(&dev->aperture_mapping);
+        mem_mapping_disable(&dev->s2k_aperture_mapping[0]);
+        mem_mapping_disable(&dev->s2k_aperture_mapping[1]);
         mem_mapping_disable(&dev->old_mmio_mapping);
         mem_mapping_disable(&dev->bci_mapping);
         return;
@@ -3419,7 +3437,7 @@ s3_savage_updatemapping(savage_t *dev)
     if (dev->chip >= SAVAGE_4) {
         /* Address map 0: BAR 0 the MMIO registers, BAR 1 the frame buffer,
            the tiled apertures and the BCI (Savage2000: the frame buffer alone, with the
-           tiled apertures in BAR 2). */
+           tiled apertures in BARs 2 to 4). */
         dev->mmio_base     = dev->bar0;
         dev->aperture_base = (dev->chip == SAVAGE_2000) ? ((uint32_t) dev->bar_hi[0] << 24) : (dev->bar1 + S4_APERTURE);
         if (dev->bar0)
@@ -3435,6 +3453,12 @@ s3_savage_updatemapping(savage_t *dev)
                 mem_mapping_set_addr(&dev->aperture_mapping, dev->aperture_base, S2K_APERTURE_SIZE);
             else
                 mem_mapping_disable(&dev->aperture_mapping);
+            for (int i = 0; i < 2; i++) { /* BARs 3 and 4 */
+                if (dev->bar_hi[i + 1])
+                    mem_mapping_set_addr(&dev->s2k_aperture_mapping[i], (uint32_t) dev->bar_hi[i + 1] << 24, S2K_APERTURE_SIZE);
+                else
+                    mem_mapping_disable(&dev->s2k_aperture_mapping[i]);
+            }
         } else if (dev->bar1) {
             mem_mapping_set_addr(&dev->linear_mapping, dev->bar1, S4_LFB_SIZE);
             mem_mapping_set_addr(&dev->aperture_mapping, dev->bar1 + S4_APERTURE, S4_APERTURE_SIZE);
@@ -8821,6 +8845,13 @@ s3_savage_init(const device_t *info)
                     s3_savage_aperture_read, s3_savage_aperture_readw, s3_savage_aperture_readl,
                     s3_savage_aperture_write, s3_savage_aperture_writew, s3_savage_aperture_writel,
                     NULL, MEM_MAPPING_EXTERNAL, dev);
+    for (int i = 0; i < 2; i++) {
+        mem_mapping_add(&dev->s2k_aperture_mapping[i], 0, 0,
+                        s3_savage_aperture_read, s3_savage_aperture_readw, s3_savage_aperture_readl,
+                        s3_savage_aperture_write, s3_savage_aperture_writew, s3_savage_aperture_writel,
+                        NULL, MEM_MAPPING_EXTERNAL, dev);
+        mem_mapping_disable(&dev->s2k_aperture_mapping[i]);
+    }
     mem_mapping_add(&dev->old_mmio_mapping, 0, 0,
                     s3_savage_old_mmio_read, s3_savage_old_mmio_readw, s3_savage_old_mmio_readl,
                     s3_savage_old_mmio_write, s3_savage_old_mmio_writew, s3_savage_old_mmio_writel,
