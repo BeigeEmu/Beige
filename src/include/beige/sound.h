@@ -408,6 +408,9 @@ extern const device_t ess_1869_device;
 extern const device_t ess_1869_onboard_device;
 extern const device_t ess_solo1_device;
 extern const device_t ess_solo1_onboard_device;
+/* S3 SonicVibes */
+extern const device_t sonicvibes_device; /* Beige */
+
 /* ESS Maestro-2E (and the Diamond MX400 built on it) */
 extern const device_t ess_maestro2e_device;
 extern const device_t mx400_device;

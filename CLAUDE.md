@@ -551,6 +551,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   driver (`Driver ISOs`, sblive2: EMU10K1.INF has the default CT4670's 0020) and WDM driver (SB0060, 8061) play wave
   audio and the startup sound. Report:
   `Reports\Sound Blaster Live! (EMU10K1) port 2026-12-14.md`.
+- S3 SonicVibes (86C617, `src/sound/snd_sonicvibes.c`, `sonicvibes`, PCI 5333:CA00, 2026-12-29, branch `sonicvibes`): codec, mixer,
+  DMA A/C, Sound Blaster, FM, MPU-401, game port. Its General MIDI synthesizer (`snd_sonicvibes_synth.c`) runs the chip's own
+  program, `roms/sound/s3/sonicvibes_86c617.bin` (never in the repository), on the sound worker, with the sample set the guest's
+  driver loads (address in PCI 60h); without that file MIDI goes to Beige's MIDI output. Options: `midi_out` (0 the MIDI output
+  only while the synthesizer can't play, 1 always, as wired), `reverb_ram`, `sb_dma`, `receive_input`. The program reads the
+  FM/wavetable choice and the sample set's directory only as it starts, so it restarts when CM00 bit 3 goes to 1 and at a CX2E
+  write, and forgets reverb and chorus then: S3's NT 4.0 driver switches them on before that, so NT has neither (not a fault).
+  Port accesses take PCI bus time: S3MIDI.DRV polls the transmitter 1,800 times, then drops the byte. SRS (CX2C/2D) is stored
+  only. DOS needs S3LEGACY.COM; on the AX59Pro it finds VIA's 62h set and leaves D-DMA at base 0 (faithful `sb_dma` mode only).
+  `BEIGE_SONICVIBES_LOG=1` logs what a guest programs. Tests: `tests/sound/sonicvibes_test.c` (`BEIGE_SONICVIBES_ROM=<file>`
+  adds the chip's self-test). Verified in Windows 95, 98 SE, NT 4.0 and MS-DOS 5.
 - Roland Sound Canvas MIDI out (`src/sound/midi_soundcanvas.c`, replacing upstream's CLAP-plugin
   device and `src/sound/clap/`, and MUNT's MT-32/CM-32L devices (removed with `src/sound/munt`,
   the MUNT options; `load_sound()` moves `mt32`/`mt32_new`/`cm32l`/`cm32ln` to `soundcanvas`
