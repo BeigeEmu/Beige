@@ -953,6 +953,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   its commands, so no driver's 2D or 3D works until stage 2. Verified on the AX6BC: six BIOSes, CARDTEST's VBECHK
   (63 of 63 at 64 MB) and VGACHK, S3DFLASH 1.15. VBE 4F06 on a mode whose lines are too short for the memory size
   ends in a divide overflow: S3's BIOS (Savage4's too), not Beige.
+  2026-12-29 (branch `savage2000-2d`, living notes `Docs\Markdown\handoff-savage2000.md`): the Savage2000's stage 2,
+  the desktop: BCI, status, tiled surfaces, streams and overlay; no 3D. The 2D commands are the Savage4's; its own:
+  set-register units (3 = MM8100, 5 = MM8000), 4 KB tiles (128 bytes x 32 lines), surfaces 0-5 in BARs 2-4, status at
+  MM48C60 (0 = idle), the primary on with CR67 bit 3 and the linear stride from the CRTC offset, command DMA A8h
+  (4 KB) and E8h (whole pages), one more word for bitmap patterns, no source reduction but by the 3D engine. GDICHK
+  and DDCHK at 8/16/32 bpp on Windows 98 SE, NT 4.0 (SP6a needed by S3's miniport) and 2000. Open: S3's Windows 98
+  driver shrinks video with the 3D engine (garbage until stage 4), Windows 98 standby on an APM board stays on a
+  text screen. Fixed on the way, every Savage: a line's command carries its clip words, taken for coordinates before;
+  the Savage4 sends no colour word for a line whose ROP takes none (the Savage3D's driver does, the Savage2000's
+  clears the flag). A line's count is its pixels, one more with bit 26; S3's Windows 98 Savage4 driver 4.11.01.8007
+  adds an end pixel of its own (its Windows 2000 driver doesn't).
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
   (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
   written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,
