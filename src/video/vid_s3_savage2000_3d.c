@@ -806,3 +806,114 @@ savage2000_draw(savage_t *dev, uint32_t cmd)
     if (count)
         dev->bci.state = BCI_3DVERTS;
 }
+
+/* The scaled copy (C8000000h), which S3's Windows 9x driver uses to shrink a video picture before
+   the streams processor shows it.
+     1280h        source: 20:4 bytes a line (28 tiled: 17:12 tiles a line)
+     1281h-1283h  its address, and the U and V planes' of a planar one; 128Ah their bytes a line
+     62CAh, 62CBh steps across and down: 15:0 source pixels in 4.12, or 0.16 when enlarging; 24:16
+                  target over source size x 256 when shrinking
+     62CCh        size less one: height 31:16, width 15:0
+     62CFh        26:25 source, 24:23 target format: 0 planar 4:2:0, 1 YUY2, 2 565, 3 8888;
+                  20 and 19: enlarging across and down
+     305Ch, 305Dh the target bitmap's address, and stride and depth; 3040h where in it: x 31:16, y 15:0
+   What it does with the pixels it leaves out is not known: here each target pixel is the mean of
+   the source pixels it covers, as the driver's size ratio suggests. */
+static inline uint32_t
+savage2000_scale_addr(savage_t *dev, uint32_t base, uint32_t xb, uint32_t y, int bytespp)
+{
+    uint32_t src = S2K3D(0x1280);
+
+    if (src & 0x10000000)
+        return savage2000_tiled_addr(base, (src >> 12) & 0x3f, xb, y, bytespp) & dev->svga.vram_mask;
+    return (base + y * (src & 0x1ffff0) + xb) & dev->svga.vram_mask;
+}
+
+static void
+savage2000_scale(savage_t *dev)
+{
+    const uint8_t *vram = dev->svga.vram;
+    uint32_t       ctrl = S2K3D(0x62cf);
+    uint32_t       size = S2K3D(0x62cc);
+    uint32_t       base = S2K3D(0x1281) & ~1;
+    int            sf   = (ctrl >> 25) & 3;
+    int            df   = (ctrl >> 23) & 3;
+    int            w    = (size & 0x7ff) + 1;
+    int            h    = ((size >> 16) & 0x7ff) + 1;
+    uint32_t       hs   = (S2K3D(0x62ca) & 0xffff) << ((ctrl & 0x100000) ? 0 : 4); /* 16.16 */
+    uint32_t       vs   = (S2K3D(0x62cb) & 0xffff) << ((ctrl & 0x080000) ? 0 : 4);
+    int            dx   = (S2K3D(0x3040) >> 16) & 0x7ff;
+    int            dy   = S2K3D(0x3040) & 0x7ff;
+    int            bpp  = (df == 3) ? 4 : 2;
+    savage_bd_t    bd   = { S2K3D(0x305c), S2K3D(0x305d) };
+
+    if (!df || ((df == 1) && (sf >= 2))) {
+        s3_savage_log("Savage2000: scaled copy %08x not known\n", ctrl);
+        return;
+    }
+
+    for (int y = 0; y < h; y++) {
+        uint32_t y0 = (uint32_t) (((uint64_t) y * vs) >> 16);
+        uint32_t y1 = MAX((uint32_t) (((uint64_t) (y + 1) * vs) >> 16), y0 + 1);
+
+        for (int x = 0; x < w; x++) {
+            uint32_t x0 = (uint32_t) (((uint64_t) x * hs) >> 16);
+            uint32_t x1 = MAX((uint32_t) (((uint64_t) (x + 1) * hs) >> 16), x0 + 1);
+            uint32_t sum[4] = { 0 };
+            uint32_t n = (y1 - y0) * (x1 - x0);
+            uint32_t a;
+            int      c[4];
+
+            for (uint32_t sy = y0; sy < y1; sy++) {
+                for (uint32_t sx = x0; sx < x1; sx++) {
+                    uint32_t v = 0;
+
+                    switch (sf) {
+                        case 0:
+                            sum[0] += vram[savage2000_scale_addr(dev, base, sx, sy, 1)];
+                            a = (S2K3D(0x128a) & 0x1fff) * (sy >> 1) + (sx >> 1);
+                            sum[1] += vram[((S2K3D(0x1282) & ~1) + a) & dev->svga.vram_mask];
+                            sum[2] += vram[((S2K3D(0x1283) & ~1) + a) & dev->svga.vram_mask];
+                            continue;
+                        case 1:
+                            v = *(const uint32_t *) &vram[savage2000_scale_addr(dev, base, (sx & ~1) << 1, sy, 2) & ~3];
+                            sum[0] += (sx & 1) ? ((v >> 16) & 0xff) : (v & 0xff);
+                            sum[1] += (v >> 8) & 0xff;
+                            sum[2] += v >> 24;
+                            continue;
+                        case 2:
+                            v = savage_565_to_argb(*(const uint16_t *) &vram[savage2000_scale_addr(dev, base, sx << 1, sy, 2) & ~1]);
+                            break;
+                        default:
+                            v = *(const uint32_t *) &vram[savage2000_scale_addr(dev, base, sx << 2, sy, 4) & ~3];
+                            break;
+                    }
+                    for (int k = 0; k < 4; k++)
+                        sum[k] += (v >> (k << 3)) & 0xff;
+                }
+            }
+            for (int k = 0; k < 4; k++)
+                c[k] = (int) ((sum[k] + (n >> 1)) / n);
+
+            a = savage_bd_addr(dev, &bd, dx + x, dy + y, bpp) & ~(uint32_t) (bpp - 1);
+            if (df == 1) {
+                dev->svga.vram[a]     = c[0];
+                dev->svga.vram[a + 1] = ((dx + x) & 1) ? c[2] : c[1];
+            } else {
+                if (sf < 2) { /* YCbCr to RGB, BT.601 */
+                    int l = 298 * (c[0] - 16) + 128, u = c[1] - 128, v = c[2] - 128;
+
+                    c[0] = savage_clamp255((l + 516 * u) >> 8);
+                    c[1] = savage_clamp255((l - 100 * u - 208 * v) >> 8);
+                    c[2] = savage_clamp255((l + 409 * v) >> 8);
+                    c[3] = 255;
+                }
+                if (df == 3)
+                    *(uint32_t *) &dev->svga.vram[a] = ((uint32_t) c[3] << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+                else
+                    *(uint16_t *) &dev->svga.vram[a] = ((c[2] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[0] >> 3);
+            }
+            dev->svga.changedvram[a >> 12] = dev->svga.monitor->mon_changeframecount;
+        }
+    }
+}

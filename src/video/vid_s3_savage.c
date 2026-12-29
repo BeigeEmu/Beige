@@ -8152,6 +8152,15 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             dev->bci.state = BCI_SKIP;
             break;
 
+        case 0x19: /* Savage2000: a scaled copy */
+            if (dev->chip == SAVAGE_2000) {
+                savage2000_scale(dev);
+                break;
+            }
+            s3_savage_log("BCI unknown command %08x\n", val);
+            dev->bci.state = BCI_SKIP;
+            break;
+
         case 0x1d: /* Savage2000: command DMA, whole pages */
             if (dev->chip == SAVAGE_2000) {
                 savage2000_command_dma(dev, val);

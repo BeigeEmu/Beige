@@ -3266,6 +3266,69 @@ test_savage2000_3d(void)
     s3d_init(0);
 }
 
+/* The scaled copy S3's Windows 9x driver shrinks a video with: YUY2 and planar to YUY2, and to RGB. */
+static void
+test_savage2000_scale(void)
+{
+    const uint32_t src = 0x190000, dst = 0x1b5800;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    for (int planar = 0; planar < 2; planar++) {
+        /* 320 x 240: the brightness rises by the pixel, U and V are the same all over. */
+        for (uint32_t y = 0; y < 240; y++) {
+            for (uint32_t x = 0; x < 320; x++) {
+                if (planar) {
+                    sv->vram[src + y * 320 + x] = (uint8_t) (x / 2 + y / 4);
+                    sv->vram[src + 320 * 240 + (y / 2) * 160 + x / 2] = 0x60;
+                    sv->vram[src + 320 * 240 * 5 / 4 + (y / 2) * 160 + x / 2] = 0xa0;
+                } else {
+                    sv->vram[src + y * 640 + x * 2]     = (uint8_t) (x / 2 + y / 4);
+                    sv->vram[src + y * 640 + x * 2 + 1] = (x & 1) ? 0xa0 : 0x60;
+                }
+            }
+        }
+        for (int out = 1; out < 4; out++) {
+            int bad = 0;
+
+            memset(&sv->vram[dst], 0xee, 0x40000);
+            s3d_reg(0x305c, dst);
+            s3d_reg(0x305d, (out == 3) ? 0x00200140u : 0x00100140u);
+            s3d_reg(0x3040, (10u << 16) | 5u);
+            s3d_reg(0x1280, planar ? 0x00000141u : 0x00200281u);
+            s3d_reg(0x1281, src);
+            s3d_reg(0x1282, src + 320 * 240);
+            s3d_reg(0x1283, src + 320 * 240 * 5 / 4);
+            s3d_reg(0x128a, 160);
+            s3d_reg(0x62c9, 0);
+            s3d_reg(0x62ca, 0x00a01999u); /* 320 to 200, 240 to 150 */
+            s3d_reg(0x62cb, 0x00a01999u);
+            s3d_reg(0x62cc, (149u << 16) | 199u);
+            s3d_reg(0x62cf, ((uint32_t) !planar << 25) | ((uint32_t) out << 23));
+            s3_savage_bci_write(v, 0xc8000000u);
+            for (int y = 0; y < 150; y += 7) {
+                for (int x = 0; x < 200; x++) {
+                    const uint32_t a = dst + (uint32_t) (((y + 5) * 320 + x + 10) * ((out == 3) ? 4 : 2));
+                    const double   l = x * 1.6 / 2 + y * 1.6 / 4;
+
+                    if (out == 1)
+                        bad += (fabs(sv->vram[a] - l) > 1.5) || (sv->vram[a + 1] != ((x & 1) ? 0xa0 : 0x60));
+                    else {
+                        const uint32_t c = (out == 3) ? *(uint32_t *) &sv->vram[a] : savage_565_to_argb(*(uint16_t *) &sv->vram[a]);
+                        const double   g = MIN(MAX(1.164 * (l - 16) - 0.392 * -32 - 0.813 * 32, 0.0), 255.0);
+
+                        bad += fabs((double) ((c >> 8) & 0xff) - g) > 5.0;
+                    }
+                }
+            }
+            CHECK(!bad, "scaled copy, %s to format %d: %d pixels wrong", planar ? "planar" : "YUY2", out, bad);
+            CHECK(sv->vram[dst + (5 * 320 + 9) * ((out == 3) ? 4 : 2)] == 0xee && sv->vram[dst + (5 * 320 + 210) * ((out == 3) ? 4 : 2)] == 0xee,
+                  "scaled copy: only its rectangle");
+        }
+    }
+    s3d_reg(0x3040, 0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3336,6 +3399,7 @@ main(int argc, char **argv)
         test_line_clip();
         test_savage2000_bci();
         test_savage2000_3d();
+        test_savage2000_scale();
         if (!legacy) {
             fill_vram();
             test_savage2000_streams();
