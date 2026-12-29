@@ -1,9 +1,13 @@
 /* The S3 SonicVibes (snd_sonicvibes.c): register defaults, both bus master
    channels in every format, the interrupt counters, the status and mask
    registers, pause and the DMA gates, rates, levels, the record sources, the
-   Sound Blaster's mixer and DMA paths, and the PCI space. The production code
-   with guest memory and the few calls it makes stood in for. */
+   Sound Blaster's mixer and DMA paths, the PCI space, and the synthesizer
+   behind the MIDI UART, with a program of a few instructions made here. With
+   BEIGE_SONICVIBES_ROM set to a dump of the chip's program, its self-test runs
+   too. The production code with guest memory and the few calls it makes stood
+   in for. */
 #include "../../src/sound/snd_sonicvibes.c"
+#include "../../src/sound/snd_sonicvibes_synth.c"
 
 static unsigned checks, failures;
 
@@ -65,6 +69,37 @@ sb_ct1345_mixer_write(uint16_t a, uint8_t v, void *p)
         s->mixer_sbpro.index = v;
 }
 
+/* The sound worker, at once. */
+struct snd_worker_t {
+    int wpos;
+};
+
+static snd_worker_t worker;
+static int          wt_pos;
+static int          wt_src_rate;
+static int          txd_bytes;
+static const char  *rom_file;
+static mpu_t        mpu;
+uint8_t            *ram = mem;
+uint32_t            mem_size = MEM_SIZE >> 10;
+
+void
+snd_worker_advance(snd_worker_t *w, int pos)
+{
+    if (pos > w->wpos) {
+        sv_wt_render(&dev.wt, w->wpos, pos);
+        w->wpos = pos;
+    }
+}
+
+void  snd_worker_sync(snd_worker_t *w, int pos) { snd_worker_advance(w, pos); }
+void  snd_worker_reset(snd_worker_t *w) { w->wpos = 0; }
+void  snd_worker_write(snd_worker_t *w, int pos, uint32_t a, uint8_t v) { snd_worker_advance(w, pos); sv_wt_apply(&dev.wt, a, v); }
+int   sound_source_get_rate(void *src) { (void) src; return wt_src_rate; }
+void  midi_tx_write(midi_tx_t *tx, uint8_t val) { (void) tx; (void) val; txd_bytes++; }
+FILE *rom_fopen(const char *fn, char *mode) { (void) fn; return rom_file ? fopen(rom_file, mode) : NULL; }
+
+static void opl_write(uint16_t a, uint8_t v, void *priv) { (void) a; (void) v; (void) priv; }
 static int32_t *opl_update(void *priv) { (void) priv; return opl_buf; }
 
 /* --- The guest's side ---------------------------------------------------- */
@@ -511,6 +546,156 @@ test_sb(void)
     CHECK(irq_line == 0);
 }
 
+/* A block of the synthesizer's source. */
+static void
+wt_block(int32_t *out, int len)
+{
+    memset(out, 0, sizeof(int32_t) * 2 * len);
+    wt_pos = len;
+    sv_get_wt_buffer(out, len, &dev);
+    wt_pos = 0;
+}
+
+/* The UART sends a byte: its line takes 320 us, not waited for here. */
+static void
+midi_byte(uint8_t val)
+{
+    sv_midi_write(0, val, &dev);
+    sv_midi_tx(&dev, val);
+    if (dev.wt_count)
+        sv_wt_tx(&dev);
+}
+
+static void
+test_synth(void)
+{
+    static uint16_t program[SVS_PROGRAM_WORDS];
+    static int32_t  out[SOUNDBUFLEN * 2];
+    uint8_t         msg[4] = { 0x11, 0x22, 0x33, 0x44 };
+
+    /* Left is the last MIDI byte, right the next sample byte. */
+    program[0x00] = 0xc010; /* jump to 80h */
+    program[0x01] = 0x0100;
+    program[0x10] = 0x8050; /* a MIDI byte is there */
+    program[0x11] = 0x9070;
+    program[0x12] = 0x4070;
+    program[0x18] = 0x8070; /* a sample is due */
+    program[0x19] = 0x9048;
+    program[0x1a] = 0x8065;
+    program[0x1b] = 0x9049;
+    program[0x1c] = 0x4070;
+    program[0x80] = 0x0000; /* wait */
+
+    setup();
+    memset(&mpu, 0, sizeof(mpu));
+    memset(&worker, 0, sizeof(worker));
+    mpu.tx_limit  = 258;
+    dev.mpu       = &mpu;
+    dev.wt.synth  = svs_init(program, sv_wt_read, &dev.wt);
+    dev.wt_clock  = &wt_pos;
+    dev.wt_worker = &worker;
+    wt_src_rate   = SV_WT_FREQ;
+    txd_bytes     = 0;
+    sv_chip_reset(&dev);
+    wr(CM_CONTROL, CTRL_ENHANCED | CTRL_INTA);
+    CHECK(dev.wt.rate == 32000);
+    CHECK(dev.wt.base == WT_NO_SAMPLES);
+
+    /* Without samples the bytes also go to the MIDI output. */
+    midi_byte(0x55);
+    CHECK(rd(CM_CONTROL) & CTRL_WAVETABLE);
+    CHECK(txd_bytes == 1);
+
+    for (int i = 0; i < 4096; i++)
+        mem[0x34000 + i] = i & 0x7f;
+    dev.pci_regs[0x60] = 0x34;
+    cx(CX_WAVE_SOURCE, 0x01);
+    CHECK(dev.wt.base == 0x34);
+    cx(CX_SYNTH, 0x08);
+    cx(CX_SYNTH + 1, 0x08);
+    cx(CX_MASTER, 0x00);
+    cx(CX_MASTER + 1, 0x00);
+    wt_block(out, 640); /* the program starts */
+    midi_byte(0x40);
+    CHECK(txd_bytes == 1);
+    wt_block(out, 640);
+    CHECK(!svs_error(dev.wt.synth, NULL));
+    CHECK(out[2 * 639] == 0x40);
+    CHECK((out[2 * 639 + 1] - out[2 * 638 + 1] + 0x80) % 0x80 == 1);
+
+    /* The level is the synthesizer input's; FM stops it, MIDI goes on. */
+    cx(CX_SYNTH, 0x88);
+    wt_block(out, 640);
+    CHECK((out[2 * 639] == 0) && (dev.wt.buffer[2 * 639] == 0x40));
+    cx(CX_SYNTH, 0x08);
+    dev.sb->opl.write = opl_write;
+    sv_fm_write(0, 0, &dev);
+    CHECK(!(rd(CM_CONTROL) & CTRL_WAVETABLE) && !(dev.wt.state & 0x01));
+    wt_block(out, 640);
+    CHECK((out[2 * 639] == 0) && (dev.wt.buffer[2 * 639] == 0));
+    midi_byte(0x41);
+    wt_block(out, 640);
+    CHECK(out[2 * 639] == 0x41);
+
+    /* The switches: off to the synthesizer, on to the output, the input. */
+    cx(CX_UART, UART_TO_TXD);
+    midi_byte(0x42);
+    wt_block(out, 640);
+    CHECK((out[2 * 639] == 0x41) && (txd_bytes == 2));
+    cx(CX_UART, UART_TO_SYNTH);
+    midi_byte(0x43);
+    wt_block(out, 640);
+    CHECK((out[2 * 639] == 0x43) && (txd_bytes == 2));
+    sv_midi_in(&dev, msg, 4);
+    CHECK(dev.wt_count == 0);
+    cx(CX_UART, UART_TO_SYNTH | UART_RXD_SYNTH | UART_TO_TXD);
+    sv_midi_in(&dev, msg, 4);
+    CHECK(dev.wt_count == 4);
+    while (dev.wt_count)
+        sv_wt_tx(&dev);
+    wt_block(out, 640);
+    CHECK(out[2 * 639] == 0x44);
+    dev.midi_out = SV_MIDI_ALWAYS;
+    midi_byte(0x45);
+    CHECK(txd_bytes == 3);
+
+    /* The UART is busy with 16 bytes waiting, and the reset drops them. */
+    for (int i = 0; i < WT_FIFO; i++)
+        CHECK(sv_midi_tx_ready(&dev) && sv_wt_queue(&dev, i));
+    CHECK(!sv_midi_tx_ready(&dev) && !sv_wt_queue(&dev, 0));
+
+    /* Reads outside the memory; the rate; the reverb's line. */
+    dev.pci_regs[0x61] = 0x10;
+    sv_wt_update(&dev);
+    CHECK(sv_wt_read(0, &dev.wt) == 0xff);
+    cx(CX_SYN_RATE_HI, 0x55);
+    CHECK(near_to(src_rate, 16062.0) && (dev.wt.rate == 16062));
+    CHECK(svs_in(dev.wt.synth, 0x95) == 0x10);
+    wr(CM_CONTROL, CTRL_ENHANCED | CTRL_REVERB | CTRL_WAVETABLE);
+    CHECK(svs_in(dev.wt.synth, 0x95) == 0x12);
+
+    wr(CM_CONTROL, 0x80);
+    CHECK((dev.wt_count == 0) && (dev.wt.rate == 32000) && (dev.wt.base == WT_NO_SAMPLES));
+    CHECK(svs_in(dev.wt.synth, 0x95) == 0x10);
+    svs_close(dev.wt.synth);
+
+    /* The dump. */
+    rom_file = NULL;
+    CHECK(sv_wt_load(&dev.wt) == NULL);
+    rom_file = getenv("BEIGE_SONICVIBES_ROM");
+    if (rom_file != NULL) {
+        int    failed;
+        svs_t *s = sv_wt_load(&dev.wt);
+
+        CHECK(s != NULL);
+        if (s != NULL) {
+            CHECK((svs_selftest(s, &failed) == 165) && !failed);
+            svs_close(s);
+        }
+    } else
+        printf("BEIGE_SONICVIBES_ROM not set: the chip's self-test was not run\n");
+}
+
 int
 main(void)
 {
@@ -519,6 +704,7 @@ main(void)
     test_recording();
     test_levels();
     test_sb();
+    test_synth();
 
     printf("%u checks, %u failures\n", checks, failures);
     return failures != 0;

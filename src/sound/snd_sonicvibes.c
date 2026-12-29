@@ -10,8 +10,10 @@
  *          with its two bus master channels, the mixer, the Sound Blaster Pro
  *          and FM compatible part, the MIDI UART and the game port.
  *
- *          The chip's own wavetable synthesizer is not here: what the guest
- *          sends to the MIDI UART goes to Beige's MIDI output.
+ *          The wavetable synthesizer runs the chip's own program on an
+ *          interpreter of its processor (snd_sonicvibes_synth.c), which needs
+ *          a dump of the program. Without one, what the guest sends to the
+ *          MIDI UART goes to Beige's MIDI output.
  *
  *          Copyright 2026 Beige contributors.
  */
@@ -32,11 +34,15 @@
 #include <beige/gameport.h>
 #include <beige/io.h>
 #include <beige/mem.h>
+#include <beige/midi.h>
 #include <beige/pci.h>
+#include <beige/rom.h>
 #include <beige/sound.h>
 #include <beige/snd_mpu401.h>
 #include <beige/snd_opl.h>
 #include <beige/snd_sb.h>
+#include <beige/snd_sonicvibes_synth.h>
+#include <beige/snd_worker.h>
 #include <beige/plat_unused.h>
 
 /* Direct registers (enhanced base + n). */
@@ -104,6 +110,27 @@
 #define SV_REVISION     0x03
 #define SV_XTAL         24576000.0
 
+#define UART_TO_SYNTH   0x01 /* the switches on the MIDI UART's lines */
+#define UART_RXD_SYNTH  0x02
+#define UART_TO_TXD     0x04
+
+#define SV_ROM_SYNTH    "roms/sound/s3/sonicvibes_86c617.bin"
+
+/* The synthesizer, on the sound worker: what is sent to it. */
+#define WT_RESET        0
+#define WT_STATE        1 /* bit 0 running, bit 1 the reverb's memory fitted */
+#define WT_BASE         2 /* of the samples, in 4 KB pages */
+#define WT_RATE         3
+#define WT_MIDI         4
+#define WT_NO_SAMPLES   0xffffffff
+#define WT_ADVANCE_US   1000.0
+#define WT_BYTE_US      320 /* 8N1 at 31,250 baud */
+#define WT_FIFO         16
+#define SV_WT_FREQ      32000
+
+#define SV_MIDI_AUTO    0
+#define SV_MIDI_ALWAYS  1
+
 #define SV_SB_DMA_ALWAYS 0
 #define SV_SB_DMA_WIRED  1
 
@@ -130,6 +157,15 @@ typedef struct sv_dma_t {
     uint32_t irq_left; /* units until the next interrupt */
     uint16_t io_base;  /* mapped here */
 } sv_dma_t;
+
+/* The worker's side of the synthesizer. */
+typedef struct sv_wt_t {
+    svs_t   *synth;
+    uint32_t state;
+    uint32_t base;
+    int      rate;
+    int32_t  buffer[(SOUNDBUFLEN + SOUND_BLOCK_SLACK) * 2];
+} sv_wt_t;
 
 typedef struct sonicvibes_t {
     uint8_t pci_regs[256];
@@ -187,6 +223,19 @@ typedef struct sonicvibes_t {
     double     in_frac;
     int        in_rate;
     int        in_primed;
+
+    /* The synthesizer; wt_worker is NULL without its program. */
+    sv_wt_t       wt;
+    snd_worker_t *wt_worker;
+    void         *src_wt;
+    const int    *wt_clock;
+    pc_timer_t    wt_advance;
+    pc_timer_t    wt_tx; /* the UART's line to it */
+    uint8_t       wt_fifo[WT_FIFO];
+    uint8_t       wt_head;
+    uint8_t       wt_count;
+    uint8_t       midi_out;
+    uint8_t       wt_failed;
 } sonicvibes_t;
 
 /* BEIGE_SONICVIBES_LOG=1 logs what the guest programs. */
@@ -247,6 +296,236 @@ sv_midi_irq_pending(void *priv)
     const sonicvibes_t *dev = (sonicvibes_t *) priv;
 
     return dev->midi_irq;
+}
+
+/* --- The synthesizer ------------------------------------------------------ */
+
+/* On the worker: the samples are in the guest's memory, which the drivers fill
+   once. A read past it floats, which is silence in the samples' format. */
+static uint8_t
+sv_wt_read(uint32_t addr, void *priv)
+{
+    const sv_wt_t *wt = (sv_wt_t *) priv;
+    uint64_t       a;
+
+    if (wt->base == WT_NO_SAMPLES)
+        return 0xff;
+
+    a = ((uint64_t) wt->base << 12) + (addr & 0xffffff);
+
+    return (a < ((uint64_t) mem_size << 10)) ? ram[a] : 0xff;
+}
+
+static void
+sv_wt_render(void *priv, int from, int to)
+{
+    sv_wt_t *wt = (sv_wt_t *) priv;
+
+    for (int c = from; c < to; c++) {
+        int16_t l = 0;
+        int16_t r = 0;
+
+        if (wt->state & 0x01)
+            svs_sample(wt->synth, wt->rate, &l, &r);
+        wt->buffer[c * 2]     = l;
+        wt->buffer[c * 2 + 1] = r;
+    }
+}
+
+static void
+sv_wt_apply(void *priv, uint32_t addr, uint8_t val)
+{
+    sv_wt_t *wt = (sv_wt_t *) priv;
+
+    switch (val) {
+        case WT_RESET:
+            svs_reset(wt->synth);
+            break;
+        case WT_STATE:
+            wt->state = addr;
+            svs_set_reverb(wt->synth, addr & 0x02);
+            break;
+        case WT_BASE:
+            wt->base = addr;
+            break;
+        case WT_RATE:
+            wt->rate = (int) addr;
+            break;
+        case WT_MIDI:
+            svs_midi(wt->synth, addr);
+            break;
+        default:
+            break;
+    }
+}
+
+static int
+sv_wt_pos(const sonicvibes_t *dev)
+{
+    return MIN(*dev->wt_clock, SOUNDBUFLEN + SOUND_BLOCK_SLACK);
+}
+
+static void
+sv_wt_send(sonicvibes_t *dev, uint8_t what, uint32_t val)
+{
+    snd_worker_write(dev->wt_worker, sv_wt_pos(dev), val, what);
+}
+
+static uint32_t
+sv_wt_base(const sonicvibes_t *dev)
+{
+    /* No board has the samples in a ROM here. */
+    if (!(dev->regs[CX_WAVE_SOURCE] & 0x03))
+        return WT_NO_SAMPLES;
+
+    return dev->pci_regs[0x60] | (dev->pci_regs[0x61] << 8) | ((dev->pci_regs[0x62] & 0x0f) << 16);
+}
+
+/* It stands still while the synthesizer is on FM: Beige's OPL plays that. */
+static void
+sv_wt_update(sonicvibes_t *dev)
+{
+    const uint32_t syn = dev->regs[CX_SYN_RATE_LO] | (dev->regs[CX_SYN_RATE_HI] << 8);
+    int            rate;
+
+    if (dev->wt_worker == NULL)
+        return;
+
+    rate = MAX((int) (((uint64_t) SOUND_FREQ * syn + 32768) >> 16), SOUND_MIN_RATE);
+    if (rate != sound_source_get_rate(dev->src_wt))
+        sound_source_set_rate(dev->src_wt, rate);
+
+    sv_wt_send(dev, WT_RATE, rate);
+    sv_wt_send(dev, WT_BASE, sv_wt_base(dev));
+    sv_wt_send(dev, WT_STATE, ((dev->control & CTRL_WAVETABLE) ? 0x01 : 0x00) |
+                              ((dev->control & CTRL_REVERB) ? 0x02 : 0x00));
+}
+
+static void
+sv_wt_advance(void *priv)
+{
+    sonicvibes_t *dev = (sonicvibes_t *) priv;
+
+    snd_worker_advance(dev->wt_worker, sv_wt_pos(dev));
+    timer_on_auto(&dev->wt_advance, WT_ADVANCE_US);
+}
+
+static int
+sv_wt_queue(sonicvibes_t *dev, uint8_t val)
+{
+    if (dev->wt_count >= WT_FIFO)
+        return 0;
+
+    dev->wt_fifo[(dev->wt_head + dev->wt_count) % WT_FIFO] = val;
+    if (++dev->wt_count == 1)
+        timer_set_delay_u64(&dev->wt_tx, WT_BYTE_US * TIMER_USEC);
+
+    return 1;
+}
+
+static void
+sv_wt_tx(void *priv)
+{
+    sonicvibes_t *dev = (sonicvibes_t *) priv;
+
+    if (!dev->wt_count)
+        return;
+
+    sv_wt_send(dev, WT_MIDI, dev->wt_fifo[dev->wt_head]);
+    dev->wt_head = (dev->wt_head + 1) % WT_FIFO;
+    if (--dev->wt_count)
+        timer_advance_u64(&dev->wt_tx, WT_BYTE_US * TIMER_USEC);
+}
+
+/* The UART's TXD pin. On the card it always carries the guest's bytes; by
+   default Beige's MIDI output gets them only while the card's own synthesizer
+   can't play them, so the music is not heard twice. */
+static int
+sv_midi_to_txd(const sonicvibes_t *dev)
+{
+    if (!(dev->regs[CX_UART] & UART_TO_TXD))
+        return 0;
+
+    return (dev->midi_out == SV_MIDI_ALWAYS) || !(dev->regs[CX_UART] & UART_TO_SYNTH) ||
+           (sv_wt_base(dev) == WT_NO_SAMPLES) || !sv_wt_base(dev);
+}
+
+static int
+sv_midi_tx_ready(void *priv)
+{
+    const sonicvibes_t *dev = (sonicvibes_t *) priv;
+
+    return (dev->wt_count < WT_FIFO) && (!sv_midi_to_txd(dev) || (dev->mpu->tx.count < dev->mpu->tx_limit));
+}
+
+static void
+sv_midi_tx(void *priv, uint8_t val)
+{
+    sonicvibes_t *dev = (sonicvibes_t *) priv;
+
+    if (!sv_midi_tx_ready(dev))
+        return;
+    if (sv_midi_to_txd(dev))
+        midi_tx_write(&dev->mpu->tx, val);
+    if (dev->regs[CX_UART] & UART_TO_SYNTH)
+        sv_wt_queue(dev, val);
+}
+
+/* A keyboard on the MIDI input can play the synthesizer too. */
+static void
+sv_midi_in(void *priv, uint8_t *msg, uint32_t len)
+{
+    sonicvibes_t *dev = (sonicvibes_t *) priv;
+
+    if (dev->regs[CX_UART] & UART_RXD_SYNTH) {
+        for (uint32_t i = 0; i < len; i++)
+            sv_wt_queue(dev, msg[i]);
+    }
+}
+
+static int
+sv_midi_in_sysex(void *priv, uint8_t *buffer, uint32_t len, UNUSED(int abort))
+{
+    sonicvibes_t *dev = (sonicvibes_t *) priv;
+
+    if (dev->regs[CX_UART] & UART_RXD_SYNTH) {
+        for (uint32_t i = 0; i < len; i++) {
+            if (!sv_wt_queue(dev, buffer[i]))
+                return (int) (len - i);
+        }
+    }
+
+    return 0;
+}
+
+static int
+sv_midi_in_room(void *priv)
+{
+    const sonicvibes_t *dev = (sonicvibes_t *) priv;
+
+    return WT_FIFO - dev->wt_count;
+}
+
+/* The program: 16,384 words, low byte first. */
+static svs_t *
+sv_wt_load(sv_wt_t *wt)
+{
+    static uint16_t program[SVS_PROGRAM_WORDS];
+    uint8_t         word[2];
+    FILE           *f = rom_fopen(SV_ROM_SYNTH, "rb");
+    int             n = 0;
+
+    if (f != NULL) {
+        while ((n < SVS_PROGRAM_WORDS) && (fread(word, 1, 2, f) == 2))
+            program[n++] = word[0] | (word[1] << 8);
+        fclose(f);
+    }
+    if (n != SVS_PROGRAM_WORDS) {
+        pclog("SonicVibes: no synthesizer program (%s), MIDI goes to the MIDI output\n", SV_ROM_SYNTH);
+        return NULL;
+    }
+
+    return svs_init(program, sv_wt_read, wt);
 }
 
 /* --- The bus master channels ---------------------------------------------- */
@@ -501,6 +780,15 @@ sv_loop_gain(const sonicvibes_t *dev)
     const uint8_t v = dev->regs[CX_LOOPBACK];
 
     return ((v & 0x01) && sv_dac_on(dev)) ? sv_db(-1.5 * (v >> 2)) : 0.0;
+}
+
+static double
+sv_wt_gain(const sonicvibes_t *dev, int ch)
+{
+    if (!(dev->control & CTRL_WAVETABLE) || !sv_dac_on(dev) || (dev->regs[CX_POWER_DIGIT] & 0x01))
+        return 0.0;
+
+    return sv_input_gain(dev, CX_SYNTH + ch);
 }
 
 /* The FM: heard while the synthesizer is on FM, which its last access picks. */
@@ -856,6 +1144,12 @@ sv_chip_reset(sonicvibes_t *dev)
     sb_ct1345_mixer_reset(dev->sb);
     sv_update_channels(dev);
     sv_play_set_rate(dev);
+    if (dev->wt_worker != NULL) {
+        timer_disable(&dev->wt_tx);
+        dev->wt_count = 0;
+        sv_wt_send(dev, WT_RESET, 0);
+        sv_wt_update(dev);
+    }
     sv_update_irq(dev);
 }
 
@@ -902,6 +1196,12 @@ sv_reg_write(sonicvibes_t *dev, uint8_t index, uint8_t val)
         case CX_PCM_RATE_LO:
         case CX_PCM_RATE_HI:
             sv_play_set_rate(dev);
+            break;
+
+        case CX_SYN_RATE_LO:
+        case CX_SYN_RATE_HI:
+        case CX_WAVE_SOURCE:
+            sv_wt_update(dev);
             break;
 
         /* A stopped counter takes its value at once. */
@@ -969,6 +1269,7 @@ sv_enh_write(uint16_t addr, uint8_t val, void *priv)
             }
             dev->control = val & 0x2f;
             sv_update_channels(dev);
+            sv_wt_update(dev);
             sv_update_irq(dev);
             break;
         case CM_IRQMASK:
@@ -1105,7 +1406,10 @@ sv_fm_write(uint16_t addr, uint8_t val, void *priv)
 {
     sonicvibes_t *dev = (sonicvibes_t *) priv;
 
-    dev->control &= ~CTRL_WAVETABLE;
+    if (dev->control & CTRL_WAVETABLE) {
+        dev->control &= ~CTRL_WAVETABLE;
+        sv_wt_update(dev);
+    }
     dev->sb->opl.write(addr, val, dev->sb->opl.priv);
 }
 
@@ -1115,7 +1419,10 @@ sv_midi_write(UNUSED(uint16_t addr), UNUSED(uint8_t val), void *priv)
     sonicvibes_t *dev = (sonicvibes_t *) priv;
 
     /* The UART's own handler, on the same ports, has the byte. */
-    dev->control |= CTRL_WAVETABLE;
+    if (!(dev->control & CTRL_WAVETABLE)) {
+        dev->control |= CTRL_WAVETABLE;
+        sv_wt_update(dev);
+    }
 }
 
 /* The DSP's data goes through channel A: programmed at its own registers, or
@@ -1263,6 +1570,32 @@ sv_get_fm_buffer(int32_t *buffer, uint16_t len, void *priv)
     }
 
     dev->sb->opl.reset_buffer(dev->sb->opl.priv);
+}
+
+static void
+sv_get_wt_buffer(int32_t *buffer, uint16_t len, void *priv)
+{
+    sonicvibes_t *dev = (sonicvibes_t *) priv;
+    const char   *error;
+    uint16_t      pc;
+
+    snd_worker_sync(dev->wt_worker, len);
+
+    for (int ch = 0; ch < 2; ch++) {
+        const double gain = sv_wt_gain(dev, ch) * sv_master_gain(dev, ch);
+
+        if (gain > 0.0) {
+            for (int c = ch; c < len * 2; c += 2)
+                buffer[c] += (int32_t) (dev->wt.buffer[c] * gain);
+        }
+    }
+
+    error = svs_error(dev->wt.synth, &pc);
+    if ((error != NULL) && !dev->wt_failed)
+        pclog("SonicVibes: the synthesizer stopped at %04X: %s\n", pc, error);
+    dev->wt_failed = (error != NULL);
+
+    snd_worker_reset(dev->wt_worker);
 }
 
 static void
@@ -1466,6 +1799,8 @@ sv_pci_write(int func, int addr, UNUSED(int len), uint8_t val, void *priv)
 
     if ((addr == 0x04) || ((addr >= 0x10) && (addr <= 0x23)) || ((addr >= 0x40) && (addr <= 0x4b)))
         sv_remap(dev);
+    else if ((addr >= 0x60) && (addr <= 0x62))
+        sv_wt_update(dev);
 }
 
 /* --- The device ----------------------------------------------------------- */
@@ -1519,6 +1854,23 @@ sv_init(UNUSED(const device_t *info))
     mpu401_init(dev->mpu, 0, -1, M_UART, device_get_config_int("receive_input"));
     mpu401_irq_attach(dev->mpu, sv_midi_irq_update, sv_midi_irq_pending, dev);
 
+    dev->midi_out = device_get_config_int("midi_out");
+    dev->wt.synth = sv_wt_load(&dev->wt);
+    if (dev->wt.synth != NULL) {
+        mpu401_set_tx_cb(dev->mpu, sv_midi_tx, sv_midi_tx_ready, dev);
+        if (device_get_config_int("receive_input"))
+            midi_in_handler(1, sv_midi_in, sv_midi_in_sysex, sv_midi_in_room, dev);
+        dev->src_wt   = sound_source_add(SV_WT_FREQ, SV_WT_FREQ / 50, sv_get_wt_buffer, dev);
+        dev->wt_clock = sound_source_get_pos_ptr(dev->src_wt);
+        sound_source_set_label(dev->src_wt, "Wavetable");
+        dev->wt.rate   = SV_WT_FREQ;
+        dev->wt.base   = WT_NO_SAMPLES;
+        dev->wt_worker = snd_worker_create(&dev->wt, sv_wt_render, sv_wt_apply);
+        timer_add(&dev->wt_tx, sv_wt_tx, dev, 0);
+        timer_add(&dev->wt_advance, sv_wt_advance, dev, 0);
+        timer_on_auto(&dev->wt_advance, WT_ADVANCE_US);
+    }
+
     dev->gameport = gameport_add(&gameport_pnp_device);
 
     dev->src_pcm   = sound_source_add_stream(I_NORMAL, sv_get_pcm_buffer, dev);
@@ -1561,6 +1913,14 @@ sv_close(void *priv)
     /* The game port is a device of its own, closed before this one. */
     dev->joy_base = 0;
     sv_unmap(dev);
+    if (dev->wt_worker != NULL) {
+        midi_in_handler(0, sv_midi_in, sv_midi_in_sysex, sv_midi_in_room, dev);
+        timer_disable(&dev->wt_tx);
+        timer_disable(&dev->wt_advance);
+        sound_source_remove(dev->src_wt);
+        snd_worker_close(dev->wt_worker);
+        svs_close(dev->wt.synth);
+    }
     sound_source_remove(dev->src_pcm);
     sound_source_remove(dev->sb->src_snd);
     sound_source_remove(dev->sb->src_music);
@@ -1590,6 +1950,21 @@ static const device_config_t sonicvibes_config[] = {
         .file_filter    = NULL,
         .spinner        = { 0 },
         .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "midi_out",
+        .description    = "MIDI output",
+        .type           = CONFIG_SELECTION,
+        .default_string = NULL,
+        .default_int    = SV_MIDI_AUTO,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "While the card's synthesizer can't play", .value = SV_MIDI_AUTO   },
+            { .description = "Always, as wired",                        .value = SV_MIDI_ALWAYS },
+            { .description = ""                                                                 }
+        },
         .bios           = { { 0 } }
     },
     {
