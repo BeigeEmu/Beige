@@ -2204,10 +2204,13 @@ test_savage2000_streams(void)
     run_frames(2);
     picture(16, s1, 1280, 640, 480, 3, "a flip at the next frame");
     BOTH(mm(0x81c0, s0));
-    BOTH(mm(0x81c8, 1536 << 4)); /* a stride of its own */
+    BOTH(mm(0x81c8, 1536 << 4)); /* a linear picture has the CRTC's offset */
     run_frames(2);
-    picture(16, s0, 1536, 640, 480, 3, "MM81C8's stride");
-    /* A longer line: the register has 11 bits of 2560 bytes, the CRTC the rest. */
+    picture(16, s0, 1280, 640, 480, 3, "MM81C8 is no linear stride");
+    BOTH(mm(0x81c8, 0x800));
+    run_frames(2);
+    picture(16, s0, 1280, 640, 480, 3, "MM81C8 is no linear stride, as the Windows 9x driver has it");
+    /* A longer line: what S3's NT driver writes is 11 bits of 2560 bytes. */
     BOTH(crtc(0x67, 0xd8));
     BOTH(crtc(0x13, 320 & 0xff));
     BOTH(crtc(0x51, 0x10));
@@ -2286,6 +2289,11 @@ test_savage2000_bci(void)
     s3_savage_bci_write(v, 0x00123450u);
     s3_savage_bci_write(v, 0x00234560u);
     CHECK(SREG(v, 0x81d0) == 0x123450 && SREG(v, 0x81d4) == 0x234560, "5074h, 5075h: %08x %08x", SREG(v, 0x81d0), SREG(v, 0x81d4));
+    s3_savage_bci_write(v, 0x9600304au); /* the 2D engine's write mask, MM8128 */
+    s3_savage_bci_write(v, 0x00ffffffu);
+    CHECK(mm_in(0x8128) == 0x00ffffff, "304Ah: %08x", mm_in(0x8128));
+    s3_savage_bci_write(v, 0x9600304au);
+    s3_savage_bci_write(v, 0xffffffffu);
     s3_savage_bci_write(v, 0x98000123u);
     s3_savage_bci_write(v, 0x99000456u);
     CHECK(mm_in(0x48c68) == 0x04560123u, "event tags: %08x", mm_in(0x48c68));
@@ -2326,6 +2334,45 @@ test_savage2000_bci(void)
                 bad += g != (((x >= 71) && (x < 71 + 333) && (y >= 45) && (y < 45 + 90)) ? col : 0);
             }
         CHECK(!bad, "fill at %d bpp, %s: %d pixels wrong", 8 * b, tiled ? "tiled" : "linear", bad);
+    }
+    /* DMA of whole pages (E8h), then the rest: a host picture of 64x40 at 32 bpp, 2.5 pages. */
+    {
+        uint32_t *p   = &pc_ram[0x4000 / 4];
+        int       bad = 0;
+
+        mm(0x8168, 0x300000);
+        mm(0x816c, (32u << 16) | 1024u | 9u);
+        p[0] = 0x4bcc0040u; /* the source from the command port, in colour */
+        p[1] = (10u << 16) | 20u;
+        p[2] = (40u << 16) | 64u;
+        for (int i = 0; i < 64 * 40; i++)
+            p[3 + i] = 0x01000000u + (uint32_t) i;
+        for (int i = 3 + 64 * 40; i < 2568; i++)
+            p[i] = 0xc0000000u;
+        s3_savage_bci_write(v, 0xe8000000u | (0x00104000u >> 5) | 1);
+        s3_savage_bci_write(v, 0xa8000000u | (0x00106000u >> 5) | 0x40);
+        for (int i = 0; i < 64 * 40; i++)
+            bad += *(uint32_t *) &sv->vram[0x300000 + ((10 + i / 64) * 1024 + 20 + i % 64) * 4] != 0x01000000u + (uint32_t) i;
+        CHECK(!bad, "DMA of pages: %d pixels wrong", bad);
+    }
+    /* Text goes on after a register write: an 8x1 glyph before and after it. */
+    {
+        const uint8_t *q = &sv->vram[0x300000 + 200 * 1024];
+
+        mm(0x816c, (8u << 16) | 1024u | 9u);
+        memset(&sv->vram[0x300000 + 200 * 1024], 0, 1024);
+        s3_savage_bci_write(v, 0x6bcc8260u);
+        s3_savage_bci_write(v, 0x00000055u);
+        s3_savage_bci_write(v, (200u << 16) | 30u);
+        s3_savage_bci_write(v, 0x01080000u); /* no offset, 8 wide, 1 high */
+        s3_savage_bci_write(v, 0x000000ffu);
+        s3_savage_bci_write(v, 0x9000304au);
+        s3_savage_bci_write(v, 0xffffffffu);
+        s3_savage_bci_write(v, (200u << 16) | 60u);
+        s3_savage_bci_write(v, 0x01080000u); /* no offset, 8 wide, 1 high */
+        s3_savage_bci_write(v, 0x000000ffu);
+        CHECK(q[30] == 0x55 && q[37] == 0x55 && q[38] == 0, "a glyph: %02x %02x %02x", q[30], q[37], q[38]);
+        CHECK(q[60] == 0x55 && q[67] == 0x55 && q[68] == 0, "a glyph after a register write: %02x %02x %02x", q[60], q[67], q[68]);
     }
     /* A 3D command and its data are passed over; the next command runs. */
     s3_savage_bci_write(v, 0x80000003u);

@@ -381,6 +381,7 @@ typedef struct savage_t {
     uint32_t cob;          /* MM48C14 */
     uint32_t event_tag;    /* tag 0 15:0, the Savage4's and Savage2000's tag 1 31:16 */
     uint32_t s2k_shadow;   /* Savage2000: MM48A30, the shadow status address */
+    int      s2k_dma_open; /* Savage2000: the last command DMA ended inside a command's data */
     uint32_t s2k_regs[0x8000]; /* Savage2000: what the BCI's set-register commands wrote, by register number */
     uint32_t tiled_surf[6];
     uint32_t advfunc_cntl; /* MM850C: bit 15 the MS-1 tile mode (Savage4 apertures) */
@@ -873,8 +874,8 @@ savage_stride_mask(const savage_t *dev)
 }
 
 /* MM81C8, as the Savage3D and Savage4 have it. The Savage2000's has the width in tiles in 9:4 of a
-   tiled surface (bit 31), and the low 11 bits of the stride in bytes in 14:4 of a linear one: S3's
-   drivers and X.Org write them so for longer lines too, where the CRTC's offset has the rest. */
+   tiled surface (bit 31). A linear one has the CRTC's offset: there S3's Windows 9x driver writes
+   the stride in bytes, its NT driver the low 11 bits of it shifted left by 4, and X.Org 0. */
 static uint32_t
 savage_primary_stride(savage_t *dev)
 {
@@ -882,14 +883,14 @@ savage_primary_stride(savage_t *dev)
 
     if (dev->chip == SAVAGE_2000) {
         const uint8_t *cr = dev->svga.crtc;
-        uint32_t       n  = (val >> 4) & 0x7ff;
-        uint32_t       of = (uint32_t) (cr[0x13] | ((cr[0x51] & 0x30) << 4)) << 3;
+        uint32_t       n  = (val >> 4) & 0x3f;
 
         if (val & 0x80000000) {
-            n = (n & 0x3f) ? (n & 0x3f) : 64;
+            if (!n)
+                n = 64;
             return 0x80000000 | ((n & 0x3f) << 24) | (n << 7);
         }
-        return (!n || ((of & 0x7ff) == n)) ? of : n;
+        return (uint32_t) (cr[0x13] | ((cr[0x51] & 0x30) << 4)) << 3;
     }
     return val;
 }
@@ -4838,15 +4839,16 @@ savage_set_register(savage_t *dev, int index, uint32_t val)
 }
 
 /* Savage2000: the registers have 16-bit numbers, the unit in 15:12 and the register's offset in the
-   unit's page, in dwords, below. Unit 5 is the streams processor's page (5070h is MM81C0), 4 the 3D
-   engine; the others are in the page of the control registers (0308h is MM48C20, 1280h MM48A00). */
+   unit's page, in dwords, below. Unit 3 is the 2D engine's page (304Ah is MM8128, the write mask),
+   5 the streams processor's (5070h is MM81C0), 4 the 3D engine; the others are in the page of the
+   control registers (0308h is MM48C20, 1280h MM48A00). */
 static void
 savage2000_set_register(savage_t *dev, uint32_t index, uint32_t val)
 {
     uint32_t off = (index & 0xfff) << 2;
 
     dev->s2k_regs[index & 0x7fff] = val;
-    if ((index >> 12) == 5)
+    if (((index >> 12) == 3) || ((index >> 12) == 5))
         s3_savage_mmio_writel_reg(dev, 0x8000 + off, val);
     else if ((index >> 12) != 4)
         s3_savage_mmio_writel_reg(dev, 0x48000 + off, val);
@@ -7961,6 +7963,12 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                     dev->bci.state = BCI_PARAMS;
                     savage_param(dev, val);
                 }
+                /* On the Savage2000 a text's glyphs go on after a register was set among them, as
+                   its Windows 9x driver does. */
+                if ((dev->chip == SAVAGE_2000) && ((cls == 0x0c) || (cls == 0x0d))) {
+                    dev->bci.state = BCI_TEXT_XY;
+                    savage_text_dword(dev, val);
+                }
                 return;
             }
             break;
@@ -8021,6 +8029,15 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                 savage4_command_dma(dev, val & 0x1fffff);
                 break;
             }
+            if (dev->chip == SAVAGE_2000) {
+                savage2000_command_dma(dev, val);
+                break;
+            }
+            s3_savage_log("BCI unknown command %08x\n", val);
+            dev->bci.state = BCI_SKIP;
+            break;
+
+        case 0x1d: /* Savage2000: command DMA, whole pages */
             if (dev->chip == SAVAGE_2000) {
                 savage2000_command_dma(dev, val);
                 break;
@@ -8097,6 +8114,14 @@ savage_bci_drain(savage_t *dev)
 static void
 s3_savage_bci_write(savage_t *dev, uint32_t val)
 {
+    if (dev->s2k_dma_open) {
+        dev->s2k_dma_open = 0;
+        if (((val >> 27) == 0x15) || ((val >> 27) == 0x1d)) {
+            savage2000_command_dma(dev, val);
+            return;
+        }
+    }
+
     if (!dev->bci_stall && !dev->bci_q_count) {
         savage_bci_exec(dev, val);
         return;
@@ -8148,21 +8173,24 @@ savage4_command_dma(savage_t *dev, uint32_t qwords_m1)
 }
 
 /* Savage2000 command DMA: the command itself has the 4 KB page of system memory (address bits 31:12
-   in 26:7) and the length in 32 bytes less one (6:0), as S3's Windows NT and 2000 drivers send their
-   drawing. */
+   in 26:7) and the length less one (6:0), in 32 bytes (A8h) or in whole pages (E8h). S3's Windows NT
+   and 2000 drivers send all their drawing so, the Windows 9x one the pictures: it sends the whole
+   pages, then the rest, wherever that cuts the commands in the buffer. So a DMA command right
+   after a DMA that ended inside a command's data is a DMA command, not data. */
 static void
 savage2000_command_dma(savage_t *dev, uint32_t cmd)
 {
     static int depth;
     uint32_t   addr = (cmd & 0x07ffff80) << 5;
-    uint32_t   n    = ((cmd & 0x7f) + 1) << 3;
+    uint32_t   n    = ((cmd & 0x7f) + 1) << ((cmd & 0x40000000) ? 10 : 3);
 
     if (depth)
         return;
     depth++;
     for (uint32_t i = 0; i < n; i++)
-        s3_savage_bci_write(dev, savage_3d_read(dev, 1, addr + (i << 2), 4));
+        savage_bci_exec(dev, savage_3d_read(dev, 1, addr + (i << 2), 4));
     depth--;
+    dev->s2k_dma_open = (dev->bci.state != BCI_IDLE);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -8463,6 +8491,7 @@ s3_savage_reset_regs(savage_t *dev)
     dev->bci_ctrl    = 0;
     dev->shadow_ctrl = 0;
     dev->s2k_shadow  = 0;
+    dev->s2k_dma_open = 0;
     memset(dev->s2k_regs, 0, sizeof(dev->s2k_regs));
     dev->event_tag   = 0;
     dev->bank        = 0;
