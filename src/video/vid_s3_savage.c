@@ -4643,21 +4643,25 @@ savage_start_command(savage_t *dev, uint32_t cmd)
         return;
     }
 
-    /* The Savage2000's lines carry their clip rectangle as its rectangles do (S3's Windows 9x driver). */
+    /* Lines carry their clip rectangle as rectangles do (S3's Windows 9x drivers). */
     switch ((cmd >> 13) & 3) {
         case 2:
-            if ((cls != 0x0b) || (dev->chip == SAVAGE_2000))
-                savage_add_slot(dev, P_CLIP_LR);
+            savage_add_slot(dev, P_CLIP_LR);
             break;
         case 3:
-            if ((cls != 0x0b) || (dev->chip == SAVAGE_2000))
-                savage_add_slot(dev, P_CLIP_TL), savage_add_slot(dev, P_CLIP_BR);
+            savage_add_slot(dev, P_CLIP_TL), savage_add_slot(dev, P_CLIP_BR);
             break;
         default:
             break;
     }
 
-    if (cmd & BCI_CS) {
+    /* A line whose raster operation takes no colour (0, 1, D, not D) has no colour word on the
+       Savage4, though its command says so (S3's Windows 98 driver, R2_NOT); the Savage3D's driver
+       sends one. */
+    const uint8_t rop      = (cmd >> 16) & 0xff;
+    const int     no_color = (cls == 0x0b) && (dev->chip == SAVAGE_4) && (rop == ((rop & 3) * 0x55));
+
+    if ((cmd & BCI_CS) && !no_color) {
         if (savage_src_is_mono(src) || savage_pat_is_mono(pat) || (cls == 0x0c) || (cls == 0x0d))
             colors = ((cmd & (BCI_SRC_TRANSP | BCI_PAT_TRANSP)) || (cls == 0x0c) || (cls == 0x0d)) ? 1 : 2;
         else

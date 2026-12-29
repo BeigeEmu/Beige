@@ -2291,6 +2291,54 @@ test_savage2000_aperture(void)
     CHECK(!find(ap), "BAR 2 off");
 }
 
+/* Savage3D and Savage4: a line with its clip rectangle, as S3's Windows 98 driver sends it: 8 pixels
+   from (0, 40) in a bitmap 64 pixels wide, the first 4 inside; then a rectangle, which must not have
+   lost its place among the words. */
+static void
+test_line_clip(void)
+{
+    if (v->chip == SAVAGE_2000) /* test_savage2000_bci() */
+        return;
+    uint16_t             *px     = (uint16_t *) &sv->vram[0x310000];
+    const int             s4     = v->chip == SAVAGE_4;
+    static const uint32_t line[] = { 0x58f0f400u, 0x00310000u, 0x10100040u, 0x00000000u, (100u << 16) | 3u,
+                                     0x12341234u, 40u << 16, 0x00000000u, 0xffffc008u };
+    static const uint32_t rect[] = { 0x4bf0f400u, 0x00310000u, 0x10100040u, 0x00000000u, (100u << 16) | 3u,
+                                     0x56785678u, (41u << 16) | 2u, 0x00010004u };
+
+    memset(px, 0, 64 * 64 * 2);
+    for (int i = 0; i < 9; i++)
+        s3_savage_bci_write(v, line[i]);
+    for (int i = 0; i < 8; i++)
+        s3_savage_bci_write(v, rect[i]);
+    CHECK((px[40 * 64] == 0x1234) && (px[40 * 64 + 3] == 0x1234) && (px[40 * 64 + 4] == 0), "a clipped line: %04x %04x %04x",
+          px[40 * 64], px[40 * 64 + 3], px[40 * 64 + 4]);
+    CHECK((px[41 * 64 + 1] == 0) && (px[41 * 64 + 2] == 0x5678) && (px[41 * 64 + 3] == 0x5678) && (px[41 * 64 + 4] == 0),
+          "a clipped rectangle after it: %04x %04x %04x %04x", px[41 * 64 + 1], px[41 * 64 + 2], px[41 * 64 + 3], px[41 * 64 + 4]);
+    /* The same line with NOT: the Savage4 has no colour word, though the command has the flag; the
+       rectangle again. */
+    s3_savage_bci_write(v, 0x5855f400u);
+    for (int i = 1; i < 9; i++) {
+        if ((i != 5) || !s4)
+            s3_savage_bci_write(v, line[i]);
+    }
+    px[41 * 64 + 2] = 0;
+    for (int i = 0; i < 8; i++)
+        s3_savage_bci_write(v, rect[i]);
+    CHECK((px[40 * 64] == 0xedcb) && (px[40 * 64 + 3] == 0xedcb) && (px[40 * 64 + 4] == 0), "a line with NOT: %04x %04x %04x",
+          px[40 * 64], px[40 * 64 + 3], px[40 * 64 + 4]);
+    CHECK(px[41 * 64 + 2] == 0x5678, "a rectangle after it: %04x", px[41 * 64 + 2]);
+
+    /* The count: 3 draws three pixels, and four with bit 26 (the last pixel). */
+    for (int last = 0; last < 2; last++) {
+        px[43 * 64 + 3] = 0;
+        for (int i = 0; i < 9; i++)
+            s3_savage_bci_write(v, (i == 4) ? ((100u << 16) | 63u) : (i == 0) ? (line[0] | ((uint32_t) last << 26)) : (i == 6) ? (43u << 16) : (i == 8) ? 0xffffc003u : line[i]);
+        CHECK((px[43 * 64 + 2] == 0x1234) && (px[43 * 64 + 3] == (last ? 0x1234 : 0)), "a line of 3, last %d: %04x %04x", last,
+              px[43 * 64 + 2], px[43 * 64 + 3]);
+    }
+}
+
 /* The command port: set registers, the event tags, the shadow status, a fill, command DMA. */
 static void
 test_savage2000_bci(void)
@@ -2637,6 +2685,7 @@ main(int argc, char **argv)
         }
         test_savage2000();
         test_savage2000_aperture();
+        test_line_clip();
         test_savage2000_bci();
         if (!legacy) {
             fill_vram();
