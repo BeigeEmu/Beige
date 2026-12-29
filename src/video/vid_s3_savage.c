@@ -193,7 +193,8 @@ enum {
     BCI_SETREG,      /* register writes */
     BCI_3DIDX,       /* indices of an indexed 3D primitive */
     BCI_3DVERTS,     /* vertices of a 3D primitive */
-    BCI_SKIP         /* unknown command: swallow dwords until the next command */
+    BCI_SKIP,        /* unknown command: swallow dwords until the next command */
+    BCI_SKIPN        /* skip_count dwords of a command that is not done yet */
 };
 
 /* Parameter slots in the order the drivers send them. */
@@ -7859,6 +7860,26 @@ savage_3d_start_indexed(savage_t *dev, uint32_t cmd)
         dev->bci.state = BCI_3DIDX;
 }
 
+/* Savage2000: the dwords after a draw command. Type 26:25 (list, strip, fan), continue 24, count
+   23:16; bits 10:0 say what the vertices leave out: Z, W, the normal (three values), diffuse,
+   specular, two more that no driver sends, and the four texture coordinate pairs (7 is unit 0's).
+   X and Y are always there. Indices (88h) come two to a dword. */
+static int
+savage2000_draw_dwords(uint32_t cmd)
+{
+    static const uint8_t size[11] = { 1, 1, 3, 1, 1, 1, 1, 2, 2, 2, 2 };
+    int                  count    = (cmd >> 16) & 0xff;
+    int                  dwords   = 2;
+
+    if ((cmd >> 27) == 0x11)
+        return (count + 1) >> 1;
+    for (int i = 0; i < 11; i++) {
+        if (!(cmd & (1 << i)))
+            dwords += size[i];
+    }
+    return count * dwords;
+}
+
 static void
 savage_bci_exec(savage_t *dev, uint32_t val)
 {
@@ -7991,6 +8012,11 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                 return;
             break;
 
+        case BCI_SKIPN:
+            if (--dev->bci.skip_count <= 0)
+                dev->bci.state = BCI_IDLE;
+            return;
+
         default:
             /* A parameter where a command is expected repeats the last 2D packet's coordinates. */
             if (!(val & 0xc0000000)) {
@@ -8014,13 +8040,14 @@ savage_bci_exec(savage_t *dev, uint32_t val)
 
     dev->bci.state = BCI_IDLE;
 
-    /* The Savage2000's 3D commands are its own, and not done yet. */
+    /* The Savage2000's 3D commands are its own, and not drawn yet: their vertices are passed over. */
     if ((dev->chip == SAVAGE_2000) && (((val >> 27) == 0x10) || ((val >> 27) == 0x11))) {
         static int told;
 
         if (!told++)
             pclog("Savage2000: 3D is not emulated yet, its commands are ignored (first: %08x)\n", val);
-        dev->bci.state = BCI_SKIP;
+        dev->bci.skip_count = savage2000_draw_dwords(val);
+        dev->bci.state      = dev->bci.skip_count ? BCI_SKIPN : BCI_IDLE;
         return;
     }
 

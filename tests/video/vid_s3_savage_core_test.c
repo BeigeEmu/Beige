@@ -2391,6 +2391,24 @@ test_savage2000_bci(void)
     CHECK(mm_in(0x48c68) == 0x04560123u, "event tags: %08x", mm_in(0x48c68));
     s3_savage_bci_write(v, 0x98400001u);
     CHECK(mm_in(0x48c68) == 0x00010123u, "event tag 1 by bit 22: %08x", mm_in(0x48c68));
+    /* 3D draws: exactly their vertices are passed over, even when these look like commands. */
+    static const uint32_t draws[][2] = {
+        { 0x840407f4u, 4 * 5 },        /* a fan: X Y Z W, diffuse */
+        { 0x80030664u, 3 * 10 },       /* a list: with specular and two coordinate pairs */
+        { 0x82140772u, 20 * 9 },       /* a strip: X Y Z, normal, diffuse, a coordinate pair */
+        { 0x84ff0764u, 255 * 8 },      /* the longest */
+        { 0x880307f4u, 2 },            /* three indices */
+        { 0x840007f4u, 0 }             /* no vertices */
+    };
+    for (int i = 0; i < 6; i++) {
+        s3_savage_bci_write(v, draws[i][0]);
+        for (uint32_t j = 0; j < draws[i][1]; j++)
+            s3_savage_bci_write(v, 0x98000fffu);
+        const uint32_t during = mm_in(0x48c68);
+        s3_savage_bci_write(v, 0x98000300u + i);
+        CHECK((during != 0x00010fffu) && (mm_in(0x48c68) == 0x00010300u + i), "after draw %08x: %08x, %08x", draws[i][0], during,
+              mm_in(0x48c68));
+    }
     /* The shadow status. */
     memset(pc_ram, 0xee, sizeof(pc_ram));
     mm(0x48a30, 0x00100000u);
@@ -2467,7 +2485,8 @@ test_savage2000_bci(void)
         CHECK(q[60] == 0x55 && q[67] == 0x55 && q[68] == 0, "a glyph after a register write: %02x %02x %02x", q[60], q[67], q[68]);
     }
     /* A 3D command and its data are passed over; the next command runs. */
-    s3_savage_bci_write(v, 0x80000003u);
+    s3_savage_bci_write(v, 0x800107ffu); /* one vertex, X and Y */
+    s3_savage_bci_write(v, 0x3f800000u);
     s3_savage_bci_write(v, 0x3f800000u);
     s3_savage_bci_write(v, 0x98000777u);
     CHECK((mm_in(0x48c68) & 0xffff) == 0x777, "after a 3D command: tag %08x", mm_in(0x48c68));
