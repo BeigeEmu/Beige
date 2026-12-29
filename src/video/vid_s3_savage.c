@@ -242,6 +242,46 @@ typedef struct savage_tex_t {
     uint32_t mip_off[12];
 } savage_tex_t;
 
+/* Savage2000 3D (vid_s3_savage2000_3d.c): a vertex, a texture unit, and the drawing state worked out
+   from the registers. */
+typedef struct {
+    float    x, y, z, w;
+    uint32_t diff, spec;
+    float    tc[4][2];
+} savage2000_vtx_t;
+
+/* A texture level's address: the texel sizes have their own tiles and their own order inside one. */
+typedef struct {
+    uint8_t wl, hl;     /* log2 of the largest tile, in texels */
+    uint8_t wmin, hmin; /* ... and of the smallest */
+    uint8_t low;        /* the lowest address bit used */
+    uint8_t xs, xn;     /* the block's x: first bit, bits */
+    uint8_t ys, yn;     /* ... and y */
+} savage2000_tile_t;
+
+typedef struct {
+    int                      on, minl, magl, mip, key, levels, umode, vmode;
+    int                      set; /* which of the vertex's coordinate pairs */
+    int                      wlog, hlog, fmt;
+    float                    lod;
+    uint32_t                 keyval, pal;
+    uint32_t                 addr[10];
+    const savage2000_tile_t *tile;
+} savage2000_tex_t;
+
+typedef struct {
+    savage2000_tex_t tex[4];
+    int              second, dot; /* the second combiner is on; the dot product */
+    int              pair[2];     /* a combiner's two units do trilinear filtering together */
+    int              d32, dtiles, dither;
+    int              z32, ztiles, zuse, zwrite, sten, wbuf;
+    uint32_t         dbase, zbase;
+    int32_t          zbias;
+    float            wscale;
+    int              flat, cull, nocolour;
+    int              cl, ct, cr, cb;
+} savage2000_tri_t;
+
 typedef struct savage_t {
     svga_t svga;
 
@@ -386,6 +426,10 @@ typedef struct savage_t {
     uint32_t s2k_shadow;   /* Savage2000: MM48A30, the shadow status address */
     int      s2k_dma_open; /* Savage2000: the last command DMA ended inside a command's data */
     uint32_t s2k_regs[0x8000]; /* Savage2000: what the BCI's set-register commands wrote, by register number */
+    int              s2k_3d_dirty; /* a 3D register was written since s2k_tri was made */
+    savage2000_tri_t s2k_tri;
+    savage2000_vtx_t s2k_vtx[3];
+    uint32_t         s2k_vbuf[20];
     uint32_t tiled_surf[6];
     uint32_t advfunc_cntl; /* MM850C: bit 15 the MS-1 tile mode (Savage4 apertures) */
     uint32_t regs3d[256];
@@ -664,19 +708,23 @@ savage_tiled_addr(uint32_t base, int tiles_per_row, uint32_t xb, uint32_t y, int
     return base + (tile << 11) + blk * (bytespp << 6) + savage_block_off(bytespp, px, y) + (xb & (bytespp - 1));
 }
 
-/* The Savage2000's tiles are 4 KB: 128 bytes by 32 lines at every depth. The order inside one is
-   taken to be the other chips' (8x8-pixel blocks of two columns); the 2D engine, the apertures and
-   the display agree whatever it is. */
+/* The Savage2000's tiles are 4 KB: 128 bytes by 32 lines at every depth, made of 8x8-pixel blocks
+   whose lines follow each other. With an even number of tiles in a row, every other row has its
+   tiles swapped in pairs. Both are how S3's drivers lay out textures, which can be drawn into and
+   copied like any surface. */
 static inline uint32_t
 savage2000_tiled_addr(uint32_t base, int tiles_per_row, uint32_t xb, uint32_t y, int bytespp)
 {
     int      shift = (bytespp == 4) ? 2 : (bytespp - 1);
     uint32_t px    = xb >> shift;
     int      tws   = 7 - shift;
-    uint32_t tile  = (y >> 5) * tiles_per_row + (px >> tws);
+    uint32_t row   = y >> 5;
+    uint32_t tile  = row * tiles_per_row + (px >> tws);
     uint32_t blk   = (((y & 31) >> 3) << (tws - 3)) + ((px & ((1 << tws) - 1)) >> 3);
 
-    return base + (tile << 12) + blk * (bytespp << 6) + savage_block_off(bytespp, px, y) + (xb & (bytespp - 1));
+    if (!(tiles_per_row & 1))
+        tile ^= row & 1;
+    return base + (tile << 12) + blk * (bytespp << 6) + ((((y & 7) << 3) + (px & 7)) << shift) + (xb & (bytespp - 1));
 }
 
 /* savage_tiled_addr() in this chip's tiles. */
@@ -4891,6 +4939,8 @@ savage2000_set_register(savage_t *dev, uint32_t index, uint32_t val)
         s3_savage_mmio_writel_reg(dev, 0x8000 + off, val);
     else if ((index >> 12) != 4)
         s3_savage_mmio_writel_reg(dev, 0x48000 + off, val);
+    else
+        dev->s2k_3d_dirty = 1;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -7880,6 +7930,8 @@ savage2000_draw_dwords(uint32_t cmd)
     return count * dwords;
 }
 
+#include "vid_s3_savage2000_3d.c"
+
 static void
 savage_bci_exec(savage_t *dev, uint32_t val)
 {
@@ -8004,7 +8056,10 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             return;
 
         case BCI_3DVERTS:
-            savage_3d_vertex_dword(dev, val);
+            if (dev->chip == SAVAGE_2000)
+                savage2000_vertex_dword(dev, val);
+            else
+                savage_3d_vertex_dword(dev, val);
             return;
 
         case BCI_SKIP:
@@ -8040,14 +8095,9 @@ savage_bci_exec(savage_t *dev, uint32_t val)
 
     dev->bci.state = BCI_IDLE;
 
-    /* The Savage2000's 3D commands are its own, and not drawn yet: their vertices are passed over. */
+    /* The Savage2000's 3D commands are its own. */
     if ((dev->chip == SAVAGE_2000) && (((val >> 27) == 0x10) || ((val >> 27) == 0x11))) {
-        static int told;
-
-        if (!told++)
-            pclog("Savage2000: 3D is not emulated yet, its commands are ignored (first: %08x)\n", val);
-        dev->bci.skip_count = savage2000_draw_dwords(val);
-        dev->bci.state      = dev->bci.skip_count ? BCI_SKIPN : BCI_IDLE;
+        savage2000_draw(dev, val);
         return;
     }
 
@@ -8558,6 +8608,7 @@ s3_savage_reset_regs(savage_t *dev)
     dev->s2k_shadow  = 0;
     dev->s2k_dma_open = 0;
     memset(dev->s2k_regs, 0, sizeof(dev->s2k_regs));
+    dev->s2k_3d_dirty = 1;
     dev->event_tag   = 0;
     dev->bank        = 0;
     dev->ma_ext      = 0;
