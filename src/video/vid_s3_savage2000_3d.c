@@ -27,9 +27,8 @@ static const savage2000_tile_t savage2000_tiles[5] = {
 
 static const uint8_t savage2000_fmt_tile[16] = { 0, 1, 1, 4, 3, 3, 3, 1, 2, 2, 0, 1, 1, 1, 1, 1 };
 
-/* Offset of texel (u, v), or of its S3TC block, in a level of 2^wlog x 2^hlog. Levels below 4x4 sit
-   in the 4x4 level's 8x8 block, taken to be where the other Savages have them: S3's drivers give
-   those levels one address. */
+/* Offset of texel (u, v), or of its S3TC block, in a level of 2^wlog x 2^hlog. The levels below 4x4
+   are to the right of the 4x4 one, in its block: 2x2 from texel 4, 1x1 from texel 6. */
 static uint32_t
 savage2000_texel_off(const savage2000_tile_t *t, int wlog, int hlog, uint32_t u, uint32_t v)
 {
@@ -42,9 +41,7 @@ savage2000_texel_off(const savage2000_tile_t *t, int wlog, int hlog, uint32_t u,
     uint32_t off;
 
     if ((wlog <= 1) && (hlog <= 1)) {
-        u += 4;
-        if (!wlog && !hlog)
-            v += 4;
+        u += (wlog || hlog) ? 4 : 6;
     }
 
     off = ((u >> t->xs) & ((1 << t->xn) - 1)) << pos;

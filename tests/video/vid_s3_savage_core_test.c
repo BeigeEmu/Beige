@@ -3167,8 +3167,12 @@ test_savage2000_3d(void)
 
     /* Mipmaps: 32 x 32 with a grey for each level, drawn smaller and smaller. */
     for (uint32_t l = 0; l < 6; l++) {
-        for (uint32_t i = 0; i < 0x1000; i += 4)
-            *(uint32_t *) &sv->vram[S3D_TX + l * 0x1000 + i] = 0xff000000u | ((l * 40 + 20) * 0x010101u);
+        /* The 2x2 and 1x1 ones are in the 4x4 one's block, at texels 4 and 6 of its first two lines. */
+        for (uint32_t i = 0; i < 0x1000; i += 4) {
+            const uint32_t at = (l == 3) ? MAX((i >> 2) & 7, 3) - 3 : 0; /* 32 x 32: level 3 is the 4x4 one */
+
+            *(uint32_t *) &sv->vram[S3D_TX + l * 0x1000 + i] = (l > 3) ? 0xffff0000u : (0xff000000u | (((l + ((at + 1) >> 1)) * 40 + 20) * 0x010101u));
+        }
     }
     for (int tri = 0; tri < 2; tri++) {
         for (int k = 0; k < 9; k++) {
