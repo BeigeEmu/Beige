@@ -123,6 +123,7 @@
 #define WT_BASE         2 /* of the samples, in 4 KB pages */
 #define WT_RATE         3
 #define WT_MIDI         4
+#define WT_CLOCK        5 /* of its processor */
 #define WT_NO_SAMPLES   0xffffffff
 #define WT_ADVANCE_US   1000.0
 #define WT_BYTE_US      320 /* 8N1 at 31,250 baud */
@@ -368,6 +369,9 @@ sv_wt_apply(void *priv, uint32_t addr, uint8_t val)
         case WT_MIDI:
             svs_midi(wt->synth, addr);
             break;
+        case WT_CLOCK:
+            svs_set_clock(wt->synth, (int) addr);
+            break;
         default:
             break;
     }
@@ -395,6 +399,15 @@ sv_wt_base(const sonicvibes_t *dev)
     return dev->pci_regs[0x60] | (dev->pci_regs[0x61] << 8) | ((dev->pci_regs[0x62] & 0x0f) << 16);
 }
 
+/* A PLL of the card, from its M register and the N register after it. */
+static double
+sv_pll(const sonicvibes_t *dev, int reg)
+{
+    const uint8_t n = dev->regs[reg + 1];
+
+    return (SV_XTAL * (dev->regs[reg] + 2)) / (((n & 0x1f) + 2) * (double) (1 << (n >> 5)));
+}
+
 /* It stands still while the synthesizer is on FM: Beige's OPL plays that. The
    program looks at the FM/wavetable choice and at the samples' directory only
    while it starts, so the choice restarts it: that is how it finds the samples
@@ -414,6 +427,8 @@ sv_wt_update(sonicvibes_t *dev)
         sound_source_set_rate(dev->src_wt, rate);
 
     sv_wt_send(dev, WT_RATE, rate);
+    /* Beige: 100 MHz at the most, twice what the chip is made for. */
+    sv_wt_send(dev, WT_CLOCK, (uint32_t) MIN(sv_pll(dev, CX_SYN_PLL_M), 100000000.0));
     sv_wt_send(dev, WT_BASE, sv_wt_base(dev));
     if (on && !dev->wt_on) {
         sv_log("SonicVibes: the synthesizer starts, sample page %X\n", sv_wt_base(dev));
@@ -991,11 +1006,8 @@ sv_rec_rate(const sonicvibes_t *dev)
 
     if (dev->regs[CX_ADC_CLOCK] & 0x10)
         rate = 48000.0 / ((dev->regs[CX_ADC_ALT] >> 4) + 1);
-    else {
-        const uint8_t n = dev->regs[CX_ADC_PLL_N];
-
-        rate = (SV_XTAL * (dev->regs[CX_ADC_PLL_M] + 2)) / (((n & 0x1f) + 2) * (double) (1 << (n >> 5)) * 512.0);
-    }
+    else
+        rate = sv_pll(dev, CX_ADC_PLL_M) / 512.0;
 
     if (rate < 1000.0)
         return 1000.0;
@@ -1295,6 +1307,8 @@ sv_reg_write(sonicvibes_t *dev, uint8_t index, uint8_t val)
 
         case CX_SYN_RATE_LO:
         case CX_SYN_RATE_HI:
+        case CX_SYN_PLL_M:
+        case CX_SYN_PLL_N:
             sv_wt_update(dev);
             break;
 
