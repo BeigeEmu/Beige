@@ -11,7 +11,7 @@
  * match, and the picture is checked against the memory as the chips lay it out: the BIOS's enhanced
  * modes (CR3A bit 4, GR05 bit 6, CR67's depths), the Savage3D's two clocks a pixel at 15/16 bpp,
  * the start address (CR31, CR51, CR69), the offset's bits 8-9 (CR51 5:4), the overflow registers
- * CR5D/CR5E/CR5F, the DCLK PLL (SR29 bit 4 = N bit 6 on both chips), the primary stream from
+ * CR5D/CR5E/CR5F, the DCLK PLL (SR29 bit 4 = N bit 6, bit 1 on the Savage2000), the primary stream from
  * MM81C0-81C8 linear and tiled with its buffer select (PBS: MM81C0 bit 23 on the Savage3D, 25 on
  * the Savage4), the pointer (CR45-CR4F, CR55 bit 4), the secondary stream (only with CR67 3:2 set),
  * the engines' change marks, the VGA retrace interrupt (INTA with CR32 bit 4), status word 2, the
@@ -280,6 +280,7 @@ typedef struct {
 static const card_t cards[] = {
     { "Savage3D", &s3_savage3d_stb_nitro3200_agp_device },
     { "Savage4", &s3_savage4_agp_device },
+    { "Savage2000", &s3_savage2000_agp_device },
 };
 
 static const card_t *card;
@@ -328,7 +329,7 @@ core(void)
 static int
 s4(void)
 {
-    return v->chip == SAVAGE_4;
+    return v->chip >= SAVAGE_4;
 }
 
 static mem_mapping_t *
@@ -420,7 +421,10 @@ pll(int m, int n, int r)
 {
     seq(0x12, (n & 0x3f) | ((r & 3) << 6));
     seq(0x13, m & 0xff);
-    seq(0x29, ((r >> 2) & 1) << 2 | ((m >> 8) & 1) << 3 | ((n >> 6) & 1) << 4);
+    if (v->chip == SAVAGE_2000)
+        seq(0x29, ((r >> 2) & 1) | ((n >> 6) & 1) << 1 | ((m >> 8) & 1) << 2);
+    else
+        seq(0x29, ((r >> 2) & 1) << 2 | ((m >> 8) & 1) << 3 | ((n >> 6) & 1) << 4);
 }
 
 static double
@@ -480,7 +484,7 @@ make_card(const card_t *d, int old)
         return NULL;
     use(c);
     s3_savage_pci_write(0, PCI_REG_COMMAND, 1, 3, c);
-    if (c->chip == SAVAGE_4)
+    if (c->chip >= SAVAGE_4)
         s3_savage_pci_write(0, 0x17, 1, LFB >> 24, c);
     else
         s3_savage_pci_write(0, 0x13, 1, LFB >> 24, c);
@@ -1117,8 +1121,9 @@ test_primary(void)
     CHECK(main3->core_tiled && core()->ext.fb_mapped, "MM81C8 bit 31: tiled %d mapped %d", main3->core_tiled, core()->ext.fb_mapped);
     picture_tiled(16, s0, 10, 640, 480, 1, "tiled 16 bpp");
     /* The Savage4's BCI page flip (S3's Direct3D driver) is taken at once, as the old code
-       takes it: the driver clears the old front buffer right after it. */
-    if (s4()) {
+       takes it: the driver clears the old front buffer right after it. The Savage2000's BCI
+       takes no commands yet. */
+    if (s4() && (v->chip != SAVAGE_2000)) {
         int bad = 0;
 
         mm(0x81c0, s1);
@@ -2097,6 +2102,43 @@ test_double(void)
     BOTH(crtc(0x33, 0x00); crtc(0x43, 0x00));
 }
 
+/* The Savage2000's own: the PCI IDs, five BARs (512 KB, then 64 MB each), the subsystem IDs in
+   CR95-CR98, the ten-bit bank (CR6A and CR42 bits 1:0) and the memory size code in CR36. */
+static void
+test_savage2000(void)
+{
+    static const uint8_t bar_hi[5] = { 0x13, 0x17, 0x1b, 0x1f, 0x23 };
+    const uint32_t       lfb       = LFB;
+
+    if (v->chip != SAVAGE_2000)
+        return;
+    CHECK(s3_savage_pci_read(0, 0x02, 1, v) == 0x02 && s3_savage_pci_read(0, 0x03, 1, v) == 0x91, "device ID");
+    for (int i = 0; i < 5; i++) {
+        const int was = s3_savage_pci_read(0, bar_hi[i], 1, v);
+
+        for (int b = 3; b >= 0; b--)
+            s3_savage_pci_write(0, bar_hi[i] - b, 1, 0xff, v);
+        CHECK(s3_savage_pci_read(0, bar_hi[i], 1, v) == (i ? 0xfc : 0xff), "BAR %d bits 31:24: %02x", i, s3_savage_pci_read(0, bar_hi[i], 1, v));
+        CHECK(s3_savage_pci_read(0, bar_hi[i] - 1, 1, v) == (i ? 0x00 : 0xf8), "BAR %d bits 23:16: %02x", i, s3_savage_pci_read(0, bar_hi[i] - 1, 1, v));
+        for (int b = 3; b > 0; b--)
+            s3_savage_pci_write(0, bar_hi[i] - b, 1, 0x00, v);
+        s3_savage_pci_write(0, bar_hi[i], 1, was, v);
+    }
+    CHECK(s3_savage_pci_read(0, 0x24, 1, v) == 0, "no BAR 5");
+    CHECK(v->bar1 == lfb, "BAR 1 back at %08x", v->bar1);
+    crtc(0x95, 0x92);
+    crtc(0x98, 0x59);
+    CHECK(s3_savage_pci_read(0, 0x2c, 1, v) == 0x92 && s3_savage_pci_read(0, 0x2f, 1, v) == 0x59, "subsystem IDs from CR95 and CR98");
+    crtc(0x6a, 0x5a);
+    crtc(0x42, 0x02);
+    CHECK(v->bank == 0x25a, "bank %x: CR42 after CR6A", v->bank);
+    crtc(0x6a, 0x01);
+    CHECK(v->bank == 0x201, "bank %x: CR6A keeps CR42's bits", v->bank);
+    crtc(0x42, 0x00);
+    crtc(0x6a, 0x00);
+    CHECK(v->bank == 0, "bank %x: back to 0", v->bank);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2162,6 +2204,7 @@ main(int argc, char **argv)
             test_seq_kept();
             test_latches();
         }
+        test_savage2000();
         test_reset();
         if (failures != before)
             printf("card %s: %d failed\n", cards[i].name, failures - before);

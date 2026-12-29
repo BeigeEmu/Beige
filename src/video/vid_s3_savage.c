@@ -7,7 +7,8 @@
  *          This file is part of the Beige distribution.
  *
  *          S3 Savage3D (86C390/86C391) emulation: the STB Nitro 3200;
- *          S3 Savage4 (86C394-397): Manli S3 Savage4 and DH-Savage4, Creative 3D Blaster Savage4.
+ *          S3 Savage4 (86C394-397): Manli S3 Savage4 and DH-Savage4, Creative 3D Blaster Savage4;
+ *          S3 Savage2000 (86C410): Diamond Viper II Z200, S3 86C410X.
  *
  *          The VGA core and the S3 extended CRTC/sequencer registers follow
  *          the ViRGE line; the 2D engine is the Burst Command Interface (BCI):
@@ -43,6 +44,14 @@
  *          +112 MB. Its 3D engine has its own register set (MM48500-485F0,
  *          BCI 00h-39h): two textures, a texture blending stage each, W or Z
  *          buffering and stencil (the savage4_* functions).
+ *
+ *          The Savage2000 (86C410) keeps the Savage4's VGA side, streams
+ *          processor and BIOS flash, with 64 MB of memory (the bank is CR6A
+ *          and CR42 bits 1:0), the DDC port back on CRAA, and five BARs:
+ *          BAR 0 the 512 KB MMIO window, BAR 1 the frame buffer, BARs 2-4
+ *          64 MB windows (BAR 2 the tiled apertures). So far the card, its
+ *          BIOS and the VGA and VESA modes: the BCI takes no commands, and
+ *          BARs 2-4 are only registers.
  *
  * Authors: Marcos Alves, <xeon4d@gmail.com>
  *
@@ -93,6 +102,13 @@
 #define ROM_CREATIVE_SAVAGE4_1013      "roms/video/s3savage/creative_3dblaster_savage4_1.01.3.bin"
 #define ROM_CREATIVE_SAVAGE4_1013_NOSB "roms/video/s3savage/creative_3dblaster_savage4_1.01.3_nosb.bin"
 #define ROM_STEALTHIII_S540            "roms/video/s3savage/stealthiii.rom" /* upstream's name */
+/* Savage2000: Diamond's Viper II Z200 (one image a board revision, its subsystem ID) and S3's own. */
+#define ROM_VIPERII_31C09_5954 "roms/video/s3savage/viperii_z200_3.1c.09_5954.rom"
+#define ROM_VIPERII_31C09_5934 "roms/video/s3savage/viperii_z200_3.1c.09_5934.rom"
+#define ROM_VIPERII_31C09_5932 "roms/video/s3savage/viperii_z200_3.1c.09_5932.rom"
+#define ROM_VIPERII_106C_5954  "roms/video/s3savage/viperii_z200_1.06c_5954.rom"
+#define ROM_VIPERII_101C_5932  "roms/video/s3savage/viperii_z200_1.01c_5932.rom"
+#define ROM_SAVAGE2000_31C04   "roms/video/s3savage/savage2000_3.1c.04.bin"
 
 /* The Savage4 boards, the "bios" choice of the one Savage4 card (its local):
    each board is its BIOS, and the Creative card's flash also carries
@@ -108,7 +124,8 @@ enum {
 
 enum {
     SAVAGE_3D = 0,
-    SAVAGE_4
+    SAVAGE_4,
+    SAVAGE_2000 /* its VGA side is the Savage4's: "chip >= SAVAGE_4" */
 };
 
 /* Savage4, address map 0: BAR 1's windows. */
@@ -119,6 +136,9 @@ enum {
 #define S4_APERTURE_SIZE   0x05000000
 #define S4_BCI             0x07000000
 #define S4_BCI_SIZE        0x00020000
+
+/* Savage2000: BARs 1-4 are 64 MB each (S3's NT miniport maps them so). */
+#define S2K_LFB_SIZE       0x04000000
 
 #define BAR0_SIZE          0x08000000
 #define BAR0_MMIO          0x01000000
@@ -241,7 +261,8 @@ typedef struct savage_t {
     int      board; /* Savage4: SAVAGE4_* from the BIOS choice */
     uint16_t device_id;
     uint32_t bar0;
-    uint32_t bar1;        /* Savage4 */
+    uint32_t bar1;        /* Savage4 and Savage2000 */
+    uint8_t  bar_hi[3];   /* Savage2000: BARs 2-4, bits 31:24 */
     uint32_t mmio_base;   /* where MMIO offset 0 is */
     uint32_t mmio_size;
     uint32_t aperture_base;
@@ -803,7 +824,7 @@ savage_primary_stride(savage_t *dev)
 static uint32_t
 savage_primary_start(savage_t *dev)
 {
-    if (dev->chip == SAVAGE_4)
+    if (dev->chip >= SAVAGE_4)
         return dev->pri_fb[(dev->pri_fb[0] & 0x02000000) ? 1 : 0] & 0x1fffff8;
 
     return dev->streams[((dev->streams[(0x81c0 - 0x8180) >> 2] & 0x00800000) ? (0x81c4 - 0x8180) : (0x81c0 - 0x8180)) >> 2] & 0x7ffff8;
@@ -878,7 +899,7 @@ savage_render_tiled(svga_t *svga, int bytespp)
 
     /* The streams processor takes a new start address (a page flip) at the
        start of a frame, not in the middle of one. */
-    if ((svga->displine == 0) && (dev->chip == SAVAGE_4))
+    if ((svga->displine == 0) && (dev->chip >= SAVAGE_4))
         dev->disp_base = savage_primary_start(dev);
     base = dev->disp_base;
     if (svga->displine == 0)
@@ -1125,7 +1146,7 @@ savage_streams_vsync(savage_t *dev)
     } else
         SWREG(dev, SS_BLEND) = (SWREG(dev, SS_BLEND) & ~0x07000000) | (SREG(dev, SS_BLEND) & 0x07000000);
 
-    if ((dev->chip == SAVAGE_4) && dev->pri_dirty && (!(svga->crtc[0x66] & 0x10) || dev->erl_pri)) {
+    if ((dev->chip >= SAVAGE_4) && dev->pri_dirty && (!(svga->crtc[0x66] & 0x10) || dev->erl_pri)) {
         dev->pri_fb[0]  = SREG(dev, 0x81c0);
         dev->pri_fb[1]  = SREG(dev, 0x81c4);
         dev->pri_dirty  = 0;
@@ -1172,7 +1193,7 @@ savage_overlay_latch(savage_t *dev)
     dev->ov.loi     = 0;
     dev->ov.tiled   = 0;
 
-    if (dev->chip == SAVAGE_4) {
+    if (dev->chip >= SAVAGE_4) {
         /* 86Box PR 9505: MM8190 bit 31 luma-only interpolation,
            18:16 horizontal downscaling 2^n (n = 2-6) on top of MM8198's
            D.15 ratio (15:0) and initial value (30:16); MM81E0 a 5.15
@@ -1263,7 +1284,7 @@ static void
 savage_ov_fetch(savage_t *dev, int sl, int x, savage_ovpx_t *px)
 {
     uint32_t c;
-    int      s4 = (dev->chip == SAVAGE_4);
+    int      s4 = (dev->chip >= SAVAGE_4);
 
     px->yuv  = 0;
     px->kbit = 1;
@@ -1501,7 +1522,7 @@ savage_overlay_compose(savage_t *dev, uint32_t *p, int displine, int hdisp)
     svga_t  *svga  = &dev->svga;
     int      row   = displine - dev->ov.y;
     uint32_t blend = dev->ov.blend;
-    int      s4    = (dev->chip == SAVAGE_4);
+    int      s4    = (dev->chip >= SAVAGE_4);
     int      mode  = (blend >> 24) & 7;
     int      kmask = s4 ? 7 : 0xf;
     int      kp    = MIN((blend >> 10) & kmask, 8);
@@ -2100,7 +2121,7 @@ savage_lpb_read(savage_t *dev, uint32_t addr)
                 ret |= 0x80000000;
             return ret;
         case LPB_GPIO: /* the input port's lines are pulled up; removed on the Savage4 */
-            if (dev->chip == SAVAGE_4)
+            if (dev->chip >= SAVAGE_4)
                 return 0;
             return (lpb->regs[r] & 0x0f) | 0xf0;
         case LPB_SERIAL: /* CRA0, serial port 1 */
@@ -2131,7 +2152,7 @@ savage_lpb_write(savage_t *dev, uint32_t addr, uint32_t val)
             }
             if (val & LPBM_LBA)
                 lpb->second = 0;
-            if (dev->chip == SAVAGE_4) /* 18, 19, 31 reserved (no video conferencing) */
+            if (dev->chip >= SAVAGE_4) /* 18, 19, 31 reserved (no video conferencing) */
                 val &= ~(LPBM_VCI | LPBM_VCE | LPBM_VDM);
             lpb->regs[r] = val & ~(LPBM_LBA | LPBM_OEI);
             break;
@@ -2164,6 +2185,23 @@ savage_lpb_write(savage_t *dev, uint32_t addr, uint32_t val)
     }
 
     s3_savage_update_irq(dev);
+}
+
+/* The DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], and the high bits in SR29:
+   R[2] bit 2, M[8] bit 3, N[6] bit 4; on the Savage2000 R[2] bit 0, N[6] bit 1,
+   M[8] bit 2 (its BIOS computes them so). */
+static void
+savage_dclk(savage_t *dev)
+{
+    const uint8_t *sr = dev->svga.seqregs;
+    int            hi = (sr[0x29] >> 2) & 7; /* R[2], M[8], N[6] */
+
+    if (dev->chip == SAVAGE_2000)
+        hi = (sr[0x29] & 1) | ((sr[0x29] & 4) >> 1) | ((sr[0x29] & 2) << 1);
+    dev->clock.r    = (sr[0x12] >> 6) | ((hi & 1) << 2);
+    dev->clock.m    = sr[0x13] | ((hi & 2) << 7);
+    dev->clock.n    = (sr[0x12] & 0x3f) | ((hi & 4) << 4);
+    dev->clock.freq = (((double) dev->clock.m + 2) / (((double) dev->clock.n + 2) * (double) (1 << dev->clock.r))) * 14318184.0;
 }
 
 static void
@@ -2252,12 +2290,8 @@ s3_savage_recalctimings(svga_t *svga)
 
     svga->interlace = !!(svga->crtc[0x42] & 0x20);
 
-    /* DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], SR29 bit 2 = R[2]. */
     if (((svga->miscout >> 2) & 3) == 3) {
-        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((svga->seqregs[0x29] & 0x10) << 2); /* N bit 6: both chips */
-        dev->clock.r    = ((svga->seqregs[0x12] >> 6) & 3) | (svga->seqregs[0x29] & 0x04);
-        dev->clock.m    = svga->seqregs[0x13] | ((svga->seqregs[0x29] & 0x08) << 5);
-        dev->clock.freq = (((double) dev->clock.m + 2) / (((double) dev->clock.n + 2) * (double) (1 << dev->clock.r))) * 14318184.0;
+        savage_dclk(dev);
         svga->clock     = (cpuclock * (float) (1ULL << 32)) / dev->clock.freq;
     }
 
@@ -2282,7 +2316,7 @@ s3_savage_recalctimings(svga_t *svga)
         /* Beige (86Box PR 9505): with the Savage4's streams processor on
            (CR67 3:2 = 01 or 11) the primary stream's format is MM8180 26:24
            (PSIDF), not CR67 7:4, once a driver has set it. */
-        if ((dev->chip == SAVAGE_4) && (svga->crtc[0x67] & 0x04) && dev->ps_ctrl_set) {
+        if ((dev->chip >= SAVAGE_4) && (svga->crtc[0x67] & 0x04) && dev->ps_ctrl_set) {
             static const int psidf_bpp[8] = { 8, 32, 8, 15, 8, 16, 24, 32 };
 
             svga->bpp = psidf_bpp[(SREG(dev, 0x8180) >> 24) & 7];
@@ -2301,7 +2335,7 @@ s3_savage_recalctimings(svga_t *svga)
         /* CR67 20h/40h: the CRTC counts bytes, two clocks a pixel (the BIOS
            doubles the horizontal timings, as for 640x480x16); 30h/50h: one
            clock a pixel (1600x1200x16 uses the 8 bpp timings). */
-        if (((svga->bpp == 15) || (svga->bpp == 16)) && (dev->chip != SAVAGE_4)) {
+        if (((svga->bpp == 15) || (svga->bpp == 16)) && (dev->chip < SAVAGE_4)) {
             if (((svga->crtc[0x67] >> 4) == 0x02) || ((svga->crtc[0x67] >> 4) == 0x04)) {
                 svga->hdisp >>= 1;
                 svga->dots_per_clock >>= 1;
@@ -2348,7 +2382,7 @@ s3_savage_recalctimings(svga_t *svga)
 
         /* Beige (86Box PR 9505): MM8180 30:28 (PSFC) 1/2, the primary stream
            stretched 2x. */
-        if ((dev->chip == SAVAGE_4) && ((svga->crtc[0x67] & 0x0c) == 0x0c) &&
+        if ((dev->chip >= SAVAGE_4) && ((svga->crtc[0x67] & 0x0c) == 0x0c) &&
             ((((SREG(dev, 0x8180) >> 28) & 7) == 1) || (((SREG(dev, 0x8180) >> 28) & 7) == 2))) {
             dev->pri2x_tiled = tiled;
             svga->render     = savage_render_pri_2x;
@@ -2497,6 +2531,16 @@ s3_savage_serialport_read(savage_t *dev, uint8_t reg)
     return ret;
 }
 
+/* The hardware cursor's start address (CR4C/CR4D), in KB: all of the memory
+   the chip takes. */
+static uint32_t
+savage_cursor_mask(const savage_t *dev)
+{
+    if (dev->chip == SAVAGE_2000)
+        return 0xffff;
+    return (dev->chip == SAVAGE_4) ? 0x7fff : 0x1fff;
+}
+
 static void
 s3_savage_update_bank(savage_t *dev)
 {
@@ -2547,7 +2591,7 @@ savage4_flash_commit(savage_t *dev)
         for (int i = 0; i < 128; i++)
             page[i] = dev->flash_loaded[i] ? dev->flash_buf[i] : 0xff;
         if (!dev->flash_dirty)
-            pclog("Savage4: video BIOS flash written, kept in nvr\\%s\n", dev->flash_nvr);
+            pclog("Savage: video BIOS flash written, kept in nvr\\%s\n", dev->flash_nvr);
         dev->flash_dirty = 1;
     }
     dev->flash_loading = 0;
@@ -2656,7 +2700,7 @@ savage4_flash_write(savage_t *dev, uint32_t a, uint8_t val)
             if (val == 0x10) {
                 memset(dev->bios_rom.rom, 0xff, 0x10000);
                 if (!dev->flash_dirty)
-                    pclog("Savage4: video BIOS flash erased, kept in nvr\\%s\n", dev->flash_nvr);
+                    pclog("Savage: video BIOS flash erased, kept in nvr\\%s\n", dev->flash_nvr);
                 dev->flash_dirty = 1;
             } else if (val == 0x60)
                 dev->flash_id = 1;
@@ -2741,7 +2785,7 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
             /* Read-only: chip ID and revision. */
             if ((svga->crtcreg >= 0x2d) && (svga->crtcreg <= 0x30))
                 return;
-            if ((svga->crtcreg == 0xa4) && (dev->chip == SAVAGE_4)) {
+            if ((svga->crtcreg == 0xa4) && (dev->chip >= SAVAGE_4)) {
                 svga->crtc[0xa4] = val;
                 savage4_flash_write(dev, savage4_flash_addr(svga), val);
                 return;
@@ -2793,11 +2837,19 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                     dev->ma_ext = val & 0x7f;
                     break;
                 case 0x6a:
-                    if (dev->chip == SAVAGE_4)
+                    if (dev->chip == SAVAGE_2000)
+                        dev->bank = val | ((svga->crtc[0x42] & 0x03) << 8);
+                    else if (dev->chip == SAVAGE_4)
                         dev->bank = val | ((svga->crtc[0x92] & 0x20) << 3);
                     else
                         dev->bank = val & 0x7f;
                     s3_savage_update_bank(dev);
+                    break;
+                case 0x42: /* Savage2000: the bank's bits 9:8 */
+                    if (dev->chip == SAVAGE_2000) {
+                        dev->bank = (dev->bank & 0xff) | ((val & 0x03) << 8);
+                        s3_savage_update_bank(dev);
+                    }
                     break;
                 case 0x92:
                     if (dev->chip == SAVAGE_4) {
@@ -2832,7 +2884,7 @@ s3_savage_out(uint16_t addr, uint8_t val, void *priv)
                        above 8 MB -- Creative's 32 MB 3D Blaster Savage4 driver
                        keeps it near the top -- was read from below 8 MB and
                        showed as a black block. */
-                    svga->hwcursor.addr = ((((svga->crtc[0x4c] << 8) | svga->crtc[0x4d]) & ((dev->chip == SAVAGE_4) ? 0x7fff : 0x1fff)) * 1024) +
+                    svga->hwcursor.addr = ((((svga->crtc[0x4c] << 8) | svga->crtc[0x4d]) & savage_cursor_mask(dev)) * 1024) +
                                           (svga->hwcursor.yoff * 16);
                     break;
 
@@ -3034,7 +3086,7 @@ s3_savage_in(uint16_t addr, void *priv)
         case 0x3d5:
             switch (svga->crtcreg) {
                 case 0xa4:
-                    if (dev->chip == SAVAGE_4)
+                    if (dev->chip >= SAVAGE_4)
                         ret = savage4_flash_read(dev, savage4_flash_addr(svga));
                     else
                         ret = svga->crtc[0xa4];
@@ -3046,7 +3098,7 @@ s3_savage_in(uint16_t addr, void *priv)
                     ret = dev->device_id & 0xff;
                     break;
                 case 0x2f:
-                    ret = (dev->chip == SAVAGE_4) ? 0x04 : 0x00; /* revision (Savage4: E step) */
+                    ret = (dev->chip == SAVAGE_4) ? 0x04 : 0x00; /* revision (Savage4: E step; the Savage2000's is not known) */
                     break;
                 case 0x30:
                     ret = (((svga->crtc[0x38] & 0xcc) == 0x48) || ((svga->crtc[0x39] & 0xe0) == 0xa0)) ? 0xe1 : 0xff;
@@ -3155,16 +3207,18 @@ s3_savage_updatemapping(savage_t *dev)
     }
 
     /* The PCI aperture is always decoded; CR58 bit 4 only turns the A0000 window off. */
-    if (dev->chip == SAVAGE_4) {
+    if (dev->chip >= SAVAGE_4) {
         /* Address map 0: BAR 0 the MMIO registers, BAR 1 the frame buffer,
-           the tiled apertures and the BCI. */
+           the tiled apertures and the BCI (Savage2000: the frame buffer alone). */
         dev->mmio_base     = dev->bar0;
-        dev->aperture_base = dev->bar1 + S4_APERTURE;
+        dev->aperture_base = dev->bar1 + S4_APERTURE; /* the Savage2000's is not mapped yet */
         if (dev->bar0)
             mem_mapping_set_addr(&dev->mmio_mapping, dev->bar0, S4_BAR0_SIZE);
         else
             mem_mapping_disable(&dev->mmio_mapping);
-        if (dev->bar1) {
+        if (dev->bar1 && (dev->chip == SAVAGE_2000))
+            mem_mapping_set_addr(&dev->linear_mapping, dev->bar1, S2K_LFB_SIZE);
+        else if (dev->bar1) {
             mem_mapping_set_addr(&dev->linear_mapping, dev->bar1, S4_LFB_SIZE);
             mem_mapping_set_addr(&dev->aperture_mapping, dev->bar1 + S4_APERTURE, S4_APERTURE_SIZE);
             mem_mapping_set_addr(&dev->bci_mapping, dev->bar1 + S4_BCI, S4_BCI_SIZE);
@@ -3378,7 +3432,7 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             dev->ss_dirty = 1;
         if (addr == 0x8180)
             dev->ps_ctrl_set = 1;
-        if ((dev->chip == SAVAGE_4) && ((addr == 0x81c0) || (addr == 0x81c4))) {
+        if ((dev->chip >= SAVAGE_4) && ((addr == 0x81c0) || (addr == 0x81c4))) {
             dev->pri_dirty = 1;
             if (SREG(dev, 0x81c0) & 0x04000000) { /* VS: VSYNC off, at once */
                 dev->pri_fb[0] = SREG(dev, 0x81c0);
@@ -3451,7 +3505,7 @@ s3_savage_mmio_writel_reg(savage_t *dev, uint32_t addr, uint32_t val)
             if (dev->tiled_surf[(addr - 0x48c40) >> 2] != val) {
                 dev->tiled_surf[(addr - 0x48c40) >> 2] = val;
                 /* The Savage4 may scan out a tiled surface (Windows 2000). */
-                if ((dev->chip == SAVAGE_4) && savage_primary_mmio(dev) && !(savage_primary_stride(dev) & 0x80000000)) {
+                if ((dev->chip >= SAVAGE_4) && savage_primary_mmio(dev) && !(savage_primary_stride(dev) & 0x80000000)) {
                     dev->svga.fullchange = dev->svga.monitor->mon_changeframecount;
                     svga_recalctimings(&dev->svga);
                 }
@@ -3512,7 +3566,7 @@ s3_savage_mmio_read_off(savage_t *dev, uint32_t addr)
 static int
 savage4_rom_hit(savage_t *dev, uint32_t addr)
 {
-    return (dev->chip == SAVAGE_4) && (dev->pci_regs[0x30] & 0x01) &&
+    return (dev->chip >= SAVAGE_4) && (dev->pci_regs[0x30] & 0x01) &&
            ((addr & 0xffff0000) == (((uint32_t) dev->pci_regs[0x32] << 16) | ((uint32_t) dev->pci_regs[0x33] << 24)));
 }
 
@@ -7759,6 +7813,16 @@ savage_bci_drain(savage_t *dev)
 static void
 s3_savage_bci_write(savage_t *dev, uint32_t val)
 {
+    /* The Savage2000's commands are not the Savage4's in every bit: none is
+       run until they are done as its own. */
+    if (dev->chip == SAVAGE_2000) {
+        if (!dev->bci_hist_pos)
+            pclog("Savage2000: the BCI is not emulated yet, its commands are ignored (first: %08x)\n", val);
+        dev->bci_hist_state[dev->bci_hist_pos & 255] = 0;
+        dev->bci_hist[dev->bci_hist_pos++ & 255]     = val;
+        return;
+    }
+
     if (!dev->bci_stall && !dev->bci_q_count) {
         savage_bci_exec(dev, val);
         return;
@@ -7813,6 +7877,13 @@ savage4_command_dma(savage_t *dev, uint32_t qwords_m1)
 /* PCI                                                                      */
 /* ------------------------------------------------------------------------ */
 
+/* The first of the four CRTC registers that hold the subsystem IDs. */
+static int
+savage_subsys_cr(const savage_t *dev)
+{
+    return (dev->chip == SAVAGE_2000) ? 0x95 : 0x81;
+}
+
 static uint8_t
 s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
 {
@@ -7841,10 +7912,10 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             break;
 
         case 0x06:
-            ret = PCI_STATUS_L_CAPAB | ((dev->chip == SAVAGE_4) ? 0x20 : 0x00); /* Savage4: 66 MHz */
+            ret = PCI_STATUS_L_CAPAB | ((dev->chip >= SAVAGE_4) ? 0x20 : 0x00); /* Savage4: 66 MHz */
             break;
         case 0x08:
-            ret = (dev->chip == SAVAGE_4) ? 0x04 : 0x00; /* revision */
+            ret = (dev->chip == SAVAGE_4) ? 0x04 : 0x00; /* revision, as CR2F */
             break;
         case 0x0b:
             ret = 0x03; /* display controller */
@@ -7854,33 +7925,43 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             break;
 
         case 0x10:
-            ret = (dev->chip == SAVAGE_4) ? 0x00 : 0x08; /* memory, prefetchable on the Savage3D */
+            ret = (dev->chip >= SAVAGE_4) ? 0x00 : 0x08; /* memory, prefetchable on the Savage3D */
             break;
         case 0x12:
-            ret = (dev->chip == SAVAGE_4) ? ((dev->bar0 >> 16) & 0xf8) : 0x00;
+            ret = (dev->chip >= SAVAGE_4) ? ((dev->bar0 >> 16) & 0xf8) : 0x00;
             break;
         case 0x13:
             ret = dev->bar0 >> 24;
             break;
         case 0x14:
-            ret = (dev->chip == SAVAGE_4) ? 0x08 : 0x00; /* Savage4 BAR 1: memory, prefetchable */
+            ret = (dev->chip >= SAVAGE_4) ? 0x08 : 0x00; /* Savage4 BAR 1: memory, prefetchable */
             break;
         case 0x17:
-            ret = (dev->chip == SAVAGE_4) ? (dev->bar1 >> 24) : 0x00;
+            ret = (dev->chip >= SAVAGE_4) ? (dev->bar1 >> 24) : 0x00;
+            break;
+        case 0x18: /* Savage2000 BARs 2-4: memory, prefetchable */
+        case 0x1c:
+        case 0x20:
+            ret = (dev->chip == SAVAGE_2000) ? 0x08 : 0x00;
+            break;
+        case 0x1b:
+        case 0x1f:
+        case 0x23:
+            ret = (dev->chip == SAVAGE_2000) ? dev->bar_hi[(addr - 0x1b) >> 2] : 0x00;
             break;
 
-        /* The Savage4's subsystem IDs shadow CR81-CR84. */
+        /* The Savage4's subsystem IDs shadow CR81-CR84, the Savage2000's CR95-CR98. */
         case 0x2c:
-            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x81] : 0x33;
+            ret = (dev->chip >= SAVAGE_4) ? dev->svga.crtc[savage_subsys_cr(dev) + 0] : 0x33;
             break;
         case 0x2d:
-            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x82] : 0x53;
+            ret = (dev->chip >= SAVAGE_4) ? dev->svga.crtc[savage_subsys_cr(dev) + 1] : 0x53;
             break;
         case 0x2e:
-            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x83] : (dev->device_id & 0xff);
+            ret = (dev->chip >= SAVAGE_4) ? dev->svga.crtc[savage_subsys_cr(dev) + 2] : (dev->device_id & 0xff);
             break;
         case 0x2f:
-            ret = (dev->chip == SAVAGE_4) ? dev->svga.crtc[0x84] : (dev->device_id >> 8);
+            ret = (dev->chip >= SAVAGE_4) ? dev->svga.crtc[savage_subsys_cr(dev) + 3] : (dev->device_id >> 8);
             break;
 
         case 0x30:
@@ -7902,26 +7983,26 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             break;
         case 0x3d:
             /* Savage4: no interrupt pin unless CR36 bit 0 (strap). */
-            ret = ((dev->chip == SAVAGE_4) && !(dev->svga.crtc[0x36] & 0x01)) ? 0x00 : PCI_INTA;
+            ret = ((dev->chip >= SAVAGE_4) && !(dev->svga.crtc[0x36] & 0x01)) ? 0x00 : PCI_INTA;
             break;
         case 0x3e:
-            ret = (dev->chip == SAVAGE_4) ? 0x40 : 0x04;
+            ret = (dev->chip >= SAVAGE_4) ? 0x40 : 0x04;
             break;
         case 0x3f:
             ret = 0xff;
             break;
         case 0x40:
-            ret = (dev->chip == SAVAGE_4) ? dev->pci_regs[0x40] : 0x00;
+            ret = (dev->chip >= SAVAGE_4) ? dev->pci_regs[0x40] : 0x00;
             break;
 
         case 0x80:
             ret = 0x02; /* AGP capability */
             break;
         case 0x82:
-            ret = (dev->chip == SAVAGE_4) ? 0x20 : 0x10; /* AGP 2.0 / 1.0 */
+            ret = (dev->chip >= SAVAGE_4) ? 0x20 : 0x10; /* AGP 2.0 / 1.0 */
             break;
         case 0x84:
-            ret = (dev->chip == SAVAGE_4) ? 0x07 : 0x03; /* 1x and 2x; the Savage4 also 4x */
+            ret = (dev->chip >= SAVAGE_4) ? 0x07 : 0x03; /* 1x and 2x; the Savage4 also 4x */
             break;
         case 0x87:
             ret = 0x1f;
@@ -7943,7 +8024,7 @@ s3_savage_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             ret = 0x21;
             break;
         case 0xdf:
-            ret = (dev->chip == SAVAGE_4) ? 0x06 : 0x00; /* Savage4: D1 and D2 */
+            ret = (dev->chip >= SAVAGE_4) ? 0x06 : 0x00; /* Savage4: D1 and D2 */
             break;
         case 0xe0:
         case 0xe1:
@@ -7982,13 +8063,13 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
             break;
 
         case 0x12:
-            if (dev->chip == SAVAGE_4) {
+            if (dev->chip >= SAVAGE_4) {
                 dev->bar0 = (dev->bar0 & 0xff000000) | ((val & 0xf8) << 16);
                 s3_savage_updatemapping(dev);
             }
             break;
         case 0x13:
-            if (dev->chip == SAVAGE_4)
+            if (dev->chip >= SAVAGE_4)
                 dev->bar0 = (dev->bar0 & 0x00f80000) | (val << 24);
             else {
                 dev->bar0        = (val & 0xf8) << 24;
@@ -7997,14 +8078,21 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
             s3_savage_updatemapping(dev);
             break;
         case 0x17:
-            if (dev->chip == SAVAGE_4) {
-                dev->bar1        = (val & 0xf8) << 24;
-                svga->crtc[0x59] = val & 0xf8;
+            if (dev->chip >= SAVAGE_4) {
+                val &= (dev->chip == SAVAGE_2000) ? 0xfc : 0xf8; /* 64 MB, 128 MB */
+                dev->bar1        = (uint32_t) val << 24;
+                svga->crtc[0x59] = val;
                 s3_savage_updatemapping(dev);
             }
             break;
+        case 0x1b: /* Savage2000: BARs 2-4, 64 MB each */
+        case 0x1f:
+        case 0x23:
+            if (dev->chip == SAVAGE_2000)
+                dev->bar_hi[(addr - 0x1b) >> 2] = val & 0xfc;
+            break;
         case 0x40:
-            if (dev->chip == SAVAGE_4)
+            if (dev->chip >= SAVAGE_4)
                 dev->pci_regs[0x40] = val & 0x0f;
             break;
 
@@ -8028,7 +8116,7 @@ s3_savage_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, vo
            register offers (AGP 2.0 6.1.10: reserved and unimplemented fields
            read 0) -- 1x and 2x; no 4G (5) nor sideband (9). */
         case 0x88:
-            dev->pci_regs[0x88] = val & ((dev->chip == SAVAGE_4) ? 0x07 : 0x03);
+            dev->pci_regs[0x88] = val & ((dev->chip >= SAVAGE_4) ? 0x07 : 0x03);
             break;
         case 0x89:
             dev->pci_regs[0x89] = val & 0x01;
@@ -8096,23 +8184,26 @@ s3_savage_reset_regs(savage_t *dev)
         saa711x_reset(dev->lpb->decoder);
     }
 
-    if (dev->chip == SAVAGE_4) {
+    if (dev->chip >= SAVAGE_4) {
         /* CR36 straps: memory size 7:5, the rest 1 (INTA claimed, internal
            MCLK, I/O enabled). */
         svga->crtc[0x36] = ((svga->vram_max >= (32 << 20)) ? 0xa0 : ((svga->vram_max >= (16 << 20)) ? 0x80 : 0x40)) | 0x1f;
+        if (svga->vram_max >= (64 << 20)) /* Savage2000 */
+            svga->crtc[0x36] = 0xc0 | 0x1f;
         /* CR37: add-in card (AI 0), AGP bus, internal clocks. */
         svga->crtc[0x37] = 0x9f | (dev->is_agp ? 0x40 : 0x00);
         /* CRB0: address map 0, Savage4 Pro, parallel ROM, no panel or TV. */
         svga->crtc[0xb0] = 0xff;
         /* The subsystem IDs the hardware fetches from ROM C0040-C0043 at the
            first configuration read (CR37 SIDS). */
-        svga->crtc[0x81] = dev->bios_rom.rom[0x40];
-        svga->crtc[0x82] = dev->bios_rom.rom[0x41];
-        svga->crtc[0x83] = dev->bios_rom.rom[0x42];
-        svga->crtc[0x84] = dev->bios_rom.rom[0x43];
+        svga->crtc[savage_subsys_cr(dev) + 0] = dev->bios_rom.rom[0x40];
+        svga->crtc[savage_subsys_cr(dev) + 1] = dev->bios_rom.rom[0x41];
+        svga->crtc[savage_subsys_cr(dev) + 2] = dev->bios_rom.rom[0x42];
+        svga->crtc[savage_subsys_cr(dev) + 3] = dev->bios_rom.rom[0x43];
         svga->crtc[0x59] = dev->bar1 >> 24;
         dev->pci_regs[0x40] = 0x03;
-        dev->regs3d[S4_DRAW_CTRL1] = 0x05000000; /* dither on, no culling */
+        if (dev->chip == SAVAGE_4)
+            dev->regs3d[S4_DRAW_CTRL1] = 0x05000000; /* dither on, no culling */
     } else {
         /* CR36: 8 MB, bits 7:6 are set by the BIOS memory test. */
         svga->crtc[0x36] = 0x00;
@@ -8263,16 +8354,21 @@ s3_savage_init(const device_t *info)
     uint32_t    vram;
 
     dev->is_agp = !!(info->flags & DEVICE_AGP);
-    dev->chip   = (info->local == 0) ? SAVAGE_3D : SAVAGE_4;
+    dev->chip   = (int) info->local; /* SAVAGE_* */
 
-    /* Beige: the one Savage4 card is any of its boards, by its BIOS choice */
-    if (dev->chip == SAVAGE_4) {
+    /* Beige: the one Savage4 card is any of its boards, by its BIOS choice; so is the Savage2000 */
+    if (dev->chip >= SAVAGE_4) {
         rom        = device_get_bios_file(info, device_get_config_bios("bios"), 0);
         dev->board = (int) device_get_bios_local(info, device_get_config_bios("bios"));
     } else
         rom = ROM_STB_NITRO_3200;
 
-    if (dev->chip == SAVAGE_4) {
+    if (dev->chip == SAVAGE_2000) {
+        dev->device_id    = 0x9102; /* 86C410 */
+        vram              = device_get_config_int("memory") << 20;
+        dev->mmio_size    = S4_BAR0_SIZE;
+        dev->status0_idle = 0; /* a busy flag and a fill count, both 0 when idle */
+    } else if (dev->chip == SAVAGE_4) {
         dev->device_id    = 0x8a22; /* 86C394-397 */
         vram              = device_get_config_int("memory") << 20;
         dev->mmio_size    = S4_BAR0_SIZE;
@@ -8290,7 +8386,7 @@ s3_savage_init(const device_t *info)
     /* Beige: a chip flashed before (savage4_flash_*) is the machine's own
        copy, in its nvr folder; the ROM set's image is only ever read. */
     dev->flash_page = -1;
-    if ((dev->chip == SAVAGE_4) && dev->bios_rom.rom) {
+    if ((dev->chip >= SAVAGE_4) && dev->bios_rom.rom) {
         FILE *fp;
         char  flash_old[96];
 
@@ -8318,14 +8414,14 @@ s3_savage_init(const device_t *info)
             memcpy(dev->bios_rom.rom + 0xa808, dev->bios_rom.rom + 0x40, 4);
         }
         fp = nvr_fopen(dev->flash_nvr, "rb");
-        if (!fp && (fp = nvr_fopen(flash_old, "rb")))
+        if (!fp && (dev->chip == SAVAGE_4) && (fp = nvr_fopen(flash_old, "rb")))
             pclog("Savage4: the flashed copy kept as nvr\\%s before the Savage4 cards became one\n", flash_old);
         if (fp) {
             uint8_t *buf = malloc(0x10000);
 
             if (fread(buf, 1, 0x10000, fp) == 0x10000) {
                 memcpy(dev->bios_rom.rom, buf, 0x10000);
-                pclog("Savage4: video BIOS from the flashed copy, nvr\\%s\n", dev->flash_nvr);
+                pclog("Savage: video BIOS from the flashed copy, nvr\\%s\n", dev->flash_nvr);
             }
             free(buf);
             fclose(fp);
@@ -8339,7 +8435,7 @@ s3_savage_init(const device_t *info)
               dev->core ? NULL : s3_savage_hwcursor_draw,
               NULL);
     dev->svga.hwcursor.cur_ysize = 64;
-    dev->svga.decode_mask        = ((dev->chip == SAVAGE_4) ? S4_LFB_SIZE : BAR0_MMIO) - 1;
+    dev->svga.decode_mask        = ((dev->chip == SAVAGE_2000) ? S2K_LFB_SIZE : ((dev->chip == SAVAGE_4) ? S4_LFB_SIZE : BAR0_MMIO)) - 1;
     dev->svga.force_old_addr     = 1;
     dev->svga.vblank_start       = s3_savage_vblank_start;
 
@@ -8672,4 +8768,108 @@ const device_t s3_savage4_agp_device = {
     .speed_changed = s3_savage_speed_changed,
     .force_redraw  = s3_savage_force_redraw,
     .config        = s3_savage4_config
+};
+
+/* The Savage2000: one card, the board chosen by its BIOS. */
+static const device_config_t s3_savage2000_config[] = {
+    // clang-format off
+    {
+        .name           = "bios",
+        .description    = "Board / BIOS",
+        .type           = CONFIG_BIOS,
+        .default_string = "viperii_31c09_5954",
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .bios           = {
+            {
+                .name          = "Diamond Viper II Z200 (3.1C.09, board 5954, 2000-02-25)",
+                .internal_name = "viperii_31c09_5954",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 45056,
+                .files         = { ROM_VIPERII_31C09_5954, "" }
+            },
+            {
+                .name          = "Diamond Viper II Z200 (3.1C.09, board 5934, 2000-02-25)",
+                .internal_name = "viperii_31c09_5934",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 45056,
+                .files         = { ROM_VIPERII_31C09_5934, "" }
+            },
+            {
+                .name          = "Diamond Viper II Z200 (3.1C.09, board 5932, 2000-02-25)",
+                .internal_name = "viperii_31c09_5932",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 45056,
+                .files         = { ROM_VIPERII_31C09_5932, "" }
+            },
+            {
+                .name          = "Diamond Viper II Z200 (1.06C, board 5954, 1999-11-19)",
+                .internal_name = "viperii_106c_5954",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 45056,
+                .files         = { ROM_VIPERII_106C_5954, "" }
+            },
+            {
+                .name          = "Diamond Viper II Z200 (1.01C, board 5932, 1999-10-06)",
+                .internal_name = "viperii_101c_5932",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 45056,
+                .files         = { ROM_VIPERII_101C_5932, "" }
+            },
+            {
+                .name          = "S3 86C410X (3.1C.04, 2000-01-07)",
+                .internal_name = "savage2000_31c04",
+                .bios_type     = BIOS_NORMAL,
+                .files_no      = 1,
+                .local         = 0,
+                .size          = 65536,
+                .files         = { ROM_SAVAGE2000_31C04, "" }
+            },
+            { .files_no = 0 }
+        }
+    },
+    {
+        .name           = "memory",
+        .description    = "Memory size",
+        .type           = CONFIG_SELECTION,
+        .default_int    = 32,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = {
+            { .description = "16 MB", .value = 16 },
+            { .description = "32 MB", .value = 32 },
+            { .description = "64 MB", .value = 64 },
+            { .description = ""                   }
+        },
+        .bios           = { { 0 } }
+    },
+    VINPUT_CONFIG, /* the LPB's video input */
+    SAA711X_DECODER_CONFIG(SAA711X_NONE),
+    { .name = "", .description = "", .type = CONFIG_END }
+    // clang-format on
+};
+
+const device_t s3_savage2000_agp_device = {
+    .name          = "S3 Savage2000 AGP",
+    .internal_name = "savage2000_agp",
+    .flags         = DEVICE_AGP,
+    .local         = 2,
+    .init          = s3_savage_init,
+    .close         = s3_savage_close,
+    .reset         = s3_savage_reset,
+    .available     = NULL,
+    .speed_changed = s3_savage_speed_changed,
+    .force_redraw  = s3_savage_force_redraw,
+    .config        = s3_savage2000_config
 };
