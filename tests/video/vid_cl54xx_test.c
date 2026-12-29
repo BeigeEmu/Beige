@@ -2028,6 +2028,8 @@ test_revision(void)
     gdc(6, 0x05);
     gdc(8, 0xff);
     gdc(0x0b, 0);
+    out(0x3d4, 0x25);
+    CHECK(in(0x3d5) == (b ? 0x23 : 0x22), "CR25 %02x", in(0x3d5));
     CHECK(cl_pci_read(0, 0x08, 1, cl) == (b ? 0x45 : 0), "revision %02x", cl_pci_read(0, 0x08, 1, cl));
     for (int i = 0; i < 4; i++)
         cl_pci_write(0, 0x14 + i, 1, 0xff, cl);

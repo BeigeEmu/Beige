@@ -2543,6 +2543,8 @@ gd54xx_in(uint16_t addr, void *priv)
                     case 0x25: /* Part ID */
                         if (svga->crtc[0x27] == CIRRUS_ID_CLGD5434)
                             ret = 0xb0;
+                        else if (svga->crtc[0x27] == CIRRUS_ID_CLGD5446) /* Beige: 21h is the first chips', with another PCI ID */
+                            ret = gd54xx->rev_b ? 0x23 : 0x22;
                         break;
                     case 0x3f: /* Beige: VREF state, field ID, current capture buffer */
                         if (gd54xx->vin)
