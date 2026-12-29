@@ -2927,10 +2927,25 @@ test_savage2000_3d(void)
         s3d_reg(0x4164, 0xe40068c0u);
         s3d_clear(0, 0);
         s3d_draw(1, q, 4);
-        CHECK(s3d_get(20, 20) == 0xffff0000u && s3d_get(44, 44) == 0xff00ff00u, "flat strip: %08x %08x", s3d_get(20, 20), s3d_get(44, 44));
+        CHECK(s3d_get(20, 20) == 0xff0000ffu && s3d_get(44, 44) == 0xffffffffu, "flat strip: %08x %08x", s3d_get(20, 20), s3d_get(44, 44));
         s3d_clear(0, 0);
         s3d_draw(2, f, 4);
-        CHECK(s3d_get(44, 20) == 0xff00ff00u && s3d_get(20, 44) == 0xffffffffu, "flat fan: %08x %08x", s3d_get(44, 20), s3d_get(20, 44));
+        CHECK(s3d_get(44, 20) == 0xffffffffu && s3d_get(20, 44) == 0xff0000ffu, "flat fan: %08x %08x", s3d_get(44, 20), s3d_get(20, 44));
+        /* OpenGL's pixel centres: the square goes from half a pixel further left and up. */
+        s3d_reg(0x4164, 0xe40008c0u);
+        s3d_clear(0, 0);
+        {
+            const s3d_vtx_t h[4] = { { 16.3f, 16.3f, 0, 1, 0xffffffffu, 0 }, { 48.3f, 16.3f, 0, 1, 0xffffffffu, 0 },
+                                     { 16.3f, 48.3f, 0, 1, 0xffffffffu, 0 }, { 48.3f, 48.3f, 0, 1, 0xffffffffu, 0 } };
+
+            s3d_draw(1, h, 4);
+            CHECK(!s3d_get(15, 20) && s3d_get(16, 16) && s3d_get(47, 47) && !s3d_get(48, 20), "pixel centres at the halves");
+            s3d_reg(0x4164, 0xe40048c0u);
+            s3d_clear(0, 0);
+            s3d_draw(1, h, 4);
+            CHECK(!s3d_get(16, 20) && s3d_get(17, 17) && s3d_get(48, 48) && !s3d_get(49, 20), "pixel centres at whole numbers");
+        }
+        s3d_reg(0x4164, 0xe40068c0u);
         for (int cull = 0; cull < 4; cull++) {
             s3d_reg(0x416a, (uint32_t) cull << 26);
             s3d_clear(0, 0);
@@ -3173,6 +3188,33 @@ test_savage2000_3d(void)
             if (tri || (k % 2 == 0))
                 CHECK(fabsf((float) (s3d_get(30, 30) & 0xff) - want) <= 2.0f, "%s, level %.1f: %d, want %.0f", tri ? "trilinear" : "nearest level", (double) lod, s3d_get(30, 30) & 0xff, (double) want);
         }
+    }
+
+    /* Two textures as S3's drivers set them: each on a pair of units, the last one with a coordinate
+       pair that the vertices do not have. */
+    {
+        const s3d_vtx_t q[4] = { { 16, 16, 0, 1, 0xffffffffu, 0, 0, 0, 0, 0 }, { 48, 16, 0, 1, 0xffffffffu, 0, 0, 0, 1, 0 },
+                                 { 48, 48, 0, 1, 0xffffffffu, 0, 0, 0, 1, 1 }, { 16, 48, 0, 1, 0xffffffffu, 0, 0, 0, 0, 1 } };
+
+        for (uint32_t i = 0; i < 0x400; i += 4) {
+            *(uint32_t *) &sv->vram[S3D_TX + i]          = 0xff80ff40u;
+            *(uint32_t *) &sv->vram[S3D_TX + 0x1000 + i] = (((i >> 2) & 7) < 4) ? 0xffff0000u : 0xff00ff00u;
+        }
+        s3d_init(1);
+        s3d_clear(0, 0);
+        s3d_reg(0x4164, 0xd4004e40u);
+        s3d_tex(0, 0x00000000u, 3, 3, 3, S3D_TX);
+        s3d_tex(1, 0x04000000u, 3, 3, 3, S3D_TX);
+        s3d_tex(2, 0x21000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_tex(3, 0x27000000u, 3, 3, 3, S3D_TX + 0x1000);
+        s3d_reg(0x4181, 0x401001u);
+        s3d_reg(0x41b3, 0x40a00020u);
+        s3d_reg(0x41b4, 0x00206012u);
+        s3d_reg(0x41b5, 0x40a00151u);
+        s3d_reg(0x41b6, 0x00206045u);
+        s3d_draw(2, q, 4);
+        CHECK((s3d_get(20, 30) & 0xffffff) == 0x800000u && (s3d_get(44, 30) & 0xffffff) == 0x00ff00u, "two textures: %08x %08x",
+              s3d_get(20, 30), s3d_get(44, 30));
     }
 
     /* The combiners, as S3's drivers set them for Direct3D's operations. */

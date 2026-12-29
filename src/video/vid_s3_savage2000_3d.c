@@ -78,7 +78,7 @@ savage2000_tex_setup(savage_t *dev, int n, savage2000_tex_t *t)
     t->levels = MIN((int) ((r[0] >> 15) & 0xf) + 1, 10);
     t->umode  = (r[0] >> 19) & 3;
     t->vmode  = (r[0] >> 21) & 3;
-    t->set    = (S2K3D(0x4164) >> (24 + n * 2)) & 3;
+    t->set    = (S2K3D(0x4164) >> (24 + ((r[0] >> 23) & 6))) & 3;
     t->wlog   = r[1] & 0xf;
     t->hlog   = (r[1] >> 4) & 0xf;
     t->fmt    = (r[1] >> 8) & 0xf;
@@ -544,6 +544,13 @@ savage2000_state(savage_t *dev, savage2000_tri_t *t)
 
     for (int n = 0; n < 4; n++)
         savage2000_tex_setup(dev, n, &t->tex[n]);
+    /* A texture on both units of a pair is looked up with the first one's coordinates. The drivers
+       always do that with two textures, and leave the second unit pointing at a pair the vertices
+       do not have. */
+    for (int n = 1; n < 4; n += 2) {
+        if (t->tex[n].on && t->tex[n - 1].on && (t->tex[n].addr[0] == t->tex[n - 1].addr[0]))
+            t->tex[n].set = t->tex[n - 1].set;
+    }
 
     t->second = !!(S2K3D(0x4181) & 0x400000);
     t->dot    = ((S2K3D(0x4181) >> 10) & 3) == 3;
@@ -727,6 +734,12 @@ savage2000_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
 
     v.x = savage_float(p[0]);
     v.y = savage_float(p[1]);
+    /* 4164h bit 14: pixels have their centres at whole coordinates, as Direct3D has them; OpenGL's
+       driver leaves it clear and sends OpenGL's own coordinates, with the centres at the halves. */
+    if (!(S2K3D(0x4164) & 0x4000)) {
+        v.x -= 0.5f;
+        v.y -= 0.5f;
+    }
     v.z = (cmd & 0x001) ? 0.0f : savage_float(p[n++]);
     v.w = (cmd & 0x002) ? 1.0f : savage_float(p[n++]);
     if (!(cmd & 0x004))
@@ -754,12 +767,15 @@ savage2000_vertex(savage_t *dev, const uint32_t *p, uint32_t cmd)
         return;
     }
 
+    /* Flat shading takes the last vertex's colours, as OpenGL does; S3's Windows 2000 Direct3D driver
+       turns each triangle round to match. (The Windows 9x one does not, so its flat triangles have
+       the wrong corner's colour.) */
     if (!(S2K3D(0x4164) & 1)) { /* else the chip is to transform the vertices */
         /* A strip's odd triangles go round the other way. */
         if ((type == 1) && dev->strip_odd)
-            savage2000_triangle(dev, &vt[1], &vt[0], &vt[2], &vt[0]);
+            savage2000_triangle(dev, &vt[1], &vt[0], &vt[2], &vt[2]);
         else
-            savage2000_triangle(dev, &vt[0], &vt[1], &vt[2], (type == 2) ? &vt[1] : &vt[0]);
+            savage2000_triangle(dev, &vt[0], &vt[1], &vt[2], &vt[2]);
         dev->prim_count++;
     }
     dev->strip_odd ^= 1;
