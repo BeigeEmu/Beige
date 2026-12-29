@@ -423,6 +423,9 @@ typedef struct savage_t {
     uint32_t buf_thresh;   /* MM48C10 */
     uint32_t cob;          /* MM48C14 */
     uint32_t event_tag;    /* tag 0 15:0, the Savage4's and Savage2000's tag 1 31:16 */
+    uint32_t flip_tag;     /* Savage2000: MM48C6C, the tag of the last page flip taken */
+    uint32_t flip_tag_next;
+    int      flip_tag_wait; /* flip_tag_next becomes flip_tag once the start address written is shown */
     uint32_t s2k_shadow;   /* Savage2000: MM48A30, the shadow status address */
     int      s2k_dma_open; /* Savage2000: the last command DMA ended inside a command's data */
     uint32_t s2k_regs[0x8000]; /* Savage2000: what the BCI's set-register commands wrote, by register number */
@@ -1990,6 +1993,7 @@ s3_savage_update_irq(savage_t *dev)
 }
 
 static void     savage_bci_drain(savage_t *dev);
+static void     savage2000_flip_taken(savage_t *dev);
 static uint32_t savage_primary_start(savage_t *dev);
 
 static void
@@ -2001,6 +2005,7 @@ s3_savage_vblank_start(svga_t *svga)
     savage_gpu_sync(dev);
     dev->vretrace_count++;
     savage_streams_vsync(dev);
+    savage2000_flip_taken(dev);
     dev->subsys_stat |= SUBSYS_VSY;
     s3_savage_update_irq(dev);
 
@@ -3619,7 +3624,8 @@ s3_savage_update_shadow(savage_t *dev)
 {
     uint32_t addr = dev->shadow_ctrl & 0xfffffff8;
 
-    /* The Savage2000 writes the words of MM48C60-48C68: status, scan line, event tags. */
+    /* The Savage2000 writes the words of MM48C60-48C6C: status, scan line, event tags, the tag
+       of the last page flip. */
     if (dev->chip == SAVAGE_2000) {
         addr = dev->s2k_shadow & 0xfffffff0;
         if (!(dev->bci_ctrl & 0x00100000) || !addr)
@@ -3627,6 +3633,7 @@ s3_savage_update_shadow(savage_t *dev)
         mem_writel_phys(addr, 0);
         mem_writel_phys(addr + 4, savage_status2(dev));
         mem_writel_phys(addr + 8, dev->event_tag);
+        mem_writel_phys(addr + 12, dev->flip_tag);
         return;
     }
 
@@ -3636,6 +3643,19 @@ s3_savage_update_shadow(savage_t *dev)
     mem_writel_phys(addr, savage_status0(dev));
     mem_writel_phys(addr + 4, savage_status1(dev));
     mem_writel_phys(addr + 8, savage_status2(dev));
+}
+
+/* Savage2000: the page flip that was waiting has been taken, so its tag shows. S3's Direct3D
+   drivers send it after a new start address when there are three buffers, and wait for the flip
+   before the last one, or they draw in the buffer on the screen. */
+static void
+savage2000_flip_taken(savage_t *dev)
+{
+    if (!dev->flip_tag_wait || dev->pri_dirty)
+        return;
+    dev->flip_tag      = dev->flip_tag_next;
+    dev->flip_tag_wait = 0;
+    s3_savage_update_shadow(dev);
 }
 
 static uint32_t
@@ -3672,6 +3692,8 @@ s3_savage_mmio_readl_reg(savage_t *dev, uint32_t addr)
             return (dev->chip == SAVAGE_4) ? (dev->event_tag & 0xffff) : 0;
         case 0x48c68:
             return (dev->chip == SAVAGE_2000) ? dev->event_tag : 0;
+        case 0x48c6c:
+            return (dev->chip == SAVAGE_2000) ? dev->flip_tag : 0;
         case 0x48c20:
             return dev->regs3d[0x3e];
         case 0x48c04:
@@ -8131,6 +8153,12 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                of its command DMA buffers the engine is done with. */
             /* The Savage2000's bit 24 picks it too: its Windows NT and 2000 drivers
                number their command DMA pages there. */
+            if ((dev->chip == SAVAGE_2000) && (val & 0x2000000)) { /* the page flip's */
+                dev->flip_tag_next = val & 0xffff;
+                dev->flip_tag_wait = 1;
+                savage2000_flip_taken(dev);
+                break;
+            }
             if (((dev->chip >= SAVAGE_4) && (val & 0x400000)) || ((dev->chip == SAVAGE_2000) && (val & 0x1000000)))
                 dev->event_tag = (dev->event_tag & 0xffff) | ((val & 0xffff) << 16);
             else
@@ -8190,6 +8218,7 @@ savage_bci_exec(savage_t *dev, uint32_t val)
                 dev->pri_fb[0] = SREG(dev, 0x81c0);
                 dev->pri_fb[1] = SREG(dev, 0x81c4);
                 dev->pri_dirty = 0;
+                savage2000_flip_taken(dev);
                 dev->disp_base = savage_primary_start(dev);
                 if (dev->core && dev->core_fb && savage_primary_mmio(dev)) {
                     /* The new core latches the start at VSYNC; this flip, as in the old
@@ -8628,6 +8657,8 @@ s3_savage_reset_regs(savage_t *dev)
     memset(dev->s2k_regs, 0, sizeof(dev->s2k_regs));
     dev->s2k_3d_dirty = 1;
     dev->event_tag   = 0;
+    dev->flip_tag      = 0;
+    dev->flip_tag_wait = 0;
     dev->bank        = 0;
     dev->ma_ext      = 0;
     dev->subsys_stat = 0;

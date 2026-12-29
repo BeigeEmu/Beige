@@ -3363,6 +3363,24 @@ test_savage2000_flip(void)
         }
         s3d_reg(0x3040, 0x00010002u + (uint32_t) i);
     }
+    /* The flip's own tag: shown once the start address before it is, at the retrace or by a flip
+       at once; right away with none waiting; the other tags are left alone. */
+    s3d_reg(0x5070, 0);
+    s3_savage_bci_write(v, 0xb0600000u);
+    s3_savage_bci_write(v, 0x98000042u);
+    s3_savage_bci_write(v, 0x9a000010u);
+    CHECK(mm_in(0x48c6c) == 0x10, "a flip's tag with none waiting: %08x", mm_in(0x48c6c));
+    s3d_reg(0x5070, 0x0a0000);
+    s3_savage_bci_write(v, 0x9a000011u);
+    s3_savage_bci_write(v, 0x9a000011u);
+    CHECK(mm_in(0x48c6c) == 0x10, "a flip's tag before the retrace: %08x", mm_in(0x48c6c));
+    s3_savage_vblank_start(&v->svga);
+    CHECK(mm_in(0x48c6c) == 0x11, "a flip's tag after the retrace: %08x", mm_in(0x48c6c));
+    s3d_reg(0x5070, 0x142000);
+    s3_savage_bci_write(v, 0x9a000012u);
+    s3_savage_bci_write(v, 0xb0600000u);
+    CHECK(mm_in(0x48c6c) == 0x12, "a flip's tag after a flip at once: %08x", mm_in(0x48c6c));
+    CHECK((mm_in(0x48c68) & 0xffff) == 0x42, "event tag 0 after a flip's tag: %08x", mm_in(0x48c68));
     s3d_reg(0x5070, 0);
     s3_savage_bci_write(v, 0xb0600000u);
 }
