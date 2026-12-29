@@ -257,14 +257,15 @@ savage2000_combine(uint32_t cw, uint32_t aw, const uint32_t *src, int dot)
     x  = savage2000_arg(sa, aw & 0x2000, aw & 0x1000);
     y  = savage2000_arg(sb, aw & 0x8000, aw & 0x4000);
     c  = savage2000_arg(sc, aw & 0x20000, aw & 0x10000);
-    if ((aw >> 20) & 3)
+    /* Bit 20 says D is used; 21 is only always set, as bit 30 of the colour word. */
+    if (aw & 0x100000)
         d = savage2000_arg(sd, aw & 0x80000, aw & 0x40000);
     else
         d = 255;
     x = savage2000_mul(x, y) + savage2000_mul(c, d);
     if ((aw & 0x3f000) == 0x2d000)
         x -= 255;
-    else if (!((aw >> 20) & 3) && ((aw & 0xc0000) == 0xc0000))
+    else if (!(aw & 0x100000) && ((aw & 0xc0000) == 0xc0000))
         x -= 128;
     return out | ((uint32_t) savage_clamp255(x) << 24);
 }

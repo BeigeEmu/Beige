@@ -3268,6 +3268,21 @@ test_savage2000_3d(void)
             s3d_square(d, 0, 0.5f);
             CHECK(s3d_near(s3d_get(20, 20) & 0xffffff, want, 3), "%s: %06x, want %06x", ops[i].name, s3d_get(20, 20) & 0xffffff, want);
         }
+        /* The alpha words: bit 21 is always set and says nothing of D, bit 20 does. */
+        {
+            static const struct { const char *name; uint32_t word, want; } aops[] = {
+                { "texture alone, as OpenGL's replace", 0x00220412u, 0x50 }, { "diffuse alone", 0x00206002u, 0xb0 }, { "modulate", 0x0020a002u, 0x37 },
+                { "modulate, MeTaL's", 0x0000a010u, 0x37 }, { "add", 0x00229010u, 0xff }, { "add signed", 0x002e9010u, 0x80 }
+            };
+
+            for (unsigned i = 0; i < sizeof(aops) / sizeof(aops[0]); i++) {
+                s3d_init(1);
+                s3d_tex(0, 0, 3, 3, 3, S3D_TX);
+                s3d_reg(0x41b4, aops[i].word);
+                s3d_square(d, 0, 0.5f);
+                CHECK(s3d_near(s3d_get(20, 20), (aops[i].want << 24) | (d & 0xffffff), 1), "alpha, %s: %08x", aops[i].name, s3d_get(20, 20));
+            }
+        }
         /* The second combiner takes units 2 and 3 and the first's result; the last step a third source; specular. */
         for (uint32_t i = 0; i < 64; i++)
             *(uint32_t *) &sv->vram[S3D_TX + 0x1000 + i * 4] = 0xff408020u;
