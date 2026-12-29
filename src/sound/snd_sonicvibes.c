@@ -128,6 +128,7 @@
 #define WT_BYTE_US      320 /* 8N1 at 31,250 baud */
 #define WT_FIFO         16
 #define SV_WT_FREQ      32000
+#define SV_WT_RING      4096 /* frames kept for the ADC */
 
 #define SV_MIDI_AUTO    0
 #define SV_MIDI_ALWAYS  1
@@ -240,6 +241,15 @@ typedef struct sonicvibes_t {
     uint8_t       reverb_ram;
     uint8_t       tx_sysex; /* for the log */
     uint8_t       wt_failed;
+
+    /* Its output for the ADC, a few ms late: the worker is waited for once a
+       millisecond, not for every frame. Only while the ADC runs. */
+    int32_t  wt_ring[SV_WT_RING * 2];
+    uint32_t wt_ring_wr;
+    uint32_t wt_ring_rd;
+    double   wt_ring_frac;
+    int      wt_ring_from; /* the block's frames up to here are in it */
+    uint8_t  wt_ring_primed;
 } sonicvibes_t;
 
 /* BEIGE_SONICVIBES_LOG=1 logs what the guest programs. */
@@ -414,12 +424,76 @@ sv_wt_update(sonicvibes_t *dev)
                               ((dev->reverb_ram && (dev->control & CTRL_REVERB)) ? 0x02 : 0x00));
 }
 
+/* The worker has rendered up to pos: the ADC's share of it. */
+static void
+sv_wt_collect(sonicvibes_t *dev, int pos)
+{
+    for (; dev->wt_ring_from < pos; dev->wt_ring_from++) {
+        const uint32_t i = (dev->wt_ring_wr++ % SV_WT_RING) * 2;
+
+        dev->wt_ring[i]     = dev->wt.buffer[dev->wt_ring_from * 2];
+        dev->wt_ring[i + 1] = dev->wt.buffer[dev->wt_ring_from * 2 + 1];
+    }
+}
+
+static void
+sv_wt_ring_flush(sonicvibes_t *dev)
+{
+    dev->wt_ring_wr = dev->wt_ring_rd = 0;
+    dev->wt_ring_frac                 = 0.0;
+    dev->wt_ring_primed               = 0;
+    dev->wt_ring_from                 = (dev->wt_worker != NULL) ? sv_wt_pos(dev) : 0;
+}
+
+/* One frame of the synthesizer at the ADC's rate, before its level. */
+static void
+sv_wt_frame(sonicvibes_t *dev, double rate, double *out)
+{
+    const double   from  = (dev->wt_worker != NULL) ? sound_source_get_rate(dev->src_wt) : 0.0;
+    const uint32_t delay = (uint32_t) (from * 3.0 / 1000.0) + 2;
+    uint32_t       avail = dev->wt_ring_wr - dev->wt_ring_rd;
+
+    out[0] = out[1] = 0.0;
+    if (dev->wt_worker == NULL)
+        return;
+
+    if (!dev->wt_ring_primed || (avail > (SV_WT_RING / 2))) {
+        if (avail < delay)
+            return;
+        dev->wt_ring_rd     = dev->wt_ring_wr - delay;
+        dev->wt_ring_primed = 1;
+        avail               = delay;
+    }
+    if (avail < 2) {
+        dev->wt_ring_primed = 0;
+        return;
+    }
+
+    for (int ch = 0; ch < 2; ch++) {
+        const double a = dev->wt_ring[(dev->wt_ring_rd % SV_WT_RING) * 2 + ch];
+        const double b = dev->wt_ring[((dev->wt_ring_rd + 1) % SV_WT_RING) * 2 + ch];
+
+        out[ch] = a + ((b - a) * dev->wt_ring_frac);
+    }
+
+    dev->wt_ring_frac += from / rate;
+    while ((dev->wt_ring_frac >= 1.0) && (dev->wt_ring_rd != dev->wt_ring_wr)) {
+        dev->wt_ring_frac -= 1.0;
+        dev->wt_ring_rd++;
+    }
+}
+
 static void
 sv_wt_advance(void *priv)
 {
     sonicvibes_t *dev = (sonicvibes_t *) priv;
+    const int     pos = sv_wt_pos(dev);
 
-    snd_worker_advance(dev->wt_worker, sv_wt_pos(dev));
+    if (dev->rec_input) {
+        snd_worker_sync(dev->wt_worker, pos);
+        sv_wt_collect(dev, pos);
+    } else
+        snd_worker_advance(dev->wt_worker, pos);
     timer_on_auto(&dev->wt_advance, WT_ADVANCE_US);
 }
 
@@ -974,12 +1048,13 @@ sv_in_frame(sonicvibes_t *dev, double rate, double *in)
         dev->in_frac = 0.0;
 }
 
-/* What the DAC puts out now: the PCM and the FM at their levels. */
+/* What the DAC puts out now: the PCM and the synthesizer, on wavetable (wt) or
+   on FM, at their levels. */
 static double
-sv_dac_out(sonicvibes_t *dev, int ch)
+sv_dac_out(sonicvibes_t *dev, const double *wt, int ch)
 {
     const double fm  = sv_fm_gain(dev, ch);
-    double       out = (ch ? dev->play_r : dev->play_l) * sv_pcm_gain(dev, ch);
+    double       out = ((ch ? dev->play_r : dev->play_l) * sv_pcm_gain(dev, ch)) + (wt[ch] * sv_wt_gain(dev, ch));
 
     if (fm > 0.0) {
         const int32_t *buf = dev->sb->opl.update(dev->sb->opl.priv);
@@ -993,7 +1068,7 @@ sv_dac_out(sonicvibes_t *dev, int ch)
 }
 
 static int16_t
-sv_adc_channel(sonicvibes_t *dev, const double *in, int ch)
+sv_adc_channel(sonicvibes_t *dev, const double *in, const double *wt, int ch)
 {
     const uint8_t reg  = dev->regs[CX_ADC + ch];
     const double  mic  = (in[SV_IN_HOST] + in[SV_IN_HOST + 1]) / 2.0;
@@ -1006,7 +1081,7 @@ sv_adc_channel(sonicvibes_t *dev, const double *in, int ch)
             val = cd;
             break;
         case 2:
-            val = sv_dac_out(dev, ch);
+            val = sv_dac_out(dev, wt, ch);
             break;
         case 4:
             val = line;
@@ -1016,7 +1091,7 @@ sv_adc_channel(sonicvibes_t *dev, const double *in, int ch)
             val = (dev->regs[CX_ADC] & 0x10) ? (mic * 10.0) : mic;
             break;
         case 7:
-            val = (sv_dac_out(dev, ch) + (cd * sv_input_gain(dev, CX_CD + ch)) +
+            val = (sv_dac_out(dev, wt, ch) + (cd * sv_input_gain(dev, CX_CD + ch)) +
                    (line * sv_input_gain(dev, CX_LINE + ch)) +
                    (((dev->regs[CX_MIC] & 0x80) ? 0.0 : sv_db(12.0 - (1.5 * (dev->regs[CX_MIC] & 0x0f)))) * mic)) *
                   sv_master_gain(dev, ch);
@@ -1067,6 +1142,7 @@ sv_rec_timer(void *priv)
     sonicvibes_t *dev  = (sonicvibes_t *) priv;
     const double  rate = sv_rec_rate(dev);
     double        in[SV_IN_CH];
+    double        wt[2];
 
     if (!sv_adc_on(dev)) {
         dev->loop_l = dev->loop_r = 0;
@@ -1074,8 +1150,9 @@ sv_rec_timer(void *priv)
     }
 
     sv_in_frame(dev, rate, in);
-    dev->loop_l = sv_adc_channel(dev, in, 0);
-    dev->loop_r = sv_adc_channel(dev, in, 1);
+    sv_wt_frame(dev, rate, wt);
+    dev->loop_l = sv_adc_channel(dev, in, wt, 0);
+    dev->loop_r = sv_adc_channel(dev, in, wt, 1);
 
     if (dev->regs[CX_ENABLE] & EN_RECORD) {
         sv_rec_sample(dev, dev->loop_l);
@@ -1118,6 +1195,7 @@ sv_update_channels(sonicvibes_t *dev)
                sv_rec_rate(dev), dev->regs[CX_FORMAT], dev->regs[CX_ADC], dev->dma_c.base_addr,
                dev->dma_c.base_count, dev->dma_c.mode, sv_irq_reload(dev, &dev->dma_c));
         sv_in_flush(dev);
+        sv_wt_ring_flush(dev);
         sound_in_start_input();
         dev->rec_input = 1;
         timer_set_delay_u64(&dev->rec_timer, (uint64_t) ((double) TIMER_USEC * (1000000.0 / sv_rec_rate(dev))));
@@ -1604,6 +1682,9 @@ sv_get_wt_buffer(int32_t *buffer, uint16_t len, void *priv)
     uint16_t      pc;
 
     snd_worker_sync(dev->wt_worker, len);
+    if (dev->rec_input)
+        sv_wt_collect(dev, len);
+    dev->wt_ring_from = 0;
 
     for (int ch = 0; ch < 2; ch++) {
         const double gain = sv_wt_gain(dev, ch) * sv_master_gain(dev, ch);
