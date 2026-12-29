@@ -37,13 +37,13 @@ savage_core_format(savage_t *dev)
 {
     svga_t *svga = &dev->svga;
 
-    if (dev->ps_ctrl_set && ((dev->chip == SAVAGE_4) ? (svga->crtc[0x67] & 0x04) : ((svga->crtc[0x67] & 0x0c) == 0x0c))) {
+    if (dev->ps_ctrl_set && ((dev->chip >= SAVAGE_4) ? (svga->crtc[0x67] & 0x04) : ((svga->crtc[0x67] & 0x0c) == 0x0c))) {
         static const int psidf_bpp[8] = { 8, 32, 8, 15, 8, 16, 24, 32 };
 
         svga->bpp = psidf_bpp[(SREG(dev, 0x8180) >> 24) & 7];
     }
     dev->core_bpp     = svga->bpp;
-    dev->core_two_clk = savage_core_enh(dev) && ((svga->bpp == 15) || (svga->bpp == 16)) && (dev->chip != SAVAGE_4) &&
+    dev->core_two_clk = savage_core_enh(dev) && ((svga->bpp == 15) || (svga->bpp == 16)) && (dev->chip < SAVAGE_4) &&
                         (((svga->crtc[0x67] >> 4) == 0x02) || ((svga->crtc[0x67] >> 4) == 0x04));
     dev->core_mul     = dev->core_two_clk ? 2.0 : 1.0;
 }
@@ -55,13 +55,8 @@ savage_core_clock(svga_t *svga, int sel)
     double    hz;
 
     if (sel == 3) {
-        /* DCLK PLL: SR12 = R[1:0] N[5:0], SR13 = M[7:0], SR29 bit 2 = R[2], bit 3 M[8], bit 4
-           N[6] on both chips (the old code took N[6] on the Savage4 only). */
-        dev->clock.n    = (svga->seqregs[0x12] & 0x3f) | ((svga->seqregs[0x29] & 0x10) << 2);
-        dev->clock.r    = ((svga->seqregs[0x12] >> 6) & 3) | (svga->seqregs[0x29] & 0x04);
-        dev->clock.m    = svga->seqregs[0x13] | ((svga->seqregs[0x29] & 0x08) << 5);
-        dev->clock.freq = (((double) dev->clock.m + 2) / (((double) dev->clock.n + 2) * (double) (1 << dev->clock.r))) * 14318184.0;
-        hz              = dev->clock.freq;
+        savage_dclk(dev);
+        hz = dev->clock.freq;
     } else
         hz = (sel & 1) ? 28322000.0 : 25175000.0;
     savage_core_format(dev);
@@ -126,7 +121,7 @@ savage_core_timing(svga_t *svga)
 
     /* Start address bits 16 and up: CR31 bits 4-5, CR51 bits 0-1, or CR69 (bits 4:0 on the
        Savage3D's 8 MB, 6:0 on the Savage4's 32 MB). */
-    c->ext.start_hi = (uint32_t) (dev->ma_ext & ((dev->chip == SAVAGE_4) ? 0x7f : 0x1f)) << 16;
+    c->ext.start_hi = (uint32_t) (dev->ma_ext & ((dev->chip >= SAVAGE_4) ? 0x7f : 0x1f)) << 16;
 
     /* CR5D and CR5E: bit 8 of the horizontal counts and bit 10 of the vertical ones; CR5D bit 3
        is bit 6 of the horizontal blanking's end (the old code's reading). */
@@ -339,7 +334,7 @@ savage_core_new_frame(savage_t *dev, int frame)
     dev->shown.yoff  = cr[0x4f] & 0x3f;
     dev->shown.x11   = !!(cr[0x55] & 0x10);
     /* The Savage4's start is 15 bits of 1 KB (32 MB), the Savage3D's 13. */
-    dev->shown.addr  = (((uint32_t) (cr[0x4c] << 8) | cr[0x4d]) & ((dev->chip == SAVAGE_4) ? 0x7fff : 0x1fff)) << 10;
+    dev->shown.addr  = (((uint32_t) (cr[0x4c] << 8) | cr[0x4d]) & savage_cursor_mask(dev)) << 10;
     dev->shown.fg    = (uint32_t) dev->hwc_fg_col;
     dev->shown.bg    = (uint32_t) dev->hwc_bg_col;
     dev->core_base   = ((const vgacore_t *) svga->vgacore)->fb_latch;

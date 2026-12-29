@@ -734,6 +734,7 @@ extern const device_t s3_trio3d2x_agp_device;
 extern const device_t s3_savage3d_stb_nitro3200_pci_device;
 extern const device_t s3_savage3d_stb_nitro3200_agp_device;
 extern const device_t s3_savage4_agp_device;
+extern const device_t s3_savage2000_agp_device;
 
 /* Sigma Color 400 */
 extern const device_t sigma_device;

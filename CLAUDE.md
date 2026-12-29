@@ -931,6 +931,17 @@ A fork of [86Box/86Box](https://github.com/86Box/86Box) with extra features.
   space, Savage4 pixel centres at integer coordinates (the lane's records carry `SAVAGE_GPU_ICTR`), the blanked display
   keeping its width. The lane's kernel follows; `SAVAGE_3D_VERIFY` with Creative's OpenGL ICD (glxgears): 0 differed.
   Not taken: upstream's render-thread work, and its Diamond Stealth III S540 BIOS (not in the ROM set).
+  2026-12-29 (branch `savage2000`, report `Reports\Video cards\S3 Savage2000 - feasibility 2026-12-29.md`): the
+  Savage2000 (`savage2000_agp`, 86C410, 5333:9102; Diamond Viper II Z200 and S3 BIOSes; 16/32/64 MB), stage 1 only: the
+  card, its BIOS, VGA and VESA modes. `chip >= SAVAGE_4` is what it shares with the Savage4 (VGA side, streams, LPB,
+  flash); `== SAVAGE_4` stays the Savage4's own (BCI, 3D, tiled apertures, GPU lane). Its own, read out of its BIOS
+  and S3's NT4 miniport: BAR 0 512 KB of registers, BARs 1-4 64 MB each (2-4 only registers so far; 2 is the tiled
+  apertures); bank CR6A + CR42 1:0; DDC on CRAA as on the Savage3D; subsystem IDs in CR95-CR98 (the vendor half is
+  what the BIOS writes, the other inferred); SR29 holds R[2], N[6], M[8] of the pixel clock in bits 0-2
+  (`savage_dclk()`); status words 0 when idle. The PCI revision is not known (reads 0). `s3_savage_bci_write()` drops
+  its commands, so no driver's 2D or 3D works until stage 2. Verified on the AX6BC: six BIOSes, CARDTEST's VBECHK
+  (63 of 63 at 64 MB) and VGACHK, S3DFLASH 1.15. VBE 4F06 on a mode whose lines are too short for the memory size
+  ends in a divide overflow: S3's BIOS (Savage4's too), not Beige.
   2026-12-07 (branch `savage4-palette-sram`, upstream PR 9434): the Savage4's texture palette is on-chip SRAM
   (`s4_pal[256]`), loaded from TexPalAddr (S4_TEX_PAL) only at a paletted draw after TexDescr bit 31 (newPal) was
   written set -- 64 x (bits 30:29 + 1) entries -- or at the first one after reset (`savage4_pal_latch()`,
