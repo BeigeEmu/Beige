@@ -3313,6 +3313,27 @@ test_savage2000_3d(void)
 }
 
 /* The scaled copy S3's Windows 9x driver shrinks a video with: YUY2 and planar to YUY2, and to RGB. */
+/* The Savage2000's page flip shows the new start at once, and the command behind it is still taken. */
+static void
+test_savage2000_flip(void)
+{
+    if (v->chip != SAVAGE_2000)
+        return;
+    for (int i = 0; i < 2; i++) {
+        const uint32_t start = i ? 0x142000 : 0x0a0000;
+
+        s3d_reg(0x5070, start);
+        s3_savage_bci_write(v, i ? 0xb0600000u : 0xb0000000u);
+        s3_savage_bci_write(v, 0xc0000000u);
+        CHECK(v->bci.state == BCI_IDLE, "the command after a flip, state %d", v->bci.state);
+        CHECK(v->disp_base == savage_primary_start(v), "a flip to %06x shows %06x", start, v->disp_base);
+        CHECK(!v->pri_dirty, "a flip leaves its address waiting");
+        s3d_reg(0x3040, 0x00010002u + (uint32_t) i);
+    }
+    s3d_reg(0x5070, 0);
+    s3_savage_bci_write(v, 0xb0000000u);
+}
+
 static void
 test_savage2000_scale(void)
 {
@@ -3445,7 +3466,8 @@ main(int argc, char **argv)
         test_line_clip();
         test_savage2000_bci();
         test_savage2000_3d();
-        test_savage2000_scale();
+        test_savage2000_flip();
+    test_savage2000_scale();
         if (!legacy) {
             fill_vram();
             test_savage2000_streams();

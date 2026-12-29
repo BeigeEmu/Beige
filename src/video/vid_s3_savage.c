@@ -8170,12 +8170,19 @@ savage_bci_exec(savage_t *dev, uint32_t val)
             dev->bci.state = BCI_SKIP;
             break;
 
+        case 0x16: /* Savage2000: its page flip (S3's MeTaL sets bits 22:21 as well) */
+            if (dev->chip != SAVAGE_2000) {
+                s3_savage_log("BCI unknown command %08x\n", val);
+                dev->bci.state = BCI_SKIP;
+                break;
+            }
+            /* FALLTHROUGH */
         case 0x14: /* queued page flip: the registers are already set */
             /* The Savage4's parser holds the commands after it until the
                flip is taken at the next frame; this BCI runs them at once,
                so the Direct3D driver's clear of the old front buffer would
                show on the screen being scanned. Take the flip now. */
-            if (dev->chip == SAVAGE_4) {
+            if ((dev->chip == SAVAGE_4) || ((val >> 27) == 0x16)) {
                 /* The flip loads the working MM81C0/81C4 (CR66 bit 4's
                    "or PageFlip command"), PBS included. */
                 dev->pri_fb[0] = SREG(dev, 0x81c0);
