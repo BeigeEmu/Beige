@@ -2294,6 +2294,36 @@ test_savage2000_bci(void)
     CHECK(mm_in(0x8128) == 0x00ffffff, "304Ah: %08x", mm_in(0x8128));
     s3_savage_bci_write(v, 0x9600304au);
     s3_savage_bci_write(v, 0xffffffffu);
+    {
+        uint16_t *px = (uint16_t *) &sv->vram[0x310000];
+
+        /* A line with its clip rectangle: 8 pixels from (0, 40), the first 4 inside. */
+        s3_savage_bci_write(v, 0x4bcc0c00u); /* the primary bitmap: 64 pixels a line at 310000h */
+        s3_savage_bci_write(v, 0x00310000u);
+        s3_savage_bci_write(v, 0x10100040u);
+        s3_savage_bci_write(v, 0x00000000u);
+        s3_savage_bci_write(v, 0x00000000u);
+        s3_savage_bci_write(v, 0x58f0e800u);
+        s3_savage_bci_write(v, 0x00000000u);
+        s3_savage_bci_write(v, (100u << 16) | 3u);
+        s3_savage_bci_write(v, 0x12341234u);
+        s3_savage_bci_write(v, 40u << 16);
+        s3_savage_bci_write(v, 0x00000000u);
+        s3_savage_bci_write(v, 0xffffc007u);
+        CHECK((px[40 * 64 + 3] == 0x1234) && (px[40 * 64 + 4] != 0x1234), "a clipped line: %04x %04x",
+              px[40 * 64 + 3], px[40 * 64 + 4]);
+        /* A pattern in the primary bitmap (its first 8 pixels): its own word, then rectangles. */
+        for (int i = 0; i < 64; i++)
+            px[i] = 0x4000 + i;
+        s3_savage_bci_write(v, 0x4bf00804u);
+        s3_savage_bci_write(v, 0x00000000u);
+        s3_savage_bci_write(v, (48u << 16) | 1u);
+        s3_savage_bci_write(v, 0x00010002u);
+        s3_savage_bci_write(v, (48u << 16) | 5u);
+        s3_savage_bci_write(v, 0x00010002u);
+        CHECK((px[48 * 64 + 1] == 0x4001) && (px[48 * 64 + 6] == 0x4006), "a bitmap pattern: %04x %04x",
+              px[48 * 64 + 1], px[48 * 64 + 6]);
+    }
     s3_savage_bci_write(v, 0x98000123u);
     s3_savage_bci_write(v, 0x99000456u);
     CHECK(mm_in(0x48c68) == 0x04560123u, "event tags: %08x", mm_in(0x48c68));

@@ -212,6 +212,7 @@ enum {
     P_SRC_XY,
     P_DST_XY,
     P_WH,
+    P_PAT_XY,
     P_LINE_K,
     P_LINE_E,
     P_PAT0,
@@ -4618,13 +4619,14 @@ savage_start_command(savage_t *dev, uint32_t cmd)
         return;
     }
 
+    /* The Savage2000's lines carry their clip rectangle as its rectangles do (S3's Windows 9x driver). */
     switch ((cmd >> 13) & 3) {
         case 2:
-            if (cls != 0x0b)
+            if ((cls != 0x0b) || (dev->chip == SAVAGE_2000))
                 savage_add_slot(dev, P_CLIP_LR);
             break;
         case 3:
-            if (cls != 0x0b)
+            if ((cls != 0x0b) || (dev->chip == SAVAGE_2000))
                 savage_add_slot(dev, P_CLIP_TL), savage_add_slot(dev, P_CLIP_BR);
             break;
         default:
@@ -4644,6 +4646,12 @@ savage_start_command(savage_t *dev, uint32_t cmd)
             savage_add_slot(dev, P_COLOR1);
     }
 
+    /* Savage2000: a pattern in a bitmap has a word of its own: once, before the rectangles, when there
+       is no source bitmap; after the destination when there is one. S3's Windows 9x driver always sends
+       0 in it, so what it moves is not known (the pattern's origin, from its place). */
+    if ((dev->chip == SAVAGE_2000) && (cls == 0x09) && (pat >= 4) && (savage_src_bd(src) == BD_NONE))
+        savage_add_slot(dev, P_PAT_XY);
+
     dev->bci.first_coord = dev->bci.nslots;
 
     switch (cls) {
@@ -4651,6 +4659,8 @@ savage_start_command(savage_t *dev, uint32_t cmd)
             if (savage_src_bd(src) != BD_NONE)
                 savage_add_slot(dev, P_SRC_XY);
             savage_add_slot(dev, P_DST_XY);
+            if ((dev->chip == SAVAGE_2000) && (pat >= 4) && (savage_src_bd(src) != BD_NONE))
+                savage_add_slot(dev, P_PAT_XY);
             savage_add_slot(dev, P_WH);
             if (pat == 3)
                 savage_add_slot(dev, P_PAT0), savage_add_slot(dev, P_PAT1);
