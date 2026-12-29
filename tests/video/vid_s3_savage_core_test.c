@@ -2846,6 +2846,17 @@ test_savage2000_3d(void)
         s3d_square(0xffffffffu, 0, 0.5f);
         CHECK(s3d_get(18, 20) != bg && s3d_get(30, 40) != bg && s3d_get(17, 20) == bg && s3d_get(18, 19) == bg &&
                   s3d_get(31, 40) == bg && s3d_get(30, 41) == bg, "clip rectangle");
+        /* The Direct3D drivers' bottom is the row after the last. */
+        s3d_reg(0x416a, 0x05000000u);
+        s3d_reg(0x416b, 0x08000000u | (40u << 11) | 127u);
+        for (int d3d = 0; d3d < 2; d3d++) {
+            s3d_reg(0x4167, d3d ? 0x00249249u : 0);
+            s3d_clear(0, 0xffff);
+            s3d_square(0xffffffffu, 0, 0.25f);
+            CHECK(s3d_get(20, 39) != 0, "the last row is not drawn (%d)", d3d);
+            CHECK((s3d_get(20, 40) != 0) == !d3d, "the row at the bottom value: %x (%d)", s3d_get(20, 40), d3d);
+        }
+        s3d_reg(0x4167, 0);
         s3d_reg(0x416b, 0xf8000000u | (127u << 11) | 127u);
         s3d_clear(bg, 0);
         s3d_square(0xffffffffu, 0, 0.5f);

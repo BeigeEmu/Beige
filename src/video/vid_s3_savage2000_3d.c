@@ -583,6 +583,12 @@ savage2000_state(savage_t *dev, savage2000_tri_t *t)
     t->ct       = (S2K3D(0x416a) >> 11) & 0x1fff;
     t->cr       = S2K3D(0x416b) & 0x7ff;
     t->cb       = (S2K3D(0x416b) >> 11) & 0x1fff;
+    /* Both of S3's Direct3D drivers give the row after the last one here (and the last column), its
+       OpenGL and MeTaL the last row. Taken as it stands, the depth buffer's row too many shows on top
+       of the picture that follows it. 4167h, which only the Direct3D drivers set, tells them apart:
+       a guess, no real card has been looked at. */
+    if (S2K3D(0x4167) && t->cb)
+        t->cb--;
 }
 
 /* Triangle v0 v1 v2; flat shading takes the colours of vertex 'flat'. */
