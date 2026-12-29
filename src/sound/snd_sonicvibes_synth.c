@@ -106,6 +106,7 @@ struct svs_t {
     int      startup;
     int      budget;
     int      frac;
+    int      clock;
 
     /* The last short jump back, to tell a wait. */
     int      wait_pc;
@@ -1109,8 +1110,8 @@ svs_sample(svs_t *s, int rate, int16_t *l, int16_t *r)
     s->out[0] = s->out[1] = 0;
 
     if (!s->error && (rate > 0)) {
-        s->frac += SVS_CLOCK % rate;
-        s->budget += (SVS_CLOCK / rate) + (s->frac / rate);
+        s->frac += s->clock % rate;
+        s->budget += (s->clock / rate) + (s->frac / rate);
         s->frac %= rate;
 
         while ((s->budget > 0) && !s->error) {
@@ -1149,6 +1150,15 @@ void
 svs_set_reverb(svs_t *s, int fitted)
 {
     s->reverb = !!fitted;
+}
+
+/* An instruction a clock. That is what makes the chip a 32-voice one: at half
+   of it the program runs out of time and lets notes go from eight on with the
+   reverb and the chorus. */
+void
+svs_set_clock(svs_t *s, int hz)
+{
+    s->clock = hz;
 }
 
 const char *
@@ -1228,6 +1238,7 @@ svs_init(const uint16_t *program, svs_read_t read, void *priv)
     memcpy(s->program, program, sizeof(s->program));
     s->read = read;
     s->priv = priv;
+    s->clock = SVS_CLOCK;
     svs_reset(s);
 
     return s;
