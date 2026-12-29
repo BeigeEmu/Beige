@@ -93,9 +93,12 @@ savage2000_tex_setup(savage_t *dev, int n, savage2000_tex_t *t)
 static uint32_t
 savage2000_texel(savage_t *dev, const savage2000_tex_t *t, int level, int u, int v, uint32_t *raw)
 {
-    int      sys  = t->addr[level] & 1;
+    /* The levels below 4x4 are in the 4x4 one's block: their own registers are not looked at (S3's
+       Direct3D drivers leave them 0, its OpenGL driver points them at the next texture). */
+    int      lv   = MIN(level, MAX(MAX(t->wlog, t->hlog) - 2, 0));
+    int      sys  = t->addr[lv] & 1;
     uint32_t off  = savage2000_texel_off(t->tile, MAX(t->wlog - level, 0), MAX(t->hlog - level, 0), u, v);
-    uint32_t addr = (t->addr[level] & ~0xf) + off;
+    uint32_t addr = (t->addr[lv] & ~0xf) + off;
     uint32_t c;
 
     switch (t->fmt) {
