@@ -598,10 +598,22 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
     int                     tl[3];
     int                     minx, maxx, miny, maxy;
     double                  lo, hi;
+    float                   su[4], sv[4];
+    int                     need[4] = { 0 };
 
     if (dev->s2k_3d_dirty) {
         savage2000_state(dev, t);
         dev->s2k_3d_dirty = 0;
+    }
+    for (int n = 0; n < 4; n++) {
+        const savage2000_tex_t *tx  = &t->tex[n];
+        int                     big = MAX(tx->wlog, tx->hlog);
+
+        /* The size against the larger side's, and the coordinates in use. */
+        su[n] = ldexpf(1.0f, tx->wlog - big);
+        sv[n] = ldexpf(1.0f, tx->hlog - big);
+        if (tx->on && ((n < 2) || t->second))
+            need[tx->set & 3] = 1;
     }
 
     /* 416Ah 27:26: 2 drops the triangles that go clockwise on the screen, 3 the others. */
@@ -685,11 +697,8 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
             for (int k = 0; k < 4; k++) {
                 float du[2][2];
                 float rho = 0.0f;
-                int   need = 0;
 
-                for (int n = 0; n < 4; n++)
-                    need |= t->tex[n].on && (t->tex[n].set == k) && ((n < 2) || t->second);
-                if (!need)
+                if (!need[k])
                     continue;
                 for (int j = 0; j < 2; j++)
                     uv[k * 2 + j] = (float) ((e[0] * w[0] * v[0]->tc[k][j] + e[1] * w[1] * v[1]->tc[k][j] + e[2] * w[2] * v[2]->tc[k][j]) / q);
@@ -705,16 +714,13 @@ savage2000_triangle(savage_t *dev, const savage2000_vtx_t *v0, const savage2000_
                 }
                 for (int n = 0; n < 4; n++) {
                     const savage2000_tex_t *tx = &t->tex[n];
-                    int                     big = MAX(tx->wlog, tx->hlog);
-                    float                   su  = ldexpf(1.0f, tx->wlog - big);
-                    float                   sv  = ldexpf(1.0f, tx->hlog - big);
 
                     if (!tx->on || (tx->set != k))
                         continue;
                     /* In parts of the larger side; the control register's field makes texels of it. */
-                    rho = MAX(du[0][0] * du[0][0] * su * su + du[0][1] * du[0][1] * sv * sv,
-                              du[1][0] * du[1][0] * su * su + du[1][1] * du[1][1] * sv * sv);
-                    lod[n] = (rho > 0.0f) ? (0.5f * log2f(rho) + (tx->mip ? tx->lod : (float) big)) : -32.0f;
+                    rho = MAX(du[0][0] * du[0][0] * su[n] * su[n] + du[0][1] * du[0][1] * sv[n] * sv[n],
+                              du[1][0] * du[1][0] * su[n] * su[n] + du[1][1] * du[1][1] * sv[n] * sv[n]);
+                    lod[n] = (rho > 0.0f) ? (0.5f * log2f(rho) + (tx->mip ? tx->lod : (float) MAX(tx->wlog, tx->hlog))) : -32.0f;
                 }
             }
 
