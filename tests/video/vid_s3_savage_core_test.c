@@ -3313,7 +3313,8 @@ test_savage2000_3d(void)
 }
 
 /* The scaled copy S3's Windows 9x driver shrinks a video with: YUY2 and planar to YUY2, and to RGB. */
-/* The Savage2000's page flip shows the new start at once, and the command behind it is still taken. */
+/* The Savage2000's page flip: MeTaL's (bits 22:21) shows the new start at once, the plain one leaves
+   it to the retrace; the command behind it is taken either way. */
 static void
 test_savage2000_flip(void)
 {
@@ -3321,17 +3322,23 @@ test_savage2000_flip(void)
         return;
     for (int i = 0; i < 2; i++) {
         const uint32_t start = i ? 0x142000 : 0x0a0000;
+        const uint32_t shown = v->disp_base;
 
         s3d_reg(0x5070, start);
         s3_savage_bci_write(v, i ? 0xb0600000u : 0xb0000000u);
         s3_savage_bci_write(v, 0xc0000000u);
         CHECK(v->bci.state == BCI_IDLE, "the command after a flip, state %d", v->bci.state);
-        CHECK(v->disp_base == savage_primary_start(v), "a flip to %06x shows %06x", start, v->disp_base);
-        CHECK(!v->pri_dirty, "a flip leaves its address waiting");
+        if (i) {
+            CHECK(v->disp_base == savage_primary_start(v), "a flip to %06x shows %06x", start, v->disp_base);
+            CHECK(!v->pri_dirty, "a flip leaves its address waiting");
+        } else {
+            CHECK(v->disp_base == shown, "a plain flip to %06x shows %06x before the retrace", start, v->disp_base);
+            CHECK(v->pri_dirty, "a plain flip loses its address");
+        }
         s3d_reg(0x3040, 0x00010002u + (uint32_t) i);
     }
     s3d_reg(0x5070, 0);
-    s3_savage_bci_write(v, 0xb0000000u);
+    s3_savage_bci_write(v, 0xb0600000u);
 }
 
 static void
