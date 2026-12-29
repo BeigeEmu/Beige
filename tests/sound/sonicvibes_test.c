@@ -609,8 +609,10 @@ test_synth(void)
     for (int i = 0; i < 4096; i++)
         mem[0x34000 + i] = i & 0x7f;
     dev.pci_regs[0x60] = 0x34;
-    cx(CX_WAVE_SOURCE, 0x01);
-    CHECK(dev.wt.base == 0x34);
+    wt_block(out, 640);
+    CHECK(dev.wt.synth->startup == 0);
+    cx(CX_WAVE_SOURCE, 0x01); /* restarts the program, which then finds them */
+    CHECK((dev.wt.base == 0x34) && (dev.wt.synth->startup == SVS_STARTUP));
     cx(CX_SYNTH, 0x08);
     cx(CX_SYNTH + 1, 0x08);
     cx(CX_MASTER, 0x00);
@@ -633,9 +635,13 @@ test_synth(void)
     CHECK(!(rd(CM_CONTROL) & CTRL_WAVETABLE) && !(dev.wt.state & 0x01));
     wt_block(out, 640);
     CHECK((out[2 * 639] == 0) && (dev.wt.buffer[2 * 639] == 0));
-    midi_byte(0x41);
+    midi_byte(0x41); /* the switch restarts the program, the next byte doesn't */
+    CHECK(dev.wt.synth->startup == SVS_STARTUP);
     wt_block(out, 640);
     CHECK(out[2 * 639] == 0x41);
+    midi_byte(0x41);
+    CHECK(dev.wt.synth->startup == 0);
+    wt_block(out, 640);
 
     /* The switches: off to the synthesizer, on to the output, the input. */
     cx(CX_UART, UART_TO_TXD);
@@ -672,7 +678,13 @@ test_synth(void)
     CHECK(near_to(src_rate, 16062.0) && (dev.wt.rate == 16062));
     CHECK(svs_in(dev.wt.synth, 0x95) == 0x10);
     wr(CM_CONTROL, CTRL_ENHANCED | CTRL_REVERB | CTRL_WAVETABLE);
+    CHECK(svs_in(dev.wt.synth, 0x95) == 0x10); /* no memory there */
+    dev.reverb_ram = 1;
+    wr(CM_CONTROL, CTRL_ENHANCED | CTRL_REVERB | CTRL_WAVETABLE);
     CHECK(svs_in(dev.wt.synth, 0x95) == 0x12);
+    wr(CM_CONTROL, 0x80);
+    CHECK((rd(CM_CONTROL) & CTRL_REVERB) && (svs_in(dev.wt.synth, 0x95) == 0x12));
+    dev.reverb_ram = 0;
 
     wr(CM_CONTROL, 0x80);
     CHECK((dev.wt_count == 0) && (dev.wt.rate == 32000) && (dev.wt.base == WT_NO_SAMPLES));

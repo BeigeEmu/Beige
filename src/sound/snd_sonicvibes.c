@@ -230,11 +230,13 @@ typedef struct sonicvibes_t {
     void         *src_wt;
     const int    *wt_clock;
     pc_timer_t    wt_advance;
+    int           wt_on;
     pc_timer_t    wt_tx; /* the UART's line to it */
     uint8_t       wt_fifo[WT_FIFO];
     uint8_t       wt_head;
     uint8_t       wt_count;
     uint8_t       midi_out;
+    uint8_t       reverb_ram;
     uint8_t       wt_failed;
 } sonicvibes_t;
 
@@ -381,10 +383,14 @@ sv_wt_base(const sonicvibes_t *dev)
     return dev->pci_regs[0x60] | (dev->pci_regs[0x61] << 8) | ((dev->pci_regs[0x62] & 0x0f) << 16);
 }
 
-/* It stands still while the synthesizer is on FM: Beige's OPL plays that. */
+/* It stands still while the synthesizer is on FM: Beige's OPL plays that. The
+   program looks at the FM/wavetable choice and at the samples' directory only
+   while it starts, so the choice restarts it: that is how it finds the samples
+   a driver has put into memory. */
 static void
 sv_wt_update(sonicvibes_t *dev)
 {
+    const int      on  = !!(dev->control & CTRL_WAVETABLE);
     const uint32_t syn = dev->regs[CX_SYN_RATE_LO] | (dev->regs[CX_SYN_RATE_HI] << 8);
     int            rate;
 
@@ -397,8 +403,13 @@ sv_wt_update(sonicvibes_t *dev)
 
     sv_wt_send(dev, WT_RATE, rate);
     sv_wt_send(dev, WT_BASE, sv_wt_base(dev));
+    if (on && !dev->wt_on) {
+        sv_log("SonicVibes: the synthesizer starts, sample page %X\n", sv_wt_base(dev));
+        sv_wt_send(dev, WT_RESET, 0);
+    }
+    dev->wt_on = on;
     sv_wt_send(dev, WT_STATE, ((dev->control & CTRL_WAVETABLE) ? 0x01 : 0x00) |
-                              ((dev->control & CTRL_REVERB) ? 0x02 : 0x00));
+                              ((dev->reverb_ram && (dev->control & CTRL_REVERB)) ? 0x02 : 0x00));
 }
 
 static void
@@ -1126,7 +1137,7 @@ sv_regs_reset(sonicvibes_t *dev)
     };
 
     memcpy(dev->regs, defaults, sizeof(dev->regs));
-    dev->control   = CTRL_INTA;
+    dev->control   = CTRL_INTA | (dev->reverb_ram ? CTRL_REVERB : 0x00); /* a strap */
     dev->irq_mask  = 0x48;
     dev->status    = 0x00;
     dev->irq_latch = 0x00;
@@ -1200,7 +1211,14 @@ sv_reg_write(sonicvibes_t *dev, uint8_t index, uint8_t val)
 
         case CX_SYN_RATE_LO:
         case CX_SYN_RATE_HI:
+            sv_wt_update(dev);
+            break;
+
+        /* Beige: inferred. S3's drivers write this last, with the output muted,
+           after they have loaded the samples, and the NT one then does nothing
+           else that could start the synthesizer again. */
         case CX_WAVE_SOURCE:
+            dev->wt_on = 0;
             sv_wt_update(dev);
             break;
 
@@ -1854,7 +1872,8 @@ sv_init(UNUSED(const device_t *info))
     mpu401_init(dev->mpu, 0, -1, M_UART, device_get_config_int("receive_input"));
     mpu401_irq_attach(dev->mpu, sv_midi_irq_update, sv_midi_irq_pending, dev);
 
-    dev->midi_out = device_get_config_int("midi_out");
+    dev->midi_out   = device_get_config_int("midi_out");
+    dev->reverb_ram = !!device_get_config_int("reverb_ram");
     dev->wt.synth = sv_wt_load(&dev->wt);
     if (dev->wt.synth != NULL) {
         mpu401_set_tx_cb(dev->mpu, sv_midi_tx, sv_midi_tx_ready, dev);
@@ -1965,6 +1984,17 @@ static const device_config_t sonicvibes_config[] = {
             { .description = "Always, as wired",                        .value = SV_MIDI_ALWAYS },
             { .description = ""                                                                 }
         },
+        .bios           = { { 0 } }
+    },
+    {
+        .name           = "reverb_ram",
+        .description    = "Reverb memory (32 KB)",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 1,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
         .bios           = { { 0 } }
     },
     {
