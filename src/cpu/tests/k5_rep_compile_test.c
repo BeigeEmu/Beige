@@ -35,12 +35,11 @@
 #include "codegen_reg.h"
 
 /* What the handlers and the IR helpers reach outside codegen_ops_rep.c. */
-cpu_state_t    cpu_state;
+cpu_state_t    cpu_states[1];
 int            cpu_use_dynarec;
 int            is386;
 int            is486;
 int            is_k5;
-int            cpu_block_end;
 int            max_version_refcount;
 int            codegen_reg_in_place;
 x86seg        *op_ea_seg;
@@ -93,21 +92,7 @@ fatal(const char *fmt, ...)
    segment code of a running guest. The test emits the call and never runs
    it, so none of this is touched; it is defined so that the link does not
    depend on the linker dropping those loops. */
-uint32_t       addr64;
-uint32_t       addr64_2;
-uint32_t       addr64a[8];
-uint32_t       addr64a_2[8];
-cpu_events_t   cpu_events;
-uint8_t        high_page;
-int            mem_held_num;
-uintptr_t      mmut_hit_r;
-uintptr_t      mmut_hit_w;
-uint32_t       mmut_hit_r_page;
-uint32_t       mmut_hit_w_page;
 uint32_t       rammask;
-page_t        *page_lookup[1048576];
-uintptr_t      readlookup2[2097152];
-uintptr_t      writelookup2[1048576];
 mem_mapping_t *write_mapping[MEM_MAPPINGS_NO];
 
 void

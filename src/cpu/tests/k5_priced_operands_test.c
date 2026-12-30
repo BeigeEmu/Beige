@@ -47,14 +47,11 @@
 #include "codegen_reg.h"
 
 /* What the handler and the IR helpers reach outside codegen_ops_mov.c. */
-cpu_state_t    cpu_state;
+cpu_state_t    cpu_states[1];
 x86seg        *op_ea_seg;
-uint16_t       cpu_cur_status;
 int            codegen_block_cycles;
 int            codegen_page2_walked;
 int            codegen_fetch_walk_off;
-uint32_t       pccache;
-uint8_t       *pccache2;
 uint64_t       dirty_ir_regs[2];
 uint64_t       ireg_permanent_mask[2];
 uint64_t       reg_touched[(IREG_COUNT + 63) / 64];
@@ -64,17 +61,11 @@ uint16_t       reg_dead_list;
 ir_reg_t       invalid_ir_reg;
 uint8_t        codegen_op_priced;
 uint32_t       codegen_op_priced_pc;
-int            codegen_flat_ds;
-int            codegen_flat_es;
-int            codegen_flat_ss;
-int            codegen_wide_ds;
-int            codegen_wide_ss;
 int            codegen_v86_64k;
 uint8_t        codegen_fpu_tag_empty;
 uint8_t        codegen_fpu_tag_valid;
 void          *codegen_gpf_rout;
 void          *codegen_ss_rout;
-int            cpu_block_end;
 int            max_version_refcount;
 int            codegen_reg_in_place;
 int            mem_a20_reset_line;
