@@ -75,6 +75,10 @@ uint8_t svga_in(uint16_t addr, void *priv) { return 0x01; } /* 3C3h of a card wi
 void mem_mapping_disable(mem_mapping_t *map) { map->enable = 0; }
 void mem_mapping_set_addr(mem_mapping_t *map, uint32_t base, uint32_t size) { map->base = base; map->size = size; map->enable = 1; }
 void svga_recalctimings(svga_t *svga) { }
+static uint8_t i2c_scl = 1, i2c_sda = 1, i2c_slave_sda = 1;
+uint8_t i2c_gpio_get_scl(void *dev_handle) { return i2c_scl; }
+uint8_t i2c_gpio_get_sda(void *dev_handle) { return i2c_sda && i2c_slave_sda; }
+void i2c_gpio_set(void *dev_handle, uint8_t scl, uint8_t sda) { i2c_scl = scl; i2c_sda = sda; }
 void svga_set_ramdac_type(svga_t *svga, int type) { }
 void video_force_resize_set_monitor(uint8_t res, monitor_t *monitor) { (void) res; (void) monitor; }
 void svga_vert_int_crtc_write(svga_t *svga) { }
@@ -915,6 +919,68 @@ test_enhanced_256(void)
     }
 }
 
+/* CR5C reads back as written (DB019-B p. 18-22), apart from the serial lines that some boards have on bits 4 and 6. */
+static void
+test_cr5c_readback(void)
+{
+    static const uint8_t values[] = { 0x00, 0x01, 0x43, 0x5f, 0x2a, 0x8c };
+
+    for (size_t c = 0; c < NUM_CHIPS; c++) {
+        int ok = 1;
+
+        reset_engine(chips[c].chip);
+        virge.svga.miscout    = 0x05;
+        virge.svga.crtc[0x39] = 0xa5;
+        virge.svga.crtcreg    = 0x5c;
+        i2c_slave_sda         = 1;
+        for (size_t i = 0; i < sizeof(values); i++) {
+            s3_virge_out(0x3d5, values[i], &virge);
+            ok &= s3_virge_in(0x3d5, &virge) == values[i];
+        }
+        s3_virge_out(0x3d5, 0xc3, &virge); /* SCL high, SDA low */
+        s3_virge_out(0x3d5, 0xf3, &virge);
+        ok &= s3_virge_in(0x3d5, &virge) == 0xe3;
+        report("CR5C", "readback", chips[c].name, ok);
+    }
+}
+
+/* Bits 2 and 3 of the serial port show the pins, also while bit 4 = 0 keeps bits 0 and 1 off them (MMFF20 in
+   DB019-B). */
+static void
+test_serial_port(void)
+{
+    static const struct {
+        uint8_t write;
+        uint8_t slave_sda;
+        uint8_t read;
+        uint8_t lines; /* SCL in bit 0 and SDA in bit 1 */
+    } steps[] = {
+        { 0x00, 1, 0x0c, 0x03 }, /* Power-on: free lines are high */
+        { 0x03, 1, 0x0f, 0x03 },
+        { 0x10, 1, 0x10, 0x00 }, /* Enabled, both low */
+        { 0x11, 1, 0x15, 0x01 },
+        { 0x13, 1, 0x1f, 0x03 },
+        { 0x13, 0, 0x17, 0x03 }, /* A device pulls SDA low */
+        { 0x10, 1, 0x10, 0x00 },
+        { 0x00, 1, 0x0c, 0x03 }, /* Disabled: both lines go high again */
+        { 0x00, 0, 0x04, 0x03 }
+    };
+
+    for (size_t c = 0; c < NUM_CHIPS; c++) {
+        int ok = 1;
+
+        reset_engine(chips[c].chip);
+        i2c_scl = i2c_sda = 1;
+        for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+            s3_virge_mmio_write(0xff20, steps[i].write, &virge);
+            i2c_slave_sda = steps[i].slave_sda;
+            ok &= s3_virge_mmio_read(0xff20, &virge) == steps[i].read;
+            ok &= (i2c_scl | (i2c_sda << 1)) == steps[i].lines;
+        }
+        report("MMFF20", "serial port pins", chips[c].name, ok);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -932,6 +998,8 @@ main(int argc, char **argv)
     test_display_start();
     test_vga_window();
     test_vga_enable();
+    test_cr5c_readback();
+    test_serial_port();
 
     if (failures)
         printf("%d failed\n", failures);

@@ -59,10 +59,16 @@ STUB_FUNC(dma_bm_read)
 STUB_FUNC(fatal)
 STUB_FUNC(i2c_gpio_close)
 STUB_FUNC(i2c_gpio_get_bus)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(i2c_gpio_get_scl)
+#endif
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(i2c_gpio_get_sda)
+#endif
 STUB_FUNC(i2c_gpio_init)
+#ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(i2c_gpio_set)
+#endif
 #ifndef VIRGE_PLAIN_TEST
 STUB_FUNC(io_removehandler)
 #endif
