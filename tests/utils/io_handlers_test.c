@@ -1,5 +1,7 @@
 /* Beige: the port handler lists of io.c: a handler is on a port once, however
-   often it is set, and removing it leaves nothing behind. */
+   often it is set, and removing it leaves nothing behind; and what the I/O log
+   (automation's iolog) is told of each access. */
+#define USE_AUTOMATION
 #include "../../src/io.c"
 
 /* ---- stand-ins -------------------------------------------------------- */
@@ -45,6 +47,49 @@ static int checks;
             printf("\n");                               \
         }                                               \
     } while (0)
+
+/* The I/O log's side (automation.c): the last access, and whether it came with
+   the big lock held, which is what keeps several processors' records apart. */
+int     automation_io_on;
+int     automation_io_reads;
+uint8_t automation_io_ports[8192];
+
+static struct {
+    int      n, size, write, found, unlocked;
+    uint16_t port;
+    uint32_t val;
+} logged;
+
+int
+automation_io_range_logged(uint16_t port, int size)
+{
+    for (int i = 0; i < size; i++) {
+        const uint16_t p = port + i;
+
+        if (automation_io_ports[p >> 3] & (1 << (p & 7)))
+            return 1;
+    }
+    return 0;
+}
+
+void
+automation_io_log(uint16_t port, int size, uint32_t val, int write, int found)
+{
+    logged.n++;
+    logged.port  = port;
+    logged.size  = size;
+    logged.val   = val;
+    logged.write = write;
+    logged.found = found;
+    logged.unlocked += !bql_depth;
+}
+
+#define LOGGED(count, p, s, v, w, f, what)                                                             \
+    CHECK((logged.n == (count)) && (!(count) || ((logged.port == (p)) && (logged.size == (s)) &&       \
+          (logged.val == (v)) && (logged.write == (w)) && (!!logged.found == (f)))),                   \
+          "%s: %d records, the last %04X size %d value %X %s, %staken", what, logged.n, logged.port,   \
+          logged.size, logged.val, logged.write ? "written" : "read", logged.found ? "" : "not ");     \
+    logged.n = 0
 
 static int calls[2];
 static int waits;
@@ -167,6 +212,41 @@ main(void)
 
     io_init();
     CHECK(!on_port(0x3df) && !on_port(0x300), "none after io_init()");
+
+    /* The I/O log: one record per access of its real size, for the ports asked
+       for, reads only when they are asked for too. Two byte reads, as the
+       first one lets the next take the short path. */
+    io_sethandler(0x3c4, 2, rd, NULL, NULL, wr, NULL, NULL, &a);
+    outb(0x3c4, 1);
+    LOGGED(0, 0, 0, 0, 0, 0, "log off");
+    automation_io_on                = 1;
+    automation_io_ports[0x3c5 >> 3] = 1 << (0x3c5 & 7);
+    outb(0x3c5, 7);
+    LOGGED(1, 0x3c5, 1, 7, 1, 1, "byte written");
+    outb(0x3c4, 7);
+    LOGGED(0, 0, 0, 0, 0, 0, "a port not asked for");
+    outw(0x3c4, 0x1234);
+    LOGGED(1, 0x3c4, 2, 0x1234, 1, 1, "word over the port");
+    outl(0x3c2, 0x12345678);
+    LOGGED(1, 0x3c2, 4, 0x12345678, 1, 1, "doubleword over the port");
+    inb(0x3c5);
+    inb(0x3c5);
+    inw(0x3c4);
+    LOGGED(0, 0, 0, 0, 0, 0, "reads not asked for");
+    automation_io_reads = 1;
+    inb(0x3c5);
+    LOGGED(1, 0x3c5, 1, 0x5a, 0, 1, "byte read");
+    inb(0x3c5);
+    LOGGED(1, 0x3c5, 1, 0x5a, 0, 1, "byte read again");
+    inw(0x3c4);
+    LOGGED(1, 0x3c4, 2, 0x5a5a, 0, 1, "word read");
+    inl(0x3c4);
+    LOGGED(1, 0x3c4, 4, 0xffff5a5a, 0, 1, "doubleword read");
+    io_removehandler(0x3c4, 2, rd, NULL, NULL, wr, NULL, NULL, &a);
+    outb(0x3c5, 7);
+    LOGGED(1, 0x3c5, 1, 7, 1, 0, "no handler");
+    CHECK(!logged.unlocked, "%d records without the big lock", logged.unlocked);
+    automation_io_on = automation_io_reads = 0;
 
     /* The text GDC has one byte handler. Each CURD read needs its wait
        before the handler runs, including reads after the first one. */
